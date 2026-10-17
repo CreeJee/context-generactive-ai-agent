@@ -49,6 +49,11 @@ export const projectQueries = {
       queryKey: appQueryKeys.project.traceTask(projectId, taskId),
       queryFn: () => api.projectWorkTraceTask(projectId, taskId),
     }),
+  kanban: (projectId: string) =>
+    queryOptions({
+      queryKey: appQueryKeys.project.kanban(projectId),
+      queryFn: () => api.projectKanban(projectId),
+    }),
 };
 
 /** A project can be absent while the URL and project list settle. */
@@ -81,6 +86,8 @@ export const useSuspenseAgentsQuery = (projectId: string) =>
   useSuspenseQuery(projectQueries.agents(projectId));
 export const useSuspenseSkillsQuery = (projectId: string) =>
   useSuspenseQuery(projectQueries.skills(projectId));
+export const useSuspenseProjectKanbanQuery = (projectId: string) =>
+  useSuspenseQuery(projectQueries.kanban(projectId));
 
 export function usableAgents(overview: Awaited<ReturnType<typeof api.externalAgents>>) {
   return overview.agents

@@ -330,6 +330,19 @@ const make = Effect.gen(function* () {
         Effect.mapError(failed("attempt")),
       ),
 
+    /** Offered attempts without a recorded outcome, per active Goal: the slots each one holds. */
+    outstanding: sql`SELECT a.goal_instance_id, COUNT(*) AS value FROM kanban_card_attempts a
+        JOIN kanban_goals g ON g.goal_instance_id = a.goal_instance_id
+        WHERE g.status = 'active' AND a.outcome_json IS NULL
+        GROUP BY a.goal_instance_id`.pipe(
+      rows(Schema.Struct({ goal_instance_id: Schema.String, value: Schema.Int })),
+      Effect.map(
+        (found): ReadonlyMap<string, number> =>
+          new Map(found.map((row) => [row.goal_instance_id, row.value])),
+      ),
+      Effect.mapError(failed("attempt")),
+    ),
+
     /** The handler's record of how an attempt ended. The first record stays. */
     recordOutcome: Effect.fn("CardAttempts.recordOutcome")(function* (
       key: CardAttemptKey,

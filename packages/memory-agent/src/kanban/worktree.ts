@@ -93,6 +93,25 @@ export type CardIntegration =
   | { readonly _tag: "AlreadyIntegrated"; readonly commit: string }
   | { readonly _tag: "NoChanges" };
 
+/** The user's branch taken into the Goal branch. */
+export type TargetSync =
+  | { readonly _tag: "UpToDate"; readonly head: string }
+  /** `files` changed between the Goal branch at `from` and the merge commit `head`. */
+  | {
+      readonly _tag: "Merged";
+      readonly from: string;
+      readonly head: string;
+      readonly files: readonly string[];
+    };
+
+/** Moving the user's branch to the Goal branch head. */
+export type TargetAdvance =
+  | { readonly _tag: "Advanced"; readonly commit: string }
+  /** The branch moved past what the Goal branch contains; take it in and check again. */
+  | { readonly _tag: "TargetMoved" }
+  /** The branch is checked out with uncommitted changes, or the checkout refused to move. */
+  | { readonly _tag: "WorktreeBusy"; readonly worktree: string };
+
 /**
  * The project as a card's tools see it: rooted at the card worktree, with the user's checkout and
  * every card worktree fenced off from the outside tools. Credential and storage-root refusals are
@@ -115,7 +134,17 @@ const SequentialCause = Schema.Literals(["git_unavailable", "not_git_repository"
 export class CardWorktreeFailed extends Schema.TaggedError<CardWorktreeFailed>()(
   "CardWorktreeFailed",
   {
-    operation: Schema.Literals(["goal_branch", "lease", "settle", "commit", "sync", "squash"]),
+    operation: Schema.Literals([
+      "goal_branch",
+      "lease",
+      "settle",
+      "commit",
+      "sync",
+      "squash",
+      "goal_merge",
+      "checkout",
+      "push",
+    ]),
     reason: Schema.Union([
       /** No worktree can exist here: run the Goal's cards one after another instead. */
       Schema.TaggedStruct("SequentialRequired", { cause: SequentialCause }),
@@ -131,6 +160,8 @@ export class CardWorktreeFailed extends Schema.TaggedError<CardWorktreeFailed>()
       Schema.TaggedStruct("InUse", {}),
       /** The Goal branch moved past the card branch; sync the card first and verify again. */
       Schema.TaggedStruct("GoalAdvanced", {}),
+      /** The branch the Goal merges into no longer exists. */
+      Schema.TaggedStruct("TargetMissing", {}),
       Schema.TaggedStruct("GitFailed", { exitCode: Schema.NullOr(Schema.Finite) }),
     ]),
     cause: Schema.optional(Schema.Defect()),
@@ -146,6 +177,21 @@ export class CardIntegrationConflict extends Schema.TaggedError<CardIntegrationC
     files: Schema.Array(Schema.String),
   },
 ) {}
+
+/** Taking the user's branch into the Goal branch stopped on conflicts; nothing was written. */
+export class GoalMergeConflict extends Schema.TaggedError<GoalMergeConflict>()(
+  "GoalMergeConflict",
+  {
+    goalInstanceId: Schema.String,
+    targetBranch: Schema.String,
+    goalHead: Schema.String,
+    targetHead: Schema.String,
+    files: Schema.Array(Schema.String),
+  },
+) {}
+
+/** The folder, below the Goal's card worktrees, where the whole Goal branch is checked. */
+const goalCheckoutFolder = ".goal";
 
 type Operation = CardWorktreeFailed["operation"];
 type Reason = CardWorktreeFailed["reason"];
@@ -648,8 +694,247 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
         ),
       );
     }),
+
+    /** The branch checked out in the project now; none on a detached HEAD. */
+    currentBranch: Effect.fn("CardWorktrees.currentBranch")(function* (projectRoot: string) {
+      const output = yield* run("goal_branch", projectRoot, [
+        "symbolic-ref",
+        "--quiet",
+        "--short",
+        "HEAD",
+      ]);
+      return output.exitCode === 0 ? Option.some(output.stdout.trim()) : Option.none<string>();
+    }),
+
+    /** The Goal branch's current commit. */
+    goalHead: Effect.fn("CardWorktrees.goalHead")(function* (goal: GoalRef) {
+      yield* checkIds("goal_merge", [goal.goalInstanceId]);
+      const { repository } = yield* repositoryOf("goal_merge", goal.projectRoot);
+      return yield* goalHead("goal_merge", repository, goal.goalInstanceId);
+    }),
+
+    /**
+     * Takes the user's branch into the Goal branch with a merge commit written by `merge-tree` and
+     * `commit-tree`, so no checkout is touched. Conflicts write nothing and are reported by file.
+     * Integrations of the same Goal wait for it, and the ref moves only from the HEAD that was read.
+     */
+    mergeTargetIntoGoal: Effect.fn("CardWorktrees.mergeTargetIntoGoal")(function* (
+      goal: GoalRef,
+      target: string,
+    ) {
+      yield* checkIds("goal_merge", [goal.goalInstanceId]);
+      const { repository } = yield* repositoryOf("goal_merge", goal.projectRoot);
+      return yield* serially(
+        goalKey(goal),
+        Effect.gen(function* (): Effect.fn.Return<
+          TargetSync,
+          CardWorktreeFailed | GoalMergeConflict
+        > {
+          const targetHead = yield* revision("goal_merge", repository, `refs/heads/${target}`);
+          if (Option.isNone(targetHead))
+            return yield* fail("goal_merge", { _tag: "TargetMissing" });
+          const head = yield* goalHead("goal_merge", repository, goal.goalInstanceId);
+          if (
+            yield* answers("goal_merge", repository, [
+              "merge-base",
+              "--is-ancestor",
+              targetHead.value,
+              head,
+            ])
+          )
+            return { _tag: "UpToDate", head };
+          const merged = yield* run("goal_merge", repository, [
+            "merge-tree",
+            "--write-tree",
+            "--name-only",
+            "--no-messages",
+            head,
+            targetHead.value,
+          ]);
+          const [tree = "", ...conflicted] = lines(merged.stdout);
+          switch (merged.exitCode) {
+            case 0:
+              break;
+            case 1:
+              return yield* GoalMergeConflict.make({
+                goalInstanceId: goal.goalInstanceId,
+                targetBranch: target,
+                goalHead: head,
+                targetHead: targetHead.value,
+                files: conflicted,
+              });
+            default:
+              return yield* fail("goal_merge", { _tag: "GitFailed", exitCode: merged.exitCode });
+          }
+          const commit = yield* expect("goal_merge", repository, [
+            "commit-tree",
+            tree,
+            "-p",
+            head,
+            "-p",
+            targetHead.value,
+            "-m",
+            `Merge ${target} into ${goalBranchName(goal.goalInstanceId)}`,
+          ]);
+          yield* expect("goal_merge", repository, [
+            "update-ref",
+            "-m",
+            `ctx: take in ${target}`,
+            `refs/heads/${goalBranchName(goal.goalInstanceId)}`,
+            commit,
+            head,
+          ]).pipe(Effect.uninterruptible);
+          const files = lines(
+            yield* expect("goal_merge", repository, ["diff", "--name-only", head, commit]),
+          );
+          return { _tag: "Merged", from: head, head: commit, files };
+        }),
+      );
+    }),
+
+    /**
+     * Moves the user's branch forward to `head` of the Goal branch. A branch checked out somewhere
+     * moves only through that checkout's own fast-forward, and never while it has uncommitted
+     * changes to tracked files; git also refuses to overwrite untracked ones. Elsewhere the ref
+     * moves only from the commit that was read.
+     */
+    advanceTarget: Effect.fn("CardWorktrees.advanceTarget")(function* (
+      goal: GoalRef,
+      target: string,
+      head: string,
+    ) {
+      const { repository } = yield* repositoryOf("goal_merge", goal.projectRoot);
+      return yield* serially(
+        `target:${repository}:${target}`,
+        Effect.gen(function* (): Effect.fn.Return<TargetAdvance, CardWorktreeFailed> {
+          const read = revision("goal_merge", repository, `refs/heads/${target}`);
+          const before = yield* read;
+          if (Option.isNone(before)) return yield* fail("goal_merge", { _tag: "TargetMissing" });
+          if (before.value === head) return { _tag: "Advanced", commit: head };
+          if (
+            !(yield* answers("goal_merge", repository, [
+              "merge-base",
+              "--is-ancestor",
+              before.value,
+              head,
+            ]))
+          )
+            return { _tag: "TargetMoved" };
+          const checkout = (yield* registered("goal_merge", repository)).find(
+            (entry) => entry.branch === target,
+          );
+          if (checkout === undefined) {
+            const moved = yield* run("goal_merge", repository, [
+              "update-ref",
+              "-m",
+              `ctx: merge ${goalBranchName(goal.goalInstanceId)}`,
+              `refs/heads/${target}`,
+              head,
+              before.value,
+            ]).pipe(Effect.uninterruptible);
+            return moved.exitCode === 0
+              ? { _tag: "Advanced", commit: head }
+              : { _tag: "TargetMoved" };
+          }
+          const changes = yield* expect("goal_merge", checkout.path, [
+            "status",
+            "--porcelain",
+            "--untracked-files=no",
+          ]);
+          if (changes.length > 0) return { _tag: "WorktreeBusy", worktree: checkout.path };
+          const moved = yield* run("goal_merge", checkout.path, [
+            "merge",
+            "--ff-only",
+            "--quiet",
+            head,
+          ]).pipe(Effect.uninterruptible);
+          if (moved.exitCode === 0) return { _tag: "Advanced", commit: head };
+          const after = yield* read;
+          return Option.contains(after, before.value)
+            ? { _tag: "WorktreeBusy", worktree: checkout.path }
+            : { _tag: "TargetMoved" };
+        }),
+      );
+    }),
+
+    /**
+     * A detached checkout of the Goal branch at `head` for the Goal-level check, removed when the
+     * scope closes. A checkout a crash left behind is removed first.
+     */
+    goalCheckout: (
+      goal: GoalRef,
+      head: string,
+    ): Effect.Effect<CardWorktree, CardWorktreeFailed, Scope.Scope> =>
+      Effect.acquireRelease(
+        serially(
+          `checkout:${goal.goalInstanceId}`,
+          Effect.gen(function* () {
+            yield* checkIds("checkout", [goal.goalInstanceId]);
+            const { repository, prefix, base } = yield* repositoryOf("checkout", goal.projectRoot);
+            const folder = path.join(base, goal.goalInstanceId, goalCheckoutFolder);
+            if ((yield* registered("checkout", repository)).some((entry) => entry.path === folder))
+              yield* expect("checkout", repository, ["worktree", "remove", "--force", folder]);
+            yield* expect("checkout", repository, ["worktree", "prune"]);
+            yield* fs.remove(folder, { recursive: true, force: true }).pipe(
+              Effect.mapError((cause) =>
+                CardWorktreeFailed.make({
+                  operation: "checkout",
+                  reason: { _tag: "GitFailed", exitCode: null },
+                  cause,
+                }),
+              ),
+            );
+            yield* fs.makeDirectory(path.dirname(folder), { recursive: true, mode: 0o700 }).pipe(
+              Effect.mapError((cause) =>
+                CardWorktreeFailed.make({
+                  operation: "checkout",
+                  reason: { _tag: "GitFailed", exitCode: null },
+                  cause,
+                }),
+              ),
+            );
+            yield* expect("checkout", repository, ["worktree", "add", "--detach", folder, head]);
+            return {
+              goalInstanceId: goal.goalInstanceId,
+              cardId: goalCheckoutFolder,
+              repository,
+              branch: goalBranchName(goal.goalInstanceId),
+              path: folder,
+              toolRoot: prefix.length === 0 ? folder : path.join(folder, prefix),
+              worktreesBase: base,
+            } satisfies CardWorktree;
+          }),
+        ),
+        (checkout) =>
+          expect("checkout", checkout.repository, [
+            "worktree",
+            "remove",
+            "--force",
+            checkout.path,
+          ]).pipe(
+            Effect.catchTag("CardWorktreeFailed", (failure) =>
+              Effect.logWarning("Goal checkout was not removed", { reason: failure.reason }),
+            ),
+          ),
+      ),
+
+    /**
+     * Pushes the Goal branch to `origin` under its own name, for a pull request a person asked for.
+     * The exit code is returned as observed; a push is never repeated here.
+     */
+    pushGoalBranch: Effect.fn("CardWorktrees.pushGoalBranch")(function* (goal: GoalRef) {
+      yield* checkIds("push", [goal.goalInstanceId]);
+      const { repository } = yield* repositoryOf("push", goal.projectRoot);
+      const branch = `refs/heads/${goalBranchName(goal.goalInstanceId)}`;
+      const pushed = yield* run("push", repository, ["push", "origin", `${branch}:${branch}`]).pipe(
+        Effect.uninterruptible,
+      );
+      return pushed.exitCode === 0;
+    }),
   };
 });
+
+export { goalBranchName };
 
 /** Card worktrees and Goal branches of kanban execution. Owner process only. */
 export class CardWorktrees extends Context.Service<

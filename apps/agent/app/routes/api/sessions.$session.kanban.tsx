@@ -1,6 +1,7 @@
 import { Effect, Option, Result, Schema } from "effect";
 import {
   AppEvents,
+  GoalPriority,
   KanbanBoardActions,
   KanbanOrchestrator,
   SessionLeases,
@@ -14,6 +15,8 @@ import type { Route } from "./+types/sessions.$session.kanban";
 const KanbanAction = Schema.Union([
   Schema.TaggedStruct("Start", {}),
   Schema.TaggedStruct("Requeue", { cardId: Schema.String }),
+  Schema.TaggedStruct("SetPriority", { priority: GoalPriority }),
+  Schema.TaggedStruct("SetDependencies", { dependsOn: Schema.Array(Schema.String) }),
 ]);
 
 const sessionNotFound = () =>
@@ -69,10 +72,27 @@ export function action({ request, params }: Route.ActionArgs) {
           events.publishSession(params.session, "run-state");
           return Response.json({ requeued });
         }
+        case "SetPriority": {
+          yield* (yield* KanbanBoardActions).setPriority(params.session, body.success.priority);
+          events.publishSession(params.session, "run-state");
+          return Response.json({ priority: body.success.priority });
+        }
+        case "SetDependencies": {
+          const dependsOn = yield* (yield* KanbanBoardActions).setDependencies(
+            params.session,
+            body.success.dependsOn,
+          );
+          events.publishSession(params.session, "run-state");
+          return Response.json({ dependsOn });
+        }
       }
     }).pipe(
       Effect.catchTags({
         SessionNotFound: sessionNotFound,
+        KanbanActionRefused: (refused) =>
+          Effect.succeed(Response.json({ error: refused.reason }, { status: 409 })),
+        GoalScheduleRefused: (refused) =>
+          Effect.succeed(Response.json({ error: refused.reason }, { status: 409 })),
         KanbanStartRefused: (refused) =>
           Effect.succeed(Response.json({ error: refused.reason }, { status: 409 })),
         BoardEditRefused: (refused) =>

@@ -1,5 +1,5 @@
 import { Context, type Effect } from "effect";
-import type { PlanStep } from "../workflow/workflow.ts";
+import type { GoalArtifact, PlanStep } from "../workflow/workflow.ts";
 import type { KanbanStorageFailed } from "./card-attempts.ts";
 import type { CardWorktree } from "./worktree.ts";
 
@@ -70,3 +70,23 @@ export class CardVerifier extends Context.Service<
   CardVerifier,
   { readonly verify: (input: CardVerification) => Effect.Effect<CardVerdict> }
 >()("memory-agent/kanban/card-agent/CardVerifier") {}
+
+/** The Goal branch as a whole, after every card is in it. */
+export interface GoalVerification {
+  readonly sessionId: string;
+  readonly projectId: string;
+  readonly goalInstanceId: string;
+  readonly goal: GoalArtifact;
+  readonly cards: readonly PlanStep[];
+  /** A detached checkout of the Goal branch commit being checked. */
+  readonly checkout: CardWorktree;
+}
+
+/**
+ * The Goal-level integration check before the Goal branch merges into the user's branch. It runs
+ * again for every new Goal branch commit, such as after the user's branch was taken in.
+ */
+export class GoalVerifier extends Context.Service<
+  GoalVerifier,
+  { readonly verify: (input: GoalVerification) => Effect.Effect<CardVerdict> }
+>()("memory-agent/kanban/card-agent/GoalVerifier") {}

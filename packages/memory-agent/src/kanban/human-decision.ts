@@ -37,10 +37,51 @@ export const DecisionKind = Schema.Union([
   }),
   /** Every attempt of the card failed. */
   Schema.TaggedStruct("RetryExhausted", { attempts: Schema.Int }),
-  /** The Goal would merge into a protected branch, which is never automatic. */
-  Schema.TaggedStruct("ProtectedBranchMerge", { targetBranch: Schema.String }),
+  /**
+   * The Goal would merge into a protected branch, which is never automatic. A pull request is
+   * offered only when the GitHub CLI was found when the Goal asked.
+   */
+  Schema.TaggedStruct("ProtectedBranchMerge", {
+    targetBranch: Schema.String,
+    prAvailable: Schema.Boolean,
+  }),
+  /** Merging the user's branch into the Goal branch conflicted in these files. */
+  Schema.TaggedStruct("MergeConflict", {
+    targetBranch: Schema.String,
+    files: Schema.Array(Schema.String),
+  }),
+  /**
+   * The card's expected files overlap a card another Goal finished but has not merged yet; the
+   * scheduler cannot tell which Goal should go first.
+   */
+  Schema.TaggedStruct("FileOverlap", {
+    otherGoalInstanceId: Schema.String,
+    otherCardId: Schema.String,
+    files: Schema.Array(Schema.String),
+  }),
 ]);
 export type DecisionKind = typeof DecisionKind.Type;
+
+/**
+ * The card id of Goal-level requests. They are about the Goal's merge into the user's branch, not
+ * a card, so they move no card. A worktree card id cannot start with `@`.
+ */
+export const goalDecisionCardId = "@goal";
+
+/** Whether a request kind is about one card or the whole Goal. */
+export const decisionSubject = (kind: DecisionKind): "card" | "goal" => {
+  switch (kind._tag) {
+    case "UncertainSideEffect":
+    case "IntegrationConflict":
+    case "ImpactUnclear":
+    case "RetryExhausted":
+    case "FileOverlap":
+      return "card";
+    case "ProtectedBranchMerge":
+    case "MergeConflict":
+      return "goal";
+  }
+};
 
 /** A person's answer; its tag must be the request's kind. */
 export const DecisionAnswer = Schema.Union([
@@ -57,27 +98,32 @@ export const DecisionAnswer = Schema.Union([
   Schema.TaggedStruct("ProtectedBranchMerge", {
     choice: Schema.Literals(["create_pr", "manual_merge"]),
   }),
+  Schema.TaggedStruct("MergeConflict", { choice: Schema.Literals(["resolved", "stop"]) }),
+  Schema.TaggedStruct("FileOverlap", { choice: Schema.Literals(["wait", "proceed"]) }),
 ]);
 export type DecisionAnswer = typeof DecisionAnswer.Type;
 
 /**
- * Each choice and the card status it leads to. The orchestrator reads the answer itself for what
- * to do next (for example `continue` and `retry` both make the card ready again).
+ * Each choice and the card status it leads to; Goal-level choices move no card. The orchestrator
+ * reads the answer itself for what to do next (for example `continue` and `retry` both make the
+ * card ready again).
  */
 export const decisionChoices = {
   UncertainSideEffect: { continue: "ready", retry: "ready", stop: "blocked" },
   IntegrationConflict: { resolved: "verify", rework: "ready", stop: "blocked" },
   ImpactUnclear: { continue: "ready", replace: "blocked", stop: "blocked" },
   RetryExhausted: { requeue: "ready", stop: "blocked" },
-  ProtectedBranchMerge: { create_pr: "ready", manual_merge: "done" },
+  ProtectedBranchMerge: { create_pr: null, manual_merge: null },
+  MergeConflict: { resolved: null, stop: null },
+  FileOverlap: { wait: "ready", proceed: "ready" },
 } as const satisfies {
   readonly [Tag in DecisionAnswer["_tag"]]: Record<
     Extract<DecisionAnswer, { readonly _tag: Tag }>["choice"],
-    CardStatus
+    CardStatus | null
   >;
 };
 
-export const answeredCardStatus = (answer: DecisionAnswer): CardStatus => {
+export const answeredCardStatus = (answer: DecisionAnswer): CardStatus | null => {
   switch (answer._tag) {
     case "UncertainSideEffect":
       return decisionChoices.UncertainSideEffect[answer.choice];
@@ -89,6 +135,10 @@ export const answeredCardStatus = (answer: DecisionAnswer): CardStatus => {
       return decisionChoices.RetryExhausted[answer.choice];
     case "ProtectedBranchMerge":
       return decisionChoices.ProtectedBranchMerge[answer.choice];
+    case "MergeConflict":
+      return decisionChoices.MergeConflict[answer.choice];
+    case "FileOverlap":
+      return decisionChoices.FileOverlap[answer.choice];
   }
 };
 
@@ -188,12 +238,16 @@ const DecisionAnswered = DurableDeferred.make("HumanDecision/Answer", { success:
 
 /**
  * Moves the answered card as the user. A card that left `human_decision`, or a Goal that was
- * replaced meanwhile, keeps the answer but moves nothing.
+ * replaced meanwhile, keeps the answer but moves nothing; a Goal-level answer has no card.
  */
 const applyAnswer = (payload: HumanDecisionPayload, answer: DecisionAnswer) =>
   Effect.gen(function* () {
     const workflows = yield* Workflows;
-    if ((yield* workflows.goalInstanceId(payload.sessionId)) !== payload.goalInstanceId)
+    const to = answeredCardStatus(answer);
+    if (
+      to === null ||
+      (yield* workflows.goalInstanceId(payload.sessionId)) !== payload.goalInstanceId
+    )
       return false;
     return yield* workflows
       .transitionCard(
@@ -201,7 +255,7 @@ const applyAnswer = (payload: HumanDecisionPayload, answer: DecisionAnswer) =>
         {
           cardId: payload.cardId,
           from: "human_decision",
-          to: answeredCardStatus(answer),
+          to,
           detail: `card ${payload.cardId} decided: ${answer.choice}`,
         },
         { _tag: "User" },
@@ -235,6 +289,19 @@ const decodeSessions = EffectFunction.flow(
   Schema.decodeUnknownResult(Schema.Array(SessionRow)),
   Result.getOrThrow,
 );
+
+/** An answer must be for the request's kind; a pull request needs the GitHub CLI. */
+const answerFits = (kind: DecisionKind, answer: DecisionAnswer) => {
+  switch (kind._tag) {
+    case "ProtectedBranchMerge":
+      return (
+        answer._tag === "ProtectedBranchMerge" &&
+        (answer.choice !== "create_pr" || kind.prAvailable)
+      );
+    default:
+      return kind._tag === answer._tag;
+  }
+};
 
 const sameAnswer = (left: DecisionAnswer, right: DecisionAnswer) =>
   left._tag === right._tag && left.choice === right.choice;
@@ -407,22 +474,31 @@ const make = Effect.gen(function* () {
         if (Option.isSome(existing)) return view(existing.value.execution, existing.value.payload);
         if ((yield* pointer(input.sessionId)) !== input.goalInstanceId)
           return yield* HumanDecisionRefused.make({ reason: "goal_superseded" });
-        const card = (yield* workflows.get(input.sessionId)).plan?.steps.find(
-          (step) => step.id === input.cardId,
-        );
-        if (card === undefined) return yield* HumanDecisionRefused.make({ reason: "card_missing" });
-        // The card moves first: a wait never exists for a card the orchestrator still runs.
-        if (card.status !== "human_decision")
-          yield* workflows.transitionCard(
-            input.sessionId,
-            {
-              cardId: input.cardId,
-              from: card.status,
-              to: "human_decision",
-              detail: `card ${input.cardId} waits for a decision: ${input.kind._tag}`,
-            },
-            input.author,
-          );
+        switch (decisionSubject(input.kind)) {
+          case "goal":
+            if (input.cardId !== goalDecisionCardId)
+              return yield* HumanDecisionRefused.make({ reason: "request_mismatch" });
+            break;
+          case "card": {
+            const card = (yield* workflows.get(input.sessionId)).plan?.steps.find(
+              (step) => step.id === input.cardId,
+            );
+            if (card === undefined)
+              return yield* HumanDecisionRefused.make({ reason: "card_missing" });
+            // The card moves first: a wait never exists for a card the orchestrator still runs.
+            if (card.status !== "human_decision")
+              yield* workflows.transitionCard(
+                input.sessionId,
+                {
+                  cardId: input.cardId,
+                  from: card.status,
+                  to: "human_decision",
+                  detail: `card ${input.cardId} waits for a decision: ${input.kind._tag}`,
+                },
+                input.author,
+              );
+          }
+        }
         yield* provideEngine(HumanDecisionExecution.execute(payload, { discard: true }));
         events.publishSession(input.sessionId, "run-state");
         // A concurrent request with the same key may have admitted first; its payload wins.
@@ -448,7 +524,7 @@ const make = Effect.gen(function* () {
           payload.cardId !== input.cardId
         )
           return yield* HumanDecisionRefused.make({ reason: "request_mismatch" });
-        if (payload.kind._tag !== input.answer._tag)
+        if (!answerFits(payload.kind, input.answer))
           return yield* HumanDecisionRefused.make({ reason: "answer_invalid" });
         const settle = Effect.gen(function* () {
           const stored = storedAnswer(execution.executionId);
@@ -547,7 +623,9 @@ const make = Effect.gen(function* () {
         return requests.map((request): DecisionInboxItem => ({
           ...request,
           sessionTitle: titles.get(request.sessionId) ?? null,
-          cardTitle: cardTitles.get(request.sessionId)?.get(request.cardId) ?? request.cardId,
+          cardTitle:
+            cardTitles.get(request.sessionId)?.get(request.cardId) ??
+            (request.cardId === goalDecisionCardId ? "Goal" : request.cardId),
         }));
       }),
   };

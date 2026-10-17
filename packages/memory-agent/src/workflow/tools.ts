@@ -16,6 +16,7 @@ import {
 import { toToolSchema } from "../tools/schema.ts";
 import type { ResolvedRules } from "./rules.ts";
 import { WorkflowBlocker, WorkflowExecution } from "./execution.ts";
+import { HumanDecisions } from "../kanban/human-decision.ts";
 import { stepProgressStatus, type BoardAuthor } from "./card.ts";
 import {
   planDependencyIssues,
@@ -36,7 +37,7 @@ const exposeProgressRefusal = <A, R>(effect: Effect.Effect<A, WorkflowProgressRe
 
 const make = Effect.gen(function* () {
   const events = yield* AppEvents;
-  const runtime = yield* Effect.context<Workflows | WorkflowExecution>();
+  const runtime = yield* Effect.context<Workflows | WorkflowExecution | HumanDecisions>();
   const run = Effect.runPromiseWith(runtime);
 
   return {
@@ -77,6 +78,8 @@ const make = Effect.gen(function* () {
               };
             }
             const state = yield* workflows.startNewGoal(sessionId, input);
+            // The replaced Goal's waits for people end with it.
+            yield* (yield* HumanDecisions).closeSuperseded(sessionId);
             const goalInstanceId = yield* workflows.goalInstanceId(sessionId);
             return { phase: state.phase, goal: state.goal, plan: state.plan, goalInstanceId };
           }).pipe(

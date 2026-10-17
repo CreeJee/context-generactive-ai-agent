@@ -14,7 +14,6 @@ import {
   Struct,
 } from "effect";
 import { WorkflowEngine } from "effect/workflow";
-import { KanbanSettings } from "../config/kanban-settings.ts";
 import { AppEvents } from "../events/app-events.ts";
 import { Projects } from "../projects/projects.ts";
 import { Sessions } from "../sessions/sessions.ts";
@@ -39,6 +38,9 @@ import {
   type DecisionKind,
   type HumanDecisionRequest,
 } from "./human-decision.ts";
+import { GoalSchedules } from "./goal-schedules.ts";
+import { GoalMerges } from "./merge-queue.ts";
+import { overlappingBoundaries, ProjectScheduler } from "./scheduler.ts";
 
 /**
  * The Goal orchestrator loop of a kanban board (docs/kanban-orchestration.md "오케스트레이터
@@ -57,6 +59,9 @@ export const KanbanAttentionReason = Schema.Literals([
   "replan_requested",
   "change_requested",
   "cards_done",
+  "file_overlap",
+  "goal_unverified",
+  "upstream_regressed",
 ]);
 export type KanbanAttentionReason = typeof KanbanAttentionReason.Type;
 
@@ -95,14 +100,7 @@ const failureStep = (ladder: CardLadder, backoff: Duration.Duration): FailureSte
 
 /** Two cards' expected files overlap when one boundary is the other or lies below it. */
 const boundariesOverlap = (left: PlanStep, right: PlanStep) =>
-  (left.boundaries ?? []).some((a) =>
-    (right.boundaries ?? []).some(
-      (b) =>
-        a === b ||
-        a.startsWith(`${b.replace(/\/$/u, "")}/`) ||
-        b.startsWith(`${a.replace(/\/$/u, "")}/`),
-    ),
-  );
+  overlappingBoundaries(left, right).length > 0;
 
 export interface KanbanOrchestratorOptions {
   /** Longest wait between looks at a board when nothing in this process woke it. */
@@ -133,12 +131,14 @@ const make = (options: KanbanOrchestratorOptions) =>
     const verifier = yield* CardVerifier;
     const runs = yield* CardRuns;
     const items = yield* PersistedQueueItems;
-    const settings = yield* KanbanSettings;
     const sessions = yield* Sessions;
     const projects = yield* Projects;
     const engine = yield* WorkflowEngine.WorkflowEngine;
     const events = yield* AppEvents;
     const decisions = yield* HumanDecisions;
+    const scheduler = yield* ProjectScheduler;
+    const merges = yield* GoalMerges;
+    const schedules = yield* GoalSchedules;
     const pollInterval = Duration.fromInputUnsafe(options.pollInterval ?? Duration.seconds(5));
     const backoff = Duration.fromInputUnsafe(options.backoff ?? Duration.minutes(2));
     const loops = yield* FiberMap.make<string>();
@@ -149,6 +149,11 @@ const make = (options: KanbanOrchestratorOptions) =>
     // Looks at boards and requeues take turns, so neither acts on a dead letter the other is
     // settling. Neither waits on an agent or verifier inside it.
     const looking = yield* Semaphore.make(1);
+    // The scheduler wakes boards whose share of the slots, dependencies or merges changed.
+    yield* scheduler.wakeups.pipe(
+      Stream.runForEach((goalInstanceId) => PubSub.publish(pokes, goalInstanceId)),
+      Effect.forkScoped,
+    );
 
     const cardRef = (goal: KanbanGoal, cardId: string): CardRef => ({
       projectRoot: goal.projectRoot,
@@ -635,7 +640,12 @@ const make = (options: KanbanOrchestratorOptions) =>
             case "stop":
               return Effect.void;
           }
+        // The answer moved the card back to ready; the assignment reads the choice from the request.
+        case "FileOverlap":
+          return resume(null);
+        // Goal-level answers are the merge queue's to follow.
         case "ProtectedBranchMerge":
+        case "MergeConflict":
           return Effect.void;
       }
     };
@@ -704,6 +714,8 @@ const make = (options: KanbanOrchestratorOptions) =>
         // people's waits close.
         yield* attempts.stopGoal(goalInstanceId);
         yield* decisions.closeSuperseded(goal.sessionId);
+        yield* scheduler.forget(goalInstanceId);
+        yield* scheduler.clearNotices(goalInstanceId);
         return "stopped" as const;
       }
       let state = yield* workflows.get(goal.sessionId);
@@ -763,12 +775,14 @@ const make = (options: KanbanOrchestratorOptions) =>
           yield* startIntegration(goal, step.id, "");
 
       const executing = state.phase === "execute" && state.plan?.status === "executing";
-      if (executing && goal.hold === null) {
+      // A Goal waiting for another Goal's merge takes no slots; its cards stay where they are.
+      const waitingOn = yield* scheduler.waitingOn(goalInstanceId);
+      yield* scheduler.clearNotices(goalInstanceId);
+      const planned: PlanStep[] = [];
+      if (executing && goal.hold === null && waitingOn.length === 0) {
         const busy = new Set(
           (yield* attempts.pending(goalInstanceId)).map((attempt) => attempt.cardId),
         );
-        const limit = goal.mode === "sequential" ? 1 : (yield* settings.concurrency).effective;
-        let slots = limit - busy.size;
         const now = yield* Clock.currentTimeMillis;
         const working = steps.filter((step) => busy.has(step.id) || step.status === "verify");
         // A card a person or a restart left in_progress without an attempt continues first.
@@ -780,25 +794,82 @@ const make = (options: KanbanOrchestratorOptions) =>
             (ladders.get(step.id)?.notBefore ?? 0) <= now,
         );
         for (const step of [...orphans, ...ready]) {
-          if (slots <= 0) break;
           // Expected files that overlap a working card wait for it; this is a hint, not a lock.
-          if (working.some((other) => other.id !== step.id && boundariesOverlap(step, other)))
+          if (
+            [...working, ...planned].some(
+              (other) => other.id !== step.id && boundariesOverlap(step, other),
+            )
+          )
             continue;
-          const started =
-            step.status === "in_progress" ||
-            (yield* move(goal, step.id, "ready", "in_progress", `card ${step.id} assigned`));
-          if (!started) continue;
-          yield* offer(goal, state, step);
-          working.push(step);
-          slots -= 1;
+          const overlap = yield* scheduler.crossGoalOverlap(goal, step);
+          switch (overlap._tag) {
+            case "None":
+              planned.push(step);
+              break;
+            // Another Goal's running card goes first; both boards hear about it.
+            case "Running":
+              yield* scheduler.notice(goalInstanceId, step.id, overlap);
+              break;
+            case "Waiting":
+              break;
+            // Another Goal finished these files but has not merged: a person picks the order.
+            case "Unmerged":
+              yield* askPerson(
+                goal,
+                step.id,
+                step.status,
+                `file_overlap:${overlap.otherGoalInstanceId}`,
+                {
+                  _tag: "FileOverlap",
+                  otherGoalInstanceId: overlap.otherGoalInstanceId,
+                  otherCardId: overlap.otherCardId,
+                  files: overlap.files,
+                },
+              );
+              break;
+          }
         }
       }
+      // Every look reports what it wants, so the scheduler can share the slots among the Goals.
+      const granted = yield* scheduler.grant(goal, planned.length);
+      for (const step of planned.slice(0, granted)) {
+        const started =
+          step.status === "in_progress" ||
+          (yield* move(goal, step.id, "ready", "in_progress", `card ${step.id} assigned`));
+        if (started) yield* offer(goal, state, step);
+      }
+
+      // Every card is done: the merge queue takes the Goal into its target branch.
+      const schedule = yield* schedules.get(goalInstanceId);
+      if (
+        executing &&
+        goal.hold === null &&
+        steps.length > 0 &&
+        steps.every((step) => step.status === "done")
+      )
+        yield* merges.offer(goal);
+      if (Option.exists(schedule, (found) => found.upstreamPending))
+        yield* merges.takeUpstream(goal);
+      if (Option.exists(schedule, (found) => found.merge?._tag === "VerifyFailed"))
+        reasons.push("goal_unverified");
+      if (
+        steps.some(
+          (step) =>
+            step.status === "done" &&
+            ladders.get(step.id)?.reason?.startsWith("upstream_regressed") === true,
+        )
+      )
+        reasons.push("upstream_regressed");
+      const notices = yield* scheduler.notices(goalInstanceId);
+      if (notices.length > 0) reasons.push("file_overlap");
+
       // The model hears about a situation once; a later look finding the same one stays quiet.
       const situation = [
         reasons.join(","),
         goal.hold?.toVersion ?? "",
         replanning.join(","),
         requests,
+        notices.join(","),
       ].join("|");
       const previous = yield* Ref.getAndUpdate(announced, (known) => ({
         ...known,
@@ -901,6 +972,20 @@ const make = (options: KanbanOrchestratorOptions) =>
                 : Effect.fail(KanbanStartRefused.make({ reason: "worktree_unavailable" })),
             ),
           );
+        // The Goal merges into the branch the user had checked out when its board started.
+        const targetBranch =
+          mode === "worktree"
+            ? Option.getOrNull(
+                yield* worktrees
+                  .currentBranch(project.root)
+                  .pipe(
+                    Effect.catchTag("CardWorktreeFailed", () =>
+                      Effect.succeed(Option.none<string>()),
+                    ),
+                  ),
+              )
+            : null;
+        yield* schedules.register({ goalInstanceId, projectId: project.id, targetBranch });
         yield* attempts.registerGoal({
           goalInstanceId,
           sessionId,

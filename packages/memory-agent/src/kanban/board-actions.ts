@@ -13,6 +13,9 @@ import { cardQueueName } from "./card-queue.ts";
 import { HumanDecisions, type DecisionCloseReason } from "./human-decision.ts";
 import { KanbanOrchestrator } from "./orchestrator.ts";
 import { CardWorktrees } from "./worktree.ts";
+import { Sessions } from "../sessions/sessions.ts";
+import { GoalSchedules, type GoalMergeState, type GoalPriority } from "./goal-schedules.ts";
+import { ProjectScheduler } from "./scheduler.ts";
 
 /**
  * What the orchestrator model does on a kanban board (docs/kanban-orchestration.md "수정 권한",
@@ -74,11 +77,34 @@ export interface KanbanCardView {
   readonly requeueable: boolean;
 }
 
+/** Another kanban Goal of the project, as a Goal this one can wait for. */
+export interface KanbanGoalOption {
+  readonly goalInstanceId: string;
+  readonly sessionId: string;
+  readonly sessionTitle: string | null;
+  readonly statement: string | null;
+  readonly merge: GoalMergeState | null;
+}
+
+/** How the project scheduler treats the board's Goal. */
+export interface KanbanScheduleView {
+  readonly priority: GoalPriority;
+  /** The branch the Goal merges into; none when the board started on a detached HEAD. */
+  readonly targetBranch: string | null;
+  readonly dependsOn: readonly string[];
+  /** The Goals it depends on that have not merged yet; while any remain it takes no slots. */
+  readonly waitingOn: readonly string[];
+  readonly merge: GoalMergeState | null;
+  readonly upstreamPending: boolean;
+  readonly otherGoals: readonly KanbanGoalOption[];
+}
+
 export interface KanbanBoardView {
   readonly goalInstanceId: string;
   readonly mode: KanbanMode;
   readonly goalChange: AssignmentHold | null;
   readonly cards: readonly KanbanCardView[];
+  readonly schedule: KanbanScheduleView | null;
 }
 
 /** A card attempt is running or waiting in the queue while the card is in these columns. */
@@ -96,8 +122,50 @@ const make = Effect.gen(function* () {
   const orchestrator = yield* KanbanOrchestrator;
   const worktrees = yield* CardWorktrees;
   const decisions = yield* HumanDecisions;
+  const schedules = yield* GoalSchedules;
+  const scheduler = yield* ProjectScheduler;
+  const sessions = yield* Sessions;
 
   const refuse = (reason: KanbanActionRefused["reason"]) => KanbanActionRefused.make({ reason });
+
+  /** The Goal's schedule with the project's other kanban Goals it may wait for. */
+  const scheduleView = Effect.fnUntraced(function* (goal: KanbanGoal) {
+    const found = yield* schedules.get(goal.goalInstanceId);
+    if (Option.isNone(found)) return null;
+    const schedule = found.value;
+    const edges = yield* schedules.edges(schedule.projectId);
+    const others = yield* Effect.forEach(
+      (yield* schedules.forProject(schedule.projectId)).filter(
+        (other) => other.goalInstanceId !== goal.goalInstanceId,
+      ),
+      Effect.fnUntraced(function* (other) {
+        const kanban = yield* attempts.goal(other.goalInstanceId);
+        if (Option.isNone(kanban)) return [];
+        const sessionId = kanban.value.sessionId;
+        // A Goal its conversation replaced is not one to wait for.
+        if ((yield* workflows.goalInstanceId(sessionId)) !== other.goalInstanceId) return [];
+        const session = yield* sessions.get(sessionId).pipe(Effect.option);
+        return [
+          {
+            goalInstanceId: other.goalInstanceId,
+            sessionId,
+            sessionTitle: Option.getOrNull(Option.map(session, (s) => s.title ?? null)),
+            statement: (yield* workflows.get(sessionId)).goal?.statement ?? null,
+            merge: other.merge,
+          } satisfies KanbanGoalOption,
+        ];
+      }),
+    );
+    return {
+      priority: schedule.priority,
+      targetBranch: schedule.targetBranch,
+      dependsOn: edges.get(goal.goalInstanceId) ?? [],
+      waitingOn: yield* scheduler.waitingOn(goal.goalInstanceId),
+      merge: schedule.merge,
+      upstreamPending: schedule.upstreamPending,
+      otherGoals: others.flat(),
+    } satisfies KanbanScheduleView;
+  });
 
   /** The board the session's current Goal instance runs, with the card the call is about. */
   const board = Effect.fnUntraced(function* (sessionId: string) {
@@ -454,7 +522,34 @@ const make = Effect.gen(function* () {
           requeueable: card.status === "blocked" && dead.has(card.id),
         })),
       );
-      return Option.some<KanbanBoardView>({ goalInstanceId, mode, goalChange: hold, cards });
+      return Option.some<KanbanBoardView>({
+        goalInstanceId,
+        mode,
+        goalChange: hold,
+        cards,
+        schedule: yield* scheduleView(goal.value),
+      });
+    }),
+
+    /** Sets how the Goal shares card slots with the project's other Goals. */
+    setPriority: Effect.fn("KanbanBoardActions.setPriority")(function* (
+      sessionId: string,
+      priority: GoalPriority,
+    ) {
+      const goal = yield* board(sessionId);
+      yield* scheduler.setPriority(goal.goalInstanceId, priority);
+    }),
+
+    /**
+     * Sets the Goals of the project this Goal waits for; it takes no slots until they merge. An
+     * empty list lifts the wait. A cycle is refused.
+     */
+    setDependencies: Effect.fn("KanbanBoardActions.setDependencies")(function* (
+      sessionId: string,
+      dependsOn: readonly string[],
+    ) {
+      const goal = yield* board(sessionId);
+      return yield* scheduler.setDependencies(goal.goalInstanceId, dependsOn);
     }),
 
     /** Puts a dead-lettered card back on the queue. */

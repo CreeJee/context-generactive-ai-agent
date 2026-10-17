@@ -412,6 +412,7 @@ export {
   HumanDecisions,
   answeredCardStatus,
   decisionChoices,
+  goalDecisionCardId,
   type DecisionAnswerInput,
   type DecisionCloseScope,
   type DecisionInboxItem,
@@ -425,7 +426,18 @@ export {
   KanbanBoardActions,
   type KanbanBoardView,
   type KanbanCardView,
+  type KanbanGoalOption,
+  type KanbanScheduleView,
 } from "./kanban/board-actions.ts";
+export {
+  GoalMergeState,
+  GoalPriority,
+  GoalScheduleRefused,
+  GoalSchedules,
+  ProtectedBranches,
+} from "./kanban/goal-schedules.ts";
+export { KanbanSettings } from "./config/kanban-settings.ts";
+export { KanbanConcurrency } from "./config/global-config.ts";
 export { PlanDependenciesRejected, type PlanDependencyIssue } from "./workflow/plan-schedule.ts";
 export {
   RuleSource,

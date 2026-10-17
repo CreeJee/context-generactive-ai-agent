@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { DateTime, Effect, FileSystem, Layer, Option, Path, Schedule } from "effect";
+import { DateTime, Effect, FileSystem, Layer, Option, Path, Schedule, type Scope } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { GlobalConfig } from "../config/global-config.ts";
 import { KanbanSettings } from "../config/kanban-settings.ts";
@@ -11,9 +11,16 @@ import { canonicalPathEffect } from "../files/paths.ts";
 import {
   CardAgent,
   CardVerifier,
+  GoalVerifier,
   type CardAgentOutcome,
   type CardAgentRun,
+  type CardVerdict,
+  type CardVerification,
+  type GoalVerification,
 } from "../kanban/card-agent.ts";
+import { GoalSchedules } from "../kanban/goal-schedules.ts";
+import { GoalMerges } from "../kanban/merge-queue.ts";
+import { ProjectScheduler } from "../kanban/scheduler.ts";
 import { CardAttempts } from "../kanban/card-attempts.ts";
 import { HumanDecisions } from "../kanban/human-decision.ts";
 import {
@@ -33,6 +40,7 @@ import { workflowRunBindings } from "../workflow/run-bindings.ts";
 import { Workflows, type PlanStep, type UpdatePlan } from "../workflow/workflow.ts";
 import { KanbanBoardActions } from "../kanban/board-actions.ts";
 import { KanbanOrchestrator } from "../kanban/orchestrator.ts";
+import { boardOps } from "../kanban/board-ops.ts";
 
 /**
  * Kanban test owners: the card queue, its workflow engine and store over one SQLite file, with
@@ -95,6 +103,7 @@ const kanbanOwnerBase = (fixture: KanbanFixture, cores: number) =>
         HumanDecisions.layer,
         CardAttempts.layer,
         CardRuns.layer,
+        GoalSchedules.layer,
         CardWorktrees.layer(fixture.worktrees),
         Sessions.layer.pipe(Layer.provideMerge(Projects.layer)),
         AppEvents.layer,
@@ -106,20 +115,83 @@ const kanbanOwnerBase = (fixture: KanbanFixture, cores: number) =>
     Layer.provideMerge(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
   );
 
-/** An owner with the orchestrator loop and its board actions; looks happen every 50ms. */
+/** A Goal-level check that passes every Goal branch. */
+export const passingGoalVerifier = Layer.succeed(
+  GoalVerifier,
+  GoalVerifier.of({
+    verify: () => Effect.succeed({ _tag: "Passed", evidence: ["goal verified"] }),
+  }),
+);
+
+/**
+ * An owner with the orchestrator loop, the project scheduler, the merge queue and the board
+ * actions; looks happen every 50ms.
+ */
 export const kanbanBoardOwner = (owner: {
   readonly fixture: KanbanFixture;
   readonly agent: Layer.Layer<CardAgent>;
   readonly verifier: Layer.Layer<CardVerifier>;
+  readonly goalVerifier?: Layer.Layer<GoalVerifier>;
   readonly cores?: number;
 }) =>
   KanbanBoardActions.layer.pipe(
     Layer.provideMerge(
       KanbanOrchestrator.layer({ pollInterval: "50 millis", backoff: "50 millis" }),
     ),
+    Layer.provideMerge(GoalMerges.layer),
+    Layer.provideMerge(ProjectScheduler.layer),
     Layer.provideMerge(owner.verifier),
+    Layer.provideMerge(owner.goalVerifier ?? passingGoalVerifier),
     Layer.provideMerge(kanbanOwner(owner)),
   );
+
+export type KanbanBoardOwner = Layer.Success<ReturnType<typeof kanbanBoardOwner>>;
+
+/**
+ * Opens a board owner in `scope` with a scripted agent and verifiers; returns how to run effects
+ * in it. Verifiers pass unless told otherwise.
+ */
+export const openKanbanOwner = Effect.fnUntraced(function* (
+  fixture: KanbanFixture,
+  scope: Scope.Scope,
+  options: {
+    readonly agent: (run: CardAgentRun) => Effect.Effect<CardAgentOutcome>;
+    readonly verify?: (input: CardVerification) => Effect.Effect<CardVerdict>;
+    readonly verifyGoal?: (input: GoalVerification) => Effect.Effect<CardVerdict>;
+    readonly cores?: number;
+  },
+) {
+  return yield* Effect.map(
+    Layer.buildWithScope(
+      kanbanBoardOwner({
+        fixture,
+        agent: scriptedAgent(options.agent),
+        verifier: Layer.succeed(
+          CardVerifier,
+          CardVerifier.of({
+            verify:
+              options.verify ??
+              ((input) =>
+                Effect.succeed({ _tag: "Passed", evidence: [`verified ${input.card.id}`] })),
+          }),
+        ),
+        goalVerifier: Layer.succeed(
+          GoalVerifier,
+          GoalVerifier.of({
+            verify:
+              options.verifyGoal ??
+              (() => Effect.succeed({ _tag: "Passed", evidence: ["goal verified"] })),
+          }),
+        ),
+        cores: options.cores ?? 2,
+      }),
+      scope,
+    ),
+    (context) =>
+      <A, E>(effect: Effect.Effect<A, E, KanbanBoardOwner>) =>
+        Effect.provideContext(effect, context),
+  );
+});
 
 /** Waits until the board's cards satisfy `ready`, checking as the test's own fiber. */
 export const waitForCards = Effect.fn("waitForCards")(function* (
@@ -169,8 +241,22 @@ export const goalInput = {
 export const executingPlan = Effect.fn("executingPlan")(function* (
   fixture: KanbanFixture,
   steps: UpdatePlan["steps"],
+  boundaries: Readonly<Record<string, readonly string[]>> = {},
 ) {
   const project = yield* (yield* Projects).add(fixture.project);
+  return yield* executingSession(project.id, steps, boundaries);
+});
+
+/**
+ * Another session of an existing project executing a Plan of the given cards. `boundaries` gives
+ * cards their expected files by card id.
+ */
+export const executingSession = Effect.fn("executingSession")(function* (
+  projectId: string,
+  steps: UpdatePlan["steps"],
+  boundaries: Readonly<Record<string, readonly string[]>> = {},
+) {
+  const project = { id: projectId };
   const session = yield* (yield* Sessions).create(project.id);
   const workflows = yield* Workflows;
   yield* workflows.updateGoal(session.id, goalInput);
@@ -181,6 +267,9 @@ export const executingPlan = Effect.fn("executingPlan")(function* (
     openQuestions: [],
     status: "ready",
   });
+  const ops = boardOps(workflows);
+  for (const [cardId, files] of Object.entries(boundaries))
+    yield* ops.editCard(session.id, cardId, { boundaries: files }, { _tag: "User" });
   yield* workflows.setPhase(session.id, "execute");
   const goalInstanceId = Option.getOrThrow(
     Option.fromNullishOr(yield* workflows.goalInstanceId(session.id)),

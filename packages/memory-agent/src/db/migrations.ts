@@ -1670,6 +1670,38 @@ export const migrations: readonly string[] = [
   );
   CREATE INDEX kanban_decision_followups_goal ON kanban_decision_followups(goal_instance_id);
   `,
+  `
+  -- How the project scheduler treats a kanban Goal: the user's priority, the branch the Goal merges
+  -- into (checked out when the board started; NULL on a detached HEAD), a pending upstream change to
+  -- take in, and where its merge stands. The verified head is the Goal branch commit that last
+  -- passed the Goal-level check, so a wait does not verify the same commit twice.
+  CREATE TABLE kanban_goal_schedules (
+    goal_instance_id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    priority TEXT NOT NULL DEFAULT 'normal' CHECK (priority IN ('high', 'normal', 'low')),
+    target_branch TEXT,
+    upstream_pending INTEGER NOT NULL DEFAULT 0 CHECK (upstream_pending IN (0, 1)),
+    merge_json TEXT CHECK (merge_json IS NULL OR json_valid(merge_json)),
+    verified_head TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX kanban_goal_schedules_project ON kanban_goal_schedules(project_id);
+
+  -- A Goal that waits for another Goal's merge before it takes card slots.
+  CREATE TABLE kanban_goal_dependencies (
+    goal_instance_id TEXT NOT NULL,
+    depends_on TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (goal_instance_id, depends_on)
+  );
+
+  -- Branches a project's Goals never merge into on their own. No row means main and staging.
+  CREATE TABLE kanban_project_settings (
+    project_id TEXT PRIMARY KEY,
+    protected_branches_json TEXT NOT NULL CHECK (json_valid(protected_branches_json))
+  );
+  `,
 ];
 
 /** Only this startup migration may rebuild a referenced table with FK checks suspended.
