@@ -25,6 +25,7 @@ export const appQueryKeys = {
     agents: (projectId: string) => ["app", "project", projectId, "agents"] as const,
     skills: (projectId: string) => ["app", "project", projectId, "skills"] as const,
     trace: (projectId: string) => ["app", "project", projectId, "trace"] as const,
+    decisions: (projectId: string) => ["app", "project", projectId, "decisions"] as const,
     traceTask: (projectId: string, taskId: string) =>
       ["app", "project", projectId, "trace", "task", taskId] as const,
   },
@@ -45,5 +46,7 @@ export const appQueryKeys = {
       [...appQueryKeys.session.root(projectId, sessionId), "btw"] as const,
     board: (projectId: string, sessionId: string) =>
       [...appQueryKeys.session.root(projectId, sessionId), "board"] as const,
+    decisions: (projectId: string, sessionId: string) =>
+      [...appQueryKeys.session.root(projectId, sessionId), "decisions"] as const,
   },
 };

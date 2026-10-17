@@ -1586,6 +1586,16 @@ export const migrations: readonly string[] = [
   );
   CREATE INDEX board_change_requests_session ON board_change_requests(session_id, status, id);
   `,
+  `
+  -- Why a kanban human_decision wait ended without an answer. The workflow interrupt is the close;
+  -- this row names its cause, and at startup a row whose wait is still pending finishes the close.
+  CREATE TABLE human_decision_closures (
+    execution_id TEXT PRIMARY KEY,
+    reason TEXT NOT NULL
+      CHECK (reason IN ('orchestrator_cancelled', 'goal_replaced', 'card_stopped')),
+    closed_at TEXT NOT NULL
+  );
+  `,
 ];
 
 /** Only this startup migration may rebuild a referenced table with FK checks suspended.

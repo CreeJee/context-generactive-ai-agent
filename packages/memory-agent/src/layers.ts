@@ -23,6 +23,7 @@ import {
   persistedQueueCleanupLayer,
   persistedQueueStoreLayer,
 } from "./kanban/persisted-queue-store.ts";
+import { HumanDecisions } from "./kanban/human-decision.ts";
 import { CardWorktrees } from "./kanban/worktree.ts";
 import { SecretStore } from "./config/secrets.ts";
 import { SubscriptionQuota, SubscriptionUsage } from "./oauth/subscription-quota.ts";
@@ -235,6 +236,7 @@ function memoryAgentLayerBody(storageRoot: string, options: MemoryAgentLayerOpti
     persistedQueueCleanupLayer().pipe(Layer.provide(persistedQueueStore)),
     KanbanSettings.layer(),
     CardWorktrees.layer(options.kanbanWorktreesBase),
+    HumanDecisions.layer,
   );
   const stores = Layer.mergeAll(
     kanban,

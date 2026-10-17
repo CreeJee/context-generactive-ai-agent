@@ -25,7 +25,8 @@ import {
 } from "../../components/ui/select";
 import { Textarea } from "../../components/ui/textarea";
 import { isApiError, type ApiErrorCode, type BoardEdit } from "../api";
-import { useBoardQuery } from "../queries/session";
+import { useBoardQuery, useDecisionsQuery } from "../queries/session";
+import { DecisionPrompt } from "./decision-prompt";
 import { useEditBoardMutation } from "../queries/mutations/session";
 import { koreanLocalTime } from "../shared/local-time";
 
@@ -143,13 +144,17 @@ export function WorkflowBoard({
   sessionId,
   holder,
   disabled,
+  focusCardId = null,
 }: {
   readonly projectId: string;
   readonly sessionId: string;
   readonly holder: string;
   readonly disabled: boolean;
+  /** A card the page was opened for, from the inbox; it is marked and scrolled to. */
+  readonly focusCardId?: string | null;
 }) {
   const board = useBoardQuery(projectId, sessionId);
+  const decisions = useDecisionsQuery(projectId, sessionId).data ?? [];
   const edit = useEditBoardMutation(projectId, sessionId, holder);
   const [editing, setEditing] = useState<Editing | null>(null);
   const [moveError, setMoveError] = useState<string | null>(null);
@@ -220,8 +225,16 @@ export function WorkflowBoard({
               {column.map(({ card, lastChange }) => {
                 const index = cards.findIndex((candidate) => candidate.id === card.id);
                 const waiting = view.pendingChanges.some((request) => request.cardId === card.id);
+                const focused = card.id === focusCardId;
                 return (
-                  <Card key={card.id} size="sm">
+                  <Card
+                    key={card.id}
+                    size="sm"
+                    variant={focused ? "warning" : "default"}
+                    ref={(element) => {
+                      if (focused) element?.scrollIntoView({ block: "nearest", inline: "nearest" });
+                    }}
+                  >
                     <CardHeader>
                       <CardTitle>{card.title}</CardTitle>
                     </CardHeader>
@@ -236,6 +249,17 @@ export function WorkflowBoard({
                         </div>
                         {card.dependsOn.length > 0 && <p>의존: {card.dependsOn.join(", ")}</p>}
                         {isTruthy(card.outcome) && <p>결과: {card.outcome}</p>}
+                        {decisions
+                          .filter((request) => request.cardId === card.id)
+                          .map((request) => (
+                            <DecisionPrompt
+                              key={request.requestId}
+                              projectId={projectId}
+                              holder={holder}
+                              request={request}
+                              disabled={disabled}
+                            />
+                          ))}
                         <p>
                           마지막 변경:{" "}
                           {lastChange === null

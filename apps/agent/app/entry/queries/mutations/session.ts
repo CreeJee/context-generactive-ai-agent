@@ -1,6 +1,13 @@
 import { Function as EffectFunction } from "effect";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { api, type BoardEdit, type WorkflowAction, type WorkflowPhase } from "../../api";
+import {
+  api,
+  type BoardEdit,
+  type DecisionAnswer,
+  type HumanDecisionRequest,
+  type WorkflowAction,
+  type WorkflowPhase,
+} from "../../api";
 import { sessionQueries } from "../session";
 import { projectQueries } from "../project";
 
@@ -22,6 +29,33 @@ function useEditBoardMutationBody(projectId: string, sessionId: string, holder: 
         client.invalidateQueries({
           queryKey: sessionQueries.runState(projectId, sessionId, holder).queryKey,
         }),
+      ]),
+  });
+}
+
+/** Answers a card decision of any session in the project; the board and inbox read it again. */
+export const useAnswerDecisionMutation: {
+  (holder: string): (projectId: string) => ReturnType<typeof useAnswerDecisionMutationBody>;
+} & typeof useAnswerDecisionMutationBody = EffectFunction.dual(2, useAnswerDecisionMutationBody);
+function useAnswerDecisionMutationBody(projectId: string, holder: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      request,
+      answer,
+    }: {
+      request: Pick<HumanDecisionRequest, "requestId" | "sessionId" | "goalInstanceId" | "cardId">;
+      answer: DecisionAnswer;
+    }) => api.answerDecision(holder, request, answer),
+    onSettled: (_answered, _error, { request }) =>
+      Promise.all([
+        client.invalidateQueries({
+          queryKey: sessionQueries.board(projectId, request.sessionId).queryKey,
+        }),
+        client.invalidateQueries({
+          queryKey: sessionQueries.decisions(projectId, request.sessionId).queryKey,
+        }),
+        client.invalidateQueries({ queryKey: projectQueries.decisions(projectId).queryKey }),
       ]),
   });
 }

@@ -398,10 +398,27 @@ export {
   CardDraft,
   CardPatch,
   UserChange,
+  cardTransitions,
   type BoardEditResult,
+  type CardTransition,
   type UserChangeRequest,
 } from "./workflow/board-edit.ts";
 export { Boards, type BoardCard, type BoardRevision, type BoardView } from "./workflow/board.ts";
+export {
+  DecisionAnswer,
+  DecisionCloseReason,
+  DecisionKind,
+  HumanDecisionRefused,
+  HumanDecisions,
+  answeredCardStatus,
+  decisionChoices,
+  type DecisionAnswerInput,
+  type DecisionCloseScope,
+  type DecisionInboxItem,
+  type DecisionRequestInput,
+  type DecisionState,
+  type HumanDecisionRequest,
+} from "./kanban/human-decision.ts";
 export { PlanDependenciesRejected, type PlanDependencyIssue } from "./workflow/plan-schedule.ts";
 export {
   RuleSource,

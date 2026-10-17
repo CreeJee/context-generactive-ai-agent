@@ -3,6 +3,7 @@ import {
   AppEvents,
   BoardEdit,
   Boards,
+  HumanDecisions,
   SessionLeases,
   Sessions,
   Workflows,
@@ -45,9 +46,22 @@ export function action({ request, params }: Route.ActionArgs) {
       if (!(yield* SessionLeases).permits(params.session, holder))
         return Response.json({ error: "session_in_use" }, { status: 423 });
       yield* (yield* Sessions).get(params.session);
-      const result = yield* (yield* Workflows).editBoard(params.session, body.success, {
-        _tag: "User",
-      });
+      const workflows = yield* Workflows;
+      const result = yield* workflows.editBoard(params.session, body.success, { _tag: "User" });
+      // A stopped card's decision is closed, not answered: nobody refused it.
+      if (result._tag === "Applied" && body.success._tag === "CancelCard") {
+        const goalInstanceId = yield* workflows.goalInstanceId(params.session);
+        if (goalInstanceId !== null)
+          yield* (yield* HumanDecisions).close(
+            {
+              _tag: "Card",
+              sessionId: params.session,
+              goalInstanceId,
+              cardId: body.success.cardId,
+            },
+            "card_stopped",
+          );
+      }
       (yield* AppEvents).publishSession(params.session, "run-state");
       switch (result._tag) {
         case "Applied":

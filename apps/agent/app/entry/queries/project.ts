@@ -38,6 +38,12 @@ export const projectQueries = {
       queryKey: appQueryKeys.project.trace(projectId),
       queryFn: () => api.projectWorkTrace(projectId),
     }),
+  decisions: (projectId: string) =>
+    queryOptions({
+      queryKey: appQueryKeys.project.decisions(projectId),
+      queryFn: () => api.decisionInbox(projectId),
+      staleTime: 0,
+    }),
   traceTask: (projectId: string, taskId: string) =>
     queryOptions({
       queryKey: appQueryKeys.project.traceTask(projectId, taskId),
@@ -60,6 +66,8 @@ const useSkillsQueryBody = (projectId: string, enabled: boolean) =>
 export const useSkillsQuery: {
   (enabled: boolean): (projectId: string) => ReturnType<typeof useSkillsQueryBody>;
 } & typeof useSkillsQueryBody = EffectFunction.dual(2, useSkillsQueryBody);
+export const useDecisionInboxQuery = (projectId: string) =>
+  useQuery(projectQueries.decisions(projectId));
 export const useProjectTraceQuery = (projectId: string) =>
   useQuery(projectQueries.trace(projectId));
 const useProjectTraceTaskQueryBody = (projectId: string, taskId: string | null) =>

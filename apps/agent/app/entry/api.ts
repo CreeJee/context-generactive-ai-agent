@@ -9,6 +9,10 @@ import type {
   BoardEditResult,
   BoardView,
   BtwThread,
+  DecisionAnswer,
+  DecisionInboxItem,
+  DecisionKind,
+  HumanDecisionRequest,
   ProviderModel,
   EmbeddingChoice,
   EmbeddingOverview,
@@ -108,6 +112,10 @@ export type {
   BoardEdit,
   BoardEditResult,
   BoardView,
+  DecisionAnswer,
+  DecisionInboxItem,
+  DecisionKind,
+  HumanDecisionRequest,
   OAuthProfile,
   SubscriptionAccountProvider,
   SubscriptionQuotaReport,
@@ -158,6 +166,8 @@ export type {
 export const ApiErrorCode = Schema.Literals([
   "account_action_failed",
   "account_list_unavailable",
+  "answer_conflict",
+  "answer_invalid",
   "approval_not_pending",
   "attachment_not_found",
   "attachment_rejected",
@@ -167,12 +177,15 @@ export const ApiErrorCode = Schema.Literals([
   "btw_not_found",
   "card_finished",
   "card_missing",
+  "card_status_changed",
+  "card_transition_invalid",
   "cross_site_request",
   "empty_message",
   "external_agent_unavailable",
   "goal_missing",
   "goal_not_active",
   "goal_not_paused",
+  "goal_superseded",
   "goal_terminal",
   "images_not_supported",
   "image_approval_required",
@@ -188,6 +201,7 @@ export const ApiErrorCode = Schema.Literals([
   "invalid_board_edit",
   "invalid_chat_request",
   "invalid_conversation_settings",
+  "invalid_decision_answer",
   "invalid_recall_settings",
   "invalid_embedding_action",
   "invalid_import_action",
@@ -234,7 +248,10 @@ export const ApiErrorCode = Schema.Literals([
   "queue_not_held",
   "queued_message_not_next",
   "quota_status_unavailable",
+  "request_closed",
   "request_failed",
+  "request_mismatch",
+  "request_missing",
   "run_in_progress",
   "run_not_found",
   "session_in_use",
@@ -536,6 +553,23 @@ export const api = {
     call<BoardEditResult>("POST", `/api/sessions/${encodeURIComponent(sessionId)}/board`, edit, {
       [sessionHolderHeader]: holder,
     }),
+  /** The board's cards waiting for a person's decision. */
+  decisions: (sessionId: string) =>
+    call<HumanDecisionRequest[]>("GET", `/api/sessions/${encodeURIComponent(sessionId)}/decisions`),
+  /** Every unanswered card decision of the project, across conversations and Goals. */
+  decisionInbox: (projectId: string) =>
+    call<DecisionInboxItem[]>("GET", `/api/projects/${encodeURIComponent(projectId)}/decisions`),
+  answerDecision: (
+    holder: string,
+    request: Pick<HumanDecisionRequest, "requestId" | "sessionId" | "goalInstanceId" | "cardId">,
+    answer: DecisionAnswer,
+  ) =>
+    call<HumanDecisionRequest>(
+      "POST",
+      `/api/sessions/${encodeURIComponent(request.sessionId)}/decisions/${encodeURIComponent(request.requestId)}`,
+      { goalInstanceId: request.goalInstanceId, cardId: request.cardId, answer },
+      { [sessionHolderHeader]: holder },
+    ),
   controlWorkflow: (sessionId: string, holder: string, workflowAction: WorkflowAction) =>
     call<WorkflowState>(
       "POST",

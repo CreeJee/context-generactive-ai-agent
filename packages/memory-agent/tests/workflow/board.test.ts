@@ -2,6 +2,7 @@ import { Effect, Schema } from "effect";
 import { expect } from "vite-plus/test";
 import { Database } from "../../src/db/database.ts";
 import { Boards } from "../../src/workflow/board.ts";
+import type { CardStatus } from "../../src/workflow/card.ts";
 import { Workflows } from "../../src/workflow/workflow.ts";
 import { freshSession, testAgent } from "../support/test-env.ts";
 
@@ -150,6 +151,52 @@ testAgent()("kanban board", (it) => {
       expect(view.cards[0]?.card).toEqual(executing.plan?.steps[0]);
       expect(view.pendingChanges).toMatchObject([
         { cardId: "a", status: "pending", change: { _tag: "Edit", patch: { title: "Changed" } } },
+      ]);
+    }),
+  );
+
+  it.effect("moves card status with its author and refuses a stale or invalid move", () =>
+    Effect.gen(function* () {
+      const id = yield* freshSession;
+      const workflows = yield* Workflows;
+      yield* workflows.updateGoal(id, goal);
+      yield* workflows.updatePlan(id, plan, orchestrator);
+      const move = (cardId: string, from: CardStatus, to: CardStatus) =>
+        workflows.transitionCard(id, { cardId, from, to }, orchestrator);
+
+      yield* move("a", "ready", "in_progress");
+      yield* move("a", "in_progress", "verify");
+      const done = yield* move("a", "verify", "done");
+      // b's dependency finished, so it is ready now; the Plan version is unchanged.
+      expect(done.plan?.steps.map((step) => [step.id, step.status])).toEqual([
+        ["a", "done"],
+        ["b", "ready"],
+      ]);
+      expect(done.plan?.version).toBe(1);
+
+      const refused = yield* Effect.forEach(
+        [
+          move("b", "backlog", "ready"),
+          move("a", "done", "ready"),
+          move("missing", "ready", "blocked"),
+        ],
+        Effect.flip,
+      );
+      expect(refused.map((failure) => failure.reason)).toEqual([
+        "card_status_changed",
+        "card_transition_invalid",
+        "card_missing",
+      ]);
+
+      yield* workflows.transitionCard(
+        id,
+        { cardId: "b", from: "ready", to: "human_decision" },
+        user,
+      );
+      const view = yield* (yield* Boards).view(id);
+      expect(view.cards.map(({ card, lastChange }) => [card.status, lastChange?.author])).toEqual([
+        ["done", orchestrator],
+        ["human_decision", user],
       ]);
     }),
   );
