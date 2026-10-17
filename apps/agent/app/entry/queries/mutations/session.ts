@@ -55,7 +55,42 @@ function useAnswerDecisionMutationBody(projectId: string, holder: string) {
         client.invalidateQueries({
           queryKey: sessionQueries.decisions(projectId, request.sessionId).queryKey,
         }),
+        client.invalidateQueries({
+          queryKey: sessionQueries.kanban(projectId, request.sessionId).queryKey,
+        }),
         client.invalidateQueries({ queryKey: projectQueries.decisions(projectId).queryKey }),
+      ]),
+  });
+}
+
+/** Starts the executing Plan as a kanban board, or requeues one of its blocked cards. */
+export const useKanbanMutation: {
+  (
+    sessionId: string,
+    holder: string,
+  ): (projectId: string) => ReturnType<typeof useKanbanMutationBody>;
+} & typeof useKanbanMutationBody = EffectFunction.dual(3, useKanbanMutationBody);
+function useKanbanMutationBody(projectId: string, sessionId: string, holder: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (
+      action: { readonly _tag: "Start" } | { readonly _tag: "Requeue"; readonly cardId: string },
+    ) => {
+      switch (action._tag) {
+        case "Start":
+          return api.startKanban(sessionId, holder);
+        case "Requeue":
+          return api.requeueCard(sessionId, holder, action.cardId);
+      }
+    },
+    onSettled: () =>
+      Promise.all([
+        client.invalidateQueries({
+          queryKey: sessionQueries.kanban(projectId, sessionId).queryKey,
+        }),
+        client.invalidateQueries({
+          queryKey: sessionQueries.board(projectId, sessionId).queryKey,
+        }),
       ]),
   });
 }

@@ -469,6 +469,12 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
       (SELECT goal_instance_id FROM workflow_goal_identities WHERE session_id = ?), ?)
   `);
 
+    const kanbanBoard = sqlite.prepare(`
+    SELECT 1 AS active FROM kanban_goals k JOIN workflow_goal_identities g
+      ON g.goal_instance_id = k.goal_instance_id
+    WHERE g.session_id = ? AND k.status = 'active'
+  `);
+
     const insertChangeRequest = sqlite.prepare(`
     INSERT INTO board_change_requests
       (session_id, goal_instance_id, card_id, plan_version, change_json, status, created_at)
@@ -1048,8 +1054,13 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
               DateTime.makeUnsafe(effectClock.currentTimeMillisUnsafe()),
             ),
           };
+          // A kanban board keeps executing: its orchestrator classifies each card against the new
+          // Goal instead (docs/kanban-orchestration.md "식별자와 Goal 변경").
           const phase =
-            current.phase === "execute" || current.phase === "verify" ? "plan" : current.phase;
+            (current.phase === "execute" || current.phase === "verify") &&
+            !isTruthy(kanbanBoard.get(sessionId))
+              ? "plan"
+              : current.phase;
           const revised = {
             ...current,
             phase,

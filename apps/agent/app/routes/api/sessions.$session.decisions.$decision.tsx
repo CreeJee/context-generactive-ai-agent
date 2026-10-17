@@ -1,5 +1,11 @@
 import { Effect, Result, Schema } from "effect";
-import { DecisionAnswer, HumanDecisions, SessionLeases, sessionHolderHeader } from "memory-agent";
+import {
+  DecisionAnswer,
+  HumanDecisions,
+  KanbanOrchestrator,
+  SessionLeases,
+  sessionHolderHeader,
+} from "memory-agent";
 import { agent } from "~/.server/agent";
 import { readJson, rejectCrossSite } from "~/.server/http";
 import type { Route } from "./+types/sessions.$session.decisions.$decision";
@@ -33,6 +39,8 @@ export function action({ request, params }: Route.ActionArgs) {
         sessionId: params.session,
         requestId: params.decision,
       });
+      // The answer moved the card; the board's loop takes it up now instead of at its next look.
+      yield* (yield* KanbanOrchestrator).poke(answered.goalInstanceId);
       return Response.json(answered);
     }).pipe(
       Effect.catchTag("HumanDecisionRefused", (refused) => {

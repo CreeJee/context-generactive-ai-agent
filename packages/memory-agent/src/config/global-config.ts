@@ -54,8 +54,13 @@ export type CrossProviderMediaConsentSettings = typeof CrossProviderMediaConsent
  */
 export const SummaryStartPercent = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 50 }));
 
+/** The most kanban cards the user may let run at once. */
+export const kanbanConcurrencyLimit = 32;
+
 /** Kanban cards run at once across every Goal. Machines differ, so the user picks it. */
-export const KanbanConcurrency = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 32 }));
+export const KanbanConcurrency = Schema.Int.check(
+  Schema.isBetween({ minimum: 1, maximum: kanbanConcurrencyLimit }),
+);
 
 /** User-wide settings. Secrets never go here; they belong in the OS keychain. */
 export const Settings = Schema.Struct({

@@ -25,6 +25,19 @@ import {
 } from "./kanban/persisted-queue-store.ts";
 import { HumanDecisions } from "./kanban/human-decision.ts";
 import { CardWorktrees } from "./kanban/worktree.ts";
+import { KanbanBoardActions } from "./kanban/board-actions.ts";
+import { CardAttempts } from "./kanban/card-attempts.ts";
+import {
+  cardAttemptExecutionLayer,
+  cardQueueFactoryLayer,
+  CardQueueGate,
+  cardQueueWorkerLayer,
+  CardRuns,
+} from "./kanban/card-queue.ts";
+import { KanbanOrchestrator } from "./kanban/orchestrator.ts";
+import { subagentCardAgentsLayer } from "./kanban/subagent-card-agent.ts";
+import { KanbanTools } from "./kanban/tools.ts";
+import { ownerWorkflowEngineLayer } from "./workflow/owner-workflow-engine.ts";
 import { SecretStore } from "./config/secrets.ts";
 import { SubscriptionQuota, SubscriptionUsage } from "./oauth/subscription-quota.ts";
 import { ReportDelivery } from "./report/discord-webhook.ts";
@@ -336,8 +349,25 @@ function memoryAgentLayerBody(storageRoot: string, options: MemoryAgentLayerOpti
     TurnSummaries.layer(options.summarizeAutomatically),
     ReportDiagnoser.layer,
   ).pipe(Layer.provideMerge(providers));
+  // Kanban boards run their cards as session subagents, so they sit above the tools.
+  const kanbanRuntime = KanbanTools.layer.pipe(
+    Layer.provideMerge(KanbanBoardActions.layer),
+    Layer.provideMerge(KanbanOrchestrator.layer()),
+    Layer.provideMerge(Layer.mergeAll(cardQueueWorkerLayer, cardAttemptExecutionLayer)),
+    Layer.provideMerge(subagentCardAgentsLayer),
+    Layer.provideMerge(cardQueueFactoryLayer),
+    Layer.provideMerge(
+      Layer.mergeAll(
+        CardQueueGate.layer,
+        CardAttempts.layer,
+        CardRuns.layer,
+        ownerWorkflowEngineLayer,
+      ),
+    ),
+  );
   return AgentChat.layer.pipe(
     Layer.provide(Layer.succeed(GoalWorkerConfiguration, options.goalWorker ?? {})),
+    Layer.provideMerge(kanbanRuntime),
     Layer.provideMerge(
       Layer.mergeAll(
         MemoryTools.layer,

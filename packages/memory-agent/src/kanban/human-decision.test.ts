@@ -29,7 +29,11 @@ const step = (id: string) => ({
 });
 
 const orchestrator = { _tag: "Orchestrator", runId: "run-1" } as const;
-const uncertain: DecisionKind = { _tag: "UncertainSideEffect", toolNames: ["write_file"] };
+const uncertain: DecisionKind = {
+  _tag: "UncertainSideEffect",
+  runId: "card-run-1",
+  toolNames: ["write_file"],
+};
 
 /** A session whose Goal has cards `a` and `b`, both ready. */
 const boardSession = (sessionId?: string) =>

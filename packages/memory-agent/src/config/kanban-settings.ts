@@ -1,5 +1,5 @@
 import { availableParallelism } from "node:os";
-import { Context, Effect, Layer, Option, Schema } from "effect";
+import { Context, Effect, Layer, Option, PubSub, Schema } from "effect";
 import { GlobalConfig, KanbanConcurrency } from "./global-config.ts";
 
 /** Half the cores, at least 1 and at most 4 (docs/kanban-orchestration.md). */
@@ -16,22 +16,27 @@ const make = (cores: number) =>
   Effect.gen(function* () {
     const config = yield* GlobalConfig;
     const fallback = defaultKanbanConcurrency(cores);
+    const changed = yield* PubSub.unbounded<KanbanConcurrencySetting>();
     const current = Effect.map(config.read, (settings): KanbanConcurrencySetting => ({
       configured: Option.fromUndefinedOr(settings.kanbanConcurrency),
       effective: settings.kanbanConcurrency ?? fallback,
     }));
+    /** Reads the saved value back and tells subscribers what cards now run with. */
+    const announce = Effect.tap(current, (setting) => PubSub.publish(changed, setting));
     return {
       concurrency: current,
-      /** Saves a user value after checking its range; the queue worker reads it when it starts. */
+      /** Each saved change from here on, as cards now run with it; scoped to the subscriber. */
+      changes: PubSub.subscribe(changed),
+      /** Saves a user value after checking its range; the card queue gate applies it at once. */
       setConcurrency: Effect.fn("KanbanSettings.setConcurrency")(function* (value: number) {
         const checked = yield* Schema.decodeEffect(KanbanConcurrency)(value);
         yield* config.update({ kanbanConcurrency: checked });
-        return yield* current;
+        return yield* announce;
       }),
       /** Drops the user value so the machine default applies again. */
       resetConcurrency: config
         .update({ kanbanConcurrency: undefined })
-        .pipe(Effect.andThen(current)),
+        .pipe(Effect.andThen(announce)),
     };
   });
 

@@ -13,6 +13,7 @@ import type {
   DecisionInboxItem,
   DecisionKind,
   HumanDecisionRequest,
+  KanbanBoardView,
   ProviderModel,
   EmbeddingChoice,
   EmbeddingOverview,
@@ -107,6 +108,9 @@ export type AccountAction =
   | { readonly intent: "select"; readonly accountId: string }
   | { readonly intent: "remove"; readonly accountId: string }
   | { readonly intent: "rename"; readonly accountId: string; readonly label: string };
+
+/** Whether the session's Goal runs as a kanban board, and what its loop knows about the cards. */
+export type KanbanView = { readonly active: false } | ({ readonly active: true } & KanbanBoardView);
 
 export type {
   BoardEdit,
@@ -210,6 +214,7 @@ export const ApiErrorCode = Schema.Literals([
   "invalid_intent",
   "invalid_json",
   "invalid_kagi_action",
+  "invalid_kanban_action",
   "invalid_lease_request",
   "invalid_mcp_change",
   "invalid_origin",
@@ -235,6 +240,7 @@ export const ApiErrorCode = Schema.Literals([
   "plan_closed",
   "plan_dependencies_rejected",
   "plan_missing",
+  "plan_not_executing",
   "plan_not_ready",
   "plan_outdated",
   "plan_version_conflict",
@@ -243,6 +249,7 @@ export const ApiErrorCode = Schema.Literals([
   "project_required",
   "provider_unavailable",
   "provider_auth_unavailable",
+  "worktree_unavailable",
   "queue_delivered",
   "queue_not_found",
   "queue_not_held",
@@ -568,6 +575,24 @@ export const api = {
       "POST",
       `/api/sessions/${encodeURIComponent(request.sessionId)}/decisions/${encodeURIComponent(request.requestId)}`,
       { goalInstanceId: request.goalInstanceId, cardId: request.cardId, answer },
+      { [sessionHolderHeader]: holder },
+    ),
+  kanban: (sessionId: string) =>
+    call<KanbanView>("GET", `/api/sessions/${encodeURIComponent(sessionId)}/kanban`),
+  /** Runs the executing Plan as a kanban board. */
+  startKanban: (sessionId: string, holder: string) =>
+    call<unknown>(
+      "POST",
+      `/api/sessions/${encodeURIComponent(sessionId)}/kanban`,
+      { _tag: "Start" },
+      { [sessionHolderHeader]: holder },
+    ),
+  /** Puts a blocked card whose deliveries ran out back on the queue. */
+  requeueCard: (sessionId: string, holder: string, cardId: string) =>
+    call<{ readonly requeued: boolean }>(
+      "POST",
+      `/api/sessions/${encodeURIComponent(sessionId)}/kanban`,
+      { _tag: "Requeue", cardId },
       { [sessionHolderHeader]: holder },
     ),
   controlWorkflow: (sessionId: string, holder: string, workflowAction: WorkflowAction) =>

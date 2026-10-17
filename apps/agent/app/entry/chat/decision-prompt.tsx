@@ -20,7 +20,10 @@ export function describeDecision(kind: DecisionKind) {
     case "UncertainSideEffect":
       return {
         title: "결과를 알 수 없는 도구 실행",
-        detail: `도구 ${kind.toolNames.join(", ")}의 실행 결과가 확인되지 않았어요. 실제로 반영됐는지 확인해 주세요.`,
+        detail:
+          kind.toolNames.length > 0
+            ? `도구 ${kind.toolNames.join(", ")}의 실행 결과가 확인되지 않았어요. 실제로 반영됐는지 확인해 주세요.`
+            : "이전 실행에서 결과가 확인되지 않은 도구가 있어요. 카드 작업 폴더에 실제로 반영됐는지 확인해 주세요.",
       };
     case "IntegrationConflict":
       return {

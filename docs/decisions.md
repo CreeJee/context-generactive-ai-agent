@@ -838,6 +838,32 @@
 - 사용자가 보드에서 `human_decision` 카드를 취소하면 그 카드의 대기를 `card_stopped`로 닫는다. 닫힌 요청에 대한 답은 `request_closed`로 거절한다. 닫기는 답이 아니다.
 - 통합 inbox는 사이드바의 "판단 대기"다. 프로젝트의 모든 세션에서 현재 Goal의 미응답 요청을 오래된 순으로 보여 주고, 거기서 바로 답하거나 `card` 쿼리로 그 대화의 보드를 열어 카드를 표시한다. 응답은 대상 세션의 lease를 확인한다(다른 창이 쓰는 세션이면 423). 요청·응답·닫기는 `run-state` 세션 이벤트를 보내 보드와 inbox를 다시 읽게 한다.
 
+### 칸반 오케스트레이터 루프와 카드 큐 (2026-10-18)
+
+- 셸 샌드박스 안의 git은 주 저장소의 `.git/worktrees/*/index.lock`과 ref를 쓰지 못한다(`Operation not permitted`, 실측). 그래서 worktree 생성, 카드 커밋, squash·sync는 owner가 한다. 카드 에이전트에게는 커밋하지 말라고 지시하고, owner가 attempt가 끝난 뒤 `commitWork`로 카드 브랜치에 커밋한다.
+- 동시 실행 수는 큐 worker 수가 아니라 `take` 앞의 Semaphore로 제한한다. worker는 상한(32)만큼 띄우고, 설정이 바뀌면 `CardQueueGate.reconfigure`가 permit 수를 바로 바꾼다. 실행 중인 카드는 끊지 않는다. 동시 실행 수를 저장하는 경로는 저장 뒤 `reconfigure`를 불러야 한다.
+- DurableQueue는 handler 실패를 item 완료로 처리하므로, 전달 한도 3은 owner가 실행 도중 죽어 같은 item이 다시 전달되는 경우에만 쓰인다. 카드 실패(에이전트 실패, 검증 실패, 통합 실패)는 오케스트레이터의 실패 사다리로 다룬다: 첫 실패는 바로 다시, 두 번째는 backoff 뒤 다시, 세 번째는 replan 요청과 함께 `blocked`, replan 뒤 다시 세 번 실패하면 `human_decision`.
+- 한도를 다 쓴 item은 dead-letter가 되고, 루프가 카드를 `blocked`(`dead_lettered`)로 옮긴다. 보드의 "다시 대기열에"는 같은 item을 attempts 0으로 되살리고 attempt 기록을 다시 연다. 새 attempt 번호를 만들지 않으므로 이어가기다. requeue와 루프의 한 번 보기는 같은 Semaphore로 순서를 지킨다.
+- attempt 결과는 handler가 `kanban_card_attempts`에 먼저 기록하고(첫 기록만 유효), 오케스트레이터는 workflow를 기다리지 않고 기록을 읽어 처리한다. 재시작한 owner는 저장된 보드와 기록에서 이어가고, 아무것도 replay하지 않는다.
+- 카드 run은 `kanban_card_runs`에 남고, fence는 결과가 불확실한 run이 있으면 에이전트를 부르지 않고 `Fenced`로 끝낸다. 사람이 판단한 뒤 이어가게 하려면 `acknowledged_at`을 채운다(슬라이스 D의 몫).
+- 통합: verify 통과 → squash. Goal 브랜치가 앞서 있으면 sync 후 같은 카드를 다시 verify한다(최대 3회). sync 충돌이면 그 카드를 해결 카드로 대체한다. 해결 카드는 원래 카드 브랜치를 읽기 전용으로 참고해 현재 Goal 브랜치에 같은 변경을 다시 적용한다. 해결 카드가 다시 충돌하면 `human_decision`이다.
+- `dependsOn`은 필수 순서, `boundaries` 겹침은 힌트다. 실행 중이거나 verify 중인 카드와 경계가 겹치는 카드는 그 카드가 끝날 때까지 배정을 미룬다. `human_decision`·`blocked` 카드는 슬롯을 쓰지 않는다.
+- 사용자 변경 요청: `Apply`는 카드를 바꾸고 실행 중이면 멈춘 뒤 같은 대화에서 변경 메모와 함께 이어가게 한다. `Reassign`은 같고 새 대화(generation+1)에서 시작한다. 취소 요청은 `Apply`만 받는다. `Reject`는 이유와 함께 `rejected`로 남긴다.
+- Goal 버전이 올라가면 루프가 hold를 걸어 새 배정과, 이전 Goal로 끝난 카드의 결과 처리를 멈춘다. 모델이 `apply_goal_change`로 카드마다 판정을 적용하면 hold를 풀고 Goal 버전을 따라간다.
+- 칸반 보드인 Goal은 `updateGoal`이 Plan 단계로 돌아가지 않는다(execute·verify 유지). 칸반이 아닌 Goal의 동작은 그대로다.
+- 칸반 세션의 채팅 모델은 카드를 직접 실행하지 않는다. 자동 이어가기(workflow follow-up)를 하지 않고, 루프가 replan·변경 요청·Goal 변경·전체 완료를 알릴 때만 kanban follow-up으로 깨운다. 같은 상황은 한 번만 알린다. 보드 도구는 부모 run에만 주고 카드 에이전트에게는 주지 않는다.
+- 카드 에이전트와 검증자는 카드·세대별 이름을 가진 세션 서브에이전트로 돈다(`Subagents.runAttempt`). 부모 run 없이 시작하고, 시작 전에 chat run id를 등록한 뒤에만 도구를 부를 수 있다. 검증자는 읽기 도구와 `run_skill`만 받고 `record_card_verdict`로 판정을 남긴다.
+
+### 칸반 오케스트레이터와 human_decision 연결 (2026-10-18)
+
+- 오케스트레이터는 카드를 `transitionCard`로 `human_decision`에 직접 옮기지 않는다. 모든 경로가 `HumanDecisions.request`를 부르고, request가 카드를 옮긴다. 경로와 요청 종류: 재계획 뒤 반복 실패는 `RetryExhausted`(시도 수 = 마지막 attempt 번호), 해결 카드의 재충돌은 `IntegrationConflict`(충돌 파일), 결과가 불확실한 run fence는 `UncertainSideEffect`, `apply_goal_change`의 `NeedsDecision`은 `ImpactUnclear`(Goal 버전 쌍)다. 실행 중 카드는 request로 옮긴 뒤 attempt를 멈춘다.
+- `UncertainSideEffect`에 fence를 건 `runId`를 넣는다. 사람의 답이 그 run의 fence를 푸는 근거다. run 기록에서 도구 이름을 알 수 없으면 `toolNames`는 빈 배열이고, 화면은 일반 문구를 보여 준다.
+- 요청 key는 occasion마다 정한다: `retry_exhausted:<attemptNo>`, `uncertain_side_effect:<runId>:<attemptNo>`, `integration_conflict:<attemptNo>:<이 카드의 답한 충돌 요청 수>`, `impact_unclear:<from>:<to>`. 같은 결과를 다시 처리해도(예: 처리 표시 전 crash) 같은 요청을 돌려받아 두 번 묻지 않는다. 답한 뒤 다시 생긴 상황은 새 attempt나 답 수 때문에 새 key가 된다. 루프가 본 상태에서 카드가 이미 다른 곳으로 옮겨졌으면 묻지 않는다.
+- 답에 따른 카드 이동은 D가 한다. 루프는 매 look에서 보드를 읽은 뒤, 배정 전에 아직 따르지 않은 답을 한 번씩 따른다(`kanban_decision_followups`). 답은 카드를 옮기기 전에 저장되므로, 루프가 ready로 본 카드의 답은 이미 읽힌다. 따르는 일: `requeue`는 실패 streak·backoff·사유를 지운다. `continue`·`retry`는 해당 run을 acknowledge하고 다음 attempt에 메모를 남긴다(`retry`는 사람이 반영 안 됨을 확인한 경우라 자동 재실행이 아니다). 충돌 `resolved`는 사유만 지우고 verify 카드를 다시 검증·통합하며, `rework`는 메모를 남긴다. `ImpactUnclear`의 `replace`는 카드를 replan 요청으로 표시해 모델이 대체하게 한다. `stop`은 카드를 `blocked`에 둔다.
+- 답하는 API는 답 뒤에 그 Goal의 루프를 poke한다. 다른 경로는 다음 poll에서 이어진다.
+- 닫기: 모델의 `Stop`·`Replace` 판정, 카드 취소(직접 취소, 변경 요청 취소), split·merge로 빠지는 카드는 `card_stopped`로 닫는다. 모델이 `human_decision` 카드를 다른 상태로 옮기면 사람 대신 정한 것이므로 `orchestrator_cancelled`로 닫는다. 새 Goal이 적용되면(`settleNewGoalRequest`가 `applied`) 채팅 쪽에서, 그리고 루프가 pointer 변경을 발견해 멈출 때 `closeSuperseded(sessionId)`를 부른다. 닫기는 답이 아니므로 카드를 옮기지 않는다.
+- 동시 실행 수: `KanbanSettings`가 저장한 값을 구독자에게 알리고, `CardQueueGate`가 layer를 만들 때 구독해 바로 permit 수를 바꾼다. 설정을 저장하는 어떤 경로도 따로 `reconfigure`를 부를 필요가 없다. 아직 설정 화면·API는 없다.
+
 ## 기억·검색·평가
 
 ### 기억 보강: llm-interpret (2026-09-14)

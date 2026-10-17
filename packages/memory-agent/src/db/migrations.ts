@@ -1596,6 +1596,80 @@ export const migrations: readonly string[] = [
     closed_at TEXT NOT NULL
   );
   `,
+  `
+  -- A Goal instance run as a kanban board. Its orchestrator loop runs while it is active. The Goal
+  -- version is the one the board was last classified against; a newer Goal holds new assignments.
+  CREATE TABLE kanban_goals (
+    goal_instance_id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    project_id TEXT NOT NULL,
+    project_root TEXT NOT NULL,
+    mode TEXT NOT NULL CHECK (mode IN ('worktree', 'sequential')),
+    goal_version INTEGER NOT NULL,
+    hold_json TEXT CHECK (hold_json IS NULL OR json_valid(hold_json)),
+    status TEXT NOT NULL CHECK (status IN ('active', 'stopped')),
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+
+  -- One card attempt is one DurableQueue item keyed goal:card:attempt. Versions are fixed when the
+  -- card is assigned; the outcome is written by the queue handler and taken up by the orchestrator.
+  CREATE TABLE kanban_card_attempts (
+    goal_instance_id TEXT NOT NULL,
+    card_id TEXT NOT NULL,
+    attempt_no INTEGER NOT NULL CHECK (attempt_no > 0),
+    session_id TEXT NOT NULL,
+    goal_version INTEGER NOT NULL,
+    plan_version INTEGER NOT NULL,
+    outcome_json TEXT CHECK (outcome_json IS NULL OR json_valid(outcome_json)),
+    handled INTEGER NOT NULL DEFAULT 0 CHECK (handled IN (0, 1)),
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (goal_instance_id, card_id, attempt_no)
+  );
+  CREATE INDEX kanban_card_attempts_open ON kanban_card_attempts(goal_instance_id, handled);
+
+  -- Agent runs each delivery of a card started. A later delivery continues only when every earlier
+  -- run ended with known effects; a person clears a fenced run by acknowledging it.
+  CREATE TABLE kanban_card_runs (
+    run_id TEXT PRIMARY KEY,
+    goal_instance_id TEXT NOT NULL,
+    card_id TEXT NOT NULL,
+    attempt_no INTEGER NOT NULL,
+    trace_attempt_id TEXT,
+    acknowledged_at INTEGER,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX kanban_card_runs_card ON kanban_card_runs(goal_instance_id, card_id);
+
+  -- Repeated failures of a card climb retry, backoff, replan and human decision. The reason is
+  -- what the board shows for a card that waits. A new generation starts a fresh agent
+  -- conversation in the same worktree; a resolution card re-applies another card after a conflict.
+  -- Notes are changes applied to the card that its next attempt is told about.
+  CREATE TABLE kanban_cards (
+    goal_instance_id TEXT NOT NULL,
+    card_id TEXT NOT NULL,
+    failure_streak INTEGER NOT NULL DEFAULT 0 CHECK (failure_streak >= 0),
+    replans INTEGER NOT NULL DEFAULT 0 CHECK (replans >= 0),
+    generation INTEGER NOT NULL DEFAULT 1 CHECK (generation > 0),
+    not_before INTEGER,
+    reason TEXT,
+    resolution_of TEXT,
+    notes_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(notes_json)),
+    PRIMARY KEY (goal_instance_id, card_id)
+  );
+  `,
+  `
+  -- Answered human_decision requests whose follow-up the orchestrator loop already did, such as
+  -- clearing an uncertain run's fence or resetting a requeued card's failures. Each is done once.
+  CREATE TABLE kanban_decision_followups (
+    request_id TEXT PRIMARY KEY,
+    goal_instance_id TEXT NOT NULL,
+    card_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX kanban_decision_followups_goal ON kanban_decision_followups(goal_instance_id);
+  `,
 ];
 
 /** Only this startup migration may rebuild a referenced table with FK checks suspended.

@@ -25,9 +25,9 @@ import {
 } from "../../components/ui/select";
 import { Textarea } from "../../components/ui/textarea";
 import { isApiError, type ApiErrorCode, type BoardEdit } from "../api";
-import { useBoardQuery, useDecisionsQuery } from "../queries/session";
+import { useBoardQuery, useDecisionsQuery, useKanbanQuery } from "../queries/session";
 import { DecisionPrompt } from "./decision-prompt";
-import { useEditBoardMutation } from "../queries/mutations/session";
+import { useEditBoardMutation, useKanbanMutation } from "../queries/mutations/session";
 import { koreanLocalTime } from "../shared/local-time";
 
 export const cardStatusLabels: Readonly<Record<CardStatus, string>> = {
@@ -87,6 +87,10 @@ const errorText = (code: ApiErrorCode) => {
       return "완료된 계획은 바꿀 수 없어요.";
     case "session_in_use":
       return "다른 창에서 이 대화를 쓰고 있어요.";
+    case "plan_not_executing":
+      return "실행 중인 계획만 칸반으로 돌릴 수 있어요.";
+    case "worktree_unavailable":
+      return "카드 작업 폴더를 만들 수 없어요.";
     default:
       return "보드를 바꾸지 못했어요.";
   }
@@ -156,6 +160,8 @@ export function WorkflowBoard({
   const board = useBoardQuery(projectId, sessionId);
   const decisions = useDecisionsQuery(projectId, sessionId).data ?? [];
   const edit = useEditBoardMutation(projectId, sessionId, holder);
+  const kanban = useKanbanQuery(projectId, sessionId);
+  const kanbanAction = useKanbanMutation(projectId, sessionId, holder);
   const [editing, setEditing] = useState<Editing | null>(null);
   const [moveError, setMoveError] = useState<string | null>(null);
 
@@ -166,6 +172,12 @@ export function WorkflowBoard({
   const closed = plan.status === "completed";
   const cards = view.cards.map(({ card }) => card);
   const titleOf = (cardId: string) => cards.find((card) => card.id === cardId)?.title ?? cardId;
+  const loop = kanban.data?.active === true ? kanban.data : null;
+  const loopCard = (cardId: string) => loop?.cards.find((card) => card.cardId === cardId);
+  const runKanban = (action: Parameters<typeof kanbanAction.mutate>[0]) => {
+    setMoveError(null);
+    kanbanAction.mutate(action, { onError: (error) => setMoveError(editErrorText(error)) });
+  };
 
   const move = (cardId: string, index: number) => {
     setMoveError(null);
@@ -179,6 +191,21 @@ export function WorkflowBoard({
     <div className="min-w-0 space-y-3">
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-xs text-muted-foreground">Plan v{plan.version}</span>
+        {loop !== null ? (
+          <Badge variant="secondary">칸반 실행 중</Badge>
+        ) : (
+          plan.status === "executing" && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={disabled || kanbanAction.isPending}
+              onClick={() => runKanban({ _tag: "Start" })}
+            >
+              칸반으로 실행
+            </Button>
+          )
+        )}
         <Button
           type="button"
           size="sm"
@@ -248,6 +275,9 @@ export function WorkflowBoard({
                           {waiting && <Badge variant="outline">변경 요청 대기</Badge>}
                         </div>
                         {card.dependsOn.length > 0 && <p>의존: {card.dependsOn.join(", ")}</p>}
+                        {isTruthy(loopCard(card.id)?.reason) && (
+                          <p>사유: {loopCard(card.id)?.reason}</p>
+                        )}
                         {isTruthy(card.outcome) && <p>결과: {card.outcome}</p>}
                         {decisions
                           .filter((request) => request.cardId === card.id)
@@ -277,6 +307,17 @@ export function WorkflowBoard({
                           >
                             편집
                           </Button>
+                          {loopCard(card.id)?.requeueable === true && (
+                            <Button
+                              type="button"
+                              size="xs"
+                              variant="outline"
+                              disabled={disabled || kanbanAction.isPending}
+                              onClick={() => runKanban({ _tag: "Requeue", cardId: card.id })}
+                            >
+                              다시 대기열에
+                            </Button>
+                          )}
                           <Button
                             type="button"
                             size="icon-xs"
