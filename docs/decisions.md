@@ -884,6 +884,12 @@
 - 설정: `GET/POST /api/settings/kanban`(동시 실행 수 1~32, null이면 기기 기본값), `GET/POST /api/projects/:project/kanban`(보호 브랜치 목록, 빈 목록이면 모든 브랜치에 자동 merge). 우선순위·의존은 세션 칸반 API의 `SetPriority`·`SetDependencies` 액션이다. 설정 화면은 "실행 › 칸반 실행", 보드는 Goal 스케줄 패널에서 바꾼다.
 - 칸반이 아닌 Goal은 스케줄러·merge queue에 등록하지 않으므로 동작이 그대로다.
 
+### 칸반 전체 흐름 검증에서 정한 것 (2026-10-18)
+
+- verify 판정은 판정을 시작할 때의 카드에 대한 것이다. 판정이 끝났을 때 카드가 verify를 떠났거나(Amend·변경 요청 Apply) Goal 변경 hold가 걸렸으면 통합하지 않는다. 카드는 다시 실행되거나 hold가 풀린 뒤 다시 검증된다.
+- 카드 메모(사람의 답, Amend·변경 요청)는 attempt workflow를 시작한 뒤에 ladder에서 지운다. 지울 때는 payload로 보낸 만큼만 지워 그사이 더해진 메모를 남긴다. 재시작 recover는 시작하지 못한 attempt를 저장된 메모와 함께 제출하고 메모를 지우지 않는다. 메모가 두 번 전달될 수는 있어도 잃지 않는다.
+- 상세 검증 범위와 알려진 한계: [kanban-orchestration.md](kanban-orchestration.md) "전체 흐름 검증", "알려진 한계".
+
 ## 기억·검색·평가
 
 ### 기억 보강: llm-interpret (2026-09-14)
