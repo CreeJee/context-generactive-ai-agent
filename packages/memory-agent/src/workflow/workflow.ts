@@ -13,7 +13,15 @@ import {
   CompletionSnapshot,
   CriterionMapping,
 } from "./completion-evidence.ts";
-import { validatePlanDependencies } from "./plan-schedule.ts";
+import {
+  BoardAuthor,
+  CardStatus,
+  cardContract,
+  cardContractFields,
+  StepProgressStatus,
+} from "./card.ts";
+import { notStartedStatus, validatePlanDependencies } from "./plan-schedule.ts";
+import { planBoardEdit, UserChange, type BoardEdit, type UserChangeRequest } from "./board-edit.ts";
 import { acknowledgedRunSql, resolvedRunSql } from "./run-bindings.ts";
 
 export const WorkflowPhase = Schema.Literals([
@@ -99,14 +107,53 @@ const planStepFields = {
   ruleRefs: Schema.Array(Schema.String),
 } as const;
 
+const recordedEvidence = Schema.Array(Schema.String).pipe(
+  Schema.withDecodingDefaultTypeKey(Effect.sync(() => [])),
+);
+
 export const PlanStep = Schema.Struct({
   ...planStepFields,
-  status: Schema.Literals(["pending", "in_progress", "completed", "blocked"]),
-  evidence: Schema.Array(Schema.String).pipe(
-    Schema.withDecodingDefaultTypeKey(Effect.sync(() => [])),
-  ),
+  ...cardContractFields,
+  status: CardStatus,
+  evidence: recordedEvidence,
 });
 export type PlanStep = typeof PlanStep.Type;
+
+// Plans saved before cards hold pending/completed; they are read, never rewritten in place.
+const PersistedPlanStep = Schema.Struct({
+  ...planStepFields,
+  ...cardContractFields,
+  status: Schema.Union([CardStatus, StepProgressStatus]),
+  evidence: recordedEvidence,
+});
+
+/** Reads saved step statuses as cards: pending is ready, or backlog until its dependencies are done. */
+const cardStatuses = <S extends typeof PersistedPlanStep.Type>(
+  steps: readonly S[],
+): Array<Omit<S, "status"> & { readonly status: CardStatus }> => {
+  const done = new Set(
+    steps
+      .filter((step) => step.status === "done" || step.status === "completed")
+      .map((step) => step.id),
+  );
+  const notStarted = notStartedStatus(steps, (id) => done.has(id));
+  return steps.map((step) => {
+    switch (step.status) {
+      case "pending":
+        return { ...step, status: notStarted(step) };
+      case "completed":
+        return { ...step, status: "done" as const };
+      case "backlog":
+      case "ready":
+      case "in_progress":
+      case "verify":
+      case "human_decision":
+      case "done":
+      case "blocked":
+        return { ...step, status: step.status };
+    }
+  });
+};
 
 const planFields = {
   version: Schema.Int,
@@ -144,6 +191,7 @@ const LedgerEvent = Schema.Struct({
     "workflow_stopped",
     "verification_recorded",
     "verification_invalidated",
+    "board_updated",
   ]),
   detail: Schema.String,
 });
@@ -199,7 +247,7 @@ export type UpdatePlan = typeof UpdatePlan.Type;
 
 const StepProgress = Schema.Struct({
   id: Schema.String,
-  status: Schema.Literals(["pending", "in_progress", "completed", "blocked"]),
+  status: StepProgressStatus,
   evidence: Schema.Array(Schema.String).pipe(
     Schema.withDecodingDefaultTypeKey(Effect.sync(() => [])),
   ),
@@ -245,6 +293,7 @@ const PersistedGoalArtifact = Schema.Struct({
 });
 const PersistedPlanArtifact = Schema.Struct({
   ...planFields,
+  steps: Schema.Array(PersistedPlanStep),
   status: Schema.Literals(["draft", "ready", "approved", "executing", "completed", "blocked"]),
 });
 const PersistedWorkflowState = Schema.Struct({
@@ -258,7 +307,7 @@ const decodePersistedState = EffectFunction.flow(
   Schema.decodeUnknownResult(Schema.fromJsonString(PersistedWorkflowState)),
   Result.getOrThrow,
 );
-const decodeState = (json: string): WorkflowState => {
+export const decodeWorkflowState = (json: string): WorkflowState => {
   const state = decodePersistedState(json);
   return {
     ...state,
@@ -277,6 +326,7 @@ const decodeState = (json: string): WorkflowState => {
         ? null
         : {
             ...state.plan,
+            steps: cardStatuses(state.plan.steps),
             status: state.plan.status === "approved" ? "executing" : state.plan.status,
           },
   };
@@ -284,6 +334,16 @@ const decodeState = (json: string): WorkflowState => {
 // Synchronous codec at the native DTO/SQLite boundary; validation failures remain with the boundary caller.
 const encodeState = EffectFunction.flow(
   Schema.encodeResult(Schema.fromJsonString(WorkflowState)),
+  Result.getOrThrow,
+);
+// Synchronous codec at the native DTO/SQLite boundary; validation failures remain with the boundary caller.
+const encodeAuthor = EffectFunction.flow(
+  Schema.encodeResult(Schema.fromJsonString(BoardAuthor)),
+  Result.getOrThrow,
+);
+// Synchronous codec at the native DTO/SQLite boundary; validation failures remain with the boundary caller.
+const encodeChange = EffectFunction.flow(
+  Schema.encodeResult(Schema.fromJsonString(UserChange)),
   Result.getOrThrow,
 );
 // Synchronous codec at the native DTO/SQLite boundary; validation failures remain with the boundary caller.
@@ -315,7 +375,7 @@ function rowText(row: Record<string, SQLOutputValue> | undefined) {
 }
 
 const implementationComplete = (plan: PlanArtifact) =>
-  plan.steps.every((step) => step.status === "completed" && step.evidence.length > 0);
+  plan.steps.every((step) => step.status === "done" && step.evidence.length > 0);
 
 /** Source-state authorization is distinct from the run/owner-effect quiescence checks. */
 function newGoalTransitionSource(
@@ -396,16 +456,25 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
   `);
     const recordRevision = sqlite.prepare(`
     INSERT INTO workflow_state_revisions
-      (session_id, state_json, goal_version, plan_version, provenance, created_at, goal_instance_id)
+      (session_id, state_json, goal_version, plan_version, provenance, created_at, goal_instance_id,
+       author_json)
     VALUES (?, ?, ?, ?, 'recorded', ?,
-      (SELECT goal_instance_id FROM workflow_goal_identities WHERE session_id = ?))
+      (SELECT goal_instance_id FROM workflow_goal_identities WHERE session_id = ?), ?)
+  `);
+
+    const insertChangeRequest = sqlite.prepare(`
+    INSERT INTO board_change_requests
+      (session_id, goal_instance_id, card_id, plan_version, change_json, status, created_at)
+    VALUES (?, (SELECT goal_instance_id FROM workflow_goal_identities WHERE session_id = ?),
+      ?, ?, ?, 'pending', ?)
   `);
 
     const get = (sessionId: string): WorkflowState => {
       const json = rowText(select.get(sessionId));
-      return json === null ? emptyState() : decodeState(json);
+      return json === null ? emptyState() : decodeWorkflowState(json);
     };
-    const save = (sessionId: string, state: WorkflowState) => {
+    /** Board changes name their author; phase, Goal and lifecycle saves record none. */
+    const save = (sessionId: string, state: WorkflowState, author?: BoardAuthor) => {
       const now = DateTime.formatIso(DateTime.makeUnsafe(effectClock.currentTimeMillisUnsafe()));
       const json = encodeState(state);
       upsert.run(sessionId, json, now);
@@ -416,17 +485,22 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
         state.plan?.version ?? null,
         now,
         sessionId,
+        author === undefined ? null : encodeAuthor(author),
       );
       return state;
     };
-    const change = (sessionId: string, update: (current: WorkflowState) => WorkflowState) =>
+    const change = (
+      sessionId: string,
+      update: (current: WorkflowState) => WorkflowState,
+      author?: BoardAuthor,
+    ) =>
       serialize(
         sessionId,
         Effect.sync(() =>
           atomic(() => {
             const current = get(sessionId);
             const next = update(current);
-            return next === current ? current : save(sessionId, next);
+            return next === current ? current : save(sessionId, next, author);
           }),
         ),
       );
@@ -675,9 +749,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
               current.plan !== null &&
               current.plan.status === "executing" &&
               current.plan.verification.status !== "failed" &&
-              current.plan.steps.every(
-                (step) => step.status === "completed" && step.evidence.length > 0,
-              );
+              implementationComplete(current.plan);
             if (!readyToVerify) return current;
             const next = { ...current, phase: "verify" as const };
             return {
@@ -726,7 +798,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
                     ],
             };
           }
-          const verified = current.plan.steps.every((step) => step.status === "completed");
+          const verified = current.plan.steps.every((step) => step.status === "done");
           if (!verified) return current;
           const request = current.goal?.completionRequest;
           let snapshot = current.goal?.completion;
@@ -991,51 +1063,67 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
               };
         }),
 
-      updatePlan: (sessionId: string, input: UpdatePlan) =>
+      updatePlan: (sessionId: string, input: UpdatePlan, author?: BoardAuthor) =>
         validatePlanDependencies(input.steps).pipe(
           Effect.andThen(() =>
-            change(sessionId, (current) => {
-              const plan: PlanArtifact = {
-                ...input,
-                steps: input.steps.map((step) => ({
-                  ...step,
-                  status: "pending" as const,
+            change(
+              sessionId,
+              (current) => {
+                const previous = new Map(current.plan?.steps.map((step) => [step.id, step]) ?? []);
+                const plan: PlanArtifact = {
+                  ...input,
+                  steps: cardStatuses(
+                    input.steps.map((step) => {
+                      const replanned = { ...step, status: "pending" as const, evidence: [] };
+                      const prior = previous.get(step.id);
+                      return prior === undefined
+                        ? replanned
+                        : { ...cardContract(prior), ...replanned };
+                    }),
+                  ),
                   evidence: [],
-                })),
-                evidence: [],
-                verification: verificationDefault(),
-                version: (current.plan?.version ?? 0) + 1,
-                goalVersion: current.goal?.version ?? 0,
-                updatedAt: DateTime.formatIso(
-                  DateTime.makeUnsafe(effectClock.currentTimeMillisUnsafe()),
-                ),
-              };
-              const kind = current.plan === null ? "plan_updated" : "plan_replanned";
-              const phase =
-                current.phase === "execute" || current.phase === "verify" ? "plan" : current.phase;
-              const planned = {
-                ...current,
-                phase,
-                plan,
-                ledger: [
-                  ...current.ledger,
-                  event(current, kind, `plan v${plan.version} (${plan.status})`),
-                ],
-              };
-              return phase === current.phase
-                ? planned
-                : {
-                    ...planned,
-                    ledger: [
-                      ...planned.ledger,
-                      event(planned, "phase_changed", `${current.phase} -> plan (plan revised)`),
-                    ],
-                  };
-            }),
+                  verification: verificationDefault(),
+                  version: (current.plan?.version ?? 0) + 1,
+                  goalVersion: current.goal?.version ?? 0,
+                  updatedAt: DateTime.formatIso(
+                    DateTime.makeUnsafe(effectClock.currentTimeMillisUnsafe()),
+                  ),
+                };
+                const kind = current.plan === null ? "plan_updated" : "plan_replanned";
+                const phase =
+                  current.phase === "execute" || current.phase === "verify"
+                    ? "plan"
+                    : current.phase;
+                const planned = {
+                  ...current,
+                  phase,
+                  plan,
+                  ledger: [
+                    ...current.ledger,
+                    event(current, kind, `plan v${plan.version} (${plan.status})`),
+                  ],
+                };
+                return phase === current.phase
+                  ? planned
+                  : {
+                      ...planned,
+                      ledger: [
+                        ...planned.ledger,
+                        event(planned, "phase_changed", `${current.phase} -> plan (plan revised)`),
+                      ],
+                    };
+              },
+              author,
+            ),
           ),
         ),
 
-      updateProgress: (sessionId: string, input: UpdateWorkflowProgress, recorderRunId = "") =>
+      updateProgress: (
+        sessionId: string,
+        input: UpdateWorkflowProgress,
+        recorderRunId = "",
+        author?: BoardAuthor,
+      ) =>
         serialize(
           sessionId,
           Effect.suspend(() => {
@@ -1059,17 +1147,19 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
             )
               return Effect.fail(new WorkflowProgressRefused({ reason: "phase_not_executable" }));
 
-            const steps =
+            // Progress names a step in the model's vocabulary; an untouched card keeps its column.
+            const steps = cardStatuses(
               current.plan?.steps.map((step) => {
                 const update = input.steps.find((candidate) => candidate.id === step.id);
                 if (!isTruthy(update)) return step;
                 return {
                   ...step,
-                  status: update.status,
+                  status: update.status === "in_progress" ? update.status : update.status,
                   evidence: [...step.evidence, ...update.evidence],
                 };
-              }) ?? [];
-            if (steps.some((step) => step.status === "completed" && step.evidence.length === 0))
+              }) ?? [],
+            );
+            if (steps.some((step) => step.status === "done" && step.evidence.length === 0))
               return Effect.fail(new WorkflowProgressRefused({ reason: "step_evidence_required" }));
 
             const verification = isTruthy(input.verification)
@@ -1093,10 +1183,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
               (planVerification?.status !== "passed" || planVerification.evidence.length === 0)
             )
               return Effect.fail(new WorkflowProgressRefused({ reason: "verification_required" }));
-            if (
-              input.planStatus === "completed" &&
-              steps.some((step) => step.status !== "completed")
-            )
+            if (input.planStatus === "completed" && steps.some((step) => step.status !== "done"))
               return Effect.fail(new WorkflowProgressRefused({ reason: "steps_incomplete" }));
 
             return Effect.try({
@@ -1220,16 +1307,67 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
                               ? "verification_invalidated"
                               : "verification_recorded";
                   const next: WorkflowState = { ...current, goal, plan };
-                  return save(sessionId, {
-                    ...next,
-                    ledger: [...next.ledger, event(current, kind, input.detail)],
-                  });
+                  return save(
+                    sessionId,
+                    { ...next, ledger: [...next.ledger, event(current, kind, input.detail)] },
+                    author,
+                  );
                 }),
               catch: (cause) => {
                 if (cause instanceof WorkflowProgressRefused) return cause;
                 throw cause;
               },
             });
+          }),
+        ),
+
+      /**
+       * Saves a board change with its author. A user's change to an executing card is stored as a
+       * pending request for the orchestrator and leaves the card as it is.
+       */
+      editBoard: (sessionId: string, edit: BoardEdit, author: BoardAuthor) =>
+        serialize(
+          sessionId,
+          Effect.gen(function* () {
+            const current = get(sessionId);
+            const cardId = `card-${(yield* crypto.randomUUIDv4()).slice(0, 8)}`;
+            const planned = yield* planBoardEdit(current.plan, edit, author, cardId);
+            const now = DateTime.formatIso(
+              DateTime.makeUnsafe(effectClock.currentTimeMillisUnsafe()),
+            );
+            switch (planned._tag) {
+              case "Apply": {
+                const next: WorkflowState = {
+                  ...current,
+                  plan: { ...planned.plan, updatedAt: now },
+                  ledger: [...current.ledger, event(current, "board_updated", planned.detail)],
+                };
+                return {
+                  _tag: "Applied" as const,
+                  state: atomic(() => save(sessionId, next, author)),
+                };
+              }
+              case "Request": {
+                const { lastInsertRowid } = insertChangeRequest.run(
+                  sessionId,
+                  sessionId,
+                  planned.cardId,
+                  edit.planVersion,
+                  encodeChange(planned.change),
+                  now,
+                );
+                const request: UserChangeRequest = {
+                  id: Number(lastInsertRowid),
+                  cardId: planned.cardId,
+                  planVersion: edit.planVersion,
+                  change: planned.change,
+                  status: "pending",
+                  reason: null,
+                  createdAt: now,
+                };
+                return { _tag: "Requested" as const, request };
+              }
+            }
           }),
         ),
     };

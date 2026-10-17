@@ -379,6 +379,7 @@ export {
 export {
   GoalArtifact,
   PlanArtifact,
+  PlanStep,
   WorkflowAction,
   WorkflowPhase,
   WorkflowState,
@@ -390,6 +391,18 @@ export {
   type UpdateWorkflowProgress,
   type Verification,
 } from "./workflow/workflow.ts";
+export { BoardAuthor, CardRisk, CardStatus } from "./workflow/card.ts";
+export {
+  BoardEdit,
+  BoardEditRefused,
+  CardDraft,
+  CardPatch,
+  UserChange,
+  type BoardEditResult,
+  type UserChangeRequest,
+} from "./workflow/board-edit.ts";
+export { Boards, type BoardCard, type BoardRevision, type BoardView } from "./workflow/board.ts";
+export { PlanDependenciesRejected, type PlanDependencyIssue } from "./workflow/plan-schedule.ts";
 export {
   RuleSource,
   WorkflowRule,

@@ -1563,6 +1563,29 @@ export const migrations: readonly string[] = [
   CREATE INDEX persisted_queue_items_settled
     ON persisted_queue_items (state, updated_at) WHERE state != 'pending';
   `,
+  `
+  -- Kanban board changes name their author (User or Orchestrator with its run) on the revision.
+  -- Older revisions and phase or lifecycle saves keep NULL: no author is guessed.
+  ALTER TABLE workflow_state_revisions ADD COLUMN author_json TEXT
+    CHECK (author_json IS NULL OR json_valid(author_json));
+
+  -- A user's change to a card that is executing waits here instead of overwriting the card.
+  -- The orchestrator later applies, reassigns or rejects it; until then it stays pending.
+  CREATE TABLE board_change_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    goal_instance_id TEXT,
+    card_id TEXT NOT NULL,
+    plan_version INTEGER NOT NULL,
+    change_json TEXT NOT NULL CHECK (json_valid(change_json)),
+    status TEXT NOT NULL DEFAULT 'pending'
+      CHECK (status IN ('pending', 'applied', 'reassigned', 'rejected')),
+    reason TEXT,
+    created_at TEXT NOT NULL,
+    resolved_at TEXT
+  );
+  CREATE INDEX board_change_requests_session ON board_change_requests(session_id, status, id);
+  `,
 ];
 
 /** Only this startup migration may rebuild a referenced table with FK checks suspended.

@@ -227,7 +227,7 @@ export function completionEvidence(sqlite: DatabaseSync) {
       if (
         !(bound !== null) ||
         !isTruthy(step) ||
-        step.status !== "completed" ||
+        step.status !== "done" ||
         step.evidence.length === 0 ||
         mapping.outcomeIndex < 0 ||
         mapping.acceptanceIndex < 0 ||

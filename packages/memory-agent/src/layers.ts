@@ -84,6 +84,7 @@ import { MemoryTools } from "./tools/memory.ts";
 import { OutsideTools } from "./tools/outside.ts";
 import { WorkTraceStore } from "./work-trace/store.ts";
 import { Workflows } from "./workflow/workflow.ts";
+import { Boards } from "./workflow/board.ts";
 import { WorkflowExecution } from "./workflow/execution.ts";
 import { goalExecutionLayer } from "./workflow/goal-execution.ts";
 import { providerRetryLayer } from "./workflow/provider-retry.ts";
@@ -250,6 +251,7 @@ function memoryAgentLayerBody(storageRoot: string, options: MemoryAgentLayerOpti
     BulkNodes.layer,
     SecretRedactor.layer,
     Workflows.layer,
+    Boards.layer,
     WorkflowExecution.layer,
     goalExecutionLayer,
     providerRetryLayer,
