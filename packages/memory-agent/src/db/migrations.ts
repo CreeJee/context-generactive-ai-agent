@@ -1514,6 +1514,28 @@ export const migrations: readonly string[] = [
     PRIMARY KEY (project_id, parent)
   );
   `,
+  `
+  -- PersistedQueue items (kanban card runs) on the owner connection. A claimed row names the owner
+  -- process that holds it; failed rows are the dead-letter record until requeued or cleaned up.
+  CREATE TABLE persisted_queue_items (
+    sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+    queue_name TEXT NOT NULL,
+    id TEXT NOT NULL,
+    element_json TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('pending', 'completed', 'failed')),
+    attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    visible_at INTEGER NOT NULL,
+    acquired_by TEXT,
+    last_failure TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    UNIQUE (queue_name, id)
+  );
+  CREATE INDEX persisted_queue_items_pending
+    ON persisted_queue_items (queue_name, visible_at, sequence) WHERE state = 'pending';
+  CREATE INDEX persisted_queue_items_settled
+    ON persisted_queue_items (state, updated_at) WHERE state != 'pending';
+  `,
 ];
 
 /** Only this startup migration may rebuild a referenced table with FK checks suspended.
