@@ -24,10 +24,23 @@ import {
   SelectValue,
 } from "../../components/ui/select";
 import { Textarea } from "../../components/ui/textarea";
-import { isApiError, type ApiErrorCode, type BoardEdit } from "../api";
+import { Switch } from "../../components/ui/switch";
+import {
+  isApiError,
+  type ApiErrorCode,
+  type BoardEdit,
+  type GoalMergeState,
+  type GoalPriority,
+  type HumanDecisionRequest,
+  type KanbanScheduleView,
+} from "../api";
 import { useBoardQuery, useDecisionsQuery, useKanbanQuery } from "../queries/session";
 import { DecisionPrompt } from "./decision-prompt";
-import { useEditBoardMutation, useKanbanMutation } from "../queries/mutations/session";
+import {
+  useEditBoardMutation,
+  useKanbanMutation,
+  type KanbanAction,
+} from "../queries/mutations/session";
 import { koreanLocalTime } from "../shared/local-time";
 
 export const cardStatusLabels: Readonly<Record<CardStatus, string>> = {
@@ -91,6 +104,12 @@ const errorText = (code: ApiErrorCode) => {
       return "실행 중인 계획만 칸반으로 돌릴 수 있어요.";
     case "worktree_unavailable":
       return "카드 작업 폴더를 만들 수 없어요.";
+    case "dependency_cycle":
+      return "서로 기다리는 Goal이 생겨서 지정할 수 없어요.";
+    case "goal_missing":
+    case "other_project":
+    case "self_dependency":
+      return "기다릴 수 없는 Goal이에요.";
     default:
       return "보드를 바꾸지 못했어요.";
   }
@@ -222,6 +241,16 @@ export function WorkflowBoard({
         <p className="text-destructive" role="alert">
           {moveError}
         </p>
+      )}
+      {loop?.schedule != null && (
+        <GoalSchedulePanel
+          schedule={loop.schedule}
+          decisions={decisions.filter((request) => request.cardId === goalDecisionCardId)}
+          projectId={projectId}
+          holder={holder}
+          disabled={disabled || kanbanAction.isPending}
+          onChange={runKanban}
+        />
       )}
       {view.pendingChanges.length > 0 && (
         <div className="space-y-1 rounded-md border border-dashed px-3 py-2" role="status">
@@ -385,6 +414,158 @@ export function WorkflowBoard({
         />
       )}
     </div>
+  );
+}
+
+/** The card id Goal-level requests carry (memory-agent `goalDecisionCardId`). */
+const goalDecisionCardId = "@goal";
+
+const priorityItems = [
+  { value: "high", label: "높음" },
+  { value: "normal", label: "보통" },
+  { value: "low", label: "낮음" },
+] as const satisfies ReadonlyArray<{ readonly value: GoalPriority; readonly label: string }>;
+
+/** Where a Goal's merge into its target stands, in words. */
+export function mergeStateLabel(state: GoalMergeState | null): string {
+  if (state === null) return "카드가 모두 끝나면 merge해요";
+  switch (state._tag) {
+    case "Verifying":
+      return "Goal 전체를 검증하는 중";
+    case "VerifyFailed":
+      return `Goal 검증 실패: ${state.reason}`;
+    case "WaitingWorktree":
+      return `작업 트리에 커밋하지 않은 변경이 있어 기다리는 중 (${state.worktree})`;
+    case "TargetMoving":
+      return "대상 브랜치가 계속 바뀌어 다시 시도할 예정";
+    case "AwaitingDecision":
+      return "사람의 판단을 기다리는 중";
+    case "Merged":
+      return `merge됨 (${state.commit.slice(0, 8)})`;
+    case "ManualMerge":
+      return "직접 merge하기로 함, Goal 브랜치를 남겨 둠";
+    case "PullRequestPending":
+      return "PR을 만드는 중";
+    case "PullRequestCreated":
+      return `PR을 만듦: ${state.url}`;
+    case "PullRequestUncertain":
+      return "PR을 만들던 중 멈췄어요. 원격 저장소에서 직접 확인해 주세요";
+    case "PullRequestFailed":
+      return state.stage === "push" ? "Goal 브랜치 push 실패" : "PR 생성 실패";
+    case "Stopped":
+      switch (state.reason) {
+        case "no_target":
+          return "시작할 때 브랜치가 없어(detached HEAD) 자동 merge하지 않아요";
+        case "target_missing":
+          return "대상 브랜치가 없어졌어요";
+        case "conflict_stopped":
+          return "충돌로 자동 merge를 멈췄어요";
+        case "goal_replaced":
+          return "Goal이 바뀌어 merge를 멈췄어요";
+      }
+  }
+}
+
+/** How the project scheduler runs this Goal: its priority, the Goals it waits for, its merge. */
+function GoalSchedulePanel({
+  schedule,
+  decisions,
+  projectId,
+  holder,
+  disabled,
+  onChange,
+}: {
+  readonly schedule: KanbanScheduleView;
+  readonly decisions: readonly HumanDecisionRequest[];
+  readonly projectId: string;
+  readonly holder: string;
+  readonly disabled: boolean;
+  readonly onChange: (action: KanbanAction) => void;
+}) {
+  const goalName = (goalInstanceId: string) => {
+    const goal = schedule.otherGoals.find((other) => other.goalInstanceId === goalInstanceId);
+    return goal?.sessionTitle ?? goal?.statement ?? goalInstanceId.slice(0, 8);
+  };
+  return (
+    <section
+      aria-label="Goal 스케줄"
+      className="space-y-2 rounded-md border px-3 py-2 text-muted-foreground"
+    >
+      <div className="flex flex-wrap items-center gap-3">
+        <Field orientation="horizontal" className="w-auto">
+          <FieldLabel htmlFor="goal-priority">Goal 우선순위</FieldLabel>
+          <Select
+            value={schedule.priority}
+            items={priorityItems}
+            disabled={disabled}
+            onValueChange={(value) => {
+              const item = priorityItems.find((option) => option.value === value);
+              if (isTruthy(item)) onChange({ _tag: "SetPriority", priority: item.value });
+            }}
+          >
+            <SelectTrigger id="goal-priority" size="sm" className="w-24">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {priorityItems.map((option) => (
+                <SelectItem key={option.value} value={option.value}>
+                  {option.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </Field>
+        <span>
+          대상 브랜치: {schedule.targetBranch ?? "없음"} · {mergeStateLabel(schedule.merge)}
+        </span>
+        {schedule.upstreamPending && <Badge variant="outline">대상 브랜치 변경 반영 중</Badge>}
+      </div>
+      {schedule.waitingOn.length > 0 && (
+        <p role="status">
+          먼저 merge될 Goal을 기다리는 중: {schedule.waitingOn.map(goalName).join(", ")}. 그동안
+          카드를 새로 시작하지 않아요.
+        </p>
+      )}
+      {schedule.otherGoals.length > 0 && (
+        <div className="space-y-1">
+          <p className="font-medium text-foreground">이 Goal보다 먼저 merge될 Goal</p>
+          <ul className="space-y-1">
+            {schedule.otherGoals.map((other) => {
+              const checked = schedule.dependsOn.includes(other.goalInstanceId);
+              return (
+                <li key={other.goalInstanceId} className="flex items-center gap-2">
+                  <Switch
+                    size="sm"
+                    checked={checked}
+                    disabled={disabled}
+                    aria-label={`${goalName(other.goalInstanceId)} 먼저`}
+                    onCheckedChange={(next) =>
+                      onChange({
+                        _tag: "SetDependencies",
+                        dependsOn: next
+                          ? [...schedule.dependsOn, other.goalInstanceId]
+                          : schedule.dependsOn.filter((id) => id !== other.goalInstanceId),
+                      })
+                    }
+                  />
+                  <span className="text-foreground">{goalName(other.goalInstanceId)}</span>
+                  <span className="text-xs">{mergeStateLabel(other.merge)}</span>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+      {decisions.map((request) => (
+        <DecisionPrompt
+          key={request.requestId}
+          projectId={projectId}
+          holder={holder}
+          request={request}
+          disabled={disabled}
+        />
+      ))}
+    </section>
   );
 }
 

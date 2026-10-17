@@ -216,7 +216,14 @@ const reasonText = {
   goal_changed: "The Goal changed: classify the cards with apply_goal_change.",
   replan_requested: "A card keeps failing and asks to be replanned.",
   change_requested: "A user asked to change a running card: settle it.",
-  cards_done: "Every card is done: verify the Goal against the Goal branch and record the result.",
+  cards_done:
+    "Every card is done: the owner checks the whole Goal branch and merges it into the user's branch; read the board's merge state and record the Goal's verification from it.",
+  file_overlap:
+    "A card's expected files overlap a running card of another Goal; the later card waits. Reorder or split cards if waiting is not right.",
+  goal_unverified:
+    "The Goal-level check of the Goal branch failed: add or replan cards to fix it; the merge is checked again once they are done.",
+  upstream_regressed:
+    "Another Goal merged into this Goal's target and a finished card no longer passes: add cards to fix it.",
 } as const satisfies { readonly [Reason in KanbanAttentionReason]: string };
 
 /** The automatic follow-up prompt when the loop needs the model. */

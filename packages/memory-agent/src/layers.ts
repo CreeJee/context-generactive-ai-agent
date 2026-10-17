@@ -36,6 +36,9 @@ import {
 } from "./kanban/card-queue.ts";
 import { KanbanOrchestrator } from "./kanban/orchestrator.ts";
 import { subagentCardAgentsLayer } from "./kanban/subagent-card-agent.ts";
+import { GoalSchedules } from "./kanban/goal-schedules.ts";
+import { GoalMerges } from "./kanban/merge-queue.ts";
+import { ProjectScheduler } from "./kanban/scheduler.ts";
 import { KanbanTools } from "./kanban/tools.ts";
 import { ownerWorkflowEngineLayer } from "./workflow/owner-workflow-engine.ts";
 import { SecretStore } from "./config/secrets.ts";
@@ -353,6 +356,8 @@ function memoryAgentLayerBody(storageRoot: string, options: MemoryAgentLayerOpti
   const kanbanRuntime = KanbanTools.layer.pipe(
     Layer.provideMerge(KanbanBoardActions.layer),
     Layer.provideMerge(KanbanOrchestrator.layer()),
+    Layer.provideMerge(GoalMerges.layer),
+    Layer.provideMerge(ProjectScheduler.layer),
     Layer.provideMerge(Layer.mergeAll(cardQueueWorkerLayer, cardAttemptExecutionLayer)),
     Layer.provideMerge(subagentCardAgentsLayer),
     Layer.provideMerge(cardQueueFactoryLayer),
@@ -361,6 +366,7 @@ function memoryAgentLayerBody(storageRoot: string, options: MemoryAgentLayerOpti
         CardQueueGate.layer,
         CardAttempts.layer,
         CardRuns.layer,
+        GoalSchedules.layer,
         ownerWorkflowEngineLayer,
       ),
     ),

@@ -831,7 +831,7 @@
 
 - 카드 상태 이동은 `Workflows.transitionCard(sessionId, { cardId, from, to }, author)` 하나로 한다. 허용 전이 표(`cardTransitions`)를 두고, `done`은 끝 상태다. 카드가 `from`에서 이미 바뀌었으면 `card_status_changed`로 거절해 두 작성자가 같은 카드를 동시에 옮기지 못한다. `backlog`·`ready`로 옮기면 의존 충족 여부로 둘 중 하나가 되고, 이동 뒤 시작 전 카드 전체를 다시 계산한다. 상태 이동은 진행이므로 `plan.version`을 올리지 않는다(사용자 보드 편집의 버전 충돌을 만들지 않는다).
 - `HumanDecisions.request`가 카드를 `human_decision`으로 옮기고 대기를 시작한다. 카드가 먼저 움직이므로 오케스트레이터가 아직 실행하는 카드에 대기가 생기지 않는다. 요청 ID는 `(sessionId, goalInstanceId, cardId, key)`에서 나온 workflow execution ID다. 같은 key의 재요청은 상태와 관계없이 기존 요청을 돌려주고 카드를 다시 옮기지 않는다.
-- 요청 종류와 선택지, 응답 후 카드 상태: `UncertainSideEffect`(continue·retry→ready, stop→blocked), `IntegrationConflict`(resolved→verify, rework→ready, stop→blocked), `ImpactUnclear`(continue→ready, replace·stop→blocked), `RetryExhausted`(requeue→ready, stop→blocked), `ProtectedBranchMerge`(create_pr→ready, manual_merge→done). 오케스트레이터는 보드를 다시 읽고 `forCard`/`get`으로 답을 읽어 다음 일을 정한다. 요청에는 자유 텍스트를 두지 않고 도구 이름·파일·버전·브랜치 같은 메타데이터만 둔다.
+- 요청 종류와 선택지, 응답 후 카드 상태: `UncertainSideEffect`(continue·retry→ready, stop→blocked), `IntegrationConflict`(resolved→verify, rework→ready, stop→blocked), `ImpactUnclear`(continue→ready, replace·stop→blocked), `RetryExhausted`(requeue→ready, stop→blocked), `ProtectedBranchMerge`(create_pr→ready, manual_merge→done; 슬라이스 F에서 Goal 단위 판단으로 바뀌어 카드를 옮기지 않음). 오케스트레이터는 보드를 다시 읽고 `forCard`/`get`으로 답을 읽어 다음 일을 정한다. 요청에는 자유 텍스트를 두지 않고 도구 이름·파일·버전·브랜치 같은 메타데이터만 둔다.
 - 답에 따른 카드 이동은 workflow 안의 Activity로 `User` 작성자가 한다. 답이 저장된 뒤 재시작해도 Activity가 이어서 실행된다. 그사이 카드가 `human_decision`을 떠났거나 Goal이 바뀌었으면 답은 남기고 카드는 옮기지 않는다.
 - 다른 두 답이 동시에 오면 저장된 답이 이긴다. 진 쪽은 저장된 값을 다시 읽어 `answer_conflict`로 거절한다.
 - 닫기는 사유(`orchestrator_cancelled`·`goal_replaced`·`card_stopped`)를 `human_decision_closures`에 먼저 쓰고 workflow를 interrupt한다. 시작할 때 사유 행이 있는데 아직 대기 중인 workflow는 interrupt를 마저 하고, Goal pointer가 바뀐 세션의 대기는 `goal_replaced`로 닫는다. Goal 교체를 직접 알리는 hook은 두지 않았다. 응답 시 pointer가 다르면 그 요청을 닫고 `goal_superseded`로 거절하며, 보드·inbox 조회는 현재 Goal의 요청만 보여 준다. pointer를 바꾸는 쪽(C·F)은 `closeSuperseded(sessionId)`를 부를 수 있다.
@@ -862,7 +862,27 @@
 - 답에 따른 카드 이동은 D가 한다. 루프는 매 look에서 보드를 읽은 뒤, 배정 전에 아직 따르지 않은 답을 한 번씩 따른다(`kanban_decision_followups`). 답은 카드를 옮기기 전에 저장되므로, 루프가 ready로 본 카드의 답은 이미 읽힌다. 따르는 일: `requeue`는 실패 streak·backoff·사유를 지운다. `continue`·`retry`는 해당 run을 acknowledge하고 다음 attempt에 메모를 남긴다(`retry`는 사람이 반영 안 됨을 확인한 경우라 자동 재실행이 아니다). 충돌 `resolved`는 사유만 지우고 verify 카드를 다시 검증·통합하며, `rework`는 메모를 남긴다. `ImpactUnclear`의 `replace`는 카드를 replan 요청으로 표시해 모델이 대체하게 한다. `stop`은 카드를 `blocked`에 둔다.
 - 답하는 API는 답 뒤에 그 Goal의 루프를 poke한다. 다른 경로는 다음 poll에서 이어진다.
 - 닫기: 모델의 `Stop`·`Replace` 판정, 카드 취소(직접 취소, 변경 요청 취소), split·merge로 빠지는 카드는 `card_stopped`로 닫는다. 모델이 `human_decision` 카드를 다른 상태로 옮기면 사람 대신 정한 것이므로 `orchestrator_cancelled`로 닫는다. 새 Goal이 적용되면(`settleNewGoalRequest`가 `applied`) 채팅 쪽에서, 그리고 루프가 pointer 변경을 발견해 멈출 때 `closeSuperseded(sessionId)`를 부른다. 닫기는 답이 아니므로 카드를 옮기지 않는다.
-- 동시 실행 수: `KanbanSettings`가 저장한 값을 구독자에게 알리고, `CardQueueGate`가 layer를 만들 때 구독해 바로 permit 수를 바꾼다. 설정을 저장하는 어떤 경로도 따로 `reconfigure`를 부를 필요가 없다. 아직 설정 화면·API는 없다.
+- 동시 실행 수: `KanbanSettings`가 저장한 값을 구독자에게 알리고, `CardQueueGate`가 layer를 만들 때 구독해 바로 permit 수를 바꾼다. 설정을 저장하는 어떤 경로도 따로 `reconfigure`를 부를 필요가 없다. 설정 화면·API는 슬라이스 F에서 추가했다(아래 프로젝트 스케줄러 항목).
+
+### 칸반 프로젝트 스케줄러 (2026-10-18)
+
+- 공정성: 동시 실행 슬롯은 같은 기기의 모든 활성 Goal이 함께 쓴다. Goal 우선순위(high·normal·low)는 가중치 4·2·1이다. 슬롯은 가중치에 비례한 몫으로 나누고, 몫이 같으면 가장 오래전에 슬롯을 받은 Goal부터 돌아가며(round-robin) 준다. 아직 수요를 알리지 않은 활성 Goal은 상한만큼 원한다고 본다. 그래서 먼저 깨어난 Goal이 슬롯을 독차지하지 않는다. 쓰지 않는 몫은 원하는 다른 Goal이 쓴다.
+- Goal 간 `dependsOn`: 같은 프로젝트의 Goal만 지정할 수 있다. 자기 자신, 다른 프로젝트, 순환은 `GoalScheduleRefused`(reason `self_dependency`·`other_project`·`dependency_cycle`)로 거절한다. 선행 Goal의 merge 상태가 `Merged` 또는 `ManualMerge`가 되면 풀린다. 기다리는 Goal은 새 카드를 시작하지 않고 슬롯을 쓰지 않으며, 선행 Goal이 풀리면 스케줄러가 루프를 깨운다. 의존은 보드에서 켜고 끈다.
+- Goal 대상 브랜치: kanban을 시작할 때 사용자 checkout의 현재 브랜치를 대상으로 저장한다(`kanban_goal_schedules`). 브랜치가 없으면(detached) `Stopped(no_target)`로 자동 merge하지 않는다.
+- Merge queue(`GoalMerges`): 카드가 모두 done이면 오케스트레이터가 `offer`한다. 대상 브랜치마다 하나씩 직렬로 처리한다.
+  - 대상이 Goal 브랜치보다 앞서 있으면 `merge-tree`로 대상을 Goal 브랜치에 먼저 합치고(`commit-tree` + `update-ref` CAS), 다시 검증한다.
+  - 검증은 Goal head마다 한 번이다. Goal 단위 검증자(`GoalVerifier`, 에이전트 `goal-verify`)가 분리된 `.goal` worktree에서 돈다. 통과한 head는 `verified_head`에 남겨 같은 head를 다시 검증하지 않는다. 실패는 `goal_unverified` attention이다.
+  - 대상 전진: 사용자 checkout이 대상 브랜치에 있으면 그 안에서 `merge --ff-only`, 아니면 `update-ref` CAS다. 사용자 checkout에 추적 파일의 미커밋 변경이 있으면 `WaitingWorktree`로 기다리고 덮어쓰지 않는다. 추적되지 않는 파일은 막지 않는다.
+  - 대상과 충돌하면 `MergeConflict`(충돌 파일, 선택지 resolved·stop)를 묻는다. key는 `merge_conflict:<goalHead>:<targetHead>`다.
+  - 보호 브랜치(프로젝트 설정, 기본 `main`·`staging`)는 `ProtectedBranchMerge`를 묻는다. key는 `protected_branch:<goalHead>`다. `create_pr`는 `gh`가 PATH에 있을 때만 선택지로 주고, 고르지 않으면 push하지 않는다. `manual_merge`는 사용자가 직접 merge한 것으로 보고 의존을 푼다.
+  - PR 생성은 push 뒤 `gh pr create`다. 시작 전에 `PullRequestPending`을 기록한다. owner가 다시 시작할 때 이 상태가 남아 있으면 `PullRequestUncertain`으로 바꾸고 다시 실행하지 않는다.
+- Goal 단위 판단: 카드가 아니라 Goal에 대한 판단은 cardId `@goal`로 기록하고 카드를 옮기지 않는다. 그래서 슬라이스 D의 `ProtectedBranchMerge` 응답 매핑(create_pr→ready, manual_merge→done)은 카드 이동 없음으로 바꿨다.
+- Upstream 반영: Goal이 merge되면 같은 대상 브랜치의 진행 중인 다른 Goal에 `upstream_pending`을 표시한다. 그 Goal의 루프가 대상을 Goal 브랜치에 합치고, 바뀐 파일과 `boundaries`가 겹치는 done 카드만 다시 검증한다. `boundaries`가 없는 done 카드는 영향받은 것으로 본다. 다시 검증에 실패하면 `upstream_regressed` attention이다. 합치기가 충돌하면 지금 묻지 않고 그 Goal의 merge 때 `MergeConflict`로 다룬다.
+- 파일 겹침: 카드를 배정하기 전에 `boundaries`를 다른 Goal의 카드와 비교한다. 다른 Goal에서 실행·검증 중인 카드와 겹치면 그 카드가 먼저다. 이 카드는 미루고, 두 보드에 알림을 남긴다. 아직 merge되지 않은 다른 Goal의 done 카드와 겹치면 순서를 정할 수 없으므로 `FileOverlap`(선택지 wait·proceed, 둘 다 카드를 ready로)을 묻는다. key는 `file_overlap:<otherGoal>`다.
+- 모든 카드가 끝났을 때의 채팅 알림은 "merge queue에 넘겼다"는 내용으로 바꿨다. 모델이 직접 merge하지 않는다.
+- `closeSuperseded`: 채팅 도구의 직접 `startNewGoal` 경로에서도 부른다. 새 Goal 요청 승인 경로, 루프가 pointer 변경을 발견하는 경로와 함께, Goal pointer가 새 instance로 바뀌는 모든 경로에서 이전 Goal의 대기 판단을 닫는다.
+- 설정: `GET/POST /api/settings/kanban`(동시 실행 수 1~32, null이면 기기 기본값), `GET/POST /api/projects/:project/kanban`(보호 브랜치 목록, 빈 목록이면 모든 브랜치에 자동 merge). 우선순위·의존은 세션 칸반 API의 `SetPriority`·`SetDependencies` 액션이다. 설정 화면은 "실행 › 칸반 실행", 보드는 Goal 스케줄 패널에서 바꾼다.
+- 칸반이 아닌 Goal은 스케줄러·merge queue에 등록하지 않으므로 동작이 그대로다.
 
 ## 기억·검색·평가
 

@@ -14,6 +14,9 @@ import type {
   DecisionKind,
   HumanDecisionRequest,
   KanbanBoardView,
+  KanbanScheduleView,
+  GoalMergeState,
+  GoalPriority,
   ProviderModel,
   EmbeddingChoice,
   EmbeddingOverview,
@@ -116,6 +119,9 @@ export type {
   BoardEdit,
   BoardEditResult,
   BoardView,
+  KanbanScheduleView,
+  GoalMergeState,
+  GoalPriority,
   DecisionAnswer,
   DecisionInboxItem,
   DecisionKind,
@@ -215,6 +221,12 @@ export const ApiErrorCode = Schema.Literals([
   "invalid_json",
   "invalid_kagi_action",
   "invalid_kanban_action",
+  "invalid_kanban_settings",
+  "dependency_cycle",
+  "self_dependency",
+  "other_project",
+  "goal_missing",
+  "not_kanban",
   "invalid_lease_request",
   "invalid_mcp_change",
   "invalid_origin",
@@ -275,6 +287,10 @@ export type ApiErrorCode = typeof ApiErrorCode.Type;
 
 /** When long conversations start being summarized, as a percent of the context window. */
 export type ConversationSettings = { readonly summaryStartPercent: number };
+/** Kanban cards run at once across every Goal: the user's value, if any, and the one in use. */
+export type KanbanSettings = { readonly configured: number | null; readonly effective: number };
+/** Branches a project's Goals never merge into on their own. */
+export type ProjectKanbanSettings = { readonly protectedBranches: readonly string[] };
 /** Which memory a run may reach beyond its own project; both start off. */
 export type RecallSettings = {
   readonly crossProjectRecall: boolean;
@@ -595,6 +611,22 @@ export const api = {
       { _tag: "Requeue", cardId },
       { [sessionHolderHeader]: holder },
     ),
+  /** How the Goal shares card slots with the project's other Goals. */
+  setGoalPriority: (sessionId: string, holder: string, priority: GoalPriority) =>
+    call<{ readonly priority: GoalPriority }>(
+      "POST",
+      `/api/sessions/${encodeURIComponent(sessionId)}/kanban`,
+      { _tag: "SetPriority", priority },
+      { [sessionHolderHeader]: holder },
+    ),
+  /** The Goals this Goal waits for; an empty list lifts the wait. */
+  setGoalDependencies: (sessionId: string, holder: string, dependsOn: readonly string[]) =>
+    call<{ readonly dependsOn: readonly string[] }>(
+      "POST",
+      `/api/sessions/${encodeURIComponent(sessionId)}/kanban`,
+      { _tag: "SetDependencies", dependsOn },
+      { [sessionHolderHeader]: holder },
+    ),
   controlWorkflow: (sessionId: string, holder: string, workflowAction: WorkflowAction) =>
     call<WorkflowState>(
       "POST",
@@ -723,6 +755,16 @@ export const api = {
     call<RecallSettings>("POST", "/api/settings/recall", settings),
   setConversationSettings: (settings: ConversationSettings) =>
     call<ConversationSettings>("POST", "/api/settings/conversation", settings),
+  kanbanSettings: () => call<KanbanSettings>("GET", "/api/settings/kanban"),
+  /** null goes back to the machine default. */
+  setKanbanConcurrency: (concurrency: number | null) =>
+    call<KanbanSettings>("POST", "/api/settings/kanban", { concurrency }),
+  projectKanban: (projectId: string) =>
+    call<ProjectKanbanSettings>("GET", `/api/projects/${encodeURIComponent(projectId)}/kanban`),
+  setProtectedBranches: (projectId: string, protectedBranches: readonly string[]) =>
+    call<ProjectKanbanSettings>("POST", `/api/projects/${encodeURIComponent(projectId)}/kanban`, {
+      protectedBranches,
+    }),
 
   imports: () => call<ImportOverview>("GET", "/api/settings/imports"),
   importAction: (

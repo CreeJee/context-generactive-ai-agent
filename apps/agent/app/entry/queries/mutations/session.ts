@@ -4,6 +4,7 @@ import {
   api,
   type BoardEdit,
   type DecisionAnswer,
+  type GoalPriority,
   type HumanDecisionRequest,
   type WorkflowAction,
   type WorkflowPhase,
@@ -63,7 +64,14 @@ function useAnswerDecisionMutationBody(projectId: string, holder: string) {
   });
 }
 
-/** Starts the executing Plan as a kanban board, or requeues one of its blocked cards. */
+/** A kanban board action: start, requeue a card, or change how the Goal is scheduled. */
+export type KanbanAction =
+  | { readonly _tag: "Start" }
+  | { readonly _tag: "Requeue"; readonly cardId: string }
+  | { readonly _tag: "SetPriority"; readonly priority: GoalPriority }
+  | { readonly _tag: "SetDependencies"; readonly dependsOn: readonly string[] };
+
+/** Starts the executing Plan as a kanban board, requeues a card, or changes its schedule. */
 export const useKanbanMutation: {
   (
     sessionId: string,
@@ -73,14 +81,16 @@ export const useKanbanMutation: {
 function useKanbanMutationBody(projectId: string, sessionId: string, holder: string) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (
-      action: { readonly _tag: "Start" } | { readonly _tag: "Requeue"; readonly cardId: string },
-    ) => {
+    mutationFn: (action: KanbanAction) => {
       switch (action._tag) {
         case "Start":
           return api.startKanban(sessionId, holder);
         case "Requeue":
           return api.requeueCard(sessionId, holder, action.cardId);
+        case "SetPriority":
+          return api.setGoalPriority(sessionId, holder, action.priority);
+        case "SetDependencies":
+          return api.setGoalDependencies(sessionId, holder, action.dependsOn);
       }
     },
     onSettled: () =>

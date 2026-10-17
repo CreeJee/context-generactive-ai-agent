@@ -13,9 +13,11 @@ import type { PlanStep } from "../workflow/workflow.ts";
 import {
   CardAgent,
   CardVerifier,
+  GoalVerifier,
   type CardAgentOutcome,
   type CardVerdict,
   type CardVerification,
+  type GoalVerification,
 } from "./card-agent.ts";
 import { cardToolProject, type CardWorktree } from "./worktree.ts";
 
@@ -36,6 +38,12 @@ const cardInstructions = [
 const verifierInstructions = [
   "You verify one finished card of a kanban board. Your tools are rooted at the card's git worktree; read its files and run its checks, but change nothing.",
   "- Check every acceptance criterion and every piece of required evidence. Run the project's tests or builds when a criterion depends on them.",
+  "- Call record_card_verdict exactly once with your verdict before your final message.",
+].join("\n");
+
+const goalVerifierInstructions = [
+  "You verify a whole Goal branch after every card of its kanban board was integrated, before it merges into the user's branch. Your tools are rooted at a checkout of that branch; read its files and run its checks, but change nothing.",
+  "- Check that the cards together meet the Goal's outcomes and constraints. Run the project's tests or builds.",
   "- Call record_card_verdict exactly once with your verdict before your final message.",
 ].join("\n");
 
@@ -143,7 +151,16 @@ const make = Effect.gen(function* () {
       }).pipe(Effect.catch((error) => Effect.succeed(failed(error._tag)))),
   });
 
-  const verify = (input: CardVerification) =>
+  /** One read-only verifier run that must record a verdict. */
+  const runVerifier = (input: {
+    readonly sessionId: string;
+    readonly projectId: string;
+    readonly worktree: CardWorktree | null;
+    readonly runId: string;
+    readonly agent: string;
+    readonly message: string;
+    readonly instructions: string;
+  }) =>
     Effect.gen(function* () {
       const { project, selection } = yield* cardSetting(
         input.sessionId,
@@ -185,19 +202,13 @@ const make = Effect.gen(function* () {
         {
           project,
           sessionId: input.sessionId,
-          runId: `kanban:${input.goalInstanceId}:${input.card.id}:verify`,
+          runId: input.runId,
           selection: selection.value,
           tools,
           systemPrompts: [],
           gated: gatedToolNames,
         },
-        {
-          agent: `card-${input.card.id}-verify`,
-          message: [cardText(input.card), `The card's agent reported:\n${input.report}`].join(
-            "\n\n",
-          ),
-          instructions: verifierInstructions,
-        },
+        { agent: input.agent, message: input.message, instructions: input.instructions },
         () => Effect.void,
       );
       return Option.getOrElse(yield* Ref.get(verdict), (): CardVerdict => ({
@@ -210,12 +221,49 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  return { agent, verifier: CardVerifier.of({ verify }) };
+  const verify = (input: CardVerification) =>
+    runVerifier({
+      sessionId: input.sessionId,
+      projectId: input.projectId,
+      worktree: input.worktree,
+      runId: `kanban:${input.goalInstanceId}:${input.card.id}:verify`,
+      agent: `card-${input.card.id}-verify`,
+      message: [cardText(input.card), `The card's agent reported:\n${input.report}`].join("\n\n"),
+      instructions: verifierInstructions,
+    });
+
+  const verifyGoal = (input: GoalVerification) =>
+    runVerifier({
+      sessionId: input.sessionId,
+      projectId: input.projectId,
+      worktree: input.checkout,
+      runId: `kanban:${input.goalInstanceId}:goal:verify`,
+      agent: "goal-verify",
+      message: [
+        `Goal: ${input.goal.statement}`,
+        ...listed("Outcomes", input.goal.outcomes),
+        ...listed("Constraints", input.goal.constraints),
+        ...listed(
+          "Cards integrated into the Goal branch",
+          input.cards.map((card) => `${card.id}: ${card.title}`),
+        ),
+      ].join("\n"),
+      instructions: goalVerifierInstructions,
+    });
+
+  return {
+    agent,
+    verifier: CardVerifier.of({ verify }),
+    goalVerifier: GoalVerifier.of({ verify: verifyGoal }),
+  };
 });
 
 /** Card agents and verifiers that run as session subagents in the card worktrees. */
 export const subagentCardAgentsLayer = Layer.effectContext(
-  Effect.map(make, ({ agent, verifier }) =>
-    Context.make(CardAgent, agent).pipe(Context.add(CardVerifier, verifier)),
+  Effect.map(make, ({ agent, verifier, goalVerifier }) =>
+    Context.make(CardAgent, agent).pipe(
+      Context.add(CardVerifier, verifier),
+      Context.add(GoalVerifier, goalVerifier),
+    ),
   ),
 );

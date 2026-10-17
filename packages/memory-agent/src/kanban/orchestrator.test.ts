@@ -377,7 +377,11 @@ it.live(
             reason: "repeated_failure: boom",
           });
           const decisions = yield* HumanDecisions;
-          const [request] = yield* decisions.pending(board.sessionId);
+          // The request moves the card before its wait is stored.
+          const [request] = yield* eventually(
+            decisions.pending(board.sessionId),
+            (pending) => pending.length > 0,
+          );
           expect(request?.kind).toEqual({ _tag: "RetryExhausted", attempts: 6 });
 
           // The loop takes the same failure up again, as after a crash before it was marked

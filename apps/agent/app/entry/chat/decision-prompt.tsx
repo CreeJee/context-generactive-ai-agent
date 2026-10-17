@@ -43,7 +43,19 @@ export function describeDecision(kind: DecisionKind) {
     case "ProtectedBranchMerge":
       return {
         title: "보호 브랜치 merge",
-        detail: `${kind.targetBranch}는 보호 브랜치라 자동으로 merge하지 않아요.`,
+        detail: kind.prAvailable
+          ? `${kind.targetBranch}는 보호 브랜치라 자동으로 merge하지 않아요. PR을 만들거나 직접 merge해 주세요.`
+          : `${kind.targetBranch}는 보호 브랜치라 자동으로 merge하지 않아요. gh가 없어 PR은 만들 수 없어요. Goal 브랜치를 남겨 두었으니 직접 merge해 주세요.`,
+      };
+    case "MergeConflict":
+      return {
+        title: "사용자 브랜치 merge 충돌",
+        detail: `${kind.targetBranch}를 Goal 브랜치에 merge하다 충돌했어요. 충돌한 파일: ${kind.files.join(", ")}`,
+      };
+    case "FileOverlap":
+      return {
+        title: "다른 Goal과 파일 겹침",
+        detail: `다른 Goal의 카드 ${kind.otherCardId}가 같은 파일(${kind.files.join(", ")})을 이미 바꿨지만 아직 merge되지 않았어요. 어느 쪽을 먼저 할지 정해 주세요.`,
       };
   }
 }
@@ -75,8 +87,20 @@ const answerOptions = (kind: DecisionKind): readonly AnswerOption[] => {
       ];
     case "ProtectedBranchMerge":
       return [
-        { answer: { _tag: kind._tag, choice: "create_pr" }, label: "PR 만들기" },
+        ...(kind.prAvailable
+          ? [{ answer: { _tag: kind._tag, choice: "create_pr" } as const, label: "PR 만들기" }]
+          : []),
         { answer: { _tag: kind._tag, choice: "manual_merge" }, label: "직접 merge" },
+      ];
+    case "MergeConflict":
+      return [
+        { answer: { _tag: kind._tag, choice: "resolved" }, label: "직접 해결함, 다시 merge" },
+        { answer: { _tag: kind._tag, choice: "stop" }, label: "자동 merge 멈춤" },
+      ];
+    case "FileOverlap":
+      return [
+        { answer: { _tag: kind._tag, choice: "wait" }, label: "다른 Goal merge 뒤에" },
+        { answer: { _tag: kind._tag, choice: "proceed" }, label: "지금 진행" },
       ];
   }
 };
