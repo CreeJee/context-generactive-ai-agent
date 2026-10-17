@@ -419,6 +419,13 @@ export {
   type DecisionState,
   type HumanDecisionRequest,
 } from "./kanban/human-decision.ts";
+export { KanbanOrchestrator, KanbanStartRefused } from "./kanban/orchestrator.ts";
+export {
+  KanbanActionRefused,
+  KanbanBoardActions,
+  type KanbanBoardView,
+  type KanbanCardView,
+} from "./kanban/board-actions.ts";
 export { PlanDependenciesRejected, type PlanDependencyIssue } from "./workflow/plan-schedule.ts";
 export {
   RuleSource,

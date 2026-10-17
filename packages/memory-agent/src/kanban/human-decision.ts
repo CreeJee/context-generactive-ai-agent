@@ -20,8 +20,14 @@ import { Workflows } from "../workflow/workflow.ts";
 
 /** What a card waits on a person for. The metadata is safe to show: no provider text or paths. */
 export const DecisionKind = Schema.Union([
-  /** An attempt left a tool whose effect is unknown; the person says what really happened. */
-  Schema.TaggedStruct("UncertainSideEffect", { toolNames: Schema.Array(Schema.String) }),
+  /**
+   * An attempt's run left a tool whose effect is unknown; the person says what really happened.
+   * `toolNames` is empty when the run's records do not name the tools.
+   */
+  Schema.TaggedStruct("UncertainSideEffect", {
+    runId: Schema.String,
+    toolNames: Schema.Array(Schema.String),
+  }),
   /** Integrating the card into the Goal branch conflicted in these files. */
   Schema.TaggedStruct("IntegrationConflict", { files: Schema.Array(Schema.String) }),
   /** A Goal change whose effect on the card the orchestrator could not judge (NeedsDecision). */
@@ -304,6 +310,21 @@ const make = Effect.gen(function* () {
       }),
     );
 
+  /** A Goal instance's requests in any state, newest first. */
+  const ofGoal = (sessionId: string, goalInstanceId: string) =>
+    storage
+      .workflowExecutions(HumanDecisionExecution._tag)
+      .flatMap((execution) =>
+        Option.match(decoded(execution), {
+          onNone: () => [],
+          onSome: (payload) =>
+            payload.sessionId === sessionId && payload.goalInstanceId === goalInstanceId
+              ? [view(execution, payload)]
+              : [],
+        }),
+      )
+      .sort((left, right) => right.createdAt - left.createdAt);
+
   const pointer = (sessionId: string) => workflows.goalInstanceId(sessionId);
 
   /** Records why, then interrupts. A restart finishes a close whose interrupt did not happen. */
@@ -502,21 +523,12 @@ const make = Effect.gen(function* () {
     /** A card's requests in any state, newest first. */
     forCard: (sessionId: string, goalInstanceId: string, cardId: string) =>
       Effect.sync(() =>
-        storage
-          .workflowExecutions(HumanDecisionExecution._tag)
-          .flatMap((execution) =>
-            Option.match(decoded(execution), {
-              onNone: () => [],
-              onSome: (payload) =>
-                payload.sessionId === sessionId &&
-                payload.goalInstanceId === goalInstanceId &&
-                payload.cardId === cardId
-                  ? [view(execution, payload)]
-                  : [],
-            }),
-          )
-          .sort((left, right) => right.createdAt - left.createdAt),
+        ofGoal(sessionId, goalInstanceId).filter((request) => request.cardId === cardId),
       ),
+
+    /** A Goal instance's requests in any state, newest first, for the loop to take up answers. */
+    forGoal: (sessionId: string, goalInstanceId: string) =>
+      Effect.sync(() => ofGoal(sessionId, goalInstanceId)),
 
     /** Unanswered requests of the session's current Goal, oldest first. */
     pending: (sessionId: string) => pendingOf(new Set([sessionId])),

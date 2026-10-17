@@ -23,6 +23,7 @@ export function invalidationKeys(event: AppChangedEvent): readonly AppQueryKey[]
       appQueryKeys.session.board(event.projectId, event.sessionId),
       appQueryKeys.session.decisions(event.projectId, event.sessionId),
       appQueryKeys.project.decisions(event.projectId),
+      appQueryKeys.session.kanban(event.projectId, event.sessionId),
     ];
   if (event.topic === "queue")
     return [appQueryKeys.session.queue(event.projectId, event.sessionId)];

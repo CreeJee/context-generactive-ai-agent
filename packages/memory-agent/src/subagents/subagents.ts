@@ -24,6 +24,7 @@ import {
   FiberMap,
   Layer,
   Option,
+  Ref,
   Schema,
 } from "effect";
 import { ChatState } from "../chat-state/chat-state.ts";
@@ -1009,13 +1010,14 @@ const make = Effect.gen(function* () {
     return launch(binding, row, task, handle);
   };
 
-  const startNamed = (
+  /** Creates or continues a named child and starts its next traced attempt. */
+  const namedAttempt = (
     binding: SubagentBinding,
     parentToolCallId: string,
     agent: string,
     message: string,
     instructions: string | undefined,
-  ): Promise<SubagentReceipt> => {
+  ) => {
     const existing = byName.get(binding.sessionId, agent);
     const now = effectClock.currentTimeMillisUnsafe();
     if (!isTruthy(existing)) {
@@ -1041,7 +1043,7 @@ const make = Effect.gen(function* () {
         kind: "start",
         threadId: subagentThreadId(row.id),
       });
-      return launch(binding, row, message, handle);
+      return { row, handle };
     }
     const known = decodeRow(existing);
     {
@@ -1064,8 +1066,19 @@ const make = Effect.gen(function* () {
         kind: "continue",
         threadId: subagentThreadId(row.id),
       });
-      return launch(binding, row, message, handle);
+      return { row, handle };
     }
+  };
+
+  const startNamed = (
+    binding: SubagentBinding,
+    parentToolCallId: string,
+    agent: string,
+    message: string,
+    instructions: string | undefined,
+  ): Promise<SubagentReceipt> => {
+    const { row, handle } = namedAttempt(binding, parentToolCallId, agent, message, instructions);
+    return launch(binding, row, message, handle);
   };
 
   const resumeTask = (
@@ -1559,6 +1572,71 @@ const make = Effect.gen(function* () {
         middleware,
       };
     },
+
+    /**
+     * Runs one attempt of a named child that no parent chat run started, such as a kanban card's
+     * agent, and waits for its outcome. `register` sees the attempt before the child can call a
+     * tool; when it fails the child never starts. Interrupting the effect stops the child and
+     * waits until its checkpoint is saved.
+     */
+    runAttempt: <E>(
+      binding: Omit<SubagentBinding, "abortSignal" | "deliveredParentNotificationIds">,
+      attempt: { readonly agent: string; readonly message: string; readonly instructions: string },
+      register: (handle: AttemptHandle) => Effect.Effect<void, E>,
+    ) =>
+      Effect.gen(function* () {
+        const settled = yield* Deferred.make<ChildOutcome | null>();
+        const launched = yield* Ref.make(false);
+        const run = Effect.gen(function* () {
+          // Closing this scope aborts the signal, which stops the child.
+          const owned: SubagentBinding = {
+            ...binding,
+            abortSignal: yield* Effect.abortSignal,
+            deliveredParentNotificationIds: HashSet.empty(),
+          };
+          const { row, handle } = namedAttempt(
+            owned,
+            binding.runId,
+            attempt.agent,
+            attempt.message,
+            attempt.instructions,
+          );
+          yield* register(handle).pipe(
+            Effect.tapError(() =>
+              Effect.sync(() => {
+                trace.transitionAttempt(
+                  handle,
+                  binding.sessionId,
+                  "cancelled",
+                  "attempt_cancelled",
+                  "Subagent not started",
+                  null,
+                  false,
+                  binding.runId,
+                );
+                finish.run("cancelled", "", null, effectClock.currentTimeMillisUnsafe(), row.id);
+              }),
+            ),
+          );
+          yield* Ref.set(launched, true);
+          yield* nativePromise(() =>
+            launch(owned, row, attempt.message, handle, (outcome) =>
+              runEffectSync(Deferred.succeed(settled, outcome)),
+            ),
+          ).pipe(
+            Effect.mapError((cause) => new SubagentOperationFailed({ operation: "run", cause })),
+          );
+          return yield* Deferred.await(settled);
+        });
+        // A launched child always settles, also after its signal is aborted.
+        return yield* Effect.scoped(run).pipe(
+          Effect.onInterrupt(() =>
+            Effect.flatMap(Ref.get(launched), (started) =>
+              started ? Effect.asVoid(Deferred.await(settled)) : Effect.void,
+            ),
+          ),
+        );
+      }),
 
     onCompletion(listener: (sessionId: string) => void) {
       completionListener = listener;

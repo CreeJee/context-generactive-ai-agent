@@ -48,5 +48,7 @@ export const appQueryKeys = {
       [...appQueryKeys.session.root(projectId, sessionId), "board"] as const,
     decisions: (projectId: string, sessionId: string) =>
       [...appQueryKeys.session.root(projectId, sessionId), "decisions"] as const,
+    kanban: (projectId: string, sessionId: string) =>
+      [...appQueryKeys.session.root(projectId, sessionId), "kanban"] as const,
   },
 };
