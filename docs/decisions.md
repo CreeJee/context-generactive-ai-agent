@@ -827,6 +827,17 @@
 - PersistedQueue store는 owner 연결 위 `effect/sql` 어댑터로 `persisted_queue_items`에 저장하고, 시각은 Effect `Clock` 밀리초다. owner 프로세스만 store를 만든다. 시작할 때 이전 owner가 잡은 행을 풀어 재전달한다(시도 수는 유지). 실패 기록(`last_failure`)에는 오류 태그만 남기고 provider 본문은 남기지 않는다. requeue는 failed 행만 attempts 0으로 되돌리고 id(멱등 키)는 유지한다. `PersistedQueue.layerCleanup`은 같은 store로 `memoryAgentLayer`에서 돈다.
 - 동시 실행 수 사용자 값은 1~32이고, 비우면 기본값(CPU 코어 절반, 1~4)을 쓴다.
 
+### 칸반 human_decision 대기와 통합 inbox (2026-10-18)
+
+- 카드 상태 이동은 `Workflows.transitionCard(sessionId, { cardId, from, to }, author)` 하나로 한다. 허용 전이 표(`cardTransitions`)를 두고, `done`은 끝 상태다. 카드가 `from`에서 이미 바뀌었으면 `card_status_changed`로 거절해 두 작성자가 같은 카드를 동시에 옮기지 못한다. `backlog`·`ready`로 옮기면 의존 충족 여부로 둘 중 하나가 되고, 이동 뒤 시작 전 카드 전체를 다시 계산한다. 상태 이동은 진행이므로 `plan.version`을 올리지 않는다(사용자 보드 편집의 버전 충돌을 만들지 않는다).
+- `HumanDecisions.request`가 카드를 `human_decision`으로 옮기고 대기를 시작한다. 카드가 먼저 움직이므로 오케스트레이터가 아직 실행하는 카드에 대기가 생기지 않는다. 요청 ID는 `(sessionId, goalInstanceId, cardId, key)`에서 나온 workflow execution ID다. 같은 key의 재요청은 상태와 관계없이 기존 요청을 돌려주고 카드를 다시 옮기지 않는다.
+- 요청 종류와 선택지, 응답 후 카드 상태: `UncertainSideEffect`(continue·retry→ready, stop→blocked), `IntegrationConflict`(resolved→verify, rework→ready, stop→blocked), `ImpactUnclear`(continue→ready, replace·stop→blocked), `RetryExhausted`(requeue→ready, stop→blocked), `ProtectedBranchMerge`(create_pr→ready, manual_merge→done). 오케스트레이터는 보드를 다시 읽고 `forCard`/`get`으로 답을 읽어 다음 일을 정한다. 요청에는 자유 텍스트를 두지 않고 도구 이름·파일·버전·브랜치 같은 메타데이터만 둔다.
+- 답에 따른 카드 이동은 workflow 안의 Activity로 `User` 작성자가 한다. 답이 저장된 뒤 재시작해도 Activity가 이어서 실행된다. 그사이 카드가 `human_decision`을 떠났거나 Goal이 바뀌었으면 답은 남기고 카드는 옮기지 않는다.
+- 다른 두 답이 동시에 오면 저장된 답이 이긴다. 진 쪽은 저장된 값을 다시 읽어 `answer_conflict`로 거절한다.
+- 닫기는 사유(`orchestrator_cancelled`·`goal_replaced`·`card_stopped`)를 `human_decision_closures`에 먼저 쓰고 workflow를 interrupt한다. 시작할 때 사유 행이 있는데 아직 대기 중인 workflow는 interrupt를 마저 하고, Goal pointer가 바뀐 세션의 대기는 `goal_replaced`로 닫는다. Goal 교체를 직접 알리는 hook은 두지 않았다. 응답 시 pointer가 다르면 그 요청을 닫고 `goal_superseded`로 거절하며, 보드·inbox 조회는 현재 Goal의 요청만 보여 준다. pointer를 바꾸는 쪽(C·F)은 `closeSuperseded(sessionId)`를 부를 수 있다.
+- 사용자가 보드에서 `human_decision` 카드를 취소하면 그 카드의 대기를 `card_stopped`로 닫는다. 닫힌 요청에 대한 답은 `request_closed`로 거절한다. 닫기는 답이 아니다.
+- 통합 inbox는 사이드바의 "판단 대기"다. 프로젝트의 모든 세션에서 현재 Goal의 미응답 요청을 오래된 순으로 보여 주고, 거기서 바로 답하거나 `card` 쿼리로 그 대화의 보드를 열어 카드를 표시한다. 응답은 대상 세션의 lease를 확인한다(다른 창이 쓰는 세션이면 423). 요청·응답·닫기는 `run-state` 세션 이벤트를 보내 보드와 inbox를 다시 읽게 한다.
+
 ## 기억·검색·평가
 
 ### 기억 보강: llm-interpret (2026-09-14)

@@ -21,7 +21,14 @@ import {
   StepProgressStatus,
 } from "./card.ts";
 import { notStartedStatus, validatePlanDependencies } from "./plan-schedule.ts";
-import { planBoardEdit, UserChange, type BoardEdit, type UserChangeRequest } from "./board-edit.ts";
+import {
+  planBoardEdit,
+  planCardTransition,
+  UserChange,
+  type BoardEdit,
+  type CardTransition,
+  type UserChangeRequest,
+} from "./board-edit.ts";
 import { acknowledgedRunSql, resolvedRunSql } from "./run-bindings.ts";
 
 export const WorkflowPhase = Schema.Literals([
@@ -1368,6 +1375,28 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
                 return { _tag: "Requested" as const, request };
               }
             }
+          }),
+        ),
+
+      /**
+       * Moves a card's status with its author. Refused when the card is no longer in `from`, so
+       * two authors racing for the same card cannot both win.
+       */
+      transitionCard: (sessionId: string, transition: CardTransition, author: BoardAuthor) =>
+        serialize(
+          sessionId,
+          Effect.gen(function* () {
+            const current = get(sessionId);
+            const planned = yield* planCardTransition(current.plan, transition);
+            const now = DateTime.formatIso(
+              DateTime.makeUnsafe(effectClock.currentTimeMillisUnsafe()),
+            );
+            const next: WorkflowState = {
+              ...current,
+              plan: { ...planned.plan, updatedAt: now },
+              ledger: [...current.ledger, event(current, "board_updated", planned.detail)],
+            };
+            return atomic(() => save(sessionId, next, author));
           }),
         ),
     };

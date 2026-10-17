@@ -77,6 +77,7 @@ export function WorkflowArtifactPanel({
   onRevise,
   onExecute,
   board,
+  boardOpen = false,
 }: {
   readonly state: WorkflowState | null;
   readonly execution?: SessionRunState["execution"] | null;
@@ -92,6 +93,8 @@ export function WorkflowArtifactPanel({
   readonly onExecute: () => void;
   /** Kanban board of the Plan, opened on demand. */
   readonly board?: ReactNode;
+  /** Opens the board at first, as when the inbox leads to one of its cards. */
+  readonly boardOpen?: boolean;
 }) {
   if (!(state !== null) || state.phase === "chat") return null;
   if (state.phase === "goal") {
@@ -249,7 +252,12 @@ export function WorkflowArtifactPanel({
           </CollapsibleContent>
         </Collapsible>
         {isTruthy(board) && (
-          <Collapsible className="mt-3 min-w-0 rounded-md border bg-background/50">
+          <Collapsible
+            // Remounts when the inbox asks for the board, even while this panel is open.
+            key={String(boardOpen)}
+            className="mt-3 min-w-0 rounded-md border bg-background/50"
+            defaultOpen={boardOpen}
+          >
             <CollapsibleTrigger className="group cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring flex w-full items-center gap-2 px-3 py-2 text-left">
               <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground group-data-[panel-open]:rotate-90" />
               <span className="font-medium">칸반 보드</span>

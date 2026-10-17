@@ -93,6 +93,8 @@ export class BoardEditRefused extends Schema.TaggedError<BoardEditRefused>()("Bo
     "plan_version_conflict",
     "card_missing",
     "card_finished",
+    "card_status_changed",
+    "card_transition_invalid",
   ]),
 }) {}
 
@@ -226,4 +228,56 @@ export const planBoardEdit = Effect.fnUntraced(function* (
       }
     }
   }
+});
+
+/**
+ * Status moves an author may make on a card. `done` is final. A move to `backlog` or `ready` lands
+ * on whichever of the two the card's dependencies allow.
+ */
+export const cardTransitions = {
+  backlog: ["ready", "human_decision", "blocked"],
+  ready: ["backlog", "in_progress", "human_decision", "blocked"],
+  in_progress: ["ready", "verify", "human_decision", "blocked"],
+  verify: ["ready", "in_progress", "done", "human_decision", "blocked"],
+  human_decision: ["backlog", "ready", "in_progress", "verify", "done", "blocked"],
+  blocked: ["backlog", "ready", "human_decision"],
+  done: [],
+} as const satisfies { readonly [From in CardStatus]: readonly CardStatus[] };
+
+/** A card status move. `from` is the status the author saw; a card that moved since is refused. */
+export interface CardTransition {
+  readonly cardId: string;
+  readonly from: CardStatus;
+  readonly to: CardStatus;
+  /** Ledger text; the move itself is described when absent. */
+  readonly detail?: string;
+}
+
+/** Cards not started yet follow their dependencies after a move. */
+const restatusAll = (steps: readonly PlanStep[]) => steps.map((step) => restatus(steps, step));
+
+/**
+ * Plans a card status move against the current Plan. It keeps the Plan version: a status move is
+ * progress, not a change of the Plan the user edits against.
+ */
+export const planCardTransition = Effect.fnUntraced(function* (
+  plan: PlanArtifact | null,
+  transition: CardTransition,
+): Effect.fn.Return<{ readonly plan: PlanArtifact; readonly detail: string }, BoardEditRefused> {
+  if (plan === null) return yield* new BoardEditRefused({ reason: "plan_missing" });
+  if (plan.status === "completed") return yield* new BoardEditRefused({ reason: "plan_closed" });
+  const card = plan.steps.find((step) => step.id === transition.cardId);
+  if (card === undefined) return yield* new BoardEditRefused({ reason: "card_missing" });
+  if (card.status !== transition.from)
+    return yield* new BoardEditRefused({ reason: "card_status_changed" });
+  const allowed: readonly CardStatus[] = cardTransitions[transition.from];
+  if (!allowed.includes(transition.to))
+    return yield* new BoardEditRefused({ reason: "card_transition_invalid" });
+  const steps = restatusAll(
+    plan.steps.map((step) => (step.id === card.id ? { ...step, status: transition.to } : step)),
+  );
+  return {
+    plan: { ...plan, steps },
+    detail: transition.detail ?? `card ${card.id} ${transition.from} -> ${transition.to}`,
+  };
 });

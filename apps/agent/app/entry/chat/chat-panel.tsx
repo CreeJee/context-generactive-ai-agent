@@ -15,6 +15,7 @@ import { cn } from "cn";
 import type { TraceTaskView } from "memory-agent";
 import { Option } from "effect";
 import { useAtom } from "jotai";
+import { parseAsString, useQueryState } from "nuqs";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { useLoading } from "react-simplikit";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
@@ -234,6 +235,8 @@ function ChatPanel({
   const queryClient = useQueryClient();
   const { projectId } = useSessionEventScope();
   if (!isTruthy(projectId)) throw new Error("Chat requires an active project");
+  // The inbox leads here with the card to open the board on.
+  const [focusCard] = useQueryState("card", parseAsString);
   const resumeTraceMutation = useResumeTraceTaskMutation(projectId, sessionId, holder);
   const archiveTraceMutation = useArchiveTraceTaskMutation(projectId, sessionId, holder);
   const deleteTraceMutation = useDeleteTraceTaskMutation(projectId, sessionId, holder);
@@ -927,6 +930,7 @@ function ChatPanel({
           onStop={() => void controlGoal("stop")}
           onRevise={() => void revisePlan()}
           onExecute={() => void executePlan()}
+          boardOpen={focusCard !== null}
           board={
             <WorkflowBoard
               projectId={projectId}
@@ -934,6 +938,7 @@ function ChatPanel({
               holder={holder}
               // Board edits need the session lease, not a signed-in model.
               disabled={readOnly || backendRestartRequired}
+              focusCardId={focusCard}
             />
           }
         />
