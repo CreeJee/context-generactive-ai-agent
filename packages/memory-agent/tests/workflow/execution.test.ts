@@ -123,7 +123,7 @@ const citeProof = Effect.fnUntraced(function* (sessionId: string, toolCall: Scri
         WHERE n.session_id = ? AND n.kind = 'tool_result' AND json_extract(n.detail, '$.ok') = 1 AND r.status = 'completed' ORDER BY n.seq DESC LIMIT 1`)
       .get(sessionId),
   );
-  const step = state.plan?.steps.find((candidate) => candidate.status === "completed");
+  const step = state.plan?.steps.find((candidate) => candidate.status === "done");
   if (state.goal === null || step === undefined)
     return yield* new Cause.UnknownError(undefined, "Missing completed step");
   const outcomes = state.goal.outcomes;

@@ -5,6 +5,9 @@ import { Effect, Function as EffectFunction } from "effect";
 import { ProviderId } from "memory-agent/provider-contracts";
 import type {
   Attachment,
+  BoardEdit,
+  BoardEditResult,
+  BoardView,
   BtwThread,
   ProviderModel,
   EmbeddingChoice,
@@ -102,6 +105,9 @@ export type AccountAction =
   | { readonly intent: "rename"; readonly accountId: string; readonly label: string };
 
 export type {
+  BoardEdit,
+  BoardEditResult,
+  BoardView,
   OAuthProfile,
   SubscriptionAccountProvider,
   SubscriptionQuotaReport,
@@ -159,6 +165,8 @@ export const ApiErrorCode = Schema.Literals([
   "backend_restart_required",
   "backend_restarting",
   "btw_not_found",
+  "card_finished",
+  "card_missing",
   "cross_site_request",
   "empty_message",
   "external_agent_unavailable",
@@ -177,6 +185,7 @@ export const ApiErrorCode = Schema.Literals([
   "invalid_account_label",
   "invalid_agent_change",
   "invalid_answer",
+  "invalid_board_edit",
   "invalid_chat_request",
   "invalid_conversation_settings",
   "invalid_recall_settings",
@@ -209,8 +218,12 @@ export const ApiErrorCode = Schema.Literals([
   "no_running_run",
   "no_user_turn",
   "not_running",
+  "plan_closed",
+  "plan_dependencies_rejected",
+  "plan_missing",
   "plan_not_ready",
   "plan_outdated",
+  "plan_version_conflict",
   "project_not_found",
   "project_rejected",
   "project_required",
@@ -516,6 +529,13 @@ export const api = {
       { phase },
       { [sessionHolderHeader]: holder },
     ),
+  board: (sessionId: string) =>
+    call<BoardView>("GET", `/api/sessions/${encodeURIComponent(sessionId)}/board`),
+  /** The user's board change; one to an executing card comes back as a stored request. */
+  editBoard: (sessionId: string, holder: string, edit: BoardEdit) =>
+    call<BoardEditResult>("POST", `/api/sessions/${encodeURIComponent(sessionId)}/board`, edit, {
+      [sessionHolderHeader]: holder,
+    }),
   controlWorkflow: (sessionId: string, holder: string, workflowAction: WorkflowAction) =>
     call<WorkflowState>(
       "POST",

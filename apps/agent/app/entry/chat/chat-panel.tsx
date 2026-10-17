@@ -61,6 +61,7 @@ import {
   useDeleteTraceTaskMutation,
   useResumeTraceTaskMutation,
 } from "../queries/mutations/session";
+import { WorkflowBoard } from "./board-panel";
 import {
   WorkflowArtifactPanel,
   phaseLabels,
@@ -926,6 +927,15 @@ function ChatPanel({
           onStop={() => void controlGoal("stop")}
           onRevise={() => void revisePlan()}
           onExecute={() => void executePlan()}
+          board={
+            <WorkflowBoard
+              projectId={projectId}
+              sessionId={sessionId}
+              holder={holder}
+              // Board edits need the session lease, not a signed-in model.
+              disabled={readOnly || backendRestartRequired}
+            />
+          }
         />
         <ChatApprovals
           key={approvalBatchKey}

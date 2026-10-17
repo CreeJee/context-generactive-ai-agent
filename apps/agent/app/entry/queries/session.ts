@@ -30,6 +30,12 @@ export const sessionQueries = {
       queryKey: appQueryKeys.session.trace(projectId, sessionId),
       queryFn: () => api.workTrace(sessionId),
     }),
+  board: (projectId: string, sessionId: string) =>
+    queryOptions({
+      queryKey: appQueryKeys.session.board(projectId, sessionId),
+      queryFn: () => api.board(sessionId),
+      staleTime: 0,
+    }),
   btw: (projectId: string, sessionId: string) =>
     queryOptions({
       queryKey: appQueryKeys.session.btw(projectId, sessionId),
@@ -66,6 +72,11 @@ const useApprovalsQueryBody = (projectId: string, sessionId: string) =>
 export const useApprovalsQuery: {
   (sessionId: string): (projectId: string) => ReturnType<typeof useApprovalsQueryBody>;
 } & typeof useApprovalsQueryBody = EffectFunction.dual(2, useApprovalsQueryBody);
+const useBoardQueryBody = (projectId: string, sessionId: string) =>
+  useQuery(sessionQueries.board(projectId, sessionId));
+export const useBoardQuery: {
+  (sessionId: string): (projectId: string) => ReturnType<typeof useBoardQueryBody>;
+} & typeof useBoardQueryBody = EffectFunction.dual(2, useBoardQueryBody);
 const useObservedRunStateQueryBody = (
   projectId: string,
   sessionId: string,

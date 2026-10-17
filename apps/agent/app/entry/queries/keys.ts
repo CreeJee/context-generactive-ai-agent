@@ -43,5 +43,7 @@ export const appQueryKeys = {
       [...appQueryKeys.session.root(projectId, sessionId), "trace"] as const,
     btw: (projectId: string, sessionId: string) =>
       [...appQueryKeys.session.root(projectId, sessionId), "btw"] as const,
+    board: (projectId: string, sessionId: string) =>
+      [...appQueryKeys.session.root(projectId, sessionId), "board"] as const,
   },
 };

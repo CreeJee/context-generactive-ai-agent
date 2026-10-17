@@ -805,6 +805,15 @@
 - 기본값: 동시 실행 수는 CPU 코어 수의 절반(최소 1, 최대 4), 카드당 최대 시도 수는 3이다. provider 장애 재시도는 시도 수와 따로 센다.
 - 여러 Goal을 끝까지 자동으로 돌리려면 Goal 사이 조정이 필요하므로, 프로젝트 스케줄러(LLM 아닌 결정적 서비스)를 첫 범위에 넣는다. round-robin offer, Goal 간 `dependsOn`, 대상 브랜치별 merge queue, upstream 변경 신호, 파일 겹침 알림, 통합 `human_decision` inbox를 맡는다.
 - 설계: [kanban-orchestration.md](kanban-orchestration.md).
+- 슬라이스 A 세부 결정 (2026-10-18):
+  - 카드 상태는 새 저장부터 `CardStatus`로 쓴다. 이전에 저장된 `pending`·`completed`는 읽을 때만 해석하고(의존이 끝났으면 `ready`, 아니면 `backlog`), 저장된 행을 다시 쓰지 않는다.
+  - 모델 도구 계약(`update_workflow_progress`의 `pending`·`in_progress`·`completed`·`blocked`)과 실행 프롬프트의 단계 표기는 바꾸지 않는다. 카드 상태는 그 어휘로 매핑한다(`backlog`·`ready`→pending, `verify`→in_progress, `human_decision`→blocked, `done`→completed). Goal 실행 스케줄은 `backlog`와 `ready`를 모두 시작 전으로 보고 의존 충족으로 시작 여부를 정한다.
+  - 카드 계약의 Evidence 필드 이름은 `requiredEvidence`다. 이미 있는 `evidence`(실제로 기록된 근거)와 구분한다. Risk는 `low`·`medium`·`high`다. `update_plan`으로 같은 step id를 다시 계획하면 계약 필드를 유지한다.
+  - 작성자: 사용자 보드 API는 `User`, Goal 실행 run의 `update_plan`·`update_workflow_progress`는 `Orchestrator(runId)`로 남긴다. phase·Goal·lifecycle 저장과 이전 revision은 작성자를 추측하지 않고 NULL로 둔다.
+  - 사용자 보드 변경은 본 Plan의 `planVersion`을 함께 보낸다. 그사이 Plan이 바뀌었으면 `plan_version_conflict`로 거절한다. 적용된 변경은 `plan.version`을 올린다.
+  - 카드 취소는 Plan에서 카드를 뺀다. 다른 카드가 그 카드에 의존하면 `PlanDependenciesRejected`로 거절한다. `done` 카드의 수정·취소는 `card_finished`로 거절한다. 순서 변경은 실행 중 카드에도 바로 적용한다.
+  - 사용자가 `in_progress` 카드를 수정·취소하면 `board_change_requests`에 `pending`으로만 저장한다. 수정 요청도 저장 전에 의존 규칙을 검사한다. 오케스트레이터 작성자의 변경은 바로 적용한다.
+  - 사용자가 추가한 카드의 상태는 의존 충족 여부로 `backlog`·`ready` 중 하나가 된다. 이 슬라이스에서 사용자는 카드 상태를 직접 바꾸지 않는다.
 
 ### 칸반 카드 실행기와 큐 저장소 구현 경계 (2026-10-18)
 

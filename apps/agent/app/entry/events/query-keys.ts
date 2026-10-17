@@ -15,8 +15,12 @@ export function invalidationKeys(event: AppChangedEvent): readonly AppQueryKey[]
     return [appQueryKeys.project.sessions(event.projectId)];
   }
   if (event.topic === "all") return [appQueryKeys.session.root(event.projectId, event.sessionId)];
+  // Board changes are saved Plan changes, so they arrive as run-state too.
   if (event.topic === "run-state")
-    return [appQueryKeys.session.runState(event.projectId, event.sessionId)];
+    return [
+      appQueryKeys.session.runState(event.projectId, event.sessionId),
+      appQueryKeys.session.board(event.projectId, event.sessionId),
+    ];
   if (event.topic === "queue")
     return [appQueryKeys.session.queue(event.projectId, event.sessionId)];
   if (event.topic === "subagents")

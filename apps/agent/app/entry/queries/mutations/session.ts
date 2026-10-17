@@ -1,8 +1,30 @@
 import { Function as EffectFunction } from "effect";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { api, type WorkflowAction, type WorkflowPhase } from "../../api";
+import { api, type BoardEdit, type WorkflowAction, type WorkflowPhase } from "../../api";
 import { sessionQueries } from "../session";
 import { projectQueries } from "../project";
+
+export const useEditBoardMutation: {
+  (
+    sessionId: string,
+    holder: string,
+  ): (projectId: string) => ReturnType<typeof useEditBoardMutationBody>;
+} & typeof useEditBoardMutationBody = EffectFunction.dual(3, useEditBoardMutationBody);
+function useEditBoardMutationBody(projectId: string, sessionId: string, holder: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (edit: BoardEdit) => api.editBoard(sessionId, holder, edit),
+    onSettled: () =>
+      Promise.all([
+        client.invalidateQueries({
+          queryKey: sessionQueries.board(projectId, sessionId).queryKey,
+        }),
+        client.invalidateQueries({
+          queryKey: sessionQueries.runState(projectId, sessionId, holder).queryKey,
+        }),
+      ]),
+  });
+}
 
 export const useRelayedApprovalMutation: {
   (
