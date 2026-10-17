@@ -1,6 +1,6 @@
 # 칸반 오케스트레이션 설계 (2026-10-18)
 
-상태: 설계 확정, 구현 전. 결정은 [decisions.md](decisions.md)에 있다. 확정(2026-10-18): DurableQueue, 동시 실행 수 사용자 설정과 기본값, worktree 위치, `goalInstanceId` 기준 식별, Goal 변경 시 카드별 영향 분류, squash·자동 merge 브랜치 흐름, 프로젝트 스케줄러.
+상태: 구현됨(슬라이스 A·B·C·D·F, 전체 흐름 검증 E 2026-10-18). 결정은 [decisions.md](decisions.md)에 있다. 확정(2026-10-18): DurableQueue, 동시 실행 수 사용자 설정과 기본값, worktree 위치, `goalInstanceId` 기준 식별, Goal 변경 시 카드별 영향 분류, squash·자동 merge 브랜치 흐름, 프로젝트 스케줄러.
 배경 논의: 세션 `c872e018`(2026-10-10~11). 현재 구현 범위 밖으로 둔 결정: decisions.md "Plan step 의존성 기반 스케줄링 (2026-10-13)".
 
 ## 목표
@@ -133,11 +133,38 @@ Goal 오케스트레이터만으로는 여러 Goal을 끝까지 자동으로 돌
 
 ## 슬라이스 (Orca worker별 worktree)
 
-| ID  | 내용                                                                                                         | 의존    |
-| --- | ------------------------------------------------------------------------------------------------------------ | ------- |
-| A   | 카드 상태·계약 필드·`BoardAuthor` 기록, 마이그레이션, 수정 가능한 보드 API·UI                                | —       |
-| B   | 카드 worktree 실행기(생성·정리·도구 루트 고정), PersistedQueue store 어댑터, 동시 실행 설정                  | —       |
-| C   | Goal 오케스트레이터 루프, DurableQueue 배정, verify·squash 통합, 재계획·영향 분류 도구, `UserChangeRequest`  | A, B    |
-| D   | `human_decision` DurableDeferred 대기·재개, 보드 응답, 통합 inbox                                            | A       |
-| F   | 프로젝트 스케줄러: round-robin offer, Goal 간 `dependsOn`, merge queue·보호 브랜치, upstream 신호, 파일 겹침 | C, D    |
-| E   | 전체 흐름 검증(재전달·재시작·충돌·dead-letter requeue·다중 Goal), decisions.md 기록                          | C, D, F |
+경로는 `packages/memory-agent/src` 기준이다(앱은 `apps/agent/app`).
+
+| ID  | 내용                                                                                                         | 의존    | 구현 위치                                                                                                                                                                                                                                |
+| --- | ------------------------------------------------------------------------------------------------------------ | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A   | 카드 상태·계약 필드·`BoardAuthor` 기록, 마이그레이션, 수정 가능한 보드 API·UI                                | —       | `workflow/card.ts`, `workflow/board.ts`, `workflow/board-edit.ts`, `workflow/workflow.ts`, `db/migrations.ts`, 앱 `routes/api/sessions.$session.board.tsx`, `entry/chat/board-panel.tsx`                                                 |
+| B   | 카드 worktree 실행기(생성·정리·도구 루트 고정), PersistedQueue store 어댑터, 동시 실행 설정                  | —       | `kanban/worktree.ts`, `kanban/persisted-queue-store.ts`, `kanban/card-queue.ts`, `config/kanban-settings.ts`, `tools/outside.ts`, `files/paths.ts`                                                                                       |
+| C   | Goal 오케스트레이터 루프, DurableQueue 배정, verify·squash 통합, 재계획·영향 분류 도구, `UserChangeRequest`  | A, B    | `kanban/orchestrator.ts`, `kanban/card-attempts.ts`, `kanban/board-actions.ts`, `kanban/board-ops.ts`, `kanban/tools.ts`, `kanban/card-agent.ts`, `kanban/subagent-card-agent.ts`, `agent/chat.ts`                                       |
+| D   | `human_decision` DurableDeferred 대기·재개, 보드 응답, 통합 inbox                                            | A       | `kanban/human-decision.ts`, 앱 `routes/api/sessions.$session.decisions.*.tsx`, `routes/api/projects.$project.decisions.tsx`, `entry/chat/decision-prompt.tsx`, `entry/navigation/decision-inbox.tsx`                                     |
+| F   | 프로젝트 스케줄러: round-robin offer, Goal 간 `dependsOn`, merge queue·보호 브랜치, upstream 신호, 파일 겹침 | C, D    | `kanban/scheduler.ts`, `kanban/goal-schedules.ts`, `kanban/merge-queue.ts`, 앱 `routes/api/settings.kanban.tsx`, `routes/api/projects.$project.kanban.tsx`, `routes/api/sessions.$session.kanban.tsx`, `entry/settings/pages/kanban.tsx` |
+| E   | 전체 흐름 검증(재전달·재시작·충돌·dead-letter requeue·다중 Goal), decisions.md 기록                          | C, D, F | `kanban/kanban-flow.test.ts`, 기존 슬라이스 테스트(아래 표)                                                                                                                                                                              |
+
+## 전체 흐름 검증 (슬라이스 E, 2026-10-18)
+
+실제 임시 git 저장소, owner DB, DurableQueue, WorkflowEngine Layer를 쓰고 카드 에이전트·검증자만 스크립트로 대체한다(`testing/kanban.ts`). 재시작은 owner Layer의 scope를 닫고 같은 파일로 다시 여는 것으로 모사한다.
+
+| 시나리오                                                                                        | 근거 테스트                                                                                                                                                     | 결과         |
+| ----------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------ |
+| Goal 하나: 의존 포함 카드 3개 병렬 → verify → 카드당 squash commit 1개 → Goal 검증 → 자동 merge | `kanban-flow.test.ts` "runs a Goal's cards in parallel…"                                                                                                        | 통과         |
+| ack 전 crash 재전달: 같은 worktree에서 이어가기, 다시 쓰지 않음, uncertain run은 판단 요청      | `kanban-flow.test.ts` "after a crash before the result was recorded…", `card-queue.test.ts`                                                                     | 통과         |
+| 재시작 뒤 대기 복원: human_decision, merge queue(보호 브랜치 판단), Goal 간 dependsOn           | `kanban-flow.test.ts` "keeps waits for a person, a protected merge and another Goal…", `human-decision.test.ts` restart                                         | 통과         |
+| 재시작 뒤 큐 item: 처리 중 item 재전달, 시작 전 attempt의 메모 유지                             | `persisted-queue-store.test.ts`, `kanban-flow.test.ts` "keeps a card's notes when the owner died…"                                                              | 수정 후 통과 |
+| 충돌 → 해결 카드 → 재충돌 판단 요청 → 응답 후 진행                                              | `orchestrator.test.ts` "replaces a conflicting card with a resolution card…"                                                                                    | 통과         |
+| dead-letter: 전달 3회 소진 → blocked → 보드 requeue → 재실행                                    | `persisted-queue-store.test.ts` "dead-letters a card…", `orchestrator.test.ts` "blocks a card whose deliveries ran out…"                                        | 통과         |
+| 다중 Goal: round-robin·전역 상한, upstream 신호로 영향 카드만 재verify, 보호 브랜치 판단        | `scheduler.test.ts`, `merge-queue.test.ts`                                                                                                                      | 통과         |
+| GoalChanged: 카드별 판정, 실행 중 카드 Amend 전달, verify 중 Amend                              | `orchestrator.test.ts` "holds new assignments…", `kanban-flow.test.ts` "sends an amendment…", "does not integrate work verified before the card was amended…"   | 수정 후 통과 |
+| 새 Goal 전환: 이전 instance item `Superseded`, 판단 대기 닫힘                                   | `card-queue.test.ts` "completes an earlier Goal instance's card as Superseded…", `orchestrator.test.ts` "asks a person when a Goal change's effect is unclear…" | 통과         |
+
+브라우저 확인(격리 storage·HOME, 가짜 OpenAI 호환 모델로 카드 에이전트·검증자를 돌림): 보드에서 카드가 준비 → 진행 중 → 검증 → 완료로 옮겨 가고 의존 카드는 선행 카드 완료 뒤 시작했다. 결과를 알 수 없는 run이 있는 카드는 판단 필요로 가고 "판단 대기" inbox에 떴다. inbox에서 "반영됨, 이어서 진행"으로 답하자 카드가 진행 중 → 완료로 옮겨 가고, Goal 검증 뒤 비보호 브랜치(`feature`)로 자동 merge됐다. 설정 "실행 › 칸반 실행"에서 동시 실행 수를 4에서 3으로 바꾸자 `GET /api/settings/kanban`이 `{"configured":3,"effective":3}`을 돌려줬다.
+
+## 알려진 한계
+
+- `UncertainSideEffect` 요청의 `toolNames`는 비어 있다. 카드 run 기록에서 결과가 불확실한 도구 이름을 읽지 않으므로 화면은 일반 문구를 보여 준다.
+- verify 판정 뒤 통합 전에 카드 상태와 Goal 변경 hold를 다시 확인하지만, squash와 `verify → done` 이동 사이에 카드가 Amend되는 짧은 구간은 남는다. 그 경우 Goal 브랜치에는 이전 squash가 남고, 고친 카드의 다음 통합은 같은 `Ctx-Card` trailer 때문에 `AlreadyIntegrated`로 끝난다.
+- 전달 한도 3은 owner 프로세스가 강제 종료될 때만 소진된다. scope를 닫는 정상 종료는 interruption이라 시도를 돌려준다. 그래서 테스트의 dead-letter 경로는 `persisted_queue_items.attempts`를 직접 3으로 두어 모사한다(store 단위 테스트는 실제 실패 3회로 소진한다).
+- `tests/agents/external-agents.test.ts`의 "delegation from a chat needs approval, and the agent's own request is relayed to the page"는 부하가 크면 마지막 `waitUntil`(4초) "the delegation result"에서 시간 초과로 실패한다. 단독 실행은 통과하고, 같은 파일을 6개 동시에 돌리면 칸반 이전 커밋(`9c80e4c`)과 이 브랜치 모두 6/6 같은 지점에서 실패한다. 칸반 변경과는 관련 없다.

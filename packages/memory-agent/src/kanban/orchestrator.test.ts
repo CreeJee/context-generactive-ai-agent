@@ -205,7 +205,7 @@ it.live("syncs a card with an advanced Goal and verifies it again before squashi
 );
 
 it.live(
-  "replaces a conflicting card with a resolution card, which goes to a person when it conflicts again",
+  "replaces a conflicting card with a resolution card, which goes to a person when it conflicts again and joins once resolved",
   () =>
     Effect.gen(function* () {
       const fixture = yield* kanbanFixture;
@@ -239,7 +239,7 @@ it.live(
         yield* Effect.scope,
         { cores: 4 },
       );
-      const { cards, goalInstanceId } = yield* run(
+      const { goalInstanceId } = yield* run(
         Effect.gen(function* () {
           const board = yield* startBoard(fixture, [card("a"), card("b")]);
           yield* Deferred.await(bWrote);
@@ -269,17 +269,30 @@ it.live(
           const ladder = yield* (yield* CardAttempts).ladder(board.goalInstanceId, resolution);
           expect(ladder).toMatchObject({ resolutionOf: "b" });
           expect(ladder.reason).toMatch(/^merge_conflict: a.txt/u);
-          expect(yield* (yield* HumanDecisions).pending(board.sessionId)).toMatchObject([
-            { cardId: resolution, kind: { _tag: "IntegrationConflict", files: ["a.txt"] } },
+          const [request] = yield* (yield* HumanDecisions).pending(board.sessionId);
+          expect(request).toMatchObject({
+            cardId: resolution,
+            kind: { _tag: "IntegrationConflict", files: ["a.txt"] },
+          });
+          expect(cards.map((step) => [step.title, step.status])).toEqual([
+            ["Card a", "done"],
+            ["Resolve conflicts: Card b", "human_decision"],
           ]);
-          return { cards, goalInstanceId: board.goalInstanceId };
+
+          // The person merges the Goal branch into the kept worktree, resolves it and answers; the
+          // card is verified again and joins the Goal.
+          const worktree = path.join(fixture.worktrees, board.goalInstanceId, resolution);
+          yield* git(worktree, "merge", "--no-edit", `ctx/goal/${board.goalInstanceId}`).pipe(
+            Effect.ignore,
+          );
+          yield* fs.writeFileString(path.join(worktree, "a.txt"), "resolved\n");
+          yield* git(worktree, "commit", "--quiet", "--no-edit", "-a");
+          yield* answer(request!, { _tag: "IntegrationConflict", choice: "resolved" });
+          yield* waitForCards(board.sessionId, allDone);
+          return { goalInstanceId: board.goalInstanceId };
         }),
       );
-      expect(cards.map((step) => [step.title, step.status])).toEqual([
-        ["Card a", "done"],
-        ["Resolve conflicts: Card b", "human_decision"],
-      ]);
-      expect(yield* goalFile(fixture, goalInstanceId, "a.txt")).toBe("from elsewhere");
+      expect(yield* goalFile(fixture, goalInstanceId, "a.txt")).toBe("resolved");
     }).pipe(withNode),
 );
 

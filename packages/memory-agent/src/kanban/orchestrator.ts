@@ -28,7 +28,12 @@ import {
   type CardLadder,
   type KanbanGoal,
 } from "./card-attempts.ts";
-import { CardAttemptExecution, cardQueueName, CardRuns } from "./card-queue.ts";
+import {
+  CardAttemptExecution,
+  cardQueueName,
+  CardRuns,
+  type CardRunPayload,
+} from "./card-queue.ts";
 import { PersistedQueueItems } from "./persisted-queue-store.ts";
 import { boardOps } from "./board-ops.ts";
 import { CardWorktrees, type CardRef } from "./worktree.ts";
@@ -268,17 +273,25 @@ const make = (options: KanbanOrchestratorOptions) =>
         notes: ladder.notes,
       };
       yield* attempts.open(payload);
-      // The notes travel in the payload; the card starts the next attempt without them.
       yield* attempts.updateLadder(goal.goalInstanceId, card.id, (current) => ({
         ...current,
-        notes: [],
         notBefore: null,
         reason: null,
       }));
-      yield* CardAttemptExecution.execute(payload, { discard: true }).pipe(
+      yield* start(payload);
+      // The notes travel in the payload and leave the ladder only once the attempt started, so an
+      // owner dying in between offers them again on restart. Notes added meanwhile stay.
+      yield* attempts.updateLadder(goal.goalInstanceId, card.id, (current) => ({
+        ...current,
+        notes: current.notes.slice(payload.notes.length),
+      }));
+    });
+
+    /** Starts an opened attempt's workflow; one already started is not offered again. */
+    const start = (payload: CardRunPayload) =>
+      CardAttemptExecution.execute(payload, { discard: true }).pipe(
         Effect.provideService(WorkflowEngine.WorkflowEngine, engine),
       );
-    });
 
     /** A failed attempt or verification climbs the card's ladder. */
     const failCard = Effect.fnUntraced(function* (
@@ -433,16 +446,23 @@ const make = (options: KanbanOrchestratorOptions) =>
       cardId: string,
       report: string,
     ) {
-      // Each round verifies the card as it now is; a sync with a moved Goal branch needs another.
-      for (let round = 0; round < 3; round++) {
+      /**
+       * The card while it is still in verify and no changed Goal holds integration. A changed Goal
+       * pauses integration at this boundary; the card is verified again after the cards are
+       * classified against it.
+       */
+      const verifying = Effect.gen(function* () {
         const card = Option.getOrUndefined(stepOf(yield* workflows.get(goal.sessionId), cardId));
-        // A changed Goal pauses integration at this boundary; the card is verified again after
-        // the cards are classified against it.
         const held = Option.exists(
           yield* attempts.goal(goal.goalInstanceId),
           (current) => current.hold !== null,
         );
-        if (card?.status !== "verify" || held) return;
+        return card?.status === "verify" && !held ? card : undefined;
+      });
+      // Each round verifies the card as it now is; a sync with a moved Goal branch needs another.
+      for (let round = 0; round < 3; round++) {
+        const card = yield* verifying;
+        if (card === undefined) return;
         const verdict = yield* verifier.verify({
           sessionId: goal.sessionId,
           projectId: goal.projectId,
@@ -453,6 +473,9 @@ const make = (options: KanbanOrchestratorOptions) =>
           ),
           report,
         });
+        // A card amended or held while it was verified: the verdict is about work that no longer
+        // counts, so nothing joins the Goal branch on it.
+        if ((yield* verifying) === undefined) return;
         switch (verdict._tag) {
           case "Failed":
             return yield* failCard(
@@ -919,25 +942,27 @@ const make = (options: KanbanOrchestratorOptions) =>
     const run = (goalInstanceId: string) =>
       FiberMap.run(loops, goalInstanceId, loop(goalInstanceId), { onlyIfMissing: true });
 
-    /** Offers attempts whose workflow never started; a started one is not offered again. */
+    /**
+     * Offers attempts whose workflow never started, with the notes the card holds; a started one
+     * is not offered again. The notes stay for the card's next attempt.
+     */
     const recover = Effect.fnUntraced(function* (goal: KanbanGoal) {
       yield* Effect.forEach(
         (yield* attempts.pending(goal.goalInstanceId)).filter(
           (attempt) => attempt.outcome === null,
         ),
-        (attempt) =>
-          CardAttemptExecution.execute(
-            {
-              sessionId: attempt.sessionId,
-              goalInstanceId: attempt.goalInstanceId,
-              cardId: attempt.cardId,
-              attemptNo: attempt.attemptNo,
-              goalVersion: attempt.goalVersion,
-              planVersion: attempt.planVersion,
-              notes: [],
-            },
-            { discard: true },
-          ).pipe(Effect.provideService(WorkflowEngine.WorkflowEngine, engine)),
+        Effect.fnUntraced(function* (attempt) {
+          const { notes } = yield* attempts.ladder(attempt.goalInstanceId, attempt.cardId);
+          yield* start({
+            sessionId: attempt.sessionId,
+            goalInstanceId: attempt.goalInstanceId,
+            cardId: attempt.cardId,
+            attemptNo: attempt.attemptNo,
+            goalVersion: attempt.goalVersion,
+            planVersion: attempt.planVersion,
+            notes,
+          });
+        }),
         { discard: true },
       );
     });
