@@ -80,7 +80,7 @@ type BoardAuthor =
 - **fence는 그대로 둔다.** 이전 attempt에 `pending`·`uncertain` 도구가 있거나, 결과 기록이 없는 쓰기 도구가 있으면 자동으로 이어가지 않고 `human_decision`으로 보낸다. worktree 밖 부작용(push, 외부 API, Discord)은 계속 owner ledger receipt로만 판정한다.
 - **멱등 키** = `goalId:cardId:attemptNo`. attemptNo는 owner가 저장된 값에서 정한다.
 - **dead-letter.** 시도를 다 쓰면 카드를 `blocked`로 표시하고 이유를 남긴다. 보드에서 사용자나 오케스트레이터가 다시 큐에 넣을 수 있다. dead-letter된 item의 `DurableDeferred`는 자동으로 풀리지 않으므로, 이 경로가 없으면 Goal이 영구 정지한다.
-- **저장소.** `PersistedQueue.layerStoreSql`은 `effect/sql` SqlClient가 필요하다. 지금 owner Database는 `node:sqlite` 래퍼다. 같은 연결을 쓰는 프로젝트 소유 `PersistedQueue` store 어댑터가 필요하다. 별도 DB는 두지 않는다.
+- **저장소.** 프로젝트 소유 `PersistedQueue` store와 칸반 저장소(카드 시도·Goal 스케줄)는 owner Database layer가 제공하는 공유 `SqlClient`(같은 `DatabaseSync` 위, 연결 lease 공유)를 쓴다. 저장소마다 SqlClient를 따로 만들지 않고, 별도 DB도 두지 않는다.
 - 오래 끝난 item 정리에는 `PersistedQueue.layerCleanup`을 쓴다. 이 레이어는 owner 하나에서만 돈다.
 
 ## 식별자와 Goal 변경 (확정 2026-10-18)

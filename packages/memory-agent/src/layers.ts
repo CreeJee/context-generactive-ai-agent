@@ -18,6 +18,12 @@ import { RelayedApprovals } from "./approvals/relayed.ts";
 import { Attachments } from "./attachments/attachments.ts";
 import { DrawingPreviews } from "./attachments/previews.ts";
 import { GlobalConfig } from "./config/global-config.ts";
+import { KanbanSettings } from "./config/kanban-settings.ts";
+import {
+  persistedQueueCleanupLayer,
+  persistedQueueStoreLayer,
+} from "./kanban/persisted-queue-store.ts";
+import { CardWorktrees } from "./kanban/worktree.ts";
 import { SecretStore } from "./config/secrets.ts";
 import { SubscriptionQuota, SubscriptionUsage } from "./oauth/subscription-quota.ts";
 import { ReportDelivery } from "./report/discord-webhook.ts";
@@ -149,6 +155,8 @@ export interface MemoryAgentLayerOptions {
    * start. Default true; tests run the sweep themselves.
    */
   readonly sweepSecrets?: boolean;
+  /** Folder holding kanban card worktrees; tests use a temporary one. */
+  readonly kanbanWorktreesBase?: string;
 }
 
 /** Composition root: every memory-agent service backed by one storage directory. */
@@ -219,7 +227,16 @@ function memoryAgentLayerBody(storageRoot: string, options: MemoryAgentLayerOpti
       Layer.provide(providerToolPolicy),
       Layer.provide(providerToolRegistry),
     );
+  // One store per owner: the cleanup schedule shares it with the card queue.
+  const persistedQueueStore = persistedQueueStoreLayer();
+  const kanban = Layer.mergeAll(
+    persistedQueueStore,
+    persistedQueueCleanupLayer().pipe(Layer.provide(persistedQueueStore)),
+    KanbanSettings.layer(),
+    CardWorktrees.layer(options.kanbanWorktreesBase),
+  );
   const stores = Layer.mergeAll(
+    kanban,
     AppEvents.layer,
     ApiUsage.layer,
     Projects.layer,

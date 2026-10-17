@@ -806,6 +806,18 @@
 - 여러 Goal을 끝까지 자동으로 돌리려면 Goal 사이 조정이 필요하므로, 프로젝트 스케줄러(LLM 아닌 결정적 서비스)를 첫 범위에 넣는다. round-robin offer, Goal 간 `dependsOn`, 대상 브랜치별 merge queue, upstream 변경 신호, 파일 겹침 알림, 통합 `human_decision` inbox를 맡는다.
 - 설계: [kanban-orchestration.md](kanban-orchestration.md).
 
+### 칸반 카드 실행기와 큐 저장소 구현 경계 (2026-10-18)
+
+- Goal 브랜치는 사용자 HEAD에서 ref만 만든다(`git branch`). 카드 worktree는 `CardWorktrees.lease`(acquireRelease)로 attempt 동안 잡고, lease 중에는 정리하지 않는다.
+- 정리 규칙: `Done`은 worktree와 카드 브랜치를 지운다(깨끗한 worktree만). 취소(`Cancelled`)는 남은 변경을 카드 브랜치에 스냅샷 커밋한 뒤 worktree만 지우고 브랜치는 남긴다. `Blocked`·`HumanDecision`은 그대로 둔다.
+- squash 통합은 Goal별로 직렬화하고, 사용자 작업 트리 없이 `commit-tree` + `update-ref <new> <old>`(CAS)로 Goal 브랜치를 옮긴다. 커밋 메시지에 `Ctx-Card: <goal>/<card>` trailer를 남겨 같은 카드의 재통합을 `AlreadyIntegrated`로 판정한다. Goal이 앞서 있으면 `GoalAdvanced`로 멈추고, 호출자가 `syncWithGoal`(merge) 후 다시 verify한다. merge 충돌은 abort하고 파일 목록과 함께 실패한다.
+- 내부 카드 브랜치 커밋은 `--no-verify`로 hook을 건너뛴다. 저장소 hook은 Goal이 사용자 브랜치에 들어갈 때 적용된다. 사용자 git identity와 설정은 그대로 쓴다.
+- ref를 바꾸는 git 호출은 uninterruptible로 끝까지 실행해 결과를 항상 관찰한다. 실패한 git 호출은 자동으로 다시 하지 않는다.
+- git이 없거나, git 저장소가 아니거나, 커밋이 없으면 `SequentialRequired`로 알리고 카드를 순차로 실행한다.
+- 카드 도구 루트: `cardToolProject`가 project root를 카드 worktree(저장소 안 프로젝트 하위 경로 포함)로 바꾸고, outside 도구에 fence(사용자 작업 트리, 프로젝트 root, worktree base)를 붙인다. fence는 대상이 그 아래이거나 위(상위 폴더 listing)여도 `outside_tool_root`로 거부한다. credential·storage root 규칙은 바꾸지 않는다.
+- PersistedQueue store는 owner 연결 위 `effect/sql` 어댑터로 `persisted_queue_items`에 저장하고, 시각은 Effect `Clock` 밀리초다. owner 프로세스만 store를 만든다. 시작할 때 이전 owner가 잡은 행을 풀어 재전달한다(시도 수는 유지). 실패 기록(`last_failure`)에는 오류 태그만 남기고 provider 본문은 남기지 않는다. requeue는 failed 행만 attempts 0으로 되돌리고 id(멱등 키)는 유지한다. `PersistedQueue.layerCleanup`은 같은 store로 `memoryAgentLayer`에서 돈다.
+- 동시 실행 수 사용자 값은 1~32이고, 비우면 기본값(CPU 코어 절반, 1~4)을 쓴다.
+
 ## 기억·검색·평가
 
 ### 기억 보강: llm-interpret (2026-09-14)
