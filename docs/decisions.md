@@ -890,6 +890,21 @@
 - 카드 메모(사람의 답, Amend·변경 요청)는 attempt workflow를 시작한 뒤에 ladder에서 지운다. 지울 때는 payload로 보낸 만큼만 지워 그사이 더해진 메모를 남긴다. 재시작 recover는 시작하지 못한 attempt를 저장된 메모와 함께 제출하고 메모를 지우지 않는다. 메모가 두 번 전달될 수는 있어도 잃지 않는다.
 - 상세 검증 범위와 알려진 한계: [kanban-orchestration.md](kanban-orchestration.md) "전체 흐름 검증", "알려진 한계".
 
+### 드래그는 의도, 상태는 서버 (2026-10-18)
+
+- 화면의 카드 이동과 백엔드의 상태 전이는 다른 개념이다. 보드는 드롭을 사용자 의도 하나로 바꿔 보내고, 카드 상태는 owner만 정한다. 의도: `Reorder(cardId, at)`·`Requeue`·`Hold`·`Release`·`ChangeRequest(cardId, patch)`·`Cancel`(`BoardIntent`, `POST /api/sessions/:session/kanban`). 처리(`KanbanBoardActions.applyIntent`)는 기존 `editBoard`·`transitionCard`·`requeue`·`moveCard` 경로를 재사용한다. 의도가 카드 상태에 맞지 않으면 리터럴 reason으로 거절한다(`card_not_blocked`·`card_not_running`·`card_not_waiting`·`card_held`·`card_not_held`·`reorder_across_columns` 등, 409).
+- 드롭 → 의도 매핑은 UI가 한다. 같은 열 = Reorder(카드 순위 = Plan 순서 = Goal 안 배정 순서, Goal 사이 round-robin은 그대로). 준비→백로그 = Hold, 보류 카드→준비 = Release, 막힘→준비 = Requeue(dead-letter면 같은 큐 item을 다시 열고, 아니면 실패 기록을 지우고 ready로). 진행 중 카드를 다른 열에 놓으면 이동하지 않고 수정 요청 작성을 묻는다. 진행 중·검증·판단 필요·완료·막힘 열로 놓는 것, 판단 필요·검증·완료 카드를 끄는 것은 매핑이 없어 드래그 중 비활성과 이유를 보인다. 판단 필요 카드는 판단 응답으로 처리한다.
+- Reorder·ChangeRequest·Cancel은 어느 보드에서나, Requeue·Hold·Release는 카드를 배정하는 칸반 루프가 있을 때만 받는다(`not_kanban`).
+- 낙관적 표시는 "요청 중" 표시일 뿐이다. 카드를 예상 위치에 요청 중 배지와 함께 두고, 응답 뒤 서버 보드로 다시 그린다. 거절되면 원위치와 알림.
+- 보류: 카드 속성 `PlanStep.hold { by: BoardAuthor, at }`. 보류 카드는 의존이 끝나도 backlog에 남고(`notStartedStatus`), 루프는 ready 카드만 배정하므로 큐에 들어가지 않는다. Release하면 의존을 다시 따른다. 시작하지 않은 카드(backlog·ready)만 보류한다. 상태 이동처럼 Plan 버전은 그대로 두고, board revision에 작성자와 함께 남는다. 같은 id로 replan하면 계약 필드처럼 유지되고, Plan과 함께 저장되므로 재시작 뒤에도 유지된다. 상태 값이나 ladder 속성 대신 Plan 속성으로 둔 이유: backlog/ready를 정하는 곳(`notStartedStatus`)과 루프의 배정 기준(ready)이 이미 Plan이라 한 곳에서 판단되고, 보드·모델 텍스트·이력에 같은 값이 보인다.
+- 사용자 전이 표(`userCardTransitions`)는 두지 않는다. 내부 전이는 `cardTransitions`가 계속 강제한다.
+
+### 칸반 보드 화면 (2026-10-18)
+
+- 채팅 안에는 요약(완료 진행률·열별 카드 수·판단/변경 요청 대기)만 두고, 보드는 전체 폭 Sheet로 연다(`?board=1`, btw 패널과 같은 query 상태 방식). 카드 상세·편집·판단 응답은 오른쪽 peek Sheet(`?card=…`, inbox 링크와 같은 키)에서 하고 Esc로 닫는다.
+- Linear 이슈 보드와 비슷하게 동작한다: 7개 열을 한 화면에(좁은 화면은 열 단위 가로 스냅), 열 헤더(상태 아이콘·이름·수) 고정과 열별 세로 스크롤, 열 접기(브라우저별 저장), 간결한 카드(식별자·제목·상태 아이콘·위험·보류·대기·의존 수·작성자 아바타), 드래그 오버레이와 열 하이라이트, 놓을 수 없는 열은 흐리게 하고 이유 표시, 오케스트레이터 이동은 애니메이션 없이 반영.
+- 드래그는 dnd-kit(core 6.3.1·sortable 10.0.0·utilities 3.2.2). 마우스(5px)·터치(250ms 누름)·키보드(카드 손잡이에서 Space/Enter로 집고 화살표로 옮김)를 지원하고 스크린 리더 안내를 한국어로 낸다. 카드 자체의 Enter/Space는 peek를 열고, j/k/h/l·화살표는 카드 사이 포커스를 옮긴다. Base UI Dialog popup이 화살표 키 전파를 막으므로 키보드 드래그 중 화살표는 보드가 document로 넘긴다. 드래그 중 Esc는 카드만 되돌리고 보드는 닫지 않는다.
+
 ## 기억·검색·평가
 
 ### 기억 보강: llm-interpret (2026-09-14)

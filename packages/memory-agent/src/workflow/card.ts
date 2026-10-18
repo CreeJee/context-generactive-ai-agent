@@ -71,3 +71,13 @@ export const BoardAuthor = Schema.Union([
   Schema.TaggedStruct("Orchestrator", { runId: Schema.String }),
 ]);
 export type BoardAuthor = typeof BoardAuthor.Type;
+
+/**
+ * A card a person or the orchestrator put on hold: it stays in backlog while held, even once its
+ * dependencies are done, so the loop never assigns it. Releasing it lets it follow them again.
+ */
+export const CardHold = Schema.Struct({ by: BoardAuthor, at: Schema.String });
+export type CardHold = typeof CardHold.Type;
+
+/** The fields a card keeps when the model replans the same step id, besides its contract. */
+export const cardHoldFields = { hold: Schema.optionalKey(CardHold) } as const;

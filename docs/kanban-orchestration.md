@@ -1,6 +1,6 @@
 # 칸반 오케스트레이션 설계 (2026-10-18)
 
-상태: 구현됨(슬라이스 A·B·C·D·F, 전체 흐름 검증 E 2026-10-18). 결정은 [decisions.md](decisions.md)에 있다. 확정(2026-10-18): DurableQueue, 동시 실행 수 사용자 설정과 기본값, worktree 위치, `goalInstanceId` 기준 식별, Goal 변경 시 카드별 영향 분류, squash·자동 merge 브랜치 흐름, 프로젝트 스케줄러.
+상태: 구현됨(슬라이스 A·B·C·D·F, 전체 흐름 검증 E, 보드 UI G 2026-10-18). 결정은 [decisions.md](decisions.md)에 있다. 확정(2026-10-18): DurableQueue, 동시 실행 수 사용자 설정과 기본값, worktree 위치, `goalInstanceId` 기준 식별, Goal 변경 시 카드별 영향 분류, squash·자동 merge 브랜치 흐름, 프로젝트 스케줄러.
 배경 논의: 세션 `c872e018`(2026-10-10~11). 현재 구현 범위 밖으로 둔 결정: decisions.md "Plan step 의존성 기반 스케줄링 (2026-10-13)".
 
 ## 목표
@@ -41,6 +41,23 @@ type BoardAuthor =
 - 사용자: 카드 추가·수정·순서·의존·취소, `human_decision` 응답.
 - 오케스트레이터: 분할·병합·재배치·상태 전이, 재계획.
 - 실행 중(`in_progress`) 카드를 사용자가 고치면 바로 덮어쓰지 않는다. `UserChangeRequest`로 오케스트레이터에 전달한다. 오케스트레이터가 반영(진행 중 attempt에 전달), 중단 후 재배정, 거절(사유 표시) 중 하나를 고른다.
+
+## 보드 의도 (확정 2026-10-18)
+
+드래그는 의도, 상태는 서버다. 보드는 드롭을 아래 의도 하나로 보내고(`BoardIntent`, `KanbanBoardActions.applyIntent`), 카드 상태는 owner가 정한다. 맞지 않는 의도는 리터럴 reason으로 거절한다.
+
+| 의도                       | 보드 드롭                | 처리                                                                         | 거절 reason                      |
+| -------------------------- | ------------------------ | ---------------------------------------------------------------------------- | -------------------------------- |
+| `Reorder(cardId, at)`      | 같은 열 안               | 카드 순위 = Plan 순서 = Goal 안 배정 순서                                    | `reorder_across_columns`         |
+| `Requeue`                  | 막힘 → 준비              | dead-letter item을 다시 열거나 실패 기록을 지우고 ready로                    | `card_not_blocked`, `not_kanban` |
+| `Hold`                     | 준비 → 백로그            | `PlanStep.hold { by, at }`를 붙인다. 의존이 끝나도 backlog에 남아 배정 안 됨 | `card_not_waiting`, `card_held`  |
+| `Release`                  | 보류 카드 → 준비         | hold를 떼고 의존을 다시 따른다                                               | `card_not_held`                  |
+| `ChangeRequest(cardId, …)` | 진행 중 카드를 다른 열로 | 이동하지 않고 수정 요청을 쓰게 한 뒤 `UserChangeRequest`로 보낸다            | `card_not_running`               |
+| `Cancel`                   | (peek의 취소)            | 기존 `CancelCard`·중단 경로                                                  | 기존 보드 편집 거절              |
+
+- 매핑이 없는 드롭(진행 중·검증·판단 필요·완료·막힘 열로, 판단 필요·검증·완료 카드에서)은 드래그 중 비활성과 이유를 보인다. 판단 필요 카드는 판단 응답으로 처리한다.
+- 보류는 재시작·같은 id의 replan 뒤에도 유지된다(Plan과 함께 `workflow_state_revisions`에 저장). 이유는 decisions.md "드래그는 의도, 상태는 서버 (2026-10-18)".
+- 화면은 채팅의 요약과 전체 폭 보드 Sheet(`?board`), 카드 peek(`?card`)로 나눈다. 상호작용은 decisions.md "칸반 보드 화면 (2026-10-18)".
 
 ## 실행
 
@@ -143,6 +160,7 @@ Goal 오케스트레이터만으로는 여러 Goal을 끝까지 자동으로 돌
 | D   | `human_decision` DurableDeferred 대기·재개, 보드 응답, 통합 inbox                                            | A       | `kanban/human-decision.ts`, 앱 `routes/api/sessions.$session.decisions.*.tsx`, `routes/api/projects.$project.decisions.tsx`, `entry/chat/decision-prompt.tsx`, `entry/navigation/decision-inbox.tsx`                                     |
 | F   | 프로젝트 스케줄러: round-robin offer, Goal 간 `dependsOn`, merge queue·보호 브랜치, upstream 신호, 파일 겹침 | C, D    | `kanban/scheduler.ts`, `kanban/goal-schedules.ts`, `kanban/merge-queue.ts`, 앱 `routes/api/settings.kanban.tsx`, `routes/api/projects.$project.kanban.tsx`, `routes/api/sessions.$session.kanban.tsx`, `entry/settings/pages/kanban.tsx` |
 | E   | 전체 흐름 검증(재전달·재시작·충돌·dead-letter requeue·다중 Goal), decisions.md 기록                          | C, D, F | `kanban/kanban-flow.test.ts`, 기존 슬라이스 테스트(아래 표)                                                                                                                                                                              |
+| G   | 전체 폭 칸반 보드 UI(dnd-kit, 키보드·스크린 리더), 보드 의도(`BoardIntent`)와 카드 보류                      | A, C, F | `workflow/board-edit.ts`, `workflow/plan-schedule.ts`, `kanban/board-actions.ts`, 앱 `entry/chat/board/*`, `entry/chat/board-panel.tsx`                                                                                                  |
 
 ## 전체 흐름 검증 (슬라이스 E, 2026-10-18)
 

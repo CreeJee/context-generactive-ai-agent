@@ -18,11 +18,13 @@ import {
   CardStatus,
   cardContract,
   cardContractFields,
+  cardHoldFields,
   StepProgressStatus,
 } from "./card.ts";
 import { notStartedStatus, validatePlanDependencies } from "./plan-schedule.ts";
 import {
   planBoardEdit,
+  planCardHold,
   planCardTransition,
   UserChange,
   type BoardEdit,
@@ -121,6 +123,7 @@ const recordedEvidence = Schema.Array(Schema.String).pipe(
 export const PlanStep = Schema.Struct({
   ...planStepFields,
   ...cardContractFields,
+  ...cardHoldFields,
   status: CardStatus,
   evidence: recordedEvidence,
 });
@@ -130,6 +133,7 @@ export type PlanStep = typeof PlanStep.Type;
 const PersistedPlanStep = Schema.Struct({
   ...planStepFields,
   ...cardContractFields,
+  ...cardHoldFields,
   status: Schema.Union([CardStatus, StepProgressStatus]),
   evidence: recordedEvidence,
 });
@@ -1094,9 +1098,9 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
                     input.steps.map((step) => {
                       const replanned = { ...step, status: "pending" as const, evidence: [] };
                       const prior = previous.get(step.id);
-                      return prior === undefined
-                        ? replanned
-                        : { ...cardContract(prior), ...replanned };
+                      if (prior === undefined) return replanned;
+                      const held = prior.hold === undefined ? {} : { hold: prior.hold };
+                      return { ...cardContract(prior), ...held, ...replanned };
                     }),
                   ),
                   evidence: [],
@@ -1393,6 +1397,29 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
        * Moves a card's status with its author. Refused when the card is no longer in `from`, so
        * two authors racing for the same card cannot both win.
        */
+      /** Puts a card not started yet on hold, or releases it; recorded with its author. */
+      holdCard: (
+        sessionId: string,
+        change: { readonly cardId: string; readonly hold: boolean },
+        author: BoardAuthor,
+      ) =>
+        serialize(
+          sessionId,
+          Effect.gen(function* () {
+            const current = get(sessionId);
+            const now = DateTime.formatIso(
+              DateTime.makeUnsafe(effectClock.currentTimeMillisUnsafe()),
+            );
+            const planned = yield* planCardHold(current.plan, change, author, now);
+            const next: WorkflowState = {
+              ...current,
+              plan: { ...planned.plan, updatedAt: now },
+              ledger: [...current.ledger, event(current, "board_updated", planned.detail)],
+            };
+            return atomic(() => save(sessionId, next, author));
+          }),
+        ),
+
       transitionCard: (sessionId: string, transition: CardTransition, author: BoardAuthor) =>
         serialize(
           sessionId,

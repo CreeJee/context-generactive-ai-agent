@@ -28,6 +28,7 @@ import {
   waitForCards,
   type KanbanFixture,
 } from "../testing/kanban.ts";
+import type { BoardIntent } from "../workflow/board-edit.ts";
 import type { PlanStep } from "../workflow/workflow.ts";
 import { Workflows } from "../workflow/workflow.ts";
 import { KanbanBoardActions } from "./board-actions.ts";
@@ -467,14 +468,140 @@ it.live("blocks a card whose deliveries ran out, and a requeue continues it to d
         expect((yield* (yield* CardAttempts).ladder(board.goalInstanceId, "a")).reason).toMatch(
           /^dead_lettered: /u,
         );
-        expect(yield* (yield* KanbanBoardActions).requeueCard(board.sessionId, "a", user)).toBe(
-          true,
+        // Dragging the blocked card to ready puts the same item back on the queue.
+        yield* (yield* KanbanBoardActions).applyIntent(
+          board.sessionId,
+          { _tag: "Requeue", cardId: "a" },
+          user,
         );
         yield* waitForCards(board.sessionId, allDone);
       }),
     );
     expect(Deferred.isDoneUnsafe(continued)).toBe(true);
   }).pipe(withNode),
+);
+
+it.live("refuses a board intent the card's state does not fit", () =>
+  Effect.gen(function* () {
+    const fixture = yield* kanbanFixture;
+    const runs = yield* Queue.unbounded<CardAgentRun>();
+    const release = yield* Deferred.make<void>();
+    const run = yield* openOwner(
+      fixture,
+      (agent) =>
+        Effect.andThen(Queue.offer(runs, agent), Effect.as(Deferred.await(release), finished)),
+      yield* Effect.scope,
+    );
+    yield* run(
+      Effect.gen(function* () {
+        // One slot: a runs, c waits in ready, b waits for a.
+        const board = yield* startBoard(fixture, [
+          card("a"),
+          { ...card("b"), dependsOn: ["a"] },
+          card("c"),
+        ]);
+        const actions = yield* KanbanBoardActions;
+        yield* Queue.take(runs);
+        const refused = (intent: BoardIntent) =>
+          actions.applyIntent(board.sessionId, intent, user).pipe(
+            Effect.as(null),
+            Effect.catchTags({
+              KanbanActionRefused: (error) => Effect.succeed(error.reason),
+              BoardEditRefused: (error) => Effect.succeed(error.reason),
+            }),
+          );
+
+        expect(yield* refused({ _tag: "Requeue", cardId: "a" })).toBe("card_not_blocked");
+        expect(yield* refused({ _tag: "ChangeRequest", cardId: "c", patch: { title: "C" } })).toBe(
+          "card_not_running",
+        );
+        expect(yield* refused({ _tag: "Hold", cardId: "a" })).toBe("card_not_waiting");
+        expect(yield* refused({ _tag: "Release", cardId: "c" })).toBe("card_not_held");
+        expect(yield* refused({ _tag: "Reorder", cardId: "c", at: "a" })).toBe(
+          "reorder_across_columns",
+        );
+        // Nothing moved, and the running card kept its attempt.
+        expect(
+          ((yield* (yield* Workflows).get(board.sessionId)).plan?.steps ?? []).map(
+            (step) => step.status,
+          ),
+        ).toEqual(["in_progress", "backlog", "ready"]);
+
+        yield* Deferred.succeed(release, undefined);
+        yield* waitForCards(board.sessionId, allDone);
+      }),
+    );
+  }).pipe(withNode),
+);
+
+it.live(
+  "keeps a held card off the queue after its dependencies finish and across a restart, and runs reordered cards in their new order",
+  () =>
+    Effect.gen(function* () {
+      const fixture = yield* kanbanFixture;
+      const ran = yield* Ref.make<readonly string[]>([]);
+      const gate = yield* Deferred.make<void>();
+      const record = (agent: CardAgentRun) => Ref.update(ran, (ids) => [...ids, agent.card.id]);
+      const first = yield* Scope.make();
+      const before = yield* openOwner(
+        fixture,
+        (agent) =>
+          Effect.andThen(
+            record(agent),
+            agent.card.id === "a"
+              ? Effect.as(Deferred.await(gate), finished)
+              : Effect.succeed(finished),
+          ),
+        first,
+      );
+      const board = yield* before(
+        Effect.gen(function* () {
+          // One slot: a runs while c and d wait in ready, and b waits for a.
+          const board = yield* startBoard(fixture, [
+            card("a"),
+            { ...card("b"), dependsOn: ["a"] },
+            card("c"),
+            card("d"),
+          ]);
+          const actions = yield* KanbanBoardActions;
+          yield* waitForCards(board.sessionId, (cards) => status(cards, "a") === "in_progress");
+          yield* actions.applyIntent(board.sessionId, { _tag: "Hold", cardId: "b" }, user);
+          yield* actions.applyIntent(
+            board.sessionId,
+            { _tag: "Reorder", cardId: "d", at: "c" },
+            user,
+          );
+          yield* Deferred.succeed(gate, undefined);
+          yield* waitForCards(board.sessionId, (cards) =>
+            ["a", "c", "d"].every((id) => status(cards, id) === "done"),
+          );
+          return board;
+        }),
+      );
+      expect(yield* Ref.get(ran)).toEqual(["a", "d", "c"]);
+      yield* Scope.close(first, Exit.void);
+
+      const after = yield* openOwner(
+        fixture,
+        (agent) => Effect.as(record(agent), finished),
+        yield* Effect.scope,
+      );
+      yield* after(
+        Effect.gen(function* () {
+          const held = (yield* (yield* Workflows).get(board.sessionId)).plan?.steps.find(
+            (step) => step.id === "b",
+          );
+          expect(held).toMatchObject({ status: "backlog", hold: { by: user } });
+          yield* (yield* KanbanBoardActions).applyIntent(
+            board.sessionId,
+            { _tag: "Release", cardId: "b" },
+            user,
+          );
+          yield* waitForCards(board.sessionId, allDone);
+        }),
+      );
+      expect(yield* Ref.get(ran)).toEqual(["a", "d", "c", "b"]);
+    }).pipe(withNode),
 );
 
 it.live("settles users' change requests to a running card: rejected, applied, reassigned", () =>

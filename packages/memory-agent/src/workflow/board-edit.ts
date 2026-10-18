@@ -95,6 +95,9 @@ export class BoardEditRefused extends Schema.TaggedError<BoardEditRefused>()("Bo
     "card_finished",
     "card_status_changed",
     "card_transition_invalid",
+    "card_not_waiting",
+    "card_held",
+    "card_not_held",
   ]),
 }) {}
 
@@ -281,3 +284,51 @@ export const planCardTransition = Effect.fnUntraced(function* (
     detail: transition.detail ?? `card ${card.id} ${transition.from} -> ${transition.to}`,
   };
 });
+
+/**
+ * Puts a card on hold or releases it. Only a card not started yet is held: it stays in backlog,
+ * and the loop never assigns it, until released. Like a status move it keeps the Plan version.
+ */
+export const planCardHold = Effect.fnUntraced(function* (
+  plan: PlanArtifact | null,
+  change: { readonly cardId: string; readonly hold: boolean },
+  author: BoardAuthor,
+  at: string,
+): Effect.fn.Return<{ readonly plan: PlanArtifact; readonly detail: string }, BoardEditRefused> {
+  if (plan === null) return yield* new BoardEditRefused({ reason: "plan_missing" });
+  if (plan.status === "completed") return yield* new BoardEditRefused({ reason: "plan_closed" });
+  const card = plan.steps.find((step) => step.id === change.cardId);
+  if (card === undefined) return yield* new BoardEditRefused({ reason: "card_missing" });
+  if (change.hold) {
+    if (card.hold !== undefined) return yield* new BoardEditRefused({ reason: "card_held" });
+    if (card.status !== "backlog" && card.status !== "ready")
+      return yield* new BoardEditRefused({ reason: "card_not_waiting" });
+  } else if (card.hold === undefined)
+    return yield* new BoardEditRefused({ reason: "card_not_held" });
+  const released: PlanStep = Struct.omit(card, ["hold"]);
+  const next: PlanStep = change.hold ? { ...released, hold: { by: author, at } } : released;
+  return {
+    plan: {
+      ...plan,
+      steps: restatusAll(plan.steps.map((step) => (step.id === card.id ? next : step))),
+    },
+    detail: `card ${card.id} ${change.hold ? "held" : "released"}`,
+  };
+});
+
+/**
+ * What a person means by dragging a card on the board. The board turns a drop into one of these;
+ * the owner decides the card's status from it.
+ */
+export const BoardIntent = Schema.Union([
+  /** Same column: the card takes the place of `at`, which ranks it in the Goal's queue. */
+  Schema.TaggedStruct("Reorder", { cardId: Schema.String, at: Schema.String }),
+  /** A blocked card goes back on the queue with a fresh attempt record. */
+  Schema.TaggedStruct("Requeue", { cardId: Schema.String }),
+  Schema.TaggedStruct("Hold", { cardId: Schema.String }),
+  Schema.TaggedStruct("Release", { cardId: Schema.String }),
+  /** A change to an executing card, which the orchestrator settles. */
+  Schema.TaggedStruct("ChangeRequest", { cardId: Schema.String, patch: CardPatch }),
+  Schema.TaggedStruct("Cancel", { cardId: Schema.String }),
+]);
+export type BoardIntent = typeof BoardIntent.Type;

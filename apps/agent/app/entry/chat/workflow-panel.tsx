@@ -261,7 +261,7 @@ export function WorkflowArtifactPanel({
             <CollapsibleTrigger className="group cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring flex w-full items-center gap-2 px-3 py-2 text-left">
               <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground group-data-[panel-open]:rotate-90" />
               <span className="font-medium">칸반 보드</span>
-              <span className="ml-auto shrink-0 text-xs text-muted-foreground">카드 편집</span>
+              <span className="ml-auto shrink-0 text-xs text-muted-foreground">진행 요약</span>
             </CollapsibleTrigger>
             <CollapsibleContent className="min-w-0 border-t px-3 py-3">{board}</CollapsibleContent>
           </Collapsible>

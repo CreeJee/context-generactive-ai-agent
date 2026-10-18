@@ -7,8 +7,10 @@ import type {
   Attachment,
   BoardEdit,
   BoardEditResult,
+  BoardIntent,
   BoardView,
   BtwThread,
+  CardStatus,
   DecisionAnswer,
   DecisionInboxItem,
   DecisionKind,
@@ -118,7 +120,9 @@ export type KanbanView = { readonly active: false } | ({ readonly active: true }
 export type {
   BoardEdit,
   BoardEditResult,
+  BoardIntent,
   BoardView,
+  CardStatus,
   KanbanScheduleView,
   GoalMergeState,
   GoalPriority,
@@ -186,7 +190,12 @@ export const ApiErrorCode = Schema.Literals([
   "backend_restarting",
   "btw_not_found",
   "card_finished",
+  "card_held",
   "card_missing",
+  "card_not_blocked",
+  "card_not_held",
+  "card_not_running",
+  "card_not_waiting",
   "card_status_changed",
   "card_transition_invalid",
   "cross_site_request",
@@ -263,6 +272,7 @@ export const ApiErrorCode = Schema.Literals([
   "provider_auth_unavailable",
   "worktree_unavailable",
   "queue_delivered",
+  "reorder_across_columns",
   "queue_not_found",
   "queue_not_held",
   "queued_message_not_next",
@@ -603,14 +613,11 @@ export const api = {
       { _tag: "Start" },
       { [sessionHolderHeader]: holder },
     ),
-  /** Puts a blocked card whose deliveries ran out back on the queue. */
-  requeueCard: (sessionId: string, holder: string, cardId: string) =>
-    call<{ readonly requeued: boolean }>(
-      "POST",
-      `/api/sessions/${encodeURIComponent(sessionId)}/kanban`,
-      { _tag: "Requeue", cardId },
-      { [sessionHolderHeader]: holder },
-    ),
+  /** What a person meant by dragging a card; the server decides the card's status. */
+  boardIntent: (sessionId: string, holder: string, intent: BoardIntent) =>
+    call<BoardEditResult>("POST", `/api/sessions/${encodeURIComponent(sessionId)}/kanban`, intent, {
+      [sessionHolderHeader]: holder,
+    }),
   /** How the Goal shares card slots with the project's other Goals. */
   setGoalPriority: (sessionId: string, holder: string, priority: GoalPriority) =>
     call<{ readonly priority: GoalPriority }>(
