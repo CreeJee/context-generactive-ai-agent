@@ -391,7 +391,7 @@ export {
   type UpdateWorkflowProgress,
   type Verification,
 } from "./workflow/workflow.ts";
-export { BoardAuthor, CardRisk, CardStatus } from "./workflow/card.ts";
+export { BoardAuthor, CardHold, CardRisk, CardStatus } from "./workflow/card.ts";
 export {
   BoardEdit,
   BoardEditRefused,
@@ -399,6 +399,7 @@ export {
   CardPatch,
   UserChange,
   cardTransitions,
+  BoardIntent,
   type BoardEditResult,
   type CardTransition,
   type UserChangeRequest,

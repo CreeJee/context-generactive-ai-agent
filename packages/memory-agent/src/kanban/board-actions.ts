@@ -1,5 +1,11 @@
 import { Context, Effect, Layer, Option, Schema } from "effect";
-import { CardDraft, CardPatch, type UserChange } from "../workflow/board-edit.ts";
+import {
+  CardDraft,
+  CardPatch,
+  type BoardEditResult,
+  type BoardIntent,
+  type UserChange,
+} from "../workflow/board-edit.ts";
 import { CardStatus, type BoardAuthor } from "../workflow/card.ts";
 import { Workflows, type PlanStep } from "../workflow/workflow.ts";
 import { boardOps } from "./board-ops.ts";
@@ -36,6 +42,9 @@ export class KanbanActionRefused extends Schema.TaggedError<KanbanActionRefused>
       "request_settled",
       "reassign_needs_edit",
       "no_goal_change",
+      "card_not_blocked",
+      "card_not_running",
+      "reorder_across_columns",
     ]),
   },
 ) {}
@@ -261,6 +270,36 @@ const make = Effect.gen(function* () {
       );
   });
 
+  /**
+   * Moves a card. Moving a running card stops its attempt. A blocked or waiting card moved back
+   * to ready starts a new failure streak, and counts as replanned when it was waiting for that.
+   */
+  const moveCard = Effect.fn("KanbanBoardActions.moveCard")(function* (
+    sessionId: string,
+    move: { readonly cardId: string; readonly from: CardStatus; readonly to: CardStatus },
+    author: BoardAuthor,
+  ) {
+    const goal = yield* board(sessionId);
+    const card = yield* cardOf(sessionId, move.cardId);
+    const detail = `card ${move.cardId} ${move.from} -> ${move.to}`;
+    // Moving a waiting card decides for the person; their wait ends unanswered.
+    if (card.status === "human_decision" && move.to !== "human_decision")
+      yield* closeDecisions(goal, [card.id], "orchestrator_cancelled");
+    if (running(card) && card.status === move.from)
+      yield* interrupt(goal, card, move.to, detail, author);
+    else yield* workflows.transitionCard(sessionId, { ...move, detail }, author);
+    if (move.to === "ready" || move.to === "backlog")
+      yield* attempts.updateLadder(goal.goalInstanceId, move.cardId, (current) => ({
+        ...current,
+        failureStreak: 0,
+        notBefore: null,
+        replans:
+          current.replans + (current.reason?.startsWith("replan_requested") === true ? 1 : 0),
+        reason: null,
+      }));
+    yield* orchestrator.poke(goal.goalInstanceId);
+  });
+
   return {
     /** Replaces a card that is not running with smaller cards; its dependents wait for all of them. */
     splitCard: Effect.fn("KanbanBoardActions.splitCard")(function* (
@@ -323,34 +362,83 @@ const make = Effect.gen(function* () {
       yield* orchestrator.poke(goal.goalInstanceId);
     }),
 
+    moveCard,
+
     /**
-     * Moves a card. Moving a running card stops its attempt. A blocked or waiting card moved back
-     * to ready starts a new failure streak, and counts as replanned when it was waiting for that.
+     * Carries out what a person meant by dragging a card; the owner decides the card's status.
+     * Reordering, change requests and cancelling work on any board. Requeueing and holding need
+     * the kanban loop that assigns cards. An intent the card's state does not fit is refused.
      */
-    moveCard: Effect.fn("KanbanBoardActions.moveCard")(function* (
+    applyIntent: Effect.fn("KanbanBoardActions.applyIntent")(function* (
       sessionId: string,
-      move: { readonly cardId: string; readonly from: CardStatus; readonly to: CardStatus },
+      intent: BoardIntent,
       author: BoardAuthor,
     ) {
-      const goal = yield* board(sessionId);
-      const card = yield* cardOf(sessionId, move.cardId);
-      const detail = `card ${move.cardId} ${move.from} -> ${move.to}`;
-      // Moving a waiting card decides for the person; their wait ends unanswered.
-      if (card.status === "human_decision" && move.to !== "human_decision")
-        yield* closeDecisions(goal, [card.id], "orchestrator_cancelled");
-      if (running(card) && card.status === move.from)
-        yield* interrupt(goal, card, move.to, detail, author);
-      else yield* workflows.transitionCard(sessionId, { ...move, detail }, author);
-      if (move.to === "ready" || move.to === "backlog")
-        yield* attempts.updateLadder(goal.goalInstanceId, move.cardId, (current) => ({
-          ...current,
-          failureStreak: 0,
-          notBefore: null,
-          replans:
-            current.replans + (current.reason?.startsWith("replan_requested") === true ? 1 : 0),
-          reason: null,
-        }));
-      yield* orchestrator.poke(goal.goalInstanceId);
+      const card = yield* cardOf(sessionId, intent.cardId);
+      const planVersion = (yield* workflows.get(sessionId)).plan?.version ?? 0;
+      const kanban = yield* board(sessionId).pipe(Effect.option);
+      const poke = Option.match(kanban, {
+        onNone: () => Effect.void,
+        onSome: (goal) => orchestrator.poke(goal.goalInstanceId),
+      });
+      const applied = Effect.map(workflows.get(sessionId), (state): BoardEditResult => ({
+        _tag: "Applied",
+        state,
+      }));
+      switch (intent._tag) {
+        case "Reorder": {
+          const steps = (yield* workflows.get(sessionId)).plan?.steps ?? [];
+          const index = steps.findIndex((step) => step.id === intent.at);
+          const target = steps[index];
+          if (target === undefined) return yield* refuse("card_missing");
+          if (target.status !== card.status) return yield* refuse("reorder_across_columns");
+          const result = yield* workflows.editBoard(
+            sessionId,
+            { _tag: "MoveCard", planVersion, cardId: card.id, index },
+            author,
+          );
+          yield* poke;
+          return result;
+        }
+        case "Requeue": {
+          yield* board(sessionId);
+          if (card.status !== "blocked") return yield* refuse("card_not_blocked");
+          // A dead-lettered attempt continues as the same queue item; any other blocked card
+          // starts a new failure streak from ready.
+          if (!(yield* orchestrator.requeue(sessionId, card.id, author)))
+            yield* moveCard(sessionId, { cardId: card.id, from: "blocked", to: "ready" }, author);
+          return yield* applied;
+        }
+        case "Hold":
+        case "Release":
+          yield* board(sessionId);
+          yield* workflows.holdCard(
+            sessionId,
+            { cardId: card.id, hold: intent._tag === "Hold" },
+            author,
+          );
+          yield* poke;
+          return yield* applied;
+        case "ChangeRequest":
+          if (card.status !== "in_progress") return yield* refuse("card_not_running");
+          return yield* workflows.editBoard(
+            sessionId,
+            { _tag: "EditCard", planVersion, cardId: card.id, patch: intent.patch },
+            author,
+          );
+        case "Cancel": {
+          const result = yield* workflows.editBoard(
+            sessionId,
+            { _tag: "CancelCard", planVersion, cardId: card.id },
+            author,
+          );
+          // A stopped card's decision is closed, not answered: nobody refused it.
+          if (result._tag === "Applied" && Option.isSome(kanban))
+            yield* closeDecisions(kanban.value, [card.id], "card_stopped");
+          yield* poke;
+          return result;
+        }
+      }
     }),
 
     /** Settles a user's pending change to an executing card and records the decision. */

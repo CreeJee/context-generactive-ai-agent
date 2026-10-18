@@ -16,7 +16,7 @@ export class PlanDependenciesRejected extends Schema.TaggedError<PlanDependencie
   { issues: Schema.NonEmptyArray(PlanDependencyIssue) },
 ) {}
 
-type DependencyStep = Pick<PlanStep, "id" | "dependsOn">;
+type DependencyStep = Pick<PlanStep, "id" | "dependsOn"> & Partial<Pick<PlanStep, "hold">>;
 
 /** Edges to other existing steps; unknown and self references carry no ordering. */
 const knownDependencies = (steps: readonly DependencyStep[]) => {
@@ -69,13 +69,13 @@ export const validatePlanDependencies = Effect.fnUntraced(function* (
     return yield* PlanDependenciesRejected.make({ issues });
 });
 
-/** Status of a card not started yet: ready once every known dependency is done. */
+/** Status of a card not started yet: ready once every known dependency is done, unless held. */
 export const notStartedStatus = (
   steps: readonly DependencyStep[],
   isDone: (id: string) => boolean,
 ): ((step: DependencyStep) => "ready" | "backlog") => {
   const edges = knownDependencies(steps);
-  return (step) => (edges(step).every(isDone) ? "ready" : "backlog");
+  return (step) => (step.hold === undefined && edges(step).every(isDone) ? "ready" : "backlog");
 };
 
 export interface UnmetDependency {

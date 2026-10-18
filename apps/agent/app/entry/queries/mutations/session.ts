@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   api,
   type BoardEdit,
+  type BoardIntent,
   type DecisionAnswer,
   type GoalPriority,
   type HumanDecisionRequest,
@@ -64,14 +65,14 @@ function useAnswerDecisionMutationBody(projectId: string, holder: string) {
   });
 }
 
-/** A kanban board action: start, requeue a card, or change how the Goal is scheduled. */
+/** A kanban board action: start, a person's intent for a card, or the Goal's schedule. */
 export type KanbanAction =
   | { readonly _tag: "Start" }
-  | { readonly _tag: "Requeue"; readonly cardId: string }
+  | { readonly _tag: "Intent"; readonly intent: BoardIntent }
   | { readonly _tag: "SetPriority"; readonly priority: GoalPriority }
   | { readonly _tag: "SetDependencies"; readonly dependsOn: readonly string[] };
 
-/** Starts the executing Plan as a kanban board, requeues a card, or changes its schedule. */
+/** Starts the executing Plan as a kanban board, carries out an intent, or changes the schedule. */
 export const useKanbanMutation: {
   (
     sessionId: string,
@@ -85,8 +86,8 @@ function useKanbanMutationBody(projectId: string, sessionId: string, holder: str
       switch (action._tag) {
         case "Start":
           return api.startKanban(sessionId, holder);
-        case "Requeue":
-          return api.requeueCard(sessionId, holder, action.cardId);
+        case "Intent":
+          return api.boardIntent(sessionId, holder, action.intent);
         case "SetPriority":
           return api.setGoalPriority(sessionId, holder, action.priority);
         case "SetDependencies":

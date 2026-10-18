@@ -1,6 +1,7 @@
 import { Effect, Option, Result, Schema } from "effect";
 import {
   AppEvents,
+  BoardIntent,
   GoalPriority,
   KanbanBoardActions,
   KanbanOrchestrator,
@@ -14,9 +15,9 @@ import type { Route } from "./+types/sessions.$session.kanban";
 
 const KanbanAction = Schema.Union([
   Schema.TaggedStruct("Start", {}),
-  Schema.TaggedStruct("Requeue", { cardId: Schema.String }),
   Schema.TaggedStruct("SetPriority", { priority: GoalPriority }),
   Schema.TaggedStruct("SetDependencies", { dependsOn: Schema.Array(Schema.String) }),
+  BoardIntent,
 ]);
 
 const sessionNotFound = () =>
@@ -40,8 +41,10 @@ export function loader({ params }: Route.LoaderArgs) {
 }
 
 /**
- * POST /api/sessions/:session/kanban { _tag: "Start" } runs the executing Plan as a kanban board;
- * { _tag: "Requeue", cardId } puts a blocked card whose deliveries ran out back on the queue.
+ * POST /api/sessions/:session/kanban { _tag: "Start" } runs the executing Plan as a kanban board.
+ * A `BoardIntent` (Reorder, Requeue, Hold, Release, ChangeRequest, Cancel) is what a person meant
+ * by dragging a card; the owner decides the card's status and refuses (409) an intent the card's
+ * state does not fit. A change request to an executing card is stored (202).
  */
 // Promise/async-iterator boundary for the native SDK caller; domain Effects run in the caller runtime.
 export function action({ request, params }: Route.ActionArgs) {
@@ -63,14 +66,24 @@ export function action({ request, params }: Route.ActionArgs) {
           events.publishSession(params.session, "run-state");
           return Response.json(started);
         }
-        case "Requeue": {
-          const requeued = yield* (yield* KanbanBoardActions).requeueCard(
+        case "Reorder":
+        case "Requeue":
+        case "Hold":
+        case "Release":
+        case "ChangeRequest":
+        case "Cancel": {
+          const result = yield* (yield* KanbanBoardActions).applyIntent(
             params.session,
-            body.success.cardId,
+            body.success,
             { _tag: "User" },
           );
           events.publishSession(params.session, "run-state");
-          return Response.json({ requeued });
+          switch (result._tag) {
+            case "Applied":
+              return Response.json(result);
+            case "Requested":
+              return Response.json(result, { status: 202 });
+          }
         }
         case "SetPriority": {
           yield* (yield* KanbanBoardActions).setPriority(params.session, body.success.priority);
@@ -97,6 +110,13 @@ export function action({ request, params }: Route.ActionArgs) {
           Effect.succeed(Response.json({ error: refused.reason }, { status: 409 })),
         BoardEditRefused: (refused) =>
           Effect.succeed(Response.json({ error: refused.reason }, { status: 409 })),
+        PlanDependenciesRejected: (failure) =>
+          Effect.succeed(
+            Response.json(
+              { error: "plan_dependencies_rejected", issues: failure.issues },
+              { status: 422 },
+            ),
+          ),
       }),
     ),
   );
