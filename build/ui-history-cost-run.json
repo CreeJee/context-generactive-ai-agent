@@ -1,0 +1,277 @@
+{
+ "hydrate": {
+  "metrics": {
+   "TaskDuration": 0.7983,
+   "ScriptDuration": 0.5745,
+   "LayoutDuration": 0.0194,
+   "RecalcStyleDuration": 0.0309,
+   "LayoutCount": 10,
+   "RecalcStyleCount": 22,
+   "Nodes": 849
+  },
+  "renders": {
+   "distinct": 20,
+   "total": 440
+  },
+  "commits": {
+   "count": 20,
+   "totalMs": 130.2,
+   "maxMs": 52.7
+  },
+  "longtasks": [
+   {
+    "startTime": 432,
+    "duration": 139
+   },
+   {
+    "startTime": 742,
+    "duration": 59
+   },
+   {
+    "startTime": 844,
+    "duration": 63
+   },
+   {
+    "startTime": 1038,
+    "duration": 68
+   }
+  ]
+ },
+ "tick": {
+  "tick": {
+   "metrics": {
+    "TaskDuration": 0.262,
+    "ScriptDuration": 0.1702,
+    "LayoutDuration": 0.0266,
+    "RecalcStyleDuration": 0.0092,
+    "LayoutCount": 10,
+    "RecalcStyleCount": 36,
+    "Nodes": 59
+   },
+   "renderDistinct": 22,
+   "renderTotal": 952,
+   "perMessage": {
+    "MessageView:m-380": 46,
+    "MessageView:m-381": 46,
+    "MessageView:m-382": 46,
+    "MessageView:m-383": 46,
+    "MessageView:m-384": 46,
+    "MessageView:m-385": 46,
+    "MessageView:m-386": 46,
+    "MessageView:m-387": 46,
+    "MessageView:m-388": 46,
+    "MessageView:m-389": 46,
+    "MessageView:m-390": 46,
+    "MessageView:m-391": 46,
+    "MessageView:m-392": 46,
+    "MessageView:m-393": 46,
+    "MessageView:m-394": 46,
+    "MessageView:m-395": 46,
+    "MessageView:m-396": 46,
+    "MessageView:m-397": 46,
+    "MessageView:m-398": 46,
+    "MessageView:m-399": 46,
+    "MessageView:msg-1792522306282-xrl47i": 18,
+    "MessageView:assistant-tick": 14
+   },
+   "commits": {
+    "count": 37,
+    "totalMs": 107.4,
+    "maxMs": 37.6
+   },
+   "longtasks": [
+    {
+     "startTime": 1719,
+     "duration": 60
+    }
+   ]
+  },
+  "baseline": {
+   "metrics": {
+    "TaskDuration": 0.2238,
+    "ScriptDuration": 0.1688,
+    "LayoutDuration": 0.0091,
+    "RecalcStyleDuration": 0.0091,
+    "LayoutCount": 9,
+    "RecalcStyleCount": 44,
+    "Nodes": 48
+   },
+   "renderDistinct": 22,
+   "renderTotal": 748,
+   "perMessage": {
+    "MessageView:m-380": 36,
+    "MessageView:m-381": 36,
+    "MessageView:m-382": 36,
+    "MessageView:m-383": 36,
+    "MessageView:m-384": 36,
+    "MessageView:m-385": 36,
+    "MessageView:m-386": 36,
+    "MessageView:m-387": 36,
+    "MessageView:m-388": 36,
+    "MessageView:m-389": 36,
+    "MessageView:m-390": 36,
+    "MessageView:m-391": 36,
+    "MessageView:m-392": 36,
+    "MessageView:m-393": 36,
+    "MessageView:m-394": 36,
+    "MessageView:m-395": 36,
+    "MessageView:m-396": 36,
+    "MessageView:m-397": 36,
+    "MessageView:m-398": 36,
+    "MessageView:m-399": 36,
+    "MessageView:msg-1792522310890-g4q3si": 16,
+    "MessageView:assistant-tick": 12
+   },
+   "commits": {
+    "count": 34,
+    "totalMs": 104.5,
+    "maxMs": 37.1
+   },
+   "longtasks": []
+  },
+  "tickMinusBaseline": {
+   "TaskDuration": 0.0382,
+   "ScriptDuration": 0.0014,
+   "LayoutDuration": 0.0175,
+   "RecalcStyleDuration": 0.0001,
+   "LayoutCount": 1,
+   "RecalcStyleCount": -8,
+   "Nodes": 11
+  },
+  "nonLastMessageRenders": [
+   {
+    "id": "m-380",
+    "renders": 46
+   },
+   {
+    "id": "m-381",
+    "renders": 46
+   },
+   {
+    "id": "m-382",
+    "renders": 46
+   },
+   {
+    "id": "m-383",
+    "renders": 46
+   },
+   {
+    "id": "m-384",
+    "renders": 46
+   },
+   {
+    "id": "m-385",
+    "renders": 46
+   },
+   {
+    "id": "m-386",
+    "renders": 46
+   },
+   {
+    "id": "m-387",
+    "renders": 46
+   },
+   {
+    "id": "m-388",
+    "renders": 46
+   },
+   {
+    "id": "m-389",
+    "renders": 46
+   },
+   {
+    "id": "m-390",
+    "renders": 46
+   },
+   {
+    "id": "m-391",
+    "renders": 46
+   },
+   {
+    "id": "m-392",
+    "renders": 46
+   },
+   {
+    "id": "m-393",
+    "renders": 46
+   },
+   {
+    "id": "m-394",
+    "renders": 46
+   },
+   {
+    "id": "m-395",
+    "renders": 46
+   },
+   {
+    "id": "m-396",
+    "renders": 46
+   },
+   {
+    "id": "m-397",
+    "renders": 46
+   },
+   {
+    "id": "m-398",
+    "renders": 46
+   },
+   {
+    "id": "m-399",
+    "renders": 46
+   }
+  ],
+  "lastMessageRenders": [
+   {
+    "id": "msg-1792522306282-xrl47i",
+    "renders": 18
+   },
+   {
+    "id": "assistant-tick",
+    "renders": 14
+   }
+  ]
+ },
+ "scroll": {
+  "smallScroll": {
+   "metrics": {
+    "TaskDuration": 0.0508,
+    "ScriptDuration": 0.0435,
+    "LayoutDuration": 0.0004,
+    "RecalcStyleDuration": 0.0008,
+    "LayoutCount": 2,
+    "RecalcStyleCount": 4,
+    "Nodes": 110
+   },
+   "count": 40,
+   "renderDistinct": 40,
+   "renderTotal": 480,
+   "commits": {
+    "count": 25,
+    "totalMs": 88.3,
+    "maxMs": 37
+   },
+   "longtasks": []
+  },
+  "prepend": {
+   "metrics": {
+    "TaskDuration": 0.108,
+    "ScriptDuration": 0.0953,
+    "LayoutDuration": 0.0004,
+    "RecalcStyleDuration": 0.0008,
+    "LayoutCount": 2,
+    "RecalcStyleCount": 4,
+    "Nodes": 110
+   },
+   "count": 60,
+   "firstText": "USER-340",
+   "renderDistinct": 60,
+   "renderTotal": 720,
+   "commits": {
+    "count": 31,
+    "totalMs": 91.7,
+    "maxMs": 37
+   },
+   "longtasks": []
+  }
+ }
+}

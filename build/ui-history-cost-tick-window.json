@@ -1,0 +1,74 @@
+{
+ "clientPatched": false,
+ "tickWindow": {
+  "metrics": {
+   "TaskDuration": 0.1116,
+   "ScriptDuration": 0.0515,
+   "LayoutDuration": 0.0333,
+   "RecalcStyleDuration": 0.0054,
+   "LayoutCount": 5,
+   "RecalcStyleCount": 29,
+   "Nodes": 38
+  },
+  "renderDistinct": 21,
+  "renderTotal": 484,
+  "perMessage": {
+   "MessageView:m-380": 24,
+   "MessageView:m-381": 24,
+   "MessageView:m-382": 24,
+   "MessageView:m-383": 24,
+   "MessageView:m-384": 24,
+   "MessageView:m-385": 24,
+   "MessageView:m-386": 24,
+   "MessageView:m-387": 24,
+   "MessageView:m-388": 24,
+   "MessageView:m-389": 24,
+   "MessageView:m-390": 24,
+   "MessageView:m-391": 24,
+   "MessageView:m-392": 24,
+   "MessageView:m-393": 24,
+   "MessageView:m-394": 24,
+   "MessageView:m-395": 24,
+   "MessageView:m-396": 24,
+   "MessageView:m-397": 24,
+   "MessageView:m-398": 24,
+   "MessageView:m-399": 24,
+   "MessageView:msg-1792552795089-axvmh9": 4
+  },
+  "commits": {
+   "count": 22,
+   "totalMs": 167.3,
+   "maxMs": 52.2,
+   "all": [
+    2.2,
+    0.2,
+    0,
+    52.2,
+    0.1,
+    0.4,
+    0.4,
+    8.1,
+    2.1,
+    0.1,
+    0.4,
+    4.7,
+    0.6,
+    1.2,
+    3.1,
+    3,
+    46.2,
+    0.4,
+    1.5,
+    36.7,
+    3.6,
+    0.1
+   ]
+  },
+  "longtasks": [
+   {
+    "startTime": 1862,
+    "duration": 72
+   }
+  ]
+ }
+}

@@ -1,0 +1,185 @@
+{
+  "schemaVersion": 1,
+  "fixture": {
+    "origin": "http://127.0.0.1:5173",
+    "messageCount": 400,
+    "page": 20,
+    "messageShape": "user text 8 chars / assistant text 14 chars, no tool parts",
+    "harness": "tools/ui-history-cost-probe45.mjs + probe51.mjs (Playwright chromium 1.64.1 headless --single-process)",
+    "instrumentation": [
+      "dev-module wrapper on /app/entry/chat/message.tsx MessageView (per-render counter with message id)",
+      "dev-module wrapper on react-dom prebundle commitRoot (per-commit timer, renamed to commitRootImpl with __uiProbeCommit call sites)",
+      "CDP Performance.enable getMetrics deltas",
+      "PerformanceObserver longtask (50ms threshold)"
+    ]
+  },
+  "runs": [
+    {
+      "run": 1,
+      "capturedAt": "2026-10-21T03:55+09:00 (approx; clock from host)",
+      "hydrate": {
+        "cdp": { "TaskDuration": 0.7983, "ScriptDuration": 0.5745, "LayoutDuration": 0.0194, "RecalcStyleDuration": 0.0309, "LayoutCount": 10, "RecalcStyleCount": 22, "Nodes": 849 },
+        "messageViewRenders": { "distinct": 20, "total": 440 },
+        "commits": { "count": 20, "totalMs": 130.2, "maxMs": 52.7 },
+        "longtasks": [ { "startTime": 432, "duration": 139 }, { "startTime": 742, "duration": 59 }, { "startTime": 844, "duration": 63 }, { "startTime": 1038, "duration": 68 } ]
+      },
+      "tick": {
+        "window": "send click → 2.8s (fixture stream: RUN_STARTED + TEXT_MESSAGE_START at +1.2s; tick case adds one TEXT_MESSAGE_CONTENT + RUN_FINISHED)",
+        "tickCase": {
+          "cdp": { "TaskDuration": 0.262, "ScriptDuration": 0.1702, "LayoutDuration": 0.0266, "RecalcStyleDuration": 0.0092, "LayoutCount": 10, "RecalcStyleCount": 36, "Nodes": 59 },
+          "messageViewRenders": { "distinct": 22, "total": 952 },
+          "perMessage": {
+            "existing (m-380..m-399, 20 messages)": 46,
+            "user message (sent this turn)": 18,
+            "assistant tick message": 14
+          },
+          "commits": { "count": 37, "totalMs": 107.4, "maxMs": 37.6 },
+          "longtasks": [ { "startTime": 1719, "duration": 60 } ]
+        },
+        "baselineCase": {
+          "cdp": { "TaskDuration": 0.2238, "ScriptDuration": 0.1688, "LayoutDuration": 0.0091, "RecalcStyleDuration": 0.0091, "LayoutCount": 9, "RecalcStyleCount": 44, "Nodes": 48 },
+          "messageViewRenders": { "distinct": 22, "total": 748 },
+          "perMessage": {
+            "existing (m-380..m-399, 20 messages)": 36,
+            "user message (sent this turn)": 16,
+            "assistant tick message (start only, no content)": 12
+          },
+          "commits": { "count": 34, "totalMs": 104.5, "maxMs": 37.1 },
+          "longtasks": []
+        },
+        "tickMinusBaseline": {
+          "cdp": { "TaskDuration": 0.0382, "ScriptDuration": 0.0014, "LayoutDuration": 0.0175, "RecalcStyleDuration": 0.0001, "LayoutCount": 1, "RecalcStyleCount": -8, "Nodes": 11 },
+          "renderDelta": { "distinct": 0, "total": 204 },
+          "existingMessageRenderDelta": 10,
+          "commits": { "countDelta": 3, "totalMsDelta": 2.9, "maxMsDelta": 0.5 },
+          "longtasks": "1×60ms appears only in the tick case"
+        }
+      },
+      "scroll": {
+        "smallScrollNoPrepend": {
+          "cdp": { "TaskDuration": 0.0508, "ScriptDuration": 0.0435, "LayoutDuration": 0.0004, "RecalcStyleDuration": 0.0008, "LayoutCount": 2, "RecalcStyleCount": 4, "Nodes": 110 },
+          "note": "wheel -800 unexpectedly triggered a prepend anyway (count 40 after); treat as prepend-adjacent, see prepend",
+          "messageViewRenders": { "distinct": 40, "total": 480 },
+          "commits": { "count": 25, "totalMs": 88.3, "maxMs": 37 },
+          "longtasks": []
+        },
+        "prepend": {
+          "cdp": { "TaskDuration": 0.108, "ScriptDuration": 0.0953, "LayoutDuration": 0.0004, "RecalcStyleDuration": 0.0008, "LayoutCount": 2, "RecalcStyleCount": 4, "Nodes": 110 },
+          "messageViewRenders": { "distinct": 60, "total": 720 },
+          "commits": { "count": 31, "totalMs": 91.7, "maxMs": 37 },
+          "longtasks": [],
+          "firstMessageAfter": "USER-340 (20 older prepended)"
+        }
+      }
+    },
+    {
+      "run": 2,
+      "capturedAt": "2026-10-21 (second sample, same day; commit counter verified working: clientPatched=true)",
+      "hydrate": {
+        "cdp": { "TaskDuration": 0.8364, "ScriptDuration": 0.5083, "LayoutDuration": 0.0385, "RecalcStyleDuration": 0.0652, "LayoutCount": 11, "RecalcStyleCount": 22, "Nodes": 776 },
+        "messageViewRenders": { "distinct": 20, "total": 360 },
+        "commits": { "count": 21, "totalMs": 110.5, "maxMs": 62 },
+        "longtasks": [ { "startTime": 1609, "duration": 131 }, { "startTime": 1933, "duration": 68 }, { "startTime": 2049, "duration": 64 } ]
+      },
+      "tick": {
+        "window": "same as run 1",
+        "tickCase": {
+          "cdp": { "TaskDuration": 0.299, "ScriptDuration": 0.1668, "LayoutDuration": 0.0679, "RecalcStyleDuration": 0.0095, "LayoutCount": 10, "RecalcStyleCount": 38, "Nodes": 59 },
+          "messageViewRenders": { "distinct": 22, "total": 832 },
+          "perMessage": {
+            "existing (m-380..m-399, 20 messages)": 40,
+            "user message (sent this turn)": 18,
+            "assistant tick message": 14
+          },
+          "commits": { "count": 33, "totalMs": 179.8, "maxMs": 71 },
+          "longtasks": [ { "startTime": 1781, "duration": 111 } ]
+        },
+        "baselineCase": {
+          "cdp": { "TaskDuration": 0.1958, "ScriptDuration": 0.1398, "LayoutDuration": 0.0096, "RecalcStyleDuration": 0.0075, "LayoutCount": 9, "RecalcStyleCount": 42, "Nodes": 48 },
+          "messageViewRenders": { "distinct": 22, "total": 828 },
+          "perMessage": {
+            "existing (m-380..m-399, 20 messages)": 40,
+            "user message (sent this turn)": 16,
+            "assistant tick message (start only, no content)": 12
+          },
+          "commits": { "count": 33, "totalMs": 104.4, "maxMs": 44.5 },
+          "longtasks": []
+        },
+        "tickMinusBaseline": {
+          "cdp": { "TaskDuration": 0.1032, "ScriptDuration": 0.027, "LayoutDuration": 0.0583, "RecalcStyleDuration": 0.002, "LayoutCount": 1, "RecalcStyleCount": -4, "Nodes": 11 },
+          "renderDelta": { "distinct": 0, "total": 4 },
+          "existingMessageRenderDelta": 0,
+          "commits": { "countDelta": 0, "totalMsDelta": 75.4, "maxMsDelta": 26.5 },
+          "longtasks": "1×111ms appears only in the tick case"
+        }
+      },
+      "scroll": {
+        "smallScrollNoPrepend": {
+          "cdp": { "TaskDuration": 0.0464, "ScriptDuration": 0.0398, "LayoutDuration": 0.0006, "RecalcStyleDuration": 0.0009, "LayoutCount": 2, "RecalcStyleCount": 4, "Nodes": 110 },
+          "note": "wheel -800 again crossed the top sentinel (count 40 after); see prepend row",
+          "messageViewRenders": { "distinct": 40, "total": 440 },
+          "commits": { "count": 28, "totalMs": 110.2, "maxMs": 47.2 },
+          "longtasks": []
+        },
+        "prepend": {
+          "cdp": { "TaskDuration": 0.0778, "ScriptDuration": 0.0687, "LayoutDuration": 0.0005, "RecalcStyleDuration": 0.0009, "LayoutCount": 2, "RecalcStyleCount": 4, "Nodes": 110 },
+          "messageViewRenders": { "distinct": 60, "total": 680 },
+          "commits": { "count": 34, "totalMs": 113.5, "maxMs": 47.2 },
+          "longtasks": [],
+          "firstMessageAfter": "USER-340 (20 older prepended)"
+        }
+      }
+    }
+  ],
+  "instrumentedSites": {
+    "purpose": "probe 53/54/55/56 split the render counter into the ChatHistory messages.map call site (HistoryRow) and the MessageView body itself, so the two explanations for per-message render counts are separated.",
+    "perKeyCounters": ["HistoryRow:<message id>", "MessageView:<message id>"],
+    "tickWindow": {
+      "note": "commit list read right after the stream deltas; separate from run 1/2 windows; two samples (first run of probe 53, then a repeat)",
+      "cdp": { "TaskDuration": 0.1647, "ScriptDuration": 0.0584, "LayoutDuration": 0.0728, "RecalcStyleDuration": 0.0072, "LayoutCount": 5, "RecalcStyleCount": 30, "Nodes": 38 },
+      "perKey": { "HistoryRow:m-380..m-399": 28, "MessageView:m-380..m-399": 28, "HistoryRow:msg-<sent turn>": 4, "MessageView:msg-<sent turn>": 4 },
+      "commits": { "count": 23, "totalMs": 192.6, "maxMs": 77.5, "largest": [77.5, 58.3, 15.6, 9.6] },
+      "commitsFirstSample": { "count": 24, "totalMs": 124, "maxMs": 54.5, "largest": [54.5, 29.4, 11.1, 7.5] },
+      "longtasks": [ { "startTime": 2535, "duration": 118 } ]
+    },
+    "hydrate": {
+      "cdp": { "TaskDuration": 0.8264, "ScriptDuration": 0.5313, "LayoutDuration": 0.0306, "RecalcStyleDuration": 0.0363, "LayoutCount": 12, "RecalcStyleCount": 26, "Nodes": 849 },
+      "domCount": 20,
+      "perKey": { "HistoryRow:m-380..m-399": 18, "MessageView:m-380..m-399": 18 },
+      "commits": { "count": 19, "totalMs": 104.5, "maxMs": 61.9, "largest": [61.9, 12.7, 7.1, 6.3] },
+      "longtasks": [ { "startTime": 627, "duration": 134 }, { "startTime": 938, "duration": 69 }, { "startTime": 1062, "duration": 64 } ]
+    },
+    "scroll": {
+      "smallScroll": {
+        "cdp": { "TaskDuration": 0.0469, "ScriptDuration": 0.0396, "LayoutDuration": 0.0005, "RecalcStyleDuration": 0.0017, "LayoutCount": 2, "RecalcStyleCount": 4, "Nodes": 110 },
+        "domCount": 40,
+        "note": "wheel -800 crossed the sentinel again; m-360..m-379 render 2× each (mounted by the prepend), m-380..m-399 22×",
+        "commits": { "count": 30, "totalMs": 120.7, "maxMs": 62, "largest": [62, 28.2] },
+        "longtasks": []
+      },
+      "prepend": {
+        "cdp": { "TaskDuration": 0.099, "ScriptDuration": 0.0715, "LayoutDuration": 0.0004, "RecalcStyleDuration": 0.0007, "LayoutCount": 2, "RecalcStyleCount": 4, "Nodes": 37 },
+        "domCount": 60,
+        "firstMessageAfter": "USER-340",
+        "perKey": { "HistoryRow/MessageView m-380..m-399 (existing)": 26, "m-360..m-379 (first prepended page)": 6, "m-340..m-359 (second prepended page)": 4 },
+        "commits": { "count": 36, "totalMs": 124.4, "maxMs": 62, "largest": [62, 28.2] },
+        "longtasks": []
+      }
+    },
+    "repeat": {
+      "tickWindow": { "commits": { "count": 24, "totalMs": 120.1, "maxMs": 57.1 }, "perMessageExisting": 22, "newMessage": { "HistoryRow": 4, "MessageView": 4 }, "longtasks": [ { "startTime": 1942, "duration": 68 } ] },
+      "prepend": { "commits": { "count": 34, "totalMs": 99.4, "maxMs": 45.3 }, "existingRowSample": 28 }
+    }
+  },
+  "notes": [
+    "Render counts per existing message are equal (46/46/… and 40/40/…) because MessageView has no memo and ChatPanel re-renders on every SDK state change; the last message is NOT the only renderer.",
+    "The commit counter (commitRoot wrapper) includes ALL commits in the window (SDK state updates, queue, lease, etc.), not only history subtree commits.",
+    "Playwright route.fulfill cannot stream a held-open SSE body to the page incrementally (ReadableStream bodies were never delivered before close in probes 20–24); the tick therefore arrives inside one string body after a 1200 ms delay. Baseline runs the same shape without the content frame.",
+    "The small-scroll case in both runs crossed the top sentinel (count went 20→40), so it measured a prepend too; the dedicated prepend row is the cleaner number for (c).",
+    "Run 2's commit totalMs (179.8) vs baseline (104.4) has max 71ms in one commit; per-commit arrays are in build/ui-history-cost-run2.json. Run 1's per-commit timing distribution was flatter (max 37.6).",
+    "run 1 commit counts were captured with the same instrumentation as run 2 (probe 45/51 share the __uiProbeCommit wrapper); earlier probe46 runs reporting count 0 are discarded as an instrumentation regression, not app behavior.",
+    "The site-split runs (probe 53–56) show the same per-message counts at the HistoryRow call site and inside the MessageView body, so per-message render counts are genuine MessageView body re-renders, not the parent re-invoking its render callback.",
+    "Within the tick window alone the commit distribution is top-heavy across three samples: 23–24 commits totaling ~120–193 ms with a 54–78 ms maximum and a ~16–58 ms second tier (build/ui-history-cost-tick-window.json, sites.json, repeat.json); the heaviest commits coincide with the tick's layout pass, not with per-message render fan-out.",
+    "Scroll/prepend commit samples from the earlier probe-55 run shared one stray commit (125.9 ms) because the commit counter was not reset between the two windows; the rerun separates them (small scroll 30/120.7, prepend 36/124.4, both max 62 ms)."
+  ]
+}

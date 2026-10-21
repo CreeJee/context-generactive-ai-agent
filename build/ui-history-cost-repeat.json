@@ -1,0 +1,156 @@
+{
+ "messagePatched": false,
+ "historyPatched": false,
+ "clientPatched": false,
+ "tickWindow": {
+  "metrics": {
+   "TaskDuration": 0.1265,
+   "ScriptDuration": 0.0565,
+   "LayoutDuration": 0.0277,
+   "RecalcStyleDuration": 0.0073,
+   "LayoutCount": 5,
+   "RecalcStyleCount": 27,
+   "Nodes": 38
+  },
+  "historyRowCount": 20,
+  "messageViewCount": 20,
+  "historyRowRenders": 22,
+  "historyRowRendersAll": [
+   22,
+   22,
+   22,
+   22,
+   22,
+   22,
+   22,
+   22,
+   22,
+   22,
+   22,
+   22,
+   22,
+   22,
+   22,
+   22,
+   22,
+   22,
+   22,
+   22
+  ],
+  "messageViewRendersAll": [
+   22,
+   22,
+   22,
+   22,
+   22,
+   22,
+   22,
+   22,
+   22,
+   22,
+   22,
+   22,
+   22,
+   22,
+   22,
+   22,
+   22,
+   22,
+   22,
+   22
+  ],
+  "newMessageRenders": {
+   "HistoryRow:msg-1792552869210-m4ywjk": 4,
+   "MessageView:msg-1792552869210-m4ywjk": 4
+  },
+  "commits": {
+   "count": 24,
+   "totalMs": 120.1,
+   "maxMs": 57.1
+  },
+  "longtasks": [
+   {
+    "startTime": 1942,
+    "duration": 68
+   }
+  ]
+ },
+ "smallScroll": {
+  "metrics": {
+   "TaskDuration": 0.0541,
+   "ScriptDuration": 0.0479,
+   "LayoutDuration": 0.0004,
+   "RecalcStyleDuration": 0.0008,
+   "LayoutCount": 2,
+   "RecalcStyleCount": 4,
+   "Nodes": 110
+  },
+  "domCount": 40,
+  "oldRowCount": 0,
+  "oldRowMaxRenders": 0,
+  "newRowCount": 80,
+  "commits": {
+   "count": 28,
+   "totalMs": 95.1,
+   "maxMs": 45.3
+  },
+  "longtasks": []
+ },
+ "prepend": {
+  "metrics": {
+   "TaskDuration": 0.1063,
+   "ScriptDuration": 0.0857,
+   "LayoutDuration": 0.0005,
+   "RecalcStyleDuration": 0.001,
+   "LayoutCount": 2,
+   "RecalcStyleCount": 4,
+   "Nodes": 110
+  },
+  "domCount": 60,
+  "firstText": "USER-340",
+  "prependedRowCount": 0,
+  "prependedRowRenders": [
+   {
+    "key": "HistoryRow:m-340",
+    "renders": 4
+   },
+   {
+    "key": "HistoryRow:m-341",
+    "renders": 4
+   },
+   {
+    "key": "HistoryRow:m-342",
+    "renders": 4
+   },
+   {
+    "key": "HistoryRow:m-343",
+    "renders": 4
+   }
+  ],
+  "existingRowCount": 0,
+  "existingRowRenders": [
+   {
+    "key": "HistoryRow:m-380",
+    "renders": 28
+   },
+   {
+    "key": "HistoryRow:m-381",
+    "renders": 28
+   },
+   {
+    "key": "HistoryRow:m-382",
+    "renders": 28
+   },
+   {
+    "key": "HistoryRow:m-383",
+    "renders": 28
+   }
+  ],
+  "commits": {
+   "count": 34,
+   "totalMs": 99.4,
+   "maxMs": 45.3
+  },
+  "longtasks": []
+ }
+}

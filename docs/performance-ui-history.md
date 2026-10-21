@@ -56,3 +56,79 @@ Both modes also passed the same fixed-body tool open/close/scroll, delayed catal
 ## Verification repairs
 
 The first instrumented run lacked DOM types for browser callbacks; the harness now explicitly references the DOM lib without changing repository compiler settings. The first Profiler wrapper lost the named `MessageView` export, causing a fixture locator timeout; inspecting the actual dev module and preserving its export fixed the harness. Both were verification setup failures, not proof of product latency regressions. Targeted format/lint/type checks and subsequent real-browser comparisons passed.
+
+## Streaming tick / scroll / prepend cost attribution (2026-10-21)
+
+A fixed-data fixture measures what one streaming tick, one upward scroll, and one older-page
+prepend each cost on a 400-message history, separating React render/commit from CDP layout/style
+work and long tasks. Method and raw numbers are in
+[ui-history-cost-run-2026-10-21.json](ui-history-cost-run-2026-10-21.json); harness
+`tools/ui-history-cost-probe45.mjs` (run 1), `tools/ui-history-cost-probe51.mjs` (run 2) and
+`tools/ui-history-cost-probe53..56.mjs` (site-split runs), dev server `5173`, Playwright
+chromium `--single-process`.
+
+- Fixture: route-fulfilled `/api/*` — 400 alternating user/assistant text messages served
+  through the real `/api/chat` GET paging shape (20 newest + `page: {truncated, cursor}`), lease
+  `mine`, run-state idle, a one-frame SSE tick after 1.2 s. No app source, dependency file, DB,
+  or real server run changes.
+- Instrumentation: a dev-module wrapper counts every `MessageView` render per message id;
+  a second counter sits at the `ChatHistory` `messages.map` call site (`HistoryRow`), separating
+  the map callback from the `MessageView` body itself; a dev-module wrapper on the react-dom
+  prebundle renames `commitRoot` → `commitRootImpl` and times every commit through a
+  same-signature wrapper (`__uiProbeCommit`); CDP `Performance.getMetrics` deltas cover
+  TaskDuration, ScriptDuration, LayoutDuration, RecalcStyleDuration, Layout/RecalcStyle counts
+  and Nodes; a `longtask` PerformanceObserver covers 50 ms+ tasks. Ticks and scroll windows are
+  measured inside fresh pages, each with an 800 ms settle before the window and a no-content
+  baseline run of the same send path.
+
+Raw numbers (both runs, CDP deltas; render totals are per-message counts summed):
+
+| Window | Run | TaskDuration Δ | Layout Δ | RecalcStyle Δ | Layout/style count | MessageView renders (total) | commits (count / total ms / max) | long tasks |
+| --- | --- | ---: | ---: | ---: | --- | ---: | --- | --- |
+| hydration | 1 | 0.798 | 0.019 | 0.031 | 10 / 22 | 440 | 20 / 130.2 / 52.7 | 139, 59, 63, 68 ms |
+| hydration | 2 | 0.836 | 0.039 | 0.065 | 11 / 22 | 360 | 21 / 110.5 / 62 | 131, 68, 64 ms |
+| tick − baseline | 1 | 0.038 | 0.018 | 0.0001 | 1 / −8 | 204 | 3 / 2.9 / 0.5 | one 60 ms |
+| tick − baseline | 2 | 0.103 | 0.058 | 0.002 | 1 / −4 | 4 | 0 / 75.4 / 26.5 | one 111 ms |
+| small scroll (crossed sentinel) | 1 | 0.051 | 0.0004 | 0.001 | 2 / 4 | 480 | 25 / 88.3 / 37 | none |
+| prepend | 1 | 0.108 | 0.0004 | 0.001 | 2 / 4 | 720 | 31 / 91.7 / 37 | none |
+| small scroll (crossed sentinel) | 2 | 0.046 | 0.0006 | 0.001 | 2 / 4 | 440 | 28 / 110.2 / 47.2 | none |
+| prepend | 2 | 0.078 | 0.0005 | 0.001 | 2 / 4 | 680 | 34 / 113.5 / 47.2 | none |
+| site-split: tick window | 3 | 0.165 | 0.073 | 0.007 | 5 / 30 | 1128 (28/message × 2 counters) | 23 / 192.6 / 77.5 | one 118 ms |
+| site-split: prepend | 3 | 0.099 | 0.0004 | 0.001 | 2 / 4 | 1360 | 36 / 124.4 / 62 | none |
+
+Findings:
+
+- **The last message is not the only renderer.** On every send every mounted `MessageView`
+  re-renders the same number of times (run 1: 46 each; run 2: 40 each), because `MessageView`
+  is not memoized and its props (tasks, approvals, trace connection) are recreated by
+  `ChatPanel` on each SDK state change. The streaming tick confirms this: existing messages'
+  render counts rise by the same +10 (run 1 tick − baseline) as the last message's own
+  renders rise (18 vs 16, 14 vs 12). The site-split runs show identical counts at the
+  `HistoryRow` map call site and inside the `MessageView` body (tick window: 26/26 then 28/28
+  per message on both sides, 4/4 for the new turn), so the counts are genuine `MessageView`
+  body re-renders, not the parent re-invoking its render callback. The hypothesis "only the
+  last message renders during streaming" is excluded.
+- **Re-render churn, not offscreen layout/paint, dominates; the tick adds one extra layout
+  pass.** The tick-minus-baseline render delta is small (204 / 4 additional component renders
+  across 2.8 s; per existing message only +10/+0), while its CDP delta is LayoutDuration
+  0.018/0.058 ms with exactly one extra layout pass and an unchanged layout/style count
+  (−8/−4, within counter noise) — plus a single 60/111 ms long task that only the tick case
+  produces. The commit distribution inside the tick window is top-heavy across three samples:
+  23–24 commits totaling ~120–193 ms with a 54–78 ms maximum and a ~16–58 ms second tier, so a
+  few commits carry the cost instead of the render fan-out. Scroll and prepend stay
+  layout-cheap (LayoutDuration ≤ 0.001 ms, 2/4 layout/style counts) while their ScriptDuration
+  is the largest single component (0.04–0.095 ms deltas). Neither case shows paint-scale
+  layout cost: the dominant cause is re-render churn (every message, every state change), and
+  the streaming tick additionally pays one offscreen-marked layout pass inside a long task —
+  both, with re-render as the ruling share.
+- **Limits.** Dev build, dev-server prebundles, single-process headless chromium, route-fulfilled
+  fixtures (no real model, no DB); the SSE tick arrives as one body after 1.2 s rather than
+  incremental chunks; commit timings include all commits in the window (SDK/lease/queue state
+  updates included), not only the history subtree; the "small scroll" window crossed the top
+  sentinel in every run (count 20→40), so its numbers are prepend-adjacent and the prepend row
+  is the cleaner (c) measurement; RecalcStyleCount can go negative across a window because CDP
+  counters are process-wide and other tasks (lease renewals, SSE) run between snapshots; an
+  earlier probe-55 sample shared one stray 125.9 ms commit between its scroll and prepend
+  windows (counter not reset between them) and was rerun with the reset in place;
+  the runs of one day are reported raw without aggregation.
+
