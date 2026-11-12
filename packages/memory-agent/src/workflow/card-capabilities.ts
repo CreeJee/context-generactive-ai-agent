@@ -20,6 +20,7 @@ export const cardAgentToolNames = HashSet.fromIterable([
   "delete_outside_file",
   "save_code_skill",
   "run_skill",
+  "read_evidence",
 ]);
 
 /** A verifier reads the work and runs the project's saved code skills; it changes nothing. */
@@ -28,6 +29,7 @@ export const verifierToolNames = HashSet.fromIterable([
   "search_files",
   "read_file",
   "run_skill",
+  "read_evidence",
 ]);
 
 /** The abilities above as the planner reads them, with what they mean for the cards it writes. */
@@ -37,6 +39,7 @@ export const cardCapabilities = [
   "- It has no shell. Commands such as tests, builds, package installs or read-only git run only as the project's code skills: it runs a saved skill with run_skill and can save a new one with save_code_skill, which asks for approval as the permission mode says. A skill reaches the network only for the hosts it was saved with.",
   "- Of the project's MCP servers it calls only the read-only tools, the same ones you have. It cannot change an outside service (publish, deploy, post, open pull requests, write through MCP), change git state, or ask the user.",
   "- A verifier reads the card's files, runs code skills that are already saved, including one the card saved, and calls the same read-only MCP tools. It cannot write files or save a skill.",
+  "- Both read a saved memory record of this project by its node id with read_evidence, so a card may point them at a conversation message or tool result as its source. Neither searches memory.",
   "- Keep work that needs anything else (a change to an outside service, credentials, a person's decision or action) out of the cards, and name it in the Plan's risks as left to the user.",
   "- Word each acceptance criterion so a verifier can check it by reading files or running a code skill. When a check needs a command no code skill of the project runs yet, say in that card that its agent saves one, so the verifier can run it.",
 ].join("\n");
