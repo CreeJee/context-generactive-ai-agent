@@ -3035,6 +3035,13 @@ export const migrations: readonly string[] = [
   );
   `,
   memoryNoteKindsMigration,
+  `
+  -- A subagent's conversation is a session of its own under the session that started it: a chat's
+  -- subagent, a card's agent or its verifier. Its id is the subagent's thread id. Only top-level
+  -- sessions are listed; the parent's deletion takes its children along.
+  ALTER TABLE sessions ADD COLUMN parent_session_id TEXT REFERENCES sessions(id);
+  CREATE INDEX sessions_parent ON sessions(parent_session_id) WHERE parent_session_id IS NOT NULL;
+  `,
 ];
 
 /** One of the two startup migrations that may rebuild a referenced table with FK checks suspended;
