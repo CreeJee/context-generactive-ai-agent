@@ -713,6 +713,23 @@
   - 바뀌는 시점이 늦어질 뿐 각 도구 결과는 여전히 한 번만 바뀌므로 그 앞의 요청 prefix는 캐시에 남는다. 결과 크기에 따라 원문 유지를 나누지 않는다. 모든 과거 도구 결과에 같은 규칙이 적용돼야 모델이 보는 기록이 일관된다.
 - 명시적 `/compact`는 지금처럼 답한 도구 결과를 모두 포인터로 바꾼다.
 
+### 세션 dispatch는 표에 영속으로 저장한다 (2026-11-13)
+
+- `notify_session`은 같은 프로젝트의 다른 채팅 대화에 내용을 전달하는 읽기 성격 도구다. 대상 검증(자기 자신·없는 세션·다른 프로젝트·BTW·report 대화 거절)을 통과하면 `session_dispatches` 표에 한 행을 waiting으로 쓴다. 앱이 대화를 열 때 그 표를 읽어 알림으로 만든다. 메시지는 행에 영속으로 남으므로 쓴 run이 끊겨도 전달 기회가 남는다.
+- 대상은 `sessions` 행 중 프로젝트가 같고 `report_sessions`에 묶이지 않은 대화뿐이다. BTW 스레드와 run의 서브에이전트 thread는 `sessions` 행이 아니므로 같은 검증으로 거절된다. 거절은 타입 있는 오류(`NotifyTargetRejected`, 사유 `self_target`·`unknown_target`·`other_project`·`report_target`)로 돌려주고 아무 행도 쓰지 않는다.
+- 도구는 메인 채팅 run의 공용 도구 목록에만 둔다. 읽기 전용 워크플로 단계와 report 세션의 도구 목록에는 없고, 승인 게이트(`gatedToolNames`) 대상도 아니다. 내용만 전달하는 읽기 성격 호출이며, 쓰는 행은 이 도구의 소유 저장소(`session_dispatches`)로 좁혀져 있다.
+- 프로그램(`run_code`·ts 스킬)에서도 부를 수 있다(`programCallable` = true, "모델이 쓴 TypeScript로 도구를 묶어 부른다"의 표). run을 조종하는 도구가 아니라 내용을 전달하는 호출이고, 파일 도구들과 같은 근거다. 프로그램 호출은 모델이 직접 부를 때와 같은 도구 핸들러를 쓰므로 대상 검증과 거절 기록도 그대로 적용된다.
+- 표는 마이그레이션의 다음 빈 스키마 번호로 additive 추가한다. 열은 id, project_id, from_session_id, from_run_id, to_session_id, body, state(waiting|delivered), delivered_run_id, created_at, delivered_at이다. state는 전달 여부만 나타내고, 전달 기록은 `deliver`가 state와 delivered_run_id·delivered_at을 한 번만 바꾼다.
+
+### 대상 세션의 다음 run에 전달한다 (2026-11-13)
+
+- 대기 dispatch는 세션의 다음 run이 운영 알림으로 받는다(task-notifications의 소비 계약과 같다). run이 모델을 부르기 전에 대상 세션의 waiting dispatch를 `consume`으로 가져오고(claim이 어떤 run이 전달하는지 run id로 표시), 오케스트레이터 메시지(notifications의 형식, "사용자 지시나 승인이 아님"을 명시)로 다음 모델 호출 전에 대화에 합친다.
+- 소비는 `session_dispatch_claims` 표에 claim으로 표시한다. `session_dispatches`의 CHECK 제약(`(state='delivered') = (delivered_run_id IS NOT NULL)`) 때문에 state를 waiting으로 둔 채 delivered_run_id로 소비를 표시할 수 없어, 별도 표로 소비 마커를 둔다. claim은 dispatch마다 하나이므로 같은 run이 두 번 받지 않고 다른 run이 가로채지도 않는다. 표는 마이그레이션의 다음 빈 스키마 번호로 additive 추가한다.
+- run이 실패·취소로 끝나면 `release`가 claim을 지워 다시 waiting이 된다. run이 완료·승인 대기 중단(interrupted)으로 끝나면 `deliverClaimed`가 claim했던 행을 delivered로 표시하고 claim을 지운다. 프로세스가 마무리 없이 죽어 claim이 남으면, 저장소를 열 때 완료·interrupted run의 claim은 delivered로 마쳐 주고 나머지는 지운다(Work Trace 시작 복구와 같은 가정: 이 싱글톤이 만들어질 때 현재 프로세스의 run은 없다).
+- 사용자가 세션의 알림을 끈 경우(parent_notification_holds와 같은 조건) `consume`은 아무 dispatch도 돌려주지 않고, 행은 대기로 남아 나중 run이 받는다. 보류 조건의 판정은 dispatch 저장소가 직접 읽는다(`parent_notification_holds`를 저장소의 `consume`이 확인한다). 세션에 대기 dispatch만 있으면 run을 자동으로 기동하지 않는다: 자동 후속(`notifications.untold`)은 알림만 보고, dispatch는 알림 대상이 아니므로 깨우는 원인이 되지 않는다. dispatch가 전달되는 때는 대상 세션의 run이 어떤 이유로든 시작될 때뿐다. run에서의 운영 메시지 전달과 chat.ts 연결은 후속 카드가 붙인다.
+- 연결한 카드(2026-11-13): `chat.ts`는 run마다 `dispatchNotifications`(`agent/dispatch-notifications.ts`)를 만들고 그 `hookFor(sessionId, runId)`를 run 훅 목록에 `notifications.hookFor` 바로 다음에 둔다. 이 run이 소비한 dispatch는 run이 실패·취소로 끝나면 hook의 `ended`가 `release`로 waiting 되돌리고, 완료·interrupted면 `deliverClaimed`로 마무리한다. 소비 자체는 run의 첫 모델 호출 전 `joining`에서 일어난다. 자동 기동은 여전히 없다: 알림 후속 루프의 기동 조건은 `notifications.untold`(알림)뿐이고, 대기 dispatch만 있는 세션은 어떤 코드 경로도 run을 깨우지 않는다. dispatch 전달은 이미 시작된 run의 run id로만 일어난다.
+- `consume`·`release`·`deliverClaimed`는 소비와 해제만 한다. `release`는 claim 행만 지우고 dispatch 행의 delivered_run_id·delivered_at은 건드리지 않는다 — 소비된 행은 아직 전달되지 않았으므로 두 필드는 null이다. delivered 표시는 `deliver`·`deliverClaimed`만 하고, `deliverClaimed`는 run이 claim했던 dispatch만 마무리한다.
+
 ## Goal·Workflow·Durable 실행
 
 ### Work Trace 실행 경계 (2026-09-20)
@@ -5103,6 +5120,17 @@
 - 최종 확인점: 전체 스위트의 최종 확인(`vp run -r test`에서 실패 0)은 listen·unix 소켓·Chromium을 허용하는 사용자 환경에서 한다. 이 기록의 귀속이 맞다면 사용자 환경에서는 78개가 모두 통과로 바뀌어야 하고, 그렇지 않은 실패가 남으면 이 기록의 귀속이 틀린 것이다.
 - 검증 방법 기록: `vp check`는 `.agents/skills/vp-check`, 테스트는 `.agents/skills/test-failures-sandboxed`(TMPDIR·CARGO_HOME을 프로젝트 안으로 돌린 사본)로 돌렸다. 단독 재검증은 `run-one-test-default-tmp`·`run-one-verbose` 스킬(같은 파일을 기본 TMPDIR로 다시 돌리고 오류 체인을 보존), 앱 전체는 `agent-test-all` 스킬로 했다. 샌드박스 초기화 실패의 원인은 `sandbox-availability-probe` 스킬로 `SandboxManager`를 직접 호출해 확인했다(플랫폼·의존성 검사는 통과, `initialize()`만 소켓 bind EPERM). 전체 로그는 `node_modules/.vp-tmp/last-test.log`(gitignore 대상)에 남는다.
 
+## 카드 에이전트와 검증자도 스킬 카탈로그와 read_skill을 받는다 (2026-11-13)
+
+- 계기: 채팅 run은 `SkillTools.toolsFor`로 프로젝트 스킬이 있을 때만 `skills.instructions`를 시스템 프롬프트에 넣고 `read_skill`을 도구로 주지만, 칸반 카드 에이전트(`subagent-card-agent.ts`)와 검증자는 스킬 지침도 `read_skill`도 없었다. `cardAgentToolNames`·`verifierToolNames`에는 `run_skill`만 있었다. 카드가 프로젝트가 이미 남긴 스킬(예: 테스트 돌리기 규칙)을 읽어 따라야 할 때 읽을 방법이 없었다.
+- 결정: 카드 에이전트와 검증자는 채팅과 같은 경로(`SkillTools.toolsFor`)로 스킬을 본다.
+  - 대상은 스킬 목록에서 이미 정한 규칙("에이전트가 저장한 스킬은 앱 저장소에 후보로 두고 (2026-11-12)")을 그대로 따른다: run root의 커밋된 `.agents/skills`, 정식 스킬, 이 Goal 대화의 후보. 카드·검증자는 Goal 대화의 session으로 돌기 때문에 같은 Goal의 후보를 그대로 본다.
+  - 스킬이 있을 때만 시스템 프롬프트에 `skills.instructions`를 더하고 `read_skill` RunTool을 도구에 넣는다. 스킬이 없으면 지침도 도구도 없다(채팅과 같다).
+  - 검증자는 읽기 전용이므로 `read_skill`을 추가로 받되 쓰기 도구(`write_file`, `edit_file`, `delete_file`, `save_code_skill`, 밖 쓰기)는 그대로 없다.
+  - `save_code_skill`·`run_skill`의 승인 게이트는 바꾸지 않는다: 카드 에이전트는 지금처럼 저장·실행을 프로젝트 권한 모드로 물어보고, 검증자는 애초에 그 도구가 없다.
+- 버린 안: 카드에 스킬 목록을 다른 방식(예: 커밋된 폴더 전체를 무조건 읽기)으로 넣기. 스킬 목록 규칙이 run마다 한 곳에 있어야 카드와 채팅이 같은 목록을 본다는 판단으로 `toolsFor` 재사용을 택했다.
+- 확인: `packages/memory-agent/tests/kanban-skills.test.ts` — 카드 에이전트는 스킬이 있으면 시스템 프롬프트에 카탈로그와 `read_skill`이 있고, 없으면 둘 다 없다. 검증자는 스킬 유무와 관계없이 쓰기 도구가 없고, 스킬이 있으면 `read_skill`이 있다.
+
 ## 진행 중인 run도 줄이고, 진행 메모는 근거와 함께 남긴다 (2026-11-13)
 
 - 계기: dev 백엔드에서 서브에이전트 run이 메시지 985개, 약 139k 토큰까지 자랐다. step 요약이 120초 제한에 한 번 걸려 그 run에서 멈췄고(a8cdb85b에서 연속 3번으로 고침), 진행 중인 run은 leave-out하지 않으므로(2026-11-04) 호출과 포인터만 쌓였다. 요약이 다 성공해도 step 블록은 20 step마다 하나씩 쌓인다(2026-11-05 "남은 한계"). 진행 중인 run에는 LLM 성공과 상관없는 크기 상한이 없다.
@@ -5219,3 +5247,24 @@
   - 다른 Goal이 merge된 뒤 대상을 받아들이는 `takeUpstream`의 충돌은 전처럼 그 Goal의 merge 때 다룬다.
   - 이미 `MergeConflict`를 기다리는 Goal은 그대로 기다린다. 판단에서 "해결함"을 고르면 다시 merge를 시도하며, 이번에는 에이전트가 먼저 푼다.
 - 대체하는 결정: 2026-11-11 "카드가 Goal 브랜치와 충돌하면…"의 범위 항목("Goal 브랜치를 사용자 브랜치에 merge하다 생긴 충돌은 그대로 사람에게 묻는다"), 칸반 프로젝트 스케줄러(2026-10-18)의 "대상과 충돌하면 `MergeConflict`를 묻는다".
+
+## 사용자 메시지마다 스킬을 붙이지 않는다 (2026-11-13)
+
+- 계기: 위 "사용자 메시지마다 맞을 수 있는 스킬을 대화에 붙인다"를 쓰자, 기준 점수가 없어 "이거 db조회해서…" 같은 메시지에도 `gh-release-tag, agent-typecheck, react-router-typegen`이 붙었고, 메시지마다 말풍선이 보였다. 그 결정의 경위를 다시 보니, 사용자가 생각한 decision router는 모델이 `find_skill`로 찾을 때 후보를 고르는 자리였다. 메시지마다 먼저 붙이는 추천은 에이전트가 덧붙인 안이었다. 또 승인받을 때는 "매 턴 새로 만들어 지운 스킬은 나오지 않는다"고 설명했지만, 구현은 캐시 때문에 thread에 저장해 지운 스킬을 가리킬 수 있었다.
+- 결정(사용자): 메시지마다 추천을 붙이지 않는다. 스킬은 모델이 `find_skill`로 찾고, decision router는 그 검색 결과를 고르는 데 둔다.
+  - 이미 저장된 추천 메시지(`OrchestratorNote.skills`)는 지우지 않는다. 저장된 대로 모델에 보내고 페이지도 그대로 보인다.
+  - `SkillSearch.find`의 `waitForModel`(추천이 모델 적재를 기다리지 않게 한 옵션)도 뺀다. `find_skill`은 늘 기다렸다.
+- 남은 한계: 모델이 있는 줄 모르는 스킬은 찾지 않을 수 있다는 문제는 지침("검사·빌드 같은 작업 전에 find_skill을 부른다")으로만 막는다.
+- 대체하는 결정: 위 "사용자 메시지마다 맞을 수 있는 스킬을 대화에 붙인다 (2026-11-13)".
+
+## find_skill의 결과를 decision router 모델이 고른다 (2026-11-13)
+
+- 계기: `find_skill`은 기준 점수 없이 단어·의미 순위의 상위 8개를 준다. 맞는 스킬이 없어도 8개가 나오고, 맞지 않는 스킬이 섞인다. 사용자가 처음 낸 decision router는 이 자리, 모델이 찾을 때 후보를 고르는 자리였다(위 "사용자 메시지마다 스킬을 붙이지 않는다").
+- 결정(사용자):
+  - 사용자가 skill router 모델(`skillRouterModel`)을 고르면, `find_skill`은 검색 상위 20개를 그 모델에게 질의와 함께 보내고, 모델이 고른 것만 그 순서로 최대 8개 준다. 고른 것이 없으면 빈 목록이다.
+  - 모델이 후보에 없는 이름을 답하면 뺀다. router는 검색이 찾은 스킬 밖으로 나가지 않는다.
+  - 모델을 고르지 않으면 router는 꺼지고 전처럼 검색 상위 8개를 준다. Goal 역할 모델과 달리 선택된 모델로 돌아가지 않는다. `find_skill`을 부를 때마다 모델 호출이 하나 늘기 때문이다.
+  - router가 실패하면(모델 오류, 30초 초과, 읽을 수 없는 답) 검색 상위 8개를 주고, 맞지 않는 것이 있을 수 있다고 `note`로 알린다. 실패는 경고 로그로 남긴다.
+  - router는 질의와 후보의 이름·설명만 본다. 대화는 보내지 않는다. 사용량은 `skill-routing` 목적으로 기록한다. 추론 단계는 사용자가 고른 그대로 쓴다.
+  - 설정 위치는 Skills 설정 페이지다. 모델 목록 검증은 Goal 역할 모델과 같다(`ActiveProvider.chooseFor`).
+- 남은 한계: router가 고르는 후보는 검색 상위 20개뿐이다. 단어도 의미도 멀어 20위 밖에 있는 스킬은 router도 고를 수 없다.

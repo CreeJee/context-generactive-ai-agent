@@ -77,6 +77,7 @@ import { ProgressMemos } from "../memory/progress-memo.ts";
 import { Projects, type Project } from "../projects/projects.ts";
 import { type GateBinding, PermissionGate } from "../permissions/gate.ts";
 import { Sessions } from "../sessions/sessions.ts";
+import { SessionDispatches } from "../sessions/dispatches.ts";
 import { ApprovedTools } from "../tools/approved.ts";
 import { CodeTools } from "../tools/code.ts";
 import { gatedToolNames } from "../tools/definitions.ts";
@@ -84,7 +85,6 @@ import { FileTools } from "../tools/files.ts";
 import { DrawingPreviews } from "../attachments/previews.ts";
 import { SecretRedactor } from "../secrets/redactor.ts";
 import { KagiTools, kagiInstructions } from "../tools/kagi.ts";
-import { SkillSearch } from "../skills/skill-search.ts";
 import { SkillTools, type SkillToolset } from "../tools/skills.ts";
 import { SkillReviews } from "../skills/skill-review.ts";
 import { DelegateTools } from "../tools/delegate.ts";
@@ -130,8 +130,8 @@ import {
   notificationLines,
   orchestratorMessage,
 } from "./orchestrator-message.ts";
-import { skillSuggestions } from "./skill-suggestions.ts";
 import { taskNotifications } from "./task-notifications.ts";
+import { dispatchNotifications } from "./dispatch-notifications.ts";
 import { ApiUsage, apiUsageHook } from "./api-usage.ts";
 import { sessionSummarizer } from "./session-summary.ts";
 import { TurnSummaries } from "./turn-summaries.ts";
@@ -546,7 +546,6 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
   const kagiTools = yield* KagiTools;
   const mcpServers = yield* McpServers;
   const skillTools = yield* SkillTools;
-  const skillSearch = yield* SkillSearch;
   const skillReviews = yield* SkillReviews;
   const delegateTools = yield* DelegateTools;
   const subagents = yield* Subagents;
@@ -563,6 +562,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
   const leases = yield* SessionLeases;
   const queue = yield* MessageQueue;
   const delivery = yield* QueueDelivery;
+  const sessionDispatches = yield* SessionDispatches;
   const summaries = yield* TurnSummaries;
   const workflows = yield* Workflows;
   const execution = yield* WorkflowExecution;
@@ -666,7 +666,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
   const runStore = yield* RunStore;
   const crypto = yield* SecureRandom.SecureRandom;
   const notifications = taskNotifications({ trace: workTrace, background, crypto });
-  const suggestions = skillSuggestions({ search: skillSearch, crypto });
+  const toldDispatches = dispatchNotifications({ dispatches: sessionDispatches, crypto });
   const scope = yield* Effect.scope;
   // One owner-process fence for durable workflow admission: a restarted owner cannot create a
   // second workflow execution for a run.
@@ -2009,6 +2009,8 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           ...delegation.tools,
           ...workflowTools.toolsFor(sessionId, workflow.phase, runId),
           ...background.toolsFor(sessionId),
+          // Content-only handover between the same project's conversations; no approval is asked.
+          sessionDispatches.notifyToolFor(projectId, sessionId, runId),
         ]);
         const sharedTools =
           reportSource !== null
@@ -2177,11 +2179,8 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           yield* repeatGuardHook,
           ...gate,
           children.hook,
-          // Before the notifications: the suggestions are for the user's message they follow.
-          ...(reportSource !== null || tools.length === 0
-            ? []
-            : [suggestions.hookFor(project, sessionId)]),
           notifications.hookFor(sessionId, runId),
+          toldDispatches.hookFor(sessionId, runId),
           yield* recorder.hookFor(answers),
           workflowLifecycle.hook,
           indexInBackground,
