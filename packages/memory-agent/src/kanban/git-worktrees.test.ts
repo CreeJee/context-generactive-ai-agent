@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { Config, Deferred, Effect, Fiber, FileSystem, Layer, Option, Path } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
@@ -44,7 +45,12 @@ const fixture = Effect.gen(function* () {
   const project = path.join(home, "project");
   yield* fs.copy((yield* KanbanTemplate).project, project);
   const worktreesLayer = gitCardWorktreesLayer(path.join(home, "worktrees")).pipe(
-    Layer.provide(StorageRoot.layer(path.join(home, ".context-generactive-agent"))),
+    Layer.provide(
+      Layer.mergeAll(
+        StorageRoot.layer(path.join(home, ".context-generactive-agent")),
+        NodeCrypto.layer,
+      ),
+    ),
   );
   return { fs, path, home, project, worktreesLayer };
 });
@@ -370,7 +376,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
   );
 
   it.effect(
-    "installs a new card worktree's dependencies offline from its lockfile, and leases it even when that fails",
+    "installs a new card worktree's dependencies from its lockfile, preferring the local cache, and leases it even when that fails",
     () =>
       Effect.gen(function* () {
         const setup = yield* fixture;
@@ -403,7 +409,9 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
                   fs.readFileString(path.join(worktree.toolRoot, "node_modules", ".installed")),
               ),
             );
-            expect(installed.trim()).toBe("install --offline --frozen-lockfile --ignore-scripts");
+            expect(installed.trim()).toBe(
+              "install --prefer-offline --frozen-lockfile --ignore-scripts",
+            );
             const failed = yield* Effect.scoped(
               worktrees.lease({ projectRoot: project, goalInstanceId: "g1", cardId: "c2" }),
             );

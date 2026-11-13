@@ -12,7 +12,7 @@ memory-agent의 임베딩 계층이다. 모델 표(`models.ts`)에서 고른 로
 - `EmbeddingError` — 임베더 실패를 나타내는 TaggedError(`cause: Defect`)
 - `EmbeddingMode` / `embedderIdentity(mode)` / `identityMode(identity)` — cpu/gpu 모드 Schema(`contracts.ts`), 로컬 모델의 그 모드 파일이 만드는 벡터의 identity(`<id>@<tag>/<output>/<maxTokens>/chunks-v<version>-<tokens>-<overlap>`), identity를 만든 모드(로컬 모델이 아니면 None)
 - `models.ts` — 모델 표. `EmbeddingModelName`(Schema.Literals)마다 `EmbeddingModel`(id, dimensions, `output`, `textOnly`, role별 `prompts`, 정정을 묶는 cosine `sameMeaning`, maxTokens, batchSize, batchCost, 모드별 `files{file, tag}`)을 둔다. 항목은 `granite-97m-r2`(384차원, CLS, prompt 없음, cpu `model_quint8_avx2`·gpu `model`)와 `embeddinggemma-2`(768차원, `sentence-embedding`, text 모델만, role별 prompt, 배치 비용 4×512², cpu `model_quantized`(q8)·gpu `model_fp16`)다. `localModel`은 앱이 돌리는 항목(현재 `embeddinggemma-2`)이고, `modelFile(mode)`는 모델 캐시 안의 `onnx/<file>.onnx` 경로다
-- `EmbeddingRole` — `query`(검색 질의, 규칙을 고르는 글)·`document`(색인하는 노드, 규칙, 서로 견주는 정정). prompt가 있는 모델은 role마다 다른 prefix를 붙인다
+- `EmbeddingRole` — `query`(검색 질의, 스킬을 찾는 글)·`document`(색인하는 노드, 스킬의 이름과 설명, 서로 견주는 정정). prompt가 있는 모델은 role마다 다른 prefix를 붙인다
 - `EmbeddingOutput` — 워커가 벡터를 읽는 곳. `cls`는 첫 토큰의 hidden state, `sentence-embedding`은 모델 그래프가 직접 pooling한 출력
 - `normalize` — Float32Array를 L2 정규화한다
 - `planBatches` — dual 함수. 토큰 수 오름차순으로 크기·비용 제한 안에서 배치 인덱스를 묶는다
@@ -34,7 +34,7 @@ memory-agent의 임베딩 계층이다. 모델 표(`models.ts`)에서 고른 로
 - `nativeVectorIndexLayer` — 유일한 프로덕션 백엔드 Layer(`native-vector-index.ts`). 네이티브 소유자(`NativeOwner`)와 그 소유자의 세대 게이트(`NativePublication`)를 Layer로 열어 yield하고, 시작 시 제거 저널과 예약 chunk를 정리한다. NodeCrypto·NodePath를 공급하고 `StorageRoot`·`SqlClient`·`Embedder`를 요구한다
 - `Indexer` / `Indexer.layer` — nodes 테이블과 벡터 색인을 맞춘다. `pending`, `indexBatch`, `indexAll`, `exclusive`, lexical 기록 반영 `lexicalBatch`/`lexicalAll`/`lexicalUpTo`, budget 제한 색인 메서드를 제공한다
 - `IndexingError` — `reason: read-failed | revalidation-failed | mapping-commit-failed`
-- `EmbeddingSetup` / `EmbeddingSetup.layer` / `GpuState` — 설정 화면용 서비스와 `EmbeddingOverview["gpu"]`의 `Data.taggedEnum` 생성자. 앱 API settings group(`apps/agent/app/.server/api/settings.ts`)이 사용한다. layer를 만들 때 lexical 기록 반영(`lexicalAll`, 임베더와 무관)과, 로컬 임베더의 모델 적재(준비 입력 하나를 임베딩해 첫 메시지의 검색이 적재를 기다리지 않게 한다), 내장 작업 규칙과 builtin·global 스킬 규칙의 벡터 준비(`Skills.shared` → `WorkflowRules.prepare`, 실패하면 로그만 남기고 턴이 임베딩한다), 벡터 backfill(`indexAll`)을 이 순서로 layer Scope에 fork한다. `downloads`는 `ModelDownloads.current`이고, `retryDownload(purpose)`는 그 용도의 다운로드가 `failed`일 때만 모델을 다시 불러온다(임베딩은 적재·backfill, `rerank`는 `Reranker.retry`, `gpu-check`는 WebGPU 확인). `Reranker`, `WorkflowRules`, `Skills`를 요구한다
+- `EmbeddingSetup` / `EmbeddingSetup.layer` / `GpuState` — 설정 화면용 서비스와 `EmbeddingOverview["gpu"]`의 `Data.taggedEnum` 생성자. 앱 API settings group(`apps/agent/app/.server/api/settings.ts`)이 사용한다. layer를 만들 때 lexical 기록 반영(`lexicalAll`, 임베더와 무관)과, 로컬 임베더의 모델 적재(준비 입력 하나를 임베딩해 첫 메시지의 검색이 적재를 기다리지 않게 한다), 벡터 backfill(`indexAll`)을 이 순서로 layer Scope에 fork한다. `downloads`는 `ModelDownloads.current`이고, `retryDownload(purpose)`는 그 용도의 다운로드가 `failed`일 때만 모델을 다시 불러온다(임베딩은 적재·backfill, `rerank`는 `Reranker.retry`, `gpu-check`는 WebGPU 확인). `Reranker`를 요구한다
 - `EmbeddingOverview` — 설정 화면 개요 Schema(choice, running, next, gpu, unindexed, maintenance)(`contracts.ts`). 다운로드는 따로 `GET /api/settings/model-downloads`로 읽는다. 서버 코드를 import하지 않아 앱 API 계약과 브라우저가 쓴다
 - 하위 디렉터리 없음
 

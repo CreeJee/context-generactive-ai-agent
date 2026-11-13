@@ -78,6 +78,7 @@ const toolLabels = {
   delete_outside_file: msg`프로젝트 밖 파일 삭제`,
   kagi_search: msg`웹 검색`,
   kagi_extract: msg`웹 페이지 읽기`,
+  find_skill: msg`skill 찾기`,
   read_skill: msg`skill 읽기`,
   run_subagent: msg`서브에이전트 실행`,
   // Calls recorded before run_subagent took a helper name.
@@ -805,13 +806,14 @@ const nextLabels = {
  */
 const OrchestratorMessageView = ({ message }: { readonly message: OrchestratorMessage }) => {
   const { t } = useLingui();
-  const { next, ended } = message.note;
+  const { next, ended, skills } = message.note;
   const { background: backgroundCount, subagent: subagentCount } = ended;
+  const skillNames = skills?.join(", ");
   // What the orchestrator's message says, in the UI's words.
   const summary = [
     ...(backgroundCount > 0 ? [t`백그라운드 작업 ${backgroundCount}개 끝남`] : []),
     ...(subagentCount > 0 ? [t`서브에이전트 ${subagentCount}개 끝남`] : []),
-    t(nextLabels[next]),
+    skillNames === undefined ? t(nextLabels[next]) : t`맞을 수 있는 skill: ${skillNames}`,
   ].join(", ");
   return (
     <Message align="end">

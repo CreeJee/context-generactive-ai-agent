@@ -74,6 +74,8 @@ import { Graph } from "./memory/graph.ts";
 import { Interpreter } from "./memory/interpret.ts";
 import { Interpretations } from "./memory/interpretations.ts";
 import { Nodes } from "./memory/nodes.ts";
+import { PlanNodes } from "./workflow/plan-nodes.ts";
+import { ProgressMemos } from "./memory/progress-memo.ts";
 import { Recorder } from "./memory/record.ts";
 import { MemorySearch, type SearchTuning } from "./memory/search.ts";
 import { PermissionClassifier } from "./permissions/classifier.ts";
@@ -122,7 +124,6 @@ import { RunLogSignals } from "./workflow/durable-stream.ts";
 import { goalExecutionLayer } from "./workflow/goal-execution.ts";
 import { providerRetryLayer } from "./workflow/provider-retry.ts";
 import { WorkflowTools } from "./workflow/tools.ts";
-import { WorkflowRules } from "./workflow/rules.ts";
 import { OpenAICompatibleSettings } from "./providers/openai-compatible.ts";
 import { ExecutionAdmission } from "./runtime/execution-admission.ts";
 
@@ -321,6 +322,8 @@ function memoryAgentLayerBody(storageRoot: string, options: MemoryAgentLayerOpti
   );
   const memory = Layer.mergeAll(
     Sessions.layer,
+    PlanNodes.layer,
+    ProgressMemos.layer,
     Recorder.layer,
     DrawingPreviews.layer,
     Graph.layer,
@@ -383,7 +386,6 @@ function memoryAgentLayerBody(storageRoot: string, options: MemoryAgentLayerOpti
     ).pipe(Layer.provideMerge(options.reranker ?? Reranker.local)),
     PermissionClassifier.layer,
     SkillReviews.layer,
-    WorkflowRules.layer,
     QueueDelivery.layer,
     TurnSummaries.layer(options.summarizeAutomatically),
     ReportDiagnoser.layer,

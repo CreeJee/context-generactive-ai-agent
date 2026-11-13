@@ -1,5 +1,17 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { Context, Effect, HashSet, Iterable, Layer, Match, Option, Ref, Schema } from "effect";
+import {
+  Context,
+  Effect,
+  FileSystem,
+  HashSet,
+  Iterable,
+  Layer,
+  Match,
+  Option,
+  Path,
+  Ref,
+  Schema,
+} from "effect";
 import { McpServers, mcpInstructionsForMode } from "../mcp/servers.ts";
 import { SecureRandom } from "effect/crypto";
 import { ActiveProvider } from "../providers/active-provider.ts";
@@ -10,25 +22,32 @@ import { Subagents } from "../subagents/subagents.ts";
 import { ApprovedTools } from "../tools/approved.ts";
 import { gatedToolNames } from "../tools/definitions.ts";
 import { FileTools } from "../tools/files.ts";
+import { MemoryTools } from "../tools/memory.ts";
 import { OutsideTools } from "../tools/outside.ts";
 import { runTool, type RunTool } from "../tools/run-tool.ts";
 import type { PlanStep } from "../workflow/workflow.ts";
+import { referencedRules, type RulePhase, type WorkflowRule } from "../workflow/rules.ts";
+import { projectWorkflowRules } from "../workflow/sources.ts";
 import { cardAgentToolNames, verifierToolNames } from "../workflow/card-capabilities.ts";
 import {
   CardAgent,
   CardAgentOutcome,
   CardVerdict,
   CardVerifier,
+  GoalConflictResolver,
   GoalVerifier,
   OutcomeVerifier,
   type CardAgentRun,
   type CardVerification,
+  type GoalConflictResolution,
   type GoalVerification,
   type OutcomeVerification,
 } from "./card-agent.ts";
 import { cardToolProject, type CardWorktree } from "./worktree.ts";
 import { CardFailure, VerdictFailure, type AgentFailureCode } from "./failures.ts";
-import { logFailure } from "../runtime/logged-failures.ts";
+import { fallbackLogged, logFailure } from "../runtime/logged-failures.ts";
+import { PlanNodes } from "../workflow/plan-nodes.ts";
+import { Workflows } from "../workflow/workflow.ts";
 import { boardRunId } from "./board-run.ts";
 
 /**
@@ -43,13 +62,14 @@ const cardInstructions = [
   "- Do the card's work in that folder and nowhere else. Other cards may run at the same time in folders of their own.",
   "- Leave your changes in the files and do not commit, branch, merge or otherwise change git state; the owner handles that after you finish. Read-only git commands (git status, git diff, git log, git show) are fine as a sh code skill.",
   "- When a check the card needs (tests, a build, a lint) has no code skill yet, save one with save_code_skill and run it: the card's verifier cannot save skills and runs the one you saved.",
+  "- Follow the workflow rules listed with the card, and gather the evidence each one asks for.",
   "- When the card is done, reply with a short report of what you changed and how you checked it against the acceptance criteria.",
   "- If you cannot finish, say exactly what is missing; do not claim the card is done.",
 ].join("\n");
 
 const verifierInstructions = [
   "You verify one finished card of a kanban board. Your tools are rooted at the folder holding the card's work; read its files and run its checks, but change nothing.",
-  "- Check every acceptance criterion and every piece of required evidence. When a criterion depends on tests or a build, run them with the code skill that runs them; when no saved skill covers a check, report it as not run, since you cannot save skills.",
+  "- Check every acceptance criterion, every piece of required evidence and the evidence each listed workflow rule asks for. When a criterion depends on tests or a build, run them with the code skill that runs them; when no saved skill covers a check, report it as not run, since you cannot save skills.",
   "- Call record_card_verdict exactly once with your verdict before your final message.",
 ].join("\n");
 
@@ -63,6 +83,15 @@ const outcomeVerifierInstructions = [
   "You check whether one outcome of a Goal is met, now that every card serving it is done. Your tools are rooted at the Goal's work; read its files and run its checks, but change nothing.",
   "- Judge the outcome itself, not only the cards' acceptance criteria: the cards are how the outcome was meant to be reached. When the outcome depends on tests or a build, run them with the code skill that runs them; when no saved skill covers a check, report it as not run, since you cannot save skills.",
   "- Call record_card_verdict exactly once before your final message: passed when the outcome is met, otherwise not passed with what is missing as the reason.",
+].join("\n");
+
+const conflictResolverInstructions = [
+  "You resolve merge conflicts on the Goal branch of a kanban board. The user's branch was merged into the Goal branch in the folder your tools are rooted at, and git stopped on conflicts in the listed files.",
+  "- Resolve every conflict block (the lines between <<<<<<<, ======= and >>>>>>>) so the Goal's work and the user's branch's changes both stay. When they cannot both stay, keep what the user's branch does and adapt the Goal's change to it.",
+  "- Remove every conflict marker, and change only what the resolution needs.",
+  "- Do not commit, abort the merge or otherwise change git state; the owner commits the merge after you finish. Read-only git commands (git status, git diff, git log, git show) are fine as a sh code skill.",
+  "- When the project's checks (tests, a build, a lint) have code skills that cover the files you changed, run them.",
+  "- Reply with a short report of how you resolved each file. If you cannot resolve one, say why; do not claim it is resolved.",
 ].join("\n");
 
 /** Where the MCP servers a card's agent or verifier calls look, beside their own guides. */
@@ -80,6 +109,16 @@ const cardText = (card: PlanStep) =>
     ...listed("Required evidence", card.requiredEvidence ?? []),
     ...listed("Expected files", card.boundaries ?? []),
   ].join("\n");
+
+/** The workflow rules a card refers to, with the evidence each asks for; none, nothing. */
+const rulesText = (rules: readonly WorkflowRule[]) =>
+  listed(
+    "Workflow rules for this card",
+    rules.map(
+      (rule) =>
+        `${rule.title}: ${rule.instruction}${rule.requiredEvidence.length === 0 ? "" : ` Evidence: ${rule.requiredEvidence.join("; ")}`}`,
+    ),
+  ).join("\n");
 
 const CardVerdictInput = Schema.Struct({
   passed: Schema.Boolean,
@@ -135,9 +174,55 @@ const make = Effect.gen(function* () {
   const active = yield* ActiveProvider;
   const fileTools = yield* FileTools;
   const outsideTools = yield* OutsideTools;
+  const memoryTools = yield* MemoryTools;
   const approvedTools = yield* ApprovedTools;
   const mcpServers = yield* McpServers;
   const crypto = yield* SecureRandom.SecureRandom;
+  const workflows = yield* Workflows;
+  const planNodes = yield* PlanNodes;
+  const ruleContext = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
+
+  /**
+   * The rules `card` refers to that guide `phase`. The project's rule file is read from its own
+   * folder, not the card's worktree, which lacks a file git does not track. Without them the card
+   * still runs.
+   */
+  const cardRules = (projectId: string, card: PlanStep, phase: RulePhase) =>
+    projects.get(projectId).pipe(
+      Effect.flatMap(projectWorkflowRules),
+      Effect.provideContext(ruleContext),
+      Effect.map(({ rules }) =>
+        rulesText(referencedRules({ refs: card.ruleRefs, projectRules: rules, phase })),
+      ),
+      fallbackLogged("Card workflow rules unread", () => ""),
+    );
+
+  /**
+   * The memory tools of the card's project, reading tool results of the Goal's conversation and its
+   * card sessions; the name lists keep only `read_evidence` and `read_tool_result`.
+   */
+  const evidenceTools = (projectId: string, sessionId: string) =>
+    memoryTools.toolsFor({ projectId, sessionId }, "project");
+
+  /**
+   * The memory node of the Plan version the session runs as an attempt starts: where a card
+   * session's work comes from. A running card cannot be edited, so it is the version the card
+   * follows. None when there is no Plan or it could not be recorded.
+   */
+  const planOrigin = (sessionId: string) =>
+    workflows.get(sessionId).pipe(
+      Effect.flatMap((state) =>
+        Option.match(Option.fromNullishOr(state.plan), {
+          onNone: () => Effect.succeedNone,
+          onSome: (plan) =>
+            Effect.map(
+              planNodes.forVersion(sessionId, plan.version),
+              Option.map((node) => node.id),
+            ),
+        }),
+      ),
+      fallbackLogged("Card Plan version not recorded", Option.none<string>),
+    );
 
   /**
    * The read-only tools of the project's trusted MCP servers, which run for the project's main
@@ -178,6 +263,35 @@ const make = Effect.gen(function* () {
     CardAgentOutcome.Failed({ failure: CardFailure.cases.Agent.make({ code }) });
   const unavailable = <E extends { readonly _tag: string }>(error: E) =>
     Effect.as(logFailure("Kanban card agent unavailable")(error), failed("unavailable"));
+  /** How a working subagent's run ended, as the board reads it. */
+  const endedAs = (outcome: Effect.Success<ReturnType<Subagents["Service"]["runAttempt"]>>) =>
+    Option.match(Option.fromNullishOr(outcome), {
+      onNone: () => failed("not_started"),
+      onSome: (ended) =>
+        Match.value(ended).pipe(
+          Match.discriminatorsExhaustive("status")({
+            completed: ({ answer }) => CardAgentOutcome.Finished({ report: answer }),
+            failed: () => failed("failed"),
+            cancelled: () => failed("cancelled"),
+            interrupted: () => failed("cancelled"),
+          }),
+        ),
+    });
+  /** The tools a working subagent gets in `project`: the card agent's, which the planner was told. */
+  const workTools = (
+    project: Project,
+    projectId: string,
+    sessionId: string,
+    mcp: { readonly tools: readonly RunTool[] },
+  ) => [
+    ...allowed(cardAgentToolNames)([
+      ...fileTools.toolsFor(project),
+      ...outsideTools.toolsFor(project),
+      ...approvedTools.toolsFor(project, sessionId, "gate"),
+      ...evidenceTools(projectId, sessionId),
+    ]),
+    ...mcp.tools,
+  ];
   const agent = CardAgent.of({
     run: Effect.fnUntraced(
       function* (run: CardAgentRun) {
@@ -197,21 +311,19 @@ const make = Effect.gen(function* () {
                 : []),
               ...listed("Since your last run", run.notes),
               cardText(run.card),
-            ].join("\n\n");
+              yield* cardRules(run.projectId, run.card, "execute"),
+            ]
+              .filter((part) => part !== "")
+              .join("\n\n");
+            const origin = yield* planOrigin(run.sessionId);
             const outcome = yield* subagents.runAttempt(
               {
                 project,
                 sessionId: run.sessionId,
+                origin: Effect.succeed(origin),
                 runId: boardRunId(run.goalInstanceId, run.card.id, run.attemptNo),
                 selection: chosen,
-                tools: [
-                  ...allowed(cardAgentToolNames)([
-                    ...fileTools.toolsFor(project),
-                    ...outsideTools.toolsFor(project),
-                    ...approvedTools.toolsFor(project, run.sessionId, "gate"),
-                  ]),
-                  ...mcp.tools,
-                ],
+                tools: workTools(project, run.projectId, run.sessionId, mcp),
                 systemPrompts: mcp.systemPrompts,
                 gated: mcp.gated,
               },
@@ -222,18 +334,7 @@ const make = Effect.gen(function* () {
               },
               (handle) => run.register({ runId: handle.chatRunId, traceAttemptId: handle.id }),
             );
-            return Option.match(Option.fromNullishOr(outcome), {
-              onNone: () => failed("not_started"),
-              onSome: (ended) =>
-                Match.value(ended).pipe(
-                  Match.discriminatorsExhaustive("status")({
-                    completed: ({ answer }) => CardAgentOutcome.Finished({ report: answer }),
-                    failed: () => failed("failed"),
-                    cancelled: () => failed("cancelled"),
-                    interrupted: () => failed("cancelled"),
-                  }),
-                ),
-            });
+            return endedAs(outcome);
           });
         return yield* Option.match(selection, {
           onNone: () => Effect.succeed(failed("model_selection_required")),
@@ -256,11 +357,17 @@ const make = Effect.gen(function* () {
       readonly worktree: CardWorktree;
       /** Each verification is its own run: Work Trace refuses a second invocation under one run. */
       readonly runPrefix: string;
+      /**
+       * Each verification also gets its own agent, named this plus the run's id. A named agent keeps
+       * its conversation, so a reused verifier saw its earlier verdict and judged again without
+       * recording one, while each run's recorder starts empty.
+       */
       readonly agent: string;
       readonly message: string;
       readonly instructions: string;
     }) {
-      const runId = `${input.runPrefix}:${yield* crypto.uuidV7()}`;
+      const id = yield* crypto.uuidV7();
+      const runId = `${input.runPrefix}:${id}`;
       const { project, mcp, selection } = yield* cardSetting(
         input.sessionId,
         input.projectId,
@@ -274,21 +381,28 @@ const make = Effect.gen(function* () {
             ...allowed(verifierToolNames)([
               ...fileTools.toolsFor(project),
               ...approvedTools.toolsFor(project, input.sessionId, "gate"),
+              ...evidenceTools(input.projectId, input.sessionId),
             ]),
             ...mcp.tools,
             recorder.runTool,
           ];
+          const origin = yield* planOrigin(input.sessionId);
           const outcome = yield* subagents.runAttempt(
             {
               project,
               sessionId: input.sessionId,
+              origin: Effect.succeed(origin),
               runId,
               selection: chosen,
               tools,
               systemPrompts: mcp.systemPrompts,
               gated: mcp.gated,
             },
-            { agent: input.agent, message: input.message, instructions: input.instructions },
+            {
+              agent: `${input.agent}-${id}`,
+              message: input.message,
+              instructions: input.instructions,
+            },
             () => Effect.void,
           );
           return Option.getOrElse(yield* recorder.verdict, () =>
@@ -316,15 +430,19 @@ const make = Effect.gen(function* () {
   );
 
   const verify = (input: CardVerification) =>
-    runVerifier({
-      sessionId: input.sessionId,
-      projectId: input.projectId,
-      worktree: input.worktree,
-      runPrefix: boardRunId(input.goalInstanceId, input.card.id, "verify"),
-      agent: `card-${input.card.id}-verify`,
-      message: [cardText(input.card), `The card's agent reported:\n${input.report}`].join("\n\n"),
-      instructions: verifierInstructions,
-    });
+    Effect.flatMap(cardRules(input.projectId, input.card, "verify"), (rules) =>
+      runVerifier({
+        sessionId: input.sessionId,
+        projectId: input.projectId,
+        worktree: input.worktree,
+        runPrefix: boardRunId(input.goalInstanceId, input.card.id, "verify"),
+        agent: `card-${input.card.id}-verify`,
+        message: [cardText(input.card), rules, `The card's agent reported:\n${input.report}`]
+          .filter((part) => part !== "")
+          .join("\n\n"),
+        instructions: verifierInstructions,
+      }),
+    );
 
   const verifyGoal = (input: GoalVerification) =>
     runVerifier({
@@ -367,21 +485,71 @@ const make = Effect.gen(function* () {
       instructions: outcomeVerifierInstructions,
     });
 
+  /** One run of its own per try: the checkout is the same, and the notes say what is left. */
+  const resolveConflict = Effect.fnUntraced(
+    function* (input: GoalConflictResolution) {
+      const id = yield* crypto.uuidV7();
+      const { project, mcp, selection } = yield* cardSetting(
+        input.sessionId,
+        input.projectId,
+        input.checkout,
+        "executor",
+      );
+      const resolved = (chosen: Option.Option.Value<typeof selection>) =>
+        Effect.gen(function* () {
+          const origin = yield* planOrigin(input.sessionId);
+          const outcome = yield* subagents.runAttempt(
+            {
+              project,
+              sessionId: input.sessionId,
+              origin: Effect.succeed(origin),
+              runId: `${boardRunId(input.goalInstanceId, "goal", "merge")}:${id}`,
+              selection: chosen,
+              tools: workTools(project, input.projectId, input.sessionId, mcp),
+              systemPrompts: mcp.systemPrompts,
+              gated: mcp.gated,
+            },
+            {
+              agent: `goal-merge-${id}`,
+              message: [
+                `Goal: ${input.goal.statement}`,
+                `The user's branch ${input.targetBranch} was merged into the Goal branch and stopped on conflicts.`,
+                ...listed("Conflicted files", input.files),
+                ...listed("Since the last try", input.notes),
+              ].join("\n"),
+              instructions: conflictResolverInstructions,
+            },
+            () => Effect.void,
+          );
+          return endedAs(outcome);
+        });
+      return yield* Option.match(selection, {
+        onNone: () => Effect.succeed(failed("model_selection_required")),
+        onSome: resolved,
+      });
+    },
+    Effect.catch(unavailable),
+    // The resolver run's tool calls join this span's trace.
+    Effect.withSpan("CardAgent.resolveGoalConflict"),
+  );
+
   return {
     agent,
     verifier: CardVerifier.of({ verify }),
     goalVerifier: GoalVerifier.of({ verify: verifyGoal }),
     outcomeVerifier: OutcomeVerifier.of({ verify: verifyOutcome }),
+    conflictResolver: GoalConflictResolver.of({ resolve: resolveConflict }),
   };
 });
 
 /** Card agents and verifiers that run as session subagents in the card worktrees. */
 export const subagentCardAgentsLayer = Layer.effectContext(
-  Effect.map(make, ({ agent, verifier, goalVerifier, outcomeVerifier }) =>
+  Effect.map(make, ({ agent, verifier, goalVerifier, outcomeVerifier, conflictResolver }) =>
     Context.make(CardAgent, agent).pipe(
       Context.add(CardVerifier, verifier),
       Context.add(GoalVerifier, goalVerifier),
       Context.add(OutcomeVerifier, outcomeVerifier),
+      Context.add(GoalConflictResolver, conflictResolver),
     ),
   ),
 ).pipe(Layer.provide(NodeCrypto.layer));

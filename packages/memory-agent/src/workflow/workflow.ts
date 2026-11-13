@@ -59,8 +59,10 @@ import {
   decodedPlace,
   storedPlaceFields,
 } from "./contracts.ts";
+import type { TaskStatus } from "../work-trace/contracts.ts";
 import { notStartedStatus, validatePlanDependencies } from "./plan-schedule.ts";
 import { validateStepOutcomes } from "./step-outcomes.ts";
+import { applyGoalEdits, type EditGoal } from "./goal-edit.ts";
 import {
   BoardEditPlan,
   BoardEditRefused,
@@ -197,7 +199,23 @@ export class NewGoalTransitionRefused extends Schema.TaggedError<
     "owner_effect_uncertain",
     "execution_outstanding",
   ]),
+  /** The session's tasks that are not finished yet, when they are why the request is refused. */
+  taskIds: Schema.optionalKey(Schema.Array(Schema.String)),
 }) {}
+
+/**
+ * Task statuses that still hold a new Goal back: the task runs, waits, or can still be resumed.
+ * A failed or cancelled task has ended, so it no longer does.
+ */
+const unfinishedTaskStatuses: ReadonlyArray<TaskStatus> = [
+  "queued",
+  "running",
+  "waiting",
+  "blocked",
+  "interrupted",
+  "resumable",
+  "resuming",
+];
 
 /** Where a run's queued new Goal stands once the owner settles it; `none` when it queued none. */
 export type NewGoalSettlement = Data.TaggedEnum<{
@@ -667,11 +685,14 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
             AND NOT ${sql.literal(acknowledgedRunSql("b"))} LIMIT 1`)
       )
         return yield* refuseNewGoal("owner_effect_uncertain");
-      if (
-        yield* exists(sql`SELECT id FROM work_tasks WHERE origin_session_id = ${sessionId}
-          AND status NOT IN ('completed', 'archived') LIMIT 1`)
-      )
-        return yield* refuseNewGoal("execution_outstanding");
+      const unfinished = yield* sql<{ readonly id: string }>`SELECT id FROM work_tasks
+        WHERE origin_session_id = ${sessionId} AND status IN ${sql.in(unfinishedTaskStatuses)}
+        ORDER BY created_at LIMIT 10`;
+      if (unfinished.length > 0)
+        return yield* NewGoalTransitionRefused.make({
+          reason: "execution_outstanding",
+          taskIds: unfinished.map(({ id }) => id),
+        });
       return { current, identity, standing: source.standing };
     });
     const commitNewGoal = Effect.fnUntraced(function* (sessionId: string, input: StartNewGoal) {
@@ -814,6 +835,59 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
             WHERE session_id = ${sessionId})
         ORDER BY id DESC LIMIT 1`,
     });
+
+    /** The next Goal version `input` makes of the current state, with the phase it moves to. */
+    const reviseGoal = (sessionId: string, current: WorkflowState, input: UpdateGoal) =>
+      Effect.gen(function* () {
+        const now = yield* nowIso;
+        // Only the first Goal in a new session is unambiguously new. A legacy Goal
+        // without a recorded identity stays unbound; guessing it from text is unsafe.
+        yield* Effect.when(
+          Effect.flatMap(crypto.uuidV4(), (goalInstanceId) =>
+            insertGoalIdentity(sessionId, goalInstanceId, now),
+          ),
+          Effect.succeed(current.goal === null),
+        );
+        const goal: GoalArtifact = {
+          ...input,
+          evidence: [],
+          verification: verificationDefault,
+          version: (current.goal?.version ?? 0) + 1,
+          updatedAt: now,
+        };
+        // A kanban board keeps executing: its orchestrator classifies each card against the new
+        // Goal instead (docs/kanban-orchestration.md "식별자와 Goal 변경").
+        const { standing } = goalTransitions.GoalEdited(
+          goalState(current),
+          GoalEvent.GoalEdited({ status: input.status, kanban: yield* kanbanBoard(sessionId) }),
+        );
+        const revised = withStanding(
+          {
+            ...current,
+            goal,
+            ledger: [
+              ...current.ledger,
+              event(current, "goal_updated", `goal v${goal.version} (${goal.status})`, now),
+            ],
+          },
+          standing,
+          now,
+        );
+        return revised.phase === current.phase
+          ? revised
+          : {
+              ...revised,
+              ledger: [
+                ...revised.ledger,
+                event(
+                  revised,
+                  "phase_changed",
+                  `${current.phase} -> ${revised.phase} (goal revised)`,
+                  now,
+                ),
+              ],
+            };
+      });
 
     return {
       get: (sessionId: string) => persisted(get(sessionId)),
@@ -1027,57 +1101,17 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
       ),
 
       updateGoal: (sessionId: string, input: UpdateGoal) =>
+        change(sessionId, (current) => reviseGoal(sessionId, current, input)),
+
+      /**
+       * Applies a run's small Goal edits in order to the Goal version it read and saves the result
+       * as one next version, as {@link updateGoal} would save it. A refused edit saves none of them.
+       */
+      editGoal: (sessionId: string, input: EditGoal) =>
         change(sessionId, (current) =>
-          Effect.gen(function* () {
-            const now = yield* nowIso;
-            // Only the first Goal in a new session is unambiguously new. A legacy Goal
-            // without a recorded identity stays unbound; guessing it from text is unsafe.
-            yield* Effect.when(
-              Effect.flatMap(crypto.uuidV4(), (goalInstanceId) =>
-                insertGoalIdentity(sessionId, goalInstanceId, now),
-              ),
-              Effect.succeed(current.goal === null),
-            );
-            const goal: GoalArtifact = {
-              ...input,
-              evidence: [],
-              verification: verificationDefault,
-              version: (current.goal?.version ?? 0) + 1,
-              updatedAt: now,
-            };
-            // A kanban board keeps executing: its orchestrator classifies each card against the new
-            // Goal instead (docs/kanban-orchestration.md "식별자와 Goal 변경").
-            const { standing } = goalTransitions.GoalEdited(
-              goalState(current),
-              GoalEvent.GoalEdited({ status: input.status, kanban: yield* kanbanBoard(sessionId) }),
-            );
-            const revised = withStanding(
-              {
-                ...current,
-                goal,
-                ledger: [
-                  ...current.ledger,
-                  event(current, "goal_updated", `goal v${goal.version} (${goal.status})`, now),
-                ],
-              },
-              standing,
-              now,
-            );
-            return revised.phase === current.phase
-              ? revised
-              : {
-                  ...revised,
-                  ledger: [
-                    ...revised.ledger,
-                    event(
-                      revised,
-                      "phase_changed",
-                      `${current.phase} -> ${revised.phase} (goal revised)`,
-                      now,
-                    ),
-                  ],
-                };
-          }),
+          Effect.flatMap(applyGoalEdits(current.goal, input), (goal) =>
+            reviseGoal(sessionId, current, goal),
+          ),
         ),
 
       updatePlan: (sessionId: string, input: UpdatePlan, author?: BoardAuthor) =>
@@ -1322,10 +1356,9 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
        * Applies a run's step edits in order to the Plan version it read and saves the result as
        * one next version. A refused edit saves none of them.
        */
-      editPlan: (sessionId: string, input: EditPlan, runId: string) =>
+      editPlan: (sessionId: string, input: EditPlan, author: BoardAuthor) =>
         transacted(
           Effect.gen(function* () {
-            const author = BoardAuthor.cases.Orchestrator.make({ runId });
             const current = yield* get(sessionId);
             const approval = yield* approvalFor(sessionId, current, author, yield* nowIso);
             const edited = yield* Effect.reduce(
