@@ -84,7 +84,6 @@ import { FileTools } from "../tools/files.ts";
 import { DrawingPreviews } from "../attachments/previews.ts";
 import { SecretRedactor } from "../secrets/redactor.ts";
 import { KagiTools, kagiInstructions } from "../tools/kagi.ts";
-import { SkillSearch } from "../skills/skill-search.ts";
 import { SkillTools, type SkillToolset } from "../tools/skills.ts";
 import { SkillReviews } from "../skills/skill-review.ts";
 import { DelegateTools } from "../tools/delegate.ts";
@@ -130,7 +129,6 @@ import {
   notificationLines,
   orchestratorMessage,
 } from "./orchestrator-message.ts";
-import { skillSuggestions } from "./skill-suggestions.ts";
 import { taskNotifications } from "./task-notifications.ts";
 import { ApiUsage, apiUsageHook } from "./api-usage.ts";
 import { sessionSummarizer } from "./session-summary.ts";
@@ -546,7 +544,6 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
   const kagiTools = yield* KagiTools;
   const mcpServers = yield* McpServers;
   const skillTools = yield* SkillTools;
-  const skillSearch = yield* SkillSearch;
   const skillReviews = yield* SkillReviews;
   const delegateTools = yield* DelegateTools;
   const subagents = yield* Subagents;
@@ -666,7 +663,6 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
   const runStore = yield* RunStore;
   const crypto = yield* SecureRandom.SecureRandom;
   const notifications = taskNotifications({ trace: workTrace, background, crypto });
-  const suggestions = skillSuggestions({ search: skillSearch, crypto });
   const scope = yield* Effect.scope;
   // One owner-process fence for durable workflow admission: a restarted owner cannot create a
   // second workflow execution for a run.
@@ -2177,10 +2173,6 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           yield* repeatGuardHook,
           ...gate,
           children.hook,
-          // Before the notifications: the suggestions are for the user's message they follow.
-          ...(reportSource !== null || tools.length === 0
-            ? []
-            : [suggestions.hookFor(project, sessionId)]),
           notifications.hookFor(sessionId, runId),
           yield* recorder.hookFor(answers),
           workflowLifecycle.hook,
