@@ -1,4 +1,5 @@
-import { Effect, FileSystem, Path } from "effect";
+import { Effect, FileSystem, Path, Schedule } from "effect";
+import { SqlClient } from "effect/sql";
 import { expect } from "vite-plus/test";
 import { Projects } from "../../src/projects/projects.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
@@ -125,7 +126,38 @@ testAgent()("global and project skills", (it) => {
           { scope: "global", directory: path.join(global, "broken"), problem: "no_description" },
         ]);
         const tools = yield* (yield* SkillTools).toolsFor(project, session.id);
-        expect(tools.instructions).toContain("- review (project): Project review.");
+        // The instructions name no skill: find_skill reads the skills as they are at the call.
+        expect(tools.instructions).not.toContain("review");
+        const found = (query: string) => callTool(tools.tools, "find_skill", { query });
+        const named = (name: string) => expect.objectContaining({ name });
+        expect(yield* found("project review")).toMatchObject({
+          skills: expect.arrayContaining([
+            { name: "review", scope: "project", description: "Project review." },
+          ]),
+        });
+        // A skill deleted or added after the run started is found as it is now.
+        yield* fs.remove(path.join(global, "deploy"), { recursive: true });
+        yield* writeSkill(global, "release", "description: Write the release notes.");
+        const now = yield* found("deploy the app or write release notes");
+        expect(now).toMatchObject({ skills: expect.arrayContaining([named("release")]) });
+        expect(now).not.toMatchObject({ skills: expect.arrayContaining([named("deploy")]) });
+        // The searches made the vectors their skills missed in the background and keep them:
+        // deploy's, review's and release's. Until then a search says it compared words only; once
+        // they are made it finds by meaning a skill sharing no word with the query.
+        const vectors = Effect.map(
+          (yield* SqlClient.SqlClient)<{
+            readonly n: number;
+          }>`SELECT count(*) AS n FROM skill_vectors`,
+          ([row]) => row?.n,
+        );
+        yield* vectors.pipe(
+          Effect.repeat({ until: (n) => n === 3, schedule: Schedule.spaced("20 millis") }),
+          Effect.timeout("10 seconds"),
+        );
+        expect(yield* found("releasing")).toEqual({
+          skills: [named("release"), named("review")],
+        });
+        expect(yield* vectors).toBe(3);
         // How to treat a skill comes with the skill read, not with the list.
         expect(yield* callTool(tools.tools, "read_skill", { name: "review" })).toMatchObject({
           scope: "project",
@@ -209,7 +241,7 @@ const send = Effect.fnUntraced(function* (session: string, runId: string, text: 
 
 testAgent({ testProvider: {} })("skills in a run", (it) => {
   it.effect.each(["chat", "goal"] as const)(
-    "a %s run lists skills and offers read_skill only when there are skills",
+    "a %s run offers find_skill and read_skill, which find a skill saved after it started",
     (phase) =>
       Effect.gen(function* () {
         const { project, skills } = yield* freshProject;
@@ -234,23 +266,38 @@ testAgent({ testProvider: {} })("skills in a run", (it) => {
           }
         }
         const without = yield* send(session, `${session}:without`, "hello");
-        expect(without.invocation?.toolNames).not.toContain("read_skill");
+        // Offered before the project has a skill of its own: both read the skills at the call.
+        expect(without.invocation?.toolNames).toEqual(
+          expect.arrayContaining(["find_skill", "read_skill"]),
+        );
         yield* writeSkill(
           skills,
           "greet",
           "name: greet\ndescription: Greet warmly.",
           "Say hello in Korean.",
         );
+        const found = yield* send(session, `${session}:find`, 'call find_skill {"query":"greet"}');
+        expect(found.invocation?.system.join("\n")).not.toContain("Greet warmly.");
+        expect(found.results.join("\n")).toContain("Greet warmly.");
+        // The user's message gets the skills that may fit it, right after it.
+        expect(without.invocation?.history.at(-1)).not.toHaveProperty("orchestrator");
+        expect(found.invocation?.history.at(-1)).toMatchObject({
+          role: "user",
+          content: expect.stringContaining("- greet (project): Greet warmly."),
+          orchestrator: { next: "run", skills: ["greet"] },
+        });
         const withSkill = yield* send(
           session,
           `${session}:with`,
           'call read_skill {"name":"greet"}',
         );
-        expect(withSkill.invocation?.toolNames).toContain("read_skill");
-        expect(withSkill.invocation?.system.join("\n")).toContain(
-          "- greet (project): Greet warmly.",
-        );
         expect(withSkill.results.join("\n")).toContain("Say hello in Korean.");
+        // One for each message the user sent with the skill there, none for a later model step.
+        expect(
+          withSkill.invocation?.history.filter(
+            (message) => message.role === "user" && message.orchestrator?.skills !== undefined,
+          ),
+        ).toHaveLength(2);
       }),
   );
 });

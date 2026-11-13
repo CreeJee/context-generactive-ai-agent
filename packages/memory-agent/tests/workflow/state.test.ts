@@ -20,6 +20,7 @@ import type { JsonValue } from "../../src/json.ts";
 import { TestEnv, freshSession, testAgent } from "../support/test-env.ts";
 import { callTool } from "../support/run-tools.ts";
 import { sqlAll, sqlRun, sqlExec } from "../support/sql.ts";
+
 import { storeWorkflowState } from "../support/workflow-state.ts";
 import { revisionStateSql } from "../../src/workflow/state-rows.ts";
 
@@ -208,7 +209,11 @@ testAgent()("Workflows", (it) => {
       const runId = yield* startRun(id);
       const added = { ...store!, id: "expose", outcomes: ["O2"] };
       const refused = yield* Effect.flip(
-        workflows.editPlan(id, { planVersion: 1, edits: [{ action: "add", step: added }] }, runId),
+        workflows.editPlan(
+          id,
+          { planVersion: 1, edits: [{ action: "add", step: added }] },
+          BoardAuthor.cases.Orchestrator.make({ runId }),
+        ),
       );
       expect(refused).toMatchObject({
         _tag: "PlanOutcomesRejected",
@@ -217,7 +222,7 @@ testAgent()("Workflows", (it) => {
       yield* workflows.editPlan(
         id,
         { planVersion: 1, edits: [{ action: "add", step: { ...added, outcomes: ["O1"] } }] },
-        runId,
+        BoardAuthor.cases.Orchestrator.make({ runId }),
       );
 
       // Once the Goal drops O1, its cards still take edits that do not name outcomes.
@@ -225,7 +230,7 @@ testAgent()("Workflows", (it) => {
       const edited = yield* workflows.editPlan(
         id,
         { planVersion: 2, edits: [{ action: "edit", stepId: "expose", patch: { title: "Show" } }] },
-        runId,
+        BoardAuthor.cases.Orchestrator.make({ runId }),
       );
       expect(edited.plan?.steps[1]).toMatchObject({
         id: "expose",
@@ -379,6 +384,62 @@ testAgent()("Workflows", (it) => {
       expect((yield* workflows.get(id)).plan).toMatchObject({
         version: 2,
         steps: [{ id: "store" }, { id: "expose" }, { id: "docs" }],
+      });
+    }),
+  );
+
+  it.effect("edits parts of the Goal through edit_goal as one next version", () =>
+    Effect.gen(function* () {
+      const id = yield* freshSession;
+      const workflows = yield* Workflows;
+      yield* workflows.move(id, "goal");
+      yield* workflows.updateGoal(id, goal);
+      const editGoal = yield* workflowTool(id, "shaping", "edit_goal");
+      expect(
+        yield* editGoal({
+          goalVersion: 1,
+          edits: [
+            { action: "add_outcome", outcome: { id: "O2", text: "The page shows the Plan" } },
+            {
+              action: "edit_item",
+              list: "constraints",
+              text: "Keep prompts thin",
+              newText: "No prompt over 2KB",
+            },
+            { action: "remove_item", list: "nonGoals", text: "Automatic execution" },
+            {
+              action: "add_question",
+              question: { id: "q1", question: "Which page?", blocking: false },
+            },
+            { action: "edit_question", questionId: "q1", blocking: true },
+          ],
+        }),
+      ).toMatchObject({ phase: "shaping", goal: { version: 2, status: "active" } });
+      expect((yield* workflows.get(id)).goal).toMatchObject({
+        version: 2,
+        statement: goal.statement,
+        outcomes: [goal.outcomes[0], { id: "O2", text: "The page shows the Plan" }],
+        constraints: ["No prompt over 2KB"],
+        nonGoals: [],
+        assumptions: goal.assumptions,
+        openQuestions: [{ id: "q1", question: "Which page?", blocking: true }],
+      });
+      // A refused edit saves none of the call's edits and names its position.
+      expect(
+        yield* editGoal({
+          goalVersion: 2,
+          edits: [
+            { action: "set_statement", statement: "Changed" },
+            { action: "remove_outcome", outcomeId: "O9" },
+          ],
+        }),
+      ).toEqual({ error: "goal_edit_refused", reason: "outcome_missing", edit: 1 });
+      expect(
+        yield* editGoal({ goalVersion: 1, edits: [{ action: "set_status", status: "draft" }] }),
+      ).toEqual({ error: "goal_edit_refused", reason: "goal_version_conflict", edit: null });
+      expect((yield* workflows.get(id)).goal).toMatchObject({
+        version: 2,
+        statement: goal.statement,
       });
     }),
   );
@@ -569,10 +630,11 @@ testAgent()("WorkflowTools live refresh", (it) => {
         const updateGoal = yield* workflowTool(id, "running", "update_goal");
         expect(yield* updateGoal({ ...goal, nonGoals: [] })).toMatchObject({
           phase: "shaping",
-          goal: { version: 2, nonGoals: [] },
+          goal: { version: 2 },
           goalInstanceId: identity,
         });
         const revised = yield* workflows.get(id);
+        expect(revised.goal?.nonGoals).toEqual([]);
         expect(revised.plan).toEqual(before.plan);
         expect(revised.goal?.verification.status).toBe("not_run");
         expect(revised.ledger.at(-1)).toMatchObject({

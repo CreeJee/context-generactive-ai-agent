@@ -1,3 +1,5 @@
+import { memoryNoteKindsMigration } from "./memory-kinds-migration.ts";
+
 // Only the confirmed empty ModelMessage shape is disposable. Unknown payload fields
 // (including parts, attachments and tool calls) are deliberately preserved.
 export const emptyUserMessageMigration = `
@@ -3068,10 +3070,56 @@ export const migrations: readonly string[] = [
   );
   CREATE INDEX session_dispatch_claims_run ON session_dispatch_claims(run_id);
   `,
+  `,
+  memoryNoteKindsMigration,
+  `
+  -- A subagent's conversation is a session of its own under the session that started it: a chat's
+  -- subagent, a card's agent or its verifier. Its id is the subagent's thread id. Only top-level
+  -- sessions are listed; the parent's deletion takes its children along.
+  ALTER TABLE sessions ADD COLUMN parent_session_id TEXT REFERENCES sessions(id);
+  CREATE INDEX sessions_parent ON sessions(parent_session_id) WHERE parent_session_id IS NOT NULL;
+  `,
+  `
+  -- A session's one summary, rewritten as compaction leaves more of the conversation out
+  -- (decisions.md "진행 중인 run도 줄이고, 진행 메모는 근거와 함께 남긴다 (2026-11-13)"). It covers
+  -- the conversation before the first message it does not: user turn next_turn, recorded as node
+  -- next_turn_node_id, or the step whose first tool call is next_call_id.
+  CREATE TABLE session_summaries (
+    session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+    text TEXT NOT NULL,
+    next_turn INTEGER,
+    next_turn_node_id TEXT,
+    next_call_id TEXT,
+    CHECK ((next_turn IS NOT NULL AND next_turn_node_id IS NOT NULL AND next_call_id IS NULL)
+      OR (next_turn IS NULL AND next_turn_node_id IS NULL AND next_call_id IS NOT NULL))
+  );
+  -- A session's blocks become one summary that ends where the last one ended.
+  INSERT INTO session_summaries (session_id, text, next_turn, next_turn_node_id)
+    SELECT b.session_id,
+      (SELECT group_concat(t.text, char(10) || char(10) ORDER BY t.position)
+        FROM turn_summary_blocks t WHERE t.session_id = b.session_id),
+      b.turn_end, b.next_turn_node_id
+    FROM turn_summary_blocks b
+    WHERE b.position = (SELECT max(position) FROM turn_summary_blocks t
+      WHERE t.session_id = b.session_id);
+  DROP TABLE turn_summary_blocks;
+  `,
+  `
+  -- The vector of a skill's name and description that find_skill compares a request with, by the
+  -- embedder that made it and the SHA-256 of the text it embedded: a skill changed or saved again
+  -- with the same text reuses it. Vectors of another embedder are deleted as new ones are saved.
+  CREATE TABLE skill_vectors (
+    embedder TEXT NOT NULL,
+    text_sha256 TEXT NOT NULL,
+    vector BLOB NOT NULL,
+    PRIMARY KEY (embedder, text_sha256)
+  ) WITHOUT ROWID;
+  `,
 ];
 
-/** Only this startup migration may rebuild a referenced table with FK checks suspended.
- * Older steps remain ordinary SQL transactions; never infer special handling from SQL text.
+/** One of the two startup migrations that may rebuild a referenced table with FK checks suspended;
+ * the other is {@link memoryNoteKindsMigration}. Older steps remain ordinary SQL transactions;
+ * never infer special handling from SQL text.
  */
 export const goalHistoryMigration = {
   version: 42,

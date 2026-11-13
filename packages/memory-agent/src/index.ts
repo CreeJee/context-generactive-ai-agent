@@ -435,18 +435,15 @@ export { PlanOutcomesRejected, type UnknownStepOutcome } from "./workflow/step-o
 export {
   RuleSource,
   WorkflowRule,
-  WorkflowRules,
   builtInWorkflowRules,
   type ResolvedRules,
-  type RuleQuery,
   RulePhase,
   rulePhases,
+  workflowRulesFor,
 } from "./workflow/rules.ts";
 export {
-  localWorkflowRules,
   projectWorkflowRules,
   projectWorkflowRulesPath,
-  skillWorkflowRules,
   structuredWorkflowRules,
   type LoadedRuleSources,
   type StructuredRuleOrigin,
@@ -593,7 +590,6 @@ export {
   Skills,
   globalSkillsDirectory,
   maxDescriptionCharacters,
-  maxListedSkills,
   maxSkillBytes,
   parseFrontMatter,
   projectSkillsDirectory,
@@ -605,6 +601,7 @@ export {
 export { SkillTools, skillsInstructions } from "./tools/skills.ts";
 export { AgentSkills } from "./skills/agent-skills.ts";
 export { ProjectSkills } from "./skills/project-skills.ts";
+export { SkillSearch } from "./skills/skill-search.ts";
 export {
   DelegateTools,
   delegateInstructions,

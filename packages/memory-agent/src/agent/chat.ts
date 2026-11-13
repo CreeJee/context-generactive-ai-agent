@@ -68,11 +68,12 @@ import {
 import { createSubscriptionRuntimeImplementation } from "../providers/subscription-runtime.ts";
 import { ProviderRegistry } from "../providers/registry.ts";
 import { ProviderToolRuntime } from "../providers/tool-policy.ts";
-import { McpServers, isMcpToolName, mcpInstructionsForMode } from "../mcp/servers.ts";
+import { McpServers, mcpInstructionsForMode } from "../mcp/servers.ts";
 import { Indexer } from "../memory/embedding/indexer.ts";
 import { Interpreter } from "../memory/interpret.ts";
 import { Nodes } from "../memory/nodes.ts";
 import { Recorder } from "../memory/record.ts";
+import { ProgressMemos } from "../memory/progress-memo.ts";
 import { Projects, type Project } from "../projects/projects.ts";
 import { type GateBinding, PermissionGate } from "../permissions/gate.ts";
 import { Sessions } from "../sessions/sessions.ts";
@@ -84,6 +85,7 @@ import { FileTools } from "../tools/files.ts";
 import { DrawingPreviews } from "../attachments/previews.ts";
 import { SecretRedactor } from "../secrets/redactor.ts";
 import { KagiTools, kagiInstructions } from "../tools/kagi.ts";
+import { SkillSearch } from "../skills/skill-search.ts";
 import { SkillTools, type SkillToolset } from "../tools/skills.ts";
 import { SkillReviews } from "../skills/skill-review.ts";
 import { DelegateTools } from "../tools/delegate.ts";
@@ -129,10 +131,11 @@ import {
   notificationLines,
   orchestratorMessage,
 } from "./orchestrator-message.ts";
+import { skillSuggestions } from "./skill-suggestions.ts";
 import { taskNotifications } from "./task-notifications.ts";
 import { dispatchNotifications } from "./dispatch-notifications.ts";
 import { ApiUsage, apiUsageHook } from "./api-usage.ts";
-import { stepSummarizer } from "./step-summaries.ts";
+import { sessionSummarizer } from "./session-summary.ts";
 import { TurnSummaries } from "./turn-summaries.ts";
 import {
   failureAnnotations,
@@ -190,8 +193,8 @@ import {
   GoalExecutionErrorReason,
   GoalExecutionPayload,
 } from "../workflow/goal-execution-contracts.ts";
-import { rulePhases, WorkflowRules } from "../workflow/rules.ts";
-import { localWorkflowRules } from "../workflow/sources.ts";
+import { rulePhases, workflowRulesFor } from "../workflow/rules.ts";
+import { projectWorkflowRules } from "../workflow/sources.ts";
 import {
   LifecycleOutcome,
   LifecycleRequest,
@@ -358,41 +361,12 @@ const cancelWaitMs = 5_000;
 const afterRunBudget = 200;
 
 /**
- * Outside plain chat the conversation plans, and the board's card agents do the work: it never
- * receives project mutation, outside access or delegation tools, and receives only the MCP tools
- * their servers mark read-only.
+ * Where the chat of a kanban board gets the board's tools: plain chat, the running board whose
+ * planner it is, and shaping, where a revised Plan waits to be confirmed while its board stays
+ * active. In every phase the chat keeps the project's tools: its prompt, not a smaller tool set,
+ * leaves the cards' work to the board.
  */
-const readOnlyWorkflowPhases = HashSet.fromIterable<WorkflowPhase>([
-  "shaping",
-  "running",
-  "completed",
-]);
-/**
- * Where the chat of a kanban board gets the board's tools: plain chat, and the running board whose
- * planner it is (read-only for the project, not for the board).
- */
-const boardToolPhases = HashSet.fromIterable<WorkflowPhase>(["chat", "running"]);
-const workflowReadToolNames = HashSet.fromIterable([
-  "find_memory",
-  "read_evidence",
-  "trace_evidence",
-  // Compaction points a shortened result at this tool, so a read-only phase needs it too.
-  "read_tool_result",
-  "list_files",
-  "search_files",
-  "read_file",
-  "read_skill",
-  "get_background_result",
-  "kagi_search",
-  "kagi_extract",
-  "update_goal",
-  // Explicit workflow artifact action, not a project mutation grant. The owner
-  // still requires a quiescent session and never exempts the invoking live run.
-  "start_new_goal",
-  "update_plan",
-  "edit_plan",
-  "close_plan",
-]);
+const boardToolPhases = HashSet.fromIterable<WorkflowPhase>(["chat", "shaping", "running"]);
 
 type InternalFollowup = Data.TaggedEnum<{
   notification: {};
@@ -564,6 +538,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
   const nodes = yield* Nodes;
   const recorder = yield* Recorder;
   const memoryTools = yield* MemoryTools;
+  const memos = yield* ProgressMemos;
   const fileTools = yield* FileTools;
   const drawingPreviews = yield* DrawingPreviews;
   const redactor = yield* SecretRedactor;
@@ -573,6 +548,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
   const kagiTools = yield* KagiTools;
   const mcpServers = yield* McpServers;
   const skillTools = yield* SkillTools;
+  const skillSearch = yield* SkillSearch;
   const skillReviews = yield* SkillReviews;
   const delegateTools = yield* DelegateTools;
   const subagents = yield* Subagents;
@@ -672,7 +648,6 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
     Effect.flatMap(kanbanBoard(sessionId), (board) =>
       board ? active.selectedFor("planner") : active.selected,
     );
-  const workflowRules = yield* WorkflowRules;
   const workTrace = yield* WorkTraceStore;
   // A delete a crash left unfinished stops the conversation's boards first, as asking for it does.
   // Their loops started with the owner, before this.
@@ -695,6 +670,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
   const crypto = yield* SecureRandom.SecureRandom;
   const notifications = taskNotifications({ trace: workTrace, background, crypto });
   const toldDispatches = dispatchNotifications({ dispatches: sessionDispatches, crypto });
+  const suggestions = skillSuggestions({ search: skillSearch, crypto });
   const scope = yield* Effect.scope;
   // One owner-process fence for durable workflow admission: a restarted owner cannot create a
   // second workflow execution for a run.
@@ -1530,7 +1506,13 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
               yield* events.publishSession(sessionId, "relayed-approvals");
               return approved;
             });
-          const binding = { projectId, sessionId, runId, userNodeId, externalAgent: answeredBy };
+          const binding = {
+            projectId,
+            sessionId,
+            runId,
+            replyTo: Effect.asSome(userNodeId),
+            externalAgent: answeredBy,
+          };
           const conversation = withPageTurns(
             yield* runStore.thread(sessionId),
             yield* pageTurns(messages),
@@ -1670,7 +1652,6 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
             ...optionalProperty("route", imageRoute?.executorMediaRouteId),
           });
 
-        const workflowReadOnly = HashSet.has(readOnlyWorkflowPhases, workflow.phase);
         // Not tied to the request: a reload or a closed tab must not stop the run (R10). Only an
         // explicit cancel aborts it.
         const cancellation = yield* cancellations.allocate(serviceShutdown);
@@ -1744,25 +1725,12 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           const { resolvedRules, goalInstanceId, onKanbanBoard, reportSnapshot, workspace } =
             yield* Effect.all(
               {
-                resolvedRules: localWorkflowRules(project, skillset.skills).pipe(
+                resolvedRules: projectWorkflowRules(project).pipe(
                   Effect.provideContext(workflowRuleContext),
-                  Effect.flatMap((localRules) =>
-                    Effect.map(
-                      workflowRules.resolve({
-                        phases: rulePhases[workflow.phase],
-                        text: [
-                          turn?.text ?? "",
-                          workflow.goal?.statement ?? "",
-                          workflow.plan?.summary ?? "",
-                        ].join("\n"),
-                        rules: localRules.rules,
-                      }),
-                      (resolved) =>
-                        localRules.problems.length === 0
-                          ? resolved
-                          : { ...resolved, degraded: [...resolved.degraded, "source" as const] },
-                    ),
-                  ),
+                  Effect.map((projectRules) => ({
+                    rules: workflowRulesFor(projectRules.rules, rulePhases[workflow.phase]),
+                    degraded: projectRules.problems.length === 0 ? [] : ["source" as const],
+                  })),
                 ),
                 goalInstanceId: workflows.goalInstanceId(sessionId),
                 onKanbanBoard: kanbanBoard(sessionId),
@@ -1843,9 +1811,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           const prompts = [
             ...(isTruthy(reportSnapshot) ? [reportSnapshot] : []),
             ...(isTruthy(skillset.instructions) ? [skillset.instructions] : []),
-            ...(!workflowReadOnly && isTruthy(delegationInstructions)
-              ? [delegationInstructions]
-              : []),
+            ...(isTruthy(delegationInstructions) ? [delegationInstructions] : []),
             ...(reportSource !== null ? [] : [workspace]),
             ...(!(reportSource !== null) && isTruthy(workflowPrompt) ? [workflowPrompt] : []),
             ...(onKanbanBoard ? [kanbanInstructions] : []),
@@ -1950,8 +1916,8 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
               () => [],
             )
           : [];
-        const answers = { projectId, sessionId, runId, userNodeId };
-        const readOnly = workflowReadOnly || reportSource !== null;
+        const answers = { projectId, sessionId, runId, replyTo: Effect.asSome(userNodeId) };
+        const readOnly = reportSource !== null;
         /** What a report session gets instead: it never connects or loads anything more. */
         const unlessReport = <A, E, R>(effect: Effect.Effect<A, E, R>, none: NoInfer<A>) =>
           reportSource !== null ? Effect.succeed(none) : effect;
@@ -1965,16 +1931,10 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           {
             // Present only while the user has Kagi turned on with a key (R19).
             webTools: unlessReport(kagiTools.runTools, []),
-            mcp: unlessReport(
-              workflowReadOnly
-                ? mcpServers.readOnlyRunTools(project)
-                : mcpServers.runTools(project),
-              { tools: [], guides: [] },
-            ),
+            mcp: unlessReport(mcpServers.runTools(project), { tools: [], guides: [] }),
             context: Effect.all(
               {
                 skills: unlessReport(skillTools.toolsFor(project, sessionId), {
-                  skills: [],
                   tools: [],
                   instructions: null,
                 }),
@@ -2033,11 +1993,9 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           Match.exhaustive,
         );
         const gate = yield* Effect.forEach(gateBindings, permissionGate.hookFor);
-        // Outside plain chat the approved tools, which can mutate, are not offered.
+        // A report session is not offered the approved tools, which can mutate.
         const phaseApproved = (binding?: BackgroundBinding) =>
-          reportSource !== null || workflowReadOnly
-            ? []
-            : approvedTools.toolsFor(project, sessionId, undefined, binding);
+          readOnly ? [] : approvedTools.toolsFor(project, sessionId, undefined, binding);
         const phaseApprovedTools = phaseApproved({
           sessionId,
           runId,
@@ -2045,6 +2003,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         });
         const allSharedTools = redactor.withHiddenResults([
           ...memoryTools.toolsFor(answers, memoryScope),
+          ...(reportSource !== null ? [] : [memos.toolFor({ projectId, sessionId, runId })]),
           // An SVG the model writes comes back with a picture of it, for the page to show.
           ...drawingPreviews.withPreviews(project, fileTools.toolsFor(project)),
           ...outsideTools.toolsFor(project),
@@ -2067,12 +2026,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
                   workTrace.taskTree(reportSource.sourceSessionId),
                 ),
               )
-            : allSharedTools.filter(
-                ({ tool }) =>
-                  !workflowReadOnly ||
-                  HashSet.has(workflowReadToolNames, tool.name) ||
-                  isMcpToolName(tool.name),
-              );
+            : allSharedTools;
         /** The standing rules of this run's agent and of its children. */
         const standingPrompts = [
           ...(reportSource !== null ? [reportAnalysisInstructions] : [memoryInstructions]),
@@ -2105,7 +2059,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           gated,
         });
         // The board's tools are the parent's alone; card agents never change the board. A running
-        // board's chat is its planner: it reads only the project, but it changes the board.
+        // board's chat is its planner, and it changes the board.
         const boardTools =
           situation.onKanbanBoard && HashSet.has(boardToolPhases, workflow.phase)
             ? kanbanTools.toolsFor(sessionId, runId)
@@ -2198,7 +2152,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
             ),
           ),
         );
-        // A run's step summaries are made in the background for as long as the run goes on.
+        // What a request leaves out is summarized into the session's summary before it is sent.
         const compacting = yield* compactionHook({
           sources: compactionSources(sessionId, reportSource !== null ? undefined : project, [
             turn?.text ?? "",
@@ -2210,7 +2164,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           promptCacheFor: runModel.promptCacheFor,
           overhead: measuredOverhead(lastUsage),
           restore,
-          summarizeSteps: stepSummarizer({
+          summarize: sessionSummarizer({
             services: { active, usageLedger, crypto },
             rootSessionId: sessionId,
             selection,
@@ -2229,6 +2183,10 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           yield* repeatGuardHook,
           ...gate,
           children.hook,
+          // Before the notifications: the suggestions are for the user's message they follow.
+          ...(reportSource !== null || tools.length === 0
+            ? []
+            : [suggestions.hookFor(project, sessionId)]),
           notifications.hookFor(sessionId, runId),
           toldDispatches.hookFor(sessionId, runId),
           yield* recorder.hookFor(answers),
@@ -2238,6 +2196,8 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           summaries.hookFor(sessionId),
           // Last to choose the history sent to the model; only retained local images are inlined.
           compacting.hook,
+          // After compaction: the memo is shown at the end of every request, never left out.
+          memos.hookFor(sessionId),
           yield* modelImagesHook(attachments),
           contextUsageHook({
             windowTokens: Effect.sync(window),
@@ -2292,7 +2252,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
             source: runModel.source,
             system: promptLayout(standingPrompts, situation.prompts, [
               ...(holdsImages ? [attachmentInstructions] : []),
-              ...(!workflowReadOnly ? [subagentInstructions] : []),
+              subagentInstructions,
             ]),
             tools: runTools.value,
             providerTools: providerTools.map(({ modelTool }) => modelTool),

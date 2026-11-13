@@ -29,6 +29,10 @@ export const NodeKind = Schema.Literals([
   "tool_result",
   "file_observation",
   "topic",
+  /** An entry of an agent session's progress note; it cites its evidence and may supersede an earlier one. */
+  "note",
+  /** A version of a session's Plan: where a card session's instructions come from. */
+  "plan",
 ]);
 export type NodeKind = typeof NodeKind.Type;
 
@@ -56,6 +60,18 @@ export const NodeDetail = Schema.Struct({
   memoryCandidateId: Schema.optional(Schema.String),
   /** User message whose turn authorized the promotion disposition. */
   authorizedByUserNodeId: Schema.optional(Schema.String),
+  /** plan: the Plan version this node holds. */
+  planVersion: Schema.optional(Schema.Int),
+  /**
+   * plan: the board revision that first saved this version. A new Goal numbers its Plan from 1
+   * again, so the version alone does not name one Plan.
+   */
+  planRevisionId: Schema.optional(Schema.Int),
+  /**
+   * note: what the progress memo entry is. `removed` takes an earlier entry out of the memo; the
+   * entry it supersedes stays as it was.
+   */
+  memo: Schema.optional(Schema.Literals(["found", "done", "tried", "open", "removed"])),
 });
 export type NodeDetail = typeof NodeDetail.Type;
 
@@ -84,6 +100,11 @@ export interface NewNode {
   readonly links?: readonly NodeLink[];
   /** Files or URLs this node refers to. */
   readonly refs?: readonly string[];
+  /**
+   * False for a node written apart from the conversation's flow, like a Plan version recorded when
+   * a card first needs it: it gets no `next` edge from the session's latest node.
+   */
+  readonly inFlow?: boolean;
 }
 
 /** A window of a node's original text. Offsets are UTF-16 code units, like JavaScript strings. */
@@ -300,9 +321,10 @@ const make = Effect.gen(function* () {
     stored(
       Effect.gen(function* () {
         const createdAt = DateTime.formatIso(yield* DateTime.now);
-        const previous = isTruthy(input.sessionId)
-          ? idOf(yield* lastInSession(input.sessionId))
-          : Option.none();
+        const previous =
+          isTruthy(input.sessionId) && input.inFlow !== false
+            ? idOf(yield* lastInSession(input.sessionId))
+            : Option.none();
         const row = {
           id: yield* crypto.uuidV4(),
           project_id: input.projectId,
@@ -340,9 +362,9 @@ const make = Effect.gen(function* () {
         yield* Effect.forEach(
           input.links ?? [],
           (declared) =>
-            declared.kind === "reply"
-              ? link(node.id, declared.nodeId, "reply", createdAt)
-              : link(declared.nodeId, node.id, declared.kind, createdAt),
+            declared.kind === "calls" || declared.kind === "returns"
+              ? link(declared.nodeId, node.id, declared.kind, createdAt)
+              : link(node.id, declared.nodeId, declared.kind, createdAt),
           { discard: true },
         );
         yield* Effect.forEach(

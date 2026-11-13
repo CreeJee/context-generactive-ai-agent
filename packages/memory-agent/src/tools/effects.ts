@@ -23,6 +23,7 @@ export const builtinToolEffects = {
   delete_outside_file: "effectful",
   save_code_skill: "effectful",
   run_skill: "effectful",
+  find_skill: "read",
   read_skill: "read",
   // A program may call any of the run's effectful tools.
   run_code: "effectful",
@@ -34,13 +35,15 @@ export const builtinToolEffects = {
   cancel_background_task: "effectful",
   run_subagent: "effectful",
   resume_subagent: "effectful",
-  read_subagent_tool_result: "read",
   get_subagent_reports: "read",
+  // Writes the session's progress memo, a memory record.
+  update_memo: "effectful",
   // Report-session evidence tools only perform scoped SELECTs and redaction.
   list_report_evidence: "read",
   read_report_item: "read",
   start_new_goal: "effectful",
   update_goal: "effectful",
+  edit_goal: "effectful",
   update_plan: "effectful",
   edit_plan: "effectful",
   close_plan: "effectful",
@@ -58,6 +61,8 @@ export const builtinToolEffects = {
 const retiredToolEffects = {
   // Replaced by get_subagent_reports with one attempt.
   get_subagent_report: "read",
+  // Replaced by read_tool_result: a subagent's session is recorded in memory like any other.
+  read_subagent_tool_result: "read",
   // Replaced by save_code_skill, which also saves ts skills.
   save_shell_skill: "effectful",
   // Replaced by completion notifications and their follow-up; it only read status.
