@@ -2215,6 +2215,12 @@
 - 배경: 0.1.0 발행 때 smoke의 낡은 기대값 하나가 두 플랫폼 업로드를 모두 막았다.
 - 빌드·압축 단계는 두 파일에 같은 내용으로 둔다. 한쪽을 고치면 다른 쪽도 맞춘다.
 
+### React Router typegen 산출물은 워크트리마다 스킬로 재생성 (2026-11-13)
+
+- apps/agent의 route module 타입(`import type { Route } from "./+types/*"`)은 `react-router typegen`이 `.react-router/` 아래에 만드는 gitignored 로컬 빌드 산물이다. 저장소에 없으므로 새 checkout이나 검증 워크트리에서는 `vp check`(tsc) 전에 다시 생성해야 하고, 없으면 tsc가 그 import를 TS2307로 실패한다.
+- 설치된 React Router 8.4.0은 라우트 타입을 선언 파일이 아니라 `.ts`로 앱 디렉터리 구조를 미러링해 쓴다: `.react-router/types/app/+types/<route>.ts`와 요약 `.react-router/types/+routes.ts`, 그리고 `.react-router/types/+server-build.d.ts`. 이전 버전의 `.react-router/types/+types/root.d.ts` 같은 배치는 이 버전의 산출물이 아니다. `tsconfig.json`의 `include`(`.react-router/types/**/*`)와 `rootDirs`는 이미 이 배치를 가리키므로 설정 변경은 없다.
+- 재생성은 저장한 코드 스킬 `react-router-typegen`(apps/agent에서 `react-router typegen`을 돌리고 산출물을 나열한다)으로 한다. dev 서버와 `vp run agent#typecheck`도 같은 명령을 돌리므로 산출물 형태가 바뀌면 스킬과 typecheck 태스크를 함께 맞춘다.
+
 ## 테스트
 
 ### 테스트의 고정 대기 줄이기 (2026-09-29)
@@ -4698,6 +4704,19 @@
   - 패키지 함수의 경계(압축 원본 lookup, 리포트 근거 위치, 실패 span 조회 등)도 `HashMap`·`HashSet`으로 주고받고 `HashMap.get`의 `Option`으로 읽는다.
   - 예외는 소스 주석이 아니라 `vite.config.ts`의 파일 override로 둔다. 지금은 참조 동일성으로 방문한 스키마 노드를 세는 `tools/input-repair.ts`와, native `ReadonlySet` 타입인 `Logger.CurrentLoggers`에 넣는 테스트 세 개다.
   - `apps/agent`는 React prop이 native `ReadonlySet`을 받는 자리가 있어 이번 규칙 범위 밖이다.
+
+## 가져오기 배치는 linked worktree 안의 기록되지 않은 폴더를 그대로 둔다 (2026-11-09)
+
+- 계기: git linked worktree 안에서 만든 임시 폴더(예: 테스트가 `node_modules/.vp-tmp` 아래에 만든 fixture)를 cwd로 기록한 대화를 가져오면 `Projects.add`가 `not_found`로 거부됐다. `mainCheckout`은 `git rev-parse --show-toplevel --git-dir --git-common-dir`로 cwd가 linked worktree에 있음을 확인하고 `메인 체크아웃 + relative(top, real)`로 옮기는데, worktree 안의 기록되지 않은 폴더는 메인 체크아웃에 같은 자리가 없어 옮겨진 경로가 실제로 존재하지 않았다. `resolve`는 `firstSuccessOf`로 첫 후보를 채택하므로 `fs.exists` 폴백(`asRecorded`)까지 가지 못했다.
+- 결정: `mainCheckout`의 매핑은 옮겨진 경로가 실제로 존재할 때만 채택한다(`fs.exists`). 존재하지 않으면 그 자리는 none이 되고, 배치는 기록된 cwd를 그대로 쓴다. 실제 worktree 대화(메인 체크아웃에 상응하는 자리가 있는)는 전과 같이 저장소 프로젝트로 들어간다.
+- 검증: `tests/cli/import.test.ts`("imports a conversation the app never saw and finds it again")가 worktree 체크아웃에서 통과한다. 같은 원인으로 `src/kanban/git-worktrees.test.ts`의 "asks for sequential execution when the project is not a git repository"는 여전히 worktree 환경(저장소 안의 TMPDIR)에서 `UnsafeWorktreeBase`로 실패하는데, 이는 배치와 무관한 kanban 검사(작업 기지가 저장소 안에 있으면 거부)의 정상 동작이며 테스트 fixture가 저장소 안에 놓이는 환경 문제다.
+
+## 임포트 배치: 매핑 경로가 갈 곳이 없으면 기록된 cwd로 되돌린다 (2026-11-10)
+
+- 증상: 이 저장소의 카드 워크트리(메인 체크아웃의 링크드 git 워크트리)에서 임포트 회차를 돌리면 모든 기록이 `skipped not_found`로 남고 written 0·failed 0이었다. 테스트 임시 폴더(`node_modules/.vp-tmp` 아래)도 같은 링크드 워크트리 안에 생기므로, 10/17 결정의 1번 규칙이 그 cwd를 메인 체크아웃의 같은 상대 경로로 매핑했고, 그 경로는 메인에 없어 `projects.add`가 `ProjectRootRejected(not_found)`로 거부했다. 메인 체크아웃에서는 cwd가 링크드 워크트리가 아니라 매핑이 발동하지 않아 같은 테스트가 통과했다.
+- 매핑을 존재 여부만으로 끊으면 다른 결함이 생긴다. 진짜 워크트리의 대화는 워크트리에서만 만든 하위 폴더(`apps` 등)를 가리키므로 메인 체크아웃에 그 경로가 없는 게 정상이고, 등록된 저장소 프로젝트가 그 경로를 이미 품고 있어 세션은 거기로 간다. 존재 검사로 매핑을 끊으면 그 대화가 워크트리 폴더를 별도 프로젝트로 등록해 버린다(`tests/memory/imports.test.ts`의 워크트리 케이스로 확인).
+- 결정(`imports/checkouts.ts`): 링크드 워크트리 매핑은 매핑된 경로가 메인 체크아웃에 실제로 있거나, 그 경로가 이번 회차의 등록된 프로젝트 루트 하나 안에 있을 때만 쓴다. 둘 다 아니면 매핑을 내지 않고 기존 전략(fs.exists → 기록된 cwd)으로 넘어간다. 폴더가 있는 임시 폴더는 기록된 그대로 등록되고(메인 체크아웃과 같은 결과), 진짜 워크트리 대화는 저장소 프로젝트로 향한다. 세션 생성·프로젝트 등록·잠금 로직은 그대로다.
+- 이 규칙은 git이 링크드 워크트리라고 증명한 경우에만 작동하므로, 이름이 닮은 폴더를 합치는 일은 여전히 없다. 등록된 저장소의 워크트리를 찾는 4번 규칙(holdsOnly 상위 폴더)과 독립이다.
 
 ## 앱 문구는 copy.ts 카탈로그에 두고 결정론적으로 검사한다 (2026-11-10)
 
