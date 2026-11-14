@@ -64,6 +64,14 @@ function createAgentRuntime(): AgentRuntime {
 /** The single memory-agent runtime of this server process. Server-only. */
 export const agent = createAgentRuntime();
 
+/**
+ * Starts building the agent's services now, so the first request does not wait for all of it.
+ * A failed build is not reported here: the first request gets that same failure.
+ */
+export function startAgent(): void {
+  agent.runFork(Effect.void);
+}
+
 /** The backend owner's Scope disposes this exact runtime from the server build. */
 export function disposeAgent(): Promise<void> {
   stopAllCommands();
