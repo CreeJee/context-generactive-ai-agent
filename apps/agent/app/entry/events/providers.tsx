@@ -23,13 +23,14 @@ function useScopedEvents(
     const invalidations = createEventInvalidator(
       (queryKey) => void queryClient.invalidateQueries({ queryKey }),
       readyKey,
+      null,
     );
     const stop = new AbortController();
     Effect.runFork(
       appEvents({
         url,
         onChanged: (event) => invalidations.changed(event),
-        onReady: (event) => invalidations.ready(event.revision),
+        onReady: (event) => invalidations.ready(event),
         onStatus,
       }),
       { signal: stop.signal },

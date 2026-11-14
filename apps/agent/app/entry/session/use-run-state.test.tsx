@@ -201,6 +201,7 @@ describe("durable workflow refresh", () => {
             void client.invalidateQueries({ queryKey: key });
           },
           appQueryKeys.session.root(projectId, sessionId),
+          null,
         );
         try {
           yield* sdkCall(() => vi.advanceTimersByTimeAsync(0));
