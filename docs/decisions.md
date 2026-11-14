@@ -4784,6 +4784,9 @@
 - pnpm 보정(2026-11-12, 사용자 결정): pnpm은 `pnpm install --prefer-offline --frozen-lockfile --ignore-scripts`로 설치한다. 위 "네트워크를 쓰지 않는다"를 pnpm에 한해 대체한다. npm은 그대로 `--offline`이다.
   - 계기: web 저장소의 카드 S17에서 설치가 `ERR_PNPM_NO_OFFLINE_META`로 실패했다. pnpm 12는 `--frozen-lockfile`이어도 lockfile의 모든 항목(1939개)을 공급망 정책으로 검사한다. 검사에는 패키지 메타데이터가 필요한데, 오프라인에서는 메타데이터 캐시에서만 읽는다. 캐시에는 22개만 있었다. store에 패키지가 모두 있어도 실패한다. 11-11에 성공한 것은 그때 캐시가 차 있었기 때문으로 본다.
   - 같은 lockfile 사본에서 `--config.minimum-release-age=0`을 더해도 GitHub registry 패키지의 메타데이터가 없어 실패했다. `--prefer-offline`은 5.6초에 성공했다. 패키지는 store에서 가져오고, 캐시에 없는 메타데이터만 받는다. 버전은 여전히 lockfile이 고정한다.
+- 무시 파일 복사 보정(2026-11-14, 사용자 승인): 설치 뒤에 저장소 맨 위 `.worktreeinclude`(gitignore 문법, Claude Code가 worktree에 쓰는 것과 같은 파일)가 이름 붙인 파일 중 git이 무시하는 것만 사용자 checkout에서 복사한다. 폴더는 파일 하나씩 복사하고, 자격 증명으로 보이는 파일(`isCredentialPath`)은 폴더 안에 있어도 복사하지 않는다. 복사 실패는 설치처럼 로그만 남기고 카드는 그대로 시작한다.
+  - 계기: 세션 `cc6157a4`의 Goal은 worktree마다 `--ignore-scripts` 설치로 빠진 turbovec 네이티브 모듈을 다시 빌드했고(라운드당 1~3분, 합계 약 8분), React Router typegen 산출물이 없어 검사가 실패했다.
+  - 이 저장소의 `.worktreeinclude`는 `packages/turbovec/memory-turbovec.node`와 `apps/agent/.react-router/`를 적는다. 카드가 Rust 코드를 바꾸면 카드가 다시 빌드한다.
 
 ## 실시간 변경 연결이 끊기면 화면 위에 다시 연결하는 중이라고 알린다 (2026-11-11)
 
@@ -5301,3 +5304,53 @@
 - 환경 복원 기록: 카드 worktree에는 gitignore 대상 환경물이 없어 처음 검사가 환경 오류로 가득했다. ① wording(content)이 Kiwi 형태소 모델(88MB)을 github release에서 받지 못해 unchecked를 냈다(샌드박스가 `github.com:443` 아웃바운드를 막아서다) — 메인 체크아웃의 `node_modules/.cache/wording/kiwi-0.24.1`(104MB)을 worktree로 복사하니 사라져 귀속이 확인됐다. ② `.react-router` 라우트 타입 부재의 TS2307 다수 — `react-router typegen`으로 생성. ③ 위의 네이티브 애드온 빌드. 이 세 가지는 카드 worktree마다 다시 필요하다.
 - 수리: `card-S8-findings.md`의 연속 줄 들여쓰기를 포맷 규칙에 맞게 고쳤다(2칸→4칸, 문서 포맷뿐). 검증을 통과한 코드는 재작성하지 않았다.
 - 판정: 머지 통합 상태는 정상이고 검증 재실행 요건을 갖췄다. NotFinished는 중단의 결과일 뿐 코드 결함의 증거가 아니다.
+
+## 인자만 바꿔 같은 실패를 되풀이하는 도구 호출도 막는다 (2026-11-14)
+
+- 계기: 사이드바 정리 Goal(세션 `cc6157a4`)의 검증이 오래 걸렸다. 서브에이전트 스레드를 재 보니 도구 실행은 약 99분이고, 나머지 대부분은 모델 차례(약 5,200회)였다. s5 카드는 `i18n-extract`를 엉터리 플래그로 바꿔 가며 825번 연달아 실패했고, Goal 레벨 검사는 `update_memo`를 같은 근거 오류로 수천 번 되풀이했다. 반복 감지는 인자까지 같은 호출만 셌다.
+- 결정(사용자 승인): 한 도구가 인자와 상관없이 같은 방식으로 20번 연달아 실패하면, 다음 호출을 한 번 거절하고 이유를 알린다. 거절 뒤에 또 거절되면 run을 `repeated_tool_call`로 멈춘다. 다른 도구 호출이 끼면 세기를 새로 시작한다.
+  - 같은 실패: 명령은 상태·종료 코드·stdout·stderr(명령줄 제외), `error`를 담은 결과는 결과 전체, 실패한 호출은 메시지로 비교하고, 숫자(pid·시각·번호)는 빼고 본다.
+  - 20의 근거: 지금까지의 모든 스레드에서 정상 작업의 같은 도구·같은 실패 연속은 최대 11번이었고, 멈춘 루프는 241번 이상이었다.
+
+## wording 검사의 Kiwi 모델은 사용자 캐시 폴더 한 곳에 둔다 (2026-11-14)
+
+- 계기: 모델은 `node_modules/.cache/wording`에 받았다. 카드 worktree는 `node_modules`를 새로 설치하므로 모델이 없고, 샌드박스는 GitHub를 막아 받지도 못했다. 세션 `cc6157a4`의 검증은 라운드마다 89~116건의 같은 다운로드 실패를 내고, 검증자가 그것을 매번 환경 오류로 다시 분류했다.
+- 결정(사용자 승인): 모델을 사용자 캐시 폴더(`$XDG_CACHE_HOME`, 없으면 `~/.cache`)의 `context-generactive-agent/wording/kiwi-<version>`에 둔다. 모든 checkout과 worktree가 한 벌을 읽는다. 샌드박스 안에서는 네트워크가 막혀 받지 못하지만, 사용자 쪽 `vp check`(커밋 hook 포함)가 한 번 받아 두면 worktree는 그것을 읽는다. 받기·검증·풀기 방식은 그대로다.
+
+## 호환 모델 선택은 엔드포인트 계정까지 담는다 (2026-11-14)
+
+- 계기: 호환(로컬 LLM) 계정은 여러 개 등록할 수 있는데, 검증자 같은 역할 모델 칸은 "OpenAI 호환" 하나만 보여 줬다. 그 공급자는 하단 전환기에서 선택된 계정만 가리켰고, `ModelSelection`에도 계정 자리가 없었다. 역할 모델을 호환 모델로 저장한 뒤 선택된 계정을 바꾸면 그 역할도 다른 엔드포인트로 돌았다.
+- 결정(사용자 승인):
+  - `ModelSelection`은 구독 선택(`openai`·`anthropic`)과 호환 선택(`openai-compatible`, `account` 필수)의 유니언이다. 호환 선택의 모델 목록·이미지 입력·도구 호출·runtime은 그 선택이 적은 계정의 것을 쓴다(`ProviderRegistry.configurationOf`·`runtime(selection)`).
+  - 역할 모델과 skill router 모델 칸은 구독 공급자와 호환 계정을 하나씩 따로 보여 준다(계정은 사용자가 붙인 이름으로). `/api/models`는 호환 공급자에 `account`를 받아 그 계정의 목록을 준다.
+  - 이번에는 전역 선택(채팅 모델)을 바꾸지 않는다. 설정 파일에는 계속 공급자·모델·추론 단계만 저장하고, 계정은 `compatibleAccounts.selected`를 따른다. 읽을 때(`models.selected`) 그 계정을 `account`로 채운다.
+  - 역할 모델 설정은 0.1.4 이후에 생겨 릴리스된 적이 없으므로, 계정 없이 저장된 호환 역할 모델을 읽는 호환 처리는 두지 않는다.
+- 남은 일: 전역 선택도 계정을 담고 `compatibleAccounts.selected`를 없애는 것.
+
+## 호스트 명령은 접근 수준을 정해 `run_command`로 실행한다 (2026-11-14)
+
+- 계기: 호스트 명령을 실행하는 길이 스킬 저장뿐이라, 한 번 쓰는 명령도 이름 붙은 스킬이 됐다. 사용자 DB를 읽어 확인했다.
+  - 2026-11-12부터 정식 스킬이 87개 생겼다(이 프로젝트 41개). git 조회만 15개 이상이다(`git-log`, `git-merge-base`, `git-show-file`, `git-show-files`, `git-branch-diff`, `git-branch-diff-full` 등).
+  - 남은 후보 316개 중 212개는 딱 한 번 실행됐다.
+  - 인자를 그대로 실행하는 스킬(`sh-shell`: `"$@"`, `run-shell-script`: `sh "$SCRIPT"`)도 정식이 됐다. 한 번 승인되면 어떤 명령이든 묻지 않고 실행한다.
+  - 검토 호출 791건 중 779건은 `GLM-5.3-Flash-NVFP4`였다. 나머지 12건(`claude-opus-5`, `claude-opus-5-5`)도 git 한 줄 스킬을 올렸다. 그래서 검토 모델이 아니라 구조의 문제로 봤다.
+- 사용자 조건: 셸을 다 열면 에이전트가 셸만 쓴다. 닫고 필요한 것만 스킬로 만들게 하면 지금처럼 된다. 명령 실행은 안전해야 한다.
+- 결정(사용자: "그렇게 해보자"): 명령을 실행해도 되는지를 저장된 이름이 아니라 그 명령이 바꿀 수 있는 범위로 정하고, 범위는 샌드박스가 강제한다. 도구 `run_command(script, access, network?, workdir?, timeoutSeconds?, yieldMs?, reason?)`를 둔다. 스크립트는 저장하지 않고 한 번 실행한다.
+  - `access: "read"`: 승인도 권한 검토도 없이 실행한다. 샌드박스는 임시 폴더 밖에 쓰지 못하게 하고 네트워크를 주지 않는다. 사용자 것을 바꿀 수 없으므로 승인할 대상이 없다. 스크립트 문자열을 해석해 안전을 판단하지 않는다. 수준을 낮게 잘못 적어도 샌드박스가 쓰기를 막고 `<sandbox_violations>`로 알린다.
+  - `access: "write"`: `save_code_skill`과 같은 승인을 호출마다 받는다(ask는 사용자, auto는 일상 명령 빠른 경로와 검토, full은 바로). sh 스킬과 같은 샌드박스에서 돌고 `network`의 호스트에만 접속한다.
+  - 스크립트의 모든 단계가 내장 도구로 대체되는 프로그램(`ls`, `cat`, `grep`, `find`, `rm` 등)으로 시작하면 두 수준 모두 `builtin_overlap`으로 거부한다. 2026-10-14에 `run_shell`을 없앤 목적 중 "막연한 grep·rg·ls 호출을 없앤다"는 이것으로 유지한다.
+  - 스킬은 쓰기 접근에서 인자를 바꿔 다시 돌릴 프로그램(테스트, 빌드, 설치)으로 남는다. 한 번 승인하고 다시 묻지 않는 것이 스킬의 값이다. 읽기 전용 git 명령은 스킬이 아니다.
+- 처음 제안한 안에서 바뀐 것: "생성물 쓰기"(git이 무시하는 폴더에만 쓰고 승인 없이 실행) 수준은 두지 않았다. `srt`로 확인한 결과다.
+  - 프로젝트에 쓰지 못해도 `git status`, `git log`, `git diff`는 돈다.
+  - 무시 폴더만 쓰기 허용하면 vitest는 돌지만, tsc는 패키지 루트의 무시 파일 `tsconfig.tsbuildinfo`를 쓰지 못해 실패한다. 무시되는 것이 폴더만은 아니다.
+  - 무시 폴더에는 git hook 폴더(`.vite-hooks/_`, `core.hooksPath`)와 다른 worktree(`.claude/worktrees`)가 있다. `node_modules/.bin`과 빌드 산출물은 나중에 샌드박스 밖에서 실행되는 코드다. 승인 없는 명령이 거기에 쓸 수 있으면 샌드박스를 벗어나는 길이 된다.
+  - 그래서 승인 없는 수준은 남는 것을 쓰지 못한다. 임시 폴더만 쓰고, 홈의 패키지 캐시도 쓰지 못한다.
+  - 임시 폴더만 쓰기 허용하면 vitest는 `node_modules/.vite-temp`를 쓰지 못해 실패한다. 테스트·typecheck·빌드는 쓰기 접근이다.
+- 읽기 접근의 비밀 파일: 승인 없는 스크립트가 `.env`를 읽으면 그 내용이 대화에 들어간다. 파일 도구는 그런 파일을 읽지 못한다(`isCredentialPath`). 읽기 접근 샌드박스도 run의 root와 사용자 프로젝트 폴더 아래에서 같은 이름을 읽지 못하게 한다. 같은 목록에서 만든 glob(`credentialNameGlobs`)을 읽기 금지 규칙으로 준다. 쓰기 접근은 지금처럼 프로젝트의 `.env`를 읽는다(테스트가 쓴다).
+- 카드: 카드 에이전트는 `run_command`를 받는다. 이것으로 "…검토를 통과한 것만 정식 스킬로 올린다 (2026-11-12)"의 열린 항목 "카드에 명령 도구를 직접 줄지"를 닫는다. 범위를 Goal 시작 때 정하지 않고 호출의 접근 수준과 샌드박스로 정한다. 검증자는 받지 않는다. 아무것도 바꾸지 않는다는 규칙 때문이고, 읽기 접근만 주는 것은 따로 정한다.
+- 대체하는 결정: "`run_shell`을 셸 스킬로 바꿈 (2026-10-14)"의 "호스트 명령은 프로젝트 셸 스킬로만 실행한다".
+- 확인: `tests/run-command.test.ts`(읽기 접근이 프로젝트를 읽되 쓰지 못하고 `.env`·`config/Aws-Credentials.json`을 읽지 못함, 쓰기 접근이 프로젝트를 바꿈, 읽기 호출만 승인 없이 감, 내장 도구 겹침과 읽기 접근의 `network` 거부), `tests/path-policy.test.ts`(읽기 접근 정책), `src/permissions/classifier.test.ts`(`run_command`의 일상 명령 빠른 경로).
+- 하지 않은 것:
+  - 이미 정식이 된 `sh-shell`·`run-shell-script`를 내리는 것, 인자를 프로그램으로 실행하는 스크립트의 저장 거부, 스킬 검토 기준.
+  - 출력 전체를 파일에 두고 끝부분만 돌려주는 것. 지금은 스트림마다 앞 2KiB와 뒤 14KiB만 남긴다.
+  - Linux에서 읽기 금지 glob을 펼치는 시간. srt는 Linux에서 명령을 감쌀 때 폴더를 걸어 있는 경로로 펼친다. 큰 프로젝트에서 재지 않았다.
