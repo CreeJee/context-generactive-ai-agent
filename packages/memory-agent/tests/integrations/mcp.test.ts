@@ -215,16 +215,46 @@ testAgent()("MCP servers of a project", (it) => {
   );
 
   it.effect(
-    "a changed configuration lists the server again",
+    "a changed configuration runs the new connection's tools without listing them again",
     () =>
       Effect.gen(function* () {
-        const { servers, project, fake, entry, listLog, listing } = yield* listChangedProject;
+        const { servers, project, fake, entry, listLog } = yield* listChangedProject;
         yield* servers.runTools(project);
         yield* writeJson(fake.config, {
           mcpServers: { fake: entry({ FAKE_MCP_TOKEN: "another" }) },
         });
         yield* servers.setTrusted(project, "project", "fake", true);
-        expect((yield* lines(listLog)).length).toBeGreaterThan(listing);
+        const listed = (yield* lines(listLog)).length;
+        const where = (yield* servers.runTools(project)).tools.find(
+          (tool) => tool.tool.name === mcpToolName("fake", "where"),
+        );
+        const call = yield* Effect.flatMap(Effect.fromNullishOr(where), (tool) => tool.prepare({}));
+        // The tool belongs to the connection the new configuration started, not to the old kept list.
+        expect(yield* call({ toolCallId: "call-where" })).toMatchObject({ token: "another" });
+        expect(yield* lines(listLog)).toHaveLength(listed);
+      }),
+    serverStartTimeout,
+  );
+
+  it.effect(
+    "a kept list is dropped when its server process ends",
+    () =>
+      Effect.gen(function* () {
+        const { servers, project, fake } = yield* listChangedProject;
+        expect((yield* servers.runTools(project)).tools.map((tool) => tool.tool.name)).toContain(
+          mcpToolName("fake", "echo"),
+        );
+        // The last start is the session. The first is the SDK's protocol check, already stopped.
+        const pid = Number((yield* lines(fake.log)).at(-1)?.split(" ")[1]);
+        process.kill(pid);
+        yield* until(() => !processAlive(pid), "the MCP server process to end");
+        // The close reaches the client a moment after the process ends.
+        const dropped = Effect.gen(function* () {
+          const { tools } = yield* servers.runTools(project);
+          const { servers: shown } = yield* servers.overview(project);
+          return tools.length === 0 && shown[0]?.state._tag === "failed";
+        });
+        yield* waitUntil(dropped, "the ended server's kept tools to be dropped", 6_000);
       }),
     serverStartTimeout,
   );
