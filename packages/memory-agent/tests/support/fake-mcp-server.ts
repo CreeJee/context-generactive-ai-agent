@@ -20,14 +20,21 @@ await Effect.runPromise(
       );
       // A spec 2025 task tool, `later`, which answers once its task ends.
       const tasks = yield* Config.Boolean("FAKE_MCP_TASKS").pipe(Config.withDefault(false));
+      // Declares `tools.listChanged`, and adds a tool, `change`, which tells the client its tools changed.
+      const listChanged = yield* Config.Boolean("FAKE_MCP_LIST_CHANGED").pipe(
+        Config.withDefault(false),
+      );
       if (isTruthy(startLog))
         yield* fs.writeFileString(startLog, "start " + process.pid + "\n", { flag: "a" });
       const server = new Server(
         { name: "fake", version: "1.0.0" },
         {
           capabilities: tasks
-            ? { tools: {}, tasks: { requests: { tools: { call: {} } } } }
-            : { tools: {} },
+            ? {
+                tools: listChanged ? { listChanged: true } : {},
+                tasks: { requests: { tools: { call: {} } } },
+              }
+            : { tools: listChanged ? { listChanged: true } : {} },
           instructions: "Call echo to repeat text back.",
         },
       );
@@ -71,6 +78,15 @@ await Effect.runPromise(
                   inputSchema: { type: "object", properties: {} },
                   annotations: { readOnlyHint: true },
                 },
+                ...(listChanged
+                  ? [
+                      {
+                        name: "change",
+                        description: "Tells the client the tools changed.",
+                        inputSchema: { type: "object" as const, properties: {} },
+                      },
+                    ]
+                  : []),
                 ...(tasks
                   ? [
                       {
@@ -93,6 +109,13 @@ await Effect.runPromise(
             switch (request.params.name) {
               case "later":
                 return { task: task("working"), content: [] };
+              case "change":
+                // On stdio the notice is written before this answer, so it is handled by then.
+                yield* Effect.tryPromise({
+                  try: () => server.sendToolListChanged(),
+                  catch: (cause) => new Cause.UnknownError(cause),
+                });
+                return { content: [{ type: "text", text: "changed" }] };
               case "echo":
                 return {
                   content: [

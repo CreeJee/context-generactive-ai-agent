@@ -125,6 +125,29 @@ const stubEnv = (values: Record<string, string>) =>
     () => Effect.sync(() => vi.unstubAllEnvs()),
   );
 
+/**
+ * A trusted project whose fake server declares `tools.listChanged`, with the list requests the
+ * trust already made. Later runs are counted against it.
+ */
+const listChangedProject = Effect.gen(function* () {
+  const path = yield* Path.Path;
+  const servers = yield* McpServers;
+  const { project, fake } = yield* freshProject;
+  const listLog = path.join(project.root, "mcp-lists.log");
+  const entry = (extraEnv: Record<string, string> = {}) =>
+    fake.entry({ FAKE_MCP_LIST_CHANGED: "true", FAKE_MCP_LIST_LOG: listLog, ...extraEnv });
+  yield* writeJson(fake.config, { mcpServers: { fake: entry() } });
+  yield* servers.setTrusted(project, "project", "fake", true);
+  return {
+    servers,
+    project,
+    fake,
+    entry,
+    listLog,
+    listing: (yield* lines(listLog)).length,
+  };
+});
+
 testAgent()("MCP servers of a project", (it) => {
   it.effect(
     "concurrent discovery shares one listing",
@@ -150,6 +173,58 @@ testAgent()("MCP servers of a project", (it) => {
           right.tools.map((tool) => tool.tool.name),
         );
         expect(yield* lines(listLog)).toHaveLength(2 * listing);
+      }),
+    serverStartTimeout,
+  );
+
+  it.effect(
+    "a server that declares tool changes is not listed again on each run",
+    () =>
+      Effect.gen(function* () {
+        const { servers, project, listLog, listing } = yield* listChangedProject;
+        const first = yield* servers.runTools(project);
+        const second = yield* servers.runTools(project);
+        expect(yield* lines(listLog)).toHaveLength(listing);
+        expect(first.tools.map((tool) => tool.tool.name)).toEqual(
+          second.tools.map((tool) => tool.tool.name),
+        );
+      }),
+    serverStartTimeout,
+  );
+
+  it.effect(
+    "a run lists again once the server says its tools changed",
+    () =>
+      Effect.gen(function* () {
+        const { servers, project, listLog, listing } = yield* listChangedProject;
+        const change = Effect.fromNullishOr(
+          (yield* servers.runTools(project)).tools.find(
+            (tool) => tool.tool.name === mcpToolName("fake", "change"),
+          ),
+        );
+        yield* change.pipe(
+          Effect.flatMap((tool) => tool.prepare({})),
+          Effect.flatMap((call) => call({ toolCallId: "call-change" })),
+        );
+        yield* servers.runTools(project);
+        expect(yield* lines(listLog)).toHaveLength(2 * listing);
+        yield* servers.runTools(project);
+        expect(yield* lines(listLog)).toHaveLength(2 * listing);
+      }),
+    serverStartTimeout,
+  );
+
+  it.effect(
+    "a changed configuration lists the server again",
+    () =>
+      Effect.gen(function* () {
+        const { servers, project, fake, entry, listLog, listing } = yield* listChangedProject;
+        yield* servers.runTools(project);
+        yield* writeJson(fake.config, {
+          mcpServers: { fake: entry({ FAKE_MCP_TOKEN: "another" }) },
+        });
+        yield* servers.setTrusted(project, "project", "fake", true);
+        expect((yield* lines(listLog)).length).toBeGreaterThan(listing);
       }),
     serverStartTimeout,
   );
