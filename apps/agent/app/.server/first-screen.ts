@@ -27,8 +27,9 @@ const appApi = Effect.gen(function* () {
 });
 
 /**
- * How long the page waits for the first screen. A warm server answers in milliseconds; the first
- * request after a start also builds the agent, and the page renders without waiting for that.
+ * How long the page waits for the first screen. The server starts building the agent right after
+ * it listens; a request that arrives meanwhile waits for that build, and the page renders without
+ * waiting for it.
  */
 const firstScreenDeadline = "500 millis";
 

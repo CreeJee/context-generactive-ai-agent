@@ -41,6 +41,7 @@
 - 백엔드 종료 정리는 `backendScope` finalizer에 등록하고 역순으로 실행한다. 대상은 storage lock 해제, 시그널과 `beforeExit` 리스너 제거, `disposeAgent`다. `shutdown`은 `stopping` 플래그로 한 번만 실행된다
 - `--dev-backend`일 때는 dev 스크립트가 stdin을 열어 둔다. stdin이 끝나거나 읽기가 실패하면 백엔드도 종료한다. 이때 프로젝트 폴더는 열지 않는다(`kind: none`)
 - `configureAgentBackend`는 `unpackRuntime`과 `readBuildConfig`가 끝난 뒤, `serve` 전에 호출한다. 단계가 실패하면 `closeBackend`를 먼저 실행하고 오류를 다시 던진다
+- `serve`가 listen에 성공하면 `startAgent`를 부른다. agent 서비스(DB, 워크플로, 네이티브 검색, 스케줄러) 구성을 바로 시작하게 하려는 것이다. 기다리지 않으므로 "실행 중입니다" 로그와 브라우저 열기, `/api/health` 응답은 구성이 끝나기를 기다리지 않는다. 구성이 실패해도 프로세스는 끝나지 않고, 실패는 첫 `/api` 요청이 받는다. listen에 실패한 프로세스는 `startAgent`를 부르지 않는다. `--dev-backend`도 같다
 - 개발 경계 규칙: `/api/` 아래의 변경 메서드(GET/HEAD/OPTIONS 외)는 drain 중이면 503 `backend_restarting`으로 거절한다. 제시된 buildId가 다르면 409 `backend_restart_required`로 거절한다. `/api/health`는 항상 200이다. OAuth 콜백은 별도 loopback listener를 쓰므로 이 규칙에 포함되지 않는다
 - 개발 빌드 지문 대상은 `developmentBackendWatchPaths`가 정한다. 지문에서 `.test.` 파일과 심볼릭 링크는 제외한다
 - 런타임 unpack은 `.staging-<pid>`에 쓰고 `.complete` 마커를 만든 뒤 rename으로 승격한다. 마커가 있으면 다시 풀지 않는다. 다른 16 hex 해시 폴더는 지운다
@@ -62,7 +63,7 @@
 - 프로세스: `openInBrowser`로 외부 브라우저를 띄운다(nodePlatform 사용)
 - stdio: `acp` 모드에서 stdin/stdout으로 ndJSON ACP를 주고받는다. dev-backend 모드에서는 stdin이 끝날 때까지 drain한다. 사용자 메시지는 stdout과 stderr로 출력한다
 - 환경 변수: `CONTEXT_AGENT_BUILD_ID`를 읽는다. `process.execPath`, `process.cwd()`, `process.platform`/`arch`, 홈 디렉터리도 읽는다
-- 에이전트 백엔드: `build.entry.module.configureAgentBackend`로 storageRoot·runtimeRoot·buildConfig·release를 설정하고, 종료 때 `disposeAgent`를 호출한다
+- 에이전트 백엔드: `build.entry.module.configureAgentBackend`로 storageRoot·runtimeRoot·buildConfig·release를 설정하고, listen 뒤에 `startAgent`로 구성을 시작하며(기다리지 않는다), 종료 때 `disposeAgent`를 호출한다
 - 암호: WebCrypto Ed25519 키 import·서명·검증, SHA-256 digest, `SecureRandom.uuidV4`로 runtimeInstanceId를 만든다
 
 ## Verification

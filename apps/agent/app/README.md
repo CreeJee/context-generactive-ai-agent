@@ -9,7 +9,7 @@
 - `entry.server.tsx` `default handleRequest` — React Router 서버 엔트리다. `EffectFunction.dual(5, ...)`로 `(request, status, headers, context, loadContext)` 형태와 data-last `(status, headers, context, loadContext)(request)` 형태를 모두 받는다. `renderDocument`를 `Effect.runPromise`로 실행해 `Response`를 돌려준다.
 - `handleError` — `HandleErrorFunction`의 dual 구현이다. loader/action 오류를 `[server] METHOD pathname failed`와 `Cause.pretty(Cause.die(error))`로 stderr에 남긴다. 중단된 요청이면 아무것도 하지 않는다.
 - `streamTimeout` — `5_000`(ms) 상수다. React Router가 스트림 타임아웃으로 읽고, 렌더 abort 시한은 `streamTimeout + 1_000`이다.
-- `configureAgentBackend` / `disposeAgent` — `./.server/agent.ts`에서 다시 내보내는 에이전트 백엔드 설정·정리 함수다(정의는 `.server`에 있다).
+- `configureAgentBackend` / `disposeAgent` / `startAgent` — `./.server/agent.ts`에서 다시 내보내는 에이전트 백엔드 설정·구성 시작·정리 함수다(정의는 `.server`에 있다).
 - `DocumentRenderFailed` (모듈 내부) — `Schema.TaggedError`다. `stage: "shell" | "all_ready"`와 `cause: Schema.Defect()`를 담는다. shell 렌더 실패나 `allReady` 대기 실패를 나타낸다.
 - `root.tsx` `Layout` — `<html lang="ko" suppressHydrationWarning>` 문서 골격이다. head에 `themeScript` 인라인 스크립트, `Meta`, `Links`를 두고 body를 `TooltipProvider`로 감싸며 `ScrollRestoration`, `Scripts`를 렌더링한다.
 - `root.tsx` `default App` — 루트 컴포넌트다. `QueryClient`(queries: `refetchOnReconnect: false`, `refetchOnWindowFocus: false`, `staleTime: Infinity`)를 `useState`로 한 번 만든다. `QueryClientProvider` > `NuqsAdapter`(`nuqs/adapters/react-router/v8`) > `OverlayProvider` > `Outlet` 순서로 감싼다. `useBackendRestartRequired()`가 참이면 상단 고정 `role="alert"` 새로고침 안내 배너를 띄운다.
@@ -47,7 +47,7 @@
 
 - `handleError`: `Effect.runFork(Console.error(...))`로 실패한 loader/action 요청을 stderr에 쓴다.
 - `renderDocument`: shell 렌더 뒤 React 렌더 오류를 `Console.error`로 stderr에 쓴다. `AbortSignal.timeout(6_000)` 타이머를 만든다.
-- `entry.server.tsx`: `./.server/agent.ts`의 `configureAgentBackend`, `disposeAgent`를 다시 내보내 서버 런타임에 백엔드 설정·정리 진입점을 노출한다(동작은 `.server`에 정의).
+- `entry.server.tsx`: `./.server/agent.ts`의 `configureAgentBackend`, `disposeAgent`, `startAgent`를 다시 내보내 서버 런타임에 백엔드 설정·구성 시작·정리 진입점을 노출한다(동작은 `.server`에 정의).
 - `root.tsx` `Layout`: 브라우저에서 head의 인라인 `themeScript`를 실행한다.
 - `root.tsx` `App`: 브라우저 메모리에 React Query 캐시(`QueryClient`)를 만들고, `useBackendRestartRequired` 결과에 따라 재시작 안내 배너를 띄운다.
 

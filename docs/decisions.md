@@ -5276,3 +5276,22 @@
   - 이미 정식이 된 `sh-shell`·`run-shell-script`를 내리는 것, 인자를 프로그램으로 실행하는 스크립트의 저장 거부, 스킬 검토 기준.
   - 출력 전체를 파일에 두고 끝부분만 돌려주는 것. 지금은 스트림마다 앞 2KiB와 뒤 14KiB만 남긴다.
   - Linux에서 읽기 금지 glob을 펼치는 시간. srt는 Linux에서 명령을 감쌀 때 폴더를 걸어 있는 경로로 펼친다. 큰 프로젝트에서 재지 않았다.
+
+## 백엔드는 listen 직후에 agent runtime을 만들기 시작한다 (2026-11-14)
+
+- 계기: dev를 시작한 직후의 첫 화면이 느렸다. 2026-11-13 20:24(KST) dev 시작 한 번을 측정했다(`apps/agent/build/dev-spans-5180.ndjson`과 같은 시각의 백엔드 로그).
+  - 백엔드 로그 파일이 생긴 뒤 runtime의 첫 span(`Database.make`)까지 60.1초 동안 아무 일도 없었다. runtime(DB, 워크플로, 네이티브 검색, 스케줄러)을 첫 `/api` 요청이 올 때에야 만들기 시작했기 때문이다.
+  - `Database.make`에서 첫 API handler span(`SubscriptionQuota.accounts`)까지는 5.6초였다. 그중 `NativeOwner.make`(네이티브 검색 worker 열기)가 3.57초, 벡터 정리 SQL 3개가 0.54초였다.
+  - 표본은 한 번이다. 앞선 다른 표본에서는 5.4초였다.
+- 결정: `serve`가 listen에 성공한 뒤 `startAgent`로 runtime 구성을 시작한다. `agent.runFork(Effect.void)`이고 기다리지 않는다.
+  - runtime을 늦게 만든 까닭은 순서뿐이었다. 모듈이 load된 뒤 `configureAgentBackend`가 저장소 위치를 정하므로 만들기는 그 뒤여야 한다. "첫 요청까지 미룬다"는 결정은 없었다.
+  - listen에 성공한 뒤에만 시작한다. 포트 충돌로 끝나는 프로세스가 DB를 열고 워크플로를 다시 시작하면 안 된다.
+  - listen을 구성에 묶지 않는다. `/api/health`는 지금처럼 바로 답한다. dev 스크립트의 30초 대기와 `backend_restart_required` 판정이 이것에 기대고 있다.
+  - 구성이 실패해도 프로세스를 끝내지 않는다. 첫 요청이 같은 실패를 받는다. `ManagedRuntime`이 만들기를 한 번만 하므로 시작했는지를 따로 기억하지 않는다.
+  - 모든 시작 방식에 적용한다. `--dev-backend`로 좁히지 않는다. 폴더 없이 띄운 앱도 같은 대기를 겪었고, 폴더를 주고 띄운 앱은 곧바로 `/api`를 불러 달라지는 것이 없다.
+- 달라지는 것: runtime과 함께 시작하는 백그라운드 일(가져오기 회차, 임베딩·rerank 모델 load, 중단된 워크플로와 카드 run의 재개)이 "첫 요청 때"가 아니라 "백엔드 시작 때" 돈다. 페이지를 열지 않고 백엔드만 띄워 둬도 돈다. 사용자가 2026-11-14에 이 동작이 맞다고 정했다. `Running`으로 둔 Goal은 페이지를 열지 않아도 돌아야 한다.
+- 줄지 않는 것:
+  - runtime을 만드는 시간 자체(5.6초). 백엔드가 뜨고 5초 안에 페이지를 열면 남은 만큼 기다린다. 그중 3.57초는 `NativeOwner.make`가 worker의 `Open`을 기다리는 시간이라, 이것이 구성을 막지 않게 하는 일은 메모리 검색 재설계와 함께 본다.
+  - Vite dev 서버가 첫 요청에서 모듈을 변환하는 시간(재지 않았다)과 `dev` 명령이 백엔드를 띄우기 전에 하는 빌드.
+  - runtime이 준비된 뒤 첫 요청들이 하는 느린 일(`ProjectSkills.catalog` 0.68초 두 번, `SubscriptionQuota.accounts` 1.0초 세 번).
+- 확인: 자동 테스트는 더하지 않았다. `main.ts`는 최상위 `await`로 도는 스크립트이고, 검증하려면 실제 runtime(네이티브 검색 worker, 임베딩 모델)을 만들어야 해 느리고 모델 캐시에 기댄다. `apps/agent/server/serve.test.ts`는 계속 통과한다.
