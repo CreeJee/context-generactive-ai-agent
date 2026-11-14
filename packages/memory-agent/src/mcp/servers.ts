@@ -776,7 +776,14 @@ const make = Effect.gen(function* () {
         listTools(connected.client),
         connectTimeoutMs,
         "tools/list",
-      ).pipe(Effect.withSpan("McpServers.listTools"));
+      ).pipe(
+        Effect.withSpan("McpServers.listTools", {
+          attributes: {
+            "mcp.tools.list_changed":
+              connected.client.getServerCapabilities()?.tools?.listChanged === true,
+          },
+        }),
+      );
       return (yield* isCurrent) ? yield* offered(connected, tools) : nothingDiscovered;
     }).pipe(
       // A server that fails to start or list is remembered as failed and offers no tools.
