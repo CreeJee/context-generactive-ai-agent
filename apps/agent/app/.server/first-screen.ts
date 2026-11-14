@@ -1,8 +1,8 @@
 import { type DataTag, dehydrate, QueryClient, type QueryKey } from "@tanstack/react-query";
-import { Config, Effect, ManagedRuntime, Option } from "effect";
+import { Config, Effect, ManagedRuntime, Option, Ref } from "effect";
 import { FetchHttpClient } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
-import { AppApi } from "memory-agent/app-api";
+import { AppApi, type AppSyncPoint } from "memory-agent/app-api";
 import { globalQueries } from "~/entry/queries/global";
 import { projectQueries } from "~/entry/queries/project";
 import { sessionQueries } from "~/entry/queries/session";
@@ -57,12 +57,17 @@ const apart = (branches: ReadonlyArray<Effect.Effect<unknown, unknown>>) =>
  * reach a provider, the keychain or a remote endpoint (auth, accounts, quota, models) and the
  * holder-dependent run state are left to the page. Whatever has not answered by the deadline, or
  * failed, is left out too; the page's queries then ask on their own and show any failure.
+ *
+ * It also returns the event service's sync point read just before the queries, which the page
+ * compares with the first `ready` of its event stream: a match means nothing changed since the
+ * read, so the page does not read it all again. Null when it could not be read in time.
  */
 export const firstScreen = (url: URL) =>
   loaderRuntime.runPromise(
     Effect.gen(function* () {
       const { client: app, fetch } = yield* appApi;
       const cache = new QueryClient();
+      const syncPoint = yield* Ref.make<AppSyncPoint | null>(null);
       /** Reads a query's data as its query function does and keeps it under the query's key. */
       const fill = <A extends Plain, E>(
         queryKey: DataTag<QueryKey, A, unknown>,
@@ -105,7 +110,7 @@ export const firstScreen = (url: URL) =>
         ]);
       };
 
-      yield* apart([
+      const queries = apart([
         fill(globalQueries.projects().queryKey, app.projects.list({ query: {} })).pipe(
           Effect.flatMap((projects) => {
             const wanted = url.searchParams.get("project");
@@ -118,11 +123,22 @@ export const firstScreen = (url: URL) =>
           app.projects.list({ query: { hidden: "1" } }),
         ),
         fill(globalQueries.imageSettings().queryKey, app.settings.image()),
-      ]).pipe(
+      ]);
+
+      // Read before any query, never after: a change published while the queries are read raises
+      // the revision, so the stream's first `ready` differs from this point and the page reloads.
+      // Read after them, such a change would go unnoticed. A failed read leaves it null and the
+      // queries are still filled.
+      const readSyncPoint = Effect.flatMap(app.events.syncPoint(), (point) =>
+        Ref.set(syncPoint, point),
+      );
+
+      yield* Effect.ignore(readSyncPoint).pipe(
+        Effect.andThen(queries),
         Effect.provideService(FetchHttpClient.Fetch, fetch),
         Effect.timeout(firstScreenDeadline),
         Effect.ignore,
       );
-      return dehydrate(cache);
-    }).pipe(Effect.catchCause(() => Effect.succeed(null))),
+      return { state: dehydrate(cache), syncPoint: yield* Ref.get(syncPoint) };
+    }).pipe(Effect.catchCause(() => Effect.succeed({ state: null, syncPoint: null }))),
   );

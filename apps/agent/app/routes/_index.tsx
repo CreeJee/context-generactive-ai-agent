@@ -19,8 +19,8 @@ export const shouldRevalidate: ShouldRevalidateFunction = () => false;
 
 export default function Agent({ loaderData }: Route.ComponentProps) {
   return (
-    <HydrationBoundary state={loaderData}>
-      <App />
+    <HydrationBoundary state={loaderData.state}>
+      <App syncPoint={loaderData.syncPoint} />
     </HydrationBoundary>
   );
 }

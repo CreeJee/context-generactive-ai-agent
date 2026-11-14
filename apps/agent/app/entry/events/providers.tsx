@@ -2,6 +2,7 @@ import { isTruthy } from "../../truthy.ts";
 import { Trans } from "@lingui/react/macro";
 import { useQueryClient } from "@tanstack/react-query";
 import { Effect } from "effect";
+import type { AppSyncPoint } from "memory-agent/app-api";
 import { useEffect, useState } from "react";
 import type { PropsWithChildren } from "react";
 import { Button } from "~/components/ui/button";
@@ -15,15 +16,20 @@ import { appQueryKeys } from "./query-keys";
 function useScopedEvents(
   url: string | null,
   readyKey: readonly unknown[],
+  syncPoint: AppSyncPoint | null | undefined,
   onStatus: (state: EventConnection) => void,
 ) {
   const queryClient = useQueryClient();
+  // Numbers, not the object: the loader data's identity can change without the point changing,
+  // and that must not reopen the stream.
+  const startedAt = syncPoint?.startedAt ?? null;
+  const revision = syncPoint?.revision ?? null;
   useEffect(() => {
     if (!isTruthy(url)) return;
     const invalidations = createEventInvalidator(
       (queryKey) => void queryClient.invalidateQueries({ queryKey }),
       readyKey,
-      null,
+      startedAt === null || revision === null ? null : { startedAt, revision },
     );
     const stop = new AbortController();
     Effect.runFork(
@@ -36,7 +42,7 @@ function useScopedEvents(
       { signal: stop.signal },
     );
     return () => stop.abort();
-  }, [onStatus, queryClient, readyKey, url]);
+  }, [onStatus, queryClient, readyKey, revision, startedAt, url]);
 }
 
 /**
@@ -111,9 +117,12 @@ function Banner({ children }: PropsWithChildren) {
 }
 
 /** One stream carries global, project, and session invalidations. */
-export function AppEventsProvider({ children }: PropsWithChildren) {
+export function AppEventsProvider({
+  syncPoint,
+  children,
+}: PropsWithChildren<{ readonly syncPoint?: AppSyncPoint | null }>) {
   const [connection, setConnection] = useState<EventConnection>({ _tag: "connecting" });
-  useScopedEvents("/api/events", appQueryKeys.root, setConnection);
+  useScopedEvents("/api/events", appQueryKeys.root, syncPoint, setConnection);
   return (
     <EventConnectionContext value={connection}>
       <ReconnectingBanner />

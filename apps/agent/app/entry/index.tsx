@@ -76,6 +76,7 @@ import {
   type PendingLifecycle,
   type ProviderId,
 } from "./api";
+import type { AppSyncPoint } from "memory-agent/app-api";
 import { SessionView, type SlashSupport } from "./chat/chat-panel";
 import { AppEventsProvider, SessionEventsProvider } from "./events/providers";
 import { ThemeSelect } from "./shared/theme";
@@ -161,7 +162,7 @@ function Placeholder({
   );
 }
 
-export function App() {
+export function App({ syncPoint }: { readonly syncPoint: AppSyncPoint | null }) {
   const { t } = useLingui();
   const openAIAuth = useAuthQuery("openai");
   const anthropicAuth = useAuthQuery("anthropic");
@@ -647,7 +648,7 @@ export function App() {
     .exhaustive();
 
   return (
-    <AppEventsProvider>
+    <AppEventsProvider syncPoint={syncPoint}>
       <SessionEventsProvider projectId={projectId} sessionId={sessionId}>
         <SidebarProvider className="h-dvh" style={{ "--sidebar-width": "18rem" }}>
           <Sidebar>
