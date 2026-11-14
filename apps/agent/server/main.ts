@@ -323,6 +323,8 @@ if (folderArgument === "acp") {
       )
       .then(() => process.exit(1)),
   );
+  // The page is about to ask: the agent's services start building now, not on that first request.
+  build.entry.module.startAgent();
   // Native stdout/stderr or SDK logging boundary preserves the existing output format.
   await Effect.runPromise(
     Console.log(
