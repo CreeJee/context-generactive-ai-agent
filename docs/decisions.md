@@ -5276,3 +5276,13 @@
   - 이미 정식이 된 `sh-shell`·`run-shell-script`를 내리는 것, 인자를 프로그램으로 실행하는 스크립트의 저장 거부, 스킬 검토 기준.
   - 출력 전체를 파일에 두고 끝부분만 돌려주는 것. 지금은 스트림마다 앞 2KiB와 뒤 14KiB만 남긴다.
   - Linux에서 읽기 금지 glob을 펼치는 시간. srt는 Linux에서 명령을 감쌀 때 폴더를 걸어 있는 경로로 펼친다. 큰 프로젝트에서 재지 않았다.
+
+## 첫 `ready`는 loader가 읽은 뒤로 바뀐 것이 없으면 다시 읽지 않는다 (2026-11-14)
+
+- 계기: 첫 화면이 같은 데이터를 두 번 읽는다. SSR loader가 쿼리 13종을 읽어 HTML에 싣는데, 브라우저가 `/api/events` 스트림을 열면 첫 `ready`가 `["app"]` 아래 쿼리를 모두 무효화한다. 화면에 떠 있는 쿼리가 방금 받은 값을 다시 GET으로 읽고, loader가 채우지 않은 쿼리(auth, accounts, quota, models)도 `ready`보다 먼저 마운트됐다면 한 번 더 읽는다. 코드로 확인한 것은 이 무효화 경로뿐이다.
+- 결정: loader가 쿼리를 읽기 **전에** 이벤트 서비스의 기준점을 읽어 페이지에 내려보낸다(`GET /api/events/sync-point`). 기준점은 이벤트 서비스가 시작한 시각(`startedAt`, epoch ms)과 `revision`의 쌍이다. `ready` 프레임도 같은 쌍을 싣는다. 첫 `ready`가 페이지가 가진 기준점과 같으면 다시 읽지 않는다. 다르거나 기준점이 없으면 지금처럼 전체를 다시 읽는다.
+  - 쌍으로 하는 이유: revision은 프로세스 메모리 값이라 재시작하면 0부터 다시 센다. 번호만 보면 재시작 사이에 놓친 변경을 가려내지 못한다. 시작 시각이 다르면 다른 프로세스다. uuid 대신 시각을 쓴 것은 `makeAppEvents`와 `AppEvents.layer`가 요구하는 서비스를 늘리지 않으려는 것이다(`Clock`은 기본으로 있다).
+  - 읽는 순서: 기준점을 쿼리보다 먼저 읽는다. 읽는 도중의 변경은 revision을 올리므로 첫 `ready`와 달라져 다시 읽는다. 순서를 바꾸면 그 변경을 놓친다. 기준점 읽기는 기존 500 ms 기한 안에 들고, 읽지 못하면 null이며 쿼리 채우기는 그대로 한다.
+  - 바뀌지 않는 것: `session.kanban`, `project.decisions`, `project.boards`는 staleTime 0이라 마운트 때 다시 읽는다(`apps/agent/app/entry/queries/README.md`의 의도). 이벤트를 발행하지 않는 쓰기는 이 결정 전에도 로드 뒤에는 화면에 오지 않았다. 달라지는 것은 로드 직후 약 1초 동안의 그런 쓰기뿐이다.
+- 측정하지 않은 것: 중복 GET의 실제 개수와 시간. 첫 화면이 그려지기까지의 시간은 줄지 않는다. 다시 읽는 일이 화면이 그려진 뒤에 일어나기 때문이다. 줄어드는 것은 로드 직후의 서버 부하와 네트워크 요청이다.
+- 확인: `tests/app-events.test.ts`(`syncPoint`가 첫 `ready`와 같고 publish 뒤에는 revision만 는다), `app/entry/events/invalidation.test.ts`(같은 기준점이면 무효화하지 않고, revision이나 시작 시각이 다르면 무효화한다).

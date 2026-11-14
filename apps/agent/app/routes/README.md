@@ -6,9 +6,9 @@
 
 ## Interface
 
-- `_index.tsx` `loader` — `~/.server/first-screen`의 `firstScreen`으로 첫 화면 query를 서버 QueryClient에 채우고 `dehydrate`한 상태를 돌려준다. 열린 프로젝트는 `?project=`(없거나 목록에 없으면 첫 프로젝트), 열린 대화는 그 프로젝트 active 목록의 `?session=`(없으면 첫 대화)다. 채우는 query는 `../entry/queries/README.md`에 있다. 앱 API가 답하지 못하면 null이다.
+- `_index.tsx` `loader` — `~/.server/first-screen`의 `firstScreen`으로 첫 화면 query를 서버 QueryClient에 채우고 `dehydrate`한 상태를 돌려준다. 열린 프로젝트는 `?project=`(없거나 목록에 없으면 첫 프로젝트), 열린 대화는 그 프로젝트 active 목록의 `?session=`(없으면 첫 대화)다. 채우는 query는 `../entry/queries/README.md`에 있다. loader는 쿼리를 채우기 전에 이벤트 서비스의 기준점(`syncPoint`)도 읽어 `{ state, syncPoint }`로 돌려준다. 첫 `ready`가 이 기준점과 같으면 페이지가 첫 화면을 다시 읽지 않는다. 앱 API가 답하지 못하면 `state`와 `syncPoint`가 모두 null이다.
 - `_index.tsx` `shouldRevalidate` — 언제나 false다. loader는 첫 문서만 채운다.
-- `_index.tsx` `default Agent` — 루트 페이지 컴포넌트다. loader 값을 `HydrationBoundary`에 넘기고 `<App />`을 렌더링한다.
+- `_index.tsx` `default Agent` — 루트 페이지 컴포넌트다. loader의 `state`를 `HydrationBoundary`에 넘기고 `syncPoint`를 `<App syncPoint={…} />`로 넘겨 렌더링한다.
 - `_index.tsx` `meta` — 제목 `Agent`, description `Run!` 메타를 돌려준다.
 - `report.tsx` `default ReportPage` — 문제 제보 페이지다. 쿼리 `?project=&session=`가 모두 있으면 분석 세션을 열고 증거 묶음을 수집한다. 없으면 증상 설명만으로 제보한다.
 - `report.tsx` `meta` — 제목 `문제 제보 · Context Agent`를 돌려준다.

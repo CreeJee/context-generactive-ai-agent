@@ -10,7 +10,7 @@ The browser uses three different streaming paths. They solve different problems 
 | Work Trace       | durable cursor SSE (`/api/sessions/:session/trace/stream`)         | durable Work Trace events               | Ordered, replayable task/attempt/evidence activity. Reconnect resumes from its cursor.        |
 | App invalidation | native `EventSource` (`/api/events`, project and session variants) | REST snapshots cached by TanStack Query | Lightweight `scope` + `topic` + `revision` wake-ups. Payloads do not carry application state. |
 
-App invalidation events are deliberately ephemeral. A `ready` frame causes the corresponding query scope to refetch, so opening the stream after the initial snapshot, reconnecting after a gap, or restarting the backend converges on the authoritative REST snapshot. A malformed event is ignored and reported locally; native `EventSource` performs transport reconnects.
+App invalidation events are deliberately ephemeral. A `ready` frame carries a sync point (`startedAt`, the epoch milliseconds when the event service started, and `revision`). It causes the corresponding query scope to refetch unless the page already holds the same sync point, which the first-screen loader reads just before its queries (`/api/events/sync-point`) and the page passes to the invalidator. A match means nothing changed since that read, so opening the stream after the initial snapshot does not read it again. A differing or missing sync point, reconnecting after a gap, or restarting the backend (a new `startedAt`) converges on the authoritative REST snapshot. A malformed event is ignored and reported locally; native `EventSource` performs transport reconnects.
 
 ## Scope and connection lifecycle
 
@@ -42,9 +42,9 @@ With app invalidation SSE, an idle selected session makes no periodic snapshot G
 
 ## Failure and fallback policy
 
-1. **Initial snapshot/open race:** `ready` invalidates the whole active scope and refetches it.
+1. **Initial snapshot/open race:** `ready` invalidates the whole active scope and refetches it, unless its sync point equals the one the loader read before the snapshot.
 2. **Temporary disconnect:** native `EventSource` reconnects; the next `ready` refetches the scope.
-3. **Backend restart:** in-memory revisions reset, but `ready` still refetches durable snapshots, so revision continuity is not required across processes.
+3. **Backend restart:** in-memory revisions reset, but `startedAt` differs, so `ready` still refetches durable snapshots and revision continuity is not required across processes.
 4. **Dropped or burst events:** REST remains authoritative; 50 ms batching coalesces keys, and reconnect `ready` repairs missed changes.
 5. **Malformed payload:** schema decoding rejects only that frame. The connection stays open.
 6. **Slow browser:** publishing only enqueues small frames; state is never read from the event payload. A later ready/refetch repairs transport loss.
