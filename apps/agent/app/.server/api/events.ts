@@ -11,6 +11,7 @@ export const EventsApiHandlers = HttpApiBuilder.group(
     const events = yield* AppEvents;
     return handlers.handleAll({
       all: () => events.allStream,
+      syncPoint: () => events.syncPoint,
       project: ({ params: { project } }) => events.projectStream(project),
       session: ({ params: { session } }) => events.sessionStream(session),
     });

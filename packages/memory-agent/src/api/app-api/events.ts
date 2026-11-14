@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/http-api";
-import { AppEventFrame } from "../../events/contracts.ts";
+import { AppEventFrame, AppSyncPoint } from "../../events/contracts.ts";
 import { NoStore } from "../no-store.ts";
 
 const AppEventStream = HttpApiSchema.StreamSse({ events: AppEventFrame });
@@ -24,5 +24,7 @@ export class EventsGroup extends HttpApiGroup.make("events")
       params: { session: Schema.String },
       success: AppEventStream,
     }),
+    /** Where the page's first read stands: compared with the first `ready` of its stream. */
+    HttpApiEndpoint.get("syncPoint", "/api/events/sync-point", { success: AppSyncPoint }),
   )
   .middleware(NoStore) {}

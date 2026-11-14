@@ -103,6 +103,7 @@ describe("AppEvents", () => {
             HttpApiBuilder.group(EventsApi, "events", (handlers) =>
               handlers.handleAll({
                 all: () => events.allStream,
+                syncPoint: () => events.syncPoint,
                 project: ({ params }) => events.projectStream(params.project),
                 session: ({ params }) => events.sessionStream(params.session),
               }),
