@@ -16,6 +16,7 @@ import {
   HashSet,
   Iterable,
   MutableHashMap,
+  MutableRef,
   Option,
   DateTime,
   Clock,
@@ -266,12 +267,34 @@ interface Connected {
   readonly credentials: Option.Option<McpCredentials>;
 }
 
+/** Whether the server says it will tell when its tools change. */
+const declaresListChanged = (client: Client) =>
+  client.getServerCapabilities()?.tools?.listChanged === true;
+
+/** A server's tools as listed once, and how many changes the connection had counted before the listing. */
+interface Kept {
+  readonly at: number;
+  readonly discovered: Discovered;
+}
+
 interface Connection {
   readonly fingerprint: string;
   readonly client: Fiber.Fiber<Connected, Cause.UnknownError | McpConnectFailed | MissingVariable>;
   readonly state: Ref.Ref<McpServerState>;
   /** The discovery in flight, which callers meanwhile share. */
   readonly discovering: SynchronizedRef.SynchronizedRef<Option.Option<Fiber.Fiber<Discovered>>>;
+  /**
+   * What may have changed the server's tools: its notice that they changed, the connection closing,
+   * and a call that failed before the server answered it. Raised from the SDK's callbacks, so it is
+   * not an Effect state.
+   */
+  readonly changes: MutableRef.MutableRef<number>;
+  /**
+   * The last listing of a server that declares `tools.listChanged`, which a run uses in place of
+   * listing again while `changes` is still the count it was read at. Empty for other servers, which
+   * are listed on every run.
+   */
+  readonly kept: Ref.Ref<Option.Option<Kept>>;
 }
 
 /** Stops a connection's client, whether or not it started. */
@@ -604,16 +627,23 @@ const make = Effect.gen(function* () {
   const connect = (project: Project, server: ConfiguredServer) => {
     const key = connectionKey(project, server);
     const start = Effect.gen(function* () {
+      const changes = MutableRef.make(0);
+      const changed = () => MutableRef.increment(changes);
       const connection: Connection = {
         fingerprint: server.fingerprint,
         // Detached: a start that outlives its timeout still gets closed with the connection.
         client: yield* Effect.forkDetach(
           Effect.flatMap(transportFor(project, server), ({ transport, credentials: login }) =>
-            Effect.map(connectClient(transport), (client) => ({ client, credentials: login })),
+            Effect.map(
+              connectClient(transport, { onToolsChanged: changed, onClosed: changed }),
+              (client) => ({ client, credentials: login }),
+            ),
           ),
         ),
         state: yield* Ref.make<McpServerState>(McpServerState.trusted()),
         discovering: yield* SynchronizedRef.make(Option.none<Fiber.Fiber<Discovered>>()),
+        changes,
+        kept: yield* Ref.make(Option.none<Kept>()),
       };
       return connection;
     });
@@ -666,12 +696,28 @@ const make = Effect.gen(function* () {
       : Ref.update(failedStarts, HashMap.remove(key));
 
   /**
-   * Lists a server's tools as agent tools, with the guide it sent at connect. A failure is
-   * remembered: runs start the server again once its wait is over, settings at once.
+   * The tools kept from the last listing, when nothing has changed since and the server is still
+   * usable. A server that wants a login or failed offers none, as the listing would not either.
+   */
+  const keptTools = (connection: Connection) =>
+    Effect.all({ kept: Ref.get(connection.kept), state: Ref.get(connection.state) }).pipe(
+      Effect.map(({ kept, state }) =>
+        McpServerState.$is("connected")(state)
+          ? Option.filter(kept, (found) => found.at === MutableRef.get(connection.changes))
+          : Option.none(),
+      ),
+      Effect.map(Option.map((found) => found.discovered)),
+    );
+
+  /**
+   * Lists a server's tools as agent tools, with the guide it sent at connect. A run uses the tools
+   * kept from the last listing of a server that tells when they change, and lists again otherwise;
+   * settings always list again. A failure is remembered: runs start the server again once its wait
+   * is over, settings at once.
    */
   const discover = (project: Project, server: ConfiguredServer, startAgain: StartAgain) => {
     const key = connectionKey(project, server);
-    const discovered = Effect.flatMap(connect(project, server), (connection) =>
+    const listed = (connection: Connection) =>
       SynchronizedRef.modifyEffect(connection.discovering, (current) =>
         Option.match(current, {
           onSome: (running) => Effect.succeed([running, current] as const),
@@ -684,7 +730,16 @@ const make = Effect.gen(function* () {
               Effect.map((running) => [running, Option.some(running)] as const),
             ),
         }),
-      ).pipe(Effect.flatMap(Fiber.join)),
+      ).pipe(Effect.flatMap(Fiber.join));
+    const discovered = Effect.flatMap(connect(project, server), (connection) =>
+      startAgain === "now"
+        ? listed(connection)
+        : Effect.flatMap(keptTools(connection), (kept) =>
+            Option.match(kept, {
+              onNone: () => listed(connection),
+              onSome: Effect.succeed,
+            }),
+          ),
     );
     return startAgain === "now"
       ? discovered
@@ -737,7 +792,11 @@ const make = Effect.gen(function* () {
           );
         },
       });
-    const offered = ({ client, credentials: login }: Connected, tools: ReadonlyArray<McpTool>) => {
+    const offered = (
+      { client, credentials: login }: Connected,
+      tools: ReadonlyArray<McpTool>,
+      changesBeforeListing: number,
+    ) => {
       const guide = client.getInstructions()?.trim() ?? "";
       const discovered: Discovered = {
         tools: tools.map((tool): ServerTool => ({
@@ -747,7 +806,13 @@ const make = Effect.gen(function* () {
           outputSchema: tool.outputSchema,
           view: { name: tool.name, server: serverHintsOf(tool), user: noMcpHints },
           call: (args) =>
-            authorized(login, callTool({ client, tool, args })).pipe(Effect.flatMap(limited)),
+            authorized(login, callTool({ client, tool, args })).pipe(
+              // A call that failed before the server answered may have met a dead connection.
+              Effect.tapErrorTag("UnknownError", () =>
+                Effect.sync(() => MutableRef.increment(connection.changes)),
+              ),
+              Effect.flatMap(limited),
+            ),
         })),
         guide: guide === "" ? null : guide,
       };
@@ -759,6 +824,14 @@ const make = Effect.gen(function* () {
         })),
       });
       return Ref.set(connection.state, state).pipe(
+        Effect.andThen(
+          Ref.set(
+            connection.kept,
+            declaresListChanged(client)
+              ? Option.some<Kept>({ at: changesBeforeListing, discovered })
+              : Option.none(),
+          ),
+        ),
         Effect.andThen(rememberStart(key, server, state)),
         Effect.as(discovered),
       );
@@ -772,6 +845,8 @@ const make = Effect.gen(function* () {
         connectTimeoutMs,
         "connect",
       ).pipe(Effect.withSpan("McpServers.connect"));
+      // Read before listing, so a change that arrives during the listing leaves it out of date.
+      const changesBeforeListing = yield* Effect.sync(() => MutableRef.get(connection.changes));
       const tools = yield* withTimeout(
         listTools(connected.client),
         connectTimeoutMs,
@@ -779,12 +854,13 @@ const make = Effect.gen(function* () {
       ).pipe(
         Effect.withSpan("McpServers.listTools", {
           attributes: {
-            "mcp.tools.list_changed":
-              connected.client.getServerCapabilities()?.tools?.listChanged === true,
+            "mcp.tools.list_changed": declaresListChanged(connected.client),
           },
         }),
       );
-      return (yield* isCurrent) ? yield* offered(connected, tools) : nothingDiscovered;
+      return (yield* isCurrent)
+        ? yield* offered(connected, tools, changesBeforeListing)
+        : nothingDiscovered;
     }).pipe(
       // A server that fails to start or list is remembered as failed and offers no tools.
       Effect.catch((failure) =>

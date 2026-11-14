@@ -7,7 +7,16 @@ import {
   type Tool as McpTool,
   type Transport,
 } from "@modelcontextprotocol/client";
-import { Cause, Effect, type JsonSchema, Match, Option, Predicate, Schema } from "effect";
+import {
+  Cause,
+  Effect,
+  Function as EffectFunction,
+  type JsonSchema,
+  Match,
+  Option,
+  Predicate,
+  Schema,
+} from "effect";
 import type { JsonValue } from "../json.ts";
 import { optionalProperty } from "../optional-property.ts";
 
@@ -39,13 +48,34 @@ export class McpToolFailed extends Schema.TaggedError<
 /** MCP tool arguments. */
 export type JsonObject = { readonly [key: string]: JsonValue };
 
-/** Spec 2026-07-28 first; a server without it gets the 2025 `initialize` handshake. */
-export const connectClient = (transport: Transport) =>
-  Effect.suspend(() => {
+/** What the SDK reports about a live connection, synchronously from its own callbacks. */
+export interface ClientHooks {
+  /** The server said its tools changed. Only a server that declares `tools.listChanged` says so. */
+  readonly onToolsChanged: () => void;
+  /** The connection closed, from either side. */
+  readonly onClosed: () => void;
+}
+
+/**
+ * Spec 2026-07-28 first; a server without it gets the 2025 `initialize` handshake. The SDK does
+ * not list the tools again on a change notice (`autoRefresh: false`) and does not wait to report it
+ * (`debounceMs: 0`): the caller lists again when it next needs the tools.
+ */
+export const connectClient: {
+  (hooks: ClientHooks): (transport: Transport) => ReturnType<typeof connectClientBody>;
+} & typeof connectClientBody = EffectFunction.dual(2, connectClientBody);
+function connectClientBody(transport: Transport, hooks: ClientHooks) {
+  return Effect.suspend(() => {
     const client = new Client(
       { name: "context-generactive-agent", version: "0.0.1" },
-      { versionNegotiation: { mode: "auto" } },
+      {
+        versionNegotiation: { mode: "auto" },
+        listChanged: {
+          tools: { autoRefresh: false, debounceMs: 0, onChanged: hooks.onToolsChanged },
+        },
+      },
     );
+    client.onclose = hooks.onClosed;
     return Effect.tryPromise({
       try: () => client.connect(transport),
       catch: (cause) => McpConnectFailed.make({ cause }),
@@ -54,6 +84,7 @@ export const connectClient = (transport: Transport) =>
       Effect.as(client),
     );
   });
+}
 
 /** A tool that must run as a task (spec 2025-11-25). */
 const requiresTask = (tool: McpTool) => tool.execution?.taskSupport === "required";
