@@ -1,5 +1,6 @@
 import { isTruthy } from "../truthy.ts";
 import {
+  Clock,
   DateTime,
   Context,
   Effect,
@@ -18,6 +19,7 @@ import { logFailure } from "../runtime/logged-failures.ts";
 import type {
   AppChangedEvent,
   AppEventFrame,
+  AppSyncPoint,
   GlobalEventTopic,
   ProjectEventTopic,
   SessionEventTopic,
@@ -26,6 +28,7 @@ import type {
 export type {
   AppChangedEvent,
   AppEventFrame,
+  AppSyncPoint,
   GlobalEventTopic,
   ProjectEventTopic,
   SessionEventTopic,
@@ -49,6 +52,8 @@ export interface AppEventsApi {
   ) => Effect.Effect<AppChangedEvent>;
   readonly publishGlobal: (topic: GlobalEventTopic) => Effect.Effect<AppChangedEvent>;
   readonly revision: Effect.Effect<number>;
+  /** When this service started and its revision now: what a stream's first `ready` would carry. */
+  readonly syncPoint: Effect.Effect<AppSyncPoint>;
   /**
    * A stream of the events in its scope, subscribed when the effect runs. It ends when the service
    * owner closes; whoever reads it ends it earlier by stopping.
@@ -68,6 +73,8 @@ const make = Effect.fnUntraced(function* (options: {
   const changes = yield* PubSub.unbounded<AppChangedEvent>();
   // Numbered and published under one lock, so every subscriber gets the events in revision order.
   const revision = yield* SynchronizedRef.make(0);
+  // Tells this process's revisions from a restarted one's, which count from 0 again.
+  const startedAt = yield* Clock.currentTimeMillis;
 
   const publish = (input: AppEventInput) =>
     SynchronizedRef.modifyEffect(revision, (current) => {
@@ -103,7 +110,10 @@ const make = Effect.fnUntraced(function* (options: {
         })),
       ),
     );
-    return Stream.succeed<AppEventFrame>({ event: "ready", data: { revision: current } }).pipe(
+    return Stream.succeed<AppEventFrame>({
+      event: "ready",
+      data: { startedAt, revision: current },
+    }).pipe(
       Stream.concat(
         Stream.merge(
           Stream.fromSubscription(subscription).pipe(
@@ -134,6 +144,10 @@ const make = Effect.fnUntraced(function* (options: {
       publish({ scope: "project", projectId, topic }),
     publishGlobal: (topic: GlobalEventTopic) => publish({ scope: "global", topic }),
     revision: SynchronizedRef.get(revision),
+    syncPoint: Effect.map(SynchronizedRef.get(revision), (current): AppSyncPoint => ({
+      startedAt,
+      revision: current,
+    })),
     sessionStream: (sessionId: string) =>
       stream((event) => event.scope === "session" && event.sessionId === sessionId),
     projectStream: (projectId: string) =>

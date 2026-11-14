@@ -55,8 +55,18 @@ export const AppChangedEvent = Schema.Union([
 ]);
 export type AppChangedEvent = typeof AppChangedEvent.Type;
 
-/** The revision a stream starts after: the page reloads what it read before it. */
-export const AppReadyEvent = Schema.Struct({ revision: Revision });
+/**
+ * Where an event service stands: when it started (epoch ms) and how many changes it has published
+ * since. A restart changes `startedAt`, so equal revisions of different processes stay apart.
+ */
+export const AppSyncPoint = Schema.Struct({
+  startedAt: Schema.Int.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(0))),
+  revision: Revision,
+});
+export type AppSyncPoint = typeof AppSyncPoint.Type;
+
+/** The point a stream starts from: the page reloads what it read before it. */
+export const AppReadyEvent = AppSyncPoint;
 export type AppReadyEvent = typeof AppReadyEvent.Type;
 
 /** Nothing changed for a while; keeps the connection open. */

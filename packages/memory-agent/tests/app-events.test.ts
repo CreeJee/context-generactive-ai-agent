@@ -39,7 +39,7 @@ describe("AppEvents", () => {
         { concurrency: "unbounded" },
       );
       expect(sessionFrames).toEqual([
-        { event: "ready", data: { revision: 0 } },
+        { event: "ready", data: { startedAt: 0, revision: 0 } },
         {
           id: "2",
           event: "changed",
@@ -51,6 +51,18 @@ describe("AppEvents", () => {
         event: "changed",
         data: { scope: "project", projectId: "p1", topic: "sessions", revision: 3 },
       });
+    }),
+  );
+
+  it.effect("reports the point a new stream's first ready starts from", () =>
+    Effect.gen(function* () {
+      const events = yield* makeAppEvents;
+      const before = yield* events.syncPoint;
+      expect(yield* Stream.runHead(yield* events.allStream)).toEqual(
+        Option.some({ event: "ready", data: before }),
+      );
+      yield* events.publishGlobal("auth");
+      expect(yield* events.syncPoint).toEqual({ ...before, revision: before.revision + 1 });
     }),
   );
 
@@ -77,7 +89,7 @@ describe("AppEvents", () => {
         expect([{ at: 15_000 }, { at: 30_000 }]).toContainEqual(heartbeat?.data);
         yield* events.publishGlobal("auth");
         expect(yield* Stream.runHead(yield* events.globalStream)).toEqual(
-          Option.some({ event: "ready", data: { revision: 1 } }),
+          Option.some({ event: "ready", data: { startedAt: 0, revision: 1 } }),
         );
       }),
   );
@@ -108,7 +120,7 @@ describe("AppEvents", () => {
       expect(response.headers.get("content-type")).toContain("text/event-stream");
       yield* events.publish({ scope: "session", projectId: "p1", sessionId: "s1", topic: "queue" });
       expect(yield* readFrames(response, 2)).toBe(
-        'event: ready\ndata: {"revision":0}\n\n' +
+        'event: ready\ndata: {"startedAt":0,"revision":0}\n\n' +
           'id: 1\nevent: changed\ndata: {"scope":"session","projectId":"p1","sessionId":"s1","topic":"queue","revision":1}\n\n',
       );
     }),
@@ -126,7 +138,9 @@ describe("AppEvents", () => {
       );
       yield* Deferred.await(ready);
       yield* Scope.close(owner, Exit.void);
-      expect(yield* Fiber.join(reading)).toEqual([{ event: "ready", data: { revision: 0 } }]);
+      expect(yield* Fiber.join(reading)).toEqual([
+        { event: "ready", data: { startedAt: 0, revision: 0 } },
+      ]);
     }),
   );
 });
