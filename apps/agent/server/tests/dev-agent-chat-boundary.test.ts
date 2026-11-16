@@ -46,7 +46,7 @@ const request = Effect.fn("devChatBoundaryTest.request")(function* (
   return new Request(`http://localhost/api/sessions/${sessionId}/runs`, {
     method: "POST",
     headers,
-    body: yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))({
+    body: yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Json))({
       runId,
       messages: [{ id: `${runId}:user`, role: "user", content: "dev session lease boundary" }],
     }),

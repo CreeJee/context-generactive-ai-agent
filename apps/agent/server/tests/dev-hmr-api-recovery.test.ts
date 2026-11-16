@@ -162,7 +162,7 @@ testAgent({ testProvider: {} })("dev HMR API recovery", (it) => {
                 ) {
                   const headers = new Headers({ "Content-Type": "application/json" });
                   if (buildId !== undefined) headers.set("x-context-agent-build-id", buildId);
-                  const body = yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))({
+                  const body = yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Json))({
                     runId,
                     messages: [{ id: runId, role: "user", content: "finite dev request" }],
                   });

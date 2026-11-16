@@ -13,7 +13,7 @@ type SubscriptionView = Data.TaggedEnum<{ subscription: { readonly profiles: rea
 const SubscriptionView = Data.taggedEnum<SubscriptionView>();
 
 const decodeBody = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
+  Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json)),
 );
 
 it.effect("validates the endpoint list with the shared server schema", () =>

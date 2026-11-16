@@ -12,7 +12,7 @@ import type { BoardCardRef } from "./board-moves";
 import { ProjectBoard } from "./project-board";
 
 /** A posted body back from the JSON the page sent; only its shape as a value matters here. */
-const decodeBody = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
+const decodeBody = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Json));
 
 const noCards = {
   backlog: 0,
