@@ -135,6 +135,35 @@ testAgent()("background task lifecycle", (it) => {
       }),
   );
 
+  it.effect("a task whose end could not be saved is not listed as running", () =>
+    Effect.gen(function* () {
+      const sessionId = yield* freshSession;
+      const tasks = yield* BackgroundTasks;
+      // The task's end is published once it is off this process's running list.
+      const ended = yield* Stream.take(tasks.completions, 1).pipe(
+        Stream.runCollect,
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      const receipt = yield* tasks.start(
+        yield* runOf(sessionId),
+        `${sessionId}:call`,
+        "shell",
+        "pwd",
+        Effect.succeed("/"),
+      );
+      yield* Fiber.join(ended);
+      // The row as a failed end write leaves it: still running, though nothing runs it.
+      yield* sqlRun(
+        "UPDATE background_tasks SET status = 'running', result = NULL, finished_at = NULL WHERE id = ?",
+        receipt.taskId,
+      );
+      expect(yield* tasks.running(sessionId)).toEqual([]);
+      expect(yield* readResult(sessionId, { taskId: receipt.taskId })).toMatchObject({
+        status: "failed",
+      });
+    }),
+  );
+
   it.effect(
     "parent interruption awaits the operation finalizer before recording cancellation",
     () =>

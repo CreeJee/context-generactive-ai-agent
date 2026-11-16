@@ -412,16 +412,22 @@ const make = Effect.gen(function* () {
             )
           LIMIT 1`,
       ).pipe(Effect.map((rows) => rows.length > 0)),
-    /** The session's tasks still going, oldest first. */
-    running: (sessionId: string) =>
-      Effect.map(stored("read")(selectRunning(sessionId)), (rows) =>
-        rows.map((row): RunningBackgroundTask => ({
+    /**
+     * The session's tasks still going, oldest first. A row still running that this process no
+     * longer runs could not save its end, so it is left out, as `current` reads it.
+     */
+    running: Effect.fn("BackgroundTasks.running")(function* (sessionId: string) {
+      const rows = yield* stored("read")(selectRunning(sessionId));
+      const live = yield* Ref.get(sessions);
+      return rows
+        .filter((row) => HashMap.has(live, row.id))
+        .map((row): RunningBackgroundTask => ({
           id: row.id,
           kind: row.kind,
           title: row.title,
           startedAt: row.started_at,
-        })),
-      ),
+        }));
+    }),
     /** The session of each task as it ends. */
     completions: Stream.map(Stream.fromPubSub(settled), ({ sessionId }) => sessionId),
     hasSession: (sessionId: string) =>

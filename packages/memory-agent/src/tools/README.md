@@ -65,7 +65,7 @@
 - 카드에서 sh 스킬의 스크립트가 사용자 프로젝트 폴더를 적고 있으면(`folderMentions`가 찾는 표기), 승인된 텍스트에서 그 경로만 카드 worktree 경로로 바꿔 실행하고 `pathMapped`에 그렇게 했다고 적는다. 파일 도구가 같은 경로를 카드 worktree로 읽는 것과 같다. 경로마다 따로 정해, 사용자 폴더에는 있고 카드 worktree에는 없는 경로는 바꾸지 않아 사용자 폴더에서 읽고 `pathMapped`에 그 경로를 적는다(`mapUserFolderMentions`). 경로는 패턴(`*`·`?`·`[`)이나 변수(`$`)가 든 첫 마디 앞까지만 본다. 샌드박스 쓰기 목록은 그대로라 그 경로에는 쓰지 못한다. 카드 worktree 경로가 스크립트에 그대로 들어갈 수 없으면(`isPlainPath`가 아니면) 승인된 텍스트 그대로 실행하고 `pathWarning`을 붙인다.
 - 백그라운드 작업의 상태는 결과의 상태다. 0이 아닌 코드로 끝난 명령이나 답 없이 끝난 외부 에이전트도 보고서를 남겼으면 `completed`이고, 보고서 안의 `status`가 그 끝을 말한다. 작업 자체가 실패하면 `failed`, 멈추면 `cancelled`, 프로세스가 재시작되면 `interrupted`다.
 - 백그라운드 작업은 Work Trace task가 아니다(`docs/decisions.md` "백그라운드 작업은 Work Trace에 남기지 않는다"). 끝은 `background_tasks` 행의 `delivered_*`로 세션에 한 번 알리고, 알리지 않은 run이 끝나지 못하면 `release`로 돌려준다. `waitResult`로 결과를 받은 run은 그 끝을 이미 안 것으로 친다.
-- 데이터베이스에는 실행 중인데 이 프로세스에서 돌지 않는 작업은 끝을 저장하지 못한 것이므로 `failed`로 읽는다.
+- 데이터베이스에는 실행 중인데 이 프로세스에서 돌지 않는 작업은 끝을 저장하지 못한 것이므로 `failed`로 읽고, 실행 중 목록(`running`)에도 넣지 않는다.
 - `reportRunToolsForSession`의 trace 콜백은 소스 세션으로 이미 범위가 정해져 있어야 한다. 세션 id를 콜백에 넘기지 않는다.
 
 ## Side Effects
