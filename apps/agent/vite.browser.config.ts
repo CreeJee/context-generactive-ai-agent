@@ -23,6 +23,7 @@ export default defineConfig({
       "apps/agent/app/entry/chat/message.browser.tsx",
       "apps/agent/app/entry/chat/chat-panel.browser.tsx",
       "apps/agent/app/entry/chat/context-meter.browser.tsx",
+      "apps/agent/app/entry/chat/background-task-panel.browser.tsx",
       "apps/agent/app/entry/report/*.browser.tsx",
       "apps/agent/app/entry/chat/board/*.browser.tsx",
       "apps/agent/app/entry/settings/pages/*.browser.tsx",
