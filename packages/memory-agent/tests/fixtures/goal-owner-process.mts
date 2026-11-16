@@ -30,6 +30,7 @@ import { fakeEmbedderLayer } from "../../src/testing/fake-embedder.ts";
 import { Workflows } from "../../src/workflow/workflow.ts";
 import { testProvider, turnGate } from "../support/provider.ts";
 import { sqlAll } from "../support/sql.ts";
+import { JsonValue } from "../../src/json.ts";
 
 const [base, mode] = process.argv.slice(2);
 if (base === undefined || base === "") throw new Error("Missing owned temporary root");
@@ -169,7 +170,7 @@ await Effect.runPromise(
       yield* Effect.addFinalizer(() => Effect.sync(() => gate.release()));
       yield* Console.log(
         "OWNER_READY " +
-          (yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))({ port, sessionId })),
+          (yield* Schema.encodeEffect(Schema.fromJsonString(JsonValue))({ port, sessionId })),
       );
       // The test ends this owner with SIGKILL; the bound only keeps an abandoned owner from lingering.
       yield* Effect.sleep("45 seconds");

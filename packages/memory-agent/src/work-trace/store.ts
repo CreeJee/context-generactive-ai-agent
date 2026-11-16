@@ -315,7 +315,7 @@ const decodeRunResult = Schema.decodeUnknownEffect(
   }),
 );
 const decodePayload = Schema.decodeUnknownEffect(Schema.fromJsonString(JsonValue));
-const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const encodeJson = Schema.encodeEffect(Schema.fromJsonString(JsonValue));
 const encodeArtifactLocator = Schema.encodeEffect(Schema.fromJsonString(ArtifactLocator));
 
 export type {

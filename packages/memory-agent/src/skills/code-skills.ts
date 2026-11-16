@@ -21,7 +21,7 @@ import { folderMentions, isPlainPath, replaceFolderMentions } from "../files/pat
 import { optionalProperty } from "../optional-property.ts";
 import { resolveProjectPath, type Fenced } from "../files/paths.ts";
 import { readTextFileEffect, sha256 } from "../files/text.ts";
-import { JsonValue } from "../json.ts";
+import { JsonObject, JsonValue } from "../json.ts";
 import type { Project } from "../projects/projects.ts";
 import { listedCoverage, ProjectCommands } from "../projects/commands.ts";
 import { path } from "../runtime/synchronous-path.ts";
@@ -151,7 +151,7 @@ export const scriptNetwork = (text: string): readonly string[] => {
 const inputMarker = "// run_skill input:";
 
 /** The JSON Schema a ts skill declares for its input. */
-const InputSchema = Schema.Record(Schema.String, Schema.Unknown);
+const InputSchema = JsonObject;
 export type InputSchema = typeof InputSchema.Type;
 const decodeInputSchema = Schema.decodeUnknownOption(Schema.fromJsonString(InputSchema));
 /** run_skill's input is an object, so only an object schema can describe it. */

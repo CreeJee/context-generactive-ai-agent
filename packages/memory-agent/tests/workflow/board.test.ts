@@ -14,6 +14,7 @@ import { Workflows } from "../../src/workflow/workflow.ts";
 import { sqlAll, sqlGet, sqlRun } from "../support/sql.ts";
 import { freshSession, testAgent, TestEnv } from "../support/test-env.ts";
 import { storedWorkflowState, storeWorkflowState } from "../support/workflow-state.ts";
+import { JsonValue } from "../../src/json.ts";
 
 const goal = {
   statement: "Run a Goal as a board",
@@ -50,7 +51,7 @@ testAgent()("kanban board", (it) => {
   it.effect("reads Plans saved before cards as cards without rewriting them", () =>
     Effect.gen(function* () {
       const id = yield* freshSession;
-      const legacy = yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))({
+      const legacy = yield* Schema.encodeEffect(Schema.fromJsonString(JsonValue))({
         phase: "execute",
         goal: { ...goal, version: 1, updatedAt: "2026-01-01T00:00:00.000Z" },
         plan: {

@@ -23,6 +23,7 @@ import {
 } from "effect";
 import { bundleScript } from "./support/bundled-script.ts";
 import { withTestPlatform } from "./support/platform.ts";
+import { JsonObject, JsonValue } from "../src/json.ts";
 const childFile = new URL("./fixtures/goal-owner-process.mts", import.meta.url);
 const childLoader = new URL("./fixtures/native-test-loader.ts", import.meta.url);
 /**
@@ -53,9 +54,9 @@ class OwnerScript extends Context.Service<OwnerScript, { readonly file: string }
   ).pipe(Layer.provide(Layer.merge(NodeFileSystem.layer, NodePath.layer)));
 }
 const inspection = Schema.Struct({
-  bindings: Schema.Array(Schema.Unknown),
-  operations: Schema.Array(Schema.Unknown),
-  revisions: Schema.Array(Schema.Unknown),
+  bindings: Schema.Array(JsonObject),
+  operations: Schema.Array(JsonObject),
+  revisions: Schema.Array(JsonObject),
   executions: Schema.Array(Schema.Struct({ runId: Schema.String, status: Schema.String })),
   runs: Schema.Array(Schema.Struct({ status: Schema.String })),
 });
@@ -137,7 +138,7 @@ const start = Effect.fn("startOwner")(function* (base: string, mode: string) {
 });
 /** Starts a run on the owner's chat API, as the page does. */
 const post = Effect.fn("postOwner")(function* (owner: Owner, runId: string) {
-  const body = yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))({
+  const body = yield* Schema.encodeEffect(Schema.fromJsonString(JsonValue))({
     runId,
     messages: [{ id: `${runId}:user`, role: "user", content: "OS owner recovery" }],
   });

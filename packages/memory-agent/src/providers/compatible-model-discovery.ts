@@ -1,5 +1,6 @@
 import { Function as EffectFunction } from "effect";
 import { Array as EffectArray, Option, Schema } from "effect";
+import { JsonValue } from "../json.ts";
 import { optionalProperty } from "../optional-property.ts";
 import { CompatibleReasoning } from "./openai-compatible-config.ts";
 
@@ -11,9 +12,9 @@ export const CompatibleModelPage = Schema.Struct({
   data: Schema.Array(
     Schema.Struct({
       id: Schema.NonEmptyString,
-      owned_by: Schema.optional(Schema.Unknown),
-      supported_parameters: Schema.optional(Schema.Unknown),
-      capabilities: Schema.optional(Schema.Unknown),
+      owned_by: Schema.optional(JsonValue),
+      supported_parameters: Schema.optional(JsonValue),
+      capabilities: Schema.optional(JsonValue),
       /** The input kinds the endpoint advertises, as llama.cpp and OpenRouter publish them. */
       architecture: Schema.optional(
         Schema.Struct({
@@ -21,11 +22,11 @@ export const CompatibleModelPage = Schema.Struct({
         }),
       ),
       /** The longest request vLLM serves for the model. */
-      max_model_len: Schema.optional(Schema.Unknown),
+      max_model_len: Schema.optional(JsonValue),
       /** llama.cpp's server details; `n_ctx` is the context one request slot serves. */
-      meta: Schema.optional(Schema.Unknown),
+      meta: Schema.optional(JsonValue),
       /** The model's context length, as OpenRouter publishes it. */
-      context_length: Schema.optional(Schema.Unknown),
+      context_length: Schema.optional(JsonValue),
     }),
   ),
 });

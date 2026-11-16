@@ -19,6 +19,7 @@ import { defaultTestResponder, joinedNotice } from "../support/provider.ts";
 import { sqlGet } from "../support/sql.ts";
 import { TestEnv } from "../support/test-env.ts";
 import { type WaitCondition, waitUntil } from "../support/wait-until.ts";
+import { JsonInput } from "../../src/json.ts";
 
 /** A Promise-returning SDK call whose rejection stays in the error channel. */
 export const sdk = <A>(operation: () => A | PromiseLike<A>) =>
@@ -36,10 +37,10 @@ function untilBody<E = never, R = never>(condition: WaitCondition<E, R>, what: s
   return waitUntil(condition, what, 6_000);
 }
 
-const JsonText = Schema.fromJsonString(Schema.Unknown);
+const JsonText = Schema.fromJsonString(JsonInput);
 
 /** JSON text of any test value, as the SDK and HTTP bodies carry it. */
-export const encodeJson = <A>(value: A) => Schema.encodeEffect(JsonText)(value);
+export const encodeJson = <A>(value: A) => Schema.encodeUnknownEffect(JsonText)(value);
 
 /** Run against the agent that is open now, so helpers keep working across `env.reopen`. */
 export const current = <A, E, R>(effect: Effect.Effect<A, E, R>) =>

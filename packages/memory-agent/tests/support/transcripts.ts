@@ -1,12 +1,12 @@
 import { Effect, FileSystem, Path, Schema } from "effect";
-import type { JsonValue } from "../../src/json.ts";
+import { JsonValue } from "../../src/json.ts";
 import { TestEnv } from "./test-env.ts";
 
 export type TranscriptLine = { readonly [key: string]: JsonValue };
 export const serialize = Effect.fn("imports.serialize")((lines: readonly TranscriptLine[]) =>
-  Effect.forEach(lines, (line) =>
-    Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))(line),
-  ).pipe(Effect.map((encoded) => `${encoded.join("\n")}\n`)),
+  Effect.forEach(lines, (line) => Schema.encodeEffect(Schema.fromJsonString(JsonValue))(line)).pipe(
+    Effect.map((encoded) => `${encoded.join("\n")}\n`),
+  ),
 );
 
 /** A Claude Code conversation in one project folder, with one tool call and its result. */

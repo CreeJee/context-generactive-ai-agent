@@ -6,8 +6,12 @@ import { Database } from "../src/db/database.ts";
 import { ArtifactLocator } from "../src/work-trace/contracts.ts";
 import { WorkTraceStore } from "../src/work-trace/store.ts";
 import { sqlAll, sqlRun } from "./support/sql.ts";
-
-const stringifyJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+/** A row of a table whose columns are all TEXT or INTEGER. */
+const TextRow = Schema.Record(
+  Schema.String,
+  Schema.NullOr(Schema.Union([Schema.String, Schema.Finite])),
+);
+const stringifyRows = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Array(TextRow)));
 
 const testLayer = () => {
   const database = Database.layer(":memory:");
@@ -67,7 +71,7 @@ describe("Work Trace artifact provenance", () => {
             artifacts: [expect.objectContaining({ id: artifact.id, mediaType: "text/markdown" })],
           }),
         );
-        const persisted = yield* stringifyJson(yield* sqlAll("SELECT * FROM work_artifacts"));
+        const persisted = yield* stringifyRows(yield* sqlAll("SELECT * FROM work_artifacts"));
         expect(persisted).not.toContain("secret transcript body");
       }),
     ),

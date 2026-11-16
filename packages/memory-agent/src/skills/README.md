@@ -36,7 +36,7 @@
 - `builtinCoverage(script)` — sh 스크립트의 모든 선두 프로그램이 내장 도구(ls, cat, grep, rm 등)로 대체 가능하면, 그 프로그램과 대신 쓸 도구를 적은 문장을 `Option.some`으로 돌려준다. `run_command`도 이것으로 거부한다
 - `builtinOverlap(script)` — `builtinCoverage`가 문장을 주면 그 문장으로 `Option.some(CodeSkillRejected)`를 돌려준다
 - `scriptNetwork(text)` — 첫 줄 `# run_skill network:`에서 `NetworkHost` 스키마를 통과한 호스트 목록을 읽는다
-- `InputSchema` — ts 스킬 입력 JSON Schema(`Record<string, unknown>`)의 스키마와 타입
+- `InputSchema` — ts 스킬 입력 JSON Schema(`JsonObject`, 값이 JSON인 객체)의 스키마와 타입
 - `inputSignature(schema)` — 입력 스키마를 짧은 TS 비슷한 타입 문자열로 만든다. 스키마가 없으면 "none"이다. 300자를 넘으면 안내 문구로 바꾼다
 - `SavedProgram` — 저장된 스킬 프로그램의 현재 상태를 나타내는 `Data.TaggedEnum` 타입과 값. `Option<InputSchema>`를 담는다. `packages/memory-agent/src/tools/approved.ts`와 `packages/memory-agent/src/tools/code.ts`가 쓴다
 - `skillCommand` — `Function.dual(3)`. 정확히 그 스크립트 텍스트와 인자를 실행하는 명령줄 문자열을 만든다. `packages/memory-agent/src/tools/approved.ts`가 쓴다

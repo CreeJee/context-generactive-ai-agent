@@ -1,6 +1,7 @@
 import {
   GlobalConfigFailed,
   GlobalConfigFailedReason,
+  Settings,
   type GlobalConfigApi,
 } from "../src/config/global-config.ts";
 import {
@@ -37,7 +38,6 @@ import { GlobalConfig } from "../src/config/global-config.ts";
 import { ActiveProvider } from "../src/providers/active-provider.ts";
 import { ProviderRegistry } from "../src/providers/registry.ts";
 import { describe, expect } from "vite-plus/test";
-import type { Settings } from "../src/config/global-config.ts";
 import {
   makeOpenAICompatibleSettings,
   type CompatibleKeyStore,
@@ -45,6 +45,7 @@ import {
   validateCompatibleConnection,
   validateCompatibleModel,
 } from "../src/providers/openai-compatible.ts";
+import { JsonValue } from "../src/json.ts";
 
 type SingleEndpointUpdate = Omit<OpenAICompatibleConfiguration, "reasoning"> & {
   readonly apiKey?: string | null;
@@ -181,7 +182,7 @@ const requestText = (init: RequestInit | undefined) =>
   Effect.tryPromise(() => new Response(init?.body).text());
 // Wire fixtures encode synchronously at the SDK boundary; Effect assertions use typed decoders.
 const jsonStringify = EffectFunction.flow(
-  Schema.encodeResult(Schema.fromJsonString(Schema.Unknown)),
+  Schema.encodeResult(Schema.fromJsonString(JsonValue)),
   Result.getOrThrow,
 );
 
@@ -197,7 +198,7 @@ const configuration = {
 };
 const ChatRequest = Schema.Struct({
   max_tokens: Schema.optional(Schema.Int),
-  tools: Schema.optional(Schema.Array(Schema.Unknown)),
+  tools: Schema.optional(Schema.Array(JsonValue)),
 });
 function fixture(fetcher?: typeof fetch, initial: Settings = {}) {
   const saved = MutableRef.make(initial);
@@ -632,9 +633,9 @@ describe("OpenAI compatible settings", () => {
       const f = fixture();
       const status = yield* f.api.update({ ...configuration, apiKey: "test-only-key" });
       expect(status.hasApiKey).toBe(true);
-      expect(
-        yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))(f.saved()),
-      ).not.toContain("[redacted:credential]");
+      expect(yield* Schema.encodeEffect(Schema.fromJsonString(Settings))(f.saved())).not.toContain(
+        "[redacted:credential]",
+      );
       yield* f.api.update(configuration);
       expect((yield* f.api.status).hasApiKey).toBe(true);
       const rejected = yield* Effect.flip(
@@ -744,7 +745,7 @@ describe("OpenAI compatible settings", () => {
       const result = yield* Effect.flip(api.update({ ...configuration, apiKey: "secret" }));
       expect(result.operation).toBe("partial");
       expect(
-        yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))(MutableRef.get(saved)),
+        yield* Schema.encodeEffect(Schema.fromJsonString(Settings))(MutableRef.get(saved)),
       ).not.toContain("secret");
       expect(endpointOf(MutableRef.get(saved))).toBeUndefined();
     }),
@@ -778,7 +779,9 @@ describe("OpenAI compatible settings", () => {
         expect(error.operation).toBe("partial");
         expect(MutableRef.get(key)).toContain("secret");
         expect(
-          yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))(error),
+          yield* Schema.encodeEffect(
+            Schema.fromJsonString(Schema.Union([GlobalConfigFailed, OpenAICompatibleFailed])),
+          )(error),
         ).not.toContain("secret");
       }),
   );

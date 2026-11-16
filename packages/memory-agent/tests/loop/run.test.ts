@@ -48,7 +48,9 @@ const rows = (query: string) =>
   Effect.flatMap(SqlClient.SqlClient, (sql) =>
     Effect.flatMap(
       sql.unsafe(query),
-      Schema.decodeUnknownEffect(Schema.Array(Schema.Record(Schema.String, Schema.Unknown))),
+      Schema.decodeUnknownEffect(
+        Schema.Array(Schema.Record(Schema.String, Schema.NullOr(Schema.String))),
+      ),
     ),
   );
 

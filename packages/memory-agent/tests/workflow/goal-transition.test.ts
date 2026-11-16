@@ -1,7 +1,7 @@
 import { Data, Effect, Schema } from "effect";
 import { expect } from "vite-plus/test";
 import { Sessions } from "../../src/sessions/sessions.ts";
-import type { JsonValue } from "../../src/json.ts";
+import { JsonValue } from "../../src/json.ts";
 import { Admission, workflowRunBindings } from "../../src/workflow/run-bindings.ts";
 import { BoardAuthor } from "../../src/workflow/card.ts";
 import { WorkflowTools } from "../../src/workflow/tools.ts";
@@ -398,7 +398,7 @@ testAgent()("explicit new Goal transition", (it) => {
       // Represent a real legacy artifact directly, without assigning any historical ID.
       yield* storeWorkflowState(
         session,
-        yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))({
+        yield* Schema.encodeEffect(Schema.fromJsonString(JsonValue))({
           phase: "goal",
           goal: {
             ...goal,

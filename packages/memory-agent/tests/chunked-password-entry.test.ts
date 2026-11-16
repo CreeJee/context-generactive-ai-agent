@@ -12,6 +12,7 @@ import {
   type PasswordEntry,
 } from "../src/oauth/chunked-password-entry.ts";
 import { withOAuthTestPlatform, withTestPlatform } from "./support/platform.ts";
+import { JsonValue } from "../src/json.ts";
 
 /** A vault operation the synthetic vault refused. */
 class VaultRejected extends Data.TaggedError("VaultRejected")<{ readonly message: string }> {}
@@ -87,7 +88,7 @@ it.live(
     Effect.gen(function* () {
       const storage = vault();
       const entry = yield* storage.entry;
-      const credential = yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))({
+      const credential = yield* Schema.encodeEffect(Schema.fromJsonString(JsonValue))({
         accessToken: "access".repeat(800),
         refreshToken: "refresh".repeat(300),
         idToken: "identity".repeat(500),

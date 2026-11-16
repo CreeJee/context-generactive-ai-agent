@@ -9,8 +9,9 @@ import { RpcServer } from "effect/rpc";
 import { runNativeEffect } from "../runtime/native-effect.ts";
 import { RedactionFailed, type RedactKind, RedactRpcs } from "./redact-protocol.ts";
 import { SecretRedactor } from "./redactor.ts";
+import { JsonValue } from "../json.ts";
 
-const JsonText = Schema.fromJsonString(Schema.Unknown);
+const JsonText = Schema.fromJsonString(JsonValue);
 const decodeJsonText = Schema.decodeUnknownOption(JsonText);
 const encodeJsonText = Schema.encodeEffect(JsonText);
 

@@ -22,10 +22,11 @@ import {
   type ImageMediaAsset,
 } from "./image-media-contracts.ts";
 import { RouteCatalog, type RouteCatalogApi } from "./route-catalog.ts";
+import { JsonValue } from "../json.ts";
 
 // Synchronous codec at the native DTO/SQLite boundary; validation failures remain with the boundary caller.
 const stringifyJson = EffectFunction.flow(
-  Schema.encodeResult(Schema.fromJsonString(Schema.Unknown)),
+  Schema.encodeResult(Schema.fromJsonString(JsonValue)),
   Result.getOrThrow,
 );
 

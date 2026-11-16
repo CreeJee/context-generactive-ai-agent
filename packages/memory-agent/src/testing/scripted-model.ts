@@ -20,6 +20,7 @@ import { shownReason } from "../model/shown-failure.ts";
 import type { ModelRun, ShownFailure } from "../providers/contracts.ts";
 import { discoveryToolName } from "../tools/discovery.ts";
 import { isTruthy } from "../truthy.ts";
+import { JsonValue } from "../json.ts";
 
 /**
  * Provider-free Effect AI model for tests: the agent loop, tools and persistence still run; only
@@ -89,7 +90,7 @@ export const shownScriptedFailure = (error: AiError.AiError): ShownFailure =>
     ? { message: error.reason.description }
     : shownReason(error);
 
-const decodeArguments = Schema.decodeOption(Schema.fromJsonString(Schema.Unknown));
+const decodeArguments = Schema.decodeOption(Schema.fromJsonString(JsonValue));
 /** The parameters of scripted arguments; arguments that do not parse stay text for the caller. */
 const paramsOf = (serialized: string) =>
   Option.getOrElse(decodeArguments(serialized === "" ? "{}" : serialized), () => serialized);

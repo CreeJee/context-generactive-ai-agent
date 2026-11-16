@@ -2,7 +2,7 @@ import { NodeWorker } from "@effect/platform-node";
 import { Context, Duration, Effect, Layer, Option, Record, Result, Schema, Stream } from "effect";
 import { RpcClient, type RpcClientError } from "effect/rpc";
 import { Worker } from "node:worker_threads";
-import { JsonValue } from "../json.ts";
+import { JsonInput, JsonValue } from "../json.ts";
 import { runtimeWorker, runtimeWorkerOptions } from "../runtime/resources.ts";
 import { CallReply, CodeRpcs, Outcome, RunEvent } from "./protocol.ts";
 
@@ -43,7 +43,7 @@ const reportGrace = Duration.seconds(2);
 
 const decodeArguments = Schema.decodeUnknownEffect(Schema.fromJsonString(JsonValue));
 /** The JSON text of a call's result; none for a result JSON cannot hold. */
-const jsonText = Schema.encodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
+const jsonText = Schema.encodeUnknownOption(Schema.fromJsonString(JsonInput));
 
 const returnedReply = Option.match({
   onNone: () => CallReply.cases.Returned.make({}),

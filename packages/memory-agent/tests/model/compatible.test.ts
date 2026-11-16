@@ -3,7 +3,7 @@ import { it } from "@effect/vitest";
 import { Effect, Logger, Option, Predicate, References, Schema, Stream } from "effect";
 import { Prompt, Tool } from "effect/ai";
 import { describe, expect } from "vite-plus/test";
-import type { JsonValue } from "../../src/json.ts";
+import { JsonValue } from "../../src/json.ts";
 import {
   compatibleBody,
   compatibleFailure,
@@ -106,8 +106,9 @@ const failed = (reason: CompatibleRunRequestFailed["reason"]) =>
 // The body is the JSON text the model sent.
 const parseBody = (sent: Sent | undefined): JsonValue => JSON.parse(sent?.body ?? "null");
 
-const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
-const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
+const encodeJson = Schema.encodeEffect(Schema.fromJsonString(JsonValue));
+const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(JsonValue));
+const asJson = Schema.decodeUnknownEffect(JsonValue);
 
 /** What a test reads of a sent body: each message's role and content parts' types. */
 const SentMessages = Schema.Struct({
@@ -158,7 +159,9 @@ describe("compatible language model", () => {
       expect(new Headers(unkeyed?.init?.headers).get("authorization")).toBeNull();
       expect(keyed?.body).toBe(
         yield* encodeJson(
-          yield* compatibleBody({ endpoint, reasoningEffort: "high", prompt, tools: [] }),
+          yield* asJson(
+            yield* compatibleBody({ endpoint, reasoningEffort: "high", prompt, tools: [] }),
+          ),
         ),
       );
       expect(parseBody(keyed)).toMatchObject({ max_tokens: 512, reasoning_effort: "high" });
@@ -535,9 +538,9 @@ describe("compatible language model", () => {
 
   it.effect("fails an answer whose connection dropped as disconnected, logging its codes", () =>
     Effect.gen(function* () {
-      const logs: unknown[] = [];
+      const logs: string[] = [];
       const capture = Logger.make((log) => {
-        logs.push(Logger.formatStructured.log(log));
+        logs.push(Logger.formatJson.log(log));
       });
       // The first chunk arrives, then the socket closes as undici reports it.
       const reads = [
@@ -576,7 +579,7 @@ describe("compatible language model", () => {
       expect(shownCompatibleFailure(error)).toEqual({
         message: "Compatible API connection closed before the answer finished: UND_ERR_SOCKET",
       });
-      expect(yield* encodeJson(logs)).toContain(
+      expect(logs.join("\n")).toContain(
         "Compatible API connection closed before the answer finished: UND_ERR_SOCKET",
       );
     }),
@@ -584,9 +587,9 @@ describe("compatible language model", () => {
 
   it.effect("logs and shows a failed fetch by its transport codes only", () =>
     Effect.gen(function* () {
-      const logs: unknown[] = [];
+      const logs: string[] = [];
       const capture = Logger.make((log) => {
-        logs.push(Logger.formatStructured.log(log));
+        logs.push(Logger.formatJson.log(log));
       });
       const { error } = yield* failureOf(
         options(() =>
@@ -608,7 +611,7 @@ describe("compatible language model", () => {
         code: "provider_unreachable",
       });
       expect(logs).not.toHaveLength(0);
-      const written = yield* encodeJson(logs);
+      const written = logs.join("\n");
       expect(written).not.toContain("127.0.0.1");
       expect(written).not.toContain("private question");
     }),

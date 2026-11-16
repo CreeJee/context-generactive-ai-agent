@@ -12,6 +12,7 @@ import { runImportPass } from "./import-run.ts";
 import { compactStorage } from "./compact.ts";
 import { nodePlatformLayer } from "../runtime/node-platform.ts";
 import { defaultStorageRoot } from "../config/storage-root.ts";
+import { JsonInput } from "../json.ts";
 
 /**
  * The memory commands, shared by both entry points: the standalone `bin/context-agent-cli.ts`
@@ -23,9 +24,9 @@ import { defaultStorageRoot } from "../config/storage-root.ts";
 type RefusalDetail = Readonly<Record<string, string | null>>;
 
 /** The command output contract: one JSON line, encoded through the schema codec. */
-const jsonLine = Schema.fromJsonString(Schema.Unknown);
+const jsonLine = Schema.fromJsonString(JsonInput);
 
-const encodeLine = <A>(value: A) => Schema.encodeEffect(jsonLine)(value).pipe(Effect.orDie);
+const encodeLine = <A>(value: A) => Schema.encodeUnknownEffect(jsonLine)(value).pipe(Effect.orDie);
 
 /** One JSON line on stdout, the command's whole output contract. */
 const print = <A>(value: A) => Effect.flatMap(encodeLine(value), Console.log);

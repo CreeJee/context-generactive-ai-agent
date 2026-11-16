@@ -217,11 +217,17 @@ import {
   reportBinding,
   reportRunToolsForSession,
 } from "../tools/report-evidence.ts";
+import { JsonValue } from "../json.ts";
 
 // Synchronous codec at the native DTO/SQLite boundary; validation failures remain with the boundary caller.
 const stringifyJson = EffectFunction.flow(
-  Schema.encodeResult(Schema.fromJsonString(Schema.Unknown)),
+  Schema.encodeResult(Schema.fromJsonString(JsonValue)),
   Result.getOrThrow,
+);
+/** An external agent's raw tool input, which arrives as JSON over ACP; `{}` when there is none. */
+const rawInputOf = EffectFunction.flow(
+  Schema.decodeUnknownOption(JsonValue),
+  Option.getOrElse((): JsonValue => ({})),
 );
 
 /** Standing instructions: how to use memory without mistaking leads for facts or permission. */
@@ -1494,7 +1500,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
                     agent: answeredBy,
                   }),
                   toolName: permission.toolCall.title ?? "external tool",
-                  argumentsJson: stringifyJson(permission.toolCall.rawInput ?? {}),
+                  argumentsJson: stringifyJson(rawInputOf(permission.toolCall.rawInput)),
                   reason: i18n._(msg`외부 에이전트가 권한을 요청했습니다.`),
                   askedBy: "agent",
                 },

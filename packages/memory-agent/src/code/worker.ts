@@ -42,6 +42,7 @@ import {
   type Program,
   RunEvent,
 } from "./protocol.ts";
+import { JsonInput } from "../json.ts";
 
 /** Heap for a program's values. */
 const memoryLimitBytes = 128 * 1024 * 1024;
@@ -62,7 +63,7 @@ const DumpedError = Schema.Struct({
   stack: Schema.optionalKey(Schema.String),
 });
 const decodeDumpedError = Schema.decodeUnknownOption(DumpedError);
-const jsonText = Schema.encodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
+const jsonText = Schema.encodeUnknownOption(Schema.fromJsonString(JsonInput));
 
 /**
  * The program as one script. Its code becomes the body of `__program`, one line below the top, so a

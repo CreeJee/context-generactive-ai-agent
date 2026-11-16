@@ -7,7 +7,7 @@ import {
   type ProgramFunction,
   type ProgramOutcome,
 } from "../src/code/sandbox.ts";
-import type { JsonValue } from "../src/json.ts";
+import { JsonValue } from "../src/json.ts";
 
 const run = (
   code: string,
@@ -20,7 +20,7 @@ const run = (
     return yield* sandbox.run({ code, input }, functions, timeout);
   });
 
-const decodeValue = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
+const decodeValue = Schema.decodeUnknownEffect(Schema.fromJsonString(JsonValue));
 /** The value a program returned; any other outcome comes back whole, so a failed match shows it. */
 const valueOf = (outcome: ProgramOutcome) =>
   outcome._tag === "Returned" && outcome.value !== undefined

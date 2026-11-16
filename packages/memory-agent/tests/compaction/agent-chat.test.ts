@@ -12,8 +12,35 @@ import { runTurn } from "../support/chat-client.ts";
 import { selectTestModel } from "../support/provider.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 import { conversation, nextRequest } from "./fixtures.ts";
+import { OrchestratorNote } from "../../src/chat-store/schema.ts";
 
-const stringifyJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+/** A message of a model request as `ConversationMessage` describes it. */
+const SentMessage = Schema.Struct({
+  role: Schema.Literals(["user", "assistant", "tool"]),
+  id: Schema.optional(Schema.String),
+  content: Schema.optional(
+    Schema.NullOr(
+      Schema.Union([
+        Schema.String,
+        Schema.Array(
+          Schema.Struct({ type: Schema.String, content: Schema.optionalKey(Schema.String) }),
+        ),
+      ]),
+    ),
+  ),
+  toolCalls: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        id: Schema.String,
+        type: Schema.Literal("function"),
+        function: Schema.Struct({ name: Schema.String, arguments: Schema.String }),
+      }),
+    ),
+  ),
+  toolCallId: Schema.optional(Schema.String),
+  orchestrator: Schema.optional(OrchestratorNote),
+});
+const stringifyJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(SentMessage)));
 
 /** A fresh session in the shared agent, with the default test model selected. */
 const freshSession = Effect.gen(function* () {

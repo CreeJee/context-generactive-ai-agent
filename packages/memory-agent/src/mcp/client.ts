@@ -8,7 +8,7 @@ import {
   type Transport,
 } from "@modelcontextprotocol/client";
 import { Cause, Effect, type JsonSchema, Match, Option, Predicate, Schema } from "effect";
-import type { JsonValue } from "../json.ts";
+import { JsonValue } from "../json.ts";
 import { optionalProperty } from "../optional-property.ts";
 
 /**
@@ -79,7 +79,13 @@ export const inputSchemaOf = (tool: McpTool): JsonSchema.JsonSchema => ({
   properties: tool.inputSchema.properties ?? {},
 });
 
-const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const encodeJson = Schema.encodeEffect(Schema.fromJsonString(JsonValue));
+
+/** JSON the server sent, typed by the SDK with `unknown` metadata, checked as JSON. */
+const encodeServerJson = Schema.encodeUnknownEffect(Schema.fromJsonString(JsonValue));
+
+const StructuredContent = Schema.Record(Schema.String, JsonValue);
+const decodeStructuredContent = Schema.decodeUnknownEffect(StructuredContent);
 
 /** One content block as TanStack handed it to the model. */
 type ResultPart =
@@ -103,9 +109,9 @@ const partOf = Match.type<ContentBlock>().pipe(
     resource: (block) =>
       block.resource.uri.startsWith("ui://")
         ? Effect.succeed(textPart(""))
-        : Effect.map(encodeJson(block.resource), textPart),
+        : Effect.map(encodeServerJson(block.resource), textPart),
   }),
-  Match.orElse((block) => Effect.map(encodeJson(block), textPart)),
+  Match.orElse((block) => Effect.map(encodeServerJson(block), textPart)),
 );
 
 /** A single text as itself, other content as its parts; nothing as an empty text. */
@@ -124,24 +130,26 @@ const contentOf = (
 };
 
 /** Structured content when the tool declares an output schema, else the content. */
-const resultOf = (tool: McpTool) => (result: CallToolResult) =>
-  result.isError === true
-    ? contentOf(result.content).pipe(
-        Effect.filterOrElse(Predicate.isString, encodeJson),
-        Effect.flatMap((detail) =>
-          Effect.fail(
-            McpToolFailed.make({
-              message:
-                detail === ""
-                  ? `MCP tool "${tool.name}" returned an error`
-                  : `MCP tool "${tool.name}" returned an error: ${detail}`,
-            }),
+const resultOf =
+  (tool: McpTool) =>
+  (result: CallToolResult): Effect.Effect<JsonValue, McpToolFailed | Schema.SchemaError> =>
+    result.isError === true
+      ? contentOf(result.content).pipe(
+          Effect.filterOrElse(Predicate.isString, encodeJson),
+          Effect.flatMap((detail) =>
+            Effect.fail(
+              McpToolFailed.make({
+                message:
+                  detail === ""
+                    ? `MCP tool "${tool.name}" returned an error`
+                    : `MCP tool "${tool.name}" returned an error: ${detail}`,
+              }),
+            ),
           ),
-        ),
-      )
-    : tool.outputSchema !== undefined && result.structuredContent !== undefined
-      ? Effect.succeed<unknown>(result.structuredContent)
-      : contentOf(result.content);
+        )
+      : tool.outputSchema !== undefined && result.structuredContent !== undefined
+        ? decodeStructuredContent(result.structuredContent)
+        : contentOf(result.content);
 
 const inputRequired = McpToolFailed.make({
   message: "The MCP server asked for input, which this app does not answer.",
@@ -149,7 +157,7 @@ const inputRequired = McpToolFailed.make({
 
 const InputRequest = Schema.Struct({
   status: Schema.Literal("input_required"),
-  inputRequests: Schema.Record(Schema.String, Schema.Unknown),
+  inputRequests: Schema.Record(Schema.String, JsonValue),
 });
 const isInputRequest = Schema.is(InputRequest);
 
@@ -161,19 +169,21 @@ const asksForInput = <A>(value: A) =>
 const failIfAsking = <A>(value: A) =>
   Effect.succeed(value).pipe(Effect.filterOrFail(Predicate.not(asksForInput), () => inputRequired));
 
-const passThrough = Schema.toStandardSchemaV1(Schema.Unknown);
+/** A result read as JSON; each caller decodes the shape it expects. */
+const jsonResult = Schema.toStandardSchemaV1(JsonValue);
 
 const request = (client: Client, method: string, params: JsonObject) =>
   Effect.tryPromise({
-    try: (signal) => client.request({ method, params }, passThrough, { signal }),
+    try: (signal) => client.request({ method, params }, jsonResult, { signal }),
     catch: (cause) => new Cause.UnknownError(cause),
   });
 
 const TaskState = Schema.Struct({
   taskId: Schema.NonEmptyString,
   status: Schema.Literals(["working", "input_required", "completed", "failed", "cancelled"]),
-  pollInterval: Schema.optional(Schema.Unknown),
-  statusMessage: Schema.optional(Schema.Unknown),
+  // Read only when a number or a string, so a server that sends another shape still polls.
+  pollInterval: Schema.optional(JsonValue),
+  statusMessage: Schema.optional(JsonValue),
 });
 type TaskState = typeof TaskState.Type;
 const decodeTask = Schema.decodeUnknownOption(TaskState);

@@ -12,6 +12,7 @@ import {
 } from "../src/providers/contracts.ts";
 import { ProviderRegistry, providerRegistryFrom } from "../src/providers/registry.ts";
 import { withTestPlatform } from "./support/platform.ts";
+import { JsonValue } from "../src/json.ts";
 
 const fakeProvider = (provider: SubscriptionAccountProvider): ProviderServices => ({
   provider,
@@ -45,7 +46,7 @@ describe("provider-neutral contracts", () => {
       const storage = yield* fs.makeTempDirectoryScoped({ prefix: "provider-config-" });
       yield* fs.writeFileString(
         path.join(storage, "config.json"),
-        yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))({
+        yield* Schema.encodeEffect(Schema.fromJsonString(JsonValue))({
           model: "legacy-model",
           reasoningEffort: "high",
           kagiEnabled: true,
@@ -64,7 +65,7 @@ describe("provider-neutral contracts", () => {
         kagiEnabled: true,
       });
       expect(
-        yield* Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown))(
+        yield* Schema.decodeEffect(Schema.fromJsonString(JsonValue))(
           yield* fs.readFileString(path.join(storage, "config.json")),
         ),
       ).toEqual({

@@ -1,6 +1,6 @@
 import { Function as EffectFunction } from "effect";
 import { isTruthy } from "../truthy.ts";
-import { JsonValue } from "../json.ts";
+import { JsonObject, JsonValue } from "../json.ts";
 import {
   Array as EffectArray,
   Clock,
@@ -506,9 +506,7 @@ const recallOf = (toolResultId: (toolCallId: string) => string | null): Recall =
   fullResult: (toolCallId) => memoryPointers.fullResult(toolResultId(toolCallId)),
 });
 
-const decodeToolArguments = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
-);
+const decodeToolArguments = Schema.decodeUnknownOption(Schema.fromJsonString(JsonObject));
 
 /**
  * Partial historical calls cannot be replayed; keep the stored transcript intact. Empty arguments

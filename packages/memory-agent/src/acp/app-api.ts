@@ -2,6 +2,7 @@ import { isTruthy } from "../truthy.ts";
 import { Effect, Function as EffectFunction, Result, Schema } from "effect";
 import { sessionHolderHeader } from "../sessions/lease-state.ts";
 import { ApprovalRequester } from "../approvals/relayed-state.ts";
+import { CancelResult } from "../agent/run-state.ts";
 
 /** Where the running app is, unless `CONTEXT_AGENT_URL` says otherwise. */
 export const defaultAppUrl = "http://127.0.0.1:5173";
@@ -28,6 +29,15 @@ const RunSummary = Schema.Struct({
   lease: LeaseSummary,
 });
 const ErrorBody = Schema.Struct({ error: Schema.String });
+/** The calls still waiting for the user, as both approval endpoints answer them. */
+const WaitingApprovals = Schema.Array(
+  Schema.Struct({
+    id: Schema.String,
+    requester: ApprovalRequester,
+    toolName: Schema.String,
+    argumentsJson: Schema.String,
+  }),
+);
 
 /** Request bodies the bridge sends: flat JSON objects. */
 type JsonBody = Readonly<Record<string, string | boolean>>;
@@ -154,28 +164,18 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
 
     cancel: (sessionId: string, holder: string) =>
       request(
-        Schema.Unknown,
+        CancelResult,
         `/api/sessions/${encodeURIComponent(sessionId)}/cancel`,
         post({}, holder),
       ),
 
     /** Calls of subagents and external agents waiting for the user. */
     approvals: (sessionId: string) =>
-      request(
-        Schema.Array(
-          Schema.Struct({
-            id: Schema.String,
-            requester: ApprovalRequester,
-            toolName: Schema.String,
-            argumentsJson: Schema.String,
-          }),
-        ),
-        `/api/sessions/${encodeURIComponent(sessionId)}/approvals`,
-      ),
+      request(WaitingApprovals, `/api/sessions/${encodeURIComponent(sessionId)}/approvals`),
 
     answerApproval: (sessionId: string, holder: string, approvalId: string, approved: boolean) =>
       request(
-        Schema.Unknown,
+        WaitingApprovals,
         `/api/sessions/${encodeURIComponent(sessionId)}/approvals/${encodeURIComponent(approvalId)}`,
         post({ approved }, holder),
       ),

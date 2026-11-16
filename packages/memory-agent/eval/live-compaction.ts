@@ -11,6 +11,7 @@ import { Context, FileSystem } from "effect";
 import { SecureRandom } from "effect/crypto";
 // Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
 import { path } from "../src/runtime/synchronous-path.ts";
+import { JsonInput } from "../src/json.ts";
 const { join } = path;
 import { Array as Arr, DateTime, Effect, Layer, MutableRef, Option, Schema } from "effect";
 import { AgentChat } from "../src/agent/chat.ts";
@@ -33,7 +34,7 @@ import { exceedsRequestTokenBudget } from "./request-token-budget.ts";
 // a summary request. It does not turn token estimates into reported usage.
 const stringifyJson = <A>(value: A, _replacer?: null, space?: number) =>
   Result.getOrThrow(
-    Schema.encodeResult(Schema.fromJsonString(Schema.Unknown, { space: space ?? 0 }))(value),
+    Schema.encodeUnknownResult(Schema.fromJsonString(JsonInput, { space: space ?? 0 }))(value),
   );
 
 const maxCalls = 20;

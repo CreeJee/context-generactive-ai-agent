@@ -1,4 +1,5 @@
 import { DateTime, Duration, Effect, Option, Schema } from "effect";
+import { JsonValue } from "../json.ts";
 import { isTruthy } from "../truthy.ts";
 import { providerProtocols, type OAuthProvider } from "./protocol.ts";
 import {
@@ -14,7 +15,7 @@ export const anthropicUsageUrl = "https://api.anthropic.com/api/oauth/usage";
 export const openAiUsageUrl = "https://chatgpt.com/backend-api/wham/usage";
 const usageUrls = { anthropic: anthropicUsageUrl, openai: openAiUsageUrl } as const;
 
-const UsageObject = Schema.Record(Schema.String, Schema.Unknown);
+const UsageObject = Schema.Record(Schema.String, JsonValue);
 const decodeUsageWindow = Schema.decodeUnknownOption(
   Schema.StructWithRest(Schema.Struct({ utilization: Schema.NullOr(Schema.Finite) }), [
     UsageObject,

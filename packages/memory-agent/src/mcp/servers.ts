@@ -338,11 +338,11 @@ const truncated = (text: string) =>
     ? null
     : `${text.slice(0, maxMcpResultCharacters)}\n… [cut: ${text.length - maxMcpResultCharacters} more characters]`;
 
-const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const encodeJson = Schema.encodeEffect(Schema.fromJsonString(JsonValue));
 
 /** A long result cut: its text, or its JSON when it is not text. */
-const limited = <A>(result: A) =>
-  Effect.succeed<unknown>(result).pipe(
+const limited = (result: JsonValue) =>
+  Effect.succeed(result).pipe(
     Effect.filterOrElse(Predicate.isString, encodeJson),
     Effect.map((text) => truncated(text) ?? result),
   );

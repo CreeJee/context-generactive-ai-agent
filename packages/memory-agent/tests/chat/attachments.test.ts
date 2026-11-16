@@ -11,7 +11,7 @@ import {
   modelImageEdge,
 } from "../../src/attachments/attachments.ts";
 import { DrawingPreviews } from "../../src/attachments/previews.ts";
-import type { JsonValue } from "../../src/json.ts";
+import { JsonValue } from "../../src/json.ts";
 import { Nodes } from "../../src/memory/nodes.ts";
 import { MessageQueue } from "../../src/queue/queue.ts";
 import { requireRuntime } from "../../src/runtime/resources.ts";
@@ -70,7 +70,7 @@ const Written = Schema.Struct({
   preview: Schema.optional(Schema.Struct({ attachmentId: Schema.String, mimeType: Schema.String })),
 });
 const decodeWritten = Schema.decodeUnknownEffect(Written);
-const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const encodeJson = Schema.encodeEffect(Schema.fromJsonString(JsonValue));
 
 /** The project's file tools wrapped with drawing previews, called as the model would. */
 const fileTool = Effect.fnUntraced(function* (name: string, args: Record<string, JsonValue>) {

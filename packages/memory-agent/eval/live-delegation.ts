@@ -8,6 +8,7 @@ import { SecureRandom } from "effect/crypto";
 import { nodePlatform, nodePlatformLayer } from "../src/runtime/node-platform.ts";
 // Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
 import { path } from "../src/runtime/synchronous-path.ts";
+import { JsonInput } from "../src/json.ts";
 const { join } = path;
 import { DateTime, Clock, Effect, Layer, ManagedRuntime, Schedule, Schema, Stream } from "effect";
 import { SqlClient } from "effect/sql";
@@ -45,7 +46,7 @@ import { exceedsRequestTokenBudget } from "./request-token-budget.ts";
 // This comparison changes parent guidance only; it is not a benchmark of old runtime behavior.
 const stringifyJson = <A>(value: A, _replacer?: null, space?: number) =>
   Result.getOrThrow(
-    Schema.encodeResult(Schema.fromJsonString(Schema.Unknown, { space: space ?? 0 }))(value),
+    Schema.encodeUnknownResult(Schema.fromJsonString(JsonInput, { space: space ?? 0 }))(value),
   );
 
 const Selection = Schema.Struct({

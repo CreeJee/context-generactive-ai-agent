@@ -41,6 +41,7 @@ import { optionsKey, partOptions, toolResultContent, type StoredContent } from "
 import { collectResponse } from "./response.ts";
 import { shownReason } from "./shown-failure.ts";
 import { toolParameters } from "./tool-schema.ts";
+import { JsonValue } from "../json.ts";
 
 /**
  * The ChatGPT and Claude subscription models as an Effect `LanguageModel`. The request body is the
@@ -741,7 +742,7 @@ const requestFingerprints = (request: LanguageModel.ProviderOptions) => {
 
 type Part = Response.StreamPartEncoded;
 
-const decodeArguments = Schema.decodeOption(Schema.fromJsonString(Schema.Unknown));
+const decodeArguments = Schema.decodeOption(Schema.fromJsonString(JsonValue));
 /** The parameters of streamed arguments; arguments that do not parse stay text for the caller. */
 const paramsOf = (serialized: string) =>
   Option.getOrElse(decodeArguments(serialized === "" ? "{}" : serialized), () => serialized);

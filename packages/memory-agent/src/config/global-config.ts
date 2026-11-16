@@ -26,6 +26,7 @@ import {
   SummaryStartPercent,
 } from "./contracts.ts";
 import { StorageRoot } from "./storage-root.ts";
+import { JsonObject } from "../json.ts";
 
 /**
  * `gpuCheck` as releases up to 0.0.17 wrote it: the case named under `status`. A settings file in
@@ -145,7 +146,7 @@ const make = Effect.gen(function* () {
 
   const updates = Semaphore.makeUnsafe(1);
   const jsonSettings = Schema.fromJsonString(Settings, { space: 2 });
-  const storedFile = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown));
+  const storedFile = Schema.fromJsonString(JsonObject);
   const invalidSettings = (cause: unknown) =>
     GlobalConfigFailed.make({
       operation: "read",

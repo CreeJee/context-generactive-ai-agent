@@ -23,6 +23,7 @@ import { MemoryTools } from "../../src/tools/memory.ts";
 import { scriptedRun } from "../support/loop-run.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 import { sqlRun } from "../support/sql.ts";
+import { JsonValue } from "../../src/json.ts";
 
 /**
  * A new project with one session. Search ranks within a project, so each test gets its own and
@@ -234,7 +235,7 @@ testAgent()("MemorySearch.find", (it) => {
         return yield* nodes.append({
           ...at,
           kind: "tool_result",
-          text: yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))({
+          text: yield* Schema.encodeEffect(Schema.fromJsonString(JsonValue))({
             path: "config.toml",
             sha256,
             content,

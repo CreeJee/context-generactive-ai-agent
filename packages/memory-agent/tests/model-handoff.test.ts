@@ -13,6 +13,7 @@ import {
 import { lookupSources } from "../src/agent/compaction.ts";
 import { type ChatMetadata, ChatMetadataFailed } from "../src/chat-store/metadata.ts";
 import type { StoredMessage } from "../src/chat-store/schema.ts";
+import { JsonValue } from "../src/json.ts";
 
 function fixture(stored: ReadonlyArray<StoredMessage>) {
   const values = MutableHashMap.empty<string, unknown>();
@@ -213,8 +214,8 @@ it.effect("migrates a verified legacy boundary before replaying the stored histo
       id: `message-${index}`,
     }));
     const f = fixture(stored);
-    const legacyBoundary = yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))(
-      stored.at(-1),
+    const legacyBoundary = yield* Schema.encodeEffect(Schema.fromJsonString(JsonValue))(
+      yield* Effect.fromNullishOr(stored.at(-1)),
     );
     const crypto = yield* Digest.Digest.pipe(
       Effect.provideContext(yield* Layer.build(NodeCrypto.layer)),

@@ -38,8 +38,14 @@ export const failureNameOf = <E extends { readonly _tag: string }>(error: E) =>
 export const failureNameOfUnknown = <A>(value: A) =>
   Option.map(tagOfUnknown(value), (tag) => withReason(tag, value));
 
-const causeOf = Schema.decodeUnknownOption(Schema.Struct({ cause: Schema.Unknown }));
-const reasonOf = Schema.decodeUnknownOption(Schema.Struct({ reason: Schema.Unknown }));
+/**
+ * A link in a cause chain. Effect's errors and their reasons (`Data.TaggedError`, `Data.Error`,
+ * `Schema.TaggedError`) and the platform's thrown errors are all `Error`s; the instance check keeps
+ * each link itself, so a reason can be compared with a cause by reference.
+ */
+const CauseLink = Schema.instanceOf(Error);
+const causeOf = Schema.decodeUnknownOption(Schema.Struct({ cause: CauseLink }));
+const reasonOf = Schema.decodeUnknownOption(Schema.Struct({ reason: CauseLink }));
 
 /**
  * What caused a failure. An Effect error that names a tagged reason, such as `SqlError`, gives that

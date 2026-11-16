@@ -3,6 +3,7 @@ import { Effect, FileSystem, Path, Schema } from "effect";
 import { withTestPlatform } from "./support/platform.ts";
 import { afterEach, describe, expect, vi } from "vite-plus/test";
 import { requireRuntime } from "../src/runtime/resources.ts";
+import { JsonValue } from "../src/json.ts";
 
 afterEach(() => vi.unstubAllEnvs());
 const tempDir = Effect.fn("runtimeTest.tempDir")(function* () {
@@ -23,7 +24,7 @@ describe("runtime packages", () => {
         });
         yield* fs.writeFileString(
           path.join(runtime, "node_modules", "turbovec", "package.json"),
-          yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))({
+          yield* Schema.encodeEffect(Schema.fromJsonString(JsonValue))({
             name: "turbovec",
             type: "module",
             exports: "./index.js",

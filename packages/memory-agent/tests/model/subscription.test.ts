@@ -1,7 +1,7 @@
 import { it } from "@effect/vitest";
 // Stream fakes implement the subscription client contract.
 import { Effect, Logger, MutableRef, Option, References, Schema, Stream } from "effect";
-import { Prompt, Tool } from "effect/ai";
+import { AiError, Prompt, Tool } from "effect/ai";
 import { describe, expect } from "vite-plus/test";
 import {
   subscriptionModel,
@@ -85,7 +85,7 @@ const resourceLimit = summaryFailed(
   ReasoningSummaryProtocolFailedReason.cases.ResourceLimit.make({}),
 );
 
-const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const encodeAiError = Schema.encodeEffect(Schema.fromJsonString(AiError.AiError));
 
 const start = NormalizedStreamEvent["reasoning-summary-start"]({
   id: "summary",
@@ -524,9 +524,9 @@ describe("subscription language model", () => {
 
   it.effect("carries the provider's error text, not the prompt, into errors and logs", () =>
     Effect.gen(function* () {
-      const logs: unknown[] = [];
+      const logs: string[] = [];
       const capture = Logger.make((options) => {
-        logs.push(Logger.formatStructured.log(options));
+        logs.push(Logger.formatJson.log(options));
       });
       const error = yield* Effect.flip(
         partsOf(
@@ -546,7 +546,8 @@ describe("subscription language model", () => {
         "OpenAI API error: secret-code: secret-response",
       );
       expect(logs).not.toHaveLength(0);
-      expect(yield* encodeJson([error, logs])).not.toContain("private question");
+      expect(yield* encodeAiError(error)).not.toContain("private question");
+      expect(logs.join("\n")).not.toContain("private question");
     }),
   );
 });

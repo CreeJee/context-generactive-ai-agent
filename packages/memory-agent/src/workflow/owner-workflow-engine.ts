@@ -130,11 +130,15 @@ const decodeExit = (owner: ExitSchemaOwner, encoded: Schema.Json): Exit.Exit<unk
 
 // `makeUnsafe` owns the typed deferred codecs. The low-level engine only reconstructs the Exit/Cause
 // shape after JSON persistence and must leave success/error payloads encoded for that outer codec.
+// Those payloads are already JSON (each deferred encodes through `Schema.toCodecJson`), except that
+// a `Schema.Void` result encodes as `undefined`.
+const EncodedPayload = Schema.UndefinedOr(Schema.Json);
 const encodedExit = Schema.toCodecJson(
-  Schema.Exit(Schema.Unknown, Schema.Unknown, Schema.Defect()),
+  Schema.Exit(EncodedPayload, EncodedPayload, Schema.Defect()),
 );
 const encodeEncodedExit = (exit: Exit.Exit<unknown, unknown>): Schema.Json =>
-  Result.getOrThrowWith(Schema.encodeResult(encodedExit)(exit), (failure) =>
+  // The engine API hands the exit over as `Exit<unknown, unknown>`; encoding checks its payloads.
+  Result.getOrThrowWith(Schema.encodeUnknownResult(encodedExit)(exit), (failure) =>
     engineFailure("deferred.exit.encode", "codec", failure),
   );
 const decodeEncodedExit = (encoded: Schema.Json): Exit.Exit<unknown, unknown> =>

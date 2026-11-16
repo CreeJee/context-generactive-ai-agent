@@ -1,7 +1,7 @@
 import { Effect, FileSystem, Path, Schema } from "effect";
 import { expect } from "vite-plus/test";
 import { Importer } from "../../src/imports/importer.ts";
-import type { JsonValue } from "../../src/json.ts";
+import { JsonValue } from "../../src/json.ts";
 import { Embedder } from "../../src/memory/embedding/embedder.ts";
 import { Indexer } from "../../src/memory/embedding/indexer.ts";
 import { VectorIndex } from "../../src/memory/embedding/vector-index.ts";
@@ -16,8 +16,8 @@ import { TestEnv, freshSession, testAgent } from "../support/test-env.ts";
 import { sqlAll, sqlGet, sqlRun } from "../support/sql.ts";
 import { threadText, writeThread } from "../support/chat-thread.ts";
 
-const stringifyJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
-const parseJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
+const stringifyJson = Schema.encodeEffect(Schema.fromJsonString(JsonValue));
+const parseJson = Schema.decodeEffect(Schema.fromJsonString(JsonValue));
 
 /** Assembled at run time so no key-shaped text sits in the repository. */
 const githubToken = `${"gh"}p_${"Z9y8X7w6V5u4T3s2R1q0P9o8N7m6L5k4J3i2"}`;

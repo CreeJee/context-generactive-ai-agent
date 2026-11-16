@@ -11,12 +11,8 @@ import {
 import { BoardAuthor } from "../../src/workflow/card.ts";
 import { WorkflowTools } from "../../src/workflow/tools.ts";
 import { PlanDependencyIssue } from "../../src/workflow/plan-schedule.ts";
-import {
-  WorkflowStorageError,
-  Workflows,
-  type WorkflowState,
-} from "../../src/workflow/workflow.ts";
-import type { JsonValue } from "../../src/json.ts";
+import { WorkflowStorageError, Workflows, WorkflowState } from "../../src/workflow/workflow.ts";
+import { JsonValue } from "../../src/json.ts";
 import { TestEnv, freshSession, testAgent } from "../support/test-env.ts";
 import { callTool } from "../support/run-tools.ts";
 import { sqlAll, sqlRun, sqlExec } from "../support/sql.ts";
@@ -53,7 +49,7 @@ const plan = {
 };
 
 /** A state as a test stores it, in whatever shape a released version saved. */
-const stateJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const stateJson = Schema.encodeEffect(Schema.fromJsonString(Schema.toEncoded(WorkflowState)));
 
 /** Goal and ready Plan recorded, and the Plan running. */
 const executing = Effect.fnUntraced(function* (sessionId: string) {
@@ -135,11 +131,12 @@ testAgent()("Workflows", (it) => {
       const workflows = yield* Workflows;
       yield* workflows.updateGoal(id, goal);
       const saved = yield* workflows.get(id);
+      const savedGoal = yield* Effect.fromNullishOr(saved.goal);
       yield* storeWorkflowState(
         id,
-        yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))({
+        yield* stateJson({
           ...saved,
-          goal: { ...saved.goal, outcomes: ["first", "second"] },
+          goal: { ...savedGoal, outcomes: ["first", "second"] },
         }),
       );
       expect((yield* workflows.get(id)).goal?.outcomes).toEqual([
@@ -246,13 +243,14 @@ testAgent()("Workflows", (it) => {
       const workflows = yield* Workflows;
       yield* workflows.updateGoal(id, goal);
       const saved = yield* workflows.updatePlan(id, plan);
+      const savedPlan = yield* Effect.fromNullishOr(saved.plan);
       yield* storeWorkflowState(
         id,
-        yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))({
+        yield* stateJson({
           ...saved,
           plan: {
-            ...saved.plan,
-            steps: saved.plan?.steps.map((step) => Struct.omit(step, ["outcomes"])),
+            ...savedPlan,
+            steps: savedPlan.steps.map((step) => Struct.omit(step, ["outcomes"])),
           },
         }),
       );
@@ -587,9 +585,10 @@ testAgent()("Workflows", (it) => {
       const id = yield* freshSession;
       const workflows = yield* Workflows;
       const current = yield* executing(id);
+      const currentPlan = yield* Effect.fromNullishOr(current.plan);
       yield* storeWorkflowState(
         id,
-        yield* stateJson({ ...current, plan: { ...current.plan, status: "ready" } }),
+        yield* stateJson({ ...current, plan: { ...currentPlan, status: "ready" } }),
       );
       const state = yield* workflows.reconcile(id);
       expect(state.phase).toBe("shaping");
@@ -602,7 +601,7 @@ testAgent()("Workflows", (it) => {
       const id = yield* freshSession;
       const workflows = yield* Workflows;
       const current = yield* executing(id);
-      const stored = (phase: string) =>
+      const stored = (phase: typeof WorkflowState.Encoded.phase) =>
         stateJson({ ...Struct.omit(current, ["mode"]), phase }).pipe(
           Effect.andThen((json) => storeWorkflowState(id, json)),
           Effect.andThen(workflows.get(id)),

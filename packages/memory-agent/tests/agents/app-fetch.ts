@@ -14,6 +14,7 @@ import { ProviderRegistry } from "../../src/providers/registry.ts";
 import { sessionHolderHeader } from "../../src/sessions/lease-state.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import { sdk } from "./agent-env.ts";
+import { JsonValue } from "../../src/json.ts";
 
 const SessionRequest = Schema.Struct({
   projectId: Schema.String,
@@ -69,9 +70,7 @@ const route = Effect.fnUntraced(function* (
   const path = url.pathname;
   const holder = request.headers.get(sessionHolderHeader);
   const body = sdk(() => request.text()).pipe(
-    Effect.flatMap((text) =>
-      Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown))(text || "{}"),
-    ),
+    Effect.flatMap((text) => Schema.decodeEffect(Schema.fromJsonString(JsonValue))(text || "{}")),
   );
   if (chatApiPath.test(path)) return yield* sdk(() => chatApi(request));
   const chat = yield* AgentChat;

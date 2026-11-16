@@ -1,6 +1,6 @@
 import { Cause, Data, Effect, type JsonSchema, Option, Predicate, Schema } from "effect";
 import { Tool } from "effect/ai";
-import { JsonValue } from "../json.ts";
+import { JsonInput, JsonValue } from "../json.ts";
 import { optionalProperty } from "../optional-property.ts";
 import { ToolFailed, ToolFailureResult, toolFailedOf } from "./failure.ts";
 
@@ -52,7 +52,7 @@ export interface RunTool {
 }
 
 const decodeJsonText = Schema.decodeUnknownOption(Schema.fromJsonString(JsonValue));
-const encodeJsonText = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
+const encodeJsonText = Schema.encodeUnknownEffect(Schema.fromJsonString(JsonInput));
 const asJson = Schema.decodeUnknownEffect(JsonValue);
 
 const notJson = ToolFailed.make({

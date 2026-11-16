@@ -4,6 +4,7 @@ import { isTruthy } from "../../src/truthy.ts";
 // A small stdio MCP server for tests. Records each start in $FAKE_MCP_LOG when set.
 import { Server } from "@modelcontextprotocol/server";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
+import { JsonValue } from "../../src/json.ts";
 
 // The native MCP SDK owns the process stdio transport; its callbacks await domain Effects.
 await Effect.runPromise(
@@ -104,7 +105,7 @@ await Effect.runPromise(
                   content: [
                     {
                       type: "text",
-                      text: yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))({
+                      text: yield* Schema.encodeEffect(Schema.fromJsonString(JsonValue))({
                         cwd: process.cwd(),
                         token,
                         inheritedSecret,

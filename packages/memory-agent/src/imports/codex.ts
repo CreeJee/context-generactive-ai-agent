@@ -1,6 +1,7 @@
 import { HashSet } from "effect";
 import { isTruthy } from "../truthy.ts";
 import { Match, Option, Schema } from "effect";
+import { JsonValue } from "../json.ts";
 import { refsInArguments } from "../memory/refs.ts";
 import {
   branchOf,
@@ -54,7 +55,7 @@ const CustomCallPayload = Schema.Struct({
 const OutputPayload = Schema.Struct({
   type: Schema.Literals(["function_call_output", "custom_tool_call_output"]),
   call_id: Schema.String,
-  output: Schema.Union([Schema.String, Schema.Unknown]),
+  output: JsonValue,
 });
 const Payload = Schema.Union([
   MessagePayload,
@@ -85,7 +86,7 @@ const ItemLine = Schema.Struct({
   type: Schema.Literal("response_item"),
   timestamp: Schema.String,
   ordinal: Schema.Finite,
-  payload: Schema.Unknown,
+  payload: JsonValue,
 });
 const decodeLine = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Union([SessionLine, ItemLine])),

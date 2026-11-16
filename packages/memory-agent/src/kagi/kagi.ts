@@ -5,10 +5,11 @@ import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import { GlobalConfig } from "../config/global-config.ts";
 import { SecretStore, type SecretStoreFailed } from "../config/secrets.ts";
 import type { KagiStatus } from "./contracts.ts";
+import { JsonValue } from "../json.ts";
 
 // Synchronous codec at the native DTO/SQLite boundary; validation failures remain with the boundary caller.
 const stringifyJson = EffectFunction.flow(
-  Schema.encodeResult(Schema.fromJsonString(Schema.Unknown)),
+  Schema.encodeResult(Schema.fromJsonString(JsonValue)),
   Result.getOrThrow,
 );
 

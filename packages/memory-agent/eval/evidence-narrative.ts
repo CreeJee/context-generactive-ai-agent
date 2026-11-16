@@ -1,9 +1,10 @@
 import { Effect, Schema } from "effect";
 import type { readStructuredEvidence } from "../src/memory/evidence.ts";
+import { NodeDetail } from "../src/memory/nodes.ts";
 
 type Evidence = NonNullable<Effect.Success<ReturnType<typeof readStructuredEvidence>>>;
 type Excerpt = Evidence["evidenceContext"]["provenance"][number];
-const encodeDetail = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const encodeDetail = Schema.encodeEffect(Schema.fromJsonString(NodeDetail));
 
 const describeExcerpt = Effect.fnUntraced(function* (source: Excerpt) {
   const detail = yield* encodeDetail(source.detail);

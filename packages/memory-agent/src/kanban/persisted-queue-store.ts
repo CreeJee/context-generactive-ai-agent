@@ -19,6 +19,7 @@ import { PersistedQueue } from "effect/persistence";
 import { SqlClient, type SqlError } from "effect/sql";
 import { tagOfUnknown } from "../runtime/failure-tag.ts";
 import { failureTags } from "../runtime/logged-failures.ts";
+import { JsonValue } from "../json.ts";
 
 /**
  * `PersistedQueueStore` on the owner Database connection (`persisted_queue_items`), so card runs
@@ -44,7 +45,7 @@ const StateRow = Schema.Struct({
   last_failure: Schema.NullOr(Schema.String),
   updated_at: Schema.Finite,
 });
-const JsonElement = Schema.fromJsonString(Schema.Unknown);
+const JsonElement = Schema.fromJsonString(JsonValue);
 
 export type PersistedQueueItemState = (typeof StateRow.Type)["state"];
 
@@ -261,7 +262,7 @@ const make = Effect.fnUntraced(function* (options?: {
   const store = PersistedQueue.PersistedQueueStore.of({
     offer: ({ name, id, element, delay }) =>
       Effect.gen(function* () {
-        const json = yield* Schema.encodeEffect(JsonElement)(element);
+        const json = yield* Schema.encodeUnknownEffect(JsonElement)(element);
         const at = yield* Clock.currentTimeMillis;
         yield* sql`INSERT OR IGNORE INTO persisted_queue_items
             (queue_name, id, element_json, state, attempts, visible_at, created_at, updated_at)

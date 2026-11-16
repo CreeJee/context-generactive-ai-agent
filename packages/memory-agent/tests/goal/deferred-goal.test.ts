@@ -11,6 +11,7 @@ import { selectTestModel } from "../support/provider.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 import { waitUntil } from "../support/wait-until.ts";
 import { sqlAll, sqlGet } from "../support/sql.ts";
+import { JsonValue } from "../../src/json.ts";
 
 const goal = {
   statement: "original",
@@ -36,7 +37,7 @@ interface Script {
 /** The shared model answers each session from that session's own script. */
 const scripts = MutableHashMap.empty<string, Script>();
 
-const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const encodeJson = Schema.encodeEffect(Schema.fromJsonString(JsonValue));
 
 const requestStatus = (runId: string) =>
   sqlGet("SELECT status FROM workflow_new_goal_requests WHERE run_id = ?", runId);

@@ -36,6 +36,7 @@ import { MemorySearch, searchTuning, type SearchTuning } from "../src/memory/sea
 import { nodePlatform } from "../src/runtime/node-platform.ts";
 import { sha256 } from "../src/runtime/synchronous-crypto.ts";
 import { path } from "../src/runtime/synchronous-path.ts";
+import { JsonValue } from "../src/json.ts";
 
 const Item = Schema.Struct({
   group: Schema.Literals(["find", "recall"]),
@@ -125,7 +126,7 @@ const ResultIds = Schema.Struct({ matches: Schema.Array(Schema.Struct({ id: Sche
 const UserText = Schema.Array(Schema.Struct({ text: Schema.String }));
 const uuid = /"id"\s*:\s*"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"/gu;
 
-const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const encodeJson = Schema.encodeEffect(Schema.fromJsonString(JsonValue));
 
 /** Identifies a dumped row's query without carrying its text: memory text stays in the copy. */
 const querySha = (query: string) => sha256(query).slice(0, 12);

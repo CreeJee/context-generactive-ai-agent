@@ -11,8 +11,12 @@ import {
   WorkTraceStore,
 } from "../src/work-trace/store.ts";
 import { sqlAll, sqlGet, sqlRun } from "./support/sql.ts";
-
-const stringifyJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+/** A row of a table whose columns are all TEXT or INTEGER. */
+const TextRow = Schema.Record(
+  Schema.String,
+  Schema.NullOr(Schema.Union([Schema.String, Schema.Finite])),
+);
+const stringifyRow = Schema.encodeUnknownEffect(Schema.fromJsonString(TextRow));
 
 const testLayer = () => {
   const database = Database.layer(":memory:");
@@ -283,7 +287,7 @@ describe("Work Trace task lifecycle", () => {
               operationId,
             ),
           ).toEqual({ count: 1 });
-          const receipt = yield* stringifyJson(
+          const receipt = yield* stringifyRow(
             yield* sqlGet("SELECT * FROM purge_receipts WHERE operation_id = ?", operationId),
           );
           expect(receipt).not.toContain("Sensitive research");

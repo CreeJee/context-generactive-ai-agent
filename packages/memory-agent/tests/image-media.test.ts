@@ -16,6 +16,7 @@ import {
   type ImageRouterApi,
 } from "memory-agent";
 import { describe, expect } from "vite-plus/test";
+import { JsonValue } from "../src/json.ts";
 
 const decision: ImageRouteDecision = ImageRouteDecision.selected({
   initiatorChatRouteId: "chat:anthropic:claude-test",
@@ -119,9 +120,9 @@ describe("ImageMediaWorkflow", () => {
           providerRequestId: "request-1",
           usage: { outputTokens: 42 },
         });
-        expect(
-          yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))(asset),
-        ).not.toContain("base64");
+        expect(yield* Schema.encodeEffect(Schema.fromJsonString(JsonValue))(asset)).not.toContain(
+          "base64",
+        );
       }).pipe(withTestPlatform),
   );
 

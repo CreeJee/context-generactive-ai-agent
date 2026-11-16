@@ -14,6 +14,7 @@ import {
   type StoredMessage,
 } from "../chat-store/schema.ts";
 import { optionalProperty } from "../optional-property.ts";
+import { JsonValue } from "../json.ts";
 
 /**
  * Stored messages as an Effect `Prompt`, and back. What `Prompt` has no field for goes in
@@ -80,8 +81,8 @@ export const toolResultContent = (part: Prompt.ToolResultPart): StoredContent =>
 export const partOptions = (part: Prompt.Part): PartOptions =>
   Option.getOrElse(decodePartOptions(part.options[optionsKey]), () => ({}));
 
-const decodeArguments = Schema.decodeOption(Schema.fromJsonString(Schema.Unknown));
-const encodeArguments = Schema.encodeOption(Schema.fromJsonString(Schema.Unknown));
+const decodeArguments = Schema.decodeOption(Schema.fromJsonString(JsonValue));
+const encodeArguments = Schema.encodeUnknownOption(Schema.fromJsonString(JsonValue));
 
 const filePart = (part: Extract<ContentPart, { readonly type: "image" }>) =>
   Prompt.filePart({

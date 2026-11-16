@@ -64,6 +64,7 @@ import {
 import { Schedule } from "effect";
 import { LoopStep, superviseLoopStep } from "../runtime/loop-health.ts";
 import { logFailure } from "../runtime/logged-failures.ts";
+import { JsonValue } from "../json.ts";
 
 /** How often a bridged session renews its lease; the app drops a lease after 90 seconds. */
 const leaseRenewMs = 20_000;
@@ -95,7 +96,7 @@ interface BridgeSession {
 }
 
 const stringifyJson = Function.flow(
-  Schema.encodeResult(Schema.fromJsonString(Schema.Unknown)),
+  Schema.encodeResult(Schema.fromJsonString(JsonValue)),
   Result.getOrThrow,
 );
 const requestError = (message: string) => acp.RequestError.internalError(undefined, message);

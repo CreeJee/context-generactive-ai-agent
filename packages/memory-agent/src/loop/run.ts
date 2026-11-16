@@ -316,7 +316,7 @@ interface OfferedCall {
 
 const decodeJson = Schema.decodeOption(Schema.fromJsonString(JsonValue));
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(JsonValue));
-const encodeParams = Schema.encodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
+const encodeParams = Schema.encodeUnknownOption(Schema.fromJsonString(JsonValue));
 const decodePartOptions = Schema.decodeUnknownOption(PartOptions);
 const asJson = Schema.decodeUnknownEffect(JsonValue);
 
@@ -524,13 +524,13 @@ const withToolResults = (
   ];
 };
 
-/** A tool as a step lists it to the provider, which needs no services to describe it. */
+/** A tool as a step lists it to the provider, which needs no services to describe it; its calls arrive as the JSON the model wrote. */
 type ListedTool = Tool.Tool<
   string,
   {
-    readonly parameters: typeof Schema.Unknown;
-    readonly success: typeof Schema.Unknown;
-    readonly failure: typeof Schema.Unknown;
+    readonly parameters: Schema.Codec<JsonValue>;
+    readonly success: Schema.Codec<JsonValue>;
+    readonly failure: Schema.Codec<JsonValue>;
     readonly failureMode: Tool.FailureMode;
   },
   never

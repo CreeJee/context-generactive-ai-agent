@@ -97,8 +97,10 @@ const Progress = Schema.Struct({
   done: Schema.Literals([0, 1]),
   hidden: Schema.Finite,
 });
+/** A value SQLite returns for the swept columns and the change marks: text, a number, or null. */
+const SqlCell = Schema.NullOr(Schema.Union([Schema.String, Schema.Finite]));
 const decodeColumnRows = Schema.decodeUnknownEffect(
-  Schema.Array(Schema.Record(Schema.String, Schema.Unknown)),
+  Schema.Array(Schema.Record(Schema.String, SqlCell)),
 );
 /** Which row a mark is for and how many writes it counts; the row's columns are left out. */
 const decodeMark = Schema.decodeUnknownEffect(

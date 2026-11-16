@@ -3,7 +3,7 @@ import { Context, Effect, FileSystem, Layer, Path, Schedule, Schema } from "effe
 import { build } from "vite/rolldown";
 import { expect, vi } from "vite-plus/test";
 import { CardVerifier } from "../../src/kanban/card-agent.ts";
-import { defaultMcpClientName, noMcpHints } from "../../src/mcp/contracts.ts";
+import { defaultMcpClientName, McpOverview, noMcpHints } from "../../src/mcp/contracts.ts";
 import { McpServers, McpServerState, mcpToolName } from "../../src/mcp/servers.ts";
 import { Nodes } from "../../src/memory/nodes.ts";
 import { PermissionReviews } from "../../src/permissions/reviews.ts";
@@ -31,27 +31,27 @@ const processAlive = (pid: number) => {
 };
 
 /** An `mcp.json` / `.mcp.json` file as tests write it, including entries the app must reject. */
-interface McpJson {
-  readonly mcpServers: Readonly<
-    Record<
-      string,
-      {
-        readonly type?: string;
-        readonly command?: string;
-        readonly args?: readonly string[];
-        readonly env?: Readonly<Record<string, string>>;
-        readonly url?: string;
-        readonly headers?: Readonly<Record<string, string>>;
-      }
-    >
-  >;
-}
+const McpJson = Schema.Struct({
+  mcpServers: Schema.Record(
+    Schema.String,
+    Schema.Struct({
+      type: Schema.optionalKey(Schema.String),
+      command: Schema.optionalKey(Schema.String),
+      args: Schema.optionalKey(Schema.Array(Schema.String)),
+      env: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+      url: Schema.optionalKey(Schema.String),
+      headers: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+    }),
+  ),
+});
+type McpJson = typeof McpJson.Type;
 
-const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const encodeMcpJson = Schema.encodeEffect(Schema.fromJsonString(McpJson));
+const encodeOverview = Schema.encodeEffect(Schema.fromJsonString(McpOverview));
 
 const writeJson = Effect.fnUntraced(function* (file: string, value: McpJson) {
   const fs = yield* FileSystem.FileSystem;
-  yield* fs.writeFileString(file, yield* encodeJson(value));
+  yield* fs.writeFileString(file, yield* encodeMcpJson(value));
 });
 
 const lines = Effect.fnUntraced(function* (file: string) {
@@ -394,7 +394,7 @@ testAgent()("MCP global and project configuration", (it) => {
           }),
         ]);
         // Values of the environment and headers never leave the server.
-        expect(yield* encodeJson(listed)).not.toContain("NOT_SHOWN");
+        expect(yield* encodeOverview(listed)).not.toContain("NOT_SHOWN");
         expect((yield* servers.runTools(project)).tools).toEqual([]);
         expect(yield* fake.starts).toBe(0);
         // `fake` needs NOT_SHOWN, which the environment does not have: trusting reports why it failed.
@@ -467,7 +467,7 @@ testAgent()("MCP global and project configuration", (it) => {
       );
       // The settings page shows the configured command too, with the same value hidden.
       expect(failed.servers[0]?.target).toContain("API_KEY=");
-      expect(yield* encodeJson(failed)).not.toContain("zq81Hd72kdP0xQ");
+      expect(yield* encodeOverview(failed)).not.toContain("zq81Hd72kdP0xQ");
     }),
   );
 });

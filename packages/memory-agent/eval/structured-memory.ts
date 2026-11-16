@@ -29,6 +29,7 @@ import { MemorySearch } from "../src/memory/search.ts";
 import { seedChainCases, seedEvidenceCases } from "./structured-memory-fixtures.ts";
 import { evidenceNarrative } from "./evidence-narrative.ts";
 import { estimateRequestTokens, exceedsRequestTokenBudget } from "./request-token-budget.ts";
+import { JsonInput } from "../src/json.ts";
 
 class BenchmarkFailed extends Schema.TaggedError<
   BenchmarkFailed,
@@ -49,7 +50,7 @@ interface CompletedAnswer {
   readonly usage: ReportedUsage;
 }
 
-const encode = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const encode = Schema.encodeUnknownEffect(Schema.fromJsonString(JsonInput));
 const wire = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json));
 const Answer = Schema.Struct({
   value: Schema.String,

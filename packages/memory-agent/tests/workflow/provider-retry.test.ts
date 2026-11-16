@@ -30,6 +30,7 @@ import {
   providerRetryLayer,
 } from "../../src/workflow/provider-retry.ts";
 import { sqlAll, sqlRun, sqlExec } from "../support/sql.ts";
+import { JsonValue } from "../../src/json.ts";
 
 const open = Effect.fnUntraced(function* (file: string) {
   const scope = yield* Scope.make();
@@ -254,7 +255,7 @@ describe("durable provider retry", () => {
           verification,
           updatedAt: "old",
         };
-        const state = yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))({
+        const state = yield* Schema.encodeEffect(Schema.fromJsonString(JsonValue))({
           phase: "execute",
           goal: { ...artifact, version: 2, statement: "goal", status: "active" },
           plan: {

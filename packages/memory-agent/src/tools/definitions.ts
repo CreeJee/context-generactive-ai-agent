@@ -77,7 +77,7 @@ export const NetworkHost = Schema.String.check(
 );
 
 /** A JSON object as the model writes it: a skill's input, or the JSON Schema that describes it. */
-const JsonObject = Schema.Record(Schema.String, Schema.Unknown);
+const JsonObject = Schema.JsonObject;
 
 /** A ts skill: a program that calls the run's tools, as run_code runs one. */
 export const TsSkillProgram = Schema.Struct({

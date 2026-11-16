@@ -27,6 +27,7 @@ import {
   type StoredCredential,
 } from "../src/oauth/validation-harness.ts";
 import { withTestPlatform } from "./support/platform.ts";
+import { JsonValue } from "../src/json.ts";
 
 /** The rejection code, or the keychain failure's code and stage when the vault failed. */
 const failureText = (error: OAuthProfileRejected | OAuthProfileStoreFailed) =>
@@ -52,7 +53,7 @@ const unavailable = (stage: CredentialStoreStage) =>
       credentialStage: stage,
     }),
   );
-const serialize = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const serialize = Schema.encodeEffect(Schema.fromJsonString(JsonValue));
 
 const providers: OAuthProvider[] = ["openai", "anthropic"];
 const token = (value: string): StoredCredential => ({

@@ -1,6 +1,7 @@
 import { HashSet } from "effect";
 import { isTruthy } from "../truthy.ts";
 import { Match, Option, Schema } from "effect";
+import { JsonValue } from "../json.ts";
 import { refsInArguments } from "../memory/refs.ts";
 import { branchOf, isInjectedText, TranscriptItem, type InjectedText } from "./items.ts";
 
@@ -29,7 +30,7 @@ const ToolUsePart = Schema.Struct({
   type: Schema.Literal("tool_use"),
   id: Schema.String,
   name: Schema.String,
-  input: Schema.Unknown,
+  input: JsonValue,
 });
 /** A tool result body: a plain string, or content parts of which only the text ones matter. */
 const ResultBody = Schema.Union([
@@ -60,7 +61,7 @@ const Line = Schema.Struct({
   isMeta: Schema.optional(Schema.Boolean),
   message: Schema.Struct({
     role: Schema.Literals(["user", "assistant"]),
-    content: Schema.Union([Schema.String, Schema.Array(Schema.Unknown)]),
+    content: Schema.Union([Schema.String, Schema.Array(JsonValue)]),
   }),
 });
 const decodeLine = Schema.decodeUnknownOption(Schema.fromJsonString(Line));
@@ -98,7 +99,7 @@ export function readClaudeCodeLine(line: string): readonly TranscriptItem[] {
       : [];
 
   const content = decoded.message.content;
-  const parts: readonly unknown[] = isText(content) ? [{ type: "text", text: content }] : content;
+  const parts: readonly JsonValue[] = isText(content) ? [{ type: "text", text: content }] : content;
   const at = decoded.timestamp;
   // A line holds several parts, so each one needs its own id within the line.
   const idOf = (index: number) => (parts.length > 1 ? `${decoded.uuid}#${index}` : decoded.uuid);

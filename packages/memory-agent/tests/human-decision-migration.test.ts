@@ -12,6 +12,7 @@ import {
   ownerWorkflowStorageLayer,
 } from "../src/workflow/owner-workflow-storage.ts";
 import { sqlAll } from "./support/sql.ts";
+import { JsonValue } from "../src/json.ts";
 
 const identity = (cardId: string) => ({
   sessionId: "s",
@@ -20,7 +21,7 @@ const identity = (cardId: string) => ({
   key: `retry_exhausted:${cardId}`,
 });
 const kind = { _tag: "RetryExhausted", attempts: 3 };
-const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const encodeJson = Schema.encodeEffect(Schema.fromJsonString(JsonValue));
 /** The payload as the app encodes it, which asking the same occasion again compares. */
 const encodePayload = Schema.encodeEffect(Schema.fromJsonString(HumanDecisionPayload));
 /** A request as 0.0.17 stored it: the facts and the time it asked ride in the payload. */

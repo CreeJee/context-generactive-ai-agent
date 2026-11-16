@@ -46,6 +46,7 @@ import {
 } from "../src/oauth/protocol.ts";
 import { toPrompt } from "../src/model/prompt.ts";
 import { subscriptionBody } from "../src/model/subscription.ts";
+import { JsonValue } from "../src/json.ts";
 
 class MemoryCredentialStore implements CredentialStore {
   readonly values = MutableHashMap.empty<OAuthProvider, StoredCredential>();
@@ -204,7 +205,11 @@ const nativeHttpResponse = Effect.fn("oauthFixture.nativeHttpResponse")(function
   });
 });
 const jsonStringify = EffectFunction.flow(
-  Schema.encodeResult(Schema.fromJsonString(Schema.Unknown)),
+  Schema.encodeResult(Schema.fromJsonString(JsonValue)),
+  Result.getOrThrow,
+);
+const failureJson = EffectFunction.flow(
+  Schema.encodeResult(Schema.fromJsonString(OAuthHarnessError)),
   Result.getOrThrow,
 );
 const fakeProvider = Effect.fn("fakeOAuthProvider")(function* (provider: OAuthProvider) {
@@ -452,8 +457,8 @@ it.live("classifies token exchange transport failures without exposing native er
         operation: "token_exchange",
         transportCode: "ENETUNREACH",
       });
-      expect(jsonStringify(failure)).not.toContain("private network detail");
-      expect(jsonStringify(failure)).not.toContain("private host detail");
+      expect(failureJson(failure)).not.toContain("private network detail");
+      expect(failureJson(failure)).not.toContain("private host detail");
     }),
   ).pipe(withOAuthTestPlatform),
 );
@@ -523,7 +528,7 @@ it.live.each(["direct", "unavailable", "attempted"] as const)(
           transportCode: "UND_ERR_CONNECT_TIMEOUT",
           proxyRoute: route,
         });
-        expect(jsonStringify(failure)).not.toContain("private-proxy.example");
+        expect(failureJson(failure)).not.toContain("private-proxy.example");
       }),
     ).pipe(withOAuthTestPlatform),
 );
@@ -608,7 +613,8 @@ describe.each(["openai", "anthropic"] as const)("%s OAuth validation harness", (
         const status = yield* login(harness);
 
         expect(status).toMatchObject({ provider, connected: true });
-        expect(jsonStringify(status)).not.toContain("secret");
+        // A copy of the status is a plain JSON object, and keeps every field the status has.
+        expect(jsonStringify({ ...status })).not.toContain("secret");
         const auth = new URLSearchParams(fake.authorizations[0]);
         const redirect = new URL(auth.get("redirect_uri")!);
         expect(redirect.hostname).toBe(provider === "openai" ? "127.0.0.1" : "localhost");

@@ -34,6 +34,7 @@ import { Sessions } from "../src/sessions/sessions.ts";
 import { fakeEmbedderLayer } from "../src/testing/fake-embedder.ts";
 import { inProcessChatApi } from "../src/testing/chat-api.ts";
 import { ToolFailureResult } from "../src/tools/failure.ts";
+import { JsonValue } from "../src/json.ts";
 const { dirname, join } = path;
 
 // How the model uses the app's tools, on the model the user selected (copied from their
@@ -363,7 +364,7 @@ const evaluate = Effect.fn("eval.toolUse")(function* () {
   });
   yield* fs.writeFileString(
     join(storage, "mcp.json"),
-    yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))({
+    yield* Schema.encodeEffect(Schema.fromJsonString(JsonValue))({
       mcpServers: { tracker: entry("tracker"), "code-index": entry("code-index") },
     }),
   );

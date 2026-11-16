@@ -18,7 +18,7 @@ import {
   Semaphore,
 } from "effect";
 import type { Settings } from "../config/global-config.ts";
-import type { JsonValue } from "../json.ts";
+import { JsonValue } from "../json.ts";
 import { optionalProperty } from "../optional-property.ts";
 import type { OAuthProfileRejected, OAuthProfileStoreFailed } from "../oauth/accounts.ts";
 import {
@@ -81,7 +81,7 @@ const CatalogModel = Schema.Struct({
   supported_reasoning_efforts: Schema.optional(Schema.Array(EffortValue)),
   input_modalities: Schema.optional(Schema.Array(Schema.String)),
   // Ignore malformed/unknown limits without discarding an otherwise usable model.
-  context_window: Schema.optional(Schema.Unknown),
+  context_window: Schema.optional(JsonValue),
 });
 type CatalogModel = typeof CatalogModel.Type;
 const CatalogModels = Schema.Array(CatalogModel);

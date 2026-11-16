@@ -1,5 +1,6 @@
 import { Function as EffectFunction } from "effect";
 import { Option, Schema } from "effect";
+import { JsonValue } from "../json.ts";
 import { claudeCodeVersion } from "./protocol.ts";
 
 const CLAUDE_CODE_BILLING = `x-anthropic-billing-header: cc_version=${claudeCodeVersion}; cc_entrypoint=sdk-cli; cch=33f85;`;
@@ -9,10 +10,10 @@ const AnthropicValidationRequestSchema = Schema.Struct({
   model: Schema.optional(Schema.String),
   max_tokens: Schema.optional(Schema.Finite),
   stream: Schema.optional(Schema.Boolean),
-  system: Schema.optional(Schema.Union([Schema.String, Schema.Array(Schema.Unknown)])),
-  messages: Schema.optional(Schema.Array(Schema.Unknown)),
-  tools: Schema.optional(Schema.Array(Schema.Unknown)),
-  tool_choice: Schema.optional(Schema.Unknown),
+  system: Schema.optional(Schema.Union([Schema.String, Schema.Array(JsonValue)])),
+  messages: Schema.optional(Schema.Array(JsonValue)),
+  tools: Schema.optional(Schema.Array(JsonValue)),
+  tool_choice: Schema.optional(JsonValue),
   output_config: Schema.optional(Schema.Struct({ effort: Schema.String })),
   thinking: Schema.optional(
     Schema.Struct({

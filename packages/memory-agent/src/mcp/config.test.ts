@@ -2,7 +2,7 @@ import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import { layer } from "@effect/vitest";
 import { Effect, FileSystem, Schema } from "effect";
 import { expect } from "vite-plus/test";
-import type { JsonValue } from "../json.ts";
+import { JsonValue } from "../json.ts";
 import {
   McpClientAuthentication,
   McpOAuthClient,
@@ -11,7 +11,7 @@ import {
   readMcpFile,
 } from "./config.ts";
 
-const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const encodeJson = Schema.encodeEffect(Schema.fromJsonString(JsonValue));
 const url = "https://example.com/mcp";
 const issuer = "https://auth.example.com";
 

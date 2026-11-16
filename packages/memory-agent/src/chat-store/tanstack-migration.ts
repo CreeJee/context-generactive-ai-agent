@@ -213,7 +213,7 @@ const decodeJson = (text: string) =>
   Effect.orDie(Schema.decodeEffect(Schema.fromJsonString(JsonValue))(text));
 const decodeMessages = (text: string) =>
   Effect.orDie(Schema.decodeEffect(Schema.fromJsonString(Schema.Array(JsonValue)))(text));
-const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const encodeJson = Schema.encodeEffect(Schema.fromJsonString(JsonValue));
 const decodeHandoff = Schema.decodeEffect(Schema.fromJsonString(HandoffState));
 const encodeHandoff = Schema.encodeEffect(Schema.fromJsonString(HandoffState));
 

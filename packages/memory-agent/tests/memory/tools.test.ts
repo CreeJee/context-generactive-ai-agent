@@ -12,8 +12,9 @@ import {
   memoryReadRunTools,
   type MemoryToolEnvironment,
 } from "../../src/tools/memory.ts";
+import { ToolFailed } from "../../src/tools/failure.ts";
 import type { RunTool } from "../../src/tools/run-tool.ts";
-import type { JsonValue } from "../../src/json.ts";
+import { JsonValue } from "../../src/json.ts";
 import { callTool } from "../support/run-tools.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 
@@ -344,7 +345,7 @@ testAgent()("structured memory evidence", (it) => {
         const result = yield* env.nodes.append({
           ...at,
           kind: "tool_result",
-          text: yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))({
+          text: yield* Schema.encodeEffect(Schema.fromJsonString(JsonValue))({
             path: "config.toml",
             sha256,
             content,
@@ -487,11 +488,13 @@ testAgent()("structured memory evidence", (it) => {
         at.projectId,
       ).read;
       // The model reads the failure's tag, never the storage detail.
-      const failure = yield* Effect.flip(broken({ id: node.id }));
+      const failure = yield* Effect.flip(broken({ id: node.id })).pipe(
+        Effect.filterOrFail(Schema.is(ToolFailed)),
+      );
       expect(failure).toMatchObject({ tag: "EvidenceReadFailed" });
-      expect(
-        yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))(failure),
-      ).not.toContain("private storage detail");
+      expect(yield* Schema.encodeEffect(Schema.fromJsonString(ToolFailed))(failure)).not.toContain(
+        "private storage detail",
+      );
     }),
   );
 });

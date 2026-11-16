@@ -82,7 +82,7 @@ const ClockRow = Schema.Struct({
   deferred_name: Schema.String,
   due_at: Schema.Finite,
 });
-const JsonObject = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown));
+const JsonObject = Schema.fromJsonString(Schema.JsonObject);
 const JsonText = Schema.fromJsonString(Schema.Json);
 
 const failure = (operation: string, reason: OwnerWorkflowStorageError["reason"], cause: unknown) =>

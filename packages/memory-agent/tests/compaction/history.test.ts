@@ -10,7 +10,7 @@ import {
 } from "../../src/agent/compaction.ts";
 import { type SessionSummary, SummaryEnd } from "../../src/chat-store/metadata.ts";
 import type { StoredMessage } from "../../src/chat-store/schema.ts";
-import type { JsonValue } from "../../src/json.ts";
+import { JsonValue } from "../../src/json.ts";
 import { RunStore } from "../../src/loop/store.ts";
 import { Nodes } from "../../src/memory/nodes.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
@@ -23,7 +23,7 @@ import { sqlRun } from "../support/sql.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 import { conversation, nextRequest, noLimit, sourcesOf } from "./fixtures.ts";
 
-const stringifyJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const stringifyJson = Schema.encodeEffect(Schema.fromJsonString(JsonValue));
 
 /** Each test gets its own session in the shared agent, so nodes and metadata never leak. */
 const freshSession = Effect.gen(function* () {
