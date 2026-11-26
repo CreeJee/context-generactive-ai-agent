@@ -101,6 +101,25 @@ const mergeIs =
   (state: GoalMergeState | null): boolean =>
     GoalMergeState.guards[tag](state);
 
+/** The board's calls that wait in a conversation, oldest first: their ids and reasons. */
+const waitingCalls = (sessionId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    return yield* sql<{ readonly id: string; readonly reasons: string }>`
+      SELECT id, json_extract(payload, '$.reasons') AS reasons FROM orchestrator_notifications
+      WHERE session_id = ${sessionId} AND sender = 'board' AND state = 'waiting'
+      ORDER BY created_at, id`.pipe(Effect.orDie);
+  });
+
+const plannerRounds = (goalInstanceId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql<{ readonly rounds: number }>`
+      SELECT planner_rounds AS rounds FROM kanban_goals
+      WHERE goal_instance_id = ${goalInstanceId}`.pipe(Effect.orDie);
+    return rows[0]?.rounds;
+  });
+
 const goalFile = (fixture: KanbanFixture, goalInstanceId: string, file: string) =>
   git(fixture.project, "show", `ctx/goal/${goalInstanceId}:${file}`);
 
@@ -323,6 +342,8 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
               expect(
                 Option.map(yield* Fiber.join(heard), (attention) => attention.sessionId),
               ).toEqual(Option.some(board.sessionId));
+              const called = yield* waitingCalls(board.sessionId);
+              expect(called.map((call) => call.reasons)).toEqual(['["outcomes_open"]']);
               expect(yield* (yield* OutcomeLedger).latest(board.goalInstanceId)).toMatchObject([
                 { outcomeId: "O1", met: false, summary: "search is missing" },
               ]);
@@ -332,8 +353,59 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
               expect(yield* Ref.get(goalChecks)).toBe(0);
               const workflows = yield* Workflows;
               expect((yield* workflows.get(board.sessionId)).goal?.status).toBe("active");
+              // The later looks found the same situation: the call is the one row it was.
+              expect(yield* waitingCalls(board.sessionId)).toEqual(called);
             }),
           ),
+        );
+      }),
+    gitTimeout,
+  );
+
+  it.effect(
+    "calls the planner once for a situation across a restart",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* kanbanFixture;
+        const firstScope = yield* Scope.make();
+        const first = yield* openKanbanOwner(fixture, firstScope, {
+          agent: () => Effect.succeed(finished),
+          verifyOutcome: () =>
+            Effect.succeed(
+              CardVerdict.Failed({
+                failure: VerdictFailure.cases.Rejected.make({ note: "search is missing" }),
+              }),
+            ),
+        });
+        const before = yield* first(
+          Effect.gen(function* () {
+            const board = yield* executingPlan(fixture, [card("a")]);
+            yield* (yield* GoalSchedules).setProtectedBranches(board.projectId, []);
+            yield* (yield* KanbanOrchestrator).start(board.sessionId);
+            yield* eventually(waitingCalls(board.sessionId), (calls) => calls.length === 1);
+            yield* Effect.sleep("300 millis");
+            return {
+              board,
+              calls: yield* waitingCalls(board.sessionId),
+              rounds: yield* plannerRounds(board.goalInstanceId),
+            };
+          }),
+        );
+        expect(before.calls.map((call) => call.reasons)).toEqual(['["outcomes_open"]']);
+        expect(before.rounds).toBeGreaterThan(0);
+        yield* Scope.close(firstScope, Exit.void);
+
+        // The second owner continues the running board by itself and finds the same situation.
+        const second = yield* openKanbanOwner(fixture, yield* Effect.scope, {
+          agent: () => Effect.succeed(finished),
+        });
+        yield* second(
+          Effect.gen(function* () {
+            yield* Effect.sleep("400 millis");
+            // A call told again would be a new row under a new id.
+            expect(yield* waitingCalls(before.board.sessionId)).toEqual(before.calls);
+            expect(yield* plannerRounds(before.board.goalInstanceId)).toBe(before.rounds);
+          }),
         );
       }),
     gitTimeout,

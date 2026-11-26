@@ -14,11 +14,9 @@ import {
   Option,
   Predicate,
   PubSub,
-  Ref,
   Schema,
   Semaphore,
   Stream,
-  Struct,
 } from "effect";
 import { WorkflowEngine } from "effect/workflow";
 import { AppEvents } from "../events/app-events.ts";
@@ -113,6 +111,10 @@ const plannerRoundReasons: readonly KanbanAttentionReason[] = [
   "upstream_regressed",
 ];
 
+/**
+ * What the loop publishes after it stored a call for the model: whose conversation to wake. The
+ * call itself waits in the orchestrator's notifications (sender `board`).
+ */
 export interface KanbanAttention {
   readonly sessionId: string;
   readonly goalInstanceId: string;
@@ -255,7 +257,6 @@ const make = (options: KanbanOrchestratorOptions) =>
     const approvals = yield* FiberMap.make<string>();
     const pokes = yield* PubSub.unbounded<string>();
     const attention = yield* PubSub.unbounded<KanbanAttention>();
-    const announced = yield* Ref.make<Readonly<Record<string, string>>>({});
     // Looks at boards and requeues take turns, so neither acts on a dead letter the other is
     // settling. Neither waits on an agent or verifier inside it.
     const looking = yield* Semaphore.make(1);
@@ -1266,9 +1267,13 @@ const make = (options: KanbanOrchestratorOptions) =>
         : KanbanAttentionReason.literals.filter((reason) => raised[reason]);
       const met = Arr.countBy(standings, (standing) => OutcomeStatus.guards.Met(standing.status));
       // A newly met outcome is progress: the planner rounds count again from zero.
-      const counted = met > goal.planner.met ? { rounds: 0, met } : goal.planner;
+      const counted =
+        met > goal.planner.met
+          ? { rounds: 0, met }
+          : { rounds: goal.planner.rounds, met: goal.planner.met };
 
       // The model hears about a situation once; a later look finding the same one stays quiet.
+      // The Goal's row keeps the situation, so a restarted owner stays quiet about it too.
       const situation = [
         reasons.join(","),
         goal.hold?.toVersion ?? "",
@@ -1276,21 +1281,26 @@ const make = (options: KanbanOrchestratorOptions) =>
         requests,
         notices.join(","),
       ].join("|");
-      const previous = yield* Ref.getAndUpdate(announced, (known) => ({
-        ...known,
-        [goalInstanceId]: situation,
-      }));
-      const announcing = reasons.length > 0 && previous[goalInstanceId] !== situation;
+      const changed = goal.planner.situation !== situation;
+      const announcing = reasons.length > 0 && changed;
       const round = announcing && reasons.some((reason) => plannerRoundReasons.includes(reason));
-      const planner = round ? { rounds: counted.rounds + 1, met } : counted;
-      yield* Effect.when(
-        attempts.setPlannerRounds(goalInstanceId, planner),
-        Effect.succeed(planner.rounds !== goal.planner.rounds || planner.met !== goal.planner.met),
-      );
+      const planner = {
+        ...(round ? { rounds: counted.rounds + 1, met } : counted),
+        situation,
+      };
       // Past the limit the loop's own reasons wait for the user; theirs still wake the planner.
       const told = plannerStalled(planner)
         ? reasons.filter((reason) => !plannerRoundReasons.includes(reason))
         : reasons;
+      // A changed situation replaces the call that waits for the model with what the board needs
+      // now; with nothing to tell, no call waits.
+      yield* Effect.when(
+        attempts.recordPlanner(goal, planner, changed ? Option.some(told) : Option.none()),
+        Effect.succeed(
+          changed || planner.rounds !== goal.planner.rounds || planner.met !== goal.planner.met,
+        ),
+      );
+      // The call is stored: the conversation is woken to take it up.
       if (announcing && told.length > 0)
         yield* PubSub.publish(attention, {
           sessionId: goal.sessionId,
@@ -1481,8 +1491,11 @@ const make = (options: KanbanOrchestratorOptions) =>
             const found = yield* attempts.goal(goalInstanceId);
             if (Option.isNone(found) || !found.value.active || found.value.planner.rounds === 0)
               return false;
-            yield* attempts.setPlannerRounds(goalInstanceId, { ...found.value.planner, rounds: 0 });
-            yield* Ref.update(announced, (known) => Struct.omit(known, [goalInstanceId]));
+            yield* attempts.recordPlanner(
+              found.value,
+              { ...found.value.planner, rounds: 0, situation: null },
+              Option.none(),
+            );
             return true;
           }),
         );
