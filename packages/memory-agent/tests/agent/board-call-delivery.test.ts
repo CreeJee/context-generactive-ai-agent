@@ -8,7 +8,7 @@ import { goalInput } from "../../src/testing/kanban.ts";
 import { Workflows } from "../../src/workflow/workflow.ts";
 import { send } from "../agents/agent-env.ts";
 import { selectTestModel } from "../support/provider.ts";
-import { sqlAll } from "../support/sql.ts";
+import { sqlAll, sqlGet } from "../support/sql.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 
 /**
@@ -117,6 +117,25 @@ testAgent({ testProvider: {} })("the board's call in chat", (it) => {
       // The answered call starts no further run.
       yield* Effect.sleep("300 millis");
       expect(yield* runIds(session.id)).toHaveLength(2);
+    }),
+  );
+
+  it.effect("a user's turn makes a stalled board call its planner again", () =>
+    Effect.gen(function* () {
+      const { session, goalInstanceId, attempts } = yield* boardSession;
+      // Past the limit of rounds the board waits for the user.
+      yield* attempts.recordPlanner(
+        { goalInstanceId, sessionId: session.id },
+        { rounds: 4, met: 0, situation: "s-1" },
+        Option.none(),
+      );
+      yield* send(session.id, "계속해 줘");
+      expect(
+        yield* sqlGet(
+          "SELECT planner_rounds, planner_situation FROM kanban_goals WHERE goal_instance_id = ?",
+          goalInstanceId,
+        ),
+      ).toEqual({ planner_rounds: 0, planner_situation: null });
     }),
   );
 });
