@@ -6097,7 +6097,8 @@
   행을 남겼고, 그 run이 실패하거나 앱이 다시 시작하면 그 행도 되돌려져 다음 run에게 전해졌다. 지금 코드에서
   해당하는 것은 없어진 subagent의 재시도를 거두는 `stopped` 하나다(`subagents.ts`의 "Subagent no longer
   exists").
-- 아직 이 방식이 아닌 것: 보드의 호출.
+- 아직 이 방식이 아닌 것: 보드의 호출. (계획 040이 옮겼다. 아래 "보드의 호출을 orchestrator notifications에
+  둔다".)
 
 구현: 계획 039.
 
