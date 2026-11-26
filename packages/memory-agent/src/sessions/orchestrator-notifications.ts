@@ -13,6 +13,7 @@ import {
 import { SecureRandom } from "effect/crypto";
 import { SqlClient, SqlSchema } from "effect/sql";
 import { NodeCrypto } from "@effect/platform-node";
+import { BoardCall } from "../kanban/attention.ts";
 import { BackgroundTaskEnd } from "../tools/background-end.ts";
 import { TaskStatusChange } from "../work-trace/task-status.ts";
 import { MessageDelivery } from "./message-delivery.ts";
@@ -44,11 +45,13 @@ export type ConversationMessage = typeof ConversationMessage.Type;
 /**
  * What each sender's message carries. Only the senders listed here are stored and read; a sender
  * that moves to the table adds its key. `task` carries the end of a background task or the status
- * change of a Work Trace task; the payload's tag says which.
+ * change of a Work Trace task; the payload's tag says which. `board` carries the call of a Goal's
+ * board.
  */
 export const notificationPayloads = {
   conversation: ConversationMessage,
   task: Schema.Union([BackgroundTaskEnd, TaskStatusChange]),
+  board: BoardCall,
 } as const;
 type StoredSender = keyof typeof notificationPayloads;
 type PayloadOf<Sender extends StoredSender> = (typeof notificationPayloads)[Sender]["Type"];
@@ -100,7 +103,7 @@ const rowOf = <Sender extends StoredSender>(sender: Sender) =>
     created_at: Schema.String,
     delivered_at: Schema.NullOr(Schema.String),
   });
-const NotificationRow = Schema.Union([rowOf("conversation"), rowOf("task")]);
+const NotificationRow = Schema.Union([rowOf("conversation"), rowOf("task"), rowOf("board")]);
 type NotificationRow = typeof NotificationRow.Type;
 
 const toEntry = ({
@@ -179,6 +182,52 @@ export const taskStatusWrites = (sql: SqlClient.SqlClient) => {
   };
 };
 
+/**
+ * The writes the kanban board makes for its calls, with its own connection, so a Goal's planner
+ * state and its call are stored in one transaction. They fail as the connection fails.
+ */
+export const boardCallWrites = (sql: SqlClient.SqlClient) => {
+  const insertOnce = insertOnceWith(sql);
+  const dropWaiting = SqlSchema.void({
+    Request: Schema.Struct({ sessionId: Schema.String, goalInstanceId: Schema.String }),
+    execute: ({ sessionId, goalInstanceId }) => sql`
+      DELETE FROM orchestrator_notifications
+      WHERE session_id = ${sessionId} AND sender = 'board' AND state = 'waiting'
+        AND json_extract(payload, '$.goalInstanceId') = ${goalInstanceId}`,
+  });
+  return {
+    /**
+     * Makes `call` the one call of its Goal's board that waits. The Goal's calls that still wait
+     * told an earlier situation and are dropped; `call` waits under `id` when it has reasons. A
+     * call the model answered stays as it is.
+     */
+    replace: (entry: {
+      readonly id: string;
+      readonly sessionId: string;
+      readonly call: BoardCall;
+    }) =>
+      Effect.andThen(
+        dropWaiting({ sessionId: entry.sessionId, goalInstanceId: entry.call.goalInstanceId }),
+        Effect.when(
+          Effect.flatMap(isoNow, (now) =>
+            insertOnce({
+              id: entry.id,
+              session_id: entry.sessionId,
+              sender: "board",
+              delivery: "wake",
+              payload: entry.call,
+              state: "waiting",
+              delivered_run_id: null,
+              created_at: now,
+              delivered_at: null,
+            }),
+          ),
+          Effect.succeed(entry.call.reasons.length > 0),
+        ),
+      ),
+  };
+};
+
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const crypto = yield* SecureRandom.SecureRandom;
@@ -211,18 +260,31 @@ const make = Effect.gen(function* () {
       WHERE session_id = ${sessionId} AND sender = ${sender} AND state = 'waiting'
       ORDER BY created_at, id`,
   });
-  /** A waiting row that wakes its conversation, unless the user stopped its notifications. */
+  /**
+   * A waiting row that wakes its conversation, unless the user stopped its notifications. The
+   * board's call is not counted: the gate that starts its run reads it by itself
+   * (`nextAutomatic`, agent/chat.ts), so a call that cannot be taken yet starts no other run.
+   */
   const wakingRow = SqlSchema.findOneOption({
     Request: Schema.String,
     Result: Schema.Struct({ waking: Schema.Finite }),
     execute: (sessionId) => sql`
       SELECT 1 AS waking FROM orchestrator_notifications n
       WHERE n.session_id = ${sessionId} AND n.state = 'waiting'
-        AND n.delivery = 'wake'
+        AND n.delivery = 'wake' AND n.sender <> 'board'
         AND NOT EXISTS (
           SELECT 1 FROM parent_notification_holds h WHERE h.session_id = n.session_id
         )
       LIMIT 1`,
+  });
+  /** The conversations a waiting row of the sender is in. */
+  const waitingSessionRows = SqlSchema.findAll({
+    Request: NotificationSender,
+    Result: Schema.Struct({ session_id: Schema.String }),
+    execute: (sender) => sql`
+      SELECT DISTINCT session_id FROM orchestrator_notifications
+      WHERE sender = ${sender} AND state = 'waiting'
+      ORDER BY session_id`,
   });
   const markDeliveredRows = SqlSchema.findAll({
     Request: Schema.Struct({
@@ -287,11 +349,17 @@ const make = Effect.gen(function* () {
       Effect.map(waiting(sessionId), (rows) => rows.map(toEntry)).pipe(stored),
 
     /**
-     * Whether the conversation has a waiting row that wakes it (`wake` delivery), whoever sent it.
-     * It stays true until the model answers the row. A conversation whose user stopped the
+     * Whether the conversation has a waiting row that wakes it (`wake` delivery), sent by a task or
+     * a conversation. It stays true until the model answers the row. A conversation whose user stopped the
      * notifications is not woken.
      */
     wakes: (sessionId: string) => Effect.map(wakingRow(sessionId), Option.isSome).pipe(stored),
+
+    /** The conversations that have a waiting row of `sender`. */
+    waitingSessions: (sender: NotificationSender) =>
+      Effect.map(waitingSessionRows(sender), (rows) => rows.map((row) => row.session_id)).pipe(
+        stored,
+      ),
 
     /**
      * The conversation's waiting rows of the sender `sender` that its conversation does not tell

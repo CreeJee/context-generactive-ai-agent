@@ -2,7 +2,10 @@ import { Effect, HashSet } from "effect";
 import { SqlClient } from "effect/sql";
 import { expect } from "vite-plus/test";
 import { OrchestratorNotifications, Sessions, type MessageDelivery } from "memory-agent";
-import { taskStatusWrites } from "../../src/sessions/orchestrator-notifications.ts";
+import {
+  boardCallWrites,
+  taskStatusWrites,
+} from "../../src/sessions/orchestrator-notifications.ts";
 import { WorkTraceStore } from "../../src/work-trace/store.ts";
 import { sqlGet } from "../support/sql.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
@@ -292,6 +295,94 @@ testAgent()(function (it) {
         "status-other": other.payload,
         [end.id]: end.payload,
       });
+    }),
+  );
+
+  it.effect("boardCallWrites keeps one waiting call for a Goal", () =>
+    Effect.gen(function* () {
+      const { env, to } = yield* target;
+      const writes = boardCallWrites(yield* env.use(SqlClient.SqlClient));
+      const notifications = yield* env.use(OrchestratorNotifications);
+      const call = (
+        id: string,
+        goalInstanceId: string,
+        reasons: ReadonlyArray<"outcomes_open" | "replan_requested" | "file_overlap">,
+      ) =>
+        writes.replace({
+          id,
+          sessionId: to.id,
+          call: { _tag: "BoardCall", goalInstanceId, reasons },
+        });
+      const waiting = Effect.map(
+        env.use(notifications.untold(to.id, "board", HashSet.empty())),
+        (entries) => entries.map((entry) => entry.id),
+      );
+
+      yield* call("c-1", "g-1", ["outcomes_open"]);
+      expect(
+        (yield* env.use(notifications.untold(to.id, "board", HashSet.empty()))).map(
+          (entry) => entry.payload,
+        ),
+      ).toEqual([{ _tag: "BoardCall", goalInstanceId: "g-1", reasons: ["outcomes_open"] }]);
+
+      // A call the model answered stays; the new one waits beside it.
+      yield* env.use(notifications.deliver(to.id, "run-1", ["c-1"]));
+      yield* call("c-2", "g-1", ["replan_requested"]);
+      expect(yield* waiting).toEqual(["c-2"]);
+      expect(yield* stateOf("c-1")).toEqual({ state: "delivered", delivered_run_id: "run-1" });
+
+      // A call that still waits is replaced.
+      yield* call("c-3", "g-1", ["file_overlap"]);
+      expect(yield* waiting).toEqual(["c-3"]);
+      expect(yield* stateOf("c-2")).toBeUndefined();
+
+      // With no reasons no call waits for the Goal; another Goal's call stays.
+      yield* call("c-4", "g-2", ["outcomes_open"]);
+      yield* call("c-5", "g-1", []);
+      expect(yield* waiting).toEqual(["c-4"]);
+      expect(yield* stateOf("c-5")).toBeUndefined();
+    }),
+  );
+
+  it.effect("wakes does not count the board's call", () =>
+    Effect.gen(function* () {
+      const { env, to, putTask } = yield* target;
+      const writes = boardCallWrites(yield* env.use(SqlClient.SqlClient));
+      const notifications = yield* env.use(OrchestratorNotifications);
+      yield* writes.replace({
+        id: "call-not-waking",
+        sessionId: to.id,
+        call: { _tag: "BoardCall", goalInstanceId: "g-1", reasons: ["outcomes_open"] },
+      });
+      expect(yield* env.use(notifications.wakes(to.id))).toBe(false);
+      yield* putTask("task-waking", "wake");
+      expect(yield* env.use(notifications.wakes(to.id))).toBe(true);
+    }),
+  );
+
+  it.effect("waitingSessions lists the conversations a sender's rows wait in", () =>
+    Effect.gen(function* () {
+      const { env, to: answered } = yield* target;
+      const { to: waiting } = yield* target;
+      const writes = boardCallWrites(yield* env.use(SqlClient.SqlClient));
+      const notifications = yield* env.use(OrchestratorNotifications);
+      yield* writes.replace({
+        id: "call-answered",
+        sessionId: answered.id,
+        call: { _tag: "BoardCall", goalInstanceId: "g-1", reasons: ["outcomes_open"] },
+      });
+      yield* writes.replace({
+        id: "call-waiting",
+        sessionId: waiting.id,
+        call: { _tag: "BoardCall", goalInstanceId: "g-2", reasons: ["outcomes_open"] },
+      });
+      yield* env.use(notifications.deliver(answered.id, "run-1", ["call-answered"]));
+      // The tests of this block share the table: only this test's two conversations are looked at.
+      expect(
+        (yield* env.use(notifications.waitingSessions("board"))).filter(
+          (sessionId) => sessionId === answered.id || sessionId === waiting.id,
+        ),
+      ).toEqual([waiting.id]);
     }),
   );
 });

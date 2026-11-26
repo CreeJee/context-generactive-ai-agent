@@ -31,7 +31,7 @@ import type { GoalScheduleStorageFailed } from "./goal-schedules.ts";
 import type { HumanDecisionRefused } from "./human-decision.ts";
 import type { PersistedQueueItemsFailed } from "./persisted-queue-store.ts";
 import type { CardWorktreeFailed } from "./worktree.ts";
-import type { KanbanAttentionReason } from "./orchestrator.ts";
+import type { KanbanAttentionReason } from "./attention.ts";
 
 /**
  * The orchestrator model's kanban tools (docs/kanban-orchestration.md "수정 권한"). The loop runs

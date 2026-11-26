@@ -1,0 +1,31 @@
+import { Schema } from "effect";
+
+/** Why the orchestrator model is needed on a board. */
+export const KanbanAttentionReason = Schema.Literals([
+  "goal_changed",
+  "replan_requested",
+  "change_requested",
+  "outcomes_open",
+  "file_overlap",
+  "goal_unverified",
+  "upstream_regressed",
+]);
+export type KanbanAttentionReason = typeof KanbanAttentionReason.Type;
+
+/**
+ * The board's call: the reasons a Goal's loop needs its conversation's model for. The
+ * orchestrator's notifications keep it until the model answers the message that tells it.
+ */
+export const BoardCall = Schema.TaggedStruct("BoardCall", {
+  goalInstanceId: Schema.String,
+  reasons: Schema.Array(KanbanAttentionReason),
+});
+export type BoardCall = typeof BoardCall.Type;
+
+/** The reasons of several calls, each once, in the order the reasons are listed. */
+export const reasonsOf = (
+  calls: ReadonlyArray<{ readonly reasons: ReadonlyArray<KanbanAttentionReason> }>,
+) =>
+  KanbanAttentionReason.literals.filter((reason) =>
+    calls.some((call) => call.reasons.includes(reason)),
+  );

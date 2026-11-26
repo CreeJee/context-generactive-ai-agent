@@ -89,6 +89,7 @@ import { GoalMerges } from "./merge-queue.ts";
 import { overlappingBoundaries, ProjectScheduler } from "./scheduler.ts";
 import { CardWorkspaceJanitor } from "./workspace-janitor.ts";
 import { boardRunId } from "./board-run.ts";
+import { KanbanAttentionReason } from "./attention.ts";
 
 /**
  * The Goal orchestrator loop of a kanban board (docs/kanban-orchestration.md "오케스트레이터
@@ -100,18 +101,6 @@ import { boardRunId } from "./board-run.ts";
  * Everything it acts on is stored, so a restarted owner continues from the board and the attempt
  * records; nothing it did is replayed.
  */
-
-/** Why the orchestrator model is needed on a board. */
-export const KanbanAttentionReason = Schema.Literals([
-  "goal_changed",
-  "replan_requested",
-  "change_requested",
-  "outcomes_open",
-  "file_overlap",
-  "goal_unverified",
-  "upstream_regressed",
-]);
-export type KanbanAttentionReason = typeof KanbanAttentionReason.Type;
 
 /**
  * The reasons the loop's own work raises; waking the planner for one is a planner round. A user's
