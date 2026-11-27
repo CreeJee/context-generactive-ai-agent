@@ -12,7 +12,11 @@ import {
   Schema,
   Stream,
 } from "effect";
+import { SecureRandom } from "effect/crypto";
 import { SqlClient, type SqlError } from "effect/sql";
+import { NodeCrypto } from "@effect/platform-node";
+import { boardCallWrites } from "../sessions/orchestrator-notifications.ts";
+import type { KanbanAttentionReason } from "./attention.ts";
 import { endedWithKnownEffectsSql } from "../workflow/run-bindings.ts";
 import { UserChange, UserChangeRequestStatus } from "../workflow/board-edit.ts";
 import { CardStatus } from "../workflow/card.ts";
@@ -60,12 +64,15 @@ export interface KanbanGoal {
 }
 
 /**
- * How many times in a row the board woke its planner for work (an open outcome, a replan, a
- * failed Goal check, a regression) while no new outcome was met, and how many were met then.
+ * Where a board's planner stands. `rounds` is how many times in a row the board woke it for work
+ * (an open outcome, a replan, a failed Goal check, a regression) while no new outcome was met, and
+ * `met` how many were met then. `situation` is what the loop last looked at, or null before its
+ * first look and after the user spoke: the loop calls the planner once per situation.
  */
 export interface PlannerRounds {
   readonly rounds: number;
   readonly met: number;
+  readonly situation: string | null;
 }
 
 /** How many times in a row the board wakes its planner without a newly met outcome. */
@@ -150,6 +157,7 @@ const GoalRow = Schema.Struct({
   hold_json: Schema.NullOr(Schema.fromJsonString(AssignmentHold)),
   planner_rounds: Schema.Int,
   planner_met: Schema.Int,
+  planner_situation: Schema.NullOr(Schema.String),
   status: Schema.Literals(["active", "stopped"]),
 });
 const AttemptRow = Schema.Struct({
@@ -200,7 +208,7 @@ const toGoal = (row: typeof GoalRow.Type): KanbanGoal => ({
   mode: row.mode,
   goalVersion: row.goal_version,
   hold: row.hold_json,
-  planner: { rounds: row.planner_rounds, met: row.planner_met },
+  planner: { rounds: row.planner_rounds, met: row.planner_met, situation: row.planner_situation },
   active: row.status === "active",
 });
 const toAttempt = (row: typeof AttemptRow.Type): CardAttempt => ({
@@ -234,6 +242,8 @@ const toLadder = (row: typeof CardRow.Type): CardLadder => ({
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  const crypto = yield* SecureRandom.SecureRandom;
+  const boardCalls = boardCallWrites(sql);
   const now = Clock.currentTimeMillis;
   // Goal instances with a newly recorded outcome, for whoever waits on them in this process.
   const recorded = yield* PubSub.unbounded<string>();
@@ -337,13 +347,34 @@ const make = Effect.gen(function* () {
       );
     }),
 
-    /** Records the planner rounds counted since the board's last newly met outcome. */
-    setPlannerRounds: (goalInstanceId: string, planner: PlannerRounds) =>
-      Effect.flatMap(now, (at) =>
-        sql`UPDATE kanban_goals SET planner_rounds = ${planner.rounds},
-            planner_met = ${planner.met}, updated_at = ${at}
-            WHERE goal_instance_id = ${goalInstanceId}`.pipe(Effect.mapError(failed("goal"))),
-      ),
+    /**
+     * Records where the Goal's planner stands. `call` is given when the situation the loop looked
+     * at changed: the board's calls of the Goal that still wait are dropped, and the reasons in
+     * `call`, when there are any, wait as the new call. Both are stored together.
+     */
+    recordPlanner: (
+      goal: Pick<KanbanGoal, "goalInstanceId" | "sessionId">,
+      planner: PlannerRounds,
+      call: Option.Option<ReadonlyArray<KanbanAttentionReason>>,
+    ) =>
+      Effect.gen(function* () {
+        const at = yield* now;
+        yield* sql`UPDATE kanban_goals SET planner_rounds = ${planner.rounds},
+            planner_met = ${planner.met}, planner_situation = ${planner.situation},
+            updated_at = ${at}
+            WHERE goal_instance_id = ${goal.goalInstanceId}`;
+        yield* Option.match(call, {
+          onNone: () => Effect.void,
+          onSome: (reasons) =>
+            Effect.flatMap(crypto.uuidV7(), (id) =>
+              boardCalls.replace({
+                id,
+                sessionId: goal.sessionId,
+                call: { _tag: "BoardCall", goalInstanceId: goal.goalInstanceId, reasons },
+              }),
+            ),
+        });
+      }).pipe(sql.withTransaction, Effect.mapError(failed("goal"))),
 
     /** The next attempt number of a card, from what is stored. */
     nextAttemptNo: (goalInstanceId: string, cardId: string) =>
@@ -610,5 +641,5 @@ const make = Effect.gen(function* () {
 export class CardAttempts extends Context.Service<CardAttempts, Effect.Success<typeof make>>()(
   "memory-agent/kanban/card-attempts/CardAttempts",
 ) {
-  static readonly layer = Layer.effect(CardAttempts, make);
+  static readonly layer = Layer.effect(CardAttempts, make).pipe(Layer.provide(NodeCrypto.layer));
 }

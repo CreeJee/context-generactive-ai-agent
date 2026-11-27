@@ -11,7 +11,7 @@ import {
 /**
  * Persistent messages one conversation leaves another conversation of the same project
  * (docs/decisions.md "세션 dispatch는 표에 영속으로 저장한다"). A row waits until the target
- * conversation's next run delivers it; the app restarts never lose one. The rows live in the
+ * conversation's model answers the message that tells it; the app restarts never lose one. The rows live in the
  * orchestrator's notifications (`OrchestratorNotifications`, sender `conversation`); this service
  * checks the target and binds the `notify_session` tool.
  */

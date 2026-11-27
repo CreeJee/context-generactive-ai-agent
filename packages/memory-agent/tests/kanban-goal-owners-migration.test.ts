@@ -49,6 +49,7 @@ it.effect("a board finds its session and project through its Goal instance", () 
         // Later migrations: boards started before them have woken their planner no times yet.
         planner_rounds: 0,
         planner_met: 0,
+        planner_situation: null,
       },
     ]);
     expect(

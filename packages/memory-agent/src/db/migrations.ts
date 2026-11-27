@@ -980,6 +980,15 @@ export const taskStatusNotificationsMigration = `
 `;
 
 /**
+ * The situation a board's loop last looked at stays with its Goal, so a restarted owner does not
+ * call the planner for it again (decisions.md "보드의 호출을 orchestrator notifications에 둔다
+ * (2026-11-26)"). NULL until the loop's next look.
+ */
+export const plannerSituationMigration = `
+  ALTER TABLE kanban_goals ADD COLUMN planner_situation TEXT;
+`;
+
+/**
  * The cards each workflow revision changed from the revision before it in its session, for the
  * board's history; a revision that changed no card has no row. Revisions never change, so this is
  * worked out once as a revision is stored, not from every Plan of the window on each board read.
@@ -3408,6 +3417,7 @@ export const migrations: readonly string[] = [
   queueSteerDeliveryMigration,
   notificationClaimsDropMigration,
   taskStatusNotificationsMigration,
+  plannerSituationMigration,
 ];
 
 /** One of the two startup migrations that may rebuild a referenced table with FK checks suspended;

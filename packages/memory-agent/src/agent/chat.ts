@@ -40,7 +40,8 @@ import { SecureRandom } from "effect/crypto";
 import type { SqlError } from "effect/sql";
 import { CardAttempts } from "../kanban/card-attempts.ts";
 import { HumanDecisions } from "../kanban/human-decision.ts";
-import { KanbanOrchestrator, type KanbanAttentionReason } from "../kanban/orchestrator.ts";
+import { reasonsOf, type KanbanAttentionReason } from "../kanban/attention.ts";
+import { KanbanOrchestrator } from "../kanban/orchestrator.ts";
 import { KanbanTools, kanbanAttentionPrompt, kanbanInstructions } from "../kanban/tools.ts";
 import { Attachments } from "../attachments/attachments.ts";
 import { attachmentIdOf } from "../attachments/urls.ts";
@@ -138,6 +139,7 @@ import {
   orchestratorMessage,
   telling,
   toldIds,
+  toldIn,
 } from "./orchestrator-message.ts";
 import { taskNotifications } from "./task-notifications.ts";
 import { dispatchNotifications } from "./dispatch-notifications.ts";
@@ -376,12 +378,18 @@ const afterRunBudget = 200;
  */
 const boardToolPhases = HashSet.fromIterable<WorkflowPhase>(["chat", "shaping", "running"]);
 
+/** A board's call a run tells its model: the notification's id and the reasons it carries. */
+export interface WaitingBoardCall {
+  readonly id: string;
+  readonly reasons: readonly KanbanAttentionReason[];
+}
+
 type InternalFollowup = Data.TaggedEnum<{
   notification: {};
   /** The next turn is the message at the head of the queue, sent with no page needed. */
   queued: {};
   /** The kanban loop needs the model's judgement on the board. */
-  kanban: { readonly reasons: readonly KanbanAttentionReason[] };
+  kanban: { readonly calls: ReadonlyArray<WaitingBoardCall> };
 }>;
 const InternalFollowup = Data.taggedEnum<InternalFollowup>();
 
@@ -391,7 +399,7 @@ const InternalFollowup = Data.taggedEnum<InternalFollowup>();
  * merged into one run.
  */
 type AutomaticRun = Data.TaggedEnum<{
-  board: { readonly reasons: readonly KanbanAttentionReason[] };
+  board: { readonly calls: ReadonlyArray<WaitingBoardCall> };
   notifications: {};
 }>;
 const AutomaticRun = Data.taggedEnum<AutomaticRun>();
@@ -728,20 +736,9 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
    * 뒤에 맡긴다"). A restart forgets it, and the user's next turn sets it again.
    */
   const goalsUserAnswered = yield* Ref.make<Readonly<Record<string, string>>>({});
-  // What each board's loop last asked the model about, until a follow-up run takes it.
-  const kanbanAttention = yield* Ref.make<
-    Readonly<Record<string, readonly KanbanAttentionReason[]>>
-  >({});
+  // The board's loop stored a call for the model: its conversation is woken to take it up.
   yield* kanbanOrchestrator.attention.pipe(
-    Stream.runForEach((needed) =>
-      Effect.andThen(
-        Ref.update(kanbanAttention, (pending) => ({
-          ...pending,
-          [needed.sessionId]: needed.reasons,
-        })),
-        wakeNotifications(needed.sessionId),
-      ),
-    ),
+    Stream.runForEach((needed) => wakeNotifications(needed.sessionId)),
     Effect.forkScoped,
   );
   /** The run's record, when it belongs to the session. */
@@ -1745,6 +1742,13 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
             workTrace.resumeParentNotifications(sessionId),
             Effect.succeed(turn !== null),
           );
+          // The user's word is the direction a stalled board's planner waited for.
+          yield* Effect.when(
+            kanbanOrchestrator
+              .resumePlanner(sessionId)
+              .pipe(Effect.catch(logFailure("Stalled board planner not resumed", { sessionId }))),
+            Effect.succeed(turn !== null),
+          );
           yield* events.publishSession(sessionId, "run-state");
           yield* Option.match(Option.fromNullishOr(queuedId), {
             onNone: () => Effect.void,
@@ -1816,9 +1820,12 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
             standings,
           );
           // Why an automatic run started; the orchestrator's message tells the model, with the
-          // notifications, instead of `prompts`.
+          // notifications, instead of `prompts`. The message carries the ids of the board's calls
+          // it tells, as it does the notifications'.
           const followup = [
-            ...(kanbanFollowup !== null ? [kanbanAttentionPrompt(kanbanFollowup.reasons)] : []),
+            ...(kanbanFollowup !== null
+              ? [kanbanAttentionPrompt(reasonsOf(kanbanFollowup.calls))]
+              : []),
             ...(notificationFollowup
               ? [
                   "This is an automatic task completion follow-up, not a new user request or approval. Review operational notifications, retrieve subagent reports with get_subagent_reports and background operation results with get_background_result, and briefly update the user if useful. Do not repeat the original dispatch merely because it appears in the history.",
@@ -1855,7 +1862,10 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
                     [...texts, ...(toldLines.length === 0 ? [] : [toldLines.join("\n")])],
                   ),
                 ),
-                telling(toldIds(parentNotifications)),
+                telling([
+                  ...(kanbanFollowup !== null ? kanbanFollowup.calls.map((call) => call.id) : []),
+                  ...toldIds(parentNotifications),
+                ]),
               ),
           });
           const prompts = [
@@ -2893,6 +2903,25 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         ),
     });
     /**
+     * The calls of the board this conversation runs that its conversation does not tell yet. The
+     * conversation is read only when a call waits. A call of a Goal the conversation no longer
+     * runs is left out. A conversation whose user stopped the notifications is given none.
+     */
+    const untoldBoardCalls = Effect.gen(function* () {
+      const goalInstanceId = yield* workflows.goalInstanceId(sessionId);
+      if (goalInstanceId === null || !(yield* kanbanBoard(sessionId))) return [];
+      const waiting = (yield* orchestratorNotifications.untold(
+        sessionId,
+        "board",
+        HashSet.empty(),
+      )).filter((entry) => entry.payload.goalInstanceId === goalInstanceId);
+      if (waiting.length === 0) return [];
+      const { told } = toldIn(yield* runStore.thread(sessionId));
+      return waiting.flatMap((entry): WaitingBoardCall[] =>
+        HashSet.has(told, entry.id) ? [] : [{ id: entry.id, reasons: entry.payload.reasons }],
+      );
+    });
+    /**
      * Which waiting reason the next automatic run answers. The board's attention goes first: its
      * loop waits on the planner's answer. The ends of tasks the conversation started that wake it
      * come next, on a board or not. Only one runs; its end wakes the session again for the other.
@@ -2900,15 +2929,13 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
     const nextAutomatic = Effect.gen(function* () {
       // The board's loop executes the Plan, so the planner runs only when the loop needs it, and
       // not past a message waiting in the queue or an approval waiting for the user.
-      const reasons = (yield* kanbanBoard(sessionId))
-        ? (yield* Ref.get(kanbanAttention))[sessionId]
-        : undefined;
+      const calls = yield* untoldBoardCalls;
       if (
-        reasons !== undefined &&
+        calls.length > 0 &&
         NextDelivery.$is("empty")((yield* queue.snapshot(sessionId)).nextDelivery) &&
         (yield* relayed.pending(sessionId)).length === 0
       )
-        return Option.some(AutomaticRun.board({ reasons }));
+        return Option.some(AutomaticRun.board({ calls }));
       if (
         (yield* notifications.wakes(sessionId)) &&
         (yield* runStore.pendingInterrupts(sessionId)).length === 0
@@ -2984,10 +3011,11 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           yield* Option.match(yield* nextAutomatic, {
             onNone: () => Effect.void,
             onSome: AutomaticRun.$match({
-              board: ({ reasons }) =>
+              board: ({ calls }) =>
                 Effect.gen(function* () {
-                  yield* Ref.update(kanbanAttention, ({ [sessionId]: _taken, ...rest }) => rest);
-                  const started = yield* send(followupRunId, InternalFollowup.kanban({ reasons }));
+                  // The calls stay waiting until the run answers them: a run that cannot start
+                  // leaves them for the next wakeup.
+                  const started = yield* send(followupRunId, InternalFollowup.kanban({ calls }));
                   yield* drain(started);
                   // The planner had its turn: a card it left waiting for a replan waits for the user.
                   yield* Effect.when(
@@ -2995,7 +3023,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
                       .replanUnanswered(sessionId)
                       .pipe(Effect.catch(logFailure("Unanswered replan not shown", { sessionId }))),
                     Effect.succeed(
-                      Result.isSuccess(started) && reasons.includes("replan_requested"),
+                      Result.isSuccess(started) && reasonsOf(calls).includes("replan_requested"),
                     ),
                   );
                 }),
@@ -3080,6 +3108,19 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
   );
   // Only a persisted clean finish is eligible. Interrupted or failed runs are never replayed.
   yield* Effect.forEach(yield* execution.readySessions(), wakeNotifications, { discard: true });
+  // A board's call that waited across the restart: its conversation is woken to take it up. The
+  // loop calls the planner once per situation, so nothing else would.
+  yield* Effect.forEach(
+    yield* orchestratorNotifications
+      .waitingSessions("board")
+      .pipe(
+        Effect.catch((error) =>
+          Effect.as(logFailure("Waiting board calls unavailable")(error), []),
+        ),
+      ),
+    wakeNotifications,
+    { discard: true },
+  );
   // A run a restart cut off before any tool continues in a new run once its provider retry wait
   // fires, at once without one. The wait survives another restart; the ended run is not replayed.
   yield* Effect.forEach(
