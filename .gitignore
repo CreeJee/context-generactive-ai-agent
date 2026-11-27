@@ -41,3 +41,6 @@ dist-ssr
 
 # CodeGraph local index
 .codegraph/
+
+# graphify local graph
+graphify-out/
