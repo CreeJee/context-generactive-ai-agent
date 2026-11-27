@@ -10,6 +10,7 @@ import {
   type QueueEdit,
   QueueItemState,
   type QueueSnapshot,
+  type UserMessageDelivery,
 } from "../api";
 import { useProjectScope } from "../events/context";
 import { useQueueQuery } from "../queries/session";
@@ -63,10 +64,10 @@ function useMessageQueueBody(sessionId: string, _generating: boolean) {
   const add = (
     text: string,
     attachmentIds: readonly string[],
-    mode: "queue" | "steer",
+    delivery: UserMessageDelivery,
   ): Promise<AddOutcome> =>
     runUiEffect(
-      uiPromise(() => enqueue.mutateAsync({ text, attachmentIds, mode })).pipe(
+      uiPromise(() => enqueue.mutateAsync({ text, attachmentIds, delivery })).pipe(
         Effect.as<AddOutcome>(AddOutcome.queued()),
         Effect.catchTag("UnknownError", (failure) =>
           Effect.succeed<AddOutcome>(

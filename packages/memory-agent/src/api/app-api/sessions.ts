@@ -444,9 +444,9 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
       error: UnknownSession,
     }),
     /**
-     * A message written while a run answers: `queue` goes at the next tool-call boundary, or as
-     * the next turn the page sends; `steer` also cuts the answer being written and the server
-     * sends it next. `not_running` means the page sends a normal turn instead.
+     * A message written while a run answers: it goes at the next tool-call boundary, or as the
+     * next turn the server starts; `interrupt` also cuts the answer being written. `not_running`
+     * means the page sends a normal turn instead.
      */
     HttpApiEndpoint.post("enqueue", "/api/sessions/:session/queue", {
       params: session,

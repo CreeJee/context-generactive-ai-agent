@@ -31,17 +31,18 @@ const deliveryLabels = {
  */
 function stateView(message: QueuedMessage, editingHere: boolean) {
   return QueueItemState.$match(message.state, {
-    waiting: ({ steered }) => ({
+    waiting: ({ delivery }) => ({
       icon: Clock3Icon,
       tone: "text-muted-foreground",
       why: null,
       detail: null,
-      label: steered
-        ? msg({
-            message: "끼어들기",
-            comment: "Queue row state: the message interrupts the answer",
-          })
-        : null,
+      label:
+        delivery === "interrupt"
+          ? msg({
+              message: "끼어들기",
+              comment: "Queue row state: the message interrupts the answer",
+            })
+          : null,
     }),
     editing: () => ({
       icon: PencilLineIcon,

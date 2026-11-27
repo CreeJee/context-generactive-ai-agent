@@ -3,7 +3,12 @@ import { SqlError } from "effect/sql";
 import { expect, vi } from "vite-plus/test";
 import { RunStore } from "../../src/loop/store.ts";
 import { MessageQueue } from "../../src/queue/queue.ts";
-import { NextDelivery, QueueEdit, QueueItemState } from "../../src/queue/queue-state.ts";
+import {
+  NextDelivery,
+  QueueEdit,
+  QueueItemState,
+  type UserMessageDelivery,
+} from "../../src/queue/queue-state.ts";
 import { Workflows } from "../../src/workflow/workflow.ts";
 import { type ChatPage, openPage, runTurn } from "../support/chat-client.ts";
 import { selectTestModel } from "../support/provider.ts";
@@ -33,8 +38,10 @@ const statusOf = (sessionId: string) =>
 const queueOf = (sessionId: string) =>
   Effect.flatMap(agentChat, (agent) => agent.queued(sessionId));
 
-const enqueue = (sessionId: string, text: string, mode: "queue" | "steer") =>
-  Effect.flatMap(agentChat, (agent) => agent.enqueue(sessionId, { text, attachmentIds: [], mode }));
+const enqueue = (sessionId: string, text: string, delivery: UserMessageDelivery) =>
+  Effect.flatMap(agentChat, (agent) =>
+    agent.enqueue(sessionId, { text, attachmentIds: [], delivery }),
+  );
 
 /** Send from the page without waiting: the send settles only once the run's stream ends. */
 const sendInBackground = (page: ChatPage, text: string) =>
@@ -169,8 +176,8 @@ testAgent({ testProvider: { responder: gatedResponder } })("message queue", (it)
     Effect.gen(function* () {
       const sessionId = yield* freshSession;
       const queue = yield* MessageQueue;
-      const first = yield* queue.add(sessionId, "first", [], false);
-      const second = yield* queue.add(sessionId, "second", [], false);
+      const first = yield* queue.add(sessionId, "first", [], "wake");
+      const second = yield* queue.add(sessionId, "second", [], "wake");
       expect((yield* queue.claimNext(sessionId))?.id).toBe(first.id);
       expect(yield* queue.claimNext(sessionId)).toBeNull();
       yield* Effect.forEach(
@@ -201,13 +208,13 @@ testAgent({ testProvider: { responder: gatedResponder } })("message queue", (it)
       Effect.gen(function* () {
         const sessionId = yield* freshSession;
         const queue = yield* MessageQueue;
-        const terminal = yield* queue.add(sessionId, "already delivered", [], false);
+        const terminal = yield* queue.add(sessionId, "already delivered", [], "wake");
         yield* queue.markDelivered(terminal.id, "next_turn", null);
-        const failed = yield* queue.add(sessionId, "already failed", [], false);
+        const failed = yield* queue.add(sessionId, "already failed", [], "wake");
         yield* queue.markFailed(failed.id, "unavailable");
         expect(yield* queue.deliverable(sessionId)).toEqual([]);
-        const barrier = yield* queue.add(sessionId, "editing", [], false);
-        const next = yield* queue.add(sessionId, "waiting", [], false);
+        const barrier = yield* queue.add(sessionId, "editing", [], "wake");
+        const next = yield* queue.add(sessionId, "waiting", [], "wake");
         yield* queue.edit(sessionId, barrier.id, "draft");
         expect((yield* queue.snapshot(sessionId)).nextDelivery).toEqual(
           NextDelivery.blocked({ messageId: barrier.id, reason: "editing" }),
@@ -227,14 +234,14 @@ testAgent({ testProvider: { responder: gatedResponder } })("message queue", (it)
     Effect.gen(function* () {
       const sessionId = yield* freshSession;
       const queue = yield* MessageQueue;
-      const first = yield* queue.add(sessionId, "first", [], false);
-      const delivered = yield* queue.add(sessionId, "delivered", [], false);
+      const first = yield* queue.add(sessionId, "first", [], "wake");
+      const delivered = yield* queue.add(sessionId, "delivered", [], "wake");
       yield* queue.markDelivered(delivered.id, "tool_boundary", null);
-      const failed = yield* queue.add(sessionId, "failed", [], false);
+      const failed = yield* queue.add(sessionId, "failed", [], "wake");
       yield* queue.markFailed(failed.id, "unavailable");
-      const second = yield* queue.add(sessionId, "second", [], false);
-      const barrier = yield* queue.add(sessionId, "held", [], false);
-      const behind = yield* queue.add(sessionId, "behind", [], false);
+      const second = yield* queue.add(sessionId, "second", [], "wake");
+      const barrier = yield* queue.add(sessionId, "held", [], "wake");
+      const behind = yield* queue.add(sessionId, "behind", [], "wake");
       yield* queue.holdWaiting(sessionId);
       yield* queue.confirm(sessionId, first.id);
       yield* queue.confirm(sessionId, second.id);
@@ -259,11 +266,11 @@ testAgent({ testProvider: { responder: gatedResponder } })("message queue", (it)
     Effect.gen(function* () {
       const sessionId = yield* freshSession;
       const queue = yield* MessageQueue;
-      const item = yield* queue.add(sessionId, "first", [], false);
+      const item = yield* queue.add(sessionId, "first", [], "wake");
       expect((yield* queue.claimNext(sessionId))?.id).toBe(item.id);
       yield* queue.holdWaiting(sessionId);
       expect((yield* queue.get(sessionId, item.id))?.state).toEqual(
-        QueueItemState.waiting({ steered: false }),
+        QueueItemState.waiting({ delivery: "wake" }),
       );
       expect(yield* queue.claimNext(sessionId)).toBeNull();
       yield* queue.releaseNext(sessionId, item.id);
@@ -304,8 +311,8 @@ testAgent({ testProvider: { responder: gatedResponder } })("message queue", (it)
       );
       expect(Option.isSome(active)).toBe(true);
 
-      const queued = yield* enqueue(session.id, "look in the tests folder", "queue");
-      expect(queued.state).toEqual(QueueItemState.waiting({ steered: false }));
+      const queued = yield* enqueue(session.id, "look in the tests folder", "wake");
+      expect(queued.state).toEqual(QueueItemState.waiting({ delivery: "wake" }));
       yield* session.release;
 
       yield* Fiber.join(sending);
@@ -343,8 +350,8 @@ testAgent({ testProvider: { responder: gatedResponder } })("message queue", (it)
       yield* Fiber.interrupt(sending);
 
       // Steering takes the message waiting before it along, so the order holds.
-      yield* enqueue(session.id, "and the tests", "queue");
-      yield* enqueue(session.id, "shorter please", "steer");
+      yield* enqueue(session.id, "and the tests", "wake");
+      yield* enqueue(session.id, "shorter please", "interrupt");
 
       // The slow answer is never released: the cut ends it, then each message is a turn.
       yield* until(() => session.invocations().length === 3, "both steered turns");
@@ -367,7 +374,7 @@ testAgent({ testProvider: { responder: gatedResponder } })("message queue", (it)
       ]);
 
       // With nothing answering there is nothing to queue for or steer into.
-      expect(yield* Effect.flip(enqueue(session.id, "too late", "steer"))).toEqual({
+      expect(yield* Effect.flip(enqueue(session.id, "too late", "interrupt"))).toEqual({
         error: "not_running",
       });
     }),
@@ -380,8 +387,8 @@ testAgent({ testProvider: { responder: gatedResponder } })("message queue", (it)
       const page = yield* openPage(session.id);
       const sending = yield* sendInBackground(page, "please be slow");
       yield* until(() => session.invocations().length === 1, "the answer to start");
-      const first = yield* enqueue(session.id, "hello again", "queue");
-      yield* enqueue(session.id, "and once more", "queue");
+      const first = yield* enqueue(session.id, "hello again", "wake");
+      yield* enqueue(session.id, "and once more", "wake");
       // The server sends the head as it is when the run ends, not as it was queued.
       yield* agent.editQueued(
         session.id,
@@ -426,7 +433,7 @@ testAgent({ testProvider: { responder: gatedResponder } })("message queue", (it)
       // A settled finish would have the server send the message next.
       const sending = yield* sendInBackground(yield* openPage(session.id), "please be slow");
       yield* until(() => session.invocations().length === 1, "the answer to start");
-      yield* enqueue(session.id, "and the tests", "queue");
+      yield* enqueue(session.id, "and the tests", "wake");
       const runId = (yield* statusOf(session.id)).running!.runId;
       const original = runStore.run;
       const lookup = vi.spyOn(runStore, "run").mockImplementation((id) =>
@@ -457,7 +464,7 @@ testAgent({ testProvider: { responder: gatedResponder } })("message queue", (it)
       const agent = yield* agentChat;
       const sending = yield* sendInBackground(yield* openPage(session.id), "please be slow");
       yield* until(() => session.invocations().length === 1, "the answer to start");
-      yield* enqueue(session.id, "never mind", "queue");
+      yield* enqueue(session.id, "never mind", "wake");
       yield* agent.cancel(session.id);
       yield* Fiber.join(sending);
       expect(session.invocations()).toHaveLength(1);
@@ -465,7 +472,7 @@ testAgent({ testProvider: { responder: gatedResponder } })("message queue", (it)
       const [held] = (yield* queueOf(session.id)).items;
       expect(held?.state).toEqual(QueueItemState.held({ draft: null }));
       const confirmed = yield* agent.editQueued(session.id, held!.id, QueueEdit.confirm());
-      expect(confirmed?.state).toEqual(QueueItemState.waiting({ steered: false }));
+      expect(confirmed?.state).toEqual(QueueItemState.waiting({ delivery: "wake" }));
       // Confirming is the user's go: with nothing running, the server sends it as the next turn.
       yield* until(() => session.invocations().length === 2, "the confirmed turn");
       expect(session.invocations()[1]?.history.at(-1)).toMatchObject({
@@ -486,7 +493,7 @@ testAgent({ testProvider: { responder: gatedResponder } })("chat across restarts
         const sessionId = yield* freshSession;
         const queue = yield* current(MessageQueue);
         const [a, b, c] = yield* Effect.forEach(["first", "second", "third"], (text) =>
-          queue.add(sessionId, text, [], false),
+          queue.add(sessionId, text, [], "wake"),
         );
         const texts = Effect.map(queue.deliverable(sessionId), (found) =>
           found.map((message) => message.text),

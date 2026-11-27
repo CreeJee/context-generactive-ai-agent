@@ -103,14 +103,14 @@ export const chatScenarios = (it: It) => {
     }),
   );
   scenario("a queued message reaches the model when a tool call returns", "queue", "ask", (chat) =>
-    chat.sendAndQueue("golden:queue", [["and the second line", "queue"]], releaseTurns),
+    chat.sendAndQueue("golden:queue", [["and the second line", "wake"]], releaseTurns),
   );
   scenario("steering cuts the answer and sends the queued messages next", "steer", "ask", (chat) =>
     chat.sendAndQueue(
       "golden:steer",
       [
-        ["and the notes", "queue"],
-        ["shorter please", "steer"],
+        ["and the notes", "wake"],
+        ["shorter please", "interrupt"],
       ],
       () => {},
     ),

@@ -19,6 +19,7 @@ import {
   QueueItemState,
   type QueuedMessage,
   type QueueSnapshot,
+  UserMessageDelivery,
 } from "./queue-state.ts";
 
 const Row = Schema.Struct({
@@ -31,13 +32,13 @@ const Row = Schema.Struct({
   delivered_via: Schema.NullOr(DeliveryVia),
   run_id: Schema.NullOr(Schema.String),
   failure: Schema.NullOr(Schema.String),
-  steered: Schema.Literals([0, 1]),
+  delivery: UserMessageDelivery,
   created_at: Schema.Finite,
 });
 
 function toMessage(row: typeof Row.Type): QueuedMessage {
   const state = Match.value(row.state).pipe(
-    Match.when("waiting", () => QueueItemState.waiting({ steered: row.steered === 1 })),
+    Match.when("waiting", () => QueueItemState.waiting({ delivery: row.delivery })),
     Match.when("editing", () => QueueItemState.editing({ draft: row.draft ?? row.text })),
     Match.when("held", () => QueueItemState.held({ draft: row.draft })),
     // The table checks that a delivered row names how it was delivered.
@@ -82,7 +83,7 @@ const make = Effect.gen(function* () {
   const reservations = yield* Ref.make<Reservations>(HashMap.empty());
   /** A message's columns, with the images it carries in order as `attachment_ids`. */
   const columns = sql.literal(`q.id, q.seq, q.text, q.state, q.draft, q.delivered_via, q.run_id,
-    q.failure, q.steered, q.created_at,
+    q.failure, q.delivery, q.created_at,
     (SELECT json_group_array(a.attachment_id ORDER BY a.position)
       FROM queued_message_attachments a WHERE a.message_id = q.id) AS attachment_ids`);
   const findOne = SqlSchema.findOneOption({
@@ -115,7 +116,7 @@ const make = Effect.gen(function* () {
     );
     return message;
   });
-  // Every change of state, editing included, takes a message off the steered path.
+  // Every change of state, editing included, makes a message one that waits for the answer.
   const setState = (
     id: string,
     state: "waiting" | "editing" | "held" | "failed",
@@ -125,7 +126,7 @@ const make = Effect.gen(function* () {
       now,
       (at) => sql`
         UPDATE queued_messages SET state = ${state}, text = coalesce(${fields.text ?? null}, text),
-          draft = ${fields.draft ?? null}, failure = ${fields.failure ?? null}, steered = 0,
+          draft = ${fields.draft ?? null}, failure = ${fields.failure ?? null}, delivery = 'wake',
           updated_at = ${at}
         WHERE id = ${id}`,
     );
@@ -173,16 +174,16 @@ const make = Effect.gen(function* () {
       sessionId: Schema.String,
       text: Schema.String,
       attachmentIds: Schema.Array(Schema.String),
-      steered: Schema.Literals([0, 1]),
+      delivery: UserMessageDelivery,
       at: Schema.Finite,
     }),
     Result: Row,
     execute: (row) =>
       sql`
-      INSERT INTO queued_messages (id, session_id, seq, text, state, steered, created_at, updated_at)
+      INSERT INTO queued_messages (id, session_id, seq, text, state, delivery, created_at, updated_at)
       VALUES (${row.id}, ${row.sessionId},
         (SELECT coalesce(max(seq), 0) + 1 FROM queued_messages WHERE session_id = ${row.sessionId}),
-        ${row.text}, 'waiting', ${row.steered}, ${row.at}, ${row.at})`.pipe(
+        ${row.text}, 'waiting', ${row.delivery}, ${row.at}, ${row.at})`.pipe(
         Effect.andThen(
           Effect.forEach(
             row.attachmentIds,
@@ -199,7 +200,7 @@ const make = Effect.gen(function* () {
   // A new process has no page editing and no run to deliver into: what was still on its way is
   // restored for the user to confirm, with any unsaved edit kept as a draft.
   yield* sql`
-    UPDATE queued_messages SET state = 'held', steered = 0, updated_at = ${yield* now}
+    UPDATE queued_messages SET state = 'held', delivery = 'wake', updated_at = ${yield* now}
     WHERE state IN ('waiting', 'editing')`;
 
   const listMessages = (sessionId: string, recentRunId: string | null) =>
@@ -231,27 +232,25 @@ const make = Effect.gen(function* () {
       }),
 
     /**
-     * Adds a message at the end. A steered one takes the waiting messages before it along, since
-     * it cannot reach the model ahead of them.
+     * Adds a message at the end. One that interrupts takes the waiting messages before it along,
+     * since it cannot reach the model ahead of them.
      */
-    add: (sessionId: string, text: string, attachmentIds: readonly string[], steered: boolean) =>
+    add: (
+      sessionId: string,
+      text: string,
+      attachmentIds: readonly string[],
+      delivery: UserMessageDelivery,
+    ) =>
       Effect.gen(function* () {
         const id = yield* crypto.uuidV4();
         const at = yield* now;
         yield* Effect.when(
           sql`
-            UPDATE queued_messages SET steered = 1
+            UPDATE queued_messages SET delivery = 'interrupt'
             WHERE session_id = ${sessionId} AND state = 'waiting'`,
-          Effect.succeed(steered),
+          Effect.succeed(delivery === "interrupt"),
         );
-        const row = yield* insert({
-          id,
-          sessionId,
-          text,
-          attachmentIds,
-          steered: steered ? 1 : 0,
-          at,
-        });
+        const row = yield* insert({ id, sessionId, text, attachmentIds, delivery, at });
         return toMessage(row);
       }).pipe(sql.withTransaction),
 
@@ -379,7 +378,7 @@ const make = Effect.gen(function* () {
           onSome: (reservation) => reservation.id,
         });
         yield* sql`
-          UPDATE queued_messages SET state = 'held', steered = 0, updated_at = ${yield* now}
+          UPDATE queued_messages SET state = 'held', delivery = 'wake', updated_at = ${yield* now}
           WHERE session_id = ${sessionId} AND state = 'waiting' AND id != ${reservedId}`;
       }),
   };

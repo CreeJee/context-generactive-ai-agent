@@ -77,10 +77,10 @@
     {
       "attachment_ids": [],
       "delivered_via": "tool_boundary",
+      "delivery": "wake",
       "failure": null,
       "run_id": "<id-5>",
       "state": "delivered",
-      "steered": 0,
       "text": "and the second line"
     }
   ],

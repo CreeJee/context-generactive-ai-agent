@@ -1,5 +1,8 @@
 /** Browser-safe shapes of the message queue (R03: follow-up messages while a run answers). */
 import { Data, Schema } from "effect";
+import { UserMessageDelivery } from "../sessions/message-delivery.ts";
+
+export { UserMessageDelivery };
 
 /** Custom stream event telling the page that queued messages reached the agent in this run. */
 export const queueDeliveredEvent = "memory-agent.queue.delivered";
@@ -13,11 +16,11 @@ export type DeliveryVia = typeof DeliveryVia.Type;
 
 const ItemState = Schema.TaggedUnion({
   /**
-   * Goes out at the next tool-call boundary, or as the next turn when the run completes. A
-   * `steered` message's next turn is started by the server, so it reaches the model even with no
-   * page open.
+   * Goes out at the next tool-call boundary, or as the next turn the server starts when the run
+   * completes. `delivery` says whether the message also cut the answer being written
+   * (`interrupt`) or waited for it (`wake`).
    */
-  waiting: { steered: Schema.Boolean },
+  waiting: { delivery: UserMessageDelivery },
   /** Being edited; `draft` is the unsaved text. It and every message after it wait. */
   editing: { draft: Schema.String },
   /**
@@ -64,10 +67,10 @@ export const QueueRequest = Schema.Struct({
   text: Schema.String,
   attachmentIds: Schema.Array(Schema.String),
   /**
-   * queue: the next tool-call boundary, or the next turn the page sends. steer: also cuts the
-   * answer being written; the server sends it as the next turn, with no page needed.
+   * wake: the next tool-call boundary, or the next turn once the run completes. interrupt: also
+   * cuts the answer being written. The server sends the next turn either way, with no page needed.
    */
-  mode: Schema.Literals(["queue", "steer"]),
+  delivery: UserMessageDelivery,
 });
 export type QueueRequest = typeof QueueRequest.Type;
 

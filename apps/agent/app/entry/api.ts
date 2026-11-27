@@ -107,6 +107,7 @@ import {
   type SubagentView,
   type UncertainRun,
   type UncertainTool,
+  type UserMessageDelivery,
 } from "memory-agent/definitions";
 
 /** What the page asks of one conversation, as `/api/sessions/:session` reads it. */
@@ -233,6 +234,7 @@ export type {
   SubagentView,
   UncertainRun,
   UncertainTool,
+  UserMessageDelivery,
   WorkflowAction,
   WorkflowMove,
   WorkflowPhase,
@@ -712,7 +714,7 @@ export const api = {
   queue: (session: string) => appCall((client) => client.sessions.queue({ params: { session } })),
   enqueue: (
     session: string,
-    payload: { text: string; attachmentIds: readonly string[]; mode: "queue" | "steer" },
+    payload: { text: string; attachmentIds: readonly string[]; delivery: UserMessageDelivery },
   ) =>
     appCall((client) =>
       client.sessions.enqueue({

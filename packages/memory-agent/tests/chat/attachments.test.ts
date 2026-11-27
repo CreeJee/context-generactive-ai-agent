@@ -423,7 +423,7 @@ testAgent()("attachments across closing the agent", (it) => {
       const attachment = yield* current(
         Effect.gen(function* () {
           const saved = yield* (yield* Attachments).save(tinyPng);
-          yield* (yield* MessageQueue).add(sessionId, "look", [saved.id], false);
+          yield* (yield* MessageQueue).add(sessionId, "look", [saved.id], "wake");
           return saved;
         }),
       );
