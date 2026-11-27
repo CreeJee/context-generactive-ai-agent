@@ -148,6 +148,7 @@
     끝 / 다른 대화 / 보드 셋이다. 합치는 것은 사람이 쓰지 않은 것(앱이 모델에게 전할 알림)이다.
   - **"언제 전달하는가"의 값은 둘이 같이 쓴다.** 끊고 바로 / 깨워서 / 다음 run에. 사용자 메시지의 `steer`는
     "끊고 바로", `queue`는 "깨워서"와 같은 뜻이다. 타입 하나(`MessageDelivery`)로 둔다(사용자의 답 "ㅇㅇ").
+    계획 041이 실행했다(2026-11-28): 요청·상태·열이 모두 `delivery`이고 값은 `interrupt`와 `wake`다.
   - **표의 이름은 `orchestrator_notifications`다.** `session_inbox`는 사용자의 알림함처럼 읽혔다(사용자:
     "이름은 어색한것같아서 바꿔야하고"). 코드가 이미 앱이 대신 보낸 메시지를 orchestrator의 것이라 부른다
     (`OrchestratorNote`). 사용자가 낸 이름 "session_오캐스트래이터_notification"에서 `session_`을 뺀 것이다.
