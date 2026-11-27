@@ -75,7 +75,7 @@
             {
               "type": "tool_result",
               "tool_use_id": "approval@<session>",
-              "content": "{\"error\":\"User declined tool execution\"}",
+              "content": "{\"error\":\"user_declined\",\"cause\":\"UserDeclined\",\"detail\":\"User declined tool execution\"}",
               "is_error": true
             }
           ]
@@ -182,7 +182,7 @@
         {
           "type": "function_call_output",
           "call_id": "approval@<session>",
-          "output": "{\"error\":\"User declined tool execution\"}"
+          "output": "{\"error\":\"user_declined\",\"cause\":\"UserDeclined\",\"detail\":\"User declined tool execution\"}"
         },
         {
           "type": "message",
@@ -294,7 +294,7 @@
       {
         "role": "tool",
         "tool_call_id": "approval@<session>",
-        "content": "{\"error\":\"User declined tool execution\"}"
+        "content": "{\"error\":\"user_declined\",\"cause\":\"UserDeclined\",\"detail\":\"User declined tool execution\"}"
       },
       {
         "role": "assistant",

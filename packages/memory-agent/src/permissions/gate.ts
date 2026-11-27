@@ -1,13 +1,13 @@
 import { Context, Effect, HashSet, Layer, Match, Option } from "effect";
 import { SecureRandom } from "effect/crypto";
 import type { StoredInterruptPayload } from "../chat-store/schema.ts";
-import type { JsonValue } from "../json.ts";
 import { asRunFailed, type RunHook } from "../loop/run.ts";
 import { type Admission, CallResult } from "../loop/scheduler.ts";
 import { InterruptAnswer } from "../loop/store.ts";
 import type { ModelSelection } from "../providers/contracts.ts";
 import type { Project } from "../projects/projects.ts";
 import { PermissionClassifier } from "./classifier.ts";
+import { blockedByReview, reviewMissing, userDenied } from "./refusals.ts";
 import { i18n } from "../i18n.ts";
 import {
   answeredReason,
@@ -37,19 +37,12 @@ interface GatedCall {
   readonly written: string;
 }
 
-/** What the model receives instead of a result when a call does not run. */
-const refusal = (review: Option.Option<PermissionReview>): JsonValue =>
+/** Why a call does not run, as the model reads it in place of a result. */
+const refusal = (review: Option.Option<PermissionReview>) =>
   Match.value(Option.getOrNull(review)).pipe(
-    Match.when({ decision: "block" }, ({ reason }) => ({
-      error: `blocked_by_permission_review: ${reason}`,
-    })),
-    Match.when({ decision: "denied" }, () => ({
-      approved: false,
-      message: "User denied this action",
-    })),
-    Match.orElse(() => ({
-      error: "permission_review_missing: the call was not reviewed, so it did not run.",
-    })),
+    Match.when({ decision: "block" }, ({ reason }) => blockedByReview(reason)),
+    Match.when({ decision: "denied" }, () => userDenied),
+    Match.orElse(() => reviewMissing),
   );
 
 /** Why the user is asked: the review was unsure, or the tool asks on every call. */
@@ -227,7 +220,7 @@ export const makePermissionGateHook = Effect.fnUntraced(function* (
                 Effect.succeed(
                   isAllowed(decision)
                     ? Option.none()
-                    : Option.some(CallResult.Returned({ result: refusal(decision) })),
+                    : Option.some(CallResult.Refused({ failure: refusal(decision) })),
                 ),
             }),
           ).pipe(Effect.mapError(asRunFailed))

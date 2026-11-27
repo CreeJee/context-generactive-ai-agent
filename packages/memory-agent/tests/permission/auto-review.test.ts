@@ -102,7 +102,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("auto permiss
       const { page, shellResult } = yield* shellRequest("printf ask-me-declined");
       expect(page.pending()).toHaveLength(1);
       yield* page.resolve(() => false);
-      expect(page.answer()).toContain('"approved":false');
+      expect(page.answer()).toContain('"error":"user_denied"');
       expect((yield* shellResult())?.detail).toMatchObject({
         ok: false,
         permission: { decision: "denied", decidedBy: "user" },
