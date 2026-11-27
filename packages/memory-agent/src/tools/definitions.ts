@@ -61,6 +61,7 @@ export {
   type DeliveryVia,
   type QueuedMessage,
   type QueueSnapshot,
+  UserMessageDelivery,
 } from "../queue/queue-state.ts";
 
 /** Skill names as the Agent Skills format spells them: lowercase words joined by hyphens. */

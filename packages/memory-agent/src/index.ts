@@ -463,6 +463,7 @@ export {
   QueueItemState,
   type DeliveryVia,
   type QueuedMessage,
+  UserMessageDelivery,
 } from "./queue/queue-state.ts";
 export {
   DispatchStoreFailed,

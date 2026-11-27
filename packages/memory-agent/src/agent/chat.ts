@@ -2789,16 +2789,15 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
       }).pipe(Effect.catchTag("SessionNotFound", unknownSession)),
 
     /**
-     * A message written while a run answers. Both modes deliver it at the next tool-call boundary.
-     * When the answer ends first, a `queue` message is sent as the next turn by the page holding
-     * the session. `steer` also cuts the answer being written, and the server sends the message
-     * as the next turn, so it reaches the model at once and with no page open. With no run
-     * answering there is nothing to queue for: the page sends it as a normal turn.
+     * A message written while a run answers. It is delivered at the next tool-call boundary, or,
+     * when the answer ends first, as the next turn the server starts, with no page needed.
+     * `interrupt` also cuts the answer being written, so it reaches the model at once. With no run
+     * answering there is nothing to wait for: the page sends it as a normal turn.
      */
     enqueue: (sessionId: string, request: QueueRequest) =>
       Effect.gen(function* () {
         yield* sessions.get(sessionId);
-        const { text, attachmentIds, mode } = request;
+        const { text, attachmentIds, delivery } = request;
         if (text.trim().length === 0 && attachmentIds.length === 0)
           return yield* Effect.fail({ error: "empty_message" } as const);
         const known = yield* Effect.forEach(attachmentIds, attachments.get);
@@ -2806,14 +2805,14 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           return yield* Effect.fail({ error: "unknown_attachment" } as const);
         if (!isTruthy(yield* liveRuns.get(sessionId)))
           return yield* Effect.fail({ error: "not_running" } as const);
-        const message = yield* queue.add(sessionId, text, attachmentIds, mode === "steer");
-        // Steering stops the answer where it is, unless it has begun a tool call; the run then
+        const message = yield* queue.add(sessionId, text, attachmentIds, delivery);
+        // Interrupting stops the answer where it is, unless it has begun a tool call; the run then
         // completes and the server sends the message as the next turn.
         yield* Effect.when(
           Effect.flatMap(Ref.get(steerCuts), (cuts) =>
             Effect.transposeOption(Option.map(HashMap.get(cuts, sessionId), (steer) => steer.cut)),
           ),
-          Effect.succeed(mode === "steer"),
+          Effect.succeed(delivery === "interrupt"),
         );
         return message;
       }).pipe(Effect.catchTag("SessionNotFound", unknownSession)),

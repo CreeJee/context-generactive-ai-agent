@@ -48,7 +48,7 @@ const queued = {
   seq: 1,
   text: "대기 메시지",
   attachmentIds: [],
-  state: { _tag: "waiting", steered: false },
+  state: { _tag: "waiting", delivery: "wake" },
   createdAt: 1,
 };
 /** Nothing runs; the page reads this again when the run it started ends. */

@@ -7,6 +7,7 @@ import {
   type DecisionAnswer,
   type HumanDecisionRequest,
   type ModelSelection,
+  type UserMessageDelivery,
   type WorkflowAction,
   type WorkflowMove,
 } from "../../api";
@@ -178,12 +179,12 @@ function useEnqueueMutationBody(projectId: string, sessionId: string) {
     mutationFn: ({
       text,
       attachmentIds,
-      mode,
+      delivery,
     }: {
       text: string;
       attachmentIds: readonly string[];
-      mode: "queue" | "steer";
-    }) => api.enqueue(sessionId, { text, attachmentIds, mode }),
+      delivery: UserMessageDelivery;
+    }) => api.enqueue(sessionId, { text, attachmentIds, delivery }),
     onSuccess: () =>
       client.invalidateQueries({ queryKey: sessionQueries.queue(projectId, sessionId).queryKey }),
   });

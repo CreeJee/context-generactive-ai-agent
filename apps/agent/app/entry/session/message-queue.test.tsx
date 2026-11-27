@@ -27,7 +27,7 @@ const item: QueueSnapshot["items"][number] = {
   seq: 1,
   text: "queued text",
   attachmentIds: [],
-  state: QueueItemState.waiting({ steered: false }),
+  state: QueueItemState.waiting({ delivery: "wake" }),
   createdAt: 1,
 };
 

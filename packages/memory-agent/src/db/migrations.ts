@@ -989,6 +989,17 @@ export const plannerSituationMigration = `
 `;
 
 /**
+ * The queue's `steered` flag becomes the delivery every message to a conversation carries
+ * (decisions.md "사용자의 대기 메시지가 전달 값 MessageDelivery를 쓴다"): 1 is `interrupt`, 0 is `wake`.
+ */
+export const queuedMessageDeliveryMigration = `
+  ALTER TABLE queued_messages
+    ADD COLUMN delivery TEXT NOT NULL DEFAULT 'wake' CHECK (delivery IN ('interrupt', 'wake'));
+  UPDATE queued_messages SET delivery = 'interrupt' WHERE steered = 1;
+  ALTER TABLE queued_messages DROP COLUMN steered;
+`;
+
+/**
  * The cards each workflow revision changed from the revision before it in its session, for the
  * board's history; a revision that changed no card has no row. Revisions never change, so this is
  * worked out once as a revision is stored, not from every Plan of the window on each board read.
@@ -3418,6 +3429,7 @@ export const migrations: readonly string[] = [
   notificationClaimsDropMigration,
   taskStatusNotificationsMigration,
   plannerSituationMigration,
+  queuedMessageDeliveryMigration,
 ];
 
 /** One of the two startup migrations that may rebuild a referenced table with FK checks suspended;

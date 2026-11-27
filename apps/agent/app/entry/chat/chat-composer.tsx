@@ -29,7 +29,7 @@ import { QueuePanel } from "./queue-panel";
 import { SlashPalette } from "./slash-palette";
 import { suggest, type SlashContext } from "./slash-commands";
 import { composerModeOf, modeLabels } from "./workflow-panel";
-import type { ImageFeatureStatus, QueuedMessage, WorkflowMove } from "../api";
+import type { ImageFeatureStatus, QueuedMessage, UserMessageDelivery, WorkflowMove } from "../api";
 import type { useRunState } from "../session/use-run-state";
 
 const workflowModes = ["chat", "goal"] as const satisfies readonly WorkflowMove[];
@@ -100,7 +100,7 @@ export function ChatComposer({
   canSend: boolean;
   composerMode: ComposerMode;
   run: Pick<ReturnType<typeof useRunState>, "workflow" | "actions" | "controlling" | "cancelling">;
-  onSubmit: (mode: "queue" | "steer") => void;
+  onSubmit: (delivery: UserMessageDelivery) => void;
   onAttach: (files: readonly File[]) => void;
   onEditQueued: (message: QueuedMessage) => void;
   onRemoveQueued: (message: QueuedMessage) => void;
@@ -172,7 +172,7 @@ export function ChatComposer({
         }}
         onSubmit={(event) => {
           event.preventDefault();
-          onSubmit("queue");
+          onSubmit("wake");
         }}
       >
         <input
@@ -250,10 +250,10 @@ export function ChatComposer({
               const steerKeys = event.shiftKey && (event.ctrlKey || event.metaKey);
               if (event.key === "Enter" && steerKeys) {
                 event.preventDefault();
-                onSubmit("steer");
+                onSubmit("interrupt");
               } else if (event.key === "Enter" && !event.shiftKey) {
                 event.preventDefault();
-                onSubmit("queue");
+                onSubmit("wake");
               } else if (event.altKey && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
                 event.preventDefault();
                 onPickQueued(event.key === "ArrowUp" ? "up" : "down");

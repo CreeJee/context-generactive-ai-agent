@@ -4,6 +4,7 @@ import { expect } from "vite-plus/test";
 import { AgentChat } from "../../src/agent/chat.ts";
 import { Refusal, refusalStatus, type RunEvent } from "../../src/api/chat-api.ts";
 import { Projects } from "../../src/projects/projects.ts";
+import type { UserMessageDelivery } from "../../src/queue/queue-state.ts";
 import type { PermissionMode } from "../../src/projects/projects.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import { chatApi } from "../support/chat-api.ts";
@@ -90,7 +91,7 @@ export const conversation = Effect.fnUntraced(function* (mode: PermissionMode = 
   );
   /**
    * No run of the conversation or of its subagents is going, no child attempt is going, no child's
-   * status change waits to be told, no steered message waits for the server to send it, and the
+   * status change waits to be told, no interrupting message waits for the server to send it, and the
    * agent agrees.
    */
   const settled = waitUntil(
@@ -105,7 +106,7 @@ export const conversation = Effect.fnUntraced(function* (mode: PermissionMode = 
               WHERE n.session_id = ? AND n.sender = 'task'
                 AND json_extract(n.payload, '$._tag') = 'TaskStatus' AND n.state = 'waiting')
            + (SELECT count(*) FROM queued_messages
-              WHERE session_id = ? AND state = 'waiting' AND steered = 1) AS busy`,
+              WHERE session_id = ? AND state = 'waiting' AND delivery = 'interrupt') AS busy`,
         sessionId,
         sessionId,
         sessionId,
@@ -134,9 +135,9 @@ export const conversation = Effect.fnUntraced(function* (mode: PermissionMode = 
       yield* settled;
     });
   /** Queue or steer a message as the page's composer does while a run is going. */
-  const enqueue = (text: string, mode: "queue" | "steer") =>
+  const enqueue = (text: string, delivery: UserMessageDelivery) =>
     Effect.flatMap(AgentChat, (chat) =>
-      Effect.asVoid(chat.enqueue(sessionId, { text, attachmentIds: [], mode })),
+      Effect.asVoid(chat.enqueue(sessionId, { text, attachmentIds: [], delivery })),
     );
   /** Starts a run the page never sends; the run id is fresh unless `turn` names one. */
   const handWritten = Effect.fnUntraced(function* (turn: HandWrittenTurn) {
@@ -244,13 +245,15 @@ export const conversation = Effect.fnUntraced(function* (mode: PermissionMode = 
      */
     sendAndQueue: (
       text: string,
-      messages: ReadonlyArray<readonly [text: string, mode: "queue" | "steer"]>,
+      messages: ReadonlyArray<readonly [text: string, delivery: UserMessageDelivery]>,
       answer: () => void,
     ) =>
       sendAnd(
         text,
         Effect.andThen(
-          Effect.forEach(messages, ([queued, mode]) => enqueue(queued, mode), { discard: true }),
+          Effect.forEach(messages, ([queued, delivery]) => enqueue(queued, delivery), {
+            discard: true,
+          }),
           Effect.sync(answer),
         ),
       ),

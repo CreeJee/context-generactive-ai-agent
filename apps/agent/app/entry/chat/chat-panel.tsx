@@ -51,6 +51,7 @@ import {
   QueueItemState,
   type QueuedMessage,
   ResumeTaskResult,
+  type UserMessageDelivery,
   type WorkflowState,
 } from "../api";
 import { ChatApprovals } from "./chat-approvals";
@@ -252,7 +253,7 @@ function DraftComposer({
 }: Omit<ComponentProps<typeof ChatComposer>, "draft" | "onDraftChange" | "canSend" | "onSubmit"> & {
   readonly textAtom: Atom.Writable<string>;
   readonly canSend: (text: string) => boolean;
-  readonly onSubmit: (mode: "queue" | "steer", text: string) => void;
+  readonly onSubmit: (delivery: UserMessageDelivery, text: string) => void;
   /** Stores the unsaved text of the queued message being edited. */
   readonly onEditDraft: (id: string, text: string) => void;
 }) {
@@ -277,7 +278,7 @@ function DraftComposer({
       draft={text}
       onDraftChange={setText}
       canSend={canSend(text)}
-      onSubmit={(mode) => onSubmit(mode, text)}
+      onSubmit={(delivery) => onSubmit(delivery, text)}
     />
   );
 }
@@ -411,7 +412,7 @@ function ChatPanel({
       if (refusal?.error !== "run_in_progress") return putBack(outgoing);
       void runUiEffect(
         uiPromise(() =>
-          trackSubmission(queue.add(outgoing.text, outgoing.images.map(attachmentOf), "queue")),
+          trackSubmission(queue.add(outgoing.text, outgoing.images.map(attachmentOf), "wake")),
         ).pipe(
           Effect.map(
             AddOutcome.$match({
@@ -847,11 +848,12 @@ function ChatPanel({
       }),
     );
   // Promise/async-iterator boundary for the native SDK caller; domain Effects run in the caller runtime.
-  const submit = (mode: "queue" | "steer", typed: string) =>
+  const submit = (delivery: UserMessageDelivery, typed: string) =>
     runUiEffect(
       Effect.gen(function* () {
         if (editing !== null) {
-          if (mode === "steer") setNotice(problem(t`편집을 끝낸 뒤 스티어링할 수 있습니다.`));
+          if (delivery === "interrupt")
+            setNotice(problem(t`편집을 끝낸 뒤 스티어링할 수 있습니다.`));
           else yield* uiPromise(() => finishEdit("save", typed));
           return;
         }
@@ -967,7 +969,7 @@ function ChatPanel({
           );
 
         const outcome = yield* uiPromise(() =>
-          trackSubmission(queue.add(text, attachmentIds, mode)),
+          trackSubmission(queue.add(text, attachmentIds, delivery)),
         );
         AddOutcome.$match(outcome, {
           queued: clearComposer,
@@ -1156,7 +1158,7 @@ function ChatPanel({
             canSend={canSend}
             composerMode={composerMode}
             run={run}
-            onSubmit={(mode, text) => void submit(mode, text)}
+            onSubmit={(delivery, text) => void submit(delivery, text)}
             onAttach={attach}
             onEditQueued={startEdit}
             onRemoveQueued={(message) => void removeQueued(message)}
