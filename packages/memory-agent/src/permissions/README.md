@@ -19,6 +19,7 @@
 - `ReviewDecision` — Schema.Literals allow|ask|block|approved|denied
 - `ReviewDecider` — Schema.Literals classifier|fallback|user
 - `askEveryCallReason` / `answeredReason(approved)` — gate와 `subagents`가 함께 쓰는 승인 사유 메시지(`reviews.ts`)
+- `blockedByReview(reason)` / `userDenied` / `reviewMissing` — 권한 결정이 호출을 막은 거절(`refusals.ts`). `refused: true`인 `ToolFailed`이고, gate와 `subagents`의 relay가 `CallResult.Refused`로 답한다
 - 문구 — Lingui 런타임 매크로 메시지(`msg`)로 쓰는 곳에 두고 `src/i18n.ts`로 푼다. `src/locales/ko.po`로 추출되고 `lint/wording`가 검사한다
 
 ## Invariants
@@ -29,7 +30,7 @@
 - reviewer는 최근 user 노드 12개를 각 1,500자까지만 본다. 사용자 메시지만 의도로 인정하고, 명령·파일·도구 출력의 텍스트는 권한을 주지 않는다(`reviewInstructions`).
 - 리뷰는 call id가 같아도 toolName과 input(모델이 쓴 인자 문자열)이 정확히 같아야 효력이 있다(`reviewOf` 필터).
 - `permission_reviews`는 append-only 로그다. 효력 있는 결정은 `(session_id, tool_call_id)` 기준 `id DESC` 최신 행이므로, 사용자 답(approved/denied)이 classifier verdict를 덮는다.
-- 실행 허용은 decision이 `allow` 또는 `approved`일 때뿐이다. `block`은 `blocked_by_permission_review`, `denied`는 `User denied this action`, 리뷰 없음은 `permission_review_missing` 결과를 모델에 돌려준다.
+- 실행 허용은 decision이 `allow` 또는 `approved`일 때뿐이다. `block`은 `blocked_by_permission_review`, `denied`는 `user_denied`, 리뷰 없음은 `permission_review_missing` code의 거절(`CallResult.Refused`)로 답한다. 거절을 `Returned`로 감추지 않는다.
 - decider가 `user`면 기존 리뷰가 없을 때 classifier를 부르지 않고 매 호출 사용자에게 묻는다(askedBy `every_call`). classifier verdict가 `ask`면 askedBy `review`로 묻는다.
 - 재개된 run에서 취소된(Cancelled) permission_review interrupt는 사용자 거부(`denied`)로 기록한다.
 - gate는 gated 호출을 각각 따로 결정한다. 사용자를 기다리는 호출이 다른 호출을 막지 않는다.

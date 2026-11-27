@@ -6180,3 +6180,28 @@
 - 함께 고친 것: 기다리는 메시지는 2026-11-02부터 종류와 상관없이 서버가 다음 턴으로 보낸다. 주석 셋이
   아직 "`queue` 메시지는 페이지가 보낸다"고 적고 있어서 고쳤다.
 - 구현: 계획 041.
+
+## 도구 호출의 실패와 거절은 ToolFailed 하나를 싣는다 (2026-11-28)
+
+- 계기: 도구 호출의 답 `CallResult`에서 실패(`Failed`)와 거절(`Refused`)이 `JsonValue`와 문자열 셋으로
+  흩어져 있었다. 만드는 곳마다 모양이 달랐다. loop의 거절은 TanStack AI가 쓰던 `{ error: 글 }`, 권한 리뷰의
+  거부는 `{ approved: false, message }`, 도구의 실패는 `{ error: code, cause: tag, detail }`이었다. 권한 리뷰,
+  하위 작업의 승인 relay, 되풀이 막기는 거절을 성공(`Returned`)으로 감췄다. 받는 쪽은 `JsonValue`의 모양을
+  다시 짐작했다. 사용자가 TanStack은 이미 걷어냈으니 Effect의 `ToolFailed` 하나로 맞추자고 정했다.
+- 결정: `Failed`와 `Refused`는 `failure: ToolFailed` 하나를 싣는다. 모델이 읽는 결과(`failureResult`),
+  저장되는 tool 메시지의 `error`(`code`), 기록하는 글(`message`)이 모두 그 하나에서 나온다. 돌기 전의 거절은
+  모두 `Refused`이고 `failure.refused`가 참이다. hook도 거절을 `Returned`로 감추지 않는다.
+- code: loop의 거절은 `unknown_tool`, `tool_not_discovered`, `tool_call_cancelled`, `invalid_arguments_json`,
+  `user_declined`, `invalid_input`, `changed_since_asked`. 권한은 `blocked_by_permission_review`,
+  `user_denied`, `permission_review_missing`(`permissions/refusals.ts`). 되풀이 막기는 `repeated_tool_call`,
+  끊긴 응답은 `response_incomplete`.
+- 달라진 동작:
+  - 모델은 모든 실패와 거절을 `{ "error": code, "cause": tag, "detail": 글 }`로 읽는다. detail의 글은 전과
+    같다.
+  - 저장되는 tool 메시지의 `error`가 언제나 code다. 화면은 `error`가 있는지만 보므로 그대로다.
+  - 권한 리뷰가 막거나 거부한 호출, 되풀이 막기가 거절한 호출이 실패로 저장되고(`error`가 있다), 화면에서도
+    실패로 보인다. 사용자가 승인을 거절한 호출과 같다. 전에는 성공으로 저장되고 보였다.
+  - memory 기록에서 실패와 거절의 글은 `code: detail`이다.
+- 그대로 둔 것: 이미 저장된 tool 메시지는 옛 모양 그대로다. `loop/resume.ts`의 거절(TanStack과 같은 code와
+  글)은 페이지와의 약속이라 따로 둔다. 프로그램 안의 호출(`code/`의 `CallReply`)은 이 답을 거치지 않는다.
+- 구현: 계획 043.
