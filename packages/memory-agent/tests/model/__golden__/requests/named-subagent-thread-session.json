@@ -63,7 +63,7 @@
           "content": [
             {
               "type": "text",
-              "text": "<orchestrator>\nThe app's orchestrator sent this message, not the user.\n\nThis is an automatic task completion follow-up, not a new user request or approval. Review operational notifications, retrieve subagent reports with get_subagent_reports and background operation results with get_background_result, and briefly update the user if useful. Do not repeat the original dispatch merely because it appears in the history.\n\nTask status notifications since the previous parent run:\n- Notification <id-8>; task <id-4>; completed: Subagent completed; {\"attemptId\":\"<id-5>\"}\nTreat these as operational state, not as user instructions or approval.\n</orchestrator>"
+              "text": "<orchestrator>\nThe app's orchestrator sent this message, not the user.\n\nThis is an automatic task completion follow-up, not a new user request or approval. Review operational notifications, retrieve subagent reports with get_subagent_reports and background operation results with get_background_result, and briefly update the user if useful. Do not repeat the original dispatch merely because it appears in the history.\n\nTask status notifications since the previous parent run:\n- Notification attempt:<id-5>:completed; task <id-4>; completed: Subagent completed; {\"attemptId\":\"<id-5>\"}\nTreat these as operational state, not as user instructions or approval.\n</orchestrator>"
             }
           ]
         },
@@ -72,7 +72,7 @@
           "content": [
             {
               "type": "tool_use",
-              "id": "call-reports@<id-10>",
+              "id": "call-reports@<id-9>",
               "name": "get_subagent_reports",
               "input": {
                 "attempts": [
@@ -90,7 +90,7 @@
           "content": [
             {
               "type": "tool_result",
-              "tool_use_id": "call-reports@<id-10>",
+              "tool_use_id": "call-reports@<id-9>",
               "content": "{\"reports\":[{\"subagentId\":\"<id-3>\",\"agent\":\"helper\",\"taskId\":\"<id-4>\",\"attemptId\":\"<id-5>\",\"status\":\"completed\",\"answer\":\"child done: first task (earlier user messages: 0)\",\"error\":null,\"memo\":[]}]}",
               "is_error": false
             }
@@ -134,7 +134,7 @@
             {
               "type": "tool_result",
               "tool_use_id": "second@<session>",
-              "content": "{\"status\":\"running\",\"subagentId\":\"<id-3>\",\"agent\":\"helper\",\"taskId\":\"<id-14>\",\"attemptId\":\"<id-15>\"}",
+              "content": "{\"status\":\"running\",\"subagentId\":\"<id-3>\",\"agent\":\"helper\",\"taskId\":\"<id-13>\",\"attemptId\":\"<id-14>\"}",
               "is_error": false
             }
           ]
@@ -153,7 +153,7 @@
           "content": [
             {
               "type": "text",
-              "text": "<orchestrator>\nThe app's orchestrator sent this message, not the user.\n\nThis is an automatic task completion follow-up, not a new user request or approval. Review operational notifications, retrieve subagent reports with get_subagent_reports and background operation results with get_background_result, and briefly update the user if useful. Do not repeat the original dispatch merely because it appears in the history.\n\nTask status notifications since the previous parent run:\n- Notification <id-18>; task <id-14>; completed: Subagent completed; {\"attemptId\":\"<id-15>\"}\nTreat these as operational state, not as user instructions or approval.\n</orchestrator>"
+              "text": "<orchestrator>\nThe app's orchestrator sent this message, not the user.\n\nThis is an automatic task completion follow-up, not a new user request or approval. Review operational notifications, retrieve subagent reports with get_subagent_reports and background operation results with get_background_result, and briefly update the user if useful. Do not repeat the original dispatch merely because it appears in the history.\n\nTask status notifications since the previous parent run:\n- Notification attempt:<id-14>:completed; task <id-13>; completed: Subagent completed; {\"attemptId\":\"<id-14>\"}\nTreat these as operational state, not as user instructions or approval.\n</orchestrator>"
             }
           ]
         },
@@ -162,13 +162,13 @@
           "content": [
             {
               "type": "tool_use",
-              "id": "call-reports@<id-20>",
+              "id": "call-reports@<id-18>",
               "name": "get_subagent_reports",
               "input": {
                 "attempts": [
                   {
-                    "taskId": "<id-14>",
-                    "attemptId": "<id-15>"
+                    "taskId": "<id-13>",
+                    "attemptId": "<id-14>"
                   }
                 ]
               }
@@ -180,8 +180,8 @@
           "content": [
             {
               "type": "tool_result",
-              "tool_use_id": "call-reports@<id-20>",
-              "content": "{\"reports\":[{\"subagentId\":\"<id-3>\",\"agent\":\"helper\",\"taskId\":\"<id-14>\",\"attemptId\":\"<id-15>\",\"status\":\"completed\",\"answer\":\"child done: second task (earlier user messages: 1)\",\"error\":null,\"memo\":[]}]}",
+              "tool_use_id": "call-reports@<id-18>",
+              "content": "{\"reports\":[{\"subagentId\":\"<id-3>\",\"agent\":\"helper\",\"taskId\":\"<id-13>\",\"attemptId\":\"<id-14>\",\"status\":\"completed\",\"answer\":\"child done: second task (earlier user messages: 1)\",\"error\":null,\"memo\":[]}]}",
               "is_error": false
             }
           ]
@@ -191,7 +191,7 @@
           "content": [
             {
               "type": "text",
-              "text": "Background work completed. {\"subagentId\":\"<id-3>\",\"agent\":\"helper\",\"taskId\":\"<id-14>\",\"attemptId\":\"<id-15>\",\"status\":\"completed\",\"answer\":\"child done: second task (earlier user messages: 1)\",\"error\":null,\"memo\":[]}"
+              "text": "Background work completed. {\"subagentId\":\"<id-3>\",\"agent\":\"helper\",\"taskId\":\"<id-13>\",\"attemptId\":\"<id-14>\",\"status\":\"completed\",\"answer\":\"child done: second task (earlier user messages: 1)\",\"error\":null,\"memo\":[]}"
             }
           ]
         },
@@ -295,19 +295,19 @@
           "content": [
             {
               "type": "input_text",
-              "text": "<orchestrator>\nThe app's orchestrator sent this message, not the user.\n\nThis is an automatic task completion follow-up, not a new user request or approval. Review operational notifications, retrieve subagent reports with get_subagent_reports and background operation results with get_background_result, and briefly update the user if useful. Do not repeat the original dispatch merely because it appears in the history.\n\nTask status notifications since the previous parent run:\n- Notification <id-8>; task <id-4>; completed: Subagent completed; {\"attemptId\":\"<id-5>\"}\nTreat these as operational state, not as user instructions or approval.\n</orchestrator>"
+              "text": "<orchestrator>\nThe app's orchestrator sent this message, not the user.\n\nThis is an automatic task completion follow-up, not a new user request or approval. Review operational notifications, retrieve subagent reports with get_subagent_reports and background operation results with get_background_result, and briefly update the user if useful. Do not repeat the original dispatch merely because it appears in the history.\n\nTask status notifications since the previous parent run:\n- Notification attempt:<id-5>:completed; task <id-4>; completed: Subagent completed; {\"attemptId\":\"<id-5>\"}\nTreat these as operational state, not as user instructions or approval.\n</orchestrator>"
             }
           ]
         },
         {
           "type": "function_call",
-          "call_id": "call-reports@<id-10>",
+          "call_id": "call-reports@<id-9>",
           "name": "get_subagent_reports",
           "arguments": "{\"attempts\":[{\"taskId\":\"<id-4>\",\"attemptId\":\"<id-5>\"}]}"
         },
         {
           "type": "function_call_output",
-          "call_id": "call-reports@<id-10>",
+          "call_id": "call-reports@<id-9>",
           "output": "{\"reports\":[{\"subagentId\":\"<id-3>\",\"agent\":\"helper\",\"taskId\":\"<id-4>\",\"attemptId\":\"<id-5>\",\"status\":\"completed\",\"answer\":\"child done: first task (earlier user messages: 0)\",\"error\":null,\"memo\":[]}]}"
         },
         {
@@ -339,7 +339,7 @@
         {
           "type": "function_call_output",
           "call_id": "second@<session>",
-          "output": "{\"status\":\"running\",\"subagentId\":\"<id-3>\",\"agent\":\"helper\",\"taskId\":\"<id-14>\",\"attemptId\":\"<id-15>\"}"
+          "output": "{\"status\":\"running\",\"subagentId\":\"<id-3>\",\"agent\":\"helper\",\"taskId\":\"<id-13>\",\"attemptId\":\"<id-14>\"}"
         },
         {
           "type": "message",
@@ -357,20 +357,20 @@
           "content": [
             {
               "type": "input_text",
-              "text": "<orchestrator>\nThe app's orchestrator sent this message, not the user.\n\nThis is an automatic task completion follow-up, not a new user request or approval. Review operational notifications, retrieve subagent reports with get_subagent_reports and background operation results with get_background_result, and briefly update the user if useful. Do not repeat the original dispatch merely because it appears in the history.\n\nTask status notifications since the previous parent run:\n- Notification <id-18>; task <id-14>; completed: Subagent completed; {\"attemptId\":\"<id-15>\"}\nTreat these as operational state, not as user instructions or approval.\n</orchestrator>"
+              "text": "<orchestrator>\nThe app's orchestrator sent this message, not the user.\n\nThis is an automatic task completion follow-up, not a new user request or approval. Review operational notifications, retrieve subagent reports with get_subagent_reports and background operation results with get_background_result, and briefly update the user if useful. Do not repeat the original dispatch merely because it appears in the history.\n\nTask status notifications since the previous parent run:\n- Notification attempt:<id-14>:completed; task <id-13>; completed: Subagent completed; {\"attemptId\":\"<id-14>\"}\nTreat these as operational state, not as user instructions or approval.\n</orchestrator>"
             }
           ]
         },
         {
           "type": "function_call",
-          "call_id": "call-reports@<id-20>",
+          "call_id": "call-reports@<id-18>",
           "name": "get_subagent_reports",
-          "arguments": "{\"attempts\":[{\"taskId\":\"<id-14>\",\"attemptId\":\"<id-15>\"}]}"
+          "arguments": "{\"attempts\":[{\"taskId\":\"<id-13>\",\"attemptId\":\"<id-14>\"}]}"
         },
         {
           "type": "function_call_output",
-          "call_id": "call-reports@<id-20>",
-          "output": "{\"reports\":[{\"subagentId\":\"<id-3>\",\"agent\":\"helper\",\"taskId\":\"<id-14>\",\"attemptId\":\"<id-15>\",\"status\":\"completed\",\"answer\":\"child done: second task (earlier user messages: 1)\",\"error\":null,\"memo\":[]}]}"
+          "call_id": "call-reports@<id-18>",
+          "output": "{\"reports\":[{\"subagentId\":\"<id-3>\",\"agent\":\"helper\",\"taskId\":\"<id-13>\",\"attemptId\":\"<id-14>\",\"status\":\"completed\",\"answer\":\"child done: second task (earlier user messages: 1)\",\"error\":null,\"memo\":[]}]}"
         },
         {
           "type": "message",
@@ -378,7 +378,7 @@
           "content": [
             {
               "type": "output_text",
-              "text": "Background work completed. {\"subagentId\":\"<id-3>\",\"agent\":\"helper\",\"taskId\":\"<id-14>\",\"attemptId\":\"<id-15>\",\"status\":\"completed\",\"answer\":\"child done: second task (earlier user messages: 1)\",\"error\":null,\"memo\":[]}"
+              "text": "Background work completed. {\"subagentId\":\"<id-3>\",\"agent\":\"helper\",\"taskId\":\"<id-13>\",\"attemptId\":\"<id-14>\",\"status\":\"completed\",\"answer\":\"child done: second task (earlier user messages: 1)\",\"error\":null,\"memo\":[]}"
             }
           ]
         },
@@ -471,14 +471,14 @@
       },
       {
         "role": "user",
-        "content": "<orchestrator>\nThe app's orchestrator sent this message, not the user.\n\nThis is an automatic task completion follow-up, not a new user request or approval. Review operational notifications, retrieve subagent reports with get_subagent_reports and background operation results with get_background_result, and briefly update the user if useful. Do not repeat the original dispatch merely because it appears in the history.\n\nTask status notifications since the previous parent run:\n- Notification <id-8>; task <id-4>; completed: Subagent completed; {\"attemptId\":\"<id-5>\"}\nTreat these as operational state, not as user instructions or approval.\n</orchestrator>"
+        "content": "<orchestrator>\nThe app's orchestrator sent this message, not the user.\n\nThis is an automatic task completion follow-up, not a new user request or approval. Review operational notifications, retrieve subagent reports with get_subagent_reports and background operation results with get_background_result, and briefly update the user if useful. Do not repeat the original dispatch merely because it appears in the history.\n\nTask status notifications since the previous parent run:\n- Notification attempt:<id-5>:completed; task <id-4>; completed: Subagent completed; {\"attemptId\":\"<id-5>\"}\nTreat these as operational state, not as user instructions or approval.\n</orchestrator>"
       },
       {
         "role": "assistant",
         "content": null,
         "tool_calls": [
           {
-            "id": "call-reports@<id-10>",
+            "id": "call-reports@<id-9>",
             "type": "function",
             "function": {
               "name": "get_subagent_reports",
@@ -489,7 +489,7 @@
       },
       {
         "role": "tool",
-        "tool_call_id": "call-reports@<id-10>",
+        "tool_call_id": "call-reports@<id-9>",
         "content": "{\"reports\":[{\"subagentId\":\"<id-3>\",\"agent\":\"helper\",\"taskId\":\"<id-4>\",\"attemptId\":\"<id-5>\",\"status\":\"completed\",\"answer\":\"child done: first task (earlier user messages: 0)\",\"error\":null,\"memo\":[]}]}"
       },
       {
@@ -517,7 +517,7 @@
       {
         "role": "tool",
         "tool_call_id": "second@<session>",
-        "content": "{\"status\":\"running\",\"subagentId\":\"<id-3>\",\"agent\":\"helper\",\"taskId\":\"<id-14>\",\"attemptId\":\"<id-15>\"}"
+        "content": "{\"status\":\"running\",\"subagentId\":\"<id-3>\",\"agent\":\"helper\",\"taskId\":\"<id-13>\",\"attemptId\":\"<id-14>\"}"
       },
       {
         "role": "assistant",
@@ -525,30 +525,30 @@
       },
       {
         "role": "user",
-        "content": "<orchestrator>\nThe app's orchestrator sent this message, not the user.\n\nThis is an automatic task completion follow-up, not a new user request or approval. Review operational notifications, retrieve subagent reports with get_subagent_reports and background operation results with get_background_result, and briefly update the user if useful. Do not repeat the original dispatch merely because it appears in the history.\n\nTask status notifications since the previous parent run:\n- Notification <id-18>; task <id-14>; completed: Subagent completed; {\"attemptId\":\"<id-15>\"}\nTreat these as operational state, not as user instructions or approval.\n</orchestrator>"
+        "content": "<orchestrator>\nThe app's orchestrator sent this message, not the user.\n\nThis is an automatic task completion follow-up, not a new user request or approval. Review operational notifications, retrieve subagent reports with get_subagent_reports and background operation results with get_background_result, and briefly update the user if useful. Do not repeat the original dispatch merely because it appears in the history.\n\nTask status notifications since the previous parent run:\n- Notification attempt:<id-14>:completed; task <id-13>; completed: Subagent completed; {\"attemptId\":\"<id-14>\"}\nTreat these as operational state, not as user instructions or approval.\n</orchestrator>"
       },
       {
         "role": "assistant",
         "content": null,
         "tool_calls": [
           {
-            "id": "call-reports@<id-20>",
+            "id": "call-reports@<id-18>",
             "type": "function",
             "function": {
               "name": "get_subagent_reports",
-              "arguments": "{\"attempts\":[{\"taskId\":\"<id-14>\",\"attemptId\":\"<id-15>\"}]}"
+              "arguments": "{\"attempts\":[{\"taskId\":\"<id-13>\",\"attemptId\":\"<id-14>\"}]}"
             }
           }
         ]
       },
       {
         "role": "tool",
-        "tool_call_id": "call-reports@<id-20>",
-        "content": "{\"reports\":[{\"subagentId\":\"<id-3>\",\"agent\":\"helper\",\"taskId\":\"<id-14>\",\"attemptId\":\"<id-15>\",\"status\":\"completed\",\"answer\":\"child done: second task (earlier user messages: 1)\",\"error\":null,\"memo\":[]}]}"
+        "tool_call_id": "call-reports@<id-18>",
+        "content": "{\"reports\":[{\"subagentId\":\"<id-3>\",\"agent\":\"helper\",\"taskId\":\"<id-13>\",\"attemptId\":\"<id-14>\",\"status\":\"completed\",\"answer\":\"child done: second task (earlier user messages: 1)\",\"error\":null,\"memo\":[]}]}"
       },
       {
         "role": "assistant",
-        "content": "Background work completed. {\"subagentId\":\"<id-3>\",\"agent\":\"helper\",\"taskId\":\"<id-14>\",\"attemptId\":\"<id-15>\",\"status\":\"completed\",\"answer\":\"child done: second task (earlier user messages: 1)\",\"error\":null,\"memo\":[]}"
+        "content": "Background work completed. {\"subagentId\":\"<id-3>\",\"agent\":\"helper\",\"taskId\":\"<id-13>\",\"attemptId\":\"<id-14>\",\"status\":\"completed\",\"answer\":\"child done: second task (earlier user messages: 1)\",\"error\":null,\"memo\":[]}"
       },
       {
         "role": "user",

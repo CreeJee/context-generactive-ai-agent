@@ -30,7 +30,7 @@ type ToolMessage = Extract<StoredMessage, { readonly role: "tool" }>;
 export type StoredContent = UserMessage["content"];
 type ContentPart = Exclude<StoredContent, string>[number];
 
-const { id, createdAt, orchestrator } = StoredUserMessage.fields;
+const { id, createdAt, orchestrator, toldNotifications } = StoredUserMessage.fields;
 const { model, source, finishReason, stopReason } = StoredAssistantMessage.fields;
 
 /** What a message keeps beside its parts. */
@@ -42,6 +42,7 @@ const MessageOptions = Schema.Struct({
   finishReason,
   stopReason,
   orchestrator,
+  toldNotifications,
   /** The user content was a string rather than parts. */
   text: Schema.optionalKey(Schema.Literal(true)),
   /** The assistant content was `null` or `""` rather than absent; text becomes a part. */
