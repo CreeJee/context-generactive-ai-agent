@@ -17,7 +17,8 @@
 - **Priority**: P1
 - **Effort**: M
 - **Risk**: MED (사람 없이 run이 시작하는 길이 하나 는다. 고리를 막는 검사가 틀리면 대화 둘이 끝없이 돈다)
-- **Depends on**: 없음 (계획 041까지 `main`에 있다)
+- **Depends on**: 계획 044(프로그램이 검토 대상 도구를 부르고, 그 코드를 돌기 전에 검토한다)가 `main`에 있어야
+  한다. 없으면 STOP이다(`rg -n 'writtenStrings' packages/memory-agent/src/tools/code.ts`가 줄을 찍어야 한다)
 - **Category**: feature (R8: 다른 대화가 보낸 메시지도 상대 대화를 깨울 수 있다)
 - **Planned at**: commit `e09dfc9d`, 2026-11-28
 
@@ -228,8 +229,10 @@ export type ConversationMessage = typeof ConversationMessage.Type;
   ...askEveryCall])`. `auto`면 그 집합으로 gate를 만들고, `full`이면 gate가 없다.
 - `packages/memory-agent/src/loop/run.ts:665-721`: 도구의 `plan`이 `Ungated`면 `gated: false`가 되어
   `needsApproval`도 gate도 묻지 않는다.
-- `packages/memory-agent/src/tools/code.ts:212-248`: 프로그램(`run_code`)은 `needsApproval`인 도구와 `asking`
-  집합의 도구를 부르지 못한다. `notify_session`은 지금 프로그램이 부를 수 있다(`87`의 `notify_session: true`).
+- `packages/memory-agent/src/tools/code.ts`(계획 044 뒤): 프로그램(`run_code`)은 검토 대상 도구(`needsApproval`인
+  도구와 `asking` 집합의 도구)를 코드가 그 이름을 적었을 때만 받고, 그런 프로그램은 돌기 전에 문을 지난다.
+  도는 중의 호출은 그 도구의 `plan`이 `Ungated`면 바로 돌고, 아니면 인자의 모든 문자열이 코드에 literal로 적혀
+  있을 때만 돈다(`reviewedArguments`). `notify_session`은 프로그램이 부를 수 있다(`programCallable`의 `true`).
 
 ### 하위 agent도 이 도구를 받는다
 
@@ -361,7 +364,8 @@ Lingui 메시지를 더하면 `.po`를 다시 뽑는다: `vp run agent#i18n:extr
 - `packages/memory-agent/src/sessions/dispatches.ts`, `orchestrator-notifications.ts`, `README.md`
 - `packages/memory-agent/src/agent/chat.ts` (도구를 붙이는 줄, 시작할 때 깨우는 줄, 자동 run의 안내 글 한 곳),
   `dispatch-notifications.ts`(주석), `README.md`
-- `packages/memory-agent/src/tools/definitions.ts` (`gatedToolNames`), `tools/effects.ts`·`tools/code.ts`(주석만),
+- `packages/memory-agent/src/tools/definitions.ts` (`gatedToolNames`), `tools/effects.ts`(주석만), `tools/code.ts`(주석만),
+  `tests/code-tool.test.ts`(테스트 하나),
   `tools/README.md`(`21`, `51`의 gated 도구 목록)
 - `packages/memory-agent/src/permissions/classifier.ts` (검토 모델의 안내에 한 줄, 아래 Step 3)
 - `packages/memory-agent/tests/sessions/dispatches.test.ts`, `tests/sessions/orchestrator-notifications.test.ts`
@@ -684,13 +688,15 @@ export const gatedToolNames = HashSet.fromIterable([
 있는지 `rg -n 'gatedToolNames' packages apps`로 확인한다. 있으면 그 쓰임이 새 이름으로 틀어지지 않는지 보고
 보고에 적는다.
 
-`tools/code.ts`: 프로그램이 `notify_session`을 부를 수 있는지는 `programMayCall`이 정한다(`asks`와 `asking`).
-`ask` 모드에서는 `needsApproval`이라, `auto` 모드에서는 `asking` 집합에 들어서 프로그램이 부르지 못하게 된다.
-`chat.ts`에서 `codeTools.forRunTools(tools, asking)`에 넘기는 `asking`이 무엇인지 읽어 이 말이 맞는지 확인한다.
-맞으면 `code.ts:86`의 주석을 고친다: "Leaves a message in the other conversation's
-`orchestrator_notifications`. It may wake that conversation, so a program calls it only where no approval
-gates it (`full` mode)." 값 `true`는 그대로 둔다. **`auto` 모드에서 프로그램이 `wake`로 불러 gate 없이 깨울 수
-있는 길이 남으면 STOP이다.**
+`tools/code.ts`: `ask` 모드에서는 `needsApproval`이라, `auto` 모드에서는 `asking` 집합에 들어서 `notify_session`은
+프로그램에서 검토 대상 도구가 된다(계획 044의 규칙). `external_notify_session`을 적은 프로그램은 돌기 전에 문을
+지난다. 도는 중에 `next_run`으로 부르면 이 도구의 `plan`이 `Ungated`라 만든 글로도 남기고, `wake`로 부르면
+`toSession`과 `body`가 코드에 literal로 적혀 있을 때만 깨운다. 이것을 `tests/code-tool.test.ts`의 방식으로
+테스트 하나에 적는다(`notifyToolFor`로 만든 도구를 `forRunTools`에 넣고, 만든 글의 `next_run`은 돌고 만든 글의
+`wake`는 `not_reviewed`로 거절되는지 본다). `code.ts`의 `notify_session` 주석을 고친다: "Leaves a message in the
+other conversation's `orchestrator_notifications`. A wake starts a run there, so in a program it runs only with
+the strings the reviewed code writes." 값 `true`는 그대로 둔다. **`ask`·`auto` 모드에서 프로그램이 문을 지나지
+않고, 또는 코드에 적히지 않은 글로 `wake`를 부를 수 있는 길이 남으면 STOP이다.**
 
 `tools/effects.ts:57-59`의 주석에 "A wake also starts a run in the other conversation."을 잇는다.
 
@@ -854,8 +860,9 @@ for waking another conversation." 이 글자를 고정한 golden은 없다(테�
   대화에서 묻는다(하위 agent가 부르면 부모 대화로 넘겨 묻는다). 지금 run을 시작할 수 없는 받는 쪽(run이 한
   번도 없던 대화, 마지막 run이 끝까지 가지 못한 대화, 외부 에이전트 대화, 보관된 대화, 모델이 없는 대화)에도
   `wake`로 남기고, 그 대화의 다음 사용자 run이 전한다.
-- 달라지는 동작: `ask`와 `auto` 모드에서 프로그램(`run_code`)은 `notify_session`을 부르지 못한다. 승인이
-  걸리는 도구가 되었기 때문이다. `full` 모드에서는 그대로 부른다.
+- 프로그램(`run_code`)의 호출: `ask`와 `auto` 모드에서 `notify_session`을 적은 프로그램은 돌기 전에 코드를
+  검토받는다. `next_run`은 만든 글로도 남기고, `wake`는 코드에 적힌 글로만 깨운다("프로그램이 검토 대상 도구를
+  부르고, 그 코드를 돌기 전에 검토한다"의 규칙). `full` 모드에서는 그대로 부른다.
 - 남은 것: 판단 대기 함(R2)이 생기면 `ask` 모드의 승인이 거기에도 뜬다. 지금은 보내는 대화의 승인 카드다.
 - 구현: 계획 042.
 ```
@@ -899,7 +906,9 @@ commit 3: `feat(chat): 대화를 깨우는 승인 카드와 문서를 더한다`
 ## STOP conditions
 
 - Drift check에서 발췌와 실제 코드의 뜻이 다르다.
-- `auto` 모드에서 `notify_session`의 `wake` 호출이 gate를 거치지 않는 길이 있다(프로그램의 호출 포함).
+- `auto` 모드에서 `notify_session`의 `wake` 호출이 gate를 거치지 않는 길이 있다(프로그램은 계획 044의 규칙으로
+  거친다).
+- 계획 044가 `main`에 없다.
 - 하위 agent에 `needsApproval: true`인 `notify_session`이 넘어간다.
 - `nodes`의 user 행이 사용자의 메시지마다 생기지 않거나, orchestrator의 메시지에도 생긴다(사슬을 끊는 기준이
   틀어진다).
