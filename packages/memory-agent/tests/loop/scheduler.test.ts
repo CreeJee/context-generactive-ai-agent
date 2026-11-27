@@ -92,7 +92,7 @@ describe("step scheduler", () => {
       expect(outcomes[0]).toEqual(CallResult.Returned({ result: "r1" }));
       expect(outcomes[1]).toMatchObject({
         _tag: "Refused",
-        result: { error: "response_incomplete" },
+        failure: { code: "response_incomplete", refused: true },
       });
     }).pipe(Effect.scoped),
   );

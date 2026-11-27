@@ -2,7 +2,7 @@ import { Effect, HashMap, HashSet, Match, Option, Ref, Schema } from "effect";
 import { JsonValue } from "../json.ts";
 import { RunFailed, type RunHook } from "../loop/run.ts";
 import { type CallAnswer, CallResult } from "../loop/scheduler.ts";
-import { failureResult, ToolFailed, type ToolFailureResult } from "./failure.ts";
+import { ToolFailed } from "./failure.ts";
 
 /** Tools that wait on work in progress: the same answer again is what waiting looks like. */
 const waitingToolNames = HashSet.fromIterable(["get_background_result"]);
@@ -67,8 +67,8 @@ export class RepeatedToolCall extends Schema.TaggedError<
   }
 }
 
-const refusal = (detail: string): ToolFailureResult =>
-  failureResult(ToolFailed.make({ code: repeatedToolCallCode, tag: "RepeatedToolCall", detail }));
+const refusal = (detail: string) =>
+  ToolFailed.make({ code: repeatedToolCallCode, tag: "RepeatedToolCall", detail, refused: true });
 
 const sameResultRefusal = (toolName: string) =>
   refusal(
@@ -139,7 +139,7 @@ const beforeCall = (
   id: string,
   name: string,
   args: string,
-): readonly [Option.Option<ToolFailureResult>, Guard] => {
+): readonly [Option.Option<ToolFailed>, Guard] => {
   if (HashSet.has(waitingToolNames, name))
     return [Option.none(), { ...guard, streak: Option.none(), failing: Option.none() }];
   const refused = refusalOf(guard, name, args);
@@ -207,8 +207,8 @@ const sameness = (result: JsonValue) =>
 const outcomeOf = (answer: CallAnswer) =>
   Match.valueTags(answer, {
     Returned: ({ result }) => `ok\n${sameness(result)}`,
-    Failed: ({ message }) => `error\n${message}`,
-    Refused: ({ error }) => `error\n${error}`,
+    Failed: ({ failure }) => `error\n${failure.message}`,
+    Refused: ({ failure }) => `error\n${failure.message}`,
   });
 
 /** Numbers left out, so process ids, times and counts in two reports of one failure match. */
@@ -231,8 +231,8 @@ const failureOf = (answer: CallAnswer) =>
   Option.map(
     Match.valueTags(answer, {
       Returned: ({ result }) => returnedFailure(result),
-      Failed: ({ message }) => Option.some(message),
-      Refused: ({ error }) => Option.some(error),
+      Failed: ({ failure }) => Option.some(failure.message),
+      Refused: ({ failure }) => Option.some(failure.message),
     }),
     withoutNumbers,
   );
@@ -248,7 +248,7 @@ export const repeatGuardHook = Effect.map(Ref.make(unguarded), (guard): RunHook 
   admit: (_scope, call) =>
     Ref.modify(guard, (current) => {
       const [refused, next] = beforeCall(current, call.id, call.name, JSON.stringify(call.params));
-      return [Option.map(refused, (result) => CallResult.Returned({ result })), next] as const;
+      return [Option.map(refused, (failure) => CallResult.Refused({ failure })), next] as const;
     }),
   answered: (_scope, call, answer) =>
     Ref.update(guard, (current) =>

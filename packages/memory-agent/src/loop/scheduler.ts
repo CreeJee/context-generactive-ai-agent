@@ -23,15 +23,15 @@ export interface StepCall {
 export type CallResult<Request> = Data.TaggedEnum<{
   Returned: { readonly result: JsonValue };
   /**
-   * The tool ran and failed. `result` is what the model reads; `error` is the stored tool message's
-   * error, the code the result gives; `message` is the failure as recorded and shown.
+   * The tool ran and failed. What the model reads, the stored tool message's error and the text
+   * recorded and shown all come from `failure` ({@link answerResult}, its `code`, its `message`).
    */
-  Failed: { readonly result: JsonValue; readonly error: string; readonly message: string };
+  Failed: { readonly failure: ToolFailed };
   /**
-   * The call was refused before its tool ran, and is shown as failed like {@link Failed}. `error`
-   * is the reason the result gives.
+   * The call was refused before its tool ran, so nothing changed (`failure.refused` is true). It is
+   * shown as failed like {@link Failed}.
    */
-  Refused: { readonly result: JsonValue; readonly error: string };
+  Refused: { readonly failure: ToolFailed };
   Waiting: { readonly request: Request };
 }>;
 interface CallResultDefinition extends Data.TaggedEnum.WithGenerics<1> {
@@ -41,6 +41,14 @@ export const CallResult = Data.taggedEnum<CallResultDefinition>();
 
 /** A call that got its answer, whether it ran or the gates answered for it. */
 export type CallAnswer = Exclude<CallResult<never>, { readonly _tag: "Waiting" }>;
+
+/** What the model reads for an answered call: what the tool returned, or its failure. */
+export const answerResult = (answer: CallAnswer): JsonValue =>
+  Match.valueTags(answer, {
+    Returned: ({ result }) => result,
+    Failed: ({ failure }) => failureResult(failure),
+    Refused: ({ failure }) => failureResult(failure),
+  });
 
 /** The gates let the call run. */
 export interface Run {
@@ -57,19 +65,10 @@ const responseIncomplete = ToolFailed.make({
   code: "response_incomplete",
   tag: "ResponseIncomplete",
   detail: "The response ended before it was complete, so this call did not run.",
+  refused: true,
 });
 
-const failedWith = (failure: ToolFailed): CallAnswer =>
-  CallResult.Failed({
-    result: failureResult(failure),
-    error: failure.code,
-    message: failure.message,
-  });
-
-const notStarted = CallResult.Refused({
-  result: failureResult(responseIncomplete),
-  error: responseIncomplete.code,
-});
+const notStarted = CallResult.Refused({ failure: responseIncomplete });
 
 export interface StepScheduler<Request, E, R> {
   /**
@@ -102,7 +101,7 @@ export const stepScheduler = Effect.fnUntraced(function* <Request, E, R>(options
   const answerOf = (call: StepCall, run: Run["run"]) => {
     const ran = Effect.match(run, {
       onSuccess: (result): CallAnswer => CallResult.Returned({ result }),
-      onFailure: failedWith,
+      onFailure: (failure): CallAnswer => CallResult.Failed({ failure }),
     });
     return (
       HashSet.has(readOnlyToolNames, call.name)

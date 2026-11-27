@@ -43,7 +43,7 @@
             {
               "type": "tool_result",
               "tool_use_id": "unknown@<session>",
-              "content": "{\"error\":\"Unknown tool: no_such_tool\"}",
+              "content": "{\"error\":\"unknown_tool\",\"cause\":\"UnknownTool\",\"detail\":\"Unknown tool: no_such_tool\"}",
               "is_error": true
             }
           ]
@@ -139,7 +139,7 @@
         {
           "type": "function_call_output",
           "call_id": "unknown@<session>",
-          "output": "{\"error\":\"Unknown tool: no_such_tool\"}"
+          "output": "{\"error\":\"unknown_tool\",\"cause\":\"UnknownTool\",\"detail\":\"Unknown tool: no_such_tool\"}"
         },
         {
           "type": "message",
@@ -232,7 +232,7 @@
       {
         "role": "tool",
         "tool_call_id": "unknown@<session>",
-        "content": "{\"error\":\"Unknown tool: no_such_tool\"}"
+        "content": "{\"error\":\"unknown_tool\",\"cause\":\"UnknownTool\",\"detail\":\"Unknown tool: no_such_tool\"}"
       },
       {
         "role": "assistant",

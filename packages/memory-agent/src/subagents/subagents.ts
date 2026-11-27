@@ -30,10 +30,9 @@ import { keyedSerialLimit } from "../concurrency/keyed-limit.ts";
 import { ApiUsage, apiUsageHook } from "../agent/api-usage.ts";
 import { sessionSummarizer } from "../agent/session-summary.ts";
 import { budgetFor, compactionHook } from "../agent/compaction.ts";
-import type { JsonValue } from "../json.ts";
 import type { AgUiEvent } from "../loop/chunks.ts";
 import { asRunFailed, modelFailureOf, type RunHook, runChat } from "../loop/run.ts";
-import { CallResult } from "../loop/scheduler.ts";
+import { answerResult, CallResult } from "../loop/scheduler.ts";
 import { RunStore } from "../loop/store.ts";
 import { optionalProperty } from "../optional-property.ts";
 import { ActiveProvider } from "../providers/active-provider.ts";
@@ -41,6 +40,7 @@ import type { ModelSelection } from "../providers/contracts.ts";
 import { PermissionClassifier } from "../permissions/classifier.ts";
 import { RelayedApprovals } from "../approvals/relayed.ts";
 import { ApprovalRequester } from "../approvals/relayed-state.ts";
+import { blockedByReview, userDenied } from "../permissions/refusals.ts";
 import { answeredReason, askEveryCallReason, PermissionReviews } from "../permissions/reviews.ts";
 import { i18n } from "../i18n.ts";
 import { ProjectCommands } from "../projects/commands.ts";
@@ -555,10 +555,7 @@ const make = Effect.gen(function* () {
           "approval_resolved",
           approved ? `Approved: ${call.name}` : `Denied: ${call.name}`,
         );
-        return Option.liftPredicate<JsonValue>(
-          { approved: false, message: "User denied this action" },
-          () => !approved,
-        );
+        return Option.liftPredicate(userDenied, () => !approved);
       });
     const reviewed = Effect.gen(function* () {
       const verdict = yield* classifier.classify({
@@ -571,11 +568,7 @@ const make = Effect.gen(function* () {
       yield* record(verdict.decision, verdict.decidedBy, verdict.reason);
       return yield* Match.value(verdict.decision).pipe(
         Match.when("allow", () => Effect.succeedNone),
-        Match.when("block", () =>
-          Effect.succeedSome<JsonValue>({
-            error: `blocked_by_permission_review: ${verdict.reason}`,
-          }),
-        ),
+        Match.when("block", () => Effect.succeedSome(blockedByReview(verdict.reason))),
         Match.when("ask", () => askUser(verdict.reason, "review")),
         Match.exhaustive,
       );
@@ -702,7 +695,7 @@ const make = Effect.gen(function* () {
             written,
             gated,
           }).pipe(
-            Effect.map(Option.map((result) => CallResult.Returned({ result }))),
+            Effect.map(Option.map((failure) => CallResult.Refused({ failure }))),
             Effect.mapError(asRunFailed),
           ),
       };
@@ -724,7 +717,7 @@ const make = Effect.gen(function* () {
               binding.sessionId,
               call,
               Predicate.isTagged(answer, "Returned"),
-              answer.result,
+              answerResult(answer),
             ),
             Effect.map(Ref.get(started), HashSet.has(call.id)),
           ).pipe(Effect.asVoid, Effect.mapError(asRunFailed)),

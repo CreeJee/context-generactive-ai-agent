@@ -48,9 +48,7 @@
       },
       "kind": "tool_result",
       "run_id": "<id-4>",
-      "text": {
-        "error": "Unknown tool: no_such_tool"
-      }
+      "text": "unknown_tool: Unknown tool: no_such_tool"
     },
     {
       "detail": {},
@@ -134,8 +132,8 @@
           ]
         },
         {
-          "content": "{\"error\":\"Unknown tool: no_such_tool\"}",
-          "error": "Unknown tool: no_such_tool",
+          "content": "{\"error\":\"unknown_tool\",\"cause\":\"UnknownTool\",\"detail\":\"Unknown tool: no_such_tool\"}",
+          "error": "unknown_tool",
           "role": "tool",
           "toolCallId": "unknown@<session>"
         },

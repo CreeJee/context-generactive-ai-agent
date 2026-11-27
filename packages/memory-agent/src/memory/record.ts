@@ -18,6 +18,7 @@ import type { JsonValue } from "../json.ts";
 import { type AnsweredCall, asRunFailed, type RunHook, StepEnded } from "../loop/run.ts";
 import { RunEnd } from "../loop/store.ts";
 import { PermissionReviews } from "../permissions/reviews.ts";
+import type { ToolFailed } from "../tools/failure.ts";
 import { SecretRedactor } from "../secrets/redactor.ts";
 import { isDiscoveryCall } from "../tools/discovery.ts";
 import { Nodes, type NodeDetail } from "./nodes.ts";
@@ -63,16 +64,14 @@ interface RecordedCall {
 }
 
 /**
- * A result that reports the work did not succeed: a thrown tool or a declined tool approval
- * (`{ error }`, which also covers a program that threw), a denied permission review
- * (`{ approved: false }`), a sh skill run that did not exit cleanly, a ts skill or run_code program
- * that timed out, or an external agent that did not finish. Goal completion only counts results
- * recorded as ok.
+ * A result a tool returned that reports the work did not succeed: an error it reports in place of
+ * what was asked for (`{ error }`, which also covers a program that threw), a sh skill run that did
+ * not exit cleanly, a ts skill or run_code program that timed out, or an external agent that did not
+ * finish. Goal completion only counts results recorded as ok.
  */
 const isErrorResult = Schema.is(
   Schema.Union([
     Schema.Struct({ error: Schema.String }),
-    Schema.Struct({ approved: Schema.Literal(false) }),
     Schema.Struct({
       status: Schema.Literals(["failed", "timed_out", "cancelled"]),
       exitCode: Schema.NullOr(Schema.Finite),
@@ -91,10 +90,14 @@ const isErrorResult = Schema.is(
 const jsonText = (result: JsonValue) =>
   Predicate.isString(result) ? result : JSON.stringify(result);
 
-/**
- * What a call's answer is recorded as. A tool that ran and failed is recorded as its error
- * message; a call answered without running, as the result the model read.
- */
+/** A call that failed or was refused is recorded as its failure's message. */
+const failedRecord = ({ failure }: { readonly failure: ToolFailed }) => ({
+  ok: false,
+  text: failure.message,
+  pictures: [],
+});
+
+/** What a call's answer is recorded as: what the tool returned, or its failure. */
 const recordedResult = ({ answer }: AnsweredCall) =>
   Match.valueTags(answer, {
     Returned: ({ result }) => ({
@@ -102,12 +105,8 @@ const recordedResult = ({ answer }: AnsweredCall) =>
       text: jsonText(result),
       pictures: picturesIn(result),
     }),
-    Failed: ({ message }) => ({ ok: false, text: message, pictures: [] }),
-    Refused: ({ result }) => ({
-      ok: !isErrorResult(result),
-      text: jsonText(result),
-      pictures: picturesIn(result),
-    }),
+    Failed: failedRecord,
+    Refused: failedRecord,
   });
 
 /** The reason a cut answer is kept with: the run's failure, or its abort. */

@@ -105,9 +105,7 @@
       },
       "kind": "tool_result",
       "run_id": "<id-6>",
-      "text": {
-        "error": "User declined tool execution"
-      }
+      "text": "user_declined: User declined tool execution"
     },
     {
       "detail": {},
@@ -236,8 +234,8 @@
           ]
         },
         {
-          "content": "{\"error\":\"User declined tool execution\"}",
-          "error": "User declined tool execution",
+          "content": "{\"error\":\"user_declined\",\"cause\":\"UserDeclined\",\"detail\":\"User declined tool execution\"}",
+          "error": "user_declined",
           "role": "tool",
           "toolCallId": "approval@<session>"
         },

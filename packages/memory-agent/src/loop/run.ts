@@ -32,7 +32,9 @@ import { JsonValue } from "../json.ts";
 import { fromPrompt, optionsKey, PartOptions, toPrompt } from "../model/prompt.ts";
 import { toolParameters } from "../model/tool-schema.ts";
 import { optionalProperty } from "../optional-property.ts";
+import { userDenied } from "../permissions/refusals.ts";
 import { lazyToolsFor, ToolLookup } from "../tools/discovery.ts";
+import { ToolFailed } from "../tools/failure.ts";
 import { jsonSchemaIssues, prepareRepaired } from "../tools/input-repair.ts";
 import { CallPlan, type RunTool } from "../tools/run-tool.ts";
 import { serverRestartedCode, serverRestartedMessage } from "../agent/run-state.ts";
@@ -41,6 +43,7 @@ import { type ResumeEntry, type ResumeRejected, type Resumed, resumeAnswers } fr
 import {
   type Admission,
   type CallAnswer,
+  answerResult,
   CallResult,
   Run,
   type StepCall,
@@ -284,9 +287,22 @@ class Decided extends Data.TaggedError("Decided")<{
 const decided = (admission: Admission<StoredInterruptPayload>) =>
   Effect.fail(new Decided({ admission }));
 
-/** A call that never reaches its tool, as TanStack answered it: the failure text as its result. */
-const refused = (message: string) =>
-  decided(CallResult.Refused({ result: { error: message }, error: message }));
+/** Why a call never reaches its tool: its code, with the tag the model reads beside it. */
+const refusalTags = {
+  unknown_tool: "UnknownTool",
+  tool_not_discovered: "ToolNotDiscovered",
+  tool_call_cancelled: "ToolCallCancelled",
+  invalid_arguments_json: "InvalidArgumentsJson",
+  user_declined: "UserDeclined",
+  invalid_input: "InvalidToolInput",
+  changed_since_asked: "ChangedSinceAsked",
+} as const;
+
+/** A call refused before its tool ran, so nothing changed. */
+const refusedWith = (failure: ToolFailed) => decided(CallResult.Refused({ failure }));
+
+const refused = (code: keyof typeof refusalTags, detail: string) =>
+  refusedWith(ToolFailed.make({ code, tag: refusalTags[code], detail, refused: true }));
 
 /** The arguments of a call as the model sent them. */
 interface SentArguments {
@@ -317,7 +333,7 @@ const issueList = (issues: ReadonlyArray<string>) =>
     ...(issues.length > listedIssues ? [`and ${issues.length - listedIssues} more`] : []),
   ].join(", ");
 
-/** What the model reads for arguments its tool refused, as TanStack wrote it. */
+/** What the model reads for arguments that do not match their tool's schema. */
 const invalidInput = (tool: RunTool, { call, sent }: OfferedCall, error: Schema.SchemaError) =>
   [
     `Input validation failed for tool ${call.name}: ${issueList(
@@ -358,25 +374,21 @@ const approvalRequest = (call: StepCall): StoredInterruptPayload => ({
 const contentOf = (result: JsonValue) =>
   Predicate.isString(result) ? Effect.succeed(result) : encodeJson(result);
 
-const toolMessage = ({ call, answer }: AnsweredCall) => {
-  const failed = ({ result, error }: { readonly result: JsonValue; readonly error: string }) =>
-    Effect.map(contentOf(result), (content): ToolMessage => ({
-      role: "tool",
-      toolCallId: call.id,
-      content,
-      error,
-    }));
-  return Match.valueTags(answer, {
-    Returned: ({ result }) =>
-      Effect.map(contentOf(result), (content): ToolMessage => ({
-        role: "tool",
-        toolCallId: call.id,
-        content,
-      })),
-    Failed: failed,
-    Refused: failed,
+/** The code a failed or refused call keeps as its tool message's error. */
+const errorCodeOf = (answer: CallAnswer) =>
+  Match.valueTags(answer, {
+    Returned: () => undefined,
+    Failed: ({ failure }) => failure.code,
+    Refused: ({ failure }) => failure.code,
   });
-};
+
+const toolMessage = ({ call, answer }: AnsweredCall) =>
+  Effect.map(contentOf(answerResult(answer)), (content): ToolMessage => ({
+    role: "tool",
+    toolCallId: call.id,
+    content,
+    ...optionalProperty("error", errorCodeOf(answer)),
+  }));
 
 /** Calls in the order the model made them, split into those answered and those that wait. */
 const answeredAndWaiting = (
@@ -641,24 +653,24 @@ const runAccepted = Effect.fnUntraced(function* <R>(
         tools.find(call.name),
         ToolLookup.$match({
           Found: ({ tool }) => Effect.succeed(tool),
-          Undiscovered: ({ message }) => refused(message),
-          Unknown: () => refused(`Unknown tool: ${call.name}`),
+          Undiscovered: ({ message }) => refused("tool_not_discovered", message),
+          Unknown: () => refused("unknown_tool", `Unknown tool: ${call.name}`),
         }),
       );
       yield* Effect.when(
-        refused("Tool execution cancelled"),
+        refused("tool_call_cancelled", "Tool execution cancelled"),
         Effect.succeed(Option.exists(approval, Approval.$is("Cancelled"))),
       );
       yield* Effect.when(
-        refused(`Failed to parse tool arguments as JSON: ${sent.text}`),
+        refused("invalid_arguments_json", `Failed to parse tool arguments as JSON: ${sent.text}`),
         Effect.succeed(!sent.parsed),
       );
       yield* Effect.when(
-        refused("User declined tool execution"),
+        refused("user_declined", "User declined tool execution"),
         Effect.succeed(Option.exists(approval, Approval.$is("Declined"))),
       );
       const prepared = yield* prepareRepaired(tool)(call.params).pipe(
-        Effect.catch((error) => refused(invalidInput(tool, offered, error))),
+        Effect.catch((error) => refused("invalid_input", invalidInput(tool, offered, error))),
       );
       // The call as the approval and the gates see it, and as it runs.
       const planned = yield* Option.match(Option.fromNullishOr(tool.plan), {
@@ -683,7 +695,9 @@ const runAccepted = Effect.fnUntraced(function* <R>(
                   run,
                 })),
             }),
-          ).pipe(Effect.catch((error) => refused(invalidInput(tool, offered, error)))),
+          ).pipe(
+            Effect.catch((error) => refused("invalid_input", invalidInput(tool, offered, error))),
+          ),
       });
       // A resumed call runs only with the arguments the user answered about. When its plan now
       // gives other ones (a folder in a path moved, or the path policy refuses them now), nothing
@@ -698,11 +712,9 @@ const runAccepted = Effect.fnUntraced(function* <R>(
       );
       const review = HashMap.get(reviews, call.id);
       yield* Effect.when(
-        refused(
-          Option.exists(review, ({ approved }) => !approved)
-            ? "User denied this action"
-            : changedSinceAsked,
-        ),
+        Option.exists(review, ({ approved }) => !approved)
+          ? refusedWith(userDenied)
+          : refused("changed_since_asked", changedSinceAsked),
         Effect.succeed(
           Option.exists(approvedArgs, (shown) => !Equal.equals(shown, planned.call.params)) ||
             Option.exists(review, ({ written }) => written !== planned.written),
