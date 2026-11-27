@@ -116,7 +116,7 @@ UI 컴포넌트는 shadcn으로 추가합니다(`AGENT.md`).
 | `POST /api/sessions/:session/model`          | 대화의 모델 바꾸기(`model: null`이면 앱의 선택된 모델을 다시 따름)                                                   |
 | `POST /api/sessions/:session/images`         | 이미지 생성(유료, 승인 필요). 그림을 사용자 프롬프트, `generate_image` 호출, 결과로 대화에 적는다(답변 중 409)       |
 | `POST /api/sessions/:session/compact`        | `/compact`: 앞 대화 요약, 이미 답한 도구 출력 비우기(답변 중 409)                                                    |
-| `GET/POST /api/sessions/:session/queue`      | 대기열 목록, 답변 중 메시지 넣기(`queue`/`steer`)                                                                    |
+| `GET/POST /api/sessions/:session/queue`      | 대기열 목록, 답변 중 메시지 넣기(`wake`/`interrupt`)                                                                 |
 | `POST /api/sessions/:session/queue/:message` | 대기 메시지 편집 내용 저장, 저장, 제거, 확인 후 보내기                                                               |
 | `GET /api/sessions/:session/subagents`       | 서브에이전트 목록과 상태                                                                                             |
 | `GET /api/sessions/:session/approvals`       | run을 멈추지 못하는 승인 대기(서브에이전트, 외부 에이전트)                                                           |

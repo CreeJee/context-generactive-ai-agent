@@ -6164,3 +6164,19 @@
   전해지지 않고, 대화를 지울 때 함께 지워진다. 그동안 앱이 시작할 때마다 그 대화를 한 번 깨우지만 run은
   시작하지 않는다.
 - 구현: 계획 040.
+
+## 사용자의 대기 메시지가 전달 값 MessageDelivery를 쓴다 (2026-11-28)
+
+- 계기: 사용자가 "언제 전달하는가"의 값은 앱의 알림과 사용자 메시지가 같이 쓴다고 정했다(2026-11-23,
+  "앱이 모델에게 전할 알림은 orchestrator notifications에 둔다"). 사용자 메시지는 같은 뜻을 요청의
+  `mode`(`queue`/`steer`), 상태의 `steered`(참/거짓), 열 `queued_messages.steered`(1/0)로 적고 있었다.
+- 결정: 셋 모두 `delivery`로 적고 값은 `interrupt`(끊고 바로)와 `wake`(답이 끝나기를 기다렸다가)다. 타입은
+  `UserMessageDelivery`이고 `MessageDelivery`의 두 값이다. `next_run`은 없다. 사용자는 답을 기다리고 있어서
+  어차피 시작할 run을 기다리게 두지 않는다.
+- 코드: 열 `steered`를 `delivery`로 바꿨다(`queuedMessageDeliveryMigration`. 1은 `interrupt`, 0은 `wake`).
+- 달라진 동작: 없다. 화면의 문구도 그대로다.
+- 그대로 둔 이름: 답을 끊는 장치(`steerCuts`, `SteerCut`), 하위 agent에게 말을 거는 `steer`(Work Trace),
+  어떻게 전해졌는가를 적는 `DeliveryVia`.
+- 함께 고친 것: 기다리는 메시지는 2026-11-02부터 종류와 상관없이 서버가 다음 턴으로 보낸다. 주석 셋이
+  아직 "`queue` 메시지는 페이지가 보낸다"고 적고 있어서 고쳤다.
+- 구현: 계획 041.
