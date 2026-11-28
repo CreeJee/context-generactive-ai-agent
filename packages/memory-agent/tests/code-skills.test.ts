@@ -97,7 +97,7 @@ testAgent()("code skills", (it) => {
       const sh = yield* Effect.fromNullishOr(run);
       const runSkill = [
         (yield* CodeTools)
-          .forRunTools([echo, sh], HashSet.empty())
+          .forRunTools([echo, sh], { asking: HashSet.empty(), needsApproval: false })
           .codeSkills(project, session.id, sh),
       ];
       expect(

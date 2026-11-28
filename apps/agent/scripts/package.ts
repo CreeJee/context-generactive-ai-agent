@@ -206,6 +206,8 @@ const program = Effect.gen(function* () {
         "@napi-rs/keyring",
         "@huggingface/transformers",
         "sharp",
+        // Reads the code of a program that names a tool that asks before it runs.
+        "oxc-parser",
         // Finds its helper binaries (seccomp, Windows helper, JVM proxy agent) next to its own files.
         "@anthropic-ai/sandbox-runtime",
         // The embedding worker loads Effect and its platform services from here.
@@ -276,6 +278,10 @@ const program = Effect.gen(function* () {
       {
         ok: yield* hasNodeAddon("@img"),
         fix: `sharp has no binary for ${target}: run vp install on this machine`,
+      },
+      {
+        ok: yield* hasNodeAddon("@oxc-parser"),
+        fix: `oxc-parser has no binary for ${target}: run vp install on this machine`,
       },
     ];
     const missing = checks.filter((check) => !check.ok).map((check) => check.fix);

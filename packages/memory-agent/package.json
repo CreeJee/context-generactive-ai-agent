@@ -92,6 +92,7 @@
     "effect": "catalog:",
     "js-tiktoken": "catalog:",
     "minimatch": "catalog:",
+    "oxc-parser": "catalog:",
     "quickjs-emscripten-core": "catalog:",
     "sharp": "catalog:",
     "sucrase": "catalog:",

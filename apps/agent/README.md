@@ -177,7 +177,7 @@ scripts/       package.ts(실행 파일 만들기), smoke-package.ts(배포물 �
 - `build` 작업은 워크스페이스 의존성 build(turbovec 네이티브 애드온까지)가 먼저 끝나야 한다. `bundle`과 `package`는 `build`에 의존한다
 - `optimizeDeps.entries`는 `app/**/*.tsx`(테스트 제외) 전체를 크롤링해야 한다. 라우트만 스캔하면 다이얼로그·설정 페이지 의존성을 첫 사용 때 발견해 페이지가 리로드되고 클릭이 사라진다
 - `CONTEXT_AGENT_EXE_ASSETS` 파일은 `Record<string, string>` JSON이어야 한다. Schema 디코딩 실패 시 설정 로드가 실패한다
-- `entitlements.plist`의 세 권한은 각각 없으면 실행 파일이 시작되지 않는다. turbovec·onnxruntime·sharp·keyring 네이티브 애드온은 `<storage>/runtime`에 풀려 타 서명자 서명으로 로드되므로 library validation을 끈다
+- `entitlements.plist`의 세 권한은 각각 없으면 실행 파일이 시작되지 않는다. turbovec·onnxruntime·sharp·keyring·oxc-parser 네이티브 애드온은 `<storage>/runtime`에 풀려 타 서명자 서명으로 로드되므로 library validation을 끈다
 - lint는 `react/rules-of-hooks`, `react/only-export-components`(allowConstantExport), `vite-plus/prefer-vite-plus-imports`를 error로 강제하고 typeAware·typeCheck를 켠다
 - 서버 측 코드(API route loader/action, 서버 런타임 연결, 개발·패키징 scripts)는 Effect 기반으로 작성한다. Promise/콜백 인터페이스는 경계에서만 변환한다. React UI에는 적용하지 않는다(`AGENTS.md`)
 - UI는 shadcn으로만 구현한다(`AGENTS.md`)

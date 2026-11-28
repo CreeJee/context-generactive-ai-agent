@@ -5,7 +5,7 @@ import { path } from "./synchronous-path.ts";
 
 /**
  * Packages this app loads from disk at run time rather than bundling: native addons (vector index,
- * keychain, image encoding). The app server build keeps them external, and the executable cannot hold them
+ * keychain, image encoding, the parser of a program's code). The app server build keeps them external, and the executable cannot hold them
  * (a Node SEA embeds only JS and cannot load a package from disk with `import`). The embedding
  * runtime is loaded the same way, by its worker script ({@link runtimeWorker}).
  */
@@ -13,6 +13,7 @@ interface RuntimePackages {
   readonly turbovec: typeof import("turbovec");
   readonly "@napi-rs/keyring": typeof import("@napi-rs/keyring");
   readonly sharp: typeof import("sharp", { with: { "resolution-mode": "require" } });
+  readonly "oxc-parser": typeof import("oxc-parser");
   /** Not native, but finds its helper binaries next to its own files, so it cannot be bundled. */
   readonly "@anthropic-ai/sandbox-runtime": typeof import("@anthropic-ai/sandbox-runtime");
 }

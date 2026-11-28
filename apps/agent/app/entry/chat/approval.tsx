@@ -34,6 +34,7 @@ type GatedCall =
   | { readonly tool: "run_command"; readonly input: typeof RunCommandInput.Type }
   | { readonly tool: "write_outside_file"; readonly input: typeof WriteOutsideFileInput.Type }
   | { readonly tool: "delete_outside_file"; readonly input: typeof DeleteOutsideFileInput.Type }
+  | { readonly tool: "run_code"; readonly code: string }
   | { readonly tool: "delegate_to_agent"; readonly agent: string; readonly task: string }
   | {
       readonly tool: "mcp";
@@ -47,6 +48,9 @@ const decodeCodeSkill = Schema.decodeUnknownOption(Schema.fromJsonString(SaveCod
 const decodeCommand = Schema.decodeUnknownOption(Schema.fromJsonString(RunCommandInput));
 const decodeWrite = Schema.decodeUnknownOption(Schema.fromJsonString(WriteOutsideFileInput));
 const decodeDelete = Schema.decodeUnknownOption(Schema.fromJsonString(DeleteOutsideFileInput));
+const decodeProgram = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ code: Schema.String })),
+);
 const decodeDelegation = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ agent: Schema.String, task: Schema.String })),
 );
@@ -68,6 +72,9 @@ function decodeCall(toolName: string, argumentsJson: string): GatedCall {
     ),
     Match.when("delete_outside_file", () =>
       decoded(decodeDelete(argumentsJson), (input) => ({ tool: "delete_outside_file", input })),
+    ),
+    Match.when("run_code", () =>
+      decoded(decodeProgram(argumentsJson), ({ code }) => ({ tool: "run_code", code })),
     ),
     Match.when("delegate_to_agent", () =>
       decoded(decodeDelegation(argumentsJson), (input) => ({
@@ -238,6 +245,23 @@ const describe = (call: GatedCall): CallView =>
               <Trans>
                 저장하지 않고 샌드박스 안에서 한 번 실행합니다. 프로젝트·임시 폴더·패키지 캐시
                 밖에는 쓰지 못하고 자격증명 폴더는 읽지 못합니다.
+              </Trans>
+            </div>
+          </div>
+        ),
+      }),
+      run_code: ({ code }) => ({
+        title: msg`이 프로그램을 실행할까요?`,
+        modelReason: undefined,
+        icon: CodeXmlIcon,
+        body: (
+          <div className="flex flex-col gap-2">
+            <pre className={`max-h-60 ${codeBlock}`}>{code}</pre>
+            <div className="text-muted-foreground">
+              <Trans>
+                프로그램은 코드 샌드박스에서 이 앱의 도구를 부릅니다. 승인이 필요한 도구는 인자의
+                문자열이 모두 이 코드에 적혀 있을 때만 실행하고, 그렇지 않은 호출은 거부합니다. 그
+                호출은 하나씩 묻지 않습니다.
               </Trans>
             </div>
           </div>
