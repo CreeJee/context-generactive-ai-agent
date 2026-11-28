@@ -104,6 +104,7 @@ import {
   type SessionRunState,
   ApprovalRequester,
   type RelayedApprovalView,
+  type WaitingToolApproval,
   type SubagentView,
   type UncertainRun,
   type UncertainTool,
@@ -233,6 +234,7 @@ export type {
   SessionRunState,
   SkillCatalog,
   RelayedApprovalView,
+  WaitingToolApproval,
   SubagentView,
   UncertainRun,
   UncertainTool,
@@ -593,6 +595,9 @@ export const api = {
   /** Every unanswered card decision of the project, across conversations and Goals. */
   decisionInbox: (project: string) =>
     appCall((client) => client.projects.decisions({ params: { project } })),
+  /** The tool approvals waiting for the user in the project's unarchived conversations. */
+  waitingApprovals: (project: string) =>
+    appCall((client) => client.projects.approvals({ params: { project } })),
   /** Every conversation's Plan as a board, across the project; running boards first. */
   projectBoards: (project: string) =>
     appCall((client) => client.projects.boards({ params: { project } })),

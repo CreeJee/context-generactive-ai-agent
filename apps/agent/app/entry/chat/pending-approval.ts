@@ -1,5 +1,6 @@
 import { Data, Match } from "effect";
 import type { PendingInterrupts, ResumeEntry } from "memory-agent/chat-api";
+import type { RelayedApprovalView } from "../api";
 
 /** A call waiting for the user, whichever permission mode asked. */
 export type PendingApproval = Data.TaggedEnum<{
@@ -44,6 +45,18 @@ export const toPendingApproval = Match.type<PendingInterrupts["pending"][number]
       }),
   }),
 );
+
+/** A request relayed from delegated work, as the approval card shows it. */
+export function relayedPendingApproval(approval: RelayedApprovalView): PendingApproval {
+  return PendingApproval["permission-review"]({
+    id: approval.id,
+    toolCallId: approval.id,
+    toolName: approval.toolName,
+    argumentsJson: approval.argumentsJson,
+    reviewReason: approval.reason,
+    askedBy: approval.askedBy === "review" ? "review" : "every_call",
+  });
+}
 
 /** The page's decision on one approval, as the run that resumes reads it. */
 export const approvalAnswer = ({
