@@ -87,6 +87,14 @@
                 "minLength": 1,
                 "maxLength": 8000,
                 "description": "The message to leave. At most 8000 characters."
+              },
+              "delivery": {
+                "type": "string",
+                "enum": [
+                  "wake",
+                  "next_run"
+                ],
+                "description": "next_run (default): the message waits until that conversation runs again. wake: that conversation starts a run now to read it; this may need the user's approval."
               }
             },
             "required": [
@@ -387,6 +395,14 @@
                 "minLength": 1,
                 "maxLength": 8000,
                 "description": "The message to leave. At most 8000 characters."
+              },
+              "delivery": {
+                "type": "string",
+                "enum": [
+                  "wake",
+                  "next_run"
+                ],
+                "description": "next_run (default): the message waits until that conversation runs again. wake: that conversation starts a run now to read it; this may need the user's approval."
               }
             },
             "required": [
@@ -820,6 +836,14 @@
                 "minLength": 1,
                 "maxLength": 8000,
                 "description": "The message to leave. At most 8000 characters."
+              },
+              "delivery": {
+                "type": "string",
+                "enum": [
+                  "wake",
+                  "next_run"
+                ],
+                "description": "next_run (default): the message waits until that conversation runs again. wake: that conversation starts a run now to read it; this may need the user's approval."
               }
             },
             "required": [

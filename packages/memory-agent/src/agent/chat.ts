@@ -1828,7 +1828,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
               : []),
             ...(notificationFollowup
               ? [
-                  "This is an automatic task completion follow-up, not a new user request or approval. Review operational notifications, retrieve subagent reports with get_subagent_reports and background operation results with get_background_result, and briefly update the user if useful. Do not repeat the original dispatch merely because it appears in the history.",
+                  "This is an automatic task completion follow-up, not a new user request or approval. It may instead follow a message another conversation left. Review operational notifications, retrieve subagent reports with get_subagent_reports and background operation results with get_background_result, and briefly update the user if useful. Do not repeat the original dispatch merely because it appears in the history.",
                 ]
               : []),
           ];
@@ -2061,6 +2061,14 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           runId,
           abortSignal: abortController.signal,
         });
+        const notifyTool = (needsApproval: boolean) =>
+          sessionDispatches.notifyToolFor({
+            projectId,
+            fromSessionId: sessionId,
+            fromRunId: runId,
+            needsApproval,
+            wake: (toSessionId) => Effect.asVoid(wakeNotifications(toSessionId)),
+          });
         const allSharedTools = redactor.withHiddenResults([
           ...memoryTools.toolsFor(answers, memoryScope, Effect.map(linked, readableSessions)),
           ...(reportSource !== null ? [] : [memos.toolFor({ projectId, sessionId, runId })]),
@@ -2073,8 +2081,9 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           ...delegation.tools,
           ...workflowTools.toolsFor(sessionId, workflow.phase, runId),
           ...background.toolsFor(sessionId),
-          // Content-only handover between the same project's conversations; no approval is asked.
-          sessionDispatches.notifyToolFor(projectId, sessionId, runId),
+          // Handover between the same project's conversations. Leaving a message asks no one; a
+          // call that wakes the other conversation goes through the permission mode's approval.
+          notifyTool(project.permissionMode === "ask"),
           // A note for the project's later runs; a listed command still runs through run_command.
           projectCommands.toolFor(projectId),
           // What a word means in this project, for its later runs and its cards.
@@ -2110,7 +2119,12 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           selection,
           abortSignal: abortController.signal,
           tools: [
-            ...sharedTools,
+            // A child's run has no page to answer on, so its notify_session asks through the gate.
+            ...sharedTools.flatMap((shared) =>
+              shared.tool.name === "notify_session"
+                ? redactor.withHiddenResults([notifyTool(false)])
+                : [shared],
+            ),
             ...(readOnly
               ? []
               : redactor.withHiddenResults(approvedTools.toolsFor(project, sessionId, "gate"))),
@@ -3114,10 +3128,22 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
   // loop calls the planner once per situation, so nothing else would.
   yield* Effect.forEach(
     yield* orchestratorNotifications
-      .waitingSessions("board")
+      .waitingSessions("board", "wake")
       .pipe(
         Effect.catch((error) =>
           Effect.as(logFailure("Waiting board calls unavailable")(error), []),
+        ),
+      ),
+    wakeNotifications,
+    { discard: true },
+  );
+  // A message another conversation left to wake this one, across the restart.
+  yield* Effect.forEach(
+    yield* orchestratorNotifications
+      .waitingSessions("conversation", "wake")
+      .pipe(
+        Effect.catch((error) =>
+          Effect.as(logFailure("Waiting wake messages unavailable")(error), []),
         ),
       ),
     wakeNotifications,

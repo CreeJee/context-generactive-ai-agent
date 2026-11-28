@@ -1,10 +1,12 @@
 import { Effect, HashSet, Schema } from "effect";
 import { expect } from "vite-plus/test";
+import { SessionDispatches } from "../src/sessions/dispatches.ts";
+import { Sessions } from "../src/sessions/sessions.ts";
 import { CodeTools } from "../src/tools/code.ts";
 import { ToolFailed } from "../src/tools/failure.ts";
 import { CallPlan, runTool } from "../src/tools/run-tool.ts";
 import { callTool } from "./support/run-tools.ts";
-import { testAgent } from "./support/test-env.ts";
+import { TestEnv, testAgent } from "./support/test-env.ts";
 
 const plain = (name: string, needsApproval = false) =>
   runTool({
@@ -158,6 +160,35 @@ testAgent()("run_code", (it) => {
       expect(result).toMatchObject({
         value: ["read:ab", "not_reviewed:", "rewritten", "not_reviewed:"],
       });
+    }),
+  );
+
+  it.effect("notify_session leaves any message but wakes only with what the code writes", () =>
+    Effect.gen(function* () {
+      const { project } = yield* TestEnv;
+      const sessions = yield* Sessions;
+      const source = yield* sessions.create(project.id);
+      const target = yield* sessions.create(project.id);
+      const notify = (yield* SessionDispatches).notifyToolFor({
+        projectId: project.id,
+        fromSessionId: source.id,
+        fromRunId: "run-1",
+        needsApproval: false,
+        wake: () => Effect.void,
+      });
+      const result = yield* run(
+        [notify],
+        { asking: HashSet.make("notify_session"), needsApproval: false },
+        `
+          const to = "${target.id}";
+          const body = ["a", "b"].join("");
+          const left = await external_notify_session({ toSession: to, body });
+          const built = await external_notify_session({ toSession: to, body, delivery: "wake" })${refused};
+          const woken = await external_notify_session({ toSession: to, body: "written", delivery: "wake" });
+          return [left.delivery, built, woken.delivery];
+        `,
+      );
+      expect(result).toMatchObject({ value: ["next_run", "not_reviewed:", "wake"] });
     }),
   );
 

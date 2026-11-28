@@ -1814,6 +1814,10 @@ msgstr "다른 대화로 옮기기"
 msgid "다른 대화로 옮길까요?"
 msgstr "다른 대화로 옮길까요?"
 
+#: app/entry/chat/approval.tsx
+msgid "다른 대화를 깨워 메시지를 전할까요?"
+msgstr "다른 대화를 깨워 메시지를 전할까요?"
+
 #: app/entry/chat/board/board-moves.ts
 msgid "다른 대화의 카드와는 순서를 바꿀 수 없습니다. 대화 순서는 대화별 상태 패널에서 바꿉니다."
 msgstr "다른 대화의 카드와는 순서를 바꿀 수 없습니다. 대화 순서는 대화별 상태 패널에서 바꿉니다."
@@ -3615,6 +3619,10 @@ msgstr "승인을 기다리는 카드가 아닙니다."
 #: app/entry/chat/workflow-panel.tsx
 msgid "승인하고 실행"
 msgstr "승인하고 실행"
+
+#: app/entry/chat/approval.tsx
+msgid "승인하면 그 대화가 이 메시지를 읽는 실행을 바로 시작합니다. 거부하면 메시지를 남기지 않습니다."
+msgstr "승인하면 그 대화가 이 메시지를 읽는 실행을 바로 시작합니다. 거부하면 메시지를 남기지 않습니다."
 
 #: app/entry/chat/approval.tsx
 msgid "승인하면 이 스크립트는 내용이 바뀌기 전까지 인자만 바꿔 다시 묻지 않고 실행됩니다. 실행은 샌드박스 안에서 합니다. 프로젝트·임시 폴더·패키지 캐시 밖에는 쓰지 못하고 자격증명 폴더는 읽지 못합니다."

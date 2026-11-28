@@ -35,6 +35,7 @@ type GatedCall =
   | { readonly tool: "write_outside_file"; readonly input: typeof WriteOutsideFileInput.Type }
   | { readonly tool: "delete_outside_file"; readonly input: typeof DeleteOutsideFileInput.Type }
   | { readonly tool: "run_code"; readonly code: string }
+  | { readonly tool: "notify_session"; readonly toSession: string; readonly body: string }
   | { readonly tool: "delegate_to_agent"; readonly agent: string; readonly task: string }
   | {
       readonly tool: "mcp";
@@ -50,6 +51,9 @@ const decodeWrite = Schema.decodeUnknownOption(Schema.fromJsonString(WriteOutsid
 const decodeDelete = Schema.decodeUnknownOption(Schema.fromJsonString(DeleteOutsideFileInput));
 const decodeProgram = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ code: Schema.String })),
+);
+const decodeNotification = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ toSession: Schema.String, body: Schema.String })),
 );
 const decodeDelegation = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ agent: Schema.String, task: Schema.String })),
@@ -75,6 +79,13 @@ function decodeCall(toolName: string, argumentsJson: string): GatedCall {
     ),
     Match.when("run_code", () =>
       decoded(decodeProgram(argumentsJson), ({ code }) => ({ tool: "run_code", code })),
+    ),
+    Match.when("notify_session", () =>
+      decoded(decodeNotification(argumentsJson), ({ toSession, body }) => ({
+        tool: "notify_session",
+        toSession,
+        body,
+      })),
     ),
     Match.when("delegate_to_agent", () =>
       decoded(decodeDelegation(argumentsJson), (input) => ({
@@ -262,6 +273,23 @@ const describe = (call: GatedCall): CallView =>
                 프로그램은 코드 샌드박스에서 이 앱의 도구를 부릅니다. 승인이 필요한 도구는 인자의
                 문자열이 모두 이 코드에 적혀 있을 때만 실행하고, 그렇지 않은 호출은 거부합니다. 그
                 호출은 하나씩 묻지 않습니다.
+              </Trans>
+            </div>
+          </div>
+        ),
+      }),
+      notify_session: ({ toSession, body }) => ({
+        title: msg`다른 대화를 깨워 메시지를 전할까요?`,
+        modelReason: undefined,
+        icon: ShieldQuestionIcon,
+        body: (
+          <div className="flex flex-col gap-2">
+            <code className="break-all">{toSession}</code>
+            <pre className={`max-h-60 ${codeBlock}`}>{body}</pre>
+            <div className="text-muted-foreground">
+              <Trans>
+                승인하면 그 대화가 이 메시지를 읽는 실행을 바로 시작합니다. 거부하면 메시지를 남기지
+                않습니다.
               </Trans>
             </div>
           </div>
