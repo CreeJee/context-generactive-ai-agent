@@ -673,11 +673,11 @@ const make = Effect.gen(function* () {
         }),
       ];
       yield* childSession(binding.sessionId, threadId);
-      // The calls that would wait on the relay gate stay with the child.
-      const programs = codeTools.forRunTools(
-        ownTools,
-        binding.project.permissionMode === "full" ? HashSet.empty() : binding.gated,
-      );
+      // The child has no page to ask on: its run_code waits on the relay gate, as its other gated calls do.
+      const programs = codeTools.forRunTools(ownTools, {
+        asking: binding.project.permissionMode === "full" ? HashSet.empty() : binding.gated,
+        needsApproval: false,
+      });
       const runtime = yield* active.runtime(binding.selection);
       const model = yield* runtime.model(binding.selection, {
         threadId,

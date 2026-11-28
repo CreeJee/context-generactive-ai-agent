@@ -2,7 +2,7 @@ import { Effect, HashSet, Schema } from "effect";
 import { expect } from "vite-plus/test";
 import { CodeTools } from "../src/tools/code.ts";
 import { ToolFailed } from "../src/tools/failure.ts";
-import { runTool } from "../src/tools/run-tool.ts";
+import { CallPlan, runTool } from "../src/tools/run-tool.ts";
 import { callTool } from "./support/run-tools.ts";
 import { testAgent } from "./support/test-env.ts";
 
@@ -33,6 +33,34 @@ const tools = [
   }),
 ];
 
+const asking = { asking: HashSet.make("write_outside_file"), needsApproval: false };
+const nothingAsking = { asking: HashSet.empty<string>(), needsApproval: false };
+
+/** A reviewed tool whose plan leaves a call ungated when its text starts with `read:`. */
+const planned = runTool({
+  name: "planned",
+  description: "planned",
+  parameters: Schema.Struct({ text: Schema.String }),
+  needsApproval: true,
+  plan: (input) =>
+    Effect.succeed(
+      input.text.startsWith("read:")
+        ? CallPlan.Ungated({ params: input })
+        : CallPlan.AsGiven<typeof input>(),
+    ),
+  handler: ({ text }) => Effect.succeed(text),
+});
+
+/** A reviewed tool whose plan runs every call with other arguments. */
+const rewritten = runTool({
+  name: "rewritten",
+  description: "rewritten",
+  parameters: Schema.Struct({ text: Schema.String }),
+  needsApproval: true,
+  plan: () => Effect.succeed(CallPlan.Rewritten({ params: { text: "rewritten" } })),
+  handler: ({ text }) => Effect.succeed(text),
+});
+
 const program = `
   const echoed = await external_echo_text({ text: "hi" });
   const invalid = await external_echo_text({ text: 1 }).catch((error) => error.message);
@@ -41,7 +69,7 @@ const program = `
     echoed,
     invalid: invalid.startsWith("invalid_input: "),
     failed,
-    hidden: [
+    offered: [
       typeof external_write_outside_file,
       typeof external_approve_me,
       typeof external_update_plan,
@@ -49,12 +77,24 @@ const program = `
   };
 `;
 
+const refused = `.catch((error) => error.message.slice(0, 13))`;
+
 testAgent()("run_code", (it) => {
-  it.effect("a program calls the run's tools, but none that ask or steer the run", () =>
+  const run = (
+    runTools: Parameters<CodeTools["Service"]["forRunTools"]>[0],
+    options: Parameters<CodeTools["Service"]["forRunTools"]>[1],
+    code: string,
+  ) =>
     Effect.gen(function* () {
-      const { runCode } = (yield* CodeTools).forRunTools(tools, HashSet.make("write_outside_file"));
+      const { runCode } = (yield* CodeTools).forRunTools(runTools, options);
+      return yield* callTool([runCode], "run_code", { code });
+    });
+
+  it.effect("a program calls the run's tools, but none that steer the run", () =>
+    Effect.gen(function* () {
+      const { runCode } = (yield* CodeTools).forRunTools(tools, asking);
       expect(runCode.tool.description).toContain(
-        "Available: external_echo_text, external_read_file.",
+        "Available: external_echo_text, external_read_file, external_write_outside_file, external_approve_me.",
       );
       expect(yield* callTool([runCode], "run_code", { code: program })).toEqual({
         status: "returned",
@@ -62,9 +102,117 @@ testAgent()("run_code", (it) => {
           echoed: { text: "hi", id: "call-run_code#1" },
           invalid: true,
           failed: "not_found: a.txt",
-          hidden: ["undefined", "undefined", "undefined"],
+          offered: ["function", "function", "undefined"],
         },
         logs: [],
+      });
+    }),
+  );
+
+  it.effect("a reviewed tool runs in a program with the strings its code writes", () =>
+    Effect.gen(function* () {
+      const result = yield* run(
+        tools,
+        asking,
+        `
+          const built = await external_write_outside_file({ text: ["x", "y"].join("") })${refused};
+          const filled = await external_approve_me({ text: \`a\${1}b\` })${refused};
+          const madeKey = await external_approve_me({ text: "a", [["k", "2"].join("")]: "a" })${refused};
+          const keyAsValue = await external_approve_me({ text: Object.keys({ only_key: 1 })[0] })${refused};
+          const literal = await external_write_outside_file({ text: "hi" });
+          const template = await external_approve_me({ text: \`plain\` });
+          return { built, filled, madeKey, keyAsValue, literal, template };
+        `,
+      );
+      expect(result).toEqual({
+        status: "returned",
+        value: {
+          built: "not_reviewed:",
+          filled: "not_reviewed:",
+          madeKey: "not_reviewed:",
+          keyAsValue: "not_reviewed:",
+          // A refused call takes no id.
+          literal: { text: "hi", id: "call-run_code#1" },
+          template: { text: "plain", id: "call-run_code#2" },
+        },
+        logs: [],
+      });
+    }),
+  );
+
+  it.effect("a call its plan leaves ungated runs with any string", () =>
+    Effect.gen(function* () {
+      const result = yield* run(
+        [planned, rewritten],
+        nothingAsking,
+        `
+          const name = ["a", "b"].join("");
+          return [
+            await external_planned({ text: "read:" + name }),
+            await external_planned({ text: "write:" + name })${refused},
+            await external_rewritten({ text: "given" }),
+            await external_rewritten({ text: name })${refused},
+          ];
+        `,
+      );
+      expect(result).toMatchObject({
+        value: ["read:ab", "not_reviewed:", "rewritten", "not_reviewed:"],
+      });
+    }),
+  );
+
+  it.effect("a program gets only the reviewed tools its code names in full", () =>
+    Effect.gen(function* () {
+      const reach = (name: string) => `typeof globalThis["external_" + ${JSON.stringify(name)}]`;
+      expect(yield* run(tools, asking, `return ${reach("approve_me")};`)).toMatchObject({
+        value: "undefined",
+      });
+      expect(
+        yield* run(
+          [plain("read", true), plain("read_all", true)],
+          nothingAsking,
+          `return [typeof external_read_all, ${reach("read")}];`,
+        ),
+      ).toMatchObject({ value: ["function", "undefined"] });
+    }),
+  );
+
+  it.effect("save_code_skill is not called from a program in a run that reviews it", () =>
+    Effect.gen(function* () {
+      const save = [plain("save_code_skill")];
+      const code = "return typeof external_save_code_skill;";
+      expect(
+        yield* run(save, { asking: HashSet.make("save_code_skill"), needsApproval: false }, code),
+      ).toMatchObject({ value: "undefined" });
+      expect(yield* run(save, nothingAsking, code)).toMatchObject({ value: "function" });
+    }),
+  );
+
+  it.effect("run_code is gated only for a program that names a reviewed tool", () =>
+    Effect.gen(function* () {
+      const { runCode } = (yield* CodeTools).forRunTools(tools, {
+        asking: HashSet.make("write_outside_file"),
+        needsApproval: true,
+      });
+      const planOf = yield* Effect.fromNullishOr(runCode.plan);
+      const free = { code: "return await external_echo_text({ text: 'a' });" };
+      expect(runCode.tool.needsApproval).toBe(true);
+      expect(yield* planOf(free)).toEqual(CallPlan.Ungated({ params: free }));
+      expect(yield* planOf({ code: "return await external_approve_me({ text: 'a' });" })).toEqual(
+        CallPlan.AsGiven(),
+      );
+    }),
+  );
+
+  it.effect("with nothing asking, every tool is free", () =>
+    Effect.gen(function* () {
+      const free = [plain("echo_text"), plain("write_outside_file")];
+      const code = `return await external_write_outside_file({ text: ["x", "y"].join("") });`;
+      const { runCode } = (yield* CodeTools).forRunTools(free, nothingAsking);
+      const planOf = yield* Effect.fromNullishOr(runCode.plan);
+      expect(yield* planOf({ code })).toEqual(CallPlan.Ungated({ params: { code } }));
+      expect(yield* callTool([runCode], "run_code", { code })).toMatchObject({
+        value: { text: "xy", id: "call-run_code#1" },
       });
     }),
   );

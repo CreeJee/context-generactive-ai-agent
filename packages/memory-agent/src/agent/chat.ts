@@ -2128,9 +2128,9 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           situation.onKanbanBoard && HashSet.has(boardToolPhases, workflow.phase)
             ? kanbanTools.toolsFor(sessionId, runId)
             : [];
-        // A program calls the run's tools as the model would, except the ones that ask first. Its
-        // run_skill and run_command run a script to the end: a program has no way to wait on a
-        // background task.
+        // A program calls the run's tools as the model would. A tool that asks first runs in it only
+        // with the strings its reviewed code writes (`tools/code.ts`). Its run_skill and run_command
+        // run a script to the end: a program has no way to wait on a background task.
         const runsScript = ({ tool }: RunTool) =>
           tool.name === "run_skill" || tool.name === runCommandSpec.name;
         const programs = codeTools.forRunTools(
@@ -2142,7 +2142,10 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
               ...phaseApproved().filter(runsScript),
             ]),
           ],
-          project.permissionMode === "full" ? HashSet.empty() : gated,
+          {
+            asking: project.permissionMode === "full" ? HashSet.empty() : gated,
+            needsApproval: project.permissionMode === "ask",
+          },
         );
         const offered = [
           ...sharedTools,

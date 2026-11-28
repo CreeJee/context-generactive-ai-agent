@@ -1,4 +1,14 @@
-import { Context, Duration, Effect, HashSet, Layer, MutableRef, Option, Schema } from "effect";
+import {
+  Context,
+  Duration,
+  Effect,
+  HashSet,
+  Layer,
+  MutableRef,
+  Option,
+  Predicate,
+  Schema,
+} from "effect";
 import {
   CodeSandbox,
   ProgramCallFailed,
@@ -6,17 +16,18 @@ import {
   type CodeSandboxFailed,
   type ProgramFunction,
 } from "../code/sandbox.ts";
+import { writtenIn, type Written } from "../code/written-strings.ts";
 import { JsonValue } from "../json.ts";
 import type { Fenced } from "../files/paths.ts";
 import type { Project } from "../projects/projects.ts";
 import { defaultTimeoutSeconds, maxTimeoutSeconds } from "../shell/run.ts";
 import { CodeSkills, SavedProgram, type InputSchema } from "../skills/code-skills.ts";
 import { isTruthy } from "../truthy.ts";
-import { RunSkillInput } from "./definitions.ts";
+import { RunSkillInput, saveCodeSkillSpec } from "./definitions.ts";
 import type { builtinToolEffects } from "./effects.ts";
 import { guardedEffect, ToolFailed } from "./failure.ts";
 import { jsonSchemaIssues } from "./input-repair.ts";
-import { preparedCall, runTool, type RunTool } from "./run-tool.ts";
+import { CallPlan, preparedCall, runTool, type RunTool } from "./run-tool.ts";
 
 /** run_code's time: a program for the step at hand, unlike a skill's build or test run. */
 const runCodeSeconds = { initial: 60, most: 600 };
@@ -98,17 +109,21 @@ const notCallable = HashSet.fromIterable(
 /** A tool is `external_<name>` in the program, so only a name that makes an identifier is offered. */
 const identifierName = /^[A-Za-z0-9_]+$/;
 
-const describe = (names: readonly string[]) =>
+const describe = (names: readonly string[], reviewed: readonly string[]) =>
   [
     "Run a TypeScript program that calls your tools, for work that takes many calls of the tools you would pick anyway: loop over items, run calls at once with Promise.all, keep only what matters and return that.",
     "The code is the body of an async function: use await, and return a JSON value.",
     "Call a tool as `await external_<tool name>(input)` with the input that tool takes; it returns the tool's result, and a failed call throws an Error with the tool's message.",
     "console.log lines come back with the result. The program reaches nothing else: no files, network, processes, imports or timers.",
-    "Tools that ask before they run are not available here; call those yourself.",
-    names.length === 0
+    reviewed.length === 0
+      ? ""
+      : `A program that names any of ${reviewed.map((name) => `external_${name}`).join(", ")} is reviewed before it runs, as a call of those tools is. In the program such a call runs only when the code writes every string of its input as a string literal without escapes (a value built or read while the program runs is refused; write a multi-line value as a template literal with real line breaks); the call then throws, and you call that tool yourself. A call that needs no review on its own (run_command with access "read") runs with any input.`,
+    names.length + reviewed.length === 0
       ? "No tool can be called from a program in this run."
-      : `Available: ${names.map((name) => `external_${name}`).join(", ")}.`,
-  ].join(" ");
+      : `Available: ${[...names, ...reviewed].map((name) => `external_${name}`).join(", ")}.`,
+  ]
+    .filter((sentence) => sentence !== "")
+    .join(" ");
 
 /**
  * What the model reads: how the program ended, and the lines it logged. A program that returned
@@ -157,29 +172,104 @@ const sandboxFailure = ({ reason }: CodeSandboxFailed) =>
     detail: sandboxProblems[reason],
   });
 
+const isJsonArray = Schema.is(Schema.Array(JsonValue));
+
+/** The strings in a call's arguments, at any depth. */
+interface ArgumentStrings {
+  readonly values: ReadonlyArray<string>;
+  /** The keys of its objects. */
+  readonly keys: ReadonlyArray<string>;
+}
+
+const stringsIn = (value: JsonValue): ArgumentStrings => {
+  if (Predicate.isString(value)) return { values: [value], keys: [] };
+  const inner = isJsonArray(value)
+    ? value.map(stringsIn)
+    : Predicate.isObject(value)
+      ? Object.values(value).map(stringsIn)
+      : [];
+  return {
+    values: inner.flatMap(({ values }) => values),
+    keys: [
+      ...(Predicate.isObject(value) && !isJsonArray(value) ? Object.keys(value) : []),
+      ...inner.flatMap(({ keys }) => keys),
+    ],
+  };
+};
+
+const shown = (text: string) => JSON.stringify(text.length > 80 ? `${text.slice(0, 80)}…` : text);
+
+/**
+ * The arguments a reviewed tool's call runs with in a program. A call its plan leaves ungated runs
+ * as it would for the model. Any other runs only when the code wrote every string of its arguments,
+ * so the review of the code covered it; the program cannot wait for another review. A string value
+ * is written as a string literal; a key is written as a property's name or as a string literal.
+ */
+const reviewedArguments =
+  (written: Written) =>
+  ({ tool, plan }: RunTool, args: JsonValue): Effect.Effect<JsonValue, ProgramCallFailed> => {
+    const given = stringsIn(args);
+    const unwritten = [
+      ...given.values.filter((text) => !HashSet.has(written.strings, text)),
+      ...given.keys.filter(
+        (key) => !HashSet.has(written.keys, key) && !HashSet.has(written.strings, key),
+      ),
+    ];
+    /** `run`, when the code wrote every string of the arguments the program gave. */
+    const whenWritten = (run: JsonValue) =>
+      unwritten.length === 0
+        ? Effect.succeed(run)
+        : Effect.fail(
+            ProgramCallFailed.make({
+              message: `not_reviewed: external_${tool.name} runs in a program only when the code writes every string of its input as a string literal, and every key as a property name. Not written: ${unwritten.slice(0, 3).map(shown).join(", ")}. Write the value in the code, or call ${tool.name} yourself.`,
+            }),
+          );
+    return Option.match(Option.fromNullishOr(plan), {
+      onNone: () => whenWritten(args),
+      onSome: (planOf) =>
+        Effect.flatMap(
+          planOf(args),
+          CallPlan.$match({
+            Ungated: ({ params }) => Effect.succeed(params),
+            AsGiven: () => whenWritten(args),
+            Rewritten: ({ params }) => whenWritten(params),
+          }),
+        ),
+    });
+  };
+
 /**
  * The program's functions for one `run_code` call, one per tool. Each call is decoded as the loop
  * decodes the model's, without the repair, and stops with the program. A call that runs gets an id
  * below the program's own (`parent`), so the ids count only the calls whose input was accepted.
+ * A call of one of `reviewed` runs with the arguments `reviewedArguments` lets through.
  */
-const programFunctions = (tools: ReadonlyArray<RunTool>, parent: string) => {
+const programFunctions = (
+  parent: string,
+  free: ReadonlyArray<RunTool>,
+  reviewed: ReadonlyArray<RunTool>,
+  written: Written,
+) => {
   const calls = MutableRef.make(0);
   const nextId = () => `${parent}#${MutableRef.incrementAndGet(calls)}`;
-  return Object.fromEntries(
-    tools.map(({ tool, prepare }): [string, ProgramFunction] => [
-      tool.name,
-      (args) =>
-        Effect.flatMap(
-          Effect.mapError(prepare(args), (error) =>
-            ProgramCallFailed.make({ message: `invalid_input: ${error.message}` }),
-          ),
-          (run) =>
-            Effect.mapError(run({ toolCallId: nextId() }), (failed) =>
-              ProgramCallFailed.make({ message: failed.message }),
-            ),
+  const call = ({ prepare }: RunTool, args: JsonValue) =>
+    Effect.flatMap(
+      Effect.mapError(prepare(args), (error) =>
+        ProgramCallFailed.make({ message: `invalid_input: ${error.message}` }),
+      ),
+      (run) =>
+        Effect.mapError(run({ toolCallId: nextId() }), (failed) =>
+          ProgramCallFailed.make({ message: failed.message }),
         ),
+    );
+  const allowed = reviewedArguments(written);
+  return Object.fromEntries([
+    ...free.map((tool): [string, ProgramFunction] => [tool.tool.name, (args) => call(tool, args)]),
+    ...reviewed.map((tool): [string, ProgramFunction] => [
+      tool.tool.name,
+      (args) => Effect.flatMap(allowed(tool, args), (params) => call(tool, params)),
     ]),
-  );
+  ]);
 };
 
 const decodeRunSkillEffect = Schema.decodeUnknownEffect(RunSkillInput);
@@ -206,24 +296,12 @@ const skillInput = (
     ),
   );
 
-const runCode = (names: readonly string[]) =>
-  ({ name: "run_code", description: describe(names), parameters: RunCodeInput }) as const;
+const runCode = (names: readonly string[], reviewed: readonly string[]) =>
+  ({ name: "run_code", description: describe(names, reviewed), parameters: RunCodeInput }) as const;
 
-/** Whether a program may call the tool: it runs without asking here and does not steer the run. */
-const programMayCall = ({
-  name,
-  asks,
-  asking,
-}: {
-  readonly name: string;
-  /** The tool itself always asks. */
-  readonly asks: boolean;
-  readonly asking: HashSet.HashSet<string>;
-}) =>
-  !asks &&
-  !HashSet.has(asking, name) &&
-  !HashSet.has(notCallable, name) &&
-  identifierName.test(name);
+/** Whether a program may call the tool at all: it does not steer the run, and its name makes an identifier. */
+const programMayCall = (name: string) =>
+  !HashSet.has(notCallable, name) && identifierName.test(name);
 
 const make = Effect.gen(function* () {
   const sandbox = yield* CodeSandbox;
@@ -240,22 +318,63 @@ const make = Effect.gen(function* () {
   return {
     /**
      * Programs over a run's tools: `run_code`, and `codeSkills` to give a run_skill the ts skills.
-     * A program may call each tool that runs without asking in this run (`asking` names those that
-     * ask: approvals, reviews) and that does not steer the run.
+     * A program may call each tool that does not steer the run. A tool that asks before it runs
+     * here is given only to a run_code program whose code names it, and that program passes the
+     * approval and the gates before it runs; a ts skill gets none of those tools.
      */
-    forRunTools: (tools: ReadonlyArray<RunTool>, asking: HashSet.HashSet<string>) => {
-      const callable = tools.filter(({ tool }) =>
-        programMayCall({ name: tool.name, asks: isTruthy(tool.needsApproval), asking }),
+    forRunTools: (
+      tools: ReadonlyArray<RunTool>,
+      {
+        asking,
+        needsApproval,
+      }: {
+        /** The tools the run's gate decides by name (approvals, reviews). */
+        readonly asking: HashSet.HashSet<string>;
+        /** `run_code` itself asks the user about a program that names a reviewed tool (`ask` mode). */
+        readonly needsApproval: boolean;
+      },
+    ) => {
+      const callable = tools.filter(({ tool }) => programMayCall(tool.name));
+      /** The tool asks before it runs here: by its own approval, or by the gate. */
+      const reviewed = ({ tool }: RunTool) =>
+        isTruthy(tool.needsApproval) || HashSet.has(asking, tool.name);
+      const free = callable.filter(Predicate.not(reviewed));
+      /**
+       * The reviewed tools a program may name. Saving a skill is an approval of its later runs, so
+       * it is asked on its own card and never from a program.
+       */
+      const offered = callable.filter(
+        (candidate) => reviewed(candidate) && candidate.tool.name !== saveCodeSkillSpec.name,
       );
+      /**
+       * The reviewed tools the code names. A program gets only these beside the free ones, so it
+       * cannot reach a reviewed tool under a name it builds.
+       */
+      const named = (code: string) =>
+        offered.filter(({ tool }) =>
+          // The whole name: `external_read` is not named by `external_read_all`.
+          new RegExp(`external_${tool.name}(?![A-Za-z0-9_])`).test(code),
+        );
       return {
         runCode: runTool({
-          ...runCode(callable.map(({ tool }) => tool.name)),
+          ...runCode(
+            free.map(({ tool }) => tool.name),
+            offered.map(({ tool }) => tool.name),
+          ),
+          needsApproval,
+          // A program that names no reviewed tool does only what calls without approval do.
+          plan: (input) =>
+            Effect.succeed(
+              named(input.code).length === 0
+                ? CallPlan.Ungated({ params: input })
+                : CallPlan.AsGiven<typeof input>(),
+            ),
           handler: ({ code, timeoutSeconds }, call) =>
             runProgram(
               code,
               null,
               secondsOf(timeoutSeconds, runCodeSeconds),
-              programFunctions(callable, call.toolCallId),
+              programFunctions(call.toolCallId, free, named(code), writtenIn(code)),
             ),
         }),
 
@@ -280,7 +399,10 @@ const make = Effect.gen(function* () {
                                     code,
                                     value,
                                     secondsOf(timeoutSeconds, skillSeconds),
-                                    programFunctions(callable, call.toolCallId),
+                                    programFunctions(call.toolCallId, free, [], {
+                                      strings: HashSet.empty(),
+                                      keys: HashSet.empty(),
+                                    }),
                                   ),
                                 ),
                             }),

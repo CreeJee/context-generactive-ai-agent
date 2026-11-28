@@ -259,14 +259,16 @@ export const deleteOutsideFileSpec = {
 } as const;
 
 /**
- * Names of the tools that never run without an approval, in either permission mode. A run_command
- * call that only looks (access "read") is the exception its call plan makes (`approved.ts`).
+ * Names of the tools that never run without an approval, in either permission mode. Two call plans
+ * make exceptions: a run_command call that only looks (access "read", `approved.ts`), and a
+ * run_code program that names none of these tools (`code.ts`).
  */
 export const gatedToolNames = HashSet.fromIterable([
   saveCodeSkillSpec.name,
   runCommandSpec.name,
   writeOutsideFileSpec.name,
   deleteOutsideFileSpec.name,
+  "run_code",
 ]);
 
 export const PermissionReviewPayload = Schema.Struct({
