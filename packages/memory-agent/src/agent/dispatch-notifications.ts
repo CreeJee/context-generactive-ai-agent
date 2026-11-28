@@ -9,8 +9,8 @@ import { dispatchesMessage, heardBy, toldIn } from "./orchestrator-message.ts";
  * What a target conversation's run does with the dispatches other conversations left its session
  * (docs/decisions.md "대상 세션의 다음 run에 전달한다"): the ones still waiting that its conversation
  * does not tell yet join it as the orchestrator's message before the next model call, and once the
- * run ended and saved its conversation, the ones it delivered are marked delivered. A run is never
- * started for them: they wait for the next run there is.
+ * run ended and saved its conversation, the ones it delivered are marked delivered. A run is started
+ * for one that wakes (`OrchestratorNotifications.wakes`); the others wait for the next run there is.
  */
 export const dispatchNotifications = (services: {
   readonly dispatches: SessionDispatches["Service"];

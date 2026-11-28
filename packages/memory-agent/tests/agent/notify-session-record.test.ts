@@ -8,7 +8,13 @@ import { TestEnv, testAgent } from "../support/test-env.ts";
 /** The `notify_session` tool of one run, bound like chat.ts binds it. */
 const notifyToolFor = (projectId: string, sessionId: string) =>
   Effect.map(SessionDispatches, (dispatches) =>
-    dispatches.notifyToolFor(projectId, sessionId, "run-1"),
+    dispatches.notifyToolFor({
+      projectId,
+      fromSessionId: sessionId,
+      fromRunId: "run-1",
+      needsApproval: false,
+      wake: () => Effect.void,
+    }),
   );
 
 /** A notify_session call's arguments as the model writes them. */

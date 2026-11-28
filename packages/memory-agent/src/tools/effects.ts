@@ -55,7 +55,8 @@ export const builtinToolEffects = {
   // A card verifier's verdict decides whether the card is integrated.
   record_card_verdict: "effectful",
   // Content-only handover, but the dispatch row it inserts is durable, so the response settles
-  // before it runs; its refusals write nothing and are recorded through `refused`.
+  // before it runs; its refusals write nothing and are recorded through `refused`. A wake also
+  // starts a run in the other conversation.
   notify_session: "effectful",
   // Changes the project's command list, which later runs read.
   save_project_commands: "effectful",

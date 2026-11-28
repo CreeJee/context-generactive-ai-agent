@@ -11,7 +11,13 @@ const decodeDispatch = Schema.decodeUnknownEffect(SessionDispatch);
 /** The `notify_session` tool of one run, bound like chat.ts binds it. */
 const notifyToolFor = (projectId: string, sessionId: string) =>
   Effect.map(SessionDispatches, (dispatches) =>
-    dispatches.notifyToolFor(projectId, sessionId, "run-1"),
+    dispatches.notifyToolFor({
+      projectId,
+      fromSessionId: sessionId,
+      fromRunId: "run-1",
+      needsApproval: false,
+      wake: () => Effect.void,
+    }),
   );
 
 const rowsFor = (toSessionId: string) =>

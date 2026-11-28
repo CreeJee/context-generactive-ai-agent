@@ -94,7 +94,9 @@ const programCallable = {
   edit_kanban_board: false,
   record_card_verdict: false,
   run_code: false,
-  // Leaves a message in the other conversation's `orchestrator_notifications`; it does not steer the run.
+  // Leaves a message in the other conversation's `orchestrator_notifications`; it does not steer
+  // the run. A wake starts a run there, so in a program it runs only with the strings and keys the
+  // reviewed code writes.
   notify_session: true,
   // A note for later runs: what is worth keeping is the model's own call, not a program's.
   save_project_commands: false,
@@ -117,7 +119,7 @@ const describe = (names: readonly string[], reviewed: readonly string[]) =>
     "console.log lines come back with the result. The program reaches nothing else: no files, network, processes, imports or timers.",
     reviewed.length === 0
       ? ""
-      : `A program that names any of ${reviewed.map((name) => `external_${name}`).join(", ")} is reviewed before it runs, as a call of those tools is. In the program such a call runs only when the code writes every string of its input as a string literal without escapes, and every key as a property name (a value built or read while the program runs is refused; write a multi-line value as a template literal with real line breaks); the call then throws, and you call that tool yourself. A call that needs no review on its own (run_command with access "read") runs with any input.`,
+      : `A program that names any of ${reviewed.map((name) => `external_${name}`).join(", ")} is reviewed before it runs, as a call of those tools is. In the program such a call runs only when the code writes every string of its input as a string literal without escapes, and every key as a property name (a value built or read while the program runs is refused; write a multi-line value as a template literal with real line breaks); the call then throws, and you call that tool yourself. A call that needs no review on its own (run_command with access "read", notify_session without delivery "wake") runs with any input.`,
     names.length + reviewed.length === 0
       ? "No tool can be called from a program in this run."
       : `Available: ${[...names, ...reviewed].map((name) => `external_${name}`).join(", ")}.`,

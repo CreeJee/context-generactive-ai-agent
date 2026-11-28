@@ -1,7 +1,8 @@
 import { Array as Arr, Context, Effect, type HashSet, Layer, Option, Schema } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
+import { optionalProperty } from "../optional-property.ts";
 import { ToolFailed } from "../tools/failure.ts";
-import { runTool, type RunTool } from "../tools/run-tool.ts";
+import { CallPlan, runTool, type RunTool } from "../tools/run-tool.ts";
 import { MessageDelivery } from "./message-delivery.ts";
 import {
   OrchestratorNotifications,
@@ -96,11 +97,17 @@ export const NotifySessionInput = Schema.Struct({
   ).annotate({
     description: `The message to leave. At most ${maxDispatchBodyCharacters} characters.`,
   }),
+  delivery: Schema.optionalKey(
+    DispatchDelivery.annotate({
+      description:
+        "next_run (default): the message waits until that conversation runs again. wake: that conversation starts a run now to read it; this may need the user's approval.",
+    }),
+  ),
 });
 const notifySessionSpec = {
   name: "notify_session",
   description:
-    "Leave a short message for another conversation of the same project. It is delivered when that conversation's next run starts. Use it to hand over finished work or a decision the other conversation is waiting on, not to ask the user anything: the message is not user input and carries no approval.",
+    'Leave a short message for another conversation of the same project. By default it is delivered when that conversation\'s next run starts; with delivery "wake" that conversation starts a run to read it. Use it to hand over finished work or a decision the other conversation is waiting on, not to ask the user anything: the message is not user input and carries no approval. A wake that would send the conversations around in a loop is left for the next run instead.',
   parameters: NotifySessionInput,
 } as const;
 
@@ -164,8 +171,24 @@ const make = Effect.gen(function* () {
       ...Arr.dedupe(rows.flatMap((row) => row.path)).filter((id) => id !== sessionId),
       sessionId,
     ]);
-  const rejectTarget = (reason: NotifyTargetRejectedReason, toSessionId: string) =>
-    Effect.fail(NotifyTargetRejected.make({ reason, toSessionId }));
+  /** Whether a wake from `fromSessionId` to `toSessionId` would close a loop of wakes. */
+  const closesLoop = (fromSessionId: string, toSessionId: string) =>
+    Effect.map(chainOf(fromSessionId), (chain) => chain.includes(toSessionId));
+  /**
+   * Why `toSessionId` cannot take a dispatch of `fromSessionId`, if it cannot: only a chat
+   * conversation of the same project that is not the dispatching conversation and not a report
+   * conversation takes one.
+   */
+  const rejectionOf = (fromSessionId: string, projectId: string, toSessionId: string) =>
+    Effect.map(
+      stored(targetOf(toSessionId)),
+      (target): Option.Option<NotifyTargetRejectedReason> => {
+        if (toSessionId === fromSessionId) return Option.some("self_target");
+        if (Option.isNone(target)) return Option.some("unknown_target");
+        if (target.value.project_id !== projectId) return Option.some("other_project");
+        return target.value.report !== 0 ? Option.some("report_target") : Option.none();
+      },
+    );
 
   /**
    * Stores one dispatch for `toSessionId` after checking it is a chat conversation of the same
@@ -184,19 +207,9 @@ const make = Effect.gen(function* () {
       readonly delivery: DispatchDelivery;
     }) =>
       Effect.gen(function* () {
-        const target = yield* stored(targetOf(toSessionId));
-        if (Option.isNone(target))
-          return yield* toSessionId === fromSessionId
-            ? rejectTarget("self_target", toSessionId)
-            : rejectTarget("unknown_target", toSessionId);
-        const { project_id, report } = target.value;
-        if (project_id !== projectId)
-          return yield* rejectTarget(
-            toSessionId === fromSessionId ? "self_target" : "other_project",
-            toSessionId,
-          );
-        if (toSessionId === fromSessionId) return yield* rejectTarget("self_target", toSessionId);
-        if (report !== 0) return yield* rejectTarget("report_target", toSessionId);
+        const rejection = yield* rejectionOf(fromSessionId, projectId, toSessionId);
+        if (Option.isSome(rejection))
+          return yield* NotifyTargetRejected.make({ reason: rejection.value, toSessionId });
         const chain = yield* chainOf(fromSessionId);
         // Waking a conversation the chain already went through would close a loop: the message is
         // left for its next run instead.
@@ -222,9 +235,7 @@ const make = Effect.gen(function* () {
   return {
     notify,
 
-    /** Whether a wake from `fromSessionId` to `toSessionId` would close a loop of wakes. */
-    closesLoop: (fromSessionId: string, toSessionId: string) =>
-      Effect.map(chainOf(fromSessionId), (chain) => chain.includes(toSessionId)),
+    closesLoop,
 
     /** The dispatches of a conversation that still wait, oldest first. */
     pending: (toSessionId: string) =>
@@ -254,9 +265,19 @@ const make = Effect.gen(function* () {
 
     /**
      * The run's `notify_session` tool, bound to the conversation and run whose model calls it.
-     * The call is read-only for the project: it only stores a message the app itself delivers.
+     * The call is read-only for the project: it only stores a message the app itself delivers. A
+     * call that wakes starts a run in the other conversation, so it goes through the approval the
+     * project's permission mode sets.
      */
-    notifyToolFor: (projectId: string, sessionId: string, runId: string): RunTool => {
+    notifyToolFor: (
+      binding: NotifyRequest & {
+        /** `ask` mode: a call that wakes asks the user first. */
+        readonly needsApproval: boolean;
+        /** Starts the woken conversation's run. */
+        readonly wake: (toSessionId: string) => Effect.Effect<void>;
+      },
+    ): RunTool => {
+      const { projectId, fromSessionId, fromRunId, needsApproval, wake } = binding;
       const refused = (error: NotifyTargetRejected | DispatchStoreFailed): ToolFailed =>
         error._tag === "DispatchStoreFailed"
           ? ToolFailed.make({
@@ -277,20 +298,47 @@ const make = Effect.gen(function* () {
                       : `No conversation ${error.toSessionId} exists in this app; check the id in the session list.`,
               refused: true,
             });
-      const dispatch = notify({
-        projectId,
-        fromSessionId: sessionId,
-        fromRunId: runId,
-      });
+      const dispatch = notify({ projectId, fromSessionId, fromRunId });
+      /** Whether a call that asks to wake `toSessionId` wakes no one: it is refused or closes a loop. */
+      const wakesNothing = (toSessionId: string) =>
+        Effect.zipWith(
+          rejectionOf(fromSessionId, projectId, toSessionId),
+          closesLoop(fromSessionId, toSessionId),
+          (rejection, loop) => Option.isSome(rejection) || loop,
+        );
       return runTool({
         ...notifySessionSpec,
-        handler: ({ toSession, body }) =>
+        needsApproval,
+        // Only a wake starts a run with no one asking for it, so only a wake is asked about. One
+        // that would close a loop wakes nothing: it is left for the next run without asking.
+        plan: (input) =>
+          input.delivery !== "wake"
+            ? Effect.succeed(CallPlan.Ungated({ params: input }))
+            : wakesNothing(input.toSession).pipe(
+                Effect.map((nothing) =>
+                  nothing ? CallPlan.Ungated({ params: input }) : CallPlan.AsGiven<typeof input>(),
+                ),
+                // The store could not be read: the call goes through the approval as given.
+                Effect.orElseSucceed(() => CallPlan.AsGiven<typeof input>()),
+              ),
+        handler: ({ toSession, body, delivery }) =>
           dispatch({
             toSessionId: toSession,
             body: body.slice(0, maxDispatchBodyCharacters),
-            delivery: "next_run",
+            delivery: delivery ?? "next_run",
           }).pipe(
-            Effect.map((left) => left.dispatch),
+            Effect.tap(({ dispatch: left }) =>
+              Effect.when(wake(toSession), Effect.succeed(left.delivery === "wake")),
+            ),
+            Effect.map(({ dispatch: left, loop }) => ({
+              ...left,
+              ...optionalProperty(
+                "note",
+                loop
+                  ? "Waking that conversation would send the conversations around in a loop, so the message waits for its next run."
+                  : undefined,
+              ),
+            })),
             Effect.mapError(refused),
           ),
       });
