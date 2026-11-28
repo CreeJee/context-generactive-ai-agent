@@ -4628,6 +4628,10 @@ msgstr "이 카드를 취소할까요?"
 msgid "이 페이지와 연결이 끊겼지만 서버에서는 계속 답하고 있습니다. 다시 연결하면 이어서 볼 수 있습니다."
 msgstr "이 페이지와 연결이 끊겼지만 서버에서는 계속 답하고 있습니다. 다시 연결하면 이어서 볼 수 있습니다."
 
+#: app/entry/chat/approval.tsx
+msgid "이 프로그램을 실행할까요?"
+msgstr "이 프로그램을 실행할까요?"
+
 #. Description of the project's permission mode field
 #: app/entry/settings/pages/permission.tsx
 msgid "이 프로젝트의 대화가 도구를 부를 때 따르는 권한 모드입니다. 바꾸면 다음 도구 호출부터 적용됩니다."
@@ -6240,6 +6244,10 @@ msgstr "폴더의 절대 경로를 입력해 주십시오. 등록한 폴더 안�
 #: app/entry/settings/pages/mcp-tool-hints.tsx
 msgid "표시 없음, 기본값: {shown}"
 msgstr "표시 없음, 기본값: {shown}"
+
+#: app/entry/chat/approval.tsx
+msgid "프로그램은 코드 샌드박스에서 이 앱의 도구를 부릅니다. 승인이 필요한 도구는 인자의 문자열이 모두 이 코드에 적혀 있을 때만 실행하고, 그렇지 않은 호출은 거부합니다. 그 호출은 하나씩 묻지 않습니다."
+msgstr "프로그램은 코드 샌드박스에서 이 앱의 도구를 부릅니다. 승인이 필요한 도구는 인자의 문자열이 모두 이 코드에 적혀 있을 때만 실행하고, 그렇지 않은 호출은 거부합니다. 그 호출은 하나씩 묻지 않습니다."
 
 #. Scope badge: set in this project's config
 #. Settings tab group: pages that apply to the project chosen at the top of this group

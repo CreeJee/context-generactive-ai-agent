@@ -18,7 +18,7 @@
 - `guardedEffect` / `guardedChange` — SDK 경계에서 실패를 `ToolFailed`(`Cause.UnknownError` 안)로 바꾼다. `guardedChange`는 검사 단계 거부를 `refused: true`로 표시
 - `toolParametersJsonSchema` — Effect Schema를 draft-07 닫힌 객체 JSON Schema로 바꾸고 bound/annotation만 가진 `allOf`를 노드에 접는다
 - `builtinToolEffects` / `readOnlyToolNames` — 내장 도구별 `read`/`effectful` 명시 계약과 읽기 전용 도구 이름 집합(은퇴 도구 포함)
-- `gatedToolNames` — 어떤 권한 모드에서도 승인 없이 실행되지 않는 도구(`save_code_skill`, `run_command`, `write_outside_file`, `delete_outside_file`). `run_command`의 읽기 접근 호출만 예외다
+- `gatedToolNames` — 어떤 권한 모드에서도 승인 없이 실행되지 않는 도구(`save_code_skill`, `run_command`, `write_outside_file`, `delete_outside_file`, `run_code`). 예외는 둘이다: `run_command`의 읽기 접근 호출, 그리고 이 도구들의 이름을 적지 않은 `run_code` 프로그램
 - `saveCodeSkillSpec` / `writeOutsideFileSpec` / `deleteOutsideFileSpec` — 게이트 도구의 이름·설명·파라미터 스펙
 - `SaveCodeSkillInput` / `RunSkillInput` / `WriteOutsideFileInput` / `DeleteOutsideFileInput` / `TsSkillProgram` / `ShSkillProgram` / `NetworkHost` — 코드 스킬·외부 파일 도구 입력 스키마
 - `PermissionReviewPayload` / `PermissionReviewResponse` — 권한 검토 요청(`askedBy: review | every_call`)과 응답 계약
@@ -32,7 +32,7 @@
 - `FileTools` / `fileToolNames` / `listPageSize` — 프로젝트 파일 도구 서비스(`SecretRedactor.layer` 제공), 목록 페이지 크기 500
 - `OutsideTools` / `outsideReadToolNames` — 프로젝트 밖 파일 읽기 전용 도구(자격 증명 제외). 프로젝트 안 경로는 `FileTools`의 호출로 돈다
 - `byPathPlace` — 밖 파일 도구의 경로가 프로젝트 안이면 파일 도구의 호출을 돌리고 결과에 `insideProject` 문장을 붙인다. 밖이면 밖 파일 도구의 일을 한다
-- `CodeTools` — 모델이 쓴 프로그램이 run의 도구를 코드 샌드박스에서 호출하게 하는 서비스(`CodeSandbox.layer` 제공)
+- `CodeTools` — 모델이 쓴 프로그램이 run의 도구를 코드 샌드박스에서 호출하게 하는 서비스(`CodeSandbox.layer` 제공). 그 run에서 묻는 도구(검토 대상 도구)는 코드가 `external_<이름>`을 적은 `run_code` 프로그램에만 주고, 코드에 적힌 문자열과 key로만 부른다
 - `MemoryTools` / `memoryRunTools` / `memoryReadRunTools` / `memoryToolNames` / `MemoryToolEnvironment` / `MemoryToolRunBinding` / `MemoryToolScope` / `LinkedSessionIds` — 읽기 전용 메모리 도구와, run이 속한 대화의 저장된 도구 결과를 읽는 `read_tool_result`. `toolsFor(binding, scope, linked)`의 `linked`는 사용자가 링크한 대화의 id다. read_evidence와 trace_evidence가 그 대화의 node도 읽는다
 - `KagiTools` / `kagiToolNames` / `kagiInstructions` / `maxPageCharacters` — Kagi 웹 검색(`kagi_search`, `kagi_extract`), 페이지 최대 40,000자
 - `DelegateTools` / `delegateToolName` / `delegateInstructions` / `DelegateToolset` / `DelegateBinding` 및 `SkillTools` / `skillsInstructions` / `SkillToolset` — 다른 에이전트 위임(`delegate_to_agent`)과 스킬 도구. `find_skill`은 skill router 모델(`ActiveProvider.chosenFor("skillRouter")`)이 없으면 검색 상위 8개를, 있으면 검색 상위 20개 중 router가 고른 것(0~8개)을 준다. router가 실패하면 검색 상위 8개와 맞지 않을 수 있다는 `note`를 준다. layer는 `SkillSearch`와 `SkillRouter`를 함께 준다
@@ -48,7 +48,7 @@
 - 대체된 도구 이름(`get_subagent_report`, `save_shell_skill`, `wait_subagents`, `read_subagent_tool_result`)은 기록된 run·history에 남아 있으므로 `retiredToolEffects`에서 지우면 안 된다.
 - `definitions.ts`는 브라우저에서 import해도 안전해야 한다. 서버 구현은 `approved.ts`에 둔다.
 - `run_command`는 스크립트를 저장하지 않고 한 번 실행한다(decisions.md "호스트 명령은 접근 수준을 정해 `run_command`로 실행한다 (2026-11-14)"). `access: "read"` 호출은 `plan`이 `Ungated`로 정해 승인과 권한 gate가 묻지 않는다. 그 대신 읽기 접근 샌드박스(`shell/sandbox.ts`)에서 돌아 임시 폴더 밖에 쓰지 못하고, 네트워크가 없고, 자격 증명 이름을 가진 프로젝트 파일을 읽지 못한다. `access: "write"` 호출은 `save_code_skill`처럼 호출마다 승인이나 검토를 거치고, sh 스킬과 같은 샌드박스에서 돈다. 스크립트의 모든 단계가 내장 도구로 대체되는 프로그램으로 시작하면 `builtin_overlap`으로, 읽기 접근에 `network`를 주면 `network_needs_write`로 거부한다. 결과 형태와 백그라운드 전환은 `run_skill`의 sh 스킬과 같고, 결과의 `command`는 스크립트의 첫 줄이다
-- `gatedToolNames`의 도구는 어떤 권한 모드에서도 승인 없이 실행되지 않는다. `run_skill`은 호출마다 게이트하지 않고, 저장 시 승인된 프로그램만 실행한다(수정되었거나 승인 안 된 스킬은 다시 저장할 때까지 거부).
+- `gatedToolNames`의 도구는 어떤 권한 모드에서도 승인 없이 실행되지 않는다. `run_code`는 검토 대상 도구의 이름을 적은 프로그램만 승인이나 검토를 거친다(`plan`이 그 밖의 프로그램을 `Ungated`로 정한다). 도는 중의 검토 대상 호출은 그 도구의 `plan`이 `Ungated`면 바로 돌고, 아니면 인자의 문자열 값이 모두 코드의 문자열 literal로, key가 모두 object literal의 속성 이름이나 문자열 literal로 적혀 있을 때만 돈다(`code/written-strings.ts`). 아니면 그 호출만 `not_reviewed`로 실패한다. `run_skill`은 호출마다 게이트하지 않고, 저장 시 승인된 프로그램만 실행한다(수정되었거나 승인 안 된 스킬은 다시 저장할 때까지 거부).
 - 루프는 게이트보다 먼저 인수를 디코드한다. 스키마에 맞지 않는 호출은 게이트에 닿지 않는다. 호출 준비는 `prepareRepaired`를 거쳐 TanStack이 수리한 인수도 받는다.
 - 인터럽트(취소)된 호출은 `ToolFailed`로 바꾸지 않고 인터럽트로 유지한다. Error가 아닌 throw 값은 모델에 아무것도 보이지 않도록 `new Error("unknown")`로 바꾼다.
 - 모델이 보는 실패에는 호스트 오류의 code만 남긴다. 절대 경로와 시스템 메시지가 대화로 새면 안 된다. `ToolFailed` 메시지는 `code: detail` 형식을 유지한다.
