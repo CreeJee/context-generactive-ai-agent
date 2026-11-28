@@ -65,11 +65,12 @@ const leaveDispatch = Effect.fnUntraced(function* (
   body: string,
 ) {
   const dispatches = yield* SessionDispatches;
-  return yield* dispatches.notify({
+  const { dispatch } = yield* dispatches.notify({
     projectId: project.id,
     fromSessionId: sourceId,
     fromRunId: "source-run",
-  })({ toSessionId: targetId, body });
+  })({ toSessionId: targetId, body, delivery: "next_run" });
+  return dispatch;
 });
 
 /** The user turn a target conversation's run starts from, with the run's id. */

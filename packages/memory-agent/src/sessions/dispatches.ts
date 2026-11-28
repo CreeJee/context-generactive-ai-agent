@@ -1,7 +1,8 @@
-import { Context, Effect, type HashSet, Layer, Option, Schema } from "effect";
+import { Array as Arr, Context, Effect, type HashSet, Layer, Option, Schema } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
 import { ToolFailed } from "../tools/failure.ts";
 import { runTool, type RunTool } from "../tools/run-tool.ts";
+import { MessageDelivery } from "./message-delivery.ts";
 import {
   OrchestratorNotifications,
   type NotificationEntry,
@@ -19,6 +20,10 @@ import {
 export const SessionDispatchState = Schema.Literals(["waiting", "delivered"]);
 export type SessionDispatchState = typeof SessionDispatchState.Type;
 
+/** How a dispatch was left: as asked, or lowered because waking would close a loop. */
+export const DispatchDelivery = MessageDelivery.pick(["wake", "next_run"]);
+export type DispatchDelivery = typeof DispatchDelivery.Type;
+
 /** One dispatch as a test or the delivery reads it. */
 export const SessionDispatch = Schema.Struct({
   id: Schema.String,
@@ -28,6 +33,7 @@ export const SessionDispatch = Schema.Struct({
   toSessionId: Schema.String,
   body: Schema.String,
   state: SessionDispatchState,
+  delivery: DispatchDelivery,
   deliveredRunId: Schema.NullOr(Schema.String),
   createdAt: Schema.String,
   deliveredAt: Schema.NullOr(Schema.String),
@@ -108,6 +114,7 @@ const toDispatch = (entry: ConversationEntry): SessionDispatch => ({
   toSessionId: entry.sessionId,
   body: entry.payload.body,
   state: entry.state,
+  delivery: entry.delivery === "wake" ? "wake" : "next_run",
   deliveredRunId: entry.deliveredRunId,
   createdAt: entry.createdAt,
   deliveredAt: entry.deliveredAt,
@@ -133,6 +140,30 @@ const make = Effect.gen(function* () {
     ) AS report
     FROM sessions s WHERE s.id = ${toSessionId}`,
   });
+  /**
+   * The paths of the messages other conversations left a conversation since its user last spoke
+   * there, delivered or not. One that wakes nothing counts too: the conversation's next run reads
+   * it and acts on it. The user's turn ends the chain: what the conversation does after it is the
+   * user's doing.
+   */
+  const pathsSinceUser = SqlSchema.findAll({
+    Request: Schema.String,
+    Result: Schema.Struct({ path: Schema.fromJsonString(Schema.Array(Schema.String)) }),
+    execute: (sessionId) => sql`
+      SELECT coalesce(json_extract(n.payload, '$.path'), '[]') AS path
+      FROM orchestrator_notifications n
+      WHERE n.session_id = ${sessionId} AND n.sender = 'conversation'
+        AND n.created_at > coalesce(
+          (SELECT max(u.created_at) FROM nodes u
+           WHERE u.session_id = ${sessionId} AND u.kind = 'user'),
+          '')`,
+  });
+  /** The conversations the chain of wakes went through to reach `sessionId`, itself last. */
+  const chainOf = (sessionId: string) =>
+    Effect.map(stored(pathsSinceUser(sessionId)), (rows) => [
+      ...Arr.dedupe(rows.flatMap((row) => row.path)).filter((id) => id !== sessionId),
+      sessionId,
+    ]);
   const rejectTarget = (reason: NotifyTargetRejectedReason, toSessionId: string) =>
     Effect.fail(NotifyTargetRejected.make({ reason, toSessionId }));
 
@@ -143,7 +174,15 @@ const make = Effect.gen(function* () {
    */
   const notify =
     ({ projectId, fromSessionId, fromRunId }: NotifyRequest) =>
-    ({ toSessionId, body }: { readonly toSessionId: string; readonly body: string }) =>
+    ({
+      toSessionId,
+      body,
+      delivery,
+    }: {
+      readonly toSessionId: string;
+      readonly body: string;
+      readonly delivery: DispatchDelivery;
+    }) =>
       Effect.gen(function* () {
         const target = yield* stored(targetOf(toSessionId));
         if (Option.isNone(target))
@@ -158,21 +197,34 @@ const make = Effect.gen(function* () {
           );
         if (toSessionId === fromSessionId) return yield* rejectTarget("self_target", toSessionId);
         if (report !== 0) return yield* rejectTarget("report_target", toSessionId);
-        const payload = { projectId, fromSessionId, fromRunId, body };
+        const chain = yield* chainOf(fromSessionId);
+        // Waking a conversation the chain already went through would close a loop: the message is
+        // left for its next run instead.
+        const wakes = delivery === "wake" && !chain.includes(toSessionId);
+        // Every message carries the chain, waking or not: the target's next run acts on it.
+        const payload = { projectId, fromSessionId, fromRunId, body, path: chain };
         const entry = yield* fromNotifications(
           notifications.put({
             sessionId: toSessionId,
             sender: "conversation",
-            delivery: "next_run",
+            delivery: wakes ? "wake" : "next_run",
             payload,
           }),
         );
         // `put` returns a row of any sender; this one carries what was just put.
-        return toDispatch({ ...entry, sender: "conversation", payload });
+        return {
+          dispatch: toDispatch({ ...entry, sender: "conversation", payload }),
+          /** The wake was lowered to the next run because it would close a loop. */
+          loop: delivery === "wake" && !wakes,
+        };
       });
 
   return {
     notify,
+
+    /** Whether a wake from `fromSessionId` to `toSessionId` would close a loop of wakes. */
+    closesLoop: (fromSessionId: string, toSessionId: string) =>
+      Effect.map(chainOf(fromSessionId), (chain) => chain.includes(toSessionId)),
 
     /** The dispatches of a conversation that still wait, oldest first. */
     pending: (toSessionId: string) =>
@@ -233,12 +285,13 @@ const make = Effect.gen(function* () {
       return runTool({
         ...notifySessionSpec,
         handler: ({ toSession, body }) =>
-          Effect.mapError(
-            dispatch({
-              toSessionId: toSession,
-              body: body.slice(0, maxDispatchBodyCharacters),
-            }),
-            (error) => refused(error),
+          dispatch({
+            toSessionId: toSession,
+            body: body.slice(0, maxDispatchBodyCharacters),
+            delivery: "next_run",
+          }).pipe(
+            Effect.map((left) => left.dispatch),
+            Effect.mapError(refused),
           ),
       });
     },

@@ -379,7 +379,7 @@ testAgent()(function (it) {
       yield* env.use(notifications.deliver(answered.id, "run-1", ["call-answered"]));
       // The tests of this block share the table: only this test's two conversations are looked at.
       expect(
-        (yield* env.use(notifications.waitingSessions("board"))).filter(
+        (yield* env.use(notifications.waitingSessions("board", "wake"))).filter(
           (sessionId) => sessionId === answered.id || sessionId === waiting.id,
         ),
       ).toEqual([waiting.id]);

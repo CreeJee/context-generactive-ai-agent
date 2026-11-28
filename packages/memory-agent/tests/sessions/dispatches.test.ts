@@ -1,6 +1,7 @@
 import { Effect, FileSystem, HashSet, Schema } from "effect";
 import { expect } from "vite-plus/test";
-import { Projects, SessionDispatch, SessionDispatches, Sessions } from "memory-agent";
+import { Nodes, Projects, SessionDispatch, SessionDispatches, Sessions } from "memory-agent";
+import type { DispatchDelivery } from "../../src/sessions/dispatches.ts";
 import { WorkTraceStore } from "../../src/work-trace/store.ts";
 import { callTool, failureCode } from "../support/run-tools.ts";
 import { sqlGet, sqlRun } from "../support/sql.ts";
@@ -19,7 +20,137 @@ const rowsFor = (toSessionId: string) =>
     toSessionId,
   );
 
+/** Three chat conversations of the test project that have left each other nothing yet. */
+const threeSessions = Effect.gen(function* () {
+  const env = yield* TestEnv;
+  const create = env.use(Effect.flatMap(Sessions, (sessions) => sessions.create(env.project.id)));
+  return { a: (yield* create).id, b: (yield* create).id, c: (yield* create).id };
+});
+
+/** One message from a conversation to another, left the way the tool leaves one. */
+const leave = Effect.fnUntraced(function* (
+  fromSessionId: string,
+  toSessionId: string,
+  delivery: DispatchDelivery,
+) {
+  const env = yield* TestEnv;
+  return yield* env.use(
+    Effect.flatMap(SessionDispatches, (dispatches) =>
+      dispatches.notify({ projectId: env.project.id, fromSessionId, fromRunId: "run-1" })({
+        toSessionId,
+        body: "hi",
+        delivery,
+      }),
+    ),
+  );
+});
+
+/** How the row of a dispatch was stored: its delivery and the chain it carries. */
+const storedAs = (id: string) =>
+  Effect.flatMap(
+    sqlGet(
+      "SELECT delivery, json_extract(payload, '$.path') AS path FROM orchestrator_notifications WHERE id = ?",
+      id,
+    ),
+    Schema.decodeUnknownEffect(
+      Schema.Struct({
+        delivery: Schema.String,
+        path: Schema.fromJsonString(Schema.Array(Schema.String)),
+      }),
+    ),
+  );
+
 testAgent()(function (it) {
+  it.effect("a wake carries the chain it went through", () =>
+    Effect.gen(function* () {
+      const { a, b } = yield* threeSessions;
+      const { dispatch, loop } = yield* leave(a, b, "wake");
+      expect({ delivery: dispatch.delivery, loop }).toEqual({ delivery: "wake", loop: false });
+      expect(yield* storedAs(dispatch.id)).toEqual({ delivery: "wake", path: [a] });
+    }),
+  );
+
+  it.effect("a wake back into the chain is left for the next run", () =>
+    Effect.gen(function* () {
+      const { a, b } = yield* threeSessions;
+      yield* leave(a, b, "wake");
+      const { dispatch, loop } = yield* leave(b, a, "wake");
+      expect({ delivery: dispatch.delivery, loop }).toEqual({ delivery: "next_run", loop: true });
+      expect(yield* storedAs(dispatch.id)).toEqual({
+        delivery: "next_run",
+        path: [a, b],
+      });
+    }),
+  );
+
+  it.effect("closesLoop tells a wake back into the chain before it is left", () =>
+    Effect.gen(function* () {
+      const env = yield* TestEnv;
+      const { a, b, c } = yield* threeSessions;
+      yield* leave(a, b, "wake");
+      yield* leave(b, a, "wake");
+      const dispatches = yield* env.use(SessionDispatches);
+      expect(yield* env.use(dispatches.closesLoop(b, a))).toBe(true);
+      expect(yield* env.use(dispatches.closesLoop(b, c))).toBe(false);
+    }),
+  );
+
+  it.effect("the chain passes through a third conversation", () =>
+    Effect.gen(function* () {
+      const { a, b, c } = yield* threeSessions;
+      yield* leave(a, b, "wake");
+      const onward = yield* leave(b, c, "wake");
+      expect(onward.loop).toBe(false);
+      expect(yield* storedAs(onward.dispatch.id)).toEqual({
+        delivery: "wake",
+        path: [a, b],
+      });
+      expect((yield* leave(c, a, "wake")).loop).toBe(true);
+      expect((yield* leave(c, b, "wake")).loop).toBe(true);
+    }),
+  );
+
+  it.effect("the user's turn in a conversation ends its chain", () =>
+    Effect.gen(function* () {
+      const env = yield* TestEnv;
+      const { a, b } = yield* threeSessions;
+      yield* leave(a, b, "wake");
+      // The two tables' times are compared as text, so the user's turn gets a millisecond of its own.
+      yield* Effect.sleep("5 millis");
+      yield* env.use(
+        Effect.flatMap(Nodes, (nodes) =>
+          nodes.append({
+            projectId: env.project.id,
+            sessionId: b,
+            kind: "user",
+            text: "이어서 해 줘.",
+          }),
+        ),
+      );
+      yield* Effect.sleep("5 millis");
+      const { dispatch, loop } = yield* leave(b, a, "wake");
+      expect({ delivery: dispatch.delivery, loop }).toEqual({ delivery: "wake", loop: false });
+      expect(yield* storedAs(dispatch.id)).toEqual({ delivery: "wake", path: [b] });
+    }),
+  );
+
+  it.effect("a message that wakes nothing is part of the chain too", () =>
+    Effect.gen(function* () {
+      const { a, b } = yield* threeSessions;
+      const plain = yield* leave(a, b, "next_run");
+      expect(yield* storedAs(plain.dispatch.id)).toEqual({
+        delivery: "next_run",
+        path: [a],
+      });
+      expect((yield* leave(b, a, "wake")).loop).toBe(true);
+      // A wake lowered to the next run keeps its sender in the chain of the one it was left for.
+      const { a: first, b: second } = yield* threeSessions;
+      yield* leave(first, second, "wake");
+      expect((yield* leave(second, first, "wake")).loop).toBe(true);
+      expect((yield* leave(first, second, "wake")).loop).toBe(true);
+    }),
+  );
+
   it.effect("a call stores a waiting dispatch for a chat conversation of the project", () =>
     Effect.gen(function* () {
       const env = yield* TestEnv;

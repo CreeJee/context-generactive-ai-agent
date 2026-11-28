@@ -3114,7 +3114,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
   // loop calls the planner once per situation, so nothing else would.
   yield* Effect.forEach(
     yield* orchestratorNotifications
-      .waitingSessions("board")
+      .waitingSessions("board", "wake")
       .pipe(
         Effect.catch((error) =>
           Effect.as(logFailure("Waiting board calls unavailable")(error), []),

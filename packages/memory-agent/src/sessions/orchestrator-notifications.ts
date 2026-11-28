@@ -33,12 +33,17 @@ export type NotificationSender = typeof NotificationSender.Type;
 export const NotificationState = Schema.Literals(["waiting", "delivered"]);
 export type NotificationState = typeof NotificationState.Type;
 
-/** What another conversation of the same project left for this one. */
+/**
+ * What another conversation of the same project left for this one. `path` is the conversations the
+ * chain of messages went through to reach the sender, the sender last
+ * (`sessions/dispatches.ts`). A row stored before the chain was kept has none.
+ */
 export const ConversationMessage = Schema.Struct({
   projectId: Schema.String,
   fromSessionId: Schema.String,
   fromRunId: Schema.String,
   body: Schema.String,
+  path: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 export type ConversationMessage = typeof ConversationMessage.Type;
 
@@ -277,13 +282,13 @@ const make = Effect.gen(function* () {
         )
       LIMIT 1`,
   });
-  /** The conversations a waiting row of the sender is in. */
+  /** The conversations a waiting row of the sender with that delivery is in. */
   const waitingSessionRows = SqlSchema.findAll({
-    Request: NotificationSender,
+    Request: Schema.Struct({ sender: NotificationSender, delivery: MessageDelivery }),
     Result: Schema.Struct({ session_id: Schema.String }),
-    execute: (sender) => sql`
+    execute: ({ sender, delivery }) => sql`
       SELECT DISTINCT session_id FROM orchestrator_notifications
-      WHERE sender = ${sender} AND state = 'waiting'
+      WHERE sender = ${sender} AND delivery = ${delivery} AND state = 'waiting'
       ORDER BY session_id`,
   });
   const markDeliveredRows = SqlSchema.findAll({
@@ -355,11 +360,11 @@ const make = Effect.gen(function* () {
      */
     wakes: (sessionId: string) => Effect.map(wakingRow(sessionId), Option.isSome).pipe(stored),
 
-    /** The conversations that have a waiting row of `sender`. */
-    waitingSessions: (sender: NotificationSender) =>
-      Effect.map(waitingSessionRows(sender), (rows) => rows.map((row) => row.session_id)).pipe(
-        stored,
-      ),
+    /** The conversations that have a waiting row of `sender` to be handed over by `delivery`. */
+    waitingSessions: (sender: NotificationSender, delivery: MessageDelivery) =>
+      Effect.map(waitingSessionRows({ sender, delivery }), (rows) =>
+        rows.map((row) => row.session_id),
+      ).pipe(stored),
 
     /**
      * The conversation's waiting rows of the sender `sender` that its conversation does not tell
