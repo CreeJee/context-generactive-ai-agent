@@ -6,11 +6,11 @@
 
 ## Interface
 
-- `appQueryKeys` — 모든 React Query 키의 단일 정의. `root`(`["app"]`), `global.*`(auth, accountsRoot/accounts(provider), accountQuota(provider), imports, embedding, downloads, interpretation, imageSettings, kagi, conversation, recall, kanban, skillRouter, modelsRoot/models(provider)/endpointModels(account)(호환 `models` 키 아래), projects, hiddenProjects), `project.*`(root, sessions, mcp, agents, skills, decisions, boards, running, kanban), `session.*`(root, runState, queue, subagents, approvals, trace, traceTask(trace 키 아래), board, decisions, kanban)
+- `appQueryKeys` — 모든 React Query 키의 단일 정의. `root`(`["app"]`), `global.*`(auth, accountsRoot/accounts(provider), accountQuota(provider), imports, embedding, downloads, interpretation, imageSettings, kagi, conversation, recall, kanban, skillRouter, modelsRoot/models(provider)/endpointModels(account)(호환 `models` 키 아래), projects, hiddenProjects), `project.*`(root, sessions, mcp, agents, skills, decisions, boards, running, kanban), `session.*`(root, runState, queue, notifications, subagents, approvals, trace, traceTask(trace 키 아래), board, decisions, kanban)
 - `AppQueryKey` — 쿼리 키 타입 `readonly unknown[]`
 - `globalQueries` — global 범위 `queryOptions` 팩토리: auth(60초 `refetchInterval`), accounts, compatibleAccounts(`compatibleQueryKey`+`compatibleClient.list`), accountQuota, projects, hiddenProjects, imports, embedding, downloads, interpretation, imageSettings, kagi, conversation, recall, kanban, skillRouter, models
 - `projectQueries` — project 범위 `queryOptions` 팩토리: sessions(active와 archived를 `Effect.all`로 함께 읽어 `{active, archived}` 반환), mcp, agents, skills, decisions, boards, running, kanban
-- `sessionQueries` — session 범위 `queryOptions` 팩토리: runState, queue, subagents, approvals, trace, traceTask, board, decisions, kanban
+- `sessionQueries` — session 범위 `queryOptions` 팩토리: runState, queue, notifications(기다리는 알림, staleTime 0), subagents, approvals, trace, traceTask, board, decisions, kanban
 - `useAuthQuery` / `useCompatibleAccountsQuery` / `useProjectsQuery` / `useHiddenProjectsQuery` / `useImageSettingsQuery` — global 범위의 일반 `useQuery` 훅
 - `useAccountsQuery` / `useAccountQuotaQuery` / `useModelsQuery` — `(provider, enabled)` 형태의 global 훅. `Function.dual(2, ...)`로 data-last `(enabled)(provider)` 호출도 지원한다
 - `useCatalogQuery(target | null)` — 구독 공급자나 호환 계정 하나(`CatalogTarget`)의 모델 목록. 호환 계정은 선택된 계정과 상관없이 그 계정의 목록을 `endpointModels(account)` 키로 읽는다. null이면 읽지 않는다
@@ -25,7 +25,7 @@
 - `useSuspenseMcpQuery` / `useSuspenseAgentsQuery` / `useSuspenseSkillsQuery` / `useSuspenseProjectKanbanQuery` — project 범위 Suspense 훅
 - `usableAgents(overview)` — `api.externalAgents` 결과에서 shadowed가 아니고 `AgentTrustState`가 `trusted`인 agent의 이름만 고른다
 - `useRunStateQuery` — session run-state 훅. `Function.dual(2)`으로 data-first와 data-last `(sessionId)(projectId)` 호출을 지원한다
-- `useQueueQuery` / `useSubagentsQuery` / `useApprovalsQuery` / `useBoardQuery` / `useDecisionsQuery` / `useKanbanQuery` / `useSessionTraceQuery` — `Function.dual(2)` session 훅. `(projectId, sessionId)` 또는 `(sessionId)(projectId)`로 호출한다
+- `useQueueQuery` / `useWaitingNotificationsQuery` / `useSubagentsQuery` / `useApprovalsQuery` / `useBoardQuery` / `useDecisionsQuery` / `useKanbanQuery` / `useSessionTraceQuery` — `Function.dual(2)` session 훅. `(projectId, sessionId)` 또는 `(sessionId)(projectId)`로 호출한다
 - `useSessionTraceTaskQuery` — `Function.dual(3)` session 훅. 작업 하나의 상세를 읽고, taskId가 null이면 비활성화한다
 - `QuerySection` — `QueryErrorResetBoundary`, 내부 `SectionErrorBoundary`, `Suspense`(Spinner fallback)로 감싸 실패나 로딩을 설정 섹션 안에 가두는 React 컴포넌트. '다시 시도' 버튼이 query reset과 오류 상태 초기화를 함께 한다
 - 문구 — 쓰이는 자리에 Lingui 메시지(`<Trans>`, `` t`…` ``, `msg`)로 쓴다. `app/locales/ko.po`로 추출되고 `lint/wording`이 검사한다.
@@ -47,7 +47,7 @@
 
 ## Side Effects
 
-- 네트워크: queryFn이 `api.*`(auth, accounts, accountQuota, projects, hiddenProjects, imports, embedding, modelDownloads, interpretation, imageSettings, kagi, conversationSettings, recallSettings, kanbanSettings, skillRouterSettings, models, sessions, archivedSessions, mcpServers, externalAgents, skills, decisionInbox, projectBoards, projectKanban, sessionRunState, queue, subagents, relayedApprovals, workTrace, workTraceTask, board, decisions, kanban)와 `compatibleClient.list`로 백엔드를 읽는다
+- 네트워크: queryFn이 `api.*`(auth, accounts, accountQuota, projects, hiddenProjects, imports, embedding, modelDownloads, interpretation, imageSettings, kagi, conversationSettings, recallSettings, kanbanSettings, skillRouterSettings, models, sessions, archivedSessions, mcpServers, externalAgents, skills, decisionInbox, projectBoards, projectKanban, sessionRunState, queue, waitingNotifications, subagents, relayedApprovals, workTrace, workTraceTask, board, decisions, kanban)와 `compatibleClient.list`로 백엔드를 읽는다
 - 타이머: `globalQueries.auth`는 `refetchInterval: 60_000`으로 60초마다 다시 요청한다
 - React Query 캐시: 훅이 쿼리 결과를 QueryClient 캐시에 읽고 쓴다
 - `QuerySection`의 '다시 시도' 버튼은 `QueryErrorResetBoundary`의 reset으로 실패한 쿼리를 다시 시도하게 한다

@@ -11,7 +11,7 @@
 - `makeAppEvents` — DB 없이 세션→프로젝트 조회가 항상 null인 `Effect.Effect<AppEventsApi>` (publishSession은 항상 null 반환)
 - `AppChangedEvent` / `AppReadyEvent` / `AppHeartbeatEvent` / `AppEventFrame` — 브라우저도 쓰는 `contracts.ts`의 Schema. `AppChangedEvent`는 `scope`("session"|"project"|"global")로 구분되는 판별 유니온이고 각 변형은 `topic`과 `revision`을 포함한다. `AppEventFrame`은 SSE 이벤트 하나(`ready`, `id`가 revision인 `changed`, `heartbeat`)
 - `AppEventInput` — `AppChangedEvent`에서 `revision`을 뺀 publish 입력 유니온
-- `SessionEventTopic` — "all"|"run-state"|"queue"|"subagents"|"relayed-approvals" (`contracts.ts`, 아래 둘도 같다)
+- `SessionEventTopic` — "all"|"run-state"|"queue"|"subagents"|"relayed-approvals"|"notifications" (`contracts.ts`, 아래 둘도 같다)
 - `ProjectEventTopic` — "all"|"sessions"
 - `GlobalEventTopic` — "all"|"auth"|"imports"|"embedding"|"projects"|"kanban"|"skillRouter"|"improvementModel"
 - `AppEventsApi.publishSession` — 세션의 projectId를 조회해 세션 이벤트 발행. 세션을 모르면 null
