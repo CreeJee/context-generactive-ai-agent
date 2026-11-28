@@ -55,6 +55,50 @@ key는 검토자가 코드에서 읽는 글이다. 그래서 key와 값을 따�
   `fix(code): 프로그램의 코드에 적힌 key를 구문 tree에서 읽는다`.
 - STOP: `acorn-walk`의 type으로 `any`·`unknown` 없이 쓸 수 없으면 멈추고 보고한다.
 
+## 고친 것 2 (2026-11-28, 검토 뒤에 사용자가 정했다. 본문·"고친 것"과 다르면 이 절이 이긴다)
+
+사용자가 정했다: 파서를 `acorn`에서 `oxc-parser`로 바꾼다. 이유는 오류를 throw가 아니라 값(`errors`)으로 주는
+것이 이 프로젝트의 typed error 기조에 맞아서다. 속도는 이유가 아니다(3KB 프로그램에서 acorn 0.09ms,
+oxc-parser 0.18ms). 무엇을 "적힌 것"으로 세는지는 그대로다. branch `t3/reviewed-tools-in-programs`의
+`d59c64d7` 위에 commit 하나를 더한다: `refactor(code): 프로그램의 코드를 oxc-parser로 읽는다`.
+
+- **의존성**: catalog와 `packages/memory-agent/package.json`에서 `acorn`·`acorn-walk`를 빼고 `oxc-parser`를
+  더한다. 버전은 lockfile에 이미 있는 `0.148.0`이다(다른 버전을 새로 받지 않는다).
+- **불러오기**: `oxc-parser`는 플랫폼별 native addon이라 정적 import하지 않는다.
+  `packages/memory-agent/src/runtime/resources.ts`의 `RuntimePackages`에 `"oxc-parser"`를 더하고
+  `requireRuntime("oxc-parser")`로 부른다(`sharp`·`@napi-rs/keyring`이 본보기). 그 패키지를 밖에 두는 설정
+  (앱 서버 build의 external. `sharp`가 적힌 자리를 `rg --hidden`으로 찾는다)과 실행 파일 묶기
+  (`apps/agent/scripts/package.ts`의 runtime 패키지 목록과 `verifyNativeFiles`의 검사 한 줄:
+  `@oxc-parser` 아래에 `.node`가 있는가)에 더한다. 이 파일들이 In scope에 든다. 관련 README(`runtime/README.md`,
+  `packages/memory-agent/README.md:51`의 native 패키지 목록)도 고친다.
+- **읽기**: `parseSync("program.js", text, { sourceType: "script" })`로 sucrase가 낸 글을 읽는다(TS를 직접 읽지
+  않는다: 도는 글을 읽어야 한다). **`errors`가 하나라도 있으면 아무것도 적히지 않은 것이다**(oxc는 오류가
+  있어도 일부 tree를 준다. 그 tree를 쓰면 안 된다). tree는 `oxc-parser`의 `Visitor`로 돈다
+  (`Literal`·`TemplateLiteral`·`ObjectExpression`. node의 모양은 ESTree라 지금의 검사를 그대로 옮긴다).
+  type은 `oxc-parser`가 내보낸 것을 쓴다(`any`·`unknown` 없이).
+- **Effect**: `requireRuntime`이 Effect라 `writtenIn`도 Effect가 된다. 실패는 tagged error 둘로 가른다(이름은
+  실행자가 정한다): 파서를 불러오지 못함, 코드를 읽지 못함(sucrase의 throw와 oxc의 `errors`).
+  - `run_code`는 `named(code)`가 비어 있으면 코드를 parse하지 않는다(파서가 필요 없다. 그런 프로그램은 파서가
+    없는 기계에서도 지금처럼 돈다).
+  - 검토 대상 도구의 이름을 적은 프로그램에서 파서를 불러오지 못하면 `run_code`가 돌지 않고 `ToolFailed`로
+    실패한다(code는 실행자가 정한다. 예: `code_reader_unavailable`). 조용히 "아무것도 적히지 않음"으로 두지
+    않는다: 모델이 `not_reviewed`를 보고 값을 고쳐 다시 시도하게 되기 때문이다.
+  - 코드를 읽지 못한 것(문법 오류)은 지금처럼 "아무것도 적히지 않음"이다. 프로그램은 어차피 sandbox에서
+    문법 오류로 끝난다.
+  - ts 스킬(`codeSkills`)은 파서를 부르지 않는다(지금처럼 빈 `Written`).
+- **테스트**: `tests/written-strings.test.ts`의 경우는 모두 그대로 서야 한다(Effect로 바뀐 만큼만 고친다).
+  더한다: 문법이 틀린 코드는 아무것도 적히지 않음(oxc가 일부 tree를 주는 코드로. 예: `return await x({ a: );`).
+  그 밖의 테스트(`code-tool`, `program-review`)는 뜻을 바꾸지 않는다.
+- **문서**: `src/code/README.md`, `tools/README.md`, `docs/decisions.md`의 044 항목에서 acorn·acorn-walk를
+  oxc-parser로 고치고, 결정 항목에 "파서: 오류를 값으로 주는 oxc-parser. runtime 패키지로 부른다"를 적는다.
+- **검사**: 두 typecheck, 루트 `vp lint`, 고른 테스트(`tests/written-strings.test.ts tests/code-tool.test.ts
+  tests/code-skills.test.ts tests/code-sandbox.test.ts tests/permission tests/tool-effects.test.ts`),
+  `tests/golden` 뒤 `tests/model/requests.test.ts`. `rg -n "acorn" packages apps pnpm-workspace.yaml -g
+  '!node_modules'`가 아무것도 찍지 않는다(lockfile에는 다른 패키지의 것으로 남을 수 있다). 실행 파일 묶기
+  (`package.ts`)는 돌리지 않는다. 대신 그 script의 typecheck가 지나는지 본다.
+- **STOP**: `oxc-parser`의 type으로 `any`·`unknown` 없이 쓸 수 없을 때. `requireRuntime("oxc-parser")`가
+  checkout에서 addon을 찾지 못할 때. 앱 서버 build의 external 설정이 어디인지 찾지 못할 때.
+
 ## Why this matters
 
 모델은 `run_code` 도구로 TypeScript 프로그램을 돌린다. 프로그램은 그 run의 도구를 `external_<도구 이름>(input)`
