@@ -25,6 +25,7 @@ function renderPlanComposer() {
         slashContext={{ agents: [], models: [], efforts: [], skills: [] }}
         draftImages={draftImages}
         queueItems={[]}
+        waitingNotifications={[]}
         imageSettings={null}
         imageIntent={false}
         onToggleImageIntent={() => {}}

@@ -85,7 +85,7 @@ import {
   useDeleteTraceTaskMutation,
   useResumeTraceTaskMutation,
 } from "../queries/mutations/session";
-import { useKanbanQuery } from "../queries/session";
+import { useKanbanQuery, useWaitingNotificationsQuery } from "../queries/session";
 import { BoardTally, OpenBoardButton, WorkflowBoard } from "./board-panel";
 import {
   WorkflowArtifactPanel,
@@ -548,6 +548,7 @@ function ChatPanel({
   useEffect(() => setLiveContext(null), [run.context]);
   const context = liveContext ?? run.context;
   const queue = useMessageQueue(sessionId, generating);
+  const waitingNotifications = useWaitingNotificationsQuery(projectId, sessionId).data?.items ?? [];
   const delegated = useDelegatedWork(sessionId, generating).state;
   // What Stop ends: a run, this page's or one it does not read, and work delegated from it.
   const stoppable =
@@ -1146,6 +1147,7 @@ function ChatPanel({
             slashContext={slash.context}
             draftImages={draftImages}
             queueItems={queue.items}
+            waitingNotifications={waitingNotifications}
             imageSettings={media.settings}
             imageIntent={media.intent}
             onToggleImageIntent={media.toggleIntent}

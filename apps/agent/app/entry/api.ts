@@ -108,6 +108,7 @@ import {
   type UncertainRun,
   type UncertainTool,
   type UserMessageDelivery,
+  type WaitingNotification,
 } from "memory-agent/definitions";
 
 /** What the page asks of one conversation, as `/api/sessions/:session` reads it. */
@@ -227,6 +228,7 @@ export type {
   ProviderId,
   QueuedMessage,
   QueueSnapshot,
+  WaitingNotification,
   Session,
   SessionRunState,
   SkillCatalog,
@@ -712,6 +714,8 @@ export const api = {
     ),
 
   queue: (session: string) => appCall((client) => client.sessions.queue({ params: { session } })),
+  waitingNotifications: (session: string) =>
+    appCall((client) => client.sessions.notifications({ params: { session } })),
   enqueue: (
     session: string,
     payload: { text: string; attachmentIds: readonly string[]; delivery: UserMessageDelivery },

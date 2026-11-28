@@ -23,6 +23,18 @@ describe("hierarchical app query keys", () => {
     ).not.toContainEqual(appQueryKeys.session.queue("p1", "s2"));
   });
 
+  test("refreshes the waiting notifications with what can add or deliver one", () => {
+    const notifications = appQueryKeys.session.notifications("p1", "s1");
+    const changed = (topic: "notifications" | "subagents" | "run-state") =>
+      invalidationKeys({ scope: "session", projectId: "p1", sessionId: "s1", topic, revision: 1 });
+    expect(changed("notifications")).toEqual([notifications]);
+    expect(changed("subagents")).toEqual([
+      appQueryKeys.session.subagents("p1", "s1"),
+      notifications,
+    ]);
+    expect(changed("run-state")).toContainEqual(notifications);
+  });
+
   test("uses scope roots for broad invalidation", () => {
     expect(
       invalidationKeys({

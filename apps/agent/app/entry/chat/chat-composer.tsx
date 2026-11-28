@@ -26,10 +26,17 @@ import { acceptedImageTypes, useDraftImages } from "./draft-images";
 import { DraftImageTray } from "./images";
 import { ComposerShortcuts, ComposerStatus, type ComposerMode } from "./composer-status";
 import { QueuePanel } from "./queue-panel";
+import { WaitingNotifications } from "./waiting-notifications";
 import { SlashPalette } from "./slash-palette";
 import { suggest, type SlashContext } from "./slash-commands";
 import { composerModeOf, modeLabels } from "./workflow-panel";
-import type { ImageFeatureStatus, QueuedMessage, UserMessageDelivery, WorkflowMove } from "../api";
+import type {
+  ImageFeatureStatus,
+  QueuedMessage,
+  UserMessageDelivery,
+  WaitingNotification,
+  WorkflowMove,
+} from "../api";
 import type { useRunState } from "../session/use-run-state";
 
 const workflowModes = ["chat", "goal"] as const satisfies readonly WorkflowMove[];
@@ -56,6 +63,7 @@ export function ChatComposer({
   slashContext,
   draftImages,
   queueItems,
+  waitingNotifications,
   imageSettings,
   imageIntent,
   onToggleImageIntent,
@@ -87,6 +95,8 @@ export function ChatComposer({
   slashContext: SlashContext;
   draftImages: ReturnType<typeof useDraftImages>;
   queueItems: readonly QueuedMessage[];
+  /** What the app tells the model with the next answer; hidden while a run answers. */
+  waitingNotifications: readonly WaitingNotification[];
   imageSettings: ImageFeatureStatus | null;
   imageIntent: boolean;
   onToggleImageIntent: () => void;
@@ -198,6 +208,7 @@ export function ChatComposer({
           </div>
         )}
         <PromptInput editing={editingId !== null}>
+          {!generating && <WaitingNotifications items={waitingNotifications} />}
           <QueuePanel
             items={queueItems}
             editingId={editingId}

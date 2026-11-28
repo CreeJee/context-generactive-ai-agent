@@ -35,10 +35,17 @@ export function invalidationKeys(event: AppChangedEvent): readonly AppQueryKey[]
       appQueryKeys.project.decisions(event.projectId),
       appQueryKeys.project.boards(event.projectId),
       appQueryKeys.session.kanban(event.projectId, event.sessionId),
+      appQueryKeys.session.notifications(event.projectId, event.sessionId),
     ];
   if (event.topic === "queue")
     return [appQueryKeys.session.queue(event.projectId, event.sessionId)];
+  // A subagent task's status change waits as a notification.
   if (event.topic === "subagents")
-    return [appQueryKeys.session.subagents(event.projectId, event.sessionId)];
+    return [
+      appQueryKeys.session.subagents(event.projectId, event.sessionId),
+      appQueryKeys.session.notifications(event.projectId, event.sessionId),
+    ];
+  if (event.topic === "notifications")
+    return [appQueryKeys.session.notifications(event.projectId, event.sessionId)];
   return [appQueryKeys.session.approvals(event.projectId, event.sessionId)];
 }

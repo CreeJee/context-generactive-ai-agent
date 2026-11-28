@@ -15,6 +15,12 @@ export const sessionQueries = {
       queryKey: appQueryKeys.session.queue(projectId, sessionId),
       queryFn: () => api.queue(sessionId),
     }),
+  notifications: (projectId: string, sessionId: string) =>
+    queryOptions({
+      queryKey: appQueryKeys.session.notifications(projectId, sessionId),
+      queryFn: () => api.waitingNotifications(sessionId),
+      staleTime: 0,
+    }),
   subagents: (projectId: string, sessionId: string) =>
     queryOptions({
       queryKey: appQueryKeys.session.subagents(projectId, sessionId),
@@ -71,6 +77,14 @@ const useQueueQueryBody = (projectId: string, sessionId: string) =>
 export const useQueueQuery: {
   (sessionId: string): (projectId: string) => ReturnType<typeof useQueueQueryBody>;
 } & typeof useQueueQueryBody = EffectFunction.dual(2, useQueueQueryBody);
+const useWaitingNotificationsQueryBody = (projectId: string, sessionId: string) =>
+  useQuery(sessionQueries.notifications(projectId, sessionId));
+export const useWaitingNotificationsQuery: {
+  (sessionId: string): (projectId: string) => ReturnType<typeof useWaitingNotificationsQueryBody>;
+} & typeof useWaitingNotificationsQueryBody = EffectFunction.dual(
+  2,
+  useWaitingNotificationsQueryBody,
+);
 const useSubagentsQueryBody = (projectId: string, sessionId: string) =>
   useQuery(sessionQueries.subagents(projectId, sessionId));
 export const useSubagentsQuery: {
