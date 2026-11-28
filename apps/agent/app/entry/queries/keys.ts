@@ -47,6 +47,8 @@ export const appQueryKeys = {
       [...appQueryKeys.session.root(projectId, sessionId), "run-state"] as const,
     queue: (projectId: string, sessionId: string) =>
       [...appQueryKeys.session.root(projectId, sessionId), "queue"] as const,
+    notifications: (projectId: string, sessionId: string) =>
+      [...appQueryKeys.session.root(projectId, sessionId), "notifications"] as const,
     subagents: (projectId: string, sessionId: string) =>
       [...appQueryKeys.session.root(projectId, sessionId), "subagents"] as const,
     approvals: (projectId: string, sessionId: string) =>

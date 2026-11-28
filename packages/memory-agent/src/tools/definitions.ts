@@ -63,6 +63,10 @@ export {
   type QueueSnapshot,
   UserMessageDelivery,
 } from "../queue/queue-state.ts";
+export {
+  type WaitingNotification,
+  type WaitingNotifications,
+} from "../sessions/waiting-notifications.ts";
 
 /** Skill names as the Agent Skills format spells them: lowercase words joined by hyphens. */
 const SkillName = Schema.String.check(

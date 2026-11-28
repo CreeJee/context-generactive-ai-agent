@@ -465,6 +465,7 @@ export {
   type QueuedMessage,
   UserMessageDelivery,
 } from "./queue/queue-state.ts";
+export { WaitingNotification, WaitingNotifications } from "./sessions/waiting-notifications.ts";
 export {
   DispatchStoreFailed,
   maxDispatchBodyCharacters,

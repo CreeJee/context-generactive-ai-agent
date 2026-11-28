@@ -29,6 +29,7 @@
 - `WorkflowRows` / `WorkflowRow` — 워크플로 바의 제목 달린 한 줄 목록과 그 줄이다. 줄은 24px 한 줄로 잘리고 전체 글은 `title`에 둔다. `render`로 링크가 되면 hover가 표시된다
 - `WorkflowArtifactPanel` / `stageLabels` / `modeLabels` / `composerModeOf` / `workflowModeLabel` / `goalStatusLabels` / `planStatusLabels` — 입력창 위의 워크플로 바와 라벨 표. 접으면 한 줄로 단계(계획 중·실행 중·완료), Goal 문장, 보드 수치와 다음 동작(승인하고 실행, 일시 중지된 Goal의 계속, 보드)을 보이고, 서버 알림은 그 아래 한 줄씩 붙는다. 펼치면 안내, Goal·Plan 요약, 보드, Plan의 열린 질문과 위험을 제 높이(최대 24rem·40dvh) 안에서 스크롤하고, 바닥에 Plan 수정·일시 중지·중단을 둔다. 승인 전 Plan은 펼친 채로 열리고 Plan 버전이 바뀌면 다시 펼친다. 펼침 영역은 접혀도 마운트된 채라 동작 버튼이 늘 있다
 - `DecisionPrompt` / `describeDecision` — 결정 요청 프롬프트와 `DecisionKind` 설명
+- `WaitingNotifications` (`waiting-notifications.tsx`) — 입력창 위, `QueuePanel` 바로 위에 놓이는 읽기 전용 목록이다. 앱이 모델에게 다음 답과 함께 전할 알림 가운데 대화에 아직 들어가지 않은 것을 보인다. 접힌 줄은 "다음 답에 함께 전할 알림 N개"이고, 누르면 줄마다 아이콘, 보낸 쪽, 요약, 작업의 상태 낱말이 보인다. 항목이 없으면 그리지 않고, `ChatComposer`는 `generating`이면 그리지 않는다. 지우기는 없다
 - `WorkTracePanel` / `QueuePanel` / `SubagentPanel` — 작업 추적, 메시지 대기열, 하위 에이전트 패널. `WorkTracePanel`의 여는 버튼은 `ChatHeader` 안에 놓이고 Sheet는 portal로 나간다. `WorkTracePanel`은 열린 대화에서 진행 중인 작업(칸반 카드 실행과 하위 에이전트)만 목록에 두고, 고른 작업은 끝난 뒤에도 상세를 그대로 보인다. 지난 기록 보기는 없다
 - `BackgroundTaskIndicator` — 입력창 아래 상태줄 왼쪽(컨텍스트 표시 반대편)의 `백그라운드 N개`. 누르면 팝오버로 현재 세션의 실행 중 백그라운드 작업 목록(종류, 경과 시간)을 보여 준다. 목록은 run-state의 `background`에서 읽는다
 - 문구 — 채팅 화면의 문구는 쓰이는 자리에 Lingui 메시지(`<Trans>`, `` t`…` ``, `msg`)로 쓴다. `app/locales/ko.po`로 추출되고 `lint/wording`이 검사한다

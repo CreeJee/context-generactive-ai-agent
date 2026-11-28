@@ -239,6 +239,7 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
           }),
         ),
       queue: ({ params: { session } }) => refusalsOnly(chat.queued(session)),
+      notifications: ({ params: { session } }) => refusalsOnly(chat.waitingNotifications(session)),
       enqueue: ({ params: { session }, payload }) =>
         refusalsOnly(chat.enqueue(session, payload)).pipe(
           Effect.tap(() => events.publishSession(session, "queue")),

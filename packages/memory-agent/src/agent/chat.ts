@@ -82,7 +82,11 @@ import { Projects, type Project } from "../projects/projects.ts";
 import { type GateBinding, PermissionGate } from "../permissions/gate.ts";
 import { Sessions } from "../sessions/sessions.ts";
 import { SessionDispatches } from "../sessions/dispatches.ts";
-import { OrchestratorNotifications } from "../sessions/orchestrator-notifications.ts";
+import {
+  OrchestratorNotifications,
+  type NotificationEntry,
+} from "../sessions/orchestrator-notifications.ts";
+import type { WaitingNotification } from "../sessions/waiting-notifications.ts";
 import { ApprovedTools } from "../tools/approved.ts";
 import { CodeTools } from "../tools/code.ts";
 import { gatedToolNames, runCommandSpec } from "../tools/definitions.ts";
@@ -216,6 +220,7 @@ import {
   type TraceEventsLost,
   type TraceStreamEvent,
   type TraceTaskDetail,
+  type TraceTaskView,
 } from "../work-trace/contracts.ts";
 import { BackgroundTasks, type BackgroundBinding } from "../tools/background.ts";
 import { AppEvents } from "../events/app-events.ts";
@@ -1172,6 +1177,58 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
       });
     });
 
+  /**
+   * A waiting row as the page shows it. `tasks` is the conversation's Work Trace, where the title
+   * of a task whose status changed is found.
+   */
+  const waitingNotification =
+    (tasks: ReadonlyArray<TraceTaskView>) => (entry: NotificationEntry) => {
+      const { id, createdAt, delivery } = entry;
+      if (entry.sender === "conversation") {
+        const { fromSessionId, body } = entry.payload;
+        return sessions.get(fromSessionId).pipe(
+          Effect.map((from) => from.title),
+          // The conversation that left the message no longer exists.
+          Effect.catchTag("SessionNotFound", () => Effect.succeed(null)),
+          Effect.map((fromTitle): WaitingNotification => ({
+            _tag: "Conversation",
+            id,
+            createdAt,
+            fromSessionId,
+            fromTitle,
+            body,
+            delivery,
+          })),
+        );
+      }
+      if (entry.sender === "board")
+        return Effect.succeed<WaitingNotification>({
+          _tag: "BoardCall",
+          id,
+          createdAt,
+          reasons: entry.payload.reasons,
+        });
+      const { payload } = entry;
+      return Effect.succeed<WaitingNotification>(
+        payload._tag === "BackgroundEnd"
+          ? {
+              _tag: "BackgroundEnd",
+              id,
+              createdAt,
+              title: payload.title,
+              kind: payload.kind,
+              status: payload.status,
+            }
+          : {
+              _tag: "TaskStatus",
+              id,
+              createdAt,
+              taskTitle: tasks.find((task) => task.id === payload.taskId)?.title ?? null,
+              kind: payload.kind,
+            },
+      );
+    };
+
   const api = {
     /** The conversation's Work Trace tree; the page shows its running tasks. */
     traceTree: (sessionId: string) =>
@@ -2068,6 +2125,8 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
             fromRunId: runId,
             needsApproval,
             wake: (toSessionId) => Effect.asVoid(wakeNotifications(toSessionId)),
+            left: (toSessionId) =>
+              Effect.asVoid(events.publishSession(toSessionId, "notifications")),
           });
         const allSharedTools = redactor.withHiddenResults([
           ...memoryTools.toolsFor(answers, memoryScope, Effect.map(linked, readableSessions)),
@@ -2803,6 +2862,32 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         yield* sessions.get(sessionId);
         const last = yield* lastRun(sessionId);
         return yield* queue.snapshot(sessionId, last?.runId ?? null);
+      }).pipe(Effect.catchTag("SessionNotFound", unknownSession)),
+
+    /**
+     * The orchestrator's notifications that wait for the conversation's next answer: the waiting
+     * rows its saved conversation does not tell yet. A call of a board the conversation no longer
+     * runs is left out.
+     */
+    waitingNotifications: (sessionId: string) =>
+      Effect.gen(function* () {
+        yield* sessions.get(sessionId);
+        const waiting = yield* orchestratorNotifications.pending(sessionId);
+        if (waiting.length === 0) return { items: [] };
+        const { told } = toldIn(yield* runStore.thread(sessionId));
+        const goalInstanceId = yield* workflows.goalInstanceId(sessionId);
+        const untold = waiting.filter(
+          (entry) =>
+            !HashSet.has(told, entry.id) &&
+            (entry.sender !== "board" || entry.payload.goalInstanceId === goalInstanceId),
+        );
+        // The Work Trace is read only when a task's status change waits.
+        const tasks = untold.some(
+          (entry) => entry.sender === "task" && entry.payload._tag === "TaskStatus",
+        )
+          ? yield* workTrace.taskTree(sessionId)
+          : [];
+        return { items: yield* Effect.forEach(untold, waitingNotification(tasks)) };
       }).pipe(Effect.catchTag("SessionNotFound", unknownSession)),
 
     /**

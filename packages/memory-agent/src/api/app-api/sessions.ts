@@ -18,6 +18,7 @@ import {
   QueueSnapshot,
 } from "../../queue/queue-state.ts";
 import { Session } from "../../sessions/contracts.ts";
+import { WaitingNotifications } from "../../sessions/waiting-notifications.ts";
 import { SubagentView } from "../../subagents/subagent-state.ts";
 import {
   BoardEdit,
@@ -441,6 +442,12 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
     HttpApiEndpoint.get("queue", "/api/sessions/:session/queue", {
       params: session,
       success: QueueSnapshot,
+      error: UnknownSession,
+    }),
+    /** The orchestrator's notifications that wait for the conversation's next answer. */
+    HttpApiEndpoint.get("notifications", "/api/sessions/:session/notifications", {
+      params: session,
+      success: WaitingNotifications,
       error: UnknownSession,
     }),
     /**

@@ -14,6 +14,7 @@ const notifyToolFor = (projectId: string, sessionId: string) =>
       fromRunId: "run-1",
       needsApproval: false,
       wake: () => Effect.void,
+      left: () => Effect.void,
     }),
   );
 
