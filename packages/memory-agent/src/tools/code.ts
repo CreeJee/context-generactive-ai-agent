@@ -117,7 +117,7 @@ const describe = (names: readonly string[], reviewed: readonly string[]) =>
     "console.log lines come back with the result. The program reaches nothing else: no files, network, processes, imports or timers.",
     reviewed.length === 0
       ? ""
-      : `A program that names any of ${reviewed.map((name) => `external_${name}`).join(", ")} is reviewed before it runs, as a call of those tools is. In the program such a call runs only when the code writes every string of its input as a string literal without escapes (a value built or read while the program runs is refused; write a multi-line value as a template literal with real line breaks); the call then throws, and you call that tool yourself. A call that needs no review on its own (run_command with access "read") runs with any input.`,
+      : `A program that names any of ${reviewed.map((name) => `external_${name}`).join(", ")} is reviewed before it runs, as a call of those tools is. In the program such a call runs only when the code writes every string of its input as a string literal without escapes, and every key as a property name (a value built or read while the program runs is refused; write a multi-line value as a template literal with real line breaks); the call then throws, and you call that tool yourself. A call that needs no review on its own (run_command with access "read") runs with any input.`,
     names.length + reviewed.length === 0
       ? "No tool can be called from a program in this run."
       : `Available: ${[...names, ...reviewed].map((name) => `external_${name}`).join(", ")}.`,
