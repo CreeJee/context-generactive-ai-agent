@@ -88,6 +88,7 @@
     "@secretlint/profiler": "catalog:",
     "@secretlint/secretlint-rule-preset-recommend": "catalog:",
     "acorn": "catalog:",
+    "acorn-walk": "catalog:",
     "cross-spawn": "catalog:",
     "dayjs": "catalog:",
     "effect": "catalog:",

@@ -85,6 +85,7 @@ catalog:
   sucrase: 3.35.1
   # Reads the string literals of a program's code (packages/memory-agent/src/code/written-strings.ts).
   acorn: 8.19.0
+  acorn-walk: 8.3.5
   # Checks tool call arguments against the JSON Schema the model was sent, as TanStack did with the
   # same validator (packages/memory-agent/src/tools/input-repair.ts).
   "@cfworker/json-schema": 4.1.1

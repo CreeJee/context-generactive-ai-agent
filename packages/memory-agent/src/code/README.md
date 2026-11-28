@@ -19,7 +19,7 @@
 - `CodeEngineFailed` (`protocol.ts`) — worker가 QuickJS 엔진을 못 불러왔을 때의 `TaggedError`다. 원인은 worker 로그에만 남는다.
 - `Run` / `Reply` / `CodeRpcs` (`protocol.ts`) — `Rpc.make`와 `RpcGroup`이다. `Run`은 `stream: true`로 `RunEvent`를 흘리고, `Reply`는 `{ id, reply: CallReply }`로 호출 하나에 답한다.
 - `worker.ts` — export가 없는 worker thread 진입 모듈이다. `runtimeWorker("code-worker")`로 실행된다. 내부의 `handlers`(`CodeRpcs.toLayer`), `protocol`, `server`를 모듈 최상위에서 `runNativeEffect`로 실행한다.
-- `writtenStrings(code)` (`written-strings.ts`) — 프로그램의 코드에 적힌 문자열의 집합(`HashSet<string>`)이다. 프로그램이 도는 글(sucrase로 type을 지운 것)을 acorn으로 읽어, 따옴표 문자열 literal과 `${}`가 없는 template literal의 값을 모은다. escape가 든 literal, 주석과 type 자리의 글자, 이어 붙인 값은 세지 않는다. 문법이 틀린 코드는 빈 집합이다. `tools/code.ts`가 검토 대상 도구의 호출 인자를 이 집합과 견준다.
+- `writtenIn(code)` (`written-strings.ts`) — 프로그램의 코드에 적힌 것을 `Written { strings, keys }`(둘 다 `HashSet<string>`)로 준다. 프로그램이 도는 글(sucrase로 type을 지운 것)을 acorn으로 parse하고 acorn-walk로 구문 tree를 돈다. `strings`는 따옴표 문자열 literal과 `${}`가 없는 template literal의 값이다(따옴표로 쓴 key 포함). escape가 든 literal, 주석과 type 자리의 글자, 이어 붙인 값은 세지 않는다. `keys`는 object literal의 속성이 이름으로 적은 key다(`{ text: 1 }`, `{ text }`, method·getter의 이름). computed key, 숫자 key, 구조 분해와 class의 이름은 세지 않는다. 문법이 틀린 코드는 둘 다 비어 있다. `tools/code.ts`가 검토 대상 도구의 호출 인자를 이것과 견준다.
 - 하위 디렉터리 없음.
 
 ## Invariants
