@@ -53,6 +53,7 @@ export type { SubagentStatus, SubagentView } from "../subagents/subagent-state.t
 export { loopRetrySchedule, type LoopHealth } from "../runtime/loop-health.ts";
 export type { ProviderRetryView } from "../workflow/provider-retry.ts";
 export { ApprovalRequester, type RelayedApprovalView } from "../approvals/relayed-state.ts";
+export { type WaitingToolApproval } from "../approvals/waiting-approvals.ts";
 export {
   queueDeliveredEvent,
   NextDelivery,

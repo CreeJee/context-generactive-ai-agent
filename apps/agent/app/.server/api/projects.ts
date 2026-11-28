@@ -207,6 +207,8 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
             SchemaError: kanbanRefusal.SchemaError,
           }),
         ),
+      approvals: ({ params }) =>
+        withProject(params.project, () => Effect.orDie(chat.waitingApprovals(params.project))),
     });
   }),
 );

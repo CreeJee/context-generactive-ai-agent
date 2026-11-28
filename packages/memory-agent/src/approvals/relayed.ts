@@ -103,6 +103,18 @@ const make = (timeoutMs: number) =>
           })[0],
       );
 
+    const pendingOf = (sessionIds: ReadonlyArray<string>) =>
+      Effect.map(storage.pendingExecutions(relayedApprovalWorkflow), (executions) =>
+        executions
+          .flatMap((execution) => {
+            const decoded = Schema.decodeUnknownResult(RelayedApprovalPayload)(execution.payload);
+            return Result.isSuccess(decoded) && sessionIds.includes(decoded.success.sessionId)
+              ? [{ sessionId: decoded.success.sessionId, approval: payloadView(decoded.success) }]
+              : [];
+          })
+          .toSorted((left, right) => left.approval.createdAt - right.approval.createdAt),
+      );
+
     return {
       /**
        * Persists the approval wait as an Effect Workflow execution. Owner cancellation interrupts
@@ -157,16 +169,12 @@ const make = (timeoutMs: number) =>
         ),
 
       pending: (sessionId: string) =>
-        Effect.map(storage.pendingExecutions(relayedApprovalWorkflow), (executions) =>
-          executions
-            .flatMap((execution) => {
-              const decoded = Schema.decodeUnknownResult(RelayedApprovalPayload)(execution.payload);
-              return Result.isSuccess(decoded) && decoded.success.sessionId === sessionId
-                ? [payloadView(decoded.success)]
-                : [];
-            })
-            .toSorted((left, right) => left.createdAt - right.createdAt),
+        Effect.map(pendingOf([sessionId]), (requests) =>
+          requests.map((request) => request.approval),
         ),
+
+      /** The waiting requests of these conversations, oldest first, each with its conversation. */
+      pendingOf,
 
       /** False for a foreign, timed-out or unknown approval. Same-value duplicates are idempotent. */
       answer: (sessionId: string, approvalId: string, approved: boolean) =>

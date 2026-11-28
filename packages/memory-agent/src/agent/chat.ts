@@ -27,6 +27,7 @@ import {
   Effect,
   Exit,
   FileSystem,
+  Iterable,
   Layer,
   Match,
   Option,
@@ -102,6 +103,7 @@ import { repeatGuardHook } from "../tools/repeat-guard.ts";
 import { Subagents, subagentInstructions } from "../subagents/subagents.ts";
 import { RelayedApprovals } from "../approvals/relayed.ts";
 import { ApprovalRequester } from "../approvals/relayed-state.ts";
+import { WaitingToolApproval } from "../approvals/waiting-approvals.ts";
 import { ExternalAgents } from "../external-agents/agents.ts";
 import { MemorySearch } from "../memory/search.ts";
 import { MemoryTools, type MemoryToolScope } from "../tools/memory.ts";
@@ -2699,6 +2701,50 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
 
     /** The sessions, of every project, whose run is producing an answer now. */
     runningSessions: liveRuns.sessionIds,
+
+    /**
+     * The tool approvals that wait for the user in the project's unarchived conversations, oldest
+     * first: the conversation's own run stopped on them, or delegated work relayed them.
+     */
+    waitingApprovals: (projectId: string) =>
+      Effect.gen(function* () {
+        const listed = yield* sessions.list(projectId);
+        const titles = HashMap.fromIterable(
+          Iterable.map(listed, (session) => [session.id, session.title] as const),
+        );
+        const titleOf = (sessionId: string) => Option.getOrNull(HashMap.get(titles, sessionId));
+        const ids = listed.map((session) => session.id);
+        const asked = yield* runStore.pendingInterruptsOf(ids);
+        const conversations = Object.values(
+          EffectArray.groupBy(asked, (interrupt) => interrupt.runId),
+        ).map((ofRun) =>
+          WaitingToolApproval.cases.Conversation.make({
+            sessionId: ofRun[0].threadId,
+            sessionTitle: titleOf(ofRun[0].threadId),
+            runId: ofRun[0].runId,
+            requestedAt: Math.min(...ofRun.map((interrupt) => interrupt.requestedAt)),
+            toolNames: ofRun.map(({ payload }) =>
+              payload.reason === "tool_call"
+                ? payload.metadata.toolName
+                : payload.metadata.payload.toolName,
+            ),
+          }),
+        );
+        const relayedRequests = (yield* relayed.pendingOf(ids)).map(({ sessionId, approval }) =>
+          WaitingToolApproval.cases.Relayed.make({
+            sessionId,
+            sessionTitle: titleOf(sessionId),
+            approval,
+          }),
+        );
+        const askedAt = WaitingToolApproval.match({
+          Conversation: ({ requestedAt }) => requestedAt,
+          Relayed: ({ approval }) => approval.createdAt,
+        });
+        return [...conversations, ...relayedRequests].toSorted(
+          (left, right) => askedAt(left) - askedAt(right),
+        );
+      }),
 
     /**
      * What a page needs beyond the transcript: whether a run is producing and how the last one

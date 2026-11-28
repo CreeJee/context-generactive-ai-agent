@@ -1,5 +1,6 @@
 import { Schema } from "effect";
 import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/http-api";
+import { WaitingToolApproval } from "../../approvals/waiting-approvals.ts";
 import { AgentScope, ExternalAgentsOverview } from "../../external-agents/contracts.ts";
 import { DecisionInboxItem, ProtectedBranches } from "../../kanban/contracts.ts";
 import { McpOverview, McpScope, McpToolHint } from "../../mcp/contracts.ts";
@@ -244,6 +245,16 @@ export class ProjectsGroup extends HttpApiGroup.make("projects")
       params: project,
       success: Schema.Array(DecisionInboxItem),
       error: [UnknownProject, KanbanStorageFailed],
+    }),
+    /**
+     * The tool approvals that wait for the user in the project's unarchived conversations, oldest
+     * first. A run stopping on an approval is published as its session's `run-state`, a relayed
+     * request as `relayed-approvals`.
+     */
+    HttpApiEndpoint.get("approvals", "/api/projects/:project/approvals", {
+      params: project,
+      success: Schema.Array(WaitingToolApproval),
+      error: [UnknownProject],
     }),
   )
   .middleware(SameSite) {}
