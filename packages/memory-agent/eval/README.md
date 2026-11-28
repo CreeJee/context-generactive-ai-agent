@@ -10,6 +10,7 @@
 
 - `evaluateCompactionEffect` — legacy(10턴 합본 요약·원문 4턴)와 current(다시 계산할 때마다 이어 쓰는 세션 요약 하나·원문 2턴·제한된 retrieval) 압축 요청을 합성 대화(16/20/26턴)로 비교한다. 결과는 `CompactionEvaluation`이고, 실패 타입은 `CompactionFailed`다. (`compaction.ts`)
 - `evaluateCompaction` — `evaluateCompactionEffect`를 `Effect.runPromise`로 실행하는 native 명령 경계 함수다. (`compaction.ts`)
+- `model-compaction/` — 현행 compaction(`current`: `nextRequestHistory`·세션 요약·포인터)과 모델이 스스로 접는 compaction(`folds`: billion-context 방식. 메시지 id, `compress`로 범위를 그 자리의 요약 블록으로, `decompress`·`search_context`로 되찾기)을 대본 세션 하나(`workload.ts`, 36턴, 사실 10개와 정정 2개)로 견준다. 세션의 턴은 보내지 않고 요청을 재고, 각 설계가 모델에 시키는 일(요약, 접기)과 checkpoint의 질문만 실제 모델에 보낸다. 질문은 답의 식별자를 정규식으로 채점한다. 유료이며 사용자의 구독 sign-in(임시 DB에 `oauth_profiles` 행만 복사, 토큰은 keychain)을 쓴다. 진입점 `cli.ts`(`--provider`·`--model`·`--effort`·`--window`·`--turns`·`--checkpoints`·`--arms`·`--out`). 결과와 해석은 `plans/045-model-driven-compaction.md`.
 - `CompactionEvaluation` — 두 프로필의 평균 입력 토큰·cacheable prefix 비율·호출 수, 감소율, evidence reach·정정 반영률, retrieval 토큰, 5개 threshold boolean을 담는 결과 타입이다.
 - `evidenceNarrative` — `readStructuredEvidence` 결과 페이지들을 모든 필드와 원문을 보존한 서술형 문단으로 바꾼다. 내용 선택은 그대로 두고 표현만 바꾼다. (`evidence-narrative.ts`)
 - `pilotGuarded` — run의 구독 모델을 감싼다. provider에 가기 전에 모든 요청(요약·단일 호출 포함)을 `check`에 넘긴다. (`pilot-guard.ts`)
