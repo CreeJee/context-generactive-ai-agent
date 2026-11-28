@@ -23,6 +23,38 @@
 - **Category**: feature (권한: 프로그램 안의 호출도 검토를 거친다)
 - **Planned at**: commit `e610c33f`, 2026-11-28. 계획 043이 merge된 뒤 `c792d2de`에서 발췌와 줄 번호를 다시 맞췄다
 
+## 고친 것 (2026-11-28, 실행 중에 찾았다. 아래 본문과 다르면 이 절이 이긴다)
+
+실행자가 Step 2에서 찾았다: 본문의 `writtenStrings`는 문자열 literal만 세는데 `stringsIn`은 인자의 key도
+검사한다. 그래서 `external_write_outside_file({ text: "hi" })`의 key `text`(식별자)가 "적히지 않은 것"이 되어
+검토 대상 도구의 호출이 거의 모두 거절된다. Step 2-4의 2번(돈다)과 8번(만든 key는 거절)이 함께 설 수 없었다.
+
+사용자의 규칙("사전에 읽을 수 없는 값은 거절")에서 따라 나오는 답이다: object literal에 속성 이름으로 적힌
+key는 검토자가 코드에서 읽는 글이다. 그래서 key와 값을 따로 견준다.
+
+- **값**: 지금처럼 escape가 없는 문자열 literal과 `${}` 없는 template literal만 적힌 것이다.
+- **key**: object literal(`ObjectExpression`)의 속성 중 `computed`가 아닌 것의 이름이 적힌 것이다.
+  `{ text: … }`, 줄여 쓴 `{ text }`, method·getter의 이름이 든다. 따옴표로 쓴 key(`{ "text": … }`)는 문자열
+  literal이라 이미 든다. `{ [k]: … }`의 key는 그 값이 문자열 literal로 적혀 있을 때만 지난다. 숫자 key는 지나지
+  않는다.
+- 식별자 key의 이름은 값으로는 지나지 않는다(`{ text: 1 }`이 있다고 값 `"text"`가 지나지 않는다).
+- 구조 분해(`const { text } = x`), class의 member 이름, 다른 자리의 식별자는 key로 세지 않는다. 그래서 token이
+  아니라 구문 tree로 읽는다: `acorn`의 `parse`가 준 tree를 `acorn-walk`의 `simple`로 돈다
+  (`ObjectExpression`, `Literal`, `TemplateLiteral`). `acorn-walk`를 catalog와
+  `packages/memory-agent/package.json`에 더한다(In scope). 문자열 literal도 같은 tree에서 읽는다: `Literal`의
+  `value`가 string이고 `raw`의 따옴표 사이 글이 `value`와 같을 때, `TemplateLiteral`의 `expressions`가 비었고
+  `quasis[0].value.cooked`가 `raw`와 같을 때. token의 `value`가 type에 없던 문제도 이것으로 사라진다.
+- `src/code/written-strings.ts`는 둘을 낸다: `writtenStrings(code)`(값)와 `writtenKeys(code)`(식별자 key의 이름.
+  문자열 literal은 여기에 넣지 않고 견줄 때 값의 집합과 합친다). 이름과 모양은 실행자가 정해도 된다. 한 번의
+  parse로 둘을 내는 함수 하나여도 된다.
+- `reviewedArguments`는 인자의 문자열 값을 값의 집합과, object의 key를 (key의 집합 ∪ 값의 집합)과 견준다.
+- 테스트: `tests/written-strings.test.ts`에 key의 경우(이름·줄여 쓴 것·따옴표·computed·구조 분해는 세지
+  않음·식별자 key의 이름이 값으로 지나지 않음)를 더한다. `tests/code-tool.test.ts`의 2번과 8번은 본문대로 둘 다
+  선다. 9번째로 "key로만 적힌 이름을 값으로 쓰면 거절"을 더한다.
+- Step 1의 commit은 이미 있다. 이 고침은 새 commit 하나로 Step 2의 commit 앞에 둔다:
+  `fix(code): 프로그램의 코드에 적힌 key를 구문 tree에서 읽는다`.
+- STOP: `acorn-walk`의 type으로 `any`·`unknown` 없이 쓸 수 없으면 멈추고 보고한다.
+
 ## Why this matters
 
 모델은 `run_code` 도구로 TypeScript 프로그램을 돌린다. 프로그램은 그 run의 도구를 `external_<도구 이름>(input)`
