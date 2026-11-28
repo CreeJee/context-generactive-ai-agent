@@ -16,7 +16,7 @@ import {
   type CodeSandboxFailed,
   type ProgramFunction,
 } from "../code/sandbox.ts";
-import { writtenIn, type Written } from "../code/written-strings.ts";
+import { nothingWritten, writtenIn, type Written } from "../code/written-strings.ts";
 import { JsonValue } from "../json.ts";
 import type { Fenced } from "../files/paths.ts";
 import type { Project } from "../projects/projects.ts";
@@ -173,6 +173,18 @@ const sandboxFailure = ({ reason }: CodeSandboxFailed) =>
   });
 
 const isJsonArray = Schema.is(Schema.Array(JsonValue));
+
+/**
+ * Without the parser nothing tells which strings the code wrote, so a program that names a reviewed
+ * tool does not run: refusing each of its calls as not written would have the model rewrite values
+ * that were written.
+ */
+const parserUnavailable = ToolFailed.make({
+  code: "code_reader_unavailable",
+  tag: "CodeParserUnavailable",
+  detail:
+    "The parser that reads a program's code did not load, so a program that names a tool that asks before it runs cannot run here. Call that tool yourself.",
+});
 
 /** The strings in a call's arguments, at any depth. */
 interface ArgumentStrings {
@@ -369,13 +381,26 @@ const make = Effect.gen(function* () {
                 ? CallPlan.Ungated({ params: input })
                 : CallPlan.AsGiven<typeof input>(),
             ),
-          handler: ({ code, timeoutSeconds }, call) =>
-            runProgram(
-              code,
-              null,
-              secondsOf(timeoutSeconds, runCodeSeconds),
-              programFunctions(call.toolCallId, free, named(code), writtenIn(code)),
-            ),
+          handler: ({ code, timeoutSeconds }, call) => {
+            const reviewedTools = named(code);
+            // Only a program that names a reviewed tool needs its code read. Code that does not
+            // parse writes nothing, and ends in the sandbox with its syntax error.
+            const written =
+              reviewedTools.length === 0
+                ? Effect.succeed(nothingWritten)
+                : writtenIn(code).pipe(
+                    Effect.catchTag("CodeNotParsed", () => Effect.succeed(nothingWritten)),
+                    Effect.mapError(() => parserUnavailable),
+                  );
+            return Effect.flatMap(written, (strings) =>
+              runProgram(
+                code,
+                null,
+                secondsOf(timeoutSeconds, runCodeSeconds),
+                programFunctions(call.toolCallId, free, reviewedTools, strings),
+              ),
+            );
+          },
         }),
 
         /** `runSkill` that also runs `project`'s ts skills; any other tool comes back as it is. */
@@ -399,10 +424,7 @@ const make = Effect.gen(function* () {
                                     code,
                                     value,
                                     secondsOf(timeoutSeconds, skillSeconds),
-                                    programFunctions(call.toolCallId, free, [], {
-                                      strings: HashSet.empty(),
-                                      keys: HashSet.empty(),
-                                    }),
+                                    programFunctions(call.toolCallId, free, [], nothingWritten),
                                   ),
                                 ),
                             }),

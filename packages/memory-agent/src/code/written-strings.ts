@@ -1,7 +1,6 @@
-import { parse, type Literal } from "acorn";
-import { simple } from "acorn-walk";
-import { HashSet, Predicate, Result } from "effect";
+import { Effect, HashSet, Predicate, Schema } from "effect";
 import { transform } from "sucrase";
+import { requireRuntime } from "../runtime/resources.ts";
 
 /** What a program's code writes out in full, for whoever reviews the code to read. */
 export interface Written {
@@ -18,52 +17,72 @@ export interface Written {
   readonly keys: HashSet.HashSet<string>;
 }
 
-const nothing: Written = { strings: HashSet.empty(), keys: HashSet.empty() };
+export const nothingWritten: Written = { strings: HashSet.empty(), keys: HashSet.empty() };
 
-/** The literal's value, when it is a string written between its quotes without an escape. */
-const stringOf = ({ value, raw }: Literal): ReadonlyArray<string> =>
-  Predicate.isString(value) && raw?.slice(1, -1) === value ? [value] : [];
+/** The parser, a native addon loaded as a runtime package, could not be loaded on this machine. */
+export class CodeParserUnavailable extends Schema.TaggedError<
+  CodeParserUnavailable,
+  { readonly brand: unique symbol }
+>()("CodeParserUnavailable", {}) {}
+
+/** The code is not a program the sandbox can run: its types do not strip, or it does not parse. */
+export class CodeNotParsed extends Schema.TaggedError<
+  CodeNotParsed,
+  { readonly brand: unique symbol }
+>()("CodeNotParsed", {}) {}
 
 /**
  * What the code of a program writes out in full. A reviewed tool's call runs in the program only
  * with these (`tools/code.ts`), so whoever reviewed the code read every string such a call can
  * carry. A string the program builds (joined, read from a call's result, parsed from text) is not
- * one, nor is text in a comment or in a type. Code that does not parse writes nothing.
+ * one, nor is text in a comment or in a type.
  */
-export const writtenIn = (code: string): Written =>
-  Result.getOrElse(
-    Result.try((): Written => {
-      // The same transform as the sandbox's worker (`worker.ts`), so this reads the text that runs.
-      const text = transform(`async function __program() {\n${code}\n}`, {
+export const writtenIn = Effect.fn("writtenIn")(function* (code: string) {
+  const { parseSync, Visitor } = yield* requireRuntime("oxc-parser").pipe(
+    Effect.mapError(() => CodeParserUnavailable.make({})),
+  );
+  // The same transform as the sandbox's worker (`worker.ts`), so this reads the text that runs.
+  const text = yield* Effect.try({
+    try: () =>
+      transform(`async function __program() {\n${code}\n}`, {
         transforms: ["typescript"],
         disableESTransforms: true,
-      }).code;
-      const strings: Array<string> = [];
-      const keys: Array<string> = [];
-      simple(parse(text, { ecmaVersion: "latest", sourceType: "script" }), {
-        Literal: (node) => {
-          strings.push(...stringOf(node));
-        },
-        TemplateLiteral: ({ quasis: [only], expressions }) => {
-          // A template turns a carriage return into a line feed; such a value is not as written.
+      }).code,
+    catch: () => CodeNotParsed.make({}),
+  });
+  const parsed = parseSync("program.js", text, { sourceType: "script" });
+  // The parser gives a tree for the part it could read even when the code has an error.
+  if (parsed.errors.length > 0) return yield* CodeNotParsed.make({});
+  return yield* Effect.sync((): Written => {
+    const strings: Array<string> = [];
+    const keys: Array<string> = [];
+    new Visitor({
+      // A quoted property name is a literal too, and is visited as one.
+      Literal: ({ value, raw }) => {
+        if (Predicate.isString(value) && raw?.slice(1, -1) === value) strings.push(value);
+      },
+      TemplateLiteral: ({ quasis: [only], expressions }) => {
+        // A template turns a carriage return into a line feed; such a value is not as written.
+        if (
+          expressions.length === 0 &&
+          only !== undefined &&
+          only.value.cooked === only.value.raw
+        ) {
+          strings.push(only.value.raw);
+        }
+      },
+      ObjectExpression: ({ properties }) => {
+        properties.forEach((property) => {
           if (
-            expressions.length === 0 &&
-            only !== undefined &&
-            only.value.cooked === only.value.raw
+            property.type === "Property" &&
+            !property.computed &&
+            property.key.type === "Identifier"
           ) {
-            strings.push(only.value.raw);
+            keys.push(property.key.name);
           }
-        },
-        ObjectExpression: ({ properties }) => {
-          properties.forEach((property) => {
-            // The walk visits a property's name only when it is computed.
-            if (property.type !== "Property" || property.computed) return;
-            if (property.key.type === "Identifier") keys.push(property.key.name);
-            if (property.key.type === "Literal") strings.push(...stringOf(property.key));
-          });
-        },
-      });
-      return { strings: HashSet.fromIterable(strings), keys: HashSet.fromIterable(keys) };
-    }),
-    () => nothing,
-  );
+        });
+      },
+    }).visit(parsed.program);
+    return { strings: HashSet.fromIterable(strings), keys: HashSet.fromIterable(keys) };
+  });
+});

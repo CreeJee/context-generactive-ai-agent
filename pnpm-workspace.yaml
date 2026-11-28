@@ -83,9 +83,9 @@ catalog:
   quickjs-emscripten-core: 0.32.0
   "@jitl/quickjs-singlefile-mjs-release-sync": 0.32.0
   sucrase: 3.35.1
-  # Reads the string literals of a program's code (packages/memory-agent/src/code/written-strings.ts).
-  acorn: 8.19.0
-  acorn-walk: 8.3.5
+  # Reads what a program's code writes out (packages/memory-agent/src/code/written-strings.ts).
+  # A native addon, loaded as a runtime package; the version @shadcn/lint already brings.
+  oxc-parser: 0.148.0
   # Checks tool call arguments against the JSON Schema the model was sent, as TanStack did with the
   # same validator (packages/memory-agent/src/tools/input-repair.ts).
   "@cfworker/json-schema": 4.1.1

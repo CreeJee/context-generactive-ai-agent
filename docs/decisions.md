@@ -6224,8 +6224,11 @@
       문자열 literal로 적힌 것. `{ [k]: … }`의 key는 그 값이 문자열 literal로 적혀 있을 때만 지난다. 숫자 key,
       구조 분해와 class의 이름은 세지 않는다. 이름으로 적은 key는 값으로는 지나지 않는다.
     - 아니면 그 호출만 `not_reviewed`로 실패하고 프로그램은 계속 돈다. 다시 검토하지 않는다.
-  - 코드에 적힌 것은 프로그램이 도는 글(sucrase로 type을 지운 것)을 acorn으로 parse하고 acorn-walk로 구문
-    tree를 돌아 얻는다. 주석과 type 자리의 글자, 이어 붙인 값은 세지 않는다. 숫자·boolean·null은 검사하지
+  - 코드에 적힌 것은 프로그램이 도는 글(sucrase로 type을 지운 것)을 oxc-parser로 parse하고 그 `Visitor`로
+    구문 tree를 돌아 얻는다. 파서: 오류를 값(`errors`)으로 주는 oxc-parser. runtime 패키지로 부른다
+    (`requireRuntime`). `errors`가 하나라도 있으면 아무것도 적히지 않은 것이다(oxc는 오류가 있어도 tree를 줄 수
+    있다). 검토 대상 도구의 이름을 적지 않은 프로그램은 parse하지 않는다. 이름을 적은 프로그램에서 파서를
+    불러오지 못하면 `run_code`가 `code_reader_unavailable`로 실패한다. 주석과 type 자리의 글자, 이어 붙인 값은 세지 않는다. 숫자·boolean·null은 검사하지
     않는다.
 - 달라지는 동작: `ask`·`auto` 모드의 프로그램이 `run_command`, 프로젝트 밖 파일 쓰기·지우기, MCP 도구를 부를
   수 있다. 그 이름을 적은 프로그램은 읽기 전용 호출만 해도 돌기 전에 검토를 받는다.
