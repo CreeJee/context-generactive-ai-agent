@@ -11,6 +11,7 @@ export const SessionEventTopic = Schema.Literals([
   "queue",
   "subagents",
   "relayed-approvals",
+  "notifications",
 ]);
 export type SessionEventTopic = typeof SessionEventTopic.Type;
 

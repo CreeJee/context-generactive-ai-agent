@@ -275,9 +275,11 @@ const make = Effect.gen(function* () {
         readonly needsApproval: boolean;
         /** Starts the woken conversation's run. */
         readonly wake: (toSessionId: string) => Effect.Effect<void>;
+        /** Tells the pages that follow the target conversation that a message was left. */
+        readonly left: (toSessionId: string) => Effect.Effect<void>;
       },
     ): RunTool => {
-      const { projectId, fromSessionId, fromRunId, needsApproval, wake } = binding;
+      const { projectId, fromSessionId, fromRunId, needsApproval, wake, left: tellLeft } = binding;
       const refused = (error: NotifyTargetRejected | DispatchStoreFailed): ToolFailed =>
         error._tag === "DispatchStoreFailed"
           ? ToolFailed.make({
@@ -327,6 +329,7 @@ const make = Effect.gen(function* () {
             body: body.slice(0, maxDispatchBodyCharacters),
             delivery: delivery ?? "next_run",
           }).pipe(
+            Effect.tap(() => tellLeft(toSession)),
             Effect.tap(({ dispatch: left }) =>
               Effect.when(wake(toSession), Effect.succeed(left.delivery === "wake")),
             ),

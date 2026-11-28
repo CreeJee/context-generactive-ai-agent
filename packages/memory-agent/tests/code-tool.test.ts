@@ -175,6 +175,7 @@ testAgent()("run_code", (it) => {
         fromRunId: "run-1",
         needsApproval: false,
         wake: () => Effect.void,
+        left: () => Effect.void,
       });
       const result = yield* run(
         [notify],

@@ -1,37 +1,17 @@
 import { Effect, Fiber, Schedule, Schema } from "effect";
 import { expect } from "vite-plus/test";
-import { Sessions } from "memory-agent";
 import { messageText } from "../../src/agent/compaction.ts";
 import { RelayedApprovals } from "../../src/approvals/relayed.ts";
 import { RunStore } from "../../src/loop/store.ts";
-import type { PermissionMode } from "../../src/projects/projects.ts";
-import type { DispatchDelivery } from "../../src/sessions/dispatches.ts";
-import { delegate, freshProject, send, until } from "../agents/agent-env.ts";
+import { delegate, send, until } from "../agents/agent-env.ts";
+import { notifyMessage, twoSessions, type Handover } from "./notify-session-env.ts";
 import { openPage, sessionScopedResponder } from "../support/chat-client.ts";
-import { selectTestModel } from "../support/provider.ts";
 import { sqlAll } from "../support/sql.ts";
 import { testAgent } from "../support/test-env.ts";
-
-interface Handover {
-  readonly toSession: string;
-  readonly body: string;
-  readonly delivery?: DispatchDelivery;
-}
-
-/** What the user types to have the test model call notify_session with `input`. */
-const notifyMessage = (input: Handover) => `call notify_session ${JSON.stringify(input)}`;
 
 /** What the user types to have the test model's subagent call notify_session with `input`. */
 const childNotifyMessage = (input: Handover) =>
   `call run_subagent ${JSON.stringify({ task: notifyMessage(input) })}`;
-
-/** Two conversations of a project of their own in `mode`: the one that notifies and its target. */
-const twoSessions = Effect.fnUntraced(function* (mode: PermissionMode) {
-  yield* selectTestModel();
-  const { project, sessionId: source } = yield* freshProject(mode);
-  const target = (yield* (yield* Sessions).create(project.id)).id;
-  return { source, target };
-});
 
 const MessageRows = Schema.Array(
   Schema.Struct({ state: Schema.Literals(["waiting", "delivered"]), delivery: Schema.String }),
