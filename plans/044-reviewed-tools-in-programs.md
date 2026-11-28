@@ -8,7 +8,7 @@
 > `apps/agent/app/.server`는 점으로 시작하는 폴더다.
 >
 > **Drift check (먼저 실행)**:
-> `git diff --stat e610c33f..HEAD -- packages/memory-agent/src/tools/code.ts packages/memory-agent/src/tools/run-tool.ts packages/memory-agent/src/tools/definitions.ts packages/memory-agent/src/code packages/memory-agent/src/permissions packages/memory-agent/src/loop/run.ts packages/memory-agent/src/agent/chat.ts packages/memory-agent/src/subagents/subagents.ts apps/agent/app/entry/chat/approval.tsx`
+> `git diff --stat c792d2de..HEAD -- packages/memory-agent/src/tools/code.ts packages/memory-agent/src/tools/run-tool.ts packages/memory-agent/src/tools/definitions.ts packages/memory-agent/src/code packages/memory-agent/src/permissions packages/memory-agent/src/loop/run.ts packages/memory-agent/src/agent/chat.ts packages/memory-agent/src/subagents/subagents.ts apps/agent/app/entry/chat/approval.tsx`
 > 바뀐 파일이 있으면 "Current state"의 발췌와 실제 코드를 비교한다. 뜻이 다르면 STOP이다. 공백과 몇 줄의 번호
 > 차이는 다른 것으로 보지 않는다.
 
@@ -17,10 +17,11 @@
 - **Priority**: P1
 - **Effort**: M
 - **Risk**: MED (검토 없이 돌던 길에 검토 대상 도구가 새로 열린다. 검사가 틀리면 검토받지 않은 값이 실행된다)
-- **Depends on**: 없음 (계획 041까지 `main`에 있다). 계획 042가 이 계획에 기댄다. 계획 043(`ToolFailed`)과는
-  순서가 없다: 043이 먼저 merge되면 거절의 모양이 바뀌므로 Step 2-5의 3번을 그 모양에 맞춘다
+- **Depends on**: 없음 (계획 041까지 `main`에 있다). 계획 042가 이 계획에 기댄다. 계획 043(`ToolFailed`)은
+  이미 `main`에 있다: loop·권한 리뷰·하위 작업 relay의 거절이 `CallResult.Refused({ failure })`이고 모델은
+  `{error, cause, detail}`을 읽는다. 프로그램 안의 호출이 실패하는 길(`ProgramCallFailed`)은 043이 바꾸지 않았다
 - **Category**: feature (권한: 프로그램 안의 호출도 검토를 거친다)
-- **Planned at**: commit `e610c33f`, 2026-11-28
+- **Planned at**: commit `e610c33f`, 2026-11-28. 계획 043이 merge된 뒤 `c792d2de`에서 발췌와 줄 번호를 다시 맞췄다
 
 ## Why this matters
 
@@ -85,7 +86,7 @@
 
 ## Current state
 
-발췌는 모두 commit `e610c33f`에서 읽은 것이다(`bc8c5198`과 코드가 같다).
+발췌는 commit `e610c33f`에서 읽었고, 계획 043이 merge된 `c792d2de`에서 줄 번호를 다시 맞췄다.
 
 ### 프로그램이 부를 수 있는 도구 (`packages/memory-agent/src/tools/code.ts`)
 
@@ -169,7 +170,7 @@ const programMayCall = ({ name, asks, asking }: { ... }) =>
 
 - `packages/memory-agent/src/agent/chat.ts:2136-2146`:
   `codeTools.forRunTools([...], project.permissionMode === "full" ? HashSet.empty() : gated)`
-- `packages/memory-agent/src/subagents/subagents.ts:684-687`:
+- `packages/memory-agent/src/subagents/subagents.ts:677-680`:
   `codeTools.forRunTools(ownTools, binding.project.permissionMode === "full" ? HashSet.empty() : binding.gated)`
 - `packages/memory-agent/tests/code-skills.test.ts:100`: `forRunTools([echo, sh], HashSet.empty())`
 - (`tests/code-tool.test.ts`도 부른다. "테스트의 본보기"에 있다.)
@@ -211,7 +212,7 @@ export interface RunTool {
 - `write_outside_file`, `delete_outside_file`: `projectChange(project)`. 경로가 프로젝트 안이면 `Ungated`.
 - 넷 다 `needsApproval`은 `approval === "static"`(`ask` 모드의 메인 채팅)일 때 `true`다.
 
-### loop의 문 (`packages/memory-agent/src/loop/run.ts:636-728`)
+### loop의 문 (`packages/memory-agent/src/loop/run.ts:648-742`)
 
 모델이 부른 호출마다 `admission`이 돈다. 순서: 인자 decode → `tool.plan`으로 `planned`(`Ungated`면
 `gated: false`) → `tool.tool.needsApproval === true && planned.gated && 승인 없음`이면 승인 대기 → 모든 hook의
@@ -244,7 +245,7 @@ const gateBindings = Match.value(project.permissionMode).pipe(
 );
 ```
 
-`gate.ts:232-247`의 `admit`: `gated && HashSet.has(binding.gated, name)`일 때만 판단한다. `classifier`면
+`gate.ts:213-229`의 `admit`: `gated && HashSet.has(binding.gated, name)`일 때만 판단한다. `classifier`면
 `classifier.classify({ project, sessionId, selection, toolName, argumentsJson })`의 답(`allow`/`ask`/`block`)을
 기록하고 따른다.
 
@@ -267,7 +268,7 @@ export const gatedToolNames = HashSet.fromIterable([
 `tests/tool-effects.test.ts:37`, `src/index.ts:534`(export). `tools/definitions.ts`는 브라우저도 읽는 모듈이라
 서버 코드를 import하지 않는다.
 
-하위 agent의 문(`packages/memory-agent/src/subagents/subagents.ts:583-589`):
+하위 agent의 문(`packages/memory-agent/src/subagents/subagents.ts:576-582`):
 
 ```ts
 return call.gated && HashSet.has(binding.gated, call.name)
@@ -633,7 +634,7 @@ const reviewedArguments =
 - `Rewritten`도 프로그램이 **넘긴** 인자(`args`)의 문자열을 검사하고, 통과하면 바꾼 `params`로 돌린다(위의
   `unwritten`은 `args`에서 센다).
 - `isJsonArray`는 `Schema.is(Schema.Array(JsonValue))`다(`Array.isArray`는 `readonly JsonValue[]`를 `any[]`로
-  좁힌다). object는 `loop/run.ts:626`의 `Predicate.isObject(params)`가 본보기다. `unknown`·`any`로 넓히지 않는다.
+  좁힌다). object는 `loop/run.ts:638`의 `Predicate.isObject(params)`가 본보기다. `unknown`·`any`로 넓히지 않는다.
 - object의 key도 검사한다: `external_x({ [built]: 1 })`로 만든 글을 실어 보내지 못하게 한다.
 
 `programFunctions(parent, free, reviewedTools, written)`은 `free`의 도구를 지금처럼 묶고, `reviewedTools`의
@@ -690,7 +691,7 @@ export const gatedToolNames = HashSet.fromIterable([
 그 위의 주석(`2131-2133`) 첫 문장을 고친다: "A program calls the run's tools as the model would. A tool that
 asks first runs in it only with the strings its reviewed code writes (`tools/code.ts`)."
 
-`subagents/subagents.ts:684-687`:
+`subagents/subagents.ts:677-680`:
 
 ```ts
 // The child has no page to ask on: its run_code waits on the relay gate, as its other gated calls do.
@@ -756,8 +757,8 @@ const programs = codeTools.forRunTools(ownTools, {
    돈다(결과에 그 출력이 있다). `run_command`의 입력 모양은 `RunCommandInput`
    (`src/tools/definitions.ts`)을 읽어 맞춘다.
 3. 코드에 `block-me`가 든 그런 프로그램은 돌지 않는다: 도구 결과가 권한 검토의 거절이다
-   (`auto-review.test.ts`의 "never runs a blocked call" 테스트가 보는 방식 그대로 본다. 계획 043이 먼저
-   merge됐으면 그 테스트가 바뀐 모양을 따른다).
+   (`auto-review.test.ts`의 "never runs a blocked call" 테스트가 보는 방식 그대로 본다:
+   `page.answer()`가 `blocked_by_permission_review`를 싣는다).
 4. 코드에 `ask-me`가 든 그런 프로그램은 사용자를 기다린다: `page.pending()`이 하나고 `metadata.payload.toolName`이
    `run_code`다. `page.resolve(() => true)` 뒤에 돈다.
 
@@ -860,7 +861,7 @@ run_code runs a TypeScript program once, in a sandbox that reaches nothing but t
 - [ ] `rg -n 'code\.ts|written-strings' packages/memory-agent/src/tools/definitions.ts`가 아무것도 찍지 않는다.
 - [ ] `rg -n 'programFunctions\(' packages/memory-agent/src/tools/code.ts`에서 `codeSkills` 쪽 호출이 검토 대상
       도구를 넘기지 않는다(빈 배열).
-- [ ] `git diff --stat e610c33f..HEAD`의 파일이 모두 "In scope" 안이다.
+- [ ] `git diff --stat c792d2de..HEAD`의 파일이 모두 "In scope" 안이다.
 - [ ] `docs/decisions.md`의 끝에 새 항목이 있다.
 
 ## STOP conditions
