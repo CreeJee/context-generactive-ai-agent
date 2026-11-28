@@ -8,7 +8,7 @@
 > `apps/agent/app/.server`는 점으로 시작하는 폴더다.
 >
 > **Drift check (먼저 실행)**:
-> `git diff --stat e09dfc9d..HEAD -- packages/memory-agent/src/sessions packages/memory-agent/src/agent/chat.ts packages/memory-agent/src/tools/definitions.ts packages/memory-agent/src/tools/run-tool.ts apps/agent/app/entry/chat/approval.tsx`
+> `git diff --stat 8ca8840b..HEAD -- packages/memory-agent/src/sessions packages/memory-agent/src/agent/chat.ts packages/memory-agent/src/tools/definitions.ts packages/memory-agent/src/tools/run-tool.ts apps/agent/app/entry/chat/approval.tsx`
 > 바뀐 파일이 있으면 "Current state"의 발췌와 실제 코드를 비교한다. 뜻이 다르면 STOP이다. 공백과 몇 줄의 번호
 > 차이는 다른 것으로 보지 않는다.
 
@@ -18,9 +18,9 @@
 - **Effort**: M
 - **Risk**: MED (사람 없이 run이 시작하는 길이 하나 는다. 고리를 막는 검사가 틀리면 대화 둘이 끝없이 돈다)
 - **Depends on**: 계획 044(프로그램이 검토 대상 도구를 부르고, 그 코드를 돌기 전에 검토한다)가 `main`에 있어야
-  한다. 없으면 STOP이다(`rg -n 'writtenStrings' packages/memory-agent/src/tools/code.ts`가 줄을 찍어야 한다)
+  한다. 없으면 STOP이다(`rg -n 'writtenIn' packages/memory-agent/src/tools/code.ts`가 줄을 찍어야 한다)
 - **Category**: feature (R8: 다른 대화가 보낸 메시지도 상대 대화를 깨울 수 있다)
-- **Planned at**: commit `e09dfc9d`, 2026-11-28
+- **Planned at**: commit `e09dfc9d`, 2026-11-28. 계획 043·044가 merge된 뒤 `8ca8840b`에서 발췌·줄 번호·044에 기댄 부분을 다시 맞췄다
 
 ## Why this matters
 
@@ -100,7 +100,7 @@
 
 ## Current state
 
-경로는 저장소 루트 기준이고 줄 번호는 `e09dfc9d`의 것이다.
+경로는 저장소 루트 기준이고 줄 번호는 `8ca8840b`의 것이다.
 
 ### 도구와 저장 (`packages/memory-agent/src/sessions/dispatches.ts`)
 
@@ -199,10 +199,10 @@ export type ConversationMessage = typeof ConversationMessage.Type;
 
 ### 승인의 길
 
-- `packages/memory-agent/src/tools/run-tool.ts:28-41` `CallPlan`: `AsGiven`(승인과 gate를 거친다),
+- `packages/memory-agent/src/tools/run-tool.ts:28-38` `CallPlan`: `AsGiven`(승인과 gate를 거친다),
   `Ungated({ params })`(거치지 않는다), `Rewritten({ params })`. `runTool`은 `needsApproval?: boolean`과
-  `plan?: (params) => Effect<CallPlan<params>>`를 받는다(`97-127`).
-- 본보기 `packages/memory-agent/src/tools/approved.ts:531-545`:
+  `plan?: (params) => Effect<CallPlan<params>>`를 받는다(`97-120`).
+- 본보기 `packages/memory-agent/src/tools/approved.ts:532-544`:
 
 ```ts
         runTool({
@@ -220,27 +220,29 @@ export type ConversationMessage = typeof ConversationMessage.Type;
         }),
 ```
 
-`needsApproval`은 `approval === "static"`이고, `static`은 `project.permissionMode === "ask"`일 때다(`504-509`).
+`needsApproval`은 `approval === "static"`이고, `static`은 `project.permissionMode === "ask"`일 때다(`502-509`).
 
-- `packages/memory-agent/src/tools/definitions.ts:261-270` `gatedToolNames`: `auto` 모드의 gate가 검토하는 도구
+- `packages/memory-agent/src/tools/definitions.ts:261-272` `gatedToolNames`: `auto` 모드의 gate가 검토하는 도구
   이름의 집합이다(`saveCodeSkillSpec.name`, `runCommandSpec.name`, `writeOutsideFileSpec.name`,
-  `deleteOutsideFileSpec.name`).
+  `deleteOutsideFileSpec.name`, `"run_code"`). **`"run_code"`를 지우면 안 된다**(계획 044가 더했다).
 - `packages/memory-agent/src/agent/chat.ts:2024-2055`: `gated = HashSet.fromIterable([...gatedToolNames,
   ...askEveryCall])`. `auto`면 그 집합으로 gate를 만들고, `full`이면 gate가 없다.
-- `packages/memory-agent/src/loop/run.ts:665-721`: 도구의 `plan`이 `Ungated`면 `gated: false`가 되어
+- `packages/memory-agent/src/loop/run.ts:672-738`: 도구의 `plan`이 `Ungated`면 `gated: false`가 되어
   `needsApproval`도 gate도 묻지 않는다.
 - `packages/memory-agent/src/tools/code.ts`(계획 044 뒤): 프로그램(`run_code`)은 검토 대상 도구(`needsApproval`인
   도구와 `asking` 집합의 도구)를 코드가 그 이름을 적었을 때만 받고, 그런 프로그램은 돌기 전에 문을 지난다.
-  도는 중의 호출은 그 도구의 `plan`이 `Ungated`면 바로 돌고, 아니면 인자의 모든 문자열이 코드에 literal로 적혀
-  있을 때만 돈다(`reviewedArguments`). `notify_session`은 프로그램이 부를 수 있다(`programCallable`의 `true`).
+  도는 중의 호출은 그 도구의 `plan`이 `Ungated`면 바로 돌고, 아니면 인자의 문자열 값이 모두 escape 없는
+  문자열 literal로, object의 key가 모두 속성 이름이나 문자열 literal로 코드에 적혀 있을 때만 돈다
+  (`code.ts`의 `reviewedArguments`, `code/written-strings.ts`의 `writtenIn`). 아니면 그 호출만 `not_reviewed:`로
+  실패한다. `forRunTools(tools, { asking, needsApproval })`는 options object를 받는다. `notify_session`은 프로그램이 부를 수 있다(`programCallable`의 `true`).
 
 ### 하위 agent도 이 도구를 받는다
 
 `chat.ts`의 `sharedTools`(`notifyToolFor`가 든 목록)가 `subagents.toolsFor`로 넘어간다(`2106-2117`).
 `subagents/role.ts:4-20`의 `childRunTools`는 `notify_session`을 빼지 않는다. child는 승인 도구를
 `approvedTools.toolsFor(project, sessionId, "gate")`로 받는다(`2116`): `needsApproval` 없이, child의 gate
-(`subagents/subagents.ts:583-589`)가 부모 대화로 넘겨 묻는다. loop는 hook보다 먼저 `needsApproval`을 본다
-(`loop/run.ts:711-716`). 그래서 **child가 `needsApproval: true`인 도구를 부르면 child의 run이 답할 화면 없이
+(`subagents/subagents.ts:576-582`)가 부모 대화로 넘겨 묻는다. loop는 hook보다 먼저 `needsApproval`을 본다
+(`loop/run.ts:723-728`). 그래서 **child가 `needsApproval: true`인 도구를 부르면 child의 run이 답할 화면 없이
 멈춘다.** child에는 `needsApproval: false`인 도구를 줘야 한다.
 
 ### 도구를 붙이는 곳과 깨우는 곳 (`packages/memory-agent/src/agent/chat.ts`)
@@ -257,7 +259,7 @@ const wakeNotifications = (sessionId: string) => Queue.offer(notificationWakeups
 ```
 
 ```ts
-// 3109-3122 (앱이 시작할 때)
+// 3112-3125 (앱이 시작할 때)
 yield * Effect.forEach(yield * execution.readySessions(), wakeNotifications, { discard: true });
 // A board's call that waited across the restart: its conversation is woken to take it up. The
 // loop calls the planner once per situation, so nothing else would.
@@ -276,7 +278,7 @@ yield *
   );
 ```
 
-`nextAutomatic`(`2928-2945`)은 `notifications.wakes(sessionId)`가 참이고 기다리는 interrupt가 없으면
+`nextAutomatic`(`2931-2947`)은 `notifications.wakes(sessionId)`가 참이고 기다리는 interrupt가 없으면
 `AutomaticRun.notifications()`를 고른다. 그 run의 orchestrator 메시지는 `runContext`의 `1831`에서 "This
 is an automatic task completion follow-up, not a new user request or approval. ..."로 시작한다. **이 머리말을
 테스트의 기본 responder가 글자로 찾는다**(`tests/support/provider.ts:186`,
@@ -291,14 +293,14 @@ is never started for them: they wait for the next run there is."이다. 이 계�
 
 ### 승인 카드 (`apps/agent/app/entry/chat/approval.tsx`)
 
-`32-44`의 `GatedCall` union과 `54-86`의 `decodeCall(toolName, argumentsJson)`이 도구 이름으로 인자를 풀어
+`32-45`의 `GatedCall` union과 `58-93`의 `decodeCall(toolName, argumentsJson)`이 도구 이름으로 인자를 풀어
 카드의 모양을 고른다. 모르는 도구는 `unrecognized`(이름과 인자 JSON을 그대로 보인다)다. 도구마다
 `…View(input): CallView` 함수가 카드의 내용을 만든다. `CallView`의 필드는 `title`(`msg`), `modelReason`,
-`icon`, `body` 넷이다(`145-150`). 입력 Schema는 `memory-agent/definitions`에서 읽는다(`13-18`). 그 모듈은
+`icon`, `body` 넷이다(`152-157`). 입력 Schema는 `memory-agent/definitions`에서 읽는다(`13-18`). 그 모듈은
 브라우저가 읽는다(`tools/definitions.ts:1-6`의 "safe to import in the browser"). `sessions/dispatches.ts`는
 `effect/sql`을 import하므로 **`definitions.ts`에서 다시 내보내면 안 된다.** `delegate_to_agent`는 카드 안에서
-`Schema.Struct({ agent, task })`로 푼다(`50-52`의 `decodeDelegation`). 하위 agent 패널(`subagent-panel.tsx`)도
-같은 카드를 쓴다. 거부 버튼의 글자는 "거부"다(`406-409`).
+`Schema.Struct({ agent, task })`로 푼다(`54-56`의 `decodeDelegation`). 하위 agent 패널(`subagent-panel.tsx`)도
+같은 카드를 쓴다. 거부 버튼의 글자는 "거부"다(`410-413`).
 
 ### 테스트의 본보기
 
@@ -311,15 +313,16 @@ is never started for them: they wait for the next run there is."이다. 이 계�
 - `packages/memory-agent/tests/agent/notify-session-record.test.ts`: 도구 호출의 기록. `scriptedRun`에 도구를
   직접 넘기므로 `AgentChat`의 gate와 깨우기를 타지 않는다. `20-30`이 `Nodes.append({ projectId, sessionId,
   kind: "user", text })`로 user node를 넣는 본보기다.
-- 모델에게 도구를 부르게 하기: `testAgent({ testProvider: { responder } })`에 직접 쓴 responder를 준다. 사용자
-  글에 표시가 있으면 `{ toolCalls: [{ id, name: "notify_session", arguments }] }`를 돌려주고, 나머지는
-  `defaultTestResponder`에 넘긴다. 본보기는 `tests/agents/async-subagents.test.ts:58-70`,
-  `tests/support/chat-client.ts:43-61`.
+- 모델에게 도구를 부르게 하기: 기본 responder가 사용자 글 `call <도구 이름> <인자 JSON>`을 그 도구 호출로
+  바꾼다(`tests/support/provider.ts:247`). 본보기는 `tests/permission/program-review.test.ts`(`15-29`, `85-99`):
+  `testAgent({ testProvider: { responder: sessionScopedResponder } })`, `openPage`, `page.send("call … …")`,
+  `page.pending()`, `metadata: { kind: "approval", toolName, input }`. 호출의 id는
+  `scopedCallId("call-notify_session", sessionId)`다. responder를 직접 쓰지 않는다.
 - 권한 모드: `(yield* Projects).setPermissionMode(project.id, "full")`
   (`tests/permission/auto-review.test.ts:15`, `tests/golden/driver.ts:75`). 한 `testAgent` block이 프로젝트를
   나눠 쓰므로 모드마다 block을 따로 둔다.
 - 승인 대기: `openPage`, `page.send`, `page.pending()`(`tests/permission/approval.test.ts:19-25, 37-49`).
-- 테스트의 시계는 실제 시계다(`tests/support/test-env.ts:137-142`). `Effect.sleep("5 millis")`가 돈다.
+- 테스트의 시계는 실제 시계다(`tests/support/test-env.ts:130-135`). `Effect.sleep("5 millis")`가 돈다.
 - `tests/model/tool-schema.test.ts:9, 24-26`이 `NotifySessionInput`을 쓴다. 입력이 바뀌면
   `tests/model/__golden__/tool-schema.json`이 바뀐다.
 
@@ -364,9 +367,9 @@ Lingui 메시지를 더하면 `.po`를 다시 뽑는다: `vp run agent#i18n:extr
 - `packages/memory-agent/src/sessions/dispatches.ts`, `orchestrator-notifications.ts`, `README.md`
 - `packages/memory-agent/src/agent/chat.ts` (도구를 붙이는 줄, 시작할 때 깨우는 줄, 자동 run의 안내 글 한 곳),
   `dispatch-notifications.ts`(주석), `README.md`
-- `packages/memory-agent/src/tools/definitions.ts` (`gatedToolNames`), `tools/effects.ts`(주석만), `tools/code.ts`(주석만),
+- `packages/memory-agent/src/tools/definitions.ts` (`gatedToolNames`), `tools/effects.ts`(주석만), `tools/code.ts`(`notify_session`의 주석과 `describe`의 한 문장),
   `tests/code-tool.test.ts`(테스트 하나),
-  `tools/README.md`(`21`, `51`의 gated 도구 목록)
+  `tools/README.md`(`21`의 gated 도구 목록과 예외, `51`의 문단에 한 문장)
 - `packages/memory-agent/src/permissions/classifier.ts` (검토 모델의 안내에 한 줄, 아래 Step 3)
 - `packages/memory-agent/tests/sessions/dispatches.test.ts`, `tests/sessions/orchestrator-notifications.test.ts`
   (`waitingSessions`의 인자), `tests/agent/dispatch-delivery.test.ts`와
@@ -670,32 +673,61 @@ it goes through the approval the project's permission mode sets."를 잇는다.
 
 ```ts
 /**
- * Names of the tools that never run without an approval, in either permission mode. A run_command
- * call that only looks (access "read") is the exception its call plan makes (`approved.ts`), and
- * so is a notify_session call that wakes no conversation (`sessions/dispatches.ts`).
+ * Names of the tools that never run without an approval, in either permission mode. Three call
+ * plans make exceptions: a run_command call that only looks (access "read", `approved.ts`), a
+ * run_code program that names none of these tools (`code.ts`), and a notify_session call that
+ * wakes no conversation (`sessions/dispatches.ts`).
  */
 export const gatedToolNames = HashSet.fromIterable([
   saveCodeSkillSpec.name,
   runCommandSpec.name,
   writeOutsideFileSpec.name,
   deleteOutsideFileSpec.name,
+  "run_code",
   "notify_session",
 ]);
 ```
 
+`tools/README.md:21`: 목록에 `notify_session`을 더하고 "예외는 둘이다"를 "예외는 셋이다"로 고쳐, 끝에
+"아무도 깨우지 않는 `notify_session` 호출(`delivery`가 `wake`가 아니거나 고리)"을 더한다. `51`의 `run_code` 문단은
+다시 쓰지 않고 `notify_session`의 문장 하나만 더한다.
+
 `gatedToolNames`를 쓰는 다른 곳(`kanban/subagent-card-agent.ts:268`)은 카드 agent의 gate다. 카드 agent에는
 `notify_session` 도구가 없으므로 영향이 없다. 그 밖에 이 집합을 읽어 **도구의 목록이나 화면을 만드는** 곳이
-있는지 `rg -n 'gatedToolNames' packages apps`로 확인한다. 있으면 그 쓰임이 새 이름으로 틀어지지 않는지 보고
+있는지 `rg -n 'gatedToolNames' packages apps`로 확인한다(`src/index.ts:534`의 re-export와
+`tests/tool-effects.test.ts:37`이 더 찍힌다. 뒤의 것은 이름이 모두 `builtinToolEffects`에 있는지만 보고,
+`notify_session`은 `effects.ts:59`에 있다. 둘 다 목록이나 화면을 만들지 않는다). 그 밖에 있으면 그 쓰임이 새 이름으로 틀어지지 않는지 보고
 보고에 적는다.
 
 `tools/code.ts`: `ask` 모드에서는 `needsApproval`이라, `auto` 모드에서는 `asking` 집합에 들어서 `notify_session`은
 프로그램에서 검토 대상 도구가 된다(계획 044의 규칙). `external_notify_session`을 적은 프로그램은 돌기 전에 문을
 지난다. 도는 중에 `next_run`으로 부르면 이 도구의 `plan`이 `Ungated`라 만든 글로도 남기고, `wake`로 부르면
-`toSession`과 `body`가 코드에 literal로 적혀 있을 때만 깨운다. 이것을 `tests/code-tool.test.ts`의 방식으로
-테스트 하나에 적는다(`notifyToolFor`로 만든 도구를 `forRunTools`에 넣고, 만든 글의 `next_run`은 돌고 만든 글의
-`wake`는 `not_reviewed`로 거절되는지 본다). `code.ts`의 `notify_session` 주석을 고친다: "Leaves a message in the
-other conversation's `orchestrator_notifications`. A wake starts a run there, so in a program it runs only with
-the strings the reviewed code writes." 값 `true`는 그대로 둔다. **`ask`·`auto` 모드에서 프로그램이 문을 지나지
+`toSession`·`body`의 값과 `"wake"`가 escape 없는 문자열 literal로, key(`toSession`, `body`, `delivery`)가 속성
+이름이나 literal로 코드에 적혀 있을 때만 깨운다. 고리를 닫는 `wake`는 `plan`이 `Ungated`라 그대로 돌고 handler가
+`next_run`으로 낮춘다.
+
+이것을 `tests/code-tool.test.ts`에 테스트 하나로 적는다. 본보기는 그 파일의 "a call its plan leaves ungated runs
+with any string"(`143-162`)이고, 도우미는 `run(runTools, options, code)`(`83-91`)와 `refused`(`80`. 실패한 호출의
+메시지 앞 13자, 곧 `"not_reviewed:"`를 준다)다. 그 파일은 `testAgent`만 import하므로 `TestEnv`, `Sessions`,
+`SessionDispatches`의 import를 더한다.
+
+- 대화 둘을 `(yield* Sessions).create(project.id)`로 만든다(보내는 쪽, 받는 쪽).
+- `const notify = (yield* SessionDispatches).notifyToolFor({ projectId, fromSessionId, fromRunId: "run-1",
+  needsApproval: false, wake: () => Effect.void })`(인자의 이름은 Step 2-1·2-2가 정한 것을 따른다).
+- `run([notify], { asking: HashSet.make("notify_session"), needsApproval: false }, code)`.
+- `code` 안에서 `const to = <받는 대화 id의 JSON.stringify>; const body = ["a", "b"].join("");`
+  1. `external_notify_session({ toSession: to, body })`는 `delivery: "next_run"`으로 답한다(만든 글로도 남긴다).
+  2. `external_notify_session({ toSession: to, body, delivery: "wake" })`는 `not_reviewed:`로 실패한다.
+  3. `external_notify_session({ toSession: to, body: "written", delivery: "wake" })`는 `delivery: "wake"`로 답한다.
+
+`code.ts:97`의 `notify_session` 주석을 고친다: "Leaves a message in the other conversation's
+`orchestrator_notifications`; it does not steer the run. A wake starts a run there, so in a program it runs only
+with the strings and keys the reviewed code writes." 값 `true`는 그대로 둔다.
+
+모델이 읽는 두 글도 맞춘다(둘 다 golden에 없다). `code.ts`의 `describe`에서 "A call that needs no review on its
+own (run_command with access "read") runs with any input."의 괄호를 `(run_command with access "read",
+notify_session without delivery "wake")`로 고친다. `permissions/classifier.ts:35`의 `run_code` 문단에서
+"(run_command, write_outside_file, delete_outside_file, an MCP tool)"에 `notify_session`을 더한다. **`ask`·`auto` 모드에서 프로그램이 문을 지나지
 않고, 또는 코드에 적히지 않은 글로 `wake`를 부를 수 있는 길이 남으면 STOP이다.**
 
 `tools/effects.ts:57-59`의 주석에 "A wake also starts a run in the other conversation."을 잇는다.
@@ -790,7 +822,7 @@ golden 둘에 들어 있다**(`tests/golden/__golden__/named-subagent.json`,
    `notify_session`이 `needsApproval`이 아닌 것을 unit으로 확인한다(목록을 만드는 곳을 테스트가 읽을 수 없으면
    보고에 적는다).
 
-1번이나 3번을 scripted 모델로 만들 수 없으면(도구 호출을 시키는 본보기가 없다), 무엇을 해 봤고 어디서
+1번이나 3번을 위의 `call <도구> <JSON>` 방식으로 만들 수 없으면, 무엇을 해 봤고 어디서
 막혔는지 보고에 적고 그 테스트만 건너뛴다. `src/`의 조건을 테스트에 맞추려고 바꾸지 않는다. 2번과 Step 1의
 unit 테스트는 건너뛸 수 없다.
 
@@ -813,6 +845,9 @@ commit 2: `feat(agent): notify_session이 승인을 거쳐 상대 대화를 깨�
 (`decodeDelegation`의 방식). **`NotifySessionInput`을 `tools/definitions.ts`에서 다시 내보내지 않는다**
 (`sessions/dispatches.ts`는 서버 코드를 import한다. 브라우저 번들에 들어가면 안 된다).
 
+- 지금 이 파일에는 계획 044가 더한 `run_code`의 것이 있다: `GatedCall`(`32-45`)의 `run_code` variant(`37`),
+  `decodeProgram`(`51-53`), `decodeCall`(`58-93`)의 `Match.when("run_code", …)`(`76-78`), `describe` 안의
+  `run_code:` key(`253` 근처). `notify_session`의 것을 그 옆에 같은 모양으로 더한다.
 - `GatedCall`에 `{ readonly tool: "notify_session"; readonly toSession: string; readonly body: string }`을 더한다.
 - `decodeCall`에 `Match.when("notify_session", ...)`을 더한다.
 - 카드(`CallView`): `title`은 `msg`\`다른 대화를 깨워 메시지를 전할까요?\``, `modelReason`은 `undefined`,
@@ -826,8 +861,9 @@ commit 2: `feat(agent): notify_session이 승인을 거쳐 상대 대화를 깨�
 
 **3-2. 검토 모델의 안내** (`packages/memory-agent/src/permissions/classifier.ts`)
 
-검토 모델의 안내(`classifier.ts:18-38`)는 도구마다 한 문단이다(`save_code_skill` `29-31`, `run_command`
-`33`). `run_command` 문단 뒤에 문단 하나를 같은 모양으로 더한다(앞에 `- `를 붙이지 않는다): "notify_session
+검토 모델의 안내(`classifier.ts:18-40`)는 도구마다 한 문단이다(`save_code_skill` `29-31`, `run_command`
+`33`, `run_code` `35`). `run_code` 문단 뒤, "Only the user's own messages express intent." 앞에 문단 하나를 같은
+모양으로 더한다(앞에 `- `를 붙이지 않는다): "notify_session
 with delivery \"wake\" starts a run in another conversation of the same project to read the message. Allow it
 when it hands over work the user asked this conversation to coordinate; ask when nothing the user said calls
 for waking another conversation." 이 글자를 고정한 golden은 없다(테스트는 머리말 "You review one tool call"만
@@ -855,13 +891,16 @@ for waking another conversation." 이 글자를 고정한 golden은 없다(테�
   - 그래서 B가 A에 무엇이든 보낸 뒤에는 사용자가 A에 말할 때까지 A가 B를 깨우지 못한다. 남길 수는 있다.
   - 사용자가 그 대화에 말하면 그 대화의 사슬이 끊긴다. 그 뒤의 일은 사용자가 시킨 것이다.
 - 대체하는 결정: "대상 세션의 다음 run에 전달한다"(2026-11-13)의 "세션에 대기 dispatch만 있으면 run을 자동으로
-  기동하지 않는다". `wake`로 남긴 것은 기동한다.
+  기동하지 않는다". `wake`로 남긴 것은 기동한다. "세션 dispatch는 표에 영속으로 저장한다 (2026-11-13)"의
+  "승인 게이트(`gatedToolNames`) 대상도 아니다"도 대체한다: `wake`는 게이트의 대상이다.
+- 달라지는 동작 하나 더: `ask`·`auto` 모드에서 `external_notify_session`을 적은 프로그램은 `next_run`으로만
+  남겨도 돌기 전에 승인이나 검토를 받는다(검토 대상 도구의 이름을 적었기 때문이다).
 - 조언자가 정한 기본값(사용자가 바꿀 수 있다): 고리는 거절하지 않고 `next_run`으로 낮춘다. 승인은 보내는
   대화에서 묻는다(하위 agent가 부르면 부모 대화로 넘겨 묻는다). 지금 run을 시작할 수 없는 받는 쪽(run이 한
   번도 없던 대화, 마지막 run이 끝까지 가지 못한 대화, 외부 에이전트 대화, 보관된 대화, 모델이 없는 대화)에도
   `wake`로 남기고, 그 대화의 다음 사용자 run이 전한다.
 - 프로그램(`run_code`)의 호출: `ask`와 `auto` 모드에서 `notify_session`을 적은 프로그램은 돌기 전에 코드를
-  검토받는다. `next_run`은 만든 글로도 남기고, `wake`는 코드에 적힌 글로만 깨운다("프로그램이 검토 대상 도구를
+  검토받는다. `next_run`은 만든 글로도 남기고, `wake`는 인자의 문자열 값과 key가 모두 코드에 적혀 있을 때만 깨운다(값 `"wake"` 포함. "프로그램이 검토 대상 도구를
   부르고, 그 코드를 돌기 전에 검토한다"의 규칙). `full` 모드에서는 그대로 부른다.
 - 남은 것: 판단 대기 함(R2)이 생기면 `ask` 모드의 승인이 거기에도 뜬다. 지금은 보내는 대화의 승인 카드다.
 - 구현: 계획 042.
@@ -900,7 +939,7 @@ commit 3: `feat(chat): 대화를 깨우는 승인 카드와 문서를 더한다`
 - [ ] golden의 차이가 Step 2-4의 한 문장(`named-subagent` 둘)과 `tool-schema.json`의 `notify_session`뿐이다.
 - [ ] `rg -n 'dispatches' packages/memory-agent/src/tools/definitions.ts`가 아무것도 찍지 않는다(서버 코드를
       브라우저 모듈에 들이지 않았다).
-- [ ] `git diff --stat e09dfc9d..HEAD`의 파일이 모두 "In scope" 안이다.
+- [ ] `git diff --stat 8ca8840b..HEAD`의 파일이 모두 "In scope" 안이다.
 - [ ] `docs/decisions.md`의 끝에 새 항목이 있다.
 
 ## STOP conditions
@@ -927,7 +966,7 @@ commit 3: `feat(chat): 대화를 깨우는 승인 카드와 문서를 더한다`
 - `dispatch-notifications.ts`의 `ended`는 `heard`의 실패를 기록만 한다. 계속 실패하면 행이 `waiting`으로 남아
   run이 끝날 때마다 자동 run이 다시 시작한다. 작업 알림에 이미 있던 위험이 대화의 `wake`로 넓어진다.
 - import된 대화의 user node는 원본의 시각을 가진다. 과거 시각이라 사슬을 끊는 기준에는 영향이 없다.
-- `docs/decisions.md`(720줄 근처)는 `notify_session`을 "메인 채팅 run의 도구 목록에만 둔다"고 적지만 실제로는
+- `docs/decisions.md`(722줄)는 `notify_session`을 "메인 채팅 run의 도구 목록에만 둔다"고 적지만 실제로는
   하위 agent도 받는다. 이 계획은 실제에 맞췄다.
 - 검토에서 볼 것: `Ungated`로 가는 두 갈래(`next_run`, 고리)가 깨우지 않는가. `handler`가 고리를 다시 검사하는가
   (`plan`과 `handler` 사이에 사슬이 바뀔 수 있다).

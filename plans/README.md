@@ -548,6 +548,7 @@ ProtectedBranchMerge 1), 카드 161장 가운데 위험 2장·경계 0·필요�
   견준다. `acorn-walk`를 더한다). 사용자의 "사전에 읽을 수 없는 값은 거절"에서 따라 나오는 것으로 보고 내가 정했다.
 - 044: 검토에서 본 것. 새 worktree에서 feature 테스트를 돌리려면 `packages/turbovec/memory-turbovec.node`가 있어야 해, 실행자가 main checkout의 것을 복사해 썼다(gitignore 대상). 계획의 done criteria 중 `definitions.ts`에 `code.ts`가 없다는 검색은 계획이 정한 주석과 부딪혔다(import는 없다).
 - 044: 사용자가 정한 것(2026-11-28, 검토 뒤). 파서를 `acorn`에서 `oxc-parser`로 바꾼다("에초에 typed-error가 기조라서 throw 가 좋은건 아닌것같아"). 내가 알린 것: 이 크기의 코드에서는 oxc가 더 빠르지 않고(0.18ms 대 0.09ms), native addon이라 실행 파일 묶기에 한 줄이 든다. 내가 정한 기본값: 파서를 불러오지 못하면 검토 대상 도구의 이름을 적은 `run_code`만 실패하고, 이름을 적지 않은 프로그램은 parse 없이 돈다.
+- 042: 계획 043·044가 merge된 뒤 `8ca8840b`에서 다시 맞췄다(2026-11-28, 독립 감사 한 번). 고친 것: 044에 기댄 확인(`writtenIn`), `gatedToolNames`의 `"run_code"`를 지우지 않게 한 것, 프로그램의 규칙(값과 key), `code-tool` 테스트의 모양, 검토 안내·승인 카드의 자리, 줄 번호. 설계는 그대로다.
 - 044 뒤의 일: ts 스킬에 같은 규칙을 넓힌다(저장 때의 검토 안내와 승인 카드의 글, 이미 승인된 스킬의 처리를
   함께 정해야 한다).
 - 042: 사용자가 정한 것(2026-11-28). 서로 깨우는 고리는 순환을 감지해 막는다("그냥 circular 를 감지할수
