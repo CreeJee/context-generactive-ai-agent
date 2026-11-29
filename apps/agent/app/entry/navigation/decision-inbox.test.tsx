@@ -85,6 +85,7 @@ const { afterEach, describe, expect, vi } = await import("vite-plus/test");
 
 type DecisionInboxItem = import("../api").DecisionInboxItem;
 type DecisionKind = import("../api").DecisionKind;
+type WaitingToolApproval = import("../api").WaitingToolApproval;
 type RootType = import("react-dom/client").Root;
 
 const Kind = Data.taggedEnum<DecisionKind>();
@@ -103,6 +104,21 @@ const decisionOf = (requestId: string): DecisionInboxItem => ({
   sessionTitle: null,
   cardTitle: "카드",
 });
+
+const relayedApproval: WaitingToolApproval = {
+  _tag: "Relayed",
+  sessionId: "session-relayed",
+  sessionTitle: "위임한 대화",
+  approval: {
+    id: "approval-1",
+    requester: { _tag: "subagent", subagentId: "child-1", name: null },
+    toolName: "write_outside_file",
+    argumentsJson: JSON.stringify({ path: "/tmp/out.txt", content: "hello", reason: "기록" }),
+    reason: "호출마다 묻는 도구입니다.",
+    askedBy: "every_call",
+    createdAt: 1,
+  },
+};
 
 const mounts: RootType[] = [];
 
@@ -141,6 +157,43 @@ afterEach(() =>
   ),
 );
 
+/** Mounts the inbox over the two listed projects and gives where it rendered. */
+const mountInbox = Effect.fn("decisionInbox.mount")(function* (
+  client: InstanceType<typeof QueryClient>,
+  onOpenSession: (projectId: string, sessionId: string) => void,
+) {
+  const container = documentRef.createElement("div");
+  documentRef.body.append(container);
+  const root = createRoot(container);
+  mounts.push(root);
+  yield* acting(() =>
+    root.render(
+      <I18nProvider i18n={i18n}>
+        <QueryClientProvider client={client}>
+          <SidebarProvider>
+            <SidebarMenu>
+              <DecisionInbox
+                projects={[
+                  { id: "alpha", name: "Alpha" },
+                  { id: "beta", name: "Beta" },
+                ]}
+                onOpenCard={() => {}}
+                onOpenSession={onOpenSession}
+              />
+            </SidebarMenu>
+          </SidebarProvider>
+        </QueryClientProvider>
+      </I18nProvider>,
+    ),
+  );
+  return container;
+});
+
+const buttonNamed = (name: string) =>
+  Array.from(documentRef.querySelectorAll("button")).find(
+    (button) => button.textContent.trim() === name,
+  );
+
 describe("DecisionInbox (jsdom)", () => {
   it.live("the badge counts the decisions waiting in every listed project", () =>
     Effect.gen(function* () {
@@ -154,37 +207,68 @@ describe("DecisionInbox (jsdom)", () => {
         Promise.resolve(waitingIn(project)),
       );
       vi.spyOn(api, "projectBoards").mockImplementation(() => Promise.resolve([]));
+      vi.spyOn(api, "waitingApprovals").mockImplementation(() => Promise.resolve([]));
       const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
       client.setQueryData(projectQueries.decisions("alpha").queryKey, decisions.alpha);
       client.setQueryData(projectQueries.decisions("beta").queryKey, decisions.beta);
       client.setQueryData(projectQueries.boards("alpha").queryKey, []);
       client.setQueryData(projectQueries.boards("beta").queryKey, []);
-      const container = documentRef.createElement("div");
-      documentRef.body.append(container);
-      const root = createRoot(container);
-      mounts.push(root);
-      yield* acting(() =>
-        root.render(
-          <I18nProvider i18n={i18n}>
-            <QueryClientProvider client={client}>
-              <SidebarProvider>
-                <SidebarMenu>
-                  <DecisionInbox
-                    projects={[
-                      { id: "alpha", name: "Alpha" },
-                      { id: "beta", name: "Beta" },
-                    ]}
-                    onOpenCard={() => {}}
-                  />
-                </SidebarMenu>
-              </SidebarProvider>
-            </QueryClientProvider>
-          </I18nProvider>,
-        ),
-      );
+      const container = yield* mountInbox(client, () => {});
 
       const badge = container.querySelector('[data-slot="sidebar-menu-badge"]');
       expect(badge?.textContent).toBe("3");
+    }),
+  );
+
+  it.live("tool approvals are counted, shown, and a relayed one is answered from the inbox", () =>
+    Effect.gen(function* () {
+      const approvals: ReadonlyArray<WaitingToolApproval> = [
+        relayedApproval,
+        {
+          _tag: "Conversation",
+          sessionId: "session-own",
+          sessionTitle: "직접 묻는 대화",
+          runId: "run-1",
+          requestedAt: 2,
+          toolNames: ["save_code_skill", "run_command"],
+        },
+      ];
+      vi.spyOn(api, "decisionInbox").mockImplementation(() => Promise.resolve([]));
+      vi.spyOn(api, "projectBoards").mockImplementation(() => Promise.resolve([]));
+      vi.spyOn(api, "waitingApprovals").mockImplementation((project) =>
+        Promise.resolve(project === "alpha" ? approvals : []),
+      );
+      const answered = vi
+        .spyOn(api, "answerApproval")
+        .mockImplementation(() => Promise.resolve([]));
+      const opened: Array<readonly [string, string]> = [];
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      client.setQueryData(projectQueries.approvals("alpha").queryKey, approvals);
+      const container = yield* mountInbox(client, (projectId, sessionId) => {
+        opened.push([projectId, sessionId]);
+      });
+
+      const badge = container.querySelector('[data-slot="sidebar-menu-badge"]');
+      expect(badge?.textContent).toBe("2");
+
+      yield* acting(() => buttonNamed("판단 대기")?.click());
+      const sheet = documentRef.body.textContent;
+      expect(sheet).toContain("도구 승인 2개");
+      expect(sheet).toContain("save_code_skill, run_command");
+      expect(sheet).toContain("직접 묻는 대화");
+      expect(sheet).toContain("위임한 대화");
+      expect(sheet).toContain("/tmp/out.txt");
+      expect(sheet).toContain("서브에이전트");
+      const openButtons = Array.from(documentRef.querySelectorAll("button")).filter(
+        (button) => button.textContent.trim() === "대화 열기",
+      );
+      expect(openButtons).toHaveLength(2);
+
+      yield* acting(() => buttonNamed("승인")?.click());
+      expect(answered).toHaveBeenCalledWith("session-relayed", "approval-1", true);
+
+      yield* acting(() => openButtons[1]?.click());
+      expect(opened).toEqual([["alpha", "session-own"]]);
     }),
   );
 });

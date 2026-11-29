@@ -25,7 +25,8 @@ export function invalidationKeys(event: AppChangedEvent): readonly AppQueryKey[]
   if (event.topic === "all") return [appQueryKeys.session.root(event.projectId, event.sessionId)];
   // Board changes are saved Plan changes, so they arrive as run-state too. Card decisions move
   // cards, so the board's and the project inbox's decisions follow them, as does the board list.
-  // A run's start and end are run-state too, so the sidebar's answering list follows them.
+  // A run's start and end are run-state too, so the sidebar's answering list follows them. A run
+  // stops on a tool approval and starts again from its answer, so the inbox's approvals follow too.
   if (event.topic === "run-state")
     return [
       appQueryKeys.project.running(event.projectId),
@@ -34,6 +35,7 @@ export function invalidationKeys(event: AppChangedEvent): readonly AppQueryKey[]
       appQueryKeys.session.decisions(event.projectId, event.sessionId),
       appQueryKeys.project.decisions(event.projectId),
       appQueryKeys.project.boards(event.projectId),
+      appQueryKeys.project.approvals(event.projectId),
       appQueryKeys.session.kanban(event.projectId, event.sessionId),
       appQueryKeys.session.notifications(event.projectId, event.sessionId),
     ];
@@ -47,5 +49,8 @@ export function invalidationKeys(event: AppChangedEvent): readonly AppQueryKey[]
     ];
   if (event.topic === "notifications")
     return [appQueryKeys.session.notifications(event.projectId, event.sessionId)];
-  return [appQueryKeys.session.approvals(event.projectId, event.sessionId)];
+  return [
+    appQueryKeys.session.approvals(event.projectId, event.sessionId),
+    appQueryKeys.project.approvals(event.projectId),
+  ];
 }

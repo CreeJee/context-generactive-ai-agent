@@ -85,6 +85,13 @@ export interface PendingInterrupt {
   readonly payload: StoredInterruptPayload;
 }
 
+/** A waiting interrupt read across threads: with the thread it belongs to and when it was asked. */
+export interface ThreadPendingInterrupt extends PendingInterrupt {
+  readonly threadId: string;
+  /** In milliseconds. */
+  readonly requestedAt: number;
+}
+
 /** An interrupt batch commit the stored interrupts refuse; nothing of the batch is written. */
 export class InterruptCommitRejected extends Schema.TaggedError<
   InterruptCommitRejected,
@@ -124,6 +131,11 @@ const InterruptRow = Schema.Struct({
   interrupt_id: Schema.String,
   run_id: Schema.String,
   payload: Payload,
+});
+const ThreadInterruptRow = Schema.Struct({
+  ...InterruptRow.fields,
+  thread_id: Schema.String,
+  requested_at: Schema.Finite,
 });
 const InterruptStatus = Schema.Struct({
   status: Schema.Literals(["pending", "resolved", "cancelled"]),
@@ -372,6 +384,29 @@ const make = Effect.gen(function* () {
       })),
     );
 
+  const pendingRowsOf = SqlSchema.findAll({
+    Request: Schema.Array(Schema.String),
+    Result: ThreadInterruptRow,
+    execute: (threadIds) => sql`
+      SELECT interrupt_id, run_id, payload, thread_id, requested_at FROM chat_interrupts
+      WHERE thread_id IN ${sql.in(threadIds)} AND status = 'pending'
+      ORDER BY requested_at, seq`,
+  });
+
+  /** The interrupts of these threads that wait for an answer, in the order they were asked. */
+  const pendingInterruptsOf = (threadIds: ReadonlyArray<string>) =>
+    threadIds.length === 0
+      ? Effect.succeed<ReadonlyArray<ThreadPendingInterrupt>>([])
+      : Effect.map(pendingRowsOf(threadIds), (rows) =>
+          rows.map((row): ThreadPendingInterrupt => ({
+            interruptId: row.interrupt_id,
+            runId: row.run_id,
+            payload: row.payload,
+            threadId: row.thread_id,
+            requestedAt: row.requested_at,
+          })),
+        );
+
   /** Asks the user: one pending row per interrupt of the run. */
   const createInterrupts = Effect.fn("RunStore.createInterrupts")(function* (
     run: { readonly runId: string; readonly threadId: string },
@@ -578,6 +613,7 @@ const make = Effect.gen(function* () {
     run,
     lastRun,
     pendingInterrupts,
+    pendingInterruptsOf,
     createInterrupts,
     commitInterrupts,
     discardPendingInterrupts,

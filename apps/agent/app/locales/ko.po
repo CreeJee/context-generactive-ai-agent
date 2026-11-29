@@ -437,6 +437,11 @@ msgstr "{serverName} 서버에 로그인"
 msgid "{serverName} 서버에서 로그아웃할까요?"
 msgstr "{serverName} 서버에서 로그아웃할까요?"
 
+#. Label of a conversation whose run waits for tool approvals; sessionTitle is its title
+#: app/entry/navigation/decision-inbox.tsx
+msgid "{sessionTitle} 도구 승인"
+msgstr "{sessionTitle} 도구 승인"
+
 #: app/entry/chat/decision-prompt.tsx
 msgid "{targetBranch}는 보호 브랜치라 자동으로 merge하지 않습니다. PR은 gh가 없어 만들 수 없습니다. Goal 브랜치를 남겨 두었으니 직접 merge해 주십시오."
 msgstr "{targetBranch}는 보호 브랜치라 자동으로 merge하지 않습니다. PR은 gh가 없어 만들 수 없습니다. Goal 브랜치를 남겨 두었으니 직접 merge해 주십시오."
@@ -482,6 +487,11 @@ msgstr "{title} 아래로"
 #: app/entry/chat/board/project-board.tsx
 msgid "{title} 위로"
 msgstr "{title} 위로"
+
+#. Label of one waiting tool approval; toolName is the tool the call would run
+#: app/entry/navigation/decision-inbox.tsx
+msgid "{toolName} 도구 승인"
+msgstr "{toolName} 도구 승인"
 
 #. When the usage window resets; until is the time left
 #: app/entry/navigation/account-profiles.tsx
@@ -2185,7 +2195,9 @@ msgid "대화 순서와 상태"
 msgstr "대화 순서와 상태"
 
 #. Button that goes to the conversation
+#. Button that opens the conversation a tool approval waits in
 #: app/entry/chat/board/project-board.tsx
+#: app/entry/navigation/decision-inbox.tsx
 msgid "대화 열기"
 msgstr "대화 열기"
 
@@ -2267,6 +2279,11 @@ msgstr "도구 기록이 남기 전에 멈춘 실행입니다."
 #: app/entry/chat/message.tsx
 msgid "도구 불러오기"
 msgstr "도구 불러오기"
+
+#. How many tool calls of one conversation wait for approval
+#: app/entry/navigation/decision-inbox.tsx
+msgid "도구 승인 {count}개"
+msgstr "도구 승인 {count}개"
 
 #. Stage of an agent run at which it failed
 #: app/entry/session/attempt-failure.ts
@@ -2679,8 +2696,8 @@ msgid "모든 작업 위치"
 msgstr "모든 작업 위치"
 
 #: app/entry/navigation/decision-inbox.tsx
-msgid "모든 프로젝트의 대화와 Goal에서 사람의 판단이나 승인을 기다리는 카드입니다. 여기서 답하거나 승인하고, 카드가 있는 보드로 이동합니다."
-msgstr "모든 프로젝트의 대화와 Goal에서 사람의 판단이나 승인을 기다리는 카드입니다. 여기서 답하거나 승인하고, 카드가 있는 보드로 이동합니다."
+msgid "모든 프로젝트에서 사람의 판단이나 승인을 기다리는 것입니다. 여기서 답하거나 승인하고, 그 대화나 카드로 이동합니다."
+msgstr "모든 프로젝트에서 사람의 판단이나 승인을 기다리는 것입니다. 여기서 답하거나 승인하고, 그 대화나 카드로 이동합니다."
 
 #: app/entry/chat/slash-commands.ts
 msgid "모르는 명령입니다: /{word}"
@@ -3631,6 +3648,7 @@ msgstr "승인 요청을 이어가지 못했습니다"
 
 #: app/entry/chat/chat-approvals.tsx
 #: app/entry/chat/subagent-panel.tsx
+#: app/entry/navigation/decision-inbox.tsx
 msgid "승인 응답을 전송하지 못했습니다."
 msgstr "승인 응답을 전송하지 못했습니다."
 
@@ -4747,6 +4765,7 @@ msgid "이미 답한 승인 요청입니다."
 msgstr "이미 답한 승인 요청입니다."
 
 #: app/entry/chat/subagent-panel.tsx
+#: app/entry/navigation/decision-inbox.tsx
 msgid "이미 답했거나 더 이상 기다리지 않는 요청입니다. 남은 요청을 다시 불러왔습니다."
 msgstr "이미 답했거나 더 이상 기다리지 않는 요청입니다. 남은 요청을 다시 불러왔습니다."
 
@@ -6213,6 +6232,10 @@ msgstr "판단 대기 {goalDecisionCount}"
 msgid "판단 대기 {waiting}"
 msgstr "판단 대기 {waiting}"
 
+#: app/entry/navigation/decision-inbox.tsx
+msgid "판단 대기 목록을 불러오지 못했습니다."
+msgstr "판단 대기 목록을 불러오지 못했습니다."
+
 #: app/entry/chat/board/board-moves.ts
 msgid "판단 요청은 오케스트레이터가 만듭니다."
 msgstr "판단 요청은 오케스트레이터가 만듭니다."
@@ -6226,17 +6249,13 @@ msgstr "판단 필요"
 msgid "판단 필요 카드는 판단에 답하면 옮겨집니다."
 msgstr "판단 필요 카드는 판단에 답하면 옮겨집니다."
 
-#: app/entry/navigation/decision-inbox.tsx
-msgid "판단을 기다리는 카드가 없습니다."
-msgstr "판단을 기다리는 카드가 없습니다."
-
 #: app/entry/chat/board/board-surface.tsx
 msgid "판단을 기다리는 카드는 판단에 답한 뒤에 옮길 수 있습니다."
 msgstr "판단을 기다리는 카드는 판단에 답한 뒤에 옮길 수 있습니다."
 
 #: app/entry/navigation/decision-inbox.tsx
-msgid "판단을 기다리는 카드를 불러오지 못했습니다."
-msgstr "판단을 기다리는 카드를 불러오지 못했습니다."
+msgid "판단이나 승인을 기다리는 것이 없습니다."
+msgstr "판단이나 승인을 기다리는 것이 없습니다."
 
 #. Goal verification status: the check could not decide
 #: app/entry/chat/workflow-panel.tsx

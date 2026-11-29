@@ -35,6 +35,16 @@ describe("hierarchical app query keys", () => {
     expect(changed("run-state")).toContainEqual(notifications);
   });
 
+  test("refreshes the inbox's tool approvals when a run stops or a relayed request changes", () => {
+    const changed = (topic: "relayed-approvals" | "run-state") =>
+      invalidationKeys({ scope: "session", projectId: "p1", sessionId: "s1", topic, revision: 1 });
+    expect(changed("relayed-approvals")).toEqual([
+      appQueryKeys.session.approvals("p1", "s1"),
+      appQueryKeys.project.approvals("p1"),
+    ]);
+    expect(changed("run-state")).toContainEqual(appQueryKeys.project.approvals("p1"));
+  });
+
   test("uses scope roots for broad invalidation", () => {
     expect(
       invalidationKeys({

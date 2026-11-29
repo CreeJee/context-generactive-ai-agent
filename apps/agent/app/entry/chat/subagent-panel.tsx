@@ -11,23 +11,12 @@ import {
   ItemTitle,
 } from "~/components/ui/item";
 import { Spinner } from "~/components/ui/spinner";
-import { ApprovalRequester, refusalOf, type RelayedApprovalView } from "../api";
+import { ApprovalRequester, refusalOf } from "../api";
 import { ApprovalCard } from "./approval";
 import { requesterLabel, useDelegatedWork } from "../session/delegated-work";
 import { useProjectScope } from "../events/context";
 import { useRelayedApprovalMutation } from "../queries/mutations/session";
-import { PendingApproval } from "./pending-approval";
-
-function toPending(approval: RelayedApprovalView): PendingApproval {
-  return PendingApproval["permission-review"]({
-    id: approval.id,
-    toolCallId: approval.id,
-    toolName: approval.toolName,
-    argumentsJson: approval.argumentsJson,
-    reviewReason: approval.reason,
-    askedBy: approval.askedBy === "review" ? "review" : "every_call",
-  });
-}
+import { relayedPendingApproval } from "./pending-approval";
 
 /** Active delegated work and permission calls relayed from it. */
 export function SubagentPanel({
@@ -95,7 +84,7 @@ export function SubagentPanel({
         <ApprovalCard
           key={approval.id}
           requester={requesterLabel(approval.requester)}
-          approval={toPending(approval)}
+          approval={relayedPendingApproval(approval)}
           disabled={answerMutation.isPending}
           onAnswer={(approved) => answer(approval.id, approved)}
         />

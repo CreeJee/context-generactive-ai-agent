@@ -782,6 +782,9 @@ export function App() {
                       { history: "push" },
                     )
                   }
+                  onOpenSession={(project, session) =>
+                    void setLocation({ ...leaveProject, project, session }, { history: "push" })
+                  }
                 />
               </SidebarMenu>
             </SidebarGroup>
