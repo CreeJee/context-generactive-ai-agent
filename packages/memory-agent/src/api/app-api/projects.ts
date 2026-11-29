@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/http-api";
-import { WaitingToolApproval } from "../../approvals/waiting-approvals.ts";
+import { WaitingApproval } from "../../approvals/waiting-approvals.ts";
 import { AgentScope, ExternalAgentsOverview } from "../../external-agents/contracts.ts";
 import { DecisionInboxItem, ProtectedBranches } from "../../kanban/contracts.ts";
 import { McpOverview, McpScope, McpToolHint } from "../../mcp/contracts.ts";
@@ -253,7 +253,7 @@ export class ProjectsGroup extends HttpApiGroup.make("projects")
      */
     HttpApiEndpoint.get("approvals", "/api/projects/:project/approvals", {
       params: project,
-      success: Schema.Array(WaitingToolApproval),
+      success: Schema.Array(WaitingApproval),
       error: [UnknownProject],
     }),
   )

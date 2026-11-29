@@ -85,7 +85,7 @@ const { afterEach, describe, expect, vi } = await import("vite-plus/test");
 
 type DecisionInboxItem = import("../api").DecisionInboxItem;
 type DecisionKind = import("../api").DecisionKind;
-type WaitingToolApproval = import("../api").WaitingToolApproval;
+type WaitingApproval = import("../api").WaitingApproval;
 type RootType = import("react-dom/client").Root;
 
 const Kind = Data.taggedEnum<DecisionKind>();
@@ -105,7 +105,7 @@ const decisionOf = (requestId: string): DecisionInboxItem => ({
   cardTitle: "카드",
 });
 
-const relayedApproval: WaitingToolApproval = {
+const relayedApproval: WaitingApproval = {
   _tag: "Relayed",
   sessionId: "session-relayed",
   sessionTitle: "위임한 대화",
@@ -222,7 +222,7 @@ describe("DecisionInbox (jsdom)", () => {
 
   it.live("tool approvals are counted, shown, and a relayed one is answered from the inbox", () =>
     Effect.gen(function* () {
-      const approvals: ReadonlyArray<WaitingToolApproval> = [
+      const approvals: ReadonlyArray<WaitingApproval> = [
         relayedApproval,
         {
           _tag: "Conversation",

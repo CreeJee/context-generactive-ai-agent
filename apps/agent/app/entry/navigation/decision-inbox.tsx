@@ -14,7 +14,7 @@ import {
   SheetTitle,
 } from "~/components/ui/sheet";
 import { SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem } from "~/components/ui/sidebar";
-import { BoardIntent, refusalOf, type WaitingToolApproval } from "../api";
+import { BoardIntent, refusalOf, type WaitingApproval } from "../api";
 import { ApprovalCard } from "../chat/approval";
 import { DecisionPrompt } from "../chat/decision-prompt";
 import { relayedPendingApproval } from "../chat/pending-approval";
@@ -142,7 +142,7 @@ function RelayedApprovalRow({
   onOpenSession,
 }: {
   readonly projectId: string;
-  readonly waiting: Extract<WaitingToolApproval, { readonly _tag: "Relayed" }>;
+  readonly waiting: Extract<WaitingApproval, { readonly _tag: "Relayed" }>;
   readonly onOpenSession: (sessionId: string) => void;
 }) {
   const { t } = useLingui();
@@ -204,7 +204,7 @@ function ConversationApprovalRow({
   waiting,
   onOpenSession,
 }: {
-  readonly waiting: Extract<WaitingToolApproval, { readonly _tag: "Conversation" }>;
+  readonly waiting: Extract<WaitingApproval, { readonly _tag: "Conversation" }>;
   readonly onOpenSession: (sessionId: string) => void;
 }) {
   const { t } = useLingui();

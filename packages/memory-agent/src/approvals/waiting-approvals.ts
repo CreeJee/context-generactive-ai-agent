@@ -2,7 +2,7 @@
 import { Schema } from "effect";
 import { RelayedApprovalView } from "./relayed-state.ts";
 
-export const WaitingToolApproval = Schema.TaggedUnion({
+export const WaitingApproval = Schema.TaggedUnion({
   /** A conversation's own run stopped on approvals: one entry per run, whatever it asks. */
   Conversation: {
     sessionId: Schema.String,
@@ -20,4 +20,4 @@ export const WaitingToolApproval = Schema.TaggedUnion({
     approval: RelayedApprovalView,
   },
 });
-export type WaitingToolApproval = typeof WaitingToolApproval.Type;
+export type WaitingApproval = typeof WaitingApproval.Type;

@@ -103,7 +103,7 @@ import { repeatGuardHook } from "../tools/repeat-guard.ts";
 import { Subagents, subagentInstructions } from "../subagents/subagents.ts";
 import { RelayedApprovals } from "../approvals/relayed.ts";
 import { ApprovalRequester } from "../approvals/relayed-state.ts";
-import { WaitingToolApproval } from "../approvals/waiting-approvals.ts";
+import { WaitingApproval } from "../approvals/waiting-approvals.ts";
 import { ExternalAgents } from "../external-agents/agents.ts";
 import { MemorySearch } from "../memory/search.ts";
 import { MemoryTools, type MemoryToolScope } from "../tools/memory.ts";
@@ -2718,7 +2718,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         const conversations = Object.values(
           EffectArray.groupBy(asked, (interrupt) => interrupt.runId),
         ).map((ofRun) =>
-          WaitingToolApproval.cases.Conversation.make({
+          WaitingApproval.cases.Conversation.make({
             sessionId: ofRun[0].threadId,
             sessionTitle: titleOf(ofRun[0].threadId),
             runId: ofRun[0].runId,
@@ -2731,13 +2731,13 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           }),
         );
         const relayedRequests = (yield* relayed.pendingOf(ids)).map(({ sessionId, approval }) =>
-          WaitingToolApproval.cases.Relayed.make({
+          WaitingApproval.cases.Relayed.make({
             sessionId,
             sessionTitle: titleOf(sessionId),
             approval,
           }),
         );
-        const askedAt = WaitingToolApproval.match({
+        const askedAt = WaitingApproval.match({
           Conversation: ({ requestedAt }) => requestedAt,
           Relayed: ({ approval }) => approval.createdAt,
         });

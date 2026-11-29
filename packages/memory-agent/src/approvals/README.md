@@ -16,7 +16,7 @@
 - `RelayedRequest` — `RelayedApprovalView`에서 `id`와 `createdAt`을 뺀 요청 타입
 - `ApprovalRequester` — `Schema.TaggedUnion`이다. `subagent { subagentId, name }` 또는 `external_agent { agent }`를 담는다(`relayed-state.ts`).
 - `RelayedApprovalView` — 페이지가 보는 승인 뷰 Schema다. 필드는 `id`, `requester`, `toolName`, `argumentsJson`, `reason`, `askedBy`(`review`|`every_call`|`agent`), `createdAt`이다.
-- `WaitingToolApproval` — 프로젝트에서 사용자를 기다리는 도구 승인의 `Schema.TaggedUnion`이다(`waiting-approvals.ts`). `Conversation { sessionId, sessionTitle, runId, requestedAt, toolNames }`는 대화의 run 하나가 승인을 기다리며 멈춘 것이고, `Relayed { sessionId, sessionTitle, approval }`은 중계된 요청 하나다.
+- `WaitingApproval` — 프로젝트에서 사용자를 기다리는 도구 승인의 `Schema.TaggedUnion`이다(`waiting-approvals.ts`). `Conversation { sessionId, sessionTitle, runId, requestedAt, toolNames }`는 대화의 run 하나가 승인을 기다리며 멈춘 것이고, `Relayed { sessionId, sessionTitle, approval }`은 중계된 요청 하나다.
 
 ## Invariants
 

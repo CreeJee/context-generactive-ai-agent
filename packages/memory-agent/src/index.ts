@@ -721,5 +721,5 @@ export {
 } from "./events/app-events.ts";
 export { RelayedApprovals, type RelayedRequest } from "./approvals/relayed.ts";
 export { ApprovalRequester, type RelayedApprovalView } from "./approvals/relayed-state.ts";
-export { type WaitingToolApproval } from "./approvals/waiting-approvals.ts";
+export { type WaitingApproval } from "./approvals/waiting-approvals.ts";
 export { KagiTools, kagiInstructions, kagiToolNames, maxPageCharacters } from "./tools/kagi.ts";
