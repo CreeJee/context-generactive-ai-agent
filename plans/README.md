@@ -628,3 +628,13 @@ ProtectedBranchMerge 1), 카드 161장 가운데 위험 2장·경계 0·필요�
 - 028: route 핸들러 폴더 `apps/agent/app/.server`는 이름이 점으로 시작해 `rg`가 기본으로 건너뛴다. 같은 lease
   검사(`checkHolder`)가 거기에 하나 더 있었다. 이 저장소에서 쓰임을 찾을 때는 `rg --hidden`을 쓴다.
 - 047: 조사(2026-11-29). 처음 Plan 승인은 기다리는 기록이 없고 대화의 run 상태에서 계산된다(`workflowActions`의 `run`). 기준을 대화의 "승인하고 실행" 버튼과 같게 잡았다. 그래서 권한 모드를 따로 보지 않고, 돌고 있는 보드에서 고친 Plan의 승인도 함께 보인다. 기본값(보고함): 함에서 승인하지 않고 "대화 열기"만. 부작용 불확실 확인은 2026-11-29 결정으로 R2 대상에서 빠졌다(셋 다 없애는 계획을 따로 쓴다).
+- 끊긴 실행을 묻지 않고 이어 가기(2026-11-29 결정, 계획은 아직 안 씀): 조사(2026-11-29).
+  - 도구 호출을 실행 전에 적는 방식이 셋으로 다르다. Goal run은 `owner_rpc_operations`(이름과 call id, 인자 없음. `workflow/tool-ledger.ts`), 서브에이전트와 카드는 `attempt_pending_tool_calls`(call id만, 읽기 전용 도구도 포함. `work-trace/store.ts`), Goal이 아닌 메인 대화의 run은 아무것도 적지 않는다(`agent/chat.ts`의 ledger 연결이 Goal run에만 있다).
+  - 끊긴 단계의 도구 호출은 저장된 대화에 없다. 호출은 단계가 끝날 때 대화에 들어가고(`loop/run.ts`), 인자는 단계 끝에 memory node로 적힌다. 그래서 지금은 "결과 모름"을 넣을 자리가 없다. 다시 이어질 때 모델은 끊긴 호출을 보지 못한다(메인 대화), call id만 적힌 user 메시지를 받는다(서브에이전트 `retryMessage`), 사람이 고른 답의 메모를 받는다(카드).
+  - 다시 뜰 때 자동으로 이어지는 것은 지금 하나다: 효과가 다 알려진 Goal 실행(`workflow/execution.ts` `afterRestart`의 `retrying`). 서브에이전트는 `interrupted`/`resumable`/`blocked`로 남고 "다시 시도"는 사람이나 부모 모델이 한다. 큐에 넣은 재시도도 그 대화의 다음 run이 시작해야 집힌다.
+  - 종료 신호: SIGINT·SIGTERM·SIGHUP에서 backend를 닫는다(`apps/agent/server/main.ts`). 기다리는 시간 한도는 없다. 그때 멈춘 서브에이전트는 `cancelled`로 적혀 사용자가 멈춘 것과 구분되지 않는다. run은 `failed`/`server_restarted`로 적힌다.
+  - 끊긴 까닭: `resume_reason`에 `connection_lost`·`user_cancelled` 값이 있지만 쓰는 코드가 없다. 연결 끊김은 `ModelStreamFailed`·`ModelRunError`로만 남는다.
+  - 명령 실행의 출력과 종료 코드는 서버 메모리에만 있다(`shell/run.ts`). background 작업만 결과를 DB에 남긴다. 파일 쓰기는 결과에 sha256이 있고, `write_file`의 인자에 내용이 있지만 숨긴 값을 되돌려 쓰므로 인자와 디스크가 다를 수 있다. `edit_file`의 인자는 최종 내용이 아니다.
+  - 진행을 견줄 기록이 없다. heartbeat은 덮어쓰는 글이고 `work_checkpoints`는 쓰는 코드가 없다.
+  - 사용자가 쓰기 도구 도중 멈춘 것도 지금은 `uncertain`이 된다(`tool-ledger.ts` `settledOf`).
+  - 순서(내 판단): ① 도구 호출을 실행 전에 이름·인자와 함께 한 방식으로 적고, 끊긴 호출에 "결과 모름" 결과를 만들어 주는 바탕 → ② 서브에이전트(버튼·경고 없애고 자동으로 이어 감, 종료 신호 때의 기록 구분 포함) → ③ 메인 대화(`uncertainRuns` 없앰) → ④ 카드(`UncertainSideEffect` 없앰) → ⑤ 다시 뜬 뒤 서버가 스스로 정하기(파일, 명령) → ⑥ 진행이 없으면 멈추는 규칙.
