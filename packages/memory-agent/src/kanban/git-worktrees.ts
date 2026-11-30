@@ -4,6 +4,7 @@ import {
   Effect,
   FileSystem,
   HashSet,
+  Iterable,
   Layer,
   Match,
   Option,
@@ -20,6 +21,7 @@ import { StorageRoot } from "../config/storage-root.ts";
 import { keyedSerialLimit } from "../concurrency/keyed-limit.ts";
 import { canonicalPathEffect, isCredentialPath, pathsOverlap } from "../files/paths.ts";
 import { findExecutable } from "../runtime/host.ts";
+import { operatingSystem } from "../runtime/host-system.ts";
 import { path as hostPath } from "../runtime/synchronous-path.ts";
 import {
   CardIntegration,
@@ -137,6 +139,22 @@ const dependencyInstalls = [
  */
 const worktreeIncludeFile = ".worktreeinclude";
 
+/**
+ * The `cp` options, per operating system, that clone a file where the file system can (APFS
+ * `clonefile`, btrfs or XFS reflink) and keep its mode and times. A clone shares the source's disk
+ * blocks, so a large ignored file such as a native module costs almost nothing per worktree. Node's
+ * `COPYFILE_FICLONE` does not clone on macOS (libuv copies), so `cp` does it.
+ */
+const cloneCopyFlags = {
+  darwin: ["-c", "-p"],
+  linux: ["--reflink=auto", "-p"],
+} as const;
+
+const CloneCopyPlatform = Schema.Literals(["darwin", "linux"]);
+
+/** How many files one `cp` gets, so a full folder stays under the argument length limit. */
+const cloneCopyBatch = 256;
+
 const nulSeparated = (text: string) => text.split("\0").filter((entry) => entry.length > 0);
 
 /** Longest a worktree's install may take before the card starts without it. */
@@ -153,6 +171,9 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
   const crypto = yield* SecureRandom.SecureRandom;
   const layerScope = yield* Effect.scope;
   const git = yield* findExecutable("git");
+  const cp = yield* findExecutable("cp");
+  const system = yield* operatingSystem;
+  const cloneFlags = Schema.is(CloneCopyPlatform)(system) ? cloneCopyFlags[system] : null;
   const installers = yield* Effect.forEach(dependencyInstalls, (install) =>
     Effect.map(findExecutable(install.executable), (executable) => ({ ...install, executable })),
   );
@@ -264,6 +285,40 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
     Effect.catch(logFailure("Worktree dependencies not installed")),
   );
   /**
+   * Copies files, named from `repository`, into the folder `into`, overwriting what is there. They
+   * are cloned where `cp` can (`cloneCopyFlags`); where it cannot, or `cp` fails, they are copied.
+   */
+  const copyInto = (names: ReadonlyArray<string>, repository: string, into: string) => {
+    const sources = names.map((name) => path.join(repository, name));
+    const copied = Effect.forEach(
+      sources,
+      (source) =>
+        fs.copy(source, path.join(into, path.basename(source)), {
+          overwrite: true,
+          preserveTimestamps: true,
+        }),
+      { discard: true },
+    );
+    if (cp === null || cloneFlags === null) return copied;
+    const cloned = Effect.scoped(
+      Effect.flatMap(
+        spawner.spawn(
+          ChildProcess.make(cp, [...cloneFlags, ...sources, into], {
+            windowsHide: true,
+            stdin: "ignore",
+            stdout: "ignore",
+            stderr: "ignore",
+          }),
+        ),
+        (child) => child.exitCode,
+      ),
+    );
+    return Effect.flatMap(
+      Effect.orElseSucceed(cloned, () => -1),
+      (exitCode) => (Number(exitCode) === 0 ? Effect.void : copied),
+    );
+  };
+  /**
    * Copies into a new worktree the ignored files `.worktreeinclude` names (`worktreeIncludeFile`),
    * as they are in the user's checkout. Without them a card rebuilds them, or fails the checks that
    * need them, in every worktree. Credential files are never copied. A copy that fails is logged,
@@ -309,13 +364,24 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
             )
           : Effect.succeed([entry]);
       const files = (yield* Effect.forEach(named.filter(isIgnored), filesOf)).flat();
-      yield* Effect.forEach(
+      const byFolder = Arr.groupBy(
         files.filter((file) => !isCredentialPath(file)),
-        (file) =>
-          fs.copy(path.join(repository, file), path.join(folder, file), {
-            overwrite: true,
-            preserveTimestamps: true,
-          }),
+        (file) => path.dirname(file),
+      );
+      yield* Effect.forEach(
+        Object.entries(byFolder),
+        ([within, names]) =>
+          fs
+            .makeDirectory(path.join(folder, within), { recursive: true })
+            .pipe(
+              Effect.andThen(
+                Effect.forEach(
+                  Iterable.chunksOf(names, cloneCopyBatch),
+                  (batch) => copyInto(batch, repository, path.join(folder, within)),
+                  { discard: true },
+                ),
+              ),
+            ),
         { discard: true },
       );
     },

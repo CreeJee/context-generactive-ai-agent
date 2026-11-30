@@ -445,24 +445,38 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
           );
           const worktrees = yield* CardWorktrees;
           yield* worktrees.prepareGoal({ projectRoot: project, goalInstanceId: "g1" });
-          const present = yield* Effect.scoped(
+          const built = path.join(project, "build", "nested", "out.js");
+          // 2020-01-01T00:00:00Z in Unix seconds.
+          yield* fs.utimes(built, 1_577_836_800, 1_577_836_800);
+          const [present, copy] = yield* Effect.scoped(
             Effect.flatMap(
               worktrees.lease({ projectRoot: project, goalInstanceId: "g1", cardId: "c1" }),
               (worktree) =>
-                Effect.forEach(
-                  [
-                    "build/nested/out.js",
-                    "addon.node",
-                    ".env",
-                    "build/.env",
-                    "scratch.txt",
-                    "notes.txt",
-                  ],
-                  (file) => fs.exists(path.join(worktree.toolRoot, file)),
-                ),
+                Effect.all([
+                  Effect.forEach(
+                    [
+                      "build/nested/out.js",
+                      "addon.node",
+                      ".env",
+                      "build/.env",
+                      "scratch.txt",
+                      "notes.txt",
+                    ],
+                    (file) => fs.exists(path.join(worktree.toolRoot, file)),
+                  ),
+                  Effect.all([
+                    fs.readFileString(path.join(worktree.toolRoot, "build", "nested", "out.js")),
+                    fs.stat(path.join(worktree.toolRoot, "build", "nested", "out.js")),
+                  ]),
+                ]),
             ),
           );
           expect(present).toEqual([true, true, false, false, false, false]);
+          // The copy is the checkout's file, with its modification time kept.
+          expect(copy[0]).toBe("built\n");
+          expect(Option.map(copy[1].mtime, (time) => time.toISOString())).toEqual(
+            Option.some("2020-01-01T00:00:00.000Z"),
+          );
         }),
       ),
   );
