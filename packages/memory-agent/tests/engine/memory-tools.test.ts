@@ -9,6 +9,7 @@ import {
   MemoryTools,
   memoryReadRunTools,
   type MemoryToolEnvironment,
+  MemoryToolScope,
 } from "../../src/tools/memory.ts";
 import type { RunTool } from "../../src/tools/run-tool.ts";
 import type { JsonValue } from "../../src/json.ts";
@@ -34,9 +35,12 @@ const callers = (tools: ReadonlyArray<RunTool>) => {
   };
 };
 
+/** Every project cross recall allows, with no other project for find_memory to name. */
+const everyAllowedProject = MemoryToolScope.AllowedProjects({ others: [] });
+
 /** The read-only tools over `env`'s memory of every project cross recall allows. */
 const reads = (env: MemoryToolEnvironment, projectId: string) =>
-  callers(memoryReadRunTools({ env, projectId }));
+  callers(memoryReadRunTools({ env, projectId, scope: everyAllowedProject }));
 
 /** A second agent over its own storage, beside the block's own. */
 class OtherStore extends Context.Service<OtherStore, TestEnv["Service"]>()(
@@ -80,10 +84,13 @@ layer(
           id: b.id,
         });
         const wrapper = yield* second.use(MemoryTools);
-        const bound = wrapper.toolsFor({
-          projectId: second.project.id,
-          sessionId: second.session.id,
-        });
+        const bound = wrapper.toolsFor(
+          {
+            projectId: second.project.id,
+            sessionId: second.session.id,
+          },
+          MemoryToolScope.Project(),
+        );
         expect(yield* callers(bound).read({ id: b.id })).toMatchObject({ text: b.text });
       }),
   );

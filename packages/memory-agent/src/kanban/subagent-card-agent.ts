@@ -26,7 +26,7 @@ import { Subagents } from "../subagents/subagents.ts";
 import { ApprovedTools } from "../tools/approved.ts";
 import { gatedToolNames } from "../tools/definitions.ts";
 import { FileTools } from "../tools/files.ts";
-import { MemoryTools } from "../tools/memory.ts";
+import { MemoryTools, MemoryToolScope } from "../tools/memory.ts";
 import { OutsideTools } from "../tools/outside.ts";
 import { runTool, type RunTool } from "../tools/run-tool.ts";
 import { SkillTools, type SkillToolset } from "../tools/skills.ts";
@@ -227,7 +227,7 @@ const make = Effect.gen(function* () {
    * card sessions; the name lists keep only `read_evidence` and `read_tool_result`.
    */
   const evidenceTools = (projectId: string, sessionId: string) =>
-    memoryTools.toolsFor({ projectId, sessionId }, "project");
+    memoryTools.toolsFor({ projectId, sessionId }, MemoryToolScope.Project());
 
   /**
    * The memory node of the Plan version the session runs as an attempt starts: where a card

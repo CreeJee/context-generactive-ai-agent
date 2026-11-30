@@ -35,6 +35,8 @@ export interface FindInput {
   readonly projectId: string;
   /** Also search projects that have not opted out of cross-project recall. Default true. */
   readonly crossProject?: boolean;
+  /** With `crossProject`, only these of the other projects, by id. Default: all of them. */
+  readonly otherProjects?: readonly string[];
   readonly limit?: number;
   /**
    * Only nodes stored before this seq are found or reached: what memory held when that node was
@@ -48,6 +50,12 @@ export interface FindInput {
    * user's searches wait for.
    */
   readonly rerank?: boolean;
+}
+
+/** A project cross recall reads, under the label the model names it by in find_memory. */
+export interface RecallProject {
+  readonly id: string;
+  readonly label: string;
 }
 
 export interface Match {
@@ -424,11 +432,15 @@ const make = (tuning: SearchTuning) =>
         LEFT JOIN subagents a ON s.parent_session_id IS NOT NULL AND s.id = 'subagent-' || a.id
         WHERE s.id = ${sessionId}`,
     });
-    const otherProjects = SqlSchema.findAll({
+    /** The projects cross recall reads besides `projectId`, the one with the newest conversation first. */
+    const otherProjectRows = SqlSchema.findAll({
       Request: Schema.String,
-      Result: Schema.Struct({ id: Schema.String }),
+      Result: Schema.Struct({ id: Schema.String, name: Schema.String, root: Schema.String }),
       execute: (projectId) =>
-        sql`SELECT id FROM projects WHERE cross_recall_excluded = 0 AND id != ${projectId}`,
+        sql`SELECT p.id, p.name, p.root FROM projects p
+          WHERE p.cross_recall_excluded = 0 AND p.id != ${projectId}
+          ORDER BY (SELECT max(s.created_at) FROM sessions s WHERE s.project_id = p.id) DESC NULLS LAST,
+            p.created_at DESC`,
     });
     const ChunkSpans = Schema.Array(
       Schema.Struct({ vector_id: Schema.Finite, ...ChunkSpan.fields }),
@@ -546,14 +558,33 @@ const make = (tuning: SearchTuning) =>
             ),
           );
 
-    const allowedProjects = (projectId: string, crossProject: boolean) =>
+    /**
+     * The other projects a search may name, each under a label the model can name it by: its
+     * name, or its name and folder when another of them has the same name.
+     */
+    const otherProjects = (projectId: string) =>
+      storageRead(
+        Effect.map(otherProjectRows(projectId), (rows): readonly RecallProject[] => {
+          const named = EffectArray.groupBy(rows, (row) => row.name);
+          return rows.map((row) => ({
+            id: row.id,
+            label: named[row.name]!.length > 1 ? `${row.name} (${row.root})` : row.name,
+          }));
+        }),
+      );
+
+    /**
+     * The projects a search reads: `projectId` first, then, with `crossProject`, the others cross
+     * recall allows, or only those of them in `only`.
+     */
+    const allowedProjects = (projectId: string, crossProject: boolean, only?: readonly string[]) =>
       crossProject
-        ? storageRead(
-            Effect.map(otherProjects(projectId), (rows) => [
-              projectId,
-              ...rows.map((row) => row.id),
-            ]),
-          )
+        ? Effect.map(otherProjects(projectId), (others) => [
+            projectId,
+            ...others
+              .filter((other) => only === undefined || only.includes(other.id))
+              .map((other) => other.id),
+          ])
         : Effect.succeed([projectId]);
 
     /** One native read of seeds over some of the allowed projects. */
@@ -697,17 +728,16 @@ const make = (tuning: SearchTuning) =>
           inputBudgetBytes: 1048576,
           outputBudgetBytes: 1048576,
         });
-      // The conversation's own project is read first, on its own budget. The other projects hold
-      // most of the memory; a failed read of them leaves the project's matches standing and says
-      // why, so the model can judge whether to search again. The own read's failure fails the
-      // search.
+      // The conversation's own project is read on its own budget, beside the other projects' read
+      // on another reader worker. The other projects hold most of the memory; a failed read of
+      // them leaves the project's matches standing and says why, so the model can judge whether
+      // to search again. The own read's failure fails the search.
       const [own, ...others] = allowed;
-      const ownSeeds = yield* readOver([own!]);
       const skip = (skipped: SkippedRead) => Effect.succeed(Result.fail(skipped));
-      const otherSeeds =
+      const readOthers =
         others.length === 0
-          ? Result.succeed(Option.none())
-          : yield* readOver(others).pipe(
+          ? Effect.succeed(Result.succeed(Option.none()))
+          : readOver(others).pipe(
               Effect.map((seeds) => Result.succeed(Option.some(seeds))),
               Effect.catchTags({
                 NativeMemorySearchFailed: ({ reason, stage, elapsedMs }) =>
@@ -722,6 +752,9 @@ const make = (tuning: SearchTuning) =>
                   }),
               }),
             );
+      const [ownSeeds, otherSeeds] = yield* Effect.all([readOver([own!]), readOthers], {
+        concurrency: "unbounded",
+      });
       const scopes = [ownSeeds, ...Option.toArray(Option.flatten(Result.getSuccess(otherSeeds)))];
       const degraded: FindResult["degraded"] = [
         ...(Option.isNone(embedded) || scopes.some((scope) => scope.vectorUnavailable)
@@ -759,7 +792,11 @@ const make = (tuning: SearchTuning) =>
     const search = (input: FindInput, counted: boolean) =>
       Effect.gen(function* () {
         const limit = input.limit ?? defaultLimit;
-        const allowed = yield* allowedProjects(input.projectId, input.crossProject ?? true);
+        const allowed = yield* allowedProjects(
+          input.projectId,
+          input.crossProject ?? true,
+          input.otherProjects,
+        );
         const { byVector, byText, byMorph, spans, otherProjectsSkipped, degraded } =
           yield* collectSeeds(input, allowed, limit);
         // The count runs in the worker while the host ranks and walks the matches.
@@ -876,7 +913,7 @@ const make = (tuning: SearchTuning) =>
     const findMatches = (input: FindInput) =>
       Effect.map(search(input, false), ({ found }) => found);
 
-    return { find, findMatches, allowedProjects, latest };
+    return { find, findMatches, allowedProjects, otherProjects, latest };
   });
 
 /** Finds prior messages: vector and text matches seed a graph walk over the memory. */

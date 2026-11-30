@@ -14,7 +14,7 @@ import type { JsonValue } from "../../src/json.ts";
 import { RunStore } from "../../src/loop/store.ts";
 import { Nodes } from "../../src/memory/nodes.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
-import { MemoryTools } from "../../src/tools/memory.ts";
+import { MemoryTools, MemoryToolScope } from "../../src/tools/memory.ts";
 import { runTool } from "../../src/tools/run-tool.ts";
 import type { ScriptedTurn } from "../../src/testing/scripted-model.ts";
 import { scriptedRun } from "../support/loop-run.ts";
@@ -70,7 +70,7 @@ testAgent()("compaction over recorded history", (it) => {
         const own = yield* nodes.append({ ...at, kind: "tool_result", text });
         const foreign = yield* nodes.append({ ...other, kind: "tool_result", text });
         const wrongKind = yield* nodes.append({ ...at, kind: "assistant", text });
-        const tools = (yield* MemoryTools).toolsFor(at);
+        const tools = (yield* MemoryTools).toolsFor(at, MemoryToolScope.Project());
         const read = (params: JsonValue) => callTool(tools, "read_tool_result", params);
         expect(yield* read({ id: own.id, offset: 0 })).toMatchObject({
           id: own.id,
@@ -123,8 +123,11 @@ testAgent()("compaction over recorded history", (it) => {
         ]);
         const memoryTools = yield* MemoryTools;
         const opens = (at: typeof parent, id: string) =>
-          Effect.map(callTool(memoryTools.toolsFor(at), "read_tool_result", { id }), (page) =>
-            Schema.is(Schema.Struct({ text: Schema.String }))(page),
+          Effect.map(
+            callTool(memoryTools.toolsFor(at, MemoryToolScope.Project()), "read_tool_result", {
+              id,
+            }),
+            (page) => Schema.is(Schema.Struct({ text: Schema.String }))(page),
           );
         expect(yield* opens(parent, childResult.id)).toBe(true);
         expect(yield* opens(child, parentResult.id)).toBe(true);
@@ -227,7 +230,7 @@ testAgent()("compaction over recorded history", (it) => {
           runId,
           threadId: at.sessionId,
           conversation: messages,
-          tools: (yield* MemoryTools).toolsFor(at),
+          tools: (yield* MemoryTools).toolsFor(at, MemoryToolScope.Project()),
           hooks: [compacting.hook],
         });
         const [first, second] = yield* invocations;

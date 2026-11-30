@@ -8,7 +8,7 @@ import {
 import { Nodes } from "../../src/memory/nodes.ts";
 import { Projects } from "../../src/projects/projects.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
-import { MemoryTools } from "../../src/tools/memory.ts";
+import { MemoryTools, MemoryToolScope } from "../../src/tools/memory.ts";
 import { callTool } from "../support/run-tools.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 
@@ -68,7 +68,7 @@ testAgent()("linked conversations", (it) => {
       // The run reads only its own project, and the linked conversation besides.
       const tools = (yield* MemoryTools).toolsFor(
         at,
-        "project",
+        MemoryToolScope.Project(),
         Effect.succeed(readableSessions(linked)),
       );
       const read = (id: string) => callTool(tools, "read_evidence", { id });

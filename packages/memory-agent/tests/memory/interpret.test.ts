@@ -7,7 +7,7 @@ import { Nodes } from "../../src/memory/nodes.ts";
 import { MemorySearch } from "../../src/memory/search.ts";
 import { Projects } from "../../src/projects/projects.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
-import { MemoryTools } from "../../src/tools/memory.ts";
+import { MemoryTools, MemoryToolScope } from "../../src/tools/memory.ts";
 import { selectTestModel } from "../support/provider.ts";
 import { callTool } from "../support/run-tools.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
@@ -67,10 +67,13 @@ const freshProject = Effect.gen(function* () {
   const find = (query: string) =>
     Effect.flatMap(MemorySearch, (search) => search.find({ query, projectId: project.id }));
   const trace = Effect.fnUntraced(function* (id: string) {
-    const tools = (yield* MemoryTools).toolsFor({
-      projectId: project.id,
-      sessionId: session.id,
-    });
+    const tools = (yield* MemoryTools).toolsFor(
+      {
+        projectId: project.id,
+        sessionId: session.id,
+      },
+      MemoryToolScope.Project(),
+    );
     return yield* Schema.decodeUnknownEffect(Trace)(
       yield* callTool(tools, "trace_evidence", { id }),
     );

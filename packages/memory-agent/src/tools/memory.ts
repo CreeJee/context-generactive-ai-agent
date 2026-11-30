@@ -1,9 +1,20 @@
-import { Context, Effect, Layer, Schema } from "effect";
+import {
+  Cache,
+  Context,
+  Data,
+  Duration,
+  Effect,
+  Layer,
+  Match,
+  Option,
+  Result,
+  Schema,
+} from "effect";
 import { Graph } from "../memory/graph.ts";
 import { readStructuredEvidence, traceStructuredEvidence } from "../memory/evidence.ts";
 import { Interpretations } from "../memory/interpretations.ts";
 import { Nodes } from "../memory/nodes.ts";
-import { MemorySearch } from "../memory/search.ts";
+import { MemorySearch, type RecallProject } from "../memory/search.ts";
 import { optionalProperty } from "../optional-property.ts";
 import { runTool } from "./run-tool.ts";
 
@@ -19,6 +30,22 @@ const findMemoryInput = Schema.Struct({
     description:
       "What to look for. Phrase it as you would ask it; wording does not need to match the original.",
   }),
+});
+/** Where find_memory searches, when the run may read other projects. */
+const searchScope = Schema.Union([
+  Schema.Literals(["project", "all"]),
+  Schema.Struct({
+    projects: Schema.NonEmptyArray(Schema.String).annotate({
+      description: "Names from the list of other projects in this tool's description.",
+    }),
+  }),
+]).annotate({
+  description:
+    'Where to search. "project" (default): this project only. {projects: [...]}: this project and the named ones. "all": this project and every other listed project.',
+});
+const findMemoryAcrossInput = Schema.Struct({
+  ...findMemoryInput.fields,
+  scope: Schema.optionalKey(searchScope),
 });
 const readEvidenceInput = Schema.Struct({
   id: Schema.String.annotate({ description: "Node id from find_memory or trace_evidence." }),
@@ -40,12 +67,25 @@ const traceEvidenceInput = Schema.Struct({
   id: Schema.String.annotate({ description: "Node id to trace back to its cause." }),
 });
 
+const findMemoryUse =
+  "supersededBy marks corrections/retractions; latest names where those chains end (read the head before relying on it; heads are interpretations, not user confirmation; branched is an anomaly: read every head and ask the user unless the originals show they cover different facts); ask about unconfirmedChallenges and unconfirmedAfter. degraded names search paths that were skipped (text: exact-word matching ran out of time); search again with fewer, more specific words when the answer depends on them.";
+
+/** find_memory when the run reads only its own project. */
 const findMemory = {
   name: "find_memory",
-  description:
-    "Search earlier conversations across allowed projects. supersededBy marks corrections/retractions; latest names where those chains end (read the head before relying on it; heads are interpretations, not user confirmation; branched is an anomaly: read every head and ask the user unless the originals show they cover different facts); ask about unconfirmedChallenges and unconfirmedAfter. degraded names search paths that were skipped (text: exact-word matching ran out of time); search again with fewer, more specific words when the answer depends on them.",
+  description: `Search earlier conversations of this project. ${findMemoryUse}`,
   parameters: findMemoryInput,
 } as const;
+
+/** find_memory when the run may also read the other projects in `others`. */
+const findMemoryAcross = (others: readonly RecallProject[]) =>
+  ({
+    name: "find_memory",
+    description: `Search earlier conversations. By default only this project; widen scope to other projects when the answer is not here or the user points at another project. Other projects, most recently used first: ${
+      others.length === 0 ? "none" : JSON.stringify(others.map((other) => other.label))
+    }. ${findMemoryUse}`,
+    parameters: findMemoryAcrossInput,
+  }) as const;
 
 const readEvidence = {
   name: "read_evidence",
@@ -83,8 +123,16 @@ export interface MemoryToolEnvironment {
   readonly interpretations: Interpretations["Service"];
 }
 
-/** Which projects' memory the tools read: those cross recall allows, or only the bound one. */
-export type MemoryToolScope = "allowed-projects" | "project";
+/**
+ * Which projects' memory the tools read: only the bound one, or also the other projects cross
+ * recall allows. With the others, find_memory lists them by label and the model picks where to
+ * search; read_evidence and trace_evidence read any of them.
+ */
+export type MemoryToolScope = Data.TaggedEnum<{
+  Project: {};
+  AllowedProjects: { readonly others: readonly RecallProject[] };
+}>;
+export const MemoryToolScope = Data.taggedEnum<MemoryToolScope>();
 
 /** The memory services the tools' calls use. */
 type MemoryService = MemorySearch | Nodes | Graph | Interpretations;
@@ -102,19 +150,47 @@ const memoryServices = (env: MemoryToolEnvironment): Context.Context<MemoryServi
 export type LinkedSessionIds = Effect.Effect<ReadonlyArray<string>>;
 const noLinkedSessions: LinkedSessionIds = Effect.succeed([]);
 
+/**
+ * What a find_memory scope reads besides this project, or the names in it that are not among
+ * `others`.
+ */
+const pickedProjects = (
+  scope: typeof searchScope.Type | undefined,
+  others: readonly RecallProject[],
+) =>
+  Match.value(scope).pipe(
+    Match.when(Match.undefined, () => Result.succeed({ crossProject: false })),
+    Match.when("project", () => Result.succeed({ crossProject: false })),
+    Match.when("all", () => Result.succeed({ crossProject: true })),
+    Match.orElse(({ projects }) => {
+      const unknown = projects.filter((name) => !others.some((other) => other.label === name));
+      return unknown.length > 0
+        ? Result.fail(unknown)
+        : Result.succeed({
+            crossProject: true,
+            otherProjects: others
+              .filter((other) => projects.includes(other.label))
+              .map((other) => other.id),
+          });
+    }),
+  );
+
 /** What the read-only memory tools do for one project. */
-const memoryReads = (
-  projectId: string,
-  scope: MemoryToolScope | undefined,
-  linked: LinkedSessionIds,
-) => {
-  // Without a scope the tools read every project cross recall allows.
-  const crossProject = scope !== "project";
+const memoryReads = (projectId: string, scope: MemoryToolScope, linked: LinkedSessionIds) => {
+  const crossProject = scope._tag === "AllowedProjects";
+  const others = scope._tag === "AllowedProjects" ? scope.others : [];
   return {
-    findMemory: ({ query }: typeof findMemoryInput.Type) =>
-      Effect.flatMap(MemorySearch, (search) =>
-        search.find({ query, projectId, crossProject, rerank: true }),
-      ),
+    scope,
+    findMemory: ({
+      query,
+      scope: searched,
+    }: typeof findMemoryInput.Type & Partial<typeof findMemoryAcrossInput.Type>) =>
+      Effect.gen(function* () {
+        const picked = pickedProjects(searched, others);
+        if (Result.isFailure(picked)) return { error: "unknown_project", names: picked.failure };
+        const search = yield* MemorySearch;
+        return yield* search.find({ query, projectId, ...picked.success, rerank: true });
+      }),
     readEvidence: ({ id, offset }: typeof readEvidenceInput.Type) =>
       Effect.map(
         Effect.flatMap(linked, (sessions) =>
@@ -143,7 +219,9 @@ const readRunTools = (
   calls: ReturnType<typeof memoryReads>,
   provided: ReturnType<typeof providedBy>,
 ) => [
-  runTool({ ...findMemory, handler: provided(calls.findMemory) }),
+  calls.scope._tag === "AllowedProjects"
+    ? runTool({ ...findMemoryAcross(calls.scope.others), handler: provided(calls.findMemory) })
+    : runTool({ ...findMemory, handler: provided(calls.findMemory) }),
   runTool({ ...readEvidence, handler: provided(calls.readEvidence) }),
   runTool({ ...traceEvidence, handler: provided(calls.traceEvidence) }),
 ];
@@ -156,7 +234,7 @@ export const memoryReadRunTools = ({
 }: {
   readonly env: MemoryToolEnvironment;
   readonly projectId: string;
-  readonly scope?: MemoryToolScope;
+  readonly scope: MemoryToolScope;
 }) =>
   readRunTools(memoryReads(projectId, scope, noLinkedSessions), providedBy(memoryServices(env)));
 
@@ -172,7 +250,7 @@ export const memoryRunTools = ({
 }: {
   readonly env: MemoryToolEnvironment;
   readonly binding: MemoryToolRunBinding;
-  readonly scope?: MemoryToolScope;
+  readonly scope: MemoryToolScope;
   readonly linked?: LinkedSessionIds;
 }) => {
   const provided = providedBy(memoryServices(env));
@@ -186,6 +264,9 @@ export const memoryRunTools = ({
   ];
 };
 
+/** A conversation, as the key of the other projects its find_memory listed. */
+class ListedFor extends Data.Class<{ readonly projectId: string; readonly sessionId: string }> {}
+
 const make = Effect.gen(function* () {
   const env: MemoryToolEnvironment = {
     search: yield* MemorySearch,
@@ -193,15 +274,41 @@ const make = Effect.gen(function* () {
     graph: yield* Graph,
     interpretations: yield* Interpretations,
   };
+  // The other projects each conversation's find_memory last listed. The list sits in the tool
+  // definitions at the head of every request, so its order only changes when the projects do:
+  // reordering it as other conversations run would void the conversation's prompt cache.
+  const listed = yield* Cache.make({
+    lookup: ({ projectId }: ListedFor) => env.search.otherProjects(projectId),
+    capacity: 1024,
+    timeToLive: Duration.days(1),
+  });
+  const sameProjects = (left: readonly RecallProject[], right: readonly RecallProject[]) =>
+    left.length === right.length &&
+    left.every((project) =>
+      right.some((other) => other.id === project.id && other.label === project.label),
+    );
+  /**
+   * The scope of `binding`'s memory tools: only its project, or with `crossProject` also the
+   * other projects cross recall allows, listed in the order this conversation first saw them.
+   */
+  const scopeFor = Effect.fn("MemoryTools.scopeFor")(function* (
+    binding: MemoryToolRunBinding,
+    crossProject: boolean,
+  ) {
+    if (!crossProject) return MemoryToolScope.Project();
+    const key = new ListedFor({ projectId: binding.projectId, sessionId: binding.sessionId });
+    const current = yield* env.search.otherProjects(binding.projectId);
+    const kept = Option.filter(yield* Cache.getOption(listed, key), (before) =>
+      sameProjects(before, current),
+    );
+    if (Option.isNone(kept)) yield* Cache.set(listed, key, current);
+    return MemoryToolScope.AllowedProjects({ others: Option.getOrElse(kept, () => current) });
+  });
   return {
+    scopeFor,
     /** {@link memoryRunTools} over the agent's own memory. */
-    toolsFor: (binding: MemoryToolRunBinding, scope?: MemoryToolScope, linked?: LinkedSessionIds) =>
-      memoryRunTools({
-        env,
-        binding,
-        ...optionalProperty("scope", scope),
-        ...optionalProperty("linked", linked),
-      }),
+    toolsFor: (binding: MemoryToolRunBinding, scope: MemoryToolScope, linked?: LinkedSessionIds) =>
+      memoryRunTools({ env, binding, scope, ...optionalProperty("linked", linked) }),
   };
 });
 

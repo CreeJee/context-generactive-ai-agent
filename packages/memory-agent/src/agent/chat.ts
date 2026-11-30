@@ -107,7 +107,7 @@ import { ApprovalRequester } from "../approvals/relayed-state.ts";
 import { WaitingApproval } from "../approvals/waiting-approvals.ts";
 import { ExternalAgents } from "../external-agents/agents.ts";
 import { MemorySearch } from "../memory/search.ts";
-import { MemoryTools, type MemoryToolScope } from "../tools/memory.ts";
+import { MemoryTools, MemoryToolScope } from "../tools/memory.ts";
 import { OutsideTools } from "../tools/outside.ts";
 import { QueueDelivery } from "../queue/delivery.ts";
 import { steerCuttableModel, type SteerCut } from "./steer-cut.ts";
@@ -1763,9 +1763,16 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
             return refused({ error: "notification_followup_deferred" });
         }
         // Prepared the same way for either loop.
-        const memoryScope: MemoryToolScope = (yield* recallScope).crossProject
-          ? "allowed-projects"
-          : "project";
+        const memoryScope = yield* memoryTools
+          .scopeFor({ projectId, sessionId }, (yield* recallScope).crossProject)
+          .pipe(
+            Effect.catchTag("NativeMemorySearchFailed", (error) =>
+              Effect.as(
+                logFailure("Other projects unreadable; memory stays in the project")(error),
+                MemoryToolScope.Project(),
+              ),
+            ),
+          );
         // The conversations the user linked, read once when the run first needs them, after its
         // user turn is stored. A report session reads its own evidence instead.
         const linked = yield* Effect.cached(

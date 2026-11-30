@@ -1,4 +1,4 @@
-import { Effect, FileSystem, Schema, Tracer } from "effect";
+import { Array as EffectArray, Effect, FileSystem, Schema, Tracer } from "effect";
 import { expect } from "vite-plus/test";
 import { Indexer } from "../../src/memory/embedding/indexer.ts";
 import { Graph, GraphReadFailed } from "../../src/memory/graph.ts";
@@ -11,6 +11,7 @@ import {
   MemoryTools,
   memoryReadRunTools,
   type MemoryToolEnvironment,
+  MemoryToolScope,
 } from "../../src/tools/memory.ts";
 import type { RunTool } from "../../src/tools/run-tool.ts";
 import type { JsonValue } from "../../src/json.ts";
@@ -36,9 +37,12 @@ const callers = (tools: ReadonlyArray<RunTool>) => {
   };
 };
 
+/** Every project cross recall allows, with no other project for find_memory to name. */
+const everyAllowedProject = MemoryToolScope.AllowedProjects({ others: [] });
+
 /** The read-only tools over `env`'s memory of every project cross recall allows. */
 const reads = (env: MemoryToolEnvironment, projectId: string) =>
-  callers(memoryReadRunTools({ env, projectId }));
+  callers(memoryReadRunTools({ env, projectId, scope: everyAllowedProject }));
 
 /** Each test gets its own session in the shared agent; run IDs are global, so they carry it. */
 const freshSession = Effect.gen(function* () {
@@ -447,7 +451,7 @@ testAgent()("structured memory evidence", (it) => {
       });
       const shared = reads(env, project.id).read;
       const scoped = callers(
-        memoryReadRunTools({ env, projectId: project.id, scope: "project" }),
+        memoryReadRunTools({ env, projectId: project.id, scope: MemoryToolScope.Project() }),
       ).read;
       expect(yield* shared({ id: hidden.id })).toMatchObject({
         id: hidden.id,
@@ -508,7 +512,7 @@ testAgent()("memory tools per run", (it) => {
           return span;
         },
       });
-      const tools = (yield* MemoryTools).toolsFor(at);
+      const tools = (yield* MemoryTools).toolsFor(at, MemoryToolScope.Project());
       const { run, toolSpans } = yield* Effect.gen(function* () {
         const run = yield* Effect.currentSpan;
         const before = recorded.length;
@@ -517,6 +521,80 @@ testAgent()("memory tools per run", (it) => {
       }).pipe(Effect.withSpan("chat.run"), Effect.withTracer(tracer));
       expect(toolSpans.length).toBeGreaterThan(0);
       expect(toolSpans.every((span) => span.traceId === run.traceId)).toBe(true);
+    }),
+  );
+
+  it.effect("searches other projects only where find_memory's scope names them", () =>
+    Effect.gen(function* () {
+      const { base, project } = yield* TestEnv;
+      const env = yield* environment;
+      const projects = yield* Projects;
+      const sessions = yield* Sessions;
+      const memoryTools = yield* MemoryTools;
+      const fs = yield* FileSystem.FileSystem;
+      const addProject = Effect.flatMap(fs.makeTempDirectory({ directory: base }), projects.add);
+      const store = (projectId: string) =>
+        Effect.flatMap(sessions.create(projectId), (session) =>
+          env.nodes.append({
+            projectId,
+            sessionId: session.id,
+            kind: "user",
+            text: "The Zephyrine relay keeps its notes here",
+          }),
+        );
+      const near = yield* addProject;
+      const far = yield* addProject;
+      yield* store(project.id);
+      yield* store(near.id);
+      yield* store(far.id);
+      yield* Effect.flatMap(Indexer, (indexer) => indexer.indexAll());
+      const at = yield* freshSession;
+      const scope = yield* memoryTools.scopeFor(at, true);
+      const tools = memoryTools.toolsFor(at, scope);
+      const description =
+        tools.find(({ tool }) => tool.name === "find_memory")?.tool.description ?? "";
+      expect(description).toContain(`"${near.name}"`);
+      expect(description).toContain(`"${far.name}"`);
+      // The newest conversation's project comes first.
+      expect(description.indexOf(far.name)).toBeLessThan(description.indexOf(near.name));
+      const Found = Schema.Struct({
+        matches: Schema.Array(Schema.Struct({ projectId: Schema.String })),
+      });
+      /** The projects find_memory's matches come from, sorted. */
+      const searched = (scope?: JsonValue) =>
+        callTool(
+          tools,
+          "find_memory",
+          scope === undefined
+            ? { query: "Zephyrine relay notes" }
+            : { query: "Zephyrine relay notes", scope },
+        ).pipe(
+          Effect.flatMap(Schema.decodeUnknownEffect(Found)),
+          Effect.map(({ matches }) =>
+            EffectArray.dedupe(matches.map((match) => match.projectId)).toSorted(),
+          ),
+        );
+      expect(yield* searched()).toEqual([project.id]);
+      expect(yield* searched({ projects: [near.name] })).toEqual([project.id, near.id].toSorted());
+      expect(yield* searched("all")).toEqual(expect.arrayContaining([project.id, near.id, far.id]));
+      expect(
+        yield* callTool(tools, "find_memory", {
+          query: "Zephyrine",
+          scope: { projects: [near.name, "nowhere"] },
+        }),
+      ).toEqual({ error: "unknown_project", names: ["nowhere"] });
+
+      // A later conversation elsewhere does not reorder this conversation's list; a new project
+      // does, and another conversation sees the order of now.
+      const labels = (scope: MemoryToolScope) =>
+        scope._tag === "AllowedProjects" ? scope.others.map((other) => other.label) : [];
+      yield* store(near.id);
+      expect(labels(yield* memoryTools.scopeFor(at, true))).toEqual(labels(scope));
+      const added = yield* addProject;
+      expect(labels(yield* memoryTools.scopeFor(at, true))).toContain(added.name);
+      const now = labels(yield* memoryTools.scopeFor(yield* freshSession, true));
+      expect(now.indexOf(near.name)).toBeLessThan(now.indexOf(far.name));
+      expect(yield* memoryTools.scopeFor(at, false)).toEqual(MemoryToolScope.Project());
     }),
   );
 });

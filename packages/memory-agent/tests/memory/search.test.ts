@@ -20,7 +20,7 @@ import { Recorder } from "../../src/memory/record.ts";
 import { type FindInput, MemorySearch, searchTuning } from "../../src/memory/search.ts";
 import { Projects } from "../../src/projects/projects.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
-import { MemoryTools } from "../../src/tools/memory.ts";
+import { MemoryTools, MemoryToolScope } from "../../src/tools/memory.ts";
 import { scriptedRun } from "../support/loop-run.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 import { sqlRun } from "../support/sql.ts";
@@ -451,7 +451,7 @@ testAgent()("MemorySearch.find", (it) => {
         ],
         runId,
         conversation: [{ role: "user", content: question.text }],
-        tools: (yield* MemoryTools).toolsFor(binding),
+        tools: (yield* MemoryTools).toolsFor(binding, MemoryToolScope.Project()),
         hooks: [yield* (yield* Recorder).hookFor(binding)],
       });
       const results = MutableHashMap.fromIterable(
