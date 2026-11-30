@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/http-api";
-import { WaitingToolApproval } from "../../approvals/waiting-approvals.ts";
+import { WaitingApproval } from "../../approvals/waiting-approvals.ts";
 import { AgentScope, ExternalAgentsOverview } from "../../external-agents/contracts.ts";
 import { DecisionInboxItem, ProtectedBranches } from "../../kanban/contracts.ts";
 import { McpOverview, McpScope, McpToolHint } from "../../mcp/contracts.ts";
@@ -247,13 +247,14 @@ export class ProjectsGroup extends HttpApiGroup.make("projects")
       error: [UnknownProject, KanbanStorageFailed],
     }),
     /**
-     * The tool approvals that wait for the user in the project's unarchived conversations, oldest
-     * first. A run stopping on an approval is published as its session's `run-state`, a relayed
-     * request as `relayed-approvals`.
+     * The tool approvals and the Plans that wait for the user's approval in the project's
+     * unarchived conversations, oldest first. A run stopping on an approval is published as its
+     * session's `run-state`, a relayed request as `relayed-approvals`. A Plan's approval and a
+     * run's end are published as `run-state` too.
      */
     HttpApiEndpoint.get("approvals", "/api/projects/:project/approvals", {
       params: project,
-      success: Schema.Array(WaitingToolApproval),
+      success: Schema.Array(WaitingApproval),
       error: [UnknownProject],
     }),
   )

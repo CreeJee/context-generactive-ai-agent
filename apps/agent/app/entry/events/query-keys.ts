@@ -15,11 +15,13 @@ export function invalidationKeys(event: AppChangedEvent): readonly AppQueryKey[]
   }
   if (event.scope === "project") {
     if (event.topic === "all") return [appQueryKeys.project.root(event.projectId)];
-    // The board list names conversations and leaves out archived ones, so it follows them.
+    // The board list names conversations and leaves out archived ones, so it follows them. So do
+    // the inbox's approvals: an archived conversation's approvals leave it, a restored one's return.
     return [
       appQueryKeys.project.sessions(event.projectId),
       appQueryKeys.project.boards(event.projectId),
       appQueryKeys.project.running(event.projectId),
+      appQueryKeys.project.approvals(event.projectId),
     ];
   }
   if (event.topic === "all") return [appQueryKeys.session.root(event.projectId, event.sessionId)];

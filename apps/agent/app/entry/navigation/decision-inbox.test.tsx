@@ -85,7 +85,7 @@ const { afterEach, describe, expect, vi } = await import("vite-plus/test");
 
 type DecisionInboxItem = import("../api").DecisionInboxItem;
 type DecisionKind = import("../api").DecisionKind;
-type WaitingToolApproval = import("../api").WaitingToolApproval;
+type WaitingApproval = import("../api").WaitingApproval;
 type RootType = import("react-dom/client").Root;
 
 const Kind = Data.taggedEnum<DecisionKind>();
@@ -105,7 +105,7 @@ const decisionOf = (requestId: string): DecisionInboxItem => ({
   cardTitle: "카드",
 });
 
-const relayedApproval: WaitingToolApproval = {
+const relayedApproval: WaitingApproval = {
   _tag: "Relayed",
   sessionId: "session-relayed",
   sessionTitle: "위임한 대화",
@@ -222,7 +222,7 @@ describe("DecisionInbox (jsdom)", () => {
 
   it.live("tool approvals are counted, shown, and a relayed one is answered from the inbox", () =>
     Effect.gen(function* () {
-      const approvals: ReadonlyArray<WaitingToolApproval> = [
+      const approvals: ReadonlyArray<WaitingApproval> = [
         relayedApproval,
         {
           _tag: "Conversation",
@@ -269,6 +269,48 @@ describe("DecisionInbox (jsdom)", () => {
 
       yield* acting(() => openButtons[1]?.click());
       expect(opened).toEqual([["alpha", "session-own"]]);
+    }),
+  );
+
+  it.live("a Plan that waits for approval is counted and only opens its conversation", () =>
+    Effect.gen(function* () {
+      const approvals: ReadonlyArray<WaitingApproval> = [
+        {
+          _tag: "Plan",
+          sessionId: "session-plan",
+          sessionTitle: "Plan을 만든 대화",
+          requestedAt: 3,
+          planVersion: 1,
+          summary: "결제 흐름을 고친다",
+          cardCount: 4,
+        },
+      ];
+      vi.spyOn(api, "decisionInbox").mockImplementation(() => Promise.resolve([]));
+      vi.spyOn(api, "projectBoards").mockImplementation(() => Promise.resolve([]));
+      vi.spyOn(api, "waitingApprovals").mockImplementation((project) =>
+        Promise.resolve(project === "alpha" ? approvals : []),
+      );
+      const opened: Array<readonly [string, string]> = [];
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      client.setQueryData(projectQueries.approvals("alpha").queryKey, approvals);
+      const container = yield* mountInbox(client, (projectId, sessionId) => {
+        opened.push([projectId, sessionId]);
+      });
+
+      const badge = container.querySelector('[data-slot="sidebar-menu-badge"]');
+      expect(badge?.textContent).toBe("1");
+
+      yield* acting(() => buttonNamed("판단 대기")?.click());
+      const row = documentRef.querySelector('[aria-label="Plan을 만든 대화 Plan 승인"]');
+      expect(row?.textContent).toContain("Plan 승인");
+      expect(row?.textContent).toContain("결제 흐름을 고친다");
+      expect(row?.textContent).toContain("카드 4개");
+      // The Plan is approved in its conversation: the row has no button but the one that opens it.
+      const buttons = Array.from(row?.querySelectorAll("button") ?? []);
+      expect(buttons.map((button) => button.textContent.trim())).toEqual(["대화 열기"]);
+
+      yield* acting(() => buttons[0]?.click());
+      expect(opened).toEqual([["alpha", "session-plan"]]);
     }),
   );
 });

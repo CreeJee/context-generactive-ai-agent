@@ -30,6 +30,7 @@ import {
   Iterable,
   Layer,
   Match,
+  Number as EffectNumber,
   Option,
   Path,
   Queue,
@@ -103,7 +104,7 @@ import { repeatGuardHook } from "../tools/repeat-guard.ts";
 import { Subagents, subagentInstructions } from "../subagents/subagents.ts";
 import { RelayedApprovals } from "../approvals/relayed.ts";
 import { ApprovalRequester } from "../approvals/relayed-state.ts";
-import { WaitingToolApproval } from "../approvals/waiting-approvals.ts";
+import { WaitingApproval } from "../approvals/waiting-approvals.ts";
 import { ExternalAgents } from "../external-agents/agents.ts";
 import { MemorySearch } from "../memory/search.ts";
 import { MemoryTools, type MemoryToolScope } from "../tools/memory.ts";
@@ -194,6 +195,7 @@ import {
 } from "../workflow/workflow.ts";
 import { WorkflowTools, workflowInstructions } from "../workflow/tools.ts";
 import { OutcomeLedger, outcomeStandings } from "../workflow/outcome-ledger.ts";
+import { Boards } from "../workflow/board.ts";
 import {
   type WorkflowBlocker,
   WorkflowExecution,
@@ -602,6 +604,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
   const projectTerms = yield* ProjectTerms;
   const summaries = yield* TurnSummaries;
   const workflows = yield* Workflows;
+  const boards = yield* Boards;
   const execution = yield* WorkflowExecution;
   const goalExecutions = yield* GoalExecutions;
   const providerRetries = yield* ProviderRetries;
@@ -2703,8 +2706,9 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
     runningSessions: liveRuns.sessionIds,
 
     /**
-     * The tool approvals that wait for the user in the project's unarchived conversations, oldest
-     * first: the conversation's own run stopped on them, or delegated work relayed them.
+     * The approvals that wait for the user in the project's unarchived conversations, oldest
+     * first. Tool approvals: the conversation's own run stopped on them, or delegated work relayed
+     * them. Plans: the conversation has no run and its Plan waits to be approved and run.
      */
     waitingApprovals: (projectId: string) =>
       Effect.gen(function* () {
@@ -2718,7 +2722,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         const conversations = Object.values(
           EffectArray.groupBy(asked, (interrupt) => interrupt.runId),
         ).map((ofRun) =>
-          WaitingToolApproval.cases.Conversation.make({
+          WaitingApproval.cases.Conversation.make({
             sessionId: ofRun[0].threadId,
             sessionTitle: titleOf(ofRun[0].threadId),
             runId: ofRun[0].runId,
@@ -2731,17 +2735,55 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           }),
         );
         const relayedRequests = (yield* relayed.pendingOf(ids)).map(({ sessionId, approval }) =>
-          WaitingToolApproval.cases.Relayed.make({
+          WaitingApproval.cases.Relayed.make({
             sessionId,
             sessionTitle: titleOf(sessionId),
             approval,
           }),
         );
-        const askedAt = WaitingToolApproval.match({
+        // The same condition as the conversation's "approve and run" button: no run of its own,
+        // and the run move would start the Plan. Only read: a list must not repair a state. Only
+        // the conversations listed above, so every entry names its conversation the same way.
+        const running = HashSet.fromIterable(yield* liveRuns.sessionIds);
+        const readyBoards = (yield* boards.list(projectId)).filter(
+          (board) =>
+            board.plan.status === "ready" &&
+            HashMap.has(titles, board.sessionId) &&
+            !HashSet.has(running, board.sessionId),
+        );
+        // One conversation's unreadable state leaves that Plan out, not the whole list.
+        const plans = (yield* Effect.forEach(readyBoards, (board) =>
+          Effect.map(workflows.get(board.sessionId), (state): readonly WaitingApproval[] => {
+            const run = workflowActions(state, { running: false }).moves.run;
+            return run.allowed && run.intent === "start"
+              ? [
+                  WaitingApproval.cases.Plan.make({
+                    sessionId: board.sessionId,
+                    sessionTitle: titleOf(board.sessionId),
+                    // A save time that does not parse sorts as the oldest.
+                    requestedAt: Option.match(DateTime.make(board.updatedAt), {
+                      onNone: () => 0,
+                      onSome: DateTime.toEpochMillis,
+                    }),
+                    planVersion: board.plan.version,
+                    summary: board.plan.summary,
+                    cardCount: EffectNumber.sumAll(Object.values(board.counts)),
+                  }),
+                ]
+              : [];
+          }).pipe(
+            fallbackLogged(
+              "Workflow state unreadable for a waiting Plan",
+              (): readonly WaitingApproval[] => [],
+            ),
+          ),
+        )).flat();
+        const askedAt = WaitingApproval.match({
           Conversation: ({ requestedAt }) => requestedAt,
           Relayed: ({ approval }) => approval.createdAt,
+          Plan: ({ requestedAt }) => requestedAt,
         });
-        return [...conversations, ...relayedRequests].toSorted(
+        return [...conversations, ...relayedRequests, ...plans].toSorted(
           (left, right) => askedAt(left) - askedAt(right),
         );
       }),

@@ -2,7 +2,7 @@
 
 ## Overview
 
-`approvals` 디렉터리는 도구 호출 안에서 도는 작업(하위 에이전트, 외부 에이전트)이 요청하는 승인을 페이지로 중계하는 서비스를 담는다. 이런 작업은 실행을 멈추지 못한 채 승인을 요청한다. `RelayedApprovals`는 승인 대기를 Effect Workflow 실행(`RelayedApprovalExecution`)으로 저장한다. 대기는 `DurableDeferred` 결정과 `DurableClock` 시간 초과의 경주로 이루어지므로 프로세스가 재시작돼도 남는다. `relayed-state.ts`는 브라우저에서도 import할 수 있는 뷰 타입과 요청자 스키마만 둔다. `waiting-approvals.ts`는 판단 대기 함이 읽는 프로젝트의 기다리는 도구 승인 스키마만 둔다.
+`approvals` 디렉터리는 도구 호출 안에서 도는 작업(하위 에이전트, 외부 에이전트)이 요청하는 승인을 페이지로 중계하는 서비스를 담는다. 이런 작업은 실행을 멈추지 못한 채 승인을 요청한다. `RelayedApprovals`는 승인 대기를 Effect Workflow 실행(`RelayedApprovalExecution`)으로 저장한다. 대기는 `DurableDeferred` 결정과 `DurableClock` 시간 초과의 경주로 이루어지므로 프로세스가 재시작돼도 남는다. `relayed-state.ts`는 브라우저에서도 import할 수 있는 뷰 타입과 요청자 스키마만 둔다. `waiting-approvals.ts`는 판단 대기 함이 읽는 프로젝트의 기다리는 승인(도구 승인과 승인을 기다리는 Plan) 스키마만 둔다.
 
 ## Interface
 
@@ -16,7 +16,7 @@
 - `RelayedRequest` — `RelayedApprovalView`에서 `id`와 `createdAt`을 뺀 요청 타입
 - `ApprovalRequester` — `Schema.TaggedUnion`이다. `subagent { subagentId, name }` 또는 `external_agent { agent }`를 담는다(`relayed-state.ts`).
 - `RelayedApprovalView` — 페이지가 보는 승인 뷰 Schema다. 필드는 `id`, `requester`, `toolName`, `argumentsJson`, `reason`, `askedBy`(`review`|`every_call`|`agent`), `createdAt`이다.
-- `WaitingToolApproval` — 프로젝트에서 사용자를 기다리는 도구 승인의 `Schema.TaggedUnion`이다(`waiting-approvals.ts`). `Conversation { sessionId, sessionTitle, runId, requestedAt, toolNames }`는 대화의 run 하나가 승인을 기다리며 멈춘 것이고, `Relayed { sessionId, sessionTitle, approval }`은 중계된 요청 하나다.
+- `WaitingApproval` — 프로젝트에서 사용자를 기다리는 승인의 `Schema.TaggedUnion`이다(`waiting-approvals.ts`). `Conversation { sessionId, sessionTitle, runId, requestedAt, toolNames }`는 대화의 run 하나가 승인을 기다리며 멈춘 것이고, `Relayed { sessionId, sessionTitle, approval }`은 중계된 요청 하나다. `Plan { sessionId, sessionTitle, requestedAt, planVersion, summary, cardCount }`은 대화의 Plan이 사용자의 승인을 기다리는 것이다. `requestedAt`은 Plan이 마지막으로 저장된 때다.
 
 ## Invariants
 

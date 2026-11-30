@@ -224,6 +224,33 @@ testAgent({ testProvider: { responder } })("approved Plan execution", (it) => {
     }),
   );
 
+  it.effect("a Plan that waits for approval is among the project's waiting approvals", () =>
+    Effect.gen(function* () {
+      const env = yield* TestEnv;
+      const waitingPlans = (sessionId: string) =>
+        env.use(
+          Effect.map(
+            Effect.flatMap(AgentChat, (chat) => chat.waitingApprovals(env.project.id)),
+            (waiting) =>
+              waiting.filter((entry) => entry._tag === "Plan" && entry.sessionId === sessionId),
+          ),
+        );
+      const session = yield* planned([{ text: "The Plan is ready." }]);
+      yield* env.use(Effect.flatMap(Workflows, (workflows) => workflows.move(session.id, "goal")));
+      yield* runTurn(session.id, `${session.id}-turn`, "Yes, go on");
+      yield* afterFollowup;
+      expect(yield* waitingPlans(session.id)).toEqual([
+        expect.objectContaining({ _tag: "Plan", summary: "Implement", cardCount: 1 }),
+      ]);
+      // A conversation with a Goal and no Plan has nothing to approve.
+      const unplanned = yield* started([], { goal, plan: null });
+      expect(yield* waitingPlans(unplanned.id)).toEqual([]);
+      yield* env.use(Effect.flatMap(AgentChat, (chat) => chat.moveWorkflow(session.id, "run")));
+      yield* waitForBoard(session.board);
+      expect(yield* waitingPlans(session.id)).toEqual([]);
+    }),
+  );
+
   it.effect("the owner starts no board while a question that blocks the Goal is open", () =>
     Effect.gen(function* () {
       const env = yield* TestEnv;
