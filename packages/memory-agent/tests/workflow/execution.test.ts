@@ -245,6 +245,13 @@ testAgent({ testProvider: { responder } })("approved Plan execution", (it) => {
       // A conversation with a Goal and no Plan has nothing to approve.
       const unplanned = yield* started([], { goal, plan: null });
       expect(yield* waitingPlans(unplanned.id)).toEqual([]);
+      // A conversation in Chat mode shows no approve button; back in Goal mode the same Plan waits.
+      yield* env.use(Effect.flatMap(AgentChat, (chat) => chat.moveWorkflow(session.id, "chat")));
+      expect(yield* waitingPlans(session.id)).toEqual([]);
+      yield* env.use(Effect.flatMap(AgentChat, (chat) => chat.moveWorkflow(session.id, "goal")));
+      expect(yield* waitingPlans(session.id)).toEqual([
+        expect.objectContaining({ _tag: "Plan", summary: "Implement", cardCount: 1 }),
+      ]);
       yield* env.use(Effect.flatMap(AgentChat, (chat) => chat.moveWorkflow(session.id, "run")));
       yield* waitForBoard(session.board);
       expect(yield* waitingPlans(session.id)).toEqual([]);
