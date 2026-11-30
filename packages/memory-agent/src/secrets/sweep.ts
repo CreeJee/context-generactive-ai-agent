@@ -41,7 +41,8 @@ interface Column {
 
 /**
  * Where text is kept besides the nodes: the page's saved conversation, approval requests and the
- * arguments reviewed for them, queued messages, and subagent tasks and answers.
+ * arguments reviewed for them, queued messages, subagent tasks and answers, and the tool calls of a
+ * step that is not saved yet.
  */
 const ColumnTable = Schema.Literals([
   "chat_thread_messages",
@@ -50,6 +51,7 @@ const ColumnTable = Schema.Literals([
   "queued_messages",
   "subagents",
   "interpretations",
+  "run_tool_calls",
 ]);
 type ColumnTable = typeof ColumnTable.Type;
 
@@ -69,6 +71,10 @@ const columnTables = {
     { name: "last_answer", json: false },
   ],
   interpretations: [{ name: "reason", json: false }],
+  run_tool_calls: [
+    { name: "arguments", json: true },
+    { name: "result", json: false },
+  ],
 } as const satisfies Record<ColumnTable, readonly Column[]>;
 
 /** What one sweep covers; nodes and their references need more than a column update. */

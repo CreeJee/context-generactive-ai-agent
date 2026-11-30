@@ -1720,6 +1720,10 @@ msgstr "꺼짐"
 msgid "끄면 이미지를 보낼 수 없습니다. 이미지가 있던 대화는 글 메모로 이어 보냅니다."
 msgstr "끄면 이미지를 보낼 수 없습니다. 이미지가 있던 대화는 글 메모로 이어 보냅니다."
 
+#: app/entry/chat/message.tsx
+msgid "끊긴 도구 호출 {cutCalls}개 알림"
+msgstr "끊긴 도구 호출 {cutCalls}개 알림"
+
 #: app/entry/chat/chat-approvals.tsx
 msgid "끊어진 승인 요청을 폐기하지 못했습니다."
 msgstr "끊어진 승인 요청을 폐기하지 못했습니다."

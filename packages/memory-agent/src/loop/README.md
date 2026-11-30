@@ -4,12 +4,12 @@
 
 `packages/memory-agent/src/loop`는 Effect AI(`effect/ai`) 위에서 채팅 run 하나를 돌리는 에이전트 루프다. 모델 step을 반복하고, step마다 도구 호출을 스케줄러로 실행하고, 승인이 필요한 호출은 interrupt로 사용자에게 묻는다. 이벤트는 AG-UI 1.0 이벤트 Stream으로 내보낸다.
 
-run·thread·interrupt 행은 `RunStore`(SqlClient)가 `chat_threads`, `chat_thread_messages`(메시지 한 개당 한 행), `chat_runs`, `chat_interrupts`에 저장한다. resume run의 interrupt 응답 검증(`resume.ts`)과 SSE 재접속용 메모리 run 로그(`run-log.ts`)도 이 디렉터리에 있다. 앱 고유 기능(대기 메시지, 권한 검토, 메모리 기록, 압축 등)은 `RunHook`으로 주입한다.
+run·thread·interrupt 행은 `RunStore`(SqlClient)가 `chat_threads`, `chat_thread_messages`(메시지 한 개당 한 행), `chat_runs`, `chat_interrupts`에 저장한다. 아직 저장되지 않은 step의 도구 호출은 `run_tool_calls`에 적는다. resume run의 interrupt 응답 검증(`resume.ts`)과 SSE 재접속용 메모리 run 로그(`run-log.ts`)도 이 디렉터리에 있다. 앱 고유 기능(대기 메시지, 권한 검토, 메모리 기록, 압축 등)은 `RunHook`으로 주입한다.
 
 ## Interface
 
 - `runChat` — `RunSpec<R>`와 `RunInput`으로 run 하나를 돌린다. 진행하면서 행을 저장하는 `Stream<AgUiEvent, never, R | RunStore | SecureRandom.SecureRandom>`를 돌려준다(본체는 `runChatBody`)
-- `RunSpec` — run 설정: `model`(LanguageModel), `source`, `system`, `tools`(`RunTool[]`), `providerTools?`, `hooks`, `modelFailure`
+- `RunSpec` — run 설정: `model`(LanguageModel), `source`, `system`, `tools`(`RunTool[]`), `providerTools?`, `hooks`, `modelFailure`, `cutCallsMessage`(앞선 run이 끊긴 step의 호출 `CutCall[]`을 모델에게 알리는 메시지를 만든다. 앱은 `agent/orchestrator-message.ts`의 `cutCallsMessage`를 넣는다)
 - `RunInput` — run 입력: `threadId`, `runId`, 호출자가 합친 `conversation`, `resume`(`ResumeEntry[]`), 사용자 취소 시 완료되는 `cancel`
 - `RunHook` — 앱이 run에 붙이는 선택적 훅들. 나열 순서대로 실행된다: `started`, `joining`, `request`, `admit`(gate), `answered`, `usage`, `stepEnded`, `continues`, `ended`
 - `RunScope` — 훅이 받는 run 문맥(`threadId`, `runId`, 페이지로 이벤트를 보내는 `emit`, run을 붙잡지 않는 쓰기를 맡기는 `inBackground`). `inBackground`로 맡긴 쓰기는 맡긴 순서대로 하나씩 돌고, 다음 step은 기다리지 않는다. run은 끝(완료·대기·실패·취소)을 저장하기 전에 모두 기다리고, 실패한 쓰기는 다음 step이나 끝에서 run을 실패시킨다
@@ -19,7 +19,8 @@ run·thread·interrupt 행은 `RunStore`(SqlClient)가 `chat_threads`, `chat_thr
 - `stepScheduler` / `StepScheduler` — 한 model step의 도구 호출을 Scope 안에서 fork 실행한다. `offer(call, admission)`, `responseEnded(complete)`
 - `CallResult` / `CallAnswer` / `Admission` / `Run` / `StepCall` — 호출 결과 TaggedEnum(`Returned`/`Failed`/`Refused`/`Waiting`), gate 결정(`Run` 또는 결과), 호출 형태. `Failed`(돌다 실패)와 `Refused`(돌기 전에 거절, `failure.refused`가 참)는 `failure: ToolFailed` 하나를 싣는다
 - `answerResult` — 답한 호출에서 모델이 읽는 값. `Returned`는 그 결과, 나머지는 `failureResult(failure)`(`{ error, cause, detail }`)다
-- `RunStore` — `Context.Service`. `RunStore.layer`는 `make`와 `HistoryPageReader.layer`로 구성된다. thread·run·interrupt 행과 화면 메시지 행을 다룬다(thread, threadSaved, activeRun, saveThread, startRun, endRun, run, lastRun, pendingInterrupts, pendingInterruptsOf, createInterrupts 등). `pendingInterruptsOf(threadIds)`는 여러 thread의 기다리는 interrupt를 한 번에 읽어 `ThreadPendingInterrupt`(`PendingInterrupt`에 `threadId`와 `requestedAt`)로 준다. `threadIds`가 비면 SQL을 돌리지 않는다
+- `RunStore` — `Context.Service`. `RunStore.layer`는 `make`와 `HistoryPageReader.layer`로 구성된다. thread·run·interrupt 행과 화면 메시지 행을 다룬다(thread, threadSaved, activeRun, saveThread, startRun, endRun, run, lastRun, pendingInterrupts, pendingInterruptsOf, createInterrupts 등). `pendingInterruptsOf(threadIds)`는 여러 thread의 기다리는 interrupt를 한 번에 읽어 `ThreadPendingInterrupt`(`PendingInterrupt`에 `threadId`와 `requestedAt`)로 준다. `threadIds`가 비면 SQL을 돌리지 않는다. `callStarted`는 도구가 돌기 직전의 호출을 `run_tool_calls`에 적고(같은 thread와 호출 id의 줄이 있으면 이 run의 것으로 바꾸고 끝을 지운다), `callEnded`는 그 줄에 끝난 방식(`returned`/`failed`)과 모델이 읽는 결과 글을 적는다(줄이 없으면 아무것도 하지 않는다). `cutCalls(threadId, runId)`는 그 thread의 줄 가운데 다른 run의 것을 시작한 순서로 준다. `saveStep(threadId, messages, toolCallIds)`는 `saveThread`와 그 호출 id들의 줄 삭제를 한 트랜잭션으로 한다
+- `CutCall` — 저장되기 전에 끊긴 step의 호출(`toolCallId`, `name`, `arguments`, `end`). `end`는 끝난 방식과 결과 글이고, 끝을 적지 못했으면 none이다
 - `RunEnd` / `finishedRun` — run 종료 상태 TaggedEnum(`Completed`/`Interrupted`/`Failed`/`Aborted`). `finishedRun`은 Completed 또는 Interrupted일 때 true
 - `InterruptAnswer` / `PendingInterrupt` / `InterruptCommitRejected` / `StoredRun` — interrupt 응답(`Resolved`/`Cancelled`), 대기 interrupt, batch commit 거부 에러(`duplicate-interrupt`/`missing-interrupt`/`interrupt-not-pending`), run 레코드
 - `resumeAnswers` / `ResumeEntry` / `ResumeRejected` / `Resumed` — resume batch를 대기 interrupt에 맞춰 검증하고 응답 목록을 만든다. 거부 시 `ResumeRejected`(code: `stale`/`conflict`/`unknown-interrupt`/`invalid-payload`)
@@ -37,6 +38,10 @@ run·thread·interrupt 행은 `RunStore`(SqlClient)가 `chat_threads`, `chat_thr
 - `settle`은 모든 호출이 끝날 때까지 기다린 뒤 call 순서로 결과를 준다. gate·hook 실패는 모든 호출이 끝난 뒤 call 순서상 첫 실패로 step을 실패시킨다
 - resume 검증은 TanStack과 같은 순서·code·메시지를 지킨다. 페이지가 같은 거부 문구를 읽어야 하기 때문이다. 거부된 resume은 run을 시작하지 않고 아무것도 바꾸지 않는다. batch는 한 run의 모든 대기 interrupt에 정확히 한 번씩 답해야 하며, 일부라도 틀리면 batch 전체를 거부한다
 - cancelled 응답에는 payload가 없어야 한다. `tool_call` 승인 응답은 boolean이거나 `{approved}` 봉투이며 interrupt의 `responseSchema`로 검사한다. invalid-payload 문제는 interruptId 순으로 나열한다
+- run은 model step과 resume step이 끝날 때마다 대화를 저장한다(`saveStep`, `inBackground`의 순서 있는 쓰기라 답의 snapshot 뒤에 내려온다). 프로세스가 죽어도 잃는 것은 끊긴 step 하나다. 이 저장의 실패는 run을 실패시킨다
+- 모든 gate를 지난 호출은 도구가 돌기 직전에 `run_tool_calls`에 적는다. `arguments`는 모델이 쓴 글이거나 `plan`이 고쳐 쓴 글이다. 적지 못한 호출은 돌리지 않고 `call_not_recorded` Refused로 답한다. `Returned`와 `Failed`는 끝을 적고, 돌기 전에 거절된 `Refused`와 사용자를 기다리는 호출은 줄이 없다. 끝을 적지 못해도 run은 계속한다(경고 로그). 그 줄은 끝이 없는 채로 남는다
+- step의 저장은 그 step이 답한 호출의 줄을 함께 지운다. 그래서 `run_tool_calls`에 남는 것은 저장되지 않은 step의 호출이다. 끊긴 run의 저장(`stoppedAt`)은 끊긴 step 자신의 줄을 지우지 않는다
+- model step은 joining hook보다 먼저 `cutCalls`를 읽는다. 다른 run의 줄이 있으면 `RunSpec.cutCallsMessage`의 메시지 하나를 대화에 넣는다(joining hook이 주는 메시지보다 앞). 서버는 그 호출을 다시 돌리지 않는다. 알린 줄은 그 메시지를 담은 저장(step의 저장이나 `stoppedAt`)이 지운다. step의 저장은 뒤에서 돌므로, run은 알린 호출 id를 기억해 다음 step이 같은 줄을 다시 알리지 않게 한다. 한 thread에는 run이 하나만 돈다는 것이 전제다
 - `InterruptCommitRejected`가 나면 그 batch는 하나도 기록하지 않는다. 기록 전에 모든 응답에 대해 pending 여부를 먼저 확인한다(`checkPending`)
 - `RunError.message`와 `RunSpec.modelFailure` 결과에는 provider의 텍스트를 절대 담지 않는다(사용자에게 보이는 값)
 - `saveThread`는 thread 행과 화면 메시지 행을 한 트랜잭션에서 함께 바꾸고, 빈 user 텍스트 메시지는 저장하지 않는다. 저장본과 구조로 비교하고(`firstChange`), 처음 달라진 순번부터만 지우고 다시 쓴다. 다른 writer(비밀 정리 등)가 바꾼 행도 이 비교로 덮어쓴다. 화면 메시지는 그 순번이 든 화면 메시지부터 다시 쓴다(`displayMessages.rewrite`). 저장 전에 화면 메시지가 최신이 아니었으면 처음부터 다시 만든다. 아무것도 바뀌지 않은 저장은 화면 메시지를 건드리지 않는다
@@ -54,6 +59,7 @@ run·thread·interrupt 행은 `RunStore`(SqlClient)가 `chat_threads`, `chat_thr
 - SQLite(SqlClient) 읽기: `chat_threads`(revision, 존재 여부), `chat_thread_messages`(순번 순서로 이어 붙인 메시지, 기억한 revision이 아닐 때만), `chat_runs`(status·usage·error, running run, 최신 run), `chat_interrupts`(pending 목록, status)
 - SQLite 쓰기: `chat_threads` upsert(updated_at), 저장본과 처음 달라진 메시지부터의 `chat_thread_messages` 삭제·삽입(500행씩), `chat_thread_display_messages` 꼬리 재작성과 `chat_threads.display_revision` 갱신을 한 트랜잭션에서 수행
 - SQLite 쓰기: `chat_runs` INSERT(status `running`, started_at)와 종료 시 UPDATE(status, finished_at, detached_since, error, error_code, usage)
+- SQLite 읽기·쓰기: `run_tool_calls`에 호출마다 upsert(도구 실행 직전)와 UPDATE(답했을 때), model step마다 다른 run의 줄 SELECT, step 저장과 한 트랜잭션에서 DELETE
 - SQLite 쓰기: `chat_interrupts`에 pending 행 INSERT(`ON CONFLICT DO NOTHING`)와 resume 시 응답 commit
 - SQLite 읽기·쓰기: `store.ts`의 `chatMetadata`(`ChatMetadata`)가 `chat_metadata`를 namespace·key로 upsert하고, 세션 요약을 `session_summaries`에서 읽는다. 요약 교체는 한 트랜잭션에서 저장된 요약이 읽은 것과 같은지 확인하고 upsert한다
 - 도구 실행: `stepScheduler`가 호출마다 fiber를 run Scope에 fork한다. Scope를 닫으면 실행 중인 호출이 interrupt된다

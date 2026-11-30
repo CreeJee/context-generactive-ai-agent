@@ -11,6 +11,7 @@ import {
   Function as EffectFunction,
   HashMap,
   HashSet,
+  Iterable,
   Match,
   Option,
   Predicate,
@@ -49,7 +50,7 @@ import {
   type StepCall,
   stepScheduler,
 } from "./scheduler.ts";
-import { InterruptAnswer, RunEnd, RunStore } from "./store.ts";
+import { type CutCall, InterruptAnswer, RunEnd, RunStore } from "./store.ts";
 
 /**
  * One chat run on Effect AI (docs/effect-ai-migration.md step 4): model steps until the model stops
@@ -185,6 +186,10 @@ export interface RunSpec<R> {
   readonly hooks: ReadonlyArray<RunHook<R>>;
   /** A failed model call as the user sees it, which never shows a provider's text. */
   readonly modelFailure: (error: AiError.AiError | Schema.SchemaError) => RunFailed;
+  /** The message that tells the model the tool calls of a step an earlier run was cut in. */
+  readonly cutCallsMessage: (
+    calls: ReadonlyArray<CutCall>,
+  ) => (id: string) => Effect.Effect<StoredMessage>;
 }
 
 /** What a run is for. */
@@ -296,6 +301,7 @@ const refusalTags = {
   user_declined: "UserDeclined",
   invalid_input: "InvalidToolInput",
   changed_since_asked: "ChangedSinceAsked",
+  call_not_recorded: "CallNotRecorded",
 } as const;
 
 /** A call refused before its tool ran, so nothing changed. */
@@ -572,6 +578,11 @@ const runAccepted = Effect.fnUntraced(function* <R>(
   /** The answer being written, which a cut run keeps. */
   const partial = yield* Ref.make(Option.none<AssistantMessage>());
   const usage = yield* Ref.make(Option.none<StoredUsage>());
+  /**
+   * The calls of a cut step this run told its model, and those whose result the conversation
+   * already holds. Their rows are deleted with the next save, which keeps the message telling them.
+   */
+  const toldCutCalls = yield* Ref.make(HashSet.empty<string>());
   // Background writes belong to the run, not to the fiber that runs its steps: a cancel interrupts
   // the steps, and the run still waits for its writes before it saves where it stopped.
   const runScope = yield* Effect.scope;
@@ -601,6 +612,18 @@ const runAccepted = Effect.fnUntraced(function* <R>(
   const answered = (call: StepCall, answer: CallAnswer) =>
     Effect.gen(function* () {
       const message = yield* toolMessage({ call, answer });
+      // A call whose end is not written stays without one, and the thread's next run tells its
+      // model that the result is unknown.
+      const ended = (outcome: "returned" | "failed") =>
+        store
+          .callEnded({ threadId, toolCallId: call.id, outcome, result: message.content })
+          .pipe(Effect.ignore({ log: "Warn" }));
+      yield* Match.valueTags(answer, {
+        Returned: () => ended("returned"),
+        Failed: () => ended("failed"),
+        // Refused before its tool ran, so no row was written for it.
+        Refused: () => Effect.void,
+      });
       yield* emit({
         type: "TOOL_CALL_RESULT",
         messageId: yield* crypto.uuidV7(),
@@ -735,6 +758,27 @@ const runAccepted = Effect.fnUntraced(function* <R>(
           ),
         { discard: true },
       );
+      // Written before the tool runs, so a step cut from here on can tell what it was running. A
+      // call that cannot be written does not run.
+      yield* store
+        .callStarted({
+          threadId,
+          runId,
+          toolCallId: call.id,
+          name: planned.call.name,
+          arguments: planned.written,
+        })
+        .pipe(
+          Effect.catch((error) =>
+            Effect.andThen(
+              Effect.logError("A tool call could not be recorded before it ran", error),
+              refused(
+                "call_not_recorded",
+                "The call could not be recorded before it ran, so it did not run.",
+              ),
+            ),
+          ),
+        );
       return Run(planned.run({ toolCallId: call.id }));
     }).pipe(
       Effect.catchTag("Decided", ({ admission }) =>
@@ -743,6 +787,15 @@ const runAccepted = Effect.fnUntraced(function* <R>(
       Effect.mapError(asRunFailed),
     );
   };
+
+  /**
+   * The conversation saved at a step's end, without the rows of the calls it now holds: the step's
+   * own, and the cut ones a message of it tells.
+   */
+  const savedStep = (saved: ReadonlyArray<StoredMessage>, calls: ReadonlyArray<AnsweredCall>) =>
+    Effect.flatMap(Ref.get(toldCutCalls), (told) =>
+      store.saveStep(threadId, saved, [...calls.map(({ call }) => call.id), ...told]),
+    ).pipe(Effect.mapError(asRunFailed));
 
   /** The tool messages of the answered calls, in call order; `answered` already streamed them. */
   const results = (calls: ReadonlyArray<AnsweredCall>) => Effect.forEach(calls, toolMessage);
@@ -778,6 +831,8 @@ const runAccepted = Effect.fnUntraced(function* <R>(
         onSome: (assistant) => withToolResults(current, assistant, added),
       });
       yield* Ref.set(conversation, next);
+      // Saved at each step's end, so a process that dies loses only the step it was cut in.
+      yield* inBackground(savedStep(next, calls.answered));
       yield* Effect.transposeOption(
         Option.map(last, (message) =>
           stepEnded(StepEnded.Resume({ message, answered: calls.answered })),
@@ -799,12 +854,42 @@ const runAccepted = Effect.fnUntraced(function* <R>(
   const modelStep = Effect.fnUntraced(
     function* (before: ReadonlyArray<StoredMessage>) {
       yield* failIfBackgroundWriteFailed;
+      // The calls of a step an earlier run was cut in, told once: their rows stay until the save of
+      // this step, which runs in the background and may come after a later step looks.
+      const told = yield* Ref.get(toldCutCalls);
+      const rows = (yield* store.cutCalls(threadId, runId)).filter(
+        (call) => !HashSet.has(told, call.toolCallId),
+      );
+      // A run that stopped after its step's results were in the conversation but before the save
+      // that deletes their rows left them; the model already reads those calls.
+      const answeredIds = HashSet.fromIterable(
+        before.flatMap((message) => (isToolMessage(message) ? [message.toolCallId] : [])),
+      );
+      const cut = rows.filter((call) => !HashSet.has(answeredIds, call.toolCallId));
+      const cutMessage = yield* Arr.match(cut, {
+        onEmpty: () => Effect.succeed<ReadonlyArray<StoredMessage>>([]),
+        onNonEmpty: (calls) =>
+          Effect.map(Effect.flatMap(crypto.uuidV7(), spec.cutCallsMessage(calls)), Arr.of),
+      });
       const joined = yield* Effect.forEach(
         hooks.flatMap((hook) => hook.joining ?? []),
         (joining) => joining(scope, before),
       ).pipe(Effect.withSpan("RunLoop.joining"));
-      const current = [...before, ...joined.flat()];
-      yield* Ref.set(conversation, current);
+      const current = [...before, ...cutMessage, ...joined.flat()];
+      // Together: a run stopped between the two would delete the rows of calls whose message it
+      // never saved.
+      yield* Ref.set(conversation, current).pipe(
+        Effect.andThen(
+          Ref.set(
+            toldCutCalls,
+            HashSet.union(
+              told,
+              HashSet.fromIterable(Iterable.map(rows, (call) => call.toolCallId)),
+            ),
+          ),
+        ),
+        Effect.uninterruptible,
+      );
       const offeredTools = yield* tools.offered;
       // The time from here to the model call is the hooks' (memory recall, compaction, images).
       const request = yield* Effect.reduce(
@@ -835,10 +920,14 @@ const runAccepted = Effect.fnUntraced(function* <R>(
             onSome: (at) => now - at >= snapshotIntervalMs,
           });
           // A reload while the answer is written shows what was written so far. The run's end waits
-          // for it before saving, so it never lands over the final conversation.
+          // for it before saving, so it never lands over the final conversation. It keeps the
+          // message telling cut calls, so it deletes their rows: a process that dies after it must
+          // not tell them again.
           yield* Effect.when(
             inBackground(
-              store.saveThread(threadId, [...current, answer]).pipe(Effect.ignore({ log: "Warn" })),
+              Effect.flatMap(Ref.get(toldCutCalls), (told) =>
+                store.saveStep(threadId, [...current, answer], [...told]),
+              ).pipe(Effect.ignore({ log: "Warn" })),
             ),
             Effect.succeed(due),
           );
@@ -972,6 +1061,9 @@ const runAccepted = Effect.fnUntraced(function* <R>(
       const next = [...current, ...Option.toArray(message), ...added];
       yield* Ref.set(conversation, next);
       yield* Ref.set(partial, Option.none());
+      // Saved at each step's end, so a process that dies loses only the step it was cut in. It goes
+      // after the answer's snapshots, which would otherwise land over it.
+      yield* inBackground(savedStep(next, calls.answered));
 
       yield* Effect.transposeOption(
         Option.flatMap(finish, (part) =>
@@ -1066,7 +1158,9 @@ const runAccepted = Effect.fnUntraced(function* <R>(
           })),
         ),
       ];
-      yield* store.saveThread(threadId, saved);
+      // The cut calls this run told go with the message that tells them. The calls of the step the
+      // run stopped in stay, for the thread's next run to tell.
+      yield* store.saveStep(threadId, saved, [...(yield* Ref.get(toldCutCalls))]);
       yield* store.endRun(runId, end, yield* Ref.get(usage));
       yield* ended(end, saved);
     }).pipe(Effect.ignore({ log: "Warn" }));

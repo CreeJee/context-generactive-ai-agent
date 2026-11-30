@@ -1405,6 +1405,7 @@ const make = Effect.gen(function* () {
           yield* run(sql`DELETE FROM chat_interrupts WHERE thread_id = ${threadId}`);
           yield* run(sql`DELETE FROM chat_runs WHERE thread_id = ${threadId}`);
           yield* run(sql`DELETE FROM chat_metadata WHERE key = ${threadId}`);
+          yield* run(sql`DELETE FROM run_tool_calls WHERE thread_id = ${threadId}`);
           yield* run(sql`DELETE FROM chat_threads WHERE thread_id = ${threadId}`);
         }),
       { discard: true },

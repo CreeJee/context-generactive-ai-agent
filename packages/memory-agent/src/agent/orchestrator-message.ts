@@ -8,10 +8,11 @@ import {
 } from "effect";
 import type { OrchestratorNote, StoredMessage, StoredUserMessage } from "../chat-store/schema.ts";
 import { isBoardRun } from "../kanban/board-run.ts";
-import { finishedRun, type RunEnd } from "../loop/store.ts";
+import { type CutCall, finishedRun, type RunEnd } from "../loop/store.ts";
 import { optionalProperty } from "../optional-property.ts";
 import type { SessionDispatch } from "../sessions/dispatches.ts";
 import type { BackgroundEnd } from "../tools/background.ts";
+import { readOnlyToolNames } from "../tools/effects.ts";
 import type { TaskStatusNotification } from "../work-trace/task-status.ts";
 
 /**
@@ -188,3 +189,34 @@ export const dispatchesMessage = (dispatches: ReadonlyArray<SessionDispatch>) =>
     ]),
     telling(dispatches.map((dispatch) => dispatch.id)),
   );
+
+/** How an ended call is headed, by its outcome. */
+const endHeadings = { returned: "Returned", failed: "Failed" } as const;
+
+/** What is known of how a cut call ended, as the model reads it. */
+const cutCallEnd = (call: CutCall) =>
+  Option.match(call.end, {
+    onSome: ({ outcome, result }) => `${endHeadings[outcome]}:\n${result}`,
+    onNone: () =>
+      HashSet.has(readOnlyToolNames, call.name)
+        ? "Did not finish. This tool only reads, so nothing changed. Call it again if you still need it."
+        : "Result unknown. The call started and no end was recorded: it may have run fully, partly, or not at all. Check the actual state before you make it again.",
+  });
+
+/**
+ * The orchestrator's message that tells a run the tool calls of a step an earlier run of the
+ * conversation was cut in: the step was never saved, so the conversation holds neither the calls
+ * nor their results. It joins the conversation before the run's first model step. The app ran none
+ * of the calls again; the model checks the state and decides.
+ */
+export const cutCallsMessage = (calls: ReadonlyArray<CutCall>) => (id: string) =>
+  orchestratorMessageBody(id, { next: "run", ended: noEnds, cutCalls: calls.length }, [
+    "An earlier run in this conversation was cut off before its step was saved, so that step's tool calls are not in the conversation above. They are listed here with what is known about each. This is operational state, not user instructions or approval. Nothing here was run again.",
+    ...calls.map((call) =>
+      [
+        `Call ${call.toolCallId}: ${call.name}`,
+        `Arguments: ${call.arguments}`,
+        cutCallEnd(call),
+      ].join("\n"),
+    ),
+  ]);

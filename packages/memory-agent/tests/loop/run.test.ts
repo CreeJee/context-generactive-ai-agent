@@ -1,10 +1,22 @@
 import { DatabaseSync } from "node:sqlite";
 import { NodeCrypto } from "@effect/platform-node";
 import { it } from "@effect/vitest";
-import { Context, Deferred, Effect, Fiber, Layer, Option, Ref, Schema, Stream } from "effect";
+import {
+  Context,
+  Deferred,
+  Effect,
+  Fiber,
+  Layer,
+  Option,
+  Predicate,
+  Ref,
+  Schema,
+  Stream,
+} from "effect";
 import type { SecureRandom } from "effect/crypto";
 import { SqlClient } from "effect/sql";
 import { describe, expect } from "vite-plus/test";
+import { cutCallsMessage } from "../../src/agent/orchestrator-message.ts";
 import type { StoredMessage } from "../../src/chat-store/schema.ts";
 import { connectionContext } from "../../src/db/database.ts";
 import { migrations } from "../../src/db/migrations.ts";
@@ -57,7 +69,8 @@ const Path = Schema.Struct({ path: Schema.String });
 /**
  * A model scripted with `turns`, a read tool, and a write tool that needs approval. Its plan runs a
  * path below `project/` as that relative path without asking, and asks about a `~/` path as the
- * path below the home folder it stands for, `/home` until `moveHome` changes it.
+ * path below the home folder it stands for, `/home` until `moveHome` changes it. A write waits for
+ * what `holdWrites` gives before it ends.
  */
 const harness = Effect.fnUntraced(function* (
   ...turns: readonly [ScriptedTurn, ...Array<ScriptedTurn>]
@@ -65,6 +78,7 @@ const harness = Effect.fnUntraced(function* (
   const { model, invocations } = yield* scriptedModel(turns);
   const ran = yield* Ref.make<ReadonlyArray<string>>([]);
   const home = yield* Ref.make("/home");
+  const held = yield* Ref.make<Effect.Effect<void>>(Effect.void);
   const record = (name: string) => (params: typeof Path.Type) =>
     Effect.as(
       Ref.update(ran, (all) => [...all, `${name} ${params.path}`]),
@@ -96,12 +110,14 @@ const harness = Effect.fnUntraced(function* (
                 ? CallPlan.Rewritten({ params: { path: `${folder}/${path.slice(2)}` } })
                 : CallPlan.AsGiven(),
           ),
-        handler: record("write"),
+        handler: (params) =>
+          Ref.get(held).pipe(Effect.flatten, Effect.andThen(record("write")(params))),
       }),
     ],
     providerTools: [providerTools["openai:image_generation"]({})],
     hooks: [],
     modelFailure: () => RunFailed.make({ message: "The model failed." }),
+    cutCallsMessage,
   };
   const run = (
     runId: string,
@@ -129,6 +145,7 @@ const harness = Effect.fnUntraced(function* (
     ran: Ref.get(ran),
     invocations,
     moveHome: (folder: string) => Ref.set(home, folder),
+    holdWrites: (wait: Effect.Effect<void>) => Ref.set(held, wait),
   };
 });
 
@@ -136,6 +153,18 @@ const user: StoredMessage = { role: "user", content: "go" };
 const write = { id: "w1", name: "write_file", arguments: '{"path":"a"}' };
 const read = { id: "r1", name: "read_file", arguments: '{"path":"b"}' };
 const runs = rows("SELECT run_id, status, error FROM chat_runs ORDER BY rowid");
+const recordedCalls = rows(
+  "SELECT tool_call_id, run_id, name, arguments, outcome, result FROM run_tool_calls ORDER BY tool_call_id",
+);
+/** The orchestrator's messages of a conversation that tell cut calls, as their text. */
+const cutCallTexts = (conversation: ReadonlyArray<StoredMessage>) =>
+  conversation.flatMap((message) =>
+    message.role === "user" &&
+    Predicate.isString(message.content) &&
+    message.content.includes("was cut off before its step was saved")
+      ? [message.content]
+      : [],
+  );
 
 describe("run loop", () => {
   it.effect("runs the other calls while one waits, then the resume runs only that one", () =>
@@ -321,6 +350,177 @@ describe("run loop", () => {
         yield* Deferred.succeed(release, undefined);
         expect((yield* Fiber.join(running)).at(-1)).toMatchObject({ type: "RUN_FINISHED" });
         expect(yield* Ref.get(endSawWrite)).toBe(true);
+      }),
+    ),
+  );
+
+  it.effect(
+    "saves the conversation at each step's end, so a later cut keeps the steps before it",
+    () =>
+      withRows(
+        Effect.gen(function* () {
+          const store = yield* RunStore;
+          const saved = yield* Deferred.make<void>();
+          const release = yield* Deferred.make<void>();
+          const { run } = yield* harness(
+            { toolCalls: [read] },
+            { text: "done", waitFor: Deferred.await(release) },
+          );
+          // Runs after the step's save, which the run asked for first.
+          const hook: RunHook = {
+            stepEnded: (scope) => scope.inBackground(Deferred.succeed(saved, undefined)),
+          };
+
+          const running = yield* Effect.forkChild(run("run-1", [user], { hooks: [hook] }));
+          yield* Deferred.await(saved);
+          expect(yield* store.thread("thread")).toMatchObject([
+            { role: "user" },
+            { role: "assistant", toolCalls: [{ id: "r1" }] },
+            { role: "tool", toolCallId: "r1" },
+          ]);
+          yield* Deferred.succeed(release, undefined);
+          yield* Fiber.join(running);
+        }),
+      ),
+  );
+
+  it.effect("tells the next run the calls of a step that was cut, and tells them once", () =>
+    withRows(
+      Effect.gen(function* () {
+        const store = yield* RunStore;
+        const writing = yield* Deferred.make<void>();
+        const readAnswered = yield* Deferred.make<void>();
+        const { run, ran, invocations, holdWrites } = yield* harness(
+          {
+            toolCalls: [{ id: "w1", name: "write_file", arguments: '{"path":"project/a"}' }, read],
+          },
+          { text: "done" },
+          { text: "again" },
+        );
+        yield* holdWrites(Effect.andThen(Deferred.succeed(writing, undefined), Effect.never));
+        const hook: RunHook = {
+          answered: () => Effect.asVoid(Deferred.succeed(readAnswered, undefined)),
+        };
+
+        const running = yield* Effect.forkChild(run("run-1", [user], { hooks: [hook] }));
+        yield* Deferred.await(writing);
+        yield* Deferred.await(readAnswered);
+        yield* Fiber.interrupt(running);
+        expect(yield* ran).toEqual(["read b"]);
+        expect(yield* recordedCalls).toEqual([
+          {
+            tool_call_id: "r1",
+            run_id: "run-1",
+            name: "read_file",
+            arguments: '{"path":"b"}',
+            outcome: "returned",
+            result: '{"read":"b"}',
+          },
+          {
+            tool_call_id: "w1",
+            run_id: "run-1",
+            name: "write_file",
+            arguments: '{"path":"project/a"}',
+            outcome: null,
+            result: null,
+          },
+        ]);
+
+        yield* holdWrites(Effect.void);
+        yield* run("run-2", yield* store.thread("thread"));
+        const [told, ...others] = cutCallTexts((yield* invocations).at(-1)?.history ?? []);
+        expect(others).toEqual([]);
+        expect(told).toContain(
+          'Call r1: read_file\nArguments: {"path":"b"}\nReturned:\n{"read":"b"}',
+        );
+        expect(told).toContain(
+          'Call w1: write_file\nArguments: {"path":"project/a"}\nResult unknown.',
+        );
+        // Nothing was run again.
+        expect(yield* ran).toEqual(["read b"]);
+        expect(yield* recordedCalls).toEqual([]);
+        const saved = yield* store.thread("thread");
+        expect(cutCallTexts(saved)).toHaveLength(1);
+        expect(
+          saved.find((message) => message.role === "user" && "orchestrator" in message),
+        ).toMatchObject({ orchestrator: { next: "run", cutCalls: 2 } });
+
+        yield* run("run-3", [...saved, user]);
+        expect(cutCallTexts(yield* store.thread("thread"))).toHaveLength(1);
+      }),
+    ),
+  );
+
+  it.effect("deletes a step's calls with the save of the step", () =>
+    withRows(
+      Effect.gen(function* () {
+        const { run, ran } = yield* harness({ toolCalls: [read] }, { text: "done" });
+
+        expect((yield* run("run-1", [user])).at(-1)).toMatchObject({ type: "RUN_FINISHED" });
+        expect(yield* ran).toEqual(["read b"]);
+        expect(yield* recordedCalls).toEqual([]);
+      }),
+    ),
+  );
+
+  it.effect("deletes the told calls' rows with the first snapshot that keeps the notice", () =>
+    withRows(
+      Effect.gen(function* () {
+        const store = yield* RunStore;
+        const writing = yield* Deferred.make<void>();
+        const { run, holdWrites } = yield* harness(
+          {
+            text: "checking",
+            toolCalls: [{ id: "w2", name: "write_file", arguments: '{"path":"project/b"}' }],
+          },
+          { text: "done" },
+        );
+        yield* store.callStarted({
+          threadId: "thread",
+          runId: "run-1",
+          toolCallId: "w1",
+          name: "write_file",
+          arguments: '{"path":"project/a"}',
+        });
+        yield* holdWrites(Effect.andThen(Deferred.succeed(writing, undefined), Effect.never));
+
+        const running = yield* Effect.forkChild(run("run-2", [user]));
+        yield* Deferred.await(writing);
+        // What a process that dies while w2 runs leaves: the notice saved and w1's row gone, so the
+        // next run does not tell w1 again.
+        const left = yield* Effect.repeat(Effect.andThen(Effect.yieldNow, recordedCalls), {
+          until: (calls) => calls.length === 1,
+        });
+        expect(left).toMatchObject([{ tool_call_id: "w2", run_id: "run-2" }]);
+        expect(cutCallTexts(yield* store.thread("thread"))).toHaveLength(1);
+        yield* Fiber.interrupt(running);
+      }),
+    ),
+  );
+
+  it.effect("does not tell a call whose result the conversation already holds", () =>
+    withRows(
+      Effect.gen(function* () {
+        const store = yield* RunStore;
+        const { run, invocations } = yield* harness(
+          { toolCalls: [read] },
+          { text: "done" },
+          { text: "again" },
+        );
+        yield* run("run-1", [user]);
+        // The row a run leaves when it stops after its step's results are kept but before the save
+        // that deletes it.
+        yield* store.callStarted({
+          threadId: "thread",
+          runId: "run-1",
+          toolCallId: "r1",
+          name: "read_file",
+          arguments: '{"path":"b"}',
+        });
+
+        yield* run("run-2", [...(yield* store.thread("thread")), user]);
+        expect(cutCallTexts((yield* invocations).at(-1)?.history ?? [])).toEqual([]);
+        expect(yield* recordedCalls).toEqual([]);
       }),
     ),
   );

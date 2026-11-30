@@ -34,6 +34,7 @@ const drainedTables = HashSet.make(
   "persisted_queue_items",
   "queued_messages",
   "workflow_run_log_entries",
+  "run_tool_calls",
 );
 
 /** Which tables a refresh looks at: all of them, or those this connection has queried. */
