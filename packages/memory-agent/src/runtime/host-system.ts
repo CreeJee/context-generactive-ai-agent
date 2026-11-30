@@ -18,6 +18,3 @@ export const availableCores = Effect.sync(() => availableParallelism());
 
 /** The operating system and CPU architecture, as `darwin-arm64`. */
 export const hostPlatform = Effect.sync(() => `${platform()}-${arch()}`);
-
-/** The operating system, as `process.platform` names it (`darwin`, `linux`, `win32`, …). */
-export const operatingSystem = Effect.sync(() => platform());

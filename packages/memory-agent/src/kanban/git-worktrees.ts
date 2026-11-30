@@ -4,7 +4,6 @@ import {
   Effect,
   FileSystem,
   HashSet,
-  Iterable,
   Layer,
   Match,
   Option,
@@ -21,7 +20,7 @@ import { StorageRoot } from "../config/storage-root.ts";
 import { keyedSerialLimit } from "../concurrency/keyed-limit.ts";
 import { canonicalPathEffect, isCredentialPath, pathsOverlap } from "../files/paths.ts";
 import { findExecutable } from "../runtime/host.ts";
-import { operatingSystem } from "../runtime/host-system.ts";
+import { requireRuntime } from "../runtime/resources.ts";
 import { path as hostPath } from "../runtime/synchronous-path.ts";
 import {
   CardIntegration,
@@ -139,21 +138,8 @@ const dependencyInstalls = [
  */
 const worktreeIncludeFile = ".worktreeinclude";
 
-/**
- * The `cp` options, per operating system, that clone a file where the file system can (APFS
- * `clonefile`, btrfs or XFS reflink) and keep its mode and times. A clone shares the source's disk
- * blocks, so a large ignored file such as a native module costs almost nothing per worktree. Node's
- * `COPYFILE_FICLONE` does not clone on macOS (libuv copies), so `cp` does it.
- */
-const cloneCopyFlags = {
-  darwin: ["-c", "-p"],
-  linux: ["--reflink=auto", "-p"],
-} as const;
-
-const CloneCopyPlatform = Schema.Literals(["darwin", "linux"]);
-
-/** How many files one `cp` gets, so a full folder stays under the argument length limit. */
-const cloneCopyBatch = 256;
+/** How many included files are copied at once; each copy runs on a libuv worker thread. */
+const includeCopyConcurrency = 4;
 
 const nulSeparated = (text: string) => text.split("\0").filter((entry) => entry.length > 0);
 
@@ -171,9 +157,14 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
   const crypto = yield* SecureRandom.SecureRandom;
   const layerScope = yield* Effect.scope;
   const git = yield* findExecutable("git");
-  const cp = yield* findExecutable("cp");
-  const system = yield* operatingSystem;
-  const cloneFlags = Schema.is(CloneCopyPlatform)(system) ? cloneCopyFlags[system] : null;
+  // Without the addon, included files are copied whole.
+  const nativeIo = yield* requireRuntime("native-io").pipe(
+    Effect.flatMap((nativeIo) => Effect.try(() => nativeIo.loadNativeIo())),
+    Effect.asSome,
+    Effect.catch((cause) =>
+      Effect.as(logFailure("File cloning unavailable")(cause), Option.none()),
+    ),
+  );
   const installers = yield* Effect.forEach(dependencyInstalls, (install) =>
     Effect.map(findExecutable(install.executable), (executable) => ({ ...install, executable })),
   );
@@ -285,38 +276,17 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
     Effect.catch(logFailure("Worktree dependencies not installed")),
   );
   /**
-   * Copies files, named from `repository`, into the folder `into`, overwriting what is there. They
-   * are cloned where `cp` can (`cloneCopyFlags`); where it cannot, or `cp` fails, they are copied.
+   * Copies one file over `to`, keeping its mode and times. It is cloned where the file system can
+   * (`native-io`): a clone shares the source's disk blocks, so a large ignored file such as a native
+   * module costs almost nothing per worktree. Without the addon, or when it fails, it is copied whole.
    */
-  const copyInto = (names: ReadonlyArray<string>, repository: string, into: string) => {
-    const sources = names.map((name) => path.join(repository, name));
-    const copied = Effect.forEach(
-      sources,
-      (source) =>
-        fs.copy(source, path.join(into, path.basename(source)), {
-          overwrite: true,
-          preserveTimestamps: true,
-        }),
-      { discard: true },
-    );
-    if (cp === null || cloneFlags === null) return copied;
-    const cloned = Effect.scoped(
-      Effect.flatMap(
-        spawner.spawn(
-          ChildProcess.make(cp, [...cloneFlags, ...sources, into], {
-            windowsHide: true,
-            stdin: "ignore",
-            stdout: "ignore",
-            stderr: "ignore",
-          }),
-        ),
-        (child) => child.exitCode,
-      ),
-    );
-    return Effect.flatMap(
-      Effect.orElseSucceed(cloned, () => -1),
-      (exitCode) => (Number(exitCode) === 0 ? Effect.void : copied),
-    );
+  const copyOver = (from: string, to: string) => {
+    const whole = fs.copy(from, to, { overwrite: true, preserveTimestamps: true });
+    return Option.match(nativeIo, {
+      onNone: () => whole,
+      onSome: (addon) =>
+        Effect.tryPromise(() => addon.copyFile(from, to)).pipe(Effect.catch(() => whole)),
+    });
   };
   /**
    * Copies into a new worktree the ignored files `.worktreeinclude` names (`worktreeIncludeFile`),
@@ -376,9 +346,9 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
             .pipe(
               Effect.andThen(
                 Effect.forEach(
-                  Iterable.chunksOf(names, cloneCopyBatch),
-                  (batch) => copyInto(batch, repository, path.join(folder, within)),
-                  { discard: true },
+                  names,
+                  (name) => copyOver(path.join(repository, name), path.join(folder, name)),
+                  { concurrency: includeCopyConcurrency, discard: true },
                 ),
               ),
             ),
