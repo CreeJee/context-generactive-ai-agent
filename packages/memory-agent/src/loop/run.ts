@@ -778,6 +778,8 @@ const runAccepted = Effect.fnUntraced(function* <R>(
         onSome: (assistant) => withToolResults(current, assistant, added),
       });
       yield* Ref.set(conversation, next);
+      // Saved at each step's end, so a process that dies loses only the step it was cut in.
+      yield* inBackground(store.saveThread(threadId, next).pipe(Effect.mapError(asRunFailed)));
       yield* Effect.transposeOption(
         Option.map(last, (message) =>
           stepEnded(StepEnded.Resume({ message, answered: calls.answered })),
@@ -972,6 +974,9 @@ const runAccepted = Effect.fnUntraced(function* <R>(
       const next = [...current, ...Option.toArray(message), ...added];
       yield* Ref.set(conversation, next);
       yield* Ref.set(partial, Option.none());
+      // Saved at each step's end, so a process that dies loses only the step it was cut in. It goes
+      // after the answer's snapshots, which would otherwise land over it.
+      yield* inBackground(store.saveThread(threadId, next).pipe(Effect.mapError(asRunFailed)));
 
       yield* Effect.transposeOption(
         Option.flatMap(finish, (part) =>

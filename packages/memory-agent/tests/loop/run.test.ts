@@ -325,6 +325,36 @@ describe("run loop", () => {
     ),
   );
 
+  it.effect(
+    "saves the conversation at each step's end, so a later cut keeps the steps before it",
+    () =>
+      withRows(
+        Effect.gen(function* () {
+          const store = yield* RunStore;
+          const saved = yield* Deferred.make<void>();
+          const release = yield* Deferred.make<void>();
+          const { run } = yield* harness(
+            { toolCalls: [read] },
+            { text: "done", waitFor: Deferred.await(release) },
+          );
+          // Runs after the step's save, which the run asked for first.
+          const hook: RunHook = {
+            stepEnded: (scope) => scope.inBackground(Deferred.succeed(saved, undefined)),
+          };
+
+          const running = yield* Effect.forkChild(run("run-1", [user], { hooks: [hook] }));
+          yield* Deferred.await(saved);
+          expect(yield* store.thread("thread")).toMatchObject([
+            { role: "user" },
+            { role: "assistant", toolCalls: [{ id: "r1" }] },
+            { role: "tool", toolCallId: "r1" },
+          ]);
+          yield* Deferred.succeed(release, undefined);
+          yield* Fiber.join(running);
+        }),
+      ),
+  );
+
   it.effect("fails the run with a background write's failure", () =>
     withRows(
       Effect.gen(function* () {
