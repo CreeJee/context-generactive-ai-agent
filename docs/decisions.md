@@ -6398,3 +6398,18 @@
   prompt cache가 깨진다. 프로젝트가 늘거나 줄거나 이름이 바뀔 때, 앱을 다시 시작할 때, 하루가 지날 때만 다시
   만든다.
 - 지금 프로젝트와 다른 프로젝트의 읽기를 차례로 돌리던 것을 동시에 돌린다. 둘은 reader worker 둘에 나뉜다.
+
+## worktree에 넣는 무시된 파일은 native-io로 clone한다 (2026-12-01)
+
+- 카드 worktree와 Goal checkout마다 `.worktreeinclude` 파일을 통째로 복사해서, 96 MB인
+  `memory-turbovec.node`가 worktree 하나마다 디스크를 그만큼 썼다. 추적 파일은 이 저장소에서 16.5 MiB라 더 작다.
+- git-coworktree(APFS·btrfs·XFS에서 `git worktree add`를 clone으로)로 바꾸지 않는다. `.worktreeinclude`를 끌 수
+  없어 credential 파일을 빼는 규칙을 우회하고, 외부 Go 바이너리가 실행 파일 배포에 없으며, 2026-11-27에 생긴
+  프로젝트다. 이 저장소에서는 추적 파일이 작아 얻는 것도 적다.
+- Node의 `COPYFILE_FICLONE`은 macOS에서 clone하지 않고(libuv 1.52.1, `COPYFILE_FICLONE_FORCE`는 `ENOSYS`),
+  Effect `FileSystem.copy`에는 clone 옵션이 없다. 그래서 `packages/native-io`(napi, release 약 360 KB)가 Rust
+  `std::fs::copy`로 `copyFile`을 준다. macOS `fclonefileat`, Linux `copy_file_range`(btrfs·XFS reflink), Windows
+  `CopyFileExW`(ReFS·Dev Drive block clone)를 써서 OS 분기가 없다.
+- turbovec에 넣지 않고 따로 둔다. turbovec은 Lindera 사전을 넣어 빌드하는 무거운 벡터 색인 모듈이다.
+- addon을 불러오지 못하거나 복사가 실패하면 `fs.copy`로 통째로 복사한다. 실행 파일은 addon이 없으면 패키징을
+  멈춘다.
