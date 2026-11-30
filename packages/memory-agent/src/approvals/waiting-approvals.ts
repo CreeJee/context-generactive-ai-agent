@@ -1,4 +1,4 @@
-/** The tool approvals of a project that wait for the user, as the page sees them. Safe to import in the browser. */
+/** The approvals of a project that wait for the user, as the page sees them. Safe to import in the browser. */
 import { Schema } from "effect";
 import { RelayedApprovalView } from "./relayed-state.ts";
 
@@ -18,6 +18,17 @@ export const WaitingApproval = Schema.TaggedUnion({
     sessionId: Schema.String,
     sessionTitle: Schema.NullOr(Schema.String),
     approval: RelayedApprovalView,
+  },
+  /** A conversation's Plan waits for the user to approve it before its board runs it. */
+  Plan: {
+    sessionId: Schema.String,
+    sessionTitle: Schema.NullOr(Schema.String),
+    /** When the Plan was last saved, in milliseconds. */
+    requestedAt: Schema.Finite,
+    planVersion: Schema.Int,
+    summary: Schema.String,
+    /** How many cards the Plan has. */
+    cardCount: Schema.Finite,
   },
 });
 export type WaitingApproval = typeof WaitingApproval.Type;

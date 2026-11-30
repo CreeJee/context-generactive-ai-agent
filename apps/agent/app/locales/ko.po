@@ -437,6 +437,11 @@ msgstr "{serverName} 서버에 로그인"
 msgid "{serverName} 서버에서 로그아웃할까요?"
 msgstr "{serverName} 서버에서 로그아웃할까요?"
 
+#. Label of a conversation whose Plan waits for the user's approval; sessionTitle is its title
+#: app/entry/navigation/decision-inbox.tsx
+msgid "{sessionTitle} Plan 승인"
+msgstr "{sessionTitle} Plan 승인"
+
 #. Label of a conversation whose run waits for tool approvals; sessionTitle is its title
 #: app/entry/navigation/decision-inbox.tsx
 msgid "{sessionTitle} 도구 승인"
@@ -938,6 +943,11 @@ msgstr "Plan 닫기"
 #: app/entry/chat/workflow-panel.tsx
 msgid "Plan 수정"
 msgstr "Plan 수정"
+
+#. Heading of a Plan that waits for the user's approval
+#: app/entry/navigation/decision-inbox.tsx
+msgid "Plan 승인"
+msgstr "Plan 승인"
 
 #: app/entry/chat/chat-panel.tsx
 msgid "Plan 없음"
@@ -2195,7 +2205,7 @@ msgid "대화 순서와 상태"
 msgstr "대화 순서와 상태"
 
 #. Button that goes to the conversation
-#. Button that opens the conversation a tool approval waits in
+#. Button that opens the conversation a tool approval or a Plan's approval waits in
 #: app/entry/chat/board/project-board.tsx
 #: app/entry/navigation/decision-inbox.tsx
 msgid "대화 열기"
@@ -5859,6 +5869,11 @@ msgstr "취소됨"
 #: app/entry/chat/board/card-peek.tsx
 msgid "취소한 카드는 실행되지 않습니다."
 msgstr "취소한 카드는 실행되지 않습니다."
+
+#. How many cards a Plan waiting for approval has
+#: app/entry/navigation/decision-inbox.tsx
+msgid "카드 {count}개"
+msgstr "카드 {count}개"
 
 #: app/entry/chat/outcome-checklist.tsx
 msgid "카드 {count}개 남음"

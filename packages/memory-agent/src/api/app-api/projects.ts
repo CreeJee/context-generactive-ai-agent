@@ -247,9 +247,10 @@ export class ProjectsGroup extends HttpApiGroup.make("projects")
       error: [UnknownProject, KanbanStorageFailed],
     }),
     /**
-     * The tool approvals that wait for the user in the project's unarchived conversations, oldest
-     * first. A run stopping on an approval is published as its session's `run-state`, a relayed
-     * request as `relayed-approvals`.
+     * The tool approvals and the Plans that wait for the user's approval in the project's
+     * unarchived conversations, oldest first. A run stopping on an approval is published as its
+     * session's `run-state`, a relayed request as `relayed-approvals`. A Plan's approval and a
+     * run's end are published as `run-state` too.
      */
     HttpApiEndpoint.get("approvals", "/api/projects/:project/approvals", {
       params: project,

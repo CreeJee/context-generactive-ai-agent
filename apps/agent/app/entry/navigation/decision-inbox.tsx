@@ -31,8 +31,8 @@ import { koreanLocalTime } from "../shared/local-time";
 import { requesterLabel } from "../session/delegated-work";
 
 /**
- * How many things of one project wait for a person: decisions to answer, cards to approve and tool
- * approvals.
+ * How many things of one project wait for a person: decisions to answer, cards to approve, tool
+ * approvals and Plans to approve.
  */
 const waitingCount = (waiting: ProjectWaiting) =>
   waiting.decisions.length +
@@ -40,10 +40,10 @@ const waitingCount = (waiting: ProjectWaiting) =>
   waiting.approvals.length;
 
 /**
- * The inbox: every tool approval, every card decision and every card awaiting approval, across
- * conversations and Goals of every listed project. A card's decision or approval and a relayed
- * tool approval can be answered here; a conversation's own tool approval is answered in the
- * conversation. Each one opens where it came from.
+ * The inbox: every tool approval, every Plan awaiting approval, every card decision and every card
+ * awaiting approval, across conversations and Goals of every listed project. A card's decision or
+ * approval and a relayed tool approval can be answered here; a conversation's own tool approval
+ * and a Plan's approval are answered in the conversation. Each one opens where it came from.
  */
 export function DecisionInbox({
   projects,
@@ -123,11 +123,13 @@ export function DecisionInbox({
   );
 }
 
-/** The button that opens the conversation a tool approval waits in. */
+/** The button that opens the conversation a tool approval or a Plan's approval waits in. */
 function OpenSessionButton({ onOpen }: { readonly onOpen: () => void }) {
   return (
     <Button type="button" size="sm" variant="outline" onClick={onOpen}>
-      <Trans comment="Button that opens the conversation a tool approval waits in">대화 열기</Trans>
+      <Trans comment="Button that opens the conversation a tool approval or a Plan's approval waits in">
+        대화 열기
+      </Trans>
     </Button>
   );
 }
@@ -237,6 +239,45 @@ function ConversationApprovalRow({
 }
 
 /**
+ * A conversation's Plan that waits for approval. A Plan is read and approved in the conversation,
+ * whose workflow bar shows it in full, so the row only leads there.
+ */
+function PlanApprovalRow({
+  waiting,
+  onOpenSession,
+}: {
+  readonly waiting: Extract<WaitingApproval, { readonly _tag: "Plan" }>;
+  readonly onOpenSession: (sessionId: string) => void;
+}) {
+  const { t } = useLingui();
+  const sessionTitle = waiting.sessionTitle ?? t`제목 없는 대화`;
+  const count = waiting.cardCount;
+  return (
+    <section
+      aria-label={t({
+        message: `${ph({ sessionTitle })} Plan 승인`,
+        comment:
+          "Label of a conversation whose Plan waits for the user's approval; sessionTitle is its title",
+      })}
+      className="space-y-1.5 rounded-md border p-2"
+    >
+      <div className="flex items-start gap-2">
+        <div className="min-w-0 flex-1">
+          <p className="truncate font-medium text-foreground">
+            <Trans comment="Heading of a Plan that waits for the user's approval">Plan 승인</Trans>
+          </p>
+          <p className="truncate">
+            {sessionTitle} · {koreanLocalTime(waiting.requestedAt)} · {waiting.summary} ·{" "}
+            <Trans comment="How many cards a Plan waiting for approval has">카드 {count}개</Trans>
+          </p>
+        </div>
+        <OpenSessionButton onOpen={() => onOpenSession(waiting.sessionId)} />
+      </div>
+    </section>
+  );
+}
+
+/**
  * What waits in one project. The approve mutation is bound to the project, so each project keeps
  * its own component and the hook stays out of the project loop.
  */
@@ -270,6 +311,13 @@ function ProjectWaitingList({
           Conversation: (entry) => (
             <ConversationApprovalRow
               key={`${entry.sessionId}:${entry.runId}`}
+              waiting={entry}
+              onOpenSession={onOpenSession}
+            />
+          ),
+          Plan: (entry) => (
+            <PlanApprovalRow
+              key={`${entry.sessionId}:plan`}
               waiting={entry}
               onOpenSession={onOpenSession}
             />

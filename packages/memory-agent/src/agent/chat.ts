@@ -30,6 +30,7 @@ import {
   Iterable,
   Layer,
   Match,
+  Number as EffectNumber,
   Option,
   Path,
   Queue,
@@ -194,6 +195,7 @@ import {
 } from "../workflow/workflow.ts";
 import { WorkflowTools, workflowInstructions } from "../workflow/tools.ts";
 import { OutcomeLedger, outcomeStandings } from "../workflow/outcome-ledger.ts";
+import { Boards } from "../workflow/board.ts";
 import {
   type WorkflowBlocker,
   WorkflowExecution,
@@ -602,6 +604,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
   const projectTerms = yield* ProjectTerms;
   const summaries = yield* TurnSummaries;
   const workflows = yield* Workflows;
+  const boards = yield* Boards;
   const execution = yield* WorkflowExecution;
   const goalExecutions = yield* GoalExecutions;
   const providerRetries = yield* ProviderRetries;
@@ -2703,8 +2706,9 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
     runningSessions: liveRuns.sessionIds,
 
     /**
-     * The tool approvals that wait for the user in the project's unarchived conversations, oldest
-     * first: the conversation's own run stopped on them, or delegated work relayed them.
+     * The approvals that wait for the user in the project's unarchived conversations, oldest
+     * first. Tool approvals: the conversation's own run stopped on them, or delegated work relayed
+     * them. Plans: the conversation has no run and its Plan waits to be approved and run.
      */
     waitingApprovals: (projectId: string) =>
       Effect.gen(function* () {
@@ -2737,11 +2741,39 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
             approval,
           }),
         );
+        // The same condition as the conversation's "approve and run" button: no run of its own,
+        // and the run move would start the Plan. Only read: a list must not repair a state.
+        const running = HashSet.fromIterable(yield* liveRuns.sessionIds);
+        const readyBoards = (yield* boards.list(projectId)).filter(
+          (board) => board.plan.status === "ready" && !HashSet.has(running, board.sessionId),
+        );
+        const plans = (yield* Effect.forEach(readyBoards, (board) =>
+          Effect.map(workflows.get(board.sessionId), (state) => {
+            const run = workflowActions(state, { running: false }).moves.run;
+            return run.allowed && run.intent === "start"
+              ? [
+                  WaitingApproval.cases.Plan.make({
+                    sessionId: board.sessionId,
+                    sessionTitle: board.sessionTitle,
+                    // A save time that does not parse sorts as the oldest.
+                    requestedAt: Option.match(DateTime.make(board.updatedAt), {
+                      onNone: () => 0,
+                      onSome: DateTime.toEpochMillis,
+                    }),
+                    planVersion: board.plan.version,
+                    summary: board.plan.summary,
+                    cardCount: EffectNumber.sumAll(Object.values(board.counts)),
+                  }),
+                ]
+              : [];
+          }),
+        )).flat();
         const askedAt = WaitingApproval.match({
           Conversation: ({ requestedAt }) => requestedAt,
           Relayed: ({ approval }) => approval.createdAt,
+          Plan: ({ requestedAt }) => requestedAt,
         });
-        return [...conversations, ...relayedRequests].toSorted(
+        return [...conversations, ...relayedRequests, ...plans].toSorted(
           (left, right) => askedAt(left) - askedAt(right),
         );
       }),
