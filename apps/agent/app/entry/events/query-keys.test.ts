@@ -85,6 +85,7 @@ describe("hierarchical app query keys", () => {
       appQueryKeys.project.sessions("p1"),
       appQueryKeys.project.boards("p1"),
       appQueryKeys.project.running("p1"),
+      appQueryKeys.project.approvals("p1"),
     ]);
     expect(invalidationKeys({ scope: "global", topic: "embedding", revision: 1 })).toEqual([
       appQueryKeys.global.embedding,

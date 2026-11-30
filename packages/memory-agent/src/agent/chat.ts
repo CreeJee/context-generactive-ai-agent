@@ -2742,19 +2742,24 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           }),
         );
         // The same condition as the conversation's "approve and run" button: no run of its own,
-        // and the run move would start the Plan. Only read: a list must not repair a state.
+        // and the run move would start the Plan. Only read: a list must not repair a state. Only
+        // the conversations listed above, so every entry names its conversation the same way.
         const running = HashSet.fromIterable(yield* liveRuns.sessionIds);
         const readyBoards = (yield* boards.list(projectId)).filter(
-          (board) => board.plan.status === "ready" && !HashSet.has(running, board.sessionId),
+          (board) =>
+            board.plan.status === "ready" &&
+            HashMap.has(titles, board.sessionId) &&
+            !HashSet.has(running, board.sessionId),
         );
+        // One conversation's unreadable state leaves that Plan out, not the whole list.
         const plans = (yield* Effect.forEach(readyBoards, (board) =>
-          Effect.map(workflows.get(board.sessionId), (state) => {
+          Effect.map(workflows.get(board.sessionId), (state): readonly WaitingApproval[] => {
             const run = workflowActions(state, { running: false }).moves.run;
             return run.allowed && run.intent === "start"
               ? [
                   WaitingApproval.cases.Plan.make({
                     sessionId: board.sessionId,
-                    sessionTitle: board.sessionTitle,
+                    sessionTitle: titleOf(board.sessionId),
                     // A save time that does not parse sorts as the oldest.
                     requestedAt: Option.match(DateTime.make(board.updatedAt), {
                       onNone: () => 0,
@@ -2766,7 +2771,12 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
                   }),
                 ]
               : [];
-          }),
+          }).pipe(
+            fallbackLogged(
+              "Workflow state unreadable for a waiting Plan",
+              (): readonly WaitingApproval[] => [],
+            ),
+          ),
         )).flat();
         const askedAt = WaitingApproval.match({
           Conversation: ({ requestedAt }) => requestedAt,

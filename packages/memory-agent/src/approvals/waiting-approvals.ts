@@ -23,7 +23,7 @@ export const WaitingApproval = Schema.TaggedUnion({
   Plan: {
     sessionId: Schema.String,
     sessionTitle: Schema.NullOr(Schema.String),
-    /** When the Plan was last saved, in milliseconds. */
+    /** When the conversation's workflow state was last saved, in milliseconds. */
     requestedAt: Schema.Finite,
     planVersion: Schema.Int,
     summary: Schema.String,
