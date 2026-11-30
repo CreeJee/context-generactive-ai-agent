@@ -53,6 +53,7 @@ const load = Effect.fn("EmbeddingWorker.load")(function* (
 ) {
   env.cacheDir = setup.cacheDir;
   env.allowLocalModels = false;
+  env.allowRemoteModels = setup.allowDownloads;
   // Read before the download is sized, which asks for it; a few kilobytes, not counted. Not read,
   // it was not cached and could not be downloaded: the download could not be sized either.
   const config = yield* nativePromise(() => AutoConfig.from_pretrained(setup.modelId)).pipe(

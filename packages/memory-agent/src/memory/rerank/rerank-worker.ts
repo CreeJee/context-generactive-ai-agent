@@ -77,6 +77,7 @@ const load = Effect.fn("RerankWorker.load")(function* (
 ) {
   env.cacheDir = setup.cacheDir;
   env.allowLocalModels = false;
+  env.allowRemoteModels = setup.allowDownloads;
   yield* Effect.flatMap(
     plannedDownload({
       registry: ModelRegistry,

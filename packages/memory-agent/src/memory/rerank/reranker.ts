@@ -21,7 +21,11 @@ import { RpcClient, type RpcClientError } from "effect/rpc";
 import { StorageRoot } from "../../config/storage-root.ts";
 import { logFailure } from "../../runtime/logged-failures.ts";
 import { runtimeWorker, runtimeWorkerOptions } from "../../runtime/resources.ts";
-import { type DownloadReport, ModelDownloads } from "../embedding/downloads.ts";
+import {
+  type DownloadReport,
+  ModelDownloads,
+  modelDownloadsAllowed,
+} from "../embedding/downloads.ts";
 import { Embedder, EmbedderRuntime } from "../embedding/embedder.ts";
 import { PairCut } from "./pairs.ts";
 import {
@@ -151,6 +155,7 @@ const makeLocal = Effect.gen(function* () {
     );
   const data: RerankWorkerData = {
     cacheDir: paths.join(storage.path, "models"),
+    allowDownloads: yield* modelDownloadsAllowed,
     modelId: rerankModel.id,
     modelFileName: rerankModel.file,
     maxTokens: rerankModel.maxTokens,

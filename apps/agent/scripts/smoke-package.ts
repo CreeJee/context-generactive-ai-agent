@@ -85,11 +85,18 @@ const program = Effect.gen(function* () {
       }),
       Effect.withSpan("smoke.until"),
     );
+  // No run of the executable downloads a model file: a check would wait minutes for the embedding
+  // model, and the vector channel reports itself degraded without it.
+  const childEnv = {
+    CONTEXT_AGENT_BUILD_ID: undefined,
+    CONTEXT_AGENT_DEV_BACKEND: undefined,
+    CONTEXT_AGENT_MODEL_DOWNLOADS: "false",
+  };
   const start = (port: number) =>
     spawner.spawn(
       ChildProcess.make(executable, ["--port", String(port), "--no-open", "--storage", storage], {
         cwd: base,
-        env: { CONTEXT_AGENT_BUILD_ID: undefined, CONTEXT_AGENT_DEV_BACKEND: undefined },
+        env: childEnv,
         extendEnv: true,
         stdin: "ignore",
         stdout: "ignore",
@@ -221,6 +228,8 @@ const program = Effect.gen(function* () {
     Effect.gen(function* () {
       const child = yield* spawner.spawn(
         ChildProcess.make(executable, ["acp", "--port", String(port)], {
+          env: childEnv,
+          extendEnv: true,
           stdin: Stream.make(new TextEncoder().encode(`${initialize}\n`)),
           stderr: "ignore",
         }),
@@ -301,8 +310,8 @@ const program = Effect.gen(function* () {
   // The executable answers `context-agent memory …` itself (server/main.ts): one JSON line on
   // stdout, progress only on stderr, refusals with exit status 2. A synthetic imports-home holds
   // one Claude Code conversation; the import writes it into a fresh storage folder and indexes it
-  // (no model file is cached there, so the vector channel reports itself degraded while the
-  // lexical index answers find-memory) and find-memory reads the conversation back as a match.
+  // (no model file is cached there and none is downloaded, so the vector channel reports itself
+  // degraded while the lexical index answers find-memory) and find-memory reads the conversation back as a match.
   const importsHome = join(base, "imports-home");
   const transcriptDirectory = join(importsHome, ".claude", "projects", "smoke-project");
   yield* fs.makeDirectory(transcriptDirectory, { recursive: true });
@@ -341,7 +350,7 @@ const program = Effect.gen(function* () {
         const child = yield* spawner.spawn(
           ChildProcess.make(executable, ["memory", ...args], {
             cwd: project,
-            env: { CONTEXT_AGENT_BUILD_ID: undefined, CONTEXT_AGENT_DEV_BACKEND: undefined },
+            env: childEnv,
             extendEnv: true,
             stdin: "ignore",
             stdout: "pipe",

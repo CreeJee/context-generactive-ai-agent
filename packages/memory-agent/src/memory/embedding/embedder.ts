@@ -34,7 +34,7 @@ import {
   EmbeddingMode,
   type EmbeddingOverview,
 } from "./contracts.ts";
-import { type DownloadReport, ModelDownloads } from "./downloads.ts";
+import { type DownloadReport, ModelDownloads, modelDownloadsAllowed } from "./downloads.ts";
 import {
   EmbeddingRpcs,
   type EmbeddingWorkerData,
@@ -269,6 +269,7 @@ export const modelWorker = Effect.fnUntraced(function* (
   const open = connect ?? rpcSession(yield* ModelDownloads.report(setup.purpose, localModel.id));
   const data: EmbeddingWorkerData = {
     cacheDir,
+    allowDownloads: yield* modelDownloadsAllowed,
     modelId: localModel.id,
     modelFileName: localModel.files[setup.mode].file,
     output: localModel.output,

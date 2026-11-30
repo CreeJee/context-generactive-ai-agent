@@ -8,6 +8,8 @@ import { EmbeddingOutput } from "./models.ts";
 /** What the embedding worker is started with; the host owns every field. */
 export const EmbeddingWorkerData = Schema.Struct({
   cacheDir: Schema.String,
+  /** Whether a file not in `cacheDir` may be downloaded. */
+  allowDownloads: Schema.Boolean,
   modelId: Schema.String,
   modelFileName: Schema.String,
   output: EmbeddingOutput,

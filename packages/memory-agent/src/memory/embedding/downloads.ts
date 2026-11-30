@@ -1,6 +1,7 @@
 import {
   Cause,
   Clock,
+  Config,
   Context,
   Effect,
   Exit,
@@ -12,6 +13,15 @@ import {
 } from "effect";
 import type { DownloadProgress, DownloadPurpose, ModelDownload } from "./contracts.ts";
 import { ModelDownload as Download } from "./contracts.ts";
+
+/**
+ * Whether a model file not cached yet may be downloaded. Off, a model that is not cached fails to
+ * load as a failed download does: the package smoke check turns it off to stay off the network.
+ * A value that is not a boolean stops the process instead of guessing either way.
+ */
+export const modelDownloadsAllowed = Effect.orDie(
+  Config.Boolean("CONTEXT_AGENT_MODEL_DOWNLOADS").pipe(Config.withDefault(true)),
+);
 
 /** Where one model's worker reports its download, and how the model's load ended. */
 export interface DownloadReport {

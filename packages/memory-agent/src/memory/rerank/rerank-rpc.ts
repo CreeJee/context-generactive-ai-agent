@@ -6,6 +6,8 @@ import { PairCut } from "./pairs.ts";
 /** What the rerank worker is started with; the host owns every field. */
 export const RerankWorkerData = Schema.Struct({
   cacheDir: Schema.String,
+  /** Whether a file not in `cacheDir` may be downloaded. */
+  allowDownloads: Schema.Boolean,
   modelId: Schema.String,
   modelFileName: Schema.String,
   /** Tokens of one query and text pair. */
