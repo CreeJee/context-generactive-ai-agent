@@ -2744,6 +2744,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         // The same condition as the conversation's "approve and run" button: no run of its own,
         // and the run move would start the Plan. Only read: a list must not repair a state. Only
         // the conversations listed above, so every entry names its conversation the same way.
+        // A conversation in Chat mode does not show that button, so its Plan is left out.
         const running = HashSet.fromIterable(yield* liveRuns.sessionIds);
         const readyBoards = (yield* boards.list(projectId)).filter(
           (board) =>
@@ -2755,7 +2756,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         const plans = (yield* Effect.forEach(readyBoards, (board) =>
           Effect.map(workflows.get(board.sessionId), (state): readonly WaitingApproval[] => {
             const run = workflowActions(state, { running: false }).moves.run;
-            return run.allowed && run.intent === "start"
+            return state.phase !== "chat" && run.allowed && run.intent === "start"
               ? [
                   WaitingApproval.cases.Plan.make({
                     sessionId: board.sessionId,
