@@ -1,0 +1,19 @@
+{
+  "name": "native-io",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Local N-API binding for file system calls Node and Effect do not offer.",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "devDependencies": {
+    "@effect/platform-node": "catalog:",
+    "effect": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}
