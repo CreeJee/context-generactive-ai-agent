@@ -579,8 +579,8 @@ const runAccepted = Effect.fnUntraced(function* <R>(
   const partial = yield* Ref.make(Option.none<AssistantMessage>());
   const usage = yield* Ref.make(Option.none<StoredUsage>());
   /**
-   * The calls of a cut step this run told its model. Their rows are deleted with the save that
-   * keeps the message telling them.
+   * The calls of a cut step this run told its model, and those whose result the conversation
+   * already holds. Their rows are deleted with the next save, which keeps the message telling them.
    */
   const toldCutCalls = yield* Ref.make(HashSet.empty<string>());
   // Background writes belong to the run, not to the fiber that runs its steps: a cancel interrupts
@@ -857,9 +857,15 @@ const runAccepted = Effect.fnUntraced(function* <R>(
       // The calls of a step an earlier run was cut in, told once: their rows stay until the save of
       // this step, which runs in the background and may come after a later step looks.
       const told = yield* Ref.get(toldCutCalls);
-      const cut = (yield* store.cutCalls(threadId, runId)).filter(
+      const rows = (yield* store.cutCalls(threadId, runId)).filter(
         (call) => !HashSet.has(told, call.toolCallId),
       );
+      // A run that stopped after its step's results were in the conversation but before the save
+      // that deletes their rows left them; the model already reads those calls.
+      const answeredIds = HashSet.fromIterable(
+        before.flatMap((message) => (isToolMessage(message) ? [message.toolCallId] : [])),
+      );
+      const cut = rows.filter((call) => !HashSet.has(answeredIds, call.toolCallId));
       const cutMessage = yield* Arr.match(cut, {
         onEmpty: () => Effect.succeed<ReadonlyArray<StoredMessage>>([]),
         onNonEmpty: (calls) =>
@@ -876,7 +882,10 @@ const runAccepted = Effect.fnUntraced(function* <R>(
         Effect.andThen(
           Ref.set(
             toldCutCalls,
-            HashSet.union(told, HashSet.fromIterable(Iterable.map(cut, (call) => call.toolCallId))),
+            HashSet.union(
+              told,
+              HashSet.fromIterable(Iterable.map(rows, (call) => call.toolCallId)),
+            ),
           ),
         ),
         Effect.uninterruptible,
@@ -911,10 +920,14 @@ const runAccepted = Effect.fnUntraced(function* <R>(
             onSome: (at) => now - at >= snapshotIntervalMs,
           });
           // A reload while the answer is written shows what was written so far. The run's end waits
-          // for it before saving, so it never lands over the final conversation.
+          // for it before saving, so it never lands over the final conversation. It keeps the
+          // message telling cut calls, so it deletes their rows: a process that dies after it must
+          // not tell them again.
           yield* Effect.when(
             inBackground(
-              store.saveThread(threadId, [...current, answer]).pipe(Effect.ignore({ log: "Warn" })),
+              Effect.flatMap(Ref.get(toldCutCalls), (told) =>
+                store.saveStep(threadId, [...current, answer], [...told]),
+              ).pipe(Effect.ignore({ log: "Warn" })),
             ),
             Effect.succeed(due),
           );

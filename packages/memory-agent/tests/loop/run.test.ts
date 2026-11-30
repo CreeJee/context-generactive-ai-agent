@@ -463,6 +463,68 @@ describe("run loop", () => {
     ),
   );
 
+  it.effect("deletes the told calls' rows with the first snapshot that keeps the notice", () =>
+    withRows(
+      Effect.gen(function* () {
+        const store = yield* RunStore;
+        const writing = yield* Deferred.make<void>();
+        const { run, holdWrites } = yield* harness(
+          {
+            text: "checking",
+            toolCalls: [{ id: "w2", name: "write_file", arguments: '{"path":"project/b"}' }],
+          },
+          { text: "done" },
+        );
+        yield* store.callStarted({
+          threadId: "thread",
+          runId: "run-1",
+          toolCallId: "w1",
+          name: "write_file",
+          arguments: '{"path":"project/a"}',
+        });
+        yield* holdWrites(Effect.andThen(Deferred.succeed(writing, undefined), Effect.never));
+
+        const running = yield* Effect.forkChild(run("run-2", [user]));
+        yield* Deferred.await(writing);
+        // What a process that dies while w2 runs leaves: the notice saved and w1's row gone, so the
+        // next run does not tell w1 again.
+        const left = yield* Effect.repeat(Effect.andThen(Effect.yieldNow, recordedCalls), {
+          until: (calls) => calls.length === 1,
+        });
+        expect(left).toMatchObject([{ tool_call_id: "w2", run_id: "run-2" }]);
+        expect(cutCallTexts(yield* store.thread("thread"))).toHaveLength(1);
+        yield* Fiber.interrupt(running);
+      }),
+    ),
+  );
+
+  it.effect("does not tell a call whose result the conversation already holds", () =>
+    withRows(
+      Effect.gen(function* () {
+        const store = yield* RunStore;
+        const { run, invocations } = yield* harness(
+          { toolCalls: [read] },
+          { text: "done" },
+          { text: "again" },
+        );
+        yield* run("run-1", [user]);
+        // The row a run leaves when it stops after its step's results are kept but before the save
+        // that deletes it.
+        yield* store.callStarted({
+          threadId: "thread",
+          runId: "run-1",
+          toolCallId: "r1",
+          name: "read_file",
+          arguments: '{"path":"b"}',
+        });
+
+        yield* run("run-2", [...(yield* store.thread("thread")), user]);
+        expect(cutCallTexts((yield* invocations).at(-1)?.history ?? [])).toEqual([]);
+        expect(yield* recordedCalls).toEqual([]);
+      }),
+    ),
+  );
+
   it.effect("fails the run with a background write's failure", () =>
     withRows(
       Effect.gen(function* () {
