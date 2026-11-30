@@ -4,7 +4,7 @@ import { BuildServerConfig, buildConfigAsset } from "../app/.server/build-config
 // Builds the executable for this machine's platform:
 //   dist/context-agent-<platform>-<arch>/context-agent (+ .sha256)
 // Run with `vp run package`, which builds the app and its workspace dependencies first. Other platforms are built on
-// their own machines (turbovec and the optional platform packages exist only for the host).
+// their own machines (turbovec, native-io and the optional platform packages exist only for the host).
 // The runtime manifest is hashed incrementally because staged native assets can be large.
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -147,6 +147,8 @@ const program = Effect.gen(function* () {
           "index.d.ts",
           "memory-turbovec.node",
         ]);
+      case "native-io":
+        return HashSet.fromIterable(["package.json", "index.js", "index.d.ts", "native-io.node"]);
       case "@huggingface/transformers":
         // memory-agent `require`s it: the Node CommonJS build is the only file used.
         return HashSet.fromIterable(["package.json", "dist", "dist/transformers.node.cjs"]);
@@ -203,6 +205,7 @@ const program = Effect.gen(function* () {
     yield* Effect.forEach(
       [
         "turbovec",
+        "native-io",
         "@napi-rs/keyring",
         "@huggingface/transformers",
         "sharp",
@@ -247,7 +250,7 @@ const program = Effect.gen(function* () {
 
   /**
    * Native files the executable cannot run without. Most come with this machine's optional
-   * packages; turbovec's addon is built locally and is not in the repository, so a fresh clone must
+   * packages; the turbovec and native-io addons are built locally and are not in the repository, so a fresh clone must
    * build it first. A missing file stops packaging instead of shipping a broken executable.
    */
   const verifyNativeFiles = Effect.fn("package.verifyNativeFiles")(function* () {
@@ -262,6 +265,10 @@ const program = Effect.gen(function* () {
       {
         ok: yield* fs.exists(underStage("turbovec/memory-turbovec.node")),
         fix: "turbovec addon missing: run `vp run build`, which builds packages/turbovec (needs Rust; on Windows also the MSVC build tools)",
+      },
+      {
+        ok: yield* fs.exists(underStage("native-io/native-io.node")),
+        fix: "native-io addon missing: run `vp run build`, which builds packages/native-io (needs Rust; on Windows also the MSVC build tools)",
       },
       {
         ok: yield* fs.exists(

@@ -13,7 +13,7 @@
   <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
   <true/>
   <!--
-    The native add-ons (turbovec, onnxruntime, sharp, keyring, oxc-parser) are unpacked from the executable to
+    The native add-ons (turbovec, native-io, onnxruntime, sharp, keyring, oxc-parser) are unpacked from the executable to
     <storage>/runtime on first start and loaded from there. They carry their publishers' signatures,
     not ours, and library validation would refuse to load them.
   -->

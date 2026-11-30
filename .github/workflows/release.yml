@@ -42,7 +42,7 @@ jobs:
           cache: true
           run-install: true
 
-      # turbovec's native addon is built with cargo; the runner images ship rustup.
+      # The turbovec and native-io addons are built with cargo; the runner images ship rustup.
       - name: Rust toolchain
         run: |
           rustup toolchain install stable --profile minimal --no-self-update

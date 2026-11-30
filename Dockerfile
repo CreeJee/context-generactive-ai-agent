@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # Builds the executable that `pnpm build` makes for each Linux platform, and an image that runs it.
-# The build stage follows Vite+'s Docker guide (node_modules/vite-plus/docs/guide/docker.md) plus Rust for turbovec.
+# The build stage follows Vite+'s Docker guide (node_modules/vite-plus/docs/guide/docker.md) plus Rust for the turbovec and native-io addons.
 # Each platform builds natively (or emulated): the executable embeds that platform's Node and native addons,
 # so the stages must not cross-compile from $BUILDPLATFORM.
 #   pnpm build:docker   linux/amd64 and linux/arm64 executables in apps/agent/dist/docker/context-agent-linux-<arch>/

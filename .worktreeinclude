@@ -1,5 +1,6 @@
 # Ignored files a new worktree copies from this checkout (gitignore syntax).
-# The native vector module, built by cargo outside pnpm install.
+# The native addons (vector index, file copy), built by cargo outside pnpm install.
 packages/turbovec/memory-turbovec.node
+packages/native-io/native-io.node
 # React Router typegen output the agent app's typecheck reads.
 apps/agent/.react-router/
