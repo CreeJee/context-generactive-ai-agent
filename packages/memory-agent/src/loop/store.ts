@@ -141,6 +141,46 @@ const InterruptStatus = Schema.Struct({
   status: Schema.Literals(["pending", "resolved", "cancelled"]),
 });
 
+/** A tool call of a step that was cut before it was saved, as the thread's next run tells it. */
+export const CutCall = Schema.Struct({
+  toolCallId: Schema.String,
+  name: Schema.String,
+  /** The arguments as the model wrote them, or as the tool's plan rewrote them. */
+  arguments: Schema.String,
+  /** How the call ended and what its model would have read; none when no end was written. */
+  end: Schema.Option(
+    Schema.Struct({ outcome: Schema.Literals(["returned", "failed"]), result: Schema.String }),
+  ),
+});
+export type CutCall = typeof CutCall.Type;
+
+/** A `run_tool_calls` row: its outcome and result are written together, or neither is. */
+const CutCallRow = Schema.Union([
+  Schema.Struct({
+    tool_call_id: Schema.String,
+    name: Schema.String,
+    arguments: Schema.String,
+    outcome: Schema.Literals(["returned", "failed"]),
+    result: Schema.String,
+  }),
+  Schema.Struct({
+    tool_call_id: Schema.String,
+    name: Schema.String,
+    arguments: Schema.String,
+    outcome: Schema.Null,
+    result: Schema.Null,
+  }),
+]);
+const cutCall = (row: typeof CutCallRow.Type): CutCall => ({
+  toolCallId: row.tool_call_id,
+  name: row.name,
+  arguments: row.arguments,
+  end:
+    row.outcome === null
+      ? Option.none()
+      : Option.some({ outcome: row.outcome, result: row.result }),
+});
+
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const display = yield* displayMessages;
@@ -294,6 +334,79 @@ const make = Effect.gen(function* () {
           Effect.succeed(!shownCurrent || from < Math.max(stored.length, kept.length)),
         );
       }),
+    );
+  });
+
+  /**
+   * Writes a call just before its tool runs. A resume run runs a call under the id an earlier run
+   * gave it, so a row already there becomes this run's, with no end.
+   */
+  const callStarted = Effect.fn("RunStore.callStarted")(function* (call: {
+    readonly threadId: string;
+    readonly runId: string;
+    readonly toolCallId: string;
+    readonly name: string;
+    readonly arguments: string;
+  }) {
+    const startedAt = yield* Clock.currentTimeMillis;
+    yield* sql`
+      INSERT INTO run_tool_calls (thread_id, tool_call_id, run_id, name, arguments, started_at)
+      VALUES (${call.threadId}, ${call.toolCallId}, ${call.runId}, ${call.name},
+        ${call.arguments}, ${startedAt})
+      ON CONFLICT(thread_id, tool_call_id) DO UPDATE SET run_id = excluded.run_id,
+        name = excluded.name, arguments = excluded.arguments, started_at = excluded.started_at,
+        ended_at = NULL, outcome = NULL, result = NULL`;
+  });
+
+  /** Writes how a started call ended and what its model reads; a call never written stays so. */
+  const callEnded = Effect.fn("RunStore.callEnded")(function* (end: {
+    readonly threadId: string;
+    readonly toolCallId: string;
+    readonly outcome: "returned" | "failed";
+    readonly result: string;
+  }) {
+    const endedAt = yield* Clock.currentTimeMillis;
+    yield* sql`
+      UPDATE run_tool_calls
+      SET ended_at = ${endedAt}, outcome = ${end.outcome}, result = ${end.result}
+      WHERE thread_id = ${end.threadId} AND tool_call_id = ${end.toolCallId}`;
+  });
+
+  const cutCallRows = SqlSchema.findAll({
+    Request: Schema.Struct({ threadId: Schema.String, runId: Schema.String }),
+    Result: CutCallRow,
+    execute: ({ threadId, runId }) => sql`
+      SELECT tool_call_id, name, arguments, outcome, result FROM run_tool_calls
+      WHERE thread_id = ${threadId} AND run_id != ${runId}
+      ORDER BY started_at, rowid`,
+  });
+
+  /**
+   * The thread's calls that a run other than `runId` started in a step it never saved, in the
+   * order they started.
+   */
+  const cutCalls = (threadId: string, runId: string) =>
+    Effect.map(cutCallRows({ threadId, runId }), Arr.map(cutCall));
+
+  /**
+   * Saves the thread as {@link saveThread} does and deletes these calls with it: once a step is
+   * saved, the conversation holds its calls.
+   */
+  const saveStep = Effect.fn("RunStore.saveStep")(function* (
+    threadId: string,
+    messages: ReadonlyArray<StoredMessage>,
+    toolCallIds: ReadonlyArray<string>,
+  ) {
+    yield* sql.withTransaction(
+      Effect.andThen(
+        saveThread(threadId, messages),
+        Effect.when(
+          sql`
+            DELETE FROM run_tool_calls
+            WHERE thread_id = ${threadId} AND tool_call_id IN ${sql.in(toolCallIds)}`,
+          Effect.succeed(toolCallIds.length > 0),
+        ),
+      ),
     );
   });
 
@@ -608,6 +721,10 @@ const make = Effect.gen(function* () {
     historyPage: history.read,
     activeRun,
     saveThread,
+    callStarted,
+    callEnded,
+    cutCalls,
+    saveStep,
     startRun,
     endRun,
     run,

@@ -139,6 +139,7 @@ import {
   measuredOverhead,
 } from "./context-usage.ts";
 import {
+  cutCallsMessage,
   endedTasks,
   hasTaskNotifications,
   noTaskNotifications,
@@ -1631,6 +1632,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
               tools: [],
               hooks: [yield* recorder.hookFor(binding), indexInBackground],
               modelFailure: modelFailureOf(shownExternalFailure),
+              cutCallsMessage,
             },
             {
               threadId: sessionId,
@@ -2405,6 +2407,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
             providerTools: providerTools.map(({ modelTool }) => modelTool),
             hooks,
             modelFailure: modelFailureOf(runModel.shownFailure),
+            cutCallsMessage,
           },
           {
             threadId: sessionId,

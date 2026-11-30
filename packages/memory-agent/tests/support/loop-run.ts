@@ -1,4 +1,5 @@
 import { Effect, Stream } from "effect";
+import { cutCallsMessage } from "../../src/agent/orchestrator-message.ts";
 import type { StoredMessage } from "../../src/chat-store/schema.ts";
 import { RunFailed, runChat, type RunHook } from "../../src/loop/run.ts";
 import {
@@ -34,6 +35,7 @@ export const scriptedRun = Effect.fnUntraced(function* <R = never>(options: {
         tools: options.tools ?? [],
         hooks: options.hooks ?? [],
         modelFailure: () => RunFailed.make({ message: modelFailed }),
+        cutCallsMessage,
       },
       {
         threadId: options.threadId ?? `${options.runId}:thread`,

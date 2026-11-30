@@ -55,6 +55,8 @@ export const OrchestratorNote = Schema.Struct({
    * the app suggested skills after every message (2026-11-13) have it; none is made any more.
    */
   skills: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** How many tool calls of a cut step the message tells; absent on a message that tells none. */
+  cutCalls: Schema.optionalKey(Schema.Int),
 });
 export type OrchestratorNote = typeof OrchestratorNote.Type;
 

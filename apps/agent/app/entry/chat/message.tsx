@@ -807,13 +807,14 @@ const nextLabels = {
  */
 const OrchestratorMessageView = ({ message }: { readonly message: OrchestratorMessage }) => {
   const { t } = useLingui();
-  const { next, ended, skills } = message.note;
+  const { next, ended, skills, cutCalls = 0 } = message.note;
   const { background: backgroundCount, subagent: subagentCount } = ended;
   const skillNames = skills?.join(", ");
   // What the orchestrator's message says, in the UI's words.
   const summary = [
     ...(backgroundCount > 0 ? [t`백그라운드 작업 ${backgroundCount}개 끝남`] : []),
     ...(subagentCount > 0 ? [t`서브에이전트 ${subagentCount}개 끝남`] : []),
+    ...(cutCalls > 0 ? [t`끊긴 도구 호출 ${cutCalls}개 알림`] : []),
     skillNames === undefined ? t(nextLabels[next]) : t`맞을 수 있는 skill: ${skillNames}`,
   ].join(", ");
   return (

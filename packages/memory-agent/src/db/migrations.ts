@@ -1000,6 +1000,28 @@ export const queuedMessageDeliveryMigration = `
 `;
 
 /**
+ * The tool calls of a step that is not saved yet (decisions.md "끊긴 실행은 사람에게 묻지 않고 이어
+ * 간다"): written before the tool runs, ended when it answers, deleted with the save of its step.
+ * What stays belongs to a step that was cut, and the thread's next run tells its model.
+ */
+export const runToolCallsMigration = `
+  CREATE TABLE run_tool_calls (
+    thread_id TEXT NOT NULL,
+    tool_call_id TEXT NOT NULL,
+    run_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    arguments TEXT NOT NULL,
+    started_at INTEGER NOT NULL,
+    ended_at INTEGER,
+    outcome TEXT CHECK (outcome IN ('returned', 'failed')),
+    result TEXT,
+    PRIMARY KEY (thread_id, tool_call_id),
+    CHECK ((ended_at IS NULL) = (outcome IS NULL)),
+    CHECK ((outcome IS NULL) = (result IS NULL))
+  );
+`;
+
+/**
  * The cards each workflow revision changed from the revision before it in its session, for the
  * board's history; a revision that changed no card has no row. Revisions never change, so this is
  * worked out once as a revision is stored, not from every Plan of the window on each board read.
@@ -3430,6 +3452,7 @@ export const migrations: readonly string[] = [
   taskStatusNotificationsMigration,
   plannerSituationMigration,
   queuedMessageDeliveryMigration,
+  runToolCallsMigration,
 ];
 
 /** One of the two startup migrations that may rebuild a referenced table with FK checks suspended;
