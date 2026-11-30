@@ -192,6 +192,13 @@ testAgent({ testProvider: {} })("secrets on their way in", (it) => {
           session,
           `이걸로 해줘 ${githubToken}`,
         );
+        // A call of a step that was cut stays in its table until the thread's next run.
+        yield* sqlRun(
+          "INSERT INTO run_tool_calls (thread_id, tool_call_id, run_id, name, arguments, started_at, ended_at, outcome, result) VALUES (?, 'c-3', 'run-1', 'run_shell', ?, 0, 0, 'returned', ?)",
+          session,
+          yield* stringifyJson({ command: `GITHUB_TOKEN=${githubToken} gh pr list` }),
+          `token: ${githubToken}`,
+        );
 
         const sweep = yield* SecretSweep;
         yield* sweep.run;
@@ -215,6 +222,17 @@ testAgent({ testProvider: {} })("secrets on their way in", (it) => {
         expect(yield* value("SELECT text AS value FROM queued_messages WHERE id = ?", queued)).toBe(
           "이걸로 해줘 [redacted:github]",
         );
+        expect(
+          yield* parseJson(
+            yield* value(
+              "SELECT arguments AS value FROM run_tool_calls WHERE thread_id = ?",
+              session,
+            ),
+          ),
+        ).toEqual({ command: "GITHUB_TOKEN=[redacted:github] gh pr list" });
+        expect(
+          yield* value("SELECT result AS value FROM run_tool_calls WHERE thread_id = ?", session),
+        ).toBe("token: [redacted:github]");
       }),
   );
 

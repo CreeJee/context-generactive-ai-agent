@@ -1019,6 +1019,17 @@ export const runToolCallsMigration = `
     CHECK ((ended_at IS NULL) = (outcome IS NULL)),
     CHECK ((outcome IS NULL) = (result IS NULL))
   );
+  -- The arguments are as the model wrote them, so a key it wrote arrives as is; the secret sweep
+  -- reads the rows these mark.
+  CREATE TRIGGER secret_sweep_run_tool_calls_insert AFTER INSERT ON run_tool_calls BEGIN
+    INSERT INTO secret_sweep_changes VALUES ('run_tool_calls', NEW.rowid, 1)
+      ON CONFLICT DO UPDATE SET writes = writes + 1;
+  END;
+  CREATE TRIGGER secret_sweep_run_tool_calls_update
+  AFTER UPDATE OF arguments, result ON run_tool_calls BEGIN
+    INSERT INTO secret_sweep_changes VALUES ('run_tool_calls', NEW.rowid, 1)
+      ON CONFLICT DO UPDATE SET writes = writes + 1;
+  END;
 `;
 
 /**

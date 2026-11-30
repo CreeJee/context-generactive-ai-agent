@@ -865,16 +865,22 @@ const runAccepted = Effect.fnUntraced(function* <R>(
         onNonEmpty: (calls) =>
           Effect.map(Effect.flatMap(crypto.uuidV7(), spec.cutCallsMessage(calls)), Arr.of),
       });
-      yield* Ref.set(
-        toldCutCalls,
-        HashSet.union(told, HashSet.fromIterable(Iterable.map(cut, (call) => call.toolCallId))),
-      );
       const joined = yield* Effect.forEach(
         hooks.flatMap((hook) => hook.joining ?? []),
         (joining) => joining(scope, before),
       ).pipe(Effect.withSpan("RunLoop.joining"));
       const current = [...before, ...cutMessage, ...joined.flat()];
-      yield* Ref.set(conversation, current);
+      // Together: a run stopped between the two would delete the rows of calls whose message it
+      // never saved.
+      yield* Ref.set(conversation, current).pipe(
+        Effect.andThen(
+          Ref.set(
+            toldCutCalls,
+            HashSet.union(told, HashSet.fromIterable(Iterable.map(cut, (call) => call.toolCallId))),
+          ),
+        ),
+        Effect.uninterruptible,
+      );
       const offeredTools = yield* tools.offered;
       // The time from here to the model call is the hooks' (memory recall, compaction, images).
       const request = yield* Effect.reduce(
