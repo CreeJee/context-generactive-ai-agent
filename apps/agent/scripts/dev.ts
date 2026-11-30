@@ -13,6 +13,7 @@ import { developmentBuildId } from "../server/dev-safety.ts";
 import { devHelp, readDevConfiguration } from "./dev-configuration.ts";
 import { backendEnvironment } from "./dev-environment.ts";
 import { assertPortAvailable } from "./dev-process.ts";
+import { shimCommand } from "./shim-command.ts";
 
 const developmentRuntime = ManagedRuntime.make(
   Layer.merge(NodeServices.layer, FetchHttpClient.layer),
@@ -62,14 +63,12 @@ const packageCommand = Effect.fnUntraced(function* (
     forceKillAfter: 5_000,
   } as const;
   if (args[0] === "exec" && args[1] === "vp")
-    return yield* spawner.spawn(
-      ChildProcess.make("vp", args.slice(2), { ...options, shell: process.platform === "win32" }),
-    );
+    return yield* spawner.spawn(yield* shimCommand("vp", args.slice(2), options));
   const npmExecPath = Option.getOrUndefined(yield* Config.option(Config.String("npm_execpath")));
   return yield* spawner.spawn(
     npmExecPath !== undefined && npmExecPath.length > 0
       ? ChildProcess.make(process.execPath, [npmExecPath, ...args], options)
-      : ChildProcess.make("pnpm", args, { ...options, shell: process.platform === "win32" }),
+      : yield* shimCommand("pnpm", args, options),
   );
 });
 

@@ -23,9 +23,10 @@ import {
 } from "effect";
 import { Digest } from "effect/crypto";
 import type { PlatformError } from "effect/PlatformError";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import { ChildProcessSpawner } from "effect/process";
 import { Hex } from "effect/encoding";
 import { build } from "vite-plus/pack";
+import { shimCommand } from "./shim-command.ts";
 
 class CommandFailed extends Schema.TaggedError<CommandFailed, { readonly brand: unique symbol }>()(
   "CommandFailed",
@@ -99,13 +100,12 @@ const program = Effect.gen(function* () {
     env: Record<string, string> = {},
   ) {
     const child = yield* spawner.spawn(
-      ChildProcess.make(command, args, {
+      yield* shimCommand(command, args, {
         cwd: app,
         stdout: "inherit",
         stderr: "inherit",
         env,
         extendEnv: true,
-        shell: process.platform === "win32",
       }),
     );
     if (Number(yield* child.exitCode) !== 0)
