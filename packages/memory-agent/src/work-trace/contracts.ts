@@ -477,10 +477,3 @@ export const ResumeBlocker = Schema.Literals([
   "agent_deleted",
 ]);
 export type ResumeBlocker = typeof ResumeBlocker.Type;
-
-/** A user's retry of a task: queued for the next parent run, or why it cannot be. */
-export const ResumeTaskResult = Schema.TaggedUnion({
-  queued: { taskId: Schema.String, expectedAttemptId: Schema.String },
-  blocked: { reason: ResumeBlocker },
-});
-export type ResumeTaskResult = typeof ResumeTaskResult.Type;

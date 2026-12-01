@@ -1207,17 +1207,6 @@ const make = Effect.gen(function* () {
     });
   });
 
-  /** Starts the retries the user asked for from Work Trace since the parent's last run. */
-  const retryForRun = (binding: SubagentBinding) =>
-    trace.claimRetries(binding.sessionId, binding.runId).pipe(
-      Effect.flatMap((claims) =>
-        Effect.forEach(claims, (claim) => startClaimed(binding, claim), {
-          concurrency: "unbounded",
-          discard: true,
-        }),
-      ),
-    );
-
   /**
    * Continues a chat's task the restart cut off, as a new attempt of the same child in its own
    * thread. No one is asked first: the child is told which calls may have run.
@@ -1414,20 +1403,13 @@ const make = Effect.gen(function* () {
           ({ taskId, attemptId }) => getReport(binding.sessionId, taskId, attemptId),
           { concurrency: "unbounded" },
         ),
-
-      /** Retries the run's unfinished children in the background. */
-      retry: Effect.forkIn(
-        retryForRun(binding).pipe(Effect.catch(logFailure("Subagent retry deferred"))),
-        scope,
-      ).pipe(Effect.asVoid),
     };
   });
 
   return {
-    /** The subagent tools of a parent run. Its `hook` retries the run's unfinished children as it starts. */
+    /** The subagent tools of a parent run. */
     toolsFor: Effect.fnUntraced(function* (binding: SubagentBinding) {
       const parent = yield* parentRun(binding);
-      const hook: RunHook = { started: () => parent.retry };
       return {
         tools: [
           runTool({
@@ -1444,7 +1426,6 @@ const make = Effect.gen(function* () {
             handler: (input) => Effect.map(parent.reports(input), reportsAnswer),
           }),
         ],
-        hook,
       };
     }),
 

@@ -23,7 +23,7 @@
 - `SessionModelPicker` — 입력창 아래줄의 모델 단추(`model-picker.tsx`). 누르면 Popover에 출처·모델·추론 단계 Select가 열리고, 모델이나 단계를 고르면 `useSessionModelMutation`으로 이 대화에만 저장한다. 앱의 기본 선택은 건드리지 않는다. 대화가 자기 모델이 없으면 앱의 기본 선택을 보인다. 외부 에이전트와 직접 하는 대화에는 그리지 않는다
 - `ApprovalCard` — 승인 대기 호출 하나를 보여 주는 카드다. props: `approval`, `disabled`, `requester`, `decision`, `onAnswer`. permission-review이고 `askedBy`가 review일 때만 검토 사유를 보인다
 - `ChatHistory` — 대화 기록 스크롤 영역이다. shadcn `MessageScroller` 위에 있어, 맨 아래에서 120px 안이면 새 내용을 따라 내려가고 아래로 가는 단추를 띄운다. 위쪽 200px 안으로 올라가면 이전 페이지를 불러오고, 위에 끼운 페이지가 읽던 자리를 밀지 않는다. 불러오기에 실패하면 위쪽에 다시 시도 단추를 띄운다. 메시지마다 `MessageScrollerItem`이고 `children`(패널·상태 표시)은 메시지 뒤에 온다
-- `MessageView`(memo) / `DeliveredMessageView` / `ResumeActionResult` / `ArchiveActionResult` / `DeleteActionResult` — 메시지 렌더링과 작업 추적 task 재개·보관·삭제 결과 TaggedEnum
+- `MessageView`(memo) / `DeliveredMessageView` / `ArchiveActionResult` / `DeleteActionResult` — 메시지 렌더링과 작업 추적 task 보관·삭제 결과 TaggedEnum
 - `WorkflowBoard` / `BoardTally` / `OpenBoardButton` / `authorLabel` — 워크플로 바에 들어가는 보드 조각이다. `BoardTally`는 바의 한 줄에 카드 완료·outcome 충족 수와 판단 대기를, `OpenBoardButton`은 보드 버튼만 맡아 `?board=1`로 가고(카드 peek는 `?card=…`), 보드는 `SessionBoard`를 `App`이 본문 영역에 그리므로 바를 접어도 보드가 열린다. `WorkflowBoard`는 펼친 바의 본문으로 칸반 루프 상태, outcome, 카드를 한 줄씩 보인다. 승인 전 Plan(draft·ready)의 카드는 Plan 순서로, 실행 중에는 판단 필요·막힘·진행 중이 앞에 온다. 카드 줄은 보드 peek를 여는 링크다. `authorLabel`은 `board/`에서 다시 내보낸다
 - `OutcomeChecklist` / `metOutcomes` — Goal의 outcome마다 장부 상태(카드 없음·진행 중·확인 대기·충족·미충족)와 판정을 한 줄씩 보이는 목록. 충족 수가 Goal의 진척이다
 - `WorkflowRows` / `WorkflowRow` — 워크플로 바의 제목 달린 한 줄 목록과 그 줄이다. 줄은 24px 한 줄로 잘리고 전체 글은 `title`에 둔다. `render`로 링크가 되면 hover가 표시된다
@@ -65,7 +65,7 @@
 
 - 네트워크: `chatRuntime`의 `ChatApiClient`가 같은 origin으로 HTTP 요청을 보낸다(`appFetch`). 대상은 세션 열기, 이전 메시지 읽기, turn 전송, 승인 답(resume)이다. run은 SSE 스트림으로 읽는다(`Sse.Retry`는 `"run_stream_retry"`로 표시).
 - 네트워크: `api.uploadAttachment(file)`로 이미지 첨부를 업로드한다.
-- React Query mutation으로 trace task를 재개·보관·삭제하고, 세션을 compact한다(`useResumeTraceTaskMutation` 등).
+- React Query mutation으로 trace task를 보관·삭제하고, 세션을 compact한다(`useArchiveTraceTaskMutation` 등).
 - 브라우저: `URL.createObjectURL`/`URL.revokeObjectURL`로 미리보기 URL을 관리한다. `navigator.userAgent`를 읽어 수정 키(⌘/Ctrl)를 정한다.
 - `sessionDrafts`로 세션별 draft를 localStorage에 쓴다. nuqs로 URL 쿼리 `board`와 `card`를 읽는다.
 - `browserCrypto.uuidV4()`를 `Effect.runSync`로 실행해 draft 이미지 key를 만든다.

@@ -8,7 +8,7 @@ import { ArtifactLocator } from "../src/work-trace/contracts.ts";
 import {
   LifecycleOutcome,
   LifecycleRequest,
-  ResumeRequest,
+  ResumeClaim,
   WorkTraceStore,
 } from "../src/work-trace/store.ts";
 import { sqlAll, sqlGet, sqlRun } from "./support/sql.ts";
@@ -367,13 +367,14 @@ describe("Work Trace task lifecycle", () => {
             ),
           ).toEqual({ kind: "deleted" });
           expect(
-            yield* trace.requestResume({
+            yield* trace.claimResume({
               sessionId: "s1",
               taskId: handle.taskId,
               expectedAttemptId: handle.id,
-              confirmUncertain: false,
+              parentRunId: "parent-2",
+              parentToolCallId: "resume-call",
             }),
-          ).toEqual(ResumeRequest.blocked({ reason: "task_deleted" }));
+          ).toEqual(ResumeClaim.blocked({ reason: "task_deleted" }));
         }),
       ),
   );

@@ -104,7 +104,7 @@ export {
 } from "../mcp/contracts.ts";
 export { AppChangedEvent, AppReadyEvent } from "../events/contracts.ts";
 export { Session } from "../sessions/contracts.ts";
-export { LifecycleResult, ResumeTaskResult } from "../work-trace/contracts.ts";
+export { LifecycleResult } from "../work-trace/contracts.ts";
 export { WorkflowState } from "../workflow/contracts.ts";
 export { FolderPick } from "../projects/contracts.ts";
 export {

@@ -3,7 +3,6 @@ import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/http-api";
 import {
   LifecycleIntent,
   LifecycleResult,
-  ResumeTaskResult,
   TraceEventsLost,
   TraceStreamEvent,
   TraceTaskDetail,
@@ -15,21 +14,13 @@ import { LifecycleBlocked } from "./sessions.ts";
 const appRefusal = refusalWith(appRefusalFields);
 
 /**
- * What the page asks of one task: retry it from the attempt it saw, or archive, restore or delete
- * it. A retried change with the same `idempotencyKey` answers the first one's operation.
+ * What the page asks of one task: archive, restore or delete it. A retried change with the same
+ * `idempotencyKey` answers the first one's operation.
  */
-export const TraceTaskChange = Schema.Union([
-  Schema.Struct({
-    intent: Schema.Literal("resume"),
-    expectedAttemptId: Schema.String,
-    /** The user accepts that the attempt's unsettled tool calls may run again. */
-    confirmUncertain: Schema.optionalKey(Schema.Boolean),
-  }),
-  Schema.Struct({
-    intent: LifecycleIntent,
-    idempotencyKey: Schema.optionalKey(Schema.String),
-  }),
-]);
+export const TraceTaskChange = Schema.Struct({
+  intent: LifecycleIntent,
+  idempotencyKey: Schema.optionalKey(Schema.String),
+});
 export type TraceTaskChange = typeof TraceTaskChange.Type;
 
 /** Work Trace is turned off in the settings. */
@@ -43,9 +34,6 @@ const UnknownSession = appRefusal(404, ["session_not_found"]);
 
 /** The session has no such task. */
 const UnknownTask = appRefusal(404, ["trace_task_not_found"]);
-
-/** The retry cannot start; `reason` says why. */
-const ResumeBlocked = ResumeTaskResult.cases.blocked.pipe(HttpApiSchema.status(409));
 
 /** Every refusal of the group, for `appRefusalStatus`. */
 export const traceRefusals = [WorkTraceDisabled, SettingsUnavailable, UnknownSession, UnknownTask];
@@ -87,9 +75,8 @@ export class TraceGroup extends HttpApiGroup.make("trace")
       error: [WorkTraceDisabled, SettingsUnavailable, UnknownSession, UnknownTask],
     }),
     /**
-     * Queues a retry for the next valid parent run (202), or archives, restores or deletes the
-     * task. A change still waiting for the task's live attempt to stop, or blocked on the way, is
-     * answered 202; a retry or a change that cannot start, 409.
+     * Archives, restores or deletes the task. A change still waiting for the task's live attempt
+     * to stop, or blocked on the way, is answered 202; a change that cannot start, 409.
      */
     HttpApiEndpoint.post("changeTask", "/api/sessions/:session/trace/tasks/:task", {
       params: { session: Schema.String, ...task },
@@ -98,15 +85,8 @@ export class TraceGroup extends HttpApiGroup.make("trace")
         LifecycleResult.cases.completed,
         LifecycleResult.cases.waiting_for_stop.pipe(HttpApiSchema.status(202)),
         LifecycleResult.cases.blocked.pipe(HttpApiSchema.status(202)),
-        ResumeTaskResult.cases.queued.pipe(HttpApiSchema.status(202)),
       ],
-      error: [
-        WorkTraceDisabled,
-        SettingsUnavailable,
-        UnknownSession,
-        LifecycleBlocked,
-        ResumeBlocked,
-      ],
+      error: [WorkTraceDisabled, SettingsUnavailable, UnknownSession, LifecycleBlocked],
     }),
   )
   .middleware(SameSite) {}

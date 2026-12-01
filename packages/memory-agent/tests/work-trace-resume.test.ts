@@ -5,7 +5,6 @@ import { it } from "@effect/vitest";
 import { Database } from "../src/db/database.ts";
 import {
   ResumeClaim,
-  ResumeRequest,
   TaskArchive,
   WorkTraceStore,
   type AttemptHandle,
@@ -154,34 +153,6 @@ describe("Work Trace logical resume", () => {
       ),
   );
 
-  it.effect("only one parent run claims a requested retry", () =>
-    run(
-      Effect.gen(function* () {
-        const trace = yield* WorkTraceStore;
-        yield* seed();
-        const handle = yield* interruptedAttempt(trace);
-        yield* trace.requestResume({
-          sessionId: "s1",
-          taskId: handle.taskId,
-          expectedAttemptId: handle.id,
-          confirmUncertain: false,
-        });
-
-        const first = yield* trace.claimRetries("s1", "parent-retry-1");
-        const second = yield* trace.claimRetries("s1", "parent-retry-2");
-        expect(first).toHaveLength(1);
-        expect(first[0]?.handle.attemptNumber).toBe(2);
-        expect(second).toEqual([]);
-        expect(
-          yield* sqlGet(
-            "SELECT count(*) AS attempts FROM agent_run_attempts WHERE task_id = ?",
-            handle.taskId,
-          ),
-        ).toEqual({ attempts: 2 });
-      }),
-    ),
-  );
-
   it.effect("starts a retry without asking when a tool call never settled", () =>
     run(
       Effect.gen(function* () {
@@ -196,34 +167,6 @@ describe("Work Trace logical resume", () => {
           parentToolCallId: "call-resume-1",
         });
         expect(ResumeClaim.$is("started")(claim)).toBe(true);
-      }),
-    ),
-  );
-
-  it.effect("a confirmed server resume request is durably queued and claimed by one parent", () =>
-    run(
-      Effect.gen(function* () {
-        const trace = yield* WorkTraceStore;
-        yield* seed();
-        const previous = yield* interruptedAttempt(trace, ["tool-uncertain"]);
-        const request = {
-          sessionId: "s1",
-          taskId: previous.taskId,
-          expectedAttemptId: previous.id,
-        } as const;
-        const queued = yield* trace.requestResume({ ...request, confirmUncertain: true });
-        expect(queued).toEqual(
-          ResumeRequest.queued({ taskId: previous.taskId, expectedAttemptId: previous.id }),
-        );
-        expect(
-          yield* sqlGet(
-            "SELECT retry_requested_at IS NOT NULL AS requested, retry_confirm_uncertain FROM work_tasks WHERE id = ?",
-            previous.taskId,
-          ),
-        ).toEqual({ requested: 1, retry_confirm_uncertain: 1 });
-
-        expect(yield* trace.claimRetries("s1", "parent-http-resume")).toHaveLength(1);
-        expect(yield* trace.claimRetries("s1", "parent-race")).toEqual([]);
       }),
     ),
   );
