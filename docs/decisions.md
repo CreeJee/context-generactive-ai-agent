@@ -6440,6 +6440,7 @@
 - 근거: 선택표에 bubble 행이 없다. 설치된 llms.txt 카탈로그에도 bubble·feed 계열 엔트리가 없다. create-component behaviors도 해당이 없다. bubble.tsx는 7 variant cva + align + BubbleContent(useRender) + BubbleReactions 레이아웃이다.
 - 유지 동작: variant 7개(default/secondary/muted/tinted/outline/ghost/destructive), 색은 안쪽 BubbleContent에 입히는 구조(루트는 `*:data-[slot=bubble-content]:bg-*`, `[&>[data-slot=bubble-content]:is(button,a):hover]:bg-*`), data-slot(bubble-group, bubble, bubble-content, bubble-reactions)과 data-variant·data-align·data-side, BubbleContent의 `render`를 통한 태그 교체, BubbleReactions의 절대 배지 배치(top/bottom + start/end, ring-2 ring-card).
 - API 변경 예상: 없음. BubbleContent의 현재 `useRender`(@base-ui/react/use-render)는 ui-sdk 관례의 `render` prop(build-interface.md §2 "Use render to change a part's element") 형태로 이식할 수 있으나, 현재 앱 코드는 render를 넘기지 않는다.
+- 구현 기록(2026-12-01): 구현 중 하나의 공개 API 변화가 실측됐고 기록한다 — BubbleContent는 `@ui-sdk/react/primitive`의 `renderElement`로 이식됐으며, 이 구조에서는 `render` 함수가 Base UI `useRender`가 넘긴 `{ slot: "bubble-content" }` 대신 `{}`(빈 state, renderElement에 state를 넘기지 않으므로 기본값)를 받는다. 실측(bubble.test.tsx의 `render` 교체 테스트가 통과하는 것)으로 확인했으며, 현재 앱 코드는 render를 함수형으로 넘기지 않아 관측 가능한 공개 API는 유지된다(태그 교체·data-slot·className merge는 유지). `className`의 함수형 형태도 같은 state에서 동작한다.
 - 참고: BubbleReactions는 절대 배지 레이아웃이라 ui-sdk 카탈로그에도 대응 행이 없다(Avatar 행은 이미지 폴백이고 반응 배지는 성격이 다르다).
 
 ### trace (apps/agent/app/components/ui/trace.tsx, 2026-12-01)
