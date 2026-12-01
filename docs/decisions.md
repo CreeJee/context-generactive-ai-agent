@@ -6413,3 +6413,11 @@
 - turbovec에 넣지 않고 따로 둔다. turbovec은 Lindera 사전을 넣어 빌드하는 무거운 벡터 색인 모듈이다.
 - addon을 불러오지 못하거나 복사가 실패하면 `fs.copy`로 통째로 복사한다. 실행 파일은 addon이 없으면 패키징을
   멈춘다.
+
+## @ui-sdk를 도메인 5개 재구현의 기준으로 고정한다 (2026-12-01)
+
+- apps/agent는 @ui-sdk/react·@ui-sdk/core를 설치 시점 최신 베타(0.1.0-beta.23)로 정확한 버전 pin한다. 캐럿·틸드 없이 apps/agent/package.json에 기록하고 catalog에는 넣지 않는다. 나머지 의존성은 기존 catalog 흐름을 그대로 유지한다.
+- @ui-sdk/react는 react·react-dom·@types/react(>=19.2.10) peer를 요구한다. @types/react는 optional peer라 apps/agent의 @types/react catalog 버전으로 충분하다.
+- @ui-sdk/react/package.json의 @ui-sdk/core peer는 ^0.1.0-beta.23이라 같은 버전으로 설치한다. 스킬과 설치된 문서(docs/llms.txt 등)는 설치 시점의 @ui-sdk/* 안에서 읽는다. vercel-labs/ui의 packages/core/skills/ui-sdk(SKILL.md + references 8종)는 .agents/skills/ui-sdk에 복사해 시작 지점으로 둔다. 설치된 @ui-sdk/core가 동봉한 agent skill은 승인 대기 상태로 두었다(리뷰 없이 승인하지 않는다).
+- AGENTS.md(apps/agent)의 UI 지침은 shadcn 흐름을 기본으로 유지하되, 채팅 도메인 재구현 컴포넌트 5개(message, bubble, trace, code-block, message-scroller)만 ui-sdk 기반으로 다시 만든다는 지침을 추가한다. 전면 전환이 아니다. 나머지 UI(1:1 대응 22개, 부분 대응 6개, 레이아웃·장식 10개)는 shadcn을 그대로 둔다. 기존 저장소 규칙(no-arbitrary-values, 타입으로 확인되지 않는 테스트만)은 유지한다.
+- 재구현 컴포넌트의 공개 API 변경은 이 결정과 별도로 날짜와 함께 기록한다.

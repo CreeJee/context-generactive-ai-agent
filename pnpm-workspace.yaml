@@ -147,6 +147,8 @@ minimumReleaseAgeExclude:
   - "@effect/platform-node@4.1.5"
   - "@effect/vitest@4.1.5"
   - effect@4.1.5
+  - "@ui-sdk/core@0.1.0-beta.23"
+  - "@ui-sdk/react@0.1.0-beta.23"
 patchedDependencies:
   "@effect/platform-node-shared@4.1.5": patches/@effect__platform-node-shared@4.1.5.patch
   "@effect/platform-node@4.1.5": patches/@effect__platform-node@4.1.5.patch
