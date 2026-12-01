@@ -6,11 +6,21 @@ import {
   Fiber,
   Layer,
   Option,
+  Predicate,
   Queue,
   Ref,
   Scope,
   Stream,
 } from "effect";
+
+/** The reason the owner aborts a run's controller with when it shuts down; a cancel has another. */
+export const serviceShutdown = "service_shutdown";
+
+/** Whether the signal aborted because its owning service shut down: the reason, or an Error carrying it. */
+export const abortedByShutdown = (signal: AbortSignal) =>
+  signal.aborted &&
+  (signal.reason === serviceShutdown ||
+    (Predicate.isError(signal.reason) && signal.reason.message === serviceShutdown));
 
 interface ControllerLink {
   readonly controller: AbortController;

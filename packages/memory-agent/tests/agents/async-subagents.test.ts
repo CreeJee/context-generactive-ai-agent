@@ -598,14 +598,30 @@ testAgent({ testProvider })("asynchronous subagents", (it) => {
     }),
   );
 
-  it.effect("service disposal aborts background children and records them cancelled", () =>
-    Effect.gen(function* () {
-      const env = yield* TestEnv;
-      const { sessionId } = yield* parentSession;
-      const receipt = yield* receiptFrom(yield* send(sessionId, "dispatch only"));
-      yield* env.reopen;
-      const detail = yield* (yield* env.use(WorkTraceStore)).taskDetail(sessionId, receipt.taskId);
-      expect(detail?.attempts[0]?.status).toBe("cancelled");
-    }),
+  it.effect(
+    "service disposal leaves background children cut off, and the next start continues them",
+    () =>
+      Effect.gen(function* () {
+        const env = yield* TestEnv;
+        const { sessionId } = yield* parentSession;
+        const receipt = yield* receiptFrom(yield* send(sessionId, "dispatch only"));
+        yield* env.reopen;
+        const trace = yield* env.use(WorkTraceStore);
+        const attempts = Effect.map(
+          trace.taskDetail(sessionId, receipt.taskId),
+          (detail) => detail?.attempts ?? [],
+        );
+        yield* until(
+          Effect.map(attempts, (listed) => listed.length === 2),
+          "the next start to continue the child",
+        );
+        const [cut, continued] = yield* attempts;
+        expect(cut).toMatchObject({
+          id: receipt.attemptId,
+          status: "interrupted",
+          failure: { reason: { _tag: "ServerRestarted" }, stage: "restart" },
+        });
+        expect(continued?.resumedFromAttemptId).toBe(receipt.attemptId);
+      }),
   );
 });
