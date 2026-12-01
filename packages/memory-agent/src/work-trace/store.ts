@@ -228,6 +228,7 @@ const ResumeTaskRow = Schema.Struct({
   previous_attempt_number: Schema.Finite,
   previous_status: AttemptStatus,
   thread_id: Schema.String,
+  origin_archived_at: Schema.NullOr(Schema.String),
 });
 const ArtifactRow = Schema.Struct({
   id: Schema.String,
@@ -665,7 +666,8 @@ const make = Effect.gen(function* () {
       yield* sql`SELECT a.id, a.task_id, t.project_id, t.origin_session_id, t.agent_id,
           t.parent_run_id, t.delivery
         FROM agent_run_attempts a JOIN work_tasks t ON t.id = a.task_id
-        WHERE a.status IN ('queued', 'running', 'waiting', 'blocked')`,
+        WHERE a.status IN ('queued', 'running', 'waiting', 'blocked')
+        ORDER BY a.created_at, a.attempt_number`,
     );
     const failure: AttemptFailure = {
       reason: AttemptFailureReason.cases.ServerRestarted.make({}),
@@ -1184,7 +1186,9 @@ const make = Effect.gen(function* () {
       const candidate = yield* first(sql`SELECT t.id, t.origin_session_id, t.agent_id, t.request,
           t.status, t.active_attempt_id, t.archived_at, t.delete_requested_at, t.deleted_at,
           a.id AS previous_attempt_id, a.attempt_number AS previous_attempt_number,
-          a.status AS previous_status, a.thread_id
+          a.status AS previous_status, a.thread_id,
+          (SELECT s.archived_at FROM sessions s WHERE s.id = t.origin_session_id)
+            AS origin_archived_at
         FROM work_tasks t
         JOIN agent_run_attempts a ON a.task_id = t.id
         WHERE t.id = ${input.taskId} AND t.origin_session_id = ${input.sessionId}
@@ -1195,6 +1199,8 @@ const make = Effect.gen(function* () {
         return resumeBlocked("task_deleted");
       if (task.archived_at !== null) return resumeBlocked("task_archived");
       if (task.origin_session_id === null) return resumeBlocked("origin_deleted");
+      // An archived conversation runs nothing; archiving waits only for attempts already live.
+      if (task.origin_archived_at !== null) return resumeBlocked("origin_archived");
       if (task.agent_id === null) return resumeBlocked("agent_deleted");
       if (isTruthy(task.active_attempt_id)) return resumeBlocked("attempt_alive");
       if (task.status === "completed") return resumeBlocked("task_terminal");
@@ -1800,7 +1806,9 @@ const make = Effect.gen(function* () {
       const candidate = yield* first(sql`SELECT t.id, t.origin_session_id, t.agent_id, t.request,
           t.status, t.active_attempt_id, t.archived_at, t.delete_requested_at, t.deleted_at,
           a.id AS previous_attempt_id, a.attempt_number AS previous_attempt_number,
-          a.status AS previous_status, a.thread_id
+          a.status AS previous_status, a.thread_id,
+          (SELECT s.archived_at FROM sessions s WHERE s.id = t.origin_session_id)
+            AS origin_archived_at
         FROM work_tasks t
         JOIN agent_run_attempts a ON a.task_id = t.id
         WHERE t.id = ${input.taskId} AND t.origin_session_id = ${input.sessionId}
@@ -1812,6 +1820,7 @@ const make = Effect.gen(function* () {
         return blocked("task_deleted");
       if (task.archived_at !== null) return blocked("task_archived");
       if (task.origin_session_id === null) return blocked("origin_deleted");
+      if (task.origin_archived_at !== null) return blocked("origin_archived");
       if (task.agent_id === null) return blocked("agent_deleted");
       if (isTruthy(task.active_attempt_id)) return blocked("attempt_alive");
       if (task.status === "completed") return blocked("task_terminal");

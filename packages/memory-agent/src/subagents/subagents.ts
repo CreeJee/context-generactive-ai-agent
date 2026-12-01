@@ -57,6 +57,7 @@ import {
   ArtifactLocator,
   AttemptFailureReason,
   attemptFailureCode,
+  type ResumeBlocker,
 } from "../work-trace/contracts.ts";
 import {
   ResumeClaim,
@@ -372,6 +373,13 @@ const childRunStep = (run: ChildRun, event: AgUiEvent): ChildRun =>
  */
 const leftForRestart = (binding: SubagentBinding, controller: AbortController) =>
   !isBoardRun(binding.runId) && abortedByShutdown(controller.signal);
+
+/** Why a restart's continuation found nothing to start that its parent need not hear. */
+const continuedElsewhere = HashSet.fromIterable<ResumeBlocker>([
+  "attempt_alive",
+  "stale_attempt",
+  "origin_archived",
+]);
 
 /** The terminal event of an attempt that answered carries its last assistant message id. */
 const isAnswerPayload = Schema.is(Schema.Struct({ messageId: Schema.String }));
@@ -852,6 +860,10 @@ const make = Effect.gen(function* () {
         ),
       );
 
+      // Read as the run ended: an abort that comes while its outcome is recorded does not undo
+      // an answer the child already gave.
+      const stoppedForRestart = leftForRestart(binding, controller);
+      const stopped = controller.signal.aborted;
       const ran = yield* Ref.get(progress);
       const persisted = yield* runStore.thread(threadId);
       // Where the report's answer is in the child's transcript.
@@ -863,9 +875,9 @@ const make = Effect.gen(function* () {
         () => "",
       );
       const failureCode = Option.getOrNull(Option.map(ran.failure, attemptFailureCode));
-      const status = leftForRestart(binding, controller)
+      const status = stoppedForRestart
         ? "interrupted"
-        : controller.signal.aborted
+        : stopped
           ? "cancelled"
           : Option.match(ran.failure, {
               onNone: () => "completed" as const,
@@ -1236,17 +1248,37 @@ const make = Effect.gen(function* () {
       .pipe(
         Effect.flatMap((claim) =>
           ResumeClaim.$match(claim, {
-            started: (started) => startClaimed(binding, started),
-            blocked: ({ reason }) =>
-              Effect.asVoid(
-                trace.notifyParent({
-                  taskId,
-                  kind: "resume_blocked",
-                  summary: `Continuing after a server restart could not start: ${reason}`,
-                  idempotencyKey: `restart:${attemptId}:blocked`,
-                  payload: { reason },
-                }),
+            // A claimed attempt that cannot start ends failed, so the task is free to retry and
+            // the parent hears it. A shutdown leaves it for the next start.
+            started: (started) =>
+              startClaimed(binding, started).pipe(
+                Effect.catchCauseIf(Predicate.not(Cause.hasInterrupts), () =>
+                  trace
+                    .transitionAttempt(
+                      started.handle,
+                      binding.sessionId,
+                      "failed",
+                      "attempt_failed",
+                      "Subagent not continued after a server restart",
+                      { reason: AttemptFailureReason.cases.AgentCrashed.make({}) },
+                      false,
+                    )
+                    .pipe(Effect.catch(logFailure("subagent_restart_failure_not_recorded"))),
+                ),
               ),
+            // Someone else continued it first, or the conversation was archived: nothing to tell.
+            blocked: ({ reason }) =>
+              HashSet.has(continuedElsewhere, reason)
+                ? Effect.void
+                : Effect.asVoid(
+                    trace.notifyParent({
+                      taskId,
+                      kind: "resume_blocked",
+                      summary: `Continuing after a server restart could not start: ${reason}`,
+                      idempotencyKey: `restart:${attemptId}:blocked`,
+                      payload: { reason },
+                    }),
+                  ),
           }),
         ),
       );

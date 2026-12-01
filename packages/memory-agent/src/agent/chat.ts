@@ -3501,9 +3501,14 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
                     })(error).pipe(Effect.andThen(tellInterrupted(attempt))),
                   ),
                 ),
-              { concurrency: "unbounded", discard: true },
+              // In the order they were queued: a named helper takes its messages one by one.
+              { discard: true },
             ),
         }),
+      ),
+      // One conversation's defect leaves the others' children to continue.
+      Effect.catchCauseIf(Predicate.not(Cause.hasInterrupts), (cause) =>
+        Effect.logError("Restarted subagents not continued", { sessionId, cause }),
       ),
     );
   // A chat's subagent the restart cut off continues on its own, with its conversation's model,

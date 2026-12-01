@@ -305,6 +305,41 @@ describe("Work Trace logical resume", () => {
     ),
   );
 
+  it.effect("does not start a retry of an archived conversation's task", () =>
+    run(
+      Effect.gen(function* () {
+        const trace = yield* WorkTraceStore;
+        yield* seed();
+        const handle = yield* trace.startAttempt({
+          sessionId: "s1",
+          parentRunId: "parent-1",
+          parentToolCallId: "call-1",
+          agentId: "agent-1",
+          title: "Research",
+          request: "Research",
+          kind: "start",
+          threadId: "subagent-agent-1",
+        });
+        yield* trace.transitionAttempt(handle, "s1", "running", "attempt_started", "Started");
+        yield* trace.transitionAttempt(handle, "s1", "failed", "attempt_failed", "Failed");
+        // Archiving waits only for live attempts; a retry claimed after it must not run.
+        yield* sqlRun(
+          "UPDATE sessions SET archived_at = '1970-01-01T00:00:00.000Z' WHERE id = 's1'",
+        );
+        expect(
+          yield* trace.claimResume({
+            sessionId: "s1",
+            taskId: handle.taskId,
+            expectedAttemptId: handle.id,
+            parentRunId: "parent-2",
+            parentToolCallId: "call-2",
+            confirmUncertain: true,
+          }),
+        ).toEqual(ResumeClaim.blocked({ reason: "origin_archived" }));
+      }),
+    ),
+  );
+
   it.effect("rejects stale attempt ids and retries a failed attempt without tool calls", () =>
     run(
       Effect.gen(function* () {

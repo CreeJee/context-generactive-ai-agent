@@ -474,6 +474,7 @@ export const ResumeBlocker = Schema.Literals([
   "uncertain_side_effect",
   "stale_attempt",
   "origin_deleted",
+  "origin_archived",
   "agent_deleted",
 ]);
 export type ResumeBlocker = typeof ResumeBlocker.Type;
