@@ -5,6 +5,8 @@ import { Function as EffectFunction } from "effect";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { isTruthy } from "../truthy.ts";
 import { aborted } from "../runtime/aborted.ts";
+import { abortedByShutdown, serviceShutdown } from "../runtime/run-cancellation.ts";
+import { isBoardRun } from "../kanban/board-run.ts";
 import { projectInstructionsHook } from "../agent/project-instructions.ts";
 import {
   Cause,
@@ -363,6 +365,14 @@ const childRunStep = (run: ChildRun, event: AgUiEvent): ChildRun =>
     Match.orElse(() => run),
   );
 
+/**
+ * Whether the service's shutdown, not a person, stopped a chat's child. Its attempt and row stay
+ * live, as a crash leaves them, and the next start continues it. A board's child is recorded as
+ * cancelled: the board runs its work again.
+ */
+const leftForRestart = (binding: SubagentBinding, controller: AbortController) =>
+  !isBoardRun(binding.runId) && abortedByShutdown(controller.signal);
+
 /** The terminal event of an attempt that answered carries its last assistant message id. */
 const isAnswerPayload = Schema.is(Schema.Struct({ messageId: Schema.String }));
 
@@ -386,7 +396,8 @@ const make = Effect.gen(function* () {
   const projectCommands = yield* ProjectCommands;
   const projectTerms = yield* ProjectTerms;
 
-  // A child cut off by a restart is not rerun on its own (R18).
+  // A child the previous process left running was cut off with it; the server continues a chat's
+  // child from its Work Trace attempt (`AgentChat`).
   yield* sql`UPDATE subagents SET status = 'interrupted', updated_at = ${yield* Clock.currentTimeMillis}
     WHERE status = 'running'`;
 
@@ -852,23 +863,28 @@ const make = Effect.gen(function* () {
         () => "",
       );
       const failureCode = Option.getOrNull(Option.map(ran.failure, attemptFailureCode));
-      const status = controller.signal.aborted
-        ? "cancelled"
-        : Option.match(ran.failure, {
-            onNone: () => "completed" as const,
-            onSome: () => "failed" as const,
-          });
-      yield* trace.transitionAttempt(
-        handle,
-        binding.sessionId,
-        status,
-        attemptEnds[status].event,
-        attemptEnds[status].summary,
-        Option.getOrNull(Option.map(ran.failure, (reason) => ({ reason }))),
-        notifyParentImmediately,
-        optionalProperty("messageId", Option.getOrUndefined(answerMessageId)),
-      );
-      yield* finish(status, answer, failureCode, row.id);
+      const status = leftForRestart(binding, controller)
+        ? "interrupted"
+        : controller.signal.aborted
+          ? "cancelled"
+          : Option.match(ran.failure, {
+              onNone: () => "completed" as const,
+              onSome: () => "failed" as const,
+            });
+      yield* status === "interrupted"
+        ? Effect.void
+        : trace
+            .transitionAttempt(
+              handle,
+              binding.sessionId,
+              status,
+              attemptEnds[status].event,
+              attemptEnds[status].summary,
+              Option.getOrNull(Option.map(ran.failure, (reason) => ({ reason }))),
+              notifyParentImmediately,
+              optionalProperty("messageId", Option.getOrUndefined(answerMessageId)),
+            )
+            .pipe(Effect.andThen(finish(status, answer, failureCode, row.id)));
       yield* events.publishSession(binding.sessionId, "subagents");
       return {
         status,
@@ -918,14 +934,15 @@ const make = Effect.gen(function* () {
         settled: Deferred.await(done),
       };
       // The child's run once it started. Interrupting `work` aborts `controller` instead of the
-      // run, which records its outcome before it ends.
+      // run, which records its outcome before it ends. Only the service's scope interrupts it
+      // from outside, as it shuts down.
       const running = yield* Ref.make(Option.none<Fiber.Fiber<ChildOutcome, ChildRunFailure>>());
       const work = Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
           const run = yield* Effect.forkScoped(runChild(binding, row, task, handle, controller));
           yield* Ref.set(running, Option.some(run));
           return yield* restore(Fiber.join(run)).pipe(
-            Effect.onInterrupt(() => Effect.sync(() => controller.abort())),
+            Effect.onInterrupt(() => Effect.sync(() => controller.abort(serviceShutdown))),
           );
         }),
       ).pipe(
@@ -962,6 +979,8 @@ const make = Effect.gen(function* () {
         return Effect.sync(() => controller.signal.removeEventListener("abort", abort));
       });
       const job = Effect.raceFirst(serializeNamed(row.id, work), cancelled).pipe(
+        // A child still queued when the service shuts down is left for the next start too.
+        Effect.onInterrupt(() => Effect.sync(() => controller.abort(serviceShutdown))),
         Effect.ensuring(
           // Interruption aborts the child's signal; retain the service until the outcome is
           // recorded.
@@ -971,17 +990,19 @@ const make = Effect.gen(function* () {
               onSome: (run) =>
                 Effect.map(Fiber.await(run), (exit) => (Exit.isSuccess(exit) ? exit.value : null)),
               onNone: () =>
-                trace
-                  .transitionAttempt(
-                    handle,
-                    binding.sessionId,
-                    "cancelled",
-                    "attempt_cancelled",
-                    "Queued subagent cancelled",
-                    null,
-                    false,
-                  )
-                  .pipe(Effect.as(null)),
+                leftForRestart(binding, controller)
+                  ? Effect.succeed(null)
+                  : trace
+                      .transitionAttempt(
+                        handle,
+                        binding.sessionId,
+                        "cancelled",
+                        "attempt_cancelled",
+                        "Queued subagent cancelled",
+                        null,
+                        false,
+                      )
+                      .pipe(Effect.as(null)),
             }),
           ).pipe(
             Effect.flatMap(onSettled),
@@ -989,7 +1010,11 @@ const make = Effect.gen(function* () {
               Effect.gen(function* () {
                 binding.abortSignal.removeEventListener("abort", stop);
                 const started = Option.isSome(yield* Ref.get(running));
-                if (!started && Option.isNone(yield* activeFor(row.id, handle.id)))
+                if (
+                  !started &&
+                  !leftForRestart(binding, controller) &&
+                  Option.isNone(yield* activeFor(row.id, handle.id))
+                )
                   // A finalizer cannot fail: a store failure is logged by tag, and the waiters
                   // and the page still learn the child settled.
                   yield* finish("cancelled", "", null, row.id).pipe(
@@ -1155,44 +1180,76 @@ const make = Effect.gen(function* () {
     });
   });
 
+  /** Starts the attempt a retry claimed without a tool call of the parent's to answer. */
+  const startClaimed = Effect.fnUntraced(function* (
+    binding: SubagentBinding,
+    claim: Data.TaggedEnum.Value<ResumeClaim, "started">,
+  ) {
+    const existing = yield* byId(binding.sessionId, claim.agentId);
+    yield* Option.match(existing, {
+      // The agent was removed after the retry was claimed: end the queued attempt.
+      onNone: () =>
+        trace.transitionAttempt(
+          claim.handle,
+          binding.sessionId,
+          "cancelled",
+          "attempt_cancelled",
+          "Subagent no longer exists",
+          null,
+          true,
+        ),
+      onSome: (known) =>
+        startAgain(known.instructions, binding.runId, claim.context.originalRequest, known.id).pipe(
+          Effect.flatMap((row) => launch(binding, row, retryMessage(claim.context), claim.handle)),
+        ),
+    });
+  });
+
   /** Starts the retries the user asked for from Work Trace since the parent's last run. */
   const retryForRun = (binding: SubagentBinding) =>
     trace.claimRetries(binding.sessionId, binding.runId).pipe(
       Effect.flatMap((claims) =>
-        Effect.forEach(
-          claims,
-          (claim) =>
-            Effect.gen(function* () {
-              const existing = yield* byId(binding.sessionId, claim.agentId);
-              yield* Option.match(existing, {
-                // The agent was removed after the retry was claimed: end the queued attempt.
-                onNone: () =>
-                  trace.transitionAttempt(
-                    claim.handle,
-                    binding.sessionId,
-                    "cancelled",
-                    "attempt_cancelled",
-                    "Subagent no longer exists",
-                    null,
-                    true,
-                  ),
-                onSome: (known) =>
-                  startAgain(
-                    known.instructions,
-                    binding.runId,
-                    claim.context.originalRequest,
-                    known.id,
-                  ).pipe(
-                    Effect.flatMap((row) =>
-                      launch(binding, row, retryMessage(claim.context), claim.handle),
-                    ),
-                  ),
-              });
-            }),
-          { concurrency: "unbounded", discard: true },
-        ),
+        Effect.forEach(claims, (claim) => startClaimed(binding, claim), {
+          concurrency: "unbounded",
+          discard: true,
+        }),
       ),
     );
+
+  /**
+   * Continues a chat's task the restart cut off, as a new attempt of the same child in its own
+   * thread. No one is asked first: the child is told which calls may have run.
+   */
+  const continueAfterRestart = (
+    binding: SubagentBinding,
+    { taskId, attemptId }: { readonly taskId: string; readonly attemptId: string },
+  ) =>
+    trace
+      .claimResume({
+        sessionId: binding.sessionId,
+        taskId,
+        expectedAttemptId: attemptId,
+        parentRunId: binding.runId,
+        parentToolCallId: `restart:${attemptId}`,
+        confirmUncertain: true,
+      })
+      .pipe(
+        Effect.flatMap((claim) =>
+          ResumeClaim.$match(claim, {
+            started: (started) => startClaimed(binding, started),
+            blocked: ({ reason }) =>
+              Effect.asVoid(
+                trace.notifyParent({
+                  taskId,
+                  kind: "resume_blocked",
+                  summary: `Continuing after a server restart could not start: ${reason}`,
+                  idempotencyKey: `restart:${attemptId}:blocked`,
+                  payload: { reason },
+                }),
+              ),
+          }),
+        ),
+      );
 
   const attemptState = (sessionId: string, taskId: string, attemptId: string) =>
     trace.taskDetail(sessionId, taskId).pipe(
@@ -1423,6 +1480,8 @@ const make = Effect.gen(function* () {
           Effect.onInterrupt(() => Effect.when(Deferred.await(settled), Ref.get(launched))),
         );
       }),
+
+    continueAfterRestart,
 
     /** The session of each child as it settles. */
     completions: Stream.fromPubSub(completions),

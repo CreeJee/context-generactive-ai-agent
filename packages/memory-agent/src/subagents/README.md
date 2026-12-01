@@ -38,6 +38,7 @@
 - `resume_subagent`는 최신 failed 또는 interrupted attempt(`expectedAttemptId`)만 재시도한다. `confirmUncertain`의 기본값은 false이며, 사용자가 중복 부작용 가능성을 받아들인 뒤에만 true로 둔다. 완료된 tool 호출은 다시 실행하지 않고, 이전 approval은 이어지지 않는다.
 - `SubagentRow` status literal 집합은 `SubagentStatus`와 같아야 한다. 이 행은 `subagents` 표 컬럼(id, session_id, name, instructions, status, last_task, last_answer, error, ...)을 decode한다.
 - 서비스가 시작될 때(`make`) `subagents` 표의 running 행을 `interrupted`로 바꾼다.
+- 서비스가 끝날 때(종료 신호) 대화가 띄운 자식은 attempt와 행을 고치지 않고 남긴다. 다음 시작에서 `WorkTraceStore.recoveredAttempts`가 그 attempt를 정리하고, `AgentChat`이 대화마다 binding을 만들어 `continueAfterRestart`로 같은 작업의 새 attempt를 띄운다. 보드 run의 자식은 `cancelled`로 적는다.
 - 같은 이름의 helper 메시지는 `keyedSerialLimit`로 직렬화한다. 직렬화 해제는 자식 run의 실제 결과 시점에 해야 하며, Effect interruption만으로 해제하면 다음 메시지가 겹친다.
 - 자식 thread id 형식은 `subagent-${subagentId}`이고 테스트도 이 형식에 의존한다. 자식 세션의 id도 같다. 첫 run 전에 부모 세션의 project로 `sessions` 행을 만든다(`parent_session_id` = 부모).
 - 자식 세션에는 `user` node가 없다(docs/decisions.md 2026-11-13). 지시는 사용자가 아니라 부모의 말이라, `user` node면 사용자 말을 정정·철회할 권한이 생긴다. 자식의 assistant node는 지시가 나온 node에 `reply` edge를 잇는다. 채팅 자식은 attempt를 시작한 부모의 `run_subagent`/`resume_subagent` 호출 node(`agent_invocations.parent_tool_call_id`)다. 부모는 step이 끝날 때 기록하므로 잠깐(100ms 간격 10번) 다시 찾고, 없으면 edge 없이 남긴다. 카드 에이전트와 검증자는 `SubagentBinding.origin`의 Plan 버전 node다.

@@ -165,7 +165,7 @@ import { promptLayout } from "./prompt-layout.ts";
 import { createLiveRuns } from "./live-runs.ts";
 import { imageCallArguments, imageMessages, imageResult, imageToolName } from "./image-record.ts";
 import type { ImageMediaAsset } from "../providers/image-media-contracts.ts";
-import { RunCancellations } from "../runtime/run-cancellation.ts";
+import { RunCancellations, serviceShutdown } from "../runtime/run-cancellation.ts";
 import { shownRunErrors } from "./run-errors.ts";
 import {
   acknowledgedRunSql,
@@ -217,6 +217,9 @@ import { projectWorkflowRules } from "../workflow/sources.ts";
 import {
   LifecycleOutcome,
   LifecycleRequest,
+  type RecoveredAttempt,
+  restartedSubagentSummary,
+  restartNotificationId,
   ResumeRequest,
   WorkTraceStore,
 } from "../work-trace/store.ts";
@@ -447,8 +450,6 @@ export type ChatStart = Data.TaggedEnum<{
 export const ChatStart = Data.taggedEnum<ChatStart>();
 const refused = (refusal: Refusal) => ChatStart.Refused({ refusal });
 
-/** The reason the owner aborts a run's controller with when it shuts down; a cancel has another. */
-const serviceShutdown = "service_shutdown";
 /** The reason a run's controller aborts with when the user cancels the run. */
 const cancelRequested = "cancel_requested";
 
@@ -3334,7 +3335,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           Effect.gen(function* () {
             const live = yield* liveRuns.get(sessionId);
             if (live?.runId !== followupRunId) return;
-            live.controller.abort(new Error("service_shutdown"));
+            live.controller.abort(new Error(serviceShutdown));
             yield* live.cancel;
             yield* live.ended;
           }),
@@ -3435,6 +3436,86 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         ),
       ),
     { discard: true },
+  );
+  /**
+   * The binding a conversation's children continue on after a restart: what its run would give
+   * them now. None for a conversation that runs no children of its own: archived, with an
+   * external agent, or with no model chosen.
+   */
+  const restartBinding = Effect.fnUntraced(function* (sessionId: string) {
+    const session = yield* sessions.get(sessionId);
+    const selection = yield* sessionModel(sessionId);
+    if (session.archivedAt !== null || session.agent !== null || !isTruthy(selection))
+      return Option.none<SubagentBinding>();
+    const project = yield* projects.get(session.projectId);
+    const reportSource = Option.getOrNull(yield* withSql(reportBinding(sessionId, project.id)));
+    // Aborted only as the service shuts down; a cancel of the conversation stops its children.
+    const cancellation = yield* cancellations.allocate(serviceShutdown);
+    const { child } = yield* runTooling({
+      project,
+      sessionId,
+      runId: yield* crypto.uuidV4(),
+      selection,
+      abortSignal: cancellation.controller.signal,
+      workflow: yield* workflows.get(sessionId),
+      reportSource,
+      memoryScope: yield* memoryScopeFor(project.id, sessionId),
+      linked: yield* linkedFor(project.id, sessionId, reportSource),
+      injectImageProviderTool: false,
+      kanbanFollowup: null,
+      notificationFollowup: false,
+    });
+    return Option.some({ ...child, abortSignal: cancellation.controller.signal });
+  });
+  /** Tells the parent its child was cut off by the restart and was not continued. */
+  const tellInterrupted = (attempt: RecoveredAttempt) =>
+    workTrace
+      .notifyParent({
+        taskId: attempt.taskId,
+        kind: "interrupted",
+        summary: restartedSubagentSummary,
+        idempotencyKey: restartNotificationId(attempt.attemptId),
+        payload: { attemptId: attempt.attemptId, failure: attempt.failure },
+      })
+      .pipe(Effect.catch(logFailure("Restarted subagent not told", { taskId: attempt.taskId })));
+  /** Continues the conversation's children the restart cut off, or tells it they stopped. */
+  const continueRestarted = (sessionId: string, attempts: ReadonlyArray<RecoveredAttempt>) =>
+    restartBinding(sessionId).pipe(
+      Effect.catch((error) =>
+        Effect.as(
+          logFailure("Restarted subagents not continued", { sessionId })(error),
+          Option.none<SubagentBinding>(),
+        ),
+      ),
+      Effect.flatMap(
+        Option.match({
+          onNone: () => Effect.forEach(attempts, tellInterrupted, { discard: true }),
+          onSome: (binding) =>
+            Effect.forEach(
+              attempts,
+              (attempt) =>
+                subagents.continueAfterRestart(binding, attempt).pipe(
+                  Effect.catch((error) =>
+                    logFailure("Restarted subagent not continued", {
+                      taskId: attempt.taskId,
+                    })(error).pipe(Effect.andThen(tellInterrupted(attempt))),
+                  ),
+                ),
+              { concurrency: "unbounded", discard: true },
+            ),
+        }),
+      ),
+    );
+  // A chat's subagent the restart cut off continues on its own, with its conversation's model,
+  // tools and permissions, without waking the conversation. Starting them never holds startup.
+  yield* Effect.forkScoped(
+    Effect.forEach(
+      Object.entries(
+        EffectArray.groupBy(workTrace.recoveredAttempts, (attempt) => attempt.sessionId),
+      ),
+      ([sessionId, attempts]) => continueRestarted(sessionId, attempts),
+      { concurrency: "unbounded", discard: true },
+    ),
   );
   return api;
 });

@@ -276,6 +276,19 @@ const decodeStringArray = Schema.decodeUnknownEffect(
 );
 const decodeFailure = Schema.decodeUnknownEffect(Schema.fromJsonString(AttemptFailure));
 const encodeFailure = Schema.encodeEffect(Schema.fromJsonString(AttemptFailure));
+
+/** A chat's subagent attempt this start found cut off by the restart; the server continues it. */
+export interface RecoveredAttempt {
+  readonly sessionId: string;
+  readonly taskId: string;
+  readonly attemptId: string;
+  readonly failure: AttemptFailure;
+}
+/** What the parent is told of a subagent the restart cut off. */
+export const restartedSubagentSummary =
+  "Subagent execution was interrupted by a server restart and can be retried.";
+/** The id of the notification that tells the parent a restart cut its attempt off, once. */
+export const restartNotificationId = (attemptId: string) => `recovery:${attemptId}:interrupted`;
 const decodeNotificationTask = Schema.decodeUnknownEffect(NotificationTaskRow);
 const decodeSequence = Schema.decodeUnknownEffect(SequenceRow);
 const decodeCursor = Schema.decodeUnknownEffect(CursorRow);
@@ -643,8 +656,9 @@ const make = Effect.gen(function* () {
     return stage;
   });
 
-  // Attempts the previous process left live failed with it. Retrying is the user's or the
-  // parent's call, never automatic.
+  // Attempts the previous process left live failed with it. A chat's subagent is continued by
+  // the server at this start, so its task stays resumable and its parent hears nothing yet; the
+  // others are told to their parent.
   const recoveredAttempts = yield* Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
     const attempts = yield* decodeRecoveryRows(
@@ -658,66 +672,63 @@ const make = Effect.gen(function* () {
       stage: "restart",
     };
     const encodedFailure = yield* encodeFailure(failure);
-    yield* Effect.forEach(
-      attempts,
-      (row) =>
-        Effect.gen(function* () {
-          const uncertain = (yield* pendingToolsOf(row.id)).length > 0;
-          const retryable = row.origin_session_id !== null && row.agent_id !== null;
-          yield* run(sql`UPDATE agent_run_attempts
+    const continued = yield* Effect.forEach(attempts, (row) =>
+      Effect.gen(function* () {
+        const retryable = row.origin_session_id !== null && row.agent_id !== null;
+        const continues = retryable && !isBoardRun(row.parent_run_id);
+        yield* run(sql`UPDATE agent_run_attempts
             SET status = 'interrupted', resume_reason = 'server_restarted', failure = ${encodedFailure},
                 heartbeat_state = 'idle', heartbeat_step = 'Stopped by a server restart',
                 finished_at = ${now}, updated_at = ${now}
             WHERE id = ${row.id}`);
-          // The board runs its work again as new tasks, so a task it started has ended here. Left
-          // resumable or blocked, it would hold the session's next Goal back with nothing to
-          // finish it: the user cannot retry a board task.
-          const { status, summary } = isBoardRun(row.parent_run_id)
+        // The board runs its work again as new tasks, so a task it started has ended here. Left
+        // resumable or blocked, it would hold the session's next Goal back with nothing to
+        // finish it: the user cannot retry a board task.
+        const { status, summary } = isBoardRun(row.parent_run_id)
+          ? {
+              status: "failed",
+              summary:
+                "Board execution was interrupted by a server restart; the board decides whether to run it again.",
+            }
+          : !retryable
             ? {
-                status: "failed",
-                summary:
-                  "Board execution was interrupted by a server restart; the board decides whether to run it again.",
+                status: "interrupted",
+                summary: "Execution was interrupted by a server restart.",
               }
-            : !retryable
-              ? {
-                  status: "interrupted",
-                  summary: "Execution was interrupted by a server restart.",
-                }
-              : uncertain
-                ? {
-                    status: "blocked",
-                    summary:
-                      "Subagent execution was interrupted by a server restart. A tool call may have run; check its effects before retrying.",
-                  }
-                : {
-                    status: "resumable",
-                    summary:
-                      "Subagent execution was interrupted by a server restart and can be retried.",
-                  };
-          yield* run(sql`UPDATE work_tasks
+            : { status: "resumable", summary: restartedSubagentSummary };
+        yield* run(sql`UPDATE work_tasks
             SET status = ${status}, active_attempt_id = NULL, updated_at = ${now}
             WHERE id = ${row.task_id}`);
-          yield* Option.match(Option.fromNullishOr(row.origin_session_id), {
-            onNone: () => Effect.void,
-            onSome: (sessionId) =>
-              taskStatus.putOnce({
-                id: `recovery:${row.id}:interrupted`,
-                sessionId,
-                delivery: row.delivery,
-                payload: {
-                  _tag: "TaskStatus",
-                  taskId: row.task_id,
-                  parentRunId: row.parent_run_id,
-                  kind: "interrupted",
-                  summary,
-                  detail: { attemptId: row.id, failure },
-                },
-              }),
-          });
-        }),
-      { discard: true },
+        const origin = Option.fromNullishOr(row.origin_session_id);
+        yield* Option.match(continues ? Option.none() : origin, {
+          onNone: () => Effect.void,
+          onSome: (sessionId) =>
+            taskStatus.putOnce({
+              id: restartNotificationId(row.id),
+              sessionId,
+              delivery: row.delivery,
+              payload: {
+                _tag: "TaskStatus",
+                taskId: row.task_id,
+                parentRunId: row.parent_run_id,
+                kind: "interrupted",
+                summary,
+                detail: { attemptId: row.id, failure },
+              },
+            }),
+        });
+        return Option.map(
+          Option.filter(origin, () => continues),
+          (sessionId): RecoveredAttempt => ({
+            sessionId,
+            taskId: row.task_id,
+            attemptId: row.id,
+            failure,
+          }),
+        );
+      }),
     );
-    return attempts.length;
+    return EffectArray.getSomes(continued);
   }).pipe(sql.withTransaction);
 
   const changes = yield* PubSub.unbounded<TraceChange>();
