@@ -23,7 +23,7 @@
 - `childRunTools` (`role.ts`) — `RunTool` 배열에서 부모 전용 도구(`start_new_goal`, `update_goal`, `edit_goal`, `update_plan`, `edit_plan`, `close_plan`, `delegate_to_agent`, `cancel_background_task`, `get_background_result`, `update_memo`)를 뺀다. 부모의 `update_memo`는 부모 세션의 메모를 쓰므로, 자식은 자기 세션에 묶인 `update_memo`를 따로 받는다.
 - `SubagentStatus` (`subagent-state.ts`) — `"running" | "completed" | "failed" | "cancelled" | "interrupted"` Schema.
 - `SubagentView` (`subagent-state.ts`) — 채팅 화면이 보는 하위 에이전트 상태 Schema(id, name(일회성이면 null), status, lastTask, lastAnswer, error, createdAt, updatedAt).
-- 내부 모델 도구 정의(export 아님) — `run_subagent`(task, agent, instructions, ownership, acceptanceCriteria), `resume_subagent`(taskId, expectedAttemptId, confirmUncertain), `get_subagent_reports`(attempts 1~100).
+- 내부 모델 도구 정의(export 아님) — `run_subagent`(task, agent, instructions, ownership, acceptanceCriteria), `resume_subagent`(taskId, expectedAttemptId), `get_subagent_reports`(attempts 1~100).
 - 하위 디렉터리 없음.
 
 ## Invariants
@@ -35,7 +35,7 @@
 - 자식의 prompt cache 보존은 종류에 따라 다르다. named helper는 부모가 몇 분 뒤에 이어 부를 수 있어 메인 대화처럼 `long`(Anthropic 1시간)을 쓴다. 일회성 자식은 자기 도구 루프 안에서 끝나 `short`(5분)를 쓴다. Anthropic은 1시간 캐시 쓰기를 기본 입력의 2배, 5분 쓰기를 1.25배로 받으므로, 다시 읽지 않을 앞부분을 1시간으로 쓰면 그만큼 더 든다. `none`은 쓰지 않는다. 자식이 한 번의 호출로 끝날지 실행 전에 알 수 없고, 두 번째 턴부터는 캐시 읽기(0.1배)가 다시 보내기(1배)보다 싸다.
 - 실패한 자식 보고서의 이유는 `RUN_ERROR` code로만 정한다. `repeated_tool_call`은 `RepeatedToolCall`, `context_limit_exceeded`는 `ContextLimitExceeded`, 그 밖의 code는 `ModelRunError`다. run의 텍스트는 provider 본문을 담을 수 있어 읽지 않는다. 부모는 `ContextLimitExceeded`를 보면 남은 일을 작게 나눠 다시 맡긴다(`subagentInstructions`).
 - 입력 제약이 있다. `agent` 이름은 `/^[A-Za-z0-9_-]{1,40}$/`, `attempts`는 1~100개, `offset`은 0 이상 정수이고 기본값은 0이다. named helper의 `instructions`는 이전 값을 대체하고, 생략하면 기존 값을 유지한다.
-- `resume_subagent`는 최신 failed 또는 interrupted attempt(`expectedAttemptId`)만 재시도한다. `confirmUncertain`의 기본값은 false이며, 사용자가 중복 부작용 가능성을 받아들인 뒤에만 true로 둔다. 완료된 tool 호출은 다시 실행하지 않고, 이전 approval은 이어지지 않는다.
+- `resume_subagent`는 최신 failed 또는 interrupted attempt(`expectedAttemptId`)만 재시도한다. 사람에게 묻지 않고 새 attempt를 띄운다. 완료된 tool 호출도, 끝나지 않은 tool 호출도 다시 실행하지 않는다. 끝나지 않은 호출은 새 attempt의 아이가 알림으로 받아 스스로 확인한다. 이전 approval은 이어지지 않는다.
 - `SubagentRow` status literal 집합은 `SubagentStatus`와 같아야 한다. 이 행은 `subagents` 표 컬럼(id, session_id, name, instructions, status, last_task, last_answer, error, ...)을 decode한다.
 - 서비스가 시작될 때(`make`) `subagents` 표의 running 행을 `interrupted`로 바꾼다.
 - 서비스가 끝날 때(종료 신호) 대화가 띄운 자식은 attempt와 행을 고치지 않고 남긴다. 다음 시작에서 `WorkTraceStore.recoveredAttempts`가 그 attempt를 정리하고, `AgentChat`이 대화마다 binding을 만들어 `continueAfterRestart`로 같은 작업의 새 attempt를 띄운다. 보드 run의 자식은 `cancelled`로 적는다.

@@ -482,8 +482,7 @@ const TaskSummaryCard = memo(function TaskSummaryCard({
         const result = yield* uiPromise(() => onResume(task, confirmUncertain));
         ResumeActionResult.$match(result, {
           queued: () => setResumeState("queued"),
-          blocked: ({ reason }) =>
-            setResumeState(reason === "uncertain_side_effect" ? "confirm-uncertain" : "failed"),
+          blocked: () => setResumeState("failed"),
           failed: () => setResumeState("failed"),
         });
       }),

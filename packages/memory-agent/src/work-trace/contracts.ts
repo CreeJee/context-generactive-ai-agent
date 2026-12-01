@@ -471,7 +471,6 @@ export const ResumeBlocker = Schema.Literals([
   "task_deleted",
   "attempt_alive",
   "task_terminal",
-  "uncertain_side_effect",
   "stale_attempt",
   "origin_deleted",
   "origin_archived",

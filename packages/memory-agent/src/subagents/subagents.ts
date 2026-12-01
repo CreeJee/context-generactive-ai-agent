@@ -169,12 +169,6 @@ const ResumeSubagentInput = Schema.Struct({
   expectedAttemptId: Schema.String.annotate({
     description: "The latest failed or interrupted attempt shown by Work Trace.",
   }),
-  confirmUncertain: Schema.Boolean.pipe(
-    Schema.withDecodingDefaultTypeKey(Effect.succeed(false)),
-  ).annotate({
-    description:
-      "True only after the user accepts possible duplicate side effects from uncertain tool calls.",
-  }),
 });
 
 const runSubagent = {
@@ -187,7 +181,7 @@ const runSubagent = {
 const resumeSubagent = {
   name: "resume_subagent",
   description:
-    "Retry one failed or interrupted subagent task as a new background attempt in the same conversation and immediately return its running receipt. Completed tool calls are not rerun, unfinished tool calls require explicit user confirmation, and old approvals are not carried over.",
+    "Retry one failed or interrupted subagent task as a new background attempt in the same conversation and immediately return its running receipt. Completed tool calls are not rerun. Unfinished tool calls are not rerun either; the new attempt is told which calls may have run and checks them itself. Old approvals are not carried over.",
   parameters: ResumeSubagentInput,
 } as const;
 
@@ -299,9 +293,6 @@ const retryMessage = (context: ResumeContext) =>
   [
     "Retry this task as a new execution attempt. Your earlier messages in this conversation show what a previous attempt already did; continue from there instead of starting over.",
     `Original task:\n${context.originalRequest}`,
-    context.uncertainToolCallIds.length > 0
-      ? `Tool calls that may have run (check their effects before repeating): ${context.uncertainToolCallIds.join(", ")}`
-      : "No tool call was left unfinished.",
     "Old approvals are expired. Request fresh approval for any gated action.",
   ].join("\n\n");
 
@@ -1183,7 +1174,6 @@ const make = Effect.gen(function* () {
       expectedAttemptId: input.expectedAttemptId,
       parentRunId: binding.runId,
       parentToolCallId,
-      confirmUncertain: input.confirmUncertain,
     });
     return yield* ResumeClaim.$match(claim, {
       blocked: ({ reason }) =>
@@ -1243,7 +1233,6 @@ const make = Effect.gen(function* () {
         expectedAttemptId: attemptId,
         parentRunId: binding.runId,
         parentToolCallId: `restart:${attemptId}`,
-        confirmUncertain: true,
       })
       .pipe(
         Effect.flatMap((claim) =>

@@ -607,16 +607,15 @@ function ChatPanel({
               );
               return ResumeActionResult.queued();
             }
-            if (result.reason !== "uncertain_side_effect")
-              setNotice(
-                problem(
-                  result.reason === "stale_attempt"
-                    ? t`작업 상태가 바뀌었습니다. 최신 Work Trace를 확인해 주십시오.`
-                    : result.reason === "attempt_alive"
-                      ? t`이 작업은 이미 실행 중입니다.`
-                      : t`이 작업은 지금 다시 시도할 수 없습니다.`,
-                ),
-              );
+            setNotice(
+              problem(
+                result.reason === "stale_attempt"
+                  ? t`작업 상태가 바뀌었습니다. 최신 Work Trace를 확인해 주십시오.`
+                  : result.reason === "attempt_alive"
+                    ? t`이 작업은 이미 실행 중입니다.`
+                    : t`이 작업은 지금 다시 시도할 수 없습니다.`,
+              ),
+            );
             return ResumeActionResult.blocked({ reason: result.reason });
           }).pipe(
             Effect.catchTag("UnknownError", () =>

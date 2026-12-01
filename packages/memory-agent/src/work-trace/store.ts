@@ -104,7 +104,6 @@ const RecoveryRow = Schema.Struct({
   parent_run_id: Schema.String,
   delivery: NotificationDelivery,
 });
-const PendingToolsRow = Schema.Array(Schema.Struct({ tool_call_id: Schema.String }));
 
 /** An attempt's started and unsettled tool calls, as the JSON array of their ids in start order. */
 const pendingToolCallIdsSql = (attempt: string) =>
@@ -269,7 +268,6 @@ const PendingLifecycleRow = Schema.Struct({
 });
 const decodeAttempt = Schema.decodeUnknownEffect(AttemptRow);
 const decodeRecoveryRows = Schema.decodeUnknownEffect(Schema.Array(RecoveryRow));
-const decodePendingTools = Schema.decodeUnknownEffect(PendingToolsRow);
 const decodeRetryRows = Schema.decodeUnknownEffect(Schema.Array(RetryRow));
 const decodeLostAttemptRows = Schema.decodeUnknownEffect(Schema.Array(LostAttemptRow));
 const decodeStringArray = Schema.decodeUnknownEffect(
@@ -333,8 +331,6 @@ export type {
 /** What a retry tells the new attempt. The child's own transcript shows what already ran. */
 export interface ResumeContext {
   readonly originalRequest: string;
-  /** Tool calls the previous attempt started and never settled. */
-  readonly uncertainToolCallIds: readonly string[];
 }
 
 export type { ResumeBlocker } from "./contracts.ts";
@@ -620,13 +616,6 @@ const make = Effect.gen(function* () {
       return yield* artifactView(yield* decodeArtifactRow(inserted));
     }).pipe(sql.withTransaction);
 
-  /** Tool calls an attempt started and never settled. A retry must not repeat them unasked. */
-  const pendingToolsOf = (attemptId: string) =>
-    sql`SELECT tool_call_id FROM attempt_pending_tool_calls WHERE attempt_id = ${attemptId}
-      ORDER BY rowid`.pipe(
-      Effect.flatMap(decodePendingTools),
-      Effect.map((rows) => rows.map((row) => row.tool_call_id)),
-    );
   const heartbeatView = (
     state: HeartbeatState | null,
     step: string | null,
@@ -1180,7 +1169,6 @@ const make = Effect.gen(function* () {
     readonly expectedAttemptId: string;
     readonly parentRunId: string;
     readonly parentToolCallId: string;
-    readonly confirmUncertain: boolean;
   }) =>
     Effect.gen(function* () {
       const candidate = yield* first(sql`SELECT t.id, t.origin_session_id, t.agent_id, t.request,
@@ -1206,9 +1194,6 @@ const make = Effect.gen(function* () {
       if (task.status === "completed") return resumeBlocked("task_terminal");
       if (task.previous_attempt_id !== input.expectedAttemptId)
         return resumeBlocked("stale_attempt");
-      const uncertain = yield* pendingToolsOf(task.previous_attempt_id);
-      if (uncertain.length > 0 && !input.confirmUncertain)
-        return resumeBlocked("uncertain_side_effect");
 
       const now = yield* Clock.currentTimeMillis;
       const invocationId = yield* crypto.uuidV4();
@@ -1254,7 +1239,7 @@ const make = Effect.gen(function* () {
       return ResumeClaim.started({
         handle,
         agentId: task.agent_id,
-        context: { originalRequest: task.request, uncertainToolCallIds: uncertain },
+        context: { originalRequest: task.request },
       });
     }).pipe(sql.withTransaction);
 
@@ -1825,8 +1810,6 @@ const make = Effect.gen(function* () {
       if (isTruthy(task.active_attempt_id)) return blocked("attempt_alive");
       if (task.status === "completed") return blocked("task_terminal");
       if (task.previous_attempt_id !== input.expectedAttemptId) return blocked("stale_attempt");
-      if ((yield* pendingToolsOf(task.previous_attempt_id)).length > 0 && !input.confirmUncertain)
-        return blocked("uncertain_side_effect");
 
       const now = yield* Clock.currentTimeMillis;
       yield* run(sql`UPDATE work_tasks SET retry_requested_at = ${now},
@@ -1858,7 +1841,6 @@ const make = Effect.gen(function* () {
             expectedAttemptId: task.previous_attempt_id,
             parentRunId,
             parentToolCallId: `retry:${task.previous_attempt_id}`,
-            confirmUncertain: task.retry_confirm_uncertain === 1,
           }).pipe(
             Effect.flatMap((claim) =>
               ResumeClaim.$match(claim, {
