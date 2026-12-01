@@ -6465,3 +6465,9 @@
 - 유지 동작: Provider autoScroll(맨 아래 scrollEdgeThreshold 안일 때 새 내용 따라가기), scroll anchoring(직계 항목 하나하나 항목이고, 첫 항목이 뒤로 밀리면 보이던 항목의 자리를 유지), MessageScrollerItem의 shrink-0 + contain-intrinsic-size + content-visibility:auto, MessageScrollerButton의 start/end 방향(data-direction, data-active 애니메이션, sr-only 라벨), useMessageScroller·useMessageScrollerScrollable·useMessageScrollerVisibility 훅 export.
 - API 변경 예상: 훅 시그니처와 MessageScrollerButton의 render/variant/size prop은 이식 과정에서 바뀔 수 있다(구현 시점에 기록). 나머지는 유지한다.
 - 구현 시점 기록 (2026-12-01): 훅 시그니처와 MessageScrollerButton의 render/variant/size/behavior prop은 이식 과정에서 바뀌지 않았다. 공개 API는 그대로 유지한다 — MessageScrollerProvider(autoScroll, defaultScrollPosition, scrollEdgeThreshold, scrollMargin, scrollPreviousItemPeek), MessageScroller·MessageScrollerViewport(preserveScrollOnPrepend)·MessageScrollerContent(spacerClassName)·MessageScrollerItem·MessageScrollerButton(behavior) 컴포넌트와 훅 3종 시그니처(useMessageScroller: scrollToEnd/scrollToMessage/scrollToStart, useMessageScrollerScrollable: start/end, useMessageScrollerVisibility: currentAnchorId/visibleMessageIds). 실제 API가 생겼다고 기록하지 않았으므로 호출부는 갱신하지 않았다(chat-history.tsx의 사용은 모두 그대로 작동).
+
+## BubbleContent className 좁힘 (2026-12-01)
+
+- BubbleContent는 2026-12-01자 renderElement 이식 때 `className`을 `string | ((state) => string | undefined)` union으로 받았으나, 저장소 lint(effecttsgo/anti-slop)와 renderElement의 merge 방식이 함수형 className을 문자열로 문자열화해 깨뜨리는 것을 실측으로 확인했다. 부모가 합성한 베이스 클래스에 사용자 className을 얹으므로 함수형 합성은 불가능하다. 그래서 경계에서 입력을 좁혀 `className?: string`만 받는 것으로 결정했다.
+- 실측 영향: bubble.test.tsx의 파일 내부 호출은 className을 문자열로만 넘기고(BubbleContent render 교체 테스트는 `render={<p />}`만 넘긴다), 앱 코드(images.tsx·message.tsx)도 BubbleContent에 className을 넘기지 않는다. 좁힘은 관측 가능한 공개 API가 바뀌지 않는 수준이다(현재 앱 코드는 어느 경우에도 함수형 className을 넘기지 않는다).
+- 참고: 같은 days의 결정 기록(bubble 구현 기록)의 "className의 함수형 형태도 같은 state에서 동작한다"는 이 결정으로 대체된다. render는 여전히 `{}`(빈 state)를 받는다.

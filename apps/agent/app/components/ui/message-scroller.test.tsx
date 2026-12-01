@@ -1,4 +1,4 @@
-import { Effect } from "effect";
+import { Cause, Effect } from "effect";
 import { JSDOM } from "jsdom";
 
 /**
@@ -42,10 +42,9 @@ const installedGlobals = [
 ] satisfies readonly string[];
 
 for (const key of installedGlobals) {
-  const globals = globalThis as Record<string, unknown>;
-  if (typeof globals[key] === "undefined") {
+  if (!(key in globalThis)) {
     Object.defineProperty(globalThis, key, {
-      value: (dom.window as Record<string, unknown>)[key],
+      value: dom.window[key],
       configurable: true,
       writable: true,
     });
@@ -55,6 +54,8 @@ for (const key of installedGlobals) {
 // jsdom lacks Element.scrollTo entirely; give every element a scrollable stub that records the
 // target the component asked it to scroll to. Per-element getBoundingClientRect/clientHeight/
 // scrollHeight are stubbed on demand per test.
+// SAFETY: the stub is a plain assignment onto the jsdom prototype; jsdom has no scrollTo to
+// replace with, and this prototype's shape is not part of the DOM types.
 (dom.window.HTMLElement as any).prototype.scrollTo = function scrollTo({ top }: { top: number }) {
   this.scrollTop = top;
 };
@@ -77,6 +78,32 @@ type RootType = import("react-dom/client").Root;
 const documentRef = dom.window.document;
 const mounts: RootType[] = [];
 
+const sdkCall = Effect.fn("messageScrollerTest.sdkCall")(function* <A>(
+  operation: () => A | PromiseLike<A>,
+) {
+  return yield* Effect.tryPromise({
+    try: () => Promise.resolve(operation()),
+    catch: (cause) => new Cause.UnknownError(cause),
+  });
+});
+
+/** React's act around `work`; returning a promise makes act wait for the work it scheduled. */
+const acting = (work: () => void) =>
+  sdkCall(() =>
+    act(() => {
+      work();
+      return Promise.resolve();
+    }),
+  );
+
+function viewportOf() {
+  const viewport = documentRef.querySelector<HTMLElement>(
+    "[data-slot='message-scroller-viewport']",
+  );
+  if (viewport === null) throw new Error("no viewport rendered");
+  return viewport;
+}
+
 const ITEM_HEIGHT = 100;
 const VIEWPORT_HEIGHT = 250;
 const WAIT_MS = 120;
@@ -92,13 +119,13 @@ function rectFor(top: number, height: number): DOMRect {
     x: 0,
     y: top,
     toJSON: () => ({}),
-  } as DOMRect;
+  };
 }
 
 function items() {
   return Array.from(
-    documentRef.querySelectorAll("[data-slot='message-scroller-item']"),
-  ) as HTMLElement[];
+    documentRef.querySelectorAll<HTMLElement>("[data-slot='message-scroller-item']"),
+  );
 }
 
 function stubViewport(element: HTMLElement) {
@@ -153,71 +180,53 @@ const buildTree = (
     ),
   );
 
-const waitMs = (milliseconds: number) =>
-  new Promise((resolve) => setTimeout(resolve, milliseconds));
-
-function mountTree(tree: React.ReactNode) {
+function mountTree(tree: React.ReactElement) {
   const container = documentRef.createElement("div");
   documentRef.body.append(container);
   const root = createRoot(container);
   mounts.push(root);
-  return Effect.promise(async () => {
-    await act(async () => {
-      root.render(tree as never);
-      await waitMs(WAIT_MS);
-    });
+  return Effect.gen(function* () {
+    yield* acting(() => root.render(tree));
+    yield* Effect.sleep(WAIT_MS);
     return root;
   });
 }
 
 const flushAfter = () =>
-  Effect.promise(async () => {
-    await act(async () => {
-      await waitMs(WAIT_MS);
-    });
+  Effect.gen(function* () {
+    yield* acting(() => {});
+    yield* Effect.sleep(WAIT_MS);
   });
 
-const rerender = (root: RootType, tree: React.ReactNode) =>
-  Effect.promise(async () => {
-    await act(async () => {
-      root.render(tree as never);
-      await waitMs(WAIT_MS);
-    });
+const rerender = (root: RootType, tree: React.ReactElement) =>
+  Effect.gen(function* () {
+    yield* acting(() => root.render(tree));
+    yield* Effect.sleep(WAIT_MS);
   });
 
 const dispatchScroll = (viewport: HTMLElement) =>
-  Effect.promise(async () => {
-    await act(async () => {
-      viewport.dispatchEvent(new dom.window.Event("scroll"));
-      await waitMs(WAIT_MS);
-    });
+  Effect.gen(function* () {
+    yield* acting(() => viewport.dispatchEvent(new dom.window.Event("scroll")));
+    yield* Effect.sleep(WAIT_MS);
   });
 
 describe("MessageScroller (jsdom)", () => {
   afterEach(() =>
     Effect.runPromise(
-      Effect.forEach(mounts.splice(0), (root) =>
-        Effect.promise(async () => {
-          await act(async () => {
-            root.unmount();
-            await waitMs(10);
-          });
-        }),
-      ),
-    ).then(() => {
-      documentRef.body.replaceChildren();
-    }),
+      Effect.gen(function* () {
+        yield* Effect.forEach(mounts.splice(0), (root) => acting(() => root.unmount()), {
+          discard: true,
+        });
+        documentRef.body.replaceChildren();
+      }),
+    ),
   );
 
   it.live("autoScroll이 새 내용을 받으면 아래 끝을 따라간다", () =>
     Effect.gen(function* () {
       const root = yield* mountTree(buildTree(["a", "b", "c"], { autoScroll: true }));
 
-      const viewport = documentRef.querySelector(
-        "[data-slot='message-scroller-viewport']",
-      ) as HTMLElement;
-      expect(viewport).toBeTruthy();
-
+      const viewport = viewportOf();
       stubViewport(viewport);
       relayoutItems();
 
@@ -238,11 +247,7 @@ describe("MessageScroller (jsdom)", () => {
     Effect.gen(function* () {
       const root = yield* mountTree(buildTree(["a", "b", "c"]));
 
-      const viewport = documentRef.querySelector(
-        "[data-slot='message-scroller-viewport']",
-      ) as HTMLElement;
-      expect(viewport).toBeTruthy();
-
+      const viewport = viewportOf();
       stubViewport(viewport);
       relayoutItems();
 

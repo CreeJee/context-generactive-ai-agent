@@ -103,7 +103,7 @@ function createSnapshotStore<T>(initial: T, equals: (a: T, b: T) => boolean): Sn
 }
 
 function parseCssLength(value: string | undefined | null): number {
-  if (!value) return 0;
+  if (value === undefined || value === null) return 0;
   const parsed = Number.parseFloat(value);
   return Number.isFinite(parsed) ? parsed : 0;
 }
@@ -114,7 +114,7 @@ function scrollableItems(content: HTMLElement, spacer: HTMLElement | null): HTML
   );
 }
 
-function elementContentPadding(node: HTMLElement): { start: number; end: number } {
+function elementContentPadding(node: HTMLElement) {
   const style = window.getComputedStyle(node);
   return {
     end: parseCssLength(style.paddingBlockEnd || style.paddingBottom),
@@ -124,12 +124,14 @@ function elementContentPadding(node: HTMLElement): { start: number; end: number 
 
 function spacerParentPadding(spacer: HTMLElement | null): { start: number; end: number } {
   const parent = spacer?.parentElement;
-  return parent ? elementContentPadding(parent) : { start: 0, end: 0 };
+  return parent === undefined || parent === null
+    ? { start: 0, end: 0 }
+    : elementContentPadding(parent);
 }
 
 function spacerGap(spacer: HTMLElement | null): number {
   const parent = spacer?.parentElement;
-  if (!parent) return 0;
+  if (parent === undefined || parent === null) return 0;
   const style = window.getComputedStyle(parent);
   const gap = style.rowGap === "normal" ? style.gap : style.rowGap;
   return parseCssLength(gap);
@@ -158,7 +160,7 @@ function getScrollable(
   viewport: HTMLElement | null,
   scrollEdgeThreshold: number,
 ): MessageScrollerScrollable {
-  if (!viewport || !content) return EMPTY_SCROLLABLE;
+  if (viewport === null || content === null) return EMPTY_SCROLLABLE;
   const total = contentTotalHeight(content, spacer, viewport);
   return {
     start: viewport.scrollTop > scrollEdgeThreshold,
@@ -174,7 +176,7 @@ function getVisibility(
   scrollPreviousItemPeek: number,
   visibleMessageIds: ReadonlySet<string>,
 ): MessageScrollerVisibilityState {
-  if (!content || !viewport) return EMPTY_VISIBILITY;
+  if (content === null || viewport === null) return EMPTY_VISIBILITY;
   const viewportRect = viewport.getBoundingClientRect();
   const anchorLine = viewportRect.top + scrollMargin + scrollPreviousItemPeek;
   const hasIntersectionObserver = typeof IntersectionObserver !== "undefined";
@@ -182,15 +184,16 @@ function getVisibility(
   let currentAnchorId: string | null = null;
   for (const item of scrollableItems(content, spacer)) {
     const id = item.dataset.messageId;
-    if (!id) continue;
+    if (id === undefined || id === "") continue;
     const isAnchor = item.dataset.scrollAnchor === "true";
     const rect = isAnchor || hasIntersectionObserver ? item.getBoundingClientRect() : null;
     if (hasIntersectionObserver) {
-      if (rect && rect.bottom > anchorLine && rect.top < viewportRect.bottom) visible.push(id);
+      if (rect !== null && rect.bottom > anchorLine && rect.top < viewportRect.bottom)
+        visible.push(id);
     } else if (visibleMessageIds.has(id)) {
       visible.push(id);
     }
-    if (isAnchor && rect && rect.top <= anchorLine + SNAP_EPSILON) currentAnchorId = id;
+    if (isAnchor && rect !== null && rect.top <= anchorLine + SNAP_EPSILON) currentAnchorId = id;
   }
   return visible.length === 0 && currentAnchorId === null
     ? EMPTY_VISIBILITY
@@ -251,7 +254,7 @@ function firstItemInViewport(
 ): HTMLElement | null {
   const viewportRect = viewport.getBoundingClientRect();
   for (const item of scrollableItems(content, spacer)) {
-    if (!item.dataset.messageId) continue;
+    if (item.dataset.messageId === undefined || item.dataset.messageId === "") continue;
     const rect = item.getBoundingClientRect();
     if (rect.bottom > viewportRect.top && rect.top < viewportRect.bottom) return item;
   }
@@ -302,8 +305,13 @@ function maxScrollTop(viewport: HTMLElement): number {
 }
 
 function assignRef<T>(ref: React.Ref<T> | undefined, node: T | null) {
-  if (typeof ref === "function") return ref(node);
-  if (ref && typeof ref === "object") (ref as React.MutableRefObject<T | null>).current = node;
+  if (ref === undefined || ref === null) return;
+  if ("current" in ref) {
+    // SAFETY: React's ref objects carry a mutable `current`; callback refs do not.
+    ref.current = node;
+    return;
+  }
+  ref(node);
 }
 
 function commitScrollableDataAttributes(
@@ -314,8 +322,8 @@ function commitScrollableDataAttributes(
 ) {
   const scrollable = [state.start && "start", state.end && "end"].filter(Boolean).join(" ");
   for (const element of [root, viewport]) {
-    if (!element) continue;
-    if (scrollable) element.setAttribute("data-scrollable", scrollable);
+    if (element === null) continue;
+    if (scrollable !== "") element.setAttribute("data-scrollable", scrollable);
     else element.removeAttribute("data-scrollable");
     element.toggleAttribute("data-autoscrolling", autoscrolling);
   }
@@ -349,7 +357,8 @@ const RegisterMessageContext = React.createContext<
 
 function useMessageScrollerContext() {
   const context = React.useContext(MessageScrollerContext);
-  if (!context) throw new Error("useMessageScroller must be used within a MessageScroller.");
+  if (context === null)
+    throw new Error("useMessageScroller must be used within a MessageScroller.");
   return context;
 }
 
@@ -497,7 +506,7 @@ function useScroller({
 
   const setSpacerHeight = React.useCallback((nextHeight: number) => {
     const spacer = spacerRef.current;
-    if (!spacer) return;
+    if (spacer === null) return;
     const height = Math.max(0, Math.ceil(nextHeight));
     const spacerGapCurrent = spacerGap(spacer);
     if (spacerHeightRef.current === height) return;
@@ -531,14 +540,14 @@ function useScroller({
   const scrollTo = React.useCallback(
     (position: number, options?: { behavior?: ScrollBehavior; autoscrolling?: boolean }) => {
       const viewport = viewportRef.current;
-      if (!viewport) return;
+      if (viewport === null) return;
       const target = Math.max(0, position);
       if (Math.abs(viewport.scrollTop - target) <= SNAP_EPSILON) {
         viewport.scrollTop = target;
         commitScrollState();
         return;
       }
-      if (options?.autoscrolling) updateAutoscrolling(true);
+      if (options?.autoscrolling === true) updateAutoscrolling(true);
       viewport.scrollTo({ top: target, behavior: options?.behavior ?? "auto" });
       scheduleStateCommit();
     },
@@ -547,7 +556,7 @@ function useScroller({
 
   const scrollToStart = React.useCallback(
     (options?: { behavior?: ScrollBehavior }) => {
-      if (!viewportRef.current) return false;
+      if (viewportRef.current === null) return false;
       setSpacerHeight(0);
       streamingTurnRef.current = null;
       modeRef.current = "free-scrolling";
@@ -561,7 +570,7 @@ function useScroller({
   const scrollToEnd = React.useCallback(
     (options?: { behavior?: ScrollBehavior }) => {
       const viewport = viewportRef.current;
-      if (!viewport) return false;
+      if (viewport === null) return false;
       setSpacerHeight(0);
       streamingTurnRef.current = null;
       modeRef.current = autoScrollRef.current ? "following-bottom" : "free-scrolling";
@@ -587,7 +596,7 @@ function useScroller({
     ) => {
       const content = contentRef.current;
       const viewport = viewportRef.current;
-      if (!content || !viewport || !content.contains(element)) return false;
+      if (content === null || viewport === null || !content.contains(element)) return false;
       const align = options?.align ?? "start";
       const behavior = options?.behavior ?? "auto";
       const scrollMarginValue = options?.scrollMargin ?? scrollMarginRef.current;
@@ -615,7 +624,8 @@ function useScroller({
 
   const reanchorToAnchoredMessage = React.useCallback(() => {
     const element = streamingTurnRef.current;
-    if (!element || !element.isConnected || modeRef.current !== "anchored-to-message") return false;
+    if (element === null || !element.isConnected || modeRef.current !== "anchored-to-message")
+      return false;
     return scrollToElement(element, { align: "start" }, { keepPreviousPeek: true });
   }, [scrollToElement]);
 
@@ -634,7 +644,7 @@ function useScroller({
       },
     ) => {
       const element = messageElementsRef.current.get(messageId);
-      if (element) {
+      if (element !== undefined) {
         markDefaultScrollApplied();
         const applied = scrollToElement(element, options);
         if (applied) {
@@ -656,9 +666,9 @@ function useScroller({
 
   const flushPendingScrollToMessage = React.useCallback(() => {
     const pending = pendingScrollToMessageRef.current;
-    if (!pending) return false;
+    if (pending === null) return false;
     const element = messageElementsRef.current.get(pending.messageId);
-    if (!element) return false;
+    if (element === undefined) return false;
     const applied = scrollToElement(element, pending.options);
     if (!applied) return false;
     pendingScrollToMessageRef.current = null;
@@ -669,14 +679,13 @@ function useScroller({
   const captureRestoreTarget = React.useCallback(() => {
     const content = contentRef.current;
     const viewport = viewportRef.current;
-    if (!content || !viewport) {
+    if (content === null || viewport === null) {
       prependRestoreRef.current = null;
       return;
     }
     const first = firstItemInViewport(content, spacerRef.current, viewport);
-    prependRestoreRef.current = first
-      ? { element: first, viewportTop: elementViewportTop(first, viewport) }
-      : null;
+    prependRestoreRef.current =
+      first === null ? null : { element: first, viewportTop: elementViewportTop(first, viewport) };
   }, []);
 
   const schedulePendingScrollToMessage = React.useCallback(() => {
@@ -688,20 +697,17 @@ function useScroller({
   }, [flushPendingScrollToMessage, captureRestoreTarget]);
 
   const applyDefaultScrollPosition = React.useCallback(() => {
-    if (
-      !defaultScrollPosition ||
-      defaultScrollPositionAppliedRef.current ||
-      itemCountRef.current === 0
-    ) {
+    if (defaultScrollPositionAppliedRef.current || itemCountRef.current === 0) {
       return false;
     }
     let applied = false;
     if (defaultScrollPosition === "last-anchor") {
       const content = contentRef.current;
       const viewport = viewportRef.current;
-      const items = content && viewport ? scrollableItems(content, spacerRef.current) : [];
+      const items =
+        content !== null && viewport !== null ? scrollableItems(content, spacerRef.current) : [];
       const anchor = items.length > 0 ? lastAnchor(items) : null;
-      if (!content || !viewport || !anchor) {
+      if (content === null || viewport === null || anchor === null) {
         applied = scrollToEnd({ behavior: "auto" });
       } else {
         const anchorOffset = elementOffset(anchor, viewport);
@@ -730,7 +736,7 @@ function useScroller({
   const restorePrependPosition = React.useCallback(() => {
     const restore = prependRestoreRef.current;
     const viewport = viewportRef.current;
-    if (!restore || !viewport || !restore.element.isConnected) return false;
+    if (restore === null || viewport === null || !restore.element.isConnected) return false;
     const delta = elementViewportTop(restore.element, viewport) - restore.viewportTop;
     if (Math.abs(delta) <= SNAP_EPSILON) return false;
     viewport.scrollTop += delta;
@@ -742,7 +748,7 @@ function useScroller({
 
   const handleContentChange = React.useCallback(() => {
     const content = contentRef.current;
-    if (!content) return;
+    if (content === null) return;
     const items = scrollableItems(content, spacerRef.current);
     const previousCount = itemCountRef.current;
     const previousFirst = firstItemRef.current;
@@ -764,7 +770,7 @@ function useScroller({
         return;
       }
 
-      const firstItemIndex = previousFirst ? items.indexOf(previousFirst) : -1;
+      const firstItemIndex = previousFirst === null ? -1 : items.indexOf(previousFirst);
       if (preserveScrollOnPrependRef.current && firstItemIndex > 0) {
         restorePrependPosition();
         captureRestoreTarget();
@@ -773,7 +779,7 @@ function useScroller({
 
       if (items.length > previousCount) {
         const newAnchor = firstAnchorFrom(items, previousCount);
-        if (newAnchor) {
+        if (newAnchor !== null) {
           if (
             autoScrollRef.current &&
             modeRef.current === "following-bottom" &&
@@ -792,7 +798,7 @@ function useScroller({
 
       if (items.length === previousCount) {
         const nextAnchor = firstUnhandledAnchor(items, handledScrollAnchorsRef.current);
-        if (nextAnchor) {
+        if (nextAnchor !== null) {
           scrollToElement(nextAnchor, { align: "start" }, { keepPreviousPeek: true });
           handledScrollAnchorsRef.current.add(nextAnchor);
           captureRestoreTarget();
@@ -837,17 +843,20 @@ function useScroller({
 
   const observeVisibility = React.useCallback(() => {
     const viewport = viewportRef.current;
-    if (!viewport || !visibilityStore.hasListeners()) return;
+    if (viewport === null || !visibilityStore.hasListeners()) return;
     if (typeof IntersectionObserver === "undefined") {
       scheduleVisibilitySync();
       return;
     }
-    if (!visibilityObserverRef.current) {
+    if (visibilityObserverRef.current === null) {
       visibilityObserverRef.current = new IntersectionObserver(
         (entries) => {
           for (const entry of entries) {
-            const id = (entry.target as HTMLElement).dataset?.messageId;
-            if (!id) continue;
+            // SAFETY: the observer is registered for the scrollable message items, so entry.target
+            // is always an HTMLElement with a dataset.
+            const target = entry.target as HTMLElement;
+            const id = target.dataset?.messageId;
+            if (id === undefined || id === "") continue;
             if (entry.isIntersecting) visibleMessageIdsRef.current.add(id);
             else visibleMessageIdsRef.current.delete(id);
           }
@@ -879,7 +888,7 @@ function useScroller({
 
   const registerMessage = React.useCallback(
     (messageId: string, element: HTMLElement | null, previousElement: HTMLElement | null) => {
-      if (element) {
+      if (element !== null) {
         messageElementsRef.current.set(messageId, element);
         visibilityObserverRef.current?.observe(element);
         scheduleVisibilitySync();
@@ -888,7 +897,7 @@ function useScroller({
         return;
       }
       const current = messageElementsRef.current.get(messageId);
-      if (previousElement && current === previousElement) {
+      if (previousElement !== null && current === previousElement) {
         messageElementsRef.current.delete(messageId);
         visibleMessageIdsRef.current.delete(messageId);
         visibilityObserverRef.current?.unobserve(previousElement);
@@ -916,7 +925,7 @@ function useScroller({
   const setRootElement = React.useCallback(
     (element: HTMLElement | null) => {
       rootRef.current = element;
-      if (element) syncRootAttributes();
+      if (element !== null) syncRootAttributes();
     },
     [syncRootAttributes],
   );
@@ -924,7 +933,7 @@ function useScroller({
   const setViewportElement = React.useCallback(
     (element: HTMLElement | null) => {
       viewportRef.current = element;
-      if (element) syncRootAttributes();
+      if (element !== null) syncRootAttributes();
     },
     [syncRootAttributes],
   );
@@ -935,7 +944,7 @@ function useScroller({
 
   const setSpacerElement = React.useCallback((element: HTMLElement | null) => {
     spacerRef.current = element;
-    if (!element) return;
+    if (element === null) return;
     spacerGapRef.current = spacerGap(element);
   }, []);
 
@@ -994,8 +1003,8 @@ function useScroller({
     }
   }, [applyDefaultScrollPosition, itemCountRef, pendingDefaultScrollStore]);
 
-  React.useEffect(() => {
-    return () => {
+  React.useEffect(
+    () => () => {
       if (stateFrameRef.current !== null) {
         window.cancelAnimationFrame(stateFrameRef.current);
         stateFrameRef.current = null;
@@ -1014,8 +1023,9 @@ function useScroller({
       }
       visibilityObserverRef.current?.disconnect();
       visibilityObserverRef.current = null;
-    };
-  }, []);
+    },
+    [],
+  );
 
   React.useLayoutEffect(() => {
     if (autoScroll && modeRef.current === "following-bottom" && itemCountRef.current > 0) {
@@ -1168,7 +1178,7 @@ export function MessageScrollerViewport({
 
   React.useEffect(() => {
     const viewport = viewportRef.current;
-    if (!viewport || typeof ResizeObserver === "undefined") return;
+    if (viewport === null || typeof ResizeObserver === "undefined") return;
     let frame = 0;
     const observer = new ResizeObserver(() => {
       window.cancelAnimationFrame(frame);
@@ -1232,7 +1242,7 @@ export function MessageScrollerContent({
 
   React.useLayoutEffect(() => {
     const node = contentRef.current;
-    if (!node) return;
+    if (node === null) return;
     handleContentChange();
     if (typeof MutationObserver === "undefined") return;
     const observer = new MutationObserver(() => handleContentChange());
@@ -1242,7 +1252,7 @@ export function MessageScrollerContent({
 
   React.useEffect(() => {
     const node = contentRef.current;
-    if (!node || typeof ResizeObserver === "undefined") return;
+    if (node === null || typeof ResizeObserver === "undefined") return;
     let frame = 0;
     const observer = new ResizeObserver(() => {
       window.cancelAnimationFrame(frame);
@@ -1290,7 +1300,7 @@ export function MessageScrollerItem({
   ...props
 }: MessageScrollerItemProps) {
   const registerMessage = React.useContext(RegisterMessageContext);
-  if (!registerMessage)
+  if (registerMessage === null)
     throw new Error("MessageScrollerItem must be used within a MessageScroller.");
   const previousElement = React.useRef<HTMLElement | null>(null);
 
@@ -1298,7 +1308,7 @@ export function MessageScrollerItem({
     (node: HTMLDivElement | null) => {
       const previous = previousElement.current;
       previousElement.current = node;
-      if (messageId) registerMessage(messageId, node, previous);
+      if (messageId !== undefined && messageId !== "") registerMessage(messageId, node, previous);
       assignRef<HTMLDivElement>(ref, node);
     },
     [messageId, ref, registerMessage],
