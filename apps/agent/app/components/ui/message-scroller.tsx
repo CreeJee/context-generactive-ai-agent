@@ -1,5 +1,5 @@
 import * as React from "react";
-import { useRender } from "@base-ui/react/use-render";
+import { renderElement, type PartProps } from "@ui-sdk/react/primitive";
 import { ArrowDownIcon } from "lucide-react";
 
 import { Button } from "~/components/ui/button";
@@ -1331,10 +1331,11 @@ export function MessageScrollerItem({
   );
 }
 
-export type MessageScrollerButtonProps = useRender.ComponentProps<
-  "button",
-  MessageScrollerRenderState
+export type MessageScrollerButtonProps = Omit<
+  PartProps<"button", MessageScrollerRenderState>,
+  "className"
 > & {
+  className?: string;
   direction?: MessageScrollerButtonDirection;
   variant?: React.ComponentProps<typeof Button>["variant"];
   size?: React.ComponentProps<typeof Button>["size"];
@@ -1393,7 +1394,7 @@ export function MessageScrollerButton({
     </>
   );
 
-  const baseProps: React.ComponentProps<"button"> = {
+  const baseProps: Record<string, unknown> = {
     type,
     inert: !active,
     tabIndex: active ? tabIndex : -1,
@@ -1403,24 +1404,26 @@ export function MessageScrollerButton({
       "absolute inset-s-1/2 -translate-x-1/2 border-border bg-background text-foreground transition duration-200 hover:bg-muted hover:text-foreground data-[active=false]:pointer-events-none data-[active=false]:scale-95 data-[active=false]:opacity-0 data-[active=false]:duration-400 data-[active=false]:ease-in-expo data-[active=true]:translate-y-0 data-[active=true]:scale-100 data-[active=true]:opacity-100 data-[active=true]:ease-out-quint data-[direction=end]:bottom-4 data-[direction=end]:data-[active=false]:translate-y-full data-[direction=start]:top-4 data-[direction=start]:data-[active=false]:-translate-y-full rtl:translate-x-1/2 data-[direction=start]:[&_svg]:rotate-180",
       className,
     ),
+    "data-active": active ? "true" : "false",
+    "data-direction": direction,
+    "data-slot": "message-scroller-button",
+    "data-variant": variant ?? "secondary",
+    "data-size": size ?? "icon-sm",
   };
   const mergedProps = { ...baseProps, ...props };
 
-  return useRender({
-    defaultTagName: "button",
-    render: render ?? <Button variant={variant ?? "secondary"} size={size ?? "icon-sm"} />,
-    props: mergedProps,
-    state: {
+  return renderElement(
+    "button",
+    mergedProps,
+    render ?? <Button variant={variant ?? "secondary"} size={size ?? "icon-sm"} />,
+    {
       active,
       direction,
       slot: "message-scroller-button",
       variant: variant ?? "secondary",
       size: size ?? "icon-sm",
     },
-    stateAttributesMapping: {
-      active: (value) => ({ "data-active": value ? "true" : "false" }),
-    },
-  });
+  );
 }
 
 export { useMessageScroller, useMessageScrollerScrollable, useMessageScrollerVisibility };
