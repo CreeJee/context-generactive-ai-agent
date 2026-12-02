@@ -117,7 +117,7 @@ UI와 API는 위 용어를 혼용하지 않는다.
 3. 하나의 Task에는 active attempt가 최대 하나다.
 4. 이전 attempt는 resume 후에도 immutable history로 남는다.
 5. 시작했지만 끝나지 않은 도구 호출은 attempt의 `pending_tool_call_ids`에 남긴다.
-6. 그런 호출이 남은 task는 `blocked`가 되고, 사용자 확인(`confirmUncertain`) 없이 다시 실행하지 않는다.
+6. 그런 호출이 남아도 새 attempt를 막지 않는다. 서버는 그 호출을 다시 실행하지 않고, 새 attempt가 알림으로 받아 스스로 확인한다 (2026-12-02).
 7. 이전 attempt의 pending approval은 새 attempt에서 다시 확인한다.
 8. trace event는 영속화 후 전달하며 live UI와 review UI가 같은 event를 읽는다.
 9. operational trace는 memory graph와 분리한다.
@@ -152,8 +152,8 @@ UI와 API는 위 용어를 혼용하지 않는다.
 
 ### 재시도
 
-- 서버 재시작은 live attempt를 `interrupted`/`ServerRestarted`로 닫고 부모에게 알린다. 자동으로 다시 실행하지 않는다.
-- 부모 모델의 `resume_subagent`, 또는 화면의 "다시 시도"가 남긴 `work_tasks.retry_requested_at`을 다음 부모 run이 원자적으로 가져가 새 attempt를 시작한다.
+- 서버 재시작은 live attempt를 `interrupted`/`ServerRestarted`로 닫는다. 대화의 서브에이전트는 서버가 다시 뜰 때 같은 task의 새 attempt로 혼자 이어 간다. 부모에게 알리지 않는다 (2026-12-02).
+- 그 밖의 재시도는 부모 모델의 `resume_subagent`만 한다. 화면의 다시 시도 버튼은 없앴다 (2026-12-02).
 - 새 attempt는 같은 thread의 transcript로 이어서 판단한다. 이전 승인은 만료된 것으로 본다.
 
 ### 저장하지 않는 것
