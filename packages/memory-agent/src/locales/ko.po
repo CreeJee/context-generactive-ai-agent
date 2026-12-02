@@ -252,6 +252,10 @@ msgstr "앱에서 모델을 선택해 주십시오."
 msgid "앱에서 지금 쓰는 모델 제공자에 로그인해 주십시오."
 msgstr "앱에서 지금 쓰는 모델 제공자에 로그인해 주십시오."
 
+#: src/acp/agent-bridge.ts
+msgid "앱을 자동으로 시작하지 못했습니다. context-generactive-agent 앱을 직접 실행해 주십시오."
+msgstr "앱을 자동으로 시작하지 못했습니다. context-generactive-agent 앱을 직접 실행해 주십시오."
+
 #: src/runtime/shown-failure.ts
 msgid "에이전트 실행이 실패했습니다. 이 실행은 자동으로 다시 하지 않습니다."
 msgstr "에이전트 실행이 실패했습니다. 이 실행은 자동으로 다시 하지 않습니다."
@@ -337,6 +341,10 @@ msgstr "응답하는 중에 오류가 났습니다."
 #: src/mcp/oauth.ts
 msgid "이 로그인은 이미 끝났습니다."
 msgstr "이 로그인은 이미 끝났습니다."
+
+#: src/acp/agent-bridge.ts
+msgid "이 폴더는 프로젝트로 열 수 없습니다({reason}): {root}"
+msgstr "이 폴더는 프로젝트로 열 수 없습니다({reason}): {root}"
 
 #: src/acp/agent-bridge.ts
 msgid "이미 답하는 중입니다."

@@ -269,6 +269,10 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
               chat
                 .deleteSession(session, idempotencyKey)
                 .pipe(Effect.tap(() => events.publishProject(projectId, "sessions"))),
+            Rename: ({ title }) =>
+              sessions
+                .rename(session, title)
+                .pipe(Effect.tap(() => events.publishProject(projectId, "sessions"))),
             Move: ({ move }) =>
               chat
                 .moveWorkflow(session, move)

@@ -115,12 +115,15 @@ export const SubagentTranscript = Schema.Struct({
 export type SubagentTranscript = typeof SubagentTranscript.Type;
 
 /**
- * What the page asks of one conversation: archive or restore it, delete it, or move or pause its
- * workflow. A retried change with the same `idempotencyKey` answers the first one's operation.
+ * What the page asks of one conversation: archive or restore it, delete it, rename it, or move
+ * or pause its workflow. A retried change with the same `idempotencyKey` answers the first one's
+ * operation.
  */
 export const SessionChange = Schema.TaggedUnion({
   Archive: { archived: Schema.Boolean, idempotencyKey: Schema.optional(Schema.String) },
   Delete: { idempotencyKey: Schema.String },
+  /** Names the conversation; `null` puts the automatic title back. */
+  Rename: { title: Schema.NullOr(Schema.NonEmptyString) },
   Move: { move: WorkflowMove },
   Control: { workflowAction: WorkflowAction },
 });

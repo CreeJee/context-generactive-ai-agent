@@ -5,6 +5,8 @@ import { expect } from "vite-plus/test";
 import { createAppApi } from "../../src/acp/app-api.ts";
 import { startAcpAgent } from "../../src/acp/agent-bridge.ts";
 import { Nodes } from "../../src/memory/nodes.ts";
+import { Projects } from "../../src/projects/projects.ts";
+import { homeDirectory } from "../../src/runtime/host-system.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import { sessionScopedResponder } from "../support/chat-client.ts";
 import { selectTestModel, turnGate } from "../support/provider.ts";
@@ -108,7 +110,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
     }),
   );
 
-  it.effect("a folder that is not a registered project is refused, not registered", () =>
+  it.effect("a folder that is not a project is registered when an editor opens it", () =>
     Effect.gen(function* () {
       const { agent } = yield* editor();
       const fs = yield* FileSystem.FileSystem;
@@ -116,9 +118,21 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
         yield* fs.makeTempDirectoryScoped({ prefix: "not-a-project-" }),
       );
       yield* sdk(() =>
+        agent.request(acp.methods.agent.session.new, { cwd: elsewhere, mcpServers: [] }),
+      );
+      const projects = yield* Projects;
+      expect((yield* projects.list).map((project) => project.root)).toContain(elsewhere);
+    }),
+  );
+
+  it.effect("a folder no client may open automatically is refused", () =>
+    Effect.gen(function* () {
+      const { agent } = yield* editor();
+      const home = yield* homeDirectory;
+      yield* sdk(() =>
         expect(
-          agent.request(acp.methods.agent.session.new, { cwd: elsewhere, mcpServers: [] }),
-        ).rejects.toThrow(),
+          agent.request(acp.methods.agent.session.new, { cwd: home, mcpServers: [] }),
+        ).rejects.toThrow("이 폴더는 프로젝트로 열 수 없습니다"),
       );
     }),
   );

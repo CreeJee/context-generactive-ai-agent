@@ -8,6 +8,7 @@ import { ChatApi, SameSite } from "../../src/api/chat-api.ts";
 import { ChatApiHandlers } from "../../src/api/chat-api-live.ts";
 import { Projects } from "../../src/projects/projects.ts";
 import { ActiveProvider } from "../../src/providers/active-provider.ts";
+import { ModelSelection } from "../../src/providers/contracts.ts";
 import { ProviderRegistry } from "../../src/providers/registry.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import { sdk } from "./agent-env.ts";
@@ -87,17 +88,42 @@ const route = Effect.fnUntraced(function* (
         : state,
     );
   }
+  if (path === "/api/projects" && request.method === "POST") {
+    const { root } = yield* Schema.decodeUnknownEffect(
+      Schema.Struct({ root: Schema.NonEmptyString }),
+    )(yield* body);
+    return yield* (yield* Projects).add(root).pipe(
+      Effect.map((project) => Response.json(project, { status: 201 })),
+      Effect.catchTag("ProjectRootRejected", ({ reason }) =>
+        Effect.succeed(Response.json({ error: "project_rejected", reason }, { status: 422 })),
+      ),
+    );
+  }
   if (path === "/api/projects") return Response.json(yield* (yield* Projects).list);
   if (path === "/api/sessions" && request.method === "POST") {
     const { projectId, title } = yield* Schema.decodeUnknownEffect(SessionRequest)(yield* body);
     return Response.json(yield* (yield* Sessions).create(projectId, title), { status: 201 });
   }
-  const session = /^\/api\/sessions\/([^/]+)(?:\/(cancel|approvals)(?:\/([^/]+))?)?$/.exec(path);
+  const session = /^\/api\/sessions\/([^/]+)(?:\/(cancel|approvals|model)(?:\/([^/]+))?)?$/.exec(
+    path,
+  );
   if (session === null) return Response.json({ error: "not_found" }, { status: 404 });
   const [, sessionId, action, approvalId] = session;
   switch (action) {
     case undefined:
+      if (request.method === "POST") {
+        const { title } = yield* Schema.decodeUnknownEffect(
+          Schema.TaggedStruct("Rename", { title: Schema.NullOr(Schema.NonEmptyString) }),
+        )(yield* body);
+        return Response.json(yield* (yield* Sessions).rename(sessionId!, title));
+      }
       return yield* answered(chat.status(sessionId!));
+    case "model": {
+      const { model } = yield* Schema.decodeUnknownEffect(
+        Schema.Struct({ model: Schema.NullOr(ModelSelection) }),
+      )(yield* body);
+      return Response.json(yield* (yield* Sessions).setModel(sessionId!, model));
+    }
     case "cancel":
       return yield* answered(chat.cancel(sessionId!));
     case "approvals": {

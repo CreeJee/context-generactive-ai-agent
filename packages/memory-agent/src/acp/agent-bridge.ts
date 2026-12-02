@@ -23,6 +23,7 @@ import * as acp from "@agentclientprotocol/sdk";
 import type {
   AgentContext,
   ContentBlock,
+  NewSessionRequest,
   RequestPermissionResponse,
   SessionUpdate,
   StopReason,
@@ -46,10 +47,12 @@ import {
   AppRequestFailed,
   AppRequestReason,
   AuthSummary,
+  ModelSelectionInput,
   requestFailure,
   type AppApi,
   type ProjectSummary,
 } from "./app-api.ts";
+import * as launch from "./app-launch.ts";
 import { toolLocations, toolTitle, toolView } from "./tool-view.ts";
 import type { MessageDescriptor } from "@lingui/core";
 import { msg } from "@lingui/core/runtime-macro";
@@ -98,12 +101,14 @@ const requestError = (message: string) => acp.RequestError.internalError(undefin
 /** App failure codes the editor gets explained; any other code is quoted as is. */
 const ExplainedFailure = Schema.Literals([
   "unreachable",
+  "app_start_failed",
   "login_required",
   "model_selection_required",
   "session_not_found",
 ]);
 const failureMessages: Readonly<Record<typeof ExplainedFailure.Type, MessageDescriptor>> = {
   unreachable: msg`앱에 연결하지 못했습니다. context-generactive-agent 앱을 먼저 실행해 주십시오.`,
+  app_start_failed: msg`앱을 자동으로 시작하지 못했습니다. context-generactive-agent 앱을 직접 실행해 주십시오.`,
   login_required: msg`앱에서 지금 쓰는 모델 제공자에 로그인해 주십시오.`,
   model_selection_required: msg`앱에서 모델을 선택해 주십시오.`,
   session_not_found: msg`그런 대화가 없습니다.`,
@@ -112,8 +117,11 @@ const failureMessages: Readonly<Record<typeof ExplainedFailure.Type, MessageDesc
 /** Why the bridge refused an editor's request itself, before or after asking the app. */
 const EditorRefusal = Schema.TaggedUnion({
   FolderNotFound: { cwd: Schema.String },
-  /** Registering a project widens what the file tools may touch, so only the page does it. */
-  ProjectNotRegistered: { root: Schema.String },
+  /**
+   * The folder cannot be opened as a project: the app refused to register it, or it is a folder
+   * no client opens automatically (a filesystem root, the home or the executable's folder).
+   */
+  ProjectNotRegistered: { root: Schema.String, reason: Schema.optional(Schema.String) },
   SessionNotOpen: {},
   TurnInProgress: {},
   /** The app's run ended with an error; `detail` is the run's own error text, redacted. */
@@ -130,8 +138,10 @@ class EditorRequestRefused extends Schema.TaggedError<
 
 const refusalMessage = EditorRefusal.match({
   FolderNotFound: ({ cwd }) => i18n._(msg`폴더를 찾을 수 없습니다: ${{ cwd }}`),
-  ProjectNotRegistered: ({ root }) =>
-    i18n._(msg`등록된 프로젝트가 아닙니다. 앱에서 ${{ root }}를 먼저 추가해 주십시오.`),
+  ProjectNotRegistered: ({ root, reason }) =>
+    isTruthy(reason)
+      ? i18n._(msg`이 폴더는 프로젝트로 열 수 없습니다(${{ reason }}): ${{ root }}`)
+      : i18n._(msg`등록된 프로젝트가 아닙니다. 앱에서 ${{ root }}를 먼저 추가해 주십시오.`),
   SessionNotOpen: () => i18n._(msg`그런 세션이 없습니다. 새로 시작하거나 다시 불러와 주십시오.`),
   TurnInProgress: () => i18n._(msg`이미 답하는 중입니다.`),
   RunFailed: ({ code }) => runFailureText[code],
@@ -248,6 +258,21 @@ function promptText(blocks: readonly ContentBlock[]) {
     })
     .join("");
 }
+
+/**
+ * What the client may ask with a session, under `_meta["context-agent"]`: the title it named for
+ * the conversation and the model its thread runs on. Anything undecodable is ignored.
+ */
+const SessionSettings = Schema.Struct({
+  title: Schema.optional(Schema.NonEmptyString),
+  model: Schema.optional(ModelSelectionInput),
+});
+const sessionSettings = (params: NewSessionRequest) => {
+  const decoded = Option.getOrNull(
+    Schema.decodeUnknownOption(SessionSettings)(params._meta?.["context-agent"]),
+  );
+  return decoded ?? {};
+};
 
 const requesterLabel = ApprovalRequester.match({
   subagent: ({ name }) =>
@@ -455,21 +480,50 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
     return session;
   });
 
-  const projectFor = Effect.fn("AcpAgent.projectFor")(function* (cwd: string) {
-    const root = yield* fileSystem
+  /** The editor's folder as a real path, or why there is none. */
+  const folderRoot = Effect.fn("AcpAgent.folderRoot")(function* (cwd: string) {
+    return yield* fileSystem
       .realPath(cwd)
       .pipe(
         Effect.mapError(() =>
           EditorRequestRefused.make({ reason: EditorRefusal.cases.FolderNotFound.make({ cwd }) }),
         ),
       );
+  });
+
+  /** A client may open a folder automatically only where `context-agent <folder>` would open one. */
+  const refuseUnlaunchable = Effect.fn("AcpAgent.refuseUnlaunchable")(function* (root: string) {
+    const refusal = yield* launch.launchFolderRefusal({ fileSystem, root });
+    if (isTruthy(refusal))
+      return yield* EditorRequestRefused.make({
+        reason: EditorRefusal.cases.ProjectNotRegistered.make({ root, reason: refusal }),
+      });
+  });
+
+  /** The project the folder belongs to, registering it when nothing is there yet. */
+  const projectFor = Effect.fn("AcpAgent.projectFor")(function* (root: string) {
     const project = (yield* api.projects).find((candidate) => candidate.root === root);
-    // Registering a project widens what the file tools may touch, so only the app's page does it.
-    if (!isTruthy(project))
+    if (isTruthy(project)) return project;
+    // A client that opens a folder may register it, but only where `context-agent <folder>`
+    // would open one; the app's own path checks still decide.
+    yield* refuseUnlaunchable(root);
+    const recovered = yield* api.addProject(root).pipe(
+      Effect.catchIf(
+        (failure) =>
+          Schema.is(AppRequestFailed)(failure) &&
+          failure.code === "project_rejected" &&
+          failure.refusalReason === "already_registered",
+        () =>
+          Effect.map(api.projects, (projects) =>
+            projects.find((candidate) => candidate.root === root),
+          ),
+      ),
+    );
+    if (!isTruthy(recovered))
       return yield* EditorRequestRefused.make({
         reason: EditorRefusal.cases.ProjectNotRegistered.make({ root }),
       });
-    return project;
+    return recovered;
   });
 
   /** Asks the editor about one call; anything but an explicit allow is a no. */
@@ -575,6 +629,10 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
     .onRequest(acp.methods.agent.session.new, (ctx) =>
       runNativeEffect(
         Effect.gen(function* () {
+          const root = yield* folderRoot(ctx.params.cwd);
+          // The app comes first: every later step talks to it, and starting it is the bridge's
+          // own job when nothing answers.
+          yield* launch.startAppIfNeeded({ api, root });
           const auth = yield* api.auth;
           if (!AuthSummary.guards["signed-in"](auth))
             return yield* AppRequestFailed.make({
@@ -583,9 +641,18 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
               message: "login_required (401)",
               reason: AppRequestReason.cases.RequestRejected.make({}),
             });
-          const project = yield* projectFor(ctx.params.cwd);
+          const project = yield* projectFor(root);
           // MCP servers an editor offers are not trusted here; the app's own MCP settings apply.
-          const created = yield* api.createSession(project.id, "ACP");
+          const settings = sessionSettings(ctx.params);
+          const created = yield* api.createSession(
+            project.id,
+            isTruthy(settings.title) ? settings.title : "ACP",
+          );
+          if (isTruthy(settings.model))
+            yield* api.setSessionModel(created.id, settings.model).pipe(
+              // The session falls back to the app's model; the refused choice is only logged.
+              Effect.catchTag("AppRequestFailed", logFailure("ACP session model refused")),
+            );
           yield* open(created.id, project);
           return { sessionId: created.id };
         }).pipe(Effect.catch(editorError)),
@@ -595,7 +662,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
     .onRequest(acp.methods.agent.session.load, (ctx) =>
       runNativeEffect(
         Effect.gen(function* () {
-          const project = yield* projectFor(ctx.params.cwd);
+          const project = yield* Effect.flatMap(folderRoot(ctx.params.cwd), projectFor);
           const { messages } = yield* chat
             .snapshot({ params: { session: ctx.params.sessionId }, query: { limit: maxPageSize } })
             .pipe(withAppFetch, Effect.mapError(appFailure));
