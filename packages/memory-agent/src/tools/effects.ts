@@ -32,6 +32,8 @@ export const builtinToolEffects = {
   // Remote calls can incur charges even when the response fails.
   kagi_search: "effectful",
   kagi_extract: "effectful",
+  // A remote GET changes no domain state and costs nothing (unlike the billed Kagi calls).
+  web_fetch: "read",
   delegate_to_agent: "effectful",
   get_background_result: "read",
   cancel_background_task: "effectful",

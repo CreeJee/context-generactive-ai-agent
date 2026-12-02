@@ -97,6 +97,7 @@ import type { RunTool } from "../tools/run-tool.ts";
 import { DrawingPreviews } from "../attachments/previews.ts";
 import { SecretRedactor } from "../secrets/redactor.ts";
 import { KagiTools, kagiInstructions } from "../tools/kagi.ts";
+import { WebTools, webFetchInstructions } from "../tools/web-fetch.ts";
 import { SkillTools, type SkillToolset } from "../tools/skills.ts";
 import { SkillReviews } from "../skills/skill-review.ts";
 import { DelegateTools } from "../tools/delegate.ts";
@@ -602,6 +603,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
   const approvedTools = yield* ApprovedTools;
   const codeTools = yield* CodeTools;
   const kagiTools = yield* KagiTools;
+  const webFetch = yield* WebTools;
   const mcpServers = yield* McpServers;
   const skillTools = yield* SkillTools;
   const skillReviews = yield* SkillReviews;
@@ -1433,12 +1435,15 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
     // skills and the delegation instructions: MCP discovery, the slowest, runs beside them.
     const {
       webTools,
+      webFetchTools,
       mcp,
       context: { skills, delegation, situation },
     } = yield* Effect.all(
       {
         // Present only while the user has Kagi turned on with a key (R19).
         webTools: unlessReport(kagiTools.runTools, []),
+        // web_fetch is always on; a report session still never connects.
+        webFetchTools: unlessReport(webFetch.runTools, []),
         mcp: unlessReport(mcpServers.runTools(project), { tools: [], guides: [] }),
         context: Effect.all(
           {
@@ -1525,6 +1530,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
       ...drawingPreviews.withPreviews(project, fileTools.toolsFor(project)),
       ...outsideTools.toolsFor(project),
       ...webTools,
+      ...webFetchTools,
       ...mcp.tools,
       ...skills.tools,
       ...delegation.tools,
@@ -1553,6 +1559,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
     const standingPrompts = [
       ...(reportSource !== null ? [reportAnalysisInstructions] : [memoryInstructions]),
       ...(webTools.length > 0 ? [kagiInstructions] : []),
+      ...(webFetchTools.length > 0 ? [webFetchInstructions] : []),
       ...(mcp.tools.length > 0 ? [mcpInstructionsForMode(project.permissionMode, mcp.guides)] : []),
       ...(injectImageProviderTool ? [imageProviderWorkflowPrompt] : []),
       concurrentCallsInstructions,

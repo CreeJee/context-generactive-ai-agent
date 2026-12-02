@@ -1941,6 +1941,15 @@
   - DeltaDB: 편집과 대화를 CRDT delta로 기록하고 클라우드 sync 서버로 공유하는 Zed의 beta 제품이다. 저장소가 클라우드이고 공유가 핵심이라 로컬 `agent.db`에 기억을 쌓는 이 앱의 방향과 맞지 않는다. CLI 플러그인 계약도 beta라 바뀔 수 있다.
   - tryboxi: 에이전트용 로컬 microVM 샌드박스(MIT)다. 셸 스킬 샌드박스(#22)의 읽기·`.env`·캐시 노출 한계를 줄일 수 있지만, macOS Apple Silicon에서만 동작하고 Go·Docker로 직접 빌드해야 하며 1인 프로젝트다. 셸 스킬은 계속 srt로 실행한다.
 
+### web_fetch 내장 도구 (2026-12-02)
+
+- provider에 웹 도구가 없는 모델(OpenAI 호환·로컬)을 위해 `web_fetch` 내장 도구를 둔다. 도구는 Effect 툴 콜(`runTool`)로 넣고, `packages/memory-agent` 안에 둔다(kagi 선례). HTML 정제와 클라이언트는 `src/web-fetch/`, 도구는 `src/tools/web-fetch.ts`다. 별도 패키지는 소비처가 둘 이상이 될 때 추출한다.
+- HTML 정제 엔진은 webforai다. 17페이지 실측에서 코드 펜스를 전 페이지 보존하고 빈 출력이 없었던 유일한 후보였다(근거: agent 프리셋 코드 펜스 위키 8/8·bun 46/46·python 32/32 유지, 토큰은 Turndown 전체 변환의 51%; mdream은 main 구조가 없는 HN 937KB·paulgraham 80KB에서 54B·37B로 에러 없이 빈 출력, readdown은 HN 댓글 642개가 모두 탈락, Readability+Turndown은 python 0/32·TS 0/26 코드 펜스 손실). webforai는 순수 TS에 런타임 의존성이 없어 SEA 번들에 실린다.
+- 변환 기본값: extract는 `agent` 프리셋, format은 Markdown으로 고정한다. agent 출력이 24,000자를 넘으면 reader도 돌리고, agent가 reader의 2배보다 크면 reader를 택한다. 내비게이션이 많은 문서 사이트(MDN)에서 agent가 Links 섹션으로 불어나는 것의 완화다(32k→12k).
+- 결과는 40,000자에서 잘리고 `truncated`로 알린다(kagi_extract와 같다). 비-2xx 응답, 5MB 초과, 루프백·사설 주소 호스트(리터럴 검사만, DNS 조회 없음), 변환 실패, 읽을 내용이 없는 페이지는 `web_fetch_<reason>` 실패로 돌려준다. DNS 수준의 SSRF 검사와 응답 캐시는 두지 않았다.
+- effects 계약은 `read`다. 원격 GET이고 요금이 없어 kagi(effectful)와 다르다.
+- 웹 검색(DuckDuckGo 등) 내장은 별도 과제로 보류한다. 이 결정에는 넣지 않는다.
+
 ## UI·클라이언트
 
 ### UI (2026-09-14)

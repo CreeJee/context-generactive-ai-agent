@@ -102,6 +102,8 @@ const programCallable = {
   save_project_commands: false,
   // What a word means is settled with the user, never by a program.
   save_project_terms: false,
+  // Fetching a public page changes no domain state and costs nothing, so a program may loop over pages.
+  web_fetch: true,
 } as const satisfies Record<keyof typeof builtinToolEffects, boolean>;
 
 const notCallable = HashSet.fromIterable(

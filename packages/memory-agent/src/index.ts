@@ -723,3 +723,10 @@ export { RelayedApprovals, type RelayedRequest } from "./approvals/relayed.ts";
 export { ApprovalRequester, type RelayedApprovalView } from "./approvals/relayed-state.ts";
 export { type WaitingApproval } from "./approvals/waiting-approvals.ts";
 export { KagiTools, kagiInstructions, kagiToolNames, maxPageCharacters } from "./tools/kagi.ts";
+export {
+  WebTools,
+  webFetchInstructions,
+  webFetchToolNames,
+  maxFetchCharacters,
+} from "./tools/web-fetch.ts";
+export { WebFetch, WebFetchFailed, fetchTimeout, maxResponseBytes } from "./web-fetch/web-fetch.ts";
