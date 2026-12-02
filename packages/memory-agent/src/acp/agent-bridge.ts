@@ -644,10 +644,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
           const project = yield* projectFor(root);
           // MCP servers an editor offers are not trusted here; the app's own MCP settings apply.
           const settings = sessionSettings(ctx.params);
-          const created = yield* api.createSession(
-            project.id,
-            isTruthy(settings.title) ? settings.title : "ACP",
-          );
+          const created = yield* api.createSession(project.id, settings.title);
           if (isTruthy(settings.model))
             yield* api.setSessionModel(created.id, settings.model).pipe(
               // The session falls back to the app's model; the refused choice is only logged.

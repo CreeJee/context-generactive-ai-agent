@@ -159,7 +159,8 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
     addProject: (root: string) =>
       request(ProjectSummary, "/api/projects", post(JSON.stringify({ root }))),
 
-    createSession: (projectId: string, title: string) =>
+    createSession: (projectId: string, title: string | undefined) =>
+      // An omitted title lets the app name the session from the first message itself.
       request(SessionSummary, "/api/sessions", post(JSON.stringify({ projectId, title }))),
 
     /** Names a conversation; `null` puts the automatic title back. */
