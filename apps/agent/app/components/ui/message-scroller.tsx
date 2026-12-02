@@ -1,4 +1,9 @@
 import * as React from "react";
+import {
+  ScrollArea,
+  ScrollAreaViewport,
+  createScrollAreaController,
+} from "@ui-sdk/react/scroll-area";
 import { renderElement, type PartProps } from "@ui-sdk/react/primitive";
 import { ArrowDownIcon } from "lucide-react";
 
@@ -300,10 +305,6 @@ function pendingSpacerHeight(
   return scrollTop + viewport.clientHeight - total;
 }
 
-function maxScrollTop(viewport: HTMLElement): number {
-  return Math.max(0, viewport.scrollHeight - viewport.clientHeight);
-}
-
 function assignRef<T>(ref: React.Ref<T> | undefined, node: T | null) {
   if (ref === undefined || ref === null) return;
   if ("current" in ref) {
@@ -330,11 +331,13 @@ function commitScrollableDataAttributes(
 }
 
 interface ScrollerContext {
+  autoScroll: boolean;
   handleContentChange: () => void;
   handleResize: () => void;
   observeVisibility: () => void;
   pendingDefaultScrollStore: SnapshotStore<boolean>;
   preserveScrollOnPrependRef: React.MutableRefObject<boolean>;
+  scrollAreaController: ReturnType<typeof createScrollAreaController>;
   scrollToEnd: (options?: MessageScrollerScrollOptions) => boolean;
   scrollToMessage: (messageId: string, options?: MessageScrollerScrollOptions) => boolean;
   scrollToStart: (options?: MessageScrollerScrollOptions) => boolean;
@@ -401,6 +404,7 @@ function useScroller({
   const visibilityObserverRef = React.useRef<IntersectionObserver | null>(null);
   const visibleMessageIdsRef = React.useRef(new Set<string>());
   const handledScrollAnchorsRef = React.useRef(new WeakSet<HTMLElement>());
+  const [scrollAreaController] = React.useState(() => createScrollAreaController());
 
   const [{ pendingDefaultScrollStore, stateStore, visibilityStore }] = React.useState(() => ({
     pendingDefaultScrollStore: createSnapshotStore(
@@ -574,14 +578,21 @@ function useScroller({
       setSpacerHeight(0);
       streamingTurnRef.current = null;
       modeRef.current = autoScrollRef.current ? "following-bottom" : "free-scrolling";
-      scrollTo(maxScrollTop(viewport), {
-        autoscrolling: true,
-        behavior: options?.behavior ?? "auto",
+      updateAutoscrolling(true);
+      scrollAreaController.scrollToEnd({
+        behavior: options?.behavior === "smooth" ? "smooth" : "instant",
       });
+      scheduleStateCommit();
       scheduleVisibilitySync();
       return true;
     },
-    [scheduleVisibilitySync, scrollTo, setSpacerHeight],
+    [
+      scheduleStateCommit,
+      scheduleVisibilitySync,
+      scrollAreaController,
+      setSpacerHeight,
+      updateAutoscrolling,
+    ],
   );
 
   const scrollToElement = React.useCallback(
@@ -956,11 +967,13 @@ function useScroller({
 
   const context = React.useMemo<ScrollerContext>(
     () => ({
+      autoScroll,
       handleContentChange,
       handleResize,
       observeVisibility,
       pendingDefaultScrollStore,
       preserveScrollOnPrependRef,
+      scrollAreaController,
       scrollToEnd,
       scrollToMessage,
       scrollToStart,
@@ -976,11 +989,13 @@ function useScroller({
       visibilityStore,
     }),
     [
+      autoScroll,
       handleContentChange,
       handleResize,
       observeVisibility,
       pendingDefaultScrollStore,
       preserveScrollOnPrependRef,
+      scrollAreaController,
       scrollToEnd,
       scrollToMessage,
       scrollToStart,
@@ -992,6 +1007,7 @@ function useScroller({
       syncAfterScroll,
       unobserveVisibility,
       userScrollIntent,
+      viewportRef,
       visibilityStore,
     ],
   );
@@ -1138,8 +1154,10 @@ export function MessageScrollerViewport({
   ...props
 }: MessageScrollerViewportProps) {
   const {
+    autoScroll,
     handleResize,
     preserveScrollOnPrependRef,
+    scrollAreaController,
     setViewportElement,
     syncAfterScroll,
     userScrollIntent,
@@ -1192,25 +1210,31 @@ export function MessageScrollerViewport({
   }, [handleResize, viewportRef]);
 
   return (
-    <div
-      ref={handleRef}
-      role={role ?? "region"}
-      aria-label={ariaLabel ?? "Messages"}
-      tabIndex={tabIndex ?? 0}
-      data-slot="message-scroller-viewport"
-      data-pending-scroll={pending ? "" : undefined}
-      className={cn(
-        "size-full min-h-0 min-w-0 scroll-fade-b scrollbar-thin scrollbar-gutter-stable overflow-y-auto overscroll-contain contain-content data-autoscrolling:scrollbar-thumb-transparent data-autoscrolling:scrollbar-track-transparent data-pending-scroll:invisible",
-        className,
-      )}
-      onKeyDown={handleKeyDown}
-      onScroll={handleScroll}
-      onTouchMove={handleTouchMove}
-      onWheel={handleWheel}
-      {...props}
+    <ScrollArea
+      controller={scrollAreaController}
+      stickToEnd={autoScroll}
+      className="size-full min-h-0"
     >
-      {children}
-    </div>
+      <ScrollAreaViewport
+        render={<div data-slot="message-scroller-viewport" />}
+        ref={handleRef}
+        role={role ?? "region"}
+        aria-label={ariaLabel ?? "Messages"}
+        tabIndex={tabIndex ?? 0}
+        data-pending-scroll={pending ? "" : undefined}
+        className={cn(
+          "size-full min-h-0 min-w-0 scroll-fade-b scrollbar-thin scrollbar-gutter-stable overflow-y-auto overscroll-contain contain-content data-autoscrolling:scrollbar-thumb-transparent data-autoscrolling:scrollbar-track-transparent data-pending-scroll:invisible",
+          className,
+        )}
+        onKeyDown={handleKeyDown}
+        onScroll={handleScroll}
+        onTouchMove={handleTouchMove}
+        onWheel={handleWheel}
+        {...props}
+      >
+        {children}
+      </ScrollAreaViewport>
+    </ScrollArea>
   );
 }
 
@@ -1342,6 +1366,20 @@ export type MessageScrollerButtonProps = Omit<
   behavior?: ScrollBehavior;
 };
 
+type MessageScrollerButtonBaseProps = {
+  type: NonNullable<React.ButtonHTMLAttributes<HTMLButtonElement>["type"]>;
+  inert: boolean;
+  tabIndex: number | undefined;
+  onClick: (event: React.MouseEvent<HTMLButtonElement>) => void;
+  children: React.ReactNode | ((state: MessageScrollerRenderState) => React.ReactNode);
+  className: string;
+  "data-active": "true" | "false";
+  "data-direction": MessageScrollerButtonDirection;
+  "data-slot": "message-scroller-button";
+  "data-variant": NonNullable<MessageScrollerButtonProps["variant"]>;
+  "data-size": NonNullable<MessageScrollerButtonProps["size"]>;
+};
+
 export function MessageScrollerButton({
   behavior = "smooth",
   className,
@@ -1394,7 +1432,7 @@ export function MessageScrollerButton({
     </>
   );
 
-  const baseProps: Record<string, unknown> = {
+  const baseProps: MessageScrollerButtonBaseProps = {
     type,
     inert: !active,
     tabIndex: active ? tabIndex : -1,

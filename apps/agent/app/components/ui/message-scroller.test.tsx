@@ -60,6 +60,20 @@ for (const key of installedGlobals) {
   this.scrollTop = top;
 };
 
+// jsdom has no layout and no ResizeObserver (the Scroll Area viewport binds one), so a
+// never-firing stub stands in; jsdom's zero geometry means the observer would not change
+// anything anyway. SAFETY: the stub is a plain assignment onto jsdom's missing global; jsdom
+// has no ResizeObserver to replace with, and this prototype's shape is not part of the DOM types.
+if (!("ResizeObserver" in globalThis)) {
+  // SAFETY: ResizeObserver is absent in jsdom; nothing replaces it, and the stub implements
+  // the same public surface the Scroll Area binds.
+  (globalThis as any).ResizeObserver = class ResizeObserverStub {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+}
+
 Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", {
   value: true,
   configurable: true,
