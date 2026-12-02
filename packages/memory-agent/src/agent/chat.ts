@@ -221,7 +221,6 @@ import {
   type RecoveredAttempt,
   restartedSubagentSummary,
   restartNotificationId,
-  ResumeRequest,
   WorkTraceStore,
 } from "../work-trace/store.ts";
 import {
@@ -1643,27 +1642,6 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         return yield* workTrace.finalizeTaskLifecycle(requested.operationId);
       }).pipe(Effect.catchTag("SessionNotFound", unknownSession)),
 
-    /** Queue a server-owned logical resume; the next valid parent binding executes it. */
-    requestTraceResume: (
-      sessionId: string,
-      taskId: string,
-      expectedAttemptId: string,
-      confirmUncertain: boolean,
-    ) =>
-      Effect.gen(function* () {
-        yield* traceShown;
-        yield* sessions.get(sessionId);
-        const result = yield* workTrace.requestResume({
-          sessionId,
-          taskId,
-          expectedAttemptId,
-          confirmUncertain,
-        });
-        return yield* ResumeRequest.$is("queued")(result)
-          ? Effect.succeed(result)
-          : Effect.fail(result);
-      }).pipe(Effect.catchTag("SessionNotFound", unknownSession)),
-
     /**
      * The conversation's trace events after `after`, then a live tail; only wake-up notifications
      * are in memory. The service owner's shutdown ends the stream, and so does its reader stopping.
@@ -2435,7 +2413,6 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           // Before the gate, so a refused repeat is never reviewed or put to the user.
           yield* repeatGuardHook,
           ...gate,
-          children.hook,
           notifications.hookFor(sessionId, runId),
           toldDispatches.hookFor(sessionId, runId),
           yield* recorder.hookFor(answers),

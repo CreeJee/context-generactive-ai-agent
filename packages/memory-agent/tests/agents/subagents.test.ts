@@ -7,7 +7,7 @@ import { PermissionReviews } from "../../src/permissions/reviews.ts";
 import type { PermissionMode } from "../../src/projects/projects.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import { Subagents, subagentThreadId } from "../../src/subagents/subagents.ts";
-import { ResumeRequest, WorkTraceStore } from "../../src/work-trace/store.ts";
+import { WorkTraceStore } from "../../src/work-trace/store.ts";
 import { selectTestModel } from "../support/provider.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 import {
@@ -170,28 +170,6 @@ testAgent({ testProvider: { responder: heldDefaultTurn } })("subagents", (it) =>
         const detail = yield* chat.traceTask(sessionId, trace.task_id);
         expect(detail.attempts.map((attempt) => attempt.chatRunId)).toContain(trace.chat_run_id);
         expect(detail.task.heartbeat).toMatchObject({ state: "idle", step: "Subagent completed" });
-        expect(
-          yield* Effect.flip(
-            chat.requestTraceResume(sessionId, trace.task_id, trace.attempt_id, false),
-          ),
-        ).toEqual(ResumeRequest.blocked({ reason: "task_terminal" }));
-        yield* sqlTransaction(
-          Effect.gen(function* () {
-            yield* sqlRun(
-              "UPDATE agent_run_attempts SET status = 'interrupted' WHERE id = ?",
-              trace.attempt_id,
-            );
-            yield* sqlRun(
-              "UPDATE work_tasks SET status = 'resumable', active_attempt_id = NULL WHERE id = ?",
-              trace.task_id,
-            );
-          }),
-        );
-        expect(
-          yield* chat.requestTraceResume(sessionId, trace.task_id, trace.attempt_id, false),
-        ).toEqual(
-          ResumeRequest.queued({ taskId: trace.task_id, expectedAttemptId: trace.attempt_id }),
-        );
         const first = yield* Stream.runHead(yield* chat.traceStream(sessionId, 0));
         expect(Option.map(first, ({ event }) => event)).toEqual(Option.some("snapshot"));
       }),

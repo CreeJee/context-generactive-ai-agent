@@ -34,7 +34,6 @@ import {
   type LifecycleIntent,
   RedactionState,
   type ResumeBlocker,
-  type ResumeTaskResult,
   RunEventKind,
   TaskStatus,
   type TraceArtifactView,
@@ -104,17 +103,11 @@ const RecoveryRow = Schema.Struct({
   parent_run_id: Schema.String,
   delivery: NotificationDelivery,
 });
-const PendingToolsRow = Schema.Array(Schema.Struct({ tool_call_id: Schema.String }));
 
 /** An attempt's started and unsettled tool calls, as the JSON array of their ids in start order. */
 const pendingToolCallIdsSql = (attempt: string) =>
   `(SELECT json_group_array(p.tool_call_id ORDER BY p.rowid) FROM attempt_pending_tool_calls p
     WHERE p.attempt_id = ${attempt}.id)`;
-const RetryRow = Schema.Struct({
-  id: Schema.String,
-  previous_attempt_id: Schema.String,
-  retry_confirm_uncertain: Schema.Finite,
-});
 const LostAttemptRow = Schema.Struct({
   id: Schema.String,
   task_id: Schema.String,
@@ -269,8 +262,6 @@ const PendingLifecycleRow = Schema.Struct({
 });
 const decodeAttempt = Schema.decodeUnknownEffect(AttemptRow);
 const decodeRecoveryRows = Schema.decodeUnknownEffect(Schema.Array(RecoveryRow));
-const decodePendingTools = Schema.decodeUnknownEffect(PendingToolsRow);
-const decodeRetryRows = Schema.decodeUnknownEffect(Schema.Array(RetryRow));
 const decodeLostAttemptRows = Schema.decodeUnknownEffect(Schema.Array(LostAttemptRow));
 const decodeStringArray = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Array(Schema.String)),
@@ -333,8 +324,6 @@ export type {
 /** What a retry tells the new attempt. The child's own transcript shows what already ran. */
 export interface ResumeContext {
   readonly originalRequest: string;
-  /** Tool calls the previous attempt started and never settled. */
-  readonly uncertainToolCallIds: readonly string[];
 }
 
 export type { ResumeBlocker } from "./contracts.ts";
@@ -348,10 +337,6 @@ export type ResumeClaim = Data.TaggedEnum<{
   blocked: { readonly reason: ResumeBlocker };
 }>;
 export const ResumeClaim = Data.taggedEnum<ResumeClaim>();
-
-/** A user's retry: queued for the next parent run, or why it cannot be. */
-export type ResumeRequest = ResumeTaskResult;
-export const ResumeRequest = Data.taggedEnum<ResumeRequest>();
 
 /** Archiving one settled task directly, without a lifecycle operation. */
 export type TaskArchive = Data.TaggedEnum<{
@@ -620,13 +605,6 @@ const make = Effect.gen(function* () {
       return yield* artifactView(yield* decodeArtifactRow(inserted));
     }).pipe(sql.withTransaction);
 
-  /** Tool calls an attempt started and never settled. A retry must not repeat them unasked. */
-  const pendingToolsOf = (attemptId: string) =>
-    sql`SELECT tool_call_id FROM attempt_pending_tool_calls WHERE attempt_id = ${attemptId}
-      ORDER BY rowid`.pipe(
-      Effect.flatMap(decodePendingTools),
-      Effect.map((rows) => rows.map((row) => row.tool_call_id)),
-    );
   const heartbeatView = (
     state: HeartbeatState | null,
     step: string | null,
@@ -1180,7 +1158,6 @@ const make = Effect.gen(function* () {
     readonly expectedAttemptId: string;
     readonly parentRunId: string;
     readonly parentToolCallId: string;
-    readonly confirmUncertain: boolean;
   }) =>
     Effect.gen(function* () {
       const candidate = yield* first(sql`SELECT t.id, t.origin_session_id, t.agent_id, t.request,
@@ -1206,9 +1183,6 @@ const make = Effect.gen(function* () {
       if (task.status === "completed") return resumeBlocked("task_terminal");
       if (task.previous_attempt_id !== input.expectedAttemptId)
         return resumeBlocked("stale_attempt");
-      const uncertain = yield* pendingToolsOf(task.previous_attempt_id);
-      if (uncertain.length > 0 && !input.confirmUncertain)
-        return resumeBlocked("uncertain_side_effect");
 
       const now = yield* Clock.currentTimeMillis;
       const invocationId = yield* crypto.uuidV4();
@@ -1234,7 +1208,7 @@ const make = Effect.gen(function* () {
           updated_at = ${now}
         WHERE id = ${task.previous_attempt_id}`);
       yield* run(sql`UPDATE work_tasks SET status = 'resuming', active_attempt_id = ${attemptId},
-          retry_requested_at = NULL, retry_confirm_uncertain = 0, updated_at = ${now}
+          updated_at = ${now}
         WHERE id = ${task.id}`);
       const handle: AttemptHandle = {
         id: attemptId,
@@ -1254,7 +1228,7 @@ const make = Effect.gen(function* () {
       return ResumeClaim.started({
         handle,
         agentId: task.agent_id,
-        context: { originalRequest: task.request, uncertainToolCallIds: uncertain },
+        context: { originalRequest: task.request },
       });
     }).pipe(sql.withTransaction);
 
@@ -1792,102 +1766,6 @@ const make = Effect.gen(function* () {
       return TaskArchive.archived({ taskId });
     }).pipe(sql.withTransaction);
 
-  /**
-   * Mark a user-requested retry on its task. Execution waits for the next valid parent run so the
-   * child receives the current model, project tools, permission policy and abort ownership.
-   */
-  const requestResume = (input: {
-    readonly sessionId: string;
-    readonly taskId: string;
-    readonly expectedAttemptId: string;
-    readonly confirmUncertain: boolean;
-  }) =>
-    Effect.gen(function* () {
-      const candidate = yield* first(sql`SELECT t.id, t.origin_session_id, t.agent_id, t.request,
-          t.status, t.active_attempt_id, t.archived_at, t.delete_requested_at, t.deleted_at,
-          a.id AS previous_attempt_id, a.attempt_number AS previous_attempt_number,
-          a.status AS previous_status, a.thread_id,
-          (SELECT s.archived_at FROM sessions s WHERE s.id = t.origin_session_id)
-            AS origin_archived_at
-        FROM work_tasks t
-        JOIN agent_run_attempts a ON a.task_id = t.id
-        WHERE t.id = ${input.taskId} AND t.origin_session_id = ${input.sessionId}
-        ORDER BY a.attempt_number DESC LIMIT 1`);
-      const blocked = (reason: ResumeBlocker): ResumeRequest => ResumeRequest.blocked({ reason });
-      if (!isTruthy(candidate)) return blocked("task_not_found");
-      const task = yield* decodeResumeTask(candidate);
-      if (task.deleted_at !== null || task.delete_requested_at !== null)
-        return blocked("task_deleted");
-      if (task.archived_at !== null) return blocked("task_archived");
-      if (task.origin_session_id === null) return blocked("origin_deleted");
-      if (task.origin_archived_at !== null) return blocked("origin_archived");
-      if (task.agent_id === null) return blocked("agent_deleted");
-      if (isTruthy(task.active_attempt_id)) return blocked("attempt_alive");
-      if (task.status === "completed") return blocked("task_terminal");
-      if (task.previous_attempt_id !== input.expectedAttemptId) return blocked("stale_attempt");
-      if ((yield* pendingToolsOf(task.previous_attempt_id)).length > 0 && !input.confirmUncertain)
-        return blocked("uncertain_side_effect");
-
-      const now = yield* Clock.currentTimeMillis;
-      yield* run(sql`UPDATE work_tasks SET retry_requested_at = ${now},
-          retry_confirm_uncertain = ${input.confirmUncertain ? 1 : 0}, updated_at = ${now}
-        WHERE id = ${task.id}`);
-      return ResumeRequest.queued({ taskId: task.id, expectedAttemptId: task.previous_attempt_id });
-    }).pipe(sql.withTransaction);
-
-  /**
-   * Claims the retries the user asked for in this session for one parent run. A retry that can no
-   * longer start is cleared and reported to the parent instead of waiting forever.
-   */
-  const claimRetries = (sessionId: string, parentRunId: string) =>
-    Effect.gen(function* () {
-      const requested = yield* decodeRetryRows(
-        yield* sql`SELECT t.id, a.id AS previous_attempt_id, t.retry_confirm_uncertain
-          FROM work_tasks t JOIN agent_run_attempts a ON a.id =
-            (SELECT latest.id FROM agent_run_attempts latest
-             WHERE latest.task_id = t.id ORDER BY latest.attempt_number DESC LIMIT 1)
-          WHERE t.origin_session_id = ${sessionId} AND t.retry_requested_at IS NOT NULL
-          ORDER BY t.retry_requested_at, t.id`,
-      );
-      // Each retry is taken off its task before it starts, so a second claim skips it.
-      const claims = yield* Effect.forEach(requested, (task) =>
-        Effect.when(
-          claimResume({
-            sessionId,
-            taskId: task.id,
-            expectedAttemptId: task.previous_attempt_id,
-            parentRunId,
-            parentToolCallId: `retry:${task.previous_attempt_id}`,
-            confirmUncertain: task.retry_confirm_uncertain === 1,
-          }).pipe(
-            Effect.flatMap((claim) =>
-              ResumeClaim.$match(claim, {
-                // Spelled out so the claim keeps its type; a bare generic loses it.
-                started: (started) => Effect.succeedSome(started),
-                blocked: ({ reason }) =>
-                  Effect.as(
-                    notifyParent({
-                      taskId: task.id,
-                      kind: "resume_blocked",
-                      summary: `Requested retry could not start: ${reason}`,
-                      idempotencyKey: `retry:${task.previous_attempt_id}:blocked`,
-                      payload: { reason },
-                    }),
-                    Option.none(),
-                  ),
-              }),
-            ),
-          ),
-          Effect.map(
-            run(sql`UPDATE work_tasks SET retry_requested_at = NULL
-              WHERE id = ${task.id} AND retry_requested_at IS NOT NULL`),
-            (acquired) => acquired.changes === 1,
-          ),
-        ),
-      );
-      return EffectArray.getSomes(claims.map(Option.flatten));
-    }).pipe(sql.withTransaction);
-
   const events = (sessionId: string, afterCursor = 0, limit = 200) =>
     sql`SELECT seq AS cursor, id, origin_session_id, task_id, invocation_id, attempt_id,
         attempt_sequence, kind, visibility, redaction, summary, payload, occurred_at
@@ -2048,7 +1926,6 @@ const make = Effect.gen(function* () {
     taskTree,
     taskDetail,
     claimResume,
-    requestResume,
     requestSessionLifecycle,
     finalizeSessionLifecycle,
     requestTaskLifecycle,
@@ -2056,7 +1933,6 @@ const make = Effect.gen(function* () {
     pendingSessionDeletes,
     recoverLifecycleOperations,
     archiveTask,
-    claimRetries,
     events,
     snapshot,
     latestCursor,

@@ -20,13 +20,6 @@ export const TraceApiHandlers = HttpApiBuilder.group(
       sessionTask: ({ params: { session, task } }) => refusalsOnly(chat.traceTask(session, task)),
       changeTask: ({ params: { session, task }, payload }) =>
         Effect.gen(function* () {
-          if (payload.intent === "resume")
-            return yield* chat.requestTraceResume(
-              session,
-              task,
-              payload.expectedAttemptId,
-              payload.confirmUncertain ?? false,
-            );
           return yield* chat.lifecycleTraceTask(
             session,
             task,

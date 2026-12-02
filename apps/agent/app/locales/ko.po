@@ -1751,10 +1751,6 @@ msgstr "끝난 카드와 merge 전 Goal 브랜치를 고치지 않고 판정만 
 msgid "끝남"
 msgstr "끝남"
 
-#: app/entry/chat/message.tsx
-msgid "끝났는지 알 수 없는 도구 실행이 있습니다. 다시 시도하면 같은 변경이 두 번 일어날 수 있으니 먼저 확인해 주십시오."
-msgstr "끝났는지 알 수 없는 도구 실행이 있습니다. 다시 시도하면 같은 변경이 두 번 일어날 수 있으니 먼저 확인해 주십시오."
-
 #. Queue row state: the message interrupts the answer
 #. Shortcut hint: the keys interrupt the answer
 #: app/entry/chat/composer-status.tsx
@@ -1895,9 +1891,7 @@ msgstr "다시 불러도 같음"
 #. Button that loads a list or settings section again after it failed to load
 #. Button that loads the conversation again after it failed to load
 #. Button that queues the failed statements for interpretation again
-#. Button that reruns a subagent task as a new attempt
 #: app/entry/chat/chat-history.tsx
-#: app/entry/chat/message.tsx
 #: app/entry/settings/pages/failed-interpretations.tsx
 #: app/entry/shared/load-failed.tsx
 msgid "다시 시도"
@@ -1909,19 +1903,6 @@ msgstr "다시 시도"
 #: app/entry/chat/work-trace-panel.tsx
 msgid "다시 시도 가능"
 msgstr "다시 시도 가능"
-
-#. Retry button after the retry was queued
-#: app/entry/chat/message.tsx
-msgid "다시 시도 요청됨"
-msgstr "다시 시도 요청됨"
-
-#: app/entry/chat/chat-panel.tsx
-msgid "다시 시도 요청을 저장하지 못했습니다."
-msgstr "다시 시도 요청을 저장하지 못했습니다."
-
-#: app/entry/chat/chat-panel.tsx
-msgid "다시 시도 요청을 저장했습니다. 다음 실행에서 이 작업을 새로 시작합니다."
-msgstr "다시 시도 요청을 저장했습니다. 다음 실행에서 이 작업을 새로 시작합니다."
 
 #. Status badge of a task in Work Trace
 #: app/entry/chat/work-trace-panel.tsx
@@ -3933,8 +3914,8 @@ msgid "실행이 멈추기를 기다리고 있습니다. 아직 대화를 바꾸
 msgstr "실행이 멈추기를 기다리고 있습니다. 아직 대화를 바꾸지 않았습니다."
 
 #: app/entry/chat/message.tsx
-msgid "실행이 중단됐습니다. 이 작업을 새로 다시 시도할 수 있습니다."
-msgstr "실행이 중단됐습니다. 이 작업을 새로 다시 시도할 수 있습니다."
+msgid "실행이 중단됐습니다."
+msgstr "실행이 중단됐습니다."
 
 #: app/entry/settings/pages/kanban.tsx
 msgid "실행자 모델"
@@ -4423,9 +4404,7 @@ msgid "요청 번호가 다른 대화의 요청과 겹쳤습니다. 다시 보�
 msgstr "요청 번호가 다른 대화의 요청과 겹쳤습니다. 다시 보내 주십시오."
 
 #. Badge on a card: a move request is on its way to the server
-#. Retry button while the retry request is being sent
 #: app/entry/chat/board/card-face.tsx
-#: app/entry/chat/message.tsx
 msgid "요청 중"
 msgstr "요청 중"
 
@@ -4520,10 +4499,6 @@ msgstr "위험 높음"
 #: app/entry/chat/board/card-face.tsx
 msgid "위험 보통"
 msgstr "위험 보통"
-
-#: app/entry/chat/message.tsx
-msgid "위험 확인 후 다시 시도"
-msgstr "위험 확인 후 다시 시도"
 
 #: app/entry/chat/chat-approvals.tsx
 msgid "응답 다시 보내기"
@@ -4672,14 +4647,6 @@ msgstr "이 이미지 요청은 대화가 아닌 이미지 생성으로 보내 �
 #: app/entry/navigation/sidebar.tsx
 msgid "이 작업 위치의 대화가 없습니다."
 msgstr "이 작업 위치의 대화가 없습니다."
-
-#: app/entry/chat/chat-panel.tsx
-msgid "이 작업은 이미 실행 중입니다."
-msgstr "이 작업은 이미 실행 중입니다."
-
-#: app/entry/chat/chat-panel.tsx
-msgid "이 작업은 지금 다시 시도할 수 없습니다."
-msgstr "이 작업은 지금 다시 시도할 수 없습니다."
 
 #: app/entry/chat/message.tsx
 msgid "이 작업의 기록을 삭제할까요?"
@@ -5134,10 +5101,6 @@ msgstr "작업 기록을 준비하는 중"
 #: app/entry/settings/pages/improvements.tsx
 msgid "작업 명세 문서 보기"
 msgstr "작업 명세 문서 보기"
-
-#: app/entry/chat/chat-panel.tsx
-msgid "작업 상태가 바뀌었습니다. 최신 Work Trace를 확인해 주십시오."
-msgstr "작업 상태가 바뀌었습니다. 최신 Work Trace를 확인해 주십시오."
 
 #: app/entry/chat/chat-panel.tsx
 msgid "작업 원본을 삭제하지 못했습니다."
@@ -5730,10 +5693,6 @@ msgstr "최대 출력 토큰"
 #: app/entry/navigation/compatible-accounts.tsx
 msgid "최대 출력 토큰 제한"
 msgstr "최대 출력 토큰 제한"
-
-#: app/entry/chat/message.tsx
-msgid "최신 상태에서 다시 시도할 수 없습니다."
-msgstr "최신 상태에서 다시 시도할 수 없습니다."
 
 #: app/entry/chat/chat-approvals.tsx
 msgid "최신 요청 불러오기"

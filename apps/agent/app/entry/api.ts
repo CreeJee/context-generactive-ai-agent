@@ -32,7 +32,6 @@ import {
   type ProjectSettings,
   type ProviderAuthState as ProviderAuthStateCase,
   type RecallSettings,
-  ResumeTaskResult,
   type ScanCommand as ScanCommandCase,
   Session,
   type SessionChange as SessionChangeCase,
@@ -303,8 +302,6 @@ const ErrorBody = Schema.Struct({
 });
 const decodeErrorBody = Schema.decodeUnknownOption(ErrorBody);
 type ErrorBody = typeof ErrorBody.Type;
-/** A task's retry: queued for the next parent run, or why it cannot be. */
-export { ResumeTaskResult };
 /** A task's or conversation's archive, restore or delete: done, waiting, or blocked. */
 export const ArchiveTaskResult = LifecycleResult;
 export type ArchiveTaskResult = LifecycleResult;
@@ -914,24 +911,6 @@ export const api = {
     appCall((client) => client.trace.sessionTree({ params: { session } })),
   workTraceTask: (session: string, task: string) =>
     appCall((client) => client.trace.sessionTask({ params: { session, task } })),
-  resumeWorkTraceTask: (
-    session: string,
-    task: string,
-    expectedAttemptId: string,
-    confirmUncertain = false,
-  ) =>
-    appCall((client) =>
-      client.trace
-        .changeTask({
-          params: { session, task },
-          payload: { intent: "resume", expectedAttemptId, confirmUncertain },
-        })
-        .pipe(
-          // A safety refusal is an expected action result, not a transport failure.
-          Effect.catchTag("blocked", Effect.succeed),
-          Effect.filterOrFail(Schema.is(ResumeTaskResult), unexpectedAnswer),
-        ),
-    ),
   archiveWorkTraceTask: (session: string, task: string) =>
     changeTraceTask(session, task, "archive"),
   deleteWorkTraceTask: (session: string, task: string) => changeTraceTask(session, task, "delete"),

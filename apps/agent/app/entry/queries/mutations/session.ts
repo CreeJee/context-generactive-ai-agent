@@ -209,25 +209,6 @@ function useTraceInvalidation(projectId: string, sessionId: string) {
     client.invalidateQueries({ queryKey: sessionQueries.trace(projectId, sessionId).queryKey });
 }
 
-export const useResumeTraceTaskMutation: {
-  (sessionId: string): (projectId: string) => ReturnType<typeof useResumeTraceTaskMutationBody>;
-} & typeof useResumeTraceTaskMutationBody = EffectFunction.dual(2, useResumeTraceTaskMutationBody);
-function useResumeTraceTaskMutationBody(projectId: string, sessionId: string) {
-  const invalidate = useTraceInvalidation(projectId, sessionId);
-  return useMutation({
-    mutationFn: ({
-      taskId,
-      attemptId,
-      confirmUncertain,
-    }: {
-      taskId: string;
-      attemptId: string;
-      confirmUncertain: boolean;
-    }) => api.resumeWorkTraceTask(sessionId, taskId, attemptId, confirmUncertain),
-    onSuccess: invalidate,
-  });
-}
-
 export const useArchiveTraceTaskMutation: {
   (sessionId: string): (projectId: string) => ReturnType<typeof useArchiveTraceTaskMutationBody>;
 } & typeof useArchiveTraceTaskMutationBody = EffectFunction.dual(

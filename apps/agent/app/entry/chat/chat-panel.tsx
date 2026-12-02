@@ -50,7 +50,6 @@ import {
   QueueEdit,
   QueueItemState,
   type QueuedMessage,
-  ResumeTaskResult,
   type UserMessageDelivery,
   type WorkflowState,
 } from "../api";
@@ -65,7 +64,6 @@ import {
   DeleteActionResult,
   DeliveredMessageView,
   MessageView,
-  ResumeActionResult,
 } from "./message";
 import { AddOutcome, isTakenIn, useMessageQueue } from "../session/message-queue";
 import { SubagentPanel } from "./subagent-panel";
@@ -83,7 +81,6 @@ import {
   useArchiveTraceTaskMutation,
   useCompactSessionMutation,
   useDeleteTraceTaskMutation,
-  useResumeTraceTaskMutation,
 } from "../queries/mutations/session";
 import { useKanbanQuery, useWaitingNotificationsQuery } from "../queries/session";
 import { BoardTally, OpenBoardButton, WorkflowBoard } from "./board-panel";
@@ -340,7 +337,6 @@ function ChatPanel({
   const kanbanRunning = useKanbanQuery(projectId, sessionId).data?.active === true;
   // `mutateAsync` is the same function on every render, so the task actions built on it keep their
   // identity and a message renders again only for a change of its own.
-  const { mutateAsync: resumeTrace } = useResumeTraceTaskMutation(projectId, sessionId);
   const { mutateAsync: archiveTrace } = useArchiveTraceTaskMutation(projectId, sessionId);
   const { mutateAsync: deleteTrace } = useDeleteTraceTaskMutation(projectId, sessionId);
   const compactMutation = useCompactSessionMutation(projectId, sessionId);
@@ -585,51 +581,6 @@ function ChatPanel({
           setNotice(problem(t`답변을 멈추지 못했습니다. 다시 시도해 주십시오.`));
       }),
     );
-
-  // Promise/async-iterator boundary for the native SDK caller; domain Effects run in the caller runtime.
-  const resumeTask = useCallback(
-    (task: TraceTaskView, confirmUncertain: boolean) =>
-      runUiEffect(
-        Effect.gen(function* () {
-          const attemptId = task.latestAttemptId;
-          if (!isTruthy(attemptId)) return ResumeActionResult.failed();
-          return yield* Effect.gen(function* () {
-            const result = yield* uiPromise(() =>
-              resumeTrace({
-                taskId: task.id,
-                attemptId,
-                confirmUncertain,
-              }),
-            );
-            if (ResumeTaskResult.guards.queued(result)) {
-              setNotice(
-                done(t`다시 시도 요청을 저장했습니다. 다음 실행에서 이 작업을 새로 시작합니다.`),
-              );
-              return ResumeActionResult.queued();
-            }
-            if (result.reason !== "uncertain_side_effect")
-              setNotice(
-                problem(
-                  result.reason === "stale_attempt"
-                    ? t`작업 상태가 바뀌었습니다. 최신 Work Trace를 확인해 주십시오.`
-                    : result.reason === "attempt_alive"
-                      ? t`이 작업은 이미 실행 중입니다.`
-                      : t`이 작업은 지금 다시 시도할 수 없습니다.`,
-                ),
-              );
-            return ResumeActionResult.blocked({ reason: result.reason });
-          }).pipe(
-            Effect.catchTag("UnknownError", () =>
-              Effect.sync(() => {
-                setNotice(problem(t`다시 시도 요청을 저장하지 못했습니다.`));
-                return ResumeActionResult.failed();
-              }),
-            ),
-          );
-        }),
-      ),
-    [resumeTrace, t],
-  );
 
   // Promise/async-iterator boundary for the native SDK caller; domain Effects run in the caller runtime.
   const archiveTask = useCallback(
@@ -1027,7 +978,6 @@ function ChatPanel({
               awaitingApproval={awaitingApproval}
               tasks={workTrace.tasks}
               traceConnection={workTrace.connection}
-              onResumeTask={resumeTask}
               onArchiveTask={archiveTask}
               onDeleteTask={deleteTask}
             />

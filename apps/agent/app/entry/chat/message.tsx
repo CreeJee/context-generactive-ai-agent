@@ -415,12 +415,6 @@ function taskStatus(task: TraceTaskView) {
   }
 }
 
-export type ResumeActionResult = Data.TaggedEnum<{
-  queued: {};
-  blocked: { readonly reason: string };
-  failed: {};
-}>;
-export const ResumeActionResult = Data.taggedEnum<ResumeActionResult>();
 export type ArchiveActionResult = Data.TaggedEnum<{
   archived: {};
   blocked: { readonly reason: string };
@@ -433,14 +427,6 @@ export type DeleteActionResult = Data.TaggedEnum<{
   failed: {};
 }>;
 export const DeleteActionResult = Data.taggedEnum<DeleteActionResult>();
-/** A subagent task that ended without completing can be rerun as a new attempt. */
-const retryableTaskStatuses: readonly TraceTaskView["status"][] = [
-  "blocked",
-  "interrupted",
-  "resumable",
-  "failed",
-  "cancelled",
-];
 const archivableTaskStatuses: readonly TraceTaskView["status"][] = [
   "queued",
   "running",
@@ -457,13 +443,11 @@ const archivableTaskStatuses: readonly TraceTaskView["status"][] = [
 const TaskSummaryCard = memo(function TaskSummaryCard({
   task,
   connection,
-  onResume,
   onArchive,
   onDelete,
 }: {
   task: TraceTaskView;
   connection: TraceConnection;
-  onResume: (task: TraceTaskView, confirmUncertain: boolean) => Promise<ResumeActionResult>;
   onArchive: (task: TraceTaskView) => Promise<ArchiveActionResult>;
   onDelete: (task: TraceTaskView) => Promise<DeleteActionResult>;
 }) {
@@ -471,23 +455,6 @@ const TaskSummaryCard = memo(function TaskSummaryCard({
   const { title } = task;
   const status = taskStatus(task);
   const active = activeTaskStatuses.includes(task.status);
-  const [resumeState, setResumeState] = useState<
-    "idle" | "requesting" | "confirm-uncertain" | "queued" | "failed"
-  >("idle");
-  // Promise/async-iterator boundary for the native SDK caller; domain Effects run in the caller runtime.
-  const resume = (confirmUncertain: boolean) =>
-    runUiEffect(
-      Effect.gen(function* () {
-        setResumeState("requesting");
-        const result = yield* uiPromise(() => onResume(task, confirmUncertain));
-        ResumeActionResult.$match(result, {
-          queued: () => setResumeState("queued"),
-          blocked: ({ reason }) =>
-            setResumeState(reason === "uncertain_side_effect" ? "confirm-uncertain" : "failed"),
-          failed: () => setResumeState("failed"),
-        });
-      }),
-    );
   const [archiveState, setArchiveState] = useState<"idle" | "requesting" | "failed">("idle");
   // Promise/async-iterator boundary for the native SDK caller; domain Effects run in the caller runtime.
   const archive = () =>
@@ -549,46 +516,10 @@ const TaskSummaryCard = memo(function TaskSummaryCard({
       )}
       {task.status === "resumable" && (
         <p className="mt-1 text-xs text-destructive">
-          <Trans>실행이 중단됐습니다. 이 작업을 새로 다시 시도할 수 있습니다.</Trans>
-        </p>
-      )}
-      {resumeState === "confirm-uncertain" && (
-        <p className="mt-1 text-xs text-destructive">
-          <Trans>
-            끝났는지 알 수 없는 도구 실행이 있습니다. 다시 시도하면 같은 변경이 두 번 일어날 수
-            있으니 먼저 확인해 주십시오.
-          </Trans>
-        </p>
-      )}
-      {resumeState === "failed" && (
-        <p className="mt-1 text-xs text-destructive">
-          <Trans>최신 상태에서 다시 시도할 수 없습니다.</Trans>
+          <Trans>실행이 중단됐습니다.</Trans>
         </p>
       )}
       <div className="mt-2 flex items-center justify-end gap-1">
-        {retryableTaskStatuses.includes(task.status) &&
-          task.agentId !== null &&
-          task.latestAttemptId && (
-            <Button
-              type="button"
-              size="sm"
-              variant={resumeState === "confirm-uncertain" ? "destructive" : "outline"}
-              disabled={resumeState === "requesting" || resumeState === "queued"}
-              onClick={() => void resume(resumeState === "confirm-uncertain")}
-            >
-              {resumeState === "requesting" ? (
-                <Trans comment="Retry button while the retry request is being sent">요청 중</Trans>
-              ) : resumeState === "queued" ? (
-                <Trans comment="Retry button after the retry was queued">다시 시도 요청됨</Trans>
-              ) : resumeState === "confirm-uncertain" ? (
-                <Trans>위험 확인 후 다시 시도</Trans>
-              ) : (
-                <Trans comment="Button that reruns a subagent task as a new attempt">
-                  다시 시도
-                </Trans>
-              )}
-            </Button>
-          )}
         {archivableTaskStatuses.includes(task.status) && (
           <Button
             type="button"
@@ -665,7 +596,6 @@ function ToolCallView({
   awaitingApproval,
   task,
   traceConnection,
-  onResumeTask,
   onArchiveTask,
   onDeleteTask,
 }: {
@@ -674,7 +604,6 @@ function ToolCallView({
   awaitingApproval: boolean;
   task: TraceTaskView | undefined;
   traceConnection: TraceConnection;
-  onResumeTask: (task: TraceTaskView, confirmUncertain: boolean) => Promise<ResumeActionResult>;
   onArchiveTask: (task: TraceTaskView) => Promise<ArchiveActionResult>;
   onDeleteTask: (task: TraceTaskView) => Promise<DeleteActionResult>;
 }) {
@@ -685,7 +614,6 @@ function ToolCallView({
         <TaskSummaryCard
           task={task}
           connection={traceConnection}
-          onResume={onResumeTask}
           onArchive={onArchiveTask}
           onDelete={onDeleteTask}
         />
@@ -768,7 +696,6 @@ type MessageViewProps = {
   awaitingApproval: readonly string[];
   tasks: readonly TraceTaskView[];
   traceConnection: TraceConnection;
-  onResumeTask: (task: TraceTaskView, confirmUncertain: boolean) => Promise<ResumeActionResult>;
   onArchiveTask: (task: TraceTaskView) => Promise<ArchiveActionResult>;
   onDeleteTask: (task: TraceTaskView) => Promise<DeleteActionResult>;
 };
@@ -781,7 +708,6 @@ const sameMessageView = (previous: MessageViewProps, next: MessageViewProps) =>
   previous.message === next.message &&
   previous.streaming === next.streaming &&
   previous.traceConnection === next.traceConnection &&
-  previous.onResumeTask === next.onResumeTask &&
   previous.onArchiveTask === next.onArchiveTask &&
   previous.onDeleteTask === next.onDeleteTask &&
   next.message.parts.every(
@@ -843,7 +769,6 @@ export const MessageView = memo(function MessageView({
   awaitingApproval,
   tasks,
   traceConnection,
-  onResumeTask,
   onArchiveTask,
   onDeleteTask,
 }: MessageViewProps) {
@@ -925,7 +850,6 @@ export const MessageView = memo(function MessageView({
           awaitingApproval={awaitingApproval.includes(part.id)}
           task={taskForToolCall(tasks, part.id)}
           traceConnection={traceConnection}
-          onResumeTask={onResumeTask}
           onArchiveTask={onArchiveTask}
           onDeleteTask={onDeleteTask}
         />
