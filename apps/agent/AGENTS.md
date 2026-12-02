@@ -4,12 +4,23 @@
 
 ## Used Libraries
 
-- UI & style: tailwind, cn, cva, shadcn
+- UI & style: tailwind, cn, cva, shadcn, @ui-sdk/react·@ui-sdk/core (0.1.0-beta.23, exact pin)
 - AI: Effect AI (`effect/ai`), 채팅은 `memory-agent/chat-api`의 Effect `HttpApi`
 - Router: React Router Framework mode
 
 lint와 format은 vite+ 가이드라인을 따르세요.
-UI는 shadcn으로만 구현하고, 필요한 컴포넌트는 shadcn mcp로 추가하세요.
+UI는 기본적으로 shadcn 흐름을 유지하고, 필요한 컴포넌트는 shadcn mcp로 추가하세요. 단, 채팅 도메인 재구현 컴포넌트는 이 지침을 따른다.
+
+## ui-sdk 기반 재구현 컴포넌트(채팅 도메인 5개) — 전면 전환이 아니다
+
+shadcn→ui-sdk 전환은 아직 전체 전환이 아니라, 1:1 대응이 없는 채팅 도메인 컴포넌트 5개(message, bubble, trace, code-block, message-scroller)에 한정된 이 시점의 지침이다. 나머지 UI(1:1 대응 22개, 부분 대응 6개, 레이아웃·장식 10개)는 shadcn 흐름을 그대로 유지하며, 이 지침은 그 컴포넌트에는 적용하지 않는다.
+
+재구현 컴포넌트는 @ui-sdk/react·@ui-sdk/core 기반으로 다시 만든다.
+
+- ui-sdk 스킬은 `.agents/skills/ui-sdk/SKILL.md`와 그 references 8종을 참고하고, 실제 API는 설치된 버전의 문서(`node_modules/@ui-sdk/react/docs/llms.txt` 등)를 따른다. 코드는 엔트리(`@ui-sdk/react/<component>`)에서 임포트하며 `@ui-sdk/core/internal/*`을 직접 임포트하지 않는다.
+- 기존 동작과 data-slot 관례·README Invariants의 컴포넌트 간 의존 방향(README.md의 Invariants 절)은 유지한다.
+- 재구현 공개 API가 바뀌면 docs/decisions.md에 날짜와 함께 기록하고 사용자에게 보고한다.
+- 기존 저장소 규칙을 유지한다: Tailwind 임의 값 금지(app.css 토큰과 README의 기존 치환 표 따름, no-arbitrary-values), 테스트는 타입으로 확인되지 않는 동작만 추가한다.
 
 ## 서버 측 코드: Effect-First
 

@@ -6430,3 +6430,61 @@
 - turbovec에 넣지 않고 따로 둔다. turbovec은 Lindera 사전을 넣어 빌드하는 무거운 벡터 색인 모듈이다.
 - addon을 불러오지 못하거나 복사가 실패하면 `fs.copy`로 통째로 복사한다. 실행 파일은 addon이 없으면 패키징을
   멈춘다.
+
+## @ui-sdk를 도메인 5개 재구현의 기준으로 고정한다 (2026-12-01)
+
+- apps/agent는 @ui-sdk/react·@ui-sdk/core를 설치 시점 최신 베타(0.1.0-beta.23)로 정확한 버전 pin한다. 캐럿·틸드 없이 apps/agent/package.json에 기록하고 catalog에는 넣지 않는다. 나머지 의존성은 기존 catalog 흐름을 그대로 유지한다.
+- @ui-sdk/react는 react·react-dom·@types/react(>=19.2.10) peer를 요구한다. @types/react는 optional peer라 apps/agent의 @types/react catalog 버전으로 충분하다.
+- @ui-sdk/react/package.json의 @ui-sdk/core peer는 ^0.1.0-beta.23이라 같은 버전으로 설치한다. 스킬과 설치된 문서(docs/llms.txt 등)는 설치 시점의 @ui-sdk/* 안에서 읽는다. vercel-labs/ui의 packages/core/skills/ui-sdk(SKILL.md + references 8종)는 .agents/skills/ui-sdk에 복사해 시작 지점으로 둔다. 설치된 @ui-sdk/core가 동봉한 agent skill은 승인 대기 상태로 두었다(리뷰 없이 승인하지 않는다).
+- AGENTS.md(apps/agent)의 UI 지침은 shadcn 흐름을 기본으로 유지하되, 채팅 도메인 재구현 컴포넌트 5개(message, bubble, trace, code-block, message-scroller)만 ui-sdk 기반으로 다시 만든다는 지침을 추가한다. 전면 전환이 아니다. 나머지 UI(1:1 대응 22개, 부분 대응 6개, 레이아웃·장식 10개)는 shadcn을 그대로 둔다. 기존 저장소 규칙(no-arbitrary-values, 타입으로 확인되지 않는 테스트만)은 유지한다.
+- 재구현 컴포넌트의 공개 API 변경은 이 결정과 별도로 날짜와 함께 기록한다.
+
+## 채팅 도메인 5개 컴포넌트의 ui-sdk 경로 결정 (2026-12-01)
+
+아래는 .agents/skills/ui-sdk/references/build-interface.md(선택표)와 create-component.md(behaviors 카탈로그·patterns), 그리고 설치된 0.1.0-beta.23 문서(node_modules/@ui-sdk/react/docs/components/*.md, llms.txt)를 각 구현과 대조해 정한 경로다. 지금은 경로 결정만 기록하고, 구현 과정에서 바뀌는 공개 API는 별개의 날짜와 함께 기록한다.
+
+### message (apps/agent/app/components/ui/message.tsx, 2026-12-01)
+
+- 경로: (b) 자작 유지 + ui-sdk 관례 이식. @ui-sdk/core 프리미티브는 만들지 않는다.
+- 근거: 선택표(build-interface.md)의 어느 행도 message를 다루지 않는다. create-component.md의 behaviors 카탈로그(createRovingFocus, createListbox, createGridFocus, createCellRange, createSelection, createTypeahead, createInputHistory, createFocusRecovery, bindPanel, announce, createReorder, bindScrollPicker, bindDrag, createPopup + popupState·popupTrigger·popupContent, elements, selects, isRTL, idPart, text-match, date, createTreeCollection)는 전부 상태·키보드·포커스 동작을 다루고, message.tsx는 data-slot을 달린 div 파트(MessageGroup, Message, MessageAvatar, MessageContent, MessageHeader, MessageFooter)뿐이라 조립할 동작이 없다. patterns.md도 레이아웃 패턴을 다루지 않는다.
+- 유지 동작: data-slot 관례(message-group, message, message-avatar, message-content, message-header, message-footer), `align="end"` 시 `data-align="end"` + flex-row-reverse + `group-data-[align=end]/message:*:data-slot:self-end`, ghost variant의 px-0(`group-has-data-[variant=ghost]/message:px-0`), MessageContent의 wrap-break-word, `data-align` 속성 전파.
+- API 변경 예상: 없음. 파트 경로와 props는 그대로다. 이식은 ui-sdk 관례(build-interface.md §5 "Every part has data-slot")를 data-slot 이름으로 그대로 지키는 것이다.
+- 참고: 선택표에는 "A user's image with a fallback | Avatar" 행(llms.txt의 아바타 엔트리, components/avatar.md "Show an image with a fallback while it loads or if it fails")이 있지만, message.tsx는 현재 이미지를 자체적으로 넣지 않고 MessageAvatar는 앱 코드에서 호출되지도 않는다(2026-12-01 기준 조사). 이미지를 도입할 때 Avatar 검토는 별도 결정으로 남긴다.
+
+### bubble (apps/agent/app/components/ui/bubble.tsx, 2026-12-01)
+
+- 경로: (b) 자작 유지 + ui-sdk 관례 이식.
+- 근거: 선택표에 bubble 행이 없다. 설치된 llms.txt 카탈로그에도 bubble·feed 계열 엔트리가 없다. create-component behaviors도 해당이 없다. bubble.tsx는 7 variant cva + align + BubbleContent(useRender) + BubbleReactions 레이아웃이다.
+- 유지 동작: variant 7개(default/secondary/muted/tinted/outline/ghost/destructive), 색은 안쪽 BubbleContent에 입히는 구조(루트는 `*:data-[slot=bubble-content]:bg-*`, `[&>[data-slot=bubble-content]:is(button,a):hover]:bg-*`), data-slot(bubble-group, bubble, bubble-content, bubble-reactions)과 data-variant·data-align·data-side, BubbleContent의 `render`를 통한 태그 교체, BubbleReactions의 절대 배지 배치(top/bottom + start/end, ring-2 ring-card).
+- API 변경 예상: 없음. BubbleContent의 현재 `useRender`(@base-ui/react/use-render)는 ui-sdk 관례의 `render` prop(build-interface.md §2 "Use render to change a part's element") 형태로 이식할 수 있으나, 현재 앱 코드는 render를 넘기지 않는다.
+- 구현 기록(2026-12-01): 구현 중 하나의 공개 API 변화가 실측됐고 기록한다 — BubbleContent는 `@ui-sdk/react/primitive`의 `renderElement`로 이식됐으며, 이 구조에서는 `render` 함수가 Base UI `useRender`가 넘긴 `{ slot: "bubble-content" }` 대신 `{}`(빈 state, renderElement에 state를 넘기지 않으므로 기본값)를 받는다. 실측(bubble.test.tsx의 `render` 교체 테스트가 통과하는 것)으로 확인했으며, 현재 앱 코드는 render를 함수형으로 넘기지 않아 관측 가능한 공개 API는 유지된다(태그 교체·data-slot·className merge는 유지). `className`의 함수형 형태도 같은 state에서 동작한다.
+- 참고: BubbleReactions는 절대 배지 레이아웃이라 ui-sdk 카탈로그에도 대응 행이 없다(Avatar 행은 이미지 폴백이고 반응 배지는 성격이 다르다).
+
+### trace (apps/agent/app/components/ui/trace.tsx, 2026-12-01)
+
+- 경로: (b) 자작 유지 + ui-sdk 관례 이식. 접기 동작은 1:1 대응 22개인 Collapsible(~/components/ui/collapsible)을 그대로 쓴다.
+- 근거: 선택표의 "Show a trace or request timings on a time axis | Waterfall" 행은 부적합하다. components/waterfall.md(설치된 0.1.0-beta.23)는 start/duration 스팬을 공유 time axis 위에 배치하는 treegrid로("Show a trace or a page's requests as bars on a shared time axis, with spans that expand" — 네트워크/테스트/빌드 스팬용), Trace는 단일 상태 행(running/error/pending) + 접기/펼치기 패널이고 타임축·스팬이 없다. 또 다른 대안인 Timeline(components/timeline.md "Show dated events in order, like an activity feed, a changelog or an order's progress, with arrow keys between them" — 날짜 순 이벤트·화살표 키 이동)도 부적합하다. patterns.md에 trace 패턴이 없다. 접기 로직은 1:1 대응 22개(apps/agent/AGENTS.md의 전제)이므로 이 Goal에서 교체하지 않는다 — 교체는 추후 Goal.
+- 유지 동작: TraceLine status(running:제목 shimmer, error:text-destructive + hover 유지, pending:opacity-60; `data-status`), TraceIcon의 aria-hidden + SVG 크기, TraceTitle의 min-w-0 truncate + motion-reduce:shimmer-none, TraceDescription의 tabular-nums, TraceCollapsible 접힘 애니메이션(`h-(--collapsible-panel-height)`, data-ending-style:h-0, data-starting-style:h-0), TraceCollapsibleTrigger의 회전 chevron(`group-aria-expanded/trace-collapsible-trigger:rotate-90`)과 aria-expanded 기반 스타일, Trace의 `has-[>[data-slot=trace-line]]` 셀렉터 스타일.
+- API 변경 예상: 없음. Trace, TraceLine(status), TraceIcon, TraceTitle, TraceDescription, TraceCollapsible(open/onOpenChange), TraceCollapsibleTrigger, TraceCollapsibleContent는 모두 유지한다.
+
+### code-block (apps/agent/app/components/ui/code-block.tsx, 2026-12-01)
+
+- 경로: (b) 프레임·관례 이식 수준(자작 유지). streamdown 하이라이팅 의존을 유지한다.
+- 근거: 설치된 llms.txt·엔트리 목록과 선택표에 code-block/code-log 행이 없다. 복사 버튼의 copied 상태는 앱 수준 상태(2초 후 복원, Effect runFork/interrupt)로, 이는 ui-sdk 동작이 아니라 그대로 둔다. 복사 버튼의 Button은 1:1 대응 22개라 유지한다. patterns.md에도 해당 패턴이 없다.
+- 유지 동작: CodeBlock/Header/Title/Actions/CopyButton/Content/Line/Footer 프레임과 data-slot, CodeBlockContent의 wrap/lineNumbers/startLine과 `--code-block-line-start` 줄 번호 카운터, `data-wrap`/`data-numbered`, dir="ltr", CodeBlockLine variant(default/added/removed/highlighted)과 empty line의 개행 유지, CodeBlockCopyButton의 copied 2초 복원과 sr-only aria-live 영역, CodeBlockActions의 절대 배치 + hover/focus-within 표시.
+- API 변경 예상: 없음. 파트 props(value, wrap, lineNumbers, startLine, variant, size)는 유지한다.
+- 하이라이팅 유지 확인: entry/chat/message.tsx가 codeHighlighter(entry/chat/markdown.tsx의 Streamdown @streamdown/code createCodePlugin)로 칠한 토큰을 CodeBlockLine children으로 넣는 구조는 유지한다. code-block.tsx 내부는 토큰을 인지를 않으므로 streamdown 의존은 앱 코드(markdown.tsx)에 있고 유지된다. code-block은 프레임·관례 이식 수준이 될 수 있다는 확인이 이 결정이다.
+
+### message-scroller (apps/agent/app/components/ui/message-scroller.tsx, 2026-12-01)
+
+- 경로: (b) 자작 스크롤 로직 유지 + ui-sdk 관례 이식. @ui-sdk/react/scroll-area는 부분 대체 후보로 기록하되 현재 결정은 자작 유지다.
+- 근거: 선택표의 "Styled scrolling | Scroll Area" 행과 components/scroll-area.md(설치된 0.1.0-beta.23)는 ScrollArea의 `stickToEnd`가 "For a chat or a log, set stickToEnd to start at the bottom and keep new content in view until the user scrolls up; ScrollAreaScrollToEnd is a button that brings it back"(data-sticking·ScrollAreaScrollToEnd data-visible, controller `scrollToEnd`/`scrollToStart`/`isSticking`/`isAtEnd`/`isAtStart`)로 follow-to-end와 end 버튼은 커버한다. 하지만 현재 MessageScroller의 고유 동작 대부분은 ScrollArea가 다루지 않는다: (i) MessageScrollerContent의 직계 항목이 위에 삽입될 때 보이던 항목의 자리를 지키는 scroll anchoring(MessageScrollerItem scrollAnchor, "첫 항목이 뒤로 밀리면 위에 끼운 것으로 보고 보이던 항목의 자리를 지킨다"), (ii) Provider autoScroll + scrollEdgeThreshold 120px(chat-history.tsx의 followDistance), (iii) direction start/end 양쪽 버튼(MessageScrollerButton direction), (iv) useMessageScroller·useMessageScrollerScrollable·useMessageScrollerVisibility 훅, (v) data-pending-scroll:invisible·scroll-fade·scrollbar-gutter-stable 스타일 관례. 따라서 ScrollArea를 대체로 쓰는 대신 자작 스크롤 로직을 유지하고 ui-sdk 관례(data-slot, render 함수, 상태 속성)를 이식하는 것이 안전하며, 대응 프리미티브가 전부는 아니라는 판단이 근거다.
+- 유지 동작: Provider autoScroll(맨 아래 scrollEdgeThreshold 안일 때 새 내용 따라가기), scroll anchoring(직계 항목 하나하나 항목이고, 첫 항목이 뒤로 밀리면 보이던 항목의 자리를 유지), MessageScrollerItem의 shrink-0 + contain-intrinsic-size + content-visibility:auto, MessageScrollerButton의 start/end 방향(data-direction, data-active 애니메이션, sr-only 라벨), useMessageScroller·useMessageScrollerScrollable·useMessageScrollerVisibility 훅 export.
+- API 변경 예상: 훅 시그니처와 MessageScrollerButton의 render/variant/size prop은 이식 과정에서 바뀔 수 있다(구현 시점에 기록). 나머지는 유지한다.
+- 구현 시점 기록 (2026-12-01): 훅 시그니처와 MessageScrollerButton의 render/variant/size/behavior prop은 이식 과정에서 바뀌지 않았다. 공개 API는 그대로 유지한다 — MessageScrollerProvider(autoScroll, defaultScrollPosition, scrollEdgeThreshold, scrollMargin, scrollPreviousItemPeek), MessageScroller·MessageScrollerViewport(preserveScrollOnPrepend)·MessageScrollerContent(spacerClassName)·MessageScrollerItem·MessageScrollerButton(behavior) 컴포넌트와 훅 3종 시그니처(useMessageScroller: scrollToEnd/scrollToMessage/scrollToStart, useMessageScrollerScrollable: start/end, useMessageScrollerVisibility: currentAnchorId/visibleMessageIds). 실제 API가 생겼다고 기록하지 않았으므로 호출부는 갱신하지 않았다(chat-history.tsx의 사용은 모두 그대로 작동).
+
+## BubbleContent className 좁힘 (2026-12-01)
+
+- BubbleContent는 2026-12-01자 renderElement 이식 때 `className`을 `string | ((state) => string | undefined)` union으로 받았으나, 저장소 lint(effecttsgo/anti-slop)와 renderElement의 merge 방식이 함수형 className을 문자열로 문자열화해 깨뜨리는 것을 실측으로 확인했다. 부모가 합성한 베이스 클래스에 사용자 className을 얹으므로 함수형 합성은 불가능하다. 그래서 경계에서 입력을 좁혀 `className?: string`만 받는 것으로 결정했다.
+- 실측 영향: bubble.test.tsx의 파일 내부 호출은 className을 문자열로만 넘기고(BubbleContent render 교체 테스트는 `render={<p />}`만 넘긴다), 앱 코드(images.tsx·message.tsx)도 BubbleContent에 className을 넘기지 않는다. 좁힘은 관측 가능한 공개 API가 바뀌지 않는 수준이다(현재 앱 코드는 어느 경우에도 함수형 className을 넘기지 않는다).
+- 참고: 같은 days의 결정 기록(bubble 구현 기록)의 "className의 함수형 형태도 같은 state에서 동작한다"는 이 결정으로 대체된다. render는 여전히 `{}`(빈 state)를 받는다.
