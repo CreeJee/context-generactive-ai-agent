@@ -35,6 +35,7 @@
 - `CodeTools` — 모델이 쓴 프로그램이 run의 도구를 코드 샌드박스에서 호출하게 하는 서비스(`CodeSandbox.layer` 제공). 그 run에서 묻는 도구(검토 대상 도구)는 코드가 `external_<이름>`을 적은 `run_code` 프로그램에만 주고, 코드에 적힌 문자열과 key로만 부른다
 - `MemoryTools` / `memoryRunTools` / `memoryReadRunTools` / `memoryToolNames` / `MemoryToolEnvironment` / `MemoryToolRunBinding` / `MemoryToolScope` / `LinkedSessionIds` — 읽기 전용 메모리 도구와, run이 속한 대화의 저장된 도구 결과를 읽는 `read_tool_result`. `MemoryToolScope`는 `Project`(지금 프로젝트만) 또는 `AllowedProjects{others}`(다른 프로젝트까지 찾기가 허용한 프로젝트도)다. `AllowedProjects`이면 find_memory가 `scope`(`"project"` 기본, `{ projects: [label…] }`, `"all"`)를 받고 설명에 `others`의 label을 싣는다. 모르는 label은 `{ error: "unknown_project", names }`다. `scopeFor(binding, crossProject)`는 대화마다 처음 본 목록 순서를 Cache에 두고, 프로젝트나 label이 바뀔 때만 새 순서로 바꾼다. 도구 설명이 요청마다 앞에 붙어 순서가 바뀌면 prompt cache가 깨지기 때문이다. `toolsFor(binding, scope, linked)`의 `linked`는 사용자가 링크한 대화의 id다. read_evidence와 trace_evidence가 그 대화의 node도 읽는다
 - `KagiTools` / `kagiToolNames` / `kagiInstructions` / `maxPageCharacters` — Kagi 웹 검색(`kagi_search`, `kagi_extract`), 페이지 최대 40,000자
+- `WebTools` / `webFetchToolNames` / `webFetchInstructions` / `maxFetchCharacters` — `web_fetch` 내장 도구(키·설정 없이 항상 켜짐). 페이지를 webforai로 마크다운화하고(agent 기본, 출력이 크게 불면 reader로 폴백), 최대 40,000자에서 자른다. 정제와 클라이언트는 `src/web-fetch/`에 있다
 - `DelegateTools` / `delegateToolName` / `delegateInstructions` / `DelegateToolset` / `DelegateBinding` 및 `SkillTools` / `skillsInstructions` / `SkillToolset` — 다른 에이전트 위임(`delegate_to_agent`)과 스킬 도구. `find_skill`은 skill router 모델(`ActiveProvider.chosenFor("skillRouter")`)이 없으면 검색 상위 8개를, 있으면 검색 상위 20개 중 router가 고른 것(0~8개)을 준다. router가 실패하면 검색 상위 8개와 맞지 않을 수 있다는 `note`를 준다. layer는 `SkillSearch`와 `SkillRouter`를 함께 준다
 - `lazyToolsFor` / `discoveryToolName` / `isDiscoveryCall` / `ToolLookup` 및 `repeatGuardHook` / `RepeatedToolCall` / `repeatedToolCallCode` — history 기반 lazy 도구 발견, 같은 호출 반복과 인자만 바꾼 같은 실패 반복을 막는 `RunHook`
 - `reportRunToolsForSession` / `reportBinding` / `initialReportEvidence` / `ReportBinding` 및 `prepareRepaired` / `repairedInput` / `jsonSchemaIssues` — 리포트 세션 증거 도구, 보낸 인수가 안 맞으면 수리된 인수로 호출을 준비하는 입력 수리
@@ -78,7 +79,7 @@
 - 프로젝트 파일 도구(`FileTools`)가 `write_file`/`edit_file`/`delete_file`로 프로젝트 파일을 바꾼다. 목록·검색은 파일 시스템 페이징/스냅샷 캐시만 쓴다(`effects.ts` 주석 근거).
 - 백그라운드 작업: `BackgroundTasks.start`가 작업 한 개당 `background_tasks` 한 행을 만들고, 끝나면 마스킹한 결과로 그 행을 바꾼다. 시작할 때 앞 프로세스가 남긴 실행 중 행을 `interrupted`로 바꾼다. 끝난 작업마다 `orchestrator_notifications`에 한 행을 넣는다(`OrchestratorNotifications.putOnce`: 작업이 끝날 때, 시작할 때 빠진 행, `waitResult`). `waitResult`는 그 행을 delivered로 바꾼다(`deliver`). 시작과 끝에 세션의 `run-state` 이벤트를 발행한다.
 - 메모리 도구와 리포트 증거 도구는 범위가 정해진 SELECT만 하고 아무것도 기록하지 않는다(`effects.ts` 주석 근거).
-- 네트워크: `kagi_search`/`kagi_extract`가 원격 Kagi API를 호출한다. 응답이 실패해도 요금이 나올 수 있다(`effects.ts` 주석 근거).
+- 네트워크: `kagi_search`/`kagi_extract`가 원격 Kagi API를 호출한다. 응답이 실패해도 요금이 나올 수 있다(`effects.ts` 주석 근거). `web_fetch`가 지정한 http(s) 페이지를 GET한다(요금 없음).
 - 상태: `repeatGuardHook`이 반복 호출 감지 상태를 `Ref`로 보관한다.
 
 ## Verification

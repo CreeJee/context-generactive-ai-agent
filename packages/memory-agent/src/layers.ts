@@ -121,6 +121,7 @@ import { CodeTools } from "./tools/code.ts";
 import { FileTools } from "./tools/files.ts";
 import { DelegateTools } from "./tools/delegate.ts";
 import { KagiTools } from "./tools/kagi.ts";
+import { WebTools } from "./tools/web-fetch.ts";
 import { SkillTools } from "./tools/skills.ts";
 import { MemoryTools } from "./tools/memory.ts";
 import { OutsideTools } from "./tools/outside.ts";
@@ -449,6 +450,7 @@ function memoryAgentLayerBody(storageRoot: string, options: MemoryAgentLayerOpti
           ApprovedTools.layer.pipe(Layer.provide(CodeSkills.layer)),
         ).pipe(Layer.provideMerge(FileTools.layer)),
         KagiTools.layer,
+        WebTools.layer,
         SkillTools.layer,
         WorkflowTools.layer,
         DelegateTools.layer,

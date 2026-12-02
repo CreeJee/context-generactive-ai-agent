@@ -100,7 +100,8 @@
     "turbovec": "workspace:*",
     "undici": "catalog:",
     "vite": "catalog:",
-    "vite-plus": "catalog:"
+    "vite-plus": "catalog:",
+    "webforai": "catalog:"
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",

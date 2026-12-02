@@ -401,6 +401,9 @@ catalogs:
     vitest-browser-react:
       specifier: ^2.3.0
       version: 2.3.0
+    webforai:
+      specifier: ^5.3.0
+      version: 5.3.0
     zod:
       specifier: ^4.6.7
       version: 4.6.7
@@ -750,6 +753,9 @@ importers:
       vite-plus:
         specifier: 'catalog:'
         version: 1.6.0(@opentelemetry/api@1.10.0)(@types/node@26.6.5)(@vitest/browser-playwright@5.1.0)(@vitest/ui@5.1.0)(jiti@2.7.0)(jsdom@31.0.0(@noble/hashes@2.4.0))(playwright@1.64.1)(typescript@7.0.2)(yaml@2.9.1)
+      webforai:
+        specifier: 'catalog:'
+        version: 5.3.0(playwright-core@1.64.1)
     devDependencies:
       '@effect/vitest':
         specifier: 4.1.5
@@ -5912,6 +5918,21 @@ packages:
   web-namespaces@2.0.1:
     resolution: {integrity: sha512-bKr1DkiNa2krS7qxNtdrtHAmzuYGFQLiQ13TsorsdT6ULTkPLKuu5+GsFpDlg6JFjUTwX2DyhMPG2be8uPrqsQ==}
 
+  webforai@5.3.0:
+    resolution: {integrity: sha512-4oFgCk41pljPIqiXfmtobukLDvFRN95TsxIEwJdU0EAIDHe+oowkCVp+3F4INjw2u31gN3D/GCzOhqlYBFVxLg==}
+    hasBin: true
+    peerDependencies:
+      '@cloudflare/puppeteer': '>=0.0.6'
+      playwright-core: '>=1.4'
+      puppeteer: '>=22'
+    peerDependenciesMeta:
+      '@cloudflare/puppeteer':
+        optional: true
+      playwright-core:
+        optional: true
+      puppeteer:
+        optional: true
+
   webidl-conversions@8.0.1:
     resolution: {integrity: sha512-BMhLD/Sw+GbJC21C/UgyaZX41nPt8bUTg+jWyDeg7e7YN4xOM05YPSIXceACnXVtqyEw/LMClUQMtMZ+PGGpqQ==}
     engines: {node: '>=20'}
@@ -5997,6 +6018,7 @@ packages:
   yuku-parser@0.19.0:
     resolution: {integrity: sha512-XrBh9ZiQK5mJVRxZBAvD6LwRyAYrK3MFtH3+onyuxFL5hFD44EC3QOmIC1FjTj6H2MMwq46/NAI+NZxLZPZgxg==}
     engines: {node: '>=14.18.0'}
+    deprecated: 'Yuku is now one package with one core. Use "yuku" instead: https://yuku.fyi/javascript/. Existing installs keep working but get no more fixes.'
 
   zod-to-json-schema@3.25.2:
     resolution: {integrity: sha512-O/PgfnpT1xKSDeQYSCfRI5Gy3hPf91mKVDuYLUHZJMiDFptvP41MSnWofm8dnCm0256ZNfZIM7DSzuSMAFnjHA==}
@@ -10977,6 +10999,10 @@ snapshots:
       xml-name-validator: 5.0.0
 
   web-namespaces@2.0.1: {}
+
+  webforai@5.3.0(playwright-core@1.64.1):
+    optionalDependencies:
+      playwright-core: 1.64.1
 
   webidl-conversions@8.0.1: {}
 

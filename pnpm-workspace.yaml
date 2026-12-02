@@ -107,6 +107,8 @@ catalog:
   eslint-plugin-lingui: 0.16.0
   jsdom: ^31.0.0
   "@types/jsdom": ^30.0.0
+  # web_fetch 내장 도구의 HTML→Markdown 정제(webforai): 순수 TS, 런타임 의존성 없음.
+  webforai: ^5.3.0
 overrides:
   vite@*: "catalog:"
   vitest: 5.1.0
@@ -149,6 +151,7 @@ minimumReleaseAgeExclude:
   - effect@4.1.5
   - "@ui-sdk/core@0.1.0-beta.23"
   - "@ui-sdk/react@0.1.0-beta.23"
+  - webforai@5.3.0
 patchedDependencies:
   "@effect/platform-node-shared@4.1.5": patches/@effect__platform-node-shared@4.1.5.patch
   "@effect/platform-node@4.1.5": patches/@effect__platform-node@4.1.5.patch
