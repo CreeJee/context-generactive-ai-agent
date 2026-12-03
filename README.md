@@ -4,6 +4,20 @@
 
 ChatGPT 또는 Claude 계정을 연결해 사용할 수 있습니다. 앱과 기억은 내 컴퓨터에서 실행되고 저장됩니다.
 
+## 📦 설치
+
+macOS(Apple Silicon)와 Windows(x64)용 실행 파일을 GitHub Releases에서 내려받는 한 줄 설치 스크립트를 제공합니다:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/CreeJee/context-generactive-ai-agent/main/scripts/install.sh | sh
+```
+
+- 설치 위치는 `~/.local/bin/context-agent`(기본)입니다. 바꾸려면 `CONTEXT_AGENT_INSTALL_DIR=… sh install.sh` 또는 두 번째 인자로 디렉터리를 넘기세요.
+- 특정 버전은 `CONTEXT_AGENT_VERSION=<태그>`로 고릅니다. 내려받은 실행 파일은 릴리스의 SHA-256 체크섬으로 검증합니다.
+- 설치 뒤 `context-agent` 명령이 PATH에 잡히는지 확인하세요. PATH에 없으면 스크립트가 안내를 출력합니다.
+- Windows는 Git Bash에서 같은 스크립트를 실행합니다(`context-agent.exe` 설치).
+- 직접 빌드하거나 릴리스를 만드는 절차는 [docs/building.md](docs/building.md)를 참고하세요.
+
 ## 💡 이런 일을 할 수 있습니다
 
 - **지난 작업 이어가기** — 며칠 뒤 새 대화를 시작해도 이전에 정한 방향, 시도한 방법, 남은 일을 찾아서 계속합니다.

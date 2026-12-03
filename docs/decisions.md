@@ -2226,6 +2226,13 @@
 - 배경: 0.1.0 발행 때 smoke의 낡은 기대값 하나가 두 플랫폼 업로드를 모두 막았다.
 - 빌드·압축 단계는 두 파일에 같은 내용으로 둔다. 한쪽을 고치면 다른 쪽도 맞춘다.
 
+### 설치는 릴리스를 내려받는 스크립트로 한다 (2026-12-03)
+
+- `scripts/install.sh`가 최신 릴리스의 darwin-arm64 tar.gz(Windows는 win32-x64 zip)을 내려받아 같이 올라온 SHA-256으로 검증한 뒤 `~/.local/bin`(기본; 인자나 `CONTEXT_AGENT_INSTALL_DIR`로 바꿈)에 `context-agent`를 놓는다. 태그는 releases/latest API로 해석하고 `CONTEXT_AGENT_VERSION`으로 고정할 수 있다.
+- 에셋 이름은 `context-agent-<태그>-<플랫폼>.<확장자>`와 그 `.sha256`으로 release.yml과 맞춘다. 태그에는 v 접두가 없다.
+- brew tap·npm 채널은 두지 않는다: SEA 실행 파일+네이티브 애드온 조합은 소스 빌드가 불가하고 tap은 릴리스마다 formula 갱신이 필요하며, brew 설치분과 앱 자체 업데이트(2026-10-07)의 충돌도 피한다. tap이 필요해지면 그때 별도 저장소로 추가한다.
+- curl로 내려받은 실행 파일에는 quarantine xattr이 붙지 않아 Gatekeeper 우회 절차(우클릭→열기, `xattr -d`)가 필요 없어진다.
+
 ### React Router typegen 산출물은 워크트리마다 스킬로 재생성 (2026-11-13)
 
 - apps/agent의 route module 타입(`import type { Route } from "./+types/*"`)은 `react-router typegen`이 `.react-router/` 아래에 만드는 gitignored 로컬 빌드 산물이다. 저장소에 없으므로 새 checkout이나 검증 워크트리에서는 `vp check`(tsc) 전에 다시 생성해야 하고, 없으면 tsc가 그 import를 TS2307로 실패한다.
