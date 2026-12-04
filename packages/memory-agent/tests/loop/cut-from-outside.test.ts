@@ -1,0 +1,27 @@
+import { describe, expect, it } from "@effect/vitest";
+import { cutFromOutside } from "../../src/runtime/shown-failure.ts";
+
+describe("cutFromOutside", () => {
+  it("runs again only a run something outside it cut off", () => {
+    expect(
+      [
+        "provider_unreachable",
+        "provider_interrupted",
+        "provider_failed",
+        "provider_rate_limited",
+        "server_restarted",
+      ].map(cutFromOutside),
+    ).toEqual([true, true, true, true, true]);
+    expect(
+      [
+        "provider_auth_failed",
+        "provider_quota_exhausted",
+        "repeated_tool_call",
+        "context_limit_exceeded",
+        "run_failed",
+        "unknown_code",
+        undefined,
+      ].map(cutFromOutside),
+    ).toEqual([false, false, false, false, false, false, false]);
+  });
+});

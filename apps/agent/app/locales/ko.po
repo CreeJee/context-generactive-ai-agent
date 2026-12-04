@@ -1467,13 +1467,14 @@ msgstr "고치기"
 msgid "공급자 간 이미지 실행 동의를 바꾸지 못했습니다."
 msgstr "공급자 간 이미지 실행 동의를 바꾸지 못했습니다."
 
+#. {retryAt} is the local time the new run starts
+#: app/entry/session/run-state.tsx
+msgid "공급자 연결 문제로 답변이 끊겼습니다. {retryAt}에 끊긴 자리부터 새 실행으로 다시 진행합니다."
+msgstr "공급자 연결 문제로 답변이 끊겼습니다. {retryAt}에 끊긴 자리부터 새 실행으로 다시 진행합니다."
+
 #: app/entry/index.tsx
 msgid "공급자를 연결해 주십시오"
 msgstr "공급자를 연결해 주십시오"
-
-#: app/entry/chat/workflow-panel.tsx
-msgid "공급자에 요청을 보내지 못했습니다. {time}에 다시 보냅니다({attempt}번째 재시도)."
-msgstr "공급자에 요청을 보내지 못했습니다. {time}에 다시 보냅니다({attempt}번째 재시도)."
 
 #. Scope badge: set in the user-wide config, shared by every project
 #: app/entry/settings/shared.tsx

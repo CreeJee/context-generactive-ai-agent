@@ -1289,6 +1289,16 @@ export const deletedConversationTraceMigration = `
   DROP TABLE orphaned_tasks;
 `;
 
+export const runProgressMigration = `
+  -- decisions.md "끊긴 실행은 사람에게 묻지 않고 이어 간다" (2026-12-04): a run cut from outside
+  -- runs again while the runs that go on with it get somewhere. saved_steps counts the steps a run
+  -- saved at their end, not the answer it was writing when it stopped. continues_cut marks a run
+  -- the server started by itself to go on with a run cut from outside or by a restart.
+  ALTER TABLE chat_runs ADD COLUMN saved_steps INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE chat_runs ADD COLUMN continues_cut INTEGER NOT NULL DEFAULT 0
+    CHECK (continues_cut IN (0, 1));
+`;
+
 /**
  * Ordered schema steps. `PRAGMA user_version` records how many have been applied.
  * Append new steps; never edit an applied one.
@@ -3620,6 +3630,7 @@ export const migrations: readonly string[] = [
   runToolCallsMigration,
   uncertainCardDecisionsMigration,
   uncertainLedgersDropMigration,
+  runProgressMigration,
 ];
 
 /** One of the two startup migrations that may rebuild a referenced table with FK checks suspended;

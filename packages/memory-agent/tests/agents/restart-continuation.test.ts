@@ -144,6 +144,33 @@ testAgent({ testProvider: { responder: heldDefaultTurn } })(
       }),
     );
 
+    it.effect("a continuation the restart cut again is continued only when it saved a step", () =>
+      Effect.gen(function* () {
+        const env = yield* TestEnv;
+        const stuck = yield* cutConversation("running");
+        const moving = yield* cutConversation("running");
+        yield* sqlRun(
+          "UPDATE chat_runs SET continues_cut = 1, saved_steps = 0 WHERE thread_id = ?",
+          stuck,
+        );
+        yield* sqlRun(
+          "UPDATE chat_runs SET continues_cut = 1, saved_steps = 1 WHERE thread_id = ?",
+          moving,
+        );
+        yield* env.reopen;
+        yield* until(
+          Effect.map(continuations(moving), (found) => found.length === 1),
+          "the continuation that got somewhere",
+        );
+        expect(yield* (yield* current(AgentChat)).status(stuck)).toMatchObject({
+          continuing: false,
+          lastRun: { status: "failed", error: { code: "server_restarted" } },
+        });
+        yield* Effect.sleep("300 millis");
+        expect(yield* runs(stuck)).toBe(1);
+      }),
+    );
+
     it.effect("a conversation whose cut run a Goal bound is left to the Goal", () =>
       Effect.gen(function* () {
         const env = yield* TestEnv;

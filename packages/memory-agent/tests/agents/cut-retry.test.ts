@@ -1,0 +1,192 @@
+import { Effect, HashMap, MutableHashMap, Option, Schema } from "effect";
+import { AiError } from "effect/ai";
+import type { ScriptedInvocation, ScriptedTurn } from "memory-agent/testing";
+import { expect } from "vite-plus/test";
+import { AgentChat } from "../../src/agent/chat.ts";
+import { isTruthy } from "../../src/truthy.ts";
+import { messageText } from "../../src/agent/compaction.ts";
+import { selectTestModel } from "../support/provider.ts";
+import { sqlAll } from "../support/sql.ts";
+import { TestEnv, testAgent } from "../support/test-env.ts";
+import { current, freshSession, send, until } from "./agent-env.ts";
+
+const retryPrompt = "The model provider failed or could not be reached";
+
+const outage: ScriptedTurn = {
+  failWith: AiError.InternalProviderError.make({ description: "503" }),
+};
+const loginLost: ScriptedTurn = {
+  failWith: AiError.AuthenticationError.make({ kind: "ExpiredKey" }),
+};
+const weather: ScriptedTurn = {
+  toolCalls: [{ id: "call-weather", name: "get_weather", arguments: '{"city":"Seoul"}' }],
+};
+const answered: ScriptedTurn = { text: "answered" };
+
+/** What the model does at each request of a conversation, by its first user message. */
+const scripts = HashMap.fromIterable<string, ReadonlyArray<ScriptedTurn>>(
+  Object.entries({
+    "outage once": [outage, answered],
+    "outage then progress": [outage, weather, outage, answered],
+    "outage twice": [outage, outage, answered],
+    "login lost": [loginLost, answered],
+    "outage before a new question": [outage, answered, answered],
+    "outage across a restart": [outage, answered],
+  }),
+);
+
+const asked = MutableHashMap.empty<string, number>();
+const firstUserText = (invocation: ScriptedInvocation) =>
+  Option.fromNullishOr(invocation.history.find((message) => message.role === "user")).pipe(
+    Option.map(messageText),
+    Option.getOrElse(() => ""),
+  );
+const responder = (invocation: ScriptedInvocation): ScriptedTurn => {
+  const script = Option.getOrElse(HashMap.get(scripts, firstUserText(invocation)), () => [
+    answered,
+  ]);
+  const thread = invocation.run.threadId;
+  const index = Option.getOrElse(MutableHashMap.get(asked, thread), () => 0);
+  MutableHashMap.set(asked, thread, index + 1);
+  return script[Math.min(index, script.length - 1)] ?? answered;
+};
+
+const RunRow = Schema.Struct({
+  status: Schema.String,
+  error_code: Schema.NullOr(Schema.String),
+  continues_cut: Schema.Finite,
+  saved_steps: Schema.Finite,
+});
+const runsOf = (sessionId: string) =>
+  Effect.flatMap(
+    sqlAll(
+      `SELECT status, error_code, continues_cut, saved_steps FROM chat_runs
+       WHERE thread_id = ? ORDER BY started_at, rowid`,
+      sessionId,
+    ),
+    Schema.decodeUnknownEffect(Schema.Array(RunRow)),
+  );
+
+/** The model requests of the session that a retry the server started made. */
+const retries = Effect.fnUntraced(function* (sessionId: string) {
+  const { provider } = yield* TestEnv;
+  return provider!.invocations.filter(
+    (invocation) =>
+      invocation.run.threadId === sessionId &&
+      invocation.history.some(
+        (message) => message.role === "user" && messageText(message).includes(retryPrompt),
+      ),
+  );
+});
+
+const started = Effect.fnUntraced(function* (text: string) {
+  yield* current(selectTestModel());
+  const sessionId = yield* freshSession;
+  yield* send(sessionId, text);
+  return sessionId;
+});
+
+const settled = (sessionId: string, count: number) =>
+  until(
+    Effect.map(
+      runsOf(sessionId),
+      (runs) => runs.length === count && runs.every((run) => run.status !== "running"),
+    ),
+    `${count} ended runs`,
+  );
+
+// Some tests restart the agent, so services are read through `current`.
+testAgent({ testProvider: { responder } })("retry of a run cut from outside", (it) => {
+  it.effect("a run a provider failure cut off runs again by itself after a short wait", () =>
+    Effect.gen(function* () {
+      const sessionId = yield* started("outage once");
+      const agent = yield* current(AgentChat);
+      yield* until(
+        Effect.map(agent.status(sessionId), (state) => isTruthy(state.providerRetry)),
+        "the wait to be stored",
+      );
+      yield* settled(sessionId, 2);
+      expect(yield* runsOf(sessionId)).toEqual([
+        { status: "failed", error_code: "provider_failed", continues_cut: 0, saved_steps: 0 },
+        { status: "completed", error_code: null, continues_cut: 1, saved_steps: 1 },
+      ]);
+      expect(yield* retries(sessionId)).toHaveLength(1);
+      expect((yield* agent.status(sessionId)).providerRetry).toBeNull();
+    }),
+  );
+
+  it.effect("a retry that saved a step and was cut again runs again", () =>
+    Effect.gen(function* () {
+      const sessionId = yield* started("outage then progress");
+      yield* settled(sessionId, 3);
+      expect(yield* runsOf(sessionId)).toMatchObject([
+        { status: "failed", continues_cut: 0, saved_steps: 0 },
+        { status: "failed", error_code: "provider_failed", continues_cut: 1, saved_steps: 1 },
+        { status: "completed", continues_cut: 1 },
+      ]);
+    }),
+  );
+
+  it.effect("a retry that saved no step and was cut again stops with its failure", () =>
+    Effect.gen(function* () {
+      const sessionId = yield* started("outage twice");
+      yield* settled(sessionId, 2);
+      yield* Effect.sleep("300 millis");
+      expect(yield* runsOf(sessionId)).toEqual([
+        { status: "failed", error_code: "provider_failed", continues_cut: 0, saved_steps: 0 },
+        { status: "failed", error_code: "provider_failed", continues_cut: 1, saved_steps: 0 },
+      ]);
+      const state = yield* (yield* current(AgentChat)).status(sessionId);
+      expect(state.providerRetry).toBeNull();
+      expect(state.lastRun).toMatchObject({
+        status: "failed",
+        error: { code: "provider_failed" },
+      });
+    }),
+  );
+
+  it.effect("a failure the user has to fix is not run again", () =>
+    Effect.gen(function* () {
+      const sessionId = yield* started("login lost");
+      yield* Effect.sleep("300 millis");
+      expect(yield* runsOf(sessionId)).toMatchObject([
+        { status: "failed", error_code: "provider_auth_failed" },
+      ]);
+      expect((yield* (yield* current(AgentChat)).status(sessionId)).providerRetry).toBeNull();
+    }),
+  );
+
+  it.effect("a message the user sends while the retry waits goes on instead of the retry", () =>
+    Effect.gen(function* () {
+      const sessionId = yield* started("outage before a new question");
+      yield* send(sessionId, "a new question");
+      yield* Effect.sleep("3 seconds");
+      expect(yield* runsOf(sessionId)).toMatchObject([
+        { status: "failed", continues_cut: 0 },
+        { status: "completed", continues_cut: 0 },
+      ]);
+      expect(yield* retries(sessionId)).toEqual([]);
+    }),
+  );
+
+  it.effect(
+    "a retry whose wait a restart found pending runs once the wait fires",
+    () =>
+      Effect.gen(function* () {
+        const env = yield* TestEnv;
+        const sessionId = yield* started("outage across a restart");
+        const agent = yield* current(AgentChat);
+        yield* until(
+          Effect.map(agent.status(sessionId), (state) => isTruthy(state.providerRetry)),
+          "the wait to be stored",
+        );
+        yield* env.reopen;
+        yield* settled(sessionId, 2);
+        expect(yield* runsOf(sessionId)).toMatchObject([
+          { status: "failed", continues_cut: 0 },
+          { status: "completed", continues_cut: 1 },
+        ]);
+      }),
+    20_000,
+  );
+});
