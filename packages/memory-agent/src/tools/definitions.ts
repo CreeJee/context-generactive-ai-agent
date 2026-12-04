@@ -32,12 +32,6 @@ export {
   ReportDeliveryResult,
   ReportDeliveryStatus,
 } from "../report/delivery-contract.ts";
-export type {
-  UncertainContinue,
-  UncertainRun,
-  UncertainTool,
-  UncertainToolState,
-} from "../workflow/uncertain-runs.ts";
 export {
   ConfigFileFailureCode,
   ExternalAgentFailureCode,

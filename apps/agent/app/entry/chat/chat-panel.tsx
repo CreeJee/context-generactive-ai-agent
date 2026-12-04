@@ -54,7 +54,6 @@ import {
   type WorkflowState,
 } from "../api";
 import { ChatApprovals } from "./chat-approvals";
-import { UncertainRuns } from "./uncertain-runs";
 import { ChatComposer, type ChatComposerHandle } from "./chat-composer";
 import { ChatHistory } from "./chat-history";
 import { ContextMeter } from "./context-meter";
@@ -1002,12 +1001,6 @@ function ChatPanel({
             )
           }
           onResync={onResync}
-          onProblem={(message) => setNotice(problem(message))}
-        />
-        <UncertainRuns
-          sessionId={sessionId}
-          runs={run.uncertainRuns}
-          onContinued={() => void run.refresh()}
           onProblem={(message) => setNotice(problem(message))}
         />
         <SubagentPanel sessionId={sessionId} generating={generating} />

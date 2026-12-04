@@ -14,7 +14,7 @@ type Step =
   | ReturnType<
       Chat["send" | "sendAndCancel" | "sendAndQueue" | "approve" | "post" | "restartDuring"]
     >
-  | Chat["settled" | "compact" | "goal" | "continuePastUncertain"]
+  | Chat["settled" | "compact" | "goal"]
   | ReturnType<typeof selectTestModel>;
 
 /** Send a message that starts children, let them answer after its run, and wait for the reports. */
@@ -200,7 +200,7 @@ export const goalScenarios = (it: It) => {
 };
 
 /**
- * A Goal run a restart cuts, which the user confirms, then `next`. A restart replaces the agent, so
+ * A Goal run a restart cuts, which continues on its own, then `next`. A restart replaces the agent, so
  * this scenario needs an agent of its own.
  */
 export const goalRestartScenario = ({
@@ -211,7 +211,7 @@ export const goalRestartScenario = ({
   readonly next: (chat: Chat) => Step;
 }) =>
   scenarioIn(it)(
-    "a Goal run cut by a restart is confirmed by the user",
+    "a Goal run cut by a restart continues on its own",
     "goal-restart",
     "full",
     (chat) =>
@@ -230,7 +230,6 @@ export const goalRestartScenario = ({
           ),
           "the background shell to run",
         );
-        yield* chat.continuePastUncertain;
         yield* next(chat);
       }),
   );

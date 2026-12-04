@@ -1,6 +1,5 @@
 import { Effect, Fiber, Schema, Stream } from "effect";
 import { expect } from "vite-plus/test";
-import { AgentChat } from "../../src/agent/chat.ts";
 import { Nodes } from "../../src/memory/nodes.ts";
 import { Admission, workflowRunBindings } from "../../src/workflow/run-bindings.ts";
 import { Workflows } from "../../src/workflow/workflow.ts";
@@ -63,7 +62,7 @@ const latestRevision = (session: string) =>
     );
   });
 
-type Refusal = "unresolved-bound-run" | "foreign-session" | "changed-goal";
+type Refusal = "approval-pending" | "foreign-session" | "changed-goal";
 
 /**
  * Pre-bind a run directly through the owner, then name the chat request that admission must
@@ -76,7 +75,20 @@ const refusedRequest = Effect.fnUntraced(function* (refusal: Refusal, session: s
     Admission.$is("bound")(yield* (yield* workflowRunBindings).bind(session, reserved, id)),
   ).toBe(true);
   switch (refusal) {
-    case "unresolved-bound-run":
+    case "approval-pending":
+      // The reserved run stopped on an approval nobody has answered yet.
+      yield* sqlRun(
+        "INSERT INTO chat_runs (run_id, thread_id, status, started_at) VALUES (?, ?, 'interrupted', 0)",
+        reserved,
+        session,
+      );
+      yield* sqlRun(
+        `INSERT INTO chat_interrupts (interrupt_id, run_id, thread_id, status, requested_at, payload)
+          VALUES (?, ?, ?, 'pending', 0, '{}')`,
+        `${reserved}:approval`,
+        reserved,
+        session,
+      );
       return { session, runId: `${session}:bypass` };
     case "foreign-session":
       return { session: yield* freshSession, runId: reserved };
@@ -116,11 +128,17 @@ testAgent({ testProvider: { delayedTurnGate: slowTurn.waitFor } })(
           n: 2,
         });
         expect(yield* count("chat_runs WHERE thread_id = ?", session)).toEqual({ n: 2 });
+        expect(
+          yield* count(
+            "owner_workflow_executions WHERE json_extract(payload_json, '$.identity.runId') = ?",
+            `${session}:automatic`,
+          ),
+        ).toEqual({ n: 1 });
       }),
     );
 
     it.effect.each([
-      { refusal: "unresolved-bound-run", error: "run_outcome_uncertain" },
+      { refusal: "approval-pending", error: "approval_pending" },
       { refusal: "foreign-session", error: "run_id_conflict" },
       { refusal: "changed-goal", error: "workflow_changed" },
     ] as const)("admission refuses $refusal before persisting a user turn", ({ refusal, error }) =>
@@ -129,31 +147,16 @@ testAgent({ testProvider: { delayedTurnGate: slowTurn.waitFor } })(
         expect(yield* Effect.flip(post(target.session, target.runId))).toEqual({ error });
         expect(yield* count("nodes WHERE session_id = ?", target.session)).toEqual({ n: 0 });
         expect(yield* count("chat_runs WHERE run_id = ?", target.runId)).toEqual({ n: 0 });
-      }),
-    );
-
-    it.effect("the user sees a run with an unknown outcome and continues past it", () =>
-      Effect.gen(function* () {
-        const chat = yield* AgentChat;
-        const target = yield* refusedRequest("unresolved-bound-run", yield* withGoal);
-        const reserved = `${target.session}:reserved`;
-        expect(yield* chat.status(target.session)).toMatchObject({
-          uncertainRuns: [{ runId: reserved, tools: [] }],
+        // Only the reserved run, bound beforehand, has a binding.
+        expect(yield* count("workflow_run_bindings WHERE run_id = ?", target.runId)).toEqual({
+          n: refusal === "approval-pending" ? 0 : 1,
         });
-        expect(yield* Effect.flip(post(target.session, target.runId))).toEqual({
-          error: "run_outcome_uncertain",
-        });
-
         expect(
-          yield* Effect.flip(chat.continuePastUncertain(target.session, { runIds: [] })),
-        ).toEqual({ error: "uncertain_runs_changed" });
-        yield* chat.continuePastUncertain(target.session, { runIds: [reserved] });
-        const { id } = yield* latestRevision(target.session);
-        expect(
-          Admission.$is("bound")(
-            yield* (yield* workflowRunBindings).preview(target.session, target.runId, id),
+          yield* count(
+            "owner_workflow_executions WHERE json_extract(payload_json, '$.identity.runId') = ?",
+            target.runId,
           ),
-        ).toBe(true);
+        ).toEqual({ n: 0 });
       }),
     );
 
@@ -266,11 +269,10 @@ testAgent({ testProvider: {} })("Goal chat run binding across reopen", (it) => {
         expect(yield* Stream.runCollect(yield* join(session, runId, firstOffset))).toEqual(
           delivered.slice(1),
         );
-        // Simulate restart recovery classifying an in-flight run as failed. The same ID must
-        // not re-enter the model after an uncertain tool-side effect.
+        // A failed run's ID is spent: a later turn comes under a new ID, never the same one again.
         yield* sqlRun("UPDATE chat_runs SET status = 'failed' WHERE run_id = ?", runId);
-        expect(yield* Effect.flip(post(session, runId, "repeat uncertain work", "retry"))).toEqual({
-          error: "run_outcome_uncertain",
+        expect(yield* Effect.flip(post(session, runId, "repeat the failed run", "retry"))).toEqual({
+          error: "run_id_conflict",
         });
         expect(yield* count("nodes WHERE session_id = ?", session)).toEqual(before);
       }),

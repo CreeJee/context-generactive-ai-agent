@@ -1,16 +1,10 @@
 import { DateTime, Effect, Schema, Stream } from "effect";
 import { expect } from "vite-plus/test";
-import { Nodes } from "../../src/memory/nodes.ts";
 import { Admission, workflowRunBindings } from "../../src/workflow/run-bindings.ts";
 import { sqliteRunLog } from "../../src/workflow/durable-stream.ts";
-import {
-  UncertainContinue,
-  UncertainRunsFailed,
-  uncertainRuns,
-} from "../../src/workflow/uncertain-runs.ts";
 import { Workflows } from "../../src/workflow/workflow.ts";
 import { TestEnv, freshSession, testAgent } from "../support/test-env.ts";
-import { sqlAll, sqlGet, sqlRun, sqlExec } from "../support/sql.ts";
+import { sqlGet, sqlRun } from "../support/sql.ts";
 
 const goal = {
   statement: "Preserve an active Goal",
@@ -69,44 +63,6 @@ const boundRun = Admission.$match({
 });
 
 testAgent()("workflow run bindings", (it) => {
-  it.effect("acknowledges only the current uncertain runs and rolls back a failed write", () =>
-    Effect.gen(function* () {
-      const session = yield* withGoal();
-      const runId = `${session}:uncertain`;
-      boundRun(yield* bindLatest(session, runId));
-      yield* finishRun(session, runId, "failed");
-      yield* sqlRun(
-        `INSERT INTO owner_rpc_operations
-           (run_id, operation_id, operation, tool_name, tool_call_id, side_effect, status)
-         VALUES (?, 1, 'tool', 'run_shell', 'call', 1, 'uncertain')`,
-        runId,
-      );
-      const owner = yield* uncertainRuns;
-      expect(yield* owner.list(session)).toEqual([
-        {
-          runId,
-          tools: [{ toolCallId: "call", name: "run_shell", call: null, state: "uncertain" }],
-        },
-      ]);
-      expect(yield* owner.acknowledge(session, ["stale"])).toEqual(
-        UncertainContinue.refused({ reason: "uncertain_runs_changed" }),
-      );
-      yield* sqlExec(
-        "CREATE TEMP TRIGGER reject_ack BEFORE INSERT ON workflow_uncertain_acknowledgements BEGIN SELECT RAISE(ABORT, 'fixture'); END",
-      );
-      const failed = yield* owner.acknowledge(session, [runId]).pipe(Effect.flip);
-      expect(failed).toBeInstanceOf(UncertainRunsFailed);
-      expect(
-        Schema.is(UncertainRunsFailed)(failed) &&
-          UncertainRunsFailed.fields.reason.guards.Acknowledge(failed.reason),
-      ).toBe(true);
-      expect(yield* owner.list(session)).toHaveLength(1);
-      yield* sqlExec("DROP TRIGGER reject_ack");
-      expect(yield* owner.acknowledge(session, [runId])).toEqual(UncertainContinue.acknowledged());
-      expect(yield* owner.list(session)).toEqual([]);
-    }),
-  );
-
   it.effect(
     "the owner binds a new run to an immutable Goal/Plan revision, not a caller-provided Goal",
     () =>
@@ -130,9 +86,6 @@ testAgent()("workflow run bindings", (it) => {
         expect(yield* owner.bind(session, first, revision)).toEqual(
           Admission.refused({ reason: "run_id_conflict" }),
         );
-        expect(yield* owner.bind(session, second, revision)).toEqual(
-          Admission.refused({ reason: "run_outcome_uncertain" }),
-        );
         yield* finishRun(session, first, "completed");
         yield* (yield* Workflows).updateGoal(session, {
           ...goal,
@@ -152,6 +105,31 @@ testAgent()("workflow run bindings", (it) => {
       }),
   );
 
+  it.effect("a run waiting on an approval holds back every other run but its own resume", () =>
+    Effect.gen(function* () {
+      const session = yield* withGoal();
+      const waiting = `${session}:waiting`;
+      boundRun(yield* bindLatest(session, waiting));
+      yield* finishRun(session, waiting, "interrupted");
+      yield* sqlRun(
+        `INSERT INTO chat_interrupts (interrupt_id, run_id, thread_id, status, requested_at, payload)
+          VALUES (?, ?, ?, 'pending', 0, '{}')`,
+        `${waiting}:approval`,
+        waiting,
+        session,
+      );
+      const bindings = yield* workflowRunBindings;
+      const revision = yield* latestRevision(session);
+      const next = `${session}:next`;
+      expect(yield* bindings.bind(session, next, revision)).toEqual(
+        Admission.refused({ reason: "approval_pending" }),
+      );
+      expect(Admission.$is("bound")(yield* bindings.bind(session, next, revision, waiting))).toBe(
+        true,
+      );
+    }),
+  );
+
   it.effect(
     "another session can neither adopt a run ID nor be assembled into a forged binding",
     () =>
@@ -165,48 +143,6 @@ testAgent()("workflow run bindings", (it) => {
         expect(Admission.$is("bound")(yield* bindLatest(session, shared))).toBe(true);
         expect(yield* bindLatest(other, shared)).toEqual(
           Admission.refused({ reason: "run_id_conflict" }),
-        );
-        yield* finishRun(session, shared, "failed");
-        const operation = (id: number, kind: string, name: string | null, status: string) =>
-          sqlRun(
-            `INSERT INTO owner_rpc_operations
-               (run_id, operation_id, operation, tool_name, tool_call_id, side_effect, status)
-             VALUES (?1, ?2, ?3, ?4, ?4 || '-call', 1, ?5)`,
-            shared,
-            id,
-            kind,
-            name,
-            status,
-          );
-        const step = (id: number, kind: "tool" | "toolAuthorize", name: string, status: string) =>
-          operation(id, kind, name, status);
-        const bindings = yield* workflowRunBindings;
-        const admits = () =>
-          Effect.map(
-            bindings.bind(session, `${session}:different`, revision, undefined, "preview"),
-            Admission.$is("bound"),
-          );
-        // Owner bookkeeping, an authorization and a read the next run cannot know of repeat nothing.
-        yield* operation(1, "middleware", null, "succeeded");
-        yield* step(2, "toolAuthorize", "run_shell", "succeeded");
-        yield* step(3, "tool", "read_file", "succeeded");
-        expect(yield* admits()).toBe(true);
-        // An effectful tool is known to the next run only through its recorded result.
-        yield* step(4, "tool", "run_shell", "succeeded");
-        expect(yield* admits()).toBe(false);
-        yield* (yield* Nodes).append({
-          projectId: (yield* TestEnv).project.id,
-          sessionId: session,
-          runId: shared,
-          kind: "tool_result",
-          text: "done",
-          detail: { toolName: "run_shell", toolCallId: "run_shell-call", ok: true },
-        });
-        expect(yield* admits()).toBe(true);
-        // A tool the run left uncertain may have changed something.
-        yield* step(5, "tool", "read_file", "uncertain");
-        expect(yield* bindLatest(session, `${session}:different`)).toEqual(
-          Admission.refused({ reason: "run_outcome_uncertain" }),
         );
         expect(
           String(
@@ -233,40 +169,6 @@ testAgent()("workflow run bindings", (it) => {
             )).reason.cause,
           ),
         ).toContain("run binding session mismatch");
-      }),
-  );
-
-  it.effect.each([
-    { status: "pending", sideEffect: true, blocked: true },
-    { status: "pending", sideEffect: false, blocked: true },
-    { status: "uncertain", sideEffect: true, blocked: true },
-    { status: "uncertain", sideEffect: false, blocked: false },
-    { status: "succeeded", sideEffect: true, blocked: false },
-  ] as const)(
-    "completed run receipt $status sideEffect=$sideEffect fences=$blocked across Goal versions",
-    ({ status, sideEffect, blocked }) =>
-      Effect.gen(function* () {
-        const session = yield* withGoal();
-        const old = `${session}:old`;
-        boundRun(yield* bindLatest(session, old));
-        yield* finishRun(session, old, "completed");
-        yield* sqlRun(
-          "INSERT INTO owner_rpc_operations (run_id, operation_id, side_effect, status) VALUES (?, 1, ?, ?)",
-          old,
-          sideEffect ? 1 : 0,
-          status,
-        );
-        yield* (yield* Workflows).updateGoal(session, {
-          ...goal,
-          outcomes: [{ id: "O1", text: "Revised outcome" }],
-        });
-        const receipts = () => sqlAll("SELECT * FROM owner_rpc_operations WHERE run_id = ?", old);
-        const before = yield* receipts();
-        const admitted = yield* bindLatest(session, `${session}:new`);
-        if (blocked)
-          expect(admitted).toEqual(Admission.refused({ reason: "run_outcome_uncertain" }));
-        else expect(Admission.$is("bound")(admitted)).toBe(true);
-        expect(yield* receipts()).toEqual(before);
       }),
   );
 });

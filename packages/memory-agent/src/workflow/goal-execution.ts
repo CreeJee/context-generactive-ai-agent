@@ -31,7 +31,7 @@ export class GoalExecutionAdmissionRefused extends Schema.TaggedError<
     "legacy_unbound",
     "workflow_changed",
     "run_id_conflict",
-    "run_outcome_uncertain",
+    "approval_pending",
     "owner_mismatch",
   ]),
 }) {}

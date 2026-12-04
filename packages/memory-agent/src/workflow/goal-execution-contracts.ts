@@ -40,13 +40,9 @@ export const GoalExecutionErrorReason = Schema.TaggedUnion({
       "legacy_unbound",
       "workflow_changed",
       "run_id_conflict",
-      "run_outcome_uncertain",
+      "approval_pending",
       "owner_mismatch",
     ]),
-  },
-  SideEffectUncertain: {
-    operationId: Identifier,
-    state: Schema.Literals(["pending", "uncertain"]),
   },
   ExecutionFailed: {
     phase: Schema.Literals(["owner_admission", "sdk_loop", "approval", "completion"]),

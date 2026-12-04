@@ -290,8 +290,6 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
         ),
       compact: ({ params: { session } }) => refusalsOnly(chat.compact(session)),
       discardInterrupts: ({ params: { session } }) => refusalsOnly(chat.discardInterrupts(session)),
-      continuePastUncertain: ({ params: { session }, payload }) =>
-        refusalsOnly(chat.continuePastUncertain(session, payload)),
       setModel: ({ params: { session }, payload: { model } }) =>
         Effect.gen(function* () {
           // A model of its own must be one its provider lists; none needs no check.

@@ -1,6 +1,5 @@
-import { Data, DateTime, Effect, Function as EffectFunction, Option, Schema } from "effect";
+import { Data, DateTime, Effect, Option, Schema } from "effect";
 import { SqlClient, type SqlError, SqlSchema } from "effect/sql";
-import { recoveredReadRunSql } from "./read-recoveries.ts";
 import { readOnlyToolNames } from "../tools/effects.ts";
 
 export type RunBinding = {
@@ -15,11 +14,7 @@ export type RunBinding = {
 export type Admission = Data.TaggedEnum<{
   bound: { readonly binding: RunBinding };
   refused: {
-    readonly reason:
-      | "legacy_unbound"
-      | "workflow_changed"
-      | "run_id_conflict"
-      | "run_outcome_uncertain";
+    readonly reason: "legacy_unbound" | "workflow_changed" | "run_id_conflict" | "approval_pending";
   };
 }>;
 export const Admission = Data.taggedEnum<Admission>();
@@ -56,26 +51,6 @@ export const endedWithKnownEffectsSql = (
           WHERE n.session_id = ${run}.thread_id AND n.kind = 'tool_result'
             AND json_extract(n.detail, '$.toolCallId') = +eo.tool_call_id))))`;
 
-/**
- * A bound run whose unknown outcome the user saw and chose to continue past. `binding` names a
- * `workflow_run_bindings` row.
- */
-export const acknowledgedRunSql = (binding: string) => `EXISTS (
-  SELECT 1 FROM workflow_uncertain_acknowledgements ack WHERE ack.run_id = ${binding}.run_id)`;
-
-/**
- * A bound run that ended without completing and still leaves later runs nothing to guess about:
- * an operator recovered it, everything it did is known, or the user chose to continue past it.
- */
-export const resolvedRunSql: {
-  (run: "r"): (binding: string) => string;
-  (binding: string, run: "r"): string;
-} = EffectFunction.dual(
-  2,
-  (binding: string, run: "r") =>
-    `(${recoveredReadRunSql(run)} OR ${endedWithKnownEffectsSql(run)} OR ${acknowledgedRunSql(binding)})`,
-);
-
 /** A central-owner-only durable claim; it cannot authorize a worker or a tool on its own. */
 export const workflowRunBindings = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -100,23 +75,13 @@ export const workflowRunBindings = Effect.gen(function* () {
   const claimed = (runId: string) => sql`
     SELECT 1 AS found FROM workflow_run_bindings WHERE run_id = ${runId}
     UNION ALL SELECT 1 FROM chat_runs WHERE run_id = ${runId} LIMIT 1`;
-  const previous = (sessionId: string, resumeRunId: string) => sql`
+  // Another bound run of the session still waits on an approval; the resumed run is not "another".
+  const awaitingApproval = (sessionId: string, resumeRunId: string) => sql`
     SELECT b.run_id FROM workflow_run_bindings b
-    LEFT JOIN chat_runs r ON r.run_id = b.run_id
-    WHERE b.session_id = ${sessionId} AND NOT ${sql.literal(acknowledgedRunSql("b"))}
-      AND (r.status IS NULL OR (r.status <> 'completed' AND NOT (
-      ${sql.literal(resolvedRunSql("b", "r"))}
-      OR r.status = 'interrupted' AND EXISTS (SELECT 1 FROM chat_interrupts i WHERE i.run_id = r.run_id)
-      AND (r.run_id = ${resumeRunId} OR NOT EXISTS (SELECT 1 FROM chat_interrupts i WHERE i.run_id = r.run_id AND i.status = 'pending'))
-    ))) LIMIT 1`;
-  const unresolved = (sessionId: string, goalInstanceId: string) => sql`
-    SELECT operations.operation_id FROM owner_rpc_operations AS operations
-    JOIN workflow_run_bindings AS binding ON binding.run_id = operations.run_id
-    LEFT JOIN chat_runs r ON r.run_id = binding.run_id
-    WHERE binding.session_id = ${sessionId} AND binding.goal_instance_id = ${goalInstanceId}
-      AND (operations.status = 'pending'
-        OR (operations.side_effect = 1 AND operations.status <> 'succeeded'))
-      AND NOT ${sql.literal(resolvedRunSql("binding", "r"))} LIMIT 1`;
+    JOIN chat_runs r ON r.run_id = b.run_id
+    WHERE b.session_id = ${sessionId} AND r.status = 'interrupted' AND r.run_id <> ${resumeRunId}
+      AND EXISTS (SELECT 1 FROM chat_interrupts i WHERE i.run_id = r.run_id AND i.status = 'pending')
+    LIMIT 1`;
 
   const bind = (
     sessionId: string,
@@ -139,16 +104,8 @@ export const workflowRunBindings = Effect.gen(function* () {
           return Admission.refused({ reason: "workflow_changed" });
         if ((yield* claimed(runId)).length > 0)
           return Admission.refused({ reason: "run_id_conflict" });
-        // A crashed, aborted or failed run may have performed an external side effect.
-        // Do not silently start another one until the owner can prove or resolve it.
-        // SDK completion does not prove every owner operation settled. Inspect all
-        // bindings for this Goal, including older Goal/Plan versions, before admission.
-        // Pending reads may still settle; uncertain reads alone cannot replay an effect.
-        if (
-          (yield* previous(sessionId, resumeRunId ?? "")).length > 0 ||
-          (yield* unresolved(sessionId, goal.value.goal_instance_id)).length > 0
-        )
-          return Admission.refused({ reason: "run_outcome_uncertain" });
+        if ((yield* awaitingApproval(sessionId, resumeRunId ?? "")).length > 0)
+          return Admission.refused({ reason: "approval_pending" });
         const at = DateTime.formatIso(yield* DateTime.now);
         yield* Effect.when(
           sql`

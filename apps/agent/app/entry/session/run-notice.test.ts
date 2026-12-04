@@ -10,7 +10,6 @@ const record = (
   running: SessionRunState["running"] = null,
 ): SessionRunState => ({
   actions: allowedWorkflowActions,
-  uncertainRuns: [],
   background: [],
   running,
   lastRun,

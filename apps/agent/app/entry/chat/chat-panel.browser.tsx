@@ -66,7 +66,6 @@ const runState: SessionRunState = {
   },
   workflow: { phase: "chat", goal: null, plan: null, ledger: [] },
   actions: allowedWorkflowActions,
-  uncertainRuns: [],
   background: [],
 };
 
