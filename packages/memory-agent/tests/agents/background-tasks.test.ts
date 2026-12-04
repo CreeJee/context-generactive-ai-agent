@@ -11,7 +11,7 @@ import {
   Stream,
 } from "effect";
 import { expect } from "vite-plus/test";
-import { cutCallChecker } from "../../src/agent/cut-call-check.ts";
+import { CutCallChecks } from "../../src/agent/cut-call-check.ts";
 import { CutCallCheck } from "../../src/loop/store.ts";
 import { OrchestratorNotifications } from "../../src/sessions/orchestrator-notifications.ts";
 import { ApprovedTools } from "../../src/tools/approved.ts";
@@ -447,7 +447,10 @@ testAgent()("background cancellation across restart", (it) => {
       const sessionId = yield* freshSession;
       const tasks = yield* BackgroundTasks;
       const run = yield* runOf(sessionId);
-      const check = cutCallChecker({ background: Option.some(tasks) });
+      const { checkerFor } = yield* CutCallChecks;
+      // The checks of commands read no file.
+      const roots = { root: "/nonexistent" };
+      const check = checkerFor({ background: Option.some(tasks), roots });
       const cut = (toolCallId: string, name = "run_command") =>
         check({
           runId: run.runId,
@@ -507,7 +510,7 @@ testAgent()("background cancellation across restart", (it) => {
       expect(yield* cut("finished", "write_file")).toEqual(CutCallCheck.NotChecked());
       // A thread whose runs ran commands inline has no record to check them by.
       expect(
-        yield* cutCallChecker({ background: Option.none() })({
+        yield* checkerFor({ background: Option.none(), roots })({
           runId: run.runId,
           toolCallId: `${sessionId}:missing`,
           name: "run_command",

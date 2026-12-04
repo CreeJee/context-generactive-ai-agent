@@ -132,7 +132,7 @@ import {
   type CompactionSources,
 } from "./compaction.ts";
 import { retrievalLeadLimit, retrievalTokenLimit } from "./compaction-policy.ts";
-import { cutCallChecker } from "./cut-call-check.ts";
+import { CutCallChecks } from "./cut-call-check.ts";
 import { leadSnippet, leadSource } from "./memory-leads.ts";
 import {
   contextUsageHook,
@@ -590,6 +590,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
   const delegateTools = yield* DelegateTools;
   const subagents = yield* Subagents;
   const background = yield* BackgroundTasks;
+  const cutCallChecks = yield* CutCallChecks;
   const externalAgents = yield* ExternalAgents;
   const search = yield* MemorySearch;
   const relayed = yield* RelayedApprovals;
@@ -1972,7 +1973,10 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
               hooks: [yield* recorder.hookFor(binding), indexInBackground],
               modelFailure: modelFailureOf(shownExternalFailure),
               cutCallsMessage,
-              checkCutCall: cutCallChecker({ background: Option.some(background) }),
+              checkCutCall: cutCallChecks.checkerFor({
+                background: Option.some(background),
+                roots: project,
+              }),
             },
             {
               threadId: sessionId,
@@ -2485,7 +2489,10 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
             hooks,
             modelFailure: modelFailureOf(runModel.shownFailure),
             cutCallsMessage,
-            checkCutCall: cutCallChecker({ background: Option.some(background) }),
+            checkCutCall: cutCallChecks.checkerFor({
+              background: Option.some(background),
+              roots: project,
+            }),
           },
           {
             threadId: sessionId,

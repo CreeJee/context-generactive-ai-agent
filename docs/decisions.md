@@ -6471,6 +6471,18 @@
   - migration이 표 `owner_rpc_operations`, `owner_read_recoveries`, `owner_read_recovery_revocations`,
     `workflow_uncertain_acknowledgements`, `attempt_pending_tool_calls`와 열 `kanban_card_runs.acknowledged_at`,
     `work_tasks.retry_requested_at`, `work_tasks.retry_confirm_uncertain`을 지운다. 그 행은 함께 버려진다.
+- 서버가 끊긴 명령 실행과 파일 쓰기·지우기를 확인해 알림에 적는다 (2026-12-04, 계획 057).
+  - 다음 run이 끊긴 호출을 알릴 때, 끝을 남기지 못한 호출마다 서버가 기록과 파일을 읽기만 해서 본 것을
+    적는다. 어떤 호출도 다시 실행하지 않는다. DB 표는 바뀌지 않고, 본 것은 알림 메시지에만 들어간다.
+  - 채팅 run의 `run_command`, `delegate_to_agent`, `run_skill`은 `background_tasks`의 행으로 확인한다. 행이
+    없으면 시작하지 않은 것이고(`run_skill`은 ts skill이 inline으로 돌 수 있어 모른다), 끝난 행은 그 결과,
+    재시작이 멈춘 행은 일부만 했을 수 있다고 적는다. 명령을 inline으로 돌리는 서브에이전트는 확인하지 않는다.
+  - `write_file`, `delete_file`, `write_outside_file`, `delete_outside_file`은 지금 파일의 sha256을 호출이
+    기대한 것과 쓰려던 것에 견준다. 경로는 그 도구와 같은 함수로 해석한다. "쓰려던 내용과 같다/옛 내용
+    그대로다"는 파일에서 본 것이지 호출이 성공했다는 뜻이 아니다. 숨긴 값 자리표시가 있는 쓰기는 디스크의
+    바이트가 인자와 달라 확인하지 않는다.
+  - `edit_file`은 파일이 옛 내용 그대로일 때만 그렇게 적는다. 편집과 확인할 수 없는 도구(MCP, 사용자 도구,
+    `run_code`, 원격 검색 등)는 "결과 모름" 그대로다.
 
 ## 판단 대기 함이 승인을 기다리는 Plan을 보인다 (2026-11-29)
 
