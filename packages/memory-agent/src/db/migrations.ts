@@ -1054,20 +1054,26 @@ export const uncertainCardDecisionsMigration = `
           WHERE f.execution_id = e.execution_id
             AND f.kind_json ->> '$._tag' = 'UncertainSideEffect'));
 
-  -- A card that still waits on one goes back to ready, as the request's continue answer moved it,
-  -- unless another open request of the card waits too. Its next delivery continues the card.
+  -- A card that still waits on one is moved as the request's answer would have moved it: back to
+  -- ready, or to blocked for a stop answered before the move ran. What decides is the request's
+  -- ApplyAnswer activity, not its answer: an answer can be stored with the run cut before the move.
+  -- A card that another request still waits on, open or answered but not moved, stays.
   CREATE TEMP TABLE uncertain_holds AS
-    SELECT DISTINCT u.session_id, u.card_id
+    SELECT u.session_id, u.card_id,
+      CASE WHEN max(coalesce(a.exit_json ->> '$.value.choice' = 'stop', 0))
+        THEN 'blocked' ELSE 'ready' END AS status
     FROM uncertain_decisions u
     JOIN owner_workflow_executions e ON e.execution_id = u.execution_id
     JOIN session_workflows w ON w.session_id = u.session_id
     JOIN workflow_state_revisions r ON r.id = w.revision_id
+    LEFT JOIN owner_workflow_deferreds a ON a.execution_id = u.execution_id
+      AND a.deferred_name = 'HumanDecision/Answer' AND a.exit_json ->> '$._tag' = 'Success'
     WHERE e.status IN ('running', 'suspended')
       AND r.goal_instance_id = u.goal_instance_id
       AND NOT EXISTS (SELECT 1 FROM human_decision_closures c
         WHERE c.execution_id = u.execution_id)
-      AND NOT EXISTS (SELECT 1 FROM owner_workflow_deferreds d
-        WHERE d.execution_id = u.execution_id)
+      AND NOT EXISTS (SELECT 1 FROM owner_workflow_activities x
+        WHERE x.execution_id = u.execution_id AND x.activity_name = 'HumanDecision/ApplyAnswer')
       AND EXISTS (SELECT 1 FROM json_each(r.plan_json, '$.steps') s
         WHERE s.value ->> '$.id' = u.card_id AND s.value ->> '$.status' = 'human_decision')
       AND NOT EXISTS (SELECT 1 FROM owner_workflow_executions o
@@ -1079,10 +1085,12 @@ export const uncertainCardDecisionsMigration = `
           AND o.payload_json ->> '$.cardId' = u.card_id
           AND NOT EXISTS (SELECT 1 FROM human_decision_closures c
             WHERE c.execution_id = o.execution_id)
-          AND NOT EXISTS (SELECT 1 FROM owner_workflow_deferreds d
-            WHERE d.execution_id = o.execution_id));
+          AND NOT EXISTS (SELECT 1 FROM owner_workflow_activities x
+            WHERE x.execution_id = o.execution_id
+              AND x.activity_name = 'HumanDecision/ApplyAnswer'))
+    GROUP BY u.session_id, u.card_id;
 
-  -- One new revision per session, from its current one, with those cards ready; the board's
+  -- One new revision per session, from its current one, with those cards moved; the board's
   -- history names the cards it changed. No author is guessed.
   INSERT INTO workflow_state_revisions
     (session_id, phase, goal_json, plan_json, ledger_length, goal_version, plan_version,
@@ -1093,7 +1101,8 @@ export const uncertainCardDecisionsMigration = `
         CASE WHEN s.value ->> '$.status' = 'human_decision'
             AND s.value ->> '$.id' IN (SELECT card_id FROM uncertain_holds h
               WHERE h.session_id = r.session_id)
-          THEN json_set(s.value, '$.status', 'ready')
+          THEN json_set(s.value, '$.status', (SELECT h.status FROM uncertain_holds h
+            WHERE h.session_id = r.session_id AND h.card_id = s.value ->> '$.id'))
           ELSE json(s.value) END
         ORDER BY s.key)
       FROM json_each(r.plan_json, '$.steps') s)),
