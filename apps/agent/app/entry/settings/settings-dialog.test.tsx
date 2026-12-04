@@ -48,6 +48,7 @@ const installedGlobals = [
   "HTMLInputElement",
   "HTMLButtonElement",
   "HTMLAnchorElement",
+  "HTMLFieldSetElement",
   "Event",
   "CustomEvent",
   "MouseEvent",

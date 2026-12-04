@@ -6595,6 +6595,14 @@
 - 알려진 jsdom 한계: ui-sdk Button의 bind는 `document` 상의 fieldset을 감시하며 `HTMLFieldSetElement`를 참조한다. jsdom 하네스는 해당 글로벌을 설치하지 않아 MessageScrollerButton을 jsdom에서 마운트하면 즉시 ReferenceError가 난다(브라우저에는 global이 존재해 제품 경로는 정상). 현재 하네스(17/17 suite)는 버튼을 마운트하지 않아 통과한다. 향후 버튼을 마운트하는 테스트를 추가할 때는 하네스 설치 글로벌에 HTMLFieldSetElement를 추가해야 한다.
 - 공개 API 변경: 없다. MessageScrollerButton의 공개 props와 호출부(chat-history.tsx)는 수정 없이 동작한다.
 
+## dropdown-menu → ui-sdk Menu, select → ui-sdk Select 교체 (2026-12-04)
+
+- 결정: apps/agent/app/components/ui/dropdown-menu.tsx와 select.tsx를 @ui-sdk/react(0.1.0-beta.23) 배포 컴포넌트로 교체한다. dropdown-menu는 `@ui-sdk/react/menu`(이름만 다른 1:1 대응), select는 `@ui-sdk/react/select`다. 두 파일의 @shadcn/react·@base-ui/react import는 0건이 됐다.
+- 공개 API 변경: 없다. DropdownMenu 14개 파트(Menu/Trigger/Content/Group/Label/Item/CheckboxItem/RadioGroup/RadioItem/Separator/Shortcut/Sub/SubTrigger/SubContent)와 Select 8개 파트(Select/Content/Group/Item/Label/Separator/Trigger/Value)의 이름·시그니처는 그대로다. 호출부(project-menu.tsx, account-switcher.tsx, theme.tsx, model-picker.tsx, permission-mode-select.tsx, settings-dialog.tsx)는 수정하지 않았다.
+- 내부 적응(공개 시그니처는 유지): (1) ui-sdk Menu의 Trigger/CheckboxItem/SubTrigger/RadioItem은 children을 state 함수형으로 받는 타입이라 래퍼에서 `children?: React.ReactNode`로 좁혔다(평문 children만 쓰는 앱 코드와 동일 동작). (2) ui-sdk MenuCheckboxItem은 `value`가 필수라, shadcn API는 value 없이 checked만 쓰므로 래퍼가 value를 선택적으로 만들고 없으면 `React.useId()` fallback을 넘긴다(`checkboxValue`는 `props.checked ?? values[value]` 순이라 제어 사용은 checked가 우선해 fallback이 동작에 영향을 주지 않는다). (3) Checkbox/RadioItem·SelectItem의 체크 표시는 shadcn DropdownMenuItemIndicator/SelectItemText+Indicator 조합을 ui-sdk `MenuItemIndicator`·`SelectItemText`+`SelectItemIndicator`로 옮겼고 slot·클래스 관례는 유지했다. (4) Select의 onValueChange는 ui-sdk가 `string | null`을 준다 — 타입 시그니처는 그대로 노출하고, 테스트에서만 좁혀 받는다.
+- 유지 동작: 메뉴 열기·아이템 선택(onSelect), 체크박스 토글(aria-checked, data-checked), 라디오 그룹, 서브메뉴, destructive variant, inset, data-slot 관례(dropdown-menu-* / select-*), README 치환 표 수준의 클래스(임의값 없음 — `max-h-(--available-height)`·`w-(--anchor-width)`·`origin-(--transform-origin)`은 ui-sdk가 제공하는 CSS 변수 참조다).
+- 테스트: app/components/ui/dropdown-menu.test.tsx (jsdom, 3케이스 — 메뉴 열기+아이템 선택 onSelect, Select 아이템 선택 시 onValueChange, MenuCheckboxItem 토글) 통과. settings-dialog.test.tsx의 jsdom 하네스는 ui-sdk Select의 form 바인딩이 `HTMLFieldSetElement` 글로벌을 요구해 설치 글로벌에 추가했다(브라우저에는 존재, 하네스만의 보강).
+
 ## ratchet 규칙은 코드 규칙은 저장소에, 명령 금지는 개인 설정에 둔다 (2026-12-04)
 
 - 결정: ratchet(에이전트의 명령과 커밋을 규칙으로 막는 CLI)을 들인다. 새로 더한 코드 줄을 검사하는 규칙(`let`, `while`, `throw`, lint 끄기 주석 같은 것)은 `AGENTS.md`의 rule 블록으로 커밋한다. 셸 명령을 막는 규칙(`git stash` 같은 것)은 커밋하지 않는 개인 설정 `.ratchet/checks.yaml`에 둔다.
