@@ -42,6 +42,8 @@ export interface ScriptedTurn {
   readonly waitFor?: Effect.Effect<void, Cause.UnknownError>;
   /** Stream `text`, then fail the model call with this description. */
   readonly failAfterText?: string;
+  /** Stream `text`, then fail the model call for this reason, as a provider would. */
+  readonly failWith?: AiError.AiErrorReason;
   /** Provider usage for usage and context-meter tests. */
   readonly usage?: typeof Response.Usage.Encoded;
 }
@@ -120,9 +122,14 @@ const turnStream = (turn: ScriptedTurn): Stream.Stream<Part, AiError.AiError> =>
         ]),
   ]);
   const calls = turn.toolCalls ?? [];
+  const failure = Option.orElse(Option.map(Option.fromNullishOr(turn.failAfterText), failed), () =>
+    Option.map(Option.fromNullishOr(turn.failWith), (reason) =>
+      AiError.make({ module: "ScriptedLanguageModel", method: "streamText", reason }),
+    ),
+  );
   return Stream.concat(
     opened,
-    Option.match(Option.fromNullishOr(turn.failAfterText), {
+    Option.match(failure, {
       onNone: () =>
         Stream.fromIterable<Part>([
           ...calls.flatMap(callParts),
@@ -132,7 +139,7 @@ const turnStream = (turn: ScriptedTurn): Stream.Stream<Part, AiError.AiError> =>
             usage: turn.usage ?? { inputTokens: {}, outputTokens: {} },
           },
         ]),
-      onSome: (failure) => Stream.fail(failed(failure)),
+      onSome: (error) => Stream.fail(error),
     }),
   );
 };

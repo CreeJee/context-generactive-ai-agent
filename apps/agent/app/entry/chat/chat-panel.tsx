@@ -1051,7 +1051,6 @@ function ChatPanel({
             state={run.workflow}
             display={run.display}
             execution={run.execution}
-            providerRetry={run.providerRetry}
             actions={run.actions}
             busy={generating}
             disabled={mutationBlocked}

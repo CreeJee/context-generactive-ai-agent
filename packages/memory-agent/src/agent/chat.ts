@@ -147,7 +147,8 @@ import {
   noTaskNotifications,
   notificationLines,
   orchestratorMessage,
-  restartedFollowupPrompt,
+  cutFollowupPrompts,
+  type CutBy,
   telling,
   toldIds,
   toldIn,
@@ -169,6 +170,7 @@ import { createLiveRuns } from "./live-runs.ts";
 import { imageCallArguments, imageMessages, imageResult, imageToolName } from "./image-record.ts";
 import type { ImageMediaAsset } from "../providers/image-media-contracts.ts";
 import { RunCancellations, serviceShutdown } from "../runtime/run-cancellation.ts";
+import { cutFromOutside } from "../runtime/shown-failure.ts";
 import { shownRunErrors } from "./run-errors.ts";
 import { workflowRunBindings } from "../workflow/run-bindings.ts";
 import { RunLogSignals, sqliteRunLog } from "../workflow/durable-stream.ts";
@@ -198,7 +200,6 @@ import {
 import { GoalExecutions } from "../workflow/goal-execution.ts";
 import { OwnerWorkflowAdmissionResult } from "../workflow/owner-workflow-storage.ts";
 import { ProviderRetries, ProviderRetryOutcome } from "../workflow/provider-retry.ts";
-import { type UnsentRetry, unsentRetried } from "../model/unsent-retry.ts";
 import { externalModel, shownExternalFailure } from "../model/external.ts";
 import {
   GoalExecutionErrorReason,
@@ -387,6 +388,17 @@ const boardToolPhases = HashSet.fromIterable<WorkflowPhase>(["chat", "shaping", 
 const cutByRestart = (run: StoredRun) =>
   run.status === "failed" && run.error?.code === serverRestartedCode;
 
+/** Whether something outside the run cut it off: a restart, or a failure on the way. */
+const cutOutside = (run: StoredRun) => run.status === "failed" && cutFromOutside(run.error?.code);
+
+/**
+ * Whether the server runs a run cut off from outside again (decisions.md "끊긴 실행은 사람에게
+ * 묻지 않고 이어 간다", 2026-12-04): a run that itself went on with a cut run does so only when it
+ * saved a step, so the retries stop where they no longer get anywhere.
+ */
+const retriedAfter = (run: StoredRun) =>
+  cutOutside(run) && (!run.continuesCut || run.savedSteps > 0);
+
 /** A board's call a run tells its model: the notification's id and the reasons it carries. */
 export interface WaitingBoardCall {
   readonly id: string;
@@ -399,8 +411,11 @@ type InternalFollowup = Data.TaggedEnum<{
   queued: {};
   /** The kanban loop needs the model's judgement on the board. */
   kanban: { readonly calls: ReadonlyArray<WaitingBoardCall> };
-  /** A restart cut the conversation's last run off; the model goes on with the user's request. */
-  restarted: {};
+  /**
+   * Something outside the run cut the conversation's last run off, a restart or a failure on the
+   * way; the model goes on with the user's request.
+   */
+  cut: { readonly by: CutBy };
 }>;
 const InternalFollowup = Data.taggedEnum<InternalFollowup>();
 
@@ -420,18 +435,20 @@ interface RunSetting {
   /** Why an automatic run started, if it did. */
   readonly kanbanFollowup: Data.TaggedEnum.Value<InternalFollowup, "kanban"> | null;
   readonly notificationFollowup: boolean;
-  readonly restartedFollowup: boolean;
+  /** What cut off the run an automatic run goes on with, if it does. */
+  readonly cutFollowup: CutBy | null;
 }
 
 /**
  * What a session's next automatic run answers. Each has its own receiver: the board's loop asks the
  * planner about its cards, the conversation hears that tasks it started ended, and a conversation
- * a restart cut off goes on with its user's request. They are never merged into one run.
+ * a restart or a failure on the way cut off goes on with its user's request. They are never merged
+ * into one run.
  */
 type AutomaticRun = Data.TaggedEnum<{
   board: { readonly calls: ReadonlyArray<WaitingBoardCall> };
   notifications: {};
-  restarted: {};
+  cut: { readonly by: CutBy };
 }>;
 const AutomaticRun = Data.taggedEnum<AutomaticRun>();
 
@@ -565,12 +582,6 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
       WHERE root_session_id = ${sessionId} AND thread_id = ${sessionId} AND purpose = 'main'
       ORDER BY created_at DESC, id DESC LIMIT 1`,
   });
-  const abandonedRun = SqlSchema.findOneOption({
-    Request: Schema.Struct({ runId: Schema.String, sessionId: Schema.String }),
-    Result: Schema.Struct({ failed: Schema.Finite }),
-    execute: ({ runId, sessionId }) => sql`SELECT 1 AS failed FROM chat_runs
-      WHERE run_id = ${runId} AND thread_id = ${sessionId} AND status = 'failed'`,
-  });
   const nodes = yield* Nodes;
   const recorder = yield* Recorder;
   const memoryTools = yield* MemoryTools;
@@ -612,11 +623,17 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
   const execution = yield* WorkflowExecution;
   const goalExecutions = yield* GoalExecutions;
   const providerRetries = yield* ProviderRetries;
-  // Owner cancellation interrupts a pending provider retry wait; it never fails it.
-  const cancelProviderRetries = (sessionId: string) =>
-    providerRetries
-      .cancelSession(sessionId)
-      .pipe(Effect.catch(logFailure("Provider retry wait cancellation failed")));
+  /**
+   * The run of each conversation a failure on the way cut off whose wait has fired, by session. A
+   * conversation leaves it once its retry is tried, or when the user goes on or cancels.
+   */
+  const toRetry = yield* Ref.make(HashMap.empty<string, string>());
+  // Owner cancellation interrupts a pending retry wait; it never fails it.
+  const stopRetries = (sessionId: string) =>
+    Ref.update(toRetry, HashMap.remove(sessionId)).pipe(
+      Effect.andThen(providerRetries.cancelSession(sessionId)),
+      Effect.catch(logFailure("Provider retry wait cancellation failed")),
+    );
   const workflowTools = yield* WorkflowTools;
   const kanbanTools = yield* KanbanTools;
   const kanbanAttempts = yield* CardAttempts;
@@ -784,6 +801,18 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
       );
       if (!cut || (yield* workTrace.parentNotificationsHeld(sessionId))) return false;
       return WorkflowExecutionState.isAnyOf(["idle"])(yield* execution.get(sessionId));
+    });
+  /**
+   * Whether the server runs again `last`, the conversation's newest run, which a failure on the way
+   * cut off and whose wait fired, in a conversation that does not hold its notifications.
+   */
+  const retriesFrom = (sessionId: string, last: StoredRun | null) =>
+    Effect.gen(function* () {
+      const due = Option.exists(
+        HashMap.get(yield* Ref.get(toRetry), sessionId),
+        (runId) => runId === last?.runId,
+      );
+      return due && !(yield* workTrace.parentNotificationsHeld(sessionId));
     });
   /** Refuses while Work Trace is off, or while the settings that say so cannot be read. */
   const traceShown = workTraceExposed.pipe(
@@ -1042,6 +1071,37 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
     }
   });
 
+  /** Once its wait fires, the conversation goes on with the run in a new run. */
+  const retryWhenDue = (sessionId: string, runId: string) => (outcome: ProviderRetryOutcome) =>
+    ProviderRetryOutcome.$match(outcome, {
+      Retry: () =>
+        Ref.update(toRetry, HashMap.set(sessionId, runId)).pipe(
+          Effect.andThen(wakeNotifications(sessionId)),
+          Effect.asVoid,
+        ),
+      Cancelled: () => Effect.void,
+    });
+
+  /**
+   * A run something outside it cut off runs again after a durable wait, unless it went on with a
+   * cut run and saved no step (decisions.md "끊긴 실행은 사람에게 묻지 않고 이어 간다",
+   * 2026-12-04). The wait outlives the run, and a restart picks it up again.
+   */
+  const retryLater = Effect.fnUntraced(function* (sessionId: string, runId: string) {
+    const run = yield* sessionRun(sessionId, runId);
+    if (!Option.exists(run, retriedAfter)) return;
+    yield* Effect.forkIn(
+      providerRetries
+        .wait({ sessionId, runId }, events.publishSession(sessionId, "run-state"))
+        .pipe(
+          Effect.flatMap(retryWhenDue(sessionId, runId)),
+          Effect.catch(logFailure("Retry of a cut run not scheduled", { sessionId })),
+        ),
+      scope,
+      { startImmediately: true },
+    );
+  });
+
   /**
    * Settles the queue when a run's stream ends; it never fails the stream (decided 2026-10-18).
    * When the settlement fails, every waiting message is held for the user to confirm, since nothing
@@ -1060,6 +1120,11 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
       ),
       Effect.catch((error) =>
         logDefect("Queue hold after a failed settlement failed", { sessionId })(Cause.fail(error)),
+      ),
+      Effect.andThen(
+        retryLater(sessionId, runId).pipe(
+          Effect.catch(logFailure("Retry of a cut run not scheduled", { sessionId })),
+        ),
       ),
       Effect.ensuring(
         Effect.gen(function* () {
@@ -1294,7 +1359,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
       reportSource,
       kanbanFollowup,
       notificationFollowup,
-      restartedFollowup,
+      cutFollowup,
     }: RunSetting,
     skillset: Omit<SkillToolset, "tools">,
     delegationInstructions: string | null,
@@ -1356,7 +1421,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
             "This is an automatic task completion follow-up, not a new user request or approval. It may instead follow a message another conversation left. Review operational notifications, retrieve subagent reports with get_subagent_reports and background operation results with get_background_result, and briefly update the user if useful. Do not repeat the original dispatch merely because it appears in the history.",
           ]
         : []),
-      ...(restartedFollowup ? [restartedFollowupPrompt] : []),
+      ...(cutFollowup !== null ? [cutFollowupPrompts[cutFollowup]] : []),
     ];
     // A run the user started gets them before its first model call instead, in a message of
     // their own (`Subagents.toolsFor`), so its system prompt stays the same.
@@ -1383,7 +1448,11 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
             orchestratorMessage(
               {
                 next:
-                  kanbanFollowup !== null ? "board" : restartedFollowup ? "restarted" : "results",
+                  kanbanFollowup !== null
+                    ? "board"
+                    : cutFollowup !== null
+                      ? "restarted"
+                      : "results",
                 ended: endedTasks(parentNotifications),
               },
               [...texts, ...(toldLines.length === 0 ? [] : [toldLines.join("\n")])],
@@ -1700,7 +1769,9 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
      */
     start: (request: ChatRequest, sessionId: string, internalFollowup: InternalFollowup | null) => {
       const notificationFollowup = InternalFollowup.$is("notification")(internalFollowup);
-      const restartedFollowup = InternalFollowup.$is("restarted")(internalFollowup);
+      const cutFollowup = InternalFollowup.$is("cut")(internalFollowup)
+        ? internalFollowup.by
+        : null;
       const kanbanFollowup = InternalFollowup.$is("kanban")(internalFollowup)
         ? internalFollowup
         : null;
@@ -2097,14 +2168,16 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         const cancellation = yield* cancellations.allocate(serviceShutdown);
         yield* Ref.set(cancellationToRelease, cancellation.cancel);
         const abortController = cancellation.controller;
-        if (notificationFollowup || kanbanFollowup !== null || restartedFollowup) {
+        if (notificationFollowup || kanbanFollowup !== null || cutFollowup !== null) {
           const current = yield* sessions.get(sessionId);
           const last = yield* lastRun(sessionId);
-          // A run the restart cut off wakes for its notifications as a finished one does. Only
-          // such a run is continued.
+          // A run the restart cut off wakes for its notifications as a finished one does. Only a
+          // run something outside it cut off is continued.
           const ready =
             isTruthy(last) &&
-            (cutByRestart(last) || (!restartedFollowup && last.status === "completed"));
+            (cutFollowup !== null
+              ? cutOutside(last)
+              : cutByRestart(last) || last.status === "completed");
           if (
             current.archivedAt !== null ||
             (yield* workTrace.parentNotificationsHeld(sessionId)) ||
@@ -2140,12 +2213,16 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         const runStarted = Effect.gen(function* () {
           yield* Effect.when(
             execution.start(sessionId, runId, workflow, turn !== null),
-            Effect.succeed(!notificationFollowup && kanbanFollowup === null && !restartedFollowup),
+            Effect.succeed(
+              !notificationFollowup && kanbanFollowup === null && cutFollowup === null,
+            ),
           );
           yield* Effect.when(
             workTrace.resumeParentNotifications(sessionId),
             Effect.succeed(turn !== null),
           );
+          // The user's turn goes on from here: a retry of the run before it would cut in after it.
+          yield* Effect.when(stopRetries(sessionId), Effect.succeed(turn !== null));
           // The user's word is the direction a stalled board's planner waited for.
           yield* Effect.when(
             kanbanOrchestrator
@@ -2284,7 +2361,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           injectImageProviderTool,
           kanbanFollowup,
           notificationFollowup,
-          restartedFollowup,
+          cutFollowup,
         });
         // Children get the same tools and rules, never more, and no subagent tools of their own.
         // Their approval-gated calls wait on the page instead of pausing this run (R18).
@@ -2353,20 +2430,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
             cacheRetention: "long",
           })
           .pipe(Effect.provideService(Scope.Scope, modelScope));
-        // A Goal run sends a request the provider never got again, after a durable wait.
-        const sentAgain = (retry: UnsentRetry) =>
-          providerRetries
-            .wait(
-              { ...retry, sessionId, runId },
-              abortController.signal,
-              events.publishSession(sessionId, "run-state"),
-            )
-            .pipe(
-              fallbackLogged("Provider retry wait failed", () => ProviderRetryOutcome.Exhausted()),
-            );
-        const cuttable = yield* steerCuttableModel(
-          goalRun ? unsentRetried(runModel.model, sentAgain) : runModel.model,
-        );
+        const cuttable = yield* steerCuttableModel(runModel.model);
         const restore = yield* modelHandoffHistoryEffect({
           metadata: runStore.chatMetadata,
           threadId: sessionId,
@@ -2501,7 +2565,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
             resume: resume ?? [],
             cancel: cancelledByUser(abortController),
             signal: abortController.signal,
-            continuesCut: restartedFollowup,
+            continuesCut: cutFollowup !== null,
           },
         ).pipe(
           shownRunErrors(redactor),
@@ -2591,7 +2655,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         // A cancel stops a continuation the restart left waiting too.
         yield* Ref.update(toContinue, HashMap.remove(sessionId));
         yield* execution.stop(sessionId);
-        yield* cancelProviderRetries(sessionId);
+        yield* stopRetries(sessionId);
         yield* events.publishSession(sessionId, "run-state");
         const live = yield* liveRuns.get(sessionId);
         if (!isTruthy(live)) {
@@ -2917,7 +2981,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         if (isTruthy(yield* liveRuns.get(sessionId))) return yield* runInProgress();
         const state = yield* workflows.move(sessionId, move);
         yield* execution.stop(sessionId);
-        yield* cancelProviderRetries(sessionId);
+        yield* stopRetries(sessionId);
         // A board that cannot start shows why, as when the owner approves it, and is offered again from the board
         // panel.
         const refused = executesPlan(state) ? yield* startBoard(sessionId) : Option.none<string>();
@@ -2944,7 +3008,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         if (action === "resume" && isTruthy(live)) return yield* runInProgress();
         const state = yield* workflows.controlGoal(sessionId, action);
         yield* execution.stop(sessionId);
-        yield* cancelProviderRetries(sessionId);
+        yield* stopRetries(sessionId);
         if (action !== "resume" && isTruthy(live)) {
           live.controller.abort(cancelRequested);
           yield* live.cancel;
@@ -3203,8 +3267,11 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         (yield* relayed.pending(sessionId)).length === 0
       )
         return Option.some(AutomaticRun.board({ calls }));
-      if (yield* continuesFrom(sessionId, yield* lastRun(sessionId)))
-        return Option.some(AutomaticRun.restarted());
+      const last = yield* lastRun(sessionId);
+      if (yield* continuesFrom(sessionId, last))
+        return Option.some(AutomaticRun.cut({ by: "restart" }));
+      if (yield* retriesFrom(sessionId, last))
+        return Option.some(AutomaticRun.cut({ by: "failure" }));
       if (
         (yield* notifications.wakes(sessionId)) &&
         (yield* runStore.pendingInterrupts(sessionId)).length === 0
@@ -3245,7 +3312,9 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           const executionState = yield* execution.get(sessionId);
           const retrying = WorkflowExecutionState.isAnyOf(["retrying"])(executionState);
           const idle = WorkflowExecutionState.isAnyOf(["idle"])(executionState);
-          if (restarted && !retrying && !(cutByRestart(last) && idle)) return;
+          // A run a failure on the way cut off runs again once its wait fired, in a Goal or not.
+          const retried = yield* retriesFrom(sessionId, last);
+          if (restarted && !retrying && !(cutByRestart(last) && idle) && !retried) return;
           const reconciled = yield* workflows.reconcile(sessionId);
           // The project's permission mode says who approves a ready Plan. In `ask` the user does, from
           // the page. In `auto` and `full` the owner does once the user answered the Goal: the run
@@ -3302,10 +3371,11 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
               notifications: () =>
                 Effect.flatMap(send(followupRunId, InternalFollowup.notification()), drain),
               // Tried once: a run that cannot start leaves the user to send the request again,
-              // and the page then tells the restart instead of the continuation.
-              restarted: () =>
+              // and the page then tells how the run was cut instead of the continuation.
+              cut: ({ by }) =>
                 Ref.update(toContinue, HashMap.remove(sessionId)).pipe(
-                  Effect.andThen(send(followupRunId, InternalFollowup.restarted())),
+                  Effect.andThen(Ref.update(toRetry, HashMap.remove(sessionId))),
+                  Effect.andThen(send(followupRunId, InternalFollowup.cut({ by }))),
                   Effect.tap((started) =>
                     Effect.when(
                       events.publishSession(sessionId, "run-state"),
@@ -3369,7 +3439,11 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
     (payload) =>
       Effect.gen(function* () {
         const { sessionId, runId } = payload.identity;
-        if (Option.isNone(yield* abandonedRun({ runId, sessionId }))) return;
+        const abandoned = Option.filter(
+          yield* sessionRun(sessionId, runId),
+          (run) => run.status === "failed",
+        );
+        if (Option.isNone(abandoned)) return;
         yield* goalExecutions.fail(
           payload,
           GoalExecutionErrorReason.cases.ExecutionFailed.make({
@@ -3377,11 +3451,11 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
             code: serverRestartedCode,
           }),
         );
-        // A pending provider retry of the run sets when its continuation starts.
-        const waiting = (yield* providerRetries.pending(sessionId)).filter(
-          (wait) => wait.runId === runId,
-        );
-        yield* execution.afterRestart(sessionId, runId, waiting.at(-1)?.retryAt);
+        // A run that went on with a cut run and saved no step is not continued again: the user
+        // sends the request again (decisions.md "끊긴 실행은 사람에게 묻지 않고 이어 간다").
+        yield* retriedAfter(abandoned.value)
+          ? execution.afterRestart(sessionId, runId)
+          : execution.stop(sessionId, "run_failed", runId);
       }).pipe(Effect.catch(logFailure("Abandoned Goal execution stays fenced"))),
     { discard: true },
   );
@@ -3412,22 +3486,27 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
     wakeNotifications,
     { discard: true },
   );
-  // A Goal run a restart cut off continues in a new run, whether or not it ran a tool, once its
-  // provider retry wait fires, at once without one. The wait survives another restart; the ended
+  // A Goal run a restart cut off continues in a new run, whether or not it ran a tool. The ended
   // run is not replayed.
   yield* Effect.forEach(
     yield* execution.retryingSessions(),
+    ({ sessionId }) => wakeNotifications(sessionId),
+    { discard: true },
+  );
+  // A run a failure on the way cut off whose wait the restart found pending runs again once the
+  // wait fires.
+  yield* Effect.forEach(
+    yield* providerRetries.pendingRuns.pipe(
+      Effect.catch((error) => Effect.as(logFailure("Pending retry waits unavailable")(error), [])),
+    ),
     ({ sessionId, runId }) =>
       Effect.forkScoped(
-        providerRetries.awaitRun(runId).pipe(
-          Effect.flatMap(
-            Match.valueTags({
-              Cancelled: () => Effect.void,
-              Retry: () => Effect.asVoid(wakeNotifications(sessionId)),
-            }),
+        providerRetries
+          .awaitRun(runId)
+          .pipe(
+            Effect.flatMap(retryWhenDue(sessionId, runId)),
+            Effect.catch(logFailure("Retry of a cut run deferred", { sessionId })),
           ),
-          Effect.catch(logFailure("Restarted Goal continuation deferred")),
-        ),
       ),
     { discard: true },
   );
@@ -3464,7 +3543,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
       injectImageProviderTool: false,
       kanbanFollowup: null,
       notificationFollowup: false,
-      restartedFollowup: false,
+      cutFollowup: null,
     });
     return Option.some({ ...child, abortSignal: cancellation.controller.signal });
   });

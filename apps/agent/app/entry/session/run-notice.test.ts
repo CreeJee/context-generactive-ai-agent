@@ -73,6 +73,17 @@ describe("run notices", () => {
     expect(noticeOf(resuming, page)).toEqual(RunNotice.resuming({ at: 9_000 }));
   });
 
+  test("a run a failure on the way cut off says when it runs again, and its failure once it stops", () => {
+    const waiting: SessionRunState = {
+      ...ended("failed", "provider_failed"),
+      providerRetry: { runId: "run-1", retryAt: 9_000 },
+    };
+    expect(noticeOf(waiting, page)).toEqual(RunNotice.retrying({ at: 9_000 }));
+    expect(noticeOf({ ...waiting, providerRetry: null }, page)).toEqual(
+      RunNotice.failed({ detail: "boom", code: "provider_failed" }),
+    );
+  });
+
   test("a conversation the server continues after this start says so instead of asking to resend", () => {
     const continuing: SessionRunState = {
       ...ended("failed", serverRestartedCode),
