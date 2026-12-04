@@ -3,6 +3,8 @@ import { expect } from "vite-plus/test";
 import { AgentChat } from "../../src/agent/chat.ts";
 import { messageText } from "../../src/agent/compaction.ts";
 import { Workflows } from "../../src/workflow/workflow.ts";
+import { WorkflowExecution } from "../../src/workflow/execution.ts";
+import { card, executingSession } from "../../src/testing/kanban.ts";
 import { selectTestModel } from "../support/provider.ts";
 import { sqlGet, sqlRun } from "../support/sql.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
@@ -168,6 +170,46 @@ testAgent({ testProvider: { responder: heldDefaultTurn } })(
         });
         yield* Effect.sleep("300 millis");
         expect(yield* runs(stuck)).toBe(1);
+      }),
+    );
+
+    it.effect("a Goal whose continuation the next restart cut again is not continued again", () =>
+      Effect.gen(function* () {
+        const env = yield* TestEnv;
+        const { sessionId } = yield* current(executingSession(env.project.id, [card("c1")]));
+        const runId = `${sessionId}:goal-run`;
+        // An earlier start cut the Goal's run and left the Goal retrying on its board.
+        yield* sqlRun(
+          `INSERT INTO chat_runs (run_id, thread_id, status, error, error_code, started_at)
+           VALUES (?, ?, 'failed', 'cut', 'server_restarted', 1)`,
+          runId,
+          sessionId,
+        );
+        yield* current(
+          Effect.gen(function* () {
+            const execution = yield* WorkflowExecution;
+            yield* execution.start(
+              sessionId,
+              runId,
+              yield* (yield* Workflows).get(sessionId),
+              true,
+            );
+            yield* execution.afterRestart(sessionId, runId);
+            expect(yield* execution.get(sessionId)).toMatchObject({ _tag: "retrying", runId });
+          }),
+        );
+        // No run of the Goal saved a step before this restart cut the continuation again.
+        yield* env.reopen;
+        expect(
+          yield* current(
+            Effect.flatMap(WorkflowExecution, (execution) => execution.get(sessionId)),
+          ),
+        ).toEqual({ _tag: "stopped", reason: "run_failed" });
+        expect(yield* (yield* current(AgentChat)).status(sessionId)).toMatchObject({
+          lastRun: { status: "failed", error: { code: "server_restarted" } },
+        });
+        yield* Effect.sleep("300 millis");
+        expect(yield* runs(sessionId)).toBe(1);
       }),
     );
 

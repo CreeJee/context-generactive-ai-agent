@@ -3428,6 +3428,18 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
       }),
     ),
   );
+  // A Goal an earlier start left retrying went on only through its board: the Goal's runs stay
+  // where that start found them, so no run saved a step since, and this restart cut the
+  // continuation again. It is not continued again; the user sends the request again (decisions.md
+  // "끊긴 실행은 사람에게 묻지 않고 이어 간다"). Read before this start's own cut runs retry.
+  yield* Effect.forEach(
+    yield* execution.retryingSessions(),
+    ({ sessionId }) =>
+      execution
+        .stop(sessionId, "run_failed")
+        .pipe(Effect.catch(logFailure("Uncontinued Goal stays retrying", { sessionId }))),
+    { discard: true },
+  );
   // A Goal run the previous process was still running never reached `settle`, and startup has
   // marked it failed. Close its durable execution and let the Plan continue; calls it left without
   // a result reach the next run as a notice. The run is not replayed. An execution that cannot be

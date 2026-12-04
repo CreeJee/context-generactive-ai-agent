@@ -6503,6 +6503,9 @@
   - 재시작 길도 같은 규칙이다. `continues_cut`이고 단계를 하나도 저장하지 못한 run이 재시작에 끊기면 053의
     이어 가기도, 054의 Goal `retrying`도 하지 않는다. Goal은 execution을 `stopped`(`run_failed`)로 둔다.
     화면은 "재시작됨"(다시 보내기)을 보인다.
+  - `retrying`인 Goal은 run 없이 board로만 이어 가므로, 앞선 시작이 둔 `retrying`이 다음 시작까지 남아 있으면
+    그사이 Goal의 run이 단계를 하나도 저장하지 않고 이어 가기가 또 재시작에 끊긴 것이다. 그 시작은 이 Goal을
+    이어 가지 않고 execution을 `stopped`(`run_failed`)로 둔다(2026-12-05).
   - Goal의 보내지 못한 요청 재시도(`model/unsent-retry.ts`, 같은 run 안에서 다시 보냄)와 24시간 한도,
     한도에 닿으면 세우던 `external_dependency` blocker, 30분까지 두 배로 늘리던 대기를 없앴다. Goal run도 위의
     길을 쓴다. provider가 다시 시도할 시각(retry-after)은 run의 실패에 실려 오지 않아 쓰지 않는다.
