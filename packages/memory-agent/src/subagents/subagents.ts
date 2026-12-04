@@ -231,6 +231,16 @@ const toView = (row: SubagentRow): SubagentView => ({
 export const subagentThreadId = (subagentId: string) => `subagent-${subagentId}`;
 
 /**
+ * The agents of one role in a session: named `prefix` and then a rest that `rest` matches whole,
+ * such as a card's generation or a run's id. A new agent of the role inherits the calls its earlier
+ * agents were cut with, so its first model step tells them.
+ */
+export interface AgentRole {
+  readonly prefix: string;
+  readonly rest: RegExp;
+}
+
+/**
  * The id a child's permission review is kept under, with its parent session's reviews: the user
  * answers on the parent's page, and a report of the parent covers it.
  */
@@ -462,6 +472,26 @@ const make = Effect.gen(function* () {
       sql`SELECT * FROM subagents WHERE session_id = ${sessionId} AND id = ${id}`,
   });
   const byId = (sessionId: string, id: string) => stored(byIdRow({ sessionId, id }));
+  /** The session's agents named with this prefix, other than `id`, that are not running. */
+  const prefixedRows = SqlSchema.findAll({
+    Request: Schema.Struct({ sessionId: Schema.String, prefix: Schema.String, id: Schema.String }),
+    Result: Schema.Struct({ id: Schema.String, name: Schema.String }),
+    execute: ({ sessionId, prefix, id }) =>
+      sql`SELECT id, name FROM subagents WHERE session_id = ${sessionId}
+        AND instr(name, ${prefix}) = 1 AND id != ${id} AND status != 'running'`,
+  });
+  /** Gives the new agent `id` the cut calls of the earlier agents of its role. */
+  const inheritCutCalls = (sessionId: string, id: string, role: AgentRole) =>
+    stored(
+      Effect.flatMap(prefixedRows({ sessionId, prefix: role.prefix, id }), (rows) =>
+        runStore.inheritCutCalls(
+          subagentThreadId(id),
+          rows
+            .filter((row) => role.rest.test(row.name.slice(role.prefix.length)))
+            .map((row) => subagentThreadId(row.id)),
+        ),
+      ),
+    );
   const bySession = SqlSchema.findAll({
     Request: Schema.String,
     Result: SubagentRow,
@@ -1082,6 +1112,7 @@ const make = Effect.gen(function* () {
     agent: string,
     message: string,
     instructions: string | undefined,
+    role?: AgentRole,
   ) {
     // One transaction: two calls naming the same new agent must not both insert it.
     const { row, kind } = yield* sql.withTransaction(
@@ -1089,15 +1120,18 @@ const make = Effect.gen(function* () {
         const existing = yield* stored(byName({ sessionId: binding.sessionId, name: agent }));
         return yield* Option.match(existing, {
           onNone: () =>
-            Effect.map(
-              insert({
-                sessionId: binding.sessionId,
-                name: agent,
-                instructions: instructions ?? null,
-                parentRunId: binding.runId,
-                task: message,
-              }),
-              (row) => ({ row, kind: "start" as const }),
+            insert({
+              sessionId: binding.sessionId,
+              name: agent,
+              instructions: instructions ?? null,
+              parentRunId: binding.runId,
+              task: message,
+            }).pipe(
+              // A reused agent keeps its own thread, which holds its cut calls already.
+              Effect.tap((row) =>
+                role === undefined ? Effect.void : inheritCutCalls(binding.sessionId, row.id, role),
+              ),
+              Effect.map((row) => ({ row, kind: "start" as const })),
             ),
           onSome: (known) =>
             Effect.map(
@@ -1437,7 +1471,13 @@ const make = Effect.gen(function* () {
      */
     runAttempt: <E>(
       binding: Omit<SubagentBinding, "abortSignal">,
-      attempt: { readonly agent: string; readonly message: string; readonly instructions: string },
+      attempt: {
+        readonly agent: string;
+        readonly message: string;
+        readonly instructions: string;
+        /** When the agent is new, it inherits the cut calls of this role's earlier agents. */
+        readonly role?: AgentRole;
+      },
       register: (handle: AttemptHandle) => Effect.Effect<void, E>,
     ) =>
       Effect.gen(function* () {
@@ -1455,6 +1495,7 @@ const make = Effect.gen(function* () {
             attempt.agent,
             attempt.message,
             attempt.instructions,
+            attempt.role,
           );
           yield* register(handle).pipe(
             Effect.tapError(() =>
