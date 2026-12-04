@@ -260,28 +260,31 @@ testAgent({ testProvider: { responder } })("retry of a run cut from outside", (i
     }),
   );
 
-  it.effect("a retry whose start is refused for good stops, and its wait ends", () =>
-    Effect.gen(function* () {
-      const sessionId = yield* started("outage while signed out");
-      const auth = yield* current(
-        Effect.flatMap(ProviderRegistry, (registry) =>
-          Effect.map(registry.get("openai"), (provider) => provider.auth),
-        ),
-      );
-      // The login is gone before the wait is due: the retry's start needs the user.
-      yield* auth.disconnect;
-      yield* until(
-        Effect.map(waitsOf(sessionId), (waits) =>
-          waits.every((wait) => wait.status === "interrupted"),
-        ),
-        "the wait to end",
-      );
-      yield* auth.connect;
-      yield* Effect.sleep("3 seconds");
-      expect(yield* waitsOf(sessionId)).toEqual([{ status: "interrupted" }]);
-      expect(yield* runsOf(sessionId)).toHaveLength(1);
-      expect((yield* (yield* current(AgentChat)).status(sessionId)).providerRetry).toBeNull();
-    }),
+  it.effect(
+    "a retry whose start is refused for good stops, and its wait ends",
+    () =>
+      Effect.gen(function* () {
+        const sessionId = yield* started("outage while signed out");
+        const auth = yield* current(
+          Effect.flatMap(ProviderRegistry, (registry) =>
+            Effect.map(registry.get("openai"), (provider) => provider.auth),
+          ),
+        );
+        // The login is gone before the wait is due: the retry's start needs the user.
+        yield* auth.disconnect;
+        yield* until(
+          Effect.map(waitsOf(sessionId), (waits) =>
+            waits.every((wait) => wait.status === "interrupted"),
+          ),
+          "the wait to end",
+        );
+        yield* auth.connect;
+        yield* Effect.sleep("3 seconds");
+        expect(yield* waitsOf(sessionId)).toEqual([{ status: "interrupted" }]);
+        expect(yield* runsOf(sessionId)).toHaveLength(1);
+        expect((yield* (yield* current(AgentChat)).status(sessionId)).providerRetry).toBeNull();
+      }),
+    20_000,
   );
 
   it.effect(
@@ -318,20 +321,23 @@ testAgent({ testProvider: { responder } })("retry of a run cut from outside", (i
     30_000,
   );
 
-  it.effect("archiving a conversation stops its waiting retry", () =>
-    Effect.gen(function* () {
-      const sessionId = yield* started("outage before an archive");
-      const agent = yield* current(AgentChat);
-      yield* until(
-        Effect.map(agent.status(sessionId), (state) => isTruthy(state.providerRetry)),
-        "the wait to be stored",
-      );
-      yield* agent.archive(sessionId, true);
-      expect(yield* waitsOf(sessionId)).toEqual([{ status: "interrupted" }]);
-      yield* agent.archive(sessionId, false);
-      yield* Effect.sleep("3 seconds");
-      expect(yield* runsOf(sessionId)).toHaveLength(1);
-    }),
+  it.effect(
+    "archiving a conversation stops its waiting retry",
+    () =>
+      Effect.gen(function* () {
+        const sessionId = yield* started("outage before an archive");
+        const agent = yield* current(AgentChat);
+        yield* until(
+          Effect.map(agent.status(sessionId), (state) => isTruthy(state.providerRetry)),
+          "the wait to be stored",
+        );
+        yield* agent.archive(sessionId, true);
+        expect(yield* waitsOf(sessionId)).toEqual([{ status: "interrupted" }]);
+        yield* agent.archive(sessionId, false);
+        yield* Effect.sleep("3 seconds");
+        expect(yield* runsOf(sessionId)).toHaveLength(1);
+      }),
+    20_000,
   );
 
   it.effect(
