@@ -92,7 +92,8 @@ const make = Effect.gen(function* () {
   /**
    * The conversations whose last run the restart cuts: top-level ones the app's model answers, not
    * archived, with a run no Goal bound. A subagent's thread is continued by its own recovery, and a
-   * Goal's run by its execution.
+   * Goal's run by its execution. A run that went on with a cut run and saved no step is not
+   * continued again (decisions.md "끊긴 실행은 사람에게 묻지 않고 이어 간다").
    */
   const cutConversations = SqlSchema.findAll({
     Request: Schema.Void,
@@ -107,6 +108,7 @@ const make = Effect.gen(function* () {
           ORDER BY l.started_at DESC, l.run_id DESC LIMIT 1
         )
         AND NOT EXISTS (SELECT 1 FROM workflow_run_bindings b WHERE b.run_id = r.run_id)
+        AND NOT (r.continues_cut = 1 AND r.saved_steps = 0)
       ORDER BY r.thread_id`,
   });
 

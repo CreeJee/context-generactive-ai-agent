@@ -843,6 +843,7 @@
 - 구현: Goal run 하나가 attempt 하나다. 상위 Goal run은 `agent_run_attempts`를 만들지 않으므로 키는 bound run ID와 그 run의 대기 순번이다. 순번은 프로세스 카운터가 아니라 그 run에 저장된 대기 workflow 수에서 정한다. 백오프와 한도는 한 provider 요청의 연속 재시도 횟수와 첫 실패 시각으로 센다. `retryAt`은 admission 전에 owner가 한 번 계산해 workflow payload(SQLite)에 저장한다. workflow 본문은 저장된 값으로 `DurableClock`만 다시 건다.
 - 구현: 소진되면 `external_dependency` blocker를 기록한다. run이 실패로 끝나도 blocker가 남는다. 취소·일시 중지·중단·phase 변경은 대기 workflow를 interrupt하고 timer를 지운다. 대기 중인 시각은 workflow 패널에 표시한다.
 - 소진 한도(2026-10-13 확정): 한 provider 요청의 첫 실패부터 다음 재시도 시각까지 24시간. 횟수 한도는 두지 않는다. 대기 상한이 30분이라 횟수 한도는 경과 시간 한도보다 먼저 끝나 긴 장애를 버티지 못한다. 재시도는 같은 요청을 다시 보낼 뿐 새 작업이나 단계를 만들지 않으므로 순환·무한 작업 감지는 이 경계에 두지 않는다. Plan 의존 순환은 `PlanDependenciesRejected`가 막는다.
+  - (2026-12-04 대체, 계획 058) 24시간 한도와 같은 run 안의 재시도를 없앴다. 바깥 원인으로 끊긴 run을 새 run으로 다시 돌리고, 다시 돌린 run이 단계를 하나도 저장하지 못하면 멈춘다("끊긴 실행은 사람에게 묻지 않고 이어 간다").
 - 예외(2026-10-13): 서버 종료로 끊긴 Goal run 중 다음 run이 모르고 반복할 일이 없는 run(`endedWithKnownEffectsSql`)은 재시작 후 자동으로 이어간다. 판정은 다음 run의 입장 fence(승인된 Plan의 서버 자동 진행 2026-10-02의 2026-10-13 수정)와 같은 규칙이다. 도구를 실행하지 않았거나, 실행한 도구가 모두 `succeeded`이고 읽기 전용이 아닌 도구마다 `tool_result`가 세션 기록에 있는 run이다. 그 run에 대기 중이던 재시도가 있으면 저장된 `retryAt`에, 없으면 바로 이어간다. 이는 "요청 후 실패는 재시도하지 않는다"에 대한 명시적 예외다. 근거: owner 도구 호출은 실행 전에 장부에 예약되므로, 장부에 없는 도구는 실행되지 않았다. 기록된 도구 결과는 새 run이 transcript에서 읽으므로 같은 변경을 모르고 반복하지 않는다. 끊긴 run은 재생하지 않는다. 새 continuation run이 Plan과 transcript를 기준으로 남은 단계를 이어간다(Work Trace 2026-09-20). 자동 진행 상태는 `retrying`으로 저장하고, 대기 workflow가 다시 재시작돼도 복원된다. 사용자 취소·일시 중지는 이 이어가기도 멈춘다.
 - 예외의 범위 밖: `pending`·`uncertain` 도구, 결과 기록이 없는 쓰기 도구, 이름 없는 작업이 남은 run은 fence를 유지한다. 자동으로 이어가지 않고 `server_restarted` blocker로 이유를 표시한다. 이 blocker는 서버만 기록한다.
 
@@ -6483,6 +6484,39 @@
     바이트가 인자와 달라 확인하지 않는다.
   - `edit_file`은 파일이 옛 내용 그대로일 때만 그렇게 적는다. 편집과 확인할 수 없는 도구(MCP, 사용자 도구,
     `run_code`, 원격 검색 등)는 "결과 모름" 그대로다.
+- 메인 대화와 Goal run이 바깥 원인으로 끊기면 서버가 다시 돌리고, 저장된 단계 수로 진행을 잰다
+  (2026-12-04, 계획 058).
+  - 바깥 원인은 run의 실패 code로 가른다(`runtime/shown-failure.ts`의 `cutFromOutside`): provider에 닿지
+    못함(`provider_unreachable`), 응답 중 끊김(`provider_interrupted`, subscription의 `ResponseInterrupted`와
+    `RequestOutcomeUnknown`에 새로 준 code), provider의 5xx(`provider_failed`), 요청 한도
+    (`provider_rate_limited`), 서버 재시작(`server_restarted`). 인증 실패, 할당량 소진, 반복 호출, 컨텍스트
+    초과, code 없는 실패, 사용자 취소는 지금처럼 멈춘다.
+  - `chat_runs`에 `saved_steps`(단계 끝의 저장마다 하나. 멈출 때의 부분 저장은 세지 않는다)와
+    `continues_cut`(서버가 끊긴 run을 이어 가려고 스스로 시작한 run. 053의 이어 가기 run도)을 둔다.
+  - run이 바깥 원인으로 끝나면, 그 run이 `continues_cut`이 아니거나 단계를 하나 이상 저장했을 때 서버가
+    durable 대기(`ProviderRetryWait`, `providerRetryLimits.initialDelayMs` 2초에 ±20% 흔들림)를 만든다.
+    대기가 끝나면 그 대화를 깨우고, 마지막 run이 아직 그 run이면 사용자 글 없이 오케스트레이터 메시지로
+    새 run을 시작한다(`InternalFollowup.cut`, 메시지는 "끊긴 답변 이어서 진행"으로 보인다). 끊긴 호출은
+    049의 알림이 따로 알린다. 서버는 어떤 호출도 다시 실행하지 않는다. 대기는 재시작을 넘어 남고, 다음
+    시작이 이어 기다린다.
+  - 대기는 시각이 지나도 끝나지 않고 재시도 run이 시작해 끝날 때 끝난다(2026-12-05). 대기 시각과 재시도
+    run의 시작 사이에 재시작해도 다음 시작이 재시도를 시작한다. 재시도 run의 시작이 잠시 거절되면
+    (`provider_unavailable`, `run_in_progress`) 같은 길이의 새 대기를 만든다. 그 밖의 거절(로그인 없음 등)은
+    대기를 끝내고 멈춘다. 시작하지 못한 재시도는 단계를 저장하지 못하므로 잠시 거절이 이어지는 동안은
+    계속 기다린다. 사용자의 새 글과 멈추기가 그 대기를 취소한다.
+  - 사용자가 새 글을 보내거나 멈추기를 누르면 대기를 취소하고 다시 돌리지 않는다.
+  - 재시작 길도 같은 규칙이다. `continues_cut`이고 단계를 하나도 저장하지 못한 run이 재시작에 끊기면 053의
+    이어 가기도, 054의 Goal `retrying`도 하지 않는다. Goal은 execution을 `stopped`(`run_failed`)로 둔다.
+    화면은 "재시작됨"(다시 보내기)을 보인다.
+  - `retrying`인 Goal은 run 없이 board로만 이어 가므로, 앞선 시작이 둔 `retrying`이 다음 시작까지 남아 있으면
+    그사이 Goal의 run이 단계를 하나도 저장하지 않고 이어 가기가 또 재시작에 끊긴 것이다. 그 시작은 이 Goal을
+    이어 가지 않고 execution을 `stopped`(`run_failed`)로 둔다(2026-12-05).
+  - Goal의 보내지 못한 요청 재시도(`model/unsent-retry.ts`, 같은 run 안에서 다시 보냄)와 24시간 한도,
+    한도에 닿으면 세우던 `external_dependency` blocker, 30분까지 두 배로 늘리던 대기를 없앴다. Goal run도 위의
+    길을 쓴다. provider가 다시 시도할 시각(retry-after)은 run의 실패에 실려 오지 않아 쓰지 않는다.
+  - 화면: 대기하는 동안 run state의 `providerRetry`(끊긴 run과 시각)가 있고, 채팅은 "공급자 연결 문제로
+    답변이 끊겼습니다. 그 시각에 다시 진행합니다"를 보인다(`RunNotice.retrying`). Goal 패널의 "N번째
+    재시도" 줄은 없앴다. 멈추면 지금의 실패 글을 보인다.
 
 ## 판단 대기 함이 승인을 기다리는 Plan을 보인다 (2026-11-29)
 

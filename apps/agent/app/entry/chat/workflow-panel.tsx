@@ -233,7 +233,6 @@ export function WorkflowArtifactPanel({
   state,
   display,
   execution,
-  providerRetry,
   actions,
   busy,
   disabled,
@@ -251,7 +250,6 @@ export function WorkflowArtifactPanel({
   readonly state: WorkflowState | null;
   readonly display?: SessionRunState["display"];
   readonly execution?: SessionRunState["execution"] | null;
-  readonly providerRetry?: SessionRunState["providerRetry"];
   readonly actions: SessionRunState["actions"] | null;
   readonly busy: boolean;
   readonly disabled: boolean;
@@ -356,7 +354,6 @@ export function WorkflowArtifactPanel({
         {(isTruthy(display) ||
           WorkflowExecutionState.$is("blocked")(execution) ||
           WorkflowExecutionState.$is("retrying")(execution) ||
-          isTruthy(providerRetry) ||
           outdated) && (
           <div className="flex flex-col gap-1 pb-2">
             {isTruthy(display) && (
@@ -369,18 +366,11 @@ export function WorkflowArtifactPanel({
                 text={t`자동 진행 중단: ${ph({ detail: execution.detail })}`}
               />
             )}
-            {WorkflowExecutionState.$is("retrying")(execution) ? (
+            {WorkflowExecutionState.$is("retrying")(execution) && (
               <NoticeRow
                 icon={ClockIcon}
                 text={t`서버가 다시 시작돼 끊긴 실행을 ${ph({ time: localTime(execution.retryAt) })}에 이어서 진행합니다.`}
               />
-            ) : (
-              isTruthy(providerRetry) && (
-                <NoticeRow
-                  icon={ClockIcon}
-                  text={t`공급자에 요청을 보내지 못했습니다. ${ph({ time: localTime(providerRetry.retryAt) })}에 다시 보냅니다(${ph({ attempt: providerRetry.retry })}번째 재시도).`}
-                />
-              )
             )}
             {outdated && (
               <NoticeRow

@@ -6,7 +6,7 @@
 
 ## Interface
 
-- `ChatState` — Context.Service(`memory-agent/chat-state/chat-state/ChatState`), `ChatState.layer`. 시작 시 누락 스레드 복원·화면 메시지 준비·재시작 정리를 하고 `prepare(sessionId)`와 `restartedRuns`(이번 시작에서 끊긴 대화의 마지막 run, 서버가 이어 갈 것)를 제공한다. SqlClient, Nodes, Attachments가 필요하다.
+- `ChatState` — Context.Service(`memory-agent/chat-state/chat-state/ChatState`), `ChatState.layer`. 시작 시 누락 스레드 복원·화면 메시지 준비·재시작 정리를 하고 `prepare(sessionId)`와 `restartedRuns`(이번 시작에서 끊긴 대화의 마지막 run, 서버가 이어 갈 것. 끊긴 run을 이어 가던 run이 단계를 하나도 저장하지 못했으면 빠진다)를 제공한다. SqlClient, Nodes, Attachments가 필요하다.
 - `displayMessages` — `Effect` (SqlClient 필요). `{ isCurrent(threadId), rewrite(threadId, messages, from), prepare(threadId?) }`를 돌려준다.
   - `isCurrent`: 저장된 thread의 화면 메시지가 지금 transcript의 것인지(`display_format`이 현재 판이고 `display_revision`이 `revision`과 같은지).
   - `rewrite`: 메시지 `from`이 든 화면 메시지부터 다시 쓰고 최신으로 표시한다. `from`이 0이면 모두 다시 만든다. 호출자 트랜잭션 안에서 부른다.

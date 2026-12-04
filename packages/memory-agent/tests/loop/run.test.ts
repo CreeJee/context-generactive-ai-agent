@@ -646,6 +646,24 @@ describe("run loop", () => {
     ),
   );
 
+  it.effect("counts each step saved at its end, not the answer saved when the run stopped", () =>
+    withRows(
+      Effect.gen(function* () {
+        const progress = rows("SELECT run_id, saved_steps FROM chat_runs ORDER BY rowid");
+        const finished = yield* harness({ toolCalls: [read] }, { text: "done" });
+        yield* finished.run("run-1", [user]);
+        expect(yield* progress).toEqual([{ run_id: "run-1", saved_steps: 2 }]);
+
+        const failed = yield* harness(
+          { toolCalls: [read] },
+          { text: "half", failAfterText: "provider text" },
+        );
+        yield* failed.run("run-2", [user]);
+        expect((yield* progress).at(-1)).toEqual({ run_id: "run-2", saved_steps: 1 });
+      }),
+    ),
+  );
+
   it.effect("records a cancelled run as aborted", () =>
     withRows(
       Effect.gen(function* () {

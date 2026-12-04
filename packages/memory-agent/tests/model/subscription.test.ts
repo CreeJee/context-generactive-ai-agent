@@ -29,6 +29,7 @@ import {
   type SubscriptionClientFailure,
 } from "../../src/oauth/validation-harness.ts";
 import type { SubscriptionAccountProvider } from "../../src/providers/contracts.ts";
+import { cutFromOutside } from "../../src/runtime/shown-failure.ts";
 
 /**
  * The subscription model's stream contract (docs/effect-ai-migration.md step 2): what it emits for
@@ -519,6 +520,56 @@ describe("subscription language model", () => {
           ]),
         ),
       ).toEqual(failed(SubscriptionStreamFailedReason.cases.InvalidToolCall.make({})));
+    }),
+  );
+
+  it.effect("words an answer cut on the way as a lost provider connection", () =>
+    Effect.gen(function* () {
+      const cut = (failure: SubscriptionClientFailure) =>
+        Effect.map(
+          Effect.flip(
+            partsOf("openai", clientOf([NormalizedStreamEvent.text({ text: "a" })], failure)),
+          ),
+          (error) => shownSubscriptionFailure(error).code,
+        );
+      expect(
+        yield* cut(
+          ProviderStreamFailed.make({
+            provider: "openai",
+            reason: ResponseInterrupted.make({ codes: ["UND_ERR_SOCKET"] }),
+          }),
+        ),
+      ).toBe("provider_interrupted");
+      expect(yield* cut(OAuthHarnessError.fromCode("transport_unavailable"))).toBe(
+        "provider_interrupted",
+      );
+    }),
+  );
+
+  it.effect("words a login it could not use as the user's to fix, never as a cut", () =>
+    Effect.gen(function* () {
+      const shown = (failure: SubscriptionClientFailure) =>
+        Effect.map(Effect.flip(partsOf("openai", clientOf([], failure))), shownSubscriptionFailure);
+      const refresh = { provider: "openai", operation: "token_refresh" } as const;
+      for (const failure of [
+        OAuthHarnessError.fromCode("not_connected", null, refresh),
+        OAuthHarnessError.fromCode("provider_rejected", 401, refresh),
+        OAuthHarnessError.fromCode("provider_rejected", 400, {
+          ...refresh,
+          providerCode: "invalid_grant",
+        }),
+        OAuthHarnessError.fromCode("credential_store_unavailable", null, {
+          operation: "credential_store",
+        }),
+      ]) {
+        const { code, message } = yield* shown(failure);
+        expect(code).toBe("provider_auth_failed");
+        expect(message).toBe(`OpenAI login could not be used: ${failure.code}`);
+        expect(cutFromOutside(code)).toBe(false);
+      }
+      const unreached = yield* shown(OAuthHarnessError.fromCode("transport_unavailable"));
+      expect(unreached.code).toBe("provider_interrupted");
+      expect(cutFromOutside(unreached.code)).toBe(true);
     }),
   );
 
