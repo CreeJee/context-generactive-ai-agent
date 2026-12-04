@@ -14,6 +14,8 @@ export type RunNotice = Data.TaggedEnum<{
   restarted: {};
   /** Cut off by a restart before it ran any tool; a new run continues the Plan at `at`. */
   resuming: { readonly at: number };
+  /** Cut off by this server start; the server goes on with the request in a new run now. */
+  continuing: {};
   /** `code` picks the wording; `detail` is the run's own text, shown folded. */
   failed: { readonly detail: string | null; readonly code: RunFailureCode };
   /** The user discarded approvals the run could no longer go on from; the tools never ran. */
@@ -52,6 +54,8 @@ function noticeOfBody(state: SessionRunState | null, page: PageView): RunNotice 
   const lastRun = state.lastRun;
   if (!(lastRun !== null)) return null;
   // A restart is recorded as an error; the status may have been rewritten since.
+  if (lastRun.error?.code === serverRestartedCode && state.continuing === true)
+    return RunNotice.continuing();
   if (lastRun.error?.code === serverRestartedCode)
     return WorkflowExecutionState.$is("retrying")(state.execution)
       ? RunNotice.resuming({ at: state.execution.retryAt })

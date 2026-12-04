@@ -1,4 +1,4 @@
-import { Effect } from "effect";
+import { Effect, Option } from "effect";
 import { expect } from "vite-plus/test";
 import { AgentChat } from "../../src/agent/chat.ts";
 import { RunStore } from "../../src/loop/store.ts";
@@ -129,18 +129,20 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })(
     it.effect("a server restart retires an approval whose continuation no longer exists", () =>
       Effect.gen(function* () {
         const env = yield* TestEnv;
-        const { sessionId } = yield* pendingApproval();
+        const { sessionId, page } = yield* pendingApproval();
+        const cut = page.view().interrupts!.runId;
 
         yield* env.reopen;
         const restarted = yield* openPage(sessionId);
         expect(restarted.view().messages.length).toBeGreaterThan(0);
-        expect(restarted.pending()).toEqual([]);
-        const status = yield* env.use(
-          Effect.flatMap(AgentChat, (agent) => agent.status(sessionId)),
-        );
-        expect(status).toMatchObject({
-          running: null,
-          lastRun: { status: "failed", error: { code: "server_restarted" } },
+        // The server may go on in a new run, which asks again; the cut run's approval is gone.
+        const store = yield* env.use(RunStore);
+        expect(
+          (yield* store.pendingInterrupts(sessionId)).filter((entry) => entry.runId === cut),
+        ).toEqual([]);
+        expect(Option.getOrNull(yield* store.run(cut))).toMatchObject({
+          status: "failed",
+          error: { code: "server_restarted" },
         });
       }),
     );

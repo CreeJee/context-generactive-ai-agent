@@ -190,6 +190,13 @@ export const dispatchesMessage = (dispatches: ReadonlyArray<SessionDispatch>) =>
     telling(dispatches.map((dispatch) => dispatch.id)),
   );
 
+/**
+ * What the orchestrator's message tells a run the server started for a conversation whose last run
+ * the restart cut off. The cut tool calls are told in their own message (`cutCallsMessage`).
+ */
+export const restartedFollowupPrompt =
+  "The server restarted while the previous answer was being written, so that answer was cut off. This is an automatic continuation, not a new user request or approval. Go on with the user's last request from where the conversation stands now. Do not start over, and do not repeat work the conversation already shows as done.";
+
 /** How an ended call is headed, by its outcome. */
 const endHeadings = { returned: "Returned", failed: "Failed" } as const;
 

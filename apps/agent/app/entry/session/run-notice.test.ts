@@ -74,6 +74,15 @@ describe("run notices", () => {
     expect(noticeOf(resuming, page)).toEqual(RunNotice.resuming({ at: 9_000 }));
   });
 
+  test("a conversation the server continues after this start says so instead of asking to resend", () => {
+    const continuing: SessionRunState = {
+      ...ended("failed", serverRestartedCode),
+      continuing: true,
+    };
+    expect(noticeOf(continuing, page)).toEqual(RunNotice.continuing());
+    expect(noticeOf({ ...continuing, continuing: false }, page)).toEqual(RunNotice.restarted());
+  });
+
   test("a session the app repaired says so instead of how its last run ended", () => {
     const repaired: SessionRunState = {
       ...ended("failed", serverRestartedCode),

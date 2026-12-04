@@ -1,6 +1,7 @@
 import { Effect, Fiber, Option, Schedule } from "effect";
 import { SqlError } from "effect/sql";
 import { expect, vi } from "vite-plus/test";
+import { messageText } from "../../src/agent/compaction.ts";
 import { RunStore } from "../../src/loop/store.ts";
 import { MessageQueue } from "../../src/queue/queue.ts";
 import {
@@ -545,12 +546,14 @@ testAgent({ testProvider: { responder: gatedResponder } })("chat across restarts
       }),
   );
 
+  // An answer the closing service stopped ended itself, before the next start: only a run that
+  // start cut off, here the approval wait, is continued.
   it.effect.each([
-    { interrupted: "answer", message: "please be slow" },
-    { interrupted: "approval", message: "please use the shell" },
+    { interrupted: "answer", message: "please be slow", continued: false },
+    { interrupted: "approval", message: "please use the shell", continued: true },
   ] as const)(
-    "a restart during an unfinished $interrupted marks the run failed without resuming or rerunning it",
-    ({ interrupted, message }) =>
+    "a restart during an unfinished $interrupted marks the run failed without rerunning it",
+    ({ interrupted, message, continued }) =>
       Effect.gen(function* () {
         const env = yield* TestEnv;
         const session = yield* chatSession;
@@ -568,17 +571,34 @@ testAgent({ testProvider: { responder: gatedResponder } })("chat across restarts
         }
         yield* Fiber.interrupt(sending);
         const asked = session.invocations().length;
+        const cut = (yield* statusOf(session.id)).lastRun?.runId;
         yield* env.reopen;
-        expect(yield* statusOf(session.id)).toMatchObject({
-          running: null,
-          lastRun: { status: "failed", error: { code: "server_restarted" } },
+        expect(Option.getOrNull(yield* (yield* current(RunStore)).run(String(cut)))).toMatchObject({
+          status: "failed",
+          error: { code: "server_restarted" },
         });
-        // No run or approval is offered again, and the provider was not asked to start anything.
-        const reloaded = yield* openPage(session.id);
-        expect(reloaded.view().messages.length).toBeGreaterThan(0);
-        expect(reloaded.opened.activeRun).toBeNull();
-        expect(reloaded.pending()).toEqual([]);
-        expect(session.invocations()).toHaveLength(asked);
+        // The cut run's approval is not offered again.
+        expect(
+          (yield* (yield* current(RunStore)).pendingInterrupts(session.id)).filter(
+            (entry) => entry.runId === cut,
+          ),
+        ).toEqual([]);
+        if (!continued) {
+          yield* Effect.sleep("300 millis");
+          expect(session.invocations()).toHaveLength(asked);
+          return;
+        }
+        // The server goes on in a new run whose model is told why.
+        yield* until(() => session.invocations().length > asked, "the continuation");
+        expect(
+          session
+            .invocations()
+            [asked]!.history.some(
+              (message) =>
+                message.role === "user" &&
+                messageText(message).includes("The server restarted while the previous answer"),
+            ),
+        ).toBe(true);
       }),
   );
 });

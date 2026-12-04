@@ -43,11 +43,11 @@ export const MessageSource = Schema.Struct({
 /** Why the app's orchestrator, not the user, sent a message: to start a run, or into one. */
 export const OrchestratorNote = Schema.Struct({
   /**
-   * What the run goes on with: the ended tasks' results, the approved Plan, or the kanban board,
-   * for a message that starts a run; its own work (`run`), for task notifications that joined the
-   * run in progress.
+   * What the run goes on with: the ended tasks' results, the approved Plan, the kanban board, or
+   * the user's request a restart cut off (`restarted`), for a message that starts a run; its own
+   * work (`run`), for task notifications that joined the run in progress.
    */
-  next: Schema.Literals(["results", "plan", "board", "run"]),
+  next: Schema.Literals(["results", "plan", "board", "run", "restarted"]),
   /** The background tasks and subagents whose end the message reports. */
   ended: Schema.Struct({ background: Schema.Int, subagent: Schema.Int }),
   /**
