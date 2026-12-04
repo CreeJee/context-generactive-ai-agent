@@ -976,10 +976,18 @@ const make = Effect.gen(function* () {
               optionalProperty("messageId", Option.getOrUndefined(answerMessageId)),
             )
             .pipe(
+              // A stop that came while the failure was recorded still stops the task: it is read
+              // again here, just before the next attempt would start.
               Effect.andThen(
-                runsAgain
-                  ? continueCut(binding, { taskId: handle.taskId, attemptId: handle.id }, "failure")
-                  : finish(status, answer, failureCode, row.id),
+                Effect.suspend(() =>
+                  runsAgain && !controller.signal.aborted
+                    ? continueCut(
+                        binding,
+                        { taskId: handle.taskId, attemptId: handle.id },
+                        "failure",
+                      )
+                    : finish(status, answer, failureCode, row.id),
+                ),
               ),
             );
       yield* events.publishSession(binding.sessionId, "subagents");
