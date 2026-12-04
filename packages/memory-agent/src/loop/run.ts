@@ -202,6 +202,11 @@ export interface RunInput {
   readonly resume: ReadonlyArray<ResumeEntry>;
   /** Completes when the user cancels the run. */
   readonly cancel: Effect.Effect<void>;
+  /**
+   * Aborts with the run. When it aborted because its service shut down, the run is left running
+   * for the next start to settle and go on with, as after a crash.
+   */
+  readonly signal?: AbortSignal;
 }
 
 /** The user's decision on a call that needed approval. */

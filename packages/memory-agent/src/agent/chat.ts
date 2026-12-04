@@ -2014,6 +2014,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
               conversation,
               resume: [],
               cancel: cancelledByUser(abortController),
+              signal: abortController.signal,
             },
           ).pipe(
             shownRunErrors(redactor),
@@ -2533,6 +2534,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
             conversation,
             resume: resume ?? [],
             cancel: cancelledByUser(abortController),
+            signal: abortController.signal,
           },
         ).pipe(
           shownRunErrors(redactor),
