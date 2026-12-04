@@ -135,18 +135,19 @@ UI와 API는 위 용어를 혼용하지 않는다.
 - store watchdog은 10초마다 origin이 있는 live attempt 중 `heartbeat_at`이 60초(`heartbeatLostMs`)보다 오래된 것을 `failed`/`HeartbeatLost`로 바꾸고 부모에게 알린다.
 - 실패 원인은 `AttemptFailure { reason: AttemptFailureReason, stage: AttemptFailureStage }`이다. reason은 리터럴 태그 유니온이고 오류 본문을 담지 않는다.
 
-| reason                | 언제                                           |
-| --------------------- | ---------------------------------------------- |
-| `ModelRunError`       | 모델 스트림이 `RUN_ERROR`를 보냄               |
-| `ModelStreamFailed`   | 모델 스트림 자체가 실패                        |
-| `AgentCrashed`        | 자식 런타임이 결과를 기록하기 전에 죽음        |
-| `HeartbeatLost`       | heartbeat가 끊김                               |
-| `ServerRestarted`     | 서버가 live attempt를 두고 재시작              |
-| `ExternalAgentFailed` | ACP 에이전트가 실패·연결 끊김·사용 불가로 끝남 |
-| `ProcessExited`       | 백그라운드 명령이 0이 아닌 코드나 신호로 끝남  |
-| `ProcessTimedOut`     | 백그라운드 명령이 시간 제한을 넘음             |
-| `OperationFailed`     | 백그라운드 작업이 결과 없이 실패               |
-| `ResultStorageFailed` | 작업은 끝났지만 결과를 저장하지 못함           |
+| reason                | 언제                                                        |
+| --------------------- | ----------------------------------------------------------- |
+| `ModelRunError`       | 모델 스트림이 `RUN_ERROR`를 보냄                            |
+| `ModelStreamFailed`   | 모델 스트림 자체가 실패                                     |
+| `ProviderUnavailable` | 바깥 원인(`cutFromOutside`)의 `RUN_ERROR`. `code`는 그 code |
+| `AgentCrashed`        | 자식 런타임이 결과를 기록하기 전에 죽음                     |
+| `HeartbeatLost`       | heartbeat가 끊김                                            |
+| `ServerRestarted`     | 서버가 live attempt를 두고 재시작                           |
+| `ExternalAgentFailed` | ACP 에이전트가 실패·연결 끊김·사용 불가로 끝남              |
+| `ProcessExited`       | 백그라운드 명령이 0이 아닌 코드나 신호로 끝남               |
+| `ProcessTimedOut`     | 백그라운드 명령이 시간 제한을 넘음                          |
+| `OperationFailed`     | 백그라운드 작업이 결과 없이 실패                            |
+| `ResultStorageFailed` | 작업은 끝났지만 결과를 저장하지 못함                        |
 
 - 실패는 attempt의 `failure`, 종료 이벤트 payload, 부모 알림 payload에 같은 값으로 남는다. task tree는 최신 attempt의 실패를 `latestFailure`로 보인다.
 

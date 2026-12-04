@@ -2529,6 +2529,10 @@ msgstr "모델 ID"
 msgid "모델 고르기"
 msgstr "모델 고르기"
 
+#: app/entry/session/attempt-failure.ts
+msgid "모델 공급자가 실패했거나 공급자와의 연결이 끊겼습니다"
+msgstr "모델 공급자가 실패했거나 공급자와의 연결이 끊겼습니다"
+
 #: app/entry/shared/model-downloads.tsx
 msgid "모델 내려받기"
 msgstr "모델 내려받기"

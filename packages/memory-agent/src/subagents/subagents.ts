@@ -8,6 +8,7 @@ import { aborted } from "../runtime/aborted.ts";
 import { abortedByShutdown, serviceShutdown } from "../runtime/run-cancellation.ts";
 import { isBoardRun } from "../kanban/board-run.ts";
 import { projectInstructionsHook } from "../agent/project-instructions.ts";
+import { serverRestartedCode } from "../agent/run-state.ts";
 import {
   Cause,
   Stream,
@@ -74,7 +75,11 @@ import { fallbackLogged, logFailure } from "../runtime/logged-failures.ts";
 import { Nodes } from "../memory/nodes.ts";
 import { Recorder } from "../memory/record.ts";
 import { memoView, ProgressMemos } from "../memory/progress-memo.ts";
-import { contextLimitExceededCode } from "../runtime/shown-failure.ts";
+import {
+  contextLimitExceededCode,
+  cutFromOutside,
+  runFailureCodeOf,
+} from "../runtime/shown-failure.ts";
 
 export const subagentToolNames = [
   "run_subagent",
@@ -334,6 +339,17 @@ const childRunText = (run: ChildRun, messageId: string, delta: string): ChildRun
   lastMessageId: Option.some(messageId),
 });
 
+/**
+ * How an attempt of a child starts. `continuesCut`: the server opened it by itself to go on with
+ * an attempt cut off from outside, and its run is marked so (decisions.md "끊긴 실행은 사람에게
+ * 묻지 않고 이어 간다").
+ */
+interface ChildStart {
+  readonly continuesCut: boolean;
+}
+const firstStart: ChildStart = { continuesCut: false };
+const cutStart: ChildStart = { continuesCut: true };
+
 /** The `RUN_ERROR` codes a child's report names; any other is a model run error. */
 const ChildFailureCode = Schema.Literals([repeatedToolCallCode, contextLimitExceededCode]);
 const decodeChildFailureCode = Schema.decodeUnknownOption(ChildFailureCode);
@@ -344,11 +360,17 @@ const childFailures = {
 
 /**
  * Why a child's report says it failed, from its `RUN_ERROR` code: a code, not the run's text, which
- * can carry provider bodies.
+ * can carry provider bodies. A cause outside the run keeps its code, so the parent and the retry
+ * tell it from the model's own failure.
  */
 export const childFailureOf = (code: string | undefined): AttemptFailureReason =>
   Option.match(decodeChildFailureCode(code), {
-    onNone: () => AttemptFailureReason.cases.ModelRunError.make({}),
+    onNone: () =>
+      code === serverRestartedCode
+        ? AttemptFailureReason.cases.ServerRestarted.make({})
+        : cutFromOutside(code)
+          ? AttemptFailureReason.cases.ProviderUnavailable.make({ code: runFailureCodeOf(code) })
+          : AttemptFailureReason.cases.ModelRunError.make({}),
     onSome: (known) => childFailures[known],
   });
 
@@ -703,6 +725,7 @@ const make = Effect.gen(function* () {
     signal: AbortSignal,
     tools: ReadonlyArray<RunTool>,
     progress: Ref.Ref<ChildRun>,
+    continuesCut: boolean,
   ) =>
     Effect.gen(function* () {
       const threadId = subagentThreadId(row.id);
@@ -837,6 +860,7 @@ const make = Effect.gen(function* () {
           conversation: [...(yield* runStore.thread(threadId)), { role: "user", content: task }],
           resume: [],
           cancel: aborted(signal),
+          continuesCut,
         },
       ).pipe(
         Stream.runForEach((event) => Ref.update(progress, (run) => childRunStep(run, event))),
@@ -851,6 +875,7 @@ const make = Effect.gen(function* () {
     task: string,
     handle: AttemptHandle,
     controller: AbortController,
+    start: ChildStart,
     notifyParentImmediately = false,
   ) =>
     Effect.gen(function* () {
@@ -876,6 +901,7 @@ const make = Effect.gen(function* () {
         controller.signal,
         binding.tools,
         progress,
+        start.continuesCut,
       ).pipe(
         // A failed stream is recorded by code. Defects and interruption end the child run; its
         // launcher records a defect as a crash.
@@ -945,6 +971,7 @@ const make = Effect.gen(function* () {
     row: SubagentRow,
     task: string,
     handle: AttemptHandle,
+    start: ChildStart = firstStart,
     onSettled: (
       outcome: ChildOutcome | null,
     ) => Effect.Effect<unknown, SqlError.SqlError | Schema.SchemaError> = () => Effect.void,
@@ -978,7 +1005,9 @@ const make = Effect.gen(function* () {
       const running = yield* Ref.make(Option.none<Fiber.Fiber<ChildOutcome, ChildRunFailure>>());
       const work = Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
-          const run = yield* Effect.forkScoped(runChild(binding, row, task, handle, controller));
+          const run = yield* Effect.forkScoped(
+            runChild(binding, row, task, handle, controller, start),
+          );
           yield* Ref.set(running, Option.some(run));
           return yield* restore(Fiber.join(run)).pipe(
             Effect.onInterrupt(() => Effect.sync(() => controller.abort(serviceShutdown))),
@@ -1242,7 +1271,9 @@ const make = Effect.gen(function* () {
         ),
       onSome: (known) =>
         startAgain(known.instructions, binding.runId, claim.context.originalRequest, known.id).pipe(
-          Effect.flatMap((row) => launch(binding, row, retryMessage(claim.context), claim.handle)),
+          Effect.flatMap((row) =>
+            launch(binding, row, retryMessage(claim.context), claim.handle, cutStart),
+          ),
         ),
     });
   });
@@ -1519,7 +1550,7 @@ const make = Effect.gen(function* () {
             ),
           );
           yield* Ref.set(launched, true);
-          yield* launch(owned, row, attempt.message, handle, (outcome) =>
+          yield* launch(owned, row, attempt.message, handle, firstStart, (outcome) =>
             Deferred.succeed(settled, outcome),
           );
           return yield* Deferred.await(settled);
