@@ -631,7 +631,7 @@ const make = Effect.gen(function* () {
     ok: boolean,
     result: A,
   ) =>
-    trace.toolSettled(handle, sessionId, call).pipe(
+    trace.beat(handle, sessionId, { state: "working", step: `Finished ${call.name}` }).pipe(
       Effect.andThen(
         Option.match(
           Option.filter(
@@ -740,12 +740,12 @@ const make = Effect.gen(function* () {
             Effect.mapError(asRunFailed),
           ),
       };
-      // After the approval gate: a call that reaches here may run, so it stays pending until it
-      // settles. A denied or blocked call never reaches here.
+      // After the approval gate: a call that reaches here may run, so the heartbeat names it until
+      // it settles. A denied or blocked call never reaches here.
       const traceHook: RunHook = {
         admit: (_scope, call) =>
           trace
-            .toolStarted(handle, binding.sessionId, { id: call.id, name: call.name })
+            .beat(handle, binding.sessionId, { state: "working", step: `Running ${call.name}` })
             .pipe(
               Effect.andThen(Ref.update(started, HashSet.add(call.id))),
               Effect.as(Option.none()),

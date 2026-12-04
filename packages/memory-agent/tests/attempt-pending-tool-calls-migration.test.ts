@@ -2,7 +2,6 @@ import { DatabaseSync } from "node:sqlite";
 import { it } from "@effect/vitest";
 import { Effect } from "effect";
 import { expect } from "vite-plus/test";
-import { migrateDatabase } from "../src/db/database.ts";
 import { attemptPendingToolCallsMigration, migrations } from "../src/db/migrations.ts";
 
 it.effect("an attempt's unsettled tool calls become rows in the order they started", () =>
@@ -36,7 +35,8 @@ it.effect("an attempt's unsettled tool calls become rows in the order they start
             '["write", "read", "write", 5]');
     `);
 
-    yield* migrateDatabase(db);
+    // This step alone: a later one drops the rows it made.
+    db.exec(attemptPendingToolCallsMigration);
 
     expect(
       db

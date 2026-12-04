@@ -238,9 +238,7 @@ const conversationRows = Effect.fnUntraced(function* (sessionId: string) {
     ),
     attempts: yield* rows(
       `SELECT a.task_id, a.attempt_number, a.chat_run_id, a.thread_id, a.status, a.resume_reason,
-         a.resumability, (SELECT json_group_array(p.tool_call_id ORDER BY p.rowid)
-           FROM attempt_pending_tool_calls p WHERE p.attempt_id = a.id) AS pending_tool_call_ids,
-         a.failure
+         a.resumability, a.failure
        FROM agent_run_attempts a JOIN work_tasks t ON t.id = a.task_id
        WHERE t.origin_session_id = ? ORDER BY a.rowid`,
       sessionId,
@@ -279,24 +277,12 @@ const conversationRows = Effect.fnUntraced(function* (sessionId: string) {
        WHERE b.session_id = ? ORDER BY ${runOrder("b")}`,
       sessionId,
     ),
-    acknowledgements: yield* rows(
-      `SELECT a.run_id FROM workflow_uncertain_acknowledgements a
-       WHERE a.session_id = ? ORDER BY ${runOrder("a")}`,
-      sessionId,
-    ),
     events: toolResultsInIdOrder(
       yield* rows(
         `SELECT run_id, event_json FROM workflow_run_log_entries
          WHERE run_id IN ${inList(runList.length)} ORDER BY cursor`,
         ...runList,
       ),
-    ),
-    ledger: yield* rows(
-      `SELECT o.run_id, o.operation_id, o.side_effect, o.status, o.operation, o.tool_name,
-         o.tool_call_id, o.outcome
-       FROM owner_rpc_operations o
-       WHERE o.run_id IN ${inList(runList.length)} ORDER BY ${runOrder("o")}, o.operation_id`,
-      ...runList,
     ),
     usage: yield* rows(
       `SELECT run_id, thread_id, purpose, provider, model FROM api_usage_responses

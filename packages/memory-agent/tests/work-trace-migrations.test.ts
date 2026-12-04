@@ -319,7 +319,7 @@ describe("Work Trace migration", () => {
     ),
   );
 
-  it.live("keeps progress, failure and requested retries when dropping trace history", () =>
+  it.live("keeps progress and failure when dropping trace history", () =>
     Effect.gen(function* () {
       const file = yield* databaseFile();
       const legacy = yield* Effect.acquireRelease(
@@ -384,23 +384,13 @@ describe("Work Trace migration", () => {
         expect(
           db.sqlite
             .prepare(
-              `SELECT (SELECT json_group_array(tool_call_id) FROM attempt_pending_tool_calls
-                 WHERE attempt_id = a.id) AS pending_tool_call_ids, failure, heartbeat_state
-               FROM agent_run_attempts a WHERE id = 'attempt-1'`,
+              "SELECT failure, heartbeat_state FROM agent_run_attempts WHERE id = 'attempt-1'",
             )
             .get(),
         ).toEqual({
-          pending_tool_call_ids: '["tool-a"]',
           failure: restarted,
           heartbeat_state: "idle",
         });
-        expect(
-          db.sqlite
-            .prepare(
-              "SELECT retry_requested_at, retry_confirm_uncertain FROM work_tasks WHERE id = 'task-1'",
-            )
-            .get(),
-        ).toEqual({ retry_requested_at: 5, retry_confirm_uncertain: 1 });
         expect(db.sqlite.prepare("SELECT id FROM run_events").all()).toEqual([{ id: "event-1" }]);
         expect(
           db.sqlite

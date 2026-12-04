@@ -6463,6 +6463,14 @@
     `ready`로 돌아가 다음 배달이 이어 간다(이 판단의 `continue`와 같은 결과). 카드의 `UncertainEffect` 잡는
     이유는 지우고, 아직 처리하지 않은 `Fenced` 시도는 시작하지 못한 agent 실패(`not_started`)로 읽는다.
   - 원장, `attempt_pending_tool_calls`, `kanban_card_runs.acknowledged_at`의 쓰기와 표는 남는다(계획 056).
+- 결과 모르는 호출은 `run_tool_calls`에만 적는다 (2026-12-04, 계획 056).
+  - Goal run의 도구 장부(`workflow/tool-ledger.ts`)와 장부를 열지 못할 때의 거절 `goal_ledger_unavailable`이
+    없다. 서브에이전트는 도구 호출의 시작과 끝을 attempt의 heartbeat(`Running X` / `Finished X`)로만 남긴다.
+    Work Trace의 attempt에 `pendingToolCallIds`가 없다. 시도의 실패 단계는 heartbeat가 `Running `으로
+    시작하면 `tool`이다.
+  - migration이 표 `owner_rpc_operations`, `owner_read_recoveries`, `owner_read_recovery_revocations`,
+    `workflow_uncertain_acknowledgements`, `attempt_pending_tool_calls`와 열 `kanban_card_runs.acknowledged_at`,
+    `work_tasks.retry_requested_at`, `work_tasks.retry_confirm_uncertain`을 지운다. 그 행은 함께 버려진다.
 
 ## 판단 대기 함이 승인을 기다리는 Plan을 보인다 (2026-11-29)
 

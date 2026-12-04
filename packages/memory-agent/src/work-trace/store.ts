@@ -104,10 +104,6 @@ const RecoveryRow = Schema.Struct({
   delivery: NotificationDelivery,
 });
 
-/** An attempt's started and unsettled tool calls, as the JSON array of their ids in start order. */
-const pendingToolCallIdsSql = (attempt: string) =>
-  `(SELECT json_group_array(p.tool_call_id ORDER BY p.rowid) FROM attempt_pending_tool_calls p
-    WHERE p.attempt_id = ${attempt}.id)`;
 const LostAttemptRow = Schema.Struct({
   id: Schema.String,
   task_id: Schema.String,
@@ -200,7 +196,6 @@ const AttemptViewRow = Schema.Struct({
   heartbeat_state: Schema.NullOr(HeartbeatState),
   heartbeat_step: Schema.NullOr(Schema.String),
   heartbeat_at: Schema.NullOr(Schema.Finite),
-  pending_tool_call_ids: Schema.String,
   failure: Schema.NullOr(Schema.String),
   started_at: Schema.NullOr(Schema.Finite),
   finished_at: Schema.NullOr(Schema.Finite),
@@ -263,9 +258,6 @@ const PendingLifecycleRow = Schema.Struct({
 const decodeAttempt = Schema.decodeUnknownEffect(AttemptRow);
 const decodeRecoveryRows = Schema.decodeUnknownEffect(Schema.Array(RecoveryRow));
 const decodeLostAttemptRows = Schema.decodeUnknownEffect(Schema.Array(LostAttemptRow));
-const decodeStringArray = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(Schema.Array(Schema.String)),
-);
 const decodeFailure = Schema.decodeUnknownEffect(Schema.fromJsonString(AttemptFailure));
 const encodeFailure = Schema.encodeEffect(Schema.fromJsonString(AttemptFailure));
 
@@ -615,19 +607,19 @@ const make = Effect.gen(function* () {
   /** Where an attempt was, read from its heartbeat, for a failure its caller cannot place. */
   const stageOf = Effect.fnUntraced(function* (attemptId: string) {
     const row = yield* first(sql`SELECT heartbeat_state, status,
-        EXISTS (SELECT 1 FROM attempt_pending_tool_calls p WHERE p.attempt_id = a.id) AS pending
-      FROM agent_run_attempts a WHERE id = ${attemptId}`);
+        coalesce(heartbeat_step LIKE 'Running %', 0) AS in_tool
+      FROM agent_run_attempts WHERE id = ${attemptId}`);
     const live = yield* Schema.decodeUnknownEffect(
       Schema.Struct({
         heartbeat_state: Schema.NullOr(HeartbeatState),
         status: AttemptStatus,
-        pending: Schema.Finite,
+        in_tool: Schema.Finite,
       }),
     )(row);
     const stage: AttemptFailureStage =
       live.status === "queued"
         ? "start"
-        : live.pending === 1
+        : live.in_tool === 1
           ? "tool"
           : live.heartbeat_state === "waiting"
             ? "approval"
@@ -760,45 +752,6 @@ const make = Effect.gen(function* () {
         result.changes === 1 ? announceProgress(sessionId) : Effect.void,
       ),
     );
-
-  /** A live attempt started a tool call; until it settles a retry treats it as possibly run. */
-  const toolStarted = (
-    handle: AttemptHandle,
-    sessionId: string,
-    toolCall: { readonly id: string; readonly name: string },
-  ) =>
-    Effect.flatMap(Clock.currentTimeMillis, (now) =>
-      run(sql`INSERT OR IGNORE INTO attempt_pending_tool_calls (attempt_id, tool_call_id)
-        SELECT id, ${toolCall.id} FROM agent_run_attempts
-        WHERE id = ${handle.id} AND status IN ${liveStatuses}`).pipe(
-        Effect.andThen(
-          run(sql`UPDATE agent_run_attempts
-          SET heartbeat_state = 'working', heartbeat_step = ${`Running ${toolCall.name}`},
-              heartbeat_at = ${now}
-          WHERE id = ${handle.id} AND status IN ${liveStatuses}`),
-        ),
-        sql.withTransaction,
-      ),
-    ).pipe(Effect.andThen(announceProgress(sessionId)));
-
-  const toolSettled = (
-    handle: AttemptHandle,
-    sessionId: string,
-    toolCall: { readonly id: string; readonly name: string },
-  ) =>
-    Effect.flatMap(Clock.currentTimeMillis, (now) =>
-      run(sql`DELETE FROM attempt_pending_tool_calls
-        WHERE attempt_id = ${handle.id} AND tool_call_id = ${toolCall.id} AND attempt_id IN
-          (SELECT id FROM agent_run_attempts WHERE id = ${handle.id} AND status IN ${liveStatuses})`).pipe(
-        Effect.andThen(
-          run(sql`UPDATE agent_run_attempts
-          SET heartbeat_state = 'working', heartbeat_step = ${`Finished ${toolCall.name}`},
-              heartbeat_at = ${now}
-          WHERE id = ${handle.id} AND status IN ${liveStatuses}`),
-        ),
-        sql.withTransaction,
-      ),
-    ).pipe(Effect.andThen(announceProgress(sessionId)));
 
   /**
    * Beats for a live attempt until interrupted. The owner forks it into the attempt's own scope,
@@ -1091,7 +1044,7 @@ const make = Effect.gen(function* () {
     const rows = yield* decodeAttemptViewRows(
       yield* sql`SELECT id, invocation_id, attempt_number, chat_run_id, thread_id, status,
           resumed_from_attempt_id, superseded_by_attempt_id, heartbeat_state, heartbeat_step,
-          heartbeat_at, ${sql.literal(pendingToolCallIdsSql("a"))} AS pending_tool_call_ids, failure,
+          heartbeat_at, failure,
           started_at, finished_at, created_at, updated_at
         FROM agent_run_attempts a WHERE task_id = ${taskId} ORDER BY attempt_number`,
     );
@@ -1107,7 +1060,6 @@ const make = Effect.gen(function* () {
           resumedFromAttemptId: row.resumed_from_attempt_id,
           supersededByAttemptId: row.superseded_by_attempt_id,
           heartbeat: heartbeatView(row.heartbeat_state, row.heartbeat_step, row.heartbeat_at),
-          pendingToolCallIds: yield* decodeStringArray(row.pending_tool_call_ids),
           failure: yield* failureOf(row.failure),
           startedAt: row.started_at,
           finishedAt: row.finished_at,
@@ -1308,8 +1260,8 @@ const make = Effect.gen(function* () {
     }).pipe(sql.withTransaction);
 
   /**
-   * Deletes the Goal history of a conversation being deleted: owner receipts, run bindings, the Goal
-   * catalog, and what its boards and durable executions kept. Its permit lets only this
+   * Deletes the Goal history of a conversation being deleted: run bindings, the Goal catalog, and
+   * what its boards and durable executions kept. Its permit lets only this
    * transaction delete the rows that stay immutable otherwise. Gives how many Goals went.
    */
   const purgeGoalHistory = Effect.fnUntraced(function* (sessionId: string) {
@@ -1318,9 +1270,6 @@ const make = Effect.gen(function* () {
     const executions = sql`SELECT execution_id FROM workflow_execution_subjects
       WHERE session_id = ${sessionId}`;
     yield* run(sql`INSERT INTO goal_history_purges (session_id) VALUES (${sessionId})`);
-    yield* run(sql`DELETE FROM owner_read_recoveries WHERE session_id = ${sessionId}`);
-    yield* run(sql`DELETE FROM owner_rpc_operations WHERE run_id IN
-      (SELECT run_id FROM workflow_run_bindings WHERE session_id = ${sessionId})`);
     yield* run(sql`DELETE FROM workflow_new_goal_requests WHERE session_id = ${sessionId}`);
     yield* run(sql`DELETE FROM workflow_run_bindings WHERE session_id = ${sessionId}`);
     yield* run(
@@ -1918,8 +1867,6 @@ const make = Effect.gen(function* () {
       ),
     transitionAttempt,
     beat,
-    toolStarted,
-    toolSettled,
     keepAlive,
     recordArtifact,
     artifactsForTask,

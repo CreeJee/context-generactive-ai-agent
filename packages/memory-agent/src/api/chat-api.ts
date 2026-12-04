@@ -63,7 +63,7 @@ const Unprocessable = chatRefusal(422, [
   "report_image_generation_unavailable",
   "image_route_unavailable",
 ]);
-const Internal = chatRefusal(500, ["goal_ledger_unavailable", "goal_workflow_admission_failed"]);
+const Internal = chatRefusal(500, ["goal_workflow_admission_failed"]);
 const Unavailable = chatRefusal(503, [
   "provider_auth_unavailable",
   "provider_unavailable",

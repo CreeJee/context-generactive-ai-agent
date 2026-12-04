@@ -18,7 +18,6 @@ import { TestClock } from "effect/testing";
 import { describe, expect } from "vite-plus/test";
 import { Database } from "../../src/db/database.ts";
 import { migrations } from "../../src/db/migrations.ts";
-import { NodeDetail } from "../../src/memory/nodes.ts";
 import {
   ExecutionAdmission,
   defaultExecutionAdmissionLimits,
@@ -29,7 +28,7 @@ import {
   ProviderRetryOutcome,
   providerRetryLayer,
 } from "../../src/workflow/provider-retry.ts";
-import { sqlAll, sqlRun, sqlExec } from "../support/sql.ts";
+import { sqlAll, sqlRun } from "../support/sql.ts";
 
 const open = Effect.fnUntraced(function* (file: string) {
   const scope = yield* Scope.make();
@@ -183,7 +182,7 @@ describe("durable provider retry", () => {
     ),
   );
 
-  it.effect("continues a restarted run at its pending retry time, its effects known or not", () =>
+  it.effect("continues a restarted run at its pending retry time", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const { sql, execution, scope } = yield* open(":memory:");
@@ -193,46 +192,6 @@ describe("durable provider retry", () => {
             runId: "quiet",
             retryAt: 9_000,
           });
-          yield* sqlExec("PRAGMA foreign_keys = OFF");
-          const shellRun = Effect.fnUntraced(function* (runId: string, status = "succeeded") {
-            yield* runningGoal(runId);
-            yield* sqlRun(
-              `INSERT INTO owner_rpc_operations
-                 (run_id, operation_id, operation, tool_name, tool_call_id, side_effect, status)
-               VALUES (?1, 1, 'tool', 'run_shell', ?1 || '-call', 1, ?2)`,
-              runId,
-              status,
-            );
-          });
-          // A call still pending when the server stopped has no known result either.
-          yield* shellRun("pending", "pending");
-          expect(
-            WorkflowExecutionState.isAnyOf(["retrying"])(
-              yield* execution.afterRestart("s", "pending", undefined),
-            ),
-          ).toBe(true);
-          // A shell call the session history does not hold reaches the next run as a notice, so
-          // the run continues as well.
-          yield* shellRun("unrecorded");
-          expect(
-            WorkflowExecutionState.isAnyOf(["retrying"])(
-              yield* execution.afterRestart("s", "unrecorded", undefined),
-            ),
-          ).toBe(true);
-          yield* shellRun("recorded");
-          yield* sqlRun(
-            "INSERT INTO nodes (id, project_id, session_id, run_id, kind, text, detail, created_at) VALUES ('n', 'p', 's', 'recorded', 'tool_result', 'done', ?, '')",
-            yield* Schema.encodeEffect(Schema.fromJsonString(NodeDetail))({
-              toolName: "run_shell",
-              toolCallId: "recorded-call",
-              ok: true,
-            }),
-          );
-          expect(
-            WorkflowExecutionState.isAnyOf(["retrying"])(
-              yield* execution.afterRestart("s", "recorded", undefined),
-            ),
-          ).toBe(true);
         }).pipe(Effect.provideService(SqlClient.SqlClient, sql));
         yield* Scope.close(scope, Exit.void);
       }),

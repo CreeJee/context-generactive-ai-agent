@@ -366,8 +366,6 @@ export const TraceAttemptView = Schema.Struct({
   resumedFromAttemptId: Schema.NullOr(Schema.String),
   supersededByAttemptId: Schema.NullOr(Schema.String),
   heartbeat: Schema.NullOr(TraceHeartbeatView),
-  /** Tool calls the attempt started and never settled. */
-  pendingToolCallIds: Schema.Array(Schema.String),
   failure: Schema.NullOr(AttemptFailure),
   startedAt: Schema.NullOr(Schema.Finite),
   finishedAt: Schema.NullOr(Schema.Finite),

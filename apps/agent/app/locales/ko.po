@@ -742,10 +742,6 @@ msgstr "Goal 검증 실패: {verdict}"
 msgid "Goal 결과"
 msgstr "Goal 결과"
 
-#: app/entry/chat/refusals.ts
-msgid "Goal 기록을 읽지 못해 실행하지 않았습니다. 잠시 뒤 다시 보내 주십시오."
-msgstr "Goal 기록을 읽지 못해 실행하지 않았습니다. 잠시 뒤 다시 보내 주십시오."
-
 #: app/entry/chat/board/goal-merge.tsx
 msgid "Goal 변경으로 merge를 멈췄습니다"
 msgstr "Goal 변경으로 merge를 멈췄습니다"

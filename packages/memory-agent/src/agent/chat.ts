@@ -197,7 +197,6 @@ import {
 import { GoalExecutions } from "../workflow/goal-execution.ts";
 import { OwnerWorkflowAdmissionResult } from "../workflow/owner-workflow-storage.ts";
 import { ProviderRetries, ProviderRetryOutcome } from "../workflow/provider-retry.ts";
-import { toolLedger } from "../workflow/tool-ledger.ts";
 import { type UnsentRetry, unsentRetried } from "../model/unsent-retry.ts";
 import { externalModel, shownExternalFailure } from "../model/external.ts";
 import {
@@ -511,7 +510,6 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
   const providerToolRuntime = yield* ProviderToolRuntime;
   const sessions = yield* Sessions;
   const runBindings = yield* workflowRunBindings;
-  const goalLedger = yield* toolLedger;
   const sql = yield* SqlClient.SqlClient;
   const withSql = Effect.provideService(SqlClient.SqlClient, sql);
   const runLogSignals = yield* RunLogSignals;
@@ -2472,14 +2470,6 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           if (Result.isFailure(admitted)) return refused(admitted.failure);
           yield* persistUserTurn;
         }
-        // A Goal run writes each call in its ledger before the call runs.
-        const runTools = goalRun
-          ? yield* goalLedger.forRun(runId).pipe(
-              Effect.map((ledgered) => ledgered(tools)),
-              Effect.option,
-            )
-          : Option.some(tools);
-        if (Option.isNone(runTools)) return refused({ error: "goal_ledger_unavailable" });
         const loopEvents = runChat(
           {
             model: cuttable.model,
@@ -2488,7 +2478,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
               ...(holdsImages ? [attachmentInstructions] : []),
               subagentInstructions,
             ]),
-            tools: runTools.value,
+            tools,
             providerTools: providerTools.map(({ modelTool }) => modelTool),
             hooks,
             modelFailure: modelFailureOf(runModel.shownFailure),
