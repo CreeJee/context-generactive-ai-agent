@@ -10,6 +10,8 @@ import {
   migrations,
   uncertainCardDecisionsMigration,
 } from "../src/db/migrations.ts";
+import { CardAttemptOutcome, KanbanStorageFailed } from "../src/kanban/card-attempts.ts";
+import { CardFailure } from "../src/kanban/failures.ts";
 import { HumanDecisionPayload } from "../src/kanban/human-decision-schema.ts";
 import {
   OwnerWorkflowStorage,
@@ -372,6 +374,81 @@ describe("card decisions about a run whose effects are unknown", () => {
             ]);
           }),
         });
+      }),
+    ),
+  );
+});
+
+describe("card attempt workflows that ended Fenced", () => {
+  /** The attempt's outcome as the engine stores it: an Exit of the workflow's own codec. */
+  const AttemptExit = Schema.toCodecJson(
+    Schema.Exit(CardAttemptOutcome, KanbanStorageFailed, Schema.Defect()),
+  );
+  /** The execution's result: that Exit inside the storage's `Complete`. */
+  const StoredResult = Schema.fromJsonString(
+    Schema.TaggedStruct("Complete", { exit: AttemptExit }),
+  );
+  const notStarted = Exit.succeed(
+    CardAttemptOutcome.cases.Failed.make({
+      failure: CardFailure.cases.Agent.make({ code: "not_started" }),
+    }),
+  );
+
+  it.effect("read as an agent that never started", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const file = yield* tempFile;
+        const fenced = { _tag: "Success", value: { _tag: "Fenced", runId: "run-0" } };
+        const exitJson = yield* encodeJson(fenced);
+        const resultJson = yield* encodeJson({ _tag: "Complete", exit: fenced });
+        const step0 = migrations.indexOf(uncertainCardDecisionsMigration);
+        yield* Effect.acquireUseRelease(
+          Effect.sync(() => new DatabaseSync(file)),
+          (sqlite) =>
+            Effect.sync(() => {
+              sqlite.exec("PRAGMA foreign_keys = OFF");
+              migrations.slice(0, step0).forEach((step) => sqlite.exec(step));
+              sqlite.exec(`PRAGMA user_version = ${step0}`);
+              sqlite
+                .prepare(
+                  "INSERT INTO owner_workflow_executions (execution_id, workflow_name, payload_json, status, result_json) VALUES (?, 'KanbanCardAttempt', '{}', ?, ?)",
+                )
+                .run("ended", "completed", resultJson);
+              sqlite
+                .prepare(
+                  "INSERT INTO owner_workflow_executions (execution_id, workflow_name, payload_json, status) VALUES ('cut', 'KanbanCardAttempt', '{}', 'running')",
+                )
+                .run();
+              sqlite
+                .prepare(
+                  "INSERT INTO owner_workflow_deferreds VALUES (?, 'DurableQueue/KanbanCard/item', 'KanbanCardAttempt', ?)",
+                )
+                .run("cut", exitJson);
+            }),
+          (sqlite) => Effect.sync(() => sqlite.close()),
+        );
+
+        const scope = yield* Scope.make();
+        const context = yield* Layer.build(Database.layer(file)).pipe(
+          Effect.provideService(Scope.Scope, scope),
+        );
+        yield* Effect.gen(function* () {
+          const [deferred] = yield* sqlAll("SELECT exit_json FROM owner_workflow_deferreds");
+          expect(
+            yield* Schema.decodeUnknownEffect(Schema.fromJsonString(AttemptExit))(
+              deferred?.exit_json,
+            ),
+          ).toEqual(notStarted);
+          const [execution] = yield* sqlAll(
+            "SELECT result_json FROM owner_workflow_executions WHERE execution_id = 'ended'",
+          );
+          expect(
+            (yield* Schema.decodeUnknownEffect(StoredResult)(execution?.result_json)).exit,
+          ).toEqual(notStarted);
+        }).pipe(
+          Effect.provideService(SqlClient.SqlClient, Context.get(context, SqlClient.SqlClient)),
+        );
+        yield* Scope.close(scope, Exit.void);
       }),
     ),
   );

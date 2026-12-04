@@ -1150,6 +1150,21 @@ export const uncertainCardDecisionsMigration = `
   UPDATE kanban_card_attempts
   SET outcome_json = '{"_tag":"Failed","failure":{"_tag":"Agent","code":"not_started"}}'
   WHERE outcome_json ->> '$._tag' = 'Fenced';
+  -- The attempt's workflow stores the same outcome: as its result, the engine's Exit inside
+  -- Complete, and as its queue item's answer, the bare Exit. A run cut after either replays it.
+  UPDATE owner_workflow_executions
+  SET result_json = json_set(result_json, '$.exit.value',
+    json('{"_tag":"Failed","failure":{"_tag":"Agent","code":"not_started"}}'))
+  WHERE workflow_name = 'KanbanCardAttempt'
+    AND result_json ->> '$._tag' = 'Complete'
+    AND result_json ->> '$.exit._tag' = 'Success'
+    AND result_json ->> '$.exit.value._tag' = 'Fenced';
+  UPDATE owner_workflow_deferreds
+  SET exit_json = json_set(exit_json, '$.value',
+    json('{"_tag":"Failed","failure":{"_tag":"Agent","code":"not_started"}}'))
+  WHERE workflow_name = 'KanbanCardAttempt'
+    AND exit_json ->> '$._tag' = 'Success'
+    AND exit_json ->> '$.value._tag' = 'Fenced';
 `;
 
 /**
