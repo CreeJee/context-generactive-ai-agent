@@ -160,6 +160,21 @@ cd ../../apps/agent && vp test run --maxWorkers=4 app/entry/chat app/entry/sessi
 
 **Commit**: `feat(workflow): 결과 모르는 Goal run의 확인 판과 거절을 없앤다`
 
+**검토자 보충 (2026-12-05, 첫 실행자가 Step 2 앞에서 STOP한 뒤 정함)**:
+
+- `previous`(`run-bindings.ts`)와 `unresolvedSessionBinding`(`chat.ts`)의 조건 가운데 **승인 대기 갈래는 남긴다**:
+  `r.status = 'interrupted' AND EXISTS (pending chat_interrupts) AND r.run_id <> resumeRunId` 같은 뜻만 남기고,
+  결과 모르는 run(`failed`/끊긴 run, 원장의 unresolved)을 보는 갈래는 지운다. 남긴 갈래의 거절 이유는 새 값
+  `approval_pending`이다. 이 값을 거절 이유 유니온과 API 거절 목록에 더하고(`run_outcome_uncertain`이 있던 자리),
+  `apps/agent/app/entry/chat/refusals.ts`에 글을 둔다: `승인을 기다리는 요청이 있어 새 요청을 받지 않았습니다. 먼저
+  승인하거나 거절해 주십시오.` `resumeRunId` 인자는 이 갈래가 쓰므로 남긴다. 승인 대기 중 새 turn이
+  `approval_pending`으로 거절되고 binding·execution·사용자 글이 남지 않는지 보는 테스트를 하나 둔다(기존 admission
+  테스트 옆).
+- 같은 run id를 다시 쓰는 두 곳(`chat.ts`의 실패한 runId를 다시 보낸 경우, admission이 `existing`인 경우)은
+  `run_outcome_uncertain` 대신 이미 있는 `run_id_conflict`로 거절한다. `refusals.ts`에 그 글이 없으면 둔다:
+  `같은 요청이 이미 처리됐습니다. 새로 보내 주십시오.`
+- 그 밖의 STOP 조건은 그대로다.
+
 ## Scope
 
 - **In**: 위 Current state의 파일, 그 테스트와 golden, README, `docs/decisions.md`, `apps/agent/app/locales/*.po`,
