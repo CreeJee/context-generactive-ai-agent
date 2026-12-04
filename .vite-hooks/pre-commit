@@ -1,1 +1,2 @@
 vp staged
+if command -v ratchet >/dev/null 2>&1; then ratchet check --staged --color never; fi
