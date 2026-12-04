@@ -1,4 +1,4 @@
-import { Effect, Schema } from "effect";
+import { Effect, Fiber, Schema } from "effect";
 import { expect } from "vite-plus/test";
 import { AgentChat } from "../../src/agent/chat.ts";
 import { messageText } from "../../src/agent/compaction.ts";
@@ -83,6 +83,40 @@ testAgent({ testProvider: { responder: heldDefaultTurn } })(
           ).toBe(true);
           expect(yield* agent.status(sessionId)).toMatchObject({ continuing: false });
           expect(yield* continuations(interrupted)).toHaveLength(1);
+        }),
+    );
+
+    it.effect(
+      "an answer a graceful shutdown stopped goes on in a new run after the next start",
+      () =>
+        Effect.gen(function* () {
+          const env = yield* TestEnv;
+          const { provider } = env;
+          yield* current(selectTestModel());
+          const sessionId = yield* freshSession;
+          const sending = yield* Effect.forkChild(send(sessionId, "please be slow"));
+          yield* until(
+            () => provider!.invocations.some((invocation) => invocation.run.threadId === sessionId),
+            "the run to be answering",
+          );
+          yield* Fiber.interrupt(sending);
+          // Closing the agent's scope is the graceful shutdown: the run is left running, not ended.
+          yield* env.reopen;
+          yield* until(
+            Effect.map(continuations(sessionId), (found) => found.length === 1),
+            "the continuation",
+          );
+          expect(yield* runs(sessionId)).toBe(2);
+          expect(
+            yield* Effect.flatMap(
+              sqlGet(
+                `SELECT count(*) AS count FROM chat_runs
+               WHERE thread_id = ? AND status = 'failed' AND error_code = 'server_restarted'`,
+                sessionId,
+              ),
+              Schema.decodeUnknownEffect(Count),
+            ),
+          ).toEqual({ count: 1 });
         }),
     );
 

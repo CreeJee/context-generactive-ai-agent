@@ -39,6 +39,7 @@ import { ToolFailed } from "../tools/failure.ts";
 import { jsonSchemaIssues, prepareRepaired } from "../tools/input-repair.ts";
 import { CallPlan, type RunTool } from "../tools/run-tool.ts";
 import { serverRestartedCode, serverRestartedMessage } from "../agent/run-state.ts";
+import { abortedByShutdown } from "../runtime/run-cancellation.ts";
 import { type AgUiEvent, reasoningMessageId } from "./chunks.ts";
 import { type ResumeEntry, type ResumeRejected, type Resumed, resumeAnswers } from "./resume.ts";
 import {
@@ -202,6 +203,11 @@ export interface RunInput {
   readonly resume: ReadonlyArray<ResumeEntry>;
   /** Completes when the user cancels the run. */
   readonly cancel: Effect.Effect<void>;
+  /**
+   * Aborts with the run. When it aborted because its service shut down, the run is left running
+   * for the next start to settle and go on with, as after a crash.
+   */
+  readonly signal?: AbortSignal;
 }
 
 /** The user's decision on a call that needed approval. */
@@ -1144,8 +1150,8 @@ const runAccepted = Effect.fnUntraced(function* <R>(
       Finish: () => finished(step.conversation),
     });
 
-  /** The conversation as it was when the run stopped, with the answer it was writing. */
-  const stoppedAt = (stopReason: "error" | "aborted", end: RunEnd) =>
+  /** Saves the conversation as it was when the run stopped, with the answer it was writing. */
+  const savedAt = (stopReason: "error" | "aborted") =>
     Effect.gen(function* () {
       // A failed background write is the reason the run stopped, or it stops it anyway.
       yield* backgroundWritesDone.pipe(Effect.ignore({ log: "Warn" }));
@@ -1161,9 +1167,21 @@ const runAccepted = Effect.fnUntraced(function* <R>(
       // The cut calls this run told go with the message that tells them. The calls of the step the
       // run stopped in stay, for the thread's next run to tell.
       yield* store.saveStep(threadId, saved, [...(yield* Ref.get(toldCutCalls))]);
+      return saved;
+    });
+
+  const stoppedAt = (stopReason: "error" | "aborted", end: RunEnd) =>
+    Effect.gen(function* () {
+      const saved = yield* savedAt(stopReason);
       yield* store.endRun(runId, end, yield* Ref.get(usage));
       yield* ended(end, saved);
     }).pipe(Effect.ignore({ log: "Warn" }));
+
+  /**
+   * The service shut down: the run stays running, as a crash leaves it, so the next start settles
+   * it and goes on with its conversation. Its end, hooks and events are that start's.
+   */
+  const leftOpen = savedAt("aborted").pipe(Effect.asVoid, Effect.ignore({ log: "Warn" }));
 
   const failedWith = (failure: RunFailed) =>
     Effect.gen(function* () {
@@ -1182,17 +1200,23 @@ const runAccepted = Effect.fnUntraced(function* <R>(
     Effect.andThen(emit({ type: "RUN_FINISHED", threadId, runId, outcome: { type: "cancelled" } })),
   );
 
-  /** The user cancelled the run. A run interrupted without it was stopped by the server. */
+  /**
+   * The user cancelled the run. A run interrupted without it was stopped by the server: by its
+   * service's shutdown when the run's signal says so, or else for another reason.
+   */
   const cancelled = yield* Ref.make(false);
+  const byShutdown = () => input.signal !== undefined && abortedByShutdown(input.signal);
 
   const stopped = (cause: Cause.Cause<RunFailed>) =>
     Cause.hasInterruptsOnly(cause)
       ? Effect.flatMap(Ref.get(cancelled), (byUser) =>
           byUser
             ? aborted
-            : failedWith(
-                RunFailed.make({ message: serverRestartedMessage, code: serverRestartedCode }),
-              ),
+            : byShutdown()
+              ? leftOpen
+              : failedWith(
+                  RunFailed.make({ message: serverRestartedMessage, code: serverRestartedCode }),
+                ),
         )
       : failedWith(
           Option.getOrElse(Cause.findErrorOption(cause), () =>

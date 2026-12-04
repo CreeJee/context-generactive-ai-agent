@@ -24,7 +24,9 @@ import type { AgUiEvent } from "../../src/loop/chunks.ts";
 import type { ResumeEntry } from "../../src/loop/resume.ts";
 import { RunFailed, runChat, type RunHook, type RunSpec } from "../../src/loop/run.ts";
 import { RunStore } from "../../src/loop/store.ts";
+import { optionalProperty } from "../../src/optional-property.ts";
 import { providerTools } from "../../src/providers/provider-tools.ts";
+import { serviceShutdown } from "../../src/runtime/run-cancellation.ts";
 import { scriptedModel, type ScriptedTurn } from "../../src/testing/scripted-model.ts";
 import { CallPlan, runTool } from "../../src/tools/run-tool.ts";
 
@@ -125,6 +127,7 @@ const harness = Effect.fnUntraced(function* (
     options: {
       readonly resume?: ReadonlyArray<ResumeEntry>;
       readonly cancel?: Effect.Effect<void>;
+      readonly signal?: AbortSignal;
       readonly hooks?: ReadonlyArray<RunHook>;
     } = {},
   ): Effect.Effect<ReadonlyArray<AgUiEvent>, never, RunStore | SecureRandom.SecureRandom> =>
@@ -137,6 +140,7 @@ const harness = Effect.fnUntraced(function* (
           conversation,
           resume: options.resume ?? [],
           cancel: options.cancel ?? Effect.never,
+          ...optionalProperty("signal", options.signal),
         },
       ),
     );
@@ -600,6 +604,35 @@ describe("run loop", () => {
         expect(yield* rows("SELECT run_id, status, error_code FROM chat_runs")).toEqual([
           { run_id: "run-1", status: "failed", error_code: "server_restarted" },
         ]);
+      }),
+    ),
+  );
+
+  it.effect("leaves a run its service's shutdown stopped running, with the answer it wrote", () =>
+    withRows(
+      Effect.gen(function* () {
+        const store = yield* RunStore;
+        const writing = yield* Deferred.make<void>();
+        const { run, holdWrites } = yield* harness({
+          text: "half",
+          toolCalls: [{ id: "w1", name: "write_file", arguments: '{"path":"project/a"}' }],
+        });
+        yield* holdWrites(Effect.andThen(Deferred.succeed(writing, undefined), Effect.never));
+
+        // The loop reads its signal only once it stopped.
+        const running = yield* Effect.forkChild(
+          run("run-1", [user], { signal: AbortSignal.abort(serviceShutdown) }),
+        );
+        yield* Deferred.await(writing);
+        yield* Fiber.interrupt(running);
+        expect(yield* rows("SELECT run_id, status, error_code FROM chat_runs")).toEqual([
+          { run_id: "run-1", status: "running", error_code: null },
+        ]);
+        expect((yield* store.thread("thread")).at(-1)).toMatchObject({
+          role: "assistant",
+          content: "half",
+          stopReason: "aborted",
+        });
       }),
     ),
   );

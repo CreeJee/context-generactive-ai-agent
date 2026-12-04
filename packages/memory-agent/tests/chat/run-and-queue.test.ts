@@ -546,14 +546,14 @@ testAgent({ testProvider: { responder: gatedResponder } })("chat across restarts
       }),
   );
 
-  // An answer the closing service stopped ended itself, before the next start: only a run that
-  // start cut off, here the approval wait, is continued.
+  // The closing service leaves an answer it stopped running, as a crash would, so the next start
+  // cuts it off and continues it like the approval wait.
   it.effect.each([
-    { interrupted: "answer", message: "please be slow", continued: false },
-    { interrupted: "approval", message: "please use the shell", continued: true },
+    { interrupted: "answer", message: "please be slow" },
+    { interrupted: "approval", message: "please use the shell" },
   ] as const)(
-    "a restart during an unfinished $interrupted marks the run failed without rerunning it",
-    ({ interrupted, message, continued }) =>
+    "a restart during an unfinished $interrupted marks the run failed and continues in a new run",
+    ({ interrupted, message }) =>
       Effect.gen(function* () {
         const env = yield* TestEnv;
         const session = yield* chatSession;
@@ -583,11 +583,6 @@ testAgent({ testProvider: { responder: gatedResponder } })("chat across restarts
             (entry) => entry.runId === cut,
           ),
         ).toEqual([]);
-        if (!continued) {
-          yield* Effect.sleep("300 millis");
-          expect(session.invocations()).toHaveLength(asked);
-          return;
-        }
         // The server goes on in a new run whose model is told why.
         yield* until(() => session.invocations().length > asked, "the continuation");
         expect(
