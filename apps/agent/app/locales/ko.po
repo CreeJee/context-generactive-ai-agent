@@ -355,6 +355,11 @@ msgstr "{modelId} 수정"
 msgid "{modelId} 연결을 확인했습니다."
 msgstr "{modelId} 연결을 확인했습니다."
 
+#. Model source that follows the provider's selected account; {name} is the provider
+#: app/entry/settings/model-selection-field.tsx
+msgid "{name} · 선택된 계정"
+msgstr "{name} · 선택된 계정"
+
 #. Button that opens a project's menu; name is the project's name
 #: app/entry/navigation/project-menu.tsx
 msgid "{name} 메뉴"

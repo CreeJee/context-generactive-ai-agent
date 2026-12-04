@@ -13,7 +13,7 @@ import {
 import { Spinner } from "~/components/ui/spinner";
 import type { CatalogTarget, ModelSelection, SubscriptionAccountProvider } from "../api";
 import { effortChoices, providerLabels } from "../navigation/providers";
-import { useCatalogQuery, useCompatibleAccountsQuery } from "../queries/global";
+import { useAccountsQuery, useCatalogQuery, useCompatibleAccountsQuery } from "../queries/global";
 import { PageError } from "./shared";
 
 const subscriptionProviders = [
@@ -24,28 +24,55 @@ const subscriptionProviders = [
 /** The source select's value for "no model of its own". */
 const unset = "unset";
 
-/** The source select's value: a subscription provider, or one compatible endpoint account. */
+/**
+ * The source select's value: a subscription provider's selected account, one of its stored
+ * accounts, or one compatible endpoint account.
+ */
 export const sourceKey = (source: CatalogTarget) =>
-  source.provider === "openai-compatible"
-    ? `${source.provider}:${source.account}`
-    : source.provider;
+  source.account === undefined ? source.provider : `${source.provider}:${source.account}`;
 
-/** Where a saved model comes from; a compatible one names its endpoint account. */
+/** Where a saved model comes from; it names its account when it keeps one of its own. */
 export const sourceOf = (selection: ModelSelection): CatalogTarget =>
   selection.provider === "openai-compatible"
     ? { provider: selection.provider, account: selection.account }
-    : { provider: selection.provider };
+    : selection.account === undefined
+      ? { provider: selection.provider }
+      : { provider: selection.provider, account: selection.account };
 
-/** Where a model can come from: each subscription provider and each compatible endpoint. */
+/**
+ * Where a model can come from: each subscription provider's selected account and each of its
+ * stored accounts, and each compatible endpoint.
+ */
 export function useModelSources() {
   const { t } = useLingui();
   const compatible = useCompatibleAccountsQuery();
-  // Each compatible endpoint is a source of its own, named by the user's label for it.
+  const subscriptionAccounts = {
+    openai: useAccountsQuery("openai", true),
+    anthropic: useAccountsQuery("anthropic", true),
+  };
+  // Each stored account and each compatible endpoint is a source of its own, named by its label.
   const sources: ReadonlyArray<{ readonly source: CatalogTarget; readonly label: string }> = [
-    ...subscriptionProviders.map((provider) => ({
-      source: { provider },
-      label: t(providerLabels[provider]),
-    })),
+    ...subscriptionProviders.flatMap((provider) => {
+      const name = t(providerLabels[provider]);
+      const profiles = subscriptionAccounts[provider].data?.profiles ?? [];
+      return [
+        {
+          source: { provider },
+          label:
+            profiles.length === 0
+              ? name
+              : t({
+                  message: `${name} · 선택된 계정`,
+                  comment:
+                    "Model source that follows the provider's selected account; {name} is the provider",
+                }),
+        },
+        ...profiles.map((profile) => ({
+          source: { provider, account: profile.id },
+          label: `${name} · ${profile.label}`,
+        })),
+      ];
+    }),
     ...(compatible.data?.accounts ?? []).map((account) => ({
       source: { provider: "openai-compatible" as const, account: account.id },
       label: account.label,
@@ -143,7 +170,7 @@ export function ModelSelectionField({
               setEffort(null);
             }}
           >
-            <SelectTrigger id={id} className="w-36">
+            <SelectTrigger id={id} className="w-48">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>

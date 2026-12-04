@@ -205,6 +205,17 @@ export const createAccountBoundSubscriptionClients = Effect.fnUntraced(function*
     return yield* clientFor(id);
   });
 
+  /**
+   * The named account's client, held for the run like `forRun`'s. A removed account no longer
+   * runs anything, so its runs go to the selected account.
+   */
+  const forAccount = (id: string) =>
+    Effect.flatMap(selection, ({ configured }) =>
+      configured.some((profile) => profile.id === id)
+        ? Effect.andThen(profiles.acquireRun(provider, id), clientFor(id))
+        : forRun,
+    );
+
   return {
     catalogKey: () => {
       const { id, legacyAllowed } = selectionOf(profiles.committed(provider));
@@ -212,6 +223,7 @@ export const createAccountBoundSubscriptionClients = Effect.fnUntraced(function*
     },
     /** The selected account's client, held for the run until its scope closes. */
     forRun,
+    forAccount,
     /**
      * A stored account's own client, selected or not. It is the one its runs use, so a usage
      * lookup refreshes the account's token under the same lock as its model requests.

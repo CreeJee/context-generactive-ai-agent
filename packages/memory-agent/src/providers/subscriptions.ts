@@ -5,7 +5,12 @@ import { providerProtocols } from "../oauth/protocol.ts";
 import { createSubscriptionOAuthClient, OAuthKeychain } from "../oauth/subscription-oauth.ts";
 import { createSubscriptionProvider } from "./subscription-provider.ts";
 import { ProviderRegistry, providerRegistryFrom } from "./registry.ts";
-import { createSubscriptionRuntime } from "./subscription-runtime.ts";
+import type { SubscriptionAccountProvider } from "./contracts.ts";
+import {
+  createSubscriptionRuntime,
+  createSubscriptionRuntimeImplementation,
+  type SubscriptionRuntimeDependencies,
+} from "./subscription-runtime.ts";
 
 const make = Effect.gen(function* () {
   const config = yield* GlobalConfig;
@@ -63,18 +68,26 @@ const makeForAccounts = Effect.gen(function* () {
     client: anthropicClient.client,
     catalogKey: anthropicClient.catalogKey,
   });
+  // A run pins the selected account, or the stored account its selection names.
+  const dependencies = {
+    openai: {
+      client: openaiClient.forRun,
+      accountClient: openaiClient.forAccount,
+      catalogWindow: openai.contextWindow,
+    },
+    anthropic: {
+      client: anthropicClient.forRun,
+      accountClient: anthropicClient.forAccount,
+      catalogWindow: anthropic.contextWindow,
+    },
+  } satisfies Record<SubscriptionAccountProvider, SubscriptionRuntimeDependencies>;
   return providerRegistryFrom({
     configurations: [openai, anthropic],
     runtimes: [
-      createSubscriptionRuntime("openai", openaiClient.forRun, openai.contextWindow),
-      createSubscriptionRuntime("anthropic", anthropicClient.forRun, anthropic.contextWindow),
+      createSubscriptionRuntimeImplementation("openai").bind(dependencies.openai),
+      createSubscriptionRuntimeImplementation("anthropic").bind(dependencies.anthropic),
     ],
-    subscriptionDependencies: (provider) =>
-      Effect.succeed(
-        provider === "openai"
-          ? { client: openaiClient.forRun, catalogWindow: openai.contextWindow }
-          : { client: anthropicClient.forRun, catalogWindow: anthropic.contextWindow },
-      ),
+    subscriptionDependencies: (provider) => Effect.succeed(dependencies[provider]),
   });
 });
 

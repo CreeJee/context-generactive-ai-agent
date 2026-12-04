@@ -52,8 +52,13 @@ export function providerConnection(provider: ProviderId): ProviderConnection {
   return connections[provider];
 }
 
+/**
+ * A subscription model runs on the provider's selected account, or on the stored account it names,
+ * so a role keeps that account when the selected one changes.
+ */
 export const SubscriptionModelSelection = Schema.Struct({
   provider: SubscriptionAccountProvider,
+  account: Schema.optionalKey(Schema.NonEmptyString),
   model: Schema.String,
   reasoningEffort: Schema.String,
 });
@@ -75,9 +80,12 @@ export type CompatibleModelSelection = typeof CompatibleModelSelection.Type;
 export const ModelSelection = Schema.Union([SubscriptionModelSelection, CompatibleModelSelection]);
 export type ModelSelection = typeof ModelSelection.Type;
 
-/** What a catalog is read for: a provider, and for a compatible one the endpoint account. */
+/**
+ * What a catalog is read for: a provider, and for a compatible one the endpoint account. A
+ * subscription account, when named, lists its provider's catalog.
+ */
 export type CatalogTarget =
-  | Pick<SubscriptionModelSelection, "provider">
+  | Pick<SubscriptionModelSelection, "provider" | "account">
   | Pick<CompatibleModelSelection, "provider" | "account">;
 
 /**

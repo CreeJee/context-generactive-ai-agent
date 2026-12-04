@@ -36,6 +36,13 @@ export interface SubscriptionRuntimeDependencies {
   readonly client:
     | StreamingOAuthClient
     | Effect.Effect<StreamingOAuthClient, OAuthHarnessError | OAuthProfileRejected, Scope.Scope>;
+  /**
+   * A stored account's client, held until the run's scope closes, for a selection that names its
+   * account. Without it such a selection runs on `client`.
+   */
+  readonly accountClient?: (
+    account: string,
+  ) => Effect.Effect<StreamingOAuthClient, OAuthHarnessError | OAuthProfileRejected, Scope.Scope>;
   readonly catalogWindow?: (model: string) => number | null;
 }
 
@@ -49,8 +56,13 @@ export function createSubscriptionRuntimeImplementation(provider: SubscriptionAc
   return Object.freeze({
     bind({
       client,
+      accountClient,
       catalogWindow = () => null,
     }: SubscriptionRuntimeDependencies): AgentModelRuntime {
+      const clientFor = (chosen: SubscriptionModelSelection) =>
+        chosen.account !== undefined && accountClient !== undefined
+          ? accountClient(chosen.account)
+          : client;
       return {
         provider,
         model: (selection, run) =>
@@ -63,9 +75,10 @@ export function createSubscriptionRuntimeImplementation(provider: SubscriptionAc
             );
             // Pinned for the run, so the account never changes mid-run. A run without a usable
             // account is a defect, as the client factory's throw was.
-            const pinned = yield* Effect.isEffect(client)
-              ? Effect.orDie(client)
-              : Effect.succeed(client);
+            const source = clientFor(chosen);
+            const pinned = yield* Effect.isEffect(source)
+              ? Effect.orDie(source)
+              : Effect.succeed(source);
             return {
               model: yield* subscriptionModel({
                 client: pinned,
