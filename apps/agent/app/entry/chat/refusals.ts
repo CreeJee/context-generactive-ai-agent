@@ -17,7 +17,7 @@ export const refusalTexts = {
   report_requires_local_model: msg`제보 대화는 외부 에이전트가 아닌 선택한 모델로만 답합니다. 대화 상대를 모델로 바꿔 주십시오.`,
   run_in_progress: msg`이 대화가 아직 답하는 중입니다.`,
   external_agent_unavailable: msg`선택한 외부 에이전트를 지금 쓸 수 없습니다. 설정에서 연결 상태를 확인해 주십시오.`,
-  run_id_conflict: msg`요청 번호가 다른 대화의 요청과 겹쳤습니다. 다시 보내 주십시오.`,
+  run_id_conflict: msg`요청 번호가 이미 쓰인 요청과 겹쳤습니다. 다시 보내 주십시오.`,
   approval_pending: msg`승인을 기다리는 요청이 있어 새 요청을 받지 않았습니다. 먼저 승인하거나 거절해 주십시오.`,
   run_already_completed: msg`이미 끝난 요청입니다.`,
   workflow_changed: msg`그사이 Goal이나 Plan이 바뀌었습니다. 바뀐 내용을 확인한 뒤 다시 보내 주십시오.`,

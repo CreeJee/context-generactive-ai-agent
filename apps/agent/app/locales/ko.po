@@ -4381,8 +4381,8 @@ msgid "요청"
 msgstr "요청"
 
 #: app/entry/chat/refusals.ts
-msgid "요청 번호가 다른 대화의 요청과 겹쳤습니다. 다시 보내 주십시오."
-msgstr "요청 번호가 다른 대화의 요청과 겹쳤습니다. 다시 보내 주십시오."
+msgid "요청 번호가 이미 쓰인 요청과 겹쳤습니다. 다시 보내 주십시오."
+msgstr "요청 번호가 이미 쓰인 요청과 겹쳤습니다. 다시 보내 주십시오."
 
 #. Badge on a card: a move request is on its way to the server
 #: app/entry/chat/board/card-face.tsx
