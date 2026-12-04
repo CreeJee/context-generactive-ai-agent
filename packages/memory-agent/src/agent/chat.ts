@@ -3236,9 +3236,10 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           if ((yield* workTrace.parentNotificationsHeld(sessionId)) || session.agent !== null)
             return;
           // Never resume approval waits, cancelled runs, or failed parent turns automatically. A Goal
-          // run a restart cut off before it ran any tool continues its Plan. Any other run a restart
-          // cut off still wakes its conversation for what waits on it, as a finished run does,
-          // unless its execution waits on something else, such as a blocker the user resolves.
+          // run a restart cut off continues its Plan, whether or not it ran a tool. Any other run a
+          // restart cut off still wakes its conversation for what waits on it, as a finished run
+          // does, unless its execution waits on something else, such as a blocker the user
+          // resolves.
           const restarted = last.status !== "completed";
           const executionState = yield* execution.get(sessionId);
           const retrying = WorkflowExecutionState.isAnyOf(["retrying"])(executionState);
@@ -3410,8 +3411,9 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
     wakeNotifications,
     { discard: true },
   );
-  // A run a restart cut off before any tool continues in a new run once its provider retry wait
-  // fires, at once without one. The wait survives another restart; the ended run is not replayed.
+  // A Goal run a restart cut off continues in a new run, whether or not it ran a tool, once its
+  // provider retry wait fires, at once without one. The wait survives another restart; the ended
+  // run is not replayed.
   yield* Effect.forEach(
     yield* execution.retryingSessions(),
     ({ sessionId, runId }) =>
