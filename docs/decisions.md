@@ -6557,3 +6557,4 @@
 - 결정: ratchet(에이전트의 명령과 커밋을 규칙으로 막는 CLI)을 들인다. 새로 더한 코드 줄을 검사하는 규칙(`let`, `while`, `throw`, lint 끄기 주석 같은 것)은 `AGENTS.md`의 rule 블록으로 커밋한다. 셸 명령을 막는 규칙(`git stash` 같은 것)은 커밋하지 않는 개인 설정 `.ratchet/checks.yaml`에 둔다.
 - 이유: `.ratchet/`는 전역 gitignore로 빠지므로 실행자가 일하는 별도 worktree에 따라가지 않는다. 코드 규칙은 실행자도 지켜야 하므로 저장소에 있어야 한다. 명령 금지 가운데 `vp install`처럼 main checkout에서만 막아야 하는 것이 있어 개인 설정이 맞다.
 - 사용자: "둘 다".
+- 들인 것: 코드 규칙 여덟 개(`no-let`, `no-while`, `no-throw`, `no-switch`, `no-key-in-check`, `no-unknown-type`, `no-lint-suppressions`, `no-nanoid`)를 `AGENTS.md`의 `## 코드 규칙 (ratchet)`에 두었다. `.vite-hooks/pre-commit`이 `vp staged` 다음에 `ratchet check --staged`를 돌린다. ratchet이 없는 기계에서는 건너뛴다. 이미 있던 줄은 검사하지 않는다. `no-unknown-type`만 경고다(계획 052).
