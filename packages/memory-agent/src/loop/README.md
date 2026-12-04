@@ -42,6 +42,7 @@ run·thread·interrupt 행은 `RunStore`(SqlClient)가 `chat_threads`, `chat_thr
 - 모든 gate를 지난 호출은 도구가 돌기 직전에 `run_tool_calls`에 적는다. `arguments`는 모델이 쓴 글이거나 `plan`이 고쳐 쓴 글이다. 적지 못한 호출은 돌리지 않고 `call_not_recorded` Refused로 답한다. `Returned`와 `Failed`는 끝을 적고, 돌기 전에 거절된 `Refused`와 사용자를 기다리는 호출은 줄이 없다. 끝을 적지 못해도 run은 계속한다(경고 로그). 그 줄은 끝이 없는 채로 남는다
 - step의 저장은 그 step이 답한 호출의 줄을 함께 지운다. 그래서 `run_tool_calls`에 남는 것은 저장되지 않은 step의 호출이다. 끊긴 run의 저장(`stoppedAt`)은 끊긴 step 자신의 줄을 지우지 않는다
 - model step은 joining hook보다 먼저 `cutCalls`를 읽는다. 다른 run의 줄이 있으면 `RunSpec.cutCallsMessage`의 메시지 하나를 대화에 넣는다(joining hook이 주는 메시지보다 앞). 서버는 그 호출을 다시 돌리지 않는다. 알린 줄은 그 메시지를 담은 저장(step의 저장이나 `stoppedAt`)이 지운다. step의 저장은 뒤에서 돌므로, run은 알린 호출 id를 기억해 다음 step이 같은 줄을 다시 알리지 않게 한다. 한 thread에는 run이 하나만 돈다는 것이 전제다
+- 서비스 종료로 멈춘 run(signal이 `abortedByShutdown`)은 끝내지 않고 둔다. 대화와 쓰던 답은 `saveStep`으로 저장하고, `endRun`·`ended`·`RUN_ERROR`는 하지 않는다. run 행은 `running`으로 남고 다음 시작의 `ChatState`가 crash와 같이 정리한다. 사용자 취소는 `aborted`, 그 밖의 interrupt는 `failed`(`server_restarted`)로 끝낸다
 - `InterruptCommitRejected`가 나면 그 batch는 하나도 기록하지 않는다. 기록 전에 모든 응답에 대해 pending 여부를 먼저 확인한다(`checkPending`)
 - `RunError.message`와 `RunSpec.modelFailure` 결과에는 provider의 텍스트를 절대 담지 않는다(사용자에게 보이는 값)
 - `saveThread`는 thread 행과 화면 메시지 행을 한 트랜잭션에서 함께 바꾸고, 빈 user 텍스트 메시지는 저장하지 않는다. 저장본과 구조로 비교하고(`firstChange`), 처음 달라진 순번부터만 지우고 다시 쓴다. 다른 writer(비밀 정리 등)가 바꾼 행도 이 비교로 덮어쓴다. 화면 메시지는 그 순번이 든 화면 메시지부터 다시 쓴다(`displayMessages.rewrite`). 저장 전에 화면 메시지가 최신이 아니었으면 처음부터 다시 만든다. 아무것도 바뀌지 않은 저장은 화면 메시지를 건드리지 않는다

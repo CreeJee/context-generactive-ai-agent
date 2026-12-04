@@ -6430,10 +6430,11 @@
   - 부모 깨우기: 마지막 run이 `server_restarted`로 실패한 대화는 Goal이 `retrying`이 아니어도 알림 후속
     run을 시작한다. 취소, 승인 대기, 그 밖의 실패로 끝난 run은 지금처럼 깨우지 않는다. `retrying`인 Goal
     대화는 지금처럼 board로만 이어 간다.
-  - 아직 안 되는 것: 서버를 정상 종료하면(종료 신호) 돌던 답은 옛 프로세스의 loop가 스스로
-    `failed`(`server_restarted`)로 적는다. 그래서 다음 시작에는 `running`으로 남지 않고, 이 길로 이어 가지
-    않는다. 이어 가는 것은 강제 종료로 끊긴 답과 승인을 기다리던 run이다. 서브에이전트처럼 정상 종료 때 run을
-    "끊김"으로 남기는 일은 따로 한다(`src/loop/run.ts`의 `stopped`).
+  - 정상 종료도 이어 간다 (2026-12-05, 계획 060). 서버를 정상 종료하면(종료 신호) 서비스가 run의 signal을
+    `service_shutdown`으로 abort하고, loop는 그 run을 끝내지 않는다. 대화와 쓰던 답만 저장하고 run 행은
+    `running`으로 둔다(`endRun`, `ended` hook, `RUN_ERROR` 없음). 다음 시작이 crash 때와 같이 `failed`
+    (`server_restarted`)로 바꾸고 이 길로 이어 간다. Goal run도 crash 때의 Goal 정리를 그대로 탄다. 사용자
+    취소와 그 밖의 interrupt는 지금처럼 끝낸다(`src/loop/run.ts`의 `stopped`).
 
 ## 판단 대기 함이 승인을 기다리는 Plan을 보인다 (2026-11-29)
 
