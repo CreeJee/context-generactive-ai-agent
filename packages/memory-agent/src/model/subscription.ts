@@ -28,7 +28,10 @@ import {
   ToolArguments,
   type OAuthProvider,
 } from "../oauth/protocol.ts";
-import type { SubscriptionClientFailure } from "../oauth/validation-harness.ts";
+import {
+  OAuthHarnessFailure,
+  type SubscriptionClientFailure,
+} from "../oauth/validation-harness.ts";
 import { optionalProperty } from "../optional-property.ts";
 import type {
   ModelSelection,
@@ -75,6 +78,8 @@ export const SubscriptionStreamFailedReason = Schema.TaggedUnion({
   },
   ResponseInterrupted: { codes: ResponseInterrupted.fields.codes },
   RequestOutcomeUnknown: {},
+  /** The login could not be read or refreshed, so no request was sent with it. */
+  LoginUnusable: { code: OAuthHarnessFailure },
   InvalidReasoning: {},
   InvalidToolCall: {},
   InvalidBlockEnd: {},
@@ -109,6 +114,8 @@ export class SubscriptionStreamFailed extends Schema.TaggedError<
             requestId === null ? "" : ` (request ${requestId})`
           }`,
         ProviderRejected: ({ error }) => `${api}${providerWords(error)}`,
+        LoginUnusable: ({ code }) =>
+          `${providerNames[this.provider]} login could not be used: ${code}`,
         ResponseInterrupted: ({ codes }) =>
           `${providerNames[this.provider]} API connection closed before the answer finished${
             codes.length > 0 ? `: ${codes.join(" <- ")}` : ""
@@ -306,6 +313,16 @@ const streamFailure = (
 ): SubscriptionFailure =>
   Match.value(cause).pipe(
     Match.tag("ProviderFeatureRejectedError", (failure): SubscriptionFailure => failure),
+    // A login that is gone, rejected on refresh or unreadable is the user's to fix, not the
+    // connection's: only a refresh the network cut stays a request whose outcome is unknown.
+    Match.when(
+      { _tag: "OAuthHarnessError", code: (code) => code !== "transport_unavailable" },
+      ({ code }) =>
+        SubscriptionStreamFailed.make({
+          provider,
+          reason: SubscriptionStreamFailedReason.cases.LoginUnusable.make({ code }),
+        }),
+    ),
     // A dropped body read keeps the transport codes it failed with.
     Match.when(
       { _tag: "ProviderStreamFailed", reason: { _tag: "ResponseInterrupted" } },
@@ -1226,13 +1243,14 @@ export const subscriptionFailure = (error: AiError.AiError): Option.Option<Subsc
 
 /**
  * The code the page words a subscription failure with, for the kinds the user can act on: the
- * provider not reached, the connection lost on the way, or the status it rejected the request
- * with. The others are general.
+ * provider not reached, the connection lost on the way, a login it could not use, or the status
+ * it rejected the request with. The others are general.
  */
 const subscriptionFailureCode = (failure: SubscriptionFailure): RunFailureCode | undefined =>
   Predicate.isTagged(failure, "SubscriptionStreamFailed")
     ? Match.value(failure.reason).pipe(
         Match.tag("RequestNotSent", () => "provider_unreachable" as const),
+        Match.tag("LoginUnusable", () => "provider_auth_failed" as const),
         Match.tag(
           "ResponseInterrupted",
           "RequestOutcomeUnknown",

@@ -21,7 +21,7 @@
 - `externalFailure` / `shownExternalFailure` — 외부 모델 `AiError`의 `UnknownError.metadata[optionsKey]`에서 턴 실패를 디코드하고, 사용자에게 보이는 실패로 만든다.
 - `subscriptionModel` / `SubscriptionModelOptions` — ChatGPT·Claude 구독 모델을 `LanguageModel`로 만든다. 입력은 `client`, `selection`, `promptCache`다.
 - `StreamingOAuthClient` — 구독 모델이 쓰는 스트리밍 클라이언트 인터페이스. `stream`이 `NormalizedStreamEvent`를 내보내고 실패 타입은 `SubscriptionClientFailure`다.
-- `SubscriptionStreamFailed` / `SubscriptionStreamFailedReason` / `SubscriptionFailure` — 구독 스트림 실패 오류(`RequestNotSent`, `ProviderStatusRejected` 등)와 실패 합집합 타입(`ProviderFeatureRejectedError`, `ReasoningSummaryProtocolFailed` 포함).
+- `SubscriptionStreamFailed` / `SubscriptionStreamFailedReason` / `SubscriptionFailure` — 구독 스트림 실패 오류(`RequestNotSent`, `ProviderStatusRejected`, 로그인을 읽거나 갱신하지 못한 `LoginUnusable` 등. `LoginUnusable`은 `provider_auth_failed`로 보이고 다시 돌리지 않는다. 갱신 요청이 네트워크에 끊긴 것만 `RequestOutcomeUnknown`으로 남는다)와 실패 합집합 타입(`ProviderFeatureRejectedError`, `ReasoningSummaryProtocolFailed` 포함).
 - `subscriptionFailure` / `shownSubscriptionFailure` — 구독 모델 `AiError`에서 `SubscriptionFailure`를 꺼내고 표시용 실패로 만든다.
 - `subscriptionBody` / `SubscriptionRequest` — provider(`anthropicBody`/`openAiBody`)별 구독 요청 본문을 만든다. eval 스크립트도 이 함수를 쓴다.
 - `PromptCache` — 구독 요청의 prompt cache를 나타내는 Schema Struct이자 타입.
