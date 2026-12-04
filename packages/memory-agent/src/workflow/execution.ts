@@ -1,10 +1,7 @@
 import { Clock, Context, Effect, Layer, Option, Schema, Struct } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
-import { endedWithKnownEffectsSql } from "./run-bindings.ts";
 import { type WorkflowBlocker, WorkflowExecutionState } from "./contracts.ts";
 import type { WorkflowState } from "./workflow.ts";
-import { msg } from "@lingui/core/runtime-macro";
-import { i18n } from "../i18n.ts";
 
 export { WorkflowBlocker, WorkflowExecutionState } from "./contracts.ts";
 
@@ -117,11 +114,6 @@ const make = Effect.gen(function* () {
     Result: Schema.Struct({ session_id: Schema.String }),
     execute: (kind) => sql`SELECT session_id FROM workflow_executions WHERE state = ${kind}`,
   });
-  const endedWithKnownEffects = (runId: string) =>
-    sql`SELECT 1 AS ended FROM chat_runs r
-      WHERE r.run_id = ${runId} AND ${sql.literal(endedWithKnownEffectsSql("r"))}`.pipe(
-      Effect.map((rows) => rows.length > 0),
-    );
   const read = (sessionId: string) =>
     select(sessionId).pipe(
       Effect.flatMap(
@@ -172,10 +164,9 @@ const make = Effect.gen(function* () {
     ),
 
     /**
-     * Continuation of a running Goal whose run the previous process left unfinished. A run whose
-     * effects a later run knows, by the same rule that admits a later run, continues at `resumeAt`
-     * (now when absent); otherwise the run may have changed something a new run could repeat, so
-     * the session waits behind a blocker.
+     * Continuation of a running Goal whose run the previous process left unfinished: it continues at
+     * `resumeAt` (now when absent). Calls cut without a result reach the next run as a notice, so a
+     * run with unknown effects continues too.
      */
     afterRestart: Effect.fn("WorkflowExecution.afterRestart")(function* (
       sessionId: string,
@@ -187,28 +178,13 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           const previous = yield* read(sessionId);
           if (!isRunning(previous) || previous.runId !== runId) return previous;
-          return (yield* endedWithKnownEffects(runId))
-            ? yield* save(
-                sessionId,
-                cases.retrying.make({
-                  ...Struct.pick(previous, executionKeys),
-                  retryAt: resumeAt ?? now,
-                }),
-              )
-            : yield* save(
-                sessionId,
-                cases.blocked.make({
-                  runId,
-                  reason: "server_restarted",
-                  detail: i18n._(
-                    msg`결과가 확인되지 않은 도구 실행 중 서버가 다시 시작돼 자동으로 이어가지 않았습니다. 실행 결과를 확인한 뒤 다시 보내 주십시오.`,
-                  ),
-                  evidence: [
-                    runId,
-                    "Owner tool operation without a recorded result before the restart",
-                  ],
-                }),
-              );
+          return yield* save(
+            sessionId,
+            cases.retrying.make({
+              ...Struct.pick(previous, executionKeys),
+              retryAt: resumeAt ?? now,
+            }),
+          );
         }),
       );
     }),

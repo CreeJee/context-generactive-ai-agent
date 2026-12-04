@@ -172,7 +172,6 @@ import { shownRunErrors } from "./run-errors.ts";
 import {
   acknowledgedRunSql,
   resolvedRunSql,
-  toolOperationSql,
   workflowRunBindings,
 } from "../workflow/run-bindings.ts";
 import {
@@ -585,13 +584,6 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
     execute: (sessionId) => sql`SELECT provider, model FROM api_usage_responses
       WHERE root_session_id = ${sessionId} AND thread_id = ${sessionId} AND purpose = 'main'
       ORDER BY created_at DESC, id DESC LIMIT 1`,
-  });
-  const unsettledEffect = SqlSchema.findOneOption({
-    Request: Schema.String,
-    Result: Schema.Struct({ operation_id: Schema.Finite, status: Schema.String }),
-    execute: (runId) => sql`SELECT operation_id, status FROM owner_rpc_operations o
-      WHERE run_id = ${runId} AND ${sql.literal(toolOperationSql("o"))} AND status <> 'succeeded'
-      ORDER BY operation_id LIMIT 1`,
   });
   const abandonedRun = SqlSchema.findOneOption({
     Request: Schema.Struct({ runId: Schema.String, sessionId: Schema.String }),
@@ -3407,9 +3399,9 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
     ),
   );
   // A Goal run the previous process was still running never reached `settle`, and startup has
-  // marked it failed. Close its durable execution and continuation the same way, so only a side
-  // effect that may have happened keeps the session from continuing the Plan. The run is not
-  // replayed. An execution that cannot be closed stays fenced, as before.
+  // marked it failed. Close its durable execution and let the Plan continue; calls it left without
+  // a result reach the next run as a notice. The run is not replayed. An execution that cannot be
+  // closed stays fenced, as before.
   yield* Effect.forEach(
     yield* goalExecutions.unsettled.pipe(
       Effect.catch((error) =>
@@ -3420,18 +3412,12 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
       Effect.gen(function* () {
         const { sessionId, runId } = payload.identity;
         if (Option.isNone(yield* abandonedRun({ runId, sessionId }))) return;
-        const effect = Option.getOrUndefined(yield* unsettledEffect(runId));
         yield* goalExecutions.fail(
           payload,
-          effect === undefined
-            ? GoalExecutionErrorReason.cases.ExecutionFailed.make({
-                phase: "sdk_loop",
-                code: serverRestartedCode,
-              })
-            : GoalExecutionErrorReason.cases.SideEffectUncertain.make({
-                operationId: String(effect.operation_id),
-                state: effect.status === "pending" ? "pending" : "uncertain",
-              }),
+          GoalExecutionErrorReason.cases.ExecutionFailed.make({
+            phase: "sdk_loop",
+            code: serverRestartedCode,
+          }),
         );
         // A pending provider retry of the run sets when its continuation starts.
         const waiting = (yield* providerRetries.pending(sessionId)).filter(
