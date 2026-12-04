@@ -22,11 +22,11 @@
 - `CardAttempts` — 칸반 실행 기록 서비스(`CardAttempts.layer`)입니다. owner 연결로 SQLite에 기록하며 `activeGoals`, `goal(goalInstanceId)` 등을 제공합니다. `recordPlanner(goal, planner, call)`은 계획자의 라운드와 상황을 Goal의 행에 적습니다. 상황이 바뀌었으면 그 Goal의 아직 기다리는 호출을 지우고, 알릴 이유가 있으면 새 호출을 `orchestrator_notifications`에 남깁니다(`boardCallWrites`). 둘은 한 transaction으로 씁니다.
 - `CardAttemptOutcome` / `AssignmentHold` / `KanbanMode` / `KanbanGoal` / `CardAttempt` / `CardAttemptKey` / `CardLadder` / `DeadLetteredAttempt` — 시도 결과 tagged union(Completed/Failed/Superseded/Stopped), Goal 변경 hold(`cards`: 분류될 때까지 멈추는 카드, 없는 옛 hold는 모든 카드), `worktree`·`sequential` 모드, 카드 실패 사다리를 정의합니다.
 - `KanbanStorageFailed` / `KanbanStorageReason` — 칸반 저장소 오류입니다. operation은 goal/attempt/run/card/dead_letters/change_request/decision이고, reason은 Storage/Encode/Missing입니다.
-- `CardQueue` / `CardRunPayload` / `cardQueueName` / `cardAttemptKey` / `cardDeliveryLimit` — 카드 시도 DurableQueue, 그 payload, 큐 이름, 시도 키, dead-letter 전 최대 delivery 수(3)입니다.
+- `CardQueue` / `CardRunPayload` / `cardQueueName` / `cardAttemptKey` — 카드 시도 DurableQueue, 그 payload, 큐 이름, 시도 키입니다.
 - `CardAttemptExecution` / `cardAttemptExecutionLayer` — 카드 시도 하나를 기다리는 durable workflow(`KanbanCardAttempt`)와 그 등록 레이어입니다. 시도에 큐 항목 id(`queue_item_id`)를 적고, 항목을 offer하고, 결과를 기다립니다. dead letter는 이 id로 시도를 찾습니다.
-- `cardQueueWorkerLayer` / `cardQueueFactoryLayer` — 카드 큐 worker(`handleCardRun`) 레이어입니다. owner용 `PersistedQueueFactory`는 카드 큐에 delivery 한도와 gate를 적용합니다.
+- `cardQueueWorkerLayer` / `cardQueueFactoryLayer` — 카드 큐 worker(`handleCardRun`) 레이어입니다. owner용 `PersistedQueueFactory`는 카드 큐에 gate를 적용하고 delivery 한도를 두지 않습니다.
 - `CardQueueGate` / `CardRuns` — `CardQueueGate`는 모든 Goal에 걸쳐 동시에 실행할 카드 수를 정하는 Semaphore로, `KanbanSettings`에서 값을 읽습니다. `CardRuns`는 실행 중인 카드 에이전트의 `FiberMap`이며 항목을 건드리지 않고 run을 멈출 때 씁니다.
-- `CardFailure` / `CardHoldReason` / `VerdictFailure` / `AgentFailureCode` / `WorktreeFailureReason` — 카드 실패와 hold 사유를 정한 닫힌 태그 집합입니다(`failures.ts`). 변환 헬퍼로 `failureCode`와 `worktreeFailure`가 있습니다. `VerdictFailure.ChangedWork`는 검증자가 판정 대상의 추적 파일을 고친 경우로, 고친 파일 이름을 `files`에 담습니다.
+- `CardFailure` / `CardHoldReason` / `VerdictFailure` / `AgentFailureCode` / `WorktreeFailureReason` — 카드 실패와 hold 사유를 정한 닫힌 태그 집합입니다(`failures.ts`). 변환 헬퍼로 `failureCode`와 `worktreeFailure`가 있습니다. `CardFailure.CutOff`는 바깥 원인으로 끊긴 작업 에이전트로, 사다리에 세지 않습니다. `VerdictFailure.ChangedWork`는 검증자가 판정 대상의 추적 파일을 고친 경우로, 고친 파일 이름을 `files`에 담습니다.
 - `CardWorktrees` / `CardWorktreesApi` / `CardWorkspace` — 카드 worktree와 Goal 브랜치의 계약입니다. 메서드는 `lease`, `present`, `settle`, `commitWork`, `syncWithGoal`, `squashIntoGoal`, `prepareGoal`, `currentBranch`, `goalHead`, `mergeTargetIntoGoal`, `advanceTarget`, `goalCheckout`, `conflictCheckout`, `pushGoalBranch`, `goalFolders`, `goalFolder`, `removeGoalFolder`, `staleWorktrees`, `prune`이며, owner 프로세스에서만 씁니다.
 - `goalBranchName` / `cardBranchFolder` / `cardBranchName` — Goal 브랜치와 카드 브랜치의 이름입니다. 이름 규칙은 `worktree.ts`에 있고 git 구현과 `cardFolder`가 함께 씁니다.
 - `GoalRef` / `CardRef` / `CardWorktree` / `GoalFolder` / `WorktreeDisposition` / `WorktreeSettlement` / `GoalSync` / `CardIntegration` / `TargetSync` / `TargetAdvance` — worktree 계약이 쓰는 값 타입이며 앞의 넷은 interface, 나머지는 `Data.taggedEnum`입니다.
@@ -66,7 +66,8 @@
 - `BoardHealth`는 메모리에만 있습니다. 한 번 멈춘 보드는 `restart` 전까지 그 상태를 유지하고, 이후 들어오는 step 보고가 멈춘 이유를 덮지 않습니다. owner를 재시작하면 모든 보드가 healthy로 다시 시작합니다.
 - 보드(`kanban_goals`), Goal 일정, 카드 시도는 세션과 프로젝트를 따로 저장하지 않습니다. Goal instance(`workflow_goal_instances`)와 그 세션에 조인해 찾습니다. `project_root`는 보드가 worktree를 만든 저장소 위치라 보드에 남깁니다.
 - 시각은 `Clock.currentTimeMillis`로 읽습니다. `CardLadder.notBefore`는 Clock 기준 밀리초입니다. `CardAttemptOutcome`, `AssignmentHold`, `CardHoldReason`, notes는 JSON 문자열 컬럼에 Schema로 encode·decode하므로, 바꿀 때는 저장된 행과의 호환성을 지켜야 합니다.
-- 카드 시도 하나는 delivery를 `cardDeliveryLimit`(3)번 넘기면 dead-letter로 갑니다.
+- 카드 큐에는 delivery 한도가 없습니다(계획 059). 다시 배달되는 것은 충돌과 결과 기록 실패뿐이고, 재시작 뒤 같은 시도를 다시 배달하면 `CardAgentRun.previousRun`이 앞선 배달의 run을 알립니다. 그 run이 끊긴 run을 이어 가던 run이고 단계를 하나도 저장하지 못했으면 카드는 agent 실패로 사다리에 들어갑니다. 읽지 못하는 payload는 dead-letter로 가고 `DeadLettered`로 막힙니다.
+- 작업 에이전트가 바깥 원인(`cutFromOutside`)으로 끊기고 그 run이 진행했으면(`madeProgress`) `CardFailure.CutOff { code }`로 끝납니다. `failCard`는 이 실패에 `failureStreak`를 올리지 않고 `providerRetryDelay`만큼 기다린 뒤(`notBefore`, `RetryBackoff`) 같은 카드를 다시 배달합니다. 끊긴 run을 이어 가던 run이 단계 없이 또 끊기면 `Agent { failed }`로 사다리에 들어갑니다. 이어 가는 배달의 run은 `continues_cut`으로 적힙니다(`docs/decisions.md` "끊긴 실행은 사람에게 묻지 않고 이어 간다").
 - 카드 검증은 최대 3라운드입니다. 라운드마다 카드의 현재 상태를 검증하고, 움직인 Goal 브랜치와 sync하면 다음 라운드가 필요합니다. 3라운드 안에 끝나지 않으면 카드는 `GoalBranchKeptMoving`으로 실패합니다.
 - Goal 병합은 한 번에 `mergeRounds`(3)라운드까지 다시 검증하고 대상 브랜치를 전진시킵니다. 모든 라운드에서 대상 브랜치가 움직였을 때만 merge 상태를 `TargetMoving`으로 남기고, 다음 확인 때 다시 시도합니다.
 

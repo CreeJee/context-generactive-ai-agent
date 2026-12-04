@@ -1,4 +1,4 @@
-import { Effect, Schema } from "effect";
+import { Effect, Option, Schema } from "effect";
 import { expect } from "vite-plus/test";
 import { CardAgent, CardVerifier } from "../../src/kanban/card-agent.ts";
 import { subagentThreadId } from "../../src/subagents/subagents.ts";
@@ -100,6 +100,7 @@ testAgent({ testProvider: { responder: heldDefaultTurn } })("card cut calls", (i
         attemptNo,
         worktree: { toolRoot: project.root, deniedRoots: [] },
         continuation: false,
+        previousRun: Option.none(),
         notes: [],
         generation,
         register: () => Effect.void,

@@ -2139,6 +2139,10 @@ msgstr "대기열 메시지를 바꾸지 못했습니다. 다시 시도해 주�
 msgid "대기열에 넣기"
 msgstr "대기열에 넣기"
 
+#: app/entry/chat/board/hold-reason.ts
+msgid "대기열이 이 카드를 더 배달하지 못해 멈췄습니다. 다시 대기열에 넣을 수 있습니다"
+msgstr "대기열이 이 카드를 더 배달하지 못해 멈췄습니다. 다시 대기열에 넣을 수 있습니다"
+
 #: app/entry/chat/board-panel.tsx
 msgid "대상 브랜치 변경 반영 중"
 msgstr "대상 브랜치 변경 반영 중"
@@ -2529,6 +2533,7 @@ msgstr "모델 ID"
 msgid "모델 고르기"
 msgstr "모델 고르기"
 
+#: app/entry/chat/board/hold-reason.ts
 #: app/entry/session/attempt-failure.ts
 msgid "모델 공급자가 실패했거나 공급자와의 연결이 끊겼습니다"
 msgstr "모델 공급자가 실패했거나 공급자와의 연결이 끊겼습니다"
@@ -3806,10 +3811,6 @@ msgstr "실행 {chatRunId}"
 #: app/entry/chat/board/card-peek.tsx
 msgid "실행 기록"
 msgstr "실행 기록"
-
-#: app/entry/chat/board/hold-reason.ts
-msgid "실행 기회를 모두 써서 멈췄습니다. 다시 대기열에 넣을 수 있습니다"
-msgstr "실행 기회를 모두 써서 멈췄습니다. 다시 대기열에 넣을 수 있습니다"
 
 #. Label of the select that picks CPU or GPU for the embedding model
 #: app/entry/settings/pages/embedding.tsx

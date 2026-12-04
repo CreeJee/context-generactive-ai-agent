@@ -23,6 +23,8 @@ import { ProjectCommands } from "../projects/commands.ts";
 import { Projects, type Project } from "../projects/projects.ts";
 import { Sessions } from "../sessions/sessions.ts";
 import { Subagents } from "../subagents/subagents.ts";
+import { cutOutside, madeProgress, RunStore, type StoredRun } from "../loop/store.ts";
+import { RunFailureCode } from "../runtime/shown-failure.ts";
 import { ApprovedTools } from "../tools/approved.ts";
 import { gatedToolNames } from "../tools/definitions.ts";
 import { FileTools } from "../tools/files.ts";
@@ -194,8 +196,11 @@ export const verdictRecorder = Effect.gen(function* () {
 const allowed = (names: HashSet.HashSet<string>) => (tools: readonly RunTool[]) =>
   tools.filter(({ tool }) => HashSet.has(names, tool.name));
 
+const decodeRunFailureCode = Schema.decodeUnknownOption(RunFailureCode);
+
 const make = Effect.gen(function* () {
   const subagents = yield* Subagents;
+  const runStore = yield* RunStore;
   const sessions = yield* Sessions;
   const projects = yield* Projects;
   const projectCommands = yield* ProjectCommands;
@@ -319,6 +324,37 @@ const make = Effect.gen(function* () {
           }),
         ),
     });
+  /**
+   * A failed card run that something outside cut off after it got somewhere runs again off the
+   * ladder (decisions.md "끊긴 실행은 사람에게 묻지 않고 이어 간다", 2026-12-04); one that went on
+   * with a cut run and saved no step, and every other failure, climbs it.
+   */
+  const failedRun = (stored: Option.Option<StoredRun>): CardAgentOutcome =>
+    Option.match(
+      Option.flatMap(
+        Option.filter(stored, (run) => cutOutside(run) && madeProgress(run)),
+        (run) => decodeRunFailureCode(run.error?.code),
+      ),
+      {
+        onNone: () => failed("failed"),
+        onSome: (code) =>
+          CardAgentOutcome.Failed({ failure: CardFailure.cases.CutOff.make({ code }) }),
+      },
+    );
+  /** How a card's working agent ended, read with the record of its run. */
+  const cardEndedAs = (
+    outcome: Effect.Success<ReturnType<Subagents["Service"]["runAttempt"]>>,
+    runId: Option.Option<string>,
+  ) =>
+    outcome?.status === "failed"
+      ? Effect.map(
+          Option.match(runId, {
+            onNone: () => Effect.succeed(Option.none<StoredRun>()),
+            onSome: runStore.run,
+          }),
+          failedRun,
+        )
+      : Effect.succeed(endedAs(outcome));
   /** The tools a card agent and a verifier get in `project`: the ones the planner was told. */
   const workTools = (
     project: Project,
@@ -348,6 +384,25 @@ const make = Effect.gen(function* () {
         );
         const attempt = (chosen: Option.Option.Value<typeof selection>) =>
           Effect.gen(function* () {
+            const previous = yield* Option.match(run.previousRun, {
+              onNone: () =>
+                Effect.succeed(Option.none<{ stored: StoredRun; redelivered: boolean }>()),
+              onSome: ({ runId, redelivered }) =>
+                Effect.map(
+                  runStore.run(runId),
+                  Option.map((stored) => ({ stored, redelivered })),
+                ),
+            });
+            // A restart cut this attempt's earlier delivery off. One that went on with a cut run
+            // and saved no step is not run again: the card climbs its ladder.
+            if (
+              Option.exists(
+                previous,
+                ({ stored, redelivered }) => redelivered && !madeProgress(stored),
+              )
+            )
+              return failed("failed");
+            const ranId = yield* Ref.make(Option.none<string>());
             const message = [
               ...(run.continuation
                 ? [
@@ -382,10 +437,19 @@ const make = Effect.gen(function* () {
                 instructions: cardInstructions,
                 // A new generation's thread tells the calls the card's earlier ones were cut with.
                 role: { prefix: `card-${run.card.id}-g`, rest: /^\d+$/u },
+                // It goes on with a run a restart or a failure on the way cut off.
+                continuesCut: Option.exists(
+                  previous,
+                  ({ stored, redelivered }) => redelivered || cutOutside(stored),
+                ),
               },
-              (handle) => run.register({ runId: handle.chatRunId, traceAttemptId: handle.id }),
+              (handle) =>
+                Effect.andThen(
+                  Ref.set(ranId, Option.some(handle.chatRunId)),
+                  run.register({ runId: handle.chatRunId, traceAttemptId: handle.id }),
+                ),
             );
-            return endedAs(outcome);
+            return yield* cardEndedAs(outcome, yield* Ref.get(ranId));
           });
         return yield* Option.match(selection, {
           onNone: () => Effect.succeed(failed("model_selection_required")),

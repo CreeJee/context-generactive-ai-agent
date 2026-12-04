@@ -154,6 +154,7 @@ UI와 API는 위 용어를 혼용하지 않는다.
 ### 재시도
 
 - 서버 재시작은 live attempt를 `interrupted`/`ServerRestarted`로 닫는다. 대화의 서브에이전트는 서버가 다시 뜰 때 같은 task의 새 attempt로 혼자 이어 간다. 부모에게 알리지 않는다 (2026-12-02).
+- 대화의 서브에이전트 run이 바깥 원인으로 끝나면(`ProviderUnavailable`) 같은 task의 새 attempt를 바로 `queued`로 열고 2초 ±20% 뒤에 돌린다. 부모에게 알리지 않는다. 서버가 연 attempt(run의 `continues_cut`)가 단계를 하나도 저장하지 못하고 또 끊기면 실패로 알린다. 재시작 뒤의 이어 가기도 같은 규칙이고, 이어 가지 않으면 `interrupted`로 알린다 (2026-12-04, 계획 059).
 - 그 밖의 재시도는 부모 모델의 `resume_subagent`만 한다. 화면의 다시 시도 버튼은 없앴다 (2026-12-02).
 - 새 attempt는 같은 thread의 transcript로 이어서 판단한다. 이전 승인은 만료된 것으로 본다.
 

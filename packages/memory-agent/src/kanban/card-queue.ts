@@ -66,13 +66,6 @@ export const CardQueue = DurableQueue.make({
 /** The PersistedQueue name DurableQueue gives the card queue; dead letters are read by it. */
 export const cardQueueName = `DurableQueue/${CardQueue.name}`;
 
-/**
- * Deliveries of one card attempt before its item is dead-lettered (docs: 카드당 최대 시도 수 3). A
- * handler's own failure completes the attempt instead of retrying it, so deliveries are spent by
- * crashes and by failures to record the result.
- */
-export const cardDeliveryLimit = 3;
-
 /** The durable waiter of one card attempt. Replaying it re-offers nothing: the item id is stable. */
 export const CardAttemptExecution = Workflow.make("KanbanCardAttempt", {
   payload: CardRunPayload.fields,
@@ -118,8 +111,13 @@ export class CardQueueGate extends Context.Service<
 }
 
 /**
- * PersistedQueueFactory for the owner: the card queue gets its delivery limit and gate, other
- * queues are made as the store makes them.
+ * PersistedQueueFactory for the owner: the card queue gets its gate and no delivery limit, other
+ * queues are made as the store makes them. A handler's own failure completes the attempt instead
+ * of retrying it, so only a crash and a failure to record the result deliver an item again. A
+ * delivery after a crash goes on with the run the crash cut off only while that run got somewhere
+ * (`CardAgentRun.previousRun`); otherwise the card climbs its ladder (decisions.md "끊긴 실행은
+ * 사람에게 묻지 않고 이어 간다", 2026-12-04). An item whose payload cannot be read is still
+ * dead-lettered.
  */
 export const cardQueueFactoryLayer = Layer.effect(
   PersistedQueue.PersistedQueueFactory,
@@ -129,10 +127,13 @@ export const cardQueueFactoryLayer = Layer.effect(
     return PersistedQueue.PersistedQueueFactory.of({
       make: (options) =>
         options.name === cardQueueName
-          ? Effect.map(factory.make({ ...options, maxAttempts: cardDeliveryLimit }), (queue) => ({
-              ...queue,
-              take: (f) => gate.semaphore.withPermits(1)(queue.take(f)),
-            }))
+          ? Effect.map(
+              factory.make({ ...options, maxAttempts: Number.MAX_SAFE_INTEGER }),
+              (queue) => ({
+                ...queue,
+                take: (f) => gate.semaphore.withPermits(1)(queue.take(f)),
+              }),
+            )
           : factory.make(options),
     });
   }),
@@ -182,6 +183,10 @@ const deliver = Effect.fnUntraced(function* (payload: CardRunPayload) {
   if (Option.isNone(goal) || !goal.value.active || card?.status !== "in_progress")
     return CardAttemptOutcome.cases.Stopped.make({ cardStatus: card?.status ?? null });
   const continuation = yield* attempts.hasRuns(payload.goalInstanceId, payload.cardId);
+  const previousRun = Option.map(
+    yield* attempts.lastRun(payload.goalInstanceId, payload.cardId),
+    ({ runId, attemptNo }) => ({ runId, redelivered: attemptNo === payload.attemptNo }),
+  );
   const { generation } = yield* attempts.ladder(payload.goalInstanceId, payload.cardId);
   const cardRef = {
     projectRoot: goal.value.projectRoot,
@@ -204,6 +209,7 @@ const deliver = Effect.fnUntraced(function* (payload: CardRunPayload) {
           attemptNo: payload.attemptNo,
           worktree,
           continuation,
+          previousRun,
           notes: payload.notes,
           generation,
           register: (run) => attempts.registerRun(key, run),

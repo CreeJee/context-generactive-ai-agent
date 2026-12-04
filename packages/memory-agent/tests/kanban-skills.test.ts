@@ -1,4 +1,4 @@
-import { Effect, FileSystem, Path } from "effect";
+import { Effect, FileSystem, Option, Path } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { expect } from "vite-plus/test";
 import { CardAgent, CardVerdict, CardVerifier } from "../src/kanban/card-agent.ts";
@@ -83,6 +83,7 @@ testAgent({ testProvider: {} })("kanban card agents read project skills", (it) =
           attemptNo: 1,
           worktree: { toolRoot: project.root, deniedRoots: [] },
           continuation: false,
+          previousRun: Option.none(),
           notes: [],
           generation: 1,
           register: () => Effect.void,
@@ -110,6 +111,7 @@ testAgent({ testProvider: {} })("kanban card agents read project skills", (it) =
         attemptNo: 1,
         worktree: { toolRoot: project.root, deniedRoots: [] },
         continuation: false,
+        previousRun: Option.none(),
         notes: [],
         generation: 1,
         register: () => Effect.void,
@@ -142,6 +144,7 @@ testAgent({ testProvider: {} })("kanban card agents read project skills", (it) =
           attemptNo: 1,
           worktree,
           continuation: false,
+          previousRun: Option.none(),
           notes: [],
           generation: 1,
           register: () => Effect.void,

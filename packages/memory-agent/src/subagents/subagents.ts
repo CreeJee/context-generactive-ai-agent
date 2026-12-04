@@ -25,7 +25,6 @@ import {
   Option,
   Path,
   PubSub,
-  Random,
   Ref,
   Schedule,
   Schema,
@@ -73,7 +72,7 @@ import {
   type RecoveredAttempt,
   type ResumeContext,
 } from "../work-trace/store.ts";
-import { providerRetryLimits } from "../workflow/provider-retry.ts";
+import { providerRetryDelay } from "../workflow/provider-retry.ts";
 import type { SubagentStatus, SubagentView } from "./subagent-state.ts";
 import { AppEvents } from "../events/app-events.ts";
 import { childRunTools } from "./role.ts";
@@ -1331,13 +1330,9 @@ const make = Effect.gen(function* () {
     SqlError.SqlError | Schema.SchemaError | WorkTraceRejected | SubagentOperationFailed
   > =>
     Effect.gen(function* () {
-      const factor = 1 + ((yield* Random.next) * 2 - 1) * providerRetryLimits.jitter;
       const start: ChildStart = {
         continuesCut: true,
-        delay:
-          by === "failure"
-            ? Duration.millis(Math.round(providerRetryLimits.initialDelayMs * factor))
-            : Duration.zero,
+        delay: by === "failure" ? yield* providerRetryDelay : Duration.zero,
       };
       const claim = yield* trace.claimResume({
         sessionId: binding.sessionId,
@@ -1585,6 +1580,8 @@ const make = Effect.gen(function* () {
         readonly instructions: string;
         /** When the agent is new, it inherits the cut calls of this role's earlier agents. */
         readonly role?: AgentRole;
+        /** The board runs it to go on with a run something outside cut off; its run is marked so. */
+        readonly continuesCut?: boolean;
       },
       register: (handle: AttemptHandle) => Effect.Effect<void, E>,
     ) =>
@@ -1597,9 +1594,11 @@ const make = Effect.gen(function* () {
             ...binding,
             abortSignal: yield* Effect.abortSignal,
           };
+          // A delivery the queue repeats after a restart is an attempt of its own, so each one
+          // names its own call: the invocation's idempotency key would refuse a second one.
           const { row, handle } = yield* namedAttempt(
             owned,
-            binding.runId,
+            `${binding.runId}:${yield* stored(crypto.uuidV4())}`,
             attempt.agent,
             attempt.message,
             attempt.instructions,
@@ -1621,7 +1620,11 @@ const make = Effect.gen(function* () {
             ),
           );
           yield* Ref.set(launched, true);
-          yield* launch(owned, row, attempt.message, handle, firstStart, (outcome) =>
+          const start: ChildStart = {
+            continuesCut: attempt.continuesCut ?? false,
+            delay: Duration.zero,
+          };
+          yield* launch(owned, row, attempt.message, handle, start, (outcome) =>
             Deferred.succeed(settled, outcome),
           );
           return yield* Deferred.await(settled);

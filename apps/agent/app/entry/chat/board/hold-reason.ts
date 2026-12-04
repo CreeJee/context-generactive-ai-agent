@@ -52,6 +52,7 @@ const worktreeFailureText = (reason: typeof WorktreeFailureReason.Type) => {
 const failureText = (failure: CardFailure) =>
   Match.valueTags(failure, {
     Agent: ({ code }) => i18n._(agentFailureTexts[code]),
+    CutOff: () => t`모델 공급자가 실패했거나 공급자와의 연결이 끊겼습니다`,
     Worktree: ({ reason }) => worktreeFailureText(reason),
     Verification: ({ verdict }) => verdictText(verdict),
     GoalBranchKeptMoving: () => t`Goal 브랜치가 계속 바뀌어 통합하지 못했습니다`,
@@ -73,7 +74,8 @@ export const holdReasonText = (reason: CardHoldReason) =>
     RepeatedFailure: ({ failure }) =>
       t`다시 짠 뒤에도 실패했습니다: ${ph({ failure: failureText(failure) })}`,
     MergeConflict: ({ files }) => t`Goal 브랜치와 충돌: ${ph({ files: files.join(", ") })}`,
-    DeadLettered: () => t`실행 기회를 모두 써서 멈췄습니다. 다시 대기열에 넣을 수 있습니다`,
+    DeadLettered: () =>
+      t`대기열이 이 카드를 더 배달하지 못해 멈췄습니다. 다시 대기열에 넣을 수 있습니다`,
     GoalChanged: () => t`Goal이 바뀌어 오케스트레이터가 이 카드를 멈췄습니다`,
     UpstreamRegressed: ({ verdict }) =>
       t`다른 Goal이 merge된 뒤 다시 검증하니 통과하지 못했습니다: ${ph({ verdict: verdictText(verdict) })}`,

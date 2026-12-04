@@ -37,6 +37,7 @@ import {
   OwnerWorkflowAdmission,
   OwnerWorkflowStorage,
 } from "../workflow/owner-workflow-storage.ts";
+import { providerRetryDelay } from "../workflow/provider-retry.ts";
 import { workflowName } from "../workflow/owner-workflow-engine.ts";
 import {
   AssignmentHold,
@@ -421,7 +422,11 @@ const make = (options: KanbanOrchestratorOptions) =>
       );
     });
 
-    /** A failed attempt or verification climbs the card's ladder. */
+    /**
+     * A failed attempt or verification climbs the card's ladder. An agent something outside cut
+     * off after it got somewhere does not: the card is delivered again after a short wait
+     * (decisions.md "끊긴 실행은 사람에게 묻지 않고 이어 간다", 2026-12-04).
+     */
     const failCard = Effect.fnUntraced(function* (
       goal: KanbanGoal,
       cardId: string,
@@ -429,6 +434,22 @@ const make = (options: KanbanOrchestratorOptions) =>
       failure: CardFailure,
     ) {
       const code = failureCode(failure);
+      if (CardFailure.guards.CutOff(failure)) {
+        const retryAt =
+          (yield* Clock.currentTimeMillis) + Duration.toMillis(yield* providerRetryDelay);
+        yield* attempts.updateLadder(goal.goalInstanceId, cardId, (current) => ({
+          ...current,
+          notBefore: retryAt,
+          reason: CardHoldReason.cases.RetryBackoff.make({ failure }),
+        }));
+        return yield* move(
+          goal,
+          cardId,
+          from,
+          "ready",
+          `card ${cardId} cut off (${code}); running again`,
+        );
+      }
       // A verifier's reason goes to the card's next attempt, which otherwise would not know it.
       const ladder = yield* attempts.updateLadder(goal.goalInstanceId, cardId, (current) => ({
         ...current,
@@ -861,7 +882,7 @@ const make = (options: KanbanOrchestratorOptions) =>
                     item.cardId,
                     "in_progress",
                     "blocked",
-                    `card ${item.cardId} ran out of deliveries; requeue it from the board`,
+                    `card ${item.cardId} was dead-lettered; requeue it from the board`,
                   ),
                 ),
                 Effect.andThen(attempts.markHandled(item)),
@@ -1533,7 +1554,7 @@ const make = (options: KanbanOrchestratorOptions) =>
 
       /**
        * Puts a blocked card whose attempt was dead-lettered back on the queue: the same item with
-       * a fresh delivery budget, continuing in the card's worktree.
+       * a fresh delivery, continuing in the card's worktree.
        */
       requeue: Effect.fn("KanbanOrchestrator.requeue")(function* (
         sessionId: string,

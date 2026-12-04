@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { RunFailureCode } from "../runtime/shown-failure.ts";
 import {
   cardWorktreeFailedReasonName,
   type CardWorktreeFailed,
@@ -65,6 +66,12 @@ export const WorktreeFailureReason = Schema.Literals([
 /** Why one attempt or verification of a card failed. */
 export const CardFailure = Schema.TaggedUnion({
   Agent: { code: AgentFailureCode },
+  /**
+   * Something outside the run cut the agent off (`cutFromOutside`) after its run got somewhere, so
+   * the card runs again off the ladder. `code` is the run's `RUN_ERROR` code. A run that went on
+   * with a cut one and saved no step is an `Agent` failure instead.
+   */
+  CutOff: { code: RunFailureCode },
   Worktree: { reason: WorktreeFailureReason },
   Verification: { verdict: VerdictFailure },
   /** The Goal branch moved during every verification round. */
@@ -107,7 +114,10 @@ export const CardHoldReason = Schema.TaggedUnion({
   },
   RepeatedFailure: { failure: CardFailure },
   MergeConflict: { files: Schema.Array(Schema.String) },
-  /** The card's queue item ran out of deliveries. */
+  /**
+   * The queue dead-lettered the card's item: its payload could not be read. Items an earlier
+   * version dead-lettered after three deliveries keep it too.
+   */
   DeadLettered: {},
   /** The orchestrator model stopped the card or asks a person about it after a Goal change. */
   GoalChanged: { note: Schema.String },
@@ -118,6 +128,7 @@ export type CardHoldReason = typeof CardHoldReason.Type;
 /** The failure as revision details and logs name it: tags only, never a model's words. */
 export const failureCode = CardFailure.match({
   Agent: (failure) => `agent_${failure.code}`,
+  CutOff: (failure) => `cut_off_${failure.code}`,
   Worktree: (failure) => `worktree_${failure.reason}`,
   Verification: (failure) => `verification_${verdictFailureName(failure.verdict)}`,
   GoalBranchKeptMoving: () => "goal_branch_kept_moving",

@@ -28,6 +28,15 @@ export const providerRetryLimits = {
   jitter: 0.2,
 } as const;
 
+/** One wait before a retry: the initial delay scaled by a random factor within the jitter. */
+export const providerRetryDelay = Effect.map(Random.next, (random) =>
+  Duration.millis(
+    Math.round(
+      providerRetryLimits.initialDelayMs * (1 + (random * 2 - 1) * providerRetryLimits.jitter),
+    ),
+  ),
+);
+
 export type { ProviderRetryView } from "./contracts.ts";
 
 const Identifier = Schema.NonEmptyString.pipe(Schema.check(Schema.isTrimmed()));
@@ -122,8 +131,7 @@ const make = Effect.gen(function* () {
     wait: (request: ProviderRetryRequest, changed: Effect.Effect<void> = Effect.void) =>
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
-        const factor = 1 + ((yield* Random.next) * 2 - 1) * providerRetryLimits.jitter;
-        const retryAt = now + Math.round(providerRetryLimits.initialDelayMs * factor);
+        const retryAt = now + Duration.toMillis(yield* providerRetryDelay);
         const runWaits = yield* waitsOf(
           storage.executionsWith(providerRetryWorkflow, { runId: request.runId }),
         );

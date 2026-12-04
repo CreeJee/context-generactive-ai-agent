@@ -480,7 +480,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
   );
 
   it.effect(
-    "blocks a card whose deliveries ran out, and a requeue continues it to done",
+    "delivers a card again after its owner died during its third delivery",
     () =>
       Effect.gen(function* () {
         const fixture = yield* kanbanFixture;
@@ -499,8 +499,77 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
           }),
         );
         yield* Scope.close(crashed, Exit.void);
-        // The owner died during the card's final delivery.
+        // Three crashes spent the deliveries an earlier version allowed; there is no limit now.
         yield* sqlRun("UPDATE persisted_queue_items SET attempts = 3, acquired_by = NULL").pipe(
+          Effect.provideContext(yield* Layer.build(Database.layer(fixture.database))),
+        );
+
+        const continued = yield* Deferred.make<boolean>();
+        const second = yield* openOwner(
+          fixture,
+          (agent) => Effect.as(Deferred.succeed(continued, agent.continuation), finished),
+          yield* Effect.scope,
+        );
+        yield* second(waitForCards(board.sessionId, allDone));
+        expect(Deferred.isDoneUnsafe(continued)).toBe(true);
+      }),
+    gitTimeout,
+  );
+
+  it.effect(
+    "runs a card an outside cause cut off again, off its failure ladder",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* kanbanFixture;
+        const calls = yield* Ref.make(0);
+        const cut = CardFailure.cases.CutOff.make({ code: "provider_failed" });
+        const run = yield* openOwner(
+          fixture,
+          () =>
+            Effect.map(
+              Ref.updateAndGet(calls, (count) => count + 1),
+              (count) => (count <= 3 ? CardAgentOutcome.Failed({ failure: cut }) : finished),
+            ),
+          yield* Effect.scope,
+        );
+        yield* run(
+          Effect.gen(function* () {
+            const board = yield* startBoard(fixture, [card("a")]);
+            // Three failures on the ladder would have asked for a replan.
+            yield* waitForCards(board.sessionId, allDone);
+            expect(yield* Ref.get(calls)).toBe(4);
+            expect(yield* (yield* CardAttempts).ladder(board.goalInstanceId, "a")).toMatchObject({
+              failureStreak: 0,
+              replans: 0,
+            });
+          }),
+        );
+      }),
+    gitTimeout,
+  );
+
+  it.effect(
+    "blocks a card whose item was dead-lettered, and a requeue continues it to done",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* kanbanFixture;
+        const started = yield* Deferred.make<void>();
+        const crashed = yield* Scope.make();
+        const first = yield* openOwner(
+          fixture,
+          () => Effect.andThen(Deferred.succeed(started, undefined), Effect.never),
+          crashed,
+        );
+        const board = yield* first(
+          Effect.gen(function* () {
+            const board = yield* startBoard(fixture, [card("a")]);
+            yield* Deferred.await(started);
+            return board;
+          }),
+        );
+        yield* Scope.close(crashed, Exit.void);
+        // The queue dead-lettered the item while its owner was down, as it does one it cannot read.
+        yield* sqlRun("UPDATE persisted_queue_items SET state = 'failed', acquired_by = NULL").pipe(
           Effect.provideContext(yield* Layer.build(Database.layer(fixture.database))),
         );
 
