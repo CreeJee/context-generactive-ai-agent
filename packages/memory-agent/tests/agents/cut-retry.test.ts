@@ -10,6 +10,8 @@ import { Workflows } from "../../src/workflow/workflow.ts";
 import { isTruthy } from "../../src/truthy.ts";
 import { messageText } from "../../src/agent/compaction.ts";
 import { selectTestModel } from "../support/provider.ts";
+import { ProviderRegistry } from "../../src/providers/registry.ts";
+import { WorkTraceStore } from "../../src/work-trace/store.ts";
 import { sqlAll } from "../support/sql.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 import { current, freshSession, send, until } from "./agent-env.ts";
@@ -37,6 +39,8 @@ const scripts = HashMap.fromIterable<string, ReadonlyArray<ScriptedTurn>>(
     "outage before a new question": [outage, answered, answered],
     "outage across a restart": [outage, answered],
     "outage with a board call waiting": [outage, answered, answered],
+    "outage while signed out": [outage, answered],
+    "outage due across a restart": [outage, answered],
   }),
 );
 
@@ -132,6 +136,19 @@ const boardCallWaiting = Effect.gen(function* () {
     }),
   );
 });
+
+const WaitRow = Schema.Struct({ status: Schema.String });
+/** The retry waits stored for the session, oldest first. */
+const waitsOf = (sessionId: string) =>
+  Effect.flatMap(
+    sqlAll(
+      `SELECT status FROM owner_workflow_executions
+       WHERE workflow_name = 'ProviderRetryWait' AND json_extract(payload_json, '$.sessionId') = ?
+       ORDER BY json_extract(payload_json, '$.sequence')`,
+      sessionId,
+    ),
+    Schema.decodeUnknownEffect(Schema.Array(WaitRow)),
+  );
 
 const BoardCallRow = Schema.Struct({ delivered_run_id: Schema.NullOr(Schema.String) });
 
@@ -239,6 +256,64 @@ testAgent({ testProvider: { responder } })("retry of a run cut from outside", (i
       expect(call?.delivered_run_id).toBe(boardRun?.run_id);
       expect(call?.delivered_run_id).not.toBe(retryRun?.run_id);
     }),
+  );
+
+  it.effect("a retry whose start is refused for good stops, and its wait ends", () =>
+    Effect.gen(function* () {
+      const sessionId = yield* started("outage while signed out");
+      const auth = yield* current(
+        Effect.flatMap(ProviderRegistry, (registry) =>
+          Effect.map(registry.get("openai"), (provider) => provider.auth),
+        ),
+      );
+      // The login is gone before the wait is due: the retry's start needs the user.
+      yield* auth.disconnect;
+      yield* until(
+        Effect.map(waitsOf(sessionId), (waits) =>
+          waits.every((wait) => wait.status === "interrupted"),
+        ),
+        "the wait to end",
+      );
+      yield* auth.connect;
+      yield* Effect.sleep("3 seconds");
+      expect(yield* waitsOf(sessionId)).toEqual([{ status: "interrupted" }]);
+      expect(yield* runsOf(sessionId)).toHaveLength(1);
+      expect((yield* (yield* current(AgentChat)).status(sessionId)).providerRetry).toBeNull();
+    }),
+  );
+
+  it.effect(
+    "a retry that was due when the server restarted runs after the restart",
+    () =>
+      Effect.gen(function* () {
+        const env = yield* TestEnv;
+        const sessionId = yield* started("outage due across a restart");
+        // Held notifications keep the due retry from starting before the restart.
+        yield* current(
+          Effect.flatMap(WorkTraceStore, (trace) => trace.holdParentNotifications(sessionId)),
+        );
+        yield* Effect.sleep("3 seconds");
+        yield* env.reopen;
+        const state = yield* (yield* current(AgentChat)).status(sessionId);
+        expect(state.providerRetry?.runId).toBe(state.lastRun?.runId);
+        expect(yield* waitsOf(sessionId)).toEqual([{ status: "suspended" }]);
+        yield* current(
+          Effect.flatMap(WorkTraceStore, (trace) => trace.resumeParentNotifications(sessionId)),
+        );
+        yield* env.reopen;
+        yield* settled(sessionId, 2);
+        expect(yield* runsOf(sessionId)).toMatchObject([
+          { status: "failed", continues_cut: 0 },
+          { status: "completed", continues_cut: 1 },
+        ]);
+        yield* until(
+          Effect.map(waitsOf(sessionId), (waits) =>
+            waits.every((wait) => wait.status === "interrupted"),
+          ),
+          "the spent wait to end",
+        );
+      }),
+    30_000,
   );
 
   it.effect(

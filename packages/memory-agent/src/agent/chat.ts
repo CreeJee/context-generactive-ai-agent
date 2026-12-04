@@ -199,7 +199,7 @@ import {
 } from "../workflow/execution.ts";
 import { GoalExecutions } from "../workflow/goal-execution.ts";
 import { OwnerWorkflowAdmissionResult } from "../workflow/owner-workflow-storage.ts";
-import { ProviderRetries, ProviderRetryOutcome } from "../workflow/provider-retry.ts";
+import { ProviderRetries } from "../workflow/provider-retry.ts";
 import { externalModel, shownExternalFailure } from "../model/external.ts";
 import {
   GoalExecutionErrorReason,
@@ -398,6 +398,13 @@ const cutOutside = (run: StoredRun) => run.status === "failed" && cutFromOutside
  */
 const retriedAfter = (run: StoredRun) =>
   cutOutside(run) && (!run.continuesCut || run.savedSteps > 0);
+
+/** Refusals of a retry run's start that pass on their own: the retry waits again after them. */
+const retriedLater = (refusal: string) =>
+  Match.value(refusal).pipe(
+    Match.when(Match.is("provider_unavailable", "run_in_progress"), () => true),
+    Match.orElse(() => false),
+  );
 
 /** A board's call a run tells its model: the notification's id and the reasons it carries. */
 export interface WaitingBoardCall {
@@ -624,8 +631,9 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
   const goalExecutions = yield* GoalExecutions;
   const providerRetries = yield* ProviderRetries;
   /**
-   * The run of each conversation a failure on the way cut off whose wait has fired, by session. A
-   * conversation leaves it once its retry is tried, or when the user goes on or cancels.
+   * The run of each conversation a failure on the way cut off whose wait is due, by session. A
+   * conversation leaves it once its retry is tried, or when the user goes on or cancels. The wait
+   * itself stays pending until the retry run ended, so a restart finds the retry due again.
    */
   const toRetry = yield* Ref.make(HashMap.empty<string, string>());
   // Owner cancellation interrupts a pending retry wait; it never fails it.
@@ -1071,16 +1079,31 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
     }
   });
 
-  /** Once its wait fires, the conversation goes on with the run in a new run. */
-  const retryWhenDue = (sessionId: string, runId: string) => (outcome: ProviderRetryOutcome) =>
-    ProviderRetryOutcome.$match(outcome, {
-      Retry: () =>
+  /**
+   * Once the run's wait is due, and still pending, the conversation goes on with the run in a new
+   * run. Forked: the wait outlives whoever scheduled it.
+   */
+  const retryWhenDue = (sessionId: string, runId: string) =>
+    Effect.forkIn(
+      Effect.when(
         Ref.update(toRetry, HashMap.set(sessionId, runId)).pipe(
           Effect.andThen(wakeNotifications(sessionId)),
-          Effect.asVoid,
         ),
-      Cancelled: () => Effect.void,
-    });
+        providerRetries.due(runId),
+      ).pipe(Effect.catch(logFailure("Retry of a cut run deferred", { sessionId }))),
+      scope,
+      { startImmediately: true },
+    );
+
+  /** A new wait before the run runs again, its earlier waits ended. */
+  const waitAgain = Effect.fnUntraced(function* (sessionId: string, runId: string) {
+    yield* providerRetries.spend(runId);
+    yield* providerRetries.wait(
+      { sessionId, runId },
+      events.publishSession(sessionId, "run-state"),
+    );
+    yield* retryWhenDue(sessionId, runId);
+  });
 
   /**
    * A run something outside it cut off runs again after a durable wait, unless it went on with a
@@ -1090,16 +1113,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
   const retryLater = Effect.fnUntraced(function* (sessionId: string, runId: string) {
     const run = yield* sessionRun(sessionId, runId);
     if (!Option.exists(run, retriedAfter)) return;
-    yield* Effect.forkIn(
-      providerRetries
-        .wait({ sessionId, runId }, events.publishSession(sessionId, "run-state"))
-        .pipe(
-          Effect.flatMap(retryWhenDue(sessionId, runId)),
-          Effect.catch(logFailure("Retry of a cut run not scheduled", { sessionId })),
-        ),
-      scope,
-      { startImmediately: true },
-    );
+    yield* waitAgain(sessionId, runId);
   });
 
   /**
@@ -2959,10 +2973,13 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           workflow,
           display: yield* workflows.display(sessionId, workflow),
           execution: yield* execution.get(sessionId),
+          // A wait holds its retry until the retry run ended; only the wait before it is shown.
           providerRetry:
             (yield* providerRetries
               .pending(sessionId)
-              .pipe(fallbackLogged("Provider retry waits unreadable", () => []))).at(-1) ?? null,
+              .pipe(fallbackLogged("Provider retry waits unreadable", () => [])))
+              .filter((wait) => !isTruthy(live) && wait.runId === last?.runId)
+              .at(-1) ?? null,
           actions: workflowActions(workflow, { running: Boolean(live) }),
           background: yield* background.running(sessionId),
         };
@@ -3302,6 +3319,43 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           Effect.tap((started) => Effect.when(unsent, Effect.succeed(Result.isFailure(started)))),
           Effect.flatMap(drain),
         );
+        // Tried once: a run that cannot start leaves the user to send the request again, and the
+        // page then tells the restart instead of the continuation.
+        const continueCut = Ref.update(toContinue, HashMap.remove(sessionId)).pipe(
+          Effect.andThen(send(followupRunId, InternalFollowup.cut({ by: "restart" }))),
+          Effect.tap((started) =>
+            Effect.when(
+              events.publishSession(sessionId, "run-state"),
+              Effect.succeed(Result.isFailure(started)),
+            ),
+          ),
+          Effect.flatMap(drain),
+        );
+        // The run's wait holds the retry until the retry run ended, and its record is there. A
+        // start refused for now waits again; any other refusal stops the retries, and the page
+        // then tells how the run was cut.
+        const retryCut = Effect.gen(function* () {
+          const started = yield* send(followupRunId, InternalFollowup.cut({ by: "failure" }));
+          yield* Ref.update(
+            toRetry,
+            HashMap.filter((runId, retrying) => retrying !== sessionId || runId !== last.runId),
+          );
+          yield* Result.match(started, {
+            onSuccess: () => Effect.void,
+            onFailure: (refusal) =>
+              Effect.andThen(
+                retriedLater(refusal)
+                  ? waitAgain(sessionId, last.runId)
+                  : providerRetries.spend(last.runId),
+                events.publishSession(sessionId, "run-state"),
+              ),
+          });
+          yield* drain(started);
+          yield* Effect.when(
+            providerRetries.spend(last.runId),
+            Effect.succeed(Result.isSuccess(started)),
+          );
+        });
         const automatic = Effect.gen(function* () {
           if ((yield* workTrace.parentNotificationsHeld(sessionId)) || session.agent !== null)
             return;
@@ -3372,19 +3426,11 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
                 }),
               notifications: () =>
                 Effect.flatMap(send(followupRunId, InternalFollowup.notification()), drain),
-              // Tried once: a run that cannot start leaves the user to send the request again,
-              // and the page then tells how the run was cut instead of the continuation.
               cut: ({ by }) =>
-                Ref.update(toContinue, HashMap.remove(sessionId)).pipe(
-                  Effect.andThen(Ref.update(toRetry, HashMap.remove(sessionId))),
-                  Effect.andThen(send(followupRunId, InternalFollowup.cut({ by }))),
-                  Effect.tap((started) =>
-                    Effect.when(
-                      events.publishSession(sessionId, "run-state"),
-                      Effect.succeed(Result.isFailure(started)),
-                    ),
-                  ),
-                  Effect.flatMap(drain),
+                Match.value(by).pipe(
+                  Match.when("restart", () => continueCut),
+                  Match.when("failure", () => retryCut),
+                  Match.exhaustive,
                 ),
             }),
           });
@@ -3508,20 +3554,19 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
     { discard: true },
   );
   // A run a failure on the way cut off whose wait the restart found pending runs again once the
-  // wait fires.
+  // wait is due, at once when it already is. A wait whose run is no longer its conversation's last
+  // run is spent: the retry run started before the restart.
   yield* Effect.forEach(
     yield* providerRetries.pendingRuns.pipe(
       Effect.catch((error) => Effect.as(logFailure("Pending retry waits unavailable")(error), [])),
     ),
     ({ sessionId, runId }) =>
-      Effect.forkScoped(
-        providerRetries
-          .awaitRun(runId)
-          .pipe(
-            Effect.flatMap(retryWhenDue(sessionId, runId)),
-            Effect.catch(logFailure("Retry of a cut run deferred", { sessionId })),
-          ),
-      ),
+      Effect.gen(function* () {
+        const last = yield* lastRun(sessionId);
+        yield* last?.runId === runId
+          ? retryWhenDue(sessionId, runId)
+          : providerRetries.spend(runId);
+      }).pipe(Effect.catch(logFailure("Retry of a cut run deferred", { sessionId }))),
     { discard: true },
   );
   // A conversation outside a Goal whose last run this start cut off goes on in a new run. Its

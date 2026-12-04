@@ -1,19 +1,15 @@
 import {
-  Cause,
   Clock,
   Context,
-  Data,
   Duration,
   Effect,
   Function as EffectFunction,
   Layer,
-  Option,
-  Predicate,
   Random,
   Result,
   Schema,
 } from "effect";
-import { DurableClock, Workflow, WorkflowEngine } from "effect/workflow";
+import { DurableDeferred, Workflow, WorkflowEngine } from "effect/workflow";
 import { ExecutionAdmission } from "../runtime/execution-admission.ts";
 import { sha256 } from "../runtime/synchronous-crypto.ts";
 import type { ProviderRetryView } from "./contracts.ts";
@@ -37,12 +33,13 @@ export type { ProviderRetryView } from "./contracts.ts";
 const Identifier = Schema.NonEmptyString.pipe(Schema.check(Schema.isTrimmed()));
 
 /**
- * `retryAt` is computed once by the owner before admission and stored with the execution. Replay
- * reads it back; the workflow body never recomputes it.
+ * `retryAt` is computed once by the owner before admission and stored with the execution. A wait
+ * stays pending past `retryAt` until the run that goes on with the cut run has started and ended,
+ * or the retry is no longer wanted: a restart in between finds the retry still due.
  */
 const ProviderRetryWaitPayload = Schema.Struct({
   sessionId: Identifier,
-  /** The run that was cut; the run that goes on with it starts once the wait fires. */
+  /** The run that was cut; the run that goes on with it starts once `retryAt` passed. */
   runId: Identifier,
   /** Order of this wait among every wait of the run. */
   sequence: Schema.Int.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(0))),
@@ -76,23 +73,9 @@ const ProviderRetryWait = Workflow.make(providerRetryWorkflow, {
   suspendedRetrySchedule,
 });
 
-const waitHandler = (payload: ProviderRetryWaitPayload) =>
-  Effect.gen(function* () {
-    // The stored clock keeps its first due time, which is `retryAt`; replay only re-arms it.
-    const remaining = payload.retryAt - (yield* Clock.currentTimeMillis);
-    yield* DurableClock.sleep({
-      name: "ProviderRetry/Wait",
-      duration: Duration.millis(Math.max(0, remaining)),
-      inMemoryThreshold: Duration.zero,
-    });
-  });
-
-export type ProviderRetryOutcome = Data.TaggedEnum<{
-  Retry: {};
-  /** The owner cancelled the wait. */
-  Cancelled: {};
-}>;
-export const ProviderRetryOutcome = Data.taggedEnum<ProviderRetryOutcome>();
+/** Never resolved: a wait ends only when the owner interrupts it, spent or cancelled. */
+const WaitEnded = DurableDeferred.make("ProviderRetry/Ended");
+const waitHandler = () => DurableDeferred.await(WaitEnded);
 
 /** The run a wait is for. */
 export interface ProviderRetryRequest {
@@ -118,14 +101,12 @@ const make = Effect.gen(function* () {
     );
   const pendingWaits = waitsOf(storage.pendingExecutions(providerRetryWorkflow));
 
-  /** Joins a wait; an interrupted wait reports cancellation instead of a durable failure. */
-  const join = (payload: ProviderRetryWaitPayload) =>
-    provideEngine(ProviderRetryWait.execute(payload)).pipe(
-      Effect.as<ProviderRetryOutcome>(ProviderRetryOutcome.Retry()),
-      Effect.catchCauseIf(Cause.hasInterrupts, () =>
-        Effect.succeed<ProviderRetryOutcome>(ProviderRetryOutcome.Cancelled()),
-      ),
-    );
+  const view = (wait: ProviderRetryWaitPayload): ProviderRetryView => ({
+    runId: wait.runId,
+    retryAt: wait.retryAt,
+  });
+  const pendingOf = (runId: string) =>
+    Effect.map(pendingWaits, (waits) => waits.filter((wait) => wait.runId === runId));
 
   const interrupt = (payload: ProviderRetryWaitPayload) =>
     ProviderRetryWait.executionId(payload).pipe(
@@ -134,9 +115,9 @@ const make = Effect.gen(function* () {
 
   return {
     /**
-     * Persists a wait before a run cut from outside runs again and waits for it. The wait is
-     * admitted through the workflow gate like a Goal execution; it holds no model permit.
-     * `cancelSession` interrupts it and removes its timer.
+     * Persists a wait before a run cut from outside runs again. The wait is admitted through the
+     * workflow gate like a Goal execution; it holds no model permit. It stays pending until
+     * `spend` or `cancelSession` ends it.
      */
     wait: (request: ProviderRetryRequest, changed: Effect.Effect<void> = Effect.void) =>
       Effect.gen(function* () {
@@ -161,7 +142,20 @@ const make = Effect.gen(function* () {
           provideEngine(ProviderRetryWait.execute(payload, { discard: true })),
         );
         yield* changed;
-        return yield* join(payload).pipe(Effect.ensuring(changed));
+        return view(payload);
+      }),
+
+    /**
+     * Sleeps until the run's latest pending wait is due, and tells whether a wait of the run is
+     * still pending then. False at once when none is.
+     */
+    due: (runId: string) =>
+      Effect.gen(function* () {
+        const latest = (yield* pendingOf(runId)).at(-1);
+        if (latest === undefined) return false;
+        const remaining = latest.retryAt - (yield* Clock.currentTimeMillis);
+        yield* Effect.sleep(Duration.millis(Math.max(0, remaining)));
+        return (yield* pendingOf(runId)).length > 0;
       }),
 
     /** Waits still pending in a session, oldest first. */
@@ -171,7 +165,7 @@ const make = Effect.gen(function* () {
           waits
             .filter((entry) => entry.sessionId === sessionId)
             .sort((left, right) => left.retryAt - right.retryAt)
-            .map((entry): ProviderRetryView => ({ runId: entry.runId, retryAt: entry.retryAt })),
+            .map(view),
         ),
       ),
 
@@ -180,23 +174,10 @@ const make = Effect.gen(function* () {
       Effect.map((waits) => waits.map(({ sessionId, runId }) => ({ sessionId, runId }))),
     ),
 
-    /**
-     * After a restart, waits until the run's pending wait fires. Returns at once when none is
-     * pending, and reports cancellation when the owner interrupts it meanwhile.
-     */
-    awaitRun: (runId: string) =>
-      pendingWaits.pipe(
-        Effect.flatMap((waits) =>
-          Effect.findFirst(
-            waits.filter((entry) => entry.runId === runId),
-            (payload) => Effect.map(join(payload), Predicate.isTagged("Cancelled")),
-          ),
-        ),
-        Effect.map((cancelled) =>
-          Option.isSome(cancelled)
-            ? ProviderRetryOutcome.Cancelled()
-            : ProviderRetryOutcome.Retry(),
-        ),
+    /** Ends the run's pending waits: its retry is spent, or no longer wanted. */
+    spend: (runId: string) =>
+      Effect.flatMap(pendingOf(runId), (waits) =>
+        Effect.forEach(waits, interrupt, { discard: true }),
       ),
 
     /** Owner cancellation of every pending wait in the session; never a durable failure. */
