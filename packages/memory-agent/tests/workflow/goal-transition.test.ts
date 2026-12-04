@@ -64,8 +64,6 @@ const sessionRows = {
     (SELECT run_id FROM workflow_run_bindings WHERE session_id = ?) ORDER BY cursor`,
   dispatches: `SELECT * FROM workflow_worker_dispatches WHERE run_id IN
     (SELECT run_id FROM workflow_run_bindings WHERE session_id = ?) ORDER BY rowid`,
-  receipts: `SELECT * FROM owner_rpc_operations WHERE run_id IN
-    (SELECT run_id FROM workflow_run_bindings WHERE session_id = ?) ORDER BY rowid`,
   goalInstances: "SELECT * FROM workflow_goal_instances WHERE session_id = ? ORDER BY rowid",
   requests: "SELECT * FROM workflow_new_goal_requests WHERE session_id = ? ORDER BY rowid",
 } as const;
@@ -74,7 +72,7 @@ const rows = (table: keyof typeof sessionRows, session: string) =>
   sqlAll(sessionRows[table], session);
 
 /** Everything a new Goal must leave as it was: earlier revisions and every bound run's record. */
-const history = ["revisions", "bindings", "events", "dispatches", "receipts"] as const;
+const history = ["revisions", "bindings", "events", "dispatches"] as const;
 const snapshot = (session: string) => Effect.forEach(history, (table) => rows(table, session));
 const expectHistoryKept = (session: string, before: Effect.Success<ReturnType<typeof snapshot>>) =>
   Effect.forEach(
@@ -156,10 +154,6 @@ const withHistory = Effect.fnUntraced(function* () {
     "INSERT INTO workflow_worker_dispatches VALUES (?, 'old-generation', 'old')",
     historical,
   );
-  yield* sqlRun(
-    "INSERT INTO owner_rpc_operations (run_id, operation_id, side_effect, status) VALUES (?, 1, 1, 'succeeded')",
-    historical,
-  );
   return { workflows, session, historical, old: yield* identity(session) };
 });
 
@@ -188,13 +182,12 @@ const Expected = Data.taggedEnum<Expected>();
 const applied = Expected.applied();
 const refused = (reason: string) => Expected.refused({ reason });
 
-/** Goal mode shaping, the earlier run completed with a settled receipt, and the current Goal named. */
+/** Goal mode shaping, the earlier run completed, and the current Goal named. */
 const admissible = {
   to: "goal",
   phase: "shaping",
   closed: false,
   historicalRun: "completed",
-  ownerEffect: "succeeded",
   previous: "current",
 } as const;
 
@@ -206,7 +199,6 @@ const transitionCases: ReadonlyArray<{
   /** The verifier judged the first Goal's outcomes met before the transition. */
   readonly closed: boolean;
   readonly historicalRun: "completed" | "running" | "failed" | "missing";
-  readonly ownerEffect: "succeeded" | "pending" | "uncertain";
   readonly previous: "current" | "stale" | "none";
   readonly admission: Expected;
 }> = [
@@ -253,12 +245,6 @@ const transitionCases: ReadonlyArray<{
     historicalRun: "running",
     admission: refused("run_active"),
   },
-  ...(["pending", "uncertain"] as const).map((ownerEffect) => ({
-    ...admissible,
-    name: `completed run with ${ownerEffect} owner effect`,
-    ownerEffect,
-    admission: applied,
-  })),
   ...(["stale", "none"] as const).map((previous) => ({
     ...admissible,
     name: `${previous} previous Goal ID`,
@@ -292,11 +278,6 @@ testAgent()("explicit new Goal transition", (it) => {
           yield* sqlRun("DELETE FROM chat_runs WHERE run_id = ?", historical);
           break;
       }
-      yield* sqlRun(
-        "UPDATE owner_rpc_operations SET status = ? WHERE run_id = ?",
-        c.ownerEffect,
-        historical,
-      );
       const previous = (() => {
         switch (c.previous) {
           case "current":
@@ -550,29 +531,12 @@ testAgent()("deferred new Goal request", (it) => {
       expect(yield* rows("revisions", f.session)).toEqual(before);
     }),
   );
-
-  it.effect.each(["pending", "uncertain"] as const)(
-    "%s owner effect of an earlier run does not hold settlement back",
-    (ownerStatus) =>
-      Effect.gen(function* () {
-        const f = yield* withInvokingRun();
-        yield* f.request();
-        yield* sqlRun(
-          "UPDATE owner_rpc_operations SET status = ? WHERE run_id = ?",
-          ownerStatus,
-          f.historical,
-        );
-        yield* setRun(f.invoking, "completed");
-        expect(NewGoalSettlement.$is("applied")(yield* f.settle())).toBe(true);
-        expect(yield* identity(f.session)).not.toBe(f.old);
-      }),
-  );
 });
 
 // Reopening replaces the agent, so these tests read every service through `env.use`.
 testAgent()("new Goal transition across reopening", (it) => {
   it.effect(
-    "explicit new identity preserves prior revisions, bindings, receipts and evidence through reopen",
+    "explicit new identity preserves prior revisions, bindings and evidence through reopen",
     () =>
       Effect.gen(function* () {
         const env = yield* TestEnv;

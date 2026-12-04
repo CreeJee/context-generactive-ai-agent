@@ -116,7 +116,7 @@ UI와 API는 위 용어를 혼용하지 않는다.
 2. named agent의 identity와 작업 Invocation/Attempt 이력을 분리한다.
 3. 하나의 Task에는 active attempt가 최대 하나다.
 4. 이전 attempt는 resume 후에도 immutable history로 남는다.
-5. 시작했지만 끝나지 않은 도구 호출은 attempt의 `pending_tool_call_ids`에 남긴다.
+5. 시작했지만 끝나지 않은 도구 호출은 그 run의 `run_tool_calls` 줄로 남는다(attempt에 따로 적지 않는다, 2026-12-04 계획 056).
 6. 그런 호출이 남아도 새 attempt를 막지 않는다. 서버는 그 호출을 다시 실행하지 않고, 새 attempt가 알림으로 받아 스스로 확인한다 (2026-12-02).
 7. 이전 attempt의 pending approval은 새 attempt에서 다시 확인한다.
 8. trace event는 영속화 후 전달하며 live UI와 review UI가 같은 event를 읽는다.

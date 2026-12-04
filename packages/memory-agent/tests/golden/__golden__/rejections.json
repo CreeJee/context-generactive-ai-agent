@@ -49,7 +49,6 @@
     }
   },
   "conversation": {
-    "acknowledgements": [],
     "artifacts": [],
     "attempts": [],
     "backgroundResults": [],
@@ -315,7 +314,6 @@
     "workflow": []
   },
   "other": {
-    "acknowledgements": [],
     "artifacts": [],
     "attempts": [],
     "backgroundResults": [],

@@ -1260,8 +1260,8 @@ const make = Effect.gen(function* () {
     }).pipe(sql.withTransaction);
 
   /**
-   * Deletes the Goal history of a conversation being deleted: owner receipts, run bindings, the Goal
-   * catalog, and what its boards and durable executions kept. Its permit lets only this
+   * Deletes the Goal history of a conversation being deleted: run bindings, the Goal catalog, and
+   * what its boards and durable executions kept. Its permit lets only this
    * transaction delete the rows that stay immutable otherwise. Gives how many Goals went.
    */
   const purgeGoalHistory = Effect.fnUntraced(function* (sessionId: string) {
@@ -1270,7 +1270,6 @@ const make = Effect.gen(function* () {
     const executions = sql`SELECT execution_id FROM workflow_execution_subjects
       WHERE session_id = ${sessionId}`;
     yield* run(sql`INSERT INTO goal_history_purges (session_id) VALUES (${sessionId})`);
-    yield* run(sql`DELETE FROM owner_read_recoveries WHERE session_id = ${sessionId}`);
     yield* run(sql`DELETE FROM workflow_new_goal_requests WHERE session_id = ${sessionId}`);
     yield* run(sql`DELETE FROM workflow_run_bindings WHERE session_id = ${sessionId}`);
     yield* run(

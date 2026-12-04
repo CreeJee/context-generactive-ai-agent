@@ -454,9 +454,9 @@ const make = Effect.gen(function* () {
     ) {
       const at = yield* now;
       yield* sql`INSERT OR IGNORE INTO kanban_card_runs
-          (run_id, goal_instance_id, card_id, attempt_no, trace_attempt_id, acknowledged_at, created_at)
+          (run_id, goal_instance_id, card_id, attempt_no, trace_attempt_id, created_at)
           VALUES (${run.runId}, ${key.goalInstanceId}, ${key.cardId}, ${key.attemptNo},
-            ${run.traceAttemptId}, NULL, ${at})`.pipe(Effect.mapError(failed("run")));
+            ${run.traceAttemptId}, ${at})`.pipe(Effect.mapError(failed("run")));
     }),
 
     /** Whether the card ran before, so a new attempt continues instead of starting over. */

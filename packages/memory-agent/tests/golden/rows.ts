@@ -277,11 +277,6 @@ const conversationRows = Effect.fnUntraced(function* (sessionId: string) {
        WHERE b.session_id = ? ORDER BY ${runOrder("b")}`,
       sessionId,
     ),
-    acknowledgements: yield* rows(
-      `SELECT a.run_id FROM workflow_uncertain_acknowledgements a
-       WHERE a.session_id = ? ORDER BY ${runOrder("a")}`,
-      sessionId,
-    ),
     events: toolResultsInIdOrder(
       yield* rows(
         `SELECT run_id, event_json FROM workflow_run_log_entries

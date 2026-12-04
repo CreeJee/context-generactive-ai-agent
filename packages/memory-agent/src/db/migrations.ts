@@ -1168,6 +1168,25 @@ export const uncertainCardDecisionsMigration = `
 `;
 
 /**
+ * A tool call whose outcome is unknown is kept in `run_tool_calls` alone (decisions.md "끊긴 실행은
+ * 사람에게 묻지 않고 이어 간다"), so the older ledgers and the acknowledgements of their runs go.
+ */
+export const uncertainLedgersDropMigration = `
+  -- decisions.md "끊긴 실행은 사람에게 묻지 않고 이어 간다": a cut tool call is kept in
+  -- run_tool_calls alone and nothing asks a person about it, so these ledgers and the
+  -- acknowledgements and retry confirmations of their runs have no reader or writer. Their rows
+  -- go with them. Tables that reference another go first.
+  DROP TABLE owner_read_recovery_revocations;
+  DROP TABLE owner_read_recoveries;
+  DROP TABLE owner_rpc_operations;
+  DROP TABLE workflow_uncertain_acknowledgements;
+  DROP TABLE attempt_pending_tool_calls;
+  ALTER TABLE kanban_card_runs DROP COLUMN acknowledged_at;
+  ALTER TABLE work_tasks DROP COLUMN retry_requested_at;
+  ALTER TABLE work_tasks DROP COLUMN retry_confirm_uncertain;
+`;
+
+/**
  * The cards each workflow revision changed from the revision before it in its session, for the
  * board's history; a revision that changed no card has no row. Revisions never change, so this is
  * worked out once as a revision is stored, not from every Plan of the window on each board read.
@@ -3600,6 +3619,7 @@ export const migrations: readonly string[] = [
   queuedMessageDeliveryMigration,
   runToolCallsMigration,
   uncertainCardDecisionsMigration,
+  uncertainLedgersDropMigration,
 ];
 
 /** One of the two startup migrations that may rebuild a referenced table with FK checks suspended;
