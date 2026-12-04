@@ -232,11 +232,18 @@ const transitionCases: ReadonlyArray<{
     phase: "chat",
     admission: refused("phase_not_authorized"),
   },
-  ...(["running", "failed", "missing"] as const).map((historicalRun) => ({
+  {
+    ...admissible,
+    name: "running bound worker execution",
+    historicalRun: "running",
+    admission: refused("run_active"),
+  },
+  // A run that ended without completing no longer holds the new Goal back, whatever it did.
+  ...(["failed", "missing"] as const).map((historicalRun) => ({
     ...admissible,
     name: `${historicalRun} bound worker execution`,
     historicalRun,
-    admission: refused("run_outcome_uncertain"),
+    admission: applied,
   })),
   {
     ...admissible,
@@ -244,13 +251,13 @@ const transitionCases: ReadonlyArray<{
     phase: "completed",
     closed: true,
     historicalRun: "running",
-    admission: refused("run_outcome_uncertain"),
+    admission: refused("run_active"),
   },
   ...(["pending", "uncertain"] as const).map((ownerEffect) => ({
     ...admissible,
     name: `completed run with ${ownerEffect} owner effect`,
     ownerEffect,
-    admission: refused("owner_effect_uncertain"),
+    admission: applied,
   })),
   ...(["stale", "none"] as const).map((previous) => ({
     ...admissible,
@@ -320,9 +327,7 @@ testAgent()("explicit new Goal transition", (it) => {
             expect(error).toMatchObject({ reason });
             // A refusal over runs names the one that holds the new Goal back.
             expect(error._tag === "NewGoalTransitionRefused" ? error.runIds : null).toEqual(
-              ["run_outcome_uncertain", "owner_effect_uncertain"].includes(reason)
-                ? [historical]
-                : undefined,
+              reason === "run_active" ? [historical] : undefined,
             );
             expect(yield* identity(session)).toBe(old);
             expect(yield* rows("revisions", session)).toEqual(before);
@@ -347,7 +352,7 @@ testAgent()("explicit new Goal transition", (it) => {
       yield* startRun(f.session, other, "running");
       expect(yield* call(transition(f.old))).toEqual({
         error: "new_goal_transition_refused",
-        reason: "run_outcome_uncertain",
+        reason: "run_active",
         runIds: [other],
       });
       yield* setRun(other, "completed");
@@ -366,12 +371,22 @@ testAgent()("explicit new Goal transition", (it) => {
   it.effect.each([
     { status: "failed", expected: applied },
     { status: "aborted", expected: applied },
-    { status: "interrupted", expected: refused("run_outcome_uncertain") },
+    { status: "interrupted", expected: refused("run_active") },
   ] as const)("an unbound $status run", ({ status, expected }) =>
     Effect.gen(function* () {
       const f = yield* withInvokingRun();
       const unbound = `${f.session}:unbound`;
       yield* startRun(f.session, unbound, status);
+      yield* Effect.when(
+        sqlRun(
+          `INSERT INTO chat_interrupts (interrupt_id, run_id, thread_id, status, requested_at, payload)
+            VALUES (?, ?, ?, 'pending', 1, '{}')`,
+          `${unbound}:approval`,
+          unbound,
+          f.session,
+        ),
+        Effect.succeed(status === "interrupted"),
+      );
       yield* Expected.$match(expected, {
         applied: () =>
           Effect.map(f.request(), (result) =>
@@ -519,7 +534,7 @@ testAgent()("deferred new Goal request", (it) => {
       expect(yield* rows("requests", f.session)).toEqual([]);
       const other = `${f.session}:other`;
       yield* startRun(f.session, other, "running");
-      expect(yield* Effect.flip(f.request())).toMatchObject({ reason: "run_outcome_uncertain" });
+      expect(yield* Effect.flip(f.request())).toMatchObject({ reason: "run_active" });
       yield* setRun(other, "completed");
       expect(yield* f.request()).toMatchObject({ status: "accepted" });
       expect(yield* Effect.flip(f.request(other))).toMatchObject({
@@ -537,7 +552,7 @@ testAgent()("deferred new Goal request", (it) => {
   );
 
   it.effect.each(["pending", "uncertain"] as const)(
-    "%s owner effect blocks settlement without altering old history",
+    "%s owner effect of an earlier run does not hold settlement back",
     (ownerStatus) =>
       Effect.gen(function* () {
         const f = yield* withInvokingRun();
@@ -548,12 +563,8 @@ testAgent()("deferred new Goal request", (it) => {
           f.historical,
         );
         yield* setRun(f.invoking, "completed");
-        const before = yield* rows("revisions", f.session);
-        expect(yield* f.settle()).toEqual(
-          NewGoalSettlement.rejected({ reason: "owner_effect_uncertain" }),
-        );
-        expect(yield* identity(f.session)).toBe(f.old);
-        expect(yield* rows("revisions", f.session)).toEqual(before);
+        expect(NewGoalSettlement.$is("applied")(yield* f.settle())).toBe(true);
+        expect(yield* identity(f.session)).not.toBe(f.old);
       }),
   );
 });
@@ -665,6 +676,22 @@ testAgent()("new Goal transition across reopening", (it) => {
       const workflows = yield* env.use(Workflows);
       expect(yield* workflows.settleNewGoalRequest(f.session, f.invoking)).toEqual(
         NewGoalSettlement.rejected({ reason: "workflow_changed" }),
+      );
+    }),
+  );
+
+  it.effect("a request an earlier version rejected for an uncertain effect still reads", () =>
+    Effect.gen(function* () {
+      const env = yield* TestEnv;
+      const f = yield* env.use(withInvokingRun());
+      yield* f.request();
+      yield* sqlRun(
+        `UPDATE workflow_new_goal_requests SET status = 'rejected', reason = 'owner_effect_uncertain'
+          WHERE run_id = ?`,
+        f.invoking,
+      );
+      expect(yield* f.settle()).toEqual(
+        NewGoalSettlement.rejected({ reason: "owner_effect_uncertain" }),
       );
     }),
   );

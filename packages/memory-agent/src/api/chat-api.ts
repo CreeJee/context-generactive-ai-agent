@@ -43,7 +43,7 @@ const Conflict = chatRefusal(409, [
   "run_in_progress",
   "external_agent_unavailable",
   "run_id_conflict",
-  "run_outcome_uncertain",
+  "approval_pending",
   "run_already_completed",
   "workflow_changed",
   "legacy_unbound",

@@ -24,7 +24,6 @@ export {
   workspaceInstructions,
 } from "./agent/chat.ts";
 export { ChatApiHandlers } from "./api/chat-api-live.ts";
-export { UncertainContinueRequest } from "./workflow/uncertain-runs.ts";
 export { createLiveRuns, type LiveRun, type LiveRuns } from "./agent/live-runs.ts";
 export {
   contextUsageEvent,

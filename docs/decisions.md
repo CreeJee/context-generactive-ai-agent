@@ -757,6 +757,7 @@
   - 확인은 `workflow_uncertain_acknowledgements`에 run별로 남는다. 입장(`previous`·`unresolved`), 채팅 요청의 같은 검사, 새 Goal 전환 검사가 확인한 run을 미해결로 세지 않는다. 그 run의 도구는 재생하지 않고, 다음 턴은 기록을 보고 판단하는 새 run이다. 확인한 run은 완료 근거가 되지 않는다(완료된 run만 근거).
   - 사용자가 본 목록과 지금 목록이 다르면 거절하고 새 목록을 보여준다. 세션에서 run이나 durable Goal 실행이 진행 중이거나 백그라운드 작업이 있으면 거절한다. 사용자가 확인한 것보다 많은 것을 넘기지 않기 위해서다.
   - 운영자 read recovery는 그대로 둔다. 바인딩 없는 실패 run이 새 Goal 전환을 막는 경우는 이 확인으로 풀리지 않는다.
+  - (2026-12-04 대체, 계획 054) "끊긴 실행은 사람에게 묻지 않고 이어 간다"로 이 확인 버튼과 결과 모르는 run의 거절을 없앴다.
 
 ### 잘못된 성공 거르기 (2026-10-14)
 
@@ -6391,8 +6392,8 @@
   - 기존의 확인 셋(메인 대화의 `uncertainRuns`, 서브에이전트의 다시 시도 경고, 카드의
     `UncertainSideEffect`)과 그 장부(`owner_rpc_operations`, `attempt_pending_tool_calls`)는 아직 그대로다.
     같은 호출이 두 곳에 적힌다. 뒤의 계획이 하나씩 이 바탕으로 옮기고 없앤다. 서브에이전트의 다시 시도 경고는
-    계획 051에서 없앴다(2026-12-02). 메인 대화의 `uncertainRuns`, 카드의 `UncertainSideEffect`, 두 장부는
-    아직 그대로다.
+    계획 051에서 없앴다(2026-12-02). 메인 대화의 `uncertainRuns`는 계획 054에서 없앴다(2026-12-04). 카드의
+    `UncertainSideEffect`와 두 장부는 아직 그대로다.
 - 서버가 다시 뜨면 끊긴 서브에이전트를 서버가 이어 띄운다 (2026-12-02, 계획 050).
   - 대상은 이번 시작에서 끊긴 것으로 정리한 attempt 가운데 대화가 띄운 서브에이전트의 것이다. 작업은
     `resumable`로 두고 부모 대화에 알리지 않는다. 끝나지 않은 도구 호출이 있어도 `blocked`로 두지 않는다.
@@ -6435,6 +6436,19 @@
     `running`으로 둔다(`endRun`, `ended` hook, `RUN_ERROR` 없음). 다음 시작이 crash 때와 같이 `failed`
     (`server_restarted`)로 바꾸고 이 길로 이어 간다. Goal run도 crash 때의 Goal 정리를 그대로 탄다. 사용자
     취소와 그 밖의 interrupt는 지금처럼 끝낸다(`src/loop/run.ts`의 `stopped`).
+- 메인 대화의 "확인했으니 이어서 진행"과 결과 모르는 run의 거절을 없앴다 (2026-12-04, 계획 054).
+  - Goal run의 시작, 채팅 요청, 새 Goal 요청이 결과 모르는 run(`run_outcome_uncertain`)이나 원장의 결과 모르는
+    작업(`owner_effect_uncertain`)을 이유로 거절하지 않는다. 확인 판(`uncertainRuns`), 그 API, 운영자 읽기
+    복구를 읽던 코드도 없앴다. 재시작에 끊긴 Goal run은 결과를 알든 모르든 언제나 `retrying`으로 이어 간다.
+  - 남은 거절: 같은 대화의 다른 run이 승인을 기다리면 새 요청을 `approval_pending`으로 받지 않는다. 쓴 run id를
+    다시 보내면 `run_id_conflict`다. 같은 대화에 이 서버 프로세스가 묶었는데 아직 run 행이 없는 run, 또는
+    `running`인 run이 있으면 Goal run의 시작과 채팅 요청을 `run_in_progress`로 받지 않는다. 두 시작(사용자의
+    요청과 자동 후속)이 겨룰 때 진 쪽이 사용자 글과 실행 기록을 남기지 않게 한다. 이전 프로세스가 묶고 run을
+    시작하지 못한 binding은 막지 않는다(binding의 `created_at`이 프로세스 시작 시각보다 앞선다). 새 Goal 요청은 같은 대화의 다른 run이 돌거나 승인을 기다리면
+    `run_active`로 거절한다(`runIds`에 그 run). 새 Goal 요청을 낸 run 자신이 끝나지 않았으면 그 요청은 지금처럼
+    `rejected{run_outcome_uncertain}`으로 정산한다. 이것은 원장이 아니라 요청한 run의 상태를 보는 것이다.
+  - 원장 표(`owner_rpc_operations`)와 `workflow_uncertain_acknowledgements`, `owner_read_recoveries` 표는
+    남는다. 카드의 `fencedRun`이 원장을 읽는다. 표는 계획 056이 지운다.
 
 ## 판단 대기 함이 승인을 기다리는 Plan을 보인다 (2026-11-29)
 

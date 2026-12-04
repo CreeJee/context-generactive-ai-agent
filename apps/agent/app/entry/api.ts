@@ -105,8 +105,6 @@ import {
   type RelayedApprovalView,
   type WaitingApproval,
   type SubagentView,
-  type UncertainRun,
-  type UncertainTool,
   type UserMessageDelivery,
   type WaitingNotification,
 } from "memory-agent/definitions";
@@ -235,8 +233,6 @@ export type {
   RelayedApprovalView,
   WaitingApproval,
   SubagentView,
-  UncertainRun,
-  UncertainTool,
   UserMessageDelivery,
   WorkflowAction,
   WorkflowMove,
@@ -693,14 +689,6 @@ export const api = {
     appCall((client) =>
       client.sessions.discardInterrupts({
         params: { session },
-      }),
-    ),
-  /** Refused with 409 while something runs, or when the listed runs changed since they were shown. */
-  continuePastUncertain: (session: string, runIds: readonly string[]) =>
-    appCall((client) =>
-      client.sessions.continuePastUncertain({
-        params: { session },
-        payload: { runIds },
       }),
     ),
   /** Refused with 409 while the session is answering. */

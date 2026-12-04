@@ -150,9 +150,9 @@ describe("GoalExecution workflow", () => {
         );
         yield* goals.fail(
           payload,
-          GoalExecutionErrorReason.cases.SideEffectUncertain.make({
-            operationId: "1",
-            state: "uncertain",
+          GoalExecutionErrorReason.cases.ExecutionFailed.make({
+            phase: "sdk_loop",
+            code: "run_failed",
           }),
         );
         expect(yield* sqlGet("SELECT status FROM owner_workflow_executions")).toEqual({

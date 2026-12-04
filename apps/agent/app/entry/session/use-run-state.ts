@@ -76,7 +76,6 @@ function useRunStateBody(sessionId: string, generating: boolean, page: PageView)
     execution: state?.execution ?? null,
     providerRetry: state?.providerRetry ?? null,
     actions: state?.actions ?? null,
-    uncertainRuns: state?.uncertainRuns ?? [],
     /** Background tasks still going, oldest first. */
     background: state?.background ?? [],
     moveWorkflow,

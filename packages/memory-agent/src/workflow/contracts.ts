@@ -588,36 +588,3 @@ export const ProviderRetryView = Schema.Struct({
   retryAt: Schema.Finite,
 });
 export type ProviderRetryView = typeof ProviderRetryView.Type;
-
-/**
- * How a tool of an ended run left its outcome unknown: its owner operation never settled
- * (`pending`, `uncertain`, `rejected`), or it succeeded but its result never reached the history a
- * later run reads (`unrecorded`).
- */
-export const UncertainToolState = Schema.Literals([
-  "pending",
-  "uncertain",
-  "rejected",
-  "unrecorded",
-]);
-export type UncertainToolState = typeof UncertainToolState.Type;
-
-export const UncertainTool = Schema.Struct({
-  toolCallId: Schema.NullOr(Schema.String),
-  name: Schema.NullOr(Schema.String),
-  /** The recorded call with secrets hidden; null when the run stopped before recording it. */
-  call: Schema.NullOr(Schema.String),
-  state: UncertainToolState,
-});
-export type UncertainTool = typeof UncertainTool.Type;
-
-/** A bound Goal run that keeps later runs from starting until the user decides about it. */
-export const UncertainRun = Schema.Struct({
-  runId: Schema.String,
-  tools: Schema.Array(UncertainTool),
-});
-export type UncertainRun = typeof UncertainRun.Type;
-
-/** The runs the user saw listed, all of which the continue covers. */
-export const UncertainContinueRequest = Schema.Struct({ runIds: Schema.Array(Schema.String) });
-export type UncertainContinueRequest = typeof UncertainContinueRequest.Type;

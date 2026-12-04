@@ -15,7 +15,7 @@
 - `AgentChat` / `QueueRequest` / `attachmentInstructions` / `memoryInstructions` / `workspaceInstructions` — `agent/chat.ts`에서 다시 내보낸다
 - `ChatApiHandlers` — `api/chat-api-live.ts`의 HTTP API 핸들러를 다시 내보낸다
 - `createLiveRuns` / `LiveRun` / `LiveRuns`, `contextUsageEvent` / `serverRestartedCode` / `CancelResult` / `CompactResult` / `ContextView` / `SessionRunState` — `agent/live-runs.ts`와 `agent/run-state.ts`에서 다시 내보낸다
-- `ChatState`, `StoredMessage`(type), `UncertainContinueRequest` — chat-state, chat-store 스키마, `workflow/uncertain-runs.ts`에서 다시 내보낸다
+- `ChatState`, `StoredMessage`(type) — chat-state, chat-store 스키마
 - `ProjectImprovement`, `ImprovementItem` / `ImprovementReport` / `ImprovementScan`(type) — improve 디렉터리에서 다시 내보낸다
 - `OpenAICompatibleSettings` / `OpenAICompatibleFailed` / `makeOpenAICompatibleSettings` 등과 `OpenAICompatibleConfiguration` / `OpenAICompatibleStatus` / `CompatibleAccountsView` / `CompatibleAccountStatus` / `CompatibleConnectionInput` / `CompatibleModelInput` — OpenAI 호환 provider 설정과 그 스키마다
 - `OAuthProfiles` / `OAuthProfileRejected` / `OAuthProfileStoreFailed` / `createProfileCredentialStore`, `OAuthAccountLogins` / `createOAuthAccountLoginManager` / `AccountLoginState`, `OAuthHarnessError` / `OAuthKeychain`, `SubscriptionQuota` / `SubscriptionUsage` / `SubscriptionQuotaReport` 등 — oauth 디렉터리에서 다시 내보낸다

@@ -26,7 +26,6 @@ import {
   BoardEditRequested,
   BoardIntent,
   BoardView,
-  UncertainContinueRequest,
   WorkflowAction,
   WorkflowMove,
   WorkflowState,
@@ -128,9 +127,6 @@ export type SessionChange = typeof SessionChange.Type;
 
 /** How many approvals were discarded. */
 export const InterruptsDiscarded = Schema.Struct({ discarded: Schema.Finite });
-
-/** The user continues past the runs left unknown; none of them is replayed. */
-export const UncertainAcknowledged = Schema.TaggedStruct("acknowledged", {});
 
 /** The project the request names is not registered. */
 const UnknownProject = appRefusal(404, ["project_not_found"]);
@@ -250,9 +246,6 @@ const RunInProgress = appRefusal(409, ["run_in_progress"]);
 /** Nothing in the session is running to cancel. */
 const NoRunningRun = appRefusal(409, ["no_running_run"]);
 
-/** The runs left unknown changed since the page showed them. */
-const UncertainRunsChanged = appRefusal(409, ["uncertain_runs_changed"]);
-
 /**
  * The workflow cannot move or pause that way now; the code is the reason. A `run_in_progress`
  * reason is answered as `RunInProgress`.
@@ -306,7 +299,6 @@ export const sessionsRefusals = [
   QueueChangeRefused,
   RunInProgress,
   NoRunningRun,
-  UncertainRunsChanged,
   WorkflowChangeRefused,
   UnknownSubagent,
   ApprovalNotPending,
@@ -547,16 +539,6 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
       params: session,
       success: InterruptsDiscarded,
       error: [UnknownSession, RunInProgress],
-    }),
-    /**
-     * The user saw the Goal runs whose tools left their outcome unknown and continues without
-     * replaying them. Refused while something runs, or when the listed runs changed.
-     */
-    HttpApiEndpoint.post("continuePastUncertain", "/api/sessions/:session/uncertain", {
-      params: session,
-      payload: UncertainContinueRequest,
-      success: UncertainAcknowledged,
-      error: [UnknownSession, RunInProgress, UncertainRunsChanged],
     }),
   )
   .middleware(SameSite) {}

@@ -273,19 +273,6 @@ export const conversation = Effect.fnUntraced(function* (mode: PermissionMode = 
       yield* Fiber.interrupt(sending);
       page.tab = yield* openPage(sessionId);
     }),
-    /** Continue past the runs whose outcome is unknown, as the page's notice lets the user do. */
-    continuePastUncertain: Effect.gen(function* () {
-      const env = yield* TestEnv;
-      yield* env.use(
-        Effect.gen(function* () {
-          const chat = yield* AgentChat;
-          const state = yield* chat.status(sessionId);
-          yield* chat.continuePastUncertain(sessionId, {
-            runIds: state.uncertainRuns.map((run) => run.runId),
-          });
-        }),
-      );
-    }),
     /** Answer every pending approval and permission review, then wait for the resumed run. */
     approve: Effect.fnUntraced(function* (approved: boolean) {
       yield* answerByHand(approved);

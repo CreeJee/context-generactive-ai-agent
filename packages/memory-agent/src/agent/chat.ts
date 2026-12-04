@@ -169,17 +169,7 @@ import { imageCallArguments, imageMessages, imageResult, imageToolName } from ".
 import type { ImageMediaAsset } from "../providers/image-media-contracts.ts";
 import { RunCancellations, serviceShutdown } from "../runtime/run-cancellation.ts";
 import { shownRunErrors } from "./run-errors.ts";
-import {
-  acknowledgedRunSql,
-  resolvedRunSql,
-  toolOperationSql,
-  workflowRunBindings,
-} from "../workflow/run-bindings.ts";
-import {
-  UncertainContinue,
-  uncertainRuns,
-  type UncertainContinueRequest,
-} from "../workflow/uncertain-runs.ts";
+import { workflowRunBindings } from "../workflow/run-bindings.ts";
 import { RunLogSignals, sqliteRunLog } from "../workflow/durable-stream.ts";
 import {
   serverRestartedCode,
@@ -522,7 +512,6 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
   const sessions = yield* Sessions;
   const runBindings = yield* workflowRunBindings;
   const goalLedger = yield* toolLedger;
-  const uncertain = yield* uncertainRuns;
   const sql = yield* SqlClient.SqlClient;
   const withSql = Effect.provideService(SqlClient.SqlClient, sql);
   const runLogSignals = yield* RunLogSignals;
@@ -536,13 +525,6 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
     }),
     execute: ({ runId, sessionId }) =>
       sql`SELECT status FROM chat_runs WHERE run_id = ${runId} AND thread_id = ${sessionId}`,
-  });
-  const unresolvedOperation = SqlSchema.findOneOption({
-    Request: Schema.String,
-    Result: Schema.Struct({ operation_id: Schema.Finite, status: Schema.String }),
-    execute: (runId) => sql`SELECT operation_id, status FROM owner_rpc_operations
-      WHERE run_id = ${runId} AND (status = 'pending' OR (side_effect = 1 AND status <> 'succeeded'))
-      ORDER BY operation_id LIMIT 1`,
   });
   const acceptedNewGoals = SqlSchema.findAll({
     Request: Schema.String,
@@ -560,18 +542,16 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
     execute: (runId) => sql`SELECT session_id, goal_instance_id, workflow_revision_id
       FROM workflow_run_bindings WHERE run_id = ${runId}`,
   });
-  const unresolvedSessionBinding = SqlSchema.findOneOption({
+  // Another bound run of the session still waits on an approval; the resumed run is not "another".
+  const sessionBindingAwaitingApproval = SqlSchema.findOneOption({
     Request: Schema.Struct({ sessionId: Schema.String, resumeRunId: Schema.String }),
     Result: Schema.Struct({ run_id: Schema.String }),
     execute: ({ sessionId, resumeRunId }) => sql`
       SELECT b.run_id FROM workflow_run_bindings b
-      LEFT JOIN chat_runs r ON r.run_id = b.run_id
-      WHERE b.session_id = ${sessionId} AND NOT ${sql.literal(acknowledgedRunSql("b"))}
-        AND (r.status IS NULL OR (r.status <> 'completed' AND NOT (
-        ${sql.literal(resolvedRunSql("b", "r"))}
-        OR r.status = 'interrupted' AND EXISTS (SELECT 1 FROM chat_interrupts i WHERE i.run_id = r.run_id)
-        AND (r.run_id = ${resumeRunId} OR NOT EXISTS (SELECT 1 FROM chat_interrupts i WHERE i.run_id = r.run_id AND i.status = 'pending'))
-      ))) LIMIT 1`,
+      JOIN chat_runs r ON r.run_id = b.run_id
+      WHERE b.session_id = ${sessionId} AND r.status = 'interrupted' AND r.run_id <> ${resumeRunId}
+        AND EXISTS (SELECT 1 FROM chat_interrupts i WHERE i.run_id = r.run_id AND i.status = 'pending')
+      LIMIT 1`,
   });
   const latestRevision = SqlSchema.findOneOption({
     Request: Schema.String,
@@ -585,13 +565,6 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
     execute: (sessionId) => sql`SELECT provider, model FROM api_usage_responses
       WHERE root_session_id = ${sessionId} AND thread_id = ${sessionId} AND purpose = 'main'
       ORDER BY created_at DESC, id DESC LIMIT 1`,
-  });
-  const unsettledEffect = SqlSchema.findOneOption({
-    Request: Schema.String,
-    Result: Schema.Struct({ operation_id: Schema.Finite, status: Schema.String }),
-    execute: (runId) => sql`SELECT operation_id, status FROM owner_rpc_operations o
-      WHERE run_id = ${runId} AND ${sql.literal(toolOperationSql("o"))} AND status <> 'succeeded'
-      ORDER BY operation_id LIMIT 1`,
   });
   const abandonedRun = SqlSchema.findOneOption({
     Request: Schema.Struct({ runId: Schema.String, sessionId: Schema.String }),
@@ -1163,20 +1136,11 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         (outcome === "pending" && (persistedStatus === undefined || persistedStatus === "running"))
       )
         return;
-      const unresolved = Option.getOrUndefined(yield* unresolvedOperation(runId));
       const completed =
         outcome === "completed" && persistedStatus !== "failed" && persistedStatus !== "aborted";
       const durable = yield* goalExecution;
       if (durable !== null) {
-        if (unresolved !== undefined)
-          yield* goalExecutions.fail(
-            durable,
-            GoalExecutionErrorReason.cases.SideEffectUncertain.make({
-              operationId: String(unresolved.operation_id),
-              state: unresolved.status === "pending" ? "pending" : "uncertain",
-            }),
-          );
-        else if (completed) yield* goalExecutions.succeed(durable);
+        if (completed) yield* goalExecutions.succeed(durable);
         else
           yield* goalExecutions.fail(
             durable,
@@ -1187,7 +1151,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           );
       }
       const state = yield* workflows.get(sessionId);
-      if (completed && unresolved === undefined) yield* execution.finish(sessionId, runId, state);
+      if (completed) yield* execution.finish(sessionId, runId, state);
       else yield* execution.stop(sessionId, "run_failed", runId);
       yield* events.publishSession(sessionId, "run-state");
     });
@@ -1822,13 +1786,18 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         const boundRun = Option.getOrUndefined(yield* runBinding(runId));
         if (isTruthy(boundRun) && boundRun.session_id !== sessionId)
           return refused({ error: "run_id_conflict" });
-        // Until automatic owner admission is atomic with execution, a reserved run with an
-        // uncertain outcome must not be bypassed by presenting a different, unbound ID.
-        const unresolvedBinding = Option.getOrUndefined(
-          yield* unresolvedSessionBinding({ sessionId, resumeRunId: resumeRunId ?? "" }),
+        // A new turn waits until the pending approval is answered, even under a different ID.
+        const awaitingApproval = Option.getOrUndefined(
+          yield* sessionBindingAwaitingApproval({ sessionId, resumeRunId: resumeRunId ?? "" }),
         );
-        if (isTruthy(unresolvedBinding) && unresolvedBinding.run_id !== runId)
-          return refused({ error: "run_outcome_uncertain" });
+        if (isTruthy(awaitingApproval) && awaitingApproval.run_id !== runId)
+          return refused({ error: "approval_pending" });
+        // Another start of this session got its binding first, or its run still goes.
+        const otherStart = Option.getOrUndefined(
+          yield* runBindings.inProgress(sessionId, resumeRunId),
+        );
+        if (isTruthy(otherStart) && otherStart !== runId)
+          return refused({ error: "run_in_progress" });
         // Run IDs are globally unique in chat_runs. Reject another session's ID before
         // appending its user node or passing the collision to createOrResume.
         const previousRun = Option.getOrUndefined(yield* runStore.run(runId));
@@ -1841,10 +1810,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           previousRun.status !== "aborted"
         )
           return refused({
-            error:
-              previousRun.status === "completed"
-                ? "run_already_completed"
-                : "run_outcome_uncertain",
+            error: previousRun.status === "completed" ? "run_already_completed" : "run_id_conflict",
           });
         // A reserved but not yet started turn cannot silently inherit a changed Goal/Plan.
         // A continuation of an already-persisted run keeps its original pinned revision.
@@ -2217,7 +2183,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
               .pipe(
                 Effect.map((admitted) =>
                   OwnerWorkflowAdmissionResult.$is("existing")(admitted)
-                    ? Result.fail<Refusal>({ error: "run_outcome_uncertain" })
+                    ? Result.fail<Refusal>({ error: "run_id_conflict" })
                     : Result.succeed(admitted.value),
                 ),
                 Effect.catch((error) =>
@@ -2667,23 +2633,6 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
       }),
 
     /**
-     * The user saw the runs whose tools left their outcome unknown (`uncertainRuns` in the run
-     * state) and chose to continue. Nothing of them is replayed; the next turn starts fresh.
-     */
-    continuePastUncertain: (sessionId: string, input: UncertainContinueRequest) =>
-      Effect.gen(function* () {
-        yield* sessions.get(sessionId);
-        if (isTruthy(yield* liveRuns.get(sessionId)) || (yield* background.hasSession(sessionId)))
-          return yield* runInProgress();
-        const result = yield* uncertain.acknowledge(sessionId, input.runIds);
-        return yield* UncertainContinue.$match(result, {
-          refused: ({ reason }) => Effect.fail({ error: reason }),
-          acknowledged: (acknowledged) =>
-            Effect.as(events.publishSession(sessionId, "run-state"), acknowledged),
-        });
-      }).pipe(Effect.catchTag("SessionNotFound", unknownSession)),
-
-    /**
      * Discards a persisted approval after its continuation has become unusable. The gated tool is
      * never run; the abandoned run becomes terminal so the conversation can accept a new turn.
      */
@@ -2950,7 +2899,6 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
               .pending(sessionId)
               .pipe(fallbackLogged("Provider retry waits unreadable", () => []))).at(-1) ?? null,
           actions: workflowActions(workflow, { running: Boolean(live) }),
-          uncertainRuns: isTruthy(live) ? [] : yield* uncertain.list(sessionId),
           background: yield* background.running(sessionId),
         };
         return state;
@@ -3288,9 +3236,10 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           if ((yield* workTrace.parentNotificationsHeld(sessionId)) || session.agent !== null)
             return;
           // Never resume approval waits, cancelled runs, or failed parent turns automatically. A Goal
-          // run a restart cut off before it ran any tool continues its Plan. Any other run a restart
-          // cut off still wakes its conversation for what waits on it, as a finished run does,
-          // unless its execution waits on something else, such as a blocker the user resolves.
+          // run a restart cut off continues its Plan, whether or not it ran a tool. Any other run a
+          // restart cut off still wakes its conversation for what waits on it, as a finished run
+          // does, unless its execution waits on something else, such as a blocker the user
+          // resolves.
           const restarted = last.status !== "completed";
           const executionState = yield* execution.get(sessionId);
           const retrying = WorkflowExecutionState.isAnyOf(["retrying"])(executionState);
@@ -3407,9 +3356,9 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
     ),
   );
   // A Goal run the previous process was still running never reached `settle`, and startup has
-  // marked it failed. Close its durable execution and continuation the same way, so only a side
-  // effect that may have happened keeps the session from continuing the Plan. The run is not
-  // replayed. An execution that cannot be closed stays fenced, as before.
+  // marked it failed. Close its durable execution and let the Plan continue; calls it left without
+  // a result reach the next run as a notice. The run is not replayed. An execution that cannot be
+  // closed stays fenced, as before.
   yield* Effect.forEach(
     yield* goalExecutions.unsettled.pipe(
       Effect.catch((error) =>
@@ -3420,18 +3369,12 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
       Effect.gen(function* () {
         const { sessionId, runId } = payload.identity;
         if (Option.isNone(yield* abandonedRun({ runId, sessionId }))) return;
-        const effect = Option.getOrUndefined(yield* unsettledEffect(runId));
         yield* goalExecutions.fail(
           payload,
-          effect === undefined
-            ? GoalExecutionErrorReason.cases.ExecutionFailed.make({
-                phase: "sdk_loop",
-                code: serverRestartedCode,
-              })
-            : GoalExecutionErrorReason.cases.SideEffectUncertain.make({
-                operationId: String(effect.operation_id),
-                state: effect.status === "pending" ? "pending" : "uncertain",
-              }),
+          GoalExecutionErrorReason.cases.ExecutionFailed.make({
+            phase: "sdk_loop",
+            code: serverRestartedCode,
+          }),
         );
         // A pending provider retry of the run sets when its continuation starts.
         const waiting = (yield* providerRetries.pending(sessionId)).filter(
@@ -3468,8 +3411,9 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
     wakeNotifications,
     { discard: true },
   );
-  // A run a restart cut off before any tool continues in a new run once its provider retry wait
-  // fires, at once without one. The wait survives another restart; the ended run is not replayed.
+  // A Goal run a restart cut off continues in a new run, whether or not it ran a tool, once its
+  // provider retry wait fires, at once without one. The wait survives another restart; the ended
+  // run is not replayed.
   yield* Effect.forEach(
     yield* execution.retryingSessions(),
     ({ sessionId, runId }) =>

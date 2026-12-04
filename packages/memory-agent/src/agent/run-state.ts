@@ -1,7 +1,6 @@
 import { Schema } from "effect";
 import {
   ProviderRetryView,
-  UncertainRun,
   WorkflowActions,
   WorkflowDisplay,
   WorkflowExecutionState,
@@ -131,8 +130,6 @@ export const SessionRunState = Schema.Struct({
   providerRetry: Schema.optionalKey(Schema.NullOr(ProviderRetryView)),
   /** Server decisions for this snapshot and requesting page; mutations recheck latest state. */
   actions: WorkflowActions,
-  /** Ended Goal runs whose tools left their outcome unknown; a new run waits for the user. */
-  uncertainRuns: Schema.Array(UncertainRun),
   /** Background tasks still going, oldest first. */
   background: Schema.Array(RunningBackgroundTask),
 });
