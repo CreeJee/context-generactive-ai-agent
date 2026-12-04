@@ -6538,3 +6538,9 @@
 - 관측된 차이: ui-sdk Button은 프리미티브 attr로 `data-slot="button"`을 주입하고(elementPropsFromAttrs의 slot attr 우선 규칙), 사용자 props로 준 data-slot은 덮인다. 그래서 렌더 요소 render prop(`<button data-slot="message-scroller-button" />`)을 UiButton에 넘겨 최종 출력을 다시 선언한다. 그 외 data-active/data-direction/data-variant/data-size/inert/tabIndex/className/children은 user props 경로로 그대로 들어간다. jsdom 실측: `<button data-slot="message-scroller-button" ... data-active="true" data-direction="end" data-variant="secondary" data-size="icon-sm" type="button">` + 아이콘 svg + `.sr-only` 라벨 — shadcn 교체 전과 동일한 결과다.
 - 알려진 jsdom 한계: ui-sdk Button의 bind는 `document` 상의 fieldset을 감시하며 `HTMLFieldSetElement`를 참조한다. jsdom 하네스는 해당 글로벌을 설치하지 않아 MessageScrollerButton을 jsdom에서 마운트하면 즉시 ReferenceError가 난다(브라우저에는 global이 존재해 제품 경로는 정상). 현재 하네스(17/17 suite)는 버튼을 마운트하지 않아 통과한다. 향후 버튼을 마운트하는 테스트를 추가할 때는 하네스 설치 글로벌에 HTMLFieldSetElement를 추가해야 한다.
 - 공개 API 변경: 없다. MessageScrollerButton의 공개 props와 호출부(chat-history.tsx)는 수정 없이 동작한다.
+
+## ratchet 규칙은 코드 규칙은 저장소에, 명령 금지는 개인 설정에 둔다 (2026-12-04)
+
+- 결정: ratchet(에이전트의 명령과 커밋을 규칙으로 막는 CLI)을 들인다. 새로 더한 코드 줄을 검사하는 규칙(`let`, `while`, `throw`, lint 끄기 주석 같은 것)은 `AGENTS.md`의 rule 블록으로 커밋한다. 셸 명령을 막는 규칙(`git stash` 같은 것)은 커밋하지 않는 개인 설정 `.ratchet/checks.yaml`에 둔다.
+- 이유: `.ratchet/`는 전역 gitignore로 빠지므로 실행자가 일하는 별도 worktree에 따라가지 않는다. 코드 규칙은 실행자도 지켜야 하므로 저장소에 있어야 한다. 명령 금지 가운데 `vp install`처럼 main checkout에서만 막아야 하는 것이 있어 개인 설정이 맞다.
+- 사용자: "둘 다".
