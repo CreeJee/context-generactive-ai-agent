@@ -6,7 +6,6 @@
       "attempt_number": 1,
       "chat_run_id": "<id-23>",
       "failure": null,
-      "pending_tool_call_ids": [],
       "resumability": {
         "state": "not_needed"
       },
@@ -19,7 +18,6 @@
       "attempt_number": 1,
       "chat_run_id": "<id-25>",
       "failure": null,
-      "pending_tool_call_ids": [],
       "resumability": {
         "state": "not_needed"
       },
@@ -34,7 +32,6 @@
   "events": [],
   "execution": [],
   "interrupts": [],
-  "ledger": [],
   "metadata": [
     {
       "key": "<session>",

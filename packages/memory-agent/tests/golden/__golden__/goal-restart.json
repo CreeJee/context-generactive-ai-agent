@@ -248,38 +248,6 @@
   ],
   "execution": [],
   "interrupts": [],
-  "ledger": [
-    {
-      "operation": "tool",
-      "operation_id": 1,
-      "outcome": "returned",
-      "run_id": "<id-11>",
-      "side_effect": 1,
-      "status": "succeeded",
-      "tool_call_id": "goal-sleeper@<session>",
-      "tool_name": "save_code_skill"
-    },
-    {
-      "operation": "tool",
-      "operation_id": 2,
-      "outcome": null,
-      "run_id": "<id-11>",
-      "side_effect": 1,
-      "status": "uncertain",
-      "tool_call_id": "goal-run@<session>",
-      "tool_name": "run_skill"
-    },
-    {
-      "operation": "tool",
-      "operation_id": 1,
-      "outcome": "returned",
-      "run_id": "<id-12>",
-      "side_effect": 1,
-      "status": "succeeded",
-      "tool_call_id": "goal-after@<session>",
-      "tool_name": "write_file"
-    }
-  ],
   "metadata": [
     {
       "key": "<session>",

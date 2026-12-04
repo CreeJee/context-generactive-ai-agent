@@ -102,26 +102,6 @@ const goalHistory = Effect.fnUntraced(function* (sessionId: string, goalId: stri
     runId,
   );
   yield* sqlRun(
-    "INSERT INTO owner_rpc_operations (run_id, operation_id, side_effect, status) VALUES (?, 1, 1, 'succeeded')",
-    runId,
-  );
-  yield* sqlRun(
-    `INSERT INTO owner_read_recoveries
-       (receipt_id, run_id, session_id, goal_instance_id, workflow_revision_id, operation_id,
-        operation_fingerprint, authorization_fingerprint, run_key, finished_at, execution_id,
-        execution_result_json, execution_payload_json, assessment_id, policy, confirmation,
-        backup_reference, created_at)
-     VALUES (?, ?, ?, ?, ?, 1, '{}', '{}', 'key', 1, ?, '{}', '{}', ?,
-       'background-result-read-v1', 'confirm_read_only_and_continue_without_replay', 'backup', 1)`,
-    `receipt-${runId}`,
-    runId,
-    sessionId,
-    goalId,
-    revision,
-    executionId,
-    "0".repeat(64),
-  );
-  yield* sqlRun(
     "INSERT INTO workflow_goal_worker_generations VALUES (?, ?, ?, 'file:///worker.mjs', 'now')",
     goalId,
     `generation-${goalId}`,
@@ -588,8 +568,6 @@ describe("Work Trace task lifecycle", () => {
           yield* sqlGet(`SELECT
             (SELECT count(*) FROM workflow_goal_instances) AS goals,
             (SELECT count(*) FROM workflow_run_bindings) AS bindings,
-            (SELECT count(*) FROM owner_rpc_operations) AS receipts,
-            (SELECT count(*) FROM owner_read_recoveries) AS recoveries,
             (SELECT count(*) FROM workflow_goal_worker_generations) AS generations,
             (SELECT count(*) FROM workflow_goal_native_artifacts) AS natives,
             (SELECT count(*) FROM owner_workflow_executions) AS executions,
@@ -603,8 +581,6 @@ describe("Work Trace task lifecycle", () => {
         ).toEqual({
           goals: 1,
           bindings: 1,
-          receipts: 1,
-          recoveries: 1,
           generations: 1,
           natives: 1,
           executions: 1,

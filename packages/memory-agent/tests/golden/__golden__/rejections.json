@@ -114,7 +114,6 @@
         "thread_id": "<session>"
       }
     ],
-    "ledger": [],
     "metadata": [
       {
         "key": "<session>",
@@ -324,7 +323,6 @@
     "events": [],
     "execution": [],
     "interrupts": [],
-    "ledger": [],
     "metadata": [
       {
         "key": "<other-session>",

@@ -181,38 +181,6 @@
   ],
   "execution": [],
   "interrupts": [],
-  "ledger": [
-    {
-      "operation": "tool",
-      "operation_id": 1,
-      "outcome": "returned",
-      "run_id": "<id-5>",
-      "side_effect": 1,
-      "status": "succeeded",
-      "tool_call_id": "goal-read@<session>",
-      "tool_name": "read_file"
-    },
-    {
-      "operation": "tool",
-      "operation_id": 2,
-      "outcome": "returned",
-      "run_id": "<id-5>",
-      "side_effect": 1,
-      "status": "succeeded",
-      "tool_call_id": "goal-list@<session>",
-      "tool_name": "list_files"
-    },
-    {
-      "operation": "tool",
-      "operation_id": 3,
-      "outcome": "returned",
-      "run_id": "<id-5>",
-      "side_effect": 1,
-      "status": "succeeded",
-      "tool_call_id": "goal-write@<session>",
-      "tool_name": "write_file"
-    }
-  ],
   "metadata": [
     {
       "key": "<session>",
