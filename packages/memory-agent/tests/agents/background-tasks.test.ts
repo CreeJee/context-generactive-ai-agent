@@ -1,5 +1,18 @@
-import { Deferred, Effect, Fiber, FileSystem, HashSet, Path, Ref, Schema, Stream } from "effect";
+import {
+  Deferred,
+  Effect,
+  Fiber,
+  FileSystem,
+  HashSet,
+  Option,
+  Path,
+  Ref,
+  Schema,
+  Stream,
+} from "effect";
 import { expect } from "vite-plus/test";
+import { cutCallChecker } from "../../src/agent/cut-call-check.ts";
+import { CutCallCheck } from "../../src/loop/store.ts";
 import { OrchestratorNotifications } from "../../src/sessions/orchestrator-notifications.ts";
 import { ApprovedTools } from "../../src/tools/approved.ts";
 import { BackgroundOperationFailed, BackgroundTasks } from "../../src/tools/background.ts";
@@ -14,6 +27,14 @@ const Page = Schema.Struct({
   status: Schema.String,
   result: Schema.String,
   nextOffset: Schema.NullOr(Schema.Finite),
+});
+const FirstPage = Schema.Struct({
+  taskId: Schema.String,
+  status: Schema.String,
+  result: Schema.String,
+  offset: Schema.Finite,
+  nextOffset: Schema.NullOr(Schema.Finite),
+  length: Schema.Finite,
 });
 
 /** A run of the session to start background work from; run and call IDs are global. */
@@ -421,6 +442,83 @@ testAgent()("background shell across restart", (it) => {
 });
 
 testAgent()("background cancellation across restart", (it) => {
+  it.effect("a cut command is told by its task's row, which it never runs again", () =>
+    Effect.gen(function* () {
+      const sessionId = yield* freshSession;
+      const tasks = yield* BackgroundTasks;
+      const run = yield* runOf(sessionId);
+      const check = cutCallChecker({ background: Option.some(tasks) });
+      const cut = (toolCallId: string, name = "run_command") =>
+        check({
+          runId: run.runId,
+          toolCallId: `${sessionId}:${toolCallId}`,
+          name,
+          arguments: "{}",
+          end: Option.none(),
+        });
+      const executions = yield* Ref.make(0);
+      const operation = (report: string) =>
+        Effect.as(
+          Ref.update(executions, (count) => count + 1),
+          report,
+        );
+      const finished = yield* tasks.start(
+        run,
+        `${sessionId}:finished`,
+        "shell",
+        "make",
+        operation('{"exitCode":2}'),
+      );
+      yield* tasks.waitResult(sessionId, finished.taskId, 2000);
+      const stopped = yield* tasks.start(
+        run,
+        `${sessionId}:stopped`,
+        "shell",
+        "make",
+        operation(""),
+      );
+      yield* tasks.waitResult(sessionId, stopped.taskId, 2000);
+      // What the next process leaves of a task the previous one left running.
+      yield* sqlRun(
+        "UPDATE background_tasks SET status = 'interrupted', result = 'stopped' WHERE id = ?",
+        stopped.taskId,
+      );
+
+      expect(yield* cut("missing")).toEqual(CutCallCheck.NotStarted());
+      expect(yield* cut("missing", "delegate_to_agent")).toEqual(CutCallCheck.NotStarted());
+      // A ts skill runs inline, with no task.
+      expect(yield* cut("missing", "run_skill")).toEqual(CutCallCheck.NotChecked());
+      const told = yield* cut("finished");
+      expect(told._tag).toBe("Finished");
+      // What get_background_result gives the model.
+      expect(
+        yield* Schema.decodeEffect(Schema.fromJsonString(FirstPage))(
+          told._tag === "Finished" ? told.result : "",
+        ),
+      ).toEqual({
+        taskId: finished.taskId,
+        status: "completed",
+        result: '{"exitCode":2}',
+        offset: 0,
+        nextOffset: null,
+        length: 14,
+      });
+      expect(yield* cut("stopped")).toEqual(CutCallCheck.StoppedByRestart());
+      expect(yield* cut("finished", "write_file")).toEqual(CutCallCheck.NotChecked());
+      // A thread whose runs ran commands inline has no record to check them by.
+      expect(
+        yield* cutCallChecker({ background: Option.none() })({
+          runId: run.runId,
+          toolCallId: `${sessionId}:missing`,
+          name: "run_command",
+          arguments: "{}",
+          end: Option.none(),
+        }),
+      ).toEqual(CutCallCheck.NotChecked());
+      expect(yield* Ref.get(executions)).toBe(2);
+    }),
+  );
+
   it.effect("cancel stops active work and restart never resends an interrupted operation", () =>
     Effect.gen(function* () {
       const env = yield* TestEnv;
