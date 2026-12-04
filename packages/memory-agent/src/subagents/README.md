@@ -10,7 +10,7 @@
 
 ## Interface
 
-- `Subagents` — `Context.Service`이며 `Subagents.layer`가 `make`(Effect.gen)로 만든다. 하위 에이전트 도구 묶음과 실행 관리를 제공하고, 의존 서비스는 SqlClient, AppEvents, ActiveProvider, ApiUsage, PermissionClassifier, PermissionReviews, RelayedApprovals, WorkTraceStore, CodeTools, RunStore, SecureRandom.SecureRandom이다.
+- `Subagents` — `Context.Service`이며 `Subagents.layer`가 `make`(Effect.gen)로 만든다. 하위 에이전트 도구 묶음과 실행 관리를 제공하고, 의존 서비스는 SqlClient, AppEvents, ActiveProvider, ApiUsage, PermissionClassifier, PermissionReviews, RelayedApprovals, WorkTraceStore, CodeTools, CutCallChecks, RunStore, SecureRandom.SecureRandom이다.
 - `subagentToolNames` — 부모 쪽 도구 이름 상수 `["run_subagent", "resume_subagent", "get_subagent_reports"] as const`.
 - `subagentInstructions` — 부모 모델에게 위임 규칙(백그라운드 실행, polling 금지, 보고서는 사용자 승인이 아님 등)을 알리는 시스템 프롬프트 문자열.
 - `childInstructions` — `EffectFunction.dual(2)`로 만든 함수. `(name, instructions)`를 받아 자식 에이전트의 자기소개 프롬프트를 만든다.

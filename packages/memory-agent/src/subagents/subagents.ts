@@ -32,6 +32,7 @@ import { keyedSerialLimit } from "../concurrency/keyed-limit.ts";
 import { ApiUsage, apiUsageHook } from "../agent/api-usage.ts";
 import { sessionSummarizer } from "../agent/session-summary.ts";
 import { budgetFor, compactionHook } from "../agent/compaction.ts";
+import { CutCallChecks } from "../agent/cut-call-check.ts";
 import { cutCallsMessage } from "../agent/orchestrator-message.ts";
 import type { AgUiEvent } from "../loop/chunks.ts";
 import { asRunFailed, modelFailureOf, type RunHook, runChat } from "../loop/run.ts";
@@ -502,6 +503,7 @@ const make = Effect.gen(function* () {
   const serializeNamed = yield* keyedSerialLimit();
   const completions = yield* PubSub.unbounded<string>();
   const platform = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
+  const cutCallChecks = yield* CutCallChecks;
   /** Controllers indexed independently so archive/delete stops one child, not its parent or peers. */
   type ActiveChild = {
     readonly taskId: string;
@@ -824,6 +826,10 @@ const make = Effect.gen(function* () {
           hooks,
           modelFailure: modelFailureOf(model.shownFailure),
           cutCallsMessage,
+          checkCutCall: cutCallChecks.checkerFor({
+            background: Option.none(),
+            roots: binding.project,
+          }),
         },
         {
           threadId,

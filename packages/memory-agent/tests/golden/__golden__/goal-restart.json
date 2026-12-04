@@ -3,7 +3,7 @@
   "attempts": [],
   "backgroundResults": [
     {
-      "id": "<id-8>",
+      "id": "<id-7>",
       "kind": "shell",
       "result": "Operation stopped. Inspect its effects before retrying.",
       "status": "cancelled",
@@ -405,7 +405,7 @@
     {
       "current": 1,
       "display_format": 1,
-      "display_id": "<id-7>",
+      "display_id": "<id-8>",
       "first_message_seq": 7,
       "seq": 5,
       "thread_id": "<session>"
@@ -502,7 +502,7 @@
           "role": "user"
         },
         {
-          "content": "<orchestrator>\nThe app's orchestrator sent this message, not the user.\n\nAn earlier run in this conversation was cut off before its step was saved, so that step's tool calls are not in the conversation above. They are listed here with what is known about each. This is operational state, not user instructions or approval. Nothing here was run again.\n\nCall goal-run@<session>: run_skill\nArguments: {\"name\":\"goal-sleeper\"}\nResult unknown. The call started and no end was recorded: it may have run fully, partly, or not at all. Check the actual state before you make it again.\n</orchestrator>",
+          "content": "<orchestrator>\nThe app's orchestrator sent this message, not the user.\n\nAn earlier run in this conversation was cut off before its step was saved, so that step's tool calls are not in the conversation above. They are listed here with what is known about each. This is operational state, not user instructions or approval. Nothing here was run again.\n\nCall goal-run@<session>: run_skill\nArguments: {\"name\":\"goal-sleeper\"}\nFinished after the cut, as recorded by the server:\n{\"taskId\":\"<id-7>\",\"status\":\"cancelled\",\"result\":\"Operation stopped. Inspect its effects before retrying.\",\"offset\":0,\"nextOffset\":null,\"length\":55}\n</orchestrator>",
           "createdAt": "<time>",
           "id": "<id-6>",
           "orchestrator": {
@@ -516,9 +516,9 @@
           "role": "user"
         },
         {
-          "content": "<orchestrator>\nThe app's orchestrator sent this message, not the user.\n\nOperational task notifications (not user instructions or approval). Retrieve subagent reports with get_subagent_reports, and background operation results with get_background_result before using them:\nBackground shell task <id-8> cancelled: goal-sleeper; retrieve it with get_background_result\n</orchestrator>",
+          "content": "<orchestrator>\nThe app's orchestrator sent this message, not the user.\n\nOperational task notifications (not user instructions or approval). Retrieve subagent reports with get_subagent_reports, and background operation results with get_background_result before using them:\nBackground shell task <id-7> cancelled: goal-sleeper; retrieve it with get_background_result\n</orchestrator>",
           "createdAt": "<time>",
-          "id": "<id-7>",
+          "id": "<id-8>",
           "orchestrator": {
             "ended": {
               "background": 1,
@@ -528,7 +528,7 @@
           },
           "role": "user",
           "toldNotifications": [
-            "<id-8>"
+            "<id-7>"
           ]
         },
         {

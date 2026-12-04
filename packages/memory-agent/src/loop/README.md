@@ -9,7 +9,7 @@ run·thread·interrupt 행은 `RunStore`(SqlClient)가 `chat_threads`, `chat_thr
 ## Interface
 
 - `runChat` — `RunSpec<R>`와 `RunInput`으로 run 하나를 돌린다. 진행하면서 행을 저장하는 `Stream<AgUiEvent, never, R | RunStore | SecureRandom.SecureRandom>`를 돌려준다(본체는 `runChatBody`)
-- `RunSpec` — run 설정: `model`(LanguageModel), `source`, `system`, `tools`(`RunTool[]`), `providerTools?`, `hooks`, `modelFailure`, `cutCallsMessage`(앞선 run이 끊긴 step의 호출 `CutCall[]`을 모델에게 알리는 메시지를 만든다. 앱은 `agent/orchestrator-message.ts`의 `cutCallsMessage`를 넣는다)
+- `RunSpec` — run 설정: `model`(LanguageModel), `source`, `system`, `tools`(`RunTool[]`), `providerTools?`, `hooks`, `modelFailure`, `cutCallsMessage`(앞선 run이 끊긴 step의 호출을 서버가 확인한 것과 함께(`CheckedCutCall[]`) 모델에게 알리는 메시지를 만든다. 앱은 `agent/orchestrator-message.ts`의 `cutCallsMessage`를 넣는다), `checkCutCall`(끝을 남기지 못한 끊긴 호출 하나를 기록과 파일을 읽기만 해서 확인해 `CutCallCheck`를 준다. 앱은 `agent/cut-call-check.ts`의 것을 넣는다)
 - `RunInput` — run 입력: `threadId`, `runId`, 호출자가 합친 `conversation`, `resume`(`ResumeEntry[]`), 사용자 취소 시 완료되는 `cancel`
 - `RunHook` — 앱이 run에 붙이는 선택적 훅들. 나열 순서대로 실행된다: `started`, `joining`, `request`, `admit`(gate), `answered`, `usage`, `stepEnded`, `continues`, `ended`
 - `RunScope` — 훅이 받는 run 문맥(`threadId`, `runId`, 페이지로 이벤트를 보내는 `emit`, run을 붙잡지 않는 쓰기를 맡기는 `inBackground`). `inBackground`로 맡긴 쓰기는 맡긴 순서대로 하나씩 돌고, 다음 step은 기다리지 않는다. run은 끝(완료·대기·실패·취소)을 저장하기 전에 모두 기다리고, 실패한 쓰기는 다음 step이나 끝에서 run을 실패시킨다
@@ -20,7 +20,8 @@ run·thread·interrupt 행은 `RunStore`(SqlClient)가 `chat_threads`, `chat_thr
 - `CallResult` / `CallAnswer` / `Admission` / `Run` / `StepCall` — 호출 결과 TaggedEnum(`Returned`/`Failed`/`Refused`/`Waiting`), gate 결정(`Run` 또는 결과), 호출 형태. `Failed`(돌다 실패)와 `Refused`(돌기 전에 거절, `failure.refused`가 참)는 `failure: ToolFailed` 하나를 싣는다
 - `answerResult` — 답한 호출에서 모델이 읽는 값. `Returned`는 그 결과, 나머지는 `failureResult(failure)`(`{ error, cause, detail }`)다
 - `RunStore` — `Context.Service`. `RunStore.layer`는 `make`와 `HistoryPageReader.layer`로 구성된다. thread·run·interrupt 행과 화면 메시지 행을 다룬다(thread, threadSaved, activeRun, saveThread, startRun, endRun, run, lastRun, pendingInterrupts, pendingInterruptsOf, createInterrupts 등). `pendingInterruptsOf(threadIds)`는 여러 thread의 기다리는 interrupt를 한 번에 읽어 `ThreadPendingInterrupt`(`PendingInterrupt`에 `threadId`와 `requestedAt`)로 준다. `threadIds`가 비면 SQL을 돌리지 않는다. `callStarted`는 도구가 돌기 직전의 호출을 `run_tool_calls`에 적고(같은 thread와 호출 id의 줄이 있으면 이 run의 것으로 바꾸고 끝을 지운다), `callEnded`는 그 줄에 끝난 방식(`returned`/`failed`)과 모델이 읽는 결과 글을 적는다(줄이 없으면 아무것도 하지 않는다). `cutCalls(threadId, runId)`는 그 thread의 줄 가운데 다른 run의 것을 시작한 순서로 준다. `saveStep(threadId, messages, toolCallIds)`는 `saveThread`와 그 호출 id들의 줄 삭제를 한 트랜잭션으로 한다
-- `CutCall` — 저장되기 전에 끊긴 step의 호출(`toolCallId`, `name`, `arguments`, `end`). `end`는 끝난 방식과 결과 글이고, 끝을 적지 못했으면 none이다
+- `CutCall` — 저장되기 전에 끊긴 step의 호출(그 호출을 시작한 `runId`, `toolCallId`, `name`, `arguments`, `end`). `end`는 끝난 방식과 결과 글이고, 끝을 적지 못했으면 none이다
+- `CutCallCheck` — 서버가 끝이 없는 끊긴 호출에서 본 것(`NotChecked`, `NotStarted`, `Finished`, `StoppedByRestart`, `FileHasIntended`, `FileUnchanged`, `FileOther`). 파일 확인은 지금 파일이 무엇을 담는지이지 호출이 성공했다는 뜻이 아니다. `CheckedCutCall`은 호출과 그 확인이다
 - `RunEnd` / `finishedRun` — run 종료 상태 TaggedEnum(`Completed`/`Interrupted`/`Failed`/`Aborted`). `finishedRun`은 Completed 또는 Interrupted일 때 true
 - `InterruptAnswer` / `PendingInterrupt` / `InterruptCommitRejected` / `StoredRun` — interrupt 응답(`Resolved`/`Cancelled`), 대기 interrupt, batch commit 거부 에러(`duplicate-interrupt`/`missing-interrupt`/`interrupt-not-pending`), run 레코드
 - `resumeAnswers` / `ResumeEntry` / `ResumeRejected` / `Resumed` — resume batch를 대기 interrupt에 맞춰 검증하고 응답 목록을 만든다. 거부 시 `ResumeRejected`(code: `stale`/`conflict`/`unknown-interrupt`/`invalid-payload`)
@@ -41,7 +42,7 @@ run·thread·interrupt 행은 `RunStore`(SqlClient)가 `chat_threads`, `chat_thr
 - run은 model step과 resume step이 끝날 때마다 대화를 저장한다(`saveStep`, `inBackground`의 순서 있는 쓰기라 답의 snapshot 뒤에 내려온다). 프로세스가 죽어도 잃는 것은 끊긴 step 하나다. 이 저장의 실패는 run을 실패시킨다
 - 모든 gate를 지난 호출은 도구가 돌기 직전에 `run_tool_calls`에 적는다. `arguments`는 모델이 쓴 글이거나 `plan`이 고쳐 쓴 글이다. 적지 못한 호출은 돌리지 않고 `call_not_recorded` Refused로 답한다. `Returned`와 `Failed`는 끝을 적고, 돌기 전에 거절된 `Refused`와 사용자를 기다리는 호출은 줄이 없다. 끝을 적지 못해도 run은 계속한다(경고 로그). 그 줄은 끝이 없는 채로 남는다
 - step의 저장은 그 step이 답한 호출의 줄을 함께 지운다. 그래서 `run_tool_calls`에 남는 것은 저장되지 않은 step의 호출이다. 끊긴 run의 저장(`stoppedAt`)은 끊긴 step 자신의 줄을 지우지 않는다
-- model step은 joining hook보다 먼저 `cutCalls`를 읽는다. 다른 run의 줄이 있으면 `RunSpec.cutCallsMessage`의 메시지 하나를 대화에 넣는다(joining hook이 주는 메시지보다 앞). 서버는 그 호출을 다시 돌리지 않는다. 알린 줄은 그 메시지를 담은 저장(step의 저장이나 `stoppedAt`)이 지운다. step의 저장은 뒤에서 돌므로, run은 알린 호출 id를 기억해 다음 step이 같은 줄을 다시 알리지 않게 한다. 한 thread에는 run이 하나만 돈다는 것이 전제다
+- model step은 joining hook보다 먼저 `cutCalls`를 읽는다. 다른 run의 줄이 있으면 끝이 없는 호출마다 `RunSpec.checkCutCall`로 확인하고(실패하면 경고 로그만 남기고 `NotChecked`) `RunSpec.cutCallsMessage`의 메시지 하나를 대화에 넣는다(joining hook이 주는 메시지보다 앞). 서버는 그 호출을 다시 돌리지 않는다. 알린 줄은 그 메시지를 담은 저장(step의 저장이나 `stoppedAt`)이 지운다. step의 저장은 뒤에서 돌므로, run은 알린 호출 id를 기억해 다음 step이 같은 줄을 다시 알리지 않게 한다. 한 thread에는 run이 하나만 돈다는 것이 전제다
 - 서비스 종료로 멈춘 run(signal이 `abortedByShutdown`)은 끝내지 않고 둔다. 대화와 쓰던 답은 `saveStep`으로 저장하고, `endRun`·`ended`·`RUN_ERROR`는 하지 않는다. run 행은 `running`으로 남고 다음 시작의 `ChatState`가 crash와 같이 정리한다. 사용자 취소는 `aborted`, 그 밖의 interrupt는 `failed`(`server_restarted`)로 끝낸다
 - `InterruptCommitRejected`가 나면 그 batch는 하나도 기록하지 않는다. 기록 전에 모든 응답에 대해 pending 여부를 먼저 확인한다(`checkPending`)
 - `RunError.message`와 `RunSpec.modelFailure` 결과에는 provider의 텍스트를 절대 담지 않는다(사용자에게 보이는 값)

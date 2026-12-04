@@ -143,6 +143,8 @@ const InterruptStatus = Schema.Struct({
 
 /** A tool call of a step that was cut before it was saved, as the thread's next run tells it. */
 export const CutCall = Schema.Struct({
+  /** The run that started the call. */
+  runId: Schema.String,
   toolCallId: Schema.String,
   name: Schema.String,
   /** The arguments as the model wrote them, or as the tool's plan rewrote them. */
@@ -154,9 +156,39 @@ export const CutCall = Schema.Struct({
 });
 export type CutCall = typeof CutCall.Type;
 
+/**
+ * What the server saw of a cut call that left no end, when the next run tells it. It only reads
+ * records and files; it never runs the call again. A file check says what the file holds now, not
+ * that the call succeeded.
+ */
+export type CutCallCheck = Data.TaggedEnum<{
+  /** Nothing the server can check; the call is told as unknown. */
+  NotChecked: {};
+  /** The server has no record of the call starting. */
+  NotStarted: {};
+  /** The call finished after the cut; `result` is what its model would have read. */
+  Finished: { readonly result: string };
+  /** The server restart stopped the call while it ran. */
+  StoppedByRestart: {};
+  /** The file now has the content the call meant to write, or is gone if it meant to delete it. */
+  FileHasIntended: {};
+  /** The file still has its old content. */
+  FileUnchanged: {};
+  /** The file matches neither its old content nor what the call meant to write. */
+  FileOther: {};
+}>;
+export const CutCallCheck = Data.taggedEnum<CutCallCheck>();
+
+/** A cut call with what the server saw of it. */
+export interface CheckedCutCall {
+  readonly call: CutCall;
+  readonly check: CutCallCheck;
+}
+
 /** A `run_tool_calls` row: its outcome and result are written together, or neither is. */
 const CutCallRow = Schema.Union([
   Schema.Struct({
+    run_id: Schema.String,
     tool_call_id: Schema.String,
     name: Schema.String,
     arguments: Schema.String,
@@ -164,6 +196,7 @@ const CutCallRow = Schema.Union([
     result: Schema.String,
   }),
   Schema.Struct({
+    run_id: Schema.String,
     tool_call_id: Schema.String,
     name: Schema.String,
     arguments: Schema.String,
@@ -172,6 +205,7 @@ const CutCallRow = Schema.Union([
   }),
 ]);
 const cutCall = (row: typeof CutCallRow.Type): CutCall => ({
+  runId: row.run_id,
   toolCallId: row.tool_call_id,
   name: row.name,
   arguments: row.arguments,
@@ -376,7 +410,7 @@ const make = Effect.gen(function* () {
     Request: Schema.Struct({ threadId: Schema.String, runId: Schema.String }),
     Result: CutCallRow,
     execute: ({ threadId, runId }) => sql`
-      SELECT tool_call_id, name, arguments, outcome, result FROM run_tool_calls
+      SELECT run_id, tool_call_id, name, arguments, outcome, result FROM run_tool_calls
       WHERE thread_id = ${threadId} AND run_id != ${runId}
       ORDER BY started_at, rowid`,
   });
