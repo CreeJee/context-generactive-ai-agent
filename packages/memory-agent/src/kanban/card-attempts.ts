@@ -112,7 +112,7 @@ export interface CardLadder {
   readonly notes: readonly string[];
 }
 
-/** A card attempt whose queue item ran out of deliveries. */
+/** A card attempt whose queue item the queue dead-lettered. */
 export interface DeadLetteredAttempt extends CardAttemptKey {
   readonly itemId: string;
 }
@@ -178,6 +178,7 @@ const CardRow = Schema.Struct({
 });
 const GoalCardRow = Schema.Struct({ card_id: Schema.String, ...CardRow.fields });
 const NumberRow = Schema.Struct({ value: Schema.NullOr(Schema.Finite) });
+const CardRunRow = Schema.Struct({ run_id: Schema.String, attempt_no: Schema.Int });
 const ChangeRequestRow = Schema.Struct({
   id: Schema.Int,
   card_id: Schema.String,
@@ -465,6 +466,21 @@ const make = Effect.gen(function* () {
           WHERE goal_instance_id = ${goalInstanceId} AND card_id = ${cardId}`.pipe(
         rows(NumberRow),
         Effect.map((found) => (found[0]?.value ?? 0) > 0),
+        Effect.mapError(failed("run")),
+      ),
+
+    /** The agent run the card's latest delivery started, with the attempt it belongs to. */
+    lastRun: (goalInstanceId: string, cardId: string) =>
+      sql`SELECT run_id, attempt_no FROM kanban_card_runs
+          WHERE goal_instance_id = ${goalInstanceId} AND card_id = ${cardId}
+          ORDER BY created_at DESC, rowid DESC LIMIT 1`.pipe(
+        rows(CardRunRow),
+        Effect.map((found) =>
+          Option.map(Option.fromNullishOr(found[0]), (row) => ({
+            runId: row.run_id,
+            attemptNo: row.attempt_no,
+          })),
+        ),
         Effect.mapError(failed("run")),
       ),
 

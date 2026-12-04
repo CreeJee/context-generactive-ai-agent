@@ -5,7 +5,7 @@ import { Result, Function as EffectFunction } from "effect";
 import { isTruthy } from "../truthy.ts";
 import { Array as EffectArray, HashMap, HashSet, DateTime, Predicate } from "effect";
 import { modelFailureOf, runChat, type RunHook } from "../loop/run.ts";
-import { finishedRun, RunStore, type StoredRun } from "../loop/store.ts";
+import { cutOutside, finishedRun, retriedAfter, RunStore, type StoredRun } from "../loop/store.ts";
 import { chatSnapshot } from "../chat-state/snapshot.ts";
 import { projectInstructionsHook } from "./project-instructions.ts";
 import { pageTurns, withPageTurns } from "./page-turns.ts";
@@ -170,7 +170,6 @@ import { createLiveRuns } from "./live-runs.ts";
 import { imageCallArguments, imageMessages, imageResult, imageToolName } from "./image-record.ts";
 import type { ImageMediaAsset } from "../providers/image-media-contracts.ts";
 import { RunCancellations, serviceShutdown } from "../runtime/run-cancellation.ts";
-import { cutFromOutside } from "../runtime/shown-failure.ts";
 import { shownRunErrors } from "./run-errors.ts";
 import { workflowRunBindings } from "../workflow/run-bindings.ts";
 import { RunLogSignals, sqliteRunLog } from "../workflow/durable-stream.ts";
@@ -387,17 +386,6 @@ const boardToolPhases = HashSet.fromIterable<WorkflowPhase>(["chat", "shaping", 
 /** Whether the run ended only because the server restarted under it. */
 const cutByRestart = (run: StoredRun) =>
   run.status === "failed" && run.error?.code === serverRestartedCode;
-
-/** Whether something outside the run cut it off: a restart, or a failure on the way. */
-const cutOutside = (run: StoredRun) => run.status === "failed" && cutFromOutside(run.error?.code);
-
-/**
- * Whether the server runs a run cut off from outside again (decisions.md "끊긴 실행은 사람에게
- * 묻지 않고 이어 간다", 2026-12-04): a run that itself went on with a cut run does so only when it
- * saved a step, so the retries stop where they no longer get anywhere.
- */
-const retriedAfter = (run: StoredRun) =>
-  cutOutside(run) && (!run.continuesCut || run.savedSteps > 0);
 
 /** Refusals of a retry run's start that pass on their own: the retry waits again after them. */
 const retriedLater = (refusal: string) =>

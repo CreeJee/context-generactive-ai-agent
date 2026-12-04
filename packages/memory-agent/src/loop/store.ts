@@ -18,6 +18,7 @@ import {
   SummaryEnd,
 } from "../chat-store/metadata.ts";
 import { interruptContinuationLostCode, type RunStatus } from "../agent/run-state.ts";
+import { cutFromOutside } from "../runtime/shown-failure.ts";
 import {
   StoredInterruptPayload,
   StoredInterruptResponse,
@@ -113,6 +114,20 @@ export interface StoredRun {
   readonly savedSteps: number;
   readonly continuesCut: boolean;
 }
+
+/** Whether something outside the run cut it off: a restart, or a failure on the way. */
+export const cutOutside = (run: StoredRun) =>
+  run.status === "failed" && cutFromOutside(run.error?.code);
+
+/**
+ * Whether the run got somewhere: a run that went on with a cut run did only when it saved a step.
+ * A run that did not is not run again, so the retries stop where they no longer get anywhere
+ * (decisions.md "끊긴 실행은 사람에게 묻지 않고 이어 간다", 2026-12-04).
+ */
+export const madeProgress = (run: StoredRun) => !run.continuesCut || run.savedSteps > 0;
+
+/** Whether the server runs a run cut off from outside again. */
+export const retriedAfter = (run: StoredRun) => cutOutside(run) && madeProgress(run);
 
 const RunRow = Schema.Struct({
   run_id: Schema.String,

@@ -1,4 +1,4 @@
-import { Context, Data, type Effect } from "effect";
+import { Context, Data, type Effect, type Option } from "effect";
 import type { GoalArtifact, GoalOutcome, PlanStep } from "../workflow/workflow.ts";
 import type { OutcomeServed } from "../workflow/outcome-ledger.ts";
 import type { KanbanStorageFailed } from "./card-attempts.ts";
@@ -28,6 +28,11 @@ export interface CardAgentRun {
    * starting over. Files written earlier are already there and are not written again blindly.
    */
   readonly continuation: boolean;
+  /**
+   * The agent run the card's latest delivery started. `redelivered`: it was this attempt's own
+   * earlier delivery, which a restart cut off.
+   */
+  readonly previousRun: Option.Option<{ readonly runId: string; readonly redelivered: boolean }>;
   /** Changes the orchestrator applied to the card since its last run, for the agent to follow. */
   readonly notes: readonly string[];
   /** Names a new agent conversation; it changes when the card is reassigned. */
