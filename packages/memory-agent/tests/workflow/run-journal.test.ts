@@ -130,6 +130,47 @@ testAgent()("workflow run bindings", (it) => {
     }),
   );
 
+  it.effect("a run this process bound holds back another start until its run ends", () =>
+    Effect.gen(function* () {
+      const session = yield* withGoal();
+      const bindings = yield* workflowRunBindings;
+      const revision = yield* latestRevision(session);
+      const first = `${session}:first`;
+      const second = `${session}:second`;
+      // The first start is bound but its run has not begun yet.
+      boundRun(yield* bindings.bind(session, first, revision));
+      expect(yield* bindings.bind(session, second, revision)).toEqual(
+        Admission.refused({ reason: "run_in_progress" }),
+      );
+      yield* finishRun(session, first, "running");
+      expect(yield* bindings.bind(session, second, revision)).toEqual(
+        Admission.refused({ reason: "run_in_progress" }),
+      );
+      yield* sqlRun("UPDATE chat_runs SET status = 'failed' WHERE run_id = ?", first);
+      expect(Admission.$is("bound")(yield* bindings.bind(session, second, revision))).toBe(true);
+    }),
+  );
+
+  it.effect("a binding an earlier process left without a run does not hold the session", () =>
+    Effect.gen(function* () {
+      const session = yield* withGoal();
+      const revision = yield* latestRevision(session);
+      const bindings = yield* workflowRunBindings;
+      // An earlier process bound this run and stopped before the run began.
+      yield* sqlRun(
+        `INSERT INTO workflow_run_bindings
+          (run_id, session_id, goal_instance_id, goal_version, plan_version, workflow_revision_id, created_at)
+          SELECT ?, session_id, goal_instance_id, goal_version, plan_version, id, '2000-01-01T00:00:00.000Z'
+          FROM workflow_state_revisions WHERE id = ?`,
+        `${session}:left`,
+        revision,
+      );
+      expect(
+        Admission.$is("bound")(yield* bindings.bind(session, `${session}:next`, revision)),
+      ).toBe(true);
+    }),
+  );
+
   it.effect(
     "another session can neither adopt a run ID nor be assembled into a forged binding",
     () =>

@@ -41,6 +41,7 @@ export const GoalExecutionErrorReason = Schema.TaggedUnion({
       "workflow_changed",
       "run_id_conflict",
       "approval_pending",
+      "run_in_progress",
       "owner_mismatch",
     ]),
   },

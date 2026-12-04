@@ -39,7 +39,7 @@
 - `endCutRunLogs` — 시작 때 재시작이 끊은 run 로그를 닫고, 보존 시간이 지난 로그의 항목을 지운다
 - `RunLogSignals` — 로그에 쓴 run id를 알려 로그 끝의 reader를 깨우는 서비스
 - `executionSubjects` / `ExecutionSubject` — owner workflow 실행이 속한 session과 Goal 실행의 bound run을 앱 표(`workflow_execution_subjects`)에 기록한다. 앱 조회는 엔진 payload 대신 이 표를 읽는다
-- `workflowRunBindings` / `RunBinding` / `Admission` / `toolOperationSql` / `endedWithKnownEffectsSql` — run 바인딩 admission과 카드가 읽는 SQL 조각. admission은 같은 대화의 다른 run이 승인을 기다리면 `approval_pending`으로 거절한다. 결과 모르는 run은 거절하지 않는다
+- `workflowRunBindings` / `RunBinding` / `Admission` / `toolOperationSql` / `endedWithKnownEffectsSql` — run 바인딩 admission과 카드가 읽는 SQL 조각. admission은 같은 대화의 다른 run이 승인을 기다리면 `approval_pending`으로, 이 프로세스가 묶었는데 run이 아직 시작하지 않았거나 run이 돌고 있으면 `run_in_progress`로 거절한다. 이전 프로세스가 묶고 시작하지 못한 run은 막지 않는다. 결과 모르는 run은 거절하지 않는다
 - `revisionStateSql` / `currentStatesSql` — revision 행에서 워크플로 상태 JSON을 만드는 SQL 조각과, 세션의 현재 revision을 붙인 표(`state-rows.ts`)
 - `toolLedger` — tool 부수효과 ledger
 - `planSchedule` / `PlanSchedule` / `planDependencyIssues` / `validatePlanDependencies` / `PlanDependenciesRejected` / `notStartedStatus` — Plan 의존성 검증과 실행 가능 step 스케줄

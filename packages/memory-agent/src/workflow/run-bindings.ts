@@ -14,7 +14,12 @@ export type RunBinding = {
 export type Admission = Data.TaggedEnum<{
   bound: { readonly binding: RunBinding };
   refused: {
-    readonly reason: "legacy_unbound" | "workflow_changed" | "run_id_conflict" | "approval_pending";
+    readonly reason:
+      | "legacy_unbound"
+      | "workflow_changed"
+      | "run_id_conflict"
+      | "approval_pending"
+      | "run_in_progress";
   };
 }>;
 export const Admission = Data.taggedEnum<Admission>();
@@ -54,6 +59,8 @@ export const endedWithKnownEffectsSql = (
 /** A central-owner-only durable claim; it cannot authorize a worker or a tool on its own. */
 export const workflowRunBindings = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  // Bindings made from now on are this process's own.
+  const startedAt = DateTime.formatIso(yield* DateTime.now);
   const identity = SqlSchema.findOneOption({
     Request: Schema.String,
     Result: Schema.Struct({ goal_instance_id: Schema.String }),
@@ -82,6 +89,17 @@ export const workflowRunBindings = Effect.gen(function* () {
     WHERE b.session_id = ${sessionId} AND r.status = 'interrupted' AND r.run_id <> ${resumeRunId}
       AND EXISTS (SELECT 1 FROM chat_interrupts i WHERE i.run_id = r.run_id AND i.status = 'pending')
     LIMIT 1`;
+  /**
+   * Another run of the session is starting or running: a binding this process made that has no
+   * run yet, or a run still going. The resumed run is not "another". A binding an earlier process
+   * left without a run never started and never will, so it does not hold the session.
+   */
+  const inProgress = (sessionId: string, resumeRunId: string) => sql<{ readonly run_id: string }>`
+    SELECT b.run_id FROM workflow_run_bindings b
+    LEFT JOIN chat_runs r ON r.run_id = b.run_id
+    WHERE b.session_id = ${sessionId} AND b.run_id <> ${resumeRunId}
+      AND (r.status = 'running' OR (r.run_id IS NULL AND b.created_at >= ${startedAt}))
+    LIMIT 1`;
 
   const bind = (
     sessionId: string,
@@ -106,6 +124,8 @@ export const workflowRunBindings = Effect.gen(function* () {
           return Admission.refused({ reason: "run_id_conflict" });
         if ((yield* awaitingApproval(sessionId, resumeRunId ?? "")).length > 0)
           return Admission.refused({ reason: "approval_pending" });
+        if ((yield* inProgress(sessionId, resumeRunId ?? "")).length > 0)
+          return Admission.refused({ reason: "run_in_progress" });
         const at = DateTime.formatIso(yield* DateTime.now);
         yield* Effect.when(
           sql`
@@ -129,6 +149,11 @@ export const workflowRunBindings = Effect.gen(function* () {
     );
   return {
     bind,
+    /** The run of the session that holds it, other than `resumeRunId`; see `inProgress`. */
+    inProgress: (sessionId: string, resumeRunId = "") =>
+      Effect.map(inProgress(sessionId, resumeRunId), (rows) =>
+        Option.fromNullishOr(rows[0]?.run_id),
+      ),
     preview: (sessionId: string, runId: string, revisionId: number) =>
       bind(sessionId, runId, revisionId, undefined, "preview"),
   };

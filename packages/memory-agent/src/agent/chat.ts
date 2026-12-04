@@ -1792,6 +1792,12 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         );
         if (isTruthy(awaitingApproval) && awaitingApproval.run_id !== runId)
           return refused({ error: "approval_pending" });
+        // Another start of this session got its binding first, or its run still goes.
+        const otherStart = Option.getOrUndefined(
+          yield* runBindings.inProgress(sessionId, resumeRunId),
+        );
+        if (isTruthy(otherStart) && otherStart !== runId)
+          return refused({ error: "run_in_progress" });
         // Run IDs are globally unique in chat_runs. Reject another session's ID before
         // appending its user node or passing the collision to createOrResume.
         const previousRun = Option.getOrUndefined(yield* runStore.run(runId));

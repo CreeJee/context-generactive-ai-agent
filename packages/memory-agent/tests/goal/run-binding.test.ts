@@ -62,7 +62,7 @@ const latestRevision = (session: string) =>
     );
   });
 
-type Refusal = "approval-pending" | "foreign-session" | "changed-goal";
+type Refusal = "approval-pending" | "starting" | "foreign-session" | "changed-goal";
 
 /**
  * Pre-bind a run directly through the owner, then name the chat request that admission must
@@ -89,6 +89,9 @@ const refusedRequest = Effect.fnUntraced(function* (refusal: Refusal, session: s
         reserved,
         session,
       );
+      return { session, runId: `${session}:bypass` };
+    case "starting":
+      // The reserved run is bound in this process and its run has not begun yet.
       return { session, runId: `${session}:bypass` };
     case "foreign-session":
       return { session: yield* freshSession, runId: reserved };
@@ -139,6 +142,7 @@ testAgent({ testProvider: { delayedTurnGate: slowTurn.waitFor } })(
 
     it.effect.each([
       { refusal: "approval-pending", error: "approval_pending" },
+      { refusal: "starting", error: "run_in_progress" },
       { refusal: "foreign-session", error: "run_id_conflict" },
       { refusal: "changed-goal", error: "workflow_changed" },
     ] as const)("admission refuses $refusal before persisting a user turn", ({ refusal, error }) =>
@@ -149,7 +153,7 @@ testAgent({ testProvider: { delayedTurnGate: slowTurn.waitFor } })(
         expect(yield* count("chat_runs WHERE run_id = ?", target.runId)).toEqual({ n: 0 });
         // Only the reserved run, bound beforehand, has a binding.
         expect(yield* count("workflow_run_bindings WHERE run_id = ?", target.runId)).toEqual({
-          n: refusal === "approval-pending" ? 0 : 1,
+          n: refusal === "approval-pending" || refusal === "starting" ? 0 : 1,
         });
         expect(
           yield* count(

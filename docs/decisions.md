@@ -6441,7 +6441,10 @@
     작업(`owner_effect_uncertain`)을 이유로 거절하지 않는다. 확인 판(`uncertainRuns`), 그 API, 운영자 읽기
     복구를 읽던 코드도 없앴다. 재시작에 끊긴 Goal run은 결과를 알든 모르든 언제나 `retrying`으로 이어 간다.
   - 남은 거절: 같은 대화의 다른 run이 승인을 기다리면 새 요청을 `approval_pending`으로 받지 않는다. 쓴 run id를
-    다시 보내면 `run_id_conflict`다. 새 Goal 요청은 같은 대화의 다른 run이 돌거나 승인을 기다리면
+    다시 보내면 `run_id_conflict`다. 같은 대화에 이 서버 프로세스가 묶었는데 아직 run 행이 없는 run, 또는
+    `running`인 run이 있으면 Goal run의 시작과 채팅 요청을 `run_in_progress`로 받지 않는다. 두 시작(사용자의
+    요청과 자동 후속)이 겨룰 때 진 쪽이 사용자 글과 실행 기록을 남기지 않게 한다. 이전 프로세스가 묶고 run을
+    시작하지 못한 binding은 막지 않는다(binding의 `created_at`이 프로세스 시작 시각보다 앞선다). 새 Goal 요청은 같은 대화의 다른 run이 돌거나 승인을 기다리면
     `run_active`로 거절한다(`runIds`에 그 run). 새 Goal 요청을 낸 run 자신이 끝나지 않았으면 그 요청은 지금처럼
     `rejected{run_outcome_uncertain}`으로 정산한다. 이것은 원장이 아니라 요청한 run의 상태를 보는 것이다.
   - 원장 표(`owner_rpc_operations`)와 `workflow_uncertain_acknowledgements`, `owner_read_recoveries` 표는
