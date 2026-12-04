@@ -1,6 +1,23 @@
-import { Button as ButtonPrimitive } from "@base-ui/react/button";
 import { cva, type VariantProps } from "class-variance-authority";
+import * as React from "react";
 import { cn } from "cn";
+
+import { type ButtonActionDetails } from "@ui-sdk/core/button";
+import { Button as ButtonPrimitive } from "@ui-sdk/react/button";
+
+import "./dom-globals.ts";
+
+/**
+ * ui-sdk's Button reports how it was pressed as a second onClick argument. Consumers of this
+ * wrapper call `onClick?.(event)` with one argument, so `details` stays optional here; the
+ * primitive accepts the narrower handler unchanged.
+ */
+type ButtonProps = Omit<React.ComponentProps<typeof ButtonPrimitive>, "onClick"> & {
+  onClick?: (event: React.MouseEvent<HTMLElement>, details?: ButtonActionDetails) => void;
+};
+
+/** A caller may rename the part's data-slot; a ui-sdk part keeps its own, so a custom one is re-applied on the rendered element. */
+type Slot = { "data-slot"?: string };
 
 const buttonVariants = cva(
   "group/button inline-flex shrink-0 items-center justify-center rounded-md border border-transparent bg-clip-padding text-xs/relaxed font-medium whitespace-nowrap transition-all outline-none select-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30 active:not-aria-[haspopup]:translate-y-px disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-2 aria-invalid:ring-destructive/20 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
@@ -46,12 +63,20 @@ function Button({
   variant = "default",
   size = "default",
   ...props
-}: ButtonPrimitive.Props & VariantProps<typeof buttonVariants>) {
+}: ButtonProps & Slot & VariantProps<typeof buttonVariants>) {
+  const { "data-slot": dataSlot, ...rest } = props;
   return (
     <ButtonPrimitive
       data-slot="button"
       className={cn(buttonVariants({ variant, size, className }))}
-      {...props}
+      // SAFETY: rest is the caller's button-element props with data-slot taken out, and every
+      // remaining key exists on the primitive's element props.
+      {...(rest as React.ComponentProps<typeof ButtonPrimitive>)}
+      render={
+        dataSlot === undefined
+          ? undefined
+          : (partProps) => <button {...partProps} data-slot={dataSlot} />
+      }
     />
   );
 }
