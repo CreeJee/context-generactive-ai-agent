@@ -680,6 +680,22 @@ testAgent()("new Goal transition across reopening", (it) => {
     }),
   );
 
+  it.effect("a request an earlier version rejected for an uncertain effect still reads", () =>
+    Effect.gen(function* () {
+      const env = yield* TestEnv;
+      const f = yield* env.use(withInvokingRun());
+      yield* f.request();
+      yield* sqlRun(
+        `UPDATE workflow_new_goal_requests SET status = 'rejected', reason = 'owner_effect_uncertain'
+          WHERE run_id = ?`,
+        f.invoking,
+      );
+      expect(yield* f.settle()).toEqual(
+        NewGoalSettlement.rejected({ reason: "owner_effect_uncertain" }),
+      );
+    }),
+  );
+
   it.effect(
     "restart recovers an unfinished run without silently applying its accepted intent",
     () =>

@@ -204,6 +204,15 @@ export class NewGoalTransitionRefused extends Schema.TaggedError<
 }) {}
 
 /**
+ * A refusal a settled new Goal request holds: every current reason, and `owner_effect_uncertain`,
+ * which earlier versions stored and nothing makes any more.
+ */
+const StoredNewGoalRefusal = Schema.Literals([
+  ...NewGoalTransitionRefused.fields.reason.literals,
+  "owner_effect_uncertain",
+]);
+
+/**
  * Task statuses that still hold a new Goal back: the task runs, waits, or can still be resumed.
  * A failed or cancelled task has ended, so it no longer does.
  */
@@ -222,7 +231,7 @@ export type NewGoalSettlement = Data.TaggedEnum<{
   none: {};
   accepted: {};
   applied: { readonly goalInstanceId: string | null };
-  rejected: { readonly reason: NewGoalTransitionRefused["reason"] | null };
+  rejected: { readonly reason: typeof StoredNewGoalRefusal.Type | null };
 }>;
 export const NewGoalSettlement = Data.taggedEnum<NewGoalSettlement>();
 
@@ -415,7 +424,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
         payload_json: Schema.String,
         source_revision_id: Schema.Finite,
         status: Schema.Literals(["accepted", "applied", "rejected"]),
-        reason: Schema.NullOr(NewGoalTransitionRefused.fields.reason),
+        reason: Schema.NullOr(StoredNewGoalRefusal),
         applied_goal_instance_id: Schema.NullOr(Schema.String),
       }),
       execute: (runId) => sql`SELECT session_id, payload_json, source_revision_id, status, reason,
