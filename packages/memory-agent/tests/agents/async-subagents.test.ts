@@ -620,10 +620,15 @@ testAgent({ testProvider })("asynchronous subagents", (it) => {
       ).toBe(1);
       // The child's held turn from before the restart and the continued attempt's.
       yield* turns.release("nap cut parent", 2);
-      const followUp = yield* followedUp(sessionId);
+      // The server goes on with the cut turn too, so the child's end reaches the parent in that
+      // run or in a follow-up after it.
       yield* until(
-        Effect.map(runningRuns(sessionId), (running) => followUp() && running === 0),
-        "the parent's follow-up after the continued child ends",
+        Effect.zipWith(
+          runningRuns(sessionId),
+          deliveredCompletions(sessionId),
+          (running, delivered) => running === 0 && delivered === 1,
+        ),
+        "the parent to be told the continued child's end",
       );
     }),
   );

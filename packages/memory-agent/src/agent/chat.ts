@@ -3237,9 +3237,10 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
     });
     /**
      * Which waiting reason the next automatic run answers. The board's attention goes first: its
-     * loop waits on the planner's answer. The ends of tasks the conversation started that wake it
-     * come next, on a board or not. A conversation a restart cut off goes on with its user's
-     * request last. Only one runs; its end wakes the session again for the other.
+     * loop waits on the planner's answer. A conversation a restart cut off goes on with its user's
+     * request next: its run also tells the ends of tasks waiting for it, and once another run ends
+     * the cut run is no longer the last. The ends of tasks the conversation started that wake it
+     * come last, on a board or not. Only one runs; its end wakes the session again for the other.
      */
     const nextAutomatic = Effect.gen(function* () {
       // The board's loop executes the Plan, so the planner runs only when the loop needs it, and
@@ -3251,13 +3252,13 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         (yield* relayed.pending(sessionId)).length === 0
       )
         return Option.some(AutomaticRun.board({ calls }));
+      if (yield* continuesFrom(sessionId, yield* lastRun(sessionId)))
+        return Option.some(AutomaticRun.restarted());
       if (
         (yield* notifications.wakes(sessionId)) &&
         (yield* runStore.pendingInterrupts(sessionId)).length === 0
       )
         return Option.some(AutomaticRun.notifications());
-      if (yield* continuesFrom(sessionId, yield* lastRun(sessionId)))
-        return Option.some(AutomaticRun.restarted());
       return Option.none<AutomaticRun>();
     });
     const run = (followupRunId: string) =>
@@ -3286,12 +3287,13 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
             return;
           // Never resume approval waits, cancelled runs, or failed parent turns automatically. A Goal
           // run a restart cut off before it ran any tool continues its Plan. Any other run a restart
-          // cut off still wakes its conversation for what waits on it, as a finished run does.
+          // cut off still wakes its conversation for what waits on it, as a finished run does,
+          // unless its execution waits on something else, such as a blocker the user resolves.
           const restarted = last.status !== "completed";
-          const retrying = WorkflowExecutionState.isAnyOf(["retrying"])(
-            yield* execution.get(sessionId),
-          );
-          if (restarted && !retrying && !cutByRestart(last)) return;
+          const executionState = yield* execution.get(sessionId);
+          const retrying = WorkflowExecutionState.isAnyOf(["retrying"])(executionState);
+          const idle = WorkflowExecutionState.isAnyOf(["idle"])(executionState);
+          if (restarted && !retrying && !(cutByRestart(last) && idle)) return;
           const reconciled = yield* workflows.reconcile(sessionId);
           // The project's permission mode says who approves a ready Plan. In `ask` the user does, from
           // the page. In `auto` and `full` the owner does once the user answered the Goal: the run
