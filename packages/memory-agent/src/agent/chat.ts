@@ -5,7 +5,7 @@ import { Result, Function as EffectFunction } from "effect";
 import { isTruthy } from "../truthy.ts";
 import { Array as EffectArray, HashMap, HashSet, DateTime, Predicate } from "effect";
 import { modelFailureOf, runChat, type RunHook } from "../loop/run.ts";
-import { finishedRun, RunStore } from "../loop/store.ts";
+import { finishedRun, RunStore, type StoredRun } from "../loop/store.ts";
 import { chatSnapshot } from "../chat-state/snapshot.ts";
 import { projectInstructionsHook } from "./project-instructions.ts";
 import { pageTurns, withPageTurns } from "./page-turns.ts";
@@ -146,6 +146,7 @@ import {
   noTaskNotifications,
   notificationLines,
   orchestratorMessage,
+  restartedFollowupPrompt,
   telling,
   toldIds,
   toldIn,
@@ -392,6 +393,10 @@ const afterRunBudget = 200;
  */
 const boardToolPhases = HashSet.fromIterable<WorkflowPhase>(["chat", "shaping", "running"]);
 
+/** Whether the run ended only because the server restarted under it. */
+const cutByRestart = (run: StoredRun) =>
+  run.status === "failed" && run.error?.code === serverRestartedCode;
+
 /** A board's call a run tells its model: the notification's id and the reasons it carries. */
 export interface WaitingBoardCall {
   readonly id: string;
@@ -404,6 +409,8 @@ type InternalFollowup = Data.TaggedEnum<{
   queued: {};
   /** The kanban loop needs the model's judgement on the board. */
   kanban: { readonly calls: ReadonlyArray<WaitingBoardCall> };
+  /** A restart cut the conversation's last run off; the model goes on with the user's request. */
+  restarted: {};
 }>;
 const InternalFollowup = Data.taggedEnum<InternalFollowup>();
 
@@ -423,16 +430,18 @@ interface RunSetting {
   /** Why an automatic run started, if it did. */
   readonly kanbanFollowup: Data.TaggedEnum.Value<InternalFollowup, "kanban"> | null;
   readonly notificationFollowup: boolean;
+  readonly restartedFollowup: boolean;
 }
 
 /**
  * What a session's next automatic run answers. Each has its own receiver: the board's loop asks the
- * planner about its cards, and the conversation hears that tasks it started ended. They are never
- * merged into one run.
+ * planner about its cards, the conversation hears that tasks it started ended, and a conversation
+ * a restart cut off goes on with its user's request. They are never merged into one run.
  */
 type AutomaticRun = Data.TaggedEnum<{
   board: { readonly calls: ReadonlyArray<WaitingBoardCall> };
   notifications: {};
+  restarted: {};
 }>;
 const AutomaticRun = Data.taggedEnum<AutomaticRun>();
 
@@ -781,6 +790,28 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
     );
   /** The session's newest run, or null before its first. */
   const lastRun = (sessionId: string) => Effect.map(runStore.lastRun(sessionId), Option.getOrNull);
+  /**
+   * The last run of each conversation this start cut off, by session. A conversation leaves it once
+   * its continuation is tried or the user cancels, so the server continues it at most once.
+   */
+  const toContinue = yield* Ref.make(
+    HashMap.fromIterable(
+      Iterable.map(chatState.restartedRuns, ({ sessionId, runId }) => [sessionId, runId] as const),
+    ),
+  );
+  /**
+   * Whether the server continues the conversation from `last`, its newest run: the run this start
+   * cut off, outside a Goal, in a conversation that does not hold its notifications.
+   */
+  const continuesFrom = (sessionId: string, last: StoredRun | null) =>
+    Effect.gen(function* () {
+      const cut = Option.exists(
+        HashMap.get(yield* Ref.get(toContinue), sessionId),
+        (runId) => runId === last?.runId,
+      );
+      if (!cut || (yield* workTrace.parentNotificationsHeld(sessionId))) return false;
+      return WorkflowExecutionState.isAnyOf(["idle"])(yield* execution.get(sessionId));
+    });
   /** Refuses while Work Trace is off, or while the settings that say so cannot be read. */
   const traceShown = workTraceExposed.pipe(
     Effect.filterOrFail(EffectFunction.identity, () => ({ error: "work_trace_disabled" }) as const),
@@ -1299,6 +1330,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
       reportSource,
       kanbanFollowup,
       notificationFollowup,
+      restartedFollowup,
     }: RunSetting,
     skillset: Omit<SkillToolset, "tools">,
     delegationInstructions: string | null,
@@ -1360,6 +1392,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
             "This is an automatic task completion follow-up, not a new user request or approval. It may instead follow a message another conversation left. Review operational notifications, retrieve subagent reports with get_subagent_reports and background operation results with get_background_result, and briefly update the user if useful. Do not repeat the original dispatch merely because it appears in the history.",
           ]
         : []),
+      ...(restartedFollowup ? [restartedFollowupPrompt] : []),
     ];
     // A run the user started gets them before its first model call instead, in a message of
     // their own (`Subagents.toolsFor`), so its system prompt stays the same.
@@ -1385,7 +1418,8 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
             crypto.uuidV7(),
             orchestratorMessage(
               {
-                next: kanbanFollowup !== null ? "board" : "results",
+                next:
+                  kanbanFollowup !== null ? "board" : restartedFollowup ? "restarted" : "results",
                 ended: endedTasks(parentNotifications),
               },
               [...texts, ...(toldLines.length === 0 ? [] : [toldLines.join("\n")])],
@@ -1702,6 +1736,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
      */
     start: (request: ChatRequest, sessionId: string, internalFollowup: InternalFollowup | null) => {
       const notificationFollowup = InternalFollowup.$is("notification")(internalFollowup);
+      const restartedFollowup = InternalFollowup.$is("restarted")(internalFollowup);
       const kanbanFollowup = InternalFollowup.$is("kanban")(internalFollowup)
         ? internalFollowup
         : null;
@@ -2091,13 +2126,18 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         const cancellation = yield* cancellations.allocate(serviceShutdown);
         yield* Ref.set(cancellationToRelease, cancellation.cancel);
         const abortController = cancellation.controller;
-        if (notificationFollowup || kanbanFollowup !== null) {
+        if (notificationFollowup || kanbanFollowup !== null || restartedFollowup) {
           const current = yield* sessions.get(sessionId);
           const last = yield* lastRun(sessionId);
+          // A run the restart cut off wakes for its notifications as a finished one does. Only
+          // such a run is continued.
+          const ready =
+            isTruthy(last) &&
+            (cutByRestart(last) || (!restartedFollowup && last.status === "completed"));
           if (
             current.archivedAt !== null ||
             (yield* workTrace.parentNotificationsHeld(sessionId)) ||
-            last?.status !== "completed"
+            !ready
           )
             return refused({ error: "notification_followup_deferred" });
         }
@@ -2129,7 +2169,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         const runStarted = Effect.gen(function* () {
           yield* Effect.when(
             execution.start(sessionId, runId, workflow, turn !== null),
-            Effect.succeed(!notificationFollowup && kanbanFollowup === null),
+            Effect.succeed(!notificationFollowup && kanbanFollowup === null && !restartedFollowup),
           );
           yield* Effect.when(
             workTrace.resumeParentNotifications(sessionId),
@@ -2273,6 +2313,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           injectImageProviderTool,
           kanbanFollowup,
           notificationFollowup,
+          restartedFollowup,
         });
         // Children get the same tools and rules, never more, and no subagent tools of their own.
         // Their approval-gated calls wait on the page instead of pausing this run (R18).
@@ -2578,6 +2619,8 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         const pendingExecution = WorkflowExecutionState.isAnyOf(["ready"])(
           yield* execution.get(sessionId),
         );
+        // A cancel stops a continuation the restart left waiting too.
+        yield* Ref.update(toContinue, HashMap.remove(sessionId));
         yield* execution.stop(sessionId);
         yield* cancelProviderRetries(sessionId);
         yield* events.publishSession(sessionId, "run-state");
@@ -2889,6 +2932,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         const state: SessionRunState = {
           running: isTruthy(live) ? { runId: live.runId } : null,
           lastRun: last && { runId: last.runId, status: last.status, error: last.error ?? null },
+          continuing: yield* continuesFrom(sessionId, last),
           context: contextView({
             usedTokens: usage?.inputTokens ?? null,
             windowTokens: window.tokens,
@@ -3193,8 +3237,10 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
     });
     /**
      * Which waiting reason the next automatic run answers. The board's attention goes first: its
-     * loop waits on the planner's answer. The ends of tasks the conversation started that wake it
-     * come next, on a board or not. Only one runs; its end wakes the session again for the other.
+     * loop waits on the planner's answer. A conversation a restart cut off goes on with its user's
+     * request next: its run also tells the ends of tasks waiting for it, and once another run ends
+     * the cut run is no longer the last. The ends of tasks the conversation started that wake it
+     * come last, on a board or not. Only one runs; its end wakes the session again for the other.
      */
     const nextAutomatic = Effect.gen(function* () {
       // The board's loop executes the Plan, so the planner runs only when the loop needs it, and
@@ -3206,6 +3252,8 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         (yield* relayed.pending(sessionId)).length === 0
       )
         return Option.some(AutomaticRun.board({ calls }));
+      if (yield* continuesFrom(sessionId, yield* lastRun(sessionId)))
+        return Option.some(AutomaticRun.restarted());
       if (
         (yield* notifications.wakes(sessionId)) &&
         (yield* runStore.pendingInterrupts(sessionId)).length === 0
@@ -3237,14 +3285,15 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         const automatic = Effect.gen(function* () {
           if ((yield* workTrace.parentNotificationsHeld(sessionId)) || session.agent !== null)
             return;
-          // Never resume approval waits, cancelled runs, or failed parent turns automatically, except
-          // a run a restart cut off before it ran any tool.
+          // Never resume approval waits, cancelled runs, or failed parent turns automatically. A Goal
+          // run a restart cut off before it ran any tool continues its Plan. Any other run a restart
+          // cut off still wakes its conversation for what waits on it, as a finished run does,
+          // unless its execution waits on something else, such as a blocker the user resolves.
           const restarted = last.status !== "completed";
-          if (
-            restarted &&
-            !WorkflowExecutionState.isAnyOf(["retrying"])(yield* execution.get(sessionId))
-          )
-            return;
+          const executionState = yield* execution.get(sessionId);
+          const retrying = WorkflowExecutionState.isAnyOf(["retrying"])(executionState);
+          const idle = WorkflowExecutionState.isAnyOf(["idle"])(executionState);
+          if (restarted && !retrying && !(cutByRestart(last) && idle)) return;
           const reconciled = yield* workflows.reconcile(sessionId);
           // The project's permission mode says who approves a ready Plan. In `ask` the user does, from
           // the page. In `auto` and `full` the owner does once the user answered the Goal: the run
@@ -3267,8 +3316,9 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
                 )
               : reconciled;
           // An executing Plan without a board moves onto one; one that cannot start waits as a
-          // blocker the user sees, never for the chat to execute it.
-          if (executesPlan(workflow)) {
+          // blocker the user sees, never for the chat to execute it. A cut run outside a retrying
+          // Goal leaves its execution as the restart left it.
+          if ((!restarted || retrying) && executesPlan(workflow)) {
             const refused = yield* startBoard(sessionId);
             if (Option.isSome(refused)) {
               yield* execution.blockPending(sessionId, last.runId, approvalBlocker(refused.value));
@@ -3276,8 +3326,8 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
               return;
             }
           }
-          // A run a restart cut off continues only through its Plan's board, above.
-          if (restarted) return;
+          // A retrying Goal run continues only through its Plan's board, above.
+          if (restarted && retrying) return;
           yield* Option.match(yield* nextAutomatic, {
             onNone: () => Effect.void,
             onSome: AutomaticRun.$match({
@@ -3299,6 +3349,19 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
                 }),
               notifications: () =>
                 Effect.flatMap(send(followupRunId, InternalFollowup.notification()), drain),
+              // Tried once: a run that cannot start leaves the user to send the request again,
+              // and the page then tells the restart instead of the continuation.
+              restarted: () =>
+                Ref.update(toContinue, HashMap.remove(sessionId)).pipe(
+                  Effect.andThen(send(followupRunId, InternalFollowup.restarted())),
+                  Effect.tap((started) =>
+                    Effect.when(
+                      events.publishSession(sessionId, "run-state"),
+                      Effect.succeed(Result.isFailure(started)),
+                    ),
+                  ),
+                  Effect.flatMap(drain),
+                ),
             }),
           });
         });
@@ -3421,6 +3484,12 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
       ),
     { discard: true },
   );
+  // A conversation outside a Goal whose last run this start cut off goes on in a new run. Its
+  // first model step is told the cut tool calls; none of them runs again. The wakeup only queues
+  // the conversation, so startup does not wait for it.
+  yield* Effect.forEach(chatState.restartedRuns, ({ sessionId }) => wakeNotifications(sessionId), {
+    discard: true,
+  });
   /**
    * The binding a conversation's children continue on after a restart: what its run would give
    * them now. None for a conversation that runs no children of its own: archived, with an
@@ -3448,6 +3517,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
       injectImageProviderTool: false,
       kanbanFollowup: null,
       notificationFollowup: false,
+      restartedFollowup: false,
     });
     return Option.some({ ...child, abortSignal: cancellation.controller.signal });
   });

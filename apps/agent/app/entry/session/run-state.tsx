@@ -81,6 +81,18 @@ export function RunNoticeView({
         </Alert>
       );
     },
+    continuing: () => (
+      <Alert>
+        <AlertTitle>
+          <Trans>마지막 답변이 끝나지 않았습니다</Trans>
+        </AlertTitle>
+        <AlertDescription>
+          <Trans>
+            답변 중에 서버가 다시 시작됐습니다. 끊긴 자리부터 새 실행으로 이어서 진행합니다.
+          </Trans>
+        </AlertDescription>
+      </Alert>
+    ),
     failed: ({ detail, code }) => (
       <Alert variant="destructive">
         <AlertTitle>

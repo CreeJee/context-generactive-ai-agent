@@ -116,6 +116,11 @@ export const SessionRunState = Schema.Struct({
       ),
     }),
   ),
+  /**
+   * The last run was cut off by this server start, and the server goes on with the conversation's
+   * request in a new run by itself.
+   */
+  continuing: Schema.optionalKey(Schema.Boolean),
   context: ContextView,
   /** Durable Goal/Plan phase and artifacts for this conversation. */
   workflow: WorkflowState,

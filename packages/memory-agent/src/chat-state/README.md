@@ -6,7 +6,7 @@
 
 ## Interface
 
-- `ChatState` — Context.Service(`memory-agent/chat-state/chat-state/ChatState`), `ChatState.layer`. 시작 시 누락 스레드 복원·화면 메시지 준비·재시작 정리를 하고 `prepare(sessionId)`를 제공한다. SqlClient, Nodes, Attachments가 필요하다.
+- `ChatState` — Context.Service(`memory-agent/chat-state/chat-state/ChatState`), `ChatState.layer`. 시작 시 누락 스레드 복원·화면 메시지 준비·재시작 정리를 하고 `prepare(sessionId)`와 `restartedRuns`(이번 시작에서 끊긴 대화의 마지막 run, 서버가 이어 갈 것)를 제공한다. SqlClient, Nodes, Attachments가 필요하다.
 - `displayMessages` — `Effect` (SqlClient 필요). `{ isCurrent(threadId), rewrite(threadId, messages, from), prepare(threadId?) }`를 돌려준다.
   - `isCurrent`: 저장된 thread의 화면 메시지가 지금 transcript의 것인지(`display_format`이 현재 판이고 `display_revision`이 `revision`과 같은지).
   - `rewrite`: 메시지 `from`이 든 화면 메시지부터 다시 쓰고 최신으로 표시한다. `from`이 0이면 모두 다시 만든다. 호출자 트랜잭션 안에서 부른다.
@@ -54,7 +54,7 @@
 - 화면 메시지의 메시지 구간은 다음 화면 메시지의 `first_message_seq` 전까지다. 화면 메시지 순번(`seq`)은 0부터 빈틈없이 이어진다.
 - 리더는 모델 메시지 JSON을 파싱하지 않는다. 화면 메시지의 메시지 디코드는 `snapshot.ts`(`StoredShownMessages`)가 맡는다.
 - `chatSnapshot`에서 `not-ready`일 때 한 번도 저장되지 않은 스레드는 빈 메시지를 돌려준다. 저장된 스레드면 `HistoryPageUnavailable{not-ready}`로 실패한다. `unknown-cursor`는 빈 메시지를 돌려준다.
-- `ChatState.make`의 시작 순서: 누락 스레드 materialize 트랜잭션, 화면 메시지 `prepare()`, 재시작 run/인터럽트 정리 트랜잭션.
+- `ChatState.make`의 시작 순서: 누락 스레드 materialize 트랜잭션, 화면 메시지 `prepare()`, 재시작 run/인터럽트 정리 트랜잭션. 정리 트랜잭션은 바꾸기 전에 서버가 이어 갈 대화를 고른다: 마지막 run이 `running`/`interrupted`이고, 위쪽 대화이며, 외부 에이전트 대화와 보관된 대화가 아니고, 그 run을 Goal이 묶지 않은 대화다(`AgentChat`이 시작 끝에 깨운다).
 
 ## Side Effects
 

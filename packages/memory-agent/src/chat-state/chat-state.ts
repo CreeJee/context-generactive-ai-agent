@@ -10,6 +10,13 @@ import { endCutRunLogs } from "../workflow/durable-stream.ts";
 import { displayMessages } from "./display-messages.ts";
 
 const MissingThread = Schema.Struct({ id: Schema.String });
+const RestartedRunRow = Schema.Struct({ session_id: Schema.String, run_id: Schema.String });
+
+/** A conversation's last run, cut off by this start, that the server continues in a new run. */
+export interface RestartedRun {
+  readonly sessionId: string;
+  readonly runId: string;
+}
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -82,31 +89,51 @@ const make = Effect.gen(function* () {
   const display = yield* displayMessages;
   yield* display.prepare();
 
+  /**
+   * The conversations whose last run the restart cuts: top-level ones the app's model answers, not
+   * archived, with a run no Goal bound. A subagent's thread is continued by its own recovery, and a
+   * Goal's run by its execution.
+   */
+  const cutConversations = SqlSchema.findAll({
+    Request: Schema.Void,
+    Result: RestartedRunRow,
+    execute: () => sql`
+      SELECT r.thread_id AS session_id, r.run_id FROM chat_runs r
+      JOIN sessions s ON s.id = r.thread_id
+        AND s.parent_session_id IS NULL AND s.agent IS NULL AND s.archived_at IS NULL
+      WHERE r.status IN ('running', 'interrupted')
+        AND r.run_id = (
+          SELECT l.run_id FROM chat_runs l WHERE l.thread_id = r.thread_id
+          ORDER BY l.started_at DESC, l.run_id DESC LIMIT 1
+        )
+        AND NOT EXISTS (SELECT 1 FROM workflow_run_bindings b WHERE b.run_id = r.run_id)
+      ORDER BY r.thread_id`,
+  });
+
   // One process owns the database, so running and approval-interrupted runs belonged to the old
   // process after a restart. The provider continuation they depended on is gone: leaving their
   // interrupts pending makes a reloaded page offer an approval that can only fail. Retire the
-  // interrupts and runs together, then let the user decide whether to send the request again (R10).
+  // interrupts and runs together. A conversation of its own whose last run was cut, outside a Goal,
+  // is continued by the server in a new run (R10); the user decides about any other.
   // The delivery logs those runs left open end with them.
   const restartedAt = yield* Clock.currentTimeMillis;
-  yield* sql.withTransaction(
-    Effect.all(
-      [
-        sql`
+  const [restarted] = yield* sql.withTransaction(
+    Effect.all([
+      cutConversations(),
+      sql`
         UPDATE chat_interrupts
         SET status = 'cancelled', resolved_at = ${restartedAt}
         WHERE status = 'pending' AND run_id IN (
           SELECT run_id FROM chat_runs WHERE status IN ('running', 'interrupted')
         )`,
-        sql`
+      sql`
         UPDATE chat_runs
         SET status = 'failed', finished_at = ${restartedAt},
             error = ${serverRestartedMessage},
             error_code = ${serverRestartedCode}
         WHERE status IN ('running', 'interrupted')`,
-        endCutRunLogs,
-      ],
-      { discard: true },
-    ),
+      endCutRunLogs,
+    ]),
   );
 
   /** Imports may create sessions after this service's startup migration has already run. */
@@ -125,6 +152,14 @@ const make = Effect.gen(function* () {
   return {
     /** Makes the session's thread and its pages before they are read. */
     prepare,
+    /**
+     * The conversations this start cut off, one per conversation: its last run, which was running
+     * or waiting for approval, outside a Goal.
+     */
+    restartedRuns: restarted.map((row): RestartedRun => ({
+      sessionId: row.session_id,
+      runId: row.run_id,
+    })),
   };
 });
 

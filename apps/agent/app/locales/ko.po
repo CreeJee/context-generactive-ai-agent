@@ -1726,6 +1726,10 @@ msgid "끄면 이미지를 보낼 수 없습니다. 이미지가 있던 대화�
 msgstr "끄면 이미지를 보낼 수 없습니다. 이미지가 있던 대화는 글 메모로 이어 보냅니다."
 
 #: app/entry/chat/message.tsx
+msgid "끊긴 답변 이어서 진행"
+msgstr "끊긴 답변 이어서 진행"
+
+#: app/entry/chat/message.tsx
 msgid "끊긴 도구 호출 {cutCalls}개 알림"
 msgstr "끊긴 도구 호출 {cutCalls}개 알림"
 
@@ -2039,6 +2043,10 @@ msgstr "답변 멈추기"
 #: app/entry/navigation/sidebar.tsx
 msgid "답변 중"
 msgstr "답변 중"
+
+#: app/entry/session/run-state.tsx
+msgid "답변 중에 서버가 다시 시작됐습니다. 끊긴 자리부터 새 실행으로 이어서 진행합니다."
+msgstr "답변 중에 서버가 다시 시작됐습니다. 끊긴 자리부터 새 실행으로 이어서 진행합니다."
 
 #. {resumeAt} is the local time the new run starts
 #: app/entry/session/run-state.tsx

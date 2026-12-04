@@ -724,6 +724,7 @@ const nextLabels = {
   plan: msg`Plan 이어서 진행`,
   board: msg`칸반 보드 확인`,
   run: msg`진행 중인 작업에 알림`,
+  restarted: msg`끊긴 답변 이어서 진행`,
 } satisfies Record<OrchestratorMessage["note"]["next"], MessageDescriptor>;
 
 /**
