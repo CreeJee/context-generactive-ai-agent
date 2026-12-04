@@ -97,6 +97,7 @@ const AttemptRow = Schema.Struct({
 const RecoveryRow = Schema.Struct({
   id: Schema.String,
   task_id: Schema.String,
+  chat_run_id: Schema.String,
   project_id: Schema.String,
   origin_session_id: Schema.NullOr(Schema.String),
   agent_id: Schema.NullOr(Schema.String),
@@ -266,6 +267,8 @@ export interface RecoveredAttempt {
   readonly sessionId: string;
   readonly taskId: string;
   readonly attemptId: string;
+  /** The attempt's model run, whose record says whether it got anywhere. */
+  readonly chatRunId: string;
   readonly failure: AttemptFailure;
 }
 /** What the parent is told of a subagent the restart cut off. */
@@ -633,7 +636,7 @@ const make = Effect.gen(function* () {
   const recoveredAttempts = yield* Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
     const attempts = yield* decodeRecoveryRows(
-      yield* sql`SELECT a.id, a.task_id, t.project_id, t.origin_session_id, t.agent_id,
+      yield* sql`SELECT a.id, a.task_id, a.chat_run_id, t.project_id, t.origin_session_id, t.agent_id,
           t.parent_run_id, t.delivery
         FROM agent_run_attempts a JOIN work_tasks t ON t.id = a.task_id
         WHERE a.status IN ('queued', 'running', 'waiting', 'blocked')
@@ -695,6 +698,7 @@ const make = Effect.gen(function* () {
             sessionId,
             taskId: row.task_id,
             attemptId: row.id,
+            chatRunId: row.chat_run_id,
             failure,
           }),
         );

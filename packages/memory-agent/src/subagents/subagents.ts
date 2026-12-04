@@ -16,6 +16,7 @@ import {
   DateTime,
   Context,
   Deferred,
+  Duration,
   Effect,
   FiberMap,
   FileSystem,
@@ -24,6 +25,7 @@ import {
   Option,
   Path,
   PubSub,
+  Random,
   Ref,
   Schedule,
   Schema,
@@ -38,7 +40,7 @@ import { cutCallsMessage } from "../agent/orchestrator-message.ts";
 import type { AgUiEvent } from "../loop/chunks.ts";
 import { asRunFailed, modelFailureOf, type RunHook, runChat } from "../loop/run.ts";
 import { answerResult, CallResult } from "../loop/scheduler.ts";
-import { RunStore } from "../loop/store.ts";
+import { madeProgress, retriedAfter, RunStore } from "../loop/store.ts";
 import { optionalProperty } from "../optional-property.ts";
 import { ActiveProvider } from "../providers/active-provider.ts";
 import type { ModelSelection } from "../providers/contracts.ts";
@@ -63,11 +65,15 @@ import {
 } from "../work-trace/contracts.ts";
 import {
   ResumeClaim,
+  restartedSubagentSummary,
+  restartNotificationId,
   WorkTraceRejected,
   WorkTraceStore,
   type AttemptHandle,
+  type RecoveredAttempt,
   type ResumeContext,
 } from "../work-trace/store.ts";
+import { providerRetryLimits } from "../workflow/provider-retry.ts";
 import type { SubagentStatus, SubagentView } from "./subagent-state.ts";
 import { AppEvents } from "../events/app-events.ts";
 import { childRunTools } from "./role.ts";
@@ -342,13 +348,27 @@ const childRunText = (run: ChildRun, messageId: string, delta: string): ChildRun
 /**
  * How an attempt of a child starts. `continuesCut`: the server opened it by itself to go on with
  * an attempt cut off from outside, and its run is marked so (decisions.md "끊긴 실행은 사람에게
- * 묻지 않고 이어 간다").
+ * 묻지 않고 이어 간다"). `delay`: how long it waits, queued, before its run starts.
  */
 interface ChildStart {
   readonly continuesCut: boolean;
+  readonly delay: Duration.Duration;
 }
-const firstStart: ChildStart = { continuesCut: false };
-const cutStart: ChildStart = { continuesCut: true };
+const firstStart: ChildStart = { continuesCut: false, delay: Duration.zero };
+
+/** What cut an attempt the server goes on with: a restart, or a cause outside on the way. */
+type CutBy = "restart" | "failure";
+/** What the trace and the parent read when going on with a cut attempt does not happen. */
+const cutContinuation = {
+  restart: {
+    notStarted: "Subagent not continued after a server restart",
+    blocked: "Continuing after a server restart could not start",
+  },
+  failure: {
+    notStarted: "Subagent not run again after a provider failure",
+    blocked: "Running again after a provider failure could not start",
+  },
+} satisfies Record<CutBy, { readonly notStarted: string; readonly blocked: string }>;
 
 /** The `RUN_ERROR` codes a child's report names; any other is a model run error. */
 const ChildFailureCode = Schema.Literals([repeatedToolCallCode, contextLimitExceededCode]);
@@ -936,6 +956,13 @@ const make = Effect.gen(function* () {
               onNone: () => "completed" as const,
               onSome: () => "failed" as const,
             });
+      // A cause outside the run cut a chat's child off and the run got somewhere: the task runs
+      // again by itself after a short wait, and the parent hears only how that ends. A board
+      // decides on its own children.
+      const runsAgain =
+        status === "failed" &&
+        !isBoardRun(binding.runId) &&
+        Option.exists(yield* runStore.run(handle.chatRunId), retriedAfter);
       yield* status === "interrupted"
         ? Effect.void
         : trace
@@ -946,10 +973,16 @@ const make = Effect.gen(function* () {
               attemptEnds[status].event,
               attemptEnds[status].summary,
               Option.getOrNull(Option.map(ran.failure, (reason) => ({ reason }))),
-              notifyParentImmediately,
+              notifyParentImmediately || runsAgain,
               optionalProperty("messageId", Option.getOrUndefined(answerMessageId)),
             )
-            .pipe(Effect.andThen(finish(status, answer, failureCode, row.id)));
+            .pipe(
+              Effect.andThen(
+                runsAgain
+                  ? continueCut(binding, { taskId: handle.taskId, attemptId: handle.id }, "failure")
+                  : finish(status, answer, failureCode, row.id),
+              ),
+            );
       yield* events.publishSession(binding.sessionId, "subagents");
       return {
         status,
@@ -1046,7 +1079,11 @@ const make = Effect.gen(function* () {
         else controller.signal.addEventListener("abort", abort, { once: true });
         return Effect.sync(() => controller.signal.removeEventListener("abort", abort));
       });
-      const job = Effect.raceFirst(serializeNamed(row.id, work), cancelled).pipe(
+      // A retry waits its turn first, then its delay, so a stop in the wait cancels it queued.
+      const job = Effect.raceFirst(
+        serializeNamed(row.id, Effect.andThen(Effect.sleep(start.delay), work)),
+        cancelled,
+      ).pipe(
         // A child still queued when the service shuts down is left for the next start too.
         Effect.onInterrupt(() => Effect.sync(() => controller.abort(serviceShutdown))),
         Effect.ensuring(
@@ -1255,6 +1292,7 @@ const make = Effect.gen(function* () {
   const startClaimed = Effect.fnUntraced(function* (
     binding: SubagentBinding,
     claim: Data.TaggedEnum.Value<ResumeClaim, "started">,
+    start: ChildStart,
   ) {
     const existing = yield* byId(binding.sessionId, claim.agentId);
     yield* Option.match(existing, {
@@ -1272,65 +1310,98 @@ const make = Effect.gen(function* () {
       onSome: (known) =>
         startAgain(known.instructions, binding.runId, claim.context.originalRequest, known.id).pipe(
           Effect.flatMap((row) =>
-            launch(binding, row, retryMessage(claim.context), claim.handle, cutStart),
+            launch(binding, row, retryMessage(claim.context), claim.handle, start),
           ),
         ),
     });
   });
 
   /**
-   * Continues a chat's task the restart cut off, as a new attempt of the same child in its own
-   * thread. No one is asked first: the child is told which calls may have run.
+   * Goes on with a chat's task something outside cut off, as a new attempt of the same child in
+   * its own thread. No one is asked first: the child is told which calls may have run. After a
+   * failure on the way the attempt waits, queued, before it runs; a restart in the wait cuts it
+   * off before its run started, so the next start goes on with it again.
    */
-  const continueAfterRestart = (
+  const continueCut = (
     binding: SubagentBinding,
     { taskId, attemptId }: { readonly taskId: string; readonly attemptId: string },
-  ) =>
-    trace
-      .claimResume({
+    by: CutBy,
+  ): Effect.Effect<
+    void,
+    SqlError.SqlError | Schema.SchemaError | WorkTraceRejected | SubagentOperationFailed
+  > =>
+    Effect.gen(function* () {
+      const factor = 1 + ((yield* Random.next) * 2 - 1) * providerRetryLimits.jitter;
+      const start: ChildStart = {
+        continuesCut: true,
+        delay:
+          by === "failure"
+            ? Duration.millis(Math.round(providerRetryLimits.initialDelayMs * factor))
+            : Duration.zero,
+      };
+      const claim = yield* trace.claimResume({
         sessionId: binding.sessionId,
         taskId,
         expectedAttemptId: attemptId,
         parentRunId: binding.runId,
-        parentToolCallId: `restart:${attemptId}`,
-      })
-      .pipe(
-        Effect.flatMap((claim) =>
-          ResumeClaim.$match(claim, {
-            // A claimed attempt that cannot start ends failed, so the task is free to retry and
-            // the parent hears it. A shutdown leaves it for the next start.
-            started: (started) =>
-              startClaimed(binding, started).pipe(
-                Effect.catchCauseIf(Predicate.not(Cause.hasInterrupts), () =>
-                  trace
-                    .transitionAttempt(
-                      started.handle,
-                      binding.sessionId,
-                      "failed",
-                      "attempt_failed",
-                      "Subagent not continued after a server restart",
-                      { reason: AttemptFailureReason.cases.AgentCrashed.make({}) },
-                      false,
-                    )
-                    .pipe(Effect.catch(logFailure("subagent_restart_failure_not_recorded"))),
-                ),
+        parentToolCallId: `${by}:${attemptId}`,
+      });
+      yield* ResumeClaim.$match(claim, {
+        // A claimed attempt that cannot start ends failed, so the task is free to retry and
+        // the parent hears it. A shutdown leaves it for the next start.
+        started: (started) =>
+          startClaimed(binding, started, start).pipe(
+            Effect.catchCauseIf(Predicate.not(Cause.hasInterrupts), () =>
+              trace
+                .transitionAttempt(
+                  started.handle,
+                  binding.sessionId,
+                  "failed",
+                  "attempt_failed",
+                  cutContinuation[by].notStarted,
+                  { reason: AttemptFailureReason.cases.AgentCrashed.make({}) },
+                  false,
+                )
+                .pipe(Effect.catch(logFailure("subagent_restart_failure_not_recorded"))),
+            ),
+          ),
+        // Someone else continued it first, or the conversation was archived: nothing to tell.
+        blocked: ({ reason }) =>
+          HashSet.has(continuedElsewhere, reason)
+            ? Effect.void
+            : Effect.asVoid(
+                trace.notifyParent({
+                  taskId,
+                  kind: "resume_blocked",
+                  summary: `${cutContinuation[by].blocked}: ${reason}`,
+                  idempotencyKey: `${by}:${attemptId}:blocked`,
+                  payload: { reason },
+                }),
               ),
-            // Someone else continued it first, or the conversation was archived: nothing to tell.
-            blocked: ({ reason }) =>
-              HashSet.has(continuedElsewhere, reason)
-                ? Effect.void
-                : Effect.asVoid(
-                    trace.notifyParent({
-                      taskId,
-                      kind: "resume_blocked",
-                      summary: `Continuing after a server restart could not start: ${reason}`,
-                      idempotencyKey: `restart:${attemptId}:blocked`,
-                      payload: { reason },
-                    }),
-                  ),
-          }),
-        ),
-      );
+      });
+    });
+
+  /**
+   * Continues a chat's task the restart cut off, unless the attempt went on with a cut one and
+   * its run saved no step: then the parent hears it stopped, as it does of a child that is not
+   * continued (decisions.md "끊긴 실행은 사람에게 묻지 않고 이어 간다"). An attempt whose run never
+   * started is continued.
+   */
+  const continueAfterRestart = (binding: SubagentBinding, attempt: RecoveredAttempt) =>
+    Effect.gen(function* () {
+      const run = yield* runStore.run(attempt.chatRunId);
+      yield* Option.match(run, { onNone: () => true, onSome: madeProgress })
+        ? continueCut(binding, attempt, "restart")
+        : Effect.asVoid(
+            trace.notifyParent({
+              taskId: attempt.taskId,
+              kind: "interrupted",
+              summary: restartedSubagentSummary,
+              idempotencyKey: restartNotificationId(attempt.attemptId),
+              payload: { attemptId: attempt.attemptId, failure: attempt.failure },
+            }),
+          );
+    });
 
   const attemptState = (sessionId: string, taskId: string, attemptId: string) =>
     trace.taskDetail(sessionId, taskId).pipe(
