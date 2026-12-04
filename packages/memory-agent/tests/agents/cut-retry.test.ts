@@ -3,6 +3,10 @@ import { AiError } from "effect/ai";
 import type { ScriptedInvocation, ScriptedTurn } from "memory-agent/testing";
 import { expect } from "vite-plus/test";
 import { AgentChat } from "../../src/agent/chat.ts";
+import { Sessions } from "../../src/sessions/sessions.ts";
+import { CardAttempts } from "../../src/kanban/card-attempts.ts";
+import { goalInput } from "../../src/testing/kanban.ts";
+import { Workflows } from "../../src/workflow/workflow.ts";
 import { isTruthy } from "../../src/truthy.ts";
 import { messageText } from "../../src/agent/compaction.ts";
 import { selectTestModel } from "../support/provider.ts";
@@ -32,6 +36,7 @@ const scripts = HashMap.fromIterable<string, ReadonlyArray<ScriptedTurn>>(
     "login lost": [loginLost, answered],
     "outage before a new question": [outage, answered, answered],
     "outage across a restart": [outage, answered],
+    "outage with a board call waiting": [outage, answered, answered],
   }),
 );
 
@@ -94,6 +99,41 @@ const settled = (sessionId: string, count: number) =>
     ),
     `${count} ended runs`,
   );
+
+/**
+ * A new conversation whose Goal runs as a kanban board, with a call of the board waiting for its
+ * planner. The board's loop is not started, so the call stays as the test stored it.
+ */
+const boardCallWaiting = Effect.gen(function* () {
+  const { project } = yield* TestEnv;
+  yield* current(selectTestModel());
+  return yield* current(
+    Effect.gen(function* () {
+      const session = yield* (yield* Sessions).create(project.id);
+      const workflows = yield* Workflows;
+      yield* workflows.move(session.id, "goal");
+      yield* workflows.updateGoal(session.id, goalInput);
+      const goalInstanceId = Option.getOrThrow(
+        Option.fromNullishOr(yield* workflows.goalInstanceId(session.id)),
+      );
+      const attempts = yield* CardAttempts;
+      yield* attempts.registerGoal({
+        goalInstanceId,
+        projectRoot: project.root,
+        mode: "sequential",
+        goalVersion: 1,
+      });
+      yield* attempts.recordPlanner(
+        { goalInstanceId, sessionId: session.id },
+        { rounds: 0, met: 0, situation: "s-1" },
+        Option.some(["outcomes_open"]),
+      );
+      return session.id;
+    }),
+  );
+});
+
+const BoardCallRow = Schema.Struct({ delivered_run_id: Schema.NullOr(Schema.String) });
 
 // Some tests restart the agent, so services are read through `current`.
 testAgent({ testProvider: { responder } })("retry of a run cut from outside", (it) => {
@@ -166,6 +206,38 @@ testAgent({ testProvider: { responder } })("retry of a run cut from outside", (i
         { status: "completed", continues_cut: 0 },
       ]);
       expect(yield* retries(sessionId)).toEqual([]);
+    }),
+  );
+
+  it.effect("a board call waiting does not keep a cut run from running again", () =>
+    Effect.gen(function* () {
+      const sessionId = yield* boardCallWaiting;
+      yield* send(sessionId, "outage with a board call waiting");
+      yield* settled(sessionId, 3);
+      const runs = yield* runsOf(sessionId);
+      expect(runs).toMatchObject([
+        { status: "failed", error_code: "provider_failed", continues_cut: 0 },
+        { status: "completed", continues_cut: 1 },
+        { status: "completed", continues_cut: 0 },
+      ]);
+      // The board's call waits for the retry run and goes to the run after it.
+      const [call] = yield* Effect.flatMap(
+        sqlAll(
+          `SELECT delivered_run_id FROM orchestrator_notifications
+           WHERE session_id = ? AND sender = 'board'`,
+          sessionId,
+        ),
+        Schema.decodeUnknownEffect(Schema.Array(BoardCallRow)),
+      );
+      const [, retryRun, boardRun] = yield* Effect.flatMap(
+        sqlAll(
+          "SELECT run_id FROM chat_runs WHERE thread_id = ? ORDER BY started_at, rowid",
+          sessionId,
+        ),
+        Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ run_id: Schema.String }))),
+      );
+      expect(call?.delivered_run_id).toBe(boardRun?.run_id);
+      expect(call?.delivered_run_id).not.toBe(retryRun?.run_id);
     }),
   );
 

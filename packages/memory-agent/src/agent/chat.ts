@@ -3251,13 +3251,18 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
       );
     });
     /**
-     * Which waiting reason the next automatic run answers. The board's attention goes first: its
-     * loop waits on the planner's answer. A conversation a restart cut off goes on with its user's
-     * request next: its run also tells the ends of tasks waiting for it, and once another run ends
-     * the cut run is no longer the last. The ends of tasks the conversation started that wake it
-     * come last, on a board or not. Only one runs; its end wakes the session again for the other.
+     * Which waiting reason the next automatic run answers. A run a failure on the way cut off runs
+     * again first: no other automatic run starts after a failed run, and once another run ends the
+     * cut run is no longer the last. The board's attention goes next: its loop waits on the
+     * planner's answer. A conversation a restart cut off goes on with its user's request next: its
+     * run also tells the ends of tasks waiting for it. The ends of tasks the conversation started
+     * that wake it come last, on a board or not. Only one runs; its end wakes the session again for
+     * the other.
      */
     const nextAutomatic = Effect.gen(function* () {
+      const last = yield* lastRun(sessionId);
+      if (yield* retriesFrom(sessionId, last))
+        return Option.some(AutomaticRun.cut({ by: "failure" }));
       // The board's loop executes the Plan, so the planner runs only when the loop needs it, and
       // not past a message waiting in the queue or an approval waiting for the user.
       const calls = yield* untoldBoardCalls;
@@ -3267,11 +3272,8 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         (yield* relayed.pending(sessionId)).length === 0
       )
         return Option.some(AutomaticRun.board({ calls }));
-      const last = yield* lastRun(sessionId);
       if (yield* continuesFrom(sessionId, last))
         return Option.some(AutomaticRun.cut({ by: "restart" }));
-      if (yield* retriesFrom(sessionId, last))
-        return Option.some(AutomaticRun.cut({ by: "failure" }));
       if (
         (yield* notifications.wakes(sessionId)) &&
         (yield* runStore.pendingInterrupts(sessionId)).length === 0
