@@ -5,7 +5,7 @@ import { Result, Function as EffectFunction } from "effect";
 import { isTruthy } from "../truthy.ts";
 import { Array as EffectArray, HashMap, HashSet, DateTime, Predicate } from "effect";
 import { modelFailureOf, runChat, type RunHook } from "../loop/run.ts";
-import { finishedRun, RunStore } from "../loop/store.ts";
+import { finishedRun, RunStore, type StoredRun } from "../loop/store.ts";
 import { chatSnapshot } from "../chat-state/snapshot.ts";
 import { projectInstructionsHook } from "./project-instructions.ts";
 import { pageTurns, withPageTurns } from "./page-turns.ts";
@@ -391,6 +391,10 @@ const afterRunBudget = 200;
  * leaves the cards' work to the board.
  */
 const boardToolPhases = HashSet.fromIterable<WorkflowPhase>(["chat", "shaping", "running"]);
+
+/** Whether the run ended only because the server restarted under it. */
+const cutByRestart = (run: StoredRun) =>
+  run.status === "failed" && run.error?.code === serverRestartedCode;
 
 /** A board's call a run tells its model: the notification's id and the reasons it carries. */
 export interface WaitingBoardCall {
@@ -2094,10 +2098,12 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         if (notificationFollowup || kanbanFollowup !== null) {
           const current = yield* sessions.get(sessionId);
           const last = yield* lastRun(sessionId);
+          // A run the restart cut off wakes for its notifications as a finished one does.
           if (
             current.archivedAt !== null ||
             (yield* workTrace.parentNotificationsHeld(sessionId)) ||
-            last?.status !== "completed"
+            !isTruthy(last) ||
+            (last.status !== "completed" && !cutByRestart(last))
           )
             return refused({ error: "notification_followup_deferred" });
         }
@@ -3237,14 +3243,14 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         const automatic = Effect.gen(function* () {
           if ((yield* workTrace.parentNotificationsHeld(sessionId)) || session.agent !== null)
             return;
-          // Never resume approval waits, cancelled runs, or failed parent turns automatically, except
-          // a run a restart cut off before it ran any tool.
+          // Never resume approval waits, cancelled runs, or failed parent turns automatically. A Goal
+          // run a restart cut off before it ran any tool continues its Plan. Any other run a restart
+          // cut off still wakes its conversation for what waits on it, as a finished run does.
           const restarted = last.status !== "completed";
-          if (
-            restarted &&
-            !WorkflowExecutionState.isAnyOf(["retrying"])(yield* execution.get(sessionId))
-          )
-            return;
+          const retrying = WorkflowExecutionState.isAnyOf(["retrying"])(
+            yield* execution.get(sessionId),
+          );
+          if (restarted && !retrying && !cutByRestart(last)) return;
           const reconciled = yield* workflows.reconcile(sessionId);
           // The project's permission mode says who approves a ready Plan. In `ask` the user does, from
           // the page. In `auto` and `full` the owner does once the user answered the Goal: the run
@@ -3267,8 +3273,9 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
                 )
               : reconciled;
           // An executing Plan without a board moves onto one; one that cannot start waits as a
-          // blocker the user sees, never for the chat to execute it.
-          if (executesPlan(workflow)) {
+          // blocker the user sees, never for the chat to execute it. A cut run outside a retrying
+          // Goal leaves its execution as the restart left it.
+          if ((!restarted || retrying) && executesPlan(workflow)) {
             const refused = yield* startBoard(sessionId);
             if (Option.isSome(refused)) {
               yield* execution.blockPending(sessionId, last.runId, approvalBlocker(refused.value));
@@ -3276,8 +3283,8 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
               return;
             }
           }
-          // A run a restart cut off continues only through its Plan's board, above.
-          if (restarted) return;
+          // A retrying Goal run continues only through its Plan's board, above.
+          if (restarted && retrying) return;
           yield* Option.match(yield* nextAutomatic, {
             onNone: () => Effect.void,
             onSome: AutomaticRun.$match({

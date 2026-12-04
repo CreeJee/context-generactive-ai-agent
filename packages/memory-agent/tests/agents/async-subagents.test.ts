@@ -598,6 +598,36 @@ testAgent({ testProvider })("asynchronous subagents", (it) => {
     }),
   );
 
+  it.effect("a child continued after a restart wakes the parent whose turn the restart cut", () =>
+    Effect.gen(function* () {
+      const env = yield* TestEnv;
+      const { sessionId, turns } = yield* parentSession;
+      yield* receiptFrom(
+        yield* send(sessionId, 'call run_subagent {"task":"nap cut parent dispatch only"}'),
+      );
+      // The parent's turn was still running when the server went down.
+      yield* sqlRun(
+        "UPDATE chat_runs SET status = 'running', finished_at = NULL WHERE thread_id = ?",
+        sessionId,
+      );
+      yield* env.reopen;
+      expect(
+        yield* count(
+          `SELECT count(*) AS count FROM chat_runs
+           WHERE thread_id = ? AND status = 'failed' AND error_code = 'server_restarted'`,
+          sessionId,
+        ),
+      ).toBe(1);
+      // The child's held turn from before the restart and the continued attempt's.
+      yield* turns.release("nap cut parent", 2);
+      const followUp = yield* followedUp(sessionId);
+      yield* until(
+        Effect.map(runningRuns(sessionId), (running) => followUp() && running === 0),
+        "the parent's follow-up after the continued child ends",
+      );
+    }),
+  );
+
   it.effect(
     "service disposal leaves background children cut off, and the next start continues them",
     () =>
