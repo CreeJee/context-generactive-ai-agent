@@ -51,7 +51,14 @@ import {
   type StepCall,
   stepScheduler,
 } from "./scheduler.ts";
-import { type CutCall, InterruptAnswer, RunEnd, RunStore } from "./store.ts";
+import {
+  type CheckedCutCall,
+  type CutCall,
+  CutCallCheck,
+  InterruptAnswer,
+  RunEnd,
+  RunStore,
+} from "./store.ts";
 
 /**
  * One chat run on Effect AI (docs/effect-ai-migration.md step 4): model steps until the model stops
@@ -189,8 +196,13 @@ export interface RunSpec<R> {
   readonly modelFailure: (error: AiError.AiError | Schema.SchemaError) => RunFailed;
   /** The message that tells the model the tool calls of a step an earlier run was cut in. */
   readonly cutCallsMessage: (
-    calls: ReadonlyArray<CutCall>,
+    calls: ReadonlyArray<CheckedCutCall>,
   ) => (id: string) => Effect.Effect<StoredMessage>;
+  /**
+   * What the server can see of a cut call that left no end, by reading records and files only. A
+   * failed check leaves the call told as unknown.
+   */
+  readonly checkCutCall: (call: CutCall) => Effect.Effect<CutCallCheck, Cause.YieldableError>;
 }
 
 /** What a run is for. */
@@ -856,6 +868,23 @@ const runAccepted = Effect.fnUntraced(function* <R>(
     Effect.mapError(asRunFailed),
   );
 
+  /** A cut call with what the server sees of it; a call with a recorded end needs no check. */
+  const checkedCutCall = (call: CutCall): Effect.Effect<CheckedCutCall> =>
+    Option.match(call.end, {
+      onSome: () => Effect.succeed<CutCallCheck>(CutCallCheck.NotChecked()),
+      onNone: () =>
+        spec
+          .checkCutCall(call)
+          .pipe(
+            Effect.catch((error) =>
+              Effect.as(
+                Effect.logWarning("A cut tool call could not be checked", error),
+                CutCallCheck.NotChecked(),
+              ),
+            ),
+          ),
+    }).pipe(Effect.map((check) => ({ call, check })));
+
   /** One model step: its events streamed, its calls run, its message and results kept. */
   const modelStep = Effect.fnUntraced(
     function* (before: ReadonlyArray<StoredMessage>) {
@@ -875,7 +904,12 @@ const runAccepted = Effect.fnUntraced(function* <R>(
       const cutMessage = yield* Arr.match(cut, {
         onEmpty: () => Effect.succeed<ReadonlyArray<StoredMessage>>([]),
         onNonEmpty: (calls) =>
-          Effect.map(Effect.flatMap(crypto.uuidV7(), spec.cutCallsMessage(calls)), Arr.of),
+          Effect.forEach(calls, checkedCutCall).pipe(
+            Effect.flatMap((checked) =>
+              Effect.flatMap(crypto.uuidV7(), spec.cutCallsMessage(checked)),
+            ),
+            Effect.map(Arr.of),
+          ),
       });
       const joined = yield* Effect.forEach(
         hooks.flatMap((hook) => hook.joining ?? []),

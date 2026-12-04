@@ -132,6 +132,7 @@ import {
   type CompactionSources,
 } from "./compaction.ts";
 import { retrievalLeadLimit, retrievalTokenLimit } from "./compaction-policy.ts";
+import { uncheckedCutCall } from "./cut-call-check.ts";
 import { leadSnippet, leadSource } from "./memory-leads.ts";
 import {
   contextUsageHook,
@@ -1971,6 +1972,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
               hooks: [yield* recorder.hookFor(binding), indexInBackground],
               modelFailure: modelFailureOf(shownExternalFailure),
               cutCallsMessage,
+              checkCutCall: uncheckedCutCall,
             },
             {
               threadId: sessionId,
@@ -2483,6 +2485,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
             hooks,
             modelFailure: modelFailureOf(runModel.shownFailure),
             cutCallsMessage,
+            checkCutCall: uncheckedCutCall,
           },
           {
             threadId: sessionId,
