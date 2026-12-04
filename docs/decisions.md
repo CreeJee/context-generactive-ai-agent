@@ -6515,6 +6515,13 @@
 - AGENTS.md(apps/agent)의 UI 지침은 shadcn 흐름을 기본으로 유지하되, 채팅 도메인 재구현 컴포넌트 5개(message, bubble, trace, code-block, message-scroller)만 ui-sdk 기반으로 다시 만든다는 지침을 추가한다. 전면 전환이 아니다. 나머지 UI(1:1 대응 22개, 부분 대응 6개, 레이아웃·장식 10개)는 shadcn을 그대로 둔다. 기존 저장소 규칙(no-arbitrary-values, 타입으로 확인되지 않는 테스트만)은 유지한다.
 - 재구현 컴포넌트의 공개 API 변경은 이 결정과 별도로 날짜와 함께 기록한다.
 
+## shadcn→ui-sdk 전환 2단계: 1:1 대응 22개를 @ui-sdk/react 배포 컴포넌트로 교체한다 (2026-12-01)
+
+- apps/agent/app/components/ui의 1:1 대응 22개(button, input, textarea, switch, select, combobox, command, dialog, alert-dialog, dropdown-menu, tabs, tooltip, hover-card, popover, collapsible, toggle, field, label, separator, scroll-area, progress, sheet)를 @ui-sdk/react 배포 컴포넌트로 교체한다. dropdown-menu→Menu, sheet→Drawer처럼 이름만 다른 대응을 포함하고, command는 ui-sdk Command로 cmdk 의존을 대체한다.
+- 그 22개 파일에서는 @shadcn/react와 @base-ui/react 의존을 완전히 없앤다. 공개 API는 가능한 한 유지하고, 유지 불가한 변경만 그때마다 날짜와 함께 기록하고 사용자에게 보고한다.
+- 아직 전환하지 않는다: 부분 대응 6개(toggle-group, button-group, attachment, prompt-input, input-group, sidebar)와 레이아웃·장식 10개의 @base-ui 유틸(mergeProps·useRender) 정리, 에이전트 사용 가능화, 신규 컴포넌트 추가. 이들은 후속 단계다.
+- data-slot 관례와 README Invariants의 컴포넌트 간 의존 방향, components 디렉터리의 '하위 디렉터리·barrel 없음' 관례, Tailwind 임의 값 금지, 타입으로 확인되지 않는 테스트만 추가하는 규칙은 유지한다. @ui-sdk/*는 설치된 0.1.0-beta.23 exact pin을 유지한다(버전 승격은 사용자 승인 필요).
+
 ## 채팅 도메인 5개 컴포넌트의 ui-sdk 경로 결정 (2026-12-01)
 
 아래는 .agents/skills/ui-sdk/references/build-interface.md(선택표)와 create-component.md(behaviors 카탈로그·patterns), 그리고 설치된 0.1.0-beta.23 문서(node_modules/@ui-sdk/react/docs/components/*.md, llms.txt)를 각 구현과 대조해 정한 경로다. 지금은 경로 결정만 기록하고, 구현 과정에서 바뀌는 공개 API는 별개의 날짜와 함께 기록한다.
