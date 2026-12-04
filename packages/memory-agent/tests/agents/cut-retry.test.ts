@@ -41,6 +41,8 @@ const scripts = HashMap.fromIterable<string, ReadonlyArray<ScriptedTurn>>(
     "outage with a board call waiting": [outage, answered, answered],
     "outage while signed out": [outage, answered],
     "outage due across a restart": [outage, answered],
+    "outage before an archive": [outage, answered],
+    "outage cancelled when due": [outage, answered],
   }),
 );
 
@@ -312,6 +314,49 @@ testAgent({ testProvider: { responder } })("retry of a run cut from outside", (i
           ),
           "the spent wait to end",
         );
+      }),
+    30_000,
+  );
+
+  it.effect("archiving a conversation stops its waiting retry", () =>
+    Effect.gen(function* () {
+      const sessionId = yield* started("outage before an archive");
+      const agent = yield* current(AgentChat);
+      yield* until(
+        Effect.map(agent.status(sessionId), (state) => isTruthy(state.providerRetry)),
+        "the wait to be stored",
+      );
+      yield* agent.archive(sessionId, true);
+      expect(yield* waitsOf(sessionId)).toEqual([{ status: "interrupted" }]);
+      yield* agent.archive(sessionId, false);
+      yield* Effect.sleep("3 seconds");
+      expect(yield* runsOf(sessionId)).toHaveLength(1);
+    }),
+  );
+
+  it.effect(
+    "a cancel after the retry is due takes it back, across a restart",
+    () =>
+      Effect.gen(function* () {
+        const env = yield* TestEnv;
+        const sessionId = yield* started("outage cancelled when due");
+        const holding = (hold: boolean) =>
+          current(
+            Effect.flatMap(WorkTraceStore, (trace) =>
+              hold
+                ? trace.holdParentNotifications(sessionId)
+                : trace.resumeParentNotifications(sessionId),
+            ),
+          );
+        yield* holding(true);
+        yield* Effect.sleep("3 seconds");
+        // Nothing runs, so the cancel only takes the retry back.
+        yield* Effect.ignore((yield* current(AgentChat)).cancel(sessionId));
+        yield* holding(false);
+        yield* env.reopen;
+        yield* Effect.sleep("3 seconds");
+        expect(yield* waitsOf(sessionId)).toEqual([{ status: "interrupted" }]);
+        expect(yield* runsOf(sessionId)).toHaveLength(1);
       }),
     30_000,
   );

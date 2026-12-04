@@ -1261,6 +1261,9 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
   const stopSessionRuns = (sessionId: string) =>
     Effect.gen(function* () {
       yield* execution.stop(sessionId);
+      // A retry of a cut run waits no longer either: archiving or deleting ends the conversation's
+      // automatic runs.
+      yield* stopRetries(sessionId);
       yield* workTrace.holdParentNotifications(sessionId);
       yield* background.stopSession(sessionId);
       const parent = yield* liveRuns.get(sessionId);
@@ -2186,12 +2189,20 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           const current = yield* sessions.get(sessionId);
           const last = yield* lastRun(sessionId);
           // A run the restart cut off wakes for its notifications as a finished one does. Only a
-          // run something outside it cut off is continued.
+          // run something outside it cut off is continued, and one a failure cut off only while
+          // its retry is still due: a cancel since the retry was sent took it back.
+          const due = Option.exists(
+            HashMap.get(yield* Ref.get(toRetry), sessionId),
+            (runId) => runId === last?.runId,
+          );
           const ready =
             isTruthy(last) &&
-            (cutFollowup !== null
-              ? cutOutside(last)
-              : cutByRestart(last) || last.status === "completed");
+            Match.value(cutFollowup).pipe(
+              Match.when(null, () => cutByRestart(last) || last.status === "completed"),
+              Match.when("restart", () => cutOutside(last)),
+              Match.when("failure", () => cutOutside(last) && due),
+              Match.exhaustive,
+            );
           if (
             current.archivedAt !== null ||
             (yield* workTrace.parentNotificationsHeld(sessionId)) ||
