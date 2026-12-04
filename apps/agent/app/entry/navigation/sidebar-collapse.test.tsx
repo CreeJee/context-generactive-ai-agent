@@ -32,6 +32,10 @@ Object.defineProperty(dom.window, "matchMedia", {
   writable: true,
 });
 
+// jsdom has no Web Animations; the ui-sdk presence code (the collapsible's exit animation) reads a
+// part's animations to know when its exit is over. An empty list means "already finished".
+dom.window.Element.prototype.getAnimations = () => [];
+
 // The globals the sidebar's modules read must exist before they load. Node defines some of them as
 // getter-only, so each is redefined; defineProperty takes any property name, which is what makes
 // plain string keys work without assertions.
@@ -40,6 +44,9 @@ const installedGlobals = [
   "document",
   "navigator",
   "localStorage",
+  "AbortController",
+  "AbortSignal",
+  "EventTarget",
   "Element",
   "Node",
   "Text",
@@ -49,10 +56,14 @@ const installedGlobals = [
   "HTMLInputElement",
   "HTMLButtonElement",
   "HTMLAnchorElement",
+  "HTMLFieldSetElement",
+  "HTMLSlotElement",
+  "HTMLTemplateElement",
   "Event",
   "CustomEvent",
   "MouseEvent",
   "KeyboardEvent",
+  "MutationObserver",
   "getComputedStyle",
   "requestAnimationFrame",
   "cancelAnimationFrame",

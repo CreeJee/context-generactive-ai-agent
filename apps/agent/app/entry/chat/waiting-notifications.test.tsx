@@ -20,6 +20,9 @@ const installedGlobals = [
   "window",
   "document",
   "navigator",
+  "AbortController",
+  "AbortSignal",
+  "EventTarget",
   "Element",
   "Node",
   "Text",
@@ -29,10 +32,14 @@ const installedGlobals = [
   "HTMLInputElement",
   "HTMLButtonElement",
   "HTMLAnchorElement",
+  "HTMLFieldSetElement",
+  "HTMLSlotElement",
+  "HTMLTemplateElement",
   "Event",
   "CustomEvent",
   "MouseEvent",
   "KeyboardEvent",
+  "MutationObserver",
   "getComputedStyle",
   "requestAnimationFrame",
   "cancelAnimationFrame",
@@ -45,6 +52,10 @@ for (const key of installedGlobals) {
     writable: true,
   });
 }
+
+// jsdom has no Web Animations; the ui-sdk presence code (the collapsible's exit animation) reads a
+// part's animations to know when its exit is over. An empty list means "already finished".
+dom.window.Element.prototype.getAnimations = () => [];
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");

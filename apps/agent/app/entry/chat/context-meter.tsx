@@ -155,11 +155,8 @@ export function ContextMeter({ context }: { context: ContextView }) {
       ? t`사용량이 모델 한도보다 커서 사용률은 표시하지 않습니다. 다음 요청부터 새 압축 결과가 반영됩니다.`
       : null;
   return (
-    <HoverCard>
-      <HoverCardTrigger
-        delay={150}
-        render={<Button variant={crowded ? "warning" : "ghost-muted"} size="xs" />}
-      >
+    <HoverCard delay={150}>
+      <HoverCardTrigger render={<Button variant={crowded ? "warning" : "ghost-muted"} size="xs" />}>
         {comparable && <ShareBar share={share} crowded={crowded} className="h-1 w-16" />}
         <span>
           {label} {summary}
