@@ -181,8 +181,6 @@ const deliver = Effect.fnUntraced(function* (payload: CardRunPayload) {
   );
   if (Option.isNone(goal) || !goal.value.active || card?.status !== "in_progress")
     return CardAttemptOutcome.cases.Stopped.make({ cardStatus: card?.status ?? null });
-  const fenced = yield* attempts.fencedRun(payload.goalInstanceId, payload.cardId);
-  if (Option.isSome(fenced)) return CardAttemptOutcome.cases.Fenced.make({ runId: fenced.value });
   const continuation = yield* attempts.hasRuns(payload.goalInstanceId, payload.cardId);
   const { generation } = yield* attempts.ladder(payload.goalInstanceId, payload.cardId);
   const cardRef = {

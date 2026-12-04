@@ -17,7 +17,6 @@ import { SqlClient, type SqlError } from "effect/sql";
 import { NodeCrypto } from "@effect/platform-node";
 import { boardCallWrites } from "../sessions/orchestrator-notifications.ts";
 import type { KanbanAttentionReason } from "./attention.ts";
-import { endedWithKnownEffectsSql } from "../workflow/run-bindings.ts";
 import { UserChange, UserChangeRequestStatus } from "../workflow/board-edit.ts";
 import { CardStatus } from "../workflow/card.ts";
 import { CardFailure, CardHoldReason } from "./failures.ts";
@@ -40,8 +39,6 @@ export const CardAttemptOutcome = Schema.TaggedUnion({
   },
   /** The agent or the card's worktree failed. */
   Failed: { failure: CardFailure },
-  /** An earlier run of the card may have had an effect nobody knows; nothing ran. */
-  Fenced: { runId: Schema.String },
   /** The session moved to another Goal instance before the item ran; nothing ran. */
   Superseded: {},
   /** The card left in_progress, or the orchestrator stopped the attempt. */
@@ -187,7 +184,6 @@ const ChangeRequestRow = Schema.Struct({
   change_json: Schema.fromJsonString(UserChange),
   status: UserChangeRequestStatus,
 });
-const RunRow = Schema.Struct({ run_id: Schema.String });
 const RequestRow = Schema.Struct({ request_id: Schema.String });
 const DeadRow = Schema.Struct({
   id: Schema.String,
@@ -472,25 +468,6 @@ const make = Effect.gen(function* () {
         Effect.mapError(failed("run")),
       ),
 
-    /**
-     * A run of the card a new attempt must not continue past: it did not complete, and it may have
-     * left a pending or uncertain tool, or a write tool without a recorded result
-     * (`endedWithKnownEffectsSql`), or its Work Trace attempt requested a tool call that never settled.
-     * A run with no `chat_runs` row never reached the model. Acknowledged runs no longer fence.
-     */
-    fencedRun: (goalInstanceId: string, cardId: string) =>
-      sql`SELECT k.run_id FROM kanban_card_runs k JOIN chat_runs r ON r.run_id = k.run_id
-          WHERE k.goal_instance_id = ${goalInstanceId} AND k.card_id = ${cardId}
-            AND k.acknowledged_at IS NULL AND r.status <> 'completed'
-            AND (NOT ${sql.literal(endedWithKnownEffectsSql("r"))}
-              OR EXISTS (SELECT 1 FROM attempt_pending_tool_calls p
-                WHERE p.attempt_id = k.trace_attempt_id))
-          ORDER BY k.created_at LIMIT 1`.pipe(
-        rows(RunRow),
-        Effect.map((found) => Option.map(Option.fromUndefinedOr(found[0]), (row) => row.run_id)),
-        Effect.mapError(failed("run")),
-      ),
-
     /** Answered decisions of the Goal instance whose follow-up the loop already did. */
     followedDecisions: (goalInstanceId: string) =>
       sql`SELECT request_id FROM kanban_decision_followups
@@ -513,15 +490,6 @@ const make = Effect.gen(function* () {
         Effect.mapError(failed("decision")),
       );
     }),
-
-    /** A person decided past a fenced run; later attempts may continue the card. */
-    acknowledgeRun: (runId: string) =>
-      Effect.flatMap(now, (at) =>
-        sql`UPDATE kanban_card_runs SET acknowledged_at = ${at}
-            WHERE run_id = ${runId} AND acknowledged_at IS NULL`.pipe(
-          Effect.mapError(failed("run")),
-        ),
-      ),
 
     ladder,
 

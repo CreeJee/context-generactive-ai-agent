@@ -1033,6 +1033,117 @@ export const runToolCallsMigration = `
 `;
 
 /**
+ * Cards stop asking a person about an earlier run whose effects are unknown (decisions.md "끊긴
+ * 실행은 사람에게 묻지 않고 이어 간다 (2026-11-29)"), so the `UncertainSideEffect` requests, the
+ * `UncertainEffect` hold and the `Fenced` attempt outcome go.
+ */
+export const uncertainCardDecisionsMigration = `
+  -- decisions.md "끊긴 실행은 사람에게 묻지 않고 이어 간다 (2026-11-29)": a card no longer asks
+  -- about a run whose effects are unknown; its next run's model hears of the cut calls instead.
+  -- Every stored UncertainSideEffect request goes, in the 0.0.17 form too: the app cannot read
+  -- one any more, and a wait left open would stay suspended with nothing to answer or close it.
+  CREATE TEMP TABLE uncertain_decisions AS
+    SELECT e.execution_id,
+      e.payload_json ->> '$.sessionId' AS session_id,
+      e.payload_json ->> '$.goalInstanceId' AS goal_instance_id,
+      e.payload_json ->> '$.cardId' AS card_id
+    FROM owner_workflow_executions e
+    WHERE e.workflow_name = 'HumanDecisionExecution'
+      AND (e.payload_json ->> '$.kind._tag' = 'UncertainSideEffect'
+        OR EXISTS (SELECT 1 FROM human_decision_facts f
+          WHERE f.execution_id = e.execution_id
+            AND f.kind_json ->> '$._tag' = 'UncertainSideEffect'));
+
+  -- A card that still waits on one goes back to ready, as the request's continue answer moved it,
+  -- unless another open request of the card waits too. Its next delivery continues the card.
+  CREATE TEMP TABLE uncertain_holds AS
+    SELECT DISTINCT u.session_id, u.card_id
+    FROM uncertain_decisions u
+    JOIN owner_workflow_executions e ON e.execution_id = u.execution_id
+    JOIN session_workflows w ON w.session_id = u.session_id
+    JOIN workflow_state_revisions r ON r.id = w.revision_id
+    WHERE e.status IN ('running', 'suspended')
+      AND r.goal_instance_id = u.goal_instance_id
+      AND NOT EXISTS (SELECT 1 FROM human_decision_closures c
+        WHERE c.execution_id = u.execution_id)
+      AND NOT EXISTS (SELECT 1 FROM owner_workflow_deferreds d
+        WHERE d.execution_id = u.execution_id)
+      AND EXISTS (SELECT 1 FROM json_each(r.plan_json, '$.steps') s
+        WHERE s.value ->> '$.id' = u.card_id AND s.value ->> '$.status' = 'human_decision')
+      AND NOT EXISTS (SELECT 1 FROM owner_workflow_executions o
+        WHERE o.workflow_name = 'HumanDecisionExecution'
+          AND o.status IN ('running', 'suspended')
+          AND o.execution_id NOT IN (SELECT execution_id FROM uncertain_decisions)
+          AND o.payload_json ->> '$.sessionId' = u.session_id
+          AND o.payload_json ->> '$.goalInstanceId' = u.goal_instance_id
+          AND o.payload_json ->> '$.cardId' = u.card_id
+          AND NOT EXISTS (SELECT 1 FROM human_decision_closures c
+            WHERE c.execution_id = o.execution_id)
+          AND NOT EXISTS (SELECT 1 FROM owner_workflow_deferreds d
+            WHERE d.execution_id = o.execution_id));
+
+  -- One new revision per session, from its current one, with those cards ready; the board's
+  -- history names the cards it changed. No author is guessed.
+  INSERT INTO workflow_state_revisions
+    (session_id, phase, goal_json, plan_json, ledger_length, goal_version, plan_version,
+     provenance, created_at, goal_instance_id, author_json)
+  SELECT r.session_id, r.phase, r.goal_json,
+    json_set(r.plan_json, '$.steps', (
+      SELECT json_group_array(
+        CASE WHEN s.value ->> '$.status' = 'human_decision'
+            AND s.value ->> '$.id' IN (SELECT card_id FROM uncertain_holds h
+              WHERE h.session_id = r.session_id)
+          THEN json_set(s.value, '$.status', 'ready')
+          ELSE json(s.value) END
+        ORDER BY s.key)
+      FROM json_each(r.plan_json, '$.steps') s)),
+    r.ledger_length, r.goal_version, r.plan_version, 'recorded',
+    strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), r.goal_instance_id, NULL
+  FROM session_workflows w
+  JOIN workflow_state_revisions r ON r.id = w.revision_id
+  WHERE w.session_id IN (SELECT session_id FROM uncertain_holds)
+  ORDER BY r.session_id;
+  UPDATE session_workflows
+  SET revision_id = (SELECT max(r.id) FROM workflow_state_revisions r
+      WHERE r.session_id = session_workflows.session_id),
+    updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+  WHERE session_id IN (SELECT session_id FROM uncertain_holds);
+  INSERT INTO workflow_board_changes (revision_id, session_id, card_ids_json)
+  SELECT w.revision_id, w.session_id,
+    (SELECT json_group_array(h.card_id ORDER BY h.card_id) FROM uncertain_holds h
+      WHERE h.session_id = w.session_id)
+  FROM session_workflows w
+  WHERE w.session_id IN (SELECT session_id FROM uncertain_holds);
+
+  DELETE FROM kanban_decision_followups
+  WHERE request_id IN (SELECT execution_id FROM uncertain_decisions);
+  DELETE FROM human_decision_closures
+  WHERE execution_id IN (SELECT execution_id FROM uncertain_decisions);
+  DELETE FROM human_decision_facts
+  WHERE execution_id IN (SELECT execution_id FROM uncertain_decisions);
+  DELETE FROM owner_workflow_activities
+  WHERE execution_id IN (SELECT execution_id FROM uncertain_decisions);
+  DELETE FROM owner_workflow_deferreds
+  WHERE execution_id IN (SELECT execution_id FROM uncertain_decisions);
+  DELETE FROM owner_workflow_clocks
+  WHERE execution_id IN (SELECT execution_id FROM uncertain_decisions);
+  DELETE FROM workflow_execution_subjects
+  WHERE execution_id IN (SELECT execution_id FROM uncertain_decisions);
+  DELETE FROM owner_workflow_executions
+  WHERE execution_id IN (SELECT execution_id FROM uncertain_decisions);
+  DROP TABLE uncertain_holds;
+  DROP TABLE uncertain_decisions;
+
+  -- The hold that named such a run clears. A Fenced attempt ran nothing: it reads as an agent that
+  -- never started, so an attempt the loop has not taken up yet is retried as a failed one.
+  UPDATE kanban_cards SET reason = NULL
+  WHERE CASE WHEN json_valid(reason) THEN reason ->> '$._tag' END = 'UncertainEffect';
+  UPDATE kanban_card_attempts
+  SET outcome_json = '{"_tag":"Failed","failure":{"_tag":"Agent","code":"not_started"}}'
+  WHERE outcome_json ->> '$._tag' = 'Fenced';
+`;
+
+/**
  * The cards each workflow revision changed from the revision before it in its session, for the
  * board's history; a revision that changed no card has no row. Revisions never change, so this is
  * worked out once as a revision is stored, not from every Plan of the window on each board read.
@@ -3464,6 +3575,7 @@ export const migrations: readonly string[] = [
   plannerSituationMigration,
   queuedMessageDeliveryMigration,
   runToolCallsMigration,
+  uncertainCardDecisionsMigration,
 ];
 
 /** One of the two startup migrations that may rebuild a referenced table with FK checks suspended;

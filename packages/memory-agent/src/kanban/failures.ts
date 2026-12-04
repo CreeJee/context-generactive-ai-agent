@@ -107,7 +107,6 @@ export const CardHoldReason = Schema.TaggedUnion({
   },
   RepeatedFailure: { failure: CardFailure },
   MergeConflict: { files: Schema.Array(Schema.String) },
-  UncertainEffect: { runId: Schema.String },
   /** The card's queue item ran out of deliveries. */
   DeadLettered: {},
   /** The orchestrator model stopped the card or asks a person about it after a Goal change. */

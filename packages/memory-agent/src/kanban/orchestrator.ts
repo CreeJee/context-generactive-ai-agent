@@ -708,23 +708,6 @@ const make = (options: KanbanOrchestratorOptions) =>
               : Effect.void,
             true,
           ),
-        Fenced: ({ runId }) =>
-          Effect.as(
-            Effect.andThen(
-              attempts.updateLadder(goal.goalInstanceId, attempt.cardId, (current) => ({
-                ...current,
-                reason: CardHoldReason.cases.UncertainEffect.make({ runId }),
-              })),
-              askPerson(goal, attempt.cardId, "in_progress", {
-                occasion: DecisionOccasion.UncertainSideEffect({
-                  runId,
-                  attemptNo: attempt.attemptNo,
-                }),
-                kind: DecisionKind.cases.UncertainSideEffect.make({ runId, toolNames: [] }),
-              }),
-            ),
-            true,
-          ),
         Failed: ({ failure }) =>
           Effect.as(failCard(goal, attempt.cardId, "in_progress", failure), true),
         // Work done against an earlier Goal waits until the cards are classified against it.
@@ -749,7 +732,7 @@ const make = (options: KanbanOrchestratorOptions) =>
 
     /**
      * What an answer asks beyond the card's move, which the answer already made as the user: a
-     * cleared fence, a fresh failure streak, a note for the next attempt, or a replan request.
+     * fresh failure streak, a note for the next attempt, or a replan request.
      */
     const followAnswer = (
       goal: KanbanGoal,
@@ -762,16 +745,6 @@ const make = (options: KanbanOrchestratorOptions) =>
           reason: null,
           notes: note === null ? current.notes : [...current.notes, note],
         }));
-      // Only the person's answer clears a fence; the run's effects stay unknown to the loop.
-      const acknowledge = (note: string) =>
-        DecisionKind.matchOrElse(
-          request.kind,
-          {
-            UncertainSideEffect: ({ runId }) =>
-              Effect.andThen(attempts.acknowledgeRun(runId), resume(note)),
-          },
-          () => resume(note),
-        );
       return Match.valueTags(answer, {
         RetryExhausted: ({ choice }) =>
           Match.value(choice).pipe(
@@ -782,21 +755,6 @@ const make = (options: KanbanOrchestratorOptions) =>
                 notBefore: null,
                 reason: null,
               })),
-            ),
-            Match.when("stop", () => Effect.void),
-            Match.exhaustive,
-          ),
-        UncertainSideEffect: ({ choice }) =>
-          Match.value(choice).pipe(
-            Match.when("continue", () =>
-              acknowledge(
-                "A person checked the earlier run whose effects were unknown and found its work in place. Continue from the worktree as it is.",
-              ),
-            ),
-            Match.when("retry", () =>
-              acknowledge(
-                "A person checked the earlier run whose effects were unknown and found its work missing. Check the worktree and do that work again.",
-              ),
             ),
             Match.when("stop", () => Effect.void),
             Match.exhaustive,

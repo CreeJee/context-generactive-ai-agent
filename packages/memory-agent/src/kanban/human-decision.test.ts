@@ -42,12 +42,9 @@ const step = (id: string) => ({
 });
 
 const orchestrator = BoardAuthor.cases.Orchestrator.make({ runId: "run-1" });
-const uncertain: DecisionAsked = {
-  occasion: DecisionOccasion.UncertainSideEffect({ runId: "card-run-1", attemptNo: 1 }),
-  kind: DecisionKind.cases.UncertainSideEffect.make({
-    runId: "card-run-1",
-    toolNames: ["write_file"],
-  }),
+const unclear: DecisionAsked = {
+  occasion: DecisionOccasion.ImpactUnclear({ fromVersion: 1, toVersion: 2 }),
+  kind: DecisionKind.cases.ImpactUnclear.make({ fromGoalVersion: 1, toGoalVersion: 2 }),
 };
 
 /** A session whose Goal has cards `a` and `b`, both ready. */
@@ -90,7 +87,7 @@ testAgent()("human decisions", (it) => {
         sessionId,
         goalInstanceId,
         cardId: "a",
-        ...uncertain,
+        ...unclear,
         author: orchestrator,
       });
       expect(request.state).toEqual(DecisionState.Pending());
@@ -100,7 +97,7 @@ testAgent()("human decisions", (it) => {
         sessionId,
         goalInstanceId,
         cardId: "a",
-        ...uncertain,
+        ...unclear,
         author: orchestrator,
       });
       expect(again.requestId).toBe(request.requestId);
@@ -114,11 +111,11 @@ testAgent()("human decisions", (it) => {
         cardId: "a",
         requestId: request.requestId,
         factsSeq: request.factsSeq,
-        answer: DecisionAnswer.cases.UncertainSideEffect.make({ choice: "stop" }),
+        answer: DecisionAnswer.cases.ImpactUnclear.make({ choice: "stop" }),
       });
       expect(answered.state).toEqual(
         DecisionState.Answered({
-          answer: DecisionAnswer.cases.UncertainSideEffect.make({ choice: "stop" }),
+          answer: DecisionAnswer.cases.ImpactUnclear.make({ choice: "stop" }),
         }),
       );
       expect(yield* cardStatus(sessionId, "a")).toBe("blocked");
@@ -138,7 +135,7 @@ testAgent()("human decisions", (it) => {
       const second = yield* boardSession();
       const ask = (board: typeof first, cardId: string) =>
         Effect.map(
-          decisions.request({ ...board, cardId, ...uncertain, author: orchestrator }),
+          decisions.request({ ...board, cardId, ...unclear, author: orchestrator }),
           (request) => request.requestId,
         );
       const firstA = yield* ask(first, "a");
@@ -189,7 +186,7 @@ testAgent()("human decisions", (it) => {
           answer({ goalInstanceId: other.goalInstanceId }),
           answer({ cardId: "b" }),
           answer({ requestId: "missing" }),
-          answer({ answer: DecisionAnswer.cases.UncertainSideEffect.make({ choice: "continue" }) }),
+          answer({ answer: DecisionAnswer.cases.ImpactUnclear.make({ choice: "continue" }) }),
         ],
         Effect.flip,
       );
@@ -230,7 +227,7 @@ testAgent()("human decisions", (it) => {
           sessionId,
           goalInstanceId,
           cardId,
-          ...uncertain,
+          ...unclear,
           author: orchestrator,
         });
       const stopped = yield* request("a");
@@ -265,7 +262,7 @@ testAgent()("human decisions", (it) => {
           cardId: "a",
           requestId: stopped.requestId,
           factsSeq: stopped.factsSeq,
-          answer: DecisionAnswer.cases.UncertainSideEffect.make({ choice: "continue" }),
+          answer: DecisionAnswer.cases.ImpactUnclear.make({ choice: "continue" }),
         }),
       );
       expect(late).toBeInstanceOf(HumanDecisionRefused);
@@ -367,7 +364,7 @@ testAgent()("human decisions", (it) => {
       const second = yield* boardSession(yield* sessionIn);
       const elsewhere = yield* boardSession();
       const ask = (target: typeof first, cardId: string) =>
-        decisions.request({ ...target, cardId, ...uncertain, author: orchestrator });
+        decisions.request({ ...target, cardId, ...unclear, author: orchestrator });
 
       const waiting = yield* ask(first, "a");
       const answered = yield* ask(first, "b");
@@ -378,7 +375,7 @@ testAgent()("human decisions", (it) => {
         cardId: "b",
         requestId: answered.requestId,
         factsSeq: answered.factsSeq,
-        answer: DecisionAnswer.cases.UncertainSideEffect.make({ choice: "retry" }),
+        answer: DecisionAnswer.cases.ImpactUnclear.make({ choice: "continue" }),
       });
 
       const inbox = yield* decisions.inbox(project.id);

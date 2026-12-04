@@ -73,7 +73,6 @@ export const holdReasonText = (reason: CardHoldReason) =>
     RepeatedFailure: ({ failure }) =>
       t`다시 짠 뒤에도 실패했습니다: ${ph({ failure: failureText(failure) })}`,
     MergeConflict: ({ files }) => t`Goal 브랜치와 충돌: ${ph({ files: files.join(", ") })}`,
-    UncertainEffect: () => t`이전 실행의 결과를 알 수 없어 확인이 필요합니다`,
     DeadLettered: () => t`실행 기회를 모두 써서 멈췄습니다. 다시 대기열에 넣을 수 있습니다`,
     GoalChanged: () => t`Goal이 바뀌어 오케스트레이터가 이 카드를 멈췄습니다`,
     UpstreamRegressed: ({ verdict }) =>
@@ -106,6 +105,5 @@ export const holdReasonNote = (reason: CardHoldReason) =>
     GoalChanged: ({ note }) => note,
     UpstreamRegressed: ({ verdict }) => verdictNote(verdict),
     MergeConflict: () => null,
-    UncertainEffect: () => null,
     DeadLettered: () => null,
   });

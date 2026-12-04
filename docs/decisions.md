@@ -930,6 +930,7 @@
 - 닫기는 사유(`orchestrator_cancelled`·`goal_replaced`·`card_stopped`)를 `human_decision_closures`에 먼저 쓰고 workflow를 interrupt한다. 시작할 때 사유 행이 있는데 아직 대기 중인 workflow는 interrupt를 마저 하고, Goal pointer가 바뀐 세션의 대기는 `goal_replaced`로 닫는다. Goal 교체를 직접 알리는 hook은 두지 않았다. 응답 시 pointer가 다르면 그 요청을 닫고 `goal_superseded`로 거절하며, 보드·inbox 조회는 현재 Goal의 요청만 보여 준다. pointer를 바꾸는 쪽(C·F)은 `closeSuperseded(sessionId)`를 부를 수 있다.
 - 사용자가 보드에서 `human_decision` 카드를 취소하면 그 카드의 대기를 `card_stopped`로 닫는다. 닫힌 요청에 대한 답은 `request_closed`로 거절한다. 닫기는 답이 아니다.
 - 통합 inbox는 사이드바의 "판단 대기"다. 프로젝트의 모든 세션에서 현재 Goal의 미응답 요청을 오래된 순으로 보여 주고, 거기서 바로 답하거나 `card` 쿼리로 그 대화의 보드를 열어 카드를 표시한다. 응답은 대상 세션의 lease를 확인한다(다른 창이 쓰는 세션이면 423). 요청·응답·닫기는 `run-state` 세션 이벤트를 보내 보드와 inbox를 다시 읽게 한다.
+- (2026-12-04, 계획 055) "끊긴 실행은 사람에게 묻지 않고 이어 간다"로 `UncertainSideEffect`가 없어졌다.
 
 ### 칸반 오케스트레이터 루프와 카드 큐 (2026-10-18)
 
@@ -6393,7 +6394,7 @@
     `UncertainSideEffect`)과 그 장부(`owner_rpc_operations`, `attempt_pending_tool_calls`)는 아직 그대로다.
     같은 호출이 두 곳에 적힌다. 뒤의 계획이 하나씩 이 바탕으로 옮기고 없앤다. 서브에이전트의 다시 시도 경고는
     계획 051에서 없앴다(2026-12-02). 메인 대화의 `uncertainRuns`는 계획 054에서 없앴다(2026-12-04). 카드의
-    `UncertainSideEffect`와 두 장부는 아직 그대로다.
+    `UncertainSideEffect`는 계획 055에서 없앴다(2026-12-04). 두 장부는 아직 그대로다.
 - 서버가 다시 뜨면 끊긴 서브에이전트를 서버가 이어 띄운다 (2026-12-02, 계획 050).
   - 대상은 이번 시작에서 끊긴 것으로 정리한 attempt 가운데 대화가 띄운 서브에이전트의 것이다. 작업은
     `resumable`로 두고 부모 대화에 알리지 않는다. 끝나지 않은 도구 호출이 있어도 `blocked`로 두지 않는다.
@@ -6448,7 +6449,20 @@
     `run_active`로 거절한다(`runIds`에 그 run). 새 Goal 요청을 낸 run 자신이 끝나지 않았으면 그 요청은 지금처럼
     `rejected{run_outcome_uncertain}`으로 정산한다. 이것은 원장이 아니라 요청한 run의 상태를 보는 것이다.
   - 원장 표(`owner_rpc_operations`)와 `workflow_uncertain_acknowledgements`, `owner_read_recoveries` 표는
-    남는다. 카드의 `fencedRun`이 원장을 읽는다. 표는 계획 056이 지운다.
+    남는다. 카드의 `fencedRun`이 원장을 읽는다. 표는 계획 056이 지운다. (`fencedRun`은 계획 055에서 없앴다.)
+- 카드의 결과 모르는 도구 실행 판단을 없앴다 (2026-12-04, 계획 055).
+  - 카드를 다시 배달할 때 앞 run이 결과 모르는 도구 호출을 남겼어도 묻지 않고 agent를 돌린다. 판단
+    `UncertainSideEffect`, 잡는 이유 `UncertainEffect`, 시도 결과 `Fenced`, 카드의 `fencedRun`과
+    `acknowledgeRun`이 없다. 판단 대기 함과 보드에 "결과를 알 수 없는 도구 실행"이 나오지 않는다.
+  - 카드의 새 thread(새 세대의 카드 작업, 카드·Goal·결과 검증, merge 해결)는 같은 대화에서 같은 카드·역할의
+    앞 thread에 남은 끊긴 호출 줄을 넘겨받는다. 역할은 subagent 이름의 접두(`card-<id>-g`,
+    `card-<id>-verify-`, `goal-verify-`, `outcome-<id>-verify-`, `goal-merge-`)로 가린다. 그래서 049의 알림이
+    새 thread의 첫 모델 단계에 간다.
+  - 저장된 `UncertainSideEffect` 판단은 migration이 답했든 안 했든 지운다(workflow 실행과 그 사실·닫기·후속
+    행). 앱은 그 종류를 더 읽지 못하고, 남은 대기는 답할 길도 닫을 길도 없다. 그 판단만 기다리던 카드는
+    `ready`로 돌아가 다음 배달이 이어 간다(이 판단의 `continue`와 같은 결과). 카드의 `UncertainEffect` 잡는
+    이유는 지우고, 아직 처리하지 않은 `Fenced` 시도는 시작하지 못한 agent 실패(`not_started`)로 읽는다.
+  - 원장, `attempt_pending_tool_calls`, `kanban_card_runs.acknowledged_at`의 쓰기와 표는 남는다(계획 056).
 
 ## 판단 대기 함이 승인을 기다리는 Plan을 보인다 (2026-11-29)
 

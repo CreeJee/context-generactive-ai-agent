@@ -505,22 +505,3 @@ export const chatRun = Effect.fn("chatRun")(function* (
     VALUES (${runId}, 'card', ${status}, 0)
     ON CONFLICT(run_id) DO UPDATE SET status = excluded.status`;
 });
-
-/** An earlier run of the card that stopped with a write whose result nobody knows. */
-export const uncertainCardRun = Effect.fn("uncertainCardRun")(function* (
-  board: { readonly sessionId: string; readonly goalInstanceId: string },
-  cardId: string,
-  runId: string,
-) {
-  const sql = yield* SqlClient.SqlClient;
-  const [revision] = yield* sql<{ readonly id: number | null }>`SELECT MAX(id) AS id
-    FROM workflow_state_revisions WHERE session_id = ${board.sessionId}`;
-  yield* (yield* workflowRunBindings).bind(board.sessionId, runId, Number(revision?.id));
-  yield* chatRun(runId, "failed");
-  yield* sql`INSERT INTO owner_rpc_operations (run_id, operation_id, operation, side_effect, status)
-    VALUES (${runId}, 1, 'tool', 1, 'uncertain')`;
-  yield* (yield* CardAttempts).registerRun(
-    { goalInstanceId: board.goalInstanceId, cardId, attemptNo: 1 },
-    { runId, traceAttemptId: null },
-  );
-});

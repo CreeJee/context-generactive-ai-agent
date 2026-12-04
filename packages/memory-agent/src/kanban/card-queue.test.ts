@@ -12,7 +12,6 @@ import {
   kanbanOwner,
   replaceGoal,
   scriptedAgent,
-  uncertainCardRun,
   type KanbanFixture,
 } from "../testing/kanban.ts";
 import { CardAgentOutcome, type CardAgentRun } from "./card-agent.ts";
@@ -80,31 +79,6 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
           }),
         );
       }),
-  );
-
-  it.effect("does not continue past an earlier run with an uncertain tool", () =>
-    Effect.gen(function* () {
-      const fixture = yield* kanbanFixture;
-      const calls = yield* Ref.make(0);
-      const run = yield* openOwner(
-        fixture,
-        () =>
-          Effect.as(
-            Ref.update(calls, (count) => count + 1),
-            finished,
-          ),
-        yield* Effect.scope,
-      );
-      const outcome = yield* run(
-        Effect.gen(function* () {
-          const board = yield* executingBoard(fixture, [card("a")]);
-          yield* uncertainCardRun(board, "a", "run-0");
-          return yield* attemptOutcome(yield* assignCard(board, "a"));
-        }),
-      );
-      expect(outcome).toEqual(CardAttemptOutcome.cases.Fenced.make({ runId: "run-0" }));
-      expect(yield* Ref.get(calls)).toBe(0);
-    }),
   );
 
   it.effect("completes an earlier Goal instance's card as Superseded without running it", () =>
