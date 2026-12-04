@@ -106,6 +106,12 @@ const conflictResolverInstructions = [
 const mcpFolderNote =
   "- MCP servers run for the project's main folder, not the folder you work in: what they return shows the main checkout without this card's changes. Check this card's own work with your file tools.";
 
+/**
+ * The run id a verifier's or resolver's agent name ends with. Matched whole, so a card whose id
+ * starts with another card's verifier name is never taken for one of its runs.
+ */
+const runIdRest = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
+
 const listed = (title: string, items: readonly string[]) =>
   items.length === 0 ? [] : [`${title}:`, ...items.map((item) => `- ${item}`)];
 
@@ -374,6 +380,8 @@ const make = Effect.gen(function* () {
                 agent: `card-${run.card.id}-g${run.generation}`,
                 message,
                 instructions: cardInstructions,
+                // A new generation's thread tells the calls the card's earlier ones were cut with.
+                role: { prefix: `card-${run.card.id}-g`, rest: /^\d+$/u },
               },
               (handle) => run.register({ runId: handle.chatRunId, traceAttemptId: handle.id }),
             );
@@ -478,6 +486,7 @@ const make = Effect.gen(function* () {
               agent: `${input.agent}-${id}`,
               message: input.message,
               instructions: input.instructions,
+              role: { prefix: `${input.agent}-`, rest: runIdRest },
             },
             () => Effect.void,
           );
@@ -606,6 +615,7 @@ const make = Effect.gen(function* () {
             },
             {
               agent: `goal-merge-${id}`,
+              role: { prefix: "goal-merge-", rest: runIdRest },
               message: [
                 `Goal: ${input.goal.statement}`,
                 `The user's branch ${input.targetBranch} was merged into the Goal branch and stopped on conflicts.`,
