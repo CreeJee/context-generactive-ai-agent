@@ -2501,6 +2501,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
             resume: resume ?? [],
             cancel: cancelledByUser(abortController),
             signal: abortController.signal,
+            continuesCut: restartedFollowup,
           },
         ).pipe(
           shownRunErrors(redactor),

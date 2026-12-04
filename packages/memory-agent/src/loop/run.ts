@@ -220,6 +220,8 @@ export interface RunInput {
    * for the next start to settle and go on with, as after a crash.
    */
   readonly signal?: AbortSignal;
+  /** The server started the run by itself to go on with a run cut from outside or by a restart. */
+  readonly continuesCut?: boolean;
 }
 
 /** The user's decision on a call that needed approval. */
@@ -808,11 +810,11 @@ const runAccepted = Effect.fnUntraced(function* <R>(
 
   /**
    * The conversation saved at a step's end, without the rows of the calls it now holds: the step's
-   * own, and the cut ones a message of it tells.
+   * own, and the cut ones a message of it tells. The step counts as the run's progress.
    */
   const savedStep = (saved: ReadonlyArray<StoredMessage>, calls: ReadonlyArray<AnsweredCall>) =>
     Effect.flatMap(Ref.get(toldCutCalls), (told) =>
-      store.saveStep(threadId, saved, [...calls.map(({ call }) => call.id), ...told]),
+      store.saveEndedStep(run, saved, [...calls.map(({ call }) => call.id), ...told]),
     ).pipe(Effect.mapError(asRunFailed));
 
   /** The tool messages of the answered calls, in call order; `answered` already streamed them. */
@@ -1259,7 +1261,10 @@ const runAccepted = Effect.fnUntraced(function* <R>(
         );
 
   const running = Effect.gen(function* () {
-    yield* Ref.set(usage, yield* store.startRun(run));
+    yield* Ref.set(
+      usage,
+      yield* store.startRun({ ...run, continuesCut: input.continuesCut ?? false }),
+    );
     yield* emit({
       type: "RUN_STARTED",
       threadId,

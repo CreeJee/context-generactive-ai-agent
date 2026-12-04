@@ -1226,12 +1226,18 @@ export const subscriptionFailure = (error: AiError.AiError): Option.Option<Subsc
 
 /**
  * The code the page words a subscription failure with, for the kinds the user can act on: the
- * provider not reached, or the status it rejected the request with. The others are general.
+ * provider not reached, the connection lost on the way, or the status it rejected the request
+ * with. The others are general.
  */
 const subscriptionFailureCode = (failure: SubscriptionFailure): RunFailureCode | undefined =>
   Predicate.isTagged(failure, "SubscriptionStreamFailed")
     ? Match.value(failure.reason).pipe(
         Match.tag("RequestNotSent", () => "provider_unreachable" as const),
+        Match.tag(
+          "ResponseInterrupted",
+          "RequestOutcomeUnknown",
+          () => "provider_interrupted" as const,
+        ),
         Match.tag("ProviderStatusRejected", ({ status }) =>
           status === 401 || status === 403
             ? ("provider_auth_failed" as const)

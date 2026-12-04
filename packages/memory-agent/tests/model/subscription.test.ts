@@ -522,6 +522,29 @@ describe("subscription language model", () => {
     }),
   );
 
+  it.effect("words an answer cut on the way as a lost provider connection", () =>
+    Effect.gen(function* () {
+      const cut = (failure: SubscriptionClientFailure) =>
+        Effect.map(
+          Effect.flip(
+            partsOf("openai", clientOf([NormalizedStreamEvent.text({ text: "a" })], failure)),
+          ),
+          (error) => shownSubscriptionFailure(error).code,
+        );
+      expect(
+        yield* cut(
+          ProviderStreamFailed.make({
+            provider: "openai",
+            reason: ResponseInterrupted.make({ codes: ["UND_ERR_SOCKET"] }),
+          }),
+        ),
+      ).toBe("provider_interrupted");
+      expect(yield* cut(OAuthHarnessError.fromCode("transport_unavailable"))).toBe(
+        "provider_interrupted",
+      );
+    }),
+  );
+
   it.effect("carries the provider's error text, not the prompt, into errors and logs", () =>
     Effect.gen(function* () {
       const logs: unknown[] = [];

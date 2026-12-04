@@ -101,12 +101,17 @@ export class InterruptCommitRejected extends Schema.TaggedError<
   interruptId: Schema.String,
 }) {}
 
-/** A run's record: its thread, how it stands, and why it failed. */
+/**
+ * A run's record: its thread, how it stands, and why it failed. `savedSteps` is how many steps it
+ * saved at their end; `continuesCut` says the server started it to go on with a cut run.
+ */
 export interface StoredRun {
   readonly runId: string;
   readonly threadId: string;
   readonly status: RunStatus;
   readonly error: { readonly message: string; readonly code?: string } | null;
+  readonly savedSteps: number;
+  readonly continuesCut: boolean;
 }
 
 const RunRow = Schema.Struct({
@@ -115,6 +120,8 @@ const RunRow = Schema.Struct({
   status: StoredRunStatus,
   error: Schema.NullOr(Schema.String),
   error_code: Schema.NullOr(Schema.String),
+  saved_steps: Schema.Int,
+  continues_cut: Schema.Int,
 });
 const storedRun = (row: typeof RunRow.Type): StoredRun => ({
   runId: row.run_id,
@@ -124,6 +131,8 @@ const storedRun = (row: typeof RunRow.Type): StoredRun => ({
     row.error === null
       ? null
       : { message: row.error, ...optionalProperty("code", row.error_code ?? undefined) },
+  savedSteps: row.saved_steps,
+  continuesCut: row.continues_cut === 1,
 });
 
 const RunUsage = Schema.Struct({ usage: Schema.NullOr(Usage) });
@@ -452,15 +461,36 @@ const make = Effect.gen(function* () {
     messages: ReadonlyArray<StoredMessage>,
     toolCallIds: ReadonlyArray<string>,
   ) {
+    yield* sql.withTransaction(savingStep(threadId, messages, toolCallIds));
+  });
+  const savingStep = (
+    threadId: string,
+    messages: ReadonlyArray<StoredMessage>,
+    toolCallIds: ReadonlyArray<string>,
+  ) =>
+    Effect.andThen(
+      saveThread(threadId, messages),
+      Effect.when(
+        sql`
+          DELETE FROM run_tool_calls
+          WHERE thread_id = ${threadId} AND tool_call_id IN ${sql.in(toolCallIds)}`,
+        Effect.succeed(toolCallIds.length > 0),
+      ),
+    );
+
+  /**
+   * Saves a step at its end as {@link saveStep} does, and counts it as the run's progress in the
+   * same transaction.
+   */
+  const saveEndedStep = Effect.fn("RunStore.saveEndedStep")(function* (
+    run: { readonly runId: string; readonly threadId: string },
+    messages: ReadonlyArray<StoredMessage>,
+    toolCallIds: ReadonlyArray<string>,
+  ) {
     yield* sql.withTransaction(
       Effect.andThen(
-        saveThread(threadId, messages),
-        Effect.when(
-          sql`
-            DELETE FROM run_tool_calls
-            WHERE thread_id = ${threadId} AND tool_call_id IN ${sql.in(toolCallIds)}`,
-          Effect.succeed(toolCallIds.length > 0),
-        ),
+        savingStep(run.threadId, messages, toolCallIds),
+        sql`UPDATE chat_runs SET saved_steps = saved_steps + 1 WHERE run_id = ${run.runId}`,
       ),
     );
   });
@@ -471,16 +501,21 @@ const make = Effect.gen(function* () {
     execute: (runId) => sql`SELECT usage FROM chat_runs WHERE run_id = ${runId}`,
   });
 
-  /** Starts the run, or continues the stored one; gives the usage it already counted. */
+  /**
+   * Starts the run, or continues the stored one; gives the usage it already counted. A run the
+   * server started to go on with a cut run is marked so as it starts.
+   */
   const startRun = Effect.fn("RunStore.startRun")(function* (run: {
     readonly runId: string;
     readonly threadId: string;
+    readonly continuesCut: boolean;
   }) {
     const startedAt = yield* Clock.currentTimeMillis;
     const stored = yield* sql.withTransaction(
       sql`
-        INSERT INTO chat_runs (run_id, thread_id, status, started_at)
-        VALUES (${run.runId}, ${run.threadId}, 'running', ${startedAt})
+        INSERT INTO chat_runs (run_id, thread_id, status, started_at, continues_cut)
+        VALUES (${run.runId}, ${run.threadId}, 'running', ${startedAt},
+          ${run.continuesCut ? 1 : 0})
         ON CONFLICT(run_id) DO NOTHING`.pipe(Effect.andThen(runUsage(run.runId))),
     );
     return Option.fromNullishOr(stored.usage);
@@ -516,7 +551,8 @@ const make = Effect.gen(function* () {
     Request: Schema.String,
     Result: RunRow,
     execute: (runId) => sql`
-      SELECT run_id, thread_id, status, error, error_code FROM chat_runs WHERE run_id = ${runId}`,
+      SELECT run_id, thread_id, status, error, error_code, saved_steps, continues_cut
+      FROM chat_runs WHERE run_id = ${runId}`,
   });
 
   /** The run's record. Run ids are unique across threads. */
@@ -526,7 +562,8 @@ const make = Effect.gen(function* () {
     Request: Schema.String,
     Result: RunRow,
     execute: (threadId) => sql`
-      SELECT run_id, thread_id, status, error, error_code FROM chat_runs
+      SELECT run_id, thread_id, status, error, error_code, saved_steps, continues_cut
+      FROM chat_runs
       WHERE thread_id = ${threadId} ORDER BY started_at DESC, run_id DESC LIMIT 1`,
   });
 
@@ -781,6 +818,7 @@ const make = Effect.gen(function* () {
     cutCalls,
     inheritCutCalls,
     saveStep,
+    saveEndedStep,
     startRun,
     endRun,
     run,
