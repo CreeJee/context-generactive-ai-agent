@@ -7,14 +7,6 @@ import { Schema } from "effect";
 
 /** What a card waits on a person for. The metadata is safe to show: no provider text or paths. */
 export const DecisionKind = Schema.TaggedUnion({
-  /**
-   * An attempt's run left a tool whose effect is unknown; the person says what really happened.
-   * `toolNames` is empty when the run's records do not name the tools.
-   */
-  UncertainSideEffect: {
-    runId: Schema.String,
-    toolNames: Schema.Array(Schema.String),
-  },
   /** Integrating the card into the Goal branch conflicted in these files. */
   IntegrationConflict: { files: Schema.Array(Schema.String) },
   /** A Goal change whose effect on the card the orchestrator could not judge (NeedsDecision). */

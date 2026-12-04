@@ -26,7 +26,6 @@ import {
   kanbanFixture,
   kanbanTestLayer,
   openKanbanOwner,
-  uncertainCardRun,
   waitForCards,
   type KanbanFixture,
 } from "../testing/kanban.ts";
@@ -50,7 +49,6 @@ import { CardHoldReason, VerdictFailure } from "./failures.ts";
 import { GoalMergeState, GoalSchedules } from "./goal-schedules.ts";
 import {
   DecisionAnswer,
-  DecisionKind,
   decisionKindName,
   goalDecisionCardId,
   HumanDecisions,
@@ -603,7 +601,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
   );
 
   it.effect(
-    "after a crash before the result was recorded, continues cards in their worktrees and asks about an uncertain run",
+    "after a crash before the result was recorded, continues cards in their worktrees without asking about a cut run",
     () =>
       Effect.gen(function* () {
         const fixture = yield* kanbanFixture;
@@ -640,10 +638,10 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             yield* (yield* KanbanOrchestrator).start(board.sessionId);
             yield* Queue.take(wrote);
             yield* Queue.take(wrote);
-            // Starting up marks the cut-off chat runs failed. a ran no tool with an unknown result;
-            // b's last write never reported back.
+            // Starting up marks the cut-off chat runs failed. Whether b's last write ran is unknown;
+            // its next run hears of the call, nobody is asked.
             yield* chatRun("run-a", "failed");
-            yield* uncertainCardRun(board, "b", "run-b");
+            yield* chatRun("run-b", "failed");
             return board;
           }),
         );
@@ -663,30 +661,25 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
         });
         yield* second(
           Effect.gen(function* () {
-            const cards = yield* waitForCards(
-              board.sessionId,
-              (cards) => status(cards, "a") === "done" && status(cards, "b") === "human_decision",
-            );
-            expect(cards.map((step) => step.status)).toEqual(["done", "human_decision"]);
-            const [request] = yield* eventually(
-              (yield* HumanDecisions).pending(board.sessionId),
-              (pending) => pending.length > 0,
-            );
-            expect(request).toMatchObject({
-              cardId: "b",
-              kind: DecisionKind.cases.UncertainSideEffect.make({ runId: "run-b", toolNames: [] }),
-            });
+            yield* waitForCards(board.sessionId, allDone);
+            expect(
+              yield* (yield* HumanDecisions).forGoal(board.sessionId, board.goalInstanceId),
+            ).toEqual([]);
           }),
         );
-        // a continued the earlier conversation in the same worktree and did not write again; b never ran.
+        // Each card continued its earlier conversation in the same worktree and did not write again.
         const runs = yield* Ref.get(continued);
         expect(
-          runs.map((agent) => [agent.card.id, agent.continuation, agent.worktree.toolRoot]),
-        ).toEqual([["a", true, worktreeOf("a")]]);
+          runs
+            .map((agent) => [agent.card.id, agent.continuation, agent.worktree.toolRoot])
+            .toSorted(([left], [right]) => String(left).localeCompare(String(right))),
+        ).toEqual([
+          ["a", true, worktreeOf("a")],
+          ["b", true, worktreeOf("b")],
+        ]);
         expect((yield* Ref.get(writes)).toSorted()).toEqual(["a", "b"]);
         expect(yield* goalFile(fixture, board.goalInstanceId, "a.out")).toBe("a");
-        // b's worktree waits for the person with its work in place.
-        expect(yield* fs.readFileString(path.join(worktreeOf("b"), "b.out"))).toBe("b\n");
+        expect(yield* goalFile(fixture, board.goalInstanceId, "b.out")).toBe("b");
       }),
     gitTimeout,
   );
@@ -767,7 +760,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
   );
 
   it.effect(
-    "keeps waits for a person, a protected merge and another Goal across a restart, and continues each on its answer",
+    "keeps waits for a protected merge and another Goal across a restart, and continues each on its answer",
     () =>
       Effect.gen(function* () {
         const fixture = yield* kanbanFixture;
@@ -782,11 +775,14 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
         const goals = yield* first(
           Effect.gen(function* () {
             const orchestrator = yield* KanbanOrchestrator;
-            const decisions = yield* HumanDecisions;
             const scheduler = yield* ProjectScheduler;
-            // Goal U's card has an earlier run whose effect nobody knows.
+            // Goal U's card has an earlier run that was cut off: it continues without asking.
             const goalU = yield* executingPlan(fixture, [card("u")]);
-            yield* uncertainCardRun(goalU, "u", "run-0");
+            yield* chatRun("run-0", "failed");
+            yield* (yield* CardAttempts).registerRun(
+              { goalInstanceId: goalU.goalInstanceId, cardId: "u", attemptNo: 1 },
+              { runId: "run-0", traceAttemptId: null },
+            );
             yield* orchestrator.start(goalU.sessionId);
             // Goal M finishes, but main is protected: a person picks how it merges.
             const goalM = yield* executingSession(goalU.projectId, [card("m")]);
@@ -800,13 +796,15 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             yield* scheduler.setDependencies(goalW.goalInstanceId, [goalM.goalInstanceId]);
             yield* orchestrator.start(goalW.sessionId);
 
-            yield* eventually(decisions.pending(goalU.sessionId), (pending) => pending.length > 0);
+            // U finished without a person: only its merge into the protected branch waits.
+            yield* waitForCards(goalU.sessionId, allDone);
+            yield* eventually(mergeOf(goalU.goalInstanceId), mergeIs("AwaitingDecision"));
             yield* eventually(mergeOf(goalM.goalInstanceId), mergeIs("AwaitingDecision"));
             return { goalU, goalM, goalW };
           }),
         );
         yield* Scope.close(firstScope, Exit.void);
-        expect(yield* Ref.get(ran)).toEqual(["m"]);
+        expect((yield* Ref.get(ran)).toSorted()).toEqual(["m", "u"]);
 
         const second = yield* openKanbanOwner(fixture, yield* Effect.scope, { cores: 4, agent });
         yield* second(
@@ -814,30 +812,29 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             const { goalU, goalM, goalW } = goals;
             const orchestrator = yield* KanbanOrchestrator;
             const decisions = yield* HumanDecisions;
-            const inbox = yield* decisions.inbox(goalU.projectId);
+            const inbox = (yield* decisions.inbox(goalU.projectId)).toSorted((left, right) =>
+              left.goalInstanceId.localeCompare(right.goalInstanceId),
+            );
             expect(
               inbox.map((request) => [
                 request.goalInstanceId,
                 request.cardId,
                 decisionKindName(request.kind),
               ]),
-            ).toEqual([
-              [goalU.goalInstanceId, "u", "UncertainSideEffect"],
-              [goalM.goalInstanceId, goalDecisionCardId, "ProtectedBranchMerge"],
-            ]);
+            ).toEqual(
+              [goalU, goalM]
+                .map((goal) => [goal.goalInstanceId, goalDecisionCardId, "ProtectedBranchMerge"])
+                .toSorted(([left], [right]) => left!.localeCompare(right!)),
+            );
             expect(yield* (yield* ProjectScheduler).waitingOn(goalW.goalInstanceId)).toEqual([
               goalM.goalInstanceId,
             ]);
 
-            const [uncertain, protectedMerge] = inbox;
-            yield* decisions.answer({
-              ...uncertain!,
-              answer: DecisionAnswer.cases.UncertainSideEffect.make({ choice: "continue" }),
-            });
-            yield* orchestrator.poke(goalU.goalInstanceId);
-            yield* waitForCards(goalU.sessionId, allDone);
+            const protectedMerge = inbox.find(
+              (request) => request.goalInstanceId === goalM.goalInstanceId,
+            );
             // W still waits: M has not merged.
-            expect(yield* Ref.get(ran)).toEqual(["m", "u"]);
+            expect((yield* Ref.get(ran)).toSorted()).toEqual(["m", "u"]);
 
             yield* decisions.answer({
               ...protectedMerge!,
@@ -848,7 +845,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             yield* waitForCards(goalW.sessionId, allDone);
           }),
         );
-        expect(yield* Ref.get(ran)).toEqual(["m", "u", "w"]);
+        expect((yield* Ref.get(ran)).toSorted()).toEqual(["m", "u", "w"]);
       }),
     gitTimeout,
   );

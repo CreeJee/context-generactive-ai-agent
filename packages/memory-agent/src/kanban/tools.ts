@@ -152,7 +152,7 @@ type ActionFailure =
 const readBoard = {
   name: "read_kanban_board",
   description:
-    "Read the kanban board: each card's status and the Goal outcomes it serves, why the loop stopped it (failures, replan requests, conflicts, uncertain effects), users' pending change requests, the cards a changed Goal holds until they are classified (goalChange.cards), the cards you added that wait for approval before they run (awaitingApproval), and each Goal outcome's status: unplanned (no card serves it), in_progress (its cards are not done), awaiting_check (its cards are done and the owner is judging it), met or not_met (the owner's verdict on the Goal branch).",
+    "Read the kanban board: each card's status and the Goal outcomes it serves, why the loop stopped it (failures, replan requests, conflicts), users' pending change requests, the cards a changed Goal holds until they are classified (goalChange.cards), the cards you added that wait for approval before they run (awaitingApproval), and each Goal outcome's status: unplanned (no card serves it), in_progress (its cards are not done), awaiting_check (its cards are done and the owner is judging it), met or not_met (the owner's verdict on the Goal branch).",
   parameters: ReadBoardInput,
 } as const;
 

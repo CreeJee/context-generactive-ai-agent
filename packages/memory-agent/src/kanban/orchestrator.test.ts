@@ -32,7 +32,6 @@ import {
   kanbanTestLayer,
   replaceGoal,
   scriptedAgent,
-  uncertainCardRun,
   waitForCards,
   type KanbanFixture,
 } from "../testing/kanban.ts";
@@ -352,67 +351,6 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
           }),
         );
         expect(yield* goalFile(fixture, goalInstanceId, "a.txt")).toBe("resolved");
-      }),
-    gitTimeout,
-  );
-
-  it.effect(
-    "asks a person about a card's uncertain earlier run, frees its slot, and continues it on the answer",
-    () =>
-      Effect.gen(function* () {
-        const fixture = yield* kanbanFixture;
-        const ran = yield* Ref.make<ReadonlyArray<CardAgentRun>>([]);
-        const run = yield* openOwner(
-          fixture,
-          (agent) =>
-            Effect.as(
-              Ref.update(ran, (runs) => [...runs, agent]),
-              finished,
-            ),
-          yield* Effect.scope,
-        );
-        yield* run(
-          Effect.gen(function* () {
-            const board = yield* executingPlan(fixture, [card("a"), card("b")]);
-            yield* uncertainCardRun(board, "a", "run-0");
-            // One card at a time: b runs only once a stops holding the slot.
-            yield* (yield* KanbanOrchestrator).start(board.sessionId);
-            const cards = yield* waitForCards(
-              board.sessionId,
-              (cards) => status(cards, "a") === "human_decision" && status(cards, "b") === "done",
-            );
-            expect(cards.map((step) => step.status)).toEqual(["human_decision", "done"]);
-            expect((yield* Ref.get(ran)).map((agent) => agent.card.id)).toEqual(["b"]);
-
-            const decisions = yield* HumanDecisions;
-            const inbox = yield* decisions.inbox(board.projectId);
-            expect(inbox).toMatchObject([
-              {
-                cardId: "a",
-                cardTitle: "Card a",
-                kind: DecisionKind.cases.UncertainSideEffect.make({
-                  runId: "run-0",
-                  toolNames: [],
-                }),
-                state: DecisionState.Pending(),
-              },
-            ]);
-            yield* answer(
-              inbox[0]!,
-              DecisionAnswer.cases.UncertainSideEffect.make({ choice: "continue" }),
-            );
-            yield* waitForCards(board.sessionId, allDone);
-            // The answer cleared the fence; the card continued its earlier conversation, told why.
-            const continued = (yield* Ref.get(ran)).find((agent) => agent.card.id === "a");
-            expect(continued?.continuation).toBe(true);
-            expect(continued?.notes).toEqual([
-              "A person checked the earlier run whose effects were unknown and found its work in place. Continue from the worktree as it is.",
-            ]);
-            expect(
-              yield* decisions.forCard(board.sessionId, board.goalInstanceId, "a"),
-            ).toHaveLength(1);
-          }),
-        );
       }),
     gitTimeout,
   );

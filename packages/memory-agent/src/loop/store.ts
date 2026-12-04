@@ -389,6 +389,27 @@ const make = Effect.gen(function* () {
     Effect.map(cutCallRows({ threadId, runId }), Arr.map(cutCall));
 
   /**
+   * Moves the calls the earlier threads were cut with to `threadId`, so its first run tells them.
+   * A call `threadId` already holds under the same id stays, and the earlier one is dropped.
+   */
+  const inheritCutCalls = Effect.fn("RunStore.inheritCutCalls")(function* (
+    threadId: string,
+    earlier: ReadonlyArray<string>,
+  ) {
+    yield* Effect.when(
+      sql.withTransaction(
+        Effect.andThen(
+          sql`
+            UPDATE OR IGNORE run_tool_calls SET thread_id = ${threadId}
+            WHERE thread_id IN ${sql.in(earlier)}`,
+          sql`DELETE FROM run_tool_calls WHERE thread_id IN ${sql.in(earlier)}`,
+        ),
+      ),
+      Effect.succeed(earlier.length > 0),
+    );
+  });
+
+  /**
    * Saves the thread as {@link saveThread} does and deletes these calls with it: once a step is
    * saved, the conversation holds its calls.
    */
@@ -724,6 +745,7 @@ const make = Effect.gen(function* () {
     callStarted,
     callEnded,
     cutCalls,
+    inheritCutCalls,
     saveStep,
     startRun,
     endRun,

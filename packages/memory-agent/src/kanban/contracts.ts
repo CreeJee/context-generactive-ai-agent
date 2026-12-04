@@ -17,7 +17,6 @@ export const ProtectedBranches = Schema.Array(
 
 /** A person's answer; its tag must be the request's kind. */
 export const DecisionAnswer = Schema.TaggedUnion({
-  UncertainSideEffect: { choice: Schema.Literals(["continue", "retry", "stop"]) },
   IntegrationConflict: { choice: Schema.Literals(["resolved", "rework", "stop"]) },
   ImpactUnclear: { choice: Schema.Literals(["continue", "replace", "stop"]) },
   RetryExhausted: { choice: Schema.Literals(["requeue", "stop"]) },
