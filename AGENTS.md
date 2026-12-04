@@ -45,6 +45,120 @@ release. Add a tool name to select part of the graph. For example, run
 - 확정한 제품과 설계 결정은 [docs/decisions.md](docs/decisions.md)에 날짜와 함께 남기시오.
 - 타입으로 확인되지않는 테스트만 만들어야하며, 타입으로 확인이 되는경우 과감히 지워야함
 
+## 코드 규칙 (ratchet)
+
+아래 rule 블록은 커밋할 때 새로 더한 줄만 검사한다(`.vite-hooks/pre-commit`의 `ratchet check --staged`). 이미 있던 줄은 검사하지 않는다. 규칙의 이유는 [docs/decisions.md](docs/decisions.md)에 있다.
+
+```rule
+id: no-let
+when: commit
+level: enforce
+pattern: (^|[;({]\s*)(export\s+)?let\s+[\w{\[]
+in: **/*.ts, **/*.tsx
+except: **/node_modules/**, **/fixtures/**, lint/**, .repos/**, **/*.d.ts
+say: `let` 대신 `const`와 삼항이나 `Option`을 쓰고, 바뀌는 공유 상태는 `Ref`에 둔다.
+fix: Rewrite with const (ternary or Option); keep mutable shared state in a Ref.
+ok: const total = items.length
+ok: // let the caller decide
+bad: let total = 0
+bad: for (let i = 0; i < n; i++) {
+```
+
+```rule
+id: no-while
+when: commit
+level: enforce
+pattern: \bwhile\s*\(
+in: **/*.ts, **/*.tsx
+except: **/node_modules/**, **/fixtures/**, lint/**, .repos/**, **/*.d.ts
+say: 반복은 `Stream`이나 Effect의 반복 조합자로 쓴다.
+fix: Use Stream, Effect.repeat, or Effect.iterate instead of while.
+ok: yield* Effect.repeat(step, schedule)
+bad: while (queue.length > 0) {
+bad: } while (next)
+```
+
+```rule
+id: no-throw
+when: commit
+level: enforce
+pattern: (^|[;{]|=>)\s*throw\s
+in: **/*.ts, **/*.tsx
+except: **/node_modules/**, **/fixtures/**, lint/**, .repos/**, **/*.d.ts
+say: 실패는 타입 있는 오류로 `Effect.fail`에 담는다.
+fix: Fail with a tagged error (Effect.fail or yield* error) instead of throw.
+ok: return yield* new NotFound({ id })
+ok: // this call does not throw an error
+bad: throw new Error("boom")
+bad: if (x) { throw err }
+```
+
+```rule
+id: no-switch
+when: commit
+level: enforce
+pattern: \bswitch\s*\(
+in: **/*.ts, **/*.tsx
+except: **/node_modules/**, **/fixtures/**, lint/**, .repos/**, **/*.d.ts
+say: 값과 유니온의 분기는 `Match`로 쓴다.
+fix: Use Match.value(x).pipe(Match.when(...), Match.orElse(...)) or Match.exhaustive.
+ok: Match.value(kind).pipe(Match.when("a", onA), Match.orElse(onOther))
+bad: switch (kind) {
+```
+
+```rule
+id: no-key-in-check
+when: commit
+level: enforce
+pattern: ["'][\w$]+["']\s+in\s+[\w$]
+in: **/*.ts, **/*.tsx
+except: **/node_modules/**, **/fixtures/**, lint/**, .repos/**, **/*.d.ts
+say: `"key" in obj` 대신 태그 유니온의 guard나 `Schema.is`로 좁힌다.
+fix: Narrow with the union's guards, Match, or Schema.is instead of an in check.
+ok: const ok = Schema.is(Kind)(value)
+bad: if ("error" in result) {
+```
+
+```rule
+id: no-unknown-type
+when: commit
+level: warn
+pattern: (:\s*unknown\b|<unknown>|\bas\s+unknown\b)
+in: **/*.ts, **/*.tsx
+except: **/node_modules/**, **/fixtures/**, lint/**, .repos/**, **/*.d.ts
+say: 라이브러리가 내보내는 타입을 먼저 찾고, JSON 트리에는 `JsonValue`를 쓴다.
+fix: Use the library's exported type or JsonValue instead of unknown.
+ok: const tree: JsonValue = parsed
+bad: const tree: unknown = parsed
+```
+
+```rule
+id: no-lint-suppressions
+when: commit
+level: enforce
+pattern: (@ts-ignore|@ts-nocheck|@ts-expect-error|eslint-disable|oxlint-disable)
+in: **/*.ts, **/*.tsx, **/*.js, **/*.mjs
+except: **/node_modules/**, **/fixtures/**, lint/**, .repos/**
+say: lint와 타입 오류는 주석으로 끄지 않고 코드를 다시 써서 통과시킨다.
+fix: Remove the suppression comment and fix the lint or type error directly; ask if a rewrite seems impossible.
+ok: const x: number = 1
+bad: // eslint-disable-next-line allocation/no-accumulator-copy
+bad: // @ts-expect-error
+```
+
+```rule
+id: no-nanoid
+when: commit
+level: enforce
+pattern: from\s+["']nanoid
+in: **/*.ts, **/*.tsx
+except: **/node_modules/**, **/fixtures/**, lint/**, .repos/**
+say: 새 id는 `effect/crypto`의 `SecureRandom` 서비스로 만든다.
+fix: Use SecureRandom.SecureRandom (random.uuidV7()) from effect/crypto.
+ok: import { SecureRandom } from "effect/crypto"
+bad: import { nanoid } from "nanoid"
+```
+
 ## ttsc-graph와 CodeGraph로 코드 탐색하기
 
 두 MCP를 함께 쓴다. 코드의 위치·구조·호출 관계를 찾거나 고칠 코드를 읽을 때는 텍스트 검색(`search_files`, `rg`, `grep`, `find`)이나 파일 직접 읽기(`read_file`)보다 이 둘을 먼저 사용하시오. 이 앱(context-agent)에서는 `mcp_codegraph__codegraph_explore`라는 이름으로 보인다.
