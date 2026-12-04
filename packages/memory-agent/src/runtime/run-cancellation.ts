@@ -106,7 +106,14 @@ const allocate = Effect.fn("RunCancellations.allocate")(function* (options: {
         ),
       );
       yield* fork(producer);
-      return Stream.fromQueue(queue).pipe(Stream.ensuring(release));
+      // The owning service's fiber reads the events, so only its shutdown interrupts the reader:
+      // the run is then told the owner's reason before it is interrupted, as `fork` tells it.
+      const shutDown = Effect.sync(() => controller.controller.abort(options.shutdownReason));
+      return Stream.fromQueue(queue).pipe(
+        Stream.onExit((exit) =>
+          Exit.hasInterrupts(exit) ? Effect.andThen(shutDown, release) : release,
+        ),
+      );
     }),
     cancel: Effect.sync(() => controller.controller.abort()).pipe(
       Effect.ensuring(release),
