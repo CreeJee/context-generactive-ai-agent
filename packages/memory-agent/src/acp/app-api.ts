@@ -23,13 +23,23 @@ export const AuthSummary = Schema.TaggedUnion({
 const RunSummary = Schema.Struct({
   running: Schema.NullOr(Schema.Struct({ runId: Schema.String })),
 });
-const ErrorBody = Schema.Struct({ error: Schema.String });
-
-/** Request bodies the bridge sends: flat JSON objects. */
-type JsonBody = Readonly<Record<string, string | boolean>>;
+const ErrorBody = Schema.Struct({
+  error: Schema.String,
+  /** A refusal's own reason, when the app sends one (`project_rejected` names why). */
+  reason: Schema.optional(Schema.String),
+});
+const ModelSelectionSummary = Schema.Struct({
+  provider: Schema.String,
+  account: Schema.optional(Schema.String),
+  model: Schema.String,
+  reasoningEffort: Schema.String,
+});
+/** A model choice the bridge passes through; the app validates it against its own catalog. */
+export const ModelSelectionInput = Schema.Union([ModelSelectionSummary, Schema.Null]);
 
 export type ProjectSummary = typeof ProjectSummary.Type;
 export type SessionSummary = typeof SessionSummary.Type;
+export type SessionModelInput = typeof ModelSelectionInput.Type;
 
 /** The app answered with an error, or could not be reached (`unreachable`). */
 export const AppRequestReason = Schema.TaggedUnion({
@@ -46,6 +56,8 @@ export class AppRequestFailed extends Schema.TaggedError<
   code: Schema.String,
   message: Schema.String,
   reason: AppRequestReason,
+  /** The refusal's own reason from the app's error body, when it named one. */
+  refusalReason: Schema.optional(Schema.String),
 }) {}
 
 /** The app refused a request with `code`, or could not be reached (`unreachable`, status 0). */
@@ -53,17 +65,23 @@ export const requestFailure = ({
   status,
   code,
   reason,
+  refusalReason,
 }: {
   readonly status: number;
   readonly code: string;
   readonly reason: keyof typeof AppRequestReason.cases;
-}) =>
-  AppRequestFailed.make({
+  readonly refusalReason?: string | undefined;
+}) => {
+  const base = {
     status,
     code,
     message: `${code} (${status})`,
     reason: AppRequestReason.cases[reason].make({}),
-  });
+  };
+  return refusalReason === undefined
+    ? AppRequestFailed.make(base)
+    : AppRequestFailed.make({ ...base, refusalReason });
+};
 
 /**
  * The app's HTTP API as the ACP bridge uses it. The bridge owns no storage: the app process
@@ -96,11 +114,15 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
       }).pipe(Effect.result);
       if (!response.ok) {
         const body = Result.isSuccess(parsed) ? parsed.success : null;
-        const code = Result.match(Schema.decodeUnknownResult(ErrorBody)(body), {
-          onFailure: () => "request_failed",
-          onSuccess: (body) => body.error,
+        const decoded = Schema.decodeUnknownResult(ErrorBody)(body);
+        const code = Result.isSuccess(decoded) ? decoded.success.error : "request_failed";
+        const refusalReason = Result.isSuccess(decoded) ? decoded.success.reason : undefined;
+        return yield* requestFailure({
+          status: response.status,
+          code,
+          reason: "RequestRejected",
+          refusalReason,
         });
-        return yield* requestFailure({ status: response.status, code, reason: "RequestRejected" });
       }
       const json: unknown = yield* Effect.fromResult(parsed);
       return yield* Schema.decodeUnknownEffect(schema)(json).pipe(
@@ -114,10 +136,10 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
       );
     }).pipe(Effect.scoped);
 
-  const post = (body: JsonBody): RequestInit => ({
+  const post = (json: string): RequestInit => ({
     method: "POST",
     headers: new Headers({ "Content-Type": "application/json" }),
-    body: JSON.stringify(body),
+    body: json,
   });
 
   return {
@@ -129,14 +151,43 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
 
     projects: request(Schema.Array(ProjectSummary), "/api/projects"),
 
-    createSession: (projectId: string, title: string) =>
-      request(SessionSummary, "/api/sessions", post({ projectId, title })),
+    /**
+     * Registers a folder as a project (decided 2026-12-02: a client that opens a folder may
+     * register it). The app's own path checks still apply; the refusal's reason travels on
+     * `refusalReason`.
+     */
+    addProject: (root: string) =>
+      request(ProjectSummary, "/api/projects", post(JSON.stringify({ root }))),
+
+    createSession: (projectId: string, title: string | undefined) =>
+      // An omitted title lets the app name the session from the first message itself.
+      request(SessionSummary, "/api/sessions", post(JSON.stringify({ projectId, title }))),
+
+    /** Names a conversation; `null` puts the automatic title back. */
+    renameSession: (sessionId: string, title: string | null) =>
+      request(
+        SessionSummary,
+        `/api/sessions/${encodeURIComponent(sessionId)}`,
+        post(JSON.stringify({ _tag: "Rename", title })),
+      ),
+
+    /** Gives the conversation a model of its own, or with null lets it follow the app's again. */
+    setSessionModel: (sessionId: string, model: SessionModelInput) =>
+      request(
+        SessionSummary,
+        `/api/sessions/${encodeURIComponent(sessionId)}/model`,
+        post(JSON.stringify({ model })),
+      ),
 
     sessionState: (sessionId: string) =>
       request(RunSummary, `/api/sessions/${encodeURIComponent(sessionId)}`),
 
     cancel: (sessionId: string) =>
-      request(Schema.Unknown, `/api/sessions/${encodeURIComponent(sessionId)}/cancel`, post({})),
+      request(
+        Schema.Unknown,
+        `/api/sessions/${encodeURIComponent(sessionId)}/cancel`,
+        post(JSON.stringify({})),
+      ),
 
     /** Calls of subagents and external agents waiting for the user. */
     approvals: (sessionId: string) =>
@@ -156,7 +207,7 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
       request(
         Schema.Unknown,
         `/api/sessions/${encodeURIComponent(sessionId)}/approvals/${encodeURIComponent(approvalId)}`,
-        post({ approved }),
+        post(JSON.stringify({ approved })),
       ),
   };
 }

@@ -147,6 +147,12 @@ const make = Effect.gen(function* () {
     execute: ({ id, modelSelection }) =>
       sql`UPDATE sessions SET model_selection = ${modelSelection} WHERE id = ${id} RETURNING ${columns}`,
   });
+  const storeTitle = SqlSchema.findOneOption({
+    Request: Schema.Struct({ id: Schema.String, title: Schema.NullOr(Schema.String) }),
+    Result: SessionRow,
+    execute: ({ id, title }) =>
+      sql`UPDATE sessions SET title = ${title} WHERE id = ${id} RETURNING ${columns}`,
+  });
   const encodeModel = (model: ModelSelection | null) =>
     model === null
       ? Effect.succeed(null)
@@ -230,6 +236,13 @@ const make = Effect.gen(function* () {
     setModel: (id: string, model: ModelSelection | null) =>
       Effect.gen(function* () {
         const row = yield* storeModel({ id, modelSelection: yield* encodeModel(model) });
+        return yield* found(id)(row);
+      }),
+
+    /** Names a conversation; `null` puts the automatic title back. */
+    rename: (id: string, title: string | null) =>
+      Effect.gen(function* () {
+        const row = yield* storeTitle({ id, title });
         return yield* found(id)(row);
       }),
   };
