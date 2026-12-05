@@ -8,7 +8,7 @@
 
 ## Interface
 
-- `KanbanOrchestrator` — 이 owner의 칸반 Goal 오케스트레이터 루프 서비스입니다. `KanbanOrchestrator.layer(options: KanbanOrchestratorOptions)`로 만들고 `stopAttempt(goalInstanceId, cardId)` 등을 제공합니다. 관련 export로 `KanbanStartRefused`, `KanbanAttention`이 있습니다. `KanbanAttention`은 루프가 호출을 저장한 뒤에 내보내는 값이고, 어느 대화를 깨울지 알립니다. 호출 자체는 `orchestrator_notifications`에서 기다립니다(보낸 쪽 `board`).
+- `KanbanOrchestrator` — 이 owner의 칸반 Goal 오케스트레이터 루프 서비스입니다. `KanbanOrchestrator.layer(options: KanbanOrchestratorOptions)`로 만들고 `stopAttempt(goalInstanceId, cardId)` 등을 제공합니다. `stopCards(sessionId)`는 사용자의 채팅 멈춤에서 그 대화 보드의 `in_progress` 카드를 모두 `ready`로 옮기고 agent를 멈춥니다. delivery는 Stopped로 끝나 실패로 세지 않고, 검증·통합은 끝까지 돕니다. 관련 export로 `KanbanStartRefused`, `KanbanAttention`이 있습니다. `KanbanAttention`은 루프가 호출을 저장한 뒤에 내보내는 값이고, 어느 대화를 깨울지 알립니다. 호출 자체는 `orchestrator_notifications`에서 기다립니다(보낸 쪽 `board`).
 - `KanbanAttentionReason` / `BoardCall` / `reasonsOf` (`attention.ts`) — 루프가 모델을 필요로 하는 이유의 목록, 보드의 호출(Goal instance와 그 이유들)의 Schema, 여러 호출의 이유를 한 번씩 모으는 함수입니다. 알림 저장소(`sessions/orchestrator-notifications.ts`)가 `BoardCall`을 `board` 행의 payload로 씁니다.
 - `KanbanBoardActions` — 오케스트레이터 모델의 보드 동작 서비스입니다. 카드 분할·병합·취소·이동, 사용자 변경 요청 처리, Goal 변경 분류 적용을 맡습니다. 거절할 때는 `KanbanActionRefused`(reason literal은 `not_kanban`, `card_running`, `card_waiting`, `card_has_dependents`, `transfer_target_invalid` 등)로 실패합니다.
 - `ChangeDecision` / `GoalChangeVerdict` — 실행 중인 카드에 대한 사용자 변경 처리(Apply/Reassign/Reject)를 담는 Schema.TaggedUnion입니다. 변경된 Goal에 비춘 카드 판정(Continue/Amend/Stop/Replace/NeedsDecision)도 같은 형식입니다.
