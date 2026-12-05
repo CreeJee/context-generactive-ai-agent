@@ -147,7 +147,8 @@ testAgent({ testProvider: { delayedTurnGate: slowTurn.waitFor } })(
       { refusal: "changed-goal", error: "workflow_changed" },
     ] as const)("admission refuses $refusal before persisting a user turn", ({ refusal, error }) =>
       Effect.gen(function* () {
-        const target = yield* refusedRequest(refusal, yield* withGoal);
+        const session = yield* withGoal;
+        const target = yield* refusedRequest(refusal, session);
         expect(yield* Effect.flip(post(target.session, target.runId))).toEqual({ error });
         expect(yield* count("nodes WHERE session_id = ?", target.session)).toEqual({ n: 0 });
         expect(yield* count("chat_runs WHERE run_id = ?", target.runId)).toEqual({ n: 0 });
@@ -161,6 +162,11 @@ testAgent({ testProvider: { delayedTurnGate: slowTurn.waitFor } })(
             target.runId,
           ),
         ).toEqual({ n: 0 });
+        // A request from another session with the reserved id does not end the reserved start.
+        if (refusal === "foreign-session")
+          expect(yield* Effect.flip(post(session, `${session}:next`))).toEqual({
+            error: "run_in_progress",
+          });
       }),
     );
 
@@ -184,6 +190,25 @@ testAgent({ testProvider: { delayedTurnGate: slowTurn.waitFor } })(
         );
         expect(yield* sqlGet("SELECT status FROM chat_runs WHERE run_id = ?", next)).toEqual({
           status: "completed",
+        });
+      }),
+    );
+
+    it.effect("a refused request with a started run's id does not free that start", () =>
+      Effect.gen(function* () {
+        const session = yield* withGoal;
+        const reserved = `${session}:reserved`;
+        const { id } = yield* latestRevision(session);
+        // Bound in this process and its run has not begun: the start is still going.
+        expect(
+          Admission.$is("bound")(yield* (yield* workflowRunBindings).bind(session, reserved, id)),
+        ).toBe(true);
+        // A request with a bound run's id is refused before admission; its end must not leave.
+        expect(yield* Effect.flip(post(session, reserved))).toEqual({
+          error: "automatic_goal_admission_unavailable",
+        });
+        expect(yield* Effect.flip(post(session, `${session}:next`))).toEqual({
+          error: "run_in_progress",
         });
       }),
     );

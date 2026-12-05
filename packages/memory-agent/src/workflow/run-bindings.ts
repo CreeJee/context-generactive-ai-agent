@@ -110,6 +110,7 @@ export const workflowRunBindings = Effect.gen(function* () {
     expectedRevisionId: number,
     resumeRunId?: string,
     mode: "commit" | "preview" = "commit",
+    onEntered?: Ref.Ref<Effect.Effect<void>>,
   ) =>
     sql.withTransaction(
       Effect.gen(function* (): Effect.fn.Return<Admission, SqlError.SqlError | Schema.SchemaError> {
@@ -137,7 +138,11 @@ export const workflowRunBindings = Effect.gen(function* () {
                 (run_id, session_id, goal_instance_id, goal_version, plan_version, workflow_revision_id, created_at)
               VALUES (${runId}, ${sessionId}, ${goal.value.goal_instance_id}, ${state.goal_version},
                 ${state.plan_version}, ${state.id}, ${at})`,
-            startingRuns.enter(sessionId, runId),
+            // The start that put the run in the set is the one that takes it out.
+            Effect.andThen(
+              onEntered === undefined ? Effect.void : Ref.set(onEntered, startingRuns.leave(runId)),
+              startingRuns.enter(sessionId, runId),
+            ),
           ),
           Effect.succeed(mode === "commit"),
         );
