@@ -1315,6 +1315,12 @@ export const cardRunGenerationMigration = `
   ALTER TABLE kanban_card_runs ADD COLUMN generation INTEGER;
 `;
 
+export const sessionPermissionModeMigration = `
+  -- decisions.md "대화마다 권한 모드를 둔다": a conversation's own mode. NULL follows its project's.
+  ALTER TABLE sessions ADD COLUMN permission_mode TEXT
+    CHECK (permission_mode IN ('supervised', 'ask', 'auto', 'full'));
+`;
+
 /**
  * Ordered schema steps. `PRAGMA user_version` records how many have been applied.
  * Append new steps; never edit an applied one.
@@ -3649,6 +3655,7 @@ export const migrations: readonly string[] = [
   runProgressMigration,
   cardDeliveryMigration,
   cardRunGenerationMigration,
+  sessionPermissionModeMigration,
 ];
 
 /** One of the two startup migrations that may rebuild a referenced table with FK checks suspended;

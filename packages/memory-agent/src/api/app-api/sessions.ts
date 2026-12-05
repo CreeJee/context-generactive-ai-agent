@@ -9,6 +9,7 @@ import {
   KanbanBoardView,
   KanbanStarted,
 } from "../../kanban/contracts.ts";
+import { PermissionMode } from "../../projects/contracts.ts";
 import { ModelSelection } from "../../providers/contracts.ts";
 import {
   QueuedMessage,
@@ -56,6 +57,13 @@ export const CreateSession = Schema.Struct({
   title: Schema.optional(Schema.NullOr(Schema.String)),
   /** Talk directly to this trusted external ACP agent instead of the app's model. */
   agent: Schema.optional(Schema.NullOr(Schema.NonEmptyString)),
+  /**
+   * The model it starts on, checked before anything is created; left out, it starts on the app's
+   * selected model.
+   */
+  model: Schema.optional(ModelSelection),
+  /** Its own permission mode; left out, it follows its project's. */
+  permissionMode: Schema.optional(PermissionMode),
 });
 export type CreateSession = typeof CreateSession.Type;
 
@@ -353,7 +361,13 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
     HttpApiEndpoint.post("create", "/api/sessions", {
       payload: CreateSession,
       success: Session.pipe(HttpApiSchema.status(201)),
-      error: [UnknownProject, AgentUnavailable],
+      error: [
+        UnknownProject,
+        AgentUnavailable,
+        ModelUnavailable,
+        ProviderUnavailable,
+        ModelListFailed,
+      ],
     }),
     /** The board's cards waiting for a person's decision. */
     HttpApiEndpoint.get("decisions", "/api/sessions/:session/decisions", {
@@ -523,6 +537,17 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
       payload: Schema.Struct({ model: Schema.NullOr(ModelSelection) }),
       success: Session,
       error: [UnknownSession, ModelUnavailable, ProviderUnavailable, ModelListFailed],
+    }),
+    /**
+     * Gives the conversation a permission mode of its own, or with null lets it follow its
+     * project's again. Calls asked from then on are judged under it, also in a run in progress
+     * that has not built its tools yet; a Goal's cards read it on the board's next look.
+     */
+    HttpApiEndpoint.post("setPermissionMode", "/api/sessions/:session/permission-mode", {
+      params: session,
+      payload: Schema.Struct({ mode: Schema.NullOr(PermissionMode) }),
+      success: Session,
+      error: UnknownSession,
     }),
     /**
      * A paid image made from the user's prompt as written and kept in the conversation as the

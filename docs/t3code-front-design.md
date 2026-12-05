@@ -120,7 +120,7 @@ t3code는 사용자 글과 같은 블록에 안내문을 감싸 보낸다(`<t3_c
 각 단계는 실제 provider로 돌려 확인하고, 그 상태로 쓸 수 있게 끝낸다.
 
 1. **대화.** 전용 provider, 앱 자동 실행, 프로젝트 자동 등록, 모델 목록, 사용자 글 표시. 보드는 기존 웹 페이지를 t3code 미리보기 창으로 본다.
-2. **권한 모드.** 세션별 모드, Supervised, driver의 모드 전달. Supervised에서 읽기만 하는 명령도 물을지 정한다(지금은 어느 모드에서든 묻지 않는다. 판단은 `tools/approved.ts`의 한 곳에 있다).
+2. **권한 모드.** 세션별 모드, Supervised, driver의 모드 전달. 엔진 쪽은 끝났다(`docs/decisions.md` "대화마다 권한 모드를 둔다", "파일 수정도 묻는 권한 모드 `supervised`를 더한다"). 모드는 ACP 표준 `session/set_mode`로 받는다. t3code의 공용 ACP 어댑터가 thread의 모드를 그 요청으로 보내는 통로(`sessionModeForPolicy`)를 이미 갖고 있어서, 다른 ACP 클라이언트도 같은 방법으로 모드를 바꾼다. Supervised에서도 읽기만 하는 명령은 묻지 않는다.
 3. **Goal과 worktree.** `/goal`로 시작, thread의 폴더·브랜치에서 시작해 그 브랜치로 merge, 엔진이 깨운 실행 표시. worktree thread의 채팅 run은 사본에서 돌아도 카드가 아니다: 보드가 띄운 run에만 붙는 표시(`ToolFence.boardRun`)를 주지 않아야 그 폴더에서 commit할 수 있고 되돌리기 지점도 찍힌다.
 4. **보드 패널.** 구독 RPC, 오른쪽 패널, 판단 요청과 card 승인.
 5. **설정 옮기기.** 로그인과 계정, 모델, 나머지 설정.

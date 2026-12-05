@@ -6754,3 +6754,29 @@
 - 그대로 둔 것: 바깥 원인(공급자 장애, 재시작)으로 끊긴 run은 같은 대화에서 이어 간다("끊긴 실행은 사람에게 묻지 않고 이어 간다"). 사용자 변경 요청의 `Apply`와 Goal 브랜치 충돌을 카드에서 푸는 시도도 같은 대화에서 이어 간다. 새 generation은 이전 generation이 끊긴 도구 호출을 지금처럼 물려받는다.
 - 버린 안: 진행 메모를 새 지시 앞에 두는 것. 증상은 직접 막지만 같은 대화가 끝없이 길어지는 문제와 컨텍스트 한도 실패는 남는다.
 - 사용자: 메모 위치를 고치는 안과 새 대화에서 다시 시작하는 안 가운데 새 대화 쪽을 골랐다.
+
+## 대화마다 권한 모드를 둔다 (2026-12-06)
+
+- 계기: t3code는 권한 모드를 thread마다 둔다. 우리는 프로젝트마다 하나였다. 기본 화면을 t3code fork로 하면서 개념이 겹치면 t3code를 따르기로 했다(`docs/t3code-front-design.md`).
+- 결정: 대화(session)가 자기 권한 모드를 가질 수 있다(`sessions.permission_mode`). 비어 있으면 지금처럼 프로젝트의 모드를 따른다. run은 시작할 때 대화의 모드를 읽고, 없으면 프로젝트의 모드를 읽는다(`sessions/contracts.ts`의 `projectUnder`).
+- Goal의 card, 검증자, 충돌 해결자, card 승인, Plan 승인은 그 Goal을 시작한 대화의 모드를 따른다. card 승인은 보드가 볼 때마다 다시 읽으므로 실행 중에 모드를 바꾸면 다음부터 바뀐 모드로 승인한다.
+- 서브에이전트의 대화는 부모의 모드를 물려받아 시작한다.
+- 바꾸는 길: `POST /api/sessions/:session/permission-mode`(null이면 다시 프로젝트를 따른다), 대화를 만들 때의 `permissionMode`, 그리고 ACP의 `session/set_mode`.
+- 프로젝트의 모드와 그것을 고르는 화면은 그대로 둔다. 대화가 모드를 갖지 않을 때의 기본값이다.
+- 코드 스킬의 승인 기록(`shell_skill_approvals`)은 지금처럼 프로젝트 단위다.
+
+## 파일 수정도 묻는 권한 모드 `supervised`를 더한다 (2026-12-06)
+
+- 계기: t3code의 Supervised는 명령과 파일 변경을 모두 묻는다. 우리 `ask`는 프로젝트 안 파일 수정을 묻지 않아서 t3code의 Auto-accept edits에 해당하고, Supervised에 해당하는 모드가 없었다. t3code는 provider가 지원하지 않는 모드를 Supervised로 내리므로 이 모드가 없으면 대응이 어긋난다.
+- 결정: 모드 `supervised`를 더한다. `ask`가 묻는 것을 모두 묻고, 프로젝트 안의 `write_file`, `edit_file`, `delete_file`도 호출마다 묻는다. 그 도구들을 부르는 `run_code` 프로그램, 프로젝트 안에 떨어지는 `write_outside_file`과 `delete_outside_file`도 묻는다.
+- 대응: Supervised = `supervised`, Auto-accept edits = `ask`, Auto = `auto`, Full access = `full`.
+- `supervised`는 대화만 가질 수 있다. 프로젝트의 모드는 `ask`, `auto`, `full` 셋 그대로다(`ProjectPermissionMode`). 프로젝트 표의 CHECK를 넓히려면 표를 다시 만들어야 하고, 프로젝트 기본값으로 쓸 일이 아직 없다.
+- 묻는 방법: 파일 도구에는 화면이 아는 정적 승인 정의가 없으므로 MCP 호출처럼 게이트가 사용자에게 묻는다(`permission_review`). 서브에이전트와 card의 파일 수정은 다른 게이트 호출처럼 부모 대화로 전달되어 묻는다.
+- 그대로 둔 것: 읽기만 하는 명령(`run_command`의 `access: "read"`)은 `supervised`에서도 묻지 않는다. 바꿀 수 없는 샌드박스에서 돌고, t3code 문서도 Supervised에서 읽기 동작 일부는 그대로 진행한다고 적는다. Plan과 card는 `ask`처럼 사용자가 승인한다.
+- `supervised`인 Goal의 card는 파일을 고칠 때마다 사용자에게 묻는다. 느리지만 이 모드의 뜻 그대로다.
+
+## 대화를 만들 때 모델과 권한 모드를 같이 받는다 (2026-12-06)
+
+- 계기: ACP 브리지는 대화를 먼저 만들고 모델을 따로 적용했다. t3code fork에서 모델 적용이 거절되면 t3code가 세션 열기를 다시 시도했고, 시도마다 빈 대화가 하나씩 남았다(한 번에 10개).
+- 결정: `POST /api/sessions`가 `model`과 `permissionMode`를 같이 받는다. 모델은 대화를 만들기 전에 검사하고, 쓸 수 없으면 아무것도 만들지 않고 거절한다. 브리지는 `_meta["context-agent"]`의 제목, 모델, 모드를 이 한 번의 호출로 넘긴다.
+- 바뀐 것: 전에는 브리지가 거절된 모델을 로그만 남기고 앱의 모델로 대화를 열었다. 이제 `session/new`가 실패한다. 다른 모델로 조용히 열리는 것보다 거절이 보이는 쪽이 맞다고 봤다.
