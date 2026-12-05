@@ -114,6 +114,21 @@ const make = Effect.gen(function* () {
     Result: Schema.Struct({ session_id: Schema.String }),
     execute: (kind) => sql`SELECT session_id FROM workflow_executions WHERE state = ${kind}`,
   });
+  const progressed = SqlSchema.findOne({
+    Request: Schema.Struct({
+      sessionId: Schema.String,
+      goalInstanceId: Schema.NullOr(Schema.String),
+      since: Schema.Finite,
+    }),
+    Result: Schema.Struct({ value: Schema.Int }),
+    execute: ({ sessionId, goalInstanceId, since }) => sql`SELECT EXISTS (
+        SELECT 1 FROM chat_runs r
+        WHERE r.started_at >= ${since} AND r.saved_steps > 0
+          AND (r.thread_id = ${sessionId}
+            OR r.run_id IN (SELECT c.run_id FROM kanban_card_runs c
+              WHERE c.goal_instance_id = ${goalInstanceId}))
+      ) AS value`,
+  });
   const read = (sessionId: string) =>
     select(sessionId).pipe(
       Effect.flatMap(
@@ -183,6 +198,37 @@ const make = Effect.gen(function* () {
               ...Struct.pick(previous, executionKeys),
               retryAt: now,
             }),
+          );
+        }),
+      );
+    }),
+
+    /**
+     * A Goal an earlier start left retrying, seen by the next start. It went on while it got
+     * somewhere: a run of the conversation, or a card agent run of its Goal instance, that started
+     * at or after `retryAt` saved a step. Then it stays retrying from this start, so the start after
+     * looks only at what comes after it; otherwise it stops (decisions.md "끊긴 실행은 사람에게 묻지
+     * 않고 이어 간다"). `goalInstanceId` is the conversation's Goal instance now.
+     */
+    restartedAgain: Effect.fn("WorkflowExecution.restartedAgain")(function* (
+      sessionId: string,
+      goalInstanceId: string | null,
+    ) {
+      const now = yield* Clock.currentTimeMillis;
+      return yield* writing(
+        Effect.gen(function* () {
+          const previous = yield* read(sessionId);
+          if (!isRetrying(previous)) return previous;
+          const { value } = yield* progressed({
+            sessionId,
+            goalInstanceId,
+            since: previous.retryAt,
+          });
+          return yield* save(
+            sessionId,
+            value > 0
+              ? cases.retrying.make({ ...Struct.pick(previous, executionKeys), retryAt: now })
+              : cases.stopped.make({ reason: "run_failed" }),
           );
         }),
       );
