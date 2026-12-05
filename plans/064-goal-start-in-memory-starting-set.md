@@ -8,6 +8,9 @@
 > 라우트 핸들러는 점 폴더 `apps/agent/app/.server`에 있다. **`git stash`를 쓰지 않는다**(worktree 사이에
 > 공유된다). 옛 코드는 `git show <rev>:<path>`로 읽는다.
 >
+> **시작 기준점 (가장 먼저)**: `BASE=$(git rev-parse HEAD)`를 적어 둔다. 아래의 ratchet, diff, commit 수 검사는
+> 모두 이 `$BASE`를 쓴다(`7c676cf0`을 쓰지 않는다. 그것은 drift check에만 쓴다).
+>
 > **Drift check (먼저 실행)**:
 > `git diff --stat 7c676cf0..HEAD -- packages/memory-agent/src/workflow/run-bindings.ts packages/memory-agent/src/agent/chat.ts packages/memory-agent/src/agent/live-runs.ts packages/memory-agent/src/layers.ts packages/memory-agent/src/testing/kanban.ts packages/memory-agent/tests/workflow/run-journal.test.ts packages/memory-agent/tests/goal/run-binding.test.ts`
 > 바뀐 것이 있으면 아래 "Current state" 발췌와 지금 코드를 비교한다. `inProgress`의 SQL이나 `admitGoalRun`
@@ -44,7 +47,7 @@ run)이 먼저 `liveRuns.claim`을 잡으면 사용자의 시작은 admission을
 
 `packages/memory-agent/src/workflow/run-bindings.ts:26-30, 59-69` (지금의 판정):
 
-```ts
+```
 /** A central-owner-only durable claim; it cannot authorize a worker or a tool on its own. */
 export const workflowRunBindings = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -66,19 +69,18 @@ export const workflowRunBindings = Effect.gen(function* () {
 
 `run-bindings.ts:90-104` (`bind` 안: 검사 뒤 commit 모드에서만 INSERT):
 
-```ts
-if ((yield * inProgress(sessionId, resumeRunId ?? "")).length > 0)
-  return Admission.refused({ reason: "run_in_progress" });
-const at = DateTime.formatIso(yield * DateTime.now);
-yield *
-  Effect.when(
-    sql`
+```
+        if ((yield* inProgress(sessionId, resumeRunId ?? "")).length > 0)
+          return Admission.refused({ reason: "run_in_progress" });
+        const at = DateTime.formatIso(yield* DateTime.now);
+        yield* Effect.when(
+          sql`
             INSERT INTO workflow_run_bindings
               (run_id, session_id, goal_instance_id, goal_version, plan_version, workflow_revision_id, created_at)
             VALUES (${runId}, ${sessionId}, ${goal.value.goal_instance_id}, ${state.goal_version},
               ${state.plan_version}, ${state.id}, ${at})`,
-    Effect.succeed(mode === "commit"),
-  );
+          Effect.succeed(mode === "commit"),
+        );
 ```
 
 `run-bindings.ts:117-126` (밖에 내는 것): `bind`, `inProgress(sessionId, resumeRunId = "")`(Option<runId>),
@@ -93,7 +95,7 @@ yield *
 
 - 1786-1795: 일찍 끝날 때 되돌릴 것을 Ref에 담고 finalizer로 건다. 이 계획은 같은 방식을 쓴다:
 
-  ```ts
+  ```
         const claimedNext = yield* Ref.make<string | null>(null);
         const cancellationToRelease = yield* Ref.make<Effect.Effect<void>>(Effect.void);
         const stopSteeringOnExit = yield* Ref.make<Effect.Effect<void>>(Effect.void);
@@ -116,7 +118,7 @@ yield *
 
 서비스 모양의 본보기 `src/workflow/durable-stream.ts:38-53`:
 
-```ts
+```
 export class RunLogSignals extends Context.Service<
   RunLogSignals,
   {
@@ -152,7 +154,6 @@ export class RunLogSignals extends Context.Service<
    상태는 `Ref<HashMap<runId, sessionId>>` 하나. 연산:
    - `enter(sessionId, runId)`: 넣는다.
    - `leave(runId)`: 뺀다. 없으면 아무것도 안 한다(여러 번 불러도 된다).
-   - `of(sessionId)`: 그 대화의 시작 중 run id들.
      `workflowRunBindings`가 이 서비스를 `yield*`로 받는다. 서비스로 두는 까닭: `chat.ts`와 테스트·`testing/kanban.ts`가
      각자 `workflowRunBindings`를 만들어도 같은 집합을 봐야 한다(`run-binding.test.ts`의 "starting" 거절이 이것에
      기댄다). `src/layers.ts`의 `memoryAgentLayer` 목록에 `StartingRuns.layer`를 더한다.
@@ -163,16 +164,26 @@ export class RunLogSignals extends Context.Service<
      다른 곳에서 쓰는지와 관계없이 이 계획에서 DB를 바꾸지 않는다).
      run 행이 생긴 뒤에는 행의 상태가 정한다. 그래서 집합에서 늦게 빠져도(출력이 끝날 때) 끝난 run이 대화를 막지
      않고, 테스트가 binding 뒤에 직접 run 행을 넣는 경우도 지금처럼 동작한다.
-     구현은 SQL로 `running` 행 하나를 찾고, 없으면 `of(sessionId)`의 id 가운데 `resumeRunId`가 아니고 run 행이 없는
-     (그리고 binding이 그 대화의 것인) 첫 id를 찾는 식이면 된다. SQL 하나로 합치려면 `sql.in`을 쓰되, 빈 목록을
-     따로 다룬다. 어느 쪽이든 결과는 `Option<runId>`다(`inProgress`의 지금 모양).
-3. **넣는 때**: `bind`가 `commit` 모드에서 INSERT한 바로 뒤, 같은 트랜잭션 안에서 `enter(sessionId, runId)`.
-   `preview` 모드는 넣지 않는다. 트랜잭션이 나중에 되돌려져도 집합에 남을 수 있는데, 이것은 아래 4의 finalizer가
-   뺀다(run id를 미리 알기 때문이다).
+     **쿼리 모양은 정해져 있다** (`sql.in`을 쓰지 않는다):
+     - 첫째: 지금 SQL에서 `created_at` 조건만 뺀 `running` 행 찾기(`... AND r.status = 'running' LIMIT 1`).
+     - 둘째(첫째가 비었을 때): 후보 binding을
+       `SELECT b.run_id FROM workflow_run_bindings b LEFT JOIN chat_runs r ON r.run_id = b.run_id WHERE b.session_id = ${sessionId} AND b.run_id <> ${resumeRunId} AND r.run_id IS NULL`
+       로 읽고, `HashMap.has(starting, id)`인 첫 id를 `Option`으로 낸다.
+       결과는 `Option<runId>`다(`inProgress`의 지금 모양). `of(sessionId)` 연산은 쓰지 않으면 두지 않는다.
+3. **넣는 때와 주인**: `bind`에 선택 인자 `onEntered?: Ref.Ref<Effect.Effect<void>>`를 더한다. commit 모드의
+   `Effect.when` 안, INSERT 뒤에서 순서를 고정한다: **INSERT → `Ref.set(onEntered, leave(runId))`(인자가 있을 때) →
+   `enter(sessionId, runId)`**. `preview` 모드는 넣지 않는다. 트랜잭션이 나중에 되돌려져도 집합에 남을 수 있는데,
+   그 시작의 finalizer가 뺀다(4). 이 순서 덕분에 finalizer는 **이 시작이 넣은 것만** 뺀다.
 4. **빼는 때** (`chat.ts`):
-   - 시작의 `Effect.gen` 처음 부분(다른 finalizer들 옆)에 `leaveStarting = yield* Ref.make<Effect.Effect<void>>(startingRuns.leave(runId))`
-     를 만들고 `yield* Effect.addFinalizer(() => Effect.flatten(Ref.get(leaveStarting)))`를 건다. 그래서 거절, 실패,
-     중단으로 시작이 끝나면 언제나 빠진다(admission 전에 끝나도 `leave`는 아무 일도 하지 않는다).
+   - `leaveStarting = yield* Ref.make<Effect.Effect<void>>(Effect.void)`를 만들고
+     `yield* Effect.addFinalizer(() => Effect.flatten(Ref.get(leaveStarting)))`를 건다. **위치는 `chat.ts:1786-1795`의
+     다른 finalizer들 옆이다.** 처음 값이 `Effect.void`라 `runId`가 필요 없다(`runId`는 `chat.ts:1838`의
+     `} = request.input;` 뒤에야 있다).
+   - `admitGoalRun`이 `runBindings.bind(...)`에 `leaveStarting`을 `onEntered`로 넘긴다. **admission 결과를 보고
+     finalizer를 걸지 말지 정하지 않는다**: `goal_workflow_admission_failed` 같은 거절은 commit 뒤에 올 수 있고,
+     그때 집합에는 이미 이 run이 있다.
+   - 왜 이렇게: 처음 값을 `leave(runId)`로 두면, 같은 run id로 온 요청(예: `run_id_conflict`로 거절되는 요청)의
+     finalizer가 **다른 시작이 넣은** 항목을 빼서 그 시작을 보이지 않게 만든다.
    - 성공 길에서는 `delivered`에 `Stream.ensuring(startingRuns.leave(runId))`를 더하고, `cancellationToRelease`를
      비우는 줄 옆에서 `Ref.set(leaveStarting, Effect.void)`를 한다. 출력이 끝날 때까지 집합에 남는 까닭: 시작의
      scope가 닫힌 뒤에도 run 행은 아직 없을 수 있다. 그 사이에 다른 시작이 admission을 지나면 그 시작이 사용자
@@ -196,7 +207,7 @@ export class RunLogSignals extends Context.Service<
 
 worktree에는 `.vite-hooks/_`가 없다. 다음을 worktree 루트에서 돌린다.
 
-```sh
+```
 vp install
 vp config
 git checkout -- AGENTS.md          # vp config가 AGENTS.md를 다시 쓴다. 되돌린다
@@ -213,27 +224,36 @@ git status --short                 # 아무것도 나오지 않아야 한다
 1. `run-bindings.ts`에 설계 1의 `StartingRuns`를 둔다. `workflowRunBindings`가 그것을 받는다. 반환 타입에
    요구 서비스가 늘어나므로 `chat.ts:525`, `testing/kanban.ts:482`, 테스트들의 `yield* workflowRunBindings`가
    그대로 타입 검사를 지나는지 본다(모두 `memoryAgentLayer` 아래에서 돈다).
-2. `src/layers.ts`의 목록(`RunLogSignals.layer` 옆)에 `StartingRuns.layer`를 더한다.
+2. `src/layers.ts`의 목록(`RunLogSignals.layer` 옆)에 `StartingRuns.layer`를 더한다. `memoryAgentLayer`를 거치지
+   않는 layer도 있다: `src/testing/kanban.ts:150-172`의 `kanbanOwnerBase`(`card-queue.test.ts:112`,
+   `orchestrator.test.ts:1162`가 `replaceGoal`로 쓴다). 그 `Layer.mergeAll(Workflows.layer, ...)`에 `StartingRuns.layer`를
+   더한다.
 3. 설계 2의 판정으로 `inProgress`를 바꾸고 `startedAt`을 지운다. 위 주석(`Another run of the session is starting or running...`)을
    새 판정에 맞게 고친다: 시작 중 = 이 프로세스의 '시작 중' 집합에 있고 run 행이 아직 없는 binding.
 4. 설계 3: `bind`의 commit INSERT 뒤에 `enter`.
 5. `testing/kanban.ts` `replaceGoal`: 설계 6.
-6. 테스트(`tests/workflow/run-journal.test.ts`, 기존 두 테스트 옆):
+6. **실패 먼저 확인할 테스트 (코드를 고치기 전에 쓴다)** — `tests/goal/run-binding.test.ts`, `describe`
+   "Goal chat run admission" 안:
+   "a binding left without a run in this process does not refuse the next start". `withGoal`로 대화를 만들고,
+   이 프로세스에서 시작하다 끝난 시작이 남기는 상태를 만든다: `workflow_run_bindings`에 지금 시각
+   (`DateTime.formatIso(DateTime.nowUnsafe())`) `created_at`으로 run 행 없는 binding을 SQL로 넣는다
+   (`run-journal.test.ts:160`의 INSERT를 본뜬다). 그 뒤 `post(session, \`${session}:next\`)`의 이벤트에
+   `"Hello from fast-1"`이 있고 `chat_runs`에 그 run이 `completed`인지 본다. **이 테스트만 먼저 써서 고치지 않은
+   코드에서 돌리고, `run_in_progress`로 실패하는 것을 확인해 보고에 적는다.** 그다음 1-5를 한다.
+7. 테스트(`tests/workflow/run-journal.test.ts`, 기존 두 테스트 옆):
    - **새**: "a start that ended before its run began does not hold the session": first를 bind → second 거절
-     (`run_in_progress`) → `(yield* StartingRuns).leave(first)` (시작이 실패해 finalizer가 뺀 것) → second bound.
-     first의 binding 행은 남아 있는지도 본다(`count`가 1).
-   - 기존 "holds back another start until its run ends"는 바꾸지 않고 통과해야 한다.
-   - 기존 "earlier process" 테스트는 이제 `created_at`과 관계가 없다. 테스트 이름과 주석은 그대로 두고 SQL의
-     `'2000-01-01...'`만 지금 시각이어도 통과함을 보이도록, 같은 테스트 안에 `created_at`을 지금 시각
-     (`DateTime.formatIso(DateTime.nowUnsafe())`)으로 둔 두 번째 binding을 더해 그래도 bound인지 본다.
-     (이 binding은 이 프로세스의 '시작 중' 집합에 없으므로 막지 않는다 — 054 빚의 상태를 그대로 재현한다.)
+     (`run_in_progress`) → `(yield* StartingRuns).leave(first)` (시작이 끝나 finalizer가 뺀 것) → second bound.
+     first의 binding 행은 남아 있는지도 본다(`count`가 1). 이 테스트는 `StartingRuns`가 없으면 컴파일되지 않으므로
+     실패 먼저 확인하는 테스트가 아니다.
+   - 기존 "holds back another start until its run ends"와 "earlier process" 테스트는 바꾸지 않고 통과해야 한다.
 
 **Verify**:
 
-```sh
+```
 vp run memory-agent#typecheck          # 0 errors
 vp lint                                # 저장소 루트에서, 0 errors
 cd packages/memory-agent && vp test run --maxWorkers=4 tests/workflow/run-journal.test.ts tests/workflow/goal-transition.test.ts tests/goal/run-binding.test.ts
+vp test run --maxWorkers=4 src/kanban/card-queue.test.ts src/kanban/orchestrator.test.ts src/kanban/human-decision.test.ts
 ```
 
 기대: 모두 통과. `run-binding.test.ts`의 `starting` 거절도 통과해야 한다(테스트의 bind가 같은 서비스 집합에 넣으므로).
@@ -243,28 +263,29 @@ cd packages/memory-agent && vp test run --maxWorkers=4 tests/workflow/run-journa
 
 ### Step 2: 채팅 시작이 끝나면 '시작 중'에서 뺀다 (chat.ts)
 
-1. 설계 4대로 `chat.ts`를 고친다: 서비스 받기, `leaveStarting` Ref와 finalizer, 성공 길의 `Stream.ensuring`과
+1. 설계 3·4대로 고친다: `bind`의 `onEntered` 인자, `chat.ts`의 서비스 받기, `leaveStarting` Ref(처음 값
+   `Effect.void`)와 finalizer(1786-1795 옆), `admitGoalRun`이 `leaveStarting`을 넘기기, 성공 길의 `Stream.ensuring`과
    `Ref.set(leaveStarting, Effect.void)`.
 2. 테스트(`tests/goal/run-binding.test.ts`, `describe` "Goal chat run admission" 안):
-   - **새** "a binding left without a run in this process does not refuse the next start": `withGoal`로 대화를 만들고,
-     이 프로세스에서 시작하다 실패한 시작이 남기는 상태를 만든다 — `workflow_run_bindings`에 지금 시각
-     `created_at`으로 run 행 없는 binding을 SQL로 넣는다(`run-journal.test.ts:160`의 INSERT를 본뜬다). 그 뒤
-     `post(session, \`${session}:next\`)`의 이벤트에 `"Hello from fast-1"`이 있고 `chat_runs`에 그 run이
-     `completed`인지 본다. 지금 코드(main)에서는 이 테스트가 `run_in_progress`로 실패해야 한다 — 고치기 전에 한 번
-     돌려 실패를 확인하고 보고에 적는다.
-   - **새** "a Goal start refused after admission leaves the session open": admission을 지난 뒤 run 행 전에 끝나는
+   - **새 (결정적, 주인 회귀)** "a refused request with a started run's id does not free that start": `withGoal`로
+     대화를 만들고 `workflowRunBindings`로 `${session}:reserved`를 bind한다(집합에 들어간다, run 행 없음). 같은
+     대화에서 `post(session, reserved)`가 `run_id_conflict`로 거절된다. 그 뒤 `post(session, \`${session}:next\`)`가
+     **여전히 `run_in_progress`**인지 본다. 처음 값을 `leave(runId)`로 두는 설계에서는 거절된 요청의 finalizer가
+     reserved를 빼서 마지막 검사가 실패한다. `run-binding.test.ts:96`의 `foreign-session`경우(다른 대화가 같은
+     run id로 요청)도 같은 이유로 finalizer가 reserved를 빼면 안 된다 — 그 표 테스트 뒤에 reserved의 대화에서`${session}:next`가 `run_in_progress`인지 한 줄 더 본다.
+   - **새, 시간 제한 30분** "a Goal start refused after admission leaves the session open": admission을 지난 뒤 run 행 전에 끝나는
      시작을 실제로 만든다. 먼저 결정적으로 만들 수 있는 길을 찾는다. 후보: (a) 시작이 `liveRuns.get` 검사를 지난
      뒤 `liveRuns.claim`에서 지는 경우 — 이미지 생성의 `liveRuns.writing`(`chat.ts:2840`)이 대화를 잡고 있는 동안은
      `get`이 비어 있고 `claim`이 null이다. 테스트에서 그 쓰기를 열어 둘 수 있는 gate가 이미 있으면 쓴다;
      (b) `persistUserTurn`(`chat.ts:1974`)이 admission 뒤에 실패하게 만드는, 이미 있는 테스트 수단.
      찾으면: 그 시작이 거절·실패한 뒤 같은 대화의 다음 `post`가 끝까지 도는지 본다. **테스트를 위해 제품 코드에
-     훅이나 임시 탐침을 더하지 않는다.** 결정적인 길이 없으면 이 테스트는 쓰지 않고, 찾아본 길과 막힌 까닭을
-     보고한다(위 첫 테스트와 Step 1의 `leave` 테스트로 뜻을 덮는다).
+     훅이나 임시 탐침을 더하지 않는다.** 30분 안에 결정적인 길을 찾지 못하면 이 테스트는 쓰지 않고, 찾아본 길과
+     막힌 까닭을 보고한다(Step 1의 두 테스트와 위 주인 회귀 테스트로 뜻을 덮는다).
    - 기존 admission 거절 표(`starting` 포함)와 "a live run has one admission ..."이 통과해야 한다.
 
 **Verify**:
 
-```sh
+```
 vp run memory-agent#typecheck
 vp run agent#typecheck
 vp lint
@@ -281,7 +302,7 @@ cd packages/memory-agent && vp test run --maxWorkers=4 tests/goal tests/workflow
 1. `packages/memory-agent/src/workflow/README.md:42`의 "이 프로세스가 묶었는데 run이 아직 시작하지 않았거나"를
    새 판정으로 고친다: 이 프로세스에서 시작 중인 run(메모리의 '시작 중' 집합, 시작이 끝나면 빠진다)이 있거나 run이
    돌고 있으면 `run_in_progress`. 이전 프로세스가 남긴 binding과, 이 프로세스에서 시작하다 끝난 binding은 막지 않는다.
-2. `docs/decisions.md` 6441행 근처("남은 거절: ...", `3456c031`이 쓴 문단)의 "(binding의 `created_at`이 프로세스
+2. `docs/decisions.md` 6449행("남은 거절: ...", `3456c031`이 쓴 문단)의 "(binding의 `created_at`이 프로세스
    시작 시각보다 앞선다)"를 고친다: 시작 중인지는 서버 메모리의 '시작 중' 집합으로 안다. 시작이 거절·실패로 끝나면
    곧바로, run이 돌면 그 출력이 끝날 때 빠진다. 그 문단 끝에 "(2026-12-05, 계획 064)"를 붙인다.
 3. 줄바꿈만 바꾸는 편집을 하지 않는다. 고친 문장만 바꾼다.
@@ -292,8 +313,8 @@ cd packages/memory-agent && vp test run --maxWorkers=4 tests/goal tests/workflow
 
 ## Scope
 
-- **In**: `src/workflow/run-bindings.ts`, `src/layers.ts`, `src/agent/chat.ts`(시작의 finalizer와 성공 길만),
-  `src/testing/kanban.ts`(`replaceGoal` 한 줄), `tests/workflow/run-journal.test.ts`, `tests/goal/run-binding.test.ts`,
+- **In**: `src/workflow/run-bindings.ts`, `src/layers.ts`, `src/agent/chat.ts`(시작의 finalizer, `admitGoalRun`, 성공 길만),
+  `src/testing/kanban.ts`(`replaceGoal` 한 줄과 `kanbanOwnerBase`의 layer 한 줄), `tests/workflow/run-journal.test.ts`, `tests/goal/run-binding.test.ts`,
   `src/workflow/README.md`, `docs/decisions.md`.
 - **Out**: `live-runs.ts`의 동작, 자동 후속(binding 없는 run)이 Goal 시작과 겨루는 규칙 자체, `workflow_run_bindings`
   표·migration, `admitAndStart`(`goal-execution.ts`), 화면(`apps/agent`), `plans/**`.
@@ -306,8 +327,8 @@ cd packages/memory-agent && vp test run --maxWorkers=4 tests/goal tests/workflow
 - `rg --hidden -g '!.git' -g '!node_modules' -n "StartingRuns" packages/memory-agent/src` 가 `run-bindings.ts`,
   `layers.ts`, `chat.ts`, `testing/kanban.ts`를 낸다.
 - Step 2의 Verify가 모두 통과한다(알려진 flaky 말고).
-- `ratchet check --base 7c676cf0 --head HEAD --color never; echo $?`가 `0`을 낸다(ratchet이 없으면 그렇다고 보고).
-- commit은 셋이다.
+- `ratchet check --base $BASE --head HEAD --color never; echo $?`가 `0`을 낸다(ratchet이 없으면 그렇다고 보고).
+- `git rev-list --count $BASE..HEAD`가 `3`을 낸다. `git diff --stat $BASE..HEAD`가 Scope의 In 파일만 낸다.
 
 ## STOP conditions
 
@@ -318,7 +339,9 @@ cd packages/memory-agent && vp test run --maxWorkers=4 tests/goal tests/workflow
   함께 돌게 만든다.
 - `StartingRuns`를 `memoryAgentLayer`에 더하면 apps/agent의 layer 구성이 깨지는데(다른 곳에서 `memoryAgentLayer`를
   거치지 않고 chat 서비스를 만든다), 고칠 곳이 이 계획의 In 밖이다.
-- 기존 테스트 가운데 `created_at` 비교에 기대는 것이 위에 적은 셋 말고 더 있다.
+- 기존 테스트 가운데 `created_at` 비교에 기대는 것이 위에 적은 셋 말고 더 있다. 확인 명령:
+  `rg -n "created_at" packages/memory-agent/tests packages/memory-agent/src --glob '*.test.ts'`
+  (나온 줄 가운데 `workflow_run_bindings`의 시작 중 판정에 기대는 것만 해당한다).
 
 ## Report back
 

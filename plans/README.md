@@ -696,3 +696,10 @@ ProtectedBranchMerge 1), 카드 161장 가운데 위험 2장·경계 0·필요�
 - 계획을 쓰며 고른 기본값: 진행 없는 재배달의 실패 code는 기존 `not_started`(061), 진척으로 세는 run은 planner와
   카드 agent run(062), 진행 없이 끊겨 끝난 검증은 지금처럼 `NotFinished`(063), generation이 없는 옛 카드 run 행은
   다른 generation으로 본다(065), 강제 종료로 이미 멈춘 서브에이전트 task는 고치지 않고 개수만 보고(065).
+- 검토(2026-12-05): 다섯 계획 모두 다른 에이전트가 코드와 맞춰 읽고 "고친 뒤 실행 가능"으로 판정했고, 지적을 모두
+  반영했다. 검토로 정한 것: 062는 진척을 지금 Goal instance의 run만 센다, 063은 다시 돌기 전에 Goal instance가
+  그대로인지와 사용자가 그 task를 멈추지 않았는지 본다, 064는 자기가 넣은 항목만 뺀다(`bind`의 `onEntered`),
+  065는 서버 종료면 아무것도 적지 않고 사용자 멈춤이면 부모에게 알린 뒤 끝내며, 다른 generation의 재배달에는 진행
+  없는 재배달 멈춤 검사를 하지 않는다. migration은 늘 배열 맨 끝(061 → 065 순서). 계획의 코드 발췌는 언어 없는
+  fence로 둔다(pre-commit formatter가 ts fence 안의 `yield*`를 `yield *`로 바꾼다).
+- 계획 065에 남긴 빚: `stopTask`는 같은 taskId의 가장 오래된 항목만 멈춘다.
