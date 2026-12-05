@@ -1,4 +1,5 @@
 import { Effect, Function as EffectFunction, Result, Schema } from "effect";
+import { PermissionMode } from "../projects/contracts.ts";
 import { ApprovalRequester } from "../approvals/relayed-state.ts";
 
 /** Where the running app is, unless `CONTEXT_AGENT_URL` says otherwise. */
@@ -8,8 +9,14 @@ const ProjectSummary = Schema.Struct({
   id: Schema.String,
   root: Schema.String,
   name: Schema.String,
+  permissionMode: PermissionMode,
 });
-const SessionSummary = Schema.Struct({ id: Schema.String, projectId: Schema.String });
+const SessionSummary = Schema.Struct({
+  id: Schema.String,
+  projectId: Schema.String,
+  /** The conversation's own permission mode; null follows its project's. */
+  permissionMode: Schema.NullOr(PermissionMode),
+});
 /**
  * The case of the app's current provider connection; the bridge needs only whether it is signed
  * in. Asked without a provider, `/api/auth` answers for the provider the app's runs use.
@@ -159,9 +166,46 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
     addProject: (root: string) =>
       request(ProjectSummary, "/api/projects", post(JSON.stringify({ root }))),
 
-    createSession: (projectId: string, title: string | undefined) =>
-      // An omitted title lets the app name the session from the first message itself.
-      request(SessionSummary, "/api/sessions", post(JSON.stringify({ projectId, title }))),
+    /**
+     * Starts a conversation. An omitted title lets the app name it from the first message, an
+     * omitted model starts it on the app's selected one, an omitted mode follows the project's.
+     * The app refuses a model it cannot run before it creates anything.
+     */
+    createSession: (
+      projectId: string,
+      settings: {
+        readonly title?: string | undefined;
+        readonly model?: SessionModelInput | undefined;
+        readonly permissionMode?: PermissionMode | undefined;
+      },
+    ) =>
+      request(
+        SessionSummary,
+        "/api/sessions",
+        post(
+          JSON.stringify({
+            projectId,
+            title: settings.title,
+            model: settings.model ?? undefined,
+            permissionMode: settings.permissionMode,
+          }),
+        ),
+      ),
+
+    /** The project's open conversations, newest first. */
+    sessions: (projectId: string) =>
+      request(
+        Schema.Array(SessionSummary),
+        `/api/sessions?project=${encodeURIComponent(projectId)}`,
+      ),
+
+    /** Gives the conversation a permission mode of its own. */
+    setSessionPermissionMode: (sessionId: string, mode: PermissionMode) =>
+      request(
+        SessionSummary,
+        `/api/sessions/${encodeURIComponent(sessionId)}/permission-mode`,
+        post(JSON.stringify({ mode })),
+      ),
 
     /** Names a conversation; `null` puts the automatic title back. */
     renameSession: (sessionId: string, title: string | null) =>

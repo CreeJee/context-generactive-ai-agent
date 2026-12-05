@@ -57,6 +57,10 @@ msgstr "skill 찾기"
 msgid "거부"
 msgstr "거부"
 
+#: src/acp/agent-bridge.ts
+msgid "검토가 통과시킨 호출은 바로 실행하고, 판단하기 어려운 호출만 묻습니다."
+msgstr "검토가 통과시킨 호출은 바로 실행하고, 판단하기 어려운 호출만 묻습니다."
+
 #: src/runtime/shown-failure.ts
 msgid "공급자 계정의 사용 한도가 남지 않았습니다. 한도가 다시 차거나 다른 계정으로 바꾼 뒤 다시 보내 주십시오."
 msgstr "공급자 계정의 사용 한도가 남지 않았습니다. 한도가 다시 차거나 다른 계정으로 바꾼 뒤 다시 보내 주십시오."
@@ -152,6 +156,11 @@ msgstr "로그인하지 못했습니다. 앱에서 이유를 확인해 주십시
 msgid "로그인했습니다. 이 창을 닫고 앱으로 돌아가 주십시오."
 msgstr "로그인했습니다. 이 창을 닫고 앱으로 돌아가 주십시오."
 
+#. Permission mode `ask`, in an editor
+#: src/acp/agent-bridge.ts
+msgid "매번 묻기"
+msgstr "매번 묻기"
+
 #. Tool call title in the editor
 #: src/acp/tool-view.ts
 msgid "명령 실행"
@@ -160,6 +169,15 @@ msgstr "명령 실행"
 #: src/runtime/shown-failure.ts
 msgid "모델이 결과가 바뀌지 않는 같은 도구 호출을 계속 되풀이해서 실행을 멈췄습니다. 요청을 바꿔서 다시 보내 주십시오."
 msgstr "모델이 결과가 바뀌지 않는 같은 도구 호출을 계속 되풀이해서 실행을 멈췄습니다. 요청을 바꿔서 다시 보내 주십시오."
+
+#. Permission mode `supervised`, in an editor
+#: src/acp/agent-bridge.ts
+msgid "모든 변경 묻기"
+msgstr "모든 변경 묻기"
+
+#: src/acp/agent-bridge.ts
+msgid "묻지 않고 실행합니다. 경로와 자격 증명 보호는 그대로입니다."
+msgstr "묻지 않고 실행합니다. 경로와 자격 증명 보호는 그대로입니다."
 
 #. Kind of improvement item: the same tool call kept failing
 #: src/improve/contracts.ts
@@ -373,9 +391,19 @@ msgstr "일반적인 프로젝트 개발 명령이라 자동 허용했습니다.
 msgid "일회성 서브에이전트"
 msgstr "일회성 서브에이전트"
 
+#. Permission mode `auto`, in an editor
+#: src/acp/agent-bridge.ts
+msgid "자동 판단"
+msgstr "자동 판단"
+
 #: src/permissions/classifier.ts
 msgid "자동 판단을 받지 못해서 직접 확인이 필요합니다."
 msgstr "자동 판단을 받지 못해서 직접 확인이 필요합니다."
+
+#. Permission mode `full`, in an editor
+#: src/acp/agent-bridge.ts
+msgid "전체 권한"
+msgstr "전체 권한"
 
 #: src/kanban/card-approval.ts
 msgid "카드를 자동으로 검토하지 못해서 직접 확인이 필요합니다."
@@ -415,6 +443,10 @@ msgstr "파일 목록"
 #: src/acp/tool-view.ts
 msgid "파일 삭제"
 msgstr "파일 삭제"
+
+#: src/acp/agent-bridge.ts
+msgid "파일 수정과 명령을 실행하기 전에 매번 묻습니다."
+msgstr "파일 수정과 명령을 실행하기 전에 매번 묻습니다."
 
 #. Tool call title in the editor
 #: src/acp/tool-view.ts
@@ -464,6 +496,10 @@ msgstr "프로젝트 밖 파일 쓰기"
 #: src/acp/tool-view.ts
 msgid "프로젝트 밖 파일 읽기"
 msgstr "프로젝트 밖 파일 읽기"
+
+#: src/acp/agent-bridge.ts
+msgid "프로젝트 안 파일 수정은 바로 하고, 명령과 프로젝트 밖 변경은 매번 묻습니다."
+msgstr "프로젝트 안 파일 수정은 바로 하고, 명령과 프로젝트 밖 변경은 매번 묻습니다."
 
 #. Tool call title in the editor
 #: src/acp/tool-view.ts

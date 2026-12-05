@@ -5,7 +5,9 @@ import { expect } from "vite-plus/test";
 import { createAppApi } from "../../src/acp/app-api.ts";
 import { startAcpAgent } from "../../src/acp/agent-bridge.ts";
 import { Nodes } from "../../src/memory/nodes.ts";
+import type { PermissionMode } from "../../src/projects/contracts.ts";
 import { Projects } from "../../src/projects/projects.ts";
+import type { ModelSelection } from "../../src/providers/contracts.ts";
 import { homeDirectory } from "../../src/runtime/host-system.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import { sessionScopedResponder } from "../support/chat-client.ts";
@@ -215,6 +217,80 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       const rejected = yield* editor("reject");
       yield* rejected.prompt(yield* rejected.newSession, "shell: printf never");
       expect(rejected.text()).toContain("User declined tool execution");
+    }),
+  );
+
+  it.effect("a session offers the permission modes and the editor picks one", () =>
+    Effect.gen(function* () {
+      const { project } = yield* TestEnv;
+      const { agent, prompt, permissions } = yield* editor("allow");
+      const write = (name: string) =>
+        `call write_file ${JSON.stringify({ path: name, content: "from the editor\n" })}`;
+      const opened = yield* sdk(() =>
+        agent.request(acp.methods.agent.session.new, { cwd: project.root, mcpServers: [] }),
+      );
+      // The session starts on its project's mode, which asks nothing about a file in the project.
+      expect(opened.modes?.currentModeId).toBe("ask");
+      expect(opened.modes?.availableModes.map((mode) => mode.id)).toEqual([
+        "supervised",
+        "ask",
+        "auto",
+        "full",
+      ]);
+      yield* prompt(opened.sessionId, write("mode-ask.txt"));
+      expect(permissions).toEqual([]);
+
+      yield* sdk(() =>
+        agent.request(acp.methods.agent.session.setMode, {
+          sessionId: opened.sessionId,
+          modeId: "supervised",
+        }),
+      );
+      expect((yield* (yield* Sessions).get(opened.sessionId)).permissionMode).toBe("supervised");
+      yield* prompt(opened.sessionId, write("mode-supervised.txt"));
+      expect(permissions).toHaveLength(1);
+
+      // The mode stays with the conversation: loading it again shows the picked one.
+      const loaded = yield* sdk(() =>
+        agent.request(acp.methods.agent.session.load, {
+          sessionId: opened.sessionId,
+          cwd: project.root,
+          mcpServers: [],
+        }),
+      );
+      expect(loaded.modes?.currentModeId).toBe("supervised");
+    }),
+  );
+
+  it.effect("a client names the session's mode and model as it creates it", () =>
+    Effect.gen(function* () {
+      const { project } = yield* TestEnv;
+      const { agent } = yield* editor();
+      const create = (settings: {
+        readonly permissionMode?: PermissionMode;
+        readonly model?: ModelSelection;
+      }) =>
+        sdk(() =>
+          agent.request(acp.methods.agent.session.new, {
+            cwd: project.root,
+            mcpServers: [],
+            _meta: { "context-agent": settings },
+          }),
+        );
+      const opened = yield* create({ permissionMode: "full" });
+      expect(opened.modes?.currentModeId).toBe("full");
+      expect((yield* (yield* Sessions).get(opened.sessionId)).permissionMode).toBe("full");
+
+      // A model the app cannot run is refused before a conversation exists.
+      const sessions = yield* Sessions;
+      const before = (yield* sessions.list(project.id)).length;
+      const refused = yield* Effect.exit(
+        create({
+          model: { provider: "openai", model: "no-such-model", reasoningEffort: "medium" },
+        }),
+      );
+      expect(refused._tag).toBe("Failure");
+      expect((yield* sessions.list(project.id)).length).toBe(before);
     }),
   );
 

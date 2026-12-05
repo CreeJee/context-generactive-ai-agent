@@ -28,6 +28,8 @@
 
 - 브리지는 저장소를 갖지 않는다. DB, 벡터 인덱스, 모델 제공자 연결은 앱 프로세스가 갖는다. 브리지는 앱 HTTP API로만 상태를 다룬다(`app-api.ts` 주석)
 - `session/new`는 세션을 만들기 전에 앱의 현재 provider가 로그인했는지 본다. 아니면 `login_required`로 거절하고 세션을 만들지 않는다
+- `session/new`는 `_meta["context-agent"]`의 제목, 모델, 권한 모드를 대화를 만드는 한 번의 호출로 넘긴다. 앱이 쓸 수 없는 모델이면 대화를 만들지 않고 실패한다
+- `session/new`와 `session/load`는 권한 모드 넷(`supervised`, `ask`, `auto`, `full`)을 ACP session mode로 알리고, `session/set_mode`는 그 대화의 권한 모드를 바꾼다. 바뀐 모드는 다음 run부터 적용된다
 - 브리지는 세션 lease를 잡지 않는다. 같은 대화에 에디터 연결을 여럿 받고, 요청은 어느 연결이 보냈는지를 싣지 않는다(브라우저 탭과 같은 규칙)
 - 보안: 프로젝트 등록은 file 도구가 닿는 범위를 넓히므로 웹 페이지만 한다. 등록되지 않은 root면 브리지는 `ProjectNotRegistered`로 거절한다
 - 보안: `acp.RequestError`, `AppRequestFailed`, `EditorRequestRefused`가 아닌 오류는 URL이나 자격 증명을 담을 수 있다. 그래서 `SecretRedactor.shownDetail`로 가린 뒤 `run_failed`로 보낸다. `RunFailed.detail`도 가린 텍스트다
