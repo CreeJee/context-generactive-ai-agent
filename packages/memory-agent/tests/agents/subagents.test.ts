@@ -3,6 +3,7 @@ import { expect } from "vite-plus/test";
 import { AgentChat } from "../../src/agent/chat.ts";
 import { RelayedApprovals } from "../../src/approvals/relayed.ts";
 import { ApprovalRequester } from "../../src/approvals/relayed-state.ts";
+import { chatSnapshot } from "../../src/chat-state/snapshot.ts";
 import { PermissionReviews } from "../../src/permissions/reviews.ts";
 import type { PermissionMode } from "../../src/projects/projects.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
@@ -117,6 +118,18 @@ testAgent({ testProvider: { responder: heldDefaultTurn } })("subagents", (it) =>
         ).toBe(false);
         const transcript = yield* subagents.transcript(sessionId, child!.id);
         expect(transcript?.messages.map((message) => message.role)).toEqual(["user", "assistant"]);
+        // The page reads the child's conversation as the chat shows its own: the same messages
+        // and cursor, and an unknown child is refused.
+        const page = yield* chat.subagentTranscript(sessionId, child!.id, 20, undefined);
+        const shown = yield* current(chatSnapshot(subagentThreadId(child!.id), 20, undefined));
+        expect({ messages: page.messages, older: page.older }).toEqual({
+          messages: shown.messages,
+          older: shown.older,
+        });
+        expect(page.messages.length).toBeGreaterThan(0);
+        expect(
+          yield* Effect.flip(chat.subagentTranscript(sessionId, "no-such-child", 20, undefined)),
+        ).toEqual({ error: "subagent_not_found" });
         // The child's conversation is a session of its own under the parent's, kept in memory. Its
         // task is the parent's words, not the user's: it has no user node, and its answer replies to
         // the parent's call that gave the task.

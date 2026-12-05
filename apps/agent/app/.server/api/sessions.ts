@@ -249,8 +249,8 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
           Effect.tap(() => events.publishSession(session, "queue")),
         ),
       subagents: ({ params: { session } }) => refusalsOnly(chat.subagents(session)),
-      subagentTranscript: ({ params: { session, subagent } }) =>
-        refusalsOnly(chat.subagentTranscript(session, subagent)),
+      subagentTranscript: ({ params: { session, subagent }, query }) =>
+        refusalsOnly(chat.subagentTranscript(session, subagent, query.limit, query.before)),
       approvals: ({ params: { session } }) => refusalsOnly(chat.approvals(session)),
       answerApproval: ({ params: { session, approval }, payload: { approved } }) =>
         refusalsOnly(chat.answerApproval(session, approval, approved)).pipe(

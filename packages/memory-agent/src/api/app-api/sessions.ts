@@ -2,7 +2,6 @@ import { Schema } from "effect";
 import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/http-api";
 import { CancelResult, CompactResult, SessionRunState } from "../../agent/run-state.ts";
 import { RelayedApprovalView } from "../../approvals/relayed-state.ts";
-import { StoredMessage } from "../../chat-store/schema.ts";
 import {
   CardFolderView,
   DecisionAnswer,
@@ -33,6 +32,7 @@ import {
 import { LifecycleResult } from "../../work-trace/contracts.ts";
 import { PlanDependencyIssue } from "../../workflow/plan-schedule.ts";
 import { UnknownStepOutcome } from "../../workflow/step-outcomes.ts";
+import { ChatMessage, PageSize } from "../chat-api.ts";
 import { appRefusalFields, refusalWith, SameSite } from "../refusal.ts";
 import {
   ApprovalRequired,
@@ -106,10 +106,14 @@ export const GoalRetargeted = Schema.Struct({
   goalHead: Schema.String,
 });
 
-/** One subagent and its saved conversation. */
+/**
+ * One subagent and a page of its saved conversation, as the chat shows it. `older` is the cursor
+ * of the page before, or null at the conversation's start.
+ */
 export const SubagentTranscript = Schema.Struct({
   subagent: SubagentView,
-  messages: Schema.Array(StoredMessage),
+  messages: Schema.Array(ChatMessage),
+  older: Schema.NullOr(Schema.String),
 });
 export type SubagentTranscript = typeof SubagentTranscript.Type;
 
@@ -469,9 +473,10 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
       success: Schema.Array(SubagentView),
       error: UnknownSession,
     }),
-    /** One subagent's saved conversation. */
+    /** The newest `limit` messages of one subagent's saved conversation, or those before `before`. */
     HttpApiEndpoint.get("subagentTranscript", "/api/sessions/:session/subagents/:subagent", {
       params: { ...session, subagent: Schema.String },
+      query: { limit: PageSize, before: Schema.optional(Schema.String) },
       success: SubagentTranscript,
       error: UnknownSubagent,
     }),

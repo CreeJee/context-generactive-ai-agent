@@ -39,6 +39,7 @@ import {
   SubscriptionAccountsView,
   WorkflowState,
 } from "memory-agent/app-api";
+import { pageSize } from "memory-agent/chat-session";
 import { ProviderId } from "memory-agent/provider-contracts";
 import type {
   AgentLinkState as AgentLinkStateCase,
@@ -908,8 +909,14 @@ export const api = {
     appCall((client) => client.sessions.subagents({ params: { session } })),
   relayedApprovals: (session: string) =>
     appCall((client) => client.sessions.approvals({ params: { session } })),
-  subagentTranscript: (session: string, subagent: string) =>
-    appCall((client) => client.sessions.subagentTranscript({ params: { session, subagent } })),
+  /** A page of the subagent's conversation: the newest, or the one before `before`. */
+  subagentTranscript: (session: string, subagent: string, before?: string) =>
+    appCall((client) =>
+      client.sessions.subagentTranscript({
+        params: { session, subagent },
+        query: { limit: pageSize, before },
+      }),
+    ),
   answerApproval: (session: string, approval: string, approved: boolean) =>
     appCall((client) =>
       client.sessions.answerApproval({
