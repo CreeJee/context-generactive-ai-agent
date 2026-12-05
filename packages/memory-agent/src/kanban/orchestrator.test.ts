@@ -47,7 +47,7 @@ import {
   type CardAgentRun,
   type CardVerification,
 } from "./card-agent.ts";
-import { CardAttempts } from "./card-attempts.ts";
+import { CardAttemptOutcome, CardAttempts } from "./card-attempts.ts";
 import { CardRuns } from "./card-queue.ts";
 import { CardFailure, CardHoldReason } from "./failures.ts";
 import { GoalSchedules } from "./goal-schedules.ts";
@@ -166,6 +166,78 @@ const advanceGoal = Effect.fn("advanceGoal")(function* (
   yield* git(advance, "commit", "--quiet", "-am", "elsewhere");
   yield* git(fixture.project, "worktree", "remove", advance);
 });
+
+/**
+ * A card's attempt whose first delivery and its delivery again both die with their owner before the
+ * agent leaves a run: each registers a run with no `chat_runs` row when `registers`, none otherwise.
+ * The third delivery does not run the agent; the card climbs its ladder to a second attempt.
+ */
+const cutDeliveredAgain = (registers: boolean) =>
+  Effect.gen(function* () {
+    const fixture = yield* kanbanFixture;
+    const cutDelivery =
+      (runId: string, started: Deferred.Deferred<number>) => (agent: CardAgentRun) =>
+        Effect.andThen(
+          registers ? Effect.orDie(agent.register({ runId, traceAttemptId: null })) : Effect.void,
+          Effect.andThen(Deferred.succeed(started, agent.attemptNo), Effect.never),
+        );
+
+    const firstStarted = yield* Deferred.make<number>();
+    const firstCrashed = yield* Scope.make();
+    const first = yield* openOwner(fixture, cutDelivery("first-run", firstStarted), firstCrashed);
+    const board = yield* first(
+      Effect.gen(function* () {
+        const board = yield* startBoard(fixture, [card("a")]);
+        yield* Deferred.await(firstStarted);
+        return board;
+      }),
+    );
+    yield* Scope.close(firstCrashed, Exit.void);
+
+    // The first delivery's cut goes on: the same attempt is delivered again.
+    const secondStarted = yield* Deferred.make<number>();
+    const secondCrashed = yield* Scope.make();
+    yield* openOwner(fixture, cutDelivery("second-run", secondStarted), secondCrashed);
+    expect(yield* Deferred.await(secondStarted)).toBe(1);
+    yield* Scope.close(secondCrashed, Exit.void);
+
+    const called = yield* Ref.make<ReadonlyArray<number>>([]);
+    const held = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const third = yield* openOwner(
+      fixture,
+      (agent) =>
+        Effect.andThen(
+          Ref.update(called, Arr.append(agent.attemptNo)),
+          Effect.andThen(
+            Deferred.succeed(held, undefined),
+            Effect.as(Deferred.await(release), finished),
+          ),
+        ),
+      yield* Effect.scope,
+    );
+    yield* third(
+      Effect.gen(function* () {
+        yield* Deferred.await(held);
+        const attempts = yield* CardAttempts;
+        const stalled = yield* attempts.attempt({
+          goalInstanceId: board.goalInstanceId,
+          cardId: "a",
+          attemptNo: 1,
+        });
+        expect(Option.getOrNull(stalled)?.outcome).toEqual(
+          CardAttemptOutcome.cases.Failed.make({
+            failure: CardFailure.cases.Agent.make({ code: "not_started" }),
+          }),
+        );
+        // Read before the card is done, which takes its ladder back to zero.
+        expect((yield* attempts.ladder(board.goalInstanceId, "a")).failureStreak).toBe(1);
+        yield* Deferred.succeed(release, undefined);
+        yield* waitForCards(board.sessionId, allDone);
+      }),
+    );
+    expect(yield* Ref.get(called)).toEqual([2]);
+  });
 
 layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
   it.effect(
@@ -517,6 +589,18 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
   );
 
   it.effect(
+    "stops redelivering a card whose delivery again was cut before its agent ran",
+    () => cutDeliveredAgain(false),
+    gitTimeout,
+  );
+
+  it.effect(
+    "stops redelivering a card whose delivery again registered a run that never started",
+    () => cutDeliveredAgain(true),
+    gitTimeout,
+  );
+
+  it.effect(
     "runs a card an outside cause cut off again, off its failure ladder",
     () =>
       Effect.gen(function* () {
@@ -592,6 +676,12 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
               user,
             );
             yield* waitForCards(board.sessionId, allDone);
+            // A person put the attempt back: its deliveries started again from the first.
+            expect(
+              yield* sqlGet(
+                "SELECT delivery FROM kanban_card_attempts WHERE card_id = 'a' AND attempt_no = 1",
+              ),
+            ).toEqual({ delivery: "first" });
           }),
         );
         expect(Deferred.isDoneUnsafe(continued)).toBe(true);

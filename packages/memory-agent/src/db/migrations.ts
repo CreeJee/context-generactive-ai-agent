@@ -1299,6 +1299,15 @@ export const runProgressMigration = `
     CHECK (continues_cut IN (0, 1));
 `;
 
+export const cardDeliveryMigration = `
+  -- decisions.md "끊긴 실행은 사람에게 묻지 않고 이어 간다": a card delivery that went on with a
+  -- delivery a crash cut off and left no run of its agent got nowhere; the next delivery of the
+  -- attempt does not run it again. delivery: whether the latest delivery started was the first of
+  -- the attempt or a delivery again. delivery_run_id: the agent run that delivery registered.
+  ALTER TABLE kanban_card_attempts ADD COLUMN delivery TEXT CHECK (delivery IN ('first', 'again'));
+  ALTER TABLE kanban_card_attempts ADD COLUMN delivery_run_id TEXT;
+`;
+
 /**
  * Ordered schema steps. `PRAGMA user_version` records how many have been applied.
  * Append new steps; never edit an applied one.
@@ -3631,6 +3640,7 @@ export const migrations: readonly string[] = [
   uncertainCardDecisionsMigration,
   uncertainLedgersDropMigration,
   runProgressMigration,
+  cardDeliveryMigration,
 ];
 
 /** One of the two startup migrations that may rebuild a referenced table with FK checks suspended;
