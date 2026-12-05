@@ -30,6 +30,41 @@ Object.defineProperty(dom.window, "matchMedia", {
   configurable: true,
   writable: true,
 });
+Object.defineProperty(globalThis, "matchMedia", {
+  value: (query: string) => ({
+    matches: false,
+    media: query,
+    onchange: null,
+    addListener: () => {},
+    removeListener: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    dispatchEvent: () => false,
+  }),
+  configurable: true,
+  writable: true,
+});
+
+// jsdom does not implement the Web Animations API, which the Drawer's presence code reads to know
+// when an exit is over; an empty list means "already finished".
+dom.window.Element.prototype.getAnimations = () => [];
+
+// jsdom does not implement ResizeObserver, which the Drawer (sheet) binds to measure the edge.
+class ResizeObserverStub {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+Object.defineProperty(dom.window, "ResizeObserver", {
+  value: ResizeObserverStub,
+  configurable: true,
+  writable: true,
+});
+Object.defineProperty(globalThis, "ResizeObserver", {
+  value: ResizeObserverStub,
+  configurable: true,
+  writable: true,
+});
 
 // The globals the inbox's modules read must exist before they load. Node defines some of them as
 // getter-only, so each is redefined; defineProperty takes any property name, which is what makes
@@ -48,6 +83,9 @@ const installedGlobals = [
   "HTMLInputElement",
   "HTMLButtonElement",
   "HTMLAnchorElement",
+  "HTMLSlotElement",
+  "HTMLDialogElement",
+  "ShadowRoot",
   "Event",
   "CustomEvent",
   "MouseEvent",
