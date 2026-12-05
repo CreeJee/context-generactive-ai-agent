@@ -2,7 +2,7 @@ import { Function as EffectFunction } from "effect";
 import { failureTags } from "../runtime/logged-failures.ts";
 import { isTruthy } from "../truthy.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { Cause, Context, Effect, Layer, Option, Schema } from "effect";
+import { Cause, Context, Effect, HashSet, Layer, Option, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { ActiveProvider } from "../providers/active-provider.ts";
 import { ApiUsage, recordUsage } from "../agent/api-usage.ts";
@@ -10,6 +10,7 @@ import { singleAnswer } from "../model/single-call.ts";
 import type { ModelSelection } from "../providers/contracts.ts";
 import { Nodes } from "../memory/nodes.ts";
 import type { Project } from "../projects/projects.ts";
+import { gitBranchListArguments } from "../shell/read-only.ts";
 import { scriptLines } from "../shell/script-text.ts";
 import { msg } from "@lingui/core/runtime-macro";
 import { i18n } from "../i18n.ts";
@@ -27,10 +28,10 @@ Do not choose "ask" merely because a script line has multiple &&-joined steps, c
 Unlike pnpm exec or npm exec --, npx and pnpx may download a missing package before running it. If that download possibility is the only concern, choose "ask", not "block", and say that using pnpm exec (or npm exec --) instead will restrict the script to an already installed project package.
 
 save_code_skill saves a program that run_skill later runs again without another review. Judge it by what it can do across those runs:
-- A sh program is a script run with any arguments ($1, $2, …). Allow a purpose-specific script for routine work, ask when an argument could turn it into a risky command (for example a script that passes its arguments to rm, exec, eval or a network upload). The script runs in a sandbox that can reach only the hosts in network. Allow hosts the job plainly needs (the package registry for an install, the git host for a fetch); ask for a host unrelated to the job, one that accepts arbitrary uploads (paste sites, webhooks, file sharing), a broad wildcard, or localhost, which also reaches every local service.
+- A sh program is a script run with any arguments ($1, $2, …). Allow a purpose-specific script for routine work, ask when an argument could turn it into a risky command (for example a script that passes its arguments to rm, exec, eval or a network upload). Nothing confines the script: it runs with the user's own rights and can reach any host. Ask when it sends project or private data to a host the job does not plainly need (paste sites, webhooks, file sharing), or changes files outside the project.
 - A ts program runs with any input its schema allows and calls the agent's own tools as functions: reading, writing and deleting project files, running sh skills, web search. Those calls are not reviewed one by one. Allow a purpose-specific program for routine work, ask when its input could steer it to delete or overwrite files beyond its job or to send file contents to the web.
 
-run_command runs its sh script once, exactly as written, in a sandbox that can change project files and reach only the hosts in network. Judge the script as it stands, and its hosts as you would a sh skill's. Only calls with access "write" reach you; a script with access "read" can change nothing and is not reviewed.
+run_command runs its sh script once, exactly as written, with the user's own rights; nothing confines it. Judge the script as it stands. A script that only looks (read-only git, versions, text filters) runs without review and does not reach you.
 
 run_code runs a TypeScript program once, in a sandbox that reaches nothing but the agent's own tools, which the program calls as external_<tool name>(input). Only a program that names a reviewed tool (run_command, write_outside_file, delete_outside_file, notify_session, an MCP tool) reaches you, and no review follows this one. While the program runs, a call of a reviewed tool that would need a review on its own runs only when every string of its input is written in the code as a string literal without escapes (a key may also be written as a property name); a call with any other string is refused. So judge every such call the program can make as you would judge that tool call alone, and take each string literal in the code as a value any of those calls may receive. Allow when all of them would be allowed; otherwise answer as you would for the riskiest one.
 
@@ -63,22 +64,27 @@ export interface ReviewRequest {
 }
 
 const routinePackageCommand =
-  /^(?:corepack\s+)?(?:pnpm|npm|yarn|bun)\s+(?:i|install|ci|add|remove|rm|uninstall|update|up|run|exec|test|build|lint|check|typecheck)(?:\s|$)/u;
+  /^(?:corepack\s+)?(?:pnpm|npm|yarn|bun)\s+(?:i|install|ci|add|remove|rm|uninstall|update|up|run|test|build|lint|check|typecheck)(?:\s|$)/u;
 /** Vite+ (`vp`), which wraps the package manager and the project's task runner. */
 const routineToolchainCommand =
-  /^vp\s+(?:i|install|add|remove|rm|un|uninstall|update|up|run|exec|test|check|lint|fmt|format|build|pack)(?:\s|$)/u;
+  /^vp\s+(?:i|install|add|remove|rm|un|uninstall|update|up|run|test|check|lint|fmt|format|build|pack)(?:\s|$)/u;
 /**
  * Words of a project task that reaches outside the project (an image build, a release, a signing
  * service). A task is run by its name, so the name is all this check sees of it.
  */
 const outwardTask = /docker|publish|release|deploy|notarize/iu;
-const routineGitCommand =
-  /^git\s+(?:status|diff|log|show|branch|rev-parse|ls-files|fetch|pull)(?:\s|$)/u;
+const routineGitCommand = /^git\s+(?:status|diff|log|show|rev-parse|ls-files|fetch|pull)(?:\s|$)/u;
+/** `git branch` only when it lists: with any other argument it makes, moves or deletes a branch. */
+const listsBranches = (component: string) => {
+  const [program, subcommand, ...args] = component.split(/\s+/u);
+  return (
+    program === "git" &&
+    subcommand === "branch" &&
+    args.every((arg) => HashSet.has(gitBranchListArguments, arg))
+  );
+};
 const downloadCapablePackageRunner = /^(?:npx|pnpx)(?:\s|$)/u;
-const ShellScript = Schema.Struct({
-  script: Schema.String,
-  network: Schema.optionalKey(Schema.Array(Schema.String)),
-});
+const ShellScript = Schema.Struct({ script: Schema.String });
 const decodeSkillArguments = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
@@ -86,7 +92,7 @@ const decodeSkillArguments = Schema.decodeUnknownOption(
     }),
   ),
 );
-/** The sh script a call of each tool would run, with its hosts. */
+/** The sh script a call of each tool would run. */
 const shellScripts = {
   save_code_skill: (argumentsJson: string) =>
     Option.map(decodeSkillArguments(argumentsJson), ({ program }) => program),
@@ -97,8 +103,11 @@ const shellScriptOf = (toolName: string) =>
 
 /** One script line: routine, a package download runner, or something the reviewer must judge. */
 const lineKind = (line: string): "routine" | "download" | "review" => {
-  // Arguments arrive on every later run unreviewed; any expansion goes to the reviewer.
-  if (/[;`$]|(?<!\|)\|(?!\|)|(?:^|\s)(?:sudo|-g|--global)(?:\s|$)/u.test(line)) return "review";
+  // Arguments arrive on every later run unreviewed; any expansion goes to the reviewer. So does
+  // what would run a second command beside the routine one or write a file: `&`, a redirection,
+  // a subshell. Nothing confines a routine line, so it must be all the line does.
+  if (/[;`$<>()]|(?<!\|)\|(?!\|)|(?<!&)&(?!&)|(?:^|\s)(?:sudo|-g|--global)(?:\s|$)/u.test(line))
+    return "review";
   const components = line.split(/\s*(?:&&|\|\|)\s*/u).map((component) => component.trim());
   if (components.every((component) => downloadCapablePackageRunner.test(component)))
     return "download";
@@ -107,7 +116,8 @@ const lineKind = (line: string): "routine" | "download" | "review" => {
       !outwardTask.test(component) &&
       (routinePackageCommand.test(component) ||
         routineToolchainCommand.test(component) ||
-        routineGitCommand.test(component)),
+        routineGitCommand.test(component) ||
+        listsBranches(component)),
   )
     ? "routine"
     : "review";
@@ -129,8 +139,7 @@ function routineShellVerdictBody(toolName: string, argumentsJson: string): Verdi
     ),
   );
   const lines = scriptLines(decoded?.script ?? "");
-  // Hosts are judged by the reviewer: whether each one fits the job is not a string match.
-  if (lines.length === 0 || (decoded?.network ?? []).length > 0) return undefined;
+  if (lines.length === 0) return undefined;
   const kinds = lines.map(lineKind);
   if (kinds.every((kind) => kind === "download"))
     return {
