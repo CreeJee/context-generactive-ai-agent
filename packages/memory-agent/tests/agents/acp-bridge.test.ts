@@ -173,6 +173,32 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       expect(replayed).toContain("agent_message_chunk");
     }),
   );
+
+  // Regression: prompts sent without instructions (no state change) are stored whole, as now.
+  it.effect("a follow-up prompt without instructions is stored as the user utterance", () =>
+    Effect.gen(function* () {
+      const { newSession, prompt } = yield* editor();
+      const sessionId = yield* newSession;
+      yield* prompt(sessionId, "first line");
+      yield* prompt(sessionId, "follow-up without instructions");
+      const nodes = yield* (yield* Nodes).session(sessionId);
+      expect(nodes.map((node) => [node.kind, node.text])).toContainEqual([
+        "user",
+        "follow-up without instructions",
+      ]);
+    }),
+  );
+
+  // Regression: a prompt starting with "/" is stored whole, as now.
+  it.effect("a prompt starting with / is stored as the user utterance", () =>
+    Effect.gen(function* () {
+      const { newSession, prompt } = yield* editor();
+      const sessionId = yield* newSession;
+      yield* prompt(sessionId, "/clear");
+      const nodes = yield* (yield* Nodes).session(sessionId);
+      expect(nodes.map((node) => [node.kind, node.text])).toContainEqual(["user", "/clear"]);
+    }),
+  );
 });
 
 // The bridge asks `/api/auth` without a provider: the app answers for its current provider.
