@@ -103,6 +103,7 @@ Plan 작성자는 Goal을 저장한 run에서 Plan을 만들지 않는다. 이�
 10-10 결정은 DurableQueue를 보류했다. 이유는 세 가지다. at-least-once 재전달, 부작용 뒤 crash, dead-letter 운영 경로 부재. 카드 단위로 보면 이 문제를 받아들일 수 있다.
 
 - **재전달은 replay가 아니라 이어가기다.** 재전달된 카드는 같은 worktree와 이전 transcript를 보고 새 attempt로 남은 일을 한다. 이미 쓴 파일은 worktree에 남아 있어 다시 쓰지 않는다. 기존 continuation run 예외(2026-10-13)와 같은 근거다.
+  - 시도가 실패하거나 검증자가 반려하면 다음 시도는 같은 worktree에서 새 대화로 시작한다(generation+1). 바깥 원인으로 끊긴 run만 같은 대화에서 이어 간다(decisions.md "반려되거나 실패한 카드는 새 대화에서 다시 시작한다", 2026-12-06).
 - **fence는 그대로 둔다.** 이전 attempt에 `pending`·`uncertain` 도구가 있거나, 결과 기록이 없는 쓰기 도구가 있으면 자동으로 이어가지 않고 `human_decision`으로 보낸다. worktree 밖 부작용(push, 외부 API, Discord)은 계속 owner ledger receipt로만 판정한다.
 - **멱등 키** = `goalId:cardId:attemptNo`. attemptNo는 owner가 저장된 값에서 정한다.
 - **dead-letter.** 큐가 item을 dead-letter하면(읽지 못하는 payload. 계획 059 전에는 전달 3회 소진도) 카드를 `blocked`로 표시하고 이유를 남긴다. 보드에서 사용자나 오케스트레이터가 다시 큐에 넣을 수 있다. dead-letter된 item의 `DurableDeferred`는 자동으로 풀리지 않으므로, 이 경로가 없으면 Goal이 영구 정지한다.

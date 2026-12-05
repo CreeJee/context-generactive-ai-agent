@@ -423,8 +423,9 @@ const make = (options: KanbanOrchestratorOptions) =>
     });
 
     /**
-     * A failed attempt or verification climbs the card's ladder. An agent something outside cut
-     * off after it got somewhere does not: the card is delivered again after a short wait
+     * A failed attempt or verification climbs the card's ladder, and the card's next attempt starts
+     * a new agent conversation. An agent something outside cut off after it got somewhere does
+     * not: the card is delivered again after a short wait and goes on in the same conversation
      * (decisions.md "끊긴 실행은 사람에게 묻지 않고 이어 간다", 2026-12-04).
      */
     const failCard = Effect.fnUntraced(function* (
@@ -451,9 +452,13 @@ const make = (options: KanbanOrchestratorOptions) =>
         );
       }
       // A verifier's reason goes to the card's next attempt, which otherwise would not know it.
+      // That attempt starts a new conversation: in the old one, a model took its own progress memo
+      // for the task and kept checking it instead of doing the fix (decisions.md "반려되거나 실패한
+      // 카드는 새 대화에서 다시 시작한다", 2026-12-06).
       const ladder = yield* attempts.updateLadder(goal.goalInstanceId, cardId, (current) => ({
         ...current,
         failureStreak: current.failureStreak + 1,
+        generation: current.generation + 1,
         notes: [...current.notes, ...failureNote(failure)],
       }));
       const step = failureStep(ladder, backoff);

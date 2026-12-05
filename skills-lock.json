@@ -1,83 +1,90 @@
 {
-  "version": 1,
   "skills": {
     "effect-ts": {
-      "source": "Effect-TS/skills",
-      "sourceType": "github",
+      "computedHash": "cf4b8976c8848147b52f3580bd20cc1d2f29ee8d85a502d4f4f1e2ef612073e3",
       "skillPath": "skills/effect-ts/SKILL.md",
-      "computedHash": "6bdb9b95aa83071eca2f67ae947b7d398a22e9e6e08f6cfa35de9516b03efa6e"
+      "source": "Effect-TS/skills",
+      "sourceType": "github"
     },
     "enhanced-message-context": {
-      "source": "lingui/skills",
-      "sourceType": "github",
+      "computedHash": "518db3668018675d91c4be962e9b2f8c39b01a50a428e71364cbebd49b0c3d86",
       "skillPath": "skills/enhanced-message-context/SKILL.md",
-      "computedHash": "de808be0383d355a128534dc8f80676461317df447b46c6cf93005a71b6abc37"
+      "source": "lingui/skills",
+      "sourceType": "github"
     },
     "find-unwrapped-strings": {
-      "source": "lingui/skills",
-      "sourceType": "github",
+      "computedHash": "4ae77e8bbbc6a3e755bb921b6714c1cf1b1c85617d62c3b80c4ce32c0a8fdbd9",
       "skillPath": "skills/find-unwrapped-strings/SKILL.md",
-      "computedHash": "b22e320a8edc46a3d1f1f3e95f1fb1d6aac97918384a7bff95dc2b37775ffe06"
+      "source": "lingui/skills",
+      "sourceType": "github"
     },
     "install-anti-slop": {
-      "source": "dmmulroy/anti-slop",
-      "sourceType": "github",
+      "computedHash": "",
       "skillPath": "skills/install-anti-slop/SKILL.md",
-      "computedHash": "4031728fbe75bdcad6ee3208fd52b5d66e167b056fefee1fa9758e9a6cb9c0c8"
+      "source": "dmmulroy/anti-slop",
+      "sourceType": "github"
     },
     "lingui-best-practices": {
-      "source": "lingui/skills",
-      "sourceType": "github",
+      "computedHash": "1d5446af6f58d6b7b6c36f604e78ec6812b020189e2adf653fef842a216a46cf",
       "skillPath": "skills/lingui-best-practices/SKILL.md",
-      "computedHash": "9e7fabb0c057906d29a924884a2951f8c726fa2ba0c868b10b395859ced65cbc"
+      "source": "lingui/skills",
+      "sourceType": "github"
     },
     "lingui-framework-setup": {
-      "source": "lingui/skills",
-      "sourceType": "github",
+      "computedHash": "86b2edbff4ca4b802fb3a2d225a8ace30ebf5eeff3737604f84ebb2d4f011c11",
       "skillPath": "skills/lingui-framework-setup/SKILL.md",
-      "computedHash": "079f3002a4ed1f8b2962896f3d4b5fb6ed170f2376fed15884e48c641baf142a"
+      "source": "lingui/skills",
+      "sourceType": "github"
     },
     "list-good-prs": {
-      "source": "kdy1/kdy1-scripts",
-      "sourceType": "github",
+      "computedHash": "6ee8c986dfb98778667e9f446fbb329338a634540746554ef63d7033479fd93b",
       "skillPath": "skills/list-good-prs/SKILL.md",
-      "computedHash": "23f1cd42efc069fa73fa0588f7ae72739d453c116322ac0db1b29cbf13760c11"
+      "source": "kdy1/kdy1-scripts",
+      "sourceType": "github"
     },
     "migrate-radix-to-base": {
-      "source": "shadcn/ui",
-      "sourceType": "github",
+      "computedHash": "",
       "skillPath": "skills/migrate-radix-to-base/SKILL.md",
-      "computedHash": "e1f2030ee5059be3dff0812ca0e4b995ee9fa3132176f049ebe6c90346a6755e"
+      "source": "shadcn/ui",
+      "sourceType": "github"
     },
     "repair-pr": {
-      "source": "kdy1/kdy1-scripts",
-      "sourceType": "github",
+      "computedHash": "",
       "skillPath": "skills/repair-pr/SKILL.md",
-      "computedHash": "7a860dcd8ae47bdb541482281e478dae4992c6fd8940d8be6b83c12ef57c740f"
+      "source": "kdy1/kdy1-scripts",
+      "sourceType": "github"
     },
     "review-full": {
-      "source": "kdy1/kdy1-scripts",
-      "sourceType": "github",
+      "computedHash": "c19fdd59e69923bcb8aa6476aaeb9625c2fe41a597e8c766a9f176126ade7bec",
       "skillPath": "skills/review-full/SKILL.md",
-      "computedHash": "ff036f0e3e520b41e7bf2b72037d1e8e76e5fb0970dc54737305e05ab01c7ca2"
+      "source": "kdy1/kdy1-scripts",
+      "sourceType": "github"
     },
     "shadcn": {
-      "source": "shadcn/ui",
-      "sourceType": "github",
+      "computedHash": "388962d16c7a4f13aaeee0d8f128e50a87df8553d42ef7988c39c0e1c74a40e8",
       "skillPath": "skills/shadcn/SKILL.md",
-      "computedHash": "b864a958765563321f485a96f4d59c0bb6539f4286ab6d8b8b66895b7ebd302d"
+      "source": "shadcn/ui",
+      "sourceType": "github"
+    },
+    "ui-sdk": {
+      "commit": "f7d6fed914f61d10928bbf66fa23ca56e13cb197",
+      "computedHash": "1528778f4a86bf0550a44ccb18d69b2ecbbaef0f6ca528e5a23bbd77f2a7c87e",
+      "skillPath": "packages/core/skills/ui-sdk/SKILL.md",
+      "source": "vercel-labs/ui",
+      "sourceType": "github"
     },
     "vitest": {
-      "source": "antfu/skills",
-      "sourceType": "github",
+      "computedHash": "fbe54c4c65d1e97c2fedc5c46381efc90d301a9d05b92690e2f577bfb907ab0c",
       "skillPath": "skills/vitest/SKILL.md",
-      "computedHash": "21af2b13d47d31f3094b61c0f41abc8d6a7eed0df3c9a4029ea671f6978b7209"
+      "source": "antfu/skills",
+      "sourceType": "github"
     },
     "write-prd": {
-      "source": "kdy1/kdy1-scripts",
-      "sourceType": "github",
+      "computedHash": "8756a4c15131886aab440648d262b15f17470be43deb498914cada71a4e02962",
       "skillPath": "skills/write-prd/SKILL.md",
-      "computedHash": "b76022119fff25f3025d788ba708eddffecf0540f9654f1bdaf5bdf85d8b90e0"
+      "source": "kdy1/kdy1-scripts",
+      "sourceType": "github"
     }
-  }
+  },
+  "version": 2
 }
