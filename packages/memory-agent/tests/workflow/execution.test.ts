@@ -7,9 +7,11 @@ import { Projects } from "../../src/projects/projects.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import type { ScriptedResponder, ScriptedTurn } from "../../src/testing/scripted-model.ts";
 import { BoardAuthor } from "../../src/workflow/card.ts";
+import { WorkflowExecution } from "../../src/workflow/execution.ts";
 import { Workflows, type UpdateGoal, type UpdatePlan } from "../../src/workflow/workflow.ts";
 import { runTurn } from "../support/chat-client.ts";
 import { selectTestModel } from "../support/provider.ts";
+import { sqlRun } from "../support/sql.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 
 /**
@@ -398,6 +400,132 @@ testAgent({ testProvider: { responder } })("approved Plan execution", (it) => {
       );
       expect([approved.phase, approved.plan?.status]).toEqual(["running", "executing"]);
       expect(yield* session.board).toBe(true);
+    }),
+  );
+});
+
+/** A fresh session whose execution is `state`, retrying since 1000 when it retries. */
+const executionIn = Effect.fnUntraced(function* (state: "retrying" | "ready" | "running") {
+  const env = yield* TestEnv;
+  const sessionId = (yield* env.use(
+    Effect.flatMap(Sessions, (sessions) => sessions.create(env.project.id)),
+  )).id;
+  yield* sqlRun(
+    `INSERT INTO workflow_executions (session_id, state, run_id, goal_version, plan_version, retry_at)
+     VALUES (?, ?, ?, 1, 1, ?)`,
+    sessionId,
+    state,
+    `${sessionId}:goal-run`,
+    state === "retrying" ? 1000 : null,
+  );
+  return sessionId;
+});
+
+/** A run of `threadId` that started at `startedAt` and saved `savedSteps` steps. */
+const storedRun = (runId: string, threadId: string, startedAt: number, savedSteps: number) =>
+  sqlRun(
+    `INSERT INTO chat_runs (run_id, thread_id, status, started_at, saved_steps)
+     VALUES (?, ?, 'completed', ?, ?)`,
+    runId,
+    threadId,
+    startedAt,
+    savedSteps,
+  );
+
+/** A card agent run of the Goal instance, with its run row. */
+const cardRun = Effect.fnUntraced(function* (
+  runId: string,
+  goalInstanceId: string,
+  startedAt: number,
+  savedSteps: number,
+) {
+  yield* sqlRun(
+    `INSERT INTO kanban_card_runs (run_id, goal_instance_id, card_id, attempt_no, created_at)
+     VALUES (?, ?, 'c1', 1, ?)`,
+    runId,
+    goalInstanceId,
+    startedAt,
+  );
+  yield* storedRun(runId, `${runId}:card-thread`, startedAt, savedSteps);
+});
+
+const restartedAgain = (sessionId: string, goalInstanceId: string | null) =>
+  Effect.flatMap(TestEnv, (env) =>
+    env.use(
+      Effect.flatMap(WorkflowExecution, (execution) =>
+        execution.restartedAgain(sessionId, goalInstanceId),
+      ),
+    ),
+  );
+
+const executionOf = (sessionId: string) =>
+  Effect.flatMap(TestEnv, (env) =>
+    env.use(Effect.flatMap(WorkflowExecution, (execution) => execution.get(sessionId))),
+  );
+
+const stopped = { _tag: "stopped", reason: "run_failed" };
+
+testAgent({ testProvider: { responder } })("a retrying Goal the next start sees", (it) => {
+  it.effect("progress keeps the Goal retrying and moves retryAt", () =>
+    Effect.gen(function* () {
+      const byCard = yield* executionIn("retrying");
+      const goalInstanceId = `${byCard}:goal`;
+      yield* cardRun(`${byCard}:card-run`, goalInstanceId, 1000, 1);
+      const continued = yield* restartedAgain(byCard, goalInstanceId);
+      expect(continued).toMatchObject({ _tag: "retrying", runId: `${byCard}:goal-run` });
+      expect(continued._tag === "retrying" && continued.retryAt !== 1000).toBe(true);
+      expect(yield* executionOf(byCard)).toEqual(continued);
+      // No run started since this start, so the next one stops the Goal.
+      expect(yield* restartedAgain(byCard, goalInstanceId)).toEqual(stopped);
+      expect(yield* executionOf(byCard)).toEqual(stopped);
+
+      const byConversation = yield* executionIn("retrying");
+      yield* storedRun(`${byConversation}:planner`, byConversation, 1000, 1);
+      expect(yield* restartedAgain(byConversation, null)).toMatchObject({ _tag: "retrying" });
+      expect(yield* restartedAgain(byConversation, null)).toEqual(stopped);
+    }),
+  );
+
+  it.effect("no progress stops the Goal", () =>
+    Effect.gen(function* () {
+      const idle = yield* executionIn("retrying");
+      expect(yield* restartedAgain(idle, `${idle}:goal`)).toEqual(stopped);
+      expect(yield* executionOf(idle)).toEqual(stopped);
+
+      const stepless = yield* executionIn("retrying");
+      yield* cardRun(`${stepless}:card-run`, `${stepless}:goal`, 2000, 0);
+      yield* storedRun(`${stepless}:planner`, stepless, 2000, 0);
+      expect(yield* restartedAgain(stepless, `${stepless}:goal`)).toEqual(stopped);
+    }),
+  );
+
+  it.effect("progress before retryAt is not counted", () =>
+    Effect.gen(function* () {
+      const earlier = yield* executionIn("retrying");
+      yield* cardRun(`${earlier}:card-run`, `${earlier}:goal`, 999, 1);
+      yield* storedRun(`${earlier}:planner`, earlier, 999, 1);
+      expect(yield* restartedAgain(earlier, `${earlier}:goal`)).toEqual(stopped);
+
+      const otherGoal = yield* executionIn("retrying");
+      yield* cardRun(`${otherGoal}:card-run`, `${otherGoal}:old-goal`, 2000, 1);
+      expect(yield* restartedAgain(otherGoal, `${otherGoal}:goal`)).toEqual(stopped);
+    }),
+  );
+
+  it.effect("an execution that is not retrying is unchanged", () =>
+    Effect.gen(function* () {
+      const ready = yield* executionIn("ready");
+      const running = yield* executionIn("running");
+      const expected = (sessionId: string, tag: "ready" | "running") => ({
+        _tag: tag,
+        runId: `${sessionId}:goal-run`,
+        goalVersion: 1,
+        planVersion: 1,
+      });
+      expect(yield* restartedAgain(ready, null)).toEqual(expected(ready, "ready"));
+      expect(yield* executionOf(ready)).toEqual(expected(ready, "ready"));
+      expect(yield* restartedAgain(running, null)).toEqual(expected(running, "running"));
+      expect(yield* executionOf(running)).toEqual(expected(running, "running"));
     }),
   );
 });

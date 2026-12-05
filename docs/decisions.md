@@ -6526,7 +6526,14 @@
     화면은 "재시작됨"(다시 보내기)을 보인다.
   - `retrying`인 Goal은 run 없이 board로만 이어 가므로, 앞선 시작이 둔 `retrying`이 다음 시작까지 남아 있으면
     그사이 Goal의 run이 단계를 하나도 저장하지 않고 이어 가기가 또 재시작에 끊긴 것이다. 그 시작은 이 Goal을
-    이어 가지 않고 execution을 `stopped`(`run_failed`)로 둔다(2026-12-05).
+    이어 가지 않고 execution을 `stopped`(`run_failed`)로 둔다(2026-12-05). (2026-12-05 수정, 계획 062)
+    `retrying`은 board의 카드 run이 단계를 저장해도 남으므로 위 판단은 진행 중인 Goal도 멈췄다. 이제 앞선
+    시작이 둔 `retrying`이 다음 시작까지 남아 있으면, 그 시작은 그사이(`retryAt` 이후에 시작한) 대화의 run이나
+    지금 Goal instance의 카드 agent run이 단계를 하나라도 저장했는지 본다(`WorkflowExecution.restartedAgain`).
+    저장했으면 이어 가고 `retryAt`을 그 시작의 시각으로 옮긴다. 다음 시작은 그 뒤의 진척만 보므로 진척이
+    멈춘 Goal은 언젠가 멈춘다. 저장하지 않았으면 `stopped`(`run_failed`)다. `retrying` 동안에도 board가 부르는
+    planner run, 알림 run, 실패 재시도 run은 `ready`인 Goal처럼 돈다. 끊긴 Goal run을 새 run으로 이어 가지는
+    않는다. 카드 검증자·결과 검증자·충돌 해결자·서브에이전트 run은 진척에 세지 않는다.
   - Goal의 보내지 못한 요청 재시도(`model/unsent-retry.ts`, 같은 run 안에서 다시 보냄)와 24시간 한도,
     한도에 닿으면 세우던 `external_dependency` blocker, 30분까지 두 배로 늘리던 대기를 없앴다. Goal run도 위의
     길을 쓴다. provider가 다시 시도할 시각(retry-after)은 run의 실패에 실려 오지 않아 쓰지 않는다.
