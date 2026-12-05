@@ -48,7 +48,7 @@ import {
   type CardVerification,
 } from "./card-agent.ts";
 import { CardAttemptOutcome, CardAttempts } from "./card-attempts.ts";
-import { CardRuns } from "./card-queue.ts";
+import { CardRuns, handleCardRun } from "./card-queue.ts";
 import { CardFailure, CardHoldReason } from "./failures.ts";
 import { GoalSchedules } from "./goal-schedules.ts";
 import { KanbanTools } from "./tools.ts";
@@ -1380,6 +1380,107 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
               Option.exists((goal) => !goal.active),
             );
             expect(yield* Ref.get(ran)).toEqual(["a"]);
+          }),
+        );
+      }),
+    gitTimeout,
+  );
+
+  it.effect(
+    "the user's stop puts a running card back to ready without a failure, and a resumed Goal runs it again",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* kanbanFixture;
+        const started = yield* Deferred.make<void>();
+        const ran = yield* Ref.make<readonly string[]>([]);
+        const run = yield* openOwner(
+          fixture,
+          (agent) =>
+            Ref.updateAndGet(ran, Arr.append(agent.card.id)).pipe(
+              Effect.flatMap((calls) =>
+                calls.length === 1
+                  ? Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never))
+                  : Effect.succeed(finished),
+              ),
+            ),
+          yield* Effect.scope,
+        );
+        yield* run(
+          Effect.gen(function* () {
+            const board = yield* startBoard(fixture, [card("a")]);
+            const workflows = yield* Workflows;
+            const orchestrator = yield* KanbanOrchestrator;
+            const attempts = yield* CardAttempts;
+            yield* Deferred.await(started);
+            const { running } = yield* CardRuns;
+            yield* eventually(FiberMap.has(running, `${board.goalInstanceId}:a`), Boolean);
+            yield* workflows.controlGoal(board.sessionId, "pause");
+            yield* orchestrator.stopCards(board.sessionId);
+
+            expect(status((yield* workflows.get(board.sessionId)).plan?.steps ?? [], "a")).toBe(
+              "ready",
+            );
+            const stopped = yield* eventually(
+              attempts.attempt({ goalInstanceId: board.goalInstanceId, cardId: "a", attemptNo: 1 }),
+              Option.exists((attempt) => attempt.outcome !== null),
+            );
+            expect(Option.getOrNull(stopped)?.outcome?._tag).toBe("Stopped");
+            expect((yield* attempts.ladder(board.goalInstanceId, "a")).failureStreak).toBe(0);
+            yield* orchestrator.poke(board.goalInstanceId);
+            yield* Effect.sleep("300 millis");
+            expect(yield* Ref.get(ran)).toEqual(["a"]);
+
+            yield* workflows.controlGoal(board.sessionId, "resume");
+            yield* orchestrator.poke(board.goalInstanceId);
+            yield* eventually(Ref.get(ran), (calls) => calls.length === 2);
+            expect(yield* Ref.get(ran)).toEqual(["a", "a"]);
+          }),
+        );
+      }),
+    gitTimeout,
+  );
+
+  it.effect(
+    "a paused Goal's queued delivery does not start its agent",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* kanbanFixture;
+        const started = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const ran = yield* Ref.make<readonly string[]>([]);
+        const run = yield* openOwner(
+          fixture,
+          (agent) =>
+            Ref.update(ran, Arr.append(agent.card.id)).pipe(
+              Effect.andThen(Deferred.succeed(started, undefined)),
+              Effect.andThen(Deferred.await(release)),
+              Effect.as(finished),
+            ),
+          yield* Effect.scope,
+        );
+        yield* run(
+          Effect.gen(function* () {
+            const board = yield* startBoard(fixture, [card("a")]);
+            const workflows = yield* Workflows;
+            yield* Deferred.await(started);
+            yield* workflows.controlGoal(board.sessionId, "pause");
+            const state = yield* workflows.get(board.sessionId);
+            expect(status(state.plan?.steps ?? [], "a")).toBe("in_progress");
+            // A second delivery of the card, as one waiting in the queue would be taken.
+            const outcome = yield* handleCardRun({
+              sessionId: board.sessionId,
+              goalInstanceId: board.goalInstanceId,
+              cardId: "a",
+              attemptNo: 2,
+              goalVersion: state.goal?.version ?? 0,
+              planVersion: state.plan?.version ?? 0,
+              notes: [],
+            });
+            expect(outcome).toEqual(
+              CardAttemptOutcome.cases.Stopped.make({ cardStatus: "in_progress" }),
+            );
+            expect(yield* Ref.get(ran)).toEqual(["a"]);
+            yield* Deferred.succeed(release, undefined);
           }),
         );
       }),

@@ -6720,3 +6720,12 @@
 - 그대로 둔 것: 실패한 턴 자체를 자동으로 다시 돌리지 않는다(공급자 재시도 대기는 예외, "끊긴 실행은 사람에게 묻지 않고 이어 간다"). 실패 뒤 붙잡힌 사용자 메시지는 붙잡힌 채로 둔다. 알림 run은 Plan을 승인하지 않고, 실패로 멈춘 Goal(`stopped(run_failed)`)의 보드를 시작하지 않는다. 재시도 대기가 있거나 아직 저장되기 전이면 재시도 run이 먼저 돌고 알림을 함께 전한다. 대기를 읽지 못하면 대기가 있는 것으로 본다. 사용자의 취소(`parent_notification_holds`)와 `aborted`는 바꾸지 않았다.
 - 비교: T3 Code는 직전 턴이 실패해도 새 알림이 쉬는 스레드를 바로 깨우고, 실패로 붙잡는 것은 이미 줄에 있던 run뿐이다. Orca는 채팅 coordinator면 실패한 턴 뒤 사람이 이어 갈 때까지 붙잡고, 터미널 coordinator면 붙잡지 않는다.
 - 사용자: "그 알람이 다음 채팅에 전송되게 하니까 오케스트레이션 알림도 바로 전송이 안 돼서 불편하다." (계획 067)
+
+## 채팅의 멈춤은 그 대화의 보드도 일시 중지하고, Goal 재개가 대화를 다시 깨운다 (2026-12-06)
+
+- 결정: 사용자가 채팅의 멈춤을 누르면(편집기의 멈춤 포함) hold를 건 뒤, 그 대화의 Goal이 보드로 돌고 있으면 Goal을 일시 중지하고(`controlGoal("pause")`), `in_progress` 카드를 모두 `ready`로 옮긴 뒤 agent를 멈춘다(`KanbanOrchestrator.stopCards`). 그 delivery는 `Stopped`로 끝나 실패로 세지 않는다. 일시 중지한 Goal의 delivery는 agent를 띄우지 않는다. 검증·통합은 끝까지 돈다. 채팅의 `subagents.stopSession`은 보드가 띄운 자식(카드 agent, 검증자, 해결자)을 직접 멈추지 않는다. 멈춘 자식의 알림은 "Subagent stopped by the user"라고 적는다.
+- 결정: 다시 하기는 Goal 재개다. 재개는 사용자가 이어 가겠다는 동의다. 재개는 hold를 풀고 보드를 다시 보게 하고 대화를 깨운다. 마지막 run이 멈춤으로 끝났어도(`aborted`) Goal을 그 뒤에 재개했고 일시 중지가 아니면 알림과 보드 호출이 run을 연다. 멈춘 run은 이어 가지 않는다.
+- 이유: 전에는 채팅 멈춤이 같은 대화의 카드 agent를 죽여 카드가 `Failed{Agent cancelled}`로 실패 사다리에 올랐고, 보드 loop는 계속 돌며 planner 호출은 hold에 막혀 보드가 소리 없이 섰다.
+- Goal 일시 중지 버튼은 돌던 agent를 끝까지 둔다(줄에 선 delivery는 이제 시작하지 않는다). 채팅의 멈춤만 돌던 카드도 멈춘다.
+- 비교: T3 Code의 Stop은 스레드를 붙잡고 위임한 자식 작업을 멈추며 그 완료 알림을 닫는다. Orca는 사용자 멈춤에서 orchestration mail을 예외로 두어 계속 전달한다. 이 앱은 T3 Code 쪽이다. hold(`parent_notification_holds`)는 모든 보낸 쪽에 그대로다.
+- 사용자: 채팅 멈춤이 보드도 멈추는 쪽(b)을 골랐다. 재개를 이어 가겠다는 동의로 본다. (계획 068)

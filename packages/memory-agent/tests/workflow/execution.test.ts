@@ -1,6 +1,7 @@
-import { Cause, Effect, MutableHashMap, Option, Schedule } from "effect";
+import { Cause, Deferred, Effect, Fiber, MutableHashMap, Option, Schedule, Schema } from "effect";
 import { expect } from "vite-plus/test";
 import { AgentChat } from "../../src/agent/chat.ts";
+import { messageText } from "../../src/agent/compaction.ts";
 import { CardAttempts } from "../../src/kanban/card-attempts.ts";
 import type { JsonValue as Json } from "../../src/json.ts";
 import { Projects } from "../../src/projects/projects.ts";
@@ -10,10 +11,11 @@ import { Sessions } from "../../src/sessions/sessions.ts";
 import type { ScriptedResponder, ScriptedTurn } from "../../src/testing/scripted-model.ts";
 import { BoardAuthor } from "../../src/workflow/card.ts";
 import { WorkflowExecution } from "../../src/workflow/execution.ts";
+import { WorkTraceStore } from "../../src/work-trace/store.ts";
 import { Workflows, type UpdateGoal, type UpdatePlan } from "../../src/workflow/workflow.ts";
 import { runTurn } from "../support/chat-client.ts";
 import { selectTestModel } from "../support/provider.ts";
-import { sqlRun } from "../support/sql.ts";
+import { sqlAll, sqlGet, sqlRun } from "../support/sql.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 
 /**
@@ -55,10 +57,21 @@ const call = (id: string, name: string, input: Json): ScriptedTurn => ({
 
 /** The shared model answers each session from that session's own turns. */
 const scripts = MutableHashMap.empty<string, readonly ScriptedTurn[]>();
+/**
+ * Requests of threads without turns of their own, such as a card's agent, whose history carries
+ * one of these texts: each waits until the test lets its gate go, then answers.
+ */
+const heldRequests = MutableHashMap.empty<string, Deferred.Deferred<void>>();
 
 const responder: ScriptedResponder = (invocation) =>
   Effect.gen(function* () {
     const threadId = invocation.run.threadId;
+    const held = MutableHashMap.has(scripts, threadId)
+      ? undefined
+      : [...heldRequests].find(([text]) =>
+          invocation.history.some((message) => messageText(message).includes(text)),
+        );
+    if (held !== undefined) return { text: "Card work done.", waitFor: Deferred.await(held[1]) };
     const [turn, ...rest] = Option.getOrElse(MutableHashMap.get(scripts, threadId), () => []);
     if (turn === undefined)
       return yield* new Cause.UnknownError(undefined, `Unexpected model iteration in ${threadId}`);
@@ -139,6 +152,76 @@ const waitForBoard = <E>(board: Effect.Effect<boolean, E>) =>
     Effect.repeat({ until: (running) => running, schedule: Schedule.spaced(10) }),
     Effect.timeout("5 seconds"),
   );
+
+const Count = Schema.Struct({ count: Schema.Finite });
+/** How many attempts the card of the Goal instance got. */
+const attemptsOf = (goalInstanceId: string, cardId: string) =>
+  Effect.map(
+    Effect.flatMap(
+      sqlGet(
+        "SELECT count(*) AS count FROM kanban_card_attempts WHERE goal_instance_id = ? AND card_id = ?",
+        goalInstanceId,
+        cardId,
+      ),
+      Schema.decodeUnknownEffect(Count),
+    ),
+    (row) => row.count,
+  );
+
+/** The card's status in the session's Plan. */
+const cardStatus = (sessionId: string, cardId: string) =>
+  Effect.flatMap(TestEnv, (env) =>
+    env.use(
+      Effect.map(
+        Effect.flatMap(Workflows, (workflows) => workflows.get(sessionId)),
+        (state) => state.plan?.steps.find((step) => step.id === cardId)?.status,
+      ),
+    ),
+  );
+
+/** Repeats `check` until `done`. */
+const eventually = <A, E, R>(check: Effect.Effect<A, E, R>, done: (value: A) => boolean) =>
+  check.pipe(
+    Effect.repeat({ until: done, schedule: Schedule.spaced(20) }),
+    Effect.timeout("15 seconds"),
+  );
+
+/**
+ * A running board whose card p1 has the title `marker`, stopped by the user's stop of the chat
+ * while p1's agent waits for its model. Letting `gate` go answers that agent.
+ */
+const stoppedWhileCardRuns = Effect.fnUntraced(function* (marker: string) {
+  const env = yield* TestEnv;
+  const gate = yield* Deferred.make<void>();
+  MutableHashMap.set(heldRequests, marker, gate);
+  yield* Effect.addFinalizer(() =>
+    Effect.andThen(
+      Deferred.succeed(gate, undefined),
+      Effect.sync(() => MutableHashMap.remove(heldRequests, marker)),
+    ),
+  );
+  const session = yield* started([], {
+    goal,
+    plan: { ...plan, steps: plan.steps.map((step) => ({ ...step, title: marker })) },
+  });
+  yield* env.use(Effect.flatMap(AgentChat, (chat) => chat.moveWorkflow(session.id, "run")));
+  yield* waitForBoard(session.board);
+  yield* eventually(
+    Effect.sync(() =>
+      env.provider!.invocations.some(
+        (invocation) =>
+          invocation.run.threadId !== session.id &&
+          invocation.history.some((message) => messageText(message).includes(marker)),
+      ),
+    ),
+    Boolean,
+  );
+  const goalInstanceId = (yield* env.use(
+    Effect.flatMap(Workflows, (workflows) => workflows.goalInstanceId(session.id)),
+  ))!;
+  yield* env.use(Effect.flatMap(AgentChat, (chat) => chat.cancel(session.id)));
+  return { session, gate, goalInstanceId };
+});
 
 testAgent({ testProvider: { responder } })("approved Plan execution", (it) => {
   it.effect("approving the Plan runs it on a kanban board", () =>
@@ -437,6 +520,134 @@ testAgent({ testProvider: { responder } })("approved Plan execution", (it) => {
       expect([approved.phase, approved.plan?.status]).toEqual(["running", "executing"]);
       expect(yield* session.board).toBe(true);
     }),
+  );
+
+  it.effect(
+    "the user's stop pauses the Goal its board runs and its running card waits without a failure",
+    () =>
+      Effect.gen(function* () {
+        const env = yield* TestEnv;
+        const { session, goalInstanceId } = yield* stoppedWhileCardRuns(
+          "Hold the card for the stop test",
+        );
+        const state = yield* env.use(
+          Effect.flatMap(Workflows, (workflows) => workflows.get(session.id)),
+        );
+        expect(state.goal?.status).toBe("paused");
+        expect(yield* cardStatus(session.id, "p1")).toBe("ready");
+        const ladder = yield* env.use(
+          Effect.flatMap(CardAttempts, (attempts) => attempts.ladder(goalInstanceId, "p1")),
+        );
+        expect(ladder.failureStreak).toBe(0);
+        const attempts = yield* attemptsOf(goalInstanceId, "p1");
+        yield* afterFollowup;
+        expect(yield* attemptsOf(goalInstanceId, "p1")).toBe(attempts);
+      }),
+  );
+
+  it.effect(
+    "resuming the Goal after the stop runs the card again and releases held notifications",
+    () =>
+      Effect.gen(function* () {
+        const env = yield* TestEnv;
+        const { session, gate } = yield* stoppedWhileCardRuns("Hold the card for the resume test");
+        yield* Deferred.succeed(gate, undefined);
+        yield* env.use(
+          Effect.flatMap(AgentChat, (chat) => chat.controlWorkflow(session.id, "resume")),
+        );
+        expect(
+          yield* env.use(
+            Effect.flatMap(WorkTraceStore, (trace) => trace.parentNotificationsHeld(session.id)),
+          ),
+        ).toBe(false);
+        yield* eventually(
+          cardStatus(session.id, "p1"),
+          (status) => status === "verify" || status === "done",
+        );
+      }),
+  );
+
+  it.effect(
+    "after the user stops a live run and resumes the Goal, a board call wakes the conversation",
+    () =>
+      Effect.gen(function* () {
+        const env = yield* TestEnv;
+        const gate = yield* Deferred.make<void>();
+        yield* Effect.addFinalizer(() => Deferred.succeed(gate, undefined));
+        const session = yield* planned([
+          { text: "Planning.", waitFor: Deferred.await(gate) },
+          { text: "Board call answered." },
+          { text: "Noted." },
+          { text: "Noted." },
+        ]);
+        // The held card keeps the board from running cards beside the planner's turns.
+        yield* env.use(
+          Effect.flatMap(Workflows, (workflows) =>
+            workflows.holdCard(
+              session.id,
+              { cardId: "p1", hold: true },
+              BoardAuthor.cases.User.make({}),
+            ),
+          ),
+        );
+        yield* env.use(Effect.flatMap(AgentChat, (chat) => chat.moveWorkflow(session.id, "run")));
+        yield* waitForBoard(session.board);
+        const turn = yield* Effect.forkChild(
+          runTurn(session.id, `${session.id}-turn`, "Plan the rest"),
+          { startImmediately: true },
+        );
+        yield* eventually(
+          Effect.sync(() => session.invocations().length),
+          (count) => count === 1,
+        );
+        yield* env.use(Effect.flatMap(AgentChat, (chat) => chat.cancel(session.id)));
+        yield* Fiber.await(turn);
+        const RunRow = Schema.Struct({ run_id: Schema.String, status: Schema.String });
+        const runsOf = Effect.flatMap(
+          sqlAll(
+            "SELECT run_id, status FROM chat_runs WHERE thread_id = ? ORDER BY started_at, rowid",
+            session.id,
+          ),
+          Schema.decodeUnknownEffect(Schema.Array(RunRow)),
+        );
+        expect((yield* runsOf).map((run) => run.status)).toEqual(["aborted"]);
+
+        yield* env.use(
+          Effect.flatMap(AgentChat, (chat) => chat.controlWorkflow(session.id, "resume")),
+        );
+        const goalInstanceId = (yield* env.use(
+          Effect.flatMap(Workflows, (workflows) => workflows.goalInstanceId(session.id)),
+        ))!;
+        // The board's call waits as one its loop stored for the situation it last saw, so the loop's
+        // next look keeps it.
+        yield* afterFollowup;
+        yield* env.use(
+          Effect.gen(function* () {
+            const attempts = yield* CardAttempts;
+            const board = Option.getOrThrow(yield* attempts.goal(goalInstanceId));
+            yield* attempts.recordPlanner(board, board.planner, Option.some(["outcomes_open"]));
+          }),
+        );
+        yield* wake(session.id);
+        const BoardCall = Schema.Struct({ delivered_run_id: Schema.NullOr(Schema.String) });
+        const deliveredBy = Effect.flatMap(
+          sqlAll(
+            `SELECT delivered_run_id FROM orchestrator_notifications
+           WHERE session_id = ? AND sender = 'board' ORDER BY rowid DESC LIMIT 1`,
+            session.id,
+          ),
+          Schema.decodeUnknownEffect(Schema.Array(BoardCall)),
+        );
+        yield* eventually(
+          Effect.zip(deliveredBy, runsOf),
+          ([[call], runs]) =>
+            call?.delivered_run_id !== null &&
+            call?.delivered_run_id !== undefined &&
+            runs.some((run) => run.run_id === call.delivered_run_id && run.status === "completed"),
+        );
+        const [[call], runs] = yield* Effect.zip(deliveredBy, runsOf);
+        expect(call?.delivered_run_id).not.toBe(runs[0]?.run_id);
+      }),
   );
 });
 

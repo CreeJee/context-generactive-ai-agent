@@ -1543,6 +1543,33 @@ const make = (options: KanbanOrchestratorOptions) =>
       stopAttempt: (goalInstanceId: string, cardId: string) => runs.stop(goalInstanceId, cardId),
 
       /**
+       * Puts the in_progress cards of the conversation's boards back to ready and stops their
+       * agents, as the user's stop of the chat asks. Their deliveries end as Stopped, so no
+       * failure is counted. Verifications go on. No look runs meanwhile.
+       */
+      stopCards: Effect.fn("KanbanOrchestrator.stopCards")(function* (sessionId: string) {
+        const goals = (yield* attempts.activeGoals).filter((goal) => goal.sessionId === sessionId);
+        const steps = (yield* workflows.get(sessionId)).plan?.steps ?? [];
+        yield* Effect.forEach(
+          goals,
+          (goal) =>
+            Effect.forEach(
+              steps.filter((step) => step.status === "in_progress"),
+              (step) =>
+                move(
+                  goal,
+                  step.id,
+                  "in_progress",
+                  "ready",
+                  `card ${step.id} stopped by the user's stop`,
+                ).pipe(Effect.andThen(runs.stop(goal.goalInstanceId, step.id))),
+              { discard: true },
+            ),
+          { discard: true },
+        );
+      }, looking.withPermits(1)),
+
+      /**
        * Stops the conversation's running boards before it is deleted, as a closed Plan stops them.
        * No look runs meanwhile, so none starts a card after its board stopped.
        */

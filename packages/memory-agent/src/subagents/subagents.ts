@@ -175,6 +175,17 @@ const attemptEnds = {
   failed: { event: "attempt_failed", summary: "Subagent failed" },
 } as const;
 
+/** The reason the chat's stop aborts the session's children with. */
+const sessionCancelRequested = "session_cancel_requested";
+/** The summary of an attempt the user's stop of the chat cancelled, so the parent reads who stopped it. */
+const stoppedByUserSummary = "Subagent stopped by the user";
+
+/** Whether the user's stop of the chat aborted the child. */
+const stoppedByUser = (controller: AbortController) =>
+  controller.signal.aborted &&
+  Predicate.isError(controller.signal.reason) &&
+  controller.signal.reason.message === sessionCancelRequested;
+
 const ResumeSubagentInput = Schema.Struct({
   taskId: Schema.String.annotate({ description: "The durable Work Trace task id." }),
   expectedAttemptId: Schema.String.annotate({
@@ -553,6 +564,11 @@ const make = Effect.gen(function* () {
     readonly handle: AttemptHandle;
     readonly controller: AbortController;
     readonly settled: Effect.Effect<void>;
+    /**
+     * The kanban board started it (a card agent, a verifier or a resolver); the board stops it,
+     * not the chat's stop.
+     */
+    readonly boardOwned: boolean;
   };
   const activeChildren = yield* FiberMap.make<string>();
   const childMetadata = yield* Ref.make(HashMap.empty<string, ActiveChild>());
@@ -968,7 +984,9 @@ const make = Effect.gen(function* () {
           binding.sessionId,
           ended,
           attemptEnds[ended].event,
-          attemptEnds[ended].summary,
+          ended === "cancelled" && stoppedByUser(controller)
+            ? stoppedByUserSummary
+            : attemptEnds[ended].summary,
           Option.getOrNull(Option.map(ran.failure, (reason) => ({ reason }))),
           deliveredImmediately,
           optionalProperty("messageId", Option.getOrUndefined(answerMessageId)),
@@ -1056,6 +1074,7 @@ const make = Effect.gen(function* () {
         handle,
         controller,
         settled: Deferred.await(done),
+        boardOwned: isBoardRun(binding.runId),
       };
       // The child's run once it started. Interrupting `work` aborts `controller` instead of the
       // run, which records its outcome before it ends. Only the service's scope interrupts it
@@ -1695,12 +1714,17 @@ const make = Effect.gen(function* () {
     /** The session of each child as it settles. */
     completions: Stream.fromPubSub(completions),
 
-    /** Stop all session children, including those whose parent finished normally. */
+    /**
+     * Stop the session's own children, including those whose parent finished normally. Children
+     * the board started are left to the board.
+     */
     stopSession: (sessionId: string) =>
       Effect.gen(function* () {
-        const entries = (yield* liveChildren).filter((child) => child.sessionId === sessionId);
+        const entries = (yield* liveChildren).filter(
+          (child) => child.sessionId === sessionId && !child.boardOwned,
+        );
         yield* Effect.sync(() =>
-          entries.forEach((entry) => entry.controller.abort(new Error("session_cancel_requested"))),
+          entries.forEach((entry) => entry.controller.abort(new Error(sessionCancelRequested))),
         );
         yield* Effect.forEach(entries, (entry) => entry.settled, {
           concurrency: "unbounded",

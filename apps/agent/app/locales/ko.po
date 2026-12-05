@@ -3216,6 +3216,11 @@ msgstr "사용자 브랜치 merge 충돌"
 msgid "사용자 요청으로 닫기"
 msgstr "사용자 요청으로 닫기"
 
+#. Step of a task in Work Trace: the user's stop of the chat stopped this subagent
+#: app/entry/session/work-trace.ts
+msgid "사용자가 멈춤"
+msgstr "사용자가 멈춤"
+
 #: app/entry/chat/board/card-peek.tsx
 msgid "사유: {reason}"
 msgstr "사유: {reason}"

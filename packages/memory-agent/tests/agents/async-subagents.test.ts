@@ -5,6 +5,7 @@ import { RunStore } from "../../src/loop/store.ts";
 import type { JsonValue } from "../../src/json.ts";
 import { messageText } from "../../src/agent/compaction.ts";
 import { OrchestratorNotifications } from "../../src/sessions/orchestrator-notifications.ts";
+import { boardRunId } from "../../src/kanban/board-run.ts";
 import { Subagents } from "../../src/subagents/subagents.ts";
 import type { ScriptedInvocation, ScriptedTurn } from "../../src/testing/scripted-model.ts";
 import { WorkTraceStore } from "../../src/work-trace/store.ts";
@@ -493,6 +494,49 @@ testAgent({ testProvider })("asynchronous subagents", (it) => {
       expect(
         yield* count("SELECT count(*) AS count FROM chat_runs WHERE thread_id = ?", sessionId),
       ).toBe(1);
+    }),
+  );
+
+  it.effect("the chat's stop leaves the children the board started", () =>
+    Effect.gen(function* () {
+      const { project } = yield* TestEnv;
+      const { sessionId, turns } = yield* parentSession;
+      const children = yield* current(Subagents);
+      const trace = yield* current(WorkTraceStore);
+      const chatChild = yield* receiptFrom(
+        yield* send(sessionId, 'call run_subagent {"task":"nap chat child dispatch only"}'),
+      );
+      const boardHandle = yield* Deferred.make<string>();
+      const boardChild = yield* Effect.forkChild(
+        children.runAttempt(
+          {
+            project,
+            sessionId,
+            runId: boardRunId("g-1", "a", 1),
+            selection: { provider: "openai", model: "fast-1", reasoningEffort: "low" },
+            tools: [],
+            systemPrompts: [],
+            gated: HashSet.empty(),
+          },
+          { agent: "card-a-g1", message: "nap board child", instructions: "" },
+          (handle) => Deferred.succeed(boardHandle, handle.taskId),
+        ),
+        { startImmediately: true },
+      );
+      const boardTaskId = yield* Deferred.await(boardHandle);
+      yield* turns.waitFor("nap chat child");
+      yield* turns.waitFor("nap board child");
+
+      yield* children.stopSession(sessionId);
+      const chatDetail = yield* trace.taskDetail(sessionId, chatChild.taskId);
+      expect(chatDetail?.attempts[0]?.status).toBe("cancelled");
+      expect(chatDetail?.task.heartbeat?.step).toBe("Subagent stopped by the user");
+      expect((yield* trace.taskDetail(sessionId, boardTaskId))?.attempts[0]?.status).toBe(
+        "running",
+      );
+
+      expect(yield* children.stopTask(boardTaskId)).toBe("stopped");
+      yield* Fiber.join(boardChild);
     }),
   );
 

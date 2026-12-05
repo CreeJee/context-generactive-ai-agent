@@ -695,6 +695,16 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
             ),
           ),
     );
+  /** Pauses the Goal the conversation's board runs; one that cannot be paused stays as it is. */
+  const pauseBoard = (sessionId: string) =>
+    Effect.flatMap(kanbanBoard(sessionId), (running) =>
+      running
+        ? workflows.controlGoal(sessionId, "pause").pipe(
+            Effect.asVoid,
+            Effect.catchTag("WorkflowTransitionRefused", () => Effect.void),
+          )
+        : Effect.void,
+    );
   /** What the user sees when an approved Plan's board did not start, with why. */
   const approvalBlocker = (refused: string): WorkflowBlocker => ({
     reason: "external_dependency",
@@ -839,6 +849,22 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         Option.none<string>(),
       ),
     );
+  /**
+   * Whether the user resumed the Goal after `last`, a run the user's stop ended: resuming is the
+   * user's word to go on, so notifications and board calls start runs again. The stopped run is
+   * not continued. Unreadable state counts as no.
+   */
+  const resumedAfterStop = (sessionId: string, last: StoredRun) =>
+    Effect.gen(function* () {
+      if (last.status !== "aborted" || last.finishedAt === null) return false;
+      const state = yield* workflows.get(sessionId);
+      if (state.goal === null || state.goal.status === "paused") return false;
+      const stoppedAt = DateTime.formatIso(DateTime.makeUnsafe(last.finishedAt));
+      return Option.exists(
+        EffectArray.findLast(state.ledger, (event) => event.kind === "goal_resumed"),
+        (event) => event.at > stoppedAt,
+      );
+    }).pipe(fallbackLogged("Goal state unreadable; a stopped run wakes nothing", () => false));
   /** Refuses while Work Trace is off, or while the settings that say so cannot be read. */
   const traceShown = workTraceExposed.pipe(
     Effect.filterOrFail(EffectFunction.identity, () => ({ error: "work_trace_disabled" }) as const),
@@ -2220,13 +2246,20 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
             cutFollowup === null && isTruthy(last)
               ? yield* afterFailedTurn(sessionId, last)
               : Option.none<string>();
+          const resumedAfter =
+            cutFollowup === null && isTruthy(last)
+              ? yield* resumedAfterStop(sessionId, last)
+              : false;
           const ready =
             isTruthy(last) &&
             Match.value(cutFollowup).pipe(
               Match.when(
                 null,
                 () =>
-                  cutByRestart(last) || last.status === "completed" || Option.isSome(afterFailure),
+                  cutByRestart(last) ||
+                  last.status === "completed" ||
+                  Option.isSome(afterFailure) ||
+                  resumedAfter,
               ),
               Match.when("restart", () => cutOutside(last)),
               Match.when("failure", () => cutOutside(last) && due),
@@ -2723,19 +2756,23 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         if (!isTruthy(live)) {
           const children =
             (yield* subagents.list(sessionId)).some((child) => child.status === "running") ||
-            (yield* background.hasSession(sessionId));
+            (yield* background.hasSession(sessionId)) ||
+            ((yield* kanbanBoard(sessionId)) &&
+              (yield* workflows.get(sessionId)).goal?.status !== "paused");
           if (!children)
             return pendingExecution
               ? ({ runId: "", stopped: true, status: "completed" } satisfies CancelResult)
               : yield* Effect.fail({ error: "no_running_run" } as const);
           yield* workTrace.holdParentNotifications(sessionId);
-          const stopped = yield* subagents
-            .stopSession(sessionId)
-            .pipe(
-              Effect.andThen(background.stopSession(sessionId)),
-              Effect.timeoutOption(cancelWaitMs),
-              Effect.map(Option.isSome),
-            );
+          yield* pauseBoard(sessionId);
+          const stopped = yield* Effect.all(
+            [
+              kanbanOrchestrator.stopCards(sessionId),
+              subagents.stopSession(sessionId),
+              background.stopSession(sessionId),
+            ],
+            { concurrency: "unbounded", discard: true },
+          ).pipe(Effect.timeoutOption(cancelWaitMs), Effect.map(Option.isSome));
           const last = yield* lastRun(sessionId);
           const result: CancelResult = {
             runId: last?.runId ?? "",
@@ -2745,10 +2782,12 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           return result;
         }
         yield* workTrace.holdParentNotifications(sessionId);
+        yield* pauseBoard(sessionId);
         live.controller.abort(cancelRequested);
         const stopped = yield* Effect.all(
           [
             live.cancel.pipe(Effect.andThen(live.ended)),
+            kanbanOrchestrator.stopCards(sessionId),
             subagents.stopSession(sessionId),
             background.stopSession(sessionId),
           ],
@@ -3074,6 +3113,17 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         const state = yield* workflows.controlGoal(sessionId, action);
         yield* execution.stop(sessionId);
         yield* stopRetries(sessionId);
+        // Resuming the Goal is the user's word to go on: the notifications a stop held go out,
+        // and the board looks again.
+        yield* Effect.when(
+          workTrace
+            .resumeParentNotifications(sessionId)
+            .pipe(
+              Effect.andThen(events.publishSession(sessionId, "run-state")),
+              Effect.andThen(wakeNotifications(sessionId)),
+            ),
+          Effect.succeed(action === "resume"),
+        );
         if (action !== "resume" && isTruthy(live)) {
           live.controller.abort(cancelRequested);
           yield* live.cancel;
@@ -3444,7 +3494,9 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           const afterFailure = resumes
             ? Option.none<string>()
             : yield* afterFailedTurn(sessionId, last);
-          if (!resumes && Option.isNone(afterFailure)) return;
+          // After the user resumed the Goal a run their stop ended, what came meanwhile starts a run.
+          const resumedAfter = resumes ? false : yield* resumedAfterStop(sessionId, last);
+          if (!resumes && Option.isNone(afterFailure) && !resumedAfter) return;
           const reconciled = yield* workflows.reconcile(sessionId);
           // The project's permission mode says who approves a ready Plan. In `ask` the user does, from
           // the page. In `auto` and `full` the owner does once the user answered the Goal: the run

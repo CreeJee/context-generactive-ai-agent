@@ -182,10 +182,15 @@ const deliver = Effect.fnUntraced(function* (payload: CardRunPayload) {
   if ((yield* workflows.goalInstanceId(payload.sessionId)) !== payload.goalInstanceId)
     return CardAttemptOutcome.cases.Superseded.make({});
   const goal = yield* attempts.goal(payload.goalInstanceId);
-  const card = (yield* workflows.get(payload.sessionId)).plan?.steps.find(
-    (step) => step.id === payload.cardId,
-  );
-  if (Option.isNone(goal) || !goal.value.active || card?.status !== "in_progress")
+  const state = yield* workflows.get(payload.sessionId);
+  const card = state.plan?.steps.find((step) => step.id === payload.cardId);
+  // A paused Goal starts no card's agent; its card is assigned again once the Goal resumes.
+  if (
+    Option.isNone(goal) ||
+    !goal.value.active ||
+    card?.status !== "in_progress" ||
+    state.goal?.status === "paused"
+  )
     return CardAttemptOutcome.cases.Stopped.make({ cardStatus: card?.status ?? null });
   const delivery = yield* attempts.startDelivery(key);
   const continuation = yield* attempts.hasRuns(payload.goalInstanceId, payload.cardId);
