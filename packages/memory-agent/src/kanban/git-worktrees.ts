@@ -112,8 +112,8 @@ const cardTrailer = (goal: string, card: string) => `Ctx-Card: ${goal}/${card}`;
 
 /**
  * How a new worktree gets its JavaScript dependencies, by the lockfile at its root: from the local
- * package store, as the lockfile pins them, and without lifecycle scripts. The owner runs them
- * outside the sandbox, where a script such as husky's `prepare` would write the shared git config.
+ * package store, as the lockfile pins them, and without lifecycle scripts: the owner runs the
+ * install, and a script such as husky's `prepare` would write the shared git config.
  * pnpm checks every lockfile entry against its supply-chain policies, which needs package metadata
  * its cache may lack even when the store has every package, so pnpm may fetch that metadata.
  */

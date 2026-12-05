@@ -61,7 +61,6 @@ catalog:
   "@effect/platform-node": 4.1.5
   oxc-transform-react: ^0.154.0
   # Research preview with a changing config format: pinned, upgraded deliberately.
-  "@anthropic-ai/sandbox-runtime": 0.0.79
   minimatch: 10.2.6
   "@react-router/dev": ^8.4.0
   "@react-router/node": ^8.4.0
@@ -112,7 +111,7 @@ catalog:
 overrides:
   vite@*: "catalog:"
   vitest: 5.1.0
-  # One zod 4 for every peer; sandbox-runtime keeps its own zod 3.
+  # One zod 4 for every peer.
   "zod@^4": "catalog:"
   effect: "catalog:"
   "@effect/platform-node": "catalog:"

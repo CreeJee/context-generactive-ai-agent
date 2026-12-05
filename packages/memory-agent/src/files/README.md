@@ -8,7 +8,6 @@
 
 - `PathRejected` — 경로 거부 TaggedError, reason은 `invalid_path`/`credential`/`git_internal`/`inside_project`/`outside_project`/`outside_tool_root`/`symlink`/`hard_link`/`not_found`/`not_file`/`not_directory`. `target`은 file tool이 대신 받을 프로젝트 상대 경로다. `symlink`이면 링크가 이끄는 곳, `inside_project`이면 절대 경로가 프로젝트에서 가리키는 곳이다
 - `isCredentialPath` — 자격증명 디렉터리·파일명·`.env`·확장자·secret 단어 세그먼트로 비밀 경로인지 판정하는 이름 기반 가드
-- `credentialNameGlobs` — `isCredentialPath`가 거부하는 이름을 같은 목록에서 만든 glob 배열. 폴더 기준 상대 패턴(`**/…`)이고 글자마다 대소문자를 모두 받는다. 함수를 부를 수 없는 규칙(샌드박스의 읽기 금지)이 쓴다. 함수보다 조금 넓다: `.env.example`과, secret 단어의 구분자 앞에 오는 어떤 글자든 포함한다
 - `pathsOverlap` — 두 절대 경로가 같거나 한쪽이 다른 쪽을 포함하는지 철자로 비교(dual)
 - `relativeBelow` — 정규 경로가 디렉터리 아래 어디인지 dev+inode로 찾아 `/` 구분 상대 경로(Option)로 돌려준다. 디렉터리가 없으면 철자로 비교한다
 - `hasControlCharacter` — 경로에 제어 문자가 있는지
@@ -16,7 +15,7 @@
 - `resolveProjectPath` / `ProjectPath` — 프로젝트 상대 경로를 세그먼트마다 lstat으로 해석, kind `file`/`directory`/`new-or-file` (dual: root를 마지막 인자로)
 - `resolveOutsidePath` / `OutsidePath` — 외부 도구용 절대 경로 해석, 철자와 정규 대상 모두 자격증명 검사, 프로젝트·저장소 루트 내부는 거부
 - `resolveFencedOutsidePath` / `ToolFence` / `Fenced<P>` — `resolveOutsidePath` 뒤에 `deniedRoots`와 같거나 아래·위인 대상을 거부(칸반 카드 같은 fenced 실행). `ToolFence.userRoot`는 카드 worktree가 복사한 사용자 프로젝트 폴더다. `ToolFence.boardRun`은 보드가 띄운 run(카드 agent, 검증자, 충돌 해결자)의 표시이고, 그 run의 명령은 git 상태를 바꾸거나 자기 폴더 밖의 경로를 적지 못한다(`tools/approved.ts`)
-- `path-policy.ts` — 모든 도구가 묻는 경로 정책. `placePath`/`PathPlace`(`Root`·`Mapped`·`Outside`)가 경로가 놓인 곳을 정하고, `resolveRootPath`(파일 도구), `projectPathOf`(밖 파일 도구의 경로가 프로젝트에서 놓인 곳), `resolveReadablePath`(밖 파일 도구가 파일 하나를 읽을 때: 프로젝트 안은 프로젝트 규칙, 밖은 밖 규칙), `resolveOutsideToolPath`(밖 파일 도구의 밖 경로), `resolveWorkingDirectory`(`run_skill` workdir), `temporaryRoots`/`writableRoots`(sh 스킬 샌드박스), `folderMentions`(프로그램 속 폴더 절대 경로), `replaceFolderMentions`(찾은 표기를 다른 폴더로 바꾼 텍스트), `isPlainPath`(셸·JavaScript 문자열에 그대로 넣어도 읽는 법이 바뀌지 않는 경로)가 그 결과를 쓴다. `ToolRoots`는 run의 root와 카드 fence다
+- `path-policy.ts` — 모든 도구가 묻는 경로 정책. `placePath`/`PathPlace`(`Root`·`Mapped`·`Outside`)가 경로가 놓인 곳을 정하고, `resolveRootPath`(파일 도구), `projectPathOf`(밖 파일 도구의 경로가 프로젝트에서 놓인 곳), `resolveReadablePath`(밖 파일 도구가 파일 하나를 읽을 때: 프로젝트 안은 프로젝트 규칙, 밖은 밖 규칙), `resolveOutsideToolPath`(밖 파일 도구의 밖 경로), `resolveWorkingDirectory`(`run_skill` workdir), `temporaryRoots`(`/tmp`와 호스트 임시 폴더의 실제 경로), `folderMentions`(프로그램 속 폴더 절대 경로), `replaceFolderMentions`(찾은 표기를 다른 폴더로 바꾼 텍스트), `isPlainPath`(셸·JavaScript 문자열에 그대로 넣어도 읽는 법이 바뀌지 않는 경로)가 그 결과를 쓴다. `ToolRoots`는 run의 root와 카드 fence다
 - `gitEnvironment` — git 폴더와 시스템 폴더만 PATH에 둔 helper 환경(사용자 경로 제외)
 - `gitNames({ stdout, limit })` — Git `-z` 출력에서 이름을 `limit + 1`개까지만 읽어 `{ names, truncated }`를 반환. git grep과 ls-files가 함께 쓴다
 - `gitGrepFilesEffect({ root, directory, query, caseSensitive, limit })` — `git grep --untracked -z -l -F`로 질의를 포함한 파일 후보 HashSet 반환, 사용할 수 없거나 일치 파일이 `limit`개를 넘으면 null
@@ -42,7 +41,7 @@
 
 - 자격증명처럼 보이는 경로(`isCredentialPath`)는 어떤 승인으로도 열리지 않는다(R04/R05 주석). 목록에서는 제외하고 개수를 `excluded`로 센다. 해석 시 `credential`로 거부한다.
 - `.git` 세그먼트(대소문자 무시)는 `git_internal`로 거부하고 목록에서도 뺀다. 순회는 `.git`, `node_modules` 디렉터리로 내려가지 않는다.
-- `resolveProjectPath`는 절대 경로, 백슬래시, 제어 문자, 빈·`.`·`..`·앞뒤 공백 세그먼트를 `invalid_path`로 거부한다. 각 세그먼트를 lstat한다. 어느 단계든 SymbolicLink면 `symlink`로 거부한다. 링크를 따라간 실제 경로가 프로젝트 안이고 `.git`·credential이 아니면 거부에 `target`으로 싣는다. 모델이 실제 경로를 찾아 헤매지 않게 하려는 것이며, 링크는 여전히 따라가지 않는다. file 계열은 nlink가 정확히 1이어야 하며 아니면 `hard_link`이다. 주석상 동시 디렉터리 교체를 막는 OS 샌드박스는 아니다.
+- `resolveProjectPath`는 절대 경로, 백슬래시, 제어 문자, 빈·`.`·`..`·앞뒤 공백 세그먼트를 `invalid_path`로 거부한다. 각 세그먼트를 lstat한다. 어느 단계든 SymbolicLink면 `symlink`로 거부한다. 링크를 따라간 실제 경로가 프로젝트 안이고 `.git`·credential이 아니면 거부에 `target`으로 싣는다. 모델이 실제 경로를 찾아 헤매지 않게 하려는 것이며, 링크는 여전히 따라가지 않는다. file 계열은 nlink가 정확히 1이어야 하며 아니면 `hard_link`이다. 동시 디렉터리 교체까지 막지는 못한다.
 - `resolveOutsidePath`는 철자와 정규 대상 모두에 자격증명 검사를 한다. 프로젝트나 앱 저장소 루트 내부를 가리키면 `inside_project`로 거부한다. fenced 실행은 denied root의 같은 경로·하위·상위를 모두 거부한다. 상위를 목록화하면 거부된 트리가 보이기 때문이다.
 - 경로 정책(`path-policy.ts`): 상대 경로는 run의 root 아래로 읽는다. root 아래 절대 경로는 그 상대 경로로 바꿔 같은 프로젝트 규칙(`..`·링크·`.git`·credential 거부)을 거친다. 카드에서는 `userRoot` 아래 절대 경로를 카드 worktree의 같은 상대 경로로 읽는다(`Mapped`). 다만 파일 하나를 읽을 때(`resolveReadPath`), 사용자 폴더에는 있고 카드 worktree에는 없는 경로(git이 추적하지 않는 `.env`·`node_modules` 같은 것, `onlyInUserFolder`)는 사용자 폴더에서 같은 프로젝트 규칙으로 읽는다. 쓰기(`resolveRootPath`)는 늘 카드 worktree로 간다. 목록·검색 snapshot은 run의 root에서만 만든다. 비교는 실제 경로와 dev+inode로 해서 `/tmp`→`/private/tmp` 같은 링크와 대소문자 차이를 같은 곳으로 본다. 그 밖의 절대 경로(`..`로 root를 벗어난 것 포함)는 `Outside`다.
 - `canonicalPathEffect`는 NotFound일 때만 부모로 올라가 해석한다. 권한·I/O 실패를 추측 경로로 바꾸면 안 된다.

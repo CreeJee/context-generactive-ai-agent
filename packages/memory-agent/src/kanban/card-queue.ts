@@ -246,8 +246,8 @@ const deliver = Effect.fnUntraced(function* (payload: CardRunPayload) {
           ),
         onSuccess: Match.valueTags({
           Failed: ({ failure }) => Effect.succeed(failedWith(failure)),
-          // The card's agent cannot write the repository's git metadata from its sandbox; the owner
-          // commits its work to the card branch.
+          // The card's agent may not change git state (a command of its that would is refused);
+          // the owner commits its work to the card branch.
           Finished: ({ report }) =>
             Effect.map(
               workspace.commitWork(cardRef, `${card.title}\n\nattempt ${payload.attemptNo}`),

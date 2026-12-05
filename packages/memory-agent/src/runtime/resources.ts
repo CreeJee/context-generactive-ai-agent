@@ -15,8 +15,6 @@ interface RuntimePackages {
   readonly "@napi-rs/keyring": typeof import("@napi-rs/keyring");
   readonly sharp: typeof import("sharp", { with: { "resolution-mode": "require" } });
   readonly "oxc-parser": typeof import("oxc-parser");
-  /** Not native, but finds its helper binaries next to its own files, so it cannot be bundled. */
-  readonly "@anthropic-ai/sandbox-runtime": typeof import("@anthropic-ai/sandbox-runtime");
 }
 
 /**
@@ -87,7 +85,6 @@ export type RuntimeWorker =
   | "import-worker"
   | "redact-worker"
   | "native-search-worker"
-  | "sandbox-worker"
   | "code-worker";
 
 /**

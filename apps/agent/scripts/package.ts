@@ -211,8 +211,6 @@ const program = Effect.gen(function* () {
         "sharp",
         // Reads the code of a program that names a tool that asks before it runs.
         "oxc-parser",
-        // Finds its helper binaries (seccomp, Windows helper, JVM proxy agent) next to its own files.
-        "@anthropic-ai/sandbox-runtime",
         // The embedding worker loads Effect and its platform services from here.
         "effect",
         "@effect/platform-node",
@@ -408,10 +406,6 @@ const program = Effect.gen(function* () {
     },
     "native-search-worker": {
       source: join(memoryAgent, "src", "memory", "native-search", "worker.ts"),
-      packages: true,
-    },
-    "sandbox-worker": {
-      source: join(memoryAgent, "src", "shell", "sandbox-worker.ts"),
       packages: true,
     },
     // QuickJS comes in its single-file build, with its WASM inside the JS.
