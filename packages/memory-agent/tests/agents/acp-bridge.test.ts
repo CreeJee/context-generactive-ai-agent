@@ -147,9 +147,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
     Effect.gen(function* () {
       const { agent } = yield* editor();
       const fs = yield* FileSystem.FileSystem;
-      const repoRoot = yield* fs.realPath(
-        yield* fs.makeTempDirectoryScoped({ prefix: "repo-" }),
-      );
+      const repoRoot = yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "repo-" }));
       yield* sdk(() =>
         agent.request(acp.methods.agent.session.new, { cwd: repoRoot, mcpServers: [] }),
       );

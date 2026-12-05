@@ -149,3 +149,38 @@ t3code는 사용자 글과 같은 블록에 안내문을 감싸 보낸다(`<t3_c
 ## 정해야 할 것 (사용자)
 
 1. 배포할 포크의 이름. 6단계 전까지 정하면 된다.
+
+## 1단계 구동 확인 절차
+
+1단계(대화)를 실제 provider로 확인하는 절차. GUI 구동 확인은 사용자 실행(샌드박스 소켓 바인딩 제한).
+
+### ① 엔진 앱 실행
+
+`~/etc/context-generactive-agent`에서 `pnpm dev` (UI 5173, 백엔드 5180, /api는 5173 프록시). 개발 체크아웃에서는 브리지의 앱 자동 실행이 동작하지 않는다(`app_start_failed`) — 개발용 래퍼를 쓴다.
+
+### ② 개발용 context-agent 래퍼 (일회성)
+
+```sh
+mkdir -p ~/.local/bin && printf '#!/bin/sh\nexec vpx "$HOME/etc/context-generactive-agent/apps/agent/server/main.ts" "$@"\n' > ~/.local/bin/context-agent && chmod +x ~/.local/bin/context-agent
+```
+
+확인: `context-agent` 실행 시 사용법에 `context-agent acp [--port 5173]`이 보인다.
+
+### ③ 포크 준비
+
+`~/etc/context-generactive-t3code`에서 `pnpm install`(새 워크스페이스 패키지 링크) 후 `pnpm dev:desktop` (첫 실행은 Electron 런타임 다운로드로 오래 걸림). 데스크톱은 백엔드 내장이라 페어링 화면이 없다.
+
+### ④ Settings → Providers에서 context-agent 활성화
+
+App URL 기본 `http://127.0.0.1:5173`, Command는 `context-agent` 또는 래퍼 경로.
+
+### ⑤ 새 스레드 → provider context-agent → 폴더 열기
+
+포크가 `<Command> acp`를 그 폴더에서 스폰한다.
+
+### 확인 포인트
+
+- **(a) 상태 카드가 ready와 로그인 상태를 보이고 모델 목록이 앱 카탈로그로 채워진다.** 통과: 상태 카드에 ready/로그인 표시, 모델 목록이 비어 있지 않고 엔진 앱 카탈로그와 일치. 실패: 상태 카드가 ready가 아니거나 모델 목록이 비어 있거나 엔진과 불일치.
+- **(b) 스레드 제목·모델 전환이 엔진 앱 대화에 반영된다** (`_meta["context-agent"]`, POST /api/sessions/:id/model). 통과: 스레드 제목 변경과 모델 전환이 엔진 앱 대화에 그대로 나타남. 실패: 전환/제목 변경이 엔진 앱에 반영되지 않거나 앱과 불일치.
+- **(c) 폴더가 엔진 앱에 자동 등록된다.** 통과: 폴더를 열자마자 엔진 앱 프로젝트 목록에 그 폴더의 저장소가 등록됨. 실패: 자동 등록이 일어나지 않거나 잘못된 저장소가 등록됨.
+- **(d) 사용자 글이 안내문 없이 사용자 발화로 저장된다** (엔진 앱에서 첫 메시지 확인). 통과: 첫 메시지가 엔진 앱에 안내문 없이 사용자 발화로 저장됨. 실패: `<t3_code_instructions>`/`<user_request>` 안내문이 저장되거나 안내문·사용자 글이 섞여 저장됨. (bridge-user-text 카드와 연동)

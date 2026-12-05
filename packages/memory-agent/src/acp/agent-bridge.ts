@@ -523,13 +523,11 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
 
   /** The repository root a git worktree belongs to, or nothing when the folder is not a worktree. */
   const worktreeRepoRoot = Effect.fn("AcpAgent.worktreeRepoRoot")(function* (root: string) {
-    const dotGit = yield* fileSystem.readFileString(path.join(root, ".git")).pipe(
-      Effect.orElseSucceed(() => null),
-    );
+    const dotGit = yield* fileSystem
+      .readFileString(path.join(root, ".git"))
+      .pipe(Effect.orElseSucceed(() => null));
     if (dotGit === null) return undefined;
-    const line = dotGit
-      .split("\n")
-      .find((candidate) => candidate.startsWith("gitdir: "));
+    const line = dotGit.split("\n").find((candidate) => candidate.startsWith("gitdir: "));
     if (!isTruthy(line)) return undefined;
     const gitdir = line.slice("gitdir: ".length).trim();
     if (gitdir.length === 0) return undefined;
