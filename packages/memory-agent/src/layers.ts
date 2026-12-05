@@ -88,6 +88,7 @@ import { PermissionClassifier } from "./permissions/classifier.ts";
 import { SecretRedactor } from "./secrets/redactor.ts";
 import { SecretSweep } from "./secrets/sweep.ts";
 import { PermissionGate } from "./permissions/gate.ts";
+import { WorkCheckpoints } from "./checkpoints/work-checkpoints.ts";
 import { PermissionReviews } from "./permissions/reviews.ts";
 import { ProjectCommands } from "./projects/commands.ts";
 import { ProjectTerms } from "./projects/terms.ts";
@@ -459,6 +460,7 @@ function memoryAgentLayerBody(storageRoot: string, options: MemoryAgentLayerOpti
         DelegateTools.layer,
         Subagents.layer,
         PermissionGate.layer,
+        WorkCheckpoints.layer,
         Interpreter.layer(options.interpretAutomatically),
         // Above retrieval: migrating a transcript hands its nodes straight to the indexer.
         Importer.layer(options.importsWatching, options.importsHome),

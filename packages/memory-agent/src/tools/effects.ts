@@ -66,6 +66,82 @@ export const builtinToolEffects = {
   save_project_terms: "effectful",
 } as const satisfies Record<string, "read" | "effectful">;
 
+/**
+ * Whether a built-in's call can change files in the project's work folder, which a point to go back
+ * to is taken before (`checkpoints/work-checkpoints.ts`). Every built-in has a row, so a new tool
+ * cannot be left out. `changes_when_gated` is a tool whose plan runs its harmless calls ungated
+ * (`CallPlan.Ungated`): only its other calls change files. A tool that runs an agent or a program
+ * counts as changing, for what that may call.
+ */
+export const builtinToolWorkFolder = {
+  find_memory: "keeps",
+  read_evidence: "keeps",
+  trace_evidence: "keeps",
+  read_tool_result: "keeps",
+  list_files: "keeps",
+  search_files: "keeps",
+  read_file: "keeps",
+  write_file: "changes",
+  edit_file: "changes",
+  delete_file: "changes",
+  list_outside_files: "keeps",
+  read_outside_file: "keeps",
+  search_outside_file: "keeps",
+  write_outside_file: "changes",
+  delete_outside_file: "changes",
+  save_code_skill: "changes",
+  run_skill: "changes",
+  // A script that only looks is planned ungated; any other script may write.
+  run_command: "changes_when_gated",
+  find_skill: "keeps",
+  read_skill: "keeps",
+  run_code: "changes",
+  kagi_search: "keeps",
+  kagi_extract: "keeps",
+  web_fetch: "keeps",
+  delegate_to_agent: "changes",
+  get_background_result: "keeps",
+  cancel_background_task: "keeps",
+  run_subagent: "changes",
+  resume_subagent: "changes",
+  get_subagent_reports: "keeps",
+  update_memo: "keeps",
+  list_report_evidence: "keeps",
+  read_report_item: "keeps",
+  start_new_goal: "keeps",
+  update_goal: "keeps",
+  edit_goal: "keeps",
+  update_plan: "keeps",
+  edit_plan: "keeps",
+  close_plan: "keeps",
+  read_kanban_board: "keeps",
+  edit_kanban_board: "keeps",
+  record_card_verdict: "keeps",
+  notify_session: "keeps",
+  save_project_commands: "keeps",
+  save_project_terms: "keeps",
+} as const satisfies Record<
+  keyof typeof builtinToolEffects,
+  "changes" | "changes_when_gated" | "keeps"
+>;
+
+const workFolderNames = (effect: "changes" | "changes_when_gated") =>
+  HashSet.fromIterable(
+    Iterable.map(
+      Iterable.filter(Object.entries(builtinToolWorkFolder), ([, has]) => has === effect),
+      ([name]) => name,
+    ),
+  );
+const changing = workFolderNames("changes");
+const changingWhenGated = workFolderNames("changes_when_gated");
+
+/**
+ * Whether a call can change the work folder. `gated` is what the call's plan made of it
+ * (`RunHook.admit`). MCP tools and other names that are not built-ins do not count.
+ */
+export const changesWorkFolder = (call: { readonly name: string; readonly gated: boolean }) =>
+  HashSet.has(changing, call.name) || (call.gated && HashSet.has(changingWhenGated, call.name));
+
 /** Built-ins since replaced, whose calls are still in recorded runs and history. */
 const retiredToolEffects = {
   // Replaced by get_subagent_reports with one attempt.

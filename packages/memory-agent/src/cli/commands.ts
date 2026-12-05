@@ -1,6 +1,6 @@
 import process from "node:process";
 import { Argument, Command, Flag } from "effect/cli";
-import { Console, Config, Effect, Option, Schema } from "effect";
+import { Console, Config, Effect, Layer, Option, Schema } from "effect";
 import { Projects } from "../projects/projects.ts";
 import { CliFailure, resolveProjectId } from "./project-reference.ts";
 import { readStructuredEvidence, traceStructuredEvidence } from "../memory/evidence.ts";
@@ -10,6 +10,8 @@ import { importStatus } from "./import-status.ts";
 import { writableMemoryLayer } from "./writable-storage.ts";
 import { runImportPass } from "./import-run.ts";
 import { compactStorage } from "./compact.ts";
+import { listCheckpoints, restoreCheckpoint } from "./checkpoints.ts";
+import { WorkCheckpoints } from "../checkpoints/work-checkpoints.ts";
 import { nodePlatformLayer } from "../runtime/node-platform.ts";
 import { defaultStorageRoot } from "../config/storage-root.ts";
 
@@ -307,6 +309,64 @@ const compactCommand = Command.make("compact", { storage: storageFlag }, ({ stor
   ),
 );
 
+const sessionArgument = Argument.String("session").pipe(
+  Argument.withDescription("id of the conversation whose runs took the checkpoints"),
+);
+
+/** The read-only storage with the checkpoint service over its platform services. */
+const checkpointsLayer = (storage: string) =>
+  Layer.provideMerge(WorkCheckpoints.layer, readOnlyMemoryLayer({ storage }));
+
+const listCheckpointsCommand = Command.make(
+  "list",
+  { session: sessionArgument, storage: storageFlag },
+  ({ session, storage }) =>
+    Effect.gen(function* () {
+      const root = yield* resolveStorage(storage);
+      const listed = yield* listCheckpoints(session).pipe(
+        // A command handler is its own composition root, as `find-memory` is.
+        // @effect-diagnostics-next-line strictEffectProvide:off
+        Effect.provide(checkpointsLayer(root)),
+      );
+      yield* print(listed);
+    }),
+).pipe(
+  Command.withDescription(
+    "list a conversation's checkpoints of the project folder, newest first: the key, when it was taken, and the git HEAD then",
+  ),
+);
+
+const restoreCheckpointCommand = Command.make(
+  "restore",
+  {
+    session: sessionArgument,
+    key: Argument.String("key").pipe(
+      Argument.withDescription(
+        "key of the checkpoint to go back to, as `checkpoints list` gave it",
+      ),
+    ),
+    storage: storageFlag,
+  },
+  ({ key, session, storage }) =>
+    Effect.gen(function* () {
+      const root = yield* resolveStorage(storage);
+      const restored = yield* restoreCheckpoint(session, key).pipe(
+        // @effect-diagnostics-next-line strictEffectProvide:off
+        Effect.provide(checkpointsLayer(root)),
+      );
+      yield* print(restored);
+    }),
+).pipe(
+  Command.withDescription(
+    "put the project folder back as a checkpoint has it. Files git ignores, the git HEAD and the branches stay as they are. A checkpoint of the folder as it is now is taken first; its key is printed as undoKey. Refused while the conversation's run is going",
+  ),
+);
+
+const checkpointsCommand = Command.make("checkpoints").pipe(
+  Command.withDescription("checkpoints of a project folder, taken before a chat run changed it"),
+  Command.withSubcommands([listCheckpointsCommand, restoreCheckpointCommand]),
+);
+
 /**
  * The commands under one parent, named for the entry point that runs them: `memory` inside the
  * executable, the bin's own name standalone.
@@ -322,6 +382,7 @@ export const memoryCommands = (name: string) =>
       importChats,
       importStatusCommand,
       compactCommand,
+      checkpointsCommand,
     ]),
   );
 

@@ -1,0 +1,76 @@
+/**
+ * `memory checkpoints list|restore`: the points a conversation's runs took of the project's work
+ * folder, and putting the folder back to one (`../checkpoints/work-checkpoints.ts`).
+ *
+ * Both read the storage folder read-only, so they answer while the app is running, which is when a
+ * user wants a folder back. The points themselves are in the project's git repository.
+ */
+import { Effect, Option, Schema } from "effect";
+import { SqlClient, SqlSchema } from "effect/sql";
+import { WorkCheckpoints } from "../checkpoints/work-checkpoints.ts";
+import { CliFailure } from "./project-reference.ts";
+
+/** The folder of the project a conversation belongs to. */
+const projectRootOf = Effect.fnUntraced(function* (sessionId: string) {
+  const sql = yield* SqlClient.SqlClient;
+  const found = yield* SqlSchema.findOneOption({
+    Request: Schema.String,
+    Result: Schema.Struct({ root: Schema.String }),
+    execute: (id) => sql`
+      SELECT p.root FROM sessions s JOIN projects p ON p.id = s.project_id WHERE s.id = ${id}`,
+  })(sessionId).pipe(Effect.orDie);
+  return yield* Option.match(found, {
+    onNone: () =>
+      Effect.fail(CliFailure.make({ code: "session_not_found", detail: { sessionId } })),
+    onSome: ({ root }) => Effect.succeed(root),
+  });
+});
+
+/**
+ * Whether a run of the conversation is going, as the app's database has it. The app that runs it is
+ * another process, so its record is all this one can see; a run cut by a crash stays `running`
+ * there until the app starts again.
+ */
+const runGoing = Effect.fnUntraced(function* (sessionId: string) {
+  const sql = yield* SqlClient.SqlClient;
+  const going = yield* SqlSchema.findOneOption({
+    Request: Schema.String,
+    Result: Schema.Struct({ run_id: Schema.String }),
+    execute: (id) => sql`
+      SELECT run_id FROM chat_runs WHERE thread_id = ${id} AND status = 'running' LIMIT 1`,
+  })(sessionId).pipe(Effect.orDie);
+  return Option.isSome(going);
+});
+
+/** The conversation's points, newest first. */
+export const listCheckpoints = Effect.fn("cli.listCheckpoints")(function* (sessionId: string) {
+  const root = yield* projectRootOf(sessionId);
+  const listed = yield* (yield* WorkCheckpoints).list({ root, sessionId });
+  return {
+    sessionId,
+    root,
+    checkpoints: listed.map(({ key, takenAt, head }) => ({ key, takenAt, head })),
+  };
+});
+
+/** Puts the conversation's project folder back as the point `key` has it. */
+export const restoreCheckpoint = Effect.fn("cli.restoreCheckpoint")(function* (
+  sessionId: string,
+  key: string,
+) {
+  const root = yield* projectRootOf(sessionId);
+  const context = yield* Effect.context<SqlClient.SqlClient>();
+  const restored = yield* (yield* WorkCheckpoints)
+    .restore({
+      root,
+      sessionId,
+      key,
+      running: Effect.provideContext(runGoing(sessionId), context),
+    })
+    .pipe(
+      Effect.mapError(({ reason }) =>
+        CliFailure.make({ code: reason, detail: { sessionId, key } }),
+      ),
+    );
+  return { sessionId, root, key, ...restored };
+});
