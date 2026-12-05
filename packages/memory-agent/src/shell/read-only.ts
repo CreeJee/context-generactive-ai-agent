@@ -242,7 +242,8 @@ const lookingPrograms = {
   dirname: anyArguments,
   realpath: anyArguments,
   stat: anyArguments,
-  file: anyArguments,
+  // `-C` compiles a magic file and writes it beside the source.
+  file: both(noneStartsWith("--compile"), (args) => !hasShortOption(args, "C")),
   du: anyArguments,
   df: anyArguments,
   // With recursion diff prints every file of a folder, as `grep -r` reads them.
@@ -265,7 +266,14 @@ const lookingPrograms = {
   // rg searches the working folder but skips hidden and ignored files; what lifts that, or
   // starts another program, is not looking.
   rg: both(
-    noneStartsWith("--pre", "--hostname-bin", "--no-ignore", "--hidden", "--follow"),
+    noneStartsWith(
+      "--pre",
+      "--hostname-bin",
+      "--no-ignore",
+      "--unrestricted",
+      "--hidden",
+      "--follow",
+    ),
     (args) => !hasShortOption(args, "uL."),
   ),
   git: (args) => readOnlyGitStep(["git", ...args]) && !gitUntrackedArgument(args),
@@ -275,7 +283,19 @@ const lookingPrograms = {
  * Package managers run the project's own code even to print a version (`yarnPath`, a plugin,
  * `.pnpmfile.cjs`), so nothing they do counts as looking.
  */
-const packageManagers = HashSet.make("npm", "pnpm", "yarn", "bun", "corepack");
+const packageManagers = HashSet.make(
+  "npm",
+  "npx",
+  "pnpm",
+  "pnpx",
+  "yarn",
+  "yarnpkg",
+  "bun",
+  "bunx",
+  "corepack",
+  // Wraps the package manager and reads the project's own configuration.
+  "vp",
+);
 /** Programs whose short version flags are known. */
 const versionedPrograms = HashSet.make(
   "node",
@@ -288,7 +308,6 @@ const versionedPrograms = HashSet.make(
   "rustc",
   "java",
   "git",
-  "vp",
 );
 const shortVersionArguments = HashSet.make("-v", "-V", "version", "-version");
 
