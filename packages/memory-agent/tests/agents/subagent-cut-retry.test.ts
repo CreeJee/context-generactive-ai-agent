@@ -255,3 +255,164 @@ testAgent({ testProvider: { responder } })(
     );
   },
 );
+
+const FailedEvents = Schema.Struct({ attempt_id: Schema.String, failures: Schema.Finite });
+
+// The trigger stands in for a crash between recording the failure and opening the next attempt:
+// it fails the claim, so only a single transaction rolls the failure record back with it.
+testAgent({ testProvider: { responder } })("subagent retry claimed with its failure", (it) => {
+  it.effect("the failure record and the next attempt are rolled back together", () =>
+    Effect.gen(function* () {
+      const sessionId = yield* parentSession;
+      yield* sqlRun(
+        `CREATE TRIGGER crash_before_retry BEFORE INSERT ON agent_invocations
+         WHEN NEW.kind = 'resume'
+         BEGIN SELECT RAISE(ABORT, 'crash between record and retry'); END`,
+      );
+      yield* delegate(sessionId, 'call run_subagent {"task":"child outage"}');
+      const first = yield* Effect.flatMap(
+        sqlGet(
+          `SELECT a.id AS attempt_id,
+             (SELECT count(*) FROM run_events e
+              WHERE e.attempt_id = a.id AND e.kind = 'attempt_failed') AS failures
+           FROM agent_run_attempts a JOIN work_tasks t ON t.id = a.task_id
+           WHERE t.origin_session_id = ? ORDER BY a.created_at LIMIT 1`,
+          sessionId,
+        ),
+        Schema.decodeUnknownEffect(FailedEvents),
+      );
+      expect(first.failures).toBe(1);
+      expect(
+        yield* sqlGet(
+          `SELECT count(*) AS outages FROM run_events
+           WHERE attempt_id = ? AND kind = 'attempt_failed'
+             AND payload LIKE '%ProviderUnavailable%'`,
+          first.attempt_id,
+        ),
+      ).toEqual({ outages: 0 });
+      expect(yield* attemptsOf(sessionId)).toHaveLength(1);
+    }),
+  );
+});
+
+/**
+ * The state a crash leaves right after the failure and the next attempt were committed together:
+ * the child's attempt failed from outside, and the new attempt is queued with no run yet.
+ */
+const committedRetry = Effect.fnUntraced(function* (sessionId: string) {
+  yield* delegate(sessionId, 'call run_subagent {"task":"restart facts"}');
+  const ids = yield* Effect.flatMap(
+    sqlGet(
+      `SELECT t.id AS task_id, a.id AS attempt_id, a.chat_run_id
+       FROM work_tasks t JOIN agent_run_attempts a ON a.task_id = t.id
+       WHERE t.origin_session_id = ? ORDER BY a.created_at DESC LIMIT 1`,
+      sessionId,
+    ),
+    Schema.decodeUnknownEffect(LatestAttempt),
+  );
+  yield* sqlTransaction(
+    Effect.gen(function* () {
+      yield* sqlRun(
+        `INSERT INTO agent_invocations
+           (id, task_id, parent_run_id, parent_tool_call_id, kind, status, message,
+            target_attempt_id, idempotency_key, created_at)
+         SELECT 'queued-invocation', i.task_id, i.parent_run_id, 'failure:' || a.id, 'resume',
+           'accepted', i.message, a.id, i.parent_run_id || ':failure:' || a.id, a.created_at + 1
+         FROM agent_run_attempts a JOIN agent_invocations i ON i.id = a.invocation_id
+         WHERE a.id = ?`,
+        ids.attempt_id,
+      );
+      yield* sqlRun(
+        `INSERT INTO agent_run_attempts
+           (id, task_id, invocation_id, attempt_number, chat_run_id, thread_id, status,
+            resumed_from_attempt_id, resume_reason, heartbeat_state, heartbeat_step, heartbeat_at,
+            created_at, updated_at)
+         SELECT 'queued-attempt', task_id, 'queued-invocation', attempt_number + 1, 'queued-run',
+           thread_id, 'queued', id, 'provider_failed', 'idle', 'Queued for retry',
+           created_at + 1, created_at + 1, created_at + 1
+         FROM agent_run_attempts WHERE id = ?`,
+        ids.attempt_id,
+      );
+      yield* sqlRun(
+        `UPDATE agent_run_attempts SET status = 'failed', failure = ?,
+           superseded_by_attempt_id = 'queued-attempt' WHERE id = ?`,
+        providerFailed,
+        ids.attempt_id,
+      );
+      yield* sqlRun(
+        "UPDATE work_tasks SET status = 'resuming', active_attempt_id = 'queued-attempt' WHERE id = ?",
+        ids.task_id,
+      );
+      yield* sqlRun("UPDATE subagents SET status = 'running' WHERE session_id = ?", sessionId);
+    }),
+  );
+  return ids;
+});
+
+const completedAttempts = (taskId: string) =>
+  Effect.map(
+    sqlGet(
+      `SELECT count(*) AS attempts FROM agent_run_attempts
+       WHERE task_id = ? AND status = 'completed'`,
+      taskId,
+    ),
+    (row) => Schema.is(Schema.Struct({ attempts: Schema.Literal(1) }))(row),
+  );
+
+testAgent({ testProvider: { responder } })("subagent retry committed before a crash", (it) => {
+  it.effect("the next start runs the queued retry, and the parent is not told it failed", () =>
+    Effect.gen(function* () {
+      const env = yield* TestEnv;
+      const sessionId = yield* parentSession;
+      const ids = yield* committedRetry(sessionId);
+      yield* env.reopen;
+      yield* until(completedAttempts(ids.task_id), "the server to run the queued retry");
+      expect(yield* attemptsOf(sessionId)).toMatchObject([
+        { status: "failed", failure: providerFailed },
+        { status: "interrupted" },
+        { status: "completed" },
+      ]);
+      expect((yield* toldOf(sessionId)).map(({ kind }) => kind)).not.toContain("failed");
+    }),
+  );
+});
+
+const QueuedRetry = Schema.Struct({ task_id: Schema.String });
+
+testAgent({ testProvider: { responder } })("subagent retry left by a shutdown", (it) => {
+  it.effect(
+    "a shutdown while the retry waits leaves it for the next start, which runs it",
+    () =>
+      Effect.gen(function* () {
+        const env = yield* TestEnv;
+        const sessionId = yield* parentSession;
+        yield* send(sessionId, 'call run_subagent {"task":"child outage"}');
+        // The failure and the retry are committed; the retry waits before it runs.
+        yield* waitUntil(
+          Effect.map(
+            attemptsOf(sessionId),
+            (attempts) => attempts.length === 2 && attempts[1]?.status === "queued",
+          ),
+          "the retry to be queued",
+          15_000,
+        );
+        const queued = yield* Effect.flatMap(
+          sqlGet(
+            `SELECT a.task_id FROM agent_run_attempts a JOIN work_tasks t ON t.id = a.task_id
+             WHERE t.origin_session_id = ? AND a.status = 'queued'`,
+            sessionId,
+          ),
+          Schema.decodeUnknownEffect(QueuedRetry),
+        );
+        yield* env.reopen;
+        yield* until(completedAttempts(queued.task_id), "the next start to run the retry");
+        expect(yield* attemptsOf(sessionId)).toMatchObject([
+          { status: "failed", failure: providerFailed, continues_cut: 0, saved_steps: 0 },
+          { status: "interrupted" },
+          { status: "completed", continues_cut: 1 },
+        ]);
+        expect((yield* toldOf(sessionId)).map(({ kind }) => kind)).not.toContain("failed");
+      }),
+    20_000,
+  );
+});

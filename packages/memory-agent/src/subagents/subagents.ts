@@ -962,34 +962,52 @@ const make = Effect.gen(function* () {
         status === "failed" &&
         !isBoardRun(binding.runId) &&
         Option.exists(yield* runStore.run(handle.chatRunId), retriedAfter);
-      yield* status === "interrupted"
-        ? Effect.void
-        : trace
-            .transitionAttempt(
-              handle,
-              binding.sessionId,
-              status,
-              attemptEnds[status].event,
-              attemptEnds[status].summary,
-              Option.getOrNull(Option.map(ran.failure, (reason) => ({ reason }))),
-              notifyParentImmediately || runsAgain,
-              optionalProperty("messageId", Option.getOrUndefined(answerMessageId)),
-            )
-            .pipe(
-              // A stop that came while the failure was recorded still stops the task: it is read
-              // again here, just before the next attempt would start.
-              Effect.andThen(
-                Effect.suspend(() =>
-                  runsAgain && !controller.signal.aborted
-                    ? continueCut(
-                        binding,
-                        { taskId: handle.taskId, attemptId: handle.id },
-                        "failure",
-                      )
-                    : finish(status, answer, failureCode, row.id),
-                ),
-              ),
-            );
+      const record = (ended: keyof typeof attemptEnds, deliveredImmediately: boolean) =>
+        trace.transitionAttempt(
+          handle,
+          binding.sessionId,
+          ended,
+          attemptEnds[ended].event,
+          attemptEnds[ended].summary,
+          Option.getOrNull(Option.map(ran.failure, (reason) => ({ reason }))),
+          deliveredImmediately,
+          optionalProperty("messageId", Option.getOrUndefined(answerMessageId)),
+        );
+      const recordAndFinish = (ended: keyof typeof attemptEnds) =>
+        Effect.andThen(
+          record(ended, notifyParentImmediately),
+          finish(ended, answer, failureCode, row.id),
+        );
+      // A stop that came after the run ended is read here, just before the next attempt would
+      // start: the service's shutdown leaves the attempt live for the next start, as a crash
+      // does; a person's stop ends the task, and the parent hears it failed.
+      const personStopped = () => controller.signal.aborted && !leftForRestart(binding, controller);
+      yield* Match.value(status).pipe(
+        Match.when("interrupted", () => Effect.void),
+        Match.orElse((ended) =>
+          !runsAgain
+            ? recordAndFinish(ended)
+            : leftForRestart(binding, controller)
+              ? Effect.void
+              : controller.signal.aborted
+                ? recordAndFinish(ended)
+                : // The failure is not told: the task runs again. A stop that comes while it is
+                  // recorded cancels the new attempt once committed.
+                  Effect.flatMap(
+                    continueCut(
+                      binding,
+                      { taskId: handle.taskId, attemptId: handle.id },
+                      "failure",
+                      record(ended, true),
+                      personStopped,
+                    ),
+                    (continued) =>
+                      continued === "ended"
+                        ? finish(ended, answer, failureCode, row.id)
+                        : Effect.void,
+                  ),
+        ),
+      );
       yield* events.publishSession(binding.sessionId, "subagents");
       return {
         status,
@@ -1327,14 +1345,22 @@ const make = Effect.gen(function* () {
    * Goes on with a chat's task something outside cut off, as a new attempt of the same child in
    * its own thread. No one is asked first: the child is told which calls may have run. After a
    * failure on the way the attempt waits, queued, before it runs; a restart in the wait cuts it
-   * off before its run started, so the next start goes on with it again.
+   * off before its run started, so the next start goes on with it again. `recordCut` is written
+   * in the claim's transaction: a failure recorded without the next attempt would leave the task
+   * ended with its parent never told, and nothing at the next start would find it.
    */
   const continueCut = (
     binding: SubagentBinding,
     { taskId, attemptId }: { readonly taskId: string; readonly attemptId: string },
     by: CutBy,
+    recordCut: Effect.Effect<
+      void,
+      SqlError.SqlError | Schema.SchemaError | WorkTraceRejected
+    > = Effect.void,
+    /** Read once the claim is committed: a person's stop that came meanwhile cancels the attempt. */
+    stopped: () => boolean = () => false,
   ): Effect.Effect<
-    void,
+    "started" | "ended",
     SqlError.SqlError | Schema.SchemaError | WorkTraceRejected | SubagentOperationFailed
   > =>
     Effect.gen(function* () {
@@ -1342,45 +1368,66 @@ const make = Effect.gen(function* () {
         continuesCut: true,
         delay: by === "failure" ? yield* providerRetryDelay : Duration.zero,
       };
-      const claim = yield* trace.claimResume({
-        sessionId: binding.sessionId,
-        taskId,
-        expectedAttemptId: attemptId,
-        parentRunId: binding.runId,
-        parentToolCallId: `${by}:${attemptId}`,
-      });
-      yield* ResumeClaim.$match(claim, {
-        // A claimed attempt that cannot start ends failed, so the task is free to retry and
-        // the parent hears it. A shutdown leaves it for the next start.
+      const claim = yield* Effect.gen(function* () {
+        yield* recordCut;
+        const claimed = yield* trace.claimResume({
+          sessionId: binding.sessionId,
+          taskId,
+          expectedAttemptId: attemptId,
+          parentRunId: binding.runId,
+          parentToolCallId: `${by}:${attemptId}`,
+        });
+        // Someone else continued it first, or the conversation was archived: nothing to tell.
+        yield* ResumeClaim.$match(claimed, {
+          started: () => Effect.void,
+          blocked: ({ reason }) =>
+            HashSet.has(continuedElsewhere, reason)
+              ? Effect.void
+              : Effect.asVoid(
+                  trace.notifyParent({
+                    taskId,
+                    kind: "resume_blocked",
+                    summary: `${cutContinuation[by].blocked}: ${reason}`,
+                    idempotencyKey: `${by}:${attemptId}:blocked`,
+                    payload: { reason },
+                  }),
+                ),
+        });
+        return claimed;
+      }).pipe(sql.withTransaction);
+      return yield* ResumeClaim.$match(claim, {
         started: (started) =>
-          startClaimed(binding, started, start).pipe(
-            Effect.catchCauseIf(Predicate.not(Cause.hasInterrupts), () =>
-              trace
+          stopped()
+            ? trace
                 .transitionAttempt(
                   started.handle,
                   binding.sessionId,
-                  "failed",
-                  "attempt_failed",
-                  cutContinuation[by].notStarted,
-                  { reason: AttemptFailureReason.cases.AgentCrashed.make({}) },
+                  "cancelled",
+                  "attempt_cancelled",
+                  "Subagent stopped before it ran again",
+                  null,
                   false,
                 )
-                .pipe(Effect.catch(logFailure("subagent_restart_failure_not_recorded"))),
-            ),
-          ),
-        // Someone else continued it first, or the conversation was archived: nothing to tell.
-        blocked: ({ reason }) =>
-          HashSet.has(continuedElsewhere, reason)
-            ? Effect.void
-            : Effect.asVoid(
-                trace.notifyParent({
-                  taskId,
-                  kind: "resume_blocked",
-                  summary: `${cutContinuation[by].blocked}: ${reason}`,
-                  idempotencyKey: `${by}:${attemptId}:blocked`,
-                  payload: { reason },
-                }),
+                .pipe(Effect.as("ended" as const))
+            : // A claimed attempt that cannot start ends failed, so the task is free to retry and
+              // the parent hears it. A shutdown leaves it for the next start.
+              startClaimed(binding, started, start).pipe(
+                Effect.catchCauseIf(Predicate.not(Cause.hasInterrupts), () =>
+                  trace
+                    .transitionAttempt(
+                      started.handle,
+                      binding.sessionId,
+                      "failed",
+                      "attempt_failed",
+                      cutContinuation[by].notStarted,
+                      { reason: AttemptFailureReason.cases.AgentCrashed.make({}) },
+                      false,
+                    )
+                    .pipe(Effect.catch(logFailure("subagent_restart_failure_not_recorded"))),
+                ),
+                Effect.as("started" as const),
               ),
+        blocked: () => Effect.succeed("ended" as const),
       });
     });
 
@@ -1394,7 +1441,7 @@ const make = Effect.gen(function* () {
     Effect.gen(function* () {
       const run = yield* runStore.run(attempt.chatRunId);
       yield* Option.match(run, { onNone: () => true, onSome: madeProgress })
-        ? continueCut(binding, attempt, "restart")
+        ? Effect.asVoid(continueCut(binding, attempt, "restart"))
         : Effect.asVoid(
             trace.notifyParent({
               taskId: attempt.taskId,
