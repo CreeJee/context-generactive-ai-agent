@@ -4,11 +4,13 @@ import { Trans, useLingui } from "@lingui/react/macro";
 import { isTruthy } from "../../truthy.ts";
 import { Data, Schema } from "effect";
 import type { HeartbeatState, RunEventKind, TraceTaskDetail, TraceTaskView } from "memory-agent";
+import type { SubagentTranscript } from "memory-agent/app-api";
 import {
   ActivityIcon,
   ChevronRightIcon,
   CircleDotIcon,
   HistoryIcon,
+  MessagesSquareIcon,
   NetworkIcon,
   PanelRightOpenIcon,
   RefreshCwIcon,
@@ -35,8 +37,8 @@ import {
   useWorkTrace,
   type TraceConnection,
 } from "../session/work-trace";
-import { useSessionTraceTaskQuery } from "../queries/session";
-import { duration } from "./message";
+import { useSessionTraceTaskQuery, useSessionTraceTranscriptQuery } from "../queries/session";
+import { duration, TranscriptMessageView } from "./message";
 const OpenTraceDetail = Schema.Struct({ taskId: Schema.String });
 const depthPadding = ["pl-2", "pl-5", "pl-8", "pl-11"] as const;
 
@@ -266,7 +268,118 @@ function AttemptTimes({
   );
 }
 
-export function TaskDetail({ detail }: { detail: TraceTaskDetail | null }) {
+/**
+ * The agent's conversation: every task it ran, since a named agent keeps one thread for all of
+ * them. The newest page comes first from the server; older ones load on request above it.
+ */
+export function TranscriptView({
+  subagent,
+  messages,
+  hasOlder,
+  loadingOlder,
+  onLoadOlder,
+}: {
+  subagent: SubagentTranscript["subagent"];
+  messages: SubagentTranscript["messages"];
+  hasOlder: boolean;
+  loadingOlder: boolean;
+  onLoadOlder: () => void;
+}) {
+  return (
+    <div className="mt-2 min-w-0 space-y-3">
+      <p className="text-xs text-muted-foreground">
+        <Trans>이 에이전트의 대화 전체(다른 작업 포함)를 보입니다.</Trans>
+      </p>
+      {subagent.lastAnswer !== null && (
+        <div className="rounded-md border p-2 text-xs">
+          <p className="font-medium">
+            <Trans comment="Heading of a preview of the last answer a subagent gave">
+              에이전트의 마지막 답
+            </Trans>
+          </p>
+          <p className="mt-1 line-clamp-3 whitespace-pre-wrap text-muted-foreground">
+            {subagent.lastAnswer}
+          </p>
+        </div>
+      )}
+      {hasOlder && (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={loadingOlder}
+          onClick={onLoadOlder}
+        >
+          <Trans comment="Button that loads the older part of a subagent's conversation">
+            이전 대화 더 보기
+          </Trans>
+        </Button>
+      )}
+      {messages.length === 0 ? (
+        <p className="text-xs text-muted-foreground">
+          <Trans>아직 저장된 대화가 없습니다.</Trans>
+        </p>
+      ) : (
+        <div className="min-w-0 space-y-3">
+          {messages.map((message) => (
+            <TranscriptMessageView key={message.id} message={message} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Reads the agent's conversation page by page and shows it, the oldest page on top. */
+function TaskTranscript({
+  projectId,
+  sessionId,
+  agentId,
+}: {
+  projectId: string;
+  sessionId: string;
+  agentId: string;
+}) {
+  const transcript = useSessionTraceTranscriptQuery(projectId, sessionId, agentId);
+  const pages = transcript.data?.pages ?? [];
+  return (
+    <section aria-labelledby="trace-transcript">
+      <h3 id="trace-transcript" className="flex items-center gap-2 text-sm font-medium">
+        <MessagesSquareIcon className="size-4" aria-hidden />{" "}
+        <Trans comment="Section heading: the conversation of the agent that ran a task">
+          에이전트의 대화
+        </Trans>
+      </h3>
+      {transcript.isError ? (
+        <p className="mt-2 text-xs text-destructive">
+          <Trans>대화를 불러오지 못했습니다.</Trans>
+        </p>
+      ) : pages[0] === undefined ? (
+        <p className="mt-2 text-xs text-muted-foreground">
+          <Trans>대화를 불러오는 중입니다.</Trans>
+        </p>
+      ) : (
+        <TranscriptView
+          subagent={pages[0].subagent}
+          messages={pages.toReversed().flatMap((page) => page.messages)}
+          hasOlder={transcript.hasNextPage}
+          loadingOlder={transcript.isFetchingNextPage}
+          onLoadOlder={() => void transcript.fetchNextPage()}
+        />
+      )}
+    </section>
+  );
+}
+
+export function TaskDetail({
+  projectId,
+  sessionId,
+  detail,
+}: {
+  projectId: string;
+  sessionId: string;
+  detail: TraceTaskDetail | null;
+}) {
   const { t } = useLingui();
   const stepText = useStepText();
   if (!(detail !== null))
@@ -398,6 +511,12 @@ export function TaskDetail({ detail }: { detail: TraceTaskDetail | null }) {
           ))}
         </ol>
       </section>
+      {task.agentId !== null && (
+        <>
+          <Separator />
+          <TaskTranscript projectId={projectId} sessionId={sessionId} agentId={task.agentId} />
+        </>
+      )}
     </div>
   );
 }
@@ -473,7 +592,7 @@ function PanelBody({
           </ScrollArea>
         </div>
         <ScrollArea className="h-full min-h-0 min-w-0">
-          <TaskDetail detail={detail} />
+          <TaskDetail projectId={projectId} sessionId={sessionId} detail={detail} />
         </ScrollArea>
       </div>
     </div>

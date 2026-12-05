@@ -2285,9 +2285,17 @@ msgstr "대화를 바꾸지 못했습니다."
 msgid "대화를 불러오는 중"
 msgstr "대화를 불러오는 중"
 
+#: app/entry/chat/work-trace-panel.tsx
+msgid "대화를 불러오는 중입니다."
+msgstr "대화를 불러오는 중입니다."
+
 #: app/entry/chat/chat-history.tsx
 msgid "대화를 불러오지 못했습니다"
 msgstr "대화를 불러오지 못했습니다"
+
+#: app/entry/chat/work-trace-panel.tsx
+msgid "대화를 불러오지 못했습니다."
+msgstr "대화를 불러오지 못했습니다."
 
 #: app/entry/chat/context-meter.tsx
 msgid "대화를 원문 그대로 보냈습니다."
@@ -4076,6 +4084,10 @@ msgstr "아직 개선 항목을 찾은 적이 없습니다."
 msgid "아직 대화가 없습니다."
 msgstr "아직 대화가 없습니다."
 
+#: app/entry/chat/work-trace-panel.tsx
+msgid "아직 저장된 대화가 없습니다."
+msgstr "아직 저장된 대화가 없습니다."
+
 #: app/entry/chat/board-panel.tsx
 msgid "아직 카드가 없습니다. Plan 작성자가 Plan을 만들면 여기에 보입니다."
 msgstr "아직 카드가 없습니다. Plan 작성자가 Plan을 만들면 여기에 보입니다."
@@ -4201,6 +4213,16 @@ msgstr "에이전트는 이 프로젝트에서 자기 도구로 일합니다. �
 #: app/entry/chat/board/hold-reason.ts
 msgid "에이전트를 실행할 수 없었습니다"
 msgstr "에이전트를 실행할 수 없었습니다"
+
+#. Section heading: the conversation of the agent that ran a task
+#: app/entry/chat/work-trace-panel.tsx
+msgid "에이전트의 대화"
+msgstr "에이전트의 대화"
+
+#. Heading of a preview of the last answer a subagent gave
+#: app/entry/chat/work-trace-panel.tsx
+msgid "에이전트의 마지막 답"
+msgstr "에이전트의 마지막 답"
 
 #: app/entry/navigation/compatible-accounts.tsx
 msgid "엔드포인트 목록을 불러오지 못했습니다."
@@ -4713,6 +4735,10 @@ msgstr "이 앱의 모델과 새 대화"
 msgid "이 앱의 저장 폴더 안입니다"
 msgstr "이 앱의 저장 폴더 안입니다"
 
+#: app/entry/chat/work-trace-panel.tsx
+msgid "이 에이전트의 대화 전체(다른 작업 포함)를 보입니다."
+msgstr "이 에이전트의 대화 전체(다른 작업 포함)를 보입니다."
+
 #: app/entry/chat/board/board-surface.tsx
 msgid "이 열로는 옮길 수 없습니다."
 msgstr "이 열로는 옮길 수 없습니다."
@@ -4945,6 +4971,11 @@ msgstr "이어감"
 #: app/entry/chat/refusals.ts
 msgid "이어서 읽을 답변을 찾을 수 없습니다."
 msgstr "이어서 읽을 답변을 찾을 수 없습니다."
+
+#. Button that loads the older part of a subagent's conversation
+#: app/entry/chat/work-trace-panel.tsx
+msgid "이전 대화 더 보기"
+msgstr "이전 대화 더 보기"
 
 #: app/entry/chat/chat-history.tsx
 msgid "이전 메시지를 불러오지 못했습니다. 다시 시도"

@@ -20,6 +20,7 @@
 - 문구 — 쓰이는 자리에 Lingui 메시지(`<Trans>`, `` t`…` ``, `msg`)로 쓴다. `app/locales/ko.po`로 추출되고 `lint/wording`이 검사한다.
 - `useWorkTrace(sessionId)` — 세션 trace 쿼리와 EventSource 구독을 묶은 훅. `{ tasks, connection, failed }`를 돌려준다
 - `activeTaskStatuses` / `runningTasks(tasks)` — 끝나지 않은 작업의 상태 목록과, 그 상태이면서 보관·삭제 요청이 없는 작업만 남기는 필터
+- `endedTasks(tasks)` / `stepLabel(step)` / `StepLabel` — 멈추거나 끝난 작업(보관·삭제 요청 없음, `updatedAt` 내림차순)과, 서버의 영어 단계 문구를 고정 표로 옮긴 값(`Known{descriptor}` | `Raw{text}`, 표에 없는 문구는 그대로)
 - `taskForToolCall` (dual: `(tasks, toolCallId)`) — `parentToolCallId`가 같은 마지막 durable task를 찾는다
 - `TraceConnection` — `"connecting" | "live" | "reconnecting"` 타입
 - `sessionDrafts(sessionId)` — 세션의 미전송 텍스트 Effect atom 묶음 `{ text, follow }`. `text`를 쓰면 localStorage 키 `context-agent-session-draft:<sessionId>`에 저장하고, 빈 문자열이면 키를 지운다. 페이지가 `follow`를 마운트하면 저장된 값을 읽고, 탭이 다시 보일 때(`visibilitychange`)마다 다시 읽는다

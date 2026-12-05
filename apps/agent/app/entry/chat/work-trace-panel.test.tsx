@@ -4,7 +4,8 @@ import type { TraceTaskDetail, TraceTaskView } from "memory-agent";
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, test } from "vite-plus/test";
-import { TaskDetail, TaskTree } from "./work-trace-panel";
+import type { SubagentTranscript } from "memory-agent/app-api";
+import { TaskDetail, TaskTree, TranscriptView } from "./work-trace-panel";
 
 const render = (node: ReactNode) =>
   renderToStaticMarkup(<I18nProvider i18n={i18n}>{node}</I18nProvider>);
@@ -79,7 +80,7 @@ const detail = {
 
 describe("Work Trace task detail", () => {
   test("shows how long an attempt waited and ran, and its activity in the user's words", () => {
-    const html = render(<TaskDetail detail={detail} />);
+    const html = render(<TaskDetail projectId="project" sessionId="session" detail={detail} />);
     expect(html).toContain("기다림 2초");
     expect(html).toContain("걸림 1분");
     expect(html).toContain("실행 완료");
@@ -105,5 +106,69 @@ describe("Work Trace task tree", () => {
       <TaskTree tasks={[{ ...task, heartbeat: null }]} selectedTaskId={null} onSelect={() => {}} />,
     );
     expect(html).toContain("read the notes");
+  });
+});
+
+const subagent = {
+  id: "agent-1",
+  name: "reviewer",
+  status: "completed",
+  lastTask: "read the notes",
+  lastAnswer: "끝났습니다",
+  error: null,
+  createdAt: 0,
+  updatedAt: 62_000,
+} satisfies SubagentTranscript["subagent"];
+
+const messages = [
+  { id: "m1", role: "user", parts: [{ type: "text", content: "노트를 읽어 주세요" }] },
+  {
+    id: "m2",
+    role: "assistant",
+    parts: [
+      {
+        type: "tool-call",
+        id: "call-1",
+        name: "lookup_notes",
+        arguments: '{"path":"notes.md"}',
+        state: "complete",
+      },
+      { type: "tool-result", toolCallId: "call-1", content: "notes", state: "complete" },
+      { type: "text", content: "다 읽었습니다" },
+    ],
+  },
+] satisfies SubagentTranscript["messages"];
+
+describe("Work Trace agent conversation", () => {
+  test("shows the last answer, the messages and a way to read older ones", () => {
+    const html = render(
+      <TranscriptView
+        subagent={subagent}
+        messages={messages}
+        hasOlder
+        loadingOlder={false}
+        onLoadOlder={() => {}}
+      />,
+    );
+    expect(html).toContain("에이전트의 마지막 답");
+    expect(html).toContain("끝났습니다");
+    expect(html).toContain("lookup_notes");
+    expect(html).toContain("노트를 읽어 주세요");
+    expect(html).toContain("이전 대화 더 보기");
+  });
+  test("leaves out the answer preview and the button when there is neither", () => {
+    const html = render(
+      <TranscriptView
+        subagent={{ ...subagent, lastAnswer: null }}
+        messages={messages}
+        hasOlder={false}
+        loadingOlder={false}
+        onLoadOlder={() => {}}
+      />,
+    );
+    expect(html).not.toContain("에이전트의 마지막 답");
+    expect(html).not.toContain("끝났습니다");
+    expect(html).not.toContain("이전 대화 더 보기");
+    expect(html).toContain("노트를 읽어 주세요");
   });
 });
