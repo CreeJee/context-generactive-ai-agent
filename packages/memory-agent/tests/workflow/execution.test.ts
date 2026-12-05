@@ -4,6 +4,8 @@ import { AgentChat } from "../../src/agent/chat.ts";
 import { CardAttempts } from "../../src/kanban/card-attempts.ts";
 import type { JsonValue as Json } from "../../src/json.ts";
 import { Projects } from "../../src/projects/projects.ts";
+import { MessageQueue } from "../../src/queue/queue.ts";
+import { QueueEdit } from "../../src/queue/queue-state.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import type { ScriptedResponder, ScriptedTurn } from "../../src/testing/scripted-model.ts";
 import { BoardAuthor } from "../../src/workflow/card.ts";
@@ -121,6 +123,17 @@ const ownerApproves = Effect.gen(function* () {
 /** Long enough for the follow-up after a run's end to have started a board, had it meant to. */
 const afterFollowup = Effect.sleep("300 millis");
 
+/** Wakes the conversation as a page does when it removes a queued message. */
+const wake = (sessionId: string) =>
+  Effect.flatMap(TestEnv, (env) =>
+    env.use(
+      Effect.gen(function* () {
+        const item = yield* (yield* MessageQueue).add(sessionId, "poke", [], "wake");
+        yield* (yield* AgentChat).editQueued(sessionId, item.id, QueueEdit.remove());
+      }),
+    ),
+  );
+
 const waitForBoard = <E>(board: Effect.Effect<boolean, E>) =>
   board.pipe(
     Effect.repeat({ until: (running) => running, schedule: Schedule.spaced(10) }),
@@ -151,6 +164,29 @@ testAgent({ testProvider: { responder } })("approved Plan execution", (it) => {
       yield* waitForBoard(session.board);
       // The chat did not continue the Plan after its turn.
       expect(session.invocations()).toHaveLength(1);
+    }),
+  );
+
+  it.effect("a notification run after a failed Goal run does not start its board", () =>
+    Effect.gen(function* () {
+      const env = yield* TestEnv;
+      const session = yield* planned([]);
+      yield* env.use(Effect.flatMap(Workflows, (workflows) => workflows.move(session.id, "run")));
+      expect(yield* session.board).toBe(false);
+      // A failed Goal run stopped the execution, and a notification run ended after it.
+      yield* env.use(
+        Effect.flatMap(WorkflowExecution, (execution) => execution.stop(session.id, "run_failed")),
+      );
+      yield* sqlRun(
+        `INSERT INTO chat_runs (run_id, thread_id, status, started_at, finished_at, saved_steps)
+         VALUES (?, ?, 'completed', 1000, 2000, 1)`,
+        `${session.id}:notification-run`,
+        session.id,
+      );
+      yield* wake(session.id);
+      yield* afterFollowup;
+      expect(yield* session.board).toBe(false);
+      expect(session.invocations()).toHaveLength(0);
     }),
   );
 

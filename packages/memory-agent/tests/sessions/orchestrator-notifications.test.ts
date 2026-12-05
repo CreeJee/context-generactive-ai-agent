@@ -360,6 +360,22 @@ testAgent()(function (it) {
     }),
   );
 
+  it.effect("wakesSince counts only waking rows stored after the given time", () =>
+    Effect.gen(function* () {
+      const { env, to, putTask } = yield* target;
+      const notifications = yield* env.use(OrchestratorNotifications);
+      const { createdAt } = yield* putTask("task-waking", "wake");
+      const wakesSince = (since: string) => env.use(notifications.wakesSince(to.id, since));
+      expect(yield* wakesSince(createdAt)).toBe(false);
+      expect(yield* wakesSince("2000-01-01T00:00:00.000Z")).toBe(true);
+      yield* env.use(
+        Effect.flatMap(WorkTraceStore, (trace) => trace.holdParentNotifications(to.id)),
+      );
+      expect(yield* wakesSince(createdAt)).toBe(false);
+      expect(yield* wakesSince("2000-01-01T00:00:00.000Z")).toBe(false);
+    }),
+  );
+
   it.effect("waitingSessions lists the conversations a sender's rows wait in", () =>
     Effect.gen(function* () {
       const { env, to: answered } = yield* target;

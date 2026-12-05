@@ -323,6 +323,40 @@ testAgent({ testProvider })("asynchronous subagents", (it) => {
       }),
   );
 
+  it.effect("a child that ends after its parent's turn failed wakes the parent", () =>
+    Effect.gen(function* () {
+      const { sessionId, turns } = yield* parentSession;
+      yield* receiptFrom(yield* send(sessionId, "dispatch only"));
+      yield* until(
+        Effect.map(runningRuns(sessionId), (running) => running === 0),
+        "the parent's turn to end",
+      );
+      // The parent's turn failed in a way the user has to fix, before the child ended.
+      yield* sqlRun(
+        `UPDATE chat_runs SET status = 'failed', error = 'login lost',
+           error_code = 'provider_auth_failed' WHERE thread_id = ?`,
+        sessionId,
+      );
+      expect(
+        yield* count(
+          `SELECT count(*) AS count FROM chat_runs
+           WHERE thread_id = ? AND status = 'failed' AND error_code = 'provider_auth_failed'`,
+          sessionId,
+        ),
+      ).toBe(1);
+      yield* turns.release("nap");
+      const followUp = yield* followedUp(sessionId);
+      yield* until(
+        Effect.map(runningRuns(sessionId), (running) => followUp() && running === 0),
+        "idle follow-up",
+      );
+      yield* until(
+        Effect.map(deliveredCompletions(sessionId), (delivered) => delivered === 1),
+        "the follow-up delivers the completion",
+      );
+    }),
+  );
+
   it.effect("a task the conversation started wakes it while its kanban board runs", () =>
     Effect.gen(function* () {
       const { project } = yield* TestEnv;

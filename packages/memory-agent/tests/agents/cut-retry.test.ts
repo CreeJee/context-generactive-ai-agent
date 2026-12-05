@@ -12,6 +12,10 @@ import { messageText } from "../../src/agent/compaction.ts";
 import { selectTestModel } from "../support/provider.ts";
 import { ProviderRegistry } from "../../src/providers/registry.ts";
 import { WorkTraceStore } from "../../src/work-trace/store.ts";
+import { OrchestratorNotifications } from "../../src/sessions/orchestrator-notifications.ts";
+import { MessageQueue } from "../../src/queue/queue.ts";
+import { QueueEdit } from "../../src/queue/queue-state.ts";
+import { ProviderRetries } from "../../src/workflow/provider-retry.ts";
 import { sqlAll } from "../support/sql.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 import { current, freshSession, send, until } from "./agent-env.ts";
@@ -43,6 +47,12 @@ const scripts = HashMap.fromIterable<string, ReadonlyArray<ScriptedTurn>>(
     "outage due across a restart": [outage, answered],
     "outage before an archive": [outage, answered],
     "outage cancelled when due": [outage, answered],
+    "login lost then told": [loginLost, answered],
+    "login lost with a held message": [loginLost, answered],
+    "login lost then held": [loginLost, answered],
+    "outage then told": [outage, answered],
+    "login lost then a board call": [loginLost, answered],
+    "told before login lost": [loginLost, answered],
   }),
 );
 
@@ -153,6 +163,79 @@ const waitsOf = (sessionId: string) =>
   );
 
 const BoardCallRow = Schema.Struct({ delivered_run_id: Schema.NullOr(Schema.String) });
+
+/** The run ids of the session, oldest first. */
+const runIdsOf = (sessionId: string) =>
+  Effect.map(
+    Effect.flatMap(
+      sqlAll(
+        "SELECT run_id FROM chat_runs WHERE thread_id = ? ORDER BY started_at, rowid",
+        sessionId,
+      ),
+      Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ run_id: Schema.String }))),
+    ),
+    (rows) => rows.map((row) => row.run_id),
+  );
+
+/** The run that delivered the notification, or null while it waits. */
+const deliveredBy = (id: string) =>
+  Effect.map(
+    Effect.flatMap(
+      sqlAll("SELECT delivered_run_id FROM orchestrator_notifications WHERE id = ?", id),
+      Schema.decodeUnknownEffect(Schema.Array(BoardCallRow)),
+    ),
+    ([row]) => row?.delivered_run_id ?? null,
+  );
+
+/** Waits until the notification was delivered by the session's run at `index`. */
+const deliveredByRun = (sessionId: string, id: string, index: number) =>
+  until(
+    Effect.zipWith(
+      deliveredBy(id),
+      runIdsOf(sessionId),
+      (delivered, runIds) => delivered !== null && delivered === runIds[index],
+    ),
+    `the notification to be delivered by run ${index + 1}`,
+  );
+
+/** Puts a message another conversation of the project left for the session, waking it. */
+const told = Effect.fnUntraced(function* (sessionId: string) {
+  const { project } = yield* TestEnv;
+  const from = yield* freshSession;
+  const entry = yield* current(
+    Effect.flatMap(OrchestratorNotifications, (notifications) =>
+      notifications.put({
+        sessionId,
+        sender: "conversation",
+        delivery: "wake",
+        payload: { projectId: project.id, fromSessionId: from, fromRunId: "run-1", body: "done" },
+      }),
+    ),
+  );
+  return entry.id;
+});
+
+/** Wakes the conversation as a page does when it removes a queued message. */
+const wake = (sessionId: string) =>
+  current(
+    Effect.gen(function* () {
+      const item = yield* (yield* MessageQueue).add(sessionId, "poke", [], "wake");
+      yield* (yield* AgentChat).editQueued(sessionId, item.id, QueueEdit.remove());
+    }),
+  );
+
+/** Waits until the session's only run failed because the login is gone. */
+const loginFailed = (sessionId: string) =>
+  until(
+    Effect.map(
+      runsOf(sessionId),
+      (runs) =>
+        runs.length === 1 &&
+        runs[0]?.status === "failed" &&
+        runs[0]?.error_code === "provider_auth_failed",
+    ),
+    "the run to fail",
+  );
 
 // Some tests restart the agent, so services are read through `current`.
 testAgent({ testProvider: { responder } })("retry of a run cut from outside", (it) => {
@@ -386,5 +469,163 @@ testAgent({ testProvider: { responder } })("retry of a run cut from outside", (i
         ]);
       }),
     20_000,
+  );
+
+  it.effect("a message that comes after a failure the user has to fix wakes the conversation", () =>
+    Effect.gen(function* () {
+      const sessionId = yield* started("login lost then told");
+      yield* loginFailed(sessionId);
+      expect(yield* runsOf(sessionId)).toMatchObject([
+        { status: "failed", error_code: "provider_auth_failed" },
+      ]);
+      const id = yield* told(sessionId);
+      yield* wake(sessionId);
+      yield* settled(sessionId, 2);
+      expect(yield* runsOf(sessionId)).toMatchObject([
+        { status: "failed" },
+        { status: "completed", continues_cut: 0 },
+      ]);
+      yield* deliveredByRun(sessionId, id, 1);
+    }),
+  );
+
+  it.effect("a message that comes while a failed run waits to run again goes with the retry", () =>
+    Effect.gen(function* () {
+      const sessionId = yield* started("outage then told");
+      const agent = yield* current(AgentChat);
+      yield* until(
+        Effect.map(agent.status(sessionId), (state) => isTruthy(state.providerRetry)),
+        "the wait to be stored",
+      );
+      const id = yield* told(sessionId);
+      yield* wake(sessionId);
+      yield* settled(sessionId, 2);
+      yield* Effect.sleep("1 second");
+      const runs = yield* runsOf(sessionId);
+      expect(runs).toMatchObject([
+        { status: "failed", error_code: "provider_failed", continues_cut: 0 },
+        { status: "completed", continues_cut: 1 },
+      ]);
+      expect(runs).toHaveLength(2);
+      yield* deliveredByRun(sessionId, id, 1);
+      const [failedRun] = yield* runIdsOf(sessionId);
+      const waits = yield* current(
+        Effect.flatMap(ProviderRetries, (retries) => retries.waitsFor(failedRun ?? "")),
+      );
+      expect(waits.length).toBeGreaterThan(0);
+    }),
+  );
+
+  it.effect("a stopped conversation is not woken after a failure", () =>
+    Effect.gen(function* () {
+      const sessionId = yield* started("login lost then held");
+      yield* loginFailed(sessionId);
+      yield* current(
+        Effect.flatMap(WorkTraceStore, (trace) => trace.holdParentNotifications(sessionId)),
+      );
+      yield* told(sessionId);
+      yield* wake(sessionId);
+      yield* Effect.sleep("1 second");
+      expect(yield* runsOf(sessionId)).toHaveLength(1);
+    }),
+  );
+
+  it.effect(
+    "a message held after a failure stays held when a notification wakes the conversation",
+    () =>
+      Effect.gen(function* () {
+        const { provider } = yield* TestEnv;
+        const sessionId = yield* started("login lost with a held message");
+        yield* loginFailed(sessionId);
+        // As the failure holds the messages that waited for the run.
+        yield* current(
+          Effect.gen(function* () {
+            const queue = yield* MessageQueue;
+            yield* queue.add(sessionId, "later", [], "wake");
+            yield* queue.holdWaiting(sessionId);
+          }),
+        );
+        yield* told(sessionId);
+        yield* wake(sessionId);
+        yield* settled(sessionId, 2);
+        const [, second] = provider!.invocations.filter(
+          (invocation) => invocation.run.threadId === sessionId,
+        );
+        expect(second).toBeDefined();
+        expect(
+          second?.history.some(
+            (message) => message.role === "user" && messageText(message) === "later",
+          ),
+        ).toBe(false);
+        const { items } = yield* current(
+          Effect.flatMap(MessageQueue, (queue) => queue.snapshot(sessionId)),
+        );
+        expect(items.find((item) => item.text === "later")?.state).toEqual({
+          _tag: "held",
+          draft: null,
+        });
+      }),
+  );
+
+  it.effect("a board call that comes after a failed planner turn wakes the conversation", () =>
+    Effect.gen(function* () {
+      const { project } = yield* TestEnv;
+      yield* current(selectTestModel());
+      const { sessionId, goalInstanceId } = yield* current(
+        Effect.gen(function* () {
+          const session = yield* (yield* Sessions).create(project.id);
+          const workflows = yield* Workflows;
+          yield* workflows.move(session.id, "goal");
+          yield* workflows.updateGoal(session.id, goalInput);
+          const goalInstanceId = Option.getOrThrow(
+            Option.fromNullishOr(yield* workflows.goalInstanceId(session.id)),
+          );
+          yield* (yield* CardAttempts).registerGoal({
+            goalInstanceId,
+            projectRoot: project.root,
+            mode: "sequential",
+            goalVersion: 1,
+          });
+          return { sessionId: session.id, goalInstanceId };
+        }),
+      );
+      yield* send(sessionId, "login lost then a board call");
+      yield* loginFailed(sessionId);
+      yield* current(
+        Effect.flatMap(CardAttempts, (attempts) =>
+          attempts.recordPlanner(
+            { goalInstanceId, sessionId },
+            { rounds: 0, met: 0, situation: "s-1" },
+            Option.some(["outcomes_open"]),
+          ),
+        ),
+      );
+      yield* wake(sessionId);
+      yield* settled(sessionId, 2);
+      const [call] = yield* Effect.flatMap(
+        sqlAll(
+          `SELECT id FROM orchestrator_notifications WHERE session_id = ? AND sender = 'board'`,
+          sessionId,
+        ),
+        Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ id: Schema.String }))),
+      );
+      expect(call).toBeDefined();
+      yield* deliveredByRun(sessionId, call?.id ?? "", 1);
+    }),
+  );
+
+  it.effect("a message that came before the failure does not wake after it", () =>
+    Effect.gen(function* () {
+      yield* current(selectTestModel());
+      const sessionId = yield* freshSession;
+      yield* told(sessionId);
+      yield* send(sessionId, "told before login lost");
+      yield* loginFailed(sessionId);
+      yield* wake(sessionId);
+      yield* Effect.sleep("1 second");
+      const runs = yield* runsOf(sessionId);
+      expect(runs).toMatchObject([{ status: "failed", error_code: "provider_auth_failed" }]);
+      expect(runs).toHaveLength(1);
+    }),
   );
 });
