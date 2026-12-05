@@ -49,7 +49,7 @@ import { CardWorktrees } from "../kanban/worktree.ts";
 import { Projects } from "../projects/projects.ts";
 import { Sessions } from "../sessions/sessions.ts";
 import { ownerWorkflowEngineLayer } from "../workflow/owner-workflow-engine.ts";
-import { workflowRunBindings } from "../workflow/run-bindings.ts";
+import { StartingRuns, workflowRunBindings } from "../workflow/run-bindings.ts";
 import { BoardAuthor } from "../workflow/card.ts";
 import {
   NewGoalSettlement,
@@ -163,6 +163,7 @@ const kanbanOwnerBase = (fixture: KanbanFixture, cores: number) =>
         gitCardWorktreesLayer(fixture.worktrees),
         Sessions.layer.pipe(Layer.provideMerge(Projects.layer)),
         AppEvents.layer,
+        StartingRuns.layer,
       ),
     ),
     Layer.provideMerge(
@@ -489,6 +490,7 @@ export const replaceGoal = Effect.fn("replaceGoal")(function* (sessionId: string
     goal: { ...goalInput, statement: "Run other cards" },
   });
   yield* sql`UPDATE chat_runs SET status = 'completed' WHERE run_id = ${runId}`;
+  yield* (yield* StartingRuns).leave(runId);
   const settled = yield* workflows.settleNewGoalRequest(sessionId, runId);
   if (!NewGoalSettlement.$is("applied")(settled))
     return yield* Effect.die(`the new Goal was not applied: ${settled._tag}`);

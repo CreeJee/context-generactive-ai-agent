@@ -171,7 +171,7 @@ import { imageCallArguments, imageMessages, imageResult, imageToolName } from ".
 import type { ImageMediaAsset } from "../providers/image-media-contracts.ts";
 import { RunCancellations, serviceShutdown } from "../runtime/run-cancellation.ts";
 import { shownRunErrors } from "./run-errors.ts";
-import { workflowRunBindings } from "../workflow/run-bindings.ts";
+import { StartingRuns, workflowRunBindings } from "../workflow/run-bindings.ts";
 import { RunLogSignals, sqliteRunLog } from "../workflow/durable-stream.ts";
 import {
   serverRestartedCode,
@@ -523,6 +523,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
   const providerToolRuntime = yield* ProviderToolRuntime;
   const sessions = yield* Sessions;
   const runBindings = yield* workflowRunBindings;
+  const startingRuns = yield* StartingRuns;
   const sql = yield* SqlClient.SqlClient;
   const withSql = Effect.provideService(SqlClient.SqlClient, sql);
   const runLogSignals = yield* RunLogSignals;
@@ -1786,6 +1787,8 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         const claimedNext = yield* Ref.make<string | null>(null);
         const cancellationToRelease = yield* Ref.make<Effect.Effect<void>>(Effect.void);
         const stopSteeringOnExit = yield* Ref.make<Effect.Effect<void>>(Effect.void);
+        // Set by the admission that puts this start in the starting set, so only that start leaves.
+        const leaveStarting = yield* Ref.make<Effect.Effect<void>>(Effect.void);
         yield* Effect.addFinalizer(() =>
           Effect.flatMap(Ref.get(claimedNext), (next) =>
             isTruthy(next) ? queue.releaseNext(sessionId, next) : Effect.void,
@@ -1793,6 +1796,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         );
         yield* Effect.addFinalizer(() => Effect.flatten(Ref.get(stopSteeringOnExit)));
         yield* Effect.addFinalizer(() => Effect.flatten(Ref.get(cancellationToRelease)));
+        yield* Effect.addFinalizer(() => Effect.flatten(Ref.get(leaveStarting)));
         const { projectId, agent: external, title } = yield* sessions.get(sessionId);
         // Sessions reference projects by foreign key, so a missing project is a broken store.
         const project = yield* projects.get(projectId);
@@ -2272,7 +2276,14 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
             return yield* goalExecutions
               .admitAndStart(
                 payload,
-                runBindings.bind(sessionId, runId, workflowRevisionId, resumeRunId),
+                runBindings.bind(
+                  sessionId,
+                  runId,
+                  workflowRevisionId,
+                  resumeRunId,
+                  "commit",
+                  leaveStarting,
+                ),
               )
               .pipe(
                 Effect.map((admitted) =>
@@ -2613,13 +2624,13 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         const chunks = yield* cancellation.publish(
           goalRun ? boundRunDelivered(loopEvents) : loopEvents,
         );
-        const delivered = claim
-          .track(chunks)
-          .pipe(
-            Stream.ensuring(settleWorkflow),
-            Stream.ensuring(Scope.close(modelScope, Exit.void)),
-            Stream.ensuring(stopSteering(sessionId, cuttable.steer)),
-          );
+        const delivered = claim.track(chunks).pipe(
+          Stream.ensuring(settleWorkflow),
+          Stream.ensuring(Scope.close(modelScope, Exit.void)),
+          Stream.ensuring(stopSteering(sessionId, cuttable.steer)),
+          // Its run is in the store before its output ends; until then it is still starting.
+          Stream.ensuring(startingRuns.leave(runId)),
+        );
         // A Goal run's page reads its committed output, as on the TanStack path.
         const log = goalRun
           ? yield* committedLog({ sessionId, runId })
@@ -2629,6 +2640,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         });
         yield* Ref.set(cancellationToRelease, Effect.void);
         yield* Ref.set(stopSteeringOnExit, Effect.void);
+        yield* Ref.set(leaveStarting, Effect.void);
         return ChatStart.Following({ log, after: "-1" });
       }).pipe(
         Effect.scoped,

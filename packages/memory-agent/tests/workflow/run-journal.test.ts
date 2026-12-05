@@ -1,6 +1,6 @@
 import { DateTime, Effect, Schema, Stream } from "effect";
 import { expect } from "vite-plus/test";
-import { Admission, workflowRunBindings } from "../../src/workflow/run-bindings.ts";
+import { Admission, StartingRuns, workflowRunBindings } from "../../src/workflow/run-bindings.ts";
 import { sqliteRunLog } from "../../src/workflow/durable-stream.ts";
 import { Workflows } from "../../src/workflow/workflow.ts";
 import { TestEnv, freshSession, testAgent } from "../support/test-env.ts";
@@ -148,6 +148,26 @@ testAgent()("workflow run bindings", (it) => {
       );
       yield* sqlRun("UPDATE chat_runs SET status = 'failed' WHERE run_id = ?", first);
       expect(Admission.$is("bound")(yield* bindings.bind(session, second, revision))).toBe(true);
+    }),
+  );
+
+  it.effect("a start that ended before its run began does not hold the session", () =>
+    Effect.gen(function* () {
+      const session = yield* withGoal();
+      const bindings = yield* workflowRunBindings;
+      const revision = yield* latestRevision(session);
+      const first = `${session}:first`;
+      const second = `${session}:second`;
+      boundRun(yield* bindings.bind(session, first, revision));
+      expect(yield* bindings.bind(session, second, revision)).toEqual(
+        Admission.refused({ reason: "run_in_progress" }),
+      );
+      // The first start ended without a run, and its finalizer took it out of the set.
+      yield* (yield* StartingRuns).leave(first);
+      expect(Admission.$is("bound")(yield* bindings.bind(session, second, revision))).toBe(true);
+      expect(
+        yield* sqlGet("SELECT count(*) AS n FROM workflow_run_bindings WHERE run_id = ?", first),
+      ).toEqual({ n: 1 });
     }),
   );
 
