@@ -3414,8 +3414,9 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
               return;
             }
           }
-          // A retrying Goal run continues only through its Plan's board, above.
-          if (restarted && retrying) return;
+          // A retrying Goal answers its board, notifications and failure retries as a ready one
+          // does. Its cut Goal run is not continued in a new run: `continuesFrom` picks that only
+          // while the execution is idle.
           yield* Option.match(yield* nextAutomatic, {
             onNone: () => Effect.void,
             onSome: AutomaticRun.$match({
@@ -3485,16 +3486,18 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
       }),
     ),
   );
-  // A Goal an earlier start left retrying went on only through its board: the Goal's runs stay
-  // where that start found them, so no run saved a step since, and this restart cut the
-  // continuation again. It is not continued again; the user sends the request again (decisions.md
-  // "끊긴 실행은 사람에게 묻지 않고 이어 간다"). Read before this start's own cut runs retry.
+  // A Goal an earlier start left retrying went on through its board, and this restart cut it
+  // again. It goes on, retrying from this start, when a run of the conversation or a card agent run
+  // of its Goal saved a step since; otherwise it stops and the user sends the request again
+  // (decisions.md "끊긴 실행은 사람에게 묻지 않고 이어 간다"). Read before this start's own cut runs
+  // retry: those got no chance to get somewhere yet.
   yield* Effect.forEach(
     yield* execution.retryingSessions(),
     ({ sessionId }) =>
-      execution
-        .stop(sessionId, "run_failed")
-        .pipe(Effect.catch(logFailure("Uncontinued Goal stays retrying", { sessionId }))),
+      workflows.goalInstanceId(sessionId).pipe(
+        Effect.flatMap((goalInstanceId) => execution.restartedAgain(sessionId, goalInstanceId)),
+        Effect.catch(logFailure("Retrying Goal not checked", { sessionId })),
+      ),
     { discard: true },
   );
   // A Goal run the previous process was still running never reached `settle`, and startup has
