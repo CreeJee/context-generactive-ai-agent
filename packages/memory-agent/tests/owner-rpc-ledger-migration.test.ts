@@ -2,7 +2,6 @@ import { DatabaseSync } from "node:sqlite";
 import { it } from "@effect/vitest";
 import { Effect } from "effect";
 import { expect } from "vite-plus/test";
-import { migrateDatabase } from "../src/db/database.ts";
 import { migrations, ownerRpcLedgerMigration } from "../src/db/migrations.ts";
 
 /** A fingerprint as released versions wrote it, around `input` in the owner's frame. */
@@ -67,7 +66,8 @@ it.effect("an owner operation keeps its kind, tool and ending as columns", () =>
         FROM workflow_run_bindings b WHERE run_id IN ('recovered', 'stale');
     `);
 
-    yield* migrateDatabase(db);
+    // This step alone: a later one drops the ledger it rewrites.
+    db.exec(ownerRpcLedgerMigration);
 
     const row = (
       runId: string,

@@ -4,6 +4,7 @@ import { expect } from "vite-plus/test";
 import { RelayedApprovals } from "../src/approvals/relayed.ts";
 import { migrateDatabase } from "../src/db/database.ts";
 import { WorkflowExecution } from "../src/workflow/execution.ts";
+import { ProviderRetries } from "../src/workflow/provider-retry.ts";
 import { Workflows } from "../src/workflow/workflow.ts";
 import { testAgent } from "./support/test-env.ts";
 import { sqlAll, sqlGet } from "./support/sql.ts";
@@ -32,7 +33,7 @@ const connection = (file: string, defensive: boolean) =>
 /**
  * Loads the fixture as the agent's database and migrates it. The upgrade happens right after the
  * fixture was written: the approval timeout keeps its distance from that moment, and the provider
- * retry is due now so the restarted agent fires it.
+ * retry is due now.
  */
 const seed = Effect.fnUntraced(function* (storage: string) {
   const fs = yield* FileSystem.FileSystem;
@@ -83,7 +84,12 @@ testAgent({ beforeOpen: seed })("upgrade from 0.0.17", (it) => {
       const relayed = yield* RelayedApprovals;
       const pending = yield* relayed.pending(sessions.waiting);
       expect(pending.map((approval) => approval.toolName)).toEqual(["write_file"]);
-      yield* completes("ProviderRetryWait");
+      // The wait is due, and holds its retry until a run goes on with the cut run.
+      const retries = yield* ProviderRetries;
+      expect(yield* retries.pending(sessions.waiting)).toEqual([
+        { runId: invoking(sessions.waiting), retryAt: expect.any(Number) },
+      ]);
+      expect(yield* retries.due(invoking(sessions.waiting))).toBe(true);
       expect(yield* relayed.answer(sessions.waiting, pending[0]?.id ?? "", true)).toBe(true);
       yield* completes("RelayedApprovalExecution");
     }),

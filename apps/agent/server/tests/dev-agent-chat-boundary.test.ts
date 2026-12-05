@@ -143,7 +143,6 @@ testAgent({ testProvider: {} })("dev chat route boundary", (it) => {
           nodes: "rowid",
           chat_runs: "rowid",
           workflow_run_bindings: "rowid",
-          owner_rpc_operations: "rowid",
           workflow_run_log_entries: "rowid",
           session_workflows: "rowid",
           workflow_state_revisions: "rowid",
@@ -214,13 +213,7 @@ testAgent({ testProvider: {} })("dev chat route boundary", (it) => {
         const original = yield* serve(yield* native(context.session.id, "session-a-run"));
         expect(original.status).toBe(200);
         expect(yield* sdkCall(() => original.text())).toContain("Hello from fast-1");
-        const tables = [
-          "nodes",
-          "chat_runs",
-          "workflow_run_bindings",
-          "owner_rpc_operations",
-          "workflow_run_log_entries",
-        ];
+        const tables = ["nodes", "chat_runs", "workflow_run_bindings", "workflow_run_log_entries"];
         const snapshot = Effect.forEach(tables, (table) =>
           sqlAll(`SELECT * FROM ${table} ORDER BY rowid`),
         );

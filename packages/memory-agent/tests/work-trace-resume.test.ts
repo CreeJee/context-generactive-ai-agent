@@ -55,9 +55,12 @@ const toolCall = Effect.fnUntraced(function* (
   toolCallId: string,
   settled: boolean,
 ) {
-  const call = { id: toolCallId, name: "write_file" };
-  yield* trace.toolStarted(handle, "s1", call);
-  if (settled) yield* trace.toolSettled(handle, "s1", call);
+  yield* trace.beat(handle, "s1", { state: "working", step: `Running write_file ${toolCallId}` });
+  if (settled)
+    yield* trace.beat(handle, "s1", {
+      state: "working",
+      step: `Finished write_file ${toolCallId}`,
+    });
 });
 
 const interruptedAttempt = Effect.fnUntraced(function* (

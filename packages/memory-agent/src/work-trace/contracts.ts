@@ -2,6 +2,7 @@ import { HashSet } from "effect";
 import { Function as EffectFunction } from "effect";
 import { Schema } from "effect";
 import { JsonValue } from "../json.ts";
+import { RunFailureCode } from "../runtime/shown-failure.ts";
 
 /** Stable identity of a child agent. One-off agents have no reusable name. */
 export const AgentIdentityKind = Schema.Literals(["one_off", "named"]);
@@ -137,6 +138,11 @@ export const AttemptFailureReason = Schema.TaggedUnion({
   ModelRunError: {},
   /** The model stream itself failed. */
   ModelStreamFailed: {},
+  /**
+   * Something outside the run cut it off (`cutFromOutside`): the provider was not reached, cut
+   * its answer off, failed or limited requests. `code` is the run's `RUN_ERROR` code.
+   */
+  ProviderUnavailable: { code: RunFailureCode },
   /** The model kept repeating a tool call whose result could not change. */
   RepeatedToolCall: {},
   /** The run's request did not fit the model's context window, even compacted. */
@@ -154,6 +160,7 @@ export type AttemptFailureReason = typeof AttemptFailureReason.Type;
 export const attemptFailureCode = AttemptFailureReason.match({
   ModelRunError: () => "ModelRunError",
   ModelStreamFailed: () => "ModelStreamFailed",
+  ProviderUnavailable: () => "ProviderUnavailable",
   RepeatedToolCall: () => "RepeatedToolCall",
   ContextLimitExceeded: () => "ContextLimitExceeded",
   AgentCrashed: () => "AgentCrashed",
@@ -366,8 +373,6 @@ export const TraceAttemptView = Schema.Struct({
   resumedFromAttemptId: Schema.NullOr(Schema.String),
   supersededByAttemptId: Schema.NullOr(Schema.String),
   heartbeat: Schema.NullOr(TraceHeartbeatView),
-  /** Tool calls the attempt started and never settled. */
-  pendingToolCallIds: Schema.Array(Schema.String),
   failure: Schema.NullOr(AttemptFailure),
   startedAt: Schema.NullOr(Schema.Finite),
   finishedAt: Schema.NullOr(Schema.Finite),

@@ -143,7 +143,6 @@ await Effect.runPromise(
             return yield* Effect.all({
               runs: sqlAll("SELECT * FROM chat_runs ORDER BY started_at"),
               bindings: sqlAll("SELECT * FROM workflow_run_bindings"),
-              operations: sqlAll("SELECT * FROM owner_rpc_operations"),
               revisions: sqlAll("SELECT * FROM workflow_state_revisions"),
               executions: sqlAll(
                 "SELECT json_extract(payload_json, '$.identity.runId') AS runId, status FROM owner_workflow_executions WHERE workflow_name = 'GoalExecution'",

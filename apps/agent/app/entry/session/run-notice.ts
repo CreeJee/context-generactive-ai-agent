@@ -14,6 +14,8 @@ export type RunNotice = Data.TaggedEnum<{
   restarted: {};
   /** Cut off by a restart before it ran any tool; a new run continues the Plan at `at`. */
   resuming: { readonly at: number };
+  /** Cut off by a failure on the way; the server runs it again in a new run at `at`. */
+  retrying: { readonly at: number };
   /** Cut off by this server start; the server goes on with the request in a new run now. */
   continuing: {};
   /** `code` picks the wording; `detail` is the run's own text, shown folded. */
@@ -60,6 +62,9 @@ function noticeOfBody(state: SessionRunState | null, page: PageView): RunNotice 
     return WorkflowExecutionState.$is("retrying")(state.execution)
       ? RunNotice.resuming({ at: state.execution.retryAt })
       : RunNotice.restarted();
+  // A run a failure on the way cut off waits to run again; once it stops, its failure shows.
+  if (lastRun.status === "failed" && state.providerRetry?.runId === lastRun.runId)
+    return RunNotice.retrying({ at: state.providerRetry.retryAt });
   switch (lastRun.status) {
     case "aborted":
       return RunNotice.cancelled();

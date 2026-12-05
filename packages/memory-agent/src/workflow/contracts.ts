@@ -581,10 +581,12 @@ export const WorkflowActions = Schema.Struct({
 });
 export type WorkflowActions = typeof WorkflowActions.Type;
 
-/** A wait still pending before resending a provider request, for the session's run state. */
+/**
+ * A wait still pending before the server runs again a run cut from outside, for the session's run
+ * state: the cut run and when the run that goes on with it starts.
+ */
 export const ProviderRetryView = Schema.Struct({
   runId: Schema.String,
-  retry: Schema.Finite,
   retryAt: Schema.Finite,
 });
 export type ProviderRetryView = typeof ProviderRetryView.Type;

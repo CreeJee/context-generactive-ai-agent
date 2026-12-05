@@ -76,6 +76,33 @@ export type BackgroundResult = typeof EndedTask.Type;
 /** A task as its row stands: running without a result, or ended with one. */
 const TaskRow = Schema.Union([Schema.Struct({ status: Running, result: Schema.Null }), EndedTask]);
 
+/** The task a tool call started, as its row stands. */
+const CallTaskRow = Schema.Union([
+  Schema.Struct({ taskId: Schema.String, status: Running, result: Schema.Null }),
+  Schema.Struct({ taskId: Schema.String, status: BackgroundEndedStatus, result: Schema.String }),
+]);
+export type CallTask = typeof CallTaskRow.Type;
+
+/** The characters of a result one get_background_result call gives. */
+const resultPageSize = 4000;
+
+/** A page of an ended task's result, as get_background_result gives it to the model. */
+const resultPage = (taskId: string, task: BackgroundResult, offset: number) => {
+  const end = Math.min(offset + resultPageSize, task.result.length);
+  return {
+    taskId,
+    status: task.status,
+    result: task.result.slice(offset, end),
+    offset,
+    nextOffset: end < task.result.length ? end : null,
+    length: task.result.length,
+  };
+};
+
+/** The first page of the ended task a call started, as get_background_result gives it. */
+export const firstResultPage = (task: CallTask & BackgroundResult) =>
+  resultPage(task.taskId, task, 0);
+
 /** A task's end that its session has not been told of yet. */
 export interface BackgroundEnd {
   readonly taskId: string;
@@ -268,6 +295,14 @@ const make = Effect.gen(function* () {
         WHERE parent_run_id = ${runId} AND tool_call_id = ${toolCallId}`,
   });
 
+  const selectCallTask = SqlSchema.findOneOption({
+    Request: Schema.Struct({ runId: Schema.String, toolCallId: Schema.String }),
+    Result: CallTaskRow,
+    execute: ({ runId, toolCallId }) =>
+      sql`SELECT id AS taskId, status, result FROM background_tasks
+        WHERE parent_run_id = ${runId} AND tool_call_id = ${toolCallId}`,
+  });
+
   const start = Effect.fn("BackgroundTasks.start")(function* (
     binding: BackgroundBinding,
     toolCallId: string,
@@ -371,15 +406,7 @@ const make = Effect.gen(function* () {
       Effect.map(current(sessionId, taskId), (task) => {
         if (task.status === "running")
           return { taskId, status: task.status, nextAction: awaitedByServer };
-        const end = Math.min(offset + 4000, task.result.length);
-        return {
-          taskId,
-          status: task.status,
-          result: task.result.slice(offset, end),
-          offset,
-          nextOffset: end < task.result.length ? end : null,
-          length: task.result.length,
-        };
+        return resultPage(taskId, task, offset);
       }),
     cancel: ({ taskId }: typeof ResultInput.Type) =>
       Effect.gen(function* () {
@@ -412,6 +439,12 @@ const make = Effect.gen(function* () {
 
   return {
     start,
+    /**
+     * The task the call `toolCallId` of the run `runId` started, as its row stands. `start` writes
+     * the row before the task runs, so a call with no row started no task.
+     */
+    callTask: (call: { readonly runId: string; readonly toolCallId: string }) =>
+      stored("read")(selectCallTask(call)),
     /**
      * The task's result once it ends, waiting at most `milliseconds`; null while it still runs. The
      * run that waited read the result, so the end's notification is delivered to that run at once

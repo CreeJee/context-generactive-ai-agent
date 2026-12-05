@@ -1,0 +1,123 @@
+import { Effect, Option, Schema } from "effect";
+import { expect } from "vite-plus/test";
+import { CardAgent, CardVerifier } from "../../src/kanban/card-agent.ts";
+import { subagentThreadId } from "../../src/subagents/subagents.ts";
+import { card } from "../../src/testing/kanban.ts";
+import type { PlanStep } from "../../src/workflow/contracts.ts";
+import { selectTestModel } from "../support/provider.ts";
+import { TestEnv, testAgent } from "../support/test-env.ts";
+import { current, freshProject, heldDefaultTurn } from "./agent-env.ts";
+import { sqlAll, sqlGet, sqlRun } from "../support/sql.ts";
+
+const AgentRow = Schema.Struct({ id: Schema.String });
+
+const planStep = (id: string): PlanStep => ({ ...card(id), status: "ready", evidence: [] });
+
+/** The id of the session's agent named `name`. */
+const agentNamed = (sessionId: string, name: string) =>
+  Effect.flatMap(
+    sqlGet(
+      "SELECT id FROM subagents WHERE session_id = ? AND name LIKE ? ORDER BY created_at DESC, rowid DESC LIMIT 1",
+      sessionId,
+      name,
+    ),
+    Schema.decodeUnknownEffect(AgentRow),
+  ).pipe(Effect.map((row) => row.id));
+
+/** A call the agent's run was cut in: its start is written, its end never. */
+const cutCall = (subagentId: string, toolCallId: string) =>
+  sqlRun(
+    `INSERT INTO run_tool_calls (thread_id, tool_call_id, run_id, name, arguments, started_at)
+     VALUES (?, ?, 'run-that-was-cut', 'write_file', '{}', 0)`,
+    subagentThreadId(subagentId),
+    toolCallId,
+  );
+
+/** Whether the first model step of the agent's thread was told of the cut call. */
+const told = (threadId: string, toolCallId: string) =>
+  Effect.map(TestEnv, ({ provider }) =>
+    provider!.invocations
+      .filter((invocation) => invocation.run.threadId === threadId)
+      .slice(0, 1)
+      .some((invocation) =>
+        invocation.history.some(
+          (message) =>
+            Schema.is(Schema.String)(message.content) &&
+            message.content.includes("was cut off before its step was saved") &&
+            message.content.includes(`Call ${toolCallId}: write_file`),
+        ),
+      ),
+  );
+
+const callsOf = (subagentId: string) =>
+  sqlAll(
+    "SELECT tool_call_id FROM run_tool_calls WHERE thread_id = ? ORDER BY tool_call_id",
+    subagentThreadId(subagentId),
+  );
+
+testAgent({ testProvider: { responder: heldDefaultTurn } })("card cut calls", (it) => {
+  it.effect("a card's next verifier is told the calls its earlier verifier was cut in", () =>
+    Effect.gen(function* () {
+      yield* current(selectTestModel());
+      const { project, sessionId } = yield* freshProject();
+      const verifier = yield* current(CardVerifier);
+      const verification = (id: string) => ({
+        sessionId,
+        projectId: project.id,
+        goalInstanceId: "goal-1",
+        card: planStep(id),
+        worktree: { toolRoot: project.root, deniedRoots: [] },
+        report: "done",
+      });
+      yield* verifier.verify(verification("c1"));
+      yield* verifier.verify(verification("c2"));
+      const first = yield* agentNamed(sessionId, "card-c1-verify-%");
+      const other = yield* agentNamed(sessionId, "card-c2-verify-%");
+      yield* cutCall(first, "cut-write");
+      yield* cutCall(other, "other-card-write");
+
+      yield* verifier.verify(verification("c1"));
+      const next = yield* agentNamed(sessionId, "card-c1-verify-%");
+      expect(next).not.toBe(first);
+      expect(yield* told(subagentThreadId(next), "cut-write")).toBe(true);
+      expect(yield* told(subagentThreadId(next), "other-card-write")).toBe(false);
+      // The earlier thread holds nothing more; another card's verifier keeps its own.
+      expect(yield* callsOf(first)).toEqual([]);
+      expect(yield* callsOf(other)).toEqual([{ tool_call_id: "other-card-write" }]);
+    }),
+  );
+
+  it.effect("a card's new generation is told the calls its earlier generation was cut in", () =>
+    Effect.gen(function* () {
+      yield* current(selectTestModel());
+      const { project, sessionId } = yield* freshProject();
+      const agent = yield* current(CardAgent);
+      const delivery = (id: string, generation: number, attemptNo: number) => ({
+        sessionId,
+        projectId: project.id,
+        goalInstanceId: "goal-1",
+        card: planStep(id),
+        attemptNo,
+        worktree: { toolRoot: project.root, deniedRoots: [] },
+        continuation: false,
+        previousRun: Option.none(),
+        notes: [],
+        generation,
+        register: () => Effect.void,
+      });
+      yield* agent.run(delivery("c1", 1, 1));
+      // A card whose id starts with c1's work name is another card.
+      yield* agent.run(delivery("c1-gate", 1, 1));
+      const first = yield* agentNamed(sessionId, "card-c1-g1");
+      const other = yield* agentNamed(sessionId, "card-c1-gate-g1");
+      yield* cutCall(first, "cut-write");
+      yield* cutCall(other, "other-card-write");
+
+      yield* agent.run(delivery("c1", 2, 2));
+      const next = yield* agentNamed(sessionId, "card-c1-g2");
+      expect(yield* told(subagentThreadId(next), "cut-write")).toBe(true);
+      expect(yield* told(subagentThreadId(next), "other-card-write")).toBe(false);
+      expect(yield* callsOf(other)).toEqual([{ tool_call_id: "other-card-write" }]);
+    }),
+  );
+});

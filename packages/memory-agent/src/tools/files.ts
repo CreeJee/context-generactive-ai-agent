@@ -100,7 +100,7 @@ const readFileInput = Schema.Struct({
   ),
 });
 
-const writeFileInput = Schema.Struct({
+export const writeFileInput = Schema.Struct({
   path: Schema.String.annotate({ description: filePathDescription }),
   content: Schema.String.annotate({ description: "The complete new file content." }),
   expectedSha256: Schema.optionalKey(
@@ -110,7 +110,7 @@ const writeFileInput = Schema.Struct({
   ),
 });
 
-const editFileInput = Schema.Struct({
+export const editFileInput = Schema.Struct({
   path: Schema.String.annotate({ description: filePathDescription }),
   oldText: Schema.NonEmptyString.annotate({
     description: "Exact text to replace, including indentation. Must occur exactly once.",
@@ -122,7 +122,7 @@ const editFileInput = Schema.Struct({
   expectedSha256: Schema.optionalKey(sha256Field),
 });
 
-const deleteFileInput = Schema.Struct({
+export const deleteFileInput = Schema.Struct({
   path: Schema.String.annotate({ description: filePathDescription }),
   expectedSha256: sha256Field,
 });

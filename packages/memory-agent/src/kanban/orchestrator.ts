@@ -37,6 +37,7 @@ import {
   OwnerWorkflowAdmission,
   OwnerWorkflowStorage,
 } from "../workflow/owner-workflow-storage.ts";
+import { providerRetryDelay } from "../workflow/provider-retry.ts";
 import { workflowName } from "../workflow/owner-workflow-engine.ts";
 import {
   AssignmentHold,
@@ -421,7 +422,11 @@ const make = (options: KanbanOrchestratorOptions) =>
       );
     });
 
-    /** A failed attempt or verification climbs the card's ladder. */
+    /**
+     * A failed attempt or verification climbs the card's ladder. An agent something outside cut
+     * off after it got somewhere does not: the card is delivered again after a short wait
+     * (decisions.md "끊긴 실행은 사람에게 묻지 않고 이어 간다", 2026-12-04).
+     */
     const failCard = Effect.fnUntraced(function* (
       goal: KanbanGoal,
       cardId: string,
@@ -429,6 +434,22 @@ const make = (options: KanbanOrchestratorOptions) =>
       failure: CardFailure,
     ) {
       const code = failureCode(failure);
+      if (CardFailure.guards.CutOff(failure)) {
+        const retryAt =
+          (yield* Clock.currentTimeMillis) + Duration.toMillis(yield* providerRetryDelay);
+        yield* attempts.updateLadder(goal.goalInstanceId, cardId, (current) => ({
+          ...current,
+          notBefore: retryAt,
+          reason: CardHoldReason.cases.RetryBackoff.make({ failure }),
+        }));
+        return yield* move(
+          goal,
+          cardId,
+          from,
+          "ready",
+          `card ${cardId} cut off (${code}); running again`,
+        );
+      }
       // A verifier's reason goes to the card's next attempt, which otherwise would not know it.
       const ladder = yield* attempts.updateLadder(goal.goalInstanceId, cardId, (current) => ({
         ...current,
@@ -708,23 +729,6 @@ const make = (options: KanbanOrchestratorOptions) =>
               : Effect.void,
             true,
           ),
-        Fenced: ({ runId }) =>
-          Effect.as(
-            Effect.andThen(
-              attempts.updateLadder(goal.goalInstanceId, attempt.cardId, (current) => ({
-                ...current,
-                reason: CardHoldReason.cases.UncertainEffect.make({ runId }),
-              })),
-              askPerson(goal, attempt.cardId, "in_progress", {
-                occasion: DecisionOccasion.UncertainSideEffect({
-                  runId,
-                  attemptNo: attempt.attemptNo,
-                }),
-                kind: DecisionKind.cases.UncertainSideEffect.make({ runId, toolNames: [] }),
-              }),
-            ),
-            true,
-          ),
         Failed: ({ failure }) =>
           Effect.as(failCard(goal, attempt.cardId, "in_progress", failure), true),
         // Work done against an earlier Goal waits until the cards are classified against it.
@@ -749,7 +753,7 @@ const make = (options: KanbanOrchestratorOptions) =>
 
     /**
      * What an answer asks beyond the card's move, which the answer already made as the user: a
-     * cleared fence, a fresh failure streak, a note for the next attempt, or a replan request.
+     * fresh failure streak, a note for the next attempt, or a replan request.
      */
     const followAnswer = (
       goal: KanbanGoal,
@@ -762,16 +766,6 @@ const make = (options: KanbanOrchestratorOptions) =>
           reason: null,
           notes: note === null ? current.notes : [...current.notes, note],
         }));
-      // Only the person's answer clears a fence; the run's effects stay unknown to the loop.
-      const acknowledge = (note: string) =>
-        DecisionKind.matchOrElse(
-          request.kind,
-          {
-            UncertainSideEffect: ({ runId }) =>
-              Effect.andThen(attempts.acknowledgeRun(runId), resume(note)),
-          },
-          () => resume(note),
-        );
       return Match.valueTags(answer, {
         RetryExhausted: ({ choice }) =>
           Match.value(choice).pipe(
@@ -782,21 +776,6 @@ const make = (options: KanbanOrchestratorOptions) =>
                 notBefore: null,
                 reason: null,
               })),
-            ),
-            Match.when("stop", () => Effect.void),
-            Match.exhaustive,
-          ),
-        UncertainSideEffect: ({ choice }) =>
-          Match.value(choice).pipe(
-            Match.when("continue", () =>
-              acknowledge(
-                "A person checked the earlier run whose effects were unknown and found its work in place. Continue from the worktree as it is.",
-              ),
-            ),
-            Match.when("retry", () =>
-              acknowledge(
-                "A person checked the earlier run whose effects were unknown and found its work missing. Check the worktree and do that work again.",
-              ),
             ),
             Match.when("stop", () => Effect.void),
             Match.exhaustive,
@@ -903,7 +882,7 @@ const make = (options: KanbanOrchestratorOptions) =>
                     item.cardId,
                     "in_progress",
                     "blocked",
-                    `card ${item.cardId} ran out of deliveries; requeue it from the board`,
+                    `card ${item.cardId} was dead-lettered; requeue it from the board`,
                   ),
                 ),
                 Effect.andThen(attempts.markHandled(item)),
@@ -1575,7 +1554,7 @@ const make = (options: KanbanOrchestratorOptions) =>
 
       /**
        * Puts a blocked card whose attempt was dead-lettered back on the queue: the same item with
-       * a fresh delivery budget, continuing in the card's worktree.
+       * a fresh delivery, continuing in the card's worktree.
        */
       requeue: Effect.fn("KanbanOrchestrator.requeue")(function* (
         sessionId: string,

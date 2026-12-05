@@ -142,9 +142,9 @@ describe("Database", () => {
           }),
         );
         sqlite.exec(
-          `PRAGMA user_version=${migrations.length}; ALTER TABLE owner_read_recoveries RENAME TO missing_receipts`,
+          `PRAGMA user_version=${migrations.length}; ALTER TABLE owner_workflow_executions RENAME TO missing_executions`,
         );
-        expect(() => assertDatabaseSchema(sqlite)).toThrow(/owner_read_recoveries/);
+        expect(() => assertDatabaseSchema(sqlite)).toThrow(/owner_workflow_executions/);
       }),
   );
 
@@ -171,9 +171,6 @@ describe("Database", () => {
           user_version: migrations.length,
         });
         expect(sqlite.prepare("SELECT * FROM nodes ORDER BY seq").all()).toEqual(before);
-        expect(sqlite.prepare("SELECT count(*) AS n FROM owner_read_recoveries").get()).toEqual({
-          n: 0,
-        });
         expect(sqlite.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
         expect(sqlite.prepare("PRAGMA integrity_check").get()).toEqual({ integrity_check: "ok" });
       }),

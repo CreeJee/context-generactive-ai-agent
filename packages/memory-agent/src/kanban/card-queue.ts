@@ -66,13 +66,6 @@ export const CardQueue = DurableQueue.make({
 /** The PersistedQueue name DurableQueue gives the card queue; dead letters are read by it. */
 export const cardQueueName = `DurableQueue/${CardQueue.name}`;
 
-/**
- * Deliveries of one card attempt before its item is dead-lettered (docs: 카드당 최대 시도 수 3). A
- * handler's own failure completes the attempt instead of retrying it, so deliveries are spent by
- * crashes and by failures to record the result.
- */
-export const cardDeliveryLimit = 3;
-
 /** The durable waiter of one card attempt. Replaying it re-offers nothing: the item id is stable. */
 export const CardAttemptExecution = Workflow.make("KanbanCardAttempt", {
   payload: CardRunPayload.fields,
@@ -118,8 +111,14 @@ export class CardQueueGate extends Context.Service<
 }
 
 /**
- * PersistedQueueFactory for the owner: the card queue gets its delivery limit and gate, other
- * queues are made as the store makes them.
+ * PersistedQueueFactory for the owner: the card queue gets its gate and no delivery limit, other
+ * queues are made as the store makes them. A handler's own failure completes the attempt instead
+ * of retrying it, so only a crash, a failure to record the result and a storage failure deliver an
+ * item again. A delivery after the first one was cut off goes on. A delivery again that was cut
+ * off before it left a run of its agent got nowhere: the next delivery does not run the agent and
+ * the card climbs its ladder with an agent failure. One that left a run goes on only while that
+ * run got somewhere (`CardAgentRun.previousRun`) (decisions.md "끊긴 실행은 사람에게 묻지 않고 이어
+ * 간다", 2026-12-04). An item whose payload cannot be read is still dead-lettered.
  */
 export const cardQueueFactoryLayer = Layer.effect(
   PersistedQueue.PersistedQueueFactory,
@@ -129,10 +128,13 @@ export const cardQueueFactoryLayer = Layer.effect(
     return PersistedQueue.PersistedQueueFactory.of({
       make: (options) =>
         options.name === cardQueueName
-          ? Effect.map(factory.make({ ...options, maxAttempts: cardDeliveryLimit }), (queue) => ({
-              ...queue,
-              take: (f) => gate.semaphore.withPermits(1)(queue.take(f)),
-            }))
+          ? Effect.map(
+              factory.make({ ...options, maxAttempts: Number.MAX_SAFE_INTEGER }),
+              (queue) => ({
+                ...queue,
+                take: (f) => gate.semaphore.withPermits(1)(queue.take(f)),
+              }),
+            )
           : factory.make(options),
     });
   }),
@@ -162,7 +164,11 @@ export class CardRuns extends Context.Service<
 const failedWith = (failure: CardFailure): CardAttemptOutcome =>
   CardAttemptOutcome.cases.Failed.make({ failure });
 
-/** Runs one delivery after the checks that keep it from replaying or running a stale card. */
+/**
+ * Runs one delivery after the checks that keep it from replaying or running a stale card. A
+ * delivery again after one that was cut off before it left a run of its agent does not run the
+ * agent: the card climbs its ladder (`CardAttempts.startDelivery`).
+ */
 const deliver = Effect.fnUntraced(function* (payload: CardRunPayload) {
   const attempts = yield* CardAttempts;
   const workflows = yield* Workflows;
@@ -181,10 +187,17 @@ const deliver = Effect.fnUntraced(function* (payload: CardRunPayload) {
   );
   if (Option.isNone(goal) || !goal.value.active || card?.status !== "in_progress")
     return CardAttemptOutcome.cases.Stopped.make({ cardStatus: card?.status ?? null });
-  const fenced = yield* attempts.fencedRun(payload.goalInstanceId, payload.cardId);
-  if (Option.isSome(fenced)) return CardAttemptOutcome.cases.Fenced.make({ runId: fenced.value });
+  const delivery = yield* attempts.startDelivery(key);
   const continuation = yield* attempts.hasRuns(payload.goalInstanceId, payload.cardId);
   const { generation } = yield* attempts.ladder(payload.goalInstanceId, payload.cardId);
+  const previousRun = Option.map(
+    yield* attempts.lastRun(payload.goalInstanceId, payload.cardId),
+    ({ runId, attemptNo, generation: ran }) => ({
+      runId,
+      redelivered: attemptNo === payload.attemptNo,
+      sameGeneration: ran === generation,
+    }),
+  );
   const cardRef = {
     projectRoot: goal.value.projectRoot,
     goalInstanceId: payload.goalInstanceId,
@@ -192,7 +205,7 @@ const deliver = Effect.fnUntraced(function* (payload: CardRunPayload) {
   };
   const workspace = cardWorkspace(worktrees, goal.value.mode);
 
-  return yield* Effect.scoped(
+  const run = Effect.scoped(
     Effect.gen(function* () {
       const worktree = yield* workspace.lease(cardRef);
       const fiber = yield* FiberMap.run(
@@ -206,9 +219,10 @@ const deliver = Effect.fnUntraced(function* (payload: CardRunPayload) {
           attemptNo: payload.attemptNo,
           worktree,
           continuation,
+          previousRun,
           notes: payload.notes,
           generation,
-          register: (run) => attempts.registerRun(key, run),
+          register: (run) => attempts.registerRun(key, generation, run),
         }),
       );
       // The agent lives in the service's FiberMap; this delivery ending early stops it too.
@@ -241,7 +255,15 @@ const deliver = Effect.fnUntraced(function* (payload: CardRunPayload) {
         }),
       });
     }),
-  ).pipe(
+  );
+
+  return yield* Match.valueTags(delivery, {
+    // A delivery again that left no run of its agent got nowhere: the card climbs its ladder.
+    Stalled: () =>
+      Effect.succeed(failedWith(CardFailure.cases.Agent.make({ code: "not_started" }))),
+    First: () => run,
+    Again: () => run,
+  }).pipe(
     Effect.catchTag("CardWorktreeFailed", (failure) =>
       failure.pipe(worktreeFailure, failedWith, Effect.succeed),
     ),

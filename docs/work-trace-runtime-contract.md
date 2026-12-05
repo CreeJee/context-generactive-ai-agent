@@ -116,7 +116,7 @@ UI와 API는 위 용어를 혼용하지 않는다.
 2. named agent의 identity와 작업 Invocation/Attempt 이력을 분리한다.
 3. 하나의 Task에는 active attempt가 최대 하나다.
 4. 이전 attempt는 resume 후에도 immutable history로 남는다.
-5. 시작했지만 끝나지 않은 도구 호출은 attempt의 `pending_tool_call_ids`에 남긴다.
+5. 시작했지만 끝나지 않은 도구 호출은 그 run의 `run_tool_calls` 줄로 남는다(attempt에 따로 적지 않는다, 2026-12-04 계획 056).
 6. 그런 호출이 남아도 새 attempt를 막지 않는다. 서버는 그 호출을 다시 실행하지 않고, 새 attempt가 알림으로 받아 스스로 확인한다 (2026-12-02).
 7. 이전 attempt의 pending approval은 새 attempt에서 다시 확인한다.
 8. trace event는 영속화 후 전달하며 live UI와 review UI가 같은 event를 읽는다.
@@ -135,24 +135,26 @@ UI와 API는 위 용어를 혼용하지 않는다.
 - store watchdog은 10초마다 origin이 있는 live attempt 중 `heartbeat_at`이 60초(`heartbeatLostMs`)보다 오래된 것을 `failed`/`HeartbeatLost`로 바꾸고 부모에게 알린다.
 - 실패 원인은 `AttemptFailure { reason: AttemptFailureReason, stage: AttemptFailureStage }`이다. reason은 리터럴 태그 유니온이고 오류 본문을 담지 않는다.
 
-| reason                | 언제                                           |
-| --------------------- | ---------------------------------------------- |
-| `ModelRunError`       | 모델 스트림이 `RUN_ERROR`를 보냄               |
-| `ModelStreamFailed`   | 모델 스트림 자체가 실패                        |
-| `AgentCrashed`        | 자식 런타임이 결과를 기록하기 전에 죽음        |
-| `HeartbeatLost`       | heartbeat가 끊김                               |
-| `ServerRestarted`     | 서버가 live attempt를 두고 재시작              |
-| `ExternalAgentFailed` | ACP 에이전트가 실패·연결 끊김·사용 불가로 끝남 |
-| `ProcessExited`       | 백그라운드 명령이 0이 아닌 코드나 신호로 끝남  |
-| `ProcessTimedOut`     | 백그라운드 명령이 시간 제한을 넘음             |
-| `OperationFailed`     | 백그라운드 작업이 결과 없이 실패               |
-| `ResultStorageFailed` | 작업은 끝났지만 결과를 저장하지 못함           |
+| reason                | 언제                                                        |
+| --------------------- | ----------------------------------------------------------- |
+| `ModelRunError`       | 모델 스트림이 `RUN_ERROR`를 보냄                            |
+| `ModelStreamFailed`   | 모델 스트림 자체가 실패                                     |
+| `ProviderUnavailable` | 바깥 원인(`cutFromOutside`)의 `RUN_ERROR`. `code`는 그 code |
+| `AgentCrashed`        | 자식 런타임이 결과를 기록하기 전에 죽음                     |
+| `HeartbeatLost`       | heartbeat가 끊김                                            |
+| `ServerRestarted`     | 서버가 live attempt를 두고 재시작                           |
+| `ExternalAgentFailed` | ACP 에이전트가 실패·연결 끊김·사용 불가로 끝남              |
+| `ProcessExited`       | 백그라운드 명령이 0이 아닌 코드나 신호로 끝남               |
+| `ProcessTimedOut`     | 백그라운드 명령이 시간 제한을 넘음                          |
+| `OperationFailed`     | 백그라운드 작업이 결과 없이 실패                            |
+| `ResultStorageFailed` | 작업은 끝났지만 결과를 저장하지 못함                        |
 
 - 실패는 attempt의 `failure`, 종료 이벤트 payload, 부모 알림 payload에 같은 값으로 남는다. task tree는 최신 attempt의 실패를 `latestFailure`로 보인다.
 
 ### 재시도
 
 - 서버 재시작은 live attempt를 `interrupted`/`ServerRestarted`로 닫는다. 대화의 서브에이전트는 서버가 다시 뜰 때 같은 task의 새 attempt로 혼자 이어 간다. 부모에게 알리지 않는다 (2026-12-02).
+- 대화의 서브에이전트 run이 바깥 원인으로 끝나면(`ProviderUnavailable`) 같은 task의 새 attempt를 바로 `queued`로 열고 2초 ±20% 뒤에 돌린다. 부모에게 알리지 않는다. 서버가 연 attempt(run의 `continues_cut`)가 단계를 하나도 저장하지 못하고 또 끊기면 실패로 알린다. 재시작 뒤의 이어 가기도 같은 규칙이고, 이어 가지 않으면 `interrupted`로 알린다 (2026-12-04, 계획 059).
 - 그 밖의 재시도는 부모 모델의 `resume_subagent`만 한다. 화면의 다시 시도 버튼은 없앴다 (2026-12-02).
 - 새 attempt는 같은 thread의 transcript로 이어서 판단한다. 이전 승인은 만료된 것으로 본다.
 

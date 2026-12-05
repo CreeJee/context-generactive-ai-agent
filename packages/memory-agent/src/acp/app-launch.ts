@@ -1,0 +1,127 @@
+import { Effect, FileSystem, Schema } from "effect";
+// Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
+// Native host boundary: the packaged-app check has no Effect API.
+import { isSea } from "node:sea";
+import { homeDirectory } from "../runtime/host-system.ts";
+import { nodePlatform } from "../runtime/node-platform.ts";
+import { path } from "../runtime/synchronous-path.ts";
+import { isTruthy } from "../truthy.ts";
+import { AppRequestFailed, AppRequestReason, type AppApi } from "./app-api.ts";
+
+/**
+ * The app the ACP bridge works through, started by the bridge itself when nothing answers on its
+ * address (decided 2026-12-02: a client that opens a folder may start the app for it). Only the
+ * packaged app starts this way: the executable, or the `vp pack` bundle the `start` script runs,
+ * both from the same entry that serves the app and speaks ACP. A source checkout starts the app
+ * by hand (`vp run dev`), and the bridge keeps refusing with `app_start_failed` until it answers.
+ */
+
+/** Why a folder must not be started or registered automatically. */
+export type LaunchRefusal = "filesystem_root" | "home" | "executable_folder";
+
+/** Native host boundary: the folder of the executable only the packaged app has. */
+const executableFolder = (): string | null => (isSea() ? path.dirname(process.execPath) : null);
+
+/**
+ * The folders `context-agent <folder>` refuses on its own: a filesystem root, the home folder and
+ * the executable's own folder. Registering one would widen what file tools may touch far beyond
+ * a working directory, so a client's automatic registration refuses them the same way.
+ * The storage root's own rule is the app's to keep (`overlaps_storage`).
+ */
+export const launchFolderRefusal = Effect.fn("AppLaunch.folderRefusal")(function* (options: {
+  readonly fileSystem: FileSystem.FileSystem;
+  readonly root: string;
+}) {
+  const { fileSystem, root } = options;
+  if (path.dirname(root) === root) return "filesystem_root";
+  const canonical = (target: string) =>
+    Effect.map(
+      fileSystem.realPath(target).pipe(Effect.orElseSucceed(() => target)),
+      (resolved) => resolved.replace(/\/+$/, "") || resolved,
+    );
+  const home = yield* Effect.flatMap(homeDirectory, canonical);
+  if (root === home) return "home";
+  const executable = executableFolder();
+  if (isTruthy(executable) && root === (yield* canonical(executable))) return "executable_folder";
+  return null;
+});
+
+/** Whether something answers on the app's address: any HTTP answer, even a refusal, is an app. */
+export const appStarted = (api: AppApi): Effect.Effect<boolean> =>
+  Effect.catch(api.projects.pipe(Effect.as(true)), (failure) =>
+    Effect.succeed(
+      !(Schema.is(AppRequestFailed)(failure) && failure.reason._tag === "TransportFailed"),
+    ),
+  );
+
+/** The command that starts the app with the folder open, or null when this process has none. */
+const appCommand = (
+  root: string,
+  port: string,
+): { readonly command: string; readonly args: ReadonlyArray<string> } | null => {
+  // Native host boundary: the packaged executable serves the app by itself.
+  if (isSea()) return { command: process.execPath, args: [root, "--no-open", "--port", port] };
+  const entry = process.argv[1];
+  // The packed bundle serves the app and speaks ACP from the same file; `acp` is its argument.
+  if (isTruthy(entry) && entry.endsWith("context-agent.mjs"))
+    return { command: process.execPath, args: [entry, root, "--no-open", "--port", port] };
+  return null;
+};
+
+/** Starts the app as a detached process of its own; its output is dropped. */
+const spawnApp = (start: {
+  readonly command: string;
+  readonly args: ReadonlyArray<string>;
+}): Effect.Effect<void> =>
+  Effect.sync(() => {
+    // Native host boundary: a detached child the bridge does not wait for.
+    void nodePlatform.runPromise(
+      Effect.gen(function* () {
+        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const child = yield* spawner.spawn(
+          ChildProcess.make(start.command, [...start.args], {
+            stdin: "ignore",
+            stdout: "ignore",
+            stderr: "ignore",
+            detached: true,
+          }),
+        );
+        yield* child.unref.pipe(Effect.asVoid);
+      }).pipe(Effect.scoped, Effect.ignore),
+    );
+  });
+
+/** Waits until the app answers, at most `timeoutMs`; a start unpacks its runtime first. */
+const waitUntilStarted = (api: AppApi, timeoutMs = 90_000): Effect.Effect<boolean> =>
+  Effect.gen(function* () {
+    let remaining = timeoutMs;
+    for (;;) {
+      if (yield* appStarted(api)) return true;
+      if (remaining <= 0) return false;
+      yield* Effect.sleep(500);
+      remaining -= 500;
+    }
+  });
+
+/** Starts the app when nothing answers on its address, or refuses with `app_start_failed`. */
+export const startAppIfNeeded = Effect.fn("AppLaunch.startAppIfNeeded")(function* (options: {
+  readonly api: AppApi;
+  readonly root: string;
+}) {
+  const { api, root } = options;
+  if (yield* appStarted(api)) return;
+  const startFailed = () =>
+    AppRequestFailed.make({
+      status: 0,
+      code: "app_start_failed",
+      message: "app_start_failed (0)",
+      reason: AppRequestReason.cases.TransportFailed.make({}),
+    });
+  const address = new URL(api.baseUrl);
+  const loopback = address.hostname === "127.0.0.1" || address.hostname === "localhost";
+  const command = loopback ? appCommand(root, address.port || "80") : null;
+  if (!isTruthy(command)) return yield* startFailed();
+  yield* spawnApp(command);
+  if (!(yield* waitUntilStarted(api))) return yield* startFailed();
+});

@@ -15,6 +15,7 @@ const reasonLabel = Match.type<AttemptFailure["reason"]>().pipe(
   Match.tagsExhaustive({
     ModelRunError: () => t`모델이 오류를 보냈습니다`,
     ModelStreamFailed: () => t`모델 응답 스트림이 끊겼습니다`,
+    ProviderUnavailable: () => t`모델 공급자가 실패했거나 공급자와의 연결이 끊겼습니다`,
     RepeatedToolCall: () => t`결과가 바뀌지 않는 같은 도구 호출을 되풀이해서 멈췄습니다`,
     ContextLimitExceeded: () => t`줄여도 모델의 컨텍스트 창을 넘어서 멈췄습니다`,
     AgentCrashed: () => t`에이전트 실행이 비정상 종료됐습니다`,

@@ -51,7 +51,14 @@ import {
   type StepCall,
   stepScheduler,
 } from "./scheduler.ts";
-import { type CutCall, InterruptAnswer, RunEnd, RunStore } from "./store.ts";
+import {
+  type CheckedCutCall,
+  type CutCall,
+  CutCallCheck,
+  InterruptAnswer,
+  RunEnd,
+  RunStore,
+} from "./store.ts";
 
 /**
  * One chat run on Effect AI (docs/effect-ai-migration.md step 4): model steps until the model stops
@@ -189,8 +196,13 @@ export interface RunSpec<R> {
   readonly modelFailure: (error: AiError.AiError | Schema.SchemaError) => RunFailed;
   /** The message that tells the model the tool calls of a step an earlier run was cut in. */
   readonly cutCallsMessage: (
-    calls: ReadonlyArray<CutCall>,
+    calls: ReadonlyArray<CheckedCutCall>,
   ) => (id: string) => Effect.Effect<StoredMessage>;
+  /**
+   * What the server can see of a cut call that left no end, by reading records and files only. A
+   * failed check leaves the call told as unknown.
+   */
+  readonly checkCutCall: (call: CutCall) => Effect.Effect<CutCallCheck, Cause.YieldableError>;
 }
 
 /** What a run is for. */
@@ -208,6 +220,8 @@ export interface RunInput {
    * for the next start to settle and go on with, as after a crash.
    */
   readonly signal?: AbortSignal;
+  /** The server started the run by itself to go on with a run cut from outside or by a restart. */
+  readonly continuesCut?: boolean;
 }
 
 /** The user's decision on a call that needed approval. */
@@ -796,11 +810,11 @@ const runAccepted = Effect.fnUntraced(function* <R>(
 
   /**
    * The conversation saved at a step's end, without the rows of the calls it now holds: the step's
-   * own, and the cut ones a message of it tells.
+   * own, and the cut ones a message of it tells. The step counts as the run's progress.
    */
   const savedStep = (saved: ReadonlyArray<StoredMessage>, calls: ReadonlyArray<AnsweredCall>) =>
     Effect.flatMap(Ref.get(toldCutCalls), (told) =>
-      store.saveStep(threadId, saved, [...calls.map(({ call }) => call.id), ...told]),
+      store.saveEndedStep(run, saved, [...calls.map(({ call }) => call.id), ...told]),
     ).pipe(Effect.mapError(asRunFailed));
 
   /** The tool messages of the answered calls, in call order; `answered` already streamed them. */
@@ -856,6 +870,23 @@ const runAccepted = Effect.fnUntraced(function* <R>(
     Effect.mapError(asRunFailed),
   );
 
+  /** A cut call with what the server sees of it; a call with a recorded end needs no check. */
+  const checkedCutCall = (call: CutCall): Effect.Effect<CheckedCutCall> =>
+    Option.match(call.end, {
+      onSome: () => Effect.succeed<CutCallCheck>(CutCallCheck.NotChecked()),
+      onNone: () =>
+        spec
+          .checkCutCall(call)
+          .pipe(
+            Effect.catch((error) =>
+              Effect.as(
+                Effect.logWarning("A cut tool call could not be checked", error),
+                CutCallCheck.NotChecked(),
+              ),
+            ),
+          ),
+    }).pipe(Effect.map((check) => ({ call, check })));
+
   /** One model step: its events streamed, its calls run, its message and results kept. */
   const modelStep = Effect.fnUntraced(
     function* (before: ReadonlyArray<StoredMessage>) {
@@ -875,7 +906,12 @@ const runAccepted = Effect.fnUntraced(function* <R>(
       const cutMessage = yield* Arr.match(cut, {
         onEmpty: () => Effect.succeed<ReadonlyArray<StoredMessage>>([]),
         onNonEmpty: (calls) =>
-          Effect.map(Effect.flatMap(crypto.uuidV7(), spec.cutCallsMessage(calls)), Arr.of),
+          Effect.forEach(calls, checkedCutCall).pipe(
+            Effect.flatMap((checked) =>
+              Effect.flatMap(crypto.uuidV7(), spec.cutCallsMessage(checked)),
+            ),
+            Effect.map(Arr.of),
+          ),
       });
       const joined = yield* Effect.forEach(
         hooks.flatMap((hook) => hook.joining ?? []),
@@ -1225,7 +1261,10 @@ const runAccepted = Effect.fnUntraced(function* <R>(
         );
 
   const running = Effect.gen(function* () {
-    yield* Ref.set(usage, yield* store.startRun(run));
+    yield* Ref.set(
+      usage,
+      yield* store.startRun({ ...run, continuesCut: input.continuesCut ?? false }),
+    );
     yield* emit({
       type: "RUN_STARTED",
       threadId,

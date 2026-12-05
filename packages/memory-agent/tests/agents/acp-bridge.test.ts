@@ -5,12 +5,15 @@ import { expect } from "vite-plus/test";
 import { createAppApi } from "../../src/acp/app-api.ts";
 import { startAcpAgent } from "../../src/acp/agent-bridge.ts";
 import { Nodes } from "../../src/memory/nodes.ts";
+import { Projects } from "../../src/projects/projects.ts";
+import { homeDirectory } from "../../src/runtime/host-system.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import { sessionScopedResponder } from "../support/chat-client.ts";
 import { selectTestModel, turnGate } from "../support/provider.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 import { appFetch } from "./app-fetch.ts";
 import { current, sdk, until } from "./agent-env.ts";
+import { path } from "../../src/runtime/synchronous-path.ts";
 
 /** Two ends of an in-memory ACP connection. */
 const linkedStreams = () => {
@@ -108,7 +111,24 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
     }),
   );
 
-  it.effect("a folder that is not a registered project is refused, not registered", () =>
+  it.effect("a t3code-wrapped prompt saves only the user_request content", () =>
+    Effect.gen(function* () {
+      const { newSession, prompt } = yield* editor();
+      const sessionId = yield* newSession;
+      yield* prompt(
+        sessionId,
+        "<t3_code_instructions>\n안내문 텍스트\n</t3_code_instructions>\n\n<user_request>\nhello from t3code\n</user_request>",
+      );
+      expect(
+        (yield* (yield* Nodes).session(sessionId)).map((node) => [node.kind, node.text]),
+      ).toEqual([
+        ["user", "hello from t3code"],
+        ["assistant", "Hello from fast-1"],
+      ]);
+    }),
+  );
+
+  it.effect("a folder that is not a project is registered when an editor opens it", () =>
     Effect.gen(function* () {
       const { agent } = yield* editor();
       const fs = yield* FileSystem.FileSystem;
@@ -116,9 +136,67 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
         yield* fs.makeTempDirectoryScoped({ prefix: "not-a-project-" }),
       );
       yield* sdk(() =>
+        agent.request(acp.methods.agent.session.new, { cwd: elsewhere, mcpServers: [] }),
+      );
+      const projects = yield* Projects;
+      expect((yield* projects.list).map((project) => project.root)).toContain(elsewhere);
+    }),
+  );
+
+  it.effect("a git worktree folder opens its repository's project", () =>
+    Effect.gen(function* () {
+      const { agent } = yield* editor();
+      const fs = yield* FileSystem.FileSystem;
+      const repoRoot = yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "repo-" }));
+      yield* sdk(() =>
+        agent.request(acp.methods.agent.session.new, { cwd: repoRoot, mcpServers: [] }),
+      );
+      const projects = yield* Projects;
+      const repoProject = (yield* projects.list).find((project) => project.root === repoRoot);
+      expect(repoProject).toBeDefined();
+      const worktreeRoot = yield* fs.realPath(
+        yield* fs.makeTempDirectoryScoped({ prefix: "worktree-" }),
+      );
+      const gitdir = path.join(repoRoot, ".git", "worktrees", "wt-1");
+      yield* fs.makeDirectory(path.dirname(gitdir), { recursive: true });
+      yield* fs.writeFileString(path.join(worktreeRoot, ".git"), `gitdir: ${gitdir}\n`);
+      const created = yield* sdk(() =>
+        agent.request(acp.methods.agent.session.new, { cwd: worktreeRoot, mcpServers: [] }),
+      );
+      expect((yield* projects.list).map((project) => project.root)).toContain(repoRoot);
+      expect((yield* projects.list).map((project) => project.root)).not.toContain(worktreeRoot);
+      const sessions = yield* Sessions;
+      expect((yield* sessions.list(repoProject!.id)).map((session) => session.id)).toContain(
+        created.sessionId,
+      );
+    }),
+  );
+
+  it.effect("a folder that is an unregistered repo is registered as itself when opened", () =>
+    Effect.gen(function* () {
+      const { agent } = yield* editor();
+      const fs = yield* FileSystem.FileSystem;
+      const repoFolder = yield* fs.realPath(
+        yield* fs.makeTempDirectoryScoped({ prefix: "unregistered-repo-" }),
+      );
+      yield* fs.makeDirectory(repoFolder + "/.git", { recursive: true });
+      yield* sdk(() =>
+        agent.request(acp.methods.agent.session.new, { cwd: repoFolder, mcpServers: [] }),
+      );
+      const projects = yield* Projects;
+      const roots = (yield* projects.list).map((project) => project.root);
+      expect(roots).toContain(repoFolder);
+    }),
+  );
+
+  it.effect("a folder no client may open automatically is refused", () =>
+    Effect.gen(function* () {
+      const { agent } = yield* editor();
+      const home = yield* homeDirectory;
+      yield* sdk(() =>
         expect(
-          agent.request(acp.methods.agent.session.new, { cwd: elsewhere, mcpServers: [] }),
-        ).rejects.toThrow(),
+          agent.request(acp.methods.agent.session.new, { cwd: home, mcpServers: [] }),
+        ).rejects.toThrow("이 폴더는 프로젝트로 열 수 없습니다"),
       );
     }),
   );
@@ -157,6 +235,32 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       const replayed = updates.map((notification) => notification.update.sessionUpdate);
       expect(replayed[0]).toBe("user_message_chunk");
       expect(replayed).toContain("agent_message_chunk");
+    }),
+  );
+
+  // Regression: prompts sent without instructions (no state change) are stored whole, as now.
+  it.effect("a follow-up prompt without instructions is stored as the user utterance", () =>
+    Effect.gen(function* () {
+      const { newSession, prompt } = yield* editor();
+      const sessionId = yield* newSession;
+      yield* prompt(sessionId, "first line");
+      yield* prompt(sessionId, "follow-up without instructions");
+      const nodes = yield* (yield* Nodes).session(sessionId);
+      expect(nodes.map((node) => [node.kind, node.text])).toContainEqual([
+        "user",
+        "follow-up without instructions",
+      ]);
+    }),
+  );
+
+  // Regression: a prompt starting with "/" is stored whole, as now.
+  it.effect("a prompt starting with / is stored as the user utterance", () =>
+    Effect.gen(function* () {
+      const { newSession, prompt } = yield* editor();
+      const sessionId = yield* newSession;
+      yield* prompt(sessionId, "/clear");
+      const nodes = yield* (yield* Nodes).session(sessionId);
+      expect(nodes.map((node) => [node.kind, node.text])).toContainEqual(["user", "/clear"]);
     }),
   );
 });

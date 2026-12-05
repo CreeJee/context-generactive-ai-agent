@@ -80,6 +80,19 @@
 - 기준 릴리스에서 현재 빌드로의 업그레이드는 사용자 데이터(DB, 대화, 기억, 로그인)를 보존해야 한다. 현재 빌드에서 기준 릴리스로의 downgrade, canary 사이의 호환은 요구하지 않는다.
 - 앞의 결정에서 "0.0.13 기준"(2026-10-07)과 "미출시라 구 release를 요구하지 않음"(2026-10-11)은 이 규칙의 두 면이다. 새 정식 릴리스가 나오면 기준점도 그 릴리스로 옮긴다.
 
+### 클라이언트가 폴더를 열면 앱이 따라간다 (2026-12-02)
+
+- 에디터 같은 ACP 클라이언트가 폴더에서 세션을 열 때도 데스크톱 앱과 같은 경험을 준다: 앱이 안 떠 있으면 브리지가 앱을 자동으로 실행하고, 폴더가 등록돼 있지 않으면 자동으로 등록한다. 브리지는 `context-agent [폴더]`가 이미 하던 일을 클라이언트 대신 해 주는 것뿐이다.
+- 자동 등록·자동 실행에도 `context-agent <폴더>`의 검사를 그대로 거친다: 실제 경로와 디렉터리인지, 저장 루트와 겹치지 않는지(앱 `POST /api/projects` 검사), 파일시스템 루트·홈 폴더·실행 파일 폴더는 거부한다(브리지 검사). 이미 등록된 폴더는 검사 없이 그 프로젝트를 쓴다.
+- 앱 자동 실행은 패키지된 실행 파일(Node SEA)과 `vp pack` 번들만 한다. 같은 실행 파일을 폴더 인자로 다시 실행하는 것이 가장 확실한 시작 방법이다. 소스 체크아웃에서는 앱을 직접 실행해야 하고, 브리지는 `app_start_failed`로 안내한다.
+- 클라이언트는 `_meta["context-agent"]`로 세션의 제목과 모델을 넘길 수 있다. 세션 제목은 대화를 만들 때 같이 적고, `POST /api/sessions/:session`(`SessionChange.Rename`)으로 나중에 바꾼다. 모델은 세션별 값(`POST /api/sessions/:session/model`)으로 적용한다.
+- t3code 포크는 이 브리지를 `context-agent acp`로 실행하는 전용 provider를 만들어 붙는다.
+
+### 미등록 저장소 폴백 (2026-12-02)
+
+- 저장소 루트가 아직 등록돼 있지 않으면(worktree 폴더가 저장소의 프로젝트로 이어지는 1단계에서도 같은 규칙이다) 그 폴더 자체를 새 프로젝트로 등록한다. 폴백을 유지하고, 중단하거나 저장소 루트를 만들어 등록하지 않는다.
+- 이유: 저장소 루트가 미등록이면 어차피 자동 등록이 일어나야 하고, 등록 위치는 앱에서 언제든 고칠 수 있다. 클라이언트가 폴더를 열 때마다 거절·경고를 띄워 앱 사용자를 막지 않는다.
+
 ## Effect 런타임과 진단
 
 ### Effect v4 전환 (2026-09-24)
@@ -843,6 +856,7 @@
 - 구현: Goal run 하나가 attempt 하나다. 상위 Goal run은 `agent_run_attempts`를 만들지 않으므로 키는 bound run ID와 그 run의 대기 순번이다. 순번은 프로세스 카운터가 아니라 그 run에 저장된 대기 workflow 수에서 정한다. 백오프와 한도는 한 provider 요청의 연속 재시도 횟수와 첫 실패 시각으로 센다. `retryAt`은 admission 전에 owner가 한 번 계산해 workflow payload(SQLite)에 저장한다. workflow 본문은 저장된 값으로 `DurableClock`만 다시 건다.
 - 구현: 소진되면 `external_dependency` blocker를 기록한다. run이 실패로 끝나도 blocker가 남는다. 취소·일시 중지·중단·phase 변경은 대기 workflow를 interrupt하고 timer를 지운다. 대기 중인 시각은 workflow 패널에 표시한다.
 - 소진 한도(2026-10-13 확정): 한 provider 요청의 첫 실패부터 다음 재시도 시각까지 24시간. 횟수 한도는 두지 않는다. 대기 상한이 30분이라 횟수 한도는 경과 시간 한도보다 먼저 끝나 긴 장애를 버티지 못한다. 재시도는 같은 요청을 다시 보낼 뿐 새 작업이나 단계를 만들지 않으므로 순환·무한 작업 감지는 이 경계에 두지 않는다. Plan 의존 순환은 `PlanDependenciesRejected`가 막는다.
+  - (2026-12-04 대체, 계획 058) 24시간 한도와 같은 run 안의 재시도를 없앴다. 바깥 원인으로 끊긴 run을 새 run으로 다시 돌리고, 다시 돌린 run이 단계를 하나도 저장하지 못하면 멈춘다("끊긴 실행은 사람에게 묻지 않고 이어 간다").
 - 예외(2026-10-13): 서버 종료로 끊긴 Goal run 중 다음 run이 모르고 반복할 일이 없는 run(`endedWithKnownEffectsSql`)은 재시작 후 자동으로 이어간다. 판정은 다음 run의 입장 fence(승인된 Plan의 서버 자동 진행 2026-10-02의 2026-10-13 수정)와 같은 규칙이다. 도구를 실행하지 않았거나, 실행한 도구가 모두 `succeeded`이고 읽기 전용이 아닌 도구마다 `tool_result`가 세션 기록에 있는 run이다. 그 run에 대기 중이던 재시도가 있으면 저장된 `retryAt`에, 없으면 바로 이어간다. 이는 "요청 후 실패는 재시도하지 않는다"에 대한 명시적 예외다. 근거: owner 도구 호출은 실행 전에 장부에 예약되므로, 장부에 없는 도구는 실행되지 않았다. 기록된 도구 결과는 새 run이 transcript에서 읽으므로 같은 변경을 모르고 반복하지 않는다. 끊긴 run은 재생하지 않는다. 새 continuation run이 Plan과 transcript를 기준으로 남은 단계를 이어간다(Work Trace 2026-09-20). 자동 진행 상태는 `retrying`으로 저장하고, 대기 workflow가 다시 재시작돼도 복원된다. 사용자 취소·일시 중지는 이 이어가기도 멈춘다.
 - 예외의 범위 밖: `pending`·`uncertain` 도구, 결과 기록이 없는 쓰기 도구, 이름 없는 작업이 남은 run은 fence를 유지한다. 자동으로 이어가지 않고 `server_restarted` blocker로 이유를 표시한다. 이 blocker는 서버만 기록한다.
 
@@ -930,6 +944,7 @@
 - 닫기는 사유(`orchestrator_cancelled`·`goal_replaced`·`card_stopped`)를 `human_decision_closures`에 먼저 쓰고 workflow를 interrupt한다. 시작할 때 사유 행이 있는데 아직 대기 중인 workflow는 interrupt를 마저 하고, Goal pointer가 바뀐 세션의 대기는 `goal_replaced`로 닫는다. Goal 교체를 직접 알리는 hook은 두지 않았다. 응답 시 pointer가 다르면 그 요청을 닫고 `goal_superseded`로 거절하며, 보드·inbox 조회는 현재 Goal의 요청만 보여 준다. pointer를 바꾸는 쪽(C·F)은 `closeSuperseded(sessionId)`를 부를 수 있다.
 - 사용자가 보드에서 `human_decision` 카드를 취소하면 그 카드의 대기를 `card_stopped`로 닫는다. 닫힌 요청에 대한 답은 `request_closed`로 거절한다. 닫기는 답이 아니다.
 - 통합 inbox는 사이드바의 "판단 대기"다. 프로젝트의 모든 세션에서 현재 Goal의 미응답 요청을 오래된 순으로 보여 주고, 거기서 바로 답하거나 `card` 쿼리로 그 대화의 보드를 열어 카드를 표시한다. 응답은 대상 세션의 lease를 확인한다(다른 창이 쓰는 세션이면 423). 요청·응답·닫기는 `run-state` 세션 이벤트를 보내 보드와 inbox를 다시 읽게 한다.
+- (2026-12-04, 계획 055) "끊긴 실행은 사람에게 묻지 않고 이어 간다"로 `UncertainSideEffect`가 없어졌다.
 
 ### 칸반 오케스트레이터 루프와 카드 큐 (2026-10-18)
 
@@ -6365,6 +6380,9 @@
   않는다. 모델이나 작업 자체의 실패는 지금 사다리(다시 함, 기다렸다 다시 함, 계획 다시 짜기, 사람에게 묻기)를
   그대로 둔다. 큐 배달의 3번 한도는 없앤다. 버린 안: 사다리 전체를 진행 규칙으로 바꾸기, 카드는 그대로 두기.
   사용자: "바깥 원인만 새 규칙".
+- 카드 agent가 run을 남기기 전에 끊긴 배달도 같은 규칙이다 (2026-12-05, 계획 061). 첫 배달이 끊기면 다음
+  배달이 이어 가고, 다시 배달된 배달이 run을 남기지 못하고 또 끊기면 다음 배달은 agent를 부르지 않고 agent
+  실패(`not_started`)로 사다리에 들어간다. 059가 없앤 3번 한도가 막던 끝없는 재배달을 횟수 없이 막는다.
 - 사용자: "다시시도하면 그냥 수동얼럿을 매뉴얼하게 재시도하기 버튼을 관성적으로 누르는게 너무 불편하긴했어",
   "몇번째 재시도 이런정책으로 가져가면안될것같게 느껴져", "나만해도 무지성 재시작눌러서 좀 번별력이
   없는것같기도해".
@@ -6393,7 +6411,7 @@
     `UncertainSideEffect`)과 그 장부(`owner_rpc_operations`, `attempt_pending_tool_calls`)는 아직 그대로다.
     같은 호출이 두 곳에 적힌다. 뒤의 계획이 하나씩 이 바탕으로 옮기고 없앤다. 서브에이전트의 다시 시도 경고는
     계획 051에서 없앴다(2026-12-02). 메인 대화의 `uncertainRuns`는 계획 054에서 없앴다(2026-12-04). 카드의
-    `UncertainSideEffect`와 두 장부는 아직 그대로다.
+    `UncertainSideEffect`는 계획 055에서 없앴다(2026-12-04). 두 장부는 아직 그대로다.
 - 서버가 다시 뜨면 끊긴 서브에이전트를 서버가 이어 띄운다 (2026-12-02, 계획 050).
   - 대상은 이번 시작에서 끊긴 것으로 정리한 attempt 가운데 대화가 띄운 서브에이전트의 것이다. 작업은
     `resumable`로 두고 부모 대화에 알리지 않는다. 끝나지 않은 도구 호출이 있어도 `blocked`로 두지 않는다.
@@ -6441,14 +6459,101 @@
     작업(`owner_effect_uncertain`)을 이유로 거절하지 않는다. 확인 판(`uncertainRuns`), 그 API, 운영자 읽기
     복구를 읽던 코드도 없앴다. 재시작에 끊긴 Goal run은 결과를 알든 모르든 언제나 `retrying`으로 이어 간다.
   - 남은 거절: 같은 대화의 다른 run이 승인을 기다리면 새 요청을 `approval_pending`으로 받지 않는다. 쓴 run id를
-    다시 보내면 `run_id_conflict`다. 같은 대화에 이 서버 프로세스가 묶었는데 아직 run 행이 없는 run, 또는
+    다시 보내면 `run_id_conflict`다. 같은 대화에 이 서버 프로세스에서 시작 중인데 아직 run 행이 없는 run, 또는
     `running`인 run이 있으면 Goal run의 시작과 채팅 요청을 `run_in_progress`로 받지 않는다. 두 시작(사용자의
     요청과 자동 후속)이 겨룰 때 진 쪽이 사용자 글과 실행 기록을 남기지 않게 한다. 이전 프로세스가 묶고 run을
-    시작하지 못한 binding은 막지 않는다(binding의 `created_at`이 프로세스 시작 시각보다 앞선다). 새 Goal 요청은 같은 대화의 다른 run이 돌거나 승인을 기다리면
+    시작하지 못한 binding과, 이 프로세스에서 시작하다 끝난 binding은 막지 않는다. 시작 중인지는 서버 메모리의 '시작 중' 집합으로 안다. 시작이 거절·실패로 끝나면 곧바로, run이 돌면 그 출력이 끝날 때 빠진다. 새 Goal 요청은 같은 대화의 다른 run이 돌거나 승인을 기다리면
     `run_active`로 거절한다(`runIds`에 그 run). 새 Goal 요청을 낸 run 자신이 끝나지 않았으면 그 요청은 지금처럼
-    `rejected{run_outcome_uncertain}`으로 정산한다. 이것은 원장이 아니라 요청한 run의 상태를 보는 것이다.
+    `rejected{run_outcome_uncertain}`으로 정산한다. 이것은 원장이 아니라 요청한 run의 상태를 보는 것이다. (2026-12-05, 계획 064)
   - 원장 표(`owner_rpc_operations`)와 `workflow_uncertain_acknowledgements`, `owner_read_recoveries` 표는
-    남는다. 카드의 `fencedRun`이 원장을 읽는다. 표는 계획 056이 지운다.
+    남는다. 카드의 `fencedRun`이 원장을 읽는다. 표는 계획 056이 지운다. (`fencedRun`은 계획 055에서 없앴다.)
+- 카드의 결과 모르는 도구 실행 판단을 없앴다 (2026-12-04, 계획 055).
+  - 카드를 다시 배달할 때 앞 run이 결과 모르는 도구 호출을 남겼어도 묻지 않고 agent를 돌린다. 판단
+    `UncertainSideEffect`, 잡는 이유 `UncertainEffect`, 시도 결과 `Fenced`, 카드의 `fencedRun`과
+    `acknowledgeRun`이 없다. 판단 대기 함과 보드에 "결과를 알 수 없는 도구 실행"이 나오지 않는다.
+  - 카드의 새 thread(새 세대의 카드 작업, 카드·Goal·결과 검증, merge 해결)는 같은 대화에서 같은 카드·역할의
+    앞 thread에 남은 끊긴 호출 줄을 넘겨받는다. 역할은 subagent 이름의 접두(`card-<id>-g`,
+    `card-<id>-verify-`, `goal-verify-`, `outcome-<id>-verify-`, `goal-merge-`)로 가린다. 그래서 049의 알림이
+    새 thread의 첫 모델 단계에 간다.
+  - 저장된 `UncertainSideEffect` 판단은 migration이 답했든 안 했든 지운다(workflow 실행과 그 사실·닫기·후속
+    행). 앱은 그 종류를 더 읽지 못하고, 남은 대기는 답할 길도 닫을 길도 없다. 그 판단만 기다리던 카드는
+    `ready`로 돌아가 다음 배달이 이어 간다(이 판단의 `continue`와 같은 결과). 카드의 `UncertainEffect` 잡는
+    이유는 지우고, 아직 처리하지 않은 `Fenced` 시도는 시작하지 못한 agent 실패(`not_started`)로 읽는다.
+  - 원장, `attempt_pending_tool_calls`, `kanban_card_runs.acknowledged_at`의 쓰기와 표는 남는다(계획 056).
+- 결과 모르는 호출은 `run_tool_calls`에만 적는다 (2026-12-04, 계획 056).
+  - Goal run의 도구 장부(`workflow/tool-ledger.ts`)와 장부를 열지 못할 때의 거절 `goal_ledger_unavailable`이
+    없다. 서브에이전트는 도구 호출의 시작과 끝을 attempt의 heartbeat(`Running X` / `Finished X`)로만 남긴다.
+    Work Trace의 attempt에 `pendingToolCallIds`가 없다. 시도의 실패 단계는 heartbeat가 `Running `으로
+    시작하면 `tool`이다.
+  - migration이 표 `owner_rpc_operations`, `owner_read_recoveries`, `owner_read_recovery_revocations`,
+    `workflow_uncertain_acknowledgements`, `attempt_pending_tool_calls`와 열 `kanban_card_runs.acknowledged_at`,
+    `work_tasks.retry_requested_at`, `work_tasks.retry_confirm_uncertain`을 지운다. 그 행은 함께 버려진다.
+- 서버가 끊긴 명령 실행과 파일 쓰기·지우기를 확인해 알림에 적는다 (2026-12-04, 계획 057).
+  - 다음 run이 끊긴 호출을 알릴 때, 끝을 남기지 못한 호출마다 서버가 기록과 파일을 읽기만 해서 본 것을
+    적는다. 어떤 호출도 다시 실행하지 않는다. DB 표는 바뀌지 않고, 본 것은 알림 메시지에만 들어간다.
+  - 채팅 run의 `run_command`, `delegate_to_agent`, `run_skill`은 `background_tasks`의 행으로 확인한다. 행이
+    없으면 시작하지 않은 것이고(`run_skill`은 ts skill이 inline으로 돌 수 있어 모른다), 끝난 행은 그 결과,
+    재시작이 멈춘 행은 일부만 했을 수 있다고 적는다. 명령을 inline으로 돌리는 서브에이전트는 확인하지 않는다.
+  - `write_file`, `delete_file`, `write_outside_file`, `delete_outside_file`은 지금 파일의 sha256을 호출이
+    기대한 것과 쓰려던 것에 견준다. 경로는 그 도구와 같은 함수로 해석한다. "쓰려던 내용과 같다/옛 내용
+    그대로다"는 파일에서 본 것이지 호출이 성공했다는 뜻이 아니다. 숨긴 값 자리표시가 있는 쓰기는 디스크의
+    바이트가 인자와 달라 확인하지 않는다.
+  - `edit_file`은 파일이 옛 내용 그대로일 때만 그렇게 적는다. 편집과 확인할 수 없는 도구(MCP, 사용자 도구,
+    `run_code`, 원격 검색 등)는 "결과 모름" 그대로다.
+- 메인 대화와 Goal run이 바깥 원인으로 끊기면 서버가 다시 돌리고, 저장된 단계 수로 진행을 잰다
+  (2026-12-04, 계획 058).
+  - 바깥 원인은 run의 실패 code로 가른다(`runtime/shown-failure.ts`의 `cutFromOutside`): provider에 닿지
+    못함(`provider_unreachable`), 응답 중 끊김(`provider_interrupted`, subscription의 `ResponseInterrupted`와
+    `RequestOutcomeUnknown`에 새로 준 code), provider의 5xx(`provider_failed`), 요청 한도
+    (`provider_rate_limited`), 서버 재시작(`server_restarted`). 인증 실패, 할당량 소진, 반복 호출, 컨텍스트
+    초과, code 없는 실패, 사용자 취소는 지금처럼 멈춘다.
+  - `chat_runs`에 `saved_steps`(단계 끝의 저장마다 하나. 멈출 때의 부분 저장은 세지 않는다)와
+    `continues_cut`(서버가 끊긴 run을 이어 가려고 스스로 시작한 run. 053의 이어 가기 run도)을 둔다.
+  - run이 바깥 원인으로 끝나면, 그 run이 `continues_cut`이 아니거나 단계를 하나 이상 저장했을 때 서버가
+    durable 대기(`ProviderRetryWait`, `providerRetryLimits.initialDelayMs` 2초에 ±20% 흔들림)를 만든다.
+    대기가 끝나면 그 대화를 깨우고, 마지막 run이 아직 그 run이면 사용자 글 없이 오케스트레이터 메시지로
+    새 run을 시작한다(`InternalFollowup.cut`, 메시지는 "끊긴 답변 이어서 진행"으로 보인다). 끊긴 호출은
+    049의 알림이 따로 알린다. 서버는 어떤 호출도 다시 실행하지 않는다. 대기는 재시작을 넘어 남고, 다음
+    시작이 이어 기다린다.
+  - 대기는 시각이 지나도 끝나지 않고 재시도 run이 시작해 끝날 때 끝난다(2026-12-05). 대기 시각과 재시도
+    run의 시작 사이에 재시작해도 다음 시작이 재시도를 시작한다. 재시도 run의 시작이 잠시 거절되면
+    (`provider_unavailable`, `run_in_progress`) 같은 길이의 새 대기를 만든다. 그 밖의 거절(로그인 없음 등)은
+    대기를 끝내고 멈춘다. 시작하지 못한 재시도는 단계를 저장하지 못하므로 잠시 거절이 이어지는 동안은
+    계속 기다린다. 사용자의 새 글과 멈추기가 그 대기를 취소한다.
+  - 사용자가 새 글을 보내거나 멈추기를 누르면 대기를 취소하고 다시 돌리지 않는다.
+  - 재시작 길도 같은 규칙이다. `continues_cut`이고 단계를 하나도 저장하지 못한 run이 재시작에 끊기면 053의
+    이어 가기도, 054의 Goal `retrying`도 하지 않는다. Goal은 execution을 `stopped`(`run_failed`)로 둔다.
+    화면은 "재시작됨"(다시 보내기)을 보인다.
+  - `retrying`인 Goal은 run 없이 board로만 이어 가므로, 앞선 시작이 둔 `retrying`이 다음 시작까지 남아 있으면
+    그사이 Goal의 run이 단계를 하나도 저장하지 않고 이어 가기가 또 재시작에 끊긴 것이다. 그 시작은 이 Goal을
+    이어 가지 않고 execution을 `stopped`(`run_failed`)로 둔다(2026-12-05).
+  - Goal의 보내지 못한 요청 재시도(`model/unsent-retry.ts`, 같은 run 안에서 다시 보냄)와 24시간 한도,
+    한도에 닿으면 세우던 `external_dependency` blocker, 30분까지 두 배로 늘리던 대기를 없앴다. Goal run도 위의
+    길을 쓴다. provider가 다시 시도할 시각(retry-after)은 run의 실패에 실려 오지 않아 쓰지 않는다.
+  - 화면: 대기하는 동안 run state의 `providerRetry`(끊긴 run과 시각)가 있고, 채팅은 "공급자 연결 문제로
+    답변이 끊겼습니다. 그 시각에 다시 진행합니다"를 보인다(`RunNotice.retrying`). Goal 패널의 "N번째
+    재시도" 줄은 없앴다. 멈추면 지금의 실패 글을 보인다.
+- (2026-12-04, 계획 059) 서브에이전트와 카드도 바깥 원인으로 끊긴 실행을 진행이 있는 동안 다시 돌린다. 진행은
+  058과 같이 run이 저장한 단계 수다.
+  - 서브에이전트: 대화가 띄운 자식의 run이 바깥 원인으로 끝나면 실패 이유를 `ProviderUnavailable { code }`로
+    남기고, 그 attempt가 서버가 연 attempt가 아니거나 단계를 저장했으면 부모에게 알리지 않고 같은 task의 새
+    attempt를 연다. 새 attempt는 바로 `queued`로 적혀 재시작을 넘어 남고, 058과 같은 시간(2초 ±20%)을
+    기다린 뒤 돈다. 서버가 연 attempt인지는 그 run의 `continues_cut`이다. 서버가 연 attempt가 단계 없이 또
+    끊기면 실패로 부모에게 알린다. 재시작 뒤의 이어 가기도 같은 규칙이고, 이어 가지 않으면 부모에게
+    `interrupted`로 알린다. 보드 run의 자식은 보드가 정한다.
+  - 카드: 작업 에이전트가 바깥 원인으로 끊기고 run이 진행했으면 `CardFailure.CutOff { code }`로 끝나고,
+    `failureStreak`를 올리지 않고 같은 대기 뒤에 같은 카드를 다시 배달한다. 끊긴 run을 이어 가던 run이
+    단계 없이 또 끊기면 지금의 agent 실패로 사다리에 들어간다. 모델이나 작업 자체의 실패는 사다리 그대로다.
+    재시작 뒤 큐가 같은 시도를 다시 배달할 때도 같은 규칙이다(앞선 배달의 run이 진행하지 못했으면 사다리).
+  - 큐 배달 한도(`cardDeliveryLimit = 3`)를 없앴다. handler의 실패는 항목을 끝내므로 다시 배달하는 것은
+    충돌과 결과 기록 실패뿐이고, 충돌의 되풀이는 위의 진행 규칙과 사다리가 끝낸다. 읽지 못하는 payload의
+    dead-letter와 그 `DeadLettered` 보류, requeue는 남는다. 한도로 이미 dead-letter된 카드는 그대로 둔다.
+- (2026-12-05, 계획 063) 카드 검증자, Goal 검증자, 결과 검증자, Goal 충돌 해결자도 같은 규칙이다. 이들의 run이
+  바깥 원인으로 끊기고 진행했으면 같은 대기(2초 ±20%) 뒤 새 run으로 다시 돌린다. 끊긴 try를 이어 가던 run이
+  단계 없이 또 끊기면 지금의 결과(검증자는 NotFinished, 해결자는 실패)를 낸다. 판정을 기록한 뒤 끊긴 검증자는
+  다시 돌리지 않는다. 다시 돌리는 동안에는 카드 사다리, Goal의 VerifyFailed, outcome의 판정 없음, 충돌 해결
+  횟수에 세지 않는다. 재시작으로 끊긴 것은 호출자가 이미 처음부터 다시 돌린다. 대기 뒤 세션이 다른 Goal을
+  돌리거나 사람이 Work Trace에서 그 task를 멈추거나 지웠으면 다시 돌리지 않는다.
 
 ## 판단 대기 함이 승인을 기다리는 Plan을 보인다 (2026-11-29)
 

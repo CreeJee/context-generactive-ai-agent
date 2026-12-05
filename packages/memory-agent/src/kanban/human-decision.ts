@@ -50,7 +50,6 @@ export { DecisionAnswer, DecisionCloseReason, type DecisionInboxItem, type Human
 
 /** The kind's tag, as the card's history and pages name it. */
 export const decisionKindName = DecisionKind.match({
-  UncertainSideEffect: () => "UncertainSideEffect" as const,
   IntegrationConflict: () => "IntegrationConflict" as const,
   ImpactUnclear: () => "ImpactUnclear" as const,
   RetryExhausted: () => "RetryExhausted" as const,
@@ -67,7 +66,6 @@ export const goalDecisionCardId = "@goal";
 
 /** Whether a request kind is about one card or the whole Goal. */
 export const decisionSubject: (kind: DecisionKind) => "card" | "goal" = DecisionKind.match({
-  UncertainSideEffect: () => "card" as const,
   IntegrationConflict: () => "card" as const,
   ImpactUnclear: () => "card" as const,
   RetryExhausted: () => "card" as const,
@@ -78,7 +76,6 @@ export const decisionSubject: (kind: DecisionKind) => "card" | "goal" = Decision
 
 /** The answer's tag; it names the request kind the answer is for. */
 const decisionAnswerName = DecisionAnswer.match({
-  UncertainSideEffect: () => "UncertainSideEffect" as const,
   IntegrationConflict: () => "IntegrationConflict" as const,
   ImpactUnclear: () => "ImpactUnclear" as const,
   RetryExhausted: () => "RetryExhausted" as const,
@@ -89,11 +86,10 @@ const decisionAnswerName = DecisionAnswer.match({
 
 /**
  * Each choice and the card status it leads to; Goal-level choices move no card. The orchestrator
- * reads the answer itself for what to do next (for example `continue` and `retry` both make the
+ * reads the answer itself for what to do next (for example `wait` and `proceed` both make the
  * card ready again).
  */
 export const decisionChoices = {
-  UncertainSideEffect: { continue: "ready", retry: "ready", stop: "blocked" },
   IntegrationConflict: { resolved: "verify", rework: "ready", stop: "blocked" },
   ImpactUnclear: { continue: "ready", replace: "blocked", stop: "blocked" },
   RetryExhausted: { requeue: "ready", stop: "blocked" },
@@ -109,7 +105,6 @@ export const decisionChoices = {
 
 export const answeredCardStatus: (answer: DecisionAnswer) => CardStatus | null =
   DecisionAnswer.match({
-    UncertainSideEffect: ({ choice }) => decisionChoices.UncertainSideEffect[choice],
     IntegrationConflict: ({ choice }) => decisionChoices.IntegrationConflict[choice],
     ImpactUnclear: ({ choice }) => decisionChoices.ImpactUnclear[choice],
     RetryExhausted: ({ choice }) => decisionChoices.RetryExhausted[choice],
@@ -127,7 +122,6 @@ export const DecisionState = Data.taggedEnum<DecisionState>();
  * however its facts changed meanwhile.
  */
 export type DecisionOccasion = Data.TaggedEnum<{
-  UncertainSideEffect: { readonly runId: string; readonly attemptNo: number };
   IntegrationConflict: { readonly attemptNo: number; readonly answered: number };
   ImpactUnclear: { readonly fromVersion: number; readonly toVersion: number };
   RetryExhausted: { readonly attemptNo: number };
@@ -140,7 +134,6 @@ export const DecisionOccasion = Data.taggedEnum<DecisionOccasion>();
 /** The occasion's part of the request's identity, in the form stored requests already use. */
 const occasionKey = (occasion: DecisionOccasion) =>
   Match.valueTags(occasion, {
-    UncertainSideEffect: ({ runId, attemptNo }) => `uncertain_side_effect:${runId}:${attemptNo}`,
     IntegrationConflict: ({ attemptNo, answered }) =>
       `integration_conflict:${attemptNo}:${answered}`,
     ImpactUnclear: ({ fromVersion, toVersion }) => `impact_unclear:${fromVersion}:${toVersion}`,

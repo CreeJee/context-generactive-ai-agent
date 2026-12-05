@@ -1,12 +1,14 @@
 import {
   Clock,
   Context,
+  Data,
   DateTime,
   Effect,
   HashMap,
   HashSet,
   Iterable,
   Layer,
+  Match,
   Option,
   PubSub,
   Schema,
@@ -17,7 +19,6 @@ import { SqlClient, type SqlError } from "effect/sql";
 import { NodeCrypto } from "@effect/platform-node";
 import { boardCallWrites } from "../sessions/orchestrator-notifications.ts";
 import type { KanbanAttentionReason } from "./attention.ts";
-import { endedWithKnownEffectsSql } from "../workflow/run-bindings.ts";
 import { UserChange, UserChangeRequestStatus } from "../workflow/board-edit.ts";
 import { CardStatus } from "../workflow/card.ts";
 import { CardFailure, CardHoldReason } from "./failures.ts";
@@ -40,8 +41,6 @@ export const CardAttemptOutcome = Schema.TaggedUnion({
   },
   /** The agent or the card's worktree failed. */
   Failed: { failure: CardFailure },
-  /** An earlier run of the card may have had an effect nobody knows; nothing ran. */
-  Fenced: { runId: Schema.String },
   /** The session moved to another Goal instance before the item ran; nothing ran. */
   Superseded: {},
   /** The card left in_progress, or the orchestrator stopped the attempt. */
@@ -98,6 +97,21 @@ export interface CardAttempt extends CardAttemptKey {
   readonly handled: boolean;
 }
 
+/**
+ * How a card delivery that starts now follows the attempt's earlier one (decisions.md "끊긴 실행은
+ * 사람에게 묻지 않고 이어 간다"). Not a count: only whether the attempt was delivered before and
+ * whether that delivery left a run of its agent.
+ */
+export type CardDelivery = Data.TaggedEnum<{
+  /** The attempt's first delivery. */
+  First: {};
+  /** A delivery after the first one was cut off, or after a delivery again that left a run. */
+  Again: {};
+  /** A delivery again was cut off before it left a run of its agent: it got nowhere. */
+  Stalled: {};
+}>;
+export const CardDelivery = Data.taggedEnum<CardDelivery>();
+
 /** Where a card stands on its failure ladder and how its agent conversation is named. */
 export interface CardLadder {
   readonly failureStreak: number;
@@ -115,7 +129,7 @@ export interface CardLadder {
   readonly notes: readonly string[];
 }
 
-/** A card attempt whose queue item ran out of deliveries. */
+/** A card attempt whose queue item the queue dead-lettered. */
 export interface DeadLetteredAttempt extends CardAttemptKey {
   readonly itemId: string;
 }
@@ -181,13 +195,21 @@ const CardRow = Schema.Struct({
 });
 const GoalCardRow = Schema.Struct({ card_id: Schema.String, ...CardRow.fields });
 const NumberRow = Schema.Struct({ value: Schema.NullOr(Schema.Finite) });
+const CardRunRow = Schema.Struct({
+  run_id: Schema.String,
+  attempt_no: Schema.Int,
+  generation: Schema.NullOr(Schema.Int),
+});
+const DeliveryRow = Schema.Struct({
+  delivery: Schema.NullOr(Schema.Literals(["first", "again"])),
+  stored_run: Schema.NullOr(Schema.String),
+});
 const ChangeRequestRow = Schema.Struct({
   id: Schema.Int,
   card_id: Schema.String,
   change_json: Schema.fromJsonString(UserChange),
   status: UserChangeRequestStatus,
 });
-const RunRow = Schema.Struct({ run_id: Schema.String });
 const RequestRow = Schema.Struct({ request_id: Schema.String });
 const DeadRow = Schema.Struct({
   id: Schema.String,
@@ -451,17 +473,70 @@ const make = Effect.gen(function* () {
               AND attempt_no = ${key.attemptNo}`.pipe(Effect.mapError(failed("attempt"))),
       ),
 
-    /** Names an agent run a delivery started, before the agent can do anything. */
+    /**
+     * Names an agent run a delivery started, before the agent can do anything, with the
+     * generation of the agent conversation it runs in.
+     */
     registerRun: Effect.fn("CardAttempts.registerRun")(function* (
       key: CardAttemptKey,
+      generation: number,
       run: { readonly runId: string; readonly traceAttemptId: string | null },
     ) {
       const at = yield* now;
-      yield* sql`INSERT OR IGNORE INTO kanban_card_runs
-          (run_id, goal_instance_id, card_id, attempt_no, trace_attempt_id, acknowledged_at, created_at)
-          VALUES (${run.runId}, ${key.goalInstanceId}, ${key.cardId}, ${key.attemptNo},
-            ${run.traceAttemptId}, NULL, ${at})`.pipe(Effect.mapError(failed("run")));
+      yield* Effect.gen(function* () {
+        yield* sql`INSERT OR IGNORE INTO kanban_card_runs
+            (run_id, goal_instance_id, card_id, attempt_no, generation, trace_attempt_id,
+              created_at)
+            VALUES (${run.runId}, ${key.goalInstanceId}, ${key.cardId}, ${key.attemptNo},
+              ${generation}, ${run.traceAttemptId}, ${at})`;
+        // The delivery's own run, so the next delivery of the attempt sees whether it left one.
+        yield* sql`UPDATE kanban_card_attempts SET delivery_run_id = ${run.runId}, updated_at = ${at}
+            WHERE goal_instance_id = ${key.goalInstanceId} AND card_id = ${key.cardId}
+              AND attempt_no = ${key.attemptNo}`;
+      }).pipe(sql.withTransaction, Effect.mapError(failed("run")));
     }),
+
+    /**
+     * Records the delivery of an attempt that starts now and tells how it follows the attempt's
+     * earlier delivery. An item is delivered again after a crash, a failure to record its outcome
+     * or a storage failure, and each is told apart the same way. A delivery again that registered
+     * no run, or a run with no `chat_runs` row, left no run of its agent: one cut between
+     * registering its run and the run being recorded got nowhere either. A stalled delivery writes
+     * nothing; it ends the attempt without running the agent.
+     */
+    startDelivery: (key: CardAttemptKey) =>
+      Effect.gen(function* () {
+        const found = yield* sql`SELECT a.delivery, r.run_id AS stored_run
+            FROM kanban_card_attempts a LEFT JOIN chat_runs r ON r.run_id = a.delivery_run_id
+            WHERE a.goal_instance_id = ${key.goalInstanceId} AND a.card_id = ${key.cardId}
+              AND a.attempt_no = ${key.attemptNo}`.pipe(rows(DeliveryRow));
+        const row = found[0];
+        const delivery = Match.value(row?.delivery ?? null).pipe(
+          Match.when(Match.null, () => CardDelivery.First()),
+          Match.when("first", () => CardDelivery.Again()),
+          // After a delivery again, the next one goes on only when that one left a run.
+          Match.orElse(() =>
+            Option.match(Option.fromNullishOr(row?.stored_run), {
+              onNone: () => CardDelivery.Stalled(),
+              onSome: () => CardDelivery.Again(),
+            }),
+          ),
+        );
+        const mark = (value: "first" | "again") =>
+          Effect.flatMap(
+            now,
+            (at) => sql`UPDATE kanban_card_attempts
+                SET delivery = ${value}, delivery_run_id = NULL, updated_at = ${at}
+                WHERE goal_instance_id = ${key.goalInstanceId} AND card_id = ${key.cardId}
+                  AND attempt_no = ${key.attemptNo}`,
+          );
+        yield* CardDelivery.$match(delivery, {
+          First: () => mark("first"),
+          Again: () => mark("again"),
+          Stalled: () => Effect.void,
+        });
+        return delivery;
+      }).pipe(sql.withTransaction, Effect.mapError(failed("attempt"))),
 
     /** Whether the card ran before, so a new attempt continues instead of starting over. */
     hasRuns: (goalInstanceId: string, cardId: string) =>
@@ -473,21 +548,21 @@ const make = Effect.gen(function* () {
       ),
 
     /**
-     * A run of the card a new attempt must not continue past: it did not complete, and it may have
-     * left a pending or uncertain tool, or a write tool without a recorded result
-     * (`endedWithKnownEffectsSql`), or its Work Trace attempt requested a tool call that never settled.
-     * A run with no `chat_runs` row never reached the model. Acknowledged runs no longer fence.
+     * The agent run the card's latest delivery started, with the attempt it belongs to and the
+     * generation it ran in (null for a run registered before generations were kept).
      */
-    fencedRun: (goalInstanceId: string, cardId: string) =>
-      sql`SELECT k.run_id FROM kanban_card_runs k JOIN chat_runs r ON r.run_id = k.run_id
-          WHERE k.goal_instance_id = ${goalInstanceId} AND k.card_id = ${cardId}
-            AND k.acknowledged_at IS NULL AND r.status <> 'completed'
-            AND (NOT ${sql.literal(endedWithKnownEffectsSql("r"))}
-              OR EXISTS (SELECT 1 FROM attempt_pending_tool_calls p
-                WHERE p.attempt_id = k.trace_attempt_id))
-          ORDER BY k.created_at LIMIT 1`.pipe(
-        rows(RunRow),
-        Effect.map((found) => Option.map(Option.fromUndefinedOr(found[0]), (row) => row.run_id)),
+    lastRun: (goalInstanceId: string, cardId: string) =>
+      sql`SELECT run_id, attempt_no, generation FROM kanban_card_runs
+          WHERE goal_instance_id = ${goalInstanceId} AND card_id = ${cardId}
+          ORDER BY created_at DESC, rowid DESC LIMIT 1`.pipe(
+        rows(CardRunRow),
+        Effect.map((found) =>
+          Option.map(Option.fromNullishOr(found[0]), (row) => ({
+            runId: row.run_id,
+            attemptNo: row.attempt_no,
+            generation: row.generation,
+          })),
+        ),
         Effect.mapError(failed("run")),
       ),
 
@@ -513,15 +588,6 @@ const make = Effect.gen(function* () {
         Effect.mapError(failed("decision")),
       );
     }),
-
-    /** A person decided past a fenced run; later attempts may continue the card. */
-    acknowledgeRun: (runId: string) =>
-      Effect.flatMap(now, (at) =>
-        sql`UPDATE kanban_card_runs SET acknowledged_at = ${at}
-            WHERE run_id = ${runId} AND acknowledged_at IS NULL`.pipe(
-          Effect.mapError(failed("run")),
-        ),
-      ),
 
     ladder,
 
@@ -565,10 +631,14 @@ const make = Effect.gen(function* () {
       return next;
     }),
 
-    /** Hands a requeued attempt back to the orchestrator once its new outcome is recorded. */
+    /**
+     * Hands a requeued attempt back to the orchestrator once its new outcome is recorded. A person
+     * put it back, so its deliveries start again from the first.
+     */
     reopen: Effect.fn("CardAttempts.reopen")(function* (key: CardAttemptKey) {
       const at = yield* now;
-      yield* sql`UPDATE kanban_card_attempts SET handled = 0, outcome_json = NULL, updated_at = ${at}
+      yield* sql`UPDATE kanban_card_attempts SET handled = 0, outcome_json = NULL,
+          delivery = NULL, delivery_run_id = NULL, updated_at = ${at}
           WHERE goal_instance_id = ${key.goalInstanceId} AND card_id = ${key.cardId}
             AND attempt_no = ${key.attemptNo}`.pipe(Effect.mapError(failed("attempt")));
     }),

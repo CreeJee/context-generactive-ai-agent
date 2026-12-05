@@ -1,0 +1,260 @@
+import { Effect, HashMap, MutableHashMap, Option, Schema } from "effect";
+import { AiError } from "effect/ai";
+import type { ScriptedInvocation, ScriptedTurn } from "memory-agent/testing";
+import { expect } from "vite-plus/test";
+import { messageText } from "../../src/agent/compaction.ts";
+import {
+  CardAgentOutcome,
+  CardVerdict,
+  CardVerifier,
+  GoalConflictResolver,
+} from "../../src/kanban/card-agent.ts";
+import { boardRunId } from "../../src/kanban/board-run.ts";
+import { CardFailure, VerdictFailure } from "../../src/kanban/failures.ts";
+import { card, goalInput } from "../../src/testing/kanban.ts";
+import type { PlanStep } from "../../src/workflow/contracts.ts";
+import { Workflows } from "../../src/workflow/workflow.ts";
+import { selectTestModel } from "../support/provider.ts";
+import { sqlAll } from "../support/sql.ts";
+import { testAgent } from "../support/test-env.ts";
+import { current, freshProject, heldDefaultTurn } from "./agent-env.ts";
+
+const outage: ScriptedTurn = {
+  failWith: AiError.InternalProviderError.make({ description: "503" }),
+};
+const loginLost: ScriptedTurn = {
+  failWith: AiError.AuthenticationError.make({ kind: "ExpiredKey" }),
+};
+const listed: ScriptedTurn = {
+  toolCalls: [{ id: "call-list", name: "list_files", arguments: '{"path":"."}' }],
+};
+const verdictCall: ScriptedTurn = {
+  toolCalls: [
+    {
+      id: "call-verdict",
+      name: "record_card_verdict",
+      arguments: '{"passed":true,"evidence":["checked"]}',
+    },
+  ],
+};
+const answered: ScriptedTurn = { text: "checked" };
+
+/**
+ * What a verifier or resolver does at each request, by the script its message names. Each try is a
+ * new agent and thread, so requests are counted by script, not by thread.
+ */
+const scripts = HashMap.fromIterable<string, ReadonlyArray<ScriptedTurn>>(
+  Object.entries({
+    "Do v-outage-pass": [outage, verdictCall, answered],
+    "Do v-all-down": [outage],
+    "Do v-progress": [outage, listed, outage, verdictCall, answered],
+    "Do v-login": [loginLost, answered],
+    "Do v-recorded": [verdictCall, outage],
+    "Do v-goal-moved": [outage, verdictCall, answered],
+    "Do r-outage-answer": [outage, answered],
+    "Do r-all-down": [outage],
+  }),
+);
+
+const asked = MutableHashMap.empty<string, number>();
+const userText = (invocation: ScriptedInvocation) =>
+  invocation.history
+    .filter((message) => message.role === "user")
+    .map(messageText)
+    .join("\n");
+const responder = (invocation: ScriptedInvocation) => {
+  const text = userText(invocation);
+  const script = Option.fromNullishOr(
+    Array.from(HashMap.entries(scripts)).find(([key]) => text.includes(key)),
+  );
+  return Option.match(script, {
+    onNone: () => heldDefaultTurn(invocation),
+    onSome: ([key, turns]) => {
+      const index = Option.getOrElse(MutableHashMap.get(asked, key), () => 0);
+      MutableHashMap.set(asked, key, index + 1);
+      return Effect.succeed(turns[Math.min(index, turns.length - 1)] ?? answered);
+    },
+  });
+};
+
+const planStep = (id: string): PlanStep => ({ ...card(id), status: "in_progress", evidence: [] });
+
+const RunRow = Schema.Struct({
+  continues_cut: Schema.NullOr(Schema.Finite),
+  saved_steps: Schema.NullOr(Schema.Finite),
+});
+/** The runs of the board's tasks under `prefix`, oldest first, with their marks. */
+const runsUnder = (prefix: string) =>
+  Effect.flatMap(
+    sqlAll(
+      `SELECT r.continues_cut, r.saved_steps
+       FROM agent_run_attempts a JOIN work_tasks t ON t.id = a.task_id
+       LEFT JOIN chat_runs r ON r.run_id = a.chat_run_id
+       WHERE t.parent_run_id LIKE ? ORDER BY a.created_at, a.attempt_number`,
+      `${prefix}:%`,
+    ),
+    Schema.decodeUnknownEffect(Schema.Array(RunRow)),
+  );
+
+/** A project of its own with a session running a Goal. */
+const goalSession = Effect.gen(function* () {
+  yield* current(selectTestModel());
+  const { project, sessionId } = yield* freshProject("full");
+  return yield* current(
+    Effect.gen(function* () {
+      const workflows = yield* Workflows;
+      yield* workflows.move(sessionId, "goal");
+      yield* workflows.updateGoal(sessionId, goalInput);
+      const state = yield* workflows.get(sessionId);
+      return {
+        project,
+        sessionId,
+        goal: Option.getOrThrow(Option.fromNullishOr(state.goal)),
+        goalInstanceId: Option.getOrThrow(
+          Option.fromNullishOr(yield* workflows.goalInstanceId(sessionId)),
+        ),
+      };
+    }),
+  );
+});
+
+/** One card verification of the card `id`, and the runs it started. */
+const verification = Effect.fnUntraced(function* (id: string, goalInstanceId?: string) {
+  const session = yield* goalSession;
+  const verifiedFor = goalInstanceId ?? session.goalInstanceId;
+  const verdict = yield* current(
+    Effect.flatMap(CardVerifier, (verifier) =>
+      verifier.verify({
+        sessionId: session.sessionId,
+        projectId: session.project.id,
+        goalInstanceId: verifiedFor,
+        card: planStep(id),
+        worktree: { toolRoot: session.project.root, deniedRoots: [] },
+        report: "done",
+      }),
+    ),
+  );
+  return { verdict, runs: yield* runsUnder(boardRunId(verifiedFor, id, "verify")) };
+});
+
+/** One conflict resolution whose Goal names the script `key`, and the runs it started. */
+const resolution = Effect.fnUntraced(function* (key: string) {
+  const session = yield* goalSession;
+  const outcome = yield* current(
+    Effect.flatMap(GoalConflictResolver, (resolver) =>
+      resolver.resolve({
+        sessionId: session.sessionId,
+        projectId: session.project.id,
+        goalInstanceId: session.goalInstanceId,
+        goal: { ...session.goal, statement: `Do ${key}` },
+        targetBranch: "main",
+        files: ["a.txt"],
+        checkout: { toolRoot: session.project.root, deniedRoots: [] },
+        notes: [],
+      }),
+    ),
+  );
+  return {
+    outcome,
+    runs: yield* runsUnder(boardRunId(session.goalInstanceId, "goal", "merge")),
+  };
+});
+
+const passed = CardVerdict.Passed({ evidence: ["checked"] });
+const notFinished = CardVerdict.Failed({ failure: VerdictFailure.cases.NotFinished.make({}) });
+
+testAgent({ testProvider: { responder } })("verifier and resolver cut from outside", (it) => {
+  it.effect(
+    "a verifier cut off from outside runs again and its verdict counts",
+    () =>
+      Effect.gen(function* () {
+        const { verdict, runs } = yield* verification("v-outage-pass");
+        expect(verdict).toEqual(passed);
+        expect(runs.map((run) => run.continues_cut)).toEqual([0, 1]);
+      }),
+    20_000,
+  );
+
+  it.effect(
+    "a verifier cut off again without saving a step is not finished",
+    () =>
+      Effect.gen(function* () {
+        const { verdict, runs } = yield* verification("v-all-down");
+        expect(verdict).toEqual(notFinished);
+        expect(runs).toEqual([
+          { continues_cut: 0, saved_steps: 0 },
+          { continues_cut: 1, saved_steps: 0 },
+        ]);
+      }),
+    20_000,
+  );
+
+  it.effect(
+    "a verifier that saved a step before it was cut again runs again",
+    () =>
+      Effect.gen(function* () {
+        const { verdict, runs } = yield* verification("v-progress");
+        expect(verdict).toEqual(passed);
+        expect(runs).toMatchObject([
+          { continues_cut: 0, saved_steps: 0 },
+          { continues_cut: 1, saved_steps: 1 },
+          { continues_cut: 1 },
+        ]);
+      }),
+    20_000,
+  );
+
+  it.effect("a verifier stopped by a failure the user has to fix does not run again", () =>
+    Effect.gen(function* () {
+      const { verdict, runs } = yield* verification("v-login");
+      expect(verdict).toEqual(notFinished);
+      expect(runs).toHaveLength(1);
+    }),
+  );
+
+  it.effect("a verifier cut off after it recorded its verdict keeps it", () =>
+    Effect.gen(function* () {
+      const { verdict, runs } = yield* verification("v-recorded");
+      expect(verdict).toEqual(passed);
+      expect(runs).toHaveLength(1);
+    }),
+  );
+
+  it.effect(
+    "a verifier of a Goal the session no longer runs is not run again",
+    () =>
+      Effect.gen(function* () {
+        const { verdict, runs } = yield* verification("v-goal-moved", "another-goal");
+        expect(verdict).toEqual(notFinished);
+        expect(runs).toHaveLength(1);
+      }),
+    20_000,
+  );
+
+  it.effect(
+    "a conflict resolver cut off from outside runs again",
+    () =>
+      Effect.gen(function* () {
+        const { outcome, runs } = yield* resolution("r-outage-answer");
+        expect(outcome).toEqual(CardAgentOutcome.Finished({ report: "checked" }));
+        expect(runs.map((run) => run.continues_cut)).toEqual([0, 1]);
+      }),
+    20_000,
+  );
+
+  it.effect(
+    "a conflict resolver cut off again without saving a step fails",
+    () =>
+      Effect.gen(function* () {
+        const { outcome, runs } = yield* resolution("r-all-down");
+        expect(outcome).toEqual(
+          CardAgentOutcome.Failed({ failure: CardFailure.cases.Agent.make({ code: "failed" }) }),
+        );
+        expect(runs).toEqual([
+          { continues_cut: 0, saved_steps: 0 },
+          { continues_cut: 1, saved_steps: 0 },
+        ]);
+      }),
+    20_000,
+  );
+});
