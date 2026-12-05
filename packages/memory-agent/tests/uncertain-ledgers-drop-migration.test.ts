@@ -103,6 +103,7 @@ it.effect(
           goal_instance_id: "g",
           card_id: "c1",
           attempt_no: 1,
+          generation: null,
           trace_attempt_id: "attempt",
           created_at: 2,
         },

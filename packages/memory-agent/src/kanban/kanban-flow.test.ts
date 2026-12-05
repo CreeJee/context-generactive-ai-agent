@@ -781,6 +781,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             yield* chatRun("run-0", "failed");
             yield* (yield* CardAttempts).registerRun(
               { goalInstanceId: goalU.goalInstanceId, cardId: "u", attemptNo: 1 },
+              1,
               { runId: "run-0", traceAttemptId: null },
             );
             yield* orchestrator.start(goalU.sessionId);

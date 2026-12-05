@@ -195,7 +195,11 @@ const CardRow = Schema.Struct({
 });
 const GoalCardRow = Schema.Struct({ card_id: Schema.String, ...CardRow.fields });
 const NumberRow = Schema.Struct({ value: Schema.NullOr(Schema.Finite) });
-const CardRunRow = Schema.Struct({ run_id: Schema.String, attempt_no: Schema.Int });
+const CardRunRow = Schema.Struct({
+  run_id: Schema.String,
+  attempt_no: Schema.Int,
+  generation: Schema.NullOr(Schema.Int),
+});
 const DeliveryRow = Schema.Struct({
   delivery: Schema.NullOr(Schema.Literals(["first", "again"])),
   stored_run: Schema.NullOr(Schema.String),
@@ -469,17 +473,22 @@ const make = Effect.gen(function* () {
               AND attempt_no = ${key.attemptNo}`.pipe(Effect.mapError(failed("attempt"))),
       ),
 
-    /** Names an agent run a delivery started, before the agent can do anything. */
+    /**
+     * Names an agent run a delivery started, before the agent can do anything, with the
+     * generation of the agent conversation it runs in.
+     */
     registerRun: Effect.fn("CardAttempts.registerRun")(function* (
       key: CardAttemptKey,
+      generation: number,
       run: { readonly runId: string; readonly traceAttemptId: string | null },
     ) {
       const at = yield* now;
       yield* Effect.gen(function* () {
         yield* sql`INSERT OR IGNORE INTO kanban_card_runs
-            (run_id, goal_instance_id, card_id, attempt_no, trace_attempt_id, created_at)
+            (run_id, goal_instance_id, card_id, attempt_no, generation, trace_attempt_id,
+              created_at)
             VALUES (${run.runId}, ${key.goalInstanceId}, ${key.cardId}, ${key.attemptNo},
-              ${run.traceAttemptId}, ${at})`;
+              ${generation}, ${run.traceAttemptId}, ${at})`;
         // The delivery's own run, so the next delivery of the attempt sees whether it left one.
         yield* sql`UPDATE kanban_card_attempts SET delivery_run_id = ${run.runId}, updated_at = ${at}
             WHERE goal_instance_id = ${key.goalInstanceId} AND card_id = ${key.cardId}
@@ -538,9 +547,12 @@ const make = Effect.gen(function* () {
         Effect.mapError(failed("run")),
       ),
 
-    /** The agent run the card's latest delivery started, with the attempt it belongs to. */
+    /**
+     * The agent run the card's latest delivery started, with the attempt it belongs to and the
+     * generation it ran in (null for a run registered before generations were kept).
+     */
     lastRun: (goalInstanceId: string, cardId: string) =>
-      sql`SELECT run_id, attempt_no FROM kanban_card_runs
+      sql`SELECT run_id, attempt_no, generation FROM kanban_card_runs
           WHERE goal_instance_id = ${goalInstanceId} AND card_id = ${cardId}
           ORDER BY created_at DESC, rowid DESC LIMIT 1`.pipe(
         rows(CardRunRow),
@@ -548,6 +560,7 @@ const make = Effect.gen(function* () {
           Option.map(Option.fromNullishOr(found[0]), (row) => ({
             runId: row.run_id,
             attemptNo: row.attempt_no,
+            generation: row.generation,
           })),
         ),
         Effect.mapError(failed("run")),

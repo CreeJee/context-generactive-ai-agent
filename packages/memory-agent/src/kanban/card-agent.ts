@@ -30,9 +30,14 @@ export interface CardAgentRun {
   readonly continuation: boolean;
   /**
    * The agent run the card's latest delivery started. `redelivered`: it was this attempt's own
-   * earlier delivery, which a restart cut off.
+   * earlier delivery, which a restart cut off. `sameGeneration`: it ran in this delivery's agent
+   * conversation; a new generation starts a new conversation, which does not go on with it.
    */
-  readonly previousRun: Option.Option<{ readonly runId: string; readonly redelivered: boolean }>;
+  readonly previousRun: Option.Option<{
+    readonly runId: string;
+    readonly redelivered: boolean;
+    readonly sameGeneration: boolean;
+  }>;
   /** Changes the orchestrator applied to the card since its last run, for the agent to follow. */
   readonly notes: readonly string[];
   /** Names a new agent conversation; it changes when the card is reassigned. */

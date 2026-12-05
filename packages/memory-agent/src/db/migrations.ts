@@ -1308,6 +1308,13 @@ export const cardDeliveryMigration = `
   ALTER TABLE kanban_card_attempts ADD COLUMN delivery_run_id TEXT;
 `;
 
+export const cardRunGenerationMigration = `
+  -- A card run goes on with a cut run only in the same agent conversation: a new generation
+  -- starts a new one (decisions.md "끊긴 실행은 사람에게 묻지 않고 이어 간다", plan 065).
+  -- NULL for runs registered before this column: read as another generation.
+  ALTER TABLE kanban_card_runs ADD COLUMN generation INTEGER;
+`;
+
 /**
  * Ordered schema steps. `PRAGMA user_version` records how many have been applied.
  * Append new steps; never edit an applied one.
@@ -3641,6 +3648,7 @@ export const migrations: readonly string[] = [
   uncertainLedgersDropMigration,
   runProgressMigration,
   cardDeliveryMigration,
+  cardRunGenerationMigration,
 ];
 
 /** One of the two startup migrations that may rebuild a referenced table with FK checks suspended;

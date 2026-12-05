@@ -386,19 +386,26 @@ const make = Effect.gen(function* () {
           Effect.gen(function* () {
             const previous = yield* Option.match(run.previousRun, {
               onNone: () =>
-                Effect.succeed(Option.none<{ stored: StoredRun; redelivered: boolean }>()),
-              onSome: ({ runId, redelivered }) =>
+                Effect.succeed(
+                  Option.none<{
+                    stored: StoredRun;
+                    redelivered: boolean;
+                    sameGeneration: boolean;
+                  }>(),
+                ),
+              onSome: ({ runId, redelivered, sameGeneration }) =>
                 Effect.map(
                   runStore.run(runId),
-                  Option.map((stored) => ({ stored, redelivered })),
+                  Option.map((stored) => ({ stored, redelivered, sameGeneration })),
                 ),
             });
             // A restart cut this attempt's earlier delivery off. One that went on with a cut run
-            // and saved no step is not run again: the card climbs its ladder.
+            // in this conversation and saved no step is not run again: the card climbs its ladder.
             if (
               Option.exists(
                 previous,
-                ({ stored, redelivered }) => redelivered && !madeProgress(stored),
+                ({ stored, redelivered, sameGeneration }) =>
+                  sameGeneration && redelivered && !madeProgress(stored),
               )
             )
               return failed("failed");
@@ -437,10 +444,12 @@ const make = Effect.gen(function* () {
                 instructions: cardInstructions,
                 // A new generation's thread tells the calls the card's earlier ones were cut with.
                 role: { prefix: `card-${run.card.id}-g`, rest: /^\d+$/u },
-                // It goes on with a run a restart or a failure on the way cut off.
+                // It goes on with a run a restart or a failure on the way cut off, only in the same
+                // conversation: a new generation's first run starts a new one.
                 continuesCut: Option.exists(
                   previous,
-                  ({ stored, redelivered }) => redelivered || cutOutside(stored),
+                  ({ stored, redelivered, sameGeneration }) =>
+                    sameGeneration && (redelivered || cutOutside(stored)),
                 ),
               },
               (handle) =>
