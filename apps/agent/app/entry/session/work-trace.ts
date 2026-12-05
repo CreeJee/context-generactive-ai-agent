@@ -94,6 +94,10 @@ const exactSteps = {
     message: "하위 에이전트 취소",
     comment: "Step of a task in Work Trace",
   }),
+  "Subagent stopped by the user": msg({
+    message: "사용자가 멈춤",
+    comment: "Step of a task in Work Trace: the user's stop of the chat stopped this subagent",
+  }),
   "Subagent failed": msg({
     message: "하위 에이전트 실패",
     comment: "Step of a task in Work Trace",
