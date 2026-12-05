@@ -189,11 +189,15 @@ const deliver = Effect.fnUntraced(function* (payload: CardRunPayload) {
     return CardAttemptOutcome.cases.Stopped.make({ cardStatus: card?.status ?? null });
   const delivery = yield* attempts.startDelivery(key);
   const continuation = yield* attempts.hasRuns(payload.goalInstanceId, payload.cardId);
+  const { generation } = yield* attempts.ladder(payload.goalInstanceId, payload.cardId);
   const previousRun = Option.map(
     yield* attempts.lastRun(payload.goalInstanceId, payload.cardId),
-    ({ runId, attemptNo }) => ({ runId, redelivered: attemptNo === payload.attemptNo }),
+    ({ runId, attemptNo, generation: ran }) => ({
+      runId,
+      redelivered: attemptNo === payload.attemptNo,
+      sameGeneration: ran === generation,
+    }),
   );
-  const { generation } = yield* attempts.ladder(payload.goalInstanceId, payload.cardId);
   const cardRef = {
     projectRoot: goal.value.projectRoot,
     goalInstanceId: payload.goalInstanceId,
@@ -218,7 +222,7 @@ const deliver = Effect.fnUntraced(function* (payload: CardRunPayload) {
           previousRun,
           notes: payload.notes,
           generation,
-          register: (run) => attempts.registerRun(key, run),
+          register: (run) => attempts.registerRun(key, generation, run),
         }),
       );
       // The agent lives in the service's FiberMap; this delivery ending early stops it too.

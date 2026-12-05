@@ -1,4 +1,4 @@
-import { Deferred, Effect, Layer, Queue, Ref, Scope } from "effect";
+import { Deferred, Effect, Layer, Option, Queue, Ref, Scope } from "effect";
 import { expect } from "vite-plus/test";
 import { layer } from "@effect/vitest";
 import { KanbanSettings } from "../config/kanban-settings.ts";
@@ -14,8 +14,10 @@ import {
   scriptedAgent,
   type KanbanFixture,
 } from "../testing/kanban.ts";
+import { executionSubjects } from "../workflow/execution-subjects.ts";
 import { CardAgentOutcome, type CardAgentRun } from "./card-agent.ts";
-import { CardAttemptOutcome } from "./card-attempts.ts";
+import { CardAttemptOutcome, CardAttempts } from "./card-attempts.ts";
+import { CardAttemptExecution } from "./card-queue.ts";
 
 type Owner = Layer.Success<ReturnType<typeof kanbanOwner>>;
 
@@ -116,6 +118,68 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
       );
       expect(outcome).toEqual(CardAttemptOutcome.cases.Superseded.make({}));
       expect(yield* Ref.get(ran)).toEqual(["a"]);
+    }),
+  );
+
+  it.effect("tells a card's agent whether the latest run is of its own generation", () =>
+    Effect.gen(function* () {
+      const fixture = yield* kanbanFixture;
+      const told = yield* Queue.unbounded<{
+        readonly attemptNo: number;
+        readonly previousRun: CardAgentRun["previousRun"];
+      }>();
+      const run = yield* openOwner(
+        fixture,
+        (agent) =>
+          Effect.gen(function* () {
+            yield* agent.register({ runId: `run-${agent.attemptNo}`, traceAttemptId: null });
+            yield* Queue.offer(told, {
+              attemptNo: agent.attemptNo,
+              previousRun: agent.previousRun,
+            });
+            return finished;
+          }).pipe(Effect.orDie),
+        yield* Effect.scope,
+      );
+      yield* run(
+        Effect.gen(function* () {
+          const board = yield* executingBoard(fixture, [card("a")]);
+          const attempts = yield* CardAttempts;
+          const first = yield* assignCard(board, "a");
+          yield* attemptOutcome(first);
+          expect(yield* Queue.take(told)).toEqual({ attemptNo: 1, previousRun: Option.none() });
+          // The card's next attempt is delivered as the orchestrator delivers it, still in progress.
+          const deliverNext = Effect.gen(function* () {
+            const payload = {
+              ...first,
+              attemptNo: yield* attempts.nextAttemptNo(board.goalInstanceId, "a"),
+            };
+            yield* attempts.open(payload);
+            yield* (yield* executionSubjects).record(
+              yield* CardAttemptExecution.executionId(payload),
+              { sessionId: board.sessionId, runId: null },
+            );
+            yield* CardAttemptExecution.execute(payload, { discard: true });
+            yield* attemptOutcome(payload);
+            return yield* Queue.take(told);
+          });
+
+          // Reassigned: the next attempt runs in a new conversation.
+          yield* attempts.updateLadder(board.goalInstanceId, "a", (ladder) => ({
+            ...ladder,
+            generation: ladder.generation + 1,
+          }));
+          expect(yield* deliverNext).toEqual({
+            attemptNo: 2,
+            previousRun: Option.some({ runId: "run-1", redelivered: false, sameGeneration: false }),
+          });
+          // The attempt after it stays in that conversation.
+          expect(yield* deliverNext).toEqual({
+            attemptNo: 3,
+            previousRun: Option.some({ runId: "run-2", redelivered: false, sameGeneration: true }),
+          });
+        }),
+      );
     }),
   );
 });

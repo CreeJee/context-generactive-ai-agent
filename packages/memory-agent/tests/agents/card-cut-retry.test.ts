@@ -64,7 +64,7 @@ const deliveries = Effect.fnUntraced(function* (id: string) {
   const { project, sessionId } = yield* freshProject("full");
   const agent = yield* current(CardAgent);
   const registered: Array<string> = [];
-  const deliver = (attemptNo: number, previousRun: CardAgentRun["previousRun"]) =>
+  const deliver = (attemptNo: number, previousRun: CardAgentRun["previousRun"], generation = 1) =>
     agent.run({
       sessionId,
       projectId: project.id,
@@ -75,7 +75,7 @@ const deliveries = Effect.fnUntraced(function* (id: string) {
       continuation: Option.isSome(previousRun),
       previousRun,
       notes: [],
-      generation: 1,
+      generation,
       register: ({ runId }) => Effect.sync(() => registered.push(runId)),
     });
   /** The run the latest delivery started, with its marks. */
@@ -103,9 +103,12 @@ testAgent({ testProvider: { responder } })("card agent cut from outside", (it) =
       expect(yield* deliver(1, Option.none())).toEqual(cutOff);
       const first = yield* lastRun;
       expect(first.marks).toEqual({ continues_cut: 0, saved_steps: 0 });
-      expect(yield* deliver(2, Option.some({ runId: first.runId, redelivered: false }))).toEqual(
-        agentFailed,
-      );
+      expect(
+        yield* deliver(
+          2,
+          Option.some({ runId: first.runId, redelivered: false, sameGeneration: true }),
+        ),
+      ).toEqual(agentFailed);
       expect((yield* lastRun).marks).toEqual({ continues_cut: 1, saved_steps: 0 });
     }),
   );
@@ -115,9 +118,12 @@ testAgent({ testProvider: { responder } })("card agent cut from outside", (it) =
       const { deliver, lastRun } = yield* deliveries("outage-progress");
       expect(yield* deliver(1, Option.none())).toEqual(cutOff);
       const first = yield* lastRun;
-      expect(yield* deliver(2, Option.some({ runId: first.runId, redelivered: false }))).toEqual(
-        cutOff,
-      );
+      expect(
+        yield* deliver(
+          2,
+          Option.some({ runId: first.runId, redelivered: false, sameGeneration: true }),
+        ),
+      ).toEqual(cutOff);
       expect((yield* lastRun).marks).toEqual({ continues_cut: 1, saved_steps: 1 });
     }),
   );
@@ -144,9 +150,12 @@ testAgent({ testProvider: { responder } })("card agent cut from outside", (it) =
           first.runId,
         );
         const before = provider!.invocations.length;
-        expect(yield* deliver(1, Option.some({ runId: first.runId, redelivered: true }))).toEqual(
-          agentFailed,
-        );
+        expect(
+          yield* deliver(
+            1,
+            Option.some({ runId: first.runId, redelivered: true, sameGeneration: true }),
+          ),
+        ).toEqual(agentFailed);
         expect(provider!.invocations.length).toBe(before);
       }),
   );
@@ -162,9 +171,29 @@ testAgent({ testProvider: { responder } })("card agent cut from outside", (it) =
         first.runId,
       );
       expect(
-        yield* deliver(1, Option.some({ runId: first.runId, redelivered: true })),
+        yield* deliver(
+          1,
+          Option.some({ runId: first.runId, redelivered: true, sameGeneration: true }),
+        ),
       ).toMatchObject({ _tag: "Finished" });
       expect((yield* lastRun).marks).toMatchObject({ continues_cut: 1 });
+    }),
+  );
+
+  it.effect("a new generation's first run is not marked as going on with a cut run", () =>
+    Effect.gen(function* () {
+      const { deliver, lastRun } = yield* deliveries("outage-twice");
+      expect(yield* deliver(1, Option.none(), 1)).toEqual(cutOff);
+      const first = yield* lastRun;
+      // The card was reassigned: its next run starts a new conversation, cut at its first step.
+      expect(
+        yield* deliver(
+          2,
+          Option.some({ runId: first.runId, redelivered: false, sameGeneration: false }),
+          2,
+        ),
+      ).toEqual(cutOff);
+      expect((yield* lastRun).marks).toEqual({ continues_cut: 0, saved_steps: 0 });
     }),
   );
 });
