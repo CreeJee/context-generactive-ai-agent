@@ -125,8 +125,8 @@ const scriptRefused = (code: string, detail: string) =>
 /**
  * Whether a run_command script runs without anyone being asked: it only looks, so it changes
  * nothing. The script is read as POSIX sh, which a Windows host does not run, so nothing runs
- * unasked there (`looksOnlyOn`). The project's permission mode is not read: a script that only looks is not asked
- * about in any of them. A mode that asks about every command decides here.
+ * unasked there (`looksOnlyOn`). The project's permission mode is not read: a script that only
+ * looks is not asked about in any of them. A mode that asks about every command decides here.
  */
 export const runsUnasked: {
   (script: string): (project: Fenced<Project>) => boolean;
