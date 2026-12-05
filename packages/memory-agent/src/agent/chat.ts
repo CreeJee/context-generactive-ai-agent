@@ -816,6 +816,29 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
       );
       return due && !(yield* workTrace.parentNotificationsHeld(sessionId));
     });
+  /**
+   * When `last`, the conversation's newest run, failed and nothing runs it again, the time it ended:
+   * a notification or a board call that came after it starts a run, as after a finished run. None
+   * while a retry of it waits, and while one it should get is not stored yet: the retry run goes
+   * first and tells what waits. A wait that cannot be read counts as one.
+   */
+  const afterFailedTurn = (sessionId: string, last: StoredRun) =>
+    Effect.gen(function* () {
+      if (last.status !== "failed" || cutByRestart(last) || last.finishedAt === null)
+        return Option.none<string>();
+      const waiting = (yield* providerRetries.pending(sessionId)).some(
+        (wait) => wait.runId === last.runId,
+      );
+      const unstored =
+        retriedAfter(last) && (yield* providerRetries.waitsFor(last.runId)).length === 0;
+      return waiting || unstored
+        ? Option.none<string>()
+        : Option.some(DateTime.formatIso(DateTime.makeUnsafe(last.finishedAt)));
+    }).pipe(
+      fallbackLogged("Retry waits unreadable; a failed run wakes nothing", () =>
+        Option.none<string>(),
+      ),
+    );
   /** Refuses while Work Trace is off, or while the settings that say so cannot be read. */
   const traceShown = workTraceExposed.pipe(
     Effect.filterOrFail(EffectFunction.identity, () => ({ error: "work_trace_disabled" }) as const),
@@ -2185,17 +2208,26 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         if (notificationFollowup || kanbanFollowup !== null || cutFollowup !== null) {
           const current = yield* sessions.get(sessionId);
           const last = yield* lastRun(sessionId);
-          // A run the restart cut off wakes for its notifications as a finished one does. Only a
-          // run something outside it cut off is continued, and one a failure cut off only while
-          // its retry is still due: a cancel since the retry was sent took it back.
+          // A run the restart cut off, or a failed run nothing runs again, wakes for its
+          // notifications as a finished one does. Only a run something outside it cut off is
+          // continued, and one a failure cut off only while its retry is still due: a cancel
+          // since the retry was sent took it back.
           const due = Option.exists(
             HashMap.get(yield* Ref.get(toRetry), sessionId),
             (runId) => runId === last?.runId,
           );
+          const afterFailure =
+            cutFollowup === null && isTruthy(last)
+              ? yield* afterFailedTurn(sessionId, last)
+              : Option.none<string>();
           const ready =
             isTruthy(last) &&
             Match.value(cutFollowup).pipe(
-              Match.when(null, () => cutByRestart(last) || last.status === "completed"),
+              Match.when(
+                null,
+                () =>
+                  cutByRestart(last) || last.status === "completed" || Option.isSome(afterFailure),
+              ),
               Match.when("restart", () => cutOutside(last)),
               Match.when("failure", () => cutOutside(last) && due),
               Match.exhaustive,
@@ -3281,51 +3313,58 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
      * conversation is read only when a call waits. A call of a Goal the conversation no longer
      * runs is left out. A conversation whose user stopped the notifications is given none.
      */
-    const untoldBoardCalls = Effect.gen(function* () {
-      const goalInstanceId = yield* workflows.goalInstanceId(sessionId);
-      if (goalInstanceId === null || !(yield* kanbanBoard(sessionId))) return [];
-      const waiting = (yield* orchestratorNotifications.untold(
-        sessionId,
-        "board",
-        HashSet.empty(),
-      )).filter((entry) => entry.payload.goalInstanceId === goalInstanceId);
-      if (waiting.length === 0) return [];
-      const { told } = toldIn(yield* runStore.thread(sessionId));
-      return waiting.flatMap((entry): WaitingBoardCall[] =>
-        HashSet.has(told, entry.id) ? [] : [{ id: entry.id, reasons: entry.payload.reasons }],
-      );
-    });
+    const untoldBoardCalls = (since: Option.Option<string>) =>
+      Effect.gen(function* () {
+        const goalInstanceId = yield* workflows.goalInstanceId(sessionId);
+        if (goalInstanceId === null || !(yield* kanbanBoard(sessionId))) return [];
+        const waiting = (yield* orchestratorNotifications.untold(
+          sessionId,
+          "board",
+          HashSet.empty(),
+        )).filter((entry) => entry.payload.goalInstanceId === goalInstanceId);
+        if (waiting.length === 0) return [];
+        // After a failed run only a call that came after it starts one; the run then tells them all.
+        if (Option.exists(since, (value) => !waiting.some((entry) => entry.createdAt > value)))
+          return [];
+        const { told } = toldIn(yield* runStore.thread(sessionId));
+        return waiting.flatMap((entry): WaitingBoardCall[] =>
+          HashSet.has(told, entry.id) ? [] : [{ id: entry.id, reasons: entry.payload.reasons }],
+        );
+      });
     /**
      * Which waiting reason the next automatic run answers. A run a failure on the way cut off runs
-     * again first: no other automatic run starts after a failed run, and once another run ends the
+     * again first: after a failed run only a notification or a board call that came after it starts
+     * one, and none while its retry waits or is still to be stored, and once another run ends the
      * cut run is no longer the last. The board's attention goes next: its loop waits on the
      * planner's answer. A conversation a restart cut off goes on with its user's request next: its
      * run also tells the ends of tasks waiting for it. The ends of tasks the conversation started
      * that wake it come last, on a board or not. Only one runs; its end wakes the session again for
      * the other.
      */
-    const nextAutomatic = Effect.gen(function* () {
-      const last = yield* lastRun(sessionId);
-      if (yield* retriesFrom(sessionId, last))
-        return Option.some(AutomaticRun.cut({ by: "failure" }));
-      // The board's loop executes the Plan, so the planner runs only when the loop needs it, and
-      // not past a message waiting in the queue or an approval waiting for the user.
-      const calls = yield* untoldBoardCalls;
-      if (
-        calls.length > 0 &&
-        NextDelivery.$is("empty")((yield* queue.snapshot(sessionId)).nextDelivery) &&
-        (yield* relayed.pending(sessionId)).length === 0
-      )
-        return Option.some(AutomaticRun.board({ calls }));
-      if (yield* continuesFrom(sessionId, last))
-        return Option.some(AutomaticRun.cut({ by: "restart" }));
-      if (
-        (yield* notifications.wakes(sessionId)) &&
-        (yield* runStore.pendingInterrupts(sessionId)).length === 0
-      )
-        return Option.some(AutomaticRun.notifications());
-      return Option.none<AutomaticRun>();
-    });
+    const nextAutomatic = (since: Option.Option<string>) =>
+      Effect.gen(function* () {
+        const last = yield* lastRun(sessionId);
+        if (yield* retriesFrom(sessionId, last))
+          return Option.some(AutomaticRun.cut({ by: "failure" }));
+        // The board's loop executes the Plan, so the planner runs only when the loop needs it, and
+        // not past a message waiting in the queue or an approval waiting for the user.
+        const calls = yield* untoldBoardCalls(since);
+        if (
+          calls.length > 0 &&
+          NextDelivery.$is("empty")((yield* queue.snapshot(sessionId)).nextDelivery) &&
+          (yield* relayed.pending(sessionId)).length === 0
+        )
+          return Option.some(AutomaticRun.board({ calls }));
+        if (yield* continuesFrom(sessionId, last))
+          return Option.some(AutomaticRun.cut({ by: "restart" }));
+        const wakes = yield* Option.match(since, {
+          onNone: () => notifications.wakes(sessionId),
+          onSome: (value) => orchestratorNotifications.wakesSince(sessionId, value),
+        });
+        if (wakes && (yield* runStore.pendingInterrupts(sessionId)).length === 0)
+          return Option.some(AutomaticRun.notifications());
+        return Option.none<AutomaticRun>();
+      });
     const run = (followupRunId: string) =>
       Effect.gen(function* () {
         yield* Effect.sleep("25 millis");
@@ -3387,18 +3426,25 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         const automatic = Effect.gen(function* () {
           if ((yield* workTrace.parentNotificationsHeld(sessionId)) || session.agent !== null)
             return;
-          // Never resume approval waits, cancelled runs, or failed parent turns automatically. A Goal
-          // run a restart cut off continues its Plan, whether or not it ran a tool. Any other run a
-          // restart cut off still wakes its conversation for what waits on it, as a finished run
-          // does, unless its execution waits on something else, such as a blocker the user
-          // resolves.
+          // Never resume approval waits, cancelled runs, or failed parent turns automatically; a
+          // notification or a board call that came after a failed turn still starts a run of its
+          // own. A Goal run a restart cut off continues its Plan, whether or not it ran a tool. Any
+          // other run a restart cut off still wakes its conversation for what waits on it, as a
+          // finished run does, unless its execution waits on something else, such as a blocker the
+          // user resolves.
           const restarted = last.status !== "completed";
           const executionState = yield* execution.get(sessionId);
           const retrying = WorkflowExecutionState.isAnyOf(["retrying"])(executionState);
           const idle = WorkflowExecutionState.isAnyOf(["idle"])(executionState);
           // A run a failure on the way cut off runs again once its wait fired, in a Goal or not.
           const retried = yield* retriesFrom(sessionId, last);
-          if (restarted && !retrying && !(cutByRestart(last) && idle) && !retried) return;
+          const resumes = !restarted || retrying || (cutByRestart(last) && idle) || retried;
+          // After a failed run nothing runs again, a notification or a board call that came after
+          // it still starts a run.
+          const afterFailure = resumes
+            ? Option.none<string>()
+            : yield* afterFailedTurn(sessionId, last);
+          if (!resumes && Option.isNone(afterFailure)) return;
           const reconciled = yield* workflows.reconcile(sessionId);
           // The project's permission mode says who approves a ready Plan. In `ask` the user does, from
           // the page. In `auto` and `full` the owner does once the user answered the Goal: the run
@@ -3423,7 +3469,10 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           // An executing Plan without a board moves onto one; one that cannot start waits as a
           // blocker the user sees, never for the chat to execute it. A cut run outside a retrying
           // Goal leaves its execution as the restart left it.
-          if ((!restarted || retrying) && executesPlan(workflow)) {
+          // A Goal a failed run stopped starts its board again only with the user's turn or a retry.
+          const failedGoal =
+            executionState._tag === "stopped" && executionState.reason === "run_failed";
+          if ((!restarted || retrying) && !failedGoal && executesPlan(workflow)) {
             const refused = yield* startBoard(sessionId);
             if (Option.isSome(refused)) {
               yield* execution.blockPending(sessionId, last.runId, approvalBlocker(refused.value));
@@ -3434,7 +3483,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           // A retrying Goal answers its board, notifications and failure retries as a ready one
           // does. Its cut Goal run is not continued in a new run: `continuesFrom` picks that only
           // while the execution is idle.
-          yield* Option.match(yield* nextAutomatic, {
+          yield* Option.match(yield* nextAutomatic(afterFailure), {
             onNone: () => Effect.void,
             onSome: AutomaticRun.$match({
               board: ({ calls }) =>
