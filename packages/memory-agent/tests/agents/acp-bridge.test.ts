@@ -13,6 +13,7 @@ import { selectTestModel, turnGate } from "../support/provider.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 import { appFetch } from "./app-fetch.ts";
 import { current, sdk, until } from "./agent-env.ts";
+import { path } from "../../src/runtime/synchronous-path.ts";
 
 /** Two ends of an in-memory ACP connection. */
 const linkedStreams = () => {
@@ -139,6 +140,37 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       );
       const projects = yield* Projects;
       expect((yield* projects.list).map((project) => project.root)).toContain(elsewhere);
+    }),
+  );
+
+  it.effect("a git worktree folder opens its repository's project", () =>
+    Effect.gen(function* () {
+      const { agent } = yield* editor();
+      const fs = yield* FileSystem.FileSystem;
+      const repoRoot = yield* fs.realPath(
+        yield* fs.makeTempDirectoryScoped({ prefix: "repo-" }),
+      );
+      yield* sdk(() =>
+        agent.request(acp.methods.agent.session.new, { cwd: repoRoot, mcpServers: [] }),
+      );
+      const projects = yield* Projects;
+      const repoProject = (yield* projects.list).find((project) => project.root === repoRoot);
+      expect(repoProject).toBeDefined();
+      const worktreeRoot = yield* fs.realPath(
+        yield* fs.makeTempDirectoryScoped({ prefix: "worktree-" }),
+      );
+      const gitdir = path.join(repoRoot, ".git", "worktrees", "wt-1");
+      yield* fs.makeDirectory(path.dirname(gitdir), { recursive: true });
+      yield* fs.writeFileString(path.join(worktreeRoot, ".git"), `gitdir: ${gitdir}\n`);
+      const created = yield* sdk(() =>
+        agent.request(acp.methods.agent.session.new, { cwd: worktreeRoot, mcpServers: [] }),
+      );
+      expect((yield* projects.list).map((project) => project.root)).toContain(repoRoot);
+      expect((yield* projects.list).map((project) => project.root)).not.toContain(worktreeRoot);
+      const sessions = yield* Sessions;
+      expect((yield* sessions.list(repoProject!.id)).map((session) => session.id)).toContain(
+        created.sessionId,
+      );
     }),
   );
 
