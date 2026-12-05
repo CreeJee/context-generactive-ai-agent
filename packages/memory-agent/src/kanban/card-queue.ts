@@ -113,11 +113,12 @@ export class CardQueueGate extends Context.Service<
 /**
  * PersistedQueueFactory for the owner: the card queue gets its gate and no delivery limit, other
  * queues are made as the store makes them. A handler's own failure completes the attempt instead
- * of retrying it, so only a crash and a failure to record the result deliver an item again. A
- * delivery after a crash goes on with the run the crash cut off only while that run got somewhere
- * (`CardAgentRun.previousRun`); otherwise the card climbs its ladder (decisions.md "끊긴 실행은
- * 사람에게 묻지 않고 이어 간다", 2026-12-04). An item whose payload cannot be read is still
- * dead-lettered.
+ * of retrying it, so only a crash, a failure to record the result and a storage failure deliver an
+ * item again. A delivery after the first one was cut off goes on. A delivery again that was cut
+ * off before it left a run of its agent got nowhere: the next delivery does not run the agent and
+ * the card climbs its ladder with an agent failure. One that left a run goes on only while that
+ * run got somewhere (`CardAgentRun.previousRun`) (decisions.md "끊긴 실행은 사람에게 묻지 않고 이어
+ * 간다", 2026-12-04). An item whose payload cannot be read is still dead-lettered.
  */
 export const cardQueueFactoryLayer = Layer.effect(
   PersistedQueue.PersistedQueueFactory,
@@ -163,7 +164,11 @@ export class CardRuns extends Context.Service<
 const failedWith = (failure: CardFailure): CardAttemptOutcome =>
   CardAttemptOutcome.cases.Failed.make({ failure });
 
-/** Runs one delivery after the checks that keep it from replaying or running a stale card. */
+/**
+ * Runs one delivery after the checks that keep it from replaying or running a stale card. A
+ * delivery again after one that was cut off before it left a run of its agent does not run the
+ * agent: the card climbs its ladder (`CardAttempts.startDelivery`).
+ */
 const deliver = Effect.fnUntraced(function* (payload: CardRunPayload) {
   const attempts = yield* CardAttempts;
   const workflows = yield* Workflows;
@@ -182,6 +187,7 @@ const deliver = Effect.fnUntraced(function* (payload: CardRunPayload) {
   );
   if (Option.isNone(goal) || !goal.value.active || card?.status !== "in_progress")
     return CardAttemptOutcome.cases.Stopped.make({ cardStatus: card?.status ?? null });
+  const delivery = yield* attempts.startDelivery(key);
   const continuation = yield* attempts.hasRuns(payload.goalInstanceId, payload.cardId);
   const previousRun = Option.map(
     yield* attempts.lastRun(payload.goalInstanceId, payload.cardId),
@@ -195,7 +201,7 @@ const deliver = Effect.fnUntraced(function* (payload: CardRunPayload) {
   };
   const workspace = cardWorkspace(worktrees, goal.value.mode);
 
-  return yield* Effect.scoped(
+  const run = Effect.scoped(
     Effect.gen(function* () {
       const worktree = yield* workspace.lease(cardRef);
       const fiber = yield* FiberMap.run(
@@ -245,7 +251,15 @@ const deliver = Effect.fnUntraced(function* (payload: CardRunPayload) {
         }),
       });
     }),
-  ).pipe(
+  );
+
+  return yield* Match.valueTags(delivery, {
+    // A delivery again that left no run of its agent got nowhere: the card climbs its ladder.
+    Stalled: () =>
+      Effect.succeed(failedWith(CardFailure.cases.Agent.make({ code: "not_started" }))),
+    First: () => run,
+    Again: () => run,
+  }).pipe(
     Effect.catchTag("CardWorktreeFailed", (failure) =>
       failure.pipe(worktreeFailure, failedWith, Effect.succeed),
     ),
