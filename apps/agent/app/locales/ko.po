@@ -360,6 +360,16 @@ msgstr "{modelId} 연결을 확인했습니다."
 msgid "{name} · 선택된 계정"
 msgstr "{name} · 선택된 계정"
 
+#. Step of a task in Work Trace: a tool call
+#: app/entry/session/work-trace.ts
+msgid "{name} 거부됨"
+msgstr "{name} 거부됨"
+
+#. Step of a task in Work Trace: a tool finished
+#: app/entry/session/work-trace.ts
+msgid "{name} 끝남"
+msgstr "{name} 끝남"
+
 #. Button that opens a project's menu; name is the project's name
 #: app/entry/navigation/project-menu.tsx
 msgid "{name} 메뉴"
@@ -369,6 +379,21 @@ msgstr "{name} 메뉴"
 #: app/entry/navigation/sidebar.tsx
 msgid "{name} 보관 해제"
 msgstr "{name} 보관 해제"
+
+#. Step of a task in Work Trace: a tool call waits for the user's approval
+#: app/entry/session/work-trace.ts
+msgid "{name} 승인 대기"
+msgstr "{name} 승인 대기"
+
+#. Step of a task in Work Trace: a tool call
+#: app/entry/session/work-trace.ts
+msgid "{name} 승인됨"
+msgstr "{name} 승인됨"
+
+#. Step of a task in Work Trace: a tool runs
+#: app/entry/session/work-trace.ts
+msgid "{name} 실행 중"
+msgstr "{name} 실행 중"
 
 #: app/entry/chat/approval.tsx
 msgid "{name} 실행을 승인할까요?"
@@ -451,6 +476,11 @@ msgstr "{sessionTitle} Plan 승인"
 #: app/entry/navigation/decision-inbox.tsx
 msgid "{sessionTitle} 도구 승인"
 msgstr "{sessionTitle} 도구 승인"
+
+#. When a task attempt started, in Work Trace
+#: app/entry/chat/work-trace-panel.tsx
+msgid "{startedTime} 시작"
+msgstr "{startedTime} 시작"
 
 #: app/entry/chat/decision-prompt.tsx
 msgid "{targetBranch}는 보호 브랜치라 자동으로 merge하지 않습니다. PR은 gh가 없어 만들 수 없습니다. Goal 브랜치를 남겨 두었으니 직접 merge해 주십시오."
@@ -1203,6 +1233,11 @@ msgstr "거절"
 msgid "거절한 카드는 취소되고 실행되지 않습니다."
 msgstr "거절한 카드는 취소되고 실행되지 않습니다."
 
+#. How long a task attempt ran from start to end, in Work Trace
+#: app/entry/chat/work-trace-panel.tsx
+msgid "걸림 {ran}"
+msgstr "걸림 {ran}"
+
 #. Local model being downloaded
 #: app/entry/shared/model-downloads.tsx
 msgid "검색 결과 정렬 모델"
@@ -1608,6 +1643,11 @@ msgstr "근거: {ids}"
 msgid "기다릴 수 없는 Goal입니다."
 msgstr "기다릴 수 없는 Goal입니다."
 
+#. How long a task attempt waited in the queue before it started, in Work Trace
+#: app/entry/chat/work-trace-panel.tsx
+msgid "기다림 {waited}"
+msgstr "기다림 {waited}"
+
 #: app/entry/report/report-draft.tsx
 msgid "기대한 동작 (선택)"
 msgstr "기대한 동작 (선택)"
@@ -1902,10 +1942,20 @@ msgstr "다시 시도"
 msgid "다시 시도 가능"
 msgstr "다시 시도 가능"
 
+#. One event in a task's activity log, in Work Trace
+#: app/entry/chat/work-trace-panel.tsx
+msgid "다시 시도 요청"
+msgstr "다시 시도 요청"
+
 #. Status badge of a task in Work Trace
 #: app/entry/chat/work-trace-panel.tsx
 msgid "다시 시도 중"
 msgstr "다시 시도 중"
+
+#. Step of a task in Work Trace: waiting to run again
+#: app/entry/session/work-trace.ts
+msgid "다시 시도를 기다리는 중"
+msgstr "다시 시도를 기다리는 중"
 
 #. Button that restarts a stopped background loop
 #. Button that starts an MCP server again after it failed to start
@@ -2113,8 +2163,10 @@ msgstr "대기 메시지 편집 중"
 
 #. Status badge of a task in Work Trace
 #. Status badge on a subagent task card
+#. Step of a task in Work Trace: waiting to start
 #: app/entry/chat/message.tsx
 #: app/entry/chat/work-trace-panel.tsx
+#: app/entry/session/work-trace.ts
 msgid "대기 중"
 msgstr "대기 중"
 
@@ -2138,6 +2190,11 @@ msgstr "대기열 메시지를 바꾸지 못했습니다. 다시 시도해 주�
 #: app/entry/chat/chat-composer.tsx
 msgid "대기열에 넣기"
 msgstr "대기열에 넣기"
+
+#. One event in a task's activity log, in Work Trace
+#: app/entry/chat/work-trace-panel.tsx
+msgid "대기열에 들어감"
+msgstr "대기열에 들어감"
 
 #: app/entry/chat/board/hold-reason.ts
 msgid "대기열이 이 카드를 더 배달하지 못해 멈췄습니다. 다시 대기열에 넣을 수 있습니다"
@@ -2228,9 +2285,17 @@ msgstr "대화를 바꾸지 못했습니다."
 msgid "대화를 불러오는 중"
 msgstr "대화를 불러오는 중"
 
+#: app/entry/chat/work-trace-panel.tsx
+msgid "대화를 불러오는 중입니다."
+msgstr "대화를 불러오는 중입니다."
+
 #: app/entry/chat/chat-history.tsx
 msgid "대화를 불러오지 못했습니다"
 msgstr "대화를 불러오지 못했습니다"
+
+#: app/entry/chat/work-trace-panel.tsx
+msgid "대화를 불러오지 못했습니다."
+msgstr "대화를 불러오지 못했습니다."
 
 #: app/entry/chat/context-meter.tsx
 msgid "대화를 원문 그대로 보냈습니다."
@@ -2470,6 +2535,11 @@ msgstr "먼저 merge될 Goal을 기다리는 중: {goals}. 그동안 카드를 �
 #: app/entry/chat/refusals.ts
 msgid "먼저 모델을 선택해 주십시오."
 msgstr "먼저 모델을 선택해 주십시오."
+
+#. Heading of the Work Trace list of tasks that stopped, finished, failed or were cancelled
+#: app/entry/chat/work-trace-panel.tsx
+msgid "멈추거나 끝난 작업"
+msgstr "멈추거나 끝난 작업"
 
 #: app/entry/session/run-state.tsx
 msgid "멈추기를 요청했습니다"
@@ -3310,6 +3380,11 @@ msgstr "서버:"
 msgid "서버가 다시 시작돼 끊긴 실행을 {time}에 이어서 진행합니다."
 msgstr "서버가 다시 시작돼 끊긴 실행을 {time}에 이어서 진행합니다."
 
+#. Step of a task in Work Trace
+#: app/entry/session/work-trace.ts
+msgid "서버가 다시 시작돼 멈춤"
+msgstr "서버가 다시 시작돼 멈춤"
+
 #: app/entry/session/attempt-failure.ts
 msgid "서버가 다시 시작돼 실행이 멈췄습니다"
 msgstr "서버가 다시 시작돼 실행이 멈췄습니다"
@@ -3620,6 +3695,11 @@ msgstr "승인 대기 중"
 msgid "승인 선택됨"
 msgstr "승인 선택됨"
 
+#. One event in a task's activity log, in Work Trace
+#: app/entry/chat/work-trace-panel.tsx
+msgid "승인 요청"
+msgstr "승인 요청"
+
 #. status: the approval request's status code
 #: app/entry/report/report-bundle.tsx
 msgid "승인 요청 {tool}: {status}"
@@ -3629,6 +3709,11 @@ msgstr "승인 요청 {tool}: {status}"
 #: app/entry/chat/subagent-panel.tsx
 msgid "승인 요청을 이어가지 못했습니다"
 msgstr "승인 요청을 이어가지 못했습니다"
+
+#. One event in a task's activity log, in Work Trace
+#: app/entry/chat/work-trace-panel.tsx
+msgid "승인 응답"
+msgstr "승인 응답"
 
 #: app/entry/chat/chat-approvals.tsx
 #: app/entry/chat/subagent-panel.tsx
@@ -3708,6 +3793,11 @@ msgstr "시작 단계"
 #: app/entry/settings/pages/mcp.tsx
 msgid "시작 실패"
 msgstr "시작 실패"
+
+#. Step of a task in Work Trace: a queued subagent was cancelled before it ran
+#: app/entry/session/work-trace.ts
+msgid "시작 전에 취소됨"
+msgstr "시작 전에 취소됨"
 
 #. Stage of an agent run at which it failed
 #: app/entry/session/attempt-failure.ts
@@ -3821,6 +3911,21 @@ msgstr "실행 방식"
 msgid "실행 상태에 다시 연결 중"
 msgstr "실행 상태에 다시 연결 중"
 
+#. One event in a task's activity log, in Work Trace
+#: app/entry/chat/work-trace-panel.tsx
+msgid "실행 시작"
+msgstr "실행 시작"
+
+#. One event in a task's activity log, in Work Trace
+#: app/entry/chat/work-trace-panel.tsx
+msgid "실행 실패"
+msgstr "실행 실패"
+
+#. One event in a task's activity log, in Work Trace
+#: app/entry/chat/work-trace-panel.tsx
+msgid "실행 완료"
+msgstr "실행 완료"
+
 #: app/entry/chat/work-trace-panel.tsx
 msgid "실행 이력"
 msgstr "실행 이력"
@@ -3835,6 +3940,11 @@ msgstr "실행 이력"
 #: app/entry/chat/workflow-panel.tsx
 msgid "실행 중"
 msgstr "실행 중"
+
+#. One event in a task's activity log, in Work Trace
+#: app/entry/chat/work-trace-panel.tsx
+msgid "실행 중단"
+msgstr "실행 중단"
 
 #. Followed by links to the conversations whose Plan is not executing
 #: app/entry/chat/board/project-board.tsx
@@ -3881,6 +3991,11 @@ msgstr "실행 중인 응답이 끝난 뒤 다시 시도해 주십시오."
 #: app/entry/chat/refusals.ts
 msgid "실행 중인 작업이 많아 Goal 실행을 시작하지 못했습니다. 잠시 뒤 다시 보내 주십시오."
 msgstr "실행 중인 작업이 많아 Goal 실행을 시작하지 못했습니다. 잠시 뒤 다시 보내 주십시오."
+
+#. One event in a task's activity log, in Work Trace
+#: app/entry/chat/work-trace-panel.tsx
+msgid "실행 취소"
+msgstr "실행 취소"
 
 #: app/entry/index.tsx
 msgid "실행이 멈추기를 기다리고 있습니다. 아직 대화를 바꾸지 않았습니다."
@@ -3968,6 +4083,10 @@ msgstr "아직 개선 항목을 찾은 적이 없습니다."
 #: app/entry/navigation/sidebar.tsx
 msgid "아직 대화가 없습니다."
 msgstr "아직 대화가 없습니다."
+
+#: app/entry/chat/work-trace-panel.tsx
+msgid "아직 저장된 대화가 없습니다."
+msgstr "아직 저장된 대화가 없습니다."
 
 #: app/entry/chat/board-panel.tsx
 msgid "아직 카드가 없습니다. Plan 작성자가 Plan을 만들면 여기에 보입니다."
@@ -4094,6 +4213,16 @@ msgstr "에이전트는 이 프로젝트에서 자기 도구로 일합니다. �
 #: app/entry/chat/board/hold-reason.ts
 msgid "에이전트를 실행할 수 없었습니다"
 msgstr "에이전트를 실행할 수 없었습니다"
+
+#. Section heading: the conversation of the agent that ran a task
+#: app/entry/chat/work-trace-panel.tsx
+msgid "에이전트의 대화"
+msgstr "에이전트의 대화"
+
+#. Heading of a preview of the last answer a subagent gave
+#: app/entry/chat/work-trace-panel.tsx
+msgid "에이전트의 마지막 답"
+msgstr "에이전트의 마지막 답"
 
 #: app/entry/navigation/compatible-accounts.tsx
 msgid "엔드포인트 목록을 불러오지 못했습니다."
@@ -4478,6 +4607,11 @@ msgstr "응답 대기"
 msgid "응답을 받지 못했습니다"
 msgstr "응답을 받지 못했습니다"
 
+#. Step of a task in Work Trace: the agent stopped sending heartbeats
+#: app/entry/session/work-trace.ts
+msgid "응답이 끊겨 멈춤"
+msgstr "응답이 끊겨 멈춤"
+
 #. Card field: the cards this card waits for
 #: app/entry/chat/board/card-peek.tsx
 msgid "의존"
@@ -4540,15 +4674,15 @@ msgstr "이 대화로 아직 모델에 요청하지 않았습니다."
 msgid "이 대화에는 아직 Plan이 없습니다. Plan이 생기면 보드에 카드가 올라옵니다."
 msgstr "이 대화에는 아직 Plan이 없습니다. Plan이 생기면 보드에 카드가 올라옵니다."
 
-#: app/entry/chat/work-trace-panel.tsx
-msgid "이 대화에서 진행 중인 카드 작업과 하위 에이전트를 확인합니다."
-msgstr "이 대화에서 진행 중인 카드 작업과 하위 에이전트를 확인합니다."
-
 #. Composer button that opens this conversation's model picker
 #. Hover text of the composer button that opens the model picker
 #: app/entry/chat/model-picker.tsx
 msgid "이 대화의 모델"
 msgstr "이 대화의 모델"
+
+#: app/entry/chat/work-trace-panel.tsx
+msgid "이 대화의 카드 작업과 하위 에이전트를 확인합니다."
+msgstr "이 대화의 카드 작업과 하위 에이전트를 확인합니다."
 
 #: app/entry/chat/queue-panel.tsx
 msgid "이 메시지를 보내지 못했습니다. 보내기를 누르면 다시 보냅니다."
@@ -4600,6 +4734,10 @@ msgstr "이 앱의 모델과 새 대화"
 #: app/entry/settings/pages/imports.tsx
 msgid "이 앱의 저장 폴더 안입니다"
 msgstr "이 앱의 저장 폴더 안입니다"
+
+#: app/entry/chat/work-trace-panel.tsx
+msgid "이 에이전트의 대화 전체(다른 작업 포함)를 보입니다."
+msgstr "이 에이전트의 대화 전체(다른 작업 포함)를 보입니다."
 
 #: app/entry/chat/board/board-surface.tsx
 msgid "이 열로는 옮길 수 없습니다."
@@ -4833,6 +4971,11 @@ msgstr "이어감"
 #: app/entry/chat/refusals.ts
 msgid "이어서 읽을 답변을 찾을 수 없습니다."
 msgstr "이어서 읽을 답변을 찾을 수 없습니다."
+
+#. Button that loads the older part of a subagent's conversation
+#: app/entry/chat/work-trace-panel.tsx
+msgid "이전 대화 더 보기"
+msgstr "이전 대화 더 보기"
 
 #: app/entry/chat/chat-history.tsx
 msgid "이전 메시지를 불러오지 못했습니다. 다시 시도"
@@ -5541,9 +5684,11 @@ msgstr "진단 중입니다. 기다리는 동안에도 제보문을 복사·저�
 
 #. Goal outcome status: its cards are being worked on
 #. Goal status: being worked on
+#. Heading of the Work Trace list of tasks still going
 #. Kanban card status and column: an agent is working on it
 #: app/entry/chat/board/board-moves.ts
 #: app/entry/chat/outcome-checklist.tsx
+#: app/entry/chat/work-trace-panel.tsx
 #: app/entry/chat/workflow-panel.tsx
 msgid "진행 중"
 msgstr "진행 중"
@@ -5663,6 +5808,11 @@ msgstr "추가"
 #: app/entry/chat/board/card-peek.tsx
 msgid "추가 조건"
 msgstr "추가 조건"
+
+#. One event in a task's activity log, in Work Trace: more instructions reached the agent
+#: app/entry/chat/work-trace-panel.tsx
+msgid "추가 지시 전달"
+msgstr "추가 지시 전달"
 
 #: app/entry/navigation/account-profiles.tsx
 msgid "추가한 계정이 없습니다."
@@ -6401,6 +6551,41 @@ msgstr "프로젝트에 지금 checkout한 브랜치를 대상으로 삼습니�
 #: app/entry/chat/board/card-peek.tsx
 msgid "필요한 근거"
 msgstr "필요한 근거"
+
+#. Step of a task in Work Trace
+#: app/entry/session/work-trace.ts
+msgid "하위 에이전트 시작"
+msgstr "하위 에이전트 시작"
+
+#. Step of a task in Work Trace
+#: app/entry/session/work-trace.ts
+msgid "하위 에이전트 실패"
+msgstr "하위 에이전트 실패"
+
+#. Step of a task in Work Trace
+#: app/entry/session/work-trace.ts
+msgid "하위 에이전트 완료"
+msgstr "하위 에이전트 완료"
+
+#. Step of a task in Work Trace
+#: app/entry/session/work-trace.ts
+msgid "하위 에이전트 취소"
+msgstr "하위 에이전트 취소"
+
+#. Step of a task in Work Trace
+#: app/entry/session/work-trace.ts
+msgid "하위 에이전트가 더는 없음"
+msgstr "하위 에이전트가 더는 없음"
+
+#. Step of a task in Work Trace
+#: app/entry/session/work-trace.ts
+msgid "하위 에이전트가 비정상 종료됨"
+msgstr "하위 에이전트가 비정상 종료됨"
+
+#. Step of a task in Work Trace
+#: app/entry/session/work-trace.ts
+msgid "하위 에이전트가 시작되지 않음"
+msgstr "하위 에이전트가 시작되지 않음"
 
 #: app/entry/chat/board/card-peek.tsx
 msgid "한 줄에 하나씩 적습니다."

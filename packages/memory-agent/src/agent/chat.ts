@@ -102,7 +102,12 @@ import { SkillTools, type SkillToolset } from "../tools/skills.ts";
 import { SkillReviews } from "../skills/skill-review.ts";
 import { DelegateTools } from "../tools/delegate.ts";
 import { repeatGuardHook } from "../tools/repeat-guard.ts";
-import { type SubagentBinding, Subagents, subagentInstructions } from "../subagents/subagents.ts";
+import {
+  type SubagentBinding,
+  Subagents,
+  subagentInstructions,
+  subagentThreadId,
+} from "../subagents/subagents.ts";
 import { RelayedApprovals } from "../approvals/relayed.ts";
 import { ApprovalRequester } from "../approvals/relayed-state.ts";
 import { WaitingApproval } from "../approvals/waiting-approvals.ts";
@@ -3184,13 +3189,25 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           Effect.catchTag("SessionNotFound", unknownSession),
         ),
 
-    /** One subagent's saved conversation. */
-    subagentTranscript: (sessionId: string, subagentId: string) =>
+    /** A page of one subagent's saved conversation, as the chat shows it. */
+    subagentTranscript: (
+      sessionId: string,
+      subagentId: string,
+      limit: number,
+      before: string | undefined,
+    ) =>
       subagents.transcript(sessionId, subagentId).pipe(
         Effect.mapError((cause) =>
           AgentOperationFailed.make({ operation: "load-transcript", cause }),
         ),
         Effect.filterOrFail(Predicate.isNotNull, () => ({ error: "subagent_not_found" }) as const),
+        Effect.flatMap(({ subagent }) =>
+          chatState.prepare(subagentThreadId(subagentId)).pipe(
+            Effect.andThen(chatSnapshot(subagentThreadId(subagentId), limit, before)),
+            Effect.map(({ messages, older }) => ({ subagent, messages, older })),
+            Effect.provideService(RunStore, runStore),
+          ),
+        ),
       ),
 
     /**

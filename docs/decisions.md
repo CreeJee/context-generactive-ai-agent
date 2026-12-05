@@ -6706,3 +6706,10 @@
 - 이유: `.ratchet/`는 전역 gitignore로 빠지므로 실행자가 일하는 별도 worktree에 따라가지 않는다. 코드 규칙은 실행자도 지켜야 하므로 저장소에 있어야 한다. 명령 금지 가운데 `vp install`처럼 main checkout에서만 막아야 하는 것이 있어 개인 설정이 맞다.
 - 사용자: "둘 다".
 - 들인 것: 코드 규칙 여덟 개(`no-let`, `no-while`, `no-throw`, `no-switch`, `no-key-in-check`, `no-unknown-type`, `no-lint-suppressions`, `no-nanoid`)를 `AGENTS.md`의 `## 코드 규칙 (ratchet)`에 두었다. `.vite-hooks/pre-commit`이 `vp staged` 다음에 `ratchet check --staged`를 돌린다. ratchet이 없는 기계에서는 건너뛴다. 이미 있던 줄은 검사하지 않는다. `no-unknown-type`만 경고다(계획 052).
+
+## Work Trace가 에이전트의 대화와 끝난 작업을 보인다 (2026-12-05)
+
+- 결정: 하위 에이전트의 대화는 채팅과 같은 화면 메시지 모양(`ChatMessage`)과 페이지(`limit`, `before`, `older`)로 준다. `subagentTranscript`가 아이의 thread를 `chatSnapshot`으로 읽는다. 이름 있는 에이전트는 여러 작업이 thread 하나를 함께 쓰고 저장된 메시지에 run id가 없어 작업마다 자를 수 없으므로, 작업 상세의 칸은 "에이전트의 대화 전체(다른 작업 포함)"로 보인다.
+- 결정: 서버의 heartbeat 단계 문구는 영어로 둔다. 부모 모델에게 가는 요약과 같은 값이기 때문이다. 화면은 클라이언트의 고정 표(`stepLabel`)로 옮기고, 표에 없는 문구는 그대로 보인다. 서버 문구를 바꾸면 표도 바꾼다.
+- 결정: 멈추거나 끝난 작업(interrupted·resumable·completed·failed·cancelled)도 Work Trace 목록에 "멈추거나 끝난 작업"으로 남긴다. 보관하거나 삭제한 작업은 뺀다.
+- 사용자: "서브에이전트 work trace가 실행 중 외에는 무엇도 보여주지 않는다."(계획 066)

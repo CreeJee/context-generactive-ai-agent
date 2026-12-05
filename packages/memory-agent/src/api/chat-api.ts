@@ -216,7 +216,7 @@ export type ChatSnapshot = typeof ChatSnapshot.Type;
 /** How many messages a page of the conversation holds at most. */
 export const maxPageSize = 500;
 
-const PageSize = Schema.FiniteFromString.pipe(
+export const PageSize = Schema.FiniteFromString.pipe(
   Schema.check(Schema.isInt(), Schema.isBetween({ minimum: 1, maximum: maxPageSize })),
 );
 

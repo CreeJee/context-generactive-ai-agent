@@ -1,5 +1,5 @@
 import { Function as EffectFunction } from "effect";
-import { queryOptions, useQuery } from "@tanstack/react-query";
+import { queryOptions, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { api } from "../api";
 import { appQueryKeys } from "./keys";
 
@@ -144,3 +144,29 @@ export const useSessionTraceTaskQuery: {
     taskId: string | null,
   ): (projectId: string) => ReturnType<typeof useSessionTraceTaskQueryBody>;
 } & typeof useSessionTraceTaskQueryBody = EffectFunction.dual(3, useSessionTraceTaskQueryBody);
+/**
+ * A subagent's conversation, page by page from the newest. It sits under the trace key, so a
+ * trace change reads the pages again.
+ */
+const useSessionTraceTranscriptQueryBody = (
+  projectId: string,
+  sessionId: string,
+  subagentId: string,
+) =>
+  useInfiniteQuery({
+    queryKey: appQueryKeys.session.traceTranscript(projectId, sessionId, subagentId),
+    queryFn: ({ pageParam }: { pageParam: string | undefined }) =>
+      api.subagentTranscript(sessionId, subagentId, pageParam),
+    initialPageParam: undefined,
+    getNextPageParam: (page) => page.older ?? undefined,
+    retry: false,
+  });
+export const useSessionTraceTranscriptQuery: {
+  (
+    sessionId: string,
+    subagentId: string,
+  ): (projectId: string) => ReturnType<typeof useSessionTraceTranscriptQueryBody>;
+} & typeof useSessionTraceTranscriptQueryBody = EffectFunction.dual(
+  3,
+  useSessionTraceTranscriptQueryBody,
+);
