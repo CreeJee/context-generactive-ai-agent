@@ -5,6 +5,12 @@ import { useMemo } from "react";
 import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "cn";
 
+import {
+  Field as FieldPrimitive,
+  FieldLabel as FieldLabelPrimitive,
+  FieldDescription as FieldDescriptionPrimitive,
+} from "@ui-sdk/react/field";
+
 import { Label } from "~/components/ui/label";
 import { Separator } from "~/components/ui/separator";
 
@@ -73,7 +79,7 @@ function Field({
   ...props
 }: React.ComponentProps<"div"> & VariantProps<typeof fieldVariants>) {
   return (
-    <div
+    <FieldPrimitive
       role="group"
       data-slot="field"
       data-orientation={orientation}
@@ -93,16 +99,41 @@ function FieldContent({ className, ...props }: React.ComponentProps<"div">) {
   );
 }
 
-function FieldLabel({ className, ...props }: React.ComponentProps<typeof Label>) {
+function FieldLabel({ className, ...props }: React.ComponentProps<"label">) {
+  const { htmlFor, id: callerId, ...rest } = props;
+  const classes = cn(
+    "group/field-label peer/field-label flex w-fit gap-2 leading-snug group-data-[disabled=true]/field:opacity-50 has-data-checked:bg-primary/5 has-[>[data-slot=field]]:rounded-md has-[>[data-slot=field]]:border has-[>[data-slot=field]]:not-has-[:disabled,[data-disabled]]:hover:bg-input/40 has-[>[data-slot=field]]:has-[:focus-visible]:border-ring has-[>[data-slot=field]]:has-[:focus-visible]:ring-2 has-[>[data-slot=field]]:has-[:focus-visible]:ring-ring/30 *:data-[slot=field]:p-2 dark:has-data-checked:bg-primary/10",
+    "has-[>[data-slot=field]]:w-full has-[>[data-slot=field]]:flex-col",
+    className,
+  );
+  // A caller-supplied htmlFor opts the label out of the field's auto-wiring: it keeps its
+  // own wiring, instead of sharing the field-level label id and out-wiring the controls.
+  if (isTruthy(htmlFor)) {
+    return (
+      <Label
+        id={callerId}
+        htmlFor={htmlFor}
+        className={classes}
+        {...rest}
+        data-slot="field-label"
+      />
+    );
+  }
   return (
-    <Label
-      data-slot="field-label"
-      className={cn(
-        "group/field-label peer/field-label flex w-fit gap-2 leading-snug group-data-[disabled=true]/field:opacity-50 has-data-checked:bg-primary/5 has-[>[data-slot=field]]:rounded-md has-[>[data-slot=field]]:border has-[>[data-slot=field]]:not-has-[:disabled,[data-disabled]]:hover:bg-input/40 has-[>[data-slot=field]]:has-[:focus-visible]:border-ring has-[>[data-slot=field]]:has-[:focus-visible]:ring-2 has-[>[data-slot=field]]:has-[:focus-visible]:ring-ring/30 *:data-[slot=field]:p-2 dark:has-data-checked:bg-primary/10",
-        "has-[>[data-slot=field]]:w-full has-[>[data-slot=field]]:flex-col",
-        className,
-      )}
-      {...props}
+    <FieldLabelPrimitive
+      className={classes}
+      {...rest}
+      render={(partProps) => {
+        const { for: partFor, id: partId, ...rest2 } = partProps;
+        return (
+          <Label
+            {...rest2}
+            id={callerId ?? partId}
+            htmlFor={htmlFor ?? partFor}
+            data-slot="field-label"
+          />
+        );
+      }}
     />
   );
 }
@@ -122,7 +153,7 @@ function FieldTitle({ className, ...props }: React.ComponentProps<"div">) {
 
 function FieldDescription({ className, ...props }: React.ComponentProps<"p">) {
   return (
-    <p
+    <FieldDescriptionPrimitive
       data-slot="field-description"
       className={cn(
         "text-left text-xs/relaxed leading-normal font-normal text-muted-foreground group-has-data-horizontal/field:text-balance [[data-variant=legend]+&]:-mt-1.5",

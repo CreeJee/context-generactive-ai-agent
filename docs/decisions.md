@@ -6727,6 +6727,11 @@
 - 툴팁 내용의 닫힘 렌더링: ui-sdk TooltipContent는 닫혀도 DOM에 남고 `hidden` 속성으로 숨겨진다(Base UI는 Portal). 사용자가 넘기는 `hidden` prop은 파트 상태와 합쳐진다(닫힘이면 무조건 hidden, 열렸을 때 사용자 hidden이 있으면 hidden) — jsdom 실측. sidebar의 `hidden={state !== "collapsed" || isMobile}` 소비는 그대로 동작한다.
 - children 타입 좁히기: ui-sdk 파트의 children은 `ReactNode | ((state) => ReactNode)` 유니언이라, 이 유니언을 그대로 받은 래퍼를 JSX 자식 슬롯에 다시 넣는 소비자(trace의 TraceCollapsibleTrigger, TooltipContent의 화살표 형제)에서 타입 오류가 난다. 앱의 호출부는 전부 낱낱의 노드를 넘기므로 collapsible·tooltip 래퍼의 children을 `ReactNode`로 좁혔다(2026-12-01 BubbleContent className 좁히기와 같은 성격). 이 좁힘은 trace.tsx 소비를 그대로 통과시킨다.
 
+## FieldLabel이 호출자 htmlFor를 가지면 ui-sdk 자동 배선을 건너뛴다 (2026-12-05)
+
+- 결정: field.tsx의 FieldLabel은 호출자가 htmlFor를 주면 ui-sdk의 label 파트를 쓰지 않고 자작 Label 렌더로 폴백한다(id·htmlFor·className·data-slot은 그대로 유지). htmlFor가 없으면 기존처럼 ui-sdk FieldLabelPrimitive를 쓰되 render callback에서 호출자 id·htmlFor를 우선 적용한다.
+- 이유: ui-sdk field의 label 파트는 모든 label에 공용 `${fieldId}-label` id를 주고, root의 bindFoundControl이 잡은 제어 요소에 그 id를 aria-labelledby로 주입한다. Field 안에 두 컨트롤을 가진 폼(compatible-accounts.tsx의 API 키 Input + 삭제 토글 Switch, 추론 단계 Input + 시작 단계 Select)은 두 label이 같은 id를 공유하고 각 제어가 다른 label을 가리키는 회귀가 난다(jsdom 실측: 두 label이 id ui-sdk-_r_0_-label 공유, aria-labelledby 주입). 호출자 htmlFor는 이미 그 제어를 가리키므로, ui-sdk 배선을 건너뛰면 두 label이 고유 id를 갖고 각 제어는 그대로 동작한다(jsdom 재실측: duplicate id 없음, 두 label이 각각 for=k/for=rm, switch span aria-labelledby가 자체 라벨을 가리킴).
+- 공개 API 변경: 없다. FieldLabel의 시그니처(htmlFor, id, className, children 외 DOM label props)와 data-slot("field-label")는 그대로다. 다만 htmlFor를 주는 경우의 내부 배선이 ui-sdk 자동 배선에서 자작 라벨로 바뀐 것은 동작 차이이므로 기록한다.
 ## dialog → ui-sdk Dialog 교체 (2026-12-05)
 
 - 결정: apps/agent/app/components/ui/dialog.tsx를 @ui-sdk/react 0.1.0-beta.23 배포 컴포넌트(dialog)로 교체한다. @shadcn/react·@base-ui/react import는 0건이 됐다.
