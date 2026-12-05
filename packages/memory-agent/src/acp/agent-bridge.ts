@@ -260,6 +260,26 @@ function promptText(blocks: readonly ContentBlock[]) {
 }
 
 /**
+ * t3code wraps its prompt with guidance instructions: the client sends
+ * `<t3_code_instructions>\n<안내문>\n</t3_code_instructions>\n\n<user_request>\n<프롬프트>\n</user_request>`
+ * (or the `<t3_code_orchestration_instructions>` variant). The user message is the text inside
+ * `<user_request>`, not the wrapper.
+ */
+function unwrapUserRequest(text: string) {
+  if (
+    !text.startsWith("<t3_code_instructions>") &&
+    !text.startsWith("<t3_code_orchestration_instructions>")
+  ) {
+    return text;
+  }
+  const openEnd = text.indexOf("<user_request>");
+  const close = text.indexOf("</user_request>");
+  if (openEnd < 0 || close < 0 || close < openEnd) return text;
+  const inner = text.slice(openEnd + "<user_request>".length, close);
+  return inner.replace(/^\n/, "").replace(/\n$/, "");
+}
+
+/**
  * What the client may ask with a session, under `_meta["context-agent"]`: the title it named for
  * the conversation and the model its thread runs on. Anything undecodable is ignored.
  */
@@ -716,7 +736,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
                 {
                   id: yield* crypto.uuidV7(),
                   role: "user",
-                  content: promptText(ctx.params.prompt),
+                  content: unwrapUserRequest(promptText(ctx.params.prompt)),
                 },
               ],
             }).pipe(

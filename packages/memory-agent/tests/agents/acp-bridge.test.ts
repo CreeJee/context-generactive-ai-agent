@@ -110,6 +110,23 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
     }),
   );
 
+  it.effect("a t3code-wrapped prompt saves only the user_request content", () =>
+    Effect.gen(function* () {
+      const { newSession, prompt } = yield* editor();
+      const sessionId = yield* newSession;
+      yield* prompt(
+        sessionId,
+        "<t3_code_instructions>\n안내문 텍스트\n</t3_code_instructions>\n\n<user_request>\nhello from t3code\n</user_request>",
+      );
+      expect(
+        (yield* (yield* Nodes).session(sessionId)).map((node) => [node.kind, node.text]),
+      ).toEqual([
+        ["user", "hello from t3code"],
+        ["assistant", "Hello from fast-1"],
+      ]);
+    }),
+  );
+
   it.effect("a folder that is not a project is registered when an editor opens it", () =>
     Effect.gen(function* () {
       const { agent } = yield* editor();
