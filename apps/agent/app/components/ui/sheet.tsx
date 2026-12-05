@@ -1,31 +1,60 @@
+import {
+  Drawer as DrawerPrimitive,
+  DrawerBackdrop as OverlayPrimitive,
+  DrawerContent as ContentPrimitive,
+  DrawerClose as ClosePrimitive,
+  DrawerDescription as DescriptionPrimitive,
+  DrawerTitle as TitlePrimitive,
+  DrawerTrigger as TriggerPrimitive,
+  type DrawerSide,
+} from "@ui-sdk/react/drawer";
 import { Trans } from "@lingui/react/macro";
 import * as React from "react";
-import { Dialog as SheetPrimitive } from "@base-ui/react/dialog";
 import { cn } from "cn";
 import { XIcon } from "lucide-react";
 
 import { Button } from "~/components/ui/button";
 
-function Sheet({ ...props }: SheetPrimitive.Root.Props) {
-  return <SheetPrimitive.Root data-slot="sheet" {...props} />;
-}
+type SheetSideProp = "top" | "right" | "bottom" | "left";
 
-function SheetTrigger({ ...props }: SheetPrimitive.Trigger.Props) {
-  return <SheetPrimitive.Trigger data-slot="sheet-trigger" {...props} />;
-}
+const SheetSideContext = React.createContext<(side: DrawerSide) => void>(() => {});
 
-function SheetClose({ ...props }: SheetPrimitive.Close.Props) {
-  return <SheetPrimitive.Close data-slot="sheet-close" {...props} />;
-}
-
-function SheetPortal({ ...props }: SheetPrimitive.Portal.Props) {
-  return <SheetPrimitive.Portal data-slot="sheet-portal" {...props} />;
-}
-
-function SheetOverlay({ className, ...props }: SheetPrimitive.Backdrop.Props) {
+function Sheet({
+  children,
+  side: rootSide,
+  ...props
+}: React.ComponentProps<typeof DrawerPrimitive> & { side?: SheetSideProp }) {
+  const [side, setSide] = React.useState<DrawerSide>(rootSide ?? "right");
   return (
-    <SheetPrimitive.Backdrop
-      data-slot="sheet-overlay"
+    <div className="contents" data-slot="sheet">
+      <DrawerPrimitive side={side} {...props}>
+        <SheetSideContext.Provider value={setSide}>{children}</SheetSideContext.Provider>
+      </DrawerPrimitive>
+    </div>
+  );
+}
+
+function SheetTrigger({ ...props }: React.ComponentProps<typeof TriggerPrimitive>) {
+  return <TriggerPrimitive {...props} render={<button data-slot="sheet-trigger" />} />;
+}
+
+function SheetClose({ ...props }: React.ComponentProps<typeof ClosePrimitive>) {
+  return <ClosePrimitive {...props} render={<button data-slot="sheet-close" />} />;
+}
+
+/**
+ * API-compat passthrough. @ui-sdk/react renders the drawer's backdrop and content in their own
+ * portal, so there is no portal to wrap anymore; children render in place. Kept so consumers
+ * don't change.
+ */
+function SheetPortal({ children }: React.ComponentProps<"div">) {
+  return <>{children}</>;
+}
+
+function SheetOverlay({ className, ...props }: React.ComponentProps<typeof OverlayPrimitive>) {
+  return (
+    <OverlayPrimitive
+      render={<div data-slot="sheet-overlay" />}
       className={cn(
         "fixed inset-0 isolate z-50 bg-black/80 duration-300 supports-backdrop-filter:backdrop-blur-xs data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
         className,
@@ -41,15 +70,20 @@ function SheetContent({
   side = "right",
   showCloseButton = true,
   ...props
-}: SheetPrimitive.Popup.Props & {
-  side?: "top" | "right" | "bottom" | "left";
+}: Omit<React.ComponentProps<typeof ContentPrimitive>, "children"> & {
+  side?: SheetSideProp;
   showCloseButton?: boolean;
+  children?: React.ReactNode;
 }) {
+  const setSide = React.useContext(SheetSideContext);
+  React.useEffect(() => {
+    setSide(side);
+  }, [side, setSide]);
   return (
     <SheetPortal>
       <SheetOverlay />
-      <SheetPrimitive.Popup
-        data-slot="sheet-content"
+      <ContentPrimitive
+        render={<div data-slot="sheet-content" />}
         className={cn(
           "fixed z-50 flex flex-col gap-4 bg-popover text-xs/relaxed text-popover-foreground shadow-lg ring-1 ring-foreground/10 duration-300 outline-none data-open:animate-in data-closed:animate-out",
           side === "right" &&
@@ -66,9 +100,15 @@ function SheetContent({
       >
         {children}
         {showCloseButton && (
-          <SheetPrimitive.Close
-            data-slot="sheet-close"
-            render={<Button variant="ghost" className="absolute top-2 right-2" size="icon-sm" />}
+          <ClosePrimitive
+            render={
+              <Button
+                data-slot="sheet-close"
+                variant="ghost"
+                className="absolute top-2 right-2"
+                size="icon-sm"
+              />
+            }
           >
             <XIcon />
             <span className="sr-only">
@@ -76,9 +116,9 @@ function SheetContent({
                 닫기
               </Trans>
             </span>
-          </SheetPrimitive.Close>
+          </ClosePrimitive>
         )}
-      </SheetPrimitive.Popup>
+      </ContentPrimitive>
     </SheetPortal>
   );
 }
@@ -103,20 +143,23 @@ function SheetFooter({ className, ...props }: React.ComponentProps<"div">) {
   );
 }
 
-function SheetTitle({ className, ...props }: SheetPrimitive.Title.Props) {
+function SheetTitle({ className, ...props }: React.ComponentProps<typeof TitlePrimitive>) {
   return (
-    <SheetPrimitive.Title
-      data-slot="sheet-title"
+    <TitlePrimitive
+      render={<h2 data-slot="sheet-title" />}
       className={cn("font-heading text-sm font-medium", className)}
       {...props}
     />
   );
 }
 
-function SheetDescription({ className, ...props }: SheetPrimitive.Description.Props) {
+function SheetDescription({
+  className,
+  ...props
+}: React.ComponentProps<typeof DescriptionPrimitive>) {
   return (
-    <SheetPrimitive.Description
-      data-slot="sheet-description"
+    <DescriptionPrimitive
+      render={<p data-slot="sheet-description" />}
       className={cn("text-xs/relaxed text-muted-foreground", className)}
       {...props}
     />

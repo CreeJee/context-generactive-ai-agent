@@ -16,6 +16,8 @@ const dom = new JSDOM("<!doctype html><html><body></body></html>", {
 });
 
 // jsdom does not implement matchMedia, which the sidebar's mobile query reads.
+dom.window.Element.prototype.getAnimations = () => [];
+
 Object.defineProperty(dom.window, "matchMedia", {
   value: (query: string) => ({
     matches: false,
@@ -39,6 +41,9 @@ const installedGlobals = [
   "document",
   "navigator",
   "localStorage",
+  "AbortController",
+  "AbortSignal",
+  "EventTarget",
   "Element",
   "Node",
   "Text",
@@ -48,10 +53,16 @@ const installedGlobals = [
   "HTMLInputElement",
   "HTMLButtonElement",
   "HTMLAnchorElement",
+  "HTMLFieldSetElement",
+  "HTMLSlotElement",
+  "HTMLTemplateElement",
   "Event",
   "CustomEvent",
   "MouseEvent",
   "KeyboardEvent",
+  "MutationObserver",
+  "ShadowRoot",
+  "ParentNode",
   "getComputedStyle",
   "requestAnimationFrame",
   "cancelAnimationFrame",
@@ -64,6 +75,19 @@ for (const key of installedGlobals) {
     writable: true,
   });
 }
+
+// The sheet's drawer attaches a ResizeObserver when it opens; jsdom has none, so a never-firing
+// stub stands in. SAFETY: plain stub object, no behavior expected.
+class ResizeObserverStub {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+Object.defineProperty(globalThis, "ResizeObserver", {
+  value: ResizeObserverStub,
+  configurable: true,
+  writable: true,
+});
 
 // React's act only flushes updates when the environment says it is a test.
 Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", {

@@ -39,7 +39,7 @@
 - `PromptInput`, `PromptInputHeader`, `PromptInputTextarea`, `PromptInputFooter`, `PromptInputButton` — input-group 위에 만든 채팅 프롬프트 입력이다. 본문은 읽지 않았다
 - `Item`, `ItemMedia`, `ItemContent`, `ItemActions`, `ItemGroup`, `ItemSeparator`, `ItemTitle`, `ItemDescription`, `ItemHeader`, `ItemFooter` — 목록 항목 레이아웃이다. 본문은 읽지 않았다
 - `Select` 계열(`SelectTrigger`, `SelectContent`, `SelectItem`, `SelectValue`, `SelectGroup`, `SelectLabel`, `SelectSeparator`, `SelectScrollUpButton`, `SelectScrollDownButton`) — Base UI Select 래퍼다. 본문은 읽지 않았다
-- `Sheet` 계열(`SheetTrigger`, `SheetContent`, `SheetHeader`, `SheetFooter`, `SheetTitle`, `SheetDescription`, `SheetClose`, `SheetOverlay`, `SheetPortal`) — Base UI Dialog 기반 사이드 시트다. 본문은 읽지 않았다
+- `Sheet` 계열(`SheetTrigger`, `SheetContent`, `SheetHeader`, `SheetFooter`, `SheetTitle`, `SheetDescription`, `SheetClose`, `SheetOverlay`, `SheetPortal`) — @ui-sdk/react Drawer 기반 사이드 시트다. 본문은 읽지 않았다
 - `Tabs`, `TabsList`, `TabsTrigger`, `TabsContent`, `tabsListVariants` — Base UI Tabs 래퍼다. 본문은 읽지 않았다
 - `Tooltip`, `TooltipTrigger`, `TooltipContent`, `TooltipProvider` — Base UI Tooltip 래퍼다. 본문은 읽지 않았다
 - `Marker`, `MarkerIcon`, `MarkerContent`, `markerVariants`, `ScrollArea`, `ScrollBar`, `Spinner`, `Switch`, `Textarea` — 기타 프리미티브다. 본문은 읽지 않았다
