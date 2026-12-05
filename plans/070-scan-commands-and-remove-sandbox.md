@@ -156,7 +156,14 @@ export const RunCommandInput = Schema.Struct({
    - 실행: `CodeSkills.runnable`이 sh 스킬의 글에 같은 검사를 해서 같은 reason으로 거절한다. 그래서 이미 정식이 된
      `sh-shell`과 `run-shell-script`(둘 다 `promoted_skills` 표에만 있다. 저장소의 `.agents/skills/sh-shell`은 빈
      폴더이고 추적되지 않는다)는 DB를 고치지 않고도 돌지 않는다. `full` 모드에서도 거절한다.
-   - DB의 행은 지우지 않는다. `find_skill`에 계속 보이는 것은 빚으로 적는다.
+   - **그런 스킬은 목록에서도 지운다**(사용자, 2026-12-06: "걍 목록에서 지워버리죠"). SQL로는 스크립트를 읽을 수
+     없으므로 migration이 아니라 코드로 지운다. `AgentSkills`의 layer를 만들 때 한 번, 한 transaction으로
+     `promoted_skills`와 `skill_candidates`의 모든 행을 읽어 `files_json`의 `scripts/run.sh`가 `runsArguments`에
+     true인 행을 지운다(`skill_runs`는 `ON DELETE CASCADE`로 함께 지워진다). 지운 개수만 로그에 남긴다
+     (`argument_running_skills_removed`). 읽기나 지우기가 실패하면 로그만 남기고 앱은 뜬다(실행 때의 거절이 남아
+     있다). 이름을 코드에 적지 않는다. 다른 사용자의 DB에 있는 같은 종류의 스킬도 같은 길로 지워진다.
+   - 앱이 사용자의 `.agents/skills/<name>`에 써 둔 사본(`copy_sha256`)과 `shell_skill_approvals`의 행은 건드리지
+     않는다. 사본이 남아 있어도 실행 때 거절된다.
    - 이것도 글만 보는 검사다. 검토자의 지침(인자가 위험한 명령으로 바뀔 수 있으면 ask)은 그대로 둔다.
 7. **카드에서 바꿀 수 없는 사용자 폴더 경로를 적은 스크립트는 거절한다.** 지금은 경고만 붙이고 돌렸고 쓰기는
    샌드박스가 막았다. 이제 막는 것이 없으므로, `pathWarning`을 붙이던 경우(`named`가 있고 `!mapsFolder`)에는 같은
@@ -401,6 +408,10 @@ Run a sh script once on the host, without saving it. A script that only looks (g
   `src/shell/read-only.test.ts`에 `runsArguments`의 true(`"$@"`, `exec "$@"`, `$1 --flag`, `eval "$1"`,
   `sh -c "$*"`, `CMD=$1\n$CMD`)와 false(`vp check "$@"`, `git add -- "$@"`, `exec /usr/bin/tern resolve "$id" "$@"`)를
   더하고, 이 저장소의 `.agents/skills/*/scripts/run.sh`가 모두 false인 것을 본다.
+- 설계 6의 정리: `skills/agent-skills.ts`의 layer에 위 정리를 넣는다. `files_json`에서 sh 스크립트의 키가
+  `scripts/run.sh`인지 `SkillFiles`와 `CodeSkills`의 저장 코드로 확인한다. 테스트(`tests/` 아래 `AgentSkills`를 쓰는
+  기존 테스트 옆): 정식 스킬 둘(`"$@"`만 든 것, `vp check "$@"`)과 후보 하나(`sh "$1"`)를 넣고 layer를 다시 만들면
+  `vp check "$@"`만 남고 `visible`에도 그것만 보인다. ts 스킬과 `scripts/run.sh`가 없는 스킬은 남는다.
 - 설계 10: 카드에서 `looksOnly`가 false인 스크립트는 `pathsLeaving`으로 검사해 나간 경로가 있으면 실패시킨다.
   `tests/code-skills.test.ts`의 카드 사본 케이스 옆에 테스트를 더한다: `cd ../.. && touch x`는 거절되고 아무것도
   만들어지지 않는다. `touch made.txt`는 사본 안에 만든다. `git -C ../.. status`(읽기)는 돈다.
