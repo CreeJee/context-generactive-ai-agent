@@ -139,9 +139,25 @@ export const RunCommandInput = Schema.Struct({
 5. **스킬의 호스트 목록을 없앤다.** `save_code_skill`의 sh 프로그램은 `script`만 받는다. 저장할 때 호스트 줄을 쓰지
    않고, `network_line` 거절과 `scriptNetwork`, `SavedProgram.sh.network`를 지운다. 이미 저장된 스크립트의 첫 줄
    `# run_skill network: …`은 sh의 주석이라 그대로 두고, 승인 해시도 그대로 맞는다. DB는 바꾸지 않는다.
-6. **저장된 sh 스킬의 재실행은 이 계획에서 바꾸지 않는다.** 한 번 승인되면 인자를 바꿔 다시 묻지 않고 돈다.
-   인자를 그대로 실행하는 정식 스킬(`sh-shell`, `run-shell-script`)은 샌드박스가 없어지면 무엇이든 실행하게 된다.
-   이것은 사용자가 따로 정한다(실행 전에 검토자가 사용자의 답을 이 계획에 적는다. 답이 없으면 Step 2 전에 STOP).
+6. **인자를 명령으로 실행하는 sh 스킬은 저장도 실행도 하지 않는다.** 그 밖의 sh 스킬은 지금처럼 한 번 승인되면
+   인자를 바꿔 다시 묻지 않고 돈다. 사용자의 답(2026-12-06): "그런 건 없는 게 맞다. 그런 커맨드가 필요했던 이유는
+   코드를 과하게 skill로 만든 경우다." 한 번 쓰는 명령은 이제 `run_command`로 간다.
+   - 새 순수 함수 `runsArguments(script)`를 `shell/read-only.ts` 옆에 둔다. `scriptSteps`처럼 단계를 나누고
+     (`command`, `exec`, `env`, `time`, `nice`, `nohup`, `sudo` 접두와 `VAR=` 대입은 건너뛴다) 다음 중 하나면 true다.
+     - 단계의 프로그램 자리 낱말에 `$`나 백틱이 있다(`"$@"`, `$1`, `$CMD`, `` `…` ``).
+     - 프로그램이 `eval`이다.
+     - 프로그램이 `sh`, `bash`, `zsh`, `dash`, `source`, `.`, `xargs` 중 하나이고, 인자 가운데 `$`가 든 것이 있다
+       (`sh "$1"`, `bash -c "$*"`, `xargs "$@"`).
+   - 인자를 정해진 프로그램의 인자로 넘기는 것은 false다(`vp check "$@"`, `git diff -- "$@"`,
+     `for id in "$@"; do tern resolve "$id"; done`의 안쪽 단계).
+   - 저장: `save_code_skill`의 sh 프로그램이 true이면 `CodeSkillRejected`의 새 reason `runs_arguments`로 거절한다.
+     문장: "This script runs its arguments as a command, so one approval would cover any command. Run a one-off
+     command with run_command, or save a script that names the program it runs."
+   - 실행: `CodeSkills.runnable`이 sh 스킬의 글에 같은 검사를 해서 같은 reason으로 거절한다. 그래서 이미 정식이 된
+     `sh-shell`과 `run-shell-script`(둘 다 `promoted_skills` 표에만 있다. 저장소의 `.agents/skills/sh-shell`은 빈
+     폴더이고 추적되지 않는다)는 DB를 고치지 않고도 돌지 않는다. `full` 모드에서도 거절한다.
+   - DB의 행은 지우지 않는다. `find_skill`에 계속 보이는 것은 빚으로 적는다.
+   - 이것도 글만 보는 검사다. 검토자의 지침(인자가 위험한 명령으로 바뀔 수 있으면 ask)은 그대로 둔다.
 7. **카드에서 바꿀 수 없는 사용자 폴더 경로를 적은 스크립트는 거절한다.** 지금은 경고만 붙이고 돌렸고 쓰기는
    샌드박스가 막았다. 이제 막는 것이 없으므로, `pathWarning`을 붙이던 경우(`named`가 있고 `!mapsFolder`)에는 같은
    문장에서 "the sandbox refuses writes there"를 뺀 것으로 호출을 실패시킨다(`refused: true`). 스크립트가 사용자
@@ -379,6 +395,12 @@ Run a sh script once on the host, without saving it. A script that only looks (g
   `runLine(command)`를 돈다.
 - `commandRefusal`에서 `network_needs_write`를 지운다.
 - 설계 7: `named`가 있고 `!mapsFolder`이면 실패시킨다. `pathWarning` 필드는 `ShellResult`에서 지운다.
+- 설계 6: `skills/code-skills.ts`의 저장과 `runnable`에 `runsArguments` 거절을 넣는다. `CodeSkillRejected`의 reason에
+  `runs_arguments`를 더하고 `network_line`을 뺀다. 테스트(`tests/code-skills.test.ts`): `"$@"`만 든 스크립트의 저장이
+  거절된다. 승인 표에 해시가 있는 `sh "$1"` 스크립트도 `run_skill`에서 거절된다. `vp check "$@"`는 저장되고 돈다.
+  `src/shell/read-only.test.ts`에 `runsArguments`의 true(`"$@"`, `exec "$@"`, `$1 --flag`, `eval "$1"`,
+  `sh -c "$*"`, `CMD=$1\n$CMD`)와 false(`vp check "$@"`, `git add -- "$@"`, `exec /usr/bin/tern resolve "$id" "$@"`)를
+  더하고, 이 저장소의 `.agents/skills/*/scripts/run.sh`가 모두 false인 것을 본다.
 - 설계 10: 카드에서 `looksOnly`가 false인 스크립트는 `pathsLeaving`으로 검사해 나간 경로가 있으면 실패시킨다.
   `tests/code-skills.test.ts`의 카드 사본 케이스 옆에 테스트를 더한다: `cd ../.. && touch x`는 거절되고 아무것도
   만들어지지 않는다. `touch made.txt`는 사본 안에 만든다. `git -C ../.. status`(읽기)는 돈다.
@@ -521,7 +543,8 @@ rg --hidden -g '!.git' -g '!node_modules' 'sandbox-runtime|runSandboxed|SandboxU
 ## STOP conditions
 
 - Drift check에 적은 것이 달라졌거나 069가 merge되지 않았다.
-- 설계 6에 사용자의 답이 적혀 있지 않다.
+- `runsArguments`가 이 저장소의 `.agents/skills/*/scripts/run.sh` 가운데 하나라도 true로 본다(지금은 모두 인자를
+  정해진 프로그램에 넘긴다. Step 1의 테스트가 이 폴더를 읽어 확인한다).
 - 남는 인자(`access`, `network`)가 붙은 호출이 스키마에서 거절되고, 스키마를 느슨하게 하지 않고는 풀 수 없다.
 - `looksOnly`의 true 목록에 있는 것을 true로 만들려면 "먼저 false" 규칙을 풀어야 한다.
 - golden의 diff가 도구 설명과 고친 프롬프트 문장 밖에도 있다.
