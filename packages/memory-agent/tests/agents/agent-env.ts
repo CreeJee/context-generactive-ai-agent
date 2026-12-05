@@ -53,7 +53,8 @@ export const freshSession = Effect.gen(function* () {
 
 /**
  * A project of the test's own, for tests that write into the project folder or change its
- * permission mode, with one session in it.
+ * permission mode, with one session in it. `supervised` is the session's own mode: no project
+ * keeps it.
  */
 export const freshProject = Effect.fnUntraced(function* (mode: PermissionMode = "ask") {
   const { base } = yield* TestEnv;
@@ -61,9 +62,11 @@ export const freshProject = Effect.fnUntraced(function* (mode: PermissionMode = 
   const root = yield* fs.makeTempDirectory({ directory: base, prefix: "project-" });
   const projects = yield* current(Projects);
   const project = yield* projects.add(root);
-  yield* projects.setPermissionMode(project.id, mode);
+  yield* projects.setPermissionMode(project.id, mode === "supervised" ? "ask" : mode);
   const session = yield* current(
-    Effect.flatMap(Sessions, (sessions) => sessions.create(project.id)),
+    Effect.flatMap(Sessions, (sessions) =>
+      sessions.create(project.id, null, null, null, mode === "supervised" ? mode : null),
+    ),
   );
   return { project, sessionId: session.id };
 });

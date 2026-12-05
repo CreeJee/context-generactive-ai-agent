@@ -80,7 +80,9 @@ import { type LinkedSession, LinkedSessions, readableSessions } from "../memory/
 import { ProgressMemos } from "../memory/progress-memo.ts";
 import { ProjectCommands } from "../projects/commands.ts";
 import { ProjectTerms } from "../projects/terms.ts";
+import { userAnswersEveryCall } from "../projects/contracts.ts";
 import { Projects, type Project } from "../projects/projects.ts";
+import { projectUnder } from "../sessions/contracts.ts";
 import { type GateBinding, PermissionGate } from "../permissions/gate.ts";
 import { WorkCheckpoints } from "../checkpoints/work-checkpoints.ts";
 import { Sessions } from "../sessions/sessions.ts";
@@ -92,7 +94,7 @@ import {
 import type { WaitingNotification } from "../sessions/waiting-notifications.ts";
 import { ApprovedTools } from "../tools/approved.ts";
 import { CodeTools } from "../tools/code.ts";
-import { gatedToolNames, runCommandSpec } from "../tools/definitions.ts";
+import { fileChangeToolNames, gatedToolNamesUnder, runCommandSpec } from "../tools/definitions.ts";
 import { FileTools } from "../tools/files.ts";
 import type { RunTool } from "../tools/run-tool.ts";
 import { DrawingPreviews } from "../attachments/previews.ts";
@@ -316,7 +318,9 @@ const workspaceInstructionsBody = Effect.fn("workspaceInstructions")(function* (
       ? "Full permission mode is enabled: save_code_skill, run_skill, run_command, write_outside_file and delete_outside_file run without approval. Path, credential and .git restrictions still apply. Give a short reason for host operations."
       : project.permissionMode === "auto"
         ? 'save_code_skill, run_command with access "write", write_outside_file and delete_outside_file are reviewed before each call: routine requested work runs, uncertain calls wait for the user, harmful ones are blocked. Give a short reason. A blocked or declined call must not be retried in another form; ask the user or choose a different approach.'
-        : 'save_code_skill, run_command with access "write", write_outside_file and delete_outside_file wait for the user\'s approval of each call. Give a short reason. If the user declines, do not retry the same thing; ask or choose another way.'
+        : project.permissionMode === "supervised"
+          ? 'Every change waits for the user\'s approval of each call: write_file, edit_file and delete_file inside the project too, and save_code_skill, run_command with access "write", write_outside_file and delete_outside_file. Give a short reason. If the user declines, do not retry the same thing; ask or choose another way.'
+          : 'save_code_skill, run_command with access "write", write_outside_file and delete_outside_file wait for the user\'s approval of each call. Give a short reason. If the user declines, do not retry the same thing; ask or choose another way.'
   }
 - Use the tool made for the question first: a listed skill or an MCP tool whose description fits, such as a code graph for where code is and what calls what, before generic file searches and reads. search_files is for exact text (tool names, SQL, test values, prose); read_file is for a known file or range. When a fitting tool misses, ask it again with narrower terms, such as the names it did return, before switching tools.
 - Host commands run in a sandbox. To look at something no file tool shows (git status, diff, log and show, a tool's version), call run_command with access "read": it runs at once and can change nothing. A command that changes files or needs the network is run_command with access "write" when you run it once, and a sh code skill when you will run it again with other arguments (tests, builds, installs): run a listed one with run_skill, or save a purpose-specific one with save_code_skill. Reading, listing and searching files stay with the file tools; a script made only of those is refused. How this project runs its tests, build and checks is on its command list ([Project commands], when it has one): run a listed line with run_command instead of working it out again or saving a skill for it, and when you find such a command that is not listed (in AGENTS.md, a CI file, the package scripts or the task runner's own listing), put it on the list with save_project_commands. Work you will repeat with your tools can be a ts code skill. run_code batches calls you do once: it runs the tools you would pick anyway and is never a reason to pick a different one. Never print secrets.
@@ -1603,10 +1607,18 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
       { concurrency: "unbounded" },
     );
     const askEveryCall = [...mcp.tools, ...delegation.tools].map(({ tool }) => tool.name);
-    const gated = HashSet.fromIterable([...gatedToolNames, ...askEveryCall]);
+    const gated = HashSet.fromIterable([
+      ...gatedToolNamesUnder(project.permissionMode),
+      ...askEveryCall,
+    ]);
     // In `auto` mode the gate reviews every gated call; in `ask` mode the built-in tools ask
     // through their own approval, and the gate asks about the calls the page has no
-    // definitions for (MCP tools, delegations).
+    // definitions for (MCP tools, delegations). `supervised` is `ask` with the project's file
+    // changes asked by the gate as well.
+    const userGated =
+      project.permissionMode === "supervised"
+        ? [...askEveryCall, ...fileChangeToolNames]
+        : askEveryCall;
     const gateBindings = Match.value(project.permissionMode).pipe(
       Match.when("auto", () => [
         {
@@ -1617,14 +1629,14 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           decider: "classifier",
         } satisfies GateBinding,
       ]),
-      Match.when("ask", () =>
-        askEveryCall.length > 0
+      Match.whenOr("ask", "supervised", () =>
+        userGated.length > 0
           ? [
               {
                 project,
                 sessionId,
                 selection,
-                gated: HashSet.fromIterable(askEveryCall),
+                gated: HashSet.fromIterable(userGated),
                 decider: "user",
               } satisfies GateBinding,
             ]
@@ -1666,7 +1678,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
       ...background.toolsFor(sessionId),
       // Handover between the same project's conversations. Leaving a message asks no one; a
       // call that wakes the other conversation goes through the permission mode's approval.
-      notifyTool(project.permissionMode === "ask"),
+      notifyTool(userAnswersEveryCall(project.permissionMode)),
       // A note for the project's later runs; a listed command still runs through run_command.
       projectCommands.toolFor(projectId),
       // What a word means in this project, for its later runs and its cards.
@@ -1853,9 +1865,11 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         yield* Effect.addFinalizer(() => Effect.flatten(Ref.get(stopSteeringOnExit)));
         yield* Effect.addFinalizer(() => Effect.flatten(Ref.get(cancellationToRelease)));
         yield* Effect.addFinalizer(() => Effect.flatten(Ref.get(leaveStarting)));
-        const { projectId, agent: external, title } = yield* sessions.get(sessionId);
+        const session = yield* sessions.get(sessionId);
+        const { projectId, agent: external, title } = session;
         // Sessions reference projects by foreign key, so a missing project is a broken store.
-        const project = yield* projects.get(projectId);
+        // The run works under the conversation's own permission mode when it has one.
+        const project = projectUnder(yield* projects.get(projectId), session);
         const reportSource = Option.getOrNull(yield* withSql(reportBinding(sessionId, projectId)));
         // A reporting conversation is always local, using the user's selected model. An external
         // agent or its full project toolset must never be used to inspect the source session.
@@ -2487,7 +2501,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           ],
           {
             asking: project.permissionMode === "full" ? HashSet.empty() : gated,
-            needsApproval: project.permissionMode === "ask",
+            needsApproval: userAnswersEveryCall(project.permissionMode),
           },
         );
         const offered = [
@@ -3509,7 +3523,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           const answered = (yield* Ref.get(goalsUserAnswered))[sessionId];
           const ownerApproves = Option.exists(
             yield* Effect.option(projects.get(session.projectId)),
-            (project) => project.permissionMode !== "ask",
+            (project) => !userAnswersEveryCall(projectUnder(project, session).permissionMode),
           );
           const workflow =
             !restarted &&
@@ -3721,7 +3735,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
     const selection = yield* sessionModel(sessionId);
     if (session.archivedAt !== null || session.agent !== null || !isTruthy(selection))
       return Option.none<SubagentBinding>();
-    const project = yield* projects.get(session.projectId);
+    const project = projectUnder(yield* projects.get(session.projectId), session);
     const reportSource = Option.getOrNull(yield* withSql(reportBinding(sessionId, project.id)));
     // Aborted only as the service shuts down; a cancel of the conversation stops its children.
     const cancellation = yield* cancellations.allocate(serviceShutdown);

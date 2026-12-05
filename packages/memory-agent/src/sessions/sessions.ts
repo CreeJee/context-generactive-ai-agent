@@ -4,6 +4,7 @@ import { SecureRandom } from "effect/crypto";
 import { SqlClient, SqlError, SqlSchema } from "effect/sql";
 import { firstMessageTitle } from "./title.ts";
 import { Projects } from "../projects/projects.ts";
+import { PermissionMode } from "../projects/contracts.ts";
 import { ModelSelection } from "../providers/contracts.ts";
 import { Session } from "./contracts.ts";
 
@@ -32,6 +33,7 @@ const SessionRow = Schema.Struct({
   worktree_path: Schema.NullOr(Schema.String),
   branch: Schema.NullOr(Schema.String),
   model_selection: Schema.NullOr(Schema.String),
+  permission_mode: Schema.NullOr(PermissionMode),
 });
 const decodeModel = Schema.decodeUnknownOption(Schema.fromJsonString(ModelSelection));
 /** The stored model; text that no longer reads as one counts as none. */
@@ -49,6 +51,7 @@ function toSession(row: typeof SessionRow.Type): Session {
     worktreePath: row.worktree_path,
     branch: row.branch,
     model: storedModel(row.model_selection),
+    permissionMode: row.permission_mode,
   };
 }
 
@@ -68,6 +71,7 @@ const NewSession = Schema.Struct({
   worktreePath: Schema.NullOr(Schema.String),
   branch: Schema.NullOr(Schema.String),
   modelSelection: Schema.NullOr(Schema.String),
+  permissionMode: Schema.NullOr(PermissionMode),
 });
 
 const make = Effect.gen(function* () {
@@ -110,7 +114,7 @@ const make = Effect.gen(function* () {
   const columns = sql`sessions.id, sessions.project_id, sessions.title, sessions.created_at,
     sessions.agent, sessions.archived_at,
     (SELECT i.source FROM imported_sessions i WHERE i.session_id = sessions.id) AS imported_from,
-    sessions.worktree_path, sessions.branch, sessions.model_selection`;
+    sessions.worktree_path, sessions.branch, sessions.model_selection, sessions.permission_mode`;
   const byId = SqlSchema.findOneOption({
     Request: Schema.String,
     Result: SessionRow,
@@ -121,9 +125,9 @@ const make = Effect.gen(function* () {
     Result: SessionRow,
     execute: (row) => sql`
       INSERT INTO sessions (id, project_id, title, created_at, agent, worktree_path, branch,
-        model_selection)
+        model_selection, permission_mode)
       VALUES (${row.id}, ${row.projectId}, ${row.title}, ${row.createdAt}, ${row.agent},
-        ${row.worktreePath}, ${row.branch}, ${row.modelSelection})
+        ${row.worktreePath}, ${row.branch}, ${row.modelSelection}, ${row.permissionMode})
       RETURNING ${columns}`,
   });
   const list = SqlSchema.findAll({
@@ -147,6 +151,12 @@ const make = Effect.gen(function* () {
     execute: ({ id, modelSelection }) =>
       sql`UPDATE sessions SET model_selection = ${modelSelection} WHERE id = ${id} RETURNING ${columns}`,
   });
+  const storePermissionMode = SqlSchema.findOneOption({
+    Request: Schema.Struct({ id: Schema.String, permissionMode: Schema.NullOr(PermissionMode) }),
+    Result: SessionRow,
+    execute: ({ id, permissionMode }) =>
+      sql`UPDATE sessions SET permission_mode = ${permissionMode} WHERE id = ${id} RETURNING ${columns}`,
+  });
   const storeTitle = SqlSchema.findOneOption({
     Request: Schema.Struct({ id: Schema.String, title: Schema.NullOr(Schema.String) }),
     Result: SessionRow,
@@ -167,6 +177,7 @@ const make = Effect.gen(function* () {
       title: string | null = null,
       agent: string | null = null,
       model: ModelSelection | null = null,
+      permissionMode: PermissionMode | null = null,
     ) =>
       Effect.gen(function* () {
         yield* projects.get(projectId);
@@ -179,6 +190,7 @@ const make = Effect.gen(function* () {
           worktreePath: null,
           branch: null,
           modelSelection: yield* encodeModel(model),
+          permissionMode,
         });
         return toSession(row);
       }),
@@ -205,6 +217,7 @@ const make = Effect.gen(function* () {
           worktreePath: origin.worktreePath,
           branch: origin.branch,
           modelSelection: null,
+          permissionMode: null,
         });
         yield* sql`INSERT INTO imported_sessions (source, external_id, session_id)
           VALUES (${transcript.source}, ${transcript.externalId}, ${row.id})`;
@@ -238,6 +251,10 @@ const make = Effect.gen(function* () {
         const row = yield* storeModel({ id, modelSelection: yield* encodeModel(model) });
         return yield* found(id)(row);
       }),
+
+    /** Gives the conversation a permission mode of its own, or with null its project's again. */
+    setPermissionMode: (id: string, mode: PermissionMode | null) =>
+      Effect.flatMap(storePermissionMode({ id, permissionMode: mode }), found(id)),
 
     /** Names a conversation; `null` puts the automatic title back. */
     rename: (id: string, title: string | null) =>

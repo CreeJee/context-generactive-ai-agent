@@ -5,7 +5,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import * as NodePath from "@effect/platform-node/NodePath";
 import { StorageRoot } from "../config/storage-root.ts";
-import { PermissionMode, Project } from "./contracts.ts";
+import { PermissionMode, type ProjectPermissionMode, Project } from "./contracts.ts";
 
 export { PermissionMode, Project };
 
@@ -247,7 +247,7 @@ const make = Effect.gen(function* () {
       exclude(id, { id, excluded: excluded ? 1 : 0 }),
 
     /** Choosing `auto` or `full` records the user's standing permission policy. */
-    setPermissionMode: (id: string, mode: PermissionMode) =>
+    setPermissionMode: (id: string, mode: ProjectPermissionMode) =>
       permit(id, { id, mode: mode === "full" ? "auto" : mode, full: mode === "full" ? 1 : 0 }),
   };
 });

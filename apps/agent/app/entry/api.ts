@@ -79,6 +79,7 @@ import type {
   AgentRole,
   ModelSelection,
   PermissionMode,
+  ProjectPermissionMode,
   ListedProject,
   Project,
   SkillCatalog,
@@ -222,6 +223,7 @@ export type {
   McpServerView,
   ModelSelection,
   PermissionMode,
+  ProjectPermissionMode,
   ListedProject,
   Project,
   ProviderId,
@@ -552,7 +554,7 @@ export const api = {
   addProject: (root: string) => appCall((client) => client.projects.add({ payload: { root } })),
   setCrossRecallExcluded: (projectId: string, crossRecallExcluded: boolean) =>
     updateProject(projectId, { crossRecallExcluded }),
-  setPermissionMode: (projectId: string, permissionMode: PermissionMode) =>
+  setPermissionMode: (projectId: string, permissionMode: ProjectPermissionMode) =>
     updateProject(projectId, { permissionMode }),
   /** Archives a project: out of the sidebar list. Its conversations and memory stay. */
   hideProject: (projectId: string) => updateProject(projectId, { hidden: true }),

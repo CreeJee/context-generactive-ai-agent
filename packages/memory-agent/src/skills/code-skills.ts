@@ -22,6 +22,7 @@ import { optionalProperty } from "../optional-property.ts";
 import { resolveProjectPath, type Fenced } from "../files/paths.ts";
 import { readTextFileEffect, sha256 } from "../files/text.ts";
 import { JsonValue } from "../json.ts";
+import { userAnswersEveryCall } from "../projects/contracts.ts";
 import type { Project } from "../projects/projects.ts";
 import { listedCoverage, ProjectCommands } from "../projects/commands.ts";
 import { path } from "../runtime/synchronous-path.ts";
@@ -508,7 +509,7 @@ const make = Effect.gen(function* () {
       // listed command. In `ask` mode every run_command call waits for the user, so there a sh
       // skill is how a command is approved once, and it is saved.
       const listedOnly =
-        input.program.runtime === "sh" && project.permissionMode !== "ask"
+        input.program.runtime === "sh" && !userAnswersEveryCall(project.permissionMode)
           ? listedCoverage(input.program.script, yield* projectCommands.list(project.id))
           : Option.none<string>();
       yield* Option.match(listedOnly, {

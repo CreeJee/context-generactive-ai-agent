@@ -14,6 +14,7 @@ import {
   ImageMediaWorkflow,
   KanbanBoardActions,
   KanbanOrchestrator,
+  type ModelUnavailable,
   Projects,
   Sessions,
   Workflows,
@@ -75,30 +76,55 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
         .applyIntent(session, intent, user)
         .pipe(Effect.tap(() => events.publishSession(session, "run-state")));
 
+    /** How a model that cannot be used is refused, when a conversation is given one. */
+    const modelRefusals = {
+      ModelUnavailable: (unavailable: ModelUnavailable) =>
+        Effect.fail({
+          error: "model_unavailable",
+          provider: unavailable.provider,
+          model: unavailable.model,
+          reasoningEffort: unavailable.reasoningEffort ?? null,
+        } as const),
+      ProviderUnavailable: () => Effect.fail({ error: "provider_unavailable" } as const),
+      ProviderOperationFailed: () => Effect.fail({ error: "model_list_failed" } as const),
+    };
     return handlers.handleAll({
       list: ({ query: { project, archived } }) =>
         Effect.orDie(sessions.list(project, archived === "1")),
-      create: ({ payload: { projectId, title, agent } }) =>
+      create: ({ payload: { projectId, title, agent, model: asked, permissionMode } }) =>
         Effect.gen(function* () {
           yield* Option.match(Option.fromNullishOr(agent), {
             onNone: () => Effect.void,
             onSome: (external) => checkAgent(projectId, external),
           });
-          // A conversation the app's own model answers starts on the model selected now.
           const model = Option.isSome(Option.fromNullishOr(agent))
             ? null
-            : // A provider that is not registered leaves the model unset; the run reports it.
-              yield* active.selected.pipe(
-                Effect.catchTag("ProviderUnavailable", () => Effect.succeed(null)),
-                Effect.orDie,
-              );
-          const created = yield* sessions.create(projectId, title ?? null, agent ?? null, model);
+            : yield* Option.match(Option.fromUndefinedOr(asked), {
+                // A model the caller names is refused here, before a conversation exists.
+                onSome: active.checked,
+                // A conversation the app's own model answers starts on the model selected now.
+                // A provider that is not registered leaves it unset; the run reports it.
+                onNone: () =>
+                  active.selected.pipe(
+                    Effect.catchTag("ProviderUnavailable", () => Effect.succeed(null)),
+                    Effect.orDie,
+                  ),
+              });
+          const created = yield* sessions.create(
+            projectId,
+            title ?? null,
+            agent ?? null,
+            model,
+            permissionMode ?? null,
+          );
           yield* events.publishProject(projectId, "sessions");
           return created;
         }).pipe(
-          Effect.catchTag(
-            "ProjectNotFound",
-            () => Effect.fail({ error: "project_not_found" } as const),
+          Effect.catchTags(
+            {
+              ProjectNotFound: () => Effect.fail({ error: "project_not_found" } as const),
+              ...modelRefusals,
+            },
             (failure) => Effect.die(failure),
           ),
         ),
@@ -309,16 +335,20 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
           Effect.catchTags(
             {
               SessionNotFound: () => Effect.fail({ error: "session_not_found" } as const),
-              ModelUnavailable: (unavailable) =>
-                Effect.fail({
-                  error: "model_unavailable",
-                  provider: unavailable.provider,
-                  model: unavailable.model,
-                  reasoningEffort: unavailable.reasoningEffort ?? null,
-                } as const),
-              ProviderUnavailable: () => Effect.fail({ error: "provider_unavailable" } as const),
-              ProviderOperationFailed: () => Effect.fail({ error: "model_list_failed" } as const),
+              ...modelRefusals,
             },
+            (failure) => Effect.die(failure),
+          ),
+        ),
+      setPermissionMode: ({ params: { session }, payload: { mode } }) =>
+        Effect.gen(function* () {
+          const changed = yield* sessions.setPermissionMode(session, mode);
+          yield* events.publishProject(changed.projectId, "sessions");
+          return changed;
+        }).pipe(
+          Effect.catchTag(
+            "SessionNotFound",
+            () => Effect.fail({ error: "session_not_found" } as const),
             (failure) => Effect.die(failure),
           ),
         ),

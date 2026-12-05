@@ -718,8 +718,10 @@ const make = Effect.gen(function* () {
    */
   const childSession = (parentSessionId: string, threadId: string) =>
     Effect.flatMap(Clock.currentTimeMillis, (now) =>
-      stored(sql`INSERT INTO sessions (id, project_id, created_at, parent_session_id)
-        SELECT ${threadId}, project_id, ${DateTime.formatIso(DateTime.makeUnsafe(now))}, id
+      // The child works under the mode its parent had when it started.
+      stored(sql`INSERT INTO sessions (id, project_id, created_at, parent_session_id, permission_mode)
+        SELECT ${threadId}, project_id, ${DateTime.formatIso(DateTime.makeUnsafe(now))}, id,
+          permission_mode
         FROM sessions WHERE id = ${parentSessionId}
         ON CONFLICT(id) DO NOTHING`),
     );

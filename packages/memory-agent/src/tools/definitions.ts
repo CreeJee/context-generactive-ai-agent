@@ -5,6 +5,7 @@
  * This module is safe to import in the browser. The server implementations live in `approved.ts`.
  */
 import { HashSet, Schema } from "effect";
+import type { PermissionMode } from "../projects/contracts.ts";
 
 export { attachmentIdOf, attachmentUrl } from "../attachments/urls.ts";
 export {
@@ -271,6 +272,13 @@ export const gatedToolNames = HashSet.fromIterable([
   "run_code",
   "notify_session",
 ]);
+
+/** The tools that change a file inside the project. Only `supervised` asks about them. */
+export const fileChangeToolNames = HashSet.fromIterable(["write_file", "edit_file", "delete_file"]);
+
+/** The built-in tools a run's approvals and reviews look at under a permission mode. */
+export const gatedToolNamesUnder = (mode: PermissionMode) =>
+  mode === "supervised" ? HashSet.union(gatedToolNames, fileChangeToolNames) : gatedToolNames;
 
 export const PermissionReviewPayload = Schema.Struct({
   toolCallId: Schema.String,
