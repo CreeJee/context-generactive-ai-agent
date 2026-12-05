@@ -154,6 +154,34 @@ layer(WorkCheckpoints.layer.pipe(Layer.provideMerge(nodePlatformLayer)))((it) =>
     }),
   );
 
+  it.effect("keeps a file the point's rules ignore when the rule was dropped since", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const checkpoints = yield* WorkCheckpoints;
+      const repository = yield* committedRepository;
+      const file = (name: string) => path.join(repository, name);
+      const slot = { root: repository, sessionId: "s", running: Effect.succeed(false) };
+      yield* fs.writeFileString(file("secret.log"), "kept\n");
+      yield* checkpoints.take({ ...slot, key: "before" });
+
+      // Without its rule the ignored file looks like one made since the point.
+      yield* fs.writeFileString(file(".gitignore"), "");
+      yield* fs.makeDirectory(file("nested"));
+      yield* fs.writeFileString(file("nested/.gitignore"), "!*.log\n");
+      yield* fs.writeFileString(file("nested/also.log"), "kept\n");
+      yield* fs.writeFileString(file("new.txt"), "new\n");
+      const restored = yield* checkpoints.restore({ ...slot, key: "before" });
+
+      expect(restored).toMatchObject({ restored: 1, removed: 2 });
+      expect(yield* fs.readFileString(file(".gitignore"))).toBe("*.log\n");
+      expect(yield* fs.readFileString(file("secret.log"))).toBe("kept\n");
+      expect(yield* fs.readFileString(file("nested/also.log"))).toBe("kept\n");
+      expect(yield* fs.exists(file("nested/.gitignore"))).toBe(false);
+      expect(yield* fs.exists(file("new.txt"))).toBe(false);
+    }),
+  );
+
   it.effect("refuses to put the folder back while the conversation's run is going", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

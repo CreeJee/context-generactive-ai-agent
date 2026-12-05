@@ -3,9 +3,11 @@ import {
   Duration,
   Effect,
   FileSystem,
+  HashSet,
   Layer,
   Option,
   Path,
+  Predicate,
   Ref,
   Schema,
   Semaphore,
@@ -128,6 +130,9 @@ interface GitOutput {
 const lines = (text: string) => text.split("\n").filter((line) => line.length > 0);
 
 const nulSeparated = (text: string) => text.split("\0").filter((entry) => entry.length > 0);
+
+/** A file whose lines say what git ignores below its folder. */
+const isIgnoreFile = (name: string) => name === ".gitignore" || name.endsWith("/.gitignore");
 
 const skipped = (reason: CheckpointSkipped["reason"]) =>
   Effect.fail(CheckpointSkipped.make({ reason }));
@@ -352,30 +357,54 @@ const make = Effect.gen(function* () {
       const added = yield* differing("A");
       // Only files that differ are written, so an unchanged file keeps its modification time.
       const changed = yield* differing("MDT");
-      const removed = yield* Effect.forEach(added, (name) =>
-        removeAdded(path.join(top, name)),
-      ).pipe(Effect.mapError(() => CheckpointSkipped.make({ reason: "file_system" })));
-      yield* Effect.when(
-        Effect.scoped(
-          Effect.gen(function* () {
-            const index = path.join(
-              yield* fs
-                .makeTempDirectoryScoped({ prefix: "work-checkpoint-" })
-                .pipe(Effect.mapError(() => CheckpointSkipped.make({ reason: "file_system" }))),
-              "index",
+      const remove = (names: ReadonlyArray<string>) =>
+        Effect.forEach(names, (name) => removeAdded(path.join(top, name))).pipe(
+          Effect.mapError(() => CheckpointSkipped.make({ reason: "file_system" })),
+          Effect.map((counts) => counts.reduce((sum, count) => sum + count, 0)),
+        );
+      const writeBack = (names: ReadonlyArray<string>) =>
+        Effect.when(
+          Effect.scoped(
+            Effect.gen(function* () {
+              const index = path.join(
+                yield* fs
+                  .makeTempDirectoryScoped({ prefix: "work-checkpoint-" })
+                  .pipe(Effect.mapError(() => CheckpointSkipped.make({ reason: "file_system" }))),
+                "index",
+              );
+              yield* expect(top, ["read-tree", target], { index });
+              yield* expect(top, ["checkout-index", "-f", "-z", "--stdin"], {
+                index,
+                input: names.map((name) => `${name}\0`).join(""),
+              });
+            }),
+          ),
+          Effect.succeed(names.length > 0),
+        );
+      // The ignore files go back first: a file the point's rules ignore was never in the point, so
+      // it only looks added when a rule that ignored it was changed since, and it must stay.
+      const addedFiles = added.filter(Predicate.not(isIgnoreFile));
+      const changedFiles = changed.filter(Predicate.not(isIgnoreFile));
+      const removedRules = yield* remove(added.filter(isIgnoreFile));
+      yield* writeBack(changed.filter(isIgnoreFile));
+      const ignored =
+        addedFiles.length === 0
+          ? HashSet.empty<string>()
+          : yield* Effect.flatMap(
+              run(top, ["check-ignore", "--no-index", "-z", "--stdin"], {
+                input: addedFiles.map((name) => `${name}\0`).join(""),
+              }),
+              // Exit 1 says none of them is ignored.
+              (output) =>
+                output.exitCode === 0 || output.exitCode === 1
+                  ? Effect.succeed(HashSet.fromIterable(nulSeparated(output.stdout)))
+                  : skipped("git_failed"),
             );
-            yield* expect(top, ["read-tree", target], { index });
-            yield* expect(top, ["checkout-index", "-f", "-z", "--stdin"], {
-              index,
-              input: changed.map((name) => `${name}\0`).join(""),
-            });
-          }),
-        ),
-        Effect.succeed(changed.length > 0),
-      );
+      const removedFiles = yield* remove(addedFiles.filter((name) => !HashSet.has(ignored, name)));
+      yield* writeBack(changedFiles);
       return {
         restored: changed.length,
-        removed: removed.reduce((sum, count) => sum + count, 0),
+        removed: removedRules + removedFiles,
         headThen: Option.getOrNull(yield* revision(top, `${target}^`)),
         headNow: undo.head,
         undoKey,
