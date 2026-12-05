@@ -81,6 +81,22 @@ export function RunNoticeView({
         </Alert>
       );
     },
+    retrying: ({ at }) => {
+      const retryAt = koreanLocalTime(at);
+      return (
+        <Alert>
+          <AlertTitle>
+            <Trans>마지막 답변이 끝나지 않았습니다</Trans>
+          </AlertTitle>
+          <AlertDescription>
+            <Trans comment="{retryAt} is the local time the new run starts">
+              공급자 연결 문제로 답변이 끊겼습니다. {retryAt}에 끊긴 자리부터 새 실행으로 다시
+              진행합니다.
+            </Trans>
+          </AlertDescription>
+        </Alert>
+      );
+    },
     continuing: () => (
       <Alert>
         <AlertTitle>

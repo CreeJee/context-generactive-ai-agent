@@ -2,6 +2,8 @@ import { DatabaseSync } from "node:sqlite";
 import { NodeCrypto } from "@effect/platform-node";
 import { it } from "@effect/vitest";
 import {
+  Array as Arr,
+  Cause,
   Context,
   Deferred,
   Effect,
@@ -16,6 +18,7 @@ import {
 import type { SecureRandom } from "effect/crypto";
 import { SqlClient } from "effect/sql";
 import { describe, expect } from "vite-plus/test";
+import { uncheckedCutCall } from "../../src/agent/cut-call-check.ts";
 import { cutCallsMessage } from "../../src/agent/orchestrator-message.ts";
 import type { StoredMessage } from "../../src/chat-store/schema.ts";
 import { connectionContext } from "../../src/db/database.ts";
@@ -23,7 +26,7 @@ import { migrations } from "../../src/db/migrations.ts";
 import type { AgUiEvent } from "../../src/loop/chunks.ts";
 import type { ResumeEntry } from "../../src/loop/resume.ts";
 import { RunFailed, runChat, type RunHook, type RunSpec } from "../../src/loop/run.ts";
-import { RunStore } from "../../src/loop/store.ts";
+import { type CutCall, CutCallCheck, RunStore } from "../../src/loop/store.ts";
 import { optionalProperty } from "../../src/optional-property.ts";
 import { providerTools } from "../../src/providers/provider-tools.ts";
 import { serviceShutdown } from "../../src/runtime/run-cancellation.ts";
@@ -120,6 +123,7 @@ const harness = Effect.fnUntraced(function* (
     hooks: [],
     modelFailure: () => RunFailed.make({ message: "The model failed." }),
     cutCallsMessage,
+    checkCutCall: uncheckedCutCall,
   };
   const run = (
     runId: string,
@@ -129,11 +133,16 @@ const harness = Effect.fnUntraced(function* (
       readonly cancel?: Effect.Effect<void>;
       readonly signal?: AbortSignal;
       readonly hooks?: ReadonlyArray<RunHook>;
+      readonly checkCutCall?: RunSpec<never>["checkCutCall"];
     } = {},
   ): Effect.Effect<ReadonlyArray<AgUiEvent>, never, RunStore | SecureRandom.SecureRandom> =>
     Stream.runCollect(
       runChat(
-        { ...spec, hooks: options.hooks ?? [] },
+        {
+          ...spec,
+          hooks: options.hooks ?? [],
+          checkCutCall: options.checkCutCall ?? spec.checkCutCall,
+        },
         {
           threadId: "thread",
           runId,
@@ -455,6 +464,71 @@ describe("run loop", () => {
     ),
   );
 
+  it.effect("tells what the server checked of each cut call that left no end", () =>
+    withRows(
+      Effect.gen(function* () {
+        const store = yield* RunStore;
+        const { run, invocations } = yield* harness({ text: "done" });
+        const checks: ReadonlyArray<readonly [string, CutCallCheck]> = [
+          ["c1", CutCallCheck.NotChecked()],
+          ["c2", CutCallCheck.NotStarted()],
+          ["c3", CutCallCheck.Finished({ result: "exit 0" })],
+          ["c4", CutCallCheck.StoppedByRestart()],
+          ["c5", CutCallCheck.FileHasIntended()],
+          ["c6", CutCallCheck.FileUnchanged()],
+          ["c7", CutCallCheck.FileOther()],
+        ];
+        yield* Effect.forEach([...checks.map(([id]) => id), "failing", "ended"], (toolCallId) =>
+          store.callStarted({
+            threadId: "thread",
+            runId: "run-1",
+            toolCallId,
+            name: "write_file",
+            arguments: '{"path":"a"}',
+          }),
+        );
+        yield* store.callEnded({
+          threadId: "thread",
+          toolCallId: "ended",
+          outcome: "returned",
+          result: "written",
+        });
+        const checked = yield* Ref.make<ReadonlyArray<string>>([]);
+        const checkCutCall = (call: CutCall) =>
+          Ref.update(checked, (ids) => [...ids, call.toolCallId]).pipe(
+            Effect.andThen(
+              Option.match(
+                Arr.findFirst(checks, ([id]) => id === call.toolCallId),
+                {
+                  onSome: ([, check]) => Effect.succeed(check),
+                  onNone: () => Effect.fail(new Cause.NoSuchElementError("no check")),
+                },
+              ),
+            ),
+          );
+
+        yield* run("run-2", [user], { checkCutCall });
+        const [told] = cutCallTexts((yield* invocations).at(-1)?.history ?? []);
+        const toldOf = (id: string) =>
+          told?.split(`Call ${id}: write_file\nArguments: {"path":"a"}\n`)[1]?.split("\n")[0];
+        expect(checks.map(([id]) => toldOf(id))).toEqual([
+          "Result unknown. The call started and no end was recorded: it may have run fully, partly, or not at all. Check the actual state before you make it again.",
+          "Did not run: the server has no record of it starting. Nothing changed.",
+          "Finished after the cut, as recorded by the server:",
+          "Stopped by the server restart while running. It may have done part of its work; check before running it again.",
+          "Checked by the server after the cut: the file now has the content this call meant to write.",
+          "Checked by the server after the cut: the file still has its old content, so the call did not take effect.",
+          "Checked by the server after the cut: the file matches neither its old content nor what this call meant to write; read it before going on.",
+        ]);
+        expect(told).toContain("as recorded by the server:\nexit 0");
+        // A failed check leaves the call unknown; a call with a recorded end is not checked.
+        expect(toldOf("failing")).toMatch(/^Result unknown\./);
+        expect(toldOf("ended")).toBe("Returned:");
+        expect(yield* Ref.get(checked)).not.toContain("ended");
+      }),
+    ),
+  );
+
   it.effect("deletes a step's calls with the save of the step", () =>
     withRows(
       Effect.gen(function* () {
@@ -568,6 +642,24 @@ describe("run loop", () => {
         expect(yield* runs).toEqual([
           { run_id: "run-1", status: "failed", error: "The model failed." },
         ]);
+      }),
+    ),
+  );
+
+  it.effect("counts each step saved at its end, not the answer saved when the run stopped", () =>
+    withRows(
+      Effect.gen(function* () {
+        const progress = rows("SELECT run_id, saved_steps FROM chat_runs ORDER BY rowid");
+        const finished = yield* harness({ toolCalls: [read] }, { text: "done" });
+        yield* finished.run("run-1", [user]);
+        expect(yield* progress).toEqual([{ run_id: "run-1", saved_steps: 2 }]);
+
+        const failed = yield* harness(
+          { toolCalls: [read] },
+          { text: "half", failAfterText: "provider text" },
+        );
+        yield* failed.run("run-2", [user]);
+        expect((yield* progress).at(-1)).toEqual({ run_id: "run-2", saved_steps: 1 });
       }),
     ),
   );

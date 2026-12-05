@@ -742,10 +742,6 @@ msgstr "Goal 검증 실패: {verdict}"
 msgid "Goal 결과"
 msgstr "Goal 결과"
 
-#: app/entry/chat/refusals.ts
-msgid "Goal 기록을 읽지 못해 실행하지 않았습니다. 잠시 뒤 다시 보내 주십시오."
-msgstr "Goal 기록을 읽지 못해 실행하지 않았습니다. 잠시 뒤 다시 보내 주십시오."
-
 #: app/entry/chat/board/goal-merge.tsx
 msgid "Goal 변경으로 merge를 멈췄습니다"
 msgstr "Goal 변경으로 merge를 멈췄습니다"
@@ -1302,10 +1298,6 @@ msgstr "결과가 바뀌지 않는 같은 도구 호출을 되풀이해서 멈�
 msgid "결과를 맡기면 이해한 내용을 먼저 확인한 뒤 Plan의 카드를 보드에서 실행합니다"
 msgstr "결과를 맡기면 이해한 내용을 먼저 확인한 뒤 Plan의 카드를 보드에서 실행합니다"
 
-#: app/entry/chat/decision-prompt.tsx
-msgid "결과를 알 수 없는 도구 실행"
-msgstr "결과를 알 수 없는 도구 실행"
-
 #: app/entry/chat/outcome-checklist.tsx
 msgid "결과를 확인하지 못했습니다. 다시 확인할 수 있습니다."
 msgstr "결과를 확인하지 못했습니다. 다시 확인할 수 있습니다."
@@ -1475,13 +1467,14 @@ msgstr "고치기"
 msgid "공급자 간 이미지 실행 동의를 바꾸지 못했습니다."
 msgstr "공급자 간 이미지 실행 동의를 바꾸지 못했습니다."
 
+#. {retryAt} is the local time the new run starts
+#: app/entry/session/run-state.tsx
+msgid "공급자 연결 문제로 답변이 끊겼습니다. {retryAt}에 끊긴 자리부터 새 실행으로 다시 진행합니다."
+msgstr "공급자 연결 문제로 답변이 끊겼습니다. {retryAt}에 끊긴 자리부터 새 실행으로 다시 진행합니다."
+
 #: app/entry/index.tsx
 msgid "공급자를 연결해 주십시오"
 msgstr "공급자를 연결해 주십시오"
-
-#: app/entry/chat/workflow-panel.tsx
-msgid "공급자에 요청을 보내지 못했습니다. {time}에 다시 보냅니다({attempt}번째 재시도)."
-msgstr "공급자에 요청을 보내지 못했습니다. {time}에 다시 보냅니다({attempt}번째 재시도)."
 
 #. Scope badge: set in the user-wide config, shared by every project
 #: app/entry/settings/shared.tsx
@@ -2146,6 +2139,10 @@ msgstr "대기열 메시지를 바꾸지 못했습니다. 다시 시도해 주�
 msgid "대기열에 넣기"
 msgstr "대기열에 넣기"
 
+#: app/entry/chat/board/hold-reason.ts
+msgid "대기열이 이 카드를 더 배달하지 못해 멈췄습니다. 다시 대기열에 넣을 수 있습니다"
+msgstr "대기열이 이 카드를 더 배달하지 못해 멈췄습니다. 다시 대기열에 넣을 수 있습니다"
+
 #: app/entry/chat/board-panel.tsx
 msgid "대상 브랜치 변경 반영 중"
 msgstr "대상 브랜치 변경 반영 중"
@@ -2271,10 +2268,6 @@ msgstr "도구 {count}개"
 #: app/entry/settings/pages/mcp-tool-hints.tsx
 msgid "도구 {count}개 분류"
 msgstr "도구 {count}개 분류"
-
-#: app/entry/chat/decision-prompt.tsx
-msgid "도구 {tools}의 실행 결과가 확인되지 않았습니다. 실제로 반영됐는지 확인해 주십시오."
-msgstr "도구 {tools}의 실행 결과가 확인되지 않았습니다. 실제로 반영됐는지 확인해 주십시오."
 
 #: app/entry/chat/message.tsx
 msgid "도구 불러오기"
@@ -2540,6 +2533,11 @@ msgstr "모델 ID"
 msgid "모델 고르기"
 msgstr "모델 고르기"
 
+#: app/entry/chat/board/hold-reason.ts
+#: app/entry/session/attempt-failure.ts
+msgid "모델 공급자가 실패했거나 공급자와의 연결이 끊겼습니다"
+msgstr "모델 공급자가 실패했거나 공급자와의 연결이 끊겼습니다"
+
 #: app/entry/shared/model-downloads.tsx
 msgid "모델 내려받기"
 msgstr "모델 내려받기"
@@ -2778,16 +2776,6 @@ msgstr "바뀐 뒤 다시 확인합니다"
 #: app/entry/settings/pages/improvements.tsx
 msgid "반복된 정정이나 실패가 없어 고칠 항목이 없습니다."
 msgstr "반복된 정정이나 실패가 없어 고칠 항목이 없습니다."
-
-#. Decision answer: the uncertain tool call did not take effect; run it again
-#: app/entry/chat/decision-prompt.tsx
-msgid "반영 안 됨, 다시 시도"
-msgstr "반영 안 됨, 다시 시도"
-
-#. Decision answer: the uncertain tool call did take effect; go on
-#: app/entry/chat/decision-prompt.tsx
-msgid "반영됨, 이어서 진행"
-msgstr "반영됨, 이어서 진행"
 
 #. Status-line button: number of background tasks still running
 #: app/entry/chat/background-task-panel.tsx
@@ -3823,10 +3811,6 @@ msgstr "실행 {chatRunId}"
 #: app/entry/chat/board/card-peek.tsx
 msgid "실행 기록"
 msgstr "실행 기록"
-
-#: app/entry/chat/board/hold-reason.ts
-msgid "실행 기회를 모두 써서 멈췄습니다. 다시 대기열에 넣을 수 있습니다"
-msgstr "실행 기회를 모두 써서 멈췄습니다. 다시 대기열에 넣을 수 있습니다"
 
 #. Label of the select that picks CPU or GPU for the embedding model
 #: app/entry/settings/pages/embedding.tsx
@@ -4870,10 +4854,6 @@ msgstr "이전 버전이 잘못 남긴 기억 연결을 자동으로 점검합�
 msgid "이전 세션과 다른 프로젝트에서 나눈 대화도 기억해서 답합니다."
 msgstr "이전 세션과 다른 프로젝트에서 나눈 대화도 기억해서 답합니다."
 
-#: app/entry/chat/decision-prompt.tsx
-msgid "이전 실행에서 결과가 확인되지 않은 도구가 있습니다. 카드 작업 폴더에 실제로 반영됐는지 확인해 주십시오."
-msgstr "이전 실행에서 결과가 확인되지 않은 도구가 있습니다. 카드 작업 폴더에 실제로 반영됐는지 확인해 주십시오."
-
 #: app/entry/chat/work-trace-panel.tsx
 msgid "이전 실행을 다시 시도함"
 msgstr "이전 실행을 다시 시도함"
@@ -4881,10 +4861,6 @@ msgstr "이전 실행을 다시 시도함"
 #: app/entry/chat/message.tsx
 msgid "이전 실행을 새로 다시 시도함"
 msgstr "이전 실행을 새로 다시 시도함"
-
-#: app/entry/chat/board/hold-reason.ts
-msgid "이전 실행의 결과를 알 수 없어 확인이 필요합니다"
-msgstr "이전 실행의 결과를 알 수 없어 확인이 필요합니다"
 
 #. Title of the code block with a tool call's arguments
 #: app/entry/chat/message.tsx

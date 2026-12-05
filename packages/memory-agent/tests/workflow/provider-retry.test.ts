@@ -1,35 +1,19 @@
 import { NodeFileSystem, NodePath } from "@effect/platform-node";
 import { it } from "@effect/vitest";
-import {
-  Context,
-  Duration,
-  Effect,
-  Exit,
-  FileSystem,
-  Fiber,
-  Layer,
-  Path,
-  Schema,
-  Scope,
-} from "effect";
+import { Context, Effect, Exit, FileSystem, Fiber, Layer, Path, Schema, Scope } from "effect";
 import { DatabaseSync } from "node:sqlite";
 import { SqlClient } from "effect/sql";
 import { TestClock } from "effect/testing";
 import { describe, expect } from "vite-plus/test";
 import { Database } from "../../src/db/database.ts";
 import { migrations } from "../../src/db/migrations.ts";
-import { NodeDetail } from "../../src/memory/nodes.ts";
 import {
   ExecutionAdmission,
   defaultExecutionAdmissionLimits,
 } from "../../src/runtime/execution-admission.ts";
 import { WorkflowExecution, WorkflowExecutionState } from "../../src/workflow/execution.ts";
-import {
-  ProviderRetries,
-  ProviderRetryOutcome,
-  providerRetryLayer,
-} from "../../src/workflow/provider-retry.ts";
-import { sqlAll, sqlRun, sqlExec } from "../support/sql.ts";
+import { ProviderRetries, providerRetryLayer } from "../../src/workflow/provider-retry.ts";
+import { sqlAll, sqlRun } from "../support/sql.ts";
 
 const open = Effect.fnUntraced(function* (file: string) {
   const scope = yield* Scope.make();
@@ -56,7 +40,7 @@ const tempFile = Effect.gen(function* () {
   return path.join(yield* fs.makeTempDirectoryScoped({ prefix: "provider-retry-" }), "owner.db");
 }).pipe(Effect.provide([NodeFileSystem.layer, NodePath.layer]));
 
-const request = { sessionId: "s", runId: "run-1", stage: "connect", firstFailedAt: 0 } as const;
+const request = { sessionId: "s", runId: "run-1" } as const;
 
 const StoredWait = Schema.Struct({
   status: Schema.String,
@@ -67,11 +51,6 @@ const storedWaits = (sql: SqlClient.SqlClient) =>
     "SELECT status, payload_json AS payload FROM owner_workflow_executions WHERE workflow_name = 'ProviderRetryWait' ORDER BY execution_id",
   ).pipe(
     Effect.flatMap(Schema.decodeUnknownEffect(Schema.Array(StoredWait))),
-    Effect.provideService(SqlClient.SqlClient, sql),
-  );
-
-const scheduledClocks = (sql: SqlClient.SqlClient) =>
-  sqlAll("SELECT due_at FROM owner_workflow_clocks WHERE status = 'scheduled'").pipe(
     Effect.provideService(SqlClient.SqlClient, sql),
   );
 
@@ -98,26 +77,26 @@ const runningGoal = Effect.fnUntraced(function* (runId: string) {
 });
 
 describe("durable provider retry", () => {
-  it.effect("stores retryAt once and resends only after the durable clock fires", () =>
+  it.effect("stores retryAt once and is due only once it passed, still pending", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const { sql, retries, scope } = yield* open(":memory:");
-        const signal = yield* Effect.abortSignal;
-        const waiting = yield* Effect.forkChild(retries.wait({ ...request, retry: 1 }, signal));
-        yield* settle;
-        const [stored] = yield* storedWaits(sql);
-        // 2s with at most 20% jitter, persisted before waiting.
-        expect(stored?.payload.retryAt).toBeGreaterThanOrEqual(1_600);
-        expect(stored?.payload.retryAt).toBeLessThanOrEqual(2_400);
-        expect(yield* scheduledClocks(sql)).toEqual([{ due_at: stored?.payload.retryAt }]);
+        const stored = yield* retries.wait(request);
+        // 2s with at most 20% jitter, persisted before the wait returns.
+        expect(stored.retryAt).toBeGreaterThanOrEqual(1_600);
+        expect(stored.retryAt).toBeLessThanOrEqual(2_400);
+        expect(yield* retries.pending(request.sessionId)).toEqual([stored]);
+        const due = yield* Effect.forkChild(retries.due(request.runId));
         yield* TestClock.adjust(1_500);
         yield* settle;
-        expect(waiting.pollUnsafe()).toBeUndefined();
-        yield* TestClock.adjust(31_000);
-        expect(yield* Fiber.join(waiting)).toEqual(ProviderRetryOutcome.Retry());
-        expect(yield* storedWaits(sql)).toEqual([
-          { status: "completed", payload: stored?.payload },
-        ]);
+        expect(due.pollUnsafe()).toBeUndefined();
+        yield* TestClock.adjust(1_000);
+        expect(yield* Fiber.join(due)).toBe(true);
+        // The wait holds the retry until the retry run is there.
+        expect(yield* retries.pendingRuns).toEqual([request]);
+        yield* retries.spend(request.runId);
+        expect((yield* storedWaits(sql)).map((wait) => wait.status)).toEqual(["interrupted"]);
+        expect(yield* retries.due(request.runId)).toBe(false);
         yield* Scope.close(scope, Exit.void);
       }),
     ),
@@ -128,111 +107,56 @@ describe("durable provider retry", () => {
       Effect.gen(function* () {
         const file = yield* tempFile;
         const first = yield* open(file);
-        const signal = yield* Effect.abortSignal;
-        yield* Effect.forkChild(first.retries.wait({ ...request, retry: 3 }, signal));
-        yield* settle;
+        yield* first.retries.wait(request);
         const before = yield* storedWaits(first.sql);
         yield* Scope.close(first.scope, Exit.void);
 
         const reopened = yield* open(file);
         expect(yield* storedWaits(reopened.sql)).toEqual(before);
-        const resumed = yield* Effect.forkChild(reopened.retries.awaitRun(request.runId));
+        expect(yield* reopened.retries.pendingRuns).toEqual([request]);
+        const resumed = yield* Effect.forkChild(reopened.retries.due(request.runId));
         yield* settle;
         expect(resumed.pollUnsafe()).toBeUndefined();
-        yield* TestClock.adjust(40_000);
-        expect(yield* Fiber.join(resumed)).toEqual(ProviderRetryOutcome.Retry());
-        expect(yield* storedWaits(reopened.sql)).toEqual([
-          { status: "completed", payload: before[0]?.payload },
-        ]);
+        yield* TestClock.adjust(3_000);
+        expect(yield* Fiber.join(resumed)).toBe(true);
+        // Past its time the wait still holds the retry, across another rebuild.
         yield* Scope.close(reopened.scope, Exit.void);
+        const again = yield* open(file);
+        expect(yield* again.retries.pendingRuns).toEqual([request]);
+        expect(yield* again.retries.due(request.runId)).toBe(true);
+        yield* Scope.close(again.scope, Exit.void);
       }),
     ),
   );
 
-  it.effect("cancellation interrupts the wait and removes its timer", () =>
+  it.effect("cancellation ends the wait, and a wait it ended is not due", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const { sql, retries, scope } = yield* open(":memory:");
-        const callerScope = yield* Scope.fork(yield* Effect.scope);
-        const signal = yield* Effect.provideService(Effect.abortSignal, Scope.Scope, callerScope);
-        const waiting = yield* Effect.forkChild(retries.wait({ ...request, retry: 1 }, signal));
+        yield* retries.wait(request);
+        const due = yield* Effect.forkChild(retries.due(request.runId));
         yield* settle;
-        yield* Scope.close(callerScope, Exit.void);
-        expect(yield* Fiber.join(waiting)).toEqual(ProviderRetryOutcome.Cancelled());
+        yield* retries.cancelSession(request.sessionId);
+        yield* TestClock.adjust(3_000);
+        expect(yield* Fiber.join(due)).toBe(false);
         expect((yield* storedWaits(sql)).map((wait) => wait.status)).toEqual(["interrupted"]);
-        expect(yield* scheduledClocks(sql)).toEqual([]);
+        expect(yield* retries.pending(request.sessionId)).toEqual([]);
         yield* Scope.close(scope, Exit.void);
       }),
     ),
   );
 
-  it.effect("stops behind a blocker once retries pass the elapsed-time limit", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const { sql, retries, execution, scope } = yield* open(":memory:");
-        const signal = yield* Effect.abortSignal;
-        yield* runningGoal(request.runId).pipe(Effect.provideService(SqlClient.SqlClient, sql));
-        yield* TestClock.adjust(Duration.hours(24));
-        expect(yield* retries.wait({ ...request, retry: 60 }, signal)).toEqual(
-          ProviderRetryOutcome.Exhausted(),
-        );
-        expect(yield* storedWaits(sql)).toEqual([]);
-        expect(yield* execution.get("s")).toMatchObject({ reason: "external_dependency" });
-        yield* Scope.close(scope, Exit.void);
-      }),
-    ),
-  );
-
-  it.effect("continues a restarted run at its pending retry time, its effects known or not", () =>
+  it.effect("continues a restarted run at once", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const { sql, execution, scope } = yield* open(":memory:");
         yield* Effect.gen(function* () {
           yield* runningGoal("quiet");
-          expect(yield* execution.afterRestart("s", "quiet", 9_000)).toMatchObject({
+          yield* TestClock.adjust(9_000);
+          expect(yield* execution.afterRestart("s", "quiet")).toMatchObject({
             runId: "quiet",
             retryAt: 9_000,
           });
-          yield* sqlExec("PRAGMA foreign_keys = OFF");
-          const shellRun = Effect.fnUntraced(function* (runId: string, status = "succeeded") {
-            yield* runningGoal(runId);
-            yield* sqlRun(
-              `INSERT INTO owner_rpc_operations
-                 (run_id, operation_id, operation, tool_name, tool_call_id, side_effect, status)
-               VALUES (?1, 1, 'tool', 'run_shell', ?1 || '-call', 1, ?2)`,
-              runId,
-              status,
-            );
-          });
-          // A call still pending when the server stopped has no known result either.
-          yield* shellRun("pending", "pending");
-          expect(
-            WorkflowExecutionState.isAnyOf(["retrying"])(
-              yield* execution.afterRestart("s", "pending", undefined),
-            ),
-          ).toBe(true);
-          // A shell call the session history does not hold reaches the next run as a notice, so
-          // the run continues as well.
-          yield* shellRun("unrecorded");
-          expect(
-            WorkflowExecutionState.isAnyOf(["retrying"])(
-              yield* execution.afterRestart("s", "unrecorded", undefined),
-            ),
-          ).toBe(true);
-          yield* shellRun("recorded");
-          yield* sqlRun(
-            "INSERT INTO nodes (id, project_id, session_id, run_id, kind, text, detail, created_at) VALUES ('n', 'p', 's', 'recorded', 'tool_result', 'done', ?, '')",
-            yield* Schema.encodeEffect(Schema.fromJsonString(NodeDetail))({
-              toolName: "run_shell",
-              toolCallId: "recorded-call",
-              ok: true,
-            }),
-          );
-          expect(
-            WorkflowExecutionState.isAnyOf(["retrying"])(
-              yield* execution.afterRestart("s", "recorded", undefined),
-            ),
-          ).toBe(true);
         }).pipe(Effect.provideService(SqlClient.SqlClient, sql));
         yield* Scope.close(scope, Exit.void);
       }),

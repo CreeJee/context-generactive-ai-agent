@@ -74,7 +74,7 @@ Plan 작성자는 Goal을 저장한 run에서 Plan을 만들지 않는다. 이�
 - 시작 sweep: owner가 시작할 때 card queue와 보드보다 먼저 worktree 위치를 훑는다. goalInstanceId가 이 DB에 있는 폴더만 판정하고, 끝난 Goal의 폴더, 실행 중인 보드에서 끝났거나 Plan에서 빠진 카드의 폴더, 폴더가 없는 git worktree 등록을 찾는다. 찾은 것은 경고 로그와 span 숫자로 남기고 정리한다(`delete`). 판정이 틀리면 상수를 기록만 하는 `report`로 되돌린다.
 - worktree 위치(확정): `~/.context-generactive-agent-worktrees/<goalInstanceId>/<cardId>`. storage root(`~/.context-generactive-agent`)는 `files/paths.ts`의 credential directory라 그 아래에 두지 않는다. 보호 경계에 예외를 만들지 않는다.
 - 카드 서브에이전트의 파일 도구와 코드 스킬 루트는 프로젝트 루트가 아니라 그 카드 worktree다. 다른 카드 worktree와 사용자 작업 트리는 거부한다.
-- 기본값(확정): 동시 실행 수 = CPU 코어 수의 절반(최소 1, 최대 4), 사용자 설정으로 바꾼다. 카드당 최대 시도 수 = 3. provider 장애 재시도(24시간 한도)는 시도 수와 따로 센다.
+- 기본값(확정): 동시 실행 수 = CPU 코어 수의 절반(최소 1, 최대 4), 사용자 설정으로 바꾼다. 카드당 전달 한도는 없다(2026-12-04, 계획 059. 그 전에는 3). 다시 배달된 배달이 agent run을 남기지 못하고 또 끊기면 다음 배달은 agent를 부르지 않고 agent 실패(`not_started`)로 사다리에 들어간다(2026-12-05, 계획 061).
 - git 저장소가 아닌 프로젝트는 worktree를 만들 수 없으므로 카드를 순차로 실행한다.
 
 ## 브랜치 흐름 (확정 2026-10-18)
@@ -105,7 +105,7 @@ Plan 작성자는 Goal을 저장한 run에서 Plan을 만들지 않는다. 이�
 - **재전달은 replay가 아니라 이어가기다.** 재전달된 카드는 같은 worktree와 이전 transcript를 보고 새 attempt로 남은 일을 한다. 이미 쓴 파일은 worktree에 남아 있어 다시 쓰지 않는다. 기존 continuation run 예외(2026-10-13)와 같은 근거다.
 - **fence는 그대로 둔다.** 이전 attempt에 `pending`·`uncertain` 도구가 있거나, 결과 기록이 없는 쓰기 도구가 있으면 자동으로 이어가지 않고 `human_decision`으로 보낸다. worktree 밖 부작용(push, 외부 API, Discord)은 계속 owner ledger receipt로만 판정한다.
 - **멱등 키** = `goalId:cardId:attemptNo`. attemptNo는 owner가 저장된 값에서 정한다.
-- **dead-letter.** 시도를 다 쓰면 카드를 `blocked`로 표시하고 이유를 남긴다. 보드에서 사용자나 오케스트레이터가 다시 큐에 넣을 수 있다. dead-letter된 item의 `DurableDeferred`는 자동으로 풀리지 않으므로, 이 경로가 없으면 Goal이 영구 정지한다.
+- **dead-letter.** 큐가 item을 dead-letter하면(읽지 못하는 payload. 계획 059 전에는 전달 3회 소진도) 카드를 `blocked`로 표시하고 이유를 남긴다. 보드에서 사용자나 오케스트레이터가 다시 큐에 넣을 수 있다. dead-letter된 item의 `DurableDeferred`는 자동으로 풀리지 않으므로, 이 경로가 없으면 Goal이 영구 정지한다.
 - **저장소.** 프로젝트 소유 `PersistedQueue` store와 칸반 저장소(카드 시도·Goal 스케줄·보드 변경 요청·`human_decision` 닫힘 기록·보드 조회)는 owner Database layer가 제공하는 공유 `SqlClient`(같은 `DatabaseSync` 위, 연결 lease 공유)를 쓴다. 저장소마다 SqlClient를 따로 만들지 않고, 별도 DB도 두지 않는다. 여러 문장을 묶는 쓰기는 `withTransaction` 하나로 처리하고, 원시 `DatabaseSync`나 동기 `atomic`은 쓰지 않는다.
 - 오래 끝난 item 정리에는 `PersistedQueue.layerCleanup`을 쓴다. 이 레이어는 owner 하나에서만 돈다.
 
@@ -185,7 +185,7 @@ Goal 오케스트레이터만으로는 여러 Goal을 끝까지 자동으로 돌
 | 재시작 뒤 대기 복원: human_decision, merge queue(보호 브랜치 판단), Goal 간 dependsOn           | `kanban-flow.test.ts` "keeps waits for a person, a protected merge and another Goal…", `human-decision.test.ts` restart                                         | 통과         |
 | 재시작 뒤 큐 item: 처리 중 item 재전달, 시작 전 attempt의 메모 유지                             | `persisted-queue-store.test.ts`, `kanban-flow.test.ts` "keeps a card's notes when the owner died…"                                                              | 수정 후 통과 |
 | 충돌 → 해결 카드 → 재충돌 판단 요청 → 응답 후 진행                                              | `orchestrator.test.ts` "replaces a conflicting card with a resolution card…"                                                                                    | 통과         |
-| dead-letter: 전달 3회 소진 → blocked → 보드 requeue → 재실행                                    | `persisted-queue-store.test.ts` "dead-letters a card…", `orchestrator.test.ts` "blocks a card whose deliveries ran out…"                                        | 통과         |
+| dead-letter: dead-letter된 item → blocked → 보드 requeue → 재실행                               | `persisted-queue-store.test.ts` "dead-letters a card…", `orchestrator.test.ts` "blocks a card whose item was dead-lettered…"                                    | 통과         |
 | 다중 Goal: round-robin·전역 상한, upstream 신호로 영향 카드만 재verify, 보호 브랜치 판단        | `scheduler.test.ts`, `merge-queue.test.ts`                                                                                                                      | 통과         |
 | GoalChanged: 카드별 판정, 실행 중 카드 Amend 전달, verify 중 Amend                              | `orchestrator.test.ts` "holds new assignments…", `kanban-flow.test.ts` "sends an amendment…", "does not integrate work verified before the card was amended…"   | 수정 후 통과 |
 | 새 Goal 전환: 이전 instance item `Superseded`, 판단 대기 닫힘                                   | `card-queue.test.ts` "completes an earlier Goal instance's card as Superseded…", `orchestrator.test.ts` "asks a person when a Goal change's effect is unclear…" | 통과         |
@@ -196,5 +196,4 @@ Goal 오케스트레이터만으로는 여러 Goal을 끝까지 자동으로 돌
 
 - `UncertainSideEffect` 요청의 `toolNames`는 비어 있다. 카드 run 기록에서 결과가 불확실한 도구 이름을 읽지 않으므로 화면은 일반 문구를 보여 준다.
 - verify 판정 뒤 통합 전에 카드 상태와 Goal 변경 hold를 다시 확인하지만, squash와 `verify → done` 이동 사이에 카드가 Amend되는 짧은 구간은 남는다. 그 경우 Goal 브랜치에는 이전 squash가 남고, 고친 카드의 다음 통합은 같은 `Ctx-Card` trailer 때문에 `AlreadyIntegrated`로 끝난다.
-- 전달 한도 3은 owner 프로세스가 강제 종료될 때만 소진된다. scope를 닫는 정상 종료는 interruption이라 시도를 돌려준다. 그래서 테스트의 dead-letter 경로는 `persisted_queue_items.attempts`를 직접 3으로 두어 모사한다(store 단위 테스트는 실제 실패 3회로 소진한다).
 - `tests/agents/external-agents.test.ts`의 "delegation from a chat needs approval, and the agent's own request is relayed to the page"는 부하가 크면 마지막 `waitUntil`(4초) "the delegation result"에서 시간 초과로 실패한다. 단독 실행은 통과하고, 같은 파일을 6개 동시에 돌리면 칸반 이전 커밋(`9c80e4c`)과 이 브랜치 모두 6/6 같은 지점에서 실패한다. 칸반 변경과는 관련 없다.

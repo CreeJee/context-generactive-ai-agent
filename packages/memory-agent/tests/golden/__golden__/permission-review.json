@@ -1,5 +1,4 @@
 {
-  "acknowledgements": [],
   "artifacts": [],
   "attempts": [],
   "backgroundResults": [],
@@ -43,7 +42,6 @@
       "thread_id": "<session>"
     }
   ],
-  "ledger": [],
   "metadata": [
     {
       "key": "<session>",

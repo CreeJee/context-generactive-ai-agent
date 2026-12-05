@@ -49,7 +49,7 @@ import { CardWorktrees } from "../kanban/worktree.ts";
 import { Projects } from "../projects/projects.ts";
 import { Sessions } from "../sessions/sessions.ts";
 import { ownerWorkflowEngineLayer } from "../workflow/owner-workflow-engine.ts";
-import { workflowRunBindings } from "../workflow/run-bindings.ts";
+import { StartingRuns, workflowRunBindings } from "../workflow/run-bindings.ts";
 import { BoardAuthor } from "../workflow/card.ts";
 import {
   NewGoalSettlement,
@@ -163,6 +163,7 @@ const kanbanOwnerBase = (fixture: KanbanFixture, cores: number) =>
         gitCardWorktreesLayer(fixture.worktrees),
         Sessions.layer.pipe(Layer.provideMerge(Projects.layer)),
         AppEvents.layer,
+        StartingRuns.layer,
       ),
     ),
     Layer.provideMerge(
@@ -489,6 +490,7 @@ export const replaceGoal = Effect.fn("replaceGoal")(function* (sessionId: string
     goal: { ...goalInput, statement: "Run other cards" },
   });
   yield* sql`UPDATE chat_runs SET status = 'completed' WHERE run_id = ${runId}`;
+  yield* (yield* StartingRuns).leave(runId);
   const settled = yield* workflows.settleNewGoalRequest(sessionId, runId);
   if (!NewGoalSettlement.$is("applied")(settled))
     return yield* Effect.die(`the new Goal was not applied: ${settled._tag}`);
@@ -504,23 +506,4 @@ export const chatRun = Effect.fn("chatRun")(function* (
   yield* sql`INSERT INTO chat_runs (run_id, thread_id, status, started_at)
     VALUES (${runId}, 'card', ${status}, 0)
     ON CONFLICT(run_id) DO UPDATE SET status = excluded.status`;
-});
-
-/** An earlier run of the card that stopped with a write whose result nobody knows. */
-export const uncertainCardRun = Effect.fn("uncertainCardRun")(function* (
-  board: { readonly sessionId: string; readonly goalInstanceId: string },
-  cardId: string,
-  runId: string,
-) {
-  const sql = yield* SqlClient.SqlClient;
-  const [revision] = yield* sql<{ readonly id: number | null }>`SELECT MAX(id) AS id
-    FROM workflow_state_revisions WHERE session_id = ${board.sessionId}`;
-  yield* (yield* workflowRunBindings).bind(board.sessionId, runId, Number(revision?.id));
-  yield* chatRun(runId, "failed");
-  yield* sql`INSERT INTO owner_rpc_operations (run_id, operation_id, operation, side_effect, status)
-    VALUES (${runId}, 1, 'tool', 1, 'uncertain')`;
-  yield* (yield* CardAttempts).registerRun(
-    { goalInstanceId: board.goalInstanceId, cardId, attemptNo: 1 },
-    { runId, traceAttemptId: null },
-  );
 });

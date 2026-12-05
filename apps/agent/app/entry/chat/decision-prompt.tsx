@@ -27,13 +27,6 @@ export function describeDecision(kind: DecisionKind): {
   readonly detail: MessageDescriptor;
 } {
   return Match.valueTags(kind, {
-    UncertainSideEffect: ({ toolNames }) => ({
-      title: msg`결과를 알 수 없는 도구 실행`,
-      detail:
-        toolNames.length > 0
-          ? msg`도구 ${ph({ tools: toolNames.join(", ") })}의 실행 결과가 확인되지 않았습니다. 실제로 반영됐는지 확인해 주십시오.`
-          : msg`이전 실행에서 결과가 확인되지 않은 도구가 있습니다. 카드 작업 폴더에 실제로 반영됐는지 확인해 주십시오.`,
-    }),
     IntegrationConflict: ({ files }) => ({
       title: msg`Goal 브랜치 통합 충돌`,
       detail: msg`카드가 충돌을 여러 번 풀었지만 Goal 브랜치와 다시 충돌했습니다. 카드 작업 폴더에 merge가 진행 중인 채로 남아 있습니다. 충돌한 파일: ${ph({ files: files.join(", ") })}`,
@@ -65,23 +58,6 @@ export function describeDecision(kind: DecisionKind): {
 
 const answerOptions = (kind: DecisionKind): readonly AnswerOption[] =>
   Match.valueTags(kind, {
-    UncertainSideEffect: () => [
-      {
-        answer: DecisionAnswer.UncertainSideEffect({ choice: "continue" }),
-        label: msg({
-          message: "반영됨, 이어서 진행",
-          comment: "Decision answer: the uncertain tool call did take effect; go on",
-        }),
-      },
-      {
-        answer: DecisionAnswer.UncertainSideEffect({ choice: "retry" }),
-        label: msg({
-          message: "반영 안 됨, 다시 시도",
-          comment: "Decision answer: the uncertain tool call did not take effect; run it again",
-        }),
-      },
-      { answer: DecisionAnswer.UncertainSideEffect({ choice: "stop" }), label: stopCard },
-    ],
     IntegrationConflict: () => [
       {
         answer: DecisionAnswer.IntegrationConflict({ choice: "resolved" }),

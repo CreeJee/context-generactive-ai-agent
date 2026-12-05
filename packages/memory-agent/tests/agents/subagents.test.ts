@@ -262,21 +262,6 @@ testAgent({ testProvider: { responder: heldDefaultTurn } })("subagents", (it) =>
           subagentThreadId(children[1]!.id),
         ),
       ).toEqual([{ decision: "approved" }, { decision: "denied" }]);
-      // Both calls ended: the approved one settled, the denied one never started.
-      yield* Effect.forEach(
-        children,
-        Effect.fnUntraced(function* (child) {
-          expect(
-            yield* sqlGet(
-              `SELECT count(*) AS pending FROM attempt_pending_tool_calls p
-               JOIN agent_run_attempts a ON a.id = p.attempt_id
-               JOIN work_tasks t ON t.id = a.task_id WHERE t.agent_id = ?`,
-              child.id,
-            ),
-          ).toEqual({ pending: 0 });
-        }),
-        { discard: true },
-      );
     }),
   );
 
@@ -380,11 +365,8 @@ testAgent({ testProvider: { responder: heldDefaultTurn } })("subagent blocked re
         yield* sqlTransaction(
           Effect.gen(function* () {
             yield* sqlRun(
-              "UPDATE agent_run_attempts SET status = 'running', finished_at = NULL WHERE id = ?",
-              ids.attempt_id,
-            );
-            yield* sqlRun(
-              "INSERT INTO attempt_pending_tool_calls VALUES (?, 'non-idempotent-write')",
+              `UPDATE agent_run_attempts SET status = 'running', finished_at = NULL,
+                heartbeat_state = 'working', heartbeat_step = 'Running write_file' WHERE id = ?`,
               ids.attempt_id,
             );
             yield* sqlRun(
@@ -500,11 +482,8 @@ testAgent({ testProvider: { responder: heldDefaultTurn } })("board task restart 
       yield* sqlTransaction(
         Effect.gen(function* () {
           yield* sqlRun(
-            "UPDATE agent_run_attempts SET status = 'running', finished_at = NULL WHERE id = ?",
-            ids.attempt_id,
-          );
-          yield* sqlRun(
-            "INSERT INTO attempt_pending_tool_calls VALUES (?, 'unsettled-check')",
+            `UPDATE agent_run_attempts SET status = 'running', finished_at = NULL,
+              heartbeat_state = 'working', heartbeat_step = 'Running read_file' WHERE id = ?`,
             ids.attempt_id,
           );
           yield* sqlRun(

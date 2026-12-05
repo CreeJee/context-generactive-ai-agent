@@ -49,7 +49,6 @@
     }
   },
   "conversation": {
-    "acknowledgements": [],
     "artifacts": [],
     "attempts": [],
     "backgroundResults": [],
@@ -114,7 +113,6 @@
         "thread_id": "<session>"
       }
     ],
-    "ledger": [],
     "metadata": [
       {
         "key": "<session>",
@@ -316,7 +314,6 @@
     "workflow": []
   },
   "other": {
-    "acknowledgements": [],
     "artifacts": [],
     "attempts": [],
     "backgroundResults": [],
@@ -324,7 +321,6 @@
     "events": [],
     "execution": [],
     "interrupts": [],
-    "ledger": [],
     "metadata": [
       {
         "key": "<other-session>",

@@ -152,7 +152,7 @@ type ActionFailure =
 const readBoard = {
   name: "read_kanban_board",
   description:
-    "Read the kanban board: each card's status and the Goal outcomes it serves, why the loop stopped it (failures, replan requests, conflicts, uncertain effects), users' pending change requests, the cards a changed Goal holds until they are classified (goalChange.cards), the cards you added that wait for approval before they run (awaitingApproval), and each Goal outcome's status: unplanned (no card serves it), in_progress (its cards are not done), awaiting_check (its cards are done and the owner is judging it), met or not_met (the owner's verdict on the Goal branch).",
+    "Read the kanban board: each card's status and the Goal outcomes it serves, why the loop stopped it (failures, replan requests, conflicts), users' pending change requests, the cards a changed Goal holds until they are classified (goalChange.cards), the cards you added that wait for approval before they run (awaitingApproval), and each Goal outcome's status: unplanned (no card serves it), in_progress (its cards are not done), awaiting_check (its cards are done and the owner is judging it), met or not_met (the owner's verdict on the Goal branch).",
   parameters: ReadBoardInput,
 } as const;
 
@@ -163,7 +163,7 @@ const editBoard = {
 - merge: replace cards that are not running with one card that does all of their work. Cards that depended on any of them depend on the new card.
 - cancel: take a card off the board. A running attempt is stopped; the card's work stays on its branch.
 - move: move a card between statuses. Moving a running card stops its attempt. Moving a blocked card back to ready after replanning it starts a new failure streak; the next repeated failure goes to a person. A refused move answers the card's status now and the statuses it may move to.
-- requeue: put a blocked card whose deliveries ran out back on the queue. It continues in its worktree with a fresh delivery budget.
+- requeue: put a blocked card the queue dead-lettered back on the queue. It continues in its worktree.
 - settle_change_request: settle a user's pending change to a running card. decision apply continues the card with the change at once, reassign applies it and restarts the card in a fresh agent conversation, reject keeps the card as it is and records your reason for the user.
 - apply_goal_change: after the Goal changed, give one verdict per card goalChange.cards names (a card without one continues): continue, amend (change the card and tell its agent), stop (block it with a reason), replace (a new card takes its place) or needs_decision (a person decides). Only cards serving a changed or dropped outcome are held, or every unfinished card when the statement, constraints or non-goals changed; the others keep running. The held cards resume once this is saved.
 - retarget: make the branch checked out in the project now the Goal's target (the board's schedule.targetBranch) and restart the Goal branch from it, so new cards start from that branch. Only before the Goal has work of its own; refused with not_worktree, merge_started, detached_head, goal_has_work (the Goal branch has commits neither branch holds) or cards_started (branches ctx/card/<goalInstanceId>/* exist, cancelled cards' included).

@@ -1,10 +1,24 @@
 import { it } from "@effect/vitest";
 import { withTestPlatform } from "./support/platform.ts";
 import { NodeServices } from "@effect/platform-node";
-import { Context, FileSystem, Layer, MutableHashMap, Effect, Path, Schema, Stream } from "effect";
+import {
+  Context,
+  FileSystem,
+  Layer,
+  MutableHashMap,
+  Effect,
+  Option,
+  Path,
+  Schema,
+  Stream,
+} from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { describe, expect } from "vite-plus/test";
+import { CutCallChecks } from "../src/agent/cut-call-check.ts";
+import { StorageRoot } from "../src/config/storage-root.ts";
+import { sha256 } from "../src/files/text.ts";
 import type { JsonValue } from "../src/json.ts";
+import { CutCallCheck } from "../src/loop/store.ts";
 import { FileTools, listPageCharacters } from "../src/tools/files.ts";
 import { callTool, failureCode } from "./support/run-tools.ts";
 
@@ -493,6 +507,109 @@ describe("read, write, edit and delete", () => {
       expect(yield* failureCode(readFile({ path: "link.txt" }))).toBe("symlink");
       expect(yield* failureCode(readFile({ path: "../outside.txt" }))).toBe("invalid_path");
       expect(yield* failureCode(readFile({ path: "missing.txt" }))).toBe("not_found");
+    }).pipe(withTestPlatform),
+  );
+});
+
+describe("a cut file call, as the server checks it", () => {
+  it.live("compares the file now with what the call expected and meant", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { root, base } = yield* project(
+        MutableHashMap.fromIterable([
+          ["written.txt", "new\n"],
+          ["kept.txt", "old\n"],
+          ["other.txt", "someone else's\n"],
+        ]),
+      );
+      yield* fs.writeFileString(path.join(base, "outside.txt"), "new\n");
+      const checks = yield* Layer.build(
+        CutCallChecks.layer.pipe(Layer.provide(StorageRoot.layer(path.join(base, "storage")))),
+      );
+      const check = Context.get(checks, CutCallChecks).checkerFor({
+        background: Option.none(),
+        roots: { root },
+      });
+      const cut = (name: string, input: JsonValue) =>
+        check({
+          runId: "run-1",
+          toolCallId: "call-1",
+          name,
+          arguments: JSON.stringify(input),
+          end: Option.none(),
+        });
+      const old = sha256("old\n");
+
+      // Writes: the file the call meant, the one it found, or neither.
+      expect(yield* cut("write_file", { path: "written.txt", content: "new\n" })).toEqual(
+        CutCallCheck.FileHasIntended(),
+      );
+      expect(yield* cut("write_file", { path: "missing.txt", content: "new\n" })).toEqual(
+        CutCallCheck.FileUnchanged(),
+      );
+      expect(
+        yield* cut("write_file", { path: "kept.txt", content: "new\n", expectedSha256: old }),
+      ).toEqual(CutCallCheck.FileUnchanged());
+      expect(
+        yield* cut("write_file", { path: "other.txt", content: "new\n", expectedSha256: old }),
+      ).toEqual(CutCallCheck.FileOther());
+      // Deletes.
+      expect(yield* cut("delete_file", { path: "missing.txt", expectedSha256: old })).toEqual(
+        CutCallCheck.FileHasIntended(),
+      );
+      expect(yield* cut("delete_file", { path: "kept.txt", expectedSha256: old })).toEqual(
+        CutCallCheck.FileUnchanged(),
+      );
+      expect(yield* cut("delete_file", { path: "other.txt", expectedSha256: old })).toEqual(
+        CutCallCheck.FileOther(),
+      );
+      // An edit's result is not made again: only a file still as it was is told.
+      expect(
+        yield* cut("edit_file", {
+          path: "kept.txt",
+          oldText: "old",
+          newText: "new",
+          expectedSha256: old,
+        }),
+      ).toEqual(CutCallCheck.FileUnchanged());
+      expect(
+        yield* cut("edit_file", {
+          path: "other.txt",
+          oldText: "old",
+          newText: "new",
+          expectedSha256: old,
+        }),
+      ).toEqual(CutCallCheck.NotChecked());
+      expect(yield* cut("edit_file", { path: "kept.txt", oldText: "old", newText: "new" })).toEqual(
+        CutCallCheck.NotChecked(),
+      );
+      // A hidden value is written put back, so the bytes are not the arguments'.
+      expect(
+        yield* cut("write_file", { path: "written.txt", content: "[redacted:token]\n" }),
+      ).toEqual(CutCallCheck.NotChecked());
+      // A path the file tool refuses is not read.
+      expect(
+        yield* cut("write_file", { path: path.join(base, "outside.txt"), content: "new\n" }),
+      ).toEqual(CutCallCheck.NotChecked());
+      expect(yield* cut("write_file", { path: "../outside.txt", content: "new\n" })).toEqual(
+        CutCallCheck.NotChecked(),
+      );
+      // The outside tools read outside the project, and in it as the file tools do.
+      expect(
+        yield* cut("write_outside_file", {
+          path: path.join(base, "outside.txt"),
+          content: "new\n",
+        }),
+      ).toEqual(CutCallCheck.FileHasIntended());
+      expect(yield* cut("delete_outside_file", { path: "kept.txt", expectedSha256: old })).toEqual(
+        CutCallCheck.FileUnchanged(),
+      );
+      // Arguments that do not decode, and tools that are not checked.
+      expect(yield* cut("write_file", { path: "written.txt" })).toEqual(CutCallCheck.NotChecked());
+      expect(yield* cut("read_file", { path: "written.txt" })).toEqual(CutCallCheck.NotChecked());
+      // Nothing was written.
+      expect(yield* fs.readFileString(path.join(root, "kept.txt"))).toBe("old\n");
     }).pipe(withTestPlatform),
   );
 });

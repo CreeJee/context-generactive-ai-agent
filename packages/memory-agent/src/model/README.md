@@ -4,7 +4,7 @@
 
 `packages/memory-agent/src/model`은 앱의 모델 공급자들을 Effect AI `LanguageModel`로 감싸는 계층이다. 대상은 OpenAI 호환 Chat Completions(`compatible.ts`), ChatGPT·Claude 구독 OAuth 스트림(`subscription.ts`), 외부 ACP 에이전트(`external.ts`)다.
 
-저장된 대화(`StoredMessage`)와 Effect `Prompt` 사이를 손실 없이 오가는 변환(`prompt.ts`)도 이 디렉터리에 있다. TanStack 1.0과 같은 요청을 다시 만드는 히스토리 replay·정제(`history.ts`)도 여기에 있다. 그 밖에 사용자 표시용 실패(`ShownFailure`), 단발 호출(`single-call.ts`), 전송 전 실패의 재시도(`unsent-retry.ts`), 도구 파라미터 JSON Schema(`tool-schema.ts`)를 다룬다.
+저장된 대화(`StoredMessage`)와 Effect `Prompt` 사이를 손실 없이 오가는 변환(`prompt.ts`)도 이 디렉터리에 있다. TanStack 1.0과 같은 요청을 다시 만드는 히스토리 replay·정제(`history.ts`)도 여기에 있다. 그 밖에 사용자 표시용 실패(`ShownFailure`), 단발 호출(`single-call.ts`), 도구 파라미터 JSON Schema(`tool-schema.ts`)를 다룬다.
 
 사용처는 `packages/memory-agent/src/providers/openai-compatible.ts`, `packages/memory-agent/src/providers/subscription-runtime.ts`, `packages/memory-agent/src/agent/chat.ts`, `packages/memory-agent/src/agent/turn-summaries.ts`, `packages/memory-agent/src/report/diagnosis.ts`다.
 
@@ -21,7 +21,7 @@
 - `externalFailure` / `shownExternalFailure` — 외부 모델 `AiError`의 `UnknownError.metadata[optionsKey]`에서 턴 실패를 디코드하고, 사용자에게 보이는 실패로 만든다.
 - `subscriptionModel` / `SubscriptionModelOptions` — ChatGPT·Claude 구독 모델을 `LanguageModel`로 만든다. 입력은 `client`, `selection`, `promptCache`다.
 - `StreamingOAuthClient` — 구독 모델이 쓰는 스트리밍 클라이언트 인터페이스. `stream`이 `NormalizedStreamEvent`를 내보내고 실패 타입은 `SubscriptionClientFailure`다.
-- `SubscriptionStreamFailed` / `SubscriptionStreamFailedReason` / `SubscriptionFailure` — 구독 스트림 실패 오류(`RequestNotSent`, `ProviderStatusRejected` 등)와 실패 합집합 타입(`ProviderFeatureRejectedError`, `ReasoningSummaryProtocolFailed` 포함).
+- `SubscriptionStreamFailed` / `SubscriptionStreamFailedReason` / `SubscriptionFailure` — 구독 스트림 실패 오류(`RequestNotSent`, `ProviderStatusRejected`, 로그인을 읽거나 갱신하지 못한 `LoginUnusable` 등. `LoginUnusable`은 `provider_auth_failed`로 보이고 다시 돌리지 않는다. 갱신 요청이 네트워크에 끊긴 것만 `RequestOutcomeUnknown`으로 남는다)와 실패 합집합 타입(`ProviderFeatureRejectedError`, `ReasoningSummaryProtocolFailed` 포함).
 - `subscriptionFailure` / `shownSubscriptionFailure` — 구독 모델 `AiError`에서 `SubscriptionFailure`를 꺼내고 표시용 실패로 만든다.
 - `subscriptionBody` / `SubscriptionRequest` — provider(`anthropicBody`/`openAiBody`)별 구독 요청 본문을 만든다. eval 스크립트도 이 함수를 쓴다.
 - `PromptCache` — 구독 요청의 prompt cache를 나타내는 Schema Struct이자 타입.
@@ -34,7 +34,7 @@
 - `collectResponse` — 스트림만 하는 모델의 `generateText`용으로, part 스트림을 전체 응답 `Array<Response.PartEncoded>`로 모은다.
 - `shownReason` — `AiError` reason을 기본 `ShownFailure`로 바꾼다. 응답 HTTP 상태와 공급자 오류 본문의 `type`·`code`(짧은 식별자일 때만), 연결 실패의 전송 코드(`errorCodesOf`, 예: `UND_ERR_CONNECT_TIMEOUT`)를 괄호로 덧붙이고, 공급자의 문장·URL은 넣지 않는다.
 - `singleAnswer` / `singleAnswerParts` / `SingleCall` — system 프롬프트 하나 아래에서 질문 하나를 보내는 단발 호출(권한 리뷰, 보고서 진단, 해석, 턴 요약). 전체 답과 usage를 돌려주거나 part 스트림을 돌려준다.
-- `unsentRetried` / `UnsentRetry` — Goal run 모델 래퍼. 공급자가 요청을 받지 못했을 때만 `wait` 뒤에 다시 보낸다. `toolParameters`(`tool-schema.ts`)는 도구 파라미터의 provider용 JSON Schema를 만든다.
+- `toolParameters`(`tool-schema.ts`)는 도구 파라미터의 provider용 JSON Schema를 만든다.
 - 문구 — Lingui 런타임 매크로 메시지(`msg`)로 쓰는 곳에 두고 `src/i18n.ts`로 푼다. `src/locales/ko.po`로 추출되고 `lint/wording`가 검사한다.
 - 하위 디렉터리 없음.
 
@@ -55,7 +55,6 @@
 - `CompatibleRunRequestFailed`의 message는 URL·헤더·페이로드가 없는 고정 텍스트다. 외부 에이전트 `detail`은 비밀이 이미 가려진 에이전트 텍스트이고, 오류 상세에서만 보인다.
 - 외부 에이전트는 JSON `responseFormat` 요청을 보내기 전에 거절한다. 한 step에서는 memory preamble 뒤에 사용자의 마지막 텍스트만 보낸다. 보고된 tool call은 답 텍스트 끝에 붙인다.
 - run별 모델 옵션은 모든 step에서 고정된다. compatible은 endpoint·effort·key, 구독은 selection·promptCache, 외부 에이전트는 agent와 session이다.
-- `unsentRetried`는 응답 part가 하나도 오지 않았을 때만 다시 보낸다(`docs/decisions.md` "승인된 Plan의 서버 자동 진행 (2026-10-02)", 2026-10-13).
 - `toolParameters`는 앱의 closed draft-07 스키마에서 `$schema`를 빼서 보낸다. object 스키마에는 항상 `properties`와 `required`가 있다. JSON Schema로 작성된 동적(MCP) 도구는 작성된 그대로 보낸다.
 
 ## Side Effects
@@ -64,7 +63,6 @@
 - 키체인: compatible 실패 이유에 `KeychainUnavailable`이 있다. 따라서 key 조회는 이 디렉터리 밖의 키체인에 의존한다.
 - 네트워크: `subscriptionModel`이 주입된 `StreamingOAuthClient.stream`으로 ChatGPT·Claude 구독 OAuth 스트림을 연다.
 - 외부 프로세스: `externalModel`이 주입된 `turn`·`preamble` Effect로 외부 ACP 에이전트 세션에 턴을 보낸다. 스트림이 interrupt되면 턴이 취소된다. 업데이트는 `Stream.callback` 큐에 `Queue.offerUnsafe`로 넣는다.
-- 타이머: `unsentRetried`가 다시 보내기 전에 `wait`만큼 기다린다.
 - SQLite·파일 시스템·환경 변수에는 직접 접근하지 않는다. `prompt.ts`, `history.ts`, `tool-schema.ts`, `response.ts`는 순수 변환이다.
 
 ## Verification

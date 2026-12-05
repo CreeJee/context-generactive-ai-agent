@@ -1,5 +1,6 @@
 import { Option, Schema } from "effect";
 import { msg } from "@lingui/core/runtime-macro";
+import { serverRestartedCode } from "../agent/run-state.ts";
 import { i18n } from "../i18n.ts";
 
 /**
@@ -88,6 +89,8 @@ export const RunFailureCode = Schema.Literals([
   "provider_failed",
   /** The model's provider could not be reached. */
   "provider_unreachable",
+  /** The connection to the model's provider broke before its answer finished. */
+  "provider_interrupted",
   /** The user discarded approvals whose run could no longer go on; the gated tools never ran. */
   "interrupt_continuation_lost",
   "run_failed",
@@ -99,6 +102,45 @@ const decodeRunFailureCode = Schema.decodeUnknownOption(RunFailureCode);
 /** A `RUN_ERROR` code as the page and the editor word it; unknown and missing codes are general. */
 export const runFailureCodeOf = (code: string | undefined): RunFailureCode =>
   Option.getOrElse(decodeRunFailureCode(code), () => "run_failed" as const);
+
+/** A run's failure code, or the code of a run the server's restart cut off. */
+const EndedRunCode = Schema.Union([RunFailureCode, Schema.Literal(serverRestartedCode)]);
+const decodeEndedRunCode = Schema.decodeUnknownOption(EndedRunCode);
+
+/**
+ * Whether a run's failure came from outside the run, so the server runs it again by itself
+ * (decisions.md "끊긴 실행은 사람에게 묻지 않고 이어 간다"): the provider was not reached, cut
+ * its answer off, failed or limited requests, or the server restarted. What the user or the run
+ * has to change stops it.
+ */
+const outsideCause = {
+  missing_env: false,
+  spawn_failed: false,
+  initialize_timed_out: false,
+  agent_error: false,
+  connection_failed: false,
+  session_failed: false,
+  not_trusted: false,
+  stopped_after_failures: false,
+  disconnected: false,
+  worker_execution_failed: false,
+  run_record_failed: false,
+  repeated_tool_call: false,
+  context_limit_exceeded: false,
+  provider_rate_limited: true,
+  provider_quota_exhausted: false,
+  provider_auth_failed: false,
+  provider_failed: true,
+  provider_unreachable: true,
+  provider_interrupted: true,
+  interrupt_continuation_lost: false,
+  run_failed: false,
+  server_restarted: true,
+} satisfies Readonly<Record<typeof EndedRunCode.Type, boolean>>;
+
+/** Whether a failed run's code says something outside the run cut it; unknown codes do not. */
+export const cutFromOutside = (code: string | undefined) =>
+  Option.exists(decodeEndedRunCode(code), (known) => outsideCause[known]);
 
 /**
  * What people read for each external agent failure; the detail adds the agent's own text.
@@ -145,6 +187,9 @@ export const runFailureText = {
   provider_failed: i18n._(msg`공급자가 오류로 답했습니다. 잠시 뒤 다시 보내 주십시오.`),
   provider_unreachable: i18n._(
     msg`공급자에 연결하지 못했습니다. 네트워크를 확인한 뒤 다시 보내 주십시오.`,
+  ),
+  provider_interrupted: i18n._(
+    msg`답변을 받는 중에 공급자와의 연결이 끊겼습니다. 잠시 뒤 다시 보내 주십시오.`,
   ),
   interrupt_continuation_lost: i18n._(
     msg`이어갈 수 없던 승인 요청을 폐기했습니다. 승인을 기다리던 작업은 실행하지 않았습니다.`,

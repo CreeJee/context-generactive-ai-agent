@@ -1,5 +1,4 @@
 {
-  "acknowledgements": [],
   "artifacts": [],
   "attempts": [],
   "backgroundResults": [],
@@ -283,18 +282,6 @@
       "run_id": "<id-6>",
       "status": "resolved",
       "thread_id": "<session>"
-    }
-  ],
-  "ledger": [
-    {
-      "operation": "tool",
-      "operation_id": 1,
-      "outcome": "returned",
-      "run_id": "<id-7>",
-      "side_effect": 1,
-      "status": "succeeded",
-      "tool_call_id": "goal-approval@<session>",
-      "tool_name": "save_code_skill"
     }
   ],
   "metadata": [

@@ -32,7 +32,6 @@ import {
   kanbanTestLayer,
   replaceGoal,
   scriptedAgent,
-  uncertainCardRun,
   waitForCards,
   type KanbanFixture,
 } from "../testing/kanban.ts";
@@ -48,7 +47,7 @@ import {
   type CardAgentRun,
   type CardVerification,
 } from "./card-agent.ts";
-import { CardAttempts } from "./card-attempts.ts";
+import { CardAttemptOutcome, CardAttempts } from "./card-attempts.ts";
 import { CardRuns } from "./card-queue.ts";
 import { CardFailure, CardHoldReason } from "./failures.ts";
 import { GoalSchedules } from "./goal-schedules.ts";
@@ -167,6 +166,78 @@ const advanceGoal = Effect.fn("advanceGoal")(function* (
   yield* git(advance, "commit", "--quiet", "-am", "elsewhere");
   yield* git(fixture.project, "worktree", "remove", advance);
 });
+
+/**
+ * A card's attempt whose first delivery and its delivery again both die with their owner before the
+ * agent leaves a run: each registers a run with no `chat_runs` row when `registers`, none otherwise.
+ * The third delivery does not run the agent; the card climbs its ladder to a second attempt.
+ */
+const cutDeliveredAgain = (registers: boolean) =>
+  Effect.gen(function* () {
+    const fixture = yield* kanbanFixture;
+    const cutDelivery =
+      (runId: string, started: Deferred.Deferred<number>) => (agent: CardAgentRun) =>
+        Effect.andThen(
+          registers ? Effect.orDie(agent.register({ runId, traceAttemptId: null })) : Effect.void,
+          Effect.andThen(Deferred.succeed(started, agent.attemptNo), Effect.never),
+        );
+
+    const firstStarted = yield* Deferred.make<number>();
+    const firstCrashed = yield* Scope.make();
+    const first = yield* openOwner(fixture, cutDelivery("first-run", firstStarted), firstCrashed);
+    const board = yield* first(
+      Effect.gen(function* () {
+        const board = yield* startBoard(fixture, [card("a")]);
+        yield* Deferred.await(firstStarted);
+        return board;
+      }),
+    );
+    yield* Scope.close(firstCrashed, Exit.void);
+
+    // The first delivery's cut goes on: the same attempt is delivered again.
+    const secondStarted = yield* Deferred.make<number>();
+    const secondCrashed = yield* Scope.make();
+    yield* openOwner(fixture, cutDelivery("second-run", secondStarted), secondCrashed);
+    expect(yield* Deferred.await(secondStarted)).toBe(1);
+    yield* Scope.close(secondCrashed, Exit.void);
+
+    const called = yield* Ref.make<ReadonlyArray<number>>([]);
+    const held = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const third = yield* openOwner(
+      fixture,
+      (agent) =>
+        Effect.andThen(
+          Ref.update(called, Arr.append(agent.attemptNo)),
+          Effect.andThen(
+            Deferred.succeed(held, undefined),
+            Effect.as(Deferred.await(release), finished),
+          ),
+        ),
+      yield* Effect.scope,
+    );
+    yield* third(
+      Effect.gen(function* () {
+        yield* Deferred.await(held);
+        const attempts = yield* CardAttempts;
+        const stalled = yield* attempts.attempt({
+          goalInstanceId: board.goalInstanceId,
+          cardId: "a",
+          attemptNo: 1,
+        });
+        expect(Option.getOrNull(stalled)?.outcome).toEqual(
+          CardAttemptOutcome.cases.Failed.make({
+            failure: CardFailure.cases.Agent.make({ code: "not_started" }),
+          }),
+        );
+        // Read before the card is done, which takes its ladder back to zero.
+        expect((yield* attempts.ladder(board.goalInstanceId, "a")).failureStreak).toBe(1);
+        yield* Deferred.succeed(release, undefined);
+        yield* waitForCards(board.sessionId, allDone);
+      }),
+    );
+    expect(yield* Ref.get(called)).toEqual([2]);
+  });
 
 layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
   it.effect(
@@ -356,67 +427,6 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
     gitTimeout,
   );
 
-  it.effect(
-    "asks a person about a card's uncertain earlier run, frees its slot, and continues it on the answer",
-    () =>
-      Effect.gen(function* () {
-        const fixture = yield* kanbanFixture;
-        const ran = yield* Ref.make<ReadonlyArray<CardAgentRun>>([]);
-        const run = yield* openOwner(
-          fixture,
-          (agent) =>
-            Effect.as(
-              Ref.update(ran, (runs) => [...runs, agent]),
-              finished,
-            ),
-          yield* Effect.scope,
-        );
-        yield* run(
-          Effect.gen(function* () {
-            const board = yield* executingPlan(fixture, [card("a"), card("b")]);
-            yield* uncertainCardRun(board, "a", "run-0");
-            // One card at a time: b runs only once a stops holding the slot.
-            yield* (yield* KanbanOrchestrator).start(board.sessionId);
-            const cards = yield* waitForCards(
-              board.sessionId,
-              (cards) => status(cards, "a") === "human_decision" && status(cards, "b") === "done",
-            );
-            expect(cards.map((step) => step.status)).toEqual(["human_decision", "done"]);
-            expect((yield* Ref.get(ran)).map((agent) => agent.card.id)).toEqual(["b"]);
-
-            const decisions = yield* HumanDecisions;
-            const inbox = yield* decisions.inbox(board.projectId);
-            expect(inbox).toMatchObject([
-              {
-                cardId: "a",
-                cardTitle: "Card a",
-                kind: DecisionKind.cases.UncertainSideEffect.make({
-                  runId: "run-0",
-                  toolNames: [],
-                }),
-                state: DecisionState.Pending(),
-              },
-            ]);
-            yield* answer(
-              inbox[0]!,
-              DecisionAnswer.cases.UncertainSideEffect.make({ choice: "continue" }),
-            );
-            yield* waitForCards(board.sessionId, allDone);
-            // The answer cleared the fence; the card continued its earlier conversation, told why.
-            const continued = (yield* Ref.get(ran)).find((agent) => agent.card.id === "a");
-            expect(continued?.continuation).toBe(true);
-            expect(continued?.notes).toEqual([
-              "A person checked the earlier run whose effects were unknown and found its work in place. Continue from the worktree as it is.",
-            ]);
-            expect(
-              yield* decisions.forCard(board.sessionId, board.goalInstanceId, "a"),
-            ).toHaveLength(1);
-          }),
-        );
-      }),
-    gitTimeout,
-  );
-
   const boom = CardFailure.cases.Agent.make({ code: "failed" });
 
   it.effect(
@@ -542,7 +552,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
   );
 
   it.effect(
-    "blocks a card whose deliveries ran out, and a requeue continues it to done",
+    "delivers a card again after its owner died during its third delivery",
     () =>
       Effect.gen(function* () {
         const fixture = yield* kanbanFixture;
@@ -561,8 +571,89 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
           }),
         );
         yield* Scope.close(crashed, Exit.void);
-        // The owner died during the card's final delivery.
+        // Three crashes spent the deliveries an earlier version allowed; there is no limit now.
         yield* sqlRun("UPDATE persisted_queue_items SET attempts = 3, acquired_by = NULL").pipe(
+          Effect.provideContext(yield* Layer.build(Database.layer(fixture.database))),
+        );
+
+        const continued = yield* Deferred.make<boolean>();
+        const second = yield* openOwner(
+          fixture,
+          (agent) => Effect.as(Deferred.succeed(continued, agent.continuation), finished),
+          yield* Effect.scope,
+        );
+        yield* second(waitForCards(board.sessionId, allDone));
+        expect(Deferred.isDoneUnsafe(continued)).toBe(true);
+      }),
+    gitTimeout,
+  );
+
+  it.effect(
+    "stops redelivering a card whose delivery again was cut before its agent ran",
+    () => cutDeliveredAgain(false),
+    gitTimeout,
+  );
+
+  it.effect(
+    "stops redelivering a card whose delivery again registered a run that never started",
+    () => cutDeliveredAgain(true),
+    gitTimeout,
+  );
+
+  it.effect(
+    "runs a card an outside cause cut off again, off its failure ladder",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* kanbanFixture;
+        const calls = yield* Ref.make(0);
+        const cut = CardFailure.cases.CutOff.make({ code: "provider_failed" });
+        const run = yield* openOwner(
+          fixture,
+          () =>
+            Effect.map(
+              Ref.updateAndGet(calls, (count) => count + 1),
+              (count) => (count <= 3 ? CardAgentOutcome.Failed({ failure: cut }) : finished),
+            ),
+          yield* Effect.scope,
+        );
+        yield* run(
+          Effect.gen(function* () {
+            const board = yield* startBoard(fixture, [card("a")]);
+            // Three failures on the ladder would have asked for a replan.
+            yield* waitForCards(board.sessionId, allDone);
+            expect(yield* Ref.get(calls)).toBe(4);
+            expect(yield* (yield* CardAttempts).ladder(board.goalInstanceId, "a")).toMatchObject({
+              failureStreak: 0,
+              replans: 0,
+            });
+          }),
+        );
+      }),
+    gitTimeout,
+  );
+
+  it.effect(
+    "blocks a card whose item was dead-lettered, and a requeue continues it to done",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* kanbanFixture;
+        const started = yield* Deferred.make<void>();
+        const crashed = yield* Scope.make();
+        const first = yield* openOwner(
+          fixture,
+          () => Effect.andThen(Deferred.succeed(started, undefined), Effect.never),
+          crashed,
+        );
+        const board = yield* first(
+          Effect.gen(function* () {
+            const board = yield* startBoard(fixture, [card("a")]);
+            yield* Deferred.await(started);
+            return board;
+          }),
+        );
+        yield* Scope.close(crashed, Exit.void);
+        // The queue dead-lettered the item while its owner was down, as it does one it cannot read.
+        yield* sqlRun("UPDATE persisted_queue_items SET state = 'failed', acquired_by = NULL").pipe(
           Effect.provideContext(yield* Layer.build(Database.layer(fixture.database))),
         );
 
@@ -585,6 +676,12 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
               user,
             );
             yield* waitForCards(board.sessionId, allDone);
+            // A person put the attempt back: its deliveries started again from the first.
+            expect(
+              yield* sqlGet(
+                "SELECT delivery FROM kanban_card_attempts WHERE card_id = 'a' AND attempt_no = 1",
+              ),
+            ).toEqual({ delivery: "first" });
           }),
         );
         expect(Deferred.isDoneUnsafe(continued)).toBe(true);

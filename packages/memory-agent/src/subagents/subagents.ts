@@ -8,6 +8,7 @@ import { aborted } from "../runtime/aborted.ts";
 import { abortedByShutdown, serviceShutdown } from "../runtime/run-cancellation.ts";
 import { isBoardRun } from "../kanban/board-run.ts";
 import { projectInstructionsHook } from "../agent/project-instructions.ts";
+import { serverRestartedCode } from "../agent/run-state.ts";
 import {
   Cause,
   Stream,
@@ -15,6 +16,7 @@ import {
   DateTime,
   Context,
   Deferred,
+  Duration,
   Effect,
   FiberMap,
   FileSystem,
@@ -32,11 +34,12 @@ import { keyedSerialLimit } from "../concurrency/keyed-limit.ts";
 import { ApiUsage, apiUsageHook } from "../agent/api-usage.ts";
 import { sessionSummarizer } from "../agent/session-summary.ts";
 import { budgetFor, compactionHook } from "../agent/compaction.ts";
+import { CutCallChecks } from "../agent/cut-call-check.ts";
 import { cutCallsMessage } from "../agent/orchestrator-message.ts";
 import type { AgUiEvent } from "../loop/chunks.ts";
 import { asRunFailed, modelFailureOf, type RunHook, runChat } from "../loop/run.ts";
 import { answerResult, CallResult } from "../loop/scheduler.ts";
-import { RunStore } from "../loop/store.ts";
+import { madeProgress, retriedAfter, RunStore } from "../loop/store.ts";
 import { optionalProperty } from "../optional-property.ts";
 import { ActiveProvider } from "../providers/active-provider.ts";
 import type { ModelSelection } from "../providers/contracts.ts";
@@ -61,11 +64,15 @@ import {
 } from "../work-trace/contracts.ts";
 import {
   ResumeClaim,
+  restartedSubagentSummary,
+  restartNotificationId,
   WorkTraceRejected,
   WorkTraceStore,
   type AttemptHandle,
+  type RecoveredAttempt,
   type ResumeContext,
 } from "../work-trace/store.ts";
+import { providerRetryDelay } from "../workflow/provider-retry.ts";
 import type { SubagentStatus, SubagentView } from "./subagent-state.ts";
 import { AppEvents } from "../events/app-events.ts";
 import { childRunTools } from "./role.ts";
@@ -73,7 +80,11 @@ import { fallbackLogged, logFailure } from "../runtime/logged-failures.ts";
 import { Nodes } from "../memory/nodes.ts";
 import { Recorder } from "../memory/record.ts";
 import { memoView, ProgressMemos } from "../memory/progress-memo.ts";
-import { contextLimitExceededCode } from "../runtime/shown-failure.ts";
+import {
+  contextLimitExceededCode,
+  cutFromOutside,
+  runFailureCodeOf,
+} from "../runtime/shown-failure.ts";
 
 export const subagentToolNames = [
   "run_subagent",
@@ -231,6 +242,16 @@ const toView = (row: SubagentRow): SubagentView => ({
 export const subagentThreadId = (subagentId: string) => `subagent-${subagentId}`;
 
 /**
+ * The agents of one role in a session: named `prefix` and then a rest that `rest` matches whole,
+ * such as a card's generation or a run's id. A new agent of the role inherits the calls its earlier
+ * agents were cut with, so its first model step tells them.
+ */
+export interface AgentRole {
+  readonly prefix: string;
+  readonly rest: RegExp;
+}
+
+/**
  * The id a child's permission review is kept under, with its parent session's reviews: the user
  * answers on the parent's page, and a report of the parent covers it.
  */
@@ -323,6 +344,31 @@ const childRunText = (run: ChildRun, messageId: string, delta: string): ChildRun
   lastMessageId: Option.some(messageId),
 });
 
+/**
+ * How an attempt of a child starts. `continuesCut`: the server opened it by itself to go on with
+ * an attempt cut off from outside, and its run is marked so (decisions.md "끊긴 실행은 사람에게
+ * 묻지 않고 이어 간다"). `delay`: how long it waits, queued, before its run starts.
+ */
+interface ChildStart {
+  readonly continuesCut: boolean;
+  readonly delay: Duration.Duration;
+}
+const firstStart: ChildStart = { continuesCut: false, delay: Duration.zero };
+
+/** What cut an attempt the server goes on with: a restart, or a cause outside on the way. */
+type CutBy = "restart" | "failure";
+/** What the trace and the parent read when going on with a cut attempt does not happen. */
+const cutContinuation = {
+  restart: {
+    notStarted: "Subagent not continued after a server restart",
+    blocked: "Continuing after a server restart could not start",
+  },
+  failure: {
+    notStarted: "Subagent not run again after a provider failure",
+    blocked: "Running again after a provider failure could not start",
+  },
+} satisfies Record<CutBy, { readonly notStarted: string; readonly blocked: string }>;
+
 /** The `RUN_ERROR` codes a child's report names; any other is a model run error. */
 const ChildFailureCode = Schema.Literals([repeatedToolCallCode, contextLimitExceededCode]);
 const decodeChildFailureCode = Schema.decodeUnknownOption(ChildFailureCode);
@@ -333,11 +379,17 @@ const childFailures = {
 
 /**
  * Why a child's report says it failed, from its `RUN_ERROR` code: a code, not the run's text, which
- * can carry provider bodies.
+ * can carry provider bodies. A cause outside the run keeps its code, so the parent and the retry
+ * tell it from the model's own failure.
  */
 export const childFailureOf = (code: string | undefined): AttemptFailureReason =>
   Option.match(decodeChildFailureCode(code), {
-    onNone: () => AttemptFailureReason.cases.ModelRunError.make({}),
+    onNone: () =>
+      code === serverRestartedCode
+        ? AttemptFailureReason.cases.ServerRestarted.make({})
+        : cutFromOutside(code)
+          ? AttemptFailureReason.cases.ProviderUnavailable.make({ code: runFailureCodeOf(code) })
+          : AttemptFailureReason.cases.ModelRunError.make({}),
     onSome: (known) => childFailures[known],
   });
 
@@ -462,6 +514,26 @@ const make = Effect.gen(function* () {
       sql`SELECT * FROM subagents WHERE session_id = ${sessionId} AND id = ${id}`,
   });
   const byId = (sessionId: string, id: string) => stored(byIdRow({ sessionId, id }));
+  /** The session's agents named with this prefix, other than `id`, that are not running. */
+  const prefixedRows = SqlSchema.findAll({
+    Request: Schema.Struct({ sessionId: Schema.String, prefix: Schema.String, id: Schema.String }),
+    Result: Schema.Struct({ id: Schema.String, name: Schema.String }),
+    execute: ({ sessionId, prefix, id }) =>
+      sql`SELECT id, name FROM subagents WHERE session_id = ${sessionId}
+        AND instr(name, ${prefix}) = 1 AND id != ${id} AND status != 'running'`,
+  });
+  /** Gives the new agent `id` the cut calls of the earlier agents of its role. */
+  const inheritCutCalls = (sessionId: string, id: string, role: AgentRole) =>
+    stored(
+      Effect.flatMap(prefixedRows({ sessionId, prefix: role.prefix, id }), (rows) =>
+        runStore.inheritCutCalls(
+          subagentThreadId(id),
+          rows
+            .filter((row) => role.rest.test(row.name.slice(role.prefix.length)))
+            .map((row) => subagentThreadId(row.id)),
+        ),
+      ),
+    );
   const bySession = SqlSchema.findAll({
     Request: Schema.String,
     Result: SubagentRow,
@@ -472,6 +544,7 @@ const make = Effect.gen(function* () {
   const serializeNamed = yield* keyedSerialLimit();
   const completions = yield* PubSub.unbounded<string>();
   const platform = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
+  const cutCallChecks = yield* CutCallChecks;
   /** Controllers indexed independently so archive/delete stops one child, not its parent or peers. */
   type ActiveChild = {
     readonly taskId: string;
@@ -601,7 +674,7 @@ const make = Effect.gen(function* () {
     ok: boolean,
     result: A,
   ) =>
-    trace.toolSettled(handle, sessionId, call).pipe(
+    trace.beat(handle, sessionId, { state: "working", step: `Finished ${call.name}` }).pipe(
       Effect.andThen(
         Option.match(
           Option.filter(
@@ -671,6 +744,7 @@ const make = Effect.gen(function* () {
     signal: AbortSignal,
     tools: ReadonlyArray<RunTool>,
     progress: Ref.Ref<ChildRun>,
+    continuesCut: boolean,
   ) =>
     Effect.gen(function* () {
       const threadId = subagentThreadId(row.id);
@@ -710,12 +784,12 @@ const make = Effect.gen(function* () {
             Effect.mapError(asRunFailed),
           ),
       };
-      // After the approval gate: a call that reaches here may run, so it stays pending until it
-      // settles. A denied or blocked call never reaches here.
+      // After the approval gate: a call that reaches here may run, so the heartbeat names it until
+      // it settles. A denied or blocked call never reaches here.
       const traceHook: RunHook = {
         admit: (_scope, call) =>
           trace
-            .toolStarted(handle, binding.sessionId, { id: call.id, name: call.name })
+            .beat(handle, binding.sessionId, { state: "working", step: `Running ${call.name}` })
             .pipe(
               Effect.andThen(Ref.update(started, HashSet.add(call.id))),
               Effect.as(Option.none()),
@@ -794,6 +868,10 @@ const make = Effect.gen(function* () {
           hooks,
           modelFailure: modelFailureOf(model.shownFailure),
           cutCallsMessage,
+          checkCutCall: cutCallChecks.checkerFor({
+            background: Option.none(),
+            roots: binding.project,
+          }),
         },
         {
           threadId,
@@ -801,6 +879,7 @@ const make = Effect.gen(function* () {
           conversation: [...(yield* runStore.thread(threadId)), { role: "user", content: task }],
           resume: [],
           cancel: aborted(signal),
+          continuesCut,
         },
       ).pipe(
         Stream.runForEach((event) => Ref.update(progress, (run) => childRunStep(run, event))),
@@ -815,6 +894,7 @@ const make = Effect.gen(function* () {
     task: string,
     handle: AttemptHandle,
     controller: AbortController,
+    start: ChildStart,
     notifyParentImmediately = false,
   ) =>
     Effect.gen(function* () {
@@ -840,6 +920,7 @@ const make = Effect.gen(function* () {
         controller.signal,
         binding.tools,
         progress,
+        start.continuesCut,
       ).pipe(
         // A failed stream is recorded by code. Defects and interruption end the child run; its
         // launcher records a defect as a crash.
@@ -874,20 +955,59 @@ const make = Effect.gen(function* () {
               onNone: () => "completed" as const,
               onSome: () => "failed" as const,
             });
-      yield* status === "interrupted"
-        ? Effect.void
-        : trace
-            .transitionAttempt(
-              handle,
-              binding.sessionId,
-              status,
-              attemptEnds[status].event,
-              attemptEnds[status].summary,
-              Option.getOrNull(Option.map(ran.failure, (reason) => ({ reason }))),
-              notifyParentImmediately,
-              optionalProperty("messageId", Option.getOrUndefined(answerMessageId)),
-            )
-            .pipe(Effect.andThen(finish(status, answer, failureCode, row.id)));
+      // A cause outside the run cut a chat's child off and the run got somewhere: the task runs
+      // again by itself after a short wait, and the parent hears only how that ends. A board
+      // decides on its own children.
+      const runsAgain =
+        status === "failed" &&
+        !isBoardRun(binding.runId) &&
+        Option.exists(yield* runStore.run(handle.chatRunId), retriedAfter);
+      const record = (ended: keyof typeof attemptEnds, deliveredImmediately: boolean) =>
+        trace.transitionAttempt(
+          handle,
+          binding.sessionId,
+          ended,
+          attemptEnds[ended].event,
+          attemptEnds[ended].summary,
+          Option.getOrNull(Option.map(ran.failure, (reason) => ({ reason }))),
+          deliveredImmediately,
+          optionalProperty("messageId", Option.getOrUndefined(answerMessageId)),
+        );
+      const recordAndFinish = (ended: keyof typeof attemptEnds) =>
+        Effect.andThen(
+          record(ended, notifyParentImmediately),
+          finish(ended, answer, failureCode, row.id),
+        );
+      // A stop that came after the run ended is read here, just before the next attempt would
+      // start: the service's shutdown leaves the attempt live for the next start, as a crash
+      // does; a person's stop ends the task, and the parent hears it failed.
+      const personStopped = () => controller.signal.aborted && !leftForRestart(binding, controller);
+      yield* Match.value(status).pipe(
+        Match.when("interrupted", () => Effect.void),
+        Match.orElse((ended) =>
+          !runsAgain
+            ? recordAndFinish(ended)
+            : leftForRestart(binding, controller)
+              ? Effect.void
+              : controller.signal.aborted
+                ? recordAndFinish(ended)
+                : // The failure is not told: the task runs again. A stop that comes while it is
+                  // recorded cancels the new attempt once committed.
+                  Effect.flatMap(
+                    continueCut(
+                      binding,
+                      { taskId: handle.taskId, attemptId: handle.id },
+                      "failure",
+                      record(ended, true),
+                      personStopped,
+                    ),
+                    (continued) =>
+                      continued === "ended"
+                        ? finish(ended, answer, failureCode, row.id)
+                        : Effect.void,
+                  ),
+        ),
+      );
       yield* events.publishSession(binding.sessionId, "subagents");
       return {
         status,
@@ -909,6 +1029,7 @@ const make = Effect.gen(function* () {
     row: SubagentRow,
     task: string,
     handle: AttemptHandle,
+    start: ChildStart = firstStart,
     onSettled: (
       outcome: ChildOutcome | null,
     ) => Effect.Effect<unknown, SqlError.SqlError | Schema.SchemaError> = () => Effect.void,
@@ -942,7 +1063,9 @@ const make = Effect.gen(function* () {
       const running = yield* Ref.make(Option.none<Fiber.Fiber<ChildOutcome, ChildRunFailure>>());
       const work = Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
-          const run = yield* Effect.forkScoped(runChild(binding, row, task, handle, controller));
+          const run = yield* Effect.forkScoped(
+            runChild(binding, row, task, handle, controller, start),
+          );
           yield* Ref.set(running, Option.some(run));
           return yield* restore(Fiber.join(run)).pipe(
             Effect.onInterrupt(() => Effect.sync(() => controller.abort(serviceShutdown))),
@@ -981,7 +1104,11 @@ const make = Effect.gen(function* () {
         else controller.signal.addEventListener("abort", abort, { once: true });
         return Effect.sync(() => controller.signal.removeEventListener("abort", abort));
       });
-      const job = Effect.raceFirst(serializeNamed(row.id, work), cancelled).pipe(
+      // A retry waits its turn first, then its delay, so a stop in the wait cancels it queued.
+      const job = Effect.raceFirst(
+        serializeNamed(row.id, Effect.andThen(Effect.sleep(start.delay), work)),
+        cancelled,
+      ).pipe(
         // A child still queued when the service shuts down is left for the next start too.
         Effect.onInterrupt(() => Effect.sync(() => controller.abort(serviceShutdown))),
         Effect.ensuring(
@@ -1082,6 +1209,7 @@ const make = Effect.gen(function* () {
     agent: string,
     message: string,
     instructions: string | undefined,
+    role?: AgentRole,
   ) {
     // One transaction: two calls naming the same new agent must not both insert it.
     const { row, kind } = yield* sql.withTransaction(
@@ -1089,15 +1217,18 @@ const make = Effect.gen(function* () {
         const existing = yield* stored(byName({ sessionId: binding.sessionId, name: agent }));
         return yield* Option.match(existing, {
           onNone: () =>
-            Effect.map(
-              insert({
-                sessionId: binding.sessionId,
-                name: agent,
-                instructions: instructions ?? null,
-                parentRunId: binding.runId,
-                task: message,
-              }),
-              (row) => ({ row, kind: "start" as const }),
+            insert({
+              sessionId: binding.sessionId,
+              name: agent,
+              instructions: instructions ?? null,
+              parentRunId: binding.runId,
+              task: message,
+            }).pipe(
+              // A reused agent keeps its own thread, which holds its cut calls already.
+              Effect.tap((row) =>
+                role === undefined ? Effect.void : inheritCutCalls(binding.sessionId, row.id, role),
+              ),
+              Effect.map((row) => ({ row, kind: "start" as const })),
             ),
           onSome: (known) =>
             Effect.map(
@@ -1186,6 +1317,7 @@ const make = Effect.gen(function* () {
   const startClaimed = Effect.fnUntraced(function* (
     binding: SubagentBinding,
     claim: Data.TaggedEnum.Value<ResumeClaim, "started">,
+    start: ChildStart,
   ) {
     const existing = yield* byId(binding.sessionId, claim.agentId);
     yield* Option.match(existing, {
@@ -1202,34 +1334,84 @@ const make = Effect.gen(function* () {
         ),
       onSome: (known) =>
         startAgain(known.instructions, binding.runId, claim.context.originalRequest, known.id).pipe(
-          Effect.flatMap((row) => launch(binding, row, retryMessage(claim.context), claim.handle)),
+          Effect.flatMap((row) =>
+            launch(binding, row, retryMessage(claim.context), claim.handle, start),
+          ),
         ),
     });
   });
 
   /**
-   * Continues a chat's task the restart cut off, as a new attempt of the same child in its own
-   * thread. No one is asked first: the child is told which calls may have run.
+   * Goes on with a chat's task something outside cut off, as a new attempt of the same child in
+   * its own thread. No one is asked first: the child is told which calls may have run. After a
+   * failure on the way the attempt waits, queued, before it runs; a restart in the wait cuts it
+   * off before its run started, so the next start goes on with it again. `recordCut` is written
+   * in the claim's transaction: a failure recorded without the next attempt would leave the task
+   * ended with its parent never told, and nothing at the next start would find it.
    */
-  const continueAfterRestart = (
+  const continueCut = (
     binding: SubagentBinding,
     { taskId, attemptId }: { readonly taskId: string; readonly attemptId: string },
-  ) =>
-    trace
-      .claimResume({
-        sessionId: binding.sessionId,
-        taskId,
-        expectedAttemptId: attemptId,
-        parentRunId: binding.runId,
-        parentToolCallId: `restart:${attemptId}`,
-      })
-      .pipe(
-        Effect.flatMap((claim) =>
-          ResumeClaim.$match(claim, {
-            // A claimed attempt that cannot start ends failed, so the task is free to retry and
-            // the parent hears it. A shutdown leaves it for the next start.
-            started: (started) =>
-              startClaimed(binding, started).pipe(
+    by: CutBy,
+    recordCut: Effect.Effect<
+      void,
+      SqlError.SqlError | Schema.SchemaError | WorkTraceRejected
+    > = Effect.void,
+    /** Read once the claim is committed: a person's stop that came meanwhile cancels the attempt. */
+    stopped: () => boolean = () => false,
+  ): Effect.Effect<
+    "started" | "ended",
+    SqlError.SqlError | Schema.SchemaError | WorkTraceRejected | SubagentOperationFailed
+  > =>
+    Effect.gen(function* () {
+      const start: ChildStart = {
+        continuesCut: true,
+        delay: by === "failure" ? yield* providerRetryDelay : Duration.zero,
+      };
+      const claim = yield* Effect.gen(function* () {
+        yield* recordCut;
+        const claimed = yield* trace.claimResume({
+          sessionId: binding.sessionId,
+          taskId,
+          expectedAttemptId: attemptId,
+          parentRunId: binding.runId,
+          parentToolCallId: `${by}:${attemptId}`,
+        });
+        // Someone else continued it first, or the conversation was archived: nothing to tell.
+        yield* ResumeClaim.$match(claimed, {
+          started: () => Effect.void,
+          blocked: ({ reason }) =>
+            HashSet.has(continuedElsewhere, reason)
+              ? Effect.void
+              : Effect.asVoid(
+                  trace.notifyParent({
+                    taskId,
+                    kind: "resume_blocked",
+                    summary: `${cutContinuation[by].blocked}: ${reason}`,
+                    idempotencyKey: `${by}:${attemptId}:blocked`,
+                    payload: { reason },
+                  }),
+                ),
+        });
+        return claimed;
+      }).pipe(sql.withTransaction);
+      return yield* ResumeClaim.$match(claim, {
+        started: (started) =>
+          stopped()
+            ? trace
+                .transitionAttempt(
+                  started.handle,
+                  binding.sessionId,
+                  "cancelled",
+                  "attempt_cancelled",
+                  "Subagent stopped before it ran again",
+                  null,
+                  false,
+                )
+                .pipe(Effect.as("ended" as const))
+            : // A claimed attempt that cannot start ends failed, so the task is free to retry and
+              // the parent hears it. A shutdown leaves it for the next start.
+              startClaimed(binding, started, start).pipe(
                 Effect.catchCauseIf(Predicate.not(Cause.hasInterrupts), () =>
                   trace
                     .transitionAttempt(
@@ -1237,29 +1419,39 @@ const make = Effect.gen(function* () {
                       binding.sessionId,
                       "failed",
                       "attempt_failed",
-                      "Subagent not continued after a server restart",
+                      cutContinuation[by].notStarted,
                       { reason: AttemptFailureReason.cases.AgentCrashed.make({}) },
                       false,
                     )
                     .pipe(Effect.catch(logFailure("subagent_restart_failure_not_recorded"))),
                 ),
+                Effect.as("started" as const),
               ),
-            // Someone else continued it first, or the conversation was archived: nothing to tell.
-            blocked: ({ reason }) =>
-              HashSet.has(continuedElsewhere, reason)
-                ? Effect.void
-                : Effect.asVoid(
-                    trace.notifyParent({
-                      taskId,
-                      kind: "resume_blocked",
-                      summary: `Continuing after a server restart could not start: ${reason}`,
-                      idempotencyKey: `restart:${attemptId}:blocked`,
-                      payload: { reason },
-                    }),
-                  ),
-          }),
-        ),
-      );
+        blocked: () => Effect.succeed("ended" as const),
+      });
+    });
+
+  /**
+   * Continues a chat's task the restart cut off, unless the attempt went on with a cut one and
+   * its run saved no step: then the parent hears it stopped, as it does of a child that is not
+   * continued (decisions.md "끊긴 실행은 사람에게 묻지 않고 이어 간다"). An attempt whose run never
+   * started is continued.
+   */
+  const continueAfterRestart = (binding: SubagentBinding, attempt: RecoveredAttempt) =>
+    Effect.gen(function* () {
+      const run = yield* runStore.run(attempt.chatRunId);
+      yield* Option.match(run, { onNone: () => true, onSome: madeProgress })
+        ? Effect.asVoid(continueCut(binding, attempt, "restart"))
+        : Effect.asVoid(
+            trace.notifyParent({
+              taskId: attempt.taskId,
+              kind: "interrupted",
+              summary: restartedSubagentSummary,
+              idempotencyKey: restartNotificationId(attempt.attemptId),
+              payload: { attemptId: attempt.attemptId, failure: attempt.failure },
+            }),
+          );
+    });
 
   const attemptState = (sessionId: string, taskId: string, attemptId: string) =>
     trace.taskDetail(sessionId, taskId).pipe(
@@ -1437,7 +1629,15 @@ const make = Effect.gen(function* () {
      */
     runAttempt: <E>(
       binding: Omit<SubagentBinding, "abortSignal">,
-      attempt: { readonly agent: string; readonly message: string; readonly instructions: string },
+      attempt: {
+        readonly agent: string;
+        readonly message: string;
+        readonly instructions: string;
+        /** When the agent is new, it inherits the cut calls of this role's earlier agents. */
+        readonly role?: AgentRole;
+        /** The board runs it to go on with a run something outside cut off; its run is marked so. */
+        readonly continuesCut?: boolean;
+      },
       register: (handle: AttemptHandle) => Effect.Effect<void, E>,
     ) =>
       Effect.gen(function* () {
@@ -1449,12 +1649,15 @@ const make = Effect.gen(function* () {
             ...binding,
             abortSignal: yield* Effect.abortSignal,
           };
+          // A delivery the queue repeats after a restart is an attempt of its own, so each one
+          // names its own call: the invocation's idempotency key would refuse a second one.
           const { row, handle } = yield* namedAttempt(
             owned,
-            binding.runId,
+            `${binding.runId}:${yield* stored(crypto.uuidV4())}`,
             attempt.agent,
             attempt.message,
             attempt.instructions,
+            attempt.role,
           );
           yield* register(handle).pipe(
             Effect.tapError(() =>
@@ -1472,7 +1675,11 @@ const make = Effect.gen(function* () {
             ),
           );
           yield* Ref.set(launched, true);
-          yield* launch(owned, row, attempt.message, handle, (outcome) =>
+          const start: ChildStart = {
+            continuesCut: attempt.continuesCut ?? false,
+            delay: Duration.zero,
+          };
+          yield* launch(owned, row, attempt.message, handle, start, (outcome) =>
             Deferred.succeed(settled, outcome),
           );
           return yield* Deferred.await(settled);

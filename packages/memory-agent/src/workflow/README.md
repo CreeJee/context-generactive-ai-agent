@@ -39,12 +39,11 @@
 - `endCutRunLogs` — 시작 때 재시작이 끊은 run 로그를 닫고, 보존 시간이 지난 로그의 항목을 지운다
 - `RunLogSignals` — 로그에 쓴 run id를 알려 로그 끝의 reader를 깨우는 서비스
 - `executionSubjects` / `ExecutionSubject` — owner workflow 실행이 속한 session과 Goal 실행의 bound run을 앱 표(`workflow_execution_subjects`)에 기록한다. 앱 조회는 엔진 payload 대신 이 표를 읽는다
-- `workflowRunBindings` / `RunBinding` / `Admission` / `toolOperationSql` / `endedWithKnownEffectsSql` — run 바인딩 admission과 카드가 읽는 SQL 조각. admission은 같은 대화의 다른 run이 승인을 기다리면 `approval_pending`으로, 이 프로세스가 묶었는데 run이 아직 시작하지 않았거나 run이 돌고 있으면 `run_in_progress`로 거절한다. 이전 프로세스가 묶고 시작하지 못한 run은 막지 않는다. 결과 모르는 run은 거절하지 않는다
+- `workflowRunBindings` / `RunBinding` / `Admission` — run 바인딩 admission. admission은 같은 대화의 다른 run이 승인을 기다리면 `approval_pending`으로, 이 프로세스에서 시작 중인 run(메모리의 '시작 중' 집합, 시작이 끝나면 빠진다)이 있거나 run이 돌고 있으면 `run_in_progress`로 거절한다. 이전 프로세스가 남긴 binding과, 이 프로세스에서 시작하다 끝난 binding은 막지 않는다. 결과 모르는 run은 거절하지 않는다
 - `revisionStateSql` / `currentStatesSql` — revision 행에서 워크플로 상태 JSON을 만드는 SQL 조각과, 세션의 현재 revision을 붙인 표(`state-rows.ts`)
-- `toolLedger` — tool 부수효과 ledger
 - `planSchedule` / `PlanSchedule` / `planDependencyIssues` / `validatePlanDependencies` / `PlanDependenciesRejected` / `notStartedStatus` — Plan 의존성 검증과 실행 가능 step 스케줄
 - `workflowRulesFor` / `WorkflowRule` / `RuleSource` / `builtInWorkflowRules` / `projectWorkflowRules` / `structuredWorkflowRules` / `projectWorkflowRulesPath` — 워크플로 규칙 해석과 소스 로딩. 규칙 소스는 내장 규칙과 프로젝트의 `.agents/workflow-rules.json`뿐이다. 스킬은 규칙으로 바꾸지 않고, 모델은 run이 보여 주는 스킬 목록에서 고른다. `workflowRulesFor(projectRules, phases)`는 그 phase의 규칙을 모두 required 먼저 돌려준다. 순위를 매기거나 임베딩하지 않는다. recommended 규칙은 적고 짧아 모두 보내고, 어느 것이 맞는지는 모델이 판단한다. `referencedRules`는 카드의 `ruleRefs`가 가리키는 규칙 중 한 phase(`execute`, `verify`)의 것을 돌려준다. 카드 에이전트와 검증자 메시지에 들어간다
-- `WorkflowTools` / `workflowInstructions` / `ProviderRetries` / `providerRetryLayer` / `providerRetryIdempotencyKey` / `providerRetryDelay` / `providerRetryLimits` — 모델용 워크플로 도구, 지시문 생성, provider 재시도 서비스
+- `WorkflowTools` / `workflowInstructions` / `ProviderRetries` / `providerRetryLayer` / `providerRetryIdempotencyKey` / `providerRetryLimits` / `providerRetryDelay` — 모델용 워크플로 도구, 지시문 생성, 바깥 원인으로 끊긴 run을 다시 돌리기 전의 durable 대기(`wait`, `due`, `pending`, `pendingRuns`, `spend`, `cancelSession`). `providerRetryDelay`는 대기 한 번의 길이(2초 ±20%)로, 서브에이전트와 카드의 다시 돌리기도 쓴다. 대기는 `retryAt`이 지나도 끝나지 않고, 재시도 run이 시작해 끝나거나(`spend`) 취소될 때(`cancelSession`)만 끝난다
 - 문구 — Lingui 런타임 매크로 메시지(`msg`)로 쓰는 곳에 두고 `src/i18n.ts`로 푼다. `src/locales/ko.po`로 추출되고 `lint/wording`가 검사한다
 
 ## Invariants
@@ -74,7 +73,6 @@
 - 턴을 끝내는 모델 텍스트로는 Plan이 완료되지 않는다(`WorkflowExecution` doc).
 - hold된 카드는 의존성이 끝나도 backlog에 남고 루프가 배정하지 않는다. 카드 계약 필드(`cardContractKeys`)와 `hold`는 모델이 같은 step id로 replan해도 유지된다.
 - `StartNewGoal`은 별도의 독립 성공 기준이다. `updateGoal`을 암묵적으로 해석해 만들어서는 안 된다.
-- `toolOperationSql`은 `side_effect = 1`인 작업을 tool로 센다. operation이 없는 옛 행도 tool로 센다. 단, `middleware`와 `routedPersistence` operation은 owner bookkeeping이라 제외한다.
 - 발화한 clock은 자신의 deferred를 void 성공으로 완료하고, 그 결과는 엔진이 인코딩하는 Exit 형태로 저장한다. workflow payload는 레코드 필드를 인코딩한 JSON 객체로 저장한다.
 - 끝난 owner 실행을 기다리는 호출자는 retry schedule을 기다리지 않는다. 엔진은 실행이 완료되거나 interrupt되면 그 id를 `PubSub`에 발행하고, `awaitComplete` hook이 그 id를 받으면 돌아온다. 호출자를 기다리게 하는 workflow 정의는 `suspendedRetrySchedule`(1초에서 2배씩, 상한 5분, 끝나지 않음)을 둔다. schedule은 hook이 놓친 깨움을 되살리는 안전망이고, 끝나면 호출자가 결함으로 죽으므로 끝나지 않아야 한다.
 - 엔진 메모리에는 pass가 있는 실행만 남는다. 실행이 완료되거나 interrupt되면 표에서 지운다. pass마다 `WorkflowInstance`와 scope를 새로 만들고 엔진 scope에 묶지 않는다. 완료된 pass의 scope는 `Workflow.intoResult`가 닫고, 대기로 끝난 pass의 scope는 instance와 함께 사라진다.
@@ -84,8 +82,8 @@
 ## Side Effects
 
 - SQLite 읽기/쓰기(`owner_workflow_storage`): `owner_workflow_executions`, `owner_workflow_activities`, `owner_workflow_deferreds`, `owner_workflow_clocks`에 INSERT/UPDATE/SELECT. 실행 행의 `created_at`은 admission 때, `updated_at`은 상태가 바뀔 때마다 `Clock`의 millis로 쓴다. 이 열이 생기기 전의 행은 둘 다 NULL이다.
-- SQLite 읽기/쓰기(`workflow.ts`): `session_workflows`, `workflow_state_revisions`, `workflow_board_changes`, `workflow_ledger_events`, `workflow_goal_identities`, `workflow_goal_instances`, `workflow_new_goal_requests`, `board_change_requests`에 INSERT/UPDATE. `chat_runs`, `kanban_goals`, `work_tasks`, `owner_rpc_operations`, `workflow_run_bindings`는 조회
-- SQLite 쓰기: `run-bindings.ts`는 `workflow_run_bindings`에, `durable-stream.ts`는 `workflow_run_log_entries`·`workflow_run_log_closures`에 INSERT/DELETE, `tool-ledger.ts`는 `owner_rpc_operations`에 INSERT/UPDATE, `execution-subjects.ts`는 `workflow_execution_subjects`에 INSERT, `execution.ts`는 `workflow_executions`에 upsert하고 blocker 근거를 `workflow_blocker_evidence`에 지운 뒤 다시 INSERT
+- SQLite 읽기/쓰기(`workflow.ts`): `session_workflows`, `workflow_state_revisions`, `workflow_board_changes`, `workflow_ledger_events`, `workflow_goal_identities`, `workflow_goal_instances`, `workflow_new_goal_requests`, `board_change_requests`에 INSERT/UPDATE. `chat_runs`, `kanban_goals`, `work_tasks`, `workflow_run_bindings`는 조회
+- SQLite 쓰기: `run-bindings.ts`는 `workflow_run_bindings`에, `durable-stream.ts`는 `workflow_run_log_entries`·`workflow_run_log_closures`에 INSERT/DELETE, `execution-subjects.ts`는 `workflow_execution_subjects`에 INSERT, `execution.ts`는 `workflow_executions`에 upsert하고 blocker 근거를 `workflow_blocker_evidence`에 지운 뒤 다시 INSERT
 - SQLite 읽기/쓰기(`plan-nodes.ts`): `workflow_state_revisions`, `workflow_goal_identities`, `sessions`, `nodes`를 조회하고 `Nodes.append`로 `plan` node와 `cites` edge를 INSERT
 - SQLite 읽기: `board.ts`가 `kanban_goals`, `sessions`를 조회
 - 타이머: `sqliteRunLog`는 열린 로그 끝에 도달한 reader가 자기 run의 `RunLogSignals` 신호를 기다리고, 신호가 없으면 1초 뒤 다시 읽는다. append와 close는 transaction이 commit된 뒤 신호를 보낸다. `appendAll`은 쌓인 이벤트를 `json_each`로 펼친 `INSERT` 한 문장으로 쓰고, 쓰지 못하면 `append`를 차례로 부른다. owner workflow engine은 `Clock`·`FiberMap`으로 durable clock을 예약하고 발화하며 실행 fiber를 관리한다. 대기 중인 호출자는 workflow 정의의 `suspendedRetrySchedule` 간격으로 실행을 다시 돈다

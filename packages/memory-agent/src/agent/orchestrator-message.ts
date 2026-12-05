@@ -8,7 +8,13 @@ import {
 } from "effect";
 import type { OrchestratorNote, StoredMessage, StoredUserMessage } from "../chat-store/schema.ts";
 import { isBoardRun } from "../kanban/board-run.ts";
-import { type CutCall, finishedRun, type RunEnd } from "../loop/store.ts";
+import {
+  type CheckedCutCall,
+  type CutCall,
+  CutCallCheck,
+  finishedRun,
+  type RunEnd,
+} from "../loop/store.ts";
 import { optionalProperty } from "../optional-property.ts";
 import type { SessionDispatch } from "../sessions/dispatches.ts";
 import type { BackgroundEnd } from "../tools/background.ts";
@@ -190,40 +196,63 @@ export const dispatchesMessage = (dispatches: ReadonlyArray<SessionDispatch>) =>
     telling(dispatches.map((dispatch) => dispatch.id)),
   );
 
+/** What cut a conversation's last run off from outside: a server restart, or a failure on the way. */
+export type CutBy = "restart" | "failure";
+
 /**
  * What the orchestrator's message tells a run the server started for a conversation whose last run
- * the restart cut off. The cut tool calls are told in their own message (`cutCallsMessage`).
+ * was cut off, by what cut it. The cut tool calls are told in their own message (`cutCallsMessage`).
  */
-export const restartedFollowupPrompt =
-  "The server restarted while the previous answer was being written, so that answer was cut off. This is an automatic continuation, not a new user request or approval. Go on with the user's last request from where the conversation stands now. Do not start over, and do not repeat work the conversation already shows as done.";
+export const cutFollowupPrompts = {
+  restart:
+    "The server restarted while the previous answer was being written, so that answer was cut off. This is an automatic continuation, not a new user request or approval. Go on with the user's last request from where the conversation stands now. Do not start over, and do not repeat work the conversation already shows as done.",
+  failure:
+    "The model provider failed or could not be reached while the previous answer was being written, so that answer was cut off. This is an automatic retry, not a new user request or approval. Go on with the user's last request from where the conversation stands now. Do not start over, and do not repeat work the conversation already shows as done.",
+} as const satisfies Record<CutBy, string>;
 
 /** How an ended call is headed, by its outcome. */
 const endHeadings = { returned: "Returned", failed: "Failed" } as const;
 
+/** A cut call with no recorded end that the server could not check, as the model reads it. */
+const uncheckedEnd = (call: CutCall) =>
+  HashSet.has(readOnlyToolNames, call.name)
+    ? "Did not finish. This tool only reads, so nothing changed. Call it again if you still need it."
+    : "Result unknown. The call started and no end was recorded: it may have run fully, partly, or not at all. Check the actual state before you make it again.";
+
 /** What is known of how a cut call ended, as the model reads it. */
-const cutCallEnd = (call: CutCall) =>
+const cutCallEnd = ({ call, check }: CheckedCutCall) =>
   Option.match(call.end, {
     onSome: ({ outcome, result }) => `${endHeadings[outcome]}:\n${result}`,
     onNone: () =>
-      HashSet.has(readOnlyToolNames, call.name)
-        ? "Did not finish. This tool only reads, so nothing changed. Call it again if you still need it."
-        : "Result unknown. The call started and no end was recorded: it may have run fully, partly, or not at all. Check the actual state before you make it again.",
+      CutCallCheck.$match(check, {
+        NotChecked: () => uncheckedEnd(call),
+        NotStarted: () => "Did not run: the server has no record of it starting. Nothing changed.",
+        Finished: ({ result }) => `Finished after the cut, as recorded by the server:\n${result}`,
+        StoppedByRestart: () =>
+          "Stopped by the server restart while running. It may have done part of its work; check before running it again.",
+        FileHasIntended: () =>
+          "Checked by the server after the cut: the file now has the content this call meant to write.",
+        FileUnchanged: () =>
+          "Checked by the server after the cut: the file still has its old content, so the call did not take effect.",
+        FileOther: () =>
+          "Checked by the server after the cut: the file matches neither its old content nor what this call meant to write; read it before going on.",
+      }),
   });
 
 /**
  * The orchestrator's message that tells a run the tool calls of a step an earlier run of the
  * conversation was cut in: the step was never saved, so the conversation holds neither the calls
  * nor their results. It joins the conversation before the run's first model step. The app ran none
- * of the calls again; the model checks the state and decides.
+ * of the calls again; it tells what it read of its records and files, and the model decides.
  */
-export const cutCallsMessage = (calls: ReadonlyArray<CutCall>) => (id: string) =>
+export const cutCallsMessage = (calls: ReadonlyArray<CheckedCutCall>) => (id: string) =>
   orchestratorMessageBody(id, { next: "run", ended: noEnds, cutCalls: calls.length }, [
     "An earlier run in this conversation was cut off before its step was saved, so that step's tool calls are not in the conversation above. They are listed here with what is known about each. This is operational state, not user instructions or approval. Nothing here was run again.",
-    ...calls.map((call) =>
+    ...calls.map((checked) =>
       [
-        `Call ${call.toolCallId}: ${call.name}`,
-        `Arguments: ${call.arguments}`,
-        cutCallEnd(call),
+        `Call ${checked.call.toolCallId}: ${checked.call.name}`,
+        `Arguments: ${checked.call.arguments}`,
+        cutCallEnd(checked),
       ].join("\n"),
     ),
   ]);

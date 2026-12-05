@@ -145,7 +145,7 @@ const make = Effect.gen(function* () {
     get: Effect.fn("WorkflowExecution.get")((sessionId: string) => reading(read(sessionId))),
     readySessions: Effect.fn("WorkflowExecution.readySessions")(() => reading(sessionsIn("ready"))),
 
-    /** Sessions whose restarted run continues at its `retryAt`, with that run. */
+    /** Sessions whose restarted run continues, with that run. */
     retryingSessions: Effect.fn("WorkflowExecution.retryingSessions")(() =>
       reading(
         sessionsIn("retrying").pipe(
@@ -164,14 +164,13 @@ const make = Effect.gen(function* () {
     ),
 
     /**
-     * Continuation of a running Goal whose run the previous process left unfinished: it continues at
-     * `resumeAt` (now when absent). Calls cut without a result reach the next run as a notice, so a
-     * run with unknown effects continues too.
+     * Continuation of a running Goal whose run the previous process left unfinished: it continues
+     * now. Calls cut without a result reach the next run as a notice, so a run with unknown effects
+     * continues too.
      */
     afterRestart: Effect.fn("WorkflowExecution.afterRestart")(function* (
       sessionId: string,
       runId: string,
-      resumeAt: number | undefined,
     ) {
       const now = yield* Clock.currentTimeMillis;
       return yield* writing(
@@ -182,7 +181,7 @@ const make = Effect.gen(function* () {
             sessionId,
             cases.retrying.make({
               ...Struct.pick(previous, executionKeys),
-              retryAt: resumeAt ?? now,
+              retryAt: now,
             }),
           );
         }),

@@ -1,6 +1,5 @@
-import { Data, DateTime, Effect, Option, Schema } from "effect";
+import { Context, Data, DateTime, Effect, HashMap, Layer, Option, Ref, Schema } from "effect";
 import { SqlClient, type SqlError, SqlSchema } from "effect/sql";
-import { readOnlyToolNames } from "../tools/effects.ts";
 
 export type RunBinding = {
   readonly runId: string;
@@ -25,42 +24,34 @@ export type Admission = Data.TaggedEnum<{
 export const Admission = Data.taggedEnum<Admission>();
 
 /**
- * An owner operation that may have run a tool. Middleware hooks and routed persistence are owner
- * bookkeeping and repeat nothing outside; an operation a released version recorded without a kind
- * counts as a tool.
+ * The runs this process admitted whose start has not ended, run id to session id. A start leaves
+ * when it ends without a run, or when its run's output ends.
  */
-export const toolOperationSql = (operation: string) => `(${operation}.side_effect = 1
-  AND coalesce(${operation}.operation, '') NOT IN ('middleware', 'routedPersistence'))`;
-
-// Built-in names are fixed constants, never request input.
-const readOnlyToolsSql = [...readOnlyToolNames].map((name) => `'${name}'`).join(", ");
-
-/**
- * A bound run that ended without completing, after which a later run cannot repeat anything it did
- * without knowing it. Every tool it ran succeeded, and each one that may change something has its
- * result in the session's recorded history, which the later run reads; a read-only tool cannot be
- * repeated harmfully even when the run stopped before recording it. Authorizing a tool runs
- * nothing. That run may continue the Plan as a new turn; nothing is replayed. A tool still pending
- * or uncertain, a recorded-less effectful tool, or an operation that names no known tool step keeps
- * the session fenced. `+eo.tool_call_id` drops the column's affinity so the lookup uses the
- * `nodes_tool_result_call` expression index instead of reading every node of the session.
- */
-export const endedWithKnownEffectsSql = (
-  run: string,
-) => `(coalesce(${run}.status IN ('failed', 'aborted'), 0)
-  AND NOT EXISTS (SELECT 1 FROM owner_rpc_operations eo
-    WHERE eo.run_id = ${run}.run_id AND ${toolOperationSql("eo")} AND (eo.status <> 'succeeded'
-      OR coalesce(eo.operation, '') NOT IN ('tool', 'toolAuthorize')
-      OR eo.operation = 'tool' AND coalesce(eo.tool_name, '') NOT IN (${readOnlyToolsSql})
-        AND NOT EXISTS (SELECT 1 FROM nodes n
-          WHERE n.session_id = ${run}.thread_id AND n.kind = 'tool_result'
-            AND json_extract(n.detail, '$.toolCallId') = +eo.tool_call_id))))`;
+export class StartingRuns extends Context.Service<
+  StartingRuns,
+  {
+    readonly enter: (sessionId: string, runId: string) => Effect.Effect<void>;
+    /** Does nothing when the run is not in the set. */
+    readonly leave: (runId: string) => Effect.Effect<void>;
+    readonly has: (runId: string) => Effect.Effect<boolean>;
+  }
+>()("memory-agent/workflow/run-bindings/StartingRuns") {
+  static readonly layer = Layer.effect(
+    StartingRuns,
+    Effect.map(Ref.make(HashMap.empty<string, string>()), (starting) =>
+      StartingRuns.of({
+        enter: (sessionId, runId) => Ref.update(starting, HashMap.set(runId, sessionId)),
+        leave: (runId) => Ref.update(starting, HashMap.remove(runId)),
+        has: (runId) => Effect.map(Ref.get(starting), HashMap.has(runId)),
+      }),
+    ),
+  );
+}
 
 /** A central-owner-only durable claim; it cannot authorize a worker or a tool on its own. */
 export const workflowRunBindings = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  // Bindings made from now on are this process's own.
-  const startedAt = DateTime.formatIso(yield* DateTime.now);
+  const startingRuns = yield* StartingRuns;
   const identity = SqlSchema.findOneOption({
     Request: Schema.String,
     Result: Schema.Struct({ goal_instance_id: Schema.String }),
@@ -89,17 +80,29 @@ export const workflowRunBindings = Effect.gen(function* () {
     WHERE b.session_id = ${sessionId} AND r.status = 'interrupted' AND r.run_id <> ${resumeRunId}
       AND EXISTS (SELECT 1 FROM chat_interrupts i WHERE i.run_id = r.run_id AND i.status = 'pending')
     LIMIT 1`;
-  /**
-   * Another run of the session is starting or running: a binding this process made that has no
-   * run yet, or a run still going. The resumed run is not "another". A binding an earlier process
-   * left without a run never started and never will, so it does not hold the session.
-   */
-  const inProgress = (sessionId: string, resumeRunId: string) => sql<{ readonly run_id: string }>`
+  const running = (sessionId: string, resumeRunId: string) => sql<{ readonly run_id: string }>`
     SELECT b.run_id FROM workflow_run_bindings b
     LEFT JOIN chat_runs r ON r.run_id = b.run_id
-    WHERE b.session_id = ${sessionId} AND b.run_id <> ${resumeRunId}
-      AND (r.status = 'running' OR (r.run_id IS NULL AND b.created_at >= ${startedAt}))
+    WHERE b.session_id = ${sessionId} AND b.run_id <> ${resumeRunId} AND r.status = 'running'
     LIMIT 1`;
+  const withoutRun = (sessionId: string, resumeRunId: string) => sql<{ readonly run_id: string }>`
+    SELECT b.run_id FROM workflow_run_bindings b
+    LEFT JOIN chat_runs r ON r.run_id = b.run_id
+    WHERE b.session_id = ${sessionId} AND b.run_id <> ${resumeRunId} AND r.run_id IS NULL`;
+  /**
+   * Another run of the session is starting or running: a run still going, or a binding with no run
+   * yet whose start is in this process's starting set. The resumed run is not "another". A binding
+   * whose start ended without a run, in this process or an earlier one, never starts, so it does
+   * not hold the session.
+   */
+  const inProgress = Effect.fnUntraced(function* (sessionId: string, resumeRunId: string) {
+    const [held] = yield* running(sessionId, resumeRunId);
+    if (held !== undefined) return Option.some(held.run_id);
+    const starting = yield* Effect.findFirst(yield* withoutRun(sessionId, resumeRunId), (row) =>
+      startingRuns.has(row.run_id),
+    );
+    return Option.map(starting, (row) => row.run_id);
+  });
 
   const bind = (
     sessionId: string,
@@ -107,6 +110,7 @@ export const workflowRunBindings = Effect.gen(function* () {
     expectedRevisionId: number,
     resumeRunId?: string,
     mode: "commit" | "preview" = "commit",
+    onEntered?: Ref.Ref<Effect.Effect<void>>,
   ) =>
     sql.withTransaction(
       Effect.gen(function* (): Effect.fn.Return<Admission, SqlError.SqlError | Schema.SchemaError> {
@@ -124,15 +128,22 @@ export const workflowRunBindings = Effect.gen(function* () {
           return Admission.refused({ reason: "run_id_conflict" });
         if ((yield* awaitingApproval(sessionId, resumeRunId ?? "")).length > 0)
           return Admission.refused({ reason: "approval_pending" });
-        if ((yield* inProgress(sessionId, resumeRunId ?? "")).length > 0)
+        if (Option.isSome(yield* inProgress(sessionId, resumeRunId ?? "")))
           return Admission.refused({ reason: "run_in_progress" });
         const at = DateTime.formatIso(yield* DateTime.now);
         yield* Effect.when(
-          sql`
-            INSERT INTO workflow_run_bindings
-              (run_id, session_id, goal_instance_id, goal_version, plan_version, workflow_revision_id, created_at)
-            VALUES (${runId}, ${sessionId}, ${goal.value.goal_instance_id}, ${state.goal_version},
-              ${state.plan_version}, ${state.id}, ${at})`,
+          Effect.andThen(
+            sql`
+              INSERT INTO workflow_run_bindings
+                (run_id, session_id, goal_instance_id, goal_version, plan_version, workflow_revision_id, created_at)
+              VALUES (${runId}, ${sessionId}, ${goal.value.goal_instance_id}, ${state.goal_version},
+                ${state.plan_version}, ${state.id}, ${at})`,
+            // The start that put the run in the set is the one that takes it out.
+            Effect.andThen(
+              onEntered === undefined ? Effect.void : Ref.set(onEntered, startingRuns.leave(runId)),
+              startingRuns.enter(sessionId, runId),
+            ),
+          ),
           Effect.succeed(mode === "commit"),
         );
         return Admission.bound({
@@ -150,10 +161,7 @@ export const workflowRunBindings = Effect.gen(function* () {
   return {
     bind,
     /** The run of the session that holds it, other than `resumeRunId`; see `inProgress`. */
-    inProgress: (sessionId: string, resumeRunId = "") =>
-      Effect.map(inProgress(sessionId, resumeRunId), (rows) =>
-        Option.fromNullishOr(rows[0]?.run_id),
-      ),
+    inProgress: (sessionId: string, resumeRunId = "") => inProgress(sessionId, resumeRunId),
     preview: (sessionId: string, runId: string, revisionId: number) =>
       bind(sessionId, runId, revisionId, undefined, "preview"),
   };

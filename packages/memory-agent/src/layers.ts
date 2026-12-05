@@ -67,6 +67,7 @@ import { McpServers } from "./mcp/servers.ts";
 import { Skills } from "./skills/skills.ts";
 import { ProjectSkills } from "./skills/project-skills.ts";
 import { SkillReviews } from "./skills/skill-review.ts";
+import { CutCallChecks } from "./agent/cut-call-check.ts";
 import { Subagents } from "./subagents/subagents.ts";
 import { Embedder } from "./memory/embedding/embedder.ts";
 import { ModelDownloads } from "./memory/embedding/downloads.ts";
@@ -131,6 +132,7 @@ import { Boards } from "./workflow/board.ts";
 import { OutcomeLedger } from "./workflow/outcome-ledger.ts";
 import { WorkflowExecution } from "./workflow/execution.ts";
 import { RunLogSignals } from "./workflow/durable-stream.ts";
+import { StartingRuns } from "./workflow/run-bindings.ts";
 import { goalExecutionLayer } from "./workflow/goal-execution.ts";
 import { providerRetryLayer } from "./workflow/provider-retry.ts";
 import { WorkflowTools } from "./workflow/tools.ts";
@@ -330,6 +332,7 @@ function memoryAgentLayerBody(storageRoot: string, options: MemoryAgentLayerOpti
     goalExecutionLayer,
     providerRetryLayer,
     RunLogSignals.layer,
+    StartingRuns.layer,
     WorkTraceStore.layer,
     OAuthAccountLogins.layer,
     SubscriptionQuota.layer.pipe(
@@ -466,7 +469,7 @@ function memoryAgentLayerBody(storageRoot: string, options: MemoryAgentLayerOpti
       ),
     ),
     Layer.provideMerge(retrieval),
-    Layer.provideMerge(Layer.mergeAll(BackgroundTasks.layer, CodeTools.layer)),
+    Layer.provideMerge(Layer.mergeAll(BackgroundTasks.layer, CodeTools.layer, CutCallChecks.layer)),
     Layer.provideMerge(memory),
     Layer.provideMerge(stores),
     Layer.provideMerge(foundation),

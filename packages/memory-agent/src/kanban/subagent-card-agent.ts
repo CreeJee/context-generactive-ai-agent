@@ -23,6 +23,8 @@ import { ProjectCommands } from "../projects/commands.ts";
 import { Projects, type Project } from "../projects/projects.ts";
 import { Sessions } from "../sessions/sessions.ts";
 import { Subagents } from "../subagents/subagents.ts";
+import { cutOutside, madeProgress, retriedAfter, RunStore, type StoredRun } from "../loop/store.ts";
+import { RunFailureCode } from "../runtime/shown-failure.ts";
 import { ApprovedTools } from "../tools/approved.ts";
 import { gatedToolNames } from "../tools/definitions.ts";
 import { FileTools } from "../tools/files.ts";
@@ -53,6 +55,8 @@ import { CardFailure, VerdictFailure, type AgentFailureCode } from "./failures.t
 import { fallbackLogged, logFailure } from "../runtime/logged-failures.ts";
 import { PlanNodes } from "../workflow/plan-nodes.ts";
 import { Workflows } from "../workflow/workflow.ts";
+import { providerRetryDelay } from "../workflow/provider-retry.ts";
+import { WorkTraceStore, type AttemptHandle } from "../work-trace/store.ts";
 import { boardRunId } from "./board-run.ts";
 
 /**
@@ -105,6 +109,12 @@ const conflictResolverInstructions = [
 /** Where the MCP servers a card's agent or verifier calls look, beside their own guides. */
 const mcpFolderNote =
   "- MCP servers run for the project's main folder, not the folder you work in: what they return shows the main checkout without this card's changes. Check this card's own work with your file tools.";
+
+/**
+ * The run id a verifier's or resolver's agent name ends with. Matched whole, so a card whose id
+ * starts with another card's verifier name is never taken for one of its runs.
+ */
+const runIdRest = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 
 const listed = (title: string, items: readonly string[]) =>
   items.length === 0 ? [] : [`${title}:`, ...items.map((item) => `- ${item}`)];
@@ -188,8 +198,11 @@ export const verdictRecorder = Effect.gen(function* () {
 const allowed = (names: HashSet.HashSet<string>) => (tools: readonly RunTool[]) =>
   tools.filter(({ tool }) => HashSet.has(names, tool.name));
 
+const decodeRunFailureCode = Schema.decodeUnknownOption(RunFailureCode);
+
 const make = Effect.gen(function* () {
   const subagents = yield* Subagents;
+  const runStore = yield* RunStore;
   const sessions = yield* Sessions;
   const projects = yield* Projects;
   const projectCommands = yield* ProjectCommands;
@@ -205,6 +218,7 @@ const make = Effect.gen(function* () {
   const worktrees = yield* CardWorktrees;
   const workflows = yield* Workflows;
   const planNodes = yield* PlanNodes;
+  const workTrace = yield* WorkTraceStore;
   const ruleContext = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
 
   /**
@@ -313,6 +327,90 @@ const make = Effect.gen(function* () {
           }),
         ),
     });
+  /**
+   * A failed card run that something outside cut off after it got somewhere runs again off the
+   * ladder (decisions.md "끊긴 실행은 사람에게 묻지 않고 이어 간다", 2026-12-04); one that went on
+   * with a cut run and saved no step, and every other failure, climbs it.
+   */
+  const failedRun = (stored: Option.Option<StoredRun>): CardAgentOutcome =>
+    Option.match(
+      Option.flatMap(
+        Option.filter(stored, (run) => cutOutside(run) && madeProgress(run)),
+        (run) => decodeRunFailureCode(run.error?.code),
+      ),
+      {
+        onNone: () => failed("failed"),
+        onSome: (code) =>
+          CardAgentOutcome.Failed({ failure: CardFailure.cases.CutOff.make({ code }) }),
+      },
+    );
+  /** How a card's working agent ended, read with the record of its run. */
+  const cardEndedAs = (
+    outcome: Effect.Success<ReturnType<Subagents["Service"]["runAttempt"]>>,
+    runId: Option.Option<string>,
+  ) =>
+    outcome?.status === "failed"
+      ? Effect.map(
+          Option.match(runId, {
+            onNone: () => Effect.succeed(Option.none<StoredRun>()),
+            onSome: runStore.run,
+          }),
+          failedRun,
+        )
+      : Effect.succeed(endedAs(outcome));
+  /**
+   * Whether a verifier or resolver try cut off from outside is still wanted after its wait: the
+   * session still runs the same Goal, and the person did not stop or remove the try's task in
+   * Work Trace, which leaves it as the failed run left it. Unread, it is not.
+   */
+  const stillWanted = (sessionId: string, goalInstanceId: string) => (ran: AttemptHandle) =>
+    Effect.all([
+      workflows.goalInstanceId(sessionId),
+      workTrace.taskDetail(sessionId, ran.taskId),
+    ]).pipe(
+      Effect.map(
+        ([current, detail]) => current === goalInstanceId && detail?.task.status === "failed",
+      ),
+      fallbackLogged("Cut verifier or resolver not run again", () => false),
+    );
+  /**
+   * Runs one verifier or resolver try, and again after a short wait while something outside cuts
+   * it off and it gets somewhere (decisions.md "끊긴 실행은 사람에게 묻지 않고 이어 간다"). Each try
+   * is a run of its own: `attempt` gets whether it goes on with a cut try. The last try's result
+   * is the result.
+   */
+  const whileCutOff = <A, E, R>(
+    attempt: (continuesCut: boolean) => Effect.Effect<
+      {
+        readonly ended: A;
+        readonly ran: Option.Option<AttemptHandle>;
+        readonly recorded: boolean;
+      },
+      E,
+      R
+    >,
+    goesOn: (ran: AttemptHandle) => Effect.Effect<boolean>,
+  ) => {
+    const go = (
+      continuesCut: boolean,
+    ): Effect.Effect<A, E | Effect.Error<ReturnType<typeof runStore.run>>, R> =>
+      Effect.gen(function* () {
+        const { ended, ran, recorded } = yield* attempt(continuesCut);
+        if (recorded) return ended;
+        const cut = yield* Option.match(ran, {
+          onNone: () => Effect.succeedNone,
+          onSome: (handle) =>
+            Effect.map(runStore.run(handle.chatRunId), (stored) =>
+              Option.as(Option.filter(stored, retriedAfter), handle),
+            ),
+        });
+        if (Option.isNone(cut)) return ended;
+        yield* Effect.sleep(yield* providerRetryDelay);
+        // Read after the wait: a Goal stopped or replaced meanwhile, or a stopped task, ends here.
+        return (yield* goesOn(cut.value)) ? yield* go(true) : ended;
+      });
+    return go(false);
+  };
   /** The tools a card agent and a verifier get in `project`: the ones the planner was told. */
   const workTools = (
     project: Project,
@@ -342,6 +440,32 @@ const make = Effect.gen(function* () {
         );
         const attempt = (chosen: Option.Option.Value<typeof selection>) =>
           Effect.gen(function* () {
+            const previous = yield* Option.match(run.previousRun, {
+              onNone: () =>
+                Effect.succeed(
+                  Option.none<{
+                    stored: StoredRun;
+                    redelivered: boolean;
+                    sameGeneration: boolean;
+                  }>(),
+                ),
+              onSome: ({ runId, redelivered, sameGeneration }) =>
+                Effect.map(
+                  runStore.run(runId),
+                  Option.map((stored) => ({ stored, redelivered, sameGeneration })),
+                ),
+            });
+            // A restart cut this attempt's earlier delivery off. One that went on with a cut run
+            // in this conversation and saved no step is not run again: the card climbs its ladder.
+            if (
+              Option.exists(
+                previous,
+                ({ stored, redelivered, sameGeneration }) =>
+                  sameGeneration && redelivered && !madeProgress(stored),
+              )
+            )
+              return failed("failed");
+            const ranId = yield* Ref.make(Option.none<string>());
             const message = [
               ...(run.continuation
                 ? [
@@ -374,10 +498,23 @@ const make = Effect.gen(function* () {
                 agent: `card-${run.card.id}-g${run.generation}`,
                 message,
                 instructions: cardInstructions,
+                // A new generation's thread tells the calls the card's earlier ones were cut with.
+                role: { prefix: `card-${run.card.id}-g`, rest: /^\d+$/u },
+                // It goes on with a run a restart or a failure on the way cut off, only in the same
+                // conversation: a new generation's first run starts a new one.
+                continuesCut: Option.exists(
+                  previous,
+                  ({ stored, redelivered, sameGeneration }) =>
+                    sameGeneration && (redelivered || cutOutside(stored)),
+                ),
               },
-              (handle) => run.register({ runId: handle.chatRunId, traceAttemptId: handle.id }),
+              (handle) =>
+                Effect.andThen(
+                  Ref.set(ranId, Option.some(handle.chatRunId)),
+                  run.register({ runId: handle.chatRunId, traceAttemptId: handle.id }),
+                ),
             );
-            return endedAs(outcome);
+            return yield* cardEndedAs(outcome, yield* Ref.get(ranId));
           });
         return yield* Option.match(selection, {
           onNone: () => Effect.succeed(failed("model_selection_required")),
@@ -426,11 +563,17 @@ const make = Effect.gen(function* () {
     );
   };
 
-  /** One verifier run that must record a verdict, and does not pass work it changed. */
+  /**
+   * One verifier run that must record a verdict, and does not pass work it changed. A try cut off
+   * from outside before it recorded one runs again after a short wait while it gets somewhere; the
+   * caller sees only the last try's verdict.
+   */
   const runVerifier = Effect.fnUntraced(
     function* (input: {
       readonly sessionId: string;
       readonly projectId: string;
+      /** The Goal the verification is for; a try is not run again once the session runs another. */
+      readonly goalInstanceId: string;
       readonly worktree: CardWorktree;
       /** Each verification is its own run: Work Trace refuses a second invocation under one run. */
       readonly runPrefix: string;
@@ -443,8 +586,6 @@ const make = Effect.gen(function* () {
       readonly message: string;
       readonly instructions: string;
     }) {
-      const id = yield* crypto.uuidV7();
-      const runId = `${input.runPrefix}:${id}`;
       const { project, mcp, skills, selection } = yield* cardSetting(
         input.sessionId,
         input.projectId,
@@ -453,33 +594,52 @@ const make = Effect.gen(function* () {
       );
       const verified = (chosen: Option.Option.Value<typeof selection>) =>
         Effect.gen(function* () {
-          const recorder = yield* verdictRecorder;
-          const tools: RunTool[] = [
-            ...workTools(project, input.projectId, input.sessionId, mcp, skills),
-            recorder.runTool,
-          ];
           const origin = yield* planOrigin(input.sessionId);
+          // Read before the first try and after the last: a cut try's changes count too.
           const before = yield* trackedStateAt(project.root);
-          const outcome = yield* subagents.runAttempt(
-            {
-              project,
-              sessionId: input.sessionId,
-              origin: Effect.succeed(origin),
-              runId,
-              selection: chosen,
-              tools,
-              systemPrompts: [
-                ...mcp.systemPrompts,
-                ...(skills.instructions === null ? [] : [skills.instructions]),
-              ],
-              gated: mcp.gated,
-            },
-            {
-              agent: `${input.agent}-${id}`,
-              message: input.message,
-              instructions: input.instructions,
-            },
-            () => Effect.void,
+          // Each try is its own run, agent and recorder.
+          const attempt = (continuesCut: boolean) =>
+            Effect.gen(function* () {
+              const id = yield* crypto.uuidV7();
+              const recorder = yield* verdictRecorder;
+              const ran = yield* Ref.make(Option.none<AttemptHandle>());
+              const tools: RunTool[] = [
+                ...workTools(project, input.projectId, input.sessionId, mcp, skills),
+                recorder.runTool,
+              ];
+              const outcome = yield* subagents.runAttempt(
+                {
+                  project,
+                  sessionId: input.sessionId,
+                  origin: Effect.succeed(origin),
+                  runId: `${input.runPrefix}:${id}`,
+                  selection: chosen,
+                  tools,
+                  systemPrompts: [
+                    ...mcp.systemPrompts,
+                    ...(skills.instructions === null ? [] : [skills.instructions]),
+                  ],
+                  gated: mcp.gated,
+                },
+                {
+                  agent: `${input.agent}-${id}`,
+                  message: input.message,
+                  instructions: input.instructions,
+                  role: { prefix: `${input.agent}-`, rest: runIdRest },
+                  continuesCut,
+                },
+                (handle) => Ref.set(ran, Option.some(handle)),
+              );
+              const verdict = yield* recorder.verdict;
+              return {
+                ended: { outcome, verdict },
+                ran: yield* Ref.get(ran),
+                recorded: Option.isSome(verdict),
+              };
+            });
+          const { outcome, verdict } = yield* whileCutOff(
+            attempt,
+            stillWanted(input.sessionId, input.goalInstanceId),
           );
           const after = yield* trackedStateAt(project.root);
           // The card's work was committed before this run, so what the verifier changed would not
@@ -490,7 +650,7 @@ const make = Effect.gen(function* () {
           });
           return Arr.isReadonlyArrayNonEmpty(changed)
             ? rejected(VerdictFailure.cases.ChangedWork.make({ files: changed }))
-            : Option.getOrElse(yield* recorder.verdict, () =>
+            : Option.getOrElse(verdict, () =>
                 rejected(
                   outcome?.status === "completed"
                     ? VerdictFailure.cases.NoVerdict.make({})
@@ -521,6 +681,7 @@ const make = Effect.gen(function* () {
         runVerifier({
           sessionId: input.sessionId,
           projectId: input.projectId,
+          goalInstanceId: input.goalInstanceId,
           worktree: input.worktree,
           runPrefix: boardRunId(input.goalInstanceId, input.card.id, "verify"),
           agent: `card-${input.card.id}-verify`,
@@ -540,6 +701,7 @@ const make = Effect.gen(function* () {
     runVerifier({
       sessionId: input.sessionId,
       projectId: input.projectId,
+      goalInstanceId: input.goalInstanceId,
       worktree: input.checkout,
       runPrefix: boardRunId(input.goalInstanceId, "goal", "verify"),
       agent: "goal-verify",
@@ -562,6 +724,7 @@ const make = Effect.gen(function* () {
     runVerifier({
       sessionId: input.sessionId,
       projectId: input.projectId,
+      goalInstanceId: input.goalInstanceId,
       worktree: input.checkout,
       runPrefix: boardRunId(input.goalInstanceId, "outcome", input.outcome.id, "verify"),
       agent: `outcome-${input.outcome.id}-verify`,
@@ -577,10 +740,13 @@ const make = Effect.gen(function* () {
       instructions: outcomeVerifierInstructions,
     });
 
-  /** One run of its own per try: the checkout is the same, and the notes say what is left. */
+  /**
+   * One run of its own per try: the checkout is the same, and the notes say what is left. A run cut
+   * off from outside runs again after a short wait while it gets somewhere; the caller sees only
+   * how the last one ended.
+   */
   const resolveConflict = Effect.fnUntraced(
     function* (input: GoalConflictResolution) {
-      const id = yield* crypto.uuidV7();
       const { project, mcp, skills, selection } = yield* cardSetting(
         input.sessionId,
         input.projectId,
@@ -590,33 +756,43 @@ const make = Effect.gen(function* () {
       const resolved = (chosen: Option.Option.Value<typeof selection>) =>
         Effect.gen(function* () {
           const origin = yield* planOrigin(input.sessionId);
-          const outcome = yield* subagents.runAttempt(
-            {
-              project,
-              sessionId: input.sessionId,
-              origin: Effect.succeed(origin),
-              runId: `${boardRunId(input.goalInstanceId, "goal", "merge")}:${id}`,
-              selection: chosen,
-              tools: workTools(project, input.projectId, input.sessionId, mcp, skills),
-              systemPrompts: [
-                ...mcp.systemPrompts,
-                ...(skills.instructions === null ? [] : [skills.instructions]),
-              ],
-              gated: mcp.gated,
-            },
-            {
-              agent: `goal-merge-${id}`,
-              message: [
-                `Goal: ${input.goal.statement}`,
-                `The user's branch ${input.targetBranch} was merged into the Goal branch and stopped on conflicts.`,
-                ...listed("Conflicted files", input.files),
-                ...listed("Since the last try", input.notes),
-              ].join("\n"),
-              instructions: conflictResolverInstructions,
-            },
-            () => Effect.void,
+          const attempt = (continuesCut: boolean) =>
+            Effect.gen(function* () {
+              const id = yield* crypto.uuidV7();
+              const ran = yield* Ref.make(Option.none<AttemptHandle>());
+              const outcome = yield* subagents.runAttempt(
+                {
+                  project,
+                  sessionId: input.sessionId,
+                  origin: Effect.succeed(origin),
+                  runId: `${boardRunId(input.goalInstanceId, "goal", "merge")}:${id}`,
+                  selection: chosen,
+                  tools: workTools(project, input.projectId, input.sessionId, mcp, skills),
+                  systemPrompts: [
+                    ...mcp.systemPrompts,
+                    ...(skills.instructions === null ? [] : [skills.instructions]),
+                  ],
+                  gated: mcp.gated,
+                },
+                {
+                  agent: `goal-merge-${id}`,
+                  role: { prefix: "goal-merge-", rest: runIdRest },
+                  message: [
+                    `Goal: ${input.goal.statement}`,
+                    `The user's branch ${input.targetBranch} was merged into the Goal branch and stopped on conflicts.`,
+                    ...listed("Conflicted files", input.files),
+                    ...listed("Since the last try", input.notes),
+                  ].join("\n"),
+                  instructions: conflictResolverInstructions,
+                  continuesCut,
+                },
+                (handle) => Ref.set(ran, Option.some(handle)),
+              );
+              return { ended: outcome, ran: yield* Ref.get(ran), recorded: false };
+            });
+          return endedAs(
+            yield* whileCutOff(attempt, stillWanted(input.sessionId, input.goalInstanceId)),
           );
-          return endedAs(outcome);
         });
       return yield* Option.match(selection, {
         onNone: () => Effect.succeed(failed("model_selection_required")),

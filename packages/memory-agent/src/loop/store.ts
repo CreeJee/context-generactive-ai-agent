@@ -18,6 +18,7 @@ import {
   SummaryEnd,
 } from "../chat-store/metadata.ts";
 import { interruptContinuationLostCode, type RunStatus } from "../agent/run-state.ts";
+import { cutFromOutside } from "../runtime/shown-failure.ts";
 import {
   StoredInterruptPayload,
   StoredInterruptResponse,
@@ -101,13 +102,32 @@ export class InterruptCommitRejected extends Schema.TaggedError<
   interruptId: Schema.String,
 }) {}
 
-/** A run's record: its thread, how it stands, and why it failed. */
+/**
+ * A run's record: its thread, how it stands, and why it failed. `savedSteps` is how many steps it
+ * saved at their end; `continuesCut` says the server started it to go on with a cut run.
+ */
 export interface StoredRun {
   readonly runId: string;
   readonly threadId: string;
   readonly status: RunStatus;
   readonly error: { readonly message: string; readonly code?: string } | null;
+  readonly savedSteps: number;
+  readonly continuesCut: boolean;
 }
+
+/** Whether something outside the run cut it off: a restart, or a failure on the way. */
+export const cutOutside = (run: StoredRun) =>
+  run.status === "failed" && cutFromOutside(run.error?.code);
+
+/**
+ * Whether the run got somewhere: a run that went on with a cut run did only when it saved a step.
+ * A run that did not is not run again, so the retries stop where they no longer get anywhere
+ * (decisions.md "끊긴 실행은 사람에게 묻지 않고 이어 간다", 2026-12-04).
+ */
+export const madeProgress = (run: StoredRun) => !run.continuesCut || run.savedSteps > 0;
+
+/** Whether the server runs a run cut off from outside again. */
+export const retriedAfter = (run: StoredRun) => cutOutside(run) && madeProgress(run);
 
 const RunRow = Schema.Struct({
   run_id: Schema.String,
@@ -115,6 +135,8 @@ const RunRow = Schema.Struct({
   status: StoredRunStatus,
   error: Schema.NullOr(Schema.String),
   error_code: Schema.NullOr(Schema.String),
+  saved_steps: Schema.Int,
+  continues_cut: Schema.Int,
 });
 const storedRun = (row: typeof RunRow.Type): StoredRun => ({
   runId: row.run_id,
@@ -124,6 +146,8 @@ const storedRun = (row: typeof RunRow.Type): StoredRun => ({
     row.error === null
       ? null
       : { message: row.error, ...optionalProperty("code", row.error_code ?? undefined) },
+  savedSteps: row.saved_steps,
+  continuesCut: row.continues_cut === 1,
 });
 
 const RunUsage = Schema.Struct({ usage: Schema.NullOr(Usage) });
@@ -143,6 +167,8 @@ const InterruptStatus = Schema.Struct({
 
 /** A tool call of a step that was cut before it was saved, as the thread's next run tells it. */
 export const CutCall = Schema.Struct({
+  /** The run that started the call. */
+  runId: Schema.String,
   toolCallId: Schema.String,
   name: Schema.String,
   /** The arguments as the model wrote them, or as the tool's plan rewrote them. */
@@ -154,9 +180,39 @@ export const CutCall = Schema.Struct({
 });
 export type CutCall = typeof CutCall.Type;
 
+/**
+ * What the server saw of a cut call that left no end, when the next run tells it. It only reads
+ * records and files; it never runs the call again. A file check says what the file holds now, not
+ * that the call succeeded.
+ */
+export type CutCallCheck = Data.TaggedEnum<{
+  /** Nothing the server can check; the call is told as unknown. */
+  NotChecked: {};
+  /** The server has no record of the call starting. */
+  NotStarted: {};
+  /** The call finished after the cut; `result` is what its model would have read. */
+  Finished: { readonly result: string };
+  /** The server restart stopped the call while it ran. */
+  StoppedByRestart: {};
+  /** The file now has the content the call meant to write, or is gone if it meant to delete it. */
+  FileHasIntended: {};
+  /** The file still has its old content. */
+  FileUnchanged: {};
+  /** The file matches neither its old content nor what the call meant to write. */
+  FileOther: {};
+}>;
+export const CutCallCheck = Data.taggedEnum<CutCallCheck>();
+
+/** A cut call with what the server saw of it. */
+export interface CheckedCutCall {
+  readonly call: CutCall;
+  readonly check: CutCallCheck;
+}
+
 /** A `run_tool_calls` row: its outcome and result are written together, or neither is. */
 const CutCallRow = Schema.Union([
   Schema.Struct({
+    run_id: Schema.String,
     tool_call_id: Schema.String,
     name: Schema.String,
     arguments: Schema.String,
@@ -164,6 +220,7 @@ const CutCallRow = Schema.Union([
     result: Schema.String,
   }),
   Schema.Struct({
+    run_id: Schema.String,
     tool_call_id: Schema.String,
     name: Schema.String,
     arguments: Schema.String,
@@ -172,6 +229,7 @@ const CutCallRow = Schema.Union([
   }),
 ]);
 const cutCall = (row: typeof CutCallRow.Type): CutCall => ({
+  runId: row.run_id,
   toolCallId: row.tool_call_id,
   name: row.name,
   arguments: row.arguments,
@@ -376,7 +434,7 @@ const make = Effect.gen(function* () {
     Request: Schema.Struct({ threadId: Schema.String, runId: Schema.String }),
     Result: CutCallRow,
     execute: ({ threadId, runId }) => sql`
-      SELECT tool_call_id, name, arguments, outcome, result FROM run_tool_calls
+      SELECT run_id, tool_call_id, name, arguments, outcome, result FROM run_tool_calls
       WHERE thread_id = ${threadId} AND run_id != ${runId}
       ORDER BY started_at, rowid`,
   });
@@ -389,6 +447,27 @@ const make = Effect.gen(function* () {
     Effect.map(cutCallRows({ threadId, runId }), Arr.map(cutCall));
 
   /**
+   * Moves the calls the earlier threads were cut with to `threadId`, so its first run tells them.
+   * A call `threadId` already holds under the same id stays, and the earlier one is dropped.
+   */
+  const inheritCutCalls = Effect.fn("RunStore.inheritCutCalls")(function* (
+    threadId: string,
+    earlier: ReadonlyArray<string>,
+  ) {
+    yield* Effect.when(
+      sql.withTransaction(
+        Effect.andThen(
+          sql`
+            UPDATE OR IGNORE run_tool_calls SET thread_id = ${threadId}
+            WHERE thread_id IN ${sql.in(earlier)}`,
+          sql`DELETE FROM run_tool_calls WHERE thread_id IN ${sql.in(earlier)}`,
+        ),
+      ),
+      Effect.succeed(earlier.length > 0),
+    );
+  });
+
+  /**
    * Saves the thread as {@link saveThread} does and deletes these calls with it: once a step is
    * saved, the conversation holds its calls.
    */
@@ -397,15 +476,36 @@ const make = Effect.gen(function* () {
     messages: ReadonlyArray<StoredMessage>,
     toolCallIds: ReadonlyArray<string>,
   ) {
+    yield* sql.withTransaction(savingStep(threadId, messages, toolCallIds));
+  });
+  const savingStep = (
+    threadId: string,
+    messages: ReadonlyArray<StoredMessage>,
+    toolCallIds: ReadonlyArray<string>,
+  ) =>
+    Effect.andThen(
+      saveThread(threadId, messages),
+      Effect.when(
+        sql`
+          DELETE FROM run_tool_calls
+          WHERE thread_id = ${threadId} AND tool_call_id IN ${sql.in(toolCallIds)}`,
+        Effect.succeed(toolCallIds.length > 0),
+      ),
+    );
+
+  /**
+   * Saves a step at its end as {@link saveStep} does, and counts it as the run's progress in the
+   * same transaction.
+   */
+  const saveEndedStep = Effect.fn("RunStore.saveEndedStep")(function* (
+    run: { readonly runId: string; readonly threadId: string },
+    messages: ReadonlyArray<StoredMessage>,
+    toolCallIds: ReadonlyArray<string>,
+  ) {
     yield* sql.withTransaction(
       Effect.andThen(
-        saveThread(threadId, messages),
-        Effect.when(
-          sql`
-            DELETE FROM run_tool_calls
-            WHERE thread_id = ${threadId} AND tool_call_id IN ${sql.in(toolCallIds)}`,
-          Effect.succeed(toolCallIds.length > 0),
-        ),
+        savingStep(run.threadId, messages, toolCallIds),
+        sql`UPDATE chat_runs SET saved_steps = saved_steps + 1 WHERE run_id = ${run.runId}`,
       ),
     );
   });
@@ -416,16 +516,21 @@ const make = Effect.gen(function* () {
     execute: (runId) => sql`SELECT usage FROM chat_runs WHERE run_id = ${runId}`,
   });
 
-  /** Starts the run, or continues the stored one; gives the usage it already counted. */
+  /**
+   * Starts the run, or continues the stored one; gives the usage it already counted. A run the
+   * server started to go on with a cut run is marked so as it starts.
+   */
   const startRun = Effect.fn("RunStore.startRun")(function* (run: {
     readonly runId: string;
     readonly threadId: string;
+    readonly continuesCut: boolean;
   }) {
     const startedAt = yield* Clock.currentTimeMillis;
     const stored = yield* sql.withTransaction(
       sql`
-        INSERT INTO chat_runs (run_id, thread_id, status, started_at)
-        VALUES (${run.runId}, ${run.threadId}, 'running', ${startedAt})
+        INSERT INTO chat_runs (run_id, thread_id, status, started_at, continues_cut)
+        VALUES (${run.runId}, ${run.threadId}, 'running', ${startedAt},
+          ${run.continuesCut ? 1 : 0})
         ON CONFLICT(run_id) DO NOTHING`.pipe(Effect.andThen(runUsage(run.runId))),
     );
     return Option.fromNullishOr(stored.usage);
@@ -461,7 +566,8 @@ const make = Effect.gen(function* () {
     Request: Schema.String,
     Result: RunRow,
     execute: (runId) => sql`
-      SELECT run_id, thread_id, status, error, error_code FROM chat_runs WHERE run_id = ${runId}`,
+      SELECT run_id, thread_id, status, error, error_code, saved_steps, continues_cut
+      FROM chat_runs WHERE run_id = ${runId}`,
   });
 
   /** The run's record. Run ids are unique across threads. */
@@ -471,7 +577,8 @@ const make = Effect.gen(function* () {
     Request: Schema.String,
     Result: RunRow,
     execute: (threadId) => sql`
-      SELECT run_id, thread_id, status, error, error_code FROM chat_runs
+      SELECT run_id, thread_id, status, error, error_code, saved_steps, continues_cut
+      FROM chat_runs
       WHERE thread_id = ${threadId} ORDER BY started_at DESC, run_id DESC LIMIT 1`,
   });
 
@@ -724,7 +831,9 @@ const make = Effect.gen(function* () {
     callStarted,
     callEnded,
     cutCalls,
+    inheritCutCalls,
     saveStep,
+    saveEndedStep,
     startRun,
     endRun,
     run,
