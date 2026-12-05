@@ -483,11 +483,13 @@ Run a sh script once on the host, without saving it. A script that only looks (g
   `find . "$@"`, `rg "$@"`, `git "$@"`, `gh api "$@"`, `pnpm exec "$@"`, `ssh h "$1"`, `vp check "$@"`)와
   false(`git add -- "$@"`, `vp run eval:memory-lab -- "$1"`, `exec /usr/bin/tern resolve -- "$id"`,
   `node eval/recall.ts "$@"`, `printf '%s\n' "$out"`, `x="${1:-10}"`, `[ -z "$1" ]`, `cd "$dir"`)를 더한다.
-  그리고 이 저장소의 `.agents/skills/*/scripts/run.sh`마다 결과를 출력한다. 하나라도 true이면 STOP하고 그 이름과
-  걸린 줄을 보고한다(지금 확인한 바로는 `git-commit-paths`의 `-m "$message"`, `git-show-file`의 `"$rev:$1"`,
+  그리고 이 저장소의 `.agents/skills/*/scripts/run.sh`마다 결과를 출력하고, true인 것의 이름과 걸린 줄을 Report
+  back에 적는다. 멈추지 않는다(지금 확인한 바로는 `git-commit-paths`의 `-m "$message"`, `git-show-file`의 `"$rev:$1"`,
   `git-diff-name-only`, `git-status-brief`의 `"-$n"`, `agent-test-files`의 `vp test run "$@"`, `fetch-page-text`의
-  `curl … "$url"`·`head -c "$max"` 등이 걸릴 것으로 보인다). 그 스킬들은 사용자의 DB에서도 시작 때 지워지므로,
-  허용 목록을 넓힐지, 스킬을 `--` 꼴로 고쳐 다시 승인받을지, 지워도 되는지는 사용자가 정한다.
+  `curl … "$url"`·`head -c "$max"` 등이 걸릴 것으로 보인다). 사용자가 정했다(2026-12-06, 옵션이 될 수 있는 인자를
+  넘기는 스크립트를 두고: "저것도 거절하는 게 맞는 것 같다"): 허용 목록을 넓히지 않는다. 걸리는 스킬은 저장과 실행이
+  거절되고, 사용자의 DB에서는 시작 때 백업을 남기고 지워진다. 필요한 것은 에이전트가 허용되는 꼴로 다시 저장해
+  승인받는다. 저장소의 `.agents/skills/` 아래 파일은 이 계획에서 고치거나 지우지 않는다.
 - 설계 6의 정리: `skills/agent-skills.ts`의 layer에 위 정리를 넣는다. `files_json`에서 sh 스크립트의 키가
   `scripts/run.sh`인지 `SkillFiles`와 `CodeSkills`의 저장 코드로 확인한다. 테스트(`tests/` 아래 `AgentSkills`를 쓰는
   기존 테스트 옆): 정식 스킬 둘(`"$@"`만 든 것, `vp check -- "$@"`)과 후보 하나(`sh "$1"`)를 넣고 layer를 다시 만들면
@@ -666,9 +668,8 @@ rg --hidden -g '!.git' -g '!node_modules' 'sandbox-runtime|runSandboxed|SandboxU
 ## STOP conditions
 
 - Drift check에 적은 것이 달라졌거나 069가 merge되지 않았다.
-- `runsArguments`가 이 저장소의 `.agents/skills/*/scripts/run.sh` 가운데 하나라도 true로 본다. 허용 목록(설계 6)으로
-  바꾼 뒤에는 여럿이 걸릴 것으로 보인다. 걸린 이름과 줄을 보고하고, 시작 때의 정리(지우기)를 넣기 전에 멈춘다.
-  사용자가 허용 목록을 넓힐지, 스킬을 고칠지, 지워도 되는지 정한다.
+- `runsArguments`가 설계 6의 false 목록에 있는 것을 true로 본다(허용 목록이 계획과 다르게 구현됐다). 저장소의 sh
+  스킬 여럿이 true인 것은 STOP이 아니다. 사용자가 그것도 거절하기로 정했다. 이름과 줄만 보고한다.
 - 남는 인자(`access`, `network`)가 붙은 호출이 스키마에서 거절되고, 스키마를 느슨하게 하지 않고는 풀 수 없다.
 - `looksOnly`의 true 목록에 있는 것을 true로 만들려면 "먼저 false" 규칙을 풀어야 한다.
 - golden의 diff가 도구 설명과 고친 프롬프트 문장 밖에도 있다.
