@@ -105,6 +105,7 @@ export class InterruptCommitRejected extends Schema.TaggedError<
 /**
  * A run's record: its thread, how it stands, and why it failed. `savedSteps` is how many steps it
  * saved at their end; `continuesCut` says the server started it to go on with a cut run.
+ * `finishedAt` is when it ended, in milliseconds; null while it runs.
  */
 export interface StoredRun {
   readonly runId: string;
@@ -113,6 +114,7 @@ export interface StoredRun {
   readonly error: { readonly message: string; readonly code?: string } | null;
   readonly savedSteps: number;
   readonly continuesCut: boolean;
+  readonly finishedAt: number | null;
 }
 
 /** Whether something outside the run cut it off: a restart, or a failure on the way. */
@@ -137,6 +139,7 @@ const RunRow = Schema.Struct({
   error_code: Schema.NullOr(Schema.String),
   saved_steps: Schema.Int,
   continues_cut: Schema.Int,
+  finished_at: Schema.NullOr(Schema.Finite),
 });
 const storedRun = (row: typeof RunRow.Type): StoredRun => ({
   runId: row.run_id,
@@ -148,6 +151,7 @@ const storedRun = (row: typeof RunRow.Type): StoredRun => ({
       : { message: row.error, ...optionalProperty("code", row.error_code ?? undefined) },
   savedSteps: row.saved_steps,
   continuesCut: row.continues_cut === 1,
+  finishedAt: row.finished_at,
 });
 
 const RunUsage = Schema.Struct({ usage: Schema.NullOr(Usage) });
@@ -566,7 +570,7 @@ const make = Effect.gen(function* () {
     Request: Schema.String,
     Result: RunRow,
     execute: (runId) => sql`
-      SELECT run_id, thread_id, status, error, error_code, saved_steps, continues_cut
+      SELECT run_id, thread_id, status, error, error_code, saved_steps, continues_cut, finished_at
       FROM chat_runs WHERE run_id = ${runId}`,
   });
 
@@ -577,7 +581,7 @@ const make = Effect.gen(function* () {
     Request: Schema.String,
     Result: RunRow,
     execute: (threadId) => sql`
-      SELECT run_id, thread_id, status, error, error_code, saved_steps, continues_cut
+      SELECT run_id, thread_id, status, error, error_code, saved_steps, continues_cut, finished_at
       FROM chat_runs
       WHERE thread_id = ${threadId} ORDER BY started_at DESC, run_id DESC LIMIT 1`,
   });

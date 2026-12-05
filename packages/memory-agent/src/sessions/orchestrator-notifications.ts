@@ -271,12 +271,13 @@ const make = Effect.gen(function* () {
    * (`nextAutomatic`, agent/chat.ts), so a call that cannot be taken yet starts no other run.
    */
   const wakingRow = SqlSchema.findOneOption({
-    Request: Schema.String,
+    Request: Schema.Struct({ sessionId: Schema.String, since: Schema.NullOr(Schema.String) }),
     Result: Schema.Struct({ waking: Schema.Finite }),
-    execute: (sessionId) => sql`
+    execute: ({ sessionId, since }) => sql`
       SELECT 1 AS waking FROM orchestrator_notifications n
       WHERE n.session_id = ${sessionId} AND n.state = 'waiting'
         AND n.delivery = 'wake' AND n.sender <> 'board'
+        AND (${since} IS NULL OR n.created_at > ${since})
         AND NOT EXISTS (
           SELECT 1 FROM parent_notification_holds h WHERE h.session_id = n.session_id
         )
@@ -358,7 +359,12 @@ const make = Effect.gen(function* () {
      * a conversation. It stays true until the model answers the row. A conversation whose user stopped the
      * notifications is not woken.
      */
-    wakes: (sessionId: string) => Effect.map(wakingRow(sessionId), Option.isSome).pipe(stored),
+    wakes: (sessionId: string) =>
+      Effect.map(wakingRow({ sessionId, since: null }), Option.isSome).pipe(stored),
+
+    /** As `wakes`, counting only rows stored after `since`, an ISO time. */
+    wakesSince: (sessionId: string, since: string) =>
+      Effect.map(wakingRow({ sessionId, since }), Option.isSome).pipe(stored),
 
     /** The conversations that have a waiting row of `sender` to be handed over by `delivery`. */
     waitingSessions: (sender: NotificationSender, delivery: MessageDelivery) =>
