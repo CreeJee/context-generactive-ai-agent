@@ -74,7 +74,7 @@ Plan 작성자는 Goal을 저장한 run에서 Plan을 만들지 않는다. 이�
 - 시작 sweep: owner가 시작할 때 card queue와 보드보다 먼저 worktree 위치를 훑는다. goalInstanceId가 이 DB에 있는 폴더만 판정하고, 끝난 Goal의 폴더, 실행 중인 보드에서 끝났거나 Plan에서 빠진 카드의 폴더, 폴더가 없는 git worktree 등록을 찾는다. 찾은 것은 경고 로그와 span 숫자로 남기고 정리한다(`delete`). 판정이 틀리면 상수를 기록만 하는 `report`로 되돌린다.
 - worktree 위치(확정): `~/.context-generactive-agent-worktrees/<goalInstanceId>/<cardId>`. storage root(`~/.context-generactive-agent`)는 `files/paths.ts`의 credential directory라 그 아래에 두지 않는다. 보호 경계에 예외를 만들지 않는다.
 - 카드 서브에이전트의 파일 도구와 코드 스킬 루트는 프로젝트 루트가 아니라 그 카드 worktree다. 다른 카드 worktree와 사용자 작업 트리는 거부한다.
-- 기본값(확정): 동시 실행 수 = CPU 코어 수의 절반(최소 1, 최대 4), 사용자 설정으로 바꾼다. 카드당 전달 한도는 없다(2026-12-04, 계획 059. 그 전에는 3).
+- 기본값(확정): 동시 실행 수 = CPU 코어 수의 절반(최소 1, 최대 4), 사용자 설정으로 바꾼다. 카드당 전달 한도는 없다(2026-12-04, 계획 059. 그 전에는 3). 다시 배달된 배달이 agent run을 남기지 못하고 또 끊기면 다음 배달은 agent를 부르지 않고 agent 실패(`not_started`)로 사다리에 들어간다(2026-12-05, 계획 061).
 - git 저장소가 아닌 프로젝트는 worktree를 만들 수 없으므로 카드를 순차로 실행한다.
 
 ## 브랜치 흐름 (확정 2026-10-18)
