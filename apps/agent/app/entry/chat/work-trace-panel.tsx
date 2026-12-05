@@ -3,7 +3,7 @@ import { msg } from "@lingui/core/macro";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { isTruthy } from "../../truthy.ts";
 import { Data, Schema } from "effect";
-import type { HeartbeatState, TraceTaskDetail, TraceTaskView } from "memory-agent";
+import type { HeartbeatState, RunEventKind, TraceTaskDetail, TraceTaskView } from "memory-agent";
 import {
   ActivityIcon,
   ChevronRightIcon,
@@ -27,8 +27,16 @@ import {
 import { Separator } from "~/components/ui/separator";
 import { koreanTimeOfDayOf } from "../shared/local-time";
 import { failureLabel } from "../session/attempt-failure";
-import { runningTasks, useWorkTrace, type TraceConnection } from "../session/work-trace";
+import {
+  endedTasks,
+  runningTasks,
+  StepLabel,
+  stepLabel,
+  useWorkTrace,
+  type TraceConnection,
+} from "../session/work-trace";
 import { useSessionTraceTaskQuery } from "../queries/session";
+import { duration } from "./message";
 const OpenTraceDetail = Schema.Struct({ taskId: Schema.String });
 const depthPadding = ["pl-2", "pl-5", "pl-8", "pl-11"] as const;
 
@@ -108,12 +116,71 @@ const verificationLabel = {
   }),
 } satisfies Record<TraceArtifact["verification"], MessageDescriptor>;
 
+const eventKindLabel = {
+  attempt_queued: msg({
+    message: "대기열에 들어감",
+    comment: "One event in a task's activity log, in Work Trace",
+  }),
+  attempt_started: msg({
+    message: "실행 시작",
+    comment: "One event in a task's activity log, in Work Trace",
+  }),
+  approval_waiting: msg({
+    message: "승인 요청",
+    comment: "One event in a task's activity log, in Work Trace",
+  }),
+  approval_resolved: msg({
+    message: "승인 응답",
+    comment: "One event in a task's activity log, in Work Trace",
+  }),
+  steered: msg({
+    message: "추가 지시 전달",
+    comment:
+      "One event in a task's activity log, in Work Trace: more instructions reached the agent",
+  }),
+  attempt_interrupted: msg({
+    message: "실행 중단",
+    comment: "One event in a task's activity log, in Work Trace",
+  }),
+  attempt_completed: msg({
+    message: "실행 완료",
+    comment: "One event in a task's activity log, in Work Trace",
+  }),
+  attempt_failed: msg({
+    message: "실행 실패",
+    comment: "One event in a task's activity log, in Work Trace",
+  }),
+  attempt_cancelled: msg({
+    message: "실행 취소",
+    comment: "One event in a task's activity log, in Work Trace",
+  }),
+  resume_requested: msg({
+    message: "다시 시도 요청",
+    comment: "One event in a task's activity log, in Work Trace",
+  }),
+} satisfies Record<RunEventKind, MessageDescriptor>;
+
+/**
+ * The step a task's last heartbeat recorded, in the user's words when the page knows it; null
+ * when the heartbeat named none.
+ */
+function useStepText() {
+  const { t } = useLingui();
+  return (step: string | null) =>
+    step === null
+      ? null
+      : StepLabel.$match(stepLabel(step), {
+          Known: ({ descriptor }) => t(descriptor),
+          Raw: ({ text }) => text,
+        });
+}
+
 function artifactLocatorLabel(locator: ArtifactLocator | null): React.ReactNode {
   if (!isTruthy(locator)) return <Trans>원본 위치가 삭제되었거나 가려졌습니다.</Trans>;
   return locatorLabel(locator);
 }
 
-function TaskTree({
+export function TaskTree({
   tasks,
   selectedTaskId,
   onSelect,
@@ -123,6 +190,7 @@ function TaskTree({
   onSelect: (taskId: string) => void;
 }) {
   const { t } = useLingui();
+  const stepText = useStepText();
   const branch = (parentId: string | null, depth: number): React.ReactNode =>
     tasks
       .filter((task) =>
@@ -145,7 +213,7 @@ function TaskTree({
             <span className="min-w-0 flex-1">
               <span className="block truncate text-sm font-medium">{task.title}</span>
               <span className="block truncate text-xs text-muted-foreground">
-                {task.agentName} · {task.heartbeat?.step ?? task.request}
+                {task.agentName} · {stepText(task.heartbeat?.step ?? null) ?? task.request}
               </span>
             </span>
             <Badge
@@ -166,8 +234,41 @@ function TaskTree({
   );
 }
 
-function TaskDetail({ detail }: { detail: TraceTaskDetail | null }) {
+/** When an attempt started, how long it waited to, and how long it ran once it ended. */
+function AttemptTimes({
+  createdAt,
+  startedAt,
+  finishedAt,
+}: {
+  createdAt: number;
+  startedAt: number;
+  finishedAt: number | null;
+}) {
+  const startedTime = koreanTimeOfDayOf(startedAt);
+  const waited = duration(startedAt - createdAt);
+  const ran = finishedAt === null ? null : duration(finishedAt - startedAt);
+  return (
+    <p className="mt-1 text-muted-foreground">
+      <Trans comment="When a task attempt started, in Work Trace">{startedTime} 시작</Trans> ·{" "}
+      <Trans comment="How long a task attempt waited in the queue before it started, in Work Trace">
+        기다림 {waited}
+      </Trans>
+      {ran !== null && (
+        <>
+          {" "}
+          ·{" "}
+          <Trans comment="How long a task attempt ran from start to end, in Work Trace">
+            걸림 {ran}
+          </Trans>
+        </>
+      )}
+    </p>
+  );
+}
+
+export function TaskDetail({ detail }: { detail: TraceTaskDetail | null }) {
   const { t } = useLingui();
+  const stepText = useStepText();
   if (!(detail !== null))
     return (
       <p className="p-4 text-sm text-muted-foreground">
@@ -189,7 +290,7 @@ function TaskDetail({ detail }: { detail: TraceTaskDetail | null }) {
         <p className="mt-2 text-sm">{task.request}</p>
         {task.heartbeat !== null && (
           <p className="mt-2 text-xs text-muted-foreground">
-            {t(heartbeatLabel[task.heartbeat.state])} · {task.heartbeat.step} ·{" "}
+            {t(heartbeatLabel[task.heartbeat.state])} · {stepText(task.heartbeat.step)} ·{" "}
             {koreanTimeOfDayOf(task.heartbeat.at)}
           </p>
         )}
@@ -230,6 +331,13 @@ function TaskDetail({ detail }: { detail: TraceTaskDetail | null }) {
               <p className="mt-1 truncate text-muted-foreground" title={chatRunId}>
                 <Trans comment="Id of the chat run a task attempt ran in">실행 {chatRunId}</Trans>
               </p>
+              {attempt.startedAt !== null && (
+                <AttemptTimes
+                  createdAt={attempt.createdAt}
+                  startedAt={attempt.startedAt}
+                  finishedAt={attempt.finishedAt}
+                />
+              )}
               {attempt.resumedFromAttemptId && (
                 <p className="mt-1 text-muted-foreground">
                   <Trans>이전 실행을 다시 시도함</Trans>
@@ -282,9 +390,9 @@ function TaskDetail({ detail }: { detail: TraceTaskDetail | null }) {
         <ol className="mt-2 space-y-3 border-l pl-3">
           {detail.events.map((event) => (
             <li key={event.id} className="text-xs">
-              <p>{event.summary}</p>
+              <p>{t(eventKindLabel[event.kind])}</p>
               <p className="mt-0.5 text-muted-foreground">
-                {event.kind} · #{event.attemptSequence}
+                {koreanTimeOfDayOf(event.occurredAt)} · {event.summary}
               </p>
             </li>
           ))}
@@ -295,8 +403,8 @@ function TaskDetail({ detail }: { detail: TraceTaskDetail | null }) {
 }
 
 /**
- * The conversation's tasks still going: its kanban cards' runs and its subagents. A task stays in
- * the detail when it ends while selected; the list keeps only the running ones.
+ * The conversation's tasks still going and those that stopped or ended: its kanban cards' runs
+ * and its subagents. Archived and deleted tasks are left out.
  */
 function PanelBody({
   projectId,
@@ -312,7 +420,8 @@ function PanelBody({
   const { t } = useLingui();
   const { tasks, connection, failed } = useWorkTrace(sessionId);
   const running = runningTasks(tasks);
-  const shownTaskId = selectedTaskId ?? running[0]?.id ?? null;
+  const ended = endedTasks(tasks);
+  const shownTaskId = selectedTaskId ?? running[0]?.id ?? ended[0]?.id ?? null;
   const detail = useSessionTraceTaskQuery(projectId, sessionId, shownTaskId).data ?? null;
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -332,6 +441,9 @@ function PanelBody({
         <div className="min-h-0 min-w-0 border-b">
           <ScrollArea className="h-full min-w-0">
             <div className="min-w-0 p-2">
+              <h3 className="px-2 pt-1 text-xs font-medium text-muted-foreground">
+                <Trans comment="Heading of the Work Trace list of tasks still going">진행 중</Trans>
+              </h3>
               {running.length === 0 ? (
                 <p className="p-3 text-sm text-muted-foreground">
                   <Trans>진행 중인 작업이 없습니다.</Trans>
@@ -342,6 +454,20 @@ function PanelBody({
                   selectedTaskId={shownTaskId}
                   onSelect={onSelectedTaskIdChange}
                 />
+              )}
+              {ended.length > 0 && (
+                <>
+                  <h3 className="mt-3 px-2 pt-1 text-xs font-medium text-muted-foreground">
+                    <Trans comment="Heading of the Work Trace list of tasks that stopped, finished, failed or were cancelled">
+                      멈추거나 끝난 작업
+                    </Trans>
+                  </h3>
+                  <TaskTree
+                    tasks={ended}
+                    selectedTaskId={shownTaskId}
+                    onSelect={onSelectedTaskIdChange}
+                  />
+                </>
               )}
             </div>
           </ScrollArea>
@@ -393,7 +519,7 @@ export function WorkTracePanel({ projectId, sessionId }: { projectId: string; se
               </span>
             </SheetTitle>
             <SheetDescription>
-              <Trans>이 대화에서 진행 중인 카드 작업과 하위 에이전트를 확인합니다.</Trans>
+              <Trans>이 대화의 카드 작업과 하위 에이전트를 확인합니다.</Trans>
             </SheetDescription>
           </SheetHeader>
           <PanelBody
