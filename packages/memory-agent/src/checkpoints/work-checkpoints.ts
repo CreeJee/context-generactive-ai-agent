@@ -1,6 +1,22 @@
-import { Context, Duration, Effect, FileSystem, Layer, Option, Path, Schema, Stream } from "effect";
+import {
+  Context,
+  Duration,
+  Effect,
+  FileSystem,
+  Layer,
+  Option,
+  Path,
+  Ref,
+  Schema,
+  Semaphore,
+  Stream,
+} from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import type { Fenced } from "../files/paths.ts";
+import type { RunHook } from "../loop/run.ts";
+import type { Project } from "../projects/projects.ts";
 import { findExecutable } from "../runtime/host.ts";
+import { changesWorkFolder } from "../tools/effects.ts";
 
 /**
  * Points a project's work folder can be put back to, kept in the project's own git repository as
@@ -217,23 +233,61 @@ const make = Effect.gen(function* () {
       Effect.timeoutOrElse({ duration: takeTimeout, orElse: () => skipped("timeout") }),
     );
 
-  return {
-    /**
-     * Takes a point of the work tree as it is now. None when it could not be taken (no git, not a
-     * repository, an id that cannot name a ref, a failed command, or `takeTimeout` passed), which is
-     * logged by its reason and never fails the caller.
-     */
-    take: (slot: CheckpointSlot): Effect.Effect<Option.Option<WorkCheckpoint>> =>
-      timely(slot).pipe(
-        Effect.asSome,
-        Effect.catch(({ reason }) =>
-          Effect.as(
-            Effect.logWarning("work_checkpoint_skipped", { reason }),
-            Option.none<WorkCheckpoint>(),
-          ),
+  /**
+   * Takes a point of the work tree as it is now. None when it could not be taken (no git, not a
+   * repository, an id that cannot name a ref, a failed command, or `takeTimeout` passed), which is
+   * logged by its reason and never fails the caller.
+   */
+  const take = (slot: CheckpointSlot): Effect.Effect<Option.Option<WorkCheckpoint>> =>
+    timely(slot).pipe(
+      Effect.asSome,
+      Effect.catch(({ reason }) =>
+        Effect.as(
+          Effect.logWarning("work_checkpoint_skipped", { reason }),
+          Option.none<WorkCheckpoint>(),
         ),
-        Effect.withSpan("WorkCheckpoints.take"),
       ),
+      Effect.withSpan("WorkCheckpoints.take"),
+    );
+
+  return {
+    take,
+
+    /**
+     * The hook of one chat run: before the run's first call that can change the work folder
+     * (`changesWorkFolder`) runs, it takes a point keyed by the run. It is listed after the gates,
+     * so a call that is asked about or refused takes none. It never decides a call. A run takes at
+     * most one point and does not try again after one that could not be taken. A run in a copy of
+     * the project, as a card's is, gets a hook that does nothing.
+     */
+    hookFor: Effect.fnUntraced(function* (binding: {
+      readonly project: Fenced<Pick<Project, "root">>;
+      readonly sessionId: string;
+    }) {
+      if (binding.project.toolFence?.userRoot !== undefined) return {} satisfies RunHook;
+      const tried = yield* Ref.make(false);
+      // Calls admitted at once wait for the point the first of them takes.
+      const one = yield* Semaphore.make(1);
+      return {
+        admit: (scope, call, _written, gated) =>
+          Effect.as(
+            Effect.when(
+              one.withPermits(1)(
+                Effect.when(
+                  take({
+                    root: binding.project.root,
+                    sessionId: binding.sessionId,
+                    key: scope.runId,
+                  }),
+                  Effect.map(Ref.getAndSet(tried, true), (was) => !was),
+                ),
+              ),
+              Effect.succeed(changesWorkFolder({ name: call.name, gated })),
+            ),
+            Option.none(),
+          ),
+      } satisfies RunHook;
+    }),
 
     /** The conversation's points, newest first; none when the repository cannot be read. */
     list: (input: {

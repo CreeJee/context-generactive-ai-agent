@@ -11,6 +11,7 @@
 - `WorkCheckpoints` — 지점을 찍고 읽는 서비스(`WorkCheckpoints.layer`). `FileSystem`, `Path`, `ChildProcessSpawner`가 필요하다.
   - `take({ root, sessionId, key })` — 지금의 work tree를 지점으로 찍고 `Option<WorkCheckpoint>`를 준다. 찍지 못하면 `Option.none()`이고 실패하지 않는다.
   - `list({ root, sessionId })` — 그 대화의 지점을 새것부터 준다(`ListedCheckpoint[]`). 저장소를 읽지 못하면 빈 배열이다.
+  - `hookFor({ project, sessionId })` — 채팅 run 하나의 `RunHook`을 준다. `admit`만 가지고 늘 `Option.none()`을 돌려준다(아무것도 막지 않는다). 작업 폴더를 바꿀 수 있는 첫 호출(`tools/effects.ts`의 `changesWorkFolder`)이 실행되기 직전에 `key = runId`로 한 번 찍는다. `project.toolFence?.userRoot`가 있으면(카드처럼 사본에서 도는 run) 아무것도 하지 않는 hook을 준다.
 - `WorkCheckpoint` — `key`, `commit`(work tree를 담은 commit), `head`(찍을 때의 HEAD, 첫 commit 전이면 null).
 - `ListedCheckpoint` — `WorkCheckpoint`에 `takenAt`(ISO 8601)을 더한 것.
 - `CheckpointSlot` — `take`의 입력(`root`, `sessionId`, `key`).
@@ -24,6 +25,9 @@
 - 찍지 못해도 부른 쪽을 막지 않는다. git이 없거나, 저장소가 아니거나, id가 맞지 않거나, 명령이 실패하거나, 30초를 넘기면 `work_checkpoint_skipped`를 이유의 태그만 붙여 warning으로 남긴다. 경로와 git의 출력은 로그에 쓰지 않는다.
 - commit의 작성자는 환경 변수로 고정한다(`context-agent`). 사용자의 git 설정에 이름이 없어도 찍힌다.
 - 찍을 때마다 그 대화의 ref를 새것부터 50개만 남기고 지운다. 방금 찍은 ref는 지우지 않는다. git의 날짜는 초 단위라서 같은 초에 찍힌 지점은 ref 이름 순서로 가린다.
+- run의 hook은 run마다 많아야 한 번 찍는다. 찍지 못했어도 그 run에서 다시 시도하지 않는다. 한 step에서 함께 들어온 호출은 첫 호출이 찍기를 끝낼 때까지 기다린다.
+- hook은 채팅 run의 hook 목록에서 gate 바로 뒤에 둔다(`agent/chat.ts`). gate가 묻거나 막은 호출은 hook까지 오지 않으므로 실행될 호출에서만 찍힌다. 서브에이전트와 카드의 hook 목록(`subagents/subagents.ts`)에는 붙이지 않는다. 채팅이 띄운 서브에이전트는 부모의 `run_subagent` 호출에서 찍힌 지점이 덮는다.
+- `run_command`는 `gated`가 true인 호출에서만 찍는다. 읽기만 하는 스크립트는 plan이 `Ungated`로 정한다. MCP 도구와 내장 도구가 아닌 이름은 찍지 않는다.
 - 지점은 저장소 전체를 담는다. 프로젝트 root가 저장소의 하위 폴더여도 그렇다.
 
 ## Side Effects
@@ -36,3 +40,4 @@
 ## Verification
 
 - `packages/memory-agent/tests/checkpoints/work-checkpoints.test.ts` — 임시 폴더의 저장소에서 찍기, 사용자의 git 상태 보존, 첫 commit 전의 저장소, 저장소가 아닌 폴더, 50개 보관을 확인한다.
+- `packages/memory-agent/tests/checkpoints/chat-run.test.ts` — 채팅 run을 돌려, 첫 쓰기 전에 한 번 찍히는지, 읽기만 한 run과 거절된 명령에서는 찍히지 않는지, 승인 뒤 이어진 run에서 찍히는지 확인한다.

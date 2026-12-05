@@ -82,6 +82,7 @@ import { ProjectCommands } from "../projects/commands.ts";
 import { ProjectTerms } from "../projects/terms.ts";
 import { Projects, type Project } from "../projects/projects.ts";
 import { type GateBinding, PermissionGate } from "../permissions/gate.ts";
+import { WorkCheckpoints } from "../checkpoints/work-checkpoints.ts";
 import { Sessions } from "../sessions/sessions.ts";
 import { SessionDispatches } from "../sessions/dispatches.ts";
 import {
@@ -607,6 +608,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
   const search = yield* MemorySearch;
   const relayed = yield* RelayedApprovals;
   const permissionGate = yield* PermissionGate;
+  const workCheckpoints = yield* WorkCheckpoints;
   const projects = yield* Projects;
   const indexer = yield* Indexer;
   const interpreter = yield* Interpreter;
@@ -2583,6 +2585,8 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           // Before the gate, so a refused repeat is never reviewed or put to the user.
           yield* repeatGuardHook,
           ...gate,
+          // After the gate, so only a call that is about to run takes the point to go back to.
+          yield* workCheckpoints.hookFor({ project, sessionId }),
           notifications.hookFor(sessionId, runId),
           toldDispatches.hookFor(sessionId, runId),
           yield* recorder.hookFor(answers),
