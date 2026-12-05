@@ -199,7 +199,7 @@ export const RunCommandInput = Schema.Struct({
      `--name=value` 꼴이면 `=` 뒤를 본다. `~`는 홈 폴더로 푼다.
    - 그 낱말을 가상의 pwd에 대고 글로만 푼다(`path.resolve`와 같은 계산, 파일 시스템을 읽지 않는다). 결과가
      `roots`(카드 worktree의 root와 임시 폴더들) 가운데 어느 것의 아래도 아니고 `/dev/null`도 아니면 "나간 경로"다.
-   - 적용: `project.toolFence?.userRoot`가 있는 run(카드 agent와 검증자)에서, `looksOnly`가 false인 스크립트에
+   - 적용: 보드가 띄운 run(설계 14의 표시가 있는 run. 카드 agent와 검증자)에서, `looksOnly`가 false인 스크립트에
      나간 경로가 하나라도 있으면 실행하지 않고 실패시킨다(`refused: true`). 문장: "This script names a path
      outside this card's folder (<경로>). A card's commands change only its own folder: use paths inside it."
      사용자 폴더 경로를 사본 경로로 바꾼 뒤의 글로 검사하고, 사용자 폴더에만 있어 그대로 둔 경로
@@ -213,8 +213,8 @@ export const RunCommandInput = Schema.Struct({
 11. **카드·검증자·충돌 해결자 run에서는 git 상태를 바꾸는 명령을 거절한다**(감사 2026-12-06). 지금은 샌드박스가
     `.git` 쓰기를 막고 owner가 commit한다(`kanban/card-queue.ts`의 `Finished` 갈래). 이 계획 뒤에는 프롬프트 한 줄
     (`kanban/subagent-card-agent.ts`의 `cardInstructions`, `conflictResolverInstructions`)만 남고, `pathsLeaving`은 ref를
-    바꾸는 일을 보지 못한다. 그래서 설계 9와 같은 run(`project.toolFence?.userRoot`가 있는 run. 충돌 해결자가 이
-    조건에 들지 않으면 그 run을 가르는 값을 찾아 함께 건다)에서, 스크립트의 어느 단계든 프로그램이 `git`이고 그
+    바꾸는 일을 보지 못한다. 그래서 보드가 띄운 run(설계 14의 표시가 있는 run. 충돌 해결자의
+    run에도 그 표시를 준다)에서, 스크립트의 어느 단계든 프로그램이 `git`이고 그
     단계가 `looksOnly`의 `git` 규칙(읽기 하위 명령과 그 인자 조건)에 맞지 않으면 실행하지 않고 실패시킨다
     (`refused: true`). 문장: "This card's commands may not change git state (commit, branch, reset, checkout, push,
     tag, merge, rebase…); the owner does that after you finish. Leave your changes in the files." 허용 목록이므로
@@ -224,7 +224,41 @@ export const RunCommandInput = Schema.Struct({
     `$SHELL`로 돈다. Windows(`process.platform === "win32"`)에서는 `run_command`의 plan이 `looksOnly`를 부르지 않고
     언제나 승인 길로 보낸다. POSIX에서 `$SHELL`이 zsh나 fish여도, 그 셸들의 치환 꼴(`$(…)`, `(…)`, `=(…)`, 백틱)은
     "먼저 false" 글자에 걸리므로 그대로 둔다.
-13. **지금 저장하면 거절될 sh 스킬은 시작 때 함께 지운다**(사용자, 2026-12-06: "셸 실행을 아예 압수했을 때 만들어진
+13. **"보드가 띄운 run"은 사본에서 돈다는 사실이 아니라 표시로 가린다**(2026-12-06, `docs/t3code-front-design.md`와
+    맞춤). 지금 사본에서 도는 run은 카드뿐이라 `project.toolFence?.userRoot`가 곧 카드였다. t3code 연동의 3단계에서
+    worktree thread의 채팅 run도 thread의 폴더(사본)에서 돌게 된다. 그 run은 카드가 아니다: 사용자가 그 폴더에서
+    commit하고 브랜치를 옮기려고 연 것이다(사용자, 같은 날: "워크트리 있으니까 그쪽을 써야지").
+    - `files/paths.ts`의 `ToolFence`에 `readonly boardRun?: true`를 더한다. doc 주석: "The board started this run
+      (a card's agent, a verifier, a conflict resolver): the owner commits and merges its work, so its commands may
+      not change git state or name paths outside its folder."
+    - `kanban/worktree.ts`의 `cardToolProject`가 `boardRun: true`를 준다. 충돌 해결자와 Goal 수준 검증자의 project를
+      만드는 곳이 `cardToolProject`를 거치지 않으면 그곳에도 준다(`rg "toolFence:" packages/memory-agent/src`).
+    - 설계 10(나간 경로 거절)과 설계 11(git 변경 거절)은 `project.toolFence?.boardRun === true`로 건다.
+      `userRoot`는 경로 바꿔 쓰기(`mapUserFolderMentions`, 설계 7)에만 쓴다.
+    - 069가 넣은 `checkpoints/work-checkpoints.ts`의 `hookFor`도 같은 표시로 바꾼다(`userRoot !== undefined` →
+      `boardRun === true`). 그 주석과 `checkpoints/README.md`의 해당 줄을 함께 고친다. 테스트: `userRoot`만 있고
+      `boardRun`이 없는 project의 run은 지점을 찍고 `git commit`이 거절되지 않는다.
+    - 순차 모드 카드는 fence가 없어 표시도 없다. 지금과 같다(남는 한계).
+14. **ACP로 나가는 승인 요청이 무엇을 왜 묻는지 보인다**(2026-12-06). 사용자는 차후에 에이전트를 t3code나 ACP로만
+    구동하려 한다. `acp/agent-bridge.ts`의 `askEditor`(575행 근처)는 제목(`toolView`의 "명령 실행")과 `rawInput`
+    (인자 JSON)만 보낸다. Step 4가 고치는 승인 안내는 웹 화면(`approval.tsx`)에만 있어, t3code나 Zed에서는 왜 묻는지도
+    스크립트가 어디까지 닿는지도 보이지 않는다.
+    - `askEditor`가 `toolCall.content`에 글 블록 하나를 싣는다(ACP `ToolCallContent`의 `{ type: "content", content:
+      { type: "text", text } }`. SDK 타입을 읽어 맞춘다). 글은 차례로:
+      - `run_command`와 `save_code_skill`의 sh 프로그램이면 스크립트 본문.
+      - 그 두 도구와 sh 스킬의 `run_skill`이면 "사용자 권한으로 실행되며, 프로젝트 밖의 파일과 네트워크에도 닿을 수
+        있습니다." (Step 4의 웹 문구와 같은 문장. Lingui 메시지 하나를 함께 쓴다.)
+      - 검토자가 물은 것이면(`permission_review`의 `payload.reason`) "묻는 이유: <reason>".
+    - `askedCall`(222-235행)이 `reason`을 함께 내주게 한다. `tool_call` 갈래와 `relayApprovals`의 승인에는 이유가
+      없으면 싣지 않는다.
+    - 테스트(`tests/agents/acp-bridge.test.ts` 옆): 검토자가 `ask`로 답한 `run_command`의 승인 요청에 스크립트,
+      안내 문장, 이유가 들어 있다.
+15. **읽기 스크립트를 묻지 않는 판단은 한 곳에 둔다**(2026-12-06). t3code 연동의 2단계가 Supervised(명령과 파일
+    변경마다 묻는다)를 만들 때, 그 모드에서 읽기 명령도 물을지를 한 곳에서 정할 수 있어야 한다.
+    `tools/approved.ts`에 `runsUnasked(project, script)` 하나를 두고(`looksOnly`와 설계 12의 Windows 검사를 여기서
+    한다) `run_command`의 plan은 이것만 부른다. 지금은 `project`의 권한 모드를 읽지 않는다. doc 주석에 "A mode that
+    asks about every command decides here." 한 줄을 둔다.
+16. **지금 저장하면 거절될 sh 스킬은 시작 때 함께 지운다**(사용자, 2026-12-06: "셸 실행을 아예 압수했을 때 만들어진
     스킬들이 많아서 지우는 게 맞을 수도 있다", 사본 정리까지 넣자는 데 "ㄱㄱ"). 근거는 decisions.md "호스트 명령은
     접근 수준을 정해 `run_command`로 실행한다 (2026-11-14)"와 "프로젝트가 이미 가진 명령은 목록 하나에 적는다"의
     숫자다: 저장된 sh 스크립트 397개 가운데 141개가 프로젝트 명령의 사본, 82개가 git 조회였다.
@@ -510,6 +544,8 @@ Run a sh script once on the host, without saving it. A script that only looks (g
   넘기는 스크립트를 두고: "저것도 거절하는 게 맞는 것 같다"): 허용 목록을 넓히지 않는다. 걸리는 스킬은 저장과 실행이
   거절되고, 사용자의 DB에서는 시작 때 백업을 남기고 지워진다. 필요한 것은 에이전트가 허용되는 꼴로 다시 저장해
   승인받는다. 저장소의 `.agents/skills/` 아래 파일은 이 계획에서 고치거나 지우지 않는다.
+- 설계 14와 16: `ToolFence.boardRun`을 더해 설계 10·11과 되돌리기 지점의 hook을 그 표시로 걸고, `runsUnasked`를
+  둔다. 테스트는 설계 14에 적은 것.
 - 설계 13: 저장의 `only_looks` 거절과 넓힌 정리 조건을 넣는다. 정리가 프로젝트 명령 목록을 읽어야 하므로, 정리를
   `AgentSkills`의 layer에 둘 수 없으면(`ProjectCommands`에 기대면 layer가 돈다) `CodeSkills`의 layer로 옮긴다.
   테스트: `git log --oneline -5`만 든 스킬의 저장이 `only_looks`로 거절된다. 정식 스킬 넷(`git status`만 든 것,
@@ -610,6 +646,8 @@ cd packages/memory-agent && vp test run --maxWorkers=4 src/permissions
 - (`tools/approved.ts:124`의 `access "write"` 문장은 Step 2가 `network_needs_write`와 함께 지운다.)
 - `skills/code-skill-writing/SKILL.md:90-101`: "Network and sandbox for sh scripts" 절을 "What a sh script can
   reach"로 바꾸고 사실대로 쓴다(가두는 것이 없다, 프로젝트 안만 바꾼다, ssh git이 된다). 23행은 코드 샌드박스라 둔다.
+- 설계 15: `acp/agent-bridge.ts`의 승인 요청에 스크립트, 안내 문장, 묻는 이유를 싣는다. Verify에
+  `tests/agents/acp-bridge.test.ts`를 더해 돌린다.
 - `apps/agent/app/entry/chat/approval.tsx`: `ShellSkillNetwork`와 그 쓰임을 지운다. 문구:
   - sh 스킬: "승인하면 이 스크립트는 내용이 바뀌기 전까지 인자만 바꿔 다시 묻지 않고 실행됩니다. 사용자
     권한으로 실행되며, 프로젝트 밖의 파일과 네트워크에도 닿을 수 있습니다."
