@@ -1,8 +1,8 @@
-import { NodeServices } from "@effect/platform-node";
 import { layer } from "@effect/vitest";
 import { Effect, FileSystem, Layer, Option, Path } from "effect";
 import { expect } from "vite-plus/test";
 import { WorkCheckpoints } from "../../src/checkpoints/work-checkpoints.ts";
+import { nodePlatformLayer } from "../../src/runtime/node-platform.ts";
 import { git } from "../../src/testing/kanban.ts";
 import { committedRepository, emptyRepository } from "./repository.ts";
 
@@ -21,7 +21,7 @@ const checkpointRefs = (repository: string) =>
     text.split("\n").filter((line) => line.length > 0),
   );
 
-layer(WorkCheckpoints.layer.pipe(Layer.provideMerge(NodeServices.layer)))((it) => {
+layer(WorkCheckpoints.layer.pipe(Layer.provideMerge(nodePlatformLayer)))((it) => {
   it.effect(
     "holds changed and new files, without the ignored ones, and leaves the user's git",
     () =>
@@ -113,5 +113,62 @@ layer(WorkCheckpoints.layer.pipe(Layer.provideMerge(NodeServices.layer)))((it) =
         expect(listed.map(({ key }) => key)).toEqual(keys.slice(1).toReversed());
       }),
     { timeout: 60_000 },
+  );
+
+  it.effect("puts the folder back as a point has it, and back again with the undo point", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const checkpoints = yield* WorkCheckpoints;
+      const repository = yield* committedRepository;
+      const file = (name: string) => path.join(repository, name);
+      const slot = { root: repository, sessionId: "s", running: Effect.succeed(false) };
+      yield* checkpoints.take({ ...slot, key: "before" });
+      const untouched = (yield* fs.stat(file(".gitignore"))).mtime;
+      const user = yield* userState(repository);
+
+      yield* fs.writeFileString(file("a.txt"), "changed\n");
+      yield* fs.remove(file("staged.txt"));
+      yield* fs.writeFileString(file("new.txt"), "new\n");
+      yield* fs.writeFileString(file("ignored.log"), "noise\n");
+      const restored = yield* checkpoints.restore({ ...slot, key: "before" });
+
+      expect(restored).toMatchObject({
+        restored: 2,
+        removed: 1,
+        headThen: user[1],
+        headNow: user[1],
+      });
+      expect(yield* fs.readFileString(file("a.txt"))).toBe("one\n");
+      expect(yield* fs.readFileString(file("staged.txt"))).toBe("one\n");
+      expect(yield* fs.exists(file("new.txt"))).toBe(false);
+      // A file git ignores is in no point, so it stays.
+      expect(yield* fs.readFileString(file("ignored.log"))).toBe("noise\n");
+      expect((yield* fs.stat(file(".gitignore"))).mtime).toEqual(untouched);
+      expect(yield* userState(repository)).toEqual(user);
+
+      yield* checkpoints.restore({ ...slot, key: restored.undoKey });
+      expect(yield* fs.readFileString(file("a.txt"))).toBe("changed\n");
+      expect(yield* fs.exists(file("staged.txt"))).toBe(false);
+      expect(yield* fs.readFileString(file("new.txt"))).toBe("new\n");
+    }),
+  );
+
+  it.effect("refuses to put the folder back while the conversation's run is going", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const checkpoints = yield* WorkCheckpoints;
+      const repository = yield* committedRepository;
+      const slot = { root: repository, sessionId: "s", key: "before" };
+      yield* checkpoints.take(slot);
+      yield* fs.writeFileString(path.join(repository, "a.txt"), "changed\n");
+      const refusal = yield* Effect.flip(
+        checkpoints.restore({ ...slot, running: Effect.succeed(true) }),
+      );
+      expect(refusal.reason).toBe("run_in_progress");
+      expect(yield* fs.readFileString(path.join(repository, "a.txt"))).toBe("changed\n");
+      expect(yield* checkpoints.list(slot)).toHaveLength(1);
+    }),
   );
 });

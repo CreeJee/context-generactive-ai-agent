@@ -265,6 +265,24 @@ context-agent memory compact
 
 구현은 `src/cli/compact.ts`, 테스트는 `tests/cli/compact.test.ts`입니다.
 
+## 작업 폴더 되돌리기 (CLI checkpoints)
+
+채팅 run은 프로젝트 폴더를 바꿀 수 있는 첫 도구 호출 직전에 되돌리기 지점을 찍습니다(`src/checkpoints/README.md`). 지점은 프로젝트의 git 저장소에 숨은 ref로 남고, CLI로 보고 되돌립니다.
+
+```sh
+context-agent memory checkpoints list <sessionId>
+context-agent memory checkpoints restore <sessionId> <key>
+```
+
+- 저장소 폴더를 읽기 전용으로 엽니다. 잠금을 잡지 않으므로 앱이 떠 있어도 됩니다.
+- `list`는 stdout에 JSON 한 줄을 냅니다: `{"sessionId":…,"root":…,"checkpoints":[{"key":…,"takenAt":…,"head":…}]}`. 새것부터 나오고, `key`는 찍은 run의 id, `head`는 그때의 git HEAD입니다.
+- `restore`는 지점에 없는 파일을 지우고, 지점과 다르거나 없어진 파일을 되살립니다. git이 무시하는 파일, HEAD, 브랜치, index는 그대로 둡니다. 결과는 `{"restored":…,"removed":…,"headThen":…,"headNow":…,"undoKey":…}`입니다. `headThen`과 `headNow`가 다르면 그 사이에 commit이나 checkout이 있었습니다.
+- `restore`는 먼저 지금 상태를 `before-restore-…` key로 찍습니다. 그 key가 결과의 `undoKey`이고, 이 key로 다시 `restore`하면 되돌리기 전 상태가 됩니다.
+- 거절은 stderr에 JSON 한 줄과 exit 2로 알립니다. `session_not_found`는 그 id의 대화가 없는 경우, `run_in_progress`는 그 대화의 run이 도는 중인 경우, `checkpoint_not_found`는 그 key의 지점이 없는 경우, `undo_not_taken`은 지금 상태를 찍지 못해 되돌리지 않은 경우, `restore_failed`는 되돌리는 중에 실패한 경우입니다. 앞의 넷은 파일을 바꾸지 않습니다.
+- run이 도는지는 DB의 run 기록으로 봅니다. 앱이 비정상 종료해 `running`으로 남은 run은 앱을 다시 켜면 정리됩니다.
+
+구현은 `src/cli/checkpoints.ts`와 `src/checkpoints/work-checkpoints.ts`, 테스트는 `tests/cli/checkpoints.test.ts`와 `tests/checkpoints/`입니다.
+
 ## 외부 에이전트 부르기 (ACP 클라이언트)
 
 `<프로젝트>/.agents/agents.json`(또는 `~/.context-generactive-agent/agents.json`):

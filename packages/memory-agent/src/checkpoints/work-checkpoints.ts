@@ -11,6 +11,7 @@ import {
   Semaphore,
   Stream,
 } from "effect";
+import { SecureRandom } from "effect/crypto";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import type { Fenced } from "../files/paths.ts";
 import type { RunHook } from "../loop/run.ts";
@@ -62,6 +63,23 @@ class CheckpointSkipped extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("CheckpointSkipped", { reason: SkipReason }) {}
 
+const RestoreRefusal = Schema.Literals([
+  "run_in_progress",
+  "checkpoint_not_found",
+  "undo_not_taken",
+  "restore_failed",
+]);
+
+/**
+ * A work folder that was not put back. `run_in_progress`, `checkpoint_not_found` and
+ * `undo_not_taken` changed no file; `restore_failed` may have changed some, and the point taken
+ * just before (`before-restore-…`, the conversation's newest) holds the folder as it was.
+ */
+export class CheckpointRestoreRefused extends Schema.TaggedError<
+  CheckpointRestoreRefused,
+  { readonly brand: unique symbol }
+>()("CheckpointRestoreRefused", { reason: RestoreRefusal }) {}
+
 /** A point as it was taken. */
 export interface WorkCheckpoint {
   readonly key: string;
@@ -77,11 +95,29 @@ export interface ListedCheckpoint extends WorkCheckpoint {
   readonly takenAt: string;
 }
 
+/** What putting the work folder back did. */
+export interface WorkRestore {
+  /** Files written back as the point has them. */
+  readonly restored: number;
+  /** Files deleted because the point does not have them. */
+  readonly removed: number;
+  /** HEAD when the point was taken, and now. They differ when a commit or checkout came between. */
+  readonly headThen: string | null;
+  readonly headNow: string | null;
+  /** The key of the point taken just before, which puts the folder back as it was. */
+  readonly undoKey: string;
+}
+
 export interface CheckpointSlot {
   /** The project's folder; the point covers the whole repository that holds it. */
   readonly root: string;
   readonly sessionId: string;
   readonly key: string;
+}
+
+interface GitOptions {
+  readonly index?: string;
+  readonly input?: string;
 }
 
 interface GitOutput {
@@ -91,6 +127,8 @@ interface GitOutput {
 
 const lines = (text: string) => text.split("\n").filter((line) => line.length > 0);
 
+const nulSeparated = (text: string) => text.split("\0").filter((entry) => entry.length > 0);
+
 const skipped = (reason: CheckpointSkipped["reason"]) =>
   Effect.fail(CheckpointSkipped.make({ reason }));
 
@@ -98,13 +136,14 @@ const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const crypto = yield* SecureRandom.SecureRandom;
   const git = yield* findExecutable("git");
 
   /**
    * One git process, scoped so interruption ends it. `index` is the index file it works on in
-   * place of the user's.
+   * place of the user's, and `input` is what it reads on stdin.
    */
-  const run = (cwd: string, args: ReadonlyArray<string>, index?: string) =>
+  const run = (cwd: string, args: ReadonlyArray<string>, options: GitOptions = {}) =>
     git === null
       ? skipped("git_unavailable")
       : Effect.scoped(
@@ -116,14 +155,17 @@ const make = Effect.gen(function* () {
                 env: {
                   GIT_DIR: undefined,
                   GIT_WORK_TREE: undefined,
-                  GIT_INDEX_FILE: index,
+                  GIT_INDEX_FILE: options.index,
                   GIT_TERMINAL_PROMPT: "0",
                   LC_ALL: "C",
                   ...identity,
                 },
                 extendEnv: true,
                 windowsHide: true,
-                stdin: "ignore",
+                stdin:
+                  options.input === undefined
+                    ? "ignore"
+                    : Stream.make(new TextEncoder().encode(options.input)),
                 stderr: "ignore",
               }),
             );
@@ -136,8 +178,8 @@ const make = Effect.gen(function* () {
         ).pipe(Effect.catchTag("PlatformError", () => skipped("git_failed")));
 
   /** A git call that must succeed; its trimmed output. */
-  const expect = (cwd: string, args: ReadonlyArray<string>, index?: string) =>
-    Effect.flatMap(run(cwd, args, index), (output) =>
+  const expect = (cwd: string, args: ReadonlyArray<string>, options?: GitOptions) =>
+    Effect.flatMap(run(cwd, args, options), (output) =>
       output.exitCode === 0 ? Effect.succeed(output.stdout.trim()) : skipped("git_failed"),
     );
 
@@ -204,8 +246,8 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const index = yield* indexCopy(top);
         // A split index would be written back into the repository's own folder.
-        yield* expect(top, ["-c", "core.splitIndex=false", "add", "-A"], index);
-        const tree = yield* expect(top, ["write-tree"], index);
+        yield* expect(top, ["-c", "core.splitIndex=false", "add", "-A"], { index });
+        const tree = yield* expect(top, ["write-tree"], { index });
         const head = yield* revision(top, "HEAD");
         const commit = yield* expect(top, [
           "commit-tree",
@@ -250,8 +292,108 @@ const make = Effect.gen(function* () {
       Effect.withSpan("WorkCheckpoints.take"),
     );
 
+  const refused = (reason: CheckpointRestoreRefused["reason"]) => () =>
+    CheckpointRestoreRefused.make({ reason });
+
+  /**
+   * Deletes a file the point does not have: 1 when it was deleted. A folder is left alone: it is
+   * another repository inside this one, which a point does not hold.
+   */
+  const removeAdded = (file: string) =>
+    fs.remove(file).pipe(
+      Effect.as(1),
+      Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(0)),
+      Effect.catch((error) =>
+        Effect.flatMap(fs.stat(file), (info) =>
+          info.type === "Directory" ? Effect.succeed(0) : Effect.fail(error),
+        ),
+      ),
+    );
+
+  const restore = Effect.fnUntraced(function* (
+    input: CheckpointSlot & {
+      /** Whether a run of the conversation is going now, which would write beside the restore. */
+      readonly running: Effect.Effect<boolean>;
+    },
+  ) {
+    yield* Effect.when(Effect.fail(refused("run_in_progress")()), input.running);
+    const { top, target } = yield* Effect.gen(function* () {
+      yield* checkIds([input.sessionId, input.key]);
+      const top = yield* topOf(input.root);
+      const target = yield* Effect.flatMap(
+        revision(top, `${sessionRefs(input.sessionId)}${input.key}^{commit}`),
+        Option.match({ onNone: () => skipped("git_failed"), onSome: Effect.succeed }),
+      );
+      return { top, target };
+    }).pipe(Effect.mapError(refused("checkpoint_not_found")));
+    // Without a point of the folder as it is now, the restore itself could not be undone.
+    const undoKey = `before-restore-${yield* crypto.uuidV7()}`;
+    const undo = yield* timely({ ...input, key: undoKey }).pipe(
+      Effect.mapError(refused("undo_not_taken")),
+    );
+    return yield* Effect.gen(function* () {
+      // Names are read as git wrote them: a name may begin or end with a space.
+      const differing = (filter: string) =>
+        Effect.flatMap(
+          run(top, [
+            "diff",
+            "--no-renames",
+            "--name-only",
+            "-z",
+            `--diff-filter=${filter}`,
+            target,
+            undo.commit,
+          ]),
+          (output) =>
+            output.exitCode === 0
+              ? Effect.succeed(nulSeparated(output.stdout))
+              : skipped("git_failed"),
+        );
+      const added = yield* differing("A");
+      // Only files that differ are written, so an unchanged file keeps its modification time.
+      const changed = yield* differing("MDT");
+      const removed = yield* Effect.forEach(added, (name) =>
+        removeAdded(path.join(top, name)),
+      ).pipe(Effect.mapError(() => CheckpointSkipped.make({ reason: "file_system" })));
+      yield* Effect.when(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const index = path.join(
+              yield* fs
+                .makeTempDirectoryScoped({ prefix: "work-checkpoint-" })
+                .pipe(Effect.mapError(() => CheckpointSkipped.make({ reason: "file_system" }))),
+              "index",
+            );
+            yield* expect(top, ["read-tree", target], { index });
+            yield* expect(top, ["checkout-index", "-f", "-z", "--stdin"], {
+              index,
+              input: changed.map((name) => `${name}\0`).join(""),
+            });
+          }),
+        ),
+        Effect.succeed(changed.length > 0),
+      );
+      return {
+        restored: changed.length,
+        removed: removed.reduce((sum, count) => sum + count, 0),
+        headThen: Option.getOrNull(yield* revision(top, `${target}^`)),
+        headNow: undo.head,
+        undoKey,
+      } satisfies WorkRestore;
+    }).pipe(Effect.mapError(refused("restore_failed")), Effect.uninterruptible);
+  });
+
   return {
     take,
+
+    /**
+     * Puts the work folder back as the point `key` has it: files the point does not have are
+     * deleted, and files that differ or are gone are written back. Files git ignores, HEAD, the
+     * branches and the user's index stay as they are. A point of the folder as it is now is taken
+     * first, and its key is in the result.
+     */
+    restore: (input: Parameters<typeof restore>[0]) =>
+      restore(input).pipe(Effect.withSpan("WorkCheckpoints.restore")),
 
     /**
      * The hook of one chat run: before the run's first call that can change the work folder
