@@ -29,7 +29,7 @@
 - `Combobox`, `ComboboxInput`, `ComboboxContent`, `ComboboxList`, `ComboboxItem`, `ComboboxGroup`, `ComboboxLabel`, `ComboboxCollection`, `ComboboxEmpty`, `ComboboxSeparator`, `ComboboxChips`, `ComboboxChip`, `ComboboxChipsInput`, `ComboboxTrigger`, `ComboboxValue`, `useComboboxAnchor` — Base UI Combobox 래퍼다. `ComboboxInput`은 input-group 안에 열기 버튼(`showTrigger`, 기본 true)과 지우기 버튼(`showClear`)을 둔다. `ComboboxContent`는 `anchor`가 있으면 `data-chips`로 칩 입력 너비를 따른다
 - `Command`, `CommandDialog`, `CommandInput`, `CommandList`, `CommandEmpty`, `CommandGroup`, `CommandItem`, `CommandShortcut`, `CommandSeparator` — `cmdk` 기반 커맨드 팔레트다. variant는 default/composer이다
 - `DataList`, `DataListItem` — `dl`/`dt`/`dd` 2열 grid 키-값 목록이다. 이 파일만 `~/lib/utils`의 `cn`을 쓴다
-- `Dialog`, `DialogTrigger`, `DialogPortal`, `DialogClose`, `DialogOverlay`, `DialogContent`, `DialogHeader`, `DialogFooter`, `DialogTitle`, `DialogDescription` — Base UI Dialog 래퍼다. `showCloseButton` 옵션이 있다
+- `Dialog`, `DialogTrigger`, `DialogPortal`, `DialogClose`, `DialogOverlay`, `DialogContent`, `DialogHeader`, `DialogFooter`, `DialogTitle`, `DialogDescription` — @ui-sdk/react Dialog 래퍼다. `showCloseButton` 옵션이 있다. `DialogPortal`은 포털을 만들지 않는 API-호환 통과 컴포넌트다(백드롭·콘텐츠는 ui-sdk가 자체 포털에 렌더한다)
 - `DropdownMenu` 계열 15개(`DropdownMenuContent`, `DropdownMenuItem`, `DropdownMenuCheckboxItem`, `DropdownMenuRadioGroup`, `DropdownMenuRadioItem`, `DropdownMenuSub`, `DropdownMenuSubTrigger`, `DropdownMenuSubContent`, `DropdownMenuLabel`, `DropdownMenuSeparator`, `DropdownMenuShortcut` 등) — Base UI Menu 래퍼다
 - `Empty`, `EmptyHeader`, `EmptyMedia`, `EmptyTitle`, `EmptyDescription`, `EmptyContent` — 빈 상태 화면 블록이다
 - `Field`, `FieldSet`, `FieldLegend`, `FieldGroup`, `FieldContent`, `FieldLabel`, `FieldTitle`, `FieldDescription`, `FieldSeparator`, `FieldError` — 폼 필드 레이아웃과 오류 표시다. orientation은 vertical/horizontal/responsive이다
@@ -73,7 +73,7 @@
 
 ## Side Effects
 
-- `DialogContent`, `DropdownMenuContent`, `HoverCardContent`, `ComboboxContent`는 Base UI Portal로 팝업을 문서 body 쪽 DOM에 렌더한다
+- `DialogContent`, `DropdownMenuContent`, `HoverCardContent`, `ComboboxContent`는 @ui-sdk/react Portal로 팝업을 문서 body 쪽 DOM에 렌더한다
 - `AnimatedNumber`는 `useEffect`에서 `motion/react` spring 값을 바꿔 브라우저 애니메이션 프레임을 돌린다
 - `CodeBlockCopyButton`은 `Effect` runFork로 2초 뒤 복원되는 복사 타이머를 돌린다(`Fiber.interrupt`로 취소)
 - `MessageScroller`는 `ResizeObserver`와 `requestAnimationFrame`으로 스크롤 위치·항목 가시성을 관찰한다

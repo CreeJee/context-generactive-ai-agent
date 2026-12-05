@@ -1,3 +1,4 @@
+import { i18n } from "@lingui/core";
 import { Cause, Effect } from "effect";
 import { JSDOM } from "jsdom";
 
@@ -38,6 +39,7 @@ const installedGlobals = [
   "HTMLFieldSetElement",
   "HTMLSlotElement",
   "HTMLTemplateElement",
+  "ShadowRoot",
   "Event",
   "CustomEvent",
   "MouseEvent",
@@ -82,6 +84,16 @@ const { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } = await impor
 const { HoverCard, HoverCardContent, HoverCardTrigger } = await import("./hover-card");
 const { Collapsible, CollapsibleContent, CollapsibleTrigger } = await import("./collapsible");
 const { Tabs, TabsContent, TabsList, TabsTrigger } = await import("./tabs");
+const {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} = await import("./dialog");
+const { I18nProvider } = await import("@lingui/react");
 const { it } = await import("@effect/vitest");
 const { afterEach, describe, expect } = await import("vite-plus/test");
 
@@ -339,5 +351,80 @@ describe("Overlay and transition wrappers on @ui-sdk/react parts (jsdom)", () =>
       expect(content?.getAttribute("data-open")).not.toBeNull();
       expect(content?.textContent).toContain("카드");
     }),
+  );
+
+  it.live(
+    "dialog: opening from the trigger mounts content and overlay in the portal, and the X button closes it",
+    () =>
+      Effect.gen(function* () {
+        const container = yield* render(
+          <I18nProvider i18n={i18n}>
+            <Dialog>
+              <DialogTrigger>열기</DialogTrigger>
+              <DialogContent>
+                <DialogHeader>
+                  <DialogTitle>제목</DialogTitle>
+                  <DialogDescription>설명</DialogDescription>
+                </DialogHeader>
+              </DialogContent>
+            </Dialog>
+          </I18nProvider>,
+        );
+
+        expect(popupIn(container, "dialog-content")).toBeNull();
+        expect(popupIn(container, "dialog-overlay")).toBeNull();
+
+        yield* press(container.querySelector("button")!);
+
+        // An open dialog renders in the top layer, outside the mount point.
+        const content = popupIn(container, "dialog-content");
+        expect(content).not.toBeNull();
+        expect(content?.textContent).toContain("제목");
+        expect(content?.querySelector('[data-slot="dialog-title"]')).not.toBeNull();
+        expect(content?.querySelector('[data-slot="dialog-description"]')).not.toBeNull();
+        expect(popupIn(container, "dialog-overlay")).not.toBeNull();
+        // The content is named by its title.
+        expect(content?.getAttribute("aria-labelledby")).not.toBeNull();
+        // The X close button defaults to shown.
+        const close = content?.querySelector('[data-slot="dialog-close"]');
+        expect(close).not.toBeNull();
+
+        // Pressing it closes the dialog.
+        yield* press(close!);
+        yield* Effect.sleep("80 millis");
+        expect(popupIn(container, "dialog-content")).toBeNull();
+      }),
+  );
+
+  it.live(
+    "dialog: showCloseButton={false} hides the X button; DialogFooter showCloseButton keeps one",
+    () =>
+      Effect.gen(function* () {
+        const container = yield* render(
+          <I18nProvider i18n={i18n}>
+            <Dialog>
+              <DialogTrigger>열기</DialogTrigger>
+              <DialogContent showCloseButton={false}>
+                <DialogHeader>
+                  <DialogTitle>제목</DialogTitle>
+                </DialogHeader>
+                <DialogFooter showCloseButton>
+                  <button type="button">저장</button>
+                </DialogFooter>
+              </DialogContent>
+            </Dialog>
+          </I18nProvider>,
+        );
+
+        yield* press(container.querySelector("button")!);
+
+        const content = popupIn(container, "dialog-content");
+        expect(content).not.toBeNull();
+        // The default X button is hidden; the only dialog-close left is the footer's Close.
+        const closes = [...(content?.querySelectorAll('[data-slot="dialog-close"]') ?? [])];
+        expect(closes).toHaveLength(1);
+        expect(closes[0]?.textContent).toContain("Close");
+        expect(content?.textContent).toContain("저장");
+      }),
   );
 });

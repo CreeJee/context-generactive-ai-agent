@@ -6727,6 +6727,18 @@
 - 툴팁 내용의 닫힘 렌더링: ui-sdk TooltipContent는 닫혀도 DOM에 남고 `hidden` 속성으로 숨겨진다(Base UI는 Portal). 사용자가 넘기는 `hidden` prop은 파트 상태와 합쳐진다(닫힘이면 무조건 hidden, 열렸을 때 사용자 hidden이 있으면 hidden) — jsdom 실측. sidebar의 `hidden={state !== "collapsed" || isMobile}` 소비는 그대로 동작한다.
 - children 타입 좁히기: ui-sdk 파트의 children은 `ReactNode | ((state) => ReactNode)` 유니언이라, 이 유니언을 그대로 받은 래퍼를 JSX 자식 슬롯에 다시 넣는 소비자(trace의 TraceCollapsibleTrigger, TooltipContent의 화살표 형제)에서 타입 오류가 난다. 앱의 호출부는 전부 낱낱의 노드를 넘기므로 collapsible·tooltip 래퍼의 children을 `ReactNode`로 좁혔다(2026-12-01 BubbleContent className 좁히기와 같은 성격). 이 좁힘은 trace.tsx 소비를 그대로 통과시킨다.
 
+## dialog → ui-sdk Dialog 교체 (2026-12-05)
+
+- 결정: apps/agent/app/components/ui/dialog.tsx를 @ui-sdk/react 0.1.0-beta.23 배포 컴포넌트(dialog)로 교체한다. @shadcn/react·@base-ui/react import는 0건이 됐다.
+- export 시그니처 유지: Dialog/DialogTrigger/DialogPortal/DialogClose/DialogOverlay/DialogContent/DialogHeader/DialogFooter/DialogTitle/DialogDescription 모두 그대로다. 소비자(command.tsx, board-panel.tsx, board-surface.tsx, images.tsx, cross-provider-approval.tsx, sidebar.tsx, open-improvements.tsx, mcp-login.tsx, settings-dialog.tsx)는 수정하지 않았다.
+- 공개 API 변경 1 — DialogPortal은 더 이상 포털을 만들지 않는 API-호환 통과 컴포넌트가 됐다.  @ui-sdk/react는 백드롭과 content를 자체 포털(Top Layer)에 렌더하므로 Portal 래퍼가 필요 없다. children은 그대로 렌더한다. DialogPortal을 실제로 쓰던 호출부는 없다. 타입도 Portal(@base-ui/react Portal)의 props에서 ComponentProps<"div">로 바뀌어, children 외의 props(like open)는 더 이상 받지 않는다(컴파일 오류).
+- 공개 API 변경 2 — DialogContent의 children은 collapsible·tooltip과 같은 precedent로 ReactNode로 좁혔다(ui-sdk는 ReactNode | ((state) => ReactNode) 유니언을 받는다). 앱의 호출부는 전부 평문 노드를 넘기므로 컴파일 오류 없이 통과한다. 상태 함수 자식은 더 이상 전달할 수 없다. showCloseButton 옵션은 그대로다.
+- data-slot 유지: ui-sdk는 파트별 슬롯(dialog-content/dialog-backdrop/dialog-close/dialog-title/dialog-description)을 자동으로 주입한다(파트 속성은 사용자 props보다 우선하는 것을 jsdom 실측으로 확인 — elementPropsFromAttrs는 core의 slot 속성을 user props보다 나중에 덮어쓴다). 래퍼가 기대하는 값을 유지하기 위해: (1) DialogOverlay는 render={<div data-slot="dialog-overlay" />}로 기존 슬롯 이름을 다시 선언한다(render 요소의 props가 파트 속성보다 이긴다 — popover/collapsible과 같은 패턴). (2) DialogContent의 닫기 버튼 슬롯은 파트가 그대로 주입하는 dialog-close를 그대로 쓴다. content·title·description·close의 data-slot은 ui-sdk가 그대로 주입한다.
+- 내부 적응(공개 시그니처는 유지): (1) DialogContent의 children 좁힘으로 typeof children === "function" 런타임 분기를 제거했다(anti-slop no-runtime-typeof 위반). (2) DialogOverlay는 props를 쓰되 Portal 래퍼는 제거했다.
+- 유지 동작: 포털에 닫힘/열림 애니메이션(data-open/data-closed + fade/zoom), showCloseButton 옵션(기본 true, false면 X 버튼 숨김), DialogFooter의 showCloseButton(기본 false, Close 버튼 표시), data-slot 관례(dialog-content/dialog-header/dialog-footer/dialog-close/dialog-overlay/dialog-title/dialog-description).
+- 클래스: base 클래스에 임의값 max-w-[calc(100%-2rem)]가 남아 있다(기존 선행 줄 — 새 줄에 ratchet 규칙을 적용한다). README 치환 표를 따르진 않는다.
+- 테스트: app/components/ui/overlays.test.tsx에 2건 추가 — (1) 트리거에서 열림 시 content·overlay가 포털에 mount되고 제목/설명이 렌더·aria-labelledby로 이름을 가지며, 닫기 X 버튼으로 닫히는지, (2) showCloseButton={false} 시 X 버튼이 숨고 footer의 Close 버튼이 남는지. jsdom 실측 통과(8/8).
+
 ## alert-dialog를 @ui-sdk/react 배포 컴포넌트로 교체 (2026-12-05)
 
 - 결정: apps/agent/app/components/ui/alert-dialog.tsx를 @ui-sdk/react 0.1.0-beta.23 배포 컴포넌트(`@ui-sdk/react/alert-dialog`)로 교체했다. alert-dialog.tsx의 @shadcn/react·@base-ui/react import는 0건이 됐다.
