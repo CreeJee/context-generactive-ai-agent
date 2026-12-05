@@ -6735,3 +6735,10 @@
 - data-slot 유지: AlertDialogAction/Cancel은 render 요소로 `data-slot="alert-dialog-action"`/`data-slot="alert-dialog-cancel"`을 명시한다(render 요소의 props가 파트 속성보다 이긴다 — 2026-12-05 대응 표와 동일한 관례, jsdom 실측). AlertDialogOverlay는 ui-sdk가 주입하는 `data-slot="alert-dialog-backdrop"`을 `render={<div data-slot="alert-dialog-overlay" />}`로 기존 슬롯 이름에 고정한다. AlertDialogContent·Title·Description·Header·Footer·Media 슬롯은 기존과 동일하다.
 - children 타입: AlertDialogTrigger의 children은 ui-sdk 타입을 그대로 소비해 소비자(평문 노드)에는 타입 오류 없이 동작한다. Button variant/size 기본값(action: default/default, cancel: outline/default)은 이전과 같다.
 - 테스트: app/components/ui/alert-dialog.test.tsx (jsdom, 3케이스 — 트리거로 열기와 슬롯 유지, 확인 버튼 onClick + 닫힘, 취소 버튼 닫힘) 통과.
+
+
+## 리프 5개 래퍼의 render prop 조합 (2026-12-05)
+
+- s1 회귀 수정: button·input·textarea·label·separator 래퍼가 자기 `render=`를 `{...rest}` 뒤에 놓아 호출자의 render prop을 조용히 버리는 문제가 있다. 래퍼가 내부적으로도 custom `data-slot` 재적용에 `render=`를 쓰기 때문에, 호출자 render와 data-slot 오버라이드를 조합하는 `composeRender` 한 함수로 합쳤다.
+- 공개 API 유지: button·separator는 호출부가 render를 넘길 수 있었다(combobox의 InputGroupButton이 `render={<ComboboxTrigger />}`을 넘긴다). input·textarea·label는 props 타입에 render를 추가했다 — 타입상 render를 이미 받던 button·separator와 동일하게 호출자 render를 허용한다. 조합 전에는 호출자 render가 조용히 버려졌다.
+- 조합 규칙: data-slot 오버라이드가 없으면 호출자 render를 그대로 파트에 넘겨 파트가 파트 속성과 합치게 한다(조합을 함수로 감싸면 파트의 props가 버려진다). data-slot 오버라이드가 있으면 요소 render는 `mergeProps(partProps, 요소의 props, { data-slot })`로 합친 뒤 cloneElement로 다시 적용하고, 함수 render는 파트 props·state로 호출해 요소를 구한 뒤 같은 규칙으로 data-slot을 다시 적용한다. 요소 render의 props가 파트 props보다 이긴다(요소 props 우선 규칙 유지), data-slot은 마지막에 적용돼 래퍼 관례를 유지한다.

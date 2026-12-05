@@ -56,7 +56,7 @@ for (const name of elementClasses) {
   });
 }
 
-if (!("MutationObserver" in globalThis)) {
+if (globalThis.MutationObserver === undefined) {
   const realObserver = globalThis.MutationObserver;
   const fallback =
     realObserver ??

@@ -213,4 +213,42 @@ describe("ui-sdk leaf wrappers (jsdom)", () => {
       expect(presses.count).toBe(1);
     }),
   );
+
+  it.live(
+    "A caller's render element keeps its own attributes while the part's classes and slot merge in",
+    () =>
+      Effect.gen(function* () {
+        const container = yield* render(
+          <Button
+            data-slot="dialog-close"
+            render={
+              <a href="/go" className="underline">
+                go
+              </a>
+            }
+          >
+            go
+          </Button>,
+        );
+        const anchor = first(container, "a");
+        // The caller's element wins its own props; the wrapper's classes and data-slot merge in.
+        expect(anchor?.getAttribute("href")).toBe("/go");
+        expect(anchor?.textContent).toBe("go");
+        expect(anchor?.getAttribute("data-slot")).toBe("dialog-close");
+        const className = anchor?.getAttribute("class") ?? "";
+        expect(className).toContain("underline");
+        expect(className).toContain("bg-primary");
+      }),
+  );
+
+  it.live("A caller's render element passes straight through when there is no slot override", () =>
+    Effect.gen(function* () {
+      const container = yield* render(<Button render={<a href="/plain">go</a>}>go</Button>);
+      const anchor = first(container, "a");
+      // No override: the caller's element goes to the part as-is, with the part's own slot.
+      expect(anchor?.getAttribute("href")).toBe("/plain");
+      expect(anchor?.getAttribute("data-slot")).toBe("button");
+      expect(anchor?.textContent).toBe("go");
+    }),
+  );
 });
