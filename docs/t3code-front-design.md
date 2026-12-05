@@ -161,7 +161,7 @@ t3code는 사용자 글과 같은 블록에 안내문을 감싸 보낸다(`<t3_c
 ### ② 개발용 context-agent 래퍼 (일회성)
 
 ```sh
-mkdir -p ~/.local/bin && printf '#!/bin/sh\nexec vpx "$HOME/etc/context-generactive-agent/apps/agent/server/main.ts" "$@"\n' > ~/.local/bin/context-agent && chmod +x ~/.local/bin/context-agent
+mkdir -p ~/.local/bin && printf '#!/bin/sh\nexec node "$HOME/etc/context-generactive-agent/apps/agent/server/main.ts" "$@"\n' > ~/.local/bin/context-agent && chmod +x ~/.local/bin/context-agent
 ```
 
 확인: `context-agent` 실행 시 사용법에 `context-agent acp [--port 5173]`이 보인다.
