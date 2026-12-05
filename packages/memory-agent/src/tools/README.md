@@ -18,6 +18,7 @@
 - `guardedEffect` / `guardedChange` — SDK 경계에서 실패를 `ToolFailed`(`Cause.UnknownError` 안)로 바꾼다. `guardedChange`는 검사 단계 거부를 `refused: true`로 표시
 - `toolParametersJsonSchema` — Effect Schema를 draft-07 닫힌 객체 JSON Schema로 바꾸고 bound/annotation만 가진 `allOf`를 노드에 접는다
 - `builtinToolEffects` / `readOnlyToolNames` — 내장 도구별 `read`/`effectful` 명시 계약과 읽기 전용 도구 이름 집합(은퇴 도구 포함)
+- `builtinToolWorkFolder` / `changesWorkFolder({ name, gated })` — 내장 도구별로 호출이 작업 폴더의 파일을 바꿀 수 있는지 적은 표(`changes` | `changes_when_gated` | `keeps`)와 그 판정. `satisfies`로 `builtinToolEffects`의 모든 이름을 요구하므로 새 내장 도구는 이 표에도 줄이 있어야 타입이 통과한다. 채팅 run의 되돌리기 지점 hook(`checkpoints/work-checkpoints.ts`)이 쓴다. `run_command`는 `gated`인 호출만 센다
 - `gatedToolNames` — 어떤 권한 모드에서도 승인 없이 실행되지 않는 도구(`save_code_skill`, `run_command`, `write_outside_file`, `delete_outside_file`, `run_code`, `notify_session`). 예외는 셋이다: `run_command`의 읽기 접근 호출, 이 도구들의 이름을 적지 않은 `run_code` 프로그램, 그리고 아무도 깨우지 않는 `notify_session` 호출(`delivery`가 `wake`가 아니거나 고리)
 - `saveCodeSkillSpec` / `writeOutsideFileSpec` / `deleteOutsideFileSpec` — 게이트 도구의 이름·설명·파라미터 스펙
 - `SaveCodeSkillInput` / `RunSkillInput` / `WriteOutsideFileInput` / `DeleteOutsideFileInput` / `TsSkillProgram` / `ShSkillProgram` / `NetworkHost` — 코드 스킬·외부 파일 도구 입력 스키마

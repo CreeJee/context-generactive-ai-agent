@@ -6729,3 +6729,20 @@
 - Goal 일시 중지 버튼은 돌던 agent를 끝까지 둔다(줄에 선 delivery는 이제 시작하지 않는다). 채팅의 멈춤만 돌던 카드도 멈춘다.
 - 비교: T3 Code의 Stop은 스레드를 붙잡고 위임한 자식 작업을 멈추며 그 완료 알림을 닫는다. Orca는 사용자 멈춤에서 orchestration mail을 예외로 두어 계속 전달한다. 이 앱은 T3 Code 쪽이다. hold(`parent_notification_holds`)는 모든 보낸 쪽에 그대로다.
 - 사용자: 채팅 멈춤이 보드도 멈추는 쪽(b)을 골랐다. 재개를 이어 가겠다는 동의로 본다. (계획 068)
+
+## 채팅 run은 작업 폴더를 바꾸기 직전에 되돌리기 지점을 찍는다 (2026-12-06)
+
+- 계기: 사용자가 OS 샌드박스를 걷어내기로 했고(계획 070), 지키려는 것은 "작업 폴더가 망가지지 않는 것"이라고 정했다. 명령을 글로 스캔하는 것은 벽이 아니다. `pnpm test`는 일상 명령으로 통과하지만 에이전트가 그 직전에 테스트 파일이나 `package.json`의 스크립트를 고쳤을 수 있다. 그래서 작업 폴더는 망가진 뒤에 되돌릴 수 있는 것으로 지킨다. 카드는 사본(card worktree)에서 돌아 사용자 폴더가 지켜지지만, 채팅 run은 사용자 폴더에서 바로 돌고 파일을 되돌리는 기능이 없었다. T3 Code에 같은 개념(`checkpointing`)이 있다.
+- 결정 1, 무엇을 찍는가: 프로젝트가 든 git 저장소의 work tree 전체다. 추적되는 파일과, 추적되지 않지만 git이 무시하지 않는 파일이 든다. git이 무시하는 파일(`.env`, `node_modules`, 빌드 산출물)은 들지 않는다.
+- 결정 2, 어떻게 찍는가: 사용자의 index, HEAD, 브랜치, stash를 건드리지 않는다. 사용자 index의 복사본(`GIT_INDEX_FILE`)에서 `git add -A`와 `git write-tree`를 돌리고, `git commit-tree`로 commit을 만들어 `refs/context-agent/checkpoints/<sessionId>/<key>`가 가리키게 한다. index를 복사하는 이유는 처음부터 만든 index가 모든 파일을 다시 읽기 때문이다. commit의 작성자는 환경 변수로 고정한다. `sessionId`와 `key`는 `^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`에 맞을 때만 찍는다.
+- 결정 3, 언제 찍는가: 채팅 run마다 많아야 한 번, 작업 폴더를 바꿀 수 있는 첫 호출이 실행되기 직전이다. `RunHook`의 `admit`으로 만들고 hook 목록에서 gate 바로 뒤에 둔다. gate가 묻거나 막은 호출은 뒤 hook까지 오지 않으므로 실행될 호출에서만 찍힌다. 바꿀 수 있는 호출은 `write_file`, `edit_file`, `delete_file`, `write_outside_file`, `delete_outside_file`, `save_code_skill`, `run_skill`, `run_code`, `run_subagent`, `resume_subagent`, `delegate_to_agent`, 그리고 `gated`인 `run_command`다. 이 목록은 `tools/effects.ts`의 `builtinToolWorkFolder` 표에 있고, 모든 내장 도구가 줄을 가져야 타입이 통과한다. MCP 도구는 찍지 않는다.
+- 결정 4, 어디에 붙이는가: 채팅 run의 hook 목록 한 곳뿐이다. 채팅이 띄운 서브에이전트는 부모의 `run_subagent` 호출에서 찍힌 지점이 덮는다. 카드는 사본에서 돈다.
+- 결정 5, 찍지 못하면 일을 막지 않는다: git이 없거나, 저장소가 아니거나, 명령이 실패하거나, 30초를 넘기면 그 run은 지점 없이 진행한다. `work_checkpoint_skipped`를 이유의 태그만 붙여 warning으로 남긴다.
+- 결정 6, 되돌리기: 그 대화에 도는 run이 있으면 거절한다. 먼저 지금 상태를 `before-restore-<uuid>`로 찍고, 이것이 실패하면 되돌리지 않는다. 지점에는 없고 지금은 있는 파일을 지우고, 지점과 다르거나 지금 없는 파일만 되살린다. 같은 파일은 건드리지 않는다. HEAD, 브랜치, 사용자의 index는 건드리지 않고, 결과에 지점을 찍을 때의 HEAD와 지금의 HEAD를 함께 준다.
+- 결정 7, 보관: 찍을 때마다 그 대화의 ref를 새것부터 50개만 남기고 지운다.
+- 결정 8, 사용자가 쓰는 길: CLI만 둔다. `context-agent memory checkpoints list <sessionId>`와 `context-agent memory checkpoints restore <sessionId> <key>`다. 기존 CLI 명령이 모두 `memory` 아래에 있어 같은 자리에 두었다. 화면은 t3code fork 쪽에서 이 서비스를 부르게 한다. 에이전트에게 되돌리기 도구를 주지 않는다.
+- CLI가 run을 보는 법: CLI는 앱과 다른 프로세스라서 앱의 실행 중 run 레지스트리(`agent/live-runs.ts`)를 볼 수 없다. DB의 run 기록(`chat_runs.status = 'running'`)으로 본다. `WorkCheckpoints.restore`는 run이 도는지를 부르는 쪽에서 받는다.
+- 잰 시간: 이 저장소(추적 파일 1,638개)의 사본에서 `take`가 251 ms, 208 ms, 221 ms 걸렸다(중앙값 221 ms, 2026-12-06, macOS). 사본에는 `node_modules`가 없다. 의존성이 설치된 폴더에서 `git status`는 0.03–0.05초였다.
+- 버린 안, 채팅도 사본에서 돌리기: git이 추적하지 않는 `.env`와 `node_modules`가 사본에 없어서 경로를 바꿔 쓰는 일이 계속 필요하다.
+- 하지 않는 것: git 저장소가 아닌 프로젝트, git이 무시하는 파일, submodule과 안쪽의 다른 저장소, 저장소 밖의 변경은 되돌리지 못한다. 에이전트가 옮긴 HEAD나 브랜치는 되돌리지 않는다. 지워진 대화의 ref는 남는다(대화마다 50개까지). HTTP API와 화면은 없다. 카드 agent가 사본 밖의 사용자 폴더를 고치는 것은 이 지점이 덮지 않는다.
+- 사용자: git이 무시하는 파일을 되돌리지 못하는 것을 받아들였다(`.env` 같은 것은 자격 증명 규칙이 접근을 막고, 나머지는 대개 지워도 되는 캐시다). 브랜치를 옮기는 일은 worktree에서 한다. (계획 069)
