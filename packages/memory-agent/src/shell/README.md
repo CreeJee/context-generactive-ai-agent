@@ -23,6 +23,10 @@
 - `SandboxReportFailed` — 위반 로그 annotate 실패(`reason: annotate_failed`)를 나타내는 TaggedError
 - `Prepare` / `Finish` / `SandboxRpcs` — 샌드박스 worker RPC 그룹. `Prepare`는 감싼 명령 줄을 돌려주고, `Finish`는 `{stderr}`를 받아 주석이 달린 stderr를 돌려준다
 - `scriptLines(script)` / `scriptSteps(script)` — sh 스크립트를 실행하지 않고 글로 읽는 순수 함수(`script-text.ts`). `scriptLines`는 빈 줄과 주석을 뺀 줄을, `scriptSteps`는 `;`, `&&`, `||`로 나뉜 단계마다 첫 명령(`program`: 폴더를 뺀 프로그램 이름, `text`: 프로그램부터 첫 파이프 앞까지)을 돌려준다. `command`, `exec`, `env`, `time`, `nice` 접두와 `VAR=` 대입은 건너뛰고, `cd`, `set`, `export`, `true`, `:`, `echo`, `printf`, `exit` 단계는 뺀다. 내장 도구 겹침 거부(`skills/code-skills.ts`), 명령 목록 겹침 거부(`projects/commands.ts`), 일상 명령 빠른 경로(`permissions/classifier.ts`)가 쓴다. 셸 문법을 해석하지 않으므로 이것만으로 안전을 판단하지 않는다
+- `looksOnly(script)` / `looksOnlyOn(platform, script)` — `read-only.ts`. 스크립트의 모든 명령이 읽기만 하는지 글로 판정하는 순수 함수다. 허용 목록이고 모르면 false다(읽기 git, 버전 확인, 작업 폴더 안의 글 거르기). `$`, 백틱, 역슬래시, 괄호, glob, 쓰는 redirection, 자격 증명 이름의 경로, 작업 폴더 밖의 경로가 있으면 false다. `looksOnlyOn`은 Windows에서 언제나 false다(스크립트를 POSIX sh로 읽기 때문이다). `run_command`의 승인 여부(`tools/approved.ts`의 `runsUnasked`)와 스킬 저장의 `only_looks` 거부가 쓴다
+- `runsArguments(script)` — sh 스킬의 스크립트가 인자를 명령으로 실행하는지. 허용 목록이다: `$`나 백틱이 든 낱말은 글자 그대로의 `--` 뒤, 아무것도 실행하지 않는 셸 낱말(`echo`, `printf`, `[`, `test`, `cd` 등)의 인자, 대입의 오른쪽, `node`·`python`의 스크립트 경로 뒤에서만 false다
+- `pathsLeaving(script, { cwd, roots, home })` — 스크립트가 적은 경로 가운데 `roots` 밖으로 나가는 것. `cd` 단계를 따라 가상의 작업 폴더를 옮기며 글로만 푼다
+- `gitStateChange(script)` / `readOnlyGitStep(words)` / `gitBranchListArguments` — 읽기 git 명령의 표와, 스크립트에서 그 표에 맞지 않는 첫 `git` 명령
 - `sandbox-worker.ts` — worker thread 진입점. `runtimeWorker("sandbox-worker")`로 로드되고 `runNativeEffect(Layer.launch(server))`로 RpcServer를 띄운다. export는 없다
 - 하위 디렉터리 없음
 

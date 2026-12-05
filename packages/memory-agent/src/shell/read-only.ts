@@ -149,6 +149,13 @@ const gitWritingArgument = (subcommand: string, args: ReadonlyArray<string>) =>
   (subcommand === "grep" &&
     (hasShortOption(args, "O") || args.some((arg) => arg.startsWith("--open-files-in-pager"))));
 
+/**
+ * Arguments that make git read every file of a folder, the ignored ones too, as `grep -r` does:
+ * a credential file among them has a name no check here sees.
+ */
+const gitUntrackedArgument = (args: ReadonlyArray<string>) =>
+  args.some((arg) => ["--no-index", "--untracked", "--no-exclude-standard"].includes(arg));
+
 /** The git subcommands that only read, each with the arguments it only reads with. */
 const gitSubcommands = {
   status: anyArguments,
@@ -238,7 +245,8 @@ const lookingPrograms = {
   file: anyArguments,
   du: anyArguments,
   df: anyArguments,
-  diff: anyArguments,
+  // With recursion diff prints every file of a folder, as `grep -r` reads them.
+  diff: both(noneStartsWith("--recursive"), (args) => !hasShortOption(args, "r")),
   cmp: anyArguments,
   comm: anyArguments,
   // `-o` and `--output` write a file; `--compress-program` starts another program.
@@ -260,7 +268,7 @@ const lookingPrograms = {
     noneStartsWith("--pre", "--hostname-bin", "--no-ignore", "--hidden", "--follow"),
     (args) => !hasShortOption(args, "uL."),
   ),
-  git: (args) => readOnlyGitStep(["git", ...args]),
+  git: (args) => readOnlyGitStep(["git", ...args]) && !gitUntrackedArgument(args),
 } satisfies Record<string, ArgumentRule>;
 
 /**
@@ -332,6 +340,18 @@ export const looksOnly = (script: string): boolean => {
   const pieces = steps.flat();
   return !unreadable && pieces.length > 0 && pieces.every(looksOnlyPiece);
 };
+
+/**
+ * {@link looksOnly} for the host a script runs on. It reads POSIX sh; on Windows a script runs in
+ * `cmd.exe`, which reads it another way, so nothing there counts as only looking.
+ */
+export const looksOnlyOn: {
+  (script: string): (platform: NodeJS.Platform) => boolean;
+  (platform: NodeJS.Platform, script: string): boolean;
+} = EffectFunction.dual(
+  2,
+  (platform: NodeJS.Platform, script: string): boolean => platform !== "win32" && looksOnly(script),
+);
 
 /** Words that run nothing of their own; the program after them is what counts. */
 const prefixWords = HashSet.make(

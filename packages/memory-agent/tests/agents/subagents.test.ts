@@ -231,7 +231,7 @@ testAgent({ testProvider: { responder: heldDefaultTurn } })("subagents", (it) =>
       const subagents = yield* Subagents;
       const relayed = yield* RelayedApprovals;
       const approved = yield* Effect.forkChild(
-        delegate(sessionId, 'call run_subagent {"task":"shell: printf child-approved"}'),
+        delegate(sessionId, 'call run_subagent {"task":"shell: printf child-approved $1"}'),
       );
       yield* until(
         Effect.map(relayed.pending(sessionId), (pending) => pending.length === 1),
@@ -246,7 +246,7 @@ testAgent({ testProvider: { responder: heldDefaultTurn } })("subagents", (it) =>
       const approvedAnswer = yield* Fiber.join(approved);
       expect(approvedAnswer).toContain("scriptSha256");
       const denied = yield* Effect.forkChild(
-        delegate(sessionId, 'call run_subagent {"task":"shell: printf child-denied"}'),
+        delegate(sessionId, 'call run_subagent {"task":"shell: printf child-denied $1"}'),
       );
       yield* until(
         Effect.map(relayed.pending(sessionId), (pending) => pending.length === 1),
@@ -531,7 +531,7 @@ testAgent({ testProvider: { responder: heldDefaultTurn } })(
           const subagents = yield* Subagents;
           const relayed = yield* RelayedApprovals;
           const run = yield* Effect.forkChild(
-            send(sessionId, 'call run_subagent {"task":"shell: printf never-runs"}'),
+            send(sessionId, 'call run_subagent {"task":"shell: printf never-runs $1"}'),
           );
           yield* until(
             Effect.map(relayed.pending(sessionId), (pending) => pending.length === 1),

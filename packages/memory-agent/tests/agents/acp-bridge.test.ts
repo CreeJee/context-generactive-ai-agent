@@ -204,7 +204,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
   it.effect("approvals are asked in the editor; tool calls show up as ACP tool calls", () =>
     Effect.gen(function* () {
       const allowed = yield* editor("allow");
-      const done = yield* allowed.prompt(yield* allowed.newSession, "shell: printf from-editor");
+      const done = yield* allowed.prompt(yield* allowed.newSession, "shell: printf from-editor $1");
       expect(done.stopReason).toBe("end_turn");
       expect(allowed.permissions).toEqual(["코드 스킬 저장"]);
       expect(allowed.text()).toContain("scriptSha256");
@@ -213,7 +213,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       expect(kinds).toContain("tool_call_update");
 
       const rejected = yield* editor("reject");
-      yield* rejected.prompt(yield* rejected.newSession, "shell: printf never");
+      yield* rejected.prompt(yield* rejected.newSession, "shell: printf never $1");
       expect(rejected.text()).toContain("User declined tool execution");
     }),
   );

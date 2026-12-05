@@ -83,14 +83,17 @@ const scripts = {
     { toolCalls: [call("write", "write_file", { path: "out.txt", content: "written\n" })] },
     { text: "write done" },
   ],
-  approval: [{ toolCalls: [saveSkill("approval", "printf approved")] }, { text: "approval done" }],
+  approval: [
+    { toolCalls: [saveSkill("approval", "printf approved $1")] },
+    { text: "approval done" },
+  ],
   // The shared test model's review answers "ask" for arguments that mention ask-me.
-  review: [{ toolCalls: [saveSkill("review", "printf ask-me")] }, { text: "review done" }],
+  review: [{ toolCalls: [saveSkill("review", "printf ask-me $1")] }, { text: "review done" }],
   mixed: [
     {
       toolCalls: [
         call("mixed-read", "read_file", { path: "notes.txt" }),
-        saveSkill("mixed-skill", "printf mixed"),
+        saveSkill("mixed-skill", "printf mixed $1"),
         call("mixed-list", "list_files", {}),
       ],
     },
@@ -118,7 +121,7 @@ const scripts = {
     { text: "goal tools done" },
   ],
   "goal-approval": [
-    { toolCalls: [saveSkill("goal-approval", "printf goal-approved")] },
+    { toolCalls: [saveSkill("goal-approval", "printf goal-approved $1")] },
     { text: "goal approval done" },
   ],
   // The read waits, so a message queued meanwhile goes out when it returns. The queued message is
@@ -128,7 +131,7 @@ const scripts = {
   ],
   // A skill of its own, as the project already holds the skills of other scenarios.
   "hand-written": [
-    { toolCalls: [saveSkill("hand-written", "printf hand-written")] },
+    { toolCalls: [saveSkill("hand-written", "printf hand-written $1")] },
     { text: "hand-written done" },
   ],
   // The model names a tool the run never offered.

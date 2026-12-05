@@ -2,6 +2,8 @@ import { layer } from "@effect/vitest";
 import { Effect, FileSystem, Layer, Option, Path } from "effect";
 import { expect } from "vite-plus/test";
 import { WorkCheckpoints } from "../../src/checkpoints/work-checkpoints.ts";
+import type { ToolFence } from "../../src/files/paths.ts";
+import type { RunHook, RunScope } from "../../src/loop/run.ts";
 import { nodePlatformLayer } from "../../src/runtime/node-platform.ts";
 import { git } from "../../src/testing/kanban.ts";
 import { committedRepository, emptyRepository } from "./repository.ts";
@@ -78,6 +80,35 @@ layer(WorkCheckpoints.layer.pipe(Layer.provideMerge(nodePlatformLayer)))((it) =>
       expect(yield* git(repository, "rev-list", "--count", taken.commit)).toBe("1");
       // Nothing was staged in the user's index.
       expect(yield* git(repository, "status", "--porcelain")).toBe("?? first.txt");
+    }),
+  );
+
+  it.effect("a run in a copy of the project takes a point unless the board started it", () =>
+    Effect.gen(function* () {
+      const checkpoints = yield* WorkCheckpoints;
+      const repository = yield* committedRepository;
+      const scope = (runId: string): RunScope => ({
+        threadId: "s",
+        runId,
+        emit: () => Effect.void,
+        inBackground: () => Effect.void,
+      });
+      const admitted = (fence: ToolFence, runId: string) =>
+        Effect.gen(function* () {
+          const hook: RunHook = yield* checkpoints.hookFor({
+            project: { root: repository, toolFence: fence },
+            sessionId: "s",
+          });
+          const call = { id: "c", name: "write_file", params: {} };
+          yield* hook.admit?.(scope(runId), call, "{}", false) ?? Effect.void;
+        });
+      const copy = { deniedRoots: [], userRoot: "/elsewhere" };
+      yield* admitted({ ...copy, boardRun: true }, "card");
+      expect(yield* checkpointRefs(repository)).toEqual([]);
+      yield* admitted(copy, "thread");
+      expect(yield* checkpointRefs(repository)).toEqual([
+        "refs/context-agent/checkpoints/s/thread",
+      ]);
     }),
   );
 

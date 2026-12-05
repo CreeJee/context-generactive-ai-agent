@@ -254,7 +254,7 @@ export const defaultTestResponder = (invocation: ScriptedInvocation): ScriptedTu
       description: "Print the approved output",
       program: {
         runtime: "sh",
-        script: user.match(/shell: (.*)$/s)?.[1]?.trim() ?? "printf approved-output",
+        script: user.match(/shell: (.*)$/s)?.[1]?.trim() ?? "printf approved-output $1",
       },
       reason: "check the shell",
     });

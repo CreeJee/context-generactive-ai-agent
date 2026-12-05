@@ -493,6 +493,12 @@ export interface ToolFence {
    * absolute path below it means the same place below the run's root (`path-policy.ts`).
    */
   readonly userRoot?: string | undefined;
+  /**
+   * The board started this run (a card's agent, a verifier, a conflict resolver): the owner
+   * commits and merges its work, so its commands may not change git state or name paths outside
+   * its folder.
+   */
+  readonly boardRun?: true;
 }
 
 /** A tool target that carries its fence, if it has one. */

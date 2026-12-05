@@ -15,7 +15,7 @@
 - `canonicalPathEffect` — realPath로 심볼릭 링크를 풀고, 없는 접미부는 가장 가까운 존재 부모를 거쳐 정규 경로를 만듦
 - `resolveProjectPath` / `ProjectPath` — 프로젝트 상대 경로를 세그먼트마다 lstat으로 해석, kind `file`/`directory`/`new-or-file` (dual: root를 마지막 인자로)
 - `resolveOutsidePath` / `OutsidePath` — 외부 도구용 절대 경로 해석, 철자와 정규 대상 모두 자격증명 검사, 프로젝트·저장소 루트 내부는 거부
-- `resolveFencedOutsidePath` / `ToolFence` / `Fenced<P>` — `resolveOutsidePath` 뒤에 `deniedRoots`와 같거나 아래·위인 대상을 거부(칸반 카드 같은 fenced 실행). `ToolFence.userRoot`는 카드 worktree가 복사한 사용자 프로젝트 폴더다
+- `resolveFencedOutsidePath` / `ToolFence` / `Fenced<P>` — `resolveOutsidePath` 뒤에 `deniedRoots`와 같거나 아래·위인 대상을 거부(칸반 카드 같은 fenced 실행). `ToolFence.userRoot`는 카드 worktree가 복사한 사용자 프로젝트 폴더다. `ToolFence.boardRun`은 보드가 띄운 run(카드 agent, 검증자, 충돌 해결자)의 표시이고, 그 run의 명령은 git 상태를 바꾸거나 자기 폴더 밖의 경로를 적지 못한다(`tools/approved.ts`)
 - `path-policy.ts` — 모든 도구가 묻는 경로 정책. `placePath`/`PathPlace`(`Root`·`Mapped`·`Outside`)가 경로가 놓인 곳을 정하고, `resolveRootPath`(파일 도구), `projectPathOf`(밖 파일 도구의 경로가 프로젝트에서 놓인 곳), `resolveReadablePath`(밖 파일 도구가 파일 하나를 읽을 때: 프로젝트 안은 프로젝트 규칙, 밖은 밖 규칙), `resolveOutsideToolPath`(밖 파일 도구의 밖 경로), `resolveWorkingDirectory`(`run_skill` workdir), `temporaryRoots`/`writableRoots`(sh 스킬 샌드박스), `folderMentions`(프로그램 속 폴더 절대 경로), `replaceFolderMentions`(찾은 표기를 다른 폴더로 바꾼 텍스트), `isPlainPath`(셸·JavaScript 문자열에 그대로 넣어도 읽는 법이 바뀌지 않는 경로)가 그 결과를 쓴다. `ToolRoots`는 run의 root와 카드 fence다
 - `gitEnvironment` — git 폴더와 시스템 폴더만 PATH에 둔 helper 환경(사용자 경로 제외)
 - `gitNames({ stdout, limit })` — Git `-z` 출력에서 이름을 `limit + 1`개까지만 읽어 `{ names, truncated }`를 반환. git grep과 ls-files가 함께 쓴다
