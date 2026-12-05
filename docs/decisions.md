@@ -6726,3 +6726,12 @@
 - 콜랩스블 애니메이션 계약: ui-sdk Panel도 `--collapsible-panel-height`와 `data-starting-style`/`data-ending-style`을 주므로 trace의 높이 애니메이션 클래스는 그대로 동작한다.
 - 툴팁 내용의 닫힘 렌더링: ui-sdk TooltipContent는 닫혀도 DOM에 남고 `hidden` 속성으로 숨겨진다(Base UI는 Portal). 사용자가 넘기는 `hidden` prop은 파트 상태와 합쳐진다(닫힘이면 무조건 hidden, 열렸을 때 사용자 hidden이 있으면 hidden) — jsdom 실측. sidebar의 `hidden={state !== "collapsed" || isMobile}` 소비는 그대로 동작한다.
 - children 타입 좁히기: ui-sdk 파트의 children은 `ReactNode | ((state) => ReactNode)` 유니언이라, 이 유니언을 그대로 받은 래퍼를 JSX 자식 슬롯에 다시 넣는 소비자(trace의 TraceCollapsibleTrigger, TooltipContent의 화살표 형제)에서 타입 오류가 난다. 앱의 호출부는 전부 낱낱의 노드를 넘기므로 collapsible·tooltip 래퍼의 children을 `ReactNode`로 좁혔다(2026-12-01 BubbleContent className 좁히기와 같은 성격). 이 좁힘은 trace.tsx 소비를 그대로 통과시킨다.
+
+## alert-dialog를 @ui-sdk/react 배포 컴포넌트로 교체 (2026-12-05)
+
+- 결정: apps/agent/app/components/ui/alert-dialog.tsx를 @ui-sdk/react 0.1.0-beta.23 배포 컴포넌트(`@ui-sdk/react/alert-dialog`)로 교체했다. alert-dialog.tsx의 @shadcn/react·@base-ui/react import는 0건이 됐다.
+- 공개 API 변경 1 — AlertDialogAction이 더 이상 평문 Button이 아니고 AlertDialogClose 파트(`value="confirm"`)가 됐다. 이전 Wrapping(shadcn) 형태의 액션 버튼은 다이얼로그를 닫지 않았고 소비자(card-peek·account-profiles·permission-mode-select·web·mcp)가 onClick에서 각자 상태를 닫았지만, ui-sdk AlertDialogAction은 onOpenChange를 통해 다이얼로그를 닫는다(Controlled mode에서는 소비자의 onClick이 같은 값을 다시 설정해 동작은 같다). 내부에서 Confirm/Close 계약이 함께 살면 소비자 코드는 수정 없이 그대로 동작한다.
+- 공개 API 변경 2 — AlertDialogPortal이 아무 것도 렌더하지 않는 통과 컴포넌트가 됐다(2026-12-05 툴팁 통과 컴포넌트와 같은 성격). ui-sdk AlertDialog는 콘텐츠·배경을 top layer로 렌더하고 Portal을 요구하지 않는다. AlertDialogPortal은 호출부에서 직접 쓰이지 않는다(2026-12-05 전수 검색).
+- data-slot 유지: AlertDialogAction/Cancel은 render 요소로 `data-slot="alert-dialog-action"`/`data-slot="alert-dialog-cancel"`을 명시한다(render 요소의 props가 파트 속성보다 이긴다 — 2026-12-05 대응 표와 동일한 관례, jsdom 실측). AlertDialogOverlay는 ui-sdk가 주입하는 `data-slot="alert-dialog-backdrop"`을 `render={<div data-slot="alert-dialog-overlay" />}`로 기존 슬롯 이름에 고정한다. AlertDialogContent·Title·Description·Header·Footer·Media 슬롯은 기존과 동일하다.
+- children 타입: AlertDialogTrigger의 children은 ui-sdk 타입을 그대로 소비해 소비자(평문 노드)에는 타입 오류 없이 동작한다. Button variant/size 기본값(action: default/default, cancel: outline/default)은 이전과 같다.
+- 테스트: app/components/ui/alert-dialog.test.tsx (jsdom, 3케이스 — 트리거로 열기와 슬롯 유지, 확인 버튼 onClick + 닫힘, 취소 버튼 닫힘) 통과.
