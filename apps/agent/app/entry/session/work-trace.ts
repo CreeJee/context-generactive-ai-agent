@@ -114,6 +114,18 @@ const exactSteps = {
     message: "하위 에이전트가 시작되지 않음",
     comment: "Step of a task in Work Trace",
   }),
+  "Subagent stopped before it ran again": msg({
+    message: "다시 돌기 전에 멈춤",
+    comment: "Step of a task in Work Trace: the user stopped a subagent waiting to run again",
+  }),
+  "Subagent not continued after a server restart": msg({
+    message: "서버가 다시 시작된 뒤 이어 가지 못함",
+    comment: "Step of a task in Work Trace",
+  }),
+  "Subagent not run again after a provider failure": msg({
+    message: "모델 제공자 오류 뒤 다시 돌지 못함",
+    comment: "Step of a task in Work Trace",
+  }),
 } satisfies Record<string, MessageDescriptor>;
 
 /** The steps the server records as a fixed start and a tool's name. */

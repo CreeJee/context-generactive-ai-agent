@@ -1911,6 +1911,11 @@ msgstr "다른 프로젝트가 이 기억을 찾도록 허용"
 msgid "다시 대기열에 넣기"
 msgstr "다시 대기열에 넣기"
 
+#. Step of a task in Work Trace: the user stopped a subagent waiting to run again
+#: app/entry/session/work-trace.ts
+msgid "다시 돌기 전에 멈춤"
+msgstr "다시 돌기 전에 멈춤"
+
 #. Button that signs in to an MCP server again
 #: app/entry/settings/pages/mcp.tsx
 msgid "다시 로그인"
@@ -2661,6 +2666,11 @@ msgstr "모델 응답을 진단 형식으로 읽지 못했습니다"
 msgid "모델 저장"
 msgstr "모델 저장"
 
+#. Step of a task in Work Trace
+#: app/entry/session/work-trace.ts
+msgid "모델 제공자 오류 뒤 다시 돌지 못함"
+msgstr "모델 제공자 오류 뒤 다시 돌지 못함"
+
 #: app/entry/navigation/compatible-accounts.tsx
 msgid "모델 추가"
 msgstr "모델 추가"
@@ -3388,6 +3398,11 @@ msgstr "서버가 다시 시작돼 멈춤"
 #: app/entry/session/attempt-failure.ts
 msgid "서버가 다시 시작돼 실행이 멈췄습니다"
 msgstr "서버가 다시 시작돼 실행이 멈췄습니다"
+
+#. Step of a task in Work Trace
+#: app/entry/session/work-trace.ts
+msgid "서버가 다시 시작된 뒤 이어 가지 못함"
+msgstr "서버가 다시 시작된 뒤 이어 가지 못함"
 
 #: app/entry/settings/pages/mcp.tsx
 msgid "서버가 제시간에 도구 목록을 주지 않았습니다."
