@@ -132,6 +132,7 @@ import { Boards } from "./workflow/board.ts";
 import { OutcomeLedger } from "./workflow/outcome-ledger.ts";
 import { WorkflowExecution } from "./workflow/execution.ts";
 import { RunLogSignals } from "./workflow/durable-stream.ts";
+import { StartingRuns } from "./workflow/run-bindings.ts";
 import { goalExecutionLayer } from "./workflow/goal-execution.ts";
 import { providerRetryLayer } from "./workflow/provider-retry.ts";
 import { WorkflowTools } from "./workflow/tools.ts";
@@ -331,6 +332,7 @@ function memoryAgentLayerBody(storageRoot: string, options: MemoryAgentLayerOpti
     goalExecutionLayer,
     providerRetryLayer,
     RunLogSignals.layer,
+    StartingRuns.layer,
     WorkTraceStore.layer,
     OAuthAccountLogins.layer,
     SubscriptionQuota.layer.pipe(

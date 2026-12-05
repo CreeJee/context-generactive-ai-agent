@@ -1,4 +1,4 @@
-import { Effect, Fiber, Schema, Stream } from "effect";
+import { DateTime, Effect, Fiber, Schema, Stream } from "effect";
 import { expect } from "vite-plus/test";
 import { Nodes } from "../../src/memory/nodes.ts";
 import { Admission, workflowRunBindings } from "../../src/workflow/run-bindings.ts";
@@ -161,6 +161,30 @@ testAgent({ testProvider: { delayedTurnGate: slowTurn.waitFor } })(
             target.runId,
           ),
         ).toEqual({ n: 0 });
+      }),
+    );
+
+    it.effect("a binding left without a run in this process does not refuse the next start", () =>
+      Effect.gen(function* () {
+        const session = yield* withGoal;
+        const { id } = yield* latestRevision(session);
+        // A start of this process was admitted and ended before its run began.
+        yield* sqlRun(
+          `INSERT INTO workflow_run_bindings
+            (run_id, session_id, goal_instance_id, goal_version, plan_version, workflow_revision_id, created_at)
+            SELECT ?, session_id, goal_instance_id, goal_version, plan_version, id, ?
+            FROM workflow_state_revisions WHERE id = ?`,
+          `${session}:ended`,
+          DateTime.formatIso(DateTime.nowUnsafe()),
+          id,
+        );
+        const next = `${session}:next`;
+        expect(streamedText(yield* eventsOf(yield* post(session, next)))).toContain(
+          "Hello from fast-1",
+        );
+        expect(yield* sqlGet("SELECT status FROM chat_runs WHERE run_id = ?", next)).toEqual({
+          status: "completed",
+        });
       }),
     );
 
