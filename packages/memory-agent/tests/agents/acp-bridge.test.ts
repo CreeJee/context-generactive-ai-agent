@@ -125,6 +125,23 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
     }),
   );
 
+  it.effect("a folder that is an unregistered repo is registered as itself when opened", () =>
+    Effect.gen(function* () {
+      const { agent } = yield* editor();
+      const fs = yield* FileSystem.FileSystem;
+      const repoFolder = yield* fs.realPath(
+        yield* fs.makeTempDirectoryScoped({ prefix: "unregistered-repo-" }),
+      );
+      yield* fs.makeDirectory(repoFolder + "/.git", { recursive: true });
+      yield* sdk(() =>
+        agent.request(acp.methods.agent.session.new, { cwd: repoFolder, mcpServers: [] }),
+      );
+      const projects = yield* Projects;
+      const roots = (yield* projects.list).map((project) => project.root);
+      expect(roots).toContain(repoFolder);
+    }),
+  );
+
   it.effect("a folder no client may open automatically is refused", () =>
     Effect.gen(function* () {
       const { agent } = yield* editor();
