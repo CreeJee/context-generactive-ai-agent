@@ -35,6 +35,8 @@ const editor = Effect.fnUntraced(function* (answerPermission: "allow" | "reject"
   const streams = linkedStreams();
   const updates: SessionNotification[] = [];
   const permissions: string[] = [];
+  /** The text an approval request showed beside its title, one list a request. */
+  const asked: string[][] = [];
   const { agent } = yield* Effect.acquireRelease(
     Effect.map(
       startAcpAgent({
@@ -49,6 +51,13 @@ const editor = Effect.fnUntraced(function* (answerPermission: "allow" | "reject"
           })
           .onRequest(acp.methods.client.session.requestPermission, (ctx) => {
             permissions.push(ctx.params.toolCall.title ?? "");
+            asked.push(
+              (ctx.params.toolCall.content ?? []).flatMap((block) =>
+                block.type === "content" && block.content.type === "text"
+                  ? [block.content.text]
+                  : [],
+              ),
+            );
             return { outcome: { outcome: "selected", optionId: answerPermission } };
           })
           .connect(streams.client);
@@ -77,6 +86,7 @@ const editor = Effect.fnUntraced(function* (answerPermission: "allow" | "reject"
     agent,
     updates,
     permissions,
+    asked,
     text,
     newSession: Effect.map(
       sdk(() =>
@@ -215,6 +225,25 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       const rejected = yield* editor("reject");
       yield* rejected.prompt(yield* rejected.newSession, "shell: printf never $1");
       expect(rejected.text()).toContain("User declined tool execution");
+    }),
+  );
+
+  it.effect("an approval the review asks for shows the script, what it reaches, and why", () =>
+    Effect.gen(function* () {
+      const { project } = yield* TestEnv;
+      yield* (yield* Projects).setPermissionMode(project.id, "auto");
+      const { newSession, prompt, permissions, asked } = yield* editor("reject");
+      yield* prompt(yield* newSession, 'call run_command {"script":"mkdir ask-me"}');
+      expect(permissions).toEqual(["명령 실행"]);
+      expect(asked).toEqual([
+        [
+          [
+            "mkdir ask-me",
+            "사용자 권한으로 실행되며, 프로젝트 밖의 파일과 네트워크에도 닿을 수 있습니다.",
+            "묻는 이유: 검토 결과: ask",
+          ].join("\n\n"),
+        ],
+      ]);
     }),
   );
 

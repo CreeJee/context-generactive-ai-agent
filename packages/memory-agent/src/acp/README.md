@@ -45,6 +45,7 @@
 - 네트워크: `fetch`로 앱 HTTP API를 부른다. 경로는 `GET /api/auth`, `GET /api/projects`, `POST /api/sessions`, `GET /api/sessions/:id`, `POST /api/sessions/:id/cancel`, `GET /api/sessions/:id/approvals`, `POST /api/sessions/:id/approvals/:approvalId`
 - 네트워크: `agent-bridge.ts`는 `FetchHttpClient`, `HttpApiClient`, `ChatApi`를 import해 앱 chat API에 run, resume, 메시지 페이지를 요청한다
 - ACP 연결: `turn.client.notify(acp.methods.client.session.update, …)`로 에디터에 session update를 보낸다. 에디터에 권한 요청(`RequestPermissionResponse`)도 한다
+- 승인 요청(`askEditor`)은 제목과 `rawInput` 말고도 `toolCall.content`에 글 블록 하나를 싣는다(`approvalDetail`). 차례로: `run_command`와 `save_code_skill`의 sh 프로그램이면 스크립트 본문, 그 스크립트가 사용자 권한으로 돌며 프로젝트 밖의 파일과 네트워크에도 닿을 수 있다는 안내, 권한 검토가 물은 것이면 "묻는 이유: …". 실을 것이 없으면 `content`를 보내지 않는다
 - 타이머/fiber: prompt 중에는 서브에이전트·외부 에이전트 승인을 1.5초 주기(`relayPollMs`)로 확인한다
 - 메모리 상태: `Ref<HashMap<string, BridgeSession>>`에 세션 목록을 둔다. turn마다 `args`, `cancelled`, `failure` Ref가 있다
 - 파일 시스템: `FileSystem.FileSystem`(`NodeFileSystem`)으로 에디터 cwd 폴더가 있는지 확인한다(`FolderNotFound` 거절)

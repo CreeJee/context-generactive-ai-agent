@@ -9,7 +9,7 @@ import { openPage, scopedCallId, sessionScopedResponder } from "../support/chat-
 
 /** A program that calls run_command, a tool that asks before it runs, with a script it writes. */
 const commandProgram = (script: string) =>
-  `return await external_run_command({ script: ${JSON.stringify(script)}, access: "write" });`;
+  `return await external_run_command({ script: ${JSON.stringify(script)} });`;
 
 /** What the user types to have the test model run `code` as a program. */
 const programMessage = (code: string) => `call run_code ${JSON.stringify({ code })}`;
