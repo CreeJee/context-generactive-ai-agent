@@ -147,8 +147,27 @@ export const RunCommandInput = Schema.Struct({
    문장에서 "the sandbox refuses writes there"를 뺀 것으로 호출을 실패시킨다(`refused: true`). 스크립트가 사용자
    폴더에만 있는 경로(`.env`, `node_modules`)를 읽는 경우(`readInUserFolder`)는 지금처럼 돈다.
 8. **검토자의 빠른 경로는 넓히지 않는다.** `network` 검사만 지운다. 읽기 명령은 검토자까지 오지 않는다.
-9. **권한 모드의 뜻은 그대로다.** `full`은 검토 없이 돈다. 경로, 자격 증명, `.git`에 대한 파일 도구의 규칙은 어느
-   모드에서도 풀리지 않는다.
+9. **카드에서는 스크립트가 적은 경로를 실행 전에 풀어 보고, 사본 밖으로 나가면 거절한다**(사용자 제안, 2026-12-06:
+   "사전에 실행할 디렉터리를 찾거나, 에이전트마다 pwd를 두고 매번 옮기거나, 매번 resolve"). 새 순수 함수
+   `pathsLeaving(script, { cwd, roots })`를 `shell/read-only.ts` 옆에 둔다.
+   - `looksOnly`와 같은 방식으로 단계와 낱말을 나눈다.
+   - 가상의 pwd를 `cwd`(이미 `resolveWorkingDirectory`가 정한 작업 폴더)에서 시작해 `cd <낱말>` 단계마다 옮긴다.
+     `cd`의 인자가 없거나 `-`이면 그 뒤로는 pwd를 모르는 것으로 보고 상대 경로를 검사하지 않는다.
+   - 각 조각의 첫 낱말(프로그램)을 뺀 낱말 가운데 `/`가 있거나 `..`이거나 `~`로 시작하는 것을 경로로 본다.
+     `--name=value` 꼴이면 `=` 뒤를 본다. `~`는 홈 폴더로 푼다.
+   - 그 낱말을 가상의 pwd에 대고 글로만 푼다(`path.resolve`와 같은 계산, 파일 시스템을 읽지 않는다). 결과가
+     `roots`(카드 worktree의 root와 임시 폴더들) 가운데 어느 것의 아래도 아니고 `/dev/null`도 아니면 "나간 경로"다.
+   - 적용: `project.toolFence?.userRoot`가 있는 run(카드 agent와 검증자)에서, `looksOnly`가 false인 스크립트에
+     나간 경로가 하나라도 있으면 실행하지 않고 실패시킨다(`refused: true`). 문장: "This script names a path
+     outside this card's folder (<경로>). A card's commands change only its own folder: use paths inside it."
+     사용자 폴더 경로를 사본 경로로 바꾼 뒤의 글로 검사하고, 사용자 폴더에만 있어 그대로 둔 경로
+     (`readInUserFolder`)는 나간 경로로 세지 않는다.
+   - 읽기만 하는 스크립트는 검사하지 않는다(카드는 다른 곳을 읽을 수 있다). 채팅 run에는 적용하지 않는다
+     (프로젝트 밖을 바꾸는 명령은 승인과 검토가 본다).
+   - 이것은 벽이 아니라 실수를 잡는 장치다. `$`로 만든 경로, 프로그램이 스스로 고르는 경로는 보지 못한다.
+     "남는 한계"에 그대로 적는다.
+10. **권한 모드의 뜻은 그대로다.** `full`은 검토 없이 돈다. 경로, 자격 증명, `.git`에 대한 파일 도구의 규칙은 어느
+    모드에서도 풀리지 않는다.
 
 ### 읽기 판정 규칙 (`looksOnly`)
 
@@ -212,8 +231,8 @@ diff driver)은 읽기 git 명령에서도 돈다. 파일 도구는 `.git` 안�
 ## 남는 한계 (decisions.md에 적는다. 고치지 않는다)
 
 - 승인되거나 읽기로 판정된 스크립트는 사용자 권한 그대로 돈다. 홈 폴더, 로그인 정보, 네트워크를 OS가 막지 않는다.
-- 카드 agent의 스크립트가 상대 경로(`cd ../..`)로 사본을 벗어나 사용자 폴더를 고치는 것을 막는 것이 없다.
-  069의 되돌리기 지점은 채팅 run만 찍는다.
+- 카드 agent의 스크립트가 사본을 벗어나는 것은 글에 적힌 경로만 잡는다(설계 10). `$`로 만든 경로나 프로그램이
+  스스로 고르는 경로로 사용자 폴더를 고치는 것은 막지 못한다. 069의 되돌리기 지점은 채팅 run만 찍는다.
 - 스캔은 명령의 글만 본다. `pnpm test`가 부르는 파일을 에이전트가 고쳤을 수 있다.
 
 ## 이 저장소의 규칙 (지킨다)
@@ -306,6 +325,32 @@ git log 'unterminated
 마지막 `cat .env`류가 false인지는 `isCredentialPath`가 그 낱말에 참인지에 달렸다. 실행자는 `files/paths.ts`의
 `isCredentialPath`가 받는 꼴(상대 경로, `HEAD:.env`처럼 앞에 붙은 것)을 읽고, `rev:path` 꼴은 `:` 뒤를 검사한다.
 
+같은 단계에서 `pathsLeaving`(설계 10)도 쓴다. 테스트(`cwd`는 `/w/card`, `roots`는 `/w/card`와 `/tmp`):
+
+나간 경로가 있어야 하는 것:
+
+```
+cd ../.. && pnpm test                     → /w
+rm -rf ../other
+pnpm test --outputFile=/Users/u/out.json
+cd src && cp a.ts ../../../x.ts           → /x.ts
+cp a.ts ~/a.ts
+git -C /Users/u/project commit -m x
+```
+
+없어야 하는 것:
+
+```
+pnpm test
+cd src && cp a.ts ../b.ts                 (/w/card/b.ts)
+git diff origin/main..HEAD
+curl https://example.com/a/b
+pnpm test --outputFile=/tmp/out.json
+cmd 2>/dev/null
+/usr/bin/env node scripts/x.mjs           (첫 낱말은 프로그램이다)
+cd - && rm ../x                           (pwd를 모르므로 상대 경로는 검사하지 않는다)
+```
+
 **Verify**:
 
 ```
@@ -334,6 +379,9 @@ Run a sh script once on the host, without saving it. A script that only looks (g
   `runLine(command)`를 돈다.
 - `commandRefusal`에서 `network_needs_write`를 지운다.
 - 설계 7: `named`가 있고 `!mapsFolder`이면 실패시킨다. `pathWarning` 필드는 `ShellResult`에서 지운다.
+- 설계 10: 카드에서 `looksOnly`가 false인 스크립트는 `pathsLeaving`으로 검사해 나간 경로가 있으면 실패시킨다.
+  `tests/code-skills.test.ts`의 카드 사본 케이스 옆에 테스트를 더한다: `cd ../.. && touch x`는 거절되고 아무것도
+  만들어지지 않는다. `touch made.txt`는 사본 안에 만든다. `git -C ../.. status`(읽기)는 돈다.
 - `runSkill.description`에서 "runs sandboxed … save the skill again with that host in network"를 지우고
   "A sh skill takes args and runs with the user's own rights."로 둔다.
 
