@@ -224,6 +224,26 @@ export const RunCommandInput = Schema.Struct({
     `$SHELL`로 돈다. Windows(`process.platform === "win32"`)에서는 `run_command`의 plan이 `looksOnly`를 부르지 않고
     언제나 승인 길로 보낸다. POSIX에서 `$SHELL`이 zsh나 fish여도, 그 셸들의 치환 꼴(`$(…)`, `(…)`, `=(…)`, 백틱)은
     "먼저 false" 글자에 걸리므로 그대로 둔다.
+13. **지금 저장하면 거절될 sh 스킬은 시작 때 함께 지운다**(사용자, 2026-12-06: "셸 실행을 아예 압수했을 때 만들어진
+    스킬들이 많아서 지우는 게 맞을 수도 있다", 사본 정리까지 넣자는 데 "ㄱㄱ"). 근거는 decisions.md "호스트 명령은
+    접근 수준을 정해 `run_command`로 실행한다 (2026-11-14)"와 "프로젝트가 이미 가진 명령은 목록 하나에 적는다"의
+    숫자다: 저장된 sh 스크립트 397개 가운데 141개가 프로젝트 명령의 사본, 82개가 git 조회였다.
+    - 저장 거절을 하나 더한다: sh 프로그램의 스크립트가 `looksOnly`에 true이면 `CodeSkillRejected`의 새 reason
+      `only_looks`로 거절한다. 문장: "This script only looks, so run_command runs it at once without asking; a skill
+      adds nothing. Call run_command with it."
+    - 설계 6의 정리(시작 때 한 번, 한 transaction, 지우기 전 백업, 지운 이름을 로그에)가 지우는 조건을 넓힌다.
+      `promoted_skills`와 `skill_candidates`의 sh 스킬 가운데 다음 중 하나인 행을 지운다.
+      - `runsArguments`가 true (설계 6)
+      - `looksOnly`가 true
+      - `builtinCoverage`가 값을 준다(모든 단계가 파일 도구로 대체된다. 지금 저장의 `builtin_overlap`)
+      - 그 행의 프로젝트 명령 목록에 대해 `listedCoverage`가 값을 준다(지금 저장의 `project_command`.
+        `skills/code-skills.ts:516-522`가 쓰는 것과 같은 호출)
+    - 백업과 로그에는 행마다 지운 이유(`runs_arguments`, `only_looks`, `builtin_overlap`, `project_command`)를 함께 적는다.
+    - 실행 때의 거절(`CodeSkills.runnable`)은 `runs_arguments`에만 둔다. 나머지 셋은 안전 문제가 아니라 겹침이라,
+      사용자의 `.agents/skills/`에 남은 사본은 승인돼 있으면 지금처럼 돈다.
+    - Windows에서는 `looksOnly`를 쓰지 않으므로(설계 12) `only_looks` 거절과 그 이유의 지우기도 하지 않는다.
+    - 명령 목록에 없는 평범한 사본(`vp run typecheck`만 든 스킬인데 목록이 비어 있는 프로젝트)은 남는다. 목록을
+      채우는 것은 모델의 일이고, 채워진 뒤의 다음 시작에서 지워진다.
 
 ### 읽기 판정 규칙 (`looksOnly`)
 
@@ -490,6 +510,11 @@ Run a sh script once on the host, without saving it. A script that only looks (g
   넘기는 스크립트를 두고: "저것도 거절하는 게 맞는 것 같다"): 허용 목록을 넓히지 않는다. 걸리는 스킬은 저장과 실행이
   거절되고, 사용자의 DB에서는 시작 때 백업을 남기고 지워진다. 필요한 것은 에이전트가 허용되는 꼴로 다시 저장해
   승인받는다. 저장소의 `.agents/skills/` 아래 파일은 이 계획에서 고치거나 지우지 않는다.
+- 설계 13: 저장의 `only_looks` 거절과 넓힌 정리 조건을 넣는다. 정리가 프로젝트 명령 목록을 읽어야 하므로, 정리를
+  `AgentSkills`의 layer에 둘 수 없으면(`ProjectCommands`에 기대면 layer가 돈다) `CodeSkills`의 layer로 옮긴다.
+  테스트: `git log --oneline -5`만 든 스킬의 저장이 `only_looks`로 거절된다. 정식 스킬 넷(`git status`만 든 것,
+  `cat a | grep b`, 명령 목록에 있는 `vp run typecheck`, 목록에 없는 `node scripts/build.mjs`)을 넣고 layer를 다시
+  만들면 마지막 것만 남고, 백업 파일에 셋이 이유와 함께 있다.
 - 설계 6의 정리: `skills/agent-skills.ts`의 layer에 위 정리를 넣는다. `files_json`에서 sh 스크립트의 키가
   `scripts/run.sh`인지 `SkillFiles`와 `CodeSkills`의 저장 코드로 확인한다. 테스트(`tests/` 아래 `AgentSkills`를 쓰는
   기존 테스트 옆): 정식 스킬 둘(`"$@"`만 든 것, `vp check -- "$@"`)과 후보 하나(`sh "$1"`)를 넣고 layer를 다시 만들면
