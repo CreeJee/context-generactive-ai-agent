@@ -36,7 +36,7 @@
 
 ## Side Effects
 
-- 네트워크(서버): `_index.tsx` loader가 첫 화면 query의 GET endpoint(projects, sessions, agents, skills, decisions, boards, queue, subagents, approvals, trace, kanban, image settings)를 부른다. 프로덕션 서버에서는 같은 프로세스의 `serveApi`가 답하고, 첫 요청이면 agent runtime을 build한다.
+- 네트워크(서버): `_index.tsx` loader가 첫 화면 query의 GET endpoint(projects, sessions, agents, skills, decisions, boards, queue, subagent status, approvals, trace, kanban, image settings)를 부른다. 프로덕션 서버에서는 같은 프로세스의 `serveApi`가 답하고, 첫 요청이면 agent runtime을 build한다.
 - 네트워크: `openReportSession`이 원본 세션을 기준으로 별도 분석 세션을 연다. 서버 상태가 바뀐다.
 - 네트워크: `readReportEvidence`가 세션 증거 묶음을 읽고, `requestDiagnosis`가 AI 진단을 요청한다.
 - 네트워크(하위 컴포넌트): `ReportDelivery`가 사용자가 직접 누를 때 Discord 웹훅으로 보낸다.

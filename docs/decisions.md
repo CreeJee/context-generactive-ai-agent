@@ -6933,4 +6933,5 @@
 - 카드 제목: 보드 에이전트의 `board`에는 서버가 Plan에서 찾은 `cardTitle`을 더한다. 카드가 대화의 지금 Goal의 것일 때만 채우고, Goal 자체의 에이전트, Plan에서 빠진 카드, 앞선 Goal의 카드는 null이다. 카드 id는 Plan이 정하므로 앞선 Goal의 카드와 겹칠 수 있다. 화면은 Plan을 따로 읽어 맞추지 않아도 된다.
 - 엔진 앱: 입력창 위의 "작업 중" 목록과 Stop이 끝낼 일이 있는지 보는 곳이 이 endpoint를 읽는다. 항목은 보드 에이전트면 역할(카드 작업, 카드 검증, 결과 검증, Goal 검증, Goal 브랜치 충돌 해결)과 그 아래 카드 제목을, 그 밖의 에이전트면 "서브에이전트 <이름>"만 보인다. 승인을 요청한 서브에이전트의 이름은 승인 대기 응답(`RelayedApprovalView.requester`)에 있어 그대로 보인다. 엔진 안에서 멈춤이 돌고 있는 자식을 찾을 때도 상태만 읽는다.
 - 남긴 것: 전체 목록 `GET …/subagents`와 `?brief=1`은 t3code fork의 보드 피드(`readBoardAgents`)가 상태 endpoint로 옮길 때까지 둔다. fork는 다른 작업(4d)이 merge된 뒤에 옮긴다. 옮긴 뒤 `brief`를 지우고, 다른 사용처가 없는 전체 목록 endpoint도 지운다. 에이전트 하나의 대화 기록 응답(`…/subagents/:subagent`)의 `subagent`는 그대로 `SubagentView`다. Work Trace 상세의 "마지막 답"이 이것을 읽는다.
+- 지움(2026-12-07): fork의 보드 피드가 상태 endpoint로 옮긴 뒤(fork 커밋 `25ad4ab628`) 전체 목록 `GET …/subagents`와 `?brief=1`을 지웠다. 엔진의 `AgentChat.subagents`와 `Subagents.list`도 함께 지웠고, 본문이 필요한 곳은 에이전트 하나씩(`Subagents.find`, 대화 기록 응답) 읽는다.
 - 버린 안: `?brief=1`을 기본으로 하기. 자른 본문도 쓰는 화면이 없고, 목록이 에이전트 수에 비례해 커지는 것은 그대로다.

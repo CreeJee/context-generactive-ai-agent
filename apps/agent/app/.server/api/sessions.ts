@@ -282,8 +282,6 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
         ),
       subagentStatus: ({ params: { session }, query }) =>
         refusalsOnly(chat.subagentStatuses(session, query.id)),
-      subagents: ({ params: { session }, query }) =>
-        refusalsOnly(chat.subagents(session, query.brief === "1")),
       messageSubagent: ({ params: { session, subagent }, payload: { text } }) =>
         refusalsOnly(chat.messageSubagent(session, subagent, text)),
       subagentTranscript: ({ params: { session, subagent }, query }) =>

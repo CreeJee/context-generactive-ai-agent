@@ -520,16 +520,6 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
       error: UnknownSession,
     }),
     /**
-     * The session's subagents with their last task and answer. `brief=1` keeps only the first 200
-     * characters of each. Kept until the t3code fork's board feed reads `subagentStatus`.
-     */
-    HttpApiEndpoint.get("subagents", "/api/sessions/:session/subagents", {
-      params: session,
-      query: { brief: Schema.optional(Schema.Literal("1")) },
-      success: Schema.Array(SubagentView),
-      error: UnknownSession,
-    }),
-    /**
      * A person's message to one subagent. A running one reads it when one of its tool calls
      * returns (201, `Queued`); one that ends first fails it. A card's working agent that ended is
      * woken: its card reopens and goes on in that agent's conversation from the message (202,
