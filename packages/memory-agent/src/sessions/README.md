@@ -14,7 +14,7 @@
 - `Sessions.get(id)` — id로 세션 조회, 없으면 SessionNotFound, 제목 없으면 첫 메시지로 채움
 - `Sessions.create(projectId, title?, agent?, model?, permissionMode?, worktreePath?)` — 프로젝트 존재 확인(ProjectNotFound) 뒤 UUIDv4 id·현재 ISO 시각으로 INSERT. `model`을 주면 `model_selection` 열에 JSON으로 적고, 주지 않으면 null이다. `worktreePath`를 주면 그 폴더가 프로젝트 저장소의 다른 checkout인지 git에 물어(`imports/checkouts.ts`의 `Checkouts.projectCheckout`) 실제 경로와 거기 checkout된 브랜치를 적는다. 프로젝트 폴더 자신이면 둘 다 null로 적고, 그 밖의 폴더면 `SessionFolderRejected`로 실패한다
 - `SessionFolderRejected` — path를 가진 Schema.TaggedError. 새 대화가 돌겠다고 한 폴더가 프로젝트 저장소의 checkout이 아닐 때 `create`가 낸다
-- `sessionFolder(session)` (`contracts.ts`) — 대화의 run이 도는 폴더가 프로젝트 폴더와 다를 때 그 폴더, 아니면 null. 옮겨 온 대화(`importedFrom`이 있는 것)는 늘 null이다. 그 `worktreePath`는 다른 도구가 돌았던 곳의 기록일 뿐 이 앱이 확인한 폴더가 아니다
+- `sessionFolder(session)` (`contracts.ts`) — 대화의 run이 도는 폴더가 프로젝트 폴더와 다를 때 그 폴더, 아니면 null. 옮겨 온 대화(`importedFrom`이 있는 것)는 여기서 늘 null이다. 그 `worktreePath`는 다른 도구가 돌았던 곳의 기록이라 적힐 때 확인된 것이 아니다. 대신 run이 시작할 때마다 git에 물어, 프로젝트 저장소의 다른 checkout에서 프로젝트가 있는 자리가 맞으면 그 폴더에서 돈다(`run-project.ts`의 `runFolder`, `Sessions.projectForRun`)
 - `projectUnder(project, session)` (`contracts.ts`) — 대화의 run이 보는 프로젝트. 대화에 권한 모드가 있으면 그 모드로, `sessionFolder`가 있으면 `root`를 그 폴더로 바꾼다. 폴더가 디스크에 있는지는 보지 않는다
 - `runFolder(projectRoot, session)` / `projectForRun(project, session)` (`run-project.ts`) — run이 지금 도는 폴더와 그 폴더를 `root`로 한 프로젝트. 대화의 폴더가 디스크에서 사라졌으면 프로젝트 폴더를 준다. `FileSystem`이 필요하다. 채팅 run, 재시작 뒤 자식의 binding, 보드 시작, 카드·검증자·충돌 해결자, CLI의 되돌리기가 쓴다
 - `Sessions.createImported(projectId, title, createdAt, transcript, origin)` — 다른 도구 transcript에서 옮긴 대화를 원래 시작 시각으로 INSERT하고, 같은 transaction에서 transcript 매핑(`imported_sessions`)을 쓴다 (프로젝트 확인 없음)

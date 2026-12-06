@@ -1,13 +1,15 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { Clock, Context, DateTime, Effect, Layer, Option, Schema } from "effect";
+import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
+import { Clock, Context, DateTime, Effect, FileSystem, Layer, Option, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { SqlClient, SqlError, SqlSchema } from "effect/sql";
 import { Checkouts, ProjectCheckout } from "../imports/checkouts.ts";
 import { firstMessageTitle } from "./title.ts";
 import { Projects } from "../projects/projects.ts";
-import { PermissionMode } from "../projects/contracts.ts";
+import { PermissionMode, type Project } from "../projects/contracts.ts";
 import { ModelSelection } from "../providers/contracts.ts";
-import { Session } from "./contracts.ts";
+import { Session, type SessionSetting } from "./contracts.ts";
+import { projectForRun } from "./run-project.ts";
 
 export { Session } from "./contracts.ts";
 
@@ -91,6 +93,13 @@ const make = Effect.gen(function* () {
   const crypto = yield* SecureRandom.SecureRandom;
   const projects = yield* Projects;
   const checkouts = yield* Checkouts;
+  const fs = yield* FileSystem.FileSystem;
+  /** What a run's folder is read with: this service's own git and file system. */
+  const withRunServices = <A>(effect: Effect.Effect<A, never, FileSystem.FileSystem | Checkouts>) =>
+    effect.pipe(
+      Effect.provideService(Checkouts, checkouts),
+      Effect.provideService(FileSystem.FileSystem, fs),
+    );
   const isoNow = Effect.map(Clock.currentTimeMillis, (millis) =>
     DateTime.formatIso(DateTime.makeUnsafe(millis)),
   );
@@ -183,6 +192,12 @@ const make = Effect.gen(function* () {
 
   return {
     get: (id: string) => Effect.flatMap(byId(id), found(id)),
+
+    /** The project a run of the conversation works in now (`run-project.ts`). */
+    projectForRun: <P extends Pick<Project, "permissionMode" | "root">>(
+      project: P,
+      session: SessionSetting,
+    ) => withRunServices(projectForRun(project, session)),
 
     /**
      * Fails with ProjectNotFound when the project is not registered. `worktreePath` is the folder
@@ -301,6 +316,6 @@ export class Sessions extends Context.Service<Sessions, Effect.Success<typeof ma
   "memory-agent/sessions/sessions",
 ) {
   static readonly layer = Layer.effect(Sessions, make).pipe(
-    Layer.provide(Layer.merge(NodeCrypto.layer, Checkouts.layer)),
+    Layer.provide(Layer.mergeAll(NodeCrypto.layer, NodeFileSystem.layer, Checkouts.layer)),
   );
 }

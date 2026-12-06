@@ -7,7 +7,6 @@ import {
   Duration,
   Effect,
   FiberMap,
-  FileSystem,
   HashSet,
   Iterable,
   Layer,
@@ -23,7 +22,6 @@ import { WorkflowEngine } from "effect/workflow";
 import { AppEvents } from "../events/app-events.ts";
 import { Projects } from "../projects/projects.ts";
 import { projectUnder } from "../sessions/contracts.ts";
-import { projectForRun } from "../sessions/run-project.ts";
 import { Sessions } from "../sessions/sessions.ts";
 import { CardApprovalChange, type BoardEditRefused } from "../workflow/board-edit.ts";
 import { BoardAuthor, cardWaitsForNobody, type CardStatus } from "../workflow/card.ts";
@@ -237,7 +235,6 @@ const make = (options: KanbanOrchestratorOptions) =>
     const items = yield* PersistedQueueItems;
     const sessions = yield* Sessions;
     const projects = yield* Projects;
-    const fs = yield* FileSystem.FileSystem;
     const engine = yield* WorkflowEngine.WorkflowEngine;
     const executions = yield* OwnerWorkflowStorage;
     const admission = yield* OwnerWorkflowAdmission;
@@ -1428,8 +1425,9 @@ const make = (options: KanbanOrchestratorOptions) =>
         // The Goal runs for its conversation's folder: the project's, or the worktree of the
         // project's repository the conversation was started in. Its branch starts at that
         // folder's HEAD and merges into the branch checked out there.
-        const project = yield* projectForRun(yield* projects.get(session.projectId), session).pipe(
-          Effect.provideService(FileSystem.FileSystem, fs),
+        const project = yield* sessions.projectForRun(
+          yield* projects.get(session.projectId),
+          session,
         );
         const mode = yield* worktrees
           .prepareGoal({ projectRoot: project.root, goalInstanceId })

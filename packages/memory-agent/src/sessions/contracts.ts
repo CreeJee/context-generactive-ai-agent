@@ -35,8 +35,9 @@ export type SessionSetting = Pick<Session, "permissionMode" | "worktreePath" | "
 /**
  * The folder a conversation's runs work in when that is not its project's own: the project's place
  * in another checkout of its repository (a linked git worktree), checked when the conversation was
- * created. Null for the project's folder. A migrated conversation's `worktreePath` only records
- * where the other tool ran it: nothing checked that folder, so its runs stay in the project's.
+ * created. Null for the project's folder. A migrated conversation's `worktreePath` is another
+ * tool's record of where it ran, which nothing checked when it was written: it is no folder here,
+ * and a run asks git about it instead (`runFolder` in `run-project.ts`).
  */
 export const sessionFolder = (session: Pick<Session, "worktreePath" | "importedFrom">) =>
   session.importedFrom === null ? session.worktreePath : null;

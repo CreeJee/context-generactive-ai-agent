@@ -12,6 +12,7 @@ import { runImportPass } from "./import-run.ts";
 import { compactStorage } from "./compact.ts";
 import { listCheckpoints, restoreCheckpoint } from "./checkpoints.ts";
 import { WorkCheckpoints } from "../checkpoints/work-checkpoints.ts";
+import { Checkouts } from "../imports/checkouts.ts";
 import { nodePlatformLayer } from "../runtime/node-platform.ts";
 import { defaultStorageRoot } from "../config/storage-root.ts";
 
@@ -313,9 +314,15 @@ const sessionArgument = Argument.String("session").pipe(
   Argument.withDescription("id of the conversation whose runs took the checkpoints"),
 );
 
-/** The read-only storage with the checkpoint service over its platform services. */
+/**
+ * The read-only storage with the checkpoint service over its platform services, and the git
+ * checks that say which folder a conversation's runs work in.
+ */
 const checkpointsLayer = (storage: string) =>
-  Layer.provideMerge(WorkCheckpoints.layer, readOnlyMemoryLayer({ storage }));
+  Layer.provideMerge(
+    Layer.merge(WorkCheckpoints.layer, Checkouts.layer),
+    readOnlyMemoryLayer({ storage }),
+  );
 
 const listCheckpointsCommand = Command.make(
   "list",
