@@ -1,3 +1,6 @@
+import { Array as Arr, Option } from "effect";
+import type { BoardAgent, BoardAgentRole } from "../subagents/subagent-state.ts";
+
 /**
  * Run ids of the runs the kanban board starts: its own loop, card agents and verifiers. They begin
  * with `kanban:` and the Goal, so a task under one is the board's, not one the chat started.
@@ -7,3 +10,39 @@ export const boardRunId = (goalInstanceId: string, ...parts: ReadonlyArray<strin
 
 /** Whether the board started the run, rather than a chat turn. */
 export const isBoardRun = (runId: string) => runId.startsWith("kanban:");
+
+const runIdRest = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+
+/**
+ * The names `subagent-card-agent.ts` gives the board's agents, each card id in the first group.
+ * Verifiers saved before each check got an agent of its own end without the run id.
+ */
+const boardAgentNames: ReadonlyArray<{ readonly role: BoardAgentRole; readonly name: RegExp }> = [
+  { role: "card", name: /^card-(.+)-g\d+$/u },
+  { role: "card_verify", name: new RegExp(`^card-(.+)-verify(?:-${runIdRest})?$`, "u") },
+  { role: "goal_verify", name: new RegExp(`^goal-verify(?:-${runIdRest})?$`, "u") },
+  { role: "outcome_verify", name: new RegExp(`^outcome-.+-verify(?:-${runIdRest})?$`, "u") },
+  { role: "goal_merge", name: new RegExp(`^goal-merge-${runIdRest}$`, "u") },
+];
+
+/**
+ * The Goal and role of an agent the board started, read from the run it last ran under and its
+ * name; none for an agent a chat turn started, whatever it is named.
+ */
+export const boardAgentOf = (agent: {
+  readonly runId: string;
+  readonly name: string | null;
+}): Option.Option<BoardAgent> =>
+  Option.all({
+    goalInstanceId: Option.filter(Arr.get(agent.runId.split(":"), 1), () =>
+      isBoardRun(agent.runId),
+    ),
+    named: Option.flatMap(Option.fromNullishOr(agent.name), (name) =>
+      Arr.findFirst(boardAgentNames, ({ role, name: pattern }) =>
+        Option.map(Option.fromNullishOr(pattern.exec(name)), (match) => ({
+          role,
+          cardId: match[1] ?? null,
+        })),
+      ),
+    ),
+  }).pipe(Option.map(({ goalInstanceId, named }) => ({ goalInstanceId, ...named })));

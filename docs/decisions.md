@@ -6754,3 +6754,10 @@
 - 그대로 둔 것: 바깥 원인(공급자 장애, 재시작)으로 끊긴 run은 같은 대화에서 이어 간다("끊긴 실행은 사람에게 묻지 않고 이어 간다"). 사용자 변경 요청의 `Apply`와 Goal 브랜치 충돌을 카드에서 푸는 시도도 같은 대화에서 이어 간다. 새 generation은 이전 generation이 끊긴 도구 호출을 지금처럼 물려받는다.
 - 버린 안: 진행 메모를 새 지시 앞에 두는 것. 증상은 직접 막지만 같은 대화가 끝없이 길어지는 문제와 컨텍스트 한도 실패는 남는다.
 - 사용자: 메모 위치를 고치는 안과 새 대화에서 다시 시작하는 안 가운데 새 대화 쪽을 골랐다.
+
+## 서브에이전트 목록이 보드 에이전트의 Goal과 역할을 알린다 (2026-12-06)
+
+- 계기: t3code fork에 card 에이전트 메뉴를 만든다(설계 문서 4단계, 정한 것 3). Goal의 카드 에이전트와 검증자는 Goal을 시작한 대화의 세션 subagent라서 `GET /api/sessions/:session/subagents`에 채팅의 subagent와 섞여 나온다.
+- 결정: `SubagentView`에 `board`를 더한다. 보드가 띄운 에이전트면 Goal instance, 카드 id(Goal 자체의 에이전트면 null), 역할(`card`, `card_verify`, `goal_verify`, `outcome_verify`, `goal_merge`)이고, 채팅 turn이 띄운 에이전트면 null이다. 서버가 에이전트가 마지막으로 돈 run id(`kanban:`로 시작하는지)와 보드가 붙인 이름으로 채운다(`kanban/board-run.ts`의 `boardAgentOf`).
+- 이유: 화면마다 이름 규칙을 해석하면 이름을 바꿀 때 화면이 소리 없이 틀린다. 이름 규칙은 그것을 만드는 엔진에 한 번만 둔다. 이름만 보면 채팅 모델이 `card-…`라고 이름 붙인 helper도 카드로 읽히므로 run id를 함께 본다.
+- 버린 안: 표에 역할 컬럼을 더하기. 이미 저장된 행에도 run id와 이름이 있어 migration 없이 읽을 수 있다.

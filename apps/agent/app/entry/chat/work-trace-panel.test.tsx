@@ -118,6 +118,7 @@ const subagent = {
   error: null,
   createdAt: 0,
   updatedAt: 62_000,
+  board: null,
 } satisfies SubagentTranscript["subagent"];
 
 const messages = [
