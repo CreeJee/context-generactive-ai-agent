@@ -226,7 +226,10 @@ const make = Effect.gen(function* () {
         // A Goal's folder can be gone itself: a thread's worktree removed after its Goal ran.
         // Git has nowhere to answer from then; the other folders are still looked at.
         Effect.catchTag("CardWorktreeFailed", (failure) =>
-          Effect.as(logFailure("Registered worktrees were not listed", { root })(failure), []),
+          Effect.as(
+            logFailure("Registered worktrees were not listed", { root })(failure),
+            Arr.empty<readonly [string, string]>(),
+          ),
         ),
       ),
     );
