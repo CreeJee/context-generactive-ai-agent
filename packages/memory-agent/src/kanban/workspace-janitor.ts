@@ -221,8 +221,13 @@ const make = Effect.gen(function* () {
     // Several projects can share a repository; each gone folder counts once. The mutable map
     // keeps the order the folders were found in, which the warnings follow.
     const staleByRoot = yield* Effect.forEach(roots, (root) =>
-      Effect.map(worktrees.staleWorktrees(root), (paths) =>
-        paths.map((path) => [path, root] as const),
+      worktrees.staleWorktrees(root).pipe(
+        Effect.map((paths) => paths.map((path) => [path, root] as const)),
+        // A Goal's folder can be gone itself: a thread's worktree removed after its Goal ran.
+        // Git has nowhere to answer from then; the other folders are still looked at.
+        Effect.catchTag("CardWorktreeFailed", (failure) =>
+          Effect.as(logFailure("Registered worktrees were not listed", { root })(failure), []),
+        ),
       ),
     );
     const stale = MutableHashMap.fromIterable<string, string>(Iterable.flatten(staleByRoot));

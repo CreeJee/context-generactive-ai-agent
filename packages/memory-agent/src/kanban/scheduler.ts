@@ -24,6 +24,7 @@ import { CardAttempts, type KanbanGoal, type KanbanStorageFailed } from "./card-
 import { GoalOrder } from "./goal-order.ts";
 import { GoalSchedules, type GoalScheduleStorageFailed, mergeReleases } from "./goal-schedules.ts";
 import { HumanDecisions } from "./human-decision.ts";
+import { CardWorktrees, goalsInRepositoryOf } from "./worktree.ts";
 
 /**
  * The project scheduler (docs/kanban-orchestration.md "프로젝트 스케줄러"): a deterministic
@@ -136,6 +137,7 @@ interface Notice {
 
 const make = Effect.gen(function* () {
   const attempts = yield* CardAttempts;
+  const worktrees = yield* CardWorktrees;
   const schedules = yield* GoalSchedules;
   const settings = yield* KanbanSettings;
   const workflows = yield* Workflows;
@@ -287,9 +289,13 @@ const make = Effect.gen(function* () {
       KanbanStorageFailed | GoalScheduleStorageFailed | WorkflowStorageError
     > {
       if ((card.boundaries ?? []).length === 0) return CrossGoalOverlap.None();
-      const others = (yield* attempts.activeGoals).filter(
-        (other) =>
-          other.goalInstanceId !== goal.goalInstanceId && other.projectRoot === goal.projectRoot,
+      // By repository, not folder: a Goal started in another checkout of it merges the same files.
+      const others = yield* goalsInRepositoryOf(
+        worktrees,
+        goal,
+        (yield* attempts.activeGoals).filter(
+          (other) => other.goalInstanceId !== goal.goalInstanceId,
+        ),
       );
       /** How the card meets one card of another Goal, when it does. */
       const overlapWith = (

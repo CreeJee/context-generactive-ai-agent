@@ -3,6 +3,7 @@ import {
   Duration,
   Effect,
   FileSystem,
+  HashMap,
   HashSet,
   Layer,
   Match,
@@ -72,7 +73,7 @@ const KanbanId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9_-]
 
 /** A card worktree as git knows it. */
 interface GitWorktree {
-  /** Repository top as git spells it. */
+  /** Top of the checkout the Goal started in, as git spells it. */
   readonly repository: string;
   readonly branch: string;
   /** The worktree folder (repository top of the checkout). */
@@ -81,12 +82,6 @@ interface GitWorktree {
   readonly toolRoot: string;
   readonly worktreesBase: string;
 }
-
-/** The worktree as the card's tools see it: the user's checkout and every card worktree fenced off. */
-const toolView = (projectRoot: string, worktree: GitWorktree): CardWorktree => ({
-  toolRoot: worktree.toolRoot,
-  deniedRoots: [projectRoot, worktree.repository, worktree.worktreesBase],
-});
 
 /** The folder, below the Goal's card worktrees, where the whole Goal branch is checked. */
 const goalCheckoutFolder = ".goal";
@@ -447,18 +442,29 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
       ),
     );
 
-  /** The repository holding `projectRoot` and where the project sits inside it. */
+  /**
+   * The checkout holding `projectRoot`, where the project sits inside it, and the repository's
+   * shared git folder. `repository` is the top of that one checkout: for a linked worktree its own
+   * folder. `shared` is the same for the main checkout and every linked worktree, so it names the
+   * repository in locks that must hold across all of them.
+   */
   const repositoryOf = Effect.fnUntraced(function* (operation: Operation, projectRoot: string) {
     const top = yield* run(operation, projectRoot, [
       "rev-parse",
       "--path-format=absolute",
       "--show-toplevel",
+      "--git-common-dir",
     ]);
     yield* Effect.when(
       fail(operation, reasons.SequentialRequired.make({ cause: "not_git_repository" })),
       Effect.succeed(top.exitCode !== 0),
     );
-    const repository = top.stdout.trim();
+    const [repository = "", common = ""] = lines(top.stdout);
+    // The real path: two spellings of one folder (a linked parent) must give one lock.
+    const shared = yield* canonicalPathEffect(common).pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.mapError(onDisk(operation)),
+    );
     const prefix = yield* expect(operation, projectRoot, ["rev-parse", "--show-prefix"]);
     const base = yield* canonicalPathEffect(worktreesBase).pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
@@ -468,8 +474,12 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
     );
     if (pathsOverlap(base, repository) || pathsOverlap(base, storage.path))
       return yield* fail(operation, reasons.UnsafeWorktreeBase.make({}));
-    return { repository, prefix, base };
+    return { repository, shared, prefix, base };
   });
+
+  // What `repositoryKey` answered for a folder. A folder stays a checkout of the same repository,
+  // and the board asks on every look, so git is asked once.
+  const repositoryKeys = yield* Ref.make(HashMap.empty<string, string>());
 
   const goalHead = (operation: Operation, repository: string, goal: string) =>
     existing(
@@ -496,6 +506,32 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
         );
       }),
     );
+
+  /**
+   * The worktree as the card's tools see it, with the user's checkouts and every card worktree
+   * fenced off: the folder the Goal started in, the repository's main checkout and its other
+   * worktrees (a card must not write into another thread's folder either), and the worktrees base.
+   * The worktrees below the base, the card's own among them, are covered by the base; the fence
+   * never applies to the run's own root.
+   */
+  const toolView = Effect.fnUntraced(function* (
+    operation: Operation,
+    projectRoot: string,
+    worktree: GitWorktree,
+  ) {
+    const checkouts = (yield* registered(operation, worktree.repository))
+      .filter((entry) => !pathsOverlap(worktree.worktreesBase, entry.path))
+      .map((entry) => entry.path);
+    return {
+      toolRoot: worktree.toolRoot,
+      deniedRoots: Arr.dedupe([
+        projectRoot,
+        worktree.repository,
+        worktree.worktreesBase,
+        ...checkouts,
+      ]),
+    } satisfies CardWorktree;
+  });
 
   /** The kanban ids among a folder's entries; a gone folder has none. */
   const idsIn = (operation: Operation, folder: string) =>
@@ -771,13 +807,13 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
         ),
         () => Ref.update(leases, HashSet.remove(cardKey(card))),
       ).pipe(
-        Effect.map((worktree) => toolView(card.projectRoot, worktree)),
+        Effect.flatMap((worktree) => toolView("lease", card.projectRoot, worktree)),
         Effect.withSpan("CardWorktrees.lease"),
       ),
 
     present: (card: CardRef) =>
-      Effect.map(presentWorktree("lease", card), (worktree) =>
-        toolView(card.projectRoot, worktree),
+      Effect.flatMap(presentWorktree("lease", card), (worktree) =>
+        toolView("lease", card.projectRoot, worktree),
       ),
 
     settle: Effect.fn("CardWorktrees.settle")(function* (
@@ -977,6 +1013,17 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
       );
     }),
 
+    /** Folders git cannot answer for are not remembered: one may become a repository later. */
+    repositoryKey: Effect.fn("CardWorktrees.repositoryKey")(function* (projectRoot: string) {
+      const known = HashMap.get(yield* Ref.get(repositoryKeys), projectRoot);
+      if (Option.isSome(known)) return known.value;
+      return yield* repositoryOf("goal_branch", projectRoot).pipe(
+        Effect.map((found) => found.shared),
+        Effect.tap((shared) => Ref.update(repositoryKeys, HashMap.set(projectRoot, shared))),
+        Effect.catchTag("CardWorktreeFailed", () => Effect.succeed(projectRoot)),
+      );
+    }),
+
     currentBranch: Effect.fn("CardWorktrees.currentBranch")(function* (projectRoot: string) {
       const output = yield* run("goal_branch", projectRoot, [
         "symbolic-ref",
@@ -1138,9 +1185,11 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
       target: string,
       head: string,
     ) {
-      const { repository } = yield* repositoryOf("goal_merge", goal.projectRoot);
+      const { repository, shared } = yield* repositoryOf("goal_merge", goal.projectRoot);
       return yield* serially(
-        `target:${repository}:${target}`,
+        // By the shared git folder: Goals started in different checkouts of one repository move
+        // the same branch, so they take the same lock.
+        `target:${shared}:${target}`,
         Effect.gen(function* (): Effect.fn.Return<TargetAdvance, CardWorktreeFailed> {
           const read = revision("goal_merge", repository, `refs/heads/${target}`);
           const before = yield* existing(
@@ -1197,7 +1246,9 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
     }),
 
     goalCheckout: (goal: GoalRef, head: string) =>
-      Effect.map(goalCheckoutAt(goal, head), (checkout) => toolView(goal.projectRoot, checkout)),
+      Effect.flatMap(goalCheckoutAt(goal, head), (checkout) =>
+        toolView("checkout", goal.projectRoot, checkout),
+      ),
 
     /**
      * The merge runs in the Goal-level checkout as a person's `git merge` would; its commit moves
@@ -1262,7 +1313,7 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
           return GoalMergeResolution.Committed({ head });
         }),
       );
-      return { checkout: toolView(goal.projectRoot, checkout), commit };
+      return { checkout: yield* toolView("checkout", goal.projectRoot, checkout), commit };
     }),
 
     /** The Goal branch goes to `origin` under its own name. */
