@@ -9,6 +9,7 @@ import {
   KanbanBoardView,
   KanbanStarted,
 } from "../../kanban/contracts.ts";
+import { EditorMcpServer, EditorMcpServerView } from "../../mcp/contracts.ts";
 import { PermissionMode } from "../../projects/contracts.ts";
 import { ModelSelection } from "../../providers/contracts.ts";
 import {
@@ -145,6 +146,12 @@ export const SessionChange = Schema.TaggedUnion({
   Control: { workflowAction: WorkflowAction },
 });
 export type SessionChange = typeof SessionChange.Type;
+
+/** The MCP servers an editor attaches to a conversation, as ACP names them. */
+export const EditorMcpServersRequest = Schema.Struct({ servers: Schema.Array(EditorMcpServer) });
+
+/** The editor's servers a conversation kept, by name and transport only. */
+export const EditorMcpServersKept = Schema.Struct({ servers: Schema.Array(EditorMcpServerView) });
 
 /** How many approvals were discarded. */
 export const InterruptsDiscarded = Schema.Struct({ discarded: Schema.Finite });
@@ -558,6 +565,18 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
       params: session,
       payload: Schema.Struct({ mode: Schema.NullOr(PermissionMode) }),
       success: Session,
+      error: UnknownSession,
+    }),
+    /**
+     * Replaces the MCP servers an editor attached to the conversation; an empty list clears them.
+     * Its runs, subagents and Goal cards get their tools from the next run on, without the
+     * project's trust step. They are kept in memory only, and the answer names each kept server
+     * and its transport, never its command, URL, environment or headers.
+     */
+    HttpApiEndpoint.post("setMcpServers", "/api/sessions/:session/mcp-servers", {
+      params: session,
+      payload: EditorMcpServersRequest,
+      success: EditorMcpServersKept,
       error: UnknownSession,
     }),
     /**

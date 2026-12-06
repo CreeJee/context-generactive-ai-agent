@@ -11,7 +11,7 @@
 - `settings.ts` `SettingsApiHandlers` — `/api/settings/*`.
 - `projects.ts` `ProjectsApiHandlers` — `/api/projects`, `/api/projects/pick`, `/api/projects/:project`과 그 아래 agents·mcp·skills·kanban·boards·decisions·approvals.
 - `providers.ts` `AuthApiHandlers`·`AccountsApiHandlers`·`ModelsApiHandlers` — `/api/auth`, `/api/accounts`, `/api/accounts/quota`, `/api/models`, `/api/models/:model`.
-- `sessions.ts` `SessionsApiHandlers` — `/api/sessions`, `/api/sessions/:session`과 그 아래 결정·보드·칸반·큐·하위 에이전트·중계 승인·run 제어·이미지 생성(`/api/sessions/:session/images`).
+- `sessions.ts` `SessionsApiHandlers` — `/api/sessions`, `/api/sessions/:session`과 그 아래 결정·보드·칸반·큐·하위 에이전트·중계 승인·run 제어·이미지 생성(`/api/sessions/:session/images`)·에디터가 붙인 MCP 서버(`/api/sessions/:session/mcp-servers`, 세션이 있는지 확인한 뒤 `McpServers.setEditorServers`).
 - `trace.ts` `TraceApiHandlers` — 세션의 Work Trace, 세션 trace SSE(`/api/sessions/:session/trace/stream`).
 - `reports.ts` `ReportsApiHandlers` — `/api/reports/{sessions,evidence,diagnosis,delivery}`.
 - `media.ts` `imageGenerationRefusals` — 이미지 생성 실패를 거절로 바꾸는 묶음이다. sessions의 `generateImage`가 쓴다. 옛 `/api/media/image` handler는 없앴다.

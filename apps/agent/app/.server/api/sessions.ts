@@ -14,6 +14,7 @@ import {
   ImageMediaWorkflow,
   KanbanBoardActions,
   KanbanOrchestrator,
+  McpServers,
   type ModelUnavailable,
   Projects,
   Sessions,
@@ -44,6 +45,7 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
     const chat = yield* AgentChat;
     const active = yield* ActiveProvider;
     const workflow = yield* ImageMediaWorkflow;
+    const mcpServers = yield* McpServers;
 
     /** Refuses an external agent the project has not configured, trusted and started. */
     const checkAgent = (projectId: string, external: string) =>
@@ -349,6 +351,18 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
           const changed = yield* sessions.setPermissionMode(session, mode);
           yield* events.publishProject(changed.projectId, "sessions");
           return changed;
+        }).pipe(
+          Effect.catchTag(
+            "SessionNotFound",
+            () => Effect.fail({ error: "session_not_found" } as const),
+            (failure) => Effect.die(failure),
+          ),
+        ),
+      setMcpServers: ({ params: { session }, payload: { servers } }) =>
+        Effect.gen(function* () {
+          // Only a conversation that exists gets servers. They stay in memory, never on disk.
+          yield* sessions.get(session);
+          return { servers: yield* mcpServers.setEditorServers(session, servers) };
         }).pipe(
           Effect.catchTag(
             "SessionNotFound",

@@ -4,6 +4,8 @@ import { HttpApiBuilder } from "effect/http-api";
 import { AuthConnectionState } from "../../src/providers/contracts.ts";
 import { AgentChat } from "../../src/agent/chat.ts";
 import { appRefusalStatus } from "../../src/api/app-api.ts";
+import { EditorMcpServersRequest } from "../../src/api/app-api/sessions.ts";
+import { McpServers } from "../../src/mcp/servers.ts";
 import { ChatApi, SameSite } from "../../src/api/chat-api.ts";
 import { ChatApiHandlers } from "../../src/api/chat-api-live.ts";
 import { PermissionMode } from "../../src/projects/contracts.ts";
@@ -141,7 +143,7 @@ const route = Effect.fnUntraced(function* (
   if (path === "/api/sessions")
     return Response.json(yield* (yield* Sessions).list(url.searchParams.get("project") ?? ""));
   const session =
-    /^\/api\/sessions\/([^/]+)(?:\/(cancel|approvals|model|permission-mode|compact|queue)(?:\/([^/]+))?)?$/.exec(
+    /^\/api\/sessions\/([^/]+)(?:\/(cancel|approvals|model|permission-mode|mcp-servers|compact|queue)(?:\/([^/]+))?)?$/.exec(
       path,
     );
   if (session === null) return Response.json({ error: "not_found" }, { status: 404 });
@@ -179,6 +181,19 @@ const route = Effect.fnUntraced(function* (
       )(yield* body);
       return Response.json(yield* (yield* Sessions).setPermissionMode(sessionId!, mode));
     }
+    case "mcp-servers": {
+      const { servers } = yield* Schema.decodeUnknownEffect(EditorMcpServersRequest)(yield* body);
+      // As the app does: only a conversation that exists gets servers.
+      return yield* Effect.flatMap(Sessions, (sessions) => sessions.get(sessionId!)).pipe(
+        Effect.andThen(
+          Effect.flatMap(McpServers, (mcp) => mcp.setEditorServers(sessionId!, servers)),
+        ),
+        Effect.map((kept) => Response.json({ servers: kept })),
+        Effect.catchTag("SessionNotFound", () =>
+          Effect.succeed(Response.json({ error: "session_not_found" }, { status: 404 })),
+        ),
+      );
+    }
     case "compact":
       return yield* answered(chat.compact(sessionId!));
     case "queue":
@@ -208,7 +223,7 @@ const route = Effect.fnUntraced(function* (
  */
 export const appFetch = Effect.gen(function* () {
   const run = yield* FiberSet.makeRuntimePromise<
-    ActiveProvider | AgentChat | Projects | ProviderRegistry | Sessions
+    ActiveProvider | AgentChat | McpServers | Projects | ProviderRegistry | Sessions
   >();
   const { handler } = yield* chatApiHandler;
   const fetcher: typeof fetch = (input, init) => run(route(handler, new Request(input, init)));
