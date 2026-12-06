@@ -1,16 +1,17 @@
 import * as acp from "@agentclientprotocol/sdk";
 import type { AnyMessage, SessionNotification } from "@agentclientprotocol/sdk";
-import { Effect, FileSystem } from "effect";
+import { Effect, Fiber, FileSystem } from "effect";
 import { expect } from "vite-plus/test";
 import { createAppApi } from "../../src/acp/app-api.ts";
 import { startAcpAgent } from "../../src/acp/agent-bridge.ts";
+import { AgentChat } from "../../src/agent/chat.ts";
 import { Nodes } from "../../src/memory/nodes.ts";
 import type { PermissionMode } from "../../src/projects/contracts.ts";
 import { Projects } from "../../src/projects/projects.ts";
 import type { ModelSelection } from "../../src/providers/contracts.ts";
 import { homeDirectory } from "../../src/runtime/host-system.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
-import { sessionScopedResponder } from "../support/chat-client.ts";
+import { openPage, sessionScopedResponder } from "../support/chat-client.ts";
 import { selectTestModel, turnGate } from "../support/provider.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 import { appFetch } from "./app-fetch.ts";
@@ -105,6 +106,8 @@ const editor = Effect.fnUntraced(function* (answerPermission: "allow" | "reject"
       ),
   };
 });
+
+const writeTwice = `call write_file ${JSON.stringify({ path: "twice.txt", content: "once\n" })}`;
 
 // Approval IDs come from tool-call IDs, which are global, so the model scopes them per session.
 testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent bridge", (it) => {
@@ -357,6 +360,103 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
         "user",
         "follow-up without instructions",
       ]);
+    }),
+  );
+
+  it.effect("a run the app started by itself reaches the editor", () =>
+    Effect.gen(function* () {
+      const { newSession, text } = yield* editor();
+      const sessionId = yield* newSession;
+      // Another client of the app starts a run; no prompt of this editor is open.
+      const page = yield* openPage(sessionId);
+      yield* page.send("hello from the page");
+      yield* until(() => text().includes("Hello from fast-1"), "the run's answer in the editor");
+    }),
+  );
+
+  it.effect("a prompt sent while the app answers is left for that run and waits for it", () =>
+    Effect.gen(function* () {
+      const { newSession, prompt, text } = yield* editor();
+      const sessionId = yield* newSession;
+      const page = yield* openPage(sessionId);
+      const answering = yield* Effect.forkChild(page.send("slow"));
+      yield* until(
+        current(
+          Effect.map(
+            Effect.flatMap(AgentChat, (chat) => chat.status(sessionId)),
+            (state) => state.running !== null,
+          ),
+        ),
+        "the page's run",
+      );
+      expect((yield* prompt(sessionId, "hello from the editor")).stopReason).toBe("end_turn");
+      yield* Fiber.join(answering);
+      expect(
+        (yield* (yield* Nodes).session(sessionId))
+          .filter((node) => node.kind === "user")
+          .map((node) => node.text),
+      ).toEqual(["slow", "hello from the editor"]);
+      expect(text()).toContain("Hello from fast-1");
+    }),
+  );
+
+  it.effect("a tool call that failed shows as failed", () =>
+    Effect.gen(function* () {
+      const { newSession, prompt, updates } = yield* editor();
+      const sessionId = yield* newSession;
+      yield* prompt(sessionId, writeTwice);
+      // The file exists now, and write_file refuses to overwrite a file it was not shown.
+      yield* prompt(sessionId, writeTwice);
+      const statuses = updates.flatMap((sent) =>
+        sent.update.sessionUpdate === "tool_call_update" && sent.update.status !== "in_progress"
+          ? [sent.update.status]
+          : [],
+      );
+      expect(statuses).toEqual(["completed", "failed"]);
+    }),
+  );
+
+  it.effect("composer commands act on the app instead of reaching the model", () =>
+    Effect.gen(function* () {
+      const { project } = yield* TestEnv;
+      const { agent, prompt, text, updates } = yield* editor();
+      const opened = yield* sdk(() =>
+        agent.request(acp.methods.agent.session.new, { cwd: project.root, mcpServers: [] }),
+      );
+      yield* until(
+        () => updates.some((sent) => sent.update.sessionUpdate === "available_commands_update"),
+        "the composer commands",
+      );
+      const offered = updates.flatMap((sent) =>
+        sent.update.sessionUpdate === "available_commands_update"
+          ? sent.update.availableCommands.map((command) => command.name)
+          : [],
+      );
+      expect(offered).toEqual(["goal", "execute", "chat", "compact"]);
+
+      const phase = Effect.map(
+        current(Effect.flatMap(AgentChat, (chat) => chat.status(opened.sessionId))),
+        (state) => state.workflow.phase,
+      );
+      // `/goal` alone only changes the mode: nothing is said to the model.
+      yield* prompt(opened.sessionId, "/goal");
+      expect(yield* phase).toBe("shaping");
+      expect(yield* (yield* Nodes).session(opened.sessionId)).toEqual([]);
+      expect(text()).toContain("Goal 모드");
+
+      yield* prompt(opened.sessionId, "/chat");
+      expect(yield* phase).toBe("chat");
+
+      // `/goal <what to achieve>` changes the mode and sends the rest as the user's message.
+      yield* prompt(opened.sessionId, "/goal hello from the goal");
+      expect(yield* phase).toBe("shaping");
+      expect(
+        (yield* (yield* Nodes).session(opened.sessionId)).map((node) => [node.kind, node.text]),
+      ).toContainEqual(["user", "hello from the goal"]);
+
+      // A refused command says why and reaches no model.
+      yield* prompt(opened.sessionId, "/execute");
+      expect(text()).toContain("요청이 거절됐습니다");
     }),
   );
 

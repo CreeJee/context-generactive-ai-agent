@@ -29,7 +29,28 @@ export const AuthSummary = Schema.TaggedUnion({
 });
 const RunSummary = Schema.Struct({
   running: Schema.NullOr(Schema.Struct({ runId: Schema.String })),
+  /** The newest run and whether it still goes: `running` from the moment the app records it. */
+  lastRun: Schema.NullOr(Schema.Struct({ runId: Schema.String, status: Schema.String })),
+  /** `chat` for a plain conversation; any other phase is a Goal in some state. */
+  workflow: Schema.Struct({ phase: Schema.String }),
 });
+const QueueSummary = Schema.Struct({
+  items: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      /** `waiting` until a run reads it; `delivered` names that run once the app has claimed it. */
+      state: Schema.Struct({
+        _tag: Schema.String,
+        runId: Schema.optional(Schema.NullOr(Schema.String)),
+      }),
+    }),
+  ),
+});
+const CompactSummary = Schema.Struct({ tokensBefore: Schema.Finite, tokensAfter: Schema.Finite });
+/** A change of a conversation's mode (`Move`) or of its Goal's run (`Control`). */
+export type WorkflowChange =
+  | { readonly _tag: "Move"; readonly move: "chat" | "goal" | "run" }
+  | { readonly _tag: "Control"; readonly workflowAction: "pause" | "resume" | "stop" };
 const ErrorBody = Schema.Struct({
   error: Schema.String,
   /** A refusal's own reason, when the app sends one (`project_rejected` names why). */
@@ -225,6 +246,44 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
 
     sessionState: (sessionId: string) =>
       request(RunSummary, `/api/sessions/${encodeURIComponent(sessionId)}`),
+
+    /**
+     * Leaves a message for a conversation that is answering: it reaches the run at its next tool
+     * call, or becomes the next turn the app starts by itself.
+     */
+    enqueue: (
+      sessionId: string,
+      message: { readonly text: string; readonly attachmentIds: readonly string[] },
+    ) =>
+      request(
+        Schema.Struct({ id: Schema.String }),
+        `/api/sessions/${encodeURIComponent(sessionId)}/queue`,
+        post(JSON.stringify({ ...message, delivery: "wake" })),
+      ),
+
+    /** The conversation's left messages and where each one stands. */
+    queue: (sessionId: string) =>
+      request(QueueSummary, `/api/sessions/${encodeURIComponent(sessionId)}/queue`),
+
+    /** Stores an image a message will show; the app reads its type from the bytes. */
+    uploadAttachment: (bytes: Uint8Array<ArrayBuffer>) =>
+      request(Schema.Struct({ id: Schema.String }), "/api/attachments", {
+        method: "POST",
+        headers: new Headers({ "Content-Type": "application/octet-stream" }),
+        body: bytes,
+      }),
+
+    /** Moves the conversation between Chat and Goal, approves its Plan, or pauses its Goal. */
+    changeWorkflow: (sessionId: string, change: WorkflowChange) =>
+      request(
+        Schema.Unknown,
+        `/api/sessions/${encodeURIComponent(sessionId)}`,
+        post(JSON.stringify(change)),
+      ),
+
+    /** Shortens what the model reads of the conversation; nothing is deleted from memory. */
+    compact: (sessionId: string) =>
+      request(CompactSummary, `/api/sessions/${encodeURIComponent(sessionId)}/compact`, post("{}")),
 
     cancel: (sessionId: string) =>
       request(
