@@ -122,7 +122,7 @@ t3code는 사용자 글과 같은 블록에 안내문을 감싸 보낸다(`<t3_c
 1. **대화.** 전용 provider, 앱 자동 실행, 프로젝트 자동 등록, 모델 목록, 사용자 글 표시. 보드는 기존 웹 페이지를 t3code 미리보기 창으로 본다.
 2. **권한 모드.** 세션별 모드, Supervised, driver의 모드 전달. 엔진 쪽은 끝났다(`docs/decisions.md` "대화마다 권한 모드를 둔다", "파일 수정도 묻는 권한 모드 `supervised`를 더한다"). 모드는 ACP 표준 `session/set_mode`로 받는다. t3code의 공용 ACP 어댑터가 thread의 모드를 그 요청으로 보내는 통로(`sessionModeForPolicy`)를 이미 갖고 있어서, 다른 ACP 클라이언트도 같은 방법으로 모드를 바꾼다. Supervised에서도 읽기만 하는 명령은 묻지 않는다.
 3. **Goal과 worktree.** `/goal`로 시작, thread의 폴더·브랜치에서 시작해 그 브랜치로 merge, 엔진이 깨운 실행 표시. worktree thread의 채팅 run은 사본에서 돌아도 카드가 아니다: 보드가 띄운 run에만 붙는 표시(`ToolFence.boardRun`)를 주지 않아야 그 폴더에서 commit할 수 있고 되돌리기 지점도 찍힌다.
-4. **보드 패널.** 구독 RPC, 오른쪽 패널, 판단 요청과 card 승인.
+4. **보드 패널.** 구독 RPC, 오른쪽 패널, 판단 요청과 card 승인. 4a 메뉴(읽기)와 4b 에이전트 열기·글 보내기는 했다(아래 "card 에이전트 열기와 글 보내기").
 5. **설정 옮기기.** 로그인과 계정, 모델, 나머지 설정.
 6. **정리와 배포.** 이 저장소의 웹 UI 삭제, 포크 이름·아이콘 교체, 실행 파일 함께 싣기.
 
@@ -347,6 +347,30 @@ t3code는 thread 제목, 커밋 글, PR 제목과 본문, 브랜치 이름을 pr
 - 사용량 장부에는 적지 않는다. 장부는 대화에 묶이는데 이 호출에는 대화가 없다.
 
 확인: 엔진 서비스 테스트(답 읽기, schema 불일치, 모델 없음·로그인 안 됨·목록에 없는 모델의 거절, 이미지, 시간 초과)와 포크 테스트(가짜 앱으로 요청 모양, 모델 옮기기, 이미지, 거절 문구, 리뷰 가이드 거절). 실제 모델과 화면으로는 보지 않았다.
+
+### card 에이전트 열기와 글 보내기 (4b, 2026-12-06)
+
+사용자 결정은 `docs/decisions.md` "t3code 보드 패널(4단계)의 동작을 정한다"의 1이고, 엔진에서 한 방법은 "사람이 card 에이전트에게 글을 보낸다"에 있다.
+
+엔진:
+
+- `POST /api/sessions/:session/subagents/:subagent/messages { text }`. 실행 중인 에이전트는 다음 도구 호출이 돌아올 때 읽는다(201 `Queued`, 그 전에 끝나면 그 글은 `failed`). 끝난 card 실행 에이전트는 카드를 다시 열어 그 에이전트의 대화에서 글부터 이어 간다(202 `CardReopened`, 카드의 지금 상태). 카드가 done이거나 돌지 않는 보드면 글을 Goal 대화의 계획자에게 사용자 turn으로 넘긴다(202 `SentToPlanner`). 끝난 검증·병합 에이전트는 409 `agent_finished`다.
+- 자식이 단계를 저장하면 1초에 한 번쯤 부모 세션에 새 주제 `subagent-progress`를 알린다. 목록은 바뀌지 않으므로 `subagents`를 쓰지 않았다.
+- `GET …/subagents?brief=1`은 task와 answer의 앞 200자만 읽는다. 실제 대화에서 목록 전체는 약 860KB였다.
+
+포크(서버):
+
+- `contextAgent.subscribeCardAgent { threadId, subagentId, limit }`: 에이전트 하나의 최근 `limit`개 메시지(글과 부른 도구의 이름·상태, 인자와 결과는 뺀다. 한 메시지는 16,000자에서 자른다)와 `hasOlder`. 보드와 같은 대화의 이벤트 스트림 하나를 나눠 쓴다. 스트림이 이미 열린 뒤에 열린 화면은 `ready`를 기다리지 않고 바로 읽는다. 모르는 에이전트나 보드의 것이 아닌 에이전트는 null이다.
+- `contextAgent.command { threadId, command }`: `command`는 태그 union이고 지금은 `SendCardAgentMessage { subagentId, text }` 하나다. 4d의 판단·승인·card 승인/취소도 이 RPC에 경우로 더한다. 답은 `CardAgentMessageSent { delivery: queued | card_reopened | sent_to_planner }`, 실패는 `ContextAgentCommandError`(unknown_thread, unreachable, agent_not_found, agent_finished, empty_message, refused). operate 권한이 있어야 한다(`clientRpcPermissions.ts`, 서버의 `RPC_REQUIRED_SCOPES`).
+- 보드 피드의 목록 읽기는 `?brief=1`을 쓴다.
+
+포크(화면):
+
+- 오른쪽 패널에 새 표면 종류 `context-agent`(id `context-agent:agent:<subagentId>`)를 더했다. Card agents 블록의 줄을 누르면 그 에이전트가 탭으로 열린다. 다른 탭처럼 닫고 다시 열 수 있고, 저장된 탭의 값이 맞지 않으면 버린다.
+- 탭은 역할, 카드, 상태와 대화(글은 markdown, 부른 도구는 이름과 상태)를 보인다. 최신 글이 아래에 있고, 맨 아래를 보고 있으면 새 글을 따라간다. 앞 글은 50개씩, 많아야 500개까지 더 읽는다.
+- 글 상자와 보내기 버튼(t3code의 입력창은 thread에 묶여 있어 쓰지 않았다). 보낸 뒤 한 줄로 결과를 알린다: 대기열에 들어감, 카드를 다시 엶, 계획자에게 넘김, 또는 거절 까닭. 끝난 검증·병합 에이전트는 상자를 막고 까닭을 보인다. operate 권한이 없는 클라이언트에는 상자와 버튼이 없다.
+
+확인: 엔진 테스트(실행 중인 에이전트가 다음 도구 경계에서 글을 읽음, 읽기 전에 끝나면 `failed`, 끝난 검증자·채팅 에이전트 거절, 보드 위 카드의 에이전트가 끝나면 카드를 다시 열고 그 세대·메모로 다음 시도, 다시 열 수 없으면 계획자가 사용자 turn으로 받음, 단계 알림이 1초에 묶임, 대화 삭제가 자식의 대기열 글도 지움, 칸반 소유자에서 반려 뒤 새 세대가 돌던 카드를 사람의 글로 앞 세대에 되돌림). 포크 테스트(가짜 앱으로 대화 피드와 공유 스트림, 모르는 에이전트 null, 명령이 보내는 정확한 요청과 답·거절 해석, 권한 범위, 패널 저장소의 새 탭 열기·닫기·복원, 블록에서 에이전트를 열어 글을 보내는 브라우저 테스트와 읽기 전용 클라이언트에 상자가 없는 것). 실제 모델과 화면으로는 보지 않았다.
 
 ### 보드 편집: `/board` 명령과 엔진 MCP 창구 (4g, 2026-12-06)
 

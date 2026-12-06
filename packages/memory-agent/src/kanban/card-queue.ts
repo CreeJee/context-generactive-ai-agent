@@ -196,7 +196,7 @@ const deliver = Effect.fnUntraced(function* (payload: CardRunPayload) {
   const continuation = yield* attempts.hasRuns(payload.goalInstanceId, payload.cardId);
   const { generation } = yield* attempts.ladder(payload.goalInstanceId, payload.cardId);
   const previousRun = Option.map(
-    yield* attempts.lastRun(payload.goalInstanceId, payload.cardId),
+    yield* attempts.lastRun(payload.goalInstanceId, payload.cardId, generation),
     ({ runId, attemptNo, generation: ran }) => ({
       runId,
       redelivered: attemptNo === payload.attemptNo,

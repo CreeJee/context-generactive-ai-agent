@@ -20,7 +20,7 @@ import {
 } from "../../queue/queue-state.ts";
 import { Session } from "../../sessions/contracts.ts";
 import { WaitingNotifications } from "../../sessions/waiting-notifications.ts";
-import { SubagentView } from "../../subagents/subagent-state.ts";
+import { SubagentMessageSent, SubagentView } from "../../subagents/subagent-state.ts";
 import {
   BoardEdit,
   BoardEditApplied,
@@ -296,6 +296,9 @@ export const LifecycleBlocked = LifecycleResult.cases.blocked.pipe(HttpApiSchema
 /** The session has no such subagent. */
 const UnknownSubagent = appRefusal(404, ["subagent_not_found"]);
 
+/** The subagent ended, and a message wakes only a card's working agent, not a check or a merge. */
+const SubagentFinished = appRefusal(409, ["agent_finished"]);
+
 /** The approval is unknown, another session's, timed out, or answered the other way. */
 const ApprovalNotPending = appRefusal(404, ["approval_not_pending"]);
 
@@ -333,6 +336,7 @@ export const sessionsRefusals = [
   NoRunningRun,
   WorkflowChangeRefused,
   UnknownSubagent,
+  SubagentFinished,
   ApprovalNotPending,
   SessionStorageFailed,
   ImageRecordFailed,
@@ -499,11 +503,33 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
       success: Schema.NullOr(QueuedMessage),
       error: QueueChangeRefused,
     }),
-    /** The session's subagents. */
+    /**
+     * The session's subagents. `brief=1` keeps only the first 200 characters of each task and
+     * answer, for a list read on every change.
+     */
     HttpApiEndpoint.get("subagents", "/api/sessions/:session/subagents", {
       params: session,
+      query: { brief: Schema.optional(Schema.Literal("1")) },
       success: Schema.Array(SubagentView),
       error: UnknownSession,
+    }),
+    /**
+     * A person's message to one subagent. A running one reads it when one of its tool calls
+     * returns (201, `Queued`); one that ends first fails it. A card's working agent that ended is
+     * woken: its card reopens and goes on in that agent's conversation from the message (202,
+     * `CardReopened`), or, when the card is done or off a running board, the message goes to the
+     * conversation's planner (202, `SentToPlanner`). Any other agent that ended refuses it with
+     * 409 `agent_finished`.
+     */
+    HttpApiEndpoint.post("messageSubagent", "/api/sessions/:session/subagents/:subagent/messages", {
+      params: { ...session, subagent: Schema.String },
+      payload: Schema.Struct({ text: Schema.String }),
+      success: [
+        SubagentMessageSent.cases.Queued.pipe(HttpApiSchema.status(201)),
+        SubagentMessageSent.cases.CardReopened.pipe(HttpApiSchema.status(202)),
+        SubagentMessageSent.cases.SentToPlanner.pipe(HttpApiSchema.status(202)),
+      ],
+      error: [UnknownSubagent, SubagentFinished, InvalidQueuedMessage],
     }),
     /** The newest `limit` messages of one subagent's saved conversation, or those before `before`. */
     HttpApiEndpoint.get("subagentTranscript", "/api/sessions/:session/subagents/:subagent", {

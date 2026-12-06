@@ -1,5 +1,7 @@
 /** Subagent state as the chat page sees it. Safe to import in the browser. */
 import { Schema } from "effect";
+import { QueuedMessage } from "../queue/queue-state.ts";
+import { CardStatus } from "../workflow/card.ts";
 
 export const SubagentStatus = Schema.Literals([
   "running",
@@ -46,3 +48,20 @@ export const SubagentView = Schema.Struct({
   board: Schema.NullOr(BoardAgent),
 });
 export type SubagentView = typeof SubagentView.Type;
+
+/** What became of a person's message to a subagent, so a page can say it. */
+export const SubagentMessageSent = Schema.TaggedUnion({
+  /** The agent runs: the message waits in its queue and joins when one of its tool calls returns. */
+  Queued: { message: QueuedMessage },
+  /**
+   * The card's agent had ended: the card reopened, and its next attempt goes on in that agent's
+   * conversation from the message. `cardStatus` is where the card is now.
+   */
+  CardReopened: { cardId: Schema.String, cardStatus: CardStatus },
+  /**
+   * The card cannot reopen, because its work already joined the Goal or its board no longer runs
+   * it: the message waits in the Goal's conversation for its planner.
+   */
+  SentToPlanner: { cardId: Schema.String, message: QueuedMessage },
+});
+export type SubagentMessageSent = typeof SubagentMessageSent.Type;

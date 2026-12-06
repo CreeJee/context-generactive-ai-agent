@@ -54,6 +54,8 @@ export function invalidationKeys(event: AppChangedEvent): readonly AppQueryKey[]
     ];
   if (event.topic === "notifications")
     return [appQueryKeys.session.notifications(event.projectId, event.sessionId)];
+  // A running subagent's saved steps; this page reads a subagent's conversation when it opens it.
+  if (event.topic === "subagent-progress") return [];
   return [
     appQueryKeys.session.approvals(event.projectId, event.sessionId),
     appQueryKeys.project.approvals(event.projectId),
