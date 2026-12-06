@@ -17,12 +17,100 @@ msgstr "[결함] {tag} @ {location} ×{count}"
 msgid "[비밀정보 확인 실패로 숨김]"
 msgstr "[비밀정보 확인 실패로 숨김]"
 
+#: src/acp/board-command.ts
+msgid "{added} 카드를 더했습니다."
+msgstr "{added} 카드를 더했습니다."
+
+#: src/acp/board-command.ts
+msgid "{named} 카드는 에이전트가 일하고 있어 취소 요청을 남겼습니다. 오케스트레이터가 처리합니다."
+msgstr "{named} 카드는 에이전트가 일하고 있어 취소 요청을 남겼습니다. 오케스트레이터가 처리합니다."
+
+#: src/acp/board-command.ts
+msgid "{named} 카드를 #{number} 자리로 옮겼습니다."
+msgstr "{named} 카드를 #{number} 자리로 옮겼습니다."
+
+#: src/acp/board-command.ts
+msgid "{named} 카드를 다시 대기열에 넣었습니다."
+msgstr "{named} 카드를 다시 대기열에 넣었습니다."
+
+#: src/acp/board-command.ts
+msgid "{named} 카드를 보류했습니다. 풀 때까지 실행되지 않습니다."
+msgstr "{named} 카드를 보류했습니다. 풀 때까지 실행되지 않습니다."
+
+#: src/acp/board-command.ts
+msgid "{named} 카드를 승인했습니다. 보드가 차례대로 실행합니다."
+msgstr "{named} 카드를 승인했습니다. 보드가 차례대로 실행합니다."
+
+#: src/acp/board-command.ts
+msgid "{named} 카드를 옮겼습니다."
+msgstr "{named} 카드를 옮겼습니다."
+
+#: src/acp/board-command.ts
+msgid "{named} 카드를 취소했습니다."
+msgstr "{named} 카드를 취소했습니다."
+
+#: src/acp/board-command.ts
+msgid "{named} 카드의 보류를 풀었습니다. 지금 {column} 열에 있습니다."
+msgstr "{named} 카드의 보류를 풀었습니다. 지금 {column} 열에 있습니다."
+
 #. Inline part of a problem report too long for one message; the full text is attached
 #: src/report/discord-webhook.ts
 msgid "{start}\n"
 "…(전체 내용은 첨부 파일)"
 msgstr "{start}\n"
 "…(전체 내용은 첨부 파일)"
+
+#: src/acp/board-command.ts
+msgid "「{title}」 카드를 더했습니다."
+msgstr "「{title}」 카드를 더했습니다."
+
+#: src/acp/board-command.ts
+msgid "`{card}` 카드가 보드에 없습니다. `/board show`로 번호를 확인해 주십시오."
+msgstr "`{card}` 카드가 보드에 없습니다. `/board show`로 번호를 확인해 주십시오."
+
+#: src/acp/board-command.ts
+msgid "`/board {word}`라는 명령은 없습니다."
+msgstr "`/board {word}`라는 명령은 없습니다."
+
+#: src/acp/board-command.ts
+msgid "`/board add <제목>`: 카드를 끝에 더합니다. 다음 줄부터는 카드 설명입니다."
+msgstr "`/board add <제목>`: 카드를 끝에 더합니다. 다음 줄부터는 카드 설명입니다."
+
+#: src/acp/board-command.ts
+msgid "`/board approve <카드>`: 승인을 기다리는 카드를 승인합니다."
+msgstr "`/board approve <카드>`: 승인을 기다리는 카드를 승인합니다."
+
+#: src/acp/board-command.ts
+msgid "`/board cancel <카드>`: 카드를 취소합니다. 에이전트가 일하는 카드에는 취소 요청을 남깁니다."
+msgstr "`/board cancel <카드>`: 카드를 취소합니다. 에이전트가 일하는 카드에는 취소 요청을 남깁니다."
+
+#: src/acp/board-command.ts
+msgid "`/board hold <카드>`: 카드를 보류합니다. 풀 때까지 실행되지 않습니다."
+msgstr "`/board hold <카드>`: 카드를 보류합니다. 풀 때까지 실행되지 않습니다."
+
+#: src/acp/board-command.ts
+msgid "`/board move <카드> <자리 카드>`: 카드를 같은 열에 있는 다른 카드의 자리로 옮깁니다."
+msgstr "`/board move <카드> <자리 카드>`: 카드를 같은 열에 있는 다른 카드의 자리로 옮깁니다."
+
+#: src/acp/board-command.ts
+msgid "`/board release <카드>`: 카드의 보류를 풉니다."
+msgstr "`/board release <카드>`: 카드의 보류를 풉니다."
+
+#: src/acp/board-command.ts
+msgid "`/board requeue <카드>`: 막힌 카드를 다시 대기열에 넣습니다."
+msgstr "`/board requeue <카드>`: 막힌 카드를 다시 대기열에 넣습니다."
+
+#: src/acp/board-command.ts
+msgid "`/board show`: 보드를 카드 번호와 함께 보입니다."
+msgstr "`/board show`: 보드를 카드 번호와 함께 보입니다."
+
+#: src/acp/board-command.ts
+msgid "`/board`는 이 대화의 Goal 보드를 모델을 거치지 않고 바로 고칩니다."
+msgstr "`/board`는 이 대화의 Goal 보드를 모델을 거치지 않고 바로 고칩니다."
+
+#: src/acp/board-command.ts
+msgid "`<카드>`는 `/board show`에 나오는 `#번호`나 카드 id입니다."
+msgstr "`<카드>`는 `/board show`에 나오는 `#번호`나 카드 id입니다."
 
 #: src/acp/agent-bridge.ts
 msgid "Card"
@@ -49,6 +137,14 @@ msgstr "Goal 모드로 바꿨습니다. 이루려는 것을 적어 주십시오.
 #: src/acp/agent-bridge.ts
 msgid "Goal 모드에서 나와 Chat 모드로 돌아갑니다."
 msgstr "Goal 모드에서 나와 Chat 모드로 돌아갑니다."
+
+#: src/acp/agent-bridge.ts
+msgid "Goal 보드를 보거나 카드를 보류, 승인, 이동, 추가, 취소합니다. 모델을 부르지 않습니다."
+msgstr "Goal 보드를 보거나 카드를 보류, 승인, 이동, 추가, 취소합니다. 모델을 부르지 않습니다."
+
+#: src/acp/board-command.ts
+msgid "Goal에 없는 결과를 가리키는 카드입니다."
+msgstr "Goal에 없는 결과를 가리키는 카드입니다."
 
 #: src/acp/agent-bridge.ts
 msgid "Goal을 다시 시작했습니다."
@@ -82,6 +178,10 @@ msgstr "Plan을 승인하고 보드를 시작합니다."
 msgid "Plan을 승인했습니다. 보드가 card를 시작합니다."
 msgstr "Plan을 승인했습니다. 보드가 card를 시작합니다."
 
+#: src/acp/agent-bridge.ts
+msgid "show, hold, release, requeue, approve, move, add, cancel"
+msgstr "show, hold, release, requeue, approve, move, add, cancel"
+
 #. Tool call title in the editor
 #: src/acp/tool-view.ts
 msgid "skill 읽기"
@@ -92,10 +192,19 @@ msgstr "skill 읽기"
 msgid "skill 찾기"
 msgstr "skill 찾기"
 
+#: src/acp/board-command.ts
+msgid "같은 열에 있는 카드의 자리로만 옮길 수 있습니다."
+msgstr "같은 열에 있는 카드의 자리로만 옮길 수 있습니다."
+
 #. Choice of a permission request in the editor: reject this tool call
 #: src/acp/agent-bridge.ts
 msgid "거부"
 msgstr "거부"
+
+#. Kanban card status: its result is checked
+#: src/acp/board-command.ts
+msgid "검증"
+msgstr "검증"
 
 #: src/acp/agent-bridge.ts
 msgid "검토가 통과시킨 호출은 바로 실행하고, 판단하기 어려운 호출만 묻습니다."
@@ -137,6 +246,14 @@ msgstr "공급자에 연결되어 있지 않습니다."
 msgid "공급자에 연결하지 못했습니다. 네트워크를 확인한 뒤 다시 보내 주십시오."
 msgstr "공급자에 연결하지 못했습니다. 네트워크를 확인한 뒤 다시 보내 주십시오."
 
+#: src/acp/board-command.ts
+msgid "그 카드는 이제 보드에 없습니다."
+msgstr "그 카드는 이제 보드에 없습니다."
+
+#: src/acp/board-command.ts
+msgid "그 카드는 지금 열에서 그렇게 옮길 수 없습니다."
+msgstr "그 카드는 지금 열에서 그렇게 옮길 수 없습니다."
+
 #: src/memory/maintenance.ts
 msgid "그래프 정리를 완료하지 못했습니다. 다음 시작 시 다시 시도합니다."
 msgstr "그래프 정리를 완료하지 못했습니다. 다음 시작 시 다시 시도합니다."
@@ -149,6 +266,18 @@ msgstr "그런 대화가 없습니다."
 msgid "그런 세션이 없습니다. 새로 시작하거나 다시 불러와 주십시오."
 msgstr "그런 세션이 없습니다. 새로 시작하거나 다시 불러와 주십시오."
 
+#: src/acp/board-command.ts
+msgid "그사이 Plan이 바뀌었습니다. `/board show`로 보드를 다시 보고 시도해 주십시오."
+msgstr "그사이 Plan이 바뀌었습니다. `/board show`로 보드를 다시 보고 시도해 주십시오."
+
+#: src/acp/board-command.ts
+msgid "그사이 카드가 대기열에서 처리됐습니다. `/board show`로 다시 보십시오."
+msgstr "그사이 카드가 대기열에서 처리됐습니다. `/board show`로 다시 보십시오."
+
+#: src/acp/board-command.ts
+msgid "그사이 카드의 열이 바뀌었습니다. `/board show`로 다시 보십시오."
+msgstr "그사이 카드의 열이 바뀌었습니다. `/board show`로 다시 보십시오."
+
 #. Tool call title in the editor
 #: src/acp/tool-view.ts
 msgid "근거 추적"
@@ -158,6 +287,15 @@ msgstr "근거 추적"
 #: src/acp/tool-view.ts
 msgid "기억 검색"
 msgstr "기억 검색"
+
+#: src/acp/board-command.ts
+msgid "끝난 Plan은 바꿀 수 없습니다."
+msgstr "끝난 Plan은 바꿀 수 없습니다."
+
+#. Plan status: closed by the user
+#: src/acp/board-command.ts
+msgid "닫음"
+msgstr "닫음"
 
 #: src/runtime/shown-failure.ts
 msgid "답변을 받는 중에 공급자와의 연결이 끊겼습니다. 잠시 뒤 다시 보내 주십시오."
@@ -195,6 +333,16 @@ msgstr "로그인하지 못했습니다. 앱에서 이유를 확인해 주십시
 #: src/mcp/oauth.ts
 msgid "로그인했습니다. 이 창을 닫고 앱으로 돌아가 주십시오."
 msgstr "로그인했습니다. 이 창을 닫고 앱으로 돌아가 주십시오."
+
+#: src/acp/board-command.ts
+msgid "막힌 카드만 다시 대기열에 넣을 수 있습니다."
+msgstr "막힌 카드만 다시 대기열에 넣을 수 있습니다."
+
+#. Kanban card status: cannot go on
+#. Plan status: cannot go on
+#: src/acp/board-command.ts
+msgid "막힘"
+msgstr "막힘"
 
 #. Permission mode `ask`, in an editor
 #: src/acp/agent-bridge.ts
@@ -247,10 +395,28 @@ msgstr "반복된 도구 실패"
 msgid "반복된 정정"
 msgstr "반복된 정정"
 
+#. Kanban card status: not ready to run yet
+#: src/acp/board-command.ts
+msgid "백로그"
+msgstr "백로그"
+
 #. Line of a defect message: the app's release and the platform it runs on
 #: src/report/defect-reports.ts
 msgid "버전 {release} · {platform}"
 msgstr "버전 {release} · {platform}"
+
+#: src/acp/board-command.ts
+msgid "보드가 칸반으로 실행 중일 때만 할 수 있습니다. Plan을 승인하면(`/execute`) 보드가 시작합니다."
+msgstr "보드가 칸반으로 실행 중일 때만 할 수 있습니다. Plan을 승인하면(`/execute`) 보드가 시작합니다."
+
+#. Mark of a kanban card put on hold
+#: src/acp/board-command.ts
+msgid "보류"
+msgstr "보류"
+
+#: src/acp/board-command.ts
+msgid "보류하지 않은 카드입니다."
+msgstr "보류하지 않은 카드입니다."
 
 #: src/providers/subscription-provider.ts
 msgid "브라우저가 잘못된 로그인 응답을 돌려줬습니다. 다시 로그인해 주십시오."
@@ -259,6 +425,10 @@ msgstr "브라우저가 잘못된 로그인 응답을 돌려줬습니다. 다시
 #: src/providers/subscription-provider.ts
 msgid "브라우저가 제시간에 이 앱으로 돌아오지 않았습니다. 다시 로그인해 주십시오."
 msgstr "브라우저가 제시간에 이 앱으로 돌아오지 않았습니다. 다시 로그인해 주십시오."
+
+#: src/acp/board-command.ts
+msgid "사람의 판단을 기다리는 카드입니다. 판단에 답하면 옮겨집니다."
+msgstr "사람의 판단을 기다리는 카드입니다. 판단에 답하면 옮겨집니다."
 
 #. Note of a permission request in the editor: what a host script can reach once approved
 #: src/acp/agent-bridge.ts
@@ -303,6 +473,15 @@ msgstr "셸 스킬 저장"
 msgid "셸 실행"
 msgstr "셸 실행"
 
+#. Mark of a kanban card waiting for approval
+#: src/acp/board-command.ts
+msgid "승인 대기"
+msgstr "승인 대기"
+
+#: src/acp/board-command.ts
+msgid "승인을 기다리는 카드가 아닙니다."
+msgstr "승인을 기다리는 카드가 아닙니다."
+
 #: src/agent/chat.ts
 msgid "승인한 Plan을 칸반 보드에서 시작하지 못했습니다. 보드 패널에서 칸반으로 전환을 다시 눌러 주십시오."
 msgstr "승인한 Plan을 칸반 보드에서 시작하지 못했습니다. 보드 패널에서 칸반으로 전환을 다시 눌러 주십시오."
@@ -317,6 +496,15 @@ msgid "실패 span:\n"
 "{spans}"
 msgstr "실패 span:\n"
 "{spans}"
+
+#. Plan status: its cards are running
+#: src/acp/board-command.ts
+msgid "실행 중"
+msgstr "실행 중"
+
+#: src/acp/board-command.ts
+msgid "아직 시작하지 않은 카드(백로그나 준비)만 보류할 수 있습니다."
+msgstr "아직 시작하지 않은 카드(백로그나 준비)만 보류할 수 있습니다."
 
 #: src/acp/agent-bridge.ts
 msgid "앱 요청이 실패했습니다: {code}"
@@ -341,6 +529,24 @@ msgstr "앱을 자동으로 시작하지 못했습니다. context-generactive-ag
 #: src/runtime/shown-failure.ts
 msgid "에이전트 실행이 실패했습니다. 이 실행은 자동으로 다시 하지 않습니다."
 msgstr "에이전트 실행이 실패했습니다. 이 실행은 자동으로 다시 하지 않습니다."
+
+#: src/acp/board-command.ts
+msgid "에이전트가 일하는 카드가 아닙니다."
+msgstr "에이전트가 일하는 카드가 아닙니다."
+
+#: src/acp/board-command.ts
+msgid "에이전트가 일하는 카드에는 할 수 없습니다."
+msgstr "에이전트가 일하는 카드에는 할 수 없습니다."
+
+#. Kanban card status: finished
+#. Plan status: finished
+#: src/acp/board-command.ts
+msgid "완료"
+msgstr "완료"
+
+#: src/acp/board-command.ts
+msgid "완료된 카드는 바꿀 수 없습니다."
+msgstr "완료된 카드는 바꿀 수 없습니다."
 
 #. Who asks for an approval: an outside coding agent, by its name
 #: src/acp/agent-bridge.ts
@@ -398,6 +604,7 @@ msgid "요약: {summary}"
 msgstr "요약: {summary}"
 
 #: src/acp/agent-bridge.ts
+#: src/acp/board-command.ts
 msgid "요청이 거절됐습니다: {code}"
 msgstr "요청이 거절됐습니다: {code}"
 
@@ -432,6 +639,18 @@ msgstr "응답하는 중에 오류가 났습니다."
 msgid "이 Plan으로 진행하려면 `/execute`를 보내십시오. 고칠 것이 있으면 말씀해 주십시오."
 msgstr "이 Plan으로 진행하려면 `/execute`를 보내십시오. 고칠 것이 있으면 말씀해 주십시오."
 
+#: src/acp/board-command.ts
+msgid "이 대화를 앱에서 찾지 못했습니다."
+msgstr "이 대화를 앱에서 찾지 못했습니다."
+
+#: src/acp/board-command.ts
+msgid "이 대화에는 아직 Plan이 없습니다."
+msgstr "이 대화에는 아직 Plan이 없습니다."
+
+#: src/acp/board-command.ts
+msgid "이 대화에는 아직 Plan이 없습니다. Goal을 정하면 이 대화의 모델이 Plan을 씁니다."
+msgstr "이 대화에는 아직 Plan이 없습니다. Goal을 정하면 이 대화의 모델이 Plan을 씁니다."
+
 #: src/mcp/oauth.ts
 msgid "이 로그인은 이미 끝났습니다."
 msgstr "이 로그인은 이미 끝났습니다."
@@ -444,6 +663,10 @@ msgstr "이 폴더는 그 프로젝트 저장소의 worktree가 아니라서 대
 msgid "이 폴더는 프로젝트로 열 수 없습니다({reason}): {root}"
 msgstr "이 폴더는 프로젝트로 열 수 없습니다({reason}): {root}"
 
+#: src/acp/board-command.ts
+msgid "이렇게 씁니다: {usage}"
+msgstr "이렇게 씁니다: {usage}"
+
 #: src/acp/agent-bridge.ts
 msgid "이루려는 것, 또는 pause, resume, clear"
 msgstr "이루려는 것, 또는 pause, resume, clear"
@@ -451,6 +674,10 @@ msgstr "이루려는 것, 또는 pause, resume, clear"
 #: src/acp/agent-bridge.ts
 msgid "이루려는 것을 적으면 Goal 모드로 일합니다. pause, resume, clear로 Goal을 멈추거나 잇습니다."
 msgstr "이루려는 것을 적으면 Goal 모드로 일합니다. pause, resume, clear로 Goal을 멈추거나 잇습니다."
+
+#: src/acp/board-command.ts
+msgid "이미 보류한 카드입니다."
+msgstr "이미 보류한 카드입니다."
 
 #: src/providers/subscription-provider.ts
 msgid "이미 진행 중인 로그인이 있습니다."
@@ -492,6 +719,11 @@ msgstr "자동 판단"
 msgid "자동 판단을 받지 못해서 직접 확인이 필요합니다."
 msgstr "자동 판단을 받지 못해서 직접 확인이 필요합니다."
 
+#. Plan status: still being written
+#: src/acp/board-command.ts
+msgid "작성 중"
+msgstr "작성 중"
+
 #. Permission mode `full`, in an editor
 #: src/acp/agent-bridge.ts
 msgid "전체 권한"
@@ -500,6 +732,21 @@ msgstr "전체 권한"
 #: src/acp/agent-bridge.ts
 msgid "정해야 할 것"
 msgstr "정해야 할 것"
+
+#. Kanban card status: waiting for an agent
+#: src/acp/board-command.ts
+msgid "준비"
+msgstr "준비"
+
+#. Plan status: ready to approve and run
+#: src/acp/board-command.ts
+msgid "준비 완료"
+msgstr "준비 완료"
+
+#. Kanban card status: an agent works on it
+#: src/acp/board-command.ts
+msgid "진행 중"
+msgstr "진행 중"
 
 #. Reasoning effort option; effort is the level id, such as low or high
 #: src/acp/model-options.ts
@@ -511,9 +758,30 @@ msgstr "추론 {effort}"
 msgid "추론 강도"
 msgstr "추론 강도"
 
+#: src/acp/board-command.ts
+msgid "카드 사이의 순서(의존 관계)가 맞지 않게 됩니다."
+msgstr "카드 사이의 순서(의존 관계)가 맞지 않게 됩니다."
+
+#: src/acp/board-command.ts
+msgid "카드가 없습니다."
+msgstr "카드가 없습니다."
+
+#: src/acp/board-command.ts
+msgid "카드는 `#번호`나 카드 id로 가리킵니다. 명령 목록은 `/board`로 봅니다."
+msgstr "카드는 `#번호`나 카드 id로 가리킵니다. 명령 목록은 `/board`로 봅니다."
+
 #: src/kanban/card-approval.ts
 msgid "카드를 자동으로 검토하지 못해서 직접 확인이 필요합니다."
 msgstr "카드를 자동으로 검토하지 못해서 직접 확인이 필요합니다."
+
+#: src/acp/board-command.ts
+msgid "카드의 작업 폴더를 다른 작업이 쓰고 있습니다. 잠시 뒤에 다시 시도해 주십시오."
+msgstr "카드의 작업 폴더를 다른 작업이 쓰고 있습니다. 잠시 뒤에 다시 시도해 주십시오."
+
+#. The board's loop runs the cards
+#: src/acp/board-command.ts
+msgid "칸반 실행 중"
+msgstr "칸반 실행 중"
 
 #. Kind of improvement item: a kanban card failed or was replanned
 #: src/improve/contracts.ts
@@ -568,6 +836,11 @@ msgstr "파일 읽기"
 #: src/acp/tool-view.ts
 msgid "파일 편집"
 msgstr "파일 편집"
+
+#. Kanban card status: waits for a person's decision
+#: src/acp/board-command.ts
+msgid "판단 필요"
+msgstr "판단 필요"
 
 #: src/acp/agent-bridge.ts
 msgid "폴더를 찾을 수 없습니다: {cwd}"

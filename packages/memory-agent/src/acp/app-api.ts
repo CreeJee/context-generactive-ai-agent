@@ -3,6 +3,8 @@ import { type EditorMcpServer, EditorMcpServerView } from "../mcp/contracts.ts";
 import { PermissionMode } from "../projects/contracts.ts";
 import { ApprovalRequester } from "../approvals/relayed-state.ts";
 import type { UserMessageDelivery } from "../sessions/message-delivery.ts";
+import { CardStatus } from "../workflow/card.ts";
+import { type BoardEdit, type BoardIntent, PlanStatus } from "../workflow/contracts.ts";
 
 /** Where the running app is, unless `CONTEXT_AGENT_URL` says otherwise. */
 export const defaultAppUrl = "http://127.0.0.1:5173";
@@ -99,6 +101,33 @@ const QueueSummary = Schema.Struct({
   ),
 });
 const CompactSummary = Schema.Struct({ tokensBefore: Schema.Finite, tokensAfter: Schema.Finite });
+/**
+ * The conversation's Plan as a board: its cards in Plan order, each with its column and whether a
+ * hold or a pending approval keeps it from running. Null `plan` before the Goal has one.
+ */
+const BoardSummary = Schema.Struct({
+  plan: Schema.NullOr(
+    Schema.Struct({ version: Schema.Int, status: PlanStatus, summary: Schema.String }),
+  ),
+  cards: Schema.Array(
+    Schema.Struct({
+      card: Schema.Struct({
+        id: Schema.String,
+        title: Schema.String,
+        description: Schema.String,
+        status: CardStatus,
+        dependsOn: Schema.Array(Schema.String),
+        hold: Schema.optionalKey(Schema.Struct({ at: Schema.String })),
+        approval: Schema.optionalKey(Schema.Struct({ at: Schema.String })),
+      }),
+    }),
+  ),
+});
+export type BoardSummary = typeof BoardSummary.Type;
+/** Whether the conversation's Goal runs as a kanban board, whose loop assigns the cards. */
+const KanbanSummary = Schema.Struct({ active: Schema.Boolean });
+/** A board change saved (`Applied`), or stored as a request for an executing card (`Requested`). */
+const BoardChangeAnswer = Schema.Struct({ _tag: Schema.Literals(["Applied", "Requested"]) });
 /** A change of a conversation's mode (`Move`) or of its Goal's run (`Control`). */
 export type WorkflowChange =
   | { readonly _tag: "Move"; readonly move: "chat" | "goal" | "run" }
@@ -389,6 +418,36 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
         Schema.Unknown,
         `/api/sessions/${encodeURIComponent(sessionId)}`,
         post(JSON.stringify(change)),
+      ),
+
+    /** The conversation's Plan as a board: its cards in Plan order. */
+    board: (sessionId: string) =>
+      request(BoardSummary, `/api/sessions/${encodeURIComponent(sessionId)}/board`),
+
+    /** Whether the conversation's Goal runs as a kanban board now. */
+    kanban: (sessionId: string) =>
+      request(KanbanSummary, `/api/sessions/${encodeURIComponent(sessionId)}/kanban`),
+
+    /**
+     * Adds, edits, moves or cancels a card as a person does on the board. A change to an executing
+     * card is stored as a request the Goal's planner settles (`Requested`).
+     */
+    editBoard: (sessionId: string, edit: BoardEdit) =>
+      request(
+        BoardChangeAnswer,
+        `/api/sessions/${encodeURIComponent(sessionId)}/board`,
+        post(JSON.stringify(edit)),
+      ),
+
+    /**
+     * Carries out what a person means by dragging a card: hold, release, requeue, approve, reorder
+     * or cancel it. The app decides the card's column and refuses what the card's state does not fit.
+     */
+    boardIntent: (sessionId: string, intent: BoardIntent) =>
+      request(
+        BoardChangeAnswer,
+        `/api/sessions/${encodeURIComponent(sessionId)}/kanban`,
+        post(JSON.stringify(intent)),
       ),
 
     /** Shortens what the model reads of the conversation; nothing is deleted from memory. */

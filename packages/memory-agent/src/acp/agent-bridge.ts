@@ -70,6 +70,7 @@ import {
   type ProjectSummary,
 } from "./app-api.ts";
 import * as launch from "./app-launch.ts";
+import { answerBoardCommand } from "./board-command.ts";
 import { changedPath, fileChangeOf, type FileText, proposedDiff, provenDiff } from "./file-diff.ts";
 import { modelOptions, offeredModels, pickedModel } from "./model-options.ts";
 import { toolLocations, toolTitle, toolView } from "./tool-view.ts";
@@ -592,6 +593,10 @@ const commandTexts = {
   execute: { description: msg`Plan을 승인하고 보드를 시작합니다.`, hint: null },
   chat: { description: msg`Goal 모드에서 나와 Chat 모드로 돌아갑니다.`, hint: null },
   compact: { description: msg`모델이 읽는 대화를 줄입니다. 기억은 지우지 않습니다.`, hint: null },
+  board: {
+    description: msg`Goal 보드를 보거나 카드를 보류, 승인, 이동, 추가, 취소합니다. 모델을 부르지 않습니다.`,
+    hint: msg`show, hold, release, requeue, approve, move, add, cancel`,
+  },
 } as const satisfies Record<
   string,
   { readonly description: MessageDescriptor; readonly hint: MessageDescriptor | null }
@@ -1505,6 +1510,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
             ),
           ),
         ),
+      board: (argument) => Effect.map(answerBoardCommand({ api, sessionId, argument }), said),
     };
     const outcome = commands[command.name](command.argument);
     return yield* outcome.pipe(

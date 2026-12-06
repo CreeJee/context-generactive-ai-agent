@@ -19,7 +19,17 @@ import { ModelSelection } from "../../src/providers/contracts.ts";
 import { ProviderRegistry } from "../../src/providers/registry.ts";
 import { QueueEditRequest, QueueRequest } from "../../src/queue/queue-state.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
-import { WorkflowAction, WorkflowMove } from "../../src/workflow/contracts.ts";
+import { KanbanActionRefused, KanbanBoardActions } from "../../src/kanban/board-actions.ts";
+import { Boards } from "../../src/workflow/board.ts";
+import { BoardEditRefused } from "../../src/workflow/board-edit.ts";
+import { BoardAuthor } from "../../src/workflow/card.ts";
+import {
+  BoardEdit,
+  BoardIntent,
+  WorkflowAction,
+  WorkflowMove,
+} from "../../src/workflow/contracts.ts";
+import { Workflows } from "../../src/workflow/workflow.ts";
 import { sdk } from "./agent-env.ts";
 
 const SessionRequest = Schema.Struct({
@@ -109,6 +119,19 @@ const answered = <A, R>(
     ),
   );
 
+/** A board edit refused as the app answers it: the reason is the code. */
+const editRefusals = {
+  BoardEditRefused: ({ reason }: BoardEditRefused) => Effect.fail({ error: reason }),
+  PlanDependenciesRejected: () => Effect.fail({ error: "plan_dependencies_rejected" }),
+  PlanOutcomesRejected: () => Effect.fail({ error: "plan_outcomes_rejected" }),
+};
+
+/** A dragged card's intent refused as the app answers it. */
+const intentRefusals = {
+  ...editRefusals,
+  KanbanActionRefused: ({ reason }: KanbanActionRefused) => Effect.fail({ error: reason }),
+};
+
 const route = Effect.fnUntraced(function* (
   chatApi: (request: Request) => Promise<Response>,
   eventsApi: (request: Request) => Promise<Response>,
@@ -194,7 +217,7 @@ const route = Effect.fnUntraced(function* (
   if (path === "/api/sessions")
     return Response.json(yield* (yield* Sessions).list(url.searchParams.get("project") ?? ""));
   const session =
-    /^\/api\/sessions\/([^/]+)(?:\/(cancel|approvals|model|permission-mode|mcp-servers|compact|queue)(?:\/([^/]+))?)?$/.exec(
+    /^\/api\/sessions\/([^/]+)(?:\/(cancel|approvals|model|permission-mode|mcp-servers|compact|queue|board|kanban)(?:\/([^/]+))?)?$/.exec(
       path,
     );
   if (session === null) return Response.json({ error: "not_found" }, { status: 404 });
@@ -259,6 +282,40 @@ const route = Effect.fnUntraced(function* (
     }
     case "compact":
       return yield* answered(chat.compact(sessionId!));
+    case "board": {
+      // As the app does: a person's change, refused with the reason as the code.
+      if (request.method !== "POST")
+        return yield* answered(Effect.flatMap(Boards, (boards) => boards.view(sessionId!)));
+      const edit = yield* Schema.decodeUnknownEffect(BoardEdit)(yield* body);
+      return yield* answered(
+        Effect.flatMap(Workflows, (workflows) =>
+          workflows.editBoard(sessionId!, edit, BoardAuthor.cases.User.make({})),
+        ).pipe(
+          Effect.catchTags(editRefusals),
+          Effect.tap(() => events.publishSession(sessionId!, "run-state")),
+        ),
+      );
+    }
+    case "kanban": {
+      const actions = yield* KanbanBoardActions;
+      if (request.method !== "POST")
+        return yield* answered(
+          Effect.map(
+            actions.view(sessionId!),
+            Option.match({
+              onNone: () => ({ active: false }),
+              onSome: (board) => ({ active: true, ...board }),
+            }),
+          ),
+        );
+      const intent = yield* Schema.decodeUnknownEffect(BoardIntent)(yield* body);
+      return yield* answered(
+        actions.applyIntent(sessionId!, intent, BoardAuthor.cases.User.make({})).pipe(
+          Effect.catchTags(intentRefusals),
+          Effect.tap(() => events.publishSession(sessionId!, "run-state")),
+        ),
+      );
+    }
     case "queue":
       // A queued message's own path edits it, as the page removes or confirms one.
       if (itemId !== undefined)
@@ -293,7 +350,16 @@ const route = Effect.fnUntraced(function* (
  */
 export const appFetch = Effect.gen(function* () {
   const run = yield* FiberSet.makeRuntimePromise<
-    ActiveProvider | AgentChat | AppEvents | McpServers | Projects | ProviderRegistry | Sessions
+    | ActiveProvider
+    | AgentChat
+    | AppEvents
+    | Boards
+    | KanbanBoardActions
+    | McpServers
+    | Projects
+    | ProviderRegistry
+    | Sessions
+    | Workflows
   >();
   const chatApi = yield* chatApiHandler;
   const eventsApi = yield* eventsHandler;
