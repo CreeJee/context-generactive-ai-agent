@@ -6,6 +6,7 @@ import type {
   SessionNotification,
 } from "@agentclientprotocol/sdk";
 import { Deferred, Effect, Fiber, FileSystem, Option, Schema } from "effect";
+import { identity } from "effect/Function";
 import { expect } from "vite-plus/test";
 import { createAppApi } from "../../src/acp/app-api.ts";
 import { startAcpAgent } from "../../src/acp/agent-bridge.ts";
@@ -52,14 +53,15 @@ const decodeWork = Schema.decodeUnknownOption(WorkReport);
  * answers every permission request with `answerPermission`, once the test gives it when it is a
  * `Deferred`.
  * With `outsidePrompt` it says that it answers them while no prompt is open, as t3code does and Zed
- * does not.
+ * does not. The bridge reaches the app through `through`, which a test may use to hold a request.
  */
 const editor = Effect.fnUntraced(function* (
   answerPermission: "allow" | "reject" | Deferred.Deferred<"allow" | "reject"> = "allow",
   outsidePrompt: boolean = false,
+  through: (fetcher: typeof fetch) => typeof fetch = identity,
 ) {
   yield* current(selectTestModel());
-  const fetcher = yield* appFetch;
+  const fetcher = through(yield* appFetch);
   const streams = linkedStreams();
   const updates: SessionNotification[] = [];
   const work: Array<typeof WorkReport.Type> = [];
@@ -856,6 +858,81 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       ).toEqual(["slow", "hello from the editor"]);
       expect(text()).toContain("Hello from fast-1");
     }),
+  );
+
+  it.effect(
+    "a run that ends while a prompt takes over from its relay reaches the editor in full, once",
+    () =>
+      Effect.gen(function* () {
+        const { project } = yield* TestEnv;
+        const fs = yield* FileSystem.FileSystem;
+        const release = path.join(
+          yield* fs.makeTempDirectoryScoped({ prefix: "relay-handover-" }),
+          "release",
+        );
+        // The editor's runs wait at the app's door, so the page's run can end after the prompt took
+        // the conversation over from the relay and before the prompt's own run starts.
+        const knocked = yield* Deferred.make<void>();
+        const opened = yield* Deferred.make<void>();
+        const holdRuns =
+          (fetcher: typeof fetch): typeof fetch =>
+          (input, init) => {
+            const request = new Request(input, init);
+            return request.method === "POST" && new URL(request.url).pathname.endsWith("/runs")
+              ? runNativeEffect(
+                  Deferred.succeed(knocked, undefined).pipe(Effect.andThen(Deferred.await(opened))),
+                ).then(() => fetcher(request))
+              : fetcher(request);
+          };
+        const { agent, prompt, text, updates, work } = yield* editor("allow", false, holdRuns);
+        // `full` runs the command without asking.
+        const { sessionId } = yield* sdk(() =>
+          agent.request(acp.methods.agent.session.new, {
+            cwd: project.root,
+            mcpServers: [],
+            _meta: { "context-agent": { permissionMode: "full" } },
+          }),
+        );
+        // The page's run stays in its command until the test lets it end.
+        const waiting = `call run_command ${yield* encodeJson({
+          script: `until [ -f '${release}' ]; do sleep 0.1; done`,
+          yieldMs: 30_000,
+        })}`;
+        const answering = yield* Effect.forkChild((yield* openPage(sessionId)).send(waiting));
+        const updated = (status: string) =>
+          updates.filter(
+            (sent) =>
+              sent.update.sessionUpdate === "tool_call_update" && sent.update.status === status,
+          );
+        yield* until(() => updated("in_progress").length === 1, "the relayed command's call");
+        const sent = yield* Effect.forkChild(prompt(sessionId, "hello from the editor"));
+        // The prompt holds the conversation now and its run waits at the door: the page's run ends.
+        yield* Deferred.await(knocked);
+        yield* fs.writeFileString(release, "");
+        yield* Fiber.join(answering);
+        yield* until(
+          current(
+            Effect.map(
+              Effect.flatMap(AgentChat, (chat) => chat.status(sessionId)),
+              (state) => state.running === null,
+            ),
+          ),
+          "the end of the page's run",
+        );
+        yield* Deferred.succeed(opened, undefined);
+        expect((yield* Fiber.join(sent)).stopReason).toBe("end_turn");
+        // The relay handed over: the prompt's answer ends that turn, not an `idle`.
+        expect(work).toEqual([{ sessionId, state: "running" }]);
+        // The rest of the page's run came before the prompt's answer, and nothing came twice.
+        expect(updates.filter((sent) => sent.update.sessionUpdate === "tool_call")).toHaveLength(1);
+        expect(updated("in_progress")).toHaveLength(1);
+        expect(updated("completed")).toHaveLength(1);
+        expect(text().split("run_command said")).toHaveLength(2);
+        expect(text().indexOf("run_command said")).toBeLessThan(
+          text().indexOf("Hello from fast-1"),
+        );
+      }),
+    20_000,
   );
 
   it.effect("a prompt sent while another prompt's run goes steers that run", () =>
