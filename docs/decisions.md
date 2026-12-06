@@ -6840,7 +6840,7 @@
 - 결정 5, 저장소 하나에 잠금 한 벌. 대상 브랜치의 잠금(`advanceTarget`, merge queue의 `runFor`)과 "같은 저장소의 다른 Goal" 비교(`announceMerge`, `crossGoalOverlap`)를 폴더 글자가 아니라 저장소 공통 폴더의 실제 경로로 한다. `CardWorktrees.repositoryKey`가 그 값을 준다. git이 답하지 못하는 폴더(순차 모드)는 폴더 자신이 값이다. 답은 폴더별로 메모리에 기억한다. 보드가 볼 때마다 묻기 때문이다.
 - 결정 6, 카드는 저장소의 어느 checkout에도 쓰지 못한다. `deniedRoots`에 Goal의 폴더와 worktrees base에 더해 `git worktree list`가 주는 다른 checkout을 모두 넣는다. 주 checkout과 다른 thread의 worktree가 든다. base 아래의 worktree(카드 자신의 것, Goal 단위 checkout)는 base가 이미 덮으므로 넣지 않고, 금지 목록은 run 자신의 폴더에는 적용되지 않는다.
 - 그대로 둔 것:
-  - 옮겨 온 대화(`importedFrom`이 있는 것)의 `worktreePath`는 run의 폴더로 쓰지 않는다. 다른 도구가 돌았던 곳의 기록이고, 이 앱이 확인한 폴더가 아니며, 프로젝트가 저장소의 하위 폴더일 때는 worktree의 꼭대기가 적혀 있다. 그 대화를 이어 가면 전처럼 프로젝트 폴더에서 돈다.
+  - 옮겨 온 대화(`importedFrom`이 있는 것)의 `worktreePath`는 다른 도구가 돌았던 곳의 기록이고, 적힐 때 확인된 것이 아니다. 그래서 run이 시작할 때마다 새 대화를 만들 때와 같은 검사로 git에 묻는다. 프로젝트 저장소의 다른 checkout에서 프로젝트가 있는 자리가 맞으면 그 폴더에서 돌고, 아니면(지워졌거나, 다른 저장소거나, 하위 폴더 프로젝트인데 worktree의 꼭대기가 적혀 있으면) 프로젝트 폴더에서 돈다. 사용자 결정(2026-12-06): t3code의 시작 화면 가져오기와 같게 한다. t3code는 가져온 대화를 그것이 돌던 worktree에서 이어 간다. 처음에는 확인되지 않은 기록이라 쓰지 않기로 했었다.
   - MCP 서버와 외부 에이전트의 연결은 프로젝트 id로 묶여 있다. 주 checkout의 대화와 worktree의 대화가 같은 연결을 쓰고, stdio 서버의 작업 폴더는 먼저 연 쪽의 폴더다. 카드도 전부터 그랬다.
   - 카드의 작업 규칙(`cardRules`)은 프로젝트 폴더의 `.agents/workflow-rules.json`을 읽는다. 채팅 run은 대화의 폴더의 것을 읽는다.
   - ACP 브리지는 고치지 않았다. 브리지가 thread의 폴더를 `worktreePath`로 넘기는 일이 남았다.

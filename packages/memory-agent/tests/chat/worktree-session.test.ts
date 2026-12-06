@@ -1,7 +1,7 @@
 import { Effect, FileSystem, HashMap, Option, Path, Schema } from "effect";
 import { expect } from "vite-plus/test";
 import type { StoredMessage } from "../../src/chat-store/schema.ts";
-import { projectForRun, projectUnder } from "../../src/index.ts";
+import { projectUnder } from "../../src/index.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import { git } from "../../src/testing/kanban.ts";
 import type { ScriptedResponder, ScriptedTurn } from "../../src/testing/scripted-model.ts";
@@ -176,20 +176,31 @@ testAgent({ testProvider: { responder } })("a conversation in a worktree", (it) 
     { timeout: 30_000 },
   );
 
-  it.effect("runs in the project's folder once the worktree is gone, and for a migrated one", () =>
-    Effect.gen(function* () {
-      const { root, folder } = yield* worktree("gone");
-      const { project } = yield* TestEnv;
-      const session = yield* create(folder);
-      expect((yield* projectForRun(project, session)).root).toBe(folder);
-      // Another tool's record of where it ran is not a folder this app checked.
-      const migrated = { ...session, importedFrom: "claude-code" };
-      expect(projectUnder(project, migrated).root).toBe(root);
-      expect((yield* projectForRun(project, migrated)).root).toBe(root);
+  it.effect(
+    "runs in the project's folder once the worktree is gone; a migrated one runs in its worktree",
+    () =>
+      Effect.gen(function* () {
+        const { root, folder } = yield* worktree("gone");
+        const { project } = yield* TestEnv;
+        const session = yield* create(folder);
+        const sessions = yield* Sessions;
+        expect((yield* sessions.projectForRun(project, session)).root).toBe(folder);
+        // Another tool's record of where it ran is checked with git at each run, not trusted as
+        // written: a worktree of the project's repository is where the conversation goes on.
+        const migrated = { ...session, importedFrom: "claude-code" };
+        expect(projectUnder(project, migrated).root).toBe(root);
+        expect((yield* sessions.projectForRun(project, migrated)).root).toBe(folder);
+        const elsewhere = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({
+          prefix: "not-a-checkout-",
+        });
+        expect(
+          (yield* sessions.projectForRun(project, { ...migrated, worktreePath: elsewhere })).root,
+        ).toBe(root);
 
-      yield* git(root, "worktree", "remove", "--force", folder);
-      expect((yield* projectForRun(project, session)).root).toBe(root);
-      expect(Option.fromNullishOr(session.worktreePath)).toEqual(Option.some(folder));
-    }),
+        yield* git(root, "worktree", "remove", "--force", folder);
+        expect((yield* sessions.projectForRun(project, session)).root).toBe(root);
+        expect((yield* sessions.projectForRun(project, migrated)).root).toBe(root);
+        expect(Option.fromNullishOr(session.worktreePath)).toEqual(Option.some(folder));
+      }),
   );
 });

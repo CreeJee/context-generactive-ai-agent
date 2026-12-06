@@ -83,7 +83,6 @@ import { ProjectTerms } from "../projects/terms.ts";
 import { userAnswersEveryCall } from "../projects/contracts.ts";
 import { Projects, type Project } from "../projects/projects.ts";
 import { projectUnder } from "../sessions/contracts.ts";
-import { projectForRun } from "../sessions/run-project.ts";
 import { type GateBinding, PermissionGate } from "../permissions/gate.ts";
 import { WorkCheckpoints } from "../checkpoints/work-checkpoints.ts";
 import { Sessions } from "../sessions/sessions.ts";
@@ -1871,9 +1870,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         // Sessions reference projects by foreign key, so a missing project is a broken store.
         // The run works under the conversation's own permission mode when it has one, and in the
         // conversation's own folder when it has one (a worktree of the project's repository).
-        const project = yield* projectForRun(yield* projects.get(projectId), session).pipe(
-          Effect.provideContext(workflowRuleContext),
-        );
+        const project = yield* sessions.projectForRun(yield* projects.get(projectId), session);
         const reportSource = Option.getOrNull(yield* withSql(reportBinding(sessionId, projectId)));
         // A reporting conversation is always local, using the user's selected model. An external
         // agent or its full project toolset must never be used to inspect the source session.
@@ -3739,9 +3736,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
     const selection = yield* sessionModel(sessionId);
     if (session.archivedAt !== null || session.agent !== null || !isTruthy(selection))
       return Option.none<SubagentBinding>();
-    const project = yield* projectForRun(yield* projects.get(session.projectId), session).pipe(
-      Effect.provideContext(workflowRuleContext),
-    );
+    const project = yield* sessions.projectForRun(yield* projects.get(session.projectId), session);
     const reportSource = Option.getOrNull(yield* withSql(reportBinding(sessionId, project.id)));
     // Aborted only as the service shuts down; a cancel of the conversation stops its children.
     const cancellation = yield* cancellations.allocate(serviceShutdown);
