@@ -15,8 +15,8 @@ import {
   Struct,
   Deferred,
 } from "effect";
-import { Base64 } from "effect/encoding";
-import { SecureRandom } from "effect/crypto";
+import { Base64, Hex } from "effect/encoding";
+import { Digest, SecureRandom } from "effect/crypto";
 import { FetchHttpClient } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
 import { optionalProperty } from "../optional-property.ts";
@@ -64,6 +64,7 @@ import {
   type ProjectSummary,
 } from "./app-api.ts";
 import * as launch from "./app-launch.ts";
+import { changedPath, fileChangeOf, type FileText, proposedDiff, provenDiff } from "./file-diff.ts";
 import { toolLocations, toolTitle, toolView } from "./tool-view.ts";
 import type { MessageDescriptor } from "@lingui/core";
 import { msg } from "@lingui/core/runtime-macro";
@@ -88,11 +89,17 @@ const relayPollMs = 1_500;
 const idleRecheckMs = 300;
 /** Longest tool output passed to the editor. */
 const maxToolOutput = 4_000;
+/** Largest file whose change the editor is shown as a diff of the whole file. */
+const maxDiffFileBytes = 1024 * 1024;
 
-/** A tool call the model is still writing: its tool, and the arguments streamed so far. */
+/**
+ * A tool call the model is still writing: its tool, and the arguments streamed so far. A call that
+ * changes a file also keeps the file as read once its arguments were complete.
+ */
 interface StreamedCall {
   readonly name: string;
   readonly args: string;
+  readonly before: Option.Option<FileText>;
 }
 
 interface PromptTurn {
@@ -680,6 +687,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
   const { api } = options;
   const redactor = yield* SecretRedactor;
   const crypto = yield* SecureRandom.SecureRandom;
+  const digest = yield* Digest.Digest;
   const fileSystem = yield* FileSystem.FileSystem;
   const editorError = toEditorError(redactor);
   const sessions = yield* Ref.make(HashMap.empty<string, BridgeSession>());
@@ -692,6 +700,38 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
     );
   const callOf = (turn: PromptTurn, toolCallId: string) =>
     Effect.map(Ref.get(turn.calls), HashMap.get(toolCallId));
+
+  /** The file a call changes, inside the folder the conversation runs in. */
+  const changeIn = (session: BridgeSession, name: string, argumentsJson: string) =>
+    Option.flatMap(fileChangeOf(name, argumentsJson), (change) =>
+      Option.map(changedPath(change, session.root), (path) => ({ change, path })),
+    );
+
+  /**
+   * A file as the model reads it, with secrets hidden, when it is UTF-8 text small enough to show
+   * whole; none for anything else, a missing file included.
+   */
+  const fileText = (absolute: string): Effect.Effect<Option.Option<FileText>> =>
+    Effect.gen(function* () {
+      const info = yield* fileSystem.stat(absolute);
+      if (info.type !== "File" || Number(info.size) > maxDiffFileBytes)
+        return Option.none<FileText>();
+      const bytes = yield* fileSystem.readFile(absolute);
+      const text = yield* Effect.try({
+        try: () => new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes),
+        catch: () => new Cause.UnknownError(undefined, "not UTF-8 text"),
+      });
+      const sha256 = Hex.encode(yield* digest.digest(Digest.sha256, bytes));
+      const shown = yield* redactor.redactText(text);
+      return Option.some({ text: shown.text, sha256 });
+    }).pipe(Effect.orElseSucceed(() => Option.none<FileText>()));
+
+  /** A diff as the content of a tool call. */
+  const diffContent = (diff: Option.Option<acp.Diff>): Array<ToolCallContent> | undefined =>
+    Option.match(diff, {
+      onNone: () => undefined,
+      onSome: (shown) => [{ type: "diff", ...shown }],
+    });
 
   /** Streams the app's run events to the editor as session updates. */
   const forward = (session: BridgeSession, turn: PromptTurn) =>
@@ -707,7 +747,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
           const view = toolView(toolCallName);
           return Ref.update(
             turn.calls,
-            HashMap.set(toolCallId, { name: toolCallName, args: "" }),
+            HashMap.set(toolCallId, { name: toolCallName, args: "", before: Option.none() }),
           ).pipe(
             Effect.andThen(
               notify(turn, session.id, {
@@ -725,12 +765,27 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
             HashMap.modify(calls, toolCallId, (call) => ({ ...call, args: call.args + delta })),
           ),
         TOOL_CALL_END: ({ toolCallId }) =>
-          Effect.flatMap(callOf(turn, toolCallId), (call) => {
+          Effect.gen(function* () {
+            const call = yield* callOf(turn, toolCallId);
             const args = Option.match(call, {
               onNone: () => "",
               onSome: (started) => started.args,
             });
-            return notify(turn, session.id, {
+            const changed = Option.flatMap(call, ({ name }) => changeIn(session, name, args));
+            // Read now, before the tool may have run: a change of an existing file is shown from
+            // this read once it proves to be the file the change started from.
+            const before = Option.flatten(
+              yield* Effect.transposeOption(Option.map(changed, ({ path }) => fileText(path))),
+            );
+            yield* Ref.update(turn.calls, (calls) =>
+              HashMap.modify(calls, toolCallId, (started) => ({ ...started, before })),
+            );
+            const content = diffContent(
+              Option.flatMap(changed, ({ change, path }) =>
+                provenDiff({ change, path, before, after: Option.none() }),
+              ),
+            );
+            yield* notify(turn, session.id, {
               sessionUpdate: "tool_call_update",
               toolCallId,
               status: "in_progress",
@@ -741,14 +796,31 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
               }),
               locations: toolLocations(args, session.root),
               rawInput: args,
+              ...optionalProperty("content", content),
             });
           }),
         TOOL_CALL_RESULT: ({ toolCallId, content }) =>
-          notify(turn, session.id, {
-            sessionUpdate: "tool_call_update",
-            toolCallId,
-            status: toolFailed(content) ? "failed" : "completed",
-            content: [{ type: "content", content: { type: "text", text: cut(content) } }],
+          Effect.gen(function* () {
+            const failed = toolFailed(content);
+            const call = Option.filter(yield* callOf(turn, toolCallId), () => !failed);
+            // A file the call changed shows as the change it made, read back from the file now.
+            const diff = yield* Effect.transposeOption(
+              Option.flatMap(call, ({ name, args, before }) =>
+                Option.map(changeIn(session, name, args), ({ change, path }) =>
+                  Effect.map(fileText(path), (after) =>
+                    provenDiff({ change, path, before, after }),
+                  ),
+                ),
+              ),
+            );
+            yield* notify(turn, session.id, {
+              sessionUpdate: "tool_call_update",
+              toolCallId,
+              status: failed ? "failed" : "completed",
+              content: diffContent(Option.flatten(diff)) ?? [
+                { type: "content", content: { type: "text", text: cut(content) } },
+              ],
+            });
           }),
         // What the model thought before it answered, shown apart from the answer.
         REASONING_MESSAGE_CONTENT: ({ delta, messageId }) =>
@@ -857,7 +929,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
           onSome: ({ runId, pending }) =>
             Effect.forEach(pending, (interrupt) =>
               Effect.map(
-                askEditor(turn, session.id, askedCall(interrupt)),
+                askEditor(turn, session, askedCall(interrupt)),
                 (approved): ResumeEntry => ({
                   interruptId: interrupt.id,
                   status: "resolved",
@@ -1229,23 +1301,34 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
   // Promise/async-iterator boundary for the native SDK caller; domain Effects run in the caller runtime.
   const askEditor = Effect.fn("AcpAgent.askEditor")(function* (
     turn: PromptTurn,
-    sessionId: string,
+    session: BridgeSession,
     call: AskedCall,
   ) {
     const view = toolView(call.toolName);
     const detail = approvalDetail(call);
-    const shown: Array<ToolCallContent> | undefined =
-      detail === "" ? undefined : [{ type: "content", content: { type: "text", text: detail } }];
+    // The conversation's own change of a file shows as a diff. The run waits for the answer, so
+    // the file read now is the one the change starts from.
+    const changed = isTruthy(call.requester)
+      ? Option.none()
+      : changeIn(session, call.toolName, call.argumentsJson);
+    const diff = yield* Effect.transposeOption(
+      Option.map(changed, ({ change, path }) =>
+        Effect.map(fileText(path), (current) => proposedDiff({ change, path, current })),
+      ),
+    );
+    const said: ReadonlyArray<ToolCallContent> =
+      detail === "" ? [] : [{ type: "content", content: { type: "text", text: detail } }];
+    const shown = [...(diffContent(Option.flatten(diff)) ?? []), ...said];
     const response: RequestPermissionResponse = yield* nativePromise(() =>
       turn.client.request(acp.methods.client.session.requestPermission, {
-        sessionId,
+        sessionId: session.id,
         toolCall: {
           toolCallId: call.toolCallId,
           title: isTruthy(call.requester) ? `${call.requester}: ${view.title}` : view.title,
           kind: view.kind,
           status: "pending",
           rawInput: call.argumentsJson,
-          ...optionalProperty("content", shown),
+          ...optionalProperty("content", shown.length === 0 ? undefined : shown),
         },
         options: [
           {
@@ -1282,7 +1365,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
       yield* Effect.forEach(
         approvals,
         (approval) =>
-          askEditor(turn, session.id, {
+          askEditor(turn, session, {
             toolCallId: approval.id,
             toolName: approval.toolName,
             argumentsJson: approval.argumentsJson,

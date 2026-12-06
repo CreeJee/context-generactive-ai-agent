@@ -2,7 +2,7 @@
 
 ## Overview
 
-`packages/memory-agent/src/acp`는 Zed 같은 에디터에 ACP(Agent Client Protocol) 에이전트로 붙는 브리지다. 브리지는 저장소를 갖지 않는다. 실행 중인 앱 프로세스의 HTTP API(`createAppApi`)와 `ChatApi`를 불러 세션, 실행, 승인을 다룬다. 그래서 에디터에서 시작한 세션은 웹 페이지의 세션과 같다. `startAcpAgent`는 `packages/memory-agent/bin/context-agent-acp.ts`와 `apps/agent/server/main.ts`에서 호출된다. `tool-view.ts`는 도구 호출을 에디터용 제목, ACP `ToolKind`, 경로로 바꾼다. `web-streams.ts`는 Effect Stream/Sink를 SDK용 Web stream으로 잇는다.
+`packages/memory-agent/src/acp`는 Zed 같은 에디터에 ACP(Agent Client Protocol) 에이전트로 붙는 브리지다. 브리지는 저장소를 갖지 않는다. 실행 중인 앱 프로세스의 HTTP API(`createAppApi`)와 `ChatApi`를 불러 세션, 실행, 승인을 다룬다. 그래서 에디터에서 시작한 세션은 웹 페이지의 세션과 같다. `startAcpAgent`는 `packages/memory-agent/bin/context-agent-acp.ts`와 `apps/agent/server/main.ts`에서 호출된다. `tool-view.ts`는 도구 호출을 에디터용 제목, ACP `ToolKind`, 경로로 바꾼다. `file-diff.ts`는 파일을 바꾸는 도구 호출을 ACP `diff`(파일 전체의 전과 후)로 바꾼다. `web-streams.ts`는 Effect Stream/Sink를 SDK용 Web stream으로 잇는다.
 
 ## Interface
 
@@ -20,6 +20,11 @@
 - `toolDetail` — 인자 JSON의 `path`·`command`·`query`·`task` 중 첫 값을 80자 제한(77자 + `…`)으로 돌려준다. 없으면 `null`
 - `toolTitle` — dual `(name, argumentsJson)`. 에디터에 보일 도구 호출 제목이다. `run_skill`은 도구 제목 뒤에 ` · <스킬 이름>`을 붙이고, 그 밖의 도구는 `toolDetail`, 없으면 도구 제목을 쓴다
 - `toolLocations` — dual `(argumentsJson, projectRoot)`. `path` 인자를 `path.resolve`로 절대 경로 `[{ path }]`로 바꾼다
+- `FileChange` — 파일을 바꾸는 도구(`fileChangeToolNames`: `write_file`, `edit_file`, `delete_file`)와 그 인자의 TaggedUnion. `fileChangeOf`(dual `(name, argumentsJson)`)가 만든다
+- `changedPath` — dual `(change, root)`. 바뀌는 파일의 절대 경로. 대화의 폴더 밖 파일이면 없다
+- `FileText` — 모델이 읽는 모양의 파일: 비밀을 가린 글과 바이트의 sha256
+- `proposedDiff` — `{change, path, current}`. 실행 전 바뀔 모습. `current`는 바뀜이 시작할 파일이다(승인을 기다리는 동안 읽은 파일)
+- `provenDiff` — `{change, path, before, after}`. 읽은 파일이 증명하는 만큼의 diff. 새 파일은 `oldText: null`, 지운 파일은 `newText: ""`. 읽은 파일은 sha256이 `expectedSha256`과 같거나, 그 파일에 편집을 적용한 결과가 지금 파일과 같을 때만 쓴다. 그렇지 않은 편집은 지금 파일에서 새 글이 한 번만 나올 때 되돌려 읽는다. 어느 것도 안 되면 없다
 - 문구 — Lingui 런타임 매크로 메시지(`msg`)로 쓰는 곳에 두고 `src/i18n.ts`로 푼다. `src/locales/ko.po`로 추출되고 `lint/wording`가 검사한다
 - `SdkStreams` — `Context.Service`(`memory-agent/acp/web-streams/SdkStreams`). `{readable, writable}` Web stream을 갖고, `SdkStreams.layer({input, output, closeOutput})`로 만든다
 - 하위 디렉터리: 없음
@@ -45,6 +50,8 @@
 - `request`는 호출자 `init.signal`과 소유 fiber의 `Effect.abortSignal`을 `AbortSignal.any`로 합치고, `Effect.scoped`로 실행한다. fiber를 중단하면 fetch도 취소된다
 - session update 알림(`client.notify`)은 기다리지 않는다. 실행은 알림 전송을 기다리지 않는다(주석)
 - 에디터로 보내는 도구 출력은 `maxToolOutput = 4_000`자에서 자른다
+- 파일을 바꾸는 도구 호출(`write_file`, `edit_file`, `delete_file`)은 인자가 다 오면(`in_progress`) 바뀔 모습을, 성공하면(`completed`) 바뀐 모습을 ACP `diff`로 보낸다. `path`는 절대 경로이고 `oldText`와 `newText`는 파일 전체다. 그래야 t3code가 hunk에 맞는 줄 번호를 붙인다(t3code는 v1 diff의 조각을 1번 줄부터 센다). 성공한 호출에는 결과 글 대신 diff만 싣는다. 증명되지 않는 diff는 보내지 않고 결과 글을 보낸다(`provenDiff`)
+- diff에 쓰는 파일은 대화의 폴더 안, 1 MiB 이하, UTF-8 글만 읽는다. 글은 모델이 읽는 것과 같게 `SecretRedactor.redactText`로 비밀을 가린 뒤 보낸다. 승인 요청에는 지금 파일로 만든 diff를 글 블록 앞에 싣는다(대화 자신의 호출만. 서브에이전트와 외부 에이전트의 호출에는 싣지 않는다)
 - `tool-view.ts` 표에서 예전 도구 이름 `run_shell`, `save_shell_skill`, `message_subagent`를 지우지 않는다. 기록된 과거 호출을 다시 보여 줄 때 쓰인다(주석)
 - `SdkStreams`의 `write`는 Effect sink의 backpressure를 기다린다. `close`와 `abort`는 모두 `closeOutput`을 실행한다. Web stream reader/writer는 ACP SDK가 갖는다
 - `askedCall`은 `Match.discriminatorsExhaustive("reason")`으로 `tool_call`과 `permission_review`를 모두 다룬다. 새 interrupt reason을 추가하면 이 매치를 갱신해야 한다
@@ -54,6 +61,7 @@
 - 네트워크: `fetch`로 앱 HTTP API를 부른다. 경로는 `GET /api/auth`, `GET /api/projects`, `POST /api/sessions`, `POST /api/sessions/:id/mcp-servers`, `GET /api/sessions/:id`, `POST /api/sessions/:id/cancel`, `GET /api/sessions/:id/approvals`, `POST /api/sessions/:id/approvals/:approvalId`
 - 네트워크: `agent-bridge.ts`는 `FetchHttpClient`, `HttpApiClient`, `ChatApi`를 import해 앱 chat API에 run, resume, 메시지 페이지를 요청한다
 - ACP 연결: `turn.client.notify(acp.methods.client.session.update, …)`로 에디터에 session update를 보낸다. 에디터에 권한 요청(`RequestPermissionResponse`)도 한다
+- 파일 시스템: 파일을 바꾸는 도구 호출의 대상 파일을 인자가 다 왔을 때, 결과가 왔을 때, 승인을 물을 때 읽는다(`stat`, `readFile`, `Digest`로 sha256). 쓰지는 않는다
 - 승인 요청(`askEditor`)은 제목과 `rawInput` 말고도 `toolCall.content`에 글 블록 하나를 싣는다(`approvalDetail`). 차례로: `run_command`와 `save_code_skill`의 sh 프로그램이면 스크립트 본문, 그 스크립트가 사용자 권한으로 돌며 프로젝트 밖의 파일과 네트워크에도 닿을 수 있다는 안내, 권한 검토가 물은 것이면 "묻는 이유: …". 실을 것이 없으면 `content`를 보내지 않는다
 - 타이머/fiber: prompt 중에는 서브에이전트·외부 에이전트 승인을 1.5초 주기(`relayPollMs`)로 확인한다
 - 메모리 상태: `Ref<HashMap<string, BridgeSession>>`에 세션 목록을 둔다. turn마다 `args`, `cancelled`, `failure` Ref가 있다

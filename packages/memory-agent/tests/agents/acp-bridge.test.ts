@@ -187,6 +187,8 @@ const savePlan = `call update_plan ${JSON.stringify({
   status: "draft",
 })}`;
 const writeTwice = `call write_file ${JSON.stringify({ path: "twice.txt", content: "once\n" })}`;
+const editDiffed = `call edit_file ${JSON.stringify({ path: "diffed.txt", oldText: "b", newText: "B" })}`;
+const writeCreated = `call write_file ${JSON.stringify({ path: "created.txt", content: "new\n" })}`;
 
 // Approval IDs come from tool-call IDs, which are global, so the model scopes them per session.
 testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent bridge", (it) => {
@@ -711,6 +713,36 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
           : [],
       );
       expect(statuses).toEqual(["completed", "failed"]);
+    }),
+  );
+
+  it.effect("a file the model changes shows as a diff of the whole file", () =>
+    Effect.gen(function* () {
+      const { project } = yield* TestEnv;
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.realPath(project.root);
+      yield* fs.writeFileString(path.join(root, "diffed.txt"), "a\nb\nc\n");
+      const { newSession, prompt, updates } = yield* editor();
+      const sessionId = yield* newSession;
+      yield* prompt(sessionId, editDiffed);
+      yield* prompt(sessionId, writeCreated);
+      const done = updates.flatMap((sent) =>
+        sent.update.sessionUpdate === "tool_call_update" && sent.update.status === "completed"
+          ? [sent.update.content]
+          : [],
+      );
+      // An editor places the change by the whole file; the result's own text is not shown.
+      expect(done).toEqual([
+        [
+          {
+            type: "diff",
+            path: path.join(root, "diffed.txt"),
+            oldText: "a\nb\nc\n",
+            newText: "a\nB\nc\n",
+          },
+        ],
+        [{ type: "diff", path: path.join(root, "created.txt"), oldText: null, newText: "new\n" }],
+      ]);
     }),
   );
 
