@@ -5,10 +5,11 @@ import type {
   NewSessionRequest,
   SessionNotification,
 } from "@agentclientprotocol/sdk";
-import { Effect, Fiber, FileSystem, Option, Schema } from "effect";
+import { Deferred, Effect, Fiber, FileSystem, Option, Schema } from "effect";
 import { expect } from "vite-plus/test";
 import { createAppApi } from "../../src/acp/app-api.ts";
 import { startAcpAgent } from "../../src/acp/agent-bridge.ts";
+import { runNativeEffect } from "../../src/runtime/native-effect.ts";
 import { AgentChat } from "../../src/agent/chat.ts";
 import { AppEvents } from "../../src/events/app-events.ts";
 import { McpServers } from "../../src/mcp/servers.ts";
@@ -48,9 +49,15 @@ const decodeWork = Schema.decodeUnknownOption(WorkReport);
 
 /**
  * An editor connected over ACP to the bridge, which serves it from the open agent. The editor
- * answers every permission request with `answerPermission`.
+ * answers every permission request with `answerPermission`, once the test gives it when it is a
+ * `Deferred`.
+ * With `outsidePrompt` it says that it answers them while no prompt is open, as t3code does and Zed
+ * does not.
  */
-const editor = Effect.fnUntraced(function* (answerPermission: "allow" | "reject" = "allow") {
+const editor = Effect.fnUntraced(function* (
+  answerPermission: "allow" | "reject" | Deferred.Deferred<"allow" | "reject"> = "allow",
+  outsidePrompt: boolean = false,
+) {
   yield* current(selectTestModel());
   const fetcher = yield* appFetch;
   const streams = linkedStreams();
@@ -83,7 +90,11 @@ const editor = Effect.fnUntraced(function* (answerPermission: "allow" | "reject"
                   : [],
               ),
             );
-            return { outcome: { outcome: "selected", optionId: answerPermission } };
+            return runNativeEffect(
+              Deferred.isDeferred<"allow" | "reject", never>(answerPermission)
+                ? Deferred.await(answerPermission)
+                : Effect.succeed(answerPermission),
+            ).then((optionId) => ({ outcome: { outcome: "selected" as const, optionId } }));
           })
           .connect(streams.client);
         return { agent: client.agent, close: () => (client.close(), bridge.close()) };
@@ -95,7 +106,9 @@ const editor = Effect.fnUntraced(function* (answerPermission: "allow" | "reject"
   const initialized = yield* sdk(() =>
     agent.request(acp.methods.agent.initialize, {
       protocolVersion: acp.PROTOCOL_VERSION,
-      clientCapabilities: {},
+      clientCapabilities: outsidePrompt
+        ? { _meta: { "context-agent": { answersPermissionOutsidePrompt: true } } }
+        : {},
     }),
   );
   const { project } = yield* TestEnv;
@@ -729,6 +742,93 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       // A prompt's runs end with the prompt's answer; nothing is reported for them.
       yield* prompt(sessionId, "hello from the editor");
       expect(work).toHaveLength(4);
+    }),
+  );
+
+  it.effect(
+    "a run the app started asks its approvals of an editor that answers them outside a prompt",
+    () =>
+      Effect.gen(function* () {
+        const allowed = yield* editor("allow", true);
+        const sessionId = yield* allowed.newSession;
+        const page = yield* openPage(sessionId);
+        yield* page.send("shell: printf from-page $1");
+        expect(page.pending()).toHaveLength(1);
+        // The run goes on once the editor allowed the call, and its turn ends with the run.
+        yield* until(() => allowed.work.length === 2, "the end of the resumed run");
+        expect(allowed.permissions).toEqual(["코드 스킬 저장"]);
+        expect(allowed.text()).toContain("Shell said");
+        expect(allowed.work).toEqual(["running", "idle"].map((state) => ({ sessionId, state })));
+        expect((yield* openPage(sessionId)).opened.interrupts).toBeNull();
+
+        // A declined call leaves nothing waiting; the model goes on without it.
+        const rejected = yield* editor("reject", true);
+        const declinedId = yield* rejected.newSession;
+        yield* (yield* openPage(declinedId)).send("shell: printf never $1");
+        yield* until(() => rejected.work.length === 2, "the end of the declined run");
+        expect(rejected.permissions).toEqual(["코드 스킬 저장"]);
+        expect(rejected.text()).toContain("User declined tool execution");
+        expect((yield* openPage(declinedId)).opened.interrupts).toBeNull();
+        expect((yield* rejected.prompt(declinedId, "hello after the decline")).stopReason).toBe(
+          "end_turn",
+        );
+        expect(rejected.permissions).toHaveLength(1);
+      }),
+  );
+
+  it.effect("a prompt sent while a run the app started waits for approval asks it first", () =>
+    Effect.gen(function* () {
+      // An editor that takes approvals only inside a prompt, as Zed.
+      const { newSession, prompt, permissions, text, work } = yield* editor("allow");
+      const sessionId = yield* newSession;
+      // A Goal's run that waits for an approval keeps every new turn out.
+      yield* prompt(sessionId, `/goal ${saveGoal}`);
+      const page = yield* openPage(sessionId);
+      yield* page.send("shell: printf from-page $1");
+      expect(page.pending()).toHaveLength(1);
+      yield* until(() => work.length === 2, "the page's run in the editor");
+      expect(permissions).toEqual([]);
+      // The prompt asks about the waiting call, the run goes on, and then the message is sent.
+      expect((yield* prompt(sessionId, "hello after the approval")).stopReason).toBe("end_turn");
+      expect(permissions).toEqual(["코드 스킬 저장"]);
+      expect(text()).toContain("Shell said");
+      expect(
+        (yield* (yield* Nodes).session(sessionId))
+          .filter((node) => node.kind === "user")
+          .map((node) => node.text)
+          .slice(-2),
+      ).toEqual(["shell: printf from-page $1", "hello after the approval"]);
+    }),
+  );
+
+  it.effect("a prompt sent while a relayed run's approval is asked waits for its answer", () =>
+    Effect.gen(function* () {
+      const answer = yield* Deferred.make<"allow" | "reject">();
+      const { newSession, prompt, permissions } = yield* editor(answer, true);
+      const sessionId = yield* newSession;
+      yield* prompt(sessionId, `/goal ${saveGoal}`);
+      yield* (yield* openPage(sessionId)).send("shell: printf from-page $1");
+      yield* until(() => permissions.length === 1, "the question of the relayed run");
+      // t3code declines the approvals it shows when the user sends a message instead.
+      const sent = yield* Effect.forkChild(prompt(sessionId, "hello instead"));
+      yield* Effect.sleep("300 millis");
+      yield* Deferred.succeed(answer, "reject");
+      expect((yield* Fiber.join(sent)).stopReason).toBe("end_turn");
+      // The answer reached the run: nothing is asked twice, and the message went in after it.
+      expect(permissions).toHaveLength(1);
+      const { opened } = yield* openPage(sessionId);
+      expect(opened.interrupts).toBeNull();
+      expect(
+        opened.messages.flatMap((message) =>
+          message.parts.flatMap((part) => (part.type === "tool-result" ? [part.content] : [])),
+        ),
+      ).toContainEqual(expect.stringContaining("User declined tool execution"));
+      expect(
+        (yield* (yield* Nodes).session(sessionId))
+          .filter((node) => node.kind === "user")
+          .map((node) => node.text)
+          .slice(-2),
+      ).toEqual(["shell: printf from-page $1", "hello instead"]);
     }),
   );
 

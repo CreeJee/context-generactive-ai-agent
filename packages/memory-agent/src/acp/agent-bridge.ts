@@ -131,6 +131,17 @@ const changeReconnectMs = 5_000;
 const workNotification = "_context-agent/work";
 
 /**
+ * What a client says at initialize when it answers `session/request_permission` while none of its
+ * prompts is open: `clientCapabilities._meta["context-agent"].answersPermissionOutsidePrompt`.
+ * Only then does the bridge ask about the approvals a run it relays outside a prompt stops for.
+ * Zed, for one, takes a permission request only inside a prompt.
+ */
+const PermissionOutsidePrompt = Schema.Struct({
+  "context-agent": Schema.Struct({ answersPermissionOutsidePrompt: Schema.Literal(true) }),
+});
+const decodePermissionOutsidePrompt = Schema.decodeUnknownOption(PermissionOutsidePrompt);
+
+/**
  * A tool call the model is still writing: its tool, and the arguments streamed so far. A call that
  * changes a file also keeps the file as read once its arguments were complete.
  */
@@ -801,6 +812,8 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
   const digest = yield* Digest.Digest;
   const fileSystem = yield* FileSystem.FileSystem;
   const editorError = toEditorError(redactor);
+  /** Whether the editor said at initialize that it answers approvals outside a prompt. */
+  const asksOutsidePrompt = yield* Ref.make(false);
   const sessions = yield* Ref.make(HashMap.empty<string, BridgeSession>());
   const sessionOf = (sessionId: string) => Effect.map(Ref.get(sessions), HashMap.get(sessionId));
 
@@ -1095,19 +1108,35 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
       Stream.runLast,
     );
 
-  /** Starts one run of a turn and forwards its events; the approvals it ends waiting for. */
-  const runOnce = Effect.fn("AcpAgent.runOnce")(
-    function* (session: BridgeSession, turn: PromptTurn, input: Omit<RunInput, "runId">) {
+  /** Starts one run of the conversation: its id, and its events, none of them read yet. */
+  const startRun = Effect.fn("AcpAgent.startRun")(
+    function* (session: BridgeSession, input: Omit<RunInput, "runId">) {
       const runId = yield* crypto.uuidV7();
       const events = yield* chat.run({
         params: { session: session.id },
         payload: { runId, ...input },
       });
-      return yield* relayed(session, turn, runId, events);
+      return { runId, events };
     },
     withAppFetch,
     Effect.mapError(appFailure),
   );
+
+  /** Forwards the events of a run just started; the approvals it ends waiting for. */
+  const relayStarted = (
+    session: BridgeSession,
+    turn: PromptTurn,
+    { runId, events }: Effect.Success<ReturnType<typeof startRun>>,
+  ) => relayed(session, turn, runId, events).pipe(Effect.mapError(appFailure));
+
+  /** Starts one run of a turn and forwards its events; the approvals it ends waiting for. */
+  const runOnce = Effect.fn("AcpAgent.runOnce")(function* (
+    session: BridgeSession,
+    turn: PromptTurn,
+    input: Omit<RunInput, "runId">,
+  ) {
+    return yield* relayStarted(session, turn, yield* startRun(session, input));
+  });
 
   /**
    * Follows a run the bridge did not start (the board called the planner, a notification woke the
@@ -1133,7 +1162,11 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
 
   /**
    * Asks the editor about every approval the run waits for, one at a time, and answers them with
-   * the run that resumes it, until a run ends without waiting or the turn is cancelled.
+   * the run that resumes it, until a run ends without waiting or the turn is cancelled. A turn
+   * stopped while it asks leaves the run waiting: the user asked for no more of it, and the next
+   * prompt asks again. A relay handed over to a prompt meanwhile lets go once the answers are
+   * sent: the editor shows a question until it is answered, and the run would otherwise be left
+   * waiting for approvals the user already answered.
    */
   const answered = (
     session: BridgeSession,
@@ -1146,24 +1179,60 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
         {
           onNone: () => Effect.void,
           onSome: ({ runId, pending }) =>
-            Effect.forEach(pending, (interrupt) =>
-              Effect.map(
-                askEditor(turn, session, askedCall(interrupt)),
-                (approved): ResumeEntry => ({
-                  interruptId: interrupt.id,
-                  status: "resolved",
-                  payload: { approved },
-                }),
-              ),
-            ).pipe(
-              Effect.flatMap((resume) =>
-                runOnce(session, turn, { parentRunId: runId, messages: [], resume }),
-              ),
-              Effect.flatMap((next) => answered(session, turn, next)),
+            Effect.uninterruptibleMask((restore) =>
+              Effect.gen(function* () {
+                const resume = yield* Effect.forEach(pending, (interrupt) =>
+                  Effect.map(
+                    askEditor(turn, session, askedCall(interrupt)),
+                    (approved): ResumeEntry => ({
+                      interruptId: interrupt.id,
+                      status: "resolved",
+                      payload: { approved },
+                    }),
+                  ),
+                );
+                if (yield* Ref.get(turn.cancelled)) return;
+                const resumed = yield* startRun(session, {
+                  parentRunId: runId,
+                  messages: [],
+                  resume,
+                });
+                yield* restore(
+                  Effect.flatMap(relayStarted(session, turn, resumed), (next) =>
+                    answered(session, turn, next),
+                  ),
+                );
+              }),
             ),
         },
       ),
     );
+
+  /**
+   * Asks the editor, inside a prompt, about the approvals a run of the conversation waits for and
+   * answers them, for a prompt the app refused with `approval_pending`: the run the app started
+   * by itself (the board called the planner) stopped for them, and no new turn goes in before
+   * they are answered. True when the prompt can send its message now; false when the app names
+   * no approval, or the prompt was stopped while it asked.
+   */
+  const answerWaiting = Effect.fn("AcpAgent.answerWaiting")(function* (
+    session: BridgeSession,
+    turn: PromptTurn,
+  ) {
+    const { interrupts } = yield* chat
+      .snapshot({ params: { session: session.id }, query: { limit: 1 } })
+      .pipe(withAppFetch, Effect.mapError(appFailure));
+    if (interrupts === null) return false;
+    yield* answered(session, turn, Option.some(interrupts)).pipe(
+      // Another client answered them first; the message can go in all the same.
+      Effect.catchIf(
+        (failure) =>
+          Schema.is(AppRequestFailed)(failure) && failure.code === "approval_not_pending",
+        () => Effect.void,
+      ),
+    );
+    return !(yield* Ref.get(turn.cancelled));
+  });
 
   const wasRelayed = (session: BridgeSession, runId: string) =>
     Effect.map(
@@ -1231,8 +1300,10 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
     );
 
   /**
-   * Shows the editor the runs the app starts while no prompt is open. Their approvals are not
-   * asked here: an editor takes a permission request only inside a prompt, so they wait in the app.
+   * Shows the editor the runs the app starts while no prompt is open. The approvals such a run
+   * stops for are asked here only of an editor that answers them outside a prompt
+   * (`PermissionOutsidePrompt`); for any other editor they wait in the app, and the next prompt
+   * asks them first (`answerWaiting`).
    */
   const watchRuns = (session: BridgeSession) =>
     Effect.gen(function* () {
@@ -1258,6 +1329,9 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
       // with its own answer instead.
       yield* reportWork(session, "running");
       yield* joinRun(session, turn, runId).pipe(
+        Effect.flatMap((waiting) =>
+          Effect.when(answered(session, turn, waiting), Ref.get(asksOutsidePrompt)),
+        ),
         Effect.raceFirst(Deferred.await(handover)),
         Effect.ensuring(
           Effect.when(
@@ -1278,7 +1352,8 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
 
   /**
    * Takes the session's turn, in one Ref.modify so two prompts never share it. A relay of a run
-   * the app started hands the session over first; another prompt's turn is not taken.
+   * the app started hands the session over first, once the editor has answered what the relay
+   * asks it; another prompt's turn is not taken.
    */
   const claimTurn = (session: BridgeSession, turn: PromptTurn): Effect.Effect<boolean> =>
     Effect.gen(function* () {
@@ -1290,7 +1365,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
       if (Option.isNone(holder)) return true;
       if (Option.isNone(holder.value.handover) || Option.isSome(turn.handover)) return false;
       yield* Deferred.succeed(holder.value.handover.value, undefined);
-      yield* Effect.sleep("20 millis");
+      yield* Deferred.await(holder.value.ended);
       return yield* claimTurn(session, turn);
     });
 
@@ -1724,10 +1799,14 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
   const app = acp
     .agent({ name: "context-generactive-agent" })
     // Promise/async-iterator boundary for the native SDK caller; domain Effects run in the caller runtime.
-    .onRequest(acp.methods.agent.initialize, () =>
+    .onRequest(acp.methods.agent.initialize, (ctx) =>
       runNativeEffect(
-        // The app's release when it answers at once; an editor may start the bridge before the app.
-        api.version.pipe(
+        Ref.set(
+          asksOutsidePrompt,
+          Option.isSome(decodePermissionOutsidePrompt(ctx.params.clientCapabilities?._meta)),
+        ).pipe(
+          // The app's release when it answers at once; an editor may start the bridge before the app.
+          Effect.andThen(api.version),
           Effect.map(({ release }) => release),
           Effect.timeoutOrElse({ duration: "1 second", orElse: () => Effect.succeed("0.0.0") }),
           Effect.orElseSucceed(() => "0.0.0"),
@@ -1912,34 +1991,50 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
               return { stopReason: "end_turn" as const satisfies StopReason };
             }
             const message = outcome.message;
+            /**
+             * Sends the message as a run of this prompt. A run the app started by itself that
+             * waits for approvals keeps every new turn out (`approval_pending`): the prompt asks
+             * them first, and the message goes in after.
+             */
+            const send = (): Effect.Effect<void, AppRequestFailed | Cause.UnknownError> =>
+              Effect.gen(function* () {
+                const waiting = yield* runOnce(session, turn, {
+                  messages: [
+                    {
+                      id: yield* crypto.uuidV7(),
+                      role: "user",
+                      content:
+                        images.length === 0
+                          ? message
+                          : [
+                              ...(message.length > 0
+                                ? [{ type: "text" as const, content: message }]
+                                : []),
+                              ...images.map(({ id }) => ({
+                                type: "image" as const,
+                                source: { type: "url" as const, value: attachmentUrl(id) },
+                              })),
+                            ],
+                    },
+                  ],
+                });
+                // Approvals: the run pauses; the editor answers each, and the run continues.
+                yield* answered(session, turn, waiting);
+              }).pipe(
+                Effect.catchIf(
+                  (failure) =>
+                    Schema.is(AppRequestFailed)(failure) && failure.code === "approval_pending",
+                  (refused) =>
+                    Effect.flatMap(answerWaiting(session, turn), (asked) =>
+                      asked ? send() : Effect.fail(refused),
+                    ),
+                ),
+              );
             yield* Option.match(left, {
               // The steering message is the run's now: the prompt stays until it was answered.
               onSome: ({ id }) => follow(id),
               onNone: () =>
-                Effect.gen(function* () {
-                  const waiting = yield* runOnce(session, turn, {
-                    messages: [
-                      {
-                        id: yield* crypto.uuidV7(),
-                        role: "user",
-                        content:
-                          images.length === 0
-                            ? message
-                            : [
-                                ...(message.length > 0
-                                  ? [{ type: "text" as const, content: message }]
-                                  : []),
-                                ...images.map(({ id }) => ({
-                                  type: "image" as const,
-                                  source: { type: "url" as const, value: attachmentUrl(id) },
-                                })),
-                              ],
-                      },
-                    ],
-                  });
-                  // Approvals: the run pauses; the editor answers each, and the run continues.
-                  yield* answered(session, turn, waiting);
-                }).pipe(
+                send().pipe(
                   // The app is answering something it started itself: the message is left for
                   // that run, and the prompt stays until the conversation has answered it.
                   Effect.catchIf(
