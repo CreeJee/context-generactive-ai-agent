@@ -106,7 +106,8 @@ import {
   ApprovalRequester,
   type RelayedApprovalView,
   type WaitingApproval,
-  type SubagentView,
+  type BoardAgentRole,
+  type SubagentStatusView,
   type UserMessageDelivery,
   type WaitingNotification,
 } from "memory-agent/definitions";
@@ -235,7 +236,8 @@ export type {
   SkillCatalog,
   RelayedApprovalView,
   WaitingApproval,
-  SubagentView,
+  BoardAgentRole,
+  SubagentStatusView,
   UserMessageDelivery,
   WorkflowAction,
   WorkflowMove,
@@ -907,8 +909,9 @@ export const api = {
   deleteWorkTraceTask: (session: string, task: string) => changeTraceTask(session, task, "delete"),
   workTraceStreamUrl: (sessionId: string, after = 0) =>
     `/api/sessions/${encodeURIComponent(sessionId)}/trace/stream?after=${after}`,
-  subagents: (session: string) =>
-    appCall((client) => client.sessions.subagents({ params: { session }, query: {} })),
+  /** Where the conversation's subagents stand, without their tasks and answers. */
+  subagentStatus: (session: string) =>
+    appCall((client) => client.sessions.subagentStatus({ params: { session }, query: {} })),
   relayedApprovals: (session: string) =>
     appCall((client) => client.sessions.approvals({ params: { session } })),
   /** A page of the subagent's conversation: the newest, or the one before `before`. */

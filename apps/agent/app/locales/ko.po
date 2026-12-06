@@ -755,6 +755,11 @@ msgstr "git 저장소인 열린 프로젝트가 없습니다."
 msgid "Goal v{fromGoalVersion} → v{toGoalVersion} 변경이 이 카드에 어떤 영향을 주는지 오케스트레이터가 판단하지 못했습니다."
 msgstr "Goal v{fromGoalVersion} → v{toGoalVersion} 변경이 이 카드에 어떤 영향을 주는지 오케스트레이터가 판단하지 못했습니다."
 
+#. A running board agent that checks the whole Goal branch before it merges
+#: app/entry/session/delegated-work.ts
+msgid "Goal 검증"
+msgstr "Goal 검증"
+
 #: app/entry/chat/board/goal-merge.tsx
 msgid "Goal 검증 실패: {verdict}"
 msgstr "Goal 검증 실패: {verdict}"
@@ -779,6 +784,11 @@ msgstr "Goal 변경의 영향 판단"
 #: app/entry/chat/board/goal-merge.tsx
 msgid "Goal 브랜치 push 실패"
 msgstr "Goal 브랜치 push 실패"
+
+#. A running board agent that resolves conflicts between the Goal branch and the user's
+#: app/entry/session/delegated-work.ts
+msgid "Goal 브랜치 충돌 해결"
+msgstr "Goal 브랜치 충돌 해결"
 
 #: app/entry/chat/decision-prompt.tsx
 msgid "Goal 브랜치 통합 충돌"
@@ -1307,6 +1317,11 @@ msgstr "결과 {met}/{outcomeCount}"
 #: app/entry/chat/outcome-checklist.tsx
 msgid "결과 {met}/{total} 충족"
 msgstr "결과 {met}/{total} 충족"
+
+#. A running board agent that checks whether the Goal meets one of its outcomes
+#: app/entry/session/delegated-work.ts
+msgid "결과 검증"
+msgstr "결과 검증"
 
 #. Badge on a tool call that has no result yet
 #: app/entry/report/report-bundle.tsx
@@ -5959,6 +5974,11 @@ msgstr "카드 {done}/{total} 완료"
 msgid "카드 거절"
 msgstr "카드 거절"
 
+#. A running board agent that checks a card's work
+#: app/entry/session/delegated-work.ts
+msgid "카드 검증"
+msgstr "카드 검증"
+
 #. Decision answer: redo the card's work
 #: app/entry/chat/decision-prompt.tsx
 msgid "카드 다시 작업"
@@ -5974,6 +5994,11 @@ msgstr "카드 멈춤"
 #: app/entry/navigation/decision-inbox.tsx
 msgid "카드 보기"
 msgstr "카드 보기"
+
+#. A running board agent that works on a card
+#: app/entry/session/delegated-work.ts
+msgid "카드 작업"
+msgstr "카드 작업"
 
 #: app/entry/chat/board/hold-reason.ts
 msgid "카드 작업 폴더를 다른 실행이 쓰고 있습니다"
