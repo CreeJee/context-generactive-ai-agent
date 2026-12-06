@@ -5,11 +5,12 @@ import type {
   NewSessionRequest,
   SessionNotification,
 } from "@agentclientprotocol/sdk";
-import { Effect, Fiber, FileSystem, Schema } from "effect";
+import { Effect, Fiber, FileSystem, Option, Schema } from "effect";
 import { expect } from "vite-plus/test";
 import { createAppApi } from "../../src/acp/app-api.ts";
 import { startAcpAgent } from "../../src/acp/agent-bridge.ts";
 import { AgentChat } from "../../src/agent/chat.ts";
+import { AppEvents } from "../../src/events/app-events.ts";
 import { McpServers } from "../../src/mcp/servers.ts";
 import { Nodes } from "../../src/memory/nodes.ts";
 import type { PermissionMode } from "../../src/projects/contracts.ts";
@@ -22,6 +23,7 @@ import { fakeServer, lines } from "../support/fake-mcp.ts";
 import { selectTestModel, turnGate } from "../support/provider.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 import { git } from "../../src/testing/kanban.ts";
+import { Workflows } from "../../src/workflow/workflow.ts";
 import { appFetch } from "./app-fetch.ts";
 import { current, sdk, until } from "./agent-env.ts";
 import { path } from "../../src/runtime/synchronous-path.ts";
@@ -37,6 +39,13 @@ const linkedStreams = () => {
   };
 };
 
+/** The bridge's report that a run it relays outside a prompt began or ended. */
+const WorkReport = Schema.Struct({
+  sessionId: Schema.String,
+  state: Schema.Literals(["running", "idle"]),
+});
+const decodeWork = Schema.decodeUnknownOption(WorkReport);
+
 /**
  * An editor connected over ACP to the bridge, which serves it from the open agent. The editor
  * answers every permission request with `answerPermission`.
@@ -46,6 +55,7 @@ const editor = Effect.fnUntraced(function* (answerPermission: "allow" | "reject"
   const fetcher = yield* appFetch;
   const streams = linkedStreams();
   const updates: SessionNotification[] = [];
+  const work: Array<typeof WorkReport.Type> = [];
   const permissions: string[] = [];
   /** The text an approval request showed beside its title, one list a request. */
   const asked: string[][] = [];
@@ -60,6 +70,9 @@ const editor = Effect.fnUntraced(function* (answerPermission: "allow" | "reject"
           .client({ name: "test-editor" })
           .onNotification(acp.methods.client.session.update, (ctx) => {
             updates.push(ctx.params);
+          })
+          .onNotification("_context-agent/work", decodeWork, (ctx) => {
+            work.push(...Option.toArray(ctx.params));
           })
           .onRequest(acp.methods.client.session.requestPermission, (ctx) => {
             permissions.push(ctx.params.toolCall.title ?? "");
@@ -104,6 +117,8 @@ const editor = Effect.fnUntraced(function* (answerPermission: "allow" | "reject"
     /** Closes the editor's connection, as an editor that quits does. */
     close: Effect.sync(close),
     updates,
+    /** The bridge's reports of runs it relays outside a prompt, in order. */
+    work,
     permissions,
     asked,
     text,
@@ -191,6 +206,8 @@ const savePlan = `call update_plan ${JSON.stringify({
 const writeTwice = `call write_file ${JSON.stringify({ path: "twice.txt", content: "once\n" })}`;
 const editDiffed = `call edit_file ${JSON.stringify({ path: "diffed.txt", oldText: "b", newText: "B" })}`;
 const writeCreated = `call write_file ${JSON.stringify({ path: "created.txt", content: "new\n" })}`;
+const sleepCommand = `call run_command ${JSON.stringify({ script: "sleep 3" })}`;
+const editDeclined = `call edit_file ${JSON.stringify({ path: "declined.txt", oldText: "b", newText: "B" })}`;
 
 // Approval IDs come from tool-call IDs, which are global, so the model scopes them per session.
 testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent bridge", (it) => {
@@ -696,6 +713,25 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
     }),
   );
 
+  it.effect("a run the app started by itself is reported running, then idle however it ends", () =>
+    Effect.gen(function* () {
+      const { newSession, prompt, work } = yield* editor();
+      const sessionId = yield* newSession;
+      const page = yield* openPage(sessionId);
+      yield* page.send("hello from the page");
+      yield* until(() => work.length === 2, "the end of the page's run");
+      // A run that fails ends the editor's turn the same way.
+      yield* page.send("fail on the page");
+      yield* until(() => work.length === 4, "the end of the page's failed run");
+      expect(work).toEqual(
+        ["running", "idle", "running", "idle"].map((state) => ({ sessionId, state })),
+      );
+      // A prompt's runs end with the prompt's answer; nothing is reported for them.
+      yield* prompt(sessionId, "hello from the editor");
+      expect(work).toHaveLength(4);
+    }),
+  );
+
   it.effect("a prompt sent while the app answers is left for that run and waits for it", () =>
     Effect.gen(function* () {
       const { newSession, prompt, text } = yield* editor();
@@ -744,6 +780,57 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       expect(text()).not.toContain("done");
       expect(text()).toContain("Hello from fast-1");
     }),
+  );
+
+  it.effect(
+    "a steering message whose run was stopped before reading it leaves the app's queue",
+    () =>
+      Effect.gen(function* () {
+        const { project } = yield* TestEnv;
+        const { agent, api, updates } = yield* editor();
+        // `full` runs the command without asking.
+        const { sessionId } = yield* sdk(() =>
+          agent.request(acp.methods.agent.session.new, {
+            cwd: project.root,
+            mcpServers: [],
+            _meta: { "context-agent": { permissionMode: "full" } },
+          }),
+        );
+        const send = (text: string) =>
+          sdk(() =>
+            agent.request(acp.methods.agent.session.prompt, {
+              sessionId,
+              prompt: [{ type: "text", text }],
+            }),
+          );
+        // While a command runs, a steering message waits for the next tool boundary.
+        const first = yield* Effect.forkChild(send(sleepCommand));
+        yield* until(
+          () =>
+            updates.some(
+              (sent) =>
+                sent.update.sessionUpdate === "tool_call_update" &&
+                sent.update.status === "in_progress",
+            ),
+          "the command's call",
+        );
+        const steer = yield* Effect.forkChild(send("hello from the steer"));
+        yield* until(
+          Effect.map(api.queue(sessionId), ({ items }) => items.length === 1),
+          "the steering message in the queue",
+        );
+        yield* sdk(() => agent.notify(acp.methods.agent.session.cancel, { sessionId }));
+        expect((yield* Fiber.join(first)).stopReason).toBe("cancelled");
+        expect((yield* Fiber.join(steer)).stopReason).toBe("cancelled");
+        // Nothing waits for a confirmation the editor cannot give, or goes out on its own later.
+        expect((yield* api.queue(sessionId)).items).toEqual([]);
+        expect(
+          (yield* (yield* Nodes).session(sessionId)).flatMap((node) =>
+            node.kind === "user" ? [node.text] : [],
+          ),
+        ).toEqual([sleepCommand]);
+      }),
+    20_000,
   );
 
   it.effect("the editor hears how the conversation's Goal stands", () =>
@@ -882,6 +969,46 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
     }),
   );
 
+  it.effect("a declined file change shows its failure and gives no text to read as a patch", () =>
+    Effect.gen(function* () {
+      const { project } = yield* TestEnv;
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.realPath(project.root);
+      yield* fs.writeFileString(path.join(root, "declined.txt"), "a\nb\nc\n");
+      const { agent, prompt, updates } = yield* editor("reject");
+      // `supervised` asks before every file change.
+      const { sessionId } = yield* sdk(() =>
+        agent.request(acp.methods.agent.session.new, {
+          cwd: project.root,
+          mcpServers: [],
+          _meta: { "context-agent": { permissionMode: "supervised" } },
+        }),
+      );
+      yield* prompt(sessionId, editDeclined);
+      const failed = updates.flatMap((sent) =>
+        sent.update.sessionUpdate === "tool_call_update" && sent.update.status === "failed"
+          ? [sent.update]
+          : [],
+      );
+      // The failure shows as text, with no diff; the raw output is the failure itself, which
+      // t3code does not take for the call's patch as it takes text.
+      const denied = {
+        error: "user_denied",
+        cause: "UserDenied",
+        detail: "User denied this action",
+      };
+      expect(failed.map(({ content, rawOutput }) => ({ content, rawOutput }))).toEqual([
+        {
+          content: [
+            { type: "content", content: { type: "text", text: yield* encodeJson(denied) } },
+          ],
+          rawOutput: denied,
+        },
+      ]);
+      expect(yield* fs.readFileString(path.join(root, "declined.txt"))).toBe("a\nb\nc\n");
+    }),
+  );
+
   it.effect("composer commands act on the app instead of reaching the model", () =>
     Effect.gen(function* () {
       const { project } = yield* TestEnv;
@@ -980,5 +1107,54 @@ testAgent({ testProvider: { delayedTurnGate: slowTurn.waitFor } })("ACP cancella
         expect(invocations()).toHaveLength(1);
       }),
     10_000,
+  );
+});
+
+/** Slow model turns of the live changes block wait here, so a prompt stays open until released. */
+const heldTurn = turnGate();
+
+testAgent({ testProvider: { delayedTurnGate: heldTurn.waitFor } })("ACP live changes", (it) => {
+  it.effect(
+    "a name and a Goal changed in the app reach the editor while its prompt still runs",
+    () =>
+      Effect.gen(function* () {
+        yield* Effect.addFinalizer(() => Effect.sync(heldTurn.release));
+        const { api, newSession, prompt, updates } = yield* editor();
+        const sessionId = yield* newSession;
+        const told = (sent: SessionNotification) =>
+          sent.update.sessionUpdate === "session_info_update" ? [sent.update] : [];
+        const titles = () =>
+          updates.flatMap(told).flatMap(({ title }) => (isTruthy(title) ? [title] : []));
+        const goals = () =>
+          updates
+            .flatMap(told)
+            .flatMap(({ _meta }) => (isTruthy(_meta) ? [_meta["context-agent"]] : []));
+        yield* prompt(sessionId, `/goal ${saveGoal}`);
+        // The prompt stays open, so neither its end nor a look between runs tells the editor.
+        const held = yield* Effect.forkChild(prompt(sessionId, "slow"));
+        yield* until(
+          current(
+            Effect.map(
+              Effect.flatMap(AgentChat, (chat) => chat.status(sessionId)),
+              (state) => state.running !== null,
+            ),
+          ),
+          "the held prompt's run",
+        );
+        yield* api.renameSession(sessionId, "Named in the app");
+        // Something besides the prompt pauses the Goal, as the board changes it, and says so.
+        yield* (yield* Workflows).controlGoal(sessionId, "pause");
+        yield* (yield* AppEvents).publishSession(sessionId, "run-state");
+        yield* until(() => titles().includes("Named in the app"), "the app's name in the editor");
+        yield* until(
+          () =>
+            Schema.is(Schema.Struct({ goal: Schema.Struct({ status: Schema.Literal("paused") }) }))(
+              goals().at(-1),
+            ),
+          "the paused Goal in the editor",
+        );
+        yield* Effect.sync(heldTurn.release);
+        expect((yield* Fiber.join(held)).stopReason).toBe("end_turn");
+      }),
   );
 });

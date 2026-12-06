@@ -1,5 +1,6 @@
 import { nativePromise, runNativeEffect } from "../runtime/native-effect.ts";
 import {
+  Array as Arr,
   Cause,
   Function,
   Result,
@@ -11,6 +12,7 @@ import {
   Layer,
   Match,
   Ref,
+  Semaphore,
   Stream,
   Struct,
   Deferred,
@@ -18,7 +20,7 @@ import {
 import { Base64, Hex } from "effect/encoding";
 import { Digest, SecureRandom } from "effect/crypto";
 import { FetchHttpClient } from "effect/http";
-import { HttpApiClient } from "effect/http-api";
+import { HttpApi, HttpApiClient } from "effect/http-api";
 import { optionalProperty } from "../optional-property.ts";
 import { isTruthy } from "../truthy.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -34,6 +36,7 @@ import type {
   StopReason,
   Stream as AcpStream,
   ToolCallContent,
+  ToolKind,
 } from "@agentclientprotocol/sdk";
 import { ApprovalRequester } from "../approvals/relayed-state.ts";
 import { Option, Schema } from "effect";
@@ -50,6 +53,8 @@ import {
   type RunInput,
 } from "../api/chat-api.ts";
 import { ContextView, contextUsageEvent } from "../agent/run-state.ts";
+import { EventsGroup } from "../api/app-api/events.ts";
+import type { AppEventFrame } from "../events/contracts.ts";
 import { attachmentUrl } from "../attachments/urls.ts";
 import { AgUiEvent, RunOutcome } from "../loop/chunks.ts";
 import {
@@ -104,6 +109,25 @@ const catalogWaitMs = 5_000;
  * reaches the editor as a `config_option_update`, so a slow endpoint never holds up the session.
  */
 const catalogGraceMs = 300;
+/**
+ * How long the bridge gathers the app's change events before it reads what they name, so a burst
+ * of them costs one request for each thing that may have changed.
+ */
+const changeWindowMs = 300;
+/** At most this many change events are gathered for one read. */
+const changeBatch = 64;
+/** The app sends a heartbeat every 15 seconds on its change streams; one silent this long is gone. */
+const changeSilenceMs = 45_000;
+/** How long the bridge waits before it follows the app's changes again after a stream ended. */
+const changeReconnectMs = 5_000;
+
+/**
+ * The ACP extension notification that tells the client when a run the bridge relays outside a
+ * prompt begins (`running`) and ends (`idle`). A client shows such a run as a turn of its own,
+ * which no `session/prompt` answer ends. Runs of a prompt are not reported: the prompt's answer
+ * ends them, and an `idle` would end the client's turn before an approval or a failure.
+ */
+const workNotification = "_context-agent/work";
 
 /**
  * A tool call the model is still writing: its tool, and the arguments streamed so far. A call that
@@ -149,7 +173,35 @@ interface BridgeSession {
   readonly planTold: Ref.Ref<Option.Option<string>>;
   readonly planCardTold: Ref.Ref<Option.Option<string>>;
   readonly titleTold: Ref.Ref<Option.Option<string>>;
+  /**
+   * Held while the conversation's state or name is read from the app and told to the editor, so an
+   * older read is never told after a newer one.
+   */
+  readonly telling: Semaphore.Semaphore;
 }
+
+/** What the app's change events may say changed of a conversation: its Goal and Plan, or its name. */
+type Change = "goal" | "title";
+
+/** The part of the app's API the bridge follows for changes: its invalidation streams. */
+class AppEventsApi extends HttpApi.make("app-events").add(EventsGroup) {}
+
+/**
+ * Whether a frame of one of the app's change streams says that something of `topics` may have
+ * changed. A stream's `ready` does too: the app may have changed while no stream was open.
+ */
+const namesChange = (topics: ReadonlyArray<string>) =>
+  Match.type<AppEventFrame>().pipe(
+    Match.discriminatorsExhaustive("event")({
+      ready: () => true,
+      changed: ({ data }) => Arr.contains(topics, data.topic),
+      heartbeat: () => false,
+    }),
+  );
+
+/** Tells the editor that a run relayed outside a prompt began or ended (`workNotification`). */
+const reportWork = (session: BridgeSession, state: "running" | "idle") =>
+  Effect.sync(() => void session.client.notify(workNotification, { sessionId: session.id, state }));
 
 const stringifyJson = Function.flow(
   Schema.encodeResult(Schema.fromJsonString(Schema.Unknown)),
@@ -655,11 +707,28 @@ const planDocument = ({ workflow }: RunSummary): string | null => {
 
 const decodeContextView = Schema.decodeUnknownOption(ContextView);
 
+/**
+ * A tool's result says it failed when it is JSON with an `error` text, as the model reads it:
+ * the code, and the failure's tag and words when it gives them.
+ */
 const decodeToolFailure = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Struct({ error: Schema.String })),
+  Schema.fromJsonString(
+    Schema.Struct({
+      error: Schema.String,
+      cause: Schema.optionalKey(Schema.String),
+      detail: Schema.optionalKey(Schema.String),
+    }),
+  ),
 );
-/** A tool's result says it failed when it is JSON with an `error` text, as the model reads it. */
-const toolFailed = (content: string) => Option.isSome(decodeToolFailure(content));
+
+/**
+ * Why the app keeps a left message the bridge takes back: a run has read it after all, the next
+ * turn is taking it, or it is gone already. Nothing is left to withdraw then.
+ */
+const KeptMessage = Schema.Literals(["queue_delivered", "queue_reserved", "queue_not_found"]);
+
+/** The ACP kinds of a call that changes files, which an editor such as t3code shows as a change. */
+const fileChangeKinds: ReadonlyArray<ToolKind> = ["edit", "delete", "move"];
 
 const requesterLabel = ApprovalRequester.match({
   subagent: ({ name }) =>
@@ -932,8 +1001,10 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
           }),
         TOOL_CALL_RESULT: ({ toolCallId, content }) =>
           Effect.gen(function* () {
-            const failed = toolFailed(content);
-            const call = Option.filter(yield* callOf(turn, toolCallId), () => !failed);
+            const failure = decodeToolFailure(content);
+            const failed = Option.isSome(failure);
+            const started = yield* callOf(turn, toolCallId);
+            const call = Option.filter(started, () => !failed);
             // A file the call changed shows as the change it made, read back from the file now.
             const diff = yield* Effect.transposeOption(
               Option.flatMap(call, ({ name, args, before }) =>
@@ -944,6 +1015,14 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
                 ),
               ),
             );
+            // A failed or declined change of files changed nothing. Its failure is shown as text,
+            // and also given as the call's raw output: t3code takes any text of a file-changing
+            // call without one for its patch.
+            const failedChange = Option.filter(failure, () =>
+              Option.exists(started, ({ name }) =>
+                Arr.contains(fileChangeKinds, toolView(name).kind),
+              ),
+            );
             yield* notify(turn, session.id, {
               sessionUpdate: "tool_call_update",
               toolCallId,
@@ -951,6 +1030,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
               content: diffContent(Option.flatten(diff)) ?? [
                 { type: "content", content: { type: "text", text: cut(content) } },
               ],
+              ...optionalProperty("rawOutput", Option.getOrUndefined(failedChange)),
             });
           }),
         // What the model thought before it answered, shown apart from the answer.
@@ -986,7 +1066,10 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
 
   /** The app's chat API. Its calls go through the bridge's fetch (`withAppFetch`). */
   const { chat } = yield* HttpApiClient.make(ChatApi, { baseUrl: api.baseUrl });
+  const { events } = yield* HttpApiClient.make(AppEventsApi, { baseUrl: api.baseUrl });
   const withAppFetch = Effect.provideService(FetchHttpClient.Fetch, api.fetcher);
+  /** Completed once the editor's connection has closed; what the bridge follows for it stops. */
+  const disconnected = yield* Deferred.make<void>();
 
   /** Forwards a run's events and notes how far they got; the approvals the run ends waiting for. */
   const relayed = <E, R>(
@@ -1087,13 +1170,14 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
    * Stays with the conversation until the left message has been read and the run that read it
    * ended: each run the app starts meanwhile is relayed, and its approvals are asked in the editor.
    * The app names the reading run on the message a moment before that run is live, so the wait
-   * ends only once that run is the conversation's last one.
+   * ends only once that run is the conversation's last one. True when a run read the message;
+   * false when it was left unread (held after a failed or stopped run) or is no longer listed.
    */
   const followLeftMessage = (
     session: BridgeSession,
     turn: PromptTurn,
     messageId: string,
-  ): Effect.Effect<void, Error> =>
+  ): Effect.Effect<boolean, Error> =>
     Effect.gen(function* () {
       const left = (yield* api.queue(session.id)).items.find((item) => item.id === messageId);
       const { running, lastRun } = yield* api.sessionState(session.id);
@@ -1114,7 +1198,32 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
       // A short run can start and end between two looks; its events are read from its log.
       if (reader !== null && !(yield* wasRelayed(session, reader)))
         yield* joinRun(session, turn, reader);
+      return left?.state._tag === "delivered";
     });
+
+  /**
+   * Takes the message a prompt left in the app's queue back out when the prompt ends before a run
+   * read it: the run it was left for failed or was stopped first. The app then holds the message
+   * for the user to confirm instead of sending it on its own (R03), which an editor has no way to
+   * do, and a held message keeps every later one from being delivered. The editor heard that the
+   * prompt failed or was cancelled, so its message goes with it.
+   */
+  const withdrawUnread = (session: BridgeSession, unread: Ref.Ref<Option.Option<string>>) =>
+    Effect.flatMap(
+      Ref.get(unread),
+      Option.match({
+        onNone: () => Effect.void,
+        onSome: (messageId) =>
+          api.removeQueued(session.id, messageId).pipe(
+            Effect.asVoid,
+            Effect.catchIf(
+              (failure) => Schema.is(KeptMessage)(failure.code),
+              () => Effect.void,
+            ),
+            Effect.catch(logFailure("ACP left message not withdrawn")),
+          ),
+      }),
+    );
 
   /**
    * Shows the editor the runs the app starts while no prompt is open. Their approvals are not
@@ -1123,9 +1232,9 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
   const watchRuns = (session: BridgeSession) =>
     Effect.gen(function* () {
       if (Option.isSome(yield* Ref.get(session.turn))) return;
-      const state = yield* api.sessionState(session.id);
-      const { running, lastRun } = state;
-      yield* reportGoal(session, state);
+      const { running, lastRun } = yield* session.telling.withPermit(
+        Effect.tap(api.sessionState(session.id), (state) => reportGoal(session, state)),
+      );
       // A run still going is followed on; one that ended between two looks is read from its log.
       const runId = running?.runId ?? lastRun?.runId;
       if (runId === undefined || (running === null && (yield* wasRelayed(session, runId)))) return;
@@ -1139,9 +1248,18 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
         ended: yield* Deferred.make<void>(),
       };
       if (!(yield* claimTurn(session, turn))) return;
+      // The editor shows the run as a turn that no prompt answers, so it hears when the run begins
+      // and when it ends, however it ends. A prompt that takes the session over ends that turn
+      // with its own answer instead.
+      yield* reportWork(session, "running");
       yield* joinRun(session, turn, runId).pipe(
         Effect.raceFirst(Deferred.await(handover)),
-        Effect.ensuring(releaseTurn(session, turn)),
+        Effect.ensuring(
+          Effect.when(
+            reportWork(session, "idle"),
+            Effect.map(Deferred.isDone(handover), (handedOver) => !handedOver),
+          ).pipe(Effect.andThen(releaseTurn(session, turn))),
+        ),
       );
     }).pipe(
       // A run that could not be followed is only missing from the editor; the next look tries again.
@@ -1272,6 +1390,56 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
       );
     });
 
+  /** Reads what may have changed of the conversation from the app and tells the editor of it. */
+  const tellChanges = (session: BridgeSession, changed: ReadonlyArray<Change>) =>
+    session.telling.withPermit(
+      Effect.all(
+        [
+          Effect.when(
+            Effect.flatMap(api.sessionState(session.id), (state) => reportGoal(session, state)),
+            Effect.succeed(Arr.contains(changed, "goal")),
+          ),
+          Effect.when(reportTitle(session), Effect.succeed(Arr.contains(changed, "title"))),
+        ],
+        { discard: true },
+      ),
+    );
+
+  /**
+   * Follows the app's change events of an open conversation, so a Goal, Plan or name changed in
+   * the app or by its board reaches the editor when it changes, not when a prompt next ends. The
+   * conversation's own stream names its Goal and Plan (`run-state`); its project's stream names
+   * its name (`sessions`). A burst of events is read once. Both streams are opened again after a
+   * short wait when either ends, fails or falls silent, until the editor's connection closes.
+   */
+  const followChanges = (session: BridgeSession) => {
+    const changes = <E, R>(
+      frames: Stream.Stream<AppEventFrame, E, R>,
+      topics: ReadonlyArray<string>,
+    ) => frames.pipe(Stream.timeout(changeSilenceMs), Stream.filter(namesChange(topics)));
+    const following = Effect.gen(function* () {
+      const own = yield* events.session({ params: { session: session.id } });
+      const project = yield* events.project({ params: { project: session.project.id } });
+      yield* Stream.merge(
+        Stream.as(changes(own, ["run-state", "all"]), "goal" as const),
+        Stream.as(changes(project, ["sessions", "all"]), "title" as const),
+        { haltStrategy: "either" },
+      ).pipe(
+        Stream.groupedWithin(changeBatch, changeWindowMs),
+        Stream.runForEach((changed) =>
+          tellChanges(session, changed).pipe(Effect.catch(logFailure("ACP change report failed"))),
+        ),
+      );
+    }).pipe(withAppFetch, Effect.catch(logFailure("ACP change events failed")));
+    return following.pipe(
+      Effect.andThen(Effect.sleep(changeReconnectMs)),
+      Effect.repeat({ while: () => Effect.map(sessionOf(session.id), Option.isSome) }),
+      Effect.raceFirst(Deferred.await(disconnected)),
+      // The editor knows the session once the request that opened it is answered.
+      Effect.delay(relayPollMs),
+    );
+  };
+
   /**
    * Tells the editor the composer's commands once the request that opened the session has been
    * answered: an editor learns the session's id from that answer.
@@ -1363,6 +1531,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
       planTold: yield* Ref.make(Option.none<string>()),
       planCardTold: yield* Ref.make(Option.none<string>()),
       titleTold: yield* Ref.make(Option.none<string>()),
+      telling: yield* Semaphore.make(1),
     };
     // What ran before the session was opened is history, which `session/load` replays itself.
     const { running, lastRun } = yield* api.sessionState(sessionId);
@@ -1370,6 +1539,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
       yield* Ref.set(session.relayed, Option.some({ runId: lastRun.runId, after: "" }));
     yield* Ref.update(sessions, HashMap.set(sessionId, session));
     yield* Effect.forkDetach(watchRuns(session));
+    yield* Effect.forkDetach(followChanges(session));
     return session;
   });
 
@@ -1713,6 +1883,13 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
                   Effect.catchTag("AppRequestFailed", () => Effect.succeedNone),
                 )
               : Option.none<{ readonly id: string }>();
+          // The message this prompt left in the app's queue, until a run has read it.
+          const unread = yield* Ref.make(Option.map(left, ({ id }) => id));
+          /** Stays until a run read the left message; it is no longer the prompt's to take back. */
+          const follow = (messageId: string) =>
+            Effect.tap(followLeftMessage(session, turn, messageId), (read) =>
+              Effect.when(Ref.set(unread, Option.none()), Effect.succeed(read)),
+            );
           const steered = steering
             ? yield* awaitTurn(session, turn, Option.none())
             : Option.none<PromptTurn>();
@@ -1742,7 +1919,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
             const message = outcome.message;
             yield* Option.match(left, {
               // The steering message is the run's now: the prompt stays until it was answered.
-              onSome: ({ id }) => followLeftMessage(session, turn, id),
+              onSome: ({ id }) => follow(id),
               onNone: () =>
                 Effect.gen(function* () {
                   const waiting = yield* runOnce(session, turn, {
@@ -1776,7 +1953,10 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
                     () =>
                       Effect.flatMap(
                         api.enqueue(session.id, { text: message, attachmentIds, delivery: "wake" }),
-                        (waiting) => followLeftMessage(session, turn, waiting.id),
+                        (waiting) =>
+                          Ref.set(unread, Option.some(waiting.id)).pipe(
+                            Effect.andThen(follow(waiting.id)),
+                          ),
                       ),
                   ),
                 ),
@@ -1797,12 +1977,11 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
               });
             return { stopReason: "end_turn" as const satisfies StopReason };
           }).pipe(
+            // A message no run read ends with the prompt, however the prompt ends.
+            Effect.ensuring(withdrawUnread(session, unread)),
             // A prompt can write, pause or finish the Goal; the editor hears before it ends.
             Effect.ensuring(
-              Effect.flatMap(api.sessionState(session.id), (state) =>
-                reportGoal(session, state),
-              ).pipe(
-                Effect.andThen(reportTitle(session)),
+              tellChanges(session, ["goal", "title"]).pipe(
                 Effect.catch(logFailure("ACP goal report failed")),
               ),
             ),
@@ -1886,13 +2065,16 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
   const connection = app.connect(options.stream);
   void connection.closed.finally(() =>
     runNativeEffect(
-      Effect.flatMap(Ref.getAndSet(sessions, HashMap.empty()), (opened) =>
-        // The editor is about to revoke the credentials of the servers it attached, so the
-        // conversations this bridge opened give them up. Best effort: the app may be gone.
-        Effect.forEach(
-          HashMap.keys(opened),
-          (sessionId) => Effect.ignore(api.setSessionMcpServers(sessionId, [])),
-          { concurrency: "unbounded", discard: true },
+      Deferred.succeed(disconnected, undefined).pipe(
+        Effect.andThen(Ref.getAndSet(sessions, HashMap.empty())),
+        Effect.flatMap((opened) =>
+          // The editor is about to revoke the credentials of the servers it attached, so the
+          // conversations this bridge opened give them up. Best effort: the app may be gone.
+          Effect.forEach(
+            HashMap.keys(opened),
+            (sessionId) => Effect.ignore(api.setSessionMcpServers(sessionId, [])),
+            { concurrency: "unbounded", discard: true },
+          ),
         ),
       ),
     ),

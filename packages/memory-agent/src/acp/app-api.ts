@@ -356,6 +356,17 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
     queue: (sessionId: string) =>
       request(QueueSummary, `/api/sessions/${encodeURIComponent(sessionId)}/queue`),
 
+    /**
+     * Takes a left message back out of the queue. Refused with `queue_delivered` once a run has
+     * read it, `queue_reserved` while the next turn is taking it, `queue_not_found` when it is gone.
+     */
+    removeQueued: (sessionId: string, messageId: string) =>
+      request(
+        Schema.Null,
+        `/api/sessions/${encodeURIComponent(sessionId)}/queue/${encodeURIComponent(messageId)}`,
+        post(JSON.stringify({ _tag: "remove" })),
+      ),
+
     /** Stores an image a message will show; the app reads its type from the bytes. */
     uploadAttachment: (bytes: Uint8Array<ArrayBuffer>) =>
       request(Schema.Struct({ id: Schema.String }), "/api/attachments", {

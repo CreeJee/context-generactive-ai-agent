@@ -46,17 +46,22 @@
 - `session/set_config_option`은 고른 모델이나 추론 강도를 그 대화의 모델로 저장하고(`POST /api/sessions/:id/model`) 바뀐 option 목록으로 답한다. 다른 모델로 바꾸면 그 모델의 기본 추론 강도를 고른다. 추론 강도 option의 id는 t3code 포크의 `effort`와 다르게 둔다. 포크는 모델을 HTTP로 스스로 바꾸므로(`applyModelSelection`, `switchesModelItself`) 이 option을 쓰지 않고, 같은 id면 자기 effort 선택을 이 option으로도 보낸다
 - 브리지는 명령 목록(`goal`, `execute`, `chat`, `compact`)을 알린다. 그 명령으로 시작하는 prompt는 모델에 보내지 않고 앱의 동작으로 옮긴다. `/goal <글>`만 글을 사용자 메시지로 보낸다. 그 밖의 `/…`는 글 그대로 보낸다
 - prompt가 열려 있지 않을 때 앱이 시작한 run은 브리지가 따라 읽어 에디터에 보낸다(`watchRuns`). prompt가 오면 그 중계가 자리를 넘긴다(`claimTurn`). 이런 run의 승인은 에디터에 묻지 않고 앱에 남는다
+- 따라 읽는 run은 에디터에서 prompt 없는 turn이 된다. 그래서 브리지는 그 run을 따라 읽기 시작할 때 ACP 확장 알림 `_context-agent/work`(`{ sessionId, state: "running" }`)를 보내고, 따라 읽기가 끝나면 어떻게 끝났든(완료, 실패, 취소, 따라 읽기 실패) `state: "idle"`을 보낸다. prompt가 자리를 넘겨받았으면 `idle`을 보내지 않는다. 그 turn은 넘겨받은 prompt의 답이 끝낸다. prompt의 run은 알리지 않는다. prompt의 답이 turn을 끝내고, t3code 포크는 `idle`을 받으면 turn을 완료로 끝내므로 승인을 묻거나 실패를 답하기 전에 끝내 버리기 때문이다
+- 브리지는 연 대화마다 앱의 변경 이벤트(SSE)를 따라간다(`followChanges`). 대화의 스트림(`GET /api/sessions/:id/events`)의 `run-state`면 Goal과 Plan을, 프로젝트의 스트림(`GET /api/projects/:id/events`)의 `sessions`면 대화 이름을 앱에서 다시 읽어 바뀐 것만 알린다. 그래서 앱이나 보드가 바꾼 것이 prompt가 열려 있을 때도 바로 닿는다. 두 스트림의 `ready`도 다시 읽게 한다(스트림이 없던 동안 바뀌었을 수 있다). 이벤트는 `changeWindowMs`(300ms) 동안 모아 한 번 읽는다. 둘 중 하나가 끝나거나 실패하거나 `changeSilenceMs`(45초) 동안 heartbeat도 없으면 `changeReconnectMs`(5초) 뒤 둘 다 다시 연다. 에디터 연결이 닫히면 그만 따라간다. 처음 연결은 세션을 연 요청에 답한 뒤(1.5초 뒤)다
+- 대화의 상태나 이름을 앱에서 읽고 에디터에 알리는 일은 대화마다 한 번에 하나씩 한다(`BridgeSession.telling`). 그래야 먼저 읽은 것이 나중에 읽은 것 뒤에 알려지지 않는다. 앱이 시작한 run을 찾으려고 1.5초마다 읽는 상태도 같은 잠금 안에서 Goal을 알린다
 - 앱이 답하는 중에 온 prompt는 대기열에 들어간다. prompt는 그 메시지를 읽은 run이 끝날 때까지 열려 있다(`followLeftMessage`)
 - 브리지는 세션 lease를 잡지 않는다. 같은 대화에 에디터 연결을 여럿 받고, 요청은 어느 연결이 보냈는지를 싣지 않는다(브라우저 탭과 같은 규칙)
 - 보안: 프로젝트 등록은 file 도구가 닿는 범위를 넓히므로 웹 페이지만 한다. 등록되지 않은 root면 브리지는 `ProjectNotRegistered`로 거절한다
 - 보안: `acp.RequestError`, `AppRequestFailed`, `EditorRequestRefused`가 아닌 오류는 URL이나 자격 증명을 담을 수 있다. 그래서 `SecretRedactor.shownDetail`로 가린 뒤 `run_failed`로 보낸다. `RunFailed.detail`도 가린 텍스트다
 - 한 세션에는 진행 중 turn이 하나만 있다(`BridgeSession.turn: Ref<Option<PromptTurn>>`). turn은 세션을 놓을 때 `ended`를 완료한다
 - 다른 prompt의 turn이 진행 중일 때 온 prompt는 그 run을 조종한다(t3code의 prompt steering). 메시지를 `interrupt`로 앱의 대기열에 넣어 쓰고 있던 답을 끊고(도구 호출이 시작됐으면 다음 도구 경계에서 읽힌다), 앞 prompt가 끝나면 turn을 이어받아 그 메시지를 읽은 run이 끝날 때까지 열려 있다(`awaitTurn`, `followLeftMessage`). 앞 prompt는 자기 run이 끝날 때 `end_turn`으로 답한다. 앞 prompt의 멈춤은 이어받고, 메시지가 들어간 run의 실패도 이어받는다. 앞 prompt가 두 run 사이에 있어 대기열이 받지 않으면(`not_running`) 앞 prompt가 끝난 뒤 보통 prompt로 보낸다. 명령은 turn을 이어받은 뒤에 실행한다. initialize의 `agentCapabilities._meta["context-agent"].steersWithPrompt: true`로 이를 알린다
+- prompt가 앱의 대기열에 남긴 메시지(조종하는 `interrupt`든, 앱이 답하는 중에 남긴 `wake`든)를 어느 run도 읽지 않은 채 prompt가 끝나면, 브리지가 그 메시지를 대기열에서 뺀다(`withdrawUnread`, `remove`). 메시지를 받을 run이 실패하거나 멈추면 앱은 그 메시지를 사용자가 확인할 때까지 held로 둔다(R03: 멈춤이나 실패 뒤에는 저절로 보내지 않는다). 에디터에는 확인할 방법이 없고, held 메시지는 뒤에 남은 메시지까지 막는다. 에디터는 그 prompt가 실패하거나 취소됐다고 들었으므로 메시지도 함께 거둔다. run이 이미 읽었거나(`queue_delivered`) 다음 turn이 가져가는 중이거나(`queue_reserved`) 이미 없으면(`queue_not_found`) 그대로 둔다
 - 앱에 닿지 못하면 `status 0`, `code "unreachable"`, `TransportFailed`다. 앱의 오류 본문 `{error}`는 code로 쓴다. 응답이 스키마에 맞지 않으면 `unexpected_response`, `InvalidResponse`다
 - `request`는 호출자 `init.signal`과 소유 fiber의 `Effect.abortSignal`을 `AbortSignal.any`로 합치고, `Effect.scoped`로 실행한다. fiber를 중단하면 fetch도 취소된다
 - session update 알림(`client.notify`)은 기다리지 않는다. 실행은 알림 전송을 기다리지 않는다(주석)
 - 에디터로 보내는 도구 출력은 `maxToolOutput = 4_000`자에서 자른다
 - 파일을 바꾸는 도구 호출(`write_file`, `edit_file`, `delete_file`)은 인자가 다 오면(`in_progress`) 바뀔 모습을, 성공하면(`completed`) 바뀐 모습을 ACP `diff`로 보낸다. `path`는 절대 경로이고 `oldText`와 `newText`는 파일 전체다. 그래야 t3code가 hunk에 맞는 줄 번호를 붙인다(t3code는 v1 diff의 조각을 1번 줄부터 센다). 성공한 호출에는 결과 글 대신 diff만 싣는다. 증명되지 않는 diff는 보내지 않고 결과 글을 보낸다(`provenDiff`)
+- 파일을 바꾸는 kind(`edit`, `delete`, `move`)의 호출이 실패하거나 거부되면 diff 없이 실패 글을 content로 보내고, 그 실패(`{ error, cause?, detail? }`)를 `rawOutput`으로도 보낸다. t3code는 이런 호출에 `rawOutput`이 없으면 content의 글을 그 호출의 patch로 읽어 diff 창에 "Unsupported diff format"과 함께 보인다. `rawOutput`이 있으면 거기서 글을 찾는데, 실패의 키에는 t3code가 읽는 글 키가 없다. 실패는 `failed` 상태와 content의 글로 보인다
 - diff에 쓰는 파일은 대화의 폴더 안, 1 MiB 이하, UTF-8 글만 읽는다. 글은 모델이 읽는 것과 같게 `SecretRedactor.redactText`로 비밀을 가린 뒤 보낸다. 승인 요청에는 지금 파일로 만든 diff를 글 블록 앞에 싣는다(대화 자신의 호출만. 서브에이전트와 외부 에이전트의 호출에는 싣지 않는다)
 - `tool-view.ts` 표에서 예전 도구 이름 `run_shell`, `save_shell_skill`, `message_subagent`를 지우지 않는다. 기록된 과거 호출을 다시 보여 줄 때 쓰인다(주석)
 - `SdkStreams`의 `write`는 Effect sink의 backpressure를 기다린다. `close`와 `abort`는 모두 `closeOutput`을 실행한다. Web stream reader/writer는 ACP SDK가 갖는다
@@ -64,12 +69,13 @@
 
 ## Side Effects
 
-- 네트워크: `fetch`로 앱 HTTP API를 부른다. 경로는 `GET /api/auth`, `GET /api/projects`, `POST /api/sessions`, `POST /api/sessions/:id/mcp-servers`, `GET /api/sessions/:id`, `GET /api/models?provider=…[&account=…]`, `GET /api/accounts?provider=openai-compatible`, `POST /api/sessions/:id/model`, `GET`/`POST /api/sessions/:id/queue`(대기열; `delivery`는 앱이 답하는 중에 온 prompt면 `wake`, 조종하는 prompt면 `interrupt`), `POST /api/sessions/:id/cancel`, `GET /api/sessions/:id/approvals`, `POST /api/sessions/:id/approvals/:approvalId`
-- 네트워크: `agent-bridge.ts`는 `FetchHttpClient`, `HttpApiClient`, `ChatApi`를 import해 앱 chat API에 run, resume, 메시지 페이지를 요청한다
-- ACP 연결: `turn.client.notify(acp.methods.client.session.update, …)`로 에디터에 session update를 보낸다. 에디터에 권한 요청(`RequestPermissionResponse`)도 한다
+- 네트워크: `fetch`로 앱 HTTP API를 부른다. 경로는 `GET /api/auth`, `GET /api/projects`, `POST /api/sessions`, `POST /api/sessions/:id/mcp-servers`, `GET /api/sessions/:id`, `GET /api/models?provider=…[&account=…]`, `GET /api/accounts?provider=openai-compatible`, `POST /api/sessions/:id/model`, `GET`/`POST /api/sessions/:id/queue`(대기열; `delivery`는 앱이 답하는 중에 온 prompt면 `wake`, 조종하는 prompt면 `interrupt`), `POST /api/sessions/:id/queue/:message`(읽히지 않은 메시지 거두기, `{"_tag":"remove"}`), `POST /api/sessions/:id/cancel`, `GET /api/sessions/:id/approvals`, `POST /api/sessions/:id/approvals/:approvalId`
+- 네트워크: `agent-bridge.ts`는 `FetchHttpClient`, `HttpApiClient`, `ChatApi`를 import해 앱 chat API에 run, resume, 메시지 페이지를 요청한다. 같은 방식으로 `EventsGroup`의 변경 스트림 `GET /api/sessions/:id/events`와 `GET /api/projects/:id/events`를 연 대화마다 열어 둔다
+- ACP 연결: `turn.client.notify(acp.methods.client.session.update, …)`로 에디터에 session update를 보낸다. 에디터에 권한 요청(`RequestPermissionResponse`)도 한다. prompt 밖에서 따라 읽는 run의 시작과 끝은 확장 알림 `_context-agent/work`로 보낸다
 - 파일 시스템: 파일을 바꾸는 도구 호출의 대상 파일을 인자가 다 왔을 때, 결과가 왔을 때, 승인을 물을 때 읽는다(`stat`, `readFile`, `Digest`로 sha256). 쓰지는 않는다
 - 승인 요청(`askEditor`)은 제목과 `rawInput` 말고도 `toolCall.content`에 글 블록 하나를 싣는다(`approvalDetail`). 차례로: `run_command`와 `save_code_skill`의 sh 프로그램이면 스크립트 본문, 그 스크립트가 사용자 권한으로 돌며 프로젝트 밖의 파일과 네트워크에도 닿을 수 있다는 안내, 권한 검토가 물은 것이면 "묻는 이유: …". 실을 것이 없으면 `content`를 보내지 않는다
 - 타이머/fiber: prompt 중에는 서브에이전트·외부 에이전트 승인을 1.5초 주기(`relayPollMs`)로 확인한다
+- 타이머/fiber: 연 대화마다 변경 스트림을 따라가는 fiber가 하나 있다. 끊기면 5초 뒤 다시 연결하고, 에디터 연결이 닫히면(`disconnected`) 멈춘다
 - 메모리 상태: `Ref<HashMap<string, BridgeSession>>`에 세션 목록을 둔다. turn마다 `args`, `cancelled`, `failure` Ref가 있다
 - 파일 시스템: `FileSystem.FileSystem`(`NodeFileSystem`)으로 에디터 cwd 폴더가 있는지 확인한다(`FolderNotFound` 거절)
 - 암호: `SecureRandom.SecureRandom`(`NodeCrypto`)로 run ID, 메시지 ID 같은 난수 ID를 만든다
