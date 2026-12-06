@@ -97,12 +97,15 @@ const runCard = Effect.fnUntraced(function* (
 /** The id of the session's agent named `name`, once it exists. */
 const agentNamed = (sessionId: string, name: string) =>
   until(
-    Effect.map(current(Effect.flatMap(Subagents, (all) => all.list(sessionId))), (agents) =>
-      agents.some((agent) => agent.name === name),
+    Effect.map(
+      current(Effect.flatMap(Subagents, (all) => all.statuses(sessionId, Option.none()))),
+      (agents) => agents.some((agent) => agent.name === name),
     ),
     `agent ${name}`,
   ).pipe(
-    Effect.andThen(current(Effect.flatMap(Subagents, (all) => all.list(sessionId)))),
+    Effect.andThen(
+      current(Effect.flatMap(Subagents, (all) => all.statuses(sessionId, Option.none()))),
+    ),
     Effect.map((agents) => agents.find((agent) => agent.name === name)!.id),
   );
 
@@ -222,7 +225,9 @@ testAgent({ testProvider: { responder } })("messages to subagents", (it) => {
         report: "done",
       });
       yield* delegate(sessionId, 'call run_subagent {"task":"list what matters"}');
-      const agents = yield* current(Effect.flatMap(Subagents, (all) => all.list(sessionId)));
+      const agents = yield* current(
+        Effect.flatMap(Subagents, (all) => all.statuses(sessionId, Option.none())),
+      );
       expect(agents.map((agent) => agent.board?.role ?? null)).toEqual(["card_verify", null]);
       yield* Effect.forEach(agents, (agent) =>
         Effect.map(Effect.flip(message(sessionId, agent.id, "again please")), (refused) =>

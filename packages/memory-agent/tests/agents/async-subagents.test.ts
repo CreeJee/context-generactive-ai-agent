@@ -1,4 +1,4 @@
-import { Cause, Deferred, Effect, Fiber, HashSet, Match, Schema } from "effect";
+import { Cause, Deferred, Effect, Fiber, HashSet, Match, Option, Schema } from "effect";
 import { expect } from "vite-plus/test";
 import { AgentChat } from "../../src/agent/chat.ts";
 import { RunStore } from "../../src/loop/store.ts";
@@ -216,7 +216,7 @@ testAgent({ testProvider })("asynchronous subagents", (it) => {
         expect(yield* send(sessionId, "delegate and keep working")).toBe(
           "Independent parent work finished.",
         );
-        expect((yield* children.list(sessionId))[0]?.status).toBe("running");
+        expect((yield* children.statuses(sessionId, Option.none()))[0]?.status).toBe("running");
         expect(
           provider!.invocations.some(
             (invocation) =>
@@ -230,7 +230,7 @@ testAgent({ testProvider })("asynchronous subagents", (it) => {
         yield* turns.release("nap");
         yield* until(
           Effect.zipWith(
-            children.list(sessionId),
+            children.statuses(sessionId, Option.none()),
             runningRuns(sessionId),
             (listed, running) => listed[0]?.status === "completed" && running === 0,
           ),
@@ -250,7 +250,7 @@ testAgent({ testProvider })("asynchronous subagents", (it) => {
       yield* turns.release("nap told");
       yield* until(
         Effect.zipWith(
-          children.list(sessionId),
+          children.statuses(sessionId, Option.none()),
           count(
             `SELECT count(*) AS count FROM orchestrator_notifications
              WHERE session_id = ? AND sender = 'task' AND json_extract(payload, '$._tag') = 'TaskStatus'
@@ -282,11 +282,14 @@ testAgent({ testProvider })("asynchronous subagents", (it) => {
         const { sessionId, turns } = yield* parentSession;
         const children = yield* current(Subagents);
         yield* receiptFrom(yield* send(sessionId, "dispatch only"));
-        expect((yield* children.list(sessionId))[0]?.status).toBe("running");
+        expect((yield* children.statuses(sessionId, Option.none()))[0]?.status).toBe("running");
         expect(yield* send(sessionId, "unrelated parent work")).toContain("Hello");
         yield* turns.release("nap");
         yield* until(
-          Effect.map(children.list(sessionId), (listed) => listed[0]?.status === "completed"),
+          Effect.map(
+            children.statuses(sessionId, Option.none()),
+            (listed) => listed[0]?.status === "completed",
+          ),
           "child survives parent end",
         );
         const followUp = yield* followedUp(sessionId);
@@ -388,7 +391,7 @@ testAgent({ testProvider })("asynchronous subagents", (it) => {
         Effect.map(runningRuns(sessionId), (running) => followUp() && running === 0),
         "follow-up on a running board",
       );
-      expect((yield* children.list(sessionId))[0]?.status).toBe("completed");
+      expect((yield* children.statuses(sessionId, Option.none()))[0]?.status).toBe("completed");
       // The run's record ends before the run marks what it delivered.
       yield* until(
         Effect.map(deliveredCompletions(sessionId), (delivered) => delivered === 1),
@@ -403,10 +406,9 @@ testAgent({ testProvider })("asynchronous subagents", (it) => {
       const children = yield* current(Subagents);
       const answer = yield* send(sessionId, "delegate twice dispatch only");
       expect(answer.match(/"status":"running"/g)).toHaveLength(2);
-      expect((yield* children.list(sessionId)).map((child) => child.status)).toEqual([
-        "running",
-        "running",
-      ]);
+      expect(
+        (yield* children.statuses(sessionId, Option.none())).map((child) => child.status),
+      ).toEqual(["running", "running"]);
       const parent = yield* Effect.forkChild(send(sessionId, "slow parent work"), {
         startImmediately: true,
       });
@@ -414,7 +416,7 @@ testAgent({ testProvider })("asynchronous subagents", (it) => {
       yield* turns.waitFor("slow parent work");
       yield* turns.release("nap", 2);
       yield* until(
-        Effect.map(children.list(sessionId), (listed) =>
+        Effect.map(children.statuses(sessionId, Option.none()), (listed) =>
           listed.every((child) => child.status === "completed"),
         ),
         "both children finish",
@@ -477,7 +479,7 @@ testAgent({ testProvider })("asynchronous subagents", (it) => {
       );
       const agent = yield* current(AgentChat);
       yield* agent.cancel(sessionId);
-      expect((yield* children.list(sessionId))[0]?.status).toBe("cancelled");
+      expect((yield* children.statuses(sessionId, Option.none()))[0]?.status).toBe("cancelled");
       expect((yield* trace.taskDetail(sessionId, receipt.taskId))?.attempts[0]?.status).toBe(
         "cancelled",
       );
@@ -603,7 +605,7 @@ testAgent({ testProvider })("asynchronous subagents", (it) => {
       );
       expect(resumed.taskId).toBe(first.taskId);
       expect(resumed.attemptId).not.toBe(first.attemptId);
-      expect((yield* children.list(sessionId))[0]?.status).toBe("running");
+      expect((yield* children.statuses(sessionId, Option.none()))[0]?.status).toBe("running");
       yield* turns.release("nap");
       yield* settled(sessionId);
     }),

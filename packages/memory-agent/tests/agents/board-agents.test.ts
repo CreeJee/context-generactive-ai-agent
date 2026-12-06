@@ -39,7 +39,9 @@ testAgent({ testProvider: { responder: heldDefaultTurn } })("board agents", (it)
       });
       yield* delegate(sessionId, 'call run_subagent {"task":"list what matters"}');
 
-      const agents = yield* current(Effect.flatMap(Subagents, (all) => all.list(sessionId)));
+      const agents = yield* current(
+        Effect.flatMap(Subagents, (all) => all.statuses(sessionId, Option.none())),
+      );
       expect(agents.map(({ name, board }) => ({ name, board }))).toEqual([
         { name: "card-c1-g1", board: { goalInstanceId: "goal-1", cardId: "c1", role: "card" } },
         {
