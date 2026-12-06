@@ -11,6 +11,9 @@ export function invalidationKeys(event: AppChangedEvent): readonly AppQueryKey[]
     // A load's end also changes where the embedding model runs.
     if (event.topic === "downloads")
       return [appQueryKeys.global.downloads, appQueryKeys.global.embedding];
+    // Each endpoint's and profile's models, and the endpoints and profiles that list them.
+    if (event.topic === "models")
+      return [appQueryKeys.global.modelsRoot, appQueryKeys.global.accountsRoot];
     return [appQueryKeys.global[event.topic]];
   }
   if (event.scope === "project") {

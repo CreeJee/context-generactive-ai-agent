@@ -168,14 +168,21 @@ export const AccountsApiHandlers = HttpApiBuilder.group(
           "compatible-endpoint": () =>
             Effect.provideService(compatibleAccounts, OpenAICompatibleSettings, compatibleSettings),
         }),
-      action: ({ payload }) =>
-        payload.provider === "openai-compatible"
+      action: ({ payload }) => {
+        // Models are listed per endpoint and profile, so an editor's model list follows them.
+        // A test changes nothing, and a login is heard as `auth` when it settles.
+        const modelsChanged = Effect.when(
+          events.publishGlobal("models"),
+          Effect.succeed(!["test", "add", "cancel"].includes(payload.intent)),
+        );
+        return payload.provider === "openai-compatible"
           ? Effect.provideService(
               compatibleAccountAction(payload),
               OpenAICompatibleSettings,
               compatibleSettings,
-            )
-          : subscriptionAction(payload),
+            ).pipe(Effect.tap(() => modelsChanged))
+          : subscriptionAction(payload).pipe(Effect.tap(() => modelsChanged));
+      },
       quota: ({ query: { provider } }) =>
         quota
           .accounts(provider)
@@ -194,6 +201,7 @@ export const ModelsApiHandlers = HttpApiBuilder.group(
   "models",
   Effect.fn(function* (handlers) {
     const registry = yield* ProviderRegistry;
+    const events = yield* AppEvents;
     const catalogRefusal = {
       ProviderUnavailable: () => Effect.fail({ error: "provider_unavailable" } as const),
       ProviderOperationFailed: () => Effect.fail({ error: "model_list_failed" } as const),
@@ -220,6 +228,7 @@ export const ModelsApiHandlers = HttpApiBuilder.group(
       select: ({ params: { model }, payload: { provider, reasoningEffort } }) =>
         registry.get(provider).pipe(
           Effect.flatMap((configured) => configured.models.select(model, reasoningEffort)),
+          Effect.tap(() => events.publishGlobal("models")),
           Effect.catchTags({
             ...catalogRefusal,
             ModelUnavailable: (unavailable) =>
