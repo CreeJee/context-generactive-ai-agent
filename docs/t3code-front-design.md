@@ -381,6 +381,22 @@ t3code 포크의 context-agent thread는 오른쪽 패널의 `context-agent:boar
 - 엔진 API는 바꾸지 않았다.
 - 확인: 포크 테스트(실제 엔진에서 기록한 JSON으로 만든 snapshot, 묶음, 두 입구에서 열기, 다른 provider에는 안 보임). 실제 앱 화면으로는 아직 보지 않았다.
 
+### 판단과 승인 (4d, 2026-12-07)
+
+- 보드 구독 snapshot에 `decisions`(열린 판단 요청과 사실, 고를 답, `factsSeq`; `run-state`마다 읽음)와 `approvals`(Goal 에이전트의 도구 호출 승인; `relayed-approvals`마다 읽음)를 더했다. 채팅 helper와 외부 에이전트의 승인은 프롬프트가 묻는다.
+- `contextAgent.command`에 `AnswerDecision`, `ApproveCard`, `CancelCard`, `AnswerApproval`, `RestartLoop`을 더했다(operate 권한). 거절 이유에 `facts_changed`, `answer_conflict`, `not_waiting`을 더했다. `facts_changed`면 서버가 판단 요청을 다시 읽어 화면이 새 사실로 다시 묻는다.
+- 패널: 카드 줄 아래 판단 질문과 답 버튼, 승인 대기 카드의 Approve·Cancel과 검토 사유, "Waiting for you"의 도구 승인(Allow·Deny)과 카드 줄이 없는 판단, 멈춘 루프의 Restart. Card agents 블록과 Goal 줄에 대기 수를 보인다.
+- 결정 3·4의 구현: 포크 서버의 `ContextAgentGoalWatch`가 Goal 있는 context-agent thread의 보드를 따라간다. 새 판단, 승인, Goal 완료나 실패가 보이면 정리된 thread에 `thread.unsettle`을 보내고 `contextAgent.subscribeAttention`으로 알린다. 웹은 thread 알림과 같은 방식(소리, 앱 안 알림, 데스크톱 알림)으로 보이고 누르면 보드를 연다. 같은 대기는 한 번만 알리고, 처음 읽은 보드는 기준으로만 삼는다. 사용자가 직접 정리한 thread는 Goal이 함께 멈추므로 따라가지 않는다.
+- 남은 것: 엔진이 스스로 시작한 오케스트레이터 실행의 승인. 브리지가 프롬프트 밖에서도 물어야 한다. 그 전까지는 그 승인이 남은 동안 다음 메시지가 `approval_pending`으로 거절된다.
+- 확인: 포크 테스트(명령 요청, 다시 읽기, 권한, 알림 중복, 다시 꺼내기, 브라우저 테스트). 실제 앱 화면으로는 아직 보지 않았다.
+
+### 보관 전 알림 (4e, 2026-12-07)
+
+- 사람이 보관·정리·삭제하면 포크 서버의 `ThreadClosedReactor`가 Goal을 멈추고 엔진 대화를 보관한다. 열린 세션이 없어도 된다.
+- 자동 정리는 정리 명령의 receipt(`thread.auto-settle`)로 가려 건너뛴다. 정리 사건 자체에는 자동 여부가 없다. orchestrator도 자동 정리의 세션 detach에 `threadClosed`를 싣지 않는다.
+- 화면은 끝나지 않은 Goal이 있는 context-agent thread에만 "Goal도 중지됩니다"를 묻고, 보관 해제나 정리 취소로 Goal은 돌아오지 않는다고 함께 말한다. 삭제 확인에는 한 줄을 더한다.
+- 남은 것: 휴대폰 앱의 물음(4f), 앱이 꺼져 있을 때 다시 시도하기.
+
 ### 보드 편집: `/board` 명령과 엔진 MCP 창구 (4g, 2026-12-06)
 
 사용자 결정(`docs/decisions.md` "t3code 보드 패널(4단계)의 동작을 정한다"의 6): 보드 편집은 화면 대신 도구로 내고, 먼저 ACP 슬래시 명령, 이어서 엔진 MCP 창구와 skill을 둔다. 둘은 같은 구현을 쓴다(`E/goal-board`). 그 구현은 앱 HTTP API로만 보드에 닿으므로, 카드의 열이 무엇을 허락하는지와 변경 알림(`run-state`)은 앱의 핸들러 한 곳에 남는다.
