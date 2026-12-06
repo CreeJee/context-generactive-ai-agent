@@ -16,6 +16,8 @@ const SessionSummary = Schema.Struct({
   projectId: Schema.String,
   /** The conversation's own permission mode; null follows its project's. */
   permissionMode: Schema.NullOr(PermissionMode),
+  /** Its name: the one it was given, else the start of its first message; null before either. */
+  title: Schema.optional(Schema.NullOr(Schema.String)),
 });
 /**
  * The case of the app's current provider connection; the bridge needs only whether it is signed
@@ -35,6 +37,12 @@ const RunSummary = Schema.Struct({
   workflow: Schema.Struct({
     phase: Schema.String,
     goal: Schema.NullOr(Schema.Struct({ statement: Schema.String, status: Schema.String })),
+    /** The Plan's cards in their order, each with the board column it stands in. */
+    plan: Schema.NullOr(
+      Schema.Struct({
+        steps: Schema.Array(Schema.Struct({ title: Schema.String, status: Schema.String })),
+      }),
+    ),
   }),
   /** What the Goal's run is doing; `blocked` waits for a person. */
   execution: Schema.optional(Schema.Struct({ _tag: Schema.String })),

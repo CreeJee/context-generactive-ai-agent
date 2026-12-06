@@ -17,6 +17,7 @@ import { TestEnv, testAgent } from "../support/test-env.ts";
 import { appFetch } from "./app-fetch.ts";
 import { current, sdk, until } from "./agent-env.ts";
 import { path } from "../../src/runtime/synchronous-path.ts";
+import { isTruthy } from "../../src/truthy.ts";
 
 /** Two ends of an in-memory ACP connection. */
 const linkedStreams = () => {
@@ -115,6 +116,22 @@ const saveGoal = `call update_goal ${JSON.stringify({
   assumptions: [],
   openQuestions: [],
   status: "active",
+})}`;
+const planCard = (id: string, title: string) => ({
+  id,
+  title,
+  description: title,
+  dependsOn: [],
+  acceptanceCriteria: [`${title} works`],
+  ruleRefs: [],
+  outcomes: ["o1"],
+});
+const savePlan = `call update_plan ${JSON.stringify({
+  summary: "Two cards",
+  steps: [planCard("c1", "Build the form"), planCard("c2", "Wire the session")],
+  risks: [],
+  openQuestions: [],
+  status: "draft",
 })}`;
 const writeTwice = `call write_file ${JSON.stringify({ path: "twice.txt", content: "once\n" })}`;
 
@@ -415,8 +432,9 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       const sessionId = yield* newSession;
       const goals = () =>
         updates.flatMap((sent) =>
-          sent.update.sessionUpdate === "session_info_update"
-            ? [sent.update._meta?.["context-agent"]]
+          // The conversation's name rides on the same kind of update, without the Goal.
+          sent.update.sessionUpdate === "session_info_update" && isTruthy(sent.update._meta)
+            ? [sent.update._meta["context-agent"]]
             : [],
         );
       yield* prompt(sessionId, `/goal ${saveGoal}`);
@@ -430,6 +448,38 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       // Back in Chat the conversation has no goal line.
       yield* prompt(sessionId, "/chat");
       expect(goals().at(-1)).toEqual({ goal: null });
+    }),
+  );
+
+  it.effect("the editor hears the conversation's name and its Plan's cards", () =>
+    Effect.gen(function* () {
+      const { newSession, prompt, updates } = yield* editor();
+      const sessionId = yield* newSession;
+      yield* prompt(sessionId, "hello from zed");
+      const titles = updates.flatMap((sent) =>
+        sent.update.sessionUpdate === "session_info_update" && isTruthy(sent.update.title)
+          ? [sent.update.title]
+          : [],
+      );
+      // The app names a conversation after its first message.
+      expect(titles).toEqual(["hello from zed"]);
+
+      const plans = () =>
+        updates.flatMap((sent) =>
+          sent.update.sessionUpdate === "plan"
+            ? [sent.update.entries.map((entry) => [entry.content, entry.status])]
+            : [],
+        );
+      yield* prompt(sessionId, `/goal ${saveGoal}`);
+      expect(plans()).toEqual([]);
+      yield* prompt(sessionId, savePlan);
+      expect(plans().at(-1)).toEqual([
+        ["Build the form", "pending"],
+        ["Wire the session", "pending"],
+      ]);
+      // Back in Chat the editor's plan list is emptied.
+      yield* prompt(sessionId, "/chat");
+      expect(plans().at(-1)).toEqual([]);
     }),
   );
 

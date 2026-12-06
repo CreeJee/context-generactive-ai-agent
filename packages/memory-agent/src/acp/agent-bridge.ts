@@ -120,6 +120,8 @@ interface BridgeSession {
   readonly relayed: Ref.Ref<Option.Option<RelayedRun>>;
   /** The Goal as the editor was last told, so it hears only of a change. */
   readonly goalTold: Ref.Ref<Option.Option<string>>;
+  readonly planTold: Ref.Ref<Option.Option<string>>;
+  readonly titleTold: Ref.Ref<Option.Option<string>>;
 }
 
 const stringifyJson = Function.flow(
@@ -504,6 +506,24 @@ const goalLine = ({ workflow, execution }: RunSummary) => {
   } as const;
 };
 
+/** The board column a card stands in, as an editor's plan shows a step. */
+const planEntryStatus = (status: string): acp.PlanEntryStatus =>
+  status === "done"
+    ? "completed"
+    : status === "backlog" || status === "ready"
+      ? "pending"
+      : "in_progress";
+
+/** The conversation's Plan as an editor's plan list: its cards in order; none in Chat mode. */
+const planEntries = ({ workflow }: RunSummary): ReadonlyArray<acp.PlanEntry> =>
+  workflow.phase === "chat" || workflow.plan === null
+    ? []
+    : workflow.plan.steps.map((step) => ({
+        content: step.title,
+        priority: "medium",
+        status: planEntryStatus(step.status),
+      }));
+
 const decodeContextView = Schema.decodeUnknownOption(ContextView);
 
 const decodeToolFailure = Schema.decodeUnknownOption(
@@ -869,21 +889,49 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
    */
   const reportGoal = (session: BridgeSession, state: RunSummary) =>
     Effect.gen(function* () {
+      const tell = (told: Ref.Ref<Option.Option<string>>, now: string, update: SessionUpdate) =>
+        Effect.when(
+          Effect.sync(
+            () =>
+              void session.client.notify(acp.methods.client.session.update, {
+                sessionId: session.id,
+                update,
+              }),
+          ),
+          Ref.modify(told, (last) => [!Option.contains(last, now), Option.some(now)]),
+        );
       const goal = goalLine(state);
-      const told = stringifyJson(goal);
-      const changed = yield* Ref.modify(session.goalTold, (last) => [
-        !Option.contains(last, told),
-        Option.some(told),
+      yield* tell(session.goalTold, stringifyJson(goal), {
+        sessionUpdate: "session_info_update",
+        _meta: { "context-agent": { goal } },
+      });
+      // The Plan's cards, as the editor's plan list; an empty list takes a shown Plan away.
+      const entries = planEntries(state);
+      const shown = Option.isSome(yield* Ref.get(session.planTold));
+      if (entries.length > 0 || shown)
+        yield* tell(session.planTold, stringifyJson(entries), {
+          sessionUpdate: "plan",
+          entries: [...entries],
+        });
+    });
+
+  /** Tells the editor the conversation's name when it has one it was not told yet. */
+  const reportTitle = (session: BridgeSession) =>
+    Effect.gen(function* () {
+      const title = (yield* api.sessions(session.project.id)).find(
+        (listed) => listed.id === session.id,
+      )?.title;
+      if (!isTruthy(title)) return;
+      const changed = yield* Ref.modify(session.titleTold, (last) => [
+        !Option.contains(last, title),
+        Option.some(title),
       ]);
       if (!changed) return;
       yield* Effect.sync(
         () =>
           void session.client.notify(acp.methods.client.session.update, {
             sessionId: session.id,
-            update: {
-              sessionUpdate: "session_info_update",
-              _meta: { "context-agent": { goal } },
-            },
+            update: { sessionUpdate: "session_info_update", title },
           }),
       );
     });
@@ -974,6 +1022,8 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
       client,
       relayed: yield* Ref.make(Option.none<RelayedRun>()),
       goalTold: yield* Ref.make(Option.none<string>()),
+      planTold: yield* Ref.make(Option.none<string>()),
+      titleTold: yield* Ref.make(Option.none<string>()),
     };
     // What ran before the session was opened is history, which `session/load` replays itself.
     const { running, lastRun } = yield* api.sessionState(sessionId);
@@ -1321,7 +1371,10 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
             Effect.ensuring(
               Effect.flatMap(api.sessionState(session.id), (state) =>
                 reportGoal(session, state),
-              ).pipe(Effect.catch(logFailure("ACP goal report failed"))),
+              ).pipe(
+                Effect.andThen(reportTitle(session)),
+                Effect.catch(logFailure("ACP goal report failed")),
+              ),
             ),
             Effect.ensuring(
               Fiber.interrupt(relay).pipe(Effect.andThen(Ref.set(session.turn, Option.none()))),
