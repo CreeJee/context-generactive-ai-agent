@@ -411,6 +411,10 @@ msgid "이 로그인은 이미 끝났습니다."
 msgstr "이 로그인은 이미 끝났습니다."
 
 #: src/acp/agent-bridge.ts
+msgid "이 폴더는 그 프로젝트 저장소의 worktree가 아니라서 대화를 열 수 없습니다."
+msgstr "이 폴더는 그 프로젝트 저장소의 worktree가 아니라서 대화를 열 수 없습니다."
+
+#: src/acp/agent-bridge.ts
 msgid "이 폴더는 프로젝트로 열 수 없습니다({reason}): {root}"
 msgstr "이 폴더는 프로젝트로 열 수 없습니다({reason}): {root}"
 

@@ -114,6 +114,8 @@ interface RelayedRun {
 interface BridgeSession {
   readonly id: string;
   readonly project: ProjectSummary;
+  /** The folder the editor opened: the project's own, or another checkout of its repository. */
+  readonly root: string;
   readonly turn: Ref.Ref<Option.Option<PromptTurn>>;
   /** The connection's editor, for updates no prompt asked for. */
   readonly client: AgentContext;
@@ -137,6 +139,7 @@ const ExplainedFailure = Schema.Literals([
   "login_required",
   "model_selection_required",
   "session_not_found",
+  "worktree_rejected",
 ]);
 const failureMessages: Readonly<Record<typeof ExplainedFailure.Type, MessageDescriptor>> = {
   unreachable: msg`앱에 연결하지 못했습니다. context-generactive-agent 앱을 먼저 실행해 주십시오.`,
@@ -144,6 +147,7 @@ const failureMessages: Readonly<Record<typeof ExplainedFailure.Type, MessageDesc
   login_required: msg`앱에서 지금 쓰는 모델 제공자에 로그인해 주십시오.`,
   model_selection_required: msg`앱에서 모델을 선택해 주십시오.`,
   session_not_found: msg`그런 대화가 없습니다.`,
+  worktree_rejected: msg`이 폴더는 그 프로젝트 저장소의 worktree가 아니라서 대화를 열 수 없습니다.`,
 };
 
 /** Why the bridge refused an editor's request itself, before or after asking the app. */
@@ -654,7 +658,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
                 onNone: () => ({}),
                 onSome: ({ name }) => ({ title: toolTitle(name, args) }),
               }),
-              locations: toolLocations(args, session.project.root),
+              locations: toolLocations(args, session.root),
               rawInput: args,
             });
           }),
@@ -1014,10 +1018,12 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
     sessionId: string,
     project: ProjectSummary,
     client: AgentContext,
+    root: string,
   ) {
     const session: BridgeSession = {
       id: sessionId,
       project,
+      root,
       turn: yield* Ref.make(Option.none<PromptTurn>()),
       client,
       relayed: yield* Ref.make(Option.none<RelayedRun>()),
@@ -1226,8 +1232,12 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
           const project = yield* projectFor(root);
           // MCP servers an editor offers are not trusted here; the app's own MCP settings apply.
           // A model the app cannot run fails here, before a conversation exists.
-          const created = yield* api.createSession(project.id, sessionSettings(ctx.params));
-          yield* open(created.id, project, ctx.client);
+          // A thread in a worktree of the project's repository runs there, on that branch.
+          const created = yield* api.createSession(project.id, {
+            ...sessionSettings(ctx.params),
+            ...optionalProperty("worktreePath", root === project.root ? undefined : root),
+          });
+          yield* open(created.id, project, ctx.client, root);
           yield* announceCommands(ctx.client, created.id);
           return { sessionId: created.id, modes: sessionModes(created, project) };
         }).pipe(Effect.catch(editorError)),
@@ -1237,14 +1247,15 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
     .onRequest(acp.methods.agent.session.load, (ctx) =>
       runNativeEffect(
         Effect.gen(function* () {
-          const project = yield* Effect.flatMap(folderRoot(ctx.params.cwd), projectFor);
+          const root = yield* folderRoot(ctx.params.cwd);
+          const project = yield* projectFor(root);
           const { messages } = yield* chat
             .snapshot({ params: { session: ctx.params.sessionId }, query: { limit: maxPageSize } })
             .pipe(withAppFetch, Effect.mapError(appFailure));
           const session = yield* Effect.flatMap(
             sessionOf(ctx.params.sessionId),
             Option.match({
-              onNone: () => open(ctx.params.sessionId, project, ctx.client),
+              onNone: () => open(ctx.params.sessionId, project, ctx.client, root),
               onSome: Effect.succeed,
             }),
           );

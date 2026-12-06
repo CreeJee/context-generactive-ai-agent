@@ -212,6 +212,8 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
         readonly title?: string | undefined;
         readonly model?: SessionModelInput | undefined;
         readonly permissionMode?: PermissionMode | undefined;
+        /** Another checkout of the project's repository to run in; the app checks that it is one. */
+        readonly worktreePath?: string | undefined;
       },
     ) =>
       request(
@@ -223,6 +225,7 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
             title: settings.title,
             model: settings.model ?? undefined,
             permissionMode: settings.permissionMode,
+            worktreePath: settings.worktreePath,
           }),
         ),
       ),
