@@ -1,4 +1,5 @@
-import { Schema } from "effect";
+import { Function as EffectFunction, Schema } from "effect";
+import { PermissionMode, type Project } from "../projects/contracts.ts";
 import { ModelSelection } from "../providers/contracts.ts";
 
 /**
@@ -23,5 +24,30 @@ export const Session = Schema.Struct({
   branch: Schema.NullOr(Schema.String),
   /** The model this conversation runs on; null follows the app's selected model. */
   model: Schema.NullOr(ModelSelection),
+  /** The permission mode this conversation's runs work under; null follows its project's. */
+  permissionMode: Schema.NullOr(PermissionMode),
 });
 export type Session = typeof Session.Type;
+
+/**
+ * The project as a conversation's runs see it: under the conversation's own permission mode when
+ * it has one. A Goal's cards, verifiers and Plan approval read it with the Goal's conversation.
+ */
+export const projectUnder: {
+  (
+    session: Pick<Session, "permissionMode">,
+  ): <P extends Pick<Project, "permissionMode">>(project: P) => P;
+  <P extends Pick<Project, "permissionMode">>(
+    project: P,
+    session: Pick<Session, "permissionMode">,
+  ): P;
+} = EffectFunction.dual(
+  2,
+  <P extends Pick<Project, "permissionMode">>(
+    project: P,
+    session: Pick<Session, "permissionMode">,
+  ): P =>
+    session.permissionMode === null
+      ? project
+      : { ...project, permissionMode: session.permissionMode },
+);

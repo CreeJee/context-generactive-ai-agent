@@ -328,6 +328,8 @@ export {
   type OutsidePath,
   type ProjectPath,
 } from "./files/paths.ts";
+export { ProjectPermissionMode, userAnswersEveryCall } from "./projects/contracts.ts";
+export { projectUnder } from "./sessions/contracts.ts";
 export {
   PermissionMode,
   Project,

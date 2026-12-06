@@ -21,12 +21,13 @@ import { ActiveProvider } from "../providers/active-provider.ts";
 import type { AgentRole } from "../providers/contracts.ts";
 import { ProjectCommands } from "../projects/commands.ts";
 import { Projects, type Project } from "../projects/projects.ts";
+import { projectUnder } from "../sessions/contracts.ts";
 import { Sessions } from "../sessions/sessions.ts";
 import { Subagents } from "../subagents/subagents.ts";
 import { cutOutside, madeProgress, retriedAfter, RunStore, type StoredRun } from "../loop/store.ts";
 import { RunFailureCode } from "../runtime/shown-failure.ts";
 import { ApprovedTools } from "../tools/approved.ts";
-import { gatedToolNames } from "../tools/definitions.ts";
+import { gatedToolNamesUnder } from "../tools/definitions.ts";
 import { FileTools } from "../tools/files.ts";
 import { MemoryTools, MemoryToolScope } from "../tools/memory.ts";
 import { OutsideTools } from "../tools/outside.ts";
@@ -280,7 +281,7 @@ const make = Effect.gen(function* () {
     Effect.map(mcpServers.readOnlyRunTools(home), (mcp) => ({
       tools: mcp.tools,
       gated: HashSet.union(
-        gatedToolNames,
+        gatedToolNamesUnder(home.permissionMode),
         HashSet.fromIterable(Iterable.map(mcp.tools, ({ tool }) => tool.name)),
       ),
       systemPrompts:
@@ -296,8 +297,8 @@ const make = Effect.gen(function* () {
     worktree: CardWorktree,
     role: AgentRole,
   ) {
-    yield* sessions.get(sessionId);
-    const project = yield* projects.get(projectId);
+    // The card works under the permission mode of the Goal's conversation.
+    const project = projectUnder(yield* projects.get(projectId), yield* sessions.get(sessionId));
     const selection = yield* active.selectedFor(role);
     const carded = cardToolProject(project, worktree);
     // Skills as the chat offers them: find_skill and read_skill over the catalog of the card's folder.

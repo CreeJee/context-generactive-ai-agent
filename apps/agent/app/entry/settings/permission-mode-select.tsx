@@ -21,7 +21,7 @@ import {
   SelectValue,
 } from "~/components/ui/select";
 import { isTruthy } from "../../truthy.ts";
-import { refusalOf, type PermissionMode, type Project } from "../api";
+import { refusalOf, type ProjectPermissionMode, type Project } from "../api";
 import { runUiEffect, uiPromise } from "../shared/ui-effect";
 import { usePermissionModeMutation } from "../queries/mutations/project";
 import { errorMessage } from "./shared";
@@ -30,13 +30,13 @@ const permissionModeLabels = {
   ask: msg({ message: "매번 묻기", comment: "Project permission mode `ask`" }),
   auto: msg({ message: "자동 판단 (auto)", comment: "Project permission mode `auto`" }),
   full: msg({ message: "전체 권한 (full)", comment: "Project permission mode `full`" }),
-} satisfies Record<PermissionMode, MessageDescriptor>;
+} satisfies Record<ProjectPermissionMode, MessageDescriptor>;
 
 const permissionModes = [
   { value: "ask", label: permissionModeLabels.ask },
   { value: "auto", label: permissionModeLabels.auto },
   { value: "full", label: permissionModeLabels.full },
-] satisfies ReadonlyArray<{ value: PermissionMode; label: MessageDescriptor }>;
+] satisfies ReadonlyArray<{ value: ProjectPermissionMode; label: MessageDescriptor }>;
 
 /**
  * Picks how the project's conversations allow tools that would ask for approval (ask/auto/full).
@@ -65,7 +65,7 @@ export function PermissionModeSelect({
   }));
 
   // Promise/async-iterator boundary for the native SDK caller; domain Effects run in the caller runtime.
-  const setMode = (mode: PermissionMode) =>
+  const setMode = (mode: ProjectPermissionMode) =>
     runUiEffect(
       Effect.gen(function* () {
         onError(null);

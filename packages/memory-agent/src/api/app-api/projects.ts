@@ -4,7 +4,12 @@ import { WaitingApproval } from "../../approvals/waiting-approvals.ts";
 import { AgentScope, ExternalAgentsOverview } from "../../external-agents/contracts.ts";
 import { DecisionInboxItem, ProtectedBranches } from "../../kanban/contracts.ts";
 import { McpOverview, McpScope, McpToolHint } from "../../mcp/contracts.ts";
-import { FolderPick, ListedProject, PermissionMode, Project } from "../../projects/contracts.ts";
+import {
+  FolderPick,
+  ListedProject,
+  Project,
+  ProjectPermissionMode,
+} from "../../projects/contracts.ts";
 import { SkillCatalog } from "../../skills/contracts.ts";
 import { ProjectBoard } from "../../workflow/contracts.ts";
 import { appRefusalFields, refusalWith, SameSite } from "../refusal.ts";
@@ -14,7 +19,7 @@ const appRefusal = refusalWith(appRefusalFields);
 /** A project's settings; one left out stays as it is. */
 export const ProjectSettings = Schema.Struct({
   crossRecallExcluded: Schema.optional(Schema.Boolean),
-  permissionMode: Schema.optional(PermissionMode),
+  permissionMode: Schema.optional(ProjectPermissionMode),
   hidden: Schema.optional(Schema.Boolean),
 });
 export type ProjectSettings = typeof ProjectSettings.Type;

@@ -21,6 +21,7 @@ const session = {
   worktreePath: null,
   branch: null,
   model: null,
+  permissionMode: null,
 };
 const waiting = ArchiveTaskResult.cases.waiting_for_stop.make({
   operationId: "operation-1",

@@ -9,9 +9,21 @@ import { Schema } from "effect";
  * How approval-gated tools (saving code skills, writes outside the project) are allowed.
  * `ask`: the user answers every call. `auto`: a classifier allows, asks or blocks each call first.
  * `full`: approval-gated calls run immediately under the app's path and credential restrictions.
+ * `supervised`: as `ask`, and the user also answers every file change inside the project.
+ *
+ * A run works under its conversation's mode when the conversation has one, and under its
+ * project's otherwise (docs/decisions.md "대화마다 권한 모드를 둔다").
  */
-export const PermissionMode = Schema.Literals(["ask", "auto", "full"]);
+export const PermissionMode = Schema.Literals(["supervised", "ask", "auto", "full"]);
 export type PermissionMode = typeof PermissionMode.Type;
+
+/** The modes a project keeps; `supervised` is only ever a conversation's own. */
+export const ProjectPermissionMode = Schema.Literals(["ask", "auto", "full"]);
+export type ProjectPermissionMode = typeof ProjectPermissionMode.Type;
+
+/** The user answers every gated call under these modes. */
+export const userAnswersEveryCall = (mode: PermissionMode) =>
+  mode === "ask" || mode === "supervised";
 
 export const Project = Schema.Struct({
   id: Schema.String,

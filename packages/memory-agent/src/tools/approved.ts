@@ -33,6 +33,7 @@ import {
   deleteTextFileEffect,
   replaceTextFileEffect,
 } from "../files/text.ts";
+import { userAnswersEveryCall } from "../projects/contracts.ts";
 import type { Project } from "../projects/projects.ts";
 import { homeDirectory, temporaryDirectory } from "../runtime/host-system.ts";
 import { gitStateChange, looksOnlyOn, pathsLeaving } from "../shell/read-only.ts";
@@ -171,7 +172,8 @@ const make = Effect.gen(function* () {
   /**
    * An outside write or delete whose path lands in the project does only what write_file or
    * delete_file does, which asks nothing: it runs with the project-relative path, so it cannot
-   * reach outside the project when it runs even if the path changed since.
+   * reach outside the project when it runs even if the path changed since. Under `supervised`
+   * those tools ask, so this call asks as it was given.
    */
   const projectChange =
     (project: Fenced<Project>) =>
@@ -179,7 +181,10 @@ const make = Effect.gen(function* () {
       projectPathOf(project, params.path).pipe(
         Effect.map(
           Option.match({
-            onSome: (below) => CallPlan.Ungated({ params: { ...params, path: below } }),
+            onSome: (below) =>
+              project.permissionMode === "supervised"
+                ? CallPlan.AsGiven<P>()
+                : CallPlan.Ungated({ params: { ...params, path: below } }),
             onNone: () => CallPlan.AsGiven<P>(),
           }),
         ),
@@ -527,7 +532,9 @@ const make = Effect.gen(function* () {
     toolsFor: (
       project: Fenced<Project>,
       sessionId: string,
-      approval: "static" | "gate" = project.permissionMode === "ask" ? "static" : "gate",
+      approval: "static" | "gate" = userAnswersEveryCall(project.permissionMode)
+        ? "static"
+        : "gate",
       binding?: BackgroundBinding,
     ) => {
       const calls = callsFor(project, sessionId, binding);

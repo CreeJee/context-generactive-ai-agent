@@ -1,4 +1,4 @@
-import { Effect, FiberSet, Layer, Schema, Struct } from "effect";
+import { Effect, FiberSet, Layer, Option, Result, Schema, Struct } from "effect";
 import { HttpRouter, HttpServer } from "effect/http";
 import { HttpApiBuilder } from "effect/http-api";
 import { AuthConnectionState } from "../../src/providers/contracts.ts";
@@ -6,6 +6,7 @@ import { AgentChat } from "../../src/agent/chat.ts";
 import { appRefusalStatus } from "../../src/api/app-api.ts";
 import { ChatApi, SameSite } from "../../src/api/chat-api.ts";
 import { ChatApiHandlers } from "../../src/api/chat-api-live.ts";
+import { PermissionMode } from "../../src/projects/contracts.ts";
 import { Projects } from "../../src/projects/projects.ts";
 import { ActiveProvider } from "../../src/providers/active-provider.ts";
 import { ModelSelection } from "../../src/providers/contracts.ts";
@@ -16,6 +17,8 @@ import { sdk } from "./agent-env.ts";
 const SessionRequest = Schema.Struct({
   projectId: Schema.String,
   title: Schema.optional(Schema.NullOr(Schema.String)),
+  model: Schema.optional(ModelSelection),
+  permissionMode: Schema.optional(PermissionMode),
 });
 const ApprovalRequest = Schema.Struct({ approved: Schema.Boolean });
 
@@ -101,12 +104,32 @@ const route = Effect.fnUntraced(function* (
   }
   if (path === "/api/projects") return Response.json(yield* (yield* Projects).list);
   if (path === "/api/sessions" && request.method === "POST") {
-    const { projectId, title } = yield* Schema.decodeUnknownEffect(SessionRequest)(yield* body);
-    return Response.json(yield* (yield* Sessions).create(projectId, title), { status: 201 });
+    const { projectId, title, model, permissionMode } = yield* Schema.decodeUnknownEffect(
+      SessionRequest,
+    )(yield* body);
+    // As the app does: a model its provider does not list is refused before anything is created.
+    const checked = yield* Effect.transposeOption(
+      Option.map(Option.fromUndefinedOr(model), (yield* ActiveProvider).checked),
+    ).pipe(Effect.result);
+    if (Result.isFailure(checked))
+      return Response.json({ error: "model_unavailable" }, { status: 404 });
+    return Response.json(
+      yield* (yield* Sessions).create(
+        projectId,
+        title,
+        null,
+        Option.getOrNull(checked.success),
+        permissionMode ?? null,
+      ),
+      { status: 201 },
+    );
   }
-  const session = /^\/api\/sessions\/([^/]+)(?:\/(cancel|approvals|model)(?:\/([^/]+))?)?$/.exec(
-    path,
-  );
+  if (path === "/api/sessions")
+    return Response.json(yield* (yield* Sessions).list(url.searchParams.get("project") ?? ""));
+  const session =
+    /^\/api\/sessions\/([^/]+)(?:\/(cancel|approvals|model|permission-mode)(?:\/([^/]+))?)?$/.exec(
+      path,
+    );
   if (session === null) return Response.json({ error: "not_found" }, { status: 404 });
   const [, sessionId, action, approvalId] = session;
   switch (action) {
@@ -123,6 +146,12 @@ const route = Effect.fnUntraced(function* (
         Schema.Struct({ model: Schema.NullOr(ModelSelection) }),
       )(yield* body);
       return Response.json(yield* (yield* Sessions).setModel(sessionId!, model));
+    }
+    case "permission-mode": {
+      const { mode } = yield* Schema.decodeUnknownEffect(
+        Schema.Struct({ mode: Schema.NullOr(PermissionMode) }),
+      )(yield* body);
+      return Response.json(yield* (yield* Sessions).setPermissionMode(sessionId!, mode));
     }
     case "cancel":
       return yield* answered(chat.cancel(sessionId!));

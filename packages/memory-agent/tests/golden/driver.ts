@@ -5,7 +5,7 @@ import { AgentChat } from "../../src/agent/chat.ts";
 import { Refusal, refusalStatus, type RunEvent } from "../../src/api/chat-api.ts";
 import { Projects } from "../../src/projects/projects.ts";
 import type { UserMessageDelivery } from "../../src/queue/queue-state.ts";
-import type { PermissionMode } from "../../src/projects/projects.ts";
+import type { PermissionMode } from "../../src/projects/contracts.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import { chatApi } from "../support/chat-api.ts";
 import { eventsOf, openPage, sdk, wireOf } from "../support/chat-client.ts";
@@ -66,15 +66,24 @@ const answerOf = <E, E2>(started: Effect.Effect<Stream.Stream<RunEvent, E2>, E>)
     ),
   );
 
-/** A fresh conversation in the shared project, which is set to `mode` first. */
+/**
+ * A fresh conversation in the shared project, which is set to `mode` first. `supervised` is the
+ * conversation's own mode over an `ask` project: no project keeps it.
+ */
 export const conversation = Effect.fnUntraced(function* (mode: PermissionMode = "ask") {
   const { project, provider } = yield* TestEnv;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   yield* fs.writeFileString(path.join(project.root, "notes.txt"), "first line\nsecond line\n");
-  yield* (yield* Projects).setPermissionMode(project.id, mode);
+  yield* (yield* Projects).setPermissionMode(project.id, mode === "supervised" ? "ask" : mode);
   yield* selectTestModel();
-  const sessionId = (yield* (yield* Sessions).create(project.id)).id;
+  const sessionId = (yield* (yield* Sessions).create(
+    project.id,
+    null,
+    null,
+    null,
+    mode === "supervised" ? mode : null,
+  )).id;
   // Like the page: the server owns the transcript and a turn sends only its new message. A
   // restart replaces the agent, and the page opens the session again. A send reads its run to the
   // end, so the next one finds the page idle, as the user would.

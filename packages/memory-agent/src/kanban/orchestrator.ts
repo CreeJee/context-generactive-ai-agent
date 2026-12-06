@@ -21,6 +21,7 @@ import {
 import { WorkflowEngine } from "effect/workflow";
 import { AppEvents } from "../events/app-events.ts";
 import { Projects } from "../projects/projects.ts";
+import { projectUnder } from "../sessions/contracts.ts";
 import { Sessions } from "../sessions/sessions.ts";
 import { CardApprovalChange, type BoardEditRefused } from "../workflow/board-edit.ts";
 import { BoardAuthor, cardWaitsForNobody, type CardStatus } from "../workflow/card.ts";
@@ -1025,9 +1026,13 @@ const make = (options: KanbanOrchestratorOptions) =>
       );
       if (waiting.length === 0 || state.goal === null) return;
       const goalArtifact = state.goal;
-      const found = yield* projects.get(goal.projectId).pipe(Effect.option);
+      // The Goal's conversation says under which permission mode its cards are approved.
+      const found = yield* Effect.all([
+        projects.get(goal.projectId),
+        sessions.get(goal.sessionId),
+      ]).pipe(Effect.option);
       if (Option.isNone(found)) return;
-      const project = found.value;
+      const project = projectUnder(...found.value);
       // A card cancelled or approved since the read refuses the batch; the next look settles the rest.
       const settle = (change: CardApprovalChange) =>
         workflows
@@ -1040,7 +1045,7 @@ const make = (options: KanbanOrchestratorOptions) =>
           .pipe(Effect.catchTag("BoardEditRefused", () => Effect.void));
       yield* Match.value(project.permissionMode).pipe(
         Match.when("full", () => settle(CardApprovalChange.Approve())),
-        Match.when("ask", () => Effect.void),
+        Match.whenOr("ask", "supervised", () => Effect.void),
         Match.when("auto", () =>
           FiberMap.run(
             approvals,

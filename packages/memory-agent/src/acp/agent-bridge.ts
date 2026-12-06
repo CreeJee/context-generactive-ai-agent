@@ -59,6 +59,7 @@ import { toolLocations, toolTitle, toolView } from "./tool-view.ts";
 import type { MessageDescriptor } from "@lingui/core";
 import { msg } from "@lingui/core/runtime-macro";
 import { i18n } from "../i18n.ts";
+import { PermissionMode } from "../projects/contracts.ts";
 import { SecretRedactor } from "../secrets/redactor.ts";
 import {
   RunFailureCode,
@@ -361,6 +362,7 @@ function unwrapUserRequest(text: string) {
 const SessionSettings = Schema.Struct({
   title: Schema.optional(Schema.NonEmptyString),
   model: Schema.optional(ModelSelectionInput),
+  permissionMode: Schema.optional(PermissionMode),
 });
 const sessionSettings = (params: NewSessionRequest) => {
   const decoded = Option.getOrNull(
@@ -368,6 +370,46 @@ const sessionSettings = (params: NewSessionRequest) => {
   );
   return decoded ?? {};
 };
+
+const decodePermissionMode = Schema.decodeUnknownOption(PermissionMode);
+
+/** The permission modes as an editor's mode picker shows them, strictest first. */
+const modeTexts: Readonly<
+  Record<
+    PermissionMode,
+    { readonly name: MessageDescriptor; readonly description: MessageDescriptor }
+  >
+> = {
+  supervised: {
+    name: msg({ message: "모든 변경 묻기", comment: "Permission mode `supervised`, in an editor" }),
+    description: msg`파일 수정과 명령을 실행하기 전에 매번 묻습니다.`,
+  },
+  ask: {
+    name: msg({ message: "매번 묻기", comment: "Permission mode `ask`, in an editor" }),
+    description: msg`프로젝트 안 파일 수정은 바로 하고, 명령과 프로젝트 밖 변경은 매번 묻습니다.`,
+  },
+  auto: {
+    name: msg({ message: "자동 판단", comment: "Permission mode `auto`, in an editor" }),
+    description: msg`검토가 통과시킨 호출은 바로 실행하고, 판단하기 어려운 호출만 묻습니다.`,
+  },
+  full: {
+    name: msg({ message: "전체 권한", comment: "Permission mode `full`, in an editor" }),
+    description: msg`묻지 않고 실행합니다. 경로와 자격 증명 보호는 그대로입니다.`,
+  },
+};
+
+/** The modes a session offers and the one its runs work under now. */
+const sessionModes = (
+  session: { readonly permissionMode: PermissionMode | null },
+  project: ProjectSummary,
+): acp.SessionModeState => ({
+  currentModeId: session.permissionMode ?? project.permissionMode,
+  availableModes: PermissionMode.literals.map((id) => ({
+    id,
+    name: i18n._(modeTexts[id].name),
+    description: i18n._(modeTexts[id].description),
+  })),
+});
 
 const requesterLabel = ApprovalRequester.match({
   subagent: ({ name }) =>
@@ -766,15 +808,10 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
             });
           const project = yield* projectFor(root);
           // MCP servers an editor offers are not trusted here; the app's own MCP settings apply.
-          const settings = sessionSettings(ctx.params);
-          const created = yield* api.createSession(project.id, settings.title);
-          if (isTruthy(settings.model))
-            yield* api.setSessionModel(created.id, settings.model).pipe(
-              // The session falls back to the app's model; the refused choice is only logged.
-              Effect.catchTag("AppRequestFailed", logFailure("ACP session model refused")),
-            );
+          // A model the app cannot run fails here, before a conversation exists.
+          const created = yield* api.createSession(project.id, sessionSettings(ctx.params));
           yield* open(created.id, project);
-          return { sessionId: created.id };
+          return { sessionId: created.id, modes: sessionModes(created, project) };
         }).pipe(Effect.catch(editorError)),
       ),
     )
@@ -805,7 +842,11 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
               ),
             { discard: true },
           );
-          return {};
+          // An archived conversation is not listed; its picker starts on the project's mode.
+          const saved = (yield* api.sessions(project.id)).find(
+            (listed) => listed.id === session.id,
+          );
+          return { modes: sessionModes(saved ?? { permissionMode: null }, project) };
         }).pipe(Effect.catch(editorError)),
       ),
     )
@@ -869,6 +910,21 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
       ),
     )
     // Promise/async-iterator boundary for the native SDK caller; domain Effects run in the caller runtime.
+    // The editor's mode picker sets the conversation's own permission mode; its next run and the
+    // calls a Goal's cards ask from then on work under it.
+    .onRequest(acp.methods.agent.session.setMode, (ctx) =>
+      runNativeEffect(
+        Effect.gen(function* () {
+          const mode = yield* Effect.fromOption(decodePermissionMode(ctx.params.modeId)).pipe(
+            Effect.mapError(() =>
+              acp.RequestError.invalidParams(undefined, `unknown mode: ${ctx.params.modeId}`),
+            ),
+          );
+          yield* api.setSessionPermissionMode(ctx.params.sessionId, mode);
+          return {};
+        }).pipe(Effect.catch(editorError)),
+      ),
+    )
     .onNotification(acp.methods.agent.session.cancel, (ctx) =>
       runNativeEffect(
         Effect.gen(function* () {
