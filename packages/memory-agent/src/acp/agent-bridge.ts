@@ -60,17 +60,20 @@ import {
   requestFailure,
   type AppApi,
   type RunSummary,
+  type SessionModel,
   type WorkflowChange,
   type ProjectSummary,
 } from "./app-api.ts";
 import * as launch from "./app-launch.ts";
 import { changedPath, fileChangeOf, type FileText, proposedDiff, provenDiff } from "./file-diff.ts";
+import { modelOptions, offeredModels, pickedModel } from "./model-options.ts";
 import { toolLocations, toolTitle, toolView } from "./tool-view.ts";
 import type { MessageDescriptor } from "@lingui/core";
 import { msg } from "@lingui/core/runtime-macro";
 import { i18n } from "../i18n.ts";
 import { EditorMcpServer } from "../mcp/contracts.ts";
 import { PermissionMode } from "../projects/contracts.ts";
+import { SubscriptionAccountProvider } from "../providers/contracts.ts";
 import { SecretRedactor } from "../secrets/redactor.ts";
 import {
   RunFailureCode,
@@ -91,6 +94,16 @@ const idleRecheckMs = 300;
 const maxToolOutput = 4_000;
 /** Largest file whose change the editor is shown as a diff of the whole file. */
 const maxDiffFileBytes = 1024 * 1024;
+/**
+ * How long each model listing is waited for: an endpoint that does not answer by then (the app
+ * waits on it) is left out of the editor's model picker.
+ */
+const catalogWaitMs = 5_000;
+/**
+ * How long opening a session waits for the model listing once the rest is done. A later listing
+ * reaches the editor as a `config_option_update`, so a slow endpoint never holds up the session.
+ */
+const catalogGraceMs = 300;
 
 /**
  * A tool call the model is still writing: its tool, and the arguments streamed so far. A call that
@@ -414,6 +427,7 @@ const sessionSettings = (params: NewSessionRequest) => {
 };
 
 const decodePermissionMode = Schema.decodeUnknownOption(PermissionMode);
+const decodeSelectValue = Schema.decodeUnknownOption(Schema.String);
 
 const NamedValues = Schema.Array(Schema.Struct({ name: Schema.String, value: Schema.String }));
 /** ACP's wire shapes of the MCP servers the app attaches. A stdio entry carries no `type`. */
@@ -725,6 +739,100 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
       const shown = yield* redactor.redactText(text);
       return Option.some({ text: shown.text, sha256 });
     }).pipe(Effect.orElseSucceed(() => Option.none<FileText>()));
+
+  /**
+   * Every model the app can run, as the editor's model picker offers them, and the model the app
+   * has selected: each signed-in subscription's catalog, then each registered compatible
+   * endpoint's, as the t3code fork lists them. A catalog that fails or does not answer in time is
+   * left out, so the listing never fails a request.
+   */
+  const modelCatalog = Effect.gen(function* () {
+    const bounded = <A>(request: Effect.Effect<A, AppRequestFailed>) =>
+      request.pipe(
+        Effect.timeoutOption(catalogWaitMs),
+        Effect.orElseSucceed(() => Option.none<A>()),
+      );
+    const subscriptions = Effect.forEach(
+      SubscriptionAccountProvider.literals,
+      (provider) =>
+        Effect.map(
+          bounded(api.models({ provider })),
+          Option.map((catalog) => ({
+            catalog,
+            endpoint: Option.none<{ id: string; label: string }>(),
+          })),
+        ),
+      { concurrency: "unbounded" },
+    );
+    const endpoints = Effect.flatMap(bounded(api.compatibleAccounts), (answer) =>
+      Effect.forEach(
+        Option.match(answer, { onNone: () => [], onSome: ({ accounts }) => accounts }),
+        (account) =>
+          Effect.map(
+            bounded(api.models({ provider: "openai-compatible", account: account.id })),
+            Option.map((catalog) => ({ catalog, endpoint: Option.some(account) })),
+          ),
+        { concurrency: "unbounded" },
+      ),
+    );
+    const answered = (yield* Effect.all([subscriptions, endpoints], { concurrency: "unbounded" }))
+      .flat()
+      .flatMap(Option.toArray);
+    return {
+      models: answered.flatMap(offeredModels),
+      // The app runs on one provider; only that provider's catalog names its selection.
+      selected: Option.fromNullishOr(
+        answered.find(({ catalog }) => catalog.selected !== null)?.catalog.selected,
+      ),
+    };
+  });
+
+  /**
+   * The model pickers of a conversation: its own model, or the app's selected one when it has
+   * none. None when no model is known.
+   */
+  const configOptionsOf = (
+    catalog: Effect.Success<typeof modelCatalog>,
+    own: SessionModel | null | undefined,
+  ) =>
+    modelOptions({
+      models: catalog.models,
+      current: Option.orElse(Option.fromNullishOr(own), () => catalog.selected),
+    });
+
+  /**
+   * The model pickers for the answer that opens a session, from the listing started with it: in
+   * the answer when the listing is ready by then, else sent as an update once it is.
+   */
+  const openingOptions = Effect.fnUntraced(function* (
+    listing: Fiber.Fiber<Effect.Success<typeof modelCatalog>>,
+    client: AgentContext,
+    sessionId: string,
+    own: SessionModel | null | undefined,
+  ) {
+    const ready = yield* Fiber.join(listing).pipe(Effect.timeoutOption(catalogGraceMs));
+    if (Option.isSome(ready)) {
+      const options = configOptionsOf(ready.value, own);
+      return optionalProperty("configOptions", options.length === 0 ? undefined : options);
+    }
+    // The editor knows the session once it has the answer, which goes out before this update.
+    yield* Effect.forkDetach(
+      Effect.flatMap(Fiber.join(listing), (catalog) => {
+        const options = configOptionsOf(catalog, own);
+        return Effect.when(
+          Effect.sync(
+            () =>
+              void client.notify(acp.methods.client.session.update, {
+                sessionId,
+                update: { sessionUpdate: "config_option_update", configOptions: options },
+              }),
+          ),
+          Effect.succeed(options.length > 0),
+        );
+      }),
+    );
+    return {};
+  });
 
   /** A diff as the content of a tool call. */
   const diffContent = (diff: Option.Option<acp.Diff>): Array<ToolCallContent> | undefined =>
@@ -1459,6 +1567,8 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
               message: "login_required (401)",
               reason: AppRequestReason.cases.RequestRejected.make({}),
             });
+          // The model pickers are listed while the conversation is made.
+          const listing = yield* Effect.forkDetach(modelCatalog);
           const project = yield* projectFor(root);
           // A model the app cannot run fails here, before a conversation exists.
           // A thread in a worktree of the project's repository runs there, on that branch.
@@ -1471,7 +1581,11 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
           yield* attachServers(created.id, ctx.params.mcpServers);
           yield* open(created.id, project, ctx.client, root);
           yield* announceCommands(ctx.client, created.id);
-          return { sessionId: created.id, modes: sessionModes(created, project) };
+          return {
+            sessionId: created.id,
+            modes: sessionModes(created, project),
+            ...(yield* openingOptions(listing, ctx.client, created.id, created.model)),
+          };
         }).pipe(Effect.catch(editorError)),
       ),
     )
@@ -1480,6 +1594,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
       runNativeEffect(
         Effect.gen(function* () {
           const root = yield* folderRoot(ctx.params.cwd);
+          const listing = yield* Effect.forkDetach(modelCatalog);
           const project = yield* projectFor(root);
           const { messages } = yield* chat
             .snapshot({ params: { session: ctx.params.sessionId }, query: { limit: maxPageSize } })
@@ -1516,7 +1631,10 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
               .restoreSession(session.id)
               .pipe(Effect.catchTag("AppRequestFailed", logFailure("ACP session restore failed")));
           yield* announceCommands(ctx.client, session.id);
-          return { modes: sessionModes(saved ?? { permissionMode: null }, project) };
+          return {
+            modes: sessionModes(saved ?? { permissionMode: null }, project),
+            ...(yield* openingOptions(listing, ctx.client, session.id, saved?.model)),
+          };
         }).pipe(Effect.catch(editorError)),
       ),
     )
@@ -1662,6 +1780,43 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
               Fiber.interrupt(relay).pipe(Effect.andThen(releaseTurn(session, turn))),
             ),
           );
+        }).pipe(Effect.catch(editorError)),
+      ),
+    )
+    // Promise/async-iterator boundary for the native SDK caller; domain Effects run in the caller runtime.
+    // The editor's model and effort pickers give the conversation a model of its own; its next run
+    // uses it. A new model starts on its default effort.
+    .onRequest(acp.methods.agent.session.setConfigOption, (ctx) =>
+      runNativeEffect(
+        Effect.gen(function* () {
+          const { configId } = ctx.params;
+          const unknownValue = acp.RequestError.invalidParams(
+            undefined,
+            `unknown value for ${configId}: ${String(ctx.params.value)}`,
+          );
+          // The pickers are selects: a boolean value is none of theirs.
+          const value = yield* Effect.fromOption(decodeSelectValue(ctx.params.value)).pipe(
+            Effect.mapError(() => unknownValue),
+          );
+          const session = Option.getOrUndefined(yield* sessionOf(ctx.params.sessionId));
+          if (!isTruthy(session))
+            return yield* EditorRequestRefused.make({
+              reason: EditorRefusal.cases.SessionNotOpen.make({}),
+            });
+          const catalog = yield* modelCatalog;
+          const own = (yield* api.sessions(session.project.id)).find(
+            (listed) => listed.id === session.id,
+          )?.model;
+          const picked = yield* Effect.fromOption(
+            pickedModel({
+              configId,
+              value,
+              models: catalog.models,
+              current: Option.orElse(Option.fromNullishOr(own), () => catalog.selected),
+            }),
+          ).pipe(Effect.mapError(() => unknownValue));
+          const updated = yield* api.setSessionModel(session.id, picked);
+          return { configOptions: configOptionsOf(catalog, updated.model ?? picked) };
         }).pipe(Effect.catch(editorError)),
       ),
     )

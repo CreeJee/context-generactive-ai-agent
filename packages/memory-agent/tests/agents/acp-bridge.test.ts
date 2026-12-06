@@ -385,6 +385,76 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
     }),
   );
 
+  it.effect("a session offers the app's models and the editor picks one", () =>
+    Effect.gen(function* () {
+      const { project } = yield* TestEnv;
+      const { agent } = yield* editor();
+      const opened = yield* sdk(() =>
+        agent.request(acp.methods.agent.session.new, { cwd: project.root, mcpServers: [] }),
+      );
+      // It follows the app's selected model, whose one effort leaves nothing to pick.
+      expect(opened.configOptions).toEqual([
+        {
+          id: "model",
+          name: "모델",
+          category: "model",
+          type: "select",
+          currentValue: "fast-1",
+          options: [
+            { value: "fast-1", name: "Fast" },
+            { value: "deep-1", name: "Deep" },
+          ],
+        },
+      ]);
+      const pick = (configId: string, value: string) =>
+        sdk(() =>
+          agent.request(acp.methods.agent.session.setConfigOption, {
+            sessionId: opened.sessionId,
+            configId,
+            value,
+          }),
+        );
+      const current = (options: ReadonlyArray<acp.SessionConfigOption> | null | undefined) =>
+        (options ?? []).map((option) => [option.id, option.currentValue]);
+      const sessions = yield* Sessions;
+      // Another model starts on its default effort, and its efforts become a choice.
+      const picked = yield* pick("model", "deep-1");
+      expect((yield* sessions.get(opened.sessionId)).model).toEqual({
+        provider: "openai",
+        model: "deep-1",
+        reasoningEffort: "medium",
+      });
+      expect(current(picked.configOptions)).toEqual([
+        ["model", "deep-1"],
+        ["reasoning_effort", "medium"],
+      ]);
+      yield* pick("reasoning_effort", "high");
+      expect((yield* sessions.get(opened.sessionId)).model?.reasoningEffort).toBe("high");
+      // Opening the conversation again shows its own model.
+      const loaded = yield* sdk(() =>
+        agent.request(acp.methods.agent.session.load, {
+          sessionId: opened.sessionId,
+          cwd: project.root,
+          mcpServers: [],
+        }),
+      );
+      expect(current(loaded.configOptions)).toEqual([
+        ["model", "deep-1"],
+        ["reasoning_effort", "high"],
+      ]);
+      // An effort the model does not list is refused.
+      yield* sdk(() =>
+        expect(
+          agent.request(acp.methods.agent.session.setConfigOption, {
+            sessionId: opened.sessionId,
+            configId: "reasoning_effort",
+            value: "max",
+          }),
+        ).rejects.toThrow("unknown value for reasoning_effort"),
+      );
+    }),
+  );
+
   it.effect("a client names the session's mode and model as it creates it", () =>
     Effect.gen(function* () {
       const { project } = yield* TestEnv;

@@ -13,6 +13,12 @@ const ProjectSummary = Schema.Struct({
   name: Schema.String,
   permissionMode: PermissionMode,
 });
+const ModelSelectionSummary = Schema.Struct({
+  provider: Schema.String,
+  account: Schema.optional(Schema.String),
+  model: Schema.String,
+  reasoningEffort: Schema.String,
+});
 const SessionSummary = Schema.Struct({
   id: Schema.String,
   projectId: Schema.String,
@@ -20,6 +26,24 @@ const SessionSummary = Schema.Struct({
   permissionMode: Schema.NullOr(PermissionMode),
   /** Its name: the one it was given, else the start of its first message; null before either. */
   title: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The model it runs on; null follows the app's selected model. */
+  model: Schema.optional(Schema.NullOr(ModelSelectionSummary)),
+});
+/**
+ * A provider's models as `/api/models` lists them, and the app's selection when that provider is
+ * the one the app runs on (null otherwise).
+ */
+const ModelCatalog = Schema.Struct({
+  models: Schema.Array(
+    Schema.Struct({
+      provider: Schema.String,
+      id: Schema.String,
+      displayName: Schema.String,
+      defaultReasoningEffort: Schema.String,
+      supportedReasoningEfforts: Schema.Array(Schema.String),
+    }),
+  ),
+  selected: Schema.NullOr(ModelSelectionSummary),
 });
 /**
  * The case of the app's current provider connection; the bridge needs only whether it is signed
@@ -84,18 +108,15 @@ const ErrorBody = Schema.Struct({
   /** A refusal's own reason, when the app sends one (`project_rejected` names why). */
   reason: Schema.optional(Schema.String),
 });
-const ModelSelectionSummary = Schema.Struct({
-  provider: Schema.String,
-  account: Schema.optional(Schema.String),
-  model: Schema.String,
-  reasoningEffort: Schema.String,
-});
 /** A model choice the bridge passes through; the app validates it against its own catalog. */
 export const ModelSelectionInput = Schema.Union([ModelSelectionSummary, Schema.Null]);
 
 export type ProjectSummary = typeof ProjectSummary.Type;
 export type SessionSummary = typeof SessionSummary.Type;
 export type SessionModelInput = typeof ModelSelectionInput.Type;
+/** A model a conversation runs on: its provider, endpoint account, model and effort. */
+export type SessionModel = typeof ModelSelectionSummary.Type;
+export type ModelCatalog = typeof ModelCatalog.Type;
 
 /** The app answered with an error, or could not be reached (`unreachable`). */
 export const AppRequestReason = Schema.TaggedUnion({
@@ -206,6 +227,26 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
     auth: request(AuthSummary, "/api/auth"),
 
     projects: request(Schema.Array(ProjectSummary), "/api/projects"),
+
+    /**
+     * A provider's models and, when the app runs on that provider, its selected one. A compatible
+     * `account` lists that endpoint's models. Refused while the provider is signed out.
+     */
+    models: (target: { readonly provider: string; readonly account?: string | undefined }) =>
+      request(
+        ModelCatalog,
+        `/api/models?provider=${encodeURIComponent(target.provider)}${
+          target.account === undefined ? "" : `&account=${encodeURIComponent(target.account)}`
+        }`,
+      ),
+
+    /** The OpenAI-compatible endpoints the app has registered. */
+    compatibleAccounts: request(
+      Schema.Struct({
+        accounts: Schema.Array(Schema.Struct({ id: Schema.String, label: Schema.String })),
+      }),
+      "/api/accounts?provider=openai-compatible",
+    ),
 
     /**
      * Registers a folder as a project (decided 2026-12-02: a client that opens a folder may
