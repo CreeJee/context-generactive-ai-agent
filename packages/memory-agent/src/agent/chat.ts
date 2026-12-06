@@ -1576,7 +1576,12 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         webTools: unlessReport(kagiTools.runTools, []),
         // web_fetch is always on; a report session still never connects.
         webFetchTools: unlessReport(webFetch.runTools, []),
-        mcp: unlessReport(mcpServers.runTools(project), { tools: [], guides: [] }),
+        // The project's servers, and those an editor attached to this conversation. Subagents get
+        // them through the shared tools, so they are looked up by this (the root) conversation.
+        mcp: unlessReport(mcpServers.conversationRunTools(project, sessionId), {
+          tools: [],
+          guides: [],
+        }),
         context: Effect.all(
           {
             skills: unlessReport(skillTools.toolsFor(project, sessionId), {
