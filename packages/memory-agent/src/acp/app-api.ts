@@ -240,6 +240,9 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
         }`,
       ),
 
+    /** The app's release, as its build named it. */
+    version: request(Schema.Struct({ release: Schema.String }), "/api/version"),
+
     /** The OpenAI-compatible endpoints the app has registered. */
     compatibleAccounts: request(
       Schema.Struct({

@@ -115,6 +115,7 @@ const route = Effect.fnUntraced(function* (
   }
   // The test app has no compatible endpoint registered.
   if (path === "/api/accounts") return Response.json({ _tag: "compatible-endpoint", accounts: [] });
+  if (path === "/api/version") return Response.json({ release: "9.9.9-test" });
   if (path === "/api/projects" && request.method === "POST") {
     const { root } = yield* Schema.decodeUnknownEffect(
       Schema.Struct({ root: Schema.NonEmptyString }),

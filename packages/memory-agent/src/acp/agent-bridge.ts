@@ -1560,7 +1560,14 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
     .agent({ name: "context-generactive-agent" })
     // Promise/async-iterator boundary for the native SDK caller; domain Effects run in the caller runtime.
     .onRequest(acp.methods.agent.initialize, () =>
-      Promise.resolve({
+      runNativeEffect(
+        // The app's release when it answers at once; an editor may start the bridge before the app.
+        api.version.pipe(
+          Effect.map(({ release }) => release),
+          Effect.timeoutOrElse({ duration: "1 second", orElse: () => Effect.succeed("0.0.0") }),
+          Effect.orElseSucceed(() => "0.0.0"),
+        ),
+      ).then((version) => ({
         protocolVersion: acp.PROTOCOL_VERSION,
         agentCapabilities: {
           loadSession: true,
@@ -1568,9 +1575,9 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
           // A prompt sent while one runs steers its run (`session/prompt` handler).
           _meta: { "context-agent": { steersWithPrompt: true } },
         },
-        agentInfo: { name: "context-generactive-agent", version: "0.0.0" },
+        agentInfo: { name: "context-generactive-agent", version },
         authMethods: [],
-      }),
+      })),
     )
     // Promise/async-iterator boundary for the native SDK caller; domain Effects run in the caller runtime.
     .onRequest(acp.methods.agent.authenticate, () => Promise.resolve({}))
