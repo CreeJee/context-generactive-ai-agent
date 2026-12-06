@@ -22,10 +22,10 @@
 - `gatedToolNamesUnder(mode)` — 그 권한 모드에서 승인이나 검토를 거치는 내장 도구. `supervised`에서는 `gatedToolNames`에 프로젝트 안 파일을 바꾸는 도구(`fileChangeToolNames`: `write_file`, `edit_file`, `delete_file`)가 더해진다
 - `gatedToolNames` — 어떤 권한 모드에서도 승인 없이 실행되지 않는 도구(`save_code_skill`, `run_command`, `write_outside_file`, `delete_outside_file`, `run_code`, `notify_session`). 예외는 셋이다: `run_command`의 읽기 접근 호출, 이 도구들의 이름을 적지 않은 `run_code` 프로그램, 그리고 아무도 깨우지 않는 `notify_session` 호출(`delivery`가 `wake`가 아니거나 고리)
 - `saveCodeSkillSpec` / `writeOutsideFileSpec` / `deleteOutsideFileSpec` — 게이트 도구의 이름·설명·파라미터 스펙
-- `SaveCodeSkillInput` / `RunSkillInput` / `WriteOutsideFileInput` / `DeleteOutsideFileInput` / `TsSkillProgram` / `ShSkillProgram` / `NetworkHost` — 코드 스킬·외부 파일 도구 입력 스키마
+- `SaveCodeSkillInput` / `RunSkillInput` / `WriteOutsideFileInput` / `DeleteOutsideFileInput` / `TsSkillProgram` / `ShSkillProgram` — 코드 스킬·외부 파일 도구 입력 스키마
 - `PermissionReviewPayload` / `PermissionReviewResponse` — 권한 검토 요청(`askedBy: review | every_call`)과 응답 계약
 - `definitions.ts` 재수출 묶음 — run-state, report(diagnosis/bundle/delivery), shown-failure, subagent, loop-health, provider-retry, approvals, queue, improve 계약을 채팅 UI와 공유
-- `ApprovedTools` — 코드 스킬 저장·`run_skill`(sh 스킬 샌드박스 실행)·`run_command`(저장하지 않는 스크립트의 샌드박스 실행)·외부 파일 쓰기/삭제를 제공하는 서비스(`ApprovedTools.layer`)
+- `ApprovedTools` — 코드 스킬 저장·`run_skill`(sh 스킬 실행)·`run_command`(저장하지 않는 스크립트의 실행)·외부 파일 쓰기/삭제를 제공하는 서비스(`ApprovedTools.layer`)
 - `save_project_commands` — 프로젝트 명령 목록에 줄을 넣고 빼는 도구(`projects/commands.ts`의 `ProjectCommands.toolFor`). 승인 없이 실행된다. 목록은 메모이고, 거기 있는 명령도 `run_command`로 실행한다. 채팅 run과 그 서브에이전트, 카드 에이전트가 받고 검증자는 받지 않는다. 프로그램(`run_code`, ts 스킬)은 부르지 못한다
 - `save_project_terms` — 프로젝트 용어 목록에 낱말의 뜻을 넣고 빼는 도구(`projects/terms.ts`의 `ProjectTerms.toolFor`). 승인 없이 실행된다. 채팅 run만 받는다. 카드 에이전트와 검증자는 목록을 읽기만 한다. 프로그램(`run_code`, ts 스킬)은 부르지 못한다
 - `RunCommandInput` / `runCommandSpec` — `run_command`의 입력(`script`, `access`: `read`|`write`, `network`, `workdir`, `timeoutSeconds`, `yieldMs`, `reason`)과 이름·설명. `definitions.ts`에 있어 승인 카드가 함께 쓴다
@@ -50,7 +50,7 @@
 - 새 내장 도구를 추가하면 `builtinToolEffects`에 `read`/`effectful`을 명시해야 한다. 소스 등록 커버리지 테스트가 이를 요구하고, 계약을 바꿀 때는 구현을 확인해야 한다. 알 수 없는/커스텀/MCP 도구는 effectful로 취급된다.
 - 대체된 도구 이름(`get_subagent_report`, `save_shell_skill`, `wait_subagents`, `read_subagent_tool_result`)은 기록된 run·history에 남아 있으므로 `retiredToolEffects`에서 지우면 안 된다.
 - `definitions.ts`는 브라우저에서 import해도 안전해야 한다. 서버 구현은 `approved.ts`에 둔다.
-- `run_command`는 스크립트를 저장하지 않고 한 번 실행한다(decisions.md "호스트 명령은 접근 수준을 정해 `run_command`로 실행한다 (2026-11-14)"). `access: "read"` 호출은 `plan`이 `Ungated`로 정해 승인과 권한 gate가 묻지 않는다. 그 대신 읽기 접근 샌드박스(`shell/sandbox.ts`)에서 돌아 임시 폴더 밖에 쓰지 못하고, 네트워크가 없고, 자격 증명 이름을 가진 프로젝트 파일을 읽지 못한다. `access: "write"` 호출은 `save_code_skill`처럼 호출마다 승인이나 검토를 거치고, sh 스킬과 같은 샌드박스에서 돈다. 스크립트의 모든 단계가 내장 도구로 대체되는 프로그램으로 시작하면 `builtin_overlap`으로, 읽기 접근에 `network`를 주면 `network_needs_write`로 거부한다. 결과 형태와 백그라운드 전환은 `run_skill`의 sh 스킬과 같고, 결과의 `command`는 스크립트의 첫 줄이다
+- `run_command`는 스크립트를 저장하지 않고 한 번 실행한다(decisions.md "호스트 명령은 접근 수준을 정해 `run_command`로 실행한다 (2026-11-14)"). 스크립트는 OS 샌드박스 없이 사용자 권한으로 돈다(decisions.md "호스트 명령은 샌드박스 없이 돌리고 스캔으로 가른다 (2026-12-06)"). 읽기만 하는 스크립트(`shell/read-only.ts`의 `looksOnly`)는 `plan`이 `Ungated`로 정해 승인과 권한 gate가 묻지 않는다. 그 판단은 `runsUnasked(project, script)` 한 곳에 있고, Windows에서는 언제나 승인 길로 간다. 명령마다 묻는 모드를 만들 때 여기서 정한다. 그 밖의 스크립트는 `save_code_skill`처럼 호출마다 승인이나 검토를 거친다. 옛 대화의 습관으로 `access`·`network` 인자가 붙은 호출은 그 인자를 버리고 돈다. 스크립트의 모든 단계가 내장 도구로 대체되는 프로그램으로 시작하면 `builtin_overlap`으로 거부한다. 결과 형태와 백그라운드 전환은 `run_skill`의 sh 스킬과 같고, 결과의 `command`는 스크립트의 첫 줄이다
 - `gatedToolNames`의 도구는 어떤 권한 모드에서도 승인 없이 실행되지 않는다. `run_code`는 검토 대상 도구의 이름을 적은 프로그램만 승인이나 검토를 거친다(`plan`이 그 밖의 프로그램을 `Ungated`로 정한다). 도는 중의 검토 대상 호출은 그 도구의 `plan`이 `Ungated`면 바로 돌고, 아니면 인자의 문자열 값이 모두 코드의 문자열 literal로, key가 모두 object literal의 속성 이름이나 문자열 literal로 적혀 있을 때만 돈다(`code/written-strings.ts`). 아니면 그 호출만 `not_reviewed`로 실패한다. `notify_session`은 `next_run`으로 남기는 호출과 고리를 닫는 `wake` 호출이 `Ungated`라, 프로그램은 만든 글로도 남기지만 깨우는 것은 코드에 적힌 글로만 한다. 코드는 검토 대상 도구의 이름을 적은 프로그램만 읽는다. 문법이 틀린 코드는 아무것도 적지 않은 것이고, 파서(oxc-parser, runtime 패키지)를 불러오지 못하면 `run_code`가 `code_reader_unavailable`로 실패한다. `run_skill`은 호출마다 게이트하지 않고, 저장 시 승인된 프로그램만 실행한다(수정되었거나 승인 안 된 스킬은 다시 저장할 때까지 거부).
 - 루프는 게이트보다 먼저 인수를 디코드한다. 스키마에 맞지 않는 호출은 게이트에 닿지 않는다. 호출 준비는 `prepareRepaired`를 거쳐 TanStack이 수리한 인수도 받는다.
 - 인터럽트(취소)된 호출은 `ToolFailed`로 바꾸지 않고 인터럽트로 유지한다. Error가 아닌 throw 값은 모델에 아무것도 보이지 않도록 `new Error("unknown")`로 바꾼다.
@@ -60,14 +60,14 @@
 - `toolParametersJsonSchema`는 OpenAI strict 도구 조건에 맞게 닫힌 객체(`onExcessProperty: "error"`)를 내보내고 `allOf`를 접는다. 접히지 않은 bound는 도구를 non-strict로 만든다. `const`/`enum`/`default`/`examples` 값은 정규화하지 않는다. 디코드는 모델에 없는 속성을 거부하지 않고 버린다.
 - `PermissionReviewPayload.askedBy`는 이 필드가 생기기 전에 저장된 요청과 호환되도록 optional이다(없으면 review로 간주).
 - ts 스킬은 `CodeTools`가 실행한다. 프로그램에서 `ApprovedTools.runSkill`로 ts 스킬에 닿으면 `CodeSkillRejected(reason: "ts_skill")`로 거부한다.
-- OS 샌드박스가 없을 때(`SandboxUnavailable`) 샌드박스 없이 실행하는 것은 `permissionMode === "full"`에서만 허용한다.
+- 보드가 띄운 run(`project.toolFence?.boardRun`: 카드 agent, 검증자, 충돌 해결자)에서 읽기만 하는 것이 아닌 스크립트는 실행 전에 글로 두 가지를 본다(`cardRefusal`). 스크립트가 적은 경로가 run의 폴더와 임시 폴더 밖으로 나가면 `outside_card_folder`로, 읽기 git 명령의 표에 없는 `git` 단계가 있으면 `git_state`로 실행하지 않고 실패시킨다(`refused: true`). 벽이 아니라 실수를 잡는 장치다. `$`로 만든 경로, 프로그램이 스스로 고르는 경로, 다른 프로그램이 안에서 부르는 git은 보지 못한다. `boardRun`이 없는 run(채팅, 사본에서 도는 채팅)에는 적용하지 않는다.
 - `run_skill` 타임아웃은 `[1, maxTimeoutSeconds]`로 고정되고 기본값은 `defaultTimeoutSeconds`다. `yieldMs` 기본값은 1000, 범위는 0~30000이다.
 - `write_outside_file`은 `expectedSha256`가 없으면 새 파일만 만들고, 있으면 기존 파일이 있어야 한다(없으면 `not_found`). 외부 경로는 `project.toolFence`로 제한된다.
 - 도구의 경로는 모두 `files/path-policy.ts` 한 정책으로 읽는다. 파일 도구와 `run_skill`의 `workdir`는 프로젝트 상대 경로와 프로젝트 안 절대 경로를 받고(결과의 `path`·`workdir`는 상대 경로), 그 밖의 절대 경로는 `outside_project`로 거부한다. `workdir`만 임시 폴더 아래 절대 경로도 받는다.
 - 밖 파일 도구에 프로젝트 안 경로(상대 경로, 프로젝트 안 절대 경로, 카드에서는 사용자 프로젝트 폴더 아래 절대 경로)를 주면 같은 일을 하는 파일 도구로 돈다. `list_outside_files`는 `list_files`, `read_outside_file`은 `read_file`, `search_outside_file`은 디렉터리면 `search_files`이고 파일 하나면 그 파일만 프로젝트 규칙으로 찾는다. `write_outside_file`·`delete_outside_file`은 `write_file`·`delete_file`로 돈다. 결과는 파일 도구의 것이고 `insideProject` 문장이 붙는다. 프로젝트 규칙(`.gitignore`, 링크·`.git`·credential 거부, 카드 fence)이 그대로 걸린다.
 - 프로젝트 안 경로의 `write_outside_file`·`delete_outside_file`은 `write_file`·`delete_file`처럼 승인을 묻지 않는다. 도구의 `plan`이 경로를 프로젝트 상대 경로로 바꾼 `Ungated` 호출로 정하므로, 승인 없이 돈 호출은 그 사이 경로가 바뀌어도 프로젝트 밖에 쓰지 못한다. 밖 경로를 승인받은 호출이 돌 때 경로가 프로젝트 안이면 파일 도구로 쓴다. 그래도 밖 도구의 경로 해석에 닿은 프로젝트 안 경로는 `inside_project`로 거부한다.
 - 칸반 카드에서 사용자 프로젝트 폴더 아래 절대 경로는 카드 worktree의 같은 자리로 읽고, 결과에 `pathMapped` 문장을 붙인다. `read_file`(과 그리로 도는 `read_outside_file`, 파일 하나의 `search_outside_file`)은 사용자 폴더에는 있고 카드 worktree에는 없는 파일(git이 추적하지 않는 `.env`·`node_modules` 같은 것)을 사용자 폴더에서 읽고, `pathMapped`가 그렇게 했다고 적는다. credential 거부는 그대로라 `.env`는 어느 쪽에서도 읽지 않는다. 쓰기는 늘 카드 worktree로 간다.
-- 카드에서 sh 스킬의 스크립트가 사용자 프로젝트 폴더를 적고 있으면(`folderMentions`가 찾는 표기), 승인된 텍스트에서 그 경로만 카드 worktree 경로로 바꿔 실행하고 `pathMapped`에 그렇게 했다고 적는다. 파일 도구가 같은 경로를 카드 worktree로 읽는 것과 같다. 경로마다 따로 정해, 사용자 폴더에는 있고 카드 worktree에는 없는 경로는 바꾸지 않아 사용자 폴더에서 읽고 `pathMapped`에 그 경로를 적는다(`mapUserFolderMentions`). 경로는 패턴(`*`·`?`·`[`)이나 변수(`$`)가 든 첫 마디 앞까지만 본다. 샌드박스 쓰기 목록은 그대로라 그 경로에는 쓰지 못한다. 카드 worktree 경로가 스크립트에 그대로 들어갈 수 없으면(`isPlainPath`가 아니면) 승인된 텍스트 그대로 실행하고 `pathWarning`을 붙인다.
+- 카드에서 sh 스킬의 스크립트가 사용자 프로젝트 폴더를 적고 있으면(`folderMentions`가 찾는 표기), 승인된 텍스트에서 그 경로만 카드 worktree 경로로 바꿔 실행하고 `pathMapped`에 그렇게 했다고 적는다. 파일 도구가 같은 경로를 카드 worktree로 읽는 것과 같다. 경로마다 따로 정해, 사용자 폴더에는 있고 카드 worktree에는 없는 경로는 바꾸지 않아 사용자 폴더에서 읽고 `pathMapped`에 그 경로를 적는다(`mapUserFolderMentions`). 경로는 패턴(`*`·`?`·`[`)이나 변수(`$`)가 든 첫 마디 앞까지만 본다. 보드가 띄운 run의 경로 검사는 이렇게 사용자 폴더에 그대로 둔 경로를 나간 경로로 세지 않는다. 카드 worktree 경로가 스크립트에 그대로 들어갈 수 없으면(`isPlainPath`가 아니면) 스크립트가 사용자 폴더에서 돌게 되므로 실행하지 않고 `user_folder_path`로 실패시킨다(`refused: true`).
 - 백그라운드 작업의 상태는 결과의 상태다. 0이 아닌 코드로 끝난 명령이나 답 없이 끝난 외부 에이전트도 보고서를 남겼으면 `completed`이고, 보고서 안의 `status`가 그 끝을 말한다. 작업 자체가 실패하면 `failed`, 멈추면 `cancelled`, 프로세스가 재시작되면 `interrupted`다.
 - 백그라운드 작업은 Work Trace task가 아니다(`docs/decisions.md` "백그라운드 작업은 Work Trace에 남기지 않는다"). 끝은 orchestrator notifications의 행 하나로 세션에 알린다(`docs/decisions.md` "알림은 규칙 하나로 전하고, 끝난 백그라운드 작업이 그것을 따른다"). 그 행의 `sender`는 task, id는 작업 id, `delivery`는 작업을 시작할 때 정한 값이다. 끝을 적는 `UPDATE`와 알림 넣기는 한 transaction이 아니다. 끝을 적은 뒤 `putOnce`로 넣고, 서비스를 시작할 때 끝났는데 알림 행이 없는 작업마다 행을 채운다. `waitResult`로 결과를 받은 run은 그 끝을 이미 안 것이므로 그 행을 바로 delivered로 바꾼다. 끝을 저장하지 못한 작업은 알림 행이 없고, 재시작 뒤 `interrupted`로 한 번 알린다.
 - 데이터베이스에는 실행 중인데 이 프로세스에서 돌지 않는 작업은 끝을 저장하지 못한 것이므로 `failed`로 읽는다.
@@ -75,7 +75,7 @@
 
 ## Side Effects
 
-- 자식 프로세스: `ApprovedTools.runSkill`이 `runSandboxed`/`runCommand`로 sh 스킬을 실행하고 `process.env`를 그대로 넘긴다(`ChildProcessSpawner`).
+- 자식 프로세스: `ApprovedTools.runSkill`과 `runCommand`가 `shell/run.ts`의 `runCommand`로 스크립트를 실행하고 `process.env`를 그대로 넘긴다(`ChildProcessSpawner`).
 - 파일 시스템: `write_outside_file`/`delete_outside_file`이 프로젝트 밖 텍스트 파일을 생성·교체·삭제한다(`createTextFileEffect`, `replaceTextFileEffect`, `deleteTextFileEffect`). 작업 디렉터리 해석 때 `/tmp`와 호스트 임시 디렉터리의 canonical 경로를 읽는다(`temporaryRoots`).
 - SQLite: `save_code_skill`이 `CodeSkills.save`로 스킬(SKILL.md, scripts/run.ts 또는 run.sh)을 그 대화의 후보로 `skill_candidates`에 저장한다. 사용자 폴더의 `.agents/skills`에는 쓰지 않는다.
 - 프로젝트 파일 도구(`FileTools`)가 `write_file`/`edit_file`/`delete_file`로 프로젝트 파일을 바꾼다. 목록·검색은 파일 시스템 페이징/스냅샷 캐시만 쓴다(`effects.ts` 주석 근거).

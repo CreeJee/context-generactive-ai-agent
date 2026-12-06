@@ -24,10 +24,10 @@ const scripts = HashMap.make<Array<[string, ReadonlyArray<Call>]>>(
     "only look",
     [
       ["read_file", { path: "a.txt" }],
-      ["run_command", { script: "git status --short", access: "read" }],
+      ["run_command", { script: "git status --short" }],
     ],
   ],
-  ["shell write", [["run_command", { script: "printf made > shell.txt", access: "write" }]]],
+  ["shell write", [["run_command", { script: "printf made > shell.txt" }]]],
 );
 
 const isUser = (message: StoredMessage) =>

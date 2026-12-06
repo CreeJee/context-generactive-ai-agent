@@ -16,6 +16,7 @@ import {
 import { SecureRandom } from "effect/crypto";
 import { FetchHttpClient } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
+import { optionalProperty } from "../optional-property.ts";
 import { isTruthy } from "../truthy.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
@@ -28,6 +29,7 @@ import type {
   SessionUpdate,
   StopReason,
   Stream as AcpStream,
+  ToolCallContent,
 } from "@agentclientprotocol/sdk";
 import { ApprovalRequester } from "../approvals/relayed-state.ts";
 import { Option, Schema } from "effect";
@@ -219,8 +221,18 @@ const waitingFor = (event: AgUiEvent): Result.Result<PendingInterrupts, AgUiEven
     ? Result.succeed({ runId: event.runId, pending: event.outcome.interrupts })
     : Result.fail(event);
 
+/** A call the editor is asked about. `reason` is why the permission review wants the user to decide. */
+interface AskedCall {
+  readonly toolCallId: string;
+  readonly toolName: string;
+  readonly argumentsJson: string;
+  readonly requester?: string;
+  readonly reason?: string;
+}
+
 /** The call an approval asks about, as the editor shows it. */
 const askedCall = Match.type<PendingInterrupts["pending"][number]>().pipe(
+  Match.withReturnType<AskedCall>(),
   Match.discriminatorsExhaustive("reason")({
     tool_call: ({ toolCallId, metadata }) => ({
       toolCallId,
@@ -231,9 +243,71 @@ const askedCall = Match.type<PendingInterrupts["pending"][number]>().pipe(
       toolCallId: payload.toolCallId,
       toolName: payload.toolName,
       argumentsJson: payload.arguments,
+      reason: payload.reason,
     }),
   }),
 );
+
+const decodeCommandScript = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ script: Schema.String })),
+);
+const decodeSkillScript = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      program: Schema.Struct({ runtime: Schema.Literal("sh"), script: Schema.String }),
+    }),
+  ),
+);
+/** A run_skill call of a ts skill gives `input`; a sh skill takes `args` alone. */
+const decodeSkillInput = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ input: Schema.Unknown })),
+);
+
+/**
+ * What an approval request says besides its title, so that an editor shows what is asked and why:
+ * the sh script the call would run, what such a script can reach, and the review's reason. Empty
+ * for a call that has none of these.
+ */
+const approvalDetail = ({ toolName, argumentsJson, reason }: AskedCall) => {
+  const script = Match.value(toolName).pipe(
+    Match.when("run_command", () =>
+      Option.map(decodeCommandScript(argumentsJson), (command) => command.script),
+    ),
+    Match.when("save_code_skill", () =>
+      Option.map(decodeSkillScript(argumentsJson), ({ program }) => program.script),
+    ),
+    Match.orElse(() => Option.none<string>()),
+  );
+  const runsScript =
+    Option.isSome(script) ||
+    (toolName === "run_skill" && Option.isNone(decodeSkillInput(argumentsJson)));
+  return [
+    ...Option.toArray(script),
+    ...(runsScript
+      ? [
+          i18n._(
+            msg({
+              message:
+                "사용자 권한으로 실행되며, 프로젝트 밖의 파일과 네트워크에도 닿을 수 있습니다.",
+              comment:
+                "Note of a permission request in the editor: what a host script can reach once approved",
+            }),
+          ),
+        ]
+      : []),
+    ...(isTruthy(reason)
+      ? [
+          i18n._(
+            msg({
+              message: `묻는 이유: ${reason}`,
+              comment:
+                "Line of a permission request in the editor; {reason} is why the permission review asks the user",
+            }),
+          ),
+        ]
+      : []),
+  ].join("\n\n");
+};
 const decodeTextResource = Schema.decodeUnknownOption(
   Schema.Struct({ uri: Schema.String, text: Schema.String }),
 );
@@ -618,9 +692,12 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
   const askEditor = Effect.fn("AcpAgent.askEditor")(function* (
     turn: PromptTurn,
     sessionId: string,
-    call: { toolCallId: string; toolName: string; argumentsJson: string; requester?: string },
+    call: AskedCall,
   ) {
     const view = toolView(call.toolName);
+    const detail = approvalDetail(call);
+    const shown: Array<ToolCallContent> | undefined =
+      detail === "" ? undefined : [{ type: "content", content: { type: "text", text: detail } }];
     const response: RequestPermissionResponse = yield* nativePromise(() =>
       turn.client.request(acp.methods.client.session.requestPermission, {
         sessionId,
@@ -630,6 +707,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
           kind: view.kind,
           status: "pending",
           rawInput: call.argumentsJson,
+          ...optionalProperty("content", shown),
         },
         options: [
           {

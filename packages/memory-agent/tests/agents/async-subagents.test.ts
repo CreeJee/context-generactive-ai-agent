@@ -466,7 +466,7 @@ testAgent({ testProvider })("asynchronous subagents", (it) => {
       const children = yield* current(Subagents);
       const trace = yield* current(WorkTraceStore);
       const receipt = yield* receiptFrom(
-        yield* send(sessionId, 'call run_subagent {"task":"shell: printf dispatch only"}'),
+        yield* send(sessionId, 'call run_subagent {"task":"shell: printf dispatch only $1"}'),
       );
       yield* until(
         Effect.map(

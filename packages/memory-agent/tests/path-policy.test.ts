@@ -14,7 +14,6 @@ import {
   type ToolRoots,
 } from "../src/files/path-policy.ts";
 import type { PathRejected } from "../src/files/paths.ts";
-import { SandboxAccess, sandboxPolicy } from "../src/shell/sandbox.ts";
 import { withTestPlatform } from "./support/platform.ts";
 
 /** A user's project, a card worktree copy of it, a folder outside both, and the storage root. */
@@ -184,62 +183,6 @@ describe("run_skill working directory", () => {
         "outside_project",
       );
     }).pipe(withTestPlatform),
-  );
-});
-
-describe("sh skill sandbox", () => {
-  it.live(
-    "may write the card's worktree and the temporary folders as real paths, not the user's folder",
-    () =>
-      Effect.gen(function* () {
-        const { base, user, card, storage, fs, path } = yield* layout();
-        // The worktree reached through a linked parent, as macOS's /tmp is.
-        const link = path.join(base, "base-link");
-        yield* fs.symlink(base, link);
-        const spelled = path.join(link, "worktrees", "g1", "c1");
-        const policy = yield* sandboxPolicy({
-          projectRoot: spelled,
-          storageRoot: storage,
-          access: SandboxAccess.Write({ network: [] }),
-        });
-        expect(policy.allowWrite).toEqual(
-          expect.arrayContaining([card, yield* fs.realPath(tmpdir()), yield* fs.realPath("/tmp")]),
-        );
-        expect(policy.allowWrite).not.toContain(user);
-        expect(policy.allowWrite).not.toContain(spelled);
-        expect(policy.denyWrite).toEqual([path.join(card, ".agents", "skills")]);
-      }).pipe(withTestPlatform),
-  );
-
-  it.live(
-    "with read access writes only the temporary folders and cannot read credential-named files",
-    () =>
-      Effect.gen(function* () {
-        const { user, card, storage, fs, path } = yield* layout();
-        const policy = yield* sandboxPolicy({
-          projectRoot: card,
-          userRoot: user,
-          storageRoot: storage,
-          access: SandboxAccess.Read(),
-        });
-        expect(policy.network).toEqual([]);
-        expect(policy.allowLocalBinding).toBe(false);
-        expect(policy.allowWrite).toEqual(
-          expect.arrayContaining([yield* fs.realPath(tmpdir()), yield* fs.realPath("/tmp")]),
-        );
-        expect(policy.allowWrite).not.toContain(card);
-        // The test's folders lie below a temporary folder; the deny keeps them unwritable.
-        expect(policy.denyWrite).toEqual([card, user]);
-        expect(policy.denyRead).toEqual(
-          expect.arrayContaining([
-            storage,
-            path.join(card, "**", ".[eE][nN][vV]"),
-            path.join(user, "**", ".[eE][nN][vV]"),
-            path.join(card, "**", "*.[pP][eE][mM]"),
-            path.join(card, "**", "*[_.-][cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS].*"),
-          ]),
-        );
-      }).pipe(withTestPlatform),
   );
 });
 

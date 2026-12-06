@@ -21,7 +21,8 @@ const autoSession = Effect.gen(function* () {
 const shellRequest = Effect.fnUntraced(function* (command: string) {
   const sessionId = yield* autoSession;
   const page = yield* openPage(sessionId);
-  yield* page.send(`shell: ${command}`);
+  // With an argument the script is not one that only looks, which is not saved as a skill.
+  yield* page.send(`shell: ${command} $1`);
   const nodes = yield* Nodes;
   const reviews = yield* PermissionReviews;
   return {

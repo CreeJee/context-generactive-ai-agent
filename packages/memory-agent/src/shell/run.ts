@@ -189,7 +189,7 @@ const CommandOutcome = Data.taggedEnum<CommandOutcome>();
 /**
  * Runs one command line on the host, in its own process group on POSIX. Timeout, interruption and
  * `stopAllCommands` stop everything it started (SIGTERM, then SIGKILL; the whole tree at once on
- * Windows). This is host execution: path rules do not sandbox it.
+ * Windows). This is host execution: path rules do not confine it.
  */
 export const runCommand = (options: CommandOptions) =>
   Effect.scoped(

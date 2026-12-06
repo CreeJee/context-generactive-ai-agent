@@ -51,7 +51,6 @@
     "./import-worker": "./src/imports/worker.ts",
     "./redact-worker": "./src/secrets/redact-worker.ts",
     "./native-search-worker": "./src/memory/native-search/worker.ts",
-    "./sandbox-worker": "./src/shell/sandbox-worker.ts",
     "./code-worker": "./src/code/worker.ts",
     "./i18n": "./src/i18n.ts"
   },
@@ -72,7 +71,6 @@
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "catalog:",
-    "@anthropic-ai/sandbox-runtime": "catalog:",
     "@cfworker/json-schema": "catalog:",
     "@effect/ai-openai-compat": "catalog:",
     "@effect/platform-node": "catalog:",

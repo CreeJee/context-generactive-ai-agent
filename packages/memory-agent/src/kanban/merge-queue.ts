@@ -58,7 +58,7 @@ import { LoopStep } from "../runtime/loop-health.ts";
  * "프로젝트 스케줄러"). A Goal whose cards are all done and whose outcomes the verifier judged all
  * met takes the user's branch in, passes the
  * Goal-level check, and then moves the user's branch to the Goal branch. Merges into one branch
- * run one at a time, by the owner and outside any sandbox. A conflict with the user's branch is
+ * run one at a time, by the owner. A conflict with the user's branch is
  * resolved by an agent on the Goal branch and checked again; protected branches, and conflicts the
  * agent leaves, go to a person. A checkout with uncommitted changes is waited for, never overwritten.
  *

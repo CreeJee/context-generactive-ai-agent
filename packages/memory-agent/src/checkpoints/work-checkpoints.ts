@@ -428,14 +428,14 @@ const make = Effect.gen(function* () {
      * The hook of one chat run: before the run's first call that can change the work folder
      * (`changesWorkFolder`) runs, it takes a point keyed by the run. It is listed after the gates,
      * so a call that is asked about or refused takes none. It never decides a call. A run takes at
-     * most one point and does not try again after one that could not be taken. A run in a copy of
-     * the project, as a card's is, gets a hook that does nothing.
+     * most one point and does not try again after one that could not be taken. A run the board
+     * started (a card's agent, a verifier, a conflict resolver) gets a hook that does nothing.
      */
     hookFor: Effect.fnUntraced(function* (binding: {
       readonly project: Fenced<Pick<Project, "root">>;
       readonly sessionId: string;
     }) {
-      if (binding.project.toolFence?.userRoot !== undefined) return {} satisfies RunHook;
+      if (binding.project.toolFence?.boardRun === true) return {} satisfies RunHook;
       const tried = yield* Ref.make(false);
       // Calls admitted at once wait for the point the first of them takes.
       const one = yield* Semaphore.make(1);

@@ -121,45 +121,6 @@ function preview(content: string): React.ReactNode {
 
 const codeBlock = "overflow-auto rounded bg-muted p-2 font-mono whitespace-pre-wrap break-all";
 
-/** The exact hosts a script may reach, so approving it is a decision about named hosts. */
-function ShellSkillNetwork({ hosts }: { readonly hosts: readonly string[] }) {
-  if (hosts.length === 0)
-    return (
-      <div>
-        <Trans>네트워크: 접속하지 않습니다.</Trans>
-      </div>
-    );
-  return (
-    <div className="flex flex-col gap-1">
-      <div>
-        <Trans>이 스크립트가 접속할 수 있는 호스트(이 목록 밖으로는 막힙니다):</Trans>
-      </div>
-      <ul className="flex flex-wrap gap-1">
-        {hosts.map((host) => (
-          <li key={host}>
-            <code className="rounded bg-muted px-1">{host}</code>
-          </li>
-        ))}
-      </ul>
-      {hosts.some((host) => host.startsWith("*.")) && (
-        <div className="text-muted-foreground">
-          <Trans>
-            <code>*.</code>으로 시작하는 항목은 그 도메인의 모든 하위 도메인을 포함합니다.
-          </Trans>
-        </div>
-      )}
-      {hosts.includes("localhost") && (
-        <div className="text-destructive">
-          <Trans>
-            <code>localhost</code>를 허용하면 이 앱 서버를 포함해 이 컴퓨터의 모든 로컬 서비스에
-            접속할 수 있습니다.
-          </Trans>
-        </div>
-      )}
-    </div>
-  );
-}
-
 interface CallView {
   readonly title: MessageDescriptor;
   readonly modelReason: string | undefined;
@@ -201,20 +162,14 @@ function codeSkillView(input: typeof SaveCodeSkillInput.Type): CallView {
           </Trans>
         ),
       }),
-      sh: ({ script, network = [] }) => ({
+      sh: ({ script }) => ({
         title: msg`셸 스킬 ${name}을(를) 저장할까요?`,
         icon: TerminalIcon,
-        body: (
-          <>
-            <pre className={`max-h-60 ${codeBlock}`}>{script}</pre>
-            <ShellSkillNetwork hosts={network} />
-          </>
-        ),
+        body: <pre className={`max-h-60 ${codeBlock}`}>{script}</pre>,
         note: (
           <Trans>
             승인하면 이 스크립트는 내용이 바뀌기 전까지 인자만 바꿔 다시 묻지 않고 실행됩니다.
-            실행은 샌드박스 안에서 합니다. 프로젝트·임시 폴더·패키지 캐시 밖에는 쓰지 못하고
-            자격증명 폴더는 읽지 못합니다.
+            사용자 권한으로 실행되며, 프로젝트 밖의 파일과 네트워크에도 닿을 수 있습니다.
           </Trans>
         ),
       }),
@@ -251,11 +206,10 @@ const describe = (call: GatedCall): CallView =>
         body: (
           <div className="flex flex-col gap-2">
             <pre className={`max-h-60 ${codeBlock}`}>{input.script}</pre>
-            <ShellSkillNetwork hosts={input.network ?? []} />
             <div className="text-muted-foreground">
               <Trans>
-                저장하지 않고 샌드박스 안에서 한 번 실행합니다. 프로젝트·임시 폴더·패키지 캐시
-                밖에는 쓰지 못하고 자격증명 폴더는 읽지 못합니다.
+                저장하지 않고 한 번 실행합니다. 사용자 권한으로 실행되며, 프로젝트 밖의 파일과
+                네트워크에도 닿을 수 있습니다.
               </Trans>
             </div>
           </div>

@@ -17,7 +17,7 @@ const { isAbsolute, join, relative, resolve } = path;
 
 /**
  * The one path policy every tool asks: the file tools, the outside tools, `run_skill`'s working
- * directory, the sh skill sandbox and saving a code skill. `paths.ts` holds the checks; this module
+ * directory, a card's sh scripts and saving a code skill. `paths.ts` holds the checks; this module
  * decides which of them a path meets.
  *
  * - A relative path is read below the run's root.
@@ -253,21 +253,6 @@ export const temporaryRoots = Effect.flatMap(temporaryDirectory, (temporary) =>
 ).pipe(Effect.map(Arr.dedupe));
 
 /**
- * The folders a sh skill's script may write, as real paths (macOS's sandbox compares real paths):
- * the run's root, the same root the file tools work in, and the temporary folders that
- * `run_skill`'s working directory may be below. A folder whose real path cannot be read keeps its
- * spelling.
- */
-export const writableRoots = (root: string) =>
-  Effect.map(
-    Effect.all([
-      canonicalPathEffect(root).pipe(Effect.orElseSucceed(() => root)),
-      temporaryRoots.pipe(Effect.orElseSucceed(() => ["/tmp"])),
-    ]),
-    ([real, temporary]) => ({ root: real, temporary }),
-  );
-
-/**
  * `run_skill`'s working directory: a project path as the file tools read it, or a folder below a
  * temporary folder. `relative` is what the result shows: root-relative, or the absolute temporary
  * folder.
@@ -406,7 +391,8 @@ const isPatternSegment = (segment: string) => /[*?[\]$~]/.test(segment);
  * it, except where it names a file only the user's folder has ({@link onlyInUserFolder}), like
  * `.env` or `node_modules`, which the script reads there. A path is checked up to its first
  * segment that is a pattern or a variable (`node_modules/.pnpm/pkg@*` is checked as
- * `node_modules/.pnpm`). The sandbox still lets the script write only in the worktree.
+ * `node_modules/.pnpm`). Nothing holds the script to the worktree but the check of the paths it
+ * names (`tools/approved.ts`).
  */
 export const mapUserFolderMentions = Effect.fn("PathPolicy.mapUserFolderMentions")(function* (
   roots: ToolRoots,

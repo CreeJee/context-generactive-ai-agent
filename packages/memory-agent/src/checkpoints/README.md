@@ -11,7 +11,7 @@
 - `WorkCheckpoints` — 지점을 찍고 읽는 서비스(`WorkCheckpoints.layer`). `FileSystem`, `Path`, `ChildProcessSpawner`가 필요하다.
   - `take({ root, sessionId, key })` — 지금의 work tree를 지점으로 찍고 `Option<WorkCheckpoint>`를 준다. 찍지 못하면 `Option.none()`이고 실패하지 않는다.
   - `list({ root, sessionId })` — 그 대화의 지점을 새것부터 준다(`ListedCheckpoint[]`). 저장소를 읽지 못하면 빈 배열이다.
-  - `hookFor({ project, sessionId })` — 채팅 run 하나의 `RunHook`을 준다. `admit`만 가지고 늘 `Option.none()`을 돌려준다(아무것도 막지 않는다). 작업 폴더를 바꿀 수 있는 첫 호출(`tools/effects.ts`의 `changesWorkFolder`)이 실행되기 직전에 `key = runId`로 한 번 찍는다. `project.toolFence?.userRoot`가 있으면(카드처럼 사본에서 도는 run) 아무것도 하지 않는 hook을 준다.
+  - `hookFor({ project, sessionId })` — 채팅 run 하나의 `RunHook`을 준다. `admit`만 가지고 늘 `Option.none()`을 돌려준다(아무것도 막지 않는다). 작업 폴더를 바꿀 수 있는 첫 호출(`tools/effects.ts`의 `changesWorkFolder`)이 실행되기 직전에 `key = runId`로 한 번 찍는다. `project.toolFence?.boardRun`이 있으면(보드가 띄운 run: 카드 agent, 검증자, 충돌 해결자) 아무것도 하지 않는 hook을 준다. 사본에서 돌아도 그 표시가 없는 run은 지점을 찍는다.
   - `restore({ root, sessionId, key, running })` — 작업 폴더를 지점 `key`의 상태로 되돌리고 `WorkRestore`를 준다. 실패는 `CheckpointRestoreRefused`다. `running`은 그 대화의 run이 도는지 알려 주는 Effect이고 부르는 쪽이 준다. CLI는 DB의 run 기록으로 답한다(`cli/checkpoints.ts`).
 - `WorkRestore` — `restored`(되살린 파일 수), `removed`(지운 파일 수), `headThen`(지점을 찍을 때의 HEAD), `headNow`(지금의 HEAD), `undoKey`(되돌리기 직전에 찍은 지점의 key).
 - `CheckpointRestoreRefused` — `reason`은 `run_in_progress` | `checkpoint_not_found` | `undo_not_taken` | `restore_failed`. 앞의 셋은 파일을 바꾸지 않았다. `restore_failed`는 일부 파일을 바꿨을 수 있고, 직전 상태는 그 대화의 가장 새 `before-restore-…` 지점에 있다.

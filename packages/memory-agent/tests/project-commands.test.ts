@@ -147,7 +147,7 @@ testAgent()("project commands", (it) => {
         const wrapper = {
           name: "run-tests",
           description: "Run the tests",
-          program: { runtime: "sh", script: 'vp test run "$@"' },
+          program: { runtime: "sh", script: 'vp test run -- "$@"' },
         };
         const reviewed = approved.toolsFor(
           { ...project, permissionMode: "auto" },
@@ -161,7 +161,7 @@ testAgent()("project commands", (it) => {
         expect(
           yield* callTool(reviewed, "save_code_skill", {
             ...wrapper,
-            program: { runtime: "sh", script: 'vp test run "$@"\nnode scripts/report.ts' },
+            program: { runtime: "sh", script: 'vp test run -- "$@"\nnode scripts/report.ts' },
           }),
         ).toMatchObject({ name: "run-tests" });
         // In `ask` mode a sh skill is how a command is approved once.

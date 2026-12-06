@@ -70,12 +70,6 @@ const SkillName = Schema.String.check(
   Schema.isMaxLength(64),
 );
 
-/** A host a sandboxed script may connect to: a lowercase name or `*.` wildcard, optionally `:port`. */
-export const NetworkHost = Schema.String.check(
-  Schema.isPattern(/^(?:\*\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*(?::[0-9]{1,5})?$/),
-  Schema.isMaxLength(253),
-);
-
 /** A JSON object as the model writes it: a skill's input, or the JSON Schema that describes it. */
 const JsonObject = Schema.Record(Schema.String, Schema.Unknown);
 
@@ -101,12 +95,6 @@ export const ShSkillProgram = Schema.Struct({
     description:
       "POSIX sh script for one job, run in the working directory with arguments as $1, $2, …. Name project files by paths relative to it, never by the project's absolute path. Print only what the task needs: filter or cap noisy output in the script.",
   }),
-  network: Schema.optionalKey(
-    Schema.Array(NetworkHost).check(Schema.isMaxLength(32)).annotate({
-      description:
-        'The only hosts the script may connect to, exactly as it needs them (e.g. "registry.npmjs.org", "*.github.com", "api.example.com:443"). Omit for no network; localhost only if listed.',
-    }),
-  ),
 });
 
 export const SaveCodeSkillInput = Schema.Struct({
@@ -168,16 +156,6 @@ export const RunCommandInput = Schema.Struct({
     description:
       "POSIX sh script, run once exactly as written in the working directory. Name project files by paths relative to it.",
   }),
-  access: Schema.Literals(["read", "write"]).annotate({
-    description:
-      '"read": the script only looks. It runs without asking, writes nothing outside temporary folders, has no network and cannot read credential-named files. "write": the script may change project files and reach the hosts in network; the call is approved first.',
-  }),
-  network: Schema.optionalKey(
-    Schema.Array(NetworkHost).check(Schema.isMaxLength(32)).annotate({
-      description:
-        'With access "write" only: the only hosts the script may connect to, exactly as it needs them (e.g. "registry.npmjs.org", "*.github.com"). Omit for no network; localhost only if listed.',
-    }),
-  ),
   workdir: Schema.optionalKey(
     Schema.String.annotate({
       description:
@@ -197,7 +175,7 @@ export const RunCommandInput = Schema.Struct({
   ),
   reason: Schema.optionalKey(
     Schema.String.annotate({
-      description: 'With access "write": one sentence on why, shown to the user when asking.',
+      description: "One sentence on why, shown to the user when asking.",
     }),
   ),
 });
@@ -233,14 +211,14 @@ export const DeleteOutsideFileInput = Schema.Struct({
 export const saveCodeSkillSpec = {
   name: "save_code_skill",
   description:
-    "Save a code skill (SKILL.md with scripts/run.ts or scripts/run.sh) for run_skill to run. The app keeps it for this conversation: its runs, and the cards and verifiers of its Goal, can run it; a review later decides whether the project's other conversations get it. Make each skill one purpose-specific job, reuse a listed skill when one fits, and do not wrap a single tool call. A ts skill is a program that calls your tools as functions, as in run_code, with the input it declares. A sh skill is a script for a host command you will run again with other arguments (tests, builds, installs); a command you run once goes to run_command instead. It runs sandboxed, writes only inside the project, temp folders and package caches, cannot read credential folders or the app's storage, and reaches only the hosts in network. Saving asks for approval of the exact program and host list; later runs of the unchanged program, with any input or arguments, do not ask. Saving under an existing skill's name replaces it for this conversation. Read the code-skill-writing skill before the first save in a conversation.",
+    "Save a code skill (SKILL.md with scripts/run.ts or scripts/run.sh) for run_skill to run. The app keeps it for this conversation: its runs, and the cards and verifiers of its Goal, can run it; a review later decides whether the project's other conversations get it. Make each skill one purpose-specific job, reuse a listed skill when one fits, and do not wrap a single tool call. A ts skill is a program that calls your tools as functions, as in run_code, with the input it declares. A sh skill is a script for a host command you will run again with other arguments (tests, builds, installs); a command you run once goes to run_command instead. It runs with the user's own rights and nothing confines it. A script that runs its arguments as a command, or that only looks, is refused. Saving asks for approval of the exact program; later runs of the unchanged program, with any input or arguments, do not ask. Saving under an existing skill's name replaces it for this conversation. Read the code-skill-writing skill before the first save in a conversation.",
   parameters: SaveCodeSkillInput,
 } as const;
 
 export const runCommandSpec = {
   name: "run_command",
   description:
-    'Run a sh script once on the host, in a sandbox, without saving it. access "read" is for looking: git status, diff, log and show, tool versions, anything that changes no file. It runs without asking; its sandbox writes nothing outside temporary folders, has no network and cannot read credential-named files. access "write" is for a script that changes project files or needs the network (the hosts in network): each call is approved first, so a command you will run again with other arguments belongs in a code skill (save_code_skill, then run_skill), which is approved once. A script made only of what your file tools do (ls, cat, grep, find, rm, …) is refused: call those tools. What the sandbox blocked is listed in stderr under <sandbox_violations>; a "read" script that was blocked from writing needs access "write". It returns the output and exit status, or a taskId if still running after yieldMs; retrieve the final result with get_background_result. A running receipt does not prove success.',
+    "Run a sh script once on the host, without saving it. A script that only looks (git status, diff, log and show, a tool's version, filters such as head or wc over that output) runs at once without asking. Any other script is approved first, as the permission mode says, so a command you will run again with other arguments belongs in a code skill (save_code_skill, then run_skill), which is approved once. The script runs with the user's own rights and nothing confines it: keep what it changes inside the project. A script made only of what your file tools do (ls, cat, grep, find, rm, …) is refused: call those tools. It returns the output and exit status, or a taskId if still running after yieldMs; retrieve the final result with get_background_result. A running receipt does not prove success.",
   parameters: RunCommandInput,
 } as const;
 
@@ -260,7 +238,7 @@ export const deleteOutsideFileSpec = {
 
 /**
  * Names of the tools that never run without an approval, in either permission mode. Three call
- * plans make exceptions: a run_command call that only looks (access "read", `approved.ts`), a
+ * plans make exceptions: a run_command call that only looks (`approved.ts`), a
  * run_code program that names none of these tools (`code.ts`), and a notify_session call that
  * wakes no conversation (`sessions/dispatches.ts`).
  */
