@@ -411,6 +411,29 @@ function unwrapUserRequest(text: string) {
 }
 
 /**
+ * Whether a text block is context t3code puts beside the user's message rather than the message:
+ * an app note (`<external_…>`, sent in front of it) or its runtime instructions (`<runtime_info>`,
+ * sent after it). Like t3code's instructions, they are not saved as what the user said.
+ */
+const isEditorContext = (text: string) => /^\s*<(?:external_[\w.-]+|runtime_info)[\s>]/u.test(text);
+
+/**
+ * The user's message of a prompt: its blocks without t3code's context, each text block unwrapped
+ * from t3code's instructions.
+ */
+function userMessageText(blocks: readonly ContentBlock[]) {
+  return promptText(
+    blocks.flatMap((block): ContentBlock[] =>
+      block.type !== "text"
+        ? [block]
+        : isEditorContext(block.text)
+          ? []
+          : [{ ...block, text: unwrapUserRequest(block.text) }],
+    ),
+  );
+}
+
+/**
  * What the client may ask with a session, under `_meta["context-agent"]`: the title it named for
  * the conversation and the model its thread runs on. Anything undecodable is ignored.
  */
@@ -1655,7 +1678,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
             handover: Option.none(),
             ended: yield* Deferred.make<void>(),
           };
-          const text = unwrapUserRequest(promptText(ctx.params.prompt));
+          const text = userMessageText(ctx.params.prompt);
           const command = commandOf(text);
           // Images go to the app first; the message then names them as the page's uploads do.
           const images = yield* Effect.forEach(

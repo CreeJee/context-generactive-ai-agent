@@ -224,6 +224,39 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
     }),
   );
 
+  it.effect("t3code's app notes and runtime instructions are not saved as the user's words", () =>
+    Effect.gen(function* () {
+      const { agent, newSession } = yield* editor();
+      const sessionId = yield* newSession;
+      const send = (prompt: ReadonlyArray<{ readonly type: "text"; readonly text: string }>) =>
+        sdk(() =>
+          agent.request(acp.methods.agent.session.prompt, { sessionId, prompt: [...prompt] }),
+        );
+      // A note in front of the wrapped message, and the runtime instructions after it.
+      yield* send([
+        {
+          type: "text",
+          text: '<external_preview updated_at="2026-12-06">미리보기 상태</external_preview>',
+        },
+        {
+          type: "text",
+          text: "<t3_code_instructions>\n안내문\n</t3_code_instructions>\n\n<user_request>\nfirst\n</user_request>",
+        },
+        { type: "text", text: "<runtime_info>In case you're asked: …</runtime_info>" },
+      ]);
+      // A later message t3code sends unwrapped, with the runtime instructions after it.
+      yield* send([
+        { type: "text", text: "second" },
+        { type: "text", text: "<runtime_info>In case you're asked: …</runtime_info>" },
+      ]);
+      expect(
+        (yield* (yield* Nodes).session(sessionId)).flatMap((node) =>
+          node.kind === "user" ? [node.text] : [],
+        ),
+      ).toEqual(["first", "second"]);
+    }),
+  );
+
   it.effect("a folder that is not a project is registered when an editor opens it", () =>
     Effect.gen(function* () {
       const { agent } = yield* editor();
