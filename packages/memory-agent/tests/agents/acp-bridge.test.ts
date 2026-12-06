@@ -107,6 +107,15 @@ const editor = Effect.fnUntraced(function* (answerPermission: "allow" | "reject"
   };
 });
 
+const saveGoal = `call update_goal ${JSON.stringify({
+  statement: "Ship the login page",
+  outcomes: [{ id: "o1", text: "The login page is live" }],
+  constraints: [],
+  nonGoals: [],
+  assumptions: [],
+  openQuestions: [],
+  status: "active",
+})}`;
 const writeTwice = `call write_file ${JSON.stringify({ path: "twice.txt", content: "once\n" })}`;
 
 // Approval IDs come from tool-call IDs, which are global, so the model scopes them per session.
@@ -397,6 +406,30 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
           .map((node) => node.text),
       ).toEqual(["slow", "hello from the editor"]);
       expect(text()).toContain("Hello from fast-1");
+    }),
+  );
+
+  it.effect("the editor hears how the conversation's Goal stands", () =>
+    Effect.gen(function* () {
+      const { newSession, prompt, updates } = yield* editor();
+      const sessionId = yield* newSession;
+      const goals = () =>
+        updates.flatMap((sent) =>
+          sent.update.sessionUpdate === "session_info_update"
+            ? [sent.update._meta?.["context-agent"]]
+            : [],
+        );
+      yield* prompt(sessionId, `/goal ${saveGoal}`);
+      expect(goals().at(-1)).toEqual({
+        goal: { objective: "Ship the login page", status: "active" },
+      });
+      yield* prompt(sessionId, "/goal pause");
+      expect(goals().at(-1)).toEqual({
+        goal: { objective: "Ship the login page", status: "paused" },
+      });
+      // Back in Chat the conversation has no goal line.
+      yield* prompt(sessionId, "/chat");
+      expect(goals().at(-1)).toEqual({ goal: null });
     }),
   );
 
