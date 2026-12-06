@@ -35,6 +35,18 @@ describe("hierarchical app query keys", () => {
     expect(changed("run-state")).toContainEqual(notifications);
   });
 
+  test("leaves every query alone while a subagent only saves steps", () => {
+    expect(
+      invalidationKeys({
+        scope: "session",
+        projectId: "p1",
+        sessionId: "s1",
+        topic: "subagent-progress",
+        revision: 1,
+      }),
+    ).toEqual([]);
+  });
+
   test("refreshes the inbox's tool approvals when a run stops or a relayed request changes", () => {
     const changed = (topic: "relayed-approvals" | "run-state") =>
       invalidationKeys({ scope: "session", projectId: "p1", sessionId: "s1", topic, revision: 1 });

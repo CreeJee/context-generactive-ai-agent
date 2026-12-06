@@ -13,12 +13,15 @@ export const isBoardRun = (runId: string) => runId.startsWith("kanban:");
 
 const runIdRest = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 
+/** A card's working agent: the card, then the generation of the conversation it keeps. */
+const cardAgentName = /^card-(.+)-g(\d+)$/u;
+
 /**
  * The names `subagent-card-agent.ts` gives the board's agents, each card id in the first group.
  * Verifiers saved before each check got an agent of its own end without the run id.
  */
 const boardAgentNames: ReadonlyArray<{ readonly role: BoardAgentRole; readonly name: RegExp }> = [
-  { role: "card", name: /^card-(.+)-g\d+$/u },
+  { role: "card", name: cardAgentName },
   { role: "card_verify", name: new RegExp(`^card-(.+)-verify(?:-${runIdRest})?$`, "u") },
   { role: "goal_verify", name: new RegExp(`^goal-verify(?:-${runIdRest})?$`, "u") },
   { role: "outcome_verify", name: new RegExp(`^outcome-.+-verify(?:-${runIdRest})?$`, "u") },
@@ -46,3 +49,15 @@ export const boardAgentOf = (agent: {
       ),
     ),
   }).pipe(Option.map(({ goalInstanceId, named }) => ({ goalInstanceId, ...named })));
+
+/**
+ * The generation of the conversation a card's working agent keeps, read from its name; none for
+ * any other agent.
+ */
+export const cardAgentGeneration = (name: string | null): Option.Option<number> =>
+  Option.map(
+    Option.flatMap(Option.fromNullishOr(name), (named) =>
+      Option.fromNullishOr(cardAgentName.exec(named)?.[2]),
+    ),
+    Number,
+  );

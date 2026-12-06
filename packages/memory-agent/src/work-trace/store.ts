@@ -1355,9 +1355,10 @@ const make = Effect.gen(function* () {
       { discard: true },
     );
     yield* run(sql`DELETE FROM permission_reviews WHERE session_id = ${sessionId}`);
+    // Its subagents' sessions hold the messages a person sent them.
     yield* run(sql`DELETE FROM queued_message_attachments
-      WHERE message_id IN (SELECT id FROM queued_messages WHERE session_id = ${sessionId})`);
-    yield* run(sql`DELETE FROM queued_messages WHERE session_id = ${sessionId}`);
+      WHERE message_id IN (SELECT id FROM queued_messages WHERE session_id IN (${tree}))`);
+    yield* run(sql`DELETE FROM queued_messages WHERE session_id IN (${tree})`);
     yield* run(sql`DELETE FROM imported_sessions WHERE session_id = ${sessionId}`);
     const goals = yield* purgeGoalHistory(sessionId);
     yield* run(sql`DELETE FROM session_workflows WHERE session_id = ${sessionId}`);

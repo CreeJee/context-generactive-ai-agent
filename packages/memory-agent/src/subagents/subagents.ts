@@ -1,4 +1,4 @@
-import { Array as Arr, Data, Exit, Fiber, HashMap, HashSet, Predicate } from "effect";
+import { Array as Arr, Data, Exit, Fiber, HashMap, HashSet, Iterable, Predicate } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { SqlClient, type SqlError, SqlSchema } from "effect/sql";
 import { Function as EffectFunction } from "effect";
@@ -52,6 +52,9 @@ import { i18n } from "../i18n.ts";
 import { ProjectCommands } from "../projects/commands.ts";
 import { ProjectTerms } from "../projects/terms.ts";
 import type { Project } from "../projects/projects.ts";
+import { QueueDelivery } from "../queue/delivery.ts";
+import { MessageQueue } from "../queue/queue.ts";
+import type { QueuedMessage } from "../queue/queue-state.ts";
 import { CodeTools } from "../tools/code.ts";
 import { SkillReviews } from "../skills/skill-review.ts";
 import { repeatGuardHook, repeatedToolCallCode } from "../tools/repeat-guard.ts";
@@ -223,6 +226,15 @@ const reportsAnswer = (reports: readonly SubagentReport[]) =>
           "A running attempt reports through its completion notification. Continue independent work, or end your answer when none is left; asking again does not wait.",
       }
     : { reports };
+
+/** How much of a task and an answer a brief list keeps, from the start. */
+const briefTextLength = 200;
+
+/** Why a message a person sent a child failed: the child ended before its next tool call. */
+export const endedBeforeReading = "agent_ended";
+
+/** How long a child's saved steps wait before its parent's page hears of them, gathered. */
+const progressInterval = Duration.seconds(1);
 
 const SubagentRow = Schema.Struct({
   id: Schema.String,
@@ -459,6 +471,8 @@ const make = Effect.gen(function* () {
   const memos = yield* ProgressMemos;
   const projectCommands = yield* ProjectCommands;
   const projectTerms = yield* ProjectTerms;
+  const queue = yield* MessageQueue;
+  const delivery = yield* QueueDelivery;
 
   // A child the previous process left running was cut off with it; the server continues a chat's
   // child from its Work Trace attempt (`AgentChat`).
@@ -553,6 +567,17 @@ const make = Effect.gen(function* () {
     execute: (sessionId) =>
       sql`SELECT * FROM subagents WHERE session_id = ${sessionId} ORDER BY created_at, rowid`,
   });
+  /** As `bySession`, with only the start of each task and answer read. */
+  const briefBySession = SqlSchema.findAll({
+    Request: Schema.String,
+    Result: SubagentRow,
+    execute: (sessionId) =>
+      sql`SELECT id, session_id, name, instructions, status, parent_run_id,
+          substr(last_task, 1, ${briefTextLength}) AS last_task,
+          substr(last_answer, 1, ${briefTextLength}) AS last_answer,
+          error, created_at, updated_at
+        FROM subagents WHERE session_id = ${sessionId} ORDER BY created_at, rowid`,
+  });
 
   const serializeNamed = yield* keyedSerialLimit();
   const completions = yield* PubSub.unbounded<string>();
@@ -587,6 +612,56 @@ const make = Effect.gen(function* () {
         children,
         (child) => child.handle.id !== exceptAttemptId && child.receipt.subagentId === subagentId,
       ),
+    );
+
+  /**
+   * The live attempts that take a person's messages, each with its agent: from the attempt's start
+   * until it settles. A message is queued only while an attempt of its agent is here, and an
+   * attempt leaves only after failing what it left unread. Both happen under this ref's lock, so no
+   * message is queued after its child's last read of the queue.
+   */
+  const inboxes = yield* SynchronizedRef.make(HashMap.empty<string, string>());
+  const inboxOpen = (open: HashMap.HashMap<string, string>, subagentId: string) =>
+    Iterable.some(HashMap.values(open), (agent) => agent === subagentId);
+  /**
+   * The attempt settled. Unless another attempt of its agent is still open, the person's messages
+   * it never read fail: no run of the agent will read them. A finalizer runs it, so a failed write
+   * is logged and the attempt still leaves.
+   */
+  const closeInbox = (subagentId: string, attemptId: string) =>
+    SynchronizedRef.updateEffect(inboxes, (open) => {
+      const rest = HashMap.remove(open, attemptId);
+      return Effect.when(
+        queue.failUndelivered(subagentThreadId(subagentId), endedBeforeReading),
+        Effect.succeed(!inboxOpen(rest, subagentId)),
+      ).pipe(Effect.catch(logFailure("subagent_messages_not_failed")), Effect.as(rest));
+    });
+
+  /** The children whose saved steps their parent's page is about to hear of. */
+  const progressing = yield* Ref.make(HashSet.empty<string>());
+  /**
+   * A child saved a step: its parent's page hears of it once the child's steps of the next second
+   * are saved too, so a page rereads a running child's transcript at most about once a second.
+   */
+  const announceProgress = (parentSessionId: string, subagentId: string) =>
+    Ref.modify(progressing, (pending) =>
+      HashSet.has(pending, subagentId)
+        ? [false, pending]
+        : [true, HashSet.add(pending, subagentId)],
+    ).pipe(
+      Effect.flatMap((first) =>
+        Effect.when(
+          Effect.forkIn(
+            Effect.sleep(progressInterval).pipe(
+              Effect.andThen(Ref.update(progressing, HashSet.remove(subagentId))),
+              Effect.andThen(events.publishSession(parentSessionId, "subagent-progress")),
+            ),
+            scope,
+          ),
+          Effect.succeed(first),
+        ),
+      ),
+      Effect.asVoid,
     );
 
   /**
@@ -846,6 +921,13 @@ const make = Effect.gen(function* () {
       // Its answers reply to the node its task came from; it has no user turn of its own.
       const replyTo = yield* Effect.cached(binding.origin ?? callOrigin(binding.sessionId, handle));
       const hooks: ReadonlyArray<RunHook<RunStore>> = [
+        // A message a person sent the child joins when a tool call returns, as in the chat.
+        delivery.hookFor({
+          projectId: binding.project.id,
+          sessionId: threadId,
+          runId: handle.chatRunId,
+        }),
+        { stepEnded: () => announceProgress(binding.sessionId, row.id) },
         yield* Effect.provideContext(projectInstructionsHook(binding.project.root), platform),
         yield* projectCommands.hookFor(binding.project.id),
         yield* projectTerms.hookFor(binding.project.id),
@@ -1158,6 +1240,9 @@ const make = Effect.gen(function* () {
                       .pipe(Effect.as(null)),
             }),
           ).pipe(
+            // Before whoever waits for the outcome or the page hears the child ended, so no
+            // message is taken after that.
+            Effect.ensuring(closeInbox(row.id, handle.id)),
             Effect.flatMap(onSettled),
             Effect.ensuring(
               Effect.gen(function* () {
@@ -1184,6 +1269,7 @@ const make = Effect.gen(function* () {
         ),
       );
       yield* Ref.update(childMetadata, HashMap.set(handle.id, child));
+      yield* SynchronizedRef.update(inboxes, HashMap.set(handle.id, row.id));
       // The attempt beats while its fiber lives, queued or running. If the fiber ends without
       // settling the attempt, the beats stop and the store's watchdog fails it as lost.
       yield* FiberMap.run(
@@ -1752,9 +1838,33 @@ const make = Effect.gen(function* () {
         ),
       ),
 
-    /** Children of a session. Their calls waiting for the user are in `RelayedApprovals`. */
-    list: (sessionId: string) =>
-      stored(bySession(sessionId)).pipe(Effect.map((rows) => rows.map(toView))),
+    /**
+     * Children of a session. Their calls waiting for the user are in `RelayedApprovals`. `brief`
+     * keeps only the start of each task and answer, for a list that is read often.
+     */
+    list: (sessionId: string, brief = false) =>
+      stored(brief ? briefBySession(sessionId) : bySession(sessionId)).pipe(
+        Effect.map((rows) => rows.map(toView)),
+      ),
+
+    /** One child of a session, as the list shows it. */
+    find: (sessionId: string, subagentId: string) =>
+      Effect.map(byId(sessionId, subagentId), Option.map(toView)),
+
+    /**
+     * Queues a person's message for a running child: it joins the child's conversation when one of
+     * its tool calls returns, as a queued message joins the chat's. None when no attempt of the
+     * child is running or waiting to run. A message the child does not read before it ends fails.
+     */
+    message: (subagentId: string, text: string) =>
+      SynchronizedRef.modifyEffect(inboxes, (open) =>
+        inboxOpen(open, subagentId)
+          ? Effect.map(
+              queue.add(subagentThreadId(subagentId), text, [], "wake"),
+              (queued) => [Option.some<QueuedMessage>(queued), open] as const,
+            )
+          : Effect.succeed([Option.none<QueuedMessage>(), open] as const),
+      ).pipe(stored),
 
     /** A child's saved conversation. */
     transcript: (sessionId: string, subagentId: string) =>

@@ -908,7 +908,7 @@ export const api = {
   workTraceStreamUrl: (sessionId: string, after = 0) =>
     `/api/sessions/${encodeURIComponent(sessionId)}/trace/stream?after=${after}`,
   subagents: (session: string) =>
-    appCall((client) => client.sessions.subagents({ params: { session } })),
+    appCall((client) => client.sessions.subagents({ params: { session }, query: {} })),
   relayedApprovals: (session: string) =>
     appCall((client) => client.sessions.approvals({ params: { session } })),
   /** A page of the subagent's conversation: the newest, or the one before `before`. */

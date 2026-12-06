@@ -359,6 +359,19 @@ const make = Effect.gen(function* () {
       Effect.asVoid(setState(id, "failed", { failure: reason })),
 
     /**
+     * Fails every message of the session that has not reached the model, when nothing will read
+     * them any more, such as after a subagent's run ended.
+     */
+    failUndelivered: (sessionId: string, reason: string) =>
+      Effect.flatMap(
+        now,
+        (at) => sql`
+          UPDATE queued_messages SET state = 'failed', failure = ${reason}, draft = NULL,
+            delivery = 'wake', updated_at = ${at}
+          WHERE session_id = ${sessionId} AND state IN ('waiting', 'editing', 'held')`,
+      ).pipe(Effect.asVoid),
+
+    /**
      * After a cancel or a failed run, waiting messages are not sent on their own any more: they
      * wait for the user to confirm them.
      */

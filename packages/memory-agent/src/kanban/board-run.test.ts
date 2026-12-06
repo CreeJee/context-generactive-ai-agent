@@ -1,6 +1,6 @@
 import { Option } from "effect";
 import { describe, expect, test } from "vite-plus/test";
-import { boardAgentOf } from "./board-run.ts";
+import { boardAgentOf, cardAgentGeneration } from "./board-run.ts";
 
 const run = "01a24773-7d2d-7268-bea1-93e36e3b903b";
 
@@ -31,5 +31,11 @@ describe("board agents", () => {
     expect(read("kanban:goal-1:c1-g2:3", "card-c1-g2-g4")?.cardId).toBe("c1-g2");
     expect(read("chat-run", "card-c1-g1")).toBeNull();
     expect(read("kanban:goal-1:c1:1", null)).toBeNull();
+  });
+
+  test("a card's working agent names its conversation's generation; no other agent does", () => {
+    expect(cardAgentGeneration("card-c1-g2-g4")).toEqual(Option.some(4));
+    expect(cardAgentGeneration("card-c1-verify")).toEqual(Option.none());
+    expect(cardAgentGeneration(null)).toEqual(Option.none());
   });
 });

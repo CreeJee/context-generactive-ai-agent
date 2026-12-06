@@ -10,6 +10,11 @@ export const SessionEventTopic = Schema.Literals([
   "run-state",
   "queue",
   "subagents",
+  /**
+   * A running subagent saved steps of its conversation; its list entry did not change. Sent at
+   * most about once a second per subagent.
+   */
+  "subagent-progress",
   "relayed-approvals",
   "notifications",
 ]);

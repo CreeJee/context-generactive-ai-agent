@@ -111,6 +111,11 @@ import {
   subagentInstructions,
   subagentThreadId,
 } from "../subagents/subagents.ts";
+import { SubagentMessageSent } from "../subagents/subagent-state.ts";
+import { BoardAuthor } from "../workflow/card.ts";
+import { KanbanBoardActions } from "../kanban/board-actions.ts";
+import { cardAgentGeneration } from "../kanban/board-run.ts";
+import { plannerMessage, reopenedCardNote } from "../kanban/card-agent-messages.ts";
 import { RelayedApprovals } from "../approvals/relayed.ts";
 import { ApprovalRequester } from "../approvals/relayed-state.ts";
 import { WaitingApproval } from "../approvals/waiting-approvals.ts";
@@ -646,6 +651,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
   const kanbanTools = yield* KanbanTools;
   const kanbanAttempts = yield* CardAttempts;
   const kanbanOrchestrator = yield* KanbanOrchestrator;
+  const boardActions = yield* KanbanBoardActions;
   const outcomeLedger = yield* OutcomeLedger;
   const humanDecisions = yield* HumanDecisions;
   /** Settles a queued new Goal; once it applies, the replaced Goal's waits for people close. */
@@ -3286,14 +3292,75 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         return message;
       }).pipe(Effect.catchTag("SessionNotFound", unknownSession)),
 
-    /** The session's subagents. */
-    subagents: (sessionId: string) =>
+    /** The session's subagents; `brief` keeps only the start of each task and answer. */
+    subagents: (sessionId: string, brief: boolean) =>
       sessions
         .get(sessionId)
         .pipe(
-          Effect.andThen(subagents.list(sessionId)),
+          Effect.andThen(subagents.list(sessionId, brief)),
           Effect.catchTag("SessionNotFound", unknownSession),
         ),
+
+    /**
+     * A person's message to one of the session's subagents (decisions.md "t3code 보드 패널(4단계)의
+     * 동작을 정한다" 1). A running agent reads it when one of its tool calls returns. A card's
+     * working agent that ended is woken: its card reopens and goes on in that agent's conversation
+     * from the message. A card that cannot reopen, done or off a running board, hands the message
+     * to the conversation's planner as the user's turn instead. Any other agent that ended refuses
+     * it with `agent_finished`: a check is asked again by reopening its card.
+     */
+    messageSubagent: (sessionId: string, subagentId: string, text: string) =>
+      Effect.gen(function* () {
+        if (text.trim().length === 0)
+          return yield* Effect.fail({ error: "empty_message" } as const);
+        const agent = yield* Effect.flatMap(subagents.find(sessionId, subagentId), (found) =>
+          Effect.fromOption(found, () => ({ error: "subagent_not_found" }) as const),
+        );
+        // The row is read first: a child whose run ended keeps its inbox open only until it settles.
+        const queued =
+          agent.status === "running"
+            ? yield* subagents.message(subagentId, text)
+            : Option.none<QueuedMessage>();
+        if (Option.isSome(queued))
+          return SubagentMessageSent.cases.Queued.make({ message: queued.value });
+        const card = Option.all({
+          board: Option.filter(Option.fromNullishOr(agent.board), ({ role }) => role === "card"),
+          cardId: Option.fromNullishOr(agent.board?.cardId),
+          generation: cardAgentGeneration(agent.name),
+        });
+        if (Option.isNone(card)) return yield* Effect.fail({ error: "agent_finished" } as const);
+        const { board, cardId, generation } = card.value;
+        const reopened = yield* boardActions.reopenForMessage(
+          sessionId,
+          {
+            goalInstanceId: board.goalInstanceId,
+            cardId,
+            generation,
+            note: reopenedCardNote(text),
+          },
+          BoardAuthor.cases.User.make({}),
+        );
+        if (Option.isSome(reopened)) {
+          yield* events.publishSession(sessionId, "run-state");
+          return SubagentMessageSent.cases.CardReopened.make({
+            cardId,
+            cardStatus: reopened.value,
+          });
+        }
+        const cardTitle =
+          (yield* workflows.get(sessionId)).plan?.steps.find((step) => step.id === cardId)?.title ??
+          null;
+        const message = yield* queue.add(
+          sessionId,
+          plannerMessage({ cardId, cardTitle, text }),
+          [],
+          "wake",
+        );
+        // Sent as the next turn once nothing runs, as a queued message is.
+        yield* wakeNotifications(sessionId);
+        yield* events.publishSession(sessionId, "queue");
+        return SubagentMessageSent.cases.SentToPlanner.make({ cardId, message });
+      }),
 
     /** A page of one subagent's saved conversation, as the chat shows it. */
     subagentTranscript: (
