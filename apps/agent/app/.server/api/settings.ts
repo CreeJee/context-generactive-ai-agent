@@ -1,4 +1,4 @@
-import { Effect, Match, Option, Path } from "effect";
+import { Config, Effect, Match, Option, Path } from "effect";
 import { HttpApiBuilder } from "effect/http-api";
 import { SqlClient } from "effect/sql";
 import {
@@ -87,6 +87,12 @@ export const SettingsApiHandlers = HttpApiBuilder.group(
     });
 
     return handlers.handleAll({
+      version: () =>
+        Config.String("CONTEXT_AGENT_RELEASE").pipe(
+          Config.withDefault("0.0.0-dev"),
+          Effect.catchTag("ConfigError", () => Effect.succeed("unknown")),
+          Effect.map((release) => ({ release })),
+        ),
       conversation: () =>
         summaries.startPercent.pipe(
           Effect.map((summaryStartPercent) => ({ summaryStartPercent })),

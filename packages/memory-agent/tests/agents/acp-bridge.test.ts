@@ -79,7 +79,7 @@ const editor = Effect.fnUntraced(function* (answerPermission: "allow" | "reject"
     ({ close }) => Effect.sync(close),
   );
   const api = createAppApi("http://app.test", fetcher);
-  yield* sdk(() =>
+  const initialized = yield* sdk(() =>
     agent.request(acp.methods.agent.initialize, {
       protocolVersion: acp.PROTOCOL_VERSION,
       clientCapabilities: {},
@@ -97,6 +97,8 @@ const editor = Effect.fnUntraced(function* (answerPermission: "allow" | "reject"
       .join("");
   return {
     agent,
+    /** The bridge's answer to the editor's `initialize`. */
+    initialized,
     /** The app's API as the bridge calls it. */
     api,
     /** Closes the editor's connection, as an editor that quits does. */
@@ -204,6 +206,13 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
         ["user", "hello from zed"],
         ["assistant", "Hello from fast-1"],
       ]);
+    }),
+  );
+
+  it.effect("the bridge names the app's release as its version", () =>
+    Effect.gen(function* () {
+      const { initialized } = yield* editor();
+      expect(initialized.agentInfo?.version).toBe("9.9.9-test");
     }),
   );
 
