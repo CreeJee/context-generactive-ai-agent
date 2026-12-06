@@ -384,15 +384,17 @@ export const executingPlan = Effect.fn("executingPlan")(function* (
 
 /**
  * Another session of an existing project executing a Plan of the given cards. `boundaries` gives
- * cards their expected files by card id.
+ * cards their expected files by card id. `worktreePath` starts the conversation in that linked
+ * worktree of the project's repository instead of the project's folder.
  */
 export const executingSession = Effect.fn("executingSession")(function* (
   projectId: string,
   steps: UpdatePlan["steps"],
   boundaries: Readonly<Record<string, readonly string[]>> = {},
+  worktreePath: string | null = null,
 ) {
   const project = { id: projectId };
-  const session = yield* (yield* Sessions).create(project.id);
+  const session = yield* (yield* Sessions).create(project.id, null, null, null, null, worktreePath);
   const workflows = yield* Workflows;
   yield* workflows.updateGoal(session.id, goalInput);
   yield* workflows.updatePlan(session.id, {
