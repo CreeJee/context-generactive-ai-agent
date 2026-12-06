@@ -20,6 +20,7 @@
 - `ProjectCommand` — 목록의 한 줄(`command`, `purpose`). 둘 다 한 줄 글이고 `command`는 200자, `purpose`는 120자까지다
 - `SaveProjectCommandsInput` / `saveProjectCommandsSpec` — `save_project_commands`의 입력(`commands?`, `remove?`)과 이름·설명
 - `maxProjectCommands` — 한 프로젝트가 두는 명령 수의 상한 40
+- `projectOfFolder(projects, folder)` / `worktreeRepositoryRoot(folder)` (`folder-project.ts`) — 폴더가 속한 등록 프로젝트를 찾습니다. 폴더를 품는 가장 깊은 root가 먼저이고, 없으면 그 폴더가 git worktree의 꼭대기일 때 저장소 root에 등록된 프로젝트입니다(`.git` 파일의 `gitdir: <저장소>/.git/worktrees/<이름>`을 읽습니다). ACP 브리지와 엔진 MCP 창구가 씁니다. `FileSystem`이 필요합니다
 - `ProjectTerms` — `Context.Service` 태그(`"memory-agent/projects/terms/ProjectTerms"`). 프로젝트에서 낱말이 무엇을 뜻하는지 적은 목록이다. Goal을 정하는 대화가 요청의 낱말 뜻을 찾아 적고, 그 프로젝트의 뒤 run과 카드 에이전트·검증자가 목록을 읽고 시작한다. 메서드는 `list(projectId)`, `change(projectId, {terms?, remove?})`, `hookFor(projectId)`(목록을 system 프롬프트 끝에 붙이는 `RunHook`), `toolFor(projectId)`(`save_project_terms` 도구). `ProjectTerms.layer`는 `SqlClient`만 필요하다
 - `ProjectTerm` / `TermSource` — 목록의 한 줄(`term` 80자, `meaning` 400자, `source`, `reference` 300자). `source`는 뜻을 찾은 곳(`user` | `code` | `document` | `web`)이다. 추정은 출처가 아니라서 값에 없다. 대소문자만 다른 낱말은 같은 용어다
 - `SaveProjectTermsInput` / `saveProjectTermsSpec` — `save_project_terms`의 입력(`terms?`, `remove?`)과 이름·설명

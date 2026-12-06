@@ -77,6 +77,8 @@ export default defineConfig(({ command }) =>
           ? {
               proxy: {
                 "/api": developmentApiProxy(developmentBackend, backendBuildId),
+                // The engine's MCP endpoint lives in the backend with the agent, as `/api` does.
+                "/mcp": developmentApiProxy(developmentBackend, backendBuildId),
               },
             }
           : undefined,

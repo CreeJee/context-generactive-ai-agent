@@ -177,6 +177,9 @@ const route = Effect.fnUntraced(function* (
   // The test app has no compatible endpoint registered.
   if (path === "/api/accounts") return Response.json({ _tag: "compatible-endpoint", accounts: [] });
   if (path === "/api/version") return Response.json({ release: "9.9.9-test" });
+  const projectBoards = /^\/api\/projects\/([^/]+)\/boards$/.exec(path);
+  if (projectBoards !== null)
+    return yield* answered(Effect.flatMap(Boards, (boards) => boards.list(projectBoards[1] ?? "")));
   if (path === "/api/projects" && request.method === "POST") {
     const { root } = yield* Schema.decodeUnknownEffect(
       Schema.Struct({ root: Schema.NonEmptyString }),

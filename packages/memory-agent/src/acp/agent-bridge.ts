@@ -79,6 +79,7 @@ import { msg } from "@lingui/core/runtime-macro";
 import { i18n } from "../i18n.ts";
 import { EditorMcpServer } from "../mcp/contracts.ts";
 import { PermissionMode } from "../projects/contracts.ts";
+import { worktreeRepositoryRoot } from "../projects/folder-project.ts";
 import { SubscriptionAccountProvider } from "../providers/contracts.ts";
 import { SecretRedactor } from "../secrets/redactor.ts";
 import {
@@ -90,7 +91,6 @@ import {
 import { Schedule } from "effect";
 import { LoopStep, superviseLoopStep } from "../runtime/loop-health.ts";
 import { logFailure } from "../runtime/logged-failures.ts";
-import { path } from "../runtime/synchronous-path.ts";
 
 /** How often a prompt checks for subagent and external agent calls waiting for approval. */
 const relayPollMs = 1_500;
@@ -1585,22 +1585,11 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
   });
 
   /** The repository root a git worktree belongs to, or nothing when the folder is not a worktree. */
-  const worktreeRepoRoot = Effect.fn("AcpAgent.worktreeRepoRoot")(function* (root: string) {
-    const dotGit = yield* fileSystem
-      .readFileString(path.join(root, ".git"))
-      .pipe(Effect.orElseSucceed(() => null));
-    if (dotGit === null) return undefined;
-    const line = dotGit.split("\n").find((candidate) => candidate.startsWith("gitdir: "));
-    if (!isTruthy(line)) return undefined;
-    const gitdir = line.slice("gitdir: ".length).trim();
-    if (gitdir.length === 0) return undefined;
-    const resolved = path.isAbsolute(gitdir) ? gitdir : path.resolve(root, gitdir);
-    const worktrees = path.dirname(resolved);
-    const gitDir = path.dirname(worktrees);
-    if (path.basename(worktrees) !== "worktrees" || path.basename(gitDir) !== ".git")
-      return undefined;
-    return path.dirname(gitDir);
-  });
+  const worktreeRepoRoot = (root: string) =>
+    worktreeRepositoryRoot(root).pipe(
+      Effect.map(Option.getOrUndefined),
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+    );
 
   /** The project the folder belongs to, registering it when nothing is there yet. */
   const projectFor = Effect.fn("AcpAgent.projectFor")(function* (root: string) {

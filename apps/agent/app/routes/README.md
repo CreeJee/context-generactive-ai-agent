@@ -14,6 +14,7 @@
 - `report.tsx` `meta` — 제목 `문제 제보 · Context Agent`를 돌려준다.
 - `EvidenceState` (모듈 내부, `Data.taggedEnum`) — `none | loading | failed | collected{bundle: ReportBundle}` 상태다. `draftEvidence`가 이 상태를 `DraftEvidence`로 바꾼다(`loading`은 `none`으로 바뀐다).
 - 의존 모듈 — `../entry/report/report-client`(`openReportSession`, `readReportEvidence`, `requestDiagnosis`), `report-draft`(`ReportDraft`, `reportText`, `shareableText`, `DraftEvidence`), `report-diagnosis`(`ReportDiagnosisReview`, `DiagnosisState`, `diagnosisText`, `diagnosisFailure`), `report-bundle`(`ReportBundlePreview`), `report-copy`(`copyReportText`), `report-delivery`(`ReportDelivery`), 타입 `memory-agent/definitions`의 `ReportBundle`
+- `mcp.tsx` `loader`/`action` — `/mcp`: 엔진의 로컬 MCP 창구(streamable HTTP)다. 요청을 `~/.server/mcp`의 `serveMcp`로 넘기고, 그것이 `memory-agent/engine-mcp`의 처리기를 첫 요청에 한 번 만든다. 처리기는 Host, Origin, bearer 토큰을 MCP보다 먼저 보고, 보드 도구는 앱 API를 프로세스 안에서(`serveApi`) 부른다. 개발 HMR frontend는 `/api`처럼 `/mcp`도 dev backend로 넘긴다(`vite.config.ts`의 proxy)
 - [`api/`](./api/README.md) — `/api/...` 리소스 라우트 모음이다. 각 파일은 `loader`(GET)와 `action`(POST)만 export하는 얇은 HTTP 어댑터다.
 
 ## Invariants

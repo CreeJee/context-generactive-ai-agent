@@ -124,6 +124,19 @@ const BoardSummary = Schema.Struct({
   ),
 });
 export type BoardSummary = typeof BoardSummary.Type;
+/**
+ * One conversation's Plan among its project's boards, without its cards: the cards in each column
+ * and those waiting for approval. A Plan that ended is not listed.
+ */
+const ProjectBoardSummary = Schema.Struct({
+  sessionId: Schema.String,
+  sessionTitle: Schema.NullOr(Schema.String),
+  plan: Schema.Struct({ version: Schema.Int, status: PlanStatus, summary: Schema.String }),
+  counts: Schema.Record(CardStatus, Schema.Finite),
+  kanbanActive: Schema.Boolean,
+  awaitingApproval: Schema.Array(Schema.Struct({ cardId: Schema.String, title: Schema.String })),
+});
+export type ProjectBoardSummary = typeof ProjectBoardSummary.Type;
 /** Whether the conversation's Goal runs as a kanban board, whose loop assigns the cards. */
 const KanbanSummary = Schema.Struct({ active: Schema.Boolean });
 /** A board change saved (`Applied`), or stored as a request for an executing card (`Requested`). */
@@ -418,6 +431,13 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
         Schema.Unknown,
         `/api/sessions/${encodeURIComponent(sessionId)}`,
         post(JSON.stringify(change)),
+      ),
+
+    /** The project's open Plans as boards, running boards first; no cards, only their counts. */
+    projectBoards: (projectId: string) =>
+      request(
+        Schema.Array(ProjectBoardSummary),
+        `/api/projects/${encodeURIComponent(projectId)}/boards`,
       ),
 
     /** The conversation's Plan as a board: its cards in Plan order. */

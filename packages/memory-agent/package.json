@@ -45,6 +45,7 @@
     "./compatible-config": "./src/providers/openai-compatible-config.ts",
     "./package.json": "./package.json",
     "./acp": "./src/acp/index.ts",
+    "./engine-mcp": "./src/engine-mcp/index.ts",
     "./memory-cli": "./src/cli/commands.ts",
     "./embed-worker": "./src/memory/embedding/embed-worker.ts",
     "./rerank-worker": "./src/memory/rerank/rerank-worker.ts",

@@ -1,0 +1,37 @@
+# engine-mcp
+
+## Overview
+
+`packages/memory-agent/src/engine-mcp`는 엔진의 Goal, 보드, 기억을 다른 에이전트(t3code의 Claude·Codex thread, 이 컴퓨터의 MCP 클라이언트)에게 도구로 내놓는 로컬 MCP 창구입니다. 앱 서버가 `/mcp`(streamable HTTP)로 답합니다(`apps/agent/app/routes/mcp.tsx`, `apps/agent/app/.server/mcp.ts`). 도구에는 엔진 로직이 없습니다. 보드는 ACP `/board` 명령과 같은 `../goal-board`로 앱 HTTP API를 거쳐 읽고 고치고, 기억은 `find_memory`와 같은 `MemorySearch`로 찾습니다. `skills/context-agent-goals/SKILL.md`는 이 도구를 언제 어떻게 쓰는지 설명하는 skill이고, 이것도 로직을 갖지 않습니다.
+
+## Interface
+
+- `makeEngineMcpHandler(api)` — `Effect<{ handle, tokenFile }, …, StorageRoot | FileSystem | SecureRandom | MemorySearch>`. `api`는 `EngineMcpApi`(`AppApi`의 `version`, `projects`, `projectBoards`, `sessionState`, `board`, `kanban`, `editBoard`, `boardIntent`)입니다. 앱은 프로세스 안의 `serveApi`로 답하는 `createAppApi`를 넘깁니다. `handle(request)`는 web `Request`에 `Response`로 답합니다.
+- 도구 넷 (`server.ts`, 이름과 설명은 영어):
+  - `list_goals({ folder? })` — 폴더가 속한 프로젝트의 열린 Plan마다 `conversation`, 제목, Goal(문장, 상태), Plan(버전, 상태, 요약), 열마다 카드 수, `kanbanActive`, 승인을 기다리는 카드. `folder`가 없으면 모든 프로젝트입니다. 폴더는 프로젝트 root, 그 안의 폴더, 또는 그 저장소의 git worktree 꼭대기입니다(`projects/folder-project.ts`). 맞는 프로젝트가 없으면 `{ error: "project_not_found", folder }`입니다.
+  - `read_goal_board({ conversation })` — 그 대화의 Goal과 보드(`goal-board`의 `GoalBoard`).
+  - `change_goal_board({ conversation, change })` — `BoardChange` 하나. 답은 `{ changed, card, now, requested, board }`이고, 거절은 `{ error, card? }`입니다.
+  - `find_memory({ query, folder, limit? })` — 그 프로젝트의 기억만 찾습니다(`crossProject: false`, 기본 8개, 최대 30개). 답은 `MemorySearch.find`의 결과 그대로입니다.
+- `engineMcpToken(storageRoot)` / `mcpTokenFile(storageRoot)` — 토큰을 읽거나 처음에 만들고, 파일 위치 `<storage>/mcp-token`을 돌려줍니다(`token.ts`).
+- `skills/context-agent-goals/SKILL.md` — 다른 에이전트가 읽는 skill(영어). 앱이 설치하지 않습니다. 사용자가 에이전트의 skill 폴더(Claude는 `~/.claude/skills`, Codex는 `~/.codex/skills`)에 이 폴더를 링크합니다.
+- 하위 디렉터리: `skills/`
+
+## Invariants
+
+- 요청은 MCP가 읽기 전에 세 가지를 거칩니다. `Host`가 loopback 이름(`localhost`, `127.0.0.1`, `[::1]`)이 아니면 403(DNS rebinding 막기), 브라우저가 보낸 `Origin`이 loopback이 아니면 403(다른 사이트 막기), `Authorization: Bearer <token>`이 없거나 다르면 401(`WWW-Authenticate: Bearer realm="context-agent"`)입니다. 앱을 `--broadcast`로 열어도 이 창구는 loopback Host에만 답합니다.
+- 토큰은 32바이트 난수의 hex 64자입니다. 앱이 시작할 때(`apps/agent/server/main.ts`) 한 번 만들고 그 뒤로 같은 것을 씁니다. 파일은 0600, 저장소 폴더는 0700입니다. 손으로 만든 파일도 0600으로 고칩니다. 토큰을 바꾸려면 파일을 지우고 앱을 다시 켭니다. 토큰은 로그나 답에 싣지 않습니다. 비교는 처음 다른 자리에 따라 시간이 달라지지 않게 합니다.
+- 창구는 요청마다 새 `McpServer`를 만듭니다(SDK의 `createMcpHandler`). 2026-07-28 판과 2025년 판(상태 없는 처리) 요청을 모두 받습니다. 세션을 두지 않습니다.
+- 보드 변경은 사람이 보드에서 한 변경과 같습니다. 앱이 작성자를 사람(`User`)으로 적고, 페이지와 브리지에 `run-state`로 알립니다. 카드의 열이 허락하지 않는 변경은 앱이 거절하고, 도구는 그 코드를 `isError` 답으로 돌려줍니다.
+- 앱의 거절이나 앱에 닿지 못한 것은 `{ error: <코드> }`입니다. 도구가 예상하지 못한 실패는 로그에 남기고 `{ error: "internal_error" }`로만 답합니다.
+- 기억 검색은 그 프로젝트만 읽습니다. 다른 프로젝트의 기억은 이 창구로 나가지 않습니다.
+
+## Side Effects
+
+- 파일 시스템: `<storage>/mcp-token`을 읽고, 없거나 형식이 틀리면 씁니다(0600). 도구의 `folder`를 `realPath`로 풀고, worktree인지 보려고 그 폴더의 `.git` 파일을 읽습니다.
+- 네트워크: 앱 API(`GoalBoardApi`와 `/api/projects`, `/api/projects/:id/boards`, `/api/sessions/:id`, `/api/version`)를 부릅니다. 앱 안에서는 프로세스 안의 호출입니다.
+- 기억: `MemorySearch.find`로 읽기만 합니다.
+
+## Verification
+
+- Run: `vp run memory-agent#typecheck`
+- Run: `vp test run tests/agents/engine-mcp.test.ts` (`packages/memory-agent`에서)
