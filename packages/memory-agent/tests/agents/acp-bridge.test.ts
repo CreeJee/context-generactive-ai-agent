@@ -1,6 +1,6 @@
 import * as acp from "@agentclientprotocol/sdk";
 import type { AnyMessage, SessionNotification } from "@agentclientprotocol/sdk";
-import { Effect, FileSystem } from "effect";
+import { Effect, Fiber, FileSystem } from "effect";
 import { expect } from "vite-plus/test";
 import { createAppApi } from "../../src/acp/app-api.ts";
 import { startAcpAgent } from "../../src/acp/agent-bridge.ts";
@@ -11,7 +11,7 @@ import { Projects } from "../../src/projects/projects.ts";
 import type { ModelSelection } from "../../src/providers/contracts.ts";
 import { homeDirectory } from "../../src/runtime/host-system.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
-import { sessionScopedResponder } from "../support/chat-client.ts";
+import { openPage, sessionScopedResponder } from "../support/chat-client.ts";
 import { selectTestModel, turnGate } from "../support/provider.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 import { appFetch } from "./app-fetch.ts";
@@ -360,6 +360,43 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
         "user",
         "follow-up without instructions",
       ]);
+    }),
+  );
+
+  it.effect("a run the app started by itself reaches the editor", () =>
+    Effect.gen(function* () {
+      const { newSession, text } = yield* editor();
+      const sessionId = yield* newSession;
+      // Another client of the app starts a run; no prompt of this editor is open.
+      const page = yield* openPage(sessionId);
+      yield* page.send("hello from the page");
+      yield* until(() => text().includes("Hello from fast-1"), "the run's answer in the editor");
+    }),
+  );
+
+  it.effect("a prompt sent while the app answers is left for that run and waits for it", () =>
+    Effect.gen(function* () {
+      const { newSession, prompt, text } = yield* editor();
+      const sessionId = yield* newSession;
+      const page = yield* openPage(sessionId);
+      const answering = yield* Effect.forkChild(page.send("slow"));
+      yield* until(
+        current(
+          Effect.map(
+            Effect.flatMap(AgentChat, (chat) => chat.status(sessionId)),
+            (state) => state.running !== null,
+          ),
+        ),
+        "the page's run",
+      );
+      expect((yield* prompt(sessionId, "hello from the editor")).stopReason).toBe("end_turn");
+      yield* Fiber.join(answering);
+      expect(
+        (yield* (yield* Nodes).session(sessionId))
+          .filter((node) => node.kind === "user")
+          .map((node) => node.text),
+      ).toEqual(["slow", "hello from the editor"]);
+      expect(text()).toContain("Hello from fast-1");
     }),
   );
 

@@ -11,6 +11,7 @@ import { Projects } from "../../src/projects/projects.ts";
 import { ActiveProvider } from "../../src/providers/active-provider.ts";
 import { ModelSelection } from "../../src/providers/contracts.ts";
 import { ProviderRegistry } from "../../src/providers/registry.ts";
+import { QueueRequest } from "../../src/queue/queue-state.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import { WorkflowAction, WorkflowMove } from "../../src/workflow/contracts.ts";
 import { sdk } from "./agent-env.ts";
@@ -134,7 +135,7 @@ const route = Effect.fnUntraced(function* (
   if (path === "/api/sessions")
     return Response.json(yield* (yield* Sessions).list(url.searchParams.get("project") ?? ""));
   const session =
-    /^\/api\/sessions\/([^/]+)(?:\/(cancel|approvals|model|permission-mode|compact)(?:\/([^/]+))?)?$/.exec(
+    /^\/api\/sessions\/([^/]+)(?:\/(cancel|approvals|model|permission-mode|compact|queue)(?:\/([^/]+))?)?$/.exec(
       path,
     );
   if (session === null) return Response.json({ error: "not_found" }, { status: 404 });
@@ -169,6 +170,14 @@ const route = Effect.fnUntraced(function* (
     }
     case "compact":
       return yield* answered(chat.compact(sessionId!));
+    case "queue":
+      return request.method === "POST"
+        ? yield* answered(
+            Effect.flatMap(Schema.decodeUnknownEffect(QueueRequest)(yield* body), (queued) =>
+              chat.enqueue(sessionId!, queued),
+            ),
+          )
+        : yield* answered(chat.queued(sessionId!));
     case "cancel":
       return yield* answered(chat.cancel(sessionId!));
     case "approvals": {
