@@ -21,7 +21,7 @@ import { ActiveProvider } from "../providers/active-provider.ts";
 import type { AgentRole } from "../providers/contracts.ts";
 import { ProjectCommands } from "../projects/commands.ts";
 import { Projects, type Project } from "../projects/projects.ts";
-import { projectUnder } from "../sessions/contracts.ts";
+import { projectForRun } from "../sessions/run-project.ts";
 import { Sessions } from "../sessions/sessions.ts";
 import { Subagents } from "../subagents/subagents.ts";
 import { cutOutside, madeProgress, retriedAfter, RunStore, type StoredRun } from "../loop/store.ts";
@@ -297,8 +297,12 @@ const make = Effect.gen(function* () {
     worktree: CardWorktree,
     role: AgentRole,
   ) {
-    // The card works under the permission mode of the Goal's conversation.
-    const project = projectUnder(yield* projects.get(projectId), yield* sessions.get(sessionId));
+    // The card works under the permission mode of the Goal's conversation, and its copy stands
+    // for that conversation's folder (the fence's `userRoot`), where the Goal started.
+    const project = yield* projectForRun(
+      yield* projects.get(projectId),
+      yield* sessions.get(sessionId),
+    ).pipe(Effect.provideContext(ruleContext));
     const selection = yield* active.selectedFor(role);
     const carded = cardToolProject(project, worktree);
     // Skills as the chat offers them: find_skill and read_skill over the catalog of the card's folder.

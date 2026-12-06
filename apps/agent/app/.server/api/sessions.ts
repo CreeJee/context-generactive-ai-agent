@@ -91,7 +91,9 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
     return handlers.handleAll({
       list: ({ query: { project, archived } }) =>
         Effect.orDie(sessions.list(project, archived === "1")),
-      create: ({ payload: { projectId, title, agent, model: asked, permissionMode } }) =>
+      create: ({
+        payload: { projectId, title, agent, model: asked, permissionMode, worktreePath },
+      }) =>
         Effect.gen(function* () {
           yield* Option.match(Option.fromNullishOr(agent), {
             onNone: () => Effect.void,
@@ -116,6 +118,7 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
             agent ?? null,
             model,
             permissionMode ?? null,
+            worktreePath ?? null,
           );
           yield* events.publishProject(projectId, "sessions");
           return created;
@@ -123,6 +126,7 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
           Effect.catchTags(
             {
               ProjectNotFound: () => Effect.fail({ error: "project_not_found" } as const),
+              SessionFolderRejected: () => Effect.fail({ error: "worktree_rejected" } as const),
               ...modelRefusals,
             },
             (failure) => Effect.die(failure),

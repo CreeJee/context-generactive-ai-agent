@@ -37,6 +37,7 @@
 - 되돌리기는 HEAD, 브랜치, 사용자의 index를 건드리지 않는다. 지점에 없는 파일이 폴더이면(안쪽의 다른 저장소) 지우지 않는다. 파일을 지워 비게 된 폴더는 남는다.
 - 그 대화에 도는 run이 있으면 되돌리지 않는다.
 - 지점은 저장소 전체를 담는다. 프로젝트 root가 저장소의 하위 폴더여도 그렇다.
+- 지점은 run이 도는 폴더의 checkout을 담는다. worktree에서 시작한 대화의 지점은 그 worktree의 것이고, CLI의 나열과 되돌리기도 그 폴더를 쓴다(`cli/checkpoints.ts`가 `sessions/run-project.ts`의 `runFolder`로 정한다). ref는 저장소의 모든 checkout이 함께 본다.
 
 ## Side Effects
 

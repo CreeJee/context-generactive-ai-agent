@@ -1,10 +1,21 @@
-import { Array as Arr, Deferred, Effect, HashMap, Option, Ref, Schedule, Stream } from "effect";
+import {
+  Array as Arr,
+  Deferred,
+  Effect,
+  HashMap,
+  Option,
+  Path,
+  Ref,
+  Schedule,
+  Stream,
+} from "effect";
 import { expect } from "vite-plus/test";
 import { layer } from "@effect/vitest";
 import {
   card,
   executingPlan,
   executingSession,
+  git,
   kanbanFixture,
   kanbanTestLayer,
   openKanbanOwner,
@@ -180,6 +191,51 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
         }),
       );
     }),
+  );
+
+  it.effect(
+    "holds a card back for an overlapping card of a Goal started in another checkout of the repository",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* kanbanFixture;
+        const path = yield* Path.Path;
+        const thread = path.join(fixture.home, "thread");
+        yield* git(fixture.project, "worktree", "add", "--quiet", "-b", "thread", thread);
+        const gate = yield* gates(["a1"]);
+        const started = yield* Ref.make<ReadonlyArray<string>>([]);
+        const run = yield* openKanbanOwner(fixture, yield* Effect.scope, {
+          cores: 4,
+          agent: (agent) =>
+            Effect.gen(function* () {
+              yield* Ref.update(started, (list) => [...list, agent.card.id]);
+              yield* gate.wait(agent.card.id);
+              return finished;
+            }),
+        });
+        yield* run(
+          Effect.gen(function* () {
+            const orchestrator = yield* KanbanOrchestrator;
+            const scheduler = yield* ProjectScheduler;
+            const goalA = yield* executingPlan(fixture, [card("a1")], { a1: ["src/shared.ts"] });
+            yield* orchestrator.start(goalA.sessionId);
+            yield* eventually(Ref.get(started), (list) => list.includes("a1"));
+            // Goal B's conversation runs in a linked worktree: another folder, the same files.
+            const goalB = yield* executingSession(
+              goalA.projectId,
+              [card("b1")],
+              { b1: ["src/shared.ts"] },
+              thread,
+            );
+            yield* orchestrator.start(goalB.sessionId);
+            const notice = `${goalB.goalInstanceId}/b1~${goalA.goalInstanceId}/a1`;
+            yield* eventually(scheduler.notices(goalB.goalInstanceId), (keys) =>
+              keys.includes(notice),
+            );
+            expect(yield* Ref.get(started)).toEqual(["a1"]);
+            yield* gate.open("a1");
+          }),
+        );
+      }),
   );
 
   it.effect(

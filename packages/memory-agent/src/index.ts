@@ -329,7 +329,8 @@ export {
   type ProjectPath,
 } from "./files/paths.ts";
 export { ProjectPermissionMode, userAnswersEveryCall } from "./projects/contracts.ts";
-export { projectUnder } from "./sessions/contracts.ts";
+export { projectUnder, sessionFolder } from "./sessions/contracts.ts";
+export { projectForRun, runFolder } from "./sessions/run-project.ts";
 export {
   PermissionMode,
   Project,
@@ -340,7 +341,7 @@ export {
 export { maxProjectCommands, ProjectCommand, ProjectCommands } from "./projects/commands.ts";
 export { maxProjectTerms, ProjectTerm, ProjectTerms, TermSource } from "./projects/terms.ts";
 export { FolderPick, ListedProject } from "./projects/contracts.ts";
-export { Session, SessionNotFound, Sessions } from "./sessions/sessions.ts";
+export { Session, SessionFolderRejected, SessionNotFound, Sessions } from "./sessions/sessions.ts";
 export {
   evaluateWorkflowAction,
   workflowActions,

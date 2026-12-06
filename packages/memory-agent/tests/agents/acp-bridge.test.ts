@@ -14,6 +14,7 @@ import { Sessions } from "../../src/sessions/sessions.ts";
 import { openPage, sessionScopedResponder } from "../support/chat-client.ts";
 import { selectTestModel, turnGate } from "../support/provider.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
+import { git } from "../../src/testing/kanban.ts";
 import { appFetch } from "./app-fetch.ts";
 import { current, sdk, until } from "./agent-env.ts";
 import { path } from "../../src/runtime/synchronous-path.ts";
@@ -184,32 +185,40 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
     }),
   );
 
-  it.effect("a git worktree folder opens its repository's project", () =>
+  it.effect("a thread in a git worktree runs in its repository's project, in that folder", () =>
     Effect.gen(function* () {
       const { agent } = yield* editor();
       const fs = yield* FileSystem.FileSystem;
       const repoRoot = yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "repo-" }));
+      yield* git(repoRoot, "init", "--quiet", "--initial-branch=main");
+      yield* git(repoRoot, "config", "user.name", "Bridge Test");
+      yield* git(repoRoot, "config", "user.email", "bridge@test.invalid");
+      yield* git(repoRoot, "config", "commit.gpgsign", "false");
+      yield* fs.writeFileString(path.join(repoRoot, "a.txt"), "a\n");
+      yield* git(repoRoot, "add", "a.txt");
+      yield* git(repoRoot, "commit", "--quiet", "-m", "start");
       yield* sdk(() =>
         agent.request(acp.methods.agent.session.new, { cwd: repoRoot, mcpServers: [] }),
       );
       const projects = yield* Projects;
       const repoProject = (yield* projects.list).find((project) => project.root === repoRoot);
       expect(repoProject).toBeDefined();
-      const worktreeRoot = yield* fs.realPath(
-        yield* fs.makeTempDirectoryScoped({ prefix: "worktree-" }),
+      const worktreeRoot = path.join(
+        yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "worktrees-" })),
+        "wt-1",
       );
-      const gitdir = path.join(repoRoot, ".git", "worktrees", "wt-1");
-      yield* fs.makeDirectory(path.dirname(gitdir), { recursive: true });
-      yield* fs.writeFileString(path.join(worktreeRoot, ".git"), `gitdir: ${gitdir}\n`);
+      yield* git(repoRoot, "worktree", "add", "--quiet", "-b", "thread-1", worktreeRoot);
       const created = yield* sdk(() =>
         agent.request(acp.methods.agent.session.new, { cwd: worktreeRoot, mcpServers: [] }),
       );
-      expect((yield* projects.list).map((project) => project.root)).toContain(repoRoot);
+      // The worktree is not a project of its own; the conversation remembers it and its branch.
       expect((yield* projects.list).map((project) => project.root)).not.toContain(worktreeRoot);
-      const sessions = yield* Sessions;
-      expect((yield* sessions.list(repoProject!.id)).map((session) => session.id)).toContain(
-        created.sessionId,
-      );
+      const session = yield* (yield* Sessions).get(created.sessionId);
+      expect(session).toMatchObject({
+        projectId: repoProject!.id,
+        worktreePath: worktreeRoot,
+        branch: "thread-1",
+      });
     }),
   );
 

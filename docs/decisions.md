@@ -6829,3 +6829,24 @@
   - 컨테이너나 VM: 안이 Linux라 macOS의 툴체인과 맞지 않는다.
   - 채팅을 사본에서 돌리기: "채팅 run은 작업 폴더를 바꾸기 직전에 되돌리기 지점을 찍는다 (2026-12-06)"의 버린 안을 본다.
 - 대체하는 결정: "셸 스킬 샌드박스 (#22, 2026-10-14)" 전체, "호스트 명령은 접근 수준을 정해 `run_command`로 실행한다 (2026-11-14)"의 접근 수준과 샌드박스 부분. (계획 070)
+
+## 대화가 저장소의 worktree에서 돈다 (2026-12-06)
+
+- 계기: t3code의 thread는 프로젝트 저장소의 git worktree(다른 폴더, 다른 브랜치)에서 열릴 수 있다. 엔진은 그것을 몰랐다. 채팅 run의 도구는 늘 프로젝트 폴더(주 checkout)에서 돌았다. Goal의 보드는 프로젝트 폴더의 HEAD에서 시작해 거기 checkout된 브랜치로 merge했다. 저장소를 가리는 값이 `git rev-parse --show-toplevel`이라 worktree에서는 그 worktree 폴더가 나왔고, 같은 저장소의 worktree끼리 merge 잠금과 접근 금지 목록이 따로 놀았다(`docs/t3code-front-design.md` "확인된 제약").
+- 결정 1, 대화를 worktree에서 만들 수 있다. `CreateSession`이 `worktreePath`(절대 경로)를 받는다. `Sessions.create`가 git에 물어 확인한다(`imports/checkouts.ts`의 `Checkouts.projectCheckout`). 그 폴더와 프로젝트 폴더가 같은 저장소 공통 폴더(`git rev-parse --git-common-dir`)를 답하고, 그 폴더가 그 checkout 안에서 프로젝트가 놓인 자리일 때만 받는다. 받으면 실제 경로와 거기 checkout된 브랜치(`git symbolic-ref --quiet --short HEAD`, 없으면 null)를 세션에 적는다. 프로젝트 폴더 자신이면 null로 적는다. 그 밖의 폴더(없는 폴더, 다른 저장소, 저장소 안의 다른 자리)는 `SessionFolderRejected`로 실패하고, API는 422 `worktree_rejected`로 답한다. 열은 이미 있어서(`worktree_path`, `branch`) DB는 바꾸지 않았다.
+- 결정 2, 대화의 run은 그 폴더에서 돈다. `projectUnder`가 권한 모드에 더해 `root`도 대화의 폴더로 바꾼다. 프로젝트의 id와 이름은 그대로다. 파일 도구, `run_command`의 작업 폴더, AGENTS.md·skill·`.mcp.json`·작업 규칙 파일 찾기, 되돌리기 지점이 모두 그 `root`를 읽으므로 따로 고치지 않았다. 서브에이전트는 부모의 프로젝트 값을 그대로 받아 같은 폴더에서 돈다. 이 run은 카드가 아니다. `ToolFence.boardRun`을 주지 않으므로 그 폴더에서 commit할 수 있고 되돌리기 지점도 찍힌다.
+- 결정 3, 대화의 폴더가 디스크에서 사라졌으면 프로젝트 폴더에서 돈다(`sessions/run-project.ts`의 `runFolder`). 에디터가 thread의 worktree를 지워도 대화는 남고, 다음 run이 모든 경로에서 실패하는 것보다 낫다. CLI의 지점 나열과 되돌리기(`cli/checkpoints.ts`)도 같은 함수로 폴더를 정한다.
+- 결정 4, Goal은 대화의 폴더에서 시작하고 그 브랜치로 merge한다. 보드를 시작할 때 대화의 폴더를 Goal의 `projectRoot`로 적는다. Goal 브랜치는 그 폴더의 HEAD에서 시작하고, 대상 브랜치는 거기 checkout된 브랜치다. 그 뒤의 merge queue, PR 만들기, 대상 바꾸기, 정리는 이미 Goal의 `projectRoot`를 읽는다. 카드의 사본이 대신하는 사용자 폴더(`userRoot`)도 대화의 폴더다.
+- 결정 5, 저장소 하나에 잠금 한 벌. 대상 브랜치의 잠금(`advanceTarget`, merge queue의 `runFor`)과 "같은 저장소의 다른 Goal" 비교(`announceMerge`, `crossGoalOverlap`)를 폴더 글자가 아니라 저장소 공통 폴더의 실제 경로로 한다. `CardWorktrees.repositoryKey`가 그 값을 준다. git이 답하지 못하는 폴더(순차 모드)는 폴더 자신이 값이다. 답은 폴더별로 메모리에 기억한다. 보드가 볼 때마다 묻기 때문이다.
+- 결정 6, 카드는 저장소의 어느 checkout에도 쓰지 못한다. `deniedRoots`에 Goal의 폴더와 worktrees base에 더해 `git worktree list`가 주는 다른 checkout을 모두 넣는다. 주 checkout과 다른 thread의 worktree가 든다. base 아래의 worktree(카드 자신의 것, Goal 단위 checkout)는 base가 이미 덮으므로 넣지 않고, 금지 목록은 run 자신의 폴더에는 적용되지 않는다.
+- 그대로 둔 것:
+  - 옮겨 온 대화(`importedFrom`이 있는 것)의 `worktreePath`는 run의 폴더로 쓰지 않는다. 다른 도구가 돌았던 곳의 기록이고, 이 앱이 확인한 폴더가 아니며, 프로젝트가 저장소의 하위 폴더일 때는 worktree의 꼭대기가 적혀 있다. 그 대화를 이어 가면 전처럼 프로젝트 폴더에서 돈다.
+  - MCP 서버와 외부 에이전트의 연결은 프로젝트 id로 묶여 있다. 주 checkout의 대화와 worktree의 대화가 같은 연결을 쓰고, stdio 서버의 작업 폴더는 먼저 연 쪽의 폴더다. 카드도 전부터 그랬다.
+  - 카드의 작업 규칙(`cardRules`)은 프로젝트 폴더의 `.agents/workflow-rules.json`을 읽는다. 채팅 run은 대화의 폴더의 것을 읽는다.
+  - ACP 브리지는 고치지 않았다. 브리지가 thread의 폴더를 `worktreePath`로 넘기는 일이 남았다.
+  - Goal의 `projectRoot`는 보드를 시작할 때의 값이다. 그 폴더가 나중에 지워지면 git을 돌릴 곳이 없어 그 Goal의 merge와 정리는 실패한다. 정리(`workspace-janitor.ts`의 sweep)는 그런 폴더 하나 때문에 전체가 멈추지 않게 그 폴더만 건너뛴다.
+- 버린 안:
+  - 저장소 값을 Goal을 등록할 때 DB에 적기: 열을 더하는 마이그레이션이 필요하다. 값은 폴더에서 언제든 다시 구할 수 있고 git 호출 한 번이라, 메모리에 기억하는 것으로 충분했다.
+  - worktree마다 프로젝트를 따로 등록하기: 기억, 설정, 신뢰한 MCP 서버가 worktree마다 갈린다. worktree 폴더는 그 저장소의 프로젝트로 본다는 앞의 결정과도 어긋난다.
+  - worktree의 꼭대기를 받아 프로젝트의 하위 경로를 붙이기: 받은 폴더와 run의 폴더가 달라진다. 에디터가 프로젝트의 자리를 넘기게 하고, 다른 자리는 거절한다.
+  - 폴더가 사라진 대화의 run을 실패시키기: 사용자가 worktree를 정리한 뒤 대화를 이어 갈 수 없게 된다.

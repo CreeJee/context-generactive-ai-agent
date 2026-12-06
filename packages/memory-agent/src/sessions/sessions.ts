@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { Clock, Context, DateTime, Effect, Layer, Option, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { SqlClient, SqlError, SqlSchema } from "effect/sql";
+import { Checkouts, ProjectCheckout } from "../imports/checkouts.ts";
 import { firstMessageTitle } from "./title.ts";
 import { Projects } from "../projects/projects.ts";
 import { PermissionMode } from "../projects/contracts.ts";
@@ -62,6 +63,17 @@ export class SessionNotFound extends Schema.TaggedError<
   id: Schema.String,
 }) {}
 
+/**
+ * The folder a new conversation asked to run in is not a checkout of its project's repository: it
+ * does not exist, belongs to another repository, or is another place inside this one.
+ */
+export class SessionFolderRejected extends Schema.TaggedError<
+  SessionFolderRejected,
+  { readonly brand: unique symbol }
+>()("SessionFolderRejected", {
+  path: Schema.String,
+}) {}
+
 const NewSession = Schema.Struct({
   id: Schema.String,
   projectId: Schema.String,
@@ -78,6 +90,7 @@ const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const crypto = yield* SecureRandom.SecureRandom;
   const projects = yield* Projects;
+  const checkouts = yield* Checkouts;
   const isoNow = Effect.map(Clock.currentTimeMillis, (millis) =>
     DateTime.formatIso(DateTime.makeUnsafe(millis)),
   );
@@ -171,24 +184,42 @@ const make = Effect.gen(function* () {
   return {
     get: (id: string) => Effect.flatMap(byId(id), found(id)),
 
-    /** Fails with ProjectNotFound when the project is not registered. */
+    /**
+     * Fails with ProjectNotFound when the project is not registered. `worktreePath` is the folder
+     * the conversation's runs work in: another checkout of the project's repository, as git says
+     * (`Checkouts.projectCheckout`), stored as a real path with the branch checked out there. The
+     * project's own folder is stored as none; any other folder fails with SessionFolderRejected.
+     */
     create: (
       projectId: string,
       title: string | null = null,
       agent: string | null = null,
       model: ModelSelection | null = null,
       permissionMode: PermissionMode | null = null,
+      worktreePath: string | null = null,
     ) =>
       Effect.gen(function* () {
-        yield* projects.get(projectId);
+        const project = yield* projects.get(projectId);
+        const origin: SessionOrigin =
+          worktreePath === null
+            ? { worktreePath: null, branch: null }
+            : yield* Effect.flatMap(
+                checkouts.projectCheckout(project.root, worktreePath),
+                ProjectCheckout.$match({
+                  ProjectRoot: () => Effect.succeed({ worktreePath: null, branch: null }),
+                  OtherCheckout: ({ path, branch }) =>
+                    Effect.succeed({ worktreePath: path, branch }),
+                  Unrelated: () => Effect.fail(SessionFolderRejected.make({ path: worktreePath })),
+                }),
+              );
         const row = yield* insert({
           id: yield* crypto.uuidV4(),
           projectId,
           title,
           createdAt: yield* isoNow,
           agent,
-          worktreePath: null,
-          branch: null,
+          worktreePath: origin.worktreePath,
+          branch: origin.branch,
           modelSelection: yield* encodeModel(model),
           permissionMode,
         });
@@ -269,5 +300,7 @@ const make = Effect.gen(function* () {
 export class Sessions extends Context.Service<Sessions, Effect.Success<typeof make>>()(
   "memory-agent/sessions/sessions",
 ) {
-  static readonly layer = Layer.effect(Sessions, make).pipe(Layer.provide(NodeCrypto.layer));
+  static readonly layer = Layer.effect(Sessions, make).pipe(
+    Layer.provide(Layer.merge(NodeCrypto.layer, Checkouts.layer)),
+  );
 }

@@ -20,7 +20,9 @@ import {
   cardWorktreeFailedReasonName,
   CardWorktrees,
   GoalRetarget,
+  goalsInRepositoryOf,
   GoalSync,
+  TargetAdvance,
   WorktreeDisposition,
   WorktreeSettlement,
 } from "./worktree.ts";
@@ -510,6 +512,146 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
         yield* Deferred.succeed(done, undefined);
         expect(yield* Fiber.join(first)).toBe(true);
         expect(yield* Fiber.join(second)).toBe(folder);
+      }),
+    ),
+  );
+
+  it.effect(
+    "starts a Goal from a linked worktree's HEAD and moves that worktree's branch, not the main checkout's",
+    () =>
+      run(({ fs, path, home, project }) =>
+        Effect.gen(function* () {
+          const worktrees = yield* CardWorktrees;
+          // A thread's folder: a linked worktree on its own branch, one commit ahead of main.
+          const thread = path.join(home, "thread");
+          yield* git(project, "worktree", "add", "--quiet", "-b", "thread", thread);
+          yield* fs.writeFileString(path.join(thread, "thread.txt"), "thread\n");
+          yield* git(thread, "add", "thread.txt");
+          yield* git(thread, "commit", "--quiet", "-m", "thread work");
+          const mainHead = yield* git(project, "rev-parse", "HEAD");
+          const threadHead = yield* git(thread, "rev-parse", "HEAD");
+
+          const goal = { projectRoot: thread, goalInstanceId: "g1" };
+          yield* worktrees.prepareGoal(goal);
+          expect(yield* worktrees.goalHead(goal)).toBe(threadHead);
+          expect(yield* worktrees.currentBranch(thread)).toEqual(Option.some("thread"));
+
+          const card = { ...goal, cardId: "c1" };
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const worktree = yield* worktrees.lease(card);
+              // The card's copy is the thread's branch, not main.
+              expect(yield* fs.exists(path.join(worktree.toolRoot, "thread.txt"))).toBe(true);
+              yield* fs.writeFileString(path.join(worktree.toolRoot, "card.txt"), "card\n");
+              yield* worktrees.commitWork(card, "card work");
+            }),
+          );
+          expect(integrationName(yield* worktrees.squashIntoGoal(card, "Card c1"))).toBe(
+            "Integrated",
+          );
+          const head = yield* worktrees.goalHead(goal);
+          expect(
+            TargetAdvance.$is("Advanced")(yield* worktrees.advanceTarget(goal, "thread", head)),
+          ).toBe(true);
+          // The thread's checkout moved with its branch; the main checkout and its branch did not.
+          expect(yield* git(thread, "rev-parse", "HEAD")).toBe(head);
+          expect(yield* fs.readFileString(path.join(thread, "card.txt"))).toBe("card\n");
+          expect(yield* git(project, "rev-parse", "HEAD")).toBe(mainHead);
+          expect(yield* fs.exists(path.join(project, "card.txt"))).toBe(false);
+        }),
+      ),
+  );
+
+  it.effect(
+    "keeps a card of a Goal started in a linked worktree out of every checkout of the repository",
+    () =>
+      run(({ fs, path, home, project }) =>
+        Effect.gen(function* () {
+          const worktrees = yield* CardWorktrees;
+          const thread = path.join(home, "thread");
+          const elsewhere = path.join(home, "elsewhere");
+          yield* git(project, "worktree", "add", "--quiet", "-b", "thread", thread);
+          yield* git(project, "worktree", "add", "--quiet", "-b", "elsewhere", elsewhere);
+          const goal = { projectRoot: thread, goalInstanceId: "g1" };
+          yield* worktrees.prepareGoal(goal);
+          const own = yield* worktrees.lease({ ...goal, cardId: "own" });
+          const other = yield* worktrees.lease({ ...goal, cardId: "other" });
+          const tools = cardToolProject({ id: "p", root: thread }, own);
+          const storage = path.join(home, ".context-generactive-agent");
+          const notes = path.join(home, "notes");
+          yield* fs.makeDirectory(notes);
+          // A path in the thread's folder means the same file in the card's own worktree.
+          expect((yield* resolveRootPath(tools, path.join(thread, "a.txt"), "file")).absolute).toBe(
+            path.join(own.toolRoot, "a.txt"),
+          );
+          const outside = (target: string) =>
+            resolveFencedOutsidePath(
+              tools.toolFence,
+              tools.root,
+              storage,
+              target,
+              "new-or-file",
+            ).pipe(
+              Effect.as("allowed"),
+              Effect.catchTag("PathRejected", (rejection) => Effect.succeed(rejection.reason)),
+            );
+          expect(
+            yield* Effect.all([
+              // The main checkout, though the Goal did not start there.
+              outside(path.join(project, "a.txt")),
+              outside(path.join(project, "new.txt")),
+              // Another thread's worktree.
+              outside(path.join(elsewhere, "a.txt")),
+              outside(path.join(other.toolRoot, "a.txt")),
+              outside(path.join(notes, "note.txt")),
+            ]),
+          ).toEqual([
+            "outside_tool_root",
+            "outside_tool_root",
+            "outside_tool_root",
+            "outside_tool_root",
+            "allowed",
+          ]);
+          // The Goal-level checkout is fenced the same way.
+          const checkout = yield* worktrees.goalCheckout(goal, yield* worktrees.goalHead(goal));
+          expect(checkout.deniedRoots).toEqual(
+            expect.arrayContaining([thread, project, elsewhere]),
+          );
+          expect(checkout.deniedRoots).not.toContain(checkout.toolRoot);
+        }).pipe(Effect.scoped),
+      ),
+  );
+
+  it.effect("names a repository the same from its main checkout and from a linked worktree", () =>
+    run(({ fs, path, home, project }) =>
+      Effect.gen(function* () {
+        const worktrees = yield* CardWorktrees;
+        // A second repository: a copy made before the first one gets its worktree.
+        const another = path.join(home, "another");
+        yield* fs.copy(project, another);
+        const thread = path.join(home, "thread");
+        yield* git(project, "worktree", "add", "--quiet", "-b", "thread", thread);
+        const plain = path.join(home, "plain");
+        yield* fs.makeDirectory(plain);
+
+        const key = yield* worktrees.repositoryKey(project);
+        expect(key).toBe(path.join(project, ".git"));
+        expect(yield* worktrees.repositoryKey(thread)).toBe(key);
+        expect(yield* worktrees.repositoryKey(another)).not.toBe(key);
+        // Git cannot say: the folder stands for itself.
+        expect(yield* worktrees.repositoryKey(plain)).toBe(plain);
+
+        const goals = [
+          { id: "main", projectRoot: project },
+          { id: "thread", projectRoot: thread },
+          { id: "another", projectRoot: another },
+          { id: "plain", projectRoot: plain },
+        ];
+        expect(
+          (yield* goalsInRepositoryOf(worktrees, { projectRoot: thread }, goals)).map(
+            (goal) => goal.id,
+          ),
+        ).toEqual(["main", "thread"]);
       }),
     ),
   );

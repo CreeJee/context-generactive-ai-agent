@@ -21,6 +21,7 @@ const SessionRequest = Schema.Struct({
   title: Schema.optional(Schema.NullOr(Schema.String)),
   model: Schema.optional(ModelSelection),
   permissionMode: Schema.optional(PermissionMode),
+  worktreePath: Schema.optional(Schema.String),
 });
 const ApprovalRequest = Schema.Struct({ approved: Schema.Boolean });
 /** The session changes the bridge asks for, as the app's `SessionChange` reads them. */
@@ -112,24 +113,28 @@ const route = Effect.fnUntraced(function* (
   }
   if (path === "/api/projects") return Response.json(yield* (yield* Projects).list);
   if (path === "/api/sessions" && request.method === "POST") {
-    const { projectId, title, model, permissionMode } = yield* Schema.decodeUnknownEffect(
-      SessionRequest,
-    )(yield* body);
+    const { projectId, title, model, permissionMode, worktreePath } =
+      yield* Schema.decodeUnknownEffect(SessionRequest)(yield* body);
     // As the app does: a model its provider does not list is refused before anything is created.
     const checked = yield* Effect.transposeOption(
       Option.map(Option.fromUndefinedOr(model), (yield* ActiveProvider).checked),
     ).pipe(Effect.result);
     if (Result.isFailure(checked))
       return Response.json({ error: "model_unavailable" }, { status: 404 });
-    return Response.json(
-      yield* (yield* Sessions).create(
+    return yield* Effect.map(
+      (yield* Sessions).create(
         projectId,
         title,
         null,
         Option.getOrNull(checked.success),
         permissionMode ?? null,
+        worktreePath ?? null,
       ),
-      { status: 201 },
+      (created) => Response.json(created, { status: 201 }),
+    ).pipe(
+      Effect.catchTag("SessionFolderRejected", () =>
+        Effect.succeed(Response.json({ error: "worktree_rejected" }, { status: 422 })),
+      ),
     );
   }
   if (path === "/api/sessions")
