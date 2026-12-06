@@ -478,6 +478,49 @@ export interface LoginAttempt<E = OAuthHarnessError> {
   readonly cancel: Effect.Effect<void>;
 }
 
+/**
+ * Why a callback URL pasted by hand finished no login. After `InvalidUrl` and `StateMismatch` the
+ * login keeps waiting, so the right address can still be pasted; the others end nothing new.
+ */
+export const CallbackRefusal = Schema.TaggedUnion({
+  /** Not a URL, not this login's redirect address, or carrying neither a code nor an error. */
+  InvalidUrl: {},
+  /** The state is missing or belongs to another login. */
+  StateMismatch: {},
+  /** No login waits for its callback: none started, or it was cancelled or timed out. */
+  NotPending: {},
+  /** The login this URL belongs to already finished and stored its tokens. */
+  AlreadyCompleted: {},
+  /** The URL carries the provider's error; `providerCode` is its OAuth code when allowlisted. */
+  ProviderDenied: { providerCode: Schema.NullOr(Schema.String) },
+  /** The code could not be exchanged or the tokens not stored; the login has ended. */
+  LoginFailed: {},
+});
+export type CallbackRefusal = typeof CallbackRefusal.Type;
+
+/** A pasted callback URL was refused; neither the URL, its code nor its state is kept. */
+export class CallbackLoginRefused extends Schema.TaggedError<
+  CallbackLoginRefused,
+  { readonly brand: unique symbol }
+>()("CallbackLoginRefused", { reason: CallbackRefusal }) {
+  override get message() {
+    return `oauth_callback_refused: ${this.reason._tag}`;
+  }
+}
+
+/** A browser login whose final redirect can also be pasted by hand. */
+export interface CallbackLoginAttempt extends LoginAttempt {
+  /**
+   * Finishes the login with the URL the browser ended on, for a browser on another device whose
+   * redirect to this machine's localhost cannot arrive. The URL is checked against this login's
+   * redirect address and state, then its code is exchanged exactly as the callback listener
+   * would; the two share one admission, so a code is exchanged once and the listener stops.
+   */
+  readonly receiveCallback: (
+    callbackUrl: string,
+  ) => Effect.Effect<OAuthConnectionStatus, CallbackLoginRefused>;
+}
+
 /** What a subscription model stream fails with. */
 export type SubscriptionClientFailure =
   | ProviderStreamFailed
@@ -489,7 +532,7 @@ export interface SubscriptionOAuthClient {
   readonly disconnect: Effect.Effect<OAuthConnectionStatus, OAuthHarnessError>;
   readonly startLogin: (options?: {
     readonly timeoutMs?: number;
-  }) => Effect.Effect<LoginAttempt, OAuthHarnessError>;
+  }) => Effect.Effect<CallbackLoginAttempt, OAuthHarnessError>;
   readonly refreshForValidation: Effect.Effect<OAuthConnectionStatus, OAuthHarnessError>;
   /** The provider's fixed model-catalog pages; credentials never leave the client. */
   readonly modelCatalog: Effect.Effect<ReadonlyArray<JsonValue>, OAuthHarnessError>;
@@ -688,7 +731,7 @@ export const createSubscriptionOAuthClient = Effect.fnUntraced(function* (
 
   const startLogin = Effect.fn("OAuth.startLogin")(function* (
     loginOptions: { readonly timeoutMs?: number } = {},
-  ): Effect.fn.Return<LoginAttempt, OAuthHarnessError> {
+  ): Effect.fn.Return<CallbackLoginAttempt, OAuthHarnessError> {
     const pkce = yield* withCrypto(createPkce);
     const state =
       protocol.provider === "anthropic" ? pkce.verifier : yield* withCrypto(createOAuthState);
@@ -768,6 +811,82 @@ export const createSubscriptionOAuthClient = Effect.fnUntraced(function* (
     const callbackResponse = (text: string, status: number) =>
       HttpServerResponse.text(text, { status, headers: { connection: "close" } });
     const consumed = () => callbackResponse("OAuth callback already consumed.", 410);
+    const stateMatches = (callback: URL) =>
+      Option.exists(Option.fromNullishOr(callback.searchParams.get("state")), (returned) =>
+        safeEqual(returned, state),
+      );
+    /** How a callback without a code ends the login: the provider's error, or an invalid callback. */
+    const callbackFailure = (callback: URL) =>
+      Option.match(
+        Option.filter(Option.fromNullishOr(callback.searchParams.get("error")), (code) =>
+          HashSet.has(safeOAuthCodes, code),
+        ),
+        {
+          onNone: () => OAuthHarnessError.fromCode("callback_invalid"),
+          onSome: (providerCode) =>
+            OAuthHarnessError.fromCode("provider_rejected", null, {
+              provider: protocol.provider,
+              operation: "login_callback",
+              providerCode,
+            }),
+        },
+      );
+    /** Exchanges an admitted callback's code and stores the tokens; a failure undoes the write. */
+    const redeem = Effect.fn("OAuth.redeemCallback")(function* (
+      code: string,
+      codeVerifier: string,
+    ) {
+      /** The credential stored before this login wrote its own; none until it writes. */
+      const rollback = yield* Ref.make(Option.none<StoredCredential | null>());
+      // A login cancelled or timed out meanwhile stops before its next step.
+      const unlessFinished = Effect.when(
+        Effect.fail(OAuthHarnessError.fromCode("cancelled")),
+        Ref.get(finished),
+      );
+      return yield* Effect.gen(function* () {
+        yield* unlessFinished;
+        const commonGrant = {
+          grant_type: "authorization_code",
+          code,
+          redirect_uri: redirectUri,
+          client_id: protocol.clientId,
+          code_verifier: codeVerifier,
+        } as const;
+        const grant: AuthorizationCodeGrant =
+          protocol.provider === "anthropic" ? { ...commonGrant, state } : commonGrant;
+        const credential = yield* exchange(grant);
+        yield* unlessFinished;
+        const previous = yield* store.read(protocol.provider);
+        yield* unlessFinished;
+        yield* Ref.set(rollback, Option.some(previous));
+        yield* store.write(protocol.provider, credential);
+        yield* unlessFinished;
+        const connection = yield* status();
+        yield* unlessFinished;
+        return connection;
+      }).pipe(
+        Effect.tapError(() =>
+          // Best-effort rollback of a written credential; the login already failed.
+          Effect.flatMap(Ref.get(rollback), (written) =>
+            Effect.transposeOption(
+              Option.map(written, (previous) =>
+                (previous === null
+                  ? store.remove(protocol.provider)
+                  : store.write(protocol.provider, previous)
+                ).pipe(
+                  Effect.catchTag("OAuthHarnessError", (error) =>
+                    Effect.logWarning("OAuth credential rollback failed", {
+                      error: "OAuthHarnessError",
+                      code: error.code,
+                    }),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    });
     const onCallback = Effect.fn("OAuth.loginCallback")(function* () {
       const request = yield* HttpServerRequest.HttpServerRequest;
       if ((yield* Ref.get(callbackClaimed)) || (yield* Ref.get(finished))) {
@@ -783,9 +902,8 @@ export const createSubscriptionOAuthClient = Effect.fnUntraced(function* (
       }
       // Admission happens before any suspension; replay cannot exchange or settle twice.
       if (yield* Ref.getAndSet(callbackClaimed, true)) return consumed();
-      const returnedState = callback.searchParams.get("state");
       const code = callback.searchParams.get("code");
-      if (returnedState === null || !safeEqual(returnedState, state)) {
+      if (!stateMatches(callback)) {
         yield* settleAfterResponse(
           Result.fail(OAuthHarnessError.fromCode("callback_state_mismatch")),
         );
@@ -793,88 +911,93 @@ export const createSubscriptionOAuthClient = Effect.fnUntraced(function* (
       }
       const codeVerifier = yield* Ref.get(verifier);
       if (code === null || code.length === 0 || Option.isNone(codeVerifier)) {
-        const callbackCode = callback.searchParams.get("error");
-        yield* settleAfterResponse(
-          Result.fail(
-            callbackCode !== null && HashSet.has(safeOAuthCodes, callbackCode)
-              ? OAuthHarnessError.fromCode("provider_rejected", null, {
-                  provider: protocol.provider,
-                  operation: "login_callback",
-                  providerCode: callbackCode,
-                })
-              : OAuthHarnessError.fromCode("callback_invalid"),
-          ),
-        );
+        yield* settleAfterResponse(Result.fail(callbackFailure(callback)));
         return callbackResponse("Invalid OAuth callback.", 400);
       }
-      /** The credential stored before this login wrote its own; none until it writes. */
-      const rollback = yield* Ref.make(Option.none<StoredCredential | null>());
-      // A login cancelled or timed out meanwhile stops before its next step.
-      const unlessFinished = Effect.when(
-        Effect.fail(OAuthHarnessError.fromCode("cancelled")),
-        Ref.get(finished),
-      );
-      return yield* Effect.gen(function* () {
-        yield* unlessFinished;
-        const commonGrant = {
-          grant_type: "authorization_code",
-          code,
-          redirect_uri: redirectUri,
-          client_id: protocol.clientId,
-          code_verifier: codeVerifier.value,
-        } as const;
-        const grant: AuthorizationCodeGrant =
-          protocol.provider === "anthropic" ? { ...commonGrant, state } : commonGrant;
-        const credential = yield* exchange(grant);
-        yield* unlessFinished;
-        const previous = yield* store.read(protocol.provider);
-        yield* unlessFinished;
-        yield* Ref.set(rollback, Option.some(previous));
-        yield* store.write(protocol.provider, credential);
-        yield* unlessFinished;
-        const connection = yield* status();
-        yield* unlessFinished;
-        yield* settleAfterResponse(Result.succeed(connection));
-        return callbackResponse("Connected. You may close this window.", 200);
-      }).pipe(
-        Effect.catch((error) =>
-          Effect.gen(function* () {
-            // Best-effort rollback of a written credential; the login already failed with `error`.
-            yield* Effect.transposeOption(
-              Option.map(yield* Ref.get(rollback), (previous) =>
-                (previous === null
-                  ? store.remove(protocol.provider)
-                  : store.write(protocol.provider, previous)
-                ).pipe(
-                  Effect.catchTag("OAuthHarnessError", (error) =>
-                    Effect.logWarning("OAuth credential rollback failed", {
-                      error: "OAuthHarnessError",
-                      code: error.code,
-                    }),
-                  ),
-                ),
-              ),
-            );
-            yield* settleAfterResponse(Result.fail(error));
-            return callbackResponse(
-              error.code === "credential_store_unavailable"
-                ? "Login succeeded, but the system credential store is unavailable. Return to the app for diagnostic details."
-                : "Login could not be completed. Return to the app for diagnostic details.",
-              error.code === "cancelled" ? 410 : 502,
-            );
-          }),
-        ),
-      );
+      const result = yield* Effect.result(redeem(code, codeVerifier.value));
+      yield* settleAfterResponse(result);
+      return Result.match(result, {
+        onSuccess: () => callbackResponse("Connected. You may close this window.", 200),
+        onFailure: (error) =>
+          callbackResponse(
+            error.code === "credential_store_unavailable"
+              ? "Login succeeded, but the system credential store is unavailable. Return to the app for diagnostic details."
+              : "Login could not be completed. Return to the app for diagnostic details.",
+            error.code === "cancelled" ? 410 : 502,
+          ),
+      });
     });
     yield* Effect.provideContext(
       Scope.provide(HttpServer.serveEffect(onCallback()), listenerScope),
       serverServices,
     );
+
+    const refused = (reason: CallbackRefusal) => CallbackLoginRefused.make({ reason });
+    /** A callback another path admitted first: this URL's login is done either way. */
+    const alreadyReceived = Effect.flatMap(Effect.exit(Deferred.await(completion)), (exit) =>
+      Effect.fail(
+        refused(
+          Exit.isSuccess(exit)
+            ? CallbackRefusal.cases.AlreadyCompleted.make({})
+            : CallbackRefusal.cases.LoginFailed.make({}),
+        ),
+      ),
+    );
+    const receiveCallback = Effect.fn("OAuth.receiveCallback")(function* (
+      callbackUrl: string,
+    ): Effect.fn.Return<OAuthConnectionStatus, CallbackLoginRefused> {
+      const callback = Option.filter(
+        Option.fromNullishOr(URL.parse(callbackUrl.trim())),
+        (url) =>
+          url.protocol === "http:" &&
+          url.hostname === protocol.callbackRedirectHost &&
+          url.port === String(port) &&
+          url.pathname === protocol.callbackPath,
+      );
+      if (Option.isNone(callback)) return yield* refused(CallbackRefusal.cases.InvalidUrl.make({}));
+      // A mistaken paste is refused before admission, so the login keeps waiting for the right one.
+      if (!stateMatches(callback.value))
+        return yield* refused(CallbackRefusal.cases.StateMismatch.make({}));
+      const code = Option.filter(
+        Option.fromNullishOr(callback.value.searchParams.get("code")),
+        isTruthy,
+      );
+      if (Option.isNone(code) && callback.value.searchParams.get("error") === null)
+        return yield* refused(CallbackRefusal.cases.InvalidUrl.make({}));
+      if (yield* Ref.get(callbackClaimed)) return yield* alreadyReceived;
+      if (yield* Ref.get(finished))
+        return yield* refused(CallbackRefusal.cases.NotPending.make({}));
+      // The listener's admission: whichever path claims first is the only one to exchange.
+      if (yield* Ref.getAndSet(callbackClaimed, true)) return yield* alreadyReceived;
+      const codeVerifier = yield* Ref.get(verifier);
+      if (Option.isNone(codeVerifier))
+        return yield* refused(CallbackRefusal.cases.NotPending.make({}));
+      if (Option.isNone(code)) {
+        const failure = callbackFailure(callback.value);
+        yield* finish(Result.fail(failure));
+        return yield* refused(
+          CallbackRefusal.cases.ProviderDenied.make({ providerCode: failure.providerCode }),
+        );
+      }
+      // Like the listener's, the exchange outlives the request that brought it; cancel still stops it.
+      const outcome = yield* Effect.forkDetach(
+        Effect.gen(function* () {
+          const result = yield* Effect.result(redeem(code.value, codeVerifier.value));
+          yield* finish(result);
+          return result;
+        }),
+      );
+      return yield* Result.match(yield* Fiber.join(outcome), {
+        onSuccess: Effect.succeed,
+        onFailure: () => Effect.fail(refused(CallbackRefusal.cases.LoginFailed.make({}))),
+      });
+    });
     return {
       provider: protocol.provider,
       authorizationUrl: authorize.toString(),
       completed: Deferred.await(completion),
       cancel: finish(Result.fail(OAuthHarnessError.fromCode("cancelled"))),
+      receiveCallback,
     };
   });
 

@@ -533,6 +533,7 @@ export const api = {
       Match.value(action).pipe(
         Match.discriminatorsExhaustive("intent")({
           add: (add) => client.accounts.action({ payload: { ...add, provider } }),
+          complete: (complete) => client.accounts.action({ payload: { ...complete, provider } }),
           cancel: (cancel) => client.accounts.action({ payload: { ...cancel, provider } }),
           select: (select) => client.accounts.action({ payload: { ...select, provider } }),
           remove: (remove) => client.accounts.action({ payload: { ...remove, provider } }),

@@ -8,22 +8,29 @@ import {
   Effect,
   Fiber,
   Layer,
+  Logger,
   MutableHashMap,
   MutableRef,
   Option,
+  References,
 } from "effect";
 import type { Digest, SecureRandom } from "effect/crypto";
 import type { ChildProcessSpawner } from "effect/process";
 import { describe, expect, vi } from "vite-plus/test";
 import { Database } from "../src/db/database.ts";
 import { AccountLoginState, createOAuthAccountLoginManager } from "../src/oauth/account-login.ts";
-import { createProfileCredentialStore, OAuthProfiles } from "../src/oauth/accounts.ts";
+import {
+  createProfileCredentialStore,
+  OAuthProfiles,
+  type OAuthProfileStoreFailed,
+} from "../src/oauth/accounts.ts";
 import { providerProtocols, type OAuthProvider } from "../src/oauth/protocol.ts";
 import {
   createSubscriptionOAuthClient,
   OAuthHarnessError,
+  type CallbackLoginAttempt,
+  type CallbackLoginRefused,
   type CredentialStore,
-  type LoginAttempt,
   type OAuthConnectionStatus,
   type StoredCredential,
 } from "../src/oauth/validation-harness.ts";
@@ -77,11 +84,12 @@ const fixture = Effect.fn("oauthLoginTest.fixture")(function* () {
     ).pipe(Effect.asVoid);
     const fail = Effect.asVoid(Deferred.fail(done, OAuthHarnessError.fromCode("cancelled")));
     MutableHashMap.set(attempts, provider, { id, succeed, fail });
-    const attempt: LoginAttempt = {
+    const attempt: CallbackLoginAttempt = {
       provider,
       authorizationUrl: `https://login.example/${provider}`,
       completed: Deferred.await(done),
       cancel: fail,
+      receiveCallback: () => Effect.die("unexpected pasted callback"),
     };
     return attempt;
   });
@@ -264,6 +272,238 @@ describe("multi-account OAuth login manager", () => {
         "legacy-openai",
       ]);
       expect(yield* legacyStore.read("openai")).toEqual(credential("original"));
+    }).pipe(withOAuthTestPlatform),
+  );
+});
+
+type LoginManager = Effect.Success<ReturnType<typeof createOAuthAccountLoginManager>>;
+/** A manager whose logins run the production callback listener; `tokenFetch` is the provider. */
+const listenerLogins = Effect.fn("oauthLoginTest.listenerLogins")(function* (
+  tokenFetch: typeof fetch,
+) {
+  const { profiles, accounts, slot, slots } = yield* fixture();
+  const platform = yield* Effect.context<
+    SecureRandom.SecureRandom | Digest.Digest | ChildProcessSpawner.ChildProcessSpawner
+  >();
+  const manager: LoginManager = yield* createOAuthAccountLoginManager({
+    profiles,
+    accounts,
+    startLogin: (provider, id) =>
+      createSubscriptionOAuthClient({
+        protocol: {
+          ...providerProtocols[provider],
+          callbackPort: null,
+          callbackRedirectHost: "127.0.0.1",
+        },
+        fetch: tokenFetch,
+        store: slot(id),
+      }).pipe(
+        Effect.flatMap((client) => client.startLogin()),
+        Effect.provideContext(platform),
+      ),
+  });
+  return { manager, slots };
+});
+const issuedTokens = () =>
+  vi.fn(() =>
+    Promise.resolve(
+      Response.json({
+        access_token: "access-secret",
+        refresh_token: "refresh-secret",
+        expires_in: 3600,
+      }),
+    ),
+  );
+/** Where the browser ends after signing in: the login's redirect address with `parameters`. */
+const redirectOf = (login: AccountLoginState) => {
+  const authorize = new URL(authorizationUrl(login)!);
+  const pasted = (parameters: Readonly<Record<string, string>>) => {
+    const callback = new URL(authorize.searchParams.get("redirect_uri")!);
+    Object.entries(parameters).forEach(([key, value]) => callback.searchParams.set(key, value));
+    return callback.toString();
+  };
+  return { state: authorize.searchParams.get("state")!, pasted };
+};
+/** Every log line of `program` and the fibers it starts, at every level, as JSON text. */
+const loggedBy = <A, E, R>(program: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const lines = MutableRef.make<ReadonlyArray<string>>([]);
+    const capture = Logger.make((options) => {
+      MutableRef.update(lines, (logged) => [...logged, Logger.formatJson.log(options)]);
+    });
+    const loggers = yield* Layer.build(Logger.layer([capture]));
+    const value = yield* program.pipe(
+      Effect.provideContext(loggers),
+      Effect.provideService(References.MinimumLogLevel, "Trace"),
+    );
+    return { value, logged: MutableRef.get(lines).join("\n") };
+  });
+/** Why a pasted URL was refused; a URL that was taken fails the test. */
+const refusalOf = <A, R>(
+  pasted: Effect.Effect<A, CallbackLoginRefused | OAuthProfileStoreFailed, R>,
+) =>
+  pasted.pipe(
+    Effect.flatMap(() => Effect.die("the pasted URL was taken")),
+    Effect.catchTag("CallbackLoginRefused", (refused) => Effect.succeed(refused.reason)),
+  );
+const loginOf = (manager: LoginManager, provider: OAuthProvider) =>
+  Effect.map(manager.profiles(provider), (accounts) => accounts.login._tag);
+
+describe("finishing a login with a pasted callback URL", () => {
+  it.live.each(["openai", "anthropic"] as const)(
+    "%s exchanges the pasted code once, publishes the selected profile and stops the listener",
+    (provider) =>
+      Effect.gen(function* () {
+        const tokenFetch = issuedTokens();
+        const { manager, slots } = yield* listenerLogins(tokenFetch);
+        yield* Effect.addFinalizer(() => Effect.ignore(manager.cancel(provider)));
+        const { value: checked, logged } = yield* loggedBy(
+          Effect.gen(function* () {
+            const pending = yield* manager.start(provider, "phone login");
+            const { state, pasted } = redirectOf(pending.login);
+            const callbackUrl = pasted({ code: "pasted-code-secret", state });
+            // The app publishes `auth` once this is done; it starts waiting when `add` answers.
+            const announced = yield* Effect.forkChild(manager.settled(provider), {
+              startImmediately: true,
+            });
+            const accounts = yield* manager.receiveCallback(provider, callbackUrl);
+            yield* Fiber.join(announced);
+            // The listener closed with the login, so the same code cannot reach it again.
+            const replay = yield* Effect.exit(
+              Effect.flatMap(testHttpClient(), (client) => client.get(callbackUrl)),
+            );
+            const again = yield* refusalOf(manager.receiveCallback(provider, callbackUrl));
+            return { accounts, replay, again, state };
+          }),
+        );
+        expect(checked.accounts.login._tag).toBe("completed");
+        expect(checked.accounts.profiles).toEqual([
+          expect.objectContaining({ label: "phone login", selected: true }),
+        ]);
+        expect(MutableHashMap.size(slots)).toBe(1);
+        expect(tokenFetch).toHaveBeenCalledTimes(1);
+        expect(checked.replay._tag).toBe("Failure");
+        expect(checked.again._tag).toBe("AlreadyCompleted");
+        [checked.state, "pasted-code-secret", "access-secret", "refresh-secret"].forEach((secret) =>
+          expect(logged).not.toContain(secret),
+        );
+      }).pipe(withOAuthTestPlatform),
+  );
+
+  it.live("refuses a malformed or foreign URL and keeps the login waiting for the right one", () =>
+    Effect.gen(function* () {
+      const tokenFetch = issuedTokens();
+      const { manager } = yield* listenerLogins(tokenFetch);
+      yield* Effect.addFinalizer(() => Effect.ignore(manager.cancel("openai")));
+      const pending = yield* manager.start("openai", "phone login");
+      const { state, pasted } = redirectOf(pending.login);
+      const wrongPort = new URL(pasted({ code: "pasted-code-secret", state }));
+      wrongPort.port = String(Number(wrongPort.port) + 1);
+      const refusals = yield* Effect.forEach(
+        [
+          "not a url",
+          wrongPort.toString(),
+          pasted({ state }),
+          pasted({ code: "pasted-code-secret" }),
+          pasted({ code: "pasted-code-secret", state: "another-login-state" }),
+        ],
+        (callbackUrl) => refusalOf(manager.receiveCallback("openai", callbackUrl)),
+      );
+      expect(refusals.map((reason) => reason._tag)).toEqual([
+        "InvalidUrl",
+        "InvalidUrl",
+        "InvalidUrl",
+        "StateMismatch",
+        "StateMismatch",
+      ]);
+      expect(yield* loginOf(manager, "openai")).toBe("pending");
+      expect(tokenFetch).not.toHaveBeenCalled();
+      const accounts = yield* manager.receiveCallback(
+        "openai",
+        pasted({ code: "pasted-code-secret", state }),
+      );
+      expect(accounts.login._tag).toBe("completed");
+      expect(tokenFetch).toHaveBeenCalledTimes(1);
+    }).pipe(withOAuthTestPlatform),
+  );
+
+  it.live("ends the login as denied when the pasted URL carries the provider's error", () =>
+    Effect.gen(function* () {
+      const tokenFetch = issuedTokens();
+      const { manager, slots } = yield* listenerLogins(tokenFetch);
+      const pending = yield* manager.start("openai", "phone login");
+      const { state, pasted } = redirectOf(pending.login);
+      const { value: refused, logged } = yield* manager
+        .receiveCallback(
+          "openai",
+          pasted({ error: "access_denied", error_description: "description-secret", state }),
+        )
+        .pipe(refusalOf, loggedBy);
+      expect(refused).toEqual({ _tag: "ProviderDenied", providerCode: "access_denied" });
+      yield* manager.settled("openai");
+      expect(yield* manager.profiles("openai")).toEqual({
+        profiles: [],
+        login: AccountLoginState.error({ error: "login_failed" }),
+      });
+      expect(MutableHashMap.size(slots)).toBe(0);
+      expect(tokenFetch).not.toHaveBeenCalled();
+      expect(logged).not.toContain("description-secret");
+    }).pipe(withOAuthTestPlatform),
+  );
+
+  it.live("ends the login as failed when the provider refuses the pasted code", () =>
+    Effect.gen(function* () {
+      const tokenFetch = vi.fn(() =>
+        Promise.resolve(Response.json({ error: "invalid_grant" }, { status: 400 })),
+      );
+      const { manager, slots } = yield* listenerLogins(tokenFetch);
+      const pending = yield* manager.start("anthropic", "phone login");
+      const { state, pasted } = redirectOf(pending.login);
+      const refused = yield* refusalOf(
+        manager.receiveCallback("anthropic", pasted({ code: "expired-code", state })),
+      );
+      expect(refused._tag).toBe("LoginFailed");
+      yield* manager.settled("anthropic");
+      expect(yield* loginOf(manager, "anthropic")).toBe("error");
+      expect(MutableHashMap.size(slots)).toBe(0);
+      expect(tokenFetch).toHaveBeenCalledTimes(1);
+    }).pipe(withOAuthTestPlatform),
+  );
+
+  it.live("answers that a login the listener already finished is done", () =>
+    Effect.gen(function* () {
+      const tokenFetch = issuedTokens();
+      const { manager } = yield* listenerLogins(tokenFetch);
+      const pending = yield* manager.start("openai", "desk login");
+      const { state, pasted } = redirectOf(pending.login);
+      const callbackUrl = pasted({ code: "listener-code", state });
+      const response = yield* Effect.flatMap(testHttpClient(), (client) => client.get(callbackUrl));
+      expect(response.status).toBe(200);
+      yield* response.text;
+      yield* manager.settled("openai");
+      expect((yield* refusalOf(manager.receiveCallback("openai", callbackUrl)))._tag).toBe(
+        "AlreadyCompleted",
+      );
+      expect(tokenFetch).toHaveBeenCalledTimes(1);
+      expect((yield* manager.profiles("openai")).profiles).toHaveLength(1);
+    }).pipe(withOAuthTestPlatform),
+  );
+
+  it.live("refuses a URL when no login waits for one", () =>
+    Effect.gen(function* () {
+      const tokenFetch = issuedTokens();
+      const { manager } = yield* listenerLogins(tokenFetch);
+      const neverStarted = yield* refusalOf(
+        manager.receiveCallback("openai", "http://127.0.0.1:1455/auth/callback?code=a&state=b"),
+      );
+      const pending = yield* manager.start("openai", "phone login");
+      const { state, pasted } = redirectOf(pending.login);
+      yield* manager.cancel("openai");
+      const cancelled = yield* refusalOf(
+        manager.receiveCallback("openai", pasted({ code: "late-code", state })),
+      );
+      expect([neverStarted._tag, cancelled._tag]).toEqual(["NotPending", "NotPending"]);
+      expect(tokenFetch).not.toHaveBeenCalled();
     }).pipe(withOAuthTestPlatform),
   );
 });
