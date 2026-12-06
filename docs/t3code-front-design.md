@@ -356,13 +356,13 @@ t3code는 thread 제목, 커밋 글, PR 제목과 본문, 브랜치 이름을 pr
 
 - `POST /api/sessions/:session/subagents/:subagent/messages { text }`. 실행 중인 에이전트는 다음 도구 호출이 돌아올 때 읽는다(201 `Queued`, 그 전에 끝나면 그 글은 `failed`). 끝난 card 실행 에이전트는 카드를 다시 열어 그 에이전트의 대화에서 글부터 이어 간다(202 `CardReopened`, 카드의 지금 상태). 카드가 done이거나 돌지 않는 보드면 글을 Goal 대화의 계획자에게 사용자 turn으로 넘긴다(202 `SentToPlanner`). 끝난 검증·병합 에이전트는 409 `agent_finished`다.
 - 자식이 단계를 저장하면 1초에 한 번쯤 부모 세션에 새 주제 `subagent-progress`를 알린다. 목록은 바뀌지 않으므로 `subagents`를 쓰지 않았다.
-- `GET …/subagents?brief=1`은 task와 answer의 앞 200자만 읽는다. 실제 대화에서 목록 전체는 약 860KB였다. 2026-12-07에 상태만 담는 `GET …/subagents/status`로 대신했다(아래 "서브에이전트 상태 목록").
+- `GET …/subagents?brief=1`은 task와 answer의 앞 200자만 읽는다. 실제 대화에서 목록 전체는 약 860KB였다. 2026-12-07에 상태만 담는 `GET …/subagents/status`로 대신했고, 같은 날 `?brief=1`과 전체 목록을 지웠다(아래 "서브에이전트 상태 목록").
 
 포크(서버):
 
 - `contextAgent.subscribeCardAgent { threadId, subagentId, limit }`: 에이전트 하나의 최근 `limit`개 메시지(글과 부른 도구의 이름·상태, 인자와 결과는 뺀다. 한 메시지는 16,000자에서 자른다)와 `hasOlder`. 보드와 같은 대화의 이벤트 스트림 하나를 나눠 쓴다. 스트림이 이미 열린 뒤에 열린 화면은 `ready`를 기다리지 않고 바로 읽는다. 모르는 에이전트나 보드의 것이 아닌 에이전트는 null이다.
 - `contextAgent.command { threadId, command }`: `command`는 태그 union이고 지금은 `SendCardAgentMessage { subagentId, text }` 하나다. 4d의 판단·승인·card 승인/취소도 이 RPC에 경우로 더한다. 답은 `CardAgentMessageSent { delivery: queued | card_reopened | sent_to_planner }`, 실패는 `ContextAgentCommandError`(unknown_thread, unreachable, agent_not_found, agent_finished, empty_message, refused). operate 권한이 있어야 한다(`clientRpcPermissions.ts`, 서버의 `RPC_REQUIRED_SCOPES`).
-- 보드 피드의 목록 읽기는 `?brief=1`을 쓴다. 4d가 merge된 뒤 `GET …/subagents/status`로 옮긴다.
+- 보드 피드의 목록 읽기는 `?brief=1`을 썼다. 2026-12-07에 `GET …/subagents/status`로 옮겼다(포크 커밋 `25ad4ab628`).
 
 포크(화면):
 
@@ -380,15 +380,15 @@ t3code는 thread 제목, 커밋 글, PR 제목과 본문, 브랜치 이름을 pr
 
 - `GET /api/sessions/:session/subagents/status`는 서브에이전트마다 id, name, status, error, createdAt, updatedAt, board만 오래된 것부터 담는다. task와 answer는 없다. `?id=`를 되풀이하면 그 에이전트만 담는다. 보드 에이전트의 `board`는 goalInstanceId, cardId, role에 서버가 Plan에서 찾은 `cardTitle`을 더한다(카드가 대화의 지금 Goal의 것이고 Plan에 있을 때만, 아니면 null).
 - 엔진 앱의 "작업 중" 항목은 task 대신 역할과 카드 제목(보드 에이전트) 또는 "서브에이전트 <이름>"(그 밖)을 보인다.
-- 전체 목록 `GET …/subagents`와 `?brief=1`은 포크가 옮길 때까지 둔다.
+- 전체 목록 `GET …/subagents`와 `?brief=1`은 포크가 옮긴 뒤 지웠다(아래).
 
-포크가 옮길 것(4d가 merge된 뒤):
+포크가 옮긴 것(2026-12-07, 포크 커밋 `25ad4ab628`):
 
-- `engineBoard.ts`의 `readBoardAgents`가 `subagents?brief=1` 대신 `subagents/status`를 읽는다. `EngineSubagent`가 읽는 id, name, status, createdAt, updatedAt, board는 상태 목록에 모두 있어 decode는 그대로 된다. `board.cardTitle`을 더 읽으면 `boardFeed.ts`의 `toBoardAgent`가 `run-state`의 카드 표(`titles`)로 제목을 맞추지 않아도 된다. 앞선 Goal의 같은 id 카드에 지금 카드의 제목이 붙는 일도 없어진다.
-- 상태 endpoint가 없는 옛 엔진은 이 경로를 대화 기록 경로(`subagents/:subagent`)로 받아 `limit`이 없다고 400으로 답한다(2026-12-07 main의 엔진에서 확인). `readSession`은 이것을 `unread`로 읽는다. 옛 엔진도 받으려면 400일 때만 `subagents?brief=1`로 다시 읽는다.
+- `engineBoard.ts`의 `readBoardAgents`가 `subagents?brief=1` 대신 `subagents/status`를 읽는다. `EngineSubagent`가 읽는 id, name, status, createdAt, updatedAt, board는 상태 목록에 모두 있어 decode는 그대로 된다. `board.cardTitle`도 읽어 `boardFeed.ts`의 `toBoardAgent`가 그 제목을 먼저 쓰고, 답에 제목이 없을 때만 `run-state`의 카드 표(`titles`)로 맞춘다. 앞선 Goal의 같은 id 카드에 지금 카드의 제목이 붙는 일도 없어졌다.
+- 상태 endpoint가 없는 옛 엔진은 이 경로를 대화 기록 경로(`subagents/:subagent`)로 받아 `limit`이 없다고 400으로 답한다(2026-12-07 main의 엔진에서 확인). `readSession`은 이것을 `unread`로 읽는다. 포크는 `subagents?brief=1`로 다시 읽지 않으므로, 옛 엔진에서는 보드 에이전트 목록이 읽히지 않는다.
 - `readAgentTranscript`(`subagents/:subagent`)는 그대로다.
 
-엔진에서 지울 것(포크가 옮긴 뒤): `?brief=1`(`app-api/sessions.ts`의 query, `Subagents.list`의 `brief`와 `briefBySession`, `AgentChat.subagents`의 `brief` 인자), 그리고 다른 사용처가 없는 전체 목록 endpoint `subagents`(`app-api/sessions.ts`, `.server/api/sessions.ts`의 핸들러, `AgentChat.subagents`). `Subagents.list`는 테스트만 쓰게 되므로 테스트를 `statuses`로 옮기고 지운다. `find`와 `transcript`의 `SubagentView`는 남는다.
+엔진에서 지운 것(2026-12-07, 포크가 옮긴 뒤): `?brief=1`(`app-api/sessions.ts`의 query, `Subagents.list`의 `brief`와 `briefBySession`, `briefTextLength`, `AgentChat.subagents`의 `brief` 인자), 그리고 다른 사용처가 없던 전체 목록 endpoint `subagents`(`app-api/sessions.ts`, `.server/api/sessions.ts`의 핸들러, `AgentChat.subagents`). 테스트만 쓰던 `Subagents.list`도 지웠다. 테스트와 `eval/live-delegation.ts`는 `statuses`로 자식을 찾고, task나 answer를 보는 테스트는 그 자식을 `find`로 읽는다. `find`와 `transcript`의 `SubagentView`는 남는다.
 
 ### 보드 패널 (4c, 2026-12-07)
 
