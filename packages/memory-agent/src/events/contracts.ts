@@ -29,6 +29,8 @@ export const GlobalEventTopic = Schema.Literals([
   "kanban",
   "skillRouter",
   "improvementModel",
+  /** A provider's models, a compatible endpoint, a subscription profile or the selection changed. */
+  "models",
 ]);
 export type GlobalEventTopic = typeof GlobalEventTopic.Type;
 

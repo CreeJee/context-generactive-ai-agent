@@ -99,5 +99,10 @@ describe("hierarchical app query keys", () => {
     expect(invalidationKeys({ scope: "global", topic: "kanban", revision: 1 })).toEqual([
       appQueryKeys.global.kanban,
     ]);
+    // A model registered on an endpoint elsewhere: every model list and the endpoints are read again.
+    expect(invalidationKeys({ scope: "global", topic: "models", revision: 1 })).toEqual([
+      appQueryKeys.global.modelsRoot,
+      appQueryKeys.global.accountsRoot,
+    ]);
   });
 });
