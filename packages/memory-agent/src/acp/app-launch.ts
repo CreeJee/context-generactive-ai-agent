@@ -70,23 +70,19 @@ const appCommand = (
 };
 
 /**
- * What an editor puts in the bridge's environment for one thread: the address and bearer token
- * of its own MCP server. The app serves every conversation and outlives the thread, so it does
- * not inherit them; the conversation gets that server through `session/new` instead.
+ * Whether an editor put this variable in the bridge's environment for one thread: t3code's
+ * thread id, and the address, bearer token and launch details of its own MCP server, all named
+ * `T3_ACP_MCP_*` (more of them may come). The app serves every conversation and outlives the
+ * thread, so it does not inherit them; the conversation gets that server through `session/new`.
  */
-const editorThreadVariables = [
-  "T3_ACP_MCP_AUTHORIZATION",
-  "T3_ACP_MCP_ENDPOINT",
-  "T3CODE_THREAD_ID",
-  "T3_ACP_MCP_NODE",
-  "T3_ACP_MCP_TOOL_EXPOSURE",
-];
+const isEditorThreadVariable = (name: string) =>
+  name === "T3CODE_THREAD_ID" || name.startsWith("T3_ACP_MCP_");
 
 /** The bridge's environment without the editor's per-thread variables. */
 export const appEnvironment = (environment: NodeJS.ProcessEnv): Record<string, string> =>
   Object.fromEntries(
     Object.entries(environment).flatMap(([name, value]) =>
-      value === undefined || editorThreadVariables.includes(name) ? [] : [[name, value]],
+      value === undefined || isEditorThreadVariable(name) ? [] : [[name, value]],
     ),
   );
 

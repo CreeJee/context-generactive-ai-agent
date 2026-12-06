@@ -32,7 +32,7 @@
 - `session/new`는 대화를 만든 직후에, `session/load`는 매번(이 브리지가 이미 연 대화여도) 에디터가 넘긴 `mcpServers`를 앱에 넘겨 그 대화에 붙인다(`attachServers`, 2026-12-06 결정). 에디터의 항목에는 열 때마다 바뀌는 짧은 토큰이 들어 있어서, 목록은 매번 통째로 바뀐다. stdio와 HTTP 항목만 넘기고 SSE와 ACP 전송 항목은 뺀다. 넘기지 못하면 실패 이름만 로그에 남기고 대화는 연다
 - 브리지는 `mcpCapabilities`를 알리지 않는다. 그래서 에디터는 stdio 서버만 넘긴다
 - 에디터 연결이 끊기면 이 브리지가 연 대화의 MCP 서버 목록을 지운다(빈 목록을 넘긴다). 에디터가 곧 토큰을 버리기 때문이다. 앱에 닿지 못하면 그냥 둔다
-- 브리지가 앱을 띄울 때(`app-launch.ts`의 `appEnvironment`) 에디터가 브리지 환경에 넣은 thread 값 `T3_ACP_MCP_AUTHORIZATION`, `T3_ACP_MCP_ENDPOINT`, `T3CODE_THREAD_ID`, `T3_ACP_MCP_NODE`, `T3_ACP_MCP_TOOL_EXPOSURE`를 빼고 나머지 환경만 넘긴다. 앱은 모든 대화를 맡고 그 thread보다 오래 살기 때문이다
+- 브리지가 앱을 띄울 때(`app-launch.ts`의 `appEnvironment`) 에디터가 브리지 환경에 넣은 thread 값(`T3CODE_THREAD_ID`와 `T3_ACP_MCP_`로 시작하는 이름 전부)을 빼고 나머지 환경만 넘긴다. 앱은 모든 대화를 맡고 그 thread보다 오래 살기 때문이다
 - `session/new`와 `session/load`는 권한 모드 넷(`supervised`, `ask`, `auto`, `full`)을 ACP session mode로 알리고, `session/set_mode`는 그 대화의 권한 모드를 바꾼다. 바뀐 모드는 다음 run부터 적용된다
 - 브리지는 명령 목록(`goal`, `execute`, `chat`, `compact`)을 알린다. 그 명령으로 시작하는 prompt는 모델에 보내지 않고 앱의 동작으로 옮긴다. `/goal <글>`만 글을 사용자 메시지로 보낸다. 그 밖의 `/…`는 글 그대로 보낸다
 - prompt가 열려 있지 않을 때 앱이 시작한 run은 브리지가 따라 읽어 에디터에 보낸다(`watchRuns`). prompt가 오면 그 중계가 자리를 넘긴다(`claimTurn`). 이런 run의 승인은 에디터에 묻지 않고 앱에 남는다
