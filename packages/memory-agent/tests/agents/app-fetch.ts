@@ -17,7 +17,7 @@ import { Projects } from "../../src/projects/projects.ts";
 import { ActiveProvider } from "../../src/providers/active-provider.ts";
 import { ModelSelection } from "../../src/providers/contracts.ts";
 import { ProviderRegistry } from "../../src/providers/registry.ts";
-import { QueueRequest } from "../../src/queue/queue-state.ts";
+import { QueueEditRequest, QueueRequest } from "../../src/queue/queue-state.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import { WorkflowAction, WorkflowMove } from "../../src/workflow/contracts.ts";
 import { sdk } from "./agent-env.ts";
@@ -198,7 +198,8 @@ const route = Effect.fnUntraced(function* (
       path,
     );
   if (session === null) return Response.json({ error: "not_found" }, { status: 404 });
-  const [, sessionId, action, approvalId] = session;
+  // The approval or the queued message the path names, below its action.
+  const [, sessionId, action, itemId] = session;
   switch (action) {
     case undefined:
       if (request.method === "POST") {
@@ -259,6 +260,13 @@ const route = Effect.fnUntraced(function* (
     case "compact":
       return yield* answered(chat.compact(sessionId!));
     case "queue":
+      // A queued message's own path edits it, as the page removes or confirms one.
+      if (itemId !== undefined)
+        return yield* answered(
+          Effect.flatMap(Schema.decodeUnknownEffect(QueueEditRequest)(yield* body), (edit) =>
+            chat.editQueued(sessionId!, itemId, edit),
+          ),
+        );
       return request.method === "POST"
         ? yield* answered(
             Effect.flatMap(Schema.decodeUnknownEffect(QueueRequest)(yield* body), (queued) =>
@@ -269,9 +277,9 @@ const route = Effect.fnUntraced(function* (
     case "cancel":
       return yield* answered(chat.cancel(sessionId!));
     case "approvals": {
-      if (approvalId === undefined) return yield* answered(chat.approvals(sessionId!));
+      if (itemId === undefined) return yield* answered(chat.approvals(sessionId!));
       const { approved } = yield* Schema.decodeUnknownEffect(ApprovalRequest)(yield* body);
-      return yield* answered(chat.answerApproval(sessionId!, approvalId, approved));
+      return yield* answered(chat.answerApproval(sessionId!, itemId, approved));
     }
     default:
       return Response.json({ error: "not_found" }, { status: 404 });

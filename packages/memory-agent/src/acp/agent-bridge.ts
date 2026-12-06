@@ -721,6 +721,12 @@ const decodeToolFailure = Schema.decodeUnknownOption(
   ),
 );
 
+/**
+ * Why the app keeps a left message the bridge takes back: a run has read it after all, the next
+ * turn is taking it, or it is gone already. Nothing is left to withdraw then.
+ */
+const KeptMessage = Schema.Literals(["queue_delivered", "queue_reserved", "queue_not_found"]);
+
 /** The ACP kinds of a call that changes files, which an editor such as t3code shows as a change. */
 const fileChangeKinds: ReadonlyArray<ToolKind> = ["edit", "delete", "move"];
 
@@ -1164,13 +1170,14 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
    * Stays with the conversation until the left message has been read and the run that read it
    * ended: each run the app starts meanwhile is relayed, and its approvals are asked in the editor.
    * The app names the reading run on the message a moment before that run is live, so the wait
-   * ends only once that run is the conversation's last one.
+   * ends only once that run is the conversation's last one. True when a run read the message;
+   * false when it was left unread (held after a failed or stopped run) or is no longer listed.
    */
   const followLeftMessage = (
     session: BridgeSession,
     turn: PromptTurn,
     messageId: string,
-  ): Effect.Effect<void, Error> =>
+  ): Effect.Effect<boolean, Error> =>
     Effect.gen(function* () {
       const left = (yield* api.queue(session.id)).items.find((item) => item.id === messageId);
       const { running, lastRun } = yield* api.sessionState(session.id);
@@ -1191,7 +1198,32 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
       // A short run can start and end between two looks; its events are read from its log.
       if (reader !== null && !(yield* wasRelayed(session, reader)))
         yield* joinRun(session, turn, reader);
+      return left?.state._tag === "delivered";
     });
+
+  /**
+   * Takes the message a prompt left in the app's queue back out when the prompt ends before a run
+   * read it: the run it was left for failed or was stopped first. The app then holds the message
+   * for the user to confirm instead of sending it on its own (R03), which an editor has no way to
+   * do, and a held message keeps every later one from being delivered. The editor heard that the
+   * prompt failed or was cancelled, so its message goes with it.
+   */
+  const withdrawUnread = (session: BridgeSession, unread: Ref.Ref<Option.Option<string>>) =>
+    Effect.flatMap(
+      Ref.get(unread),
+      Option.match({
+        onNone: () => Effect.void,
+        onSome: (messageId) =>
+          api.removeQueued(session.id, messageId).pipe(
+            Effect.asVoid,
+            Effect.catchIf(
+              (failure) => Schema.is(KeptMessage)(failure.code),
+              () => Effect.void,
+            ),
+            Effect.catch(logFailure("ACP left message not withdrawn")),
+          ),
+      }),
+    );
 
   /**
    * Shows the editor the runs the app starts while no prompt is open. Their approvals are not
@@ -1851,6 +1883,13 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
                   Effect.catchTag("AppRequestFailed", () => Effect.succeedNone),
                 )
               : Option.none<{ readonly id: string }>();
+          // The message this prompt left in the app's queue, until a run has read it.
+          const unread = yield* Ref.make(Option.map(left, ({ id }) => id));
+          /** Stays until a run read the left message; it is no longer the prompt's to take back. */
+          const follow = (messageId: string) =>
+            Effect.tap(followLeftMessage(session, turn, messageId), (read) =>
+              Effect.when(Ref.set(unread, Option.none()), Effect.succeed(read)),
+            );
           const steered = steering
             ? yield* awaitTurn(session, turn, Option.none())
             : Option.none<PromptTurn>();
@@ -1880,7 +1919,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
             const message = outcome.message;
             yield* Option.match(left, {
               // The steering message is the run's now: the prompt stays until it was answered.
-              onSome: ({ id }) => followLeftMessage(session, turn, id),
+              onSome: ({ id }) => follow(id),
               onNone: () =>
                 Effect.gen(function* () {
                   const waiting = yield* runOnce(session, turn, {
@@ -1914,7 +1953,10 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
                     () =>
                       Effect.flatMap(
                         api.enqueue(session.id, { text: message, attachmentIds, delivery: "wake" }),
-                        (waiting) => followLeftMessage(session, turn, waiting.id),
+                        (waiting) =>
+                          Ref.set(unread, Option.some(waiting.id)).pipe(
+                            Effect.andThen(follow(waiting.id)),
+                          ),
                       ),
                   ),
                 ),
@@ -1935,6 +1977,8 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
               });
             return { stopReason: "end_turn" as const satisfies StopReason };
           }).pipe(
+            // A message no run read ends with the prompt, however the prompt ends.
+            Effect.ensuring(withdrawUnread(session, unread)),
             // A prompt can write, pause or finish the Goal; the editor hears before it ends.
             Effect.ensuring(
               tellChanges(session, ["goal", "title"]).pipe(

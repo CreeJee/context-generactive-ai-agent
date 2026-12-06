@@ -55,6 +55,7 @@
 - 보안: `acp.RequestError`, `AppRequestFailed`, `EditorRequestRefused`가 아닌 오류는 URL이나 자격 증명을 담을 수 있다. 그래서 `SecretRedactor.shownDetail`로 가린 뒤 `run_failed`로 보낸다. `RunFailed.detail`도 가린 텍스트다
 - 한 세션에는 진행 중 turn이 하나만 있다(`BridgeSession.turn: Ref<Option<PromptTurn>>`). turn은 세션을 놓을 때 `ended`를 완료한다
 - 다른 prompt의 turn이 진행 중일 때 온 prompt는 그 run을 조종한다(t3code의 prompt steering). 메시지를 `interrupt`로 앱의 대기열에 넣어 쓰고 있던 답을 끊고(도구 호출이 시작됐으면 다음 도구 경계에서 읽힌다), 앞 prompt가 끝나면 turn을 이어받아 그 메시지를 읽은 run이 끝날 때까지 열려 있다(`awaitTurn`, `followLeftMessage`). 앞 prompt는 자기 run이 끝날 때 `end_turn`으로 답한다. 앞 prompt의 멈춤은 이어받고, 메시지가 들어간 run의 실패도 이어받는다. 앞 prompt가 두 run 사이에 있어 대기열이 받지 않으면(`not_running`) 앞 prompt가 끝난 뒤 보통 prompt로 보낸다. 명령은 turn을 이어받은 뒤에 실행한다. initialize의 `agentCapabilities._meta["context-agent"].steersWithPrompt: true`로 이를 알린다
+- prompt가 앱의 대기열에 남긴 메시지(조종하는 `interrupt`든, 앱이 답하는 중에 남긴 `wake`든)를 어느 run도 읽지 않은 채 prompt가 끝나면, 브리지가 그 메시지를 대기열에서 뺀다(`withdrawUnread`, `remove`). 메시지를 받을 run이 실패하거나 멈추면 앱은 그 메시지를 사용자가 확인할 때까지 held로 둔다(R03: 멈춤이나 실패 뒤에는 저절로 보내지 않는다). 에디터에는 확인할 방법이 없고, held 메시지는 뒤에 남은 메시지까지 막는다. 에디터는 그 prompt가 실패하거나 취소됐다고 들었으므로 메시지도 함께 거둔다. run이 이미 읽었거나(`queue_delivered`) 다음 turn이 가져가는 중이거나(`queue_reserved`) 이미 없으면(`queue_not_found`) 그대로 둔다
 - 앱에 닿지 못하면 `status 0`, `code "unreachable"`, `TransportFailed`다. 앱의 오류 본문 `{error}`는 code로 쓴다. 응답이 스키마에 맞지 않으면 `unexpected_response`, `InvalidResponse`다
 - `request`는 호출자 `init.signal`과 소유 fiber의 `Effect.abortSignal`을 `AbortSignal.any`로 합치고, `Effect.scoped`로 실행한다. fiber를 중단하면 fetch도 취소된다
 - session update 알림(`client.notify`)은 기다리지 않는다. 실행은 알림 전송을 기다리지 않는다(주석)
@@ -68,7 +69,7 @@
 
 ## Side Effects
 
-- 네트워크: `fetch`로 앱 HTTP API를 부른다. 경로는 `GET /api/auth`, `GET /api/projects`, `POST /api/sessions`, `POST /api/sessions/:id/mcp-servers`, `GET /api/sessions/:id`, `GET /api/models?provider=…[&account=…]`, `GET /api/accounts?provider=openai-compatible`, `POST /api/sessions/:id/model`, `GET`/`POST /api/sessions/:id/queue`(대기열; `delivery`는 앱이 답하는 중에 온 prompt면 `wake`, 조종하는 prompt면 `interrupt`), `POST /api/sessions/:id/cancel`, `GET /api/sessions/:id/approvals`, `POST /api/sessions/:id/approvals/:approvalId`
+- 네트워크: `fetch`로 앱 HTTP API를 부른다. 경로는 `GET /api/auth`, `GET /api/projects`, `POST /api/sessions`, `POST /api/sessions/:id/mcp-servers`, `GET /api/sessions/:id`, `GET /api/models?provider=…[&account=…]`, `GET /api/accounts?provider=openai-compatible`, `POST /api/sessions/:id/model`, `GET`/`POST /api/sessions/:id/queue`(대기열; `delivery`는 앱이 답하는 중에 온 prompt면 `wake`, 조종하는 prompt면 `interrupt`), `POST /api/sessions/:id/queue/:message`(읽히지 않은 메시지 거두기, `{"_tag":"remove"}`), `POST /api/sessions/:id/cancel`, `GET /api/sessions/:id/approvals`, `POST /api/sessions/:id/approvals/:approvalId`
 - 네트워크: `agent-bridge.ts`는 `FetchHttpClient`, `HttpApiClient`, `ChatApi`를 import해 앱 chat API에 run, resume, 메시지 페이지를 요청한다. 같은 방식으로 `EventsGroup`의 변경 스트림 `GET /api/sessions/:id/events`와 `GET /api/projects/:id/events`를 연 대화마다 열어 둔다
 - ACP 연결: `turn.client.notify(acp.methods.client.session.update, …)`로 에디터에 session update를 보낸다. 에디터에 권한 요청(`RequestPermissionResponse`)도 한다. prompt 밖에서 따라 읽는 run의 시작과 끝은 확장 알림 `_context-agent/work`로 보낸다
 - 파일 시스템: 파일을 바꾸는 도구 호출의 대상 파일을 인자가 다 왔을 때, 결과가 왔을 때, 승인을 물을 때 읽는다(`stat`, `readFile`, `Digest`로 sha256). 쓰지는 않는다

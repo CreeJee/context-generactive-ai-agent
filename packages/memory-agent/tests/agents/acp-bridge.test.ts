@@ -206,6 +206,7 @@ const savePlan = `call update_plan ${JSON.stringify({
 const writeTwice = `call write_file ${JSON.stringify({ path: "twice.txt", content: "once\n" })}`;
 const editDiffed = `call edit_file ${JSON.stringify({ path: "diffed.txt", oldText: "b", newText: "B" })}`;
 const writeCreated = `call write_file ${JSON.stringify({ path: "created.txt", content: "new\n" })}`;
+const sleepCommand = `call run_command ${JSON.stringify({ script: "sleep 3" })}`;
 const editDeclined = `call edit_file ${JSON.stringify({ path: "declined.txt", oldText: "b", newText: "B" })}`;
 
 // Approval IDs come from tool-call IDs, which are global, so the model scopes them per session.
@@ -779,6 +780,57 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       expect(text()).not.toContain("done");
       expect(text()).toContain("Hello from fast-1");
     }),
+  );
+
+  it.effect(
+    "a steering message whose run was stopped before reading it leaves the app's queue",
+    () =>
+      Effect.gen(function* () {
+        const { project } = yield* TestEnv;
+        const { agent, api, updates } = yield* editor();
+        // `full` runs the command without asking.
+        const { sessionId } = yield* sdk(() =>
+          agent.request(acp.methods.agent.session.new, {
+            cwd: project.root,
+            mcpServers: [],
+            _meta: { "context-agent": { permissionMode: "full" } },
+          }),
+        );
+        const send = (text: string) =>
+          sdk(() =>
+            agent.request(acp.methods.agent.session.prompt, {
+              sessionId,
+              prompt: [{ type: "text", text }],
+            }),
+          );
+        // While a command runs, a steering message waits for the next tool boundary.
+        const first = yield* Effect.forkChild(send(sleepCommand));
+        yield* until(
+          () =>
+            updates.some(
+              (sent) =>
+                sent.update.sessionUpdate === "tool_call_update" &&
+                sent.update.status === "in_progress",
+            ),
+          "the command's call",
+        );
+        const steer = yield* Effect.forkChild(send("hello from the steer"));
+        yield* until(
+          Effect.map(api.queue(sessionId), ({ items }) => items.length === 1),
+          "the steering message in the queue",
+        );
+        yield* sdk(() => agent.notify(acp.methods.agent.session.cancel, { sessionId }));
+        expect((yield* Fiber.join(first)).stopReason).toBe("cancelled");
+        expect((yield* Fiber.join(steer)).stopReason).toBe("cancelled");
+        // Nothing waits for a confirmation the editor cannot give, or goes out on its own later.
+        expect((yield* api.queue(sessionId)).items).toEqual([]);
+        expect(
+          (yield* (yield* Nodes).session(sessionId)).flatMap((node) =>
+            node.kind === "user" ? [node.text] : [],
+          ),
+        ).toEqual([sleepCommand]);
+      }),
+    20_000,
   );
 
   it.effect("the editor hears how the conversation's Goal stands", () =>
