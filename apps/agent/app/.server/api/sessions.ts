@@ -280,6 +280,8 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
         refusalsOnly(chat.editQueued(session, message, payload)).pipe(
           Effect.tap(() => events.publishSession(session, "queue")),
         ),
+      subagentStatus: ({ params: { session }, query }) =>
+        refusalsOnly(chat.subagentStatuses(session, query.id)),
       subagents: ({ params: { session }, query }) =>
         refusalsOnly(chat.subagents(session, query.brief === "1")),
       messageSubagent: ({ params: { session, subagent }, payload: { text } }) =>

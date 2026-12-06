@@ -28,6 +28,7 @@ import {
   Ref,
   Schedule,
   Schema,
+  Struct,
   SynchronizedRef,
 } from "effect";
 import { keyedSerialLimit } from "../concurrency/keyed-limit.ts";
@@ -258,6 +259,22 @@ const toView = (row: SubagentRow): SubagentView => ({
   status: row.status,
   lastTask: row.last_task,
   lastAnswer: row.last_answer,
+  error: row.error,
+  createdAt: row.created_at,
+  updatedAt: row.updated_at,
+  board: Option.getOrNull(boardAgentOf({ runId: row.parent_run_id, name: row.name })),
+});
+
+/** A row's columns that say where the agent stands, without its task and answer. */
+const SubagentStatusRow = SubagentRow.mapFields(
+  Struct.pick(["id", "name", "status", "parent_run_id", "error", "created_at", "updated_at"]),
+);
+type SubagentStatusRow = typeof SubagentStatusRow.Type;
+
+const toStatus = (row: SubagentStatusRow) => ({
+  id: row.id,
+  name: row.name,
+  status: row.status,
   error: row.error,
   createdAt: row.created_at,
   updatedAt: row.updated_at,
@@ -577,6 +594,25 @@ const make = Effect.gen(function* () {
           substr(last_answer, 1, ${briefTextLength}) AS last_answer,
           error, created_at, updated_at
         FROM subagents WHERE session_id = ${sessionId} ORDER BY created_at, rowid`,
+  });
+  const statusColumns = sql.literal(
+    "id, name, status, parent_run_id, error, created_at, updated_at",
+  );
+  /** Where the session's agents stand; their tasks and answers are not read. */
+  const statusBySession = SqlSchema.findAll({
+    Request: Schema.String,
+    Result: SubagentStatusRow,
+    execute: (sessionId) =>
+      sql`SELECT ${statusColumns} FROM subagents WHERE session_id = ${sessionId}
+        ORDER BY created_at, rowid`,
+  });
+  /** As `statusBySession`, for the agents `ids` names. */
+  const statusByIds = SqlSchema.findAll({
+    Request: Schema.Struct({ sessionId: Schema.String, ids: Schema.NonEmptyArray(Schema.String) }),
+    Result: SubagentStatusRow,
+    execute: ({ sessionId, ids }) =>
+      sql`SELECT ${statusColumns} FROM subagents
+        WHERE session_id = ${sessionId} AND id IN ${sql.in(ids)} ORDER BY created_at, rowid`,
   });
 
   const serializeNamed = yield* keyedSerialLimit();
@@ -1846,6 +1882,18 @@ const make = Effect.gen(function* () {
       stored(brief ? briefBySession(sessionId) : bySession(sessionId)).pipe(
         Effect.map((rows) => rows.map(toView)),
       ),
+
+    /**
+     * Where the session's children stand, oldest first, without their tasks and answers: all of
+     * them, or the ones `ids` names. An id the session does not have is left out.
+     */
+    statuses: (sessionId: string, ids: Option.Option<Arr.NonEmptyReadonlyArray<string>>) =>
+      stored(
+        Option.match(ids, {
+          onNone: () => statusBySession(sessionId),
+          onSome: (named) => statusByIds({ sessionId, ids: named }),
+        }),
+      ).pipe(Effect.map((rows) => rows.map(toStatus))),
 
     /** One child of a session, as the list shows it. */
     find: (sessionId: string, subagentId: string) =>
