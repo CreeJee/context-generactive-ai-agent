@@ -29,7 +29,14 @@ export const AuthSummary = Schema.TaggedUnion({
 });
 const RunSummary = Schema.Struct({
   running: Schema.NullOr(Schema.Struct({ runId: Schema.String })),
+  /** `chat` for a plain conversation; any other phase is a Goal in some state. */
+  workflow: Schema.Struct({ phase: Schema.String }),
 });
+const CompactSummary = Schema.Struct({ tokensBefore: Schema.Finite, tokensAfter: Schema.Finite });
+/** A change of a conversation's mode (`Move`) or of its Goal's run (`Control`). */
+export type WorkflowChange =
+  | { readonly _tag: "Move"; readonly move: "chat" | "goal" | "run" }
+  | { readonly _tag: "Control"; readonly workflowAction: "pause" | "resume" | "stop" };
 const ErrorBody = Schema.Struct({
   error: Schema.String,
   /** A refusal's own reason, when the app sends one (`project_rejected` names why). */
@@ -225,6 +232,26 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
 
     sessionState: (sessionId: string) =>
       request(RunSummary, `/api/sessions/${encodeURIComponent(sessionId)}`),
+
+    /** Stores an image a message will show; the app reads its type from the bytes. */
+    uploadAttachment: (bytes: Uint8Array<ArrayBuffer>) =>
+      request(Schema.Struct({ id: Schema.String }), "/api/attachments", {
+        method: "POST",
+        headers: new Headers({ "Content-Type": "application/octet-stream" }),
+        body: bytes,
+      }),
+
+    /** Moves the conversation between Chat and Goal, approves its Plan, or pauses its Goal. */
+    changeWorkflow: (sessionId: string, change: WorkflowChange) =>
+      request(
+        Schema.Unknown,
+        `/api/sessions/${encodeURIComponent(sessionId)}`,
+        post(JSON.stringify(change)),
+      ),
+
+    /** Shortens what the model reads of the conversation; nothing is deleted from memory. */
+    compact: (sessionId: string) =>
+      request(CompactSummary, `/api/sessions/${encodeURIComponent(sessionId)}/compact`, post("{}")),
 
     cancel: (sessionId: string) =>
       request(

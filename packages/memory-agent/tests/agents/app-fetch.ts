@@ -12,6 +12,7 @@ import { ActiveProvider } from "../../src/providers/active-provider.ts";
 import { ModelSelection } from "../../src/providers/contracts.ts";
 import { ProviderRegistry } from "../../src/providers/registry.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
+import { WorkflowAction, WorkflowMove } from "../../src/workflow/contracts.ts";
 import { sdk } from "./agent-env.ts";
 
 const SessionRequest = Schema.Struct({
@@ -21,6 +22,12 @@ const SessionRequest = Schema.Struct({
   permissionMode: Schema.optional(PermissionMode),
 });
 const ApprovalRequest = Schema.Struct({ approved: Schema.Boolean });
+/** The session changes the bridge asks for, as the app's `SessionChange` reads them. */
+const SessionChangeRequest = Schema.TaggedUnion({
+  Rename: { title: Schema.NullOr(Schema.NonEmptyString) },
+  Move: { move: WorkflowMove },
+  Control: { workflowAction: WorkflowAction },
+});
 
 /** The chat API's paths: a session's runs, a run's events and the session's messages. */
 const chatApiPath = /^\/api\/sessions\/[^/]+\/(?:runs|messages)(?:\/|$)/;
@@ -127,7 +134,7 @@ const route = Effect.fnUntraced(function* (
   if (path === "/api/sessions")
     return Response.json(yield* (yield* Sessions).list(url.searchParams.get("project") ?? ""));
   const session =
-    /^\/api\/sessions\/([^/]+)(?:\/(cancel|approvals|model|permission-mode)(?:\/([^/]+))?)?$/.exec(
+    /^\/api\/sessions\/([^/]+)(?:\/(cancel|approvals|model|permission-mode|compact)(?:\/([^/]+))?)?$/.exec(
       path,
     );
   if (session === null) return Response.json({ error: "not_found" }, { status: 404 });
@@ -135,10 +142,17 @@ const route = Effect.fnUntraced(function* (
   switch (action) {
     case undefined:
       if (request.method === "POST") {
-        const { title } = yield* Schema.decodeUnknownEffect(
-          Schema.TaggedStruct("Rename", { title: Schema.NullOr(Schema.NonEmptyString) }),
-        )(yield* body);
-        return Response.json(yield* (yield* Sessions).rename(sessionId!, title));
+        const change = yield* Schema.decodeUnknownEffect(SessionChangeRequest)(yield* body);
+        return yield* SessionChangeRequest.match(change, {
+          Rename: ({ title }) =>
+            Effect.map(
+              Effect.flatMap(Sessions, (sessions) => sessions.rename(sessionId!, title)),
+              (renamed) => Response.json(renamed),
+            ),
+          Move: ({ move }) => answered(chat.moveWorkflow(sessionId!, move)),
+          Control: ({ workflowAction }) =>
+            answered(chat.controlWorkflow(sessionId!, workflowAction)),
+        });
       }
       return yield* answered(chat.status(sessionId!));
     case "model": {
@@ -153,6 +167,8 @@ const route = Effect.fnUntraced(function* (
       )(yield* body);
       return Response.json(yield* (yield* Sessions).setPermissionMode(sessionId!, mode));
     }
+    case "compact":
+      return yield* answered(chat.compact(sessionId!));
     case "cancel":
       return yield* answered(chat.cancel(sessionId!));
     case "approvals": {
