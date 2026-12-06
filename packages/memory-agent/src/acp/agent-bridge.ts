@@ -1,5 +1,6 @@
 import { nativePromise, runNativeEffect } from "../runtime/native-effect.ts";
 import {
+  Array as Arr,
   Cause,
   Function,
   Result,
@@ -11,6 +12,7 @@ import {
   Layer,
   Match,
   Ref,
+  Semaphore,
   Stream,
   Struct,
   Deferred,
@@ -18,7 +20,7 @@ import {
 import { Base64, Hex } from "effect/encoding";
 import { Digest, SecureRandom } from "effect/crypto";
 import { FetchHttpClient } from "effect/http";
-import { HttpApiClient } from "effect/http-api";
+import { HttpApi, HttpApiClient } from "effect/http-api";
 import { optionalProperty } from "../optional-property.ts";
 import { isTruthy } from "../truthy.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -50,6 +52,8 @@ import {
   type RunInput,
 } from "../api/chat-api.ts";
 import { ContextView, contextUsageEvent } from "../agent/run-state.ts";
+import { EventsGroup } from "../api/app-api/events.ts";
+import type { AppEventFrame } from "../events/contracts.ts";
 import { attachmentUrl } from "../attachments/urls.ts";
 import { AgUiEvent, RunOutcome } from "../loop/chunks.ts";
 import {
@@ -104,6 +108,17 @@ const catalogWaitMs = 5_000;
  * reaches the editor as a `config_option_update`, so a slow endpoint never holds up the session.
  */
 const catalogGraceMs = 300;
+/**
+ * How long the bridge gathers the app's change events before it reads what they name, so a burst
+ * of them costs one request for each thing that may have changed.
+ */
+const changeWindowMs = 300;
+/** At most this many change events are gathered for one read. */
+const changeBatch = 64;
+/** The app sends a heartbeat every 15 seconds on its change streams; one silent this long is gone. */
+const changeSilenceMs = 45_000;
+/** How long the bridge waits before it follows the app's changes again after a stream ended. */
+const changeReconnectMs = 5_000;
 
 /**
  * The ACP extension notification that tells the client when a run the bridge relays outside a
@@ -157,7 +172,31 @@ interface BridgeSession {
   readonly planTold: Ref.Ref<Option.Option<string>>;
   readonly planCardTold: Ref.Ref<Option.Option<string>>;
   readonly titleTold: Ref.Ref<Option.Option<string>>;
+  /**
+   * Held while the conversation's state or name is read from the app and told to the editor, so an
+   * older read is never told after a newer one.
+   */
+  readonly telling: Semaphore.Semaphore;
 }
+
+/** What the app's change events may say changed of a conversation: its Goal and Plan, or its name. */
+type Change = "goal" | "title";
+
+/** The part of the app's API the bridge follows for changes: its invalidation streams. */
+class AppEventsApi extends HttpApi.make("app-events").add(EventsGroup) {}
+
+/**
+ * Whether a frame of one of the app's change streams says that something of `topics` may have
+ * changed. A stream's `ready` does too: the app may have changed while no stream was open.
+ */
+const namesChange = (topics: ReadonlyArray<string>) =>
+  Match.type<AppEventFrame>().pipe(
+    Match.discriminatorsExhaustive("event")({
+      ready: () => true,
+      changed: ({ data }) => Arr.contains(topics, data.topic),
+      heartbeat: () => false,
+    }),
+  );
 
 /** Tells the editor that a run relayed outside a prompt began or ended (`workNotification`). */
 const reportWork = (session: BridgeSession, state: "running" | "idle") =>
@@ -998,7 +1037,10 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
 
   /** The app's chat API. Its calls go through the bridge's fetch (`withAppFetch`). */
   const { chat } = yield* HttpApiClient.make(ChatApi, { baseUrl: api.baseUrl });
+  const { events } = yield* HttpApiClient.make(AppEventsApi, { baseUrl: api.baseUrl });
   const withAppFetch = Effect.provideService(FetchHttpClient.Fetch, api.fetcher);
+  /** Completed once the editor's connection has closed; what the bridge follows for it stops. */
+  const disconnected = yield* Deferred.make<void>();
 
   /** Forwards a run's events and notes how far they got; the approvals the run ends waiting for. */
   const relayed = <E, R>(
@@ -1135,9 +1177,9 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
   const watchRuns = (session: BridgeSession) =>
     Effect.gen(function* () {
       if (Option.isSome(yield* Ref.get(session.turn))) return;
-      const state = yield* api.sessionState(session.id);
-      const { running, lastRun } = state;
-      yield* reportGoal(session, state);
+      const { running, lastRun } = yield* session.telling.withPermit(
+        Effect.tap(api.sessionState(session.id), (state) => reportGoal(session, state)),
+      );
       // A run still going is followed on; one that ended between two looks is read from its log.
       const runId = running?.runId ?? lastRun?.runId;
       if (runId === undefined || (running === null && (yield* wasRelayed(session, runId)))) return;
@@ -1293,6 +1335,56 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
       );
     });
 
+  /** Reads what may have changed of the conversation from the app and tells the editor of it. */
+  const tellChanges = (session: BridgeSession, changed: ReadonlyArray<Change>) =>
+    session.telling.withPermit(
+      Effect.all(
+        [
+          Effect.when(
+            Effect.flatMap(api.sessionState(session.id), (state) => reportGoal(session, state)),
+            Effect.succeed(Arr.contains(changed, "goal")),
+          ),
+          Effect.when(reportTitle(session), Effect.succeed(Arr.contains(changed, "title"))),
+        ],
+        { discard: true },
+      ),
+    );
+
+  /**
+   * Follows the app's change events of an open conversation, so a Goal, Plan or name changed in
+   * the app or by its board reaches the editor when it changes, not when a prompt next ends. The
+   * conversation's own stream names its Goal and Plan (`run-state`); its project's stream names
+   * its name (`sessions`). A burst of events is read once. Both streams are opened again after a
+   * short wait when either ends, fails or falls silent, until the editor's connection closes.
+   */
+  const followChanges = (session: BridgeSession) => {
+    const changes = <E, R>(
+      frames: Stream.Stream<AppEventFrame, E, R>,
+      topics: ReadonlyArray<string>,
+    ) => frames.pipe(Stream.timeout(changeSilenceMs), Stream.filter(namesChange(topics)));
+    const following = Effect.gen(function* () {
+      const own = yield* events.session({ params: { session: session.id } });
+      const project = yield* events.project({ params: { project: session.project.id } });
+      yield* Stream.merge(
+        Stream.as(changes(own, ["run-state", "all"]), "goal" as const),
+        Stream.as(changes(project, ["sessions", "all"]), "title" as const),
+        { haltStrategy: "either" },
+      ).pipe(
+        Stream.groupedWithin(changeBatch, changeWindowMs),
+        Stream.runForEach((changed) =>
+          tellChanges(session, changed).pipe(Effect.catch(logFailure("ACP change report failed"))),
+        ),
+      );
+    }).pipe(withAppFetch, Effect.catch(logFailure("ACP change events failed")));
+    return following.pipe(
+      Effect.andThen(Effect.sleep(changeReconnectMs)),
+      Effect.repeat({ while: () => Effect.map(sessionOf(session.id), Option.isSome) }),
+      Effect.raceFirst(Deferred.await(disconnected)),
+      // The editor knows the session once the request that opened it is answered.
+      Effect.delay(relayPollMs),
+    );
+  };
+
   /**
    * Tells the editor the composer's commands once the request that opened the session has been
    * answered: an editor learns the session's id from that answer.
@@ -1384,6 +1476,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
       planTold: yield* Ref.make(Option.none<string>()),
       planCardTold: yield* Ref.make(Option.none<string>()),
       titleTold: yield* Ref.make(Option.none<string>()),
+      telling: yield* Semaphore.make(1),
     };
     // What ran before the session was opened is history, which `session/load` replays itself.
     const { running, lastRun } = yield* api.sessionState(sessionId);
@@ -1391,6 +1484,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
       yield* Ref.set(session.relayed, Option.some({ runId: lastRun.runId, after: "" }));
     yield* Ref.update(sessions, HashMap.set(sessionId, session));
     yield* Effect.forkDetach(watchRuns(session));
+    yield* Effect.forkDetach(followChanges(session));
     return session;
   });
 
@@ -1820,10 +1914,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
           }).pipe(
             // A prompt can write, pause or finish the Goal; the editor hears before it ends.
             Effect.ensuring(
-              Effect.flatMap(api.sessionState(session.id), (state) =>
-                reportGoal(session, state),
-              ).pipe(
-                Effect.andThen(reportTitle(session)),
+              tellChanges(session, ["goal", "title"]).pipe(
                 Effect.catch(logFailure("ACP goal report failed")),
               ),
             ),
@@ -1907,13 +1998,16 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
   const connection = app.connect(options.stream);
   void connection.closed.finally(() =>
     runNativeEffect(
-      Effect.flatMap(Ref.getAndSet(sessions, HashMap.empty()), (opened) =>
-        // The editor is about to revoke the credentials of the servers it attached, so the
-        // conversations this bridge opened give them up. Best effort: the app may be gone.
-        Effect.forEach(
-          HashMap.keys(opened),
-          (sessionId) => Effect.ignore(api.setSessionMcpServers(sessionId, [])),
-          { concurrency: "unbounded", discard: true },
+      Deferred.succeed(disconnected, undefined).pipe(
+        Effect.andThen(Ref.getAndSet(sessions, HashMap.empty())),
+        Effect.flatMap((opened) =>
+          // The editor is about to revoke the credentials of the servers it attached, so the
+          // conversations this bridge opened give them up. Best effort: the app may be gone.
+          Effect.forEach(
+            HashMap.keys(opened),
+            (sessionId) => Effect.ignore(api.setSessionMcpServers(sessionId, [])),
+            { concurrency: "unbounded", discard: true },
+          ),
         ),
       ),
     ),

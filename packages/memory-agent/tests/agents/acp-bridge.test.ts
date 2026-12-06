@@ -10,6 +10,7 @@ import { expect } from "vite-plus/test";
 import { createAppApi } from "../../src/acp/app-api.ts";
 import { startAcpAgent } from "../../src/acp/agent-bridge.ts";
 import { AgentChat } from "../../src/agent/chat.ts";
+import { AppEvents } from "../../src/events/app-events.ts";
 import { McpServers } from "../../src/mcp/servers.ts";
 import { Nodes } from "../../src/memory/nodes.ts";
 import type { PermissionMode } from "../../src/projects/contracts.ts";
@@ -22,6 +23,7 @@ import { fakeServer, lines } from "../support/fake-mcp.ts";
 import { selectTestModel, turnGate } from "../support/provider.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 import { git } from "../../src/testing/kanban.ts";
+import { Workflows } from "../../src/workflow/workflow.ts";
 import { appFetch } from "./app-fetch.ts";
 import { current, sdk, until } from "./agent-env.ts";
 import { path } from "../../src/runtime/synchronous-path.ts";
@@ -1012,5 +1014,54 @@ testAgent({ testProvider: { delayedTurnGate: slowTurn.waitFor } })("ACP cancella
         expect(invocations()).toHaveLength(1);
       }),
     10_000,
+  );
+});
+
+/** Slow model turns of the live changes block wait here, so a prompt stays open until released. */
+const heldTurn = turnGate();
+
+testAgent({ testProvider: { delayedTurnGate: heldTurn.waitFor } })("ACP live changes", (it) => {
+  it.effect(
+    "a name and a Goal changed in the app reach the editor while its prompt still runs",
+    () =>
+      Effect.gen(function* () {
+        yield* Effect.addFinalizer(() => Effect.sync(heldTurn.release));
+        const { api, newSession, prompt, updates } = yield* editor();
+        const sessionId = yield* newSession;
+        const told = (sent: SessionNotification) =>
+          sent.update.sessionUpdate === "session_info_update" ? [sent.update] : [];
+        const titles = () =>
+          updates.flatMap(told).flatMap(({ title }) => (isTruthy(title) ? [title] : []));
+        const goals = () =>
+          updates
+            .flatMap(told)
+            .flatMap(({ _meta }) => (isTruthy(_meta) ? [_meta["context-agent"]] : []));
+        yield* prompt(sessionId, `/goal ${saveGoal}`);
+        // The prompt stays open, so neither its end nor a look between runs tells the editor.
+        const held = yield* Effect.forkChild(prompt(sessionId, "slow"));
+        yield* until(
+          current(
+            Effect.map(
+              Effect.flatMap(AgentChat, (chat) => chat.status(sessionId)),
+              (state) => state.running !== null,
+            ),
+          ),
+          "the held prompt's run",
+        );
+        yield* api.renameSession(sessionId, "Named in the app");
+        // Something besides the prompt pauses the Goal, as the board changes it, and says so.
+        yield* (yield* Workflows).controlGoal(sessionId, "pause");
+        yield* (yield* AppEvents).publishSession(sessionId, "run-state");
+        yield* until(() => titles().includes("Named in the app"), "the app's name in the editor");
+        yield* until(
+          () =>
+            Schema.is(Schema.Struct({ goal: Schema.Struct({ status: Schema.Literal("paused") }) }))(
+              goals().at(-1),
+            ),
+          "the paused Goal in the editor",
+        );
+        yield* Effect.sync(heldTurn.release);
+        expect((yield* Fiber.join(held)).stopReason).toBe("end_turn");
+      }),
   );
 });

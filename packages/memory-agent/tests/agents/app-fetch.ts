@@ -1,10 +1,14 @@
 import { Effect, FiberSet, Layer, Option, Result, Schema, Struct } from "effect";
+import { identity } from "effect/Function";
 import { HttpRouter, HttpServer } from "effect/http";
-import { HttpApiBuilder } from "effect/http-api";
+import { HttpApi, HttpApiBuilder } from "effect/http-api";
 import { AuthConnectionState } from "../../src/providers/contracts.ts";
 import { AgentChat } from "../../src/agent/chat.ts";
 import { appRefusalStatus } from "../../src/api/app-api.ts";
+import { EventsGroup } from "../../src/api/app-api/events.ts";
 import { EditorMcpServersRequest } from "../../src/api/app-api/sessions.ts";
+import { NoStore } from "../../src/api/no-store.ts";
+import { AppEvents } from "../../src/events/app-events.ts";
 import { McpServers } from "../../src/mcp/servers.ts";
 import { ChatApi, SameSite } from "../../src/api/chat-api.ts";
 import { ChatApiHandlers } from "../../src/api/chat-api-live.ts";
@@ -59,6 +63,37 @@ const chatApiHandler = Effect.gen(function* () {
   );
 });
 
+/** The app's change streams (`/api/events`, a project's and a session's). */
+const eventsPath = /^\/api\/(?:(?:projects|sessions)\/[^/]+\/)?events$/;
+
+class EventsApi extends HttpApi.make("events-test").add(EventsGroup) {}
+
+/** The app's change streams as its events handlers serve them, from the open agent's events. */
+const eventsHandler = Effect.gen(function* () {
+  const events = yield* AppEvents;
+  return yield* Effect.acquireRelease(
+    Effect.sync(() =>
+      HttpRouter.toWebHandler(
+        HttpApiBuilder.layer(EventsApi).pipe(
+          Layer.provide(
+            HttpApiBuilder.group(EventsApi, "events", (handlers) =>
+              handlers.handleAll({
+                all: () => events.allStream,
+                project: ({ params }) => events.projectStream(params.project),
+                session: ({ params }) => events.sessionStream(params.session),
+              }),
+            ),
+          ),
+          Layer.provide(Layer.succeed(NoStore, identity)),
+          Layer.provide(HttpServer.layerServices),
+        ),
+        { disableLogger: true },
+      ),
+    ),
+    ({ dispose }) => Effect.promise(dispose),
+  );
+});
+
 /**
  * An `AgentChat` answer as the app API's handler gives it: the value, or the refusal with its
  * status. Any other failure fails the request.
@@ -76,6 +111,7 @@ const answered = <A, R>(
 
 const route = Effect.fnUntraced(function* (
   chatApi: (request: Request) => Promise<Response>,
+  eventsApi: (request: Request) => Promise<Response>,
   request: Request,
 ) {
   const url = new URL(request.url);
@@ -86,7 +122,9 @@ const route = Effect.fnUntraced(function* (
     ),
   );
   if (chatApiPath.test(path)) return yield* sdk(() => chatApi(request));
+  if (eventsPath.test(path)) return yield* sdk(() => eventsApi(request));
   const chat = yield* AgentChat;
+  const events = yield* AppEvents;
 
   if (path === "/api/auth") {
     const registry = yield* ProviderRegistry;
@@ -165,20 +203,31 @@ const route = Effect.fnUntraced(function* (
     case undefined:
       if (request.method === "POST") {
         const change = yield* Schema.decodeUnknownEffect(SessionChangeRequest)(yield* body);
+        // As the app does: a changed name or archive says so on the project's stream, a changed
+        // workflow on the session's.
+        const listed = <A extends { readonly projectId: string }, E, R>(
+          changing: Effect.Effect<A, E, R>,
+        ) =>
+          Effect.tap(changing, (changed) => events.publishProject(changed.projectId, "sessions"));
+        const workflowChanged = Effect.tap(() => events.publishSession(sessionId!, "run-state"));
         return yield* SessionChangeRequest.match(change, {
           Rename: ({ title }) =>
             Effect.map(
-              Effect.flatMap(Sessions, (sessions) => sessions.rename(sessionId!, title)),
+              Effect.flatMap(Sessions, (sessions) => sessions.rename(sessionId!, title)).pipe(
+                listed,
+              ),
               (renamed) => Response.json(renamed),
             ),
           Archive: ({ archived }) =>
             Effect.map(
-              Effect.flatMap(Sessions, (sessions) => sessions.setArchived(sessionId!, archived)),
+              Effect.flatMap(Sessions, (sessions) =>
+                sessions.setArchived(sessionId!, archived),
+              ).pipe(listed),
               (changed) => Response.json(changed),
             ),
-          Move: ({ move }) => answered(chat.moveWorkflow(sessionId!, move)),
+          Move: ({ move }) => answered(chat.moveWorkflow(sessionId!, move).pipe(workflowChanged)),
           Control: ({ workflowAction }) =>
-            answered(chat.controlWorkflow(sessionId!, workflowAction)),
+            answered(chat.controlWorkflow(sessionId!, workflowAction).pipe(workflowChanged)),
         });
       }
       return yield* answered(chat.status(sessionId!));
@@ -236,9 +285,11 @@ const route = Effect.fnUntraced(function* (
  */
 export const appFetch = Effect.gen(function* () {
   const run = yield* FiberSet.makeRuntimePromise<
-    ActiveProvider | AgentChat | McpServers | Projects | ProviderRegistry | Sessions
+    ActiveProvider | AgentChat | AppEvents | McpServers | Projects | ProviderRegistry | Sessions
   >();
-  const { handler } = yield* chatApiHandler;
-  const fetcher: typeof fetch = (input, init) => run(route(handler, new Request(input, init)));
+  const chatApi = yield* chatApiHandler;
+  const eventsApi = yield* eventsHandler;
+  const fetcher: typeof fetch = (input, init) =>
+    run(route(chatApi.handler, eventsApi.handler, new Request(input, init)));
   return fetcher;
 });
