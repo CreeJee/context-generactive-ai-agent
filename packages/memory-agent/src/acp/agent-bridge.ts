@@ -15,8 +15,8 @@ import {
   Struct,
   Deferred,
 } from "effect";
-import { Base64 } from "effect/encoding";
-import { SecureRandom } from "effect/crypto";
+import { Base64, Hex } from "effect/encoding";
+import { Digest, SecureRandom } from "effect/crypto";
 import { FetchHttpClient } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
 import { optionalProperty } from "../optional-property.ts";
@@ -60,16 +60,20 @@ import {
   requestFailure,
   type AppApi,
   type RunSummary,
+  type SessionModel,
   type WorkflowChange,
   type ProjectSummary,
 } from "./app-api.ts";
 import * as launch from "./app-launch.ts";
+import { changedPath, fileChangeOf, type FileText, proposedDiff, provenDiff } from "./file-diff.ts";
+import { modelOptions, offeredModels, pickedModel } from "./model-options.ts";
 import { toolLocations, toolTitle, toolView } from "./tool-view.ts";
 import type { MessageDescriptor } from "@lingui/core";
 import { msg } from "@lingui/core/runtime-macro";
 import { i18n } from "../i18n.ts";
 import { EditorMcpServer } from "../mcp/contracts.ts";
 import { PermissionMode } from "../projects/contracts.ts";
+import { SubscriptionAccountProvider } from "../providers/contracts.ts";
 import { SecretRedactor } from "../secrets/redactor.ts";
 import {
   RunFailureCode,
@@ -88,11 +92,27 @@ const relayPollMs = 1_500;
 const idleRecheckMs = 300;
 /** Longest tool output passed to the editor. */
 const maxToolOutput = 4_000;
+/** Largest file whose change the editor is shown as a diff of the whole file. */
+const maxDiffFileBytes = 1024 * 1024;
+/**
+ * How long each model listing is waited for: an endpoint that does not answer by then (the app
+ * waits on it) is left out of the editor's model picker.
+ */
+const catalogWaitMs = 5_000;
+/**
+ * How long opening a session waits for the model listing once the rest is done. A later listing
+ * reaches the editor as a `config_option_update`, so a slow endpoint never holds up the session.
+ */
+const catalogGraceMs = 300;
 
-/** A tool call the model is still writing: its tool, and the arguments streamed so far. */
+/**
+ * A tool call the model is still writing: its tool, and the arguments streamed so far. A call that
+ * changes a file also keeps the file as read once its arguments were complete.
+ */
 interface StreamedCall {
   readonly name: string;
   readonly args: string;
+  readonly before: Option.Option<FileText>;
 }
 
 interface PromptTurn {
@@ -105,6 +125,8 @@ interface PromptTurn {
    * the session over. A prompt's own turn has none.
    */
   readonly handover: Option.Option<Deferred.Deferred<void>>;
+  /** Completed once the turn has let the session go, for a prompt that waits to carry it on. */
+  readonly ended: Deferred.Deferred<void>;
 }
 
 /** How far a run's events have reached the editor, so a later reader continues after them. */
@@ -162,7 +184,6 @@ const EditorRefusal = Schema.TaggedUnion({
    */
   ProjectNotRegistered: { root: Schema.String, reason: Schema.optional(Schema.String) },
   SessionNotOpen: {},
-  TurnInProgress: {},
   /** The app's run ended with an error; `detail` is the run's own error text, redacted. */
   RunFailed: {
     code: RunFailureCode,
@@ -182,7 +203,6 @@ const refusalMessage = EditorRefusal.match({
       ? i18n._(msg`이 폴더는 프로젝트로 열 수 없습니다(${{ reason }}): ${{ root }}`)
       : i18n._(msg`등록된 프로젝트가 아닙니다. 앱에서 ${{ root }}를 먼저 추가해 주십시오.`),
   SessionNotOpen: () => i18n._(msg`그런 세션이 없습니다. 새로 시작하거나 다시 불러와 주십시오.`),
-  TurnInProgress: () => i18n._(msg`이미 답하는 중입니다.`),
   RunFailed: ({ code }) => runFailureText[code],
 });
 
@@ -407,6 +427,7 @@ const sessionSettings = (params: NewSessionRequest) => {
 };
 
 const decodePermissionMode = Schema.decodeUnknownOption(PermissionMode);
+const decodeSelectValue = Schema.decodeUnknownOption(Schema.String);
 
 const NamedValues = Schema.Array(Schema.Struct({ name: Schema.String, value: Schema.String }));
 /** ACP's wire shapes of the MCP servers the app attaches. A stdio entry carries no `type`. */
@@ -680,6 +701,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
   const { api } = options;
   const redactor = yield* SecretRedactor;
   const crypto = yield* SecureRandom.SecureRandom;
+  const digest = yield* Digest.Digest;
   const fileSystem = yield* FileSystem.FileSystem;
   const editorError = toEditorError(redactor);
   const sessions = yield* Ref.make(HashMap.empty<string, BridgeSession>());
@@ -692,6 +714,132 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
     );
   const callOf = (turn: PromptTurn, toolCallId: string) =>
     Effect.map(Ref.get(turn.calls), HashMap.get(toolCallId));
+
+  /** The file a call changes, inside the folder the conversation runs in. */
+  const changeIn = (session: BridgeSession, name: string, argumentsJson: string) =>
+    Option.flatMap(fileChangeOf(name, argumentsJson), (change) =>
+      Option.map(changedPath(change, session.root), (path) => ({ change, path })),
+    );
+
+  /**
+   * A file as the model reads it, with secrets hidden, when it is UTF-8 text small enough to show
+   * whole; none for anything else, a missing file included.
+   */
+  const fileText = (absolute: string): Effect.Effect<Option.Option<FileText>> =>
+    Effect.gen(function* () {
+      const info = yield* fileSystem.stat(absolute);
+      if (info.type !== "File" || Number(info.size) > maxDiffFileBytes)
+        return Option.none<FileText>();
+      const bytes = yield* fileSystem.readFile(absolute);
+      const text = yield* Effect.try({
+        try: () => new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes),
+        catch: () => new Cause.UnknownError(undefined, "not UTF-8 text"),
+      });
+      const sha256 = Hex.encode(yield* digest.digest(Digest.sha256, bytes));
+      const shown = yield* redactor.redactText(text);
+      return Option.some({ text: shown.text, sha256 });
+    }).pipe(Effect.orElseSucceed(() => Option.none<FileText>()));
+
+  /**
+   * Every model the app can run, as the editor's model picker offers them, and the model the app
+   * has selected: each signed-in subscription's catalog, then each registered compatible
+   * endpoint's, as the t3code fork lists them. A catalog that fails or does not answer in time is
+   * left out, so the listing never fails a request.
+   */
+  const modelCatalog = Effect.gen(function* () {
+    const bounded = <A>(request: Effect.Effect<A, AppRequestFailed>) =>
+      request.pipe(
+        Effect.timeoutOption(catalogWaitMs),
+        Effect.orElseSucceed(() => Option.none<A>()),
+      );
+    const subscriptions = Effect.forEach(
+      SubscriptionAccountProvider.literals,
+      (provider) =>
+        Effect.map(
+          bounded(api.models({ provider })),
+          Option.map((catalog) => ({
+            catalog,
+            endpoint: Option.none<{ id: string; label: string }>(),
+          })),
+        ),
+      { concurrency: "unbounded" },
+    );
+    const endpoints = Effect.flatMap(bounded(api.compatibleAccounts), (answer) =>
+      Effect.forEach(
+        Option.match(answer, { onNone: () => [], onSome: ({ accounts }) => accounts }),
+        (account) =>
+          Effect.map(
+            bounded(api.models({ provider: "openai-compatible", account: account.id })),
+            Option.map((catalog) => ({ catalog, endpoint: Option.some(account) })),
+          ),
+        { concurrency: "unbounded" },
+      ),
+    );
+    const answered = (yield* Effect.all([subscriptions, endpoints], { concurrency: "unbounded" }))
+      .flat()
+      .flatMap(Option.toArray);
+    return {
+      models: answered.flatMap(offeredModels),
+      // The app runs on one provider; only that provider's catalog names its selection.
+      selected: Option.fromNullishOr(
+        answered.find(({ catalog }) => catalog.selected !== null)?.catalog.selected,
+      ),
+    };
+  });
+
+  /**
+   * The model pickers of a conversation: its own model, or the app's selected one when it has
+   * none. None when no model is known.
+   */
+  const configOptionsOf = (
+    catalog: Effect.Success<typeof modelCatalog>,
+    own: SessionModel | null | undefined,
+  ) =>
+    modelOptions({
+      models: catalog.models,
+      current: Option.orElse(Option.fromNullishOr(own), () => catalog.selected),
+    });
+
+  /**
+   * The model pickers for the answer that opens a session, from the listing started with it: in
+   * the answer when the listing is ready by then, else sent as an update once it is.
+   */
+  const openingOptions = Effect.fnUntraced(function* (
+    listing: Fiber.Fiber<Effect.Success<typeof modelCatalog>>,
+    client: AgentContext,
+    sessionId: string,
+    own: SessionModel | null | undefined,
+  ) {
+    const ready = yield* Fiber.join(listing).pipe(Effect.timeoutOption(catalogGraceMs));
+    if (Option.isSome(ready)) {
+      const options = configOptionsOf(ready.value, own);
+      return optionalProperty("configOptions", options.length === 0 ? undefined : options);
+    }
+    // The editor knows the session once it has the answer, which goes out before this update.
+    yield* Effect.forkDetach(
+      Effect.flatMap(Fiber.join(listing), (catalog) => {
+        const options = configOptionsOf(catalog, own);
+        return Effect.when(
+          Effect.sync(
+            () =>
+              void client.notify(acp.methods.client.session.update, {
+                sessionId,
+                update: { sessionUpdate: "config_option_update", configOptions: options },
+              }),
+          ),
+          Effect.succeed(options.length > 0),
+        );
+      }),
+    );
+    return {};
+  });
+
+  /** A diff as the content of a tool call. */
+  const diffContent = (diff: Option.Option<acp.Diff>): Array<ToolCallContent> | undefined =>
+    Option.match(diff, {
+      onNone: () => undefined,
+      onSome: (shown) => [{ type: "diff", ...shown }],
+    });
 
   /** Streams the app's run events to the editor as session updates. */
   const forward = (session: BridgeSession, turn: PromptTurn) =>
@@ -707,7 +855,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
           const view = toolView(toolCallName);
           return Ref.update(
             turn.calls,
-            HashMap.set(toolCallId, { name: toolCallName, args: "" }),
+            HashMap.set(toolCallId, { name: toolCallName, args: "", before: Option.none() }),
           ).pipe(
             Effect.andThen(
               notify(turn, session.id, {
@@ -725,12 +873,27 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
             HashMap.modify(calls, toolCallId, (call) => ({ ...call, args: call.args + delta })),
           ),
         TOOL_CALL_END: ({ toolCallId }) =>
-          Effect.flatMap(callOf(turn, toolCallId), (call) => {
+          Effect.gen(function* () {
+            const call = yield* callOf(turn, toolCallId);
             const args = Option.match(call, {
               onNone: () => "",
               onSome: (started) => started.args,
             });
-            return notify(turn, session.id, {
+            const changed = Option.flatMap(call, ({ name }) => changeIn(session, name, args));
+            // Read now, before the tool may have run: a change of an existing file is shown from
+            // this read once it proves to be the file the change started from.
+            const before = Option.flatten(
+              yield* Effect.transposeOption(Option.map(changed, ({ path }) => fileText(path))),
+            );
+            yield* Ref.update(turn.calls, (calls) =>
+              HashMap.modify(calls, toolCallId, (started) => ({ ...started, before })),
+            );
+            const content = diffContent(
+              Option.flatMap(changed, ({ change, path }) =>
+                provenDiff({ change, path, before, after: Option.none() }),
+              ),
+            );
+            yield* notify(turn, session.id, {
               sessionUpdate: "tool_call_update",
               toolCallId,
               status: "in_progress",
@@ -741,14 +904,31 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
               }),
               locations: toolLocations(args, session.root),
               rawInput: args,
+              ...optionalProperty("content", content),
             });
           }),
         TOOL_CALL_RESULT: ({ toolCallId, content }) =>
-          notify(turn, session.id, {
-            sessionUpdate: "tool_call_update",
-            toolCallId,
-            status: toolFailed(content) ? "failed" : "completed",
-            content: [{ type: "content", content: { type: "text", text: cut(content) } }],
+          Effect.gen(function* () {
+            const failed = toolFailed(content);
+            const call = Option.filter(yield* callOf(turn, toolCallId), () => !failed);
+            // A file the call changed shows as the change it made, read back from the file now.
+            const diff = yield* Effect.transposeOption(
+              Option.flatMap(call, ({ name, args, before }) =>
+                Option.map(changeIn(session, name, args), ({ change, path }) =>
+                  Effect.map(fileText(path), (after) =>
+                    provenDiff({ change, path, before, after }),
+                  ),
+                ),
+              ),
+            );
+            yield* notify(turn, session.id, {
+              sessionUpdate: "tool_call_update",
+              toolCallId,
+              status: failed ? "failed" : "completed",
+              content: diffContent(Option.flatten(diff)) ?? [
+                { type: "content", content: { type: "text", text: cut(content) } },
+              ],
+            });
           }),
         // What the model thought before it answered, shown apart from the answer.
         REASONING_MESSAGE_CONTENT: ({ delta, messageId }) =>
@@ -857,7 +1037,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
           onSome: ({ runId, pending }) =>
             Effect.forEach(pending, (interrupt) =>
               Effect.map(
-                askEditor(turn, session.id, askedCall(interrupt)),
+                askEditor(turn, session, askedCall(interrupt)),
                 (approved): ResumeEntry => ({
                   interruptId: interrupt.id,
                   status: "resolved",
@@ -933,11 +1113,12 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
         cancelled: yield* Ref.make(false),
         failure: yield* Ref.make(Option.none<ShownFailure<RunFailureCode>>()),
         handover: Option.some(handover),
+        ended: yield* Deferred.make<void>(),
       };
       if (!(yield* claimTurn(session, turn))) return;
       yield* joinRun(session, turn, runId).pipe(
         Effect.raceFirst(Deferred.await(handover)),
-        Effect.ensuring(Ref.set(session.turn, Option.none())),
+        Effect.ensuring(releaseTurn(session, turn)),
       );
     }).pipe(
       // A run that could not be followed is only missing from the editor; the next look tries again.
@@ -966,6 +1147,35 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
       yield* Effect.sleep("20 millis");
       return yield* claimTurn(session, turn);
     });
+
+  /**
+   * Takes the session's turn for a prompt sent while another prompt holds it, once that prompt has
+   * ended; a relay of a run the app started still hands over at once. The prompt turn it waited
+   * for last, whose stop or failure the waiting prompt may carry on.
+   */
+  const awaitTurn = (
+    session: BridgeSession,
+    turn: PromptTurn,
+    waited: Option.Option<PromptTurn>,
+  ): Effect.Effect<Option.Option<PromptTurn>> =>
+    Effect.gen(function* () {
+      if (yield* claimTurn(session, turn)) return waited;
+      const holder = Option.filter(yield* Ref.get(session.turn), (held) =>
+        Option.isNone(held.handover),
+      );
+      yield* Effect.transposeOption(Option.map(holder, (held) => Deferred.await(held.ended)));
+      return yield* awaitTurn(
+        session,
+        turn,
+        Option.orElse(holder, () => waited),
+      );
+    });
+
+  /** Lets the session go, so a relay or a waiting prompt can take it. */
+  const releaseTurn = (session: BridgeSession, turn: PromptTurn) =>
+    Ref.set(session.turn, Option.none()).pipe(
+      Effect.andThen(Deferred.succeed(turn.ended, undefined)),
+    );
 
   /**
    * Tells the editor how the conversation's Goal stands, when that changed since it was last
@@ -1229,23 +1439,34 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
   // Promise/async-iterator boundary for the native SDK caller; domain Effects run in the caller runtime.
   const askEditor = Effect.fn("AcpAgent.askEditor")(function* (
     turn: PromptTurn,
-    sessionId: string,
+    session: BridgeSession,
     call: AskedCall,
   ) {
     const view = toolView(call.toolName);
     const detail = approvalDetail(call);
-    const shown: Array<ToolCallContent> | undefined =
-      detail === "" ? undefined : [{ type: "content", content: { type: "text", text: detail } }];
+    // The conversation's own change of a file shows as a diff. The run waits for the answer, so
+    // the file read now is the one the change starts from.
+    const changed = isTruthy(call.requester)
+      ? Option.none()
+      : changeIn(session, call.toolName, call.argumentsJson);
+    const diff = yield* Effect.transposeOption(
+      Option.map(changed, ({ change, path }) =>
+        Effect.map(fileText(path), (current) => proposedDiff({ change, path, current })),
+      ),
+    );
+    const said: ReadonlyArray<ToolCallContent> =
+      detail === "" ? [] : [{ type: "content", content: { type: "text", text: detail } }];
+    const shown = [...(diffContent(Option.flatten(diff)) ?? []), ...said];
     const response: RequestPermissionResponse = yield* nativePromise(() =>
       turn.client.request(acp.methods.client.session.requestPermission, {
-        sessionId,
+        sessionId: session.id,
         toolCall: {
           toolCallId: call.toolCallId,
           title: isTruthy(call.requester) ? `${call.requester}: ${view.title}` : view.title,
           kind: view.kind,
           status: "pending",
           rawInput: call.argumentsJson,
-          ...optionalProperty("content", shown),
+          ...optionalProperty("content", shown.length === 0 ? undefined : shown),
         },
         options: [
           {
@@ -1282,7 +1503,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
       yield* Effect.forEach(
         approvals,
         (approval) =>
-          askEditor(turn, session.id, {
+          askEditor(turn, session, {
             toolCallId: approval.id,
             toolName: approval.toolName,
             argumentsJson: approval.argumentsJson,
@@ -1321,6 +1542,8 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
         agentCapabilities: {
           loadSession: true,
           promptCapabilities: { image: true, audio: false, embeddedContext: true },
+          // A prompt sent while one runs steers its run (`session/prompt` handler).
+          _meta: { "context-agent": { steersWithPrompt: true } },
         },
         agentInfo: { name: "context-generactive-agent", version: "0.0.0" },
         authMethods: [],
@@ -1344,6 +1567,8 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
               message: "login_required (401)",
               reason: AppRequestReason.cases.RequestRejected.make({}),
             });
+          // The model pickers are listed while the conversation is made.
+          const listing = yield* Effect.forkDetach(modelCatalog);
           const project = yield* projectFor(root);
           // A model the app cannot run fails here, before a conversation exists.
           // A thread in a worktree of the project's repository runs there, on that branch.
@@ -1356,7 +1581,11 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
           yield* attachServers(created.id, ctx.params.mcpServers);
           yield* open(created.id, project, ctx.client, root);
           yield* announceCommands(ctx.client, created.id);
-          return { sessionId: created.id, modes: sessionModes(created, project) };
+          return {
+            sessionId: created.id,
+            modes: sessionModes(created, project),
+            ...(yield* openingOptions(listing, ctx.client, created.id, created.model)),
+          };
         }).pipe(Effect.catch(editorError)),
       ),
     )
@@ -1365,6 +1594,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
       runNativeEffect(
         Effect.gen(function* () {
           const root = yield* folderRoot(ctx.params.cwd);
+          const listing = yield* Effect.forkDetach(modelCatalog);
           const project = yield* projectFor(root);
           const { messages } = yield* chat
             .snapshot({ params: { session: ctx.params.sessionId }, query: { limit: maxPageSize } })
@@ -1401,7 +1631,10 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
               .restoreSession(session.id)
               .pipe(Effect.catchTag("AppRequestFailed", logFailure("ACP session restore failed")));
           yield* announceCommands(ctx.client, session.id);
-          return { modes: sessionModes(saved ?? { permissionMode: null }, project) };
+          return {
+            modes: sessionModes(saved ?? { permissionMode: null }, project),
+            ...(yield* openingOptions(listing, ctx.client, session.id, saved?.model)),
+          };
         }).pipe(Effect.catch(editorError)),
       ),
     )
@@ -1420,17 +1653,54 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
             cancelled: yield* Ref.make(false),
             failure: yield* Ref.make(Option.none<ShownFailure<RunFailureCode>>()),
             handover: Option.none(),
+            ended: yield* Deferred.make<void>(),
           };
-          if (!(yield* claimTurn(session, turn)))
-            return yield* EditorRequestRefused.make({
-              reason: EditorRefusal.cases.TurnInProgress.make({}),
-            });
+          const text = unwrapUserRequest(promptText(ctx.params.prompt));
+          const command = commandOf(text);
+          // Images go to the app first; the message then names them as the page's uploads do.
+          const images = yield* Effect.forEach(
+            ctx.params.prompt.flatMap((block) => (block.type === "image" ? [block.data] : [])),
+            (data) =>
+              Effect.flatMap(Effect.fromResult(Base64.decode(data)), (bytes) =>
+                api.uploadAttachment(new Uint8Array(bytes)),
+              ),
+          ).pipe(
+            Effect.mapError(() =>
+              acp.RequestError.invalidParams(undefined, i18n._(msg`이미지를 읽지 못했습니다.`)),
+            ),
+          );
+          const attachmentIds = images.map(({ id }) => id);
+          // A prompt sent while another prompt's run goes steers that run (t3code's prompt
+          // steering): the message cuts into the run now, and this prompt carries the turn on once
+          // the other one has ended. A command acts once the turn is this prompt's.
+          const steering = !(yield* claimTurn(session, turn));
+          const left =
+            steering && Option.isNone(command)
+              ? yield* api.enqueue(session.id, { text, attachmentIds, delivery: "interrupt" }).pipe(
+                  Effect.asSome,
+                  // Between two runs of the other prompt nothing answers; the message is sent as
+                  // this prompt's own once the other one has ended.
+                  Effect.catchTag("AppRequestFailed", () => Effect.succeedNone),
+                )
+              : Option.none<{ readonly id: string }>();
+          const steered = steering
+            ? yield* awaitTurn(session, turn, Option.none())
+            : Option.none<PromptTurn>();
           const relay = yield* Effect.forkChild(relayApprovals(session, turn));
           return yield* Effect.gen(function* () {
-            const text = unwrapUserRequest(promptText(ctx.params.prompt));
-            const outcome: CommandOutcome = yield* Option.match(commandOf(text), {
+            // A stop of the turn this prompt carries on stops it too, and a failure of the run its
+            // message went into is its own.
+            const carried = Option.getOrUndefined(steered);
+            if (isTruthy(carried)) {
+              yield* Ref.set(turn.cancelled, yield* Ref.get(carried.cancelled));
+              if (Option.isSome(left))
+                yield* Ref.set(turn.failure, yield* Ref.get(carried.failure));
+            }
+            if (yield* Ref.get(turn.cancelled))
+              return { stopReason: "cancelled" as const satisfies StopReason };
+            const outcome: CommandOutcome = yield* Option.match(command, {
               onNone: () => Effect.succeed({ _tag: "Sent", message: text } as const),
-              onSome: (command) => runCommand(session.id, command),
+              onSome: (named) => runCommand(session.id, named),
             });
             if (outcome._tag === "Said") {
               yield* notify(turn, session.id, {
@@ -1439,54 +1709,48 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
               });
               return { stopReason: "end_turn" as const satisfies StopReason };
             }
-            // Images go to the app first; the message then names them as the page's uploads do.
-            const images = yield* Effect.forEach(
-              ctx.params.prompt.flatMap((block) => (block.type === "image" ? [block.data] : [])),
-              (data) =>
-                Effect.flatMap(Effect.fromResult(Base64.decode(data)), (bytes) =>
-                  api.uploadAttachment(new Uint8Array(bytes)),
-                ),
-            ).pipe(
-              Effect.mapError(() =>
-                acp.RequestError.invalidParams(undefined, i18n._(msg`이미지를 읽지 못했습니다.`)),
-              ),
-            );
-            yield* runOnce(session, turn, {
-              messages: [
-                {
-                  id: yield* crypto.uuidV7(),
-                  role: "user",
-                  content:
-                    images.length === 0
-                      ? outcome.message
-                      : [
-                          ...(outcome.message.length > 0
-                            ? [{ type: "text" as const, content: outcome.message }]
-                            : []),
-                          ...images.map(({ id }) => ({
-                            type: "image" as const,
-                            source: { type: "url" as const, value: attachmentUrl(id) },
-                          })),
-                        ],
-                },
-              ],
-            }).pipe(
-              // Approvals: the run pauses; the editor answers each, and the run continues.
-              Effect.flatMap((waiting) => answered(session, turn, waiting)),
-              // The app is answering something it started itself: the message is left for that
-              // run, and the prompt stays until the conversation has answered it.
-              Effect.catchIf(
-                (failure) =>
-                  Schema.is(AppRequestFailed)(failure) && failure.code === "run_in_progress",
-                () =>
-                  Effect.flatMap(
-                    api.enqueue(session.id, {
-                      text: outcome.message,
-                      attachmentIds: images.map(({ id }) => id),
-                    }),
-                    (left) => followLeftMessage(session, turn, left.id),
+            const message = outcome.message;
+            yield* Option.match(left, {
+              // The steering message is the run's now: the prompt stays until it was answered.
+              onSome: ({ id }) => followLeftMessage(session, turn, id),
+              onNone: () =>
+                Effect.gen(function* () {
+                  const waiting = yield* runOnce(session, turn, {
+                    messages: [
+                      {
+                        id: yield* crypto.uuidV7(),
+                        role: "user",
+                        content:
+                          images.length === 0
+                            ? message
+                            : [
+                                ...(message.length > 0
+                                  ? [{ type: "text" as const, content: message }]
+                                  : []),
+                                ...images.map(({ id }) => ({
+                                  type: "image" as const,
+                                  source: { type: "url" as const, value: attachmentUrl(id) },
+                                })),
+                              ],
+                      },
+                    ],
+                  });
+                  // Approvals: the run pauses; the editor answers each, and the run continues.
+                  yield* answered(session, turn, waiting);
+                }).pipe(
+                  // The app is answering something it started itself: the message is left for
+                  // that run, and the prompt stays until the conversation has answered it.
+                  Effect.catchIf(
+                    (failure) =>
+                      Schema.is(AppRequestFailed)(failure) && failure.code === "run_in_progress",
+                    () =>
+                      Effect.flatMap(
+                        api.enqueue(session.id, { text: message, attachmentIds, delivery: "wake" }),
+                        (waiting) => followLeftMessage(session, turn, waiting.id),
+                      ),
                   ),
-              ),
+                ),
+            }).pipe(
               // A cancelled run's stream may end any way; the turn ends as cancelled.
               Effect.catch((error) =>
                 Effect.fail(error).pipe(
@@ -1513,9 +1777,46 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
               ),
             ),
             Effect.ensuring(
-              Fiber.interrupt(relay).pipe(Effect.andThen(Ref.set(session.turn, Option.none()))),
+              Fiber.interrupt(relay).pipe(Effect.andThen(releaseTurn(session, turn))),
             ),
           );
+        }).pipe(Effect.catch(editorError)),
+      ),
+    )
+    // Promise/async-iterator boundary for the native SDK caller; domain Effects run in the caller runtime.
+    // The editor's model and effort pickers give the conversation a model of its own; its next run
+    // uses it. A new model starts on its default effort.
+    .onRequest(acp.methods.agent.session.setConfigOption, (ctx) =>
+      runNativeEffect(
+        Effect.gen(function* () {
+          const { configId } = ctx.params;
+          const unknownValue = acp.RequestError.invalidParams(
+            undefined,
+            `unknown value for ${configId}: ${String(ctx.params.value)}`,
+          );
+          // The pickers are selects: a boolean value is none of theirs.
+          const value = yield* Effect.fromOption(decodeSelectValue(ctx.params.value)).pipe(
+            Effect.mapError(() => unknownValue),
+          );
+          const session = Option.getOrUndefined(yield* sessionOf(ctx.params.sessionId));
+          if (!isTruthy(session))
+            return yield* EditorRequestRefused.make({
+              reason: EditorRefusal.cases.SessionNotOpen.make({}),
+            });
+          const catalog = yield* modelCatalog;
+          const own = (yield* api.sessions(session.project.id)).find(
+            (listed) => listed.id === session.id,
+          )?.model;
+          const picked = yield* Effect.fromOption(
+            pickedModel({
+              configId,
+              value,
+              models: catalog.models,
+              current: Option.orElse(Option.fromNullishOr(own), () => catalog.selected),
+            }),
+          ).pipe(Effect.mapError(() => unknownValue));
+          const updated = yield* api.setSessionModel(session.id, picked);
+          return { configOptions: configOptionsOf(catalog, updated.model ?? picked) };
         }).pipe(Effect.catch(editorError)),
       ),
     )

@@ -187,6 +187,8 @@ const savePlan = `call update_plan ${JSON.stringify({
   status: "draft",
 })}`;
 const writeTwice = `call write_file ${JSON.stringify({ path: "twice.txt", content: "once\n" })}`;
+const editDiffed = `call edit_file ${JSON.stringify({ path: "diffed.txt", oldText: "b", newText: "B" })}`;
+const writeCreated = `call write_file ${JSON.stringify({ path: "created.txt", content: "new\n" })}`;
 
 // Approval IDs come from tool-call IDs, which are global, so the model scopes them per session.
 testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent bridge", (it) => {
@@ -380,6 +382,76 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
         }),
       );
       expect(loaded.modes?.currentModeId).toBe("supervised");
+    }),
+  );
+
+  it.effect("a session offers the app's models and the editor picks one", () =>
+    Effect.gen(function* () {
+      const { project } = yield* TestEnv;
+      const { agent } = yield* editor();
+      const opened = yield* sdk(() =>
+        agent.request(acp.methods.agent.session.new, { cwd: project.root, mcpServers: [] }),
+      );
+      // It follows the app's selected model, whose one effort leaves nothing to pick.
+      expect(opened.configOptions).toEqual([
+        {
+          id: "model",
+          name: "모델",
+          category: "model",
+          type: "select",
+          currentValue: "fast-1",
+          options: [
+            { value: "fast-1", name: "Fast" },
+            { value: "deep-1", name: "Deep" },
+          ],
+        },
+      ]);
+      const pick = (configId: string, value: string) =>
+        sdk(() =>
+          agent.request(acp.methods.agent.session.setConfigOption, {
+            sessionId: opened.sessionId,
+            configId,
+            value,
+          }),
+        );
+      const current = (options: ReadonlyArray<acp.SessionConfigOption> | null | undefined) =>
+        (options ?? []).map((option) => [option.id, option.currentValue]);
+      const sessions = yield* Sessions;
+      // Another model starts on its default effort, and its efforts become a choice.
+      const picked = yield* pick("model", "deep-1");
+      expect((yield* sessions.get(opened.sessionId)).model).toEqual({
+        provider: "openai",
+        model: "deep-1",
+        reasoningEffort: "medium",
+      });
+      expect(current(picked.configOptions)).toEqual([
+        ["model", "deep-1"],
+        ["reasoning_effort", "medium"],
+      ]);
+      yield* pick("reasoning_effort", "high");
+      expect((yield* sessions.get(opened.sessionId)).model?.reasoningEffort).toBe("high");
+      // Opening the conversation again shows its own model.
+      const loaded = yield* sdk(() =>
+        agent.request(acp.methods.agent.session.load, {
+          sessionId: opened.sessionId,
+          cwd: project.root,
+          mcpServers: [],
+        }),
+      );
+      expect(current(loaded.configOptions)).toEqual([
+        ["model", "deep-1"],
+        ["reasoning_effort", "high"],
+      ]);
+      // An effort the model does not list is refused.
+      yield* sdk(() =>
+        expect(
+          agent.request(acp.methods.agent.session.setConfigOption, {
+            sessionId: opened.sessionId,
+            configId: "reasoning_effort",
+            value: "max",
+          }),
+        ).rejects.toThrow("unknown value for reasoning_effort"),
+      );
     }),
   );
 
@@ -608,6 +680,30 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
     }),
   );
 
+  it.effect("a prompt sent while another prompt's run goes steers that run", () =>
+    Effect.gen(function* () {
+      const { provider } = yield* TestEnv;
+      const { newSession, prompt, text } = yield* editor();
+      const sessionId = yield* newSession;
+      const first = yield* Effect.forkChild(prompt(sessionId, "slow"));
+      yield* until(
+        () => provider!.invocations.some((invocation) => invocation.run.threadId === sessionId),
+        "the first prompt's answer",
+      );
+      // The steering prompt carries the turn on: it ends once its message was answered.
+      expect((yield* prompt(sessionId, "hello from the steer")).stopReason).toBe("end_turn");
+      expect((yield* Fiber.join(first)).stopReason).toBe("end_turn");
+      expect(
+        (yield* (yield* Nodes).session(sessionId))
+          .filter((node) => node.kind === "user")
+          .map((node) => node.text),
+      ).toEqual(["slow", "hello from the steer"]);
+      // The message cut into the slow answer, which never got to say it was done.
+      expect(text()).not.toContain("done");
+      expect(text()).toContain("Hello from fast-1");
+    }),
+  );
+
   it.effect("the editor hears how the conversation's Goal stands", () =>
     Effect.gen(function* () {
       const { newSession, prompt, updates } = yield* editor();
@@ -711,6 +807,36 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
           : [],
       );
       expect(statuses).toEqual(["completed", "failed"]);
+    }),
+  );
+
+  it.effect("a file the model changes shows as a diff of the whole file", () =>
+    Effect.gen(function* () {
+      const { project } = yield* TestEnv;
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.realPath(project.root);
+      yield* fs.writeFileString(path.join(root, "diffed.txt"), "a\nb\nc\n");
+      const { newSession, prompt, updates } = yield* editor();
+      const sessionId = yield* newSession;
+      yield* prompt(sessionId, editDiffed);
+      yield* prompt(sessionId, writeCreated);
+      const done = updates.flatMap((sent) =>
+        sent.update.sessionUpdate === "tool_call_update" && sent.update.status === "completed"
+          ? [sent.update.content]
+          : [],
+      );
+      // An editor places the change by the whole file; the result's own text is not shown.
+      expect(done).toEqual([
+        [
+          {
+            type: "diff",
+            path: path.join(root, "diffed.txt"),
+            oldText: "a\nb\nc\n",
+            newText: "a\nB\nc\n",
+          },
+        ],
+        [{ type: "diff", path: path.join(root, "created.txt"), oldText: null, newText: "new\n" }],
+      ]);
     }),
   );
 

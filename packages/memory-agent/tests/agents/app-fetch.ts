@@ -103,6 +103,18 @@ const route = Effect.fnUntraced(function* (
         : state,
     );
   }
+  if (path === "/api/models") {
+    const registry = yield* ProviderRegistry;
+    const requested = url.searchParams.get("provider");
+    const provider = registry.providers.find((candidate) => candidate === requested);
+    // As the app does: a provider it has no configuration for is unavailable.
+    if (provider === undefined)
+      return Response.json({ error: "provider_unavailable" }, { status: 404 });
+    const { models } = yield* registry.get(provider);
+    return Response.json({ models: yield* models.list, selected: yield* models.selected });
+  }
+  // The test app has no compatible endpoint registered.
+  if (path === "/api/accounts") return Response.json({ _tag: "compatible-endpoint", accounts: [] });
   if (path === "/api/projects" && request.method === "POST") {
     const { root } = yield* Schema.decodeUnknownEffect(
       Schema.Struct({ root: Schema.NonEmptyString }),
