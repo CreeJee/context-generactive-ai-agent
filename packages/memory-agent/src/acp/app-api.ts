@@ -40,7 +40,19 @@ const RunSummary = Schema.Struct({
     /** The Plan's cards in their order, each with the board column it stands in. */
     plan: Schema.NullOr(
       Schema.Struct({
-        steps: Schema.Array(Schema.Struct({ title: Schema.String, status: Schema.String })),
+        /** `draft` and `ready` wait for approval; `executing` runs on the board. */
+        status: Schema.String,
+        summary: Schema.String,
+        steps: Schema.Array(
+          Schema.Struct({
+            title: Schema.String,
+            description: Schema.String,
+            acceptanceCriteria: Schema.Array(Schema.String),
+            status: Schema.String,
+          }),
+        ),
+        risks: Schema.Array(Schema.String),
+        openQuestions: Schema.Array(Schema.String),
       }),
     ),
   }),
@@ -289,6 +301,14 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
         headers: new Headers({ "Content-Type": "application/octet-stream" }),
         body: bytes,
       }),
+
+    /** Puts an archived conversation back among the open ones. */
+    restoreSession: (sessionId: string) =>
+      request(
+        Schema.Unknown,
+        `/api/sessions/${encodeURIComponent(sessionId)}`,
+        post(JSON.stringify({ _tag: "Archive", archived: false })),
+      ),
 
     /** Moves the conversation between Chat and Goal, approves its Plan, or pauses its Goal. */
     changeWorkflow: (sessionId: string, change: WorkflowChange) =>

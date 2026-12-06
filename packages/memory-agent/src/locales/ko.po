@@ -25,6 +25,10 @@ msgstr "{start}\n"
 "…(전체 내용은 첨부 파일)"
 
 #: src/acp/agent-bridge.ts
+msgid "Card"
+msgstr "Card"
+
+#: src/acp/agent-bridge.ts
 msgid "Chat 모드로 돌아왔습니다."
 msgstr "Chat 모드로 돌아왔습니다."
 
@@ -65,6 +69,10 @@ msgstr "npx·pnpx는 패키지가 없으면 내려받아 실행할 수 있습니
 #: src/providers/subscription-provider.ts
 msgid "OS 키체인을 쓸 수 없습니다."
 msgstr "OS 키체인을 쓸 수 없습니다."
+
+#: src/acp/agent-bridge.ts
+msgid "Plan"
+msgstr "Plan"
 
 #: src/acp/agent-bridge.ts
 msgid "Plan을 승인하고 보드를 시작합니다."
@@ -398,6 +406,10 @@ msgstr "웹 검색"
 msgid "웹 페이지 읽기"
 msgstr "웹 페이지 읽기"
 
+#: src/acp/agent-bridge.ts
+msgid "위험"
+msgstr "위험"
+
 #: src/runtime/shown-failure.ts
 msgid "응답을 기록하지 못해 이 화면으로 더 보내지 못했습니다. 실행은 계속될 수 있으니 보드와 작업 기록을 확인해 주십시오."
 msgstr "응답을 기록하지 못해 이 화면으로 더 보내지 못했습니다. 실행은 계속될 수 있으니 보드와 작업 기록을 확인해 주십시오."
@@ -405,6 +417,10 @@ msgstr "응답을 기록하지 못해 이 화면으로 더 보내지 못했습�
 #: src/runtime/shown-failure.ts
 msgid "응답하는 중에 오류가 났습니다."
 msgstr "응답하는 중에 오류가 났습니다."
+
+#: src/acp/agent-bridge.ts
+msgid "이 Plan으로 진행하려면 `/execute`를 보내십시오. 고칠 것이 있으면 말씀해 주십시오."
+msgstr "이 Plan으로 진행하려면 `/execute`를 보내십시오. 고칠 것이 있으면 말씀해 주십시오."
 
 #: src/mcp/oauth.ts
 msgid "이 로그인은 이미 끝났습니다."
@@ -474,6 +490,10 @@ msgstr "자동 판단을 받지 못해서 직접 확인이 필요합니다."
 #: src/acp/agent-bridge.ts
 msgid "전체 권한"
 msgstr "전체 권한"
+
+#: src/acp/agent-bridge.ts
+msgid "정해야 할 것"
+msgstr "정해야 할 것"
 
 #: src/kanban/card-approval.ts
 msgid "카드를 자동으로 검토하지 못해서 직접 확인이 필요합니다."

@@ -27,6 +27,7 @@ const ApprovalRequest = Schema.Struct({ approved: Schema.Boolean });
 /** The session changes the bridge asks for, as the app's `SessionChange` reads them. */
 const SessionChangeRequest = Schema.TaggedUnion({
   Rename: { title: Schema.NullOr(Schema.NonEmptyString) },
+  Archive: { archived: Schema.Boolean },
   Move: { move: WorkflowMove },
   Control: { workflowAction: WorkflowAction },
 });
@@ -154,6 +155,11 @@ const route = Effect.fnUntraced(function* (
             Effect.map(
               Effect.flatMap(Sessions, (sessions) => sessions.rename(sessionId!, title)),
               (renamed) => Response.json(renamed),
+            ),
+          Archive: ({ archived }) =>
+            Effect.map(
+              Effect.flatMap(Sessions, (sessions) => sessions.setArchived(sessionId!, archived)),
+              (changed) => Response.json(changed),
             ),
           Move: ({ move }) => answered(chat.moveWorkflow(sessionId!, move)),
           Control: ({ workflowAction }) =>
