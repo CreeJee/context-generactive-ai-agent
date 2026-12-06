@@ -10,9 +10,13 @@
 - `SessionOrigin` — 대화가 실행된 worktreePath·branch(둘 다 nullable) 인터페이스
 - `ImportedTranscript` — 대화를 옮겨 온 다른 도구 transcript의 source·externalId 인터페이스
 - `SessionNotFound` — id를 가진 Schema.TaggedError, get·setArchived가 행이 없을 때 실패로 냄
-- `Sessions` — Context.Service("memory-agent/sessions/sessions"); `Sessions.layer`는 NodeCrypto.layer를 제공하고 SqlClient·Projects를 요구
+- `Sessions` — Context.Service("memory-agent/sessions/sessions"); `Sessions.layer`는 NodeCrypto.layer와 `Checkouts.layer`를 제공하고 SqlClient·Projects를 요구
 - `Sessions.get(id)` — id로 세션 조회, 없으면 SessionNotFound, 제목 없으면 첫 메시지로 채움
-- `Sessions.create(projectId, title?, agent?, model?)` — 프로젝트 존재 확인(ProjectNotFound) 뒤 UUIDv4 id·현재 ISO 시각으로 INSERT. `model`을 주면 `model_selection` 열에 JSON으로 적고, 주지 않으면 null이다
+- `Sessions.create(projectId, title?, agent?, model?, permissionMode?, worktreePath?)` — 프로젝트 존재 확인(ProjectNotFound) 뒤 UUIDv4 id·현재 ISO 시각으로 INSERT. `model`을 주면 `model_selection` 열에 JSON으로 적고, 주지 않으면 null이다. `worktreePath`를 주면 그 폴더가 프로젝트 저장소의 다른 checkout인지 git에 물어(`imports/checkouts.ts`의 `Checkouts.projectCheckout`) 실제 경로와 거기 checkout된 브랜치를 적는다. 프로젝트 폴더 자신이면 둘 다 null로 적고, 그 밖의 폴더면 `SessionFolderRejected`로 실패한다
+- `SessionFolderRejected` — path를 가진 Schema.TaggedError. 새 대화가 돌겠다고 한 폴더가 프로젝트 저장소의 checkout이 아닐 때 `create`가 낸다
+- `sessionFolder(session)` (`contracts.ts`) — 대화의 run이 도는 폴더가 프로젝트 폴더와 다를 때 그 폴더, 아니면 null. 옮겨 온 대화(`importedFrom`이 있는 것)는 늘 null이다. 그 `worktreePath`는 다른 도구가 돌았던 곳의 기록일 뿐 이 앱이 확인한 폴더가 아니다
+- `projectUnder(project, session)` (`contracts.ts`) — 대화의 run이 보는 프로젝트. 대화에 권한 모드가 있으면 그 모드로, `sessionFolder`가 있으면 `root`를 그 폴더로 바꾼다. 폴더가 디스크에 있는지는 보지 않는다
+- `runFolder(projectRoot, session)` / `projectForRun(project, session)` (`run-project.ts`) — run이 지금 도는 폴더와 그 폴더를 `root`로 한 프로젝트. 대화의 폴더가 디스크에서 사라졌으면 프로젝트 폴더를 준다. `FileSystem`이 필요하다. 채팅 run, 재시작 뒤 자식의 binding, 보드 시작, 카드·검증자·충돌 해결자, CLI의 되돌리기가 쓴다
 - `Sessions.createImported(projectId, title, createdAt, transcript, origin)` — 다른 도구 transcript에서 옮긴 대화를 원래 시작 시각으로 INSERT하고, 같은 transaction에서 transcript 매핑(`imported_sessions`)을 쓴다 (프로젝트 확인 없음)
 - `Sessions.recordOrigin(id, origin)` — worktree_path·branch를 coalesce로 비어 있을 때만 채움
 - `Sessions.list(projectId, archived = false)` — created_at DESC, id 순; archived=true면 보관된 것만. 하위 에이전트 세션(`parent_session_id`가 있는 행)은 목록에 넣지 않는다
@@ -43,6 +47,8 @@
 - `setArchived`는 메시지·메모리·검색을 건드리지 않고 archived_at만 바꾼다; 보관된 세션도 메모리의 일부로 남는다.
 - `list`는 archived 여부로 서로 배타적인 집합을 돌려준다: 기본은 보관 안 된 것만, archived=true면 보관된 것만.
 - `create`는 `projects.get`으로 프로젝트 등록 여부를 먼저 확인한다; `createImported`는 확인하지 않는다.
+- `create`가 받는 `worktreePath`는 git이 정한다. 그 폴더와 프로젝트 폴더가 같은 저장소 공통 폴더(`git rev-parse --git-common-dir`)를 답하고, 그 폴더가 그 checkout 안에서 프로젝트가 놓인 자리(`--show-prefix`가 같음)일 때만 받는다. 이름이나 경로 모양으로 맞추지 않는다.
+- 대화의 폴더가 사라져도 run은 실패하지 않고 프로젝트 폴더에서 돈다(`runFolder`). 에디터가 thread의 worktree를 지워도 대화는 남기 때문이다.
 - 세션 id는 `SecureRandom.uuidV4`로 만들고 시각은 `Clock.currentTimeMillis`에서 ISO 문자열로 만든다 (`Date.now` 직접 사용 없음).
 - `contracts.ts`는 브라우저 번들이 쓰므로 서버 코드를 import하지 않는다.
 - 알림을 전했는지는 대화에서 읽는다(docs/decisions.md "알림은 대화에 한 번 넣고, 모델이 답하면 전한 것으로 적는다"). 알림을 전하는 메시지가 그 알림의 id를 가진다(`StoredUserMessage.toldNotifications`). 알림 행에는 어느 run이 가져갔는지를 적지 않는다. run이 가진 대화에 id가 있는 알림은 다시 넣지 않으므로 같은 알림이 두 번 들어가지 않는다.
