@@ -619,8 +619,8 @@ const commandTexts = {
   chat: { description: msg`Goal 모드에서 나와 Chat 모드로 돌아갑니다.`, hint: null },
   compact: { description: msg`모델이 읽는 대화를 줄입니다. 기억은 지우지 않습니다.`, hint: null },
   board: {
-    description: msg`Goal 보드를 보거나 카드를 보류, 승인, 이동, 추가, 취소합니다. 모델을 부르지 않습니다.`,
-    hint: msg`show, hold, release, requeue, approve, move, add, cancel`,
+    description: msg`Goal 보드를 보고 카드, 판단, 보드를 고칩니다. 모델을 부르지 않습니다.`,
+    hint: msg`show, add, edit, move, hold, approve, cancel, answer, close… (낱말 없이 보내면 전체 목록)`,
   },
 } as const satisfies Record<
   string,

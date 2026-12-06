@@ -24,10 +24,12 @@ import { openPage, sessionScopedResponder } from "../support/chat-client.ts";
 import { fakeServer, lines } from "../support/fake-mcp.ts";
 import { selectTestModel, turnGate } from "../support/provider.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
+import { DecisionKind, DecisionOccasion, HumanDecisions } from "../../src/kanban/human-decision.ts";
 import { git } from "../../src/testing/kanban.ts";
+import { BoardAuthor } from "../../src/workflow/card.ts";
 import { Workflows } from "../../src/workflow/workflow.ts";
 import { appFetch } from "./app-fetch.ts";
-import { current, sdk, until } from "./agent-env.ts";
+import { current, freshProject, goalWithCards, idleKanbanBoard, sdk, until } from "./agent-env.ts";
 import { path } from "../../src/runtime/synchronous-path.ts";
 import { isTruthy } from "../../src/truthy.ts";
 
@@ -1283,6 +1285,244 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
           node.kind === "user" && node.text.startsWith("/board") ? [node.text] : [],
         ),
       ).toEqual([]);
+    }),
+  );
+
+  it.effect("/board edits cards, sends one to another conversation's Plan, orders and closes", () =>
+    Effect.gen(function* () {
+      const { project, sessionId: otherId } = yield* freshProject();
+      const { agent, prompt, text } = yield* editor();
+      const { sessionId } = yield* sdk(() =>
+        agent.request(acp.methods.agent.session.new, { cwd: project.root, mcpServers: [] }),
+      );
+      yield* goalWithCards(sessionId);
+      yield* goalWithCards(otherId);
+      const other = otherId.slice(0, 8);
+      const reply = (line: string) =>
+        Effect.gen(function* () {
+          const before = text().length;
+          yield* prompt(sessionId, line);
+          return text().slice(before);
+        });
+      const cardsOf = (id: string) =>
+        Effect.map(
+          current(Effect.flatMap(Workflows, (workflows) => workflows.get(id))),
+          (state) => state.plan?.steps ?? [],
+        );
+
+      // The title on the first line, the description below; criteria one a line; what it waits for.
+      expect(yield* reply("/board edit a Build the form\nWith a password field")).toContain(
+        "#1 「Card a」 카드를 고쳤습니다.",
+      );
+      expect(yield* reply("/board criteria #1\n- The form renders\n- Errors show")).toContain(
+        "#1 「Build the form」 카드를 고쳤습니다.",
+      );
+      expect(yield* reply("/board depends c #1")).toContain("#3 「Card c」 카드를 고쳤습니다.");
+      expect(
+        (yield* cardsOf(sessionId)).map(
+          ({ id, title, description, acceptanceCriteria, dependsOn }) => ({
+            id,
+            title,
+            description,
+            acceptanceCriteria,
+            dependsOn,
+          }),
+        ),
+      ).toEqual([
+        {
+          id: "a",
+          title: "Build the form",
+          description: "With a password field",
+          acceptanceCriteria: ["The form renders", "Errors show"],
+          dependsOn: [],
+        },
+        {
+          id: "b",
+          title: "Card b",
+          description: "Do b",
+          acceptanceCriteria: ["b works"],
+          dependsOn: [],
+        },
+        {
+          id: "c",
+          title: "Card c",
+          description: "Do c",
+          acceptanceCriteria: ["c works"],
+          dependsOn: ["a"],
+        },
+      ]);
+      const shown = yield* reply("/board show #1");
+      expect(shown).toContain("With a password field");
+      expect(shown).toContain("- Errors show");
+      expect(yield* reply("/board show #3")).toContain("- #1 「Build the form」");
+      expect(yield* reply("/board edit a")).toContain("이렇게 씁니다");
+
+      // The project's open Plans, with the start of each conversation's id to name it by.
+      const goals = yield* reply("/board goals");
+      expect(goals).toContain(`(\`${sessionId.slice(0, 8)}\`)`);
+      expect(goals).toContain(`(\`${other}\`)`);
+      expect(goals).toContain("이 대화");
+
+      // A card another card waits for stays; one nobody waits for goes to the other Plan's end.
+      expect(yield* reply(`/board transfer a ${other}`)).toContain(
+        "다른 카드가 이 카드를 기다리고 있어",
+      );
+      expect(yield* reply(`/board transfer b ${other}`)).toContain(
+        `#2 「Card b」 카드를 \`${other}\` 대화의 Plan 끝으로 옮겼습니다.`,
+      );
+      expect((yield* cardsOf(sessionId)).map(({ id }) => id)).toEqual(["a", "c"]);
+      expect((yield* cardsOf(otherId)).map(({ title }) => title)).toEqual([
+        "Card a",
+        "Card b",
+        "Card c",
+        "Card b",
+      ]);
+      expect(yield* reply("/board transfer c nowhere")).toContain(
+        "`nowhere`에 맞는 다른 대화의 Goal이 없습니다",
+      );
+
+      // This Goal goes in front of the other in the project's order, then last.
+      expect(yield* reply(`/board order ${other}`)).toContain(
+        `이 Goal을 \`${other}\` 대화의 Goal 앞으로 옮겼습니다.`,
+      );
+      expect(yield* reply("/board goals")).toContain(`1. `);
+      expect(
+        (yield* reply("/board goals")).split("\n").find((line) => line.startsWith("1. ")),
+      ).toContain(sessionId.slice(0, 8));
+      expect(yield* reply("/board order last")).toContain("이 Goal을 맨 뒤로 옮겼습니다.");
+      expect(
+        (yield* reply("/board goals")).split("\n").find((line) => line.startsWith("1. ")),
+      ).toContain(other);
+
+      // A card an agent works on keeps its text; the change waits as a request for the planner.
+      yield* current(
+        Effect.flatMap(Workflows, (workflows) =>
+          workflows.transitionCard(
+            sessionId,
+            { cardId: "a", from: "ready", to: "in_progress", detail: "an agent took it" },
+            BoardAuthor.cases.Orchestrator.make({ runId: "run-board-test" }),
+          ),
+        ),
+      );
+      expect(yield* reply("/board edit a Build the whole form")).toContain(
+        "#1 「Build the form」 카드는 에이전트가 일하고 있어 수정 요청을 남겼습니다.",
+      );
+      expect((yield* cardsOf(sessionId))[0]?.title).toBe("Build the form");
+
+      expect(yield* reply("/board close")).toContain("Plan을 닫았습니다.");
+      expect(
+        (yield* current(Effect.flatMap(Workflows, (workflows) => workflows.get(sessionId)))).plan
+          ?.status,
+      ).toBe("closed");
+      expect(yield* reply("/board edit c Later")).toContain("끝난 Plan은 바꿀 수 없습니다.");
+    }),
+  );
+
+  it.effect("/board answers a card's decision and sends the board's own commands", () =>
+    Effect.gen(function* () {
+      const { project, sessionId: otherId } = yield* freshProject();
+      /** What the bridge posted to the app, by path. */
+      const posted: Array<{ readonly path: string; readonly body: string }> = [];
+      const recorded =
+        (fetcher: typeof fetch): typeof fetch =>
+        (input, init) => {
+          const request = new Request(input, init);
+          const kept =
+            request.method === "POST"
+              ? request
+                  .clone()
+                  .text()
+                  .then((body) => {
+                    posted.push({ path: new URL(request.url).pathname, body });
+                  })
+              : Promise.resolve();
+          return kept.then(() => fetcher(request));
+        };
+      const { agent, prompt, text } = yield* editor("allow", false, recorded);
+      const { sessionId } = yield* sdk(() =>
+        agent.request(acp.methods.agent.session.new, { cwd: project.root, mcpServers: [] }),
+      );
+      const goalInstanceId = yield* goalWithCards(sessionId);
+      const otherGoal = yield* goalWithCards(otherId);
+      const other = otherId.slice(0, 8);
+      const reply = (line: string) =>
+        Effect.gen(function* () {
+          const before = text().length;
+          yield* prompt(sessionId, line);
+          return text().slice(before);
+        });
+
+      // The orchestrator gave up on card `a` after three attempts and asks the user.
+      const asked = yield* current(
+        Effect.flatMap(HumanDecisions, (decisions) =>
+          decisions.request({
+            sessionId,
+            goalInstanceId,
+            cardId: "a",
+            occasion: DecisionOccasion.RetryExhausted({ attemptNo: 3 }),
+            kind: DecisionKind.cases.RetryExhausted.make({ attempts: 3 }),
+            author: BoardAuthor.cases.Orchestrator.make({ runId: "run-board-test" }),
+          }),
+        ),
+      );
+      const shown = yield* reply("/board show");
+      expect(shown).toContain("판단을 기다리는 것");
+      expect(shown).toContain(
+        "- #1 「Card a」: **시도를 모두 실패** 3번 시도했지만 끝내지 못했습니다. 답: `requeue` 다시 대기열에 넣기, `stop` 멈춤",
+      );
+      expect(yield* reply("/board answer #1 later")).toContain(
+        "고를 수 있는 답: `requeue`, `stop`",
+      );
+      expect(yield* reply("/board answer b stop")).toContain("`b`에 열린 판단이 없습니다.");
+      expect(yield* reply("/board answer a requeue")).toContain(
+        "#1 「Card a」 카드의 판단에 `requeue`라고 답했습니다. 지금 준비 열에 있습니다.",
+      );
+
+      // Without a running board, the commands that need one say so.
+      expect(yield* reply("/board restart")).toContain("칸반으로 실행 중일 때만");
+      expect(yield* reply("/board retarget")).toContain("칸반으로 실행 중일 때만");
+      expect(yield* reply("/board start")).toContain("승인한 Plan이 실행 중일 때만");
+      expect(yield* reply(`/board wait ${other}`)).toContain("칸반으로 실행 중일 때만");
+      expect(yield* reply("/board recheck")).toContain("판정 없이 끝난 결과를 다시 검증합니다.");
+
+      // The requests are the page's: one answer, for the facts the user saw, and each command.
+      const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
+      const answers = posted.filter(({ path }) => path.includes("/decisions/"));
+      expect(answers.map(({ path }) => path)).toEqual([
+        `/api/sessions/${sessionId}/decisions/${asked.requestId}`,
+      ]);
+      expect(yield* decodeJson(answers[0]?.body ?? "")).toEqual({
+        goalInstanceId,
+        cardId: "a",
+        factsSeq: asked.factsSeq,
+        answer: { _tag: "RetryExhausted", choice: "requeue" },
+      });
+      expect(
+        yield* Effect.forEach(
+          posted.filter(({ path }) => path === `/api/sessions/${sessionId}/kanban`),
+          ({ body }) => decodeJson(body),
+        ),
+      ).toEqual([
+        { _tag: "RestartLoop" },
+        { _tag: "Retarget" },
+        { _tag: "Start" },
+        { _tag: "RecheckOutcomes" },
+      ]);
+
+      // On a running board: a held card, another Goal to wait for, a target it cannot move.
+      yield* idleKanbanBoard({ goalInstanceId, projectRoot: project.root });
+      yield* idleKanbanBoard({ goalInstanceId: otherGoal, projectRoot: project.root });
+      expect(yield* reply("/board hold b")).toContain("#2 「Card b」 카드를 보류했습니다.");
+      expect(yield* reply(`/board wait ${other}`)).toContain(
+        `이 Goal은 이제 \`${other}\` 대화의 Goal이 merge된 뒤에 카드를 시작합니다.`,
+      );
+      expect(yield* reply("/board show")).toContain(`먼저 merge될 Goal을 기다립니다: \`${other}\``);
+      expect(yield* reply("/board goals")).toContain("먼저 merge되기를 기다림");
+      expect(yield* reply(`/board unwait ${otherId}`)).toContain(
+        `이 Goal은 더는 \`${other}\` 대화의 Goal을 기다리지 않습니다.`,
+      );
+      expect(yield* reply("/board show")).not.toContain("먼저 merge될 Goal을 기다립니다");
+      expect(yield* reply("/board retarget")).toContain("하나씩 실행하는 보드라서");
     }),
   );
 

@@ -6946,3 +6946,15 @@
 - 거절 code: 400 `invalid_callback_url`(주소가 아님, 그 로그인의 redirect 주소가 아님, code도 error도 없음), 400 `callback_state_mismatch`, 409 `login_not_pending`(시작한 로그인이 없거나 콜백 없이 취소되거나 시간이 지남), 409 `login_already_completed`, 502 `login_denied`(주소에 제공자의 오류가 있음. allowlist에 있는 OAuth 오류 code만 `reason`에 싣는다), 502 `account_login_failed`(code 교환이나 저장, 계정 게시 실패).
 - 붙여 넣은 주소, code, state, 토큰은 답, 오류, 로그에 남기지 않는다.
 - 남은 것: 로그인은 시작한 뒤 2분이 지나면 끝난다(수신기와 같은 시간). 다른 기기에서 로그인하고 주소를 옮겨 붙이기에는 빠듯할 수 있다. fork 화면으로 해 보고 정한다.
+
+## 보드 편집 도구가 웹 보드의 일을 모두 한다 (2026-12-07)
+
+- 계기: 위 "t3code 보드 패널(4단계)의 동작을 정한다"의 6(보드 편집은 화면 대신 도구로)에서 처음 낸 `/board`와 엔진 MCP 창구는 카드의 일곱 가지(보류, 풀기, 다시 대기열, 승인, 취소, 옮기기, 더하기)만 했다. 엔진 웹 보드에는 카드 고치기와 실행 중인 카드의 변경 요청, 다른 대화로 옮기기, Plan 닫기, 판단 답, 칸반으로 전환, 루프 다시 돌리기, 결과 다시 검증, 대상 브랜치 바꾸기, Goal 사이의 기다림, 프로젝트의 Goal 순서가 더 있었다. 웹 화면 없이 이것들에 닿을 길이 없었다.
+- 결정: 웹 보드가 하는 일을 모두 `goal-board`에 한 번씩 두고, `/board`와 MCP 창구가 같이 쓴다. 엔진 API는 바꾸지 않는다. 모두 웹 보드와 같은 요청(`BoardEdit`, `BoardIntent`, `KanbanCommand`, 판단 답, 프로젝트의 `MoveGoal`)이라 카드 열의 규칙과 변경 알림은 앱의 핸들러에 그대로 남는다.
+- `/board` 낱말: 보기(`show [카드]`, `goals`), 카드(`add`, `edit`, `criteria`, `depends`, `move`, `hold`, `release`, `requeue`, `approve`, `cancel`, `transfer`), 판단(`answer`), Plan과 보드(`close`, `start`, `restart`, `recheck`, `retarget`, `wait`, `unwait`, `order`). 도움말은 이 네 묶음으로 보인다.
+- MCP: `change_goal_board`의 `change`에 `edit`, `transfer`, `close`, `start`, `restart`, `recheck`, `retarget`, `wait`, `unwait`, `order`를 더하고, 판단 답은 도구 `answer_goal_decision`으로 따로 둔다. 판단은 묻는 것, 사실, 고를 답이 종류마다 달라 한 도구의 설명에 따로 적는 편이 모델이 덜 틀린다. `read_goal_board`는 열린 판단(`_tag` 없이 `kind`와 `facts`), 칸반 보드의 상태(`running`), 카드의 완료 조건과 계약을 더 보인다. `list_goals`는 Goal 순서(`order`)를 더 보인다.
+- 고치기는 늘 `EditCard`로 보낸다. 에이전트가 일하는 카드의 변경은 앱이 요청으로 남기므로(웹 보드의 `ChangeRequest`와 같은 결과) 도구가 카드 상태를 다시 판단하지 않는다.
+- 다른 대화의 Goal은 대화 id로 가리키고, 그 id로 시작하는 네 글자 이상의 글도 받는다(맞는 대화가 하나일 때만). t3code에서 쓰는 사람은 엔진의 대화 id를 모르므로 `/board goals`가 id 앞 여덟 글자를 보인다. 제목으로 가리키는 것은 버렸다. 제목은 겹치거나 없을 수 있다.
+- 판단 답은 그 판단이 받는 답인지 먼저 확인하고(`choice_invalid`와 고를 답), 방금 읽은 사실(`factsSeq`)에 답한다. 그사이 사실이 바뀌면 앱이 `facts_changed`로 거절한다.
+- 남긴 것: `/board`는 카드 계약의 나머지(경계, 위험, 필요한 근거, 사람 판단)를 고치지 않는다. 입력창의 낱말이 너무 늘어 MCP의 `edit`에만 두었다. 카드의 작업 폴더와 브랜치 보기, 보호 브랜치와 프로젝트 순서(설정 화면의 것)는 보드 편집이 아니라서 이번에 넣지 않았다.
+- 버린 안: 판단 답을 `change_goal_board`의 한 가지로 두기. 거절 코드와 고를 답이 카드 변경과 섞이고, 설명이 한 도구에 몰린다. `wait`·`unwait` 대신 기다릴 Goal 목록 전체를 받기. 웹 보드의 스위치처럼 하나씩 켜고 끄는 편이 사람이 쓰기 쉽고, 모델이 목록을 다시 쓰다 다른 Goal을 빠뜨리지 않는다.

@@ -173,11 +173,11 @@ Zed 예시(`settings.json`):
 - 에디터에서 연 폴더가 앱에 등록된 프로젝트여야 합니다.
 - 대화는 앱의 대화 목록에도 보이고, 기억, 승인, 취소가 앱과 같습니다. 승인은 에디터의 권한 질문으로 뜹니다.
 - 테스트는 `tests/acp-agent.test.ts`(SDK 클라이언트 ↔ 다리 ↔ 앱 핸들러를 한 프로세스에서 연결).
-- 입력창에서 `/board`를 보내면 대화의 Goal 보드를 모델 없이 보고 고칩니다(`show`, `hold`, `release`, `requeue`, `approve`, `move`, `add`, `cancel`). `/board`만 보내면 쓰는 법이 나옵니다.
+- 입력창에서 `/board`를 보내면 대화의 Goal 보드를 모델 없이 보고 고칩니다. 엔진 웹 보드가 하는 일을 모두 합니다: 보기(`show`, `goals`), 카드(`add`, `edit`, `criteria`, `depends`, `move`, `hold`, `release`, `requeue`, `approve`, `cancel`, `transfer`), 판단(`answer`), Plan과 보드(`close`, `start`, `restart`, `recheck`, `retarget`, `wait`, `unwait`, `order`). `/board`만 보내면 쓰는 법이 나옵니다.
 
 ## 다른 에이전트에서 쓰기 (MCP)
 
-앱은 Goal, 보드, 기억을 로컬 MCP 서버로도 내놓습니다. t3code의 Claude·Codex thread나 Claude Code 같은 MCP 클라이언트가 보드를 읽고 고칩니다. 도구는 `list_goals`, `read_goal_board`, `change_goal_board`, `find_memory`입니다(`src/engine-mcp/README.md`).
+앱은 Goal, 보드, 기억을 로컬 MCP 서버로도 내놓습니다. t3code의 Claude·Codex thread나 Claude Code 같은 MCP 클라이언트가 보드를 읽고 고칩니다. 도구는 `list_goals`, `read_goal_board`, `change_goal_board`, `answer_goal_decision`, `find_memory`입니다(`src/engine-mcp/README.md`).
 
 - 주소: `http://127.0.0.1:<앱 포트>/mcp`(기본 5173), streamable HTTP
 - 인증: 헤더 `Authorization: Bearer <토큰>`. 토큰은 앱이 시작할 때 저장소 폴더에 만드는 `mcp-token` 파일(기본 `~/.context-generactive-agent/mcp-token`, 소유자만 읽기)에 있습니다. loopback이 아닌 Host와 다른 사이트의 Origin은 거절합니다.

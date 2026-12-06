@@ -26,6 +26,12 @@ export const DecisionAnswer = Schema.TaggedUnion({
 });
 export type DecisionAnswer = typeof DecisionAnswer.Type;
 
+/**
+ * The card id of Goal-level requests. They are about the Goal's merge into the user's branch, not
+ * a card, so they move no card. A worktree card id cannot start with `@`.
+ */
+export const goalDecisionCardId = "@goal";
+
 /** Why a wait ended without an answer. A close is never an answer, and never a refusal. */
 export const DecisionCloseReason = Schema.Literals([
   "orchestrator_cancelled",

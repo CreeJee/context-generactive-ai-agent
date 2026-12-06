@@ -1,9 +1,12 @@
 import { Effect, Function as EffectFunction, Result, Schema } from "effect";
+import type { DecisionAnswerInput } from "../api/app-api/sessions.ts";
+import { HumanDecisionRequest, KanbanScheduleView, KanbanStarted } from "../kanban/contracts.ts";
 import { type EditorMcpServer, EditorMcpServerView } from "../mcp/contracts.ts";
 import { PermissionMode } from "../projects/contracts.ts";
 import { ApprovalRequester } from "../approvals/relayed-state.ts";
+import { LoopHealth } from "../runtime/loop-health.ts";
 import type { UserMessageDelivery } from "../sessions/message-delivery.ts";
-import { CardStatus } from "../workflow/card.ts";
+import { CardRisk, CardStatus } from "../workflow/card.ts";
 import { type BoardEdit, type BoardIntent, PlanStatus } from "../workflow/contracts.ts";
 
 /** Where the running app is, unless `CONTEXT_AGENT_URL` says otherwise. */
@@ -102,8 +105,9 @@ const QueueSummary = Schema.Struct({
 });
 const CompactSummary = Schema.Struct({ tokensBefore: Schema.Finite, tokensAfter: Schema.Finite });
 /**
- * The conversation's Plan as a board: its cards in Plan order, each with its column and whether a
- * hold or a pending approval keeps it from running. Null `plan` before the Goal has one.
+ * The conversation's Plan as a board: its cards in Plan order, each with its column, its contract
+ * and whether a hold or a pending approval keeps it from running. Null `plan` before the Goal has
+ * one.
  */
 const BoardSummary = Schema.Struct({
   plan: Schema.NullOr(
@@ -117,6 +121,11 @@ const BoardSummary = Schema.Struct({
         description: Schema.String,
         status: CardStatus,
         dependsOn: Schema.Array(Schema.String),
+        acceptanceCriteria: Schema.Array(Schema.String),
+        boundaries: Schema.optionalKey(Schema.Array(Schema.String)),
+        risk: Schema.optionalKey(CardRisk),
+        requiredEvidence: Schema.optionalKey(Schema.Array(Schema.String)),
+        humanDecision: Schema.optionalKey(Schema.String),
         hold: Schema.optionalKey(Schema.Struct({ at: Schema.String })),
         approval: Schema.optionalKey(Schema.Struct({ at: Schema.String })),
       }),
@@ -134,11 +143,27 @@ const ProjectBoardSummary = Schema.Struct({
   plan: Schema.Struct({ version: Schema.Int, status: PlanStatus, summary: Schema.String }),
   counts: Schema.Record(CardStatus, Schema.Finite),
   kanbanActive: Schema.Boolean,
+  /** The conversation's place among the project's Goals, from 0: the order boards take turns in. */
+  rank: Schema.Finite,
   awaitingApproval: Schema.Array(Schema.Struct({ cardId: Schema.String, title: Schema.String })),
 });
 export type ProjectBoardSummary = typeof ProjectBoardSummary.Type;
-/** Whether the conversation's Goal runs as a kanban board, whose loop assigns the cards. */
-const KanbanSummary = Schema.Struct({ active: Schema.Boolean });
+/**
+ * Whether the conversation's Goal runs as a kanban board, whose loop assigns the cards, and while
+ * it does, how its loop stands, which outcomes wait for a new check and how the project schedules
+ * the Goal.
+ */
+const KanbanSummary = Schema.Union([
+  Schema.Struct({ active: Schema.Literal(false) }),
+  Schema.Struct({
+    active: Schema.Literal(true),
+    loop: LoopHealth,
+    goalPaused: Schema.Boolean,
+    unjudgedOutcomes: Schema.Array(Schema.Struct({ outcomeId: Schema.String })),
+    schedule: Schema.NullOr(KanbanScheduleView),
+  }),
+]);
+export type KanbanSummary = typeof KanbanSummary.Type;
 /** A board change saved (`Applied`), or stored as a request for an executing card (`Requested`). */
 const BoardChangeAnswer = Schema.Struct({ _tag: Schema.Literals(["Applied", "Requested"]) });
 /** A change of a conversation's mode (`Move`) or of its Goal's run (`Control`). */
@@ -460,14 +485,84 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
       ),
 
     /**
-     * Carries out what a person means by dragging a card: hold, release, requeue, approve, reorder
-     * or cancel it. The app decides the card's column and refuses what the card's state does not fit.
+     * Carries out what a person means by dragging a card: hold, release, requeue, approve, reorder,
+     * cancel it or move it to another conversation's Plan. The app decides the card's column and
+     * refuses what the card's state does not fit.
      */
     boardIntent: (sessionId: string, intent: BoardIntent) =>
       request(
         BoardChangeAnswer,
         `/api/sessions/${encodeURIComponent(sessionId)}/kanban`,
         post(JSON.stringify(intent)),
+      ),
+
+    /** Runs the executing Plan as a kanban board; refused before the Plan is approved. */
+    startKanban: (sessionId: string) =>
+      request(
+        KanbanStarted,
+        `/api/sessions/${encodeURIComponent(sessionId)}/kanban`,
+        post(JSON.stringify({ _tag: "Start" })),
+      ),
+
+    /** Runs the board's loop again after it stopped on exhausted retries or a defect. */
+    restartKanbanLoop: (sessionId: string) =>
+      request(
+        Schema.Struct({ restarted: Schema.Literal(true) }),
+        `/api/sessions/${encodeURIComponent(sessionId)}/kanban`,
+        post(JSON.stringify({ _tag: "RestartLoop" })),
+      ),
+
+    /** Checks again the outcomes whose last check ended without a verdict. */
+    recheckOutcomes: (sessionId: string) =>
+      request(
+        Schema.Struct({ rechecked: Schema.Literal(true) }),
+        `/api/sessions/${encodeURIComponent(sessionId)}/kanban`,
+        post(JSON.stringify({ _tag: "RecheckOutcomes" })),
+      ),
+
+    /** The project's Goals (by Goal instance) this Goal waits for to merge; empty lifts the wait. */
+    setGoalDependencies: (sessionId: string, dependsOn: ReadonlyArray<string>) =>
+      request(
+        Schema.Struct({ dependsOn: Schema.Array(Schema.String) }),
+        `/api/sessions/${encodeURIComponent(sessionId)}/kanban`,
+        post(JSON.stringify({ _tag: "SetDependencies", dependsOn })),
+      ),
+
+    /**
+     * Makes the branch checked out in the project now the Goal's target; refused once the Goal has
+     * work of its own.
+     */
+    retargetKanban: (sessionId: string) =>
+      request(
+        Schema.Struct({ targetBranch: Schema.String, goalHead: Schema.String }),
+        `/api/sessions/${encodeURIComponent(sessionId)}/kanban`,
+        post(JSON.stringify({ _tag: "Retarget" })),
+      ),
+
+    /** The board's cards and its Goal waiting for a person's decision. */
+    decisions: (sessionId: string) =>
+      request(
+        Schema.Array(HumanDecisionRequest),
+        `/api/sessions/${encodeURIComponent(sessionId)}/decisions`,
+      ),
+
+    /** A person's answer to one decision, for the facts they saw; the card moves as it says. */
+    answerDecision: (sessionId: string, requestId: string, answer: DecisionAnswerInput) =>
+      request(
+        HumanDecisionRequest,
+        `/api/sessions/${encodeURIComponent(sessionId)}/decisions/${encodeURIComponent(requestId)}`,
+        post(JSON.stringify(answer)),
+      ),
+
+    /**
+     * Puts the conversation's Goal in front of `before`'s among the project's Goals, or last; the
+     * project's boards take free slots in that order.
+     */
+    moveGoal: (projectId: string, sessionId: string, before: string | null) =>
+      request(
+        Schema.Struct({ goalOrder: Schema.Array(Schema.String) }),
+        `/api/projects/${encodeURIComponent(projectId)}/kanban`,
+        post(JSON.stringify({ _tag: "MoveGoal", sessionId, before })),
       ),
 
     /** Shortens what the model reads of the conversation; nothing is deleted from memory. */

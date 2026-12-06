@@ -3,12 +3,24 @@ import { Effect, FileSystem, Schema } from "effect";
 import { expect } from "vite-plus/test";
 import { createAppApi } from "../../src/acp/app-api.ts";
 import { makeEngineMcpHandler } from "../../src/engine-mcp/server.ts";
+import type { JsonValue } from "../../src/json.ts";
+import { DecisionKind, DecisionOccasion, HumanDecisions } from "../../src/kanban/human-decision.ts";
 import { connectClient } from "../../src/mcp/client.ts";
 import { path } from "../../src/runtime/synchronous-path.ts";
+import { Sessions } from "../../src/sessions/sessions.ts";
 import { card, goalInput } from "../../src/testing/kanban.ts";
+import { BoardAuthor } from "../../src/workflow/card.ts";
 import { Workflows } from "../../src/workflow/workflow.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
-import { current, encodeJson, freshSession, sdk } from "./agent-env.ts";
+import {
+  current,
+  encodeJson,
+  freshProject,
+  freshSession,
+  goalWithCards,
+  idleKanbanBoard,
+  sdk,
+} from "./agent-env.ts";
 import { appFetch } from "./app-fetch.ts";
 
 const url = "http://127.0.0.1:5173/mcp";
@@ -80,11 +92,27 @@ const connected = (handle: (request: Request) => Promise<Response>, token: strin
 
 const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 
+/** The cards' titles of a read board, in order. */
+const cardTitles = Schema.decodeUnknownEffect(
+  Schema.Struct({ cards: Schema.Array(Schema.Struct({ title: Schema.String })) }),
+);
+
+/** Each listed Goal's place in its project's Goal order, by conversation. */
+const goalOrders = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    projects: Schema.Array(
+      Schema.Struct({
+        goals: Schema.Array(Schema.Struct({ conversation: Schema.String, order: Schema.Finite })),
+      }),
+    ),
+  }),
+);
+
 /** A tool's answer: whether it refused, and the JSON it answered. */
 const called = Effect.fnUntraced(function* (
   client: Client,
   name: string,
-  args: Record<string, string | number | Record<string, string>>,
+  args: { readonly [argument: string]: JsonValue },
 ) {
   const result = yield* sdk(() => client.callTool({ name, arguments: args }));
   const text = result.content.flatMap((block) => (block.type === "text" ? [block.text] : []));
@@ -145,6 +173,7 @@ testAgent()("engine MCP endpoint", (it) => {
         "list_goals",
         "read_goal_board",
         "change_goal_board",
+        "answer_goal_decision",
         "find_memory",
       ]);
       // Clients read the arguments as an object of JSON Schema; the change is one of its shapes.
@@ -234,5 +263,219 @@ testAgent()("engine MCP endpoint", (it) => {
       expect(memory.refused).toBe(false);
       expect(memory.value).toHaveProperty("matches");
     }),
+  );
+
+  it.effect(
+    "change_goal_board edits a card, transfers one, orders the Goal and closes the Plan",
+    () =>
+      Effect.gen(function* () {
+        const { project, sessionId: otherId } = yield* freshProject();
+        const sessionId = yield* current(
+          Effect.map(
+            Effect.flatMap(Sessions, (sessions) => sessions.create(project.id)),
+            ({ id }) => id,
+          ),
+        );
+        yield* goalWithCards(sessionId);
+        yield* goalWithCards(otherId);
+        const { handle, token } = yield* endpoint;
+        const client = yield* connected(handle, token);
+        const change = (changed: { readonly [field: string]: JsonValue }) =>
+          called(client, "change_goal_board", { conversation: sessionId, change: changed });
+
+        // Only the fields given change; card names resolve to ids; null clears a contract field.
+        const edited = yield* change({
+          action: "edit",
+          card: "#3",
+          title: " Write the docs ",
+          acceptanceCriteria: ["The docs build"],
+          dependsOn: ["#1", "b"],
+          risk: "high",
+        });
+        expect(edited.value).toMatchObject({
+          changed: "edit",
+          requested: false,
+          now: {
+            id: "c",
+            title: "Write the docs",
+            description: "Do c",
+            acceptanceCriteria: ["The docs build"],
+            dependsOn: ["a", "b"],
+            risk: "high",
+          },
+        });
+        expect((yield* change({ action: "edit", card: "c", risk: null })).value).toMatchObject({
+          now: expect.not.objectContaining({ risk: expect.anything() }),
+        });
+        expect(yield* change({ action: "edit", card: "c" })).toEqual({
+          refused: true,
+          value: { error: "nothing_to_change" },
+        });
+        expect((yield* change({ action: "edit", card: "c", dependsOn: ["#7"] })).value).toEqual({
+          error: "card_not_found",
+          card: "#7",
+        });
+
+        // A card nobody waits for goes to the end of another conversation's Plan of the project.
+        expect((yield* change({ action: "transfer", card: "a", to: otherId })).value).toEqual({
+          error: "card_has_dependents",
+        });
+        const transferred = yield* change({
+          action: "transfer",
+          card: "c",
+          to: otherId.slice(0, 6),
+        });
+        expect(transferred.value).toMatchObject({
+          changed: "transfer",
+          card: { id: "c" },
+          now: null,
+          other: { conversation: otherId, title: null },
+        });
+        const otherBoard = yield* called(client, "read_goal_board", { conversation: otherId });
+        expect((yield* cardTitles(otherBoard.value)).cards.map(({ title }) => title)).toEqual([
+          "Card a",
+          "Card b",
+          "Card c",
+          "Write the docs",
+        ]);
+        expect((yield* change({ action: "transfer", card: "b", to: "nowhere" })).value).toEqual({
+          error: "conversation_not_found",
+          conversation: "nowhere",
+        });
+
+        // The Goal goes in front of the other in the project's order, then last.
+        const orderOf = Effect.gen(function* () {
+          const { value } = yield* called(client, "list_goals", { folder: project.root });
+          return Object.fromEntries(
+            (yield* goalOrders(value)).projects.flatMap(({ goals }) =>
+              goals.map(({ conversation, order }) => [conversation, order]),
+            ),
+          );
+        });
+        expect((yield* change({ action: "order", before: otherId })).value).toMatchObject({
+          changed: "order",
+          other: { conversation: otherId },
+        });
+        expect(yield* orderOf).toEqual({ [sessionId]: 1, [otherId]: 2 });
+        expect((yield* change({ action: "order", before: null })).value).toMatchObject({
+          other: null,
+        });
+        expect(yield* orderOf).toEqual({ [otherId]: 1, [sessionId]: 2 });
+
+        // The board's own commands: a Plan not approved yet has no board to start or to restart.
+        expect((yield* change({ action: "start" })).value).toEqual({ error: "plan_not_executing" });
+        expect((yield* change({ action: "restart" })).value).toEqual({ error: "not_kanban" });
+        expect((yield* change({ action: "retarget" })).value).toEqual({ error: "not_kanban" });
+        expect((yield* change({ action: "wait", goal: otherId })).value).toEqual({
+          error: "not_kanban",
+        });
+        expect((yield* change({ action: "recheck" })).value).toMatchObject({
+          changed: "recheck",
+          card: null,
+        });
+
+        expect((yield* change({ action: "close" })).value).toMatchObject({
+          changed: "close",
+          board: { plan: { status: "closed" } },
+        });
+        expect((yield* change({ action: "edit", card: "a", title: "Later" })).value).toEqual({
+          error: "plan_closed",
+        });
+      }),
+  );
+
+  it.effect(
+    "answer_goal_decision answers a card's decision; a running board waits for a Goal",
+    () =>
+      Effect.gen(function* () {
+        const { project, sessionId: otherId } = yield* freshProject();
+        const sessionId = yield* current(
+          Effect.map(
+            Effect.flatMap(Sessions, (sessions) => sessions.create(project.id)),
+            ({ id }) => id,
+          ),
+        );
+        const goalInstanceId = yield* goalWithCards(sessionId);
+        const otherGoal = yield* goalWithCards(otherId);
+        const asked = yield* current(
+          Effect.flatMap(HumanDecisions, (decisions) =>
+            decisions.request({
+              sessionId,
+              goalInstanceId,
+              cardId: "a",
+              occasion: DecisionOccasion.RetryExhausted({ attemptNo: 3 }),
+              kind: DecisionKind.cases.RetryExhausted.make({ attempts: 3 }),
+              author: BoardAuthor.cases.Orchestrator.make({ runId: "run-mcp-test" }),
+            }),
+          ),
+        );
+        const { handle, token } = yield* endpoint;
+        const client = yield* connected(handle, token);
+
+        // A decision reads as plain JSON: what it asks, its facts and the answers it takes.
+        const read = yield* called(client, "read_goal_board", { conversation: sessionId });
+        expect(read.value).toMatchObject({
+          running: null,
+          decisions: [
+            {
+              request: asked.requestId,
+              card: "a",
+              kind: "RetryExhausted",
+              facts: { attempts: 3 },
+              factsChanged: false,
+              choices: ["requeue", "stop"],
+            },
+          ],
+        });
+        expect(yield* encodeJson(read.value)).not.toContain("_tag");
+
+        const answer = (decision: string, choice: string) =>
+          called(client, "answer_goal_decision", { conversation: sessionId, decision, choice });
+        expect(yield* answer("a", "later")).toEqual({
+          refused: true,
+          value: { error: "choice_invalid", choices: ["requeue", "stop"] },
+        });
+        expect((yield* answer("goal", "create_pr")).value).toEqual({
+          error: "decision_not_found",
+          decision: "goal",
+        });
+        expect((yield* answer(asked.requestId, "requeue")).value).toMatchObject({
+          answered: "requeue",
+          decision: { request: asked.requestId, kind: "RetryExhausted" },
+          card: { id: "a", status: "human_decision" },
+          now: { id: "a", status: "ready" },
+          board: { decisions: [] },
+        });
+
+        // A board that runs as kanban: it holds a card and waits for another Goal of the project.
+        yield* idleKanbanBoard({ goalInstanceId, projectRoot: project.root });
+        yield* idleKanbanBoard({ goalInstanceId: otherGoal, projectRoot: project.root });
+        const change = (changed: { readonly [field: string]: JsonValue }) =>
+          called(client, "change_goal_board", { conversation: sessionId, change: changed });
+        expect((yield* change({ action: "hold", card: "b" })).value).toMatchObject({
+          now: { id: "b", held: true },
+        });
+        expect((yield* change({ action: "wait", goal: otherId.slice(0, 8) })).value).toMatchObject({
+          changed: "wait",
+          other: { conversation: otherId },
+          board: {
+            kanbanActive: true,
+            running: {
+              loopStopped: false,
+              targetBranch: null,
+              otherGoals: [{ conversation: otherId, waitedFor: true }],
+            },
+          },
+        });
+        expect((yield* change({ action: "unwait", goal: otherId })).value).toMatchObject({
+          board: { running: { otherGoals: [{ conversation: otherId, waitedFor: false }] } },
+        });
+        expect((yield* change({ action: "wait", goal: sessionId })).value).toEqual({
+          error: "conversation_not_found",
+          conversation: sessionId,
+        });
+        // The cards run in the project's own folder one at a time: there is no branch to move.
+        expect((yield* change({ action: "retarget" })).value).toEqual({ error: "not_worktree" });
+      }),
   );
 });
