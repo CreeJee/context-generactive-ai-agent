@@ -50,7 +50,11 @@ export {
   createOAuthAccountLoginManager,
   AccountLoginState,
 } from "./oauth/account-login.ts";
-export { OAuthHarnessError, OAuthKeychain } from "./oauth/validation-harness.ts";
+export {
+  CallbackLoginRefused,
+  OAuthHarnessError,
+  OAuthKeychain,
+} from "./oauth/validation-harness.ts";
 export { logDefect, logFailure } from "./runtime/logged-failures.ts";
 export { failedSpansLayer, workerFailedSpansLayer } from "./runtime/failed-spans.ts";
 export { ReportDiagnoser, ReportDiagnosisError } from "./report/diagnosis.ts";

@@ -20,10 +20,12 @@ memory-agent의 프로바이더/런 계층은 `OAuthProfiles`·`OAuthAccountLogi
 - `OAuthKeychain` — Context.Service. 레거시 `store`와 `profileStore(id)`(프로필별 keychain slot)를 제공한다
 - `OAuthHarnessError` (`fromCode("not_connected"|"cancelled"|"login_in_progress"...)`), `OAuthProfileIdRejected` — OAuth 하네스 오류와 프로필 id 거부 오류
 - `CredentialStore`, `StoredCredential` / `StoredCredentialSchema`, `createKeychainCredentialStore`, `LoginAttempt`, `OAuthConnectionStatus`, `SubscriptionClientFailure` — 자격 증명 저장소 계약과 로그인 시도·연결 상태 타입
+- `CallbackLoginAttempt` — `SubscriptionOAuthClient.startLogin`이 돌려주는 로그인. `LoginAttempt`에 `receiveCallback(callbackUrl)`을 더한다. 다른 기기의 브라우저가 끝난 localhost 주소를 손으로 붙여 넣어 로그인을 끝낸다
+- `CallbackLoginRefused` / `CallbackRefusal` — 붙여 넣은 주소가 로그인을 끝내지 못한 까닭(`InvalidUrl`, `StateMismatch`, `NotPending`, `AlreadyCompleted`, `ProviderDenied{providerCode}`, `LoginFailed`). 주소, code, state는 담지 않는다
 - `OAuthProfiles` — SQLite 기반 프로필 서비스. list/snapshot/committed/publish/select/remove/acquireRun/whileRemoving를 제공한다
 - `OAuthProfile`, `OAuthProfileRejected`(reason 리터럴 7종), `OAuthProfileStoreFailed`(operation: database|keychain) — 프로필 모델과 오류. `OAuthProfile` Schema는 `contracts.ts`에 있고 `accounts.ts`가 다시 내보낸다
 - `ProfileCredentialStore` / `createProfileCredentialStore(open)` — 프로필 id별 keychain slot에 read/write/remove를 위임하는 어댑터
-- `OAuthAccountLogins` (+`.layer`, `OAuthProfiles` 필요) / `createOAuthAccountLoginManager` — 계정 페이지의 계정 추가 로그인 관리자. profiles/start/cancel/settled를 제공한다
+- `OAuthAccountLogins` (+`.layer`, `OAuthProfiles` 필요) / `createOAuthAccountLoginManager` — 계정 페이지의 계정 추가 로그인 관리자. profiles/start/cancel/settled/receiveCallback을 제공한다. `receiveCallback(provider, callbackUrl)`은 그 provider의 최근 로그인에 붙여 넣은 주소를 넘기고, 새 계정이 게시된 뒤 계정 목록으로 답한다
 - `AccountLoginState` — idle/completed/pending{authorizationUrl}/error{login_failed|credential_unavailable} TaggedEnum. 타입은 `contracts.ts`의 Schema에서 꺼내고, `account-login.ts`가 `Data.taggedEnum` 생성자를 붙인다
 - `createAccountBoundSubscriptionClients` / `AccountLoginFailure` — 선택된 계정에 묶인 클라이언트 묶음. catalogKey, forRun(Scope), account(id), client{status, modelCatalog, startLogin, disconnect}를 반환한다
 - `SubscriptionAccountClients` (+`.layer`, `OAuthProfiles` 필요) — 두 프로바이더의 계정 클라이언트 묶음을 앱에 하나만 둔다. 프로바이더 레지스트리와 `SubscriptionUsage`가 같은 계정 클라이언트를 써서 refresh token을 함께 갱신한다
@@ -49,6 +51,10 @@ memory-agent의 프로바이더/런 계층은 `OAuthProfiles`·`OAuthAccountLogi
 - 계정 추가 로그인은 항상 `crypto.uuidV4()`로 만든 새 keychain slot을 쓴다. legacy provider client로는 계정을 추가하지 않는다.
 - provider당 실행 중인 add-account 로그인은 하나다. 진행 중에 `start`를 부르면 `login_in_progress`로 실패한다. `settle`은 자기 attempt의 running entry만 settled로 바꾸고 더 새로운 로그인의 상태는 건드리지 않는다.
 - 로그인 완료 처리는 `Effect.forkDetach`로 HTTP 요청 수명과 분리된다. 명시적 cancel만 이를 멈춘다. publish 전에 cancelled 플래그와 `connection.connected`를 확인한다.
+- 붙여 넣은 콜백 주소(`receiveCallback`)와 콜백 수신기는 한 로그인의 접수 표시(`callbackClaimed`)와 code 교환(`redeem`)을 함께 쓴다. 먼저 접수한 쪽만 교환하고, 로그인이 끝나면 수신기는 닫힌다. 붙여 넣은 code의 교환도 요청 수명과 분리된 fiber에서 돈다.
+- 붙여 넣은 주소는 접수하기 전에 확인한다. http이고 host·port·path가 그 로그인의 redirect 주소와 같아야 하고, state가 같아야 하며(상수 시간 비교), code나 error가 있어야 한다. 맞지 않으면 거절만 하고 로그인은 계속 기다린다. 수신기는 state가 틀린 요청을 받으면 로그인을 끝낸다. error만 있는 주소는 둘 다 제공자의 거절로 로그인을 끝낸다.
+- 끝난 로그인은 다음 로그인 전까지 settled entry에 남는다. 그 로그인의 state를 가진 주소가 오면 다시 교환하지 않고, 콜백을 받아 성공한 로그인은 `AlreadyCompleted`, 받고 실패한 로그인은 `LoginFailed`, 콜백 없이 취소되거나 시간이 지난 로그인은 `NotPending`으로 답한다.
+- 붙여 넣은 주소, code, state와 토큰은 오류, 로그, span에 남기지 않는다. 거절에는 까닭과 allowlist에 있는 OAuth 오류 code만 담는다.
 - 실패 정리는 best-effort다. 이미 게시된 계정은 select 실패나 늦은 취소가 있어도 남는다. 게시되지 않은 slot만 제거한다. 정리 실패는 tag 이름만 경고 로그로 남기고, 원래 실패 결과를 그대로 둔다.
 - `ProviderStreamFailedReason`에서 요청이 프로바이더에 닿지 않았음을 증명하는 것은 `RequestNotSent`(dns/connect/tls)뿐이다. `RequestOutcomeUnknown`은 보낸 것으로 취급한다. `ProviderStatusRejected`는 status class만 남기고 응답 body는 남기지 않는다.
 - OpenAI 콜백 redirect host는 `127.0.0.1`, 포트는 1455로 고정이다(Codex 등록값. Windows에서 localhost가 ::1로 풀릴 수 있음). refreshStatuses는 openai [401], anthropic [401, 403]이다.

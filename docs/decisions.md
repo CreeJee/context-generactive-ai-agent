@@ -6935,3 +6935,14 @@
 - 남긴 것: 전체 목록 `GET …/subagents`와 `?brief=1`은 t3code fork의 보드 피드(`readBoardAgents`)가 상태 endpoint로 옮길 때까지 둔다. fork는 다른 작업(4d)이 merge된 뒤에 옮긴다. 옮긴 뒤 `brief`를 지우고, 다른 사용처가 없는 전체 목록 endpoint도 지운다. 에이전트 하나의 대화 기록 응답(`…/subagents/:subagent`)의 `subagent`는 그대로 `SubagentView`다. Work Trace 상세의 "마지막 답"이 이것을 읽는다.
 - 지움(2026-12-07): fork의 보드 피드가 상태 endpoint로 옮긴 뒤(fork 커밋 `25ad4ab628`) 전체 목록 `GET …/subagents`와 `?brief=1`을 지웠다. 엔진의 `AgentChat.subagents`와 `Subagents.list`도 함께 지웠고, 본문이 필요한 곳은 에이전트 하나씩(`Subagents.find`, 대화 기록 응답) 읽는다.
 - 버린 안: `?brief=1`을 기본으로 하기. 자른 본문도 쓰는 화면이 없고, 목록이 에이전트 수에 비례해 커지는 것은 그대로다.
+
+## 다른 기기에서 한 구독 로그인을 붙여 넣은 주소로 끝낸다 (2026-12-07)
+
+- 계기: 5단계(설정 옮기기) 계획의 엔진 추가 E1. 휴대폰이나 원격 웹에서 로그인 링크를 열면, 로그인을 마친 브라우저는 그 기기의 localhost로 돌아가므로 엔진의 콜백 수신기(OpenAI `127.0.0.1:1455`, Anthropic은 그때 정한 localhost 포트)에 닿지 않는다. t3code에는 브라우저가 끝난 주소를 붙여 넣는 칸(`acceptsCallback`)이 이미 있다.
+- 결정: `POST /api/accounts {intent: "complete", provider, callbackUrl}`을 둔다. 엔진은 주소가 `add`로 시작한 로그인의 redirect 주소(http, host, port, path)이고 state가 같은지 확인한 뒤, 수신기와 같은 코드(`redeem`)로 code를 교환해 토큰을 저장한다. 계정 게시와 선택, `auth` 알림은 수신기로 끝난 로그인과 같다. 답은 새 계정이 게시된 뒤의 계정 목록이다.
+- 수신기와 붙여넣기는 한 로그인의 접수 표시를 함께 쓴다. 먼저 접수한 쪽만 code를 교환하고, 로그인이 끝나면 수신기는 닫힌다.
+- 수신기와 다른 점: 주소가 아니거나 다른 로그인의 state를 가진 주소를 붙여 넣으면 거절만 하고 로그인은 계속 기다린다. 수신기는 state가 틀린 요청을 받으면 로그인을 끝낸다. 그 요청은 다른 페이지가 이 기기의 포트로 보낸 것일 수 있기 때문이다. 붙여넣기는 사람이 손으로 하는 일이라, 앞선 로그인의 주소를 잘못 넣었다고 처음부터 다시 하게 하지 않는다. state는 32바이트 난수(Anthropic은 PKCE verifier)이고 요청은 `SameSite`를 거치므로 여러 번 받아도 맞힐 수 없다. code 없이 error만 있는 주소는 제공자의 답이므로 수신기처럼 로그인을 끝낸다.
+- 이미 끝난 로그인: 끝난 로그인을 다음 로그인 전까지 기억해, 그 로그인의 state를 가진 주소면 409 `login_already_completed`로 답한다. 성공 답으로 하지 않은 까닭은 이번 요청이 아무것도 바꾸지 않았음을 화면이 알 수 있게 하려는 것이다. fork는 이것을 성공으로 보여도 된다. state가 다르면 `callback_state_mismatch`다.
+- 거절 code: 400 `invalid_callback_url`(주소가 아님, 그 로그인의 redirect 주소가 아님, code도 error도 없음), 400 `callback_state_mismatch`, 409 `login_not_pending`(시작한 로그인이 없거나 콜백 없이 취소되거나 시간이 지남), 409 `login_already_completed`, 502 `login_denied`(주소에 제공자의 오류가 있음. allowlist에 있는 OAuth 오류 code만 `reason`에 싣는다), 502 `account_login_failed`(code 교환이나 저장, 계정 게시 실패).
+- 붙여 넣은 주소, code, state, 토큰은 답, 오류, 로그에 남기지 않는다.
+- 남은 것: 로그인은 시작한 뒤 2분이 지나면 끝난다(수신기와 같은 시간). 다른 기기에서 로그인하고 주소를 옮겨 붙이기에는 빠듯할 수 있다. fork 화면으로 해 보고 정한다.

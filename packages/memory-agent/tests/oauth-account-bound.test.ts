@@ -170,6 +170,7 @@ describe("account-bound subscription provider", () => {
                       authorizationUrl: "https://example.com/login",
                       completed: Deferred.await(completion),
                       cancel: Effect.void,
+                      receiveCallback: () => Effect.die("unexpected pasted callback"),
                     };
                   }),
               }),
@@ -264,6 +265,7 @@ describe("account-bound subscription provider", () => {
                       authorizationUrl: "https://example.com/login",
                       completed: Deferred.await(completion),
                       cancel: Effect.void,
+                      receiveCallback: () => Effect.die("unexpected pasted callback"),
                     };
                   }),
               }),
@@ -304,6 +306,7 @@ describe("account-bound subscription provider", () => {
                   authorizationUrl: "https://example.com/login",
                   completed: Effect.fail(OAuthHarnessError.fromCode("provider_rejected")),
                   cancel: Effect.void,
+                  receiveCallback: () => Effect.die("unexpected pasted callback"),
                 }),
             }),
           ),
