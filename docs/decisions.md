@@ -6902,3 +6902,10 @@
    - 먼저 브리지에 ACP 슬래시 명령(`/board …`)을 둔다. 모델 없이 바로 고치고 다른 ACP 클라이언트에서도 된다.
    - 이어서 엔진 MCP 창구와 그것을 설명하는 skill을 만들어 t3code의 다른 에이전트도 보드를 읽고 고치게 한다. 검증 단위는 나누되 뒤로 미루지 않는다.
    - 대화 안에서는 지금처럼 계획자가 `edit_kanban_board`로 고친다.
+
+## 서브에이전트 목록이 보드 에이전트의 Goal과 역할을 알린다 (2026-12-06)
+
+- 계기: t3code fork에 card 에이전트 메뉴를 만든다(설계 문서 4단계, 정한 것 3). Goal의 카드 에이전트와 검증자는 Goal을 시작한 대화의 세션 subagent라서 `GET /api/sessions/:session/subagents`에 채팅의 subagent와 섞여 나온다.
+- 결정: `SubagentView`에 `board`를 더한다. 보드가 띄운 에이전트면 Goal instance, 카드 id(Goal 자체의 에이전트면 null), 역할(`card`, `card_verify`, `goal_verify`, `outcome_verify`, `goal_merge`)이고, 채팅 turn이 띄운 에이전트면 null이다. 서버가 에이전트가 마지막으로 돈 run id(`kanban:`로 시작하는지)와 보드가 붙인 이름으로 채운다(`kanban/board-run.ts`의 `boardAgentOf`).
+- 이유: 화면마다 이름 규칙을 해석하면 이름을 바꿀 때 화면이 소리 없이 틀린다. 이름 규칙은 그것을 만드는 엔진에 한 번만 둔다. 이름만 보면 채팅 모델이 `card-…`라고 이름 붙인 helper도 카드로 읽히므로 run id를 함께 본다.
+- 버린 안: 표에 역할 컬럼을 더하기. 이미 저장된 행에도 run id와 이름이 있어 migration 없이 읽을 수 있다.

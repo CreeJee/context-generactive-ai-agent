@@ -6,7 +6,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { isTruthy } from "../truthy.ts";
 import { aborted } from "../runtime/aborted.ts";
 import { abortedByShutdown, serviceShutdown } from "../runtime/run-cancellation.ts";
-import { isBoardRun } from "../kanban/board-run.ts";
+import { boardAgentOf, isBoardRun } from "../kanban/board-run.ts";
 import { projectInstructionsHook } from "../agent/project-instructions.ts";
 import { serverRestartedCode } from "../agent/run-state.ts";
 import {
@@ -230,6 +230,7 @@ const SubagentRow = Schema.Struct({
   name: Schema.NullOr(Schema.String),
   instructions: Schema.NullOr(Schema.String),
   status: Schema.Literals(["running", "completed", "failed", "cancelled", "interrupted"]),
+  parent_run_id: Schema.String,
   last_task: Schema.String,
   last_answer: Schema.NullOr(Schema.String),
   error: Schema.NullOr(Schema.String),
@@ -248,6 +249,7 @@ const toView = (row: SubagentRow): SubagentView => ({
   error: row.error,
   createdAt: row.created_at,
   updatedAt: row.updated_at,
+  board: Option.getOrNull(boardAgentOf({ runId: row.parent_run_id, name: row.name })),
 });
 
 export const subagentThreadId = (subagentId: string) => `subagent-${subagentId}`;
