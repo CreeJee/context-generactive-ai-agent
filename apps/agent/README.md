@@ -120,7 +120,6 @@ UI 컴포넌트는 shadcn으로 추가합니다(`AGENT.md`).
 | `GET/POST /api/sessions/:session/queue`       | 대기열 목록, 답변 중 메시지 넣기(`wake`/`interrupt`)                                                                 |
 | `POST /api/sessions/:session/queue/:message`  | 대기 메시지 편집 내용 저장, 저장, 제거, 확인 후 보내기                                                               |
 | `GET /api/sessions/:session/subagents/status` | 서브에이전트의 상태만(task와 답 없음, 보드 에이전트는 카드 제목), `?id=`로 일부만                                    |
-| `GET /api/sessions/:session/subagents`        | 서브에이전트 목록과 마지막 task와 답(t3code fork가 옮기면 지운다)                                                    |
 | `GET /api/sessions/:session/approvals`        | run을 멈추지 못하는 승인 대기(서브에이전트, 외부 에이전트)                                                           |
 | `GET /api/sessions/:session/subagents/:id`    | 서브에이전트 대화 기록                                                                                               |
 | `POST .../approvals/:approval`                | 그 호출 승인/거부 `{approved}`                                                                                       |

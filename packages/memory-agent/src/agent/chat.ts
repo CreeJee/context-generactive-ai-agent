@@ -3298,15 +3298,6 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         return message;
       }).pipe(Effect.catchTag("SessionNotFound", unknownSession)),
 
-    /** The session's subagents; `brief` keeps only the start of each task and answer. */
-    subagents: (sessionId: string, brief: boolean) =>
-      sessions
-        .get(sessionId)
-        .pipe(
-          Effect.andThen(subagents.list(sessionId, brief)),
-          Effect.catchTag("SessionNotFound", unknownSession),
-        ),
-
     /**
      * Where the session's subagents stand without their tasks and answers: all of them, or the
      * ones `ids` names (decisions.md "서브에이전트의 상태를 본문 없이 따로 읽는다"). A board agent

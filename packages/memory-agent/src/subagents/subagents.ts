@@ -228,9 +228,6 @@ const reportsAnswer = (reports: readonly SubagentReport[]) =>
       }
     : { reports };
 
-/** How much of a task and an answer a brief list keeps, from the start. */
-const briefTextLength = 200;
-
 /** Why a message a person sent a child failed: the child ended before its next tool call. */
 export const endedBeforeReading = "agent_ended";
 
@@ -578,23 +575,6 @@ const make = Effect.gen(function* () {
         ),
       ),
     );
-  const bySession = SqlSchema.findAll({
-    Request: Schema.String,
-    Result: SubagentRow,
-    execute: (sessionId) =>
-      sql`SELECT * FROM subagents WHERE session_id = ${sessionId} ORDER BY created_at, rowid`,
-  });
-  /** As `bySession`, with only the start of each task and answer read. */
-  const briefBySession = SqlSchema.findAll({
-    Request: Schema.String,
-    Result: SubagentRow,
-    execute: (sessionId) =>
-      sql`SELECT id, session_id, name, instructions, status, parent_run_id,
-          substr(last_task, 1, ${briefTextLength}) AS last_task,
-          substr(last_answer, 1, ${briefTextLength}) AS last_answer,
-          error, created_at, updated_at
-        FROM subagents WHERE session_id = ${sessionId} ORDER BY created_at, rowid`,
-  });
   const statusColumns = sql.literal(
     "id, name, status, parent_run_id, error, created_at, updated_at",
   );
@@ -1875,17 +1855,9 @@ const make = Effect.gen(function* () {
       ),
 
     /**
-     * Children of a session. Their calls waiting for the user are in `RelayedApprovals`. `brief`
-     * keeps only the start of each task and answer, for a list that is read often.
-     */
-    list: (sessionId: string, brief = false) =>
-      stored(brief ? briefBySession(sessionId) : bySession(sessionId)).pipe(
-        Effect.map((rows) => rows.map(toView)),
-      ),
-
-    /**
      * Where the session's children stand, oldest first, without their tasks and answers: all of
-     * them, or the ones `ids` names. An id the session does not have is left out.
+     * them, or the ones `ids` names. An id the session does not have is left out. Their calls
+     * waiting for the user are in `RelayedApprovals`.
      */
     statuses: (sessionId: string, ids: Option.Option<Arr.NonEmptyReadonlyArray<string>>) =>
       stored(
@@ -1895,7 +1867,7 @@ const make = Effect.gen(function* () {
         }),
       ).pipe(Effect.map((rows) => rows.map(toStatus))),
 
-    /** One child of a session, as the list shows it. */
+    /** One child of a session with its last task and answer. */
     find: (sessionId: string, subagentId: string) =>
       Effect.map(byId(sessionId, subagentId), Option.map(toView)),
 
