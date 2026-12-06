@@ -7,10 +7,18 @@ import {
   McpServer,
   originValidationResponse,
 } from "@modelcontextprotocol/server";
-import { Array as Arr, Cause, Effect, FileSystem, Option, Schema } from "effect";
+import { Array as Arr, Cause, Effect, FileSystem, Option, Schema, Struct } from "effect";
 import type { AppApi, AppRequestFailed, ProjectSummary, RunSummary } from "../acp/app-api.ts";
 import { StorageRoot } from "../config/storage-root.ts";
-import { BoardChange, type GoalBoard, goalBoard } from "../goal-board/goal-board.ts";
+import {
+  BoardChange,
+  type BoardChangeRefused,
+  DecisionReply,
+  type GoalBoard,
+  goalBoard,
+  type GoalBoardApi,
+  type ShownDecision,
+} from "../goal-board/goal-board.ts";
 import { MemorySearch } from "../memory/search.ts";
 import { optionalProperty } from "../optional-property.ts";
 import { projectOfFolder } from "../projects/folder-project.ts";
@@ -24,18 +32,8 @@ import { engineMcpToken, mcpTokenFile } from "./token.ts";
  * through the same search `find_memory` runs.
  */
 
-/** The app API calls the tools make. */
-export type EngineMcpApi = Pick<
-  AppApi,
-  | "version"
-  | "projects"
-  | "projectBoards"
-  | "sessionState"
-  | "board"
-  | "kanban"
-  | "editBoard"
-  | "boardIntent"
->;
+/** The app API calls the tools make: the board's, and the ones that list Goals. */
+export type EngineMcpApi = GoalBoardApi & Pick<AppApi, "version" | "sessionState">;
 
 const Folder = Schema.String.annotate({
   description:
@@ -48,6 +46,7 @@ const Conversation = Schema.String.annotate({
 const ListGoalsInput = Schema.Struct({ folder: Schema.optionalKey(Folder) });
 const ReadBoardInput = Schema.Struct({ conversation: Conversation });
 const ChangeBoardInput = Schema.Struct({ conversation: Conversation, change: BoardChange });
+const AnswerDecisionInput = Schema.Struct({ conversation: Conversation, ...DecisionReply.fields });
 const FindMemoryInput = Schema.Struct({
   query: Schema.String.check(Schema.isMinLength(1)).annotate({
     description: "What to look up: a topic, a decision, a name, a question.",
@@ -66,11 +65,14 @@ const readBoardSchema = Schema.toStandardJSONSchemaV1(Schema.toStandardSchemaV1(
 const changeBoardSchema = Schema.toStandardJSONSchemaV1(
   Schema.toStandardSchemaV1(ChangeBoardInput),
 );
+const answerDecisionSchema = Schema.toStandardJSONSchemaV1(
+  Schema.toStandardSchemaV1(AnswerDecisionInput),
+);
 const findMemorySchema = Schema.toStandardJSONSchemaV1(Schema.toStandardSchemaV1(FindMemoryInput));
 
 const instructions = `Tools of the context-agent engine on this computer: its Goals, their kanban boards, and its stored memory.
 A Goal belongs to one engine conversation. Its Plan is a board of cards; when the Plan is approved the board runs as kanban and card agents work the cards in their own git worktrees.
-Start with list_goals (pass your working folder), read one board with read_goal_board, and change one card at a time with change_goal_board. A change acts at once, as a person's change on the board does; the engine refuses what a card's state does not allow and answers with a reason code.`;
+Start with list_goals (pass your working folder), read one board with read_goal_board, make one change at a time with change_goal_board (a card, the Plan, or the board as a whole), and answer a decision the board waits for with answer_goal_decision. A change acts at once, as a person's change on the board does; the engine refuses what a card's state does not allow and answers with a reason code.`;
 
 const jsonText = Schema.fromJsonString(Schema.Unknown);
 
@@ -88,11 +90,43 @@ const goalOf = ({ workflow }: RunSummary) =>
     ? null
     : { statement: workflow.goal.statement, status: workflow.goal.status };
 
+/** A decision as the model reads it: what it asks under `kind`, its facts apart, no `_tag`. */
+const decisionView = (decision: ShownDecision) => ({
+  request: decision.request,
+  card: decision.card,
+  kind: decision.kind._tag,
+  facts: Struct.omit(decision.kind, ["_tag"]),
+  factsChanged: decision.factsChanged,
+  choices: decision.choices,
+});
+
 const boardView = (board: GoalBoard) => ({
   plan: board.plan,
   kanbanActive: board.kanbanActive,
+  running: Option.getOrNull(
+    Option.map(Option.fromNullOr(board.running), (running) => ({
+      loopStopped: running.loopStopped,
+      paused: running.paused,
+      uncheckedOutcomes: running.uncheckedOutcomes,
+      targetBranch: running.targetBranch,
+      otherGoals: running.otherGoals.map((other) =>
+        Struct.pick(other, ["conversation", "title", "statement", "waitedFor"]),
+      ),
+    })),
+  ),
   cards: board.cards,
+  decisions: board.decisions.map(decisionView),
 });
+
+/** A refused change or answer: the code, and the name or the choices it was refused for. */
+const refusedChange = (failure: BoardChangeRefused) =>
+  refused({
+    error: failure.reason,
+    ...optionalProperty("card", failure.card),
+    ...optionalProperty("conversation", failure.conversation),
+    ...optionalProperty("decision", failure.decision),
+    ...optionalProperty("choices", failure.choices),
+  });
 
 /** The bearer token a request presents, or none. */
 const presentedToken = (request: Request) =>
@@ -163,6 +197,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
             title: listed.sessionTitle,
             goal: goalOf(state),
             plan: listed.plan,
+            order: listed.rank + 1,
             kanbanActive: listed.kanbanActive,
             counts: listed.counts,
             awaitingApproval: listed.awaitingApproval.map(({ cardId, title }) => ({
@@ -222,12 +257,29 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
           card: Option.getOrNull(changed.card),
           now: Option.getOrNull(changed.now),
           requested: changed.requested,
+          other: Option.getOrNull(changed.other),
           board: boardView(changed.board),
         }),
       ),
-      Effect.catchTag("BoardChangeRefused", ({ reason, card }) =>
-        refused({ error: reason, ...optionalProperty("card", card) }),
+      Effect.catchTag("BoardChangeRefused", refusedChange),
+    );
+  });
+
+  const answerDecision = Effect.fn("EngineMcp.answerDecision")(function* ({
+    conversation,
+    ...reply
+  }: typeof AnswerDecisionInput.Type) {
+    return yield* board.answer(conversation, reply).pipe(
+      Effect.flatMap((done) =>
+        answered({
+          answered: reply.choice.trim(),
+          decision: decisionView(done.decision),
+          card: Option.getOrNull(done.card),
+          now: Option.getOrNull(done.now),
+          board: boardView(done.board),
+        }),
       ),
+      Effect.catchTag("BoardChangeRefused", refusedChange),
     );
   });
 
@@ -273,7 +325,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
       "list_goals",
       {
         description:
-          "List the Goals of the engine project a folder belongs to: each conversation with an open Plan, its Goal statement and status, the Plan's status, how many cards stand in each column (backlog, ready, in_progress, verify, human_decision, done, blocked), whether the board runs as kanban, and the cards waiting for approval. Without `folder`, every project. Pass a Goal's `conversation` to read_goal_board and change_goal_board.",
+          "List the Goals of the engine project a folder belongs to: each conversation with an open Plan, its Goal statement and status, the Plan's status, its place in the project's Goal order (`order`, from 1: boards take free slots in this order), how many cards stand in each column (backlog, ready, in_progress, verify, human_decision, done, blocked), whether the board runs as kanban, and the cards waiting for approval. Without `folder`, every project. Pass a Goal's `conversation` to read_goal_board, change_goal_board and answer_goal_decision.",
         inputSchema: listGoalsSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
       },
@@ -283,7 +335,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
       "read_goal_board",
       {
         description:
-          "Read one conversation's Goal and its board: the Plan's version and status, whether it runs as kanban, and its cards in order. Each card has `number` (its place from 1), `id`, `status` (its column), `dependsOn`, `held` (kept in backlog until released) and `awaitingApproval` (added by the Goal's planner while the board runs; it waits for approval).",
+          "Read one conversation's Goal and its board: the Plan's version and status, whether it runs as kanban, its cards in order, and the decisions it waits on a person for. Each card has `number` (its place from 1), `id`, `title`, `description`, `status` (its column), `dependsOn` (card ids), `acceptanceCriteria`, optional `boundaries`, `risk`, `requiredEvidence` and `humanDecision`, `held` (kept in backlog until released) and `awaitingApproval` (added by the Goal's planner while the board runs; it waits for approval). `running` (null unless the board runs as kanban) says whether its loop stopped (`loopStopped`), whether the Goal is paused, which outcomes ended without a verdict (`uncheckedOutcomes`), its `targetBranch`, and the project's other kanban Goals (`otherGoals`, each with `waitedFor`). Each decision has `request`, `card` (null for the whole Goal), `kind`, `facts`, `factsChanged` and the `choices` it takes.",
         inputSchema: readBoardSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
       },
@@ -292,19 +344,45 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     server.registerTool(
       "change_goal_board",
       {
-        description: `Change one card of a conversation's Goal board, as a person does on the board. The engine decides where the card lands and refuses what its state does not allow. Name a card by its id (stable) or \`#number\` from read_goal_board. change.action:
-- hold: keep a backlog or ready card from running until it is released.
-- release: let a held card follow its dependencies again.
+        description: `Make one change to a conversation's Goal board, as a person does on the board. The engine decides where a card lands and refuses what its state does not allow. Name a card by its id (stable) or \`#number\` from read_goal_board, and another conversation's Goal by its conversation id from list_goals (a unique start of 4 characters or more is enough). change.action:
+Cards:
+- add: a new card at the end of the Plan: \`title\`, optional \`description\`, \`acceptanceCriteria\`, \`dependsOn\` (cards), \`boundaries\`, \`risk\` (low, medium, high), \`requiredEvidence\`, \`humanDecision\`.
+- edit: change \`card\`'s fields; give only the ones to change (the same fields as add; null clears boundaries, risk, requiredEvidence or humanDecision). A card an agent is working on gets a change request the Goal's planner settles (\`requested\`: true).
+- move: put \`card\` in the place of \`to\`, a card of the same column.
+- hold: keep a backlog or ready card from running until it is released. release: let a held card follow its dependencies again.
 - requeue: put a blocked card back on the queue.
 - approve: let a card the planner added while the board runs, waiting for approval, run.
-- cancel: take a card off the Plan. A card an agent is working on gets a cancel request the Goal's planner settles (\`requested\`: true).
-- move: put \`card\` in the place of \`to\`, a card of the same column.
-- add: a new card at the end of the Plan, with \`title\` and an optional \`description\`.
-hold, release, requeue and approve need a board that runs as kanban (the Plan was approved). Answers the card before and after the change and the board after it, or \`{ error }\` with the refusal code (for example not_kanban, card_not_found, card_not_blocked, reorder_across_columns, plan_version_conflict).`,
+- cancel: take a card off the Plan. A card an agent is working on gets a cancel request (\`requested\`: true).
+- transfer: move a backlog, ready or blocked \`card\` to the end of \`to\`'s Plan, another conversation of the same project. It keeps its contract and loses its dependencies.
+The Plan and its board:
+- close: end the Plan without completing it; cards not done stay blocked.
+- start: run an executing Plan (approved, running without a board) as a kanban board.
+- restart: run the board's loop again after it stopped (\`running.loopStopped\`).
+- recheck: check again the outcomes whose check ended without a verdict (\`running.uncheckedOutcomes\`).
+- retarget: make the branch checked out in the project now the Goal's target branch; only before any card branch exists.
+- wait / unwait: this Goal starts no card until \`goal\`'s Goal (one of \`running.otherGoals\`) merges / stops waiting for it.
+- order: put this Goal in front of \`before\`'s Goal in the project's Goal order, or last with \`before\`: null.
+hold, release, requeue, approve, restart, retarget, wait and unwait need a board that runs as kanban. Answers the card before and after the change, the other Goal it named and the board after it, or \`{ error }\` with the refusal code (for example not_kanban, card_not_found, conversation_not_found, card_not_blocked, reorder_across_columns, plan_version_conflict, plan_not_executing, transfer_target_invalid, cards_started).`,
         inputSchema: changeBoardSchema,
         annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
       },
       (input) => run(changeBoard(input)),
+    );
+    server.registerTool(
+      "answer_goal_decision",
+      {
+        description: `Answer a decision a conversation's Goal board waits on a person for, as a person does on the board; the engine moves the card as the answer says. Name the decision by its \`request\` id from read_goal_board's \`decisions\`, by its card (\`#number\` or id), or \`goal\` for a decision about the whole Goal. \`choice\` is one of the decision's \`choices\`:
+- IntegrationConflict (the card's work conflicts with the Goal branch): resolved (a person resolved it in the card's folder; verify again), rework, stop.
+- ImpactUnclear (a Goal change may affect the card): continue, replace, stop.
+- RetryExhausted (every attempt failed): requeue, stop.
+- ProtectedBranchMerge (the Goal would merge into a protected branch): create_pr (only when offered), manual_merge.
+- MergeConflict (the target branch conflicts with the Goal branch): resolved, stop.
+- FileOverlap (another Goal changed the same files and has not merged): wait, proceed.
+Answer only what the user decided. Answers the decision, the card before and after, and the board, or \`{ error }\`: decision_not_found, choice_invalid (with the \`choices\` it takes), facts_changed (read the board again and ask anew), answer_conflict, request_closed, goal_superseded.`,
+        inputSchema: answerDecisionSchema,
+        annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+      },
+      (input) => run(answerDecision(input)),
     );
     server.registerTool(
       "find_memory",

@@ -37,6 +37,7 @@ import {
   DecisionCloseReason,
   type DecisionInboxItem,
   type DecisionState as DecisionStateCases,
+  goalDecisionCardId,
   type HumanDecisionRequest,
 } from "./contracts.ts";
 import {
@@ -46,7 +47,13 @@ import {
 } from "./human-decision-schema.ts";
 
 export { DecisionKind } from "./human-decision-schema.ts";
-export { DecisionAnswer, DecisionCloseReason, type DecisionInboxItem, type HumanDecisionRequest };
+export {
+  DecisionAnswer,
+  DecisionCloseReason,
+  type DecisionInboxItem,
+  goalDecisionCardId,
+  type HumanDecisionRequest,
+};
 
 /** The kind's tag, as the card's history and pages name it. */
 export const decisionKindName = DecisionKind.match({
@@ -57,12 +64,6 @@ export const decisionKindName = DecisionKind.match({
   MergeConflict: () => "MergeConflict" as const,
   FileOverlap: () => "FileOverlap" as const,
 });
-
-/**
- * The card id of Goal-level requests. They are about the Goal's merge into the user's branch, not
- * a card, so they move no card. A worktree card id cannot start with `@`.
- */
-export const goalDecisionCardId = "@goal";
 
 /** Whether a request kind is about one card or the whole Goal. */
 export const decisionSubject: (kind: DecisionKind) => "card" | "goal" = DecisionKind.match({

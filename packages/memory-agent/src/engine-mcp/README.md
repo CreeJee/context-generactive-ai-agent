@@ -6,11 +6,12 @@
 
 ## Interface
 
-- `makeEngineMcpHandler(api)` — `Effect<{ handle, tokenFile }, …, StorageRoot | FileSystem | SecureRandom | MemorySearch>`. `api`는 `EngineMcpApi`(`AppApi`의 `version`, `projects`, `projectBoards`, `sessionState`, `board`, `kanban`, `editBoard`, `boardIntent`)입니다. 앱은 프로세스 안의 `serveApi`로 답하는 `createAppApi`를 넘깁니다. `handle(request)`는 web `Request`에 `Response`로 답합니다.
-- 도구 넷 (`server.ts`, 이름과 설명은 영어):
-  - `list_goals({ folder? })` — 폴더가 속한 프로젝트의 열린 Plan마다 `conversation`, 제목, Goal(문장, 상태), Plan(버전, 상태, 요약), 열마다 카드 수, `kanbanActive`, 승인을 기다리는 카드. `folder`가 없으면 모든 프로젝트입니다. 폴더는 프로젝트 root, 그 안의 폴더, 또는 그 저장소의 git worktree 꼭대기입니다(`projects/folder-project.ts`). 맞는 프로젝트가 없으면 `{ error: "project_not_found", folder }`입니다.
-  - `read_goal_board({ conversation })` — 그 대화의 Goal과 보드(`goal-board`의 `GoalBoard`).
-  - `change_goal_board({ conversation, change })` — `BoardChange` 하나. 답은 `{ changed, card, now, requested, board }`이고, 거절은 `{ error, card? }`입니다.
+- `makeEngineMcpHandler(api)` — `Effect<{ handle, tokenFile }, …, StorageRoot | FileSystem | SecureRandom | MemorySearch>`. `api`는 `EngineMcpApi`(`goal-board`의 `GoalBoardApi`와 `AppApi`의 `version`, `sessionState`)입니다. 앱은 프로세스 안의 `serveApi`로 답하는 `createAppApi`를 넘깁니다. `handle(request)`는 web `Request`에 `Response`로 답합니다.
+- 도구 다섯 (`server.ts`, 이름과 설명은 영어):
+  - `list_goals({ folder? })` — 폴더가 속한 프로젝트의 열린 Plan마다 `conversation`, 제목, Goal(문장, 상태), Plan(버전, 상태, 요약), 프로젝트의 Goal 순서에서의 자리 `order`(1부터), 열마다 카드 수, `kanbanActive`, 승인을 기다리는 카드. `folder`가 없으면 모든 프로젝트입니다. 폴더는 프로젝트 root, 그 안의 폴더, 또는 그 저장소의 git worktree 꼭대기입니다(`projects/folder-project.ts`). 맞는 프로젝트가 없으면 `{ error: "project_not_found", folder }`입니다.
+  - `read_goal_board({ conversation })` — 그 대화의 Goal과 보드(`goal-board`의 `GoalBoard`). 카드는 계약(완료 조건, 경계, 위험, 필요한 근거, 사람 판단)까지 담고, `running`은 칸반으로 돌 때의 루프·결과·대상 브랜치·다른 Goal이며, `decisions`는 열린 판단입니다. 판단은 모델이 읽는 모양으로 바꿉니다: `{ request, card, kind, facts, factsChanged, choices }`(`kind`는 판단의 종류 이름이고 `_tag`는 싣지 않습니다).
+  - `change_goal_board({ conversation, change })` — `BoardChange` 하나: 카드(`add`, `edit`, `move`, `hold`, `release`, `requeue`, `approve`, `cancel`, `transfer`)와 Plan·보드(`close`, `start`, `restart`, `recheck`, `retarget`, `wait`, `unwait`, `order`). 답은 `{ changed, card, now, requested, other, board }`이고, 거절은 `{ error, card?, conversation? }`입니다.
+  - `answer_goal_decision({ conversation, decision, choice })` — 열린 판단 하나에 답합니다(`goal-board`의 `answer`). `decision`은 요청 id, 카드, 또는 `goal`입니다. 답은 `{ answered, decision, card, now, board }`이고, 거절은 `{ error, decision?, choices? }`입니다. 판단은 묻는 것과 사실이 따로 있어 `change_goal_board`의 한 가지로 두지 않고 도구를 나눴습니다.
   - `find_memory({ query, folder, limit? })` — 그 프로젝트의 기억만 찾습니다(`crossProject: false`, 기본 8개, 최대 30개). 답은 `MemorySearch.find`의 결과 그대로입니다.
 - `engineMcpToken(storageRoot)` / `mcpTokenFile(storageRoot)` — 토큰을 읽거나 처음에 만들고, 파일 위치 `<storage>/mcp-token`을 돌려줍니다(`token.ts`).
 - `skills/context-agent-goals/SKILL.md` — 다른 에이전트가 읽는 skill(영어). 앱이 설치하지 않습니다. 사용자가 에이전트의 skill 폴더(Claude는 `~/.claude/skills`, Codex는 `~/.codex/skills`)에 이 폴더를 링크합니다.

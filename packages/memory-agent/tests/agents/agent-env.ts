@@ -10,10 +10,14 @@ import {
 } from "effect";
 import { AgentChat } from "../../src/agent/chat.ts";
 import { messageText } from "../../src/agent/compaction.ts";
+import { CardAttempts } from "../../src/kanban/card-attempts.ts";
+import { GoalSchedules } from "../../src/kanban/goal-schedules.ts";
 import { RunStore } from "../../src/loop/store.ts";
 import { type PermissionMode, Projects } from "../../src/projects/projects.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
+import { card, goalInput } from "../../src/testing/kanban.ts";
 import type { ScriptedInvocation } from "../../src/testing/scripted-model.ts";
+import { Workflows } from "../../src/workflow/workflow.ts";
 import { runTurn, streamedText } from "../support/chat-client.ts";
 import { defaultTestResponder, joinedNotice } from "../support/provider.ts";
 import { sqlGet } from "../support/sql.ts";
@@ -70,6 +74,48 @@ export const freshProject = Effect.fnUntraced(function* (mode: PermissionMode = 
   );
   return { project, sessionId: session.id };
 });
+
+/** A Goal in the conversation with a draft Plan of cards `a`, `b` and `c`, as its model writes them. */
+export const goalWithCards = (sessionId: string) =>
+  current(
+    Effect.gen(function* () {
+      const workflows = yield* Workflows;
+      yield* workflows.move(sessionId, "goal");
+      yield* workflows.updateGoal(sessionId, goalInput);
+      yield* workflows.updatePlan(sessionId, {
+        summary: "Cards",
+        steps: [card("a"), card("b"), card("c")],
+        risks: [],
+        openQuestions: [],
+        status: "draft",
+      });
+      const goalInstanceId = yield* workflows.goalInstanceId(sessionId);
+      return goalInstanceId ?? (yield* Effect.die("the Goal has no instance"));
+    }),
+  );
+
+/**
+ * Runs the conversation's Goal as a kanban board whose loop does not run, so its cards stay where a
+ * test leaves them. Its schedule lets the project's other such Goals wait for it.
+ */
+export const idleKanbanBoard = (board: {
+  readonly goalInstanceId: string;
+  readonly projectRoot: string;
+}) =>
+  current(
+    Effect.gen(function* () {
+      yield* (yield* CardAttempts).registerGoal({
+        goalInstanceId: board.goalInstanceId,
+        projectRoot: board.projectRoot,
+        mode: "sequential",
+        goalVersion: 1,
+      });
+      yield* (yield* GoalSchedules).register({
+        goalInstanceId: board.goalInstanceId,
+        targetBranch: null,
+      });
+    }),
+  );
 
 /**
  * Post one user message to the open agent and read the answer once the run ends. Run IDs are

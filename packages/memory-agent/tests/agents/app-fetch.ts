@@ -1,4 +1,4 @@
-import { Effect, FiberSet, Layer, Option, Result, Schema, Struct } from "effect";
+import { Effect, FiberSet, Layer, Match, Option, Result, Schema, Struct } from "effect";
 import { identity } from "effect/Function";
 import { HttpRouter, HttpServer } from "effect/http";
 import { HttpApi, HttpApiBuilder } from "effect/http-api";
@@ -6,7 +6,12 @@ import { AuthConnectionState } from "../../src/providers/contracts.ts";
 import { AgentChat } from "../../src/agent/chat.ts";
 import { appRefusalStatus } from "../../src/api/app-api.ts";
 import { EventsGroup } from "../../src/api/app-api/events.ts";
-import { EditorMcpServersRequest } from "../../src/api/app-api/sessions.ts";
+import { ProjectKanbanCommand } from "../../src/api/app-api/projects.ts";
+import {
+  DecisionAnswerInput,
+  EditorMcpServersRequest,
+  KanbanCommand,
+} from "../../src/api/app-api/sessions.ts";
 import { NoStore } from "../../src/api/no-store.ts";
 import { AppEvents } from "../../src/events/app-events.ts";
 import { McpServers } from "../../src/mcp/servers.ts";
@@ -20,6 +25,10 @@ import { ProviderRegistry } from "../../src/providers/registry.ts";
 import { QueueEditRequest, QueueRequest } from "../../src/queue/queue-state.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import { KanbanActionRefused, KanbanBoardActions } from "../../src/kanban/board-actions.ts";
+import type { GoalScheduleRefused } from "../../src/kanban/goal-schedules.ts";
+import { type HumanDecisionRefused, HumanDecisions } from "../../src/kanban/human-decision.ts";
+import { KanbanOrchestrator, type KanbanStartRefused } from "../../src/kanban/orchestrator.ts";
+import { ProjectScheduler } from "../../src/kanban/scheduler.ts";
 import { Boards } from "../../src/workflow/board.ts";
 import { BoardEditRefused } from "../../src/workflow/board-edit.ts";
 import { BoardAuthor } from "../../src/workflow/card.ts";
@@ -126,11 +135,17 @@ const editRefusals = {
   PlanOutcomesRejected: () => Effect.fail({ error: "plan_outcomes_rejected" }),
 };
 
-/** A dragged card's intent refused as the app answers it. */
+/** A dragged card's intent or a board command refused as the app answers it. */
 const intentRefusals = {
   ...editRefusals,
   KanbanActionRefused: ({ reason }: KanbanActionRefused) => Effect.fail({ error: reason }),
+  KanbanStartRefused: ({ reason }: KanbanStartRefused) => Effect.fail({ error: reason }),
+  GoalScheduleRefused: ({ reason }: GoalScheduleRefused) =>
+    Effect.fail({ error: reason === "invalid_branch" ? "invalid_kanban_settings" : reason }),
 };
+
+/** What the board's kanban endpoint takes: a board command or a dragged card's intent. */
+const KanbanRequest = Schema.Union([KanbanCommand, BoardIntent]);
 
 const route = Effect.fnUntraced(function* (
   chatApi: (request: Request) => Promise<Response>,
@@ -180,6 +195,29 @@ const route = Effect.fnUntraced(function* (
   const projectBoards = /^\/api\/projects\/([^/]+)\/boards$/.exec(path);
   if (projectBoards !== null)
     return yield* answered(Effect.flatMap(Boards, (boards) => boards.list(projectBoards[1] ?? "")));
+  // As the app does: the conversation's Goal moves in the project's order, and the order answers.
+  const projectKanban = /^\/api\/projects\/([^/]+)\/kanban$/.exec(path);
+  if (projectKanban !== null && request.method === "POST") {
+    const projectId = projectKanban[1] ?? "";
+    const command = yield* Schema.decodeUnknownEffect(ProjectKanbanCommand)(yield* body);
+    return yield* answered(
+      Effect.gen(function* () {
+        if (command._tag !== "MoveGoal") return yield* Effect.die("not served in tests");
+        const sessions = yield* Sessions;
+        yield* sessions.get(command.sessionId);
+        yield* Effect.transposeOption(Option.map(Option.fromNullOr(command.before), sessions.get));
+        const goalOrder = yield* (yield* ProjectScheduler).moveGoal(
+          projectId,
+          command.sessionId,
+          command.before,
+        );
+        yield* events.publishProject(projectId, "sessions");
+        return { goalOrder };
+      }).pipe(
+        Effect.catchTag("SessionNotFound", () => Effect.fail({ error: "session_not_found" })),
+      ),
+    );
+  }
   if (path === "/api/projects" && request.method === "POST") {
     const { root } = yield* Schema.decodeUnknownEffect(
       Schema.Struct({ root: Schema.NonEmptyString }),
@@ -220,7 +258,7 @@ const route = Effect.fnUntraced(function* (
   if (path === "/api/sessions")
     return Response.json(yield* (yield* Sessions).list(url.searchParams.get("project") ?? ""));
   const session =
-    /^\/api\/sessions\/([^/]+)(?:\/(cancel|approvals|model|permission-mode|mcp-servers|compact|queue|board|kanban)(?:\/([^/]+))?)?$/.exec(
+    /^\/api\/sessions\/([^/]+)(?:\/(cancel|approvals|model|permission-mode|mcp-servers|compact|queue|board|kanban|decisions)(?:\/([^/]+))?)?$/.exec(
       path,
     );
   if (session === null) return Response.json({ error: "not_found" }, { status: 404 });
@@ -311,11 +349,54 @@ const route = Effect.fnUntraced(function* (
             }),
           ),
         );
-      const intent = yield* Schema.decodeUnknownEffect(BoardIntent)(yield* body);
+      const orchestrator = yield* KanbanOrchestrator;
+      const changed = Effect.tap(() => events.publishSession(sessionId!, "run-state"));
+      const intent = (sent: BoardIntent) =>
+        actions.applyIntent(sessionId!, sent, BoardAuthor.cases.User.make({})).pipe(changed);
+      // As the app does: a board command, or a dragged card's intent.
+      const kanbanRequest = yield* Schema.decodeUnknownEffect(KanbanRequest)(yield* body);
       return yield* answered(
-        actions.applyIntent(sessionId!, intent, BoardAuthor.cases.User.make({})).pipe(
-          Effect.catchTags(intentRefusals),
-          Effect.tap(() => events.publishSession(sessionId!, "run-state")),
+        Match.valueTags(kanbanRequest, {
+          Start: () => orchestrator.start(sessionId!).pipe(changed),
+          RestartLoop: () =>
+            Effect.as(actions.restartLoop(sessionId!), { restarted: true } as const),
+          RecheckOutcomes: () =>
+            Effect.as(orchestrator.recheckOutcomes(sessionId!), { rechecked: true } as const),
+          SetDependencies: ({ dependsOn }) =>
+            actions.setDependencies(sessionId!, dependsOn).pipe(
+              changed,
+              Effect.map((saved) => ({ dependsOn: saved })),
+            ),
+          Retarget: () => actions.retarget(sessionId!).pipe(changed),
+          Reorder: intent,
+          Requeue: intent,
+          Hold: intent,
+          Release: intent,
+          Approve: intent,
+          ChangeRequest: intent,
+          Cancel: intent,
+          Transfer: (sent) =>
+            intent(sent).pipe(
+              Effect.tap(() => events.publishSession(sent.toSessionId, "run-state")),
+            ),
+        }).pipe(Effect.catchTags(intentRefusals)),
+      );
+    }
+    case "decisions": {
+      const decisions = yield* HumanDecisions;
+      if (itemId === undefined) return yield* answered(decisions.pending(sessionId!));
+      // As the app does: the answer moves the card, and the board's loop looks now.
+      const input = yield* Schema.decodeUnknownEffect(DecisionAnswerInput)(yield* body);
+      return yield* answered(
+        decisions.answer({ ...input, sessionId: sessionId!, requestId: itemId }).pipe(
+          Effect.tap((done) =>
+            Effect.flatMap(KanbanOrchestrator, (orchestrator) =>
+              orchestrator.poke(done.goalInstanceId),
+            ),
+          ),
+          Effect.catchTag("HumanDecisionRefused", ({ reason }: HumanDecisionRefused) =>
+            Effect.fail({ error: reason }),
+          ),
         ),
       );
     }
@@ -357,9 +438,12 @@ export const appFetch = Effect.gen(function* () {
     | AgentChat
     | AppEvents
     | Boards
+    | HumanDecisions
     | KanbanBoardActions
+    | KanbanOrchestrator
     | McpServers
     | Projects
+    | ProjectScheduler
     | ProviderRegistry
     | Sessions
     | Workflows
