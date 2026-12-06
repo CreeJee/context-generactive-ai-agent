@@ -1331,10 +1331,15 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
               ),
             { discard: true },
           );
-          // An archived conversation is not listed; its picker starts on the project's mode.
           const saved = (yield* api.sessions(project.id)).find(
             (listed) => listed.id === session.id,
           );
+          // Only open conversations are listed. One the editor opens again was archived with its
+          // thread, and comes back with it; its picker starts on the project's mode.
+          if (saved === undefined)
+            yield* api
+              .restoreSession(session.id)
+              .pipe(Effect.catchTag("AppRequestFailed", logFailure("ACP session restore failed")));
           yield* announceCommands(ctx.client, session.id);
           return { modes: sessionModes(saved ?? { permissionMode: null }, project) };
         }).pipe(Effect.catch(editorError)),

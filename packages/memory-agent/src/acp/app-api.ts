@@ -302,6 +302,14 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
         body: bytes,
       }),
 
+    /** Puts an archived conversation back among the open ones. */
+    restoreSession: (sessionId: string) =>
+      request(
+        Schema.Unknown,
+        `/api/sessions/${encodeURIComponent(sessionId)}`,
+        post(JSON.stringify({ _tag: "Archive", archived: false })),
+      ),
+
     /** Moves the conversation between Chat and Goal, approves its Plan, or pauses its Goal. */
     changeWorkflow: (sessionId: string, change: WorkflowChange) =>
       request(

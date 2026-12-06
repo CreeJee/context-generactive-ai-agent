@@ -507,6 +507,24 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
     }),
   );
 
+  it.effect("opening an archived conversation again restores it", () =>
+    Effect.gen(function* () {
+      const { project } = yield* TestEnv;
+      const { agent, newSession } = yield* editor();
+      const sessionId = yield* newSession;
+      const sessions = yield* Sessions;
+      yield* sessions.setArchived(sessionId, true);
+      yield* sdk(() =>
+        agent.request(acp.methods.agent.session.load, {
+          sessionId,
+          cwd: project.root,
+          mcpServers: [],
+        }),
+      );
+      expect((yield* sessions.get(sessionId)).archivedAt).toBeNull();
+    }),
+  );
+
   it.effect("a tool call that failed shows as failed", () =>
     Effect.gen(function* () {
       const { newSession, prompt, updates } = yield* editor();
