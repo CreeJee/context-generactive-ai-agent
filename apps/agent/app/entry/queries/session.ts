@@ -21,10 +21,10 @@ export const sessionQueries = {
       queryFn: () => api.waitingNotifications(sessionId),
       staleTime: 0,
     }),
-  subagents: (projectId: string, sessionId: string) =>
+  subagentStatus: (projectId: string, sessionId: string) =>
     queryOptions({
-      queryKey: appQueryKeys.session.subagents(projectId, sessionId),
-      queryFn: () => api.subagents(sessionId),
+      queryKey: appQueryKeys.session.subagentStatus(projectId, sessionId),
+      queryFn: () => api.subagentStatus(sessionId),
     }),
   approvals: (projectId: string, sessionId: string) =>
     queryOptions({
@@ -85,11 +85,11 @@ export const useWaitingNotificationsQuery: {
   2,
   useWaitingNotificationsQueryBody,
 );
-const useSubagentsQueryBody = (projectId: string, sessionId: string) =>
-  useQuery(sessionQueries.subagents(projectId, sessionId));
-export const useSubagentsQuery: {
-  (sessionId: string): (projectId: string) => ReturnType<typeof useSubagentsQueryBody>;
-} & typeof useSubagentsQueryBody = EffectFunction.dual(2, useSubagentsQueryBody);
+const useSubagentStatusQueryBody = (projectId: string, sessionId: string) =>
+  useQuery(sessionQueries.subagentStatus(projectId, sessionId));
+export const useSubagentStatusQuery: {
+  (sessionId: string): (projectId: string) => ReturnType<typeof useSubagentStatusQueryBody>;
+} & typeof useSubagentStatusQueryBody = EffectFunction.dual(2, useSubagentStatusQueryBody);
 const useApprovalsQueryBody = (projectId: string, sessionId: string) =>
   useQuery(sessionQueries.approvals(projectId, sessionId));
 export const useApprovalsQuery: {

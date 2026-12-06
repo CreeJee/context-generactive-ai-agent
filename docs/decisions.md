@@ -6920,6 +6920,17 @@
 - 끝난 검증·병합 에이전트와 채팅의 서브에이전트: 409 `agent_finished`로 거절한다.
 - 화면이 무엇이 일어났는지 말하도록 답을 `Queued`(201), `CardReopened`(202, 카드의 지금 상태), `SentToPlanner`(202)로 나눈다.
 - 실시간 대화: 자식이 단계를 저장하면 1초 뒤에 부모 세션에 새 주제 `subagent-progress`를 한 번 알리고, 그 사이의 단계는 그 한 번에 묶는다. 계획 문서는 `subagents`를 다시 쓰자고 했지만, 단계는 목록을 바꾸지 않는데 `subagents`를 받은 화면(앱의 웹 페이지 포함)은 목록 전체를 다시 읽는다. 실제 대화에서 목록은 약 860KB였다.
-- 가벼운 목록: `GET /api/sessions/:session/subagents?brief=1`은 task와 answer를 SQL에서 앞 200자만 읽는다. fork의 보드 피드가 이것을 쓴다.
+- 가벼운 목록: `GET /api/sessions/:session/subagents?brief=1`은 task와 answer를 SQL에서 앞 200자만 읽는다. fork의 보드 피드가 이것을 쓴다. (2026-12-07 "서브에이전트의 상태를 본문 없이 따로 읽는다"에서 상태만 담는 endpoint로 대신했다. fork가 옮기면 지운다.)
 - 대화를 지울 때 그 서브에이전트 세션의 대기열 글도 지운다. 그러지 않으면 외래 키가 자식 세션 삭제를 막는다.
 - 버린 안: 끝난 에이전트에게 보낸 글을 자식의 대기열에 넣고 다음 attempt의 첫 단계에서 읽히기. 대기열 전달은 도구 경계에서만 하므로 첫 단계에 넣으려면 전달 규칙을 바꿔야 하고, 카드 다음 시도의 메모(`notes`)가 이미 같은 일을 한다.
+
+## 서브에이전트의 상태를 본문 없이 따로 읽는다 (2026-12-07)
+
+- 계기: 4b에서 더한 `GET /api/sessions/:session/subagents?brief=1`(task와 answer를 앞 200자로 자른 목록)을 사용자가 마음에 들어 하지 않았다. 목록의 `lastTask`·`lastAnswer`는 화면에 보이려고 둔 사본이고, 자식의 대화 전체는 chat state `subagent-<id>`에 있다. 가장 큰 Goal 대화는 에이전트가 246개이고 task와 answer를 합쳐 약 215만 자였다. 결과 검증자의 task는 평균 2만 자, 가장 긴 것이 4.4만 자다.
+- 결정(사용자, 2026-12-07): 서브에이전트(일 하나. 보드에서는 카드 실행 한 번이나 검증 한 번)의 상태만 id별로 돌려주는 endpoint를 따로 둔다. 화면은 상태를 여기서 읽는다. 엔진 앱의 "작업 중" 항목은 task 대신 짧은 이름을 보인다. 보드 에이전트는 역할과 카드 제목을, 보드 밖의 에이전트는 이름만 보인다.
+- 본문을 목록에서 빼는 이유: 목록에 본문을 둔 것은 자식의 대화를 읽을 화면이 없던 때의 대신이었다("서브에이전트 실행과 자식 승인 중계", 2026-09-15). 지금은 Work Trace의 작업 상세와 fork의 에이전트 탭이 대화를 따로 읽는다. 본문을 쓰는 화면도 거의 없었다. fork의 Card agents 블록은 본문을 보이지 않고, 엔진 앱에서는 입력창 위 "작업 중" 항목의 두 줄뿐이었다(Work Trace 상세의 "마지막 답"은 대화 기록 응답을 읽는다). 그런데 화면은 `subagents` 주제를 받을 때마다 목록 전체를 다시 읽으므로, 잘라도 에이전트 수만큼 본문이 오간다.
+- 계약: `GET /api/sessions/:session/subagents/status`는 `SubagentStatusView` 배열을 오래된 것부터 돌려준다. 항목마다 id, name, status, error, createdAt, updatedAt, board가 있다. `?id=`를 되풀이하면 그 에이전트만 담고, 세션에 없는 id는 뺀다. 없는 세션은 404 `session_not_found`다. 서버는 `subagents` 행의 task와 answer 컬럼을 읽지 않는다. 고정 경로 `status`는 대화 기록 경로 `…/subagents/:subagent`보다 먼저 맞는다(에이전트 id는 UUID다).
+- 카드 제목: 보드 에이전트의 `board`에는 서버가 Plan에서 찾은 `cardTitle`을 더한다. 카드가 대화의 지금 Goal의 것일 때만 채우고, Goal 자체의 에이전트, Plan에서 빠진 카드, 앞선 Goal의 카드는 null이다. 카드 id는 Plan이 정하므로 앞선 Goal의 카드와 겹칠 수 있다. 화면은 Plan을 따로 읽어 맞추지 않아도 된다.
+- 엔진 앱: 입력창 위의 "작업 중" 목록과 Stop이 끝낼 일이 있는지 보는 곳이 이 endpoint를 읽는다. 항목은 보드 에이전트면 역할(카드 작업, 카드 검증, 결과 검증, Goal 검증, Goal 브랜치 충돌 해결)과 그 아래 카드 제목을, 그 밖의 에이전트면 "서브에이전트 <이름>"만 보인다. 승인을 요청한 서브에이전트의 이름은 승인 대기 응답(`RelayedApprovalView.requester`)에 있어 그대로 보인다. 엔진 안에서 멈춤이 돌고 있는 자식을 찾을 때도 상태만 읽는다.
+- 남긴 것: 전체 목록 `GET …/subagents`와 `?brief=1`은 t3code fork의 보드 피드(`readBoardAgents`)가 상태 endpoint로 옮길 때까지 둔다. fork는 다른 작업(4d)이 merge된 뒤에 옮긴다. 옮긴 뒤 `brief`를 지우고, 다른 사용처가 없는 전체 목록 endpoint도 지운다. 에이전트 하나의 대화 기록 응답(`…/subagents/:subagent`)의 `subagent`는 그대로 `SubagentView`다. Work Trace 상세의 "마지막 답"이 이것을 읽는다.
+- 버린 안: `?brief=1`을 기본으로 하기. 자른 본문도 쓰는 화면이 없고, 목록이 에이전트 수에 비례해 커지는 것은 그대로다.

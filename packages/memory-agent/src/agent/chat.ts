@@ -111,7 +111,11 @@ import {
   subagentInstructions,
   subagentThreadId,
 } from "../subagents/subagents.ts";
-import { SubagentMessageSent } from "../subagents/subagent-state.ts";
+import {
+  type BoardAgent,
+  SubagentMessageSent,
+  type SubagentStatusView,
+} from "../subagents/subagent-state.ts";
 import { BoardAuthor } from "../workflow/card.ts";
 import { KanbanBoardActions } from "../kanban/board-actions.ts";
 import { cardAgentGeneration } from "../kanban/board-run.ts";
@@ -2785,7 +2789,9 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         const live = yield* liveRuns.get(sessionId);
         if (!isTruthy(live)) {
           const children =
-            (yield* subagents.list(sessionId)).some((child) => child.status === "running") ||
+            (yield* subagents.statuses(sessionId, Option.none())).some(
+              (child) => child.status === "running",
+            ) ||
             (yield* background.hasSession(sessionId)) ||
             ((yield* kanbanBoard(sessionId)) &&
               (yield* workflows.get(sessionId)).goal?.status !== "paused");
@@ -3300,6 +3306,51 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           Effect.andThen(subagents.list(sessionId, brief)),
           Effect.catchTag("SessionNotFound", unknownSession),
         ),
+
+    /**
+     * Where the session's subagents stand without their tasks and answers: all of them, or the
+     * ones `ids` names (decisions.md "서브에이전트의 상태를 본문 없이 따로 읽는다"). A board agent
+     * carries its card's title from the Plan while its card is the conversation's current Goal's.
+     */
+    subagentStatuses: (sessionId: string, ids: ReadonlyArray<string> | undefined) =>
+      Effect.gen(function* () {
+        yield* sessions.get(sessionId);
+        const agents = yield* subagents.statuses(
+          sessionId,
+          Option.filter(Option.fromUndefinedOr(ids), EffectArray.isReadonlyArrayNonEmpty),
+        );
+        const goalInstanceId = yield* workflows.goalInstanceId(sessionId);
+        // Card ids are the Plan's, so an earlier Goal's card may share one with a card now.
+        const currentCard = (board: BoardAgent) =>
+          Option.flatMapNullishOr(
+            Option.liftPredicate(board, (agent) => agent.goalInstanceId === goalInstanceId),
+            (agent) => agent.cardId,
+          );
+        // The Plan is read only when an agent works on one of its cards.
+        const steps = yield* Effect.when(
+          Effect.map(workflows.get(sessionId), (state) => state.plan?.steps ?? []),
+          Effect.succeed(
+            agents.some(({ board }) =>
+              Option.isSome(Option.flatMap(Option.fromNullishOr(board), currentCard)),
+            ),
+          ),
+        );
+        const titled = (board: BoardAgent) => ({
+          ...board,
+          cardTitle: Option.getOrNull(
+            Option.all({ cardId: currentCard(board), steps }).pipe(
+              Option.flatMap(({ cardId, steps: plan }) =>
+                EffectArray.findFirst(plan, (step) => step.id === cardId),
+              ),
+              Option.map((step) => step.title),
+            ),
+          ),
+        });
+        return agents.map((agent): SubagentStatusView => ({
+          ...agent,
+          board: Option.getOrNull(Option.map(Option.fromNullishOr(agent.board), titled)),
+        }));
+      }).pipe(Effect.catchTag("SessionNotFound", unknownSession)),
 
     /**
      * A person's message to one of the session's subagents (decisions.md "t3code 보드 패널(4단계)의

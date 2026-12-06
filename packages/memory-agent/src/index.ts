@@ -668,7 +668,11 @@ export {
   type SubagentReport,
   type SubagentReceipt,
 } from "./subagents/subagents.ts";
-export type { SubagentStatus, SubagentView } from "./subagents/subagent-state.ts";
+export type {
+  SubagentStatus,
+  SubagentStatusView,
+  SubagentView,
+} from "./subagents/subagent-state.ts";
 export {
   AgentIdentity,
   AgentIdentityKind,

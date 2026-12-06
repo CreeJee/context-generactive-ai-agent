@@ -20,7 +20,11 @@ import {
 } from "../../queue/queue-state.ts";
 import { Session } from "../../sessions/contracts.ts";
 import { WaitingNotifications } from "../../sessions/waiting-notifications.ts";
-import { SubagentMessageSent, SubagentView } from "../../subagents/subagent-state.ts";
+import {
+  SubagentMessageSent,
+  SubagentStatusView,
+  SubagentView,
+} from "../../subagents/subagent-state.ts";
 import {
   BoardEdit,
   BoardEditApplied,
@@ -504,8 +508,20 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
       error: QueueChangeRefused,
     }),
     /**
-     * The session's subagents. `brief=1` keeps only the first 200 characters of each task and
-     * answer, for a list read on every change.
+     * Where the session's subagents stand, oldest first, without their tasks and answers: a screen
+     * reads this on every change and an agent's conversation on its own. `id`, repeated, keeps only
+     * those agents; one the session does not have is left out. A board agent carries its card's
+     * title while the card is the conversation's current Goal's.
+     */
+    HttpApiEndpoint.get("subagentStatus", "/api/sessions/:session/subagents/status", {
+      params: session,
+      query: { id: Schema.optional(Schema.Array(Schema.String)) },
+      success: Schema.Array(SubagentStatusView),
+      error: UnknownSession,
+    }),
+    /**
+     * The session's subagents with their last task and answer. `brief=1` keeps only the first 200
+     * characters of each. Kept until the t3code fork's board feed reads `subagentStatus`.
      */
     HttpApiEndpoint.get("subagents", "/api/sessions/:session/subagents", {
       params: session,

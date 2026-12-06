@@ -29,7 +29,7 @@ describe("hierarchical app query keys", () => {
       invalidationKeys({ scope: "session", projectId: "p1", sessionId: "s1", topic, revision: 1 });
     expect(changed("notifications")).toEqual([notifications]);
     expect(changed("subagents")).toEqual([
-      appQueryKeys.session.subagents("p1", "s1"),
+      appQueryKeys.session.subagentStatus("p1", "s1"),
       notifications,
     ]);
     expect(changed("run-state")).toContainEqual(notifications);

@@ -49,7 +49,7 @@ export function invalidationKeys(event: AppChangedEvent): readonly AppQueryKey[]
   // A subagent task's status change waits as a notification.
   if (event.topic === "subagents")
     return [
-      appQueryKeys.session.subagents(event.projectId, event.sessionId),
+      appQueryKeys.session.subagentStatus(event.projectId, event.sessionId),
       appQueryKeys.session.notifications(event.projectId, event.sessionId),
     ];
   if (event.topic === "notifications")

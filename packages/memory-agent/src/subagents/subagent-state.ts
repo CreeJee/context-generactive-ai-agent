@@ -49,6 +49,34 @@ export const SubagentView = Schema.Struct({
 });
 export type SubagentView = typeof SubagentView.Type;
 
+/** A board agent with the title of its card, so a screen names the card without reading the Plan. */
+export const TitledBoardAgent = Schema.Struct({
+  ...BoardAgent.fields,
+  /**
+   * The card's title in the conversation's Plan. Null for the Goal's own agents, and for a card the
+   * Plan no longer has or that belongs to an earlier Goal of the conversation.
+   */
+  cardTitle: Schema.NullOr(Schema.String),
+});
+export type TitledBoardAgent = typeof TitledBoardAgent.Type;
+
+/**
+ * Where one subagent stands, without its task or answer (decisions.md "서브에이전트의 상태를 본문
+ * 없이 따로 읽는다"). Its conversation is read on its own.
+ */
+export const SubagentStatusView = Schema.Struct({
+  id: Schema.String,
+  /** null for a one-off run. */
+  name: Schema.NullOr(Schema.String),
+  status: SubagentStatus,
+  error: Schema.NullOr(Schema.String),
+  createdAt: Schema.Finite,
+  updatedAt: Schema.Finite,
+  /** The Goal, card and role of a board agent; null for an agent a chat turn started. */
+  board: Schema.NullOr(TitledBoardAgent),
+});
+export type SubagentStatusView = typeof SubagentStatusView.Type;
+
 /** What became of a person's message to a subagent, so a page can say it. */
 export const SubagentMessageSent = Schema.TaggedUnion({
   /** The agent runs: the message waits in its queue and joins when one of its tool calls returns. */
