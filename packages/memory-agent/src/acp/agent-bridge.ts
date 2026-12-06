@@ -27,6 +27,7 @@ import * as acp from "@agentclientprotocol/sdk";
 import type {
   AgentContext,
   ContentBlock,
+  McpServer,
   NewSessionRequest,
   RequestPermissionResponse,
   SessionUpdate,
@@ -67,6 +68,7 @@ import { toolLocations, toolTitle, toolView } from "./tool-view.ts";
 import type { MessageDescriptor } from "@lingui/core";
 import { msg } from "@lingui/core/runtime-macro";
 import { i18n } from "../i18n.ts";
+import { EditorMcpServer } from "../mcp/contracts.ts";
 import { PermissionMode } from "../projects/contracts.ts";
 import { SecretRedactor } from "../secrets/redactor.ts";
 import {
@@ -405,6 +407,44 @@ const sessionSettings = (params: NewSessionRequest) => {
 };
 
 const decodePermissionMode = Schema.decodeUnknownOption(PermissionMode);
+
+const NamedValues = Schema.Array(Schema.Struct({ name: Schema.String, value: Schema.String }));
+/** ACP's wire shapes of the MCP servers the app attaches. A stdio entry carries no `type`. */
+const decodeHttpServer = Schema.decodeUnknownOption(
+  Schema.Struct({
+    type: Schema.Literal("http"),
+    name: Schema.String,
+    url: Schema.String,
+    headers: NamedValues,
+  }),
+);
+const decodeStdioServer = Schema.decodeUnknownOption(
+  Schema.Struct({
+    name: Schema.String,
+    command: Schema.String,
+    args: Schema.Array(Schema.String),
+    env: NamedValues,
+  }),
+);
+
+/**
+ * The MCP servers of an ACP request as the app attaches them: stdio and HTTP ones. The bridge
+ * advertises neither SSE nor ACP-transport servers, so an entry of those kinds is left out.
+ */
+const attachableServers = (servers: ReadonlyArray<McpServer>): ReadonlyArray<EditorMcpServer> =>
+  servers.flatMap((server) =>
+    Option.toArray(
+      Option.orElse(
+        Option.map(decodeHttpServer(server), ({ name, url, headers }): EditorMcpServer =>
+          EditorMcpServer.cases.http.make({ name, url, headers }),
+        ),
+        () =>
+          Option.map(decodeStdioServer(server), ({ name, command, args, env }): EditorMcpServer =>
+            EditorMcpServer.cases.stdio.make({ name, command, args, env }),
+          ),
+      ),
+    ),
+  );
 
 /** The permission modes as an editor's mode picker shows them, strictest first. */
 const modeTexts: Readonly<
@@ -1100,6 +1140,21 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
     return session;
   });
 
+  /**
+   * Attaches the MCP servers the editor passed to the conversation, in place of any it had: its
+   * runs, subagents and Goal cards get their tools without the project's trust step (decided
+   * 2026-12-06). An editor's entry carries a short-lived credential that is new each time it
+   * opens the conversation, so every `session/new` and `session/load` sends the list again. A
+   * failure is logged by its code only and leaves the conversation without the editor's tools.
+   */
+  const attachServers = (sessionId: string, servers: ReadonlyArray<McpServer>) =>
+    api
+      .setSessionMcpServers(sessionId, attachableServers(servers))
+      .pipe(
+        Effect.asVoid,
+        Effect.catchTag("AppRequestFailed", logFailure("ACP MCP servers not attached")),
+      );
+
   /** The editor's folder as a real path, or why there is none. */
   const folderRoot = Effect.fn("AcpAgent.folderRoot")(function* (cwd: string) {
     return yield* fileSystem
@@ -1290,13 +1345,15 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
               reason: AppRequestReason.cases.RequestRejected.make({}),
             });
           const project = yield* projectFor(root);
-          // MCP servers an editor offers are not trusted here; the app's own MCP settings apply.
           // A model the app cannot run fails here, before a conversation exists.
           // A thread in a worktree of the project's repository runs there, on that branch.
           const created = yield* api.createSession(project.id, {
             ...sessionSettings(ctx.params),
             ...optionalProperty("worktreePath", root === project.root ? undefined : root),
           });
+          // The MCP servers the editor passes belong to this conversation alone, beside the
+          // app's own MCP settings.
+          yield* attachServers(created.id, ctx.params.mcpServers);
           yield* open(created.id, project, ctx.client, root);
           yield* announceCommands(ctx.client, created.id);
           return { sessionId: created.id, modes: sessionModes(created, project) };
@@ -1319,6 +1376,9 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
               onSome: Effect.succeed,
             }),
           );
+          // Also when this bridge already has the conversation open: the editor's credential
+          // is new on every load, and the earlier one no longer works.
+          yield* attachServers(session.id, ctx.params.mcpServers);
           // Replays the saved conversation, so the editor shows what the page shows.
           yield* Effect.forEach(
             messages.flatMap((message) => message.parts.flatMap(replayed(message))),
@@ -1493,7 +1553,19 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
     );
 
   const connection = app.connect(options.stream);
-  void connection.closed.finally(() => runNativeEffect(Ref.set(sessions, HashMap.empty())));
+  void connection.closed.finally(() =>
+    runNativeEffect(
+      Effect.flatMap(Ref.getAndSet(sessions, HashMap.empty()), (opened) =>
+        // The editor is about to revoke the credentials of the servers it attached, so the
+        // conversations this bridge opened give them up. Best effort: the app may be gone.
+        Effect.forEach(
+          HashMap.keys(opened),
+          (sessionId) => Effect.ignore(api.setSessionMcpServers(sessionId, [])),
+          { concurrency: "unbounded", discard: true },
+        ),
+      ),
+    ),
+  );
   return connection;
 });
 

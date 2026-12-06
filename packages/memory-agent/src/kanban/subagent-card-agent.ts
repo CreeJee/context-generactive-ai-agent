@@ -109,7 +109,7 @@ const conflictResolverInstructions = [
 
 /** Where the MCP servers a card's agent or verifier calls look, beside their own guides. */
 const mcpFolderNote =
-  "- MCP servers run for the project's main folder, not the folder you work in: what they return shows the main checkout without this card's changes. Check this card's own work with your file tools.";
+  "- MCP servers run for the project's main folder or the folder of the Goal's conversation, not the folder you work in: what they return shows that checkout without this card's changes. Check this card's own work with your file tools.";
 
 /**
  * The run id a verifier's or resolver's agent name ends with. Matched whole, so a card whose id
@@ -272,12 +272,14 @@ const make = Effect.gen(function* () {
     );
 
   /**
-   * The read-only tools of the project's trusted MCP servers, which run for the project's main
-   * folder. Each call asks first as the permission mode says, as in the chat. A server that fails
-   * to start is left out, as in the chat.
+   * The MCP tools of a card of the Goal's conversation `sessionId`: the read-only tools of the
+   * project's trusted servers, and every tool of the servers an editor attached to that
+   * conversation (decided 2026-12-06). Both run for `home`, the conversation's folder, not the
+   * card's. Each call asks first as the permission mode says, as in the chat. A server that
+   * fails to start is left out, as in the chat.
    */
-  const readOnlyMcp = (home: Project) =>
-    Effect.map(mcpServers.readOnlyRunTools(home), (mcp) => ({
+  const cardMcp = (home: Project, sessionId: string) =>
+    Effect.map(mcpServers.cardRunTools(home, sessionId), (mcp) => ({
       tools: mcp.tools,
       gated: HashSet.union(
         gatedToolNamesUnder(home.permissionMode),
@@ -308,7 +310,7 @@ const make = Effect.gen(function* () {
     const skills: SkillToolset = yield* skillTools.toolsFor(carded, sessionId);
     return {
       project: carded,
-      mcp: yield* readOnlyMcp(project),
+      mcp: yield* cardMcp(project, sessionId),
       skills,
       selection: Option.fromNullishOr(selection),
     };

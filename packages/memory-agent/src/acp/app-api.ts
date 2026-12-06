@@ -1,4 +1,5 @@
 import { Effect, Function as EffectFunction, Result, Schema } from "effect";
+import { type EditorMcpServer, EditorMcpServerView } from "../mcp/contracts.ts";
 import { PermissionMode } from "../projects/contracts.ts";
 import { ApprovalRequester } from "../approvals/relayed-state.ts";
 
@@ -255,6 +256,17 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
         SessionSummary,
         `/api/sessions/${encodeURIComponent(sessionId)}/permission-mode`,
         post(JSON.stringify({ mode })),
+      ),
+
+    /**
+     * Replaces the MCP servers the editor attached to the conversation; an empty list clears
+     * them. The app keeps them in memory and answers their names and transports only.
+     */
+    setSessionMcpServers: (sessionId: string, servers: ReadonlyArray<EditorMcpServer>) =>
+      request(
+        Schema.Struct({ servers: Schema.Array(EditorMcpServerView) }),
+        `/api/sessions/${encodeURIComponent(sessionId)}/mcp-servers`,
+        post(JSON.stringify({ servers })),
       ),
 
     /** Names a conversation; `null` puts the automatic title back. */

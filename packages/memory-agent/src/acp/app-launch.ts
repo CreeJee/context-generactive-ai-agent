@@ -69,6 +69,27 @@ const appCommand = (
   return null;
 };
 
+/**
+ * What an editor puts in the bridge's environment for one thread: the address and bearer token
+ * of its own MCP server. The app serves every conversation and outlives the thread, so it does
+ * not inherit them; the conversation gets that server through `session/new` instead.
+ */
+const editorThreadVariables = [
+  "T3_ACP_MCP_AUTHORIZATION",
+  "T3_ACP_MCP_ENDPOINT",
+  "T3CODE_THREAD_ID",
+  "T3_ACP_MCP_NODE",
+  "T3_ACP_MCP_TOOL_EXPOSURE",
+];
+
+/** The bridge's environment without the editor's per-thread variables. */
+export const appEnvironment = (environment: NodeJS.ProcessEnv): Record<string, string> =>
+  Object.fromEntries(
+    Object.entries(environment).flatMap(([name, value]) =>
+      value === undefined || editorThreadVariables.includes(name) ? [] : [[name, value]],
+    ),
+  );
+
 /** Starts the app as a detached process of its own; its output is dropped. */
 const spawnApp = (start: {
   readonly command: string;
@@ -85,6 +106,8 @@ const spawnApp = (start: {
             stdout: "ignore",
             stderr: "ignore",
             detached: true,
+            env: appEnvironment(process.env),
+            extendEnv: false,
           }),
         );
         yield* child.unref.pipe(Effect.asVoid);

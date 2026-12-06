@@ -90,7 +90,7 @@ Claude Code(`~/.claude/projects/**/*.jsonl`)와 Codex CLI(`~/.codex/sessions/**/
 | `run_skill`                                                      | 없음 | 승인된 프로그램만. ts는 코드 샌드박스에서, sh는 사용자 권한으로 실행   |
 | `run_code`                                                       | 없음 | 모델이 쓴 TS 프로그램. 묻는 도구의 이름을 적으면 코드를 먼저 승인·검토 |
 | `kagi_search`, `kagi_extract`                                    | 없음 | Kagi 키 등록 후 켰을 때만 보임, 호출마다 과금                          |
-| `mcp_<서버>__<도구>`                                             | 필요 | 신뢰한 MCP 서버의 도구, 호출마다 게이트                                |
+| `mcp_<서버>__<도구>`                                             | 필요 | 신뢰한 MCP 서버나 에디터가 대화에 붙인 서버의 도구, 호출마다 게이트    |
 | `read_skill`                                                     | 없음 | skill이 있을 때만, 본문은 지침이지 권한 아님                           |
 | `run_subagent`                                                   | 없음 | 자식의 승인 필요 호출은 페이지에서 따로 승인                           |
 | `delegate_to_agent`                                              | 필요 | 신뢰한 외부 ACP 에이전트에 작업 위임                                   |
@@ -106,7 +106,7 @@ Claude Code(`~/.claude/projects/**/*.jsonl`)와 Codex CLI(`~/.codex/sessions/**/
   - 판정과 사용자 답은 `permission_reviews`에 쌓이고, tool result 노드 `detail.permission`에 근거로 남습니다.
 
 MCP 도구는 실행 중에 생기므로 브라우저가 정의를 모릅니다. 그래서 `ask` 모드에서도 `PermissionGate`(decider `user`)가 호출마다 `permission-review` interrupt로 묻고, `auto` 모드에서는 내장 승인 도구와 함께 분류 모델이 판정합니다.
-`McpServers`는 `<storage>/mcp.json`과 `<project>/.mcp.json`을 읽고, 사용자가 신뢰한 설정(fingerprint)만 시작합니다. 테스트는 `tests/mcp.test.ts`(가짜 stdio MCP 서버 `tests/support/fake-mcp-server.ts`).
+`McpServers`는 `<storage>/mcp.json`과 `<project>/.mcp.json`을 읽고, 사용자가 신뢰한 설정(fingerprint)만 시작합니다. 에디터가 ACP로 대화를 열 때 넘긴 서버는 신뢰 확인 없이 그 대화에만 붙이고 메모리에만 둡니다(`EditorMcpServers`). 테스트는 `tests/mcp.test.ts`(가짜 stdio MCP 서버 `tests/support/fake-mcp-server.ts`).
 
 `Subagents`는 자식을 부모와 같은 모델, 도구(서브에이전트 도구 제외)로 실행합니다. 자식의 승인 필요 호출은 부모 run을 멈추지 않고 `onBeforeToolCall`에서 기다리며, 페이지가 `AgentChat.approvals`/`answerApproval`(`RelayedApprovals`)로 보고 답합니다. 테스트는 `tests/subagents.test.ts`.
 

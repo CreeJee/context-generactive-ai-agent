@@ -1,18 +1,21 @@
-import { NodePath } from "@effect/platform-node";
-import { Context, Effect, FileSystem, Layer, Path, Schedule, Schema } from "effect";
-import { build } from "vite/rolldown";
+import { Effect, FileSystem, Path, Schedule, Schema } from "effect";
 import { expect, vi } from "vite-plus/test";
 import { CardVerifier } from "../../src/kanban/card-agent.ts";
-import { defaultMcpClientName, noMcpHints } from "../../src/mcp/contracts.ts";
-import { McpServers, McpServerState, mcpToolName } from "../../src/mcp/servers.ts";
+import { defaultMcpClientName, type EditorMcpServer, noMcpHints } from "../../src/mcp/contracts.ts";
+import {
+  type McpRunTools,
+  McpServers,
+  McpServerState,
+  mcpToolName,
+} from "../../src/mcp/servers.ts";
 import { Nodes } from "../../src/memory/nodes.ts";
 import { PermissionReviews } from "../../src/permissions/reviews.ts";
 import { Projects } from "../../src/projects/projects.ts";
-import { nativePromise } from "../../src/runtime/native-effect.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import { discoveryToolName } from "../../src/tools/discovery.ts";
 import { openPage, scopedCallId, sessionScopedResponder } from "../support/chat-client.ts";
 import { matchGolden, toolRequestBodies } from "../support/requests.ts";
+import { fakeServer, lines } from "../support/fake-mcp.ts";
 import { fakeOAuthMcpServer } from "../support/fake-oauth-mcp-server.ts";
 import { testHttpClient } from "../support/http.ts";
 import { selectTestModel } from "../support/provider.ts";
@@ -54,54 +57,29 @@ const writeJson = Effect.fnUntraced(function* (file: string, value: McpJson) {
   yield* fs.writeFileString(file, yield* encodeJson(value));
 });
 
-const lines = Effect.fnUntraced(function* (file: string) {
-  const fs = yield* FileSystem.FileSystem;
-  return (yield* fs.exists(file))
-    ? (yield* fs.readFileString(file)).trim().split("\n").filter(Boolean)
-    : [];
-});
-
-/**
- * The fake stdio MCP server as one module, bundled once for this file. Run from its source, every
- * start loaded its imports one by one, most of a second, and a connection starts it twice.
- */
-const fakeServerBundle = await Effect.runPromise(
-  Effect.scoped(
-    Effect.gen(function* () {
-      const path = Context.get(yield* Layer.build(NodePath.layer), Path.Path);
-      const input = yield* path.fromFileUrl(
-        new URL("../support/fake-mcp-server.ts", import.meta.url),
-      );
-      const { output } = yield* nativePromise(() =>
-        build({ input, platform: "node", write: false, output: { codeSplitting: false } }),
-      );
-      return output[0].code;
-    }),
-  ),
-);
-
-/**
- * The fake stdio MCP server for one project. Each start is logged in the project, so tests sharing
- * an agent count only their own starts.
- */
-const fakeServer = Effect.fnUntraced(function* (root: string) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const script = path.join(root, "fake-mcp-server.mjs");
-  yield* fs.writeFileString(script, fakeServerBundle);
-  const log = path.join(root, "mcp-starts.log");
+/** The fake server as an editor passes it over ACP: environment as a list of name and value. */
+const editorEntry = (
+  name: string,
+  fake: Effect.Success<ReturnType<typeof fakeServer>>,
+  extraEnv: Record<string, string> = {},
+  extraArgs: readonly string[] = [],
+): EditorMcpServer => {
+  const entry = fake.entry(extraEnv);
   return {
-    script,
-    log,
-    config: path.join(root, ".mcp.json"),
-    starts: Effect.map(lines(log), (started) => started.length),
-    entry: (extraEnv: Record<string, string> = {}) => ({
-      command: process.execPath,
-      args: [script],
-      env: { FAKE_MCP_LOG: log, ...extraEnv },
-    }),
+    _tag: "stdio",
+    name,
+    command: entry.command,
+    args: [...entry.args, ...extraArgs],
+    env: Object.entries(entry.env).map(([key, value]) => ({ name: key, value })),
   };
-});
+};
+
+/** What the fake server's `where` answers for `server`: its folder and what reached it. */
+const calledWhere = (tools: McpRunTools["tools"], server: string) =>
+  Effect.fromNullishOr(tools.find((tool) => tool.tool.name === mcpToolName(server, "where"))).pipe(
+    Effect.flatMap((tool) => tool.prepare({})),
+    Effect.flatMap((call) => call({ toolCallId: "call-where" })),
+  );
 
 /** A connection starts the fake server twice: the SDK's protocol check, then the session. */
 const serverStartTimeout = 20_000;
@@ -254,6 +232,141 @@ testAgent()("MCP servers of a project", (it) => {
         const { tools, guides } = yield* servers.readOnlyRunTools(project);
         expect(tools.map((tool) => tool.tool.name)).toEqual([mcpToolName("fake", "where")]);
         expect(guides.map((guide) => guide.server)).toEqual(["fake"]);
+      }),
+    serverStartTimeout,
+  );
+
+  it.effect(
+    "an editor's server serves its conversation only, with no trust step and its values as written",
+    () =>
+      Effect.gen(function* () {
+        const servers = yield* McpServers;
+        const { project, fake } = yield* freshProject;
+        yield* stubEnv({ SHOULD_NOT_LEAK: "inherited", FAKE_TOKEN_SOURCE: "expanded-token" });
+        const session = (yield* (yield* Sessions).create(project.id)).id;
+        const kept = yield* servers.setEditorServers(session, [
+          // `${NAME}` is the settings files' notation; an editor's values are used as written.
+          // Expanded, the unset name in the arguments would keep the server from starting.
+          editorEntry("editor", fake, { FAKE_MCP_TOKEN: "${FAKE_TOKEN_SOURCE}" }, [
+            "${EDITOR_ARGUMENT_NOT_SET}",
+          ]),
+        ]);
+        expect(kept).toEqual([{ name: "editor", transport: "stdio" }]);
+        const run = yield* servers.conversationRunTools(project, session);
+        expect(run.tools.map((tool) => tool.tool.name)).toEqual([
+          mcpToolName("editor", "echo"),
+          mcpToolName("editor", "where"),
+        ]);
+        expect(yield* calledWhere(run.tools, "editor")).toEqual({
+          cwd: project.root,
+          token: "${FAKE_TOKEN_SOURCE}",
+          inheritedSecret: null,
+        });
+        // Nothing was trusted, and the project's other runs and conversations get none of it.
+        expect((yield* servers.overview(project)).servers).toEqual([]);
+        expect((yield* servers.runTools(project)).tools).toEqual([]);
+        const other = (yield* (yield* Sessions).create(project.id)).id;
+        expect((yield* servers.conversationRunTools(project, other)).tools).toEqual([]);
+      }),
+    serverStartTimeout,
+  );
+
+  it.effect(
+    "a configured server wins over an editor's server of the same name, trusted or not",
+    () =>
+      Effect.gen(function* () {
+        const servers = yield* McpServers;
+        const { project, fake } = yield* freshProject;
+        yield* writeJson(fake.config, {
+          mcpServers: { fake: fake.entry({ FAKE_MCP_TOKEN: "configured" }) },
+        });
+        const session = (yield* (yield* Sessions).create(project.id)).id;
+        yield* servers.setEditorServers(session, [
+          editorEntry("fake", fake, { FAKE_MCP_TOKEN: "editor" }),
+        ]);
+        // Not trusted yet: the name still means the configured server, which offers nothing.
+        expect((yield* servers.conversationRunTools(project, session)).tools).toEqual([]);
+        expect(yield* fake.starts).toBe(0);
+        yield* servers.setTrusted(project, "project", "fake", true);
+        const run = yield* servers.conversationRunTools(project, session);
+        expect(run.tools.map((tool) => tool.tool.name)).toEqual([
+          mcpToolName("fake", "echo"),
+          mcpToolName("fake", "where"),
+        ]);
+        expect(yield* calledWhere(run.tools, "fake")).toMatchObject({ token: "configured" });
+      }),
+    serverStartTimeout,
+  );
+
+  it.effect(
+    "an editor's server that fails to start or has an unusable name is left out of the run",
+    () =>
+      Effect.gen(function* () {
+        const servers = yield* McpServers;
+        const { project, fake } = yield* freshProject;
+        const session = (yield* (yield* Sessions).create(project.id)).id;
+        const kept = yield* servers.setEditorServers(session, [
+          { _tag: "stdio", name: "broken", command: "/nonexistent/mcp-server", args: [], env: [] },
+          editorEntry("no good name", fake),
+          editorEntry("editor", fake),
+          // A later server of a name already listed is left out.
+          editorEntry("editor", fake, { FAKE_MCP_TOKEN: "second" }),
+        ]);
+        expect(kept.map((server) => server.name)).toEqual(["broken", "editor"]);
+        const run = yield* servers.conversationRunTools(project, session);
+        expect(run.tools.map((tool) => tool.tool.name)).toEqual([
+          mcpToolName("editor", "echo"),
+          mcpToolName("editor", "where"),
+        ]);
+        expect(yield* calledWhere(run.tools, "editor")).toMatchObject({ token: null });
+      }),
+    serverStartTimeout,
+  );
+
+  it.effect(
+    "replacing an editor's servers stops the ones that are gone and keeps the ones listed as before",
+    () =>
+      Effect.gen(function* () {
+        const servers = yield* McpServers;
+        const { project, fake } = yield* freshProject;
+        const kept = yield* fakeServer(project.root, "kept-starts.log");
+        const session = (yield* (yield* Sessions).create(project.id)).id;
+        yield* servers.setEditorServers(session, [
+          editorEntry("gone", fake),
+          editorEntry("kept", kept),
+        ]);
+        yield* servers.conversationRunTools(project, session);
+        const pid = Number((yield* lines(fake.log)).at(-1)?.split(" ")[1]);
+        const keptStarts = yield* kept.starts;
+        yield* servers.setEditorServers(session, [editorEntry("kept", kept)]);
+        yield* until(() => !processAlive(pid), "the removed editor MCP server to stop");
+        const run = yield* servers.conversationRunTools(project, session);
+        expect(run.tools.map((tool) => tool.tool.name)).toEqual([
+          mcpToolName("kept", "echo"),
+          mcpToolName("kept", "where"),
+        ]);
+        expect(yield* kept.starts).toBe(keptStarts);
+      }),
+    serverStartTimeout,
+  );
+
+  it.effect(
+    "a Goal's cards get every tool of an editor's server, and only the read-only tools of a configured one",
+    () =>
+      Effect.gen(function* () {
+        const servers = yield* McpServers;
+        const { project, fake } = yield* freshProject;
+        yield* writeJson(fake.config, { mcpServers: { fake: fake.entry() } });
+        yield* servers.setTrusted(project, "project", "fake", true);
+        const session = (yield* (yield* Sessions).create(project.id)).id;
+        yield* servers.setEditorServers(session, [editorEntry("editor", fake)]);
+        const { tools, guides } = yield* servers.cardRunTools(project, session);
+        expect(tools.map((tool) => tool.tool.name)).toEqual([
+          mcpToolName("fake", "where"),
+          mcpToolName("editor", "echo"),
+          mcpToolName("editor", "where"),
+        ]);
+        expect(guides.map((guide) => guide.server)).toEqual(["fake", "editor"]);
       }),
     serverStartTimeout,
   );
@@ -626,6 +739,47 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })(
           expect(verifier?.system.join("\n")).toContain(
             "MCP servers run for the project's main folder",
           );
+        }),
+      serverStartTimeout,
+    );
+
+    it.effect(
+      "a card verifier gets the tools of the server an editor attached to its Goal's conversation",
+      () =>
+        Effect.gen(function* () {
+          const env = yield* TestEnv;
+          const { project, fake } = yield* freshProject;
+          yield* selectTestModel();
+          const session = (yield* (yield* Sessions).create(project.id)).id;
+          yield* (yield* McpServers).setEditorServers(session, [editorEntry("editor", fake)]);
+          yield* (yield* CardVerifier).verify({
+            sessionId: session,
+            projectId: project.id,
+            goalInstanceId: "goal",
+            card: {
+              id: "c1",
+              title: "Show the preview",
+              description: "Open the preview",
+              dependsOn: [],
+              acceptanceCriteria: ["The preview shows"],
+              ruleRefs: [],
+              outcomes: [],
+              status: "verify",
+              evidence: [],
+            },
+            worktree: { toolRoot: project.root, deniedRoots: [] },
+            report: "Shown.",
+          });
+          const verifier = env.provider!.invocations.find(
+            (invocation) => invocation.run.threadId !== session,
+          );
+          // No server is configured or trusted in this project: the MCP rules come with the
+          // editor's tools alone.
+          expect(verifier?.toolNames).toContain(discoveryToolName);
+          expect(verifier?.system.join("\n")).toContain(
+            "that the user's editor attached to this conversation",
+          );
+          expect(yield* fake.starts).toBeGreaterThan(0);
         }),
       serverStartTimeout,
     );

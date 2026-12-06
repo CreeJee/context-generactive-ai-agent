@@ -114,6 +114,7 @@ UI 컴포넌트는 shadcn으로 추가합니다(`AGENT.md`).
 | `POST /api/sessions/:session`                | 보관·복원, 삭제, workflow 단계·동작(답변 중 409)                                                                     |
 | `POST /api/sessions/:session/cancel`         | 진행 중인 run 취소, 실제로 멈췄는지 응답                                                                             |
 | `POST /api/sessions/:session/model`          | 대화의 모델 바꾸기(`model: null`이면 앱의 선택된 모델을 다시 따름)                                                   |
+| `POST /api/sessions/:session/mcp-servers`    | 에디터가 그 대화에 붙인 MCP 서버 목록 바꾸기(메모리에만 둠, 이름과 전송 방식만 응답)                                 |
 | `POST /api/sessions/:session/images`         | 이미지 생성(유료, 승인 필요). 그림을 사용자 프롬프트, `generate_image` 호출, 결과로 대화에 적는다(답변 중 409)       |
 | `POST /api/sessions/:session/compact`        | `/compact`: 앞 대화 요약, 이미 답한 도구 출력 비우기(답변 중 409)                                                    |
 | `GET/POST /api/sessions/:session/queue`      | 대기열 목록, 답변 중 메시지 넣기(`wake`/`interrupt`)                                                                 |

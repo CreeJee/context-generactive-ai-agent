@@ -63,6 +63,7 @@ import { Kagi } from "./kagi/kagi.ts";
 import { ExternalAgents } from "./external-agents/agents.ts";
 import { BulkNodes } from "./imports/bulk.ts";
 import { Importer } from "./imports/importer.ts";
+import { EditorMcpServers } from "./mcp/editor-servers.ts";
 import { McpServers } from "./mcp/servers.ts";
 import { Skills } from "./skills/skills.ts";
 import { ProjectSkills } from "./skills/project-skills.ts";
@@ -361,7 +362,8 @@ function memoryAgentLayerBody(storageRoot: string, options: MemoryAgentLayerOpti
     // Above the stores: the webhook URL is read from the keychain right before each send.
     ReportDelivery.layer(),
     Kagi.layer(options.kagiBaseUrl === undefined ? {} : { baseUrl: options.kagiBaseUrl }),
-    McpServers.layer,
+    // The servers an editor attached to a conversation, which `McpServers` serves to its runs.
+    McpServers.layer.pipe(Layer.provideMerge(EditorMcpServers.layer)),
     ExternalAgents.layer,
     ProjectSkills.layer.pipe(
       Layer.provideMerge(
