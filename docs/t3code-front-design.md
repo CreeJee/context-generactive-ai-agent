@@ -122,7 +122,7 @@ t3code는 사용자 글과 같은 블록에 안내문을 감싸 보낸다(`<t3_c
 1. **대화.** 전용 provider, 앱 자동 실행, 프로젝트 자동 등록, 모델 목록, 사용자 글 표시. 보드는 기존 웹 페이지를 t3code 미리보기 창으로 본다.
 2. **권한 모드.** 세션별 모드, Supervised, driver의 모드 전달. 엔진 쪽은 끝났다(`docs/decisions.md` "대화마다 권한 모드를 둔다", "파일 수정도 묻는 권한 모드 `supervised`를 더한다"). 모드는 ACP 표준 `session/set_mode`로 받는다. t3code의 공용 ACP 어댑터가 thread의 모드를 그 요청으로 보내는 통로(`sessionModeForPolicy`)를 이미 갖고 있어서, 다른 ACP 클라이언트도 같은 방법으로 모드를 바꾼다. Supervised에서도 읽기만 하는 명령은 묻지 않는다.
 3. **Goal과 worktree.** `/goal`로 시작, thread의 폴더·브랜치에서 시작해 그 브랜치로 merge, 엔진이 깨운 실행 표시. worktree thread의 채팅 run은 사본에서 돌아도 카드가 아니다: 보드가 띄운 run에만 붙는 표시(`ToolFence.boardRun`)를 주지 않아야 그 폴더에서 commit할 수 있고 되돌리기 지점도 찍힌다.
-4. **보드 패널.** 구독 RPC, 오른쪽 패널, 판단 요청과 card 승인. 4a 메뉴(읽기)와 4b 에이전트 열기·글 보내기는 했다(아래 "card 에이전트 열기와 글 보내기").
+4. **보드 패널.** 구독 RPC, 오른쪽 패널, 판단 요청과 card 승인. 4a 메뉴(읽기), 4b 에이전트 열기·글 보내기, 4c 보드 패널, 4d 판단·승인·알림, 4e 보관 전 알림, 4f 휴대폰, 4g 보드 편집(`/board`, 엔진 MCP 창구)을 했다. 실제 앱 화면으로 보는 확인이 남았다.
 5. **설정 옮기기.** 로그인과 계정, 모델, 나머지 설정.
 6. **정리와 배포.** 이 저장소의 웹 UI 삭제, 포크 이름·아이콘 교체, 실행 파일 함께 싣기.
 
@@ -416,7 +416,16 @@ t3code 포크의 context-agent thread는 오른쪽 패널의 `context-agent:boar
 - 사람이 보관·정리·삭제하면 포크 서버의 `ThreadClosedReactor`가 Goal을 멈추고 엔진 대화를 보관한다. 열린 세션이 없어도 된다.
 - 자동 정리는 정리 명령의 receipt(`thread.auto-settle`)로 가려 건너뛴다. 정리 사건 자체에는 자동 여부가 없다. orchestrator도 자동 정리의 세션 detach에 `threadClosed`를 싣지 않는다.
 - 화면은 끝나지 않은 Goal이 있는 context-agent thread에만 "Goal도 중지됩니다"를 묻고, 보관 해제나 정리 취소로 Goal은 돌아오지 않는다고 함께 말한다. 삭제 확인에는 한 줄을 더한다.
-- 남은 것: 휴대폰 앱의 물음(4f), 앱이 꺼져 있을 때 다시 시도하기.
+- 남은 것: 앱이 꺼져 있을 때 다시 시도하기. 휴대폰의 물음은 4f에서 했다.
+
+### 휴대폰 (4f, 2026-12-07)
+
+- context-agent thread에 Goal 보드 시트를 더했다. Goal 줄의 "Board"(기다리는 것이 있으면 "Board · N waiting")와 입력창 위 "Card agents" 줄로 연다. Goal 줄이 없을 때는 뒤의 것이 입구다.
+- 시트는 4a~4d를 모두 담는다: Goal 문장과 상태, 멈춘 루프의 Restart, "Waiting for you"의 도구 승인과 카드 줄이 없는 판단, Card agents(누르면 대화와 글 상자가 있는 두 번째 시트), 결과, 상태별 카드와 판단 답·Approve·Cancel, 카드 세부.
+- 웹과 휴대폰이 같이 쓰는 해석(묶음, 문구, 판단 글, 결과 한 줄, Goal 중지 물음, 알림 중복 거르기)을 `packages/client-runtime`(`@t3tools/client-runtime/context-agent-board-presentation`)으로 옮겼다. 화면은 React Native로 따로 만들었다.
+- 보관·정리는 휴대폰에서도 "Goal도 중지됩니다"를 먼저 묻고, 삭제 확인에 한 줄을 더한다.
+- 알림: 앱이 떠 있는 동안 `subscribeAttention`을 듣고 로컬 알림을 띄운다. 앱이 꺼져 있으면 오지 않는다(서버가 push를 보내지 않는다). 누르면 thread가 열린다(보드는 아니다).
+- 확인: 휴대폰 테스트(시트의 답하기, 병합 판단 위치, 읽기 전용, Goal 중지 물음), 휴대폰 전체 테스트, 번역 검사. 시뮬레이터나 기기로는 보지 않았다.
 
 ### 보드 편집: `/board` 명령과 엔진 MCP 창구 (4g, 2026-12-06)
 
