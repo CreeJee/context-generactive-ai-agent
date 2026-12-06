@@ -23,7 +23,7 @@ import { accountRefusal } from "../account-failures.ts";
 import { compatibleAccountAction, compatibleAccounts } from "../compatible-handlers.ts";
 
 /** The page receives a pending login's URL as `authUrl`. */
-const browserState = (state: AuthConnectionState): ProviderAuthState =>
+export const browserState = (state: AuthConnectionState): ProviderAuthState =>
   AuthConnectionState.$is("pending")(state)
     ? { ...Struct.omit(state, ["authorizationUrl"]), authUrl: state.authorizationUrl }
     : state;

@@ -12,6 +12,7 @@ import { AppApi, NoStore } from "memory-agent/app-api";
 import { ChatApi, SameSite } from "memory-agent/chat-api";
 import { agent } from "./agent.ts";
 import { EventsApiHandlers } from "./api/events.ts";
+import { GenerationApiHandlers } from "./api/generation.ts";
 import { ProjectsApiHandlers } from "./api/projects.ts";
 import { ReportsApiHandlers } from "./api/reports.ts";
 import { AccountsApiHandlers, AuthApiHandlers, ModelsApiHandlers } from "./api/providers.ts";
@@ -61,6 +62,7 @@ const appApiRoutes = HttpApiBuilder.layer(AppApi).pipe(
       TraceApiHandlers,
       ReportsApiHandlers,
       EventsApiHandlers,
+      GenerationApiHandlers,
     ),
   ),
   Layer.provide(Layer.merge(SameSiteLive, NoStoreLive)),
