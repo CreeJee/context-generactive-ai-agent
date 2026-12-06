@@ -32,8 +32,14 @@ const RunSummary = Schema.Struct({
   /** The newest run and whether it still goes: `running` from the moment the app records it. */
   lastRun: Schema.NullOr(Schema.Struct({ runId: Schema.String, status: Schema.String })),
   /** `chat` for a plain conversation; any other phase is a Goal in some state. */
-  workflow: Schema.Struct({ phase: Schema.String }),
+  workflow: Schema.Struct({
+    phase: Schema.String,
+    goal: Schema.NullOr(Schema.Struct({ statement: Schema.String, status: Schema.String })),
+  }),
+  /** What the Goal's run is doing; `blocked` waits for a person. */
+  execution: Schema.optional(Schema.Struct({ _tag: Schema.String })),
 });
+export type RunSummary = typeof RunSummary.Type;
 const QueueSummary = Schema.Struct({
   items: Schema.Array(
     Schema.Struct({

@@ -58,6 +58,7 @@ import {
   ModelSelectionInput,
   requestFailure,
   type AppApi,
+  type RunSummary,
   type WorkflowChange,
   type ProjectSummary,
 } from "./app-api.ts";
@@ -117,6 +118,8 @@ interface BridgeSession {
   /** The connection's editor, for updates no prompt asked for. */
   readonly client: AgentContext;
   readonly relayed: Ref.Ref<Option.Option<RelayedRun>>;
+  /** The Goal as the editor was last told, so it hears only of a change. */
+  readonly goalTold: Ref.Ref<Option.Option<string>>;
 }
 
 const stringifyJson = Function.flow(
@@ -480,6 +483,27 @@ type CommandOutcome =
   | { readonly _tag: "Sent"; readonly message: string };
 const said = (text: string): CommandOutcome => ({ _tag: "Said", text });
 
+/**
+ * A conversation's Goal as an editor's goal line shows it: what it is after and how it stands.
+ * None for a plain conversation, a Goal not written yet, or one that was stopped.
+ */
+const goalLine = ({ workflow, execution }: RunSummary) => {
+  const goal = workflow.phase === "chat" ? null : workflow.goal;
+  const objective = goal?.statement.trim() ?? "";
+  if (goal === null || goal.status === "failed" || objective.length === 0) return null;
+  return {
+    objective,
+    status:
+      goal.status === "paused"
+        ? "paused"
+        : goal.status === "completed"
+          ? "complete"
+          : execution?._tag === "blocked"
+            ? "blocked"
+            : "active",
+  } as const;
+};
+
 const decodeContextView = Schema.decodeUnknownOption(ContextView);
 
 const decodeToolFailure = Schema.decodeUnknownOption(
@@ -791,7 +815,9 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
   const watchRuns = (session: BridgeSession) =>
     Effect.gen(function* () {
       if (Option.isSome(yield* Ref.get(session.turn))) return;
-      const { running, lastRun } = yield* api.sessionState(session.id);
+      const state = yield* api.sessionState(session.id);
+      const { running, lastRun } = state;
+      yield* reportGoal(session, state);
       // A run still going is followed on; one that ended between two looks is read from its log.
       const runId = running?.runId ?? lastRun?.runId;
       if (runId === undefined || (running === null && (yield* wasRelayed(session, runId)))) return;
@@ -834,6 +860,32 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
       yield* Deferred.succeed(holder.value.handover.value, undefined);
       yield* Effect.sleep("20 millis");
       return yield* claimTurn(session, turn);
+    });
+
+  /**
+   * Tells the editor how the conversation's Goal stands, when that changed since it was last
+   * told. It rides on a session info update, under `_meta["context-agent"].goal`: ACP has no
+   * update of its own for a goal.
+   */
+  const reportGoal = (session: BridgeSession, state: RunSummary) =>
+    Effect.gen(function* () {
+      const goal = goalLine(state);
+      const told = stringifyJson(goal);
+      const changed = yield* Ref.modify(session.goalTold, (last) => [
+        !Option.contains(last, told),
+        Option.some(told),
+      ]);
+      if (!changed) return;
+      yield* Effect.sync(
+        () =>
+          void session.client.notify(acp.methods.client.session.update, {
+            sessionId: session.id,
+            update: {
+              sessionUpdate: "session_info_update",
+              _meta: { "context-agent": { goal } },
+            },
+          }),
+      );
     });
 
   /**
@@ -921,6 +973,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
       turn: yield* Ref.make(Option.none<PromptTurn>()),
       client,
       relayed: yield* Ref.make(Option.none<RelayedRun>()),
+      goalTold: yield* Ref.make(Option.none<string>()),
     };
     // What ran before the session was opened is history, which `session/load` replays itself.
     const { running, lastRun } = yield* api.sessionState(sessionId);
@@ -1264,6 +1317,12 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
               });
             return { stopReason: "end_turn" as const satisfies StopReason };
           }).pipe(
+            // A prompt can write, pause or finish the Goal; the editor hears before it ends.
+            Effect.ensuring(
+              Effect.flatMap(api.sessionState(session.id), (state) =>
+                reportGoal(session, state),
+              ).pipe(Effect.catch(logFailure("ACP goal report failed"))),
+            ),
             Effect.ensuring(
               Fiber.interrupt(relay).pipe(Effect.andThen(Ref.set(session.turn, Option.none()))),
             ),
