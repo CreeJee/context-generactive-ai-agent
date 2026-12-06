@@ -17,6 +17,7 @@ import { ProjectImprovement } from "./improve/discovery.ts";
 import { ApiUsage } from "./agent/api-usage.ts";
 import { TurnSummaries } from "./agent/turn-summaries.ts";
 import { ReportDiagnoser } from "./report/diagnosis.ts";
+import { StructuredGeneration } from "./generation/generate.ts";
 import { ChatState } from "./chat-state/chat-state.ts";
 import { RunStore } from "./loop/store.ts";
 import { RelayedApprovals } from "./approvals/relayed.ts";
@@ -419,6 +420,7 @@ function memoryAgentLayerBody(storageRoot: string, options: MemoryAgentLayerOpti
     QueueDelivery.layer,
     TurnSummaries.layer(options.summarizeAutomatically),
     ReportDiagnoser.layer,
+    StructuredGeneration.layer,
     ProjectImprovement.layer,
   ).pipe(Layer.provideMerge(providers));
   // Kanban boards run their cards as session subagents, so they sit above the tools.

@@ -106,7 +106,7 @@ const AuthRefusals = [
 ] as const;
 
 /** The provider is not signed in; `auth` is its connection. */
-const LoginRequired = refusalWith({ auth: ProviderAuthState })(401, ["login_required"]);
+export const LoginRequired = refusalWith({ auth: ProviderAuthState })(401, ["login_required"]);
 
 /** The provider's catalog could not be read. */
 export const ModelListFailed = appRefusal(502, ["model_list_failed"]);

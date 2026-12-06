@@ -43,6 +43,7 @@
   - [`events`](./events/README.md) — 앱 변경 이벤트 버스(SSE)
   - [`external-agents`](./external-agents/README.md) — 외부 ACP 에이전트 클라이언트
   - [`files`](./files/README.md) — 호스트 파일 접근 계층
+  - [`generation`](./generation/README.md) — 에디터의 글 생성용 단발 모델 호출
   - [`imports`](./imports/README.md) — 다른 에이전트 transcript 가져오기
   - [`improve`](./improve/README.md) — 프로젝트 개선 항목 스캔
   - [`kagi`](./kagi/README.md) — Kagi Search/Extract API 서비스

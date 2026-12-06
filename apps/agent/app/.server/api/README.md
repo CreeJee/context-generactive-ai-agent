@@ -16,6 +16,7 @@
 - `reports.ts` `ReportsApiHandlers` — `/api/reports/{sessions,evidence,diagnosis,delivery}`.
 - `media.ts` `imageGenerationRefusals` — 이미지 생성 실패를 거절로 바꾸는 묶음이다. sessions의 `generateImage`가 쓴다. 옛 `/api/media/image` handler는 없앴다.
 - `events.ts` `EventsApiHandlers` — 무효화 SSE(`/api/events`, `/api/projects/:project/events`, `/api/sessions/:session/events`).
+- `generation.ts` `GenerationApiHandlers` — 에디터의 글 생성(`/api/generation`).
 - `agent-chat-refusals.ts` `refusalsOnly` — `AgentChat` 메서드의 실패 가운데 `Error`가 아닌 거부 값만 남기고 나머지를 defect로 바꾼다.
 
 ## Invariants
@@ -28,6 +29,7 @@
 - 레거시 OAuth import(`OAuthProfiles.importLegacy`)가 실패하면 로그만 남긴다. 기존 인증은 그대로 쓰고, 다음 요청에서 다시 시도한다.
 - auth group의 `action`은 구독 공급자만 받는다(계약의 payload가 `SubscriptionAccountProvider`). 브라우저 응답에서는 pending 상태의 `authorizationUrl`을 `authUrl`로 바꿔 내보낸다(`browserState`). models `list`의 401 `auth`도 같은 모양이다.
 - models group의 `select`는 공급자 fallback 없이 명시된 provider/model/effort만 저장한다.
+- generation group의 `generate`는 `StructuredGeneration.generate`가 낸 거부 값을 그대로 답한다. `login_required`의 `auth`만 `browserState`로 페이지 모양(`authUrl`)으로 바꾼다. 설정을 읽지 못한 실패(`Error`)는 `refusalsOnly`가 500 defect로 바꾼다.
 - reports group 계약의 `deliveryFailureStatus`와 `diagnosisFailureStatus`는 실패 reason마다 상태 하나를 둔다. 제보 페이지는 거부된 본문을 읽지 않고 이 표로 상태에서 reason을 찾는다.
 - reports group `evidence`의 query 식별자는 권한 근거가 아니다(local-server 전용, read-only). handler는 `../report-evidence.ts`의 `reportSession`으로 세션이 그 프로젝트에 있는지 먼저 확인한다. 번들은 redact하고 한도에 맞춰 자른다. 분석 세션 열기(`openSession`)는 성공한 뒤에만 `publishProject(project, "sessions")`를 발행한다.
 - projects group의 프로젝트 하위 endpoint(kanban, boards, decisions)는 서비스 호출 전에 `Projects.get(params.project)`로 존재를 확인하고, 실패는 `../kanban-failures.ts`의 `kanbanRefusal`로 답한다. kanban `MoveGoal`은 `Sessions.get`으로 `sessionId`와 `before`(null이 아닐 때)를 확인한 뒤 `ProjectScheduler.moveGoal`을 호출한다.
@@ -52,6 +54,7 @@
 - 모델 선택(`configured.models.select`)을 전역 선택으로 저장하고, 공급자 모델 카탈로그를 네트워크로 조회한다.
 - `ReportDelivery.send`로 서버 설정의 Discord webhook(`DISCORD_WEBHOOK_URL`)에 보고서와 JSON evidence 첨부를 전송한다. `GlobalConfig.update({ defectReports })`로 전역 설정을 쓴다.
 - `ReportDiagnoser.diagnose`로 사용자가 선택한 모델을 호출한다. 보내는 내용은 사용자가 포함한 설명과 evidence뿐이다.
+- generation group의 `generate`가 `StructuredGeneration.generate`로 요청이 준 모델이나 앱이 고른 모델을 한 번 호출한다. 보내는 내용은 요청의 prompt, schema, 이미지뿐이다. 요청이 끊기면 호출도 멈춘다.
 - `collectReportBundle`로 세션 evidence를 수집한다. SQL 저장소를 읽는다.
 - events group과 trace SSE가 장기 연결을 연다. 페이지가 연결을 끊으면 응답 본문이 취소되고, 서버가 멈추면 스트림이 끝난다.
 - `process.argv`와 `import.meta.env.DEV`를 읽는다.
