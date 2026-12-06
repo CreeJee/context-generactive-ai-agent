@@ -165,11 +165,25 @@ interface PromptTurn {
   readonly ended: Deferred.Deferred<void>;
 }
 
-/** How far a run's events have reached the editor, so a later reader continues after them. */
+/**
+ * How far a run's events have reached the editor, so a later reader continues after them. A run
+ * whose events stopped short of its end (a relay handed over to a prompt, a stream cut off) is
+ * read on from `after` by whoever reads the conversation's runs next, before anything else.
+ */
 interface RelayedRun {
   readonly runId: string;
-  readonly after: string;
+  /** The last event the editor got; none before the first. */
+  readonly after: Option.Option<string>;
+  /** Whether its events reached the editor to the end of the run's stream. */
+  readonly readToEnd: boolean;
 }
+
+/** Where the editor's reading of `runId` stands in `last`: after its last event, or at the start. */
+const afterIn = (last: Option.Option<RelayedRun>, runId: string) =>
+  Option.flatMap(
+    Option.filter(last, (run) => run.runId === runId),
+    (run) => run.after,
+  );
 
 interface BridgeSession {
   readonly id: string;
@@ -1089,24 +1103,43 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
   /** Completed once the editor's connection has closed; what the bridge follows for it stops. */
   const disconnected = yield* Deferred.make<void>();
 
-  /** Forwards a run's events and notes how far they got; the approvals the run ends waiting for. */
+  /** Notes that the editor has had all it will get of a run: all of it, or all the app can give. */
+  const markRead = (session: BridgeSession, runId: string) =>
+    Ref.update(session.relayed, (last) =>
+      Option.some({ runId, after: afterIn(last, runId), readToEnd: true }),
+    );
+
+  /**
+   * Forwards a run's events and notes how far they got; the approvals the run ends waiting for.
+   * Each event is forwarded and noted in one step a handover cannot cut in two, so whoever reads
+   * the run on neither skips it nor sends it again.
+   */
   const relayed = <E, R>(
     session: BridgeSession,
     turn: PromptTurn,
     runId: string,
     events: Stream.Stream<RunEvent, E, R>,
   ) =>
-    events.pipe(
-      Stream.tap(({ id, data }) =>
-        Effect.andThen(
-          forward(session, turn)(data),
-          Ref.set(session.relayed, Option.some({ runId, after: id })),
+    Effect.gen(function* () {
+      const waiting = yield* events.pipe(
+        Stream.tap(({ id, data }) =>
+          Effect.uninterruptible(
+            Effect.andThen(
+              forward(session, turn)(data),
+              Ref.set(
+                session.relayed,
+                Option.some({ runId, after: Option.some(id), readToEnd: false }),
+              ),
+            ),
+          ),
         ),
-      ),
-      Stream.map(({ data }) => data),
-      Stream.filterMap(waitingFor),
-      Stream.runLast,
-    );
+        Stream.map(({ data }) => data),
+        Stream.filterMap(waitingFor),
+        Stream.runLast,
+      );
+      yield* markRead(session, runId);
+      return waiting;
+    });
 
   /** Starts one run of the conversation: its id, and its events, none of them read yet. */
   const startRun = Effect.fn("AcpAgent.startRun")(
@@ -1122,12 +1155,19 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
     Effect.mapError(appFailure),
   );
 
-  /** Forwards the events of a run just started; the approvals it ends waiting for. */
+  /**
+   * Forwards the events of a run just started, after the rest of a run the editor got only part
+   * of; the approvals it ends waiting for.
+   */
   const relayStarted = (
     session: BridgeSession,
     turn: PromptTurn,
     { runId, events }: Effect.Success<ReturnType<typeof startRun>>,
-  ) => relayed(session, turn, runId, events).pipe(Effect.mapError(appFailure));
+  ) =>
+    beginRead(session, turn, runId).pipe(
+      Effect.andThen(relayed(session, turn, runId, events)),
+      Effect.mapError(appFailure),
+    );
 
   /** Starts one run of a turn and forwards its events; the approvals it ends waiting for. */
   const runOnce = Effect.fn("AcpAgent.runOnce")(function* (
@@ -1141,15 +1181,12 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
   /**
    * Follows a run the bridge did not start (the board called the planner, a notification woke the
    * conversation, a left message became a turn), from where its events last reached the editor.
+   * The rest of an earlier run the editor got only part of goes out first.
    */
   const joinRun = Effect.fn("AcpAgent.joinRun")(
     function* (session: BridgeSession, turn: PromptTurn, runId: string) {
-      const after = Option.getOrUndefined(
-        Option.map(
-          Option.filter(yield* Ref.get(session.relayed), (run) => run.runId === runId),
-          (run) => run.after,
-        ),
-      );
+      yield* beginRead(session, turn, runId);
+      const after = Option.getOrUndefined(afterIn(yield* Ref.get(session.relayed), runId));
       const events = yield* chat.join({
         params: { session: session.id, run: runId },
         query: optionalProperty("after", after),
@@ -1158,7 +1195,60 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
     },
     withAppFetch,
     Effect.mapError(appFailure),
+    // A run the app refuses to give again (its log is gone or unreadable) stays as the editor got
+    // it, so no one asks for it again.
+    (effect, session, _turn, runId) =>
+      Effect.tapError(effect, ({ reason }) =>
+        Effect.when(
+          markRead(session, runId),
+          Effect.succeed(AppRequestReason.guards.RequestRejected(reason)),
+        ),
+      ),
   );
+
+  /**
+   * Forwards the rest of a run the editor got only part of (a relay handed the conversation over to
+   * a prompt, or a stream was cut off) before anything of another run, `next`, goes out, or before
+   * an approval the conversation waits for is asked. That run has ended by then: the app runs one
+   * at a time, so its rest is a short read of its log, which a handover waits for. Its failure is
+   * not the reader's own, and a rest the app cannot give is only logged.
+   */
+  const readRest = (
+    session: BridgeSession,
+    turn: PromptTurn,
+    next: Option.Option<string>,
+  ): Effect.Effect<void> =>
+    Effect.flatMap(Ref.get(session.relayed), (last) =>
+      Option.match(
+        Option.filter(last, (run) => !run.readToEnd && !Option.contains(next, run.runId)),
+        {
+          onNone: () => Effect.void,
+          onSome: ({ runId }) =>
+            Effect.flatMap(Ref.make(Option.none<ShownFailure<RunFailureCode>>()), (failure) =>
+              joinRun(session, { ...turn, failure }, runId),
+            ).pipe(
+              Effect.asVoid,
+              Effect.catch(logFailure("ACP run rest not relayed")),
+              Effect.uninterruptible,
+            ),
+        },
+      ),
+    );
+
+  /**
+   * Starts the editor's reading of a run: the rest of a run it got only part of goes out first,
+   * then the run is noted as the one being read, from where its events last reached the editor.
+   * A handover waits for this step, so a run is noted before any of it can be missed.
+   */
+  const beginRead = (session: BridgeSession, turn: PromptTurn, runId: string) =>
+    Effect.uninterruptible(
+      Effect.andThen(
+        readRest(session, turn, Option.some(runId)),
+        Ref.update(session.relayed, (last) =>
+          Option.some({ runId, after: afterIn(last, runId), readToEnd: false }),
+        ),
+      ),
+    );
 
   /**
    * Asks the editor about every approval the run waits for, one at a time, and answers them with
@@ -1213,12 +1303,14 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
    * answers them, for a prompt the app refused with `approval_pending`: the run the app started
    * by itself (the board called the planner) stopped for them, and no new turn goes in before
    * they are answered. True when the prompt can send its message now; false when the app names
-   * no approval, or the prompt was stopped while it asked.
+   * no approval, or the prompt was stopped while it asked. The editor first gets the rest of that
+   * run when a relay handed it over partway.
    */
   const answerWaiting = Effect.fn("AcpAgent.answerWaiting")(function* (
     session: BridgeSession,
     turn: PromptTurn,
   ) {
+    yield* readRest(session, turn, Option.none());
     const { interrupts } = yield* chat
       .snapshot({ params: { session: session.id }, query: { limit: 1 } })
       .pipe(withAppFetch, Effect.mapError(appFailure));
@@ -1234,10 +1326,11 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
     return !(yield* Ref.get(turn.cancelled));
   });
 
-  const wasRelayed = (session: BridgeSession, runId: string) =>
+  /** Whether the editor got the run's events to the end. */
+  const wasReadToEnd = (session: BridgeSession, runId: string) =>
     Effect.map(
       Ref.get(session.relayed),
-      Option.exists((run) => run.runId === runId),
+      Option.exists((run) => run.runId === runId && run.readToEnd),
     );
 
   /**
@@ -1270,7 +1363,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
         return yield* followLeftMessage(session, turn, messageId);
       }
       // A short run can start and end between two looks; its events are read from its log.
-      if (reader !== null && !(yield* wasRelayed(session, reader)))
+      if (reader !== null && !(yield* wasReadToEnd(session, reader)))
         yield* joinRun(session, turn, reader);
       return left?.state._tag === "delivered";
     });
@@ -1311,9 +1404,11 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
       const { running, lastRun } = yield* session.telling.withPermit(
         Effect.tap(api.sessionState(session.id), (state) => reportGoal(session, state)),
       );
-      // A run still going is followed on; one that ended between two looks is read from its log.
+      // A run still going is followed on; one that ended between two looks, or before the editor
+      // got all of it, is read from its log.
       const runId = running?.runId ?? lastRun?.runId;
-      if (runId === undefined || (running === null && (yield* wasRelayed(session, runId)))) return;
+      if (runId === undefined || (running === null && (yield* wasReadToEnd(session, runId))))
+        return;
       const handover = yield* Deferred.make<void>();
       const turn: PromptTurn = {
         client: session.client,
@@ -1353,7 +1448,8 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
   /**
    * Takes the session's turn, in one Ref.modify so two prompts never share it. A relay of a run
    * the app started hands the session over first, once the editor has answered what the relay
-   * asks it; another prompt's turn is not taken.
+   * asks it; another prompt's turn is not taken. The tool calls the relay saw start come along,
+   * since the rest of its run may end them.
    */
   const claimTurn = (session: BridgeSession, turn: PromptTurn): Effect.Effect<boolean> =>
     Effect.gen(function* () {
@@ -1366,6 +1462,8 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
       if (Option.isNone(holder.value.handover) || Option.isSome(turn.handover)) return false;
       yield* Deferred.succeed(holder.value.handover.value, undefined);
       yield* Deferred.await(holder.value.ended);
+      const started = yield* Ref.get(holder.value.calls);
+      yield* Ref.update(turn.calls, (calls) => HashMap.union(started, calls));
       return yield* claimTurn(session, turn);
     });
 
@@ -1617,7 +1715,10 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
     // What ran before the session was opened is history, which `session/load` replays itself.
     const { running, lastRun } = yield* api.sessionState(sessionId);
     if (running === null && lastRun !== null)
-      yield* Ref.set(session.relayed, Option.some({ runId: lastRun.runId, after: "" }));
+      yield* Ref.set(
+        session.relayed,
+        Option.some({ runId: lastRun.runId, after: Option.none(), readToEnd: true }),
+      );
     yield* Ref.update(sessions, HashMap.set(sessionId, session));
     yield* Effect.forkDetach(watchRuns(session));
     yield* Effect.forkDetach(followChanges(session));
