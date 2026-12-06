@@ -2,12 +2,12 @@
 
 ## Overview
 
-`packages/memory-agent/src/acp`는 Zed 같은 에디터에 ACP(Agent Client Protocol) 에이전트로 붙는 브리지다. 브리지는 저장소를 갖지 않는다. 실행 중인 앱 프로세스의 HTTP API(`createAppApi`)와 `ChatApi`를 불러 세션, 실행, 승인을 다룬다. 그래서 에디터에서 시작한 세션은 웹 페이지의 세션과 같다. `startAcpAgent`는 `packages/memory-agent/bin/context-agent-acp.ts`와 `apps/agent/server/main.ts`에서 호출된다. `tool-view.ts`는 도구 호출을 에디터용 제목, ACP `ToolKind`, 경로로 바꾼다. `file-diff.ts`는 파일을 바꾸는 도구 호출을 ACP `diff`(파일 전체의 전과 후)로 바꾼다. `model-options.ts`는 앱의 모델 목록을 ACP session config option(모델과 추론 강도 picker)으로 바꾼다. `web-streams.ts`는 Effect Stream/Sink를 SDK용 Web stream으로 잇는다.
+`packages/memory-agent/src/acp`는 Zed 같은 에디터에 ACP(Agent Client Protocol) 에이전트로 붙는 브리지다. 브리지는 저장소를 갖지 않는다. 실행 중인 앱 프로세스의 HTTP API(`createAppApi`)와 `ChatApi`를 불러 세션, 실행, 승인을 다룬다. 그래서 에디터에서 시작한 세션은 웹 페이지의 세션과 같다. `startAcpAgent`는 `packages/memory-agent/bin/context-agent-acp.ts`와 `apps/agent/server/main.ts`에서 호출된다. `tool-view.ts`는 도구 호출을 에디터용 제목, ACP `ToolKind`, 경로로 바꾼다. `file-diff.ts`는 파일을 바꾸는 도구 호출을 ACP `diff`(파일 전체의 전과 후)로 바꾼다. `model-options.ts`는 앱의 모델 목록을 ACP session config option(모델과 추론 강도 picker)으로 바꾼다. `board-command.ts`는 `/board` 명령을 읽고 그 답을 글로 쓴다. 보드를 읽고 고치는 일 자체는 `../goal-board`가 한다. `web-streams.ts`는 Effect Stream/Sink를 SDK용 Web stream으로 잇는다.
 
 ## Interface
 
 - `startAcpAgent` — `(options: { stream: AcpStream; api: AppApi })`를 받는 ACP 에이전트 진입점. 내부에서 `makeAcpAgent`를 부르고 `SecretRedactor.layer`를 제공한다. 호출처는 `bin/context-agent-acp.ts`, `apps/agent/server/main.ts`
-- `createAppApi` — 앱 HTTP API 클라이언트를 만드는 dual 함수: `(baseUrl)`, `(baseUrl, fetcher)`, `(fetcher)(baseUrl)`. 반환 값에는 `auth`, `projects`, `createSession`, `setSessionMcpServers`, `sessionState`, `cancel`, `approvals`, `answerApproval`, `request`가 있다
+- `createAppApi` — 앱 HTTP API 클라이언트를 만드는 dual 함수: `(baseUrl)`, `(baseUrl, fetcher)`, `(fetcher)(baseUrl)`. 반환 값에는 `auth`, `projects`, `createSession`, `setSessionMcpServers`, `sessionState`, `cancel`, `approvals`, `answerApproval`, `request`가 있다. 보드에는 `board`(`GET /api/sessions/:id/board`), `kanban`(`GET /api/sessions/:id/kanban`), `editBoard`(`POST /api/sessions/:id/board`), `boardIntent`(`POST /api/sessions/:id/kanban`)를 쓴다
 - `AppApi` — `createAppApi`가 반환하는 객체 타입
 - `AppRequestFailed` — `status`, `code`, `message`, `reason`을 가진 `Schema.TaggedError`. 앱이 거절했거나 앱에 닿지 못했음을 나타낸다
 - `AppRequestReason` — `TransportFailed` | `RequestRejected` | `InvalidResponse` TaggedUnion
@@ -29,6 +29,7 @@
 - `modelOptions` — `{models, current}`. 대화가 쓰는 모델의 `model` select(category `model`)와, 추론 강도가 둘 이상이면 `reasoning_effort` select(category `thought_level`). 목록에 없는 지금 모델도 넣는다. 지금 모델이 없으면 빈 목록
 - `pickedModel` — `{configId, value, models, current}`. 고른 값이 대화를 돌릴 모델. 다른 모델은 그 모델의 기본 추론 강도로 시작한다. 내놓지 않은 option이나 값이면 없다
 - 문구 — Lingui 런타임 매크로 메시지(`msg`)로 쓰는 곳에 두고 `src/i18n.ts`로 푼다. `src/locales/ko.po`로 추출되고 `lint/wording`가 검사한다
+- `answerBoardCommand` — `{api, sessionId, argument}`. `/board` 뒤의 글을 읽어 도움말, 보드 글, 또는 카드 하나의 변경과 그 결과를 한국어 글로 돌려준다(`board-command.ts`). 거절은 쉬운 말로 까닭을 돌려주고, 앱에 닿지 못할 때만 실패한다
 - `SdkStreams` — `Context.Service`(`memory-agent/acp/web-streams/SdkStreams`). `{readable, writable}` Web stream을 갖고, `SdkStreams.layer({input, output, closeOutput})`로 만든다
 - 하위 디렉터리: 없음
 
@@ -44,7 +45,8 @@
 - `session/new`와 `session/load`는 권한 모드 넷(`supervised`, `ask`, `auto`, `full`)을 ACP session mode로 알리고, `session/set_mode`는 그 대화의 권한 모드를 바꾼다. 바뀐 모드는 다음 run부터 적용된다
 - `session/new`와 `session/load`는 앱이 돌릴 수 있는 모델을 `configOptions`로 알린다(Zed 같은 ACP 클라이언트용). 목록은 각 구독 provider의 `/api/models?provider=…`와, `/api/accounts?provider=openai-compatible`의 endpoint마다 `/api/models?provider=openai-compatible&account=…`다(t3code 포크의 `fetchEngineModels`와 같다). 지금 값은 대화의 모델, 없으면 앱이 고른 모델이다. 목록 요청은 하나에 `catalogWaitMs`(5초)까지만 기다리고, 실패하거나 늦은 목록은 뺀다. 목록은 세션을 열 때 함께 시작하고, 나머지 일이 끝난 뒤 `catalogGraceMs`(300ms) 안에 준비되면 답에 싣고 아니면 준비된 뒤 `config_option_update`로 보낸다. 그래서 응답하지 않는 endpoint가 세션 열기를 늦추지 않는다. 목록이 `session/new`를 실패시키지 않는다. 지금 모델을 모르면 option을 보내지 않는다
 - `session/set_config_option`은 고른 모델이나 추론 강도를 그 대화의 모델로 저장하고(`POST /api/sessions/:id/model`) 바뀐 option 목록으로 답한다. 다른 모델로 바꾸면 그 모델의 기본 추론 강도를 고른다. 추론 강도 option의 id는 t3code 포크의 `effort`와 다르게 둔다. 포크는 모델을 HTTP로 스스로 바꾸므로(`applyModelSelection`, `switchesModelItself`) 이 option을 쓰지 않고, 같은 id면 자기 effort 선택을 이 option으로도 보낸다
-- 브리지는 명령 목록(`goal`, `execute`, `chat`, `compact`)을 알린다. 그 명령으로 시작하는 prompt는 모델에 보내지 않고 앱의 동작으로 옮긴다. `/goal <글>`만 글을 사용자 메시지로 보낸다. 그 밖의 `/…`는 글 그대로 보낸다
+- 브리지는 명령 목록(`goal`, `execute`, `chat`, `compact`, `board`)을 알린다. 그 명령으로 시작하는 prompt는 모델에 보내지 않고 앱의 동작으로 옮긴다. `/goal <글>`만 글을 사용자 메시지로 보낸다. 그 밖의 `/…`는 글 그대로 보낸다
+- `/board`는 대화의 Goal 보드를 모델 없이 고친다(`docs/decisions.md` "t3code 보드 패널(4단계)의 동작을 정한다"의 6). 낱말은 `show`, `hold`, `release`, `requeue`, `approve`, `move <카드> <자리 카드>`, `add <제목>`(다음 줄부터 설명), `cancel`이고, 낱말이 없으면 도움말이다. 카드는 보드 글의 `#번호`나 카드 id로 가리킨다. 모르는 낱말이나 빠진 카드는 쓰는 법과 함께 도움말로 답한다. 앱의 거절은 코드마다 쉬운 말로 옮기고, 옮길 말이 없는 코드는 "요청이 거절됐습니다: <코드>"로 답한다
 - prompt가 열려 있지 않을 때 앱이 시작한 run은 브리지가 따라 읽어 에디터에 보낸다(`watchRuns`). prompt가 오면 그 중계가 자리를 넘긴다(`claimTurn`). 이런 run의 승인은 에디터에 묻지 않고 앱에 남는다
 - 따라 읽는 run은 에디터에서 prompt 없는 turn이 된다. 그래서 브리지는 그 run을 따라 읽기 시작할 때 ACP 확장 알림 `_context-agent/work`(`{ sessionId, state: "running" }`)를 보내고, 따라 읽기가 끝나면 어떻게 끝났든(완료, 실패, 취소, 따라 읽기 실패) `state: "idle"`을 보낸다. prompt가 자리를 넘겨받았으면 `idle`을 보내지 않는다. 그 turn은 넘겨받은 prompt의 답이 끝낸다. prompt의 run은 알리지 않는다. prompt의 답이 turn을 끝내고, t3code 포크는 `idle`을 받으면 turn을 완료로 끝내므로 승인을 묻거나 실패를 답하기 전에 끝내 버리기 때문이다
 - 브리지는 연 대화마다 앱의 변경 이벤트(SSE)를 따라간다(`followChanges`). 대화의 스트림(`GET /api/sessions/:id/events`)의 `run-state`면 Goal과 Plan을, 프로젝트의 스트림(`GET /api/projects/:id/events`)의 `sessions`면 대화 이름을 앱에서 다시 읽어 바뀐 것만 알린다. 그래서 앱이나 보드가 바꾼 것이 prompt가 열려 있을 때도 바로 닿는다. 두 스트림의 `ready`도 다시 읽게 한다(스트림이 없던 동안 바뀌었을 수 있다). 이벤트는 `changeWindowMs`(300ms) 동안 모아 한 번 읽는다. 둘 중 하나가 끝나거나 실패하거나 `changeSilenceMs`(45초) 동안 heartbeat도 없으면 `changeReconnectMs`(5초) 뒤 둘 다 다시 연다. 에디터 연결이 닫히면 그만 따라간다. 처음 연결은 세션을 연 요청에 답한 뒤(1.5초 뒤)다
@@ -69,7 +71,7 @@
 
 ## Side Effects
 
-- 네트워크: `fetch`로 앱 HTTP API를 부른다. 경로는 `GET /api/auth`, `GET /api/projects`, `POST /api/sessions`, `POST /api/sessions/:id/mcp-servers`, `GET /api/sessions/:id`, `GET /api/models?provider=…[&account=…]`, `GET /api/accounts?provider=openai-compatible`, `POST /api/sessions/:id/model`, `GET`/`POST /api/sessions/:id/queue`(대기열; `delivery`는 앱이 답하는 중에 온 prompt면 `wake`, 조종하는 prompt면 `interrupt`), `POST /api/sessions/:id/queue/:message`(읽히지 않은 메시지 거두기, `{"_tag":"remove"}`), `POST /api/sessions/:id/cancel`, `GET /api/sessions/:id/approvals`, `POST /api/sessions/:id/approvals/:approvalId`
+- 네트워크: `fetch`로 앱 HTTP API를 부른다. 경로는 `GET /api/auth`, `GET /api/projects`, `POST /api/sessions`, `POST /api/sessions/:id/mcp-servers`, `GET /api/sessions/:id`, `GET /api/models?provider=…[&account=…]`, `GET /api/accounts?provider=openai-compatible`, `POST /api/sessions/:id/model`, `GET`/`POST /api/sessions/:id/queue`(대기열; `delivery`는 앱이 답하는 중에 온 prompt면 `wake`, 조종하는 prompt면 `interrupt`), `POST /api/sessions/:id/queue/:message`(읽히지 않은 메시지 거두기, `{"_tag":"remove"}`), `GET`·`POST /api/sessions/:id/board`, `GET`·`POST /api/sessions/:id/kanban`(`/board` 명령), `POST /api/sessions/:id/cancel`, `GET /api/sessions/:id/approvals`, `POST /api/sessions/:id/approvals/:approvalId`
 - 네트워크: `agent-bridge.ts`는 `FetchHttpClient`, `HttpApiClient`, `ChatApi`를 import해 앱 chat API에 run, resume, 메시지 페이지를 요청한다. 같은 방식으로 `EventsGroup`의 변경 스트림 `GET /api/sessions/:id/events`와 `GET /api/projects/:id/events`를 연 대화마다 열어 둔다
 - ACP 연결: `turn.client.notify(acp.methods.client.session.update, …)`로 에디터에 session update를 보낸다. 에디터에 권한 요청(`RequestPermissionResponse`)도 한다. prompt 밖에서 따라 읽는 run의 시작과 끝은 확장 알림 `_context-agent/work`로 보낸다
 - 파일 시스템: 파일을 바꾸는 도구 호출의 대상 파일을 인자가 다 왔을 때, 결과가 왔을 때, 승인을 물을 때 읽는다(`stat`, `readFile`, `Digest`로 sha256). 쓰지는 않는다

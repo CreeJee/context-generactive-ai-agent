@@ -19,6 +19,7 @@ import { NodeStream, NodeSink, NodeTerminal } from "@effect/platform-node";
 import { ndJsonStream } from "@agentclientprotocol/sdk";
 import { defaultStorageRoot } from "memory-agent";
 import { createAppApi, startAcpAgent } from "memory-agent/acp";
+import { engineMcpToken } from "memory-agent/engine-mcp";
 import { runMemoryCli, resolveStorageRoot } from "memory-agent/memory-cli";
 import { configureRuntimeRoot } from "memory-agent/runtime-resources";
 import { SdkStreams } from "memory-agent/acp";
@@ -291,6 +292,14 @@ if (folderArgument === "acp") {
   });
   await runNativeEffect(
     Scope.addFinalizer(backendScope, Effect.promise(build.entry.module.disposeAgent)),
+  );
+  // Another agent reads the MCP endpoint's token from the storage folder before its first request.
+  // The endpoint makes it again on its first request when this fails.
+  await nodePlatform.runPromise(
+    engineMcpToken(storageRoot).pipe(
+      Effect.asVoid,
+      Effect.catch((failure) => Effect.logWarning("MCP token not written", failure._tag)),
+    ),
   );
   const clientDirectory =
     runtime === null

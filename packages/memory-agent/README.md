@@ -17,6 +17,8 @@ src/
   skills/       기본(이 패키지의 skills/)·~/.agents/skills·<project>/.agents/skills의 SKILL.md 목록과 읽기
   subagents/    run_subagent(일회성·이름 있는 helper): 자식 chat 실행, 병렬 시작, 승인 중계, 기록
   acp/          ACP 에이전트 다리(에디터 ↔ 실행 중인 앱 HTTP API)
+  goal-board/   앱 페이지 밖에서 Goal 보드를 읽고 고치는 한 벌의 구현(ACP `/board`, MCP 창구)
+  engine-mcp/   다른 에이전트용 로컬 MCP 창구(`/mcp`)의 도구, 인증, 토큰, 그 도구의 skill
   external-agents/  외부 ACP 에이전트(Codex 등) 설정·신뢰·연결·재연결 정책
   approvals/    run을 멈추지 못하는 승인 요청 중계(서브에이전트·외부 에이전트)
   runtime/      실행 시점 자원: 네이티브·임베딩 패키지를 require로 불러올 위치(실행 파일이 푼 폴더 또는 이 패키지)
@@ -171,6 +173,18 @@ Zed 예시(`settings.json`):
 - 에디터에서 연 폴더가 앱에 등록된 프로젝트여야 합니다.
 - 대화는 앱의 대화 목록에도 보이고, 기억, 승인, 취소가 앱과 같습니다. 승인은 에디터의 권한 질문으로 뜹니다.
 - 테스트는 `tests/acp-agent.test.ts`(SDK 클라이언트 ↔ 다리 ↔ 앱 핸들러를 한 프로세스에서 연결).
+- 입력창에서 `/board`를 보내면 대화의 Goal 보드를 모델 없이 보고 고칩니다(`show`, `hold`, `release`, `requeue`, `approve`, `move`, `add`, `cancel`). `/board`만 보내면 쓰는 법이 나옵니다.
+
+## 다른 에이전트에서 쓰기 (MCP)
+
+앱은 Goal, 보드, 기억을 로컬 MCP 서버로도 내놓습니다. t3code의 Claude·Codex thread나 Claude Code 같은 MCP 클라이언트가 보드를 읽고 고칩니다. 도구는 `list_goals`, `read_goal_board`, `change_goal_board`, `find_memory`입니다(`src/engine-mcp/README.md`).
+
+- 주소: `http://127.0.0.1:<앱 포트>/mcp`(기본 5173), streamable HTTP
+- 인증: 헤더 `Authorization: Bearer <토큰>`. 토큰은 앱이 시작할 때 저장소 폴더에 만드는 `mcp-token` 파일(기본 `~/.context-generactive-agent/mcp-token`, 소유자만 읽기)에 있습니다. loopback이 아닌 Host와 다른 사이트의 Origin은 거절합니다.
+- t3code: Settings의 MCP 서버에 이름 `context-agent`, 종류 HTTP, URL은 위 주소, 헤더 `Authorization`에 `Bearer <토큰>`을 넣고 민감한 값으로 표시합니다. 토큰을 셸 환경 변수(예: `CONTEXT_AGENT_MCP_TOKEN`)로 두었다면 값에 `Bearer ${CONTEXT_AGENT_MCP_TOKEN}`을 써도 됩니다(t3code가 세션을 열 때 채웁니다). context-agent thread에는 붙지 않습니다(브리지가 HTTP MCP를 받는다고 알리지 않으므로 t3code가 빼고, 그 대화는 보드를 이미 자기 도구로 다룹니다).
+- Claude Code: `claude mcp add --transport http context-agent http://127.0.0.1:5173/mcp --header "Authorization: Bearer $(cat ~/.context-generactive-agent/mcp-token)"`
+- skill: `src/engine-mcp/skills/context-agent-goals`를 에이전트의 skill 폴더에 링크합니다. Claude는 `ln -s "$PWD/packages/memory-agent/src/engine-mcp/skills/context-agent-goals" ~/.claude/skills/`, Codex는 같은 폴더를 `~/.codex/skills/`에 링크합니다. 앱 자신의 대화가 읽는 `~/.agents/skills`에는 넣지 않습니다(앱의 대화는 보드를 자기 도구로 다룹니다).
+- 토큰을 바꾸려면 파일을 지우고 앱을 다시 켭니다. 등록한 곳의 값도 바꿔야 합니다.
 
 ## 터미널에서 기억 읽기 (CLI)
 

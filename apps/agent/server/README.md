@@ -41,6 +41,7 @@
 - 백엔드 종료 정리는 `backendScope` finalizer에 등록하고 역순으로 실행한다. 대상은 storage lock 해제, 시그널과 `beforeExit` 리스너 제거, `disposeAgent`다. `shutdown`은 `stopping` 플래그로 한 번만 실행된다
 - `--dev-backend`일 때는 dev 스크립트가 stdin을 열어 둔다. stdin이 끝나거나 읽기가 실패하면 백엔드도 종료한다. 이때 프로젝트 폴더는 열지 않는다(`kind: none`)
 - `configureAgentBackend`는 `unpackRuntime`과 `readBuildConfig`가 끝난 뒤, `serve` 전에 호출한다. 단계가 실패하면 `closeBackend`를 먼저 실행하고 오류를 다시 던진다
+- `configureAgentBackend` 뒤, `serve` 전에 엔진 MCP 창구의 토큰을 저장소 폴더에 만든다(`memory-agent/engine-mcp`의 `engineMcpToken`, `<storage>/mcp-token`, 0600). 다른 에이전트가 첫 요청 전에 읽을 수 있게 하려는 것이다. 실패하면 경고 로그만 남기고 띄우며, 창구가 첫 요청에서 다시 만든다
 - 개발 경계 규칙: `/api/` 아래의 변경 메서드(GET/HEAD/OPTIONS 외)는 drain 중이면 503 `backend_restarting`으로 거절한다. 제시된 buildId가 다르면 409 `backend_restart_required`로 거절한다. `/api/health`는 항상 200이다. OAuth 콜백은 별도 loopback listener를 쓰므로 이 규칙에 포함되지 않는다
 - 개발 빌드 지문 대상은 `developmentBackendWatchPaths`가 정한다. 지문에서 `.test.` 파일과 심볼릭 링크는 제외한다
 - 런타임 unpack은 `.staging-<pid>`에 쓰고 `.complete` 마커를 만든 뒤 rename으로 승격한다. 마커가 있으면 다시 풀지 않는다. 다른 16 hex 해시 폴더는 지운다
@@ -53,6 +54,7 @@
 ## Side Effects
 
 - 파일시스템: `<storage>/backend.lock` 생성·읽기·삭제와 저장소 루트 디렉터리 생성(0o700)
+- 파일시스템: `<storage>/mcp-token`(엔진 MCP 창구의 토큰)을 읽거나 처음에 0600으로 쓴다
 - 파일시스템: SEA 자산(`runtime/manifest.json`, `runtime/files/*`)을 `<storage>/runtime/<hash>`에 쓰고 rename하며, 다른 빌드 폴더를 지운다
 - 파일시스템: 개발 빌드 지문용으로 `packages/memory-agent/src`, `app/routes/api`, `app/.server`, `server` 등을 재귀로 읽는다
 - SEA 자산 읽기: `node:sea`의 `getAsset`/`getRawAsset`으로 빌드 설정, `release/info.json`, 런타임 매니페스트와 파일을 읽는다
