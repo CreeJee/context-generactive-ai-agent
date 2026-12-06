@@ -65,9 +65,13 @@ const packageCommand = Effect.fnUntraced(function* (
   if (args[0] === "exec" && args[1] === "vp")
     return yield* spawner.spawn(yield* shimCommand("vp", args.slice(2), options));
   const npmExecPath = Option.getOrUndefined(yield* Config.option(Config.String("npm_execpath")));
+  // pnpm 12 names its native executable here, older ones a script that node runs.
+  const isScript = npmExecPath !== undefined && /\.[cm]?js$/u.test(npmExecPath);
   return yield* spawner.spawn(
     npmExecPath !== undefined && npmExecPath.length > 0
-      ? ChildProcess.make(process.execPath, [npmExecPath, ...args], options)
+      ? isScript
+        ? ChildProcess.make(process.execPath, [npmExecPath, ...args], options)
+        : ChildProcess.make(npmExecPath, [...args], options)
       : yield* shimCommand("pnpm", args, options),
   );
 });
