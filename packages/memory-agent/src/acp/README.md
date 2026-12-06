@@ -45,7 +45,8 @@
 - 브리지는 세션 lease를 잡지 않는다. 같은 대화에 에디터 연결을 여럿 받고, 요청은 어느 연결이 보냈는지를 싣지 않는다(브라우저 탭과 같은 규칙)
 - 보안: 프로젝트 등록은 file 도구가 닿는 범위를 넓히므로 웹 페이지만 한다. 등록되지 않은 root면 브리지는 `ProjectNotRegistered`로 거절한다
 - 보안: `acp.RequestError`, `AppRequestFailed`, `EditorRequestRefused`가 아닌 오류는 URL이나 자격 증명을 담을 수 있다. 그래서 `SecretRedactor.shownDetail`로 가린 뒤 `run_failed`로 보낸다. `RunFailed.detail`도 가린 텍스트다
-- 한 세션에는 진행 중 turn이 하나만 있다(`BridgeSession.turn: Ref<Option<PromptTurn>>`). 진행 중이면 `TurnInProgress`로 거절한다
+- 한 세션에는 진행 중 turn이 하나만 있다(`BridgeSession.turn: Ref<Option<PromptTurn>>`). turn은 세션을 놓을 때 `ended`를 완료한다
+- 다른 prompt의 turn이 진행 중일 때 온 prompt는 그 run을 조종한다(t3code의 prompt steering). 메시지를 `interrupt`로 앱의 대기열에 넣어 쓰고 있던 답을 끊고(도구 호출이 시작됐으면 다음 도구 경계에서 읽힌다), 앞 prompt가 끝나면 turn을 이어받아 그 메시지를 읽은 run이 끝날 때까지 열려 있다(`awaitTurn`, `followLeftMessage`). 앞 prompt는 자기 run이 끝날 때 `end_turn`으로 답한다. 앞 prompt의 멈춤은 이어받고, 메시지가 들어간 run의 실패도 이어받는다. 앞 prompt가 두 run 사이에 있어 대기열이 받지 않으면(`not_running`) 앞 prompt가 끝난 뒤 보통 prompt로 보낸다. 명령은 turn을 이어받은 뒤에 실행한다. initialize의 `agentCapabilities._meta["context-agent"].steersWithPrompt: true`로 이를 알린다
 - 앱에 닿지 못하면 `status 0`, `code "unreachable"`, `TransportFailed`다. 앱의 오류 본문 `{error}`는 code로 쓴다. 응답이 스키마에 맞지 않으면 `unexpected_response`, `InvalidResponse`다
 - `request`는 호출자 `init.signal`과 소유 fiber의 `Effect.abortSignal`을 `AbortSignal.any`로 합치고, `Effect.scoped`로 실행한다. fiber를 중단하면 fetch도 취소된다
 - session update 알림(`client.notify`)은 기다리지 않는다. 실행은 알림 전송을 기다리지 않는다(주석)
@@ -58,7 +59,7 @@
 
 ## Side Effects
 
-- 네트워크: `fetch`로 앱 HTTP API를 부른다. 경로는 `GET /api/auth`, `GET /api/projects`, `POST /api/sessions`, `POST /api/sessions/:id/mcp-servers`, `GET /api/sessions/:id`, `POST /api/sessions/:id/cancel`, `GET /api/sessions/:id/approvals`, `POST /api/sessions/:id/approvals/:approvalId`
+- 네트워크: `fetch`로 앱 HTTP API를 부른다. 경로는 `GET /api/auth`, `GET /api/projects`, `POST /api/sessions`, `POST /api/sessions/:id/mcp-servers`, `GET /api/sessions/:id`, `GET`/`POST /api/sessions/:id/queue`(대기열; `delivery`는 앱이 답하는 중에 온 prompt면 `wake`, 조종하는 prompt면 `interrupt`), `POST /api/sessions/:id/cancel`, `GET /api/sessions/:id/approvals`, `POST /api/sessions/:id/approvals/:approvalId`
 - 네트워크: `agent-bridge.ts`는 `FetchHttpClient`, `HttpApiClient`, `ChatApi`를 import해 앱 chat API에 run, resume, 메시지 페이지를 요청한다
 - ACP 연결: `turn.client.notify(acp.methods.client.session.update, …)`로 에디터에 session update를 보낸다. 에디터에 권한 요청(`RequestPermissionResponse`)도 한다
 - 파일 시스템: 파일을 바꾸는 도구 호출의 대상 파일을 인자가 다 왔을 때, 결과가 왔을 때, 승인을 물을 때 읽는다(`stat`, `readFile`, `Digest`로 sha256). 쓰지는 않는다

@@ -2,6 +2,7 @@ import { Effect, Function as EffectFunction, Result, Schema } from "effect";
 import { type EditorMcpServer, EditorMcpServerView } from "../mcp/contracts.ts";
 import { PermissionMode } from "../projects/contracts.ts";
 import { ApprovalRequester } from "../approvals/relayed-state.ts";
+import type { UserMessageDelivery } from "../sessions/message-delivery.ts";
 
 /** Where the running app is, unless `CONTEXT_AGENT_URL` says otherwise. */
 export const defaultAppUrl = "http://127.0.0.1:5173";
@@ -290,16 +291,21 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
 
     /**
      * Leaves a message for a conversation that is answering: it reaches the run at its next tool
-     * call, or becomes the next turn the app starts by itself.
+     * call, or becomes the next turn the app starts by itself. `interrupt` also cuts the answer
+     * being written, unless a tool call has begun. Refused with `not_running` when nothing answers.
      */
     enqueue: (
       sessionId: string,
-      message: { readonly text: string; readonly attachmentIds: readonly string[] },
+      message: {
+        readonly text: string;
+        readonly attachmentIds: readonly string[];
+        readonly delivery: UserMessageDelivery;
+      },
     ) =>
       request(
         Schema.Struct({ id: Schema.String }),
         `/api/sessions/${encodeURIComponent(sessionId)}/queue`,
-        post(JSON.stringify({ ...message, delivery: "wake" })),
+        post(JSON.stringify(message)),
       ),
 
     /** The conversation's left messages and where each one stands. */

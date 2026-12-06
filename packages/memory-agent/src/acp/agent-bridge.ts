@@ -112,6 +112,8 @@ interface PromptTurn {
    * the session over. A prompt's own turn has none.
    */
   readonly handover: Option.Option<Deferred.Deferred<void>>;
+  /** Completed once the turn has let the session go, for a prompt that waits to carry it on. */
+  readonly ended: Deferred.Deferred<void>;
 }
 
 /** How far a run's events have reached the editor, so a later reader continues after them. */
@@ -169,7 +171,6 @@ const EditorRefusal = Schema.TaggedUnion({
    */
   ProjectNotRegistered: { root: Schema.String, reason: Schema.optional(Schema.String) },
   SessionNotOpen: {},
-  TurnInProgress: {},
   /** The app's run ended with an error; `detail` is the run's own error text, redacted. */
   RunFailed: {
     code: RunFailureCode,
@@ -189,7 +190,6 @@ const refusalMessage = EditorRefusal.match({
       ? i18n._(msg`이 폴더는 프로젝트로 열 수 없습니다(${{ reason }}): ${{ root }}`)
       : i18n._(msg`등록된 프로젝트가 아닙니다. 앱에서 ${{ root }}를 먼저 추가해 주십시오.`),
   SessionNotOpen: () => i18n._(msg`그런 세션이 없습니다. 새로 시작하거나 다시 불러와 주십시오.`),
-  TurnInProgress: () => i18n._(msg`이미 답하는 중입니다.`),
   RunFailed: ({ code }) => runFailureText[code],
 });
 
@@ -1005,11 +1005,12 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
         cancelled: yield* Ref.make(false),
         failure: yield* Ref.make(Option.none<ShownFailure<RunFailureCode>>()),
         handover: Option.some(handover),
+        ended: yield* Deferred.make<void>(),
       };
       if (!(yield* claimTurn(session, turn))) return;
       yield* joinRun(session, turn, runId).pipe(
         Effect.raceFirst(Deferred.await(handover)),
-        Effect.ensuring(Ref.set(session.turn, Option.none())),
+        Effect.ensuring(releaseTurn(session, turn)),
       );
     }).pipe(
       // A run that could not be followed is only missing from the editor; the next look tries again.
@@ -1038,6 +1039,35 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
       yield* Effect.sleep("20 millis");
       return yield* claimTurn(session, turn);
     });
+
+  /**
+   * Takes the session's turn for a prompt sent while another prompt holds it, once that prompt has
+   * ended; a relay of a run the app started still hands over at once. The prompt turn it waited
+   * for last, whose stop or failure the waiting prompt may carry on.
+   */
+  const awaitTurn = (
+    session: BridgeSession,
+    turn: PromptTurn,
+    waited: Option.Option<PromptTurn>,
+  ): Effect.Effect<Option.Option<PromptTurn>> =>
+    Effect.gen(function* () {
+      if (yield* claimTurn(session, turn)) return waited;
+      const holder = Option.filter(yield* Ref.get(session.turn), (held) =>
+        Option.isNone(held.handover),
+      );
+      yield* Effect.transposeOption(Option.map(holder, (held) => Deferred.await(held.ended)));
+      return yield* awaitTurn(
+        session,
+        turn,
+        Option.orElse(holder, () => waited),
+      );
+    });
+
+  /** Lets the session go, so a relay or a waiting prompt can take it. */
+  const releaseTurn = (session: BridgeSession, turn: PromptTurn) =>
+    Ref.set(session.turn, Option.none()).pipe(
+      Effect.andThen(Deferred.succeed(turn.ended, undefined)),
+    );
 
   /**
    * Tells the editor how the conversation's Goal stands, when that changed since it was last
@@ -1404,6 +1434,8 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
         agentCapabilities: {
           loadSession: true,
           promptCapabilities: { image: true, audio: false, embeddedContext: true },
+          // A prompt sent while one runs steers its run (`session/prompt` handler).
+          _meta: { "context-agent": { steersWithPrompt: true } },
         },
         agentInfo: { name: "context-generactive-agent", version: "0.0.0" },
         authMethods: [],
@@ -1503,17 +1535,54 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
             cancelled: yield* Ref.make(false),
             failure: yield* Ref.make(Option.none<ShownFailure<RunFailureCode>>()),
             handover: Option.none(),
+            ended: yield* Deferred.make<void>(),
           };
-          if (!(yield* claimTurn(session, turn)))
-            return yield* EditorRequestRefused.make({
-              reason: EditorRefusal.cases.TurnInProgress.make({}),
-            });
+          const text = unwrapUserRequest(promptText(ctx.params.prompt));
+          const command = commandOf(text);
+          // Images go to the app first; the message then names them as the page's uploads do.
+          const images = yield* Effect.forEach(
+            ctx.params.prompt.flatMap((block) => (block.type === "image" ? [block.data] : [])),
+            (data) =>
+              Effect.flatMap(Effect.fromResult(Base64.decode(data)), (bytes) =>
+                api.uploadAttachment(new Uint8Array(bytes)),
+              ),
+          ).pipe(
+            Effect.mapError(() =>
+              acp.RequestError.invalidParams(undefined, i18n._(msg`이미지를 읽지 못했습니다.`)),
+            ),
+          );
+          const attachmentIds = images.map(({ id }) => id);
+          // A prompt sent while another prompt's run goes steers that run (t3code's prompt
+          // steering): the message cuts into the run now, and this prompt carries the turn on once
+          // the other one has ended. A command acts once the turn is this prompt's.
+          const steering = !(yield* claimTurn(session, turn));
+          const left =
+            steering && Option.isNone(command)
+              ? yield* api.enqueue(session.id, { text, attachmentIds, delivery: "interrupt" }).pipe(
+                  Effect.asSome,
+                  // Between two runs of the other prompt nothing answers; the message is sent as
+                  // this prompt's own once the other one has ended.
+                  Effect.catchTag("AppRequestFailed", () => Effect.succeedNone),
+                )
+              : Option.none<{ readonly id: string }>();
+          const steered = steering
+            ? yield* awaitTurn(session, turn, Option.none())
+            : Option.none<PromptTurn>();
           const relay = yield* Effect.forkChild(relayApprovals(session, turn));
           return yield* Effect.gen(function* () {
-            const text = unwrapUserRequest(promptText(ctx.params.prompt));
-            const outcome: CommandOutcome = yield* Option.match(commandOf(text), {
+            // A stop of the turn this prompt carries on stops it too, and a failure of the run its
+            // message went into is its own.
+            const carried = Option.getOrUndefined(steered);
+            if (isTruthy(carried)) {
+              yield* Ref.set(turn.cancelled, yield* Ref.get(carried.cancelled));
+              if (Option.isSome(left))
+                yield* Ref.set(turn.failure, yield* Ref.get(carried.failure));
+            }
+            if (yield* Ref.get(turn.cancelled))
+              return { stopReason: "cancelled" as const satisfies StopReason };
+            const outcome: CommandOutcome = yield* Option.match(command, {
               onNone: () => Effect.succeed({ _tag: "Sent", message: text } as const),
-              onSome: (command) => runCommand(session.id, command),
+              onSome: (named) => runCommand(session.id, named),
             });
             if (outcome._tag === "Said") {
               yield* notify(turn, session.id, {
@@ -1522,54 +1591,48 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
               });
               return { stopReason: "end_turn" as const satisfies StopReason };
             }
-            // Images go to the app first; the message then names them as the page's uploads do.
-            const images = yield* Effect.forEach(
-              ctx.params.prompt.flatMap((block) => (block.type === "image" ? [block.data] : [])),
-              (data) =>
-                Effect.flatMap(Effect.fromResult(Base64.decode(data)), (bytes) =>
-                  api.uploadAttachment(new Uint8Array(bytes)),
-                ),
-            ).pipe(
-              Effect.mapError(() =>
-                acp.RequestError.invalidParams(undefined, i18n._(msg`이미지를 읽지 못했습니다.`)),
-              ),
-            );
-            yield* runOnce(session, turn, {
-              messages: [
-                {
-                  id: yield* crypto.uuidV7(),
-                  role: "user",
-                  content:
-                    images.length === 0
-                      ? outcome.message
-                      : [
-                          ...(outcome.message.length > 0
-                            ? [{ type: "text" as const, content: outcome.message }]
-                            : []),
-                          ...images.map(({ id }) => ({
-                            type: "image" as const,
-                            source: { type: "url" as const, value: attachmentUrl(id) },
-                          })),
-                        ],
-                },
-              ],
-            }).pipe(
-              // Approvals: the run pauses; the editor answers each, and the run continues.
-              Effect.flatMap((waiting) => answered(session, turn, waiting)),
-              // The app is answering something it started itself: the message is left for that
-              // run, and the prompt stays until the conversation has answered it.
-              Effect.catchIf(
-                (failure) =>
-                  Schema.is(AppRequestFailed)(failure) && failure.code === "run_in_progress",
-                () =>
-                  Effect.flatMap(
-                    api.enqueue(session.id, {
-                      text: outcome.message,
-                      attachmentIds: images.map(({ id }) => id),
-                    }),
-                    (left) => followLeftMessage(session, turn, left.id),
+            const message = outcome.message;
+            yield* Option.match(left, {
+              // The steering message is the run's now: the prompt stays until it was answered.
+              onSome: ({ id }) => followLeftMessage(session, turn, id),
+              onNone: () =>
+                Effect.gen(function* () {
+                  const waiting = yield* runOnce(session, turn, {
+                    messages: [
+                      {
+                        id: yield* crypto.uuidV7(),
+                        role: "user",
+                        content:
+                          images.length === 0
+                            ? message
+                            : [
+                                ...(message.length > 0
+                                  ? [{ type: "text" as const, content: message }]
+                                  : []),
+                                ...images.map(({ id }) => ({
+                                  type: "image" as const,
+                                  source: { type: "url" as const, value: attachmentUrl(id) },
+                                })),
+                              ],
+                      },
+                    ],
+                  });
+                  // Approvals: the run pauses; the editor answers each, and the run continues.
+                  yield* answered(session, turn, waiting);
+                }).pipe(
+                  // The app is answering something it started itself: the message is left for
+                  // that run, and the prompt stays until the conversation has answered it.
+                  Effect.catchIf(
+                    (failure) =>
+                      Schema.is(AppRequestFailed)(failure) && failure.code === "run_in_progress",
+                    () =>
+                      Effect.flatMap(
+                        api.enqueue(session.id, { text: message, attachmentIds, delivery: "wake" }),
+                        (waiting) => followLeftMessage(session, turn, waiting.id),
+                      ),
                   ),
-              ),
+                ),
+            }).pipe(
               // A cancelled run's stream may end any way; the turn ends as cancelled.
               Effect.catch((error) =>
                 Effect.fail(error).pipe(
@@ -1596,7 +1659,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
               ),
             ),
             Effect.ensuring(
-              Fiber.interrupt(relay).pipe(Effect.andThen(Ref.set(session.turn, Option.none()))),
+              Fiber.interrupt(relay).pipe(Effect.andThen(releaseTurn(session, turn))),
             ),
           );
         }).pipe(Effect.catch(editorError)),

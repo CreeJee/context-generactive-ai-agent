@@ -610,6 +610,30 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
     }),
   );
 
+  it.effect("a prompt sent while another prompt's run goes steers that run", () =>
+    Effect.gen(function* () {
+      const { provider } = yield* TestEnv;
+      const { newSession, prompt, text } = yield* editor();
+      const sessionId = yield* newSession;
+      const first = yield* Effect.forkChild(prompt(sessionId, "slow"));
+      yield* until(
+        () => provider!.invocations.some((invocation) => invocation.run.threadId === sessionId),
+        "the first prompt's answer",
+      );
+      // The steering prompt carries the turn on: it ends once its message was answered.
+      expect((yield* prompt(sessionId, "hello from the steer")).stopReason).toBe("end_turn");
+      expect((yield* Fiber.join(first)).stopReason).toBe("end_turn");
+      expect(
+        (yield* (yield* Nodes).session(sessionId))
+          .filter((node) => node.kind === "user")
+          .map((node) => node.text),
+      ).toEqual(["slow", "hello from the steer"]);
+      // The message cut into the slow answer, which never got to say it was done.
+      expect(text()).not.toContain("done");
+      expect(text()).toContain("Hello from fast-1");
+    }),
+  );
+
   it.effect("the editor hears how the conversation's Goal stands", () =>
     Effect.gen(function* () {
       const { newSession, prompt, updates } = yield* editor();

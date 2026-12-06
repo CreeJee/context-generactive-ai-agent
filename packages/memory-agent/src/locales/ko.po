@@ -442,10 +442,6 @@ msgstr "이루려는 것, 또는 pause, resume, clear"
 msgid "이루려는 것을 적으면 Goal 모드로 일합니다. pause, resume, clear로 Goal을 멈추거나 잇습니다."
 msgstr "이루려는 것을 적으면 Goal 모드로 일합니다. pause, resume, clear로 Goal을 멈추거나 잇습니다."
 
-#: src/acp/agent-bridge.ts
-msgid "이미 답하는 중입니다."
-msgstr "이미 답하는 중입니다."
-
 #: src/providers/subscription-provider.ts
 msgid "이미 진행 중인 로그인이 있습니다."
 msgstr "이미 진행 중인 로그인이 있습니다."
