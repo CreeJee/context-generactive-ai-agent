@@ -40,7 +40,19 @@ const RunSummary = Schema.Struct({
     /** The Plan's cards in their order, each with the board column it stands in. */
     plan: Schema.NullOr(
       Schema.Struct({
-        steps: Schema.Array(Schema.Struct({ title: Schema.String, status: Schema.String })),
+        /** `draft` and `ready` wait for approval; `executing` runs on the board. */
+        status: Schema.String,
+        summary: Schema.String,
+        steps: Schema.Array(
+          Schema.Struct({
+            title: Schema.String,
+            description: Schema.String,
+            acceptanceCriteria: Schema.Array(Schema.String),
+            status: Schema.String,
+          }),
+        ),
+        risks: Schema.Array(Schema.String),
+        openQuestions: Schema.Array(Schema.String),
       }),
     ),
   }),

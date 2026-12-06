@@ -473,22 +473,37 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       // The app names a conversation after its first message.
       expect(titles).toEqual(["hello from zed"]);
 
-      const plans = () =>
+      // The cards as the editor's task list, and the Plan as a document while it waits.
+      const taskLists = () =>
         updates.flatMap((sent) =>
-          sent.update.sessionUpdate === "plan"
-            ? [sent.update.entries.map((entry) => [entry.content, entry.status])]
+          sent.update.sessionUpdate === "plan_update" && sent.update.plan.type === "items"
+            ? [sent.update.plan.entries.map((entry) => [entry.content, entry.status])]
             : [],
         );
+      const planCards = () =>
+        updates.flatMap((sent) =>
+          sent.update.sessionUpdate === "plan_update" && sent.update.plan.type === "markdown"
+            ? [sent.update.plan.content]
+            : [],
+        );
+      const removed = () =>
+        updates.flatMap((sent) =>
+          sent.update.sessionUpdate === "plan_removed" ? [sent.update.planId] : [],
+        );
       yield* prompt(sessionId, `/goal ${saveGoal}`);
-      expect(plans()).toEqual([]);
+      expect(taskLists()).toEqual([]);
       yield* prompt(sessionId, savePlan);
-      expect(plans().at(-1)).toEqual([
+      expect(taskLists().at(-1)).toEqual([
         ["Build the form", "pending"],
         ["Wire the session", "pending"],
       ]);
-      // Back in Chat the editor's plan list is emptied.
+      const card = planCards().at(-1) ?? "";
+      expect(card.startsWith("# Ship the login page\n")).toBe(true);
+      expect(card).toContain("1. **Build the form**");
+      expect(card).toContain("/execute");
+      // Back in Chat both are taken away.
       yield* prompt(sessionId, "/chat");
-      expect(plans().at(-1)).toEqual([]);
+      expect(removed().toSorted()).toEqual(["context-agent/cards", "context-agent/plan"]);
     }),
   );
 

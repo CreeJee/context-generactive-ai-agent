@@ -123,6 +123,7 @@ interface BridgeSession {
   /** The Goal as the editor was last told, so it hears only of a change. */
   readonly goalTold: Ref.Ref<Option.Option<string>>;
   readonly planTold: Ref.Ref<Option.Option<string>>;
+  readonly planCardTold: Ref.Ref<Option.Option<string>>;
   readonly titleTold: Ref.Ref<Option.Option<string>>;
 }
 
@@ -528,6 +529,46 @@ const planEntries = ({ workflow }: RunSummary): ReadonlyArray<acp.PlanEntry> =>
         status: planEntryStatus(step.status),
       }));
 
+/** The ids the editor keeps the conversation's two plans under; a newer one replaces the older. */
+const taskListId = "context-agent/cards";
+const planCardId = "context-agent/plan";
+
+const bullets = (lines: ReadonlyArray<string>) => lines.map((line) => `- ${line}`).join("\n");
+
+/**
+ * The Plan as a document for the editor's plan card, while it waits for the user's approval: what
+ * it is for, its cards with what finishes each, its risks and open questions, and how to approve
+ * it. None once the board runs it, and none in Chat mode.
+ */
+const planDocument = ({ workflow }: RunSummary): string | null => {
+  const { plan, goal } = workflow;
+  if (workflow.phase === "chat" || plan === null || plan.steps.length === 0) return null;
+  if (plan.status !== "draft" && plan.status !== "ready") return null;
+  const title = goal?.statement.trim() ?? "";
+  const cards = plan.steps
+    .map((step, index) =>
+      [
+        `${index + 1}. **${step.title}**: ${step.description}`,
+        ...step.acceptanceCriteria.map((criterion) => `   - ${criterion}`),
+      ].join("\n"),
+    )
+    .join("\n");
+  return [
+    `# ${title.length > 0 ? title : i18n._(msg`Plan`)}`,
+    plan.summary,
+    `## ${i18n._(msg`Card`)}\n\n${cards}`,
+    ...(plan.risks.length > 0 ? [`## ${i18n._(msg`위험`)}\n\n${bullets(plan.risks)}`] : []),
+    ...(plan.openQuestions.length > 0
+      ? [`## ${i18n._(msg`정해야 할 것`)}\n\n${bullets(plan.openQuestions)}`]
+      : []),
+    i18n._(
+      msg`이 Plan으로 진행하려면 \`/execute\`를 보내십시오. 고칠 것이 있으면 말씀해 주십시오.`,
+    ),
+  ]
+    .filter((part) => part.trim().length > 0)
+    .join("\n\n");
+};
+
 const decodeContextView = Schema.decodeUnknownOption(ContextView);
 
 const decodeToolFailure = Schema.decodeUnknownOption(
@@ -909,14 +950,32 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
         sessionUpdate: "session_info_update",
         _meta: { "context-agent": { goal } },
       });
-      // The Plan's cards, as the editor's plan list; an empty list takes a shown Plan away.
+      // The Plan's cards as the editor's task list; with no cards a shown list is taken away.
       const entries = planEntries(state);
-      const shown = Option.isSome(yield* Ref.get(session.planTold));
-      if (entries.length > 0 || shown)
-        yield* tell(session.planTold, stringifyJson(entries), {
-          sessionUpdate: "plan",
-          entries: [...entries],
-        });
+      if (entries.length > 0 || Option.isSome(yield* Ref.get(session.planTold)))
+        yield* tell(
+          session.planTold,
+          stringifyJson(entries),
+          entries.length > 0
+            ? {
+                sessionUpdate: "plan_update",
+                plan: { type: "items", planId: taskListId, entries: [...entries] },
+              }
+            : { sessionUpdate: "plan_removed", planId: taskListId },
+        );
+      // The Plan as a document while it waits for approval; approving or leaving takes it away.
+      const document = planDocument(state);
+      if (document !== null || Option.isSome(yield* Ref.get(session.planCardTold)))
+        yield* tell(
+          session.planCardTold,
+          document ?? "",
+          document === null
+            ? { sessionUpdate: "plan_removed", planId: planCardId }
+            : {
+                sessionUpdate: "plan_update",
+                plan: { type: "markdown", planId: planCardId, content: document },
+              },
+        );
     });
 
   /** Tells the editor the conversation's name when it has one it was not told yet. */
@@ -1029,6 +1088,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
       relayed: yield* Ref.make(Option.none<RelayedRun>()),
       goalTold: yield* Ref.make(Option.none<string>()),
       planTold: yield* Ref.make(Option.none<string>()),
+      planCardTold: yield* Ref.make(Option.none<string>()),
       titleTold: yield* Ref.make(Option.none<string>()),
     };
     // What ran before the session was opened is history, which `session/load` replays itself.
