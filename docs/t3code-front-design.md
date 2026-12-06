@@ -277,6 +277,7 @@ App URL 기본 `http://127.0.0.1:5173`, Command는 `context-agent` 또는 래퍼
 | 도구 호출의 diff           | 결과 글 한 줄               | 브리지가 파일을 바꾸는 호출에 ACP `diff`(파일 전체의 전과 후, 절대 경로)를 싣는다. 읽은 파일로 증명될 때만 보낸다. 실패하거나 거부된 호출은 실패를 `rawOutput`으로도 실어 t3code가 실패 글을 patch로 읽지 않게 한다 | 함 (화면 확인 전)                                                       |
 | 제목·커밋 글 생성          | 없다                        | 엔진이 `POST /api/generation`(도구·기억·대화 없이 모델 한 번, JSON Schema 모양의 답)을 열고, 포크가 t3code의 공용 runner로 부른다. 리뷰 가이드는 checkout을 읽어야 해서 빠진다                                      | 함 (모델로 확인 못 함)                                                  |
 | 버전·사용량 한도 표시      | 없다                        | 엔진이 `GET /api/version`과 `GET /api/accounts/quota`로 알리고, 포크가 상태 확인 때 읽는다. 브리지도 ACP `agentInfo.version`에 릴리스를 넣는다                                                                      | 함 (화면 확인 전)                                                       |
+| 보드 편집 (4g)             | 엔진 웹 페이지에서만        | 브리지의 `/board` 명령이 모델 없이 고친다. t3code의 다른 에이전트는 엔진 MCP 창구(`/mcp`)와 skill로 읽고 고친다. 둘은 같은 구현(`goal-board`)을 쓴다                                                                | 함 (화면 확인 전, 창구 등록은 손으로)                                   |
 
 ### 능력 호환 첫 묶음의 확인 (2026-12-06)
 
@@ -346,3 +347,36 @@ t3code는 thread 제목, 커밋 글, PR 제목과 본문, 브랜치 이름을 pr
 - 사용량 장부에는 적지 않는다. 장부는 대화에 묶이는데 이 호출에는 대화가 없다.
 
 확인: 엔진 서비스 테스트(답 읽기, schema 불일치, 모델 없음·로그인 안 됨·목록에 없는 모델의 거절, 이미지, 시간 초과)와 포크 테스트(가짜 앱으로 요청 모양, 모델 옮기기, 이미지, 거절 문구, 리뷰 가이드 거절). 실제 모델과 화면으로는 보지 않았다.
+
+### 보드 편집: `/board` 명령과 엔진 MCP 창구 (4g, 2026-12-06)
+
+사용자 결정(`docs/decisions.md` "t3code 보드 패널(4단계)의 동작을 정한다"의 6): 보드 편집은 화면 대신 도구로 내고, 먼저 ACP 슬래시 명령, 이어서 엔진 MCP 창구와 skill을 둔다. 둘은 같은 구현을 쓴다(`E/goal-board`). 그 구현은 앱 HTTP API로만 보드에 닿으므로, 카드의 열이 무엇을 허락하는지와 변경 알림(`run-state`)은 앱의 핸들러 한 곳에 남는다.
+
+`/board` 명령(브리지):
+
+- `show`는 Plan의 상태와 카드를 번호(`#1`…), 열, 보류·승인 대기 표시, 카드 id와 함께 글로 보인다. 낱말 없이 `/board`만 보내면 쓰는 법이다.
+- `hold`, `release`, `requeue`, `approve`, `cancel`, `move <카드> <자리 카드>`, `add <제목>`(다음 줄부터 설명)은 웹 보드와 같은 요청이다(`BoardIntent`, `BoardEdit.AddCard`). 카드는 `#번호`나 카드 id로 가리킨다.
+- 결과와 거절은 짧은 한국어 글이다. 앱의 거절 코드는 쉬운 말로 옮긴다(예: `not_kanban` → "보드가 칸반으로 실행 중일 때만 할 수 있습니다").
+
+엔진 MCP 창구:
+
+- 앱 서버의 `/mcp`(streamable HTTP, 2026-07-28 판과 2025년 판 모두). 개발 HMR frontend는 `/api`처럼 dev backend로 넘긴다.
+- 도구 넷: `list_goals({ folder? })`, `read_goal_board({ conversation })`, `change_goal_board({ conversation, change })`, `find_memory({ query, folder, limit? })`. 바꾸기는 `/board`와 같은 일곱 가지다. 기억 검색은 그 프로젝트만 읽는다.
+- 요청은 MCP가 읽기 전에 Host(loopback 이름만), Origin(브라우저가 보냈으면 loopback만), `Authorization: Bearer <토큰>`을 본다. 앱을 `--broadcast`로 열어도 이 창구는 loopback Host에만 답한다.
+- 토큰은 앱이 시작할 때 저장소 폴더의 `mcp-token`(0600)에 한 번 만든다. 로그와 답에 싣지 않는다. 클라이언트는 그 파일을 읽는다. 바꾸려면 파일을 지우고 앱을 다시 켠다.
+- skill: `E/engine-mcp/skills/context-agent-goals/SKILL.md`(영어). 도구를 언제 어떻게 쓰는지와 거절 코드를 설명하고, 로직은 없다. 창구도 같은 요지를 MCP `instructions`로 보낸다.
+
+t3code의 다른 에이전트가 창구를 받는 법:
+
+- t3code의 환경 단위 MCP 서버 설정(`ServerSettings.mcpServers`)은 HTTP 서버와 헤더를 받는다(`packages/contracts/src/agentTools.ts`). 민감한 값으로 표시한 헤더는 t3code의 비밀 저장소로 간다. Claude와 Codex thread는 이 항목을 받는다(`ClaudeAdapterV2`의 `claudeHttpMcpServer`, `CodexAdapterV2`의 `codexUserMcpServers`).
+- 그래서 지금은 손으로 등록한다: Settings의 MCP 서버에 이름 `context-agent`, HTTP, `http://127.0.0.1:5173/mcp`, 헤더 `Authorization: Bearer <토큰>`(민감한 값). 셸에 토큰을 환경 변수로 두면 `Bearer ${CONTEXT_AGENT_MCP_TOKEN}`처럼 써도 t3code가 세션을 열 때 채운다.
+- context-agent thread에는 붙지 않는다. 공용 ACP 런타임이 에이전트가 `mcpCapabilities.http`를 알리지 않으면 HTTP 항목을 빼고, 브리지는 알리지 않는다. 그 대화는 보드를 자기 도구로 다룬다.
+- skill은 각 provider의 폴더에 링크한다. t3code는 skill을 provider마다 찾는다: Claude는 `~/.claude/skills`와 `<cwd>/.claude/skills`, Codex는 Codex app-server가 답하는 목록이다.
+- 자동 등록은 하지 않았다. provider driver가 받는 `ProviderHost.settings`는 읽기만 한다(`provider-core/src/server/ProviderHost.ts`). 하려면 `ProviderHost`에 MCP 서버를 쓰는 선택 메서드를 더하고(`ProviderHostLive.ts`가 `ServerSettingsService.updateSettings`로 구현), context-agent driver가 토큰 파일을 읽어 값이 다를 때만 쓰게 해야 한다. 원본 파일 세 곳을 고치고, 작업 당시 다른 작업이 `provider-context-agent`를 고치고 있어 미뤘다.
+
+확인:
+
+- 브리지 테스트: `/board`의 도움말, 보드 글, 더하기, 옮기기, 취소, 칸반이 아닐 때의 보류 거절, 없는 카드, 모르는 낱말, 모델에 아무것도 가지 않음.
+- 창구 테스트(`tests/agents/engine-mcp.test.ts`): 토큰 파일이 0600이고 같은 값으로 남음, 토큰 없음·틀린 토큰·`Bearer` 없는 값은 401, 다른 Host와 다른 사이트의 Origin은 403, SDK MCP 클라이언트로 도구 목록과 네 도구(프로젝트 안 폴더로 찾기, 없는 폴더, 보드 읽기, 더하기, 옮기기, 거절 코드, 취소, 기억 검색).
+- 격리한 엔진(임시 저장소, `vp run dev all --backend-port 5190 --web-port 5183`)에 curl로: 앱이 시작할 때 `mcp-token`(0600)이 생기고, HMR frontend(5183)와 backend(5190) 모두 토큰 없으면 401, 다른 Origin은 403, 다른 Host는 403, 토큰이 있으면 `initialize`, `tools/list`, `tools/call`이 답한다.
+- t3code 화면에서 등록해 Claude·Codex thread로 부르는 것은 아직 보지 않았다.
