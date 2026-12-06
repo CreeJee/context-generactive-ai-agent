@@ -64,6 +64,12 @@ export const CreateSession = Schema.Struct({
   model: Schema.optional(ModelSelection),
   /** Its own permission mode; left out, it follows its project's. */
   permissionMode: Schema.optional(PermissionMode),
+  /**
+   * The folder its runs and its Goal work in, as an absolute path: a git worktree of the project's
+   * repository, such as an editor thread's own checkout. Left out, or the project's own folder, it
+   * works in the project's folder. Any other folder is refused with `worktree_rejected`.
+   */
+  worktreePath: Schema.optional(Schema.NonEmptyString),
 });
 export type CreateSession = typeof CreateSession.Type;
 
@@ -148,6 +154,9 @@ const UnknownProject = appRefusal(404, ["project_not_found"]);
 
 /** The session the path names does not exist. */
 const UnknownSession = appRefusal(404, ["session_not_found"]);
+
+/** The folder asked for is not a checkout of the project's repository. */
+const WorktreeRejected = appRefusal(422, ["worktree_rejected"]);
 
 /** The external agent is not configured, trusted and running for the project. */
 const AgentUnavailable = appRefusal(409, ["external_agent_unavailable"]);
@@ -300,6 +309,7 @@ export const sessionsRefusals = [
   UnknownProject,
   UnknownSession,
   AgentUnavailable,
+  WorktreeRejected,
   ...DecisionRefusals,
   BoardEditRefused,
   PlanDependenciesRejected,
@@ -364,6 +374,7 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
       error: [
         UnknownProject,
         AgentUnavailable,
+        WorktreeRejected,
         ModelUnavailable,
         ProviderUnavailable,
         ModelListFailed,

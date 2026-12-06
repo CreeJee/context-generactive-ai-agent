@@ -8,21 +8,31 @@
 import { Effect, Option, Schema } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
 import { WorkCheckpoints } from "../checkpoints/work-checkpoints.ts";
+import { runFolder } from "../sessions/run-project.ts";
 import { CliFailure } from "./project-reference.ts";
 
-/** The folder of the project a conversation belongs to. */
+/**
+ * The folder a conversation's runs work in, which is the one its points were taken of: its own
+ * folder when it runs in a worktree of the project's repository, otherwise its project's.
+ */
 const projectRootOf = Effect.fnUntraced(function* (sessionId: string) {
   const sql = yield* SqlClient.SqlClient;
   const found = yield* SqlSchema.findOneOption({
     Request: Schema.String,
-    Result: Schema.Struct({ root: Schema.String }),
+    Result: Schema.Struct({
+      root: Schema.String,
+      worktreePath: Schema.NullOr(Schema.String),
+      importedFrom: Schema.NullOr(Schema.String),
+    }),
     execute: (id) => sql`
-      SELECT p.root FROM sessions s JOIN projects p ON p.id = s.project_id WHERE s.id = ${id}`,
+      SELECT p.root, s.worktree_path AS "worktreePath",
+        (SELECT i.source FROM imported_sessions i WHERE i.session_id = s.id) AS "importedFrom"
+      FROM sessions s JOIN projects p ON p.id = s.project_id WHERE s.id = ${id}`,
   })(sessionId).pipe(Effect.orDie);
   return yield* Option.match(found, {
     onNone: () =>
       Effect.fail(CliFailure.make({ code: "session_not_found", detail: { sessionId } })),
-    onSome: ({ root }) => Effect.succeed(root),
+    onSome: ({ root, ...session }) => runFolder(root, session),
   });
 });
 

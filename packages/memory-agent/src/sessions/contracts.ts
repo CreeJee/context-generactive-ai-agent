@@ -29,25 +29,33 @@ export const Session = Schema.Struct({
 });
 export type Session = typeof Session.Type;
 
+/** What of a conversation decides how its runs see their project. */
+export type SessionSetting = Pick<Session, "permissionMode" | "worktreePath" | "importedFrom">;
+
+/**
+ * The folder a conversation's runs work in when that is not its project's own: the project's place
+ * in another checkout of its repository (a linked git worktree), checked when the conversation was
+ * created. Null for the project's folder. A migrated conversation's `worktreePath` only records
+ * where the other tool ran it: nothing checked that folder, so its runs stay in the project's.
+ */
+export const sessionFolder = (session: Pick<Session, "worktreePath" | "importedFrom">) =>
+  session.importedFrom === null ? session.worktreePath : null;
+
 /**
  * The project as a conversation's runs see it: under the conversation's own permission mode when
- * it has one. A Goal's cards, verifiers and Plan approval read it with the Goal's conversation.
+ * it has one, and rooted at the conversation's folder when it has one ({@link sessionFolder}), so
+ * its tools, commands, instruction files and checkpoints all work there. A Goal's cards, verifiers
+ * and Plan approval read it with the Goal's conversation. Whether the folder still exists is not
+ * looked at here; a run asks `projectForRun` (`run-project.ts`).
  */
 export const projectUnder: {
-  (
-    session: Pick<Session, "permissionMode">,
-  ): <P extends Pick<Project, "permissionMode">>(project: P) => P;
-  <P extends Pick<Project, "permissionMode">>(
-    project: P,
-    session: Pick<Session, "permissionMode">,
-  ): P;
+  (session: SessionSetting): <P extends Pick<Project, "permissionMode" | "root">>(project: P) => P;
+  <P extends Pick<Project, "permissionMode" | "root">>(project: P, session: SessionSetting): P;
 } = EffectFunction.dual(
   2,
-  <P extends Pick<Project, "permissionMode">>(
-    project: P,
-    session: Pick<Session, "permissionMode">,
-  ): P =>
-    session.permissionMode === null
-      ? project
-      : { ...project, permissionMode: session.permissionMode },
+  <P extends Pick<Project, "permissionMode" | "root">>(project: P, session: SessionSetting): P => ({
+    ...project,
+    permissionMode: session.permissionMode ?? project.permissionMode,
+    root: sessionFolder(session) ?? project.root,
+  }),
 );
