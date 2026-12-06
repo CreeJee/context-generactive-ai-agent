@@ -106,6 +106,14 @@ const catalogWaitMs = 5_000;
 const catalogGraceMs = 300;
 
 /**
+ * The ACP extension notification that tells the client when a run the bridge relays outside a
+ * prompt begins (`running`) and ends (`idle`). A client shows such a run as a turn of its own,
+ * which no `session/prompt` answer ends. Runs of a prompt are not reported: the prompt's answer
+ * ends them, and an `idle` would end the client's turn before an approval or a failure.
+ */
+const workNotification = "_context-agent/work";
+
+/**
  * A tool call the model is still writing: its tool, and the arguments streamed so far. A call that
  * changes a file also keeps the file as read once its arguments were complete.
  */
@@ -150,6 +158,10 @@ interface BridgeSession {
   readonly planCardTold: Ref.Ref<Option.Option<string>>;
   readonly titleTold: Ref.Ref<Option.Option<string>>;
 }
+
+/** Tells the editor that a run relayed outside a prompt began or ended (`workNotification`). */
+const reportWork = (session: BridgeSession, state: "running" | "idle") =>
+  Effect.sync(() => void session.client.notify(workNotification, { sessionId: session.id, state }));
 
 const stringifyJson = Function.flow(
   Schema.encodeResult(Schema.fromJsonString(Schema.Unknown)),
@@ -1139,9 +1151,18 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
         ended: yield* Deferred.make<void>(),
       };
       if (!(yield* claimTurn(session, turn))) return;
+      // The editor shows the run as a turn that no prompt answers, so it hears when the run begins
+      // and when it ends, however it ends. A prompt that takes the session over ends that turn
+      // with its own answer instead.
+      yield* reportWork(session, "running");
       yield* joinRun(session, turn, runId).pipe(
         Effect.raceFirst(Deferred.await(handover)),
-        Effect.ensuring(releaseTurn(session, turn)),
+        Effect.ensuring(
+          Effect.when(
+            reportWork(session, "idle"),
+            Effect.map(Deferred.isDone(handover), (handedOver) => !handedOver),
+          ).pipe(Effect.andThen(releaseTurn(session, turn))),
+        ),
       );
     }).pipe(
       // A run that could not be followed is only missing from the editor; the next look tries again.

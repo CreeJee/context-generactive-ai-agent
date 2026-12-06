@@ -5,7 +5,7 @@ import type {
   NewSessionRequest,
   SessionNotification,
 } from "@agentclientprotocol/sdk";
-import { Effect, Fiber, FileSystem, Schema } from "effect";
+import { Effect, Fiber, FileSystem, Option, Schema } from "effect";
 import { expect } from "vite-plus/test";
 import { createAppApi } from "../../src/acp/app-api.ts";
 import { startAcpAgent } from "../../src/acp/agent-bridge.ts";
@@ -37,6 +37,13 @@ const linkedStreams = () => {
   };
 };
 
+/** The bridge's report that a run it relays outside a prompt began or ended. */
+const WorkReport = Schema.Struct({
+  sessionId: Schema.String,
+  state: Schema.Literals(["running", "idle"]),
+});
+const decodeWork = Schema.decodeUnknownOption(WorkReport);
+
 /**
  * An editor connected over ACP to the bridge, which serves it from the open agent. The editor
  * answers every permission request with `answerPermission`.
@@ -46,6 +53,7 @@ const editor = Effect.fnUntraced(function* (answerPermission: "allow" | "reject"
   const fetcher = yield* appFetch;
   const streams = linkedStreams();
   const updates: SessionNotification[] = [];
+  const work: Array<typeof WorkReport.Type> = [];
   const permissions: string[] = [];
   /** The text an approval request showed beside its title, one list a request. */
   const asked: string[][] = [];
@@ -60,6 +68,9 @@ const editor = Effect.fnUntraced(function* (answerPermission: "allow" | "reject"
           .client({ name: "test-editor" })
           .onNotification(acp.methods.client.session.update, (ctx) => {
             updates.push(ctx.params);
+          })
+          .onNotification("_context-agent/work", decodeWork, (ctx) => {
+            work.push(...Option.toArray(ctx.params));
           })
           .onRequest(acp.methods.client.session.requestPermission, (ctx) => {
             permissions.push(ctx.params.toolCall.title ?? "");
@@ -104,6 +115,8 @@ const editor = Effect.fnUntraced(function* (answerPermission: "allow" | "reject"
     /** Closes the editor's connection, as an editor that quits does. */
     close: Effect.sync(close),
     updates,
+    /** The bridge's reports of runs it relays outside a prompt, in order. */
+    work,
     permissions,
     asked,
     text,
@@ -693,6 +706,25 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       const page = yield* openPage(sessionId);
       yield* page.send("hello from the page");
       yield* until(() => text().includes("Hello from fast-1"), "the run's answer in the editor");
+    }),
+  );
+
+  it.effect("a run the app started by itself is reported running, then idle however it ends", () =>
+    Effect.gen(function* () {
+      const { newSession, prompt, work } = yield* editor();
+      const sessionId = yield* newSession;
+      const page = yield* openPage(sessionId);
+      yield* page.send("hello from the page");
+      yield* until(() => work.length === 2, "the end of the page's run");
+      // A run that fails ends the editor's turn the same way.
+      yield* page.send("fail on the page");
+      yield* until(() => work.length === 4, "the end of the page's failed run");
+      expect(work).toEqual(
+        ["running", "idle", "running", "idle"].map((state) => ({ sessionId, state })),
+      );
+      // A prompt's runs end with the prompt's answer; nothing is reported for them.
+      yield* prompt(sessionId, "hello from the editor");
+      expect(work).toHaveLength(4);
     }),
   );
 

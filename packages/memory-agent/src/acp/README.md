@@ -46,6 +46,7 @@
 - `session/set_config_option`은 고른 모델이나 추론 강도를 그 대화의 모델로 저장하고(`POST /api/sessions/:id/model`) 바뀐 option 목록으로 답한다. 다른 모델로 바꾸면 그 모델의 기본 추론 강도를 고른다. 추론 강도 option의 id는 t3code 포크의 `effort`와 다르게 둔다. 포크는 모델을 HTTP로 스스로 바꾸므로(`applyModelSelection`, `switchesModelItself`) 이 option을 쓰지 않고, 같은 id면 자기 effort 선택을 이 option으로도 보낸다
 - 브리지는 명령 목록(`goal`, `execute`, `chat`, `compact`)을 알린다. 그 명령으로 시작하는 prompt는 모델에 보내지 않고 앱의 동작으로 옮긴다. `/goal <글>`만 글을 사용자 메시지로 보낸다. 그 밖의 `/…`는 글 그대로 보낸다
 - prompt가 열려 있지 않을 때 앱이 시작한 run은 브리지가 따라 읽어 에디터에 보낸다(`watchRuns`). prompt가 오면 그 중계가 자리를 넘긴다(`claimTurn`). 이런 run의 승인은 에디터에 묻지 않고 앱에 남는다
+- 따라 읽는 run은 에디터에서 prompt 없는 turn이 된다. 그래서 브리지는 그 run을 따라 읽기 시작할 때 ACP 확장 알림 `_context-agent/work`(`{ sessionId, state: "running" }`)를 보내고, 따라 읽기가 끝나면 어떻게 끝났든(완료, 실패, 취소, 따라 읽기 실패) `state: "idle"`을 보낸다. prompt가 자리를 넘겨받았으면 `idle`을 보내지 않는다. 그 turn은 넘겨받은 prompt의 답이 끝낸다. prompt의 run은 알리지 않는다. prompt의 답이 turn을 끝내고, t3code 포크는 `idle`을 받으면 turn을 완료로 끝내므로 승인을 묻거나 실패를 답하기 전에 끝내 버리기 때문이다
 - 앱이 답하는 중에 온 prompt는 대기열에 들어간다. prompt는 그 메시지를 읽은 run이 끝날 때까지 열려 있다(`followLeftMessage`)
 - 브리지는 세션 lease를 잡지 않는다. 같은 대화에 에디터 연결을 여럿 받고, 요청은 어느 연결이 보냈는지를 싣지 않는다(브라우저 탭과 같은 규칙)
 - 보안: 프로젝트 등록은 file 도구가 닿는 범위를 넓히므로 웹 페이지만 한다. 등록되지 않은 root면 브리지는 `ProjectNotRegistered`로 거절한다
@@ -66,7 +67,7 @@
 
 - 네트워크: `fetch`로 앱 HTTP API를 부른다. 경로는 `GET /api/auth`, `GET /api/projects`, `POST /api/sessions`, `POST /api/sessions/:id/mcp-servers`, `GET /api/sessions/:id`, `GET /api/models?provider=…[&account=…]`, `GET /api/accounts?provider=openai-compatible`, `POST /api/sessions/:id/model`, `GET`/`POST /api/sessions/:id/queue`(대기열; `delivery`는 앱이 답하는 중에 온 prompt면 `wake`, 조종하는 prompt면 `interrupt`), `POST /api/sessions/:id/cancel`, `GET /api/sessions/:id/approvals`, `POST /api/sessions/:id/approvals/:approvalId`
 - 네트워크: `agent-bridge.ts`는 `FetchHttpClient`, `HttpApiClient`, `ChatApi`를 import해 앱 chat API에 run, resume, 메시지 페이지를 요청한다
-- ACP 연결: `turn.client.notify(acp.methods.client.session.update, …)`로 에디터에 session update를 보낸다. 에디터에 권한 요청(`RequestPermissionResponse`)도 한다
+- ACP 연결: `turn.client.notify(acp.methods.client.session.update, …)`로 에디터에 session update를 보낸다. 에디터에 권한 요청(`RequestPermissionResponse`)도 한다. prompt 밖에서 따라 읽는 run의 시작과 끝은 확장 알림 `_context-agent/work`로 보낸다
 - 파일 시스템: 파일을 바꾸는 도구 호출의 대상 파일을 인자가 다 왔을 때, 결과가 왔을 때, 승인을 물을 때 읽는다(`stat`, `readFile`, `Digest`로 sha256). 쓰지는 않는다
 - 승인 요청(`askEditor`)은 제목과 `rawInput` 말고도 `toolCall.content`에 글 블록 하나를 싣는다(`approvalDetail`). 차례로: `run_command`와 `save_code_skill`의 sh 프로그램이면 스크립트 본문, 그 스크립트가 사용자 권한으로 돌며 프로젝트 밖의 파일과 네트워크에도 닿을 수 있다는 안내, 권한 검토가 물은 것이면 "묻는 이유: …". 실을 것이 없으면 `content`를 보내지 않는다
 - 타이머/fiber: prompt 중에는 서브에이전트·외부 에이전트 승인을 1.5초 주기(`relayPollMs`)로 확인한다
