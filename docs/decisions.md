@@ -6868,7 +6868,7 @@
 - 결정 7, 값을 보이지 않는다. API는 받은 서버의 이름과 전송 방식(`stdio`/`http`)만 답한다. 시작에 실패한 까닭의 글은 버린다. 설정 파일의 서버는 그 글을 `SecretRedactor`로 가려서 남기지만, 에디터의 토큰은 모양으로 알아볼 수 없어 가릴 수 없고, 실패 글에는 명령줄이나 URL이 들어갈 수 있다. 요청 본문이 모양에 맞지 않으면 본문 없는 400으로 답한다.
 - 결정 8, 호출 승인은 다른 MCP 도구와 같다. `ask`와 `supervised`는 호출마다 묻고, `auto`는 분류 모델이 판정하고, `full`은 묻지 않는다. 신뢰 확인만 없앴고 호출 승인은 그대로다.
 - 결정 9, 카드가 받는 에디터의 서버는 카드의 worktree가 아니라 Goal 대화의 폴더에서 돈다. 채팅 run과 같은 연결을 쓴다. 카드와 검증자의 시스템 프롬프트의 안내를 "프로젝트의 메인 폴더나 Goal 대화의 폴더에서 돈다"로 고쳤다. MCP 지침의 첫 줄도 "사용자가 설정하고 신뢰한 서버, 또는 사용자의 에디터가 이 대화에 붙인 서버"로 고쳤다.
-- 결정 10, 브리지가 앱을 띄울 때 에디터의 thread 값을 넘기지 않는다(`acp/app-launch.ts`의 `appEnvironment`). 에디터는 브리지의 환경에도 같은 토큰을 넣는다(`T3_ACP_MCP_AUTHORIZATION`, `T3_ACP_MCP_ENDPOINT`, `T3CODE_THREAD_ID`, `T3_ACP_MCP_NODE`, `T3_ACP_MCP_TOOL_EXPOSURE`). 앱은 모든 대화를 맡고 그 thread보다 오래 산다. 다섯 이름만 빼고 나머지 환경은 그대로 넘긴다.
+- 결정 10, 브리지가 앱을 띄울 때 에디터의 thread 값을 넘기지 않는다(`acp/app-launch.ts`의 `appEnvironment`). 에디터는 브리지의 환경에도 같은 토큰을 넣는다(`T3_ACP_MCP_AUTHORIZATION`, `T3_ACP_MCP_ENDPOINT` 등). 앱은 모든 대화를 맡고 그 thread보다 오래 산다. `T3CODE_THREAD_ID`와 `T3_ACP_MCP_`로 시작하는 이름만 빼고 나머지 환경은 그대로 넘긴다. 처음에는 다섯 이름을 적어 두었는데, t3code가 `T3_ACP_MCP_ENTRYPOINT`와 `T3_ACP_MCP_CALL`도 넣는 것을 보고 앞부분으로 고쳤다. 앞으로 t3code가 이 이름을 더해도 따로 고칠 필요가 없다.
 - 그대로 둔 것:
   - 브리지는 `mcpCapabilities`를 알리지 않는다. 에디터는 stdio 서버만 넘긴다. 앱의 API와 엔진은 Streamable HTTP 항목도 받지만, 브리지는 SSE와 ACP 전송 항목을 버린다.
   - 외부 ACP 에이전트에는 전과 같이 `mcpServers: []`를 넘긴다.
