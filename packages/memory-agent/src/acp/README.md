@@ -7,7 +7,7 @@
 ## Interface
 
 - `startAcpAgent` — `(options: { stream: AcpStream; api: AppApi })`를 받는 ACP 에이전트 진입점. 내부에서 `makeAcpAgent`를 부르고 `SecretRedactor.layer`를 제공한다. 호출처는 `bin/context-agent-acp.ts`, `apps/agent/server/main.ts`
-- `createAppApi` — 앱 HTTP API 클라이언트를 만드는 dual 함수: `(baseUrl)`, `(baseUrl, fetcher)`, `(fetcher)(baseUrl)`. 반환 값에는 `auth`, `projects`, `createSession`, `sessionState`, `cancel`, `approvals`, `answerApproval`, `request`가 있다
+- `createAppApi` — 앱 HTTP API 클라이언트를 만드는 dual 함수: `(baseUrl)`, `(baseUrl, fetcher)`, `(fetcher)(baseUrl)`. 반환 값에는 `auth`, `projects`, `createSession`, `setSessionMcpServers`, `sessionState`, `cancel`, `approvals`, `answerApproval`, `request`가 있다
 - `AppApi` — `createAppApi`가 반환하는 객체 타입
 - `AppRequestFailed` — `status`, `code`, `message`, `reason`을 가진 `Schema.TaggedError`. 앱이 거절했거나 앱에 닿지 못했음을 나타낸다
 - `AppRequestReason` — `TransportFailed` | `RequestRejected` | `InvalidResponse` TaggedUnion
@@ -29,6 +29,10 @@
 - 브리지는 저장소를 갖지 않는다. DB, 벡터 인덱스, 모델 제공자 연결은 앱 프로세스가 갖는다. 브리지는 앱 HTTP API로만 상태를 다룬다(`app-api.ts` 주석)
 - `session/new`는 세션을 만들기 전에 앱의 현재 provider가 로그인했는지 본다. 아니면 `login_required`로 거절하고 세션을 만들지 않는다
 - `session/new`는 `_meta["context-agent"]`의 제목, 모델, 권한 모드를 대화를 만드는 한 번의 호출로 넘긴다. 앱이 쓸 수 없는 모델이면 대화를 만들지 않고 실패한다
+- `session/new`는 대화를 만든 직후에, `session/load`는 매번(이 브리지가 이미 연 대화여도) 에디터가 넘긴 `mcpServers`를 앱에 넘겨 그 대화에 붙인다(`attachServers`, 2026-12-06 결정). 에디터의 항목에는 열 때마다 바뀌는 짧은 토큰이 들어 있어서, 목록은 매번 통째로 바뀐다. stdio와 HTTP 항목만 넘기고 SSE와 ACP 전송 항목은 뺀다. 넘기지 못하면 실패 이름만 로그에 남기고 대화는 연다
+- 브리지는 `mcpCapabilities`를 알리지 않는다. 그래서 에디터는 stdio 서버만 넘긴다
+- 에디터 연결이 끊기면 이 브리지가 연 대화의 MCP 서버 목록을 지운다(빈 목록을 넘긴다). 에디터가 곧 토큰을 버리기 때문이다. 앱에 닿지 못하면 그냥 둔다
+- 브리지가 앱을 띄울 때(`app-launch.ts`의 `appEnvironment`) 에디터가 브리지 환경에 넣은 thread 값 `T3_ACP_MCP_AUTHORIZATION`, `T3_ACP_MCP_ENDPOINT`, `T3CODE_THREAD_ID`, `T3_ACP_MCP_NODE`, `T3_ACP_MCP_TOOL_EXPOSURE`를 빼고 나머지 환경만 넘긴다. 앱은 모든 대화를 맡고 그 thread보다 오래 살기 때문이다
 - `session/new`와 `session/load`는 권한 모드 넷(`supervised`, `ask`, `auto`, `full`)을 ACP session mode로 알리고, `session/set_mode`는 그 대화의 권한 모드를 바꾼다. 바뀐 모드는 다음 run부터 적용된다
 - 브리지는 명령 목록(`goal`, `execute`, `chat`, `compact`)을 알린다. 그 명령으로 시작하는 prompt는 모델에 보내지 않고 앱의 동작으로 옮긴다. `/goal <글>`만 글을 사용자 메시지로 보낸다. 그 밖의 `/…`는 글 그대로 보낸다
 - prompt가 열려 있지 않을 때 앱이 시작한 run은 브리지가 따라 읽어 에디터에 보낸다(`watchRuns`). prompt가 오면 그 중계가 자리를 넘긴다(`claimTurn`). 이런 run의 승인은 에디터에 묻지 않고 앱에 남는다
@@ -47,7 +51,7 @@
 
 ## Side Effects
 
-- 네트워크: `fetch`로 앱 HTTP API를 부른다. 경로는 `GET /api/auth`, `GET /api/projects`, `POST /api/sessions`, `GET /api/sessions/:id`, `POST /api/sessions/:id/cancel`, `GET /api/sessions/:id/approvals`, `POST /api/sessions/:id/approvals/:approvalId`
+- 네트워크: `fetch`로 앱 HTTP API를 부른다. 경로는 `GET /api/auth`, `GET /api/projects`, `POST /api/sessions`, `POST /api/sessions/:id/mcp-servers`, `GET /api/sessions/:id`, `POST /api/sessions/:id/cancel`, `GET /api/sessions/:id/approvals`, `POST /api/sessions/:id/approvals/:approvalId`
 - 네트워크: `agent-bridge.ts`는 `FetchHttpClient`, `HttpApiClient`, `ChatApi`를 import해 앱 chat API에 run, resume, 메시지 페이지를 요청한다
 - ACP 연결: `turn.client.notify(acp.methods.client.session.update, …)`로 에디터에 session update를 보낸다. 에디터에 권한 요청(`RequestPermissionResponse`)도 한다
 - 승인 요청(`askEditor`)은 제목과 `rawInput` 말고도 `toolCall.content`에 글 블록 하나를 싣는다(`approvalDetail`). 차례로: `run_command`와 `save_code_skill`의 sh 프로그램이면 스크립트 본문, 그 스크립트가 사용자 권한으로 돌며 프로젝트 밖의 파일과 네트워크에도 닿을 수 있다는 안내, 권한 검토가 물은 것이면 "묻는 이유: …". 실을 것이 없으면 `content`를 보내지 않는다

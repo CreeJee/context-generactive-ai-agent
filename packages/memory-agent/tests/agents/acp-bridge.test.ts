@@ -1,10 +1,16 @@
 import * as acp from "@agentclientprotocol/sdk";
-import type { AnyMessage, SessionNotification } from "@agentclientprotocol/sdk";
-import { Effect, Fiber, FileSystem } from "effect";
+import type {
+  AnyMessage,
+  McpServerStdio,
+  NewSessionRequest,
+  SessionNotification,
+} from "@agentclientprotocol/sdk";
+import { Effect, Fiber, FileSystem, Schema } from "effect";
 import { expect } from "vite-plus/test";
 import { createAppApi } from "../../src/acp/app-api.ts";
 import { startAcpAgent } from "../../src/acp/agent-bridge.ts";
 import { AgentChat } from "../../src/agent/chat.ts";
+import { McpServers } from "../../src/mcp/servers.ts";
 import { Nodes } from "../../src/memory/nodes.ts";
 import type { PermissionMode } from "../../src/projects/contracts.ts";
 import { Projects } from "../../src/projects/projects.ts";
@@ -12,6 +18,7 @@ import type { ModelSelection } from "../../src/providers/contracts.ts";
 import { homeDirectory } from "../../src/runtime/host-system.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import { openPage, sessionScopedResponder } from "../support/chat-client.ts";
+import { fakeServer, lines } from "../support/fake-mcp.ts";
 import { selectTestModel, turnGate } from "../support/provider.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 import { git } from "../../src/testing/kanban.ts";
@@ -42,7 +49,7 @@ const editor = Effect.fnUntraced(function* (answerPermission: "allow" | "reject"
   const permissions: string[] = [];
   /** The text an approval request showed beside its title, one list a request. */
   const asked: string[][] = [];
-  const { agent } = yield* Effect.acquireRelease(
+  const { agent, close } = yield* Effect.acquireRelease(
     Effect.map(
       startAcpAgent({
         stream: streams.agent,
@@ -71,6 +78,7 @@ const editor = Effect.fnUntraced(function* (answerPermission: "allow" | "reject"
     ),
     ({ close }) => Effect.sync(close),
   );
+  const api = createAppApi("http://app.test", fetcher);
   yield* sdk(() =>
     agent.request(acp.methods.agent.initialize, {
       protocolVersion: acp.PROTOCOL_VERSION,
@@ -89,6 +97,10 @@ const editor = Effect.fnUntraced(function* (answerPermission: "allow" | "reject"
       .join("");
   return {
     agent,
+    /** The app's API as the bridge calls it. */
+    api,
+    /** Closes the editor's connection, as an editor that quits does. */
+    close: Effect.sync(close),
     updates,
     permissions,
     asked,
@@ -107,6 +119,46 @@ const editor = Effect.fnUntraced(function* (answerPermission: "allow" | "reject"
         }),
       ),
   };
+});
+
+const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+
+const processAlive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** A fake MCP server in a folder of its own, as an editor passes it in `mcpServers`. */
+const editorServer = Effect.fnUntraced(function* (
+  name: string,
+  extraEnv: Record<string, string> = {},
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const fake = yield* fakeServer(
+    yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "editor-mcp-" })),
+  );
+  const entry = fake.entry(extraEnv);
+  return {
+    /** The process of the server's last start: the session, after the SDK's protocol check. */
+    pid: Effect.map(lines(fake.log), (started) => Number(started.at(-1)?.split(" ")[1])),
+    entry: {
+      name,
+      command: entry.command,
+      args: entry.args,
+      env: Object.entries(entry.env).map(([key, value]) => ({ name: key, value })),
+    } satisfies McpServerStdio,
+  };
+});
+
+/** The names of the MCP tools a run of the conversation gets now. */
+const mcpToolNames = Effect.fnUntraced(function* (sessionId: string) {
+  const { project } = yield* TestEnv;
+  const run = yield* (yield* McpServers).conversationRunTools(project, sessionId);
+  return run.tools.map((tool) => tool.tool.name);
 });
 
 const saveGoal = `call update_goal ${JSON.stringify({
@@ -361,6 +413,127 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       expect(refused._tag).toBe("Failure");
       expect((yield* sessions.list(project.id)).length).toBe(before);
     }),
+  );
+
+  it.effect(
+    "an editor's MCP server gives its conversation tools with no trust step, and a load replaces it",
+    () =>
+      Effect.gen(function* () {
+        const { project } = yield* TestEnv;
+        const { agent, prompt, permissions, text } = yield* editor("allow");
+        const first = yield* editorServer("t3-code");
+        const opening: NewSessionRequest = {
+          cwd: project.root,
+          mcpServers: [first.entry],
+        };
+        const { sessionId } = yield* sdk(() =>
+          agent.request(acp.methods.agent.session.new, opening),
+        );
+        // The project's mode is `ask`: the call asks in the editor as every MCP call does.
+        yield* prompt(sessionId, 'call mcp_t3-code__echo {"text":"from the editor"}');
+        expect(permissions).toEqual(["MCP t3-code · echo"]);
+        expect(text()).toContain("echo: from the editor");
+        const firstPid = yield* first.pid;
+        expect(processAlive(firstPid)).toBe(true);
+
+        // A load always sends the servers again, also to a bridge that has the session open.
+        const second = yield* editorServer("other");
+        yield* sdk(() =>
+          agent.request(acp.methods.agent.session.load, {
+            sessionId,
+            cwd: project.root,
+            mcpServers: [second.entry],
+          }),
+        );
+        expect(yield* mcpToolNames(sessionId)).toEqual(["mcp_other__echo", "mcp_other__where"]);
+        yield* until(() => !processAlive(firstPid), "the replaced editor MCP server to stop");
+        yield* prompt(sessionId, 'call mcp_other__echo {"text":"after the load"}');
+        expect(text()).toContain("echo: after the load");
+      }),
+    20_000,
+  );
+
+  it.effect(
+    "in full mode an editor's MCP tool runs without asking",
+    () =>
+      Effect.gen(function* () {
+        const { project } = yield* TestEnv;
+        const { agent, prompt, permissions, text } = yield* editor("reject");
+        const server = yield* editorServer("t3-code");
+        const opening: NewSessionRequest = {
+          cwd: project.root,
+          mcpServers: [server.entry],
+          _meta: { "context-agent": { permissionMode: "full" } },
+        };
+        const { sessionId } = yield* sdk(() =>
+          agent.request(acp.methods.agent.session.new, opening),
+        );
+        yield* prompt(sessionId, 'call mcp_t3-code__echo {"text":"unasked"}');
+        expect(permissions).toEqual([]);
+        expect(text()).toContain("echo: unasked");
+      }),
+    20_000,
+  );
+
+  it.effect(
+    "an editor's server values are never shown, and closing the connection gives the servers up",
+    () =>
+      Effect.gen(function* () {
+        const { project } = yield* TestEnv;
+        const { agent, api, close, prompt, updates, text } = yield* editor("allow");
+        const marker = "editor-secret-marker-7f3a";
+        const good = yield* editorServer("t3-code", { FAKE_MCP_TOKEN: marker });
+        const opening: NewSessionRequest = {
+          cwd: project.root,
+          mcpServers: [
+            good.entry,
+            // Never starts: its start error must not carry the entry's values either.
+            {
+              name: "broken",
+              command: "/nonexistent/editor-mcp-server",
+              args: [`--token=${marker}`],
+              env: [{ name: "TOKEN", value: marker }],
+            },
+            // The bridge advertises no SSE servers, so one an editor sends anyway is left out.
+            { type: "sse", name: "events", url: "http://127.0.0.1:9/sse", headers: [] },
+          ],
+        };
+        const { sessionId } = yield* sdk(() =>
+          agent.request(acp.methods.agent.session.new, opening),
+        );
+        // The run goes on without the server that failed to start.
+        expect(yield* mcpToolNames(sessionId)).toEqual(["mcp_t3-code__echo", "mcp_t3-code__where"]);
+        yield* prompt(sessionId, "hello from the editor");
+        expect(text()).toBe("Hello from fast-1");
+        expect(yield* encodeJson(updates)).not.toContain(marker);
+        // The app answers names and transports only.
+        const answered = yield* api.setSessionMcpServers(sessionId, [
+          { _tag: "stdio", ...good.entry },
+          {
+            _tag: "http",
+            name: "remote",
+            url: `http://127.0.0.1:9/mcp?key=${marker}`,
+            headers: [{ name: "Authorization", value: `Bearer ${marker}` }],
+          },
+        ]);
+        expect(answered).toEqual({
+          servers: [
+            { name: "t3-code", transport: "stdio" },
+            { name: "remote", transport: "http" },
+          ],
+        });
+        expect(yield* Effect.flip(api.setSessionMcpServers("no-such-session", []))).toMatchObject({
+          status: 404,
+          code: "session_not_found",
+        });
+        // The editor revokes its credentials when it goes; the conversation keeps no server.
+        yield* close;
+        yield* until(
+          Effect.map(mcpToolNames(sessionId), (names) => names.length === 0),
+          "the editor's MCP servers to be given up",
+        );
+      }),
+    30_000,
   );
 
   it.effect("loading a session replays what was said", () =>
