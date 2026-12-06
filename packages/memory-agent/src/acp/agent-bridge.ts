@@ -36,6 +36,7 @@ import type {
   StopReason,
   Stream as AcpStream,
   ToolCallContent,
+  ToolKind,
 } from "@agentclientprotocol/sdk";
 import { ApprovalRequester } from "../approvals/relayed-state.ts";
 import { Option, Schema } from "effect";
@@ -706,11 +707,22 @@ const planDocument = ({ workflow }: RunSummary): string | null => {
 
 const decodeContextView = Schema.decodeUnknownOption(ContextView);
 
+/**
+ * A tool's result says it failed when it is JSON with an `error` text, as the model reads it:
+ * the code, and the failure's tag and words when it gives them.
+ */
 const decodeToolFailure = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Struct({ error: Schema.String })),
+  Schema.fromJsonString(
+    Schema.Struct({
+      error: Schema.String,
+      cause: Schema.optionalKey(Schema.String),
+      detail: Schema.optionalKey(Schema.String),
+    }),
+  ),
 );
-/** A tool's result says it failed when it is JSON with an `error` text, as the model reads it. */
-const toolFailed = (content: string) => Option.isSome(decodeToolFailure(content));
+
+/** The ACP kinds of a call that changes files, which an editor such as t3code shows as a change. */
+const fileChangeKinds: ReadonlyArray<ToolKind> = ["edit", "delete", "move"];
 
 const requesterLabel = ApprovalRequester.match({
   subagent: ({ name }) =>
@@ -983,8 +995,10 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
           }),
         TOOL_CALL_RESULT: ({ toolCallId, content }) =>
           Effect.gen(function* () {
-            const failed = toolFailed(content);
-            const call = Option.filter(yield* callOf(turn, toolCallId), () => !failed);
+            const failure = decodeToolFailure(content);
+            const failed = Option.isSome(failure);
+            const started = yield* callOf(turn, toolCallId);
+            const call = Option.filter(started, () => !failed);
             // A file the call changed shows as the change it made, read back from the file now.
             const diff = yield* Effect.transposeOption(
               Option.flatMap(call, ({ name, args, before }) =>
@@ -995,6 +1009,14 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
                 ),
               ),
             );
+            // A failed or declined change of files changed nothing. Its failure is shown as text,
+            // and also given as the call's raw output: t3code takes any text of a file-changing
+            // call without one for its patch.
+            const failedChange = Option.filter(failure, () =>
+              Option.exists(started, ({ name }) =>
+                Arr.contains(fileChangeKinds, toolView(name).kind),
+              ),
+            );
             yield* notify(turn, session.id, {
               sessionUpdate: "tool_call_update",
               toolCallId,
@@ -1002,6 +1024,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
               content: diffContent(Option.flatten(diff)) ?? [
                 { type: "content", content: { type: "text", text: cut(content) } },
               ],
+              ...optionalProperty("rawOutput", Option.getOrUndefined(failedChange)),
             });
           }),
         // What the model thought before it answered, shown apart from the answer.

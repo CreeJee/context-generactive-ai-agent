@@ -206,6 +206,7 @@ const savePlan = `call update_plan ${JSON.stringify({
 const writeTwice = `call write_file ${JSON.stringify({ path: "twice.txt", content: "once\n" })}`;
 const editDiffed = `call edit_file ${JSON.stringify({ path: "diffed.txt", oldText: "b", newText: "B" })}`;
 const writeCreated = `call write_file ${JSON.stringify({ path: "created.txt", content: "new\n" })}`;
+const editDeclined = `call edit_file ${JSON.stringify({ path: "declined.txt", oldText: "b", newText: "B" })}`;
 
 // Approval IDs come from tool-call IDs, which are global, so the model scopes them per session.
 testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent bridge", (it) => {
@@ -913,6 +914,46 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
         ],
         [{ type: "diff", path: path.join(root, "created.txt"), oldText: null, newText: "new\n" }],
       ]);
+    }),
+  );
+
+  it.effect("a declined file change shows its failure and gives no text to read as a patch", () =>
+    Effect.gen(function* () {
+      const { project } = yield* TestEnv;
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.realPath(project.root);
+      yield* fs.writeFileString(path.join(root, "declined.txt"), "a\nb\nc\n");
+      const { agent, prompt, updates } = yield* editor("reject");
+      // `supervised` asks before every file change.
+      const { sessionId } = yield* sdk(() =>
+        agent.request(acp.methods.agent.session.new, {
+          cwd: project.root,
+          mcpServers: [],
+          _meta: { "context-agent": { permissionMode: "supervised" } },
+        }),
+      );
+      yield* prompt(sessionId, editDeclined);
+      const failed = updates.flatMap((sent) =>
+        sent.update.sessionUpdate === "tool_call_update" && sent.update.status === "failed"
+          ? [sent.update]
+          : [],
+      );
+      // The failure shows as text, with no diff; the raw output is the failure itself, which
+      // t3code does not take for the call's patch as it takes text.
+      const denied = {
+        error: "user_denied",
+        cause: "UserDenied",
+        detail: "User denied this action",
+      };
+      expect(failed.map(({ content, rawOutput }) => ({ content, rawOutput }))).toEqual([
+        {
+          content: [
+            { type: "content", content: { type: "text", text: yield* encodeJson(denied) } },
+          ],
+          rawOutput: denied,
+        },
+      ]);
+      expect(yield* fs.readFileString(path.join(root, "declined.txt"))).toBe("a\nb\nc\n");
     }),
   );
 

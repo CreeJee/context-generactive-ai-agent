@@ -60,6 +60,7 @@
 - session update 알림(`client.notify`)은 기다리지 않는다. 실행은 알림 전송을 기다리지 않는다(주석)
 - 에디터로 보내는 도구 출력은 `maxToolOutput = 4_000`자에서 자른다
 - 파일을 바꾸는 도구 호출(`write_file`, `edit_file`, `delete_file`)은 인자가 다 오면(`in_progress`) 바뀔 모습을, 성공하면(`completed`) 바뀐 모습을 ACP `diff`로 보낸다. `path`는 절대 경로이고 `oldText`와 `newText`는 파일 전체다. 그래야 t3code가 hunk에 맞는 줄 번호를 붙인다(t3code는 v1 diff의 조각을 1번 줄부터 센다). 성공한 호출에는 결과 글 대신 diff만 싣는다. 증명되지 않는 diff는 보내지 않고 결과 글을 보낸다(`provenDiff`)
+- 파일을 바꾸는 kind(`edit`, `delete`, `move`)의 호출이 실패하거나 거부되면 diff 없이 실패 글을 content로 보내고, 그 실패(`{ error, cause?, detail? }`)를 `rawOutput`으로도 보낸다. t3code는 이런 호출에 `rawOutput`이 없으면 content의 글을 그 호출의 patch로 읽어 diff 창에 "Unsupported diff format"과 함께 보인다. `rawOutput`이 있으면 거기서 글을 찾는데, 실패의 키에는 t3code가 읽는 글 키가 없다. 실패는 `failed` 상태와 content의 글로 보인다
 - diff에 쓰는 파일은 대화의 폴더 안, 1 MiB 이하, UTF-8 글만 읽는다. 글은 모델이 읽는 것과 같게 `SecretRedactor.redactText`로 비밀을 가린 뒤 보낸다. 승인 요청에는 지금 파일로 만든 diff를 글 블록 앞에 싣는다(대화 자신의 호출만. 서브에이전트와 외부 에이전트의 호출에는 싣지 않는다)
 - `tool-view.ts` 표에서 예전 도구 이름 `run_shell`, `save_shell_skill`, `message_subagent`를 지우지 않는다. 기록된 과거 호출을 다시 보여 줄 때 쓰인다(주석)
 - `SdkStreams`의 `write`는 Effect sink의 backpressure를 기다린다. `close`와 `abort`는 모두 `closeOutput`을 실행한다. Web stream reader/writer는 ACP SDK가 갖는다
