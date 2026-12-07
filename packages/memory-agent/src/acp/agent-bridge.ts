@@ -276,6 +276,7 @@ const requestError = (message: string) => acp.RequestError.internalError(undefin
 const ExplainedFailure = Schema.Literals([
   "unreachable",
   "app_start_failed",
+  "app_address_taken",
   "login_required",
   "login_in_progress",
   "model_selection_required",
@@ -286,6 +287,7 @@ const ExplainedFailure = Schema.Literals([
 const failureMessages: Readonly<Record<typeof ExplainedFailure.Type, MessageDescriptor>> = {
   unreachable: msg`앱에 연결하지 못했습니다. context-generactive-agent 앱을 먼저 실행해 주십시오.`,
   app_start_failed: msg`앱을 자동으로 시작하지 못했습니다. context-generactive-agent 앱을 직접 실행해 주십시오.`,
+  app_address_taken: msg`앱의 주소에서 context-generactive-agent 앱이 아닌 다른 서버가 답합니다. 그 서버를 끄거나 앱 주소를 다른 포트로 바꿔 주십시오.`,
   login_required: msg`앱이 지금 쓰는 모델 제공자에 로그인해야 합니다. 에디터의 로그인 방법으로 그 제공자에 로그인하거나 앱에서 로그인해 주십시오.`,
   login_in_progress: msg`그 제공자의 다른 로그인이 아직 끝나지 않았습니다. 그 로그인을 마치거나 2분 뒤 다시 시도해 주십시오.`,
   model_selection_required: msg`앱에서 모델을 선택해 주십시오.`,

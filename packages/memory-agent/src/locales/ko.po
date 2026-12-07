@@ -881,6 +881,10 @@ msgid "앱을 자동으로 시작하지 못했습니다. context-generactive-age
 msgstr "앱을 자동으로 시작하지 못했습니다. context-generactive-agent 앱을 직접 실행해 주십시오."
 
 #: src/acp/agent-bridge.ts
+msgid "앱의 주소에서 context-generactive-agent 앱이 아닌 다른 서버가 답합니다. 그 서버를 끄거나 앱 주소를 다른 포트로 바꿔 주십시오."
+msgstr "앱의 주소에서 context-generactive-agent 앱이 아닌 다른 서버가 답합니다. 그 서버를 끄거나 앱 주소를 다른 포트로 바꿔 주십시오."
+
+#: src/acp/agent-bridge.ts
 msgid "앱이 지금 쓰는 모델 제공자에 로그인해야 합니다. 에디터의 로그인 방법으로 그 제공자에 로그인하거나 앱에서 로그인해 주십시오."
 msgstr "앱이 지금 쓰는 모델 제공자에 로그인해야 합니다. 에디터의 로그인 방법으로 그 제공자에 로그인하거나 앱에서 로그인해 주십시오."
 
