@@ -8,6 +8,7 @@ import { ProviderId, type SubscriptionAccountProvider } from "../providers/contr
 import { ApprovalRequester } from "../approvals/relayed-state.ts";
 import { LoopHealth } from "../runtime/loop-health.ts";
 import type { UserMessageDelivery } from "../sessions/message-delivery.ts";
+import { SubagentStatusView } from "../subagents/subagent-state.ts";
 import { CardRisk, CardStatus } from "../workflow/card.ts";
 import { type BoardEdit, type BoardIntent, PlanStatus } from "../workflow/contracts.ts";
 
@@ -620,6 +621,13 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
         Schema.Unknown,
         `/api/sessions/${encodeURIComponent(sessionId)}/cancel`,
         post(JSON.stringify({})),
+      ),
+
+    /** Where the conversation's subagents stand, oldest first, without their tasks and answers. */
+    subagentStatuses: (sessionId: string) =>
+      request(
+        Schema.Array(SubagentStatusView),
+        `/api/sessions/${encodeURIComponent(sessionId)}/subagents/status`,
       ),
 
     /** Calls of subagents and external agents waiting for the user. */

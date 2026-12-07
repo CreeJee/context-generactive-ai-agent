@@ -112,6 +112,11 @@ msgstr "{targetBranch}는 보호 브랜치라 자동으로 merge하지 않습니
 msgid "{targetBranch}를 Goal 브랜치에 merge하다 충돌했습니다. 충돌한 파일: {files}"
 msgstr "{targetBranch}를 Goal 브랜치에 merge하다 충돌했습니다. 충돌한 파일: {files}"
 
+#. An agent at work on a card: what it does, then the card's title
+#: src/acp/agent-bridge.ts
+msgid "{work}: {cardTitle}"
+msgstr "{work}: {cardTitle}"
+
 #: src/acp/board-command.ts
 msgid "「{title}」 카드를 더했습니다."
 msgstr "「{title}」 카드를 더했습니다."
@@ -250,6 +255,11 @@ msgstr "Claude (이전 계정)"
 msgid "Goal v{fromGoalVersion} → v{toGoalVersion} 변경이 이 카드에 어떤 영향을 주는지 오케스트레이터가 판단하지 못했습니다."
 msgstr "Goal v{fromGoalVersion} → v{toGoalVersion} 변경이 이 카드에 어떤 영향을 주는지 오케스트레이터가 판단하지 못했습니다."
 
+#. An agent at work checking the whole Goal branch before it merges
+#: src/acp/agent-bridge.ts
+msgid "Goal 검증"
+msgstr "Goal 검증"
+
 #: src/acp/agent-bridge.ts
 msgid "Goal 모드로 바꿨습니다. 이루려는 것을 적어 주십시오."
 msgstr "Goal 모드로 바꿨습니다. 이루려는 것을 적어 주십시오."
@@ -265,6 +275,11 @@ msgstr "Goal 변경의 영향 판단"
 #: src/acp/agent-bridge.ts
 msgid "Goal 보드를 보고 카드, 판단, 보드를 고칩니다. 모델을 부르지 않습니다."
 msgstr "Goal 보드를 보고 카드, 판단, 보드를 고칩니다. 모델을 부르지 않습니다."
+
+#. An agent at work resolving conflicts between the Goal branch and the user's
+#: src/acp/agent-bridge.ts
+msgid "Goal 브랜치 충돌 해결"
+msgstr "Goal 브랜치 충돌 해결"
 
 #: src/acp/board-command.ts
 msgid "Goal 브랜치 통합 충돌"
@@ -404,6 +419,11 @@ msgstr "검증"
 #: src/acp/agent-bridge.ts
 msgid "검토가 통과시킨 호출은 바로 실행하고, 판단하기 어려운 호출만 묻습니다."
 msgstr "검토가 통과시킨 호출은 바로 실행하고, 판단하기 어려운 호출만 묻습니다."
+
+#. An agent at work checking whether the Goal meets one of its outcomes
+#: src/acp/agent-bridge.ts
+msgid "결과 검증"
+msgstr "결과 검증"
 
 #: src/acp/agent-bridge.ts
 msgid "고른 메시지를 대화에서 찾지 못해 거기서 갈라 낼 수 없습니다."
@@ -1184,6 +1204,11 @@ msgstr "추론 강도"
 msgid "카드"
 msgstr "카드"
 
+#. An agent at work checking a card's work
+#: src/acp/agent-bridge.ts
+msgid "카드 검증"
+msgstr "카드 검증"
+
 #. Decision answer: redo the card's work
 #: src/acp/board-command.ts
 msgid "카드 다시 작업"
@@ -1196,6 +1221,11 @@ msgstr "카드 브랜치가 이미 생겨 대상 브랜치를 바꿀 수 없습�
 #: src/acp/board-command.ts
 msgid "카드 사이의 순서(의존 관계)가 맞지 않게 됩니다."
 msgstr "카드 사이의 순서(의존 관계)가 맞지 않게 됩니다."
+
+#. An agent at work on a card of the Goal's board
+#: src/acp/agent-bridge.ts
+msgid "카드 작업"
+msgstr "카드 작업"
 
 #: src/acp/board-command.ts
 msgid "카드가 없습니다."
