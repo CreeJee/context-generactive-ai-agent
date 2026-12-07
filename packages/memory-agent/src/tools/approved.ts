@@ -1,4 +1,14 @@
-import { Array as Arr, Context, Effect, FileSystem, Layer, Match, Option, Schema } from "effect";
+import {
+  Array as Arr,
+  Context,
+  Effect,
+  FileSystem,
+  Function as EffectFunction,
+  Layer,
+  Match,
+  Option,
+  Schema,
+} from "effect";
 import { SecureRandom } from "effect/crypto";
 import { ChildProcessSpawner } from "effect/process";
 import {
@@ -14,27 +24,20 @@ import {
   projectPathOf,
   resolveOutsideToolPath,
   resolveWorkingDirectory,
+  temporaryRoots,
 } from "../files/path-policy.ts";
-import { PathRejected, type Fenced } from "../files/paths.ts";
+import { canonicalPathEffect, PathRejected, type Fenced } from "../files/paths.ts";
 import { optionalProperty } from "../optional-property.ts";
 import {
   createTextFileEffect,
   deleteTextFileEffect,
   replaceTextFileEffect,
 } from "../files/text.ts";
+import { userAnswersEveryCall } from "../projects/contracts.ts";
 import type { Project } from "../projects/projects.ts";
-import {
-  defaultTimeoutSeconds,
-  maxTimeoutSeconds,
-  runCommand,
-  type CommandResult,
-} from "../shell/run.ts";
-import {
-  runSandboxed,
-  SandboxAccess,
-  sandboxPolicy,
-  type SandboxUnavailable,
-} from "../shell/sandbox.ts";
+import { homeDirectory, temporaryDirectory } from "../runtime/host-system.ts";
+import { gitStateChange, looksOnlyOn, pathsLeaving } from "../shell/read-only.ts";
+import { defaultTimeoutSeconds, maxTimeoutSeconds, runCommand } from "../shell/run.ts";
 import {
   builtinCoverage,
   CodeSkillRejected,
@@ -53,7 +56,7 @@ import {
   type SaveCodeSkillInput,
   type WriteOutsideFileInput,
 } from "./definitions.ts";
-import { guardedChange, guardedEffect } from "./failure.ts";
+import { guardedChange, guardedEffect, ToolFailed } from "./failure.ts";
 import { FileTools } from "./files.ts";
 import { byPathPlace } from "./outside.ts";
 import { CallPlan, runTool } from "./run-tool.ts";
@@ -62,7 +65,7 @@ import { CallPlan, runTool } from "./run-tool.ts";
 const runSkill = {
   name: "run_skill",
   description:
-    "Run a project code skill. A skill runs only as it was approved when saved; an edited or unapproved one is refused until saved again with save_code_skill. A ts skill takes input, checked against its schema, and returns what its program returned, as run_code does; it always runs to the end within timeoutSeconds and never moves to the background. A sh skill takes args and runs sandboxed: what the sandbox blocked is listed in stderr under <sandbox_violations>; to reach a blocked host the job needs, save the skill again with that host in network. It returns the output and exit status, or a taskId if still running after yieldMs; retrieve the final result with get_background_result. A running receipt does not prove success.",
+    "Run a project code skill. A skill runs only as it was approved when saved; an edited or unapproved one is refused until saved again with save_code_skill. A ts skill takes input, checked against its schema, and returns what its program returned, as run_code does; it always runs to the end within timeoutSeconds and never moves to the background. A sh skill takes args and runs with the user's own rights. It returns the output and exit status, or a taskId if still running after yieldMs; retrieve the final result with get_background_result. A running receipt does not prove success.",
   parameters: RunSkillInput,
 } as const;
 
@@ -75,7 +78,6 @@ interface ScriptRun {
   readonly label: string;
   readonly text: string;
   readonly args: readonly string[];
-  readonly access: SandboxAccess;
   readonly workdir?: string;
   readonly timeoutSeconds?: number;
   readonly yieldMs?: number;
@@ -98,7 +100,7 @@ class CommandRejected extends Schema.TaggedError<
   CommandRejected,
   { readonly brand: unique symbol }
 >()("CommandRejected", {
-  reason: Schema.Literals(["builtin_overlap", "network_needs_write"]),
+  reason: Schema.Literal("builtin_overlap"),
   detail: Schema.String,
 }) {
   override get message() {
@@ -107,25 +109,32 @@ class CommandRejected extends Schema.TaggedError<
 }
 
 /** Why a command cannot run as given, if it cannot. */
-const commandRefusal = ({ script, access, network = [] }: typeof RunCommandInput.Type) =>
-  Option.orElse(
-    Option.map(builtinCoverage(script), (covered) =>
-      CommandRejected.make({
-        reason: "builtin_overlap",
-        detail: `${covered} Call those tools directly; run_command is for what no built-in tool does (git, builds, tests, package managers, project commands).`,
-      }),
-    ),
-    () =>
-      access === "read" && network.length > 0
-        ? Option.some(
-            CommandRejected.make({
-              reason: "network_needs_write",
-              detail:
-                'A script with access "read" has no network. Call again with access "write" to reach those hosts, or without network.',
-            }),
-          )
-        : Option.none(),
+const commandRefusal = ({ script }: typeof RunCommandInput.Type) =>
+  Option.map(builtinCoverage(script), (covered) =>
+    CommandRejected.make({
+      reason: "builtin_overlap",
+      detail: `${covered} Call those tools directly; run_command is for what no built-in tool does (git, builds, tests, package managers, project commands).`,
+    }),
   );
+
+/**
+ * A script that is not run, as the model reads it. Nothing ran, so the call changed nothing.
+ */
+const scriptRefused = (code: string, detail: string) =>
+  ToolFailed.make({ code, tag: "ScriptRefused", detail, refused: true });
+
+/**
+ * Whether a run_command script runs without anyone being asked: it only looks, so it changes
+ * nothing. The script is read as POSIX sh, which a Windows host does not run, so nothing runs
+ * unasked there (`looksOnlyOn`). The project's permission mode is not read: a script that only
+ * looks is not asked about in any of them. A mode that asks about every command decides here.
+ */
+export const runsUnasked: {
+  (script: string): (project: Fenced<Project>) => boolean;
+  (project: Fenced<Project>, script: string): boolean;
+} = EffectFunction.dual(2, (_project: Fenced<Project>, script: string) =>
+  looksOnlyOn(process.platform, script),
+);
 
 /** A script's first line that says something, as the short name of its run. */
 const firstLine = (script: string) =>
@@ -139,7 +148,6 @@ const firstLine = (script: string) =>
 const ShellResult = Schema.Struct({
   workdir: Schema.String,
   pathMapped: Schema.optionalKey(Schema.String),
-  pathWarning: Schema.optionalKey(Schema.String),
   command: Schema.String,
   shell: Schema.String,
   status: Schema.Literals(["succeeded", "failed", "timed_out", "cancelled"]),
@@ -164,7 +172,8 @@ const make = Effect.gen(function* () {
   /**
    * An outside write or delete whose path lands in the project does only what write_file or
    * delete_file does, which asks nothing: it runs with the project-relative path, so it cannot
-   * reach outside the project when it runs even if the path changed since.
+   * reach outside the project when it runs even if the path changed since. Under `supervised`
+   * those tools ask, so this call asks as it was given.
    */
   const projectChange =
     (project: Fenced<Project>) =>
@@ -172,7 +181,10 @@ const make = Effect.gen(function* () {
       projectPathOf(project, params.path).pipe(
         Effect.map(
           Option.match({
-            onSome: (below) => CallPlan.Ungated({ params: { ...params, path: below } }),
+            onSome: (below) =>
+              project.permissionMode === "supervised"
+                ? CallPlan.AsGiven<P>()
+                : CallPlan.Ungated({ params: { ...params, path: below } }),
             onNone: () => CallPlan.AsGiven<P>(),
           }),
         ),
@@ -183,11 +195,58 @@ const make = Effect.gen(function* () {
   /** The approved tools' calls for `project`, each failing with what the model reads. */
   const callsFor = (project: Fenced<Project>, sessionId: string, binding?: BackgroundBinding) => {
     /**
-     * Runs one script in the sandbox its access asks for, and gives back its output or, when it is
-     * still running after `yieldMs`, a background task. Interrupting the call stops the command.
+     * What a script of a run the board started may not do, if this script does it. A card's
+     * agent, a verifier and a conflict resolver work in their own folder and leave git to the
+     * owner, and nothing else holds a script to that, so a script that names a path outside the
+     * folder, or runs a git command that is not read-only, is not run. Both checks read only the
+     * script's text.
+     */
+    const cardRefusal = Effect.fnUntraced(function* (
+      script: string,
+      cwd: string,
+      readInUserFolder: ReadonlyArray<string>,
+    ) {
+      if (project.toolFence?.boardRun !== true || looksOnlyOn(process.platform, script))
+        return Option.none<ToolFailed>();
+      const temporary = yield* temporaryDirectory;
+      const realTemporary = yield* temporaryRoots.pipe(Effect.orElseSucceed(() => []));
+      // The working directory is a real path, so the folder counts under its real path too.
+      const realRoot = yield* canonicalPathEffect(project.root).pipe(
+        Effect.orElseSucceed(() => project.root),
+      );
+      // Paths the script reads in the user's folder, which the card's copy does not have.
+      const checked = readInUserFolder
+        .toSorted((left, right) => right.length - left.length)
+        .reduce((rest, spelling) => rest.replaceAll(spelling, "."), script);
+      const leaving = pathsLeaving(checked, {
+        cwd,
+        roots: Arr.dedupe([project.root, realRoot, "/tmp", temporary, ...realTemporary]),
+        home: yield* homeDirectory,
+      });
+      // A path is looked at first: `git -C ../.. status` is refused for where it goes.
+      return Option.orElse(
+        Option.map(Arr.head(leaving), (outside) =>
+          scriptRefused(
+            "outside_card_folder",
+            `This script names a path outside this card's folder (${outside}). A card's commands change only its own folder: use paths inside it.`,
+          ),
+        ),
+        () =>
+          Option.map(gitStateChange(script), () =>
+            scriptRefused(
+              "git_state",
+              "This card's commands may not change git state (commit, branch, reset, checkout, push, tag, merge, rebase…); the owner does that after you finish. Leave your changes in the files.",
+            ),
+          ),
+      );
+    });
+
+    /**
+     * Runs one script with the user's own rights, and gives back its output or, when it is still
+     * running after `yieldMs`, a background task. Interrupting the call stops the command.
      */
     const runScript = (
-      { kind, name, label, text, args, access, workdir, timeoutSeconds, yieldMs }: ScriptRun,
+      { kind, name, label, text, args, workdir, timeoutSeconds, yieldMs }: ScriptRun,
       toolCallId: string,
     ) =>
       Effect.gen(function* () {
@@ -199,21 +258,36 @@ const make = Effect.gen(function* () {
         // In a card, a script that names the user's project folder runs with that folder written
         // as the card's own copy, as the file tools read such a path (`path-policy.ts`), except
         // where it names a file only the user's folder has (`.env`, `node_modules`), which it
-        // reads there. Only those paths of the approved text change. A copy whose path cannot
-        // take their place in a script runs the script as approved, with a warning.
+        // reads there. Only those paths of the approved text change. When the copy's path cannot
+        // take their place in a script, the script would work in the user's folder, so it is
+        // not run.
         const userFolder = (yield* folderMentions(project, text).pipe(
           Effect.provideContext(platform),
         )).filter(({ folder }) => folder === "user");
         const spellings = Arr.dedupe(userFolder.map(({ spelling }) => spelling)).join(", ");
         const named = Option.liftPredicate(userFolder, Arr.isReadonlyArrayNonEmpty);
         const mapsFolder = Option.isSome(named) && isPlainPath(project.root);
+        const { subject, relativePaths } = scriptWording[kind];
+        yield* Option.isSome(named) && !mapsFolder
+          ? Effect.fail(
+              scriptRefused(
+                "user_folder_path",
+                `${subject} names the user's project folder by its absolute path (${spellings}). This run works in a kanban card's own copy of the project, whose path cannot replace it in the script, so the script may read the user's folder instead of this copy. ${relativePaths}`,
+              ),
+            )
+          : Effect.void;
         const script = yield* mapsFolder
           ? mapUserFolderMentions(project, text, userFolder, project.root).pipe(
               Effect.provideContext(platform),
             )
           : Effect.succeed({ text, mapped: [], readInUserFolder: [] });
+        yield* Option.match(
+          yield* cardRefusal(script.text, directory.absolute, script.readInUserFolder).pipe(
+            Effect.provideContext(platform),
+          ),
+          { onNone: () => Effect.void, onSome: Effect.fail },
+        );
         const command = skillCommand(name, script.text, args);
-        const { subject, relativePaths } = scriptWording[kind];
         const scriptNotes = [
           ...(Arr.isReadonlyArrayNonEmpty(script.mapped)
             ? [
@@ -239,52 +313,17 @@ const make = Effect.gen(function* () {
               ),
             ),
           ),
-          ...optionalProperty(
-            "pathWarning",
-            Option.getOrUndefined(
-              Option.map(
-                Option.filter(named, () => !mapsFolder),
-                () =>
-                  `${subject} names the user's project folder by its absolute path (${spellings}). This run works in a kanban card's own copy of the project, whose path cannot replace it in the script, so the script may read the user's folder instead of this copy, and the sandbox refuses writes there. ${relativePaths}`,
-              ),
-            ),
-          ),
         };
         const seconds = Math.min(
           Math.max(1, timeoutSeconds ?? defaultTimeoutSeconds),
           maxTimeoutSeconds,
         );
-        const runLine = (line: string) =>
-          runCommand({
-            command: line,
-            cwd: directory.absolute,
-            timeoutSeconds: seconds,
-            env: process.env,
-          });
-        const setup = {
+        const execute = runCommand({
           command,
-          commandId: toolCallId,
-          ...(yield* sandboxPolicy({
-            projectRoot: project.root,
-            ...optionalProperty("userRoot", project.toolFence?.userRoot),
-            storageRoot: storage.path,
-            access,
-          }).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem))),
-        };
-        // Without an OS sandbox here, only `full` mode, which already runs unapproved scripts,
-        // falls back to running the script as it is.
-        type LineRun = ReturnType<typeof runLine>;
-        const execute = runSandboxed(setup, runLine).pipe(
-          Effect.catchTag(
-            "SandboxUnavailable",
-            (
-              unavailable,
-            ): Effect.Effect<
-              CommandResult,
-              SandboxUnavailable | Effect.Error<LineRun>,
-              Effect.Services<LineRun>
-            > => (project.permissionMode === "full" ? runLine(command) : Effect.fail(unavailable)),
-          ),
+          cwd: directory.absolute,
+          timeoutSeconds: seconds,
+          env: process.env,
+        }).pipe(
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         );
@@ -371,7 +410,6 @@ const make = Effect.gen(function* () {
                 label: [name, ...args].join(" "),
                 text: runnable.text,
                 args,
-                access: SandboxAccess.Write({ network: runnable.network }),
                 ...optionalProperty("workdir", workdir),
                 ...optionalProperty("timeoutSeconds", timeoutSeconds),
                 ...optionalProperty("yieldMs", yieldMs),
@@ -381,15 +419,12 @@ const make = Effect.gen(function* () {
           }),
         ),
 
-      /**
-       * A script run once and not saved. A call that only looks was not approved (`toolsFor`), so
-       * what it may do is decided here from its own arguments.
-       */
+      /** A script run once and not saved. */
       runCommand: (input: typeof RunCommandInput.Type, toolCallId: string) =>
         guardedEffect(
           runCommandSpec.name,
           Effect.gen(function* () {
-            const { script, access, network = [], workdir, timeoutSeconds, yieldMs } = input;
+            const { script, workdir, timeoutSeconds, yieldMs } = input;
             yield* Option.match(commandRefusal(input), {
               onNone: () => Effect.void,
               onSome: Effect.fail,
@@ -401,11 +436,6 @@ const make = Effect.gen(function* () {
                 label: firstLine(script),
                 text: script,
                 args: [],
-                access: Match.value(access).pipe(
-                  Match.when("read", () => SandboxAccess.Read()),
-                  Match.when("write", () => SandboxAccess.Write({ network })),
-                  Match.exhaustive,
-                ),
                 ...optionalProperty("workdir", workdir),
                 ...optionalProperty("timeoutSeconds", timeoutSeconds),
                 ...optionalProperty("yieldMs", yieldMs),
@@ -502,7 +532,9 @@ const make = Effect.gen(function* () {
     toolsFor: (
       project: Fenced<Project>,
       sessionId: string,
-      approval: "static" | "gate" = project.permissionMode === "ask" ? "static" : "gate",
+      approval: "static" | "gate" = userAnswersEveryCall(project.permissionMode)
+        ? "static"
+        : "gate",
       binding?: BackgroundBinding,
     ) => {
       const calls = callsFor(project, sessionId, binding);
@@ -532,11 +564,9 @@ const make = Effect.gen(function* () {
         runTool({
           ...runCommandSpec,
           needsApproval,
-          // A script that only looks runs in a sandbox that lets it change nothing, so no one is
-          // asked about it.
           plan: (input) =>
             Effect.succeed(
-              input.access === "read"
+              runsUnasked(project, input.script)
                 ? CallPlan.Ungated({ params: input })
                 : CallPlan.AsGiven<typeof input>(),
             ),

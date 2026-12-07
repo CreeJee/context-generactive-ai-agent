@@ -12,7 +12,6 @@
 - `serve(options: ServeOptions)` — 노출 범위에 따라 client 정적 파일은 직접 내주고 나머지는 React Router(`#server-build`)로 서빙한다. 호스트 검사와 개발 차단은 Node 콜백에서 먼저 하고, 통과한 요청은 `NodeHttpServer.makeHandler`의 `answer`가 답한다. 응답은 `HttpMiddleware.compression`이 브라우저가 받는 대로 `br`, 그다음 `gzip`으로 압축한다. 스트림(SSE)은 chunk마다 flush한다
 - `answer(clientDirectory, handle)` — client 빌드 파일 또는 React Router의 답. React Router에 넘기는 `Request.signal`은 요청 scope에 묶여, 응답을 다 보내거나 클라이언트가 떠나면 abort된다
 - `ServeOptions` / `Exposure` — 서버 옵션(build, port, exposure, clientDirectory, developmentBuildId?, runtimeInstanceId)과 노출 범위 `{kind:"loopback"} | {kind:"broadcast"}`
-- `openInBrowser(url)` — 시스템 브라우저로 페이지를 연다
 - `launchFolder(argument, cwd, storageRoot, executableFolder)` — 실행 인자와 cwd로 열 프로젝트 폴더를 정한다. 결과는 `LaunchFolder`(folder/none/invalid)이고 dual 함수다
 - `isThisApp(baseUrl)` / `openProject` / `openProjectEffect` / `runLaunchRequest` — 이미 떠 있는 앱을 `/api/projects`로 확인한다. 같은 API로 폴더를 프로젝트로 등록하거나 찾고(`OpenedProject`), FetchHttpClient ManagedRuntime으로 실행한다
 - `acquireStorageLock(storageRoot, port, instanceId)` — `<storage>/backend.lock`으로 저장소 루트당 백엔드 하나를 확보하고 멱등 release 함수를 돌려준다
@@ -41,6 +40,7 @@
 - 백엔드 종료 정리는 `backendScope` finalizer에 등록하고 역순으로 실행한다. 대상은 storage lock 해제, 시그널과 `beforeExit` 리스너 제거, `disposeAgent`다. `shutdown`은 `stopping` 플래그로 한 번만 실행된다
 - `--dev-backend`일 때는 dev 스크립트가 stdin을 열어 둔다. stdin이 끝나거나 읽기가 실패하면 백엔드도 종료한다. 이때 프로젝트 폴더는 열지 않는다(`kind: none`)
 - `configureAgentBackend`는 `unpackRuntime`과 `readBuildConfig`가 끝난 뒤, `serve` 전에 호출한다. 단계가 실패하면 `closeBackend`를 먼저 실행하고 오류를 다시 던진다
+- `configureAgentBackend` 뒤, `serve` 전에 엔진 MCP 창구의 토큰을 저장소 폴더에 만든다(`memory-agent/engine-mcp`의 `engineMcpToken`, `<storage>/mcp-token`, 0600). 다른 에이전트가 첫 요청 전에 읽을 수 있게 하려는 것이다. 실패하면 경고 로그만 남기고 띄우며, 창구가 첫 요청에서 다시 만든다
 - 개발 경계 규칙: `/api/` 아래의 변경 메서드(GET/HEAD/OPTIONS 외)는 drain 중이면 503 `backend_restarting`으로 거절한다. 제시된 buildId가 다르면 409 `backend_restart_required`로 거절한다. `/api/health`는 항상 200이다. OAuth 콜백은 별도 loopback listener를 쓰므로 이 규칙에 포함되지 않는다
 - 개발 빌드 지문 대상은 `developmentBackendWatchPaths`가 정한다. 지문에서 `.test.` 파일과 심볼릭 링크는 제외한다
 - 런타임 unpack은 `.staging-<pid>`에 쓰고 `.complete` 마커를 만든 뒤 rename으로 승격한다. 마커가 있으면 다시 풀지 않는다. 다른 16 hex 해시 폴더는 지운다
@@ -53,13 +53,14 @@
 ## Side Effects
 
 - 파일시스템: `<storage>/backend.lock` 생성·읽기·삭제와 저장소 루트 디렉터리 생성(0o700)
+- 파일시스템: `<storage>/mcp-token`(엔진 MCP 창구의 토큰)을 읽거나 처음에 0600으로 쓴다
 - 파일시스템: SEA 자산(`runtime/manifest.json`, `runtime/files/*`)을 `<storage>/runtime/<hash>`에 쓰고 rename하며, 다른 빌드 폴더를 지운다
 - 파일시스템: 개발 빌드 지문용으로 `packages/memory-agent/src`, `app/routes/api`, `app/.server`, `server` 등을 재귀로 읽는다
 - SEA 자산 읽기: `node:sea`의 `getAsset`/`getRawAsset`으로 빌드 설정, `release/info.json`, 런타임 매니페스트와 파일을 읽는다
 - 네트워크: `http://127.0.0.1:<port>/api/projects`에 GET(3초 timeout)과 POST를 보낸다(FetchHttpClient)
 - 네트워크: HTTP 서버를 listen한다. loopback이 기본이고 `--broadcast`면 모든 인터페이스다. `EADDRINUSE`면 안내 메시지를 출력하고 exit 1이다
 - 프로세스: `process.kill(pid, 0)`로 lock 소유자가 살아 있는지 확인한다. `SIGINT`/`SIGTERM`/`SIGHUP`/`beforeExit` 리스너를 등록·해제하고 `process.exit`(0/1/2)를 호출한다
-- 프로세스: `openInBrowser`로 외부 브라우저를 띄운다(nodePlatform 사용)
+- 프로세스: `memory-agent/open-in-browser`의 `openInBrowser`로 외부 브라우저를 띄운다
 - stdio: `acp` 모드에서 stdin/stdout으로 ndJSON ACP를 주고받는다. dev-backend 모드에서는 stdin이 끝날 때까지 drain한다. 사용자 메시지는 stdout과 stderr로 출력한다
 - 환경 변수: `CONTEXT_AGENT_BUILD_ID`를 읽는다. `process.execPath`, `process.cwd()`, `process.platform`/`arch`, 홈 디렉터리도 읽는다
 - 에이전트 백엔드: `build.entry.module.configureAgentBackend`로 storageRoot·runtimeRoot·buildConfig·release를 설정하고, 종료 때 `disposeAgent`를 호출한다

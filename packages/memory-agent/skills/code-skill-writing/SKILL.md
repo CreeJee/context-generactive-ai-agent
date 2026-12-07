@@ -30,9 +30,9 @@ A skill is one of two kinds:
 - Look at the listed skills first. If one already does the job, run it; if one nearly does,
   replace it under the same name rather than adding a near-duplicate.
 - Save a skill for work you expect to repeat. Work of many calls that you do once goes in
-  `run_code` instead, and a host command you run once goes in `run_command`: with access
-  "read" to look (git status, diff, log, show), which asks nothing, or with access "write".
-  A read-only git command is not a skill.
+  `run_code` instead, and a host command you run once goes in `run_command`: a script that only
+  looks (git status, diff, log, show) runs without asking. A read-only git command is not a
+  skill, and saving a script that only looks is refused.
 - A command on the project's command list ([Project commands]) is not a skill either: run the
   line with `run_command`, with the arguments this run needs. A sh skill whose every step is a
   listed command is refused, except in a project where each `run_command` call waits for the
@@ -87,18 +87,18 @@ A skill is one of two kinds:
   can judge.
 - No surprises: the program should do exactly what its description says, nothing hidden.
 
-## Network and sandbox for sh scripts
+## What a sh script can reach
 
-- Scripts run in a sandbox: they can write only inside the project, temp folders and package
-  caches, and cannot read credential folders. Do not try to work around it; a job that needs more
-  is one to hand back to the user.
-- List in `network` exactly the hosts the job needs (`registry.npmjs.org` for an npm install,
-  `github.com` for a git fetch over https), and nothing for a script that works offline. The
-  user approves this list with the script, so a narrow list is easier to trust than a wildcard.
-- `localhost` lets the script use loopback ports (local test or dev servers), and with them every
-  local service. List it only when the job runs or talks to a local server.
-- A blocked host shows in stderr under `<sandbox_violations>`. Add it only if the job truly needs
-  it, and say why in the reason. Git over ssh cannot pass the sandbox; use https remotes.
+- Nothing confines a script: it runs with the user's own rights, so it can read and change files
+  anywhere the user can and reach any host. Git over ssh works.
+- Keep what it changes inside the project. A job that needs to change something outside it is
+  one to say so in the reason, so the user can judge.
+- Name the program the script runs. A script that runs its arguments as a command (`"$@"`,
+  `sh -c "$1"`, `node -e "$1"`) is refused, because one approval would cover any command. Pass
+  arguments after a literal `--` (`git add -- "$@"`), or to a script file
+  (`node scripts/report.ts "$@"`).
+- Send nothing the job does not need to a host: no project or private data to paste sites,
+  webhooks or file sharing.
 
 ## Usage text
 

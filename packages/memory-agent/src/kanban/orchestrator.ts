@@ -21,6 +21,7 @@ import {
 import { WorkflowEngine } from "effect/workflow";
 import { AppEvents } from "../events/app-events.ts";
 import { Projects } from "../projects/projects.ts";
+import { projectUnder } from "../sessions/contracts.ts";
 import { Sessions } from "../sessions/sessions.ts";
 import { CardApprovalChange, type BoardEditRefused } from "../workflow/board-edit.ts";
 import { BoardAuthor, cardWaitsForNobody, type CardStatus } from "../workflow/card.ts";
@@ -423,8 +424,9 @@ const make = (options: KanbanOrchestratorOptions) =>
     });
 
     /**
-     * A failed attempt or verification climbs the card's ladder. An agent something outside cut
-     * off after it got somewhere does not: the card is delivered again after a short wait
+     * A failed attempt or verification climbs the card's ladder, and the card's next attempt starts
+     * a new agent conversation. An agent something outside cut off after it got somewhere does
+     * not: the card is delivered again after a short wait and goes on in the same conversation
      * (decisions.md "끊긴 실행은 사람에게 묻지 않고 이어 간다", 2026-12-04).
      */
     const failCard = Effect.fnUntraced(function* (
@@ -451,9 +453,13 @@ const make = (options: KanbanOrchestratorOptions) =>
         );
       }
       // A verifier's reason goes to the card's next attempt, which otherwise would not know it.
+      // That attempt starts a new conversation: in the old one, a model took its own progress memo
+      // for the task and kept checking it instead of doing the fix (decisions.md "반려되거나 실패한
+      // 카드는 새 대화에서 다시 시작한다", 2026-12-06).
       const ladder = yield* attempts.updateLadder(goal.goalInstanceId, cardId, (current) => ({
         ...current,
         failureStreak: current.failureStreak + 1,
+        generation: current.generation + 1,
         notes: [...current.notes, ...failureNote(failure)],
       }));
       const step = failureStep(ladder, backoff);
@@ -1020,9 +1026,13 @@ const make = (options: KanbanOrchestratorOptions) =>
       );
       if (waiting.length === 0 || state.goal === null) return;
       const goalArtifact = state.goal;
-      const found = yield* projects.get(goal.projectId).pipe(Effect.option);
+      // The Goal's conversation says under which permission mode its cards are approved.
+      const found = yield* Effect.all([
+        projects.get(goal.projectId),
+        sessions.get(goal.sessionId),
+      ]).pipe(Effect.option);
       if (Option.isNone(found)) return;
-      const project = found.value;
+      const project = projectUnder(...found.value);
       // A card cancelled or approved since the read refuses the batch; the next look settles the rest.
       const settle = (change: CardApprovalChange) =>
         workflows
@@ -1035,7 +1045,7 @@ const make = (options: KanbanOrchestratorOptions) =>
           .pipe(Effect.catchTag("BoardEditRefused", () => Effect.void));
       yield* Match.value(project.permissionMode).pipe(
         Match.when("full", () => settle(CardApprovalChange.Approve())),
-        Match.when("ask", () => Effect.void),
+        Match.whenOr("ask", "supervised", () => Effect.void),
         Match.when("auto", () =>
           FiberMap.run(
             approvals,
@@ -1412,7 +1422,13 @@ const make = (options: KanbanOrchestratorOptions) =>
         if (state.phase !== "running" || state.plan?.status !== "executing")
           return yield* KanbanStartRefused.make({ reason: "plan_not_executing" });
         const session = yield* sessions.get(sessionId);
-        const project = yield* projects.get(session.projectId);
+        // The Goal runs for its conversation's folder: the project's, or the worktree of the
+        // project's repository the conversation was started in. Its branch starts at that
+        // folder's HEAD and merges into the branch checked out there.
+        const project = yield* sessions.projectForRun(
+          yield* projects.get(session.projectId),
+          session,
+        );
         const mode = yield* worktrees
           .prepareGoal({ projectRoot: project.root, goalInstanceId })
           .pipe(
@@ -1541,6 +1557,33 @@ const make = (options: KanbanOrchestratorOptions) =>
 
       /** Stops a card's running attempt; its delivery completes as Stopped. */
       stopAttempt: (goalInstanceId: string, cardId: string) => runs.stop(goalInstanceId, cardId),
+
+      /**
+       * Puts the in_progress cards of the conversation's boards back to ready and stops their
+       * agents, as the user's stop of the chat asks. Their deliveries end as Stopped, so no
+       * failure is counted. Verifications go on. No look runs meanwhile.
+       */
+      stopCards: Effect.fn("KanbanOrchestrator.stopCards")(function* (sessionId: string) {
+        const goals = (yield* attempts.activeGoals).filter((goal) => goal.sessionId === sessionId);
+        const steps = (yield* workflows.get(sessionId)).plan?.steps ?? [];
+        yield* Effect.forEach(
+          goals,
+          (goal) =>
+            Effect.forEach(
+              steps.filter((step) => step.status === "in_progress"),
+              (step) =>
+                move(
+                  goal,
+                  step.id,
+                  "in_progress",
+                  "ready",
+                  `card ${step.id} stopped by the user's stop`,
+                ).pipe(Effect.andThen(runs.stop(goal.goalInstanceId, step.id))),
+              { discard: true },
+            ),
+          { discard: true },
+        );
+      }, looking.withPermits(1)),
 
       /**
        * Stops the conversation's running boards before it is deleted, as a closed Plan stops them.

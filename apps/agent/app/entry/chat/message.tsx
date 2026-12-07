@@ -878,3 +878,23 @@ export const MessageView = memo(function MessageView({
     </Message>
   );
 }, sameMessageView);
+
+const noTasks: readonly TraceTaskView[] = [];
+const noCalls: readonly string[] = [];
+const noArchive = () => Promise.resolve(ArchiveActionResult.failed());
+const noDelete = () => Promise.resolve(DeleteActionResult.failed());
+
+/** A saved message of a child's conversation: no task cards, nothing streaming or awaiting. */
+export function TranscriptMessageView({ message }: { readonly message: ChatMessage }) {
+  return (
+    <MessageView
+      message={message}
+      streaming={false}
+      awaitingApproval={noCalls}
+      tasks={noTasks}
+      traceConnection="live"
+      onArchiveTask={noArchive}
+      onDeleteTask={noDelete}
+    />
+  );
+}

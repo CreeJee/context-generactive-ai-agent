@@ -409,6 +409,70 @@ const make = Effect.gen(function* () {
     moveCard,
 
     /**
+     * Reopens a card for a person's message to an agent that worked on it (decisions.md "t3code
+     * 보드 패널(4단계)의 동작을 정한다" 1): the card's next attempt goes on in that agent's
+     * conversation (`generation`) and is told the message (`note`). A running attempt stops, a
+     * card in verify goes back to work, a blocked or waiting card goes back to ready with a new
+     * failure streak, and a card in backlog takes the message when it runs. Gives the card's status
+     * after, or none when it cannot reopen: its board does not run, the card left the Plan, or it
+     * is done and its work joined the Goal.
+     */
+    reopenForMessage: Effect.fn("KanbanBoardActions.reopenForMessage")(function* (
+      sessionId: string,
+      reopen: {
+        readonly goalInstanceId: string;
+        readonly cardId: string;
+        readonly generation: number;
+        readonly note: string;
+      },
+      author: BoardAuthor,
+    ) {
+      const goal = Option.filter(
+        yield* kanbanOf(sessionId),
+        (found) => found.goalInstanceId === reopen.goalInstanceId,
+      );
+      const card = Option.filter(
+        Option.fromUndefinedOr(
+          (yield* workflows.get(sessionId)).plan?.steps.find((step) => step.id === reopen.cardId),
+        ),
+        (found) => found.status !== "done",
+      );
+      if (Option.isNone(goal) || Option.isNone(card)) return Option.none<CardStatus>();
+      const detail = `card ${reopen.cardId} reopened for a person's message to its agent`;
+      const restart = attempts.updateLadder(
+        goal.value.goalInstanceId,
+        reopen.cardId,
+        (current) => ({
+          ...current,
+          failureStreak: 0,
+          notBefore: null,
+          reason: null,
+        }),
+      );
+      yield* attempts.updateLadder(goal.value.goalInstanceId, reopen.cardId, (current) => ({
+        ...current,
+        generation: reopen.generation,
+        notes: [...current.notes, reopen.note],
+      }));
+      yield* Match.value(card.value.status).pipe(
+        Match.when("in_progress", () =>
+          Effect.andThen(restart, interrupt(goal.value, card.value, "ready", detail, author)),
+        ),
+        // As an amended card does: it goes on before the cards that wait to start.
+        Match.when("verify", () =>
+          Effect.andThen(restart, interrupt(goal.value, card.value, "in_progress", detail, author)),
+        ),
+        Match.whenOr("blocked", "human_decision", (from) =>
+          moveCard(sessionId, { cardId: reopen.cardId, from, to: "ready" }, author),
+        ),
+        Match.when("ready", () => restart),
+        Match.orElse(() => Effect.void),
+      );
+      yield* orchestrator.poke(goal.value.goalInstanceId);
+      return Option.some((yield* cardOf(sessionId, reopen.cardId)).status);
+    }),
+
+    /**
      * Carries out what a person meant by dragging a card; the owner decides the card's status.
      * Reordering, change requests and cancelling work on any board. Requeueing and holding need
      * the kanban loop that assigns cards. An intent the card's state does not fit is refused.

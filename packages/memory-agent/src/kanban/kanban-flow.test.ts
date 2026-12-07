@@ -231,14 +231,15 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
   );
 
   it.effect(
-    "gives the card's next attempt the reason its verifier did not pass the work",
+    "gives the card's next attempt the reason its verifier did not pass the work, in a new conversation",
     () =>
       Effect.gen(function* () {
         const fixture = yield* kanbanFixture;
-        const notes = yield* Ref.make<ReadonlyArray<CardAgentRun["notes"]>>([]);
+        const runs = yield* Ref.make<ReadonlyArray<Pick<CardAgentRun, "notes" | "generation">>>([]);
         const verdicts = yield* Ref.make(0);
         const run = yield* openKanbanOwner(fixture, yield* Effect.scope, {
-          agent: (agent) => Effect.as(Ref.update(notes, Arr.append(agent.notes)), finished),
+          agent: ({ notes, generation }) =>
+            Effect.as(Ref.update(runs, Arr.append({ notes, generation })), finished),
           verify: () =>
             Effect.map(
               Ref.getAndUpdate(verdicts, (count) => count + 1),
@@ -255,10 +256,14 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             const board = yield* executingPlan(fixture, [card("a")]);
             yield* (yield* GoalSchedules).setProtectedBranches(board.projectId, []);
             yield* (yield* KanbanOrchestrator).start(board.sessionId);
-            yield* eventually(Ref.get(notes), (seen) => seen.length >= 2);
-            expect(yield* Ref.get(notes)).toEqual([
-              [],
-              ["The verifier did not pass your last work: add.js is missing"],
+            yield* eventually(Ref.get(runs), (seen) => seen.length >= 2);
+            // The rejected work stays in the worktree; the conversation it was done in does not.
+            expect(yield* Ref.get(runs)).toEqual([
+              { notes: [], generation: 1 },
+              {
+                notes: ["The verifier did not pass your last work: add.js is missing"],
+                generation: 2,
+              },
             ]);
           }),
         );

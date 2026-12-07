@@ -1,5 +1,6 @@
 import { nativePromise, runNativeEffect } from "../runtime/native-effect.ts";
 import {
+  Array as Arr,
   Cause,
   Function,
   Result,
@@ -11,11 +12,16 @@ import {
   Layer,
   Match,
   Ref,
+  Semaphore,
   Stream,
+  Struct,
+  Deferred,
 } from "effect";
-import { SecureRandom } from "effect/crypto";
+import { Base64, Hex } from "effect/encoding";
+import { Digest, SecureRandom } from "effect/crypto";
 import { FetchHttpClient } from "effect/http";
-import { HttpApiClient } from "effect/http-api";
+import { HttpApi, HttpApiClient } from "effect/http-api";
+import { optionalProperty } from "../optional-property.ts";
 import { isTruthy } from "../truthy.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
@@ -23,13 +29,19 @@ import * as acp from "@agentclientprotocol/sdk";
 import type {
   AgentContext,
   ContentBlock,
+  McpServer,
   NewSessionRequest,
+  PermissionOption,
   RequestPermissionResponse,
   SessionUpdate,
   StopReason,
   Stream as AcpStream,
+  ToolCallContent,
+  ToolCallUpdate,
+  ToolKind,
 } from "@agentclientprotocol/sdk";
 import { ApprovalRequester } from "../approvals/relayed-state.ts";
+import type { BoardAgentRole, SubagentStatusView } from "../subagents/subagent-state.ts";
 import { Option, Schema } from "effect";
 import {
   ChatApi,
@@ -40,8 +52,13 @@ import {
   Refusal,
   refusalStatus,
   type ResumeEntry,
+  type RunEvent,
   type RunInput,
 } from "../api/chat-api.ts";
+import { ContextView, contextUsageEvent } from "../agent/run-state.ts";
+import { EventsGroup } from "../api/app-api/events.ts";
+import type { AppEventFrame } from "../events/contracts.ts";
+import { attachmentUrl } from "../attachments/urls.ts";
 import { AgUiEvent, RunOutcome } from "../loop/chunks.ts";
 import {
   AppRequestFailed,
@@ -50,13 +67,27 @@ import {
   ModelSelectionInput,
   requestFailure,
   type AppApi,
+  type RunSummary,
+  type SessionModel,
+  type WorkflowChange,
   type ProjectSummary,
 } from "./app-api.ts";
 import * as launch from "./app-launch.ts";
+import { answerBoardCommand } from "./board-command.ts";
+import { runImageCommand } from "./image-command.ts";
+import { changedPath, fileChangeOf, type FileText, proposedDiff, provenDiff } from "./file-diff.ts";
+import { modelOptions, offeredModels, pickedModel } from "./model-options.ts";
+import { withNamedSkillsRead } from "./skill-mentions.ts";
 import { toolLocations, toolTitle, toolView } from "./tool-view.ts";
 import type { MessageDescriptor } from "@lingui/core";
 import { msg } from "@lingui/core/runtime-macro";
 import { i18n } from "../i18n.ts";
+import { EditorMcpServer } from "../mcp/contracts.ts";
+import { PermissionMode } from "../projects/contracts.ts";
+import { projectAtFolder } from "../projects/folder-project.ts";
+import { type ProviderId, SubscriptionAccountProvider } from "../providers/contracts.ts";
+import type { AccountLoginState } from "../oauth/contracts.ts";
+import { openInBrowser } from "../runtime/open-in-browser.ts";
 import { SecretRedactor } from "../secrets/redactor.ts";
 import {
   RunFailureCode,
@@ -67,17 +98,83 @@ import {
 import { Schedule } from "effect";
 import { LoopStep, superviseLoopStep } from "../runtime/loop-health.ts";
 import { logFailure } from "../runtime/logged-failures.ts";
-import { path } from "../runtime/synchronous-path.ts";
 
 /** How often a prompt checks for subagent and external agent calls waiting for approval. */
 const relayPollMs = 1_500;
+/** How often a prompt looks again for the turn the app starts from a left message. */
+const idleRecheckMs = 300;
 /** Longest tool output passed to the editor. */
 const maxToolOutput = 4_000;
+/** Largest file whose change the editor is shown as a diff of the whole file. */
+const maxDiffFileBytes = 1024 * 1024;
+/**
+ * How long each model listing is waited for: an endpoint that does not answer by then (the app
+ * waits on it) is left out of the editor's model picker.
+ */
+const catalogWaitMs = 5_000;
+/**
+ * How long opening a session waits for the model listing once the rest is done. A later listing
+ * reaches the editor as a `config_option_update`, so a slow endpoint never holds up the session.
+ */
+const catalogGraceMs = 300;
+/**
+ * How long the bridge gathers the app's change events before it reads what they name, so a burst
+ * of them costs one request for each thing that may have changed.
+ */
+const changeWindowMs = 300;
+/** At most this many change events are gathered for one read. */
+const changeBatch = 64;
+/** The app sends a heartbeat every 15 seconds on its change streams; one silent this long is gone. */
+const changeSilenceMs = 45_000;
+/** How long the bridge waits before it follows the app's changes again after a stream ended. */
+const changeReconnectMs = 5_000;
 
-/** A tool call the model is still writing: its tool, and the arguments streamed so far. */
+/**
+ * The ACP extension notification that tells the client when a run the bridge relays outside a
+ * prompt begins (`running`) and ends (`idle`). A client shows such a run as a turn of its own,
+ * which no `session/prompt` answer ends. Runs of a prompt are not reported: the prompt's answer
+ * ends them, and an `idle` would end the client's turn before an approval or a failure.
+ */
+const workNotification = "_context-agent/work";
+
+/**
+ * The ACP extension notification that tells the client which of the conversation's agents are at
+ * work: its Goal's cards, checks and merges, and the subagents its runs started. Each tells the
+ * whole list, `{ sessionId, agents: [{ id, title }] }`, and only when it changed; an empty list
+ * says that none is. A client such as t3code shows them as the conversation's background agents,
+ * and its stop of them reaches the bridge as a `session/cancel` with no prompt open.
+ */
+const agentsNotification = "_context-agent/agents";
+
+/**
+ * What a client says at initialize when it answers `session/request_permission` while none of its
+ * prompts is open: `clientCapabilities._meta["context-agent"].answersPermissionOutsidePrompt`.
+ * Only then does the bridge ask about the approvals a run it relays outside a prompt stops for.
+ * Zed, for one, takes a permission request only inside a prompt.
+ */
+const PermissionOutsidePrompt = Schema.Struct({
+  "context-agent": Schema.Struct({ answersPermissionOutsidePrompt: Schema.Literal(true) }),
+});
+const decodePermissionOutsidePrompt = Schema.decodeUnknownOption(PermissionOutsidePrompt);
+
+/**
+ * The names of the editor's own MCP servers among those it passes, which a client such as t3code
+ * gives at initialize: `clientCapabilities._meta["context-agent"].ownMcpServers`. The editor
+ * authorizes their tools, so the app asks about them only in `supervised` mode.
+ */
+const OwnMcpServers = Schema.Struct({
+  "context-agent": Schema.Struct({ ownMcpServers: Schema.Array(Schema.String) }),
+});
+const decodeOwnMcpServers = Schema.decodeUnknownOption(OwnMcpServers);
+
+/**
+ * A tool call the model is still writing: its tool, and the arguments streamed so far. A call that
+ * changes a file also keeps the file as read once its arguments were complete.
+ */
 interface StreamedCall {
   readonly name: string;
   readonly args: string;
+  readonly before: Option.Option<FileText>;
 }
 
 interface PromptTurn {
@@ -85,13 +182,93 @@ interface PromptTurn {
   readonly calls: Ref.Ref<HashMap.HashMap<string, StreamedCall>>;
   readonly cancelled: Ref.Ref<boolean>;
   readonly failure: Ref.Ref<Option.Option<ShownFailure<RunFailureCode>>>;
+  /**
+   * Set on the turn that relays a run the app started by itself: a prompt completes it to take
+   * the session over. A prompt's own turn has none.
+   */
+  readonly handover: Option.Option<Deferred.Deferred<void>>;
+  /** Completed once the turn has let the session go, for a prompt that waits to carry it on. */
+  readonly ended: Deferred.Deferred<void>;
 }
+
+/**
+ * How far a run's events have reached the editor, so a later reader continues after them. A run
+ * whose events stopped short of its end (a relay handed over to a prompt, a stream cut off) is
+ * read on from `after` by whoever reads the conversation's runs next, before anything else.
+ */
+interface RelayedRun {
+  readonly runId: string;
+  /** The last event the editor got; none before the first. */
+  readonly after: Option.Option<string>;
+  /** Whether its events reached the editor to the end of the run's stream. */
+  readonly readToEnd: boolean;
+}
+
+/** Where the editor's reading of `runId` stands in `last`: after its last event, or at the start. */
+const afterIn = (last: Option.Option<RelayedRun>, runId: string) =>
+  Option.flatMap(
+    Option.filter(last, (run) => run.runId === runId),
+    (run) => run.after,
+  );
 
 interface BridgeSession {
   readonly id: string;
   readonly project: ProjectSummary;
+  /** The folder the editor opened: the project's own, or another checkout of its repository. */
+  readonly root: string;
   readonly turn: Ref.Ref<Option.Option<PromptTurn>>;
+  /** The connection's editor, for updates no prompt asked for. */
+  readonly client: AgentContext;
+  readonly relayed: Ref.Ref<Option.Option<RelayedRun>>;
+  /** The Goal as the editor was last told, so it hears only of a change. */
+  readonly goalTold: Ref.Ref<Option.Option<string>>;
+  readonly planTold: Ref.Ref<Option.Option<string>>;
+  readonly planCardTold: Ref.Ref<Option.Option<string>>;
+  readonly titleTold: Ref.Ref<Option.Option<string>>;
+  /** The agents at work as the editor was last told (`agentsNotification`); none at first. */
+  readonly agentsTold: Ref.Ref<string>;
+  /**
+   * Held while the conversation's state or name is read from the app and told to the editor, so an
+   * older read is never told after a newer one.
+   */
+  readonly telling: Semaphore.Semaphore;
 }
+
+/**
+ * What the app's change events may say changed of a conversation: its Goal and Plan, its name, or
+ * which of its agents are at work.
+ */
+type Change = "goal" | "title" | "agents";
+
+/** The part of the app's API the bridge follows for changes: its invalidation streams. */
+class AppEventsApi extends HttpApi.make("app-events").add(EventsGroup) {}
+
+/**
+ * Whether a frame of one of the app's change streams says that something of `topics` may have
+ * changed. A stream's `ready` does too: the app may have changed while no stream was open.
+ */
+const namesChange = (topics: ReadonlyArray<string>) =>
+  Match.type<AppEventFrame>().pipe(
+    Match.discriminatorsExhaustive("event")({
+      ready: () => true,
+      changed: ({ data }) => Arr.contains(topics, data.topic),
+      heartbeat: () => false,
+    }),
+  );
+
+/** The topics of a conversation's own stream that name each thing that may have changed of it. */
+const ownTopics = {
+  goal: ["run-state", "all"],
+  agents: ["subagents", "all"],
+} as const satisfies Partial<Record<Change, ReadonlyArray<string>>>;
+
+/** What a frame of the conversation's own stream says may have changed of it. */
+const ownChanges = (frame: AppEventFrame): ReadonlyArray<Change> =>
+  Arr.filter(["goal", "agents"] as const, (change) => namesChange(ownTopics[change])(frame));
+
+/** Tells the editor that a run relayed outside a prompt began or ended (`workNotification`). */
+const reportWork = (session: BridgeSession, state: "running" | "idle") =>
+  Effect.sync(() => void session.client.notify(workNotification, { sessionId: session.id, state }));
 
 const stringifyJson = Function.flow(
   Schema.encodeResult(Schema.fromJsonString(Schema.Unknown)),
@@ -103,17 +280,78 @@ const requestError = (message: string) => acp.RequestError.internalError(undefin
 const ExplainedFailure = Schema.Literals([
   "unreachable",
   "app_start_failed",
+  "app_address_taken",
   "login_required",
+  "login_in_progress",
   "model_selection_required",
   "session_not_found",
+  "worktree_rejected",
+  "fork_point_missing",
 ]);
 const failureMessages: Readonly<Record<typeof ExplainedFailure.Type, MessageDescriptor>> = {
   unreachable: msg`앱에 연결하지 못했습니다. context-generactive-agent 앱을 먼저 실행해 주십시오.`,
   app_start_failed: msg`앱을 자동으로 시작하지 못했습니다. context-generactive-agent 앱을 직접 실행해 주십시오.`,
-  login_required: msg`앱에서 지금 쓰는 모델 제공자에 로그인해 주십시오.`,
+  app_address_taken: msg`앱의 주소에서 context-generactive-agent 앱이 아닌 다른 서버가 답합니다. 그 서버를 끄거나 앱 주소를 다른 포트로 바꿔 주십시오.`,
+  login_required: msg`앱이 지금 쓰는 모델 제공자에 로그인해야 합니다. 에디터의 로그인 방법으로 그 제공자에 로그인하거나 앱에서 로그인해 주십시오.`,
+  login_in_progress: msg`그 제공자의 다른 로그인이 아직 끝나지 않았습니다. 그 로그인을 마치거나 2분 뒤 다시 시도해 주십시오.`,
   model_selection_required: msg`앱에서 모델을 선택해 주십시오.`,
   session_not_found: msg`그런 대화가 없습니다.`,
+  worktree_rejected: msg`이 폴더는 그 프로젝트 저장소의 worktree가 아니라서 대화를 열 수 없습니다.`,
+  fork_point_missing: msg`고른 메시지를 대화에서 찾지 못해 거기서 갈라 낼 수 없습니다.`,
 };
+
+/** The subscriptions an editor can sign the app in to, by the names their logins show. */
+const subscriptionNames: Readonly<Record<SubscriptionAccountProvider, string>> = {
+  openai: "ChatGPT",
+  anthropic: "Claude",
+};
+const decodeSubscription = Schema.decodeUnknownOption(SubscriptionAccountProvider);
+/** How often a sign-in looks at its login while the browser page is open. */
+const loginPollMs = 1_000;
+/** Longest a sign-in waits for its browser; the app's own login gives up after two minutes. */
+const loginWaitMs = 150_000;
+
+/**
+ * The editor's error while the app's current provider is not signed in. A subscription's is
+ * auth-required, so the editor offers its sign-in (`authenticate`); an OpenAI-compatible endpoint
+ * has none, and is registered in the app.
+ */
+const signInRequired = (provider: ProviderId) =>
+  Schema.is(SubscriptionAccountProvider)(provider)
+    ? acp.RequestError.authRequired(
+        { provider },
+        i18n._(
+          msg`${{ name: subscriptionNames[provider] }}에 로그인해야 합니다. 에디터의 로그인 방법으로 ${{ name: subscriptionNames[provider] }}에 로그인하거나 앱에서 로그인해 주십시오.`,
+        ),
+      )
+    : requestError(
+        i18n._(
+          msg`지금 쓰는 OpenAI 호환 엔드포인트에 연결할 수 없습니다. 앱에서 엔드포인트를 확인해 주십시오.`,
+        ),
+      );
+
+/** How an ended login answers the editor's sign-in: only a completed one signed the app in. */
+const loginEnded = (name: string, login: AccountLoginState) =>
+  Match.valueTags(login, {
+    completed: () => Effect.void,
+    idle: () => Effect.fail(requestError(i18n._(msg`${{ name }} 로그인이 취소됐습니다.`))),
+    pending: () =>
+      Effect.fail(
+        requestError(
+          i18n._(msg`${{ name }} 로그인이 2분 안에 끝나지 않아 멈췄습니다. 다시 시도해 주십시오.`),
+        ),
+      ),
+    error: ({ error }) =>
+      Effect.fail(
+        requestError(
+          error === "credential_unavailable"
+            ? i18n._(
+                msg`OS 키체인을 쓸 수 없어 ${{ name }} 로그인을 시작하지 못했습니다. 키체인을 확인한 뒤 다시 시도해 주십시오.`,
+              )
+            : i18n._(msg`${{ name }}에 로그인하지 못했습니다. 다시 시도해 주십시오.`),
+        ),
+      ),
+  });
 
 /** Why the bridge refused an editor's request itself, before or after asking the app. */
 const EditorRefusal = Schema.TaggedUnion({
@@ -124,7 +362,6 @@ const EditorRefusal = Schema.TaggedUnion({
    */
   ProjectNotRegistered: { root: Schema.String, reason: Schema.optional(Schema.String) },
   SessionNotOpen: {},
-  TurnInProgress: {},
   /** The app's run ended with an error; `detail` is the run's own error text, redacted. */
   RunFailed: {
     code: RunFailureCode,
@@ -144,7 +381,6 @@ const refusalMessage = EditorRefusal.match({
       ? i18n._(msg`이 폴더는 프로젝트로 열 수 없습니다(${{ reason }}): ${{ root }}`)
       : i18n._(msg`등록된 프로젝트가 아닙니다. 앱에서 ${{ root }}를 먼저 추가해 주십시오.`),
   SessionNotOpen: () => i18n._(msg`그런 세션이 없습니다. 새로 시작하거나 다시 불러와 주십시오.`),
-  TurnInProgress: () => i18n._(msg`이미 답하는 중입니다.`),
   RunFailed: ({ code }) => runFailureText[code],
 });
 
@@ -164,11 +400,14 @@ const explain = (
     ? Effect.succeed(error)
     : Schema.is(AppRequestFailed)(error)
       ? Effect.succeed(
-          requestError(
-            Schema.is(ExplainedFailure)(error.code)
-              ? i18n._(failureMessages[error.code])
-              : i18n._(msg`앱 요청이 실패했습니다: ${{ code: error.code }}`),
-          ),
+          // A sign-in can fix it, so the editor hears auth-required and may offer one.
+          error.code === "login_required"
+            ? acp.RequestError.authRequired(undefined, i18n._(failureMessages.login_required))
+            : requestError(
+                Schema.is(ExplainedFailure)(error.code)
+                  ? i18n._(failureMessages[error.code])
+                  : i18n._(msg`앱 요청이 실패했습니다: ${{ code: error.code }}`),
+              ),
         )
       : Schema.is(EditorRequestRefused)(error)
         ? Effect.succeed(
@@ -218,8 +457,18 @@ const waitingFor = (event: AgUiEvent): Result.Result<PendingInterrupts, AgUiEven
     ? Result.succeed({ runId: event.runId, pending: event.outcome.interrupts })
     : Result.fail(event);
 
+/** A call the editor is asked about. `reason` is why the permission review wants the user to decide. */
+interface AskedCall {
+  readonly toolCallId: string;
+  readonly toolName: string;
+  readonly argumentsJson: string;
+  readonly requester?: string;
+  readonly reason?: string;
+}
+
 /** The call an approval asks about, as the editor shows it. */
 const askedCall = Match.type<PendingInterrupts["pending"][number]>().pipe(
+  Match.withReturnType<AskedCall>(),
   Match.discriminatorsExhaustive("reason")({
     tool_call: ({ toolCallId, metadata }) => ({
       toolCallId,
@@ -230,9 +479,71 @@ const askedCall = Match.type<PendingInterrupts["pending"][number]>().pipe(
       toolCallId: payload.toolCallId,
       toolName: payload.toolName,
       argumentsJson: payload.arguments,
+      reason: payload.reason,
     }),
   }),
 );
+
+const decodeCommandScript = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ script: Schema.String })),
+);
+const decodeSkillScript = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      program: Schema.Struct({ runtime: Schema.Literal("sh"), script: Schema.String }),
+    }),
+  ),
+);
+/** A run_skill call of a ts skill gives `input`; a sh skill takes `args` alone. */
+const decodeSkillInput = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ input: Schema.Unknown })),
+);
+
+/**
+ * What an approval request says besides its title, so that an editor shows what is asked and why:
+ * the sh script the call would run, what such a script can reach, and the review's reason. Empty
+ * for a call that has none of these.
+ */
+const approvalDetail = ({ toolName, argumentsJson, reason }: AskedCall) => {
+  const script = Match.value(toolName).pipe(
+    Match.when("run_command", () =>
+      Option.map(decodeCommandScript(argumentsJson), (command) => command.script),
+    ),
+    Match.when("save_code_skill", () =>
+      Option.map(decodeSkillScript(argumentsJson), ({ program }) => program.script),
+    ),
+    Match.orElse(() => Option.none<string>()),
+  );
+  const runsScript =
+    Option.isSome(script) ||
+    (toolName === "run_skill" && Option.isNone(decodeSkillInput(argumentsJson)));
+  return [
+    ...Option.toArray(script),
+    ...(runsScript
+      ? [
+          i18n._(
+            msg({
+              message:
+                "사용자 권한으로 실행되며, 프로젝트 밖의 파일과 네트워크에도 닿을 수 있습니다.",
+              comment:
+                "Note of a permission request in the editor: what a host script can reach once approved",
+            }),
+          ),
+        ]
+      : []),
+    ...(isTruthy(reason)
+      ? [
+          i18n._(
+            msg({
+              message: `묻는 이유: ${reason}`,
+              comment:
+                "Line of a permission request in the editor; {reason} is why the permission review asks the user",
+            }),
+          ),
+        ]
+      : []),
+  ].join("\n\n");
+};
 const decodeTextResource = Schema.decodeUnknownOption(
   Schema.Struct({ uri: Schema.String, text: Schema.String }),
 );
@@ -281,19 +592,313 @@ function unwrapUserRequest(text: string) {
 }
 
 /**
+ * Whether a text block is context t3code puts beside the user's message rather than the message:
+ * an app note (`<external_…>`, sent in front of it) or its runtime instructions (`<runtime_info>`,
+ * sent after it). Like t3code's instructions, they are not saved as what the user said.
+ */
+const isEditorContext = (text: string) => /^\s*<(?:external_[\w.-]+|runtime_info)[\s>]/u.test(text);
+
+/**
+ * The user's message of a prompt: its blocks without t3code's context, each text block unwrapped
+ * from t3code's instructions.
+ */
+function userMessageText(blocks: readonly ContentBlock[]) {
+  return promptText(
+    blocks.flatMap((block): ContentBlock[] =>
+      block.type !== "text"
+        ? [block]
+        : isEditorContext(block.text)
+          ? []
+          : [{ ...block, text: unwrapUserRequest(block.text) }],
+    ),
+  );
+}
+
+/**
  * What the client may ask with a session, under `_meta["context-agent"]`: the title it named for
  * the conversation and the model its thread runs on. Anything undecodable is ignored.
  */
 const SessionSettings = Schema.Struct({
   title: Schema.optional(Schema.NonEmptyString),
   model: Schema.optional(ModelSelectionInput),
+  permissionMode: Schema.optional(PermissionMode),
 });
+/**
+ * The message a fork goes through, as the editor names it in `session/fork` `_meta`: the id
+ * {@link messageIdUpdate} told for the turn. None forks the whole conversation.
+ */
+const decodeForkPoint = Schema.decodeUnknownOption(
+  Schema.Struct({ "context-agent": Schema.Struct({ throughMessageId: Schema.NonEmptyString }) }),
+);
+
+/**
+ * The skills the editor turned off for the conversation, under `_meta["context-agent"]` of
+ * `session/new`, `session/load` and `session/fork` (t3code's skill settings). None when the editor
+ * says nothing of them, and the conversation keeps the list it had.
+ */
+const decodeDisabledSkills = Schema.decodeUnknownOption(
+  Schema.Struct({
+    "context-agent": Schema.Struct({ disabledSkills: Schema.Array(Schema.String) }),
+  }),
+);
+
+/**
+ * Tells the editor the app's id for the message a prompt sent. ACP has no update of its own for
+ * it, so it rides on a session info update, under `_meta["context-agent"].userMessageId`; a fork
+ * from that turn names it back.
+ */
+const messageIdUpdate = (messageId: string): SessionUpdate => ({
+  sessionUpdate: "session_info_update",
+  _meta: { "context-agent": { userMessageId: messageId } },
+});
+
 const sessionSettings = (params: NewSessionRequest) => {
   const decoded = Option.getOrNull(
     Schema.decodeUnknownOption(SessionSettings)(params._meta?.["context-agent"]),
   );
   return decoded ?? {};
 };
+
+const decodePermissionMode = Schema.decodeUnknownOption(PermissionMode);
+const decodeSelectValue = Schema.decodeUnknownOption(Schema.String);
+
+const NamedValues = Schema.Array(Schema.Struct({ name: Schema.String, value: Schema.String }));
+/** ACP's wire shapes of the MCP servers the app attaches. A stdio entry carries no `type`. */
+const decodeHttpServer = Schema.decodeUnknownOption(
+  Schema.Struct({
+    type: Schema.Literal("http"),
+    name: Schema.String,
+    url: Schema.String,
+    headers: NamedValues,
+  }),
+);
+const decodeStdioServer = Schema.decodeUnknownOption(
+  Schema.Struct({
+    name: Schema.String,
+    command: Schema.String,
+    args: Schema.Array(Schema.String),
+    env: NamedValues,
+  }),
+);
+
+/**
+ * The MCP servers of an ACP request as the app attaches them: stdio and HTTP ones. The bridge
+ * advertises neither SSE nor ACP-transport servers, so an entry of those kinds is left out. A
+ * server named in `own` is the editor's own (`EditorMcpServer.own`).
+ */
+const attachableServers = (
+  servers: ReadonlyArray<McpServer>,
+  own: ReadonlyArray<string>,
+): ReadonlyArray<EditorMcpServer> =>
+  servers.flatMap((server) =>
+    Option.toArray(
+      Option.orElse(
+        Option.map(decodeHttpServer(server), ({ name, url, headers }): EditorMcpServer =>
+          EditorMcpServer.cases.http.make({ name, url, headers, own: own.includes(name) }),
+        ),
+        () =>
+          Option.map(decodeStdioServer(server), ({ name, command, args, env }): EditorMcpServer =>
+            EditorMcpServer.cases.stdio.make({ name, command, args, env, own: own.includes(name) }),
+          ),
+      ),
+    ),
+  );
+
+/** The permission modes as an editor's mode picker shows them, strictest first. */
+const modeTexts: Readonly<
+  Record<
+    PermissionMode,
+    { readonly name: MessageDescriptor; readonly description: MessageDescriptor }
+  >
+> = {
+  supervised: {
+    name: msg({ message: "모든 변경 묻기", comment: "Permission mode `supervised`, in an editor" }),
+    description: msg`파일 수정과 명령을 실행하기 전에 매번 묻습니다.`,
+  },
+  ask: {
+    name: msg({ message: "매번 묻기", comment: "Permission mode `ask`, in an editor" }),
+    description: msg`프로젝트 안 파일 수정은 바로 하고, 명령과 프로젝트 밖 변경은 매번 묻습니다.`,
+  },
+  auto: {
+    name: msg({ message: "자동 판단", comment: "Permission mode `auto`, in an editor" }),
+    description: msg`검토가 통과시킨 호출은 바로 실행하고, 판단하기 어려운 호출만 묻습니다.`,
+  },
+  full: {
+    name: msg({ message: "전체 권한", comment: "Permission mode `full`, in an editor" }),
+    description: msg`묻지 않고 실행합니다. 경로와 자격 증명 보호는 그대로입니다.`,
+  },
+};
+
+/** The modes a session offers and the one its runs work under now. */
+const sessionModes = (
+  session: { readonly permissionMode: PermissionMode | null },
+  project: ProjectSummary,
+): acp.SessionModeState => ({
+  currentModeId: session.permissionMode ?? project.permissionMode,
+  availableModes: PermissionMode.literals.map((id) => ({
+    id,
+    name: i18n._(modeTexts[id].name),
+    description: i18n._(modeTexts[id].description),
+  })),
+});
+
+/**
+ * The commands an editor's composer offers. Each stands for an action of the app's own page, so
+ * the command's text is not a message to the model.
+ */
+const commandTexts = {
+  goal: {
+    description: msg`이루려는 것을 적으면 Goal 모드로 일합니다. pause, resume, clear로 Goal을 멈추거나 잇습니다.`,
+    hint: msg`이루려는 것, 또는 pause, resume, clear`,
+  },
+  execute: { description: msg`Plan을 승인하고 보드를 시작합니다.`, hint: null },
+  chat: { description: msg`Goal 모드에서 나와 Chat 모드로 돌아갑니다.`, hint: null },
+  compact: { description: msg`모델이 읽는 대화를 줄입니다. 기억은 지우지 않습니다.`, hint: null },
+  board: {
+    description: msg`Goal 보드를 보고 카드, 판단, 보드를 고칩니다. 모델을 부르지 않습니다.`,
+    hint: msg`show, add, edit, move, hold, approve, cancel, answer, close… (낱말 없이 보내면 전체 목록)`,
+  },
+  image: {
+    description: msg`적은 대로 이미지를 만듭니다. 유료이며 만들기 전에 묻습니다.`,
+    hint: msg`만들 이미지 설명`,
+  },
+} as const satisfies Record<
+  string,
+  { readonly description: MessageDescriptor; readonly hint: MessageDescriptor | null }
+>;
+type CommandName = keyof typeof commandTexts;
+const isCommandName = (name: string): name is CommandName => Object.hasOwn(commandTexts, name);
+
+const availableCommands = (): SessionUpdate => ({
+  sessionUpdate: "available_commands_update",
+  availableCommands: Struct.keys(commandTexts).map((name) => {
+    const { description, hint } = commandTexts[name];
+    return {
+      name,
+      description: i18n._(description),
+      ...optionalProperty("input", hint === null ? undefined : { hint: i18n._(hint) }),
+    };
+  }),
+});
+
+/** A prompt that is one of the commands: its name and the rest of the line. */
+const commandOf = (text: string) =>
+  Option.flatMap(Option.fromNullishOr(/^\/([a-z]+)(?:\s+([\s\S]*))?$/.exec(text.trim())), (found) =>
+    Option.map(Option.liftPredicate(found[1] ?? "", isCommandName), (name) => ({
+      name,
+      argument: (found[2] ?? "").trim(),
+    })),
+  );
+
+/** What a command comes to: words for the editor, or a message the model answers. */
+type CommandOutcome =
+  | { readonly _tag: "Said"; readonly text: string }
+  | { readonly _tag: "Sent"; readonly message: string };
+const said = (text: string): CommandOutcome => ({ _tag: "Said", text });
+
+/**
+ * A conversation's Goal as an editor's goal line shows it: what it is after and how it stands.
+ * None for a plain conversation, a Goal not written yet, or one that was stopped.
+ */
+const goalLine = ({ workflow, execution }: RunSummary) => {
+  const goal = workflow.phase === "chat" ? null : workflow.goal;
+  const objective = goal?.statement.trim() ?? "";
+  if (goal === null || goal.status === "failed" || objective.length === 0) return null;
+  return {
+    objective,
+    status:
+      goal.status === "paused"
+        ? "paused"
+        : goal.status === "completed"
+          ? "complete"
+          : execution?._tag === "blocked"
+            ? "blocked"
+            : "active",
+  } as const;
+};
+
+/** The board column a card stands in, as an editor's plan shows a step. */
+const planEntryStatus = (status: string): acp.PlanEntryStatus =>
+  status === "done"
+    ? "completed"
+    : status === "backlog" || status === "ready"
+      ? "pending"
+      : "in_progress";
+
+/** The conversation's Plan as an editor's plan list: its cards in order; none in Chat mode. */
+const planEntries = ({ workflow }: RunSummary): ReadonlyArray<acp.PlanEntry> =>
+  workflow.phase === "chat" || workflow.plan === null
+    ? []
+    : workflow.plan.steps.map((step) => ({
+        content: step.title,
+        priority: "medium",
+        status: planEntryStatus(step.status),
+      }));
+
+/** The ids the editor keeps the conversation's two plans under; a newer one replaces the older. */
+const taskListId = "context-agent/cards";
+const planCardId = "context-agent/plan";
+
+const bullets = (lines: ReadonlyArray<string>) => lines.map((line) => `- ${line}`).join("\n");
+
+/**
+ * The Plan as a document for the editor's plan card, while it waits for the user's approval: what
+ * it is for, its cards with what finishes each, its risks and open questions, and how to approve
+ * it. None once the board runs it, and none in Chat mode.
+ */
+const planDocument = ({ workflow }: RunSummary): string | null => {
+  const { plan, goal } = workflow;
+  if (workflow.phase === "chat" || plan === null || plan.steps.length === 0) return null;
+  if (plan.status !== "draft" && plan.status !== "ready") return null;
+  const title = goal?.statement.trim() ?? "";
+  const cards = plan.steps
+    .map((step, index) =>
+      [
+        `${index + 1}. **${step.title}**: ${step.description}`,
+        ...step.acceptanceCriteria.map((criterion) => `   - ${criterion}`),
+      ].join("\n"),
+    )
+    .join("\n");
+  return [
+    `# ${title.length > 0 ? title : i18n._(msg`Plan`)}`,
+    plan.summary,
+    `## ${i18n._(msg`Card`)}\n\n${cards}`,
+    ...(plan.risks.length > 0 ? [`## ${i18n._(msg`위험`)}\n\n${bullets(plan.risks)}`] : []),
+    ...(plan.openQuestions.length > 0
+      ? [`## ${i18n._(msg`정해야 할 것`)}\n\n${bullets(plan.openQuestions)}`]
+      : []),
+    i18n._(
+      msg`이 Plan으로 진행하려면 \`/execute\`를 보내십시오. 고칠 것이 있으면 말씀해 주십시오.`,
+    ),
+  ]
+    .filter((part) => part.trim().length > 0)
+    .join("\n\n");
+};
+
+const decodeContextView = Schema.decodeUnknownOption(ContextView);
+
+/**
+ * A tool's result says it failed when it is JSON with an `error` text, as the model reads it:
+ * the code, and the failure's tag and words when it gives them.
+ */
+const decodeToolFailure = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      error: Schema.String,
+      cause: Schema.optionalKey(Schema.String),
+      detail: Schema.optionalKey(Schema.String),
+    }),
+  ),
+);
+
+/**
+ * Why the app keeps a left message the bridge takes back: a run has read it after all, the next
+ * turn is taking it, or it is gone already. Nothing is left to withdraw then.
+ */
+const KeptMessage = Schema.Literals(["queue_delivered", "queue_reserved", "queue_not_found"]);
+
+/** The ACP kinds of a call that changes files, which an editor such as t3code shows as a change. */
+const fileChangeKinds: ReadonlyArray<ToolKind> = ["edit", "delete", "move"];
 
 const requesterLabel = ApprovalRequester.match({
   subagent: ({ name }) =>
@@ -319,6 +924,50 @@ const requesterLabel = ApprovalRequester.match({
       }),
     ),
 });
+
+/** What each agent a Goal's board starts does, as the editor's list of agents at work names it. */
+const boardAgentRoles = {
+  card: msg({ message: "카드 작업", comment: "An agent at work on a card of the Goal's board" }),
+  card_verify: msg({
+    message: "카드 검증",
+    comment: "An agent at work checking a card's work",
+  }),
+  outcome_verify: msg({
+    message: "결과 검증",
+    comment: "An agent at work checking whether the Goal meets one of its outcomes",
+  }),
+  goal_verify: msg({
+    message: "Goal 검증",
+    comment: "An agent at work checking the whole Goal branch before it merges",
+  }),
+  goal_merge: msg({
+    message: "Goal 브랜치 충돌 해결",
+    comment: "An agent at work resolving conflicts between the Goal branch and the user's",
+  }),
+} satisfies Record<BoardAgentRole, MessageDescriptor>;
+
+/**
+ * How the editor's list of agents at work names one: a board agent by its role and the title of
+ * its card when it has one, any other agent as an approval it asks for names it.
+ */
+const agentAtWorkTitle = (agent: SubagentStatusView) =>
+  Option.match(Option.fromNullishOr(agent.board), {
+    onNone: () =>
+      requesterLabel(
+        ApprovalRequester.cases.subagent.make({ subagentId: agent.id, name: agent.name }),
+      ),
+    onSome: ({ role, cardTitle }) => {
+      const work = i18n._(boardAgentRoles[role]);
+      return isTruthy(cardTitle)
+        ? i18n._(
+            msg({
+              message: msg`${{ work }}: ${{ cardTitle }}`,
+              comment: "An agent at work on a card: what it does, then the card's title",
+            }),
+          )
+        : work;
+    },
+  });
 
 const cut = (text: string) =>
   text.length > maxToolOutput ? `${text.slice(0, maxToolOutput)}\n…` : text;
@@ -351,15 +1000,17 @@ const replayed = (message: ChatMessage) =>
     (): ReadonlyArray<SessionUpdate> => [],
   );
 
-const makeAcpAgent = Effect.fnUntraced(function* (options: {
-  readonly stream: AcpStream;
-  readonly api: AppApi;
-}) {
-  const { api } = options;
+const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
+  const { api, openUrl = (url: string) => Effect.sync(() => openInBrowser(url)) } = options;
   const redactor = yield* SecretRedactor;
   const crypto = yield* SecureRandom.SecureRandom;
+  const digest = yield* Digest.Digest;
   const fileSystem = yield* FileSystem.FileSystem;
   const editorError = toEditorError(redactor);
+  /** Whether the editor said at initialize that it answers approvals outside a prompt. */
+  const asksOutsidePrompt = yield* Ref.make(false);
+  /** The editor's own MCP servers it named at initialize (`OwnMcpServers`). */
+  const ownMcpServers = yield* Ref.make<ReadonlyArray<string>>([]);
   const sessions = yield* Ref.make(HashMap.empty<string, BridgeSession>());
   const sessionOf = (sessionId: string) => Effect.map(Ref.get(sessions), HashMap.get(sessionId));
 
@@ -370,6 +1021,132 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
     );
   const callOf = (turn: PromptTurn, toolCallId: string) =>
     Effect.map(Ref.get(turn.calls), HashMap.get(toolCallId));
+
+  /** The file a call changes, inside the folder the conversation runs in. */
+  const changeIn = (session: BridgeSession, name: string, argumentsJson: string) =>
+    Option.flatMap(fileChangeOf(name, argumentsJson), (change) =>
+      Option.map(changedPath(change, session.root), (path) => ({ change, path })),
+    );
+
+  /**
+   * A file as the model reads it, with secrets hidden, when it is UTF-8 text small enough to show
+   * whole; none for anything else, a missing file included.
+   */
+  const fileText = (absolute: string): Effect.Effect<Option.Option<FileText>> =>
+    Effect.gen(function* () {
+      const info = yield* fileSystem.stat(absolute);
+      if (info.type !== "File" || Number(info.size) > maxDiffFileBytes)
+        return Option.none<FileText>();
+      const bytes = yield* fileSystem.readFile(absolute);
+      const text = yield* Effect.try({
+        try: () => new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes),
+        catch: () => new Cause.UnknownError(undefined, "not UTF-8 text"),
+      });
+      const sha256 = Hex.encode(yield* digest.digest(Digest.sha256, bytes));
+      const shown = yield* redactor.redactText(text);
+      return Option.some({ text: shown.text, sha256 });
+    }).pipe(Effect.orElseSucceed(() => Option.none<FileText>()));
+
+  /**
+   * Every model the app can run, as the editor's model picker offers them, and the model the app
+   * has selected: each signed-in subscription's catalog, then each registered compatible
+   * endpoint's, as the t3code fork lists them. A catalog that fails or does not answer in time is
+   * left out, so the listing never fails a request.
+   */
+  const modelCatalog = Effect.gen(function* () {
+    const bounded = <A>(request: Effect.Effect<A, AppRequestFailed>) =>
+      request.pipe(
+        Effect.timeoutOption(catalogWaitMs),
+        Effect.orElseSucceed(() => Option.none<A>()),
+      );
+    const subscriptions = Effect.forEach(
+      SubscriptionAccountProvider.literals,
+      (provider) =>
+        Effect.map(
+          bounded(api.models({ provider })),
+          Option.map((catalog) => ({
+            catalog,
+            endpoint: Option.none<{ id: string; label: string }>(),
+          })),
+        ),
+      { concurrency: "unbounded" },
+    );
+    const endpoints = Effect.flatMap(bounded(api.compatibleAccounts), (answer) =>
+      Effect.forEach(
+        Option.match(answer, { onNone: () => [], onSome: ({ accounts }) => accounts }),
+        (account) =>
+          Effect.map(
+            bounded(api.models({ provider: "openai-compatible", account: account.id })),
+            Option.map((catalog) => ({ catalog, endpoint: Option.some(account) })),
+          ),
+        { concurrency: "unbounded" },
+      ),
+    );
+    const answered = (yield* Effect.all([subscriptions, endpoints], { concurrency: "unbounded" }))
+      .flat()
+      .flatMap(Option.toArray);
+    return {
+      models: answered.flatMap(offeredModels),
+      // The app runs on one provider; only that provider's catalog names its selection.
+      selected: Option.fromNullishOr(
+        answered.find(({ catalog }) => catalog.selected !== null)?.catalog.selected,
+      ),
+    };
+  });
+
+  /**
+   * The model pickers of a conversation: its own model, or the app's selected one when it has
+   * none. None when no model is known.
+   */
+  const configOptionsOf = (
+    catalog: Effect.Success<typeof modelCatalog>,
+    own: SessionModel | null | undefined,
+  ) =>
+    modelOptions({
+      models: catalog.models,
+      current: Option.orElse(Option.fromNullishOr(own), () => catalog.selected),
+    });
+
+  /**
+   * The model pickers for the answer that opens a session, from the listing started with it: in
+   * the answer when the listing is ready by then, else sent as an update once it is.
+   */
+  const openingOptions = Effect.fnUntraced(function* (
+    listing: Fiber.Fiber<Effect.Success<typeof modelCatalog>>,
+    client: AgentContext,
+    sessionId: string,
+    own: SessionModel | null | undefined,
+  ) {
+    const ready = yield* Fiber.join(listing).pipe(Effect.timeoutOption(catalogGraceMs));
+    if (Option.isSome(ready)) {
+      const options = configOptionsOf(ready.value, own);
+      return optionalProperty("configOptions", options.length === 0 ? undefined : options);
+    }
+    // The editor knows the session once it has the answer, which goes out before this update.
+    yield* Effect.forkDetach(
+      Effect.flatMap(Fiber.join(listing), (catalog) => {
+        const options = configOptionsOf(catalog, own);
+        return Effect.when(
+          Effect.sync(
+            () =>
+              void client.notify(acp.methods.client.session.update, {
+                sessionId,
+                update: { sessionUpdate: "config_option_update", configOptions: options },
+              }),
+          ),
+          Effect.succeed(options.length > 0),
+        );
+      }),
+    );
+    return {};
+  });
+
+  /** A diff as the content of a tool call. */
+  const diffContent = (diff: Option.Option<acp.Diff>): Array<ToolCallContent> | undefined =>
+    Option.match(diff, {
+      onNone: () => undefined,
+      onSome: (shown) => [{ type: "diff", ...shown }],
+    });
 
   /** Streams the app's run events to the editor as session updates. */
   const forward = (session: BridgeSession, turn: PromptTurn) =>
@@ -385,7 +1162,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
           const view = toolView(toolCallName);
           return Ref.update(
             turn.calls,
-            HashMap.set(toolCallId, { name: toolCallName, args: "" }),
+            HashMap.set(toolCallId, { name: toolCallName, args: "", before: Option.none() }),
           ).pipe(
             Effect.andThen(
               notify(turn, session.id, {
@@ -403,12 +1180,27 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
             HashMap.modify(calls, toolCallId, (call) => ({ ...call, args: call.args + delta })),
           ),
         TOOL_CALL_END: ({ toolCallId }) =>
-          Effect.flatMap(callOf(turn, toolCallId), (call) => {
+          Effect.gen(function* () {
+            const call = yield* callOf(turn, toolCallId);
             const args = Option.match(call, {
               onNone: () => "",
               onSome: (started) => started.args,
             });
-            return notify(turn, session.id, {
+            const changed = Option.flatMap(call, ({ name }) => changeIn(session, name, args));
+            // Read now, before the tool may have run: a change of an existing file is shown from
+            // this read once it proves to be the file the change started from.
+            const before = Option.flatten(
+              yield* Effect.transposeOption(Option.map(changed, ({ path }) => fileText(path))),
+            );
+            yield* Ref.update(turn.calls, (calls) =>
+              HashMap.modify(calls, toolCallId, (started) => ({ ...started, before })),
+            );
+            const content = diffContent(
+              Option.flatMap(changed, ({ change, path }) =>
+                provenDiff({ change, path, before, after: Option.none() }),
+              ),
+            );
+            yield* notify(turn, session.id, {
               sessionUpdate: "tool_call_update",
               toolCallId,
               status: "in_progress",
@@ -417,17 +1209,69 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
                 onNone: () => ({}),
                 onSome: ({ name }) => ({ title: toolTitle(name, args) }),
               }),
-              locations: toolLocations(args, session.project.root),
+              locations: toolLocations(args, session.root),
               rawInput: args,
+              ...optionalProperty("content", content),
             });
           }),
         TOOL_CALL_RESULT: ({ toolCallId, content }) =>
-          notify(turn, session.id, {
-            sessionUpdate: "tool_call_update",
-            toolCallId,
-            status: "completed",
-            content: [{ type: "content", content: { type: "text", text: cut(content) } }],
+          Effect.gen(function* () {
+            const failure = decodeToolFailure(content);
+            const failed = Option.isSome(failure);
+            const started = yield* callOf(turn, toolCallId);
+            const call = Option.filter(started, () => !failed);
+            // A file the call changed shows as the change it made, read back from the file now.
+            const diff = yield* Effect.transposeOption(
+              Option.flatMap(call, ({ name, args, before }) =>
+                Option.map(changeIn(session, name, args), ({ change, path }) =>
+                  Effect.map(fileText(path), (after) =>
+                    provenDiff({ change, path, before, after }),
+                  ),
+                ),
+              ),
+            );
+            // A failed or declined change of files changed nothing. Its failure is shown as text,
+            // and also given as the call's raw output: t3code takes any text of a file-changing
+            // call without one for its patch.
+            const failedChange = Option.filter(failure, () =>
+              Option.exists(started, ({ name }) =>
+                Arr.contains(fileChangeKinds, toolView(name).kind),
+              ),
+            );
+            yield* notify(turn, session.id, {
+              sessionUpdate: "tool_call_update",
+              toolCallId,
+              status: failed ? "failed" : "completed",
+              content: diffContent(Option.flatten(diff)) ?? [
+                { type: "content", content: { type: "text", text: cut(content) } },
+              ],
+              ...optionalProperty("rawOutput", Option.getOrUndefined(failedChange)),
+            });
           }),
+        // What the model thought before it answered, shown apart from the answer.
+        REASONING_MESSAGE_CONTENT: ({ delta, messageId }) =>
+          notify(turn, session.id, {
+            sessionUpdate: "agent_thought_chunk",
+            content: { type: "text", text: delta },
+            messageId,
+          }),
+        // The context meter: how much of the model's window the latest request filled.
+        CUSTOM: ({ name, value }) =>
+          Option.match(
+            Option.filter(
+              name === contextUsageEvent ? decodeContextView(value) : Option.none(),
+              (view) => view.usedTokens !== null,
+            ),
+            {
+              onNone: () => Effect.void,
+              onSome: (view) =>
+                notify(turn, session.id, {
+                  sessionUpdate: "usage_update",
+                  used: view.usedTokens ?? 0,
+                  size: view.windowTokens,
+                }),
+            },
+          ),
         // The app hid secrets in the message before sending it.
         RUN_ERROR: ({ code, message }) =>
           Ref.set(turn.failure, Option.some({ code: runFailureCodeOf(code), detail: message })),
@@ -437,29 +1281,156 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
 
   /** The app's chat API. Its calls go through the bridge's fetch (`withAppFetch`). */
   const { chat } = yield* HttpApiClient.make(ChatApi, { baseUrl: api.baseUrl });
+  const { events } = yield* HttpApiClient.make(AppEventsApi, { baseUrl: api.baseUrl });
   const withAppFetch = Effect.provideService(FetchHttpClient.Fetch, api.fetcher);
+  /** Completed once the editor's connection has closed; what the bridge follows for it stops. */
+  const disconnected = yield* Deferred.make<void>();
 
-  /** Starts one run of a turn and forwards its events; the approvals it ends waiting for. */
-  const runOnce = Effect.fn("AcpAgent.runOnce")(
-    function* (session: BridgeSession, turn: PromptTurn, input: Omit<RunInput, "runId">) {
-      const events = yield* chat.run({
-        params: { session: session.id },
-        payload: { runId: yield* crypto.uuidV7(), ...input },
-      });
-      return yield* events.pipe(
+  /** Notes that the editor has had all it will get of a run: all of it, or all the app can give. */
+  const markRead = (session: BridgeSession, runId: string) =>
+    Ref.update(session.relayed, (last) =>
+      Option.some({ runId, after: afterIn(last, runId), readToEnd: true }),
+    );
+
+  /**
+   * Forwards a run's events and notes how far they got; the approvals the run ends waiting for.
+   * Each event is forwarded and noted in one step a handover cannot cut in two, so whoever reads
+   * the run on neither skips it nor sends it again.
+   */
+  const relayed = <E, R>(
+    session: BridgeSession,
+    turn: PromptTurn,
+    runId: string,
+    events: Stream.Stream<RunEvent, E, R>,
+  ) =>
+    Effect.gen(function* () {
+      const waiting = yield* events.pipe(
+        Stream.tap(({ id, data }) =>
+          Effect.uninterruptible(
+            Effect.andThen(
+              forward(session, turn)(data),
+              Ref.set(
+                session.relayed,
+                Option.some({ runId, after: Option.some(id), readToEnd: false }),
+              ),
+            ),
+          ),
+        ),
         Stream.map(({ data }) => data),
-        Stream.tap(forward(session, turn)),
         Stream.filterMap(waitingFor),
         Stream.runLast,
       );
+      yield* markRead(session, runId);
+      return waiting;
+    });
+
+  /** Starts one run of the conversation: its id, and its events, none of them read yet. */
+  const startRun = Effect.fn("AcpAgent.startRun")(
+    function* (session: BridgeSession, input: Omit<RunInput, "runId">) {
+      const runId = yield* crypto.uuidV7();
+      const events = yield* chat.run({
+        params: { session: session.id },
+        payload: { runId, ...input },
+      });
+      return { runId, events };
     },
     withAppFetch,
     Effect.mapError(appFailure),
   );
 
   /**
+   * Forwards the events of a run just started, after the rest of a run the editor got only part
+   * of; the approvals it ends waiting for.
+   */
+  const relayStarted = (
+    session: BridgeSession,
+    turn: PromptTurn,
+    { runId, events }: Effect.Success<ReturnType<typeof startRun>>,
+  ) =>
+    beginRead(session, turn, runId).pipe(
+      Effect.andThen(relayed(session, turn, runId, events)),
+      Effect.mapError(appFailure),
+    );
+
+  /**
+   * Follows a run the bridge did not start (the board called the planner, a notification woke the
+   * conversation, a left message became a turn), from where its events last reached the editor.
+   * The rest of an earlier run the editor got only part of goes out first.
+   */
+  const joinRun = Effect.fn("AcpAgent.joinRun")(
+    function* (session: BridgeSession, turn: PromptTurn, runId: string) {
+      yield* beginRead(session, turn, runId);
+      const after = Option.getOrUndefined(afterIn(yield* Ref.get(session.relayed), runId));
+      const events = yield* chat.join({
+        params: { session: session.id, run: runId },
+        query: optionalProperty("after", after),
+      });
+      return yield* relayed(session, turn, runId, events);
+    },
+    withAppFetch,
+    Effect.mapError(appFailure),
+    // A run the app refuses to give again (its log is gone or unreadable) stays as the editor got
+    // it, so no one asks for it again.
+    (effect, session, _turn, runId) =>
+      Effect.tapError(effect, ({ reason }) =>
+        Effect.when(
+          markRead(session, runId),
+          Effect.succeed(AppRequestReason.guards.RequestRejected(reason)),
+        ),
+      ),
+  );
+
+  /**
+   * Forwards the rest of a run the editor got only part of (a relay handed the conversation over to
+   * a prompt, or a stream was cut off) before anything of another run, `next`, goes out, or before
+   * an approval the conversation waits for is asked. That run has ended by then: the app runs one
+   * at a time, so its rest is a short read of its log, which a handover waits for. Its failure is
+   * not the reader's own, and a rest the app cannot give is only logged.
+   */
+  const readRest = (
+    session: BridgeSession,
+    turn: PromptTurn,
+    next: Option.Option<string>,
+  ): Effect.Effect<void> =>
+    Effect.flatMap(Ref.get(session.relayed), (last) =>
+      Option.match(
+        Option.filter(last, (run) => !run.readToEnd && !Option.contains(next, run.runId)),
+        {
+          onNone: () => Effect.void,
+          onSome: ({ runId }) =>
+            Effect.flatMap(Ref.make(Option.none<ShownFailure<RunFailureCode>>()), (failure) =>
+              joinRun(session, { ...turn, failure }, runId),
+            ).pipe(
+              Effect.asVoid,
+              Effect.catch(logFailure("ACP run rest not relayed")),
+              Effect.uninterruptible,
+            ),
+        },
+      ),
+    );
+
+  /**
+   * Starts the editor's reading of a run: the rest of a run it got only part of goes out first,
+   * then the run is noted as the one being read, from where its events last reached the editor.
+   * A handover waits for this step, so a run is noted before any of it can be missed.
+   */
+  const beginRead = (session: BridgeSession, turn: PromptTurn, runId: string) =>
+    Effect.uninterruptible(
+      Effect.andThen(
+        readRest(session, turn, Option.some(runId)),
+        Ref.update(session.relayed, (last) =>
+          Option.some({ runId, after: afterIn(last, runId), readToEnd: false }),
+        ),
+      ),
+    );
+
+  /**
    * Asks the editor about every approval the run waits for, one at a time, and answers them with
-   * the run that resumes it, until a run ends without waiting or the turn is cancelled.
+   * the run that resumes it, until a run ends without waiting or the turn is cancelled. A turn
+   * stopped while it asks leaves the run waiting: the user asked for no more of it, and the next
+   * prompt asks again. A relay handed over to a prompt meanwhile lets go once the answers are
+   * sent: the editor shows a question until it is answered, and the run would otherwise be left
+   * waiting for approvals the user already answered.
    */
   const answered = (
     session: BridgeSession,
@@ -472,34 +1443,568 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
         {
           onNone: () => Effect.void,
           onSome: ({ runId, pending }) =>
-            Effect.forEach(pending, (interrupt) =>
-              Effect.map(
-                askEditor(turn, session.id, askedCall(interrupt)),
-                (approved): ResumeEntry => ({
-                  interruptId: interrupt.id,
-                  status: "resolved",
-                  payload: { approved },
-                }),
-              ),
-            ).pipe(
-              Effect.flatMap((resume) =>
-                runOnce(session, turn, { parentRunId: runId, messages: [], resume }),
-              ),
-              Effect.flatMap((next) => answered(session, turn, next)),
+            Effect.uninterruptibleMask((restore) =>
+              Effect.gen(function* () {
+                const resume = yield* Effect.forEach(pending, (interrupt) =>
+                  Effect.map(
+                    askEditor(turn, session, askedCall(interrupt)),
+                    (approved): ResumeEntry => ({
+                      interruptId: interrupt.id,
+                      status: "resolved",
+                      payload: { approved },
+                    }),
+                  ),
+                );
+                if (yield* Ref.get(turn.cancelled)) return;
+                const resumed = yield* startRun(session, {
+                  parentRunId: runId,
+                  messages: [],
+                  resume,
+                });
+                yield* restore(
+                  Effect.flatMap(relayStarted(session, turn, resumed), (next) =>
+                    answered(session, turn, next),
+                  ),
+                );
+              }),
             ),
         },
       ),
     );
 
-  const open = Effect.fn("AcpAgent.open")(function* (sessionId: string, project: ProjectSummary) {
+  /**
+   * Asks the editor, inside a prompt, about the approvals a run of the conversation waits for and
+   * answers them, for a prompt the app refused with `approval_pending`: the run the app started
+   * by itself (the board called the planner) stopped for them, and no new turn goes in before
+   * they are answered. True when the prompt can send its message now; false when the app names
+   * no approval, or the prompt was stopped while it asked. The editor first gets the rest of that
+   * run when a relay handed it over partway.
+   */
+  const answerWaiting = Effect.fn("AcpAgent.answerWaiting")(function* (
+    session: BridgeSession,
+    turn: PromptTurn,
+  ) {
+    yield* readRest(session, turn, Option.none());
+    const { interrupts } = yield* chat
+      .snapshot({ params: { session: session.id }, query: { limit: 1 } })
+      .pipe(withAppFetch, Effect.mapError(appFailure));
+    if (interrupts === null) return false;
+    yield* answered(session, turn, Option.some(interrupts)).pipe(
+      // Another client answered them first; the message can go in all the same.
+      Effect.catchIf(
+        (failure) =>
+          Schema.is(AppRequestFailed)(failure) && failure.code === "approval_not_pending",
+        () => Effect.void,
+      ),
+    );
+    return !(yield* Ref.get(turn.cancelled));
+  });
+
+  /** Whether the editor got the run's events to the end. */
+  const wasReadToEnd = (session: BridgeSession, runId: string) =>
+    Effect.map(
+      Ref.get(session.relayed),
+      Option.exists((run) => run.runId === runId && run.readToEnd),
+    );
+
+  /**
+   * Stays with the conversation until the left message has been read and the run that read it
+   * ended: each run the app starts meanwhile is relayed, and its approvals are asked in the editor.
+   * The app names the reading run on the message a moment before that run is live, so the wait
+   * ends only once that run is the conversation's last one. True when a run read the message;
+   * false when it was left unread (held after a failed or stopped run) or is no longer listed.
+   */
+  const followLeftMessage = (
+    session: BridgeSession,
+    turn: PromptTurn,
+    messageId: string,
+  ): Effect.Effect<boolean, Error> =>
+    Effect.gen(function* () {
+      const left = (yield* api.queue(session.id)).items.find((item) => item.id === messageId);
+      const { running, lastRun } = yield* api.sessionState(session.id);
+      if (running !== null) {
+        yield* Effect.flatMap(joinRun(session, turn, running.runId), (waiting) =>
+          answered(session, turn, waiting),
+        );
+        return yield* followLeftMessage(session, turn, messageId);
+      }
+      const reader = left?.state._tag === "delivered" ? (left.state.runId ?? null) : null;
+      const pending =
+        left?.state._tag === "waiting" ||
+        (reader !== null && (lastRun?.runId !== reader || lastRun.status === "running"));
+      if (pending) {
+        yield* Effect.sleep(idleRecheckMs);
+        return yield* followLeftMessage(session, turn, messageId);
+      }
+      // A short run can start and end between two looks; its events are read from its log.
+      if (reader !== null && !(yield* wasReadToEnd(session, reader)))
+        yield* joinRun(session, turn, reader);
+      return left?.state._tag === "delivered";
+    });
+
+  /**
+   * Takes the message a prompt left in the app's queue back out when the prompt ends before a run
+   * read it: the run it was left for failed or was stopped first. The app then holds the message
+   * for the user to confirm instead of sending it on its own (R03), which an editor has no way to
+   * do, and a held message keeps every later one from being delivered. The editor heard that the
+   * prompt failed or was cancelled, so its message goes with it.
+   */
+  const withdrawUnread = (session: BridgeSession, unread: Ref.Ref<Option.Option<string>>) =>
+    Effect.flatMap(
+      Ref.get(unread),
+      Option.match({
+        onNone: () => Effect.void,
+        onSome: (messageId) =>
+          api.removeQueued(session.id, messageId).pipe(
+            Effect.asVoid,
+            Effect.catchIf(
+              (failure) => Schema.is(KeptMessage)(failure.code),
+              () => Effect.void,
+            ),
+            Effect.catch(logFailure("ACP left message not withdrawn")),
+          ),
+      }),
+    );
+
+  /**
+   * Shows the editor the runs the app starts while no prompt is open. The approvals such a run
+   * stops for are asked here only of an editor that answers them outside a prompt
+   * (`PermissionOutsidePrompt`); for any other editor they wait in the app, and the next prompt
+   * asks them first (`answerWaiting`).
+   */
+  const watchRuns = (session: BridgeSession) =>
+    Effect.gen(function* () {
+      if (Option.isSome(yield* Ref.get(session.turn))) return;
+      const { running, lastRun } = yield* session.telling.withPermit(
+        Effect.tap(api.sessionState(session.id), (state) => reportGoal(session, state)),
+      );
+      // A run still going is followed on; one that ended between two looks, or before the editor
+      // got all of it, is read from its log.
+      const runId = running?.runId ?? lastRun?.runId;
+      if (runId === undefined || (running === null && (yield* wasReadToEnd(session, runId))))
+        return;
+      const handover = yield* Deferred.make<void>();
+      const turn: PromptTurn = {
+        client: session.client,
+        calls: yield* Ref.make(HashMap.empty<string, StreamedCall>()),
+        cancelled: yield* Ref.make(false),
+        failure: yield* Ref.make(Option.none<ShownFailure<RunFailureCode>>()),
+        handover: Option.some(handover),
+        ended: yield* Deferred.make<void>(),
+      };
+      if (!(yield* claimTurn(session, turn))) return;
+      // The editor shows the run as a turn that no prompt answers, so it hears when the run begins
+      // and when it ends, however it ends. A prompt that takes the session over ends that turn
+      // with its own answer instead.
+      yield* reportWork(session, "running");
+      yield* joinRun(session, turn, runId).pipe(
+        Effect.flatMap((waiting) =>
+          Effect.when(answered(session, turn, waiting), Ref.get(asksOutsidePrompt)),
+        ),
+        Effect.raceFirst(Deferred.await(handover)),
+        Effect.ensuring(
+          Effect.when(
+            reportWork(session, "idle"),
+            Effect.map(Deferred.isDone(handover), (handedOver) => !handedOver),
+          ).pipe(Effect.andThen(releaseTurn(session, turn))),
+        ),
+      );
+    }).pipe(
+      // A run that could not be followed is only missing from the editor; the next look tries again.
+      Effect.catch(logFailure("ACP run relay failed")),
+      Effect.repeat({
+        schedule: Schedule.spaced(relayPollMs),
+        while: () => Effect.map(sessionOf(session.id), Option.isSome),
+      }),
+      Effect.delay(relayPollMs),
+    );
+
+  /**
+   * Takes the session's turn, in one Ref.modify so two prompts never share it. A relay of a run
+   * the app started hands the session over first, once the editor has answered what the relay
+   * asks it; another prompt's turn is not taken. The tool calls the relay saw start come along,
+   * since the rest of its run may end them.
+   */
+  const claimTurn = (session: BridgeSession, turn: PromptTurn): Effect.Effect<boolean> =>
+    Effect.gen(function* () {
+      const holder = yield* Ref.modify(
+        session.turn,
+        (current): readonly [Option.Option<PromptTurn>, Option.Option<PromptTurn>] =>
+          Option.isSome(current) ? [current, current] : [current, Option.some(turn)],
+      );
+      if (Option.isNone(holder)) return true;
+      if (Option.isNone(holder.value.handover) || Option.isSome(turn.handover)) return false;
+      yield* Deferred.succeed(holder.value.handover.value, undefined);
+      yield* Deferred.await(holder.value.ended);
+      const started = yield* Ref.get(holder.value.calls);
+      yield* Ref.update(turn.calls, (calls) => HashMap.union(started, calls));
+      return yield* claimTurn(session, turn);
+    });
+
+  /**
+   * Takes the session's turn for a prompt sent while another prompt holds it, once that prompt has
+   * ended; a relay of a run the app started still hands over at once. The prompt turn it waited
+   * for last, whose stop or failure the waiting prompt may carry on.
+   */
+  const awaitTurn = (
+    session: BridgeSession,
+    turn: PromptTurn,
+    waited: Option.Option<PromptTurn>,
+  ): Effect.Effect<Option.Option<PromptTurn>> =>
+    Effect.gen(function* () {
+      if (yield* claimTurn(session, turn)) return waited;
+      const holder = Option.filter(yield* Ref.get(session.turn), (held) =>
+        Option.isNone(held.handover),
+      );
+      yield* Effect.transposeOption(Option.map(holder, (held) => Deferred.await(held.ended)));
+      return yield* awaitTurn(
+        session,
+        turn,
+        Option.orElse(holder, () => waited),
+      );
+    });
+
+  /** Lets the session go, so a relay or a waiting prompt can take it. */
+  const releaseTurn = (session: BridgeSession, turn: PromptTurn) =>
+    Ref.set(session.turn, Option.none()).pipe(
+      Effect.andThen(Deferred.succeed(turn.ended, undefined)),
+    );
+
+  /**
+   * Tells the editor how the conversation's Goal stands, when that changed since it was last
+   * told. It rides on a session info update, under `_meta["context-agent"].goal`: ACP has no
+   * update of its own for a goal.
+   */
+  const reportGoal = (session: BridgeSession, state: RunSummary) =>
+    Effect.gen(function* () {
+      const tell = (told: Ref.Ref<Option.Option<string>>, now: string, update: SessionUpdate) =>
+        Effect.when(
+          Effect.sync(
+            () =>
+              void session.client.notify(acp.methods.client.session.update, {
+                sessionId: session.id,
+                update,
+              }),
+          ),
+          Ref.modify(told, (last) => [!Option.contains(last, now), Option.some(now)]),
+        );
+      const goal = goalLine(state);
+      yield* tell(session.goalTold, stringifyJson(goal), {
+        sessionUpdate: "session_info_update",
+        _meta: { "context-agent": { goal } },
+      });
+      // The Plan's cards as the editor's task list; with no cards a shown list is taken away.
+      const entries = planEntries(state);
+      if (entries.length > 0 || Option.isSome(yield* Ref.get(session.planTold)))
+        yield* tell(
+          session.planTold,
+          stringifyJson(entries),
+          entries.length > 0
+            ? {
+                sessionUpdate: "plan_update",
+                plan: { type: "items", planId: taskListId, entries: [...entries] },
+              }
+            : { sessionUpdate: "plan_removed", planId: taskListId },
+        );
+      // The Plan as a document while it waits for approval; approving or leaving takes it away.
+      const document = planDocument(state);
+      if (document !== null || Option.isSome(yield* Ref.get(session.planCardTold)))
+        yield* tell(
+          session.planCardTold,
+          document ?? "",
+          document === null
+            ? { sessionUpdate: "plan_removed", planId: planCardId }
+            : {
+                sessionUpdate: "plan_update",
+                plan: { type: "markdown", planId: planCardId, content: document },
+              },
+        );
+    });
+
+  /** Tells the editor the conversation's name when it has one it was not told yet. */
+  const reportTitle = (session: BridgeSession) =>
+    Effect.gen(function* () {
+      const title = (yield* api.sessions(session.project.id)).find(
+        (listed) => listed.id === session.id,
+      )?.title;
+      if (!isTruthy(title)) return;
+      const changed = yield* Ref.modify(session.titleTold, (last) => [
+        !Option.contains(last, title),
+        Option.some(title),
+      ]);
+      if (!changed) return;
+      yield* Effect.sync(
+        () =>
+          void session.client.notify(acp.methods.client.session.update, {
+            sessionId: session.id,
+            update: { sessionUpdate: "session_info_update", title },
+          }),
+      );
+    });
+
+  /** Tells the editor which of the conversation's agents are at work, when that changed. */
+  const reportAgents = (session: BridgeSession) =>
+    Effect.gen(function* () {
+      const agents = (yield* api.subagentStatuses(session.id))
+        .filter((agent) => agent.status === "running")
+        .map((agent) => ({ id: agent.id, title: agentAtWorkTitle(agent) }));
+      const now = stringifyJson(agents);
+      const changed = yield* Ref.modify(session.agentsTold, (last) => [last !== now, now]);
+      if (!changed) return;
+      yield* Effect.sync(
+        () => void session.client.notify(agentsNotification, { sessionId: session.id, agents }),
+      );
+    });
+
+  /** Reads what may have changed of the conversation from the app and tells the editor of it. */
+  const tellChanges = (session: BridgeSession, changed: ReadonlyArray<Change>) =>
+    session.telling.withPermit(
+      Effect.all(
+        [
+          Effect.when(
+            Effect.flatMap(api.sessionState(session.id), (state) => reportGoal(session, state)),
+            Effect.succeed(Arr.contains(changed, "goal")),
+          ),
+          Effect.when(reportTitle(session), Effect.succeed(Arr.contains(changed, "title"))),
+          Effect.when(reportAgents(session), Effect.succeed(Arr.contains(changed, "agents"))),
+        ],
+        { discard: true },
+      ),
+    );
+
+  /**
+   * Follows the app's change events of an open conversation, so a Goal, Plan, name or agent at work
+   * changed in the app or by its board reaches the editor when it changes, not when a prompt next
+   * ends. The conversation's own stream names its Goal and Plan (`run-state`) and its agents
+   * (`subagents`); its project's stream names its name (`sessions`). A burst of events is read
+   * once. Both streams are opened again after a short wait when either ends, fails or falls silent,
+   * until the editor's connection closes.
+   */
+  const followChanges = (session: BridgeSession) => {
+    const following = Effect.gen(function* () {
+      const own = yield* events.session({ params: { session: session.id } });
+      const project = yield* events.project({ params: { project: session.project.id } });
+      // Agents set to work while no stream was open, such as before the editor opened the session.
+      yield* tellChanges(session, ["agents"]).pipe(
+        Effect.catch(logFailure("ACP change report failed")),
+      );
+      yield* Stream.merge(
+        own.pipe(Stream.timeout(changeSilenceMs), Stream.map(ownChanges), Stream.flattenIterable),
+        project.pipe(
+          Stream.timeout(changeSilenceMs),
+          Stream.filter(namesChange(["sessions", "all"])),
+          Stream.as("title" as const),
+        ),
+        { haltStrategy: "either" },
+      ).pipe(
+        Stream.groupedWithin(changeBatch, changeWindowMs),
+        Stream.runForEach((changed) =>
+          tellChanges(session, changed).pipe(Effect.catch(logFailure("ACP change report failed"))),
+        ),
+      );
+    }).pipe(withAppFetch, Effect.catch(logFailure("ACP change events failed")));
+    return following.pipe(
+      Effect.andThen(Effect.sleep(changeReconnectMs)),
+      Effect.repeat({ while: () => Effect.map(sessionOf(session.id), Option.isSome) }),
+      Effect.raceFirst(Deferred.await(disconnected)),
+      // The editor knows the session once the request that opened it is answered.
+      Effect.delay(relayPollMs),
+    );
+  };
+
+  /**
+   * Tells the editor the composer's commands once the request that opened the session has been
+   * answered: an editor learns the session's id from that answer.
+   */
+  const announceCommands = (client: AgentContext, sessionId: string) =>
+    Effect.forkDetach(
+      Effect.sleep("50 millis").pipe(
+        Effect.andThen(
+          Effect.sync(
+            () =>
+              void client.notify(acp.methods.client.session.update, {
+                sessionId,
+                update: availableCommands(),
+              }),
+          ),
+        ),
+      ),
+    );
+
+  /** Runs a composer command against the app; a refused one says why. */
+  const runCommand = Effect.fn("AcpAgent.runCommand")(function* (
+    session: BridgeSession,
+    turn: PromptTurn,
+    command: { readonly name: CommandName; readonly argument: string },
+  ) {
+    const sessionId = session.id;
+    const change = (workflow: WorkflowChange, done: MessageDescriptor) =>
+      Effect.as(api.changeWorkflow(sessionId, workflow), said(i18n._(done)));
+    /** `/goal` with one of these words steers the Goal; any other text is what to achieve. */
+    const goalWords = {
+      "": change(
+        { _tag: "Move", move: "goal" },
+        msg`Goal 모드로 바꿨습니다. 이루려는 것을 적어 주십시오.`,
+      ),
+      pause: change(
+        { _tag: "Control", workflowAction: "pause" },
+        msg`Goal을 일시 중지했습니다. 돌고 있던 card는 끝까지 돕니다.`,
+      ),
+      resume: change({ _tag: "Control", workflowAction: "resume" }, msg`Goal을 다시 시작했습니다.`),
+      clear: change({ _tag: "Control", workflowAction: "stop" }, msg`Goal을 중지했습니다.`),
+    } satisfies Record<string, Effect.Effect<CommandOutcome, AppRequestFailed>>;
+    const isGoalWord = (word: string): word is keyof typeof goalWords =>
+      Object.hasOwn(goalWords, word);
+    const commands: Readonly<
+      Record<
+        CommandName,
+        (argument: string) => Effect.Effect<CommandOutcome, AppRequestFailed | Cause.UnknownError>
+      >
+    > = {
+      goal: (argument) =>
+        isGoalWord(argument)
+          ? goalWords[argument]
+          : Effect.gen(function* () {
+              // A conversation already on a Goal keeps its phase; the model edits that Goal.
+              const { workflow } = yield* api.sessionState(sessionId);
+              if (workflow.phase === "chat")
+                yield* api.changeWorkflow(sessionId, { _tag: "Move", move: "goal" });
+              return { _tag: "Sent", message: argument } satisfies CommandOutcome;
+            }),
+      execute: () =>
+        change({ _tag: "Move", move: "run" }, msg`Plan을 승인했습니다. 보드가 card를 시작합니다.`),
+      chat: () => change({ _tag: "Move", move: "chat" }, msg`Chat 모드로 돌아왔습니다.`),
+      compact: () =>
+        Effect.map(api.compact(sessionId), ({ tokensBefore, tokensAfter }) =>
+          said(
+            i18n._(
+              msg`모델이 읽는 대화를 줄였습니다: ${{ tokensBefore }} → ${{ tokensAfter }} 토큰.`,
+            ),
+          ),
+        ),
+      board: (argument) => Effect.map(answerBoardCommand({ api, sessionId, argument }), said),
+      image: (argument) =>
+        Effect.gen(function* () {
+          const toolCallId = `image:${yield* crypto.uuidV7()}`;
+          const ask = (toolCall: ToolCallUpdate, options: ReadonlyArray<PermissionOption>) =>
+            Effect.map(
+              nativePromise(() =>
+                turn.client.request(acp.methods.client.session.requestPermission, {
+                  sessionId,
+                  toolCall,
+                  options: [...options],
+                }),
+              ),
+              ({ outcome }: RequestPermissionResponse) =>
+                outcome.outcome === "selected" ? Option.some(outcome.optionId) : Option.none(),
+            );
+          const text = yield* runImageCommand(
+            {
+              api,
+              sessionId,
+              toolCallId,
+              ask,
+              tell: (update) => notify(turn, sessionId, update),
+              // The editor's stop marks the turn; the paid request is given up with it.
+              stopped: Ref.get(turn.cancelled).pipe(
+                Effect.repeat({ until: Boolean, schedule: Schedule.spaced("200 millis") }),
+                Effect.asVoid,
+              ),
+            },
+            argument,
+          );
+          return said(text);
+        }),
+    };
+    const outcome = commands[command.name](command.argument);
+    return yield* outcome.pipe(
+      Effect.catchTag("AppRequestFailed", ({ code }) =>
+        Effect.succeed(said(i18n._(msg`요청이 거절됐습니다: ${{ code }}`))),
+      ),
+    );
+  });
+
+  const open = Effect.fn("AcpAgent.open")(function* (
+    sessionId: string,
+    project: ProjectSummary,
+    client: AgentContext,
+    root: string,
+  ) {
     const session: BridgeSession = {
       id: sessionId,
       project,
+      root,
       turn: yield* Ref.make(Option.none<PromptTurn>()),
+      client,
+      relayed: yield* Ref.make(Option.none<RelayedRun>()),
+      goalTold: yield* Ref.make(Option.none<string>()),
+      planTold: yield* Ref.make(Option.none<string>()),
+      planCardTold: yield* Ref.make(Option.none<string>()),
+      titleTold: yield* Ref.make(Option.none<string>()),
+      agentsTold: yield* Ref.make(stringifyJson([])),
+      telling: yield* Semaphore.make(1),
     };
+    // What ran before the session was opened is history, which `session/load` replays itself.
+    const { running, lastRun } = yield* api.sessionState(sessionId);
+    if (running === null && lastRun !== null)
+      yield* Ref.set(
+        session.relayed,
+        Option.some({ runId: lastRun.runId, after: Option.none(), readToEnd: true }),
+      );
     yield* Ref.update(sessions, HashMap.set(sessionId, session));
+    yield* Effect.forkDetach(watchRuns(session));
+    yield* Effect.forkDetach(followChanges(session));
     return session;
   });
+
+  /**
+   * Attaches the MCP servers the editor passed to the conversation, in place of any it had: its
+   * runs, subagents and Goal cards get their tools without the project's trust step (decided
+   * 2026-12-06). An editor's entry carries a short-lived credential that is new each time it
+   * opens the conversation, so every `session/new` and `session/load` sends the list again. A
+   * failure is logged by its code only and leaves the conversation without the editor's tools.
+   */
+  const attachServers = (sessionId: string, servers: ReadonlyArray<McpServer>) =>
+    Effect.flatMap(Ref.get(ownMcpServers), (own) =>
+      api.setSessionMcpServers(sessionId, attachableServers(servers, own)),
+    ).pipe(
+      Effect.asVoid,
+      Effect.catchTag("AppRequestFailed", logFailure("ACP MCP servers not attached")),
+    );
+
+  /**
+   * Gives the conversation the skills the editor turned off, when it named them. Its runs,
+   * subagents and Goal cards then leave them out. A failure is logged by its code only, and the
+   * conversation keeps the list it had.
+   */
+  const turnOffSkills = (sessionId: string, meta: NewSessionRequest["_meta"]) =>
+    Option.match(decodeDisabledSkills(meta), {
+      onNone: () => Effect.void,
+      onSome: (told) =>
+        api
+          .setDisabledSkills(sessionId, told["context-agent"].disabledSkills)
+          .pipe(
+            Effect.asVoid,
+            Effect.catchTag("AppRequestFailed", logFailure("ACP disabled skills not set")),
+          ),
+    });
+
+  /**
+   * The message with the skills it names read first, as the page's `/skill` asks: t3code's
+   * composer writes a picked skill as `$<name>`. Only the conversation's own skills count. When
+   * the app cannot list them, the message goes as written.
+   */
+  const readingNamedSkills = (sessionId: string, text: string) =>
+    text.includes("$")
+      ? api.sessionSkills(sessionId).pipe(
+          Effect.map(({ skills }) =>
+            withNamedSkillsRead({ text, skills: skills.map((skill) => skill.name) }),
+          ),
+          Effect.catchTag("AppRequestFailed", (failure) =>
+            Effect.as(logFailure("ACP skills not listed")(failure), text),
+          ),
+        )
+      : Effect.succeed(text);
 
   /** The editor's folder as a real path, or why there is none. */
   const folderRoot = Effect.fn("AcpAgent.folderRoot")(function* (cwd: string) {
@@ -521,34 +2026,13 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
       });
   });
 
-  /** The repository root a git worktree belongs to, or nothing when the folder is not a worktree. */
-  const worktreeRepoRoot = Effect.fn("AcpAgent.worktreeRepoRoot")(function* (root: string) {
-    const dotGit = yield* fileSystem
-      .readFileString(path.join(root, ".git"))
-      .pipe(Effect.orElseSucceed(() => null));
-    if (dotGit === null) return undefined;
-    const line = dotGit.split("\n").find((candidate) => candidate.startsWith("gitdir: "));
-    if (!isTruthy(line)) return undefined;
-    const gitdir = line.slice("gitdir: ".length).trim();
-    if (gitdir.length === 0) return undefined;
-    const resolved = path.isAbsolute(gitdir) ? gitdir : path.resolve(root, gitdir);
-    const worktrees = path.dirname(resolved);
-    const gitDir = path.dirname(worktrees);
-    if (path.basename(worktrees) !== "worktrees" || path.basename(gitDir) !== ".git")
-      return undefined;
-    return path.dirname(gitDir);
-  });
-
   /** The project the folder belongs to, registering it when nothing is there yet. */
   const projectFor = Effect.fn("AcpAgent.projectFor")(function* (root: string) {
-    const project = (yield* api.projects).find((candidate) => candidate.root === root);
-    if (isTruthy(project)) return project;
     // A worktree checkout belongs to its repository's project, not a new folder.
-    const repoRoot = yield* worktreeRepoRoot(root);
-    if (isTruthy(repoRoot)) {
-      const repoProject = (yield* api.projects).find((candidate) => candidate.root === repoRoot);
-      if (isTruthy(repoProject)) return repoProject;
-    }
+    const known = yield* projectAtFolder(yield* api.projects, root).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+    );
+    if (Option.isSome(known)) return known.value;
     // A client that opens a folder may register it, but only where `context-agent <folder>`
     // would open one; the app's own path checks still decide.
     yield* refuseUnlaunchable(root);
@@ -575,19 +2059,34 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
   // Promise/async-iterator boundary for the native SDK caller; domain Effects run in the caller runtime.
   const askEditor = Effect.fn("AcpAgent.askEditor")(function* (
     turn: PromptTurn,
-    sessionId: string,
-    call: { toolCallId: string; toolName: string; argumentsJson: string; requester?: string },
+    session: BridgeSession,
+    call: AskedCall,
   ) {
     const view = toolView(call.toolName);
+    const detail = approvalDetail(call);
+    // The conversation's own change of a file shows as a diff. The run waits for the answer, so
+    // the file read now is the one the change starts from.
+    const changed = isTruthy(call.requester)
+      ? Option.none()
+      : changeIn(session, call.toolName, call.argumentsJson);
+    const diff = yield* Effect.transposeOption(
+      Option.map(changed, ({ change, path }) =>
+        Effect.map(fileText(path), (current) => proposedDiff({ change, path, current })),
+      ),
+    );
+    const said: ReadonlyArray<ToolCallContent> =
+      detail === "" ? [] : [{ type: "content", content: { type: "text", text: detail } }];
+    const shown = [...(diffContent(Option.flatten(diff)) ?? []), ...said];
     const response: RequestPermissionResponse = yield* nativePromise(() =>
       turn.client.request(acp.methods.client.session.requestPermission, {
-        sessionId,
+        sessionId: session.id,
         toolCall: {
           toolCallId: call.toolCallId,
           title: isTruthy(call.requester) ? `${call.requester}: ${view.title}` : view.title,
           kind: view.kind,
           status: "pending",
           rawInput: call.argumentsJson,
+          ...optionalProperty("content", shown.length === 0 ? undefined : shown),
         },
         options: [
           {
@@ -624,7 +2123,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
       yield* Effect.forEach(
         approvals,
         (approval) =>
-          askEditor(turn, session.id, {
+          askEditor(turn, session, {
             toolCallId: approval.id,
             toolName: approval.toolName,
             argumentsJson: approval.argumentsJson,
@@ -654,22 +2153,91 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
     );
   });
 
+  /**
+   * Signs the app in to a subscription for the editor (`authenticate`): the app starts a login
+   * that adds an account, this machine's browser opens its page, and the request answers once the
+   * login has ended. A login that fails or is given up here does not keep the app waiting.
+   */
+  const signIn = Effect.fn("AcpBridge.signIn")(function* (methodId: string) {
+    const subscription = Option.filter(decodeSubscription(methodId), () =>
+      launch.isLoopbackApp(api),
+    );
+    if (Option.isNone(subscription))
+      return yield* Effect.fail(
+        acp.RequestError.invalidParams(
+          { methodId },
+          i18n._(msg`그런 로그인 방법이 없습니다: ${{ methodId }}`),
+        ),
+      );
+    const provider = subscription.value;
+    const name = subscriptionNames[provider];
+    const { profiles } = yield* api.subscriptionAccounts(provider);
+    // The app names the account; the user can rename it there later.
+    const started = yield* api.addAccount(provider, `${name} ${profiles.length + 1}`);
+    if (started.login._tag !== "pending") return yield* loginEnded(name, started.login);
+    yield* openUrl(started.login.authorizationUrl);
+    return yield* api.subscriptionAccounts(provider).pipe(
+      Effect.repeat({
+        schedule: Schedule.spaced(loginPollMs),
+        until: (view) => view.login._tag !== "pending",
+      }),
+      Effect.timeoutOrElse({ duration: loginWaitMs, orElse: () => Effect.succeed(started) }),
+      Effect.flatMap((view) => loginEnded(name, view.login)),
+      Effect.onError(() => Effect.ignore(api.cancelAccountLogin(provider))),
+    );
+  });
+
   const app = acp
     .agent({ name: "context-generactive-agent" })
     // Promise/async-iterator boundary for the native SDK caller; domain Effects run in the caller runtime.
-    .onRequest(acp.methods.agent.initialize, () =>
-      Promise.resolve({
+    .onRequest(acp.methods.agent.initialize, (ctx) =>
+      runNativeEffect(
+        Ref.set(
+          asksOutsidePrompt,
+          Option.isSome(decodePermissionOutsidePrompt(ctx.params.clientCapabilities?._meta)),
+        ).pipe(
+          Effect.andThen(
+            Ref.set(
+              ownMcpServers,
+              Option.match(decodeOwnMcpServers(ctx.params.clientCapabilities?._meta), {
+                onNone: () => [],
+                onSome: (meta) => meta["context-agent"].ownMcpServers,
+              }),
+            ),
+          ),
+          // The app's release when it answers at once; an editor may start the bridge before the app.
+          Effect.andThen(api.version),
+          Effect.map(({ release }) => release),
+          Effect.timeoutOrElse({ duration: "1 second", orElse: () => Effect.succeed("0.0.0") }),
+          Effect.orElseSucceed(() => "0.0.0"),
+        ),
+      ).then((version) => ({
         protocolVersion: acp.PROTOCOL_VERSION,
         agentCapabilities: {
           loadSession: true,
-          promptCapabilities: { image: false, audio: false, embeddedContext: true },
+          promptCapabilities: { image: true, audio: false, embeddedContext: true },
+          // A fork may go through any prompt's turn, by the message id each prompt tells.
+          sessionCapabilities: { fork: { _meta: { "context-agent": { forksFromTurn: true } } } },
+          // A prompt sent while one runs steers its run (`session/prompt` handler).
+          _meta: { "context-agent": { steersWithPrompt: true } },
         },
-        agentInfo: { name: "context-generactive-agent", version: "0.0.0" },
-        authMethods: [],
-      }),
+        agentInfo: { name: "context-generactive-agent", version },
+        // A sign-in comes back to this machine's browser, so only an app on this machine has one.
+        authMethods: launch.isLoopbackApp(api)
+          ? SubscriptionAccountProvider.literals.map((provider) => ({
+              id: provider,
+              name: subscriptionNames[provider],
+              description: i18n._(
+                msg`브라우저에서 ${{ name: subscriptionNames[provider] }}에 로그인해 앱에 계정을 더합니다.`,
+              ),
+            }))
+          : [],
+      })),
     )
     // Promise/async-iterator boundary for the native SDK caller; domain Effects run in the caller runtime.
-    .onRequest(acp.methods.agent.authenticate, () => Promise.resolve({}))
+    .onRequest(acp.methods.agent.authenticate, (ctx) =>
+      runNativeEffect(signIn(ctx.params.methodId).pipe(Effect.as({}), Effect.catch(editorError))),
+    )
     // Promise/async-iterator boundary for the native SDK caller; domain Effects run in the caller runtime.
     .onRequest(acp.methods.agent.session.new, (ctx) =>
       runNativeEffect(
@@ -680,23 +2248,27 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
           yield* launch.startAppIfNeeded({ api, root });
           const auth = yield* api.auth;
           if (!AuthSummary.guards["signed-in"](auth))
-            return yield* AppRequestFailed.make({
-              status: 401,
-              code: "login_required",
-              message: "login_required (401)",
-              reason: AppRequestReason.cases.RequestRejected.make({}),
-            });
+            return yield* Effect.fail(signInRequired(auth.provider));
+          // The model pickers are listed while the conversation is made.
+          const listing = yield* Effect.forkDetach(modelCatalog);
           const project = yield* projectFor(root);
-          // MCP servers an editor offers are not trusted here; the app's own MCP settings apply.
-          const settings = sessionSettings(ctx.params);
-          const created = yield* api.createSession(project.id, settings.title);
-          if (isTruthy(settings.model))
-            yield* api.setSessionModel(created.id, settings.model).pipe(
-              // The session falls back to the app's model; the refused choice is only logged.
-              Effect.catchTag("AppRequestFailed", logFailure("ACP session model refused")),
-            );
-          yield* open(created.id, project);
-          return { sessionId: created.id };
+          // A model the app cannot run fails here, before a conversation exists.
+          // A thread in a worktree of the project's repository runs there, on that branch.
+          const created = yield* api.createSession(project.id, {
+            ...sessionSettings(ctx.params),
+            ...optionalProperty("worktreePath", root === project.root ? undefined : root),
+          });
+          // The MCP servers the editor passes belong to this conversation alone, beside the
+          // app's own MCP settings.
+          yield* attachServers(created.id, ctx.params.mcpServers);
+          yield* turnOffSkills(created.id, ctx.params._meta);
+          yield* open(created.id, project, ctx.client, root);
+          yield* announceCommands(ctx.client, created.id);
+          return {
+            sessionId: created.id,
+            modes: sessionModes(created, project),
+            ...(yield* openingOptions(listing, ctx.client, created.id, created.model)),
+          };
         }).pipe(Effect.catch(editorError)),
       ),
     )
@@ -704,17 +2276,23 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
     .onRequest(acp.methods.agent.session.load, (ctx) =>
       runNativeEffect(
         Effect.gen(function* () {
-          const project = yield* Effect.flatMap(folderRoot(ctx.params.cwd), projectFor);
+          const root = yield* folderRoot(ctx.params.cwd);
+          const listing = yield* Effect.forkDetach(modelCatalog);
+          const project = yield* projectFor(root);
           const { messages } = yield* chat
             .snapshot({ params: { session: ctx.params.sessionId }, query: { limit: maxPageSize } })
             .pipe(withAppFetch, Effect.mapError(appFailure));
           const session = yield* Effect.flatMap(
             sessionOf(ctx.params.sessionId),
             Option.match({
-              onNone: () => open(ctx.params.sessionId, project),
+              onNone: () => open(ctx.params.sessionId, project, ctx.client, root),
               onSome: Effect.succeed,
             }),
           );
+          // Also when this bridge already has the conversation open: the editor's credential
+          // is new on every load, and the earlier one no longer works.
+          yield* attachServers(session.id, ctx.params.mcpServers);
+          yield* turnOffSkills(session.id, ctx.params._meta);
           // Replays the saved conversation, so the editor shows what the page shows.
           yield* Effect.forEach(
             messages.flatMap((message) => message.parts.flatMap(replayed(message))),
@@ -727,7 +2305,52 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
               ),
             { discard: true },
           );
-          return {};
+          const saved = (yield* api.sessions(project.id)).find(
+            (listed) => listed.id === session.id,
+          );
+          // Only open conversations are listed. One the editor opens again was archived with its
+          // thread, and comes back with it; its picker starts on the project's mode.
+          if (saved === undefined)
+            yield* api
+              .restoreSession(session.id)
+              .pipe(Effect.catchTag("AppRequestFailed", logFailure("ACP session restore failed")));
+          yield* announceCommands(ctx.client, session.id);
+          return {
+            modes: sessionModes(saved ?? { permissionMode: null }, project),
+            ...(yield* openingOptions(listing, ctx.client, session.id, saved?.model)),
+          };
+        }).pipe(Effect.catch(editorError)),
+      ),
+    )
+    // Promise/async-iterator boundary for the native SDK caller; domain Effects run in the caller runtime.
+    // A fork is a new conversation with the source's messages through the chosen turn; the
+    // source's Goal and cards stay with it, and memory reads the copied messages where the source
+    // recorded them.
+    .onRequest(acp.methods.agent.session.fork, (ctx) =>
+      runNativeEffect(
+        Effect.gen(function* () {
+          const root = yield* folderRoot(ctx.params.cwd);
+          const listing = yield* Effect.forkDetach(modelCatalog);
+          const project = yield* projectFor(root);
+          const forked = yield* api.forkSession(ctx.params.sessionId, {
+            throughMessageId: Option.getOrUndefined(
+              Option.map(
+                decodeForkPoint(ctx.params._meta),
+                (point) => point["context-agent"].throughMessageId,
+              ),
+            ),
+            // The project's own folder too: the app stores that as none.
+            worktreePath: root,
+          });
+          yield* attachServers(forked.id, ctx.params.mcpServers ?? []);
+          yield* turnOffSkills(forked.id, ctx.params._meta);
+          yield* open(forked.id, project, ctx.client, root);
+          yield* announceCommands(ctx.client, forked.id);
+          return {
+            sessionId: forked.id,
+            modes: sessionModes(forked, project),
+            ...(yield* openingOptions(listing, ctx.client, forked.id, forked.model)),
+          };
         }).pipe(Effect.catch(editorError)),
       ),
     )
@@ -745,28 +2368,144 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
             calls: yield* Ref.make(HashMap.empty<string, StreamedCall>()),
             cancelled: yield* Ref.make(false),
             failure: yield* Ref.make(Option.none<ShownFailure<RunFailureCode>>()),
+            handover: Option.none(),
+            ended: yield* Deferred.make<void>(),
           };
-          // Checked and taken in one Ref.modify, so two prompts never share a session's turn.
-          const claimed = yield* Ref.modify(session.turn, (current) =>
-            Option.isSome(current) ? [false, current] : [true, Option.some(turn)],
+          const written = userMessageText(ctx.params.prompt);
+          const command = commandOf(written);
+          // A command's words are its own; a message reads the skills it names first.
+          const text = Option.isSome(command)
+            ? written
+            : yield* readingNamedSkills(session.id, written);
+          // Images go to the app first; the message then names them as the page's uploads do.
+          const images = yield* Effect.forEach(
+            ctx.params.prompt.flatMap((block) => (block.type === "image" ? [block.data] : [])),
+            (data) =>
+              Effect.flatMap(Effect.fromResult(Base64.decode(data)), (bytes) =>
+                api.uploadAttachment(new Uint8Array(bytes)),
+              ),
+          ).pipe(
+            Effect.mapError(() =>
+              acp.RequestError.invalidParams(undefined, i18n._(msg`이미지를 읽지 못했습니다.`)),
+            ),
           );
-          if (!claimed)
-            return yield* EditorRequestRefused.make({
-              reason: EditorRefusal.cases.TurnInProgress.make({}),
-            });
+          const attachmentIds = images.map(({ id }) => id);
+          // A prompt sent while another prompt's run goes steers that run (t3code's prompt
+          // steering): the message cuts into the run now, and this prompt carries the turn on once
+          // the other one has ended. A command acts once the turn is this prompt's.
+          const steering = !(yield* claimTurn(session, turn));
+          const left =
+            steering && Option.isNone(command)
+              ? yield* api.enqueue(session.id, { text, attachmentIds, delivery: "interrupt" }).pipe(
+                  Effect.asSome,
+                  // Between two runs of the other prompt nothing answers; the message is sent as
+                  // this prompt's own once the other one has ended.
+                  Effect.catchTag("AppRequestFailed", () => Effect.succeedNone),
+                )
+              : Option.none<{ readonly id: string }>();
+          // The message this prompt left in the app's queue, until a run has read it.
+          const unread = yield* Ref.make(Option.map(left, ({ id }) => id));
+          /** Stays until a run read the left message; it is no longer the prompt's to take back. */
+          const follow = (messageId: string) =>
+            Effect.tap(followLeftMessage(session, turn, messageId), (read) =>
+              Effect.when(Ref.set(unread, Option.none()), Effect.succeed(read)),
+            );
+          const steered = steering
+            ? yield* awaitTurn(session, turn, Option.none())
+            : Option.none<PromptTurn>();
           const relay = yield* Effect.forkChild(relayApprovals(session, turn));
           return yield* Effect.gen(function* () {
-            yield* runOnce(session, turn, {
-              messages: [
-                {
-                  id: yield* crypto.uuidV7(),
-                  role: "user",
-                  content: unwrapUserRequest(promptText(ctx.params.prompt)),
-                },
-              ],
+            // A stop of the turn this prompt carries on stops it too, and a failure of the run its
+            // message went into is its own.
+            const carried = Option.getOrUndefined(steered);
+            if (isTruthy(carried)) {
+              yield* Ref.set(turn.cancelled, yield* Ref.get(carried.cancelled));
+              if (Option.isSome(left))
+                yield* Ref.set(turn.failure, yield* Ref.get(carried.failure));
+            }
+            if (yield* Ref.get(turn.cancelled))
+              return { stopReason: "cancelled" as const satisfies StopReason };
+            const outcome: CommandOutcome = yield* Option.match(command, {
+              onNone: () => Effect.succeed({ _tag: "Sent", message: text } as const),
+              onSome: (named) => runCommand(session, turn, named),
+            });
+            // A command the editor stopped (`/image` waiting for its picture) ends as stopped.
+            if (yield* Ref.get(turn.cancelled))
+              return { stopReason: "cancelled" as const satisfies StopReason };
+            if (outcome._tag === "Said") {
+              yield* notify(turn, session.id, {
+                sessionUpdate: "agent_message_chunk",
+                content: { type: "text", text: outcome.text },
+              });
+              return { stopReason: "end_turn" as const satisfies StopReason };
+            }
+            const message = outcome.message;
+            /**
+             * Sends the message as a run of this prompt. A run the app started by itself that
+             * waits for approvals keeps every new turn out (`approval_pending`): the prompt asks
+             * them first, and the message goes in after.
+             */
+            const send = (): Effect.Effect<void, AppRequestFailed | Cause.UnknownError> =>
+              Effect.gen(function* () {
+                const messageId = yield* crypto.uuidV7();
+                const started = yield* startRun(session, {
+                  messages: [
+                    {
+                      id: messageId,
+                      role: "user",
+                      content:
+                        images.length === 0
+                          ? message
+                          : [
+                              ...(message.length > 0
+                                ? [{ type: "text" as const, content: message }]
+                                : []),
+                              ...images.map(({ id }) => ({
+                                type: "image" as const,
+                                source: { type: "url" as const, value: attachmentUrl(id) },
+                              })),
+                            ],
+                    },
+                  ],
+                });
+                // Told once the app took the message: a refused start sends it again under a new id.
+                yield* notify(turn, session.id, messageIdUpdate(messageId));
+                const waiting = yield* relayStarted(session, turn, started);
+                // Approvals: the run pauses; the editor answers each, and the run continues.
+                yield* answered(session, turn, waiting);
+              }).pipe(
+                Effect.catchIf(
+                  (failure) =>
+                    Schema.is(AppRequestFailed)(failure) && failure.code === "approval_pending",
+                  (refused) =>
+                    Effect.flatMap(answerWaiting(session, turn), (asked) =>
+                      asked ? send() : Effect.fail(refused),
+                    ),
+                ),
+              );
+            yield* Option.match(left, {
+              // The steering message is the run's now: the prompt stays until it was answered.
+              onSome: ({ id }) =>
+                notify(turn, session.id, messageIdUpdate(id)).pipe(Effect.andThen(follow(id))),
+              onNone: () =>
+                send().pipe(
+                  // The app is answering something it started itself: the message is left for
+                  // that run, and the prompt stays until the conversation has answered it.
+                  Effect.catchIf(
+                    (failure) =>
+                      Schema.is(AppRequestFailed)(failure) && failure.code === "run_in_progress",
+                    () =>
+                      Effect.flatMap(
+                        api.enqueue(session.id, { text: message, attachmentIds, delivery: "wake" }),
+                        (waiting) =>
+                          Ref.set(unread, Option.some(waiting.id)).pipe(
+                            Effect.andThen(notify(turn, session.id, messageIdUpdate(waiting.id))),
+                            Effect.andThen(follow(waiting.id)),
+                          ),
+                      ),
+                  ),
+                ),
             }).pipe(
-              // Approvals: the run pauses; the editor answers each, and the run continues.
-              Effect.flatMap((waiting) => answered(session, turn, waiting)),
               // A cancelled run's stream may end any way; the turn ends as cancelled.
               Effect.catch((error) =>
                 Effect.fail(error).pipe(
@@ -783,21 +2522,91 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
               });
             return { stopReason: "end_turn" as const satisfies StopReason };
           }).pipe(
+            // A message no run read ends with the prompt, however the prompt ends.
+            Effect.ensuring(withdrawUnread(session, unread)),
+            // A prompt can write, pause or finish the Goal; the editor hears before it ends.
             Effect.ensuring(
-              Fiber.interrupt(relay).pipe(Effect.andThen(Ref.set(session.turn, Option.none()))),
+              tellChanges(session, ["goal", "title", "agents"]).pipe(
+                Effect.catch(logFailure("ACP goal report failed")),
+              ),
+            ),
+            Effect.ensuring(
+              Fiber.interrupt(relay).pipe(Effect.andThen(releaseTurn(session, turn))),
             ),
           );
         }).pipe(Effect.catch(editorError)),
       ),
     )
     // Promise/async-iterator boundary for the native SDK caller; domain Effects run in the caller runtime.
+    // The editor's model and effort pickers give the conversation a model of its own; its next run
+    // uses it. A new model starts on its default effort.
+    .onRequest(acp.methods.agent.session.setConfigOption, (ctx) =>
+      runNativeEffect(
+        Effect.gen(function* () {
+          const { configId } = ctx.params;
+          const unknownValue = acp.RequestError.invalidParams(
+            undefined,
+            `unknown value for ${configId}: ${String(ctx.params.value)}`,
+          );
+          // The pickers are selects: a boolean value is none of theirs.
+          const value = yield* Effect.fromOption(decodeSelectValue(ctx.params.value)).pipe(
+            Effect.mapError(() => unknownValue),
+          );
+          const session = Option.getOrUndefined(yield* sessionOf(ctx.params.sessionId));
+          if (!isTruthy(session))
+            return yield* EditorRequestRefused.make({
+              reason: EditorRefusal.cases.SessionNotOpen.make({}),
+            });
+          const catalog = yield* modelCatalog;
+          const own = (yield* api.sessions(session.project.id)).find(
+            (listed) => listed.id === session.id,
+          )?.model;
+          const picked = yield* Effect.fromOption(
+            pickedModel({
+              configId,
+              value,
+              models: catalog.models,
+              current: Option.orElse(Option.fromNullishOr(own), () => catalog.selected),
+            }),
+          ).pipe(Effect.mapError(() => unknownValue));
+          const updated = yield* api.setSessionModel(session.id, picked);
+          return { configOptions: configOptionsOf(catalog, updated.model ?? picked) };
+        }).pipe(Effect.catch(editorError)),
+      ),
+    )
+    // Promise/async-iterator boundary for the native SDK caller; domain Effects run in the caller runtime.
+    // The editor's mode picker sets the conversation's own permission mode; its next run and the
+    // calls a Goal's cards ask from then on work under it.
+    .onRequest(acp.methods.agent.session.setMode, (ctx) =>
+      runNativeEffect(
+        Effect.gen(function* () {
+          const mode = yield* Effect.fromOption(decodePermissionMode(ctx.params.modeId)).pipe(
+            Effect.mapError(() =>
+              acp.RequestError.invalidParams(undefined, `unknown mode: ${ctx.params.modeId}`),
+            ),
+          );
+          yield* api.setSessionPermissionMode(ctx.params.sessionId, mode);
+          return {};
+        }).pipe(Effect.catch(editorError)),
+      ),
+    )
     .onNotification(acp.methods.agent.session.cancel, (ctx) =>
       runNativeEffect(
         Effect.gen(function* () {
           const session = Option.getOrUndefined(yield* sessionOf(ctx.params.sessionId));
           if (!isTruthy(session)) return;
           const turn = Option.getOrUndefined(yield* Ref.get(session.turn));
-          if (!isTruthy(turn)) return;
+          // With no prompt open, the editor stops the agents at work (`agentsNotification`); the
+          // app stops them, and pauses the Goal's board, as its own stop of the chat does.
+          if (!isTruthy(turn))
+            return yield* api.cancel(session.id).pipe(
+              Effect.asVoid,
+              Effect.catchTag("AppRequestFailed", (failure) =>
+                failure.code === "no_running_run"
+                  ? Effect.void
+                  : logFailure("ACP stop of the agents at work failed")(failure),
+              ),
+            );
           yield* Ref.set(turn.cancelled, true);
           // The app's cancel stops the run for good; closing the stream alone would not (R10).
           yield* api.cancel(session.id).pipe(
@@ -809,12 +2618,35 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
     );
 
   const connection = app.connect(options.stream);
-  void connection.closed.finally(() => runNativeEffect(Ref.set(sessions, HashMap.empty())));
+  void connection.closed.finally(() =>
+    runNativeEffect(
+      Deferred.succeed(disconnected, undefined).pipe(
+        Effect.andThen(Ref.getAndSet(sessions, HashMap.empty())),
+        Effect.flatMap((opened) =>
+          // The editor is about to revoke the credentials of the servers it attached, so the
+          // conversations this bridge opened give them up. Best effort: the app may be gone.
+          Effect.forEach(
+            HashMap.keys(opened),
+            (sessionId) => Effect.ignore(api.setSessionMcpServers(sessionId, [])),
+            { concurrency: "unbounded", discard: true },
+          ),
+        ),
+      ),
+    ),
+  );
   return connection;
 });
 
+/** What the bridge serves an editor with. */
+interface AcpAgentOptions {
+  readonly stream: AcpStream;
+  readonly api: AppApi;
+  /** Opens a sign-in page in this machine's browser; a test passes its own. */
+  readonly openUrl?: (url: string) => Effect.Effect<void>;
+}
+
 /** The agent side of ACP for editors such as Zed, backed by the running app (R17). */
-export const startAcpAgent = (options: { readonly stream: AcpStream; readonly api: AppApi }) =>
+export const startAcpAgent = (options: AcpAgentOptions) =>
   // The bridge runs in its own process, outside the app's services.
   Effect.scoped(
     Effect.flatMap(

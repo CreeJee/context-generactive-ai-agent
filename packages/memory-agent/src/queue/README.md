@@ -2,7 +2,7 @@
 
 ## Overview
 
-`packages/memory-agent/src/queue`는 메시지 큐 계층이다. 에이전트 run이 답하는 동안 사용자가 보낸 후속 메시지(R03)를 SQLite `queued_messages` 테이블에 순서대로 보관한다. `queue.ts`의 `MessageQueue` 서비스는 추가·편집·저장·삭제·확인·다음 턴 예약 같은 상태 전이를 맡는다. `delivery.ts`의 `QueueDelivery`는 tool 호출 결과 직후 run hook(`RunHook.joining`)에서 대기 메시지를 사용자 턴으로 대화에 합류시키고 memory node로 기록한다. `queue-state.ts`는 브라우저에서도 쓰는 상태 타입(TaggedEnum)과 스트림 이벤트 이름을 정의하고, 페이지(`apps/agent`)와 공유한다.
+`packages/memory-agent/src/queue`는 메시지 큐 계층이다. 에이전트 run이 답하는 동안 사용자가 보낸 후속 메시지(R03)를 SQLite `queued_messages` 테이블에 순서대로 보관한다. `queue.ts`의 `MessageQueue` 서비스는 추가·편집·저장·삭제·확인·다음 턴 예약 같은 상태 전이를 맡는다. `delivery.ts`의 `QueueDelivery`는 tool 호출 결과 직후 run hook(`RunHook.joining`)에서 대기 메시지를 사용자 턴으로 대화에 합류시키고 memory node로 기록한다. 서브에이전트의 run도 자기 세션(`subagent-<id>`)의 대기열로 같은 hook을 쓴다. 사람이 실행 중인 카드 에이전트에게 보낸 글이 그 대기열에 들어간다. `queue-state.ts`는 브라우저에서도 쓰는 상태 타입(TaggedEnum)과 스트림 이벤트 이름을 정의하고, 페이지(`apps/agent`)와 공유한다.
 
 ## Interface
 
@@ -15,6 +15,7 @@
 - `MessageQueue.deliverable(sessionId)` — 큐 앞쪽의 waiting 접두부를 돌려준다. editing·held 메시지가 있으면 그 앞까지만 돌려준다.
 - `MessageQueue.claimNext(sessionId)` — 현재 head를 원자적으로 골라 전달 또는 명시적 해제 때까지 예약한다. 세션에 예약이 이미 있으면 `null`이다.
 - `MessageQueue.markDelivered(id, via, runId)` — 메시지를 delivered로 표시한다.
+- `MessageQueue.failUndelivered(sessionId, reason)` — 세션의 아직 모델에 닿지 않은 메시지(waiting·editing·held)를 모두 `failed`로 바꾼다. 읽을 run이 더는 없을 때 쓴다. 서브에이전트의 attempt가 끝나면 사람이 그 자식에게 보낸 읽지 않은 글이 이렇게 된다.
 - `QueueChangeRefused` — `Schema.TaggedError`다. `id`와 `reason: "not_found" | "delivered" | "not_held" | "reserved"`를 가진다.
 - `QueueDelivery` — `Context.Service`이며 `QueueDelivery.layer`로 제공한다. `MessageQueue`, `Nodes`, `Attachments`, `SecretRedactor`가 필요하다.
 - `QueueDelivery.hookFor(binding)` — `RunHook`(`joining`)을 돌려준다. 대화 마지막 메시지가 tool이면 대기 메시지를 전달하고 CUSTOM 이벤트로 알린다.

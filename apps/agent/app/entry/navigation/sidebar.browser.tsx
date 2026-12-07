@@ -503,6 +503,7 @@ describe("sidebar disclosures", () => {
     worktreePath: null,
     branch: null,
     model: null,
+    permissionMode: null,
   });
 
   const group = (

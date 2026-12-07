@@ -74,7 +74,10 @@ export const firstScreen = (url: URL) =>
         const params = { params: { session } };
         return apart([
           fill(sessionQueries.queue(project, session).queryKey, app.sessions.queue(params)),
-          fill(sessionQueries.subagents(project, session).queryKey, app.sessions.subagents(params)),
+          fill(
+            sessionQueries.subagentStatus(project, session).queryKey,
+            app.sessions.subagentStatus({ ...params, query: {} }),
+          ),
           fill(sessionQueries.approvals(project, session).queryKey, app.sessions.approvals(params)),
           fill(sessionQueries.trace(project, session).queryKey, app.trace.sessionTree(params)),
           fill(sessionQueries.kanban(project, session).queryKey, app.sessions.kanban(params)),

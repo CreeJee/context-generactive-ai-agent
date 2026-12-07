@@ -1,4 +1,4 @@
-import { Array as Arr, Data, Exit, Fiber, HashMap, HashSet, Predicate } from "effect";
+import { Array as Arr, Data, Exit, Fiber, HashMap, HashSet, Iterable, Predicate } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { SqlClient, type SqlError, SqlSchema } from "effect/sql";
 import { Function as EffectFunction } from "effect";
@@ -6,7 +6,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { isTruthy } from "../truthy.ts";
 import { aborted } from "../runtime/aborted.ts";
 import { abortedByShutdown, serviceShutdown } from "../runtime/run-cancellation.ts";
-import { isBoardRun } from "../kanban/board-run.ts";
+import { boardAgentOf, isBoardRun } from "../kanban/board-run.ts";
 import { projectInstructionsHook } from "../agent/project-instructions.ts";
 import { serverRestartedCode } from "../agent/run-state.ts";
 import {
@@ -28,6 +28,7 @@ import {
   Ref,
   Schedule,
   Schema,
+  Struct,
   SynchronizedRef,
 } from "effect";
 import { keyedSerialLimit } from "../concurrency/keyed-limit.ts";
@@ -52,6 +53,9 @@ import { i18n } from "../i18n.ts";
 import { ProjectCommands } from "../projects/commands.ts";
 import { ProjectTerms } from "../projects/terms.ts";
 import type { Project } from "../projects/projects.ts";
+import { QueueDelivery } from "../queue/delivery.ts";
+import { MessageQueue } from "../queue/queue.ts";
+import type { QueuedMessage } from "../queue/queue-state.ts";
 import { CodeTools } from "../tools/code.ts";
 import { SkillReviews } from "../skills/skill-review.ts";
 import { repeatGuardHook, repeatedToolCallCode } from "../tools/repeat-guard.ts";
@@ -175,6 +179,17 @@ const attemptEnds = {
   failed: { event: "attempt_failed", summary: "Subagent failed" },
 } as const;
 
+/** The reason the chat's stop aborts the session's children with. */
+const sessionCancelRequested = "session_cancel_requested";
+/** The summary of an attempt the user's stop of the chat cancelled, so the parent reads who stopped it. */
+const stoppedByUserSummary = "Subagent stopped by the user";
+
+/** Whether the user's stop of the chat aborted the child. */
+const stoppedByUser = (controller: AbortController) =>
+  controller.signal.aborted &&
+  Predicate.isError(controller.signal.reason) &&
+  controller.signal.reason.message === sessionCancelRequested;
+
 const ResumeSubagentInput = Schema.Struct({
   taskId: Schema.String.annotate({ description: "The durable Work Trace task id." }),
   expectedAttemptId: Schema.String.annotate({
@@ -213,12 +228,19 @@ const reportsAnswer = (reports: readonly SubagentReport[]) =>
       }
     : { reports };
 
+/** Why a message a person sent a child failed: the child ended before its next tool call. */
+export const endedBeforeReading = "agent_ended";
+
+/** How long a child's saved steps wait before its parent's page hears of them, gathered. */
+const progressInterval = Duration.seconds(1);
+
 const SubagentRow = Schema.Struct({
   id: Schema.String,
   session_id: Schema.String,
   name: Schema.NullOr(Schema.String),
   instructions: Schema.NullOr(Schema.String),
   status: Schema.Literals(["running", "completed", "failed", "cancelled", "interrupted"]),
+  parent_run_id: Schema.String,
   last_task: Schema.String,
   last_answer: Schema.NullOr(Schema.String),
   error: Schema.NullOr(Schema.String),
@@ -237,6 +259,23 @@ const toView = (row: SubagentRow): SubagentView => ({
   error: row.error,
   createdAt: row.created_at,
   updatedAt: row.updated_at,
+  board: Option.getOrNull(boardAgentOf({ runId: row.parent_run_id, name: row.name })),
+});
+
+/** A row's columns that say where the agent stands, without its task and answer. */
+const SubagentStatusRow = SubagentRow.mapFields(
+  Struct.pick(["id", "name", "status", "parent_run_id", "error", "created_at", "updated_at"]),
+);
+type SubagentStatusRow = typeof SubagentStatusRow.Type;
+
+const toStatus = (row: SubagentStatusRow) => ({
+  id: row.id,
+  name: row.name,
+  status: row.status,
+  error: row.error,
+  createdAt: row.created_at,
+  updatedAt: row.updated_at,
+  board: Option.getOrNull(boardAgentOf({ runId: row.parent_run_id, name: row.name })),
 });
 
 export const subagentThreadId = (subagentId: string) => `subagent-${subagentId}`;
@@ -446,6 +485,8 @@ const make = Effect.gen(function* () {
   const memos = yield* ProgressMemos;
   const projectCommands = yield* ProjectCommands;
   const projectTerms = yield* ProjectTerms;
+  const queue = yield* MessageQueue;
+  const delivery = yield* QueueDelivery;
 
   // A child the previous process left running was cut off with it; the server continues a chat's
   // child from its Work Trace attempt (`AgentChat`).
@@ -534,11 +575,24 @@ const make = Effect.gen(function* () {
         ),
       ),
     );
-  const bySession = SqlSchema.findAll({
+  const statusColumns = sql.literal(
+    "id, name, status, parent_run_id, error, created_at, updated_at",
+  );
+  /** Where the session's agents stand; their tasks and answers are not read. */
+  const statusBySession = SqlSchema.findAll({
     Request: Schema.String,
-    Result: SubagentRow,
+    Result: SubagentStatusRow,
     execute: (sessionId) =>
-      sql`SELECT * FROM subagents WHERE session_id = ${sessionId} ORDER BY created_at, rowid`,
+      sql`SELECT ${statusColumns} FROM subagents WHERE session_id = ${sessionId}
+        ORDER BY created_at, rowid`,
+  });
+  /** As `statusBySession`, for the agents `ids` names. */
+  const statusByIds = SqlSchema.findAll({
+    Request: Schema.Struct({ sessionId: Schema.String, ids: Schema.NonEmptyArray(Schema.String) }),
+    Result: SubagentStatusRow,
+    execute: ({ sessionId, ids }) =>
+      sql`SELECT ${statusColumns} FROM subagents
+        WHERE session_id = ${sessionId} AND id IN ${sql.in(ids)} ORDER BY created_at, rowid`,
   });
 
   const serializeNamed = yield* keyedSerialLimit();
@@ -553,6 +607,11 @@ const make = Effect.gen(function* () {
     readonly handle: AttemptHandle;
     readonly controller: AbortController;
     readonly settled: Effect.Effect<void>;
+    /**
+     * The kanban board started it (a card agent, a verifier or a resolver); the board stops it,
+     * not the chat's stop.
+     */
+    readonly boardOwned: boolean;
   };
   const activeChildren = yield* FiberMap.make<string>();
   const childMetadata = yield* Ref.make(HashMap.empty<string, ActiveChild>());
@@ -569,6 +628,56 @@ const make = Effect.gen(function* () {
         children,
         (child) => child.handle.id !== exceptAttemptId && child.receipt.subagentId === subagentId,
       ),
+    );
+
+  /**
+   * The live attempts that take a person's messages, each with its agent: from the attempt's start
+   * until it settles. A message is queued only while an attempt of its agent is here, and an
+   * attempt leaves only after failing what it left unread. Both happen under this ref's lock, so no
+   * message is queued after its child's last read of the queue.
+   */
+  const inboxes = yield* SynchronizedRef.make(HashMap.empty<string, string>());
+  const inboxOpen = (open: HashMap.HashMap<string, string>, subagentId: string) =>
+    Iterable.some(HashMap.values(open), (agent) => agent === subagentId);
+  /**
+   * The attempt settled. Unless another attempt of its agent is still open, the person's messages
+   * it never read fail: no run of the agent will read them. A finalizer runs it, so a failed write
+   * is logged and the attempt still leaves.
+   */
+  const closeInbox = (subagentId: string, attemptId: string) =>
+    SynchronizedRef.updateEffect(inboxes, (open) => {
+      const rest = HashMap.remove(open, attemptId);
+      return Effect.when(
+        queue.failUndelivered(subagentThreadId(subagentId), endedBeforeReading),
+        Effect.succeed(!inboxOpen(rest, subagentId)),
+      ).pipe(Effect.catch(logFailure("subagent_messages_not_failed")), Effect.as(rest));
+    });
+
+  /** The children whose saved steps their parent's page is about to hear of. */
+  const progressing = yield* Ref.make(HashSet.empty<string>());
+  /**
+   * A child saved a step: its parent's page hears of it once the child's steps of the next second
+   * are saved too, so a page rereads a running child's transcript at most about once a second.
+   */
+  const announceProgress = (parentSessionId: string, subagentId: string) =>
+    Ref.modify(progressing, (pending) =>
+      HashSet.has(pending, subagentId)
+        ? [false, pending]
+        : [true, HashSet.add(pending, subagentId)],
+    ).pipe(
+      Effect.flatMap((first) =>
+        Effect.when(
+          Effect.forkIn(
+            Effect.sleep(progressInterval).pipe(
+              Effect.andThen(Ref.update(progressing, HashSet.remove(subagentId))),
+              Effect.andThen(events.publishSession(parentSessionId, "subagent-progress")),
+            ),
+            scope,
+          ),
+          Effect.succeed(first),
+        ),
+      ),
+      Effect.asVoid,
     );
 
   /**
@@ -702,8 +811,10 @@ const make = Effect.gen(function* () {
    */
   const childSession = (parentSessionId: string, threadId: string) =>
     Effect.flatMap(Clock.currentTimeMillis, (now) =>
-      stored(sql`INSERT INTO sessions (id, project_id, created_at, parent_session_id)
-        SELECT ${threadId}, project_id, ${DateTime.formatIso(DateTime.makeUnsafe(now))}, id
+      // The child works under the mode its parent had when it started.
+      stored(sql`INSERT INTO sessions (id, project_id, created_at, parent_session_id, permission_mode)
+        SELECT ${threadId}, project_id, ${DateTime.formatIso(DateTime.makeUnsafe(now))}, id,
+          permission_mode
         FROM sessions WHERE id = ${parentSessionId}
         ON CONFLICT(id) DO NOTHING`),
     );
@@ -826,6 +937,13 @@ const make = Effect.gen(function* () {
       // Its answers reply to the node its task came from; it has no user turn of its own.
       const replyTo = yield* Effect.cached(binding.origin ?? callOrigin(binding.sessionId, handle));
       const hooks: ReadonlyArray<RunHook<RunStore>> = [
+        // A message a person sent the child joins when a tool call returns, as in the chat.
+        delivery.hookFor({
+          projectId: binding.project.id,
+          sessionId: threadId,
+          runId: handle.chatRunId,
+        }),
+        { stepEnded: () => announceProgress(binding.sessionId, row.id) },
         yield* Effect.provideContext(projectInstructionsHook(binding.project.root), platform),
         yield* projectCommands.hookFor(binding.project.id),
         yield* projectTerms.hookFor(binding.project.id),
@@ -968,7 +1086,9 @@ const make = Effect.gen(function* () {
           binding.sessionId,
           ended,
           attemptEnds[ended].event,
-          attemptEnds[ended].summary,
+          ended === "cancelled" && stoppedByUser(controller)
+            ? stoppedByUserSummary
+            : attemptEnds[ended].summary,
           Option.getOrNull(Option.map(ran.failure, (reason) => ({ reason }))),
           deliveredImmediately,
           optionalProperty("messageId", Option.getOrUndefined(answerMessageId)),
@@ -1056,6 +1176,7 @@ const make = Effect.gen(function* () {
         handle,
         controller,
         settled: Deferred.await(done),
+        boardOwned: isBoardRun(binding.runId),
       };
       // The child's run once it started. Interrupting `work` aborts `controller` instead of the
       // run, which records its outcome before it ends. Only the service's scope interrupts it
@@ -1135,6 +1256,9 @@ const make = Effect.gen(function* () {
                       .pipe(Effect.as(null)),
             }),
           ).pipe(
+            // Before whoever waits for the outcome or the page hears the child ended, so no
+            // message is taken after that.
+            Effect.ensuring(closeInbox(row.id, handle.id)),
             Effect.flatMap(onSettled),
             Effect.ensuring(
               Effect.gen(function* () {
@@ -1161,6 +1285,7 @@ const make = Effect.gen(function* () {
         ),
       );
       yield* Ref.update(childMetadata, HashMap.set(handle.id, child));
+      yield* SynchronizedRef.update(inboxes, HashMap.set(handle.id, row.id));
       // The attempt beats while its fiber lives, queued or running. If the fiber ends without
       // settling the attempt, the beats stop and the store's watchdog fails it as lost.
       yield* FiberMap.run(
@@ -1695,12 +1820,17 @@ const make = Effect.gen(function* () {
     /** The session of each child as it settles. */
     completions: Stream.fromPubSub(completions),
 
-    /** Stop all session children, including those whose parent finished normally. */
+    /**
+     * Stop the session's own children, including those whose parent finished normally. Children
+     * the board started are left to the board.
+     */
     stopSession: (sessionId: string) =>
       Effect.gen(function* () {
-        const entries = (yield* liveChildren).filter((child) => child.sessionId === sessionId);
+        const entries = (yield* liveChildren).filter(
+          (child) => child.sessionId === sessionId && !child.boardOwned,
+        );
         yield* Effect.sync(() =>
-          entries.forEach((entry) => entry.controller.abort(new Error("session_cancel_requested"))),
+          entries.forEach((entry) => entry.controller.abort(new Error(sessionCancelRequested))),
         );
         yield* Effect.forEach(entries, (entry) => entry.settled, {
           concurrency: "unbounded",
@@ -1724,9 +1854,37 @@ const make = Effect.gen(function* () {
         ),
       ),
 
-    /** Children of a session. Their calls waiting for the user are in `RelayedApprovals`. */
-    list: (sessionId: string) =>
-      stored(bySession(sessionId)).pipe(Effect.map((rows) => rows.map(toView))),
+    /**
+     * Where the session's children stand, oldest first, without their tasks and answers: all of
+     * them, or the ones `ids` names. An id the session does not have is left out. Their calls
+     * waiting for the user are in `RelayedApprovals`.
+     */
+    statuses: (sessionId: string, ids: Option.Option<Arr.NonEmptyReadonlyArray<string>>) =>
+      stored(
+        Option.match(ids, {
+          onNone: () => statusBySession(sessionId),
+          onSome: (named) => statusByIds({ sessionId, ids: named }),
+        }),
+      ).pipe(Effect.map((rows) => rows.map(toStatus))),
+
+    /** One child of a session with its last task and answer. */
+    find: (sessionId: string, subagentId: string) =>
+      Effect.map(byId(sessionId, subagentId), Option.map(toView)),
+
+    /**
+     * Queues a person's message for a running child: it joins the child's conversation when one of
+     * its tool calls returns, as a queued message joins the chat's. None when no attempt of the
+     * child is running or waiting to run. A message the child does not read before it ends fails.
+     */
+    message: (subagentId: string, text: string) =>
+      SynchronizedRef.modifyEffect(inboxes, (open) =>
+        inboxOpen(open, subagentId)
+          ? Effect.map(
+              queue.add(subagentThreadId(subagentId), text, [], "wake"),
+              (queued) => [Option.some<QueuedMessage>(queued), open] as const,
+            )
+          : Effect.succeed([Option.none<QueuedMessage>(), open] as const),
+      ).pipe(stored),
 
     /** A child's saved conversation. */
     transcript: (sessionId: string, subagentId: string) =>

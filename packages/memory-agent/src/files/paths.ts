@@ -143,24 +143,6 @@ const credentialWord = new RegExp(
   "i",
 );
 
-/** A name with each letter in both cases, since a glob compares case as written. */
-const inEitherCase = (name: string) =>
-  name.replace(/[a-z]/g, (letter) => `[${letter}${letter.toUpperCase()}]`);
-
-/**
- * The names {@link isCredentialPath} refuses, as globs for a rule that cannot call it (a sandbox's
- * read rules). Each is relative to a folder and matches at any depth below it. They cover a little
- * more than the function does: `.env.example`, and any text before a secret word's separator.
- */
-export const credentialNameGlobs: ReadonlyArray<string> = [
-  ...credentialDirectories.map((directory) => directory.join("/")),
-  ...credentialFileNames,
-  ".env",
-  ".env.*",
-  ...credentialExtensions.map((extension) => `*.${extension}`),
-  ...credentialWords.flatMap((word) => [word, `${word}.*`, `*[_.-]${word}`, `*[_.-]${word}.*`]),
-].map((name) => `**/${inEitherCase(name)}`);
-
 /**
  * True when a path looks like credential material. A name-based guard, not a classifier:
  * it cannot see secrets inside ordinary files.
@@ -343,7 +325,7 @@ export interface ProjectPath {
  *
  * `kind` states what the caller needs: an existing `file`, an existing `directory`, or a
  * `new-or-file` target whose missing parents the caller may create. This is a local capability
- * check, not an OS sandbox against a concurrent directory swap.
+ * check: it does not hold against a concurrent directory swap.
  */
 export const resolveProjectPath: {
   (
@@ -493,6 +475,12 @@ export interface ToolFence {
    * absolute path below it means the same place below the run's root (`path-policy.ts`).
    */
   readonly userRoot?: string | undefined;
+  /**
+   * The board started this run (a card's agent, a verifier, a conflict resolver): the owner
+   * commits and merges its work, so its commands may not change git state or name paths outside
+   * its folder.
+   */
+  readonly boardRun?: true;
 }
 
 /** A tool target that carries its fence, if it has one. */

@@ -22,12 +22,16 @@ import { optionalProperty } from "../optional-property.ts";
 import { resolveProjectPath, type Fenced } from "../files/paths.ts";
 import { readTextFileEffect, sha256 } from "../files/text.ts";
 import { JsonValue } from "../json.ts";
+import { userAnswersEveryCall } from "../projects/contracts.ts";
 import type { Project } from "../projects/projects.ts";
-import { listedCoverage, ProjectCommands } from "../projects/commands.ts";
+import { listedCoverage, ProjectCommands, type ProjectCommand } from "../projects/commands.ts";
 import { path } from "../runtime/synchronous-path.ts";
+import { looksOnlyOn, runsArguments } from "../shell/read-only.ts";
 import { scriptSteps } from "../shell/script-text.ts";
-import { NetworkHost, type SaveCodeSkillInput } from "../tools/definitions.ts";
+import type { SaveCodeSkillInput } from "../tools/definitions.ts";
+import { StorageRoot } from "../config/storage-root.ts";
 import { AgentSkills, type SkillFiles } from "./agent-skills.ts";
+import { removeOutdatedShSkills, type RemovalReason } from "./outdated-sh-skills.ts";
 import { FoundSkill, ProjectSkills } from "./project-skills.ts";
 
 /**
@@ -61,7 +65,8 @@ export class CodeSkillRejected extends Schema.TaggedError<
     "builtin_overlap",
     "project_command",
     "not_code_skill",
-    "network_line",
+    "runs_arguments",
+    "only_looks",
     "input_line",
     "input_schema",
     "not_found",
@@ -131,18 +136,31 @@ export const builtinOverlap = (script: string): Option.Option<CodeSkillRejected>
   );
 
 /**
- * First line of a script that may use the network, naming its hosts. It is part of the approved
- * text, so the host list is approved, hashed and shown together with the script.
+ * Refuses a script that runs its arguments as a command (`runsArguments`): a sh skill is approved
+ * once for every later run, so approving such a script would approve any command.
  */
-const networkMarker = "# run_skill network:";
+const argumentRunning = (script: string): Option.Option<CodeSkillRejected> =>
+  runsArguments(script)
+    ? Option.some(
+        CodeSkillRejected.make({
+          reason: "runs_arguments",
+          detail:
+            "This script runs its arguments as a command, so one approval would cover any command. Run a one-off command with run_command, or save a script that names the program it runs.",
+        }),
+      )
+    : Option.none();
 
-/** The hosts an approved script may reach, from its first line. */
-export const scriptNetwork = (text: string): readonly string[] => {
-  const first = text.split("\n", 1)[0] ?? "";
-  return first.startsWith(networkMarker)
-    ? first.slice(networkMarker.length).trim().split(/\s+/).filter(Schema.is(NetworkHost))
-    : [];
-};
+/** Refuses a script that only looks, which run_command already runs without asking. */
+const onlyLooking = (script: string): Option.Option<CodeSkillRejected> =>
+  looksOnlyOn(process.platform, script)
+    ? Option.some(
+        CodeSkillRejected.make({
+          reason: "only_looks",
+          detail:
+            "This script only looks, so run_command runs it at once without asking; a skill adds nothing. Call run_command with it.",
+        }),
+      )
+    : Option.none();
 
 /**
  * First line of a ts program that takes input: the JSON Schema of that input. It is part of the
@@ -236,7 +254,7 @@ export const inputSignature = (schema: Option.Option<InputSchema>) =>
 
 const withNewline = (text: string) => (text.endsWith("\n") ? text : `${text}\n`);
 
-/** The script file's text: the declared input or hosts on its first line, then the program. */
+/** The script file's text: a ts program's declared input on its first line, then the program. */
 const programText = (program: SkillProgram) =>
   Match.value(program).pipe(
     Match.discriminatorsExhaustive("runtime")({
@@ -245,13 +263,7 @@ const programText = (program: SkillProgram) =>
           ...(input === undefined ? [] : [`${inputMarker} ${JSON.stringify(input)}\n`]),
           withNewline(code),
         ].join(""),
-      sh: ({ script, network = [] }) => {
-        const hosts = EffectArray.dedupe(network);
-        return [
-          ...(hosts.length > 0 ? [`${networkMarker} ${hosts.join(" ")}\n`] : []),
-          withNewline(script),
-        ].join("");
-      },
+      sh: ({ script }) => withNewline(script),
     }),
   );
 
@@ -280,15 +292,9 @@ const programRefusal = (program: SkillProgram): Option.Option<CodeSkillRejected>
               )
             : Option.none(),
       sh: ({ script }) =>
-        Option.orElse(builtinOverlap(script), () =>
-          hasLineStarting(script, networkMarker)
-            ? Option.some(
-                CodeSkillRejected.make({
-                  reason: "network_line",
-                  detail: `Remove the "${networkMarker}" line from script and list those hosts in network; it is written from network.`,
-                }),
-              )
-            : Option.none(),
+        builtinOverlap(script).pipe(
+          Option.orElse(() => argumentRunning(script)),
+          Option.orElse(() => onlyLooking(script)),
         ),
     }),
   );
@@ -380,6 +386,25 @@ const skillDocument = (input: {
     "",
   ].join("\n");
 
+/**
+ * Why a stored sh script could not be saved as it is now, if it could not: the refusals of
+ * {@link programRefusal}, then the one for a script that only runs `listed` commands. `listed` is
+ * none in a project where that one does not apply.
+ */
+const outdatedReason =
+  (listed: Option.Option<ReadonlyArray<ProjectCommand>>) =>
+  (script: string): Option.Option<RemovalReason> =>
+    Option.isSome(builtinCoverage(script))
+      ? Option.some("builtin_overlap")
+      : runsArguments(script)
+        ? Option.some("runs_arguments")
+        : looksOnlyOn(process.platform, script)
+          ? Option.some("only_looks")
+          : Option.as(
+              Option.flatMap(listed, (commands) => listedCoverage(script, commands)),
+              "project_command",
+            );
+
 /** A saved skill's program as it is now. */
 export type SavedProgram = Data.TaggedEnum<{
   ts: {
@@ -387,7 +412,7 @@ export type SavedProgram = Data.TaggedEnum<{
     readonly sha256: string;
     readonly input: Option.Option<InputSchema>;
   };
-  sh: { readonly text: string; readonly sha256: string; readonly network: readonly string[] };
+  sh: { readonly text: string; readonly sha256: string };
 }>;
 export const SavedProgram = Data.taggedEnum<SavedProgram>();
 
@@ -396,7 +421,20 @@ const make = Effect.gen(function* () {
   const projectSkills = yield* ProjectSkills;
   const agentSkills = yield* AgentSkills;
   const projectCommands = yield* ProjectCommands;
+  const storage = yield* StorageRoot;
   const platform = yield* Effect.context<FileSystem.FileSystem | SecureRandom.SecureRandom>();
+  // `save` keeps a sh skill that only runs listed commands in `ask` mode, so it stays there.
+  yield* removeOutdatedShSkills({
+    storageRoot: storage.path,
+    judgeFor: Effect.fnUntraced(function* (projectId: string) {
+      const asks = yield* sql`
+        SELECT 1 FROM projects
+        WHERE id = ${projectId} AND permission_full = 0 AND permission_mode = 'ask'`;
+      return outdatedReason(
+        asks.length > 0 ? Option.none() : Option.some(yield* projectCommands.list(projectId)),
+      );
+    }),
+  });
   // The table keeps its name from when every saved skill was a shell script.
   const approved = (projectId: string, name: string, sha256: string) =>
     Effect.map(
@@ -416,7 +454,7 @@ const make = Effect.gen(function* () {
   const savedProgram = (runtime: SkillRuntime, text: string, sha256: string) =>
     runtime === "ts"
       ? SavedProgram.ts({ code: text, sha256, input: programInput(text) })
-      : SavedProgram.sh({ text, sha256, network: scriptNetwork(text) });
+      : SavedProgram.sh({ text, sha256 });
 
   /** The script of a committed skill folder in the run's folder, as it is now. */
   const folderScript = Effect.fn("CodeSkills.folderScript")(function* (
@@ -508,7 +546,7 @@ const make = Effect.gen(function* () {
       // listed command. In `ask` mode every run_command call waits for the user, so there a sh
       // skill is how a command is approved once, and it is saved.
       const listedOnly =
-        input.program.runtime === "sh" && project.permissionMode !== "ask"
+        input.program.runtime === "sh" && !userAnswersEveryCall(project.permissionMode)
           ? listedCoverage(input.program.script, yield* projectCommands.list(project.id))
           : Option.none<string>();
       yield* Option.match(listedOnly, {
@@ -578,11 +616,7 @@ const make = Effect.gen(function* () {
             runtime: "ts" as const,
             input: inputSignature(Option.fromUndefinedOr(declared)),
           }),
-          sh: ({ network = [] }) => ({
-            ...saved,
-            runtime: "sh" as const,
-            network: EffectArray.dedupe(network),
-          }),
+          sh: () => ({ ...saved, runtime: "sh" as const }),
         }),
       );
     }, Effect.provideContext(platform)),
@@ -594,13 +628,22 @@ const make = Effect.gen(function* () {
     rewritten: (project: Fenced<Project>, program: SkillProgram) =>
       cardFolderRewritten(project, program).pipe(Effect.provideContext(platform)),
 
-    /** The program to run: refused unless its current content is approved (or the project is `full`). */
+    /**
+     * The program to run: refused unless its current content is approved (or the project is
+     * `full`). A sh script that runs its arguments as a command is refused in every mode, however
+     * it was approved before.
+     */
     runnable: Effect.fn("CodeSkills.runnable")(function* (
       project: Fenced<Project>,
       sessionId: string | undefined,
       name: string,
     ) {
       const saved = yield* program(project, sessionId, name);
+      yield* SavedProgram.$match(saved, {
+        ts: () => Effect.void,
+        sh: ({ text }) =>
+          Option.match(argumentRunning(text), { onNone: () => Effect.void, onSome: Effect.fail }),
+      });
       const allowed =
         project.permissionMode === "full" || (yield* approved(project.id, name, saved.sha256));
       return yield* allowed

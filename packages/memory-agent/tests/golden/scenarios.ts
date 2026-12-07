@@ -1,5 +1,5 @@
 import { Effect } from "effect";
-import type { PermissionMode } from "../../src/projects/projects.ts";
+import type { PermissionMode } from "../../src/projects/contracts.ts";
 import { selectTestModel } from "../support/provider.ts";
 import { testAgent, type TestEnvOptions } from "../support/test-env.ts";
 import type { JsonValue } from "../../src/json.ts";
@@ -70,6 +70,18 @@ export const chatScenarios = (it: It) => {
     chat.send("golden:write"),
   );
   scenario("write tool in ask mode", "write-ask-mode", "ask", (chat) => chat.send("golden:write"));
+  scenario(
+    "write tool approved in supervised mode",
+    "write-supervised-approved",
+    "supervised",
+    (chat) => Effect.andThen(chat.send("golden:write"), chat.approve(true)),
+  );
+  scenario(
+    "write tool declined in supervised mode",
+    "write-supervised-declined",
+    "supervised",
+    (chat) => Effect.andThen(chat.send("golden:write"), chat.approve(false)),
+  );
   scenario("approved tool in ask mode", "approval-approved", "ask", (chat) =>
     Effect.andThen(chat.send("golden:approval"), chat.approve(true)),
   );

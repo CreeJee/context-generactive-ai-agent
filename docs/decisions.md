@@ -1877,6 +1877,8 @@
 
 ### 셸 스킬 샌드박스 (#22, 2026-10-14)
 
+- (2026-12-06 대체) 이 샌드박스는 걷어냈다. "호스트 명령은 샌드박스 없이 돌리고 스캔으로 가른다 (2026-12-06)"를 본다.
+
 - 설계 문서: [shell-skill-sandbox.md](./shell-skill-sandbox.md).
 - 셸 스킬 스크립트는 OS 샌드박스 안에서 실행한다. 이 절은 위 절의 "실행은 호스트에서"와 아래 UI 절의 "셸 격리는 #22로 미룬다"를 대체한다.
 - 참고한 사례:
@@ -5285,6 +5287,8 @@
 
 ## 호스트 명령은 접근 수준을 정해 `run_command`로 실행한다 (2026-11-14)
 
+- (2026-12-06 대체) 접근 수준(`access`)과 호스트 목록(`network`), 샌드박스에서 돈다는 부분은 "호스트 명령은 샌드박스 없이 돌리고 스캔으로 가른다 (2026-12-06)"가 대체했다. `run_command`를 두는 이유와 내장 도구 겹침 거부는 그대로다.
+
 - 계기: 호스트 명령을 실행하는 길이 스킬 저장뿐이라, 한 번 쓰는 명령도 이름 붙은 스킬이 됐다. 사용자 DB를 읽어 확인했다.
   - 2026-11-12부터 정식 스킬이 87개 생겼다(이 프로젝트 41개). git 조회만 15개 이상이다(`git-log`, `git-merge-base`, `git-show-file`, `git-show-files`, `git-branch-diff`, `git-branch-diff-full` 등).
   - 남은 후보 316개 중 212개는 딱 한 번 실행됐다.
@@ -6526,7 +6530,14 @@
     화면은 "재시작됨"(다시 보내기)을 보인다.
   - `retrying`인 Goal은 run 없이 board로만 이어 가므로, 앞선 시작이 둔 `retrying`이 다음 시작까지 남아 있으면
     그사이 Goal의 run이 단계를 하나도 저장하지 않고 이어 가기가 또 재시작에 끊긴 것이다. 그 시작은 이 Goal을
-    이어 가지 않고 execution을 `stopped`(`run_failed`)로 둔다(2026-12-05).
+    이어 가지 않고 execution을 `stopped`(`run_failed`)로 둔다(2026-12-05). (2026-12-05 수정, 계획 062)
+    `retrying`은 board의 카드 run이 단계를 저장해도 남으므로 위 판단은 진행 중인 Goal도 멈췄다. 이제 앞선
+    시작이 둔 `retrying`이 다음 시작까지 남아 있으면, 그 시작은 그사이(`retryAt` 이후에 시작한) 대화의 run이나
+    지금 Goal instance의 카드 agent run이 단계를 하나라도 저장했는지 본다(`WorkflowExecution.restartedAgain`).
+    저장했으면 이어 가고 `retryAt`을 그 시작의 시각으로 옮긴다. 다음 시작은 그 뒤의 진척만 보므로 진척이
+    멈춘 Goal은 언젠가 멈춘다. 저장하지 않았으면 `stopped`(`run_failed`)다. `retrying` 동안에도 board가 부르는
+    planner run, 알림 run, 실패 재시도 run은 `ready`인 Goal처럼 돈다. 끊긴 Goal run을 새 run으로 이어 가지는
+    않는다. 카드 검증자·결과 검증자·충돌 해결자·서브에이전트 run은 진척에 세지 않는다.
   - Goal의 보내지 못한 요청 재시도(`model/unsent-retry.ts`, 같은 run 안에서 다시 보냄)와 24시간 한도,
     한도에 닿으면 세우던 `external_dependency` blocker, 30분까지 두 배로 늘리던 대기를 없앴다. Goal run도 위의
     길을 쓴다. provider가 다시 시도할 시각(retry-after)은 run의 실패에 실려 오지 않아 쓰지 않는다.
@@ -6821,3 +6832,308 @@
 - settings-dialog.tsx:299의 `TabsContent`(`data-ending-style:hidden`)는 짚은 범위에 포함됐으나, ui-sdk tabs.md "Animation" 절에 따르면 TabsPanel(`components/ui/tabs.tsx`의 `TabsContent`가 그대로 얹는 파트)이 실제로 `data-starting-style`/`data-ending-style`을 내므로 Base UI 전용 속성이 아니었다 — 고치지 않았다. 같은 종류의 Base UI 전용 속성(`data-highlighted`, `data-checked`)이 쓰인 combobox.tsx·command.tsx·switch.tsx·field.tsx는 ui-sdk 문서(menu.md "Styling", switch 자체 문서)에서 ui-sdk가 그대로 내는 속성임을 확인해 대상에서 뺐다.
 - 테스트: `components/ui/overlays.test.tsx`의 기존 collapsible 열기 테스트에 트리거 자신의 `data-open` 단언을 추가했다(패널의 `data-open`만 보던 것에, `group`이 걸리는 트리거의 `data-open`도 보도록). 새 테스트 파일은 만들지 않았다.
 - 검증(이 카드, 2026-12-08): `apps/agent/app` 전체에서 `panel-open`·`popup-open` 문자열 0건(검색 확인, 부분 대응 파일에도 없었다). `pnpm typecheck`, `cd apps/agent && vp test`, `cd apps/agent && vp check` 통과(server 테스트 4개 — launch-project·serve·dev-hmr-api-recovery·dev-process — 는 127.0.0.1 listen() 샌드박스 차단으로 제외).
+## Work Trace가 에이전트의 대화와 끝난 작업을 보인다 (2026-12-05)
+
+- 결정: 하위 에이전트의 대화는 채팅과 같은 화면 메시지 모양(`ChatMessage`)과 페이지(`limit`, `before`, `older`)로 준다. `subagentTranscript`가 아이의 thread를 `chatSnapshot`으로 읽는다. 이름 있는 에이전트는 여러 작업이 thread 하나를 함께 쓰고 저장된 메시지에 run id가 없어 작업마다 자를 수 없으므로, 작업 상세의 칸은 "에이전트의 대화 전체(다른 작업 포함)"로 보인다.
+- 결정: 서버의 heartbeat 단계 문구는 영어로 둔다. 부모 모델에게 가는 요약과 같은 값이기 때문이다. 화면은 클라이언트의 고정 표(`stepLabel`)로 옮기고, 표에 없는 문구는 그대로 보인다. 서버 문구를 바꾸면 표도 바꾼다.
+- 결정: 멈추거나 끝난 작업(interrupted·resumable·completed·failed·cancelled)도 Work Trace 목록에 "멈추거나 끝난 작업"으로 남긴다. 보관하거나 삭제한 작업은 뺀다.
+- 사용자: "서브에이전트 work trace가 실행 중 외에는 무엇도 보여주지 않는다."(계획 066)
+
+## 실패한 run 뒤에 온 알림과 보드 호출은 대화를 깨운다 (2026-12-06)
+
+- 결정: 대화의 마지막 run이 실패했고(서버 재시작으로 끊긴 것 제외) 그 run의 재시도 대기가 기다리지도 저장될 참이지도 않으면, 그 run이 끝난 뒤에 온 `wake` 알림(작업의 끝, 다른 대화의 메시지)과 지금 Goal의 보드 호출이 끝난 run 뒤처럼 새 run을 연다. 연 run은 기다리던 알림을 모두 전한다. 실패 전에 온 것만 있으면 깨우지 않는다. 같은 이유로 또 실패한 run 뒤에 끝없이 다시 돌지 않게 하기 위해서다.
+- 그대로 둔 것: 실패한 턴 자체를 자동으로 다시 돌리지 않는다(공급자 재시도 대기는 예외, "끊긴 실행은 사람에게 묻지 않고 이어 간다"). 실패 뒤 붙잡힌 사용자 메시지는 붙잡힌 채로 둔다. 알림 run은 Plan을 승인하지 않고, 실패로 멈춘 Goal(`stopped(run_failed)`)의 보드를 시작하지 않는다. 재시도 대기가 있거나 아직 저장되기 전이면 재시도 run이 먼저 돌고 알림을 함께 전한다. 대기를 읽지 못하면 대기가 있는 것으로 본다. 사용자의 취소(`parent_notification_holds`)와 `aborted`는 바꾸지 않았다.
+- 비교: T3 Code는 직전 턴이 실패해도 새 알림이 쉬는 스레드를 바로 깨우고, 실패로 붙잡는 것은 이미 줄에 있던 run뿐이다. Orca는 채팅 coordinator면 실패한 턴 뒤 사람이 이어 갈 때까지 붙잡고, 터미널 coordinator면 붙잡지 않는다.
+- 사용자: "그 알람이 다음 채팅에 전송되게 하니까 오케스트레이션 알림도 바로 전송이 안 돼서 불편하다." (계획 067)
+
+## 채팅의 멈춤은 그 대화의 보드도 일시 중지하고, Goal 재개가 대화를 다시 깨운다 (2026-12-06)
+
+- 결정: 사용자가 채팅의 멈춤을 누르면(편집기의 멈춤 포함) hold를 건 뒤, 그 대화의 Goal이 보드로 돌고 있으면 Goal을 일시 중지하고(`controlGoal("pause")`), `in_progress` 카드를 모두 `ready`로 옮긴 뒤 agent를 멈춘다(`KanbanOrchestrator.stopCards`). 그 delivery는 `Stopped`로 끝나 실패로 세지 않는다. 일시 중지한 Goal의 delivery는 agent를 띄우지 않는다. 검증·통합은 끝까지 돈다. 채팅의 `subagents.stopSession`은 보드가 띄운 자식(카드 agent, 검증자, 해결자)을 직접 멈추지 않는다. 멈춘 자식의 알림은 "Subagent stopped by the user"라고 적는다.
+- 결정: 다시 하기는 Goal 재개다. 재개는 사용자가 이어 가겠다는 동의다. 재개는 hold를 풀고 보드를 다시 보게 하고 대화를 깨운다. 마지막 run이 멈춤으로 끝났어도(`aborted`) Goal을 그 뒤에 재개했고 일시 중지가 아니면 알림과 보드 호출이 run을 연다. 멈춘 run은 이어 가지 않는다.
+- 이유: 전에는 채팅 멈춤이 같은 대화의 카드 agent를 죽여 카드가 `Failed{Agent cancelled}`로 실패 사다리에 올랐고, 보드 loop는 계속 돌며 planner 호출은 hold에 막혀 보드가 소리 없이 섰다.
+- Goal 일시 중지 버튼은 돌던 agent를 끝까지 둔다(줄에 선 delivery는 이제 시작하지 않는다). 채팅의 멈춤만 돌던 카드도 멈춘다.
+- 비교: T3 Code의 Stop은 스레드를 붙잡고 위임한 자식 작업을 멈추며 그 완료 알림을 닫는다. Orca는 사용자 멈춤에서 orchestration mail을 예외로 두어 계속 전달한다. 이 앱은 T3 Code 쪽이다. hold(`parent_notification_holds`)는 모든 보낸 쪽에 그대로다.
+- 사용자: 채팅 멈춤이 보드도 멈추는 쪽(b)을 골랐다. 재개를 이어 가겠다는 동의로 본다. (계획 068)
+
+## 채팅 run은 작업 폴더를 바꾸기 직전에 되돌리기 지점을 찍는다 (2026-12-06)
+
+- 계기: 사용자가 OS 샌드박스를 걷어내기로 했고(계획 070), 지키려는 것은 "작업 폴더가 망가지지 않는 것"이라고 정했다. 명령을 글로 스캔하는 것은 벽이 아니다. `pnpm test`는 일상 명령으로 통과하지만 에이전트가 그 직전에 테스트 파일이나 `package.json`의 스크립트를 고쳤을 수 있다. 그래서 작업 폴더는 망가진 뒤에 되돌릴 수 있는 것으로 지킨다. 카드는 사본(card worktree)에서 돌아 사용자 폴더가 지켜지지만, 채팅 run은 사용자 폴더에서 바로 돌고 파일을 되돌리는 기능이 없었다. T3 Code에 같은 개념(`checkpointing`)이 있다.
+- 결정 1, 무엇을 찍는가: 프로젝트가 든 git 저장소의 work tree 전체다. 추적되는 파일과, 추적되지 않지만 git이 무시하지 않는 파일이 든다. git이 무시하는 파일(`.env`, `node_modules`, 빌드 산출물)은 들지 않는다.
+- 결정 2, 어떻게 찍는가: 사용자의 index, HEAD, 브랜치, stash를 건드리지 않는다. 사용자 index의 복사본(`GIT_INDEX_FILE`)에서 `git add -A`와 `git write-tree`를 돌리고, `git commit-tree`로 commit을 만들어 `refs/context-agent/checkpoints/<sessionId>/<key>`가 가리키게 한다. index를 복사하는 이유는 처음부터 만든 index가 모든 파일을 다시 읽기 때문이다. commit의 작성자는 환경 변수로 고정한다. `sessionId`와 `key`는 `^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`에 맞을 때만 찍는다.
+- 결정 3, 언제 찍는가: 채팅 run마다 많아야 한 번, 작업 폴더를 바꿀 수 있는 첫 호출이 실행되기 직전이다. `RunHook`의 `admit`으로 만들고 hook 목록에서 gate 바로 뒤에 둔다. gate가 묻거나 막은 호출은 뒤 hook까지 오지 않으므로 실행될 호출에서만 찍힌다. 바꿀 수 있는 호출은 `write_file`, `edit_file`, `delete_file`, `write_outside_file`, `delete_outside_file`, `save_code_skill`, `run_skill`, `run_code`, `run_subagent`, `resume_subagent`, `delegate_to_agent`, 그리고 `gated`인 `run_command`다. 이 목록은 `tools/effects.ts`의 `builtinToolWorkFolder` 표에 있고, 모든 내장 도구가 줄을 가져야 타입이 통과한다. MCP 도구는 찍지 않는다.
+- 결정 4, 어디에 붙이는가: 채팅 run의 hook 목록 한 곳뿐이다. 채팅이 띄운 서브에이전트는 부모의 `run_subagent` 호출에서 찍힌 지점이 덮는다. 카드는 사본에서 돈다.
+- 결정 5, 찍지 못하면 일을 막지 않는다: git이 없거나, 저장소가 아니거나, 명령이 실패하거나, 30초를 넘기면 그 run은 지점 없이 진행한다. `work_checkpoint_skipped`를 이유의 태그만 붙여 warning으로 남긴다.
+- 결정 6, 되돌리기: 그 대화에 도는 run이 있으면 거절한다. 먼저 지금 상태를 `before-restore-<uuid>`로 찍고, 이것이 실패하면 되돌리지 않는다. 지점에는 없고 지금은 있는 파일을 지우고, 지점과 다르거나 지금 없는 파일만 되살린다. 같은 파일은 건드리지 않는다. HEAD, 브랜치, 사용자의 index는 건드리지 않고, 결과에 지점을 찍을 때의 HEAD와 지금의 HEAD를 함께 준다.
+- 결정 7, 보관: 찍을 때마다 그 대화의 ref를 새것부터 50개만 남기고 지운다.
+- 결정 8, 사용자가 쓰는 길: CLI만 둔다. `context-agent memory checkpoints list <sessionId>`와 `context-agent memory checkpoints restore <sessionId> <key>`다. 기존 CLI 명령이 모두 `memory` 아래에 있어 같은 자리에 두었다. 화면은 t3code fork 쪽에서 이 서비스를 부르게 한다. 에이전트에게 되돌리기 도구를 주지 않는다.
+- CLI가 run을 보는 법: CLI는 앱과 다른 프로세스라서 앱의 실행 중 run 레지스트리(`agent/live-runs.ts`)를 볼 수 없다. DB의 run 기록(`chat_runs.status = 'running'`)으로 본다. `WorkCheckpoints.restore`는 run이 도는지를 부르는 쪽에서 받는다.
+- 잰 시간: 이 저장소(추적 파일 1,638개)의 사본에서 `take`가 251 ms, 208 ms, 221 ms 걸렸다(중앙값 221 ms, 2026-12-06, macOS). 사본에는 `node_modules`가 없다. 의존성이 설치된 폴더에서 `git status`는 0.03–0.05초였다.
+- 버린 안, 채팅도 사본에서 돌리기: git이 추적하지 않는 `.env`와 `node_modules`가 사본에 없어서 경로를 바꿔 쓰는 일이 계속 필요하다.
+- 하지 않는 것: git 저장소가 아닌 프로젝트, git이 무시하는 파일, submodule과 안쪽의 다른 저장소, 저장소 밖의 변경은 되돌리지 못한다. 에이전트가 옮긴 HEAD나 브랜치는 되돌리지 않는다. 지워진 대화의 ref는 남는다(대화마다 50개까지). HTTP API와 화면은 없다. 카드 agent가 사본 밖의 사용자 폴더를 고치는 것은 이 지점이 덮지 않는다.
+- 사용자: git이 무시하는 파일을 되돌리지 못하는 것을 받아들였다(`.env` 같은 것은 자격 증명 규칙이 접근을 막고, 나머지는 대개 지워도 되는 캐시다). 브랜치를 옮기는 일은 worktree에서 한다. (계획 069)
+
+## 반려되거나 실패한 카드는 새 대화에서 다시 시작한다 (2026-12-06)
+
+- 계기: shadcn→ui-sdk Goal(`ae92f007`)의 sheet 카드가 24번 시도되는 동안 모두 같은 카드 에이전트 대화(메시지 4,700여 개)를 이어 썼다. 시도 8부터 23까지 에이전트는 코드를 한 줄도 고치지 않고 "진행 메모가 디스크와 맞다, 아직 안 끝났다"라고만 답하고 끝냈고, 검증자는 매번 "고친 것이 없다"며 반려했다. 진행 메모는 요청 맨 끝에 별도 user 메시지로 붙고 "Keep them current with update_memo."로 끝난다(`memory/progress-memo.ts`). 그래서 모델(`vllm/GLM-5.3-Flash`)이 새 지시보다 이 마지막 메시지에 답했다. 대화가 길어 앞부분이 압축으로 빠질수록 끝까지 남는 메모의 비중이 커졌다. 시도 1–6은 같은 대화에서 컨텍스트 한도를 넘겨 실패했다.
+- 결정: 카드 시도가 실패하거나 검증자가 반려하면(`failCard`에서 끊김이 아닌 실패) 카드의 generation을 올린다. 다음 시도는 새 대화(`card-<id>-g<n>`)에서 시작하고, 진행 메모도 새로 시작한다. 이전 작업은 worktree의 파일과 git 이력에 남아 있고, 반려 사유는 지금처럼 "Since your last run" 메모로 전한다. 첫 메시지는 이전 대화가 보이지 않으니 파일과 git 이력을 읽으라고 말한다.
+- 그대로 둔 것: 바깥 원인(공급자 장애, 재시작)으로 끊긴 run은 같은 대화에서 이어 간다("끊긴 실행은 사람에게 묻지 않고 이어 간다"). 사용자 변경 요청의 `Apply`와 Goal 브랜치 충돌을 카드에서 푸는 시도도 같은 대화에서 이어 간다. 새 generation은 이전 generation이 끊긴 도구 호출을 지금처럼 물려받는다.
+- 버린 안: 진행 메모를 새 지시 앞에 두는 것. 증상은 직접 막지만 같은 대화가 끝없이 길어지는 문제와 컨텍스트 한도 실패는 남는다.
+- 사용자: 메모 위치를 고치는 안과 새 대화에서 다시 시작하는 안 가운데 새 대화 쪽을 골랐다.
+
+## 대화마다 권한 모드를 둔다 (2026-12-06)
+
+- 계기: t3code는 권한 모드를 thread마다 둔다. 우리는 프로젝트마다 하나였다. 기본 화면을 t3code fork로 하면서 개념이 겹치면 t3code를 따르기로 했다(`docs/t3code-front-design.md`).
+- 결정: 대화(session)가 자기 권한 모드를 가질 수 있다(`sessions.permission_mode`). 비어 있으면 지금처럼 프로젝트의 모드를 따른다. run은 시작할 때 대화의 모드를 읽고, 없으면 프로젝트의 모드를 읽는다(`sessions/contracts.ts`의 `projectUnder`).
+- Goal의 card, 검증자, 충돌 해결자, card 승인, Plan 승인은 그 Goal을 시작한 대화의 모드를 따른다. card 승인은 보드가 볼 때마다 다시 읽으므로 실행 중에 모드를 바꾸면 다음부터 바뀐 모드로 승인한다.
+- 서브에이전트의 대화는 부모의 모드를 물려받아 시작한다.
+- 바꾸는 길: `POST /api/sessions/:session/permission-mode`(null이면 다시 프로젝트를 따른다), 대화를 만들 때의 `permissionMode`, 그리고 ACP의 `session/set_mode`.
+- 프로젝트의 모드와 그것을 고르는 화면은 그대로 둔다. 대화가 모드를 갖지 않을 때의 기본값이다.
+- 코드 스킬의 승인 기록(`shell_skill_approvals`)은 지금처럼 프로젝트 단위다.
+
+## 파일 수정도 묻는 권한 모드 `supervised`를 더한다 (2026-12-06)
+
+- 계기: t3code의 Supervised는 명령과 파일 변경을 모두 묻는다. 우리 `ask`는 프로젝트 안 파일 수정을 묻지 않아서 t3code의 Auto-accept edits에 해당하고, Supervised에 해당하는 모드가 없었다. t3code는 provider가 지원하지 않는 모드를 Supervised로 내리므로 이 모드가 없으면 대응이 어긋난다.
+- 결정: 모드 `supervised`를 더한다. `ask`가 묻는 것을 모두 묻고, 프로젝트 안의 `write_file`, `edit_file`, `delete_file`도 호출마다 묻는다. 그 도구들을 부르는 `run_code` 프로그램, 프로젝트 안에 떨어지는 `write_outside_file`과 `delete_outside_file`도 묻는다.
+- 대응: Supervised = `supervised`, Auto-accept edits = `ask`, Auto = `auto`, Full access = `full`.
+- `supervised`는 대화만 가질 수 있다. 프로젝트의 모드는 `ask`, `auto`, `full` 셋 그대로다(`ProjectPermissionMode`). 프로젝트 표의 CHECK를 넓히려면 표를 다시 만들어야 하고, 프로젝트 기본값으로 쓸 일이 아직 없다.
+- 묻는 방법: 파일 도구에는 화면이 아는 정적 승인 정의가 없으므로 MCP 호출처럼 게이트가 사용자에게 묻는다(`permission_review`). 서브에이전트와 card의 파일 수정은 다른 게이트 호출처럼 부모 대화로 전달되어 묻는다.
+- 그대로 둔 것: 읽기만 하는 명령(`run_command`의 `access: "read"`)은 `supervised`에서도 묻지 않는다. 바꿀 수 없는 샌드박스에서 돌고, t3code 문서도 Supervised에서 읽기 동작 일부는 그대로 진행한다고 적는다. Plan과 card는 `ask`처럼 사용자가 승인한다.
+- `supervised`인 Goal의 card는 파일을 고칠 때마다 사용자에게 묻는다. 느리지만 이 모드의 뜻 그대로다.
+
+## 대화를 만들 때 모델과 권한 모드를 같이 받는다 (2026-12-06)
+
+- 계기: ACP 브리지는 대화를 먼저 만들고 모델을 따로 적용했다. t3code fork에서 모델 적용이 거절되면 t3code가 세션 열기를 다시 시도했고, 시도마다 빈 대화가 하나씩 남았다(한 번에 10개).
+- 결정: `POST /api/sessions`가 `model`과 `permissionMode`를 같이 받는다. 모델은 대화를 만들기 전에 검사하고, 쓸 수 없으면 아무것도 만들지 않고 거절한다. 브리지는 `_meta["context-agent"]`의 제목, 모델, 모드를 이 한 번의 호출로 넘긴다.
+- 바뀐 것: 전에는 브리지가 거절된 모델을 로그만 남기고 앱의 모델로 대화를 열었다. 이제 `session/new`가 실패한다. 다른 모델로 조용히 열리는 것보다 거절이 보이는 쪽이 맞다고 봤다.
+
+## 호스트 명령은 샌드박스 없이 돌리고 스캔으로 가른다 (2026-12-06)
+
+- 사용자가 정한 것 (2026-12-06):
+  1. 샌드박스를 걷어낸다. 지키려는 것은 작업 폴더다. 홈 폴더, 로그인 정보, 외부 전송은 OS 차원에서 막지 않는다.
+  2. 명령은 실행 전에 글을 스캔해 가른다.
+  3. `git status` 같은 읽기 성격의 명령은 `ask` 모드에서도 묻지 않는다.
+- 계기, 샌드박스의 비용: 실행마다 worker thread, 전용 `TMPDIR`, unix 소켓 프록시가 떴다. 겹친 샌드박스 안에서는 프록시 소켓을 열지 못해 초기화가 실패했다. 런타임(`@anthropic-ai/sandbox-runtime`)이 연구 미리보기 `0.0.79`에 고정돼 있었고 Windows에서 쓰지 못했다. `gh`, `docker`, ssh 기반 git이 실패했고, 카드 agent가 `.git`에 쓰지 못했다. 읽기 차단은 목록 방식이라 목록에 없는 비밀은 읽혔고, 허용한 호스트로의 업로드는 막지 못했다.
+- 결정 1, 입력: `run_command`는 `script`, `workdir`, `timeoutSeconds`, `yieldMs`, `reason`만 받는다. `access`와 `network`를 없앴다. 옛 대화의 습관으로 모델이 두 인자를 보내도 호출은 돈다(남는 인자는 버린다).
+- 결정 2, 읽기만 하는 스크립트는 어느 권한 모드에서든 묻지 않고 돈다. 순수 함수 `looksOnly(script)`(`shell/read-only.ts`)가 true이면 `run_command`의 plan이 `Ungated`를 준다. 그 밖의 스크립트는 전의 쓰기 접근과 같은 길이다(`ask`는 사용자, `auto`는 빠른 경로와 모델 검토, `full`은 바로). 이 판단은 `tools/approved.ts`의 `runsUnasked(project, script)` 한 곳에 있다. 명령마다 묻는 모드를 만들 때 여기서 정한다.
+- 결정 3, `looksOnly`는 허용 목록이고 모르면 false다. 셸을 다 해석하지 않는다. false는 "위험하다"가 아니라 "승인 길로 간다"는 뜻이다. POSIX sh를 전제하므로 Windows에서는 쓰지 않고, 그곳의 모든 `run_command`는 승인 길로 간다.
+- 결정 4, 실행은 `runCommand`로 바로 한다. worker, 전용 `TMPDIR`, 위반 보고가 없다. 작업 폴더 결정, 환경 변수 거르기, 시간 제한, 출력 자르기, 백그라운드 전환은 그대로다.
+- 결정 5, 스킬의 호스트 목록을 없앴다. `save_code_skill`의 sh 프로그램은 `script`만 받는다. 이미 저장된 스크립트의 첫 줄 `# run_skill network: …`는 sh의 주석이라 그대로 두고, 승인 해시도 그대로 맞는다. DB는 바꾸지 않았다.
+- 결정 6, 인자를 명령으로 실행하는 sh 스킬은 저장도 실행도 하지 않는다(`runs_arguments`). 한 번의 승인이 모든 명령의 승인이 되기 때문이다. 순수 함수 `runsArguments(script)`가 판정하고, 이것도 허용 목록이다. `$`나 백틱이 든 낱말은 글자 그대로의 `--` 뒤, 아무것도 실행하지 않는 셸 낱말(`echo`, `printf`, `[`, `test`, `cd` 등)의 인자, 대입의 오른쪽, `node`·`python`의 스크립트 경로 뒤에서만 허용한다. `vp check "$@"`처럼 `--` 없이 넘기는 것도 거절한다(값이 옵션이 될 수 있다). 실행 때의 거절은 `full` 모드에서도 한다. 사용자: "그런 건 없는 게 맞다. 그런 커맨드가 필요했던 이유는 코드를 과하게 skill로 만든 경우다." 옵션이 될 수 있는 인자를 넘기는 스크립트를 두고는 "저것도 거절하는 게 맞는 것 같다."
+- 결정 7, 지금 저장하면 거절될 sh 스킬은 시작 때 지운다. 읽기만 하는 스크립트의 저장을 `only_looks`로 거절한다(`run_command`가 묻지 않고 돌리므로 스킬이 더하는 것이 없다). `CodeSkills`의 layer가 만들어질 때 한 번, 한 transaction으로 `promoted_skills`와 대화가 저장한 후보 가운데 `runs_arguments`, `only_looks`, `builtin_overlap`, `project_command`에 걸리는 sh 스킬을 지운다. 지우기 전에 이름, 표, 이유, 파일을 앱 저장소 폴더의 `removed-skills/<시각>.json`에 적고, 적지 못하면 지우지 않는다. 지운 이름은 `argument_running_skills_removed` 로그에 남는다. 실패하면 로그만 남기고 앱은 뜬다. 사용자 폴더의 사본(`.agents/skills/<name>`)과 `shell_skill_approvals`는 건드리지 않는다. 실행 때의 거절은 `runs_arguments`에만 있다. 사용자: "걍 목록에서 지워버리죠", "셸 실행을 아예 압수했을 때 만들어진 스킬들이 많아서 지우는 게 맞을 수도 있다."
+  - `project_command`는 저장과 같은 조건으로 본다. 권한 모드가 `ask`인 프로젝트에서는 저장이 이 거절을 하지 않으므로 정리도 하지 않는다.
+  - 정리는 프로젝트 명령 목록을 읽어야 해서 `AgentSkills`가 아니라 `CodeSkills`의 layer에 두었다. 사용자 폴더에서 찾은 후보(`outside`, `edited`)는 폴더를 다시 읽으면 돌아오므로 지우지 않는다.
+- 결정 8, 카드에서 바꿀 수 없는 사용자 폴더 경로를 적은 스크립트는 거절한다(`user_folder_path`). 전에는 경고만 붙이고 돌렸고 쓰기는 샌드박스가 막았다.
+- 결정 9, 검토자의 빠른 경로는 넓히지 않고 좁혔다. `network` 검사를 지웠다. 빠른 경로가 안전했던 전제("호스트가 없을 때만 빠른 경로를 타므로 어차피 네트워크가 막힌다")가 사라졌으므로, 줄에 `&&`가 아닌 `&`, `>`, `<`, `(`, `)`가 있으면 모델 검토로 넘긴다. `exec`를 일상 명령에서 뺐고, `git branch`는 목록을 보는 인자만 있을 때 일상 명령이다.
+- 결정 10, "보드가 띄운 run"은 표시로 가린다. `ToolFence.boardRun`을 `kanban/worktree.ts`의 `cardToolProject`가 준다(카드 agent, 검증자, 충돌 해결자가 모두 이 길로 project를 받는다). 사본에서 돈다는 사실(`userRoot`)로 가리지 않는 이유는, t3code 연동에서 worktree thread의 채팅 run도 사본에서 돌게 되는데 그 run은 사용자가 그 폴더에서 commit하려고 연 것이기 때문이다. `userRoot`는 경로 바꿔 쓰기에만 쓴다. 되돌리기 지점의 hook(`checkpoints/work-checkpoints.ts`의 `hookFor`)도 이 표시로 건다. 순차 모드 카드는 fence가 없어 표시도 없다.
+- 결정 11, 보드가 띄운 run에서는 스크립트가 적은 경로를 실행 전에 풀어 보고, 자기 폴더 밖으로 나가면 거절한다(`outside_card_folder`). 순수 함수 `pathsLeaving(script, { cwd, roots, home })`가 `cd` 단계를 따라 가상의 작업 폴더를 옮기며 글로만 푼다. `roots`는 run의 폴더와 임시 폴더들이다. 읽기만 하는 스크립트와 채팅 run에는 적용하지 않는다. 벽이 아니라 실수를 잡는 장치다.
+- 결정 12, 보드가 띄운 run에서는 git 상태를 바꾸는 명령을 거절한다(`git_state`). 전에는 샌드박스가 `.git` 쓰기를 막았다. 스크립트의 어느 단계든 프로그램이 `git`이고 그 단계가 `looksOnly`의 git 규칙에 맞지 않으면 실행하지 않는다. owner가 commit하는 동작은 그대로다.
+- 결정 13, ACP로 나가는 승인 요청이 무엇을 왜 묻는지 보인다. `acp/agent-bridge.ts`의 `askEditor`가 `toolCall.content`에 스크립트 본문, "사용자 권한으로 실행되며, 프로젝트 밖의 파일과 네트워크에도 닿을 수 있습니다.", 권한 검토가 물은 것이면 "묻는 이유: …"를 싣는다. 웹 승인 창도 같은 안내를 보인다.
+- 권한 모드의 뜻은 그대로다. `full`은 검토 없이 돈다. 경로, 자격 증명, `.git`에 대한 파일 도구의 규칙은 어느 모드에서도 풀리지 않는다.
+- 읽기 판정 규칙의 요약 (`looksOnly`):
+  - 스크립트 어디에든 `$`, 백틱, 역슬래시, `(`, `)`, `{`, `}`, `<`, glob 글자(`*`, `?`, `[`), 쓰는 `>`(낱말 `2>/dev/null`, `>/dev/null`, `2>&1`은 뺀다), `&&`가 아닌 `&`가 있으면 false다. 따옴표 안이어도 false다.
+  - 줄바꿈, `;`, `&&`, `||`로 단계를 나누고 `|`로 조각을 나눈다. 모든 조각이 표에 있어야 true다. 따옴표가 닫히지 않으면 false다.
+  - 조각에 자격 증명 이름의 경로(`isCredentialPath`)가 있거나, 인자가 `/`나 `~`로 시작하거나 `..` 마디를 가지면 false다(`/dev/null`은 뺀다). 첫 낱말이 `NAME=value`이거나 `/`를 가지면 false다.
+  - 표: 준비 단계(`cd`, `true`, `:`, `exit`, `echo`, `printf`, `set -…`), 버전 확인, `which`·`type`·`command -v`, 환경 보기(`pwd`, `whoami`, `id`, `uname`, `hostname`, `date`), 글 거르기와 파일 들여다보기(`wc`, `head`, `tail`, `cut`, `tr`, `cat`, `ls`, `jq`, `sort`, `uniq`, `tree`, `grep`, `rg` 등, 파일에 쓰거나 다른 프로그램을 띄우거나 재귀·숨은 파일을 켜는 인자는 뺀다), 읽기 git 하위 명령(`status`, `diff`, `log`, `show`, `blame`, `rev-parse`, `ls-files`, `grep` 등과 목록을 보는 `branch`, `tag`, `remote`, `stash list`, `worktree list`, `reflog`).
+  - 패키지 관리자(`npm`, `pnpm`, `yarn`, `bun`, `corepack`)는 버전 확인과 목록 보기도 표에 두지 않는다. 저장소의 설정 파일(`yarnPath`, plugin, `.pnpmfile.cjs`)이 코드를 돌리기 때문이다.
+  - `git`은 하위 명령 앞에 옵션(`-c`, `-C`, `--git-dir` 등)이 오면 false다. `--no-pager` 하나는 건너뛴다. `--output`, `--ext-diff`, `grep -O`는 false다.
+  - 계획에 더한 것: `diff -r`·`--recursive`, git의 `--no-index`·`--untracked`·`--no-exclude-standard`도 false다. `grep -r`을 막은 것과 같은 이유다. 폴더를 재귀로 읽으면 이름으로는 가릴 수 없는 파일의 내용이 나온다.
+- 이 판정이 보장하지 않는 것: 저장소의 git 설정이 정한 프로그램(`core.fsmonitor`, diff driver)은 읽기 git 명령에서도 돈다. 파일 도구는 `.git` 안을 쓰지 못하지만 승인된 명령은 쓸 수 있다. `PATH`에 있는 이름이 무엇을 가리키는지는 보지 않는다.
+- 남는 한계:
+  - 승인되거나 읽기로 판정된 스크립트는 사용자 권한 그대로 돈다. 홈 폴더, 로그인 정보, 네트워크를 OS가 막지 않는다.
+  - 보드가 띄운 run의 스크립트가 자기 폴더를 벗어나는 것은 글에 적힌 경로만 잡는다. `$`로 만든 경로나 프로그램이 스스로 고르는 경로로 사용자 폴더를 고치는 것은 막지 못한다. 임시 폴더는 run의 폴더로 친다. 되돌리기 지점은 채팅 run만 찍는다.
+  - 스캔은 명령의 글만 본다. `pnpm test`가 부르는 파일을 에이전트가 고쳤을 수 있다.
+  - git 거절은 스크립트에 적힌 `git` 단계만 본다. 프로젝트의 스크립트나 도구가 안에서 부르는 git은 보지 못한다.
+  - 순차 모드의 카드(worktree를 쓸 수 없는 프로젝트)는 사용자 폴더에서 바로 돈다. 샌드박스도 되돌리기 지점도 `boardRun` 표시도 없다. 그 카드의 명령은 사용자 폴더를 바로 바꾼다.
+  - `looksOnly`는 Windows에서 쓰지 않는다. 그곳의 모든 `run_command`는 승인 길로 간다.
+- 검토하고 버린 안:
+  - 네트워크 프록시만 떼고 고정 규칙을 남기기: 사용자가 보호 대상을 작업 폴더로 정해 버렸다.
+  - 컨테이너나 VM: 안이 Linux라 macOS의 툴체인과 맞지 않는다.
+  - 채팅을 사본에서 돌리기: "채팅 run은 작업 폴더를 바꾸기 직전에 되돌리기 지점을 찍는다 (2026-12-06)"의 버린 안을 본다.
+- 대체하는 결정: "셸 스킬 샌드박스 (#22, 2026-10-14)" 전체, "호스트 명령은 접근 수준을 정해 `run_command`로 실행한다 (2026-11-14)"의 접근 수준과 샌드박스 부분. (계획 070)
+
+## 대화가 저장소의 worktree에서 돈다 (2026-12-06)
+
+- 계기: t3code의 thread는 프로젝트 저장소의 git worktree(다른 폴더, 다른 브랜치)에서 열릴 수 있다. 엔진은 그것을 몰랐다. 채팅 run의 도구는 늘 프로젝트 폴더(주 checkout)에서 돌았다. Goal의 보드는 프로젝트 폴더의 HEAD에서 시작해 거기 checkout된 브랜치로 merge했다. 저장소를 가리는 값이 `git rev-parse --show-toplevel`이라 worktree에서는 그 worktree 폴더가 나왔고, 같은 저장소의 worktree끼리 merge 잠금과 접근 금지 목록이 따로 놀았다(`docs/t3code-front-design.md` "확인된 제약").
+- 결정 1, 대화를 worktree에서 만들 수 있다. `CreateSession`이 `worktreePath`(절대 경로)를 받는다. `Sessions.create`가 git에 물어 확인한다(`imports/checkouts.ts`의 `Checkouts.projectCheckout`). 그 폴더와 프로젝트 폴더가 같은 저장소 공통 폴더(`git rev-parse --git-common-dir`)를 답하고, 그 폴더가 그 checkout 안에서 프로젝트가 놓인 자리일 때만 받는다. 받으면 실제 경로와 거기 checkout된 브랜치(`git symbolic-ref --quiet --short HEAD`, 없으면 null)를 세션에 적는다. 프로젝트 폴더 자신이면 null로 적는다. 그 밖의 폴더(없는 폴더, 다른 저장소, 저장소 안의 다른 자리)는 `SessionFolderRejected`로 실패하고, API는 422 `worktree_rejected`로 답한다. 열은 이미 있어서(`worktree_path`, `branch`) DB는 바꾸지 않았다.
+- 결정 2, 대화의 run은 그 폴더에서 돈다. `projectUnder`가 권한 모드에 더해 `root`도 대화의 폴더로 바꾼다. 프로젝트의 id와 이름은 그대로다. 파일 도구, `run_command`의 작업 폴더, AGENTS.md·skill·`.mcp.json`·작업 규칙 파일 찾기, 되돌리기 지점이 모두 그 `root`를 읽으므로 따로 고치지 않았다. 서브에이전트는 부모의 프로젝트 값을 그대로 받아 같은 폴더에서 돈다. 이 run은 카드가 아니다. `ToolFence.boardRun`을 주지 않으므로 그 폴더에서 commit할 수 있고 되돌리기 지점도 찍힌다.
+- 결정 3, 대화의 폴더가 디스크에서 사라졌으면 프로젝트 폴더에서 돈다(`sessions/run-project.ts`의 `runFolder`). 에디터가 thread의 worktree를 지워도 대화는 남고, 다음 run이 모든 경로에서 실패하는 것보다 낫다. CLI의 지점 나열과 되돌리기(`cli/checkpoints.ts`)도 같은 함수로 폴더를 정한다.
+- 결정 4, Goal은 대화의 폴더에서 시작하고 그 브랜치로 merge한다. 보드를 시작할 때 대화의 폴더를 Goal의 `projectRoot`로 적는다. Goal 브랜치는 그 폴더의 HEAD에서 시작하고, 대상 브랜치는 거기 checkout된 브랜치다. 그 뒤의 merge queue, PR 만들기, 대상 바꾸기, 정리는 이미 Goal의 `projectRoot`를 읽는다. 카드의 사본이 대신하는 사용자 폴더(`userRoot`)도 대화의 폴더다.
+- 결정 5, 저장소 하나에 잠금 한 벌. 대상 브랜치의 잠금(`advanceTarget`, merge queue의 `runFor`)과 "같은 저장소의 다른 Goal" 비교(`announceMerge`, `crossGoalOverlap`)를 폴더 글자가 아니라 저장소 공통 폴더의 실제 경로로 한다. `CardWorktrees.repositoryKey`가 그 값을 준다. git이 답하지 못하는 폴더(순차 모드)는 폴더 자신이 값이다. 답은 폴더별로 메모리에 기억한다. 보드가 볼 때마다 묻기 때문이다.
+- 결정 6, 카드는 저장소의 어느 checkout에도 쓰지 못한다. `deniedRoots`에 Goal의 폴더와 worktrees base에 더해 `git worktree list`가 주는 다른 checkout을 모두 넣는다. 주 checkout과 다른 thread의 worktree가 든다. base 아래의 worktree(카드 자신의 것, Goal 단위 checkout)는 base가 이미 덮으므로 넣지 않고, 금지 목록은 run 자신의 폴더에는 적용되지 않는다.
+- 그대로 둔 것:
+  - 옮겨 온 대화(`importedFrom`이 있는 것)의 `worktreePath`는 다른 도구가 돌았던 곳의 기록이고, 적힐 때 확인된 것이 아니다. 그래서 run이 시작할 때마다 새 대화를 만들 때와 같은 검사로 git에 묻는다. 프로젝트 저장소의 다른 checkout에서 프로젝트가 있는 자리가 맞으면 그 폴더에서 돌고, 아니면(지워졌거나, 다른 저장소거나, 하위 폴더 프로젝트인데 worktree의 꼭대기가 적혀 있으면) 프로젝트 폴더에서 돈다. 사용자 결정(2026-12-06): t3code의 시작 화면 가져오기와 같게 한다. t3code는 가져온 대화를 그것이 돌던 worktree에서 이어 간다. 처음에는 확인되지 않은 기록이라 쓰지 않기로 했었다.
+  - MCP 서버와 외부 에이전트의 연결은 프로젝트 id로 묶여 있다. 주 checkout의 대화와 worktree의 대화가 같은 연결을 쓰고, stdio 서버의 작업 폴더는 먼저 연 쪽의 폴더다. 카드도 전부터 그랬다.
+  - 카드의 작업 규칙(`cardRules`)은 프로젝트 폴더의 `.agents/workflow-rules.json`을 읽는다. 채팅 run은 대화의 폴더의 것을 읽는다.
+  - ACP 브리지는 고치지 않았다. 브리지가 thread의 폴더를 `worktreePath`로 넘기는 일이 남았다.
+  - Goal의 `projectRoot`는 보드를 시작할 때의 값이다. 그 폴더가 나중에 지워지면 git을 돌릴 곳이 없어 그 Goal의 merge와 정리는 실패한다. 정리(`workspace-janitor.ts`의 sweep)는 그런 폴더 하나 때문에 전체가 멈추지 않게 그 폴더만 건너뛴다.
+- 버린 안:
+  - 저장소 값을 Goal을 등록할 때 DB에 적기: 열을 더하는 마이그레이션이 필요하다. 값은 폴더에서 언제든 다시 구할 수 있고 git 호출 한 번이라, 메모리에 기억하는 것으로 충분했다.
+  - worktree마다 프로젝트를 따로 등록하기: 기억, 설정, 신뢰한 MCP 서버가 worktree마다 갈린다. worktree 폴더는 그 저장소의 프로젝트로 본다는 앞의 결정과도 어긋난다.
+  - worktree의 꼭대기를 받아 프로젝트의 하위 경로를 붙이기: 받은 폴더와 run의 폴더가 달라진다. 에디터가 프로젝트의 자리를 넘기게 하고, 다른 자리는 거절한다.
+  - 폴더가 사라진 대화의 run을 실패시키기: 사용자가 worktree를 정리한 뒤 대화를 이어 갈 수 없게 된다.
+
+## 에디터가 넘긴 MCP 서버를 그 대화에만 붙인다 (2026-12-06)
+
+- 계기: t3code는 thread를 열 때 ACP `session/new`와 `session/load`의 `mcpServers`로 MCP 서버를 넘긴다. 하나는 t3code 자신의 도구(`t3-code`, 미리보기와 thread 조작 같은 것)이고, 나머지는 사용자가 t3code에 적어 둔 stdio 서버다. 엔진은 이것을 버렸다. 그래서 t3code에서 연 대화의 모델은 t3code의 도구를 하나도 쓰지 못했다(`docs/t3code-front-design.md` "능력 호환"의 "받은 MCP 서버").
+- 결정(사용자): 에디터가 넘긴 서버를 그 대화에만 붙인다. 그 대화의 채팅 run, 서브에이전트, 그 대화 Goal의 카드 에이전트·검증자·충돌 해결자가 그 서버의 도구를 모두 받는다. 프로젝트마다 하는 신뢰 확인은 하지 않는다. 사용자가 에디터에서 이미 고른 서버이고, 그 대화 밖으로 나가지 않기 때문이다.
+- 뒤집는 결정, 에디터가 넘긴 서버에 한해서만:
+  - "ACP: 에디터가 이 에이전트를 부를 때 (2026-09-15)"의 "에디터가 `session/new`에 넘기는 MCP 서버는 쓰지 않는다. 앱에서 신뢰한 MCP 설정만 적용된다." → 쓴다.
+  - "MCP 서버 (2026-09-15)"의 "사용자가 설정 화면에서 '신뢰하고 시작'을 눌러야 시작한다." → 에디터가 넘긴 서버는 신뢰 확인 없이, 그 대화의 run이 처음 쓸 때 시작한다. 설정 파일의 서버는 전과 같이 신뢰해야 시작한다.
+  - "카드 에이전트와 검증자는 읽기 전용 MCP 도구를 받는다 (2026-11-11)" → 에디터가 넘긴 서버는 카드도 모든 도구를 받는다. 프로젝트 설정의 서버는 전과 같이 읽기 전용 도구만 받는다.
+- 결정 1, 메모리에만 둔다(`mcp/editor-servers.ts`의 `EditorMcpServers`). 디스크에 쓰지 않고, 앱을 다시 켜면 사라진다. `t3-code` 항목의 `env`에는 thread마다 새로 만드는 짧은 토큰이 들어 있다. 에디터는 ACP 세션을 놓거나 thread를 보관·삭제하거나 다시 시작할 때 그 토큰을 버리고, 다음 `session/load`에 새 토큰을 넣는다. 저장해 둔 값은 쓸 수 없고 디스크에 남은 비밀일 뿐이다.
+- 결정 2, 받을 때마다 통째로 바꾼다. 브리지가 `session/new`에서 대화를 만든 직후와 모든 `session/load`에서 목록을 앱에 넘긴다(`POST /api/sessions/:session/mcp-servers`). 이미 열어 둔 대화의 `session/load`도 넘긴다. 빈 목록은 지운다. 사라지거나 값이 바뀐 서버는 프로세스를 끝내고, 그대로인 서버는 연결을 그대로 쓴다. 넘기지 못하면 로그에 실패 이름만 남기고 대화는 연다. 그 대화는 에디터의 도구 없이 돈다.
+- 결정 3, 에디터 연결이 끊기면 그 브리지가 연 대화의 목록을 지운다. 에디터가 곧 토큰을 버리기 때문이다. 앱에 닿지 못하면 그냥 둔다.
+- 결정 4, 값을 적힌 그대로 쓴다. 설정 파일의 `${NAME}` 채우기를 하지 않는다. 에디터가 넘긴 글자에 앱의 환경 변수를 채워 주면, 에디터가 보낸 서버가 앱의 환경을 읽게 된다. OAuth 로그인도 하지 않는다. stdio 서버는 그 대화의 run이 도는 폴더에서 시작하고, 환경 변수는 SDK 기본값과 에디터가 적은 것만 받는다.
+- 결정 5, 이름이 설정 파일의 서버와 같으면 설정 파일의 서버가 이긴다. 그 서버를 신뢰했든 안 했든 에디터의 서버를 뺀다. 도구 이름 `mcp_<서버>__<도구>`가 두 서버를 가리키는 일이 없고, 신뢰를 주거나 거둘 때 같은 이름이 가리키는 서버가 바뀌지도 않는다.
+- 결정 6, 이름 규칙은 설정 파일보다 넓다. `[A-Za-z0-9_-]` 1~49자를 받는다(설정 파일은 32자). 49자는 `mcp_<서버>__`가 잘린 도구 이름의 앞 55자 안에 다 들어가는 길이다. 맞지 않는 이름의 서버와, 목록에서 이름이 겹치는 뒤쪽 서버는 뺀다. 나머지 서버는 그대로 쓴다. 시작하지 못한 서버도 빠질 뿐 run은 계속한다.
+- 결정 7, 값을 보이지 않는다. API는 받은 서버의 이름과 전송 방식(`stdio`/`http`)만 답한다. 시작에 실패한 까닭의 글은 버린다. 설정 파일의 서버는 그 글을 `SecretRedactor`로 가려서 남기지만, 에디터의 토큰은 모양으로 알아볼 수 없어 가릴 수 없고, 실패 글에는 명령줄이나 URL이 들어갈 수 있다. 요청 본문이 모양에 맞지 않으면 본문 없는 400으로 답한다.
+- 결정 8, 호출 승인은 다른 MCP 도구와 같다. `ask`와 `supervised`는 호출마다 묻고, `auto`는 분류 모델이 판정하고, `full`은 묻지 않는다. 신뢰 확인만 없앴고 호출 승인은 그대로다.
+- 결정 9, 카드가 받는 에디터의 서버는 카드의 worktree가 아니라 Goal 대화의 폴더에서 돈다. 채팅 run과 같은 연결을 쓴다. 카드와 검증자의 시스템 프롬프트의 안내를 "프로젝트의 메인 폴더나 Goal 대화의 폴더에서 돈다"로 고쳤다. MCP 지침의 첫 줄도 "사용자가 설정하고 신뢰한 서버, 또는 사용자의 에디터가 이 대화에 붙인 서버"로 고쳤다.
+- 결정 10, 브리지가 앱을 띄울 때 에디터의 thread 값을 넘기지 않는다(`acp/app-launch.ts`의 `appEnvironment`). 에디터는 브리지의 환경에도 같은 토큰을 넣는다(`T3_ACP_MCP_AUTHORIZATION`, `T3_ACP_MCP_ENDPOINT` 등). 앱은 모든 대화를 맡고 그 thread보다 오래 산다. `T3CODE_THREAD_ID`와 `T3_ACP_MCP_`로 시작하는 이름만 빼고 나머지 환경은 그대로 넘긴다. 처음에는 다섯 이름을 적어 두었는데, t3code가 `T3_ACP_MCP_ENTRYPOINT`와 `T3_ACP_MCP_CALL`도 넣는 것을 보고 앞부분으로 고쳤다. 앞으로 t3code가 이 이름을 더해도 따로 고칠 필요가 없다.
+- 그대로 둔 것:
+  - 브리지는 `mcpCapabilities`를 알리지 않는다. 에디터는 stdio 서버만 넘긴다. 앱의 API와 엔진은 Streamable HTTP 항목도 받지만, 브리지는 SSE와 ACP 전송 항목을 버린다.
+  - 외부 ACP 에이전트에는 전과 같이 `mcpServers: []`를 넘긴다.
+  - report 세션은 전과 같이 MCP를 연결하지 않는다.
+  - 설정 화면에는 에디터의 서버가 나오지 않는다. 연결 상태와 도구 힌트(`mcp_tool_hints`)도 없다. 서버가 붙인 표시만 도구 설명에 붙는다.
+  - 앱의 HTTP API에는 인증이 없다(`docs/t3code-front-design.md` "확인된 제약"). 이 컴퓨터에서 앱에 닿는 프로세스는 이 API로 명령을 띄우게 할 수 있다. 같은 프로세스가 이미 `full` 모드 대화를 만들어 명령을 돌릴 수 있으므로 넓어진 것은 없다. 브라우저의 다른 사이트 요청은 다른 세션 API와 같이 `SameSite` 검사가 막는다.
+  - 같은 대화를 에디터 연결 둘이 열었으면, 한쪽이 끊길 때 다른 쪽이 붙인 서버도 지워진다. 그 연결이 `session/load`를 다시 보내면 돌아온다.
+  - 보관하거나 지운 대화의 목록은 따로 지우지 않는다. 브리지가 끊길 때 지워지고, 남아도 메모리의 값일 뿐이며 앱을 끄면 사라진다.
+- 버린 안:
+  - DB나 파일에 저장하기: 위의 결정 1.
+  - 프로젝트의 서버로 등록하고 신뢰를 묻기: thread마다 토큰이 바뀌어 지문이 매번 달라진다. 열 때마다 신뢰를 다시 눌러야 한다.
+  - 프로젝트의 모든 대화에 붙이기: 다른 thread의 토큰으로 그 thread를 조작하는 도구가 다른 대화에 보인다.
+  - 카드에는 읽기 전용 도구만 주기: t3code의 도구는 미리보기를 열거나 화면을 조작하는 것이라 읽기 전용 표시가 없다. 카드가 쓰지 못한다.
+  - 이름이 같으면 에디터의 서버가 이기게 하기: 에디터가 넘긴 값이 사용자가 신뢰한 설정을 말없이 가린다.
+
+## t3code 보드 패널(4단계)의 동작을 정한다 (2026-12-06)
+
+결정 (사용자, 2026-12-06): t3code 포크에 보드 패널과 card 에이전트 메뉴를 만들면서 아래처럼 동작한다. 계획은 `docs/t3code-front-design.md`의 4단계를 따른다.
+
+1. **끝난 card 에이전트에게 보낸 글은 그 에이전트를 다시 깨운다.** Claude Code, Codex, 엔진의 `resume_subagent`처럼 이전 대화째로 이어 간다.
+   - card 실행 에이전트: 그 card를 다시 열고, 다음 시도가 그 에이전트의 대화를 이어 받아 보낸 글부터 시작한다. 결과는 평소처럼 검증을 거쳐 merge된다.
+   - 이미 merge된 card: 다시 열지 않고 Goal의 계획자에게 글을 넘긴다. 계획자가 고칠 일이면 새 card를 만든다.
+   - 검증·병합 에이전트: 끝난 뒤에는 보내기를 막는다. 판정을 다시 받으려면 card를 다시 연다.
+   - 실행 중인 에이전트에게 보낸 글은 다음 도구 호출 경계에서 읽힌다.
+2. **메뉴에는 보드의 에이전트를 모두 보인다.** 실행·검증·병합 에이전트에 역할을 붙이고 card 실행 에이전트를 먼저 둔다. 실행 중인 것과 끝난 것을 나눈다.
+3. **t3code의 자동 정리는 목록만 정리한다.** 활동이 없어서나 PR merge로 thread가 자동 정리되어도 Goal은 멈추지 않고 엔진 대화도 보관하지 않는다. Goal이 사용자를 기다리게 되면(판단 요청, 승인, 끝남, 실패) 그 thread를 정리에서 다시 꺼내고 알린다. 사용자가 직접 정리하거나 보관하면 "Goal도 중지됩니다"를 알린 뒤 Goal을 멈춘다(2026-12-02 결정 2).
+   - 버린 안: Goal이 도는 thread는 자동 정리에서 빼기. 목록이 정리되지 않아 쓸 수 없다.
+4. **새 판단 요청과 승인은 t3code 알림으로 보낸다.** card 진행이 thread에 쌓이지 않으므로(2026-12-02 결정 4) 사용자가 알아챌 신호가 따로 있어야 한다.
+5. **휴대폰 화면(시트)도 4단계에 넣는다.** 웹 화면 다음 순서로 한다.
+6. **보드 편집은 화면 대신 도구로 내고, 4단계 안에서 끝낸다.**
+   - 먼저 브리지에 ACP 슬래시 명령(`/board …`)을 둔다. 모델 없이 바로 고치고 다른 ACP 클라이언트에서도 된다.
+   - 이어서 엔진 MCP 창구와 그것을 설명하는 skill을 만들어 t3code의 다른 에이전트도 보드를 읽고 고치게 한다. 검증 단위는 나누되 뒤로 미루지 않는다.
+   - 대화 안에서는 지금처럼 계획자가 `edit_kanban_board`로 고친다.
+
+## 서브에이전트 목록이 보드 에이전트의 Goal과 역할을 알린다 (2026-12-06)
+
+- 계기: t3code fork에 card 에이전트 메뉴를 만든다(설계 문서 4단계, 정한 것 3). Goal의 카드 에이전트와 검증자는 Goal을 시작한 대화의 세션 subagent라서 `GET /api/sessions/:session/subagents`에 채팅의 subagent와 섞여 나온다.
+- 결정: `SubagentView`에 `board`를 더한다. 보드가 띄운 에이전트면 Goal instance, 카드 id(Goal 자체의 에이전트면 null), 역할(`card`, `card_verify`, `goal_verify`, `outcome_verify`, `goal_merge`)이고, 채팅 turn이 띄운 에이전트면 null이다. 서버가 에이전트가 마지막으로 돈 run id(`kanban:`로 시작하는지)와 보드가 붙인 이름으로 채운다(`kanban/board-run.ts`의 `boardAgentOf`).
+- 이유: 화면마다 이름 규칙을 해석하면 이름을 바꿀 때 화면이 소리 없이 틀린다. 이름 규칙은 그것을 만드는 엔진에 한 번만 둔다. 이름만 보면 채팅 모델이 `card-…`라고 이름 붙인 helper도 카드로 읽히므로 run id를 함께 본다.
+- 버린 안: 표에 역할 컬럼을 더하기. 이미 저장된 행에도 run id와 이름이 있어 migration 없이 읽을 수 있다.
+
+## 사람이 card 에이전트에게 글을 보낸다 (2026-12-06)
+
+- 계기: t3code fork의 card 에이전트 화면에서 에이전트에게 글을 보낸다(설계 문서 4단계의 4b). 사용자 결정은 위 "t3code 보드 패널(4단계)의 동작을 정한다"의 1이다. 여기에는 그것을 엔진에서 어떻게 했는지를 적는다.
+- 실행 중인 에이전트: 글을 자식 세션(`subagent-<id>`)의 대기열에 넣고, 자식 run이 채팅과 같은 `QueueDelivery` hook으로 도구 호출이 돌아온 직후에 사용자 turn으로 읽는다. 자식의 attempt가 시작할 때 받기를 열고 run이 끝나 결과를 알리기 전에 닫는다. 닫을 때 읽지 않은 글은 `failed`(`agent_ended`)가 된다. 받기 확인과 대기열 추가, 닫기와 실패 처리를 한 잠금 안에서 해서 닫힌 뒤에 들어와 영영 기다리는 글이 없다. 이 글은 사람이 쓴 것이라 자식 세션의 `user` node가 된다(전에는 자식 세션에 `user` node가 없었다).
+- 끝난 card 실행 에이전트: 카드의 사다리 `generation`을 그 에이전트의 세대(이름 `card-<카드>-g<세대>`)로 되돌리고 글을 카드 `notes`에 더한다. 다음 시도가 같은 이름의 에이전트, 곧 그 대화에서 그 글부터 이어 간다. 카드 상태별로: in_progress는 돌던 시도를 멈추고 ready, verify는 수정된 카드처럼 in_progress, blocked·human_decision은 사람이 ready로 옮긴 것처럼(새 실패 연속, 열린 판단 요청은 닫음), ready는 실패 연속과 대기만 지운다. backlog는 옮기지 않는다. 의존 카드나 보류(hold)를 건너뛰게 되기 때문이다. 그 카드는 돌 때 글을 받는다.
+- 앞선 세대로 돌아간 카드의 다음 배달은 그 세대의 가장 최근 run을 `previousRun`으로 본다(`CardAttempts.lastRun`). 가장 최근 run만 보면 다른 세대의 run이라 "앞 대화는 여기 보이지 않는다"는 안내가 붙는데, 실제로는 그 대화가 이어진다.
+- 다시 열 수 없는 카드(done, Plan에 없음, 보드가 돌지 않거나 다른 Goal): 글을 카드 id·제목과 함께 Goal 대화의 대기열에 사용자 turn으로 넣고 대화를 깨운다. 실행 중이면 다음 도구 경계나 다음 turn에, 쉬고 있으면 바로 다음 turn으로 계획자가 읽는다. orchestrator 알림이 아니라 사용자 turn으로 한 까닭: 사람이 쓴 글이라 사용자 말의 권한(보드 고치기, 기억 정정)을 가져야 하고, 알림은 새 sender를 받으려면 migration이 필요하다.
+- 끝난 검증·병합 에이전트와 채팅의 서브에이전트: 409 `agent_finished`로 거절한다.
+- 화면이 무엇이 일어났는지 말하도록 답을 `Queued`(201), `CardReopened`(202, 카드의 지금 상태), `SentToPlanner`(202)로 나눈다.
+- 실시간 대화: 자식이 단계를 저장하면 1초 뒤에 부모 세션에 새 주제 `subagent-progress`를 한 번 알리고, 그 사이의 단계는 그 한 번에 묶는다. 계획 문서는 `subagents`를 다시 쓰자고 했지만, 단계는 목록을 바꾸지 않는데 `subagents`를 받은 화면(앱의 웹 페이지 포함)은 목록 전체를 다시 읽는다. 실제 대화에서 목록은 약 860KB였다.
+- 가벼운 목록: `GET /api/sessions/:session/subagents?brief=1`은 task와 answer를 SQL에서 앞 200자만 읽는다. fork의 보드 피드가 이것을 쓴다. (2026-12-07 "서브에이전트의 상태를 본문 없이 따로 읽는다"에서 상태만 담는 endpoint로 대신했다. fork가 옮기면 지운다.)
+- 대화를 지울 때 그 서브에이전트 세션의 대기열 글도 지운다. 그러지 않으면 외래 키가 자식 세션 삭제를 막는다.
+- 버린 안: 끝난 에이전트에게 보낸 글을 자식의 대기열에 넣고 다음 attempt의 첫 단계에서 읽히기. 대기열 전달은 도구 경계에서만 하므로 첫 단계에 넣으려면 전달 규칙을 바꿔야 하고, 카드 다음 시도의 메모(`notes`)가 이미 같은 일을 한다.
+
+## 서브에이전트의 상태를 본문 없이 따로 읽는다 (2026-12-07)
+
+- 계기: 4b에서 더한 `GET /api/sessions/:session/subagents?brief=1`(task와 answer를 앞 200자로 자른 목록)을 사용자가 마음에 들어 하지 않았다. 목록의 `lastTask`·`lastAnswer`는 화면에 보이려고 둔 사본이고, 자식의 대화 전체는 chat state `subagent-<id>`에 있다. 가장 큰 Goal 대화는 에이전트가 246개이고 task와 answer를 합쳐 약 215만 자였다. 결과 검증자의 task는 평균 2만 자, 가장 긴 것이 4.4만 자다.
+- 결정(사용자, 2026-12-07): 서브에이전트(일 하나. 보드에서는 카드 실행 한 번이나 검증 한 번)의 상태만 id별로 돌려주는 endpoint를 따로 둔다. 화면은 상태를 여기서 읽는다. 엔진 앱의 "작업 중" 항목은 task 대신 짧은 이름을 보인다. 보드 에이전트는 역할과 카드 제목을, 보드 밖의 에이전트는 이름만 보인다.
+- 본문을 목록에서 빼는 이유: 목록에 본문을 둔 것은 자식의 대화를 읽을 화면이 없던 때의 대신이었다("서브에이전트 실행과 자식 승인 중계", 2026-09-15). 지금은 Work Trace의 작업 상세와 fork의 에이전트 탭이 대화를 따로 읽는다. 본문을 쓰는 화면도 거의 없었다. fork의 Card agents 블록은 본문을 보이지 않고, 엔진 앱에서는 입력창 위 "작업 중" 항목의 두 줄뿐이었다(Work Trace 상세의 "마지막 답"은 대화 기록 응답을 읽는다). 그런데 화면은 `subagents` 주제를 받을 때마다 목록 전체를 다시 읽으므로, 잘라도 에이전트 수만큼 본문이 오간다.
+- 계약: `GET /api/sessions/:session/subagents/status`는 `SubagentStatusView` 배열을 오래된 것부터 돌려준다. 항목마다 id, name, status, error, createdAt, updatedAt, board가 있다. `?id=`를 되풀이하면 그 에이전트만 담고, 세션에 없는 id는 뺀다. 없는 세션은 404 `session_not_found`다. 서버는 `subagents` 행의 task와 answer 컬럼을 읽지 않는다. 고정 경로 `status`는 대화 기록 경로 `…/subagents/:subagent`보다 먼저 맞는다(에이전트 id는 UUID다).
+- 카드 제목: 보드 에이전트의 `board`에는 서버가 Plan에서 찾은 `cardTitle`을 더한다. 카드가 대화의 지금 Goal의 것일 때만 채우고, Goal 자체의 에이전트, Plan에서 빠진 카드, 앞선 Goal의 카드는 null이다. 카드 id는 Plan이 정하므로 앞선 Goal의 카드와 겹칠 수 있다. 화면은 Plan을 따로 읽어 맞추지 않아도 된다.
+- 엔진 앱: 입력창 위의 "작업 중" 목록과 Stop이 끝낼 일이 있는지 보는 곳이 이 endpoint를 읽는다. 항목은 보드 에이전트면 역할(카드 작업, 카드 검증, 결과 검증, Goal 검증, Goal 브랜치 충돌 해결)과 그 아래 카드 제목을, 그 밖의 에이전트면 "서브에이전트 <이름>"만 보인다. 승인을 요청한 서브에이전트의 이름은 승인 대기 응답(`RelayedApprovalView.requester`)에 있어 그대로 보인다. 엔진 안에서 멈춤이 돌고 있는 자식을 찾을 때도 상태만 읽는다.
+- 남긴 것: 전체 목록 `GET …/subagents`와 `?brief=1`은 t3code fork의 보드 피드(`readBoardAgents`)가 상태 endpoint로 옮길 때까지 둔다. fork는 다른 작업(4d)이 merge된 뒤에 옮긴다. 옮긴 뒤 `brief`를 지우고, 다른 사용처가 없는 전체 목록 endpoint도 지운다. 에이전트 하나의 대화 기록 응답(`…/subagents/:subagent`)의 `subagent`는 그대로 `SubagentView`다. Work Trace 상세의 "마지막 답"이 이것을 읽는다.
+- 지움(2026-12-07): fork의 보드 피드가 상태 endpoint로 옮긴 뒤(fork 커밋 `25ad4ab628`) 전체 목록 `GET …/subagents`와 `?brief=1`을 지웠다. 엔진의 `AgentChat.subagents`와 `Subagents.list`도 함께 지웠고, 본문이 필요한 곳은 에이전트 하나씩(`Subagents.find`, 대화 기록 응답) 읽는다.
+- 버린 안: `?brief=1`을 기본으로 하기. 자른 본문도 쓰는 화면이 없고, 목록이 에이전트 수에 비례해 커지는 것은 그대로다.
+
+## 다른 기기에서 한 구독 로그인을 붙여 넣은 주소로 끝낸다 (2026-12-07)
+
+- 계기: 5단계(설정 옮기기) 계획의 엔진 추가 E1. 휴대폰이나 원격 웹에서 로그인 링크를 열면, 로그인을 마친 브라우저는 그 기기의 localhost로 돌아가므로 엔진의 콜백 수신기(OpenAI `127.0.0.1:1455`, Anthropic은 그때 정한 localhost 포트)에 닿지 않는다. t3code에는 브라우저가 끝난 주소를 붙여 넣는 칸(`acceptsCallback`)이 이미 있다.
+- 결정: `POST /api/accounts {intent: "complete", provider, callbackUrl}`을 둔다. 엔진은 주소가 `add`로 시작한 로그인의 redirect 주소(http, host, port, path)이고 state가 같은지 확인한 뒤, 수신기와 같은 코드(`redeem`)로 code를 교환해 토큰을 저장한다. 계정 게시와 선택, `auth` 알림은 수신기로 끝난 로그인과 같다. 답은 새 계정이 게시된 뒤의 계정 목록이다.
+- 수신기와 붙여넣기는 한 로그인의 접수 표시를 함께 쓴다. 먼저 접수한 쪽만 code를 교환하고, 로그인이 끝나면 수신기는 닫힌다.
+- 수신기와 다른 점: 주소가 아니거나 다른 로그인의 state를 가진 주소를 붙여 넣으면 거절만 하고 로그인은 계속 기다린다. 수신기는 state가 틀린 요청을 받으면 로그인을 끝낸다. 그 요청은 다른 페이지가 이 기기의 포트로 보낸 것일 수 있기 때문이다. 붙여넣기는 사람이 손으로 하는 일이라, 앞선 로그인의 주소를 잘못 넣었다고 처음부터 다시 하게 하지 않는다. state는 32바이트 난수(Anthropic은 PKCE verifier)이고 요청은 `SameSite`를 거치므로 여러 번 받아도 맞힐 수 없다. code 없이 error만 있는 주소는 제공자의 답이므로 수신기처럼 로그인을 끝낸다.
+- 이미 끝난 로그인: 끝난 로그인을 다음 로그인 전까지 기억해, 그 로그인의 state를 가진 주소면 409 `login_already_completed`로 답한다. 성공 답으로 하지 않은 까닭은 이번 요청이 아무것도 바꾸지 않았음을 화면이 알 수 있게 하려는 것이다. fork는 이것을 성공으로 보여도 된다. state가 다르면 `callback_state_mismatch`다.
+- 거절 code: 400 `invalid_callback_url`(주소가 아님, 그 로그인의 redirect 주소가 아님, code도 error도 없음), 400 `callback_state_mismatch`, 409 `login_not_pending`(시작한 로그인이 없거나 콜백 없이 취소되거나 시간이 지남), 409 `login_already_completed`, 502 `login_denied`(주소에 제공자의 오류가 있음. allowlist에 있는 OAuth 오류 code만 `reason`에 싣는다), 502 `account_login_failed`(code 교환이나 저장, 계정 게시 실패).
+- 붙여 넣은 주소, code, state, 토큰은 답, 오류, 로그에 남기지 않는다.
+- 남은 것: 로그인은 시작한 뒤 2분이 지나면 끝난다(수신기와 같은 시간). 다른 기기에서 로그인하고 주소를 옮겨 붙이기에는 빠듯할 수 있다. fork 화면으로 해 보고 정한다.
+
+## 보드 편집 도구가 웹 보드의 일을 모두 한다 (2026-12-07)
+
+- 계기: 위 "t3code 보드 패널(4단계)의 동작을 정한다"의 6(보드 편집은 화면 대신 도구로)에서 처음 낸 `/board`와 엔진 MCP 창구는 카드의 일곱 가지(보류, 풀기, 다시 대기열, 승인, 취소, 옮기기, 더하기)만 했다. 엔진 웹 보드에는 카드 고치기와 실행 중인 카드의 변경 요청, 다른 대화로 옮기기, Plan 닫기, 판단 답, 칸반으로 전환, 루프 다시 돌리기, 결과 다시 검증, 대상 브랜치 바꾸기, Goal 사이의 기다림, 프로젝트의 Goal 순서가 더 있었다. 웹 화면 없이 이것들에 닿을 길이 없었다.
+- 결정: 웹 보드가 하는 일을 모두 `goal-board`에 한 번씩 두고, `/board`와 MCP 창구가 같이 쓴다. 엔진 API는 바꾸지 않는다. 모두 웹 보드와 같은 요청(`BoardEdit`, `BoardIntent`, `KanbanCommand`, 판단 답, 프로젝트의 `MoveGoal`)이라 카드 열의 규칙과 변경 알림은 앱의 핸들러에 그대로 남는다.
+- `/board` 낱말: 보기(`show [카드]`, `goals`), 카드(`add`, `edit`, `criteria`, `depends`, `move`, `hold`, `release`, `requeue`, `approve`, `cancel`, `transfer`), 판단(`answer`), Plan과 보드(`close`, `start`, `restart`, `recheck`, `retarget`, `wait`, `unwait`, `order`). 도움말은 이 네 묶음으로 보인다.
+- MCP: `change_goal_board`의 `change`에 `edit`, `transfer`, `close`, `start`, `restart`, `recheck`, `retarget`, `wait`, `unwait`, `order`를 더하고, 판단 답은 도구 `answer_goal_decision`으로 따로 둔다. 판단은 묻는 것, 사실, 고를 답이 종류마다 달라 한 도구의 설명에 따로 적는 편이 모델이 덜 틀린다. `read_goal_board`는 열린 판단(`_tag` 없이 `kind`와 `facts`), 칸반 보드의 상태(`running`), 카드의 완료 조건과 계약을 더 보인다. `list_goals`는 Goal 순서(`order`)를 더 보인다.
+- 고치기는 늘 `EditCard`로 보낸다. 에이전트가 일하는 카드의 변경은 앱이 요청으로 남기므로(웹 보드의 `ChangeRequest`와 같은 결과) 도구가 카드 상태를 다시 판단하지 않는다.
+- 다른 대화의 Goal은 대화 id로 가리키고, 그 id로 시작하는 네 글자 이상의 글도 받는다(맞는 대화가 하나일 때만). t3code에서 쓰는 사람은 엔진의 대화 id를 모르므로 `/board goals`가 id 앞 여덟 글자를 보인다. 제목으로 가리키는 것은 버렸다. 제목은 겹치거나 없을 수 있다.
+- 판단 답은 그 판단이 받는 답인지 먼저 확인하고(`choice_invalid`와 고를 답), 방금 읽은 사실(`factsSeq`)에 답한다. 그사이 사실이 바뀌면 앱이 `facts_changed`로 거절한다.
+- 남긴 것: `/board`는 카드 계약의 나머지(경계, 위험, 필요한 근거, 사람 판단)를 고치지 않는다. 입력창의 낱말이 너무 늘어 MCP의 `edit`에만 두었다. 카드의 작업 폴더와 브랜치 보기, 보호 브랜치와 프로젝트 순서(설정 화면의 것)는 보드 편집이 아니라서 이번에 넣지 않았다.
+- 버린 안: 판단 답을 `change_goal_board`의 한 가지로 두기. 거절 코드와 고를 답이 카드 변경과 섞이고, 설명이 한 도구에 몰린다. `wait`·`unwait` 대신 기다릴 Goal 목록 전체를 받기. 웹 보드의 스위치처럼 하나씩 켜고 끄는 편이 사람이 쓰기 쉽고, 모델이 목록을 다시 쓰다 다른 Goal을 빠뜨리지 않는다.
+
+## Goal을 정하는 동안 파일을 바꾸는 호출은 거절한다 (2026-12-07)
+
+- 계기: t3code 화면 확인 중 `/goal`로 시작한 대화에서 Haiku가 Goal과 Plan을 저장하지 않고 바로 fork 저장소에 `docs/readme-summary-memo.md`를 썼다. 그 대화의 phase는 shaping이었다. 계획자는 shaping에서도 일반 대화의 도구를 모두 받고, 안내문으로만 카드의 일을 대신하지 말라고 했다(`plannerOwnWork`).
+- 결정(사용자, 2026-12-07): Goal을 정하는 단계에서는 파일 쓰기와 명령 실행 도구를 뺀다.
+- 방식: 도구 목록은 그대로 두고 부를 때 거절한다. 새 hook `goalShapingFence`(`workflow/shaping-fence.ts`)는 대화의 지금 phase가 shaping이면, 작업 폴더를 바꿀 수 있는 호출(`changesWorkFolder`)을 `goal_shaping`으로 거절한다. 파일 쓰기와 지우기, 밖 쓰기와 지우기, `save_code_skill`, `run_skill`, `run_code`, 서브에이전트, `delegate_to_agent`, 보기만 하는 것이 아닌 `run_command`가 여기에 든다. 반복 guard 다음, gate 앞에 두므로 거절된 호출은 검토되거나 사용자에게 묻지 않는다.
+- 목록에서 빼지 않은 까닭: phase마다 도구가 바뀌면 요청의 prompt cache가 tools부터 깨진다("도구 정의나 system prompt가 바뀐 요청은 다시 계산한다 (2026-11-08)"). 지금은 모든 phase가 같은 도구를 받아 이 문제가 없다.
+- phase는 호출할 때 읽는다. Goal을 시작하는 run은 중간에 chat에서 shaping으로 넘어가기 때문이다. 읽기 도구를 부를 때는 phase를 읽지 않는다.
+- 안내문: shaping 지침에서 계획자가 직접 할 일을 바꿨다. 파일을 바꾸는 호출은 거절되고, 사용자가 지금 요청한 작은 변경도 Plan의 카드로 넣는다고 적는다. running의 안내(git 상태, 패키지 설치, 사용자가 요청한 작은 변경은 직접 해도 된다)는 그대로다.
+- 범위: 대화의 run만 막는다. 카드 에이전트와 검증자는 서브에이전트 경로로 돌아 이 hook을 거치지 않는다. MCP 도구(프로젝트 MCP 서버, t3code가 넘긴 서버)는 built-in이 아니어서 `changesWorkFolder`가 세지 않으므로 막지 않는다.
+- 받아들인 것: shaping에서는 조사용 서브에이전트도 부를 수 없다. 서브에이전트는 파일을 쓸 수 있기 때문이다. 계획자는 직접 읽고 찾는다. `git fetch`나 `git switch`처럼 저장소 상태를 바꾸는 명령도 shaping에서는 거절된다.
+- 버린 안: shaping의 도구 목록에서 빼기(위 cache 문제). 서브에이전트는 허락하고 자식 run에 같은 울타리를 치기. 자식의 hook이 부모 대화의 phase를 읽어야 하고, 자식이 막힌 결과를 부모가 다시 해석해야 한다.
+
+## 대화를 고른 지점에서 갈라 새 대화로 잇는다 (2026-12-07)
+
+- 계기: 엔진을 t3code fork의 기본 화면으로 옮기는 작업의 엔진 기능. t3code는 스레드의 한 턴을 골라 거기까지를 새 스레드로 가르고, ACP `session/fork`를 지원하는 provider에서만 이 메뉴를 보인다. 엔진 브리지에는 `session/fork`가 없었다.
+- 결정(사용자, 2026-12-07): 고른 지점까지의 대화 메시지만 새 대화로 복사한다. 진행 중인 Goal과 카드는 가져가지 않는다. 복사한 메시지는 기억에 다시 넣지 않아서, 같은 내용이 두 번 떠오르지 않게 한다.
+- 기억: 새 표 `session_forks(session_id, source_session_id, through_seq)`가 갈래가 어느 대화의 어느 node까지를 이어받았는지 적는다. 갈래는 원본의 node 가운데 seq가 `through_seq` 이하인 것을 자기 것처럼 읽는다. 원본도 갈래이면 그 원본까지 거슬러 올라가고, 각 단계의 지점 가운데 앞선 것까지 읽는다. 이렇게 읽는 곳은 이어 가는 run이 답할 사용자 턴(`latestOfKind`), 권한 검토가 보는 최근 node(`recentOfKind`), compaction과 모델 전환이 찾는 도구 결과(`toolResultIds`)와 사용자 턴(`userMessages`), 기억 보충이 "이 대화의 것"으로 치는 매치(`carriedTexts`)다. 검색의 색인은 그대로다. node는 원본의 것 하나뿐이다.
+- 자르는 곳: 고른 메시지가 속한 run의 끝까지 복사한다. 다음 run을 시작하는 메시지(사용자의 말, 또는 orchestrator가 run을 시작한 메시지) 앞에서 자른다(`forkCut`). 도는 run에 끼어든 작업 알림은 run을 시작하지 않으므로 함께 간다. 메시지를 고르지 않으면 대화 전체를 복사한다.
+- `through_seq`: 자른 곳 뒤의 첫 사용자 턴을 기억이 기록한 node의 seq에서 1을 뺀 값이다. 그런 턴이 없으면 지금까지 기록된 마지막 seq다.
+- 함께 가는 것: 메시지(화면에 보이는 메시지도 `saveThread`가 같이 쓴다), 제목, 대화의 모델과 권한 모드, 작업 폴더(브리지는 에디터가 넘긴 cwd를 준다), 요약(끝이 복사한 메시지 안에 있을 때만), `/compact`와 모델 전환이 남긴 metadata. 두 metadata는 메시지에 묶여 있어서 그 메시지가 없는 갈래에서는 쓰이지 않는다. 가지 않는 것: Goal, Plan과 카드, 대기열, 승인, 서브에이전트, 되돌리기 지점, context usage(원본 전체를 잰 값), MCP 서버(브리지가 `session/fork`의 `mcpServers`로 다시 붙인다).
+- 외부 ACP 에이전트가 답하는 대화는 409 `external_agent_conversation`으로 거절한다. 그 대화의 기록은 그 에이전트가 가진다.
+- API: `POST /api/sessions/:session/fork {throughMessageId?, worktreePath?}`는 201 `Session`이다. 404 `session_not_found`, 404 `fork_point_missing`(그 id의 메시지가 없음), 409 `external_agent_conversation`, 422 `worktree_rejected`. 대화는 git이 폴더를 확인하도록 transaction 밖에서 만들고, 복사가 실패하면 지운다.
+- 브리지: `initialize`에서 `sessionCapabilities.fork._meta["context-agent"].forksFromTurn = true`를 알린다. prompt의 메시지마다 `session_info_update`의 `_meta["context-agent"].userMessageId`로 앱이 저장한 메시지 id를 알린다(run이 시작된 뒤, run을 조종하러 들어간 메시지, 앱이 스스로 시작한 run에 남긴 메시지). `session/fork`는 `_meta["context-agent"].throughMessageId`를 읽어 그 메시지까지 가른다.
+- 원본 삭제: 원본을 지우면 그 node도 지워지므로, 갈래는 복사한 메시지는 가진 채 그 부분의 기억을 잃는다. 원본이 다른 대화의 갈래였으면 갈래가 그 대화를 가리키도록 옮겨(지점은 둘 중 앞선 것), 그 대화가 기록한 부분은 계속 읽는다.
+- 받아들인 것: 도구 경계에서 run에 합류한 조종 메시지는 사용자의 말이라 새 run의 시작으로 센다. 그래서 그 앞 턴에서 가르면 run의 나머지 답은 복사되지 않는다. 새 사용자 메시지 없이 이어 간 run은 앞 턴의 run에 속해 앞 턴과 함께 간다. 자른 곳과 다음 사용자 턴 사이에 orchestrator가 시작한 run의 node는 메시지는 복사되지 않아도 기억으로 이어받는다. orchestrator의 메시지는 기억이 턴으로 기록하지 않아 seq를 찾을 수 없기 때문이다. 원본이 갈라진 뒤에 기록한 node는 이어받지 않는다.
+- 버린 안: 복사한 메시지를 갈래의 기억에 다시 기록하기, 원본의 node를 갈래의 session id로 복제하기. 둘 다 같은 내용이 검색에 두 번 뜬다(위 결정). 갈래를 원본 대화의 가지(branch)로 두기. 엔진의 대화는 한 줄이고, t3code도 갈래를 독립된 스레드로 다룬다.
+
+## 에디터의 로그인을 ACP 브리지가 받는다 (2026-12-07)
+
+- 계기: 5단계(설정 옮기기) 계획의 엔진 추가 E2. 브리지는 `authMethods`를 비워 두고 `authenticate`에 아무 일도 하지 않았다. 앱이 로그인하지 않았으면 `session/new`를 내부 오류로 거절해서, Zed 같은 에디터는 로그인을 내놓지 못하고 "앱에서 로그인하라"는 글만 보였다.
+- 결정(사용자, 2026-12-07, 계획의 9번 "나"): 브리지가 ACP 로그인을 받는다. `initialize`에서 구독 둘(`openai` "ChatGPT", `anthropic` "Claude")을 agent 방식으로 알린다. `authenticate`는 앱에 그 provider의 계정을 더하는 로그인을 시작하고(`POST /api/accounts {intent: "add"}`), 앱이 답한 로그인 페이지를 이 컴퓨터의 브라우저로 연 뒤, 로그인이 끝날 때까지 기다린다. 계정 이름은 `<이름> <계정 수 + 1>`이다. t3code의 provider 로그인과 같다. 이름은 앱에서 바꿀 수 있다.
+- 로그인이 필요하다는 응답: `session/new`가 앱의 현재 provider를 읽어, 구독이면 그 이름을 적은 auth-required(-32000)로 거절한다. 그래서 에디터는 로그인을 내놓는다. 다른 요청에서 앱이 `login_required`로 거절해도 auth-required로 옮긴다. OpenAI 호환 endpoint는 로그인할 것이 없으므로 앱에서 endpoint를 확인하라는 내부 오류로 둔다.
+- 이 컴퓨터의 앱만: 로그인 페이지는 브리지가 도는 컴퓨터에서 열리고, provider는 앱이 도는 컴퓨터의 localhost로 돌려보낸다. 그래서 앱 주소가 loopback일 때만 방식을 알리고, 다른 컴퓨터의 앱이면 빈 목록을 알리며 `authenticate`를 거절한다. 다른 기기의 브라우저로 하는 로그인은 t3code의 붙여넣기 칸(E1)이 맡는다.
+- 끝: 로그인이 `completed`로 끝나면 성공이다. 실패, 취소, 키체인 오류로 끝나면 그 까닭을 답한다. 150초 안에 끝나지 않으면 멈췄다고 답한다. 앱의 로그인은 2분이 지나면 스스로 끝난다. 실패로 끝난 뒤에는 앱의 로그인을 취소해, 앱이 브라우저를 기다리지 않게 한다.
+- 브라우저 열기: 실행 파일이 페이지를 열던 `openInBrowser`를 `memory-agent/open-in-browser`로 옮겨 둘이 함께 쓴다. Windows는 `cmd /c start` 대신 `rundll32 url.dll,FileProtocolHandler`를 쓴다. cmd는 URL을 `&`에서 자르는데, 로그인 URL에는 `&`가 여럿 있다.
+- t3code fork: fork의 ACP 런타임은 auth-required를 받으면 알려진 첫 agent 방식으로 `authenticate`를 스스로 부른다. 그러면 사용자가 고르지 않은 ChatGPT 로그인 페이지가 열린다. context-agent 런타임은 이 자동 호출을 끄고(`authenticateOnAuthRequired: false`), 로그인은 Settings → Providers의 context-agent 로그인이 맡는다.
+- 받아들인 것: 현재 provider가 Claude인데 ChatGPT에 로그인하면 `authenticate`는 성공하지만 `session/new`는 다시 Claude를 적어 거절한다. 로그인을 끝낸 뒤 앱의 모델을 바꾸는 일까지 브리지가 하지는 않는다.
+
+## t3code의 skill 목록과 끄기를 엔진 skill에 잇는다 (2026-12-07)
+
+- 계기: 5단계(설정 옮기기)에서 엔진에만 있던 skill 설정. t3code는 provider마다 skill 목록을 composer의 `$` 메뉴와 설정의 도구 화면에 보인다. 사용자가 skill을 끄면(프로젝트, 전역, 스레드 설정의 `disabledSkills`) 다음 provider 세션부터 그 skill을 쓰지 않게 한다. context-agent provider는 목록을 내놓지 않았고, 끈 skill도 엔진에 닿지 않았다.
+- 결정(사용자, 2026-12-07, "t3에 이미 기능있거나 정책있으면 그거 우선"): 목록을 보이고, 고르고, 끄는 일은 t3code의 것을 그대로 쓴다. 엔진은 목록을 내주고, 고른 skill을 읽고, 끈 skill을 뺀다.
+- 목록: 앱 API `GET /api/projects/skills?folder=<폴더>`가 폴더의 skill 카탈로그를 돌려준다. t3code가 provider의 작업 폴더마다 목록을 묻기 때문에(`snapshotForCwd`) 프로젝트 id가 아니라 폴더로 묻는다. 폴더에 등록된 프로젝트가 있으면(root가 그 폴더이거나, 폴더가 worktree인 저장소의 root) 그 프로젝트의 카탈로그를 그 폴더에 커밋된 skill 폴더로 만든다. 없으면 builtin, 사용자, 그 폴더에 커밋된 skill이다. 대화가 저장한 후보는 대화마다 다르므로 이 목록에 없다.
+- 고르기: t3code의 `$` 메뉴는 고른 skill을 글에 `$<이름>`으로 넣는다. 브리지는 명령이 아닌 prompt에 `$`가 있으면 대화의 run이 보는 skill 목록(`GET /api/sessions/:id/skills`)에서 글이 부른 skill을 찾아, skill마다 "read_skill로 읽고 그 지침을 따르라"는 줄을 글 앞에 붙인다. 앱 페이지의 `/skill`이 보내는 것과 같은 모양이고, 그 줄도 사용자 말로 저장된다. 이름은 긴 것부터 맞추고, 이름 뒤에 이름의 글자가 이어지면 그 이름이 아니다. `$HOME` 같은 글은 그대로 간다.
+- 끄기: 대화마다 끈 skill 이름을 `sessions.disabled_skills`(JSON 배열)에 둔다. 브리지는 `session/new`, `session/load`, `session/fork`의 `_meta["context-agent"].disabledSkills`를 매번 통째로 넘긴다(`POST /api/sessions/:id/disabled-skills`). t3code는 provider 세션을 열 때 끈 skill을 정하므로, 다시 열 때마다 새 목록이 온다. 끈 skill은 그 대화의 run(서브에이전트와 그 대화 Goal의 카드 포함)이 `find_skill`, `read_skill`, `run_skill` 모두에서 보지 못한다. 이름은 t3code처럼 대소문자를 가리지 않는다. 설정 화면의 목록과 다른 대화는 끄기를 보지 않는다.
+- 받아들인 것: 대화를 연 뒤 t3code에서 끈 skill은 다음에 그 대화를 열 때 적용된다. t3code의 다른 provider와 같다. 끈 skill을 `$`로 부르면 읽기 줄이 붙지 않고 글만 간다.
+- 버린 안: 끄기를 프로젝트 설정으로 저장하기. t3code는 스레드마다 다른 목록을 줄 수 있고, 엔진 대화가 t3code 스레드 하나에 맞는다. 고른 skill을 시스템 프롬프트에 넣기. 엔진은 skill을 도구로만 모델에 보이고(목록을 프롬프트에 싣지 않는다), `/skill`과 같은 길을 쓰면 새 규칙이 필요 없다.
+
+## t3code에서 `/image`로 이미지를 만든다 (2026-12-07)
+
+- 계기: 엔진 웹 작성창에만 있던 이미지 생성. t3code의 context-agent 스레드에는 이미지를 만들 길이 없었다.
+- 결정(사용자, 2026-12-07, "t3code에서 쓸 수 있게 만들기 + 직관성 맞추기"): 브리지가 `/image <설명>` 명령으로 그 메시지를 이미지 요청으로 넘긴다. 유료 실행 전 확인은 t3code의 승인 카드로 받는다. 설정 둘("이미지 생성 사용", "Claude에서 이미지 생성")은 t3code 설정의 도구 페이지에 둔다.
+- 흐름: 브리지는 `이미지 생성` 도구 호출(kind `other`)을 알리고 같은 호출로 유료 실행을 묻는다. 허용하면 `POST /api/sessions/:id/images`를 `approved: true`로 부른다. 웹 작성창이 생성 모드를 고른 것으로 유료 동의를 삼는 자리를 이 물음이 맡는다. Claude 대화처럼 이미지 공급자가 다르면 앱이 `cross_provider` 승인을 요구하고, 브리지가 웹의 대화상자와 같은 세 답(이번만 허용, 항상 허용, 취소)으로 한 번 더 묻는다. "항상 허용"은 동의를 `always`로 저장한다. 앱은 지금처럼 프롬프트, `generate_image` 호출, 결과를 대화에 적는다.
+- 보이기: t3code가 Codex의 이미지 생성을 보이는 방식을 따른다. 작업 줄에 도구 호출이 남고, 답에 저장된 파일을 `![](<절대 경로>)`로 붙인다. t3code는 이 기계의 이미지 파일을 자산 URL로 바꿔 대화 안에 그린다. 그래서 앱의 `GeneratedImage`에 저장 파일의 절대 경로 `file`을 더했다. 도구 출력에 이미지 바이트를 넣으면 t3code는 작업 줄을 펼쳐야만 보이므로 쓰지 않는다.
+- 승인 카드의 단추: t3code의 기본 단추는 "Always allow this session"이고 브리지의 `allow_always`(동의를 계속 저장)와 뜻이 다르다. 그래서 포크의 context-agent flavor가 브리지가 보낸 선택지 이름으로 단추를 쓴다(Kiro, Antigravity가 쓰는 `approvalOptions`). 다른 승인도 브리지의 "이번 한 번 허용", "거부"로 보인다.
+- 받아들인 것: 앱이 다른 기계에 있으면(`CONTEXT_AGENT_URL`) 답의 그림은 보이지 않고 작업 줄의 `savedPath`만 남는다. Claude 대화에서 처음 만들 때는 유료와 공급자 두 번을 묻는다. 두 물음은 동의하는 대상이 다르다. 명령 목록은 설정과 상관없이 늘 `image`를 내놓고, 꺼져 있으면 거절이 켜는 곳을 말한다.
+- 버린 안: 답에 data URI로 이미지를 싣기. t3code 대화 기록에 수 MB의 글이 남는다. 앱의 첨부 URL을 싣기. 브라우저가 앱에 직접 닿아야 하고, 첨부 경로는 다른 사이트의 삽입을 거절한다(`Sec-Fetch-Site: cross-site`).

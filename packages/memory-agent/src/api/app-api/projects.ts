@@ -4,7 +4,12 @@ import { WaitingApproval } from "../../approvals/waiting-approvals.ts";
 import { AgentScope, ExternalAgentsOverview } from "../../external-agents/contracts.ts";
 import { DecisionInboxItem, ProtectedBranches } from "../../kanban/contracts.ts";
 import { McpOverview, McpScope, McpToolHint } from "../../mcp/contracts.ts";
-import { FolderPick, ListedProject, PermissionMode, Project } from "../../projects/contracts.ts";
+import {
+  FolderPick,
+  ListedProject,
+  Project,
+  ProjectPermissionMode,
+} from "../../projects/contracts.ts";
 import { SkillCatalog } from "../../skills/contracts.ts";
 import { ProjectBoard } from "../../workflow/contracts.ts";
 import { appRefusalFields, refusalWith, SameSite } from "../refusal.ts";
@@ -14,7 +19,7 @@ const appRefusal = refusalWith(appRefusalFields);
 /** A project's settings; one left out stays as it is. */
 export const ProjectSettings = Schema.Struct({
   crossRecallExcluded: Schema.optional(Schema.Boolean),
-  permissionMode: Schema.optional(PermissionMode),
+  permissionMode: Schema.optional(ProjectPermissionMode),
   hidden: Schema.optional(Schema.Boolean),
 });
 export type ProjectSettings = typeof ProjectSettings.Type;
@@ -200,6 +205,16 @@ export class ProjectsGroup extends HttpApiGroup.make("projects")
       params: project,
       success: SkillCatalog,
       error: UnknownProject,
+    }),
+    /**
+     * The skills a conversation started in `folder` would offer, as an editor's skill menu lists
+     * them before it starts one: those of the project registered at the folder, or at the
+     * repository whose worktree it is, with the folder's own committed skill folders. A folder no
+     * project is registered for lists the built-in skills, the user's and its own.
+     */
+    HttpApiEndpoint.get("folderSkills", "/api/projects/skills", {
+      query: { folder: Schema.NonEmptyString },
+      success: SkillCatalog,
     }),
     HttpApiEndpoint.get("kanban", "/api/projects/:project/kanban", {
       params: project,

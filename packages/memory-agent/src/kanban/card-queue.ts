@@ -182,16 +182,21 @@ const deliver = Effect.fnUntraced(function* (payload: CardRunPayload) {
   if ((yield* workflows.goalInstanceId(payload.sessionId)) !== payload.goalInstanceId)
     return CardAttemptOutcome.cases.Superseded.make({});
   const goal = yield* attempts.goal(payload.goalInstanceId);
-  const card = (yield* workflows.get(payload.sessionId)).plan?.steps.find(
-    (step) => step.id === payload.cardId,
-  );
-  if (Option.isNone(goal) || !goal.value.active || card?.status !== "in_progress")
+  const state = yield* workflows.get(payload.sessionId);
+  const card = state.plan?.steps.find((step) => step.id === payload.cardId);
+  // A paused Goal starts no card's agent; its card is assigned again once the Goal resumes.
+  if (
+    Option.isNone(goal) ||
+    !goal.value.active ||
+    card?.status !== "in_progress" ||
+    state.goal?.status === "paused"
+  )
     return CardAttemptOutcome.cases.Stopped.make({ cardStatus: card?.status ?? null });
   const delivery = yield* attempts.startDelivery(key);
   const continuation = yield* attempts.hasRuns(payload.goalInstanceId, payload.cardId);
   const { generation } = yield* attempts.ladder(payload.goalInstanceId, payload.cardId);
   const previousRun = Option.map(
-    yield* attempts.lastRun(payload.goalInstanceId, payload.cardId),
+    yield* attempts.lastRun(payload.goalInstanceId, payload.cardId, generation),
     ({ runId, attemptNo, generation: ran }) => ({
       runId,
       redelivered: attemptNo === payload.attemptNo,
@@ -241,8 +246,8 @@ const deliver = Effect.fnUntraced(function* (payload: CardRunPayload) {
           ),
         onSuccess: Match.valueTags({
           Failed: ({ failure }) => Effect.succeed(failedWith(failure)),
-          // The card's agent cannot write the repository's git metadata from its sandbox; the owner
-          // commits its work to the card branch.
+          // The card's agent may not change git state (a command of its that would is refused);
+          // the owner commits its work to the card branch.
           Finished: ({ report }) =>
             Effect.map(
               workspace.commitWork(cardRef, `${card.title}\n\nattempt ${payload.attemptNo}`),

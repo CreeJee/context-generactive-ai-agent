@@ -136,3 +136,40 @@ export const McpOverview = Schema.Struct({
   servers: Schema.Array(McpServerView),
 });
 export type McpOverview = typeof McpOverview.Type;
+
+const NamedValue = Schema.Struct({ name: Schema.String, value: Schema.String });
+
+/**
+ * One server as ACP sends it: its environment and headers are lists of name and value. `own` marks
+ * the editor's own server, whose tools the editor authorizes, as the client named it at initialize.
+ */
+export const EditorMcpServer = Schema.TaggedUnion({
+  /** A server the app starts itself, in the folder the conversation works in. */
+  stdio: {
+    name: Schema.String,
+    command: Schema.String,
+    args: Schema.Array(Schema.String),
+    env: Schema.Array(NamedValue),
+    own: Schema.optionalKey(Schema.Boolean),
+  },
+  /** A server already running somewhere, reached over Streamable HTTP with these headers. */
+  http: {
+    name: Schema.String,
+    url: Schema.String,
+    headers: Schema.Array(NamedValue),
+    own: Schema.optionalKey(Schema.Boolean),
+  },
+});
+export type EditorMcpServer = typeof EditorMcpServer.Type;
+
+/** What may be shown of an editor's server: never its command, URL, environment or headers. */
+export const EditorMcpServerView = Schema.Struct({
+  name: Schema.String,
+  transport: Schema.Literals(["stdio", "http"]),
+});
+export type EditorMcpServerView = typeof EditorMcpServerView.Type;
+
+export const editorServerView = (server: EditorMcpServer): EditorMcpServerView => ({
+  name: server.name,
+  transport: server._tag,
+});

@@ -35,6 +35,7 @@
   - [`attachments`](./attachments/README.md) — 이미지 첨부 저장과 모델용 변환
   - [`chat-state`](./chat-state/README.md) — 채팅 상태 준비와 화면 메시지 페이지
   - [`chat-store`](./chat-store/README.md) — 저장 채팅 행 스키마
+  - [`checkpoints`](./checkpoints/README.md) — 작업 폴더의 되돌리기 지점(git 숨은 ref)
   - [`code`](./code/README.md) — QuickJS 코드 샌드박스
   - [`concurrency`](./concurrency/README.md) — 키 단위 직렬화 유틸리티
   - [`config`](./config/README.md) — 전역 설정, 저장 루트, 비밀 저장소
@@ -42,6 +43,7 @@
   - [`events`](./events/README.md) — 앱 변경 이벤트 버스(SSE)
   - [`external-agents`](./external-agents/README.md) — 외부 ACP 에이전트 클라이언트
   - [`files`](./files/README.md) — 호스트 파일 접근 계층
+  - [`generation`](./generation/README.md) — 에디터의 글 생성용 단발 모델 호출
   - [`imports`](./imports/README.md) — 다른 에이전트 transcript 가져오기
   - [`improve`](./improve/README.md) — 프로젝트 개선 항목 스캔
   - [`kagi`](./kagi/README.md) — Kagi Search/Extract API 서비스

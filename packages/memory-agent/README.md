@@ -17,6 +17,8 @@ src/
   skills/       기본(이 패키지의 skills/)·~/.agents/skills·<project>/.agents/skills의 SKILL.md 목록과 읽기
   subagents/    run_subagent(일회성·이름 있는 helper): 자식 chat 실행, 병렬 시작, 승인 중계, 기록
   acp/          ACP 에이전트 다리(에디터 ↔ 실행 중인 앱 HTTP API)
+  goal-board/   앱 페이지 밖에서 Goal 보드를 읽고 고치는 한 벌의 구현(ACP `/board`, MCP 창구)
+  engine-mcp/   다른 에이전트용 로컬 MCP 창구(`/mcp`)의 도구, 인증, 토큰, 그 도구의 skill
   external-agents/  외부 ACP 에이전트(Codex 등) 설정·신뢰·연결·재연결 정책
   approvals/    run을 멈추지 못하는 승인 요청 중계(서브에이전트·외부 에이전트)
   runtime/      실행 시점 자원: 네이티브·임베딩 패키지를 require로 불러올 위치(실행 파일이 푼 폴더 또는 이 패키지)
@@ -80,20 +82,20 @@ Claude Code(`~/.claude/projects/**/*.jsonl`)와 Codex CLI(`~/.codex/sessions/**/
 
 ## 도구와 권한
 
-| 도구                                                             | 승인 | 비고                                                                        |
-| ---------------------------------------------------------------- | ---- | --------------------------------------------------------------------------- |
-| `find_memory`, `read_evidence`, `trace_evidence`                 | 없음 | 보이지 않는 프로젝트의 노드는 숨김                                          |
-| `list_files`, `search_files`, `read_file`                        | 없음 | 프로젝트 상대 경로, Git 프로젝트는 ignore 반영                              |
-| `write_file`, `edit_file`, `delete_file`                         | 없음 | 읽을 때 받은 sha256이 같을 때만 변경                                        |
-| `list_outside_files`, `read_outside_file`, `search_outside_file` | 없음 | 프로젝트 밖 절대 경로, 읽기 전용                                            |
-| `save_code_skill`, `write_outside_file`, `delete_outside_file`   | 필요 | 권한 모드에 따라 승인                                                       |
-| `run_skill`                                                      | 없음 | 승인된 프로그램만. ts는 코드 샌드박스에서, sh는 샌드박스·승인 호스트 안에서 |
-| `run_code`                                                       | 없음 | 모델이 쓴 TS 프로그램. 묻는 도구의 이름을 적으면 코드를 먼저 승인·검토      |
-| `kagi_search`, `kagi_extract`                                    | 없음 | Kagi 키 등록 후 켰을 때만 보임, 호출마다 과금                               |
-| `mcp_<서버>__<도구>`                                             | 필요 | 신뢰한 MCP 서버의 도구, 호출마다 게이트                                     |
-| `read_skill`                                                     | 없음 | skill이 있을 때만, 본문은 지침이지 권한 아님                                |
-| `run_subagent`                                                   | 없음 | 자식의 승인 필요 호출은 페이지에서 따로 승인                                |
-| `delegate_to_agent`                                              | 필요 | 신뢰한 외부 ACP 에이전트에 작업 위임                                        |
+| 도구                                                             | 승인 | 비고                                                                   |
+| ---------------------------------------------------------------- | ---- | ---------------------------------------------------------------------- |
+| `find_memory`, `read_evidence`, `trace_evidence`                 | 없음 | 보이지 않는 프로젝트의 노드는 숨김                                     |
+| `list_files`, `search_files`, `read_file`                        | 없음 | 프로젝트 상대 경로, Git 프로젝트는 ignore 반영                         |
+| `write_file`, `edit_file`, `delete_file`                         | 없음 | 읽을 때 받은 sha256이 같을 때만 변경                                   |
+| `list_outside_files`, `read_outside_file`, `search_outside_file` | 없음 | 프로젝트 밖 절대 경로, 읽기 전용                                       |
+| `save_code_skill`, `write_outside_file`, `delete_outside_file`   | 필요 | 권한 모드에 따라 승인                                                  |
+| `run_skill`                                                      | 없음 | 승인된 프로그램만. ts는 코드 샌드박스에서, sh는 사용자 권한으로 실행   |
+| `run_code`                                                       | 없음 | 모델이 쓴 TS 프로그램. 묻는 도구의 이름을 적으면 코드를 먼저 승인·검토 |
+| `kagi_search`, `kagi_extract`                                    | 없음 | Kagi 키 등록 후 켰을 때만 보임, 호출마다 과금                          |
+| `mcp_<서버>__<도구>`                                             | 필요 | 신뢰한 MCP 서버나 에디터가 대화에 붙인 서버의 도구, 호출마다 게이트    |
+| `read_skill`                                                     | 없음 | skill이 있을 때만, 본문은 지침이지 권한 아님                           |
+| `run_subagent`                                                   | 없음 | 자식의 승인 필요 호출은 페이지에서 따로 승인                           |
+| `delegate_to_agent`                                              | 필요 | 신뢰한 외부 ACP 에이전트에 작업 위임                                   |
 
 권한 모드는 프로젝트마다 고릅니다.
 
@@ -106,7 +108,7 @@ Claude Code(`~/.claude/projects/**/*.jsonl`)와 Codex CLI(`~/.codex/sessions/**/
   - 판정과 사용자 답은 `permission_reviews`에 쌓이고, tool result 노드 `detail.permission`에 근거로 남습니다.
 
 MCP 도구는 실행 중에 생기므로 브라우저가 정의를 모릅니다. 그래서 `ask` 모드에서도 `PermissionGate`(decider `user`)가 호출마다 `permission-review` interrupt로 묻고, `auto` 모드에서는 내장 승인 도구와 함께 분류 모델이 판정합니다.
-`McpServers`는 `<storage>/mcp.json`과 `<project>/.mcp.json`을 읽고, 사용자가 신뢰한 설정(fingerprint)만 시작합니다. 테스트는 `tests/mcp.test.ts`(가짜 stdio MCP 서버 `tests/support/fake-mcp-server.ts`).
+`McpServers`는 `<storage>/mcp.json`과 `<project>/.mcp.json`을 읽고, 사용자가 신뢰한 설정(fingerprint)만 시작합니다. 에디터가 ACP로 대화를 열 때 넘긴 서버는 신뢰 확인 없이 그 대화에만 붙이고 메모리에만 둡니다(`EditorMcpServers`). 테스트는 `tests/mcp.test.ts`(가짜 stdio MCP 서버 `tests/support/fake-mcp-server.ts`).
 
 `Subagents`는 자식을 부모와 같은 모델, 도구(서브에이전트 도구 제외)로 실행합니다. 자식의 승인 필요 호출은 부모 run을 멈추지 않고 `onBeforeToolCall`에서 기다리며, 페이지가 `AgentChat.approvals`/`answerApproval`(`RelayedApprovals`)로 보고 답합니다. 테스트는 `tests/subagents.test.ts`.
 
@@ -171,6 +173,18 @@ Zed 예시(`settings.json`):
 - 에디터에서 연 폴더가 앱에 등록된 프로젝트여야 합니다.
 - 대화는 앱의 대화 목록에도 보이고, 기억, 승인, 취소가 앱과 같습니다. 승인은 에디터의 권한 질문으로 뜹니다.
 - 테스트는 `tests/acp-agent.test.ts`(SDK 클라이언트 ↔ 다리 ↔ 앱 핸들러를 한 프로세스에서 연결).
+- 입력창에서 `/board`를 보내면 대화의 Goal 보드를 모델 없이 보고 고칩니다. 엔진 웹 보드가 하는 일을 모두 합니다: 보기(`show`, `goals`), 카드(`add`, `edit`, `criteria`, `depends`, `move`, `hold`, `release`, `requeue`, `approve`, `cancel`, `transfer`), 판단(`answer`), Plan과 보드(`close`, `start`, `restart`, `recheck`, `retarget`, `wait`, `unwait`, `order`). `/board`만 보내면 쓰는 법이 나옵니다.
+
+## 다른 에이전트에서 쓰기 (MCP)
+
+앱은 Goal, 보드, 기억을 로컬 MCP 서버로도 내놓습니다. t3code의 Claude·Codex thread나 Claude Code 같은 MCP 클라이언트가 보드를 읽고 고칩니다. 도구는 `list_goals`, `read_goal_board`, `change_goal_board`, `answer_goal_decision`, `find_memory`입니다(`src/engine-mcp/README.md`).
+
+- 주소: `http://127.0.0.1:<앱 포트>/mcp`(기본 5173), streamable HTTP
+- 인증: 헤더 `Authorization: Bearer <토큰>`. 토큰은 앱이 시작할 때 저장소 폴더에 만드는 `mcp-token` 파일(기본 `~/.context-generactive-agent/mcp-token`, 소유자만 읽기)에 있습니다. loopback이 아닌 Host와 다른 사이트의 Origin은 거절합니다.
+- t3code: Settings의 MCP 서버에 이름 `context-agent`, 종류 HTTP, URL은 위 주소, 헤더 `Authorization`에 `Bearer <토큰>`을 넣고 민감한 값으로 표시합니다. 토큰을 셸 환경 변수(예: `CONTEXT_AGENT_MCP_TOKEN`)로 두었다면 값에 `Bearer ${CONTEXT_AGENT_MCP_TOKEN}`을 써도 됩니다(t3code가 세션을 열 때 채웁니다). context-agent thread에는 붙지 않습니다(브리지가 HTTP MCP를 받는다고 알리지 않으므로 t3code가 빼고, 그 대화는 보드를 이미 자기 도구로 다룹니다).
+- Claude Code: `claude mcp add --transport http context-agent http://127.0.0.1:5173/mcp --header "Authorization: Bearer $(cat ~/.context-generactive-agent/mcp-token)"`
+- skill: `src/engine-mcp/skills/context-agent-goals`를 에이전트의 skill 폴더에 링크합니다. Claude는 `ln -s "$PWD/packages/memory-agent/src/engine-mcp/skills/context-agent-goals" ~/.claude/skills/`, Codex는 같은 폴더를 `~/.codex/skills/`에 링크합니다. 앱 자신의 대화가 읽는 `~/.agents/skills`에는 넣지 않습니다(앱의 대화는 보드를 자기 도구로 다룹니다).
+- 토큰을 바꾸려면 파일을 지우고 앱을 다시 켭니다. 등록한 곳의 값도 바꿔야 합니다.
 
 ## 터미널에서 기억 읽기 (CLI)
 
@@ -264,6 +278,24 @@ context-agent memory compact
 - DB가 없으면 `storage_not_found`입니다. 연 DB는 앱처럼 마이그레이션합니다.
 
 구현은 `src/cli/compact.ts`, 테스트는 `tests/cli/compact.test.ts`입니다.
+
+## 작업 폴더 되돌리기 (CLI checkpoints)
+
+채팅 run은 프로젝트 폴더를 바꿀 수 있는 첫 도구 호출 직전에 되돌리기 지점을 찍습니다(`src/checkpoints/README.md`). 지점은 프로젝트의 git 저장소에 숨은 ref로 남고, CLI로 보고 되돌립니다.
+
+```sh
+context-agent memory checkpoints list <sessionId>
+context-agent memory checkpoints restore <sessionId> <key>
+```
+
+- 저장소 폴더를 읽기 전용으로 엽니다. 잠금을 잡지 않으므로 앱이 떠 있어도 됩니다.
+- `list`는 stdout에 JSON 한 줄을 냅니다: `{"sessionId":…,"root":…,"checkpoints":[{"key":…,"takenAt":…,"head":…}]}`. 새것부터 나오고, `key`는 찍은 run의 id, `head`는 그때의 git HEAD입니다.
+- `restore`는 지점에 없는 파일을 지우고, 지점과 다르거나 없어진 파일을 되살립니다. git이 무시하는 파일, HEAD, 브랜치, index는 그대로 둡니다. 결과는 `{"restored":…,"removed":…,"headThen":…,"headNow":…,"undoKey":…}`입니다. `headThen`과 `headNow`가 다르면 그 사이에 commit이나 checkout이 있었습니다.
+- `restore`는 먼저 지금 상태를 `before-restore-…` key로 찍습니다. 그 key가 결과의 `undoKey`이고, 이 key로 다시 `restore`하면 되돌리기 전 상태가 됩니다.
+- 거절은 stderr에 JSON 한 줄과 exit 2로 알립니다. `session_not_found`는 그 id의 대화가 없는 경우, `run_in_progress`는 그 대화의 run이 도는 중인 경우, `checkpoint_not_found`는 그 key의 지점이 없는 경우, `undo_not_taken`은 지금 상태를 찍지 못해 되돌리지 않은 경우, `restore_failed`는 되돌리는 중에 실패한 경우입니다. 앞의 넷은 파일을 바꾸지 않습니다.
+- run이 도는지는 DB의 run 기록으로 봅니다. 앱이 비정상 종료해 `running`으로 남은 run은 앱을 다시 켜면 정리됩니다.
+
+구현은 `src/cli/checkpoints.ts`와 `src/checkpoints/work-checkpoints.ts`, 테스트는 `tests/cli/checkpoints.test.ts`와 `tests/checkpoints/`입니다.
 
 ## 외부 에이전트 부르기 (ACP 클라이언트)
 

@@ -13,7 +13,10 @@ import type { KanbanMode } from "./card-attempts.ts";
  */
 
 export interface GoalRef {
-  /** The project folder the Goal runs for; it may be below the repository top. */
+  /**
+   * The folder the Goal runs for: its conversation's folder, which is the project's folder or its
+   * place in a linked worktree of the repository. It may be below the checkout's top.
+   */
   readonly projectRoot: string;
   readonly goalInstanceId: string;
 }
@@ -141,7 +144,7 @@ export const GoalRetarget = Data.taggedEnum<GoalRetarget>();
  * The project as a card's tools see it: rooted at the card worktree, with what the worktree denies
  * fenced off from the outside tools. Credential and storage-root refusals are unchanged; this only
  * narrows. The user's project folder stays known, so an absolute path into it is read at the same
- * place in the worktree.
+ * place in the worktree. The fence marks the run as one the board started.
  */
 export const cardToolProject: {
   (worktree: CardWorktree): <P extends { readonly root: string }>(project: P) => Fenced<P>;
@@ -151,7 +154,7 @@ export const cardToolProject: {
   <P extends { readonly root: string }>(project: P, worktree: CardWorktree): Fenced<P> => ({
     ...project,
     root: worktree.toolRoot,
-    toolFence: { deniedRoots: worktree.deniedRoots, userRoot: project.root },
+    toolFence: { deniedRoots: worktree.deniedRoots, userRoot: project.root, boardRun: true },
   }),
 );
 
@@ -294,6 +297,12 @@ export interface CardWorktreesApi extends CardWorkspace {
    * and current branch stay as they are. `SequentialRequired` where no worktree can exist.
    */
   readonly prepareGoal: (goal: GoalRef) => Effect.Effect<void, CardWorktreeFailed>;
+  /**
+   * One string for the repository `projectRoot` is a checkout of: the same for its main checkout
+   * and every linked worktree, so Goals started in different checkouts of one repository are told
+   * to be in the same one. The folder itself where git cannot say.
+   */
+  readonly repositoryKey: (projectRoot: string) => Effect.Effect<string>;
   /** The branch checked out in the project now; none on a detached HEAD. */
   readonly currentBranch: (
     projectRoot: string,
@@ -383,6 +392,25 @@ export interface TrackedChange {
 export class CardWorktrees extends Context.Service<CardWorktrees, CardWorktreesApi>()(
   "memory-agent/kanban/worktree/CardWorktrees",
 ) {}
+
+/**
+ * The Goals among `others` that run in the repository `goal` runs in, whichever of its checkouts
+ * each started in: the main one or a linked worktree.
+ */
+export const goalsInRepositoryOf = Effect.fnUntraced(function* <
+  G extends Pick<GoalRef, "projectRoot">,
+>(
+  worktrees: Pick<CardWorktreesApi, "repositoryKey">,
+  goal: Pick<GoalRef, "projectRoot">,
+  others: ReadonlyArray<G>,
+) {
+  const repository = yield* worktrees.repositoryKey(goal.projectRoot);
+  return yield* Effect.filter(others, (other) =>
+    other.projectRoot === goal.projectRoot
+      ? Effect.succeed(true)
+      : Effect.map(worktrees.repositoryKey(other.projectRoot), (key) => key === repository),
+  );
+});
 
 const projectItself = (card: CardRef): CardWorktree => ({
   toolRoot: card.projectRoot,

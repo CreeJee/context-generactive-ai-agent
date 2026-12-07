@@ -49,6 +49,7 @@ import {
   type GoalMergeConflict,
   GoalMergeResolution,
   type GoalRef,
+  goalsInRepositoryOf,
 } from "./worktree.ts";
 import { BoardHealth } from "./board-health.ts";
 import { LoopStep } from "../runtime/loop-health.ts";
@@ -58,7 +59,7 @@ import { LoopStep } from "../runtime/loop-health.ts";
  * "프로젝트 스케줄러"). A Goal whose cards are all done and whose outcomes the verifier judged all
  * met takes the user's branch in, passes the
  * Goal-level check, and then moves the user's branch to the Goal branch. Merges into one branch
- * run one at a time, by the owner and outside any sandbox. A conflict with the user's branch is
+ * run one at a time, by the owner. A conflict with the user's branch is
  * resolved by an agent on the Goal branch and checked again; protected branches, and conflicts the
  * agent leaves, go to a person. A checkout with uncommitted changes is waited for, never overwritten.
  *
@@ -354,11 +355,13 @@ const make = Effect.gen(function* () {
 
   /** Tells the project's other Goals with the same target that it moved, and wakes them. */
   const announceMerge = Effect.fnUntraced(function* (goal: KanbanGoal, target: string) {
-    const others = (yield* attempts.activeGoals).filter(
-      (other) =>
-        other.goalInstanceId !== goal.goalInstanceId &&
-        other.projectRoot === goal.projectRoot &&
-        other.mode === "worktree",
+    // Every Goal of the repository, whichever checkout it started in, merges into its branches.
+    const others = yield* goalsInRepositoryOf(
+      worktrees,
+      goal,
+      (yield* attempts.activeGoals).filter(
+        (other) => other.goalInstanceId !== goal.goalInstanceId && other.mode === "worktree",
+      ),
     );
     yield* Effect.forEach(
       others,
@@ -672,15 +675,19 @@ const make = Effect.gen(function* () {
     FiberMap.run(
       running,
       `${name}:${goal.goalInstanceId}`,
-      serially(
-        `target:${goal.projectRoot}:${target ?? ""}`,
+      // The target's lock is per repository: Goals started in different checkouts of one
+      // repository merge into the same branch one at a time.
+      Effect.flatMap(worktrees.repositoryKey(goal.projectRoot), (repository) =>
         serially(
-          `goal:${goal.goalInstanceId}`,
-          Effect.gen(function* () {
-            const before = yield* schedules.get(goal.goalInstanceId);
-            yield* work;
-            return !sameSchedule(before, yield* schedules.get(goal.goalInstanceId));
-          }),
+          `target:${repository}:${target ?? ""}`,
+          serially(
+            `goal:${goal.goalInstanceId}`,
+            Effect.gen(function* () {
+              const before = yield* schedules.get(goal.goalInstanceId);
+              yield* work;
+              return !sameSchedule(before, yield* schedules.get(goal.goalInstanceId));
+            }),
+          ),
         ),
       ).pipe(
         // The stored merge state stays. A failure is retried; one that outlasts the retries stops

@@ -1,11 +1,12 @@
 import { Effect, Stream } from "effect";
+import type { ImagePart } from "../chat-store/schema.ts";
 import type { AgentModelRuntime, ModelSelection } from "../providers/contracts.ts";
 import { toPrompt } from "./prompt.ts";
 
 /**
  * The app's single model calls on Effect AI (docs/effect-ai-migration.md step 7): permission
- * review, report diagnosis, interpretation and turn summaries ask one question under one system
- * prompt, with no tools and no history.
+ * review, report diagnosis, interpretation, turn summaries and structured generation ask one
+ * question under one system prompt, with no tools and no history.
  */
 export interface SingleCall {
   readonly runtime: AgentModelRuntime;
@@ -14,6 +15,8 @@ export interface SingleCall {
   readonly threadId: string;
   readonly system: string;
   readonly prompt: string;
+  /** Images the model sees after the prompt. */
+  readonly images?: ReadonlyArray<typeof ImagePart.Type>;
 }
 
 /** The call's model, kept until its scope closes. */
@@ -23,8 +26,16 @@ const modelOf = ({ runtime, selection, threadId }: SingleCall) =>
     ({ model }) => model,
   );
 
-const promptOf = ({ system, prompt }: SingleCall) =>
-  toPrompt([{ role: "user", content: prompt }], [system]);
+const promptOf = ({ system, prompt, images = [] }: SingleCall) =>
+  toPrompt(
+    [
+      {
+        role: "user",
+        content: images.length === 0 ? prompt : [{ type: "text", content: prompt }, ...images],
+      },
+    ],
+    [system],
+  );
 
 /** The whole answer, with the usage the provider reported. */
 export const singleAnswer = Effect.fn("singleAnswer")(function* (call: SingleCall) {

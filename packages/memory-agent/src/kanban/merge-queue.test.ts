@@ -27,6 +27,7 @@ import {
   HumanDecisions,
 } from "./human-decision.ts";
 import { KanbanOrchestrator } from "./orchestrator.ts";
+import { Projects } from "../projects/projects.ts";
 
 const finished: CardAgentOutcome = CardAgentOutcome.Finished({ report: "done" });
 const passed: CardVerdict = CardVerdict.Passed({ evidence: ["checked"] });
@@ -494,6 +495,126 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
           }),
         );
         expect(yield* Ref.get(reverified)).toEqual(["b1"]);
+      }),
+    gitTimeout,
+  );
+
+  it.effect(
+    "starts the Goal of a conversation in a linked worktree from that worktree and merges into its branch",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* kanbanFixture;
+        const write = yield* writer;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        // A thread's folder: a linked worktree on its own branch, one commit ahead of main.
+        const thread = path.join(fixture.home, "thread");
+        yield* git(fixture.project, "worktree", "add", "--quiet", "-b", "thread", thread);
+        yield* fs.writeFileString(path.join(thread, "thread.txt"), "thread\n");
+        yield* git(thread, "add", "thread.txt");
+        yield* git(thread, "commit", "--quiet", "-m", "thread work");
+        const mainHead = yield* git(fixture.project, "rev-parse", "main");
+        const seen = yield* Ref.make(
+          Arr.empty<{ readonly denied: readonly string[]; readonly hasThreadWork: boolean }>(),
+        );
+        const run = yield* openKanbanOwner(fixture, yield* Effect.scope, {
+          agent: (agent) =>
+            Effect.gen(function* () {
+              const hasThreadWork = yield* fs
+                .exists(path.join(agent.worktree.toolRoot, "thread.txt"))
+                .pipe(Effect.orDie);
+              yield* Ref.update(
+                seen,
+                Arr.append({ denied: agent.worktree.deniedRoots, hasThreadWork }),
+              );
+              yield* write(agent, "a1.txt", "a1\n");
+              return finished;
+            }),
+        });
+        yield* run(
+          Effect.gen(function* () {
+            const project = yield* (yield* Projects).add(fixture.project);
+            yield* (yield* GoalSchedules).setProtectedBranches(project.id, []);
+            const board = yield* executingSession(project.id, [card("a1")], {}, thread);
+            yield* (yield* KanbanOrchestrator).start(board.sessionId);
+            yield* eventually(mergeOf(board.goalInstanceId), mergeIs("Merged"));
+            const schedule = yield* (yield* GoalSchedules).get(board.goalInstanceId);
+            expect(Option.map(schedule, (found) => found.targetBranch)).toEqual(
+              Option.some("thread"),
+            );
+          }),
+        );
+        // The card's copy came from the thread's branch, and it may write into neither checkout.
+        const [agent] = yield* Ref.get(seen);
+        expect(agent?.hasThreadWork).toBe(true);
+        expect(agent?.denied).toEqual(expect.arrayContaining([thread, fixture.project]));
+        // The thread's branch and checkout have the card's work; main and its checkout do not.
+        expect(yield* git(thread, "show", "thread:a1.txt")).toBe("a1");
+        expect(yield* fs.readFileString(path.join(thread, "a1.txt"))).toBe("a1\n");
+        expect(yield* git(fixture.project, "rev-parse", "main")).toBe(mainHead);
+        expect(yield* fs.exists(path.join(fixture.project, "a1.txt"))).toBe(false);
+      }),
+    gitTimeout,
+  );
+
+  it.effect(
+    "merges Goals started in different checkouts of one repository into the same branch one at a time",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* kanbanFixture;
+        const write = yield* writer;
+        const path = yield* Path.Path;
+        const thread = path.join(fixture.home, "thread");
+        yield* git(fixture.project, "worktree", "add", "--quiet", "-b", "thread", thread);
+        const entered = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const checks = yield* Ref.make(Arr.empty<string>());
+        const run = yield* openKanbanOwner(fixture, yield* Effect.scope, {
+          cores: 4,
+          agent: (agent) =>
+            Effect.as(write(agent, `${agent.card.id}.txt`, `${agent.card.id}\n`), finished),
+          verifyGoal: (input) =>
+            Effect.gen(function* () {
+              const before = yield* Ref.getAndUpdate(checks, Arr.append(input.goalInstanceId));
+              if (before.length === 0) {
+                yield* Deferred.succeed(entered, undefined);
+                yield* Deferred.await(release);
+              }
+              return passed;
+            }),
+        });
+        yield* run(
+          Effect.gen(function* () {
+            const orchestrator = yield* KanbanOrchestrator;
+            const project = yield* (yield* Projects).add(fixture.project);
+            yield* (yield* GoalSchedules).setProtectedBranches(project.id, []);
+            // Goal A starts in the worktree while `thread` is checked out there. The branch then
+            // moves to the main checkout, where Goal B starts: two folders, one target branch.
+            const goalA = yield* executingSession(project.id, [card("a1")], {}, thread);
+            const goalB = yield* executingSession(project.id, [card("b1")]);
+            yield* orchestrator.start(goalA.sessionId);
+            yield* git(thread, "checkout", "--quiet", "--detach");
+            yield* git(fixture.project, "checkout", "--quiet", "thread");
+            yield* orchestrator.start(goalB.sessionId);
+            yield* Deferred.await(entered);
+            const [first] = yield* Ref.get(checks);
+            const [other, otherSession] =
+              first === goalA.goalInstanceId
+                ? [goalB.goalInstanceId, goalB.sessionId]
+                : [goalA.goalInstanceId, goalA.sessionId];
+            yield* waitForCards(otherSession, (cards) =>
+              cards.every((step) => step.status === "done"),
+            );
+            // The other Goal's cards are done, but its merge waits for the first one's.
+            yield* Effect.sleep("300 millis");
+            expect(yield* Ref.get(checks)).toHaveLength(1);
+            yield* Deferred.succeed(release, undefined);
+            yield* eventually(mergeOf(other), mergeIs("Merged"));
+            expect(GoalMergeState.guards.Merged(yield* mergeOf(first ?? ""))).toBe(true);
+          }),
+        );
+        expect(yield* git(fixture.project, "show", "thread:a1.txt")).toBe("a1");
+        expect(yield* git(fixture.project, "show", "thread:b1.txt")).toBe("b1");
       }),
     gitTimeout,
   );

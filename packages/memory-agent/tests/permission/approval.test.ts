@@ -43,7 +43,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("approval-gat
           input: {
             name: "approved-output",
             description: "Print the approved output",
-            program: { runtime: "sh", script: "printf approved-output" },
+            program: { runtime: "sh", script: "printf approved-output $1" },
             reason: "check the shell",
           },
         },

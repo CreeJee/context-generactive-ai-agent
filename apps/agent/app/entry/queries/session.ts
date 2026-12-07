@@ -1,5 +1,5 @@
 import { Function as EffectFunction } from "effect";
-import { queryOptions, useQuery } from "@tanstack/react-query";
+import { queryOptions, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { api } from "../api";
 import { appQueryKeys } from "./keys";
 
@@ -21,10 +21,10 @@ export const sessionQueries = {
       queryFn: () => api.waitingNotifications(sessionId),
       staleTime: 0,
     }),
-  subagents: (projectId: string, sessionId: string) =>
+  subagentStatus: (projectId: string, sessionId: string) =>
     queryOptions({
-      queryKey: appQueryKeys.session.subagents(projectId, sessionId),
-      queryFn: () => api.subagents(sessionId),
+      queryKey: appQueryKeys.session.subagentStatus(projectId, sessionId),
+      queryFn: () => api.subagentStatus(sessionId),
     }),
   approvals: (projectId: string, sessionId: string) =>
     queryOptions({
@@ -85,11 +85,11 @@ export const useWaitingNotificationsQuery: {
   2,
   useWaitingNotificationsQueryBody,
 );
-const useSubagentsQueryBody = (projectId: string, sessionId: string) =>
-  useQuery(sessionQueries.subagents(projectId, sessionId));
-export const useSubagentsQuery: {
-  (sessionId: string): (projectId: string) => ReturnType<typeof useSubagentsQueryBody>;
-} & typeof useSubagentsQueryBody = EffectFunction.dual(2, useSubagentsQueryBody);
+const useSubagentStatusQueryBody = (projectId: string, sessionId: string) =>
+  useQuery(sessionQueries.subagentStatus(projectId, sessionId));
+export const useSubagentStatusQuery: {
+  (sessionId: string): (projectId: string) => ReturnType<typeof useSubagentStatusQueryBody>;
+} & typeof useSubagentStatusQueryBody = EffectFunction.dual(2, useSubagentStatusQueryBody);
 const useApprovalsQueryBody = (projectId: string, sessionId: string) =>
   useQuery(sessionQueries.approvals(projectId, sessionId));
 export const useApprovalsQuery: {
@@ -144,3 +144,29 @@ export const useSessionTraceTaskQuery: {
     taskId: string | null,
   ): (projectId: string) => ReturnType<typeof useSessionTraceTaskQueryBody>;
 } & typeof useSessionTraceTaskQueryBody = EffectFunction.dual(3, useSessionTraceTaskQueryBody);
+/**
+ * A subagent's conversation, page by page from the newest. It sits under the trace key, so a
+ * trace change reads the pages again.
+ */
+const useSessionTraceTranscriptQueryBody = (
+  projectId: string,
+  sessionId: string,
+  subagentId: string,
+) =>
+  useInfiniteQuery({
+    queryKey: appQueryKeys.session.traceTranscript(projectId, sessionId, subagentId),
+    queryFn: ({ pageParam }: { pageParam: string | undefined }) =>
+      api.subagentTranscript(sessionId, subagentId, pageParam),
+    initialPageParam: undefined,
+    getNextPageParam: (page) => page.older ?? undefined,
+    retry: false,
+  });
+export const useSessionTraceTranscriptQuery: {
+  (
+    sessionId: string,
+    subagentId: string,
+  ): (projectId: string) => ReturnType<typeof useSessionTraceTranscriptQueryBody>;
+} & typeof useSessionTraceTranscriptQueryBody = EffectFunction.dual(
+  3,
+  useSessionTraceTranscriptQueryBody,
+);

@@ -1,6 +1,7 @@
 import { Schema } from "effect";
 import { HttpApi } from "effect/http-api";
 import { EventsGroup } from "./app-api/events.ts";
+import { GenerationGroup, generationRefusals } from "./app-api/generation.ts";
 import { mediaRefusals } from "./app-api/media.ts";
 import { ProjectsGroup, projectsRefusals } from "./app-api/projects.ts";
 import { ReportsGroup, reportsRefusals } from "./app-api/reports.ts";
@@ -24,7 +25,8 @@ export class AppApi extends HttpApi.make("app")
   .add(SessionsGroup)
   .add(TraceGroup)
   .add(ReportsGroup)
-  .add(EventsGroup) {}
+  .add(EventsGroup)
+  .add(GenerationGroup) {}
 
 /** Every refusal of the app API, `SameSite`'s included. */
 const appRefusals = [
@@ -36,6 +38,7 @@ const appRefusals = [
   ...traceRefusals,
   ...reportsRefusals,
   ...mediaRefusals,
+  ...generationRefusals,
 ];
 
 /**

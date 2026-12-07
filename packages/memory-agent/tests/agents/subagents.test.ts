@@ -3,6 +3,7 @@ import { expect } from "vite-plus/test";
 import { AgentChat } from "../../src/agent/chat.ts";
 import { RelayedApprovals } from "../../src/approvals/relayed.ts";
 import { ApprovalRequester } from "../../src/approvals/relayed-state.ts";
+import { chatSnapshot } from "../../src/chat-state/snapshot.ts";
 import { PermissionReviews } from "../../src/permissions/reviews.ts";
 import type { PermissionMode } from "../../src/projects/projects.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
@@ -78,8 +79,8 @@ testAgent({ testProvider: { responder: heldDefaultTurn } })("subagents", (it) =>
         const answer = yield* delegate(sessionId, 'call run_subagent {"task":"list what matters"}');
         expect(answer).toContain("child done: list what matters (earlier user messages: 0)");
         expect(answer).toContain('"status":"completed"');
-        const [child] = yield* subagents.list(sessionId);
-        expect(child).toMatchObject({
+        const [child] = yield* subagents.statuses(sessionId, Option.none());
+        expect(Option.getOrNull(yield* subagents.find(sessionId, child!.id))).toMatchObject({
           name: null,
           status: "completed",
           lastTask: "list what matters",
@@ -117,6 +118,18 @@ testAgent({ testProvider: { responder: heldDefaultTurn } })("subagents", (it) =>
         ).toBe(false);
         const transcript = yield* subagents.transcript(sessionId, child!.id);
         expect(transcript?.messages.map((message) => message.role)).toEqual(["user", "assistant"]);
+        // The page reads the child's conversation as the chat shows its own: the same messages
+        // and cursor, and an unknown child is refused.
+        const page = yield* chat.subagentTranscript(sessionId, child!.id, 20, undefined);
+        const shown = yield* current(chatSnapshot(subagentThreadId(child!.id), 20, undefined));
+        expect({ messages: page.messages, older: page.older }).toEqual({
+          messages: shown.messages,
+          older: shown.older,
+        });
+        expect(page.messages.length).toBeGreaterThan(0);
+        expect(
+          yield* Effect.flip(chat.subagentTranscript(sessionId, "no-such-child", 20, undefined)),
+        ).toEqual({ error: "subagent_not_found" });
         // The child's conversation is a session of its own under the parent's, kept in memory. Its
         // task is the parent's words, not the user's: it has no user node, and its answer replies to
         // the parent's call that gave the task.
@@ -188,10 +201,14 @@ testAgent({ testProvider: { responder: heldDefaultTurn } })("subagents", (it) =>
       yield* turns.release("nap", 2);
       const answer = yield* Fiber.join(pending);
       yield* settled(sessionId);
-      const children = yield* (yield* Subagents).list(sessionId);
+      const subagents = yield* Subagents;
+      const children = yield* subagents.statuses(sessionId, Option.none());
       expect(children.map((child) => child.status)).toEqual(["completed", "completed"]);
+      const views = yield* Effect.forEach(children, (child) =>
+        Effect.map(subagents.find(sessionId, child.id), Option.getOrThrow),
+      );
       const receiptOf = (task: string) =>
-        answer.indexOf(children.find((child) => child.lastTask === task)!.id);
+        answer.indexOf(views.find((child) => child.lastTask === task)!.id);
       expect(receiptOf("nap A")).toBeGreaterThan(-1);
       expect(receiptOf("nap A")).toBeLessThan(receiptOf("nap B"));
     }),
@@ -206,9 +223,13 @@ testAgent({ testProvider: { responder: heldDefaultTurn } })("subagents", (it) =>
         'call run_subagent {"agent":"helper","task":"second task"}',
       );
       expect(second).toContain("child done: second task (earlier user messages: 1)");
-      const children = yield* (yield* Subagents).list(sessionId);
+      const subagents = yield* Subagents;
+      const children = yield* subagents.statuses(sessionId, Option.none());
       expect(children).toHaveLength(1);
-      expect(children[0]).toMatchObject({ name: "helper", lastTask: "second task" });
+      expect(Option.getOrNull(yield* subagents.find(sessionId, children[0]!.id))).toMatchObject({
+        name: "helper",
+        lastTask: "second task",
+      });
     }),
   );
 
@@ -218,7 +239,7 @@ testAgent({ testProvider: { responder: heldDefaultTurn } })("subagents", (it) =>
       const subagents = yield* Subagents;
       const relayed = yield* RelayedApprovals;
       const approved = yield* Effect.forkChild(
-        delegate(sessionId, 'call run_subagent {"task":"shell: printf child-approved"}'),
+        delegate(sessionId, 'call run_subagent {"task":"shell: printf child-approved $1"}'),
       );
       yield* until(
         Effect.map(relayed.pending(sessionId), (pending) => pending.length === 1),
@@ -233,7 +254,7 @@ testAgent({ testProvider: { responder: heldDefaultTurn } })("subagents", (it) =>
       const approvedAnswer = yield* Fiber.join(approved);
       expect(approvedAnswer).toContain("scriptSha256");
       const denied = yield* Effect.forkChild(
-        delegate(sessionId, 'call run_subagent {"task":"shell: printf child-denied"}'),
+        delegate(sessionId, 'call run_subagent {"task":"shell: printf child-denied $1"}'),
       );
       yield* until(
         Effect.map(relayed.pending(sessionId), (pending) => pending.length === 1),
@@ -244,7 +265,7 @@ testAgent({ testProvider: { responder: heldDefaultTurn } })("subagents", (it) =>
       expect(deniedAnswer).toContain("User denied this action");
       expect(deniedAnswer).not.toContain("scriptSha256");
       const reviews = yield* PermissionReviews;
-      const children = yield* subagents.list(sessionId);
+      const children = yield* subagents.statuses(sessionId, Option.none());
       expect(
         (yield* reviews.latest(sessionId, `subagent-${children[0]!.id}:call-shell`))?.decision,
       ).toBe("approved");
@@ -278,7 +299,7 @@ testAgent({ testProvider: { responder: heldDefaultTurn } })("subagents", (it) =>
           `SELECT w.kind, w.locator FROM work_artifacts w
              JOIN work_tasks t ON t.id = w.task_id
              WHERE t.agent_id = ?`,
-          (yield* (yield* Subagents).list(sessionId))[0]!.id,
+          (yield* (yield* Subagents).statuses(sessionId, Option.none()))[0]!.id,
         ),
       );
       expect(artifact.kind).toBe("file");
@@ -298,7 +319,7 @@ testAgent({ testProvider: { responder: heldDefaultTurn } })("subagents", (it) =>
           sessionId,
           'call run_subagent {"task":"call update_memo {\\"add\\":[{\\"kind\\":\\"open\\",\\"text\\":\\"which config wins\\"}]}"}',
         );
-        const [child] = yield* (yield* Subagents).list(sessionId);
+        const [child] = yield* (yield* Subagents).statuses(sessionId, Option.none());
         expect(
           yield* sqlAll(
             "SELECT session_id, json_extract(detail, '$.memo') AS memo FROM nodes WHERE kind = 'note' AND text = 'which config wins'",
@@ -359,7 +380,7 @@ testAgent({ testProvider: { responder: heldDefaultTurn } })("subagent blocked re
         const { sessionId } = yield* parentSession();
         yield* delegate(sessionId, 'call run_subagent {"task":"write externally"}');
         const ids = yield* latestAttempt(sessionId);
-        const [child] = yield* (yield* Subagents).list(sessionId);
+        const [child] = yield* (yield* Subagents).statuses(sessionId, Option.none());
         const threadId = subagentThreadId(child!.id);
         // The child was running a call when the process died: its start is written, its end never.
         yield* sqlTransaction(
@@ -518,7 +539,7 @@ testAgent({ testProvider: { responder: heldDefaultTurn } })(
           const subagents = yield* Subagents;
           const relayed = yield* RelayedApprovals;
           const run = yield* Effect.forkChild(
-            send(sessionId, 'call run_subagent {"task":"shell: printf never-runs"}'),
+            send(sessionId, 'call run_subagent {"task":"shell: printf never-runs $1"}'),
           );
           yield* until(
             Effect.map(relayed.pending(sessionId), (pending) => pending.length === 1),
@@ -527,7 +548,10 @@ testAgent({ testProvider: { responder: heldDefaultTurn } })(
           yield* (yield* AgentChat).cancel(sessionId);
           yield* Fiber.join(run);
           yield* until(
-            Effect.map(subagents.list(sessionId), (listed) => listed[0]?.status === "cancelled"),
+            Effect.map(
+              subagents.statuses(sessionId, Option.none()),
+              (listed) => listed[0]?.status === "cancelled",
+            ),
             "the child to stop",
           );
           expect(yield* relayed.pending(sessionId)).toEqual([]);

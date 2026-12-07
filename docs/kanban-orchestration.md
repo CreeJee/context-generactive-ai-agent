@@ -85,7 +85,7 @@ Plan 작성자는 Goal을 저장한 run에서 Plan을 만들지 않는다. 이�
                                               └─ ctx/card/<goalId>/<cardB>  (worktree B)
 ```
 
-1. Goal을 시작하면 사용자 현재 HEAD에서 Goal 브랜치를 만든다. 사용자 작업 트리와 브랜치는 건드리지 않는다.
+1. Goal을 시작하면 대화의 폴더의 현재 HEAD에서 Goal 브랜치를 만든다. 대화의 폴더는 프로젝트 폴더이거나, 대화가 저장소의 다른 worktree에서 시작됐으면 그 worktree다. 대상 브랜치는 그 폴더에 checkout된 브랜치다. 사용자 작업 트리와 브랜치는 건드리지 않는다(2026-12-06, decisions.md "대화가 저장소의 worktree에서 돈다").
 2. 카드는 실행을 시작할 때의 Goal 브랜치 HEAD에서 카드 브랜치와 worktree를 만든다.
 3. verify를 통과한 카드는 Goal 브랜치에 하나씩 통합한다. 통합은 owner에서 직렬로 한다.
    - 그사이 다른 카드가 Goal 브랜치를 앞으로 옮겼으면, 먼저 Goal 브랜치를 카드 브랜치에 merge하고 카드의 Evidence를 다시 확인한다.
@@ -93,7 +93,7 @@ Plan 작성자는 Goal을 저장한 run에서 Plan을 만들지 않는다. 이�
    - 충돌한 merge는 카드 worktree에 남기고, 같은 카드의 다음 시도가 충돌을 푼다. owner가 그 결과를 merge commit으로 커밋하고 다시 verify한다. 연달아 3번 풀었는데 또 충돌하면 `human_decision`으로 보낸다(2026-11-11, decisions.md "카드가 Goal 브랜치와 충돌하면 그 카드가 자기 worktree에서 merge를 푼다").
 4. 카드가 모두 `done`이고 검증자가 Goal outcome을 모두 met으로 판정하면 Goal 브랜치에서 Goal 수준 통합 검증을 한다. 남은 outcome이 있으면 merge하지 않고 계획자가 카드를 더한다. merge가 일을 넘기면(merge됨, 수동 merge, PR 생성) Goal과 Plan이 함께 완료된다. worktree가 없는 Goal은 outcome이 모두 met일 때 바로 완료된다(2026-11-09, decisions.md "outcome 장부와 이어 쓰는 Plan").
 5. 통합 검증을 통과하면 Goal을 시작한 사용자 브랜치에 자동으로 merge한다(확정 2026-10-18). 예외: 대상이 보호 브랜치(프로젝트 설정, 기본 `main`·`staging`)면 자동 merge하지 않고 `human_decision`에서 PR 생성이나 수동 merge를 고른다.
-   - 같은 대상 브랜치로 가는 merge는 owner가 대상 브랜치별로 하나씩 처리한다(merge queue).
+   - 같은 대상 브랜치로 가는 merge는 owner가 대상 브랜치별로 하나씩 처리한다(merge queue). 대상 브랜치는 저장소 기준으로 가린다. 주 checkout에서 시작한 Goal과 worktree에서 시작한 Goal이 같은 브랜치로 가면 같은 줄에 선다.
    - 사용자 브랜치가 그사이 앞으로 갔으면 Goal 브랜치에 먼저 merge하고 통합 검증을 다시 한다. 충돌은 해결 에이전트가 Goal 단위 checkout에서 먼저 풀고, owner가 merge commit으로 Goal 브랜치에 올린 뒤 검증한다. 3번 안에 풀지 못하면 `human_decision`으로 보낸다(2026-11-13, decisions.md "Goal 브랜치가 사용자 브랜치와 충돌하면 에이전트가 먼저 푼다").
    - 대상 브랜치가 사용자 작업 트리에 checkout되어 있고 커밋하지 않은 변경이 있으면 merge하지 않고 기다린다. 사용자 작업 파일을 덮어쓰지 않는다.
 6. Goal에 자기 작업이 생기기 전에는 대상 브랜치를 프로젝트에 지금 checkout된 브랜치로 바꿀 수 있다. Goal 브랜치는 그 브랜치의 HEAD에서 다시 시작한다. 카드 브랜치가 하나라도 있거나, Goal 브랜치에 두 브랜치 어디에도 없는 커밋이 있거나, merge가 시작됐으면 바꾸지 않는다(2026-11-09, decisions.md "보드 대상 브랜치는 Goal에 작업이 생기기 전까지 바꿀 수 있다").
@@ -103,6 +103,7 @@ Plan 작성자는 Goal을 저장한 run에서 Plan을 만들지 않는다. 이�
 10-10 결정은 DurableQueue를 보류했다. 이유는 세 가지다. at-least-once 재전달, 부작용 뒤 crash, dead-letter 운영 경로 부재. 카드 단위로 보면 이 문제를 받아들일 수 있다.
 
 - **재전달은 replay가 아니라 이어가기다.** 재전달된 카드는 같은 worktree와 이전 transcript를 보고 새 attempt로 남은 일을 한다. 이미 쓴 파일은 worktree에 남아 있어 다시 쓰지 않는다. 기존 continuation run 예외(2026-10-13)와 같은 근거다.
+  - 시도가 실패하거나 검증자가 반려하면 다음 시도는 같은 worktree에서 새 대화로 시작한다(generation+1). 바깥 원인으로 끊긴 run만 같은 대화에서 이어 간다(decisions.md "반려되거나 실패한 카드는 새 대화에서 다시 시작한다", 2026-12-06).
 - **fence는 그대로 둔다.** 이전 attempt에 `pending`·`uncertain` 도구가 있거나, 결과 기록이 없는 쓰기 도구가 있으면 자동으로 이어가지 않고 `human_decision`으로 보낸다. worktree 밖 부작용(push, 외부 API, Discord)은 계속 owner ledger receipt로만 판정한다.
 - **멱등 키** = `goalId:cardId:attemptNo`. attemptNo는 owner가 저장된 값에서 정한다.
 - **dead-letter.** 큐가 item을 dead-letter하면(읽지 못하는 payload. 계획 059 전에는 전달 3회 소진도) 카드를 `blocked`로 표시하고 이유를 남긴다. 보드에서 사용자나 오케스트레이터가 다시 큐에 넣을 수 있다. dead-letter된 item의 `DurableDeferred`는 자동으로 풀리지 않으므로, 이 경로가 없으면 Goal이 영구 정지한다.

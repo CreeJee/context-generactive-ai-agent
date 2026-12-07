@@ -1,0 +1,207 @@
+{
+  "artifacts": [],
+  "attempts": [],
+  "backgroundResults": [],
+  "bindings": [],
+  "events": [],
+  "execution": [],
+  "interrupts": [
+    {
+      "interrupt_id": "interrupt-<id-6>",
+      "payload": {
+        "id": "interrupt-<id-6>",
+        "message": "호출할 때마다 확인하는 도구입니다.",
+        "metadata": {
+          "payload": {
+            "arguments": "{\"path\":\"out.txt\",\"content\":\"written\\n\"}",
+            "askedBy": "every_call",
+            "reason": "호출할 때마다 확인하는 도구입니다.",
+            "toolCallId": "write@<session>",
+            "toolName": "write_file"
+          }
+        },
+        "reason": "permission_review",
+        "responseSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "approved": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "approved"
+          ],
+          "type": "object"
+        }
+      },
+      "response": {
+        "approved": true
+      },
+      "run_id": "<id-4>",
+      "status": "resolved",
+      "thread_id": "<session>"
+    }
+  ],
+  "metadata": [
+    {
+      "key": "<session>",
+      "namespace": "memory-agent/model-handoff",
+      "value": {
+        "_tag": "baseline",
+        "target": "[\"openai\",\"fast-1\",null]"
+      }
+    }
+  ],
+  "nodes": [
+    {
+      "detail": {},
+      "kind": "user",
+      "run_id": null,
+      "text": "golden:write"
+    },
+    {
+      "detail": {},
+      "kind": "assistant",
+      "run_id": "<id-4>",
+      "text": ""
+    },
+    {
+      "detail": {
+        "toolCallId": "write@<session>",
+        "toolName": "write_file"
+      },
+      "kind": "tool_call",
+      "run_id": "<id-4>",
+      "text": "write_file {\"path\":\"out.txt\",\"content\":\"written\\n\"}"
+    },
+    {
+      "detail": {
+        "ok": false,
+        "permission": {
+          "decidedBy": "user",
+          "decision": "approved",
+          "reason": "사용자가 승인했습니다."
+        },
+        "toolCallId": "write@<session>",
+        "toolName": "write_file"
+      },
+      "kind": "tool_result",
+      "run_id": "<id-4>",
+      "text": "exists: out.txt. A file already exists there. Read it and pass its sha256 to replace it."
+    },
+    {
+      "detail": {},
+      "kind": "assistant",
+      "run_id": "<id-5>",
+      "text": "write done"
+    }
+  ],
+  "notifications": [],
+  "queue": [],
+  "runs": [
+    {
+      "cancel_requested": null,
+      "error": null,
+      "error_code": null,
+      "run_id": "<id-4>",
+      "status": "interrupted",
+      "thread_id": "<session>",
+      "usage": null
+    },
+    {
+      "cancel_requested": null,
+      "error": null,
+      "error_code": null,
+      "run_id": "<id-5>",
+      "status": "completed",
+      "thread_id": "<session>",
+      "usage": null
+    }
+  ],
+  "shown": [
+    {
+      "current": 1,
+      "display_format": 1,
+      "display_id": "<id-1>",
+      "first_message_seq": 0,
+      "seq": 0,
+      "thread_id": "<session>"
+    },
+    {
+      "current": 1,
+      "display_format": 1,
+      "display_id": "<id-2>",
+      "first_message_seq": 1,
+      "seq": 1,
+      "thread_id": "<session>"
+    },
+    {
+      "current": 1,
+      "display_format": 1,
+      "display_id": "<id-3>",
+      "first_message_seq": 3,
+      "seq": 2,
+      "thread_id": "<session>"
+    }
+  ],
+  "subagents": [],
+  "summary": [],
+  "tasks": [],
+  "threads": [
+    {
+      "messages": [
+        {
+          "content": "golden:write",
+          "createdAt": "<time>",
+          "id": "<id-1>",
+          "role": "user"
+        },
+        {
+          "content": null,
+          "createdAt": "<time>",
+          "finishReason": "tool_calls",
+          "id": "<id-2>",
+          "model": "scripted-1",
+          "role": "assistant",
+          "source": {
+            "api": "text",
+            "model": "scripted-1",
+            "provider": "scripted"
+          },
+          "toolCalls": [
+            {
+              "function": {
+                "arguments": "{\"path\":\"out.txt\",\"content\":\"written\\n\"}",
+                "name": "write_file"
+              },
+              "id": "write@<session>",
+              "type": "function"
+            }
+          ]
+        },
+        {
+          "content": "{\"error\":\"exists\",\"cause\":\"TextFileRejected\",\"detail\":\"out.txt. A file already exists there. Read it and pass its sha256 to replace it.\"}",
+          "error": "exists",
+          "role": "tool",
+          "toolCallId": "write@<session>"
+        },
+        {
+          "content": "write done",
+          "createdAt": "<time>",
+          "finishReason": "stop",
+          "id": "<id-3>",
+          "model": "scripted-1",
+          "role": "assistant",
+          "source": {
+            "api": "text",
+            "model": "scripted-1",
+            "provider": "scripted"
+          }
+        }
+      ],
+      "thread_id": "<session>"
+    }
+  ],
+  "usage": [],
+  "workflow": []
+}

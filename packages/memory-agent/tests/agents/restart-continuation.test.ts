@@ -1,12 +1,14 @@
-import { Effect, Fiber, Schema } from "effect";
+import { Effect, Fiber, Option, Schema } from "effect";
 import { expect } from "vite-plus/test";
 import { AgentChat } from "../../src/agent/chat.ts";
 import { messageText } from "../../src/agent/compaction.ts";
+import { CardAttempts } from "../../src/kanban/card-attempts.ts";
+import { Nodes } from "../../src/memory/nodes.ts";
 import { Workflows } from "../../src/workflow/workflow.ts";
 import { WorkflowExecution } from "../../src/workflow/execution.ts";
 import { card, executingSession } from "../../src/testing/kanban.ts";
 import { selectTestModel } from "../support/provider.ts";
-import { sqlGet, sqlRun } from "../support/sql.ts";
+import { sqlAll, sqlGet, sqlRun } from "../support/sql.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 import { current, freshSession, heldDefaultTurn, send, until } from "./agent-env.ts";
 
@@ -22,6 +24,72 @@ const runs = (sessionId: string) =>
     ),
     (row) => row.count,
   );
+
+const RetryAt = Schema.Struct({ retry_at: Schema.Finite });
+/** When the session's retrying execution retries from. */
+const retryAtOf = (sessionId: string) =>
+  Effect.map(
+    Effect.flatMap(
+      sqlGet("SELECT retry_at FROM workflow_executions WHERE session_id = ?", sessionId),
+      Schema.decodeUnknownEffect(RetryAt),
+    ),
+    (row) => row.retry_at,
+  );
+
+/** A Goal running on its board whose run an earlier start cut and left retrying. */
+const retryingGoal = Effect.gen(function* () {
+  const env = yield* TestEnv;
+  const goal = yield* current(executingSession(env.project.id, [card("c1")]));
+  const runId = `${goal.sessionId}:goal-run`;
+  yield* sqlRun(
+    `INSERT INTO chat_runs (run_id, thread_id, status, error, error_code, started_at)
+     VALUES (?, ?, 'failed', 'cut', 'server_restarted', 1)`,
+    runId,
+    goal.sessionId,
+  );
+  yield* current(
+    Effect.gen(function* () {
+      const execution = yield* WorkflowExecution;
+      yield* execution.start(
+        goal.sessionId,
+        runId,
+        yield* (yield* Workflows).get(goal.sessionId),
+        true,
+      );
+      yield* execution.afterRestart(goal.sessionId, runId);
+    }),
+  );
+  return { ...goal, retryAt: yield* retryAtOf(goal.sessionId) };
+});
+
+/** A run of `threadId` that started at `startedAt` and saved a step. */
+const steppedRun = (runId: string, threadId: string, startedAt: number) =>
+  sqlRun(
+    `INSERT INTO chat_runs (run_id, thread_id, status, started_at, saved_steps)
+     VALUES (?, ?, 'completed', ?, 1)`,
+    runId,
+    threadId,
+    startedAt,
+  );
+
+/** A card agent run of the Goal instance that started at `startedAt` and saved a step. */
+const steppedCardRun = Effect.fnUntraced(function* (goalInstanceId: string, startedAt: number) {
+  const runId = `${goalInstanceId}:card-run`;
+  yield* sqlRun(
+    `INSERT INTO kanban_card_runs (run_id, goal_instance_id, card_id, attempt_no, created_at)
+     VALUES (?, ?, 'c1', 1, ?)`,
+    runId,
+    goalInstanceId,
+    startedAt,
+  );
+  yield* steppedRun(runId, `${runId}:thread`, startedAt);
+});
+
+const executionAfterRestart = (sessionId: string) =>
+  current(Effect.flatMap(WorkflowExecution, (execution) => execution.get(sessionId)));
+
+const BoardCall = Schema.Struct({ delivered_run_id: Schema.NullOr(Schema.String) });
+const StartedRun = Schema.Struct({ run_id: Schema.String, started_at: Schema.Finite });
 
 /** A conversation that answered once, its last run left as `status` with a write it began. */
 const cutConversation = Effect.fnUntraced(function* (status: "running" | "interrupted") {
@@ -210,6 +278,98 @@ testAgent({ testProvider: { responder: heldDefaultTurn } })(
         });
         yield* Effect.sleep("300 millis");
         expect(yield* runs(sessionId)).toBe(1);
+      }),
+    );
+
+    it.effect("a Goal whose card saved a step since it was left retrying goes on retrying", () =>
+      Effect.gen(function* () {
+        const env = yield* TestEnv;
+        const { sessionId, goalInstanceId, retryAt } = yield* retryingGoal;
+        yield* steppedCardRun(goalInstanceId, retryAt);
+        yield* env.reopen;
+        expect(yield* executionAfterRestart(sessionId)).toMatchObject({
+          _tag: "retrying",
+          runId: `${sessionId}:goal-run`,
+        });
+        expect(yield* retryAtOf(sessionId)).not.toBe(retryAt);
+      }),
+    );
+
+    it.effect("a Goal whose conversation saved a step since it was left retrying goes on", () =>
+      Effect.gen(function* () {
+        const env = yield* TestEnv;
+        const { sessionId, retryAt } = yield* retryingGoal;
+        yield* steppedRun(`${sessionId}:planner`, sessionId, retryAt);
+        yield* env.reopen;
+        expect(yield* executionAfterRestart(sessionId)).toMatchObject({ _tag: "retrying" });
+        expect(yield* retryAtOf(sessionId)).not.toBe(retryAt);
+      }),
+    );
+
+    it.effect("a retrying Goal answers its board's call in a planner run", () =>
+      Effect.gen(function* () {
+        const env = yield* TestEnv;
+        yield* current(selectTestModel());
+        const { sessionId, goalInstanceId, retryAt } = yield* retryingGoal;
+        yield* current(
+          Effect.gen(function* () {
+            // The user's request the Goal's runs go on with.
+            yield* (yield* Nodes).append({
+              projectId: env.project.id,
+              sessionId,
+              kind: "user",
+              text: "Run the cards",
+            });
+            const attempts = yield* CardAttempts;
+            yield* attempts.registerGoal({
+              goalInstanceId,
+              projectRoot: env.project.root,
+              mode: "sequential",
+              goalVersion: 1,
+            });
+            // The situation the board's first look after the restart finds on this fresh board:
+            // no reason, hold, replan, request or notice. The look keeps the call that waits.
+            yield* attempts.recordPlanner(
+              { goalInstanceId, sessionId },
+              { rounds: 0, met: 0, situation: "|||0|" },
+              Option.some(["outcomes_open"]),
+            );
+          }),
+        );
+        const [waiting] = yield* Effect.flatMap(
+          sqlAll(
+            "SELECT id FROM orchestrator_notifications WHERE session_id = ? AND sender = 'board'",
+            sessionId,
+          ),
+          Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ id: Schema.String }))),
+        );
+        // A card saved a step since, so this restart keeps the Goal retrying.
+        yield* steppedCardRun(goalInstanceId, retryAt);
+        yield* env.reopen;
+        yield* until(
+          Effect.map(runs(sessionId), (count) => count >= 2),
+          "the planner run of the retrying Goal",
+        );
+        const delivered = Effect.flatMap(
+          sqlAll(
+            "SELECT delivered_run_id FROM orchestrator_notifications WHERE id = ?",
+            String(waiting?.id),
+          ),
+          Schema.decodeUnknownEffect(Schema.Array(BoardCall)),
+        );
+        yield* until(
+          Effect.map(delivered, ([call]) => call?.delivered_run_id != null),
+          "the board's call delivered",
+        );
+        const [call] = yield* delivered;
+        const [run] = yield* Effect.flatMap(
+          sqlAll(
+            "SELECT run_id, started_at FROM chat_runs WHERE run_id = ?",
+            String(call?.delivered_run_id),
+          ),
+          Schema.decodeUnknownEffect(Schema.Array(StartedRun)),
+        );
+        expect(run?.started_at).toBeGreaterThan(retryAt);
       }),
     );
 

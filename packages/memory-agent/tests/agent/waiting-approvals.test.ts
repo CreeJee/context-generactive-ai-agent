@@ -78,7 +78,7 @@ testAgent({ testProvider: { responder: heldDefaultTurn } })(
         const { project, sessionId } = yield* freshProject("ask");
         const chat = yield* AgentChat;
         const delegated = yield* Effect.forkChild(
-          delegate(sessionId, 'call run_subagent {"task":"shell: printf child-approved"}'),
+          delegate(sessionId, 'call run_subagent {"task":"shell: printf child-approved $1"}'),
         );
         yield* until(
           Effect.map(chat.waitingApprovals(project.id), (waiting) => waiting.length === 1),

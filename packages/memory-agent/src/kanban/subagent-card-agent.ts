@@ -6,7 +6,6 @@ import {
   FileSystem,
   HashMap,
   HashSet,
-  Iterable,
   Layer,
   Match,
   Option,
@@ -14,7 +13,7 @@ import {
   Ref,
   Schema,
 } from "effect";
-import { McpServers, mcpInstructionsForMode } from "../mcp/servers.ts";
+import { everyCallMcpTools, McpServers, mcpInstructionsForMode } from "../mcp/servers.ts";
 import { Digest, SecureRandom } from "effect/crypto";
 import { Hex } from "effect/encoding";
 import { ActiveProvider } from "../providers/active-provider.ts";
@@ -26,7 +25,7 @@ import { Subagents } from "../subagents/subagents.ts";
 import { cutOutside, madeProgress, retriedAfter, RunStore, type StoredRun } from "../loop/store.ts";
 import { RunFailureCode } from "../runtime/shown-failure.ts";
 import { ApprovedTools } from "../tools/approved.ts";
-import { gatedToolNames } from "../tools/definitions.ts";
+import { gatedToolNamesUnder } from "../tools/definitions.ts";
 import { FileTools } from "../tools/files.ts";
 import { MemoryTools, MemoryToolScope } from "../tools/memory.ts";
 import { OutsideTools } from "../tools/outside.ts";
@@ -62,15 +61,16 @@ import { boardRunId } from "./board-run.ts";
 /**
  * Production card agents: each card attempt and each verification is a named session subagent
  * whose file tools and code skills are rooted at the card worktree, or at the project itself when its
- * cards run one at a time. The owner commits and integrates a worktree card's work; the sandbox
- * does not let the agent write to the repository's git data. The instructions hold for both.
+ * cards run one at a time. The owner commits and integrates a worktree card's work; a command of
+ * the agent's that would change git state is refused before it runs (`tools/approved.ts`). The
+ * instructions hold for both.
  */
 
 const cardInstructions = [
   "You carry out one card of a kanban board. Your file tools and code skills are rooted at the folder this card works in.",
   "- Do the card's work in that folder and nowhere else. Other cards may run at the same time in folders of their own.",
-  '- Leave your changes in the files and do not commit, branch, merge or otherwise change git state; the owner handles that after you finish. Read-only git commands (git status, git diff, git log, git show) are fine with run_command and access "read".',
-  "- Run the checks the card needs (tests, a build, a lint) with the lines of the project's command list: call run_command with access \"write\". When the list lacks a check, find its command and add it with save_project_commands, then run it. The card's verifier reads the same list and runs checks the same way. Save a code skill only for a program of several steps that one list line cannot hold.",
+  "- Leave your changes in the files and do not commit, branch, merge or otherwise change git state; the owner handles that after you finish. Commands that change git state are refused here. Read-only git commands (git status, git diff, git log, git show) run at once with run_command.",
+  "- Run the checks the card needs (tests, a build, a lint) with the lines of the project's command list: run them with run_command. When the list lacks a check, find its command and add it with save_project_commands, then run it. The card's verifier reads the same list and runs checks the same way. Save a code skill only for a program of several steps that one list line cannot hold.",
   "- Follow the workflow rules listed with the card, and gather the evidence each one asks for.",
   "- When the card is done, reply with a short report of what you changed and how you checked it against the acceptance criteria.",
   "- If you cannot finish, say exactly what is missing; do not claim the card is done.",
@@ -78,21 +78,21 @@ const cardInstructions = [
 
 const verifierInstructions = [
   "You verify one finished card of a kanban board. Your tools are rooted at the folder holding the card's work; read its files and run its checks.",
-  '- Check every acceptance criterion, every piece of required evidence and the evidence each listed workflow rule asks for. When a criterion depends on tests or a build, run them with the lines of the project\'s command list (run_command with access "write") or with the code skill that runs them; when the list lacks a check, find its command, add it with save_project_commands and run it.',
+  "- Check every acceptance criterion, every piece of required evidence and the evidence each listed workflow rule asks for. When a criterion depends on tests or a build, run them with the lines of the project's command list (with run_command) or with the code skill that runs them; when the list lacks a check, find its command, add it with save_project_commands and run it.",
   "- Do not change the files of the work you judge. When something needs fixing, do not pass the work, and give what must be fixed as the reason. If you change them, your verdict does not pass.",
   "- Call record_card_verdict exactly once with your verdict before your final message.",
 ].join("\n");
 
 const goalVerifierInstructions = [
   "You verify a whole Goal branch after every card of its kanban board was integrated, before it merges into the user's branch. Your tools are rooted at a checkout of that branch; read its files and run its checks.",
-  "- Check that the cards together meet the Goal's outcomes and constraints. Run the project's tests or builds with the lines of the project's command list (run_command with access \"write\") or with the code skill that runs them; when the list lacks a check, find its command, add it with save_project_commands and run it.",
+  "- Check that the cards together meet the Goal's outcomes and constraints. Run the project's tests or builds with the lines of the project's command list (with run_command) or with the code skill that runs them; when the list lacks a check, find its command, add it with save_project_commands and run it.",
   "- Do not change the files of the work you judge. When something needs fixing, do not pass the work, and give what must be fixed as the reason. If you change them, your verdict does not pass.",
   "- Call record_card_verdict exactly once with your verdict before your final message.",
 ].join("\n");
 
 const outcomeVerifierInstructions = [
   "You check whether one outcome of a Goal is met, now that every card serving it is done. Your tools are rooted at the Goal's work; read its files and run its checks.",
-  "- Judge the outcome itself, not only the cards' acceptance criteria: the cards are how the outcome was meant to be reached. When the outcome depends on tests or a build, run them with the lines of the project's command list (run_command with access \"write\") or with the code skill that runs them; when the list lacks a check, find its command, add it with save_project_commands and run it.",
+  "- Judge the outcome itself, not only the cards' acceptance criteria: the cards are how the outcome was meant to be reached. When the outcome depends on tests or a build, run them with the lines of the project's command list (with run_command) or with the code skill that runs them; when the list lacks a check, find its command, add it with save_project_commands and run it.",
   "- Do not change the files of the work you judge. When something needs fixing, do not pass the work, and give what must be fixed as the reason. If you change them, your verdict does not pass.",
   "- Call record_card_verdict exactly once before your final message: passed when the outcome is met, otherwise not passed with what is missing as the reason.",
 ].join("\n");
@@ -101,14 +101,14 @@ const conflictResolverInstructions = [
   "You resolve merge conflicts on the Goal branch of a kanban board. The user's branch was merged into the Goal branch in the folder your tools are rooted at, and git stopped on conflicts in the listed files.",
   "- Resolve every conflict block (the lines between <<<<<<<, ======= and >>>>>>>) so the Goal's work and the user's branch's changes both stay. When they cannot both stay, keep what the user's branch does and adapt the Goal's change to it.",
   "- Remove every conflict marker, and change only what the resolution needs.",
-  '- Do not commit, abort the merge or otherwise change git state; the owner commits the merge after you finish. Read-only git commands (git status, git diff, git log, git show) are fine with run_command and access "read".',
+  "- Do not commit, abort the merge or otherwise change git state; the owner commits the merge after you finish. Commands that change git state are refused here. Read-only git commands (git status, git diff, git log, git show) run at once with run_command.",
   "- When the project's command list has checks (tests, a build, a lint) that cover the files you changed, run them with run_command.",
   "- Reply with a short report of how you resolved each file. If you cannot resolve one, say why; do not claim it is resolved.",
 ].join("\n");
 
 /** Where the MCP servers a card's agent or verifier calls look, beside their own guides. */
 const mcpFolderNote =
-  "- MCP servers run for the project's main folder, not the folder you work in: what they return shows the main checkout without this card's changes. Check this card's own work with your file tools.";
+  "- MCP servers run for the project's main folder or the folder of the Goal's conversation, not the folder you work in: what they return shows that checkout without this card's changes. Check this card's own work with your file tools.";
 
 /**
  * The run id a verifier's or resolver's agent name ends with. Matched whole, so a card whose id
@@ -271,16 +271,18 @@ const make = Effect.gen(function* () {
     );
 
   /**
-   * The read-only tools of the project's trusted MCP servers, which run for the project's main
-   * folder. Each call asks first as the permission mode says, as in the chat. A server that fails
-   * to start is left out, as in the chat.
+   * The MCP tools of a card of the Goal's conversation `sessionId`: the read-only tools of the
+   * project's trusted servers, and every tool of the servers an editor attached to that
+   * conversation (decided 2026-12-06). Both run for `home`, the conversation's folder, not the
+   * card's. Each call asks first as the permission mode says, as in the chat
+   * (`everyCallMcpTools`). A server that fails to start is left out, as in the chat.
    */
-  const readOnlyMcp = (home: Project) =>
-    Effect.map(mcpServers.readOnlyRunTools(home), (mcp) => ({
+  const cardMcp = (home: Project, sessionId: string) =>
+    Effect.map(mcpServers.cardRunTools(home, sessionId), (mcp) => ({
       tools: mcp.tools,
       gated: HashSet.union(
-        gatedToolNames,
-        HashSet.fromIterable(Iterable.map(mcp.tools, ({ tool }) => tool.name)),
+        gatedToolNamesUnder(home.permissionMode),
+        HashSet.fromIterable(everyCallMcpTools(home.permissionMode, mcp)),
       ),
       systemPrompts:
         mcp.tools.length === 0
@@ -295,15 +297,19 @@ const make = Effect.gen(function* () {
     worktree: CardWorktree,
     role: AgentRole,
   ) {
-    yield* sessions.get(sessionId);
-    const project = yield* projects.get(projectId);
+    // The card works under the permission mode of the Goal's conversation, and its copy stands
+    // for that conversation's folder (the fence's `userRoot`), where the Goal started.
+    const project = yield* sessions.projectForRun(
+      yield* projects.get(projectId),
+      yield* sessions.get(sessionId),
+    );
     const selection = yield* active.selectedFor(role);
     const carded = cardToolProject(project, worktree);
     // Skills as the chat offers them: find_skill and read_skill over the catalog of the card's folder.
     const skills: SkillToolset = yield* skillTools.toolsFor(carded, sessionId);
     return {
       project: carded,
-      mcp: yield* readOnlyMcp(project),
+      mcp: yield* cardMcp(project, sessionId),
       skills,
       selection: Option.fromNullishOr(selection),
     };
@@ -469,7 +475,9 @@ const make = Effect.gen(function* () {
             const message = [
               ...(run.continuation
                 ? [
-                    "You worked on this card before. Your earlier changes are already in your folder: check what is there before you change anything, and do not redo work that is done.",
+                    Option.exists(run.previousRun, ({ sameGeneration }) => sameGeneration)
+                      ? "You worked on this card before. Your earlier changes are already in your folder: check what is there before you change anything, and do not redo work that is done."
+                      : "You worked on this card before, in an earlier conversation that is not shown here. Your earlier changes are already in your folder: read the files and the git history to see what is done before you change anything, and do not redo work that is done.",
                   ]
                 : []),
               ...listed("Since your last run", run.notes),

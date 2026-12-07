@@ -30,6 +30,14 @@ describe("workflowInstructions", () => {
     }
     expect(planner("completed")).not.toContain(cardCapabilities);
   });
+  test("tells the shaping planner its file changes are refused, and the running one its own work", () => {
+    const shaping = workflowInstructions(state("shaping"), resolved("shaping"));
+    const running = workflowInstructions(state("running"), resolved("running"));
+    expect(shaping).toContain("every call that can change the project's files is refused");
+    expect(shaping).not.toContain("a small change the user asks you for");
+    expect(running).toContain("a small change the user asks you for");
+    expect(running).not.toContain("every call that can change the project's files is refused");
+  });
   test("shapes a Goal by aligning first and names who approves the Plan", () => {
     const shaping = workflowInstructions(state("shaping"), resolved("shaping"));
     expect(shaping).toContain("save no Plan");

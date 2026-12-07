@@ -30,6 +30,7 @@
     "./synchronous-path": "./src/runtime/synchronous-path.ts",
     "./storage-lock": "./src/runtime/storage-lock.ts",
     "./host-system": "./src/runtime/host-system.ts",
+    "./open-in-browser": "./src/runtime/open-in-browser.ts",
     "./runtime-resources": {
       "types": "./src/runtime/resources.ts",
       "development": "./src/runtime/resources.ts",
@@ -45,13 +46,13 @@
     "./compatible-config": "./src/providers/openai-compatible-config.ts",
     "./package.json": "./package.json",
     "./acp": "./src/acp/index.ts",
+    "./engine-mcp": "./src/engine-mcp/index.ts",
     "./memory-cli": "./src/cli/commands.ts",
     "./embed-worker": "./src/memory/embedding/embed-worker.ts",
     "./rerank-worker": "./src/memory/rerank/rerank-worker.ts",
     "./import-worker": "./src/imports/worker.ts",
     "./redact-worker": "./src/secrets/redact-worker.ts",
     "./native-search-worker": "./src/memory/native-search/worker.ts",
-    "./sandbox-worker": "./src/shell/sandbox-worker.ts",
     "./code-worker": "./src/code/worker.ts",
     "./i18n": "./src/i18n.ts"
   },
@@ -72,7 +73,6 @@
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "catalog:",
-    "@anthropic-ai/sandbox-runtime": "catalog:",
     "@cfworker/json-schema": "catalog:",
     "@effect/ai-openai-compat": "catalog:",
     "@effect/platform-node": "catalog:",

@@ -4,6 +4,7 @@ import * as NodePath from "@effect/platform-node/NodePath";
 import {
   Array as EffectArray,
   Context,
+  Data,
   Effect,
   FileSystem,
   Layer,
@@ -37,6 +38,20 @@ export interface Placed {
   readonly path: string;
   readonly worktree: string | null;
 }
+
+/** What a folder is to a project, when a conversation of the project asks to run in it. */
+export type ProjectCheckout = Data.TaggedEnum<{
+  /** The project's own folder. */
+  ProjectRoot: {};
+  /**
+   * The project's place in another checkout of its repository: `path` as a real path, and the
+   * branch checked out there, null on a detached HEAD.
+   */
+  OtherCheckout: { readonly path: string; readonly branch: string | null };
+  /** Anything else: no folder, another repository, or another place inside the repository. */
+  Unrelated: {};
+}>;
+export const ProjectCheckout = Data.taggedEnum<ProjectCheckout>();
 
 /** A registered root with the folders it was seen making worktrees in on earlier passes. */
 export interface KnownRoot {
@@ -147,6 +162,52 @@ const make = Effect.gen(function* () {
               : Option.none();
           }),
       ),
+    );
+
+  /** A folder's shared git folder as a real path, and where the folder sits in its checkout. */
+  const placeInRepository = (folder: string) =>
+    Effect.all([
+      output(folder, ["rev-parse", "--path-format=absolute", "--git-common-dir"]),
+      output(folder, ["rev-parse", "--show-prefix"]),
+    ]).pipe(
+      Effect.flatMap(([common, prefix]) =>
+        Option.match(Option.all({ common, prefix }), {
+          onNone: () => Effect.succeedNone,
+          onSome: (found) =>
+            canonicalPath(found.common).pipe(
+              Effect.map((shared) => Option.some({ shared, prefix: found.prefix })),
+              Effect.catchTag("PlatformError", () => Effect.succeedNone),
+            ),
+        }),
+      ),
+    );
+
+  /**
+   * What `folder` is to the project at `root`. Only git decides that it is another checkout of the
+   * project's repository: both must answer with the same shared git folder
+   * (`git rev-parse --git-common-dir`), which the main checkout and every linked worktree of one
+   * repository have in common, and `folder` must be where the project sits in that checkout (a
+   * project below the repository top is below the worktree's top by the same path).
+   */
+  const projectCheckout = (root: string, folder: string): Effect.Effect<ProjectCheckout> =>
+    Effect.gen(function* () {
+      const [realRoot, realFolder] = yield* Effect.all([fs.realPath(root), fs.realPath(folder)]);
+      if (realFolder === realRoot) return ProjectCheckout.ProjectRoot();
+      if ((yield* fs.stat(realFolder)).type !== "Directory") return ProjectCheckout.Unrelated();
+      const [project, checkout] = yield* Effect.all([
+        placeInRepository(realRoot),
+        placeInRepository(realFolder),
+      ]);
+      const same = Option.exists(
+        Option.all([project, checkout]),
+        ([a, b]) => a.shared === b.shared && a.prefix === b.prefix,
+      );
+      if (!same) return ProjectCheckout.Unrelated();
+      const branch = yield* output(realFolder, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
+      return ProjectCheckout.OtherCheckout({ path: realFolder, branch: Option.getOrNull(branch) });
+    }).pipe(
+      // A folder that is not there, or cannot be read, is no checkout to run in.
+      Effect.catchTag("PlatformError", () => Effect.succeed(ProjectCheckout.Unrelated())),
     );
 
   /**
@@ -348,7 +409,7 @@ const make = Effect.gen(function* () {
       return { resolve, seen };
     });
 
-  return { forRoots };
+  return { forRoots, projectCheckout };
 });
 
 /** Git, asked which repository a folder belongs to. */

@@ -50,14 +50,16 @@ export const appQueryKeys = {
       [...appQueryKeys.session.root(projectId, sessionId), "queue"] as const,
     notifications: (projectId: string, sessionId: string) =>
       [...appQueryKeys.session.root(projectId, sessionId), "notifications"] as const,
-    subagents: (projectId: string, sessionId: string) =>
-      [...appQueryKeys.session.root(projectId, sessionId), "subagents"] as const,
+    subagentStatus: (projectId: string, sessionId: string) =>
+      [...appQueryKeys.session.root(projectId, sessionId), "subagent-status"] as const,
     approvals: (projectId: string, sessionId: string) =>
       [...appQueryKeys.session.root(projectId, sessionId), "relayed-approvals"] as const,
     trace: (projectId: string, sessionId: string) =>
       [...appQueryKeys.session.root(projectId, sessionId), "trace"] as const,
     traceTask: (projectId: string, sessionId: string, taskId: string) =>
       [...appQueryKeys.session.trace(projectId, sessionId), "task", taskId] as const,
+    traceTranscript: (projectId: string, sessionId: string, subagentId: string) =>
+      [...appQueryKeys.session.trace(projectId, sessionId), "transcript", subagentId] as const,
     board: (projectId: string, sessionId: string) =>
       [...appQueryKeys.session.root(projectId, sessionId), "board"] as const,
     decisions: (projectId: string, sessionId: string) =>

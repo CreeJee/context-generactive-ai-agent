@@ -167,9 +167,15 @@ export const settingsRefusals = [
   ImprovementFailed,
 ];
 
+/** The app's release, as its build named it (`0.0.0-dev` when run from a checkout). */
+export const AppVersion = Schema.Struct({ release: Schema.String });
+export type AppVersion = typeof AppVersion.Type;
+
 /** User-wide settings (`/api/settings/*`). */
 export class SettingsGroup extends HttpApiGroup.make("settings")
   .add(
+    /** The app's release, for an editor that shows which version it talks to. */
+    HttpApiEndpoint.get("version", "/api/version", { success: AppVersion }),
     /** When long conversations start being summarized. */
     HttpApiEndpoint.get("conversation", "/api/settings/conversation", {
       success: ConversationSettings,

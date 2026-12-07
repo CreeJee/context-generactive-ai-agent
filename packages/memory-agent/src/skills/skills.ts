@@ -26,6 +26,9 @@ import { SkillScope, type Skill, type SkillCatalog, type SkillProblem } from "./
 
 export { SkillScope, type Skill, type SkillCatalog, type SkillProblem };
 
+/** What reading skills needs of a project: the folder its own skills sit in, registered or not. */
+type SkillFolder = Pick<Project, "root">;
+
 // Path operations remain synchronous at these public host boundaries.
 const { dirname, join } = path;
 
@@ -291,7 +294,7 @@ const make = (options: SkillsOptions) =>
     });
     /** `committed`, when given, names the only project skill folders that count. */
     const load = Effect.fn("Skills.load")(function* (
-      project: Project,
+      project: SkillFolder,
       committed: Option.Option<HashSet.HashSet<string>>,
     ) {
       return yield* merged([
@@ -303,7 +306,7 @@ const make = (options: SkillsOptions) =>
     return {
       globalDirectory: globalSkillsDirectory(home),
       catalog: Effect.fn("Skills.catalog")(function* (
-        project: Project,
+        project: SkillFolder,
         committed: Option.Option<HashSet.HashSet<string>> = Option.none(),
       ): Effect.fn.Return<SkillCatalog, import("effect/PlatformError").PlatformError> {
         const { entries, problems } = yield* load(project, committed);
@@ -317,7 +320,7 @@ const make = (options: SkillsOptions) =>
         };
       }),
       read: Effect.fn("Skills.read")(function* (
-        project: Project,
+        project: SkillFolder,
         name: string,
         committed: Option.Option<HashSet.HashSet<string>> = Option.none(),
       ): Effect.fn.Return<SkillDocument | null, import("effect/PlatformError").PlatformError> {

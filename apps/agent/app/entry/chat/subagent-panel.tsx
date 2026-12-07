@@ -11,9 +11,9 @@ import {
   ItemTitle,
 } from "~/components/ui/item";
 import { Spinner } from "~/components/ui/spinner";
-import { ApprovalRequester, refusalOf } from "../api";
+import { refusalOf } from "../api";
 import { ApprovalCard } from "./approval";
-import { requesterLabel, useDelegatedWork } from "../session/delegated-work";
+import { requesterLabel, runningAgentLabel, useDelegatedWork } from "../session/delegated-work";
 import { useProjectScope } from "../events/context";
 import { useRelayedApprovalMutation } from "../queries/mutations/session";
 import { relayedPendingApproval } from "./pending-approval";
@@ -48,28 +48,26 @@ export function SubagentPanel({
     <div className="flex flex-col gap-3">
       {running.length > 0 && (
         <ItemGroup>
-          {running.map((child) => (
-            <Item key={child.id} variant="outline" size="sm">
-              <ItemMedia variant="icon">
-                <BotIcon />
-              </ItemMedia>
-              <ItemContent className="min-w-0">
-                <ItemTitle>
-                  {requesterLabel(
-                    ApprovalRequester.cases.subagent.make({
-                      subagentId: child.id,
-                      name: child.name,
-                    }),
-                  )}
-                  <Badge variant="secondary">
-                    <Spinner />{" "}
-                    <Trans comment="Badge on a subagent that is still running">작업 중</Trans>
-                  </Badge>
-                </ItemTitle>
-                <ItemDescription>{child.lastTask}</ItemDescription>
-              </ItemContent>
-            </Item>
-          ))}
+          {running.map((child) => {
+            const label = runningAgentLabel(child);
+            return (
+              <Item key={child.id} variant="outline" size="sm">
+                <ItemMedia variant="icon">
+                  <BotIcon />
+                </ItemMedia>
+                <ItemContent className="min-w-0">
+                  <ItemTitle>
+                    {label.title}
+                    <Badge variant="secondary">
+                      <Spinner />{" "}
+                      <Trans comment="Badge on a subagent that is still running">작업 중</Trans>
+                    </Badge>
+                  </ItemTitle>
+                  {label.card !== null && <ItemDescription>{label.card}</ItemDescription>}
+                </ItemContent>
+              </Item>
+            );
+          })}
         </ItemGroup>
       )}
       {problem !== null && (

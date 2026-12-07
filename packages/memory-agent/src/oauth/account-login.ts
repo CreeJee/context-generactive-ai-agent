@@ -20,22 +20,24 @@ import {
 import type { AccountLoginState as AccountLoginStateCases } from "./contracts.ts";
 import { providerProtocols, type OAuthProvider } from "./protocol.ts";
 import {
+  CallbackLoginRefused,
+  CallbackRefusal,
   createSubscriptionOAuthClient,
   OAuthHarnessError,
   OAuthKeychain,
-  type LoginAttempt,
+  type CallbackLoginAttempt,
 } from "./validation-harness.ts";
 
 type LoginStarter = (
   provider: OAuthProvider,
   id: string,
-) => Effect.Effect<LoginAttempt, OAuthHarnessError>;
+) => Effect.Effect<CallbackLoginAttempt, OAuthHarnessError>;
 interface Attempt {
   readonly id: string;
   readonly label: string;
   readonly cancelled: Ref.Ref<boolean>;
   /** The started login; none while it is still starting. */
-  readonly login: Ref.Ref<Option.Option<LoginAttempt>>;
+  readonly login: Ref.Ref<Option.Option<CallbackLoginAttempt>>;
   /** Done once the attempt has finished either way. */
   readonly settled: Deferred.Deferred<void>;
 }
@@ -44,7 +46,11 @@ export const AccountLoginState = Data.taggedEnum<AccountLoginState>();
 
 type LoginEntry = Data.TaggedEnum<{
   running: { readonly attempt: Attempt; readonly result: AccountLoginState };
-  settled: { readonly result: AccountLoginState };
+  /** `login` is kept so a callback pasted after the login ended can be told it is done. */
+  settled: {
+    readonly result: AccountLoginState;
+    readonly login: Option.Option<CallbackLoginAttempt>;
+  };
 }>;
 const LoginEntry = Data.taggedEnum<LoginEntry>();
 
@@ -87,7 +93,7 @@ export const createOAuthAccountLoginManager = Effect.fnUntraced(function* (optio
         current,
         provider,
         Option.match(runningEntry(current, provider), {
-          onNone: () => LoginEntry.settled({ result: value }),
+          onNone: () => LoginEntry.settled({ result: value, login: Option.none() }),
           onSome: (entry) => LoginEntry.running({ attempt: entry.attempt, result: value }),
         }),
       ),
@@ -113,7 +119,7 @@ export const createOAuthAccountLoginManager = Effect.fnUntraced(function* (optio
     Effect.all({ profiles: store.list(provider), login: state(provider) });
 
   /** The started login's outcome, published as an account; the attempt settles either way. */
-  const complete = (provider: OAuthProvider, attempt: Attempt, login: LoginAttempt) =>
+  const complete = (provider: OAuthProvider, attempt: Attempt, login: CallbackLoginAttempt) =>
     login.completed.pipe(
       Effect.flatMap((connection) =>
         Effect.gen(function* () {
@@ -136,7 +142,8 @@ export const createOAuthAccountLoginManager = Effect.fnUntraced(function* (optio
           yield* recordResult(provider, AccountLoginState.completed());
         }),
       ),
-      // Any failed completion is the attempt's outcome; the page shows it as login_failed.
+      // A cancelled attempt leaves the login idle; any other failed completion is its outcome,
+      // shown as login_failed.
       Effect.catch(() =>
         Effect.flatMap(store.list(provider), (listed) =>
           listed.some((profile) => profile.id === attempt.id)
@@ -154,8 +161,14 @@ export const createOAuthAccountLoginManager = Effect.fnUntraced(function* (optio
                       error: "OAuthProfileIdRejected",
                     }),
                 }),
-                Effect.andThen(
-                  recordResult(provider, AccountLoginState.error({ error: "login_failed" })),
+                Effect.andThen(Ref.get(attempt.cancelled)),
+                Effect.flatMap((cancelled) =>
+                  recordResult(
+                    provider,
+                    cancelled
+                      ? AccountLoginState.idle()
+                      : AccountLoginState.error({ error: "login_failed" }),
+                  ),
                 ),
               ),
         ),
@@ -163,17 +176,21 @@ export const createOAuthAccountLoginManager = Effect.fnUntraced(function* (optio
       Effect.catchTag("OAuthProfileStoreFailed", () =>
         recordResult(provider, AccountLoginState.error({ error: "login_failed" })),
       ),
-      Effect.ensuring(settle(provider, attempt)),
+      Effect.ensuring(settle(provider, attempt, login)),
     );
   /** Only this attempt's own running entry settles; a newer login keeps its state. */
-  const settle = (provider: OAuthProvider, attempt: Attempt) =>
+  const settle = (provider: OAuthProvider, attempt: Attempt, login: CallbackLoginAttempt) =>
     SynchronizedRef.update(entries, (current) =>
       Option.match(
         Option.filter(runningEntry(current, provider), (entry) => entry.attempt === attempt),
         {
           onNone: () => current,
           onSome: (entry) =>
-            HashMap.set(current, provider, LoginEntry.settled({ result: entry.result })),
+            HashMap.set(
+              current,
+              provider,
+              LoginEntry.settled({ result: entry.result, login: Option.some(login) }),
+            ),
         },
       ),
     ).pipe(Effect.andThen(Deferred.succeed(attempt.settled, undefined)));
@@ -188,7 +205,7 @@ export const createOAuthAccountLoginManager = Effect.fnUntraced(function* (optio
       id: yield* crypto.uuidV4(),
       label: label.trim(),
       cancelled: yield* Ref.make(false),
-      login: yield* Ref.make(Option.none<LoginAttempt>()),
+      login: yield* Ref.make(Option.none<CallbackLoginAttempt>()),
       settled: yield* Deferred.make<void>(),
     };
     yield* SynchronizedRef.modifyEffect(entries, (current) =>
@@ -219,6 +236,7 @@ export const createOAuthAccountLoginManager = Effect.fnUntraced(function* (optio
             provider,
             LoginEntry.settled({
               result: AccountLoginState.error({ error: "credential_unavailable" }),
+              login: Option.none(),
             }),
           ),
         ).pipe(
@@ -249,7 +267,56 @@ export const createOAuthAccountLoginManager = Effect.fnUntraced(function* (optio
     Effect.flatMap(activeAttempt(provider), (attempt) =>
       Effect.transposeOption(Option.map(attempt, (running) => Deferred.await(running.settled))),
     ).pipe(Effect.asVoid);
-  return { profiles, start, cancel, settled };
+  /** The provider's latest started login, and what is done once its account is published. */
+  const latestLogin = (provider: OAuthProvider) =>
+    Effect.flatMap(SynchronizedRef.get(entries), (current) =>
+      Option.match(HashMap.get(current, provider), {
+        onNone: () => Effect.succeedNone,
+        onSome: LoginEntry.$match({
+          running: ({ attempt }) =>
+            Effect.map(
+              Ref.get(attempt.login),
+              Option.map((login) => ({ login, published: Deferred.await(attempt.settled) })),
+            ),
+          settled: ({ login }) =>
+            Effect.succeed(
+              Option.map(login, (ended) => ({ login: ended, published: Effect.void })),
+            ),
+        }),
+      }),
+    );
+  /**
+   * Finishes the provider's login with the callback URL its browser ended on, pasted from another
+   * device, and answers the accounts once the new one is published. The URL's code is exchanged
+   * once, by whichever of this and the callback listener admits it first.
+   */
+  const receiveCallback = Effect.fn("OAuthAccountLogins.receiveCallback")(function* (
+    provider: OAuthProvider,
+    callbackUrl: string,
+  ) {
+    const { login, published } = yield* Effect.flatMap(
+      latestLogin(provider),
+      Option.match({
+        onNone: () =>
+          Effect.fail(
+            CallbackLoginRefused.make({ reason: CallbackRefusal.cases.NotPending.make({}) }),
+          ),
+        onSome: Effect.succeed,
+      }),
+    );
+    yield* login.receiveCallback(callbackUrl);
+    yield* published;
+    const accounts = yield* profiles(provider);
+    // The tokens were stored, but the account could not be published from them.
+    yield* Effect.when(
+      Effect.fail(
+        CallbackLoginRefused.make({ reason: CallbackRefusal.cases.LoginFailed.make({}) }),
+      ),
+      Effect.succeed(!AccountLoginState.$is("completed")(accounts.login)),
+    );
+    return accounts;
+  });
+  return { profiles, start, cancel, settled, receiveCallback };
 });
 
 /** One pending OAuth callback per provider for the app's profile store. */

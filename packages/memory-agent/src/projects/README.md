@@ -20,6 +20,8 @@
 - `ProjectCommand` — 목록의 한 줄(`command`, `purpose`). 둘 다 한 줄 글이고 `command`는 200자, `purpose`는 120자까지다
 - `SaveProjectCommandsInput` / `saveProjectCommandsSpec` — `save_project_commands`의 입력(`commands?`, `remove?`)과 이름·설명
 - `maxProjectCommands` — 한 프로젝트가 두는 명령 수의 상한 40
+- `projectOfFolder(projects, folder)` / `worktreeRepositoryRoot(folder)` (`folder-project.ts`) — 폴더가 속한 등록 프로젝트를 찾습니다. 폴더를 품는 가장 깊은 root가 먼저이고, 없으면 그 폴더가 git worktree의 꼭대기일 때 저장소 root에 등록된 프로젝트입니다(`.git` 파일의 `gitdir: <저장소>/.git/worktrees/<이름>`을 읽습니다). ACP 브리지와 엔진 MCP 창구가 씁니다. `FileSystem`이 필요합니다
+- `projectAtFolder(projects, folder)` (`folder-project.ts`) — root가 그 폴더와 같은 등록 프로젝트를, 없으면 그 폴더가 worktree인 저장소의 root에 등록된 프로젝트를 찾습니다. 폴더를 품는 프로젝트는 찾지 않습니다. ACP 브리지가 연 폴더의 프로젝트를 고를 때와, 앱 API projects group `folderSkills`가 폴더의 skill 목록을 만들 때 씁니다. `FileSystem`이 필요합니다
 - `ProjectTerms` — `Context.Service` 태그(`"memory-agent/projects/terms/ProjectTerms"`). 프로젝트에서 낱말이 무엇을 뜻하는지 적은 목록이다. Goal을 정하는 대화가 요청의 낱말 뜻을 찾아 적고, 그 프로젝트의 뒤 run과 카드 에이전트·검증자가 목록을 읽고 시작한다. 메서드는 `list(projectId)`, `change(projectId, {terms?, remove?})`, `hookFor(projectId)`(목록을 system 프롬프트 끝에 붙이는 `RunHook`), `toolFor(projectId)`(`save_project_terms` 도구). `ProjectTerms.layer`는 `SqlClient`만 필요하다
 - `ProjectTerm` / `TermSource` — 목록의 한 줄(`term` 80자, `meaning` 400자, `source`, `reference` 300자). `source`는 뜻을 찾은 곳(`user` | `code` | `document` | `web`)이다. 추정은 출처가 아니라서 값에 없다. 대소문자만 다른 낱말은 같은 용어다
 - `SaveProjectTermsInput` / `saveProjectTermsSpec` — `save_project_terms`의 입력(`terms?`, `remove?`)과 이름·설명
@@ -38,7 +40,7 @@
 - 숨기거나 cross-recall에서 제외한 프로젝트도 메모리를 그대로 가진다. 숨긴 프로젝트는 계속 검색되고, 제외한 프로젝트는 다른 프로젝트에서 검색되지 않는다(R08). `list`는 `hidden_at IS NULL`인 행만, `listAll`은 숨긴 행까지 돌려준다. importer와 앱의 보관한 프로젝트 목록(GET /api/projects?hidden=1)이 쓴다.
 - 목록은 `ORDER BY created_at, id` 순서로 정렬된다.
 - `id`는 `SecureRandom.uuidV4`, 시각은 `Clock.currentTimeMillis`를 `DateTime.formatIso`로 바꾼 ISO 문자열이다.
-- 명령 목록은 메모일 뿐 권한이 아니다(decisions.md "프로젝트가 이미 가진 명령은 목록 하나에 적는다 (2026-11-14)"). 목록에 있는 명령도 `run_command`의 승인과 샌드박스를 그대로 거친다. 앱은 작업 실행기를 알지 못하고, 줄이 무엇을 하는지는 모델이 프로젝트 파일이나 실행기에 물어 알아낸다.
+- 명령 목록은 메모일 뿐 권한이 아니다(decisions.md "프로젝트가 이미 가진 명령은 목록 하나에 적는다 (2026-11-14)"). 목록에 있는 명령도 `run_command`의 승인을 그대로 거친다. 앱은 작업 실행기를 알지 못하고, 줄이 무엇을 하는지는 모델이 프로젝트 파일이나 실행기에 물어 알아낸다.
 - `change`는 `remove`를 먼저 빼고 `commands`를 넣는 한 트랜잭션이다. 이미 있는 `command`는 `purpose`만 바뀌고 자리는 그대로다. 결과가 `maxProjectCommands`를 넘으면 `too_many_commands`로 거부하고 아무것도 바꾸지 않는다. `remove`에 적었지만 목록에 없던 줄은 결과의 `notListed`로 돌려준다.
 - 목록 순서는 처음 저장한 순서(`rowid`)다.
 - `hookFor`는 목록을 run이 시작할 때 한 번 읽는다. run이 스스로 저장한 변경은 다음 run에 보인다. 그래서 한 run의 system 프롬프트는 처음 요청부터 끝까지 같다. 목록이 비면 프롬프트를 붙이지 않는다.

@@ -1,9 +1,10 @@
-import { Effect, FileSystem, Path, Schedule } from "effect";
+import { Effect, FileSystem, Option, Path, Schedule } from "effect";
 import { SqlClient } from "effect/sql";
 import { expect } from "vite-plus/test";
 import { Projects } from "../../src/projects/projects.ts";
 import { ActiveProvider } from "../../src/providers/active-provider.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
+import { ProjectSkills } from "../../src/skills/project-skills.ts";
 import { routerInstructions } from "../../src/skills/skill-router.ts";
 import {
   Skills,
@@ -230,6 +231,57 @@ testAgent({ skillsBuiltin: await Effect.runPromise(builtinSkillsDirectory) })(
     );
   },
 );
+
+testAgent()("skills an editor turned off", (it) => {
+  it.effect("a conversation leaves out the skills its editor turned off, whatever their case", () =>
+    Effect.gen(function* () {
+      const { project, skills: root } = yield* freshProject;
+      yield* writeSkill(root, "review", "description: Review it.");
+      yield* writeSkill(root, "deploy", "description: Deploy it.");
+      const sessions = yield* Sessions;
+      const session = yield* sessions.create(project.id);
+      const other = yield* sessions.create(project.id);
+      const skills = yield* ProjectSkills;
+      const names = (sessionId?: string) =>
+        Effect.map(skills.catalog(project, sessionId), ({ skills: listed }) =>
+          listed.map((skill) => skill.name),
+        );
+      expect(yield* skills.setDisabled(session.id, ["Deploy", "gone", "Deploy"])).toEqual(
+        Option.some(["Deploy", "gone"]),
+      );
+      expect(yield* names(session.id)).toEqual(["review"]);
+      expect(yield* skills.read(project, session.id, "deploy")).toEqual(Option.none());
+      // The settings page and the project's other conversations still have it.
+      expect(yield* names()).toEqual(["deploy", "review"]);
+      expect(yield* names(other.id)).toEqual(["deploy", "review"]);
+      expect(yield* skills.setDisabled(session.id, [])).toEqual(Option.some([]));
+      expect(yield* names(session.id)).toEqual(["deploy", "review"]);
+      expect(yield* skills.setDisabled("no-such-session", ["deploy"])).toEqual(Option.none());
+    }),
+  );
+});
+
+// Global skills are shared by every project, so the catalog owns an agent.
+testAgent()("skills of a folder no project is registered at", (it) => {
+  it.effect("lists the shared skills and the folder's own", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const folder = yield* fs.makeTempDirectory({ directory: (yield* TestEnv).base });
+      yield* writeSkill(
+        path.join(folder, ".agents", "skills"),
+        "notes",
+        "description: Take notes.",
+      );
+      yield* writeSkill(yield* globalSkills, "deploy", "description: Deploy it.");
+      const catalog = yield* (yield* ProjectSkills).folderCatalog(folder);
+      expect(catalog.skills.map((skill) => [skill.name, skill.scope])).toEqual([
+        ["deploy", "global"],
+        ["notes", "project"],
+      ]);
+    }),
+  );
+});
 
 /** Sends one user turn: its run's tool results, and the model's first invocation in it. */
 const send = Effect.fnUntraced(function* (session: string, runId: string, text: string) {

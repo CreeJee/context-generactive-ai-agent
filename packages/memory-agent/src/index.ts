@@ -50,10 +50,15 @@ export {
   createOAuthAccountLoginManager,
   AccountLoginState,
 } from "./oauth/account-login.ts";
-export { OAuthHarnessError, OAuthKeychain } from "./oauth/validation-harness.ts";
+export {
+  CallbackLoginRefused,
+  OAuthHarnessError,
+  OAuthKeychain,
+} from "./oauth/validation-harness.ts";
 export { logDefect, logFailure } from "./runtime/logged-failures.ts";
 export { failedSpansLayer, workerFailedSpansLayer } from "./runtime/failed-spans.ts";
 export { ReportDiagnoser, ReportDiagnosisError } from "./report/diagnosis.ts";
+export { StructuredGeneration } from "./generation/generate.ts";
 export {
   ReportDelivery,
   ReportDeliveryError,
@@ -328,6 +333,9 @@ export {
   type OutsidePath,
   type ProjectPath,
 } from "./files/paths.ts";
+export { ProjectPermissionMode, userAnswersEveryCall } from "./projects/contracts.ts";
+export { projectUnder, sessionFolder } from "./sessions/contracts.ts";
+export { projectForRun, runFolder } from "./sessions/run-project.ts";
 export {
   PermissionMode,
   Project,
@@ -338,7 +346,14 @@ export {
 export { maxProjectCommands, ProjectCommand, ProjectCommands } from "./projects/commands.ts";
 export { maxProjectTerms, ProjectTerm, ProjectTerms, TermSource } from "./projects/terms.ts";
 export { FolderPick, ListedProject } from "./projects/contracts.ts";
-export { Session, SessionNotFound, Sessions } from "./sessions/sessions.ts";
+export { projectAtFolder } from "./projects/folder-project.ts";
+export { Session, SessionFolderRejected, SessionNotFound, Sessions } from "./sessions/sessions.ts";
+export {
+  ExternalAgentFork,
+  ForkPointNotFound,
+  type ForkRequest,
+  SessionForks,
+} from "./sessions/fork.ts";
 export {
   evaluateWorkflowAction,
   workflowActions,
@@ -664,7 +679,11 @@ export {
   type SubagentReport,
   type SubagentReceipt,
 } from "./subagents/subagents.ts";
-export type { SubagentStatus, SubagentView } from "./subagents/subagent-state.ts";
+export type {
+  SubagentStatus,
+  SubagentStatusView,
+  SubagentView,
+} from "./subagents/subagent-state.ts";
 export {
   AgentIdentity,
   AgentIdentityKind,

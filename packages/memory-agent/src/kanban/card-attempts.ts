@@ -548,13 +548,16 @@ const make = Effect.gen(function* () {
       ),
 
     /**
-     * The agent run the card's latest delivery started, with the attempt it belongs to and the
-     * generation it ran in (null for a run registered before generations were kept).
+     * The agent run the card's latest delivery in `generation` started, or else its latest
+     * delivery's, with the attempt it belongs to and the generation it ran in (null for a run
+     * registered before generations were kept). A card a person reopened for an earlier agent goes
+     * back to that agent's generation, whose runs are older than the latest.
      */
-    lastRun: (goalInstanceId: string, cardId: string) =>
+    lastRun: (goalInstanceId: string, cardId: string, generation: number) =>
       sql`SELECT run_id, attempt_no, generation FROM kanban_card_runs
           WHERE goal_instance_id = ${goalInstanceId} AND card_id = ${cardId}
-          ORDER BY created_at DESC, rowid DESC LIMIT 1`.pipe(
+          ORDER BY coalesce(generation = ${generation}, 0) DESC, created_at DESC, rowid DESC
+          LIMIT 1`.pipe(
         rows(CardRunRow),
         Effect.map((found) =>
           Option.map(Option.fromNullishOr(found[0]), (row) => ({

@@ -19,6 +19,7 @@
 - `BulkNodes` — 옮긴 대화를 node 테이블에 바로 쓰는 서비스. `write(migration)`을 제공하고 `BulkNodes.layer`가 `NodeCrypto.layer`를 포함한다
 - `Migration` / `MigrationCount` / `BulkWriteFailed` — bulk 쓰기의 입력(source, projectId, sessionId, items, interpret), 결과(written, repeated), 실패 오류
 - `Checkouts` — 기록된 작업 폴더가 어느 저장소의 어느 checkout에 속하는지 git에 묻는 서비스. `Checkouts.layer`가 있고 `improve/discovery.ts`, `pass.ts`, `worker.ts`가 사용한다
+- `Checkouts.projectCheckout(root, folder)` / `ProjectCheckout` — 폴더가 그 프로젝트에게 무엇인지 git에 묻는다: 프로젝트 폴더 자신(`ProjectRoot`), 저장소의 다른 checkout에서 프로젝트가 놓인 자리(`OtherCheckout`: 실제 경로와 checkout된 브랜치), 그 밖(`Unrelated`). `Sessions.create`가 대화를 worktree에서 시작할 때 쓴다
 - `Placement` / `Placed` / `KnownRoot` / `RepositoryEvidence` — 배치 결과(path, worktree), 등록 root와 예전 worktree 부모 폴더, transcript의 remoteUrl·commit 증거
 - `remoteKey` — git remote URL을 `github.com/a/b` 꼴 키로 정규화한다
 - `readClaudeCodeLine` — Claude Code JSONL 한 줄을 `TranscriptItem[]`로 읽는다

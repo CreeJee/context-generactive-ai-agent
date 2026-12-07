@@ -77,6 +77,8 @@ export default defineConfig(({ command }) =>
           ? {
               proxy: {
                 "/api": developmentApiProxy(developmentBackend, backendBuildId),
+                // The engine's MCP endpoint lives in the backend with the agent, as `/api` does.
+                "/mcp": developmentApiProxy(developmentBackend, backendBuildId),
               },
             }
           : undefined,
@@ -188,6 +190,22 @@ export default defineConfig(({ command }) =>
               cache: false,
             },
             bundle: { command: "vp pack", dependsOn: ["build"] },
+            // Never cached: the root caches package.json scripts, and a dev server that ended
+            // cleanly (Ctrl+C) would then be replayed from cache instead of started again.
+            dev: {
+              command:
+                "vp run memory-agent#build && node --experimental-strip-types scripts/dev.ts",
+              cache: false,
+            },
+            "dev:agent": {
+              command:
+                "vp run memory-agent#build && node --experimental-strip-types scripts/dev.ts agent",
+              cache: false,
+            },
+            "dev:web": {
+              command: "node --experimental-strip-types scripts/dev.ts web",
+              cache: false,
+            },
             // Never cached: Vite Task does not see the files TypeScript 7's native tsc reads, so a cached
             // pass would hide new errors.
             typecheck: {

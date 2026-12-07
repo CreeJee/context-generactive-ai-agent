@@ -24,12 +24,15 @@ export interface CardAgentRun {
    */
   readonly worktree: CardWorktree;
   /**
-   * The card ran before: the agent continues from the same worktree and conversation instead of
-   * starting over. Files written earlier are already there and are not written again blindly.
+   * The card ran before: the agent continues from the same worktree instead of starting over, and
+   * from the same conversation while the generation is the same. Files written earlier are already
+   * there and are not written again blindly.
    */
   readonly continuation: boolean;
   /**
-   * The agent run the card's latest delivery started. `redelivered`: it was this attempt's own
+   * The agent run the card's latest delivery in this delivery's generation started, or else its
+   * latest delivery's: a card a person reopened for an earlier agent goes back to that agent's
+   * conversation. `redelivered`: it was this attempt's own
    * earlier delivery, which a restart cut off. `sameGeneration`: it ran in this delivery's agent
    * conversation; a new generation starts a new conversation, which does not go on with it.
    */
@@ -40,7 +43,11 @@ export interface CardAgentRun {
   }>;
   /** Changes the orchestrator applied to the card since its last run, for the agent to follow. */
   readonly notes: readonly string[];
-  /** Names a new agent conversation; it changes when the card is reassigned. */
+  /**
+   * Names a new agent conversation; it changes when the card is reassigned, and when an attempt
+   * failed or its verifier rejected it. A person's message to an earlier agent of the card sets it
+   * back to that agent's.
+   */
   readonly generation: number;
   /** Called once the agent run has an id and before it can call any tool. */
   readonly register: (run: {

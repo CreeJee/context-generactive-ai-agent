@@ -1,4 +1,4 @@
-import { Effect, FileSystem, Schema } from "effect";
+import { Effect, FileSystem, Match } from "effect";
 // Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 // Native host boundary: the packaged-app check has no Effect API.
@@ -47,13 +47,28 @@ export const launchFolderRefusal = Effect.fn("AppLaunch.folderRefusal")(function
   return null;
 });
 
-/** Whether something answers on the app's address: any HTTP answer, even a refusal, is an app. */
-export const appStarted = (api: AppApi): Effect.Effect<boolean> =>
-  Effect.catch(api.projects.pipe(Effect.as(true)), (failure) =>
-    Effect.succeed(
-      !(Schema.is(AppRequestFailed)(failure) && failure.reason._tag === "TransportFailed"),
+/**
+ * Who answers on the app's address: the app (`app`), nobody (`none`), or a server that is not the
+ * app (`other`), such as a Vite project on the default port 5173. The app answers its version; an
+ * app that cannot serve it yet still refuses with its own error body.
+ */
+export const addressAnswer = (api: AppApi): Effect.Effect<"app" | "none" | "other"> =>
+  api.version.pipe(
+    Effect.as("app" as const),
+    Effect.catchTag("AppRequestFailed", (failure) =>
+      Effect.succeed(
+        Match.valueTags(failure.reason, {
+          TransportFailed: () => "none" as const,
+          RequestRejected: () =>
+            failure.code === "request_failed" ? ("other" as const) : ("app" as const),
+          InvalidResponse: () => "other" as const,
+        }),
+      ),
     ),
   );
+
+/** Whether the app answers on its address. */
+const appStarted = (api: AppApi) => Effect.map(addressAnswer(api), (answer) => answer === "app");
 
 /** The command that starts the app with the folder open, or null when this process has none. */
 const appCommand = (
@@ -68,6 +83,23 @@ const appCommand = (
     return { command: process.execPath, args: [entry, root, "--no-open", "--port", port] };
   return null;
 };
+
+/**
+ * Whether an editor put this variable in the bridge's environment for one thread: t3code's
+ * thread id, and the address, bearer token and launch details of its own MCP server, all named
+ * `T3_ACP_MCP_*` (more of them may come). The app serves every conversation and outlives the
+ * thread, so it does not inherit them; the conversation gets that server through `session/new`.
+ */
+const isEditorThreadVariable = (name: string) =>
+  name === "T3CODE_THREAD_ID" || name.startsWith("T3_ACP_MCP_");
+
+/** The bridge's environment without the editor's per-thread variables. */
+export const appEnvironment = (environment: NodeJS.ProcessEnv): Record<string, string> =>
+  Object.fromEntries(
+    Object.entries(environment).flatMap(([name, value]) =>
+      value === undefined || isEditorThreadVariable(name) ? [] : [[name, value]],
+    ),
+  );
 
 /** Starts the app as a detached process of its own; its output is dropped. */
 const spawnApp = (start: {
@@ -85,6 +117,8 @@ const spawnApp = (start: {
             stdout: "ignore",
             stderr: "ignore",
             detached: true,
+            env: appEnvironment(process.env),
+            extendEnv: false,
           }),
         );
         yield* child.unref.pipe(Effect.asVoid);
@@ -104,24 +138,36 @@ const waitUntilStarted = (api: AppApi, timeoutMs = 90_000): Effect.Effect<boolea
     }
   });
 
-/** Starts the app when nothing answers on its address, or refuses with `app_start_failed`. */
+/**
+ * Whether the app answers on this machine's loopback address. Only such an app is started by the
+ * bridge, and only its sign-in can come back to the browser the bridge opens here.
+ */
+export const isLoopbackApp = (api: AppApi) => {
+  const { hostname } = new URL(api.baseUrl);
+  return hostname === "127.0.0.1" || hostname === "localhost";
+};
+
+/**
+ * Starts the app when nothing answers on its address, or refuses: `app_address_taken` when another
+ * server answers there, which the app could not start beside, and `app_start_failed` otherwise.
+ */
 export const startAppIfNeeded = Effect.fn("AppLaunch.startAppIfNeeded")(function* (options: {
   readonly api: AppApi;
   readonly root: string;
 }) {
   const { api, root } = options;
-  if (yield* appStarted(api)) return;
-  const startFailed = () =>
+  const refused = (code: "app_start_failed" | "app_address_taken") =>
     AppRequestFailed.make({
       status: 0,
-      code: "app_start_failed",
-      message: "app_start_failed (0)",
+      code,
+      message: `${code} (0)`,
       reason: AppRequestReason.cases.TransportFailed.make({}),
     });
-  const address = new URL(api.baseUrl);
-  const loopback = address.hostname === "127.0.0.1" || address.hostname === "localhost";
-  const command = loopback ? appCommand(root, address.port || "80") : null;
-  if (!isTruthy(command)) return yield* startFailed();
+  const answer = yield* addressAnswer(api);
+  if (answer === "app") return;
+  if (answer === "other") return yield* refused("app_address_taken");
+  const command = isLoopbackApp(api) ? appCommand(root, new URL(api.baseUrl).port || "80") : null;
+  if (!isTruthy(command)) return yield* refused("app_start_failed");
   yield* spawnApp(command);
-  if (!(yield* waitUntilStarted(api))) return yield* startFailed();
+  if (!(yield* waitUntilStarted(api))) return yield* refused("app_start_failed");
 });

@@ -1,5 +1,19 @@
 import { Effect, Function as EffectFunction, Result, Schema } from "effect";
+import type { DecisionAnswerInput } from "../api/app-api/sessions.ts";
+import { HumanDecisionRequest, KanbanScheduleView, KanbanStarted } from "../kanban/contracts.ts";
+import { type EditorMcpServer, EditorMcpServerView } from "../mcp/contracts.ts";
+import { SubscriptionAccountsView } from "../oauth/contracts.ts";
+import { optionalProperty } from "../optional-property.ts";
+import { PermissionMode } from "../projects/contracts.ts";
+import { ProviderId, type SubscriptionAccountProvider } from "../providers/contracts.ts";
 import { ApprovalRequester } from "../approvals/relayed-state.ts";
+import type { CrossProviderMediaConsentMode } from "../config/contracts.ts";
+import { CrossProviderMediaRunApproval } from "../providers/image-media-contracts.ts";
+import { LoopHealth } from "../runtime/loop-health.ts";
+import type { UserMessageDelivery } from "../sessions/message-delivery.ts";
+import { SubagentStatusView } from "../subagents/subagent-state.ts";
+import { CardRisk, CardStatus } from "../workflow/card.ts";
+import { type BoardEdit, type BoardIntent, PlanStatus } from "../workflow/contracts.ts";
 
 /** Where the running app is, unless `CONTEXT_AGENT_URL` says otherwise. */
 export const defaultAppUrl = "http://127.0.0.1:5173";
@@ -8,25 +22,7 @@ const ProjectSummary = Schema.Struct({
   id: Schema.String,
   root: Schema.String,
   name: Schema.String,
-});
-const SessionSummary = Schema.Struct({ id: Schema.String, projectId: Schema.String });
-/**
- * The case of the app's current provider connection; the bridge needs only whether it is signed
- * in. Asked without a provider, `/api/auth` answers for the provider the app's runs use.
- */
-export const AuthSummary = Schema.TaggedUnion({
-  "signed-out": {},
-  pending: {},
-  "signed-in": {},
-  error: {},
-});
-const RunSummary = Schema.Struct({
-  running: Schema.NullOr(Schema.Struct({ runId: Schema.String })),
-});
-const ErrorBody = Schema.Struct({
-  error: Schema.String,
-  /** A refusal's own reason, when the app sends one (`project_rejected` names why). */
-  reason: Schema.optional(Schema.String),
+  permissionMode: PermissionMode,
 });
 const ModelSelectionSummary = Schema.Struct({
   provider: Schema.String,
@@ -34,12 +30,179 @@ const ModelSelectionSummary = Schema.Struct({
   model: Schema.String,
   reasoningEffort: Schema.String,
 });
+const SessionSummary = Schema.Struct({
+  id: Schema.String,
+  projectId: Schema.String,
+  /** The conversation's own permission mode; null follows its project's. */
+  permissionMode: Schema.NullOr(PermissionMode),
+  /** Its name: the one it was given, else the start of its first message; null before either. */
+  title: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The model it runs on; null follows the app's selected model. */
+  model: Schema.optional(Schema.NullOr(ModelSelectionSummary)),
+});
+/**
+ * A provider's models as `/api/models` lists them, and the app's selection when that provider is
+ * the one the app runs on (null otherwise).
+ */
+const ModelCatalog = Schema.Struct({
+  models: Schema.Array(
+    Schema.Struct({
+      provider: Schema.String,
+      id: Schema.String,
+      displayName: Schema.String,
+      defaultReasoningEffort: Schema.String,
+      supportedReasoningEfforts: Schema.Array(Schema.String),
+    }),
+  ),
+  selected: Schema.NullOr(ModelSelectionSummary),
+});
+/**
+ * The app's current provider and the case of its connection: the bridge needs whether it is
+ * signed in, and which provider to name when it is not. Asked without a provider, `/api/auth`
+ * answers for the provider the app's runs use.
+ */
+export const AuthSummary = Schema.TaggedUnion({
+  "signed-out": { provider: ProviderId },
+  pending: { provider: ProviderId },
+  "signed-in": { provider: ProviderId },
+  error: { provider: ProviderId },
+});
+const RunSummary = Schema.Struct({
+  running: Schema.NullOr(Schema.Struct({ runId: Schema.String })),
+  /** The newest run and whether it still goes: `running` from the moment the app records it. */
+  lastRun: Schema.NullOr(Schema.Struct({ runId: Schema.String, status: Schema.String })),
+  /** `chat` for a plain conversation; any other phase is a Goal in some state. */
+  workflow: Schema.Struct({
+    phase: Schema.String,
+    goal: Schema.NullOr(Schema.Struct({ statement: Schema.String, status: Schema.String })),
+    /** The Plan's cards in their order, each with the board column it stands in. */
+    plan: Schema.NullOr(
+      Schema.Struct({
+        /** `draft` and `ready` wait for approval; `executing` runs on the board. */
+        status: Schema.String,
+        summary: Schema.String,
+        steps: Schema.Array(
+          Schema.Struct({
+            title: Schema.String,
+            description: Schema.String,
+            acceptanceCriteria: Schema.Array(Schema.String),
+            status: Schema.String,
+          }),
+        ),
+        risks: Schema.Array(Schema.String),
+        openQuestions: Schema.Array(Schema.String),
+      }),
+    ),
+  }),
+  /** What the Goal's run is doing; `blocked` waits for a person. */
+  execution: Schema.optional(Schema.Struct({ _tag: Schema.String })),
+});
+export type RunSummary = typeof RunSummary.Type;
+const QueueSummary = Schema.Struct({
+  items: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      /** `waiting` until a run reads it; `delivered` names that run once the app has claimed it. */
+      state: Schema.Struct({
+        _tag: Schema.String,
+        runId: Schema.optional(Schema.NullOr(Schema.String)),
+      }),
+    }),
+  ),
+});
+const CompactSummary = Schema.Struct({ tokensBefore: Schema.Finite, tokensAfter: Schema.Finite });
+/**
+ * The conversation's Plan as a board: its cards in Plan order, each with its column, its contract
+ * and whether a hold or a pending approval keeps it from running. Null `plan` before the Goal has
+ * one.
+ */
+const BoardSummary = Schema.Struct({
+  plan: Schema.NullOr(
+    Schema.Struct({ version: Schema.Int, status: PlanStatus, summary: Schema.String }),
+  ),
+  cards: Schema.Array(
+    Schema.Struct({
+      card: Schema.Struct({
+        id: Schema.String,
+        title: Schema.String,
+        description: Schema.String,
+        status: CardStatus,
+        dependsOn: Schema.Array(Schema.String),
+        acceptanceCriteria: Schema.Array(Schema.String),
+        boundaries: Schema.optionalKey(Schema.Array(Schema.String)),
+        risk: Schema.optionalKey(CardRisk),
+        requiredEvidence: Schema.optionalKey(Schema.Array(Schema.String)),
+        humanDecision: Schema.optionalKey(Schema.String),
+        hold: Schema.optionalKey(Schema.Struct({ at: Schema.String })),
+        approval: Schema.optionalKey(Schema.Struct({ at: Schema.String })),
+      }),
+    }),
+  ),
+});
+export type BoardSummary = typeof BoardSummary.Type;
+/**
+ * One conversation's Plan among its project's boards, without its cards: the cards in each column
+ * and those waiting for approval. A Plan that ended is not listed.
+ */
+const ProjectBoardSummary = Schema.Struct({
+  sessionId: Schema.String,
+  sessionTitle: Schema.NullOr(Schema.String),
+  plan: Schema.Struct({ version: Schema.Int, status: PlanStatus, summary: Schema.String }),
+  counts: Schema.Record(CardStatus, Schema.Finite),
+  kanbanActive: Schema.Boolean,
+  /** The conversation's place among the project's Goals, from 0: the order boards take turns in. */
+  rank: Schema.Finite,
+  awaitingApproval: Schema.Array(Schema.Struct({ cardId: Schema.String, title: Schema.String })),
+});
+export type ProjectBoardSummary = typeof ProjectBoardSummary.Type;
+/**
+ * Whether the conversation's Goal runs as a kanban board, whose loop assigns the cards, and while
+ * it does, how its loop stands, which outcomes wait for a new check and how the project schedules
+ * the Goal.
+ */
+const KanbanSummary = Schema.Union([
+  Schema.Struct({ active: Schema.Literal(false) }),
+  Schema.Struct({
+    active: Schema.Literal(true),
+    loop: LoopHealth,
+    goalPaused: Schema.Boolean,
+    unjudgedOutcomes: Schema.Array(Schema.Struct({ outcomeId: Schema.String })),
+    schedule: Schema.NullOr(KanbanScheduleView),
+  }),
+]);
+export type KanbanSummary = typeof KanbanSummary.Type;
+/** A board change saved (`Applied`), or stored as a request for an executing card (`Requested`). */
+const BoardChangeAnswer = Schema.Struct({ _tag: Schema.Literals(["Applied", "Requested"]) });
+/** A change of a conversation's mode (`Move`) or of its Goal's run (`Control`). */
+export type WorkflowChange =
+  | { readonly _tag: "Move"; readonly move: "chat" | "goal" | "run" }
+  | { readonly _tag: "Control"; readonly workflowAction: "pause" | "resume" | "stop" };
+const ErrorBody = Schema.Struct({
+  error: Schema.String,
+  /** A refusal's own reason, when the app sends one (`project_rejected` names why). */
+  reason: Schema.optional(Schema.String),
+  /** The run approval an `image_approval_required` refusal gives back to be approved. */
+  approval: Schema.optional(CrossProviderMediaRunApproval),
+});
+/**
+ * A generated image as the bridge shows it: the stored file the reply embeds, the model that made
+ * it and what the run is thought to have cost.
+ */
+const GeneratedImageSummary = Schema.Struct({
+  file: Schema.String,
+  executorMediaModel: Schema.String,
+  estimatedCostUsd: Schema.optional(Schema.Finite),
+});
+export type GeneratedImageSummary = typeof GeneratedImageSummary.Type;
 /** A model choice the bridge passes through; the app validates it against its own catalog. */
 export const ModelSelectionInput = Schema.Union([ModelSelectionSummary, Schema.Null]);
 
 export type ProjectSummary = typeof ProjectSummary.Type;
 export type SessionSummary = typeof SessionSummary.Type;
 export type SessionModelInput = typeof ModelSelectionInput.Type;
+/** A model a conversation runs on: its provider, endpoint account, model and effort. */
+export type SessionModel = typeof ModelSelectionSummary.Type;
+export type ModelCatalog = typeof ModelCatalog.Type;
 
 /** The app answered with an error, or could not be reached (`unreachable`). */
 export const AppRequestReason = Schema.TaggedUnion({
@@ -58,6 +221,8 @@ export class AppRequestFailed extends Schema.TaggedError<
   reason: AppRequestReason,
   /** The refusal's own reason from the app's error body, when it named one. */
   refusalReason: Schema.optional(Schema.String),
+  /** The run approval an `image_approval_required` refusal gives back to be approved. */
+  approval: Schema.optional(CrossProviderMediaRunApproval),
 }) {}
 
 /** The app refused a request with `code`, or could not be reached (`unreachable`, status 0). */
@@ -66,22 +231,22 @@ export const requestFailure = ({
   code,
   reason,
   refusalReason,
+  approval,
 }: {
   readonly status: number;
   readonly code: string;
   readonly reason: keyof typeof AppRequestReason.cases;
   readonly refusalReason?: string | undefined;
-}) => {
-  const base = {
+  readonly approval?: CrossProviderMediaRunApproval | undefined;
+}) =>
+  AppRequestFailed.make({
     status,
     code,
     message: `${code} (${status})`,
     reason: AppRequestReason.cases[reason].make({}),
-  };
-  return refusalReason === undefined
-    ? AppRequestFailed.make(base)
-    : AppRequestFailed.make({ ...base, refusalReason });
-};
+    ...optionalProperty("refusalReason", refusalReason),
+    ...optionalProperty("approval", approval),
+  });
 
 /**
  * The app's HTTP API as the ACP bridge uses it. The bridge owns no storage: the app process
@@ -117,11 +282,13 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
         const decoded = Schema.decodeUnknownResult(ErrorBody)(body);
         const code = Result.isSuccess(decoded) ? decoded.success.error : "request_failed";
         const refusalReason = Result.isSuccess(decoded) ? decoded.success.reason : undefined;
+        const approval = Result.isSuccess(decoded) ? decoded.success.approval : undefined;
         return yield* requestFailure({
           status: response.status,
           code,
           reason: "RequestRejected",
           refusalReason,
+          approval,
         });
       }
       const json: unknown = yield* Effect.fromResult(parsed);
@@ -152,6 +319,52 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
     projects: request(Schema.Array(ProjectSummary), "/api/projects"),
 
     /**
+     * A provider's models and, when the app runs on that provider, its selected one. A compatible
+     * `account` lists that endpoint's models. Refused while the provider is signed out.
+     */
+    models: (target: { readonly provider: string; readonly account?: string | undefined }) =>
+      request(
+        ModelCatalog,
+        `/api/models?provider=${encodeURIComponent(target.provider)}${
+          target.account === undefined ? "" : `&account=${encodeURIComponent(target.account)}`
+        }`,
+      ),
+
+    /** The app's release, as its build named it. */
+    version: request(Schema.Struct({ release: Schema.String }), "/api/version"),
+
+    /** A subscription's accounts and where the login that adds one stands. */
+    subscriptionAccounts: (provider: SubscriptionAccountProvider) =>
+      request(SubscriptionAccountsView, `/api/accounts?provider=${provider}`),
+
+    /**
+     * Starts a browser login that adds an account named `label`; while it waits, the answer's
+     * `login` carries the page to open. Refused while another login of the provider runs.
+     */
+    addAccount: (provider: SubscriptionAccountProvider, label: string) =>
+      request(
+        SubscriptionAccountsView,
+        "/api/accounts",
+        post(JSON.stringify({ provider, intent: "add", label })),
+      ),
+
+    /** Ends the provider's login, so the app stops waiting for its browser. */
+    cancelAccountLogin: (provider: SubscriptionAccountProvider) =>
+      request(
+        SubscriptionAccountsView,
+        "/api/accounts",
+        post(JSON.stringify({ provider, intent: "cancel" })),
+      ),
+
+    /** The OpenAI-compatible endpoints the app has registered. */
+    compatibleAccounts: request(
+      Schema.Struct({
+        accounts: Schema.Array(Schema.Struct({ id: Schema.String, label: Schema.String })),
+      }),
+      "/api/accounts?provider=openai-compatible",
+    ),
+
+    /**
      * Registers a folder as a project (decided 2026-12-02: a client that opens a folder may
      * register it). The app's own path checks still apply; the refusal's reason travels on
      * `refusalReason`.
@@ -159,9 +372,95 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
     addProject: (root: string) =>
       request(ProjectSummary, "/api/projects", post(JSON.stringify({ root }))),
 
-    createSession: (projectId: string, title: string | undefined) =>
-      // An omitted title lets the app name the session from the first message itself.
-      request(SessionSummary, "/api/sessions", post(JSON.stringify({ projectId, title }))),
+    /**
+     * Starts a conversation. An omitted title lets the app name it from the first message, an
+     * omitted model starts it on the app's selected one, an omitted mode follows the project's.
+     * The app refuses a model it cannot run before it creates anything.
+     */
+    createSession: (
+      projectId: string,
+      settings: {
+        readonly title?: string | undefined;
+        readonly model?: SessionModelInput | undefined;
+        readonly permissionMode?: PermissionMode | undefined;
+        /** Another checkout of the project's repository to run in; the app checks that it is one. */
+        readonly worktreePath?: string | undefined;
+      },
+    ) =>
+      request(
+        SessionSummary,
+        "/api/sessions",
+        post(
+          JSON.stringify({
+            projectId,
+            title: settings.title,
+            model: settings.model ?? undefined,
+            permissionMode: settings.permissionMode,
+            worktreePath: settings.worktreePath,
+          }),
+        ),
+      ),
+
+    /**
+     * A new conversation with the messages of `sessionId` through `throughMessageId` (all of them
+     * when it is left out), running in `worktreePath`; the app checks the folder as it does for a
+     * new conversation.
+     */
+    forkSession: (
+      sessionId: string,
+      fork: { readonly throughMessageId?: string | undefined; readonly worktreePath: string },
+    ) =>
+      request(
+        SessionSummary,
+        `/api/sessions/${encodeURIComponent(sessionId)}/fork`,
+        post(
+          JSON.stringify({
+            throughMessageId: fork.throughMessageId,
+            worktreePath: fork.worktreePath,
+          }),
+        ),
+      ),
+
+    /** The project's open conversations, newest first. */
+    sessions: (projectId: string) =>
+      request(
+        Schema.Array(SessionSummary),
+        `/api/sessions?project=${encodeURIComponent(projectId)}`,
+      ),
+
+    /** Gives the conversation a permission mode of its own. */
+    setSessionPermissionMode: (sessionId: string, mode: PermissionMode) =>
+      request(
+        SessionSummary,
+        `/api/sessions/${encodeURIComponent(sessionId)}/permission-mode`,
+        post(JSON.stringify({ mode })),
+      ),
+
+    /**
+     * Replaces the MCP servers the editor attached to the conversation; an empty list clears
+     * them. The app keeps them in memory and answers their names and transports only.
+     */
+    setSessionMcpServers: (sessionId: string, servers: ReadonlyArray<EditorMcpServer>) =>
+      request(
+        Schema.Struct({ servers: Schema.Array(EditorMcpServerView) }),
+        `/api/sessions/${encodeURIComponent(sessionId)}/mcp-servers`,
+        post(JSON.stringify({ servers })),
+      ),
+
+    /** The names of the skills a run of the conversation can use now. */
+    sessionSkills: (sessionId: string) =>
+      request(
+        Schema.Struct({ skills: Schema.Array(Schema.Struct({ name: Schema.String })) }),
+        `/api/sessions/${encodeURIComponent(sessionId)}/skills`,
+      ),
+
+    /** Replaces the skills the conversation's editor turned off; its runs leave them out. */
+    setDisabledSkills: (sessionId: string, names: ReadonlyArray<string>) =>
+      request(
+        Schema.Struct({ names: Schema.Array(Schema.String) }),
+        `/api/sessions/${encodeURIComponent(sessionId)}/disabled-skills`,
+        post(JSON.stringify({ names })),
+      ),
 
     /** Names a conversation; `null` puts the automatic title back. */
     renameSession: (sessionId: string, title: string | null) =>
@@ -182,11 +481,220 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
     sessionState: (sessionId: string) =>
       request(RunSummary, `/api/sessions/${encodeURIComponent(sessionId)}`),
 
+    /**
+     * Leaves a message for a conversation that is answering: it reaches the run at its next tool
+     * call, or becomes the next turn the app starts by itself. `interrupt` also cuts the answer
+     * being written, unless a tool call has begun. Refused with `not_running` when nothing answers.
+     */
+    enqueue: (
+      sessionId: string,
+      message: {
+        readonly text: string;
+        readonly attachmentIds: readonly string[];
+        readonly delivery: UserMessageDelivery;
+      },
+    ) =>
+      request(
+        Schema.Struct({ id: Schema.String }),
+        `/api/sessions/${encodeURIComponent(sessionId)}/queue`,
+        post(JSON.stringify(message)),
+      ),
+
+    /** The conversation's left messages and where each one stands. */
+    queue: (sessionId: string) =>
+      request(QueueSummary, `/api/sessions/${encodeURIComponent(sessionId)}/queue`),
+
+    /**
+     * Takes a left message back out of the queue. Refused with `queue_delivered` once a run has
+     * read it, `queue_reserved` while the next turn is taking it, `queue_not_found` when it is gone.
+     */
+    removeQueued: (sessionId: string, messageId: string) =>
+      request(
+        Schema.Null,
+        `/api/sessions/${encodeURIComponent(sessionId)}/queue/${encodeURIComponent(messageId)}`,
+        post(JSON.stringify({ _tag: "remove" })),
+      ),
+
+    /** Stores an image a message will show; the app reads its type from the bytes. */
+    uploadAttachment: (bytes: Uint8Array<ArrayBuffer>) =>
+      request(Schema.Struct({ id: Schema.String }), "/api/attachments", {
+        method: "POST",
+        headers: new Headers({ "Content-Type": "application/octet-stream" }),
+        body: bytes,
+      }),
+
+    /** Puts an archived conversation back among the open ones. */
+    restoreSession: (sessionId: string) =>
+      request(
+        Schema.Unknown,
+        `/api/sessions/${encodeURIComponent(sessionId)}`,
+        post(JSON.stringify({ _tag: "Archive", archived: false })),
+      ),
+
+    /** Moves the conversation between Chat and Goal, approves its Plan, or pauses its Goal. */
+    changeWorkflow: (sessionId: string, change: WorkflowChange) =>
+      request(
+        Schema.Unknown,
+        `/api/sessions/${encodeURIComponent(sessionId)}`,
+        post(JSON.stringify(change)),
+      ),
+
+    /** The project's open Plans as boards, running boards first; no cards, only their counts. */
+    projectBoards: (projectId: string) =>
+      request(
+        Schema.Array(ProjectBoardSummary),
+        `/api/projects/${encodeURIComponent(projectId)}/boards`,
+      ),
+
+    /** The conversation's Plan as a board: its cards in Plan order. */
+    board: (sessionId: string) =>
+      request(BoardSummary, `/api/sessions/${encodeURIComponent(sessionId)}/board`),
+
+    /** Whether the conversation's Goal runs as a kanban board now. */
+    kanban: (sessionId: string) =>
+      request(KanbanSummary, `/api/sessions/${encodeURIComponent(sessionId)}/kanban`),
+
+    /**
+     * Adds, edits, moves or cancels a card as a person does on the board. A change to an executing
+     * card is stored as a request the Goal's planner settles (`Requested`).
+     */
+    editBoard: (sessionId: string, edit: BoardEdit) =>
+      request(
+        BoardChangeAnswer,
+        `/api/sessions/${encodeURIComponent(sessionId)}/board`,
+        post(JSON.stringify(edit)),
+      ),
+
+    /**
+     * Carries out what a person means by dragging a card: hold, release, requeue, approve, reorder,
+     * cancel it or move it to another conversation's Plan. The app decides the card's column and
+     * refuses what the card's state does not fit.
+     */
+    boardIntent: (sessionId: string, intent: BoardIntent) =>
+      request(
+        BoardChangeAnswer,
+        `/api/sessions/${encodeURIComponent(sessionId)}/kanban`,
+        post(JSON.stringify(intent)),
+      ),
+
+    /** Runs the executing Plan as a kanban board; refused before the Plan is approved. */
+    startKanban: (sessionId: string) =>
+      request(
+        KanbanStarted,
+        `/api/sessions/${encodeURIComponent(sessionId)}/kanban`,
+        post(JSON.stringify({ _tag: "Start" })),
+      ),
+
+    /** Runs the board's loop again after it stopped on exhausted retries or a defect. */
+    restartKanbanLoop: (sessionId: string) =>
+      request(
+        Schema.Struct({ restarted: Schema.Literal(true) }),
+        `/api/sessions/${encodeURIComponent(sessionId)}/kanban`,
+        post(JSON.stringify({ _tag: "RestartLoop" })),
+      ),
+
+    /** Checks again the outcomes whose last check ended without a verdict. */
+    recheckOutcomes: (sessionId: string) =>
+      request(
+        Schema.Struct({ rechecked: Schema.Literal(true) }),
+        `/api/sessions/${encodeURIComponent(sessionId)}/kanban`,
+        post(JSON.stringify({ _tag: "RecheckOutcomes" })),
+      ),
+
+    /** The project's Goals (by Goal instance) this Goal waits for to merge; empty lifts the wait. */
+    setGoalDependencies: (sessionId: string, dependsOn: ReadonlyArray<string>) =>
+      request(
+        Schema.Struct({ dependsOn: Schema.Array(Schema.String) }),
+        `/api/sessions/${encodeURIComponent(sessionId)}/kanban`,
+        post(JSON.stringify({ _tag: "SetDependencies", dependsOn })),
+      ),
+
+    /**
+     * Makes the branch checked out in the project now the Goal's target; refused once the Goal has
+     * work of its own.
+     */
+    retargetKanban: (sessionId: string) =>
+      request(
+        Schema.Struct({ targetBranch: Schema.String, goalHead: Schema.String }),
+        `/api/sessions/${encodeURIComponent(sessionId)}/kanban`,
+        post(JSON.stringify({ _tag: "Retarget" })),
+      ),
+
+    /** The board's cards and its Goal waiting for a person's decision. */
+    decisions: (sessionId: string) =>
+      request(
+        Schema.Array(HumanDecisionRequest),
+        `/api/sessions/${encodeURIComponent(sessionId)}/decisions`,
+      ),
+
+    /** A person's answer to one decision, for the facts they saw; the card moves as it says. */
+    answerDecision: (sessionId: string, requestId: string, answer: DecisionAnswerInput) =>
+      request(
+        HumanDecisionRequest,
+        `/api/sessions/${encodeURIComponent(sessionId)}/decisions/${encodeURIComponent(requestId)}`,
+        post(JSON.stringify(answer)),
+      ),
+
+    /**
+     * Puts the conversation's Goal in front of `before`'s among the project's Goals, or last; the
+     * project's boards take free slots in that order.
+     */
+    moveGoal: (projectId: string, sessionId: string, before: string | null) =>
+      request(
+        Schema.Struct({ goalOrder: Schema.Array(Schema.String) }),
+        `/api/projects/${encodeURIComponent(projectId)}/kanban`,
+        post(JSON.stringify({ _tag: "MoveGoal", sessionId, before })),
+      ),
+
+    /**
+     * A paid image made from `prompt` under the conversation's chat model and kept in the
+     * conversation. `approved` is the user's yes to paying; a run on another provider is refused
+     * with `image_approval_required` and its `approval` until that approval comes back with it.
+     */
+    generateImage: (
+      sessionId: string,
+      image: {
+        readonly prompt: string;
+        readonly approval?: CrossProviderMediaRunApproval | undefined;
+      },
+    ) =>
+      request(
+        GeneratedImageSummary,
+        `/api/sessions/${encodeURIComponent(sessionId)}/images`,
+        post(
+          JSON.stringify({
+            prompt: image.prompt,
+            approved: true,
+            runId: image.approval?.runId,
+            crossProviderApproval: image.approval,
+          }),
+        ),
+      ),
+
+    /** Whether a Claude conversation may send image prompts to OpenAI: never, asking, or always. */
+    setClaudeImageConsent: (mode: CrossProviderMediaConsentMode) =>
+      request(
+        Schema.Unknown,
+        "/api/settings/image",
+        post(JSON.stringify({ _tag: "cross_provider_media", mode })),
+      ),
+
+    /** Shortens what the model reads of the conversation; nothing is deleted from memory. */
+    compact: (sessionId: string) =>
+      request(CompactSummary, `/api/sessions/${encodeURIComponent(sessionId)}/compact`, post("{}")),
+
     cancel: (sessionId: string) =>
       request(
         Schema.Unknown,
         `/api/sessions/${encodeURIComponent(sessionId)}/cancel`,
         post(JSON.stringify({})),
+      ),
+
+    /** Where the conversation's subagents stand, oldest first, without their tasks and answers. */
+    subagentStatuses: (sessionId: string) =>
+      request(
+        Schema.Array(SubagentStatusView),
+        `/api/sessions/${encodeURIComponent(sessionId)}/subagents/status`,
       ),
 
     /** Calls of subagents and external agents waiting for the user. */

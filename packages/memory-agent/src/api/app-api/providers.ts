@@ -23,12 +23,20 @@ const subscription = { provider: SubscriptionAccountProvider };
 const profile = { ...subscription, accountId: Schema.String };
 /**
  * - `add` { label }: starts an OAuth login into a new profile; `login` in the answer shows where.
+ * - `complete` { callbackUrl }: finishes that login with the localhost URL the browser ended on,
+ *   pasted by hand when the browser runs on another device and its redirect cannot arrive. It
+ *   answers once the new profile is published.
  * - `cancel`: stops that login.
  * - `select` / `remove` { accountId }: runs use the profile from then on, or forgets it.
  * - `rename` { accountId, label }.
  */
 export const SubscriptionAccountCommand = Schema.Union([
   Schema.Struct({ ...subscription, intent: Schema.Literal("add"), label: Schema.String }),
+  Schema.Struct({
+    ...subscription,
+    intent: Schema.Literal("complete"),
+    callbackUrl: Schema.String.check(Schema.isMaxLength(4096)),
+  }),
   Schema.Struct({ ...subscription, intent: Schema.Literal("cancel") }),
   Schema.Struct({ ...profile, intent: Schema.Literal("select") }),
   Schema.Struct({ ...profile, intent: Schema.Literal("remove") }),
@@ -106,7 +114,7 @@ const AuthRefusals = [
 ] as const;
 
 /** The provider is not signed in; `auth` is its connection. */
-const LoginRequired = refusalWith({ auth: ProviderAuthState })(401, ["login_required"]);
+export const LoginRequired = refusalWith({ auth: ProviderAuthState })(401, ["login_required"]);
 
 /** The provider's catalog could not be read. */
 export const ModelListFailed = appRefusal(502, ["model_list_failed"]);
@@ -121,9 +129,26 @@ export const ModelUnavailable = refusalWith({
 /** The profile list could not be read. */
 const AccountListUnavailable = appRefusal(503, ["account_list_unavailable"]);
 
-/** A subscription account change refused; keychain and provider causes stay on the server. */
+/**
+ * A subscription account change refused; keychain and provider causes stay on the server.
+ *
+ * A pasted callback URL (`complete`) is refused with:
+ * - `invalid_callback_url`: not a URL, not the login's redirect address, or neither a code nor an
+ *   error in it. The login keeps waiting.
+ * - `callback_state_mismatch`: its state is missing or another login's. The login keeps waiting.
+ * - `login_not_pending`: no login waits for it; it was never started, cancelled or timed out.
+ * - `login_already_completed`: its login already finished and added the account.
+ * - `login_denied`: it carries the provider's error; `reason` is the OAuth code when known.
+ * - `account_login_failed`: its code could not be exchanged, or the account not saved.
+ */
 const SubscriptionAccountRefusals = [
-  appRefusal(400, ["invalid_account_label", "invalid_account_id", "invalid_oauth_profile"]),
+  appRefusal(400, [
+    "invalid_account_label",
+    "invalid_account_id",
+    "invalid_oauth_profile",
+    "invalid_callback_url",
+    "callback_state_mismatch",
+  ]),
   appRefusal(404, ["oauth_profile_not_found"]),
   appRefusal(409, [
     "oauth_profile_missing_credential",
@@ -132,8 +157,10 @@ const SubscriptionAccountRefusals = [
     "oauth_profile_conflicting_credential",
     "oauth_profile_copy_unverified",
     "login_in_progress",
+    "login_not_pending",
+    "login_already_completed",
   ]),
-  appRefusal(502, ["account_login_failed"]),
+  appRefusal(502, ["account_login_failed", "login_denied"]),
   appRefusal(503, ["account_store_unavailable"]),
 ] as const;
 

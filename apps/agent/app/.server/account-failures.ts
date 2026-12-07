@@ -1,5 +1,5 @@
-import { Effect } from "effect";
-import type { OAuthHarnessError, OAuthProfileRejected } from "memory-agent";
+import { Effect, Match } from "effect";
+import type { CallbackLoginRefused, OAuthHarnessError, OAuthProfileRejected } from "memory-agent";
 
 /**
  * The refusal for each expected failure of a subscription account change, by tag; handlers pass
@@ -13,4 +13,19 @@ export const accountRefusal = {
     Effect.fail({
       error: code === "login_in_progress" ? code : "account_login_failed",
     } as const),
+  /** A pasted callback URL; the provider's OAuth code is the only part of it answered. */
+  CallbackLoginRefused: ({ reason }: CallbackLoginRefused) =>
+    Effect.fail(
+      Match.valueTags(reason, {
+        InvalidUrl: () => ({ error: "invalid_callback_url" }) as const,
+        StateMismatch: () => ({ error: "callback_state_mismatch" }) as const,
+        NotPending: () => ({ error: "login_not_pending" }) as const,
+        AlreadyCompleted: () => ({ error: "login_already_completed" }) as const,
+        ProviderDenied: ({ providerCode }) =>
+          providerCode === null
+            ? ({ error: "login_denied" } as const)
+            : ({ error: "login_denied", reason: providerCode } as const),
+        LoginFailed: () => ({ error: "account_login_failed" }) as const,
+      }),
+    ),
 };

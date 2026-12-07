@@ -11,6 +11,9 @@ export function invalidationKeys(event: AppChangedEvent): readonly AppQueryKey[]
     // A load's end also changes where the embedding model runs.
     if (event.topic === "downloads")
       return [appQueryKeys.global.downloads, appQueryKeys.global.embedding];
+    // Each endpoint's and profile's models, and the endpoints and profiles that list them.
+    if (event.topic === "models")
+      return [appQueryKeys.global.modelsRoot, appQueryKeys.global.accountsRoot];
     return [appQueryKeys.global[event.topic]];
   }
   if (event.scope === "project") {
@@ -46,11 +49,13 @@ export function invalidationKeys(event: AppChangedEvent): readonly AppQueryKey[]
   // A subagent task's status change waits as a notification.
   if (event.topic === "subagents")
     return [
-      appQueryKeys.session.subagents(event.projectId, event.sessionId),
+      appQueryKeys.session.subagentStatus(event.projectId, event.sessionId),
       appQueryKeys.session.notifications(event.projectId, event.sessionId),
     ];
   if (event.topic === "notifications")
     return [appQueryKeys.session.notifications(event.projectId, event.sessionId)];
+  // A running subagent's saved steps; this page reads a subagent's conversation when it opens it.
+  if (event.topic === "subagent-progress") return [];
   return [
     appQueryKeys.session.approvals(event.projectId, event.sessionId),
     appQueryKeys.project.approvals(event.projectId),

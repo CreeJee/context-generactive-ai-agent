@@ -100,6 +100,7 @@ const sessionOf = (projectId: string, id: string, title: string): Session => ({
   worktreePath: null,
   branch: null,
   model: null,
+  permissionMode: null,
 });
 
 /**

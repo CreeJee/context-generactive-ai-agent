@@ -177,6 +177,12 @@ const make = Effect.gen(function* () {
         ),
       ),
 
+    /** Every wait stored for the run, pending or ended, oldest first. */
+    waitsFor: (runId: string) =>
+      Effect.map(waitsOf(storage.executionsWith(providerRetryWorkflow, { runId })), (waits) =>
+        waits.toSorted((left, right) => left.sequence - right.sequence).map(view),
+      ),
+
     /** The runs with a wait still pending, in every session. */
     pendingRuns: pendingWaits.pipe(
       Effect.map((waits) => waits.map(({ sessionId, runId }) => ({ sessionId, runId }))),

@@ -15,6 +15,7 @@ import {
   Projects,
   ProjectScheduler,
   ProjectSkills,
+  projectAtFolder,
   Sessions,
 } from "memory-agent";
 import { AppApi } from "memory-agent/app-api";
@@ -137,6 +138,19 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
           }),
         ),
       skills: ({ params }) => withProject(params.project, (project) => skills.catalog(project)),
+      folderSkills: ({ query: { folder } }) =>
+        Effect.gen(function* () {
+          // Roots are stored as real paths; an editor may name the folder through a link.
+          const real = yield* fs.realPath(folder).pipe(Effect.orElseSucceed(() => folder));
+          const owner = yield* projectAtFolder(yield* projects.list, real).pipe(
+            Effect.provideService(FileSystem.FileSystem, fs),
+          );
+          // A worktree's runs read the committed skill folders of the worktree, not the project's.
+          return yield* Option.match(owner, {
+            onSome: (project) => skills.catalog({ ...project, root: real }),
+            onNone: () => skills.folderCatalog(real),
+          });
+        }).pipe(Effect.orDie),
       kanban: ({ params }) =>
         projects.get(params.project).pipe(
           Effect.andThen(kanbanSettings(params.project)),

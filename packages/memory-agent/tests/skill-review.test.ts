@@ -79,12 +79,12 @@ testAgent({ testProvider: {} })("skill review", (it) => {
         yield* callTool(tools, "save_code_skill", {
           name: "promote-me",
           description: "Print the project's name",
-          program: { runtime: "sh", script: "printf promote" },
+          program: { runtime: "sh", script: "printf promote $1" },
         });
         yield* callTool(tools, "save_code_skill", {
           name: "one-off",
           description: "Print one value",
-          program: { runtime: "sh", script: "printf once" },
+          program: { runtime: "sh", script: "printf once $1" },
         });
         const reviews = yield* SkillReviews;
         yield* reviews.afterRun(project, sessionId, [
@@ -101,7 +101,7 @@ testAgent({ testProvider: {} })("skill review", (it) => {
         const path = yield* Path.Path;
         const copy = path.join(project.root, ".agents/skills/promote-me");
         expect(yield* fs.readFileString(path.join(copy, "scripts/run.sh"))).toBe(
-          "printf promote\n",
+          "printf promote $1\n",
         );
 
         const sql = yield* SqlClient.SqlClient;
@@ -206,7 +206,7 @@ testAgent({ testProvider: {} })("skill review", (it) => {
       yield* callTool(tools, "save_code_skill", {
         name: "promote-me-mine",
         description: "Print",
-        program: { runtime: "sh", script: "printf app" },
+        program: { runtime: "sh", script: "printf app $1" },
       });
       yield* (yield* SkillReviews).afterRun(project, sessionId, []);
 

@@ -524,8 +524,9 @@ export const WorkflowExecutionState = Schema.TaggedUnion({
   running: executionFields,
   ready: executionFields,
   /**
-   * A run cut off by a server restart before it ran any tool. A new run continues the Plan at
-   * `retryAt`: the time of the provider retry it was waiting for, or the restart itself.
+   * A run cut off from outside whose Plan goes on. `retryAt` is the time of the provider retry it
+   * was waiting for, or of the start that last decided to continue the Goal: the next start looks
+   * only at the progress after it.
    */
   retrying: { ...executionFields, retryAt: Schema.Finite },
   blocked: {

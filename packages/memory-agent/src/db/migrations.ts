@@ -1315,6 +1315,31 @@ export const cardRunGenerationMigration = `
   ALTER TABLE kanban_card_runs ADD COLUMN generation INTEGER;
 `;
 
+export const sessionPermissionModeMigration = `
+  -- decisions.md "대화마다 권한 모드를 둔다": a conversation's own mode. NULL follows its project's.
+  ALTER TABLE sessions ADD COLUMN permission_mode TEXT
+    CHECK (permission_mode IN ('supervised', 'ask', 'auto', 'full'));
+`;
+
+export const sessionForksMigration = `
+  -- decisions.md "대화를 고른 지점에서 갈라 새 대화로 잇는다": a conversation copied from another
+  -- up to a point. Its copied messages stay recorded under the source, through node seq
+  -- through_seq, and memory reads them there instead of recording them again. The source may be
+  -- deleted later, so its id is not a foreign key.
+  CREATE TABLE session_forks (
+    session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+    source_session_id TEXT NOT NULL,
+    through_seq INTEGER NOT NULL
+  );
+  CREATE INDEX session_forks_source ON session_forks(source_session_id);
+`;
+
+export const sessionDisabledSkillsMigration = `
+  -- decisions.md "t3code의 skill 목록과 끄기를 엔진 skill에 잇는다": the skills a conversation's
+  -- runs do not see, as a JSON array of names. Its editor turns them off.
+  ALTER TABLE sessions ADD COLUMN disabled_skills TEXT NOT NULL DEFAULT '[]';
+`;
+
 /**
  * Ordered schema steps. `PRAGMA user_version` records how many have been applied.
  * Append new steps; never edit an applied one.
@@ -3649,6 +3674,9 @@ export const migrations: readonly string[] = [
   runProgressMigration,
   cardDeliveryMigration,
   cardRunGenerationMigration,
+  sessionPermissionModeMigration,
+  sessionForksMigration,
+  sessionDisabledSkillsMigration,
 ];
 
 /** One of the two startup migrations that may rebuild a referenced table with FK checks suspended;

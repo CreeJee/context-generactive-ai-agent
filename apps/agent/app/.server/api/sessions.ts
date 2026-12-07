@@ -4,6 +4,7 @@ import {
   ActiveProvider,
   AgentChat,
   AppEvents,
+  Attachments,
   BoardAuthor,
   BoardEdit,
   type BoardIntent,
@@ -14,7 +15,11 @@ import {
   ImageMediaWorkflow,
   KanbanBoardActions,
   KanbanOrchestrator,
+  McpServers,
+  type ModelUnavailable,
   Projects,
+  ProjectSkills,
+  SessionForks,
   Sessions,
   Workflows,
 } from "memory-agent";
@@ -43,6 +48,10 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
     const chat = yield* AgentChat;
     const active = yield* ActiveProvider;
     const workflow = yield* ImageMediaWorkflow;
+    const attachments = yield* Attachments;
+    const mcpServers = yield* McpServers;
+    const forks = yield* SessionForks;
+    const projectSkills = yield* ProjectSkills;
 
     /** Refuses an external agent the project has not configured, trusted and started. */
     const checkAgent = (projectId: string, external: string) =>
@@ -75,30 +84,73 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
         .applyIntent(session, intent, user)
         .pipe(Effect.tap(() => events.publishSession(session, "run-state")));
 
+    /** How a model that cannot be used is refused, when a conversation is given one. */
+    const modelRefusals = {
+      ModelUnavailable: (unavailable: ModelUnavailable) =>
+        Effect.fail({
+          error: "model_unavailable",
+          provider: unavailable.provider,
+          model: unavailable.model,
+          reasoningEffort: unavailable.reasoningEffort ?? null,
+        } as const),
+      ProviderUnavailable: () => Effect.fail({ error: "provider_unavailable" } as const),
+      ProviderOperationFailed: () => Effect.fail({ error: "model_list_failed" } as const),
+    };
     return handlers.handleAll({
       list: ({ query: { project, archived } }) =>
         Effect.orDie(sessions.list(project, archived === "1")),
-      create: ({ payload: { projectId, title, agent } }) =>
+      create: ({
+        payload: { projectId, title, agent, model: asked, permissionMode, worktreePath },
+      }) =>
         Effect.gen(function* () {
           yield* Option.match(Option.fromNullishOr(agent), {
             onNone: () => Effect.void,
             onSome: (external) => checkAgent(projectId, external),
           });
-          // A conversation the app's own model answers starts on the model selected now.
           const model = Option.isSome(Option.fromNullishOr(agent))
             ? null
-            : // A provider that is not registered leaves the model unset; the run reports it.
-              yield* active.selected.pipe(
-                Effect.catchTag("ProviderUnavailable", () => Effect.succeed(null)),
-                Effect.orDie,
-              );
-          const created = yield* sessions.create(projectId, title ?? null, agent ?? null, model);
+            : yield* Option.match(Option.fromUndefinedOr(asked), {
+                // A model the caller names is refused here, before a conversation exists.
+                onSome: active.checked,
+                // A conversation the app's own model answers starts on the model selected now.
+                // A provider that is not registered leaves it unset; the run reports it.
+                onNone: () =>
+                  active.selected.pipe(
+                    Effect.catchTag("ProviderUnavailable", () => Effect.succeed(null)),
+                    Effect.orDie,
+                  ),
+              });
+          const created = yield* sessions.create(
+            projectId,
+            title ?? null,
+            agent ?? null,
+            model,
+            permissionMode ?? null,
+            worktreePath ?? null,
+          );
           yield* events.publishProject(projectId, "sessions");
           return created;
         }).pipe(
-          Effect.catchTag(
-            "ProjectNotFound",
-            () => Effect.fail({ error: "project_not_found" } as const),
+          Effect.catchTags(
+            {
+              ProjectNotFound: () => Effect.fail({ error: "project_not_found" } as const),
+              SessionFolderRejected: () => Effect.fail({ error: "worktree_rejected" } as const),
+              ...modelRefusals,
+            },
+            (failure) => Effect.die(failure),
+          ),
+        ),
+      fork: ({ params: { session }, payload }) =>
+        forks.fork(session, payload).pipe(
+          Effect.tap((forked) => events.publishProject(forked.projectId, "sessions")),
+          Effect.catchTags(
+            {
+              SessionNotFound: () => Effect.fail({ error: "session_not_found" } as const),
+              ForkPointNotFound: () => Effect.fail({ error: "fork_point_missing" } as const),
+              ExternalAgentFork: () =>
+                Effect.fail({ error: "external_agent_conversation" } as const),
+              SessionFolderRejected: () => Effect.fail({ error: "worktree_rejected" } as const),
+            },
             (failure) => Effect.die(failure),
           ),
         ),
@@ -248,9 +300,12 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
         refusalsOnly(chat.editQueued(session, message, payload)).pipe(
           Effect.tap(() => events.publishSession(session, "queue")),
         ),
-      subagents: ({ params: { session } }) => refusalsOnly(chat.subagents(session)),
-      subagentTranscript: ({ params: { session, subagent } }) =>
-        refusalsOnly(chat.subagentTranscript(session, subagent)),
+      subagentStatus: ({ params: { session }, query }) =>
+        refusalsOnly(chat.subagentStatuses(session, query.id)),
+      messageSubagent: ({ params: { session, subagent }, payload: { text } }) =>
+        refusalsOnly(chat.messageSubagent(session, subagent, text)),
+      subagentTranscript: ({ params: { session, subagent }, query }) =>
+        refusalsOnly(chat.subagentTranscript(session, subagent, query.limit, query.before)),
       approvals: ({ params: { session } }) => refusalsOnly(chat.approvals(session)),
       answerApproval: ({ params: { session, approval }, payload: { approved } }) =>
         refusalsOnly(chat.answerApproval(session, approval, approved)).pipe(
@@ -309,17 +364,58 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
           Effect.catchTags(
             {
               SessionNotFound: () => Effect.fail({ error: "session_not_found" } as const),
-              ModelUnavailable: (unavailable) =>
-                Effect.fail({
-                  error: "model_unavailable",
-                  provider: unavailable.provider,
-                  model: unavailable.model,
-                  reasoningEffort: unavailable.reasoningEffort ?? null,
-                } as const),
-              ProviderUnavailable: () => Effect.fail({ error: "provider_unavailable" } as const),
-              ProviderOperationFailed: () => Effect.fail({ error: "model_list_failed" } as const),
+              ...modelRefusals,
             },
             (failure) => Effect.die(failure),
+          ),
+        ),
+      setPermissionMode: ({ params: { session }, payload: { mode } }) =>
+        Effect.gen(function* () {
+          const changed = yield* sessions.setPermissionMode(session, mode);
+          yield* events.publishProject(changed.projectId, "sessions");
+          return changed;
+        }).pipe(
+          Effect.catchTag(
+            "SessionNotFound",
+            () => Effect.fail({ error: "session_not_found" } as const),
+            (failure) => Effect.die(failure),
+          ),
+        ),
+      setMcpServers: ({ params: { session }, payload: { servers } }) =>
+        Effect.gen(function* () {
+          // Only a conversation that exists gets servers. They stay in memory, never on disk.
+          yield* sessions.get(session);
+          return { servers: yield* mcpServers.setEditorServers(session, servers) };
+        }).pipe(
+          Effect.catchTag(
+            "SessionNotFound",
+            () => Effect.fail({ error: "session_not_found" } as const),
+            (failure) => Effect.die(failure),
+          ),
+        ),
+      skills: ({ params: { session } }) =>
+        Effect.gen(function* () {
+          const found = yield* sessions.get(session);
+          const project = yield* sessions.projectForRun(
+            yield* projects.get(found.projectId),
+            found,
+          );
+          return yield* projectSkills.catalog(project, session);
+        }).pipe(
+          Effect.catchTag(
+            "SessionNotFound",
+            () => Effect.fail({ error: "session_not_found" } as const),
+            (failure) => Effect.die(failure),
+          ),
+        ),
+      setDisabledSkills: ({ params: { session }, payload: { names } }) =>
+        projectSkills.setDisabled(session, names).pipe(
+          Effect.orDie,
+          Effect.flatMap(
+            Option.match({
+              onNone: () => Effect.fail({ error: "session_not_found" } as const),
+              onSome: (kept) => Effect.succeed({ names: kept }),
+            }),
           ),
         ),
       generateImage: ({ params: { session }, payload }) =>
@@ -329,7 +425,11 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
           const signal = yield* Effect.abortSignal;
           const asset = yield* workflow.generate({ ...payload, initiatorChatRouteId, signal });
           yield* chat.recordImage(session, { prompt: payload.prompt, asset });
-          return { ...asset, url: `/api/attachments/${encodeURIComponent(asset.attachment.id)}` };
+          return {
+            ...asset,
+            url: `/api/attachments/${encodeURIComponent(asset.attachment.id)}`,
+            file: attachments.pathOf(asset.attachment),
+          };
         }).pipe(Effect.scoped, Effect.catchTags(imageGenerationRefusals)),
     });
   }),

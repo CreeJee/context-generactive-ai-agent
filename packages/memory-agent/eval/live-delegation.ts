@@ -3,7 +3,7 @@ import { Array as Arr, Console, Result, Function as EffectFunction } from "effec
 import { isTruthy } from "../src/truthy.ts";
 // Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
 import { NodeCrypto, NodeServices } from "@effect/platform-node";
-import { Context, FileSystem, MutableRef } from "effect";
+import { Context, FileSystem, MutableRef, Option } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { nodePlatform, nodePlatformLayer } from "../src/runtime/node-platform.ts";
 // Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
@@ -247,7 +247,7 @@ const arm = Effect.fn("eval.arm")(function* (variant: "baseline-guidance" | "opt
   const calls = messages.flatMap((message) =>
     message.role === "assistant" ? (message.toolCalls ?? []) : [],
   );
-  const children = yield* services.children.list(services.session.id);
+  const children = yield* services.children.statuses(services.session.id, Option.none());
   const independent = observations.some(
     (observation) =>
       !observation.child &&

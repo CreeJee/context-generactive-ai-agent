@@ -2,7 +2,6 @@ import { Schema } from "effect";
 import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/http-api";
 import { CancelResult, CompactResult, SessionRunState } from "../../agent/run-state.ts";
 import { RelayedApprovalView } from "../../approvals/relayed-state.ts";
-import { StoredMessage } from "../../chat-store/schema.ts";
 import {
   CardFolderView,
   DecisionAnswer,
@@ -10,6 +9,8 @@ import {
   KanbanBoardView,
   KanbanStarted,
 } from "../../kanban/contracts.ts";
+import { EditorMcpServer, EditorMcpServerView } from "../../mcp/contracts.ts";
+import { PermissionMode } from "../../projects/contracts.ts";
 import { ModelSelection } from "../../providers/contracts.ts";
 import {
   QueuedMessage,
@@ -18,8 +19,13 @@ import {
   QueueSnapshot,
 } from "../../queue/queue-state.ts";
 import { Session } from "../../sessions/contracts.ts";
+import { SkillCatalog } from "../../skills/contracts.ts";
 import { WaitingNotifications } from "../../sessions/waiting-notifications.ts";
-import { SubagentView } from "../../subagents/subagent-state.ts";
+import {
+  SubagentMessageSent,
+  SubagentStatusView,
+  SubagentView,
+} from "../../subagents/subagent-state.ts";
 import {
   BoardEdit,
   BoardEditApplied,
@@ -33,6 +39,7 @@ import {
 import { LifecycleResult } from "../../work-trace/contracts.ts";
 import { PlanDependencyIssue } from "../../workflow/plan-schedule.ts";
 import { UnknownStepOutcome } from "../../workflow/step-outcomes.ts";
+import { ChatMessage, PageSize } from "../chat-api.ts";
 import { appRefusalFields, refusalWith, SameSite } from "../refusal.ts";
 import {
   ApprovalRequired,
@@ -56,8 +63,36 @@ export const CreateSession = Schema.Struct({
   title: Schema.optional(Schema.NullOr(Schema.String)),
   /** Talk directly to this trusted external ACP agent instead of the app's model. */
   agent: Schema.optional(Schema.NullOr(Schema.NonEmptyString)),
+  /**
+   * The model it starts on, checked before anything is created; left out, it starts on the app's
+   * selected model.
+   */
+  model: Schema.optional(ModelSelection),
+  /** Its own permission mode; left out, it follows its project's. */
+  permissionMode: Schema.optional(PermissionMode),
+  /**
+   * The folder its runs and its Goal work in, as an absolute path: a git worktree of the project's
+   * repository, such as an editor thread's own checkout. Left out, or the project's own folder, it
+   * works in the project's folder. Any other folder is refused with `worktree_rejected`.
+   */
+  worktreePath: Schema.optional(Schema.NonEmptyString),
 });
 export type CreateSession = typeof CreateSession.Type;
+
+/**
+ * A new conversation with this one's messages through a chosen message: the run that message
+ * belongs to, to its end. Its Goal, cards and queue stay with this conversation.
+ */
+export const ForkSession = Schema.Struct({
+  /** A message of the conversation, by id; left out, the whole conversation is copied. */
+  throughMessageId: Schema.optional(Schema.NonEmptyString),
+  /**
+   * The folder its runs work in, as `CreateSession` takes it; left out, where this conversation's
+   * runs work.
+   */
+  worktreePath: Schema.optional(Schema.NonEmptyString),
+});
+export type ForkSession = typeof ForkSession.Type;
 
 /** A person's answer to a card's decision, for the facts they saw. */
 export const DecisionAnswerInput = Schema.Struct({
@@ -106,10 +141,14 @@ export const GoalRetargeted = Schema.Struct({
   goalHead: Schema.String,
 });
 
-/** One subagent and its saved conversation. */
+/**
+ * One subagent and a page of its saved conversation, as the chat shows it. `older` is the cursor
+ * of the page before, or null at the conversation's start.
+ */
 export const SubagentTranscript = Schema.Struct({
   subagent: SubagentView,
-  messages: Schema.Array(StoredMessage),
+  messages: Schema.Array(ChatMessage),
+  older: Schema.NullOr(Schema.String),
 });
 export type SubagentTranscript = typeof SubagentTranscript.Type;
 
@@ -128,6 +167,12 @@ export const SessionChange = Schema.TaggedUnion({
 });
 export type SessionChange = typeof SessionChange.Type;
 
+/** The MCP servers an editor attaches to a conversation, as ACP names them. */
+export const EditorMcpServersRequest = Schema.Struct({ servers: Schema.Array(EditorMcpServer) });
+
+/** The editor's servers a conversation kept, by name and transport only. */
+export const EditorMcpServersKept = Schema.Struct({ servers: Schema.Array(EditorMcpServerView) });
+
 /** How many approvals were discarded. */
 export const InterruptsDiscarded = Schema.Struct({ discarded: Schema.Finite });
 
@@ -137,8 +182,17 @@ const UnknownProject = appRefusal(404, ["project_not_found"]);
 /** The session the path names does not exist. */
 const UnknownSession = appRefusal(404, ["session_not_found"]);
 
+/** The folder asked for is not a checkout of the project's repository. */
+const WorktreeRejected = appRefusal(422, ["worktree_rejected"]);
+
 /** The external agent is not configured, trusted and running for the project. */
 const AgentUnavailable = appRefusal(409, ["external_agent_unavailable"]);
+
+/** No message of the conversation has the id the fork was asked to go through. */
+const ForkPointMissing = appRefusal(404, ["fork_point_missing"]);
+
+/** An external agent answers the conversation and keeps its history; it cannot be forked here. */
+const ExternalAgentConversation = appRefusal(409, ["external_agent_conversation"]);
 
 /**
  * A decision answer refused with its reason: the request is unknown or another card's (404), the
@@ -268,6 +322,9 @@ export const LifecycleBlocked = LifecycleResult.cases.blocked.pipe(HttpApiSchema
 /** The session has no such subagent. */
 const UnknownSubagent = appRefusal(404, ["subagent_not_found"]);
 
+/** The subagent ended, and a message wakes only a card's working agent, not a check or a merge. */
+const SubagentFinished = appRefusal(409, ["agent_finished"]);
+
 /** The approval is unknown, another session's, timed out, or answered the other way. */
 const ApprovalNotPending = appRefusal(404, ["approval_not_pending"]);
 
@@ -288,6 +345,7 @@ export const sessionsRefusals = [
   UnknownProject,
   UnknownSession,
   AgentUnavailable,
+  WorktreeRejected,
   ...DecisionRefusals,
   BoardEditRefused,
   PlanDependenciesRejected,
@@ -304,12 +362,17 @@ export const sessionsRefusals = [
   NoRunningRun,
   WorkflowChangeRefused,
   UnknownSubagent,
+  SubagentFinished,
   ApprovalNotPending,
   SessionStorageFailed,
   ImageRecordFailed,
 ];
 
 const session = { session: Schema.String };
+
+/** The skills an editor turned off for a conversation, by name. */
+export const DisabledSkills = Schema.Struct({ names: Schema.Array(Schema.String) });
+export type DisabledSkills = typeof DisabledSkills.Type;
 
 /** A project's conversations and what each one runs (`/api/sessions/*`). */
 export class SessionsGroup extends HttpApiGroup.make("sessions")
@@ -349,7 +412,21 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
     HttpApiEndpoint.post("create", "/api/sessions", {
       payload: CreateSession,
       success: Session.pipe(HttpApiSchema.status(201)),
-      error: [UnknownProject, AgentUnavailable],
+      error: [
+        UnknownProject,
+        AgentUnavailable,
+        WorktreeRejected,
+        ModelUnavailable,
+        ProviderUnavailable,
+        ModelListFailed,
+      ],
+    }),
+    /** Copies the conversation through a message into a new one in the same project. */
+    HttpApiEndpoint.post("fork", "/api/sessions/:session/fork", {
+      params: session,
+      payload: ForkSession,
+      success: Session.pipe(HttpApiSchema.status(201)),
+      error: [UnknownSession, ForkPointMissing, ExternalAgentConversation, WorktreeRejected],
     }),
     /** The board's cards waiting for a person's decision. */
     HttpApiEndpoint.get("decisions", "/api/sessions/:session/decisions", {
@@ -463,15 +540,40 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
       success: Schema.NullOr(QueuedMessage),
       error: QueueChangeRefused,
     }),
-    /** The session's subagents. */
-    HttpApiEndpoint.get("subagents", "/api/sessions/:session/subagents", {
+    /**
+     * Where the session's subagents stand, oldest first, without their tasks and answers: a screen
+     * reads this on every change and an agent's conversation on its own. `id`, repeated, keeps only
+     * those agents; one the session does not have is left out. A board agent carries its card's
+     * title while the card is the conversation's current Goal's.
+     */
+    HttpApiEndpoint.get("subagentStatus", "/api/sessions/:session/subagents/status", {
       params: session,
-      success: Schema.Array(SubagentView),
+      query: { id: Schema.optional(Schema.Array(Schema.String)) },
+      success: Schema.Array(SubagentStatusView),
       error: UnknownSession,
     }),
-    /** One subagent's saved conversation. */
+    /**
+     * A person's message to one subagent. A running one reads it when one of its tool calls
+     * returns (201, `Queued`); one that ends first fails it. A card's working agent that ended is
+     * woken: its card reopens and goes on in that agent's conversation from the message (202,
+     * `CardReopened`), or, when the card is done or off a running board, the message goes to the
+     * conversation's planner (202, `SentToPlanner`). Any other agent that ended refuses it with
+     * 409 `agent_finished`.
+     */
+    HttpApiEndpoint.post("messageSubagent", "/api/sessions/:session/subagents/:subagent/messages", {
+      params: { ...session, subagent: Schema.String },
+      payload: Schema.Struct({ text: Schema.String }),
+      success: [
+        SubagentMessageSent.cases.Queued.pipe(HttpApiSchema.status(201)),
+        SubagentMessageSent.cases.CardReopened.pipe(HttpApiSchema.status(202)),
+        SubagentMessageSent.cases.SentToPlanner.pipe(HttpApiSchema.status(202)),
+      ],
+      error: [UnknownSubagent, SubagentFinished, InvalidQueuedMessage],
+    }),
+    /** The newest `limit` messages of one subagent's saved conversation, or those before `before`. */
     HttpApiEndpoint.get("subagentTranscript", "/api/sessions/:session/subagents/:subagent", {
       params: { ...session, subagent: Schema.String },
+      query: { limit: PageSize, before: Schema.optional(Schema.String) },
       success: SubagentTranscript,
       error: UnknownSubagent,
     }),
@@ -518,6 +620,49 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
       payload: Schema.Struct({ model: Schema.NullOr(ModelSelection) }),
       success: Session,
       error: [UnknownSession, ModelUnavailable, ProviderUnavailable, ModelListFailed],
+    }),
+    /**
+     * Gives the conversation a permission mode of its own, or with null lets it follow its
+     * project's again. Calls asked from then on are judged under it, also in a run in progress
+     * that has not built its tools yet; a Goal's cards read it on the board's next look.
+     */
+    HttpApiEndpoint.post("setPermissionMode", "/api/sessions/:session/permission-mode", {
+      params: session,
+      payload: Schema.Struct({ mode: Schema.NullOr(PermissionMode) }),
+      success: Session,
+      error: UnknownSession,
+    }),
+    /**
+     * Replaces the MCP servers an editor attached to the conversation; an empty list clears them.
+     * Its runs, subagents and Goal cards get their tools from the next run on, without the
+     * project's trust step. They are kept in memory only, and the answer names each kept server
+     * and its transport, never its command, URL, environment or headers.
+     */
+    HttpApiEndpoint.post("setMcpServers", "/api/sessions/:session/mcp-servers", {
+      params: session,
+      payload: EditorMcpServersRequest,
+      success: EditorMcpServersKept,
+      error: UnknownSession,
+    }),
+    /**
+     * The skills a run of the conversation can use now, without the ones its editor turned off:
+     * what an editor expands a skill named in a message against.
+     */
+    HttpApiEndpoint.get("skills", "/api/sessions/:session/skills", {
+      params: session,
+      success: SkillCatalog,
+      error: UnknownSession,
+    }),
+    /**
+     * Replaces the skills the conversation's editor turned off; an empty list turns none off. Its
+     * runs, subagents and Goal cards leave them out from their next skill lookup. A name matches a
+     * skill whatever its case. Answers the names as kept.
+     */
+    HttpApiEndpoint.post("setDisabledSkills", "/api/sessions/:session/disabled-skills", {
+      params: session,
+      payload: DisabledSkills,
+      success: DisabledSkills,
+      error: UnknownSession,
     }),
     /**
      * A paid image made from the user's prompt as written and kept in the conversation as the

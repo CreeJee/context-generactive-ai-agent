@@ -71,7 +71,7 @@ import {
 import { createSubscriptionRuntimeImplementation } from "../providers/subscription-runtime.ts";
 import { ProviderRegistry } from "../providers/registry.ts";
 import { ProviderToolRuntime } from "../providers/tool-policy.ts";
-import { McpServers, mcpInstructionsForMode } from "../mcp/servers.ts";
+import { everyCallMcpTools, McpServers, mcpInstructionsForMode } from "../mcp/servers.ts";
 import { Indexer } from "../memory/embedding/indexer.ts";
 import { Interpreter } from "../memory/interpret.ts";
 import { Nodes } from "../memory/nodes.ts";
@@ -80,8 +80,11 @@ import { type LinkedSession, LinkedSessions, readableSessions } from "../memory/
 import { ProgressMemos } from "../memory/progress-memo.ts";
 import { ProjectCommands } from "../projects/commands.ts";
 import { ProjectTerms } from "../projects/terms.ts";
+import { userAnswersEveryCall } from "../projects/contracts.ts";
 import { Projects, type Project } from "../projects/projects.ts";
+import { projectUnder } from "../sessions/contracts.ts";
 import { type GateBinding, PermissionGate } from "../permissions/gate.ts";
+import { WorkCheckpoints } from "../checkpoints/work-checkpoints.ts";
 import { Sessions } from "../sessions/sessions.ts";
 import { SessionDispatches } from "../sessions/dispatches.ts";
 import {
@@ -91,7 +94,7 @@ import {
 import type { WaitingNotification } from "../sessions/waiting-notifications.ts";
 import { ApprovedTools } from "../tools/approved.ts";
 import { CodeTools } from "../tools/code.ts";
-import { gatedToolNames, runCommandSpec } from "../tools/definitions.ts";
+import { fileChangeToolNames, gatedToolNamesUnder, runCommandSpec } from "../tools/definitions.ts";
 import { FileTools } from "../tools/files.ts";
 import type { RunTool } from "../tools/run-tool.ts";
 import { DrawingPreviews } from "../attachments/previews.ts";
@@ -102,7 +105,21 @@ import { SkillTools, type SkillToolset } from "../tools/skills.ts";
 import { SkillReviews } from "../skills/skill-review.ts";
 import { DelegateTools } from "../tools/delegate.ts";
 import { repeatGuardHook } from "../tools/repeat-guard.ts";
-import { type SubagentBinding, Subagents, subagentInstructions } from "../subagents/subagents.ts";
+import {
+  type SubagentBinding,
+  Subagents,
+  subagentInstructions,
+  subagentThreadId,
+} from "../subagents/subagents.ts";
+import {
+  type BoardAgent,
+  SubagentMessageSent,
+  type SubagentStatusView,
+} from "../subagents/subagent-state.ts";
+import { BoardAuthor } from "../workflow/card.ts";
+import { KanbanBoardActions } from "../kanban/board-actions.ts";
+import { cardAgentGeneration } from "../kanban/board-run.ts";
+import { plannerMessage, reopenedCardNote } from "../kanban/card-agent-messages.ts";
 import { RelayedApprovals } from "../approvals/relayed.ts";
 import { ApprovalRequester } from "../approvals/relayed-state.ts";
 import { WaitingApproval } from "../approvals/waiting-approvals.ts";
@@ -189,6 +206,7 @@ import {
   type WorkflowState,
 } from "../workflow/workflow.ts";
 import { WorkflowTools, workflowInstructions } from "../workflow/tools.ts";
+import { goalShapingFence } from "../workflow/shaping-fence.ts";
 import { OutcomeLedger, outcomeStandings } from "../workflow/outcome-ledger.ts";
 import { Boards } from "../workflow/board.ts";
 import {
@@ -309,11 +327,13 @@ const workspaceInstructionsBody = Effect.fn("workspaceInstructions")(function* (
     project.permissionMode === "full"
       ? "Full permission mode is enabled: save_code_skill, run_skill, run_command, write_outside_file and delete_outside_file run without approval. Path, credential and .git restrictions still apply. Give a short reason for host operations."
       : project.permissionMode === "auto"
-        ? 'save_code_skill, run_command with access "write", write_outside_file and delete_outside_file are reviewed before each call: routine requested work runs, uncertain calls wait for the user, harmful ones are blocked. Give a short reason. A blocked or declined call must not be retried in another form; ask the user or choose a different approach.'
-        : 'save_code_skill, run_command with access "write", write_outside_file and delete_outside_file wait for the user\'s approval of each call. Give a short reason. If the user declines, do not retry the same thing; ask or choose another way.'
+        ? "save_code_skill, run_command (unless its script only looks), write_outside_file and delete_outside_file are reviewed before each call: routine requested work runs, uncertain calls wait for the user, harmful ones are blocked. Give a short reason. A blocked or declined call must not be retried in another form; ask the user or choose a different approach."
+        : project.permissionMode === "supervised"
+          ? "Every change waits for the user's approval of each call: write_file, edit_file and delete_file inside the project too, and save_code_skill, run_command (unless its script only looks), write_outside_file and delete_outside_file. Give a short reason. If the user declines, do not retry the same thing; ask or choose another way."
+          : "save_code_skill, run_command (unless its script only looks), write_outside_file and delete_outside_file wait for the user's approval of each call. Give a short reason. If the user declines, do not retry the same thing; ask or choose another way."
   }
 - Use the tool made for the question first: a listed skill or an MCP tool whose description fits, such as a code graph for where code is and what calls what, before generic file searches and reads. search_files is for exact text (tool names, SQL, test values, prose); read_file is for a known file or range. When a fitting tool misses, ask it again with narrower terms, such as the names it did return, before switching tools.
-- Host commands run in a sandbox. To look at something no file tool shows (git status, diff, log and show, a tool's version), call run_command with access "read": it runs at once and can change nothing. A command that changes files or needs the network is run_command with access "write" when you run it once, and a sh code skill when you will run it again with other arguments (tests, builds, installs): run a listed one with run_skill, or save a purpose-specific one with save_code_skill. Reading, listing and searching files stay with the file tools; a script made only of those is refused. How this project runs its tests, build and checks is on its command list ([Project commands], when it has one): run a listed line with run_command instead of working it out again or saving a skill for it, and when you find such a command that is not listed (in AGENTS.md, a CI file, the package scripts or the task runner's own listing), put it on the list with save_project_commands. Work you will repeat with your tools can be a ts code skill. run_code batches calls you do once: it runs the tools you would pick anyway and is never a reason to pick a different one. Never print secrets.
+- Host commands run with the user's own rights; nothing confines them, so keep what they change inside the project. To look at something no file tool shows (git status, diff, log and show, a tool's version), call run_command: a script that only looks runs at once. Any other command is approved first: it is run_command when you run it once, and a sh code skill when you will run it again with other arguments (tests, builds, installs); run a listed skill with run_skill, or save a purpose-specific one with save_code_skill. Reading, listing and searching files stay with the file tools; a script made only of those is refused. How this project runs its tests, build and checks is on its command list ([Project commands], when it has one): run a listed line with run_command instead of working it out again or saving a skill for it, and when you find such a command that is not listed (in AGENTS.md, a CI file, the package scripts or the task runner's own listing), put it on the list with save_project_commands. Work you will repeat with your tools can be a ts code skill. run_code batches calls you do once: it runs the tools you would pick anyway and is never a reason to pick a different one. Never print secrets.
 - Credential files and .git internals are off limits to the file tools; no approval changes that.
 - Report what you actually changed and verified. Do not claim a change or check that did not happen.
 - This app (context-agent) keeps its own settings, the account login and the memory database in ${places.storageRoot}. Neither the file tools nor host scripts open that folder: for a file there, show the user the exact change to make. Read the app-settings skill before adding or changing external agents, MCP servers, skills or app settings.`;
@@ -602,6 +622,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
   const search = yield* MemorySearch;
   const relayed = yield* RelayedApprovals;
   const permissionGate = yield* PermissionGate;
+  const workCheckpoints = yield* WorkCheckpoints;
   const projects = yield* Projects;
   const indexer = yield* Indexer;
   const interpreter = yield* Interpreter;
@@ -635,6 +656,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
   const kanbanTools = yield* KanbanTools;
   const kanbanAttempts = yield* CardAttempts;
   const kanbanOrchestrator = yield* KanbanOrchestrator;
+  const boardActions = yield* KanbanBoardActions;
   const outcomeLedger = yield* OutcomeLedger;
   const humanDecisions = yield* HumanDecisions;
   /** Settles a queued new Goal; once it applies, the replaced Goal's waits for people close. */
@@ -689,6 +711,16 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
               ),
             ),
           ),
+    );
+  /** Pauses the Goal the conversation's board runs; one that cannot be paused stays as it is. */
+  const pauseBoard = (sessionId: string) =>
+    Effect.flatMap(kanbanBoard(sessionId), (running) =>
+      running
+        ? workflows.controlGoal(sessionId, "pause").pipe(
+            Effect.asVoid,
+            Effect.catchTag("WorkflowTransitionRefused", () => Effect.void),
+          )
+        : Effect.void,
     );
   /** What the user sees when an approved Plan's board did not start, with why. */
   const approvalBlocker = (refused: string): WorkflowBlocker => ({
@@ -811,6 +843,45 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
       );
       return due && !(yield* workTrace.parentNotificationsHeld(sessionId));
     });
+  /**
+   * When `last`, the conversation's newest run, failed and nothing runs it again, the time it ended:
+   * a notification or a board call that came after it starts a run, as after a finished run. None
+   * while a retry of it waits, and while one it should get is not stored yet: the retry run goes
+   * first and tells what waits. A wait that cannot be read counts as one.
+   */
+  const afterFailedTurn = (sessionId: string, last: StoredRun) =>
+    Effect.gen(function* () {
+      if (last.status !== "failed" || cutByRestart(last) || last.finishedAt === null)
+        return Option.none<string>();
+      const waiting = (yield* providerRetries.pending(sessionId)).some(
+        (wait) => wait.runId === last.runId,
+      );
+      const unstored =
+        retriedAfter(last) && (yield* providerRetries.waitsFor(last.runId)).length === 0;
+      return waiting || unstored
+        ? Option.none<string>()
+        : Option.some(DateTime.formatIso(DateTime.makeUnsafe(last.finishedAt)));
+    }).pipe(
+      fallbackLogged("Retry waits unreadable; a failed run wakes nothing", () =>
+        Option.none<string>(),
+      ),
+    );
+  /**
+   * Whether the user resumed the Goal after `last`, a run the user's stop ended: resuming is the
+   * user's word to go on, so notifications and board calls start runs again. The stopped run is
+   * not continued. Unreadable state counts as no.
+   */
+  const resumedAfterStop = (sessionId: string, last: StoredRun) =>
+    Effect.gen(function* () {
+      if (last.status !== "aborted" || last.finishedAt === null) return false;
+      const state = yield* workflows.get(sessionId);
+      if (state.goal === null || state.goal.status === "paused") return false;
+      const stoppedAt = DateTime.formatIso(DateTime.makeUnsafe(last.finishedAt));
+      return Option.exists(
+        EffectArray.findLast(state.ledger, (event) => event.kind === "goal_resumed"),
+        (event) => event.at > stoppedAt,
+      );
+    }).pipe(fallbackLogged("Goal state unreadable; a stopped run wakes nothing", () => false));
   /** Refuses while Work Trace is off, or while the settings that say so cannot be read. */
   const traceShown = workTraceExposed.pipe(
     Effect.filterOrFail(EffectFunction.identity, () => ({ error: "work_trace_disabled" }) as const),
@@ -860,11 +931,13 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
             rerank: true,
           });
           // A node can remain as raw text or as a tool-result pointer. Do not retrieve either again.
-          // Only this session's nodes count, so only the texts of its matches are read and checked:
-          // the session's other nodes are never loaded.
+          // Only the nodes this session carries count (a fork's copied messages were recorded in
+          // the conversation it was forked from), so only the texts of those matches are read and
+          // checked: the session's other nodes are never loaded.
           const sentTexts = sent.map(messageText);
-          const ownTexts = yield* nodes.texts(
-            found.matches.filter((match) => match.sessionId === sessionId).map((match) => match.id),
+          const ownTexts = yield* nodes.carriedTexts(
+            sessionId,
+            found.matches.map((match) => match.id),
           );
           const visible = (id: string, text: string) =>
             id === currentUser.id ||
@@ -883,7 +956,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
             )
             .sort((left, right) => {
               const sessionOrder =
-                Number(right.sessionId === sessionId) - Number(left.sessionId === sessionId);
+                Number(HashMap.has(ownTexts, right.id)) - Number(HashMap.has(ownTexts, left.id));
               if (sessionOrder !== 0) return sessionOrder;
               const directOrder =
                 Number(right.foundBy !== "graph") - Number(left.foundBy !== "graph");
@@ -1516,7 +1589,13 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         webTools: unlessReport(kagiTools.runTools, []),
         // web_fetch is always on; a report session still never connects.
         webFetchTools: unlessReport(webFetch.runTools, []),
-        mcp: unlessReport(mcpServers.runTools(project), { tools: [], guides: [] }),
+        // The project's servers, and those an editor attached to this conversation. Subagents get
+        // them through the shared tools, so they are looked up by this (the root) conversation.
+        mcp: unlessReport(mcpServers.conversationRunTools(project, sessionId), {
+          tools: [],
+          guides: [],
+          editorOwn: [],
+        }),
         context: Effect.all(
           {
             skills: unlessReport(skillTools.toolsFor(project, sessionId), {
@@ -1546,11 +1625,22 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
       },
       { concurrency: "unbounded" },
     );
-    const askEveryCall = [...mcp.tools, ...delegation.tools].map(({ tool }) => tool.name);
-    const gated = HashSet.fromIterable([...gatedToolNames, ...askEveryCall]);
+    const askEveryCall = [
+      ...everyCallMcpTools(project.permissionMode, mcp),
+      ...delegation.tools.map(({ tool }) => tool.name),
+    ];
+    const gated = HashSet.fromIterable([
+      ...gatedToolNamesUnder(project.permissionMode),
+      ...askEveryCall,
+    ]);
     // In `auto` mode the gate reviews every gated call; in `ask` mode the built-in tools ask
     // through their own approval, and the gate asks about the calls the page has no
-    // definitions for (MCP tools, delegations).
+    // definitions for (MCP tools, delegations). `supervised` is `ask` with the project's file
+    // changes asked by the gate as well.
+    const userGated =
+      project.permissionMode === "supervised"
+        ? [...askEveryCall, ...fileChangeToolNames]
+        : askEveryCall;
     const gateBindings = Match.value(project.permissionMode).pipe(
       Match.when("auto", () => [
         {
@@ -1561,14 +1651,14 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           decider: "classifier",
         } satisfies GateBinding,
       ]),
-      Match.when("ask", () =>
-        askEveryCall.length > 0
+      Match.whenOr("ask", "supervised", () =>
+        userGated.length > 0
           ? [
               {
                 project,
                 sessionId,
                 selection,
-                gated: HashSet.fromIterable(askEveryCall),
+                gated: HashSet.fromIterable(userGated),
                 decider: "user",
               } satisfies GateBinding,
             ]
@@ -1610,7 +1700,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
       ...background.toolsFor(sessionId),
       // Handover between the same project's conversations. Leaving a message asks no one; a
       // call that wakes the other conversation goes through the permission mode's approval.
-      notifyTool(project.permissionMode === "ask"),
+      notifyTool(userAnswersEveryCall(project.permissionMode)),
       // A note for the project's later runs; a listed command still runs through run_command.
       projectCommands.toolFor(projectId),
       // What a word means in this project, for its later runs and its cards.
@@ -1797,9 +1887,12 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         yield* Effect.addFinalizer(() => Effect.flatten(Ref.get(stopSteeringOnExit)));
         yield* Effect.addFinalizer(() => Effect.flatten(Ref.get(cancellationToRelease)));
         yield* Effect.addFinalizer(() => Effect.flatten(Ref.get(leaveStarting)));
-        const { projectId, agent: external, title } = yield* sessions.get(sessionId);
+        const session = yield* sessions.get(sessionId);
+        const { projectId, agent: external, title } = session;
         // Sessions reference projects by foreign key, so a missing project is a broken store.
-        const project = yield* projects.get(projectId);
+        // The run works under the conversation's own permission mode when it has one, and in the
+        // conversation's own folder when it has one (a worktree of the project's repository).
+        const project = yield* sessions.projectForRun(yield* projects.get(projectId), session);
         const reportSource = Option.getOrNull(yield* withSql(reportBinding(sessionId, projectId)));
         // A reporting conversation is always local, using the user's selected model. An external
         // agent or its full project toolset must never be used to inspect the source session.
@@ -2180,17 +2273,33 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         if (notificationFollowup || kanbanFollowup !== null || cutFollowup !== null) {
           const current = yield* sessions.get(sessionId);
           const last = yield* lastRun(sessionId);
-          // A run the restart cut off wakes for its notifications as a finished one does. Only a
-          // run something outside it cut off is continued, and one a failure cut off only while
-          // its retry is still due: a cancel since the retry was sent took it back.
+          // A run the restart cut off, or a failed run nothing runs again, wakes for its
+          // notifications as a finished one does. Only a run something outside it cut off is
+          // continued, and one a failure cut off only while its retry is still due: a cancel
+          // since the retry was sent took it back.
           const due = Option.exists(
             HashMap.get(yield* Ref.get(toRetry), sessionId),
             (runId) => runId === last?.runId,
           );
+          const afterFailure =
+            cutFollowup === null && isTruthy(last)
+              ? yield* afterFailedTurn(sessionId, last)
+              : Option.none<string>();
+          const resumedAfter =
+            cutFollowup === null && isTruthy(last)
+              ? yield* resumedAfterStop(sessionId, last)
+              : false;
           const ready =
             isTruthy(last) &&
             Match.value(cutFollowup).pipe(
-              Match.when(null, () => cutByRestart(last) || last.status === "completed"),
+              Match.when(
+                null,
+                () =>
+                  cutByRestart(last) ||
+                  last.status === "completed" ||
+                  Option.isSome(afterFailure) ||
+                  resumedAfter,
+              ),
               Match.when("restart", () => cutOutside(last)),
               Match.when("failure", () => cutOutside(last) && due),
               Match.exhaustive,
@@ -2415,7 +2524,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           ],
           {
             asking: project.permissionMode === "full" ? HashSet.empty() : gated,
-            needsApproval: project.permissionMode === "ask",
+            needsApproval: userAnswersEveryCall(project.permissionMode),
           },
         );
         const offered = [
@@ -2512,7 +2621,12 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
               ]),
           // Before the gate, so a refused repeat is never reviewed or put to the user.
           yield* repeatGuardHook,
+          // Before the gate too: while the Goal is shaped, a call that would change files is
+          // refused, never reviewed or put to the user.
+          goalShapingFence(Effect.map(workflows.get(sessionId), (state) => state.phase)),
           ...gate,
+          // After the gate, so only a call that is about to run takes the point to go back to.
+          yield* workCheckpoints.hookFor({ project, sessionId }),
           notifications.hookFor(sessionId, runId),
           toldDispatches.hookFor(sessionId, runId),
           yield* recorder.hookFor(answers),
@@ -2685,20 +2799,26 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         const live = yield* liveRuns.get(sessionId);
         if (!isTruthy(live)) {
           const children =
-            (yield* subagents.list(sessionId)).some((child) => child.status === "running") ||
-            (yield* background.hasSession(sessionId));
+            (yield* subagents.statuses(sessionId, Option.none())).some(
+              (child) => child.status === "running",
+            ) ||
+            (yield* background.hasSession(sessionId)) ||
+            ((yield* kanbanBoard(sessionId)) &&
+              (yield* workflows.get(sessionId)).goal?.status !== "paused");
           if (!children)
             return pendingExecution
               ? ({ runId: "", stopped: true, status: "completed" } satisfies CancelResult)
               : yield* Effect.fail({ error: "no_running_run" } as const);
           yield* workTrace.holdParentNotifications(sessionId);
-          const stopped = yield* subagents
-            .stopSession(sessionId)
-            .pipe(
-              Effect.andThen(background.stopSession(sessionId)),
-              Effect.timeoutOption(cancelWaitMs),
-              Effect.map(Option.isSome),
-            );
+          yield* pauseBoard(sessionId);
+          const stopped = yield* Effect.all(
+            [
+              kanbanOrchestrator.stopCards(sessionId),
+              subagents.stopSession(sessionId),
+              background.stopSession(sessionId),
+            ],
+            { concurrency: "unbounded", discard: true },
+          ).pipe(Effect.timeoutOption(cancelWaitMs), Effect.map(Option.isSome));
           const last = yield* lastRun(sessionId);
           const result: CancelResult = {
             runId: last?.runId ?? "",
@@ -2708,10 +2828,12 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           return result;
         }
         yield* workTrace.holdParentNotifications(sessionId);
+        yield* pauseBoard(sessionId);
         live.controller.abort(cancelRequested);
         const stopped = yield* Effect.all(
           [
             live.cancel.pipe(Effect.andThen(live.ended)),
+            kanbanOrchestrator.stopCards(sessionId),
             subagents.stopSession(sessionId),
             background.stopSession(sessionId),
           ],
@@ -3037,6 +3159,17 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         const state = yield* workflows.controlGoal(sessionId, action);
         yield* execution.stop(sessionId);
         yield* stopRetries(sessionId);
+        // Resuming the Goal is the user's word to go on: the notifications a stop held go out,
+        // and the board looks again.
+        yield* Effect.when(
+          workTrace
+            .resumeParentNotifications(sessionId)
+            .pipe(
+              Effect.andThen(events.publishSession(sessionId, "run-state")),
+              Effect.andThen(wakeNotifications(sessionId)),
+            ),
+          Effect.succeed(action === "resume"),
+        );
         if (action !== "resume" && isTruthy(live)) {
           live.controller.abort(cancelRequested);
           yield* live.cancel;
@@ -3175,22 +3308,131 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         return message;
       }).pipe(Effect.catchTag("SessionNotFound", unknownSession)),
 
-    /** The session's subagents. */
-    subagents: (sessionId: string) =>
-      sessions
-        .get(sessionId)
-        .pipe(
-          Effect.andThen(subagents.list(sessionId)),
-          Effect.catchTag("SessionNotFound", unknownSession),
-        ),
+    /**
+     * Where the session's subagents stand without their tasks and answers: all of them, or the
+     * ones `ids` names (decisions.md "서브에이전트의 상태를 본문 없이 따로 읽는다"). A board agent
+     * carries its card's title from the Plan while its card is the conversation's current Goal's.
+     */
+    subagentStatuses: (sessionId: string, ids: ReadonlyArray<string> | undefined) =>
+      Effect.gen(function* () {
+        yield* sessions.get(sessionId);
+        const agents = yield* subagents.statuses(
+          sessionId,
+          Option.filter(Option.fromUndefinedOr(ids), EffectArray.isReadonlyArrayNonEmpty),
+        );
+        const goalInstanceId = yield* workflows.goalInstanceId(sessionId);
+        // Card ids are the Plan's, so an earlier Goal's card may share one with a card now.
+        const currentCard = (board: BoardAgent) =>
+          Option.flatMapNullishOr(
+            Option.liftPredicate(board, (agent) => agent.goalInstanceId === goalInstanceId),
+            (agent) => agent.cardId,
+          );
+        // The Plan is read only when an agent works on one of its cards.
+        const steps = yield* Effect.when(
+          Effect.map(workflows.get(sessionId), (state) => state.plan?.steps ?? []),
+          Effect.succeed(
+            agents.some(({ board }) =>
+              Option.isSome(Option.flatMap(Option.fromNullishOr(board), currentCard)),
+            ),
+          ),
+        );
+        const titled = (board: BoardAgent) => ({
+          ...board,
+          cardTitle: Option.getOrNull(
+            Option.all({ cardId: currentCard(board), steps }).pipe(
+              Option.flatMap(({ cardId, steps: plan }) =>
+                EffectArray.findFirst(plan, (step) => step.id === cardId),
+              ),
+              Option.map((step) => step.title),
+            ),
+          ),
+        });
+        return agents.map((agent): SubagentStatusView => ({
+          ...agent,
+          board: Option.getOrNull(Option.map(Option.fromNullishOr(agent.board), titled)),
+        }));
+      }).pipe(Effect.catchTag("SessionNotFound", unknownSession)),
 
-    /** One subagent's saved conversation. */
-    subagentTranscript: (sessionId: string, subagentId: string) =>
+    /**
+     * A person's message to one of the session's subagents (decisions.md "t3code 보드 패널(4단계)의
+     * 동작을 정한다" 1). A running agent reads it when one of its tool calls returns. A card's
+     * working agent that ended is woken: its card reopens and goes on in that agent's conversation
+     * from the message. A card that cannot reopen, done or off a running board, hands the message
+     * to the conversation's planner as the user's turn instead. Any other agent that ended refuses
+     * it with `agent_finished`: a check is asked again by reopening its card.
+     */
+    messageSubagent: (sessionId: string, subagentId: string, text: string) =>
+      Effect.gen(function* () {
+        if (text.trim().length === 0)
+          return yield* Effect.fail({ error: "empty_message" } as const);
+        const agent = yield* Effect.flatMap(subagents.find(sessionId, subagentId), (found) =>
+          Effect.fromOption(found, () => ({ error: "subagent_not_found" }) as const),
+        );
+        // The row is read first: a child whose run ended keeps its inbox open only until it settles.
+        const queued =
+          agent.status === "running"
+            ? yield* subagents.message(subagentId, text)
+            : Option.none<QueuedMessage>();
+        if (Option.isSome(queued))
+          return SubagentMessageSent.cases.Queued.make({ message: queued.value });
+        const card = Option.all({
+          board: Option.filter(Option.fromNullishOr(agent.board), ({ role }) => role === "card"),
+          cardId: Option.fromNullishOr(agent.board?.cardId),
+          generation: cardAgentGeneration(agent.name),
+        });
+        if (Option.isNone(card)) return yield* Effect.fail({ error: "agent_finished" } as const);
+        const { board, cardId, generation } = card.value;
+        const reopened = yield* boardActions.reopenForMessage(
+          sessionId,
+          {
+            goalInstanceId: board.goalInstanceId,
+            cardId,
+            generation,
+            note: reopenedCardNote(text),
+          },
+          BoardAuthor.cases.User.make({}),
+        );
+        if (Option.isSome(reopened)) {
+          yield* events.publishSession(sessionId, "run-state");
+          return SubagentMessageSent.cases.CardReopened.make({
+            cardId,
+            cardStatus: reopened.value,
+          });
+        }
+        const cardTitle =
+          (yield* workflows.get(sessionId)).plan?.steps.find((step) => step.id === cardId)?.title ??
+          null;
+        const message = yield* queue.add(
+          sessionId,
+          plannerMessage({ cardId, cardTitle, text }),
+          [],
+          "wake",
+        );
+        // Sent as the next turn once nothing runs, as a queued message is.
+        yield* wakeNotifications(sessionId);
+        yield* events.publishSession(sessionId, "queue");
+        return SubagentMessageSent.cases.SentToPlanner.make({ cardId, message });
+      }),
+
+    /** A page of one subagent's saved conversation, as the chat shows it. */
+    subagentTranscript: (
+      sessionId: string,
+      subagentId: string,
+      limit: number,
+      before: string | undefined,
+    ) =>
       subagents.transcript(sessionId, subagentId).pipe(
         Effect.mapError((cause) =>
           AgentOperationFailed.make({ operation: "load-transcript", cause }),
         ),
         Effect.filterOrFail(Predicate.isNotNull, () => ({ error: "subagent_not_found" }) as const),
+        Effect.flatMap(({ subagent }) =>
+          chatState.prepare(subagentThreadId(subagentId)).pipe(
+            Effect.andThen(chatSnapshot(subagentThreadId(subagentId), limit, before)),
+            Effect.map(({ messages, older }) => ({ subagent, messages, older })),
+            Effect.provideService(RunStore, runStore),
+          ),
+        ),
       ),
 
     /**
@@ -3264,51 +3506,58 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
      * conversation is read only when a call waits. A call of a Goal the conversation no longer
      * runs is left out. A conversation whose user stopped the notifications is given none.
      */
-    const untoldBoardCalls = Effect.gen(function* () {
-      const goalInstanceId = yield* workflows.goalInstanceId(sessionId);
-      if (goalInstanceId === null || !(yield* kanbanBoard(sessionId))) return [];
-      const waiting = (yield* orchestratorNotifications.untold(
-        sessionId,
-        "board",
-        HashSet.empty(),
-      )).filter((entry) => entry.payload.goalInstanceId === goalInstanceId);
-      if (waiting.length === 0) return [];
-      const { told } = toldIn(yield* runStore.thread(sessionId));
-      return waiting.flatMap((entry): WaitingBoardCall[] =>
-        HashSet.has(told, entry.id) ? [] : [{ id: entry.id, reasons: entry.payload.reasons }],
-      );
-    });
+    const untoldBoardCalls = (since: Option.Option<string>) =>
+      Effect.gen(function* () {
+        const goalInstanceId = yield* workflows.goalInstanceId(sessionId);
+        if (goalInstanceId === null || !(yield* kanbanBoard(sessionId))) return [];
+        const waiting = (yield* orchestratorNotifications.untold(
+          sessionId,
+          "board",
+          HashSet.empty(),
+        )).filter((entry) => entry.payload.goalInstanceId === goalInstanceId);
+        if (waiting.length === 0) return [];
+        // After a failed run only a call that came after it starts one; the run then tells them all.
+        if (Option.exists(since, (value) => !waiting.some((entry) => entry.createdAt > value)))
+          return [];
+        const { told } = toldIn(yield* runStore.thread(sessionId));
+        return waiting.flatMap((entry): WaitingBoardCall[] =>
+          HashSet.has(told, entry.id) ? [] : [{ id: entry.id, reasons: entry.payload.reasons }],
+        );
+      });
     /**
      * Which waiting reason the next automatic run answers. A run a failure on the way cut off runs
-     * again first: no other automatic run starts after a failed run, and once another run ends the
+     * again first: after a failed run only a notification or a board call that came after it starts
+     * one, and none while its retry waits or is still to be stored, and once another run ends the
      * cut run is no longer the last. The board's attention goes next: its loop waits on the
      * planner's answer. A conversation a restart cut off goes on with its user's request next: its
      * run also tells the ends of tasks waiting for it. The ends of tasks the conversation started
      * that wake it come last, on a board or not. Only one runs; its end wakes the session again for
      * the other.
      */
-    const nextAutomatic = Effect.gen(function* () {
-      const last = yield* lastRun(sessionId);
-      if (yield* retriesFrom(sessionId, last))
-        return Option.some(AutomaticRun.cut({ by: "failure" }));
-      // The board's loop executes the Plan, so the planner runs only when the loop needs it, and
-      // not past a message waiting in the queue or an approval waiting for the user.
-      const calls = yield* untoldBoardCalls;
-      if (
-        calls.length > 0 &&
-        NextDelivery.$is("empty")((yield* queue.snapshot(sessionId)).nextDelivery) &&
-        (yield* relayed.pending(sessionId)).length === 0
-      )
-        return Option.some(AutomaticRun.board({ calls }));
-      if (yield* continuesFrom(sessionId, last))
-        return Option.some(AutomaticRun.cut({ by: "restart" }));
-      if (
-        (yield* notifications.wakes(sessionId)) &&
-        (yield* runStore.pendingInterrupts(sessionId)).length === 0
-      )
-        return Option.some(AutomaticRun.notifications());
-      return Option.none<AutomaticRun>();
-    });
+    const nextAutomatic = (since: Option.Option<string>) =>
+      Effect.gen(function* () {
+        const last = yield* lastRun(sessionId);
+        if (yield* retriesFrom(sessionId, last))
+          return Option.some(AutomaticRun.cut({ by: "failure" }));
+        // The board's loop executes the Plan, so the planner runs only when the loop needs it, and
+        // not past a message waiting in the queue or an approval waiting for the user.
+        const calls = yield* untoldBoardCalls(since);
+        if (
+          calls.length > 0 &&
+          NextDelivery.$is("empty")((yield* queue.snapshot(sessionId)).nextDelivery) &&
+          (yield* relayed.pending(sessionId)).length === 0
+        )
+          return Option.some(AutomaticRun.board({ calls }));
+        if (yield* continuesFrom(sessionId, last))
+          return Option.some(AutomaticRun.cut({ by: "restart" }));
+        const wakes = yield* Option.match(since, {
+          onNone: () => notifications.wakes(sessionId),
+          onSome: (value) => orchestratorNotifications.wakesSince(sessionId, value),
+        });
+        if (wakes && (yield* runStore.pendingInterrupts(sessionId)).length === 0)
+          return Option.some(AutomaticRun.notifications());
+        return Option.none<AutomaticRun>();
+      });
     const run = (followupRunId: string) =>
       Effect.gen(function* () {
         yield* Effect.sleep("25 millis");
@@ -3370,18 +3619,27 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         const automatic = Effect.gen(function* () {
           if ((yield* workTrace.parentNotificationsHeld(sessionId)) || session.agent !== null)
             return;
-          // Never resume approval waits, cancelled runs, or failed parent turns automatically. A Goal
-          // run a restart cut off continues its Plan, whether or not it ran a tool. Any other run a
-          // restart cut off still wakes its conversation for what waits on it, as a finished run
-          // does, unless its execution waits on something else, such as a blocker the user
-          // resolves.
+          // Never resume approval waits, cancelled runs, or failed parent turns automatically; a
+          // notification or a board call that came after a failed turn still starts a run of its
+          // own. A Goal run a restart cut off continues its Plan, whether or not it ran a tool. Any
+          // other run a restart cut off still wakes its conversation for what waits on it, as a
+          // finished run does, unless its execution waits on something else, such as a blocker the
+          // user resolves.
           const restarted = last.status !== "completed";
           const executionState = yield* execution.get(sessionId);
           const retrying = WorkflowExecutionState.isAnyOf(["retrying"])(executionState);
           const idle = WorkflowExecutionState.isAnyOf(["idle"])(executionState);
           // A run a failure on the way cut off runs again once its wait fired, in a Goal or not.
           const retried = yield* retriesFrom(sessionId, last);
-          if (restarted && !retrying && !(cutByRestart(last) && idle) && !retried) return;
+          const resumes = !restarted || retrying || (cutByRestart(last) && idle) || retried;
+          // After a failed run nothing runs again, a notification or a board call that came after
+          // it still starts a run.
+          const afterFailure = resumes
+            ? Option.none<string>()
+            : yield* afterFailedTurn(sessionId, last);
+          // After the user resumed the Goal a run their stop ended, what came meanwhile starts a run.
+          const resumedAfter = resumes ? false : yield* resumedAfterStop(sessionId, last);
+          if (!resumes && Option.isNone(afterFailure) && !resumedAfter) return;
           const reconciled = yield* workflows.reconcile(sessionId);
           // The project's permission mode says who approves a ready Plan. In `ask` the user does, from
           // the page. In `auto` and `full` the owner does once the user answered the Goal: the run
@@ -3390,7 +3648,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           const answered = (yield* Ref.get(goalsUserAnswered))[sessionId];
           const ownerApproves = Option.exists(
             yield* Effect.option(projects.get(session.projectId)),
-            (project) => project.permissionMode !== "ask",
+            (project) => !userAnswersEveryCall(projectUnder(project, session).permissionMode),
           );
           const workflow =
             !restarted &&
@@ -3406,7 +3664,10 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           // An executing Plan without a board moves onto one; one that cannot start waits as a
           // blocker the user sees, never for the chat to execute it. A cut run outside a retrying
           // Goal leaves its execution as the restart left it.
-          if ((!restarted || retrying) && executesPlan(workflow)) {
+          // A Goal a failed run stopped starts its board again only with the user's turn or a retry.
+          const failedGoal =
+            executionState._tag === "stopped" && executionState.reason === "run_failed";
+          if ((!restarted || retrying) && !failedGoal && executesPlan(workflow)) {
             const refused = yield* startBoard(sessionId);
             if (Option.isSome(refused)) {
               yield* execution.blockPending(sessionId, last.runId, approvalBlocker(refused.value));
@@ -3414,9 +3675,10 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
               return;
             }
           }
-          // A retrying Goal run continues only through its Plan's board, above.
-          if (restarted && retrying) return;
-          yield* Option.match(yield* nextAutomatic, {
+          // A retrying Goal answers its board, notifications and failure retries as a ready one
+          // does. Its cut Goal run is not continued in a new run: `continuesFrom` picks that only
+          // while the execution is idle.
+          yield* Option.match(yield* nextAutomatic(afterFailure), {
             onNone: () => Effect.void,
             onSome: AutomaticRun.$match({
               board: ({ calls }) =>
@@ -3485,16 +3747,18 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
       }),
     ),
   );
-  // A Goal an earlier start left retrying went on only through its board: the Goal's runs stay
-  // where that start found them, so no run saved a step since, and this restart cut the
-  // continuation again. It is not continued again; the user sends the request again (decisions.md
-  // "끊긴 실행은 사람에게 묻지 않고 이어 간다"). Read before this start's own cut runs retry.
+  // A Goal an earlier start left retrying went on through its board, and this restart cut it
+  // again. It goes on, retrying from this start, when a run of the conversation or a card agent run
+  // of its Goal saved a step since; otherwise it stops and the user sends the request again
+  // (decisions.md "끊긴 실행은 사람에게 묻지 않고 이어 간다"). Read before this start's own cut runs
+  // retry: those got no chance to get somewhere yet.
   yield* Effect.forEach(
     yield* execution.retryingSessions(),
     ({ sessionId }) =>
-      execution
-        .stop(sessionId, "run_failed")
-        .pipe(Effect.catch(logFailure("Uncontinued Goal stays retrying", { sessionId }))),
+      workflows.goalInstanceId(sessionId).pipe(
+        Effect.flatMap((goalInstanceId) => execution.restartedAgain(sessionId, goalInstanceId)),
+        Effect.catch(logFailure("Retrying Goal not checked", { sessionId })),
+      ),
     { discard: true },
   );
   // A Goal run the previous process was still running never reached `settle`, and startup has
@@ -3596,7 +3860,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
     const selection = yield* sessionModel(sessionId);
     if (session.archivedAt !== null || session.agent !== null || !isTruthy(selection))
       return Option.none<SubagentBinding>();
-    const project = yield* projects.get(session.projectId);
+    const project = yield* sessions.projectForRun(yield* projects.get(session.projectId), session);
     const reportSource = Option.getOrNull(yield* withSql(reportBinding(sessionId, project.id)));
     // Aborted only as the service shuts down; a cancel of the conversation stops its children.
     const cancellation = yield* cancellations.allocate(serviceShutdown);

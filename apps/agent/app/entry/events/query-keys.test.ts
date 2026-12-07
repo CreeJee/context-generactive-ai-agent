@@ -29,10 +29,22 @@ describe("hierarchical app query keys", () => {
       invalidationKeys({ scope: "session", projectId: "p1", sessionId: "s1", topic, revision: 1 });
     expect(changed("notifications")).toEqual([notifications]);
     expect(changed("subagents")).toEqual([
-      appQueryKeys.session.subagents("p1", "s1"),
+      appQueryKeys.session.subagentStatus("p1", "s1"),
       notifications,
     ]);
     expect(changed("run-state")).toContainEqual(notifications);
+  });
+
+  test("leaves every query alone while a subagent only saves steps", () => {
+    expect(
+      invalidationKeys({
+        scope: "session",
+        projectId: "p1",
+        sessionId: "s1",
+        topic: "subagent-progress",
+        revision: 1,
+      }),
+    ).toEqual([]);
   });
 
   test("refreshes the inbox's tool approvals when a run stops or a relayed request changes", () => {
@@ -98,6 +110,11 @@ describe("hierarchical app query keys", () => {
     // The order of projects changed in another window: the kanban settings are read again.
     expect(invalidationKeys({ scope: "global", topic: "kanban", revision: 1 })).toEqual([
       appQueryKeys.global.kanban,
+    ]);
+    // A model registered on an endpoint elsewhere: every model list and the endpoints are read again.
+    expect(invalidationKeys({ scope: "global", topic: "models", revision: 1 })).toEqual([
+      appQueryKeys.global.modelsRoot,
+      appQueryKeys.global.accountsRoot,
     ]);
   });
 });

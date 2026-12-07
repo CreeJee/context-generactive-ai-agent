@@ -15,11 +15,13 @@
 - `PageView` — `{ waitingForApproval, answered }` 페이지 측 정보 인터페이스
 - `RunNoticeView({ notice, onResend })` — `RunNotice`를 Alert/Marker UI로 그리는 React 컴포넌트. detached일 때 `window.location.reload()` 버튼을, failed·stopped·restarted일 때 마지막 사용자 turn을 다시 보내는 "다시 보내기" 버튼(`onResend`가 null이 아닐 때)을 둔다
 - `failureLabel(failure: AttemptFailure)` — 실패 이유 태그와 단계를 한국어 한 줄로 만든다. `Match.tagsExhaustive` 사용
-- `useDelegatedWork` (dual: `(sessionId, _generating)`) — 서브에이전트와 relay된 승인 목록 스냅샷 훅
+- `useDelegatedWork` (dual: `(sessionId, _generating)`) — 서브에이전트 상태(`GET …/subagents/status`, task와 answer 없음)와 relay된 승인 목록 스냅샷 훅
+- `runningAgentLabel(agent)` — 입력창 위 "작업 중" 항목이 task 대신 보이는 이름. 보드 에이전트는 역할(`msg` 표)과 서버가 채운 카드 제목, 그 밖의 에이전트는 `requesterLabel`의 "서브에이전트 <이름>"이다
 - `requesterLabel` — `ApprovalRequester.match`로 승인 요청자(subagent/external_agent) 문구를 만든다
 - 문구 — 쓰이는 자리에 Lingui 메시지(`<Trans>`, `` t`…` ``, `msg`)로 쓴다. `app/locales/ko.po`로 추출되고 `lint/wording`이 검사한다.
 - `useWorkTrace(sessionId)` — 세션 trace 쿼리와 EventSource 구독을 묶은 훅. `{ tasks, connection, failed }`를 돌려준다
 - `activeTaskStatuses` / `runningTasks(tasks)` — 끝나지 않은 작업의 상태 목록과, 그 상태이면서 보관·삭제 요청이 없는 작업만 남기는 필터
+- `endedTasks(tasks)` / `stepLabel(step)` / `StepLabel` — 멈추거나 끝난 작업(보관·삭제 요청 없음, `updatedAt` 내림차순)과, 서버의 영어 단계 문구를 고정 표로 옮긴 값(`Known{descriptor}` | `Raw{text}`, 표에 없는 문구는 그대로)
 - `taskForToolCall` (dual: `(tasks, toolCallId)`) — `parentToolCallId`가 같은 마지막 durable task를 찾는다
 - `TraceConnection` — `"connecting" | "live" | "reconnecting"` 타입
 - `sessionDrafts(sessionId)` — 세션의 미전송 텍스트 Effect atom 묶음 `{ text, follow }`. `text`를 쓰면 localStorage 키 `context-agent-session-draft:<sessionId>`에 저장하고, 빈 문자열이면 키를 지운다. 페이지가 `follow`를 마운트하면 저장된 값을 읽고, 탭이 다시 보일 때(`visibilitychange`)마다 다시 읽는다

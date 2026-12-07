@@ -2,14 +2,14 @@ import { i18n, type MessageDescriptor } from "@lingui/core";
 import { msg, ph, t } from "@lingui/core/macro";
 import { Data, Function as EffectFunction, Match } from "effect";
 import { isTruthy } from "../../truthy.ts";
-import type { PermissionMode } from "../api";
+import type { ProjectPermissionMode } from "../api";
 import { chatPrompts } from "./prompts";
 
 /** A command typed at the start of the composer, once it is complete. */
 export type SlashCommand = Data.TaggedEnum<{
   new: {};
   agent: { readonly agent: string };
-  mode: { readonly mode: PermissionMode };
+  mode: { readonly mode: ProjectPermissionMode };
   model: { readonly model: string };
   /** The reasoning effort of the selected model. */
   effort: { readonly effort: string };
@@ -112,7 +112,10 @@ export interface SlashContext {
   readonly skills: ReadonlyArray<{ readonly name: string; readonly description: string }>;
 }
 
-const modes: ReadonlyArray<{ readonly id: PermissionMode; readonly label: MessageDescriptor }> = [
+const modes: ReadonlyArray<{
+  readonly id: ProjectPermissionMode;
+  readonly label: MessageDescriptor;
+}> = [
   {
     id: "ask",
     label: msg({

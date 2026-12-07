@@ -6,17 +6,23 @@
 
 `config.ts`는 설정 파일 schema 파싱, 지문(fingerprint), `${NAME}` 환경변수 치환을 맡는다. `oauth.ts`는 HTTP 서버의 OAuth 인가(SDK `auth()` 위의 키체인 저장, 401 처리, 루프백 브라우저 로그인)를 맡는다. `client.ts`는 `@tanstack/ai-mcp`를 대신하는 공식 SDK 기반 클라이언트로, 연결·도구 목록·호출과 spec 2025 task 폴링을 맡는다. `servers.ts`는 Effect 서비스 `McpServers`로 설정 화면용 overview, 신뢰 지정, 실행용 도구(`RunTool`)와 서버 안내문(guide)을 제공한다.
 
-이 서비스는 `packages/memory-agent/src/layers.ts`, `packages/memory-agent/src/agent/chat.ts`, `packages/memory-agent/src/report/bundle.ts`, 그리고 `apps/agent`의 앱 API projects group(`mcp`/`mcpAction`, `/api/projects/:project/mcp`)에서 쓰인다. 설정 화면이 받는 모양은 `contracts.ts`의 Schema다. 이 모듈은 서버 코드를 import하지 않아 브라우저 번들이 쓴다.
+에디터가 ACP로 대화를 열 때 넘긴 MCP 서버도 여기서 다룬다(2026-12-06 결정). `editor-servers.ts`의 `EditorMcpServers`가 대화마다 목록을 메모리에 두고, `McpServers`가 그 대화의 run에만 도구를 준다. 설정 파일의 서버와 달리 신뢰 확인이 없고 디스크에 남지 않는다.
+
+이 서비스는 `packages/memory-agent/src/layers.ts`, `packages/memory-agent/src/agent/chat.ts`, `packages/memory-agent/src/kanban/subagent-card-agent.ts`, `packages/memory-agent/src/report/bundle.ts`, 그리고 `apps/agent`의 앱 API projects group(`mcp`/`mcpAction`, `/api/projects/:project/mcp`)과 sessions group(`setMcpServers`, `/api/sessions/:session/mcp-servers`)에서 쓰인다. 설정 화면이 받는 모양은 `contracts.ts`의 Schema다. 이 모듈은 서버 코드를 import하지 않아 브라우저 번들이 쓴다.
 
 ## Interface
 
-- `McpServers` — `Context.Service`(`memory-agent/mcp/servers/McpServers`)이고 `McpServers.layer = Layer.effect(McpServers, make)`이다. 메서드: `overview(project)`, `setTrusted`, `login`/`cancelLogin`/`logout`, `setToolHint(project, {scope,name,tool,hint,value})`(모두 실행 후 overview 반환), `runTools(project)`, `readOnlyRunTools(project)`
+- `McpServers` — `Context.Service`(`memory-agent/mcp/servers/McpServers`)이고 `McpServers.layer = Layer.effect(McpServers, make)`이다. 메서드: `overview(project)`, `setTrusted`, `login`/`cancelLogin`/`logout`, `setToolHint(project, {scope,name,tool,hint,value})`(모두 실행 후 overview 반환), `runTools(project)`, `readOnlyRunTools(project)`, `conversationRunTools(project, sessionId)`(프로젝트의 도구와 그 대화에 에디터가 붙인 서버의 도구), `cardRunTools(project, sessionId)`(프로젝트의 읽기 전용 도구와 에디터가 붙인 서버의 모든 도구), `setEditorServers(sessionId, servers)`(대화의 에디터 서버 목록을 바꾸고 받은 서버의 이름과 전송 방식을 돌려준다)
+- `EditorMcpServers` — `Context.Service`(`memory-agent/mcp/editor-servers/EditorMcpServers`)이고 `EditorMcpServers.layer`로 만든다. 대화(root 대화 id)마다 에디터가 붙인 서버 목록을 메모리에 둔다. `replace(sessionId, servers)`는 목록을 바꾸고(빈 목록은 지운다) 이전 목록과 받은 목록을 돌려준다. `of(sessionId)`는 지금 목록이다. `McpServers`가 이 서비스를 쓰므로 `layers.ts`가 `McpServers.layer` 아래에 넣는다
+- `EditorMcpServer` / `EditorMcpServerView` / `editorServerView` — `contracts.ts`의 Schema. ACP가 보내는 모양 그대로다: `stdio{name,command,args,env}` 또는 `http{name,url,headers}`이고 `env`와 `headers`는 `{name,value}` 목록이다. 둘 다 선택 필드 `own`을 가진다. 에디터 자신의 서버라는 표시이고, 브리지가 에디터가 initialize 때 밝힌 이름으로 붙인다. View는 이름과 전송 방식(`stdio`/`http`)만 가진다
+- `usableEditorServerName` / `editorServerFingerprint` — 에디터 서버의 이름 규칙 `^[A-Za-z0-9_-]{1,49}$`, 그리고 항목과 작업 폴더의 sha256 지문(dual). 지문은 메모리에서 연결을 다시 쓸지 정할 때만 쓴다
 - `McpToolHint` / `McpToolView` / `McpHintValues` / `noMcpHints` / `mcpHintDefaults` / `mcpHint` / `mcpHintSource` — MCP 표준 `ToolAnnotations`의 네 힌트(`readOnly`, `destructive`, `idempotent`, `openWorld`). 도구 뷰는 서버가 준 값(`server`)과 사용자가 정한 값(`user`)을 따로 들고, `mcpHint`는 사용자 값 → 서버 값 → 표준 기본값(`false`, `true`, `false`, `true`) 순서로 정한다. `mcpHintSource`는 그 값을 누가 정했는지(`user`/`server`/`default`)다
 - `McpServerState` — 상태 `untrusted`/`changed`/`trusted`/`connected{tools: McpToolView[]}`/`failed{failure}`/`needsLogin{failure}`/`loggingIn{authorizationUrl}`. 타입은 `contracts.ts`에서 오고, `servers.ts`가 같은 이름의 `Data.taggedEnum` 생성자를 둔다. 설정 화면이 서버마다 표시한다
-- `McpScope` / `McpServerView` / `McpOverview` — `contracts.ts`의 Schema. 설정 위치(global/project), 설정 화면용 서버 뷰(scope, name, transport, 비밀을 가린 target, envNames, headerNames, shadowed, signedIn, state)와 파일별 오류 목록
-- `McpServerGuide` / `McpRunTools` — 서버가 연결 때 보낸 사용 안내문, 그리고 실행에 쓸 `RunTool[]`과 guides 묶음
+- `McpScope` / `McpServerView` / `McpOverview` — `contracts.ts`의 Schema. 설정 위치(global/project), 설정 화면용 서버 뷰(scope, name, transport, 비밀을 가린 target, envNames, headerNames, shadowed, signedIn, state)와 파일별 오류 목록. 에디터가 붙인 서버는 여기에 없다
+- `McpServerGuide` / `McpRunTools` — 서버가 연결 때 보낸 사용 안내문, 그리고 실행에 쓸 `RunTool[]`, guides, 에디터 자신의 서버(`own`)에서 온 도구 이름(`editorOwn`)의 묶음
+- `everyCallMcpTools(mode, mcp)` — 그 권한 모드에서 호출마다 묻는 MCP 도구 이름. `ask`와 `auto`에서는 `editorOwn`을 뺀다. 채팅(과 그 서브에이전트)과 카드가 함께 쓴다
 - `mcpToolPrefix` / `mcpToolName` / `isMcpToolName` — MCP 도구 이름 규칙 `mcp_<server>__<tool>`의 접두어, 생성 함수(dual), 판별 함수
-- `mcpInstructions` / `mcpInstructionsForMode` — MCP 도구 사용 규칙 시스템 프롬프트. 권한 모드 `full`이면 승인 문구를 바꾸고, 서버 guide를 `<server name=...>` 블록으로 덧붙인다
+- `mcpInstructions` / `mcpInstructionsForMode` — MCP 도구 사용 규칙 시스템 프롬프트. 도구가 사용자가 설정하고 신뢰한 서버나 에디터가 이 대화에 붙인 서버에서 온다고 적고, `supervised`가 아니면 에디터 자신의 도구는 묻지 않는다고 적는다. 권한 모드 `full`이면 승인 문구를 바꾸고, 서버 guide를 `<server name=...>` 블록으로 덧붙인다
 - `maxMcpGuideCharacters`(8_000) / `maxMcpResultCharacters`(60_000) — 서버 guide와 도구 결과를 모델에 넘길 때의 최대 길이
 - `McpStepTimedOut` — `connect` 또는 `tools/list` 단계 시간 초과를 나타내는 TaggedError
 - `McpServerConfig` — `Schema.TaggedUnion`이고 `stdio{command,args,env}` 또는 `http{url,headers,oauth?}`이다
@@ -46,6 +52,11 @@
 - 신뢰는 서버 이름이 아니라 설정 지문(`fingerprintOf`, sha256)에 준다. 신뢰한 뒤 설정이 바뀌면 상태가 `changed`가 된다.
 - 신뢰 행은 `(scope, project_id, name)` 기준으로 upsert한다(`ON CONFLICT ... DO UPDATE SET fingerprint, trusted_at`). 신뢰한 서버는 shadowed가 아닐 때만 곧바로 discover한다.
 - project 서버가 같은 이름의 global 서버를 가린다(`shadowed`). 연결 키는 `${project.id}/${server.scope}/${server.name}`이다.
+- 에디터가 붙인 서버는 그 대화에만 쓴다. 연결 키는 `editor/${sessionId}/${server.name}`이고, 신뢰 확인(`mcp_trust`)과 사용자 힌트(`mcp_tool_hints`)가 없고, 설정 화면의 overview에 나오지 않는다. 채팅 run과 그 서브에이전트, 그 대화 Goal의 카드·검증자·충돌 해결자가 모든 도구를 받는다. 호출 승인은 다른 MCP 도구와 같이 권한 모드를 따른다. 다만 에디터 자신의 서버(`own`, t3code의 `t3-code`)는 에디터가 그 도구를 승인하므로 `ask`와 `auto`에서는 묻지도 분류하지도 않고, `supervised`에서만 묻는다. t3code가 자기 서버의 도구를 Auto-accept edits와 Auto에서 묻지 않는 것과 같다(2026-12-07, 사용자 결정 "t3code의 설정과 일관되면 된다").
+- 에디터 서버의 목록은 메모리에만 있다. 디스크에 쓰지 않고 앱을 다시 켜면 없다. 항목에는 에디터가 열 때마다 바꾸는 짧은 토큰이 들어 있기 때문이다. `setEditorServers`는 목록을 통째로 바꾼다. 사라지거나 값이 바뀐 서버의 연결은 닫고, 그대로인 서버의 연결은 둔다. 서버는 그 대화의 다음 run이 쓸 때 시작한다.
+- 에디터 서버의 값은 적힌 그대로 쓴다. `${NAME}` 치환, OAuth, 신뢰 확인을 하지 않는다. stdio 서버의 작업 폴더는 그 run이 도는 폴더(`project.root`, 대화의 폴더)이고, 카드가 쓸 때도 카드의 worktree가 아니라 Goal 대화의 폴더다.
+- 이름이 설정 파일의 서버(global이든 project든, 신뢰했든 안 했든)와 같은 에디터 서버는 뺀다. 도구 이름 `mcp_<server>__<tool>`이 두 서버를 가리키지 않게 하려는 것이다. 이름 규칙에 맞지 않는 서버와, 목록에서 이름이 겹치는 뒤쪽 서버도 뺀다. 나머지는 그대로 쓴다.
+- 에디터 서버의 command, args, URL, env 값, header 값은 로그, 오류, 이벤트, API 응답에 나오지 않는다. API는 이름과 전송 방식만 답한다. 시작 실패의 글(`failure.detail`)은 남기지 않는다. `SecretRedactor`는 모양으로만 비밀을 찾아 에디터의 토큰을 가릴 수 없기 때문이다.
 - 서버 이름은 `^[A-Za-z0-9_-]{1,32}$`여야 한다. 맞지 않는 이름은 빼고 `invalid_names` 오류에 나열하며, 유효한 서버는 그대로 쓴다.
 - 설정 파일이 없는 것은 오류가 아니다. 존재 확인이 실패해도(`PlatformError`) 없는 파일로 본다. 읽기 실패는 `unreadable`, 파싱 실패는 `invalid_config` 오류이며, detail은 오류 문자열의 처음 4줄이다.
 - `McpFileRead.error`는 redact되지 않은 값이다. 보여 주기 전에 소유자가 detail의 비밀을 가려야 한다. `McpServerView`에는 env와 header의 값이 절대 들어가지 않는다(이름만 들어간다). target은 비밀을 가린 값이고, 확인하지 못했으면 `null`이다.
@@ -61,7 +72,7 @@
 - MCP 도구는 모두 lazy다. 이름만 discovery 도구 설명에 오르고, 모델이 요청한 뒤에 전체가 간다. 대화가 한 번 찾은 도구는 그 대화의 다음 run에도 전체로 간다. guide는 그대로 system prompt에 남는다.
 - connect 시간 제한은 20_000ms이다. `McpStepTimedOut` 단계는 `connect_timed_out` / `tools_list_timed_out` 코드에 대응한다.
 - 진행 중인 discovery는 `SynchronizedRef<Option<Fiber>>`로 호출자들이 함께 쓴다. `runTools`는 시작에 실패한 서버를 건너뛰고(설정 화면에는 failed로 표시) 실행을 계속한다. 시작에 실패한 서버는 같은 설정인 동안 run이 바로 다시 시작하지 않는다. 연속 실패 횟수마다 기다리는 시간(`failedServerWaitMs`: 30초에서 실패마다 두 배, 최대 10분)이 지나야 다음 run이 다시 시작한다. 설정 화면의 "다시 시작"(`setTrusted`), 로그인·로그아웃은 기다리지 않고 바로 시작한다. 시작에 성공하거나 로그인이 필요해지면 실패 횟수를 잊는다.
-- `McpServers.layer`의 `make`는 `StorageRoot`를 yield한다. `readMcpFile`에는 `FileSystem`을 provide해서 쓴다. `SqlClient`, `SecretRedactor`, `SecretStore`, `SecureRandom`도 쓴다.
+- `McpServers.layer`의 `make`는 `StorageRoot`를 yield한다. `readMcpFile`에는 `FileSystem`을 provide해서 쓴다. `SqlClient`, `SecretRedactor`, `SecretStore`, `SecureRandom`, `EditorMcpServers`도 쓴다.
 - OAuth는 HTTP 서버에서 `oauth`가 있거나, 없더라도 `Authorization` 헤더를 적지 않았을 때 쓴다. 서버가 401을 주기 전에는 아무것도 하지 않는다.
 - 로그인은 키체인 항목(`loginSlot`)마다 하나이고, 그 항목을 쓰는 연결(공통 서버는 모든 프로젝트)이 함께 쓴다. 항목의 `binding`이 지금 URL·`oauth`와 다르면 빈 로그인으로 본다. 발견 결과와 PKCE verifier는 메모리에만 둔다.
 - 연결은 브라우저 로그인을 시작하지 않고 클라이언트를 등록하지 않는다. 동시에 온 401은 `Semaphore` 하나로 refresh 한 번만 한다(저장 횟수로 다른 refresh가 끝났는지 본다). 로그인이 필요하면 상태가 `needsLogin`이 되고, 로그인·로그아웃·신뢰 변경으로 연결이 바뀌기 전까지 서버에 다시 묻지 않는다.
@@ -74,7 +85,8 @@
 
 - 파일 시스템: `<storageRoot>/mcp.json`과 `<projectRoot>/.mcp.json`을 `fs.exists`와 `fs.readFileString`으로 읽는다
 - SQLite(effect/sql `SqlClient`): `mcp_tool_hints`를 조회하고 upsert·삭제한다. MCP 신뢰 행을 조회하고, `(scope, project_id, name, fingerprint, trusted_at)`를 INSERT ... ON CONFLICT DO UPDATE로 upsert한다. 신뢰 해제 경로도 있다
-- 자식 프로세스: `StdioClientTransport`로 stdio MCP 서버(command, args, env)를 띄운다
+- 자식 프로세스: `StdioClientTransport`로 stdio MCP 서버(command, args, env)를 띄운다. 에디터가 붙인 stdio 서버도 같다
+- 메모리 상태: `EditorMcpServers`의 `Ref<HashMap<sessionId, EditorMcpServer[]>>`. 앱을 끄면 사라진다
 - 네트워크: `StreamableHTTPClientTransport`로 HTTP MCP 서버(url, headers)에 연결한다. 프로토콜 요청은 `tools/list`, `tools/call`, `tasks/get`, `tasks/result`, `tasks/cancel`이다. OAuth 서버에는 SDK `auth()`가 보호 리소스·인가 서버 메타데이터 조회, 클라이언트 등록, 토큰 요청을 보낸다(서버 설정의 헤더는 붙이지 않는다)
 - 루프백 HTTP 서버: 로그인마다 `127.0.0.1`에 콜백 리스너를 열고 로그인이 끝나면 닫는다
 - OS 키체인: `SecretStore`로 서버 로그인(`mcp-oauth:…`)을 읽고 쓰고 지운다

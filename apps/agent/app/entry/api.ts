@@ -39,6 +39,7 @@ import {
   SubscriptionAccountsView,
   WorkflowState,
 } from "memory-agent/app-api";
+import { pageSize } from "memory-agent/chat-session";
 import { ProviderId } from "memory-agent/provider-contracts";
 import type {
   AgentLinkState as AgentLinkStateCase,
@@ -78,6 +79,7 @@ import type {
   AgentRole,
   ModelSelection,
   PermissionMode,
+  ProjectPermissionMode,
   ListedProject,
   Project,
   SkillCatalog,
@@ -104,7 +106,8 @@ import {
   ApprovalRequester,
   type RelayedApprovalView,
   type WaitingApproval,
-  type SubagentView,
+  type BoardAgentRole,
+  type SubagentStatusView,
   type UserMessageDelivery,
   type WaitingNotification,
 } from "memory-agent/definitions";
@@ -221,6 +224,7 @@ export type {
   McpServerView,
   ModelSelection,
   PermissionMode,
+  ProjectPermissionMode,
   ListedProject,
   Project,
   ProviderId,
@@ -232,7 +236,8 @@ export type {
   SkillCatalog,
   RelayedApprovalView,
   WaitingApproval,
-  SubagentView,
+  BoardAgentRole,
+  SubagentStatusView,
   UserMessageDelivery,
   WorkflowAction,
   WorkflowMove,
@@ -528,6 +533,7 @@ export const api = {
       Match.value(action).pipe(
         Match.discriminatorsExhaustive("intent")({
           add: (add) => client.accounts.action({ payload: { ...add, provider } }),
+          complete: (complete) => client.accounts.action({ payload: { ...complete, provider } }),
           cancel: (cancel) => client.accounts.action({ payload: { ...cancel, provider } }),
           select: (select) => client.accounts.action({ payload: { ...select, provider } }),
           remove: (remove) => client.accounts.action({ payload: { ...remove, provider } }),
@@ -551,7 +557,7 @@ export const api = {
   addProject: (root: string) => appCall((client) => client.projects.add({ payload: { root } })),
   setCrossRecallExcluded: (projectId: string, crossRecallExcluded: boolean) =>
     updateProject(projectId, { crossRecallExcluded }),
-  setPermissionMode: (projectId: string, permissionMode: PermissionMode) =>
+  setPermissionMode: (projectId: string, permissionMode: ProjectPermissionMode) =>
     updateProject(projectId, { permissionMode }),
   /** Archives a project: out of the sidebar list. Its conversations and memory stay. */
   hideProject: (projectId: string) => updateProject(projectId, { hidden: true }),
@@ -904,12 +910,19 @@ export const api = {
   deleteWorkTraceTask: (session: string, task: string) => changeTraceTask(session, task, "delete"),
   workTraceStreamUrl: (sessionId: string, after = 0) =>
     `/api/sessions/${encodeURIComponent(sessionId)}/trace/stream?after=${after}`,
-  subagents: (session: string) =>
-    appCall((client) => client.sessions.subagents({ params: { session } })),
+  /** Where the conversation's subagents stand, without their tasks and answers. */
+  subagentStatus: (session: string) =>
+    appCall((client) => client.sessions.subagentStatus({ params: { session }, query: {} })),
   relayedApprovals: (session: string) =>
     appCall((client) => client.sessions.approvals({ params: { session } })),
-  subagentTranscript: (session: string, subagent: string) =>
-    appCall((client) => client.sessions.subagentTranscript({ params: { session, subagent } })),
+  /** A page of the subagent's conversation: the newest, or the one before `before`. */
+  subagentTranscript: (session: string, subagent: string, before?: string) =>
+    appCall((client) =>
+      client.sessions.subagentTranscript({
+        params: { session, subagent },
+        query: { limit: pageSize, before },
+      }),
+    ),
   answerApproval: (session: string, approval: string, approved: boolean) =>
     appCall((client) =>
       client.sessions.answerApproval({

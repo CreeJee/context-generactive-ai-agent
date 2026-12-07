@@ -17,6 +17,7 @@ import { ProjectImprovement } from "./improve/discovery.ts";
 import { ApiUsage } from "./agent/api-usage.ts";
 import { TurnSummaries } from "./agent/turn-summaries.ts";
 import { ReportDiagnoser } from "./report/diagnosis.ts";
+import { StructuredGeneration } from "./generation/generate.ts";
 import { ChatState } from "./chat-state/chat-state.ts";
 import { RunStore } from "./loop/store.ts";
 import { RelayedApprovals } from "./approvals/relayed.ts";
@@ -63,6 +64,7 @@ import { Kagi } from "./kagi/kagi.ts";
 import { ExternalAgents } from "./external-agents/agents.ts";
 import { BulkNodes } from "./imports/bulk.ts";
 import { Importer } from "./imports/importer.ts";
+import { EditorMcpServers } from "./mcp/editor-servers.ts";
 import { McpServers } from "./mcp/servers.ts";
 import { Skills } from "./skills/skills.ts";
 import { ProjectSkills } from "./skills/project-skills.ts";
@@ -88,6 +90,7 @@ import { PermissionClassifier } from "./permissions/classifier.ts";
 import { SecretRedactor } from "./secrets/redactor.ts";
 import { SecretSweep } from "./secrets/sweep.ts";
 import { PermissionGate } from "./permissions/gate.ts";
+import { WorkCheckpoints } from "./checkpoints/work-checkpoints.ts";
 import { PermissionReviews } from "./permissions/reviews.ts";
 import { ProjectCommands } from "./projects/commands.ts";
 import { ProjectTerms } from "./projects/terms.ts";
@@ -115,6 +118,7 @@ import { MessageQueue } from "./queue/queue.ts";
 import { SessionDispatches } from "./sessions/dispatches.ts";
 import { OrchestratorNotifications } from "./sessions/orchestrator-notifications.ts";
 import { Sessions } from "./sessions/sessions.ts";
+import { SessionForks } from "./sessions/fork.ts";
 import { ApprovedTools } from "./tools/approved.ts";
 import { CodeSkills } from "./skills/code-skills.ts";
 import { BackgroundTasks } from "./tools/background.ts";
@@ -360,7 +364,8 @@ function memoryAgentLayerBody(storageRoot: string, options: MemoryAgentLayerOpti
     // Above the stores: the webhook URL is read from the keychain right before each send.
     ReportDelivery.layer(),
     Kagi.layer(options.kagiBaseUrl === undefined ? {} : { baseUrl: options.kagiBaseUrl }),
-    McpServers.layer,
+    // The servers an editor attached to a conversation, which `McpServers` serves to its runs.
+    McpServers.layer.pipe(Layer.provideMerge(EditorMcpServers.layer)),
     ExternalAgents.layer,
     ProjectSkills.layer.pipe(
       Layer.provideMerge(
@@ -416,6 +421,7 @@ function memoryAgentLayerBody(storageRoot: string, options: MemoryAgentLayerOpti
     QueueDelivery.layer,
     TurnSummaries.layer(options.summarizeAutomatically),
     ReportDiagnoser.layer,
+    StructuredGeneration.layer,
     ProjectImprovement.layer,
   ).pipe(Layer.provideMerge(providers));
   // Kanban boards run their cards as session subagents, so they sit above the tools.
@@ -459,6 +465,7 @@ function memoryAgentLayerBody(storageRoot: string, options: MemoryAgentLayerOpti
         DelegateTools.layer,
         Subagents.layer,
         PermissionGate.layer,
+        WorkCheckpoints.layer,
         Interpreter.layer(options.interpretAutomatically),
         // Above retrieval: migrating a transcript hands its nodes straight to the indexer.
         Importer.layer(options.importsWatching, options.importsHome),
@@ -469,7 +476,15 @@ function memoryAgentLayerBody(storageRoot: string, options: MemoryAgentLayerOpti
       ),
     ),
     Layer.provideMerge(retrieval),
-    Layer.provideMerge(Layer.mergeAll(BackgroundTasks.layer, CodeTools.layer, CutCallChecks.layer)),
+    Layer.provideMerge(
+      Layer.mergeAll(
+        BackgroundTasks.layer,
+        CodeTools.layer,
+        CutCallChecks.layer,
+        // Above memory: a fork copies a conversation with the run store and reads its nodes.
+        SessionForks.layer,
+      ),
+    ),
     Layer.provideMerge(memory),
     Layer.provideMerge(stores),
     Layer.provideMerge(foundation),
