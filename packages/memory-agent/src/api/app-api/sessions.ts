@@ -19,6 +19,7 @@ import {
   QueueSnapshot,
 } from "../../queue/queue-state.ts";
 import { Session } from "../../sessions/contracts.ts";
+import { SkillCatalog } from "../../skills/contracts.ts";
 import { WaitingNotifications } from "../../sessions/waiting-notifications.ts";
 import {
   SubagentMessageSent,
@@ -369,6 +370,10 @@ export const sessionsRefusals = [
 
 const session = { session: Schema.String };
 
+/** The skills an editor turned off for a conversation, by name. */
+export const DisabledSkills = Schema.Struct({ names: Schema.Array(Schema.String) });
+export type DisabledSkills = typeof DisabledSkills.Type;
+
 /** A project's conversations and what each one runs (`/api/sessions/*`). */
 export class SessionsGroup extends HttpApiGroup.make("sessions")
   .add(
@@ -637,6 +642,26 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
       params: session,
       payload: EditorMcpServersRequest,
       success: EditorMcpServersKept,
+      error: UnknownSession,
+    }),
+    /**
+     * The skills a run of the conversation can use now, without the ones its editor turned off:
+     * what an editor expands a skill named in a message against.
+     */
+    HttpApiEndpoint.get("skills", "/api/sessions/:session/skills", {
+      params: session,
+      success: SkillCatalog,
+      error: UnknownSession,
+    }),
+    /**
+     * Replaces the skills the conversation's editor turned off; an empty list turns none off. Its
+     * runs, subagents and Goal cards leave them out from their next skill lookup. A name matches a
+     * skill whatever its case. Answers the names as kept.
+     */
+    HttpApiEndpoint.post("setDisabledSkills", "/api/sessions/:session/disabled-skills", {
+      params: session,
+      payload: DisabledSkills,
+      success: DisabledSkills,
       error: UnknownSession,
     }),
     /**

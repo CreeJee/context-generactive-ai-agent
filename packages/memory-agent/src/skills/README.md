@@ -20,6 +20,8 @@
 - `AgentSkills`의 검토 멤버 — `recordRuns`, `unreviewed`, `unreviewedFound`, `promotedCopies`, `syncFound(projectId, origin, folders)`, `runsOf`, `keep`(유지 이유 기록), `promote`(후보를 `promoted_skills`로 옮기고 이전 사본 해시를 돌려줌), `copied`
 - `committedSkillFolders(root)` — `git ls-tree HEAD -- .agents/skills/`로 커밋된 스킬 폴더 이름을 돌려준다. git이 답하지 못하면(git 없음, 저장소 아님, 커밋 없음) `None`이고, 그때는 모든 폴더를 센다
 - `ProjectSkills` — `catalog(project, sessionId?)`, `find(project, sessionId, name)`(`FoundSkill` = `stored` | `folder`), `read`, `storedFile`. layer는 `AgentSkills`도 함께 준다
+- `ProjectSkills.folderCatalog(folder)` — 등록된 프로젝트가 없는 폴더의 카탈로그다. builtin·global 스킬과 그 폴더에 커밋된 스킬 폴더를 센다. 앱 API projects group `folderSkills`가 쓴다
+- `ProjectSkills.setDisabled(sessionId, names)` — 대화의 편집기가 끈 스킬 이름을 중복을 없애고 정렬해 `sessions.disabled_skills`에 바꿔 쓴다. 저장한 목록을 `Option.some`으로, 대화가 없으면 `None`을 돌려준다. 빈 목록은 끄기를 모두 푼다
 - `SkillSearch` — `find_skill`이 쓰는 검색 서비스(`skill-search.ts`). `find(project, sessionId, query, limit)`는 부르는 순간의 카탈로그에서 단어 일치와 임베딩 cosine을 reciprocal rank fusion으로 합해 상위 `limit`개를 돌려준다. `prepare(project, sessionId)`와 `find`는 카탈로그에서 벡터가 없는 스킬을 background로 임베딩하고 기다리지 않는다. 결과의 `wordsOnly`는 의미 없이 단어로만 견준 스킬 수다. 순위 계산은 순수 함수 `rankSkills`다(단어는 BM25 idf, 의미는 cosine, reciprocal rank fusion). layer는 `NodeCrypto`를 붙이고 `ProjectSkills`·`Embedder`·`SqlClient`를 요구한다
 - `SkillRouter` / `routerInstructions` / `SkillRouterUnreadable` — `find_skill`의 decision router(`skill-router.ts`). `choose({ sessionId, selection, query, candidates, limit })`는 사용자가 고른 모델에게 질의와 검색 후보(이름·설명)를 보내 맞는 것을 고르게 하고, 후보에 있는 이름만 그 순서로 최대 `limit`개 돌려준다. 사용량은 `skill-routing` 목적으로 기록한다. 모델 실패, 30초 시간 초과(`TimeoutError`), 읽을 수 없는 답(`SkillRouterUnreadable`)은 실패로 돌려준다. layer는 `NodeCrypto`를 붙이고 `ActiveProvider`·`ApiUsage`를 요구한다
 - `SkillsOptions` — 테스트용 `home`과 `builtin` 경로를 덮어쓰는 옵션
@@ -44,6 +46,7 @@
 ## Invariants
 
 - 스킬 로드 순서는 builtin, global, project, promoted, candidate다. 이름이 같으면 뒤 scope가 이긴다. 앞의 셋은 `Skills.load`의 `MutableHashMap.fromIterable`가, 뒤의 둘은 `AgentSkills.visible`과 `ProjectSkills.load`가 정한다
+- 대화의 편집기가 끈 스킬(`sessions.disabled_skills`)은 그 대화의 run이 보는 목록에서 빠진다. 이름은 대소문자를 가리지 않고 맞춘다(t3code의 skill 설정과 같다). 끈 스킬은 `find_skill`, `read_skill`, `run_skill` 모두에서 없는 스킬이다. 대화 없이 부른 카탈로그(설정 화면)와 다른 대화는 끄기를 보지 않는다(decisions.md "t3code의 skill 목록과 끄기를 엔진 skill에 잇는다 (2026-12-07)")
 - 후보는 run이 끝날 때 검토한다. 그 대화의 run_skill 기록(`skill_runs`)을 남기고, 저장·변경 뒤나 새 실행 뒤 아직 검토하지 않은 후보만 저렴한 모델(검증자 역할 모델의 가장 낮은 effort)에 한 번 묻는다. 수치 기준은 두지 않는다. 답을 읽지 못하거나 모델이 없으면 다음 run 끝에 다시 묻는다
 - 정식 스킬의 사본은 사용자 폴더 `.agents/skills/<name>`에 쓴다. 폴더가 없거나 앱이 마지막에 쓴 내용(`copy_sha256`)과 같을 때만 바꾸고, 다른 내용이면 사용자 것으로 보고 그대로 둔다. 앱은 사본을 커밋하지 않는다
 - 검토 때 사용자 폴더도 다시 읽는다. 없어진 정식 스킬 사본은 다시 쓴다. 앱이 마지막에 쓴 내용과 다른 사본은 그대로 두고 `edited` 후보로 둔다. HEAD에 커밋되지 않았고 정식 스킬도 아닌 폴더는 다른 에이전트나 사용자가 쓴 `outside` 후보다. 두 후보는 대화가 없어(session_id NULL) 검토를 통과하기 전에는 아무 run도 보지 못한다. 폴더 내용이 바뀌면 이전 후보와 그 검토는 지운다. git이 답하지 못하면 `outside` 후보는 건드리지 않는다. 파일 32개나 256,000바이트를 넘는 폴더는 읽지 않는다
@@ -73,6 +76,7 @@
 - `Skills`: FileSystem의 `stat`, `lstat`, `readDirectoryEntries`, `readDirectory`와 `readFileBytesEffect`로 builtin, `~/.agents/skills`, `<project>/.agents/skills`를 읽는다. 쓰기는 하지 않는다
 - `Skills`: `Digest.digest(Digest.sha256)`으로 해시를 계산한다. `homeDirectory`, `runtimeRoot`, `runtimeRequire`(require.resolve)로 호스트 경로를 확인한다
 - `CodeSkills`: 커밋된 스킬 폴더의 `scripts/run.*`를 `resolveProjectPath`와 `readTextFileEffect`로 읽는다. 저장은 `AgentSkills.saveCandidate`로 한다
+- `ProjectSkills`: `sessions.disabled_skills`를 SELECT하고, `setDisabled`가 UPDATE한다
 - `AgentSkills`: `skill_candidates` INSERT ... ON CONFLICT, `skill_candidates`·`promoted_skills` SELECT, `skill_runs` INSERT OR IGNORE, 검토 결과 UPDATE, 승격 때 후보 DELETE와 `promoted_skills` UPSERT(한 트랜잭션)
 - `SkillReviews`: 모델 호출 한 번(`singleAnswer`)과 `api_usage`의 `skill-review` 기록, 사용자 폴더 `.agents/skills/<name>` 읽기·삭제·쓰기
 - `committedSkillFolders`: run 폴더에서 `git ls-tree`를 실행한다

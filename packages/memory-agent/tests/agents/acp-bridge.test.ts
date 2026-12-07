@@ -22,6 +22,7 @@ import { Projects } from "../../src/projects/projects.ts";
 import type { ModelSelection } from "../../src/providers/contracts.ts";
 import { homeDirectory } from "../../src/runtime/host-system.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
+import { ProjectSkills } from "../../src/skills/project-skills.ts";
 import { openPage, sessionScopedResponder } from "../support/chat-client.ts";
 import { fakeServer, lines } from "../support/fake-mcp.ts";
 import { selectTestModel, turnGate } from "../support/provider.ts";
@@ -333,6 +334,57 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
         ),
       ).toEqual(["first", "second"]);
     }),
+  );
+
+  it.effect(
+    "skills the editor turned off are left out, and a skill a message names is read first",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const { agent, prompt } = yield* editor();
+        const { project } = yield* freshProject();
+        yield* Effect.forEach(
+          ["deploy", "review"],
+          (name) => {
+            const folder = path.join(project.root, ".agents", "skills", name);
+            return Effect.andThen(
+              fs.makeDirectory(folder, { recursive: true }),
+              fs.writeFileString(
+                path.join(folder, "SKILL.md"),
+                `---\ndescription: ${name} rules.\n---\nDo it well.`,
+              ),
+            );
+          },
+          { discard: true },
+        );
+        const told = (disabledSkills: ReadonlyArray<string>): NewSessionRequest => ({
+          cwd: project.root,
+          mcpServers: [],
+          _meta: { "context-agent": { disabledSkills } },
+        });
+        const { sessionId } = yield* sdk(() =>
+          agent.request(acp.methods.agent.session.new, told(["Deploy"])),
+        );
+        const catalog = Effect.map(
+          Effect.flatMap(ProjectSkills, (skills) => skills.catalog(project, sessionId)),
+          (read) => read.skills.map((skill) => skill.name),
+        );
+        expect(yield* catalog).toEqual(["review"]);
+        yield* prompt(sessionId, "$review 하고 $deploy 도 해 주세요");
+        expect(
+          (yield* (yield* Nodes).session(sessionId)).flatMap((node) =>
+            node.kind === "user" ? [node.text] : [],
+          ),
+        ).toEqual([
+          [
+            '"review" skill을 read_skill로 읽고 그 지침을 따르십시오.',
+            "",
+            "$review 하고 $deploy 도 해 주세요",
+          ].join("\n"),
+        ]);
+        yield* sdk(() => agent.request(acp.methods.agent.session.load, { sessionId, ...told([]) }));
+        expect(yield* catalog).toEqual(["deploy", "review"]);
+      }),
   );
 
   it.effect("a folder that is not a project is registered when an editor opens it", () =>

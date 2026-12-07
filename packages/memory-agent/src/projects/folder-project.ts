@@ -66,3 +66,20 @@ export const projectOfFolder = Effect.fn("projectOfFolder")(function* <P extends
     Arr.findFirst(projects, (project) => project.root === repository),
   );
 });
+
+/**
+ * The project a conversation an editor opens in `folder` belongs to: the one registered at the
+ * folder itself, else, for the top of a git worktree, the one registered at its repository's root.
+ * Unlike `projectOfFolder`, a folder inside a project is not that project's: an editor that opens
+ * it registers it as a project of its own.
+ */
+export const projectAtFolder = Effect.fn("projectAtFolder")(function* <P extends RootedProject>(
+  projects: ReadonlyArray<P>,
+  folder: string,
+) {
+  const registered = Arr.findFirst(projects, (project) => project.root === folder);
+  if (Option.isSome(registered)) return registered;
+  return Option.flatMap(yield* worktreeRepositoryRoot(folder), (repository) =>
+    Arr.findFirst(projects, (project) => project.root === repository),
+  );
+});

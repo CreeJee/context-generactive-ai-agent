@@ -1334,6 +1334,12 @@ export const sessionForksMigration = `
   CREATE INDEX session_forks_source ON session_forks(source_session_id);
 `;
 
+export const sessionDisabledSkillsMigration = `
+  -- decisions.md "t3code의 skill 목록과 끄기를 엔진 skill에 잇는다": the skills a conversation's
+  -- runs do not see, as a JSON array of names. Its editor turns them off.
+  ALTER TABLE sessions ADD COLUMN disabled_skills TEXT NOT NULL DEFAULT '[]';
+`;
+
 /**
  * Ordered schema steps. `PRAGMA user_version` records how many have been applied.
  * Append new steps; never edit an applied one.
@@ -3670,6 +3676,7 @@ export const migrations: readonly string[] = [
   cardRunGenerationMigration,
   sessionPermissionModeMigration,
   sessionForksMigration,
+  sessionDisabledSkillsMigration,
 ];
 
 /** One of the two startup migrations that may rebuild a referenced table with FK checks suspended;
