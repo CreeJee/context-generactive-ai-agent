@@ -1,7 +1,9 @@
-import { expect, test } from "vite-plus/test";
-import { appEnvironment } from "./app-launch.ts";
+import { describe, expect, it } from "@effect/vitest";
+import { Effect } from "effect";
+import { createAppApi } from "./app-api.ts";
+import { addressAnswer, appEnvironment, startAppIfNeeded } from "./app-launch.ts";
 
-test("the app a bridge starts does not inherit the editor's per-thread credential", () => {
+it("the app a bridge starts does not inherit the editor's per-thread credential", () => {
   expect(
     appEnvironment({
       PATH: "/usr/bin",
@@ -16,4 +18,48 @@ test("the app a bridge starts does not inherit the editor's per-thread credentia
       UNSET: undefined,
     }),
   ).toEqual({ PATH: "/usr/bin", CONTEXT_AGENT_URL: "http://127.0.0.1:5173" });
+});
+
+/** The app's address, answered by `answer`. */
+const addressAnswering = (answer: () => Response) =>
+  createAppApi("http://127.0.0.1:5173", () => Promise.resolve().then(answer));
+/** The app's address with nothing listening: `fetch` rejects as it does on a refused connection. */
+const nobodyAnswering = createAppApi("http://127.0.0.1:5173", () =>
+  Promise.reject(new TypeError("fetch failed")),
+);
+const html = (status: number) =>
+  new Response("<!doctype html><title>Vite</title>", {
+    status,
+    headers: { "Content-Type": "text/html" },
+  });
+const json = (status: number, body: Readonly<Record<string, string | boolean>>) =>
+  Response.json(body, { status });
+
+describe("addressAnswer", () => {
+  it.effect("tells the app, nobody and another server on the app's address apart", () =>
+    Effect.gen(function* () {
+      expect(yield* addressAnswer(addressAnswering(() => json(200, { release: "0.2.0" })))).toBe(
+        "app",
+      );
+      // An app that cannot serve its version yet still refuses with its own error body.
+      expect(
+        yield* addressAnswer(addressAnswering(() => json(500, { error: "storage_locked" }))),
+      ).toBe("app");
+      expect(yield* addressAnswer(nobodyAnswering)).toBe("none");
+      // A Vite project on the default port answers its page, or a bare 404.
+      expect(yield* addressAnswer(addressAnswering(() => html(200)))).toBe("other");
+      expect(yield* addressAnswer(addressAnswering(() => html(404)))).toBe("other");
+      expect(yield* addressAnswer(addressAnswering(() => json(200, { ok: true })))).toBe("other");
+    }),
+  );
+
+  it.effect("refuses to start the app beside another server on its address", () =>
+    Effect.gen(function* () {
+      const failure = yield* startAppIfNeeded({
+        api: addressAnswering(() => html(200)),
+        root: "/repo",
+      }).pipe(Effect.flip);
+      expect(failure.code).toBe("app_address_taken");
+    }),
+  );
 });

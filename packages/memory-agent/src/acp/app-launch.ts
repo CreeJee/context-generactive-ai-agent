@@ -1,4 +1,4 @@
-import { Effect, FileSystem, Schema } from "effect";
+import { Effect, FileSystem, Match } from "effect";
 // Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 // Native host boundary: the packaged-app check has no Effect API.
@@ -47,13 +47,28 @@ export const launchFolderRefusal = Effect.fn("AppLaunch.folderRefusal")(function
   return null;
 });
 
-/** Whether something answers on the app's address: any HTTP answer, even a refusal, is an app. */
-export const appStarted = (api: AppApi): Effect.Effect<boolean> =>
-  Effect.catch(api.projects.pipe(Effect.as(true)), (failure) =>
-    Effect.succeed(
-      !(Schema.is(AppRequestFailed)(failure) && failure.reason._tag === "TransportFailed"),
+/**
+ * Who answers on the app's address: the app (`app`), nobody (`none`), or a server that is not the
+ * app (`other`), such as a Vite project on the default port 5173. The app answers its version; an
+ * app that cannot serve it yet still refuses with its own error body.
+ */
+export const addressAnswer = (api: AppApi): Effect.Effect<"app" | "none" | "other"> =>
+  api.version.pipe(
+    Effect.as("app" as const),
+    Effect.catchTag("AppRequestFailed", (failure) =>
+      Effect.succeed(
+        Match.valueTags(failure.reason, {
+          TransportFailed: () => "none" as const,
+          RequestRejected: () =>
+            failure.code === "request_failed" ? ("other" as const) : ("app" as const),
+          InvalidResponse: () => "other" as const,
+        }),
+      ),
     ),
   );
+
+/** Whether the app answers on its address. */
+const appStarted = (api: AppApi) => Effect.map(addressAnswer(api), (answer) => answer === "app");
 
 /** The command that starts the app with the folder open, or null when this process has none. */
 const appCommand = (
@@ -132,22 +147,27 @@ export const isLoopbackApp = (api: AppApi) => {
   return hostname === "127.0.0.1" || hostname === "localhost";
 };
 
-/** Starts the app when nothing answers on its address, or refuses with `app_start_failed`. */
+/**
+ * Starts the app when nothing answers on its address, or refuses: `app_address_taken` when another
+ * server answers there, which the app could not start beside, and `app_start_failed` otherwise.
+ */
 export const startAppIfNeeded = Effect.fn("AppLaunch.startAppIfNeeded")(function* (options: {
   readonly api: AppApi;
   readonly root: string;
 }) {
   const { api, root } = options;
-  if (yield* appStarted(api)) return;
-  const startFailed = () =>
+  const refused = (code: "app_start_failed" | "app_address_taken") =>
     AppRequestFailed.make({
       status: 0,
-      code: "app_start_failed",
-      message: "app_start_failed (0)",
+      code,
+      message: `${code} (0)`,
       reason: AppRequestReason.cases.TransportFailed.make({}),
     });
+  const answer = yield* addressAnswer(api);
+  if (answer === "app") return;
+  if (answer === "other") return yield* refused("app_address_taken");
   const command = isLoopbackApp(api) ? appCommand(root, new URL(api.baseUrl).port || "80") : null;
-  if (!isTruthy(command)) return yield* startFailed();
+  if (!isTruthy(command)) return yield* refused("app_start_failed");
   yield* spawnApp(command);
-  if (!(yield* waitUntilStarted(api))) return yield* startFailed();
+  if (!(yield* waitUntilStarted(api))) return yield* refused("app_start_failed");
 });
