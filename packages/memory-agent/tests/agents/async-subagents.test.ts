@@ -377,6 +377,15 @@ testAgent({ testProvider })("asynchronous subagents", (it) => {
         openQuestions: [],
         status: "active",
       });
+      // A board runs an approved Plan; while the Goal is still shaped, the fence refuses subagents.
+      yield* workflows.updatePlan(sessionId, {
+        summary: "Run the board",
+        steps: [],
+        risks: [],
+        openQuestions: [],
+        status: "ready",
+      });
+      expect((yield* workflows.move(sessionId, "run")).phase).toBe("running");
       yield* sqlRun(
         `INSERT INTO kanban_goals (goal_instance_id, project_root, mode, goal_version, status,
            created_at, updated_at)
