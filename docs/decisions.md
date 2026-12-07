@@ -6970,3 +6970,18 @@
 - 범위: 대화의 run만 막는다. 카드 에이전트와 검증자는 서브에이전트 경로로 돌아 이 hook을 거치지 않는다. MCP 도구(프로젝트 MCP 서버, t3code가 넘긴 서버)는 built-in이 아니어서 `changesWorkFolder`가 세지 않으므로 막지 않는다.
 - 받아들인 것: shaping에서는 조사용 서브에이전트도 부를 수 없다. 서브에이전트는 파일을 쓸 수 있기 때문이다. 계획자는 직접 읽고 찾는다. `git fetch`나 `git switch`처럼 저장소 상태를 바꾸는 명령도 shaping에서는 거절된다.
 - 버린 안: shaping의 도구 목록에서 빼기(위 cache 문제). 서브에이전트는 허락하고 자식 run에 같은 울타리를 치기. 자식의 hook이 부모 대화의 phase를 읽어야 하고, 자식이 막힌 결과를 부모가 다시 해석해야 한다.
+
+## 대화를 고른 지점에서 갈라 새 대화로 잇는다 (2026-12-07)
+
+- 계기: 엔진을 t3code fork의 기본 화면으로 옮기는 작업의 엔진 기능. t3code는 스레드의 한 턴을 골라 거기까지를 새 스레드로 가르고, ACP `session/fork`를 지원하는 provider에서만 이 메뉴를 보인다. 엔진 브리지에는 `session/fork`가 없었다.
+- 결정(사용자, 2026-12-07): 고른 지점까지의 대화 메시지만 새 대화로 복사한다. 진행 중인 Goal과 카드는 가져가지 않는다. 복사한 메시지는 기억에 다시 넣지 않아서, 같은 내용이 두 번 떠오르지 않게 한다.
+- 기억: 새 표 `session_forks(session_id, source_session_id, through_seq)`가 갈래가 어느 대화의 어느 node까지를 이어받았는지 적는다. 갈래는 원본의 node 가운데 seq가 `through_seq` 이하인 것을 자기 것처럼 읽는다. 원본도 갈래이면 그 원본까지 거슬러 올라가고, 각 단계의 지점 가운데 앞선 것까지 읽는다. 이렇게 읽는 곳은 이어 가는 run이 답할 사용자 턴(`latestOfKind`), 권한 검토가 보는 최근 node(`recentOfKind`), compaction과 모델 전환이 찾는 도구 결과(`toolResultIds`)와 사용자 턴(`userMessages`), 기억 보충이 "이 대화의 것"으로 치는 매치(`carriedTexts`)다. 검색의 색인은 그대로다. node는 원본의 것 하나뿐이다.
+- 자르는 곳: 고른 메시지가 속한 run의 끝까지 복사한다. 다음 run을 시작하는 메시지(사용자의 말, 또는 orchestrator가 run을 시작한 메시지) 앞에서 자른다(`forkCut`). 도는 run에 끼어든 작업 알림은 run을 시작하지 않으므로 함께 간다. 메시지를 고르지 않으면 대화 전체를 복사한다.
+- `through_seq`: 자른 곳 뒤의 첫 사용자 턴을 기억이 기록한 node의 seq에서 1을 뺀 값이다. 그런 턴이 없으면 지금까지 기록된 마지막 seq다.
+- 함께 가는 것: 메시지(화면에 보이는 메시지도 `saveThread`가 같이 쓴다), 제목, 대화의 모델과 권한 모드, 작업 폴더(브리지는 에디터가 넘긴 cwd를 준다), 요약(끝이 복사한 메시지 안에 있을 때만), `/compact`와 모델 전환이 남긴 metadata. 두 metadata는 메시지에 묶여 있어서 그 메시지가 없는 갈래에서는 쓰이지 않는다. 가지 않는 것: Goal, Plan과 카드, 대기열, 승인, 서브에이전트, 되돌리기 지점, context usage(원본 전체를 잰 값), MCP 서버(브리지가 `session/fork`의 `mcpServers`로 다시 붙인다).
+- 외부 ACP 에이전트가 답하는 대화는 409 `external_agent_conversation`으로 거절한다. 그 대화의 기록은 그 에이전트가 가진다.
+- API: `POST /api/sessions/:session/fork {throughMessageId?, worktreePath?}`는 201 `Session`이다. 404 `session_not_found`, 404 `fork_point_missing`(그 id의 메시지가 없음), 409 `external_agent_conversation`, 422 `worktree_rejected`. 대화는 git이 폴더를 확인하도록 transaction 밖에서 만들고, 복사가 실패하면 지운다.
+- 브리지: `initialize`에서 `sessionCapabilities.fork._meta["context-agent"].forksFromTurn = true`를 알린다. prompt의 메시지마다 `session_info_update`의 `_meta["context-agent"].userMessageId`로 앱이 저장한 메시지 id를 알린다(run이 시작된 뒤, run을 조종하러 들어간 메시지, 앱이 스스로 시작한 run에 남긴 메시지). `session/fork`는 `_meta["context-agent"].throughMessageId`를 읽어 그 메시지까지 가른다.
+- 원본 삭제: 원본을 지우면 그 node도 지워지므로, 갈래는 복사한 메시지는 가진 채 그 부분의 기억을 잃는다. 원본이 다른 대화의 갈래였으면 갈래가 그 대화를 가리키도록 옮겨(지점은 둘 중 앞선 것), 그 대화가 기록한 부분은 계속 읽는다.
+- 받아들인 것: 도구 경계에서 run에 합류한 조종 메시지는 사용자의 말이라 새 run의 시작으로 센다. 그래서 그 앞 턴에서 가르면 run의 나머지 답은 복사되지 않는다. 새 사용자 메시지 없이 이어 간 run은 앞 턴의 run에 속해 앞 턴과 함께 간다. 자른 곳과 다음 사용자 턴 사이에 orchestrator가 시작한 run의 node는 메시지는 복사되지 않아도 기억으로 이어받는다. orchestrator의 메시지는 기억이 턴으로 기록하지 않아 seq를 찾을 수 없기 때문이다. 원본이 갈라진 뒤에 기록한 node는 이어받지 않는다.
+- 버린 안: 복사한 메시지를 갈래의 기억에 다시 기록하기, 원본의 node를 갈래의 session id로 복제하기. 둘 다 같은 내용이 검색에 두 번 뜬다(위 결정). 갈래를 원본 대화의 가지(branch)로 두기. 엔진의 대화는 한 줄이고, t3code도 갈래를 독립된 스레드로 다룬다.
