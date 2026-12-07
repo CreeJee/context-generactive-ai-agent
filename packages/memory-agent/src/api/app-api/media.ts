@@ -19,8 +19,15 @@ export const GenerateImage = Schema.Struct({
 });
 export type GenerateImage = typeof GenerateImage.Type;
 
-/** The generated image, with the URL the page shows it from. */
-export const GeneratedImage = Schema.Struct({ ...ImageMediaAsset.fields, url: Schema.String });
+/**
+ * The generated image, with the URL the page shows it from and the stored file's absolute path,
+ * which a client on the app's machine shows it from (an editor's reply embeds the file).
+ */
+export const GeneratedImage = Schema.Struct({
+  ...ImageMediaAsset.fields,
+  url: Schema.String,
+  file: Schema.String,
+});
 export type GeneratedImage = typeof GeneratedImage.Type;
 
 /** The user must approve first; a run on another provider carries the approval to give back. */

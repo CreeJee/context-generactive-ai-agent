@@ -3,9 +3,12 @@ import type { DecisionAnswerInput } from "../api/app-api/sessions.ts";
 import { HumanDecisionRequest, KanbanScheduleView, KanbanStarted } from "../kanban/contracts.ts";
 import { type EditorMcpServer, EditorMcpServerView } from "../mcp/contracts.ts";
 import { SubscriptionAccountsView } from "../oauth/contracts.ts";
+import { optionalProperty } from "../optional-property.ts";
 import { PermissionMode } from "../projects/contracts.ts";
 import { ProviderId, type SubscriptionAccountProvider } from "../providers/contracts.ts";
 import { ApprovalRequester } from "../approvals/relayed-state.ts";
+import type { CrossProviderMediaConsentMode } from "../config/contracts.ts";
+import { CrossProviderMediaRunApproval } from "../providers/image-media-contracts.ts";
 import { LoopHealth } from "../runtime/loop-health.ts";
 import type { UserMessageDelivery } from "../sessions/message-delivery.ts";
 import { SubagentStatusView } from "../subagents/subagent-state.ts";
@@ -178,7 +181,19 @@ const ErrorBody = Schema.Struct({
   error: Schema.String,
   /** A refusal's own reason, when the app sends one (`project_rejected` names why). */
   reason: Schema.optional(Schema.String),
+  /** The run approval an `image_approval_required` refusal gives back to be approved. */
+  approval: Schema.optional(CrossProviderMediaRunApproval),
 });
+/**
+ * A generated image as the bridge shows it: the stored file the reply embeds, the model that made
+ * it and what the run is thought to have cost.
+ */
+const GeneratedImageSummary = Schema.Struct({
+  file: Schema.String,
+  executorMediaModel: Schema.String,
+  estimatedCostUsd: Schema.optional(Schema.Finite),
+});
+export type GeneratedImageSummary = typeof GeneratedImageSummary.Type;
 /** A model choice the bridge passes through; the app validates it against its own catalog. */
 export const ModelSelectionInput = Schema.Union([ModelSelectionSummary, Schema.Null]);
 
@@ -206,6 +221,8 @@ export class AppRequestFailed extends Schema.TaggedError<
   reason: AppRequestReason,
   /** The refusal's own reason from the app's error body, when it named one. */
   refusalReason: Schema.optional(Schema.String),
+  /** The run approval an `image_approval_required` refusal gives back to be approved. */
+  approval: Schema.optional(CrossProviderMediaRunApproval),
 }) {}
 
 /** The app refused a request with `code`, or could not be reached (`unreachable`, status 0). */
@@ -214,22 +231,22 @@ export const requestFailure = ({
   code,
   reason,
   refusalReason,
+  approval,
 }: {
   readonly status: number;
   readonly code: string;
   readonly reason: keyof typeof AppRequestReason.cases;
   readonly refusalReason?: string | undefined;
-}) => {
-  const base = {
+  readonly approval?: CrossProviderMediaRunApproval | undefined;
+}) =>
+  AppRequestFailed.make({
     status,
     code,
     message: `${code} (${status})`,
     reason: AppRequestReason.cases[reason].make({}),
-  };
-  return refusalReason === undefined
-    ? AppRequestFailed.make(base)
-    : AppRequestFailed.make({ ...base, refusalReason });
-};
+    ...optionalProperty("refusalReason", refusalReason),
+    ...optionalProperty("approval", approval),
+  });
 
 /**
  * The app's HTTP API as the ACP bridge uses it. The bridge owns no storage: the app process
@@ -265,11 +282,13 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
         const decoded = Schema.decodeUnknownResult(ErrorBody)(body);
         const code = Result.isSuccess(decoded) ? decoded.success.error : "request_failed";
         const refusalReason = Result.isSuccess(decoded) ? decoded.success.reason : undefined;
+        const approval = Result.isSuccess(decoded) ? decoded.success.approval : undefined;
         return yield* requestFailure({
           status: response.status,
           code,
           reason: "RequestRejected",
           refusalReason,
+          approval,
         });
       }
       const json: unknown = yield* Effect.fromResult(parsed);
@@ -625,6 +644,39 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
         Schema.Struct({ goalOrder: Schema.Array(Schema.String) }),
         `/api/projects/${encodeURIComponent(projectId)}/kanban`,
         post(JSON.stringify({ _tag: "MoveGoal", sessionId, before })),
+      ),
+
+    /**
+     * A paid image made from `prompt` under the conversation's chat model and kept in the
+     * conversation. `approved` is the user's yes to paying; a run on another provider is refused
+     * with `image_approval_required` and its `approval` until that approval comes back with it.
+     */
+    generateImage: (
+      sessionId: string,
+      image: {
+        readonly prompt: string;
+        readonly approval?: CrossProviderMediaRunApproval | undefined;
+      },
+    ) =>
+      request(
+        GeneratedImageSummary,
+        `/api/sessions/${encodeURIComponent(sessionId)}/images`,
+        post(
+          JSON.stringify({
+            prompt: image.prompt,
+            approved: true,
+            runId: image.approval?.runId,
+            crossProviderApproval: image.approval,
+          }),
+        ),
+      ),
+
+    /** Whether a Claude conversation may send image prompts to OpenAI: never, asking, or always. */
+    setClaudeImageConsent: (mode: CrossProviderMediaConsentMode) =>
+      request(
+        Schema.Unknown,
+        "/api/settings/image",
+        post(JSON.stringify({ _tag: "cross_provider_media", mode })),
       ),
 
     /** Shortens what the model reads of the conversation; nothing is deleted from memory. */
