@@ -19,11 +19,8 @@ import {
   ComboboxChips as ComboboxChipsPrimitive,
   ComboboxChip as ComboboxChipPrimitive,
   ComboboxChipRemove as ComboboxChipRemovePrimitive,
-  type ComboboxOptions,
   type ComboboxItemProps,
   type ComboboxChipProps,
-  createComboboxController,
-  type ComboboxController,
 } from "@ui-sdk/react/combobox";
 import { cn } from "cn";
 
@@ -247,18 +244,20 @@ function ComboboxChips({
   );
 }
 
-function ComboboxChip<T>(
-  props: ComboboxChipProps<T> & React.ComponentPropsWithoutRef<"div"> & { showRemove?: boolean },
-) {
-  const { showRemove = true, className, children, ...chip } = props;
+function ComboboxChip<T>({
+  showRemove = true,
+  className,
+  children,
+  ...chip
+}: ComboboxChipProps<T> & React.ComponentPropsWithoutRef<"div"> & { showRemove?: boolean }) {
   return (
     <ComboboxChipPrimitive
+      {...chip}
       data-slot="combobox-chip"
       className={cn(
         "flex h-4.75 w-fit items-center justify-center gap-1 rounded-xs bg-muted-foreground/10 px-1.5 text-xs/relaxed font-medium whitespace-nowrap text-foreground has-disabled:pointer-events-none has-disabled:cursor-not-allowed has-disabled:opacity-50 has-data-[slot=combobox-chip-remove]:pr-0",
         className,
       )}
-      {...chip}
     >
       {children}
       {showRemove && (

@@ -70,7 +70,7 @@ const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { it } = await import("@effect/vitest");
 const { describe, expect, afterEach } = await import("vite-plus/test");
-const { Effect } = await import("effect");
+const { Cause, Effect } = await import("effect");
 
 type RootType = import("react-dom/client").Root;
 
@@ -79,61 +79,73 @@ const mounts: RootType[] = [];
 
 const WAIT_MS = 120;
 
-const waitMs = (milliseconds: number) =>
-  new Promise((resolve) => setTimeout(resolve, milliseconds));
+const sdkCall = Effect.fn("comboboxTest.sdkCall")(function* <A>(
+  operation: () => A | PromiseLike<A>,
+) {
+  return yield* Effect.tryPromise({
+    try: () => Promise.resolve(operation()),
+    catch: (cause) => new Cause.UnknownError(cause),
+  });
+});
 
-function mountTree(tree: React.ReactNode) {
+/** React's act around `work`; returning a promise makes act wait for the work it scheduled. */
+const acting = (work: () => void) =>
+  sdkCall(() =>
+    act(() => {
+      work();
+      return Promise.resolve();
+    }),
+  );
+
+function mountTree(tree: React.ReactElement) {
   const container = documentRef.createElement("div");
   documentRef.body.append(container);
   const root = createRoot(container);
   mounts.push(root);
-  return Effect.promise(async () => {
-    await act(async () => {
-      root.render(tree as never);
-      await waitMs(WAIT_MS);
-    });
+  return Effect.gen(function* () {
+    yield* acting(() => root.render(tree));
+    yield* Effect.sleep(WAIT_MS);
     return root;
   });
 }
 
 const clickElement = (element: Element) =>
-  Effect.promise(async () => {
-    await act(async () => {
+  Effect.gen(function* () {
+    yield* acting(() =>
       element.dispatchEvent(
         new dom.window.MouseEvent("click", { bubbles: true, cancelable: true }),
-      );
-      await waitMs(WAIT_MS);
-    });
+      ),
+    );
+    yield* Effect.sleep(WAIT_MS);
   });
 
-const nativeInputValueSetter = Object.getOwnPropertyDescriptor(
-  dom.window.HTMLInputElement.prototype,
-  "value",
-)!.set!;
+/** Sets an input's value through the native setter so React's change detection sees it, then fires `input`. */
+function setNativeInputValue(input: HTMLInputElement, value: string) {
+  Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(
+    input,
+    value,
+  );
+}
 
 const typeIntoInput = (input: HTMLInputElement, value: string) =>
-  Effect.promise(async () => {
-    await act(async () => {
-      nativeInputValueSetter.call(input, value);
+  Effect.gen(function* () {
+    yield* acting(() => {
+      setNativeInputValue(input, value);
       input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
-      await waitMs(WAIT_MS);
     });
+    yield* Effect.sleep(WAIT_MS);
   });
 
 describe("Combobox wrapper on @ui-sdk/react parts (jsdom)", () => {
   afterEach(() =>
     Effect.runPromise(
-      Effect.forEach(mounts.splice(0), (root) =>
-        Effect.promise(async () => {
-          await act(async () => {
-            root.unmount();
-            await waitMs(10);
-          });
-        }),
-      ),
-    ).then(() => {
-      documentRef.body.replaceChildren();
-    }),
+      Effect.gen(function* () {
+        yield* Effect.forEach(mounts.splice(0), (root) => acting(() => root.unmount()), {
+          discard: true,
+        });
+        documentRef.body.replaceChildren();
+      }),
+    ),
   );
 
   it.live("열고 라벨로 거르고 고르면 입력란에 라벨이 뜨고, 안 맞으면 빈 상태가 보인다", () =>
@@ -185,6 +197,8 @@ describe("Combobox wrapper on @ui-sdk/react parts (jsdom)", () => {
       expect(documentRef.querySelectorAll("[data-slot='combobox-item']")).toHaveLength(2);
 
       // Filter by label: only "Beta" matches "be".
+      // SAFETY: the tree above renders exactly one ComboboxInput, whose part is an <input>; the
+      // selector only narrows the element to the type that data-slot is known to be an instance of.
       const input = documentRef.querySelector("[data-slot='combobox-input']") as HTMLInputElement;
       expect(input).toBeTruthy();
       yield* typeIntoInput(input, "be");

@@ -43,7 +43,13 @@ function Command({
   return (
     <CommandPrimitive
       data-slot="command"
-      className={cn(commandVariants({ variant, className }))}
+      className={cn(
+        "flex flex-col",
+        variant === "composer"
+          ? "w-full text-foreground"
+          : "size-full overflow-hidden rounded-xl bg-popover p-1 text-popover-foreground",
+        className,
+      )}
       {...props}
     />
   );

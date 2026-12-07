@@ -34,6 +34,8 @@ const installedGlobals = [
 
 for (const key of installedGlobals) {
   if (!(key in globalThis)) {
+    // SAFETY: `key` is a string from the list above, and every name in the list is a property of
+    // the jsdom window; the cast only narrows the index type.
     Object.defineProperty(globalThis, key, {
       value: dom.window[key as keyof typeof dom.window],
       configurable: true,
@@ -51,13 +53,7 @@ Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", {
 const react = await import("react");
 const { act } = react;
 const { createRoot } = await import("react-dom/client");
-const {
-  Field,
-  FieldLabel,
-  FieldError,
-  FieldSeparator,
-  FieldLegend,
-} = await import("./field");
+const { Field, FieldLabel, FieldError, FieldSeparator, FieldLegend } = await import("./field");
 const { it } = await import("@effect/vitest");
 const { describe, expect, afterEach } = await import("vite-plus/test");
 
@@ -66,9 +62,7 @@ type RootType = import("react-dom/client").Root;
 const documentRef = dom.window.document;
 const mounts: RootType[] = [];
 
-const sdkCall = Effect.fn("fieldTest.sdkCall")(function* <A>(
-  operation: () => A | PromiseLike<A>,
-) {
+const sdkCall = Effect.fn("fieldTest.sdkCall")(function* <A>(operation: () => A | PromiseLike<A>) {
   return yield* Effect.tryPromise({
     try: () => Promise.resolve(operation()),
     catch: (cause) => new Cause.UnknownError(cause),
@@ -141,16 +135,18 @@ describe("Field wrappers on @ui-sdk/react parts (jsdom)", () => {
   it.live("FieldLegend carries data-variant, defaulting to legend", () =>
     Effect.gen(function* () {
       const container = yield* render(<FieldLegend>제목</FieldLegend>);
-      expect(container.querySelector('[data-slot="field-legend"]')?.getAttribute("data-variant")).toBe(
-        "legend",
-      );
+      expect(
+        container.querySelector('[data-slot="field-legend"]')?.getAttribute("data-variant"),
+      ).toBe("legend");
     }),
   );
 
   it.live("FieldError renders a single error as text, deduped", () =>
     Effect.gen(function* () {
       const container = yield* render(
-        <FieldError errors={[{ message: "형식이 잘못됐습니다" }, { message: "형식이 잘못됐습니다" }]} />,
+        <FieldError
+          errors={[{ message: "형식이 잘못됐습니다" }, { message: "형식이 잘못됐습니다" }]}
+        />,
       );
       const error = container.querySelector('[data-slot="field-error"]');
       expect(error?.getAttribute("role")).toBe("alert");
@@ -197,9 +193,7 @@ describe("Field wrappers on @ui-sdk/react parts (jsdom)", () => {
       expect(
         empty.querySelector('[data-slot="field-separator"]')?.getAttribute("data-content"),
       ).toBe("false");
-      expect(
-        empty.querySelector('[data-slot="field-separator-content"]'),
-      ).toBeNull();
+      expect(empty.querySelector('[data-slot="field-separator-content"]')).toBeNull();
     }),
   );
 });

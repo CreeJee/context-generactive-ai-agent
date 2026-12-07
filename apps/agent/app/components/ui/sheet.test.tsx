@@ -47,6 +47,8 @@ const installedGlobals = [
 ] satisfies readonly string[];
 
 for (const key of installedGlobals) {
+  // SAFETY: `key` is a string from the list above, and every name in the list is a property of
+  // the jsdom window; the cast only narrows the index type.
   Object.defineProperty(globalThis, key, {
     value: dom.window[key as keyof typeof dom.window],
     configurable: true,
@@ -84,6 +86,8 @@ type RootType = import("react-dom/client").Root;
 
 const documentRef = dom.window.document;
 
+// SAFETY: the global this carries no declared IS_REACT_ACT_ENVIRONMENT; React reads it as an
+// optional boolean at runtime, which is exactly the shape asserted here.
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const mounts: RootType[] = [];

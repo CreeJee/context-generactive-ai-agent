@@ -11,7 +11,6 @@ import {
   MenuRadioItem,
   MenuSeparator,
   MenuSub,
-  MenuSubContent,
   MenuSubTrigger,
   MenuTrigger,
 } from "@ui-sdk/react/menu";

@@ -73,7 +73,7 @@ const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { it } = await import("@effect/vitest");
 const { describe, expect, afterEach } = await import("vite-plus/test");
-const { Effect } = await import("effect");
+const { Cause, Effect } = await import("effect");
 
 type RootType = import("react-dom/client").Root;
 
@@ -82,55 +82,56 @@ const mounts: RootType[] = [];
 
 const WAIT_MS = 120;
 
-const waitMs = (milliseconds: number) =>
-  new Promise((resolve) => setTimeout(resolve, milliseconds));
+const sdkCall = Effect.fn("dropdownMenuTest.sdkCall")(function* <A>(
+  operation: () => A | PromiseLike<A>,
+) {
+  return yield* Effect.tryPromise({
+    try: () => Promise.resolve(operation()),
+    catch: (cause) => new Cause.UnknownError(cause),
+  });
+});
 
-function mountTree(tree: React.ReactNode) {
+/** React's act around `work`; returning a promise makes act wait for the work it scheduled. */
+const acting = (work: () => void) =>
+  sdkCall(() =>
+    act(() => {
+      work();
+      return Promise.resolve();
+    }),
+  );
+
+function mountTree(tree: React.ReactElement) {
   const container = documentRef.createElement("div");
   documentRef.body.append(container);
   const root = createRoot(container);
   mounts.push(root);
-  return Effect.promise(async () => {
-    await act(async () => {
-      root.render(tree as never);
-      await waitMs(WAIT_MS);
-    });
+  return Effect.gen(function* () {
+    yield* acting(() => root.render(tree));
+    yield* Effect.sleep(WAIT_MS);
     return root;
   });
 }
 
-const rerender = (root: RootType, tree: React.ReactNode) =>
-  Effect.promise(async () => {
-    await act(async () => {
-      root.render(tree as never);
-      await waitMs(WAIT_MS);
-    });
-  });
-
 const clickElement = (element: Element) =>
-  Effect.promise(async () => {
-    await act(async () => {
+  Effect.gen(function* () {
+    yield* acting(() =>
       element.dispatchEvent(
         new dom.window.MouseEvent("click", { bubbles: true, cancelable: true }),
-      );
-      await waitMs(WAIT_MS);
-    });
+      ),
+    );
+    yield* Effect.sleep(WAIT_MS);
   });
 
 describe("dropdown-menu + select (jsdom, ui-sdk)", () => {
   afterEach(() =>
     Effect.runPromise(
-      Effect.forEach(mounts.splice(0), (root) =>
-        Effect.promise(async () => {
-          await act(async () => {
-            root.unmount();
-            await waitMs(10);
-          });
-        }),
-      ),
-    ).then(() => {
-      documentRef.body.replaceChildren();
-    }),
+      Effect.gen(function* () {
+        yield* Effect.forEach(mounts.splice(0), (root) => acting(() => root.unmount()), {
+          discard: true,
+        });
+        documentRef.body.replaceChildren();
+      }),
+    ),
   );
 
   it("메뉴를 열면 아이템이 렌더되고 아이템 클릭이 onSelect로 이어진다", () =>
