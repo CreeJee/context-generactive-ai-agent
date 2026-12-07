@@ -6958,3 +6958,15 @@
 - 판단 답은 그 판단이 받는 답인지 먼저 확인하고(`choice_invalid`와 고를 답), 방금 읽은 사실(`factsSeq`)에 답한다. 그사이 사실이 바뀌면 앱이 `facts_changed`로 거절한다.
 - 남긴 것: `/board`는 카드 계약의 나머지(경계, 위험, 필요한 근거, 사람 판단)를 고치지 않는다. 입력창의 낱말이 너무 늘어 MCP의 `edit`에만 두었다. 카드의 작업 폴더와 브랜치 보기, 보호 브랜치와 프로젝트 순서(설정 화면의 것)는 보드 편집이 아니라서 이번에 넣지 않았다.
 - 버린 안: 판단 답을 `change_goal_board`의 한 가지로 두기. 거절 코드와 고를 답이 카드 변경과 섞이고, 설명이 한 도구에 몰린다. `wait`·`unwait` 대신 기다릴 Goal 목록 전체를 받기. 웹 보드의 스위치처럼 하나씩 켜고 끄는 편이 사람이 쓰기 쉽고, 모델이 목록을 다시 쓰다 다른 Goal을 빠뜨리지 않는다.
+
+## Goal을 정하는 동안 파일을 바꾸는 호출은 거절한다 (2026-12-07)
+
+- 계기: t3code 화면 확인 중 `/goal`로 시작한 대화에서 Haiku가 Goal과 Plan을 저장하지 않고 바로 fork 저장소에 `docs/readme-summary-memo.md`를 썼다. 그 대화의 phase는 shaping이었다. 계획자는 shaping에서도 일반 대화의 도구를 모두 받고, 안내문으로만 카드의 일을 대신하지 말라고 했다(`plannerOwnWork`).
+- 결정(사용자, 2026-12-07): Goal을 정하는 단계에서는 파일 쓰기와 명령 실행 도구를 뺀다.
+- 방식: 도구 목록은 그대로 두고 부를 때 거절한다. 새 hook `goalShapingFence`(`workflow/shaping-fence.ts`)는 대화의 지금 phase가 shaping이면, 작업 폴더를 바꿀 수 있는 호출(`changesWorkFolder`)을 `goal_shaping`으로 거절한다. 파일 쓰기와 지우기, 밖 쓰기와 지우기, `save_code_skill`, `run_skill`, `run_code`, 서브에이전트, `delegate_to_agent`, 보기만 하는 것이 아닌 `run_command`가 여기에 든다. 반복 guard 다음, gate 앞에 두므로 거절된 호출은 검토되거나 사용자에게 묻지 않는다.
+- 목록에서 빼지 않은 까닭: phase마다 도구가 바뀌면 요청의 prompt cache가 tools부터 깨진다("도구 정의나 system prompt가 바뀐 요청은 다시 계산한다 (2026-11-08)"). 지금은 모든 phase가 같은 도구를 받아 이 문제가 없다.
+- phase는 호출할 때 읽는다. Goal을 시작하는 run은 중간에 chat에서 shaping으로 넘어가기 때문이다. 읽기 도구를 부를 때는 phase를 읽지 않는다.
+- 안내문: shaping 지침에서 계획자가 직접 할 일을 바꿨다. 파일을 바꾸는 호출은 거절되고, 사용자가 지금 요청한 작은 변경도 Plan의 카드로 넣는다고 적는다. running의 안내(git 상태, 패키지 설치, 사용자가 요청한 작은 변경은 직접 해도 된다)는 그대로다.
+- 범위: 대화의 run만 막는다. 카드 에이전트와 검증자는 서브에이전트 경로로 돌아 이 hook을 거치지 않는다. MCP 도구(프로젝트 MCP 서버, t3code가 넘긴 서버)는 built-in이 아니어서 `changesWorkFolder`가 세지 않으므로 막지 않는다.
+- 받아들인 것: shaping에서는 조사용 서브에이전트도 부를 수 없다. 서브에이전트는 파일을 쓸 수 있기 때문이다. 계획자는 직접 읽고 찾는다. `git fetch`나 `git switch`처럼 저장소 상태를 바꾸는 명령도 shaping에서는 거절된다.
+- 버린 안: shaping의 도구 목록에서 빼기(위 cache 문제). 서브에이전트는 허락하고 자식 run에 같은 울타리를 치기. 자식의 hook이 부모 대화의 phase를 읽어야 하고, 자식이 막힌 결과를 부모가 다시 해석해야 한다.
