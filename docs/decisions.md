@@ -7006,3 +7006,13 @@
 - 끄기: 대화마다 끈 skill 이름을 `sessions.disabled_skills`(JSON 배열)에 둔다. 브리지는 `session/new`, `session/load`, `session/fork`의 `_meta["context-agent"].disabledSkills`를 매번 통째로 넘긴다(`POST /api/sessions/:id/disabled-skills`). t3code는 provider 세션을 열 때 끈 skill을 정하므로, 다시 열 때마다 새 목록이 온다. 끈 skill은 그 대화의 run(서브에이전트와 그 대화 Goal의 카드 포함)이 `find_skill`, `read_skill`, `run_skill` 모두에서 보지 못한다. 이름은 t3code처럼 대소문자를 가리지 않는다. 설정 화면의 목록과 다른 대화는 끄기를 보지 않는다.
 - 받아들인 것: 대화를 연 뒤 t3code에서 끈 skill은 다음에 그 대화를 열 때 적용된다. t3code의 다른 provider와 같다. 끈 skill을 `$`로 부르면 읽기 줄이 붙지 않고 글만 간다.
 - 버린 안: 끄기를 프로젝트 설정으로 저장하기. t3code는 스레드마다 다른 목록을 줄 수 있고, 엔진 대화가 t3code 스레드 하나에 맞는다. 고른 skill을 시스템 프롬프트에 넣기. 엔진은 skill을 도구로만 모델에 보이고(목록을 프롬프트에 싣지 않는다), `/skill`과 같은 길을 쓰면 새 규칙이 필요 없다.
+
+## t3code에서 `/image`로 이미지를 만든다 (2026-12-07)
+
+- 계기: 엔진 웹 작성창에만 있던 이미지 생성. t3code의 context-agent 스레드에는 이미지를 만들 길이 없었다.
+- 결정(사용자, 2026-12-07, "t3code에서 쓸 수 있게 만들기 + 직관성 맞추기"): 브리지가 `/image <설명>` 명령으로 그 메시지를 이미지 요청으로 넘긴다. 유료 실행 전 확인은 t3code의 승인 카드로 받는다. 설정 둘("이미지 생성 사용", "Claude에서 이미지 생성")은 t3code 설정의 도구 페이지에 둔다.
+- 흐름: 브리지는 `이미지 생성` 도구 호출(kind `other`)을 알리고 같은 호출로 유료 실행을 묻는다. 허용하면 `POST /api/sessions/:id/images`를 `approved: true`로 부른다. 웹 작성창이 생성 모드를 고른 것으로 유료 동의를 삼는 자리를 이 물음이 맡는다. Claude 대화처럼 이미지 공급자가 다르면 앱이 `cross_provider` 승인을 요구하고, 브리지가 웹의 대화상자와 같은 세 답(이번만 허용, 항상 허용, 취소)으로 한 번 더 묻는다. "항상 허용"은 동의를 `always`로 저장한다. 앱은 지금처럼 프롬프트, `generate_image` 호출, 결과를 대화에 적는다.
+- 보이기: t3code가 Codex의 이미지 생성을 보이는 방식을 따른다. 작업 줄에 도구 호출이 남고, 답에 저장된 파일을 `![](<절대 경로>)`로 붙인다. t3code는 이 기계의 이미지 파일을 자산 URL로 바꿔 대화 안에 그린다. 그래서 앱의 `GeneratedImage`에 저장 파일의 절대 경로 `file`을 더했다. 도구 출력에 이미지 바이트를 넣으면 t3code는 작업 줄을 펼쳐야만 보이므로 쓰지 않는다.
+- 승인 카드의 단추: t3code의 기본 단추는 "Always allow this session"이고 브리지의 `allow_always`(동의를 계속 저장)와 뜻이 다르다. 그래서 포크의 context-agent flavor가 브리지가 보낸 선택지 이름으로 단추를 쓴다(Kiro, Antigravity가 쓰는 `approvalOptions`). 다른 승인도 브리지의 "이번 한 번 허용", "거부"로 보인다.
+- 받아들인 것: 앱이 다른 기계에 있으면(`CONTEXT_AGENT_URL`) 답의 그림은 보이지 않고 작업 줄의 `savedPath`만 남는다. Claude 대화에서 처음 만들 때는 유료와 공급자 두 번을 묻는다. 두 물음은 동의하는 대상이 다르다. 명령 목록은 설정과 상관없이 늘 `image`를 내놓고, 꺼져 있으면 거절이 켜는 곳을 말한다.
+- 버린 안: 답에 data URI로 이미지를 싣기. t3code 대화 기록에 수 MB의 글이 남는다. 앱의 첨부 URL을 싣기. 브라우저가 앱에 직접 닿아야 하고, 첨부 경로는 다른 사이트의 삽입을 거절한다(`Sec-Fetch-Site: cross-site`).

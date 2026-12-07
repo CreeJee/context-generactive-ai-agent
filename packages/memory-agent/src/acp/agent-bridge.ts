@@ -31,11 +31,13 @@ import type {
   ContentBlock,
   McpServer,
   NewSessionRequest,
+  PermissionOption,
   RequestPermissionResponse,
   SessionUpdate,
   StopReason,
   Stream as AcpStream,
   ToolCallContent,
+  ToolCallUpdate,
   ToolKind,
 } from "@agentclientprotocol/sdk";
 import { ApprovalRequester } from "../approvals/relayed-state.ts";
@@ -72,6 +74,7 @@ import {
 } from "./app-api.ts";
 import * as launch from "./app-launch.ts";
 import { answerBoardCommand } from "./board-command.ts";
+import { runImageCommand } from "./image-command.ts";
 import { changedPath, fileChangeOf, type FileText, proposedDiff, provenDiff } from "./file-diff.ts";
 import { modelOptions, offeredModels, pickedModel } from "./model-options.ts";
 import { withNamedSkillsRead } from "./skill-mentions.ts";
@@ -754,6 +757,10 @@ const commandTexts = {
   board: {
     description: msg`Goal 보드를 보고 카드, 판단, 보드를 고칩니다. 모델을 부르지 않습니다.`,
     hint: msg`show, add, edit, move, hold, approve, cancel, answer, close… (낱말 없이 보내면 전체 목록)`,
+  },
+  image: {
+    description: msg`적은 대로 이미지를 만듭니다. 유료이며 만들기 전에 묻습니다.`,
+    hint: msg`만들 이미지 설명`,
   },
 } as const satisfies Record<
   string,
@@ -1826,9 +1833,11 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
 
   /** Runs a composer command against the app; a refused one says why. */
   const runCommand = Effect.fn("AcpAgent.runCommand")(function* (
-    sessionId: string,
+    session: BridgeSession,
+    turn: PromptTurn,
     command: { readonly name: CommandName; readonly argument: string },
   ) {
+    const sessionId = session.id;
     const change = (workflow: WorkflowChange, done: MessageDescriptor) =>
       Effect.as(api.changeWorkflow(sessionId, workflow), said(i18n._(done)));
     /** `/goal` with one of these words steers the Goal; any other text is what to achieve. */
@@ -1847,7 +1856,10 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
     const isGoalWord = (word: string): word is keyof typeof goalWords =>
       Object.hasOwn(goalWords, word);
     const commands: Readonly<
-      Record<CommandName, (argument: string) => Effect.Effect<CommandOutcome, AppRequestFailed>>
+      Record<
+        CommandName,
+        (argument: string) => Effect.Effect<CommandOutcome, AppRequestFailed | Cause.UnknownError>
+      >
     > = {
       goal: (argument) =>
         isGoalWord(argument)
@@ -1871,6 +1883,38 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
           ),
         ),
       board: (argument) => Effect.map(answerBoardCommand({ api, sessionId, argument }), said),
+      image: (argument) =>
+        Effect.gen(function* () {
+          const toolCallId = `image:${yield* crypto.uuidV7()}`;
+          const ask = (toolCall: ToolCallUpdate, options: ReadonlyArray<PermissionOption>) =>
+            Effect.map(
+              nativePromise(() =>
+                turn.client.request(acp.methods.client.session.requestPermission, {
+                  sessionId,
+                  toolCall,
+                  options: [...options],
+                }),
+              ),
+              ({ outcome }: RequestPermissionResponse) =>
+                outcome.outcome === "selected" ? Option.some(outcome.optionId) : Option.none(),
+            );
+          const text = yield* runImageCommand(
+            {
+              api,
+              sessionId,
+              toolCallId,
+              ask,
+              tell: (update) => notify(turn, sessionId, update),
+              // The editor's stop marks the turn; the paid request is given up with it.
+              stopped: Ref.get(turn.cancelled).pipe(
+                Effect.repeat({ until: Boolean, schedule: Schedule.spaced("200 millis") }),
+                Effect.asVoid,
+              ),
+            },
+            argument,
+          );
+          return said(text);
+        }),
     };
     const outcome = commands[command.name](command.argument);
     return yield* outcome.pipe(
@@ -2383,8 +2427,11 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
               return { stopReason: "cancelled" as const satisfies StopReason };
             const outcome: CommandOutcome = yield* Option.match(command, {
               onNone: () => Effect.succeed({ _tag: "Sent", message: text } as const),
-              onSome: (named) => runCommand(session.id, named),
+              onSome: (named) => runCommand(session, turn, named),
             });
+            // A command the editor stopped (`/image` waiting for its picture) ends as stopped.
+            if (yield* Ref.get(turn.cancelled))
+              return { stopReason: "cancelled" as const satisfies StopReason };
             if (outcome._tag === "Said") {
               yield* notify(turn, session.id, {
                 sessionUpdate: "agent_message_chunk",

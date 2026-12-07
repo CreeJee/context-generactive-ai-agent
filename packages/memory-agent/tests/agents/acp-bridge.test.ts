@@ -1398,7 +1398,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
           ? sent.update.availableCommands.map((command) => command.name)
           : [],
       );
-      expect(offered).toEqual(["goal", "execute", "chat", "compact", "board"]);
+      expect(offered).toEqual(["goal", "execute", "chat", "compact", "board", "image"]);
 
       const phase = Effect.map(
         current(Effect.flatMap(AgentChat, (chat) => chat.status(opened.sessionId))),
@@ -1423,6 +1423,54 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       // A refused command says why and reaches no model.
       yield* prompt(opened.sessionId, "/execute");
       expect(text()).toContain("요청이 거절됐습니다");
+    }),
+  );
+
+  it.effect("/image asks the editor before the paid run and replies with the stored image", () =>
+    Effect.gen(function* () {
+      const posted: string[] = [];
+      // The app's image route: it makes the image and keeps it in the conversation.
+      const images =
+        (fetcher: typeof fetch): typeof fetch =>
+        (input, init) => {
+          const request = new Request(input, init);
+          if (!/^\/api\/sessions\/[^/]+\/images$/.test(new URL(request.url).pathname))
+            return fetcher(request);
+          return request.text().then((body) => {
+            posted.push(body);
+            return Response.json({
+              file: "/data/attachments/a1.png",
+              executorMediaModel: "gpt-image-1",
+              url: "/api/attachments/a1",
+            });
+          });
+        };
+      const { newSession, prompt, text, permissions, updates } = yield* editor(
+        "allow",
+        false,
+        images,
+      );
+      const sessionId = yield* newSession;
+      expect(yield* prompt(sessionId, "/image 노을 지는 바닷가")).toEqual({
+        stopReason: "end_turn",
+      });
+      expect(permissions).toEqual(["OpenAI로 이미지를 만들까요? 만들 때마다 비용이 듭니다."]);
+      expect(posted).toEqual(['{"prompt":"노을 지는 바닷가","approved":true}']);
+      const calls = updates.flatMap(({ update }) =>
+        update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update"
+          ? [[update.sessionUpdate, update.status]]
+          : [],
+      );
+      expect(calls).toEqual([
+        ["tool_call", "pending"],
+        ["tool_call_update", "in_progress"],
+        ["tool_call_update", "completed"],
+      ]);
+      expect(text()).toBe(
+        "이미지를 만들었습니다. 모델: gpt-image-1.\n\n![](</data/attachments/a1.png>)",
+      );
+      // Nothing reached the model.
+      expect(yield* (yield* Nodes).session(sessionId)).toEqual([]);
     }),
   );
 

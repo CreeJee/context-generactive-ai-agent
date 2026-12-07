@@ -4,6 +4,7 @@ import {
   ActiveProvider,
   AgentChat,
   AppEvents,
+  Attachments,
   BoardAuthor,
   BoardEdit,
   type BoardIntent,
@@ -47,6 +48,7 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
     const chat = yield* AgentChat;
     const active = yield* ActiveProvider;
     const workflow = yield* ImageMediaWorkflow;
+    const attachments = yield* Attachments;
     const mcpServers = yield* McpServers;
     const forks = yield* SessionForks;
     const projectSkills = yield* ProjectSkills;
@@ -423,7 +425,11 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
           const signal = yield* Effect.abortSignal;
           const asset = yield* workflow.generate({ ...payload, initiatorChatRouteId, signal });
           yield* chat.recordImage(session, { prompt: payload.prompt, asset });
-          return { ...asset, url: `/api/attachments/${encodeURIComponent(asset.attachment.id)}` };
+          return {
+            ...asset,
+            url: `/api/attachments/${encodeURIComponent(asset.attachment.id)}`,
+            file: attachments.pathOf(asset.attachment),
+          };
         }).pipe(Effect.scoped, Effect.catchTags(imageGenerationRefusals)),
     });
   }),
