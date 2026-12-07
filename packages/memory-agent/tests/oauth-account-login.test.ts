@@ -255,7 +255,7 @@ describe("multi-account OAuth login manager", () => {
       }).pipe(withOAuthTestPlatform),
   );
 
-  it.live("cancel discards only the pending slot and retains other accounts", () =>
+  it.live("cancel discards only the pending slot, retains other accounts and leaves no error", () =>
     Effect.gen(function* () {
       const { profiles, accounts, legacyStore, attempts, manager } = yield* fixture();
       yield* legacyStore.write("openai", credential("original"));
@@ -268,9 +268,9 @@ describe("multi-account OAuth login manager", () => {
       );
       yield* manager.cancel("openai");
       expect(yield* accounts.read("openai", attempt.id)).toBeNull();
-      expect((yield* manager.profiles("openai")).profiles.map((p) => p.id)).toEqual([
-        "legacy-openai",
-      ]);
+      const after = yield* manager.profiles("openai");
+      expect(after.profiles.map((p) => p.id)).toEqual(["legacy-openai"]);
+      expect(after.login).toEqual(AccountLoginState.idle());
       expect(yield* legacyStore.read("openai")).toEqual(credential("original"));
     }).pipe(withOAuthTestPlatform),
   );

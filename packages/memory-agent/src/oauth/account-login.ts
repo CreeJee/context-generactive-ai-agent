@@ -142,7 +142,8 @@ export const createOAuthAccountLoginManager = Effect.fnUntraced(function* (optio
           yield* recordResult(provider, AccountLoginState.completed());
         }),
       ),
-      // Any failed completion is the attempt's outcome; the page shows it as login_failed.
+      // A cancelled attempt leaves the login idle; any other failed completion is its outcome,
+      // shown as login_failed.
       Effect.catch(() =>
         Effect.flatMap(store.list(provider), (listed) =>
           listed.some((profile) => profile.id === attempt.id)
@@ -160,8 +161,14 @@ export const createOAuthAccountLoginManager = Effect.fnUntraced(function* (optio
                       error: "OAuthProfileIdRejected",
                     }),
                 }),
-                Effect.andThen(
-                  recordResult(provider, AccountLoginState.error({ error: "login_failed" })),
+                Effect.andThen(Ref.get(attempt.cancelled)),
+                Effect.flatMap((cancelled) =>
+                  recordResult(
+                    provider,
+                    cancelled
+                      ? AccountLoginState.idle()
+                      : AccountLoginState.error({ error: "login_failed" }),
+                  ),
                 ),
               ),
         ),

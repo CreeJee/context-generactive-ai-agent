@@ -26,7 +26,7 @@ memory-agent의 프로바이더/런 계층은 `OAuthProfiles`·`OAuthAccountLogi
 - `OAuthProfile`, `OAuthProfileRejected`(reason 리터럴 7종), `OAuthProfileStoreFailed`(operation: database|keychain) — 프로필 모델과 오류. `OAuthProfile` Schema는 `contracts.ts`에 있고 `accounts.ts`가 다시 내보낸다
 - `ProfileCredentialStore` / `createProfileCredentialStore(open)` — 프로필 id별 keychain slot에 read/write/remove를 위임하는 어댑터
 - `OAuthAccountLogins` (+`.layer`, `OAuthProfiles` 필요) / `createOAuthAccountLoginManager` — 계정 페이지의 계정 추가 로그인 관리자. profiles/start/cancel/settled/receiveCallback을 제공한다. `receiveCallback(provider, callbackUrl)`은 그 provider의 최근 로그인에 붙여 넣은 주소를 넘기고, 새 계정이 게시된 뒤 계정 목록으로 답한다
-- `AccountLoginState` — idle/completed/pending{authorizationUrl}/error{login_failed|credential_unavailable} TaggedEnum. 타입은 `contracts.ts`의 Schema에서 꺼내고, `account-login.ts`가 `Data.taggedEnum` 생성자를 붙인다
+- `AccountLoginState` — idle/completed/pending{authorizationUrl}/error{login_failed|credential_unavailable} TaggedEnum. 취소한 로그인은 오류가 아니라 idle로 남는다. 타입은 `contracts.ts`의 Schema에서 꺼내고, `account-login.ts`가 `Data.taggedEnum` 생성자를 붙인다
 - `createAccountBoundSubscriptionClients` / `AccountLoginFailure` — 선택된 계정에 묶인 클라이언트 묶음. catalogKey, forRun(Scope), account(id), client{status, modelCatalog, startLogin, disconnect}를 반환한다
 - `SubscriptionAccountClients` (+`.layer`, `OAuthProfiles` 필요) — 두 프로바이더의 계정 클라이언트 묶음을 앱에 하나만 둔다. 프로바이더 레지스트리와 `SubscriptionUsage`가 같은 계정 클라이언트를 써서 refresh token을 함께 갱신한다
 - `createChunkedPasswordEntry` / `PasswordEntry` / `OpenPasswordEntry` / `CredentialFragmentsFailed` / `ChunkedPasswordFailure` — OS vault 크기 제한을 넘는 비밀번호를 조각으로 나눠 저장하는 엔트리
