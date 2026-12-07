@@ -198,7 +198,7 @@ export function AccountSwitcherMenu({
             render={
               <button
                 type="button"
-                className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2 outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/30 data-popup-open:bg-accent"
+                className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2 outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/30 data-open:bg-accent"
               />
             }
           >

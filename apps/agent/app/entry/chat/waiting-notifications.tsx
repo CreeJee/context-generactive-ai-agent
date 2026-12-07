@@ -123,7 +123,7 @@ export function WaitingNotifications({ items }: { items: readonly WaitingNotific
   return (
     <Collapsible className="flex w-full flex-col border-b">
       <CollapsibleTrigger className="group flex cursor-pointer items-center gap-1 px-3 pt-2 pb-1 text-2xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
-        <ChevronRightIcon className="size-3 transition-transform group-data-[panel-open]:rotate-90" />
+        <ChevronRightIcon className="size-3 transition-transform group-data-open:rotate-90" />
         <span className="font-medium">
           <Trans>다음 답에 함께 전할 알림 {count}개</Trans>
         </span>

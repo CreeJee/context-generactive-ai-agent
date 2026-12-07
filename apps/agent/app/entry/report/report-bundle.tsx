@@ -89,7 +89,7 @@ function Fold({
       <CollapsibleTrigger className="group flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring">
         <ChevronRightIcon
           aria-hidden="true"
-          className="size-4 shrink-0 transition-transform group-data-[panel-open]:rotate-90"
+          className="size-4 shrink-0 transition-transform group-data-open:rotate-90"
         />
         <span className="font-medium">{title}</span>
         {badge}

@@ -11,7 +11,7 @@ export function FailureDetails({ detail }: { detail: string | null }) {
   return (
     <Collapsible>
       <CollapsibleTrigger className="group flex cursor-pointer items-center gap-1 text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
-        <ChevronRightIcon className="size-3 transition-transform group-data-[panel-open]:rotate-90" />
+        <ChevronRightIcon className="size-3 transition-transform group-data-open:rotate-90" />
         <Trans comment="Toggle that unfolds a failure's raw text from the outside program">
           자세히
         </Trans>

@@ -311,7 +311,7 @@ export function ProjectBoard({
                   >
                     <ChevronRightIcon
                       data-icon="inline-start"
-                      className="transition-transform group-data-[panel-open]:rotate-90"
+                      className="transition-transform group-data-open:rotate-90"
                     />
                     <Trans>대화 순서와 상태</Trans>
                     {attention > 0 && (

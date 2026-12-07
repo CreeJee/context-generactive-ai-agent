@@ -104,7 +104,7 @@ function Report({ report }: { report: ImprovementReport }) {
       )}
       <Collapsible>
         <CollapsibleTrigger className="group flex items-center gap-1 text-xs text-muted-foreground">
-          <ChevronRightIcon className="size-3 transition-transform group-data-panel-open:rotate-90" />
+          <ChevronRightIcon className="size-3 transition-transform group-data-open:rotate-90" />
           <Trans>작업 명세 문서 보기</Trans>
         </CollapsibleTrigger>
         <CollapsibleContent className="flex flex-col gap-2 pt-2">

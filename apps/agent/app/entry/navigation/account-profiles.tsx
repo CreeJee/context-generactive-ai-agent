@@ -362,7 +362,7 @@ function AuthErrorAlert({ auth }: { auth: Data.TaggedEnum.Value<ProviderAuthStat
             <CollapsibleTrigger className="group cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring flex items-center gap-1 text-left">
               <ChevronRightIcon
                 aria-hidden="true"
-                className="size-3 transition-transform group-data-[panel-open]:rotate-90"
+                className="size-3 transition-transform group-data-open:rotate-90"
               />
               <Trans comment="Toggle that shows the connection error's diagnostic fields">
                 진단 정보

@@ -313,7 +313,7 @@ export function WorkflowArtifactPanel({
               {hasWork && boardTally}
               <ChevronDownIcon
                 aria-hidden
-                className="size-3.5 text-muted-foreground transition-transform group-data-[panel-open]:rotate-180"
+                className="size-3.5 text-muted-foreground transition-transform group-data-open:rotate-180"
               />
             </span>
           </CollapsibleTrigger>

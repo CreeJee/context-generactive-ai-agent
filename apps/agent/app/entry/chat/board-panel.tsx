@@ -568,7 +568,7 @@ function SessionBoardBody({
                   >
                     <ChevronRightIcon
                       data-icon="inline-start"
-                      className="transition-transform group-data-[panel-open]:rotate-90"
+                      className="transition-transform group-data-open:rotate-90"
                     />
                     {extras.join(" · ")}
                     {goalDecisions.length > 0 && (

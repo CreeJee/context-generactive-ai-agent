@@ -882,7 +882,7 @@ function CardEditor({
           >
             <ChevronRightIcon
               data-icon="inline-start"
-              className="transition-transform group-data-[panel-open]:rotate-90"
+              className="transition-transform group-data-open:rotate-90"
             />
             <Trans comment="Folded part of the card editor: boundaries, risk, required evidence, human decision">
               추가 조건

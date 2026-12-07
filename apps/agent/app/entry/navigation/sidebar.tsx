@@ -528,7 +528,7 @@ function ProjectSessionGroup({
             className="group flex h-8 min-w-0 flex-1 items-center gap-1 rounded-md px-2 text-xs font-semibold text-foreground outline-hidden hover:text-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring"
             title={group.name}
           >
-            <ChevronRightIcon className="size-3.5 shrink-0 transition-transform group-data-panel-open:rotate-90" />
+            <ChevronRightIcon className="size-3.5 shrink-0 transition-transform group-data-open:rotate-90" />
             <span className="min-w-0 truncate text-left">{group.name}</span>
             {group.folderMissing && (
               <span className="flex shrink-0 text-destructive" title={t`프로젝트 폴더가 없습니다`}>
@@ -725,7 +725,7 @@ export function ArchivedProjects({
     <SidebarGroup>
       <Collapsible>
         <CollapsibleTrigger className="group flex h-8 w-full items-center gap-1 rounded-md px-2 text-xs font-semibold text-foreground outline-hidden hover:text-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring">
-          <ChevronRightIcon className="size-3.5 shrink-0 transition-transform group-data-panel-open:rotate-90" />
+          <ChevronRightIcon className="size-3.5 shrink-0 transition-transform group-data-open:rotate-90" />
           <span className="min-w-0 flex-1 truncate text-left">
             <Trans comment="Sidebar section heading: the archived projects">보관된 프로젝트</Trans>
           </span>
@@ -792,7 +792,7 @@ function SessionGroup({
     <SidebarGroup>
       <Collapsible>
         <CollapsibleTrigger className="group sticky top-8 z-10 flex h-8 w-full items-center gap-1 rounded-md bg-sidebar px-2 text-2xs font-medium tracking-wide text-muted-foreground uppercase outline-hidden hover:text-foreground focus-visible:ring-2 focus-visible:ring-sidebar-ring">
-          <ChevronRightIcon className="size-3.5 shrink-0 transition-transform group-data-panel-open:rotate-90" />
+          <ChevronRightIcon className="size-3.5 shrink-0 transition-transform group-data-open:rotate-90" />
           <span className="min-w-0 flex-1 truncate text-left">{title}</span>
           <span
             className="tabular-nums"

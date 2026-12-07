@@ -173,7 +173,7 @@ export function McpToolHints({
   return (
     <Collapsible>
       <CollapsibleTrigger className="group flex items-center gap-1 text-xs text-muted-foreground">
-        <ChevronRightIcon className="size-3 transition-transform group-data-[panel-open]:rotate-90" />
+        <ChevronRightIcon className="size-3 transition-transform group-data-open:rotate-90" />
         <Trans comment="Toggle that shows how each of an MCP server's tools is classified; {count} is how many">
           도구 {count}개 분류
         </Trans>

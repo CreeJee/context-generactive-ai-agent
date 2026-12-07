@@ -190,6 +190,9 @@ describe("Overlay and transition wrappers on @ui-sdk/react parts (jsdom)", () =>
       expect(content?.textContent).toContain("내용");
       expect(content?.getAttribute("data-open")).not.toBeNull();
       expect(trigger?.getAttribute("aria-expanded")).toBe("true");
+      // The trigger itself carries data-open while its panel is open, so a `group` on it can
+      // style a chevron with group-data-open: (not Base UI's data-panel-open).
+      expect(trigger?.getAttribute("data-open")).not.toBeNull();
       // The trigger names the panel it controls.
       expect(trigger?.getAttribute("aria-controls")).toBe(content?.getAttribute("id"));
 
