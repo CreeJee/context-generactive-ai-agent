@@ -123,7 +123,7 @@ t3code는 사용자 글과 같은 블록에 안내문을 감싸 보낸다(`<t3_c
 2. **권한 모드.** 세션별 모드, Supervised, driver의 모드 전달. 엔진 쪽은 끝났다(`docs/decisions.md` "대화마다 권한 모드를 둔다", "파일 수정도 묻는 권한 모드 `supervised`를 더한다"). 모드는 ACP 표준 `session/set_mode`로 받는다. t3code의 공용 ACP 어댑터가 thread의 모드를 그 요청으로 보내는 통로(`sessionModeForPolicy`)를 이미 갖고 있어서, 다른 ACP 클라이언트도 같은 방법으로 모드를 바꾼다. Supervised에서도 읽기만 하는 명령은 묻지 않는다.
 3. **Goal과 worktree.** `/goal`로 시작, thread의 폴더·브랜치에서 시작해 그 브랜치로 merge, 엔진이 깨운 실행 표시. worktree thread의 채팅 run은 사본에서 돌아도 카드가 아니다: 보드가 띄운 run에만 붙는 표시(`ToolFence.boardRun`)를 주지 않아야 그 폴더에서 commit할 수 있고 되돌리기 지점도 찍힌다.
 4. **보드 패널.** 구독 RPC, 오른쪽 패널, 판단 요청과 card 승인. 4a 메뉴(읽기), 4b 에이전트 열기·글 보내기, 4c 보드 패널, 4d 판단·승인·알림, 4e 보관 전 알림, 4f 휴대폰, 4g 보드 편집(`/board`, 엔진 MCP 창구)을 했다. 실제 앱 화면으로 보는 확인이 남았다.
-5. **설정 옮기기.** 로그인과 계정, 모델, 나머지 설정.
+5. **설정 옮기기.** 로그인과 계정, 모델, 나머지 설정. 5a(계정과 모델, 에디터 로그인)를 했다. 아래 "5단계: 설정 옮기기"를 본다.
 6. **정리와 배포.** 이 저장소의 웹 UI 삭제, 포크 이름·아이콘 교체, 실행 파일 함께 싣기.
 
 ## 뒤집거나 고치는 기존 결정
@@ -472,3 +472,35 @@ t3code의 다른 에이전트가 창구를 받는 법:
 - 창구 테스트(`tests/agents/engine-mcp.test.ts`): 토큰 파일이 0600이고 같은 값으로 남음, 토큰 없음·틀린 토큰·`Bearer` 없는 값은 401, 다른 Host와 다른 사이트의 Origin은 403, SDK MCP 클라이언트로 도구 목록과 다섯 도구(프로젝트 안 폴더로 찾기, 없는 폴더, 보드 읽기, 더하기, 옮기기, 거절 코드, 취소, 기억 검색). 고치기(준 필드만, 카드 이름을 id로, null로 위험 지우기, 빈 고치기와 없는 카드의 거절), 다른 대화로 옮기기(id 앞 여섯 글자), `list_goals`의 `order`로 본 Goal 순서, 보드 명령의 거절과 `recheck`, Plan 닫기. 판단이 `_tag` 없는 JSON으로 읽힘, 답의 거절(`choice_invalid`와 고를 답, `decision_not_found`)과 요청 id로 답한 뒤 카드가 준비 열로, 루프를 돌리지 않는 칸반 보드에서 보류, 기다리기와 그만 기다리기(`running.otherGoals`의 `waitedFor`), 자기 자신은 기다릴 수 없음, `retarget`의 `not_worktree`.
 - 격리한 엔진(임시 저장소, `vp run dev all --backend-port 5190 --web-port 5183`)에 curl로: 앱이 시작할 때 `mcp-token`(0600)이 생기고, HMR frontend(5183)와 backend(5190) 모두 토큰 없으면 401, 다른 Origin은 403, 다른 Host는 403, 토큰이 있으면 `initialize`, `tools/list`, `tools/call`이 답한다.
 - 포크 테스트: `ProviderMcpServers.test.ts`(추가, 토큰 갱신, 사용자 수정·삭제 존중, 해제), `engineMcpServer.test.ts`(토큰 파일 위치, 민감한 헤더, 로그에 토큰 없음). t3code 앱의 Claude·Codex thread에서 도구를 부르는 것은 아직 보지 않았다.
+
+## 5단계: 설정 옮기기 (2026-12-07)
+
+엔진이 모든 설정의 주인으로 남는다. fork 서버가 앱의 HTTP API를 RPC로 옮기고(4단계의 보드와 같은 방식), 화면은 브라우저에서 앱에 바로 닿지 않는다. t3code에 새로 저장하는 값은 없다.
+
+### 정한 것 (사용자, 2026-12-07)
+
+1. **자리.** 계정은 Settings → Providers의 context-agent 항목에 둔다. 나머지는 Settings의 Agents 묶음에 새로 두는 "context-agent" 항목에 두고, provider 항목에서 "엔진 설정 열기"로 간다.
+2. **계정.** provider 하나가 앱의 계정을 모두 담는다. 계정마다 provider를 따로 두지 않는다.
+3. **프로젝트 MCP.** 앱의 `.mcp.json` 신뢰를 그대로 두고 context-agent 항목에서 보인다. t3code의 `mcpServers`로 합치지 않는다.
+4. **외부 ACP 에이전트.** 없앤다. t3code의 provider와 `delegate_task`가 맡는다.
+5. **앱의 기본 모델과 프로젝트 권한 모드.** 보이는 칸으로 둔다. Zed, CLI, 역할 모델이 기댄다.
+6. **가져오기, 개선, 보고.** 가져오기는 Memory 묶음 아래에 둔다. 개선은 "개선" 묶음에서 버튼으로 찾게 하고, 결과 문서는 그 화면을 열 때만 읽는다. 문제 보고 페이지 `/report`는 엔진에 남기고 t3code는 링크한다.
+7. **휴대폰.** 로그인만 한다. 엔진 설정 화면은 두지 않는다.
+8. **키.** 쓰기만 한다. t3code는 받은 키를 앱의 OS 키체인으로 넘기고 상태, 로그, 설정 파일에 남기지 않는다.
+9. **에디터 로그인(E2).** 브리지가 ACP 로그인을 받는다(`docs/decisions.md` "에디터의 로그인을 ACP 브리지가 받는다").
+
+로그인은 시작한 뒤 2분이 지나면 끝나는 그대로 둔다.
+
+### 5a 계정과 모델 (끝남)
+
+- Providers의 context-agent 항목에서 ChatGPT와 Claude에 로그인한다. provider의 `auth`가 앱에 계정을 더하는 로그인을 시작하고, 로그인 페이지를 연다. 다른 기기의 브라우저는 끝난 주소를 붙여 넣어 끝낸다(E1, `docs/decisions.md` "다른 기기에서 한 구독 로그인을 붙여 넣은 주소로 끝낸다").
+- 같은 항목의 계정 부분: 구독 계정의 목록, 쓰기, 이름 바꾸기, 지우기. OpenAI 호환 endpoint의 연결(키 바꾸기와 지우기), 모델 찾기와 등록, 모델 시험. 앱의 기본 모델과 그 추론 수준.
+- 키가 실린 명령은 App URL이 이 컴퓨터일 때만 보낸다. 앱의 HTTP API에는 인증이 없기 때문이다.
+- 에디터 로그인(E2): 브리지가 구독 둘을 ACP 로그인 방식으로 알리고, `authenticate`로 이 컴퓨터의 브라우저에서 계정을 더한다. fork의 context-agent 런타임은 auth-required를 받아도 스스로 로그인하지 않는다(`authenticateOnAuthRequired: false`). 대화 시작이 브라우저 로그인을 기다리며 멈추지 않고, 브리지의 안내가 곧바로 보인다.
+- 확인: fork의 로그인 흐름과 계정 서버 테스트, 계정 부분의 브라우저 테스트, 가짜 브리지로 자동 로그인을 하지 않는 런타임 테스트. 엔진의 `complete` 거절과 브리지 로그인 테스트. 실제 앱 화면에서 로그인 부분을 보는 확인이 남았다.
+
+### 남은 것
+
+- **context-agent 항목.** 경로 `/settings/context-agent`. 어떤 환경에 context-agent provider가 있을 때만 Agents 묶음에 보인다. 묶음은 차례로 Goal과 역할 모델(칸반 동시 실행 수, 프로젝트 순서, 역할 모델, skill 고르는 모델, 개선 모델), Memory(대화 요약 비율, 회상, embedding, 모델 내려받기, 해석 실패, 가져오기), 도구(Kagi 키, 이미지 설정), 개선이다. 묶음마다 계약, 서버 중계, 클라이언트 상태, 화면, 브라우저 테스트, 11개 언어 번역, 실제 화면 확인을 하고 커밋한다.
+- **프로젝트 부분(5b).** MCP 신뢰와 로그인, 도구 힌트, skill과 읽지 못한 폴더, 보호 브랜치, Goal 순서, 다른 프로젝트 회상에서 빼기, 프로젝트 권한 모드. provider의 `snapshotForCwd`가 앱의 skill을 `$` 고르기에 낸다.
+- 큰 개선 보고는 구독으로 보내지 않는다. embedding을 바꾸면 앱을 다시 켠 뒤에 적용된다고 화면이 말한다.
