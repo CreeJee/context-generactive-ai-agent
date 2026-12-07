@@ -206,6 +206,7 @@ import {
   type WorkflowState,
 } from "../workflow/workflow.ts";
 import { WorkflowTools, workflowInstructions } from "../workflow/tools.ts";
+import { goalShapingFence } from "../workflow/shaping-fence.ts";
 import { OutcomeLedger, outcomeStandings } from "../workflow/outcome-ledger.ts";
 import { Boards } from "../workflow/board.ts";
 import {
@@ -2614,6 +2615,9 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
               ]),
           // Before the gate, so a refused repeat is never reviewed or put to the user.
           yield* repeatGuardHook,
+          // Before the gate too: while the Goal is shaped, a call that would change files is
+          // refused, never reviewed or put to the user.
+          goalShapingFence(Effect.map(workflows.get(sessionId), (state) => state.phase)),
           ...gate,
           // After the gate, so only a call that is about to run takes the point to go back to.
           yield* workCheckpoints.hookFor({ project, sessionId }),

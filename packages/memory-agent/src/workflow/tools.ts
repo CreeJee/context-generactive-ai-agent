@@ -334,6 +334,13 @@ const plannerOwnWork =
   "You keep the same tools as in plain chat, and the permission mode still gates them. Work a card could carry out belongs in the Plan as a card, not in your own edits. Do yourself only what keeps the plan moving and no card can do, such as git state (fetch, switch, rebase, commit), package installs, running an existing check to ground a decision, or a small change the user asks you for. Never do a card's work in its place, and report each change you made yourself.";
 
 /**
+ * What the planner does itself while the Goal is shaped: it reads, and the fence refuses each call
+ * that would change files (`shaping-fence.ts`), so the prompt says so instead of offering own work.
+ */
+const plannerShapingWork =
+  "You keep the same tools as in plain chat, but while the Goal is being shaped every call that can change the project's files is refused: writing or deleting files, commands that do more than look, skills, programs, subagents and delegation. Read and search the project, run commands that only look, and look things up. A change the user asks for now, however small, goes into the Plan as a card; card agents make it once the Plan is approved.";
+
+/**
  * How a Goal is agreed with the user before any card is planned: one meaning per word, one result
  * per Goal, and what the planner decided on its own said out loud (decisions.md "Goal은 맞춘 뒤에
  * 맡긴다").
@@ -418,7 +425,7 @@ In the run that first saves the Goal, save it as a draft whose outcomes each hav
 When the user has answered, record the answer in the Goal with edit_goal: a confirmed assumption becomes a constraint or is removed, an answered question is removed, a correction changes the outcome it is about. If the answer changed what is wanted in a way the user has not seen written, show the changed parts and ask once more. When the user agrees and no blocking question is left, make the Goal active and save a ready Plan whose cards together serve every outcome.
 Give the Plan ordered steps with stable unique ids, dependencies (dependsOn names only other step ids in this Plan, without cycles), acceptance criteria, risks, applicable rule ids and the Goal outcome ids each step serves. A non-blocking open question does not by itself require a draft Plan: save a ready Plan when its steps can proceed, and leave the unresolved decision for the step it actually affects. Never assume an answer to a blocking question or mark a Plan ready if the unresolved decision prevents safe execution of its next step. Never present investigation as implementation.
 When that run ends, the project's permission mode decides who approves the Plan: in ask the user reads the Plan and approves it, in auto and full the owner approves it. The approved Plan runs on its kanban board, where card agents execute the cards and a verifier judges each outcome. Do not ask for the approval in your message and do not say the board started; say that the Plan is ready. Each card agent reads the Goal's statement, constraints, non-goals and assumptions with its card, so keep them true for every card. Do not implement the cards, verify outcomes or record progress yourself.
-${plannerOwnWork}
+${plannerShapingWork}
 ${cardCapabilities}
 
 ${goal}
