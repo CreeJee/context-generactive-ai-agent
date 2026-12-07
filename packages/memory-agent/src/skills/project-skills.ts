@@ -10,9 +10,11 @@ import {
   MutableHashMap,
   Option,
   Order,
+  Schema,
 } from "effect";
 import { Digest } from "effect/crypto";
 import { Hex } from "effect/encoding";
+import { SqlClient, SqlSchema } from "effect/sql";
 import type { Fenced } from "../files/paths.ts";
 import type { Project } from "../projects/projects.ts";
 import { path } from "../runtime/synchronous-path.ts";
@@ -38,10 +40,41 @@ export type FoundSkill = Data.TaggedEnum<{
 }>;
 export const FoundSkill = Data.taggedEnum<FoundSkill>();
 
+/** Names of skills a conversation's editor turned off, as `sessions.disabled_skills` keeps them. */
+const SkillNames = Schema.fromJsonString(Schema.Array(Schema.String));
+
+/** A turned-off name matches a skill whatever its case, as in t3code's own skill settings. */
+const nameKey = (name: string) => name.toLowerCase();
+
 const make = Effect.gen(function* () {
   const skills = yield* Skills;
   const agentSkills = yield* AgentSkills;
   const digest = yield* Digest.Digest;
+  const sql = yield* SqlClient.SqlClient;
+
+  const selectDisabled = SqlSchema.findOneOption({
+    Request: Schema.String,
+    Result: Schema.Struct({ disabled_skills: SkillNames }),
+    execute: (sessionId) => sql`SELECT disabled_skills FROM sessions WHERE id = ${sessionId}`,
+  });
+  const updateDisabled = SqlSchema.findOneOption({
+    Request: Schema.Struct({ sessionId: Schema.String, names: SkillNames }),
+    Result: Schema.Struct({ id: Schema.String }),
+    execute: ({ sessionId, names }) =>
+      sql`UPDATE sessions SET disabled_skills = ${names} WHERE id = ${sessionId} RETURNING id`,
+  });
+  /** The names a run of `sessionId` leaves out, by `nameKey`; none without a conversation. */
+  const disabledFor = (sessionId: string | undefined) =>
+    sessionId === undefined
+      ? Effect.succeed(HashSet.empty<string>())
+      : Effect.map(selectDisabled(sessionId), (row) =>
+          HashSet.fromIterable(
+            Option.match(row, {
+              onNone: (): ReadonlyArray<string> => [],
+              onSome: ({ disabled_skills }) => disabled_skills.map(nameKey),
+            }),
+          ),
+        );
 
   /** A kept skill as a listed one; a promoted skill's copy sits in the user's skill folder. */
   const listed = (project: Fenced<Project>, stored: StoredSkill) =>
@@ -70,15 +103,20 @@ const make = Effect.gen(function* () {
   /**
    * Every skill a run of `sessionId` sees in `project`, with the folder skills git has committed
    * in the run's folder (all of them outside git) and the skills the app keeps. A kept skill
-   * replaces a folder skill of the same name.
+   * replaces a folder skill of the same name. The skills the conversation's editor turned off are
+   * left out.
    */
   const load = Effect.fn("ProjectSkills.load")(function* (
     project: Fenced<Project>,
     sessionId: string | undefined,
   ) {
     const committed = yield* committedSkillFolders(project.root);
-    const [catalog, stored] = yield* Effect.all(
-      [skills.catalog(project, committed), agentSkills.visible(project.id, sessionId)],
+    const [catalog, stored, disabled] = yield* Effect.all(
+      [
+        skills.catalog(project, committed),
+        agentSkills.visible(project.id, sessionId),
+        disabledFor(sessionId),
+      ],
       { concurrency: "unbounded" },
     );
     const kept = yield* Effect.forEach(stored, (skill) =>
@@ -95,7 +133,7 @@ const make = Effect.gen(function* () {
           .filter((skill) => !HashSet.has(keptNames, skill.name))
           .map((skill) => FoundSkill.folder({ skill })),
         ...kept,
-      ],
+      ].filter((entry) => !HashSet.has(disabled, nameKey(entry.skill.name))),
     };
   });
 
@@ -112,6 +150,25 @@ const make = Effect.gen(function* () {
   });
 
   return {
+    /**
+     * The skills of a folder no project is registered at yet: the built-in and the user's, and
+     * the folder's committed skill folders. Registering it adds nothing more until a skill is
+     * promoted there.
+     */
+    folderCatalog: Effect.fn("ProjectSkills.folderCatalog")(function* (folder: string) {
+      return yield* skills.catalog({ root: folder }, yield* committedSkillFolders(folder));
+    }),
+
+    /**
+     * Replaces the skills the runs of `sessionId` leave out; an empty list turns none off. Its
+     * subagents and its Goal's cards look skills up under it too, so the list holds for them from
+     * their next lookup. Answers the names as kept, or none when the conversation is not there.
+     */
+    setDisabled: (sessionId: string, names: ReadonlyArray<string>) => {
+      const kept = EffectArray.sort(EffectArray.dedupe(names), Order.String);
+      return updateDisabled({ sessionId, names: kept }).pipe(Effect.map(Option.map(() => kept)));
+    },
+
     /** The catalog a run of `sessionId` reads, or the settings page without a conversation. */
     catalog: Effect.fn("ProjectSkills.catalog")(function* (
       project: Fenced<Project>,

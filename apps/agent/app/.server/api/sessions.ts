@@ -17,6 +17,7 @@ import {
   McpServers,
   type ModelUnavailable,
   Projects,
+  ProjectSkills,
   SessionForks,
   Sessions,
   Workflows,
@@ -48,6 +49,7 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
     const workflow = yield* ImageMediaWorkflow;
     const mcpServers = yield* McpServers;
     const forks = yield* SessionForks;
+    const projectSkills = yield* ProjectSkills;
 
     /** Refuses an external agent the project has not configured, trusted and started. */
     const checkAgent = (projectId: string, external: string) =>
@@ -387,6 +389,31 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
             "SessionNotFound",
             () => Effect.fail({ error: "session_not_found" } as const),
             (failure) => Effect.die(failure),
+          ),
+        ),
+      skills: ({ params: { session } }) =>
+        Effect.gen(function* () {
+          const found = yield* sessions.get(session);
+          const project = yield* sessions.projectForRun(
+            yield* projects.get(found.projectId),
+            found,
+          );
+          return yield* projectSkills.catalog(project, session);
+        }).pipe(
+          Effect.catchTag(
+            "SessionNotFound",
+            () => Effect.fail({ error: "session_not_found" } as const),
+            (failure) => Effect.die(failure),
+          ),
+        ),
+      setDisabledSkills: ({ params: { session }, payload: { names } }) =>
+        projectSkills.setDisabled(session, names).pipe(
+          Effect.orDie,
+          Effect.flatMap(
+            Option.match({
+              onNone: () => Effect.fail({ error: "session_not_found" } as const),
+              onSome: (kept) => Effect.succeed({ names: kept }),
+            }),
           ),
         ),
       generateImage: ({ params: { session }, payload }) =>

@@ -428,6 +428,21 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
         post(JSON.stringify({ servers })),
       ),
 
+    /** The names of the skills a run of the conversation can use now. */
+    sessionSkills: (sessionId: string) =>
+      request(
+        Schema.Struct({ skills: Schema.Array(Schema.Struct({ name: Schema.String })) }),
+        `/api/sessions/${encodeURIComponent(sessionId)}/skills`,
+      ),
+
+    /** Replaces the skills the conversation's editor turned off; its runs leave them out. */
+    setDisabledSkills: (sessionId: string, names: ReadonlyArray<string>) =>
+      request(
+        Schema.Struct({ names: Schema.Array(Schema.String) }),
+        `/api/sessions/${encodeURIComponent(sessionId)}/disabled-skills`,
+        post(JSON.stringify({ names })),
+      ),
+
     /** Names a conversation; `null` puts the automatic title back. */
     renameSession: (sessionId: string, title: string | null) =>
       request(

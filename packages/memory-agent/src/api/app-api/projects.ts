@@ -206,6 +206,16 @@ export class ProjectsGroup extends HttpApiGroup.make("projects")
       success: SkillCatalog,
       error: UnknownProject,
     }),
+    /**
+     * The skills a conversation started in `folder` would offer, as an editor's skill menu lists
+     * them before it starts one: those of the project registered at the folder, or at the
+     * repository whose worktree it is, with the folder's own committed skill folders. A folder no
+     * project is registered for lists the built-in skills, the user's and its own.
+     */
+    HttpApiEndpoint.get("folderSkills", "/api/projects/skills", {
+      query: { folder: Schema.NonEmptyString },
+      success: SkillCatalog,
+    }),
     HttpApiEndpoint.get("kanban", "/api/projects/:project/kanban", {
       params: project,
       success: ProjectKanbanSettings,

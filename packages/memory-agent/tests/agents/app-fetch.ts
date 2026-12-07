@@ -9,6 +9,7 @@ import { EventsGroup } from "../../src/api/app-api/events.ts";
 import { ProjectKanbanCommand } from "../../src/api/app-api/projects.ts";
 import {
   DecisionAnswerInput,
+  DisabledSkills,
   EditorMcpServersRequest,
   ForkSession,
   KanbanCommand,
@@ -26,6 +27,7 @@ import { ProviderRegistry } from "../../src/providers/registry.ts";
 import { QueueEditRequest, QueueRequest } from "../../src/queue/queue-state.ts";
 import { SessionForks } from "../../src/sessions/fork.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
+import { ProjectSkills } from "../../src/skills/project-skills.ts";
 import { KanbanActionRefused, KanbanBoardActions } from "../../src/kanban/board-actions.ts";
 import type { GoalScheduleRefused } from "../../src/kanban/goal-schedules.ts";
 import { type HumanDecisionRefused, HumanDecisions } from "../../src/kanban/human-decision.ts";
@@ -260,7 +262,7 @@ const route = Effect.fnUntraced(function* (
   if (path === "/api/sessions")
     return Response.json(yield* (yield* Sessions).list(url.searchParams.get("project") ?? ""));
   const session =
-    /^\/api\/sessions\/([^/]+)(?:\/(cancel|approvals|model|permission-mode|mcp-servers|compact|fork|queue|board|kanban|decisions|subagents)(?:\/([^/]+))?)?$/.exec(
+    /^\/api\/sessions\/([^/]+)(?:\/(cancel|approvals|model|permission-mode|mcp-servers|skills|disabled-skills|compact|fork|queue|board|kanban|decisions|subagents)(?:\/([^/]+))?)?$/.exec(
       path,
     );
   if (session === null) return Response.json({ error: "not_found" }, { status: 404 });
@@ -321,6 +323,35 @@ const route = Effect.fnUntraced(function* (
         Effect.catchTag("SessionNotFound", () =>
           Effect.succeed(Response.json({ error: "session_not_found" }, { status: 404 })),
         ),
+      );
+    }
+    case "skills":
+      // As the app does: the catalog a run of the conversation reads, in its folder.
+      return yield* answered(
+        Effect.gen(function* () {
+          const sessions = yield* Sessions;
+          const found = yield* sessions.get(sessionId!);
+          const project = yield* sessions.projectForRun(
+            yield* (yield* Projects).get(found.projectId),
+            found,
+          );
+          return yield* (yield* ProjectSkills).catalog(project, sessionId!);
+        }).pipe(
+          Effect.catchTag(
+            "SessionNotFound",
+            () => Effect.fail({ error: "session_not_found" }),
+            (failure) => Effect.die(failure),
+          ),
+        ),
+      );
+    case "disabled-skills": {
+      const { names } = yield* Schema.decodeUnknownEffect(DisabledSkills)(yield* body);
+      return yield* Effect.map(
+        (yield* ProjectSkills).setDisabled(sessionId!, names),
+        Option.match({
+          onNone: () => Response.json({ error: "session_not_found" }, { status: 404 }),
+          onSome: (kept) => Response.json({ names: kept }),
+        }),
       );
     }
     case "compact":
@@ -466,6 +497,7 @@ export const appFetch = Effect.gen(function* () {
     | McpServers
     | Projects
     | ProjectScheduler
+    | ProjectSkills
     | ProviderRegistry
     | SessionForks
     | Sessions

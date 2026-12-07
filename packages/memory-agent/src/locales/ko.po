@@ -7,6 +7,11 @@ msgstr ""
 "X-Generator: @lingui/cli\n"
 "Language: ko\n"
 
+#. Sent to the model as the user's words, in front of a message that names a skill picked from the editor's skill menu. {name} is the skill's name; read_skill is a tool name and stays as it is.
+#: src/acp/skill-mentions.ts
+msgid "\"{name}\" skill을 read_skill로 읽고 그 지침을 따르십시오."
+msgstr "\"{name}\" skill을 read_skill로 읽고 그 지침을 따르십시오."
+
 #. Heading of a defect message sent to the developer: error tag, source location, times it happened
 #: src/report/defect-reports.ts
 msgid "[결함] {tag} @ {location} ×{count}"

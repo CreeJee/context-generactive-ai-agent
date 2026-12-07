@@ -74,13 +74,14 @@ import * as launch from "./app-launch.ts";
 import { answerBoardCommand } from "./board-command.ts";
 import { changedPath, fileChangeOf, type FileText, proposedDiff, provenDiff } from "./file-diff.ts";
 import { modelOptions, offeredModels, pickedModel } from "./model-options.ts";
+import { withNamedSkillsRead } from "./skill-mentions.ts";
 import { toolLocations, toolTitle, toolView } from "./tool-view.ts";
 import type { MessageDescriptor } from "@lingui/core";
 import { msg } from "@lingui/core/runtime-macro";
 import { i18n } from "../i18n.ts";
 import { EditorMcpServer } from "../mcp/contracts.ts";
 import { PermissionMode } from "../projects/contracts.ts";
-import { worktreeRepositoryRoot } from "../projects/folder-project.ts";
+import { projectAtFolder } from "../projects/folder-project.ts";
 import { type ProviderId, SubscriptionAccountProvider } from "../providers/contracts.ts";
 import type { AccountLoginState } from "../oauth/contracts.ts";
 import { openInBrowser } from "../runtime/open-in-browser.ts";
@@ -625,6 +626,17 @@ const SessionSettings = Schema.Struct({
  */
 const decodeForkPoint = Schema.decodeUnknownOption(
   Schema.Struct({ "context-agent": Schema.Struct({ throughMessageId: Schema.NonEmptyString }) }),
+);
+
+/**
+ * The skills the editor turned off for the conversation, under `_meta["context-agent"]` of
+ * `session/new`, `session/load` and `session/fork` (t3code's skill settings). None when the editor
+ * says nothing of them, and the conversation keeps the list it had.
+ */
+const decodeDisabledSkills = Schema.decodeUnknownOption(
+  Schema.Struct({
+    "context-agent": Schema.Struct({ disabledSkills: Schema.Array(Schema.String) }),
+  }),
 );
 
 /**
@@ -1916,6 +1928,40 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
       Effect.catchTag("AppRequestFailed", logFailure("ACP MCP servers not attached")),
     );
 
+  /**
+   * Gives the conversation the skills the editor turned off, when it named them. Its runs,
+   * subagents and Goal cards then leave them out. A failure is logged by its code only, and the
+   * conversation keeps the list it had.
+   */
+  const turnOffSkills = (sessionId: string, meta: NewSessionRequest["_meta"]) =>
+    Option.match(decodeDisabledSkills(meta), {
+      onNone: () => Effect.void,
+      onSome: (told) =>
+        api
+          .setDisabledSkills(sessionId, told["context-agent"].disabledSkills)
+          .pipe(
+            Effect.asVoid,
+            Effect.catchTag("AppRequestFailed", logFailure("ACP disabled skills not set")),
+          ),
+    });
+
+  /**
+   * The message with the skills it names read first, as the page's `/skill` asks: t3code's
+   * composer writes a picked skill as `$<name>`. Only the conversation's own skills count. When
+   * the app cannot list them, the message goes as written.
+   */
+  const readingNamedSkills = (sessionId: string, text: string) =>
+    text.includes("$")
+      ? api.sessionSkills(sessionId).pipe(
+          Effect.map(({ skills }) =>
+            withNamedSkillsRead({ text, skills: skills.map((skill) => skill.name) }),
+          ),
+          Effect.catchTag("AppRequestFailed", (failure) =>
+            Effect.as(logFailure("ACP skills not listed")(failure), text),
+          ),
+        )
+      : Effect.succeed(text);
+
   /** The editor's folder as a real path, or why there is none. */
   const folderRoot = Effect.fn("AcpAgent.folderRoot")(function* (cwd: string) {
     return yield* fileSystem
@@ -1936,23 +1982,13 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
       });
   });
 
-  /** The repository root a git worktree belongs to, or nothing when the folder is not a worktree. */
-  const worktreeRepoRoot = (root: string) =>
-    worktreeRepositoryRoot(root).pipe(
-      Effect.map(Option.getOrUndefined),
-      Effect.provideService(FileSystem.FileSystem, fileSystem),
-    );
-
   /** The project the folder belongs to, registering it when nothing is there yet. */
   const projectFor = Effect.fn("AcpAgent.projectFor")(function* (root: string) {
-    const project = (yield* api.projects).find((candidate) => candidate.root === root);
-    if (isTruthy(project)) return project;
     // A worktree checkout belongs to its repository's project, not a new folder.
-    const repoRoot = yield* worktreeRepoRoot(root);
-    if (isTruthy(repoRoot)) {
-      const repoProject = (yield* api.projects).find((candidate) => candidate.root === repoRoot);
-      if (isTruthy(repoProject)) return repoProject;
-    }
+    const known = yield* projectAtFolder(yield* api.projects, root).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+    );
+    if (Option.isSome(known)) return known.value;
     // A client that opens a folder may register it, but only where `context-agent <folder>`
     // would open one; the app's own path checks still decide.
     yield* refuseUnlaunchable(root);
@@ -2181,6 +2217,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
           // The MCP servers the editor passes belong to this conversation alone, beside the
           // app's own MCP settings.
           yield* attachServers(created.id, ctx.params.mcpServers);
+          yield* turnOffSkills(created.id, ctx.params._meta);
           yield* open(created.id, project, ctx.client, root);
           yield* announceCommands(ctx.client, created.id);
           return {
@@ -2211,6 +2248,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
           // Also when this bridge already has the conversation open: the editor's credential
           // is new on every load, and the earlier one no longer works.
           yield* attachServers(session.id, ctx.params.mcpServers);
+          yield* turnOffSkills(session.id, ctx.params._meta);
           // Replays the saved conversation, so the editor shows what the page shows.
           yield* Effect.forEach(
             messages.flatMap((message) => message.parts.flatMap(replayed(message))),
@@ -2261,6 +2299,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
             worktreePath: root,
           });
           yield* attachServers(forked.id, ctx.params.mcpServers ?? []);
+          yield* turnOffSkills(forked.id, ctx.params._meta);
           yield* open(forked.id, project, ctx.client, root);
           yield* announceCommands(ctx.client, forked.id);
           return {
@@ -2288,8 +2327,12 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
             handover: Option.none(),
             ended: yield* Deferred.make<void>(),
           };
-          const text = userMessageText(ctx.params.prompt);
-          const command = commandOf(text);
+          const written = userMessageText(ctx.params.prompt);
+          const command = commandOf(written);
+          // A command's words are its own; a message reads the skills it names first.
+          const text = Option.isSome(command)
+            ? written
+            : yield* readingNamedSkills(session.id, written);
           // Images go to the app first; the message then names them as the page's uploads do.
           const images = yield* Effect.forEach(
             ctx.params.prompt.flatMap((block) => (block.type === "image" ? [block.data] : [])),

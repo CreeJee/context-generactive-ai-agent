@@ -6996,3 +6996,13 @@
 - 브라우저 열기: 실행 파일이 페이지를 열던 `openInBrowser`를 `memory-agent/open-in-browser`로 옮겨 둘이 함께 쓴다. Windows는 `cmd /c start` 대신 `rundll32 url.dll,FileProtocolHandler`를 쓴다. cmd는 URL을 `&`에서 자르는데, 로그인 URL에는 `&`가 여럿 있다.
 - t3code fork: fork의 ACP 런타임은 auth-required를 받으면 알려진 첫 agent 방식으로 `authenticate`를 스스로 부른다. 그러면 사용자가 고르지 않은 ChatGPT 로그인 페이지가 열린다. context-agent 런타임은 이 자동 호출을 끄고(`authenticateOnAuthRequired: false`), 로그인은 Settings → Providers의 context-agent 로그인이 맡는다.
 - 받아들인 것: 현재 provider가 Claude인데 ChatGPT에 로그인하면 `authenticate`는 성공하지만 `session/new`는 다시 Claude를 적어 거절한다. 로그인을 끝낸 뒤 앱의 모델을 바꾸는 일까지 브리지가 하지는 않는다.
+
+## t3code의 skill 목록과 끄기를 엔진 skill에 잇는다 (2026-12-07)
+
+- 계기: 5단계(설정 옮기기)에서 엔진에만 있던 skill 설정. t3code는 provider마다 skill 목록을 composer의 `$` 메뉴와 설정의 도구 화면에 보인다. 사용자가 skill을 끄면(프로젝트, 전역, 스레드 설정의 `disabledSkills`) 다음 provider 세션부터 그 skill을 쓰지 않게 한다. context-agent provider는 목록을 내놓지 않았고, 끈 skill도 엔진에 닿지 않았다.
+- 결정(사용자, 2026-12-07, "t3에 이미 기능있거나 정책있으면 그거 우선"): 목록을 보이고, 고르고, 끄는 일은 t3code의 것을 그대로 쓴다. 엔진은 목록을 내주고, 고른 skill을 읽고, 끈 skill을 뺀다.
+- 목록: 앱 API `GET /api/projects/skills?folder=<폴더>`가 폴더의 skill 카탈로그를 돌려준다. t3code가 provider의 작업 폴더마다 목록을 묻기 때문에(`snapshotForCwd`) 프로젝트 id가 아니라 폴더로 묻는다. 폴더에 등록된 프로젝트가 있으면(root가 그 폴더이거나, 폴더가 worktree인 저장소의 root) 그 프로젝트의 카탈로그를 그 폴더에 커밋된 skill 폴더로 만든다. 없으면 builtin, 사용자, 그 폴더에 커밋된 skill이다. 대화가 저장한 후보는 대화마다 다르므로 이 목록에 없다.
+- 고르기: t3code의 `$` 메뉴는 고른 skill을 글에 `$<이름>`으로 넣는다. 브리지는 명령이 아닌 prompt에 `$`가 있으면 대화의 run이 보는 skill 목록(`GET /api/sessions/:id/skills`)에서 글이 부른 skill을 찾아, skill마다 "read_skill로 읽고 그 지침을 따르라"는 줄을 글 앞에 붙인다. 앱 페이지의 `/skill`이 보내는 것과 같은 모양이고, 그 줄도 사용자 말로 저장된다. 이름은 긴 것부터 맞추고, 이름 뒤에 이름의 글자가 이어지면 그 이름이 아니다. `$HOME` 같은 글은 그대로 간다.
+- 끄기: 대화마다 끈 skill 이름을 `sessions.disabled_skills`(JSON 배열)에 둔다. 브리지는 `session/new`, `session/load`, `session/fork`의 `_meta["context-agent"].disabledSkills`를 매번 통째로 넘긴다(`POST /api/sessions/:id/disabled-skills`). t3code는 provider 세션을 열 때 끈 skill을 정하므로, 다시 열 때마다 새 목록이 온다. 끈 skill은 그 대화의 run(서브에이전트와 그 대화 Goal의 카드 포함)이 `find_skill`, `read_skill`, `run_skill` 모두에서 보지 못한다. 이름은 t3code처럼 대소문자를 가리지 않는다. 설정 화면의 목록과 다른 대화는 끄기를 보지 않는다.
+- 받아들인 것: 대화를 연 뒤 t3code에서 끈 skill은 다음에 그 대화를 열 때 적용된다. t3code의 다른 provider와 같다. 끈 skill을 `$`로 부르면 읽기 줄이 붙지 않고 글만 간다.
+- 버린 안: 끄기를 프로젝트 설정으로 저장하기. t3code는 스레드마다 다른 목록을 줄 수 있고, 엔진 대화가 t3code 스레드 하나에 맞는다. 고른 skill을 시스템 프롬프트에 넣기. 엔진은 skill을 도구로만 모델에 보이고(목록을 프롬프트에 싣지 않는다), `/skill`과 같은 길을 쓰면 새 규칙이 필요 없다.
