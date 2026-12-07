@@ -531,6 +531,14 @@ t3code의 다른 에이전트가 창구를 받는 법:
 2. Goal이 도는 동안 t3code 세션을 붙잡아 두는 것. t3code는 쉬는 세션의 에이전트 프로세스를 30분 뒤 끝낸다(위 "확인된 제약").
 3. full이 아닌 권한 모드에서 읽기 도구도 묻는 것.
 
+결과:
+
+1. 그대로 둔다. card는 다른 thread를 읽기만 하고 메시지를 보내지 않는다. t3code의 규칙과 같다.
+2. 엔진이 일하는 에이전트(Goal, card, 하위 에이전트)의 목록을 `_context-agent/agents` 알림으로 에디터에 보낸다. 포크는 그 목록을 t3code의 백그라운드 작업(`pendingBackgroundTasks`, OpenCode v2가 하위 에이전트에 쓰는 것과 같다)으로 보인다. 목록이 비지 않은 동안 t3code는 세션을 끝내지 않는다. t3code의 Stop은 `session/cancel`을 보내고, 엔진은 prompt 밖에서 받은 멈춤을 앱의 멈춤으로 보내 그 에이전트들을 멈춘다(엔진 `4970db83`, 포크 `4ca72e94ce`).
+   - t3code는 provider에서 소식이 올 때마다 4시간을 다시 센다(`DEFAULT_MAX_IDLE_PIN_MS`). 목록이 4시간 동안 바뀌지 않으면 t3code가 세션을 놓고, 그 뒤에는 t3code의 Stop으로 엔진의 에이전트를 멈출 수 없다. 에이전트는 앱에서 계속 돈다.
+   - 받아들인 부작용: 에이전트가 일하는 동안 provider 바꾸기, 새 문맥, worktree 바꾸기를 t3code가 거절한다. Stop을 누르면 엔진이 빈 목록을 보내기 전에 t3code가 화면의 목록을 먼저 지운다. 둘 다 t3code의 기존 정책이다.
+3. t3code는 자기 MCP 서버의 도구를 스스로 허가한다. Claude와 Antigravity는 Auto와 Auto-accept edits에서 그 도구를 묻지 않고, Approval required에서만 묻는다. 포크는 initialize 때 `ownMcpServers: ["t3-code"]`를 알리고, 엔진은 그 서버의 도구를 `ask`와 `auto`에서 묻지 않으며 `supervised`에서는 묻는다. 대화, 하위 에이전트, card가 모두 이 규칙을 쓴다. 사용자가 넣은 서버와 에디터의 다른 서버는 그대로 묻는다(엔진 `26e32a2f`, 포크 `c179c74294`).
+
 ## 설치와 첫 실행 (2026-12-07)
 
 사용자가 릴리스 빌드로 시험한 적이 없으니, 포크에서 context-agent를 설치해 시험하고 안정되면 엔진 릴리스를 내자고 했다. 실제 사용자는 개발 서버로 돌리지 않으므로 처음 설치하는 사용자의 흐름으로 시험한다.
