@@ -10,6 +10,7 @@ import { ProjectKanbanCommand } from "../../src/api/app-api/projects.ts";
 import {
   DecisionAnswerInput,
   EditorMcpServersRequest,
+  ForkSession,
   KanbanCommand,
 } from "../../src/api/app-api/sessions.ts";
 import { NoStore } from "../../src/api/no-store.ts";
@@ -23,6 +24,7 @@ import { ActiveProvider } from "../../src/providers/active-provider.ts";
 import { ModelSelection } from "../../src/providers/contracts.ts";
 import { ProviderRegistry } from "../../src/providers/registry.ts";
 import { QueueEditRequest, QueueRequest } from "../../src/queue/queue-state.ts";
+import { SessionForks } from "../../src/sessions/fork.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import { KanbanActionRefused, KanbanBoardActions } from "../../src/kanban/board-actions.ts";
 import type { GoalScheduleRefused } from "../../src/kanban/goal-schedules.ts";
@@ -258,7 +260,7 @@ const route = Effect.fnUntraced(function* (
   if (path === "/api/sessions")
     return Response.json(yield* (yield* Sessions).list(url.searchParams.get("project") ?? ""));
   const session =
-    /^\/api\/sessions\/([^/]+)(?:\/(cancel|approvals|model|permission-mode|mcp-servers|compact|queue|board|kanban|decisions)(?:\/([^/]+))?)?$/.exec(
+    /^\/api\/sessions\/([^/]+)(?:\/(cancel|approvals|model|permission-mode|mcp-servers|compact|fork|queue|board|kanban|decisions)(?:\/([^/]+))?)?$/.exec(
       path,
     );
   if (session === null) return Response.json({ error: "not_found" }, { status: 404 });
@@ -323,6 +325,22 @@ const route = Effect.fnUntraced(function* (
     }
     case "compact":
       return yield* answered(chat.compact(sessionId!));
+    case "fork": {
+      const forking = yield* Schema.decodeUnknownEffect(ForkSession)(yield* body);
+      // As the app does: the new conversation is listed on the project's stream.
+      const refused = (error: string, status: number) => () =>
+        Effect.succeed(Response.json({ error }, { status }));
+      return yield* Effect.flatMap(SessionForks, (forks) => forks.fork(sessionId!, forking)).pipe(
+        Effect.tap((forked) => events.publishProject(forked.projectId, "sessions")),
+        Effect.map((forked) => Response.json(forked, { status: 201 })),
+        Effect.catchTags({
+          SessionNotFound: refused("session_not_found", 404),
+          ForkPointNotFound: refused("fork_point_missing", 404),
+          ExternalAgentFork: refused("external_agent_conversation", 409),
+          SessionFolderRejected: refused("worktree_rejected", 422),
+        }),
+      );
+    }
     case "board": {
       // As the app does: a person's change, refused with the reason as the code.
       if (request.method !== "POST")
@@ -445,6 +463,7 @@ export const appFetch = Effect.gen(function* () {
     | Projects
     | ProjectScheduler
     | ProviderRegistry
+    | SessionForks
     | Sessions
     | Workflows
   >();

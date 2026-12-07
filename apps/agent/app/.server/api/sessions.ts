@@ -17,6 +17,7 @@ import {
   McpServers,
   type ModelUnavailable,
   Projects,
+  SessionForks,
   Sessions,
   Workflows,
 } from "memory-agent";
@@ -46,6 +47,7 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
     const active = yield* ActiveProvider;
     const workflow = yield* ImageMediaWorkflow;
     const mcpServers = yield* McpServers;
+    const forks = yield* SessionForks;
 
     /** Refuses an external agent the project has not configured, trusted and started. */
     const checkAgent = (projectId: string, external: string) =>
@@ -130,6 +132,20 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
               ProjectNotFound: () => Effect.fail({ error: "project_not_found" } as const),
               SessionFolderRejected: () => Effect.fail({ error: "worktree_rejected" } as const),
               ...modelRefusals,
+            },
+            (failure) => Effect.die(failure),
+          ),
+        ),
+      fork: ({ params: { session }, payload }) =>
+        forks.fork(session, payload).pipe(
+          Effect.tap((forked) => events.publishProject(forked.projectId, "sessions")),
+          Effect.catchTags(
+            {
+              SessionNotFound: () => Effect.fail({ error: "session_not_found" } as const),
+              ForkPointNotFound: () => Effect.fail({ error: "fork_point_missing" } as const),
+              ExternalAgentFork: () =>
+                Effect.fail({ error: "external_agent_conversation" } as const),
+              SessionFolderRejected: () => Effect.fail({ error: "worktree_rejected" } as const),
             },
             (failure) => Effect.die(failure),
           ),

@@ -243,6 +243,7 @@ const ExplainedFailure = Schema.Literals([
   "model_selection_required",
   "session_not_found",
   "worktree_rejected",
+  "fork_point_missing",
 ]);
 const failureMessages: Readonly<Record<typeof ExplainedFailure.Type, MessageDescriptor>> = {
   unreachable: msg`앱에 연결하지 못했습니다. context-generactive-agent 앱을 먼저 실행해 주십시오.`,
@@ -251,6 +252,7 @@ const failureMessages: Readonly<Record<typeof ExplainedFailure.Type, MessageDesc
   model_selection_required: msg`앱에서 모델을 선택해 주십시오.`,
   session_not_found: msg`그런 대화가 없습니다.`,
   worktree_rejected: msg`이 폴더는 그 프로젝트 저장소의 worktree가 아니라서 대화를 열 수 없습니다.`,
+  fork_point_missing: msg`고른 메시지를 대화에서 찾지 못해 거기서 갈라 낼 수 없습니다.`,
 };
 
 /** Why the bridge refused an editor's request itself, before or after asking the app. */
@@ -520,6 +522,24 @@ const SessionSettings = Schema.Struct({
   model: Schema.optional(ModelSelectionInput),
   permissionMode: Schema.optional(PermissionMode),
 });
+/**
+ * The message a fork goes through, as the editor names it in `session/fork` `_meta`: the id
+ * {@link messageIdUpdate} told for the turn. None forks the whole conversation.
+ */
+const decodeForkPoint = Schema.decodeUnknownOption(
+  Schema.Struct({ "context-agent": Schema.Struct({ throughMessageId: Schema.NonEmptyString }) }),
+);
+
+/**
+ * Tells the editor the app's id for the message a prompt sent. ACP has no update of its own for
+ * it, so it rides on a session info update, under `_meta["context-agent"].userMessageId`; a fork
+ * from that turn names it back.
+ */
+const messageIdUpdate = (messageId: string): SessionUpdate => ({
+  sessionUpdate: "session_info_update",
+  _meta: { "context-agent": { userMessageId: messageId } },
+});
+
 const sessionSettings = (params: NewSessionRequest) => {
   const decoded = Option.getOrNull(
     Schema.decodeUnknownOption(SessionSettings)(params._meta?.["context-agent"]),
@@ -1168,15 +1188,6 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
       Effect.andThen(relayed(session, turn, runId, events)),
       Effect.mapError(appFailure),
     );
-
-  /** Starts one run of a turn and forwards its events; the approvals it ends waiting for. */
-  const runOnce = Effect.fn("AcpAgent.runOnce")(function* (
-    session: BridgeSession,
-    turn: PromptTurn,
-    input: Omit<RunInput, "runId">,
-  ) {
-    return yield* relayStarted(session, turn, yield* startRun(session, input));
-  });
 
   /**
    * Follows a run the bridge did not start (the board called the planner, a notification woke the
@@ -1917,6 +1928,8 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
         agentCapabilities: {
           loadSession: true,
           promptCapabilities: { image: true, audio: false, embeddedContext: true },
+          // A fork may go through any prompt's turn, by the message id each prompt tells.
+          sessionCapabilities: { fork: { _meta: { "context-agent": { forksFromTurn: true } } } },
           // A prompt sent while one runs steers its run (`session/prompt` handler).
           _meta: { "context-agent": { steersWithPrompt: true } },
         },
@@ -2014,6 +2027,37 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
       ),
     )
     // Promise/async-iterator boundary for the native SDK caller; domain Effects run in the caller runtime.
+    // A fork is a new conversation with the source's messages through the chosen turn; the
+    // source's Goal and cards stay with it, and memory reads the copied messages where the source
+    // recorded them.
+    .onRequest(acp.methods.agent.session.fork, (ctx) =>
+      runNativeEffect(
+        Effect.gen(function* () {
+          const root = yield* folderRoot(ctx.params.cwd);
+          const listing = yield* Effect.forkDetach(modelCatalog);
+          const project = yield* projectFor(root);
+          const forked = yield* api.forkSession(ctx.params.sessionId, {
+            throughMessageId: Option.getOrUndefined(
+              Option.map(
+                decodeForkPoint(ctx.params._meta),
+                (point) => point["context-agent"].throughMessageId,
+              ),
+            ),
+            // The project's own folder too: the app stores that as none.
+            worktreePath: root,
+          });
+          yield* attachServers(forked.id, ctx.params.mcpServers ?? []);
+          yield* open(forked.id, project, ctx.client, root);
+          yield* announceCommands(ctx.client, forked.id);
+          return {
+            sessionId: forked.id,
+            modes: sessionModes(forked, project),
+            ...(yield* openingOptions(listing, ctx.client, forked.id, forked.model)),
+          };
+        }).pipe(Effect.catch(editorError)),
+      ),
+    )
+    // Promise/async-iterator boundary for the native SDK caller; domain Effects run in the caller runtime.
     .onRequest(acp.methods.agent.session.prompt, (ctx) =>
       runNativeEffect(
         Effect.gen(function* () {
@@ -2099,10 +2143,11 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
              */
             const send = (): Effect.Effect<void, AppRequestFailed | Cause.UnknownError> =>
               Effect.gen(function* () {
-                const waiting = yield* runOnce(session, turn, {
+                const messageId = yield* crypto.uuidV7();
+                const started = yield* startRun(session, {
                   messages: [
                     {
-                      id: yield* crypto.uuidV7(),
+                      id: messageId,
                       role: "user",
                       content:
                         images.length === 0
@@ -2119,6 +2164,9 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
                     },
                   ],
                 });
+                // Told once the app took the message: a refused start sends it again under a new id.
+                yield* notify(turn, session.id, messageIdUpdate(messageId));
+                const waiting = yield* relayStarted(session, turn, started);
                 // Approvals: the run pauses; the editor answers each, and the run continues.
                 yield* answered(session, turn, waiting);
               }).pipe(
@@ -2133,7 +2181,8 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
               );
             yield* Option.match(left, {
               // The steering message is the run's now: the prompt stays until it was answered.
-              onSome: ({ id }) => follow(id),
+              onSome: ({ id }) =>
+                notify(turn, session.id, messageIdUpdate(id)).pipe(Effect.andThen(follow(id))),
               onNone: () =>
                 send().pipe(
                   // The app is answering something it started itself: the message is left for
@@ -2146,6 +2195,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
                         api.enqueue(session.id, { text: message, attachmentIds, delivery: "wake" }),
                         (waiting) =>
                           Ref.set(unread, Option.some(waiting.id)).pipe(
+                            Effect.andThen(notify(turn, session.id, messageIdUpdate(waiting.id))),
                             Effect.andThen(follow(waiting.id)),
                           ),
                       ),

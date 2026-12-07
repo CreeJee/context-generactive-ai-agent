@@ -355,6 +355,26 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
         ),
       ),
 
+    /**
+     * A new conversation with the messages of `sessionId` through `throughMessageId` (all of them
+     * when it is left out), running in `worktreePath`; the app checks the folder as it does for a
+     * new conversation.
+     */
+    forkSession: (
+      sessionId: string,
+      fork: { readonly throughMessageId?: string | undefined; readonly worktreePath: string },
+    ) =>
+      request(
+        SessionSummary,
+        `/api/sessions/${encodeURIComponent(sessionId)}/fork`,
+        post(
+          JSON.stringify({
+            throughMessageId: fork.throughMessageId,
+            worktreePath: fork.worktreePath,
+          }),
+        ),
+      ),
+
     /** The project's open conversations, newest first. */
     sessions: (projectId: string) =>
       request(

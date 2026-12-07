@@ -13,6 +13,7 @@ import { startAcpAgent } from "../../src/acp/agent-bridge.ts";
 import { runNativeEffect } from "../../src/runtime/native-effect.ts";
 import { AgentChat } from "../../src/agent/chat.ts";
 import { AppEvents } from "../../src/events/app-events.ts";
+import { RunStore } from "../../src/loop/store.ts";
 import { McpServers } from "../../src/mcp/servers.ts";
 import { Nodes } from "../../src/memory/nodes.ts";
 import type { PermissionMode } from "../../src/projects/contracts.ts";
@@ -49,6 +50,11 @@ const WorkReport = Schema.Struct({
   state: Schema.Literals(["running", "idle"]),
 });
 const decodeWork = Schema.decodeUnknownOption(WorkReport);
+
+/** The bridge's naming of a prompt's message, which the editor may fork a conversation through. */
+const decodeMessageId = Schema.decodeUnknownOption(
+  Schema.Struct({ "context-agent": Schema.Struct({ userMessageId: Schema.String }) }),
+);
 
 /**
  * An editor connected over ACP to the bridge, which serves it from the open agent. The editor
@@ -701,6 +707,85 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       const replayed = updates.map((notification) => notification.update.sessionUpdate);
       expect(replayed[0]).toBe("user_message_chunk");
       expect(replayed).toContain("agent_message_chunk");
+    }),
+  );
+
+  it.effect("the editor forks a conversation through one of its turns into a new one", () =>
+    Effect.gen(function* () {
+      const { project, provider } = yield* TestEnv;
+      const { agent, initialized, newSession, prompt, updates } = yield* editor();
+      expect(initialized.agentCapabilities?.sessionCapabilities?.fork?._meta).toEqual({
+        "context-agent": { forksFromTurn: true },
+      });
+      const sessionId = yield* newSession;
+      yield* prompt(sessionId, "first question");
+      yield* prompt(sessionId, "second question");
+      // Each prompt's message is named to the editor, which forks through one of them.
+      const messageIds = updates.flatMap((notification) =>
+        notification.sessionId === sessionId &&
+        notification.update.sessionUpdate === "session_info_update"
+          ? Option.toArray(
+              Option.map(
+                decodeMessageId(notification.update._meta),
+                (meta) => meta["context-agent"].userMessageId,
+              ),
+            )
+          : [],
+      );
+      expect(messageIds).toHaveLength(2);
+      const forked = yield* sdk(() =>
+        agent.request(acp.methods.agent.session.fork, {
+          sessionId,
+          cwd: project.root,
+          mcpServers: [],
+          _meta: { "context-agent": { throughMessageId: messageIds[0] } },
+        }),
+      );
+      expect(forked.sessionId).not.toBe(sessionId);
+      const userContents = (threadId: string) =>
+        Effect.map(
+          Effect.flatMap(RunStore, (store) => store.thread(threadId)),
+          (messages) =>
+            messages.flatMap((message) => (message.role === "user" ? [message.content] : [])),
+        );
+      expect(yield* userContents(forked.sessionId)).toEqual(["first question"]);
+      // The copied turn is read where the source recorded it, not recorded again.
+      expect(yield* (yield* Nodes).session(forked.sessionId)).toEqual([]);
+      expect((yield* prompt(forked.sessionId, "third question")).stopReason).toBe("end_turn");
+      expect(
+        (yield* (yield* Nodes).session(forked.sessionId)).map((node) => [node.kind, node.text]),
+      ).toEqual([
+        ["user", "third question"],
+        ["assistant", "Hello from fast-1"],
+      ]);
+      const asked = provider!.invocations
+        .filter((invocation) => invocation.run.threadId === forked.sessionId)
+        .at(-1)!.history;
+      const said = asked.flatMap((message) => (message.role === "user" ? [message.content] : []));
+      expect(said).toContain("first question");
+      expect(said).toContain("third question");
+      expect(said).not.toContain("second question");
+      // The source keeps its own two turns.
+      expect(yield* userContents(sessionId)).toEqual(["first question", "second question"]);
+    }),
+  );
+
+  it.effect("a fork through a message the conversation does not have is refused", () =>
+    Effect.gen(function* () {
+      const { project } = yield* TestEnv;
+      const { agent, newSession, prompt } = yield* editor();
+      const sessionId = yield* newSession;
+      yield* prompt(sessionId, "only question");
+      yield* sdk(() =>
+        expect(
+          agent.request(acp.methods.agent.session.fork, {
+            sessionId,
+            cwd: project.root,
+            mcpServers: [],
+            _meta: { "context-agent": { throughMessageId: "not-a-message" } },
+          }),
+        ).rejects.toThrow("고른 메시지를 대화에서 찾지 못해"),
+      );
     }),
   );
 

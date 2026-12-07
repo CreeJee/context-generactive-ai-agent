@@ -931,11 +931,13 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
             rerank: true,
           });
           // A node can remain as raw text or as a tool-result pointer. Do not retrieve either again.
-          // Only this session's nodes count, so only the texts of its matches are read and checked:
-          // the session's other nodes are never loaded.
+          // Only the nodes this session carries count (a fork's copied messages were recorded in
+          // the conversation it was forked from), so only the texts of those matches are read and
+          // checked: the session's other nodes are never loaded.
           const sentTexts = sent.map(messageText);
-          const ownTexts = yield* nodes.texts(
-            found.matches.filter((match) => match.sessionId === sessionId).map((match) => match.id),
+          const ownTexts = yield* nodes.carriedTexts(
+            sessionId,
+            found.matches.map((match) => match.id),
           );
           const visible = (id: string, text: string) =>
             id === currentUser.id ||
@@ -954,7 +956,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
             )
             .sort((left, right) => {
               const sessionOrder =
-                Number(right.sessionId === sessionId) - Number(left.sessionId === sessionId);
+                Number(HashMap.has(ownTexts, right.id)) - Number(HashMap.has(ownTexts, left.id));
               if (sessionOrder !== 0) return sessionOrder;
               const directOrder =
                 Number(right.foundBy !== "graph") - Number(left.foundBy !== "graph");
