@@ -14,14 +14,15 @@
 
 - `McpServers` — `Context.Service`(`memory-agent/mcp/servers/McpServers`)이고 `McpServers.layer = Layer.effect(McpServers, make)`이다. 메서드: `overview(project)`, `setTrusted`, `login`/`cancelLogin`/`logout`, `setToolHint(project, {scope,name,tool,hint,value})`(모두 실행 후 overview 반환), `runTools(project)`, `readOnlyRunTools(project)`, `conversationRunTools(project, sessionId)`(프로젝트의 도구와 그 대화에 에디터가 붙인 서버의 도구), `cardRunTools(project, sessionId)`(프로젝트의 읽기 전용 도구와 에디터가 붙인 서버의 모든 도구), `setEditorServers(sessionId, servers)`(대화의 에디터 서버 목록을 바꾸고 받은 서버의 이름과 전송 방식을 돌려준다)
 - `EditorMcpServers` — `Context.Service`(`memory-agent/mcp/editor-servers/EditorMcpServers`)이고 `EditorMcpServers.layer`로 만든다. 대화(root 대화 id)마다 에디터가 붙인 서버 목록을 메모리에 둔다. `replace(sessionId, servers)`는 목록을 바꾸고(빈 목록은 지운다) 이전 목록과 받은 목록을 돌려준다. `of(sessionId)`는 지금 목록이다. `McpServers`가 이 서비스를 쓰므로 `layers.ts`가 `McpServers.layer` 아래에 넣는다
-- `EditorMcpServer` / `EditorMcpServerView` / `editorServerView` — `contracts.ts`의 Schema. ACP가 보내는 모양 그대로다: `stdio{name,command,args,env}` 또는 `http{name,url,headers}`이고 `env`와 `headers`는 `{name,value}` 목록이다. View는 이름과 전송 방식(`stdio`/`http`)만 가진다
+- `EditorMcpServer` / `EditorMcpServerView` / `editorServerView` — `contracts.ts`의 Schema. ACP가 보내는 모양 그대로다: `stdio{name,command,args,env}` 또는 `http{name,url,headers}`이고 `env`와 `headers`는 `{name,value}` 목록이다. 둘 다 선택 필드 `own`을 가진다. 에디터 자신의 서버라는 표시이고, 브리지가 에디터가 initialize 때 밝힌 이름으로 붙인다. View는 이름과 전송 방식(`stdio`/`http`)만 가진다
 - `usableEditorServerName` / `editorServerFingerprint` — 에디터 서버의 이름 규칙 `^[A-Za-z0-9_-]{1,49}$`, 그리고 항목과 작업 폴더의 sha256 지문(dual). 지문은 메모리에서 연결을 다시 쓸지 정할 때만 쓴다
 - `McpToolHint` / `McpToolView` / `McpHintValues` / `noMcpHints` / `mcpHintDefaults` / `mcpHint` / `mcpHintSource` — MCP 표준 `ToolAnnotations`의 네 힌트(`readOnly`, `destructive`, `idempotent`, `openWorld`). 도구 뷰는 서버가 준 값(`server`)과 사용자가 정한 값(`user`)을 따로 들고, `mcpHint`는 사용자 값 → 서버 값 → 표준 기본값(`false`, `true`, `false`, `true`) 순서로 정한다. `mcpHintSource`는 그 값을 누가 정했는지(`user`/`server`/`default`)다
 - `McpServerState` — 상태 `untrusted`/`changed`/`trusted`/`connected{tools: McpToolView[]}`/`failed{failure}`/`needsLogin{failure}`/`loggingIn{authorizationUrl}`. 타입은 `contracts.ts`에서 오고, `servers.ts`가 같은 이름의 `Data.taggedEnum` 생성자를 둔다. 설정 화면이 서버마다 표시한다
 - `McpScope` / `McpServerView` / `McpOverview` — `contracts.ts`의 Schema. 설정 위치(global/project), 설정 화면용 서버 뷰(scope, name, transport, 비밀을 가린 target, envNames, headerNames, shadowed, signedIn, state)와 파일별 오류 목록. 에디터가 붙인 서버는 여기에 없다
-- `McpServerGuide` / `McpRunTools` — 서버가 연결 때 보낸 사용 안내문, 그리고 실행에 쓸 `RunTool[]`과 guides 묶음
+- `McpServerGuide` / `McpRunTools` — 서버가 연결 때 보낸 사용 안내문, 그리고 실행에 쓸 `RunTool[]`, guides, 에디터 자신의 서버(`own`)에서 온 도구 이름(`editorOwn`)의 묶음
+- `everyCallMcpTools(mode, mcp)` — 그 권한 모드에서 호출마다 묻는 MCP 도구 이름. `ask`와 `auto`에서는 `editorOwn`을 뺀다. 채팅(과 그 서브에이전트)과 카드가 함께 쓴다
 - `mcpToolPrefix` / `mcpToolName` / `isMcpToolName` — MCP 도구 이름 규칙 `mcp_<server>__<tool>`의 접두어, 생성 함수(dual), 판별 함수
-- `mcpInstructions` / `mcpInstructionsForMode` — MCP 도구 사용 규칙 시스템 프롬프트. 도구가 사용자가 설정하고 신뢰한 서버나 에디터가 이 대화에 붙인 서버에서 온다고 적는다. 권한 모드 `full`이면 승인 문구를 바꾸고, 서버 guide를 `<server name=...>` 블록으로 덧붙인다
+- `mcpInstructions` / `mcpInstructionsForMode` — MCP 도구 사용 규칙 시스템 프롬프트. 도구가 사용자가 설정하고 신뢰한 서버나 에디터가 이 대화에 붙인 서버에서 온다고 적고, `supervised`가 아니면 에디터 자신의 도구는 묻지 않는다고 적는다. 권한 모드 `full`이면 승인 문구를 바꾸고, 서버 guide를 `<server name=...>` 블록으로 덧붙인다
 - `maxMcpGuideCharacters`(8_000) / `maxMcpResultCharacters`(60_000) — 서버 guide와 도구 결과를 모델에 넘길 때의 최대 길이
 - `McpStepTimedOut` — `connect` 또는 `tools/list` 단계 시간 초과를 나타내는 TaggedError
 - `McpServerConfig` — `Schema.TaggedUnion`이고 `stdio{command,args,env}` 또는 `http{url,headers,oauth?}`이다
@@ -51,7 +52,7 @@
 - 신뢰는 서버 이름이 아니라 설정 지문(`fingerprintOf`, sha256)에 준다. 신뢰한 뒤 설정이 바뀌면 상태가 `changed`가 된다.
 - 신뢰 행은 `(scope, project_id, name)` 기준으로 upsert한다(`ON CONFLICT ... DO UPDATE SET fingerprint, trusted_at`). 신뢰한 서버는 shadowed가 아닐 때만 곧바로 discover한다.
 - project 서버가 같은 이름의 global 서버를 가린다(`shadowed`). 연결 키는 `${project.id}/${server.scope}/${server.name}`이다.
-- 에디터가 붙인 서버는 그 대화에만 쓴다. 연결 키는 `editor/${sessionId}/${server.name}`이고, 신뢰 확인(`mcp_trust`)과 사용자 힌트(`mcp_tool_hints`)가 없고, 설정 화면의 overview에 나오지 않는다. 채팅 run과 그 서브에이전트, 그 대화 Goal의 카드·검증자·충돌 해결자가 모든 도구를 받는다. 호출 승인은 다른 MCP 도구와 같이 권한 모드를 따른다.
+- 에디터가 붙인 서버는 그 대화에만 쓴다. 연결 키는 `editor/${sessionId}/${server.name}`이고, 신뢰 확인(`mcp_trust`)과 사용자 힌트(`mcp_tool_hints`)가 없고, 설정 화면의 overview에 나오지 않는다. 채팅 run과 그 서브에이전트, 그 대화 Goal의 카드·검증자·충돌 해결자가 모든 도구를 받는다. 호출 승인은 다른 MCP 도구와 같이 권한 모드를 따른다. 다만 에디터 자신의 서버(`own`, t3code의 `t3-code`)는 에디터가 그 도구를 승인하므로 `ask`와 `auto`에서는 묻지도 분류하지도 않고, `supervised`에서만 묻는다. t3code가 자기 서버의 도구를 Auto-accept edits와 Auto에서 묻지 않는 것과 같다(2026-12-07, 사용자 결정 "t3code의 설정과 일관되면 된다").
 - 에디터 서버의 목록은 메모리에만 있다. 디스크에 쓰지 않고 앱을 다시 켜면 없다. 항목에는 에디터가 열 때마다 바꾸는 짧은 토큰이 들어 있기 때문이다. `setEditorServers`는 목록을 통째로 바꾼다. 사라지거나 값이 바뀐 서버의 연결은 닫고, 그대로인 서버의 연결은 둔다. 서버는 그 대화의 다음 run이 쓸 때 시작한다.
 - 에디터 서버의 값은 적힌 그대로 쓴다. `${NAME}` 치환, OAuth, 신뢰 확인을 하지 않는다. stdio 서버의 작업 폴더는 그 run이 도는 폴더(`project.root`, 대화의 폴더)이고, 카드가 쓸 때도 카드의 worktree가 아니라 Goal 대화의 폴더다.
 - 이름이 설정 파일의 서버(global이든 project든, 신뢰했든 안 했든)와 같은 에디터 서버는 뺀다. 도구 이름 `mcp_<server>__<tool>`이 두 서버를 가리키지 않게 하려는 것이다. 이름 규칙에 맞지 않는 서버와, 목록에서 이름이 겹치는 뒤쪽 서버도 뺀다. 나머지는 그대로 쓴다.

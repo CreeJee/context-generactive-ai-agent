@@ -698,6 +698,20 @@ const mcpChat = Effect.fnUntraced(function* (mode: "ask" | "auto") {
   return { page, session, callId: scopedCallId("call-mcp_fake__echo", session) };
 });
 
+/**
+ * A conversation of a fresh project in permission mode `mode`, the fake server attached by an
+ * editor as its own server or not (`own`), and a chat page that has already discovered its `echo`.
+ */
+const editorChat = Effect.fnUntraced(function* (mode: "ask" | "auto" | "supervised", own: boolean) {
+  const { project, fake } = yield* freshProject;
+  yield* selectTestModel();
+  const session = (yield* (yield* Sessions).create(project.id, null, null, null, mode)).id;
+  yield* (yield* McpServers).setEditorServers(session, [{ ...editorEntry("editor", fake), own }]);
+  const page = yield* openPage(session);
+  yield* page.send(`call ${discoveryToolName} {"toolNames":["mcp_editor__echo"]}`);
+  return { page, session, callId: scopedCallId("call-mcp_editor__echo", session) };
+});
+
 // Interrupt IDs are unique across the database, so the model scopes its call IDs to the session.
 testAgent({ testProvider: { responder: sessionScopedResponder } })(
   "MCP tool calls in a chat",
@@ -821,6 +835,42 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })(
             (yield* (yield* Nodes).session(session)).find((node) => node.kind === "tool_result")
               ?.detail,
           ).toMatchObject({ ok: false, permission: { decision: "denied" } });
+        }),
+      serverStartTimeout,
+    );
+
+    it.effect.each(["ask", "auto"] as const)(
+      "%s mode runs the editor's own MCP tools unasked and unreviewed",
+      (mode) =>
+        Effect.gen(function* () {
+          const { page, session, callId } = yield* editorChat(mode, true);
+          yield* page.send('call mcp_editor__echo {"text":"the editor\'s own"}');
+          expect(page.pending()).toHaveLength(0);
+          expect(page.answer()).toContain("echo: the editor's own");
+          expect(yield* (yield* PermissionReviews).latest(session, callId)).toBeNull();
+        }),
+      serverStartTimeout,
+    );
+
+    it.effect(
+      "supervised mode asks before the editor's own MCP tools, and ask mode before its others",
+      () =>
+        Effect.gen(function* () {
+          for (const [mode, own] of [
+            ["supervised", true],
+            ["ask", false],
+          ] as const) {
+            const { page } = yield* editorChat(mode, own);
+            yield* page.send('call mcp_editor__echo {"text":"asked"}');
+            expect(page.pending()).toMatchObject([
+              {
+                reason: "permission_review",
+                metadata: { payload: { toolName: "mcp_editor__echo" } },
+              },
+            ]);
+            yield* page.resolve(() => true);
+            expect(page.answer()).toContain("echo: asked");
+          }
         }),
       serverStartTimeout,
     );

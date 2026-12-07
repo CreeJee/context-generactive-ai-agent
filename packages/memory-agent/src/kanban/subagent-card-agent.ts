@@ -6,7 +6,6 @@ import {
   FileSystem,
   HashMap,
   HashSet,
-  Iterable,
   Layer,
   Match,
   Option,
@@ -14,7 +13,7 @@ import {
   Ref,
   Schema,
 } from "effect";
-import { McpServers, mcpInstructionsForMode } from "../mcp/servers.ts";
+import { everyCallMcpTools, McpServers, mcpInstructionsForMode } from "../mcp/servers.ts";
 import { Digest, SecureRandom } from "effect/crypto";
 import { Hex } from "effect/encoding";
 import { ActiveProvider } from "../providers/active-provider.ts";
@@ -275,15 +274,15 @@ const make = Effect.gen(function* () {
    * The MCP tools of a card of the Goal's conversation `sessionId`: the read-only tools of the
    * project's trusted servers, and every tool of the servers an editor attached to that
    * conversation (decided 2026-12-06). Both run for `home`, the conversation's folder, not the
-   * card's. Each call asks first as the permission mode says, as in the chat. A server that
-   * fails to start is left out, as in the chat.
+   * card's. Each call asks first as the permission mode says, as in the chat
+   * (`everyCallMcpTools`). A server that fails to start is left out, as in the chat.
    */
   const cardMcp = (home: Project, sessionId: string) =>
     Effect.map(mcpServers.cardRunTools(home, sessionId), (mcp) => ({
       tools: mcp.tools,
       gated: HashSet.union(
         gatedToolNamesUnder(home.permissionMode),
-        HashSet.fromIterable(Iterable.map(mcp.tools, ({ tool }) => tool.name)),
+        HashSet.fromIterable(everyCallMcpTools(home.permissionMode, mcp)),
       ),
       systemPrompts:
         mcp.tools.length === 0
