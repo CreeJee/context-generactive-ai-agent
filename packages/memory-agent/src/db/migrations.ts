@@ -1321,6 +1321,19 @@ export const sessionPermissionModeMigration = `
     CHECK (permission_mode IN ('supervised', 'ask', 'auto', 'full'));
 `;
 
+export const sessionForksMigration = `
+  -- decisions.md "대화를 고른 지점에서 갈라 새 대화로 잇는다": a conversation copied from another
+  -- up to a point. Its copied messages stay recorded under the source, through node seq
+  -- through_seq, and memory reads them there instead of recording them again. The source may be
+  -- deleted later, so its id is not a foreign key.
+  CREATE TABLE session_forks (
+    session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+    source_session_id TEXT NOT NULL,
+    through_seq INTEGER NOT NULL
+  );
+  CREATE INDEX session_forks_source ON session_forks(source_session_id);
+`;
+
 /**
  * Ordered schema steps. `PRAGMA user_version` records how many have been applied.
  * Append new steps; never edit an applied one.
@@ -3656,6 +3669,7 @@ export const migrations: readonly string[] = [
   cardDeliveryMigration,
   cardRunGenerationMigration,
   sessionPermissionModeMigration,
+  sessionForksMigration,
 ];
 
 /** One of the two startup migrations that may rebuild a referenced table with FK checks suspended;

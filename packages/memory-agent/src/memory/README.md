@@ -10,7 +10,7 @@
 
 ## Interface
 
-- `Nodes` — 모든 메시지를 담는 append-only 저장소 `Context.Service`(`Nodes.layer`). 쓸 때 구조 edge를 함께 만든다. `get`, `page`, `append` 등을 제공한다
+- `Nodes` — 모든 메시지를 담는 append-only 저장소 `Context.Service`(`Nodes.layer`). 쓸 때 구조 edge를 함께 만든다. `get`, `page`, `append` 등을 제공한다. 갈라 낸 대화(`session_forks`)에서는 `latestOfKind`, `recentOfKind`, `toolResultIds`, `userMessages`, `carriedTexts`가 원본(과 그 원본)이 갈라진 지점까지 기록한 node를 그 대화의 것처럼 읽는다. `session`은 그 대화가 직접 기록한 node만 준다
 - `Node` / `NodeKind` / `NodeDetail` / `NewNode` / `NodeRow` / `nodeOfRow` / `EdgeRow` / `edgeOfRow` — 노드 Schema, SQLite 행 Schema, 행을 도메인 값으로 바꾸는 변환 함수
 - `NodeStoreFailed` — 노드 저장소 읽기·쓰기 실패 TaggedError
 - `textWindow` / `evidencePageLength`(4000) / `EvidencePage` — surrogate pair 중간에서 끊지 않는 UTF-16 텍스트 창, read_evidence 한 페이지의 글자 수, 페이지 결과 타입

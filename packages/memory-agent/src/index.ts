@@ -348,6 +348,12 @@ export { maxProjectTerms, ProjectTerm, ProjectTerms, TermSource } from "./projec
 export { FolderPick, ListedProject } from "./projects/contracts.ts";
 export { Session, SessionFolderRejected, SessionNotFound, Sessions } from "./sessions/sessions.ts";
 export {
+  ExternalAgentFork,
+  ForkPointNotFound,
+  type ForkRequest,
+  SessionForks,
+} from "./sessions/fork.ts";
+export {
   evaluateWorkflowAction,
   workflowActions,
   type WorkflowActions,

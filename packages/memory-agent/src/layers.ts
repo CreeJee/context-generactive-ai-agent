@@ -118,6 +118,7 @@ import { MessageQueue } from "./queue/queue.ts";
 import { SessionDispatches } from "./sessions/dispatches.ts";
 import { OrchestratorNotifications } from "./sessions/orchestrator-notifications.ts";
 import { Sessions } from "./sessions/sessions.ts";
+import { SessionForks } from "./sessions/fork.ts";
 import { ApprovedTools } from "./tools/approved.ts";
 import { CodeSkills } from "./skills/code-skills.ts";
 import { BackgroundTasks } from "./tools/background.ts";
@@ -475,7 +476,15 @@ function memoryAgentLayerBody(storageRoot: string, options: MemoryAgentLayerOpti
       ),
     ),
     Layer.provideMerge(retrieval),
-    Layer.provideMerge(Layer.mergeAll(BackgroundTasks.layer, CodeTools.layer, CutCallChecks.layer)),
+    Layer.provideMerge(
+      Layer.mergeAll(
+        BackgroundTasks.layer,
+        CodeTools.layer,
+        CutCallChecks.layer,
+        // Above memory: a fork copies a conversation with the run store and reads its nodes.
+        SessionForks.layer,
+      ),
+    ),
     Layer.provideMerge(memory),
     Layer.provideMerge(stores),
     Layer.provideMerge(foundation),

@@ -82,7 +82,7 @@ export interface ConversationMessage {
  * Whether a message starts a run: the user's, or the orchestrator's that starts one. Task
  * notifications the orchestrator added to the run in progress do not.
  */
-const startsRun = (message: ConversationMessage) =>
+export const startsRun = (message: ConversationMessage) =>
   message.role === "user" && message.orchestrator?.next !== "run";
 
 /** A message compaction sends in place of others: a summary, a marker, a pointer or leads. */
@@ -449,11 +449,7 @@ export const shorten: {
   (limit: number): (text: string) => string;
 } & typeof shortenBody = EffectFunction.dual(2, shortenBody);
 
-/**
- * The node memory recorded for each user turn of `messages`, oldest first: none for a turn it did
- * not record, or one of a branch the user went back from. Memory records the turns in order.
- */
-const recordedTurns = (
+const recordedTurnsBody = (
   messages: ReadonlyArray<ConversationMessage>,
   recorded: ReadonlyArray<RecordedUserMessage>,
 ): ReadonlyArray<Option.Option<RecordedUserMessage>> =>
@@ -471,6 +467,17 @@ const recordedTurns = (
         },
       ),
   )[1];
+/**
+ * The node memory recorded for each user turn of `messages`, oldest first: none for a turn it did
+ * not record, or one of a branch the user went back from. Memory records the turns in order.
+ */
+export const recordedTurns: {
+  (
+    recorded: ReadonlyArray<RecordedUserMessage>,
+  ): (
+    messages: ReadonlyArray<ConversationMessage>,
+  ) => ReadonlyArray<Option.Option<RecordedUserMessage>>;
+} & typeof recordedTurnsBody = EffectFunction.dual(2, recordedTurnsBody);
 
 /**
  * The words of the user in these turns that no later message of theirs corrected or retracted, as

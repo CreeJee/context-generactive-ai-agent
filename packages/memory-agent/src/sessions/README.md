@@ -13,6 +13,7 @@
 - `Sessions` — Context.Service("memory-agent/sessions/sessions"); `Sessions.layer`는 NodeCrypto.layer와 `Checkouts.layer`를 제공하고 SqlClient·Projects를 요구
 - `Sessions.get(id)` — id로 세션 조회, 없으면 SessionNotFound, 제목 없으면 첫 메시지로 채움
 - `Sessions.create(projectId, title?, agent?, model?, permissionMode?, worktreePath?)` — 프로젝트 존재 확인(ProjectNotFound) 뒤 UUIDv4 id·현재 ISO 시각으로 INSERT. `model`을 주면 `model_selection` 열에 JSON으로 적고, 주지 않으면 null이다. `worktreePath`를 주면 그 폴더가 프로젝트 저장소의 다른 checkout인지 git에 물어(`imports/checkouts.ts`의 `Checkouts.projectCheckout`) 실제 경로와 거기 checkout된 브랜치를 적는다. 프로젝트 폴더 자신이면 둘 다 null로 적고, 그 밖의 폴더면 `SessionFolderRejected`로 실패한다
+- `SessionForks` (`fork.ts`) — 대화를 고른 메시지에서 갈라 새 대화로 잇는 서비스(docs/decisions.md "대화를 고른 지점에서 갈라 새 대화로 잇는다"). `fork(sourceId, { throughMessageId?, worktreePath? })`는 원본의 프로젝트에 원본의 제목, 모델, 권한 모드로 새 대화를 만들고(`worktreePath`가 없으면 원본의 폴더), 고른 메시지의 run 끝까지의 메시지, 끝이 그 안에 있는 요약, `/compact`와 모델 전환의 metadata를 복사하고, `session_forks`에 원본과 이어받는 마지막 node seq를 적는다. 메시지를 고르지 않으면 전체를 복사한다. 실패는 `SessionNotFound`, `ForkPointNotFound`(그 id의 메시지가 없음), `ExternalAgentFork`(외부 ACP 에이전트의 대화), `SessionFolderRejected`다. `forkCut(messages, throughMessageId)`(dual)는 복사할 메시지 수를 준다
 - `SessionFolderRejected` — path를 가진 Schema.TaggedError. 새 대화가 돌겠다고 한 폴더가 프로젝트 저장소의 checkout이 아닐 때 `create`가 낸다
 - `sessionFolder(session)` (`contracts.ts`) — 대화의 run이 도는 폴더가 프로젝트 폴더와 다를 때 그 폴더, 아니면 null. 옮겨 온 대화(`importedFrom`이 있는 것)는 여기서 늘 null이다. 그 `worktreePath`는 다른 도구가 돌았던 곳의 기록이라 적힐 때 확인된 것이 아니다. 대신 run이 시작할 때마다 git에 물어, 프로젝트 저장소의 다른 checkout에서 프로젝트가 있는 자리가 맞으면 그 폴더에서 돈다(`run-project.ts`의 `runFolder`, `Sessions.projectForRun`)
 - `projectUnder(project, session)` (`contracts.ts`) — 대화의 run이 보는 프로젝트. 대화에 권한 모드가 있으면 그 모드로, `sessionFolder`가 있으면 `root`를 그 폴더로 바꾼다. 폴더가 디스크에 있는지는 보지 않는다
@@ -51,6 +52,8 @@
 - 대화의 폴더가 사라져도 run은 실패하지 않고 프로젝트 폴더에서 돈다(`runFolder`). 에디터가 thread의 worktree를 지워도 대화는 남기 때문이다.
 - 세션 id는 `SecureRandom.uuidV4`로 만들고 시각은 `Clock.currentTimeMillis`에서 ISO 문자열로 만든다 (`Date.now` 직접 사용 없음).
 - `contracts.ts`는 브라우저 번들이 쓰므로 서버 코드를 import하지 않는다.
+- 갈래는 원본의 Goal, Plan, 카드, 대기열, 승인, 서브에이전트, 되돌리기 지점, context usage를 가져가지 않는다. 복사한 메시지는 기억에 다시 기록하지 않고, 기억은 원본이 기록한 node를 `session_forks`로 읽는다(`memory/nodes.ts`).
+- 갈래의 대화는 git이 폴더를 확인하도록 transaction 밖에서 만든다. 메시지, `session_forks`, metadata, 요약은 한 transaction으로 쓰고, 그것이 실패하면 만든 대화를 지운다.
 - 알림을 전했는지는 대화에서 읽는다(docs/decisions.md "알림은 대화에 한 번 넣고, 모델이 답하면 전한 것으로 적는다"). 알림을 전하는 메시지가 그 알림의 id를 가진다(`StoredUserMessage.toldNotifications`). 알림 행에는 어느 run이 가져갔는지를 적지 않는다. run이 가진 대화에 id가 있는 알림은 다시 넣지 않으므로 같은 알림이 두 번 들어가지 않는다.
 - 알림 행은 전한 것으로 적을 때까지 waiting이다. `untold`는 아무것도 쓰지 않고, `deliver`·`heard`만 state·delivered_run_id·delivered_at을 쓴다. `heard`는 run이 끝나 대화를 저장한 뒤에 불린다: completed·interrupted로 끝난 run은 그 대화가 전하는 알림을 모두, 실패·취소로 끝난 run은 그 메시지 뒤에 모델의 답이 있는 것만 적는다. 메시지가 대화에 저장되지 않았으면 행은 그대로 기다리고 다음 run이 다시 넣는다.
 - `pending`과 `wakes`는 run이 메시지를 대화에 넣은 뒤에도 그 행을 센다: 전한 것으로 적을 때까지 기다리는 행이다.
@@ -68,6 +71,7 @@
 - SQLite `sessions`·`report_sessions` SELECT (dispatch의 받는 대화 검사 `targetOf`)
 - SQLite `sessions` 테이블 UPDATE: archived_at (setArchived), model_selection (setModel), worktree_path·branch coalesce (recordOrigin)
 - SQLite `sessions`·`imported_sessions` SELECT (get, list) 및 `nodes` 테이블에서 kind='user' 첫 메시지 SELECT (제목 보정)
+- SQLite `chat_threads`·`chat_thread_messages`(`RunStore.saveThread`), `session_forks`, `chat_metadata`, `session_summaries` INSERT (`SessionForks.fork`); `nodes` SELECT (이어받을 seq)
 - `Projects.get` 호출로 프로젝트 조회
 - NodeCrypto로 UUIDv4 난수 생성 (세션 id), UUIDv7 생성 (알림 행 id)
 - `Clock.currentTimeMillis`로 현재 시각 읽기

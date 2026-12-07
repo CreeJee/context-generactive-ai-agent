@@ -1365,6 +1365,15 @@ const make = Effect.gen(function* () {
     yield* run(sql`DELETE FROM workflow_blocker_evidence WHERE session_id = ${sessionId}`);
     yield* run(sql`DELETE FROM workflow_executions WHERE session_id = ${sessionId}`);
     yield* run(sql`DELETE FROM session_summaries WHERE session_id IN (${tree})`);
+    // A conversation forked from this one carried its messages from the conversation this one was
+    // forked from in turn; it keeps carrying those, up to the earlier of the two points. One forked
+    // from a conversation that came from none carries nothing any more.
+    yield* run(sql`UPDATE session_forks AS f
+      SET source_session_id = s.source_session_id, through_seq = min(f.through_seq, s.through_seq)
+      FROM session_forks AS s
+      WHERE s.session_id = ${sessionId} AND f.source_session_id = ${sessionId}`);
+    yield* run(sql`DELETE FROM session_forks
+      WHERE session_id = ${sessionId} OR source_session_id = ${sessionId}`);
     yield* run(sql`DELETE FROM subagents WHERE session_id = ${sessionId}`);
     yield* run(sql`DELETE FROM sessions WHERE parent_session_id = ${sessionId}`);
     yield* run(sql`DELETE FROM sessions WHERE id = ${sessionId}`);

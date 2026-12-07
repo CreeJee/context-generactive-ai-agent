@@ -78,6 +78,21 @@ export const CreateSession = Schema.Struct({
 });
 export type CreateSession = typeof CreateSession.Type;
 
+/**
+ * A new conversation with this one's messages through a chosen message: the run that message
+ * belongs to, to its end. Its Goal, cards and queue stay with this conversation.
+ */
+export const ForkSession = Schema.Struct({
+  /** A message of the conversation, by id; left out, the whole conversation is copied. */
+  throughMessageId: Schema.optional(Schema.NonEmptyString),
+  /**
+   * The folder its runs work in, as `CreateSession` takes it; left out, where this conversation's
+   * runs work.
+   */
+  worktreePath: Schema.optional(Schema.NonEmptyString),
+});
+export type ForkSession = typeof ForkSession.Type;
+
 /** A person's answer to a card's decision, for the facts they saw. */
 export const DecisionAnswerInput = Schema.Struct({
   goalInstanceId: Schema.String,
@@ -171,6 +186,12 @@ const WorktreeRejected = appRefusal(422, ["worktree_rejected"]);
 
 /** The external agent is not configured, trusted and running for the project. */
 const AgentUnavailable = appRefusal(409, ["external_agent_unavailable"]);
+
+/** No message of the conversation has the id the fork was asked to go through. */
+const ForkPointMissing = appRefusal(404, ["fork_point_missing"]);
+
+/** An external agent answers the conversation and keeps its history; it cannot be forked here. */
+const ExternalAgentConversation = appRefusal(409, ["external_agent_conversation"]);
 
 /**
  * A decision answer refused with its reason: the request is unknown or another card's (404), the
@@ -394,6 +415,13 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
         ProviderUnavailable,
         ModelListFailed,
       ],
+    }),
+    /** Copies the conversation through a message into a new one in the same project. */
+    HttpApiEndpoint.post("fork", "/api/sessions/:session/fork", {
+      params: session,
+      payload: ForkSession,
+      success: Session.pipe(HttpApiSchema.status(201)),
+      error: [UnknownSession, ForkPointMissing, ExternalAgentConversation, WorktreeRejected],
     }),
     /** The board's cards waiting for a person's decision. */
     HttpApiEndpoint.get("decisions", "/api/sessions/:session/decisions", {

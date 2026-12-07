@@ -117,6 +117,12 @@ export interface EvidencePage {
   readonly length: number;
 }
 
+/**
+ * A session, or a conversation it was forked from, with the last node seq of it that the session
+ * carries.
+ */
+const LineagePart = Schema.Struct({ session_id: Schema.String, through_seq: Schema.Finite });
+
 /** A user message as memory recorded it. */
 export interface RecordedUserMessage {
   readonly id: string;
@@ -217,17 +223,33 @@ const make = Effect.gen(function* () {
     Result: NodeRow,
     execute: (id) => sql`SELECT * FROM nodes WHERE id = ${id}`,
   });
+  // A session forked from another carries the source's nodes up to where it was forked
+  // (`session_forks`), and those of the source's own source up to there, and so on. Every node a
+  // fork records comes after the nodes it carries, so its lineage is newest first, part by part.
+  const lineageOf = SqlSchema.findAll({
+    Request: Schema.String,
+    Result: LineagePart,
+    execute: (sessionId) => sql`
+      WITH RECURSIVE lineage(session_id, through_seq, depth) AS (
+        SELECT ${sessionId}, ${Number.MAX_SAFE_INTEGER}, 0
+        UNION ALL
+        SELECT f.source_session_id, min(l.through_seq, f.through_seq), l.depth + 1
+        FROM session_forks f JOIN lineage l ON f.session_id = l.session_id)
+      SELECT session_id, through_seq FROM lineage ORDER BY depth`,
+  });
   const latestOf = SqlSchema.findOneOption({
-    Request: Schema.Struct({ sessionId: Schema.String, kind: NodeKind }),
+    Request: Schema.Struct({ part: LineagePart, kind: NodeKind }),
     Result: NodeRow,
-    execute: ({ sessionId, kind }) => sql`SELECT * FROM nodes
-      WHERE session_id = ${sessionId} AND kind = ${kind} ORDER BY seq DESC LIMIT 1`,
+    execute: ({ part, kind }) => sql`SELECT * FROM nodes
+      WHERE session_id = ${part.session_id} AND kind = ${kind} AND seq <= ${part.through_seq}
+      ORDER BY seq DESC LIMIT 1`,
   });
   const recentOf = SqlSchema.findAll({
-    Request: Schema.Struct({ sessionId: Schema.String, kind: NodeKind, limit: Schema.Finite }),
+    Request: Schema.Struct({ part: LineagePart, kind: NodeKind, limit: Schema.Finite }),
     Result: NodeRow,
-    execute: ({ sessionId, kind, limit }) => sql`SELECT * FROM nodes
-      WHERE session_id = ${sessionId} AND kind = ${kind} ORDER BY seq DESC LIMIT ${limit}`,
+    execute: ({ part, kind, limit }) => sql`SELECT * FROM nodes
+      WHERE session_id = ${part.session_id} AND kind = ${kind} AND seq <= ${part.through_seq}
+      ORDER BY seq DESC LIMIT ${limit}`,
   });
   const toolNodeOf = SqlSchema.findOneOption({
     Request: Schema.Struct({
@@ -285,12 +307,12 @@ const make = Effect.gen(function* () {
   // Every result of the session, read from its tool call index (the range condition keeps the
   // planner on it) instead of binding one value per call: a long conversation asks for thousands.
   const sessionResults = SqlSchema.findAll({
-    Request: Schema.String,
+    Request: LineagePart,
     Result: Schema.Struct({ tool_call_id: Schema.String, id: Schema.String }),
-    execute: (sessionId) => sql`
+    execute: (part) => sql`
       SELECT json_extract(detail, '$.toolCallId') AS tool_call_id, id FROM nodes
-      WHERE session_id = ${sessionId} AND kind = 'tool_result'
-        AND json_extract(detail, '$.toolCallId') > ''
+      WHERE session_id = ${part.session_id} AND kind = 'tool_result'
+        AND json_extract(detail, '$.toolCallId') > '' AND seq <= ${part.through_seq}
       ORDER BY seq DESC`,
   });
   const textsOf = SqlSchema.findAll({
@@ -298,15 +320,30 @@ const make = Effect.gen(function* () {
     Result: Schema.Struct({ id: Schema.String, text: Schema.String }),
     execute: (ids) => sql`SELECT id, text FROM nodes WHERE id IN ${sql.in(ids)}`,
   });
+  const lineageTextsOf = SqlSchema.findAll({
+    Request: Schema.Struct({ sessionId: Schema.String, ids: Schema.Array(Schema.String) }),
+    Result: Schema.Struct({ id: Schema.String, text: Schema.String }),
+    execute: ({ sessionId, ids }) => sql`
+      WITH RECURSIVE lineage(session_id, through_seq) AS (
+        SELECT ${sessionId}, ${Number.MAX_SAFE_INTEGER}
+        UNION ALL
+        SELECT f.source_session_id, min(l.through_seq, f.through_seq)
+        FROM session_forks f JOIN lineage l ON f.session_id = l.session_id)
+      SELECT n.id, n.text FROM nodes n
+      JOIN lineage l ON l.session_id = n.session_id AND n.seq <= l.through_seq
+      WHERE n.id IN ${sql.in(ids)}`,
+  });
   const changeAuthority = sql.literal(changeAuthoritySql("s", "n"));
   const userMessagesOf = SqlSchema.findAll({
-    Request: Schema.String,
+    Request: LineagePart,
     Result: Schema.Struct({ id: Schema.String, text: Schema.String, changed_later: Schema.Finite }),
-    execute: (sessionId) => sql`
+    execute: (part) => sql`
       SELECT n.id, n.text, EXISTS (SELECT 1 FROM edges e JOIN nodes s ON s.id = e.from_id
         WHERE e.to_id = n.id AND e.kind IN ('corrects', 'retracts') AND ${changeAuthority}
       ) AS changed_later
-      FROM nodes n WHERE n.session_id = ${sessionId} AND n.kind = 'user' ORDER BY n.seq`,
+      FROM nodes n WHERE n.session_id = ${part.session_id} AND n.kind = 'user'
+        AND n.seq <= ${part.through_seq}
+      ORDER BY n.seq`,
   });
   const idOf = Option.map((row: typeof IdRow.Type) => row.id);
   /** Rows keyed by `key`; a later row replaces an earlier one with the same key. */
@@ -406,15 +443,27 @@ const make = Effect.gen(function* () {
 
     get: (id: string) => one(id).pipe(found, stored),
 
-    /** The most recent node of a kind in a session, e.g. the user turn a continued run answers. */
+    /**
+     * The most recent node of a kind in a session, e.g. the user turn a continued run answers. A
+     * forked session's lineage counts as its own: these read what its copied messages recorded.
+     */
     latestOfKind: (sessionId: string, kind: NodeKind) =>
-      latestOf({ sessionId, kind }).pipe(found, stored),
+      lineageOf(sessionId).pipe(
+        Effect.flatMap((parts) => Effect.forEach(parts, (part) => latestOf({ part, kind }))),
+        Effect.map(EffectArray.getSomes),
+        Effect.map(EffectArray.head),
+        found,
+        stored,
+      ),
 
-    /** The latest `limit` nodes of a kind in a session, oldest first. */
+    /** The latest `limit` nodes of a kind in a session and its lineage, oldest first. */
     recentOfKind: (sessionId: string, kind: NodeKind, limit: number) =>
       stored(
-        recentOf({ sessionId, kind, limit }).pipe(
-          Effect.map((rows) => rows.map(nodeOfRow).reverse()),
+        lineageOf(sessionId).pipe(
+          Effect.flatMap((parts) =>
+            Effect.forEach(parts, (part) => recentOf({ part, kind, limit })),
+          ),
+          Effect.map((rows) => rows.flat().slice(0, limit).map(nodeOfRow).reverse()),
         ),
       ),
 
@@ -434,8 +483,10 @@ const make = Effect.gen(function* () {
         ? Effect.succeed(HashMap.empty<string, string>())
         : stored(
             // Newest first, so the first recorded result is the one each key keeps.
-            sessionResults(sessionId).pipe(
-              Effect.map((rows) => {
+            lineageOf(sessionId).pipe(
+              Effect.flatMap((parts) => Effect.forEach(parts, sessionResults)),
+              Effect.map((parts) => {
+                const rows = parts.flat();
                 const asked = HashSet.fromIterable(toolCallIds);
                 return keyed(
                   rows.filter((row) => HashSet.has(asked, row.tool_call_id)),
@@ -452,6 +503,25 @@ const make = Effect.gen(function* () {
         ? Effect.succeed(HashMap.empty<string, string>())
         : stored(
             textsOf(ids).pipe(
+              Effect.map((rows) =>
+                keyed(
+                  rows,
+                  (row) => row.id,
+                  (row) => row.text,
+                ),
+              ),
+            ),
+          ),
+
+    /**
+     * The text of each of these nodes that the session carries: its own, and those its lineage
+     * recorded up to where it was forked.
+     */
+    carriedTexts: (sessionId: string, ids: readonly string[]) =>
+      ids.length === 0
+        ? Effect.succeed(HashMap.empty<string, string>())
+        : stored(
+            lineageTextsOf({ sessionId, ids }).pipe(
               Effect.map((rows) =>
                 keyed(
                   rows,
@@ -479,16 +549,19 @@ const make = Effect.gen(function* () {
         ),
       ),
 
-    /** The session's user messages, oldest first. */
+    /** The user messages of the session and its lineage, oldest first. */
     userMessages: (sessionId: string) =>
       stored(
-        userMessagesOf(sessionId).pipe(
-          Effect.map((rows) =>
-            rows.map((row): RecordedUserMessage => ({
-              id: row.id,
-              text: row.text,
-              changedLater: row.changed_later === 1,
-            })),
+        lineageOf(sessionId).pipe(
+          Effect.flatMap((parts) => Effect.forEach(parts, userMessagesOf)),
+          Effect.map((parts) =>
+            EffectArray.reverse(parts)
+              .flat()
+              .map((row): RecordedUserMessage => ({
+                id: row.id,
+                text: row.text,
+                changedLater: row.changed_later === 1,
+              })),
           ),
         ),
       ),
