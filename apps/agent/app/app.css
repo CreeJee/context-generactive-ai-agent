@@ -10,6 +10,18 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/* shadcn/tailwind.css's `data-selected` custom variant only matches a literal `data-selected="true"`
+   (Base UI's convention). ui-sdk's tabs part instead emits `data-selected=""`, an empty, boolean-style
+   attribute like its own `data-open`/`data-checked` (which shadcn's variants already accept that way).
+   Redefining the variant here adds the same presence check, so tabs.tsx's `data-selected:` classes
+   apply to the tab ui-sdk actually marks selected (2026-12-08, card s14). */
+@custom-variant data-selected {
+  &:where([data-selected="true"]),
+  &:where([data-selected]:not([data-selected="false"])) {
+    @slot;
+  }
+}
+
 /* A Shiki token in a tool code block; the highlighter's two colors arrive as properties. */
 @utility code-token {
   color: var(--token-light);

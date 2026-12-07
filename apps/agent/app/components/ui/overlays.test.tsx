@@ -84,6 +84,10 @@ const { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } = await impor
 const { HoverCard, HoverCardContent, HoverCardTrigger } = await import("./hover-card");
 const { Collapsible, CollapsibleContent, CollapsibleTrigger } = await import("./collapsible");
 const { Tabs, TabsContent, TabsList, TabsTrigger } = await import("./tabs");
+const { Command, CommandList, CommandItem } = await import("./command");
+const { Field, FieldLabel } = await import("./field");
+const { Label } = await import("./label");
+const { Field: FieldGroupPrimitive } = await import("@ui-sdk/react/field");
 const {
   Dialog,
   DialogContent,
@@ -149,6 +153,30 @@ afterEach(() =>
     }),
   ),
 );
+
+/**
+ * The CSS selector app.css's project `data-selected` custom variant compiles to (see app.css,
+ * 2026-12-08): it must match ui-sdk tabs's empty `data-selected=""` as well as a literal "true",
+ * since jsdom never runs Tailwind and so cannot confirm the compiled stylesheet otherwise.
+ */
+const TABS_SELECTED_SELECTOR =
+  '[data-selected="true"], [data-selected]:not([data-selected="false"])';
+
+/**
+ * The compiled selectors app.css's value-specified `data-*` utilities resolve to, read from a real
+ * `vp build` of this app (2026-12-08, card s14): `data-disabled:` (command.tsx's disabled item,
+ * field.tsx's `data-invalid` base class) and the `group-data-disabled` family (label.tsx's own
+ * unnamed group, field.tsx FieldLabel/FieldTitle's `/field`-named group) all compile without quotes
+ * around `true`/`false`. ui-sdk emits `data-disabled=""`/`data-invalid=""` (empty, not `"true"`), so
+ * each selector below is asserted against a real rendered element, the same way TABS_SELECTED_SELECTOR
+ * is above.
+ */
+const DATA_DISABLED_SELECTOR = "[data-disabled=true], [data-disabled]:not([data-disabled=false])";
+const DATA_INVALID_SELECTOR = "[data-invalid]";
+const GROUP_DATA_DISABLED_DESCENDANT_SELECTOR =
+  ":is(:where(.group):where([data-disabled=true]), :where(.group):where([data-disabled]:not([data-disabled=false]))) *";
+const GROUP_FIELD_DATA_DISABLED_DESCENDANT_SELECTOR =
+  ":is(:where(.group\\/field):where([data-disabled=true]), :where(.group\\/field):where([data-disabled]:not([data-disabled=false]))) *";
 
 /** An open popup renders in the top layer, outside the mount point; a closed part stays inline. */
 const popupIn = (container: HTMLElement, slot: string) =>
@@ -238,21 +266,35 @@ describe("Overlay and transition wrappers on @ui-sdk/react parts (jsdom)", () =>
       // The root carries the orientation the list and trigger classes read through group data.
       expect(container.firstElementChild?.getAttribute("data-orientation")).toBe("vertical");
 
+      const alpha = [...container.querySelectorAll("button")].find(
+        (button) => button.textContent === "알파",
+      );
       const beta = [...container.querySelectorAll("button")].find(
         (button) => button.textContent === "베타",
       );
       expect(beta?.getAttribute("aria-selected")).toBe("false");
       // The unselected panel is not in the page until its tab is selected.
       expect(container.textContent).not.toContain("베타 내용");
+      // Before the press, alpha is the selected one: it must match the app.css selector for
+      // tabs.tsx's `data-selected:` classes, and beta (not yet selected) must not.
+      expect(alpha?.matches(TABS_SELECTED_SELECTOR)).toBe(true);
+      expect(beta?.matches(TABS_SELECTED_SELECTOR)).toBe(false);
 
       yield* press(beta!);
 
       expect(beta?.getAttribute("aria-selected")).toBe("true");
       expect(beta?.getAttribute("data-selected")).not.toBeNull();
       expect(beta?.getAttribute("data-slot")).toBe("tabs-trigger");
+      // ui-sdk marks the selected tab with an empty `data-selected=""`, not Base UI's literal
+      // "true": app.css redefines the `data-selected` variant to match it (2026-12-08). Asserting
+      // against the compiled selector (not just attribute presence) is what catches a selector that
+      // no longer matches ui-sdk's value, which `.not.toBeNull()` alone missed before this fix.
+      expect(beta?.matches(TABS_SELECTED_SELECTOR)).toBe(true);
+      expect(alpha?.matches(TABS_SELECTED_SELECTOR)).toBe(false);
       // The selected panel is the only one in the page, and it is the beta one.
       const betaPanel = container.querySelector('[data-slot="tabs-content"]');
       expect(betaPanel?.getAttribute("data-selected")).not.toBeNull();
+      expect(betaPanel?.matches(TABS_SELECTED_SELECTOR)).toBe(true);
       expect(betaPanel?.textContent).toContain("베타 내용");
     }),
   );
@@ -428,6 +470,103 @@ describe("Overlay and transition wrappers on @ui-sdk/react parts (jsdom)", () =>
         expect(closes).toHaveLength(1);
         expect(closes[0]?.textContent).toContain("Close");
         expect(content?.textContent).toContain("저장");
+      }),
+  );
+
+  it.live(
+    "command: a disabled item matches the fixed data-disabled: selector; an enabled one does not",
+    () =>
+      Effect.gen(function* () {
+        const container = yield* render(
+          <Command>
+            <CommandList>
+              <CommandItem value="a" disabled>
+                A
+              </CommandItem>
+              <CommandItem value="b">B</CommandItem>
+            </CommandList>
+          </Command>,
+        );
+
+        const items = [...container.querySelectorAll('[data-slot="command-item"]')];
+        const disabledItem = items.find((item) => item.textContent === "A");
+        const enabledItem = items.find((item) => item.textContent === "B");
+        // ui-sdk marks a disabled command with an empty `data-disabled=""`, not a literal "true":
+        // command.tsx's class must read as `data-disabled:`, not the old `data-[disabled=true]:`.
+        expect(disabledItem?.getAttribute("data-disabled")).toBe("");
+        expect(disabledItem?.matches(DATA_DISABLED_SELECTOR)).toBe(true);
+        expect(enabledItem?.getAttribute("data-disabled")).toBeNull();
+        expect(enabledItem?.matches(DATA_DISABLED_SELECTOR)).toBe(false);
+      }),
+  );
+
+  it.live(
+    "field: an invalid field matches the fixed data-invalid: selector; a valid one does not",
+    () =>
+      Effect.gen(function* () {
+        const invalid = yield* render(<Field invalid />);
+        const invalidRoot = invalid.querySelector('[data-slot="field"]');
+        expect(invalidRoot?.getAttribute("data-invalid")).toBe("");
+        expect(invalidRoot?.matches(DATA_INVALID_SELECTOR)).toBe(true);
+        yield* unmountAll();
+
+        const valid = yield* render(<Field />);
+        const validRoot = valid.querySelector('[data-slot="field"]');
+        expect(validRoot?.getAttribute("data-invalid")).toBeNull();
+        expect(validRoot?.matches(DATA_INVALID_SELECTOR)).toBe(false);
+      }),
+  );
+
+  it.live(
+    "field: a disabled field's label matches the fixed group-data-disabled/field: selector",
+    () =>
+      Effect.gen(function* () {
+        const disabled = yield* render(
+          <Field disabled>
+            <FieldLabel>라벨</FieldLabel>
+          </Field>,
+        );
+        const disabledRoot = disabled.querySelector('[data-slot="field"]');
+        const disabledLabel = disabled.querySelector('[data-slot="field-label"]');
+        // Field's root keeps the `group/field` class FieldLabel's group-data-disabled/field: reads;
+        // ui-sdk emits the disabled flag as an empty `data-disabled=""`, not a literal "true".
+        expect(disabledRoot?.getAttribute("data-disabled")).toBe("");
+        expect(disabledLabel?.matches(GROUP_FIELD_DATA_DISABLED_DESCENDANT_SELECTOR)).toBe(true);
+        yield* unmountAll();
+
+        const enabled = yield* render(
+          <Field>
+            <FieldLabel>라벨</FieldLabel>
+          </Field>,
+        );
+        const enabledLabel = enabled.querySelector('[data-slot="field-label"]');
+        expect(enabledLabel?.matches(GROUP_FIELD_DATA_DISABLED_DESCENDANT_SELECTOR)).toBe(false);
+      }),
+  );
+
+  it.live(
+    "label: inside a disabled unnamed `group`, it matches the fixed group-data-disabled: selector",
+    () =>
+      Effect.gen(function* () {
+        // label.tsx's group-data-disabled: (no /field name) is generic: any ancestor literally
+        // classed `group` with ui-sdk's empty data-disabled="" should mark the label it contains.
+        // The raw field primitive gives a real disabled, empty-string data-disabled attribute.
+        const disabled = yield* render(
+          <FieldGroupPrimitive className="group" disabled>
+            <Label>라벨</Label>
+          </FieldGroupPrimitive>,
+        );
+        const disabledLabel = disabled.querySelector("label");
+        expect(disabledLabel?.matches(GROUP_DATA_DISABLED_DESCENDANT_SELECTOR)).toBe(true);
+        yield* unmountAll();
+
+        const enabled = yield* render(
+          <FieldGroupPrimitive className="group">
+            <Label>라벨</Label>
+          </FieldGroupPrimitive>,
+        );
+        const enabledLabel = enabled.querySelector("label");
+        expect(enabledLabel?.matches(GROUP_DATA_DISABLED_DESCENDANT_SELECTOR)).toBe(false);
       }),
   );
 });
