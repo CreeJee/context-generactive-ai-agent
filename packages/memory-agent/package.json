@@ -30,6 +30,7 @@
     "./synchronous-path": "./src/runtime/synchronous-path.ts",
     "./storage-lock": "./src/runtime/storage-lock.ts",
     "./host-system": "./src/runtime/host-system.ts",
+    "./open-in-browser": "./src/runtime/open-in-browser.ts",
     "./runtime-resources": {
       "types": "./src/runtime/resources.ts",
       "development": "./src/runtime/resources.ts",

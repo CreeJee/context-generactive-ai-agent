@@ -6,13 +6,13 @@
 
 ## Interface
 
-- `startAcpAgent` — `(options: { stream: AcpStream; api: AppApi })`를 받는 ACP 에이전트 진입점. 내부에서 `makeAcpAgent`를 부르고 `SecretRedactor.layer`를 제공한다. 호출처는 `bin/context-agent-acp.ts`, `apps/agent/server/main.ts`
-- `createAppApi` — 앱 HTTP API 클라이언트를 만드는 dual 함수: `(baseUrl)`, `(baseUrl, fetcher)`, `(fetcher)(baseUrl)`. 반환 값에는 `auth`, `projects`, `createSession`, `forkSession`(`POST /api/sessions/:id/fork`), `setSessionMcpServers`, `sessionState`, `cancel`, `approvals`, `answerApproval`, `request`가 있다. 보드에는 `board`(`GET /api/sessions/:id/board`), `kanban`(`GET /api/sessions/:id/kanban`, 칸반으로 돌 때는 루프 상태·판정 없는 결과·일정까지), `decisions`(`GET /api/sessions/:id/decisions`), `editBoard`(`POST /api/sessions/:id/board`), `boardIntent`(`POST /api/sessions/:id/kanban`), 보드 명령 `startKanban`·`restartKanbanLoop`·`recheckOutcomes`·`setGoalDependencies`·`retargetKanban`(같은 경로의 `KanbanCommand`), `answerDecision`(`POST /api/sessions/:id/decisions/:requestId`), `moveGoal`(`POST /api/projects/:id/kanban`의 `MoveGoal`)을 쓴다
+- `startAcpAgent` — `(options: { stream: AcpStream; api: AppApi; openUrl? })`를 받는 ACP 에이전트 진입점. `openUrl`은 로그인 페이지를 이 컴퓨터의 브라우저로 여는 함수이고, 없으면 `runtime/open-in-browser.ts`의 `openInBrowser`를 쓴다(테스트는 자기 것을 넘긴다). 내부에서 `makeAcpAgent`를 부르고 `SecretRedactor.layer`를 제공한다. 호출처는 `bin/context-agent-acp.ts`, `apps/agent/server/main.ts`
+- `createAppApi` — 앱 HTTP API 클라이언트를 만드는 dual 함수: `(baseUrl)`, `(baseUrl, fetcher)`, `(fetcher)(baseUrl)`. 반환 값에는 `auth`, `subscriptionAccounts`(`GET /api/accounts?provider=…`), `addAccount`·`cancelAccountLogin`(`POST /api/accounts`의 `add`·`cancel`), `projects`, `createSession`, `forkSession`(`POST /api/sessions/:id/fork`), `setSessionMcpServers`, `sessionState`, `cancel`, `approvals`, `answerApproval`, `request`가 있다. 보드에는 `board`(`GET /api/sessions/:id/board`), `kanban`(`GET /api/sessions/:id/kanban`, 칸반으로 돌 때는 루프 상태·판정 없는 결과·일정까지), `decisions`(`GET /api/sessions/:id/decisions`), `editBoard`(`POST /api/sessions/:id/board`), `boardIntent`(`POST /api/sessions/:id/kanban`), 보드 명령 `startKanban`·`restartKanbanLoop`·`recheckOutcomes`·`setGoalDependencies`·`retargetKanban`(같은 경로의 `KanbanCommand`), `answerDecision`(`POST /api/sessions/:id/decisions/:requestId`), `moveGoal`(`POST /api/projects/:id/kanban`의 `MoveGoal`)을 쓴다
 - `AppApi` — `createAppApi`가 반환하는 객체 타입
 - `AppRequestFailed` — `status`, `code`, `message`, `reason`을 가진 `Schema.TaggedError`. 앱이 거절했거나 앱에 닿지 못했음을 나타낸다
 - `AppRequestReason` — `TransportFailed` | `RequestRejected` | `InvalidResponse` TaggedUnion
 - `requestFailure` — `{status, code, reason}`으로 `AppRequestFailed`를 만든다. message는 `${code} (${status})`
-- `AuthSummary` — 앱의 현재 provider 연결 상태 TaggedUnion: `signed-out` | `pending` | `signed-in` | `error`. `GET /api/auth`를 provider 없이 부르면 앱이 지금 쓰는 provider(전역 설정, 없으면 `openai`)로 답한다
+- `AuthSummary` — 앱의 현재 provider와 그 연결 상태 TaggedUnion: `signed-out` | `pending` | `signed-in` | `error`, 모두 `provider`를 가진다. `GET /api/auth`를 provider 없이 부르면 앱이 지금 쓰는 provider(전역 설정, 없으면 `openai`)로 답한다
 - `defaultAppUrl` — 기본 앱 주소 `http://127.0.0.1:5173`. 주석에 따르면 `CONTEXT_AGENT_URL`로 바꿀 수 있다
 - `ProjectSummary` / `SessionSummary` — 앱 응답 타입. 프로젝트는 `{id, root, name}`, 세션은 `{id, projectId}`
 - `toolView` — 도구 이름을 `{title, kind}`로 바꾼다. 표에 없는 `mcp_<server>__<tool>` 이름은 `MCP server · tool`로, 그 밖의 이름은 원래 이름과 kind `other`로 보여 준다
@@ -36,7 +36,9 @@
 ## Invariants
 
 - 브리지는 저장소를 갖지 않는다. DB, 벡터 인덱스, 모델 제공자 연결은 앱 프로세스가 갖는다. 브리지는 앱 HTTP API로만 상태를 다룬다(`app-api.ts` 주석)
-- `session/new`는 세션을 만들기 전에 앱의 현재 provider가 로그인했는지 본다. 아니면 `login_required`로 거절하고 세션을 만들지 않는다
+- `session/new`는 세션을 만들기 전에 앱의 현재 provider가 로그인했는지 본다. 아니면 세션을 만들지 않고 거절한다. 구독 provider(ChatGPT, Claude)면 그 이름을 적은 auth-required(-32000, data `{provider}`)로 거절해 에디터가 로그인을 내놓게 하고, OpenAI 호환 endpoint면 로그인할 것이 없으므로 앱에서 endpoint를 확인하라는 내부 오류로 거절한다. 다른 요청에서 앱이 `login_required`로 거절해도 auth-required로 옮긴다
+- 브리지는 앱이 이 컴퓨터의 loopback 주소(`127.0.0.1`, `localhost`, `isLoopbackApp`)에 있을 때만 `authMethods`로 구독 둘(`openai` "ChatGPT", `anthropic` "Claude", agent 방식)을 알린다. 로그인 페이지는 브리지가 도는 컴퓨터의 브라우저에서 열리고, provider는 앱이 도는 컴퓨터의 localhost로 돌려보내기 때문이다. 다른 컴퓨터의 앱이면 빈 목록을 알리고 `authenticate`를 거절한다
+- `authenticate`(docs/decisions.md "에디터의 로그인을 ACP 브리지가 받는다")는 앱에 그 provider의 계정을 더하는 로그인을 시작하고(`add`, 이름은 `<이름> <계정 수 + 1>`), 앱이 답한 로그인 페이지를 연다. 그 뒤 `loginPollMs`(1초)마다 로그인을 읽어 끝나기를 기다린다. 끝난 로그인이 `completed`면 성공으로, 실패, 취소, 키체인 오류면 그 까닭으로 답한다. `loginWaitMs`(150초) 안에 끝나지 않으면 멈췄다고 답한다. 앱의 로그인은 2분이 지나면 스스로 끝난다. 실패로 끝나면 앱의 로그인을 `cancel`해서 앱이 브라우저를 기다리지 않게 한다. 알리지 않은 방식이면 invalid params로 거절한다
 - `session/new`는 `_meta["context-agent"]`의 제목, 모델, 권한 모드를 대화를 만드는 한 번의 호출로 넘긴다. 앱이 쓸 수 없는 모델이면 대화를 만들지 않고 실패한다
 - `session/new`는 대화를 만든 직후에, `session/load`는 매번(이 브리지가 이미 연 대화여도) 에디터가 넘긴 `mcpServers`를 앱에 넘겨 그 대화에 붙인다(`attachServers`, 2026-12-06 결정). 에디터의 항목에는 열 때마다 바뀌는 짧은 토큰이 들어 있어서, 목록은 매번 통째로 바뀐다. stdio와 HTTP 항목만 넘기고 SSE와 ACP 전송 항목은 뺀다. 넘기지 못하면 실패 이름만 로그에 남기고 대화는 연다
 - 브리지는 `mcpCapabilities`를 알리지 않는다. 그래서 에디터는 stdio 서버만 넘긴다
@@ -81,12 +83,14 @@
 
 ## Side Effects
 
-- 네트워크: `fetch`로 앱 HTTP API를 부른다. 경로는 `GET /api/auth`, `GET /api/projects`, `POST /api/sessions`, `POST /api/sessions/:id/mcp-servers`, `GET /api/sessions/:id`, `GET /api/models?provider=…[&account=…]`, `GET /api/accounts?provider=openai-compatible`, `POST /api/sessions/:id/model`, `GET`/`POST /api/sessions/:id/queue`(대기열; `delivery`는 앱이 답하는 중에 온 prompt면 `wake`, 조종하는 prompt면 `interrupt`), `POST /api/sessions/:id/queue/:message`(읽히지 않은 메시지 거두기, `{"_tag":"remove"}`), `GET`·`POST /api/sessions/:id/board`, `GET`·`POST /api/sessions/:id/kanban`, `GET /api/sessions/:id/decisions`, `POST /api/sessions/:id/decisions/:requestId`, `GET /api/projects/:id/boards`, `POST /api/projects/:id/kanban`(`/board` 명령), `POST /api/sessions/:id/cancel`, `GET /api/sessions/:id/approvals`, `POST /api/sessions/:id/approvals/:approvalId`
+- 네트워크: `fetch`로 앱 HTTP API를 부른다. 경로는 `GET /api/auth`, `GET /api/accounts?provider=openai|anthropic`, `POST /api/accounts`(로그인의 `add`, `cancel`), `GET /api/projects`, `POST /api/sessions`, `POST /api/sessions/:id/mcp-servers`, `GET /api/sessions/:id`, `GET /api/models?provider=…[&account=…]`, `GET /api/accounts?provider=openai-compatible`, `POST /api/sessions/:id/model`, `GET`/`POST /api/sessions/:id/queue`(대기열; `delivery`는 앱이 답하는 중에 온 prompt면 `wake`, 조종하는 prompt면 `interrupt`), `POST /api/sessions/:id/queue/:message`(읽히지 않은 메시지 거두기, `{"_tag":"remove"}`), `GET`·`POST /api/sessions/:id/board`, `GET`·`POST /api/sessions/:id/kanban`, `GET /api/sessions/:id/decisions`, `POST /api/sessions/:id/decisions/:requestId`, `GET /api/projects/:id/boards`, `POST /api/projects/:id/kanban`(`/board` 명령), `POST /api/sessions/:id/cancel`, `GET /api/sessions/:id/approvals`, `POST /api/sessions/:id/approvals/:approvalId`
 - 네트워크: `agent-bridge.ts`는 `FetchHttpClient`, `HttpApiClient`, `ChatApi`를 import해 앱 chat API에 run, resume, 메시지 페이지를 요청한다. 같은 방식으로 `EventsGroup`의 변경 스트림 `GET /api/sessions/:id/events`와 `GET /api/projects/:id/events`를 연 대화마다 열어 둔다
 - ACP 연결: `turn.client.notify(acp.methods.client.session.update, …)`로 에디터에 session update를 보낸다. 에디터에 권한 요청(`RequestPermissionResponse`)도 한다. 그렇다고 알린 에디터에는 prompt 밖에서 따라 읽는 run의 승인도 묻는다. prompt 밖에서 따라 읽는 run의 시작과 끝은 확장 알림 `_context-agent/work`로 보낸다
 - 파일 시스템: 파일을 바꾸는 도구 호출의 대상 파일을 인자가 다 왔을 때, 결과가 왔을 때, 승인을 물을 때 읽는다(`stat`, `readFile`, `Digest`로 sha256). 쓰지는 않는다
 - 승인 요청(`askEditor`)은 제목과 `rawInput` 말고도 `toolCall.content`에 글 블록 하나를 싣는다(`approvalDetail`). 차례로: `run_command`와 `save_code_skill`의 sh 프로그램이면 스크립트 본문, 그 스크립트가 사용자 권한으로 돌며 프로젝트 밖의 파일과 네트워크에도 닿을 수 있다는 안내, 권한 검토가 물은 것이면 "묻는 이유: …". 실을 것이 없으면 `content`를 보내지 않는다
 - 타이머/fiber: prompt 중에는 서브에이전트·외부 에이전트 승인을 1.5초 주기(`relayPollMs`)로 확인한다
+- 타이머/fiber: `authenticate`는 로그인이 끝날 때까지 1초 주기(`loginPollMs`)로 `GET /api/accounts?provider=…`를 읽는다
+- child process: `authenticate`가 로그인 페이지를 이 컴퓨터의 브라우저로 연다(`openInBrowser`, detached)
 - 타이머/fiber: 연 대화마다 변경 스트림을 따라가는 fiber가 하나 있다. 끊기면 5초 뒤 다시 연결하고, 에디터 연결이 닫히면(`disconnected`) 멈춘다
 - 메모리 상태: `Ref<HashMap<string, BridgeSession>>`에 세션 목록을 둔다. turn마다 `args`, `cancelled`, `failure` Ref가 있다
 - 파일 시스템: `FileSystem.FileSystem`(`NodeFileSystem`)으로 에디터 cwd 폴더가 있는지 확인한다(`FolderNotFound` 거절)

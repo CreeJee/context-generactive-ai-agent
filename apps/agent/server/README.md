@@ -12,7 +12,6 @@
 - `serve(options: ServeOptions)` — 노출 범위에 따라 client 정적 파일은 직접 내주고 나머지는 React Router(`#server-build`)로 서빙한다. 호스트 검사와 개발 차단은 Node 콜백에서 먼저 하고, 통과한 요청은 `NodeHttpServer.makeHandler`의 `answer`가 답한다. 응답은 `HttpMiddleware.compression`이 브라우저가 받는 대로 `br`, 그다음 `gzip`으로 압축한다. 스트림(SSE)은 chunk마다 flush한다
 - `answer(clientDirectory, handle)` — client 빌드 파일 또는 React Router의 답. React Router에 넘기는 `Request.signal`은 요청 scope에 묶여, 응답을 다 보내거나 클라이언트가 떠나면 abort된다
 - `ServeOptions` / `Exposure` — 서버 옵션(build, port, exposure, clientDirectory, developmentBuildId?, runtimeInstanceId)과 노출 범위 `{kind:"loopback"} | {kind:"broadcast"}`
-- `openInBrowser(url)` — 시스템 브라우저로 페이지를 연다
 - `launchFolder(argument, cwd, storageRoot, executableFolder)` — 실행 인자와 cwd로 열 프로젝트 폴더를 정한다. 결과는 `LaunchFolder`(folder/none/invalid)이고 dual 함수다
 - `isThisApp(baseUrl)` / `openProject` / `openProjectEffect` / `runLaunchRequest` — 이미 떠 있는 앱을 `/api/projects`로 확인한다. 같은 API로 폴더를 프로젝트로 등록하거나 찾고(`OpenedProject`), FetchHttpClient ManagedRuntime으로 실행한다
 - `acquireStorageLock(storageRoot, port, instanceId)` — `<storage>/backend.lock`으로 저장소 루트당 백엔드 하나를 확보하고 멱등 release 함수를 돌려준다
@@ -61,7 +60,7 @@
 - 네트워크: `http://127.0.0.1:<port>/api/projects`에 GET(3초 timeout)과 POST를 보낸다(FetchHttpClient)
 - 네트워크: HTTP 서버를 listen한다. loopback이 기본이고 `--broadcast`면 모든 인터페이스다. `EADDRINUSE`면 안내 메시지를 출력하고 exit 1이다
 - 프로세스: `process.kill(pid, 0)`로 lock 소유자가 살아 있는지 확인한다. `SIGINT`/`SIGTERM`/`SIGHUP`/`beforeExit` 리스너를 등록·해제하고 `process.exit`(0/1/2)를 호출한다
-- 프로세스: `openInBrowser`로 외부 브라우저를 띄운다(nodePlatform 사용)
+- 프로세스: `memory-agent/open-in-browser`의 `openInBrowser`로 외부 브라우저를 띄운다
 - stdio: `acp` 모드에서 stdin/stdout으로 ndJSON ACP를 주고받는다. dev-backend 모드에서는 stdin이 끝날 때까지 drain한다. 사용자 메시지는 stdout과 stderr로 출력한다
 - 환경 변수: `CONTEXT_AGENT_BUILD_ID`를 읽는다. `process.execPath`, `process.cwd()`, `process.platform`/`arch`, 홈 디렉터리도 읽는다
 - 에이전트 백엔드: `build.entry.module.configureAgentBackend`로 storageRoot·runtimeRoot·buildConfig·release를 설정하고, 종료 때 `disposeAgent`를 호출한다

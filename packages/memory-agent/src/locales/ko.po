@@ -25,6 +25,22 @@ msgstr "{added} 카드를 더했습니다."
 msgid "{attempts}번 시도했지만 끝내지 못했습니다."
 msgstr "{attempts}번 시도했지만 끝내지 못했습니다."
 
+#: src/acp/agent-bridge.ts
+msgid "{name} 로그인이 2분 안에 끝나지 않아 멈췄습니다. 다시 시도해 주십시오."
+msgstr "{name} 로그인이 2분 안에 끝나지 않아 멈췄습니다. 다시 시도해 주십시오."
+
+#: src/acp/agent-bridge.ts
+msgid "{name} 로그인이 취소됐습니다."
+msgstr "{name} 로그인이 취소됐습니다."
+
+#: src/acp/agent-bridge.ts
+msgid "{name}에 로그인하지 못했습니다. 다시 시도해 주십시오."
+msgstr "{name}에 로그인하지 못했습니다. 다시 시도해 주십시오."
+
+#: src/acp/agent-bridge.ts
+msgid "{name}에 로그인해야 합니다. 에디터의 로그인 방법으로 {name}에 로그인하거나 앱에서 로그인해 주십시오."
+msgstr "{name}에 로그인해야 합니다. 에디터의 로그인 방법으로 {name}에 로그인하거나 앱에서 로그인해 주십시오."
+
 #: src/acp/board-command.ts
 msgid "{named} 카드는 에이전트가 일하고 있어 수정 요청을 남겼습니다. 오케스트레이터가 처리합니다."
 msgstr "{named} 카드는 에이전트가 일하고 있어 수정 요청을 남겼습니다. 오케스트레이터가 처리합니다."
@@ -315,6 +331,10 @@ msgid "OS 키체인을 쓸 수 없습니다."
 msgstr "OS 키체인을 쓸 수 없습니다."
 
 #: src/acp/agent-bridge.ts
+msgid "OS 키체인을 쓸 수 없어 {name} 로그인을 시작하지 못했습니다. 키체인을 확인한 뒤 다시 시도해 주십시오."
+msgstr "OS 키체인을 쓸 수 없어 {name} 로그인을 시작하지 못했습니다. 키체인을 확인한 뒤 다시 시도해 주십시오."
+
+#: src/acp/agent-bridge.ts
 msgid "Plan"
 msgstr "Plan"
 
@@ -425,6 +445,10 @@ msgstr "공급자에 연결되어 있지 않습니다."
 msgid "공급자에 연결하지 못했습니다. 네트워크를 확인한 뒤 다시 보내 주십시오."
 msgstr "공급자에 연결하지 못했습니다. 네트워크를 확인한 뒤 다시 보내 주십시오."
 
+#: src/acp/agent-bridge.ts
+msgid "그 제공자의 다른 로그인이 아직 끝나지 않았습니다. 그 로그인을 마치거나 2분 뒤 다시 시도해 주십시오."
+msgstr "그 제공자의 다른 로그인이 아직 끝나지 않았습니다. 그 로그인을 마치거나 2분 뒤 다시 시도해 주십시오."
+
 #: src/acp/board-command.ts
 msgid "그 카드는 이제 보드에 없습니다."
 msgstr "그 카드는 이제 보드에 없습니다."
@@ -445,6 +469,10 @@ msgstr "그래프 정리를 완료하지 못했습니다. 다음 시작 시 다�
 #: src/acp/agent-bridge.ts
 msgid "그런 대화가 없습니다."
 msgstr "그런 대화가 없습니다."
+
+#: src/acp/agent-bridge.ts
+msgid "그런 로그인 방법이 없습니다: {methodId}"
+msgstr "그런 로그인 방법이 없습니다: {methodId}"
 
 #: src/acp/agent-bridge.ts
 msgid "그런 세션이 없습니다. 새로 시작하거나 다시 불러와 주십시오."
@@ -711,6 +739,10 @@ msgstr "브라우저가 잘못된 로그인 응답을 돌려줬습니다. 다시
 msgid "브라우저가 제시간에 이 앱으로 돌아오지 않았습니다. 다시 로그인해 주십시오."
 msgstr "브라우저가 제시간에 이 앱으로 돌아오지 않았습니다. 다시 로그인해 주십시오."
 
+#: src/acp/agent-bridge.ts
+msgid "브라우저에서 {name}에 로그인해 앱에 계정을 더합니다."
+msgstr "브라우저에서 {name}에 로그인해 앱에 계정을 더합니다."
+
 #: src/acp/board-command.ts
 msgid "사람의 판단을 기다리는 카드입니다. 판단에 답하면 옮겨집니다."
 msgstr "사람의 판단을 기다리는 카드입니다. 판단에 답하면 옮겨집니다."
@@ -825,12 +857,12 @@ msgid "앱에서 모델을 선택해 주십시오."
 msgstr "앱에서 모델을 선택해 주십시오."
 
 #: src/acp/agent-bridge.ts
-msgid "앱에서 지금 쓰는 모델 제공자에 로그인해 주십시오."
-msgstr "앱에서 지금 쓰는 모델 제공자에 로그인해 주십시오."
-
-#: src/acp/agent-bridge.ts
 msgid "앱을 자동으로 시작하지 못했습니다. context-generactive-agent 앱을 직접 실행해 주십시오."
 msgstr "앱을 자동으로 시작하지 못했습니다. context-generactive-agent 앱을 직접 실행해 주십시오."
+
+#: src/acp/agent-bridge.ts
+msgid "앱이 지금 쓰는 모델 제공자에 로그인해야 합니다. 에디터의 로그인 방법으로 그 제공자에 로그인하거나 앱에서 로그인해 주십시오."
+msgstr "앱이 지금 쓰는 모델 제공자에 로그인해야 합니다. 에디터의 로그인 방법으로 그 제공자에 로그인하거나 앱에서 로그인해 주십시오."
 
 #: src/runtime/shown-failure.ts
 msgid "에이전트 실행이 실패했습니다. 이 실행은 자동으로 다시 하지 않습니다."
@@ -1108,6 +1140,10 @@ msgstr "준비"
 #: src/acp/board-command.ts
 msgid "준비 완료"
 msgstr "준비 완료"
+
+#: src/acp/agent-bridge.ts
+msgid "지금 쓰는 OpenAI 호환 엔드포인트에 연결할 수 없습니다. 앱에서 엔드포인트를 확인해 주십시오."
+msgstr "지금 쓰는 OpenAI 호환 엔드포인트에 연결할 수 없습니다. 앱에서 엔드포인트를 확인해 주십시오."
 
 #. Decision answer: go ahead now despite the overlap
 #: src/acp/board-command.ts

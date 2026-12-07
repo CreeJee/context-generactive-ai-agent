@@ -123,6 +123,15 @@ const waitUntilStarted = (api: AppApi, timeoutMs = 90_000): Effect.Effect<boolea
     }
   });
 
+/**
+ * Whether the app answers on this machine's loopback address. Only such an app is started by the
+ * bridge, and only its sign-in can come back to the browser the bridge opens here.
+ */
+export const isLoopbackApp = (api: AppApi) => {
+  const { hostname } = new URL(api.baseUrl);
+  return hostname === "127.0.0.1" || hostname === "localhost";
+};
+
 /** Starts the app when nothing answers on its address, or refuses with `app_start_failed`. */
 export const startAppIfNeeded = Effect.fn("AppLaunch.startAppIfNeeded")(function* (options: {
   readonly api: AppApi;
@@ -137,9 +146,7 @@ export const startAppIfNeeded = Effect.fn("AppLaunch.startAppIfNeeded")(function
       message: "app_start_failed (0)",
       reason: AppRequestReason.cases.TransportFailed.make({}),
     });
-  const address = new URL(api.baseUrl);
-  const loopback = address.hostname === "127.0.0.1" || address.hostname === "localhost";
-  const command = loopback ? appCommand(root, address.port || "80") : null;
+  const command = isLoopbackApp(api) ? appCommand(root, new URL(api.baseUrl).port || "80") : null;
   if (!isTruthy(command)) return yield* startFailed();
   yield* spawnApp(command);
   if (!(yield* waitUntilStarted(api))) return yield* startFailed();
