@@ -411,11 +411,10 @@ export function CardPeek({
                     </FieldLabel>
                     <span className="flex flex-wrap items-center gap-2">
                       <Combobox
-                        items={transferTargets}
                         value={transferTo}
-                        itemToStringLabel={(target: TransferTarget) => target.label}
-                        isItemEqualToValue={(item: TransferTarget, value: TransferTarget) =>
-                          item.sessionId === value.sessionId
+                        itemToLabel={(target: TransferTarget) => target.label}
+                        isItemEqualToValue={(itemValue: TransferTarget, value: TransferTarget) =>
+                          itemValue.sessionId === value.sessionId
                         }
                         disabled={disabled || closed || intentPending}
                         onValueChange={setTransferTo}
@@ -439,11 +438,15 @@ export function CardPeek({
                             </Trans>
                           </ComboboxEmpty>
                           <ComboboxList>
-                            {(target: TransferTarget) => (
-                              <ComboboxItem key={target.sessionId} value={target}>
+                            {transferTargets.map((target) => (
+                              <ComboboxItem
+                                key={target.sessionId}
+                                value={target}
+                                label={target.label}
+                              >
                                 <span className="min-w-0 flex-1 truncate">{target.label}</span>
                               </ComboboxItem>
-                            )}
+                            ))}
                           </ComboboxList>
                         </ComboboxContent>
                       </Combobox>

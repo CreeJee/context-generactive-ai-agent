@@ -1,5 +1,15 @@
 import * as React from "react";
-import { Command as CommandPrimitive } from "cmdk";
+import {
+  Command as CommandPrimitive,
+  CommandInput as CommandInputPrimitive,
+  CommandList as CommandListPrimitive,
+  CommandEmpty as CommandEmptyPrimitive,
+  CommandGroup as CommandGroupPrimitive,
+  CommandGroupLabel,
+  CommandSeparator as CommandSeparatorPrimitive,
+  CommandItem as CommandItemPrimitive,
+  CommandShortcut as CommandShortcutPrimitive,
+} from "@ui-sdk/react/command";
 import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "cn";
 
@@ -11,7 +21,7 @@ import {
   DialogTitle,
 } from "~/components/ui/dialog";
 import { InputGroup, InputGroupAddon } from "~/components/ui/input-group";
-import { SearchIcon, CheckIcon } from "lucide-react";
+import { SearchIcon } from "lucide-react";
 
 const commandVariants = cva("flex flex-col", {
   variants: {
@@ -69,15 +79,13 @@ function CommandDialog({
   );
 }
 
-function CommandInput({
-  className,
-  ...props
-}: React.ComponentProps<typeof CommandPrimitive.Input>) {
+function CommandInput({ className, ...props }: React.ComponentProps<typeof CommandInputPrimitive>) {
   return (
     <div data-slot="command-input-wrapper" className="p-1 pb-0">
       <InputGroup className="h-8! bg-input/20 dark:bg-input/30">
-        <CommandPrimitive.Input
+        <CommandInputPrimitive
           data-slot="command-input"
+          aria-label="Search commands..."
           className={cn(
             "w-full text-xs/relaxed outline-hidden disabled:cursor-not-allowed disabled:opacity-50",
             className,
@@ -92,9 +100,9 @@ function CommandInput({
   );
 }
 
-function CommandList({ className, ...props }: React.ComponentProps<typeof CommandPrimitive.List>) {
+function CommandList({ className, ...props }: React.ComponentProps<typeof CommandListPrimitive>) {
   return (
-    <CommandPrimitive.List
+    <CommandListPrimitive
       data-slot="command-list"
       className={cn(
         "no-scrollbar max-h-72 scroll-py-1 overflow-x-hidden overflow-y-auto outline-none",
@@ -105,12 +113,9 @@ function CommandList({ className, ...props }: React.ComponentProps<typeof Comman
   );
 }
 
-function CommandEmpty({
-  className,
-  ...props
-}: React.ComponentProps<typeof CommandPrimitive.Empty>) {
+function CommandEmpty({ className, ...props }: React.ComponentProps<typeof CommandEmptyPrimitive>) {
   return (
-    <CommandPrimitive.Empty
+    <CommandEmptyPrimitive
       data-slot="command-empty"
       className={cn("py-6 text-center text-xs/relaxed", className)}
       {...props}
@@ -119,27 +124,39 @@ function CommandEmpty({
 }
 
 function CommandGroup({
+  heading,
   className,
+  children,
   ...props
-}: React.ComponentProps<typeof CommandPrimitive.Group>) {
+}: React.ComponentProps<typeof CommandGroupPrimitive> & {
+  heading?: React.ReactNode;
+  children?: React.ReactNode;
+}) {
   return (
-    <CommandPrimitive.Group
+    <CommandGroupPrimitive
       data-slot="command-group"
-      className={cn(
-        "overflow-hidden p-1 text-foreground **:[[cmdk-group-heading]]:px-2.5 **:[[cmdk-group-heading]]:py-1.5 **:[[cmdk-group-heading]]:text-xs **:[[cmdk-group-heading]]:font-medium **:[[cmdk-group-heading]]:text-muted-foreground",
-        className,
-      )}
+      className={cn("overflow-hidden p-1 text-foreground", className)}
       {...props}
-    />
+    >
+      {heading !== undefined && (
+        <CommandGroupLabel
+          data-slot="command-group-label"
+          className="px-2.5 py-1.5 text-xs font-medium text-muted-foreground"
+        >
+          {heading}
+        </CommandGroupLabel>
+      )}
+      {children}
+    </CommandGroupPrimitive>
   );
 }
 
 function CommandSeparator({
   className,
   ...props
-}: React.ComponentProps<typeof CommandPrimitive.Separator>) {
+}: React.ComponentProps<typeof CommandSeparatorPrimitive>) {
   return (
-    <CommandPrimitive.Separator
+    <CommandSeparatorPrimitive
       data-slot="command-separator"
       className={cn("-mx-1 my-1 h-px bg-border/50", className)}
       {...props}
@@ -147,32 +164,28 @@ function CommandSeparator({
   );
 }
 
-function CommandItem({
-  className,
-  children,
-  ...props
-}: React.ComponentProps<typeof CommandPrimitive.Item>) {
+function CommandItem({ className, ...props }: React.ComponentProps<typeof CommandItemPrimitive>) {
   return (
-    <CommandPrimitive.Item
+    <CommandItemPrimitive
       data-slot="command-item"
       className={cn(
-        "group/command-item relative flex min-h-7 cursor-default items-center gap-2 rounded-md px-2.5 py-1.5 text-xs/relaxed outline-hidden select-none in-data-[slot=dialog-content]:rounded-md data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50 data-selected:bg-muted data-selected:text-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5 data-selected:*:[svg]:text-foreground",
+        "group/command-item relative flex min-h-7 cursor-default items-center gap-2 rounded-md px-2.5 py-1.5 text-xs/relaxed outline-hidden select-none in-data-[slot=dialog-content]:rounded-md data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50 data-highlighted:bg-muted data-highlighted:text-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-3.5 data-highlighted:*:[svg]:text-foreground",
         className,
       )}
       {...props}
-    >
-      {children}
-      <CheckIcon className="ml-auto opacity-0 group-has-data-[slot=command-shortcut]/command-item:hidden group-data-[checked=true]/command-item:opacity-100" />
-    </CommandPrimitive.Item>
+    />
   );
 }
 
-function CommandShortcut({ className, ...props }: React.ComponentProps<"span">) {
+function CommandShortcut({
+  className,
+  ...props
+}: React.ComponentProps<typeof CommandShortcutPrimitive>) {
   return (
-    <span
+    <CommandShortcutPrimitive
       data-slot="command-shortcut"
       className={cn(
-        "ml-auto text-3xs tracking-widest text-muted-foreground group-data-selected/command-item:text-foreground",
+        "ml-auto text-3xs tracking-widest text-muted-foreground group-data-highlighted/command-item:text-foreground",
         className,
       )}
       {...props}
@@ -191,3 +204,6 @@ export {
   CommandShortcut,
   CommandSeparator,
 };
+
+export { createCommandController } from "@ui-sdk/react/command";
+export type { CommandController } from "@ui-sdk/react/command";

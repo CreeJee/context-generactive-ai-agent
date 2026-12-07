@@ -11,7 +11,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { Command } from "~/components/ui/command";
+import { Command, createCommandController } from "~/components/ui/command";
 import {
   PromptInput,
   PromptInputButton,
@@ -124,6 +124,7 @@ export function ChatComposer({
   controls?: ReactNode;
 }) {
   const { t } = useLingui();
+  const commandController = useRef(createCommandController()).current;
   const [highlight, setHighlight] = useState("");
   const textarea = useRef<HTMLTextAreaElement>(null);
   const filePicker = useRef<HTMLInputElement>(null);
@@ -170,10 +171,10 @@ export function ChatComposer({
 
   return (
     <Command
-      shouldFilter={false}
+      filter={false}
       loop
-      vimBindings={false}
-      onValueChange={setHighlight}
+      onValueChange={(value) => setHighlight(value ?? "")}
+      controller={commandController}
       variant="composer"
     >
       <form
