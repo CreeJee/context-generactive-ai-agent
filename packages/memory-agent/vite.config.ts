@@ -35,6 +35,9 @@ export default defineConfig({
           include: ["tests/**/*.test.ts"],
           exclude: [...defaultExclude, ...engine],
           isolate: false,
+          // `until` waits up to 6 s, and a restart (`env.reopen`) rebuilds the whole agent first;
+          // the default 5 s cut those waits short whenever the machine was busy.
+          testTimeout: 15_000,
         },
       },
       { extends: true, test: { name: "engine", include: engine } },
