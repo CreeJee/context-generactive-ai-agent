@@ -260,7 +260,7 @@ const route = Effect.fnUntraced(function* (
   if (path === "/api/sessions")
     return Response.json(yield* (yield* Sessions).list(url.searchParams.get("project") ?? ""));
   const session =
-    /^\/api\/sessions\/([^/]+)(?:\/(cancel|approvals|model|permission-mode|mcp-servers|compact|fork|queue|board|kanban|decisions)(?:\/([^/]+))?)?$/.exec(
+    /^\/api\/sessions\/([^/]+)(?:\/(cancel|approvals|model|permission-mode|mcp-servers|compact|fork|queue|board|kanban|decisions|subagents)(?:\/([^/]+))?)?$/.exec(
       path,
     );
   if (session === null) return Response.json({ error: "not_found" }, { status: 404 });
@@ -435,6 +435,10 @@ const route = Effect.fnUntraced(function* (
         : yield* answered(chat.queued(sessionId!));
     case "cancel":
       return yield* answered(chat.cancel(sessionId!));
+    case "subagents":
+      return itemId === "status"
+        ? yield* answered(chat.subagentStatuses(sessionId!, undefined))
+        : Response.json({ error: "not_found" }, { status: 404 });
     case "approvals": {
       if (itemId === undefined) return yield* answered(chat.approvals(sessionId!));
       const { approved } = yield* Schema.decodeUnknownEffect(ApprovalRequest)(yield* body);

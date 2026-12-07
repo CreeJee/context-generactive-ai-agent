@@ -39,6 +39,7 @@ import type {
   ToolKind,
 } from "@agentclientprotocol/sdk";
 import { ApprovalRequester } from "../approvals/relayed-state.ts";
+import type { BoardAgentRole, SubagentStatusView } from "../subagents/subagent-state.ts";
 import { Option, Schema } from "effect";
 import {
   ChatApi,
@@ -133,6 +134,15 @@ const changeReconnectMs = 5_000;
 const workNotification = "_context-agent/work";
 
 /**
+ * The ACP extension notification that tells the client which of the conversation's agents are at
+ * work: its Goal's cards, checks and merges, and the subagents its runs started. Each tells the
+ * whole list, `{ sessionId, agents: [{ id, title }] }`, and only when it changed; an empty list
+ * says that none is. A client such as t3code shows them as the conversation's background agents,
+ * and its stop of them reaches the bridge as a `session/cancel` with no prompt open.
+ */
+const agentsNotification = "_context-agent/agents";
+
+/**
  * What a client says at initialize when it answers `session/request_permission` while none of its
  * prompts is open: `clientCapabilities._meta["context-agent"].answersPermissionOutsidePrompt`.
  * Only then does the bridge ask about the approvals a run it relays outside a prompt stops for.
@@ -201,6 +211,8 @@ interface BridgeSession {
   readonly planTold: Ref.Ref<Option.Option<string>>;
   readonly planCardTold: Ref.Ref<Option.Option<string>>;
   readonly titleTold: Ref.Ref<Option.Option<string>>;
+  /** The agents at work as the editor was last told (`agentsNotification`); none at first. */
+  readonly agentsTold: Ref.Ref<string>;
   /**
    * Held while the conversation's state or name is read from the app and told to the editor, so an
    * older read is never told after a newer one.
@@ -208,8 +220,11 @@ interface BridgeSession {
   readonly telling: Semaphore.Semaphore;
 }
 
-/** What the app's change events may say changed of a conversation: its Goal and Plan, or its name. */
-type Change = "goal" | "title";
+/**
+ * What the app's change events may say changed of a conversation: its Goal and Plan, its name, or
+ * which of its agents are at work.
+ */
+type Change = "goal" | "title" | "agents";
 
 /** The part of the app's API the bridge follows for changes: its invalidation streams. */
 class AppEventsApi extends HttpApi.make("app-events").add(EventsGroup) {}
@@ -226,6 +241,16 @@ const namesChange = (topics: ReadonlyArray<string>) =>
       heartbeat: () => false,
     }),
   );
+
+/** The topics of a conversation's own stream that name each thing that may have changed of it. */
+const ownTopics = {
+  goal: ["run-state", "all"],
+  agents: ["subagents", "all"],
+} as const satisfies Partial<Record<Change, ReadonlyArray<string>>>;
+
+/** What a frame of the conversation's own stream says may have changed of it. */
+const ownChanges = (frame: AppEventFrame): ReadonlyArray<Change> =>
+  Arr.filter(["goal", "agents"] as const, (change) => namesChange(ownTopics[change])(frame));
 
 /** Tells the editor that a run relayed outside a prompt began or ended (`workNotification`). */
 const reportWork = (session: BridgeSession, state: "running" | "idle") =>
@@ -864,6 +889,50 @@ const requesterLabel = ApprovalRequester.match({
       }),
     ),
 });
+
+/** What each agent a Goal's board starts does, as the editor's list of agents at work names it. */
+const boardAgentRoles = {
+  card: msg({ message: "카드 작업", comment: "An agent at work on a card of the Goal's board" }),
+  card_verify: msg({
+    message: "카드 검증",
+    comment: "An agent at work checking a card's work",
+  }),
+  outcome_verify: msg({
+    message: "결과 검증",
+    comment: "An agent at work checking whether the Goal meets one of its outcomes",
+  }),
+  goal_verify: msg({
+    message: "Goal 검증",
+    comment: "An agent at work checking the whole Goal branch before it merges",
+  }),
+  goal_merge: msg({
+    message: "Goal 브랜치 충돌 해결",
+    comment: "An agent at work resolving conflicts between the Goal branch and the user's",
+  }),
+} satisfies Record<BoardAgentRole, MessageDescriptor>;
+
+/**
+ * How the editor's list of agents at work names one: a board agent by its role and the title of
+ * its card when it has one, any other agent as an approval it asks for names it.
+ */
+const agentAtWorkTitle = (agent: SubagentStatusView) =>
+  Option.match(Option.fromNullishOr(agent.board), {
+    onNone: () =>
+      requesterLabel(
+        ApprovalRequester.cases.subagent.make({ subagentId: agent.id, name: agent.name }),
+      ),
+    onSome: ({ role, cardTitle }) => {
+      const work = i18n._(boardAgentRoles[role]);
+      return isTruthy(cardTitle)
+        ? i18n._(
+            msg({
+              message: msg`${{ work }}: ${{ cardTitle }}`,
+              comment: "An agent at work on a card: what it does, then the card's title",
+            }),
+          )
+        : work;
+    },
+  });
 
 const cut = (text: string) =>
   text.length > maxToolOutput ? `${text.slice(0, maxToolOutput)}\n…` : text;
@@ -1636,6 +1705,20 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
       );
     });
 
+  /** Tells the editor which of the conversation's agents are at work, when that changed. */
+  const reportAgents = (session: BridgeSession) =>
+    Effect.gen(function* () {
+      const agents = (yield* api.subagentStatuses(session.id))
+        .filter((agent) => agent.status === "running")
+        .map((agent) => ({ id: agent.id, title: agentAtWorkTitle(agent) }));
+      const now = stringifyJson(agents);
+      const changed = yield* Ref.modify(session.agentsTold, (last) => [last !== now, now]);
+      if (!changed) return;
+      yield* Effect.sync(
+        () => void session.client.notify(agentsNotification, { sessionId: session.id, agents }),
+      );
+    });
+
   /** Reads what may have changed of the conversation from the app and tells the editor of it. */
   const tellChanges = (session: BridgeSession, changed: ReadonlyArray<Change>) =>
     session.telling.withPermit(
@@ -1646,29 +1729,35 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
             Effect.succeed(Arr.contains(changed, "goal")),
           ),
           Effect.when(reportTitle(session), Effect.succeed(Arr.contains(changed, "title"))),
+          Effect.when(reportAgents(session), Effect.succeed(Arr.contains(changed, "agents"))),
         ],
         { discard: true },
       ),
     );
 
   /**
-   * Follows the app's change events of an open conversation, so a Goal, Plan or name changed in
-   * the app or by its board reaches the editor when it changes, not when a prompt next ends. The
-   * conversation's own stream names its Goal and Plan (`run-state`); its project's stream names
-   * its name (`sessions`). A burst of events is read once. Both streams are opened again after a
-   * short wait when either ends, fails or falls silent, until the editor's connection closes.
+   * Follows the app's change events of an open conversation, so a Goal, Plan, name or agent at work
+   * changed in the app or by its board reaches the editor when it changes, not when a prompt next
+   * ends. The conversation's own stream names its Goal and Plan (`run-state`) and its agents
+   * (`subagents`); its project's stream names its name (`sessions`). A burst of events is read
+   * once. Both streams are opened again after a short wait when either ends, fails or falls silent,
+   * until the editor's connection closes.
    */
   const followChanges = (session: BridgeSession) => {
-    const changes = <E, R>(
-      frames: Stream.Stream<AppEventFrame, E, R>,
-      topics: ReadonlyArray<string>,
-    ) => frames.pipe(Stream.timeout(changeSilenceMs), Stream.filter(namesChange(topics)));
     const following = Effect.gen(function* () {
       const own = yield* events.session({ params: { session: session.id } });
       const project = yield* events.project({ params: { project: session.project.id } });
+      // Agents set to work while no stream was open, such as before the editor opened the session.
+      yield* tellChanges(session, ["agents"]).pipe(
+        Effect.catch(logFailure("ACP change report failed")),
+      );
       yield* Stream.merge(
-        Stream.as(changes(own, ["run-state", "all"]), "goal" as const),
-        Stream.as(changes(project, ["sessions", "all"]), "title" as const),
+        own.pipe(Stream.timeout(changeSilenceMs), Stream.map(ownChanges), Stream.flattenIterable),
+        project.pipe(
+          Stream.timeout(changeSilenceMs),
+          Stream.filter(namesChange(["sessions", "all"])),
+          Stream.as("title" as const),
+        ),
         { haltStrategy: "either" },
       ).pipe(
         Stream.groupedWithin(changeBatch, changeWindowMs),
@@ -1778,6 +1867,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
       planTold: yield* Ref.make(Option.none<string>()),
       planCardTold: yield* Ref.make(Option.none<string>()),
       titleTold: yield* Ref.make(Option.none<string>()),
+      agentsTold: yield* Ref.make(stringifyJson([])),
       telling: yield* Semaphore.make(1),
     };
     // What ran before the session was opened is history, which `session/load` replays itself.
@@ -2319,7 +2409,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
             Effect.ensuring(withdrawUnread(session, unread)),
             // A prompt can write, pause or finish the Goal; the editor hears before it ends.
             Effect.ensuring(
-              tellChanges(session, ["goal", "title"]).pipe(
+              tellChanges(session, ["goal", "title", "agents"]).pipe(
                 Effect.catch(logFailure("ACP goal report failed")),
               ),
             ),
@@ -2389,7 +2479,17 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
           const session = Option.getOrUndefined(yield* sessionOf(ctx.params.sessionId));
           if (!isTruthy(session)) return;
           const turn = Option.getOrUndefined(yield* Ref.get(session.turn));
-          if (!isTruthy(turn)) return;
+          // With no prompt open, the editor stops the agents at work (`agentsNotification`); the
+          // app stops them, and pauses the Goal's board, as its own stop of the chat does.
+          if (!isTruthy(turn))
+            return yield* api.cancel(session.id).pipe(
+              Effect.asVoid,
+              Effect.catchTag("AppRequestFailed", (failure) =>
+                failure.code === "no_running_run"
+                  ? Effect.void
+                  : logFailure("ACP stop of the agents at work failed")(failure),
+              ),
+            );
           yield* Ref.set(turn.cancelled, true);
           // The app's cancel stops the run for good; closing the stream alone would not (R10).
           yield* api.cancel(session.id).pipe(

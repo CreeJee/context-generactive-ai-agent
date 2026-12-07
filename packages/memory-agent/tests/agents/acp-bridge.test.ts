@@ -27,8 +27,9 @@ import { fakeServer, lines } from "../support/fake-mcp.ts";
 import { selectTestModel, turnGate } from "../support/provider.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 import { DecisionKind, DecisionOccasion, HumanDecisions } from "../../src/kanban/human-decision.ts";
-import { git } from "../../src/testing/kanban.ts";
 import { BoardAuthor } from "../../src/workflow/card.ts";
+import { CardAgent } from "../../src/kanban/card-agent.ts";
+import { card, git, goalInput } from "../../src/testing/kanban.ts";
 import { Workflows } from "../../src/workflow/workflow.ts";
 import { appFetch } from "./app-fetch.ts";
 import { current, freshProject, goalWithCards, idleKanbanBoard, sdk, until } from "./agent-env.ts";
@@ -51,6 +52,13 @@ const WorkReport = Schema.Struct({
   state: Schema.Literals(["running", "idle"]),
 });
 const decodeWork = Schema.decodeUnknownOption(WorkReport);
+
+/** The bridge's report of which of the conversation's agents are at work. */
+const AgentsReport = Schema.Struct({
+  sessionId: Schema.String,
+  agents: Schema.Array(Schema.Struct({ id: Schema.String, title: Schema.String })),
+});
+const decodeAgents = Schema.decodeUnknownOption(AgentsReport);
 
 /** The bridge's naming of a prompt's message, which the editor may fork a conversation through. */
 const decodeMessageId = Schema.decodeUnknownOption(
@@ -81,6 +89,7 @@ const editor = Effect.fnUntraced(function* (
   const streams = linkedStreams();
   const updates: SessionNotification[] = [];
   const work: Array<typeof WorkReport.Type> = [];
+  const agentsAtWork: Array<typeof AgentsReport.Type> = [];
   const permissions: string[] = [];
   /** The text an approval request showed beside its title, one list a request. */
   const asked: string[][] = [];
@@ -95,6 +104,9 @@ const editor = Effect.fnUntraced(function* (
           })
           .onNotification("_context-agent/work", decodeWork, (ctx) => {
             work.push(...Option.toArray(ctx.params));
+          })
+          .onNotification("_context-agent/agents", decodeAgents, (ctx) => {
+            agentsAtWork.push(...Option.toArray(ctx.params));
           })
           .onRequest(acp.methods.client.session.requestPermission, (ctx) => {
             permissions.push(ctx.params.toolCall.title ?? "");
@@ -147,6 +159,8 @@ const editor = Effect.fnUntraced(function* (
     updates,
     /** The bridge's reports of runs it relays outside a prompt, in order. */
     work,
+    /** The bridge's reports of the agents at work, in order. */
+    agentsAtWork,
     permissions,
     asked,
     text,
@@ -1855,3 +1869,70 @@ testAgent({ testProvider: { delayedTurnGate: heldTurn.waitFor } })("ACP live cha
       }),
   );
 });
+
+/** Held model turns of the agents at work block wait here until the test lets them go. */
+const workingTurn = turnGate();
+
+testAgent({ testProvider: { delayedTurnGate: workingTurn.waitFor } })(
+  "ACP agents at work",
+  (it) => {
+    it.effect(
+      "the editor hears the agents at work, and its stop with no prompt open is the app's stop",
+      () =>
+        Effect.gen(function* () {
+          yield* Effect.addFinalizer(() => Effect.sync(workingTurn.release));
+          const { agent, agentsAtWork, newSession } = yield* editor();
+          const sessionId = yield* newSession;
+          const { project } = yield* TestEnv;
+          const workflows = yield* current(Workflows);
+          yield* workflows.move(sessionId, "goal");
+          yield* workflows.updateGoal(sessionId, goalInput);
+          const step = { ...card("c1"), description: "slow work" };
+          yield* workflows.updatePlan(sessionId, {
+            summary: "Cards",
+            steps: [step],
+            risks: [],
+            openQuestions: [],
+            status: "ready",
+          });
+          const goalInstanceId = (yield* workflows.goalInstanceId(sessionId))!;
+          yield* idleKanbanBoard({ goalInstanceId, projectRoot: project.root });
+          // The card's turn waits, so its agent stays at work until the test lets it go.
+          yield* Effect.forkChild(
+            Effect.flatMap(current(CardAgent), (cards) =>
+              cards.run({
+                sessionId,
+                projectId: project.id,
+                goalInstanceId,
+                card: { ...step, status: "ready", evidence: [] },
+                attemptNo: 1,
+                worktree: { toolRoot: project.root, deniedRoots: [] },
+                continuation: false,
+                previousRun: Option.none(),
+                notes: [],
+                generation: 1,
+                register: () => Effect.void,
+              }),
+            ),
+          );
+          const atWork = () => agentsAtWork.at(-1)?.agents ?? [];
+          yield* until(() => atWork().length > 0, "the card's agent in the editor");
+          expect(agentsAtWork.at(-1)).toEqual({
+            sessionId,
+            agents: [{ id: expect.any(String), title: "카드 작업: Card c1" }],
+          });
+          // With no prompt open the stop reaches the app's own stop, which pauses the Goal's board.
+          yield* sdk(() => agent.notify(acp.methods.agent.session.cancel, { sessionId }));
+          yield* until(
+            Effect.map(workflows.get(sessionId), ({ goal }) => goal?.status === "paused"),
+            "the Goal paused by the editor's stop",
+          );
+          yield* Effect.sync(workingTurn.release);
+          yield* until(() => atWork().length === 0, "no agent at work in the editor");
+          // Told once each time the list changed, not again for each event.
+          expect(agentsAtWork.map(({ agents }) => agents.length)).toEqual([1, 0]);
+        }),
+      20_000,
+    );
+  },
+);
