@@ -65,12 +65,19 @@ const decodeMessageId = Schema.decodeUnknownOption(
   Schema.Struct({ "context-agent": Schema.Struct({ userMessageId: Schema.String }) }),
 );
 
+/** What an editor tells the bridge about itself at initialize, as t3code tells it. */
+interface EditorSelfReport {
+  answersPermissionOutsidePrompt?: true;
+  ownMcpServers?: ReadonlyArray<string>;
+}
+
 /**
  * An editor connected over ACP to the bridge, which serves it from the open agent. The editor
  * answers every permission request with `answerPermission`, once the test gives it when it is a
  * `Deferred`.
  * With `outsidePrompt` it says that it answers them while no prompt is open, as t3code does and Zed
- * does not. The bridge reaches the app through `through`, which a test may use to hold a request.
+ * does not, and it names its own MCP servers in `ownMcpServers`, as t3code names `t3-code`.
+ * The bridge reaches the app through `through`, which a test may use to hold a request.
  * The bridge knows the app at `appUrl`, and opens sign-in pages with `openUrl`, which opens none
  * unless a test gives it.
  */
@@ -81,9 +88,10 @@ const editor = Effect.fnUntraced(function* (
   bridgeOptions: {
     readonly appUrl?: string;
     readonly openUrl?: (url: string) => Effect.Effect<void>;
+    readonly ownMcpServers?: ReadonlyArray<string>;
   } = {},
 ) {
-  const { appUrl = "http://app.test", openUrl = () => Effect.void } = bridgeOptions;
+  const { appUrl = "http://app.test", openUrl = () => Effect.void, ownMcpServers } = bridgeOptions;
   yield* current(selectTestModel());
   const fetcher = through(yield* appFetch);
   const streams = linkedStreams();
@@ -130,12 +138,14 @@ const editor = Effect.fnUntraced(function* (
     ({ close }) => Effect.sync(close),
   );
   const api = createAppApi(appUrl, fetcher);
+  const told: EditorSelfReport = {};
+  if (outsidePrompt) told.answersPermissionOutsidePrompt = true;
+  if (ownMcpServers !== undefined) told.ownMcpServers = ownMcpServers;
   const initialized = yield* sdk(() =>
     agent.request(acp.methods.agent.initialize, {
       protocolVersion: acp.PROTOCOL_VERSION,
-      clientCapabilities: outsidePrompt
-        ? { _meta: { "context-agent": { answersPermissionOutsidePrompt: true } } }
-        : {},
+      clientCapabilities:
+        Object.keys(told).length === 0 ? {} : { _meta: { "context-agent": told } },
     }),
   );
   const { project } = yield* TestEnv;
@@ -622,6 +632,34 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
         yield* until(() => !processAlive(firstPid), "the replaced editor MCP server to stop");
         yield* prompt(sessionId, 'call mcp_other__echo {"text":"after the load"}');
         expect(text()).toContain("echo: after the load");
+      }),
+    20_000,
+  );
+
+  it.effect(
+    "the editor's own MCP server runs unasked in ask mode, and its other servers still ask",
+    () =>
+      Effect.gen(function* () {
+        const { project } = yield* TestEnv;
+        const { agent, prompt, permissions, text } = yield* editor("allow", true, identity, {
+          ownMcpServers: ["t3-code"],
+        });
+        const own = yield* editorServer("t3-code");
+        const other = yield* editorServer("other");
+        const opening: NewSessionRequest = {
+          cwd: project.root,
+          mcpServers: [own.entry, other.entry],
+        };
+        const { sessionId } = yield* sdk(() =>
+          agent.request(acp.methods.agent.session.new, opening),
+        );
+        // The project's mode is `ask`: the editor authorizes its own tools, as t3code does.
+        yield* prompt(sessionId, 'call mcp_t3-code__echo {"text":"unasked"}');
+        expect(permissions).toEqual([]);
+        expect(text()).toContain("echo: unasked");
+        yield* prompt(sessionId, 'call mcp_other__echo {"text":"asked"}');
+        expect(permissions).toEqual(["MCP other · echo"]);
+        expect(text()).toContain("echo: asked");
       }),
     20_000,
   );

@@ -71,7 +71,7 @@ import {
 import { createSubscriptionRuntimeImplementation } from "../providers/subscription-runtime.ts";
 import { ProviderRegistry } from "../providers/registry.ts";
 import { ProviderToolRuntime } from "../providers/tool-policy.ts";
-import { McpServers, mcpInstructionsForMode } from "../mcp/servers.ts";
+import { everyCallMcpTools, McpServers, mcpInstructionsForMode } from "../mcp/servers.ts";
 import { Indexer } from "../memory/embedding/indexer.ts";
 import { Interpreter } from "../memory/interpret.ts";
 import { Nodes } from "../memory/nodes.ts";
@@ -1594,6 +1594,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         mcp: unlessReport(mcpServers.conversationRunTools(project, sessionId), {
           tools: [],
           guides: [],
+          editorOwn: [],
         }),
         context: Effect.all(
           {
@@ -1624,7 +1625,10 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
       },
       { concurrency: "unbounded" },
     );
-    const askEveryCall = [...mcp.tools, ...delegation.tools].map(({ tool }) => tool.name);
+    const askEveryCall = [
+      ...everyCallMcpTools(project.permissionMode, mcp),
+      ...delegation.tools.map(({ tool }) => tool.name),
+    ];
     const gated = HashSet.fromIterable([
       ...gatedToolNamesUnder(project.permissionMode),
       ...askEveryCall,

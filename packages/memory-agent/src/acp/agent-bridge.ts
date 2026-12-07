@@ -154,6 +154,16 @@ const PermissionOutsidePrompt = Schema.Struct({
 const decodePermissionOutsidePrompt = Schema.decodeUnknownOption(PermissionOutsidePrompt);
 
 /**
+ * The names of the editor's own MCP servers among those it passes, which a client such as t3code
+ * gives at initialize: `clientCapabilities._meta["context-agent"].ownMcpServers`. The editor
+ * authorizes their tools, so the app asks about them only in `supervised` mode.
+ */
+const OwnMcpServers = Schema.Struct({
+  "context-agent": Schema.Struct({ ownMcpServers: Schema.Array(Schema.String) }),
+});
+const decodeOwnMcpServers = Schema.decodeUnknownOption(OwnMcpServers);
+
+/**
  * A tool call the model is still writing: its tool, and the arguments streamed so far. A call that
  * changes a file also keeps the file as read once its arguments were complete.
  */
@@ -656,18 +666,22 @@ const decodeStdioServer = Schema.decodeUnknownOption(
 
 /**
  * The MCP servers of an ACP request as the app attaches them: stdio and HTTP ones. The bridge
- * advertises neither SSE nor ACP-transport servers, so an entry of those kinds is left out.
+ * advertises neither SSE nor ACP-transport servers, so an entry of those kinds is left out. A
+ * server named in `own` is the editor's own (`EditorMcpServer.own`).
  */
-const attachableServers = (servers: ReadonlyArray<McpServer>): ReadonlyArray<EditorMcpServer> =>
+const attachableServers = (
+  servers: ReadonlyArray<McpServer>,
+  own: ReadonlyArray<string>,
+): ReadonlyArray<EditorMcpServer> =>
   servers.flatMap((server) =>
     Option.toArray(
       Option.orElse(
         Option.map(decodeHttpServer(server), ({ name, url, headers }): EditorMcpServer =>
-          EditorMcpServer.cases.http.make({ name, url, headers }),
+          EditorMcpServer.cases.http.make({ name, url, headers, own: own.includes(name) }),
         ),
         () =>
           Option.map(decodeStdioServer(server), ({ name, command, args, env }): EditorMcpServer =>
-            EditorMcpServer.cases.stdio.make({ name, command, args, env }),
+            EditorMcpServer.cases.stdio.make({ name, command, args, env, own: own.includes(name) }),
           ),
       ),
     ),
@@ -974,6 +988,8 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
   const editorError = toEditorError(redactor);
   /** Whether the editor said at initialize that it answers approvals outside a prompt. */
   const asksOutsidePrompt = yield* Ref.make(false);
+  /** The editor's own MCP servers it named at initialize (`OwnMcpServers`). */
+  const ownMcpServers = yield* Ref.make<ReadonlyArray<string>>([]);
   const sessions = yield* Ref.make(HashMap.empty<string, BridgeSession>());
   const sessionOf = (sessionId: string) => Effect.map(Ref.get(sessions), HashMap.get(sessionId));
 
@@ -1891,12 +1907,12 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
    * failure is logged by its code only and leaves the conversation without the editor's tools.
    */
   const attachServers = (sessionId: string, servers: ReadonlyArray<McpServer>) =>
-    api
-      .setSessionMcpServers(sessionId, attachableServers(servers))
-      .pipe(
-        Effect.asVoid,
-        Effect.catchTag("AppRequestFailed", logFailure("ACP MCP servers not attached")),
-      );
+    Effect.flatMap(Ref.get(ownMcpServers), (own) =>
+      api.setSessionMcpServers(sessionId, attachableServers(servers, own)),
+    ).pipe(
+      Effect.asVoid,
+      Effect.catchTag("AppRequestFailed", logFailure("ACP MCP servers not attached")),
+    );
 
   /** The editor's folder as a real path, or why there is none. */
   const folderRoot = Effect.fn("AcpAgent.folderRoot")(function* (cwd: string) {
@@ -2098,6 +2114,15 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
           asksOutsidePrompt,
           Option.isSome(decodePermissionOutsidePrompt(ctx.params.clientCapabilities?._meta)),
         ).pipe(
+          Effect.andThen(
+            Ref.set(
+              ownMcpServers,
+              Option.match(decodeOwnMcpServers(ctx.params.clientCapabilities?._meta), {
+                onNone: () => [],
+                onSome: (meta) => meta["context-agent"].ownMcpServers,
+              }),
+            ),
+          ),
           // The app's release when it answers at once; an editor may start the bridge before the app.
           Effect.andThen(api.version),
           Effect.map(({ release }) => release),
