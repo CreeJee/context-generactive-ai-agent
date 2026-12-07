@@ -16,6 +16,7 @@ import { AppEvents } from "../../src/events/app-events.ts";
 import { RunStore } from "../../src/loop/store.ts";
 import { McpServers } from "../../src/mcp/servers.ts";
 import { Nodes } from "../../src/memory/nodes.ts";
+import type { AccountLoginState } from "../../src/oauth/contracts.ts";
 import type { PermissionMode } from "../../src/projects/contracts.ts";
 import { Projects } from "../../src/projects/projects.ts";
 import type { ModelSelection } from "../../src/providers/contracts.ts";
@@ -62,12 +63,19 @@ const decodeMessageId = Schema.decodeUnknownOption(
  * `Deferred`.
  * With `outsidePrompt` it says that it answers them while no prompt is open, as t3code does and Zed
  * does not. The bridge reaches the app through `through`, which a test may use to hold a request.
+ * The bridge knows the app at `appUrl`, and opens sign-in pages with `openUrl`, which opens none
+ * unless a test gives it.
  */
 const editor = Effect.fnUntraced(function* (
   answerPermission: "allow" | "reject" | Deferred.Deferred<"allow" | "reject"> = "allow",
   outsidePrompt: boolean = false,
   through: (fetcher: typeof fetch) => typeof fetch = identity,
+  bridgeOptions: {
+    readonly appUrl?: string;
+    readonly openUrl?: (url: string) => Effect.Effect<void>;
+  } = {},
 ) {
+  const { appUrl = "http://app.test", openUrl = () => Effect.void } = bridgeOptions;
   yield* current(selectTestModel());
   const fetcher = through(yield* appFetch);
   const streams = linkedStreams();
@@ -78,10 +86,7 @@ const editor = Effect.fnUntraced(function* (
   const asked: string[][] = [];
   const { agent, close } = yield* Effect.acquireRelease(
     Effect.map(
-      startAcpAgent({
-        stream: streams.agent,
-        api: createAppApi("http://app.test", fetcher),
-      }),
+      startAcpAgent({ stream: streams.agent, api: createAppApi(appUrl, fetcher), openUrl }),
       (bridge) => {
         const client = acp
           .client({ name: "test-editor" })
@@ -112,7 +117,7 @@ const editor = Effect.fnUntraced(function* (
     ),
     ({ close }) => Effect.sync(close),
   );
-  const api = createAppApi("http://app.test", fetcher);
+  const api = createAppApi(appUrl, fetcher);
   const initialized = yield* sdk(() =>
     agent.request(acp.methods.agent.initialize, {
       protocolVersion: acp.PROTOCOL_VERSION,
@@ -1623,21 +1628,155 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
   );
 });
 
+/** What the bridge posts to `/api/accounts` for a sign-in. */
+const PostedAccount = Schema.Struct({
+  provider: Schema.String,
+  intent: Schema.String,
+  label: Schema.optional(Schema.String),
+});
+const decodePostedAccount = Schema.decodeUnknownEffect(Schema.fromJsonString(PostedAccount));
+
+/** Where the fake ChatGPT login stands, and how many accounts its logins added. */
+interface FakeLogins {
+  login: AccountLoginState;
+  profiles: number;
+}
+
+/**
+ * The app's ChatGPT accounts and their login as a test drives them: `/api/accounts` for `openai`
+ * answers from here, an add starts a login waiting at `authorizationUrl`, and `finish` ends it.
+ * Every other request reaches the app.
+ */
+const chatGptLogins = () => {
+  const authorizationUrl = "https://auth.openai.test/authorize?client_id=c&state=s1";
+  const state: FakeLogins = { login: { _tag: "idle" }, profiles: 0 };
+  const posted: Array<typeof PostedAccount.Type> = [];
+  const view = () =>
+    Response.json({
+      _tag: "subscription",
+      profiles: Array.from({ length: state.profiles }, (_, index) => ({
+        id: `p${index + 1}`,
+        provider: "openai",
+        label: `ChatGPT ${index + 1}`,
+        selected: index === 0,
+        createdAt: 0,
+      })),
+      login: state.login,
+    });
+  const through =
+    (fetcher: typeof fetch): typeof fetch =>
+    (input, init) => {
+      const request = new Request(input, init);
+      const url = new URL(request.url);
+      if (url.pathname !== "/api/accounts") return fetcher(request);
+      if (request.method === "GET")
+        return url.searchParams.get("provider") === "openai"
+          ? Promise.resolve(view())
+          : fetcher(request);
+      return runNativeEffect(
+        Effect.gen(function* () {
+          const body = yield* decodePostedAccount(yield* Effect.promise(() => request.text()));
+          posted.push(body);
+          if (body.intent === "add") state.login = { _tag: "pending", authorizationUrl };
+          if (body.intent === "cancel" && state.login._tag === "pending")
+            state.login = { _tag: "idle" };
+          return view();
+        }),
+      );
+    };
+  return {
+    authorizationUrl,
+    posted,
+    through,
+    /** Ends the waiting login, as its browser page or its time limit does. */
+    finish: (login: AccountLoginState) =>
+      Effect.sync(() => {
+        state.login = login;
+        state.profiles += login._tag === "completed" ? 1 : 0;
+      }),
+  };
+};
+
+/** An app on this machine: only its sign-in comes back to the browser the bridge opens. */
+const localApp = "http://127.0.0.1:5173";
+
 // The bridge asks `/api/auth` without a provider: the app answers for its current provider.
 testAgent({ testProvider: { signedIn: false } })("ACP sign-in", (it) => {
-  it.effect("a new session is refused while the app's current provider is signed out", () =>
+  it.effect("a new session is refused as auth-required while ChatGPT is signed out", () =>
     Effect.gen(function* () {
       const { project } = yield* TestEnv;
       const sessions = yield* Sessions;
       const { agent } = yield* editor();
       const before = yield* sessions.list(project.id);
-      yield* sdk(() =>
-        expect(
-          agent.request(acp.methods.agent.session.new, { cwd: project.root, mcpServers: [] }),
-        ).rejects.toThrow("앱에서 지금 쓰는 모델 제공자에 로그인해 주십시오."),
-      );
+      const refused = agent.request(acp.methods.agent.session.new, {
+        cwd: project.root,
+        mcpServers: [],
+      });
+      yield* sdk(() => expect(refused).rejects.toMatchObject({ code: -32000 }));
+      yield* sdk(() => expect(refused).rejects.toThrow("ChatGPT에 로그인해야 합니다."));
       expect(yield* sessions.list(project.id)).toEqual(before);
     }),
+  );
+
+  it.effect("an editor signs the app in to ChatGPT in this machine's browser", () =>
+    Effect.gen(function* () {
+      const logins = chatGptLogins();
+      const opened: Array<string> = [];
+      const { agent, initialized } = yield* editor("allow", false, logins.through, {
+        appUrl: localApp,
+        openUrl: (url) =>
+          Effect.andThen(
+            Effect.sync(() => opened.push(url)),
+            logins.finish({ _tag: "completed" }),
+          ),
+      });
+      expect(initialized.authMethods?.map(({ id, name }) => [id, name])).toEqual([
+        ["openai", "ChatGPT"],
+        ["anthropic", "Claude"],
+      ]);
+      expect(
+        yield* sdk(() => agent.request(acp.methods.agent.authenticate, { methodId: "openai" })),
+      ).toEqual({});
+      expect(opened).toEqual([logins.authorizationUrl]);
+      expect(logins.posted).toEqual([{ provider: "openai", intent: "add", label: "ChatGPT 1" }]);
+    }),
+  );
+
+  it.effect("a failed sign-in says so and stops the app's login; others are refused", () =>
+    Effect.gen(function* () {
+      const logins = chatGptLogins();
+      const { agent } = yield* editor("allow", false, logins.through, {
+        appUrl: localApp,
+        openUrl: () => logins.finish({ _tag: "error", error: "login_failed" }),
+      });
+      yield* sdk(() =>
+        expect(
+          agent.request(acp.methods.agent.authenticate, { methodId: "openai" }),
+        ).rejects.toThrow("ChatGPT에 로그인하지 못했습니다."),
+      );
+      expect(logins.posted.map(({ intent }) => intent)).toEqual(["add", "cancel"]);
+      yield* sdk(() =>
+        expect(
+          agent.request(acp.methods.agent.authenticate, { methodId: "github" }),
+        ).rejects.toThrow("그런 로그인 방법이 없습니다: github"),
+      );
+    }),
+  );
+
+  it.effect(
+    "an app on another machine offers no sign-in, since its browser page cannot return",
+    () =>
+      Effect.gen(function* () {
+        const logins = chatGptLogins();
+        const { agent, initialized } = yield* editor("allow", false, logins.through);
+        expect(initialized.authMethods).toEqual([]);
+        yield* sdk(() =>
+          expect(
+            agent.request(acp.methods.agent.authenticate, { methodId: "openai" }),
+          ).rejects.toThrow("그런 로그인 방법이 없습니다: openai"),
+        );
+        expect(logins.posted).toEqual([]);
+      }),
   );
 });
 

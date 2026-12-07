@@ -13,6 +13,7 @@
 - `errorCodesOf` / `withErrorCodes` — 실패의 `cause` 사슬에서 시스템 오류 코드(`ECONNREFUSED`, `UND_ERR_CONNECT_TIMEOUT`처럼 대문자·숫자·`_`로만 된 `code`)를 바깥부터 모음(최대 8단계). 태그는 요청이 실패했다는 것만 말하고, 코드는 어떻게 실패했는지 말함. `withErrorCodes`는 이름 뒤에 `(코드 <- 코드)`를 붙임
 - `logFailure` / `fallbackLogged` / `ignoreLogged` / `logDefect` / `failureAnnotations` / `failureTags` — 예상 실패를 태그로만 로그하고 fallback하거나 무시하는 헬퍼, defect 기록, 실패를 로그 주석(`error`, `cause`)으로 바꾸는 함수, Cause를 태그 문자열로 요약하는 함수
 - `homeDirectory` / `temporaryDirectory` / `totalMemory` / `availableCores` / `hostPlatform` — node:os 정보를 `Effect.sync`로 감싼 값
+- `openInBrowser(url)` — 이 컴퓨터의 시스템 브라우저로 URL을 열고 기다리지 않음. macOS는 `open`, Linux는 `xdg-open`, Windows는 `rundll32 url.dll,FileProtocolHandler`임. Windows에서 `cmd /c start`를 쓰지 않는 까닭은 cmd가 URL을 `&`에서 잘라서인데, 로그인 URL에는 `&`가 여럿 있음. 실행 파일이 페이지를 열 때와 ACP 브리지가 로그인 페이지를 열 때 씀
 - `findExecutable` — PATH의 절대 경로 항목에서만 실행 파일을 찾음(Windows는 PATHEXT 포함). 결과는 Effect<string | null>
 - `helperEnvironment` — 앱이 띄우는 helper 프로그램용 최소 환경변수. 시스템 변수와 고정 검색 경로만 담고, `user`이면 Windows 사용자 폴더 변수를 더함
 - `shellInvocation` / `ShellInvocation` — 사용자 셸로 명령 한 줄을 실행하는 형태. POSIX는 `$SHELL`|`/bin/sh -c`, Windows는 `cmd.exe /d /s /c "..."`(verbatim)
@@ -57,6 +58,7 @@
 - `process.env`의 PATH/Path, PATHEXT, SystemRoot, ComSpec, SHELL과 Windows 사용자 변수 읽기, `process.platform` 읽기
 - Metric: gauge `context_agent_execution_active`·`context_agent_execution_queued`, counter `context_agent_execution_saturated_total`(attribute `kind`), span `execution.admission`, warning 로그 `execution admission saturated`
 - child process: `runProcess`가 프로세스를 실행함(시그니처만 확인)
+- child process: `openInBrowser`가 브라우저를 여는 명령을 detached로 실행함
 - 파일시스템(키링): 비밀 파일 `<hash>.secret` 읽기·쓰기·삭제, 키 파일 읽기, 임시 파일 rename
 - 파일시스템(호스트): `findExecutable`과 `shellInvocation`이 후보 경로를 `fs.stat`으로 확인함
 - OS 키체인: `@napi-rs/keyring` `AsyncEntry`의 getPassword/setPassword/deletePassword/deleteCredential

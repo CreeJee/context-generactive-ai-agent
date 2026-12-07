@@ -80,7 +80,9 @@ import { i18n } from "../i18n.ts";
 import { EditorMcpServer } from "../mcp/contracts.ts";
 import { PermissionMode } from "../projects/contracts.ts";
 import { worktreeRepositoryRoot } from "../projects/folder-project.ts";
-import { SubscriptionAccountProvider } from "../providers/contracts.ts";
+import { type ProviderId, SubscriptionAccountProvider } from "../providers/contracts.ts";
+import type { AccountLoginState } from "../oauth/contracts.ts";
+import { openInBrowser } from "../runtime/open-in-browser.ts";
 import { SecretRedactor } from "../secrets/redactor.ts";
 import {
   RunFailureCode,
@@ -240,6 +242,7 @@ const ExplainedFailure = Schema.Literals([
   "unreachable",
   "app_start_failed",
   "login_required",
+  "login_in_progress",
   "model_selection_required",
   "session_not_found",
   "worktree_rejected",
@@ -248,12 +251,66 @@ const ExplainedFailure = Schema.Literals([
 const failureMessages: Readonly<Record<typeof ExplainedFailure.Type, MessageDescriptor>> = {
   unreachable: msg`앱에 연결하지 못했습니다. context-generactive-agent 앱을 먼저 실행해 주십시오.`,
   app_start_failed: msg`앱을 자동으로 시작하지 못했습니다. context-generactive-agent 앱을 직접 실행해 주십시오.`,
-  login_required: msg`앱에서 지금 쓰는 모델 제공자에 로그인해 주십시오.`,
+  login_required: msg`앱이 지금 쓰는 모델 제공자에 로그인해야 합니다. 에디터의 로그인 방법으로 그 제공자에 로그인하거나 앱에서 로그인해 주십시오.`,
+  login_in_progress: msg`그 제공자의 다른 로그인이 아직 끝나지 않았습니다. 그 로그인을 마치거나 2분 뒤 다시 시도해 주십시오.`,
   model_selection_required: msg`앱에서 모델을 선택해 주십시오.`,
   session_not_found: msg`그런 대화가 없습니다.`,
   worktree_rejected: msg`이 폴더는 그 프로젝트 저장소의 worktree가 아니라서 대화를 열 수 없습니다.`,
   fork_point_missing: msg`고른 메시지를 대화에서 찾지 못해 거기서 갈라 낼 수 없습니다.`,
 };
+
+/** The subscriptions an editor can sign the app in to, by the names their logins show. */
+const subscriptionNames: Readonly<Record<SubscriptionAccountProvider, string>> = {
+  openai: "ChatGPT",
+  anthropic: "Claude",
+};
+const decodeSubscription = Schema.decodeUnknownOption(SubscriptionAccountProvider);
+/** How often a sign-in looks at its login while the browser page is open. */
+const loginPollMs = 1_000;
+/** Longest a sign-in waits for its browser; the app's own login gives up after two minutes. */
+const loginWaitMs = 150_000;
+
+/**
+ * The editor's error while the app's current provider is not signed in. A subscription's is
+ * auth-required, so the editor offers its sign-in (`authenticate`); an OpenAI-compatible endpoint
+ * has none, and is registered in the app.
+ */
+const signInRequired = (provider: ProviderId) =>
+  Schema.is(SubscriptionAccountProvider)(provider)
+    ? acp.RequestError.authRequired(
+        { provider },
+        i18n._(
+          msg`${{ name: subscriptionNames[provider] }}에 로그인해야 합니다. 에디터의 로그인 방법으로 ${{ name: subscriptionNames[provider] }}에 로그인하거나 앱에서 로그인해 주십시오.`,
+        ),
+      )
+    : requestError(
+        i18n._(
+          msg`지금 쓰는 OpenAI 호환 엔드포인트에 연결할 수 없습니다. 앱에서 엔드포인트를 확인해 주십시오.`,
+        ),
+      );
+
+/** How an ended login answers the editor's sign-in: only a completed one signed the app in. */
+const loginEnded = (name: string, login: AccountLoginState) =>
+  Match.valueTags(login, {
+    completed: () => Effect.void,
+    idle: () => Effect.fail(requestError(i18n._(msg`${{ name }} 로그인이 취소됐습니다.`))),
+    pending: () =>
+      Effect.fail(
+        requestError(
+          i18n._(msg`${{ name }} 로그인이 2분 안에 끝나지 않아 멈췄습니다. 다시 시도해 주십시오.`),
+        ),
+      ),
+    error: ({ error }) =>
+      Effect.fail(
+        requestError(
+          error === "credential_unavailable"
+            ? i18n._(
+                msg`OS 키체인을 쓸 수 없어 ${{ name }} 로그인을 시작하지 못했습니다. 키체인을 확인한 뒤 다시 시도해 주십시오.`,
+              )
+            : i18n._(msg`${{ name }}에 로그인하지 못했습니다. 다시 시도해 주십시오.`),
+        ),
+      ),
+  });
 
 /** Why the bridge refused an editor's request itself, before or after asking the app. */
 const EditorRefusal = Schema.TaggedUnion({
@@ -302,11 +359,14 @@ const explain = (
     ? Effect.succeed(error)
     : Schema.is(AppRequestFailed)(error)
       ? Effect.succeed(
-          requestError(
-            Schema.is(ExplainedFailure)(error.code)
-              ? i18n._(failureMessages[error.code])
-              : i18n._(msg`앱 요청이 실패했습니다: ${{ code: error.code }}`),
-          ),
+          // A sign-in can fix it, so the editor hears auth-required and may offer one.
+          error.code === "login_required"
+            ? acp.RequestError.authRequired(undefined, i18n._(failureMessages.login_required))
+            : requestError(
+                Schema.is(ExplainedFailure)(error.code)
+                  ? i18n._(failureMessages[error.code])
+                  : i18n._(msg`앱 요청이 실패했습니다: ${{ code: error.code }}`),
+              ),
         )
       : Schema.is(EditorRequestRefused)(error)
         ? Effect.succeed(
@@ -836,11 +896,8 @@ const replayed = (message: ChatMessage) =>
     (): ReadonlyArray<SessionUpdate> => [],
   );
 
-const makeAcpAgent = Effect.fnUntraced(function* (options: {
-  readonly stream: AcpStream;
-  readonly api: AppApi;
-}) {
-  const { api } = options;
+const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
+  const { api, openUrl = (url: string) => Effect.sync(() => openInBrowser(url)) } = options;
   const redactor = yield* SecretRedactor;
   const crypto = yield* SecureRandom.SecureRandom;
   const digest = yield* Digest.Digest;
@@ -1908,6 +1965,40 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
     );
   });
 
+  /**
+   * Signs the app in to a subscription for the editor (`authenticate`): the app starts a login
+   * that adds an account, this machine's browser opens its page, and the request answers once the
+   * login has ended. A login that fails or is given up here does not keep the app waiting.
+   */
+  const signIn = Effect.fn("AcpBridge.signIn")(function* (methodId: string) {
+    const subscription = Option.filter(decodeSubscription(methodId), () =>
+      launch.isLoopbackApp(api),
+    );
+    if (Option.isNone(subscription))
+      return yield* Effect.fail(
+        acp.RequestError.invalidParams(
+          { methodId },
+          i18n._(msg`그런 로그인 방법이 없습니다: ${{ methodId }}`),
+        ),
+      );
+    const provider = subscription.value;
+    const name = subscriptionNames[provider];
+    const { profiles } = yield* api.subscriptionAccounts(provider);
+    // The app names the account; the user can rename it there later.
+    const started = yield* api.addAccount(provider, `${name} ${profiles.length + 1}`);
+    if (started.login._tag !== "pending") return yield* loginEnded(name, started.login);
+    yield* openUrl(started.login.authorizationUrl);
+    return yield* api.subscriptionAccounts(provider).pipe(
+      Effect.repeat({
+        schedule: Schedule.spaced(loginPollMs),
+        until: (view) => view.login._tag !== "pending",
+      }),
+      Effect.timeoutOrElse({ duration: loginWaitMs, orElse: () => Effect.succeed(started) }),
+      Effect.flatMap((view) => loginEnded(name, view.login)),
+      Effect.onError(() => Effect.ignore(api.cancelAccountLogin(provider))),
+    );
+  });
+
   const app = acp
     .agent({ name: "context-generactive-agent" })
     // Promise/async-iterator boundary for the native SDK caller; domain Effects run in the caller runtime.
@@ -1934,11 +2025,22 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
           _meta: { "context-agent": { steersWithPrompt: true } },
         },
         agentInfo: { name: "context-generactive-agent", version },
-        authMethods: [],
+        // A sign-in comes back to this machine's browser, so only an app on this machine has one.
+        authMethods: launch.isLoopbackApp(api)
+          ? SubscriptionAccountProvider.literals.map((provider) => ({
+              id: provider,
+              name: subscriptionNames[provider],
+              description: i18n._(
+                msg`브라우저에서 ${{ name: subscriptionNames[provider] }}에 로그인해 앱에 계정을 더합니다.`,
+              ),
+            }))
+          : [],
       })),
     )
     // Promise/async-iterator boundary for the native SDK caller; domain Effects run in the caller runtime.
-    .onRequest(acp.methods.agent.authenticate, () => Promise.resolve({}))
+    .onRequest(acp.methods.agent.authenticate, (ctx) =>
+      runNativeEffect(signIn(ctx.params.methodId).pipe(Effect.as({}), Effect.catch(editorError))),
+    )
     // Promise/async-iterator boundary for the native SDK caller; domain Effects run in the caller runtime.
     .onRequest(acp.methods.agent.session.new, (ctx) =>
       runNativeEffect(
@@ -1949,12 +2051,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
           yield* launch.startAppIfNeeded({ api, root });
           const auth = yield* api.auth;
           if (!AuthSummary.guards["signed-in"](auth))
-            return yield* AppRequestFailed.make({
-              status: 401,
-              code: "login_required",
-              message: "login_required (401)",
-              reason: AppRequestReason.cases.RequestRejected.make({}),
-            });
+            return yield* Effect.fail(signInRequired(auth.provider));
           // The model pickers are listed while the conversation is made.
           const listing = yield* Effect.forkDetach(modelCatalog);
           const project = yield* projectFor(root);
@@ -2323,8 +2420,16 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: {
   return connection;
 });
 
+/** What the bridge serves an editor with. */
+interface AcpAgentOptions {
+  readonly stream: AcpStream;
+  readonly api: AppApi;
+  /** Opens a sign-in page in this machine's browser; a test passes its own. */
+  readonly openUrl?: (url: string) => Effect.Effect<void>;
+}
+
 /** The agent side of ACP for editors such as Zed, backed by the running app (R17). */
-export const startAcpAgent = (options: { readonly stream: AcpStream; readonly api: AppApi }) =>
+export const startAcpAgent = (options: AcpAgentOptions) =>
   // The bridge runs in its own process, outside the app's services.
   Effect.scoped(
     Effect.flatMap(

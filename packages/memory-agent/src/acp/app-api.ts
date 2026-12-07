@@ -2,7 +2,9 @@ import { Effect, Function as EffectFunction, Result, Schema } from "effect";
 import type { DecisionAnswerInput } from "../api/app-api/sessions.ts";
 import { HumanDecisionRequest, KanbanScheduleView, KanbanStarted } from "../kanban/contracts.ts";
 import { type EditorMcpServer, EditorMcpServerView } from "../mcp/contracts.ts";
+import { SubscriptionAccountsView } from "../oauth/contracts.ts";
 import { PermissionMode } from "../projects/contracts.ts";
+import { ProviderId, type SubscriptionAccountProvider } from "../providers/contracts.ts";
 import { ApprovalRequester } from "../approvals/relayed-state.ts";
 import { LoopHealth } from "../runtime/loop-health.ts";
 import type { UserMessageDelivery } from "../sessions/message-delivery.ts";
@@ -51,14 +53,15 @@ const ModelCatalog = Schema.Struct({
   selected: Schema.NullOr(ModelSelectionSummary),
 });
 /**
- * The case of the app's current provider connection; the bridge needs only whether it is signed
- * in. Asked without a provider, `/api/auth` answers for the provider the app's runs use.
+ * The app's current provider and the case of its connection: the bridge needs whether it is
+ * signed in, and which provider to name when it is not. Asked without a provider, `/api/auth`
+ * answers for the provider the app's runs use.
  */
 export const AuthSummary = Schema.TaggedUnion({
-  "signed-out": {},
-  pending: {},
-  "signed-in": {},
-  error: {},
+  "signed-out": { provider: ProviderId },
+  pending: { provider: ProviderId },
+  "signed-in": { provider: ProviderId },
+  error: { provider: ProviderId },
 });
 const RunSummary = Schema.Struct({
   running: Schema.NullOr(Schema.Struct({ runId: Schema.String })),
@@ -309,6 +312,29 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
 
     /** The app's release, as its build named it. */
     version: request(Schema.Struct({ release: Schema.String }), "/api/version"),
+
+    /** A subscription's accounts and where the login that adds one stands. */
+    subscriptionAccounts: (provider: SubscriptionAccountProvider) =>
+      request(SubscriptionAccountsView, `/api/accounts?provider=${provider}`),
+
+    /**
+     * Starts a browser login that adds an account named `label`; while it waits, the answer's
+     * `login` carries the page to open. Refused while another login of the provider runs.
+     */
+    addAccount: (provider: SubscriptionAccountProvider, label: string) =>
+      request(
+        SubscriptionAccountsView,
+        "/api/accounts",
+        post(JSON.stringify({ provider, intent: "add", label })),
+      ),
+
+    /** Ends the provider's login, so the app stops waiting for its browser. */
+    cancelAccountLogin: (provider: SubscriptionAccountProvider) =>
+      request(
+        SubscriptionAccountsView,
+        "/api/accounts",
+        post(JSON.stringify({ provider, intent: "cancel" })),
+      ),
 
     /** The OpenAI-compatible endpoints the app has registered. */
     compatibleAccounts: request(

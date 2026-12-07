@@ -6985,3 +6985,14 @@
 - 원본 삭제: 원본을 지우면 그 node도 지워지므로, 갈래는 복사한 메시지는 가진 채 그 부분의 기억을 잃는다. 원본이 다른 대화의 갈래였으면 갈래가 그 대화를 가리키도록 옮겨(지점은 둘 중 앞선 것), 그 대화가 기록한 부분은 계속 읽는다.
 - 받아들인 것: 도구 경계에서 run에 합류한 조종 메시지는 사용자의 말이라 새 run의 시작으로 센다. 그래서 그 앞 턴에서 가르면 run의 나머지 답은 복사되지 않는다. 새 사용자 메시지 없이 이어 간 run은 앞 턴의 run에 속해 앞 턴과 함께 간다. 자른 곳과 다음 사용자 턴 사이에 orchestrator가 시작한 run의 node는 메시지는 복사되지 않아도 기억으로 이어받는다. orchestrator의 메시지는 기억이 턴으로 기록하지 않아 seq를 찾을 수 없기 때문이다. 원본이 갈라진 뒤에 기록한 node는 이어받지 않는다.
 - 버린 안: 복사한 메시지를 갈래의 기억에 다시 기록하기, 원본의 node를 갈래의 session id로 복제하기. 둘 다 같은 내용이 검색에 두 번 뜬다(위 결정). 갈래를 원본 대화의 가지(branch)로 두기. 엔진의 대화는 한 줄이고, t3code도 갈래를 독립된 스레드로 다룬다.
+
+## 에디터의 로그인을 ACP 브리지가 받는다 (2026-12-07)
+
+- 계기: 5단계(설정 옮기기) 계획의 엔진 추가 E2. 브리지는 `authMethods`를 비워 두고 `authenticate`에 아무 일도 하지 않았다. 앱이 로그인하지 않았으면 `session/new`를 내부 오류로 거절해서, Zed 같은 에디터는 로그인을 내놓지 못하고 "앱에서 로그인하라"는 글만 보였다.
+- 결정(사용자, 2026-12-07, 계획의 9번 "나"): 브리지가 ACP 로그인을 받는다. `initialize`에서 구독 둘(`openai` "ChatGPT", `anthropic` "Claude")을 agent 방식으로 알린다. `authenticate`는 앱에 그 provider의 계정을 더하는 로그인을 시작하고(`POST /api/accounts {intent: "add"}`), 앱이 답한 로그인 페이지를 이 컴퓨터의 브라우저로 연 뒤, 로그인이 끝날 때까지 기다린다. 계정 이름은 `<이름> <계정 수 + 1>`이다. t3code의 provider 로그인과 같다. 이름은 앱에서 바꿀 수 있다.
+- 로그인이 필요하다는 응답: `session/new`가 앱의 현재 provider를 읽어, 구독이면 그 이름을 적은 auth-required(-32000)로 거절한다. 그래서 에디터는 로그인을 내놓는다. 다른 요청에서 앱이 `login_required`로 거절해도 auth-required로 옮긴다. OpenAI 호환 endpoint는 로그인할 것이 없으므로 앱에서 endpoint를 확인하라는 내부 오류로 둔다.
+- 이 컴퓨터의 앱만: 로그인 페이지는 브리지가 도는 컴퓨터에서 열리고, provider는 앱이 도는 컴퓨터의 localhost로 돌려보낸다. 그래서 앱 주소가 loopback일 때만 방식을 알리고, 다른 컴퓨터의 앱이면 빈 목록을 알리며 `authenticate`를 거절한다. 다른 기기의 브라우저로 하는 로그인은 t3code의 붙여넣기 칸(E1)이 맡는다.
+- 끝: 로그인이 `completed`로 끝나면 성공이다. 실패, 취소, 키체인 오류로 끝나면 그 까닭을 답한다. 150초 안에 끝나지 않으면 멈췄다고 답한다. 앱의 로그인은 2분이 지나면 스스로 끝난다. 실패로 끝난 뒤에는 앱의 로그인을 취소해, 앱이 브라우저를 기다리지 않게 한다.
+- 브라우저 열기: 실행 파일이 페이지를 열던 `openInBrowser`를 `memory-agent/open-in-browser`로 옮겨 둘이 함께 쓴다. Windows는 `cmd /c start` 대신 `rundll32 url.dll,FileProtocolHandler`를 쓴다. cmd는 URL을 `&`에서 자르는데, 로그인 URL에는 `&`가 여럿 있다.
+- t3code fork: fork의 ACP 런타임은 auth-required를 받으면 알려진 첫 agent 방식으로 `authenticate`를 스스로 부른다. 그러면 사용자가 고르지 않은 ChatGPT 로그인 페이지가 열린다. context-agent 런타임은 이 자동 호출을 끄고(`authenticateOnAuthRequired: false`), 로그인은 Settings → Providers의 context-agent 로그인이 맡는다.
+- 받아들인 것: 현재 provider가 Claude인데 ChatGPT에 로그인하면 `authenticate`는 성공하지만 `session/new`는 다시 Claude를 적어 거절한다. 로그인을 끝낸 뒤 앱의 모델을 바꾸는 일까지 브리지가 하지는 않는다.

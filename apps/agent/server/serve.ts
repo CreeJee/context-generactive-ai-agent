@@ -4,8 +4,6 @@ import { runNativeEffect } from "memory-agent/native-effect";
 import { nodePlatform, nodePlatformLayer } from "memory-agent/node-platform";
 import { isTruthy } from "../app/truthy.ts";
 // Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
-// Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
 
 import {
   Cause,
@@ -143,30 +141,6 @@ export const answer = Effect.fnUntraced(function* (
   });
   return HttpServerResponse.fromWeb(response);
 });
-
-export function openInBrowser(url: string) {
-  const [command, args] =
-    process.platform === "darwin"
-      ? ["open", [url]]
-      : process.platform === "win32"
-        ? ["cmd", ["/c", "start", "", url]]
-        : ["xdg-open", [url]];
-  void nodePlatform.runPromise(
-    Effect.gen(function* () {
-      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-      const child = yield* spawner.spawn(
-        ChildProcess.make(command, args, {
-          stdin: "ignore",
-          stdout: "ignore",
-          stderr: "ignore",
-          detached: true,
-        }),
-      );
-      yield* child.unref.pipe(Effect.asVoid);
-      yield* child.exitCode;
-    }).pipe(Effect.scoped, Effect.ignore),
-  );
-}
 
 function listenFor(exposure: Exposure) {
   switch (exposure.kind) {
