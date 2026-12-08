@@ -503,6 +503,54 @@ describe("request history", () => {
     }),
   );
 
+  it.effect(
+    "lets all reasoning before the run's latest steps go once it brings a request down",
+    () =>
+      Effect.gen(function* () {
+        const reasoning = (index: number) => [{ content: `생각 ${index} `.repeat(10) }];
+        const steps: StoredMessage[] = Array.from({ length: 14 }, (_, index) => [
+          {
+            role: "assistant" as const,
+            content: null,
+            thinking: reasoning(index),
+            toolCalls: [
+              {
+                id: `read-${index}`,
+                type: "function" as const,
+                function: { name: "read_file", arguments: "{}" },
+              },
+            ],
+          },
+          {
+            role: "tool" as const,
+            toolCallId: `read-${index}`,
+            // Pointing the first output alone brings the request under what is kept.
+            content: index === 0 ? "줄 ".repeat(8_000) : "ok",
+          },
+        ]).flat();
+        const sent = yield* firstSent(
+          [{ role: "user", content: "이어서 해줘" }, ...steps],
+          lookupSources({ toolResultId: (id) => `node-${id}`, nodeText: () => null }),
+          { leaveOutAt: 3_000, inputCeiling: noLimit },
+        );
+        const thinking = sent.flatMap((message: ConversationMessage) =>
+          message.role === "assistant" ? [message.thinking ?? []] : [],
+        );
+        // The 4 steps before the latest 10 lose their reasoning; the latest keep theirs.
+        expect(thinking).toEqual([
+          ...Array.from({ length: 4 }, () => []),
+          ...Array.from({ length: 10 }, (_, index) => reasoning(index + 4)),
+        ]);
+        const outputs = sent.flatMap((message: ConversationMessage) =>
+          message.role === "tool" ? [message.content] : [],
+        );
+        expect(outputs).toEqual([
+          clearedOutput("node-read-0"),
+          ...Array.from({ length: 13 }, () => "ok"),
+        ]);
+      }),
+  );
+
   it.effect("clears outputs before the run before it leaves out older messages", () =>
     Effect.gen(function* () {
       const messages: StoredMessage[] = [

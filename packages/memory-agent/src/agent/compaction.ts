@@ -721,21 +721,13 @@ const cleared = <M extends ConversationMessage | CompactionMessage>(
   }),
 });
 
-/** `messages` with the oldest of `outputs` given way until they save `over`. */
-const clearedOldest = <M extends ConversationMessage>(
+/** `messages` with each of `given` given way. */
+const clearedAll = <M extends ConversationMessage>(
   messages: ReadonlyArray<M | CompactionMessage>,
-  outputs: ReadonlyArray<Clearable>,
-  over: number,
+  given: ReadonlyArray<Clearable>,
 ) => {
-  const needed = EffectArray.takeWhile(
-    EffectArray.scan(outputs, 0, (freed, output) => freed + output.saved),
-    (freed) => freed < over,
-  ).length;
   const clearings = HashMap.fromIterable(
-    Iterable.map(
-      EffectArray.take(outputs, needed),
-      (output) => [output.index, output.clearing] as const,
-    ),
+    Iterable.map(given, (output) => [output.index, output.clearing] as const),
   );
   return messages.map((message, index) =>
     Option.match(HashMap.get(clearings, index), {
@@ -744,6 +736,23 @@ const clearedOldest = <M extends ConversationMessage>(
     }),
   );
 };
+
+/** `messages` with the oldest of `outputs` given way until they save `over`. */
+const clearedOldest = <M extends ConversationMessage>(
+  messages: ReadonlyArray<M | CompactionMessage>,
+  outputs: ReadonlyArray<Clearable>,
+  over: number,
+) =>
+  clearedAll(
+    messages,
+    EffectArray.take(
+      outputs,
+      EffectArray.takeWhile(
+        EffectArray.scan(outputs, 0, (freed, output) => freed + output.saved),
+        (freed) => freed < over,
+      ).length,
+    ),
+  );
 
 /** What a request past `leaveOutAt` is brought down to. */
 const keptOf = (leaveOutAt: number) => Math.floor(leaveOutAt / 2);
@@ -1145,8 +1154,8 @@ const withAppendix = <M extends ConversationMessage>(
 /**
  * The conversation as the model is sent it. Answered tool outputs become pointers after a run, and
  * the session's summary stands in for what it covers, whatever the size. Past `leaveOutAt` it is
- * brought down to the latest half, by one rule whatever the run boundary: tool outputs before the
- * run's latest steps give way to their pointers first, oldest first; then the oldest messages
+ * brought down to the latest half, by one rule whatever the run boundary: the reasoning before the
+ * run's latest steps goes, and their tool outputs give way to their pointers, oldest first; then the oldest messages
  * are left out, except the one that started the run in progress, the latest user turns, the
  * orchestrator's messages the model has not answered and the run's latest steps; then the latest
  * steps' outputs give way, all but the last step's. What is
@@ -1189,11 +1198,21 @@ export const compactEffect = Effect.fnUntraced(function* <M extends Conversation
   const first = sending(current, start);
 
   const brought = yield* Effect.gen(function* () {
-    // The outputs before the run's latest steps give way first.
-    const outputs = clearedOldest(
+    // The reasoning before the run's latest steps goes all at once. The provider writes its cache
+    // again from the oldest message that gives way anyway, and without it what is kept lasts longer
+    // before the request is made again.
+    const earlier = [start.cut, Math.min(recent, latest)] as const;
+    const reasoned = clearedAll(
       current,
-      clearable(current, recall, [start.cut, Math.min(recent, latest)]),
-      over(first),
+      clearable(current, recall, earlier).filter(({ clearing }) =>
+        Clearing.$is("Reasoning")(clearing),
+      ),
+    );
+    // Then the outputs before the run's latest steps give way.
+    const outputs = clearedOldest(
+      reasoned,
+      clearable(reasoned, recall, earlier),
+      over(sending(reasoned, start)),
     );
     if (over(sending(outputs, start)) <= 0) return { outgoing: outputs, cut: start };
     // Then the oldest messages, as far as the latest that fit in what is kept. A cut never comes
