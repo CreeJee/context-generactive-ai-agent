@@ -57,6 +57,7 @@ import { Workflows } from "../workflow/workflow.ts";
 import { providerRetryDelay } from "../workflow/provider-retry.ts";
 import { WorkTraceStore, type AttemptHandle } from "../work-trace/store.ts";
 import { boardRunId } from "./board-run.ts";
+import { optionalProperty } from "../optional-property.ts";
 
 /**
  * Production card agents: each card attempt and each verification is a named session subagent
@@ -365,6 +366,20 @@ const make = Effect.gen(function* () {
         )
       : Effect.succeed(endedAs(outcome));
   /**
+   * The `RUN_ERROR` code a verifier's last try ended with: why it did not finish, such as a spent
+   * account limit or a refused login, so the board and the planner can say who has to act.
+   * Unread, there is none.
+   */
+  const endedWith = (handle: Option.Option<AttemptHandle>) =>
+    Option.match(handle, {
+      onNone: () => Effect.succeedNone,
+      onSome: ({ chatRunId }) =>
+        runStore.run(chatRunId).pipe(
+          Effect.map(Option.flatMap((run) => decodeRunFailureCode(run.error?.code))),
+          fallbackLogged("Verifier failure code not read", () => Option.none<RunFailureCode>()),
+        ),
+    });
+  /**
    * Whether a verifier or resolver try cut off from outside is still wanted after its wait: the
    * session still runs the same Goal, and the person did not stop or remove the try's task in
    * Work Trace, which leaves it as the failed run left it. Unread, it is not.
@@ -639,13 +654,14 @@ const make = Effect.gen(function* () {
                 (handle) => Ref.set(ran, Option.some(handle)),
               );
               const verdict = yield* recorder.verdict;
+              const handle = yield* Ref.get(ran);
               return {
-                ended: { outcome, verdict },
-                ran: yield* Ref.get(ran),
+                ended: { outcome, verdict, handle },
+                ran: handle,
                 recorded: Option.isSome(verdict),
               };
             });
-          const { outcome, verdict } = yield* whileCutOff(
+          const { outcome, verdict, handle } = yield* whileCutOff(
             attempt,
             stillWanted(input.sessionId, input.goalInstanceId),
           );
@@ -658,13 +674,15 @@ const make = Effect.gen(function* () {
           });
           return Arr.isReadonlyArrayNonEmpty(changed)
             ? rejected(VerdictFailure.cases.ChangedWork.make({ files: changed }))
-            : Option.getOrElse(verdict, () =>
-                rejected(
-                  outcome?.status === "completed"
-                    ? VerdictFailure.cases.NoVerdict.make({})
-                    : VerdictFailure.cases.NotFinished.make({}),
-                ),
-              );
+            : Option.isSome(verdict)
+              ? verdict.value
+              : outcome?.status === "completed"
+                ? rejected(VerdictFailure.cases.NoVerdict.make({}))
+                : rejected(
+                    VerdictFailure.cases.NotFinished.make(
+                      optionalProperty("code", Option.getOrUndefined(yield* endedWith(handle))),
+                    ),
+                  );
         });
       return yield* Option.match(selection, {
         onNone: () =>

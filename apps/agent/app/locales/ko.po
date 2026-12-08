@@ -1285,8 +1285,16 @@ msgid "검증이 끝나지 않았습니다"
 msgstr "검증이 끝나지 않았습니다"
 
 #: app/entry/chat/board/hold-reason.ts
+msgid "검증이 끝나지 않았습니다: {cause}"
+msgstr "검증이 끝나지 않았습니다: {cause}"
+
+#: app/entry/chat/board/hold-reason.ts
 msgid "검증이 판정을 남기지 않았습니다"
 msgstr "검증이 판정을 남기지 않았습니다"
+
+#: app/entry/chat/board/hold-reason.ts
+msgid "검증자 계정의 사용 한도가 남지 않았습니다"
+msgstr "검증자 계정의 사용 한도가 남지 않았습니다"
 
 #: app/entry/settings/pages/kanban.tsx
 msgid "검증자 모델"
@@ -1513,6 +1521,14 @@ msgstr "공급자 간 이미지 실행 동의를 바꾸지 못했습니다."
 #: app/entry/session/run-state.tsx
 msgid "공급자 연결 문제로 답변이 끊겼습니다. {retryAt}에 끊긴 자리부터 새 실행으로 다시 진행합니다."
 msgstr "공급자 연결 문제로 답변이 끊겼습니다. {retryAt}에 끊긴 자리부터 새 실행으로 다시 진행합니다."
+
+#: app/entry/chat/board/hold-reason.ts
+msgid "공급자가 검증자 계정의 로그인을 받지 않았습니다"
+msgstr "공급자가 검증자 계정의 로그인을 받지 않았습니다"
+
+#: app/entry/chat/board/hold-reason.ts
+msgid "공급자가 검증자의 요청을 제한했습니다"
+msgstr "공급자가 검증자의 요청을 제한했습니다"
 
 #: app/entry/index.tsx
 msgid "공급자를 연결해 주십시오"

@@ -5,6 +5,7 @@ import type {
   AgentFailureCode,
   CardFailure,
   CardHoldReason,
+  RunFailureCode,
   VerdictFailure,
   WorktreeFailureReason,
 } from "memory-agent";
@@ -15,11 +16,28 @@ import type {
  * pages show them as an opinion and never as the reason's wording.
  */
 
+/** Why a verifier run ended unfinished, for the codes that tell who has to act; the rest share one. */
+const unfinishedTexts: Readonly<Partial<Record<RunFailureCode, MessageDescriptor>>> = {
+  provider_quota_exhausted: msg`검증자 계정의 사용 한도가 남지 않았습니다`,
+  provider_auth_failed: msg`공급자가 검증자 계정의 로그인을 받지 않았습니다`,
+  provider_rate_limited: msg`공급자가 검증자의 요청을 제한했습니다`,
+  provider_failed: msg`모델 공급자가 실패했거나 공급자와의 연결이 끊겼습니다`,
+  provider_unreachable: msg`모델 공급자가 실패했거나 공급자와의 연결이 끊겼습니다`,
+  provider_interrupted: msg`모델 공급자가 실패했거나 공급자와의 연결이 끊겼습니다`,
+};
+
+const unfinishedText = (code: RunFailureCode | undefined) => {
+  const cause = code === undefined ? undefined : unfinishedTexts[code];
+  return cause === undefined
+    ? t`검증이 끝나지 않았습니다`
+    : t`검증이 끝나지 않았습니다: ${ph({ cause: i18n._(cause) })}`;
+};
+
 export const verdictText = (verdict: VerdictFailure) =>
   Match.valueTags(verdict, {
     Rejected: () => t`검증에서 통과하지 못했습니다`,
     NoVerdict: () => t`검증이 판정을 남기지 않았습니다`,
-    NotFinished: () => t`검증이 끝나지 않았습니다`,
+    NotFinished: ({ code }) => unfinishedText(code),
     ModelSelectionRequired: () => t`검증할 모델이 선택되지 않았습니다`,
     Unavailable: () => t`검증을 실행할 수 없었습니다`,
     ChangedWork: ({ files }) =>

@@ -18,7 +18,12 @@ export const VerdictFailure = Schema.TaggedUnion({
   Rejected: { note: Schema.String },
   /** The verifier finished without recording a verdict. */
   NoVerdict: {},
-  NotFinished: {},
+  /**
+   * The verifier's run ended before it recorded a verdict; `code` is the run's `RUN_ERROR` code
+   * when it recorded one, such as a spent account limit.
+   */
+  NotFinished: { code: Schema.optionalKey(RunFailureCode) },
+  /** No model is chosen for the verifier. */
   ModelSelectionRequired: {},
   /** The verifier could not run: its session, project or run failed. */
   Unavailable: {},
@@ -35,6 +40,20 @@ const verdictFailureName = VerdictFailure.match({
   ModelSelectionRequired: () => "ModelSelectionRequired" as const,
   Unavailable: () => "Unavailable" as const,
   ChangedWork: () => "ChangedWork" as const,
+});
+
+/**
+ * Whether only a person can make a verifier run again with a different result: no model is chosen,
+ * or its account's limit is spent or its login refused. Running it again as it is fails the same
+ * way, so the planner does not; it tells the person.
+ */
+export const verdictNeedsUser = VerdictFailure.match({
+  Rejected: () => false,
+  NoVerdict: () => false,
+  NotFinished: ({ code }) => code === "provider_quota_exhausted" || code === "provider_auth_failed",
+  ModelSelectionRequired: () => true,
+  Unavailable: () => false,
+  ChangedWork: () => false,
 });
 
 /** How a card's agent run ended without finishing the card. */

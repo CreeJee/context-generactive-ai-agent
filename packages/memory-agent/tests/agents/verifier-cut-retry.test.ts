@@ -10,6 +10,7 @@ import {
   GoalConflictResolver,
 } from "../../src/kanban/card-agent.ts";
 import { boardRunId } from "../../src/kanban/board-run.ts";
+import type { RunFailureCode } from "../../src/runtime/shown-failure.ts";
 import { CardFailure, VerdictFailure } from "../../src/kanban/failures.ts";
 import { card, goalInput } from "../../src/testing/kanban.ts";
 import type { PlanStep } from "../../src/workflow/contracts.ts";
@@ -161,7 +162,9 @@ const resolution = Effect.fnUntraced(function* (key: string) {
 });
 
 const passed = CardVerdict.Passed({ evidence: ["checked"] });
-const notFinished = CardVerdict.Failed({ failure: VerdictFailure.cases.NotFinished.make({}) });
+/** A verdict the verifier did not finish, with the code its last try's run ended with. */
+const notFinished = (code: RunFailureCode) =>
+  CardVerdict.Failed({ failure: VerdictFailure.cases.NotFinished.make({ code }) });
 
 testAgent({ testProvider: { responder } })("verifier and resolver cut from outside", (it) => {
   it.effect(
@@ -180,7 +183,7 @@ testAgent({ testProvider: { responder } })("verifier and resolver cut from outsi
     () =>
       Effect.gen(function* () {
         const { verdict, runs } = yield* verification("v-all-down");
-        expect(verdict).toEqual(notFinished);
+        expect(verdict).toEqual(notFinished("provider_failed"));
         expect(runs).toEqual([
           { continues_cut: 0, saved_steps: 0 },
           { continues_cut: 1, saved_steps: 0 },
@@ -207,7 +210,7 @@ testAgent({ testProvider: { responder } })("verifier and resolver cut from outsi
   it.effect("a verifier stopped by a failure the user has to fix does not run again", () =>
     Effect.gen(function* () {
       const { verdict, runs } = yield* verification("v-login");
-      expect(verdict).toEqual(notFinished);
+      expect(verdict).toEqual(notFinished("provider_auth_failed"));
       expect(runs).toHaveLength(1);
     }),
   );
@@ -225,7 +228,7 @@ testAgent({ testProvider: { responder } })("verifier and resolver cut from outsi
     () =>
       Effect.gen(function* () {
         const { verdict, runs } = yield* verification("v-goal-moved", "another-goal");
-        expect(verdict).toEqual(notFinished);
+        expect(verdict).toEqual(notFinished("provider_failed"));
         expect(runs).toHaveLength(1);
       }),
     20_000,
