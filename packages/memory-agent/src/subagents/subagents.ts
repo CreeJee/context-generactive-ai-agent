@@ -878,9 +878,10 @@ const make = Effect.gen(function* () {
       const model = yield* runtime.model(binding.selection, {
         threadId,
         runId: handle.chatRunId,
-        // A named helper is continued later, maybe after minutes, so it keeps the 1-hour cache of
-        // the main conversation. A one-off ends within its own loop, so 5 minutes covers it.
-        cacheRetention: row.name === null ? "short" : "long",
+        // 5 minutes for every child, named helpers and card agents too. Its steps follow each other
+        // within seconds: in a week of children, 9 gaps between steps in 4,529 passed 5 minutes. A
+        // 1-hour write costs twice the input price and a 5-minute one 1.25 times.
+        cacheRetention: "short",
       });
       const started = yield* Ref.make(HashSet.empty<string>());
       const relayGateHook: RunHook = {
