@@ -16,6 +16,11 @@ export const userMessageCharacters = 3_000;
 export const retrievalLeadLimit = 5;
 /** Estimated-token ceiling for the variable retrieval appendix. */
 export const retrievalTokenLimit = 600;
+/**
+ * The most a subagent's request holds in all, as the provider counts it, before its oldest
+ * messages give way (docs/decisions.md, 2026-12-08).
+ */
+export const subagentInputTokens = 120_000;
 /** Latest steps of the run in progress always sent, never left out; their outputs may be cleared. */
 export const recentRawSteps = 10;
 /**

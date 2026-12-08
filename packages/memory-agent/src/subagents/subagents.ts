@@ -34,7 +34,7 @@ import {
 import { keyedSerialLimit } from "../concurrency/keyed-limit.ts";
 import { ApiUsage, apiUsageHook } from "../agent/api-usage.ts";
 import { sessionSummarizer } from "../agent/session-summary.ts";
-import { budgetFor, compactionHook } from "../agent/compaction.ts";
+import { compactionHook, subagentBudgetFor } from "../agent/compaction.ts";
 import { CutCallChecks } from "../agent/cut-call-check.ts";
 import { cutCallsMessage } from "../agent/orchestrator-message.ts";
 import type { AgUiEvent } from "../loop/chunks.ts";
@@ -926,7 +926,7 @@ const make = Effect.gen(function* () {
           toolResultIds: (toolCallIds) => nodes.toolResultIds(threadId, toolCallIds),
           nodeTexts: nodes.texts,
         },
-        budget: budgetFor(runtime.contextWindow(binding.selection.model)),
+        budget: subagentBudgetFor(runtime.contextWindow(binding.selection.model)),
         promptCacheFor: model.promptCacheFor,
         restore: () => Effect.succeed(null),
         summarize: sessionSummarizer({

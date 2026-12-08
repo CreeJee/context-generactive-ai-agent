@@ -37,6 +37,7 @@ import type { ModelHandoffFailed } from "./model-handoff.ts";
 import {
   recentRawSteps,
   recentRawUserTurns,
+  subagentInputTokens,
   summaryCharacters,
   summaryFailureLimit,
   summaryInputCharacters,
@@ -156,6 +157,16 @@ export const budgetFor = (contextWindow: number): Budget => ({
   leaveOutAt: Math.min(Math.floor(contextWindow * leaveOutAtShare), leaveOutAtMost),
   inputCeiling: contextWindow - answerRoom(contextWindow),
 });
+
+/**
+ * A subagent's budget: once the provider has counted a request, the next are held under
+ * {@link subagentInputTokens} in all. Its steps follow each other within seconds and each sends the
+ * whole request again, so a smaller request costs less than the more frequent cache rewrites.
+ */
+export const subagentBudgetFor = (contextWindow: number): Budget => {
+  const budget = budgetFor(contextWindow);
+  return { ...budget, inputCeiling: Math.min(budget.inputCeiling, subagentInputTokens) };
+};
 
 /**
  * `budget` once the provider counted `overhead` tokens beyond our estimate of the messages: the

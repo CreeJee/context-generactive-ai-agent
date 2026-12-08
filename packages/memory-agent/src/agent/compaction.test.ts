@@ -11,6 +11,7 @@ import {
   lightweightToolResults,
   lookupSources,
   requestHistory,
+  subagentBudgetFor,
   type Budget,
   type CompactionSources,
   type ConversationMessage,
@@ -581,6 +582,12 @@ describe("request history", () => {
 });
 
 describe("budget", () => {
+  it("holds a subagent's requests under 120k as the provider counts them", () => {
+    expect(subagentBudgetFor(200_000)).toEqual({ leaveOutAt: 110_000, inputCeiling: 120_000 });
+    // A small window keeps room for the answer under its own size.
+    expect(subagentBudgetFor(100_000).inputCeiling).toBe(100_000 - 16_384);
+  });
+
   it("leaves out past the same share of a small window and at most 128k of a large one", () => {
     expect(budgetFor(200_000).leaveOutAt).toBe(110_000);
     expect(budgetFor(1_048_576)).toEqual({
