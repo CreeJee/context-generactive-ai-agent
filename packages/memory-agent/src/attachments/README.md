@@ -4,7 +4,7 @@
 
 `packages/memory-agent/src/attachments`는 대화에 올린 이미지 첨부를 다룬다. 첨부는 바이트의 sha256 주소로 저장하고, 메타데이터는 SQLite `attachments` 표에 둔다. 모델에 보낼 축소 JPEG 사본도 만든다.
 
-`model-images.ts`는 `RunHook`을 제공한다. 이 hook은 모델 요청 직전에 저장된 transcript의 `/api/attachments/<id>` 이미지 URL을 inline base64 데이터로 바꾼다. `previews.ts`는 `DrawingPreviews` 서비스를 제공한다. `write_file`/`edit_file` 도구가 SVG를 쓰면 이 서비스가 그 그림을 첨부로 저장하고 결과에 `preview`를 덧붙인다. `tool-images.ts`는 MCP 도구가 결과로 돌려준 그림을 첨부로 저장하고, 결과 안의 그림을 그 URL로 바꾼다. 그러면 그림은 사용자가 올린 그림처럼 `model-images.ts`를 거쳐 모델에 그림으로 간다. `urls.ts`는 브라우저와 서버가 공유하는 첨부 URL 규약이다.
+`model-images.ts`는 `RunHook`을 제공한다. 이 hook은 모델 요청 직전에 저장된 transcript의 `/api/attachments/<id>` 이미지 URL을 inline base64 데이터로 바꾼다. `previews.ts`는 `DrawingPreviews` 서비스를 제공한다. `write_file`/`edit_file` 도구가 SVG를 쓰면 이 서비스가 그 그림을 첨부로 저장하고 결과에 `preview`를 덧붙인다. `tool-images.ts`는 MCP 도구가 결과로 돌려준 이미지를 첨부로 저장하고, 결과 안의 이미지를 그 URL로 바꾼다. 그러면 이미지는 사용자가 올린 이미지처럼 `model-images.ts`를 거쳐 모델에 이미지로 간다. `urls.ts`는 브라우저와 서버가 공유하는 첨부 URL 규약이다.
 
 ## Interface
 
@@ -22,9 +22,9 @@
 - `ModelImage` — 모델로 보낼 이미지 `{ path, mimeType }` 인터페이스
 - `modelImagesHook(attachments)` — `RunHook`을 만드는 Effect. run마다 하나 만든다. `request` 단계에서 history의 비-assistant 메시지 이미지 URL 파트를 inline data 이미지로 바꾼다. 첨부가 없으면 `[Attached image is unavailable.]` 텍스트로 바꾼다. 저장된 이미지는 바뀌지 않으므로 이미지마다 run에서 한 번만 읽고 base64로 바꾼다
 - `Attachments.linkStored(nodeId, attachmentIds)` — 이미 저장된 그림을 그 결과를 기록하는 node에 묶는다. 이미 지워진 id는 건너뛴다(`INSERT ... SELECT ... FROM attachments`)
-- `attachmentOf(part)` — 내용 부분이 `/api/attachments/<id>` URL 그림이면 그 id(`Option`). `picturesIn`과 hook이 함께 쓴다
-- `picturesIn(result)` — 도구 결과 JSON이 가리키는 그림의 첨부 id 목록. 내용 부분 목록이면 그 안의 첨부 URL 그림들(중복 없이), 아니면 그림 미리보기의 `preview.attachmentId`다. 없으면 빈 배열이다. 기록기가 이 id들을 결과 node에 묶어서, 시작할 때의 고아 삭제가 그림을 지우지 않는다
-- `keptImages(attachments)(result)` — 결과가 그림이 든 내용 부분 목록이면 data 그림을 `save`로 저장하고 첨부 URL 그림으로 바꾼다. 저장이 거절된 그림(예: SVG는 `unsupported_type`)은 보여 줄 수 없다는 한 줄 글로 바꾸고 경고를 남긴다. 그림이 없는 결과는 손대지 않고 그대로 돌려준다(docs/decisions.md, 2026-12-08)
+- `attachmentOf(part)` — 내용 부분이 `/api/attachments/<id>` URL 이미지면 그 id(`Option`). `picturesIn`과 hook이 함께 쓴다
+- `picturesIn(result)` — 도구 결과 JSON이 가리키는 이미지의 첨부 id 목록. 내용 부분 목록이면 그 안의 첨부 URL 이미지들(중복 없이), 아니면 SVG 그림 미리보기의 `preview.attachmentId`다. 없으면 빈 배열이다. 기록기가 이 id들을 결과 node에 묶어서, 시작할 때의 고아 삭제가 이미지를 지우지 않는다
+- `keptImages(attachments)(result)` — 결과가 이미지가 든 내용 부분 목록이면 data 이미지를 `save`로 저장하고 첨부 URL 이미지로 바꾼다. 저장이 거절된 이미지(예: SVG는 `unsupported_type`)는 보여 줄 수 없다는 한 줄 글로 바꾸고 경고를 남긴다. 이미지가 없는 결과는 손대지 않고 그대로 돌려준다(docs/decisions.md, 2026-12-08)
 - `DrawingPreviews` — `Context.Service`(`memory-agent/attachments/previews/DrawingPreviews`). `DrawingPreviews.layer`로 제공하며 `Attachments`와 `FileSystem`이 필요하다. API는 `withPreviews(project, tools)`
 - `DrawingPreview` — `{ attachmentId, mimeType }` 인터페이스. 도구 결과의 `preview` 필드 모양이다
 - `attachmentUrl(id)` — `/api/attachments/<id>` URL을 만든다

@@ -12,7 +12,7 @@
 - `releasedProjectionSchema` — TanStack 단계가 0.0.18~0.1.1에서 만든 history 투영 DDL 사본. 그 단계와 테스트가 쓴다. 투영 표는 뒤의 `threadDisplayMessagesMigration` 단계가 화면 메시지 행으로 옮기고 지운다.
 - `StoredUserMessage` / `StoredAssistantMessage` / `StoredToolMessage` — 역할별 메시지 Schema. user에는 `orchestrator`와 `toldNotifications`(그 메시지가 전하는 알림의 id)가, assistant에는 `toolCalls`, `thinking`, `model`, `source`, `finishReason`, `stopReason`이 선택 키로 있다
 - `TextPart` / `ImagePart` — 메시지 content 배열의 텍스트·이미지(`data`/`url` source) 파트 Schema
-- `ContentParts` — 텍스트·이미지 파트 배열 Schema. 사용자 메시지와, 그림이 든 도구 결과(`role: "tool"`)의 content 모양이다
+- `ContentParts` — 텍스트·이미지 파트 배열 Schema. 사용자 메시지와, 이미지가 든 도구 결과(`role: "tool"`)의 content 모양이다
 - `contentText(content)` — content의 글. 글이 아닌 파트는 종류 이름(`[image]`)으로 적는다. 화면 snapshot과 run 이벤트가 쓴다
 - `StoredToolCall` — `type: "function"` 도구 호출 Schema. `function.arguments`는 파싱되지 않을 수도 있는 JSON 텍스트
 - `MessageSource` — assistant 메시지를 쓴 호출의 provider·api(선택)·model Schema

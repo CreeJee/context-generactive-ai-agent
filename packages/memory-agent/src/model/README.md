@@ -23,7 +23,7 @@
 - `StreamingOAuthClient` — 구독 모델이 쓰는 스트리밍 클라이언트 인터페이스. `stream`이 `NormalizedStreamEvent`를 내보내고 실패 타입은 `SubscriptionClientFailure`다.
 - `SubscriptionStreamFailed` / `SubscriptionStreamFailedReason` / `SubscriptionFailure` — 구독 스트림 실패 오류(`RequestNotSent`, `ProviderStatusRejected`, 로그인을 읽거나 갱신하지 못한 `LoginUnusable` 등. `LoginUnusable`은 `provider_auth_failed`로 보이고 다시 돌리지 않는다. 갱신 요청이 네트워크에 끊긴 것만 `RequestOutcomeUnknown`으로 남는다)와 실패 합집합 타입(`ProviderFeatureRejectedError`, `ReasoningSummaryProtocolFailed` 포함).
 - `subscriptionFailure` / `shownSubscriptionFailure` — 구독 모델 `AiError`에서 `SubscriptionFailure`를 꺼내고 표시용 실패로 만든다.
-- `subscriptionBody` / `SubscriptionRequest` — provider(`anthropicBody`/`openAiBody`)별 구독 요청 본문을 만든다. eval 스크립트도 이 함수를 쓴다. 그림이 든 도구 결과는 Anthropic `tool_result.content`의 text·image 블록, Responses `function_call_output.output`의 `input_text`·`input_image` 배열로 보낸다. 그림이 없는 결과는 전과 같은 글 하나다(docs/decisions.md, 2026-12-08).
+- `subscriptionBody` / `SubscriptionRequest` — provider(`anthropicBody`/`openAiBody`)별 구독 요청 본문을 만든다. eval 스크립트도 이 함수를 쓴다. 이미지가 든 도구 결과는 Anthropic `tool_result.content`의 text·image 블록, Responses `function_call_output.output`의 `input_text`·`input_image` 배열로 보낸다. 이미지가 없는 결과는 전과 같은 글 하나다(docs/decisions.md, 2026-12-08).
 - `PromptCache` — 구독 요청의 prompt cache를 나타내는 Schema Struct이자 타입.
 - `publicReasoningLimits` — 공개 reasoning 한도 상수(`characters: 2 * 1024 * 1024`, `parts: 256`, `idCharacters: 512`).
 - `ReplayTarget` — 요청이 가는 모델의 `source`와, 다른 모델이 만든 tool call id를 바꾸는 규칙 `toolCallId(id, attempt)`.
