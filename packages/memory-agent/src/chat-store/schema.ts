@@ -72,6 +72,12 @@ export const StoredUserMessage = Schema.Struct({
    * Absent on a message that tells none.
    */
   toldNotifications: Schema.optionalKey(Schema.Array(Schema.String)),
+  /**
+   * The app adds the message to each request at its end and never saves it, as it does the progress
+   * memo. The next request does not have it where this one did, so the prompt cache marker goes on
+   * the conversation before it.
+   */
+  perRequest: Schema.optionalKey(Schema.Literal(true)),
 });
 
 export const StoredAssistantMessage = Schema.Struct({

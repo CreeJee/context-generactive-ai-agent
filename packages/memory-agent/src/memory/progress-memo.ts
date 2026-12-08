@@ -322,7 +322,11 @@ const make = Effect.gen(function* () {
                   ...request,
                   history: [
                     ...request.history,
-                    { role: "user" as const, content: memoText(entries) },
+                    {
+                      role: "user" as const,
+                      content: memoText(entries),
+                      perRequest: true as const,
+                    },
                   ],
                 }
               : request,

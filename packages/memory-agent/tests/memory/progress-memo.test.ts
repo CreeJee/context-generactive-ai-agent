@@ -162,7 +162,7 @@ testAgent()("progress memo", (it) => {
       const entries = yield* memos.current(at.sessionId);
       expect((yield* hook.request!(scope, request)).history).toEqual([
         ...request.history,
-        { role: "user", content: memoText(entries) },
+        { role: "user", content: memoText(entries), perRequest: true },
       ]);
     }),
   );

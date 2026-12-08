@@ -627,6 +627,60 @@ describe("subscription request body", () => {
     }),
   );
 
+  it.effect("marks the prompt cache before the messages added to the request alone", () =>
+    Effect.gen(function* () {
+      const body = subscriptionBody({
+        provider: "anthropic",
+        selection: { provider: "anthropic", model: "claude-opus-5-5", reasoningEffort: "high" },
+        prompt: toPrompt(
+          [
+            { role: "user", content: "Read the file." },
+            {
+              role: "assistant",
+              toolCalls: [
+                {
+                  id: "call-1",
+                  type: "function",
+                  function: { name: "read_file", arguments: '{"path":"a.ts"}' },
+                },
+              ],
+            },
+            { role: "tool", toolCallId: "call-1", content: "export const a = 1;" },
+            { role: "user", content: "Progress memo: read a.ts", perRequest: true },
+          ],
+          [],
+        ),
+        tools: [],
+        promptCache: { retention: "long", key: "thread" },
+      });
+      const { messages } = yield* Schema.decodeEffect(
+        Schema.fromJsonString(
+          Schema.Struct({
+            messages: Schema.Array(
+              Schema.Struct({
+                role: Schema.String,
+                content: Schema.Array(
+                  Schema.Struct({
+                    type: Schema.String,
+                    cache_control: Schema.optionalKey(Schema.Unknown),
+                  }),
+                ),
+              }),
+            ),
+          }),
+        ),
+      )(body);
+      const last = messages.at(-1);
+      // The memo joins the tool result's turn; the next request has that result, not the memo.
+      expect(last?.content.map((block) => [block.type, block.cache_control !== undefined])).toEqual(
+        [
+          ["tool_result", true],
+          ["text", false],
+        ],
+      );
+    }),
+  );
+
   it.effect("asks Anthropic to stream every tool's input as it is generated", () =>
     Effect.gen(function* () {
       const body = subscriptionBody({

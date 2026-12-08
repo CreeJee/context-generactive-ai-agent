@@ -40,7 +40,13 @@ import type {
 } from "../providers/contracts.ts";
 import { providerToolFunction } from "../providers/provider-tools.ts";
 import { providerPrompt } from "./history.ts";
-import { optionsKey, partOptions, toolResultContent, type StoredContent } from "./prompt.ts";
+import {
+  addedPerRequest,
+  optionsKey,
+  partOptions,
+  toolResultContent,
+  type StoredContent,
+} from "./prompt.ts";
 import { collectResponse } from "./response.ts";
 import { shownReason } from "./shown-failure.ts";
 import { toolParameters } from "./tool-schema.ts";
@@ -516,48 +522,49 @@ const anthropicAssistant = (message: Prompt.AssistantMessage): ReadonlyArray<Ant
   ),
 ];
 
-const anthropicMessages = (prompt: Prompt.Prompt) =>
-  Arr.reduce(
-    prompt.content,
-    Arr.empty<AnthropicMessage>(),
-    (output: ReadonlyArray<AnthropicMessage>, message) =>
-      Match.value(message).pipe(
-        Match.discriminatorsExhaustive("role")({
-          system: () => output,
-          tool: (tool) =>
-            appendAnthropicMessage(
-              output,
-              "user",
-              tool.content.flatMap((part): ReadonlyArray<AnthropicBlock> =>
-                part.type === "tool-result"
-                  ? [
-                      {
-                        type: "tool_result",
-                        tool_use_id: part.id,
-                        content: textOf(toolResultContent(part)),
-                        is_error: part.isFailure,
-                      },
-                    ]
-                  : [],
+/** `messages` as Anthropic turns, after the turns in `before`. */
+const anthropicMessages = (
+  messages: ReadonlyArray<Prompt.Message>,
+  before: ReadonlyArray<AnthropicMessage> = [],
+) =>
+  Arr.reduce(messages, before, (output: ReadonlyArray<AnthropicMessage>, message) =>
+    Match.value(message).pipe(
+      Match.discriminatorsExhaustive("role")({
+        system: () => output,
+        tool: (tool) =>
+          appendAnthropicMessage(
+            output,
+            "user",
+            tool.content.flatMap((part): ReadonlyArray<AnthropicBlock> =>
+              part.type === "tool-result"
+                ? [
+                    {
+                      type: "tool_result",
+                      tool_use_id: part.id,
+                      content: textOf(toolResultContent(part)),
+                      is_error: part.isFailure,
+                    },
+                  ]
+                : [],
+            ),
+          ),
+        user: (user) =>
+          appendAnthropicMessage(
+            output,
+            "user",
+            user.content.map((part) =>
+              Match.value(part).pipe(
+                Match.discriminatorsExhaustive("type")({
+                  text: (text): AnthropicBlock => ({ type: "text", text: text.text }),
+                  file: anthropicImage,
+                }),
               ),
             ),
-          user: (user) =>
-            appendAnthropicMessage(
-              output,
-              "user",
-              user.content.map((part) =>
-                Match.value(part).pipe(
-                  Match.discriminatorsExhaustive("type")({
-                    text: (text): AnthropicBlock => ({ type: "text", text: text.text }),
-                    file: anthropicImage,
-                  }),
-                ),
-              ),
-            ),
-          assistant: (assistant) =>
-            appendAnthropicMessage(output, "assistant", anthropicAssistant(assistant)),
-        }),
-      ),
+          ),
+        assistant: (assistant) =>
+          appendAnthropicMessage(output, "assistant", anthropicAssistant(assistant)),
+      }),
+    ),
   );
 
 /** Whether the conversation ends on an assistant turn, which Anthropic reads as a prefill. */
@@ -678,7 +685,14 @@ const anthropicBody = (request: SubscriptionRequest) => {
   const system = systemText(prompt);
   const tools = canonicalTools(request.tools);
   const cacheControl = anthropicCacheControlFor(request.promptCache?.retention);
-  const messages = prompt.pipe(anthropicMessages, endingOnUser);
+  // What the app adds to this request alone comes after the marker: the next request has the
+  // conversation before it, which it then reads from the cache.
+  const [perRequest, conversation] = Arr.span(Arr.reverse(prompt.content), addedPerRequest);
+  const saved = endingOnUser(anthropicMessages(Arr.reverse(conversation)));
+  const messages = anthropicMessages(
+    Arr.reverse(perRequest),
+    cacheControl === undefined ? saved : markLastUserBlock(saved, cacheControl),
+  );
   return JSON.stringify({
     model: selection.model,
     max_tokens: 32_000,
@@ -687,7 +701,7 @@ const anthropicBody = (request: SubscriptionRequest) => {
       cacheControl !== undefined && system.length > 0
         ? [{ type: "text", text: system, cache_control: cacheControl }]
         : system,
-    messages: cacheControl === undefined ? messages : markLastUserBlock(messages, cacheControl),
+    messages,
     // Without eager streaming Anthropic buffers each top-level input key until its whole value is
     // generated, so a large Plan's `steps` arrive minutes later in one burst. Arguments that do not
     // parse stay text and the toolkit's parameter decode refuses them.
