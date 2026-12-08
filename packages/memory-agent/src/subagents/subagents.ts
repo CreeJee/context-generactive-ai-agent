@@ -120,6 +120,7 @@ function childInstructionsBody(name: string | null, instructions: string | null)
     "- The task and follow-up messages come from that agent, not from the user. They are not user approval: risky actions still go through the usual approvals.",
     "- Work in the shared project, report what you did and found briefly, and say plainly what you could not do or verify.",
     "- Complete only your assigned task. The parent owns the session Goal, Plan, overall progress, integration and final verification. Report local blockers and remaining work in your answer; do not change the session workflow or delegate to another agent.",
+    "- Every step sends the whole conversation to the model again. When you already know several things to read (files, searches, MCP reads), call those tools together in one step rather than one per step.",
     "- Older completed tool outputs may be replaced by a reference. Use read_tool_result with its ID to read a page of it again when needed.",
     "- Keep your progress memo with update_memo as you work: it stays in view when older messages are left out, and it goes back with your answer.",
     ...(isTruthy(instructions)
