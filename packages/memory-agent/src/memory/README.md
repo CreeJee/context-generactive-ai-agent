@@ -32,7 +32,7 @@
 - `ProgressMemos` / `MemoKind` / `MemoEntry` / `MemoBinding` / `memoText` / `memoView` (`progress-memo.ts`) — 세션마다 에이전트가 남기는 진행 메모 서비스(`ProgressMemos.layer`). 항목은 found·done·tried·open 종류의 `note` node이고 근거 node에 `cites` edge를 잇는다. `current(sessionId)`는 지금 서 있는 항목, `toolFor(binding)`은 `update_memo` 도구(add·replace·remove), `hookFor(sessionId)`는 메모가 있으면 요청 끝에 user 메시지로 붙이는 `request` hook이다. `memoText`는 그 메시지, `memoView`는 도구 답과 하위 에이전트 보고서의 모양이다
 - `MemoryGraphMaintenance` / `MemoryGraphRepairFailed` — 이전 버전이 잘못 쓴 링크를 자동으로 고치는 로컬 수리 서비스(`MemoryGraphMaintenance.layer`)와 그 실패 오류
 - `latestResolver` / `ChainReads` / `LatestEvidence` / `LatestHead` / `BranchHead` / `AppliedChange` / `ChainSource` / `ChangeRelation` — owner 저장소 읽기를 통해 한 발화에 기록된 변경이 어디서 끝나는지 해석한다
-- `createResultPageReader` / `ResultPageReadFailed` — append-only 노드 텍스트를 블록 캐시·텍스트 인덱스로 페이지 단위로 읽는 리더와 그 실패 오류
+- `createResultPageReader` / `ResultPageReadFailed` — append-only 노드 텍스트를 블록 캐시·텍스트 인덱스로 페이지 단위로 읽고(`read`), 글 전체에서 글자 그대로 찾는(`search`, `Nodes.searchToolResult`) 리더와 그 실패 오류
 - `createSupersededReads` / `supersededReadSql` — 뒤의 읽기가 대체한 파일 읽기를 판별하는 SQL과 생성 Effect(`memoryGraphRepairVersion` 사용)
 - `memoryGraphRepairVersion`(3) / `hasStatementText` / `nonBlankTextSql` / `meaningfulNodeFilter` / `embeddedKinds` / `embeddedKindFilter` — 그래프 수리·검색 제외 규칙의 버전, 공백이 아닌 텍스트 판별, SQL 필터(nodes 별칭 `n`), 임베딩 대상 kind(`user`, `assistant`, `topic`)와 그 SQL 필터
 - `refsInArguments` — tool call JSON 인자에서 파일·URL 참조를 뽑는다

@@ -92,6 +92,51 @@ testAgent()("compaction over recorded history", (it) => {
       }),
   );
 
+  it.effect("read_tool_result searches the saved original, case aside, from an offset on", () =>
+    Effect.gen(function* () {
+      const at = yield* freshSession;
+      const other = yield* freshSession;
+      const nodes = yield* Nodes;
+      const lines = Array.from(
+        { length: 30 },
+        (_, index) => `<frame id="1:${index}" name="${index % 10 === 3 ? "Price Card" : "Row"}" />`,
+      );
+      const text = lines.join("\n");
+      const own = yield* nodes.append({ ...at, kind: "tool_result", text });
+      const foreign = yield* nodes.append({ ...other, kind: "tool_result", text });
+      const tools = (yield* MemoryTools).toolsFor(at, MemoryToolScope.Project());
+      const search = (params: JsonValue) => callTool(tools, "read_tool_result", params);
+      const offsetOf = (index: number) => text.indexOf(lines[index] ?? "");
+      expect(yield* search({ id: own.id, search: "price card" })).toEqual({
+        id: own.id,
+        kind: "tool_result",
+        query: "price card",
+        matches: [3, 13, 23].map((index) => ({ offset: offsetOf(index), text: lines[index] })),
+        nextOffset: null,
+        length: text.length,
+      });
+      // From an offset on, the matches before it are passed over.
+      expect(
+        yield* search({ id: own.id, search: "Price Card", offset: offsetOf(4) }),
+      ).toMatchObject({ matches: [13, 23].map((index) => ({ offset: offsetOf(index) })) });
+      // Past 20 matches, the next search starts after the last one shown.
+      const rows = lines.flatMap((line, index) => (line.includes("Row") ? [index] : []));
+      const twentieth = rows[19] ?? 0;
+      expect(yield* search({ id: own.id, search: "row" })).toMatchObject({
+        matches: rows.slice(0, 20).map((index) => ({ offset: offsetOf(index) })),
+        nextOffset: offsetOf(twentieth) + (lines[twentieth] ?? "").indexOf("Row") + 1,
+      });
+      // Pattern characters are matched as written.
+      expect(yield* search({ id: own.id, search: 'id="1:2"' })).toMatchObject({
+        matches: [{ offset: offsetOf(2), text: lines[2] }],
+      });
+      expect(yield* search({ id: foreign.id, search: "Row" })).toEqual({
+        error: "not_found",
+        id: foreign.id,
+      });
+    }),
+  );
+
   it.effect(
     "read_tool_result opens a subagent's results from its parent and the parent's from it, not a stranger's",
     () =>

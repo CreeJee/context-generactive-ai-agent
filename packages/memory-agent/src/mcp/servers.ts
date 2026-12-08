@@ -186,8 +186,11 @@ export const mcpInstructionsForMode: {
       ].join("\n");
 });
 
-/** Longest MCP result text handed to the model. */
-export const maxMcpResultCharacters = 60_000;
+/**
+ * Longest MCP result kept, in characters. The model reads a result past `mcpPreviewCharacters` as
+ * its start, end and outline, and the rest with read_tool_result, so this only bounds what is saved.
+ */
+export const maxMcpResultCharacters = 200_000;
 
 const connectTimeoutMs = 20_000;
 

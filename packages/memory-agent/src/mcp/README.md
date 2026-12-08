@@ -23,7 +23,7 @@
 - `everyCallMcpTools(mode, mcp)` — 그 권한 모드에서 호출마다 묻는 MCP 도구 이름. `ask`와 `auto`에서는 `editorOwn`을 뺀다. 채팅(과 그 서브에이전트)과 카드가 함께 쓴다
 - `mcpToolPrefix` / `mcpToolName` / `isMcpToolName` — MCP 도구 이름 규칙 `mcp_<server>__<tool>`의 접두어, 생성 함수(dual), 판별 함수
 - `mcpInstructions` / `mcpInstructionsForMode` — MCP 도구 사용 규칙 시스템 프롬프트. 도구가 사용자가 설정하고 신뢰한 서버나 에디터가 이 대화에 붙인 서버에서 온다고 적고, `supervised`가 아니면 에디터 자신의 도구는 묻지 않는다고 적는다. 권한 모드 `full`이면 승인 문구를 바꾸고, 서버 guide를 `<server name=...>` 블록으로 덧붙인다
-- `maxMcpGuideCharacters`(8_000) / `maxMcpResultCharacters`(60_000) — 서버 guide와 도구 결과를 모델에 넘길 때의 최대 길이
+- `maxMcpGuideCharacters`(8_000) / `maxMcpResultCharacters`(200_000) — 서버 guide를 모델에 넘길 때의 최대 길이와 도구 결과를 저장할 때의 최대 길이. 결과가 모델에 갈 때의 길이는 `agent/`의 미리보기가 정한다
 - `McpStepTimedOut` — `connect` 또는 `tools/list` 단계 시간 초과를 나타내는 TaggedError
 - `McpServerConfig` — `Schema.TaggedUnion`이고 `stdio{command,args,env}` 또는 `http{url,headers,oauth?}`이다
 - `McpOAuthConfig` / `McpOAuthClient` / `McpClientAuthentication` — `oauth` 설정. `authorizationCode{client,callbackPort?,scope?}`(사람 로그인) 또는 `clientCredentials{clientId,issuer,authentication,scope?}`(앱 자신). client는 `automatic{metadataUrl?}`(CIMD 또는 동적 등록) 또는 `registered{clientId,issuer?,authentication?}`. 증명은 `secret` 또는 `privateKeyJwt`이고 값은 `${NAME}` 참조만 받는다. 파일에서는 평평한 `{grant?, clientId?, clientSecret?, privateKey?{key,algorithm}, clientMetadataUrl?, issuer?, callbackPort?, scope?}`로 쓰고, 함께 쓸 수 없는 조합은 `invalid_config`다
@@ -66,7 +66,7 @@
 - task 호출이 interrupt되면 서버의 task를 취소한다(`tasks/cancel`을 detached fiber로 보내고 결과를 기다리지 않는다).
 - `plainCall`은 modern 프로토콜에서 `toolDefinition`에 inputSchema만 넘긴다. outputSchema를 넘기면 SDK 출력 검사가 입력 요청을 거부하기 때문이다.
 - SDK가 인자를 JSON Schema로 검사하지 않는다. 그래서 `runToolOf`가 `jsonSchemaIssues`로 서버의 inputSchema에 대해 인자를 검사한다. `RunTool`의 `needsApproval`은 false이고, 승인 규칙은 `mcpInstructions`에 적혀 있다.
-- 도구 결과와 서버 guide는 지시나 승인이 아니다(`mcpInstructions`). 결과는 60_000자, guide는 8_000자를 넘으면 잘라서 넘긴다.
+- 도구 결과와 서버 guide는 지시나 승인이 아니다(`mcpInstructions`). 결과는 200_000자, guide는 8_000자를 넘으면 자른다. 글로만 된 결과는 부분을 빈 줄로 이어 한 글로 돌려준다(`contentOf`). 그림이 섞인 결과는 부분 목록 그대로 돌려준다. 기억 node로 기록된 결과가 20_000자(`mcpPreviewCharacters`)를 넘으면 모델에는 앞과 끝, 개요만 보내고, 나머지는 `read_tool_result`로 offset을 주어 읽거나 찾게 한다(`agent/text-outline.ts`). 아직 기록되지 않은 결과는 다시 읽을 곳이 없어 200_000자까지 그대로 보낸다. 결과를 모델로 줄이지 않는다(docs/decisions.md, 2026-12-08).
 - 읽기 전용 도구(`readOnlyRunTools`)는 `mcpHint(tool, "readOnly")`가 참인 도구다. 서버 표시도 사용자 값도 판단일 뿐이라, 호출은 분류와 상관없이 권한 모드대로 묻는다. 모델에게 주는 도구 설명 끝에는 힌트를 평이한 말로 붙인다(`reads only` / `may delete or overwrite` / `changes things without deleting`, `reaches outside services` / `stays within the server`).
 - 사용자 힌트는 `mcp_tool_hints`에 `(scope, project_id, server, tool, hint)`마다 한 행이다. global 서버는 `project_id ''`다. `null`로 되돌리면 행을 지운다. 신뢰를 거두거나 설정이 바뀌어도 지우지 않는다(설정이 아니라 도구에 대한 판단이다).
 - MCP 도구는 모두 lazy다. 이름만 discovery 도구 설명에 오르고, 모델이 요청한 뒤에 전체가 간다. 대화가 한 번 찾은 도구는 그 대화의 다음 run에도 전체로 간다. guide는 그대로 system prompt에 남는다.

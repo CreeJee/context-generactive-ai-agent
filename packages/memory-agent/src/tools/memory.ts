@@ -62,6 +62,12 @@ const readToolResultInput = Schema.Struct({
     Schema.check(Schema.isGreaterThanOrEqualTo(0)),
     Schema.withDecodingDefaultTypeKey(Effect.succeed(0)),
   ),
+  search: Schema.optionalKey(
+    Schema.NonEmptyString.annotate({
+      description:
+        "Text to find instead of reading a page, case aside, such as an element id or name. Returns each match's line with the offset to read it from; with offset, finds matches from there on.",
+    }),
+  ),
 });
 const traceEvidenceInput = Schema.Struct({
   id: Schema.String.annotate({ description: "Node id to trace back to its cause." }),
@@ -104,7 +110,7 @@ const traceEvidence = {
 const readToolResult = {
   name: "read_tool_result",
   description:
-    "Read a bounded page of the saved, redacted original result behind a compact tool summary. Only tool results from this project's conversation and its subagents are accessible; use nextOffset for later pages.",
+    "Read a bounded page of the saved, redacted original result behind a compact tool summary, or search it for text. Only tool results from this project's conversation and its subagents are accessible; use nextOffset for later pages or matches.",
   parameters: readToolResultInput,
 } as const;
 
@@ -254,10 +260,15 @@ export const memoryRunTools = ({
   readonly linked?: LinkedSessionIds;
 }) => {
   const provided = providedBy(memoryServices(env));
-  const readToolResultPage = ({ id, offset }: typeof readToolResultInput.Type) =>
-    Effect.flatMap(Nodes, (nodes) =>
-      nodes.readToolResultPage(id, binding.projectId, binding.sessionId, offset),
-    ).pipe(Effect.map((page) => page ?? notFound(id)));
+  const readToolResultPage = ({ id, offset, search }: typeof readToolResultInput.Type) =>
+    Effect.gen(function* () {
+      const nodes = yield* Nodes;
+      const page =
+        search === undefined
+          ? yield* nodes.readToolResultPage(id, binding.projectId, binding.sessionId, offset)
+          : yield* nodes.searchToolResult(id, binding.projectId, binding.sessionId, search, offset);
+      return page ?? notFound(id);
+    });
   return [
     ...readRunTools(memoryReads(binding.projectId, scope, linked), provided),
     runTool({ ...readToolResult, handler: provided(readToolResultPage) }),

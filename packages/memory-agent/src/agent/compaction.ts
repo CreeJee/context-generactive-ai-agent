@@ -34,7 +34,10 @@ import { toolParameters } from "../model/tool-schema.ts";
 import type { RunTool } from "../tools/run-tool.ts";
 import { RunStore } from "../loop/store.ts";
 import type { ModelHandoffFailed } from "./model-handoff.ts";
+import { isMcpToolName } from "../mcp/servers.ts";
+import { textPreview } from "./text-outline.ts";
 import {
+  mcpPreviewCharacters,
   recentRawSteps,
   recentRawUserTurns,
   subagentInputTokens,
@@ -539,7 +542,7 @@ const memoryPointers = {
   fullResult: (nodeId: string | null) =>
     Option.map(
       Option.liftPredicate(nodeId, isTruthy),
-      (id) => `read_tool_result ID ${id}, page by offset`,
+      (id) => `read_tool_result ID ${id}, page by offset or search it`,
     ),
 };
 
@@ -1507,6 +1510,18 @@ const previews: Record<typeof PreviewedTool.Type, (content: string) => Option.Op
   get_subagent_report: reportPreview,
 };
 
+/**
+ * How a tool's result is shortened, or none when it is not: the previewed tools' by their shape,
+ * and an MCP server's past {@link mcpPreviewCharacters} as its start, end and outline. Servers
+ * return what they like, so an MCP result is shortened as text.
+ */
+const previewOf = (name: string, content: string): Option.Option<string> =>
+  Schema.is(PreviewedTool)(name)
+    ? Option.map(previews[name](content), JSON.stringify)
+    : isMcpToolName(name) && content.length > mcpPreviewCharacters
+      ? Option.some(textPreview(content))
+      : Option.none();
+
 /** Purpose-specific provider previews for recorded results; original history stays unchanged. */
 export const lightweightToolResults: {
   (
@@ -1538,13 +1553,13 @@ function previewedResults<M extends ConversationMessage>(
         message.role === "tool" ? message.toolCallId : undefined,
       );
       const content = yield* Option.liftPredicate(message.content, isText);
-      const name = yield* Option.filter(HashMap.get(names, toolCallId), Schema.is(PreviewedTool));
-      const serialized = JSON.stringify(yield* previews[name](content));
+      const name = yield* HashMap.get(names, toolCallId);
+      const shown = yield* previewOf(name, content);
       const full = yield* memoryPointers.fullResult(toolResultId(toolCallId));
-      const text = `[${name} preview; full result: ${full}. Check omitted entries before relying on them.]\n${serialized}`;
+      const text = `[${name} preview; full result: ${full}. Check omitted entries before relying on them.]\n${shown}`;
       return yield* Option.liftPredicate(
         text,
-        () => serialized.length < content.length && text.length < content.length,
+        () => shown.length < content.length && text.length < content.length,
       );
     });
   return messages.map((message) =>

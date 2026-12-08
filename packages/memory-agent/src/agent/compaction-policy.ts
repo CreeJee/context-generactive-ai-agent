@@ -21,6 +21,11 @@ export const retrievalTokenLimit = 600;
  * messages give way (docs/decisions.md, 2026-12-08).
  */
 export const subagentInputTokens = 120_000;
+/**
+ * An MCP result longer than this, in characters, is sent as its start, its end and an outline,
+ * with where to read or search the rest (docs/decisions.md, 2026-12-08).
+ */
+export const mcpPreviewCharacters = 20_000;
 /** Latest steps of the run in progress always sent, never left out; their outputs may be cleared. */
 export const recentRawSteps = 10;
 /**

@@ -637,6 +637,27 @@ describe("lightweight tool results", () => {
     expect(lightweightToolResults(malformed, recorded)[1]?.content).toBe(malformed[1]?.content);
   });
 
+  it("sends a long recorded MCP result as its start, end and outline", () => {
+    const tree = Array.from(
+      { length: 600 },
+      (_, index) => `  <frame id="3:${index}" name="Row ${index}" x="0" y="${index * 40}" />`,
+    );
+    const original = ['<canvas id="3:0" name="Page">', ...tree, "</canvas>"].join("\n");
+    const messages = exchange("mcp_Figma__get_metadata", "{}", original);
+    const sent = lightweightToolResults(messages, recorded)[1]?.content;
+    expect(sent).toContain(
+      "[mcp_Figma__get_metadata preview; full result: read_tool_result ID node-1, page by offset or search it.",
+    );
+    expect(sent).toContain('@0 canvas 3:0 "Page"');
+    expect(sent).toContain("</canvas>");
+    expect(JSON.stringify(sent).length).toBeLessThan(original.length / 2);
+    expect(messages[1]?.content).toBe(original);
+    // Unrecorded, nothing could read the rest, so it goes whole; a short one always does.
+    expect(lightweightToolResults(messages, () => null)[1]?.content).toBe(original);
+    const short = exchange("mcp_Figma__get_metadata", "{}", tree.slice(0, 50).join("\n"));
+    expect(lightweightToolResults(short, recorded)[1]?.content).toBe(short[1]?.content);
+  });
+
   it("shell preview avoids echoing the command while preserving original and diagnostics", () => {
     const command = "unique-command-".repeat(80);
     const original = JSON.stringify({

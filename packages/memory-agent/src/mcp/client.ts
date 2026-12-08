@@ -108,20 +108,24 @@ const partOf = Match.type<ContentBlock>().pipe(
   Match.orElse((block) => Effect.map(encodeJson(block), textPart)),
 );
 
-/** A single text as itself, other content as its parts; nothing as an empty text. */
-const contentOf = (
+const isTextPart = (part: ResultPart) => part.type === "text";
+
+/**
+ * Text as one text, its blocks a blank line apart; content with an image as its parts; nothing as
+ * an empty text. Text blocks as JSON parts would escape every quote and line break, and the offsets
+ * read_tool_result reads the saved result by would not be those of the text.
+ */
+export const contentOf = (
   content: ReadonlyArray<ContentBlock>,
-): Effect.Effect<string | ReadonlyArray<ResultPart>, Schema.SchemaError> => {
-  const [only] = content;
-  return content.length === 1 && only?.type === "text"
-    ? Effect.succeed(only.text)
-    : Effect.forEach(content, partOf).pipe(
-        Effect.map((parts) =>
-          parts.filter((part) => !(part.type === "text" && part.content === "")),
-        ),
-        Effect.map((parts) => (parts.length > 0 ? parts : "")),
-      );
-};
+): Effect.Effect<string | ReadonlyArray<ResultPart>, Schema.SchemaError> =>
+  Effect.forEach(content, partOf).pipe(
+    Effect.map((parts) => parts.filter((part) => !(part.type === "text" && part.content === ""))),
+    Effect.map((parts) =>
+      parts.every(isTextPart)
+        ? parts.flatMap((part) => (part.type === "text" ? [part.content] : [])).join("\n\n")
+        : parts,
+    ),
+  );
 
 /** Structured content when the tool declares an output schema, else the content. */
 const resultOf = (tool: McpTool) => (result: CallToolResult) =>

@@ -439,6 +439,7 @@ const make = Effect.gen(function* () {
   return {
     append,
     readToolResultPage: resultPages.read,
+    searchToolResult: resultPages.search,
     invalidateResultPages: resultPages.invalidate,
 
     get: (id: string) => one(id).pipe(found, stored),

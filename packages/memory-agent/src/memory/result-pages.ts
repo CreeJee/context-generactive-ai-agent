@@ -1,4 +1,4 @@
-import { Array as Arr, Effect, Option, Ref, Schema, Stream } from "effect";
+import { Array as Arr, Effect, Iterable, Option, Ref, Schema, Stream } from "effect";
 import { SqlClient } from "effect/sql";
 import type { EvidencePage } from "./nodes.ts";
 
@@ -67,6 +67,36 @@ const indexText = (text: string): TextIndex => {
     ),
   );
   return { size: bytes.length, ...checkpoints(blocks) };
+};
+
+/** What a search of a tool result found (`createResultPageReader`'s `search`). */
+export interface ResultSearchPage {
+  readonly id: string;
+  readonly kind: "tool_result";
+  readonly query: string;
+  /** Each match's line, or the part of a long line around it, from `offset`. */
+  readonly matches: ReadonlyArray<{ readonly offset: number; readonly text: string }>;
+  /** Where to search on from for more matches; null when there are none. */
+  readonly nextOffset: number | null;
+  readonly length: number;
+}
+
+/** Matches a search shows at once. */
+const searchMatches = 20;
+/** The most of a long line a match shows, in characters. */
+const matchCharacters = 300;
+
+/** `query` matched as written, case aside. */
+const literalPattern = (query: string) =>
+  new RegExp(query.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"), "giu");
+
+/** The line of `text` around the match at `at`, cut around the match when it is long. */
+const matchLine = (text: string, at: number, length: number) => {
+  const lineStart = at === 0 ? 0 : text.lastIndexOf("\n", at - 1) + 1;
+  const lineEnd = text.indexOf("\n", at);
+  const from = Math.max(lineStart, at - matchCharacters / 2);
+  const to = Math.min(lineEnd === -1 ? text.length : lineEnd, at + length + matchCharacters / 2);
+  return { offset: from, text: text.slice(from, to) };
 };
 
 /**
@@ -249,8 +279,55 @@ export const createResultPageReader = Effect.gen(function* () {
       length: index.length,
     };
   });
+  /**
+   * Where `query` occurs in the text, case aside, from `offset` on: the first
+   * {@link searchMatches}, each the part of its line around it from the offset a page read starts
+   * at. Null when the node is not there.
+   */
+  const search = Effect.fn("Nodes.searchToolResult")(function* (
+    id: string,
+    projectId: string,
+    sessionId: string,
+    query: string,
+    offset: number,
+  ): Effect.fn.Return<ResultSearchPage | null, ResultPageReadFailed> {
+    const [row] = yield* metadata(id, projectId, sessionId);
+    if (row === undefined) return null;
+    const { size } = yield* Schema.decodeUnknownEffect(Metadata)(row).pipe(Effect.mapError(failed));
+    const blocks = Option.all(
+      yield* blocksFrom(id, projectId, sessionId, 0, size).pipe(Stream.runCollect),
+    );
+    if (Option.isNone(blocks)) return null;
+    const text = blocks.value.map((block) => block.text).join("");
+    const start = Math.min(Math.max(0, Math.trunc(offset)), text.length);
+    const found = Arr.fromIterable(
+      Iterable.take(
+        Iterable.map(
+          text.slice(start).matchAll(literalPattern(query)),
+          (match) => start + match.index,
+        ),
+        searchMatches + 1,
+      ),
+    );
+    const shown = Arr.take(found, searchMatches);
+    return {
+      id,
+      kind: "tool_result",
+      query,
+      matches: Arr.dedupeWith(
+        shown.map((at) => matchLine(text, at, query.length)),
+        (left, right) => left.offset === right.offset,
+      ),
+      nextOffset:
+        found.length > searchMatches
+          ? Option.getOrNull(Option.map(Arr.last(shown), (at) => at + 1))
+          : null,
+      length: text.length,
+    };
+  });
   return {
     read: readPage,
+    search,
     invalidate: Ref.update(cache, (state) => ({ generation: state.generation + 1, indexes: [] })),
     /**
      * Saving already has the complete redacted string. Index it here, before any page is asked for.
