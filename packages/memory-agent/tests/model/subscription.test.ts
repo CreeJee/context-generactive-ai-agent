@@ -681,6 +681,96 @@ describe("subscription request body", () => {
     }),
   );
 
+  it.effect("sends a tool result with an image as blocks and one without as its text", () =>
+    Effect.gen(function* () {
+      const pictured = toPrompt(
+        [
+          { role: "user", content: "Show the screen." },
+          {
+            role: "assistant",
+            toolCalls: [
+              { id: "call-1", type: "function", function: { name: "shot", arguments: "{}" } },
+              { id: "call-2", type: "function", function: { name: "read", arguments: "{}" } },
+            ],
+          },
+          {
+            role: "tool",
+            toolCallId: "call-1",
+            content: [
+              { type: "text", content: "the screen" },
+              { type: "image", source: { type: "data", value: "iVBO", mimeType: "image/png" } },
+            ],
+          },
+          { role: "tool", toolCallId: "call-2", content: "plain text" },
+        ],
+        [],
+      );
+      const anthropic = yield* Schema.decodeEffect(
+        Schema.fromJsonString(
+          Schema.Struct({
+            messages: Schema.Array(
+              Schema.Struct({
+                content: Schema.Union([Schema.String, Schema.Array(Schema.Unknown)]),
+              }),
+            ),
+          }),
+        ),
+      )(
+        subscriptionBody({
+          provider: "anthropic",
+          selection: { provider: "anthropic", model: "claude-opus-5-5", reasoningEffort: "high" },
+          prompt: pictured,
+          tools: [],
+          promptCache: undefined,
+        }),
+      );
+      expect(anthropic.messages.at(-1)?.content).toEqual([
+        {
+          type: "tool_result",
+          tool_use_id: "call-1",
+          is_error: false,
+          content: [
+            { type: "text", text: "the screen" },
+            { type: "image", source: { type: "base64", media_type: "image/png", data: "iVBO" } },
+          ],
+        },
+        { type: "tool_result", tool_use_id: "call-2", is_error: false, content: "plain text" },
+      ]);
+      const openAi = yield* Schema.decodeEffect(
+        Schema.fromJsonString(
+          Schema.Struct({
+            input: Schema.Array(
+              Schema.Struct({
+                type: Schema.optionalKey(Schema.String),
+                call_id: Schema.optionalKey(Schema.String),
+                output: Schema.optionalKey(Schema.Unknown),
+              }),
+            ),
+          }),
+        ),
+      )(
+        subscriptionBody({
+          provider: "openai",
+          selection: { provider: "openai", model: "gpt-5.5", reasoningEffort: "medium" },
+          prompt: pictured,
+          tools: [],
+          promptCache: undefined,
+        }),
+      );
+      expect(openAi.input.filter((item) => item.type === "function_call_output")).toEqual([
+        {
+          type: "function_call_output",
+          call_id: "call-1",
+          output: [
+            { type: "input_text", text: "the screen" },
+            { type: "input_image", image_url: "data:image/png;base64,iVBO" },
+          ],
+        },
+        { type: "function_call_output", call_id: "call-2", output: "plain text" },
+      ]);
+    }),
+  );
+
   it.effect("asks Anthropic to stream every tool's input as it is generated", () =>
     Effect.gen(function* () {
       const body = subscriptionBody({

@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import { Predicate, Schema } from "effect";
 import { RunStatus } from "../agent/run-state.ts";
 import { JsonValue } from "../json.ts";
 import { PermissionReviewPayload } from "../tools/definitions.ts";
@@ -23,7 +23,15 @@ export const ImagePart = Schema.Struct({
     }),
   ]),
 });
-const Content = Schema.Union([Schema.String, Schema.Array(Schema.Union([TextPart, ImagePart]))]);
+/** Content as parts: what a user message or a tool result with an image holds. */
+export const ContentParts = Schema.Array(Schema.Union([TextPart, ImagePart]));
+const Content = Schema.Union([Schema.String, ContentParts]);
+
+/** The text of `content`, a part that is not text shown as its kind (`[image]`). */
+export const contentText = (content: typeof Content.Type) =>
+  Predicate.isString(content)
+    ? content
+    : content.map((part) => (part.type === "text" ? part.content : `[${part.type}]`)).join("");
 
 export const StoredToolCall = Schema.Struct({
   id: Schema.String,

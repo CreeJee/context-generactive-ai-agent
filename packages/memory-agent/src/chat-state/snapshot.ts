@@ -7,7 +7,7 @@ import {
   type StoredToolCall,
   type StoredToolMessage,
   type StoredUserMessage,
-  TextPart,
+  contentText,
 } from "../chat-store/schema.ts";
 import { RunStore } from "../loop/store.ts";
 import {
@@ -25,7 +25,6 @@ import {
 
 const decodeShown = Schema.decodeEffect(Schema.fromJsonString(StoredShownMessages));
 const isText = Schema.is(Schema.String);
-const isTextPart = Schema.is(TextPart);
 const isCall = MessagePart.guards["tool-call"];
 
 /** Text the page shows; empty text shows nothing. */
@@ -54,12 +53,6 @@ const assistantParts = (
   ...(message.toolCalls ?? []).map(callPart),
 ];
 
-/** A result's text; a part that is not text shows as its kind. */
-const resultText = (content: (typeof StoredToolMessage.Type)["content"]) =>
-  isText(content)
-    ? content
-    : content.map((part) => (isTextPart(part) ? part.content : `[${part.type}]`)).join("");
-
 /** A result follows the parts of the message that made the call, which it completes. */
 const withResult = (
   parts: ReadonlyArray<MessagePart>,
@@ -73,7 +66,7 @@ const withResult = (
     {
       type: "tool-result",
       toolCallId: message.toolCallId,
-      content: resultText(message.content),
+      content: contentText(message.content),
       state,
     },
   ];

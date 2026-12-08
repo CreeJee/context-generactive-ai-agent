@@ -210,7 +210,7 @@ type AnthropicBlock =
   | {
       readonly type: "tool_result";
       readonly tool_use_id: string | undefined;
-      readonly content: string;
+      readonly content: string | ReadonlyArray<AnthropicContentBlock>;
       readonly is_error: boolean;
     }
   | { readonly type: "thinking"; readonly thinking: string; readonly signature: string }
@@ -433,7 +433,11 @@ type OpenAiBlock =
   | { readonly type: "input_image"; readonly image_url: string };
 
 type OpenAiItem =
-  | { readonly type: "function_call_output"; readonly call_id: string; readonly output: string }
+  | {
+      readonly type: "function_call_output";
+      readonly call_id: string;
+      readonly output: string | ReadonlyArray<OpenAiBlock>;
+    }
   | {
       readonly type: "reasoning";
       readonly id: string;
@@ -457,6 +461,61 @@ const textOf = (content: StoredContent) =>
   Predicate.isString(content)
     ? content
     : content.flatMap((part) => (part.type === "text" ? [part.content] : [])).join("");
+
+type StoredPart = Exclude<StoredContent, string>[number];
+type StoredImage = Extract<StoredPart, { readonly type: "image" }>;
+
+/**
+ * Stored tool content with an image as the provider's blocks, its empty texts left out; none for
+ * content without one, which goes as its text, the same string as before images were kept.
+ */
+const toolBlocks = <B>(
+  content: StoredContent,
+  text: (text: string) => B,
+  image: (image: StoredImage) => B,
+): Option.Option<ReadonlyArray<B>> =>
+  Predicate.isString(content) || !content.some((part) => part.type === "image")
+    ? Option.none()
+    : Option.some(
+        content.flatMap((part) =>
+          part.type === "image" ? [image(part)] : part.content === "" ? [] : [text(part.content)],
+        ),
+      );
+
+/** A stored image as Anthropic reads it. A URL left after inlining is one the provider fetches. */
+const anthropicStoredImage = ({ source }: StoredImage): ImageBlock => ({
+  type: "image",
+  source:
+    source.type === "data"
+      ? { type: "base64", media_type: source.mimeType, data: source.value }
+      : { type: "url", url: source.value },
+});
+
+/** A tool result as Anthropic reads it: its text, or its text and images as blocks. */
+const anthropicToolContent = (content: StoredContent) =>
+  Option.getOrElse(
+    toolBlocks<AnthropicContentBlock>(
+      content,
+      (text) => ({ type: "text", text }),
+      anthropicStoredImage,
+    ),
+    () => textOf(content),
+  );
+
+/** A tool result as the Responses API reads it: its text, or its text and images as blocks. */
+const openAiToolOutput = (content: StoredContent) =>
+  Option.getOrElse(
+    toolBlocks<OpenAiBlock>(
+      content,
+      (text) => ({ type: "input_text", text }),
+      ({ source }) => ({
+        type: "input_image",
+        image_url:
+          source.type === "data" ? `data:${source.mimeType};base64,${source.value}` : source.value,
+      }),
+    ),
+    () => textOf(content),
+  );
 
 /** File data as `toPrompt` keeps it: base64 or, with the `url` option, a URL. */
 const imageSource = (part: Prompt.FilePart) =>
@@ -541,7 +600,7 @@ const anthropicMessages = (
                     {
                       type: "tool_result",
                       tool_use_id: part.id,
-                      content: textOf(toolResultContent(part)),
+                      content: anthropicToolContent(toolResultContent(part)),
                       is_error: part.isFailure,
                     },
                   ]
@@ -644,7 +703,7 @@ const openAiInput = (prompt: Prompt.Prompt) =>
                   {
                     type: "function_call_output",
                     call_id: part.id,
-                    output: textOf(toolResultContent(part)),
+                    output: openAiToolOutput(toolResultContent(part)),
                   },
                 ]
               : [],

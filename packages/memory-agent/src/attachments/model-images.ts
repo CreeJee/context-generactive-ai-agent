@@ -18,7 +18,7 @@ const decodeUrlImage = Schema.decodeUnknownOption(
 );
 
 /** The attachment a part shows by its URL, if it is one. */
-const attachmentOf = (part: Part) =>
+export const attachmentOf = (part: Part) =>
   Option.flatMap(decodeUrlImage(part), ({ source }) =>
     Option.fromNullishOr(attachmentIdOf(source.value)),
   );

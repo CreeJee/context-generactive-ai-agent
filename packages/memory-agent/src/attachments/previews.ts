@@ -1,10 +1,22 @@
-import { Context, Effect, FileSystem, HashSet, Layer, Option, Predicate, Schema } from "effect";
+import {
+  Array as Arr,
+  Context,
+  Effect,
+  FileSystem,
+  HashSet,
+  Layer,
+  Option,
+  Predicate,
+  Schema,
+} from "effect";
+import { ContentParts } from "../chat-store/schema.ts";
 import { resolveProjectPath } from "../files/paths.ts";
 import { readFileBytesEffect } from "../files/text.ts";
 import type { JsonValue } from "../json.ts";
 import type { Project } from "../projects/projects.ts";
 import type { PreparedCall, RunTool } from "../tools/run-tool.ts";
 import { Attachments } from "./attachments.ts";
+import { attachmentOf } from "./model-images.ts";
 import { failureAnnotations } from "../runtime/logged-failures.ts";
 
 /** File tools whose result names the project file they just wrote. */
@@ -109,12 +121,19 @@ const decodePreview = Schema.decodeUnknownOption(
   { onExcessProperty: "ignore" },
 );
 
-/** The pictures a tool result names, for tying them to the node that records the result. */
+const isContentParts = Schema.is(ContentParts);
+
+/**
+ * The pictures a tool result names, for tying them to the node that records the result: a
+ * drawing's preview, or the images it returned (`keptImages`).
+ */
 export const picturesIn = (result: JsonValue): ReadonlyArray<string> =>
-  Option.match(decodePreview(result), {
-    onNone: () => [],
-    onSome: ({ preview }) => [preview.attachmentId],
-  });
+  isContentParts(result)
+    ? Arr.dedupe(Arr.getSomes(result.map(attachmentOf)))
+    : Option.match(decodePreview(result), {
+        onNone: () => [],
+        onSome: ({ preview }) => [preview.attachmentId],
+      });
 
 /** Pictures of the drawings the model writes, for showing them in the conversation. */
 export class DrawingPreviews extends Context.Service<

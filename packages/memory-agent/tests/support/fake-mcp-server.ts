@@ -20,6 +20,12 @@ await Effect.runPromise(
       );
       // A spec 2025 task tool, `later`, which answers once its task ends.
       const tasks = yield* Config.Boolean("FAKE_MCP_TASKS").pipe(Config.withDefault(false));
+      // `picture`, which answers with images: as an image block, as an embedded resource, and as
+      // an SVG the app does not show.
+      const pictures = yield* Config.Boolean("FAKE_MCP_PICTURES").pipe(Config.withDefault(false));
+      // A 1x1 PNG.
+      const png =
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
       if (isTruthy(startLog))
         yield* fs.writeFileString(startLog, "start " + process.pid + "\n", { flag: "a" });
       const server = new Server(
@@ -71,6 +77,15 @@ await Effect.runPromise(
                   inputSchema: { type: "object", properties: {} },
                   annotations: { readOnlyHint: true },
                 },
+                ...(pictures
+                  ? [
+                      {
+                        name: "picture",
+                        description: "Answers with a picture.",
+                        inputSchema: { type: "object" as const, properties: {} },
+                      },
+                    ]
+                  : []),
                 ...(tasks
                   ? [
                       {
@@ -93,6 +108,18 @@ await Effect.runPromise(
             switch (request.params.name) {
               case "later":
                 return { task: task("working"), content: [] };
+              case "picture":
+                return {
+                  content: [
+                    { type: "text", text: "a picture" },
+                    { type: "image", data: png, mimeType: "image/png" },
+                    {
+                      type: "resource",
+                      resource: { uri: "file:///picture.png", mimeType: "image/png", blob: png },
+                    },
+                    { type: "image", data: btoa("<svg/>"), mimeType: "image/svg+xml" },
+                  ],
+                };
               case "echo":
                 return {
                   content: [

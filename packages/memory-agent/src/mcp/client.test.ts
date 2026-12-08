@@ -29,4 +29,24 @@ describe("MCP result content", () => {
       ]);
     }),
   );
+
+  it.effect("shows an embedded image resource as the image it is", () =>
+    Effect.gen(function* () {
+      expect(
+        yield* contentOf([
+          {
+            type: "resource",
+            resource: { uri: "file:///shot.png", mimeType: "image/png", blob: "AAAA" },
+          },
+          {
+            type: "resource",
+            resource: { uri: "file:///a.txt", mimeType: "text/plain", text: "a" },
+          },
+        ]),
+      ).toEqual([
+        { type: "image", source: { type: "data", value: "AAAA", mimeType: "image/png" } },
+        { type: "text", content: '{"uri":"file:///a.txt","mimeType":"text/plain","text":"a"}' },
+      ]);
+    }),
+  );
 });

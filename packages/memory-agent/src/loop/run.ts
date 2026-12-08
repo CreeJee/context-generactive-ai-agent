@@ -23,11 +23,13 @@ import {
 } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { AiError, type LanguageModel, Prompt, type Response, type Tool, Toolkit } from "effect/ai";
-import type {
-  MessageSource,
-  StoredInterruptPayload,
-  StoredMessage,
-  StoredUsage,
+import {
+  ContentParts,
+  contentText,
+  type MessageSource,
+  type StoredInterruptPayload,
+  type StoredMessage,
+  type StoredUsage,
 } from "../chat-store/schema.ts";
 import { JsonValue } from "../json.ts";
 import { fromPrompt, optionsKey, PartOptions, toPrompt } from "../model/prompt.ts";
@@ -69,7 +71,7 @@ import {
  */
 
 type AssistantMessage = Extract<StoredMessage, { readonly role: "assistant" }>;
-type ToolMessage = Extract<StoredMessage, { readonly role: "tool" }> & { readonly content: string };
+type ToolMessage = Extract<StoredMessage, { readonly role: "tool" }>;
 type Source = typeof MessageSource.Type;
 
 /** A run that cannot go on; `message` is what the user sees and the run row keeps. */
@@ -396,9 +398,17 @@ const approvalRequest = (call: StepCall): StoredInterruptPayload => ({
   metadata: { kind: "approval", toolName: call.name, input: call.params },
 });
 
-/** A result as a tool message carries it: text as it is, anything else as JSON. */
-const contentOf = (result: JsonValue) =>
-  Predicate.isString(result) ? Effect.succeed(result) : encodeJson(result);
+const isContentParts = Schema.is(ContentParts);
+
+/**
+ * A result as a tool message carries it: text, and text and images (`keptImages`), as they are;
+ * anything else as JSON.
+ */
+const contentOf = (result: JsonValue): Effect.Effect<ToolMessage["content"], Schema.SchemaError> =>
+  Predicate.isString(result) ||
+  (isContentParts(result) && result.some((part) => part.type === "image"))
+    ? Effect.succeed(result)
+    : encodeJson(result);
 
 /** The code a failed or refused call keeps as its tool message's error. */
 const errorCodeOf = (answer: CallAnswer) =>
@@ -636,7 +646,12 @@ const runAccepted = Effect.fnUntraced(function* <R>(
       // model that the result is unknown.
       const ended = (outcome: "returned" | "failed") =>
         store
-          .callEnded({ threadId, toolCallId: call.id, outcome, result: message.content })
+          .callEnded({
+            threadId,
+            toolCallId: call.id,
+            outcome,
+            result: contentText(message.content),
+          })
           .pipe(Effect.ignore({ log: "Warn" }));
       yield* Match.valueTags(answer, {
         Returned: () => ended("returned"),
@@ -648,7 +663,7 @@ const runAccepted = Effect.fnUntraced(function* <R>(
         type: "TOOL_CALL_RESULT",
         messageId: yield* crypto.uuidV7(),
         toolCallId: message.toolCallId,
-        content: message.content,
+        content: contentText(message.content),
         role: "tool",
       });
       yield* Effect.forEach(

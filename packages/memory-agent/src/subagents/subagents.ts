@@ -33,6 +33,8 @@ import {
 } from "effect";
 import { keyedSerialLimit } from "../concurrency/keyed-limit.ts";
 import { ApiUsage, apiUsageHook } from "../agent/api-usage.ts";
+import { Attachments } from "../attachments/attachments.ts";
+import { modelImagesHook } from "../attachments/model-images.ts";
 import { sessionSummarizer } from "../agent/session-summary.ts";
 import { compactionHook, subagentBudgetFor } from "../agent/compaction.ts";
 import { CutCallChecks } from "../agent/cut-call-check.ts";
@@ -484,6 +486,7 @@ const make = Effect.gen(function* () {
   const nodes = yield* Nodes;
   const recorder = yield* Recorder;
   const memos = yield* ProgressMemos;
+  const attachments = yield* Attachments;
   const projectCommands = yield* ProjectCommands;
   const projectTerms = yield* ProjectTerms;
   const queue = yield* MessageQueue;
@@ -966,6 +969,8 @@ const make = Effect.gen(function* () {
         compacting.hook,
         // After compaction: the memo is shown at the end of every request, never left out.
         memos.hookFor(threadId),
+        // After compaction, as in the chat: the images tools returned go to the model inline.
+        yield* modelImagesHook(attachments),
         skillReviews.hookFor(binding.project, binding.sessionId),
         apiUsageHook(usageLedger, {
           rootSessionId: binding.sessionId,

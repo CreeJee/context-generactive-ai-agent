@@ -91,6 +91,9 @@ type ResultPart =
 
 const textPart = (content: string): ResultPart => ({ type: "text", content });
 
+/** An embedded resource that holds its data as base64 with a type, as an image does. */
+const isTypedBlob = Schema.is(Schema.Struct({ blob: Schema.String, mimeType: Schema.String }));
+
 const partOf = Match.type<ContentBlock>().pipe(
   Match.discriminators("type")({
     text: (block) => Effect.succeed(textPart(block.text)),
@@ -99,11 +102,21 @@ const partOf = Match.type<ContentBlock>().pipe(
         type: "image",
         source: { type: "data", value: block.data, mimeType: block.mimeType },
       }),
-    // A ui:// resource is for an MCP App to show, not for the model.
-    resource: (block) =>
+    // A ui:// resource is for an MCP App to show, not for the model. An embedded image is shown
+    // to the model as the image it is.
+    resource: (block): Effect.Effect<ResultPart, Schema.SchemaError> =>
       block.resource.uri.startsWith("ui://")
         ? Effect.succeed(textPart(""))
-        : Effect.map(encodeJson(block.resource), textPart),
+        : isTypedBlob(block.resource) && block.resource.mimeType.startsWith("image/")
+          ? Effect.succeed({
+              type: "image",
+              source: {
+                type: "data",
+                value: block.resource.blob,
+                mimeType: block.resource.mimeType,
+              },
+            })
+          : Effect.map(encodeJson(block.resource), textPart),
   }),
   Match.orElse((block) => Effect.map(encodeJson(block), textPart)),
 );

@@ -1,5 +1,7 @@
 import { Effect, FileSystem, Path, Schedule, Schema } from "effect";
 import { expect, vi } from "vite-plus/test";
+import { Attachments } from "../../src/attachments/attachments.ts";
+import { attachmentIdOf } from "../../src/attachments/urls.ts";
 import { CardVerifier } from "../../src/kanban/card-agent.ts";
 import { defaultMcpClientName, type EditorMcpServer, noMcpHints } from "../../src/mcp/contracts.ts";
 import {
@@ -186,6 +188,43 @@ testAgent()("MCP servers of a project", (it) => {
           cwd: project.root,
           token: "expanded-token",
           inheritedSecret: null,
+        });
+      }),
+    serverStartTimeout,
+  );
+
+  it.effect(
+    "the images a tool returns are kept as uploads and named by their URL",
+    () =>
+      Effect.gen(function* () {
+        const servers = yield* McpServers;
+        const attachments = yield* Attachments;
+        const { project, fake } = yield* freshProject;
+        yield* writeJson(fake.config, {
+          mcpServers: { fake: fake.entry({ FAKE_MCP_PICTURES: "true" }) },
+        });
+        yield* servers.setTrusted(project, "project", "fake", true);
+        const picture = (yield* servers.runTools(project)).tools.find(
+          (tool) => tool.tool.name === mcpToolName("fake", "picture"),
+        );
+        const call = yield* Effect.flatMap(Effect.fromNullishOr(picture), (tool) =>
+          tool.prepare({}),
+        );
+        const result = yield* call({ toolCallId: "call-picture" });
+        const [text, image, embedded, svg] = Array.isArray(result) ? result : [];
+        expect(text).toEqual({ type: "text", content: "a picture" });
+        // The image block and the embedded resource are the same PNG, stored once.
+        expect(embedded).toEqual(image);
+        expect(image).toMatchObject({
+          type: "image",
+          source: { type: "url", mimeType: "image/png" },
+        });
+        const id = attachmentIdOf(image.source.value);
+        expect(yield* attachments.get(id ?? "")).toMatchObject({ id, mimeType: "image/png" });
+        expect(svg).toEqual({
+          type: "text",
+          content:
+            "[The tool returned an image (image/svg+xml) that cannot be shown: unsupported_type.]",
         });
       }),
     serverStartTimeout,
