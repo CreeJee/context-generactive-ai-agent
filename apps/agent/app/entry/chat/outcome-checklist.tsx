@@ -20,7 +20,9 @@ type BoardOutcome = BoardView["outcomes"][number];
 
 type OutcomeTag = BoardOutcome["status"]["_tag"];
 
-type UnjudgedOutcome = Extract<KanbanView, { readonly active: true }>["unjudgedOutcomes"][number];
+type ActiveKanbanView = Extract<KanbanView, { readonly active: true }>;
+type UnjudgedOutcome = ActiveKanbanView["unjudgedOutcomes"][number];
+type UnjudgedGoalCheck = NonNullable<ActiveKanbanView["goalCheck"]>;
 
 /** How each outcome status reads on the page. */
 const outcomeLooks: Readonly<
@@ -72,15 +74,18 @@ export const metOutcomes = (outcomes: readonly BoardOutcome[]): number =>
 /**
  * The Goal's outcomes, one line each, under a heading that counts the met ones. The Goal is done
  * once a verifier finds every one met, so this list is the Goal's progress. An outcome whose last
- * check ended without a verdict says why, and the user can ask for the check again.
+ * check ended without a verdict says why, and the user can ask for the check again, with the
+ * Goal-level check when that ended without one too.
  */
 export function OutcomeChecklist({
   outcomes,
   unjudged = [],
+  goalCheck = null,
   recheck,
 }: {
   readonly outcomes: readonly BoardOutcome[];
   readonly unjudged?: readonly UnjudgedOutcome[];
+  readonly goalCheck?: UnjudgedGoalCheck | null;
   readonly recheck?: { readonly disabled: boolean; readonly onRecheck: () => void };
 }) {
   const { t } = useLingui();
@@ -93,7 +98,10 @@ export function OutcomeChecklist({
     const entry = unjudgedOf(outcome);
     return entry === null ? [] : [entry];
   });
-  const noModel = stuck.some((entry) => entry.failure._tag === "ModelSelectionRequired");
+  const waiting = goalCheck === null ? stuck : [...stuck, goalCheck];
+  const noModel = waiting.some((entry) => entry.failure._tag === "ModelSelectionRequired");
+  // Past a missing model, what only the user unblocks is the verifier's account: its limit or login.
+  const account = !noModel && waiting.some((entry) => entry.needsUser);
   /** What the status adds after its label: the cards left, or the verifier's verdict. */
   const outcomeDetail = (status: BoardOutcome["status"]): string | null =>
     Match.valueTags(status, {
@@ -124,7 +132,7 @@ export function OutcomeChecklist({
           </WorkflowRow>
         );
       })}
-      {stuck.length > 0 && (
+      {waiting.length > 0 && (
         <li role="status" className="flex flex-wrap items-center gap-2 px-1.5 py-1">
           <span className="text-muted-foreground">
             {noModel ? (
@@ -132,8 +140,16 @@ export function OutcomeChecklist({
                 검증할 모델이 선택되지 않아 결과를 확인하지 못했습니다. 설정의 칸반 실행에서 검증자
                 모델을 고른 뒤 다시 확인해 주십시오.
               </Trans>
-            ) : (
+            ) : account ? (
+              <Trans>
+                검증자 계정의 사용 한도가 남지 않았거나 공급자가 로그인을 받지 않아 확인하지
+                못했습니다. 설정의 칸반 실행에서 검증자 계정을 바꾸거나 다시 로그인한 뒤 다시 확인해
+                주십시오.
+              </Trans>
+            ) : stuck.length > 0 ? (
               <Trans>결과를 확인하지 못했습니다. 다시 확인할 수 있습니다.</Trans>
+            ) : (
+              <Trans>Goal 전체 검증이 판정 없이 끝났습니다. 다시 확인할 수 있습니다.</Trans>
             )}
           </span>
           {recheck !== undefined && (
@@ -144,7 +160,7 @@ export function OutcomeChecklist({
               disabled={recheck.disabled}
               onClick={recheck.onRecheck}
             >
-              <Trans comment="Button that checks again the outcomes whose check ended without a verdict">
+              <Trans comment="Button that checks again the outcome checks, and the Goal-level check, that ended without a verdict">
                 다시 확인
               </Trans>
             </Button>

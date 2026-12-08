@@ -32,7 +32,7 @@ import {
 import { Workflows } from "../workflow/workflow.ts";
 import { CardVerifier, GoalConflictResolver, GoalVerifier, OutcomeVerifier } from "./card-agent.ts";
 import { CardAttempts, type KanbanGoal } from "./card-attempts.ts";
-import { CardHoldReason, type VerdictFailure } from "./failures.ts";
+import { CardHoldReason, VerdictFailure } from "./failures.ts";
 import { GoalMergeState, GoalSchedules, mergeSettled } from "./goal-schedules.ts";
 import {
   DecisionAnswer,
@@ -53,6 +53,7 @@ import {
 } from "./worktree.ts";
 import { BoardHealth } from "./board-health.ts";
 import { LoopStep } from "../runtime/loop-health.ts";
+import { fallbackLogged } from "../runtime/logged-failures.ts";
 
 /**
  * The merge queue of the project scheduler (docs/kanban-orchestration.md "브랜치 흐름" 5,
@@ -142,6 +143,21 @@ const make = Effect.gen(function* () {
     Effect.tap(schedules.setMerge(goal.goalInstanceId, state), () =>
       events.publishSession(goal.sessionId, "run-state"),
     );
+
+  /**
+   * Why the Goal-level check failed at the Goal branch's head now. None when it did not fail, or
+   * failed at an earlier head: cards added since moved the branch, and the merge checks it again
+   * before it merges. A head that cannot be read keeps the failure.
+   */
+  const goalCheckFailure = (goal: KanbanGoal, state: GoalMergeState | null) =>
+    Predicate.isTagged(state, "VerifyFailed")
+      ? worktrees.goalHead(goalRef(goal)).pipe(
+          fallbackLogged("Goal head not read for its failed check", () => state.head),
+          Effect.map((head) =>
+            head === state.head ? Option.some(state.verdict) : Option.none<VerdictFailure>(),
+          ),
+        )
+      : Effect.succeed(Option.none<VerdictFailure>());
 
   /** Asks a person about the Goal's merge; the same occasion returns the same request. */
   const askGoal = Effect.fnUntraced(function* (goal: KanbanGoal, asked: DecisionAsked) {
@@ -760,12 +776,49 @@ const make = Effect.gen(function* () {
         ),
       ),
 
-    /** The user asks again for the checks of the Goal's outcomes that ended without a verdict. */
-    forgetUnjudged: (goalInstanceId: string) =>
-      Ref.update(
-        unjudged,
-        HashMap.filter((entry) => entry.goalInstanceId !== goalInstanceId),
-      ),
+    goalCheckFailure,
+
+    /**
+     * Asks again for the Goal's checks that ended without a verdict and that `which` picks: its
+     * outcome checks, which the next look starts, and the Goal-level check at the Goal branch's
+     * head now, which its merge runs again. How many it asked again for, and how many it left.
+     */
+    recheck: Effect.fn("GoalMerges.recheck")(function* (
+      goal: KanbanGoal,
+      which: (failure: VerdictFailure) => boolean,
+    ) {
+      const asked = (entry: {
+        readonly goalInstanceId: string;
+        readonly failure: VerdictFailure;
+      }) => entry.goalInstanceId === goal.goalInstanceId && which(entry.failure);
+      const outcomes = yield* Ref.modify(unjudged, (found) => {
+        const mine = Arr.fromIterable(HashMap.values(found)).filter(
+          (entry) => entry.goalInstanceId === goal.goalInstanceId,
+        );
+        return [
+          {
+            rechecked: Arr.countBy(mine, asked),
+            left: Arr.countBy(mine, (entry) => !asked(entry)),
+          },
+          HashMap.filter(found, (entry) => !asked(entry)),
+        ];
+      });
+      const schedule = yield* schedules.get(goal.goalInstanceId);
+      // A rejected Goal check waits for cards that fix it; one without a verdict can run again.
+      const unjudgedGoal = Option.filter(
+        yield* goalCheckFailure(
+          goal,
+          Option.getOrNull(Option.map(schedule, (found) => found.merge)),
+        ),
+        (failure) => !VerdictFailure.guards.Rejected(failure),
+      );
+      const goalAsked = Option.exists(unjudgedGoal, which);
+      yield* Effect.when(setMerge(goal, null), Effect.succeed(goalAsked));
+      return {
+        rechecked: outcomes.rechecked + (goalAsked ? 1 : 0),
+        left: outcomes.left + (Option.isSome(unjudgedGoal) && !goalAsked ? 1 : 0),
+      };
+    }),
 
     /** Takes in a target another Goal merged into, when the Goal was told about one. */
     takeUpstream: Effect.fn("GoalMerges.takeUpstream")(function* (goal: KanbanGoal) {

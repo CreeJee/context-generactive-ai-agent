@@ -81,6 +81,7 @@ import {
   CardHoldReason,
   failureCode,
   failureNote,
+  VerdictFailure,
   worktreeFailure,
 } from "./failures.ts";
 import { loopStopped } from "../runtime/loop-health.ts";
@@ -110,6 +111,7 @@ const plannerRoundReasons: readonly KanbanAttentionReason[] = [
   "replan_requested",
   "outcomes_open",
   "goal_unverified",
+  "checks_unjudged",
   "upstream_regressed",
 ];
 
@@ -1235,15 +1237,23 @@ const make = (options: KanbanOrchestratorOptions) =>
         Effect.succeed(Option.exists(schedule, (found) => found.upstreamPending)),
       );
       const notices = yield* scheduler.notices(goalInstanceId);
+      // The Goal-level check counts at the Goal branch's head now; an earlier head's failure is
+      // checked again at merge, after the cards added since.
+      const goalCheck = yield* merges.goalCheckFailure(
+        goal,
+        Option.getOrNull(Option.map(schedule, (found) => found.merge)),
+      );
+      const unjudged = yield* merges.unjudged(goalInstanceId);
       const raised = {
         goal_changed: goal.hold !== null,
         replan_requested: replanning.length > 0,
         change_requested: requests > 0,
         outcomes_open: executing && outcomesOpen,
         file_overlap: notices.length > 0,
-        goal_unverified: Option.exists(schedule, (found) =>
-          Predicate.isTagged(found.merge, "VerifyFailed"),
-        ),
+        goal_unverified: Option.exists(goalCheck, VerdictFailure.guards.Rejected),
+        checks_unjudged:
+          unjudged.length > 0 ||
+          Option.exists(goalCheck, (failure) => !VerdictFailure.guards.Rejected(failure)),
         upstream_regressed: steps.some(
           (step) =>
             step.status === "done" &&
@@ -1540,15 +1550,40 @@ const make = (options: KanbanOrchestratorOptions) =>
       unjudgedOutcomes: (goalInstanceId: string) => merges.unjudged(goalInstanceId),
 
       /**
-       * The user asks again for the outcome checks of the session's board that ended without a
-       * verdict; the board looks now and starts them.
+       * Why the board's Goal-level check failed at the Goal branch's head now; none when it did
+       * not, or failed at an earlier head that the merge checks again.
+       */
+      goalCheckFailure: merges.goalCheckFailure,
+
+      /**
+       * Asks again for the board's checks that ended without a verdict and that `which` picks
+       * (outcome checks and the Goal-level check); the board looks now and starts them. How many
+       * it asked again for, and how many it left.
+       */
+      recheck: Effect.fn("KanbanOrchestrator.recheck")(function* (
+        goal: KanbanGoal,
+        which: (failure: VerdictFailure) => boolean,
+      ) {
+        const asked = yield* merges.recheck(goal, which);
+        yield* Effect.when(
+          PubSub.publish(pokes, goal.goalInstanceId),
+          Effect.succeed(asked.rechecked > 0),
+        );
+        return asked;
+      }),
+
+      /**
+       * The user asks again for every check of the session's board that ended without a verdict,
+       * once they changed what kept it from one, such as the verifier's model or account.
        */
       recheckOutcomes: Effect.fn("KanbanOrchestrator.recheckOutcomes")(function* (
         sessionId: string,
       ) {
         const goalInstanceId = yield* workflows.goalInstanceId(sessionId);
         if (goalInstanceId === null) return;
-        yield* merges.forgetUnjudged(goalInstanceId);
+        const goal = yield* attempts.goal(goalInstanceId);
+        if (Option.isNone(goal)) return;
+        yield* merges.recheck(goal.value, () => true);
         yield* PubSub.publish(pokes, goalInstanceId);
       }),
 

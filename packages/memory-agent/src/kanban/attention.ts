@@ -8,6 +8,8 @@ export const KanbanAttentionReason = Schema.Literals([
   "outcomes_open",
   "file_overlap",
   "goal_unverified",
+  /** An outcome check or the Goal-level check ended without a verdict. */
+  "checks_unjudged",
   "upstream_regressed",
 ]);
 export type KanbanAttentionReason = typeof KanbanAttentionReason.Type;

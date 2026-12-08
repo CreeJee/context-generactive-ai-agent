@@ -260,6 +260,8 @@ const KanbanActionRefused = appRefusal(409, [
   "detached_head",
   "goal_has_work",
   "cards_started",
+  "nothing_to_recheck",
+  "needs_user",
 ]);
 
 /** The Goal cannot start as a board: no Goal, no executing Plan, or no usable worktree. */

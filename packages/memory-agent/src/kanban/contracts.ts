@@ -182,10 +182,19 @@ export const KanbanBoardView = Schema.Struct({
   plannerStalled: Schema.Boolean,
   /** The user paused the Goal: the board starts no new card; cards already running finish. */
   goalPaused: Schema.Boolean,
-  /** Outcomes whose last check ended without a verdict, and why; they wait for a new check. */
+  /**
+   * Outcomes whose last check ended without a verdict, and why; they wait for a new check.
+   * `needsUser` when only a person can unblock it (`verdictNeedsUser`), so the planner does not
+   * check it again.
+   */
   unjudgedOutcomes: Schema.Array(
-    Schema.Struct({ outcomeId: Schema.String, failure: VerdictFailure }),
+    Schema.Struct({ outcomeId: Schema.String, failure: VerdictFailure, needsUser: Schema.Boolean }),
   ),
+  /**
+   * The Goal-level check of the Goal branch's head now, when it ended without a verdict; it waits
+   * for a new check like the outcomes above. A rejection is `schedule.merge`'s alone.
+   */
+  goalCheck: Schema.NullOr(Schema.Struct({ failure: VerdictFailure, needsUser: Schema.Boolean })),
 });
 export type KanbanBoardView = typeof KanbanBoardView.Type;
 

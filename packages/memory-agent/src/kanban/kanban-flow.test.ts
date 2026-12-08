@@ -1398,6 +1398,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
               {
                 outcomeId: "O1",
                 failure: VerdictFailure.cases.ModelSelectionRequired.make({}),
+                needsUser: true,
               },
             ]);
 
@@ -1410,6 +1411,183 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             );
             expect(verdict).toMatchObject({ outcomeId: "O1", met: true });
             expect(yield* unjudged).toEqual([]);
+          }),
+        );
+      }),
+    gitTimeout,
+  );
+
+  it.effect(
+    "tells the planner about an outcome check without a verdict, which it checks again unless only the user can unblock it",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* kanbanFixture;
+        const outcomeFailure = yield* Ref.make<VerdictFailure | null>(
+          VerdictFailure.cases.NotFinished.make({ code: "provider_quota_exhausted" }),
+        );
+        const run = yield* openKanbanOwner(fixture, yield* Effect.scope, {
+          agent: () => Effect.succeed(finished),
+          verifyOutcome: (input) =>
+            Effect.map(Ref.get(outcomeFailure), (failure) =>
+              failure === null
+                ? CardVerdict.Passed({ evidence: [`outcome ${input.outcome.id} met`] })
+                : CardVerdict.Failed({ failure }),
+            ),
+        });
+        yield* run(
+          Effect.scoped(
+            Effect.gen(function* () {
+              const board = yield* executingPlan(fixture, [card("a")]);
+              const orchestrator = yield* KanbanOrchestrator;
+              const actions = yield* KanbanBoardActions;
+              const heard = yield* Queue.unbounded<string>();
+              yield* orchestrator.attention.pipe(
+                Stream.filter((attention) => attention.reasons.includes("checks_unjudged")),
+                Stream.runForEach((attention) => Queue.offer(heard, attention.sessionId)),
+                Effect.forkScoped,
+              );
+              yield* orchestrator.start(board.sessionId);
+              const unjudged = Effect.map(
+                actions.view(board.sessionId),
+                (view) => Option.getOrUndefined(view)?.unjudgedOutcomes ?? [],
+              );
+              // The verifier's account limit is spent: the planner hears of it, but only the user
+              // can unblock it, so the planner's recheck is refused.
+              expect(yield* Queue.take(heard)).toBe(board.sessionId);
+              expect(yield* unjudged).toEqual([
+                {
+                  outcomeId: "O1",
+                  failure: VerdictFailure.cases.NotFinished.make({
+                    code: "provider_quota_exhausted",
+                  }),
+                  needsUser: true,
+                },
+              ]);
+              expect(yield* waitingCalls(board.sessionId)).toMatchObject([
+                { reasons: '["checks_unjudged"]' },
+              ]);
+              expect(yield* Effect.flip(actions.recheck(board.sessionId))).toMatchObject({
+                _tag: "KanbanActionRefused",
+                reason: "needs_user",
+              });
+
+              // The user switched the account and asked again; now the provider limits requests.
+              yield* Ref.set(
+                outcomeFailure,
+                VerdictFailure.cases.NotFinished.make({ code: "provider_rate_limited" }),
+              );
+              yield* orchestrator.recheckOutcomes(board.sessionId);
+              expect(yield* Queue.take(heard)).toBe(board.sessionId);
+              expect(yield* unjudged).toMatchObject([{ outcomeId: "O1", needsUser: false }]);
+
+              // A failure that passes: the planner checks it again itself.
+              yield* Ref.set(outcomeFailure, null);
+              expect(yield* actions.recheck(board.sessionId)).toEqual({ rechecked: 1 });
+              const [verdict] = yield* eventually(
+                (yield* OutcomeLedger).latest(board.goalInstanceId),
+                (latest) => latest.length > 0,
+              );
+              expect(verdict).toMatchObject({ outcomeId: "O1", met: true });
+              expect(yield* Effect.flip(actions.recheck(board.sessionId))).toMatchObject({
+                _tag: "KanbanActionRefused",
+                reason: "nothing_to_recheck",
+              });
+            }),
+          ),
+        );
+      }),
+    gitTimeout,
+  );
+
+  it.effect(
+    "tells the planner about a Goal-level check without a verdict and lets it check the Goal again",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* kanbanFixture;
+        const goalFailure = yield* Ref.make<VerdictFailure | null>(
+          VerdictFailure.cases.NotFinished.make({ code: "provider_failed" }),
+        );
+        const run = yield* openKanbanOwner(fixture, yield* Effect.scope, {
+          agent: () => Effect.succeed(finished),
+          verifyGoal: () =>
+            Effect.map(Ref.get(goalFailure), (failure) =>
+              failure === null ? passed : CardVerdict.Failed({ failure }),
+            ),
+        });
+        yield* run(
+          Effect.gen(function* () {
+            const board = yield* executingPlan(fixture, [card("a")]);
+            yield* (yield* GoalSchedules).setProtectedBranches(board.projectId, []);
+            const orchestrator = yield* KanbanOrchestrator;
+            const actions = yield* KanbanBoardActions;
+            yield* orchestrator.start(board.sessionId);
+            const goalCheck = Effect.map(
+              actions.view(board.sessionId),
+              (view) => Option.getOrUndefined(view)?.goalCheck ?? null,
+            );
+            expect(yield* eventually(goalCheck, (found) => found !== null)).toEqual({
+              failure: VerdictFailure.cases.NotFinished.make({ code: "provider_failed" }),
+              needsUser: false,
+            });
+            // Not work that failed: the planner is told to check it again, not to add cards.
+            expect(
+              yield* eventually(waitingCalls(board.sessionId), (calls) => calls.length > 0),
+            ).toMatchObject([{ reasons: '["checks_unjudged"]' }]);
+            yield* Ref.set(goalFailure, null);
+            expect(yield* actions.recheck(board.sessionId)).toEqual({ rechecked: 1 });
+            yield* eventually(mergeOf(board.goalInstanceId), mergeIs("Merged"));
+          }),
+        );
+      }),
+    gitTimeout,
+  );
+
+  it.effect(
+    "takes a Goal-level check that failed at an earlier Goal branch head as one the merge checks again",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* kanbanFixture;
+        const release = yield* Deferred.make<void>();
+        const run = yield* openKanbanOwner(fixture, yield* Effect.scope, {
+          agent: () => Effect.as(Deferred.await(release), finished),
+        });
+        yield* run(
+          Effect.gen(function* () {
+            const board = yield* executingPlan(fixture, [card("a")]);
+            const orchestrator = yield* KanbanOrchestrator;
+            const actions = yield* KanbanBoardActions;
+            const schedules = yield* GoalSchedules;
+            yield* orchestrator.start(board.sessionId);
+            yield* waitForCards(board.sessionId, (cards) => status(cards, "a") === "in_progress");
+            const rejectedAt = (head: string) =>
+              GoalMergeState.cases.VerifyFailed.make({
+                head,
+                verdict: VerdictFailure.cases.Rejected.make({ note: "search is missing" }),
+              });
+            const merge = Effect.map(
+              actions.view(board.sessionId),
+              (view) => Option.getOrUndefined(view)?.schedule?.merge ?? null,
+            );
+            // Rejected at a head the Goal branch moved on from: the cards added since are checked
+            // at merge, so the planner is not told to add more and the board shows no failure.
+            yield* schedules.setMerge(board.goalInstanceId, rejectedAt("0".repeat(40)));
+            yield* orchestrator.poke(board.goalInstanceId);
+            yield* Effect.sleep("300 millis");
+            expect(yield* waitingCalls(board.sessionId)).toEqual([]);
+            expect(yield* merge).toBeNull();
+
+            // Rejected at the head it has now: the planner adds cards to fix it.
+            const head = yield* git(
+              fixture.project,
+              "rev-parse",
+              `ctx/goal/${board.goalInstanceId}`,
+            );
+            yield* schedules.setMerge(board.goalInstanceId, rejectedAt(head));
+            yield* orchestrator.poke(board.goalInstanceId);
+            expect(
+              yield* eventually(waitingCalls(board.sessionId), (calls) => calls.length > 0),
+            ).toMatchObject([{ reasons: '["goal_unverified"]' }]);
+            expect(yield* merge).toMatchObject({ _tag: "VerifyFailed", head });
           }),
         );
       }),

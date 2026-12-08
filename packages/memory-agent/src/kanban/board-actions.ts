@@ -25,7 +25,7 @@ import { CardStatus, type BoardAuthor } from "../workflow/card.ts";
 import { Workflows, type PlanStep } from "../workflow/workflow.ts";
 import { boardOps } from "./board-ops.ts";
 import { CardAttempts, plannerStalled, type KanbanGoal } from "./card-attempts.ts";
-import { CardHoldReason } from "./failures.ts";
+import { CardHoldReason, VerdictFailure, verdictNeedsUser } from "./failures.ts";
 import {
   DecisionCloseScope,
   DecisionKind,
@@ -100,6 +100,10 @@ export class KanbanActionRefused extends Schema.TaggedError<
     "goal_has_work",
     /** Card branches of the Goal exist, cancelled cards' included; they started from the old head. */
     "cards_started",
+    /** No check of the board ended without a verdict. */
+    "nothing_to_recheck",
+    /** Every check without a verdict needs a person first: a verifier model, account limit or login. */
+    "needs_user",
   ]),
 }) {}
 
@@ -199,7 +203,13 @@ const make = Effect.gen(function* () {
       targetBranch: schedule.targetBranch,
       dependsOn: Option.getOrElse(HashMap.get(edges, goal.goalInstanceId), () => []),
       waitingOn: yield* scheduler.waitingOn(goal.goalInstanceId),
-      merge: schedule.merge,
+      // A Goal-level check that failed at an earlier head no longer stands: the merge checks the
+      // Goal branch again after the cards added since.
+      merge:
+        Predicate.isTagged(schedule.merge, "VerifyFailed") &&
+        Option.isNone(yield* orchestrator.goalCheckFailure(goal, schedule.merge))
+          ? null
+          : schedule.merge,
       upstreamPending: schedule.upstreamPending,
       otherGoals: others.flat(),
     } satisfies KanbanScheduleView;
@@ -795,16 +805,26 @@ const make = Effect.gen(function* () {
           conflictRounds: ladder.conflictRounds,
         };
       });
+      const schedule = yield* scheduleView(goal.value);
+      // The schedule keeps only a Goal-level check of the Goal branch's head now.
+      const goalCheck = schedule?.merge ?? null;
       return Option.some<KanbanBoardView>({
         goalInstanceId,
         mode,
         goalChange: hold,
         cards,
-        schedule: yield* scheduleView(goal.value),
+        schedule,
         loop: yield* health.get(goalInstanceId),
         plannerStalled: plannerStalled(goal.value.planner),
         goalPaused: state.goal?.status === "paused",
-        unjudgedOutcomes: yield* orchestrator.unjudgedOutcomes(goalInstanceId),
+        unjudgedOutcomes: (yield* orchestrator.unjudgedOutcomes(goalInstanceId)).map(
+          (unjudged) => ({ ...unjudged, needsUser: verdictNeedsUser(unjudged.failure) }),
+        ),
+        goalCheck:
+          Predicate.isTagged(goalCheck, "VerifyFailed") &&
+          !VerdictFailure.guards.Rejected(goalCheck.verdict)
+            ? { failure: goalCheck.verdict, needsUser: verdictNeedsUser(goalCheck.verdict) }
+            : null,
       });
     }),
 
@@ -881,6 +901,18 @@ const make = Effect.gen(function* () {
       yield* schedules.setTargetBranch(goal.goalInstanceId, branch);
       yield* orchestrator.poke(goal.goalInstanceId);
       return { targetBranch: branch, goalHead };
+    }),
+
+    /**
+     * The planner asks again for the board's checks that ended without a verdict, the outcome
+     * checks and the Goal-level check, except those only a person can unblock
+     * (`verdictNeedsUser`): checking them again as they are would fail the same way.
+     */
+    recheck: Effect.fn("KanbanBoardActions.recheck")(function* (sessionId: string) {
+      const goal = yield* board(sessionId);
+      const asked = yield* orchestrator.recheck(goal, (failure) => !verdictNeedsUser(failure));
+      if (asked.rechecked > 0) return { rechecked: asked.rechecked };
+      return yield* refuse(asked.left > 0 ? "needs_user" : "nothing_to_recheck");
     }),
 
     /** Runs the board's loop again after it stopped on exhausted retries or a defect. */

@@ -304,6 +304,7 @@ export function WorkflowBoard({
       <OutcomeChecklist
         outcomes={view.outcomes}
         unjudged={loop?.unjudgedOutcomes ?? []}
+        goalCheck={loop?.goalCheck ?? null}
         recheck={{
           disabled: disabled || kanbanAction.isPending,
           onRecheck: () => {

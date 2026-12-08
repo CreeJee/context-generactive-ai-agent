@@ -123,6 +123,7 @@ const KanbanEdit = Schema.Union([
     verdicts: Schema.Array(VerdictInput),
   }),
   Schema.Struct({ action: Schema.Literal("retarget") }),
+  Schema.Struct({ action: Schema.Literal("recheck") }),
 ]);
 const EditBoardInput = Schema.Struct({ edit: KanbanEdit });
 const ReadBoardInput = Schema.Struct({});
@@ -152,7 +153,7 @@ type ActionFailure =
 const readBoard = {
   name: "read_kanban_board",
   description:
-    "Read the kanban board: each card's status and the Goal outcomes it serves, why the loop stopped it (failures, replan requests, conflicts), users' pending change requests, the cards a changed Goal holds until they are classified (goalChange.cards), the cards you added that wait for approval before they run (awaitingApproval), and each Goal outcome's status: unplanned (no card serves it), in_progress (its cards are not done), awaiting_check (its cards are done and the owner is judging it), met or not_met (the owner's verdict on the Goal branch).",
+    "Read the kanban board: each card's status and the Goal outcomes it serves, why the loop stopped it (failures, replan requests, conflicts), users' pending change requests, the cards a changed Goal holds until they are classified (goalChange.cards), the cards you added that wait for approval before they run (awaitingApproval), each Goal outcome's status: unplanned (no card serves it), in_progress (its cards are not done), awaiting_check (its cards are done and the owner is judging it), met or not_met (the owner's verdict on the Goal branch), the outcome checks that ended without a verdict and why (unjudgedOutcomes; needsUser when only the user can unblock one), the Goal-level check of the Goal branch when it ended without a verdict (goalCheck), and the Goal's merge (schedule.merge; VerifyFailed there is the Goal-level check of the Goal branch's head now).",
   parameters: ReadBoardInput,
 } as const;
 
@@ -166,6 +167,7 @@ const editBoard = {
 - requeue: put a blocked card the queue dead-lettered back on the queue. It continues in its worktree.
 - settle_change_request: settle a user's pending change to a running card. decision apply continues the card with the change at once, reassign applies it and restarts the card in a fresh agent conversation, reject keeps the card as it is and records your reason for the user.
 - apply_goal_change: after the Goal changed, give one verdict per card goalChange.cards names (a card without one continues): continue, amend (change the card and tell its agent), stop (block it with a reason), replace (a new card takes its place) or needs_decision (a person decides). Only cards serving a changed or dropped outcome are held, or every unfinished card when the statement, constraints or non-goals changed; the others keep running. The held cards resume once this is saved.
+- recheck: check again the checks that ended without a verdict: the outcomes in unjudgedOutcomes and the goalCheck whose needsUser is false. Refused with needs_user when every such check waits for the user (no verifier model chosen, its account's limit spent or its login refused), or nothing_to_recheck.
 - retarget: make the branch checked out in the project now the Goal's target (the board's schedule.targetBranch) and restart the Goal branch from it, so new cards start from that branch. Only before the Goal has work of its own; refused with not_worktree, merge_started, detached_head, goal_has_work (the Goal branch has commits neither branch holds) or cards_started (branches ctx/card/<goalInstanceId>/* exist, cancelled cards' included).
 A new or changed card names in outcomes the ids of the current Goal outcomes it serves; an id the Goal does not have refuses the change with plan_outcomes_rejected.`,
   parameters: EditBoardInput,
@@ -295,6 +297,7 @@ const make = Effect.gen(function* () {
               apply_goal_change: ({ verdicts }) =>
                 actions.applyGoalChange(sessionId, verdicts.map(toVerdict), author),
               retarget: () => actions.retarget(sessionId),
+              recheck: () => actions.recheck(sessionId),
             }),
           ),
         ),
@@ -328,6 +331,7 @@ Your part is what the loop cannot decide. Read the board with read_kanban_board,
 - A blocked card whose deliveries ran out: requeue once the cause is understood.
 - The user asks the board to target the branch they now have checked out: retarget.
 - A Goal outcome that is unplanned or not_met: add cards that serve it (their outcomes name its id), reading a not_met verdict for what is missing.
+- A check that ended without a verdict (unjudgedOutcomes, goalCheck) is not work that failed: do not add cards for it. recheck it once when its failure is passing, such as the provider failing or limiting requests. When needsUser is set, or recheck is refused with needs_user, tell the user what to change (the verifier's model or account in settings) and that they can check again from the board.
 Cards you add while the board runs wait for approval (awaitingApproval) before the loop assigns them: the project's permission mode decides who approves them (the user in ask, a reviewer model in auto, nobody in full). The cards already approved keep running meanwhile; do not add the same cards again.
 The verifier judges each outcome once its cards are done. When every outcome is met the owner merges the Goal branch and completes the Goal and its Plan; you never record their completion.
 Cards in human_decision wait for a person; do not move them yourself unless the user tells you to.`;
@@ -341,7 +345,9 @@ const reasonText = {
   file_overlap:
     "A card's expected files overlap a running card of another Goal; the later card waits. Reorder or split cards if waiting is not right.",
   goal_unverified:
-    "The Goal-level check of the Goal branch failed: add or replan cards to fix it; the merge is checked again once they are done.",
+    "The Goal-level check rejected the Goal branch: add or replan cards to fix it; the merge is checked again once they are done.",
+  checks_unjudged:
+    "An outcome check or the Goal-level check ended without a verdict: recheck it if its failure is passing, or tell the user what to change; do not add cards for it.",
   upstream_regressed:
     "Another Goal merged into this Goal's target and a finished card no longer passes: add cards to fix it.",
 } as const satisfies { readonly [Reason in KanbanAttentionReason]: string };

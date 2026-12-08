@@ -103,6 +103,7 @@ const stalledBoard = {
   plannerStalled: true,
   goalPaused: false,
   unjudgedOutcomes: [],
+  goalCheck: null,
 };
 
 /** What the stub serves beyond the fixed boards. */
