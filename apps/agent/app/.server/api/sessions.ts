@@ -306,6 +306,8 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
         refusalsOnly(chat.messageSubagent(session, subagent, text)),
       subagentTranscript: ({ params: { session, subagent }, query }) =>
         refusalsOnly(chat.subagentTranscript(session, subagent, query.limit, query.before)),
+      subagentRunEvents: ({ params: { session, subagent, run }, query }) =>
+        refusalsOnly(chat.subagentRunEvents(session, subagent, run, query.after ?? "-1")),
       approvals: ({ params: { session } }) => refusalsOnly(chat.approvals(session)),
       answerApproval: ({ params: { session, approval }, payload: { approved } }) =>
         refusalsOnly(chat.answerApproval(session, approval, approved)).pipe(

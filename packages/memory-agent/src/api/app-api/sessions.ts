@@ -39,7 +39,7 @@ import {
 import { LifecycleResult } from "../../work-trace/contracts.ts";
 import { PlanDependencyIssue } from "../../workflow/plan-schedule.ts";
 import { UnknownStepOutcome } from "../../workflow/step-outcomes.ts";
-import { ChatMessage, PageSize } from "../chat-api.ts";
+import { ChatMessage, ChatSnapshot, PageSize, RunEvents } from "../chat-api.ts";
 import { appRefusalFields, refusalWith, SameSite } from "../refusal.ts";
 import {
   ApprovalRequired,
@@ -143,12 +143,14 @@ export const GoalRetargeted = Schema.Struct({
 
 /**
  * One subagent and a page of its saved conversation, as the chat shows it. `older` is the cursor
- * of the page before, or null at the conversation's start.
+ * of the page before, or null at the conversation's start. `activeRun` is its run still going,
+ * which `subagentRunEvents` follows: the step in progress is not in the saved messages yet.
  */
 export const SubagentTranscript = Schema.Struct({
   subagent: SubagentView,
   messages: Schema.Array(ChatMessage),
   older: Schema.NullOr(Schema.String),
+  activeRun: ChatSnapshot.fields.activeRun,
 });
 export type SubagentTranscript = typeof SubagentTranscript.Type;
 
@@ -323,6 +325,12 @@ export const LifecycleBlocked = LifecycleResult.cases.blocked.pipe(HttpApiSchema
 
 /** The session has no such subagent. */
 const UnknownSubagent = appRefusal(404, ["subagent_not_found"]);
+
+/** The session has no such subagent, or the run is not that subagent's. */
+const UnknownSubagentRun = appRefusal(404, ["subagent_not_found", "run_not_found"]);
+
+/** The offset is not one of the run's log. */
+const InvalidStreamOffset = appRefusal(400, ["invalid_stream_offset"]);
 
 /** The subagent ended, and a message wakes only a card's working agent, not a check or a merge. */
 const SubagentFinished = appRefusal(409, ["agent_finished"]);
@@ -579,6 +587,21 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
       success: SubagentTranscript,
       error: UnknownSubagent,
     }),
+    /**
+     * One subagent's run, the one its transcript page names as active, after `after` or from its
+     * start, as the chat's `join` follows a run of its own. The run's log is kept in memory: a run
+     * of an earlier start ends the stream with `run_events_unavailable`.
+     */
+    HttpApiEndpoint.get(
+      "subagentRunEvents",
+      "/api/sessions/:session/subagents/:subagent/runs/:run/events",
+      {
+        params: { ...session, subagent: Schema.String, run: Schema.String },
+        query: { after: Schema.optional(Schema.String) },
+        success: RunEvents,
+        error: [UnknownSubagentRun, InvalidStreamOffset],
+      },
+    ),
     /**
      * Calls waiting for the user that could not pause the run: a subagent's, or an external
      * agent's own permission requests.

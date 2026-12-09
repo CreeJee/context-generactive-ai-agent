@@ -136,7 +136,8 @@ export type RunEvent = typeof RunEvent.Type;
 /** The run's log could not be read, so its stream ended before the run did. */
 export const RunEventsLost = Schema.Struct({ error: Schema.Literal("run_events_unavailable") });
 
-const RunEvents = HttpApiSchema.StreamSse({ events: RunEvent, error: RunEventsLost });
+/** A run's events over SSE: the chat's own runs, and its subagents' (`subagentRunEvents`). */
+export const RunEvents = HttpApiSchema.StreamSse({ events: RunEvent, error: RunEventsLost });
 
 /** A tool call as the page shows it; the states are those the stored transcript has. */
 const ToolCallPart = Schema.Struct({

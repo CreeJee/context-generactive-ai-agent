@@ -214,6 +214,56 @@ testAgent({ testProvider: { responder: heldDefaultTurn } })("subagents", (it) =>
     }),
   );
 
+  it.effect("a page follows a child's run as it goes, and reads it saved under the same ids", () =>
+    Effect.gen(function* () {
+      const turns = yield* heldTurns;
+      const { sessionId } = yield* parentSession();
+      const chat = yield* AgentChat;
+      const subagents = yield* Subagents;
+      yield* send(sessionId, 'call run_subagent {"task":"nap live"}');
+      // The child's model call has started and cannot finish: nothing of its step is saved yet.
+      yield* turns.waitFor("nap live");
+      const [child] = yield* subagents.statuses(sessionId, Option.none());
+      const running = yield* chat.subagentTranscript(sessionId, child!.id, 20, undefined);
+      expect(running.activeRun).not.toBeNull();
+      const runId = running.activeRun!.runId;
+      const followed = yield* Effect.forkChild(
+        Stream.runCollect(yield* chat.subagentRunEvents(sessionId, child!.id, runId, "-1")),
+        { startImmediately: true },
+      );
+      yield* turns.release("nap live");
+      const events = (yield* Fiber.join(followed)).map(({ data }) => data);
+      expect(events[0]).toMatchObject({ type: "CUSTOM", name: "run.accepted" });
+      expect(events.at(-1)).toMatchObject({ type: "RUN_FINISHED" });
+      const streamed = events.flatMap((event) =>
+        event.type === "TEXT_MESSAGE_CONTENT" ? [event] : [],
+      );
+      expect(streamed.map(({ delta }) => delta).join("")).toBe("napped: nap live");
+
+      // Once saved, the step is the message the stream wrote: a follower swaps it in place.
+      yield* settled(sessionId);
+      const saved = yield* chat.subagentTranscript(sessionId, child!.id, 20, undefined);
+      expect(saved.activeRun).toBeNull();
+      expect(saved.messages.at(-1)?.id).toBe(streamed[0]?.messageId);
+
+      // Only that child's runs are followed there, and only from an offset of their log.
+      const parentRun = yield* Schema.decodeUnknownEffect(Schema.Struct({ run_id: Schema.String }))(
+        yield* sqlGet("SELECT run_id FROM chat_runs WHERE thread_id = ? LIMIT 1", sessionId),
+      );
+      const refusal = (subagentId: string, run: string, after: string) =>
+        Effect.flip(chat.subagentRunEvents(sessionId, subagentId, run, after));
+      expect(yield* refusal("no-such-child", runId, "-1")).toEqual({
+        error: "subagent_not_found",
+      });
+      expect(yield* refusal(child!.id, parentRun.run_id, "-1")).toEqual({
+        error: "run_not_found",
+      });
+      expect(yield* refusal(child!.id, runId, "not-an-offset")).toEqual({
+        error: "invalid_stream_offset",
+      });
+    }),
+  );
+
   it.effect("a named child keeps its own conversation across the session's runs", () =>
     Effect.gen(function* () {
       const { sessionId } = yield* parentSession();

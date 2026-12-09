@@ -16,6 +16,7 @@ import { Scope } from "effect";
 import { AgUiEvent } from "../loop/chunks.ts";
 import { memoryRunLogs, runAcceptedEvent, type RunLog } from "../loop/run-log.ts";
 import type { Refusal, RunInput } from "../api/chat-api.ts";
+import { runEvents } from "../api/run-events.ts";
 import { ImagePart, StoredUserMessage, TextPart } from "../chat-store/schema.ts";
 import { optionalProperty } from "../optional-property.ts";
 // Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
@@ -288,9 +289,16 @@ export interface SettingsPlaces {
   readonly storageRoot: string;
 }
 
-const AgentOperation = Schema.Literals(["load-transcript", "drain-followup"]);
+const AgentOperation = Schema.Literals([
+  "load-transcript",
+  "drain-followup",
+  "follow-subagent-run",
+]);
 
-/** A subagent transcript or a follow-up's run log could not be read; `cause` stays on the server. */
+/**
+ * A subagent transcript or run, or a follow-up's run log, could not be read; `cause` stays on the
+ * server.
+ */
 export class AgentOperationFailed extends Schema.TaggedError<
   AgentOperationFailed,
   { readonly brand: unique symbol }
@@ -3414,7 +3422,10 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         return SubagentMessageSent.cases.SentToPlanner.make({ cardId, message });
       }),
 
-    /** A page of one subagent's saved conversation, as the chat shows it. */
+    /**
+     * A page of one subagent's saved conversation, as the chat shows it, with the run still going,
+     * which `subagentRunEvents` follows.
+     */
     subagentTranscript: (
       sessionId: string,
       subagentId: string,
@@ -3429,10 +3440,36 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         Effect.flatMap(({ subagent }) =>
           chatState.prepare(subagentThreadId(subagentId)).pipe(
             Effect.andThen(chatSnapshot(subagentThreadId(subagentId), limit, before)),
-            Effect.map(({ messages, older }) => ({ subagent, messages, older })),
+            Effect.map(({ messages, older, activeRun }) => ({
+              subagent,
+              messages,
+              older,
+              activeRun,
+            })),
             Effect.provideService(RunStore, runStore),
           ),
         ),
+      ),
+
+    /**
+     * Follows one subagent's run after `after` (`-1`: from its start), as `follow` follows the
+     * session's own: its text and calls show before the step is saved.
+     */
+    subagentRunEvents: (sessionId: string, subagentId: string, runId: string, after: string) =>
+      Effect.gen(function* () {
+        if (Option.isNone(yield* subagents.find(sessionId, subagentId)))
+          return yield* Effect.fail({ error: "subagent_not_found" } as const);
+        const log = yield* subagents.followRun(subagentId, runId, after);
+        return yield* Option.match(log, {
+          onNone: () => Effect.fail({ error: "run_not_found" } as const),
+          onSome: (found) => Effect.succeed(runEvents({ log: found, after })),
+        });
+      }).pipe(
+        Effect.catchTags({
+          RunLogFailed: () => Effect.fail({ error: "invalid_stream_offset" } as const),
+          SubagentOperationFailed: (cause) =>
+            Effect.fail(AgentOperationFailed.make({ operation: "follow-subagent-run", cause })),
+        }),
       ),
 
     /**

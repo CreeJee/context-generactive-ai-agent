@@ -41,6 +41,7 @@ import { CutCallChecks } from "../agent/cut-call-check.ts";
 import { cutCallsMessage } from "../agent/orchestrator-message.ts";
 import type { AgUiEvent } from "../loop/chunks.ts";
 import { asRunFailed, modelFailureOf, type RunHook, runChat } from "../loop/run.ts";
+import { memoryRunLogs, runAcceptedEvent, type RunLogFailed } from "../loop/run-log.ts";
 import { answerResult, CallResult } from "../loop/scheduler.ts";
 import { madeProgress, retriedAfter, RunStore } from "../loop/store.ts";
 import { optionalProperty } from "../optional-property.ts";
@@ -491,6 +492,11 @@ const make = Effect.gen(function* () {
   const projectTerms = yield* ProjectTerms;
   const queue = yield* MessageQueue;
   const delivery = yield* QueueDelivery;
+  /**
+   * Each child run's events as it goes, for a page that follows the run as the chat's runs are
+   * followed: a step shows its text and calls before it is saved. Kept in this process only.
+   */
+  const childLogs = yield* memoryRunLogs;
 
   // A child the previous process left running was cut off with it; the server continues a chat's
   // child from its Work Trace attempt (`AgentChat`).
@@ -979,6 +985,19 @@ const make = Effect.gen(function* () {
           model: binding.selection.model,
         }),
       ];
+      // The log takes every event before the child reads it; a log that cannot take one never
+      // stops the child. Closing it ends its readers once they read it all.
+      const log = yield* childLogs.open(handle.chatRunId);
+      yield* Effect.addFinalizer(() =>
+        log.close.pipe(Effect.catch(logFailure("Subagent run log was not closed"))),
+      );
+      const logged = (written: Effect.Effect<void, RunLogFailed>) =>
+        Effect.catch(written, logFailure("Subagent run event was not logged"));
+      yield* logged(
+        Effect.flatMap(Clock.currentTimeMillis, (timestamp) =>
+          log.append({ type: "CUSTOM", name: runAcceptedEvent, value: {}, timestamp }),
+        ),
+      );
       yield* runChat(
         {
           model: model.model,
@@ -1007,7 +1026,12 @@ const make = Effect.gen(function* () {
           continuesCut,
         },
       ).pipe(
-        Stream.runForEach((event) => Ref.update(progress, (run) => childRunStep(run, event))),
+        Stream.runForEachArray((events) =>
+          Effect.andThen(
+            logged(log.appendAll(events)),
+            Ref.update(progress, (run) => events.reduce(childRunStep, run)),
+          ),
+        ),
         Effect.provideService(RunStore, runStore),
         Effect.provideService(SecureRandom.SecureRandom, crypto),
       );
@@ -1905,6 +1929,20 @@ const make = Effect.gen(function* () {
               messages,
             })),
         }),
+      ),
+
+    /**
+     * A child's run log, to follow after `offset` as the chat follows its own runs; none when the
+     * run is not the child's. A run of an earlier process has no log: reading it fails.
+     */
+    followRun: (subagentId: string, runId: string, offset: string) =>
+      Effect.flatMap(stored(runStore.run(runId)), (run) =>
+        Effect.when(
+          childLogs.follow(runId, offset),
+          Effect.succeed(
+            Option.exists(run, ({ threadId }) => threadId === subagentThreadId(subagentId)),
+          ),
+        ),
       ),
   };
 });

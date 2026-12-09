@@ -1,19 +1,9 @@
-import { Cause, Effect, Result, Stream } from "effect";
+import { Cause, Effect, Result } from "effect";
 import { HttpApiBuilder } from "effect/http-api";
 import { AgentChat, ChatStart } from "../agent/chat.ts";
-import type { RunLog } from "../loop/run-log.ts";
 import { logDefect } from "../runtime/logged-failures.ts";
-import { ChatApi, type Refusal, type RunEvent } from "./chat-api.ts";
-
-const lost = { error: "run_events_unavailable" } as const;
-
-/** A run's events as the API streams them, read from its log after `after`. */
-const runEvents = ({ log, after }: { readonly log: RunLog; readonly after: string }) =>
-  log.read(after).pipe(
-    Stream.tapError((error) => Effect.logWarning("Run log unreadable", { reason: error.reason })),
-    Stream.mapError(() => lost),
-    Stream.map(({ offset, event }): RunEvent => ({ id: offset, event: "message", data: event })),
-  );
+import { ChatApi, type Refusal } from "./chat-api.ts";
+import { runEvents } from "./run-events.ts";
 
 /** A failure no refusal names is a defect, answered 500 as the page's route answers it. */
 const orDefect = <A, E>(effect: Effect.Effect<A, E>) =>

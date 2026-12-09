@@ -7279,3 +7279,15 @@
 - 그대로 둔 것: discovery 도구와 그 설명("before using them"), 스크립트 모델이 lazy 도구를 먼저 discover하는 동작. 설명을 바꾸면 모든 요청 golden과 모델의 선택이 함께 바뀌므로 따로 정한다.
 - 버린 것: 오류에 schema를 붙이는 것만 하는 안(왕복이 하나 남는다), 프롬프트가 이름을 말하는 lazy 도구를 eager로 되돌리는 안(줄인 토큰을 다시 쓰고, 다른 lazy 도구의 거절은 남는다).
 - 받아들인 것: 모르는 이름은 지금처럼 `unknown_tool`이다. 마이그레이션 문서의 "미등록 이름을 등록된 도구 이름으로 우회 매핑하지 않는다"는 그대로다. 이번 변경은 run에 등록된 lazy 도구를 정확한 이름으로 부른 경우만 받는다.
+
+## 보드 에이전트 패널은 자식 run을 따라 읽는다 (2026-12-09)
+
+- 계기: 사용자가 Goal의 서브에이전트(카드 에이전트)는 도구 호출이 일반 채팅보다 많이 느리다고 했다. span(약 1시간)과 앱 DB(3일)로 재 보니 엔진의 실행은 느리지 않았다. 카드 실행 단계 p50은 4.8초(그중 모델 3.8초), 채팅은 23초였고, 도구 실행과 hook은 수십 ms였다. 느리게 보인 것은 화면이다.
+  - 채팅은 ACP 브리지가 도구 호출을 모델이 내는 대로 보낸다.
+  - 카드 에이전트 패널은 단계가 끝나 저장된 뒤에야 `subagent-progress`(1초 묶음)를 받고 대화 기록 페이지를 다시 읽었다. 도구는 끝난 뒤에, 단계 단위로 묶여 나타났고, 오래 걸리는 명령은 끝날 때까지 보이지 않았다.
+- 결정(사용자, 2026-12-09, "재대로 고치는게 맞다고봐"): 패널이 메인 채팅처럼 자식 run의 이벤트를 따라 읽는다. 알림을 더 자주 보내고 기록을 다시 읽는 안은 고르지 않았다.
+  - `Subagents`가 자식 run마다 AG-UI 이벤트를 메모리 run 로그(`memoryRunLogs`, 채팅의 것과 같은 모양)에 남긴다. 로그가 이벤트를 받지 못해도 자식은 멈추지 않는다.
+  - `GET …/subagents/:subagent`의 `SubagentTranscript`에 `activeRun`(채팅 스냅샷과 같은 `{ runId } | null`)을 더했다. `GET …/subagents/:subagent/runs/:run/events?after=`가 그 run을 채팅의 `join`과 같은 `RunEvents` SSE로 준다. 404 `subagent_not_found`·`run_not_found`(그 자식의 run이 아님), 400 `invalid_stream_offset`.
+  - 저장된 단계의 화면 메시지 id는 그 단계 이벤트(`TEXT_MESSAGE_*`, `TOOL_CALL_START`의 `parentMessageId`)의 messageId와 같다. 단계마다 새 id라 단계 하나가 화면 메시지 하나다(`chat-state/display-messages.ts`). 따라 읽는 쪽은 저장본이 오면 같은 id의 메시지를 바꿔 끼운다.
+- 받아들인 것: 로그는 이 프로세스의 메모리에만 있다. 재시작 전의 run은 스트림이 바로 `run_events_unavailable`로 끝나고, 화면은 저장된 대화로 그 run을 본다. 끝난 run의 로그는 채팅처럼 5분 남는다.
+- API는 더하기만 했다. `activeRun`을 모르는 포크는 그 필드를 무시하고 전처럼 단계마다 다시 읽는다.
