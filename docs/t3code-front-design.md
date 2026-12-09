@@ -391,6 +391,23 @@ t3code는 thread 제목, 커밋 글, PR 제목과 본문, 브랜치 이름을 pr
 
 엔진에서 지운 것(2026-12-07, 포크가 옮긴 뒤): `?brief=1`(`app-api/sessions.ts`의 query, `Subagents.list`의 `brief`와 `briefBySession`, `briefTextLength`, `AgentChat.subagents`의 `brief` 인자), 그리고 다른 사용처가 없던 전체 목록 endpoint `subagents`(`app-api/sessions.ts`, `.server/api/sessions.ts`의 핸들러, `AgentChat.subagents`). 테스트만 쓰던 `Subagents.list`도 지웠다. 테스트와 `eval/live-delegation.ts`는 `statuses`로 자식을 찾고, task나 answer를 보는 테스트는 그 자식을 `find`로 읽는다. `find`와 `transcript`의 `SubagentView`는 남는다.
 
+### 에이전트 패널이 실행 중인 run을 따라 읽는다 (2026-12-09)
+
+카드 에이전트의 도구 호출이 채팅보다 느려 보였다. 실행이 아니라 패널이 늦었다. 패널은 단계가 저장되고 `subagent-progress`(1초 묶음)가 온 뒤에야 대화 기록을 다시 읽었다. 결정과 측정은 `docs/decisions.md`의 "보드 에이전트 패널은 자식 run을 따라 읽는다"에 있다.
+
+엔진(더하기만 함):
+
+- `GET …/subagents/:subagent`가 `activeRun`(`{ runId } | null`)을 함께 준다. 자식 run이 시작되면 `subagent-progress`를 바로 한 번 보내서, 패널은 첫 단계가 저장되기 전에 그 run을 안다.
+- `GET …/subagents/:subagent/runs/:run/events?after=`가 그 run의 AG-UI 이벤트를 채팅의 `join`과 같은 SSE로 준다. 로그는 엔진 프로세스의 메모리에만 있다.
+
+포크(`packages/provider-context-agent`, 커밋 `3b822d5e07`):
+
+- `board/agentRun.ts`의 `followAgentRun`이 그 SSE를 처음부터 읽는다. 단계마다 그 단계의 messageId로 메시지를 만들고(저장된 메시지와 같은 id), 글을 이어 붙이고, 도구를 실행 중 → 완료/실패로 바꾼다. 실패는 결과가 `{ "error": … }` JSON인지로 본다(ACP 브리지와 같다). 이벤트는 100ms씩 모아 보낸다.
+- 연결이 끊기면 마지막으로 읽은 이벤트 뒤부터 다시 연다(최대 5번). 엔진이 거절하거나 로그를 잃었다고 하면(`effect/http-api/stream/failure` 이벤트) 그만 읽는다.
+- `boardFeed.ts`의 에이전트 보기는 누군가 그 에이전트를 보는 동안 대화 기록이 말하는 `activeRun`을 따라 읽는다. 저장된 메시지 뒤에 아직 저장되지 않은 단계를 붙이고, 같은 id의 저장본이 오면 저장본을 쓴다. 대화 기록이 그 run을 더 말하지 않으면(끝남, 다른 run) 따라 읽기를 멈추고 버린다. 글도 도구도 없는 단계는 보이지 않는다.
+- `activeRun`이 없는 옛 엔진에서는 전처럼 단계마다 다시 읽는다.
+- 확인: 포크 테스트(따라 읽기의 단계·도구 상태·끊긴 연결의 이어 읽기·거절, 보드 피드에서 저장 전 단계가 보이고 저장본으로 바뀜)와 엔진 테스트(붙잡아 둔 자식 run을 따라 읽고 저장본의 id가 같음, 남의 run과 잘못된 offset 거절). 실제 앱 화면으로는 아직 보지 않았다.
+
 ### 보드 패널 (4c, 2026-12-07)
 
 t3code 포크의 context-agent thread는 오른쪽 패널의 `context-agent:board` 탭에서 Goal 보드를 읽기 전용으로 본다. Goal 줄의 "Board"와 Card agents 블록 머리의 "Board"로 연다.
