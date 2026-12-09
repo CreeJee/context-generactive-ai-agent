@@ -1283,6 +1283,31 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
   const { chat } = yield* HttpApiClient.make(ChatApi, { baseUrl: api.baseUrl });
   const { events } = yield* HttpApiClient.make(AppEventsApi, { baseUrl: api.baseUrl });
   const withAppFetch = Effect.provideService(FetchHttpClient.Fetch, api.fetcher);
+  /**
+   * Every saved message of a conversation, oldest first. A page holds at most `maxPageSize`
+   * messages, the newest first; each page names the one before it, until the first.
+   */
+  const savedMessages = (session: string) => {
+    const pagesFrom = (
+      before: string | undefined,
+      later: ReadonlyArray<ReadonlyArray<ChatMessage>>,
+    ): Effect.Effect<ReadonlyArray<ChatMessage>, ReturnType<typeof appFailure>> =>
+      chat
+        .snapshot({
+          params: { session },
+          query: { limit: maxPageSize, ...optionalProperty("before", before) },
+        })
+        .pipe(
+          withAppFetch,
+          Effect.mapError(appFailure),
+          Effect.flatMap(({ messages, older }) =>
+            older === null
+              ? Effect.succeed([messages, ...later].flat())
+              : pagesFrom(older, [messages, ...later]),
+          ),
+        );
+    return pagesFrom(undefined, []);
+  };
   /** Completed once the editor's connection has closed; what the bridge follows for it stops. */
   const disconnected = yield* Deferred.make<void>();
 
@@ -2279,9 +2304,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
           const root = yield* folderRoot(ctx.params.cwd);
           const listing = yield* Effect.forkDetach(modelCatalog);
           const project = yield* projectFor(root);
-          const { messages } = yield* chat
-            .snapshot({ params: { session: ctx.params.sessionId }, query: { limit: maxPageSize } })
-            .pipe(withAppFetch, Effect.mapError(appFailure));
+          const messages = yield* savedMessages(ctx.params.sessionId);
           const session = yield* Effect.flatMap(
             sessionOf(ctx.params.sessionId),
             Option.match({
@@ -2293,7 +2316,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
           // is new on every load, and the earlier one no longer works.
           yield* attachServers(session.id, ctx.params.mcpServers);
           yield* turnOffSkills(session.id, ctx.params._meta);
-          // Replays the saved conversation, so the editor shows what the page shows.
+          // Replays the whole saved conversation, so the editor shows what the page shows.
           yield* Effect.forEach(
             messages.flatMap((message) => message.parts.flatMap(replayed(message))),
             (update) =>
