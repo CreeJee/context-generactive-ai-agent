@@ -36,7 +36,7 @@ import { fromPrompt, optionsKey, PartOptions, toPrompt } from "../model/prompt.t
 import { toolParameters } from "../model/tool-schema.ts";
 import { optionalProperty } from "../optional-property.ts";
 import { userDenied } from "../permissions/refusals.ts";
-import { lazyToolsFor, ToolLookup } from "../tools/discovery.ts";
+import { lazyToolsFor } from "../tools/discovery.ts";
 import { ToolFailed } from "../tools/failure.ts";
 import { jsonSchemaIssues, prepareRepaired } from "../tools/input-repair.ts";
 import { CallPlan, type RunTool } from "../tools/run-tool.ts";
@@ -317,7 +317,6 @@ const decided = (admission: Admission<StoredInterruptPayload>) =>
 /** Why a call never reaches its tool: its code, with the tag the model reads beside it. */
 const refusalTags = {
   unknown_tool: "UnknownTool",
-  tool_not_discovered: "ToolNotDiscovered",
   tool_call_cancelled: "ToolCallCancelled",
   invalid_arguments_json: "InvalidArgumentsJson",
   user_declined: "UserDeclined",
@@ -709,10 +708,9 @@ const runAccepted = Effect.fnUntraced(function* <R>(
     return Effect.gen(function* () {
       const tool = yield* Effect.flatMap(
         tools.find(call.name),
-        ToolLookup.$match({
-          Found: ({ tool }) => Effect.succeed(tool),
-          Undiscovered: ({ message }) => refused("tool_not_discovered", message),
-          Unknown: () => refused("unknown_tool", `Unknown tool: ${call.name}`),
+        Option.match({
+          onNone: () => refused("unknown_tool", `Unknown tool: ${call.name}`),
+          onSome: Effect.succeed,
         }),
       );
       yield* Effect.when(

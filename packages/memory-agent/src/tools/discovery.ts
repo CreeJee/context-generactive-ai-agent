@@ -1,6 +1,5 @@
 import {
   Array as Arr,
-  Data,
   Effect,
   HashSet,
   Iterable,
@@ -18,9 +17,10 @@ import { optionalProperty } from "../optional-property.ts";
 import { runTool, type RunTool } from "./run-tool.ts";
 
 /**
- * Lazy tools as TanStack's `LazyToolManager` kept them (docs/effect-ai-migration.md step 3). A
- * request lists a lazy tool by name only, in the discovery tool's description, until the model
- * asks for it; from then on, in this run or a later one of the conversation, it is offered in full.
+ * Lazy tools, first kept as TanStack's `LazyToolManager` kept them (docs/effect-ai-migration.md
+ * step 3). A request lists a lazy tool by name only, in the discovery tool's description, until the
+ * model asks for it or calls it by name; from then on, in this run or a later one of the
+ * conversation, it is offered in full.
  */
 
 /** The discovery tool's name, which stored conversations call it by. */
@@ -52,7 +52,7 @@ const decodeAnswer = Schema.decodeUnknownOption(
   ),
 );
 
-/** The lazy tools a conversation discovered, in the order it did. */
+/** The lazy tools a conversation discovered or called by name, in the order it did. */
 const discoveredIn = (history: ReadonlyArray<StoredMessage>, lazy: HashSet.HashSet<string>) => {
   const calls = HashSet.fromIterable(
     Iterable.flatMap(history, (message) =>
@@ -65,31 +65,27 @@ const discoveredIn = (history: ReadonlyArray<StoredMessage>, lazy: HashSet.HashS
   );
   return Arr.dedupe(
     history.flatMap((message) =>
-      message.role === "tool" && HashSet.has(calls, message.toolCallId)
-        ? Option.match(
-            decodeAnswer(
-              Predicate.isString(message.content)
-                ? message.content
-                : JSON.stringify(message.content),
-            ),
-            {
-              onNone: () => [],
-              onSome: ({ tools }) =>
-                tools.filter((tool) => HashSet.has(lazy, tool.name)).map((tool) => tool.name),
-            },
-          )
-        : [],
+      message.role === "assistant"
+        ? (message.toolCalls ?? [])
+            .filter((call) => HashSet.has(lazy, call.function.name))
+            .map((call) => call.function.name)
+        : message.role === "tool" && HashSet.has(calls, message.toolCallId)
+          ? Option.match(
+              decodeAnswer(
+                Predicate.isString(message.content)
+                  ? message.content
+                  : JSON.stringify(message.content),
+              ),
+              {
+                onNone: () => [],
+                onSome: ({ tools }) =>
+                  tools.filter((tool) => HashSet.has(lazy, tool.name)).map((tool) => tool.name),
+              },
+            )
+          : [],
     ),
   );
 };
-
-/** What a call by name runs: a tool, the failure that the lazy tool is not discovered yet, or none. */
-export type ToolLookup = Data.TaggedEnum<{
-  Found: { readonly tool: RunTool };
-  Undiscovered: { readonly message: string };
-  Unknown: {};
-}>;
-export const ToolLookup = Data.taggedEnum<ToolLookup>();
 
 /** A lazy tool a discovery call found, as its answer describes it. */
 interface Found {
@@ -162,26 +158,32 @@ export const lazyToolsFor = Effect.fnUntraced(function* (
       ...(lazy.length > names.length ? [discovery] : []),
     ]),
 
-    /** The tool a call by `name` runs. Discovery stays callable after everything is found. */
-    find: (name: string) =>
-      Effect.map(Ref.get(discovered), (names): ToolLookup =>
+    /**
+     * The tool a call by `name` runs, or none. A lazy tool called by its name opens as if
+     * discovery had found it: the run already allows it, and its approval and the hooks' gates
+     * still see the call, so refusing it would only cost the model two more steps. From the next
+     * step its schema is offered, which a call with wrong arguments needs. Discovery stays
+     * callable after everything is found.
+     */
+    find: (name: string): Effect.Effect<Option.Option<RunTool>> =>
+      Option.match(
         Arr.findFirst(eager, (candidate) => candidate.tool.name === name).pipe(
           Option.orElse(() =>
             Option.liftPredicate(discovery, () => name === discoveryToolName && lazy.length > 0),
           ),
-          Option.map((tool) => ToolLookup.Found({ tool })),
-          Option.getOrElse(() =>
-            Option.match(MutableHashMap.get(lazyByName, name), {
-              onNone: () => ToolLookup.Unknown(),
-              onSome: (lazyTool) =>
-                names.includes(name)
-                  ? ToolLookup.Found({ tool: lazyTool })
-                  : ToolLookup.Undiscovered({
-                      message: `Error: Tool '${name}' must be discovered first. Call ${discoveryToolName} with toolNames: ['${name}'] to discover it.`,
-                    }),
-            }),
-          ),
         ),
+        {
+          onSome: Effect.succeedSome,
+          onNone: () =>
+            Option.match(MutableHashMap.get(lazyByName, name), {
+              onNone: () => Effect.succeedNone,
+              onSome: (tool) =>
+                Effect.as(
+                  Ref.update(discovered, (names) => Arr.dedupe([...names, name])),
+                  Option.some(tool),
+                ),
+            }),
+        },
       ),
   };
 });

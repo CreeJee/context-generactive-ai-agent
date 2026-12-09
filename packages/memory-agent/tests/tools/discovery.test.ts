@@ -1,15 +1,15 @@
 import { it } from "@effect/vitest";
-import { Effect, Schema } from "effect";
+import { Effect, Option, Schema } from "effect";
 import { assert, describe, expect } from "vite-plus/test";
 import type { StoredMessage } from "../../src/chat-store/schema.ts";
 import { toolParameters } from "../../src/model/tool-schema.ts";
-import { discoveryToolName, lazyToolsFor, ToolLookup } from "../../src/tools/discovery.ts";
+import { discoveryToolName, lazyToolsFor } from "../../src/tools/discovery.ts";
 import { runTool, type RunTool } from "../../src/tools/run-tool.ts";
 import { matchGolden, runToolRequestBodies } from "../support/requests.ts";
 
 /**
- * Lazy tools are offered, discovered and refused as TanStack's lazy tool manager did
- * (docs/effect-ai-migration.md step 3).
+ * Lazy tools are offered and discovered as TanStack's lazy tool manager did
+ * (docs/effect-ai-migration.md step 3), and a call by a lazy tool's name opens it without discovery.
  */
 
 const PathInput = Schema.Struct({ path: Schema.String });
@@ -25,13 +25,19 @@ const tools: ReadonlyArray<RunTool> = definitions.map((definition) =>
 const discover = (lazyTools: Effect.Success<ReturnType<typeof lazyToolsFor>>, names: string[]) =>
   Effect.gen(function* () {
     const found = yield* lazyTools.find(discoveryToolName);
-    assert(ToolLookup.$is("Found")(found));
-    const run = yield* found.tool.prepare({ toolNames: names });
+    assert(Option.isSome(found));
+    const run = yield* found.value.prepare({ toolNames: names });
     return yield* run({ toolCallId: "call-1" });
   });
 
 const offeredNames = (lazyTools: Effect.Success<ReturnType<typeof lazyToolsFor>>) =>
   Effect.map(lazyTools.offered, (offered) => offered.map((tool) => tool.tool.name));
+
+const foundName = (lazyTools: Effect.Success<ReturnType<typeof lazyToolsFor>>, name: string) =>
+  Effect.map(
+    lazyTools.find(name),
+    Option.map((tool) => tool.tool.name),
+  );
 
 describe("lazy tools", () => {
   it.effect("offer what TanStack offered before anything is discovered", () =>
@@ -41,11 +47,6 @@ describe("lazy tools", () => {
   it.effect("answer a discovery call and offer what it found from then on", () =>
     Effect.gen(function* () {
       const lazyTools = yield* lazyToolsFor(tools, []);
-      expect(yield* lazyTools.find("delete_file")).toEqual(
-        ToolLookup.Undiscovered({
-          message: `Error: Tool 'delete_file' must be discovered first. Call ${discoveryToolName} with toolNames: ['delete_file'] to discover it.`,
-        }),
-      );
       expect(yield* discover(lazyTools, ["delete_file", "nope"])).toEqual({
         tools: [
           {
@@ -63,11 +64,31 @@ describe("lazy tools", () => {
       ]);
       yield* discover(lazyTools, ["list_outside"]);
       expect(yield* offeredNames(lazyTools)).toEqual(["read_file", "delete_file", "list_outside"]);
-      expect(ToolLookup.$is("Found")(yield* lazyTools.find(discoveryToolName))).toBe(true);
+      expect(yield* foundName(lazyTools, discoveryToolName)).toEqual(
+        Option.some(discoveryToolName),
+      );
     }),
   );
 
-  it.effect("keep what the conversation discovered before", () =>
+  it.effect("run a lazy tool called by its name and offer it from then on", () =>
+    Effect.gen(function* () {
+      const lazyTools = yield* lazyToolsFor(tools, []);
+      expect(yield* foundName(lazyTools, "delete_file")).toEqual(Option.some("delete_file"));
+      expect(yield* offeredNames(lazyTools)).toEqual([
+        "read_file",
+        "delete_file",
+        discoveryToolName,
+      ]);
+      expect(yield* foundName(lazyTools, "nope")).toEqual(Option.none());
+      expect(yield* offeredNames(lazyTools)).toEqual([
+        "read_file",
+        "delete_file",
+        discoveryToolName,
+      ]);
+    }),
+  );
+
+  it.effect("keep what the conversation discovered or called before", () =>
     Effect.gen(function* () {
       const history: ReadonlyArray<StoredMessage> = [
         { role: "user", content: "clean up" },
@@ -86,13 +107,20 @@ describe("lazy tools", () => {
           toolCallId: "call-0",
           content: '{"tools":[{"name":"list_outside","description":""}]}',
         },
+        {
+          role: "assistant",
+          toolCalls: [
+            {
+              id: "call-1",
+              type: "function",
+              function: { name: "delete_file", arguments: '{"path":"notes.txt"}' },
+            },
+          ],
+        },
+        { role: "tool", toolCallId: "call-1", content: "deleted" },
       ];
       const lazyTools = yield* lazyToolsFor(tools, history);
-      expect(yield* offeredNames(lazyTools)).toEqual([
-        "read_file",
-        "list_outside",
-        discoveryToolName,
-      ]);
+      expect(yield* offeredNames(lazyTools)).toEqual(["read_file", "list_outside", "delete_file"]);
     }),
   );
 });
