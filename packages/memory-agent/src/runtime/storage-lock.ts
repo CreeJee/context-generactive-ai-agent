@@ -65,6 +65,33 @@ function processIsAlive(pid: number) {
 }
 
 /**
+ * Whether the recorded owner still runs. A record with this process's pid but another start time
+ * was left by an earlier run whose pid was reused, as a restarted container's entrypoint gets the
+ * same pid every time.
+ */
+const isLiveOwner = (held: StorageLockRecord) =>
+  Match.value(held.pid === process.pid).pipe(
+    Match.when(true, () => held.startedAt === performance.timeOrigin),
+    Match.when(false, () => processIsAlive(held.pid)),
+    Match.exhaustive,
+  );
+
+/**
+ * The port of the live app that owns this storage root, or none: no lock, a stale one, or a CLI
+ * owner, which serves nothing (port 0). `--port auto` finds the running app with it.
+ */
+export const servingAppPort = Effect.fnUntraced(function* (storageRoot: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const held = yield* fs
+    .readFileString(storageLockFile(storageRoot))
+    .pipe(Effect.map(decodeLock), Effect.orElseSucceed(Option.none<StorageLockRecord>));
+  return held.pipe(
+    Option.filter((owner) => owner.port > 0 && isLiveOwner(owner)),
+    Option.map((owner) => owner.port),
+  );
+});
+
+/**
  * Takes the storage root's lock for the calling Scope and releases it when the Scope closes.
  *
  * Fails with {@link StorageLockHeld} while another live backend owns the folder: the caller
@@ -90,14 +117,6 @@ export const lockStorageRoot = Effect.fnUntraced(function* (options: {
     .pipe(Effect.mapError(failed));
   const encoded = yield* Schema.encodeEffect(lockJson)(record).pipe(Effect.mapError(failed));
   const create = fs.writeFileString(file, encoded, { flag: "wx", mode: 0o600 });
-  // A record with this process's pid but another start time was left by an earlier run whose pid
-  // was reused, as a restarted container's entrypoint gets the same pid every time.
-  const liveOwner = (held: StorageLockRecord) =>
-    Match.value(held.pid === process.pid).pipe(
-      Match.when(true, () => held.startedAt === performance.timeOrigin),
-      Match.when(false, () => processIsAlive(held.pid)),
-      Match.exhaustive,
-    );
   const takeOverStale = fs.readFileString(file).pipe(
     Effect.map(decodeLock),
     Effect.flatMap(
@@ -111,7 +130,7 @@ export const lockStorageRoot = Effect.fnUntraced(function* (options: {
               instanceId: held.instanceId,
               pid: held.pid,
             }),
-          ).pipe(Effect.when(Effect.succeed(liveOwner(held)))),
+          ).pipe(Effect.when(Effect.succeed(isLiveOwner(held)))),
       }),
     ),
     Effect.andThen(fs.remove(file)),

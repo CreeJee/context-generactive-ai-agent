@@ -2251,6 +2251,14 @@
 - brew tap·npm 채널은 두지 않는다: SEA 실행 파일+네이티브 애드온 조합은 소스 빌드가 불가하고 tap은 릴리스마다 formula 갱신이 필요하며, brew 설치분과 앱 자체 업데이트(2026-10-07)의 충돌도 피한다. tap이 필요해지면 그때 별도 저장소로 추가한다.
 - curl로 내려받은 실행 파일에는 quarantine xattr이 붙지 않아 Gatekeeper 우회 절차(우클릭→열기, `xattr -d`)가 필요 없어진다.
 
+### `--port auto`와 저장 폴더 규칙 (2026-12-09)
+
+- `context-agent [폴더] --port auto`는 같은 저장 폴더의 `backend.lock`에 살아 있는 앱(포트 1 이상)이 있으면 그 앱에 폴더를 넘기고, 없으면 시스템이 고른 빈 포트로 앱을 띄워 그 포트를 잠금 파일에 남긴다. `--port 0`은 쓰지 않는다: 잠금 파일에서 0은 "아무것도 서빙하지 않는 CLI 소유자"라는 뜻이라 겹친다.
+- `context-agent acp --port auto`는 같은 잠금 파일에서 앱의 포트를 읽어 붙는다. 앱이 없으면 기본 포트 5173이고, 패키지된 앱은 거기서 앱을 직접 띄운다(2026-12-02).
+- 빈 포트는 미리 받아 두고 잠금 → 백엔드 설정 → listen 순서는 그대로 둔다. 그사이 다른 프로그램이 포트를 가져가면 지금처럼 "포트 사용 중"으로 끝나고, 띄운 쪽이 다시 시도한다.
+- 실행 파일의 저장 폴더도 `--storage`, 없으면 `CONTEXT_AGENT_HOME`, 없으면 기본값이다. memory CLI와 소스 체크아웃의 서버가 이미 이 규칙이었고, 실행 파일만 `CONTEXT_AGENT_HOME`을 무시했다. `--port auto`는 앱과 acp, 그리고 앱을 띄우는 t3code 포크가 같은 잠금 파일을 봐야 해서 맞췄다.
+- 이유: t3code 포크가 앱을 직접 띄우고 붙을 때 사용자의 포트(5173 등)를 차지하지 않고, 이미 떠 있는 앱(개발 서버 포함)이 있으면 그 앱에 붙기 위해서다.
+
 ### React Router typegen 산출물은 워크트리마다 스킬로 재생성 (2026-11-13)
 
 - apps/agent의 route module 타입(`import type { Route } from "./+types/*"`)은 `react-router typegen`이 `.react-router/` 아래에 만드는 gitignored 로컬 빌드 산물이다. 저장소에 없으므로 새 checkout이나 검증 워크트리에서는 `vp check`(tsc) 전에 다시 생성해야 하고, 없으면 tsc가 그 import를 TS2307로 실패한다.

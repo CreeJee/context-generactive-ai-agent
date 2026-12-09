@@ -17,10 +17,10 @@ import { isSea } from "node:sea";
 // Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
 import { NodeStream, NodeSink, NodeTerminal } from "@effect/platform-node";
 import { ndJsonStream } from "@agentclientprotocol/sdk";
-import { defaultStorageRoot } from "memory-agent";
 import { createAppApi, startAcpAgent } from "memory-agent/acp";
 import { engineMcpToken } from "memory-agent/engine-mcp";
-import { runMemoryCli, resolveStorageRoot } from "memory-agent/memory-cli";
+import { resolveStorage, runMemoryCli, resolveStorageRoot } from "memory-agent/memory-cli";
+import { servingAppPort } from "memory-agent/storage-lock";
 import { configureRuntimeRoot } from "memory-agent/runtime-resources";
 import { SdkStreams } from "memory-agent/acp";
 import { Cause, Context, Exit, Layer, MutableRef, Scope, Stream } from "effect";
@@ -37,19 +37,22 @@ import { readReleaseInfo } from "./release-info.ts";
 import { unpackRuntime } from "./runtime-assets.ts";
 import { parseCommandLine } from "./command-line.ts";
 import { acquireStorageLock } from "./dev-safety.ts";
-import { serve, type Exposure } from "./serve.ts";
+import { freePort, serve, type Exposure } from "./serve.ts";
 import { openInBrowser } from "memory-agent/open-in-browser";
 import { msg } from "@lingui/core/runtime-macro";
 import { i18n } from "memory-agent/i18n";
 const { dirname } = nodePath;
 
 const usage = msg`사용법:
-  context-agent [폴더] [--port 5173] [--no-open] [--storage <폴더>] [--broadcast]
+  context-agent [폴더] [--port 5173|auto] [--no-open] [--storage <폴더>] [--broadcast]
       폴더(없으면 실행한 위치)를 프로젝트로 엽니다. 앱이 이미 실행 중이면 그 앱에서 엽니다.
+      --port auto: 같은 저장 폴더의 앱이 실행 중이면 그 앱에서 열고, 아니면 빈 포트를 골라 엽니다.
       --broadcast: 이 컴퓨터 밖(같은 네트워크, 컨테이너 밖)에서도 접속할 수 있게 모든 네트워크에 엽니다.
       인증이 없으니 믿을 수 있는 네트워크에서만 써 주십시오.
-  context-agent acp [--port 5173]
+  context-agent acp [--port 5173|auto] [--storage <폴더>]
       에디터(Zed 등)용 ACP 에이전트(실행 중인 앱에 연결)
+      --port auto: 같은 저장 폴더에서 실행 중인 앱의 포트에 연결합니다. 앱이 없으면 5173입니다.
+  저장 폴더는 --storage, 없으면 CONTEXT_AGENT_HOME, 없으면 ~/.context-generactive-agent입니다.
   context-agent memory <명령> [플래그]
       앱 없이 기억을 읽고 관리합니다: find-memory, read-evidence, trace-evidence, projects,
       import, import-status, compact. 자세한 사용법은 context-agent memory --help로 봅니다.
@@ -57,12 +60,18 @@ const usage = msg`사용법:
   context-agent --version
       실행 파일의 버전, 릴리스 채널과 대상 플랫폼을 표시합니다.`;
 
+/** The app's port without `--port`, and `acp --port auto`'s while no app runs. */
+const defaultPort = 5173;
+
+/** `--port`: a port, or `auto` for the running app's port (else a free one, or for `acp` the default). */
+const PortChoice = Schema.Union([
+  Schema.Literal("auto"),
+  Schema.NumberFromString.check(Schema.isInt(), Schema.isBetween({ minimum: 1, maximum: 65_535 })),
+]);
+
 const commandLineOptions = {
   folder: Argument.String("folder").pipe(Argument.optional),
-  port: Flag.Int("port").pipe(
-    Flag.withSchema(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65_535 }))),
-    Flag.withDefault(5173),
-  ),
+  port: Flag.String("port").pipe(Flag.withSchema(PortChoice), Flag.withDefault(defaultPort)),
   open: Flag.Boolean("open").pipe(Flag.withDefault(true)),
   storage: Flag.String("storage").pipe(Flag.optional),
   broadcast: Flag.Boolean("broadcast").pipe(Flag.withDefault(false)),
@@ -129,7 +138,31 @@ if (commandLine.help) {
   await Effect.runPromise(Console.error(i18n._(usage)));
   process.exit(0);
 }
-const { port } = commandLine;
+// The folder the app owns, and whose lock `--port auto` reads to find the running app: the rule
+// the memory commands and the source checkout's server already follow.
+const storageRoot = await nodePlatform.runPromise(resolveStorage(commandLine.storage));
+const exposure = Match.value(commandLine.broadcast).pipe(
+  Match.when(true, (): Exposure => ({ kind: "broadcast" })),
+  Match.when(false, (): Exposure => ({ kind: "loopback" })),
+  Match.exhaustive,
+);
+// `auto` takes the port of the app that owns the storage folder. Without one, the app takes a port
+// the system has free and `acp` the default, where it starts the app itself as before.
+const port: number = await nodePlatform.runPromise(
+  Match.value(commandLine.port).pipe(
+    Match.when("auto", () =>
+      Effect.flatMap(
+        servingAppPort(storageRoot),
+        Option.match({
+          onSome: (running) => Effect.succeed(running),
+          onNone: () =>
+            folderArgument === "acp" ? Effect.succeed(defaultPort) : freePort(exposure),
+        }),
+      ),
+    ),
+    Match.orElse((fixed: number) => Effect.succeed(fixed)),
+  ),
+);
 const baseUrl = `http://127.0.0.1:${port}`;
 
 /** Opens the launch folder on the app at `baseUrl` and returns the page to show. */
@@ -202,9 +235,6 @@ if (folderArgument === "acp") {
   );
   await connection.closed;
 } else {
-  const storageRoot = await Effect.runPromise(
-    Option.match(commandLine.storage, { onNone: () => defaultStorageRoot, onSome: Effect.succeed }),
-  );
   // Only the executable has a folder of its own; `node` running the bundle does not count.
   const executableFolder = isSea() ? dirname(process.execPath) : null;
   const folder: LaunchFolder = commandLine.devBackend
@@ -309,11 +339,7 @@ if (folderArgument === "acp") {
   await serve({
     build,
     port,
-    exposure: Match.value(commandLine.broadcast).pipe(
-      Match.when(true, (): Exposure => ({ kind: "broadcast" })),
-      Match.when(false, (): Exposure => ({ kind: "loopback" })),
-      Match.exhaustive,
-    ),
+    exposure,
     clientDirectory,
     developmentBuildId,
     runtimeInstanceId,
