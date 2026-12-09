@@ -954,7 +954,12 @@ const make = Effect.gen(function* () {
           sessionId: threadId,
           runId: handle.chatRunId,
         }),
-        { stepEnded: () => announceProgress(binding.sessionId, row.id) },
+        {
+          // The run is recorded as running now: a page that follows it hears of it before the
+          // first step is saved.
+          started: () => events.publishSession(binding.sessionId, "subagent-progress"),
+          stepEnded: () => announceProgress(binding.sessionId, row.id),
+        },
         yield* Effect.provideContext(projectInstructionsHook(binding.project.root), platform),
         yield* projectCommands.hookFor(binding.project.id),
         yield* projectTerms.hookFor(binding.project.id),
