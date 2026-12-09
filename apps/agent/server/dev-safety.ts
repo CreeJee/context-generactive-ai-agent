@@ -110,6 +110,30 @@ export function createDevelopmentBoundary({
   };
 }
 
+/** A request's headers as Node reads them. */
+export type RequestHeaders = Readonly<Record<string, string | ReadonlyArray<string> | undefined>>;
+
+const firstHeader = (headers: RequestHeaders, name: string) => {
+  const value = headers[name];
+  return Array.isArray(value) ? value[0] : value;
+};
+
+/**
+ * The backend build a request presents. Only a page can be stale: a browser sends `Origin` or
+ * `Sec-Fetch-Site` with every request a page's script makes. A program (T3, the ACP bridge, a
+ * second launch handing over its folder) sends neither and works with whichever backend answers,
+ * so without the header it presents this backend's build.
+ */
+export const presentedBuildId: {
+  (headers: RequestHeaders): (boundary: DevelopmentBoundary) => string | undefined;
+  (boundary: DevelopmentBoundary, headers: RequestHeaders): string | undefined;
+} = EffectFunction.dual(2, (boundary: DevelopmentBoundary, headers: RequestHeaders) => {
+  const fromPage =
+    firstHeader(headers, "origin") !== undefined ||
+    firstHeader(headers, "sec-fetch-site") !== undefined;
+  return firstHeader(headers, developmentBuildHeader) ?? (fromPage ? undefined : boundary.buildId);
+});
+
 export type DevelopmentRequestDecision =
   | { readonly kind: "allow" }
   | { readonly kind: "health"; readonly status: 200; readonly body: string }

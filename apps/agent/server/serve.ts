@@ -19,9 +19,9 @@ import {
 import { HttpMiddleware, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { createRequestHandler, type ServerBuild } from "react-router";
 import {
-  developmentBuildHeader,
   developmentRequestDecision,
   createDevelopmentBoundary,
+  presentedBuildId,
 } from "./dev-safety.ts";
 
 const { extname, resolve, sep } = path;
@@ -206,12 +206,11 @@ export function serve(options: ServeOptions) {
     }
     const pathname = new URL(request.url ?? "/", "http://127.0.0.1").pathname;
     if (development !== null) {
-      const presented = request.headers[developmentBuildHeader];
       const decision = developmentRequestDecision(
         development,
         request.method,
         pathname,
-        Array.isArray(presented) ? presented[0] : presented,
+        presentedBuildId(development, request.headers),
       );
       if (decision.kind !== "allow") {
         if (decision.kind === "reject")

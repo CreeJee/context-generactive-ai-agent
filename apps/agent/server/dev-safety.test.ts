@@ -7,6 +7,7 @@ import {
   developmentBuildId,
   developmentRequestDecision,
   createDevelopmentBoundary,
+  presentedBuildId,
 } from "./dev-safety.ts";
 
 const fixture = Effect.fn("devSafety.fixture")(function* (prefix: string) {
@@ -102,6 +103,31 @@ describe("stable development backend safety", () => {
       backendBuildId: "build-a",
       presentedBuildId: "build-a",
     });
+  });
+
+  test("lets a program's mutation through and still holds a stale page to its build", () => {
+    const boundary = createDevelopmentBoundary({ buildId: "build-a", instanceId: "instance-test" });
+    const decide = (headers: Record<string, string>) =>
+      developmentRequestDecision(
+        boundary,
+        "POST",
+        "/api/chat",
+        presentedBuildId(boundary, headers),
+      );
+    // T3 or the ACP bridge reaching the backend's own port sends no browser headers.
+    expect(decide({})).toEqual({ kind: "allow" });
+    expect(decide({ origin: "http://127.0.0.1:5180" })).toMatchObject({
+      kind: "reject",
+      status: 409,
+    });
+    expect(decide({ "sec-fetch-site": "same-origin" })).toMatchObject({ status: 409 });
+    expect(
+      decide({ origin: "http://127.0.0.1:5173", "x-context-agent-build-id": "build-b" }),
+    ).toMatchObject({ status: 409 });
+    expect(decide({ "x-context-agent-build-id": "build-b" })).toMatchObject({ status: 409 });
+    expect(
+      decide({ origin: "http://127.0.0.1:5173", "x-context-agent-build-id": "build-a" }),
+    ).toEqual({ kind: "allow" });
   });
 
   it.live("allows only one live backend owner for a storage root", () =>
