@@ -7264,3 +7264,18 @@
   - ChatGPT 구독 요청의 `function_call_output` 이미지 배열은 실제 endpoint에서 확인하지 않았다. 거절되면 OpenAI 호환 경로처럼 결과 뒤 사용자 메시지에 이미지를 붙인다.
   - 압축이 빼 버린 이미지는 `read_evidence`나 `read_tool_result`로 다시 읽어도 URL 글만 나온다. 다시 보려면 그 도구를 다시 부른다.
   - 도구 결과 화면은 이미지를 `[image]`로 적는다. 이미지를 보여 주는 일은 따로 한다.
+
+## lazy 도구는 이름으로 부르면 discovery 없이 돈다 (2026-12-09)
+
+- 계기: 서브에이전트가 `read_outside_file`을 discovery 없이 부르면 `Error: Tool 'read_outside_file' must be discovered first. Call __lazy__tool__discovery__ ...`를 받고, discovery를 부른 뒤 같은 호출을 다시 했다. 한 번 읽는 데 세 단계가 든다.
+  - 이 거절은 TanStack `LazyToolManager`를 옮기면서 같이 왔다. 위 "드물게 쓰는 도구 네 개도 lazy로" 결정은 이것을 "한 번 더 왕복할 뿐"으로 받아들였다.
+  - 실사용 기록에서 discovery 호출 15번에 discovery 없이 부른 오류가 6번이었다("첫 요청 오버헤드" 결정). 모델은 이름을 discovery 설명, 시스템 프롬프트(`write_outside_file`·`delete_outside_file`·`resume_subagent`), skill 안내(global skill 파일은 `read_outside_file`)에서 이미 안다.
+  - 자식 run은 대화가 따로라 부모가 discover한 도구를 이어받지 않는다. 부모가 task에 그 도구 이름을 적으면 자식은 처음부터 이 거절을 받는다. worker 경로는 도구를 처음부터 모두 열었으므로, 이 어색함은 Effect AI 마이그레이션 때 서브에이전트와 Goal run에 들어왔다.
+- 결정(사용자, 2026-12-09, "ㅇㅇ"): run이 가진 lazy 도구를 정확한 이름으로 부르면 그 호출을 discovery로 보고 돌린다(`tools/discovery.ts`의 `find`).
+  - 거절은 아무것도 지키지 않았다. lazy 도구는 이미 그 run에 허용된 도구이고(`childRunTools`·`cardToolNames`로 거른 뒤), 승인·자동 검토·plan·hook은 lookup 뒤 `admission`에서 이름으로 그대로 걸린다. lazy의 목적은 schema 토큰을 아끼는 것이지 접근을 막는 것이 아니다.
+  - 그 호출은 그 도구를 연다. 다음 step부터 설명·schema가 요청에 붙고, history에서도 assistant tool call의 lazy 도구 이름을 찾은 것으로 세어 다음 run에도 붙는다.
+  - schema 없이 짐작한 인자가 틀리면 지금처럼 `invalid_input`이 schema 기준 오류를 돌려주고, 다음 step에는 schema가 붙어 있다.
+  - `ToolLookup`은 `Option<RunTool>`이 되고 `tool_not_discovered` 거절 코드는 없어졌다.
+- 그대로 둔 것: discovery 도구와 그 설명("before using them"), 스크립트 모델이 lazy 도구를 먼저 discover하는 동작. 설명을 바꾸면 모든 요청 golden과 모델의 선택이 함께 바뀌므로 따로 정한다.
+- 버린 것: 오류에 schema를 붙이는 것만 하는 안(왕복이 하나 남는다), 프롬프트가 이름을 말하는 lazy 도구를 eager로 되돌리는 안(줄인 토큰을 다시 쓰고, 다른 lazy 도구의 거절은 남는다).
+- 받아들인 것: 모르는 이름은 지금처럼 `unknown_tool`이다. 마이그레이션 문서의 "미등록 이름을 등록된 도구 이름으로 우회 매핑하지 않는다"는 그대로다. 이번 변경은 run에 등록된 lazy 도구를 정확한 이름으로 부른 경우만 받는다.
