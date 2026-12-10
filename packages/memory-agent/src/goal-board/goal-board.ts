@@ -299,18 +299,18 @@ export interface DecisionAnswered {
 
 /** The answers a decision takes; a pull request only when the GitHub CLI was found. */
 const choicesOf: (kind: DecisionKind) => ReadonlyArray<DecisionChoice> = DecisionKind.match({
-  IntegrationConflict: () => DecisionAnswer.cases.IntegrationConflict.fields.choice.literals,
-  ImpactUnclear: () => DecisionAnswer.cases.ImpactUnclear.fields.choice.literals,
-  RetryExhausted: () => DecisionAnswer.cases.RetryExhausted.fields.choice.literals,
+  IntegrationConflict: () => DecisionAnswer.cases.IntegrationConflict.to.fields.choice.literals,
+  ImpactUnclear: () => DecisionAnswer.cases.ImpactUnclear.to.fields.choice.literals,
+  RetryExhausted: () => DecisionAnswer.cases.RetryExhausted.to.fields.choice.literals,
   ProtectedBranchMerge: ({ prAvailable }) =>
-    DecisionAnswer.cases.ProtectedBranchMerge.fields.choice.literals.filter(
+    DecisionAnswer.cases.ProtectedBranchMerge.to.fields.choice.literals.filter(
       (choice) => prAvailable || choice !== "create_pr",
     ),
-  MergeConflict: () => DecisionAnswer.cases.MergeConflict.fields.choice.literals,
-  FileOverlap: () => DecisionAnswer.cases.FileOverlap.fields.choice.literals,
+  MergeConflict: () => DecisionAnswer.cases.MergeConflict.to.fields.choice.literals,
+  FileOverlap: () => DecisionAnswer.cases.FileOverlap.to.fields.choice.literals,
 });
 
-const decodeAnswer = Schema.decodeUnknownOption(DecisionAnswer);
+const decodeAnswer = Schema.decodeUnknownOption(Schema.toType(DecisionAnswer));
 
 const shownDecision = (request: HumanDecisionRequest): ShownDecision => ({
   request: request.requestId,

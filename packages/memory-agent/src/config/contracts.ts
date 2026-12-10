@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { JsonTaggedUnion } from "../json-tagged-union.ts";
 
 /**
  * User-wide settings the browser reads and sends through the app API. This module imports no
@@ -32,7 +33,7 @@ export type EmbeddingChoice = typeof EmbeddingChoice.Type;
  * that file, `<model id>/onnx/<file>.onnx`; a check of another file, or one stored before the field
  * existed, does not count for the file the app runs now.
  */
-export const GpuCheck = Schema.TaggedUnion({
+export const GpuCheck = JsonTaggedUnion({
   available: { checkedAt: Schema.String, model: Schema.optional(Schema.String) },
   unavailable: {
     checkedAt: Schema.String,

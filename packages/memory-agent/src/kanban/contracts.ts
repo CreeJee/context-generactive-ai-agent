@@ -3,6 +3,7 @@ import { LoopHealth } from "../runtime/loop-health.ts";
 import { CardStatus } from "../workflow/card.ts";
 import { CardHoldReason, VerdictFailure } from "./failures.ts";
 import { DecisionKind } from "./human-decision-schema.ts";
+import { jsonLabeled, JsonTaggedUnion } from "../json-tagged-union.ts";
 
 /**
  * Kanban boards, decisions and project kanban settings as the page reads and answers them. This
@@ -16,7 +17,7 @@ export const ProtectedBranches = Schema.Array(
 );
 
 /** A person's answer; its tag must be the request's kind. */
-export const DecisionAnswer = Schema.TaggedUnion({
+export const DecisionAnswer = JsonTaggedUnion({
   IntegrationConflict: { choice: Schema.Literals(["resolved", "rework", "stop"]) },
   ImpactUnclear: { choice: Schema.Literals(["continue", "replace", "stop"]) },
   RetryExhausted: { choice: Schema.Literals(["requeue", "stop"]) },
@@ -72,7 +73,7 @@ export const DecisionInboxItem = Schema.Struct({
 export type DecisionInboxItem = typeof DecisionInboxItem.Type;
 
 /** Where a Goal's merge into its target branch stands. Only metadata, never provider text. */
-export const GoalMergeState = Schema.TaggedUnion({
+export const GoalMergeState = JsonTaggedUnion({
   /** Taking in the target stopped on conflicts in `files`; an agent resolves them on the Goal branch. */
   ResolvingConflict: { files: Schema.Array(Schema.String) },
   /** The Goal branch at `head` is being checked as a whole. */
@@ -109,7 +110,7 @@ export const AssignmentHold = Schema.TaggedStruct("GoalChanged", {
    * on. Holds saved before cards were named hold every card.
    */
   cards: Schema.optionalKey(Schema.Array(Schema.String)),
-});
+}).pipe(jsonLabeled);
 export type AssignmentHold = typeof AssignmentHold.Type;
 
 export const KanbanMode = Schema.Literals(["worktree", "sequential"]);

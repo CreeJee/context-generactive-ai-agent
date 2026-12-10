@@ -99,7 +99,7 @@ export const decisionChoices = {
   FileOverlap: { wait: "ready", proceed: "ready" },
 } as const satisfies {
   readonly [Tag in keyof typeof DecisionAnswer.cases]: Record<
-    (typeof DecisionAnswer.cases)[Tag]["fields"]["choice"]["Type"],
+    (typeof DecisionAnswer.cases)[Tag]["to"]["fields"]["choice"]["Type"],
     CardStatus | null
   >;
 };
@@ -609,7 +609,7 @@ const make = Effect.gen(function* () {
         const json = yield* stored(encodeKind(input.kind));
         const admitted = yield* stored(
           admission.admit(
-            { workflowName: humanDecisionWorkflow, executionId: requestId, payload },
+            { workflow: HumanDecisionExecution, executionId: requestId, payload },
             insertFacts(requestId, 1, json).pipe(
               Effect.andThen(
                 subjects.record(requestId, { sessionId: payload.sessionId, runId: null }),

@@ -1737,7 +1737,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
         goalInstanceId,
         cardId: "a",
         factsSeq: asked.factsSeq,
-        answer: { _tag: "RetryExhausted", choice: "requeue" },
+        answer: { type: "RetryExhausted", choice: "requeue" },
       });
       expect(
         yield* Effect.forEach(

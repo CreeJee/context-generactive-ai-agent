@@ -23,6 +23,7 @@ import { UserChange, UserChangeRequestStatus } from "../workflow/board-edit.ts";
 import { CardStatus } from "../workflow/card.ts";
 import { CardFailure, CardHoldReason } from "./failures.ts";
 import { AssignmentHold, KanbanMode } from "./contracts.ts";
+import { JsonTaggedUnion } from "../json-tagged-union.ts";
 
 export { AssignmentHold, KanbanMode } from "./contracts.ts";
 
@@ -33,7 +34,7 @@ export { AssignmentHold, KanbanMode } from "./contracts.ts";
  */
 
 /** What a card attempt ended with. The queue handler records it; the orchestrator takes it up. */
-export const CardAttemptOutcome = Schema.TaggedUnion({
+export const CardAttemptOutcome = JsonTaggedUnion({
   /** The agent finished; its work is committed to the card branch when there was any. */
   Completed: {
     report: Schema.String,
@@ -134,7 +135,7 @@ export interface DeadLetteredAttempt extends CardAttemptKey {
   readonly itemId: string;
 }
 
-export const KanbanStorageReason = Schema.TaggedUnion({
+export const KanbanStorageReason = JsonTaggedUnion({
   /** The database or a stored row failed; `cause` has the SQL or decode error. */
   Storage: {},
   /** A value the owner made did not encode for storage. */

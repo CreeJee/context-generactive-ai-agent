@@ -111,7 +111,7 @@ testAgent()("kanban board", (it) => {
 
       expect(
         yield* sqlAll(
-          `SELECT json_extract(author_json, '$._tag') AS tag, json_extract(author_json, '$.runId') AS run
+          `SELECT json_extract(author_json, '$.type') AS tag, json_extract(author_json, '$.runId') AS run
              FROM workflow_state_revisions WHERE session_id = ? ORDER BY id`,
           id,
         ),

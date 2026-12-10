@@ -104,11 +104,7 @@ const make = Effect.gen(function* () {
           const executionId = yield* GoalExecution.executionId(payload);
           const admitted = yield* admission
             .admit(
-              {
-                workflowName: goalExecutionWorkflow,
-                executionId,
-                payload,
-              },
+              { workflow: GoalExecution, executionId, payload },
               Effect.flatMap(
                 bind,
                 Admission.$match({

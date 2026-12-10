@@ -3,6 +3,7 @@ import { sha256 } from "../runtime/synchronous-crypto.ts";
 import { Predicate, Schema } from "effect";
 import type { ConversationMessage } from "./compaction.ts";
 import type { JsonValue } from "../json.ts";
+import { JsonTaggedUnion } from "../json-tagged-union.ts";
 
 /**
  * The model handoff's saved state and the fingerprints that anchor it, apart from the handoff
@@ -10,7 +11,7 @@ import type { JsonValue } from "../json.ts";
  */
 
 export const modelHandoffNamespace = "memory-agent/model-handoff";
-export const HandoffState = Schema.TaggedUnion({
+export const HandoffState = JsonTaggedUnion({
   baseline: { target: Schema.String },
   handoff: {
     target: Schema.String,

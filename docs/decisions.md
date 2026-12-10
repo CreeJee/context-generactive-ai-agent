@@ -7300,3 +7300,21 @@
   - 저장된 단계의 화면 메시지 id는 그 단계 이벤트(`TEXT_MESSAGE_*`, `TOOL_CALL_START`의 `parentMessageId`)의 messageId와 같다. 단계마다 새 id라 단계 하나가 화면 메시지 하나다(`chat-state/display-messages.ts`). 따라 읽는 쪽은 저장본이 오면 같은 id의 메시지를 바꿔 끼운다.
 - 받아들인 것: 로그는 이 프로세스의 메모리에만 있다. 재시작 전의 run은 스트림이 바로 `run_events_unavailable`로 끝나고, 화면은 저장된 대화로 그 run을 본다. 끝난 run의 로그는 채팅처럼 5분 남는다.
 - API는 더하기만 했다. `activeRun`을 모르는 포크는 그 필드를 무시하고 전처럼 단계마다 다시 읽는다.
+
+## 저장하고 주고받는 JSON은 케이스를 `type`으로 부른다 (2026-12-10)
+
+- 계기: 2026-10-21 "판별 키가 다른 도메인 유니온도 `_tag`로 통일한다" 뒤로 앱의 태그 유니온이 `_tag` 그대로 SQLite JSON·`config.json`·improvements `index.json`과 HTTP API에 나갔다. `_tag`는 Effect 헬퍼를 위한 앱 안의 규칙인데(2026-11-09 "모델에게 보내고 받는 형식은 `_tag`를 쓰지 않는다"), 저장 형식이 그 규칙에 묶였다.
+- 사용자 결정: 앱이 저장하는 유니온의 JSON은 케이스를 `type` 키 하나로 부른다. 유니온마다 다른 키(`kind`·`reason`·`state` 등)를 고르는 안도 봤지만, 그 이름이 이미 케이스의 필드인 곳이 많아(`CardFailure.Worktree.reason`, `GoalMergeState.Stopped.reason`, `BackgroundEnd.kind`) 하나로 통일했다. 저장되는 유니온 중 `type` 필드를 가진 케이스는 없다.
+- 앱 안의 값은 그대로 `_tag`다. 저장되는 유니온은 `JsonTaggedUnion`(`json-tagged-union.ts`)으로 정의한다. 케이스마다 `Schema.encodeKeys({ _tag: "type" })`를 씌운 `Schema.TaggedUnion`이라 `cases.X.make`·`guards`·`isAnyOf`·`match`는 그대로 쓰고, 인코딩만 `{"type":"Worktree","reason":"GitFailed"}`가 된다. 이름이 붙은 키는 제자리에 있어, 텍스트로 비교하는 저장값(아티팩트 locator, 재승인 payload, `kind_json`, deferred 재기록)의 키 순서도 그대로다.
+  - 대상: `CardAttemptOutcome`·`CardFailure`·`VerdictFailure`·`CardHoldReason`·`KanbanStorageReason`, `GoalMergeState`, `DecisionKind`·`DecisionAnswer`, `UserChange`, `BoardAuthor`, `ApprovalRequester`·`RelayedApprovalOutcome`, `ArtifactLocator`, `AttemptFailureReason`, task 알림(`BackgroundTaskEnd`·`TaskStatusChange`, `JsonTaggedStruct`), `HandoffState`, `GoalExecutionErrorReason`, `GpuCheck`, `ItemInterpretation`.
+  - 유니온의 케이스가 아닌 구조체(`AssignmentHold`, `BoardCall`, `GoalExecutionPayload`, `GoalExecutionSuccess`)는 `JsonLabeledStruct`로 태그를 JSON에서 뺀다. 읽을 때 채운다.
+  - Effect 자신의 인코딩은 그대로 `_tag`다: Exit·Cause, tagged error의 이름, `StoredWorkflowResult`(effect/workflow의 `Complete`·`Suspended`를 따른 것).
+- 같은 스키마가 HTTP API로도 나가므로 API에서도 이 유니온들은 `type`이다(apps/agent 브라우저는 같은 스키마로 디코드해서 바뀌는 것이 없다). T3 포크는 이 형식에 맞춰 함께 바뀐다. 저장되지 않는 API 유니온(명령 본문 등)은 이번에 바꾸지 않았다.
+- 스키마를 거치지 않던 곳도 고쳤다.
+  - owner 워크플로 엔진은 payload를 앱의 값 그대로 저장했다. 이제 워크플로의 payload 스키마로 인코딩해 저장하고, 실행할 때 디코드한다. 읽는 쪽은 원래 스키마로 디코드했다. `OwnerWorkflowAdmission.admit`은 워크플로 이름 대신 워크플로를 받는다.
+  - Work Trace의 실행 이벤트와 task 알림의 `detail`에 넣는 실패는 `AttemptFailure`로 인코딩해서 넣는다. 그래서 모델이 보는 알림의 `detail`에도 `_tag`가 없다.
+  - 알림을 지울 때 쓰는 SQL은 `$.type`을 읽는다. ACP 브리지는 판단 답을 스키마로 인코딩해 보낸다.
+- 마이그레이션(`typeKeysMigration`, `migrateTypeKeys`): 위 유니온이 저장되는 열마다 `_tag` 값이 그 유니온의 케이스면 `type`으로 바꾸고, 홀로 선 구조체의 태그는 지운다. 케이스 이름 목록은 이 마이그레이션 안에 고정했다. 워크플로 실행·deferred는 워크플로 이름별로 그 워크플로의 유니온만 본다.
+  - `workflow_state_revisions`는 수정 금지 트리거를 이 단계에서만 내렸다가 다시 건다(goal history 마이그레이션의 선례). 읽을 때 옛 형식을 바꾸는 안은 핵심 스키마에 옛 디코딩을 남겨서 고르지 않았다.
+  - 이 단계보다 앞선 JS 단계(TanStack 행, 0.0.17 판단 요청, 보드 변경 기록)는 지금의 스키마로 옛 행을 읽는다. 그래서 그 단계들도 읽기 전에 같은 변환(`moveTagsInText`)을 거친다.
+  - `config.json`의 `gpuCheck`는 0.0.17의 `status` 형식처럼 `_tag` 형식도 읽고 처음 읽을 때 다시 쓴다. improvements `index.json`은 `_tag` 형식도 읽고, 다음 스캔이 새 형식으로 쓴다.

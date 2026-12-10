@@ -118,6 +118,23 @@ const engineFailure = (
   cause: unknown,
 ) => OwnerWorkflowEngineError.make({ operation, reason, cause });
 
+type PayloadSchemaOwner = { readonly payloadSchema: Schema.Top };
+/**
+ * A workflow's payload is stored as its schema encodes it, which is how its readers decode it, and
+ * a pass gets it decoded.
+ */
+const payloadCodec = (owner: PayloadSchemaOwner) =>
+  // SAFETY: as in `jsonExit`, registered workflows declare struct payload schemas without services,
+  // and a struct encodes to an object.
+  owner.payloadSchema as Schema.Codec<object, object>;
+const encodePayload = (owner: PayloadSchemaOwner, payload: LiveExecution["payload"]) =>
+  Schema.encodeEffect(payloadCodec(owner))(payload).pipe(
+    Effect.mapError((cause) => engineFailure("payload.encode", "codec", cause)),
+    Effect.orDie,
+  );
+const decodePayload = (owner: PayloadSchemaOwner, payload: StoredExecution["payload"]) =>
+  Schema.decodeEffect(payloadCodec(owner))(payload);
+
 const encodeExit = (owner: ExitSchemaOwner, exit: Exit.Exit<unknown, unknown>): Schema.Json =>
   Result.getOrThrowWith(Schema.encodeResult(jsonExit(owner))(exit), (failure) =>
     engineFailure("exit.encode", "codec", failure),
@@ -329,6 +346,13 @@ const makeEngine = Effect.gen(function* () {
         engineFailure("execution.lookup", "execution_conflict", executionId),
       );
     const entry = yield* registered(workflowName(workflow));
+    // A payload this build cannot read leaves its execution waiting, as its readers skip it.
+    const decoded = yield* Effect.option(decodePayload(workflow, stored.value.payload));
+    if (Option.isNone(decoded)) {
+      yield* Effect.logWarning("Workflow execution payload unreadable", { executionId });
+      return Option.none();
+    }
+    const payload = decoded.value;
     const { fiber, started } = yield* SynchronizedRef.modifyEffect(
       executions,
       (current): Effect.Effect<readonly [PassStart, HashMap.HashMap<string, LiveExecution>]> => {
@@ -337,7 +361,7 @@ const makeEngine = Effect.gen(function* () {
           return Effect.succeed([{ fiber: live.value.fiber, started: false }, current] as const);
         const execution = Option.getOrElse(live, () => ({
           workflow,
-          payload: stored.value.payload,
+          payload,
           parentExecutionId: stored.value.parentExecutionId,
         }));
         // Like the library's engines, a pass's scope is its own: intoResult closes it when the
@@ -466,12 +490,14 @@ const makeEngine = Effect.gen(function* () {
     ): Effect.Effect<Discard extends true ? void : Workflow.Result<unknown, unknown>> =>
       Effect.gen(function* () {
         const admitted = yield* defect("execution.admit", () =>
-          storage.admit({
-            workflowName: workflowName(workflow),
-            executionId: options.executionId,
-            payload: options.payload,
-            parentExecutionId: options.parent?.executionId,
-          }),
+          Effect.flatMap(encodePayload(workflow, options.payload), (payload) =>
+            storage.admit({
+              workflowName: workflowName(workflow),
+              executionId: options.executionId,
+              payload,
+              parentExecutionId: options.parent?.executionId,
+            }),
+          ),
         );
         if (hasEnded(admitted.status))
           return options.discard ? undefined : endedResult(workflow, admitted);
@@ -613,7 +639,13 @@ const admissionServiceLayer = Layer.effect(
   Effect.gen(function* () {
     const storage = yield* OwnerWorkflowStorage;
     return OwnerWorkflowAdmission.of({
-      admit: (request, bind) => storage.admitWith(request, bind),
+      admit: ({ workflow, executionId, payload }, bind) =>
+        Effect.flatMap(encodePayload(workflow, payload), (encoded) =>
+          storage.admitWith(
+            { workflowName: workflowName(workflow), executionId, payload: encoded },
+            bind,
+          ),
+        ),
     });
   }),
 );

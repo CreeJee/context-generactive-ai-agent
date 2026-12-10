@@ -58,7 +58,8 @@ describe("human decision rows from 0.0.17", () => {
             }),
           },
         ];
-        const kindJson = yield* encodeJson(kind);
+        // The facts as the app stores them now, with the kind's case under type.
+        const kindJson = yield* encodeJson({ type: "RetryExhausted", attempts: 3 });
         const factsMigration = migrations.indexOf(humanDecisionFactsMigration);
         expect(factsMigration).toBeGreaterThanOrEqual(0);
         yield* Effect.acquireUseRelease(
@@ -307,7 +308,7 @@ describe("card decisions about a run whose effects are unknown", () => {
               yield* sqlAll("SELECT card_id, reason FROM kanban_cards ORDER BY card_id"),
             ).toEqual([
               { card_id: "a", reason: null },
-              { card_id: "b", reason: '{"_tag":"DeadLettered"}' },
+              { card_id: "b", reason: '{"type":"DeadLettered"}' },
             ]);
             expect(
               yield* sqlAll(
@@ -316,9 +317,9 @@ describe("card decisions about a run whose effects are unknown", () => {
             ).toEqual([
               {
                 card_id: "a",
-                outcome_json: '{"_tag":"Failed","failure":{"_tag":"Agent","code":"not_started"}}',
+                outcome_json: '{"type":"Failed","failure":{"type":"Agent","code":"not_started"}}',
               },
-              { card_id: "b", outcome_json: '{"_tag":"Superseded"}' },
+              { card_id: "b", outcome_json: '{"type":"Superseded"}' },
             ]);
           }),
         });

@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { jsonLabeled } from "../json-tagged-union.ts";
 
 /** Why the orchestrator model is needed on a board. */
 export const KanbanAttentionReason = Schema.Literals([
@@ -21,7 +22,7 @@ export type KanbanAttentionReason = typeof KanbanAttentionReason.Type;
 export const BoardCall = Schema.TaggedStruct("BoardCall", {
   goalInstanceId: Schema.String,
   reasons: Schema.Array(KanbanAttentionReason),
-});
+}).pipe(jsonLabeled);
 export type BoardCall = typeof BoardCall.Type;
 
 /** The reasons of several calls, each once, in the order the reasons are listed. */

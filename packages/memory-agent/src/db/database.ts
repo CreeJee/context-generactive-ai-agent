@@ -13,7 +13,9 @@ import {
   humanDecisionFactsMigration,
   migrations,
   tanStackRowsMigration,
+  typeKeysMigration,
 } from "./migrations.ts";
+import { migrateTypeKeys } from "./type-key-migration.ts";
 import { migrationClient } from "./migration-client.ts";
 import { memoryNoteKindsMigration, rebuildMemoryKinds } from "./memory-kinds-migration.ts";
 import { sqlClientOver } from "./sql-client.ts";
@@ -190,6 +192,12 @@ const migrateInTransaction = Effect.fnUntraced(function* (sqlite: DatabaseSync) 
                   migrateBoardChanges().pipe(
                     Effect.orDie,
                     Effect.when(Effect.succeed(step === boardChangesMigration)),
+                  ),
+                ),
+                Effect.andThen(
+                  migrateTypeKeys().pipe(
+                    Effect.orDie,
+                    Effect.when(Effect.succeed(step === typeKeysMigration)),
                   ),
                 ),
                 Effect.andThen(

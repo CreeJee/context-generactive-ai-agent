@@ -255,7 +255,7 @@ const conversationRows = Effect.fnUntraced(function* (sessionId: string) {
          json_extract(payload, '$.kind') AS kind, json_extract(payload, '$.summary') AS summary,
          json_extract(payload, '$.detail') AS payload, delivered_run_id AS delivered_to_run_id
        FROM orchestrator_notifications
-       WHERE session_id = ? AND sender = 'task' AND json_extract(payload, '$._tag') = 'TaskStatus'
+       WHERE session_id = ? AND sender = 'task' AND json_extract(payload, '$.type') = 'TaskStatus'
        ORDER BY rowid`,
       sessionId,
     ),

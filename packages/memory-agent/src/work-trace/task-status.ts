@@ -1,5 +1,6 @@
 import { Schema } from "effect";
 import { JsonValue } from "../json.ts";
+import { jsonTagged } from "../json-tagged-union.ts";
 
 /** What a Work Trace task's status change reports. */
 export const TaskStatusKind = Schema.Literals([
@@ -26,7 +27,7 @@ export const TaskStatusChange = Schema.TaggedStruct("TaskStatus", {
   summary: Schema.String,
   /** What the change carries besides its words, such as the attempt and why it failed. */
   detail: Schema.Record(Schema.String, JsonValue),
-});
+}).pipe(jsonTagged);
 export type TaskStatusChange = typeof TaskStatusChange.Type;
 
 /** A status change with the id of the notification that carries it. */

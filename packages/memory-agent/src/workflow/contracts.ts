@@ -1,5 +1,6 @@
 import { Effect, HashSet, Iterable, Match, Predicate, Schema, SchemaTransformation } from "effect";
 import { BoardAuthor, CardRisk, CardStatus, cardContractFields, cardHoldFields } from "./card.ts";
+import { JsonTaggedUnion } from "../json-tagged-union.ts";
 
 /**
  * Workflow state, Plans and boards as the page reads and changes them. This module imports no
@@ -405,7 +406,7 @@ export const EditPlan = Schema.Struct({
 export type EditPlan = typeof EditPlan.Type;
 
 /** What a user asked of an executing card; the orchestrator settles it. */
-export const UserChange = Schema.TaggedUnion({
+export const UserChange = JsonTaggedUnion({
   Edit: { patch: CardPatch },
   Cancel: {},
 });

@@ -1,5 +1,5 @@
 import { Effect, Function as EffectFunction, Result, Schema } from "effect";
-import type { DecisionAnswerInput } from "../api/app-api/sessions.ts";
+import { DecisionAnswerInput } from "../api/app-api/sessions.ts";
 import { HumanDecisionRequest, KanbanScheduleView, KanbanStarted } from "../kanban/contracts.ts";
 import { type EditorMcpServer, EditorMcpServerView } from "../mcp/contracts.ts";
 import { SubscriptionAccountsView } from "../oauth/contracts.ts";
@@ -629,10 +629,15 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
 
     /** A person's answer to one decision, for the facts they saw; the card moves as it says. */
     answerDecision: (sessionId: string, requestId: string, answer: DecisionAnswerInput) =>
-      request(
-        HumanDecisionRequest,
-        `/api/sessions/${encodeURIComponent(sessionId)}/decisions/${encodeURIComponent(requestId)}`,
-        post(JSON.stringify(answer)),
+      Schema.encodeEffect(Schema.fromJsonString(DecisionAnswerInput))(answer).pipe(
+        Effect.orDie,
+        Effect.flatMap((body) =>
+          request(
+            HumanDecisionRequest,
+            `/api/sessions/${encodeURIComponent(sessionId)}/decisions/${encodeURIComponent(requestId)}`,
+            post(body),
+          ),
+        ),
       ),
 
     /**

@@ -16,6 +16,7 @@ import {
   modelHandoffNamespace,
   type SavedHandoff,
 } from "../agent/handoff-state.ts";
+import { legacyMoves, moveTagsInText } from "../db/type-key-migration.ts";
 import { JsonValue } from "../json.ts";
 import { optionalProperty } from "../optional-property.ts";
 
@@ -214,7 +215,11 @@ const decodeJson = (text: string) =>
 const decodeMessages = (text: string) =>
   Effect.orDie(Schema.decodeEffect(Schema.fromJsonString(Schema.Array(JsonValue)))(text));
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
-const decodeHandoff = Schema.decodeEffect(Schema.fromJsonString(HandoffState));
+/** A handoff of a release before `type` keys reads in that form too. */
+const decodeHandoff = (text: string) =>
+  Schema.decodeEffect(Schema.fromJsonString(HandoffState))(
+    moveTagsInText(legacyMoves.handoffState)(text),
+  );
 const encodeHandoff = Schema.encodeEffect(Schema.fromJsonString(HandoffState));
 
 /**

@@ -181,7 +181,7 @@ export const taskStatusWrites = (sql: SqlClient.SqlClient) => {
         UPDATE orchestrator_notifications
         SET payload = json_set(payload, '$.summary', 'Deleted task lifecycle notification',
           '$.detail', json('{}'))
-        WHERE sender = 'task' AND json_extract(payload, '$._tag') = 'TaskStatus'
+        WHERE sender = 'task' AND json_extract(payload, '$.type') = 'TaskStatus'
           AND json_extract(payload, '$.taskId') = ${taskId}`,
     }),
   };

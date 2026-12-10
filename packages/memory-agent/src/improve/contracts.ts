@@ -1,6 +1,7 @@
 import { Schema } from "effect";
 import { msg } from "@lingui/core/runtime-macro";
 import { i18n } from "../i18n.ts";
+import { JsonTaggedUnion } from "../json-tagged-union.ts";
 
 // Shapes and wording shared by the backend and the settings page; nothing here reaches the
 // database, the file system or a model.
@@ -26,7 +27,7 @@ export const ImprovementItem = Schema.Struct({
 export type ImprovementItem = typeof ImprovementItem.Type;
 
 /** What the model made of one item: the problem and how to stop it, or why it could not say. */
-export const ItemInterpretation = Schema.TaggedUnion({
+export const ItemInterpretation = JsonTaggedUnion({
   interpreted: {
     /** One line naming the problem. */
     title: Schema.String,

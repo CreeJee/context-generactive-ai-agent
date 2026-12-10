@@ -28,13 +28,14 @@ import {
 import { StorageRoot } from "./storage-root.ts";
 
 /**
- * `gpuCheck` as releases up to 0.0.17 wrote it: the case named under `status`. A settings file in
- * that form is written back in the current form the first time it is read.
+ * `gpuCheck` as earlier releases wrote it: up to 0.0.17 the case named under `status`, up to 0.2.0
+ * under `_tag`. A settings file in either form is written back in the current form the first time
+ * it is read.
  */
 const LegacyGpuCheck = Schema.Union([
   Schema.Struct({ status: Schema.Literal("available"), checkedAt: Schema.String }).pipe(
     Schema.decodeTo(
-      GpuCheck.cases.available,
+      Schema.toType(GpuCheck.cases.available),
       SchemaTransformation.transform({
         decode: ({ checkedAt }) => GpuCheck.cases.available.make({ checkedAt }),
         encode: ({ checkedAt }) => ({ status: "available" as const, checkedAt }),
@@ -47,7 +48,7 @@ const LegacyGpuCheck = Schema.Union([
     reason: Schema.String,
   }).pipe(
     Schema.decodeTo(
-      GpuCheck.cases.unavailable,
+      Schema.toType(GpuCheck.cases.unavailable),
       SchemaTransformation.transform({
         decode: ({ checkedAt, reason }) => GpuCheck.cases.unavailable.make({ checkedAt, reason }),
         encode: ({ checkedAt, reason }) => ({
@@ -58,6 +59,7 @@ const LegacyGpuCheck = Schema.Union([
       }),
     ),
   ),
+  Schema.toType(GpuCheck),
 ]);
 const legacyGpuCheck = Schema.decodeUnknownOption(LegacyGpuCheck);
 
@@ -203,12 +205,14 @@ const make = Effect.gen(function* () {
       Effect.mapError(invalidSettings),
     );
     const migratedGpuCheck = legacyGpuCheck(stored.gpuCheck);
-    const settings = yield* Schema.decodeEffect(Settings)(
-      Option.match(migratedGpuCheck, {
-        onNone: () => stored,
-        onSome: (gpuCheck) => ({ ...stored, gpuCheck }),
-      }),
-    ).pipe(Effect.mapError(invalidSettings));
+    const settings = yield* Option.match(migratedGpuCheck, {
+      onNone: () => Effect.succeed(stored),
+      onSome: (gpuCheck) =>
+        Effect.map(Schema.encodeEffect(GpuCheck)(gpuCheck), (encoded) => ({
+          ...stored,
+          gpuCheck: encoded,
+        })),
+    }).pipe(Effect.flatMap(Schema.decodeEffect(Settings)), Effect.mapError(invalidSettings));
     // A model with an effort but no provider is a setting of releases before providers: OpenAI's.
     const legacyProvider =
       isTruthy(settings.model) &&

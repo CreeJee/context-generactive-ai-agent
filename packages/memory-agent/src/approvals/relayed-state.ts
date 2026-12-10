@@ -1,8 +1,9 @@
 /** Approval requests that cannot pause the run, as the page sees them. Safe to import in the browser. */
 import { Schema } from "effect";
+import { JsonTaggedUnion } from "../json-tagged-union.ts";
 
 /** Who is asking, when it is not the conversation's own agent. */
-export const ApprovalRequester = Schema.TaggedUnion({
+export const ApprovalRequester = JsonTaggedUnion({
   subagent: { subagentId: Schema.String, name: Schema.NullOr(Schema.String) },
   external_agent: { agent: Schema.String },
 });

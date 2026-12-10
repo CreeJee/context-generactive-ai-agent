@@ -1,5 +1,6 @@
 import { Function as EffectFunction, Result, Schema } from "effect";
 import { sha256 } from "../runtime/synchronous-crypto.ts";
+import { jsonLabeled, JsonTaggedUnion } from "../json-tagged-union.ts";
 
 const Identifier = Schema.NonEmptyString.pipe(Schema.check(Schema.isTrimmed()));
 const RevisionId = Schema.Natural;
@@ -24,17 +25,17 @@ export type GoalExecutionIdentity = typeof GoalExecutionIdentity.Type;
 
 export const GoalExecutionPayload = Schema.TaggedStruct("GoalExecutionPayload", {
   identity: GoalExecutionIdentity,
-});
+}).pipe(jsonLabeled);
 export type GoalExecutionPayload = typeof GoalExecutionPayload.Type;
 
 export const GoalExecutionSuccess = Schema.TaggedStruct("GoalExecutionSuccess", {
   executionId: ExecutionId,
   runId: Identifier,
   outcome: Schema.Literal("completed"),
-});
+}).pipe(jsonLabeled);
 export type GoalExecutionSuccess = typeof GoalExecutionSuccess.Type;
 
-export const GoalExecutionErrorReason = Schema.TaggedUnion({
+export const GoalExecutionErrorReason = JsonTaggedUnion({
   AdmissionRejected: {
     reason: Schema.Literals([
       "legacy_unbound",

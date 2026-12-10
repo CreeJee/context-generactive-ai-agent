@@ -261,6 +261,8 @@ const decodeRecoveryRows = Schema.decodeUnknownEffect(Schema.Array(RecoveryRow))
 const decodeLostAttemptRows = Schema.decodeUnknownEffect(Schema.Array(LostAttemptRow));
 const decodeFailure = Schema.decodeUnknownEffect(Schema.fromJsonString(AttemptFailure));
 const encodeFailure = Schema.encodeEffect(Schema.fromJsonString(AttemptFailure));
+/** A failure as the JSON of an event or a notification carries it. */
+const encodeFailureDetail = Schema.encodeEffect(AttemptFailure);
 
 /** A chat's subagent attempt this start found cut off by the restart; the server continues it. */
 export interface RecoveredAttempt {
@@ -580,7 +582,7 @@ const make = Effect.gen(function* () {
   const recordArtifact = (input: RecordArtifactInput) =>
     Effect.gen(function* () {
       yield* assertHandle(input.handle);
-      const locator = yield* Schema.decodeEffect(ArtifactLocator)(input.locator);
+      const locator = yield* Schema.decodeEffect(Schema.toType(ArtifactLocator))(input.locator);
       yield* Effect.when(
         Effect.fail(rejected("artifact_kind_mismatch", "Artifact kind must match its locator")),
         Effect.succeed(!ArtifactLocator.guards[input.kind](locator)),
@@ -647,6 +649,7 @@ const make = Effect.gen(function* () {
       stage: "restart",
     };
     const encodedFailure = yield* encodeFailure(failure);
+    const failureDetail = yield* encodeFailureDetail(failure);
     const continued = yield* Effect.forEach(attempts, (row) =>
       Effect.gen(function* () {
         const retryable = row.origin_session_id !== null && row.agent_id !== null;
@@ -688,7 +691,7 @@ const make = Effect.gen(function* () {
                 parentRunId: row.parent_run_id,
                 kind: "interrupted",
                 summary,
-                detail: { attemptId: row.id, failure },
+                detail: { attemptId: row.id, failure: failureDetail },
               },
             }),
         });
@@ -937,6 +940,7 @@ const make = Effect.gen(function* () {
       const recorded: AttemptFailure | null = isTruthy(failure)
         ? { reason: failure.reason, stage: failure.stage ?? (yield* stageOf(handle.id)) }
         : null;
+      const recordedDetail = recorded === null ? null : yield* encodeFailureDetail(recorded);
       yield* run(sql`UPDATE agent_run_attempts
         SET status = ${status}, started_at = coalesce(started_at, ${now}),
             finished_at = ${terminal ? now : null}, updated_at = ${now},
@@ -955,7 +959,7 @@ const make = Effect.gen(function* () {
         sessionId,
         kind: event,
         summary,
-        payload: recorded === null ? detail : { ...detail, failure: recorded },
+        payload: recordedDetail === null ? detail : { ...detail, failure: recordedDetail },
         occurredAt: now,
       });
       const notificationKind = Option.filter(
@@ -971,9 +975,9 @@ const make = Effect.gen(function* () {
             summary,
             idempotencyKey: `attempt:${handle.id}:${kind}`,
             payload:
-              recorded === null
+              recordedDetail === null
                 ? { attemptId: handle.id }
-                : { attemptId: handle.id, failure: recorded },
+                : { attemptId: handle.id, failure: recordedDetail },
           }),
       });
       return appended;

@@ -113,7 +113,7 @@ export const conversation = Effect.fnUntraced(function* (mode: PermissionMode = 
               WHERE t.origin_session_id = ? AND a.status IN ('queued', 'running', 'waiting', 'blocked'))
            + (SELECT count(*) FROM orchestrator_notifications n
               WHERE n.session_id = ? AND n.sender = 'task'
-                AND json_extract(n.payload, '$._tag') = 'TaskStatus' AND n.state = 'waiting')
+                AND json_extract(n.payload, '$.type') = 'TaskStatus' AND n.state = 'waiting')
            + (SELECT count(*) FROM queued_messages
               WHERE session_id = ? AND state = 'waiting' AND delivery = 'interrupt') AS busy`,
         sessionId,

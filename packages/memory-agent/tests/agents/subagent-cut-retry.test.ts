@@ -88,7 +88,7 @@ const toldOf = (sessionId: string) =>
   );
 
 const providerFailed =
-  '{"reason":{"_tag":"ProviderUnavailable","code":"provider_failed"},"stage":"model"}';
+  '{"reason":{"type":"ProviderUnavailable","code":"provider_failed"},"stage":"model"}';
 
 const parentSession = Effect.gen(function* () {
   yield* current(selectTestModel());
@@ -152,7 +152,7 @@ testAgent({ testProvider: { responder } })("subagent cut from outside", (it) => 
       expect(yield* attemptsOf(sessionId)).toEqual([
         {
           status: "failed",
-          failure: '{"reason":{"_tag":"ModelRunError"},"stage":"model"}',
+          failure: '{"reason":{"type":"ModelRunError"},"stage":"model"}',
           continues_cut: 0,
           saved_steps: 0,
         },

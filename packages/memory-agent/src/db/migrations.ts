@@ -1341,6 +1341,16 @@ export const sessionDisabledSkillsMigration = `
 `;
 
 /**
+ * The step that moves the stored JSON of the app's tagged unions from `_tag` to `type`. SQL alone
+ * cannot find every nested case, so startup runs `migrateTypeKeys` with this step
+ * (`db/database.ts`).
+ */
+export const typeKeysMigration = `
+  -- decisions.md "저장하고 주고받는 JSON은 케이스를 type으로 부른다": stored JSON names a case under
+  -- type instead of _tag; startup runs migrateTypeKeys with this step.
+`;
+
+/**
  * Ordered schema steps. `PRAGMA user_version` records how many have been applied.
  * Append new steps; never edit an applied one.
  */
@@ -3677,6 +3687,7 @@ export const migrations: readonly string[] = [
   sessionPermissionModeMigration,
   sessionForksMigration,
   sessionDisabledSkillsMigration,
+  typeKeysMigration,
 ];
 
 /** One of the two startup migrations that may rebuild a referenced table with FK checks suspended;
