@@ -19,9 +19,9 @@ import {
 import { HttpMiddleware, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { createRequestHandler, type ServerBuild } from "react-router";
 import {
-  developmentBuildHeader,
   developmentRequestDecision,
   createDevelopmentBoundary,
+  presentedBuildId,
 } from "./dev-safety.ts";
 
 const { extname, resolve, sep } = path;
@@ -151,6 +151,32 @@ function listenFor(exposure: Exposure) {
   }
 }
 
+/** A listening TCP server's address; a pipe's is a string. */
+const decodeListenAddress = Schema.decodeUnknownOption(Schema.Struct({ port: Schema.Int }));
+
+/**
+ * A port the system has free on the exposure's address, for `--port auto`. The probe listens on
+ * port 0 and closes at once; another program could take the port before the app listens, and the
+ * app then fails to start as on any taken port.
+ */
+export const freePort = (exposure: Exposure) =>
+  // Node owns the probe; its listen callback is the only answer.
+  Effect.callback<number, Cause.UnknownError>((resume) => {
+    const probe = NodeHttpServer.createServer();
+    probe.once("error", (cause: Error) => resume(Effect.fail(new Cause.UnknownError(cause))));
+    probe.listen(0, listenFor(exposure).address, () => {
+      const address = probe.address();
+      probe.close(() =>
+        resume(
+          Option.match(decodeListenAddress(address), {
+            onSome: ({ port }) => Effect.succeed(port),
+            onNone: () => Effect.fail(new Cause.UnknownError(address, "the probe has no port")),
+          }),
+        ),
+      );
+    });
+  });
+
 /**
  * Serves the app per its exposure: client files directly, everything else through React Router.
  * Answers are compressed as the browser accepts (`br`, then `gzip`).
@@ -180,12 +206,11 @@ export function serve(options: ServeOptions) {
     }
     const pathname = new URL(request.url ?? "/", "http://127.0.0.1").pathname;
     if (development !== null) {
-      const presented = request.headers[developmentBuildHeader];
       const decision = developmentRequestDecision(
         development,
         request.method,
         pathname,
-        Array.isArray(presented) ? presented[0] : presented,
+        presentedBuildId(development, request.headers),
       );
       if (decision.kind !== "allow") {
         if (decision.kind === "reject")

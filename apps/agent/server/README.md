@@ -41,7 +41,7 @@
 - `--dev-backend`일 때는 dev 스크립트가 stdin을 열어 둔다. stdin이 끝나거나 읽기가 실패하면 백엔드도 종료한다. 이때 프로젝트 폴더는 열지 않는다(`kind: none`)
 - `configureAgentBackend`는 `unpackRuntime`과 `readBuildConfig`가 끝난 뒤, `serve` 전에 호출한다. 단계가 실패하면 `closeBackend`를 먼저 실행하고 오류를 다시 던진다
 - `configureAgentBackend` 뒤, `serve` 전에 엔진 MCP 창구의 토큰을 저장소 폴더에 만든다(`memory-agent/engine-mcp`의 `engineMcpToken`, `<storage>/mcp-token`, 0600). 다른 에이전트가 첫 요청 전에 읽을 수 있게 하려는 것이다. 실패하면 경고 로그만 남기고 띄우며, 창구가 첫 요청에서 다시 만든다
-- 개발 경계 규칙: `/api/` 아래의 변경 메서드(GET/HEAD/OPTIONS 외)는 drain 중이면 503 `backend_restarting`으로 거절한다. 제시된 buildId가 다르면 409 `backend_restart_required`로 거절한다. `/api/health`는 항상 200이다. OAuth 콜백은 별도 loopback listener를 쓰므로 이 규칙에 포함되지 않는다
+- 개발 경계 규칙: `/api/` 아래의 변경 메서드(GET/HEAD/OPTIONS 외)는 drain 중이면 503 `backend_restarting`으로 거절한다. 제시된 buildId가 다르면 409 `backend_restart_required`로 거절한다. 헤더가 없고 `Origin`과 `Sec-Fetch-Site`도 없는 요청은 페이지가 아닌 프로그램(T3, ACP 브리지, 폴더를 넘기는 두 번째 실행)이 보낸 것이라 이 백엔드의 buildId를 제시한 것으로 본다(`presentedBuildId`). `/api/health`는 항상 200이다. OAuth 콜백은 별도 loopback listener를 쓰므로 이 규칙에 포함되지 않는다
 - 개발 빌드 지문 대상은 `developmentBackendWatchPaths`가 정한다. 지문에서 `.test.` 파일과 심볼릭 링크는 제외한다
 - 런타임 unpack은 `.staging-<pid>`에 쓰고 `.complete` 마커를 만든 뒤 rename으로 승격한다. 마커가 있으면 다시 풀지 않는다. 다른 16 hex 해시 폴더는 지운다
 - 릴리스 서명은 canonicalJson(키 정렬) 바이트에 대한 Ed25519 서명이다. trustedKeys에 없는 keyId는 거절한다. 매니페스트 `schemaVersion`은 1로 고정한다
