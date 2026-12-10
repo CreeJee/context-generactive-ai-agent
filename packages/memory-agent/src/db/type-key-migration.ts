@@ -73,7 +73,8 @@ export const storedCases = {
   /** A `task` notification: `BackgroundTaskEnd` or `TaskStatusChange`. */
   TaskNotification: ["BackgroundEnd", "TaskStatus"],
   HandoffState: ["baseline", "handoff"],
-  GoalExecutionErrorReason: ["AdmissionRejected", "ExecutionFailed"],
+  /** `SideEffectUncertain` was a case until 2026-12-05; failed executions still keep it. */
+  GoalExecutionErrorReason: ["AdmissionRejected", "ExecutionFailed", "SideEffectUncertain"],
   /** In `<storage>/improvements/index.json`, which the improvement scan reads through this. */
   ItemInterpretation: ["interpreted", "failed"],
 } as const;
