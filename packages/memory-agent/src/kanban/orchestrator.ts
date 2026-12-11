@@ -39,7 +39,6 @@ import {
   OwnerWorkflowStorage,
 } from "../workflow/owner-workflow-storage.ts";
 import { providerRetryDelay } from "../workflow/provider-retry.ts";
-import { workflowName } from "../workflow/owner-workflow-engine.ts";
 import {
   AssignmentHold,
   CardAttempts,
@@ -405,7 +404,7 @@ const make = (options: KanbanOrchestratorOptions) =>
         const notStarted = Option.isNone(yield* executions.execution(executionId));
         yield* admission
           .admit(
-            { workflowName: workflowName(CardAttemptExecution), executionId, payload },
+            { workflow: CardAttemptExecution, executionId, payload },
             subjects.record(executionId, { sessionId: payload.sessionId, runId: null }),
           )
           .pipe(Effect.when(Effect.succeed(notStarted)));

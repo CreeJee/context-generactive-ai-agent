@@ -18,7 +18,9 @@ import { describe, expect } from "vite-plus/test";
 import { RelayedApprovals, type RelayedRequest } from "../src/approvals/relayed.ts";
 import { ApprovalRequester } from "../src/approvals/relayed-state.ts";
 import { Database } from "../src/db/database.ts";
+import { migrationClient } from "../src/db/migration-client.ts";
 import { migrations } from "../src/db/migrations.ts";
+import { migrateTypeKeys } from "../src/db/type-key-migration.ts";
 import { runCancellation } from "./support/run-cancellation.ts";
 import { sqlGet, sqlRun } from "./support/sql.ts";
 
@@ -194,14 +196,18 @@ describe("durable relayed approvals", () => {
         yield* Effect.acquireUseRelease(
           Effect.sync(() => new DatabaseSync(file)),
           (sqlite) =>
-            Effect.sync(() => {
+            Effect.gen(function* () {
               // The payload as 0.0.17 wrote it, with the requester's case under kind.
               sqlite.exec(`UPDATE owner_workflow_executions
                 SET payload_json = json_set(payload_json, '$.requester',
                   json_object('kind', 'subagent', 'subagentId', 'child', 'name', NULL))
                 WHERE workflow_name = 'RelayedApprovalExecution'`);
-              // Only this step runs again: replaying every later step would recreate their tables.
+              // Only the steps that move the requester's key run again: replaying every later
+              // step would recreate their tables.
               sqlite.exec(migrations[requesterMigration]!);
+              yield* migrateTypeKeys().pipe(
+                Effect.provideServiceEffect(SqlClient.SqlClient, migrationClient(sqlite)),
+              );
             }),
           (sqlite) => Effect.sync(() => sqlite.close()),
         );

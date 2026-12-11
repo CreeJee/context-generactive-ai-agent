@@ -68,8 +68,8 @@
       "key": "<session>",
       "namespace": "memory-agent/model-handoff",
       "value": {
-        "_tag": "baseline",
-        "target": "[\"openai\",\"fast-1\",null]"
+        "target": "[\"openai\",\"fast-1\",null]",
+        "type": "baseline"
       }
     }
   ],

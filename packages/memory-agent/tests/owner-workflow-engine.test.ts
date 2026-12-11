@@ -208,7 +208,7 @@ describe("owner workflow engine", () => {
           const sql = yield* SqlClient.SqlClient;
           const admission = yield* OwnerWorkflowAdmission;
           const request = {
-            workflowName: workflowName(ContractWorkflow),
+            workflow: ContractWorkflow,
             executionId: "atomic-execution",
             payload: { value: "bound" },
           };

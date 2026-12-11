@@ -145,7 +145,7 @@ export const settled = (sessionId: string) =>
                 AND a.status IN ('queued', 'running', 'waiting', 'blocked'))
              + (SELECT count(*) FROM orchestrator_notifications n
                 WHERE n.session_id = ? AND n.sender = 'task'
-                  AND json_extract(n.payload, '$._tag') = 'TaskStatus' AND n.state = 'waiting') AS busy`,
+                  AND json_extract(n.payload, '$.type') = 'TaskStatus' AND n.state = 'waiting') AS busy`,
           sessionId,
           sessionId,
         ),

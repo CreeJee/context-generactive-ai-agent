@@ -1,5 +1,6 @@
 import { Schema } from "effect";
 import { BackgroundKind } from "../agent/run-state.ts";
+import { jsonTagged } from "../json-tagged-union.ts";
 
 /** How a background task ended. A command that exited non-zero still completed, with its output. */
 export const BackgroundEndedStatus = Schema.Literals([
@@ -17,5 +18,5 @@ export const BackgroundTaskEnd = Schema.TaggedStruct("BackgroundEnd", {
   kind: BackgroundKind,
   title: Schema.String,
   status: BackgroundEndedStatus,
-});
+}).pipe(jsonTagged);
 export type BackgroundTaskEnd = typeof BackgroundTaskEnd.Type;

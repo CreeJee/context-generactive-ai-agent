@@ -173,7 +173,7 @@ describe("Work Trace task lifecycle", () => {
           expect(
             yield* sqlGet(
               `SELECT json_extract(payload, '$.kind') AS kind FROM orchestrator_notifications
-               WHERE sender = 'task' AND json_extract(payload, '$._tag') = 'TaskStatus'
+               WHERE sender = 'task' AND json_extract(payload, '$.type') = 'TaskStatus'
                  AND json_extract(payload, '$.taskId') = ?
                ORDER BY rowid DESC LIMIT 1`,
               handle.taskId,
@@ -340,7 +340,7 @@ describe("Work Trace task lifecycle", () => {
           expect(
             yield* sqlGet(
               `SELECT json_extract(payload, '$.kind') AS kind FROM orchestrator_notifications
-               WHERE sender = 'task' AND json_extract(payload, '$._tag') = 'TaskStatus'
+               WHERE sender = 'task' AND json_extract(payload, '$.type') = 'TaskStatus'
                  AND json_extract(payload, '$.taskId') = ?
                ORDER BY rowid DESC LIMIT 1`,
               handle.taskId,
@@ -382,7 +382,7 @@ describe("Work Trace task lifecycle", () => {
         expect(
           yield* sqlGet(
             `SELECT count(*) AS count FROM orchestrator_notifications
-             WHERE sender = 'task' AND json_extract(payload, '$._tag') = 'TaskStatus'
+             WHERE sender = 'task' AND json_extract(payload, '$.type') = 'TaskStatus'
                AND json_extract(payload, '$.kind') = 'deleted'`,
           ),
         ).toEqual({ count: 1 });

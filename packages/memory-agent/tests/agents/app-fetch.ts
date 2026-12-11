@@ -13,6 +13,7 @@ import {
   EditorMcpServersRequest,
   ForkSession,
   KanbanCommand,
+  KanbanView,
 } from "../../src/api/app-api/sessions.ts";
 import { NoStore } from "../../src/api/no-store.ts";
 import { AppEvents } from "../../src/events/app-events.ts";
@@ -30,6 +31,7 @@ import { Sessions } from "../../src/sessions/sessions.ts";
 import { ProjectSkills } from "../../src/skills/project-skills.ts";
 import { KanbanActionRefused, KanbanBoardActions } from "../../src/kanban/board-actions.ts";
 import type { GoalScheduleRefused } from "../../src/kanban/goal-schedules.ts";
+import { HumanDecisionRequest } from "../../src/kanban/contracts.ts";
 import { type HumanDecisionRefused, HumanDecisions } from "../../src/kanban/human-decision.ts";
 import { KanbanOrchestrator, type KanbanStartRefused } from "../../src/kanban/orchestrator.ts";
 import { ProjectScheduler } from "../../src/kanban/scheduler.ts";
@@ -39,6 +41,7 @@ import { BoardAuthor } from "../../src/workflow/card.ts";
 import {
   BoardEdit,
   BoardIntent,
+  BoardView,
   WorkflowAction,
   WorkflowMove,
 } from "../../src/workflow/contracts.ts";
@@ -131,6 +134,12 @@ const answered = <A, R>(
         : Effect.die(failure),
     ),
   );
+
+/** As `answered`, with the value encoded as the app API's endpoint encodes it. */
+const answeredAs = <A, I, E extends { readonly error: string } | { readonly _tag: string }, R>(
+  schema: Schema.Codec<A, I>,
+  effect: Effect.Effect<A, E, R>,
+) => answered(Effect.flatMap(effect, Schema.encodeEffect(schema)));
 
 /** A board edit refused as the app answers it: the reason is the code. */
 const editRefusals = {
@@ -375,7 +384,10 @@ const route = Effect.fnUntraced(function* (
     case "board": {
       // As the app does: a person's change, refused with the reason as the code.
       if (request.method !== "POST")
-        return yield* answered(Effect.flatMap(Boards, (boards) => boards.view(sessionId!)));
+        return yield* answeredAs(
+          BoardView,
+          Effect.flatMap(Boards, (boards) => boards.view(sessionId!)),
+        );
       const edit = yield* Schema.decodeUnknownEffect(BoardEdit)(yield* body);
       return yield* answered(
         Effect.flatMap(Workflows, (workflows) =>
@@ -389,12 +401,13 @@ const route = Effect.fnUntraced(function* (
     case "kanban": {
       const actions = yield* KanbanBoardActions;
       if (request.method !== "POST")
-        return yield* answered(
+        return yield* answeredAs(
+          KanbanView,
           Effect.map(
             actions.view(sessionId!),
             Option.match({
-              onNone: () => ({ active: false }),
-              onSome: (board) => ({ active: true, ...board }),
+              onNone: () => ({ active: false as const }),
+              onSome: (board) => ({ active: true as const, ...board }),
             }),
           ),
         );
@@ -433,10 +446,12 @@ const route = Effect.fnUntraced(function* (
     }
     case "decisions": {
       const decisions = yield* HumanDecisions;
-      if (itemId === undefined) return yield* answered(decisions.pending(sessionId!));
+      if (itemId === undefined)
+        return yield* answeredAs(Schema.Array(HumanDecisionRequest), decisions.pending(sessionId!));
       // As the app does: the answer moves the card, and the board's loop looks now.
       const input = yield* Schema.decodeUnknownEffect(DecisionAnswerInput)(yield* body);
-      return yield* answered(
+      return yield* answeredAs(
+        HumanDecisionRequest,
         decisions.answer({ ...input, sessionId: sessionId!, requestId: itemId }).pipe(
           Effect.tap((done) =>
             Effect.flatMap(KanbanOrchestrator, (orchestrator) =>

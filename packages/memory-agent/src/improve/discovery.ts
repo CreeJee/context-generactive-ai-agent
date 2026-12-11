@@ -27,6 +27,7 @@ import {
   type ScanFailure,
   ScanState,
 } from "./contracts.ts";
+import { legacyMoves, moveTagsInText } from "../db/type-key-migration.ts";
 import { ImprovementInterpreter } from "./interpret.ts";
 import { grouping, improvementItems } from "./items.ts";
 import { improvementReport } from "./report.ts";
@@ -156,13 +157,16 @@ const make = Effect.gen(function* () {
     Ref.update(state, (current) => (ScanState.guards.running(current) ? change(current) : current));
 
   /**
-   * The last recorded scan, or none before the first one. An index in an older shape counts as no
-   * scan; the next scan writes it again.
+   * The last recorded scan, or none before the first one. An index whose interpretations name
+   * their case under `_tag`, as releases up to 0.2.0 wrote, reads too. One in another older shape
+   * counts as no scan; the next scan writes it again.
    */
   const latest = Effect.when(
     fs.readFileString(indexFile).pipe(
       Effect.mapError(failed),
-      Effect.flatMap((text) => Schema.decodeEffect(IndexJson)(text)),
+      Effect.flatMap((text) =>
+        Schema.decodeEffect(IndexJson)(moveTagsInText(legacyMoves.itemInterpretation)(text)),
+      ),
       Effect.asSome,
       Effect.catchTag("SchemaError", () => Effect.succeedNone),
     ),

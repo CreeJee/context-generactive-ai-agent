@@ -164,7 +164,7 @@ const runningRuns = (sessionId: string) =>
 const deliveredCompletions = (sessionId: string) =>
   count(
     `SELECT count(*) AS count FROM orchestrator_notifications
-     WHERE session_id = ? AND sender = 'task' AND json_extract(payload, '$._tag') = 'TaskStatus'
+     WHERE session_id = ? AND sender = 'task' AND json_extract(payload, '$.type') = 'TaskStatus'
        AND json_extract(payload, '$.kind') = 'completed' AND state = 'delivered'`,
     sessionId,
   );
@@ -253,7 +253,7 @@ testAgent({ testProvider })("asynchronous subagents", (it) => {
           children.statuses(sessionId, Option.none()),
           count(
             `SELECT count(*) AS count FROM orchestrator_notifications
-             WHERE session_id = ? AND sender = 'task' AND json_extract(payload, '$._tag') = 'TaskStatus'
+             WHERE session_id = ? AND sender = 'task' AND json_extract(payload, '$.type') = 'TaskStatus'
                AND state = 'waiting'`,
             sessionId,
           ),

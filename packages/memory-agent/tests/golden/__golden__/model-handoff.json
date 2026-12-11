@@ -11,11 +11,11 @@
       "key": "<session>",
       "namespace": "memory-agent/model-handoff",
       "value": {
-        "_tag": "handoff",
         "anchor": "<fingerprint>",
         "anchorId": "<id-2>",
         "target": "[\"openai\",\"deep-1\",null]",
-        "through": 2
+        "through": 2,
+        "type": "handoff"
       }
     }
   ],

@@ -85,6 +85,7 @@ const callPointer = (name: string, resultNodeId: string | null | undefined) =>
   );
 
 const decodeState = Schema.decodeUnknownOption(HandoffState);
+const encodeState = Schema.encodeEffect(HandoffState);
 
 const storedModel = Schema.decodeUnknownOption(Schema.Struct({ model: Schema.String }));
 /** The model an assistant message was written with. */
@@ -215,12 +216,17 @@ export const modelHandoffHistoryEffect = <M extends ConversationMessage, E>(
       storageFailed(ModelHandoffReason.cases.ReadHistoryFailed.make({})),
     );
     const saveState = (state: HandoffState) =>
-      options.metadata
-        .set(modelHandoffNamespace, options.threadId, state)
-        .pipe(
-          Effect.mapError(metadataFailed(ModelHandoffReason.cases.WriteStateFailed.make({}))),
-          Effect.as(state),
-        );
+      encodeState(state).pipe(
+        Effect.mapError(storageFailed(ModelHandoffReason.cases.WriteStateFailed.make({}))),
+        Effect.flatMap((encoded) =>
+          options.metadata
+            .set(modelHandoffNamespace, options.threadId, encoded)
+            .pipe(
+              Effect.mapError(metadataFailed(ModelHandoffReason.cases.WriteStateFailed.make({}))),
+            ),
+        ),
+        Effect.as(state),
+      );
     /** A handoff saved by an earlier version anchors on a legacy fingerprint; it moves to the new one. */
     const migrate = (saved: SavedHandoff): Effect.Effect<HandoffState, ModelHandoffFailed> =>
       saved.anchor.startsWith("v2:")

@@ -60,12 +60,15 @@ it.effect("returns write failures without treating them as settings validation f
   }),
 );
 
-it.effect("rewrites a GPU check 0.0.17 stored under status when it is first read", () =>
+it.effect.each([
+  ["0.0.17 stored under status", '"status":"unavailable"', '"status"'],
+  ["0.2.0 stored under _tag", '"_tag":"unavailable"', '"_tag"'],
+])("rewrites a GPU check %s when it is first read", ([, key, oldKey]) =>
   Effect.gen(function* () {
     const { fs, root, configAt } = yield* fixture;
     yield* fs.writeFileString(
       `${root}/config.json`,
-      '{"gpuCheck":{"status":"unavailable","checkedAt":"2026-09-16T00:00:00.000Z","reason":"no WebGPU device"},"kagiEnabled":true}',
+      `{"gpuCheck":{${key},"checkedAt":"2026-09-16T00:00:00.000Z","reason":"no WebGPU device"},"kagiEnabled":true}`,
     );
     const config = yield* configAt(root);
     const check = GpuCheck.cases.unavailable.make({
@@ -74,8 +77,8 @@ it.effect("rewrites a GPU check 0.0.17 stored under status when it is first read
     });
     expect(yield* config.read).toEqual({ gpuCheck: check, kagiEnabled: true });
     const rewritten = yield* fs.readFileString(`${root}/config.json`);
-    expect(rewritten).toContain('"_tag": "unavailable"');
-    expect(rewritten).not.toContain('"status"');
+    expect(rewritten).toContain('"type": "unavailable"');
+    expect(rewritten).not.toContain(oldKey);
     expect(yield* config.read).toEqual({ gpuCheck: check, kagiEnabled: true });
   }),
 );

@@ -3,6 +3,7 @@ import { Function as EffectFunction } from "effect";
 import { Schema } from "effect";
 import { JsonValue } from "../json.ts";
 import { RunFailureCode } from "../runtime/shown-failure.ts";
+import { JsonTaggedUnion } from "../json-tagged-union.ts";
 
 /** Stable identity of a child agent. One-off agents have no reusable name. */
 export const AgentIdentityKind = Schema.Literals(["one_off", "named"]);
@@ -75,7 +76,7 @@ export const ArtifactKind = Schema.Literals(["file", "generated", "external"]);
 export type ArtifactKind = typeof ArtifactKind.Type;
 
 /** Artifact metadata points at a result; generated contents remain in their owning store. */
-export const ArtifactLocator = Schema.TaggedUnion({
+export const ArtifactLocator = JsonTaggedUnion({
   file: { path: Schema.String, sha256: Schema.String },
   generated: { reference: Schema.String },
   external: { reference: Schema.String },
@@ -133,7 +134,7 @@ export type AttemptFailureStage = typeof AttemptFailureStage.Type;
  * Why an attempt failed. Only these codes and safe fields are stored and shown; provider bodies,
  * command output and paths never are.
  */
-export const AttemptFailureReason = Schema.TaggedUnion({
+export const AttemptFailureReason = JsonTaggedUnion({
   /** The model stream reported an error. */
   ModelRunError: {},
   /** The model stream itself failed. */

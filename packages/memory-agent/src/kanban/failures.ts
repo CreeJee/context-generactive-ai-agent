@@ -5,6 +5,7 @@ import {
   type CardWorktreeFailed,
   type CardWorktreeFailedReason,
 } from "./worktree.ts";
+import { JsonTaggedUnion } from "../json-tagged-union.ts";
 
 /**
  * Why kanban cards fail and why the loop holds them, as closed literal sets (decisions.md "칸반 실패
@@ -13,7 +14,7 @@ import {
  */
 
 /** Why a verifier did not pass a card or a Goal branch. Only `Rejected` carries its own words. */
-export const VerdictFailure = Schema.TaggedUnion({
+export const VerdictFailure = JsonTaggedUnion({
   /** The verifier checked and found the work short; `note` is what it wrote. */
   Rejected: { note: Schema.String },
   /** The verifier finished without recording a verdict. */
@@ -83,7 +84,7 @@ export const WorktreeFailureReason = Schema.Literals([
 ] as const satisfies readonly (keyof (typeof CardWorktreeFailedReason)["cases"])[]);
 
 /** Why one attempt or verification of a card failed. */
-export const CardFailure = Schema.TaggedUnion({
+export const CardFailure = JsonTaggedUnion({
   Agent: { code: AgentFailureCode },
   /**
    * Something outside the run cut the agent off (`cutFromOutside`) after its run got somewhere, so
@@ -121,7 +122,7 @@ export const worktreeFailure = (failure: CardWorktreeFailed): CardFailure =>
   CardFailure.cases.Worktree.make({ reason: cardWorktreeFailedReasonName(failure.reason) });
 
 /** Why the loop stopped or delayed a card, as the board shows it. */
-export const CardHoldReason = Schema.TaggedUnion({
+export const CardHoldReason = JsonTaggedUnion({
   RetryBackoff: { failure: CardFailure },
   /**
    * The orchestrator model replaces the card; no failure when a person asked for it. `awaitingUser`

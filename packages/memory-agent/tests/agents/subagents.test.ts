@@ -481,7 +481,7 @@ testAgent({ testProvider: { responder: heldDefaultTurn } })("subagent blocked re
           ),
         ).toEqual([
           {
-            failure: '{"reason":{"_tag":"ServerRestarted"},"stage":"restart"}',
+            failure: '{"reason":{"type":"ServerRestarted"},"stage":"restart"}',
             resume_reason: "server_restarted",
           },
           { failure: null, resume_reason: "server_restarted" },

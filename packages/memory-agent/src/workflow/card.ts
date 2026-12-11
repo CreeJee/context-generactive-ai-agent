@@ -1,4 +1,5 @@
 import { Schema, Struct } from "effect";
+import { JsonTaggedUnion } from "../json-tagged-union.ts";
 
 /** Kanban lifecycle of a Plan step (a board card). */
 export const CardStatus = Schema.Literals([
@@ -62,7 +63,7 @@ export const cardContract = <S extends Schema.Struct.Type<typeof cardContractFie
   Struct.pick(card, cardContractKeys);
 
 /** Who changed the board; recorded with every board revision. */
-export const BoardAuthor = Schema.TaggedUnion({
+export const BoardAuthor = JsonTaggedUnion({
   User: {},
   /**
    * A run changed it. `toolCallId` is the call that saved the change when a workflow tool did, so

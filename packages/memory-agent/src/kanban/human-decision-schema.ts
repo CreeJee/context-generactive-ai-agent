@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { JsonTaggedUnion } from "../json-tagged-union.ts";
 
 /**
  * The stored shapes of kanban human decisions. They depend on nothing but Schema, so the database
@@ -6,7 +7,7 @@ import { Schema } from "effect";
  */
 
 /** What a card waits on a person for. The metadata is safe to show: no provider text or paths. */
-export const DecisionKind = Schema.TaggedUnion({
+export const DecisionKind = JsonTaggedUnion({
   /** Integrating the card into the Goal branch conflicted in these files. */
   IntegrationConflict: { files: Schema.Array(Schema.String) },
   /** A Goal change whose effect on the card the orchestrator could not judge (NeedsDecision). */

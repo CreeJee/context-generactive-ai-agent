@@ -11,6 +11,7 @@ import {
   Schema,
 } from "effect";
 import { SqlClient, type SqlError, SqlSchema } from "effect/sql";
+import type { Workflow } from "effect/workflow";
 
 export class OwnerWorkflowStorageError extends Schema.TaggedError<
   OwnerWorkflowStorageError,
@@ -492,11 +493,18 @@ export const ownerWorkflowStorageLayer: Layer.Layer<
   SqlClient.SqlClient
 > = Layer.effect(OwnerWorkflowStorage, makeOwnerWorkflowStorage);
 
+/** An execution to admit: its workflow, whose schema encodes the payload for storage. */
+export type OwnerWorkflowStart = {
+  readonly workflow: Workflow.Any;
+  readonly executionId: string;
+  readonly payload: object;
+};
+
 export class OwnerWorkflowAdmission extends Context.Service<
   OwnerWorkflowAdmission,
   {
     readonly admit: <A, E>(
-      request: OwnerWorkflowAdmissionRequest,
+      request: OwnerWorkflowStart,
       bind: Effect.Effect<A, E>,
     ) => Effect.Effect<OwnerWorkflowAdmissionResult<A>, OwnerWorkflowStorageError | E>;
   }

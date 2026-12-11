@@ -1,5 +1,6 @@
 import { Schema } from "effect";
 import { EmbeddingChoice, GpuCheck } from "../../config/contracts.ts";
+import { JsonTaggedUnion } from "../../json-tagged-union.ts";
 
 /**
  * How the embedding setup looks on the settings page. This module imports no server code, so the
@@ -62,9 +63,9 @@ const EmbedderRuntime = Schema.TaggedUnion({
 
 /**
  * Whether WebGPU was found to work here, or is being checked now. The first two cases are the
- * stored `GpuCheck`.
+ * stored `GpuCheck`; the others name their case under `type` the same way.
  */
-const GpuState = Schema.Union([GpuCheck, Schema.TaggedUnion({ unchecked: {}, checking: {} })]);
+const GpuState = Schema.Union([GpuCheck, JsonTaggedUnion({ unchecked: {}, checking: {} })]);
 
 /** How far the automatic repairs of older links got (`maintenance.ts`). */
 const MaintenanceOverview = Schema.Struct({

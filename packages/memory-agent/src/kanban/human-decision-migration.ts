@@ -1,5 +1,6 @@
 import { Array as Arr, Effect, Result, Schema } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
+import { legacyMoves, moveTagsInText } from "../db/type-key-migration.ts";
 import {
   DecisionKind,
   HumanDecisionPayload,
@@ -8,7 +9,12 @@ import {
 } from "./human-decision-schema.ts";
 
 const ExecutionRow = Schema.Struct({ execution_id: Schema.String, payload_json: Schema.String });
-const decodeLegacy = Schema.decodeUnknownResult(Schema.fromJsonString(LegacyHumanDecisionPayload));
+const decodeLegacyText = Schema.decodeUnknownResult(
+  Schema.fromJsonString(LegacyHumanDecisionPayload),
+);
+/** The 0.0.17 payload named its kind's case under `_tag`. */
+const decodeLegacy = (text: string) =>
+  decodeLegacyText(moveTagsInText(legacyMoves.decisionKind)(text));
 const encodePayload = Schema.encodeEffect(Schema.fromJsonString(HumanDecisionPayload));
 const encodeKind = Schema.encodeEffect(Schema.fromJsonString(DecisionKind));
 

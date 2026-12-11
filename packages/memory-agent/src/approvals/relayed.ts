@@ -20,6 +20,7 @@ import {
 import { executionSubjects } from "../workflow/execution-subjects.ts";
 import { OwnerWorkflowStorage } from "../workflow/owner-workflow-storage.ts";
 import { ApprovalRequester, type RelayedApprovalView } from "./relayed-state.ts";
+import { JsonTaggedUnion } from "../json-tagged-union.ts";
 
 const RelayedApprovalPayload = Schema.Struct({
   approvalId: Schema.String,
@@ -35,7 +36,7 @@ const RelayedApprovalPayload = Schema.Struct({
 });
 type RelayedApprovalPayload = typeof RelayedApprovalPayload.Type;
 
-const RelayedApprovalOutcome = Schema.TaggedUnion({
+const RelayedApprovalOutcome = JsonTaggedUnion({
   Answered: { approved: Schema.Boolean },
   TimedOut: {},
 });
