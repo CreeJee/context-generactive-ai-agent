@@ -4,6 +4,7 @@ import { KanbanAttentionReason } from "../kanban/attention.ts";
 import { BackgroundEndedStatus } from "../tools/background-end.ts";
 import { TaskStatusKind } from "../work-trace/task-status.ts";
 import { MessageDelivery } from "./message-delivery.ts";
+import { jsonTagged } from "../json-tagged-union.ts";
 
 /**
  * The orchestrator's notifications that wait for a conversation's next answer, as the page shows
@@ -21,7 +22,7 @@ export const WaitingNotification = Schema.Union([
     fromTitle: Schema.NullOr(Schema.String),
     body: Schema.String,
     delivery: MessageDelivery,
-  }),
+  }).pipe(jsonTagged),
   /** The end of a background task the conversation started. */
   Schema.TaggedStruct("BackgroundEnd", {
     id: Schema.String,
@@ -29,7 +30,7 @@ export const WaitingNotification = Schema.Union([
     title: Schema.String,
     kind: BackgroundKind,
     status: BackgroundEndedStatus,
-  }),
+  }).pipe(jsonTagged),
   /** The status change of a Work Trace task the conversation started. */
   Schema.TaggedStruct("TaskStatus", {
     id: Schema.String,
@@ -37,13 +38,13 @@ export const WaitingNotification = Schema.Union([
     /** The task's title; `null` when the task is no longer in the conversation's Work Trace. */
     taskTitle: Schema.NullOr(Schema.String),
     kind: TaskStatusKind,
-  }),
+  }).pipe(jsonTagged),
   /** The call of the board the conversation runs. */
   Schema.TaggedStruct("BoardCall", {
     id: Schema.String,
     createdAt: Schema.String,
     reasons: Schema.Array(KanbanAttentionReason),
-  }),
+  }).pipe(jsonTagged),
 ]);
 export type WaitingNotification = typeof WaitingNotification.Type;
 

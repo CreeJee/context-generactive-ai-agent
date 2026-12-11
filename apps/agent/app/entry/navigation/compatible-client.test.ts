@@ -1,5 +1,5 @@
 import { it } from "@effect/vitest";
-import { Data, Effect, Schema } from "effect";
+import { Effect, Schema } from "effect";
 import { expect } from "vite-plus/test";
 import {
   CompatibleAccountsView,
@@ -9,8 +9,8 @@ import {
 
 const reasons = CompatibleRequestFailedReason.cases;
 /** A subscription provider's `/api/accounts` body, which the compatible client refuses. */
-type SubscriptionView = Data.TaggedEnum<{ subscription: { readonly profiles: readonly [] } }>;
-const SubscriptionView = Data.taggedEnum<SubscriptionView>();
+const subscriptionView = { type: "subscription", profiles: [] };
+const encodeView = Schema.encodeEffect(CompatibleAccountsView);
 
 const decodeBody = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
@@ -18,11 +18,12 @@ const decodeBody = Schema.decodeUnknownEffect(
 
 it.effect("validates the endpoint list with the shared server schema", () =>
   Effect.gen(function* () {
+    const empty = yield* encodeView(CompatibleAccountsView.make({ accounts: [] }));
     const client = makeCompatibleClient(() =>
       Promise.resolve(
         Response.json({
           // Encoded as the server sends it, before decoding fills the model's context window.
-          ...CompatibleAccountsView.make({ accounts: [] }),
+          ...empty,
           accounts: [
             {
               id: "a",
@@ -38,9 +39,7 @@ it.effect("validates the endpoint list with the shared server schema", () =>
     );
     const view = yield* client.effects.list();
     expect(view.accounts[0]?.models[0]?.contextWindow).toBe(32_000);
-    const malformed = makeCompatibleClient(() =>
-      Promise.resolve(Response.json(SubscriptionView.subscription({ profiles: [] }))),
-    );
+    const malformed = makeCompatibleClient(() => Promise.resolve(Response.json(subscriptionView)));
     const failure = yield* Effect.flip(malformed.effects.list());
     expect(failure.reason).toEqual(reasons.InvalidResponse.make({}));
     expect(failure.operation).toBe("list");
@@ -69,9 +68,10 @@ it.effect("preserves partial-write guidance without reading a private failure bo
 it.effect("connect preserves an omitted key and sends null only for explicit removal", () =>
   Effect.gen(function* () {
     const requests: RequestInit[] = [];
+    const empty = yield* encodeView(CompatibleAccountsView.make({ accounts: [] }));
     const client = makeCompatibleClient((_url, init = {}) => {
       requests.push(init);
-      return Promise.resolve(Response.json(CompatibleAccountsView.make({ accounts: [] })));
+      return Promise.resolve(Response.json(empty));
     });
     const connection = {
       intent: "connect",

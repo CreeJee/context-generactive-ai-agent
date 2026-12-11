@@ -17,9 +17,10 @@ import {
   type StepProgressStatus,
 } from "./card.ts";
 import type { PlanStep } from "./workflow.ts";
+import { JsonTaggedUnion } from "../json-tagged-union.ts";
 
 /** A dependency defect the model can fix by revising the Plan's step ids or dependsOn. */
-export const PlanDependencyIssue = Schema.TaggedUnion({
+export const PlanDependencyIssue = JsonTaggedUnion({
   DuplicateStepId: { stepId: Schema.String },
   UnknownDependency: { stepId: Schema.String, dependsOn: Schema.String },
   SelfDependency: { stepId: Schema.String },

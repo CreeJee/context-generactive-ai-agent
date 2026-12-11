@@ -1,10 +1,22 @@
-import { Effect, FiberSet, Layer, Match, Option, Result, Schema, Struct } from "effect";
+import {
+  Effect,
+  FiberSet,
+  Layer,
+  Match,
+  MutableHashMap,
+  Option,
+  Result,
+  Schema,
+  Struct,
+} from "effect";
 import { identity } from "effect/Function";
 import { HttpRouter, HttpServer } from "effect/http";
 import { HttpApi, HttpApiBuilder } from "effect/http-api";
 import { AuthConnectionState } from "../../src/providers/contracts.ts";
 import { AgentChat } from "../../src/agent/chat.ts";
-import { appRefusalStatus } from "../../src/api/app-api.ts";
+import { AppApi, appRefusalStatus } from "../../src/api/app-api.ts";
+import { JsonTaggedUnion } from "../../src/json-tagged-union.ts";
+import { CompatibleAccountsView } from "../../src/providers/openai-compatible-config.ts";
 import { EventsGroup } from "../../src/api/app-api/events.ts";
 import { ProjectKanbanCommand } from "../../src/api/app-api/projects.ts";
 import {
@@ -13,7 +25,6 @@ import {
   EditorMcpServersRequest,
   ForkSession,
   KanbanCommand,
-  KanbanView,
 } from "../../src/api/app-api/sessions.ts";
 import { NoStore } from "../../src/api/no-store.ts";
 import { AppEvents } from "../../src/events/app-events.ts";
@@ -31,7 +42,6 @@ import { Sessions } from "../../src/sessions/sessions.ts";
 import { ProjectSkills } from "../../src/skills/project-skills.ts";
 import { KanbanActionRefused, KanbanBoardActions } from "../../src/kanban/board-actions.ts";
 import type { GoalScheduleRefused } from "../../src/kanban/goal-schedules.ts";
-import { HumanDecisionRequest } from "../../src/kanban/contracts.ts";
 import { type HumanDecisionRefused, HumanDecisions } from "../../src/kanban/human-decision.ts";
 import { KanbanOrchestrator, type KanbanStartRefused } from "../../src/kanban/orchestrator.ts";
 import { ProjectScheduler } from "../../src/kanban/scheduler.ts";
@@ -41,7 +51,6 @@ import { BoardAuthor } from "../../src/workflow/card.ts";
 import {
   BoardEdit,
   BoardIntent,
-  BoardView,
   WorkflowAction,
   WorkflowMove,
 } from "../../src/workflow/contracts.ts";
@@ -57,7 +66,7 @@ const SessionRequest = Schema.Struct({
 });
 const ApprovalRequest = Schema.Struct({ approved: Schema.Boolean });
 /** The session changes the bridge asks for, as the app's `SessionChange` reads them. */
-const SessionChangeRequest = Schema.TaggedUnion({
+const SessionChangeRequest = JsonTaggedUnion({
   Rename: { title: Schema.NullOr(Schema.NonEmptyString) },
   Archive: { archived: Schema.Boolean },
   Move: { move: WorkflowMove },
@@ -135,11 +144,39 @@ const answered = <A, R>(
     ),
   );
 
+/** Each app API endpoint's answers, by method and path, as its handler encodes them. */
+const endpointAnswers = MutableHashMap.empty<string, Schema.Top>();
+HttpApi.reflect(AppApi, {
+  onGroup: () => {},
+  onEndpoint: ({ endpoint, successes }) => {
+    const schemas = [...successes.values()].flat();
+    MutableHashMap.set(
+      endpointAnswers,
+      `${endpoint.method} ${endpoint.path}`,
+      schemas.length === 1 ? schemas[0]! : Schema.Union(schemas),
+    );
+  },
+});
+/** A value encoded as the app API's endpoint `endpoint` (method and path) encodes its answer. */
+const encodedAt =
+  (endpoint: string) =>
+  <A>(value: A) =>
+    Option.match(MutableHashMap.get(endpointAnswers, endpoint), {
+      onNone: () => Effect.die(`no app API endpoint ${endpoint}`),
+      onSome: (schema) =>
+        // SAFETY: the app API's answers need no services to encode.
+        Schema.encodeUnknownEffect(schema as Schema.Codec<unknown, unknown>)(value).pipe(
+          Effect.orDie,
+        ),
+    });
 /** As `answered`, with the value encoded as the app API's endpoint encodes it. */
-const answeredAs = <A, I, E extends { readonly error: string } | { readonly _tag: string }, R>(
-  schema: Schema.Codec<A, I>,
+const answeredAt = <A, E extends { readonly error: string } | { readonly _tag: string }, R>(
+  endpoint: string,
   effect: Effect.Effect<A, E, R>,
-) => answered(Effect.flatMap(effect, Schema.encodeEffect(schema)));
+) => answered(Effect.flatMap(effect, encodedAt(endpoint)));
+/** An answer as the app API's endpoint encodes it. */
+const jsonAt = <A>(endpoint: string, value: A, init?: ResponseInit) =>
+  Effect.map(encodedAt(endpoint)(value), (encoded) => Response.json(encoded, init));
 
 /** A board edit refused as the app answers it: the reason is the code. */
 const editRefusals = {
@@ -186,7 +223,8 @@ const route = Effect.fnUntraced(function* (
       (yield* (yield* ActiveProvider).provider);
     const configured = yield* registry.get(provider);
     const state = yield* configured.auth.status;
-    return Response.json(
+    return yield* jsonAt(
+      "GET /api/auth",
       AuthConnectionState.$is("pending")(state)
         ? { ...Struct.omit(state, ["authorizationUrl"]), authUrl: state.authorizationUrl }
         : state,
@@ -203,7 +241,8 @@ const route = Effect.fnUntraced(function* (
     return Response.json({ models: yield* models.list, selected: yield* models.selected });
   }
   // The test app has no compatible endpoint registered.
-  if (path === "/api/accounts") return Response.json({ _tag: "compatible-endpoint", accounts: [] });
+  if (path === "/api/accounts")
+    return yield* jsonAt("GET /api/accounts", CompatibleAccountsView.make({ accounts: [] }));
   if (path === "/api/version") return Response.json({ release: "9.9.9-test" });
   const projectBoards = /^\/api\/projects\/([^/]+)\/boards$/.exec(path);
   if (projectBoards !== null)
@@ -290,25 +329,28 @@ const route = Effect.fnUntraced(function* (
         const workflowChanged = Effect.tap(() => events.publishSession(sessionId!, "run-state"));
         return yield* SessionChangeRequest.match(change, {
           Rename: ({ title }) =>
-            Effect.map(
-              Effect.flatMap(Sessions, (sessions) => sessions.rename(sessionId!, title)).pipe(
-                listed,
-              ),
-              (renamed) => Response.json(renamed),
+            Effect.flatMap(Sessions, (sessions) => sessions.rename(sessionId!, title)).pipe(
+              listed,
+              Effect.flatMap((renamed) => jsonAt("POST /api/sessions/:session", renamed)),
             ),
           Archive: ({ archived }) =>
-            Effect.map(
-              Effect.flatMap(Sessions, (sessions) =>
-                sessions.setArchived(sessionId!, archived),
-              ).pipe(listed),
-              (changed) => Response.json(changed),
+            Effect.flatMap(Sessions, (sessions) => sessions.setArchived(sessionId!, archived)).pipe(
+              listed,
+              Effect.flatMap((changed) => jsonAt("POST /api/sessions/:session", changed)),
             ),
-          Move: ({ move }) => answered(chat.moveWorkflow(sessionId!, move).pipe(workflowChanged)),
+          Move: ({ move }) =>
+            answeredAt(
+              "POST /api/sessions/:session",
+              chat.moveWorkflow(sessionId!, move).pipe(workflowChanged),
+            ),
           Control: ({ workflowAction }) =>
-            answered(chat.controlWorkflow(sessionId!, workflowAction).pipe(workflowChanged)),
+            answeredAt(
+              "POST /api/sessions/:session",
+              chat.controlWorkflow(sessionId!, workflowAction).pipe(workflowChanged),
+            ),
         });
       }
-      return yield* answered(chat.status(sessionId!));
+      return yield* answeredAt("GET /api/sessions/:session", chat.status(sessionId!));
     case "model": {
       const { model } = yield* Schema.decodeUnknownEffect(
         Schema.Struct({ model: Schema.NullOr(ModelSelection) }),
@@ -384,12 +426,13 @@ const route = Effect.fnUntraced(function* (
     case "board": {
       // As the app does: a person's change, refused with the reason as the code.
       if (request.method !== "POST")
-        return yield* answeredAs(
-          BoardView,
+        return yield* answeredAt(
+          "GET /api/sessions/:session/board",
           Effect.flatMap(Boards, (boards) => boards.view(sessionId!)),
         );
       const edit = yield* Schema.decodeUnknownEffect(BoardEdit)(yield* body);
-      return yield* answered(
+      return yield* answeredAt(
+        "POST /api/sessions/:session/board",
         Effect.flatMap(Workflows, (workflows) =>
           workflows.editBoard(sessionId!, edit, BoardAuthor.cases.User.make({})),
         ).pipe(
@@ -401,8 +444,8 @@ const route = Effect.fnUntraced(function* (
     case "kanban": {
       const actions = yield* KanbanBoardActions;
       if (request.method !== "POST")
-        return yield* answeredAs(
-          KanbanView,
+        return yield* answeredAt(
+          "GET /api/sessions/:session/kanban",
           Effect.map(
             actions.view(sessionId!),
             Option.match({
@@ -417,7 +460,8 @@ const route = Effect.fnUntraced(function* (
         actions.applyIntent(sessionId!, sent, BoardAuthor.cases.User.make({})).pipe(changed);
       // As the app does: a board command, or a dragged card's intent.
       const kanbanRequest = yield* Schema.decodeUnknownEffect(KanbanRequest)(yield* body);
-      return yield* answered(
+      return yield* answeredAt(
+        "POST /api/sessions/:session/kanban",
         Match.valueTags(kanbanRequest, {
           Start: () => orchestrator.start(sessionId!).pipe(changed),
           RestartLoop: () =>
@@ -447,11 +491,14 @@ const route = Effect.fnUntraced(function* (
     case "decisions": {
       const decisions = yield* HumanDecisions;
       if (itemId === undefined)
-        return yield* answeredAs(Schema.Array(HumanDecisionRequest), decisions.pending(sessionId!));
+        return yield* answeredAt(
+          "GET /api/sessions/:session/decisions",
+          decisions.pending(sessionId!),
+        );
       // As the app does: the answer moves the card, and the board's loop looks now.
       const input = yield* Schema.decodeUnknownEffect(DecisionAnswerInput)(yield* body);
-      return yield* answeredAs(
-        HumanDecisionRequest,
+      return yield* answeredAt(
+        "POST /api/sessions/:session/decisions/:decision",
         decisions.answer({ ...input, sessionId: sessionId!, requestId: itemId }).pipe(
           Effect.tap((done) =>
             Effect.flatMap(KanbanOrchestrator, (orchestrator) =>
@@ -467,18 +514,20 @@ const route = Effect.fnUntraced(function* (
     case "queue":
       // A queued message's own path edits it, as the page removes or confirms one.
       if (itemId !== undefined)
-        return yield* answered(
+        return yield* answeredAt(
+          "POST /api/sessions/:session/queue/:message",
           Effect.flatMap(Schema.decodeUnknownEffect(QueueEditRequest)(yield* body), (edit) =>
             chat.editQueued(sessionId!, itemId, edit),
           ),
         );
       return request.method === "POST"
-        ? yield* answered(
+        ? yield* answeredAt(
+            "POST /api/sessions/:session/queue",
             Effect.flatMap(Schema.decodeUnknownEffect(QueueRequest)(yield* body), (queued) =>
               chat.enqueue(sessionId!, queued),
             ),
           )
-        : yield* answered(chat.queued(sessionId!));
+        : yield* answeredAt("GET /api/sessions/:session/queue", chat.queued(sessionId!));
     case "cancel":
       return yield* answered(chat.cancel(sessionId!));
     case "subagents":
@@ -486,9 +535,16 @@ const route = Effect.fnUntraced(function* (
         ? yield* answered(chat.subagentStatuses(sessionId!, undefined))
         : Response.json({ error: "not_found" }, { status: 404 });
     case "approvals": {
-      if (itemId === undefined) return yield* answered(chat.approvals(sessionId!));
+      if (itemId === undefined)
+        return yield* answeredAt(
+          "GET /api/sessions/:session/approvals",
+          chat.approvals(sessionId!),
+        );
       const { approved } = yield* Schema.decodeUnknownEffect(ApprovalRequest)(yield* body);
-      return yield* answered(chat.answerApproval(sessionId!, itemId, approved));
+      return yield* answeredAt(
+        "POST /api/sessions/:session/approvals/:approval",
+        chat.answerApproval(sessionId!, itemId, approved),
+      );
     }
     default:
       return Response.json({ error: "not_found" }, { status: 404 });

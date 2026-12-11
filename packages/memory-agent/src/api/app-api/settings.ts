@@ -17,6 +17,7 @@ import {
 } from "../../memory/embedding/contracts.ts";
 import { AgentRole, ImageFeatureStatus, ModelSelection } from "../../providers/contracts.ts";
 import { appRefusalFields, refusalWith, SameSite } from "../refusal.ts";
+import { JsonTaggedUnion } from "../../json-tagged-union.ts";
 
 const appRefusal = refusalWith(appRefusalFields);
 
@@ -62,7 +63,7 @@ export const SkillRouterSettings = Schema.Struct({ model: Schema.NullOr(ModelSel
 export type SkillRouterSettings = typeof SkillRouterSettings.Type;
 
 /** A user value, or null to go back to the machine default; or a project's place in the tree. */
-export const KanbanSettingsCommand = Schema.TaggedUnion({
+export const KanbanSettingsCommand = JsonTaggedUnion({
   SetConcurrency: { concurrency: Schema.NullOr(KanbanConcurrency) },
   /** The project goes in front of `before`, or last. */
   MoveProject: { projectId: Schema.String, before: Schema.NullOr(Schema.String) },
@@ -76,7 +77,7 @@ export type KanbanSettingsCommand = typeof KanbanSettingsCommand.Type;
  * - `enable` / `disable`: turns Search and Extract on or off for every project.
  * - `remove`: deletes the key and turns Kagi off.
  */
-export const KagiCommand = Schema.TaggedUnion({
+export const KagiCommand = JsonTaggedUnion({
   register: { key: Schema.Trim.pipe(Schema.check(Schema.isNonEmpty())) },
   remove: {},
   enable: {},
@@ -88,7 +89,7 @@ export type KagiCommand = typeof KagiCommand.Type;
  * - `choose` { choice }: `auto`, `cpu` or `gpu`; takes effect when the app next starts.
  * - `check`: checks WebGPU again, in the background.
  */
-export const EmbeddingCommand = Schema.TaggedUnion({
+export const EmbeddingCommand = JsonTaggedUnion({
   choose: { choice: EmbeddingChoice },
   check: {},
 });
@@ -101,7 +102,7 @@ export const ImageSettings = Schema.Struct({
 });
 export type ImageSettings = typeof ImageSettings.Type;
 
-export const ImageSettingsCommand = Schema.TaggedUnion({
+export const ImageSettingsCommand = JsonTaggedUnion({
   image_generation: { enabled: Schema.Boolean },
   cross_provider_media: { mode: CrossProviderMediaConsentMode },
 });
@@ -114,7 +115,7 @@ export type ImageSettingsCommand = typeof ImageSettingsCommand.Type;
  * - `restart_watch`: start the watcher again after it stopped; `watch` in the overview shows it.
  * - `interpret` { interpret }: whether migrated statements are interpreted like statements said here.
  */
-export const ImportCommand = Schema.TaggedUnion({
+export const ImportCommand = JsonTaggedUnion({
   run: {},
   restart_watch: {},
   enable: {},
@@ -130,7 +131,7 @@ export const ImprovementStatus = Schema.Struct({
 });
 export type ImprovementStatus = typeof ImprovementStatus.Type;
 
-export const ScanCommand = Schema.TaggedUnion({ start: {}, stop: {} });
+export const ScanCommand = JsonTaggedUnion({ start: {}, stop: {} });
 export type ScanCommand = typeof ScanCommand.Type;
 
 /** Reading or writing the settings file failed. */

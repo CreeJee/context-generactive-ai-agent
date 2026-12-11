@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { JsonTaggedUnion } from "../json-tagged-union.ts";
 
 export const ReportDeliveryFailure = Schema.Literals([
   "not_configured",
@@ -13,7 +14,7 @@ export const ReportDeliveryFailure = Schema.Literals([
 ]);
 export type ReportDeliveryFailure = typeof ReportDeliveryFailure.Type;
 
-export const ReportDeliveryResult = Schema.TaggedUnion({
+export const ReportDeliveryResult = JsonTaggedUnion({
   delivered: { messageId: Schema.String, deliveredAt: Schema.String },
   /** The same text was already delivered by this server process; resend requires a confirmation. */
   duplicate: { deliveredAt: Schema.String },

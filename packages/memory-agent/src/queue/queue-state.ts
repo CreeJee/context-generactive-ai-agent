@@ -1,6 +1,7 @@
 /** Browser-safe shapes of the message queue (R03: follow-up messages while a run answers). */
 import { Data, Schema } from "effect";
 import { UserMessageDelivery } from "../sessions/message-delivery.ts";
+import { JsonTaggedUnion } from "../json-tagged-union.ts";
 
 export { UserMessageDelivery };
 
@@ -14,7 +15,7 @@ export const queueDeliveredEvent = "memory-agent.queue.delivered";
 export const DeliveryVia = Schema.Literals(["tool_boundary", "next_turn"]);
 export type DeliveryVia = typeof DeliveryVia.Type;
 
-const ItemState = Schema.TaggedUnion({
+const ItemState = JsonTaggedUnion({
   /**
    * Goes out at the next tool-call boundary, or as the next turn the server starts when the run
    * completes. `delivery` says whether the message also cut the answer being written
@@ -46,7 +47,7 @@ export const QueuedMessage = Schema.Struct({
 export type QueuedMessage = typeof QueuedMessage.Type;
 
 /** Where the next delivery happens, as `QueueSnapshot.nextDelivery` names it. */
-const Delivery = Schema.TaggedUnion({
+const Delivery = JsonTaggedUnion({
   /** The head waits: the server sends it as the next turn once nothing runs (2026-11-02). */
   server: {},
   blocked: { messageId: Schema.String, reason: Schema.Literals(["editing", "held"]) },
@@ -75,7 +76,7 @@ export const QueueRequest = Schema.Struct({
 export type QueueRequest = typeof QueueRequest.Type;
 
 /** A change a page asks for on one queued message. */
-const Edit = Schema.TaggedUnion({
+const Edit = JsonTaggedUnion({
   /** Opens (or keeps) the message for editing and stores the unsaved text. */
   edit: { draft: Schema.String },
   /** Saves the edit: the message keeps its place and waits again (or stays held). */

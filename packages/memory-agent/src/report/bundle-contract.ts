@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { JsonTaggedUnion } from "../json-tagged-union.ts";
 
 /**
  * The evidence a report carries (decided 2026-10-18). The developer who reads the report cannot
@@ -24,7 +25,7 @@ const section = <S extends Schema.Constraint>(item: S) =>
     truncated: Schema.Boolean,
   });
 
-export const BundleEvent = Schema.TaggedUnion({
+export const BundleEvent = JsonTaggedUnion({
   Message: {
     role: Schema.Literals(["user", "assistant"]),
     at: Schema.String,

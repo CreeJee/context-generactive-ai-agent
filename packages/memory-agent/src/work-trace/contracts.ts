@@ -312,7 +312,7 @@ export type LifecycleIntent = typeof LifecycleIntent.Type;
  * An archive, restore or delete as the page reads it: done, waiting for a live attempt to stop
  * (finishing it again completes it), or blocked with why. The store's own views carry more.
  */
-export const LifecycleResult = Schema.TaggedUnion({
+export const LifecycleResult = JsonTaggedUnion({
   completed: {
     operationId: Schema.optionalKey(Schema.NullOr(Schema.String)),
     targetId: Schema.String,

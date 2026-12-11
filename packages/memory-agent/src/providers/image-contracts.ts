@@ -1,10 +1,11 @@
 import { OPENAI_IMAGE_MODELS, OpenAIImageModel } from "./model-catalog.ts";
-import { Data, Schema } from "effect";
+import { Data } from "effect";
+import { JsonTaggedUnion } from "../json-tagged-union.ts";
 
 export type ImageExecutionMode = "provider_tool" | "direct_adapter";
 export type ImageRouteVerification = "unverified" | "verified" | "unsupported";
 /** The model an image route runs: the provider's own choice, or one named model. */
-export const ImageExecutorModelSchema = Schema.TaggedUnion({
+export const ImageExecutorModelSchema = JsonTaggedUnion({
   provider_managed: {},
   explicit: { model: OpenAIImageModel },
 });

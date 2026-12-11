@@ -1,6 +1,6 @@
 import { Effect, HashSet, Iterable, Match, Predicate, Schema, SchemaTransformation } from "effect";
 import { BoardAuthor, CardRisk, CardStatus, cardContractFields, cardHoldFields } from "./card.ts";
-import { JsonTaggedUnion } from "../json-tagged-union.ts";
+import { jsonTagged, JsonTaggedUnion } from "../json-tagged-union.ts";
 
 /**
  * Workflow state, Plans and boards as the page reads and changes them. This module imports no
@@ -159,7 +159,7 @@ export const GoalOutcome = Schema.Struct({ id: OutcomeId, text: Schema.String })
 export type GoalOutcome = typeof GoalOutcome.Type;
 
 /** Where an outcome of the current Goal stands. */
-export const OutcomeStatus = Schema.TaggedUnion({
+export const OutcomeStatus = JsonTaggedUnion({
   /** No card serves the outcome. */
   Unplanned: {},
   /** Cards serving the outcome are not done yet. */
@@ -364,7 +364,7 @@ export type CardPatch = typeof CardPatch.Type;
 const Index = Schema.Int.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(0)));
 
 /** A user's board change. `planVersion` is the Plan the user saw; a newer one refuses it. */
-export const BoardEdit = Schema.TaggedUnion({
+export const BoardEdit = JsonTaggedUnion({
   AddCard: {
     planVersion: Schema.Int,
     card: CardDraft,
@@ -434,7 +434,7 @@ export type UserChangeRequest = typeof UserChangeRequest.Type;
  * What a person means by dragging a card on the board. The board turns a drop into one of these;
  * the owner decides the card's status from it.
  */
-export const BoardIntent = Schema.TaggedUnion({
+export const BoardIntent = JsonTaggedUnion({
   /** Same column: the card takes the place of `at`, which ranks it in its Goal's queue. */
   Reorder: { cardId: Schema.String, at: Schema.String },
   /** A blocked card goes back on the queue with a fresh attempt record. */
@@ -486,10 +486,14 @@ export const BoardView = Schema.Struct({
 export type BoardView = typeof BoardView.Type;
 
 /** A board change saved: the workflow state after it. */
-export const BoardEditApplied = Schema.TaggedStruct("Applied", { state: WorkflowState });
+export const BoardEditApplied = Schema.TaggedStruct("Applied", { state: WorkflowState }).pipe(
+  jsonTagged,
+);
 
 /** A change to an executing card, stored as a request the orchestrator settles. */
-export const BoardEditRequested = Schema.TaggedStruct("Requested", { request: UserChangeRequest });
+export const BoardEditRequested = Schema.TaggedStruct("Requested", {
+  request: UserChangeRequest,
+}).pipe(jsonTagged);
 
 /** Answer to a board change: the saved state, or the request stored for an executing card. */
 export type BoardEditResultCases = typeof BoardEditApplied.Type | typeof BoardEditRequested.Type;
@@ -520,7 +524,7 @@ const executionFields = {
   planVersion: Schema.Int,
 };
 
-export const WorkflowExecutionState = Schema.TaggedUnion({
+export const WorkflowExecutionState = JsonTaggedUnion({
   idle: {},
   running: executionFields,
   ready: executionFields,

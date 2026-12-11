@@ -40,7 +40,7 @@ export type DownloadPurpose = typeof DownloadPurpose.Type;
  *   `secondsLeft` follows the download's average speed so far, once it has run for a few seconds.
  * - `failed`: the download stopped before its end; it stays until the model is loaded again.
  */
-export const ModelDownload = Schema.TaggedUnion({
+export const ModelDownload = JsonTaggedUnion({
   downloading: {
     purpose: DownloadPurpose,
     model: Schema.String,
@@ -52,7 +52,7 @@ export const ModelDownload = Schema.TaggedUnion({
 export type ModelDownload = typeof ModelDownload.Type;
 
 /** How an embedder runs, for settings. Test and evaluation embedders are `other`. */
-const EmbedderRuntime = Schema.TaggedUnion({
+const EmbedderRuntime = JsonTaggedUnion({
   local: {
     mode: EmbeddingMode,
     /** Null until the model has loaded. */

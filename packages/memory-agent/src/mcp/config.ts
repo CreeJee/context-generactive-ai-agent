@@ -10,6 +10,7 @@ const { join } = platformPath;
 import { Array as Arr, Effect, FileSystem, Option, Result, Schema } from "effect";
 import type { ConfigFileFailureCode, ShownFailure } from "../runtime/shown-failure.ts";
 import type { McpScope } from "./contracts.ts";
+import { JsonTaggedUnion } from "../json-tagged-union.ts";
 
 export const globalMcpFile = (storageRoot: string) => join(storageRoot, "mcp.json");
 /** The same file name Claude Code and other agents read, so a project's servers are shared. */
@@ -73,7 +74,7 @@ export type McpOAuthConfig = typeof McpOAuthConfig.Type;
 const AuthorizationCode = McpOAuthConfig.cases.authorizationCode;
 const ClientCredentials = McpOAuthConfig.cases.clientCredentials;
 
-export const McpServerConfig = Schema.TaggedUnion({
+export const McpServerConfig = JsonTaggedUnion({
   /** A server the app starts itself and talks to over stdin/stdout. */
   stdio: {
     command: Schema.NonEmptyString,
@@ -244,7 +245,7 @@ const FileEntry = Schema.Union([
     env: Schema.optional(StringMap),
   }).pipe(
     Schema.decodeTo(
-      StdioServer,
+      Schema.toType(StdioServer),
       SchemaTransformation.transform({
         decode: (entry) =>
           StdioServer.make({
@@ -263,7 +264,7 @@ const FileEntry = Schema.Union([
     oauth: Schema.optionalKey(OAuthFileEntry),
   }).pipe(
     Schema.decodeTo(
-      HttpServer,
+      Schema.toType(HttpServer),
       SchemaTransformation.transform({
         decode: (entry) =>
           HttpServer.make({
@@ -309,10 +310,17 @@ export interface McpFileRead {
   readonly error: ShownFailure<ConfigFileFailureCode> | null;
 }
 
+/**
+ * The hash of the configuration with its case under `_tag`, as releases up to 0.2.0 hashed it, so
+ * trust given before keeps its fingerprint.
+ */
 export const fingerprintOf = (config: McpServerConfig) =>
   hashSha256(
     JSON.stringify(
-      EffectFunction.flow(Schema.encodeResult(McpServerConfig), Result.getOrThrow)(config),
+      EffectFunction.flow(
+        Schema.encodeResult(Schema.toType(McpServerConfig)),
+        Result.getOrThrow,
+      )(config),
     ),
   );
 

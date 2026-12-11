@@ -1,5 +1,6 @@
 import { Array as EffectArray, Effect, Function as EffectFunction, Option, Schema } from "effect";
 import type { ProviderModel } from "./contracts.ts";
+import { jsonTagged } from "../json-tagged-union.ts";
 
 /** Used when the server never reports the model's real context window. */
 export const OPENAI_COMPATIBLE_DEFAULT_CONTEXT_WINDOW = 32_000;
@@ -261,5 +262,5 @@ export type OpenAICompatibleStatus = typeof OpenAICompatibleStatus.Type;
 export const CompatibleAccountsView = Schema.TaggedStruct(
   "compatible-endpoint",
   OpenAICompatibleStatus.fields,
-);
+).pipe(jsonTagged);
 export type CompatibleAccountsView = typeof CompatibleAccountsView.Type;

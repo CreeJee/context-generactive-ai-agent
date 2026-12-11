@@ -13,6 +13,7 @@ import {
 import { SkillCatalog } from "../../skills/contracts.ts";
 import { ProjectBoard } from "../../workflow/contracts.ts";
 import { appRefusalFields, refusalWith, SameSite } from "../refusal.ts";
+import { JsonTaggedUnion } from "../../json-tagged-union.ts";
 
 const appRefusal = refusalWith(appRefusalFields);
 
@@ -28,7 +29,7 @@ export type ProjectSettings = typeof ProjectSettings.Type;
  * - `trust` { scope, name, trusted }: allow (or stop) starting that exact configuration.
  * - `reconnect` { name }: after automatic reconnecting gave up, try again.
  */
-export const ExternalAgentCommand = Schema.TaggedUnion({
+export const ExternalAgentCommand = JsonTaggedUnion({
   trust: { scope: AgentScope, name: Schema.NonEmptyString, trusted: Schema.Boolean },
   reconnect: { name: Schema.NonEmptyString },
 });
@@ -43,7 +44,7 @@ export type ExternalAgentCommand = typeof ExternalAgentCommand.Type;
  * - `toolHint` { scope, name, tool, hint, value }: the user's value for one of a tool's MCP
  *   annotation hints, which wins over the server's; `null` goes back to the server's or the spec's.
  */
-export const McpCommand = Schema.TaggedUnion({
+export const McpCommand = JsonTaggedUnion({
   trust: { scope: McpScope, name: Schema.NonEmptyString, trusted: Schema.Boolean },
   login: {
     scope: McpScope,
@@ -78,7 +79,7 @@ export type ProjectKanbanSettings = typeof ProjectKanbanSettings.Type;
  * - `MoveGoal`: the conversation's Goal goes in front of `before`, or last, and the project's
  *   boards look again.
  */
-export const ProjectKanbanCommand = Schema.TaggedUnion({
+export const ProjectKanbanCommand = JsonTaggedUnion({
   SetProtectedBranches: { protectedBranches: ProtectedBranches },
   MoveGoal: { sessionId: Schema.String, before: Schema.NullOr(Schema.String) },
 });

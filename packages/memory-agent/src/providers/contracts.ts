@@ -2,6 +2,7 @@ import type { GlobalConfigFailed } from "../config/global-config.ts";
 import { Data, type Duration, Effect, Schema, type Scope } from "effect";
 import type { AiError, LanguageModel } from "effect/ai";
 import type { MessageSource } from "../chat-store/schema.ts";
+import { JsonTaggedUnion } from "../json-tagged-union.ts";
 
 /** Persisted model connection ID. Compatible endpoints are not an OpenAI vendor identity. */
 export const ProviderId = Schema.Literals(["openai", "anthropic", "openai-compatible"]);
@@ -21,7 +22,7 @@ export const NativeToolSupport = Schema.TaggedUnion({
 });
 export type NativeToolSupport = typeof NativeToolSupport.Type;
 
-export const ProviderConnection = Schema.TaggedUnion({
+export const ProviderConnection = JsonTaggedUnion({
   subscription: {
     accountProvider: SubscriptionAccountProvider,
     nativeTools: NativeToolSupport,
@@ -167,7 +168,7 @@ const connectionFailed = {
   transportCode: Schema.optionalKey(Schema.String),
   proxyRoute: Schema.optionalKey(Schema.Literals(["direct", "unavailable", "attempted"])),
 };
-const AuthConnection = Schema.TaggedUnion({
+const AuthConnection = JsonTaggedUnion({
   "signed-out": signedOut,
   pending: { provider: ProviderId, authorizationUrl: Schema.String },
   "signed-in": signedIn,
@@ -180,7 +181,7 @@ export const AuthConnectionState = Data.taggedEnum<AuthConnectionState>();
 export type AuthStatus = AuthConnectionState["_tag"];
 
 /** An `AuthConnectionState` as the page receives it (`/api/auth`): a pending login's URL is `authUrl`. */
-export const ProviderAuthState = Schema.TaggedUnion({
+export const ProviderAuthState = JsonTaggedUnion({
   "signed-out": signedOut,
   pending: { provider: ProviderId, authUrl: Schema.String },
   "signed-in": signedIn,

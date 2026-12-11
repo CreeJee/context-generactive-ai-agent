@@ -41,7 +41,7 @@ export const DecisionCloseReason = Schema.Literals([
 ]);
 export type DecisionCloseReason = typeof DecisionCloseReason.Type;
 
-const State = Schema.TaggedUnion({
+const State = JsonTaggedUnion({
   Pending: {},
   Answered: { answer: DecisionAnswer },
   Closed: { reason: Schema.NullOr(DecisionCloseReason) },
