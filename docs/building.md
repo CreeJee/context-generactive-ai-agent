@@ -88,16 +88,17 @@ vp run notarize          # dist/context-agent-darwin-arm64.dmg (+ .sha256)
 
 ## 릴리스 (GitHub Actions)
 
-`.github/workflows/release.yml`이 macOS arm64(`macos-15`)와 Windows x64(`windows-latest`)에서 빌드합니다.
+`.github/workflows/release.yml`("Release binaries")이 macOS arm64(`macos-15`)와 Windows x64(`windows-latest`)에서 빌드합니다. 릴리스를 발행해도 저절로 돌지 않고 손으로만 실행합니다. 러너를 언제 쓸지 직접 정하기 위해서입니다.
 
 1. GitHub에서 태그를 붙여 릴리스를 발행합니다(pre-release도 됨).
-2. 워크플로가 각 러너에서 `vp run package` → `vp run smoke-package`를 돌립니다.
-3. 통과하면 릴리스에 올립니다:
+2. Actions 탭에서 "Release binaries"를 실행하고, "Use workflow from"에서 그 태그를 고릅니다. `gh workflow run release.yml --ref 0.3.0`도 같습니다.
+3. 워크플로가 각 러너에서 `vp run package` → `vp run smoke-package`를 돌립니다. 태그에 릴리스가 없으면 빌드 전에 멈추고, pre-release면 prerelease 채널로 빌드합니다.
+4. 통과하면 릴리스에 올립니다:
    - `context-agent-<태그>-darwin-arm64.tar.gz` (+ `.sha256`)
    - `context-agent-<태그>-win32-x64.zip` (+ `.sha256`)
    - 압축 안에는 실행 파일과 실행 파일의 `.sha256`이 있습니다.
 
-릴리스 없이 확인만 하려면 Actions 탭에서 "Release binaries"를 수동 실행합니다. 압축 파일은 워크플로 artifact로 남습니다.
+릴리스 없이 확인만 하려면 "Use workflow from"에서 브랜치를 고릅니다. 압축 파일은 워크플로 artifact로 남습니다.
 
 테스트를 거치지 않고 올리려면 `.github/workflows/release-without-checks.yml`("Release binaries without checks")을 손으로 실행하고 `tag`에 발행한 릴리스의 태그(예: `0.1.0`)를 넣습니다. `gh workflow run release-without-checks.yml -f tag=0.1.0`도 같습니다. 그 태그를 checkout해 같은 두 플랫폼에서 `vp run package`만 돌리고, 위와 같은 이름의 압축을 그 릴리스에 덮어 올립니다. 태그에 릴리스가 없으면 빌드 전에 멈추고, pre-release면 prerelease 채널로 빌드합니다. 이 워크플로는 저절로 돌지 않습니다.
 

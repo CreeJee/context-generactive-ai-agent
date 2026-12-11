@@ -1,11 +1,10 @@
-# Builds the executable on each supported platform, checks it with the smoke test, and attaches
-# the archives to the GitHub release. Run by hand (Actions → Release binaries → Run workflow) to get
-# the archives as workflow artifacts without a release. See docs/building.md.
+# Builds the executable on each supported platform and checks it with the smoke test. Runs only by
+# hand (Actions → Release binaries → Run workflow), so publishing a release does not take runners on
+# its own. "Use workflow from" picks what is built: the tag of a published release attaches the
+# archives to that release; a branch keeps them as workflow artifacts. See docs/building.md.
 name: Release binaries
 
 on:
-  release:
-    types: [published]
   workflow_dispatch:
 
 permissions:
@@ -28,11 +27,24 @@ jobs:
       # Only for attaching the archives to the release.
       contents: write
     env:
-      # Release builds embed the v-prefixed SemVer tag; manual artifacts identify as development.
-      LABEL: ${{ github.event_name == 'release' && github.event.release.tag_name || github.sha }}
-      CONTEXT_AGENT_VERSION: ${{ github.event_name == 'release' && github.event.release.tag_name || '0.0.0-dev' }}
-      CONTEXT_AGENT_RELEASE_CHANNEL: ${{ github.event_name == 'release' && (github.event.release.prerelease && 'prerelease' || 'stable') || 'prerelease' }}
+      # A tag build embeds the release tag as its version; a branch build identifies as development.
+      LABEL: ${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
+      CONTEXT_AGENT_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '0.0.0-dev' }}
     steps:
+      # Fails before the build when the tag has no release to attach to. A pre-release, or a branch,
+      # builds on the prerelease channel.
+      - name: Release channel
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          channel=prerelease
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            prerelease=$(gh release view "$LABEL" --repo "$GITHUB_REPOSITORY" --json isPrerelease --jq .isPrerelease)
+            if [ "$prerelease" != "true" ]; then channel=stable; fi
+          fi
+          echo "CONTEXT_AGENT_RELEASE_CHANNEL=$channel" >> "$GITHUB_ENV"
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Node comes from .node-version (26.12.1, the 2026-10-21 security release), pnpm from package.json devEngines.
@@ -83,7 +95,7 @@ jobs:
           "ARCHIVE=$archive" | Out-File -Encoding utf8 -Append $env:GITHUB_ENV
 
       - name: Attach to the release
-        if: github.event_name == 'release'
+        if: github.ref_type == 'tag'
         working-directory: apps/agent/dist
         shell: bash
         env:
@@ -91,7 +103,7 @@ jobs:
         run: gh release upload "$LABEL" "$ARCHIVE" "$ARCHIVE.sha256" --clobber
 
       - name: Keep as workflow artifact
-        if: github.event_name == 'workflow_dispatch'
+        if: github.ref_type != 'tag'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: context-agent-${{ matrix.target }}

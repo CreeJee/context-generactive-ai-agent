@@ -7329,3 +7329,10 @@
 - apps/agent 브라우저는 HttpApi 클라이언트가 같은 스키마로 인코딩하고 디코드해서 바뀌는 것이 없다. ACP 브리지(`acp/app-api.ts`)는 본문을 손으로 만들지 않고 공유 스키마로 인코딩해 보내고, 응답에 쓰는 자기 구조체도 `type`으로 읽는다. T3 포크는 함께 바뀐다.
 - 저장되지 않으므로 마이그레이션은 없다. MCP 서버의 신뢰 지문(`fingerprintOf`)은 지금처럼 `McpServerConfig`의 앱 안 값(`_tag` 형식)을 해시한다. 인코딩된 형식을 해시하면 이미 신뢰한 서버의 지문이 모두 바뀌어 다시 신뢰를 물어야 한다.
 - JSON으로 나가지 않는 유니온은 그대로다: 워커와 주고받는 `LoadEvent`·`RerankLoadEvent`·`OwnerCommand`, 도구 안의 `TextFileRejectedReason`, `GoalExecutionSideEffectState`.
+
+## 릴리스 바이너리는 손으로만 빌드한다 (2026-12-11)
+
+- `Release binaries`(`.github/workflows/release.yml`)는 릴리스 발행으로 저절로 돌지 않고 `workflow_dispatch`로만 돈다. 사용자가 정했다. 릴리스가 macOS 러너를 저절로 잡으면, 같은 계정의 t3code 포크 릴리스가 러너를 받지 못하는 때가 있다고 봤다.
+- 무엇을 빌드할지는 "Use workflow from"에서 고른다. 태그를 고르면 그 태그를 버전으로 빌드해 그 릴리스에 올린다. 릴리스가 없는 태그면 빌드 전에 멈추고, pre-release면 prerelease 채널로 빌드한다. 브랜치를 고르면 `0.0.0-dev`로 빌드해 workflow artifact로만 남긴다.
+- 그래서 릴리스는 두 단계가 된다: 발행한 뒤 그 태그로 워크플로를 실행한다. `release-without-checks.yml`은 그대로다.
+- 같은 날 릴리스 스모크의 acp 검사도 고쳤다(#53). 검사가 stdin을 바로 닫아서, acp가 initialize의 답을 쓰기 전에 끝났다. 0.2.0에 바이너리가 없는 이유가 이것이다.
