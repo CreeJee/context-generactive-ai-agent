@@ -230,16 +230,21 @@ const program = Effect.gen(function* () {
         ChildProcess.make(executable, ["acp", "--port", String(port)], {
           env: childEnv,
           extendEnv: true,
-          stdin: Stream.make(new TextEncoder().encode(`${initialize}\n`)),
+          // Kept open, as an editor keeps it while it waits: a closed stdin ends the connection, and
+          // with it any answer not written yet.
+          stdin: Stream.concat(
+            Stream.make(new TextEncoder().encode(`${initialize}\n`)),
+            Stream.never,
+          ),
           stderr: "ignore",
         }),
       );
+      // The first answer is enough; the process stops when the scope closes.
       return yield* child.stdout.pipe(
         Stream.decodeText(),
-        Stream.runFold(
-          () => "",
-          (text, part) => text + part,
-        ),
+        Stream.splitLines,
+        Stream.runHead,
+        Effect.map(Option.getOrElse(() => "")),
       );
     }),
   ).pipe(Effect.timeout(30_000));
