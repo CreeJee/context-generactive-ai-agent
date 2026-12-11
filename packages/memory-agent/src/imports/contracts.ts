@@ -1,6 +1,7 @@
 import { Schema } from "effect";
 import { LoopHealth } from "../runtime/loop-health.ts";
 import { ImportSourceName } from "./items.ts";
+import { JsonTaggedUnion } from "../json-tagged-union.ts";
 
 /**
  * How migrating other agents' transcripts looks on the settings page. This module imports no server
@@ -45,7 +46,7 @@ export const ImportFailure = Schema.Struct({
 export type ImportFailure = typeof ImportFailure.Type;
 
 /** The pass running now, or the latest one this server ran. */
-const ImportActivity = Schema.TaggedUnion({
+const ImportActivity = JsonTaggedUnion({
   running: { ...PassProgress.fields, startedAt: Schema.String },
   finished: { ...PassProgress.fields, startedAt: Schema.String, finishedAt: Schema.String },
   /** The worker itself failed (not one transcript): nothing after that point was read. */

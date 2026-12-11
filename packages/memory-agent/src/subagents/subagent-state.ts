@@ -2,6 +2,7 @@
 import { Schema } from "effect";
 import { QueuedMessage } from "../queue/queue-state.ts";
 import { CardStatus } from "../workflow/card.ts";
+import { JsonTaggedUnion } from "../json-tagged-union.ts";
 
 export const SubagentStatus = Schema.Literals([
   "running",
@@ -78,7 +79,7 @@ export const SubagentStatusView = Schema.Struct({
 export type SubagentStatusView = typeof SubagentStatusView.Type;
 
 /** What became of a person's message to a subagent, so a page can say it. */
-export const SubagentMessageSent = Schema.TaggedUnion({
+export const SubagentMessageSent = JsonTaggedUnion({
   /** The agent runs: the message waits in its queue and joins when one of its tool calls returns. */
   Queued: { message: QueuedMessage },
   /**

@@ -5,6 +5,7 @@ import {
   McpLoginFailureCode,
   shownFailure,
 } from "../runtime/shown-failure.ts";
+import { JsonTaggedUnion } from "../json-tagged-union.ts";
 
 /**
  * MCP servers as the settings page shows them. This module imports no server code, so the browser
@@ -80,7 +81,7 @@ export const mcpHint: {
 );
 
 /** What the settings page shows for one server. */
-const ServerState = Schema.TaggedUnion({
+const ServerState = JsonTaggedUnion({
   untrusted: {},
   /** Trusted once, but the configuration has changed since. */
   changed: {},
@@ -143,7 +144,7 @@ const NamedValue = Schema.Struct({ name: Schema.String, value: Schema.String });
  * One server as ACP sends it: its environment and headers are lists of name and value. `own` marks
  * the editor's own server, whose tools the editor authorizes, as the client named it at initialize.
  */
-export const EditorMcpServer = Schema.TaggedUnion({
+export const EditorMcpServer = JsonTaggedUnion({
   /** A server the app starts itself, in the folder the conversation works in. */
   stdio: {
     name: Schema.String,

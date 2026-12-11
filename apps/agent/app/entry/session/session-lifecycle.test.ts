@@ -7,6 +7,7 @@ import {
   SessionArchiveResult,
   SessionChange,
 } from "../api";
+import { SessionChange as SessionChangeBody } from "memory-agent/app-api";
 const appFetch = vi.fn<typeof fetch>();
 const api = makeSessionLifecycleClient(appFetch);
 
@@ -53,6 +54,15 @@ function respond(body: LifecycleFixture, status = 200) {
   appFetch.mockResolvedValueOnce(Response.json(body, { status }));
 }
 
+const encodeResult = Schema.encodeEffect(ArchiveTaskResult);
+const decodeChange = Schema.decodeEffect(Schema.fromJsonString(SessionChangeBody));
+const decodeKey = Schema.decodeEffect(
+  Schema.fromJsonString(Schema.Struct({ idempotencyKey: Schema.NonEmptyString })),
+);
+/** Answers the next call with the result as the server sends it. */
+const respondResult = (result: ArchiveTaskResult, status = 200) =>
+  Effect.map(encodeResult(result), (body) => respond(body, status));
+
 // The client resolves the API's paths against the page, as in the browser.
 beforeEach(() => vi.stubGlobal("location", new URL("http://app.test/")));
 afterEach(() => {
@@ -81,7 +91,7 @@ describe("server-authoritative session lifecycle client", () => {
 
   it.effect("preserves completed deletion", () =>
     Effect.gen(function* () {
-      respond(completed);
+      yield* respondResult(completed);
       expect(yield* call(() => api.deleteSession(session.id))).toEqual(completed);
     }),
   );
@@ -89,7 +99,7 @@ describe("server-authoritative session lifecycle client", () => {
   describe.each(actions)("$name", ({ invoke, change }) => {
     it.effect("preserves HTTP 202 waiting instead of reporting completion", () =>
       Effect.gen(function* () {
-        respond(waiting, 202);
+        yield* respondResult(waiting, 202);
         expect(yield* call(() => invoke())).toEqual(waiting);
         const [url, init] = appFetch.mock.calls[0] ?? [];
         expect(new Request(url ?? "").url).toBe("http://app.test/api/sessions/session%2F1");
@@ -97,19 +107,15 @@ describe("server-authoritative session lifecycle client", () => {
           method: "POST",
           headers: { "content-type": "application/json" },
         });
-        const body = yield* Schema.decodeEffect(
-          Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json)),
-        )(yield* Effect.promise(() => new Response(init?.body).text()));
-        const idempotencyKey = yield* Schema.decodeUnknownEffect(Schema.NonEmptyString)(
-          body.idempotencyKey,
-        );
-        expect(body).toEqual(change(idempotencyKey));
+        const text = yield* Effect.promise(() => new Response(init?.body).text());
+        const { idempotencyKey } = yield* decodeKey(text);
+        expect(yield* decodeChange(text)).toEqual(change(idempotencyKey));
       }),
     );
 
     it.effect.each([202, 409])("preserves HTTP %s blocked as an expected result", (status) =>
       Effect.gen(function* () {
-        respond(blocked, status);
+        yield* respondResult(blocked, status);
         expect(yield* call(() => invoke())).toEqual(blocked);
       }),
     );

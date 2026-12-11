@@ -54,6 +54,7 @@ import {
   ProviderUnavailable,
   SelectedProviderUnavailable,
 } from "./providers.ts";
+import { JsonTaggedUnion } from "../../json-tagged-union.ts";
 
 const appRefusal = refusalWith(appRefusalFields);
 
@@ -105,7 +106,7 @@ export const DecisionAnswerInput = Schema.Struct({
 export type DecisionAnswerInput = typeof DecisionAnswerInput.Type;
 
 /** The board's own commands; a `BoardIntent` is what a person meant by dragging a card. */
-export const KanbanCommand = Schema.TaggedUnion({
+export const KanbanCommand = JsonTaggedUnion({
   /** Runs the executing Plan as a kanban board. */
   Start: {},
   /** Runs the board's loop again after it stopped on exhausted retries or a defect. */
@@ -159,7 +160,7 @@ export type SubagentTranscript = typeof SubagentTranscript.Type;
  * or pause its workflow. A retried change with the same `idempotencyKey` answers the first one's
  * operation.
  */
-export const SessionChange = Schema.TaggedUnion({
+export const SessionChange = JsonTaggedUnion({
   Archive: { archived: Schema.Boolean, idempotencyKey: Schema.optional(Schema.String) },
   Delete: { idempotencyKey: Schema.String },
   /** Names the conversation; `null` puts the automatic title back. */

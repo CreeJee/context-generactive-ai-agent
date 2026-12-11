@@ -13,6 +13,7 @@ import {
 } from "../../report/diagnosis-contract.ts";
 import { NoStore } from "../no-store.ts";
 import { appRefusalFields, refusalWith, SameSite } from "../refusal.ts";
+import { JsonTaggedUnion } from "../../json-tagged-union.ts";
 
 const appRefusal = refusalWith(appRefusalFields);
 
@@ -38,7 +39,7 @@ export type ReportSessionOpened = typeof ReportSessionOpened.Type;
  * Sends the reviewed report once, with the evidence bundle the user previewed; `resend` confirms a
  * text that was or may have been sent already. `defect_reports` turns sending defects on or off.
  */
-export const ReportDeliveryCommand = Schema.TaggedUnion({
+export const ReportDeliveryCommand = JsonTaggedUnion({
   send: {
     text: Schema.String,
     evidence: Schema.NullOr(ReportBundle),

@@ -4,6 +4,7 @@ import {
   ExternalAgentFailureCode,
   shownFailure,
 } from "../runtime/shown-failure.ts";
+import { JsonTaggedUnion } from "../json-tagged-union.ts";
 
 /**
  * External agents as the settings page shows them. This module imports no server code, so the
@@ -14,7 +15,7 @@ export const AgentScope = Schema.Literals(["global", "project"]);
 export type AgentScope = typeof AgentScope.Type;
 
 /** Connection state of one external agent, as settings show it. */
-const LinkState = Schema.TaggedUnion({
+const LinkState = JsonTaggedUnion({
   idle: {},
   connecting: { failures: Schema.Finite },
   connected: { agent: Schema.NullOr(Schema.String), loadSession: Schema.Boolean },
@@ -25,7 +26,7 @@ const LinkState = Schema.TaggedUnion({
 });
 export type AgentLinkState = typeof LinkState.Type;
 
-const TrustState = Schema.TaggedUnion({
+const TrustState = JsonTaggedUnion({
   untrusted: {},
   changed: {},
   trusted: { link: LinkState },

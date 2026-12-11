@@ -1,8 +1,9 @@
 /** The approvals of a project that wait for the user, as the page sees them. Safe to import in the browser. */
 import { Schema } from "effect";
 import { RelayedApprovalView } from "./relayed-state.ts";
+import { JsonTaggedUnion } from "../json-tagged-union.ts";
 
-export const WaitingApproval = Schema.TaggedUnion({
+export const WaitingApproval = JsonTaggedUnion({
   /** A conversation's own run stopped on approvals: one entry per run, whatever it asks. */
   Conversation: {
     sessionId: Schema.String,

@@ -81,7 +81,7 @@ export type ScanFailure = typeof ScanFailure.Type;
 const Progress = Schema.Struct({ done: Schema.Int, total: Schema.Int });
 
 /** Where the background scan stands. A finished scan's result is the recorded index. */
-export const ScanState = Schema.TaggedUnion({
+export const ScanState = JsonTaggedUnion({
   idle: {},
   running: {
     startedAt: Schema.String,

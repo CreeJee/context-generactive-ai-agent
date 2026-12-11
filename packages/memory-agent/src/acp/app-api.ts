@@ -1,5 +1,13 @@
 import { Effect, Function as EffectFunction, Result, Schema } from "effect";
-import { DecisionAnswerInput } from "../api/app-api/sessions.ts";
+import { ProjectKanbanCommand } from "../api/app-api/projects.ts";
+import {
+  DecisionAnswerInput,
+  EditorMcpServersRequest,
+  KanbanCommand,
+  SessionChange,
+} from "../api/app-api/sessions.ts";
+import { ImageSettingsCommand } from "../api/app-api/settings.ts";
+import { QueueEditRequest } from "../queue/queue-state.ts";
 import { HumanDecisionRequest, KanbanScheduleView, KanbanStarted } from "../kanban/contracts.ts";
 import { type EditorMcpServer, EditorMcpServerView } from "../mcp/contracts.ts";
 import { SubscriptionAccountsView } from "../oauth/contracts.ts";
@@ -13,7 +21,14 @@ import { LoopHealth } from "../runtime/loop-health.ts";
 import type { UserMessageDelivery } from "../sessions/message-delivery.ts";
 import { SubagentStatusView } from "../subagents/subagent-state.ts";
 import { CardRisk, CardStatus } from "../workflow/card.ts";
-import { type BoardEdit, type BoardIntent, PlanStatus } from "../workflow/contracts.ts";
+import {
+  BoardEdit as BoardEditSchema,
+  type BoardEdit,
+  BoardIntent as BoardIntentSchema,
+  type BoardIntent,
+  PlanStatus,
+} from "../workflow/contracts.ts";
+import { JsonTaggedUnion } from "../json-tagged-union.ts";
 
 /** Where the running app is, unless `CONTEXT_AGENT_URL` says otherwise. */
 export const defaultAppUrl = "http://127.0.0.1:5173";
@@ -61,7 +76,7 @@ const ModelCatalog = Schema.Struct({
  * signed in, and which provider to name when it is not. Asked without a provider, `/api/auth`
  * answers for the provider the app's runs use.
  */
-export const AuthSummary = Schema.TaggedUnion({
+export const AuthSummary = JsonTaggedUnion({
   "signed-out": { provider: ProviderId },
   pending: { provider: ProviderId },
   "signed-in": { provider: ProviderId },
@@ -95,7 +110,9 @@ const RunSummary = Schema.Struct({
     ),
   }),
   /** What the Goal's run is doing; `blocked` waits for a person. */
-  execution: Schema.optional(Schema.Struct({ _tag: Schema.String })),
+  execution: Schema.optional(
+    Schema.Struct({ _tag: Schema.String }).pipe(Schema.encodeKeys({ _tag: "type" })),
+  ),
 });
 export type RunSummary = typeof RunSummary.Type;
 const QueueSummary = Schema.Struct({
@@ -106,7 +123,7 @@ const QueueSummary = Schema.Struct({
       state: Schema.Struct({
         _tag: Schema.String,
         runId: Schema.optional(Schema.NullOr(Schema.String)),
-      }),
+      }).pipe(Schema.encodeKeys({ _tag: "type" })),
     }),
   ),
 });
@@ -172,7 +189,9 @@ const KanbanSummary = Schema.Union([
 ]);
 export type KanbanSummary = typeof KanbanSummary.Type;
 /** A board change saved (`Applied`), or stored as a request for an executing card (`Requested`). */
-const BoardChangeAnswer = Schema.Struct({ _tag: Schema.Literals(["Applied", "Requested"]) });
+const BoardChangeAnswer = Schema.Struct({ _tag: Schema.Literals(["Applied", "Requested"]) }).pipe(
+  Schema.encodeKeys({ _tag: "type" }),
+);
 /** A change of a conversation's mode (`Move`) or of its Goal's run (`Control`). */
 export type WorkflowChange =
   | { readonly _tag: "Move"; readonly move: "chat" | "goal" | "run" }
@@ -308,6 +327,17 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
     headers: new Headers({ "Content-Type": "application/json" }),
     body: json,
   });
+  /** Posts `value` as the app API's endpoint decodes `body`, and reads the answer as `response`. */
+  const send = <B, J, A, I>(
+    body: Schema.Codec<B, J>,
+    value: B,
+    response: Schema.Codec<A, I>,
+    path: string,
+  ) =>
+    Schema.encodeEffect(Schema.fromJsonString(body))(value).pipe(
+      Effect.orDie,
+      Effect.flatMap((json) => request(response, path, post(json))),
+    );
 
   return {
     baseUrl,
@@ -441,10 +471,11 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
      * them. The app keeps them in memory and answers their names and transports only.
      */
     setSessionMcpServers: (sessionId: string, servers: ReadonlyArray<EditorMcpServer>) =>
-      request(
+      send(
+        EditorMcpServersRequest,
+        { servers },
         Schema.Struct({ servers: Schema.Array(EditorMcpServerView) }),
         `/api/sessions/${encodeURIComponent(sessionId)}/mcp-servers`,
-        post(JSON.stringify({ servers })),
       ),
 
     /** The names of the skills a run of the conversation can use now. */
@@ -464,10 +495,11 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
 
     /** Names a conversation; `null` puts the automatic title back. */
     renameSession: (sessionId: string, title: string | null) =>
-      request(
+      send(
+        SessionChange,
+        SessionChange.cases.Rename.make({ title }),
         SessionSummary,
         `/api/sessions/${encodeURIComponent(sessionId)}`,
-        post(JSON.stringify({ _tag: "Rename", title })),
       ),
 
     /** Gives the conversation a model of its own, or with null lets it follow the app's again. */
@@ -509,10 +541,11 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
      * read it, `queue_reserved` while the next turn is taking it, `queue_not_found` when it is gone.
      */
     removeQueued: (sessionId: string, messageId: string) =>
-      request(
+      send(
+        QueueEditRequest,
+        QueueEditRequest.cases.remove.make({}),
         Schema.Null,
         `/api/sessions/${encodeURIComponent(sessionId)}/queue/${encodeURIComponent(messageId)}`,
-        post(JSON.stringify({ _tag: "remove" })),
       ),
 
     /** Stores an image a message will show; the app reads its type from the bytes. */
@@ -525,19 +558,16 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
 
     /** Puts an archived conversation back among the open ones. */
     restoreSession: (sessionId: string) =>
-      request(
+      send(
+        SessionChange,
+        SessionChange.cases.Archive.make({ archived: false }),
         Schema.Unknown,
         `/api/sessions/${encodeURIComponent(sessionId)}`,
-        post(JSON.stringify({ _tag: "Archive", archived: false })),
       ),
 
     /** Moves the conversation between Chat and Goal, approves its Plan, or pauses its Goal. */
     changeWorkflow: (sessionId: string, change: WorkflowChange) =>
-      request(
-        Schema.Unknown,
-        `/api/sessions/${encodeURIComponent(sessionId)}`,
-        post(JSON.stringify(change)),
-      ),
+      send(SessionChange, change, Schema.Unknown, `/api/sessions/${encodeURIComponent(sessionId)}`),
 
     /** The project's open Plans as boards, running boards first; no cards, only their counts. */
     projectBoards: (projectId: string) =>
@@ -559,10 +589,11 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
      * card is stored as a request the Goal's planner settles (`Requested`).
      */
     editBoard: (sessionId: string, edit: BoardEdit) =>
-      request(
+      send(
+        BoardEditSchema,
+        edit,
         BoardChangeAnswer,
         `/api/sessions/${encodeURIComponent(sessionId)}/board`,
-        post(JSON.stringify(edit)),
       ),
 
     /**
@@ -571,42 +602,47 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
      * refuses what the card's state does not fit.
      */
     boardIntent: (sessionId: string, intent: BoardIntent) =>
-      request(
+      send(
+        BoardIntentSchema,
+        intent,
         BoardChangeAnswer,
         `/api/sessions/${encodeURIComponent(sessionId)}/kanban`,
-        post(JSON.stringify(intent)),
       ),
 
     /** Runs the executing Plan as a kanban board; refused before the Plan is approved. */
     startKanban: (sessionId: string) =>
-      request(
+      send(
+        KanbanCommand,
+        KanbanCommand.cases.Start.make({}),
         KanbanStarted,
         `/api/sessions/${encodeURIComponent(sessionId)}/kanban`,
-        post(JSON.stringify({ _tag: "Start" })),
       ),
 
     /** Runs the board's loop again after it stopped on exhausted retries or a defect. */
     restartKanbanLoop: (sessionId: string) =>
-      request(
+      send(
+        KanbanCommand,
+        KanbanCommand.cases.RestartLoop.make({}),
         Schema.Struct({ restarted: Schema.Literal(true) }),
         `/api/sessions/${encodeURIComponent(sessionId)}/kanban`,
-        post(JSON.stringify({ _tag: "RestartLoop" })),
       ),
 
     /** Checks again the outcomes whose last check ended without a verdict. */
     recheckOutcomes: (sessionId: string) =>
-      request(
+      send(
+        KanbanCommand,
+        KanbanCommand.cases.RecheckOutcomes.make({}),
         Schema.Struct({ rechecked: Schema.Literal(true) }),
         `/api/sessions/${encodeURIComponent(sessionId)}/kanban`,
-        post(JSON.stringify({ _tag: "RecheckOutcomes" })),
       ),
 
     /** The project's Goals (by Goal instance) this Goal waits for to merge; empty lifts the wait. */
     setGoalDependencies: (sessionId: string, dependsOn: ReadonlyArray<string>) =>
-      request(
+      send(
+        KanbanCommand,
+        KanbanCommand.cases.SetDependencies.make({ dependsOn }),
         Schema.Struct({ dependsOn: Schema.Array(Schema.String) }),
         `/api/sessions/${encodeURIComponent(sessionId)}/kanban`,
-        post(JSON.stringify({ _tag: "SetDependencies", dependsOn })),
       ),
 
     /**
@@ -614,10 +650,11 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
      * work of its own.
      */
     retargetKanban: (sessionId: string) =>
-      request(
+      send(
+        KanbanCommand,
+        KanbanCommand.cases.Retarget.make({}),
         Schema.Struct({ targetBranch: Schema.String, goalHead: Schema.String }),
         `/api/sessions/${encodeURIComponent(sessionId)}/kanban`,
-        post(JSON.stringify({ _tag: "Retarget" })),
       ),
 
     /** The board's cards and its Goal waiting for a person's decision. */
@@ -645,10 +682,11 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
      * project's boards take free slots in that order.
      */
     moveGoal: (projectId: string, sessionId: string, before: string | null) =>
-      request(
+      send(
+        ProjectKanbanCommand,
+        ProjectKanbanCommand.cases.MoveGoal.make({ sessionId, before }),
         Schema.Struct({ goalOrder: Schema.Array(Schema.String) }),
         `/api/projects/${encodeURIComponent(projectId)}/kanban`,
-        post(JSON.stringify({ _tag: "MoveGoal", sessionId, before })),
       ),
 
     /**
@@ -678,10 +716,11 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
 
     /** Whether a Claude conversation may send image prompts to OpenAI: never, asking, or always. */
     setClaudeImageConsent: (mode: CrossProviderMediaConsentMode) =>
-      request(
+      send(
+        ImageSettingsCommand,
+        ImageSettingsCommand.cases.cross_provider_media.make({ mode }),
         Schema.Unknown,
         "/api/settings/image",
-        post(JSON.stringify({ _tag: "cross_provider_media", mode })),
       ),
 
     /** Shortens what the model reads of the conversation; nothing is deleted from memory. */

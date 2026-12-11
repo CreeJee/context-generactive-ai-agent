@@ -1,13 +1,14 @@
 import { Cause, Data, Effect, Function as EffectFunction, Schedule, Schema } from "effect";
 import { tagOf } from "./failure-tag.ts";
 import { logDefect, logFailure } from "./logged-failures.ts";
+import { JsonTaggedUnion } from "../json-tagged-union.ts";
 
 /**
  * How a background loop stands (decided 2026-10-18). An expected failure is retried with backoff;
  * when the retries run out, or a defect happens, the loop stops and stays stopped until a person
  * restarts it. A success resets the count.
  */
-export const LoopHealth = Schema.TaggedUnion({
+export const LoopHealth = JsonTaggedUnion({
   Healthy: {},
   /** The step failed `attempt` times in a row and waits before trying again. */
   Retrying: { attempt: Schema.Int, of: Schema.Int },

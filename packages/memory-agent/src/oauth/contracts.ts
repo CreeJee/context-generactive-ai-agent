@@ -1,5 +1,6 @@
 import { Schema } from "effect";
 import { SubscriptionAccountProvider } from "../providers/contracts.ts";
+import { JsonTaggedUnion, jsonTagged } from "../json-tagged-union.ts";
 
 /**
  * Subscription accounts as the page receives them (`/api/accounts`, `/api/accounts/quota`). This
@@ -16,7 +17,7 @@ export const OAuthProfile = Schema.Struct({
 });
 export type OAuthProfile = typeof OAuthProfile.Type;
 
-const LoginState = Schema.TaggedUnion({
+const LoginState = JsonTaggedUnion({
   idle: {},
   completed: {},
   pending: { authorizationUrl: Schema.String },
@@ -29,7 +30,7 @@ export type AccountLoginState = typeof LoginState.Type;
 export const SubscriptionAccountsView = Schema.TaggedStruct("subscription", {
   profiles: Schema.Array(OAuthProfile),
   login: LoginState,
-});
+}).pipe(jsonTagged);
 export type SubscriptionAccountsView = typeof SubscriptionAccountsView.Type;
 
 /**
@@ -56,7 +57,7 @@ export const SubscriptionQuotaUnavailableReason = Schema.Literals([
 export type SubscriptionQuotaUnavailableReason = typeof SubscriptionQuotaUnavailableReason.Type;
 
 /** `stale` keeps the last observation and when the newer lookup failed; it is never reset to zero. */
-export const SubscriptionQuotaStatus = Schema.TaggedUnion({
+export const SubscriptionQuotaStatus = JsonTaggedUnion({
   observed: {
     windows: Schema.Array(SubscriptionQuotaWindow),
     observedAt: Schema.String,

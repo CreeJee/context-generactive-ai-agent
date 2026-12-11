@@ -7318,3 +7318,14 @@
   - `workflow_state_revisions`는 수정 금지 트리거를 이 단계에서만 내렸다가 다시 건다(goal history 마이그레이션의 선례). 읽을 때 옛 형식을 바꾸는 안은 핵심 스키마에 옛 디코딩을 남겨서 고르지 않았다.
   - 이 단계보다 앞선 JS 단계(TanStack 행, 0.0.17 판단 요청, 보드 변경 기록)는 지금의 스키마로 옛 행을 읽는다. 그래서 그 단계들도 읽기 전에 같은 변환(`moveTagsInText`)을 거친다.
   - `config.json`의 `gpuCheck`는 0.0.17의 `status` 형식처럼 `_tag` 형식도 읽고 처음 읽을 때 다시 쓴다. improvements `index.json`은 `_tag` 형식도 읽고, 다음 스캔이 새 형식으로 쓴다.
+
+## HTTP API의 나머지 유니온도 케이스를 `type`으로 부른다 (2026-12-11)
+
+- 계기: 2026-12-10 결정은 저장되는 유니온만 `type`으로 옮겨서, 한 HTTP API 안에 `type`과 `_tag`가 섞였다. 명령 본문과 상태 뷰는 그대로 `_tag`였다.
+- 사용자 결정: 앱 API가 주고받는 나머지 태그 유니온과 케이스 구조체도 `JsonTaggedUnion`·`jsonTagged`로 정의해 JSON에서는 `type`으로 부른다.
+  - 명령 본문: `SessionChange`, `KanbanCommand`·`ProjectKanbanCommand`·`KanbanSettingsCommand`, `ExternalAgentCommand`, `McpCommand`, `ReportDeliveryCommand`, Kagi·임베딩·이미지 설정, 임포트·스캔 명령.
+  - 상태 뷰: `ProviderAuthState`·`AuthConnection`·`ProviderConnection`, `LoginState`, `SubscriptionAccountsView`·`CompatibleAccountsView`, `SubscriptionQuotaStatus`, `ScanState`, `ImportActivity`, `ModelDownload`·`EmbedderRuntime`, `ServerState`, `LinkState`·`TrustState`, `LoopHealth`, `WorkflowExecutionState`, 칸반 `DecisionState`, `AuthSummary`.
+  - 큐와 보드: 큐 `ItemState`·`Delivery`·`Edit`, `BoardEdit`·`BoardIntent`와 그 결과, `OutcomeStatus`, `PlanDependencyIssue`, 대기 알림·`WaitingApproval`, `SubagentMessageSent`, `LifecycleResult`, `BundleEvent`·`ReportDeliveryResult`, `FolderPick`, MCP 서버 설정(`McpServerConfig`·`EditorMcpServer`).
+- apps/agent 브라우저는 HttpApi 클라이언트가 같은 스키마로 인코딩하고 디코드해서 바뀌는 것이 없다. ACP 브리지(`acp/app-api.ts`)는 본문을 손으로 만들지 않고 공유 스키마로 인코딩해 보내고, 응답에 쓰는 자기 구조체도 `type`으로 읽는다. T3 포크는 함께 바뀐다.
+- 저장되지 않으므로 마이그레이션은 없다. MCP 서버의 신뢰 지문(`fingerprintOf`)은 지금처럼 `McpServerConfig`의 앱 안 값(`_tag` 형식)을 해시한다. 인코딩된 형식을 해시하면 이미 신뢰한 서버의 지문이 모두 바뀌어 다시 신뢰를 물어야 한다.
+- JSON으로 나가지 않는 유니온은 그대로다: 워커와 주고받는 `LoadEvent`·`RerankLoadEvent`·`OwnerCommand`, 도구 안의 `TextFileRejectedReason`, `GoalExecutionSideEffectState`.

@@ -12,7 +12,7 @@ const isRetrying = WorkflowExecutionState.isAnyOf(["retrying"]);
 const isPending = WorkflowExecutionState.isAnyOf(["ready", "retrying"]);
 const isReconciled = (state: WorkflowExecutionState) =>
   state._tag === "stopped" && state.reason === "state_reconciled";
-const executionKeys = Struct.keys(Struct.omit(cases.running.fields, ["_tag"]));
+const executionKeys = Struct.keys(Struct.omit(cases.running.to.fields, ["_tag"]));
 
 export class WorkflowExecutionFailed extends Schema.TaggedError<
   WorkflowExecutionFailed,
@@ -37,7 +37,7 @@ const ExecutionRow = Schema.Struct({
 });
 /** A stored execution as its case: a field of another case is not read. */
 const stateOf = (row: typeof ExecutionRow.Type) =>
-  Schema.decodeUnknownEffect(WorkflowExecutionState)({
+  Schema.decodeUnknownEffect(Schema.toType(WorkflowExecutionState))({
     _tag: row.state,
     runId: row.run_id,
     goalVersion: row.goal_version,

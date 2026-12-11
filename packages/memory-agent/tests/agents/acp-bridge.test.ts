@@ -16,7 +16,7 @@ import { AppEvents } from "../../src/events/app-events.ts";
 import { RunStore } from "../../src/loop/store.ts";
 import { McpServers } from "../../src/mcp/servers.ts";
 import { Nodes } from "../../src/memory/nodes.ts";
-import type { AccountLoginState } from "../../src/oauth/contracts.ts";
+import { type AccountLoginState, SubscriptionAccountsView } from "../../src/oauth/contracts.ts";
 import type { PermissionMode } from "../../src/projects/contracts.ts";
 import { Projects } from "../../src/projects/projects.ts";
 import type { ModelSelection } from "../../src/providers/contracts.ts";
@@ -1745,10 +1745,10 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
           ({ body }) => decodeJson(body),
         ),
       ).toEqual([
-        { _tag: "RestartLoop" },
-        { _tag: "Retarget" },
-        { _tag: "Start" },
-        { _tag: "RecheckOutcomes" },
+        { type: "RestartLoop" },
+        { type: "Retarget" },
+        { type: "Start" },
+        { type: "RecheckOutcomes" },
       ]);
 
       // On a running board: a held card, another Goal to wait for, a target it cannot move.
@@ -1803,18 +1803,23 @@ const chatGptLogins = () => {
   const authorizationUrl = "https://auth.openai.test/authorize?client_id=c&state=s1";
   const state: FakeLogins = { login: { _tag: "idle" }, profiles: 0 };
   const posted: Array<typeof PostedAccount.Type> = [];
+  // As the app answers: the accounts view encoded, its cases under `type`.
   const view = () =>
-    Response.json({
-      _tag: "subscription",
-      profiles: Array.from({ length: state.profiles }, (_, index) => ({
-        id: `p${index + 1}`,
-        provider: "openai",
-        label: `ChatGPT ${index + 1}`,
-        selected: index === 0,
-        createdAt: 0,
-      })),
-      login: state.login,
-    });
+    Effect.map(
+      Schema.encodeEffect(SubscriptionAccountsView)(
+        SubscriptionAccountsView.make({
+          profiles: Array.from({ length: state.profiles }, (_, index) => ({
+            id: `p${index + 1}`,
+            provider: "openai" as const,
+            label: `ChatGPT ${index + 1}`,
+            selected: index === 0,
+            createdAt: 0,
+          })),
+          login: state.login,
+        }),
+      ),
+      (encoded) => Response.json(encoded),
+    );
   const through =
     (fetcher: typeof fetch): typeof fetch =>
     (input, init) => {
@@ -1823,7 +1828,7 @@ const chatGptLogins = () => {
       if (url.pathname !== "/api/accounts") return fetcher(request);
       if (request.method === "GET")
         return url.searchParams.get("provider") === "openai"
-          ? Promise.resolve(view())
+          ? runNativeEffect(view())
           : fetcher(request);
       return runNativeEffect(
         Effect.gen(function* () {
@@ -1832,7 +1837,7 @@ const chatGptLogins = () => {
           if (body.intent === "add") state.login = { _tag: "pending", authorizationUrl };
           if (body.intent === "cancel" && state.login._tag === "pending")
             state.login = { _tag: "idle" };
-          return view();
+          return yield* view();
         }),
       );
     };
