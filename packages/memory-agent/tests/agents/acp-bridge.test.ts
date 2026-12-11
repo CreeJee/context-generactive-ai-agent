@@ -13,6 +13,7 @@ import { startAcpAgent } from "../../src/acp/agent-bridge.ts";
 import { runNativeEffect } from "../../src/runtime/native-effect.ts";
 import { AgentChat } from "../../src/agent/chat.ts";
 import { AppEvents } from "../../src/events/app-events.ts";
+import { maxPageSize } from "../../src/api/chat-api.ts";
 import { RunStore } from "../../src/loop/store.ts";
 import { McpServers } from "../../src/mcp/servers.ts";
 import { Nodes } from "../../src/memory/nodes.ts";
@@ -816,6 +817,36 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       const replayed = updates.map((notification) => notification.update.sessionUpdate);
       expect(replayed[0]).toBe("user_message_chunk");
       expect(replayed).toContain("agent_message_chunk");
+    }),
+  );
+
+  it.effect("loading a session replays more than a page of messages, oldest first", () =>
+    Effect.gen(function* () {
+      const { project } = yield* TestEnv;
+      const { agent, newSession, updates } = yield* editor();
+      const sessionId = yield* newSession;
+      // Two and a half pages: the app gives the newest page first.
+      const said = Array.from({ length: maxPageSize * 2 + 100 }, (_, index) => ({
+        role: index % 2 === 0 ? ("user" as const) : ("assistant" as const),
+        content: `line ${index}`,
+      }));
+      yield* (yield* RunStore).saveThread(sessionId, said);
+      updates.length = 0;
+      yield* sdk(() =>
+        agent.request(acp.methods.agent.session.load, {
+          sessionId,
+          cwd: project.root,
+          mcpServers: [],
+        }),
+      );
+      const texts = updates.flatMap(({ update }) =>
+        (update.sessionUpdate === "user_message_chunk" ||
+          update.sessionUpdate === "agent_message_chunk") &&
+        update.content.type === "text"
+          ? [update.content.text]
+          : [],
+      );
+      expect(texts).toEqual(said.map((message) => message.content));
     }),
   );
 
