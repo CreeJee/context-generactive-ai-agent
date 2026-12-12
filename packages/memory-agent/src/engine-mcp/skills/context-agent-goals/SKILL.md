@@ -7,7 +7,7 @@ description: Read and change the Goal boards of the context-agent engine on this
 
 The context-agent engine runs long pieces of work as **Goals**. A Goal belongs to one engine conversation. Its **Plan** is a board of **cards**; once the user approves the Plan, the board runs as kanban and card agents work the cards in their own git worktrees. When the board cannot go on by itself (a card failed every attempt, work conflicts, a protected branch) it waits for a person's **decision**. The engine also keeps a memory of each project.
 
-The engine's MCP server `context-agent` gives five tools. They hold no logic of their own: the engine decides where a card goes and refuses what a card's state does not allow. Every change acts at once, as the user's own change on the engine's board does.
+The engine's MCP server `context-agent` gives seven tools. They hold no logic of their own: the engine decides where a card goes and refuses what a card's state does not allow. Every change acts at once, as the user's own change on the engine's board does.
 
 ## Tools
 
@@ -21,7 +21,9 @@ The engine's MCP server `context-agent` gives five tools. They hold no logic of 
    - The Plan and its board: `close` (end the Plan without completing it); `start` (run an approved, executing Plan as a kanban board); `restart` (the board's loop stopped); `recheck` (outcomes whose check ended without a verdict); `retarget` (target the branch checked out in the project now, before any card branch exists); `wait` / `unwait` (`goal`: this Goal starts no card until that Goal merges / stops waiting); `order` (`before`: put this Goal in front of that Goal in the project's order, or last with null).
    - An `edit` or `cancel` of a card an agent is working on comes back with `requested: true`: the Goal's planner settles the request.
 4. `answer_goal_decision({ conversation, decision, choice })` — answers one open decision; the engine moves the card. `decision` is the decision's `request` id, its card (`#2` or id), or `goal`. `choice` must be one of its `choices`.
-5. `find_memory({ query, folder, limit? })` — searches the project's stored memory. Read-only.
+5. `find_memory({ query, folder, limit? })` — searches the project's stored memory. Read-only. Each match has a node `id`, a cut snippet, `matchedSpan` and where it came from.
+6. `read_evidence({ id, folder, offset? })` — reads a node's whole original, a page at a time (`nextOffset`), with its provenance and the corrections recorded on it. Pass a match's `matchedSpan.start` as `offset` to start at the matching part.
+7. `trace_evidence({ id, folder })` — follows a node back to its cause (tool result → tool call → assistant message → the user turn it answered), and lists later corrections, retractions and unconfirmed challenges.
 
 ## How to work
 
@@ -31,6 +33,7 @@ The engine's MCP server `context-agent` gives five tools. They hold no logic of 
 - hold, release, requeue, approve, restart, retarget, wait and unwait need `kanbanActive: true`. Before the Plan is approved, the user approves it in the engine's own thread (`/execute`).
 - A refusal comes back as `{ error }`. Report it in plain words; do not retry the same change. Common codes: `not_kanban` (the board is not running), `card_not_found`, `conversation_not_found`, `card_not_blocked`, `card_not_waiting` (only backlog or ready cards can be held), `card_not_pending` (not awaiting approval), `card_has_dependents` (other cards wait for it), `reorder_across_columns`, `plan_version_conflict` (the Plan changed meanwhile; read it again), `plan_not_executing`, `cards_started`, `card_finished`, `plan_closed`, `decision_not_found`, `choice_invalid` (comes with the `choices`), `facts_changed` (the situation changed; read the board and ask the user again), `session_not_found`.
 - Do not change a board by editing files in the engine's storage folder or in card worktrees.
+- Memory: snippets are cut, so read the original with `read_evidence` before relying on a number, a name or a code in it. Before treating a remembered decision as current, check `supersededBy` / `latest` in the match or the corrections `trace_evidence` lists. `find_memory` always answers some matches: when none of them is about the question, say the memory does not hold it rather than guess.
 
 ## If the tools are missing
 

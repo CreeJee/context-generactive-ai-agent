@@ -73,7 +73,8 @@ const traceEvidenceInput = Schema.Struct({
   id: Schema.String.annotate({ description: "Node id to trace back to its cause." }),
 });
 
-const findMemoryUse =
+/** How to read find_memory's answer; the engine's MCP endpoint gives its find_memory the same. */
+export const findMemoryUse =
   "supersededBy marks corrections/retractions; latest names where those chains end (read the head before relying on it; heads are interpretations, not user confirmation; branched is an anomaly: read every head and ask the user unless the originals show they cover different facts); ask about unconfirmedChallenges and unconfirmedAfter. degraded names search paths that were skipped (text: exact-word matching ran out of time); search again with fewer, more specific words when the answer depends on them.";
 
 /** find_memory when the run reads only its own project. */
@@ -93,14 +94,18 @@ const findMemoryAcross = (others: readonly RecallProject[]) =>
     parameters: findMemoryAcrossInput,
   }) as const;
 
-const readEvidence = {
+/**
+ * read_evidence and trace_evidence as the model calls them. The engine's MCP endpoint gives other
+ * agents the same tools, with the project named by a folder.
+ */
+export const readEvidence = {
   name: "read_evidence",
   description:
     "Read an exact original page with evidenceContext: source spans, provenance and recorded corrections/retractions. When find_memory returns matchedSpan, pass its start as offset to read the matching part of a long original. recorded_change flags this source; context_changed flags an ancestor. Check the change's scope before using affected evidence as current. A change source's own changes are not expanded here.",
   parameters: readEvidenceInput,
 } as const;
 
-const traceEvidence = {
+export const traceEvidence = {
   name: "trace_evidence",
   description:
     "Follow a memory node back to its cause: tool result -> tool call -> assistant message -> the user turn it answered. Also lists later user corrections/retractions and unconfirmed challenges.",

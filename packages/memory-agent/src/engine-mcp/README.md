@@ -6,13 +6,16 @@
 
 ## Interface
 
-- `makeEngineMcpHandler(api)` — `Effect<{ handle, tokenFile }, …, StorageRoot | FileSystem | SecureRandom | MemorySearch>`. `api`는 `EngineMcpApi`(`goal-board`의 `GoalBoardApi`와 `AppApi`의 `version`, `sessionState`)입니다. 앱은 프로세스 안의 `serveApi`로 답하는 `createAppApi`를 넘깁니다. `handle(request)`는 web `Request`에 `Response`로 답합니다.
-- 도구 다섯 (`server.ts`, 이름과 설명은 영어):
+- `makeEngineMcpHandler(api)` — `Effect<{ handle, tokenFile }, …, StorageRoot | FileSystem | SecureRandom | MemorySearch | Nodes | Graph | Interpretations>`(뒤의 셋은 `read_evidence`·`trace_evidence`가 노드를 읽는 서비스). `api`는 `EngineMcpApi`(`goal-board`의 `GoalBoardApi`와 `AppApi`의 `version`, `sessionState`)입니다. 앱은 프로세스 안의 `serveApi`로 답하는 `createAppApi`를 넘깁니다. `handle(request)`는 web `Request`에 `Response`로 답합니다.
+- 도구 일곱 (`server.ts`, 이름과 설명은 영어):
   - `list_goals({ folder? })` — 폴더가 속한 프로젝트의 열린 Plan마다 `conversation`, 제목, Goal(문장, 상태), Plan(버전, 상태, 요약), 프로젝트의 Goal 순서에서의 자리 `order`(1부터), 열마다 카드 수, `kanbanActive`, 승인을 기다리는 카드. `folder`가 없으면 모든 프로젝트입니다. 폴더는 프로젝트 root, 그 안의 폴더, 또는 그 저장소의 git worktree 꼭대기입니다(`projects/folder-project.ts`). 맞는 프로젝트가 없으면 `{ error: "project_not_found", folder }`입니다.
   - `read_goal_board({ conversation })` — 그 대화의 Goal과 보드(`goal-board`의 `GoalBoard`). 카드는 계약(완료 조건, 경계, 위험, 필요한 근거, 사람 판단)까지 담고, `running`은 칸반으로 돌 때의 루프·결과·대상 브랜치·다른 Goal이며, `decisions`는 열린 판단입니다. 판단은 모델이 읽는 모양으로 바꿉니다: `{ request, card, kind, facts, factsChanged, choices }`(`kind`는 판단의 종류 이름이고 `_tag`는 싣지 않습니다).
   - `change_goal_board({ conversation, change })` — `BoardChange` 하나: 카드(`add`, `edit`, `move`, `hold`, `release`, `requeue`, `approve`, `cancel`, `transfer`)와 Plan·보드(`close`, `start`, `restart`, `recheck`, `retarget`, `wait`, `unwait`, `order`). 답은 `{ changed, card, now, requested, other, board }`이고, 거절은 `{ error, card?, conversation? }`입니다.
   - `answer_goal_decision({ conversation, decision, choice })` — 열린 판단 하나에 답합니다(`goal-board`의 `answer`). `decision`은 요청 id, 카드, 또는 `goal`입니다. 답은 `{ answered, decision, card, now, board }`이고, 거절은 `{ error, decision?, choices? }`입니다. 판단은 묻는 것과 사실이 따로 있어 `change_goal_board`의 한 가지로 두지 않고 도구를 나눴습니다.
-  - `find_memory({ query, folder, limit? })` — 그 프로젝트의 기억만 찾습니다(`crossProject: false`, 기본 8개, 최대 30개). 답은 `MemorySearch.find`의 결과 그대로입니다.
+  - `find_memory({ query, folder, limit? })` — 그 프로젝트의 기억만 찾습니다(`crossProject: false`, 기본 8개, 최대 30개). 엔진의 `find_memory`처럼 reranker로 다시 줄 세웁니다(`rerank: true`). 답은 `MemorySearch.find`의 결과 그대로이고, 설명에 엔진 도구의 답 읽는 법(`tools/memory.ts`의 `findMemoryUse`)을 같이 싣습니다.
+  - `read_evidence({ id, folder, offset? })` — 노드 원문 한 쪽과 출처, 기록된 정정·철회(`readStructuredEvidence`). 긴 원문은 `nextOffset`으로 넘기고, `find_memory`의 `matchedSpan.start`를 `offset`으로 주면 맞은 곳부터 읽습니다.
+  - `trace_evidence({ id, folder })` — 노드를 원인까지 거슬러 갑니다: 도구 결과 → 도구 호출 → assistant 발언 → 그 발언이 답한 사용자 턴. 그 뒤의 정정·철회와 확인되지 않은 반박도 적습니다(`traceStructuredEvidence`).
+  - `read_evidence`와 `trace_evidence`는 엔진 도구(`tools/memory.ts`의 `readEvidence`, `traceEvidence`)의 이름·설명·입력을 그대로 쓰고 `folder`만 더합니다. 노드가 없거나 다른 프로젝트의 것이면 `{ error: "not_found", id }`, 저장소를 읽지 못하면 `{ error: "memory_read_failed" }`입니다.
 - `engineMcpToken(storageRoot)` / `mcpTokenFile(storageRoot)` — 토큰을 읽거나 처음에 만들고, 파일 위치 `<storage>/mcp-token`을 돌려줍니다(`token.ts`).
 - `skills/context-agent-goals/SKILL.md` — 다른 에이전트가 읽는 skill(영어). 앱이 설치하지 않습니다. 사용자가 에이전트의 skill 폴더(Claude는 `~/.claude/skills`, Codex는 `~/.codex/skills`)에 이 폴더를 링크합니다.
 - 하위 디렉터리: `skills/`
@@ -24,13 +27,14 @@
 - 창구는 요청마다 새 `McpServer`를 만듭니다(SDK의 `createMcpHandler`). 2026-07-28 판과 2025년 판(상태 없는 처리) 요청을 모두 받습니다. 세션을 두지 않습니다.
 - 보드 변경은 사람이 보드에서 한 변경과 같습니다. 앱이 작성자를 사람(`User`)으로 적고, 페이지와 브리지에 `run-state`로 알립니다. 카드의 열이 허락하지 않는 변경은 앱이 거절하고, 도구는 그 코드를 `isError` 답으로 돌려줍니다.
 - 앱의 거절이나 앱에 닿지 못한 것은 `{ error: <코드> }`입니다. 도구가 예상하지 못한 실패는 로그에 남기고 `{ error: "internal_error" }`로만 답합니다.
-- 기억 검색은 그 프로젝트만 읽습니다. 다른 프로젝트의 기억은 이 창구로 나가지 않습니다.
+- 기억 도구는 `folder`의 프로젝트만 읽습니다. 다른 프로젝트의 기억은 이 창구로 나가지 않습니다.
+- 기억 도구는 실행에 묶이지 않은 읽기 묶음(`find_memory`·`read_evidence`·`trace_evidence`, BTW와 같음)입니다. `read_tool_result`는 부른 run의 대화에 저장된 도구 결과를 읽는 도구라 내놓지 않습니다. MCP 클라이언트에게는 엔진 대화가 없고, 기억에 남은 도구 결과 노드는 `read_evidence`로 읽습니다. 어떤 엔진 도구를 왜 내놓지 않는지는 `docs/decisions.md`의 "엔진 MCP 창구가 기억의 원문과 출처도 읽는다 (2026-12-12)"에 있습니다.
 
 ## Side Effects
 
 - 파일 시스템: `<storage>/mcp-token`을 읽고, 없거나 형식이 틀리면 씁니다(0600). 도구의 `folder`를 `realPath`로 풀고, worktree인지 보려고 그 폴더의 `.git` 파일을 읽습니다.
 - 네트워크: 앱 API(`GoalBoardApi`와 `/api/projects`, `/api/projects/:id/boards`, `/api/sessions/:id`, `/api/version`)를 부릅니다. 앱 안에서는 프로세스 안의 호출입니다.
-- 기억: `MemorySearch.find`로 읽기만 합니다.
+- 기억: `MemorySearch.find`, `readStructuredEvidence`, `traceStructuredEvidence`로 읽기만 합니다.
 
 ## Verification
 
