@@ -6,6 +6,7 @@ import { makeEngineMcpHandler } from "../../src/engine-mcp/server.ts";
 import type { JsonValue } from "../../src/json.ts";
 import { DecisionKind, DecisionOccasion, HumanDecisions } from "../../src/kanban/human-decision.ts";
 import { connectClient } from "../../src/mcp/client.ts";
+import { Nodes } from "../../src/memory/nodes.ts";
 import { path } from "../../src/runtime/synchronous-path.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import { card, goalInput } from "../../src/testing/kanban.ts";
@@ -175,6 +176,8 @@ testAgent()("engine MCP endpoint", (it) => {
         "change_goal_board",
         "answer_goal_decision",
         "find_memory",
+        "read_evidence",
+        "trace_evidence",
       ]);
       // Clients read the arguments as an object of JSON Schema; the change is one of its shapes.
       const change = tools.find((tool) => tool.name === "change_goal_board")?.inputSchema;
@@ -262,6 +265,38 @@ testAgent()("engine MCP endpoint", (it) => {
       });
       expect(memory.refused).toBe(false);
       expect(memory.value).toHaveProperty("matches");
+    }),
+  );
+
+  it.effect("read_evidence and trace_evidence read nodes of the folder's project only", () =>
+    Effect.gen(function* () {
+      const { project, session } = yield* TestEnv;
+      const other = yield* freshProject();
+      const append = (projectId: string, sessionId: string, text: string) =>
+        current(
+          Effect.flatMap(Nodes, (nodes) =>
+            nodes.append({ projectId, sessionId, kind: "user", text }),
+          ),
+        );
+      const here = yield* append(project.id, session.id, "The release goes out on Tuesday");
+      const there = yield* append(other.project.id, other.sessionId, "Another project's plan");
+      const { handle, token } = yield* endpoint;
+      const client = yield* connected(handle, token);
+
+      expect(
+        yield* called(client, "read_evidence", { id: here.id, folder: project.root }),
+      ).toMatchObject({ refused: false, value: { text: here.text } });
+      expect(
+        yield* called(client, "trace_evidence", { id: here.id, folder: project.root }),
+      ).toMatchObject({ refused: false, value: { chain: [{ id: here.id }] } });
+
+      // A node of another project is not found through this folder.
+      for (const tool of ["read_evidence", "trace_evidence"]) {
+        expect(yield* called(client, tool, { id: there.id, folder: project.root })).toEqual({
+          refused: true,
+          value: { error: "not_found", id: there.id },
+        });
+      }
     }),
   );
 

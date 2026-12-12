@@ -19,11 +19,19 @@ import {
   type GoalBoardApi,
   type ShownDecision,
 } from "../goal-board/goal-board.ts";
+import { readStructuredEvidence, traceStructuredEvidence } from "../memory/evidence.ts";
+import type { Graph } from "../memory/graph.ts";
+import type { Interpretations } from "../memory/interpretations.ts";
+import type { Nodes } from "../memory/nodes.ts";
 import { MemorySearch } from "../memory/search.ts";
 import { optionalProperty } from "../optional-property.ts";
 import { projectOfFolder } from "../projects/folder-project.ts";
 import { path } from "../runtime/synchronous-path.ts";
+import { findMemoryUse, readEvidence, traceEvidence } from "../tools/memory.ts";
 import { engineMcpToken, mcpTokenFile } from "./token.ts";
+
+/** The services the memory tools read with: the search, and what reading and tracing a node use. */
+type MemoryReads = MemorySearch | Nodes | Graph | Interpretations;
 
 /**
  * The engine's MCP endpoint: Goals, their boards and stored memory as tools for other agents (a
@@ -58,6 +66,8 @@ const FindMemoryInput = Schema.Struct({
     }),
   ),
 });
+const ReadEvidenceInput = Schema.Struct({ ...readEvidence.parameters.fields, folder: Folder });
+const TraceEvidenceInput = Schema.Struct({ ...traceEvidence.parameters.fields, folder: Folder });
 
 /** The tools' inputs as the SDK takes them: validated on each call, listed as JSON Schema. */
 const listGoalsSchema = Schema.toStandardJSONSchemaV1(Schema.toStandardSchemaV1(ListGoalsInput));
@@ -69,10 +79,17 @@ const answerDecisionSchema = Schema.toStandardJSONSchemaV1(
   Schema.toStandardSchemaV1(AnswerDecisionInput),
 );
 const findMemorySchema = Schema.toStandardJSONSchemaV1(Schema.toStandardSchemaV1(FindMemoryInput));
+const readEvidenceSchema = Schema.toStandardJSONSchemaV1(
+  Schema.toStandardSchemaV1(ReadEvidenceInput),
+);
+const traceEvidenceSchema = Schema.toStandardJSONSchemaV1(
+  Schema.toStandardSchemaV1(TraceEvidenceInput),
+);
 
 const instructions = `Tools of the context-agent engine on this computer: its Goals, their kanban boards, and its stored memory.
 A Goal belongs to one engine conversation. Its Plan is a board of cards; when the Plan is approved the board runs as kanban and card agents work the cards in their own git worktrees.
-Start with list_goals (pass your working folder), read one board with read_goal_board, make one change at a time with change_goal_board (a card, the Plan, or the board as a whole), and answer a decision the board waits for with answer_goal_decision. A change acts at once, as a person's change on the board does; the engine refuses what a card's state does not allow and answers with a reason code.`;
+Start with list_goals (pass your working folder), read one board with read_goal_board, make one change at a time with change_goal_board (a card, the Plan, or the board as a whole), and answer a decision the board waits for with answer_goal_decision. A change acts at once, as a person's change on the board does; the engine refuses what a card's state does not allow and answers with a reason code.
+Look up what the engine remembers of the project with find_memory, read a match's whole original with read_evidence (a long one in pages; matchedSpan.start is the offset of the matching part), and follow it back to the user turn it answered, with the corrections made since, with trace_evidence.`;
 
 const jsonText = Schema.fromJsonString(Schema.Unknown);
 
@@ -164,7 +181,7 @@ const unauthorized = () =>
 export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: EngineMcpApi) {
   const storage = yield* StorageRoot;
   const token = yield* engineMcpToken(storage.path);
-  const context = yield* Effect.context<MemorySearch | FileSystem.FileSystem>();
+  const context = yield* Effect.context<MemoryReads | FileSystem.FileSystem>();
   const release = yield* api.version.pipe(
     Effect.map(({ release }) => release),
     Effect.orElseSucceed(() => "0.0.0"),
@@ -291,12 +308,58 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     const project = yield* projectAt(yield* api.projects, folder);
     if (Option.isNone(project)) return yield* refused({ error: "project_not_found", folder });
     const search = yield* MemorySearch;
+    // Another agent searches for the user, as the engine's own find_memory does: reranked.
     return yield* search
-      .find({ query, projectId: project.value.id, crossProject: false, limit: limit ?? 8 })
+      .find({
+        query,
+        projectId: project.value.id,
+        crossProject: false,
+        limit: limit ?? 8,
+        rerank: true,
+      })
       .pipe(
         Effect.flatMap((found) => answered(found)),
         Effect.catch(() => refused({ error: "memory_search_failed" })),
       );
+  });
+
+  /**
+   * A memory node's original page or its trace, read as the engine's own tools read it but only
+   * in the folder's project: a node of another project is not found.
+   */
+  const memoryRead = <A, E>(
+    id: string,
+    folder: string,
+    read: (projectId: string) => Effect.Effect<A | null, E, MemoryReads>,
+  ) =>
+    Effect.gen(function* () {
+      const project = yield* projectAt(yield* api.projects, folder);
+      if (Option.isNone(project)) return yield* refused({ error: "project_not_found", folder });
+      return yield* read(project.value.id).pipe(
+        Effect.flatMap((found) =>
+          found === null ? refused({ error: "not_found", id }) : answered(found),
+        ),
+        Effect.catch(() => refused({ error: "memory_read_failed" })),
+      );
+    });
+
+  const readMemoryEvidence = Effect.fn("EngineMcp.readEvidence")(function* ({
+    id,
+    offset,
+    folder,
+  }: typeof ReadEvidenceInput.Type) {
+    return yield* memoryRead(id, folder, (projectId) =>
+      readStructuredEvidence(id, offset ?? 0, projectId, false),
+    );
+  });
+
+  const traceMemoryEvidence = Effect.fn("EngineMcp.traceEvidence")(function* ({
+    id,
+    folder,
+  }: typeof TraceEvidenceInput.Type) {
+    return yield* memoryRead(id, folder, (projectId) =>
+      traceStructuredEvidence(id, projectId, false),
+    );
   });
 
   /**
@@ -305,7 +368,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
    * its details.
    */
   const run = (
-    tool: Effect.Effect<CallToolResult, AppRequestFailed, MemorySearch | FileSystem.FileSystem>,
+    tool: Effect.Effect<CallToolResult, AppRequestFailed, MemoryReads | FileSystem.FileSystem>,
   ) =>
     Effect.runPromiseWith(context)(
       tool.pipe(
@@ -387,12 +450,29 @@ Answer only what the user decided. Answers the decision, the card before and aft
     server.registerTool(
       "find_memory",
       {
-        description:
-          "Search what the engine remembers of a project (earlier conversations, decisions, facts) for a query. Read-only; only that project's memory. Answers matches with their node ids, text and where they came from.",
+        description: `Search what the engine remembers of a project (earlier conversations, decisions, facts) for a query. Read-only; only that project's memory. Answers matches with their node ids, a snippet of each and where they came from; read a whole original with read_evidence. ${findMemoryUse}`,
         inputSchema: findMemorySchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
       },
       (input) => run(findMemory(input)),
+    );
+    server.registerTool(
+      readEvidence.name,
+      {
+        description: `${readEvidence.description} Only nodes of the folder's project; another project's node is not_found.`,
+        inputSchema: readEvidenceSchema,
+        annotations: { readOnlyHint: true, openWorldHint: false },
+      },
+      (input) => run(readMemoryEvidence(input)),
+    );
+    server.registerTool(
+      traceEvidence.name,
+      {
+        description: `${traceEvidence.description} Only nodes of the folder's project; another project's node is not_found.`,
+        inputSchema: traceEvidenceSchema,
+        annotations: { readOnlyHint: true, openWorldHint: false },
+      },
+      (input) => run(traceMemoryEvidence(input)),
     );
     return server;
   };

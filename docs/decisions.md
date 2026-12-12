@@ -7336,3 +7336,15 @@
 - 무엇을 빌드할지는 "Use workflow from"에서 고른다. 태그를 고르면 그 태그를 버전으로 빌드해 그 릴리스에 올린다. 릴리스가 없는 태그면 빌드 전에 멈추고, pre-release면 prerelease 채널로 빌드한다. 브랜치를 고르면 `0.0.0-dev`로 빌드해 workflow artifact로만 남긴다.
 - 그래서 릴리스는 두 단계가 된다: 발행한 뒤 그 태그로 워크플로를 실행한다. `release-without-checks.yml`은 그대로다.
 - 같은 날 릴리스 스모크의 acp 검사도 고쳤다(#53). 검사가 stdin을 바로 닫아서, acp가 initialize의 답을 쓰기 전에 끝났다. 0.2.0에 바이너리가 없는 이유가 이것이다.
+
+## 엔진 MCP 창구가 기억의 원문과 출처도 읽는다 (2026-12-12)
+
+- 계기: 여러 에이전트에게 같은 기억 질문 여섯 개를 시켜 봤다. MCP로 `find_memory`만 쓴 에이전트 셋 가운데 둘은 답의 숫자와 사유 코드가 snippet이 잘린 뒤에 있어 찾지 못했고, 찾은 하나는 같은 질문을 다섯 번 다르게 찾았다. 엔진 안의 대화는 두 번 찾고 `read_evidence`로 원문을 읽어 찾았다. 창구의 `find_memory`는 엔진 도구와 달리 reranker도 쓰지 않았다.
+- 결정 (사용자, 2026-12-12): 엔진 내장 도구를 모두 살펴 MCP 클라이언트에게 필요한 것을 창구에 더한다.
+  - 더한다: `read_evidence`, `trace_evidence`. 엔진 도구와 같은 이름·설명·입력에 `folder`만 더하고, 그 폴더의 프로젝트 노드만 읽는다(`crossProject: false`, 링크한 대화 없음). BTW가 받는 실행에 묶이지 않은 읽기 묶음(`find_memory`·`read_evidence`·`trace_evidence`, 2026-10-12)과 같다.
+  - 맞춘다: 창구의 `find_memory`도 `rerank: true`로 찾고, 엔진 도구의 답 읽는 법(`supersededBy`, `latest`, `degraded`)을 설명에 싣는다. 다른 에이전트도 사용자를 대신해 찾는 것이라 배경 해석처럼 fused 순서로 둘 이유가 없다.
+  - 내놓지 않는다:
+    - `read_tool_result`: 부른 run의 대화에 저장된 도구 결과를 읽는다. MCP 클라이언트에게는 엔진 대화가 없고, 기억에 남은 도구 결과 노드는 `read_evidence`로 쪽마다 읽는다.
+    - 파일·셸·웹·Kagi·스킬·코드 도구: 다른 에이전트는 자기 하네스에 같은 도구가 있다.
+    - Goal·Plan을 쓰는 계획자 도구(`start_new_goal`, `update_plan` 등), 칸반 도구(`read_kanban_board`, `edit_kanban_board`, `record_card_verdict`): 자기 대화의 Goal을 다루는 도구다. 사람이 보드에서 하는 일은 이미 보드 도구 넷이 한다(2026-12-07).
+    - 서브에이전트·백그라운드·위임·알림·리포트 증거·메모·프로젝트 명령과 용어 도구: 모두 run이나 그 대화에 묶여 있다.
