@@ -220,6 +220,8 @@ interface BridgeSession {
   /** The connection's editor, for updates no prompt asked for. */
   readonly client: AgentContext;
   readonly relayed: Ref.Ref<Option.Option<RelayedRun>>;
+  /** The instructions the editor last wrapped around a prompt of this conversation. */
+  readonly editorInstructions: Ref.Ref<Option.Option<string>>;
   /** The Goal as the editor was last told, so it hears only of a change. */
   readonly goalTold: Ref.Ref<Option.Option<string>>;
   readonly planTold: Ref.Ref<Option.Option<string>>;
@@ -571,6 +573,33 @@ function promptText(blocks: readonly ContentBlock[]) {
     .join("");
 }
 
+const instructionTags = [
+  ["<t3_code_instructions>", "</t3_code_instructions>"],
+  ["<t3_code_orchestration_instructions>", "</t3_code_orchestration_instructions>"],
+] as const;
+
+/**
+ * The instructions t3code wrapped around a text block, when it sent them: the text between
+ * `<t3_code_instructions>` (or `<t3_code_orchestration_instructions>`) and its closing tag before
+ * `<user_request>`.
+ */
+function blockEditorInstructions(text: string): Option.Option<string> {
+  const tag = instructionTags.find(([open]) => text.startsWith(open));
+  if (tag === undefined) return Option.none();
+  const [open, close] = tag;
+  const closeAt = text.indexOf(close, open.length);
+  const requestAt = text.indexOf("<user_request>", closeAt);
+  if (closeAt < 0 || requestAt < 0) return Option.none();
+  const inner = text.slice(open.length, closeAt).trim();
+  return inner.length === 0 ? Option.none() : Option.some(inner);
+}
+
+/** The instructions t3code wrapped around the prompt's blocks, when this prompt carried them. */
+const editorInstructionsIn = (blocks: readonly ContentBlock[]): Option.Option<string> =>
+  Option.firstSomeOf(
+    blocks.flatMap((block) => (block.type === "text" ? [blockEditorInstructions(block.text)] : [])),
+  );
+
 /**
  * t3code wraps its prompt with guidance instructions: the client sends
  * `<t3_code_instructions>\n<안내문>\n</t3_code_instructions>\n\n<user_request>\n<프롬프트>\n</user_request>`
@@ -683,8 +712,8 @@ const decodeStdioServer = Schema.decodeUnknownOption(
 
 /**
  * The MCP servers of an ACP request as the app attaches them: stdio and HTTP ones. The bridge
- * advertises neither SSE nor ACP-transport servers, so an entry of those kinds is left out. A
- * server named in `own` is the editor's own (`EditorMcpServer.own`).
+ * advertises HTTP (`mcpCapabilities.http`), not SSE or ACP-transport servers, so an entry of
+ * those kinds is left out. A server named in `own` is the editor's own (`EditorMcpServer.own`).
  */
 const attachableServers = (
   servers: ReadonlyArray<McpServer>,
@@ -1353,9 +1382,21 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
   const startRun = Effect.fn("AcpAgent.startRun")(
     function* (session: BridgeSession, input: Omit<RunInput, "runId">) {
       const runId = yield* crypto.uuidV7();
+      const editorInstructions = Option.getOrUndefined(yield* Ref.get(session.editorInstructions));
+      const forwardedProps =
+        editorInstructions === undefined && input.forwardedProps === undefined
+          ? undefined
+          : {
+              ...input.forwardedProps,
+              ...optionalProperty("editorInstructions", editorInstructions),
+            };
       const events = yield* chat.run({
         params: { session: session.id },
-        payload: { runId, ...input },
+        payload: {
+          runId,
+          ...input,
+          ...optionalProperty("forwardedProps", forwardedProps),
+        },
       });
       return { runId, events };
     },
@@ -1962,6 +2003,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
       turn: yield* Ref.make(Option.none<PromptTurn>()),
       client,
       relayed: yield* Ref.make(Option.none<RelayedRun>()),
+      editorInstructions: yield* Ref.make(Option.none<string>()),
       goalTold: yield* Ref.make(Option.none<string>()),
       planTold: yield* Ref.make(Option.none<string>()),
       planCardTold: yield* Ref.make(Option.none<string>()),
@@ -2241,6 +2283,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
         agentCapabilities: {
           loadSession: true,
           promptCapabilities: { image: true, audio: false, embeddedContext: true },
+          mcpCapabilities: { http: true, sse: false },
           // A fork may go through any prompt's turn, by the message id each prompt tells.
           sessionCapabilities: { fork: { _meta: { "context-agent": { forksFromTurn: true } } } },
           // A prompt sent while one runs steers its run (`session/prompt` handler).
@@ -2394,6 +2437,11 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
             handover: Option.none(),
             ended: yield* Deferred.make<void>(),
           };
+          yield* Option.match(editorInstructionsIn(ctx.params.prompt), {
+            onNone: () => Effect.void,
+            onSome: (instructions) =>
+              Ref.set(session.editorInstructions, Option.some(instructions)),
+          });
           const written = userMessageText(ctx.params.prompt);
           const command = commandOf(written);
           // A command's words are its own; a message reads the skills it names first.

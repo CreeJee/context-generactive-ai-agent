@@ -158,26 +158,33 @@ export interface ProjectGoals {
 }
 
 const CardName = Schema.String.annotate({
+  identifier: "CardName",
   description: "A card: its number on the board (`#2` or `2`) or its id.",
 });
 const GoalName = Schema.String.annotate({
+  identifier: "GoalName",
   description:
     "Another conversation's Goal: its conversation id, as list_goals names it. A unique start of the id (4 characters or more) is enough.",
 });
 const CardTitle = Schema.Trim.check(Schema.isMinLength(1));
 const Criteria = Schema.Array(Schema.String).annotate({
+  identifier: "CardCriteria",
   description: "What must hold for the card to be done, one item each.",
 });
 const DependsOn = Schema.Array(CardName).annotate({
+  identifier: "CardDependsOn",
   description: "The cards of this Plan it waits for.",
 });
 const Boundaries = Schema.Array(Schema.String).annotate({
+  identifier: "CardBoundaries",
   description: "What the card must not touch, one item each.",
 });
 const RequiredEvidence = Schema.Array(Schema.String).annotate({
+  identifier: "CardRequiredEvidence",
   description: "The evidence its check asks for, one item each.",
 });
 const HumanDecision = Schema.String.annotate({
+  identifier: "CardHumanDecision",
   description: "What a person decides before the card may finish.",
 });
 

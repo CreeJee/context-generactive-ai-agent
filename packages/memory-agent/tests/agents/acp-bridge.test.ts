@@ -284,11 +284,13 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
     Effect.gen(function* () {
       const { initialized } = yield* editor();
       expect(initialized.agentInfo?.version).toBe("9.9.9-test");
+      expect(initialized.agentCapabilities?.mcpCapabilities).toEqual({ http: true, sse: false });
     }),
   );
 
   it.effect("a t3code-wrapped prompt saves only the user_request content", () =>
     Effect.gen(function* () {
+      const { provider } = yield* TestEnv;
       const { newSession, prompt } = yield* editor();
       const sessionId = yield* newSession;
       yield* prompt(
@@ -301,11 +303,17 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
         ["user", "hello from t3code"],
         ["assistant", "Hello from fast-1"],
       ]);
+      const systems = provider!.invocations
+        .filter((invocation) => invocation.run.threadId === sessionId)
+        .map((invocation) => invocation.system.join("\n"));
+      expect(systems).toHaveLength(1);
+      expect(systems[0]).toContain("안내문 텍스트");
     }),
   );
 
   it.effect("t3code's app notes and runtime instructions are not saved as the user's words", () =>
     Effect.gen(function* () {
+      const { provider } = yield* TestEnv;
       const { agent, newSession } = yield* editor();
       const sessionId = yield* newSession;
       const send = (prompt: ReadonlyArray<{ readonly type: "text"; readonly text: string }>) =>
@@ -334,6 +342,12 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
           node.kind === "user" ? [node.text] : [],
         ),
       ).toEqual(["first", "second"]);
+      const systems = provider!.invocations
+        .filter((invocation) => invocation.run.threadId === sessionId)
+        .map((invocation) => invocation.system.join("\n"));
+      expect(systems).toHaveLength(2);
+      expect(systems[0]).toContain("안내문");
+      expect(systems[1]).toContain("안내문");
     }),
   );
 

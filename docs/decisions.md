@@ -7348,3 +7348,14 @@
     - 파일·셸·웹·Kagi·스킬·코드 도구: 다른 에이전트는 자기 하네스에 같은 도구가 있다.
     - Goal·Plan을 쓰는 계획자 도구(`start_new_goal`, `update_plan` 등), 칸반 도구(`read_kanban_board`, `edit_kanban_board`, `record_card_verdict`): 자기 대화의 Goal을 다루는 도구다. 사람이 보드에서 하는 일은 이미 보드 도구 넷이 한다(2026-12-07).
     - 서브에이전트·백그라운드·위임·알림·리포트 증거·메모·프로젝트 명령과 용어 도구: 모두 run이나 그 대화에 묶여 있다.
+
+## ACP HTTP MCP 광고·에디터 지침 전달과 도구 스키마 경량화 (2026-12-13)
+
+- 계기:
+  1. T3 포크가 업스트림 리베이스 이후 `acceptsHttpMcpServers`가 없는 ACP 에이전트에 대해 `MCP servers skipped: context-agent` 경고를 내보냈고, 엔진이 이미 HTTP MCP를 지원하는데도 브리지가 `mcpCapabilities.http`를 알리지 않아 다른 HTTP MCP 서버까지 건너뛰는 문제가 생겼다.
+  2. T3가 `session/prompt`에 감싸 보내는 `<t3_code_instructions>`를 `agent-bridge.ts`의 `unwrapUserRequest`가 사용자 노드 오염을 막으려고 벗기면서 지침 자체까지 버려져, `context-agent` 스레드가 `delegate_task`·`orchestrator_capabilities` 등 `t3-code` 위임 규칙을 모른 채 동작했다.
+  3. `edit_goal`·`edit_plan`·`change_goal_board` 스키마가 `Schema.NonEmptyArray`의 `prefixItems`+`items` 중복과 반복 필드 인라인 때문에 과도하게 커져(예: `edit_goal` 6.8KB, `change_goal_board` 5.9KB) T3의 8KB `MAX_PROXY_SCHEMA_BYTES` 예산 및 컨텍스트 오버헤드에 부담을 주었다.
+- 결정:
+  1. `agent-bridge.ts`의 `initialize`가 `mcpCapabilities: { http: true, sse: false }`를 알린다. T3 포크의 `makeContextAgentAcpRuntime`이 `context-agent` 자신의 엔트리만 제외(`withoutEngineMcp`)하므로 자기 루프 없이 사용자 HTTP MCP 서버를 받는다.
+  2. `agent-bridge.ts`는 `<t3_code_instructions>`·`<t3_code_orchestration_instructions>` 본문을 `BridgeSession`에 보관해 `RunInput.forwardedProps.editorInstructions`로 전달하고, `AgentChat`이 세션 메모리에 유지해 `standingPrompts`에 포함한다. `user` 노드는 기존처럼 `<user_request>` 본문만 저장한다.
+  3. `Match.discriminatorsExhaustive("action")`의 리터럴 분기는 유지한 채 `EditGoal`·`EditPlan`의 `Schema.NonEmptyArray`를 `Schema.Array(...).pipe(Schema.check(Schema.isMinLength(1)))`로 바꾸어 `prefixItems` 중복을 제거하고, `GoalList`·`CardStatus`·`CardPatch`·`CardName`·`GoalName`·`CardCriteria`·`CardDependsOn`·`CardBoundaries`·`CardRequiredEvidence`·`CardHumanDecision`에 `$defs` `identifier`를 붙여 반복 JSON Schema를 줄였다.

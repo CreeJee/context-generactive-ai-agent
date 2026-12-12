@@ -475,7 +475,7 @@ t3code의 다른 에이전트가 창구를 받는 법:
 - 쓰는 곳은 포크의 `ProviderHost.mcpServer`(`apps/server/src/provider/ProviderMcpServers.ts`)다. 자기가 마지막에 쓴 항목의 지문을 t3code 비밀 저장소에 두고, 사용자가 고치거나 지운 항목은 건드리지 않는다. `enabled: false`는 그대로 두고 토큰만 바꾼다. 지운 항목은 provider를 껐다 켜면 돌아온다. provider를 끄거나 App URL이 이 컴퓨터가 아니면 자기 항목을 지운다. 토큰 파일이 없으면 그대로 둔다.
 - 손으로 등록했던 항목이 자동 항목과 다르면(예: `${CONTEXT_AGENT_MCP_TOKEN}`) 사용자의 것으로 남는다. 한 번 지우면 provider가 맡는다.
 - 이 포크에는 MCP 서버 설정 화면이 없다. 항목은 settings.json의 `mcpServers`에서, 또는 에이전트의 `t3_mcp_servers_read`로 본다.
-- context-agent thread에는 붙지 않는다. 공용 ACP 런타임이 에이전트가 `mcpCapabilities.http`를 알리지 않으면 HTTP 항목을 빼고, 브리지는 알리지 않는다. 그 대화는 보드를 자기 도구로 다룬다.
+- context-agent thread에는 붙지 않는다. 브리지가 `mcpCapabilities.http: true`를 알려 에디터의 HTTP MCP 서버를 받되, T3의 context-agent 런타임이 자신의 `context-agent` 엔트리만 제외한다. 그 대화는 보드를 자기 도구로 다룬다.
 - skill은 각 provider의 폴더에 링크한다. t3code는 skill을 provider마다 찾는다: Claude는 `~/.claude/skills`와 `<cwd>/.claude/skills`, Codex는 Codex app-server가 답하는 목록이다.
 
 웹 보드의 나머지 동작(2026-12-07, `docs/decisions.md` "보드 편집 도구가 웹 보드의 일을 모두 한다"):

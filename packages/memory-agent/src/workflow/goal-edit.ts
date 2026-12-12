@@ -4,6 +4,7 @@ import type { UpdateGoal } from "./workflow.ts";
 
 /** The Goal's plain text lists an edit can change item by item. */
 const GoalList = Schema.Literals(["constraints", "nonGoals", "assumptions"]).annotate({
+  identifier: "GoalList",
   description: "Which list of the Goal the item is in.",
 });
 type GoalList = typeof GoalList.Type;
@@ -40,7 +41,7 @@ export type GoalEdit = typeof GoalEdit.Type;
 /** Changes to the Goal version the model read, applied in order and saved as its next version. */
 export const EditGoal = Schema.Struct({
   goalVersion: Schema.Int,
-  edits: Schema.NonEmptyArray(GoalEdit),
+  edits: Schema.Array(GoalEdit).pipe(Schema.check(Schema.isMinLength(1))),
 });
 export type EditGoal = typeof EditGoal.Type;
 

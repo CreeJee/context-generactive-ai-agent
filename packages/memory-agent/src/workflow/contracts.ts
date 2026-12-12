@@ -358,7 +358,7 @@ export const CardPatch = Schema.Struct({
   risk: Schema.optionalKey(Schema.NullOr(CardRisk)),
   requiredEvidence: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.String))),
   humanDecision: Schema.optionalKey(Schema.NullOr(Schema.String)),
-});
+}).annotate({ identifier: "CardPatch" });
 export type CardPatch = typeof CardPatch.Type;
 
 const Index = Schema.Int.pipe(Schema.check(Schema.isGreaterThanOrEqualTo(0)));
@@ -401,7 +401,7 @@ export type PlanEdit = typeof PlanEdit.Type;
 /** Changes to the Plan version the model read, applied in order and saved as its next version. */
 export const EditPlan = Schema.Struct({
   planVersion: Schema.Int,
-  edits: Schema.NonEmptyArray(PlanEdit),
+  edits: Schema.Array(PlanEdit).pipe(Schema.check(Schema.isMinLength(1))),
 });
 export type EditPlan = typeof EditPlan.Type;
 

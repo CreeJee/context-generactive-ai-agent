@@ -10,7 +10,7 @@ export const CardStatus = Schema.Literals([
   "human_decision",
   "done",
   "blocked",
-]);
+]).annotate({ identifier: "CardStatus" });
 export type CardStatus = typeof CardStatus.Type;
 
 /** Step statuses of Plans saved before cards, as the model reads them. */

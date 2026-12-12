@@ -119,6 +119,7 @@ export const RunInput = Schema.Struct({
   forwardedProps: Schema.optionalKey(
     Schema.Struct({
       imageIntent: Schema.optionalKey(Schema.Literal("generate_image")),
+      editorInstructions: Schema.optionalKey(Schema.String),
     }),
   ),
 });

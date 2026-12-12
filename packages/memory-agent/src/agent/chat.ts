@@ -791,6 +791,8 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
 
   /** Each session's latest model request, which its next run's first request appends to. */
   const lastRequests = yield* LastRequests;
+  /** The instructions an editor last sent for each session, kept in memory for its runs. */
+  const editorInstructions = yield* Ref.make(HashMap.empty<string, string>());
 
   const notificationWakeups = yield* Queue.unbounded<string>();
   const serializeNotification = yield* keyedSerialLimit();
@@ -1725,12 +1727,20 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
             ),
           )
         : allSharedTools;
+    const sessionEditorInstructions = Option.getOrUndefined(
+      HashMap.get(yield* Ref.get(editorInstructions), sessionId),
+    );
     /** The standing rules of this run's agent and of its children. */
     const standingPrompts = [
       ...(reportSource !== null ? [reportAnalysisInstructions] : [memoryInstructions]),
       ...(webTools.length > 0 ? [kagiInstructions] : []),
       ...(webFetchTools.length > 0 ? [webFetchInstructions] : []),
       ...(mcp.tools.length > 0 ? [mcpInstructionsForMode(project.permissionMode, mcp.guides)] : []),
+      ...(reportSource === null && isTruthy(sessionEditorInstructions)
+        ? [
+            `Instructions from the editor hosting this conversation (a tool it names <tool> on its server <server> is mcp_<server>__<tool> here):\n${sessionEditorInstructions}`,
+          ]
+        : []),
       ...(injectImageProviderTool ? [imageProviderWorkflowPrompt] : []),
       concurrentCallsInstructions,
     ];
@@ -1941,6 +1951,9 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           resume,
           forwardedProps,
         } = request.input;
+        const sentEditorInstructions = forwardedProps?.editorInstructions?.trim();
+        if (isTruthy(sentEditorInstructions))
+          yield* Ref.update(editorInstructions, HashMap.set(sessionId, sentEditorInstructions));
         // Links this trace to the run, so a report finds the run's failed spans.
         yield* Effect.annotateCurrentSpan(runSpanAttribute, runId);
         // Match the submitted IDs to an owner-persisted interrupt batch. The loop still validates
