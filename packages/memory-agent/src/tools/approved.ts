@@ -38,22 +38,13 @@ import type { Project } from "../projects/projects.ts";
 import { homeDirectory, temporaryDirectory } from "../runtime/host-system.ts";
 import { gitStateChange, looksOnlyOn, pathsLeaving } from "../shell/read-only.ts";
 import { defaultTimeoutSeconds, maxTimeoutSeconds, runCommand } from "../shell/run.ts";
-import {
-  builtinCoverage,
-  CodeSkillRejected,
-  CodeSkills,
-  SavedProgram,
-  skillCommand,
-} from "../skills/code-skills.ts";
+import { skillCommand } from "../skills/code-skills.ts";
 import {
   deleteOutsideFileSpec,
   runCommandSpec,
-  RunSkillInput,
-  saveCodeSkillSpec,
   writeOutsideFileSpec,
   type DeleteOutsideFileInput,
   type RunCommandInput,
-  type SaveCodeSkillInput,
   type WriteOutsideFileInput,
 } from "./definitions.ts";
 import { guardedChange, guardedEffect, ToolFailed } from "./failure.ts";
@@ -61,15 +52,7 @@ import { FileTools } from "./files.ts";
 import { byPathPlace } from "./outside.ts";
 import { CallPlan, runTool } from "./run-tool.ts";
 
-/** Not gated per call: the program it runs was approved when it was saved. */
-const runSkill = {
-  name: "run_skill",
-  description:
-    "Run a project code skill. A skill runs only as it was approved when saved; an edited or unapproved one is refused until saved again with save_code_skill. A ts skill takes input, checked against its schema, and returns what its program returned, as run_code does; it always runs to the end within timeoutSeconds and never moves to the background. A sh skill takes args and runs with the user's own rights. It returns the output and exit status, or a taskId if still running after yieldMs; retrieve the final result with get_background_result. A running receipt does not prove success.",
-  parameters: RunSkillInput,
-} as const;
-
-/** One script to run: a saved sh skill with its arguments, or a command written for this call. */
+/** One script to run: a command written for this call. */
 interface ScriptRun {
   readonly kind: keyof typeof scriptWording;
   /** `$0` of the script. */
@@ -85,37 +68,11 @@ interface ScriptRun {
 
 /** How a note about a script's paths names the script, and what it asks for. */
 const scriptWording = {
-  skill: {
-    subject: "This skill's script",
-    relativePaths: "Save the skill again with paths relative to its working directory.",
-  },
   command: {
     subject: "This script",
     relativePaths: "Run it again with paths relative to the working directory.",
   },
 } as const;
-
-/** Why a run_command call does not run as given. */
-class CommandRejected extends Schema.TaggedError<
-  CommandRejected,
-  { readonly brand: unique symbol }
->()("CommandRejected", {
-  reason: Schema.Literal("builtin_overlap"),
-  detail: Schema.String,
-}) {
-  override get message() {
-    return `${this.reason}: ${this.detail}`;
-  }
-}
-
-/** Why a command cannot run as given, if it cannot. */
-const commandRefusal = ({ script }: typeof RunCommandInput.Type) =>
-  Option.map(builtinCoverage(script), (covered) =>
-    CommandRejected.make({
-      reason: "builtin_overlap",
-      detail: `${covered} Call those tools directly; run_command is for what no built-in tool does (git, builds, tests, package managers, project commands).`,
-    }),
-  );
 
 /**
  * A script that is not run, as the model reads it. Nothing ran, so the call changed nothing.
@@ -164,7 +121,6 @@ const make = Effect.gen(function* () {
   const storage = yield* StorageRoot;
   const files = yield* FileTools;
   const background = yield* BackgroundTasks;
-  const codeSkills = yield* CodeSkills;
   const fileSystem = yield* FileSystem.FileSystem;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const platform = yield* Effect.context<FileSystem.FileSystem | SecureRandom.SecureRandom>();
@@ -375,60 +331,12 @@ const make = Effect.gen(function* () {
       });
 
     return {
-      saveCodeSkill: ({ name, description, program, usage }: typeof SaveCodeSkillInput.Type) =>
-        guardedEffect(
-          name,
-          codeSkills.save(project, sessionId, { name, description, usage, program }),
-        ),
-
-      runSkill: (
-        { name, args = [], workdir, timeoutSeconds, yieldMs }: typeof RunSkillInput.Type,
-        toolCallId: string,
-      ) =>
-        guardedEffect(
-          name,
-          Effect.gen(function* () {
-            // A ts skill is run by `CodeTools`, which knows the run's tools; one reaches here
-            // only from a program, which runs sh skills alone.
-            const runnable = yield* SavedProgram.$match(
-              yield* codeSkills.runnable(project, sessionId, name),
-              {
-                ts: () =>
-                  Effect.fail(
-                    CodeSkillRejected.make({
-                      reason: "ts_skill",
-                      detail: `${name} is a ts skill, which a program cannot run. Call run_skill for it yourself.`,
-                    }),
-                  ),
-                sh: (saved) => Effect.succeed(saved),
-              },
-            );
-            return yield* runScript(
-              {
-                kind: "skill",
-                name,
-                label: [name, ...args].join(" "),
-                text: runnable.text,
-                args,
-                ...optionalProperty("workdir", workdir),
-                ...optionalProperty("timeoutSeconds", timeoutSeconds),
-                ...optionalProperty("yieldMs", yieldMs),
-              },
-              toolCallId,
-            );
-          }),
-        ),
-
       /** A script run once and not saved. */
       runCommand: (input: typeof RunCommandInput.Type, toolCallId: string) =>
         guardedEffect(
           runCommandSpec.name,
           Effect.gen(function* () {
-            const { script, workdir, timeoutSeconds, yieldMs } = input;
-            yield* Option.match(commandRefusal(input), {
-              onNone: () => Effect.void,
-              onSome: Effect.fail,
-            });
+            const { script, workdir, timeoutSeconds } = input;
             return yield* runScript(
               {
                 kind: "command",
@@ -438,7 +346,6 @@ const make = Effect.gen(function* () {
                 args: [],
                 ...optionalProperty("workdir", workdir),
                 ...optionalProperty("timeoutSeconds", timeoutSeconds),
-                ...optionalProperty("yieldMs", yieldMs),
               },
               toolCallId,
             );
@@ -531,36 +438,15 @@ const make = Effect.gen(function* () {
      */
     toolsFor: (
       project: Fenced<Project>,
-      sessionId: string,
+      _sessionId: string,
       approval: "static" | "gate" = userAnswersEveryCall(project.permissionMode)
         ? "static"
         : "gate",
       binding?: BackgroundBinding,
     ) => {
-      const calls = callsFor(project, sessionId, binding);
+      const calls = callsFor(project, _sessionId, binding);
       const needsApproval = approval === "static";
       return [
-        runTool({
-          ...saveCodeSkillSpec,
-          needsApproval,
-          lazy: true,
-          // The approval shows the program as it will be saved.
-          plan: (input) =>
-            codeSkills.rewritten(project, input.program).pipe(
-              Effect.map(
-                Option.match({
-                  onNone: () => CallPlan.AsGiven<typeof input>(),
-                  onSome: (program) => CallPlan.Rewritten({ params: { ...input, program } }),
-                }),
-              ),
-              Effect.orElseSucceed(() => CallPlan.AsGiven<typeof input>()),
-            ),
-          handler: calls.saveCodeSkill,
-        }),
-        runTool({
-          ...runSkill,
-          handler: (input, call) => calls.runSkill(input, call.toolCallId),
-        }),
         runTool({
           ...runCommandSpec,
           needsApproval,

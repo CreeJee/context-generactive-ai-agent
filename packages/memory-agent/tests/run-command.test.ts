@@ -24,15 +24,16 @@ testAgent()("run_command", (it) => {
     }),
   );
 
-  it.effect("refuses a script the file tools cover", () =>
+  it.effect("runs scripts that overlap file tools directly without refusal", () =>
     Effect.gen(function* () {
       const { project, session } = yield* TestEnv;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
       const tools = (yield* ApprovedTools).toolsFor(project, session.id, "gate");
+      yield* fs.writeFileString(path.join(project.root, "package.json"), '{"name":"ok"}\n');
       expect(
-        yield* Effect.flip(
-          callTool(tools, "run_command", { script: "cat package.json | grep name" }),
-        ),
-      ).toMatchObject({ message: expect.stringContaining("builtin_overlap") });
+        yield* callTool(tools, "run_command", { script: "cat package.json | grep name" }),
+      ).toMatchObject({ status: "succeeded", stdout: '{"name":"ok"}\n' });
     }),
   );
 

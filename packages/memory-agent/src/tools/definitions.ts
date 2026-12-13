@@ -172,12 +172,6 @@ export const RunCommandInput = Schema.Struct({
       description: "Stop the script after this long. 120 by default, at most 1800.",
     }),
   ),
-  yieldMs: Schema.optionalKey(
-    Schema.Int.pipe(Schema.check(Schema.isBetween({ minimum: 0, maximum: 30_000 }))).annotate({
-      description:
-        "Return a background taskId if the script is unfinished after this many milliseconds (default 10000; 0 dispatches at once). Separate from timeoutSeconds.",
-    }),
-  ),
   reason: Schema.optionalKey(
     Schema.String.annotate({
       description: "One sentence on why, shown to the user when asking.",
@@ -223,7 +217,7 @@ export const saveCodeSkillSpec = {
 export const runCommandSpec = {
   name: "run_command",
   description:
-    "Run a sh script once on the host, without saving it. A script that only looks (git status, diff, log and show, a tool's version, filters such as head or wc over that output) runs at once without asking. Any other script is approved first, as the permission mode says, so a command you will run again with other arguments belongs in a code skill (save_code_skill, then run_skill), which is approved once. The script runs with the user's own rights and nothing confines it: keep what it changes inside the project. A script made only of what your file tools do (ls, cat, grep, find, rm, …) is refused: call those tools. It returns the output and exit status, or a taskId if still running after yieldMs; retrieve the final result with get_background_result. A running receipt does not prove success.",
+    "Run a sh script once on the host, without saving it. A script that only looks (git status, diff, log and show, a tool's version, filters such as head or wc over that output) runs at once without asking. Any other script is approved first, as the permission mode says. The script runs with the user's own rights and nothing confines it: keep what it changes inside the project. It returns the output and exit status.",
   parameters: RunCommandInput,
 } as const;
 

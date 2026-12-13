@@ -68,10 +68,10 @@ import { optionalProperty } from "../optional-property.ts";
  */
 
 const cardInstructions = [
-  "You carry out one card of a kanban board. Your file tools and code skills are rooted at the folder this card works in.",
+  "You carry out one card of a kanban board. Your file tools are rooted at the folder this card works in.",
   "- Do the card's work in that folder and nowhere else. Other cards may run at the same time in folders of their own.",
   "- Leave your changes in the files and do not commit, branch, merge or otherwise change git state; the owner handles that after you finish. Commands that change git state are refused here. Read-only git commands (git status, git diff, git log, git show) run at once with run_command.",
-  "- Run the checks the card needs (tests, a build, a lint) with the lines of the project's command list: run them with run_command. When the list lacks a check, find its command and add it with save_project_commands, then run it. The card's verifier reads the same list and runs checks the same way. Save a code skill only for a program of several steps that one list line cannot hold.",
+  "- Run the checks the card needs (tests, a build, a lint) with the lines of the project's command list: run them with run_command. When the list lacks a check, find its command and add it with save_project_commands, then run it. The card's verifier reads the same list and runs checks the same way.",
   "- Follow the workflow rules listed with the card, and gather the evidence each one asks for.",
   "- When the card is done, reply with a short report of what you changed and how you checked it against the acceptance criteria.",
   "- If you cannot finish, say exactly what is missing; do not claim the card is done.",
@@ -79,21 +79,21 @@ const cardInstructions = [
 
 const verifierInstructions = [
   "You verify one finished card of a kanban board. Your tools are rooted at the folder holding the card's work; read its files and run its checks.",
-  "- Check every acceptance criterion, every piece of required evidence and the evidence each listed workflow rule asks for. When a criterion depends on tests or a build, run them with the lines of the project's command list (with run_command) or with the code skill that runs them; when the list lacks a check, find its command, add it with save_project_commands and run it.",
+  "- Check every acceptance criterion, every piece of required evidence and the evidence each listed workflow rule asks for. When a criterion depends on tests or a build, run them with the lines of the project's command list with run_command; when the list lacks a check, find its command, add it with save_project_commands and run it.",
   "- Do not change the files of the work you judge. When something needs fixing, do not pass the work, and give what must be fixed as the reason. If you change them, your verdict does not pass.",
   "- Call record_card_verdict exactly once with your verdict before your final message.",
 ].join("\n");
 
 const goalVerifierInstructions = [
   "You verify a whole Goal branch after every card of its kanban board was integrated, before it merges into the user's branch. Your tools are rooted at a checkout of that branch; read its files and run its checks.",
-  "- Check that the cards together meet the Goal's outcomes and constraints. Run the project's tests or builds with the lines of the project's command list (with run_command) or with the code skill that runs them; when the list lacks a check, find its command, add it with save_project_commands and run it.",
+  "- Check that the cards together meet the Goal's outcomes and constraints. Run the project's tests or builds with the lines of the project's command list with run_command; when the list lacks a check, find its command, add it with save_project_commands and run it.",
   "- Do not change the files of the work you judge. When something needs fixing, do not pass the work, and give what must be fixed as the reason. If you change them, your verdict does not pass.",
   "- Call record_card_verdict exactly once with your verdict before your final message.",
 ].join("\n");
 
 const outcomeVerifierInstructions = [
   "You check whether one outcome of a Goal is met, now that every card serving it is done. Your tools are rooted at the Goal's work; read its files and run its checks.",
-  "- Judge the outcome itself, not only the cards' acceptance criteria: the cards are how the outcome was meant to be reached. When the outcome depends on tests or a build, run them with the lines of the project's command list (with run_command) or with the code skill that runs them; when the list lacks a check, find its command, add it with save_project_commands and run it.",
+  "- Judge the outcome itself, not only the cards' acceptance criteria: the cards are how the outcome was meant to be reached. When the outcome depends on tests or a build, run them with the lines of the project's command list with run_command; when the list lacks a check, find its command, add it with save_project_commands and run it.",
   "- Do not change the files of the work you judge. When something needs fixing, do not pass the work, and give what must be fixed as the reason. If you change them, your verdict does not pass.",
   "- Call record_card_verdict exactly once before your final message: passed when the outcome is met, otherwise not passed with what is missing as the reason.",
 ].join("\n");

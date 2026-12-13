@@ -95,16 +95,14 @@ import {
 import type { WaitingNotification } from "../sessions/waiting-notifications.ts";
 import { ApprovedTools } from "../tools/approved.ts";
 import { CodeTools } from "../tools/code.ts";
-import { fileChangeToolNames, gatedToolNamesUnder, runCommandSpec } from "../tools/definitions.ts";
+import { fileChangeToolNames, gatedToolNamesUnder } from "../tools/definitions.ts";
 import { FileTools } from "../tools/files.ts";
-import type { RunTool } from "../tools/run-tool.ts";
 import { DrawingPreviews } from "../attachments/previews.ts";
 import { SecretRedactor } from "../secrets/redactor.ts";
 import { KagiTools, kagiInstructions } from "../tools/kagi.ts";
 import { WebTools, webFetchInstructions } from "../tools/web-fetch.ts";
 import { SkillTools, type SkillToolset } from "../tools/skills.ts";
 import { SkillReviews } from "../skills/skill-review.ts";
-import { DelegateTools } from "../tools/delegate.ts";
 import { repeatGuardHook } from "../tools/repeat-guard.ts";
 import {
   type SubagentBinding,
@@ -240,7 +238,7 @@ import {
   type TraceTaskDetail,
   type TraceTaskView,
 } from "../work-trace/contracts.ts";
-import { BackgroundTasks, type BackgroundBinding } from "../tools/background.ts";
+import { BackgroundTasks } from "../tools/background.ts";
 import { AppEvents } from "../events/app-events.ts";
 import { msg } from "@lingui/core/runtime-macro";
 import { i18n } from "../i18n.ts";
@@ -327,21 +325,21 @@ const workspaceInstructionsBody = Effect.fn("workspaceInstructions")(function* (
   const today = dayjs(now ?? DateTime.toDateUtc(yield* DateTime.now)).format("YYYY-MM-DD");
   const shell = yield* hostShell(process.env);
   return `The current project is "${project.name}" at ${project.root}.
-- Today is ${today} (${timeZone}). Scripts of run_command and of sh skills run with /bin/sh on ${process.platform} (the user's shell is ${shell}).
+- Today is ${today} (${timeZone}). Scripts of run_command run with /bin/sh on ${process.platform} (the user's shell is ${shell}).
 - File tools take paths relative to that root. Read a file before changing it and pass its sha256, so newer edits by the user are never overwritten.
 - Prefer edit_file for small changes and write_file for new files or full rewrites.
 - Files outside the project can be listed, read and searched with the *_outside_* tools and absolute paths.
 - ${
     project.permissionMode === "full"
-      ? "Full permission mode is enabled: save_code_skill, run_skill, run_command, write_outside_file and delete_outside_file run without approval. Path, credential and .git restrictions still apply. Give a short reason for host operations."
+      ? "Full permission mode is enabled: run_command, write_outside_file and delete_outside_file run without approval. Path, credential and .git restrictions still apply. Give a short reason for host operations."
       : project.permissionMode === "auto"
-        ? "save_code_skill, run_command (unless its script only looks), write_outside_file and delete_outside_file are reviewed before each call: routine requested work runs, uncertain calls wait for the user, harmful ones are blocked. Give a short reason. A blocked or declined call must not be retried in another form; ask the user or choose a different approach."
+        ? "run_command (unless its script only looks), write_outside_file and delete_outside_file are reviewed before each call: routine requested work runs, uncertain calls wait for the user, harmful ones are blocked. Give a short reason. A blocked or declined call must not be retried in another form; ask the user or choose a different approach."
         : project.permissionMode === "supervised"
-          ? "Every change waits for the user's approval of each call: write_file, edit_file and delete_file inside the project too, and save_code_skill, run_command (unless its script only looks), write_outside_file and delete_outside_file. Give a short reason. If the user declines, do not retry the same thing; ask or choose another way."
-          : "save_code_skill, run_command (unless its script only looks), write_outside_file and delete_outside_file wait for the user's approval of each call. Give a short reason. If the user declines, do not retry the same thing; ask or choose another way."
+          ? "Every change waits for the user's approval of each call: write_file, edit_file and delete_file inside the project too, and run_command (unless its script only looks), write_outside_file and delete_outside_file. Give a short reason. If the user declines, do not retry the same thing; ask or choose another way."
+          : "run_command (unless its script only looks), write_outside_file and delete_outside_file wait for the user's approval of each call. Give a short reason. If the user declines, do not retry the same thing; ask or choose another way."
   }
 - Use the tool made for the question first: a listed skill or an MCP tool whose description fits, such as a code graph for where code is and what calls what, before generic file searches and reads. search_files is for exact text (tool names, SQL, test values, prose); read_file is for a known file or range. When a fitting tool misses, ask it again with narrower terms, such as the names it did return, before switching tools.
-- Host commands run with the user's own rights; nothing confines them, so keep what they change inside the project. To look at something no file tool shows (git status, diff, log and show, a tool's version), call run_command: a script that only looks runs at once. Any other command is approved first: it is run_command when you run it once, and a sh code skill when you will run it again with other arguments (tests, builds, installs); run a listed skill with run_skill, or save a purpose-specific one with save_code_skill. Reading, listing and searching files stay with the file tools; a script made only of those is refused. How this project runs its tests, build and checks is on its command list ([Project commands], when it has one): run a listed line with run_command instead of working it out again or saving a skill for it, and when you find such a command that is not listed (in AGENTS.md, a CI file, the package scripts or the task runner's own listing), put it on the list with save_project_commands. Work you will repeat with your tools can be a ts code skill. run_code batches calls you do once: it runs the tools you would pick anyway and is never a reason to pick a different one. Never print secrets.
+- Host commands run with the user's own rights; nothing confines them, so keep what they change inside the project. To look at something no file tool shows (git status, diff, log and show, a tool's version), call run_command: a script that only looks runs at once. Any other command is approved first with run_command. Reading, listing and searching files work directly through file tools too. How this project runs its tests, build and checks is on its command list ([Project commands], when it has one): run a listed line with run_command instead of working it out again, and when you find such a command that is not listed (in AGENTS.md, a CI file, the package scripts or the task runner's own listing), put it on the list with save_project_commands. run_code batches calls you do once: it runs the tools you would pick anyway and is never a reason to pick a different one. Never print secrets.
 - Credential files and .git internals are off limits to the file tools; no approval changes that.
 - Report what you actually changed and verified. Do not claim a change or check that did not happen.
 - This app (context-agent) keeps its own settings, the account login and the memory database in ${places.storageRoot}. Neither the file tools nor host scripts open that folder: for a file there, show the user the exact change to make. Read the app-settings skill before adding or changing external agents, MCP servers, skills or app settings.`;
@@ -622,7 +620,6 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
   const mcpServers = yield* McpServers;
   const skillTools = yield* SkillTools;
   const skillReviews = yield* SkillReviews;
-  const delegateTools = yield* DelegateTools;
   const subagents = yield* Subagents;
   const background = yield* BackgroundTasks;
   const cutCallChecks = yield* CutCallChecks;
@@ -1573,7 +1570,6 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
       sessionId,
       runId,
       selection,
-      abortSignal,
       workflow,
       reportSource,
       memoryScope,
@@ -1590,12 +1586,12 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
     const unlessReport = <A, E, R>(effect: Effect.Effect<A, E, R>, none: NoInfer<A>) =>
       reportSource !== null ? Effect.succeed(none) : effect;
     // The tools and the run's context wait on one another only where the context reads the
-    // skills and the delegation instructions: MCP discovery, the slowest, runs beside them.
+    // skills: MCP discovery, the slowest, runs beside them.
     const {
       webTools,
       webFetchTools,
       mcp,
-      context: { skills, delegation, situation },
+      context: { skills, situation },
     } = yield* Effect.all(
       {
         // Present only while the user has Kagi turned on with a key (R19).
@@ -1609,29 +1605,13 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           guides: [],
           editorOwn: [],
         }),
-        context: Effect.all(
-          {
-            skills: unlessReport(skillTools.toolsFor(project, sessionId), {
-              tools: [],
-              instructions: null,
-            }),
-            // Trusted external ACP agents (R17); skipped when hosted by an editor with its own orchestrator.
-            delegation:
-              readOnly || isTruthy(sessionEditorInstructions)
-                ? Effect.succeed({ tools: [], instructions: null })
-                : delegateTools.toolsFor({
-                    project,
-                    sessionId,
-                    signal: abortSignal,
-                    runId,
-                  }),
-          },
-          { concurrency: "unbounded" },
-        ).pipe(
-          Effect.flatMap(({ skills, delegation }) =>
-            Effect.map(runContext(setting, skills, delegation.instructions), (situation) => ({
+        context: unlessReport(skillTools.toolsFor(project, sessionId), {
+          tools: [],
+          instructions: null,
+        }).pipe(
+          Effect.flatMap((skills) =>
+            Effect.map(runContext(setting, skills, null), (situation) => ({
               skills,
-              delegation,
               situation,
             })),
           ),
@@ -1639,10 +1619,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
       },
       { concurrency: "unbounded" },
     );
-    const askEveryCall = [
-      ...everyCallMcpTools(project.permissionMode, mcp),
-      ...delegation.tools.map(({ tool }) => tool.name),
-    ];
+    const askEveryCall = everyCallMcpTools(project.permissionMode, mcp);
     const gated = HashSet.fromIterable([
       ...gatedToolNamesUnder(project.permissionMode),
       ...askEveryCall,
@@ -1683,22 +1660,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
     );
     const gate = yield* Effect.forEach(gateBindings, permissionGate.hookFor);
     // A report session is not offered the approved tools, which can mutate.
-    const phaseApproved = (binding?: BackgroundBinding) =>
-      readOnly ? [] : approvedTools.toolsFor(project, sessionId, undefined, binding);
-    const phaseApprovedTools = phaseApproved({
-      sessionId,
-      runId,
-      abortSignal,
-    });
-    const notifyTool = (needsApproval: boolean) =>
-      sessionDispatches.notifyToolFor({
-        projectId,
-        fromSessionId: sessionId,
-        fromRunId: runId,
-        needsApproval,
-        wake: (toSessionId) => Effect.asVoid(wakeNotifications(toSessionId)),
-        left: (toSessionId) => Effect.asVoid(events.publishSession(toSessionId, "notifications")),
-      });
+    const phaseApprovedTools = readOnly ? [] : approvedTools.toolsFor(project, sessionId);
     const allSharedTools = redactor.withHiddenResults([
       ...memoryTools.toolsFor(answers, memoryScope, Effect.map(linked, readableSessions)),
       ...(reportSource !== null ? [] : [memos.toolFor({ projectId, sessionId, runId })]),
@@ -1709,12 +1671,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
       ...webFetchTools,
       ...mcp.tools,
       ...skills.tools,
-      ...delegation.tools,
       ...workflowTools.toolsFor(sessionId, workflow.phase, runId),
-      ...background.toolsFor(sessionId),
-      // Handover between the same project's conversations. Leaving a message asks no one; a
-      // call that wakes the other conversation goes through the permission mode's approval.
-      notifyTool(userAnswersEveryCall(project.permissionMode)),
       // A note for the project's later runs; a listed command still runs through run_command.
       projectCommands.toolFor(projectId),
       // What a word means in this project, for its later runs and its cards.
@@ -1751,12 +1708,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
       runId,
       selection,
       tools: [
-        // A child's run has no page to answer on, so its notify_session asks through the gate.
-        ...sharedTools.flatMap((shared) =>
-          shared.tool.name === "notify_session"
-            ? redactor.withHiddenResults([notifyTool(false)])
-            : [shared],
-        ),
+        ...sharedTools,
         ...(readOnly
           ? []
           : redactor.withHiddenResults(approvedTools.toolsFor(project, sessionId, "gate"))),
@@ -1772,7 +1724,6 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
       situation,
       gate,
       gated,
-      phaseApproved,
       phaseApprovedTools,
       sharedTools,
       standingPrompts,
@@ -2497,7 +2448,6 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           situation,
           gate,
           gated,
-          phaseApproved,
           phaseApprovedTools,
           sharedTools,
           standingPrompts,
@@ -2531,19 +2481,9 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
             ? kanbanTools.toolsFor(sessionId, runId)
             : [];
         // A program calls the run's tools as the model would. A tool that asks first runs in it only
-        // with the strings its reviewed code writes (`tools/code.ts`). Its run_skill and run_command
-        // run a script to the end: a program has no way to wait on a background task.
-        const runsScript = ({ tool }: RunTool) =>
-          tool.name === "run_skill" || tool.name === runCommandSpec.name;
+        // with the strings its reviewed code writes (`tools/code.ts`).
         const programs = codeTools.forRunTools(
-          [
-            ...sharedTools,
-            ...boardTools,
-            ...redactor.withHiddenResults([
-              ...phaseApprovedTools.filter(Predicate.not(runsScript)),
-              ...phaseApproved().filter(runsScript),
-            ]),
-          ],
+          [...sharedTools, ...boardTools, ...redactor.withHiddenResults(phaseApprovedTools)],
           {
             asking: project.permissionMode === "full" ? HashSet.empty() : gated,
             needsApproval: userAnswersEveryCall(project.permissionMode),
@@ -2553,7 +2493,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           ...sharedTools,
           ...boardTools,
           ...redactor.withHiddenResults([
-            ...phaseApprovedTools.map((tool) => programs.codeSkills(project, sessionId, tool)),
+            ...phaseApprovedTools,
             ...(readOnly ? [] : children.tools),
             ...(reportSource !== null ? [] : [programs.runCode]),
           ]),
