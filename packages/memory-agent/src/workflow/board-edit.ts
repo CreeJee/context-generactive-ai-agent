@@ -1,4 +1,13 @@
-import { Data, Effect, HashSet, Iterable, Match, Schema, Struct } from "effect";
+import {
+  Data,
+  Effect,
+  Function as EffectFunction,
+  HashSet,
+  Iterable,
+  Match,
+  Schema,
+  Struct,
+} from "effect";
 import { optionalProperty } from "../optional-property.ts";
 import {
   BoardAuthor,
@@ -9,6 +18,7 @@ import {
 } from "./card.ts";
 import {
   BoardEdit,
+  CardList,
   CardPatch,
   UserChange,
   type BoardEditResultCases,
@@ -27,6 +37,7 @@ export {
   BoardEdit,
   BoardIntent,
   CardDraft,
+  CardList,
   CardPatch,
   UserChange,
   UserChangeRequest,
@@ -108,6 +119,32 @@ const patched = (card: PlanStep, patch: CardPatch): PlanStep => {
     ...optionalProperty("humanDecision", field(card.humanDecision, humanDecision)),
   };
 };
+
+/** A card patch that removes `remove` and appends `add` on one list field of `card`. */
+export const patchCardList: {
+  (
+    list: CardList,
+    change: { readonly add?: readonly string[]; readonly remove?: readonly string[] },
+  ): (card: PlanStep) => CardPatch;
+  (
+    card: PlanStep,
+    list: CardList,
+    change: { readonly add?: readonly string[]; readonly remove?: readonly string[] },
+  ): CardPatch;
+} = EffectFunction.dual(
+  3,
+  (
+    card: PlanStep,
+    list: CardList,
+    change: { readonly add?: readonly string[]; readonly remove?: readonly string[] },
+  ): CardPatch => {
+    const removed = HashSet.fromIterable(change.remove ?? []);
+    const kept = (card[list] ?? []).filter((item) => !HashSet.has(removed, item));
+    const present = HashSet.fromIterable(kept);
+    const added = (change.add ?? []).filter((item) => !HashSet.has(present, item));
+    return { [list]: [...kept, ...added] };
+  },
+);
 
 /** A card not started yet moves between backlog and ready with its dependencies. */
 const restatus = (steps: readonly PlanStep[], card: PlanStep): PlanStep =>

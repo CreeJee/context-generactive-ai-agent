@@ -384,6 +384,17 @@ export type BoardEdit = typeof BoardEdit.Type;
 
 const StepPosition = Index.annotate({ description: "0-based position in the Plan's step list." });
 
+/** List fields of a step/card that patch_items can append to or remove from. */
+export const CardList = Schema.Literals([
+  "dependsOn",
+  "acceptanceCriteria",
+  "ruleRefs",
+  "outcomes",
+  "boundaries",
+  "requiredEvidence",
+]).annotate({ identifier: "CardList" });
+export type CardList = typeof CardList.Type;
+
 /** One change the model makes to the current Plan's steps; `action` picks it. */
 export const PlanEdit = Schema.Union([
   Schema.Struct({
@@ -393,6 +404,13 @@ export const PlanEdit = Schema.Union([
     index: Schema.optionalKey(StepPosition),
   }),
   Schema.Struct({ action: Schema.Literal("edit"), stepId: Schema.String, patch: CardPatch }),
+  Schema.Struct({
+    action: Schema.Literal("patch_items"),
+    stepId: Schema.String,
+    list: CardList,
+    add: Schema.optionalKey(Schema.Array(CardText)),
+    remove: Schema.optionalKey(Schema.Array(CardText)),
+  }),
   Schema.Struct({ action: Schema.Literal("move"), stepId: Schema.String, index: StepPosition }),
   Schema.Struct({ action: Schema.Literal("remove"), stepId: Schema.String }),
 ]);
@@ -401,7 +419,11 @@ export type PlanEdit = typeof PlanEdit.Type;
 /** Changes to the Plan version the model read, applied in order and saved as its next version. */
 export const EditPlan = Schema.Struct({
   planVersion: Schema.Int,
-  edits: Schema.Array(PlanEdit).pipe(Schema.check(Schema.isMinLength(1))),
+  summary: Schema.optionalKey(CardText),
+  status: Schema.optionalKey(Schema.Literals(["draft", "ready"])),
+  risks: Schema.optionalKey(Schema.Array(Schema.String)),
+  openQuestions: Schema.optionalKey(Schema.Array(Schema.String)),
+  edits: Schema.optionalKey(Schema.Array(PlanEdit).pipe(Schema.check(Schema.isMinLength(1)))),
 });
 export type EditPlan = typeof EditPlan.Type;
 

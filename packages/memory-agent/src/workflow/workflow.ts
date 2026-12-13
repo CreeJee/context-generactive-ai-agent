@@ -68,10 +68,12 @@ import {
   BoardEditRefused,
   BoardEditResult,
   closedPlan,
+  patchCardList,
   planBoardEdit,
   planCardApproval,
   planCardHold,
   planCardTransition,
+  planEnded,
   UserChange,
   type BoardEdit,
   type CardApprovalChange,
@@ -141,6 +143,7 @@ const replannedProgress = (
 const boardEditOf = (
   edit: PlanEdit,
   planVersion: number,
+  plan: PlanArtifact | null,
 ): { readonly edit: BoardEdit; readonly newCardId: string } =>
   Match.value(edit).pipe(
     Match.discriminatorsExhaustive("action")({
@@ -152,6 +155,20 @@ const boardEditOf = (
         edit: { _tag: "EditCard" as const, planVersion, cardId: stepId, patch },
         newCardId: "",
       }),
+      patch_items: ({ stepId, list, add, remove }) => {
+        const card = plan?.steps.find((step) => step.id === stepId);
+        const patch =
+          card === undefined
+            ? {}
+            : patchCardList(card, list, {
+                ...optionalProperty("add", add),
+                ...optionalProperty("remove", remove),
+              });
+        return {
+          edit: { _tag: "EditCard" as const, planVersion, cardId: stepId, patch },
+          newCardId: "",
+        };
+      },
       move: ({ stepId, index }) => ({
         edit: { _tag: "MoveCard" as const, planVersion, cardId: stepId, index },
         newCardId: "",
@@ -1397,23 +1414,30 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
         ),
 
       /**
-       * Applies a run's step edits in order to the Plan version it read and saves the result as
-       * one next version. A refused edit saves none of them.
+       * Applies a run's header and step edits in order to the Plan version it read and saves the
+       * result as one next version. A refused edit saves none of them.
        */
       editPlan: (sessionId: string, input: EditPlan, author: BoardAuthor) =>
         transacted(
           Effect.gen(function* () {
             const current = yield* get(sessionId);
-            const approval = yield* approvalFor(sessionId, current, author, yield* nowIso);
+            if (current.plan === null)
+              return yield* BoardEditRefused.make({ reason: "plan_missing" });
+            if (planEnded(current.plan))
+              return yield* BoardEditRefused.make({ reason: "plan_closed" });
+            if (current.plan.version !== input.planVersion)
+              return yield* BoardEditRefused.make({ reason: "plan_version_conflict" });
+            const now = yield* nowIso;
+            const approval = yield* approvalFor(sessionId, current, author, now);
             const edited = yield* Effect.reduce(
-              input.edits,
+              input.edits ?? [],
               () => ({
                 plan: current.plan,
                 version: input.planVersion,
                 details: Chunk.empty<string>(),
               }),
               (done, planEdit) => {
-                const { edit, newCardId } = boardEditOf(planEdit, done.version);
+                const { edit, newCardId } = boardEditOf(planEdit, done.version, done.plan);
                 return Effect.flatMap(
                   planBoardEdit(
                     done.plan,
@@ -1438,17 +1462,53 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
                 );
               },
             );
-            // Every applied edit had a Plan, so only an edit list that applied none leaves it null.
             if (edited.plan === null)
               return yield* BoardEditRefused.make({ reason: "plan_missing" });
-            const next = yield* boardChanged(
-              current,
-              {
-                plan: { ...edited.plan, version: input.planVersion + 1 },
-                detail: Chunk.toReadonlyArray(edited.details).join("; "),
-              },
-              yield* nowIso,
-            );
+            const headerDetails = [
+              ...(input.summary !== undefined ? ["summary updated"] : []),
+              ...(input.status !== undefined && current.phase !== "running"
+                ? [`status -> ${input.status}`]
+                : []),
+              ...(input.risks !== undefined ? ["risks updated"] : []),
+              ...(input.openQuestions !== undefined ? ["openQuestions updated"] : []),
+            ];
+            const detail =
+              [...Chunk.toReadonlyArray(edited.details), ...headerDetails].join("; ") ||
+              `plan v${input.planVersion + 1} edited`;
+            const plan: PlanArtifact = {
+              ...edited.plan,
+              ...optionalProperty("summary", input.summary),
+              ...optionalProperty("status", current.phase !== "running" ? input.status : undefined),
+              ...optionalProperty("risks", input.risks),
+              ...optionalProperty("openQuestions", input.openQuestions),
+              version: input.planVersion + 1,
+            };
+            const next =
+              input.status !== undefined && current.phase !== "running"
+                ? (() => {
+                    const updatedPlan: PlanArtifact = {
+                      ...plan,
+                      goalVersion: current.goal?.version ?? plan.goalVersion,
+                      updatedAt: now,
+                    };
+                    const { standing } = goalTransitions.PlanEdited(
+                      goalState(current),
+                      GoalEvent.PlanEdited({
+                        status: input.status,
+                        ...stepsOf(updatedPlan.steps),
+                      }),
+                    );
+                    return withStanding(
+                      {
+                        ...current,
+                        plan: updatedPlan,
+                        ledger: [...current.ledger, event(current, "plan_replanned", detail, now)],
+                      },
+                      standing,
+                      now,
+                    );
+                  })()
+                : yield* boardChanged(current, { plan, detail }, now);
             return yield* save(sessionId, next, author);
           }),
         ),

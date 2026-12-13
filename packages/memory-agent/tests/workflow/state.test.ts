@@ -350,10 +350,18 @@ testAgent()("Workflows", (it) => {
       expect(
         yield* editPlan({
           planVersion: 1,
+          summary: "Persist and expose artifacts",
           edits: [
             { action: "add", step: { ...step, id: "expose" } },
             { action: "add", step: { ...step, id: "docs", dependsOn: ["expose"] }, index: 0 },
             { action: "edit", stepId: "expose", patch: { title: "Expose the Plan" } },
+            {
+              action: "patch_items",
+              stepId: "expose",
+              list: "acceptanceCriteria",
+              add: ["Tests verify the exposed view"],
+              remove: ["The page shows the Plan"],
+            },
             { action: "move", stepId: "docs", index: 2 },
           ],
         }),
@@ -367,6 +375,15 @@ testAgent()("Workflows", (it) => {
             { id: "docs", status: "backlog" },
           ],
         },
+      });
+      expect((yield* workflows.get(id)).plan).toMatchObject({
+        version: 2,
+        summary: "Persist and expose artifacts",
+        steps: [
+          { id: "store" },
+          { id: "expose", acceptanceCriteria: ["Tests verify the exposed view"] },
+          { id: "docs" },
+        ],
       });
       // A refused edit saves none of the call's edits.
       expect(

@@ -201,9 +201,7 @@ export const BoardChange = Schema.Union([
   Schema.Struct({
     action: Schema.Literal("move"),
     card: CardName,
-    to: CardName.annotate({
-      description: "The card of the same column whose place the moved card takes.",
-    }),
+    to: CardName,
   }),
   Schema.Struct({
     action: Schema.Literal("add"),
@@ -231,10 +229,7 @@ export const BoardChange = Schema.Union([
   Schema.Struct({
     action: Schema.Literal("transfer"),
     card: CardName,
-    to: GoalName.annotate({
-      description:
-        "The conversation whose Plan takes the card, in the same project: its conversation id, or a unique start of it (4 characters or more).",
-    }),
+    to: GoalName,
   }),
   Schema.Struct({ action: Schema.Literal("close") }),
   Schema.Struct({ action: Schema.Literal("start") }),
@@ -245,10 +240,7 @@ export const BoardChange = Schema.Union([
   Schema.Struct({ action: Schema.Literal("unwait"), goal: GoalName }),
   Schema.Struct({
     action: Schema.Literal("order"),
-    before: Schema.NullOr(GoalName).annotate({
-      description:
-        "The Goal this Goal goes in front of in the project's Goal order (its conversation id or a unique start of it), or null to put it last.",
-    }),
+    before: Schema.NullOr(GoalName),
   }),
 ]);
 export type BoardChange = typeof BoardChange.Type;

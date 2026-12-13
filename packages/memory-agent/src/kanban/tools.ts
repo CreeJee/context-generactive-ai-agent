@@ -39,7 +39,10 @@ import type { KanbanAttentionReason } from "./attention.ts";
  * and a changed Goal. Each change is saved with the calling run as its `Orchestrator` author.
  */
 
-const CardId = Schema.String.annotate({ description: "A card id on the board." });
+const CardId = Schema.String.annotate({
+  identifier: "CardId",
+  description: "A card id on the board.",
+});
 
 /*
  * The model writes plain keys (`action`, `verdict`, `decision`), not the app's `_tag`
@@ -113,7 +116,7 @@ const KanbanEdit = Schema.Union([
   Schema.Struct({
     action: Schema.Literal("move"),
     cardId: CardId,
-    from: CardStatus.annotate({ description: "The status the board shows for the card now." }),
+    from: CardStatus,
     to: CardStatus,
   }),
   Schema.Struct({ action: Schema.Literal("requeue"), cardId: CardId }),

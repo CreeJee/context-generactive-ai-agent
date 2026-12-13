@@ -37,7 +37,9 @@ export function stepProgressStatus(status: CardStatus): StepProgressStatus {
   return progressOfCard[status];
 }
 
-export const CardRisk = Schema.Literals(["low", "medium", "high"]);
+export const CardRisk = Schema.Literals(["low", "medium", "high"]).annotate({
+  identifier: "CardRisk",
+});
 export type CardRisk = typeof CardRisk.Type;
 
 /**

@@ -69,9 +69,10 @@ const updatePlan = {
 
 const editPlan = {
   name: "edit_plan",
-  description: `Change some steps of the current Plan without resending it. planVersion is the Plan version you last read; a newer Plan refuses the call with plan_version_conflict. The edits apply in order and save as one next version; a refused edit saves none of them. edits[].action picks the change:
+  description: `Change parts of the current Plan without resending the whole Plan. planVersion is the Plan version you last read; a newer Plan refuses the call with plan_version_conflict. Optional top-level summary, status (draft or ready while shaping), risks and openQuestions update those Plan fields; optional edits[] apply to steps in order, and all changes save as one next version (a refused edit saves none):
 - add: a new step with its own unique id, placed at index (0-based) or at the end. Later edits and dependsOn may name its id.
 - edit: change the fields given in patch; absent fields keep their value. A done step cannot change.
+- patch_items: add and/or remove items on one list field (dependsOn, acceptanceCriteria, ruleRefs, outcomes, boundaries, requiredEvidence) without resending the whole list.
 - move: put a step at index (0-based).
 - remove: take a step off the Plan. A done step cannot be removed.
 dependsOn and outcomes follow the update_plan rules. Other steps keep their progress and the workflow phase stays as it is. A step added while the Plan runs on a kanban board waits for approval before it runs. Never call this in parallel with update_plan or edit_plan.`,
@@ -250,13 +251,14 @@ const make = Effect.gen(function* () {
     /** The tools run on the loop's fiber, so their spans join the run's trace. */
     toolsFor: (sessionId: string, phase: WorkflowPhase, runId: string): RunTool[] => {
       const calls = callsFor(sessionId, runId);
+      const replaceLazy = phase === "running";
       const tools = {
         startNewGoal: runTool({ ...startNewGoal, handler: calls.startNewGoal }),
-        updateGoal: runTool({ ...updateGoal, handler: calls.updateGoal }),
+        updateGoal: runTool({ ...updateGoal, lazy: replaceLazy, handler: calls.updateGoal }),
         editGoal: runTool({ ...editGoal, handler: calls.editGoal }),
-        updatePlan: runTool({ ...updatePlan, handler: calls.updatePlan }),
+        updatePlan: runTool({ ...updatePlan, lazy: replaceLazy, handler: calls.updatePlan }),
         editPlan: runTool({ ...editPlan, handler: calls.editPlan }),
-        closePlan: runTool({ ...closePlan, handler: calls.closePlan }),
+        closePlan: runTool({ ...closePlan, lazy: replaceLazy, handler: calls.closePlan }),
       } satisfies Record<WorkflowTool, RunTool>;
       return phaseTools[phase].map((tool) => tools[tool]);
     },
