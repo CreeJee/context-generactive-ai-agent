@@ -141,7 +141,7 @@
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 30000,
-                "description": "A sh skill returns a background taskId if unfinished after this many milliseconds (default 1000; 0 dispatches at once). Separate from timeoutSeconds."
+                "description": "A sh skill returns a background taskId if unfinished after this many milliseconds (default 10000; 0 dispatches at once). Separate from timeoutSeconds."
               }
             },
             "required": [
@@ -440,7 +440,7 @@
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 30000,
-                "description": "A sh skill returns a background taskId if unfinished after this many milliseconds (default 1000; 0 dispatches at once). Separate from timeoutSeconds."
+                "description": "A sh skill returns a background taskId if unfinished after this many milliseconds (default 10000; 0 dispatches at once). Separate from timeoutSeconds."
               }
             },
             "required": [
@@ -746,7 +746,7 @@
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 30000,
-                "description": "A sh skill returns a background taskId if unfinished after this many milliseconds (default 1000; 0 dispatches at once). Separate from timeoutSeconds."
+                "description": "A sh skill returns a background taskId if unfinished after this many milliseconds (default 10000; 0 dispatches at once). Separate from timeoutSeconds."
               }
             },
             "required": [

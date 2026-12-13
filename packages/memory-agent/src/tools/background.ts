@@ -512,7 +512,7 @@ const make = Effect.gen(function* () {
     toolsFor: (sessionId: string): RunTool[] => {
       const calls = callsFor(sessionId);
       return [
-        runTool({ ...getBackgroundResult, handler: calls.getResult }),
+        runTool({ ...getBackgroundResult, lazy: true, handler: calls.getResult }),
         runTool({ ...cancelBackgroundTask, lazy: true, handler: calls.cancel }),
       ];
     },

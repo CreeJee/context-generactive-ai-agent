@@ -349,7 +349,7 @@ const make = Effect.gen(function* () {
             const saved = yield* background.waitResult(
               bound.sessionId,
               receipt.taskId,
-              yieldMs ?? 1000,
+              yieldMs ?? 10_000,
             );
             return yield* Option.match(Option.fromNullishOr(saved), {
               onNone: () => Effect.succeed(receipt),

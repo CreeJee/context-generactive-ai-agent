@@ -310,6 +310,7 @@ const make = Effect.gen(function* () {
         );
       return runTool({
         ...notifySessionSpec,
+        lazy: true,
         needsApproval,
         // Only a wake starts a run with no one asking for it, so only a wake is asked about. One
         // that would close a loop wakes nothing: it is left for the next run without asking.

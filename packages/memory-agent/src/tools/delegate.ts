@@ -167,6 +167,7 @@ const make = Effect.gen(function* () {
               tools: [
                 runTool({
                   ...delegate,
+                  lazy: true,
                   handler: (input, { toolCallId }) => call(input, toolCallId),
                 }),
               ],

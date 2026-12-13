@@ -1583,6 +1583,9 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
     const projectId = project.id;
     const answers = { projectId, sessionId };
     const readOnly = reportSource !== null;
+    const sessionEditorInstructions = Option.getOrUndefined(
+      HashMap.get(yield* Ref.get(editorInstructions), sessionId),
+    );
     /** What a report session gets instead: it never connects or loads anything more. */
     const unlessReport = <A, E, R>(effect: Effect.Effect<A, E, R>, none: NoInfer<A>) =>
       reportSource !== null ? Effect.succeed(none) : effect;
@@ -1612,15 +1615,16 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
               tools: [],
               instructions: null,
             }),
-            // Trusted external ACP agents (R17); every delegation is gated below.
-            delegation: readOnly
-              ? Effect.succeed({ tools: [], instructions: null })
-              : delegateTools.toolsFor({
-                  project,
-                  sessionId,
-                  signal: abortSignal,
-                  runId,
-                }),
+            // Trusted external ACP agents (R17); skipped when hosted by an editor with its own orchestrator.
+            delegation:
+              readOnly || isTruthy(sessionEditorInstructions)
+                ? Effect.succeed({ tools: [], instructions: null })
+                : delegateTools.toolsFor({
+                    project,
+                    sessionId,
+                    signal: abortSignal,
+                    runId,
+                  }),
           },
           { concurrency: "unbounded" },
         ).pipe(
@@ -1727,9 +1731,6 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
             ),
           )
         : allSharedTools;
-    const sessionEditorInstructions = Option.getOrUndefined(
-      HashMap.get(yield* Ref.get(editorInstructions), sessionId),
-    );
     /** The standing rules of this run's agent and of its children. */
     const standingPrompts = [
       ...(reportSource !== null ? [reportAnalysisInstructions] : [memoryInstructions]),

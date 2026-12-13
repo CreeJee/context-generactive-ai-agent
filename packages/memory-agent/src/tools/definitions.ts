@@ -151,7 +151,7 @@ export const RunSkillInput = Schema.Struct({
   yieldMs: Schema.optionalKey(
     Schema.Int.pipe(Schema.check(Schema.isBetween({ minimum: 0, maximum: 30_000 }))).annotate({
       description:
-        "A sh skill returns a background taskId if unfinished after this many milliseconds (default 1000; 0 dispatches at once). Separate from timeoutSeconds.",
+        "A sh skill returns a background taskId if unfinished after this many milliseconds (default 10000; 0 dispatches at once). Separate from timeoutSeconds.",
     }),
   ),
 });
@@ -175,7 +175,7 @@ export const RunCommandInput = Schema.Struct({
   yieldMs: Schema.optionalKey(
     Schema.Int.pipe(Schema.check(Schema.isBetween({ minimum: 0, maximum: 30_000 }))).annotate({
       description:
-        "Return a background taskId if the script is unfinished after this many milliseconds (default 1000; 0 dispatches at once). Separate from timeoutSeconds.",
+        "Return a background taskId if the script is unfinished after this many milliseconds (default 10000; 0 dispatches at once). Separate from timeoutSeconds.",
     }),
   ),
   reason: Schema.optionalKey(
