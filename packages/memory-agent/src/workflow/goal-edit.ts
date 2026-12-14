@@ -9,7 +9,9 @@ const GoalList = Schema.Literals(["constraints", "nonGoals", "assumptions"]).ann
 });
 type GoalList = typeof GoalList.Type;
 
-const Text = Schema.String.pipe(Schema.check(Schema.isTrimmed(), Schema.isMinLength(1)));
+const Text = Schema.String.pipe(Schema.check(Schema.isTrimmed(), Schema.isMinLength(1))).annotate({
+  identifier: "GoalText",
+});
 
 /**
  * One small change to the current Goal; `action` picks it. A change names what it touches by id

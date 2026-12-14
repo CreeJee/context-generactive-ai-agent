@@ -7,7 +7,16 @@ import {
   McpServer,
   originValidationResponse,
 } from "@modelcontextprotocol/server";
-import { Array as Arr, Cause, Effect, FileSystem, Option, Schema, Struct } from "effect";
+import {
+  Array as Arr,
+  Cause,
+  Effect,
+  FileSystem,
+  Function as Fn,
+  Option,
+  Schema,
+  Struct,
+} from "effect";
 import type { AppApi, AppRequestFailed, ProjectSummary, RunSummary } from "../acp/app-api.ts";
 import { StorageRoot } from "../config/storage-root.ts";
 import {
@@ -28,6 +37,7 @@ import { optionalProperty } from "../optional-property.ts";
 import { projectOfFolder } from "../projects/folder-project.ts";
 import { path } from "../runtime/synchronous-path.ts";
 import { findMemoryUse, readEvidence, traceEvidence } from "../tools/memory.ts";
+import { foldJsonSchema } from "../tools/schema.ts";
 import { engineMcpToken, mcpTokenFile } from "./token.ts";
 
 /** The services the memory tools read with: the search, and what reading and tracing a node use. */
@@ -69,22 +79,29 @@ const FindMemoryInput = Schema.Struct({
 const ReadEvidenceInput = Schema.Struct({ ...readEvidence.parameters.fields, folder: Folder });
 const TraceEvidenceInput = Schema.Struct({ ...traceEvidence.parameters.fields, folder: Folder });
 
-/** The tools' inputs as the SDK takes them: validated on each call, listed as JSON Schema. */
-const listGoalsSchema = Schema.toStandardJSONSchemaV1(Schema.toStandardSchemaV1(ListGoalsInput));
-const readBoardSchema = Schema.toStandardJSONSchemaV1(Schema.toStandardSchemaV1(ReadBoardInput));
-const changeBoardSchema = Schema.toStandardJSONSchemaV1(
-  Schema.toStandardSchemaV1(ChangeBoardInput),
-);
-const answerDecisionSchema = Schema.toStandardJSONSchemaV1(
-  Schema.toStandardSchemaV1(AnswerDecisionInput),
-);
-const findMemorySchema = Schema.toStandardJSONSchemaV1(Schema.toStandardSchemaV1(FindMemoryInput));
-const readEvidenceSchema = Schema.toStandardJSONSchemaV1(
-  Schema.toStandardSchemaV1(ReadEvidenceInput),
-);
-const traceEvidenceSchema = Schema.toStandardJSONSchemaV1(
-  Schema.toStandardSchemaV1(TraceEvidenceInput),
-);
+/** The tools' inputs as the SDK takes them: validated on each call, listed as folded JSON Schema. */
+const mcpInputSchema = <S extends Parameters<typeof Schema.toStandardSchemaV1>[0]>(schema: S) => {
+  const standard = Schema.toStandardJSONSchemaV1(Schema.toStandardSchemaV1(schema));
+  const jsonSchema = standard["~standard"].jsonSchema;
+  return {
+    ...standard,
+    "~standard": {
+      ...standard["~standard"],
+      jsonSchema: {
+        ...jsonSchema,
+        input: Fn.flow(jsonSchema.input, foldJsonSchema),
+      },
+    },
+  };
+};
+
+const listGoalsSchema = mcpInputSchema(ListGoalsInput);
+const readBoardSchema = mcpInputSchema(ReadBoardInput);
+const changeBoardSchema = mcpInputSchema(ChangeBoardInput);
+const answerDecisionSchema = mcpInputSchema(AnswerDecisionInput);
+const findMemorySchema = mcpInputSchema(FindMemoryInput);
+const readEvidenceSchema = mcpInputSchema(ReadEvidenceInput);
+const traceEvidenceSchema = mcpInputSchema(TraceEvidenceInput);
 
 const instructions = `Tools of the context-agent engine on this computer: its Goals, their kanban boards, and its stored memory.
 A Goal belongs to one engine conversation. Its Plan is a board of cards; when the Plan is approved the board runs as kanban and card agents work the cards in their own git worktrees.

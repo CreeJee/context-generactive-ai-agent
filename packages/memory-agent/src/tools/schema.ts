@@ -47,6 +47,115 @@ const isDataKeyword = Schema.is(Schema.Literals(["const", "enum", "default", "ex
 type JsonObject = Extract<JsonValue, { readonly [key: string]: JsonValue }>;
 const isJsonArray = (value: JsonValue): value is readonly JsonValue[] => Array.isArray(value);
 const isJsonObject = (value: JsonValue): value is JsonObject => Predicate.isObject(value);
+const isJsonRecord = (value: JsonValue): value is JsonObject =>
+  !isJsonArray(value) && isJsonObject(value);
+const sameJson = (left: JsonValue, right: JsonValue): boolean =>
+  left === right ||
+  (isJsonArray(left) &&
+    isJsonArray(right) &&
+    left.length === right.length &&
+    left.every((item, index) =>
+      Option.exists(EffectArray.get(right, index), (other) => sameJson(item, other)),
+    )) ||
+  (isJsonRecord(left) &&
+    isJsonRecord(right) &&
+    Object.keys(left).length === Object.keys(right).length &&
+    Object.entries(left).every(([key, value]) =>
+      Option.exists(EffectRecord.get(right, key), (other) => sameJson(value, other)),
+    ));
+
+const StringEnumProperty = Schema.Struct({
+  type: Schema.Literal("string"),
+  enum: Schema.Array(Schema.String),
+});
+const isStringEnumSchema = Schema.is(StringEnumProperty);
+const isStringEnumProperty = (value: JsonValue): value is typeof StringEnumProperty.Type =>
+  isStringEnumSchema(value) && Object.keys(value).length === 2 && value.enum.length > 0;
+
+const ObjectBranchSchema = Schema.Struct({
+  type: Schema.Literal("object"),
+  properties: Schema.Record(Schema.String, JsonValue),
+  required: Schema.Array(Schema.String),
+});
+type ObjectBranch = JsonObject & typeof ObjectBranchSchema.Type;
+const isObjectBranchSchema = Schema.is(ObjectBranchSchema);
+const isObjectBranch = (value: JsonValue): value is ObjectBranch =>
+  isJsonRecord(value) && isObjectBranchSchema(value);
+
+const sameBranchEnvelope = (left: ObjectBranch, right: ObjectBranch): boolean =>
+  Object.keys(left).length === Object.keys(right).length &&
+  Object.entries(left).every(
+    ([key, value]) =>
+      key === "properties" ||
+      Option.exists(EffectRecord.get(right, key), (other) => sameJson(value, other)),
+  );
+
+const mergedObjectBranch = (left: ObjectBranch, right: ObjectBranch): Option.Option<JsonObject> => {
+  const leftKeys = Object.keys(left.properties);
+  if (
+    !sameBranchEnvelope(left, right) ||
+    leftKeys.length !== Object.keys(right.properties).length ||
+    !leftKeys.every((key) => Option.isSome(EffectRecord.get(right.properties, key)))
+  ) {
+    return Option.none();
+  }
+  const differing = leftKeys.filter(
+    (key) =>
+      !Option.all([
+        EffectRecord.get(left.properties, key),
+        EffectRecord.get(right.properties, key),
+      ]).pipe(Option.exists(([leftValue, rightValue]) => sameJson(leftValue, rightValue))),
+  );
+  if (differing.length === 0) {
+    return Option.some(left);
+  }
+  return Option.some(differing).pipe(
+    Option.filter((keys) => keys.length === 1),
+    Option.flatMap(EffectArray.head),
+    Option.filter((tagKey) => left.required.includes(tagKey)),
+    Option.flatMap((tagKey) =>
+      Option.all([
+        EffectRecord.get(left.properties, tagKey).pipe(Option.filter(isStringEnumProperty)),
+        EffectRecord.get(right.properties, tagKey).pipe(Option.filter(isStringEnumProperty)),
+      ]).pipe(
+        Option.map(([leftTag, rightTag]) => ({
+          ...left,
+          properties: {
+            ...left.properties,
+            [tagKey]: {
+              type: "string",
+              enum: EffectArray.dedupe(EffectArray.appendAll(leftTag.enum, rightTag.enum)),
+            },
+          },
+        })),
+      ),
+    ),
+  );
+};
+
+const tryMergeBranches = (left: JsonValue, right: JsonValue): Option.Option<JsonValue> =>
+  isObjectBranch(left) && isObjectBranch(right)
+    ? mergedObjectBranch(left, right)
+    : sameJson(left, right)
+      ? Option.some(left)
+      : Option.none();
+
+const insertBranch = (branches: readonly JsonValue[], incoming: JsonValue): readonly JsonValue[] =>
+  EffectArray.matchLeft(branches, {
+    onEmpty: () => [incoming],
+    onNonEmpty: (head, tail) =>
+      Option.match(tryMergeBranches(head, incoming), {
+        onSome: (merged) => [merged, ...tail],
+        onNone: () => [head, ...insertBranch(tail, incoming)],
+      }),
+  });
+
+/**
+ * Merges `anyOf` object branches whose envelope and non-tag fields match, collapsing identical
+ * tagged actions (such as `add_item` and `remove_item`) into one `enum` list.
+ */
+const foldAnyOf = (members: readonly JsonValue[]): readonly JsonValue[] =>
+  EffectArray.reduce(members, EffectArray.empty<JsonValue>(), insertBranch);
 // Synchronous codec where requests read tool parameters; Effect's document is JSON by construction.
 const toJsonObject = EffectFunction.flow(
   Schema.decodeUnknownResult(Schema.Record(Schema.String, JsonValue)),
@@ -98,9 +207,13 @@ const foldValue = (value: JsonValue): JsonValue =>
  */
 const foldNode = (node: JsonObject): JsonObject => {
   const { allOf, ...rest } = EffectRecord.map(node, (child, key) =>
-    isDataKeyword(key) ? child : foldValue(child),
+    key === "anyOf" && isJsonArray(child)
+      ? foldAnyOf(child.map(foldValue))
+      : isDataKeyword(key)
+        ? child
+        : foldValue(child),
   );
-  return Option.fromNullishOr(allOf).pipe(
+  const withAllOf = Option.fromNullishOr(allOf).pipe(
     Option.filter(isJsonArray),
     Option.match({
       onNone: () => rest,
@@ -116,7 +229,24 @@ const foldNode = (node: JsonObject): JsonObject => {
       },
     }),
   );
+  return Option.fromNullishOr(withAllOf.anyOf).pipe(
+    Option.filter(isJsonArray),
+    Option.filter(
+      (merged) =>
+        merged.length === 1 &&
+        Object.keys(withAllOf).every((key) => key === "anyOf" || isAnnotationKeyword(key)),
+    ),
+    Option.flatMap(EffectArray.head),
+    Option.filter(isJsonRecord),
+    Option.match({
+      onNone: () => withAllOf,
+      onSome: (only) => ({ ...only, ...EffectRecord.remove(withAllOf, "anyOf") }),
+    }),
+  );
 };
+
+/** Normalizes a JSON Schema object emitted by Effect (folds safe `allOf` bounds and `anyOf` tags). */
+export const foldJsonSchema = EffectFunction.flow(toJsonObject, foldNode);
 
 /**
  * A tool's parameters as Effect writes them (`Tool.getJsonSchemaFromSchema`): draft 2020-12 with
