@@ -2,6 +2,7 @@ import { Context, Effect, Layer, Option, Schema } from "effect";
 import { PermissionClassifier } from "../permissions/classifier.ts";
 import type { Project } from "../projects/projects.ts";
 import { ActiveProvider } from "../providers/active-provider.ts";
+import { Sessions } from "../sessions/sessions.ts";
 import { msg } from "@lingui/core/runtime-macro";
 import { i18n } from "../i18n.ts";
 import type { CardApprovalReview } from "../workflow/card.ts";
@@ -57,10 +58,12 @@ export class CardApprovalReviewer extends Context.Service<
     Effect.gen(function* () {
       const classifier = yield* PermissionClassifier;
       const active = yield* ActiveProvider;
+      const sessions = yield* Sessions;
       return {
         review: Effect.fn("CardApprovalReviewer.review")(
           function* (request: CardApprovalRequest) {
-            const selection = yield* active.selectedFor("planner");
+            const session = yield* sessions.get(request.sessionId);
+            const selection = yield* active.selectedFor("planner", session.model);
             if (selection === null) return Option.some(unreviewed);
             const verdict = yield* classifier.classify({
               project: request.project,

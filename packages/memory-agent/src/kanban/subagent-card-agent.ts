@@ -300,11 +300,9 @@ const make = Effect.gen(function* () {
   ) {
     // The card works under the permission mode of the Goal's conversation, and its copy stands
     // for that conversation's folder (the fence's `userRoot`), where the Goal started.
-    const project = yield* sessions.projectForRun(
-      yield* projects.get(projectId),
-      yield* sessions.get(sessionId),
-    );
-    const selection = yield* active.selectedFor(role);
+    const session = yield* sessions.get(sessionId);
+    const project = yield* sessions.projectForRun(yield* projects.get(projectId), session);
+    const selection = yield* active.selectedFor(role, session.model);
     const carded = cardToolProject(project, worktree);
     // Skills as the chat offers them: find_skill and read_skill over the catalog of the card's folder.
     const skills: SkillToolset = yield* skillTools.toolsFor(carded, sessionId);

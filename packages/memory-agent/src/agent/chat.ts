@@ -740,15 +740,18 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
   });
   /**
    * The model a session's chat runs on. On a kanban board the chat is the planner, so it runs on
-   * the planner's model; otherwise on the conversation's own model, or the app's selected one.
+   * the planner's model (falling back to the conversation's own model, then the app's selected
+   * one); otherwise on the conversation's own model, or the app's selected one.
    */
   const sessionModel = (sessionId: string) =>
-    Effect.flatMap(kanbanBoard(sessionId), (board) =>
-      board
-        ? active.selectedFor("planner")
-        : Effect.flatMap(sessions.get(sessionId), (session) =>
-            session.model === null ? active.selected : Effect.succeed(session.model),
-          ),
+    Effect.flatMap(sessions.get(sessionId), (session) =>
+      Effect.flatMap(kanbanBoard(sessionId), (board) =>
+        board
+          ? active.selectedFor("planner", session.model)
+          : session.model === null
+            ? active.selected
+            : Effect.succeed(session.model),
+      ),
     );
   const workTrace = yield* WorkTraceStore;
   // A delete a crash left unfinished stops the conversation's boards first, as asking for it does.

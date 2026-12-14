@@ -45,11 +45,17 @@ const make = Effect.gen(function* () {
   const chosenFor = (role: ModelRole) =>
     Effect.map(config.read, (settings) => settings[roleModelKeys[role]] ?? null);
   /**
-   * The model a role runs on: its own when the user chose one, else the selected model. The skill
-   * router is the exception: unset turns it off, so it reads `chosenFor` itself.
+   * The model a role runs on: its own when the user chose one, else `fallback` when given (such
+   * as the conversation's own model), else the selected model. The skill router is the exception:
+   * unset turns it off, so it reads `chosenFor` itself.
    */
-  const selectedFor = (role: Exclude<ModelRole, "skillRouter">) =>
-    Effect.filterOrElse(chosenFor(role), Predicate.isNotNull, () => selected);
+  const selectedFor = (
+    role: Exclude<ModelRole, "skillRouter">,
+    fallback: ModelSelection | null = null,
+  ) =>
+    Effect.filterOrElse(chosenFor(role), Predicate.isNotNull, () =>
+      fallback !== null ? Effect.succeed(fallback) : selected,
+    );
   /** Fails unless the selection's provider lists that model with that effort. */
   const checked = Effect.fn("ActiveProvider.checked")(function* (selection: ModelSelection) {
     const { models } = yield* registry.configurationOf(selection);

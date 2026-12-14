@@ -202,6 +202,14 @@ describe("provider-neutral contracts", () => {
       yield* active.chooseFor("planner", planner);
       expect(yield* active.selectedFor("planner")).toEqual(planner);
       expect(yield* active.selectedFor("executor")).toBe(yield* active.selected);
+      const conversationModel = {
+        provider: "openai" as const,
+        model: "gpt-conversation",
+        reasoningEffort: "medium",
+      };
+      expect(yield* active.selectedFor("planner", conversationModel)).toEqual(planner);
+      expect(yield* active.selectedFor("executor", conversationModel)).toEqual(conversationModel);
+      expect(yield* active.selectedFor("executor", null)).toBe(yield* active.selected);
       expect((yield* config.read).model).toBe("claude-test");
 
       const unlisted = yield* Effect.result(
