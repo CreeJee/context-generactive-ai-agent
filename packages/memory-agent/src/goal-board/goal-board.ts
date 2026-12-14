@@ -193,11 +193,22 @@ const HumanDecision = Schema.String.annotate({
  * key is `action`, not `_tag`, as the model writes it.
  */
 export const BoardChange = Schema.Union([
-  Schema.Struct({ action: Schema.Literal("hold"), card: CardName }),
-  Schema.Struct({ action: Schema.Literal("release"), card: CardName }),
-  Schema.Struct({ action: Schema.Literal("requeue"), card: CardName }),
-  Schema.Struct({ action: Schema.Literal("approve"), card: CardName }),
-  Schema.Struct({ action: Schema.Literal("cancel"), card: CardName }),
+  Schema.Struct({
+    action: Schema.Literals(["hold", "release", "requeue", "approve", "cancel"]),
+    card: CardName,
+  }).pipe(
+    Schema.decodeTo(
+      Schema.toType(
+        Schema.Union([
+          Schema.Struct({ action: Schema.Literal("hold"), card: CardName }),
+          Schema.Struct({ action: Schema.Literal("release"), card: CardName }),
+          Schema.Struct({ action: Schema.Literal("requeue"), card: CardName }),
+          Schema.Struct({ action: Schema.Literal("approve"), card: CardName }),
+          Schema.Struct({ action: Schema.Literal("cancel"), card: CardName }),
+        ]),
+      ),
+    ),
+  ),
   Schema.Struct({
     action: Schema.Literal("move"),
     card: CardName,
@@ -231,13 +242,34 @@ export const BoardChange = Schema.Union([
     card: CardName,
     to: GoalName,
   }),
-  Schema.Struct({ action: Schema.Literal("close") }),
-  Schema.Struct({ action: Schema.Literal("start") }),
-  Schema.Struct({ action: Schema.Literal("restart") }),
-  Schema.Struct({ action: Schema.Literal("recheck") }),
-  Schema.Struct({ action: Schema.Literal("retarget") }),
-  Schema.Struct({ action: Schema.Literal("wait"), goal: GoalName }),
-  Schema.Struct({ action: Schema.Literal("unwait"), goal: GoalName }),
+  Schema.Struct({
+    action: Schema.Literals(["close", "start", "restart", "recheck", "retarget"]),
+  }).pipe(
+    Schema.decodeTo(
+      Schema.toType(
+        Schema.Union([
+          Schema.Struct({ action: Schema.Literal("close") }),
+          Schema.Struct({ action: Schema.Literal("start") }),
+          Schema.Struct({ action: Schema.Literal("restart") }),
+          Schema.Struct({ action: Schema.Literal("recheck") }),
+          Schema.Struct({ action: Schema.Literal("retarget") }),
+        ]),
+      ),
+    ),
+  ),
+  Schema.Struct({
+    action: Schema.Literals(["wait", "unwait"]),
+    goal: GoalName,
+  }).pipe(
+    Schema.decodeTo(
+      Schema.toType(
+        Schema.Union([
+          Schema.Struct({ action: Schema.Literal("wait"), goal: GoalName }),
+          Schema.Struct({ action: Schema.Literal("unwait"), goal: GoalName }),
+        ]),
+      ),
+    ),
+  ),
   Schema.Struct({
     action: Schema.Literal("order"),
     before: Schema.NullOr(GoalName),

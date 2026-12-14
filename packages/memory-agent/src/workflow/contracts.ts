@@ -152,7 +152,7 @@ export const verificationDefault: Verification = {
 /** An outcome's id. The planner keeps it while the outcome means the same thing. */
 export const OutcomeId = Schema.String.pipe(
   Schema.check(Schema.isTrimmed(), Schema.isMinLength(1)),
-);
+).annotate({ identifier: "OutcomeId" });
 
 /** One outcome of a Goal, named by an id that survives Goal edits. */
 export const GoalOutcome = Schema.Struct({ id: OutcomeId, text: Schema.String });
@@ -328,7 +328,9 @@ export const WorkflowState = StoredWorkflowState.pipe(
 );
 export type WorkflowState = typeof WorkflowState.Type;
 
-const CardText = Schema.String.pipe(Schema.check(Schema.isTrimmed(), Schema.isMinLength(1)));
+export const CardText = Schema.String.pipe(
+  Schema.check(Schema.isTrimmed(), Schema.isMinLength(1)),
+).annotate({ identifier: "CardText" });
 
 /** A card the user adds; the owner gives it its id and status. */
 export const CardDraft = Schema.Struct({
@@ -382,7 +384,10 @@ export const BoardEdit = JsonTaggedUnion({
 });
 export type BoardEdit = typeof BoardEdit.Type;
 
-const StepPosition = Index.annotate({ description: "0-based position in the Plan's step list." });
+const StepPosition = Index.annotate({
+  identifier: "StepPosition",
+  description: "0-based position in the Plan's step list.",
+});
 
 /** List fields of a step/card that patch_items can append to or remove from. */
 export const CardList = Schema.Literals([
