@@ -2,7 +2,7 @@
 
 ## Overview
 
-`packages/memory-agent/src/tools`는 에이전트 루프(Effect AI)가 모델에 노출하는 내장 도구의 정의·실행·실패 표현을 모은 디렉터리다. `runTool`/`RunTool`은 도구 정의(스키마·설명·승인 여부·lazy)와 핸들러를 묶는다. `failure.ts`는 모든 실패를 경로·시스템 메시지를 가린 `ToolFailed`로 바꾸고, `schema.ts`는 OpenAI strict 도구용 닫힌 JSON Schema를 만든다.
+`packages/memory-agent/src/tools`는 에이전트 루프(Effect AI)가 모델에 노출하는 내장 도구의 정의·실행·실패 표현을 모은 디렉터리다. `runTool`/`RunTool`은 도구 정의(스키마·설명·승인 여부·lazy)와 핸들러를 묶는다. `failure.ts`는 모든 실패를 경로·시스템 메시지를 가린 `ToolFailed`로 바꾼다.
 
 파일·외부 파일·코드 스킬·백그라운드 작업·메모리·Kagi 검색·위임·리포트 증거 도구는 각각 `Context.Service`(`FileTools`, `ApprovedTools`, `BackgroundTasks` 등)로 제공된다. `definitions.ts`는 브라우저에서도 import 가능한 채팅 UI·서버 공용 계약 모듈이며, 승인 게이트 도구의 서버 구현은 `approved.ts`에 있다.
 
@@ -16,7 +16,6 @@
 - `ToolFailureResult` / `failureResult` — 모델에 돌려주는 실패 결과 `{ error, cause, detail }` 스키마와 변환 함수
 - `toolFailure` / `toolFailedOf` / `errorTag` / `withDetail` / `SystemError` — 임의 Error를 경로 힌트와 함께 가려진 `ToolFailed`로 바꾸는 유틸리티
 - `guardedEffect` / `guardedChange` — SDK 경계에서 실패를 `ToolFailed`(`Cause.UnknownError` 안)로 바꾼다. `guardedChange`는 검사 단계 거부를 `refused: true`로 표시
-- `toolParametersJsonSchema` — Effect Schema를 draft-07 닫힌 객체 JSON Schema로 바꾸고 bound/annotation만 가진 `allOf`를 노드에 접는다
 - `builtinToolEffects` / `readOnlyToolNames` — 내장 도구별 `read`/`effectful` 명시 계약과 읽기 전용 도구 이름 집합(은퇴 도구 포함)
 - `builtinToolWorkFolder` / `changesWorkFolder({ name, gated })` — 내장 도구별로 호출이 작업 폴더의 파일을 바꿀 수 있는지 적은 표(`changes` | `changes_when_gated` | `keeps`)와 그 판정. `satisfies`로 `builtinToolEffects`의 모든 이름을 요구하므로 새 내장 도구는 이 표에도 줄이 있어야 타입이 통과한다. 채팅 run의 되돌리기 지점 hook(`checkpoints/work-checkpoints.ts`)이 쓴다. `run_command`는 `gated`인 호출만 센다
 - `gatedToolNamesUnder(mode)` — 그 권한 모드에서 승인이나 검토를 거치는 내장 도구. `supervised`에서는 `gatedToolNames`에 프로젝트 안 파일을 바꾸는 도구(`fileChangeToolNames`: `write_file`, `edit_file`, `delete_file`)가 더해진다
@@ -57,7 +56,6 @@
 - 모델이 보는 실패에는 호스트 오류의 code만 남긴다. 절대 경로와 시스템 메시지가 대화로 새면 안 된다. `ToolFailed` 메시지는 `code: detail` 형식을 유지한다.
 - `guardedEffect`/`guardedChange`는 `ToolFailed`를 `Cause.UnknownError`에 넣어 넘기고, `run-tool.ts`의 `failedCall`이 이를 풀어낸다. 이 짝을 함께 유지해야 한다.
 - `guardedChange`는 파일 쓰기가 파일 연산뿐인 변경에만 쓴다. 실패가 `TextFileIoFailed`가 아니고 defect도 없을 때만 `refused: true`(아무것도 바뀌지 않음)로 표시한다.
-- `toolParametersJsonSchema`는 OpenAI strict 도구 조건에 맞게 닫힌 객체(`onExcessProperty: "error"`)를 내보내고 `allOf`를 접는다. 접히지 않은 bound는 도구를 non-strict로 만든다. `const`/`enum`/`default`/`examples` 값은 정규화하지 않는다. 디코드는 모델에 없는 속성을 거부하지 않고 버린다.
 - `PermissionReviewPayload.askedBy`는 이 필드가 생기기 전에 저장된 요청과 호환되도록 optional이다(없으면 review로 간주).
 - ts 스킬은 `CodeTools`가 실행한다. 프로그램에서 `ApprovedTools.runSkill`로 ts 스킬에 닿으면 `CodeSkillRejected(reason: "ts_skill")`로 거부한다.
 - 보드가 띄운 run(`project.toolFence?.boardRun`: 카드 agent, 검증자, 충돌 해결자)에서 읽기만 하는 것이 아닌 스크립트는 실행 전에 글로 두 가지를 본다(`cardRefusal`). 스크립트가 적은 경로가 run의 폴더와 임시 폴더 밖으로 나가면 `outside_card_folder`로, 읽기 git 명령의 표에 없는 `git` 단계가 있으면 `git_state`로 실행하지 않고 실패시킨다(`refused: true`). 벽이 아니라 실수를 잡는 장치다. `$`로 만든 경로, 프로그램이 스스로 고르는 경로, 다른 프로그램이 안에서 부르는 git은 보지 못한다. `boardRun`이 없는 run(채팅, 사본에서 도는 채팅)에는 적용하지 않는다.

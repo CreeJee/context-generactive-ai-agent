@@ -53,7 +53,7 @@ skills/
 네이티브 패키지(turbovec, `@napi-rs/keyring`, sharp, oxc-parser)는 정적 import하지 않고 `runtime/resources.ts`의 `requireRuntime`으로 불러옵니다. 실행 파일(Node SEA)은 디스크 파일을 `import()`하지 못하고, 이 패키지들을 `CONTEXT_AGENT_RUNTIME` 폴더에 풀어 두기 때문입니다. 임베딩 모델과 reranker(`@huggingface/transformers`)는 worker thread에서 돌고, worker 스크립트(`embed-worker.ts`, `rerank-worker.ts`)가 옆의 패키지를 직접 불러옵니다. 가져오기(`imports/worker.ts`)와 비밀 소급 정리의 탐지(`secrets/redact-worker.ts`)도 worker thread에서 돕니다. worker는 TypeScript라 저장소에서는 그대로 돌고, 실행 파일에는 worker마다 한 파일로 묶여 들어갑니다. 임베딩·rerank worker는 자기 모듈만 묶고 패키지는 runtime 폴더의 것을 씁니다. 스크립트 위치는 `runtimeWorker`가 정합니다(저장소에서는 package exports, 실행 파일에서는 runtime 폴더).
 
 서비스는 Effect `Context.Tag` + `Layer`로 만들고, 앱은 `ManagedRuntime` 하나로 씁니다.
-도구 입력 스키마는 Effect Schema이며 provider에는 `tools/schema.ts`가 만든 draft-07 JSON Schema로 보냅니다.
+도구 입력 스키마는 Effect Schema이며 provider에는 `model/tool-schema.ts`가 만든 draft 2020-12 JSON Schema로 보냅니다.
 
 ## 기억 모델
 

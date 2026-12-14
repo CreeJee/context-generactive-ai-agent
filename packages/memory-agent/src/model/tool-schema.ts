@@ -1,12 +1,11 @@
 import { type JsonSchema, Option, Schema } from "effect";
 import { Tool } from "effect/ai";
 import { optionalProperty } from "../optional-property.ts";
-import { toolParametersJsonSchema } from "../tools/schema.ts";
 
 /**
- * The JSON Schema a provider gets for a tool's parameters: the app's closed draft 2020-12 form of
- * the tool's Effect Schema (`tools/schema.ts`) without `$schema`, and an object schema always with
- * `properties` and `required`. A tool written in JSON Schema (MCP) goes as written.
+ * The JSON Schema a provider gets for a tool's parameters: the closed draft 2020-12 form of the
+ * tool's Effect Schema without `$schema`, and an object schema always with `properties` and
+ * `required`. A tool written in JSON Schema (MCP) goes as written.
  */
 export const toolParameters = (tool: Tool.Any): JsonSchema.JsonSchema =>
   Option.liftPredicate(tool, Tool.isDynamic).pipe(
@@ -20,7 +19,17 @@ const isAnyNonNull = Schema.is(
 );
 
 const fromSchema = (tool: Tool.Any): JsonSchema.JsonSchema => {
-  const { $schema: _, ...written } = toolParametersJsonSchema(tool.parametersSchema);
+  const document = Schema.toJsonSchemaDocument(tool.parametersSchema, {
+    onExcessProperty: "error",
+  });
+  const schema: JsonSchema.JsonSchema = {
+    ...document.schema,
+    ...optionalProperty(
+      "$defs",
+      Object.keys(document.definitions).length > 0 ? document.definitions : undefined,
+    ),
+  };
+  const { $schema: _, ...written } = schema;
   // Anthropic refuses a tool whose input_schema has no `type` (`input_schema.type: Field required`).
   const { not: __, ...withoutNot } = written;
   const typed =

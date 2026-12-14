@@ -112,21 +112,42 @@ const KanbanEdit = Schema.Union([
     cardIds: Schema.Array(CardId).pipe(Schema.check(Schema.isMinLength(2))),
     card: CardDraft,
   }),
-  Schema.Struct({ action: Schema.Literal("cancel"), cardId: CardId }),
+  Schema.Struct({
+    action: Schema.Literals(["cancel", "requeue"]),
+    cardId: CardId,
+  }).pipe(
+    Schema.decodeTo(
+      Schema.toType(
+        Schema.Union([
+          Schema.Struct({ action: Schema.Literal("cancel"), cardId: CardId }),
+          Schema.Struct({ action: Schema.Literal("requeue"), cardId: CardId }),
+        ]),
+      ),
+    ),
+  ),
   Schema.Struct({
     action: Schema.Literal("move"),
     cardId: CardId,
     from: CardStatus,
     to: CardStatus,
   }),
-  Schema.Struct({ action: Schema.Literal("requeue"), cardId: CardId }),
   ...SettleInput.members,
   Schema.Struct({
     action: Schema.Literal("apply_goal_change"),
     verdicts: Schema.Array(VerdictInput),
   }),
-  Schema.Struct({ action: Schema.Literal("retarget") }),
-  Schema.Struct({ action: Schema.Literal("recheck") }),
+  Schema.Struct({
+    action: Schema.Literals(["retarget", "recheck"]),
+  }).pipe(
+    Schema.decodeTo(
+      Schema.toType(
+        Schema.Union([
+          Schema.Struct({ action: Schema.Literal("retarget") }),
+          Schema.Struct({ action: Schema.Literal("recheck") }),
+        ]),
+      ),
+    ),
+  ),
 ]);
 const EditBoardInput = Schema.Struct({ edit: KanbanEdit });
 const ReadBoardInput = Schema.Struct({});
