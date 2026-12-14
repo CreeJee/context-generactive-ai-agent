@@ -43,6 +43,17 @@ describe("goalShapingFence", () => {
     }),
   );
 
+  it.effect(
+    "refuses direct project file edits while the board is running, leaving commands to the gates",
+    () =>
+      Effect.gen(function* () {
+        for (const name of ["write_file", "edit_file", "delete_file"]) {
+          expect((yield* decide("running", name, true)).decision).toEqual(refused);
+        }
+        expect((yield* decide("running", "run_command", true)).decision).toEqual(Option.none());
+      }),
+  );
+
   it.effect("lets reads through without reading the phase", () =>
     Effect.gen(function* () {
       for (const name of ["read_file", "search_files", "find_memory", "edit_goal", "update_plan"]) {
@@ -53,7 +64,7 @@ describe("goalShapingFence", () => {
 
   it.effect("leaves every other phase to the gates", () =>
     Effect.gen(function* () {
-      for (const phase of ["chat", "running", "completed"] as const) {
+      for (const phase of ["chat", "completed"] as const) {
         expect((yield* decide(phase, "write_file", true)).decision).toEqual(Option.none());
       }
     }),
