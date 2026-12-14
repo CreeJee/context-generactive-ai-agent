@@ -316,6 +316,8 @@ const program = Effect.gen(function* () {
       "--sign",
       identity ?? "-",
       "--force",
+      "--identifier",
+      "com.context-agent.cli",
       // Notarization requires a secure timestamp; an ad-hoc signature cannot carry one.
       ...(isTruthy(identity) ? ["--timestamp"] : []),
       "--options",

@@ -1,14 +1,19 @@
 import {
   Cause,
+  Clock,
   Config,
   Data,
+  Deferred,
   Effect,
+  Exit,
   FileSystem,
   Function as EffectFunction,
+  MutableHashMap,
   Option,
   Path,
   Result,
   Schema,
+  Semaphore,
 } from "effect";
 import { Base64 } from "effect/encoding";
 import { nativePromise } from "./native-effect.ts";
@@ -175,19 +180,208 @@ const fileEntry = Effect.fnUntraced(function* (
   } satisfies KeyringEntry;
 });
 
+const KEYCHAIN_FAILURE_COOLDOWN_MS = 60_000;
+
+export interface NativeKeyringEntry {
+  readonly getPassword: () => Promise<string | null | undefined>;
+  readonly setPassword: (password: string) => Promise<void>;
+  readonly deletePassword: () => Promise<boolean>;
+  readonly deleteCredential: () => Promise<boolean>;
+}
+
+interface ReadFlight {
+  readonly generation: number;
+  readonly done: Deferred.Deferred<string | null, KeyringFailure>;
+}
+
+type ReadClaim = Data.TaggedEnum<{
+  Cached: { readonly password: string | null };
+  Cooldown: { readonly error: KeyringFailure };
+  Join: { readonly done: Deferred.Deferred<string | null, KeyringFailure> };
+  Owner: { readonly flight: ReadFlight };
+}>;
+const ReadClaim = Data.taggedEnum<ReadClaim>();
+
+interface KeychainSlot {
+  readonly lock: Semaphore.Semaphore;
+  generation: number;
+  cached: Option.Option<string | null>;
+  failedAt: Option.Option<number>;
+  lastFailure: Option.Option<KeyringFailure>;
+  inFlight: Option.Option<ReadFlight>;
+}
+
+const keychainSlots = MutableHashMap.empty<string, KeychainSlot>();
+
+const slotFor = (service: string, account: string): KeychainSlot => {
+  const key = `${service}\n${account}`;
+  return Option.getOrElse(MutableHashMap.get(keychainSlots, key), () => {
+    const created: KeychainSlot = {
+      lock: Semaphore.makeUnsafe(1),
+      generation: 0,
+      cached: Option.none(),
+      failedAt: Option.none(),
+      lastFailure: Option.none(),
+      inFlight: Option.none(),
+    };
+    MutableHashMap.set(keychainSlots, key, created);
+    return created;
+  });
+};
+
+export const resetKeychainCacheForTest = (): void => {
+  for (const slot of MutableHashMap.values(keychainSlots)) {
+    slot.generation += 1;
+    slot.cached = Option.none();
+    slot.failedAt = Option.none();
+    slot.lastFailure = Option.none();
+    slot.inFlight = Option.none();
+  }
+  MutableHashMap.clear(keychainSlots);
+};
+
+const toKeyringFailure = (cause: unknown): KeyringFailure =>
+  cause instanceof Cause.UnknownError || Schema.is(SecretFileStoreFailed)(cause)
+    ? cause
+    : new Cause.UnknownError(cause);
+
+const claimKeychainRead = (slot: KeychainSlot) =>
+  slot.lock.withPermits(1)(
+    Effect.gen(function* () {
+      if (Option.isSome(slot.cached)) {
+        return ReadClaim.Cached({ password: slot.cached.value });
+      }
+      const now = yield* Clock.currentTimeMillis;
+      if (
+        Option.isSome(slot.failedAt) &&
+        Option.isSome(slot.lastFailure) &&
+        now - slot.failedAt.value < KEYCHAIN_FAILURE_COOLDOWN_MS
+      ) {
+        return ReadClaim.Cooldown({ error: slot.lastFailure.value });
+      }
+      if (Option.isSome(slot.inFlight)) {
+        return ReadClaim.Join({ done: slot.inFlight.value.done });
+      }
+      const done = yield* Deferred.make<string | null, KeyringFailure>();
+      const flight: ReadFlight = { generation: slot.generation, done };
+      slot.inFlight = Option.some(flight);
+      return ReadClaim.Owner({ flight });
+    }),
+  );
+
+const finishKeychainRead = (
+  slot: KeychainSlot,
+  flight: ReadFlight,
+  exit: Exit.Exit<string | null, Cause.UnknownError>,
+) =>
+  slot.lock.withPermits(1)(
+    Effect.gen(function* () {
+      if (Option.exists(slot.inFlight, (active) => active === flight)) {
+        slot.inFlight = Option.none();
+      }
+      yield* Exit.match(exit, {
+        onSuccess: (password) =>
+          Effect.sync(() => {
+            if (slot.generation === flight.generation) {
+              slot.cached = Option.some(password);
+              slot.failedAt = Option.none();
+              slot.lastFailure = Option.none();
+            }
+          }),
+        onFailure: (cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.void
+            : Effect.tap(Clock.currentTimeMillis, (now) =>
+                Effect.sync(() => {
+                  if (slot.generation === flight.generation) {
+                    slot.failedAt = Option.some(now);
+                    slot.lastFailure = Option.some(toKeyringFailure(Cause.squash(cause)));
+                  }
+                }),
+              ),
+      });
+      yield* Deferred.done(flight.done, exit);
+    }),
+  );
+
+const invalidateSlot = (slot: KeychainSlot) =>
+  Effect.sync(() => {
+    slot.generation += 1;
+    slot.inFlight = Option.none();
+    slot.cached = Option.none();
+    slot.failedAt = Option.none();
+    slot.lastFailure = Option.none();
+  });
+
+const wrapKeychainEntry = (slot: KeychainSlot, entry: NativeKeyringEntry): KeyringEntry => {
+  const getPassword: Effect.Effect<string | null, KeyringFailure> = Effect.flatMap(
+    claimKeychainRead(slot),
+    ReadClaim.$match({
+      Cached: ({ password }) => Effect.succeed(password),
+      Cooldown: ({ error }) => Effect.fail(error),
+      Join: ({ done }) => Deferred.await(done),
+      Owner: ({ flight }) =>
+        // Detach the native keychain read so caller timeouts do not spawn another OS prompt
+        // while the first prompt is still awaiting user input.
+        nativePromise(() => entry.getPassword()).pipe(
+          Effect.map((password) => password ?? null),
+          Effect.onExit((exit) => finishKeychainRead(slot, flight, exit)),
+          Effect.ignore,
+          Effect.forkDetach({ startImmediately: true }),
+          Effect.andThen(Deferred.await(flight.done)),
+        ),
+    }),
+  );
+
+  const setPassword = (password: string): Effect.Effect<void, KeyringFailure> =>
+    slot.lock.withPermits(1)(
+      invalidateSlot(slot).pipe(
+        Effect.andThen(nativePromise(() => entry.setPassword(password))),
+        Effect.tap(() =>
+          Effect.sync(() => {
+            slot.cached = Option.some(password);
+          }),
+        ),
+      ),
+    );
+
+  const remove = (operation: () => Promise<boolean>): Effect.Effect<boolean, KeyringFailure> =>
+    slot.lock.withPermits(1)(
+      invalidateSlot(slot).pipe(
+        Effect.andThen(nativePromise(operation)),
+        Effect.tap(() =>
+          Effect.sync(() => {
+            slot.cached = Option.some(null);
+          }),
+        ),
+      ),
+    );
+
+  return {
+    getPassword,
+    setPassword,
+    deletePassword: remove(() => entry.deletePassword()),
+    deleteCredential: remove(() => entry.deleteCredential()),
+  };
+};
+
+/** Wraps an OS keychain entry with process-wide read caching, coalescing, and failure cooldown. */
+export const cachedKeychainEntry: {
+  (service: string, account: string): (entry: NativeKeyringEntry) => KeyringEntry;
+} & typeof cachedKeychainEntryBody = EffectFunction.dual(3, cachedKeychainEntryBody);
+function cachedKeychainEntryBody(
+  entry: NativeKeyringEntry,
+  service: string,
+  account: string,
+): KeyringEntry {
+  return wrapKeychainEntry(slotFor(service, account), entry);
+}
+
 /** The OS keychain entry. Opening it loads the native addon, so a failure to load fails the open. */
 const keychainEntry = (service: string, account: string) =>
   requireRuntime("@napi-rs/keyring").pipe(
     Effect.flatMap(({ AsyncEntry }) => Effect.try(() => new AsyncEntry(service, account))),
-    Effect.map((entry): KeyringEntry => ({
-      // Native Windows keyring returns null for an absent entry, despite its undefined-only typings.
-      getPassword: nativePromise(() => entry.getPassword()).pipe(
-        Effect.map((password) => password ?? null),
-      ),
-      setPassword: (password) => nativePromise(() => entry.setPassword(password)),
-      deletePassword: nativePromise(() => entry.deletePassword()),
-      deleteCredential: nativePromise(() => entry.deleteCredential()),
-    })),
+    Effect.map((entry) => cachedKeychainEntry(entry, service, account)),
   );
 
 /** Opens one secret entry in the given backend. */
