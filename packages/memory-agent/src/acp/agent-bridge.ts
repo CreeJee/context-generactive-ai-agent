@@ -227,6 +227,8 @@ interface BridgeSession {
   readonly planTold: Ref.Ref<Option.Option<string>>;
   readonly planCardTold: Ref.Ref<Option.Option<string>>;
   readonly titleTold: Ref.Ref<Option.Option<string>>;
+  /** Tools the editor allowed for the rest of this conversation (`allow_always`). */
+  readonly allowedTools: Ref.Ref<HashSet.HashSet<string>>;
   /** The agents at work as the editor was last told (`agentsNotification`); none at first. */
   readonly agentsTold: Ref.Ref<string>;
   /**
@@ -2008,6 +2010,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
       planTold: yield* Ref.make(Option.none<string>()),
       planCardTold: yield* Ref.make(Option.none<string>()),
       titleTold: yield* Ref.make(Option.none<string>()),
+      allowedTools: yield* Ref.make(HashSet.empty<string>()),
       agentsTold: yield* Ref.make(stringifyJson([])),
       telling: yield* Semaphore.make(1),
     };
@@ -2122,13 +2125,16 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
     return recovered;
   });
 
-  /** Asks the editor about one call; anything but an explicit allow is a no. */
+  /** Asks the editor about one call, unless the user already allowed that tool for the conversation. */
   // Promise/async-iterator boundary for the native SDK caller; domain Effects run in the caller runtime.
   const askEditor = Effect.fn("AcpAgent.askEditor")(function* (
     turn: PromptTurn,
     session: BridgeSession,
     call: AskedCall,
   ) {
+    if (HashSet.has(yield* Ref.get(session.allowedTools), call.toolName)) {
+      return true;
+    }
     const view = toolView(call.toolName);
     const detail = approvalDetail(call);
     // The conversation's own change of a file shows as a diff. The run waits for the answer, so
@@ -2167,6 +2173,17 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
             kind: "allow_once",
           },
           {
+            optionId: "always",
+            name: i18n._(
+              msg({
+                message: "이 대화에서 항상 허용",
+                comment:
+                  "Choice of a permission request in the editor: allow this tool for the rest of the conversation",
+              }),
+            ),
+            kind: "allow_always",
+          },
+          {
             optionId: "reject",
             name: i18n._(
               msg({
@@ -2179,7 +2196,14 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
         ],
       }),
     );
-    return response.outcome.outcome === "selected" && response.outcome.optionId === "allow";
+    if (response.outcome.outcome !== "selected") {
+      return false;
+    }
+    if (response.outcome.optionId === "always") {
+      yield* Ref.update(session.allowedTools, HashSet.add(call.toolName));
+      return true;
+    }
+    return response.outcome.optionId === "allow";
   });
 
   /** Relays calls of subagents and external agents that wait for approval, while the turn runs. */

@@ -3,6 +3,7 @@ import type {
   AnyMessage,
   McpServerStdio,
   NewSessionRequest,
+  PermissionOption,
   SessionNotification,
 } from "@agentclientprotocol/sdk";
 import { Deferred, Effect, Fiber, FileSystem, Option, Schema } from "effect";
@@ -84,7 +85,11 @@ interface EditorSelfReport {
  * unless a test gives it.
  */
 const editor = Effect.fnUntraced(function* (
-  answerPermission: "allow" | "reject" | Deferred.Deferred<"allow" | "reject"> = "allow",
+  answerPermission:
+    | "allow"
+    | "always"
+    | "reject"
+    | Deferred.Deferred<"allow" | "always" | "reject"> = "allow",
   outsidePrompt: boolean = false,
   through: (fetcher: typeof fetch) => typeof fetch = identity,
   bridgeOptions: {
@@ -101,6 +106,7 @@ const editor = Effect.fnUntraced(function* (
   const work: Array<typeof WorkReport.Type> = [];
   const agentsAtWork: Array<typeof AgentsReport.Type> = [];
   const permissions: string[] = [];
+  const permissionOptions: Array<ReadonlyArray<PermissionOption>> = [];
   /** The text an approval request showed beside its title, one list a request. */
   const asked: string[][] = [];
   const { agent, close } = yield* Effect.acquireRelease(
@@ -120,6 +126,7 @@ const editor = Effect.fnUntraced(function* (
           })
           .onRequest(acp.methods.client.session.requestPermission, (ctx) => {
             permissions.push(ctx.params.toolCall.title ?? "");
+            permissionOptions.push(ctx.params.options);
             asked.push(
               (ctx.params.toolCall.content ?? []).flatMap((block) =>
                 block.type === "content" && block.content.type === "text"
@@ -128,7 +135,7 @@ const editor = Effect.fnUntraced(function* (
               ),
             );
             return runNativeEffect(
-              Deferred.isDeferred<"allow" | "reject", never>(answerPermission)
+              Deferred.isDeferred<"allow" | "always" | "reject", never>(answerPermission)
                 ? Deferred.await(answerPermission)
                 : Effect.succeed(answerPermission),
             ).then((optionId) => ({ outcome: { outcome: "selected" as const, optionId } }));
@@ -174,6 +181,7 @@ const editor = Effect.fnUntraced(function* (
     /** The bridge's reports of the agents at work, in order. */
     agentsAtWork,
     permissions,
+    permissionOptions,
     asked,
     text,
     newSession: Effect.map(
@@ -497,6 +505,44 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       const rejected = yield* editor("reject");
       yield* rejected.prompt(yield* rejected.newSession, "shell: printf never $1");
       expect(rejected.text()).toContain("User declined tool execution");
+    }),
+  );
+
+  it.effect("allowing a tool for the conversation skips later prompts in that session only", () =>
+    Effect.gen(function* () {
+      const { project } = yield* TestEnv;
+      const always = yield* editor("always");
+      const write = (name: string) =>
+        `call write_file ${JSON.stringify({ path: name, content: "from always\n" })}`;
+      const setSupervised = (sessionId: string) =>
+        sdk(() =>
+          always.agent.request(acp.methods.agent.session.setMode, {
+            sessionId,
+            modeId: "supervised",
+          }),
+        );
+
+      const first = yield* always.newSession;
+      yield* setSupervised(first);
+      expect((yield* always.prompt(first, write("always-1.txt"))).stopReason).toBe("end_turn");
+      expect(always.permissions).toHaveLength(1);
+      expect(always.permissionOptions[0]?.map((option) => [option.optionId, option.kind])).toEqual([
+        ["allow", "allow_once"],
+        ["always", "allow_always"],
+        ["reject", "reject_once"],
+      ]);
+
+      // Subsequent calls of the same tool in this conversation auto-approve without asking.
+      expect((yield* always.prompt(first, write("always-2.txt"))).stopReason).toBe("end_turn");
+      expect(always.permissions).toHaveLength(1);
+
+      // Another conversation still asks.
+      const second = yield* always.newSession;
+      yield* setSupervised(second);
+      expect((yield* always.prompt(second, write("always-3.txt"))).stopReason).toBe("end_turn");
+      expect(always.permissions).toHaveLength(2);
+      const fs = yield* FileSystem.FileSystem;
+      expect(yield* fs.exists(path.join(project.root, "always-2.txt"))).toBe(true);
     }),
   );
 
@@ -1046,7 +1092,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
 
   it.effect("a prompt sent while a relayed run's approval is asked waits for its answer", () =>
     Effect.gen(function* () {
-      const answer = yield* Deferred.make<"allow" | "reject">();
+      const answer = yield* Deferred.make<"allow" | "always" | "reject">();
       const { newSession, prompt, permissions } = yield* editor(answer, true);
       const sessionId = yield* newSession;
       yield* prompt(sessionId, `/goal ${saveGoal}`);
