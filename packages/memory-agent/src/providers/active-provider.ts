@@ -1,7 +1,7 @@
 import { msg } from "@lingui/core/runtime-macro";
 import { isTruthy } from "../truthy.ts";
 import { i18n } from "../i18n.ts";
-import { Array as Arr, Context, Effect, Layer, Predicate } from "effect";
+import { Array as Arr, Context, Effect, Layer, Option, Predicate } from "effect";
 import { GlobalConfig, type Settings } from "../config/global-config.ts";
 import {
   AuthConnectionState,
@@ -44,12 +44,24 @@ const make = Effect.gen(function* () {
   /** A role's own model, or null when the user chose none. */
   const chosenFor = (role: ModelRole) =>
     Effect.map(config.read, (settings) => settings[roleModelKeys[role]] ?? null);
+  /** The model a plain chat conversation runs on: its own when set, else the app's selected model. */
+  const forConversation = (conversationModel: ModelSelection | null) =>
+    Option.match(Option.fromNullishOr(conversationModel), {
+      onNone: () => selected,
+      onSome: Effect.succeed,
+    });
   /**
-   * The model a role runs on: its own when the user chose one, else the selected model. The skill
-   * router is the exception: unset turns it off, so it reads `chosenFor` itself.
+   * The model a role runs on: its own when the user chose one, else `conversationModel` when
+   * given (the conversation's own model), else the selected model. The skill router is the
+   * exception: unset turns it off, so it reads `chosenFor` itself.
    */
-  const selectedFor = (role: Exclude<ModelRole, "skillRouter">) =>
-    Effect.filterOrElse(chosenFor(role), Predicate.isNotNull, () => selected);
+  const selectedFor = (
+    role: Exclude<ModelRole, "skillRouter">,
+    conversationModel: ModelSelection | null = null,
+  ) =>
+    Effect.filterOrElse(chosenFor(role), Predicate.isNotNull, () =>
+      forConversation(conversationModel),
+    );
   /** Fails unless the selection's provider lists that model with that effort. */
   const checked = Effect.fn("ActiveProvider.checked")(function* (selection: ModelSelection) {
     const { models } = yield* registry.configurationOf(selection);
@@ -104,6 +116,7 @@ const make = Effect.gen(function* () {
   return {
     provider,
     selected,
+    forConversation,
     chosenFor,
     selectedFor,
     chooseFor,
