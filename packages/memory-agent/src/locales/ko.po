@@ -419,7 +419,7 @@ msgid "같은 프로젝트에서 Plan이 있는 다른 대화로만 옮길 수 �
 msgstr "같은 프로젝트에서 Plan이 있는 다른 대화로만 옮길 수 있습니다."
 
 #. Choice of a permission request in the editor: reject this tool call
-#: src/acp/agent-bridge.ts
+#: src/acp/tool-approvals.ts
 msgid "거부"
 msgstr "거부"
 
@@ -1077,6 +1077,11 @@ msgstr "이 대화에는 아직 Plan이 없습니다."
 msgid "이 대화에는 아직 Plan이 없습니다. Goal을 정하면 이 대화의 모델이 Plan을 씁니다."
 msgstr "이 대화에는 아직 Plan이 없습니다. Goal을 정하면 이 대화의 모델이 Plan을 씁니다."
 
+#. Choice of a permission request in the editor: allow this tool for the rest of the conversation
+#: src/acp/tool-approvals.ts
+msgid "이 대화에서 항상 허용"
+msgstr "이 대화에서 항상 허용"
+
 #: src/acp/board-command.ts
 msgid "이 대화의 Plan이 프로젝트의 열린 Plan에 없습니다. 끝났거나 닫힌 Plan, 보관한 대화에서는 할 수 없습니다."
 msgstr "이 대화의 Plan이 프로젝트의 열린 Plan에 없습니다. 끝났거나 닫힌 Plan, 보관한 대화에서는 할 수 없습니다."
@@ -1193,7 +1198,7 @@ msgid "이미지를 읽지 못했습니다."
 msgstr "이미지를 읽지 못했습니다."
 
 #. Choice of a permission request in the editor: allow this one tool call
-#: src/acp/agent-bridge.ts
+#: src/acp/tool-approvals.ts
 msgid "이번 한 번 허용"
 msgstr "이번 한 번 허용"
 
