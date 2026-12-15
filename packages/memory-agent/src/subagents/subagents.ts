@@ -319,9 +319,10 @@ export interface SubagentBinding {
    * Plan version. The child's answers reply to it.
    */
   readonly origin?: Effect.Effect<Option.Option<string>>;
-  /** Workflow fence from the parent chat conversation; absent on board runs, which work in card worktrees. */
-  readonly workflowFence?: RunHook;
-  /** Host-side workflow refusal checked before `run_code` dispatches any `external_<tool>` call. */
+  /**
+   * Parent workflow refusal checked before direct calls (`RunHook.refuse`) and `run_code` RPC
+   * dispatches; absent on board runs, which work in card worktrees.
+   */
   readonly refuseToolCall?: ProgramCallRefusal;
 }
 
@@ -952,6 +953,20 @@ const make = Effect.gen(function* () {
       });
       // Its answers reply to the node its task came from; it has no user turn of its own.
       const replyTo = yield* Effect.cached(binding.origin ?? callOrigin(binding.sessionId, handle));
+      const parentRefusalHook: RunHook = Option.match(
+        Option.fromNullishOr(binding.refuseToolCall),
+        {
+          onNone: (): RunHook => ({}),
+          onSome: (refuseToolCall): RunHook => ({
+            refuse: (_scope, call, _written, requiresApproval) =>
+              refuseToolCall({
+                name: call.name,
+                params: call.params,
+                requiresApproval,
+              }).pipe(Effect.mapError(asRunFailed)),
+          }),
+        },
+      );
       const hooks: ReadonlyArray<RunHook<RunStore>> = [
         // A message a person sent the child joins when a tool call returns, as in the chat.
         delivery.hookFor({
@@ -980,7 +995,7 @@ const make = Effect.gen(function* () {
         }),
         // Before the gate, so a refused repeat is never reviewed or relayed to the user.
         yield* repeatGuardHook,
-        ...Option.toArray(Option.fromNullishOr(binding.workflowFence)),
+        parentRefusalHook,
         relayGateHook,
         traceHook,
         compacting.hook,

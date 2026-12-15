@@ -142,6 +142,10 @@ describe("the external tools a program's code references", () => {
           "// external_write_file in line comment",
           "/* external_edit_file in block comment */",
           "type Alias = typeof external_delete_file;",
+          "external_write_outside_file: for (const item of [0]) { continue external_write_outside_file; }",
+          "external_delete_outside_file: { break external_delete_outside_file; }",
+          'const suffix = "file";',
+          "await globalThis[`external_write_${suffix}`]?.({});",
           'await external_search_files({ pattern: "external_write_file", external_edit_file: 1 });',
           "class Holder { external_delete_file() {} }",
         ].join("\n");

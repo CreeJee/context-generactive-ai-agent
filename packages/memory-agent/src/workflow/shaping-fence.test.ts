@@ -4,7 +4,6 @@ import { describe, expect } from "vite-plus/test";
 import type { WorkflowPhase } from "./contracts.ts";
 import {
   goalRunningFileRefusal,
-  goalShapingFence,
   goalShapingRefusal,
   refuseWorkflowToolCall,
   type WorkflowToolCall,
@@ -45,7 +44,6 @@ describe("refuseWorkflowToolCall", () => {
     "refuses direct project file edits while the board is running, leaving commands to the gates",
     () =>
       Effect.gen(function* () {
-        expect(goalShapingFence(Effect.succeed("running")).runsBeforeApproval).toBe(true);
         for (const name of [
           "write_file",
           "edit_file",

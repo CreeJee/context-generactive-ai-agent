@@ -1,8 +1,8 @@
-import { Effect, HashSet, Option, Schema } from "effect";
+import { Effect, HashSet, Option, Ref, Schema } from "effect";
 import { expect } from "vite-plus/test";
 import { SessionDispatches } from "../src/sessions/dispatches.ts";
 import { Sessions } from "../src/sessions/sessions.ts";
-import { CodeTools } from "../src/tools/code.ts";
+import { CodeTools, type ProgramCallRefusal } from "../src/tools/code.ts";
 import { ToolFailed } from "../src/tools/failure.ts";
 import { CallPlan, runTool } from "../src/tools/run-tool.ts";
 import { callTool } from "./support/run-tools.ts";
@@ -245,39 +245,41 @@ testAgent()("run_code", (it) => {
 
   it.effect("refuseCall blocks dynamic QuickJS dispatches before the underlying tool runs", () =>
     Effect.gen(function* () {
-      let ran = 0;
-      const counted = runTool({
+      const executions = yield* Ref.make(0);
+      const trackedEchoTool = runTool({
         name: "echo_text",
         description: "echo_text",
         parameters: Schema.Struct({ text: Schema.String }),
-        handler: ({ text }) => {
-          ran += 1;
-          return Effect.succeed({ text });
-        },
+        handler: ({ text }) =>
+          Effect.as(
+            Ref.update(executions, (count) => count + 1),
+            { text },
+          ),
       });
-      const code =
+      const refuseEchoCall: ProgramCallRefusal = ({ name }) =>
+        Effect.succeed(
+          Option.liftPredicate(
+            ToolFailed.make({
+              code: "goal_shaping",
+              tag: "GoalShaping",
+              detail: "blocked dynamically",
+              refused: true,
+            }),
+            () => name === "echo_text",
+          ),
+        );
+      const dynamicDispatchCode =
         'return await globalThis[["external", "echo", "text"].join("_")]({ text: "hi" });';
       const result = yield* run(
-        [counted],
+        [trackedEchoTool],
         {
           asking: HashSet.empty(),
           needsApproval: false,
-          refuseCall: ({ name }) =>
-            Effect.succeed(
-              Option.liftPredicate(
-                ToolFailed.make({
-                  code: "goal_shaping",
-                  tag: "GoalShaping",
-                  detail: "blocked dynamically",
-                  refused: true,
-                }),
-                () => name === "echo_text",
-              ),
-            ),
+          refuseCall: refuseEchoCall,
         },
-        code,
+        dynamicDispatchCode,
       );
-      expect(ran).toBe(0);
+      expect(yield* Ref.get(executions)).toBe(0);
       expect(result).toMatchObject({
         status: "threw",
         error: "Error: goal_shaping: blocked dynamically",

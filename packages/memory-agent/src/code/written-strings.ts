@@ -1,4 +1,5 @@
-import { Effect, HashSet, Option, Predicate, Schema } from "effect";
+import { Effect, HashSet, Match, MutableHashSet, Option, Predicate, Schema } from "effect";
+import type { MemberExpression } from "oxc-parser";
 import { transform } from "sucrase";
 import { requireRuntime } from "../runtime/resources.ts";
 
@@ -29,10 +30,29 @@ export const nothingWritten: Written = {
 };
 
 const externalPrefix = "external_";
-const externalToolName = (name: string): Option.Option<string> =>
-  Option.liftPredicate(
-    name.slice(externalPrefix.length),
-    (toolName) => name.startsWith(externalPrefix) && toolName.length > 0,
+
+const recordExternalTool = (tools: MutableHashSet.MutableHashSet<string>, candidate: string) => {
+  if (candidate.startsWith(externalPrefix) && candidate.length > externalPrefix.length) {
+    MutableHashSet.add(tools, candidate.slice(externalPrefix.length));
+  }
+};
+
+const staticSubscriptName = (node: MemberExpression): Option.Option<string> =>
+  Option.liftPredicate(node.property, () => node.computed).pipe(
+    Option.flatMap((property) =>
+      Match.value(property).pipe(
+        Match.when({ type: "Literal" }, ({ value }) =>
+          Option.liftPredicate(value, Predicate.isString),
+        ),
+        Match.when({ type: "TemplateLiteral" }, ({ expressions, quasis: [singleQuasi] }) =>
+          Option.fromNullishOr(singleQuasi).pipe(
+            Option.filter(() => expressions.length === 0),
+            Option.map(({ value }) => value.cooked ?? value.raw),
+          ),
+        ),
+        Match.orElse(() => Option.none()),
+      ),
+    ),
   );
 
 /** The parser, a native addon loaded as a runtime package, could not be loaded on this machine. */
@@ -68,16 +88,26 @@ export const writtenIn = Effect.fn("writtenIn")(function* (code: string) {
   });
   const parsed = parseSync("program.js", text, { sourceType: "script" });
   // The parser gives a tree for the part it could read even when the code has an error.
-  if (parsed.errors.length > 0) return yield* CodeNotParsed.make({});
+  yield* Effect.when(Effect.fail(CodeNotParsed.make({})), Effect.succeed(parsed.errors.length > 0));
   return yield* Effect.sync((): Written => {
-    const strings: Array<string> = [];
-    const keys: Array<string> = [];
-    const externalTools: Array<string> = [];
-    const nonReferenceIdentifiers = new WeakSet<object>();
+    const strings = MutableHashSet.empty<string>();
+    const keys = MutableHashSet.empty<string>();
+    const externalTools = MutableHashSet.empty<string>();
+    const propertyAndLabelIdentifiers = new WeakSet<object>();
+    const markNonComputedIdentifierKey = (node: {
+      readonly computed: boolean;
+      readonly key: { readonly type: string };
+    }) => {
+      if (!node.computed && node.key.type === "Identifier") {
+        propertyAndLabelIdentifiers.add(node.key);
+      }
+    };
     new Visitor({
       // A quoted property name is a literal too, and is visited as one.
       Literal: ({ value, raw }) => {
-        if (Predicate.isString(value) && raw?.slice(1, -1) === value) strings.push(value);
+        if (Predicate.isString(value) && raw?.slice(1, -1) === value) {
+          MutableHashSet.add(strings, value);
+        }
       },
       TemplateLiteral: ({ quasis: [only], expressions }) => {
         // A template turns a carriage return into a line feed; such a value is not as written.
@@ -86,7 +116,7 @@ export const writtenIn = Effect.fn("writtenIn")(function* (code: string) {
           only !== undefined &&
           only.value.cooked === only.value.raw
         ) {
-          strings.push(only.value.raw);
+          MutableHashSet.add(strings, only.value.raw);
         }
       },
       ObjectExpression: ({ properties }) => {
@@ -96,57 +126,32 @@ export const writtenIn = Effect.fn("writtenIn")(function* (code: string) {
             !property.computed &&
             property.key.type === "Identifier"
           ) {
-            keys.push(property.key.name);
+            MutableHashSet.add(keys, property.key.name);
           }
         });
       },
       Property: (node) => {
         if (!node.computed && !node.shorthand && node.key.type === "Identifier") {
-          nonReferenceIdentifiers.add(node.key);
+          propertyAndLabelIdentifiers.add(node.key);
         }
       },
-      MethodDefinition: (node) => {
-        if (!node.computed && node.key.type === "Identifier") {
-          nonReferenceIdentifiers.add(node.key);
-        }
-      },
-      PropertyDefinition: (node) => {
-        if (!node.computed && node.key.type === "Identifier") {
-          nonReferenceIdentifiers.add(node.key);
-        }
-      },
+      MethodDefinition: markNonComputedIdentifierKey,
+      PropertyDefinition: markNonComputedIdentifierKey,
       LabeledStatement: (node) => {
-        nonReferenceIdentifiers.add(node.label);
+        propertyAndLabelIdentifiers.add(node.label);
       },
       BreakStatement: (node) => {
-        if (node.label !== null) nonReferenceIdentifiers.add(node.label);
+        if (node.label !== null) propertyAndLabelIdentifiers.add(node.label);
       },
       ContinueStatement: (node) => {
-        if (node.label !== null) nonReferenceIdentifiers.add(node.label);
+        if (node.label !== null) propertyAndLabelIdentifiers.add(node.label);
       },
       MemberExpression: (node) => {
-        if (!node.computed) return;
-        if (node.property.type === "Literal" && Predicate.isString(node.property.value)) {
-          externalTools.push(...Option.toArray(externalToolName(node.property.value)));
-          return;
-        }
-        if (
-          node.property.type === "TemplateLiteral" &&
-          node.property.expressions.length === 0 &&
-          node.property.quasis[0] !== undefined
-        ) {
-          externalTools.push(
-            ...Option.toArray(
-              externalToolName(
-                node.property.quasis[0].value.cooked ?? node.property.quasis[0].value.raw,
-              ),
-            ),
-          );
-        }
+        Option.map(staticSubscriptName(node), (name) => recordExternalTool(externalTools, name));
       },
       Identifier: (node) => {
-        if (!nonReferenceIdentifiers.has(node)) {
-          externalTools.push(...Option.toArray(externalToolName(node.name)));
+        if (!propertyAndLabelIdentifiers.has(node)) {
+          recordExternalTool(externalTools, node.name);
         }
       },
     }).visit(parsed.program);

@@ -142,8 +142,17 @@ export interface RunHook<R = never> {
     scope: RunScope,
     request: StepRequest,
   ) => Effect.Effect<StepRequest, RunFailed, R>;
-  /** When true, `admit` is a refusal fence that runs before `needsApproval` asks the user. */
-  readonly runsBeforeApproval?: boolean;
+  /**
+   * Refuses a call whose arguments fit its tool, before any approval or gate reviews it or asks
+   * the user: its failure, or none to continue. `gated` is false for a call its tool's `CallPlan`
+   * marked `Ungated`.
+   */
+  readonly refuse?: (
+    scope: RunScope,
+    call: StepCall,
+    written: string,
+    gated: boolean,
+  ) => Effect.Effect<Option.Option<ToolFailed>, RunFailed, R>;
   /**
    * A gate for a call whose arguments fit its tool: its decision, or none to let the next gate
    * decide. A call that every gate lets through runs. `written` is the arguments as the model wrote
@@ -778,26 +787,41 @@ const runAccepted = Effect.fnUntraced(function* <R>(
             Option.exists(review, ({ written }) => written !== planned.written),
         ),
       );
-      const admitThrough = (selected: ReadonlyArray<RunHook<R>>) =>
+      const runHookStage = <A>(
+        pick: (
+          hook: RunHook<R>,
+        ) =>
+          | ((
+              scope: RunScope,
+              call: StepCall,
+              written: string,
+              gated: boolean,
+            ) => Effect.Effect<Option.Option<A>, RunFailed, R>)
+          | undefined,
+        onResult: (result: A) => Effect.Effect<never, Decided>,
+      ) =>
         Effect.forEach(
-          selected.flatMap((hook) => hook.admit ?? []),
-          (admit) =>
-            Effect.flatMap(
-              admit(scope, planned.call, planned.written, planned.gated),
-              Option.match({ onNone: () => Effect.void, onSome: decided }),
+          hooks,
+          (hook) =>
+            Option.fromNullishOr(pick(hook)).pipe(
+              Option.match({
+                onNone: () => Effect.void,
+                onSome: (handler) =>
+                  handler(scope, planned.call, planned.written, planned.gated).pipe(
+                    Effect.flatMap(Option.match({ onNone: () => Effect.void, onSome: onResult })),
+                  ),
+              }),
             ),
           { discard: true },
         );
-      const fences = hooks.filter((hook) => hook.runsBeforeApproval === true);
-      const gates = hooks.filter((hook) => hook.runsBeforeApproval !== true);
-      yield* admitThrough(fences);
+      yield* runHookStage((hook) => hook.refuse, refusedWith);
       yield* Effect.when(
         decided(CallResult.Waiting({ request: approvalRequest(planned.call) })),
         Effect.succeed(
           tool.tool.needsApproval === true && planned.gated && Option.isNone(approval),
         ),
       );
-      yield* admitThrough(gates);
+      yield* runHookStage((hook) => hook.admit, decided);
       // Written before the tool runs, so a step cut from here on can tell what it was running. A
       // call that cannot be written does not run.
       yield* store

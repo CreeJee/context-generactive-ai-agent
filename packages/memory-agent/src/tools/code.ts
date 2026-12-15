@@ -281,30 +281,29 @@ const callRequiresApproval = (tool: RunTool, args: JsonValue) =>
     }),
   );
 
+const refuseProgramCall = (refuse: ProgramCallRefusal, target: RunTool, args: JsonValue) =>
+  callRequiresApproval(target, args).pipe(
+    Effect.flatMap((requiresApproval) =>
+      refuse({ name: target.tool.name, params: args, requiresApproval }),
+    ),
+    Effect.mapError(asProgramCallFailed),
+    Effect.flatMap(
+      Option.match({
+        onNone: () => Effect.void,
+        onSome: (failure) => Effect.fail(asProgramCallFailed(failure)),
+      }),
+    ),
+  );
+
 const ensureProgramCallAllowed = (
   target: RunTool,
   args: JsonValue,
   refuseCall: ProgramCallRefusal | undefined,
 ) =>
-  Option.fromNullishOr(refuseCall).pipe(
-    Option.match({
-      onNone: () => Effect.void,
-      onSome: (refuse) =>
-        callRequiresApproval(target, args).pipe(
-          Effect.flatMap((requiresApproval) =>
-            refuse({ name: target.tool.name, params: args, requiresApproval }).pipe(
-              Effect.mapError(asProgramCallFailed),
-            ),
-          ),
-          Effect.flatMap(
-            Option.match({
-              onNone: () => Effect.void,
-              onSome: (failed) => Effect.fail(asProgramCallFailed(failed)),
-            }),
-          ),
-        ),
-    }),
-  );
+  Option.match(Option.fromNullishOr(refuseCall), {
+    onNone: () => Effect.void,
+    onSome: (refuse) => refuseProgramCall(refuse, target, args),
+  });
 
 /**
  * The program's functions for one `run_code` call, one per tool. Each call is decoded as the loop
@@ -443,10 +442,15 @@ const make = Effect.gen(function* () {
           plan: (input) =>
             readReviewedProgram(input.code).pipe(
               Effect.map(({ externalTools }) =>
-                EffectArray.match(referencedOfferedTools(externalTools), {
-                  onEmpty: () => CallPlan.Ungated({ params: input }),
-                  onNonEmpty: () => CallPlan.AsGiven<typeof input>(),
-                }),
+                Option.match(
+                  EffectArray.findFirst(offered, ({ tool }) =>
+                    HashSet.has(externalTools, tool.name),
+                  ),
+                  {
+                    onNone: () => CallPlan.Ungated({ params: input }),
+                    onSome: () => CallPlan.AsGiven<typeof input>(),
+                  },
+                ),
               ),
               Effect.catchTag("CodeParserUnavailable", () =>
                 Effect.succeed(CallPlan.AsGiven<typeof input>()),

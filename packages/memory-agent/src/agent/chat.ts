@@ -1723,7 +1723,6 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         [],
       ),
       gated,
-      workflowFence,
       refuseToolCall: refuseWorkflowCall,
     };
     return {

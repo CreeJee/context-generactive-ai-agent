@@ -10,7 +10,6 @@ import {
 import { externalToolsIn } from "../code/written-strings.ts";
 import type { JsonValue } from "../json.ts";
 import { asRunFailed, type RunHook } from "../loop/run.ts";
-import { CallResult } from "../loop/scheduler.ts";
 import { changesWorkFolder } from "../tools/effects.ts";
 import { ToolFailed } from "../tools/failure.ts";
 import type { WorkflowPhase } from "./contracts.ts";
@@ -33,19 +32,28 @@ const projectFileEditTools = HashSet.make(
 );
 const decodeProgramCode = Schema.decodeUnknownOption(Schema.Struct({ code: Schema.String }));
 
-const referencedToolsInProgram = (params: JsonValue | undefined) =>
-  Option.match(decodeProgramCode(params), {
-    onNone: () => Effect.succeed(HashSet.empty<string>()),
-    onSome: ({ code }) =>
-      externalToolsIn(code).pipe(
-        Effect.catchTags({
-          // Unparseable code cannot execute in QuickJS; let the sandbox report its SyntaxError.
-          CodeNotParsed: () => Effect.succeed(HashSet.empty<string>()),
-          // Fail closed when the runtime parser binary cannot load.
-          CodeParserUnavailable: () => Effect.succeed(projectFileEditTools),
-        }),
-      ),
-  });
+const mentionsProjectFileEditTool = (code: string) =>
+  Iterable.some(projectFileEditTools, (tool) => code.includes(`external_${tool}`));
+
+const programReferencesProjectFileEdit = (params: JsonValue | undefined): Effect.Effect<boolean> =>
+  decodeProgramCode(params).pipe(
+    Option.filter(({ code }) => mentionsProjectFileEditTool(code)),
+    Option.match({
+      onNone: () => Effect.succeed(false),
+      onSome: ({ code }) =>
+        externalToolsIn(code).pipe(
+          Effect.map((referencedTools) =>
+            Iterable.some(projectFileEditTools, (tool) => HashSet.has(referencedTools, tool)),
+          ),
+          Effect.catchTags({
+            // Unparseable code cannot execute in QuickJS; let the sandbox report its SyntaxError.
+            CodeNotParsed: () => Effect.succeed(false),
+            // Fail closed when the runtime parser binary cannot load.
+            CodeParserUnavailable: () => Effect.succeed(true),
+          }),
+        ),
+    }),
+  );
 
 /** Whether `call` directly edits project files, or runs a `run_code` program whose AST references a file editor. */
 export const changesProjectFile = (
@@ -56,11 +64,7 @@ export const changesProjectFile = (
       (name) => HashSet.has(projectFileEditTools, name),
       () => Effect.succeed(true),
     ),
-    Match.when("run_code", () =>
-      Effect.map(referencedToolsInProgram(call.params), (tools) =>
-        Iterable.some(projectFileEditTools, (tool) => HashSet.has(tools, tool)),
-      ),
-    ),
+    Match.when("run_code", () => programReferencesProjectFileEdit(call.params)),
     Match.orElse(() => Effect.succeed(false)),
   );
 
@@ -136,14 +140,10 @@ export const refuseWorkflowToolCall: {
 export const goalShapingFence = <E extends { readonly message: string }>(
   phase: Effect.Effect<WorkflowPhase, E>,
 ): RunHook => ({
-  runsBeforeApproval: true,
-  admit: (_scope, call, _written, requiresApproval) =>
+  refuse: (_scope, call, _written, requiresApproval) =>
     refuseWorkflowToolCall(phase, {
       name: call.name,
       params: call.params,
       requiresApproval,
-    }).pipe(
-      Effect.map(Option.map((failure) => CallResult.Refused({ failure }))),
-      Effect.mapError(asRunFailed),
-    ),
+    }).pipe(Effect.mapError(asRunFailed)),
 });
