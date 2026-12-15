@@ -1200,7 +1200,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
   );
 
   it.effect(
-    "runs the cards a planner wrote while shaping once the Plan is approved, though the board stayed active",
+    "runs the cards a planner wrote while planning once the Plan is approved, though the board stayed active",
     () =>
       Effect.gen(function* () {
         const fixture = yield* kanbanFixture;
@@ -1223,7 +1223,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             yield* orchestrator.start(board.sessionId);
             expect(yield* Queue.take(runs)).toBe("a");
 
-            // Back in shaping the board stays active while the planner rewrites the Plan.
+            // Back in planning the board stays active while the planner rewrites the Plan.
             yield* workflows.move(board.sessionId, "goal");
             yield* workflows.updatePlan(
               board.sessionId,

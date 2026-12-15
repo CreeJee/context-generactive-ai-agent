@@ -209,7 +209,7 @@ import {
   type WorkflowState,
 } from "../workflow/workflow.ts";
 import { WorkflowTools, workflowInstructions } from "../workflow/tools.ts";
-import { goalShapingFence, refuseWorkflowToolCall } from "../workflow/shaping-fence.ts";
+import { createWorkflowToolRefusalHook, refuseWorkflowToolCall } from "../workflow/tool-refusal.ts";
 import { OutcomeLedger, outcomeStandings } from "../workflow/outcome-ledger.ts";
 import { Boards } from "../workflow/board.ts";
 import {
@@ -410,11 +410,11 @@ const afterRunBudget = 200;
 
 /**
  * Where the chat of a kanban board gets the board's tools: plain chat, the running board whose
- * planner it is, and shaping, where a revised Plan waits to be confirmed while its board stays
+ * planner it is, and planning, where a revised Plan waits to be confirmed while its board stays
  * active. In every phase the chat keeps the project's tools: its prompt, not a smaller tool set,
  * leaves the cards' work to the board.
  */
-const boardToolPhases = HashSet.fromIterable<WorkflowPhase>(["chat", "shaping", "running"]);
+const boardToolPhases = HashSet.fromIterable<WorkflowPhase>(["chat", "planning", "running"]);
 
 /** Whether the run ended only because the server restarted under it. */
 const cutByRestart = (run: StoredRun) =>
@@ -695,7 +695,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
     );
   /** A Plan saved ready for the current Goal, with no question that blocks the Goal left open. */
   const planReady = (state: WorkflowState) =>
-    state.phase === "shaping" &&
+    state.phase === "planning" &&
     state.goal !== null &&
     (state.goal.status === "active" || state.goal.status === "draft") &&
     !state.goal.openQuestions.some((question) => question.blocking) &&
@@ -1720,7 +1720,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
     const currentWorkflowPhase = Effect.map(workflows.get(sessionId), (state) => state.phase);
     const refuseWorkflowCall: ProgramCallRefusal = (call) =>
       refuseWorkflowToolCall(currentWorkflowPhase, call);
-    const workflowFence = goalShapingFence(currentWorkflowPhase);
+    const workflowToolRefusalHook = createWorkflowToolRefusalHook(currentWorkflowPhase);
     const child: Omit<SubagentBinding, "abortSignal"> = {
       project,
       sessionId,
@@ -1744,7 +1744,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
       situation,
       approvalHooks,
       approvalTools,
-      workflowFence,
+      workflowToolRefusalHook,
       refuseWorkflowCall,
       phaseApprovedTools,
       sharedTools,
@@ -2470,7 +2470,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           situation,
           approvalHooks,
           approvalTools,
-          workflowFence,
+          workflowToolRefusalHook,
           refuseWorkflowCall,
           phaseApprovedTools,
           sharedTools,
@@ -2608,9 +2608,9 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
               ]),
           // Before approval hooks, so a refused repeat is never reviewed or put to the user.
           yield* repeatGuardHook,
-          // Before approval hooks too: while the Goal is shaped, a call that would change files is
+          // Before approval hooks too: while planning the Goal, a call that would change files is
           // refused, never reviewed or put to the user.
-          workflowFence,
+          workflowToolRefusalHook,
           ...approvalHooks,
           // After approval hooks, so only a call that is about to run takes the point to go back to.
           yield* workCheckpoints.hookFor({ project, sessionId }),

@@ -19,6 +19,7 @@ import { StorageRoot } from "../src/config/storage-root.ts";
 import { sha256 } from "../src/files/text.ts";
 import type { JsonValue } from "../src/json.ts";
 import { CutCallCheck } from "../src/loop/store.ts";
+import { optionalProperty } from "../src/optional-property.ts";
 import { FileTools, listPageCharacters } from "../src/tools/files.ts";
 import { callTool, failureCode } from "./support/run-tools.ts";
 
@@ -61,6 +62,11 @@ const project = Effect.fn("fileToolsTest.project")(function* (
   );
   return { base, root };
 });
+const fileToolScope = (userRoot: string | undefined) => {
+  if (userRoot === undefined) return undefined;
+  return { deniedRoots: [userRoot], userRoot };
+};
+
 const fileTools = Effect.fn("fileToolsTest.tools")(function* (root: string, userRoot?: string) {
   const service = yield* Effect.provideContext(FileTools, yield* Layer.build(FileTools.layer));
   const tools = service.toolsFor({
@@ -71,7 +77,7 @@ const fileTools = Effect.fn("fileToolsTest.tools")(function* (root: string, user
     permissionMode: "ask",
     createdAt: "2026-09-14T00:00:00.000Z",
     hiddenAt: null,
-    toolFence: userRoot === undefined ? undefined : { deniedRoots: [userRoot], userRoot },
+    ...optionalProperty("toolScope", fileToolScope(userRoot)),
   });
   const named = (name: string) => (input: JsonValue) => callTool(tools, name, input);
   return {

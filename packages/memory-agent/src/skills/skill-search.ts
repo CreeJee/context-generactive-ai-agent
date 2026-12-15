@@ -15,7 +15,7 @@ import {
 import { Digest } from "effect/crypto";
 import { Hex } from "effect/encoding";
 import { SqlClient, SqlSchema } from "effect/sql";
-import type { Fenced } from "../files/paths.ts";
+import type { WithToolScope } from "../files/paths.ts";
 import { Embedder } from "../memory/embedding/embedder.ts";
 import { fuseRanks } from "../memory/rank-fusion.ts";
 import type { Project } from "../projects/projects.ts";
@@ -240,7 +240,7 @@ const make = Effect.gen(function* () {
 
   return {
     /** Starts embedding the vectors a run's skills miss, so its first search finds them made. */
-    prepare: (project: Fenced<Project>, sessionId: string) =>
+    prepare: (project: WithToolScope<Project>, sessionId: string) =>
       inBackground(
         Effect.flatMap(skills.catalog(project, sessionId), ({ skills: catalog }) =>
           embedMissing(catalog),
@@ -254,7 +254,7 @@ const make = Effect.gen(function* () {
      * then.
      */
     find: Effect.fn("SkillSearch.find")(function* (
-      project: Fenced<Project>,
+      project: WithToolScope<Project>,
       sessionId: string,
       query: string,
       limit: number,

@@ -5,7 +5,7 @@
 ## 도달한 상태 수
 
 - `NoGoal`: 14
-- `Shaping`: 44
+- `Planning`: 44
 - `Running`: 6
 - `GoalChanged`: 12
 - `Paused`: 40
@@ -21,7 +21,7 @@
 - `GoalPaused`: 거절: `goal_missing`
 - `GoalResumed`: 거절: `goal_missing`
 - `GoalStopped`: 거절: `goal_missing`
-- `GoalEdited`: Closed, Shaping
+- `GoalEdited`: Closed, Planning
 - `PlanEdited`: NoGoal, 그대로
 - `PlanClosed`: NoGoal, 거절: `plan_closed`, 거절: `plan_missing`
 - `NewGoalRequested`: 거절: `goal_missing`, 거절: `phase_not_authorized`
@@ -30,19 +30,19 @@
 - `OutcomesMet`: 거절: `goal_missing`
 - `CardsReclassified`: 거절: `goal_missing`
 
-## `Shaping`
+## `Planning`
 
-- `Navigated`: Shaping, 그대로
+- `Navigated`: Planning, 그대로
 - `ExecutionApproved`: Running, 거절: `plan_not_ready`, 거절: `plan_outdated`
 - `GoalPaused`: Paused
 - `GoalResumed`: 거절: `goal_not_paused`
 - `GoalStopped`: Stopped
-- `GoalEdited`: Shaping, 그대로
-- `PlanEdited`: Shaping, 그대로
+- `GoalEdited`: Planning, 그대로
+- `PlanEdited`: Planning, 그대로
 - `PlanClosed`: Closed, 거절: `plan_closed`, 거절: `plan_missing`
 - `NewGoalRequested`: 거절: `phase_not_authorized`, 그대로
-- `NewGoalStarted`: Shaping, 거절: `phase_not_authorized`, 그대로
-- `BoardEdited`: Closed, Shaping, 거절: `plan_missing`, 그대로
+- `NewGoalStarted`: Planning, 거절: `phase_not_authorized`, 그대로
+- `BoardEdited`: Closed, Planning, 거절: `plan_missing`, 그대로
 - `OutcomesMet`: 거절: `plan_not_executing`
 - `CardsReclassified`: 거절: `plan_not_executing`
 
@@ -54,10 +54,10 @@
 - `GoalResumed`: 거절: `goal_not_paused`
 - `GoalStopped`: Stopped
 - `GoalEdited`: GoalChanged
-- `PlanEdited`: Shaping
+- `PlanEdited`: Planning
 - `PlanClosed`: Closed
 - `NewGoalRequested`: 거절: `phase_not_authorized`, 그대로
-- `NewGoalStarted`: Shaping, 거절: `phase_not_authorized`
+- `NewGoalStarted`: Planning, 거절: `phase_not_authorized`
 - `BoardEdited`: Closed, Running, 그대로
 - `OutcomesMet`: Completed, 거절: `steps_incomplete`
 - `CardsReclassified`: 거절: `plan_current`
@@ -70,10 +70,10 @@
 - `GoalResumed`: 거절: `goal_not_paused`
 - `GoalStopped`: Stopped
 - `GoalEdited`: GoalChanged, 그대로
-- `PlanEdited`: Shaping
+- `PlanEdited`: Planning
 - `PlanClosed`: Closed
 - `NewGoalRequested`: 거절: `phase_not_authorized`, 그대로
-- `NewGoalStarted`: Shaping, 거절: `phase_not_authorized`
+- `NewGoalStarted`: Planning, 거절: `phase_not_authorized`
 - `BoardEdited`: Closed, GoalChanged, 그대로
 - `OutcomesMet`: Completed, 거절: `steps_incomplete`
 - `CardsReclassified`: Running, 거절: `goal_not_active`
@@ -83,13 +83,13 @@
 - `Navigated`: Paused, 그대로
 - `ExecutionApproved`: Paused, 거절: `plan_not_ready`, 거절: `plan_outdated`, 그대로
 - `GoalPaused`: 거절: `goal_not_active`
-- `GoalResumed`: Blocked, GoalChanged, Running, Shaping
+- `GoalResumed`: Blocked, GoalChanged, Planning, Running
 - `GoalStopped`: Stopped
-- `GoalEdited`: Blocked, GoalChanged, Shaping
+- `GoalEdited`: Blocked, GoalChanged, Planning
 - `PlanEdited`: Paused, 그대로
 - `PlanClosed`: Closed, 거절: `plan_closed`, 거절: `plan_missing`
 - `NewGoalRequested`: 거절: `phase_not_authorized`, 그대로
-- `NewGoalStarted`: Shaping, 거절: `phase_not_authorized`
+- `NewGoalStarted`: Planning, 거절: `phase_not_authorized`
 - `BoardEdited`: Closed, Paused, 거절: `plan_missing`, 그대로
 - `OutcomesMet`: 거절: `goal_not_active`
 - `CardsReclassified`: 거절: `goal_not_active`
@@ -102,10 +102,10 @@
 - `GoalResumed`: 거절: `goal_not_paused`
 - `GoalStopped`: Stopped
 - `GoalEdited`: Blocked, 그대로
-- `PlanEdited`: Shaping
+- `PlanEdited`: Planning
 - `PlanClosed`: Closed
 - `NewGoalRequested`: 거절: `phase_not_authorized`, 그대로
-- `NewGoalStarted`: Shaping, 거절: `phase_not_authorized`
+- `NewGoalStarted`: Planning, 거절: `phase_not_authorized`
 - `BoardEdited`: Blocked, Closed, 그대로
 - `OutcomesMet`: 거절: `plan_not_executing`
 - `CardsReclassified`: 거절: `plan_not_executing`
@@ -117,11 +117,11 @@
 - `GoalPaused`: 거절: `goal_terminal`
 - `GoalResumed`: 거절: `goal_terminal`
 - `GoalStopped`: 거절: `goal_terminal`
-- `GoalEdited`: Blocked, Closed, Shaping
+- `GoalEdited`: Blocked, Closed, Planning
 - `PlanEdited`: Stopped, 그대로
 - `PlanClosed`: Stopped, 거절: `plan_closed`, 거절: `plan_missing`
 - `NewGoalRequested`: 거절: `phase_not_authorized`, 그대로
-- `NewGoalStarted`: Shaping, 거절: `phase_not_authorized`
+- `NewGoalStarted`: Planning, 거절: `phase_not_authorized`
 - `BoardEdited`: Stopped, 거절: `plan_missing`, 그대로
 - `OutcomesMet`: 거절: `goal_terminal`
 - `CardsReclassified`: 거절: `goal_terminal`
@@ -134,10 +134,10 @@
 - `GoalResumed`: 거절: `goal_not_paused`
 - `GoalStopped`: Stopped
 - `GoalEdited`: Closed, 그대로
-- `PlanEdited`: Paused, Shaping
+- `PlanEdited`: Paused, Planning
 - `PlanClosed`: 거절: `plan_closed`
 - `NewGoalRequested`: 거절: `phase_not_authorized`, 그대로
-- `NewGoalStarted`: Shaping, 거절: `phase_not_authorized`
+- `NewGoalStarted`: Planning, 거절: `phase_not_authorized`
 - `BoardEdited`: Closed, 그대로
 - `OutcomesMet`: 거절: `plan_not_executing`
 - `CardsReclassified`: 거절: `plan_not_executing`
@@ -149,11 +149,11 @@
 - `GoalPaused`: 거절: `goal_terminal`
 - `GoalResumed`: 거절: `goal_terminal`
 - `GoalStopped`: 거절: `goal_terminal`
-- `GoalEdited`: Closed, Shaping
+- `GoalEdited`: Closed, Planning
 - `PlanEdited`: Completed, 그대로
 - `PlanClosed`: Completed, 거절: `plan_closed`
 - `NewGoalRequested`: 거절: `phase_not_authorized`, 그대로
-- `NewGoalStarted`: Shaping, 거절: `phase_not_authorized`
+- `NewGoalStarted`: Planning, 거절: `phase_not_authorized`
 - `BoardEdited`: Completed, 그대로
 - `OutcomesMet`: 거절: `goal_terminal`
 - `CardsReclassified`: 거절: `goal_terminal`

@@ -1,7 +1,7 @@
 import { Effect, FileSystem, HashSet, Option, Path, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import { expect, test } from "vite-plus/test";
-import type { ToolFence } from "../src/files/paths.ts";
+import type { ToolScope } from "../src/files/paths.ts";
 import { sha256 } from "../src/files/text.ts";
 import { ProjectCommands } from "../src/projects/commands.ts";
 import { Projects } from "../src/projects/projects.ts";
@@ -81,14 +81,14 @@ const promotedSkill = Effect.fnUntraced(function* (
 });
 
 /** The tools of a run in `root`, a copy of the test project, in `full` mode. */
-const copyTools = Effect.fnUntraced(function* (root: string, mark: Pick<ToolFence, "boardRun">) {
+const copyTools = Effect.fnUntraced(function* (root: string, mark: Pick<ToolScope, "boardRun">) {
   const { project, session } = yield* TestEnv;
   return (yield* ApprovedTools).toolsFor(
     {
       ...project,
       root,
       permissionMode: "full",
-      toolFence: {
+      toolScope: {
         deniedRoots: [project.root],
         userRoot: project.root,
         ...mark,
@@ -237,7 +237,7 @@ testAgent()("code skills", (it) => {
           {
             ...project,
             root: card,
-            toolFence: { deniedRoots: [project.root], userRoot: project.root },
+            toolScope: { deniedRoots: [project.root], userRoot: project.root },
           },
           session.id,
           "reviewed",
@@ -288,7 +288,7 @@ testAgent()("code skills", (it) => {
             ...project,
             root: card,
             permissionMode: "full",
-            toolFence: { deniedRoots: [project.root], userRoot: project.root },
+            toolScope: { deniedRoots: [project.root], userRoot: project.root },
           },
           session.id,
           "reviewed",
@@ -334,7 +334,7 @@ testAgent()("code skills", (it) => {
             ...project,
             root: card,
             permissionMode: "full",
-            toolFence: { deniedRoots: [project.root], userRoot: project.root, boardRun: true },
+            toolScope: { deniedRoots: [project.root], userRoot: project.root, boardRun: true },
           },
           session.id,
           "reviewed",

@@ -26,7 +26,7 @@ import {
   resolveWorkingDirectory,
   temporaryRoots,
 } from "../files/path-policy.ts";
-import { canonicalPathEffect, PathRejected, type Fenced } from "../files/paths.ts";
+import { canonicalPathEffect, PathRejected, type WithToolScope } from "../files/paths.ts";
 import { optionalProperty } from "../optional-property.ts";
 import {
   createTextFileEffect,
@@ -87,9 +87,9 @@ const scriptRefused = (code: string, detail: string) =>
  * looks is not asked about in any of them. A mode that asks about every command decides here.
  */
 export const runsUnasked: {
-  (script: string): (project: Fenced<Project>) => boolean;
-  (project: Fenced<Project>, script: string): boolean;
-} = EffectFunction.dual(2, (_project: Fenced<Project>, script: string) =>
+  (script: string): (project: WithToolScope<Project>) => boolean;
+  (project: WithToolScope<Project>, script: string): boolean;
+} = EffectFunction.dual(2, (_project: WithToolScope<Project>, script: string) =>
   looksOnlyOn(process.platform, script),
 );
 
@@ -137,7 +137,7 @@ const make = Effect.gen(function* () {
    * those tools ask, so this call asks as it was given.
    */
   const projectChange =
-    (project: Fenced<Project>) =>
+    (project: WithToolScope<Project>) =>
     <P extends { readonly path: string }>(params: P) =>
       projectPathOf(project, params.path).pipe(
         Effect.map(
@@ -154,7 +154,11 @@ const make = Effect.gen(function* () {
       );
 
   /** The approved tools' calls for `project`, each failing with what the model reads. */
-  const callsFor = (project: Fenced<Project>, sessionId: string, binding?: BackgroundBinding) => {
+  const callsFor = (
+    project: WithToolScope<Project>,
+    sessionId: string,
+    binding?: BackgroundBinding,
+  ) => {
     /**
      * What a script of a run the board started may not do, if this script does it. A card's
      * agent, a verifier and a conflict resolver work in their own folder and leave git to the
@@ -167,7 +171,7 @@ const make = Effect.gen(function* () {
       cwd: string,
       readInUserFolder: ReadonlyArray<string>,
     ) {
-      if (project.toolFence?.boardRun !== true || looksOnlyOn(process.platform, script))
+      if (project.toolScope?.boardRun !== true || looksOnlyOn(process.platform, script))
         return Option.none<ToolFailed>();
       const temporary = yield* temporaryDirectory;
       const realTemporary = yield* temporaryRoots.pipe(Effect.orElseSucceed(() => []));
@@ -442,7 +446,7 @@ const make = Effect.gen(function* () {
      * join the run's trace.
      */
     toolsFor: (
-      project: Fenced<Project>,
+      project: WithToolScope<Project>,
       _sessionId: string,
       approval: "prompt" | "reviewed" = defaultApprovalMode(project.permissionMode),
       binding?: BackgroundBinding,

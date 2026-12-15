@@ -1,7 +1,7 @@
 import { Context, Data, Effect, Schema } from "effect";
 import { Function as EffectFunction } from "effect";
 import type { Option, Scope } from "effect";
-import type { Fenced } from "../files/paths.ts";
+import type { WithToolScope } from "../files/paths.ts";
 import type { KanbanMode } from "./card-attempts.ts";
 
 /**
@@ -142,19 +142,19 @@ export const GoalRetarget = Data.taggedEnum<GoalRetarget>();
 
 /**
  * The project as a card's tools see it: rooted at the card worktree, with what the worktree denies
- * fenced off from the outside tools. Credential and storage-root refusals are unchanged; this only
+ * excluded from the outside tools. Credential and storage-root refusals are unchanged; this only
  * narrows. The user's project folder stays known, so an absolute path into it is read at the same
- * place in the worktree. The fence marks the run as one the board started.
+ * place in the worktree. The scope marks the run as one the board started.
  */
 export const cardToolProject: {
-  (worktree: CardWorktree): <P extends { readonly root: string }>(project: P) => Fenced<P>;
-  <P extends { readonly root: string }>(project: P, worktree: CardWorktree): Fenced<P>;
+  (worktree: CardWorktree): <P extends { readonly root: string }>(project: P) => WithToolScope<P>;
+  <P extends { readonly root: string }>(project: P, worktree: CardWorktree): WithToolScope<P>;
 } = EffectFunction.dual(
   2,
-  <P extends { readonly root: string }>(project: P, worktree: CardWorktree): Fenced<P> => ({
+  <P extends { readonly root: string }>(project: P, worktree: CardWorktree): WithToolScope<P> => ({
     ...project,
     root: worktree.toolRoot,
-    toolFence: { deniedRoots: worktree.deniedRoots, userRoot: project.root, boardRun: true },
+    toolScope: { deniedRoots: worktree.deniedRoots, userRoot: project.root, boardRun: true },
   }),
 );
 

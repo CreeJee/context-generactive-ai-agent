@@ -90,7 +90,7 @@ testAgent()("outside writes into the project", (it) => {
         {
           ...project,
           root: card,
-          toolFence: { deniedRoots: [project.root], userRoot: project.root },
+          toolScope: { deniedRoots: [project.root], userRoot: project.root },
         },
         "session-1",
         "reviewed",

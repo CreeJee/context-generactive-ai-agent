@@ -1,4 +1,4 @@
-import { Data, Function as EffectFunction, Match, Result } from "effect";
+import { Data, Function as EffectFunction, Match, Option, Result } from "effect";
 import type {
   GoalArtifact,
   PlanArtifact,
@@ -78,7 +78,7 @@ export type GoalState = Data.TaggedEnum<{
   /** No Goal. A Plan written before any Goal waits for one. */
   NoGoal: { readonly standing: Standing };
   /** A draft or active Goal with no Plan to run: none, a draft, one to approve, or an earlier version's finished one. */
-  Shaping: { readonly standing: Standing };
+  Planning: { readonly standing: Standing };
   /** An active Goal whose executing Plan was made for it. */
   Running: { readonly standing: Standing };
   /** An executing Plan made for an earlier version of the Goal. A kanban board reclassifies its cards. */
@@ -132,29 +132,27 @@ export const decodeGoalState = (
           ? conflict(GoalStateConflict.PlanCompletedGoalOpen)
           : state(GoalState.Paused),
     ),
-    Match.whenOr("draft", "active", (status) =>
-      plan === null
-        ? state(GoalState.Shaping)
-        : Match.value(plan.status).pipe(
-            Match.withReturnType<Result.Result<GoalState, GoalStateConflict>>(),
-            Match.whenOr("draft", "ready", () => state(GoalState.Shaping)),
-            Match.when("executing", () =>
-              !current
-                ? state(GoalState.GoalChanged)
-                : status === "active"
-                  ? state(GoalState.Running)
-                  : conflict(GoalStateConflict.Unknown),
-            ),
-            Match.when("blocked", () => state(GoalState.Blocked)),
-            Match.when("closed", () => state(GoalState.Closed)),
-            Match.when("completed", () =>
-              current && status === "active"
-                ? conflict(GoalStateConflict.PlanCompletedGoalOpen)
-                : state(GoalState.Shaping),
-            ),
-            Match.exhaustive,
-          ),
-    ),
+    Match.whenOr("draft", "active", (status) => {
+      if (plan === null) return state(GoalState.Planning);
+      return Match.value(plan.status).pipe(
+        Match.withReturnType<Result.Result<GoalState, GoalStateConflict>>(),
+        Match.whenOr("draft", "ready", () => state(GoalState.Planning)),
+        Match.when("executing", () => {
+          if (!current) return state(GoalState.GoalChanged);
+          if (status === "active") return state(GoalState.Running);
+          return conflict(GoalStateConflict.Unknown);
+        }),
+        Match.when("blocked", () => state(GoalState.Blocked)),
+        Match.when("closed", () => state(GoalState.Closed)),
+        Match.when("completed", () => {
+          if (current && status === "active") {
+            return conflict(GoalStateConflict.PlanCompletedGoalOpen);
+          }
+          return state(GoalState.Planning);
+        }),
+        Match.exhaustive,
+      );
+    }),
     Match.exhaustive,
   );
 };
@@ -177,11 +175,14 @@ export const repair = (conflict: GoalStateConflict): GoalState =>
     },
     // The user approves the Plan again once the Goal is active.
     Unknown: ({ standing }) =>
-      GoalState.Shaping({
+      GoalState.Planning({
         standing: {
           ...standing,
-          phase: "shaping",
-          plan: standing.plan === null ? null : { ...standing.plan, status: "ready" },
+          phase: "planning",
+          plan: Option.fromNullishOr(standing.plan).pipe(
+            Option.map((plan) => ({ ...plan, status: "ready" as const })),
+            Option.getOrNull,
+          ),
         },
       }),
   });
@@ -200,18 +201,22 @@ export const reconciledPhase = ({
   goal,
   plan,
   kanban,
-}: Standing & { readonly kanban: boolean }): WorkflowPhase =>
-  phase !== "running" ||
-  (goal !== null &&
+}: Standing & { readonly kanban: boolean }): WorkflowPhase => {
+  if (phase !== "running") return phase;
+  if (
+    goal !== null &&
     plan !== null &&
     (plan.current || kanban) &&
-    (plan.status === "executing" || plan.status === "completed" || plan.status === "blocked"))
-    ? phase
-    : "shaping";
+    (plan.status === "executing" || plan.status === "completed" || plan.status === "blocked")
+  ) {
+    return phase;
+  }
+  return "planning";
+};
 
 /** Something a session's user, model or owner does to its Goal. */
 export type GoalEvent = Data.TaggedEnum<{
-  /** The user works in plain chat, or shapes the Goal. Running is `ExecutionApproved`. */
+  /** The user works in plain chat, or plans the Goal. Running is `ExecutionApproved`. */
   Navigated: { readonly to: Exclude<WorkflowMove, "run"> };
   /** The user approves the Plan, or continues an executing one. */
   ExecutionApproved: {};
@@ -312,13 +317,30 @@ const withGoal =
 const pause = withGoal((standing, goal) =>
   moved({ ...standing, goal: { ...goal, status: "paused" } }),
 );
-const resume = withGoal((standing, goal) =>
-  moved({
+const phaseAfterLeavingRun = (phase: WorkflowPhase): WorkflowPhase => {
+  if (phase === "running") return "planning";
+  return phase;
+};
+
+const phaseAfterGoalEdit = (phase: WorkflowPhase, kanban: boolean): WorkflowPhase => {
+  if ((phase === "running" && !kanban) || phase === "completed") return "planning";
+  return phase;
+};
+
+const resume = withGoal((standing, goal) => {
+  const phase: WorkflowPhase = Option.fromNullishOr(standing.plan).pipe(
+    Option.filter((plan) => plan.status === "executing"),
+    Option.match({
+      onNone: () => "planning",
+      onSome: () => "running",
+    }),
+  );
+  return moved({
     ...standing,
-    phase: standing.plan?.status === "executing" ? "running" : "shaping",
+    phase,
     goal: { ...goal, status: "active" },
-  }),
-);
+  });
+});
 const stop = withGoal((standing, goal) =>
   moved({
     ...standing,
@@ -335,19 +357,19 @@ const editGoal =
   ({ status, kanban }: Event<"GoalEdited">) =>
   ({ standing }: { readonly standing: Standing }) =>
     moved({
-      phase:
-        (standing.phase === "running" && !kanban) || standing.phase === "completed"
-          ? "shaping"
-          : standing.phase,
+      phase: phaseAfterGoalEdit(standing.phase, kanban),
       goal: { status, passed: false, proven: false },
-      plan: standing.plan === null ? null : { ...standing.plan, current: false },
+      plan: Option.fromNullishOr(standing.plan).pipe(
+        Option.map((plan) => ({ ...plan, current: false })),
+        Option.getOrNull,
+      ),
     });
 
 const editPlan =
   ({ status, done, proven }: Event<"PlanEdited">) =>
   ({ standing }: { readonly standing: Standing }) =>
     moved({
-      phase: standing.phase === "running" ? "shaping" : standing.phase,
+      phase: phaseAfterLeavingRun(standing.phase),
       goal: standing.goal,
       plan: {
         status,
@@ -366,27 +388,28 @@ const close = ({ standing }: { readonly standing: Standing }) => {
   if (plan.status === "completed" || plan.status === "closed") return refused("plan_closed");
   return moved({
     ...standing,
-    phase: standing.phase === "running" ? "shaping" : standing.phase,
+    phase: phaseAfterLeavingRun(standing.phase),
     plan: { ...plan, status: "closed" },
   });
 };
 
-/** A new Goal starts while shaping one, or once the current Goal completed. */
+/** A new Goal starts while planning one, or once the current Goal completed. */
 const newGoal =
   (status: "draft" | "active" | null) =>
   ({ standing }: { readonly standing: Standing }): Transition<GoalRefusals["NewGoalStarted"]> => {
     const { phase, goal, plan } = standing;
-    const started = () =>
-      moved(
-        status === null
-          ? standing
-          : {
-              phase: "shaping",
-              goal: { status, passed: false, proven: false },
-              plan: null,
-            },
-      );
-    if (phase === "shaping") return goal === null ? refused("goal_missing") : started();
+    const started = () => {
+      if (status === null) return moved(standing);
+      return moved({
+        phase: "planning",
+        goal: { status, passed: false, proven: false },
+        plan: null,
+      });
+    };
+    if (phase === "planning") {
+      if (goal === null) return refused("goal_missing");
+      return started();
+    }
     const closed = goal?.status === "completed" && goal.passed;
     if (
       closed &&
@@ -400,19 +423,21 @@ const newGoal =
 
 const editBoard =
   ({ closes, done, proven }: Event<"BoardEdited">) =>
-  ({ standing }: { readonly standing: Standing }) =>
-    standing.plan === null
-      ? refused("plan_missing")
-      : moved({
-          ...standing,
-          phase: closes && standing.phase === "running" ? "shaping" : standing.phase,
-          plan: {
-            ...standing.plan,
-            status: closes ? "closed" : standing.plan.status,
-            done,
-            proven,
-          },
-        });
+  ({ standing }: { readonly standing: Standing }) => {
+    const { plan } = standing;
+    if (plan === null) return refused("plan_missing");
+    if (closes) {
+      return moved({
+        ...standing,
+        phase: phaseAfterLeavingRun(standing.phase),
+        plan: { ...plan, status: "closed", done, proven },
+      });
+    }
+    return moved({
+      ...standing,
+      plan: { ...plan, done, proven },
+    });
+  };
 
 /**
  * The executing Plan made for an earlier version of an active Goal follows the current one, its
@@ -444,11 +469,13 @@ const meet = ({ standing }: { readonly standing: Standing }) =>
 /** Every event in every state. A state that is missing from an event is a type error. */
 export const goalTransitions: GoalTransitions = {
   Navigated: (state, { to }) => {
-    const navigate = ({ standing }: { readonly standing: Standing }) =>
-      moved({ ...standing, phase: to === "chat" ? "chat" : "shaping" });
+    const navigate = ({ standing }: { readonly standing: Standing }) => {
+      if (to === "chat") return moved({ ...standing, phase: "chat" });
+      return moved({ ...standing, phase: "planning" });
+    };
     return Match.valueTags(state, {
       NoGoal: navigate,
-      Shaping: navigate,
+      Planning: navigate,
       Running: navigate,
       GoalChanged: navigate,
       Paused: navigate,
@@ -461,7 +488,7 @@ export const goalTransitions: GoalTransitions = {
   ExecutionApproved: (state) =>
     Match.valueTags(state, {
       NoGoal: approve,
-      Shaping: approve,
+      Planning: approve,
       Running: approve,
       GoalChanged: approve,
       Paused: approve,
@@ -473,7 +500,7 @@ export const goalTransitions: GoalTransitions = {
   GoalPaused: (state) =>
     Match.valueTags(state, {
       NoGoal: () => refused("goal_missing"),
-      Shaping: pause,
+      Planning: pause,
       Running: pause,
       GoalChanged: pause,
       Blocked: pause,
@@ -486,7 +513,7 @@ export const goalTransitions: GoalTransitions = {
     Match.valueTags(state, {
       NoGoal: () => refused("goal_missing"),
       Paused: resume,
-      Shaping: () => refused("goal_not_paused"),
+      Planning: () => refused("goal_not_paused"),
       Running: () => refused("goal_not_paused"),
       GoalChanged: () => refused("goal_not_paused"),
       Blocked: () => refused("goal_not_paused"),
@@ -497,7 +524,7 @@ export const goalTransitions: GoalTransitions = {
   GoalStopped: (state) =>
     Match.valueTags(state, {
       NoGoal: () => refused("goal_missing"),
-      Shaping: stop,
+      Planning: stop,
       Running: stop,
       GoalChanged: stop,
       Paused: stop,
@@ -509,7 +536,7 @@ export const goalTransitions: GoalTransitions = {
   GoalEdited: (state, event) =>
     Match.valueTags(state, {
       NoGoal: editGoal(event),
-      Shaping: editGoal(event),
+      Planning: editGoal(event),
       Running: editGoal(event),
       GoalChanged: editGoal(event),
       Paused: editGoal(event),
@@ -521,7 +548,7 @@ export const goalTransitions: GoalTransitions = {
   PlanEdited: (state, event) =>
     Match.valueTags(state, {
       NoGoal: editPlan(event),
-      Shaping: editPlan(event),
+      Planning: editPlan(event),
       Running: editPlan(event),
       GoalChanged: editPlan(event),
       Paused: editPlan(event),
@@ -533,7 +560,7 @@ export const goalTransitions: GoalTransitions = {
   PlanClosed: (state) =>
     Match.valueTags(state, {
       NoGoal: close,
-      Shaping: close,
+      Planning: close,
       Running: close,
       GoalChanged: close,
       Paused: close,
@@ -545,7 +572,7 @@ export const goalTransitions: GoalTransitions = {
   NewGoalRequested: (state) =>
     Match.valueTags(state, {
       NoGoal: newGoal(null),
-      Shaping: newGoal(null),
+      Planning: newGoal(null),
       Running: newGoal(null),
       GoalChanged: newGoal(null),
       Paused: newGoal(null),
@@ -557,7 +584,7 @@ export const goalTransitions: GoalTransitions = {
   NewGoalStarted: (state, { status }) =>
     Match.valueTags(state, {
       NoGoal: newGoal(status),
-      Shaping: newGoal(status),
+      Planning: newGoal(status),
       Running: newGoal(status),
       GoalChanged: newGoal(status),
       Paused: newGoal(status),
@@ -569,7 +596,7 @@ export const goalTransitions: GoalTransitions = {
   BoardEdited: (state, event) =>
     Match.valueTags(state, {
       NoGoal: editBoard(event),
-      Shaping: editBoard(event),
+      Planning: editBoard(event),
       Running: editBoard(event),
       GoalChanged: editBoard(event),
       Paused: editBoard(event),
@@ -583,7 +610,7 @@ export const goalTransitions: GoalTransitions = {
       NoGoal: () => refused("goal_missing"),
       Running: meet,
       GoalChanged: meet,
-      Shaping: () => refused("plan_not_executing"),
+      Planning: () => refused("plan_not_executing"),
       Blocked: () => refused("plan_not_executing"),
       Closed: () => refused("plan_not_executing"),
       Paused: () => refused("goal_not_active"),
@@ -595,7 +622,7 @@ export const goalTransitions: GoalTransitions = {
       NoGoal: () => refused("goal_missing"),
       GoalChanged: reclassify,
       Running: () => refused("plan_current"),
-      Shaping: () => refused("plan_not_executing"),
+      Planning: () => refused("plan_not_executing"),
       Blocked: () => refused("plan_not_executing"),
       Closed: () => refused("plan_not_executing"),
       Paused: () => refused("goal_not_active"),

@@ -320,7 +320,7 @@ testAgent()("kanban board", (it) => {
       );
       expect(BoardEditResult.$is("Applied")(closed)).toBe(true);
       const state = yield* workflows.get(executing);
-      expect(state.phase).toBe("shaping");
+      expect(state.phase).toBe("planning");
       expect(state.plan).toMatchObject({ status: "closed", version: 1 });
       expect(state.plan?.steps.map((step) => [step.id, step.status, step.hold])).toEqual([
         ["a", "done", undefined],

@@ -19,7 +19,7 @@ import { SecureRandom } from "effect/crypto";
 import { ApiUsage, recordUsage } from "../agent/api-usage.ts";
 import { messageText } from "../agent/compaction.ts";
 import type { StoredMessage } from "../chat-store/schema.ts";
-import type { Fenced } from "../files/paths.ts";
+import type { WithToolScope } from "../files/paths.ts";
 import type { RunHook } from "../loop/run.ts";
 import { singleAnswer } from "../model/single-call.ts";
 import type { Project } from "../projects/projects.ts";
@@ -163,8 +163,8 @@ const make = Effect.gen(function* () {
   const oneAtATime = yield* Semaphore.make(1);
 
   /** The project's skill folder in the user's checkout, where other coding agents look. */
-  const userSkillsOf = (project: Fenced<Project>) =>
-    projectSkillsDirectory(project.toolFence?.userRoot ?? project.root);
+  const userSkillsOf = (project: WithToolScope<Project>) =>
+    projectSkillsDirectory(project.toolScope?.userRoot ?? project.root);
 
   /** A skill folder's files by their path inside it; dotfiles are not the skill's. */
   const readFolder = Effect.fnUntraced(function* (directory: string) {
@@ -193,7 +193,7 @@ const make = Effect.gen(function* () {
    * is; it comes back as found.
    */
   const writeCopy = Effect.fn("SkillReviews.writeCopy")(function* (
-    project: Fenced<Project>,
+    project: WithToolScope<Project>,
     skill: { readonly name: string; readonly files: SkillFiles; readonly contentSha256: string },
     lastCopy: Option.Option<string>,
   ) {
@@ -242,11 +242,11 @@ const make = Effect.gen(function* () {
    * is then the project's own.
    */
   const outsideFolders = Effect.fnUntraced(function* (
-    project: Fenced<Project>,
+    project: WithToolScope<Project>,
     promoted: HashSet.HashSet<string>,
   ) {
     const directory = userSkillsOf(project);
-    const committed = yield* committedSkillFolders(project.toolFence?.userRoot ?? project.root);
+    const committed = yield* committedSkillFolders(project.toolScope?.userRoot ?? project.root);
     if (Option.isNone(committed)) return Option.none<ReadonlyArray<FoundFolder>>();
     if (!(yield* fs.exists(directory))) return Option.some<ReadonlyArray<FoundFolder>>([]);
     const names = (yield* fs.readDirectory(directory)).filter(
@@ -272,7 +272,9 @@ const make = Effect.gen(function* () {
    * copy is written again, a changed copy becomes an edited candidate, and an uncommitted folder
    * of another agent an outside one.
    */
-  const reconcile = Effect.fn("SkillReviews.reconcile")(function* (project: Fenced<Project>) {
+  const reconcile = Effect.fn("SkillReviews.reconcile")(function* (
+    project: WithToolScope<Project>,
+  ) {
     const promoted = yield* agentSkills.promotedCopies(project.id);
     const edited = EffectArray.getSomes(
       yield* Effect.forEach(promoted, (skill) =>
@@ -319,7 +321,7 @@ const make = Effect.gen(function* () {
 
   const reviewOne = Effect.fn("SkillReviews.reviewOne")(
     function* (
-      project: Fenced<Project>,
+      project: WithToolScope<Project>,
       sessionId: string,
       selection: ModelSelection,
       candidate: UnreviewedCandidate,
@@ -377,7 +379,7 @@ const make = Effect.gen(function* () {
     );
 
   const reviewCandidates = (
-    project: Fenced<Project>,
+    project: WithToolScope<Project>,
     sessionId: string,
     candidates: ReadonlyArray<UnreviewedCandidate>,
   ) =>
@@ -403,7 +405,7 @@ const make = Effect.gen(function* () {
     );
 
   const afterRun = Effect.fn("SkillReviews.afterRun")(function* (
-    project: Fenced<Project>,
+    project: WithToolScope<Project>,
     sessionId: string,
     conversation: ReadonlyArray<StoredMessage>,
   ) {
@@ -426,7 +428,7 @@ const make = Effect.gen(function* () {
      * Reviews the conversation's candidates once a run of it has ended; the review outlives the
      * run. A failure is logged by its tags and changes nothing.
      */
-    hookFor: (project: Fenced<Project>, sessionId: string): RunHook => ({
+    hookFor: (project: WithToolScope<Project>, sessionId: string): RunHook => ({
       ended: (_scope, _end, conversation) =>
         Effect.asVoid(
           Effect.forkDetach(

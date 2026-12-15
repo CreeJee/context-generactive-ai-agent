@@ -45,7 +45,7 @@ const startNewGoal = {
 const updateGoal = {
   name: "update_goal",
   description:
-    "Save the whole canonical Goal artifact. Use to write a Goal or rewrite most of it; to change a few parts use edit_goal, which does not resend the Goal. Use after discovering or revising the problem, outcomes, constraints, assumptions, non-goals, or blocking questions. This creates the next version. Reflect explicit user decisions, including an authorized change to implementation scope, without asking for the same approval again. Never remove constraints or non-goals merely to make execution possible. Revising a Goal while its Plan runs returns the workflow to shaping, unless a kanban board runs it; synchronize the Plan with the new Goal before running it is confirmed.",
+    "Save the whole canonical Goal artifact. Use to write a Goal or rewrite most of it; to change a few parts use edit_goal, which does not resend the Goal. Use after discovering or revising the problem, outcomes, constraints, assumptions, non-goals, or blocking questions. This creates the next version. Reflect explicit user decisions, including an authorized change to implementation scope, without asking for the same approval again. Never remove constraints or non-goals merely to make execution possible. Revising a Goal while its Plan runs returns the workflow to planning, unless a kanban board runs it; synchronize the Plan with the new Goal before running it is confirmed.",
   parameters: UpdateGoal,
 } as const;
 
@@ -63,13 +63,13 @@ Never call this in parallel with update_goal or edit_goal.`,
 const updatePlan = {
   name: "update_plan",
   description:
-    "Save the whole canonical Plan artifact. Use to make a Plan or rewrite most of it; to change, add, move or remove a few steps use edit_plan, which does not resend the Plan. Each step needs stable unique ids, dependencies, acceptance criteria, applicable workflow rule ids and the ids of the current Goal outcomes it serves. dependsOn may name only other step ids in the same Plan and must not form a cycle, and outcomes may name only ids of the current Goal; otherwise nothing is saved and the refusal lists each issue to fix. A step that keeps its id and its work (every field except outcomes) keeps its progress and evidence; a changed or new step starts over. This creates the next version. Revising a Plan while it runs returns the workflow to shaping.",
+    "Save the whole canonical Plan artifact. Use to make a Plan or rewrite most of it; to change, add, move or remove a few steps use edit_plan, which does not resend the Plan. Each step needs stable unique ids, dependencies, acceptance criteria, applicable workflow rule ids and the ids of the current Goal outcomes it serves. dependsOn may name only other step ids in the same Plan and must not form a cycle, and outcomes may name only ids of the current Goal; otherwise nothing is saved and the refusal lists each issue to fix. A step that keeps its id and its work (every field except outcomes) keeps its progress and evidence; a changed or new step starts over. This creates the next version. Revising a Plan while it runs returns the workflow to planning.",
   parameters: UpdatePlan,
 } as const;
 
 const editPlan = {
   name: "edit_plan",
-  description: `Change parts of the current Plan without resending the whole Plan. planVersion is the Plan version you last read; a newer Plan refuses the call with plan_version_conflict. Optional top-level summary, status (draft or ready while shaping), risks and openQuestions update those Plan fields; optional edits[] apply to steps in order, and all changes save as one next version (a refused edit saves none):
+  description: `Change parts of the current Plan without resending the whole Plan. planVersion is the Plan version you last read; a newer Plan refuses the call with plan_version_conflict. Optional top-level summary, status (draft or ready while planning), risks and openQuestions update those Plan fields; optional edits[] apply to steps in order, and all changes save as one next version (a refused edit saves none):
 - add: a new step with its own unique id, placed at index (0-based) or at the end. Later edits and dependsOn may name its id.
 - edit: change the fields given in patch; absent fields keep their value. A done step cannot change.
 - patch_items: add and/or remove items on one list field (dependsOn, acceptanceCriteria, ruleRefs, outcomes, boundaries, requiredEvidence) without resending the whole list.
@@ -82,7 +82,7 @@ dependsOn and outcomes follow the update_plan rules. Other steps keep their prog
 const closePlan = {
   name: "close_plan",
   description:
-    "End the current Plan without completing it when its remaining work is no longer needed: another conversation or agent already did it, it was superseded, or the user asked to drop it. A draft, ready, executing or blocked Plan can be closed; a completed or closed one cannot. Done cards keep their evidence; every other card stays as blocked and nothing runs it again, and the Plan leaves the project board. A running workflow returns to shaping. Give the concrete reason. To change the remaining work instead, revise the Plan with update_plan. Never call this in parallel with update_plan or edit_plan.",
+    "End the current Plan without completing it when its remaining work is no longer needed: another conversation or agent already did it, it was superseded, or the user asked to drop it. A draft, ready, executing or blocked Plan can be closed; a completed or closed one cannot. Done cards keep their evidence; every other card stays as blocked and nothing runs it again, and the Plan leaves the project board. A running workflow returns to planning. Give the concrete reason. To change the remaining work instead, revise the Plan with update_plan. Never call this in parallel with update_plan or edit_plan.",
   parameters: ClosePlanInput,
 } as const;
 
@@ -119,7 +119,7 @@ const savedPlan = ({ phase, plan }: WorkflowState) => ({
 
 /** The workflow tools each phase offers, in the order the model sees them. */
 const phaseTools = {
-  shaping: ["updateGoal", "editGoal", "updatePlan", "editPlan", "closePlan", "startNewGoal"],
+  planning: ["updateGoal", "editGoal", "updatePlan", "editPlan", "closePlan", "startNewGoal"],
   running: ["updateGoal", "editGoal", "updatePlan", "editPlan", "closePlan"],
   completed: ["startNewGoal"],
   chat: [],
@@ -336,11 +336,11 @@ const plannerOwnWork =
   "You keep the same tools as in plain chat, and the permission mode still controls their approvals. While the board runs, direct file edits (write_file, edit_file, delete_file) are refused: any file change, including a small one the user asks you for, belongs in the Plan as a card via edit_plan so a card agent makes and verifies it. Use your remaining tools freely to investigate, delegate research, run checks, or prepare the environment and git state so the board can succeed without doing a card's work in its place.";
 
 /**
- * What the planner does itself while the Goal is shaped: it reads, and the fence refuses each call
- * that would change files (`shaping-fence.ts`), so the prompt says so instead of offering own work.
+ * What the planner does itself while planning the Goal: it reads, and `tool-refusal.ts` refuses
+ * each call that would change files, so the prompt says so instead of offering own work.
  */
-const plannerShapingWork =
-  "You keep the same tools as in plain chat, but while the Goal is being shaped every call that can change the project's files is refused: writing or deleting files, commands that do more than look, skills, programs, subagents and delegation. Read and search the project, run commands that only look, and look things up. A change the user asks for now, however small, goes into the Plan as a card; card agents make it once the Plan is approved.";
+const plannerPlanningWork =
+  "You keep the same tools as in plain chat, but while planning the Goal every call that can change the project's files is refused: writing or deleting files, commands that do more than look, skills, programs, subagents and delegation. Read and search the project, run commands that only look, and look things up. A change the user asks for now, however small, goes into the Plan as a card; card agents make it once the Plan is approved.";
 
 /**
  * How a Goal is agreed with the user before any card is planned: one meaning per word, one result
@@ -393,7 +393,7 @@ Current Goal instance ID: ${goalInstanceId ?? "(none; legacy/unbound)"}. For sta
 Goal and Plan are durable artifacts, not substitutes for a conversational answer.
 Use only the workflow artifact tools available in this phase, and update an artifact when the user's decisions materially change it.
 Never claim an artifact was stored unless its update tool completed.
-When an explicit user decision changes saved Goal constraints or non-goals, persist that decision with edit_goal (or update_goal) before proceeding; do not treat an artifact you can update as an external dependency or ask the user to use an unverified Goal editor. Do not ask again for an approval already explicitly given, and never infer permission from a generic resume request. While the Plan runs, a Goal revision returns the workflow to shaping unless a kanban board runs it. Synchronize the Plan with the revised Goal and wait until running it is confirmed.
+When an explicit user decision changes saved Goal constraints or non-goals, persist that decision with edit_goal (or update_goal) before proceeding; do not treat an artifact you can update as an external dependency or ask the user to use an unverified Goal editor. Do not ask again for an approval already explicitly given, and never infer permission from a generic resume request. While the Plan runs, a Goal revision returns the workflow to planning unless a kanban board runs it. Synchronize the Plan with the revised Goal and wait until running it is confirmed.
 Applicable workflow rules (reference these ids from Plan steps; do not copy their text into the artifact):
 ${applicableRules || "(none)"}${resolved.degraded.includes("source") ? "\nOne or more optional structured rule sources were invalid or unreadable and were skipped." : ""}`;
 
@@ -416,7 +416,7 @@ ${compactList(state.goal.openQuestions.filter((question) => question.blocking).m
         () =>
           `${common}\nThe Goal and Plan are complete. Do not resume verification or change their completed evidence. Answer follow-up questions conversationally. Start a new Goal only when the user explicitly requests new work.\n\n${goal}`,
       ),
-      Match.when("shaping", () => {
+      Match.when("planning", () => {
         const plan = isTruthy(state.plan)
           ? `Plan v${state.plan.version} (${state.plan.status}, based on Goal v${state.plan.goalVersion}): ${state.plan.summary}`
           : "Plan: not recorded yet.";
@@ -427,7 +427,7 @@ In the run that first saves the Goal, save it as a draft whose outcomes each hav
 When the user has answered, record the answer in the Goal with edit_goal: a confirmed assumption becomes a constraint or is removed, an answered question is removed, a correction changes the outcome it is about. If the answer changed what is wanted in a way the user has not seen written, show the changed parts and ask once more. When the user agrees and no blocking question is left, make the Goal active and save a ready Plan whose cards together serve every outcome.
 Give the Plan ordered steps with stable unique ids, dependencies (dependsOn names only other step ids in this Plan, without cycles), acceptance criteria, risks, applicable rule ids and the Goal outcome ids each step serves. A non-blocking open question does not by itself require a draft Plan: save a ready Plan when its steps can proceed, and leave the unresolved decision for the step it actually affects. Never assume an answer to a blocking question or mark a Plan ready if the unresolved decision prevents safe execution of its next step. Never present investigation as implementation.
 When that run ends, the project's permission mode decides who approves the Plan: in ask the user reads the Plan and approves it, in auto and full the owner approves it. The approved Plan runs on its kanban board, where card agents execute the cards and a verifier judges each outcome. Do not ask for the approval in your message and do not say the board started; say that the Plan is ready. Each card agent reads the Goal's statement, constraints, non-goals and assumptions with its card, so keep them true for every card. Do not implement the cards, verify outcomes or record progress yourself.
-${plannerShapingWork}
+${plannerPlanningWork}
 ${cardCapabilities}
 
 ${goal}
@@ -437,7 +437,7 @@ ${plan}`;
       Match.when(
         "running",
         () => `${common}
-The current Plan runs on its kanban board: card agents execute the cards in separate worktrees and a verifier judges each Goal outcome; only those verdicts complete the Goal. You do not execute cards, verify them or record their progress yourself. Answer questions about the run from the board and the outcome statuses, without claiming work you did not see done. When the user changes the scope, design or acceptance criteria, revise the Plan with edit_plan, or with update_plan, which returns the workflow to shaping so the revised version can be confirmed before it runs again. Close the Plan with close_plan when its remaining work is no longer needed.
+The current Plan runs on its kanban board: card agents execute the cards in separate worktrees and a verifier judges each Goal outcome; only those verdicts complete the Goal. You do not execute cards, verify them or record their progress yourself. Answer questions about the run from the board and the outcome statuses, without claiming work you did not see done. When the user changes the scope, design or acceptance criteria, revise the Plan with edit_plan, or with update_plan, which returns the workflow to planning so the revised version can be confirmed before it runs again. Close the Plan with close_plan when its remaining work is no longer needed.
 ${plannerOwnWork}
 ${cardCapabilities}
 

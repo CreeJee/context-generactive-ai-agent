@@ -16,13 +16,13 @@ export const RulePhase = Schema.Literals(["goal", "plan", "execute", "verify"]);
 export type RulePhase = typeof RulePhase.Type;
 
 /**
- * The rules a conversation in each phase reads: shaping defines the Goal and plans; while the Plan
- * runs the conversation only revises it. A card's agent and verifier read only the rules its
+ * The rules a conversation in each phase reads: planning defines the Goal and plans; while the
+ * Plan runs the conversation only revises it. A card's agent and verifier read only the rules its
  * `ruleRefs` name (`referencedRules`).
  */
 export const rulePhases = {
   chat: [],
-  shaping: ["goal", "plan"],
+  planning: ["goal", "plan"],
   running: ["plan"],
   completed: [],
 } as const satisfies Record<WorkflowPhase, ReadonlyArray<RulePhase>>;

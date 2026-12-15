@@ -138,7 +138,7 @@ const compared = (now: FileState, intent: FileIntent) =>
  * task (they had a background binding), so a call with no task row never started. A run_skill call
  * with no row may have been a ts skill, which runs inline, so it stays unchecked.
  *
- * A file call's path is resolved as its tool resolves it in `roots`, the run's root and fence; a
+ * A file call's path is resolved as its tool resolves it in `roots`, the run's root and scope; a
  * path the tool would refuse, an argument that does not decode and a file that cannot be read as
  * text leave the call unchecked.
  */
