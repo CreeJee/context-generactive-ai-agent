@@ -34,10 +34,7 @@ const decide = (phase: WorkflowPhase, call: TestCall) =>
         phase,
       ),
     );
-    const admit = yield* Effect.fromNullishOr(fence.admit).pipe(
-      Effect.mapError(() => new Error("the fence has no admit")),
-      Effect.orDie,
-    );
+    const admit = yield* Effect.fromNullishOr(fence.admit);
     const requiresApproval = call.requiresApproval ?? true;
     const decision = yield* admit(
       scope,
