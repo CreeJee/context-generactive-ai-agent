@@ -45,7 +45,7 @@ export const NodeDetail = Schema.Struct({
   /** assistant: the run ended (abort/error) before this text was complete. */
   partial: Schema.optional(Schema.Boolean),
   reason: Schema.optional(Schema.String),
-  /** tool_result of an approval-gated call: who allowed or refused it, and why. */
+  /** tool_result of an approval-required call: who allowed or refused it, and why. */
   permission: Schema.optional(
     Schema.Struct({ decision: Schema.String, decidedBy: Schema.String, reason: Schema.String }),
   ),

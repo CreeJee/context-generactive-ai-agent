@@ -546,14 +546,14 @@ export { OutsideTools, outsideReadToolNames } from "./tools/outside.ts";
 export { ApprovedTools } from "./tools/approved.ts";
 export { CodeSkillRejected, CodeSkills, builtinOverlap } from "./skills/code-skills.ts";
 export { CodeTools } from "./tools/code.ts";
-export { PermissionReviewResponse, gatedToolNames } from "./tools/definitions.ts";
+export { PermissionReviewResponse, approvalRequiredToolNames } from "./tools/definitions.ts";
 export {
   PermissionClassifier,
   reviewInstructions,
   type ReviewRequest,
   type Verdict,
 } from "./permissions/classifier.ts";
-export { PermissionGate, type GateBinding } from "./permissions/gate.ts";
+export { PermissionApproval, type PermissionApprovalBinding } from "./permissions/approval.ts";
 export {
   PermissionReview,
   PermissionReviews,

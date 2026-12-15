@@ -19,7 +19,7 @@ const plain = (name: string, needsApproval = false) =>
 
 const tools = [
   plain("echo_text"),
-  // Asks in this run: named by the gate, or held by its own approval.
+  // Asks in this run: named by permission review, or held by its own approval.
   plain("write_outside_file"),
   plain("approve_me", true),
   // Steers the run itself.
@@ -38,18 +38,18 @@ const tools = [
 const asking = { asking: HashSet.make("write_outside_file"), needsApproval: false };
 const nothingAsking = { asking: HashSet.empty<string>(), needsApproval: false };
 
-/** A reviewed tool whose plan leaves a call ungated when its text starts with `read:`. */
+/** A reviewed tool whose plan leaves a call without approval when its text starts with `read:`. */
 const planned = runTool({
   name: "planned",
   description: "planned",
   parameters: Schema.Struct({ text: Schema.String }),
   needsApproval: true,
-  plan: (input) =>
-    Effect.succeed(
-      input.text.startsWith("read:")
-        ? CallPlan.Ungated({ params: input })
-        : CallPlan.AsGiven<typeof input>(),
-    ),
+  plan: (input) => {
+    if (input.text.startsWith("read:")) {
+      return Effect.succeed(CallPlan.WithoutApproval({ params: input }));
+    }
+    return Effect.succeed(CallPlan.AsGiven<typeof input>());
+  },
   handler: ({ text }) => Effect.succeed(text),
 });
 
@@ -142,7 +142,7 @@ testAgent()("run_code", (it) => {
     }),
   );
 
-  it.effect("a call its plan leaves ungated runs with any string", () =>
+  it.effect("a call its plan marks without approval runs with any string", () =>
     Effect.gen(function* () {
       const result = yield* run(
         [planned, rewritten],
@@ -220,7 +220,7 @@ testAgent()("run_code", (it) => {
     }),
   );
 
-  it.effect("run_code is gated only for a program that names a reviewed tool", () =>
+  it.effect("run_code requires approval only for a program that names a reviewed tool", () =>
     Effect.gen(function* () {
       const { runCode } = (yield* CodeTools).forRunTools(tools, {
         asking: HashSet.make("write_outside_file"),
@@ -232,8 +232,10 @@ testAgent()("run_code", (it) => {
         code: '// external_approve_me\nreturn [typeof globalThis[["external", "approve", "me"].join("_")], (await external_echo_text({ text: "external_approve_me" })).text];',
       };
       expect(runCode.tool.needsApproval).toBe(true);
-      expect(yield* planOf(free)).toEqual(CallPlan.Ungated({ params: free }));
-      expect(yield* planOf(commentedOnly)).toEqual(CallPlan.Ungated({ params: commentedOnly }));
+      expect(yield* planOf(free)).toEqual(CallPlan.WithoutApproval({ params: free }));
+      expect(yield* planOf(commentedOnly)).toEqual(
+        CallPlan.WithoutApproval({ params: commentedOnly }),
+      );
       expect(yield* callTool([runCode], "run_code", commentedOnly)).toMatchObject({
         value: ["undefined", "external_approve_me"],
       });
@@ -293,7 +295,7 @@ testAgent()("run_code", (it) => {
       const code = `return await external_write_outside_file({ text: ["x", "y"].join("") });`;
       const { runCode } = (yield* CodeTools).forRunTools(free, nothingAsking);
       const planOf = yield* Effect.fromNullishOr(runCode.plan);
-      expect(yield* planOf({ code })).toEqual(CallPlan.Ungated({ params: { code } }));
+      expect(yield* planOf({ code })).toEqual(CallPlan.WithoutApproval({ params: { code } }));
       expect(yield* callTool([runCode], "run_code", { code })).toMatchObject({
         value: { text: "xy", id: "call-run_code#1" },
       });

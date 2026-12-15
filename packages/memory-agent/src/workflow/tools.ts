@@ -333,7 +333,7 @@ const outcomeLine = (standings: readonly OutcomeStanding[]) => (outcome: GoalOut
  * work and the cards' is drawn here rather than by removing tools.
  */
 const plannerOwnWork =
-  "You keep the same tools as in plain chat, and the permission mode still gates them. While the board runs, direct file edits (write_file, edit_file, delete_file) are refused: any file change, including a small one the user asks you for, belongs in the Plan as a card via edit_plan so a card agent makes and verifies it. Use your remaining tools freely to investigate, delegate research, run checks, or prepare the environment and git state so the board can succeed without doing a card's work in its place.";
+  "You keep the same tools as in plain chat, and the permission mode still controls their approvals. While the board runs, direct file edits (write_file, edit_file, delete_file) are refused: any file change, including a small one the user asks you for, belongs in the Plan as a card via edit_plan so a card agent makes and verifies it. Use your remaining tools freely to investigate, delegate research, run checks, or prepare the environment and git state so the board can succeed without doing a card's work in its place.";
 
 /**
  * What the planner does itself while the Goal is shaped: it reads, and the fence refuses each call

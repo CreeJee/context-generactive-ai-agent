@@ -133,7 +133,7 @@ const recorderFor = Effect.fnUntraced(function* (binding: RunBinding) {
   const hide = (text: string) =>
     Effect.map(redactor.redactText(text), (redaction) => redaction.text);
 
-  /** The review behind a gated call's result, when the permission gate decided it. */
+  /** The review behind an approval-required call's result, when permission review decided it. */
   // Read before a hook's check-and-append, which must not yield in between.
   const reviewOf =
     binding.reviewOf ?? ((toolCallId: string) => ({ sessionId: binding.sessionId, toolCallId }));

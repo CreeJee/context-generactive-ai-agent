@@ -27,100 +27,103 @@ const pendingApproval = Effect.fnUntraced(function* () {
 const kinds = (nodes: Nodes["Service"], sessionId: string) =>
   Effect.map(nodes.session(sessionId), (session) => session.map((node) => node.kind));
 
-testAgent({ testProvider: { responder: sessionScopedResponder } })("approval-gated tools", (it) => {
-  it.effect("saving a code skill waits for approval, then resumes the durable app run", () =>
-    Effect.gen(function* () {
-      const { provider } = yield* TestEnv;
-      const invocations = provider!.invocations;
-      const before = invocations.length;
-      const nodes = yield* Nodes;
-      const { sessionId, page } = yield* pendingApproval();
-      expect(page.pending()[0]).toMatchObject({
-        reason: "tool_call",
-        metadata: {
-          kind: "approval",
-          toolName: "save_code_skill",
-          input: {
-            name: "approved-output",
-            description: "Print the approved output",
-            program: { runtime: "sh", script: "printf approved-output $1" },
-            reason: "check the shell",
-          },
-        },
-      });
-      // Nothing has run yet: the call is recorded, its result is not.
-      expect(yield* kinds(nodes, sessionId)).toEqual(["user", "assistant", "tool_call"]);
-
-      yield* page.resolve(() => true);
-      expect(page.answer()).toContain("Shell said");
-      expect(page.answer()).toContain("approved-output");
-      expect(yield* kinds(nodes, sessionId)).toEqual([
-        "user",
-        "assistant",
-        "tool_call",
-        "tool_result",
-        "assistant",
-      ]);
-      const [, , call, result] = yield* nodes.session(sessionId);
-      expect(result!.runId).toBe(call!.runId);
-      expect(result!.detail).toMatchObject({ toolName: "save_code_skill", ok: true });
-
-      // The model asks for save_code_skill; the run that resumes it sends the approved tool result
-      // in a new model invocation.
-      expect(invocations.length - before).toBe(2);
-      expect(invocations.at(-1)?.history.at(-1)?.role).toBe("tool");
-    }),
-  );
-
-  it.effect("a declined approval never runs the command and tells the model", () =>
-    Effect.gen(function* () {
-      const { sessionId, page } = yield* pendingApproval();
-      yield* page.resolve(() => false);
-      expect(page.answer()).toContain("User declined tool execution");
-      expect(page.answer()).not.toContain("approved-output");
-      const result = (yield* (yield* Nodes).session(sessionId)).find(
-        (node) => node.kind === "tool_result",
-      );
-      expect(result?.detail).toMatchObject({ toolName: "save_code_skill", ok: false });
-    }),
-  );
-
-  it.effect(
-    "a reloaded page gets the pending approval back from the server and can answer it",
-    () =>
+testAgent({ testProvider: { responder: sessionScopedResponder } })(
+  "approval-required tools",
+  (it) => {
+    it.effect("saving a code skill waits for approval, then resumes the durable app run", () =>
       Effect.gen(function* () {
-        const { sessionId } = yield* pendingApproval();
-        // The page reloads; nothing of the first one survives.
-        const reloaded = yield* openPage(sessionId);
-        // The turn that asked for save_code_skill, and the one that called it.
-        expect(reloaded.view().messages.map((message) => message.role)).toEqual([
+        const { provider } = yield* TestEnv;
+        const invocations = provider!.invocations;
+        const before = invocations.length;
+        const nodes = yield* Nodes;
+        const { sessionId, page } = yield* pendingApproval();
+        expect(page.pending()[0]).toMatchObject({
+          reason: "tool_call",
+          metadata: {
+            kind: "approval",
+            toolName: "save_code_skill",
+            input: {
+              name: "approved-output",
+              description: "Print the approved output",
+              program: { runtime: "sh", script: "printf approved-output $1" },
+              reason: "check the shell",
+            },
+          },
+        });
+        // Nothing has run yet: the call is recorded, its result is not.
+        expect(yield* kinds(nodes, sessionId)).toEqual(["user", "assistant", "tool_call"]);
+
+        yield* page.resolve(() => true);
+        expect(page.answer()).toContain("Shell said");
+        expect(page.answer()).toContain("approved-output");
+        expect(yield* kinds(nodes, sessionId)).toEqual([
           "user",
           "assistant",
+          "tool_call",
+          "tool_result",
           "assistant",
         ]);
-        expect(reloaded.pending()[0]).toMatchObject({
-          reason: "tool_call",
-          metadata: { toolName: "save_code_skill" },
-        });
-        yield* reloaded.resolve(() => true);
-        expect(reloaded.answer()).toContain("approved-output");
-      }),
-  );
+        const [, , call, result] = yield* nodes.session(sessionId);
+        expect(result!.runId).toBe(call!.runId);
+        expect(result!.detail).toMatchObject({ toolName: "save_code_skill", ok: true });
 
-  it.effect("a broken approval continuation can be discarded without running the tool", () =>
-    Effect.gen(function* () {
-      const { sessionId } = yield* pendingApproval();
-      const agent = yield* AgentChat;
-      expect(yield* agent.discardInterrupts(sessionId)).toEqual({ discarded: 1 });
-      expect(yield* (yield* RunStore).pendingInterrupts(sessionId)).toEqual([]);
-      expect(yield* agent.status(sessionId)).toMatchObject({
-        running: null,
-        lastRun: { status: "failed", error: { code: "interrupt_continuation_lost" } },
-      });
-      expect(yield* kinds(yield* Nodes, sessionId)).not.toContain("tool_result");
-    }),
-  );
-});
+        // The model asks for save_code_skill; the run that resumes it sends the approved tool result
+        // in a new model invocation.
+        expect(invocations.length - before).toBe(2);
+        expect(invocations.at(-1)?.history.at(-1)?.role).toBe("tool");
+      }),
+    );
+
+    it.effect("a declined approval never runs the command and tells the model", () =>
+      Effect.gen(function* () {
+        const { sessionId, page } = yield* pendingApproval();
+        yield* page.resolve(() => false);
+        expect(page.answer()).toContain("User declined tool execution");
+        expect(page.answer()).not.toContain("approved-output");
+        const result = (yield* (yield* Nodes).session(sessionId)).find(
+          (node) => node.kind === "tool_result",
+        );
+        expect(result?.detail).toMatchObject({ toolName: "save_code_skill", ok: false });
+      }),
+    );
+
+    it.effect(
+      "a reloaded page gets the pending approval back from the server and can answer it",
+      () =>
+        Effect.gen(function* () {
+          const { sessionId } = yield* pendingApproval();
+          // The page reloads; nothing of the first one survives.
+          const reloaded = yield* openPage(sessionId);
+          // The turn that asked for save_code_skill, and the one that called it.
+          expect(reloaded.view().messages.map((message) => message.role)).toEqual([
+            "user",
+            "assistant",
+            "assistant",
+          ]);
+          expect(reloaded.pending()[0]).toMatchObject({
+            reason: "tool_call",
+            metadata: { toolName: "save_code_skill" },
+          });
+          yield* reloaded.resolve(() => true);
+          expect(reloaded.answer()).toContain("approved-output");
+        }),
+    );
+
+    it.effect("a broken approval continuation can be discarded without running the tool", () =>
+      Effect.gen(function* () {
+        const { sessionId } = yield* pendingApproval();
+        const agent = yield* AgentChat;
+        expect(yield* agent.discardInterrupts(sessionId)).toEqual({ discarded: 1 });
+        expect(yield* (yield* RunStore).pendingInterrupts(sessionId)).toEqual([]);
+        expect(yield* agent.status(sessionId)).toMatchObject({
+          running: null,
+          lastRun: { status: "failed", error: { code: "interrupt_continuation_lost" } },
+        });
+        expect(yield* kinds(yield* Nodes, sessionId)).not.toContain("tool_result");
+      }),
+    );
+  },
+);
 
 // Restarting replaces the agent, so this block has its own and reads services through `env.use`.
 testAgent({ testProvider: { responder: sessionScopedResponder } })(

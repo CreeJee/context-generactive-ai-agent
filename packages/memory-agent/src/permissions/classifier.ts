@@ -225,7 +225,7 @@ const make = Effect.gen(function* () {
   };
 });
 
-/** The `auto` permission mode's reviewer: one short model call per gated tool call. */
+/** The `auto` permission mode's reviewer: one short model call per approval-required tool call. */
 export class PermissionClassifier extends Context.Service<
   PermissionClassifier,
   Effect.Success<typeof make>

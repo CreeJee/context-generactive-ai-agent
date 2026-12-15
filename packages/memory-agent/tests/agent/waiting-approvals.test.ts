@@ -72,31 +72,33 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })(
 testAgent({ testProvider: { responder: heldDefaultTurn } })(
   "a project's waiting tool approvals: relayed from delegated work",
   (it) => {
-    it.effect("a subagent's gated call is listed under the conversation that started it", () =>
-      Effect.gen(function* () {
-        yield* selectTestModel();
-        const { project, sessionId } = yield* freshProject("ask");
-        const chat = yield* AgentChat;
-        const delegated = yield* Effect.forkChild(
-          delegate(sessionId, 'call run_subagent {"task":"shell: printf child-approved $1"}'),
-        );
-        yield* until(
-          Effect.map(chat.waitingApprovals(project.id), (waiting) => waiting.length === 1),
-          "the child's approval",
-        );
-        const [waiting] = yield* chat.waitingApprovals(project.id);
-        expect(waiting).toMatchObject({
-          _tag: "Relayed",
-          sessionId,
-          approval: { toolName: "save_code_skill", askedBy: "every_call" },
-        });
-        const [request] = yield* chat.approvals(sessionId);
-        expect(waiting).toMatchObject({ approval: { id: request!.id } });
+    it.effect(
+      "a subagent's approval-required call is listed under the conversation that started it",
+      () =>
+        Effect.gen(function* () {
+          yield* selectTestModel();
+          const { project, sessionId } = yield* freshProject("ask");
+          const chat = yield* AgentChat;
+          const delegated = yield* Effect.forkChild(
+            delegate(sessionId, 'call run_subagent {"task":"shell: printf child-approved $1"}'),
+          );
+          yield* until(
+            Effect.map(chat.waitingApprovals(project.id), (waiting) => waiting.length === 1),
+            "the child's approval",
+          );
+          const [waiting] = yield* chat.waitingApprovals(project.id);
+          expect(waiting).toMatchObject({
+            _tag: "Relayed",
+            sessionId,
+            approval: { toolName: "save_code_skill", askedBy: "every_call" },
+          });
+          const [request] = yield* chat.approvals(sessionId);
+          expect(waiting).toMatchObject({ approval: { id: request!.id } });
 
-        yield* chat.answerApproval(sessionId, request!.id, true);
-        expect(yield* Fiber.join(delegated)).toContain("scriptSha256");
-        expect(yield* chat.waitingApprovals(project.id)).toEqual([]);
-      }),
+          yield* chat.answerApproval(sessionId, request!.id, true);
+          expect(yield* Fiber.join(delegated)).toContain("scriptSha256");
+          expect(yield* chat.waitingApprovals(project.id)).toEqual([]);
+        }),
     );
   },
 );

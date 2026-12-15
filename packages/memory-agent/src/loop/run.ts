@@ -155,7 +155,7 @@ export interface RunHook<R = never> {
     request: StepRequest,
   ) => Effect.Effect<StepRequest, RunFailed, R>;
   /**
-   * Refuses a planned call before any approval prompt or permission gate asks the user: its
+   * Refuses a planned call before any approval prompt or permission review asks the user: its
    * failure, or none to continue.
    */
   readonly refuse?: (
@@ -163,8 +163,8 @@ export interface RunHook<R = never> {
     planned: PlannedCall,
   ) => Effect.Effect<Option.Option<ToolFailed>, RunFailed, R>;
   /**
-   * A gate for a planned call after static tool approval: its decision, or none to let the next
-   * gate decide. A call that every gate lets through runs.
+   * An admission check for a planned call after static tool approval: its decision, or none to let
+   * the next hook decide. A call that every hook lets through runs.
    */
   readonly admit?: (
     scope: RunScope,
@@ -278,7 +278,7 @@ interface ReviewAnswer {
 }
 
 /**
- * Each permission review the resume answers, by the call it is for. The gate keeps the user's
+ * Each permission review the resume answers, by the call it is for. The review keeps the user's
  * answer under the arguments text it asked about, so the call runs only with exactly that text.
  */
 const reviewsOf = (resumed: ReadonlyArray<Resumed>) =>
@@ -717,7 +717,7 @@ const runAccepted = Effect.fnUntraced(function* <R>(
     };
   };
 
-  /** Whether the call runs, in the order TanStack decided it, then the hooks' gates. */
+  /** Whether the call runs, in the order TanStack decided it, then the hooks' checks. */
   const admission = (offered: OfferedCall) => {
     const { call, written, sent } = offered;
     const approval = HashMap.get(approvals, call.id);
@@ -744,7 +744,7 @@ const runAccepted = Effect.fnUntraced(function* <R>(
       const prepared = yield* prepareRepaired(tool)(call.params).pipe(
         Effect.catch((error) => refused("invalid_input", invalidInput(tool, offered, error))),
       );
-      // The call as the approval and the gates see it, and as it runs.
+      // The call as the approval and the hooks see it, and as it runs.
       const planned = yield* Option.match(Option.fromNullishOr(tool.plan), {
         onNone: () => Effect.succeed({ call, written, requiresApproval: true, run: prepared }),
         onSome: (plan) =>
@@ -753,7 +753,7 @@ const runAccepted = Effect.fnUntraced(function* <R>(
             CallPlan.$match({
               AsGiven: () =>
                 Effect.succeed({ call, written, requiresApproval: true, run: prepared }),
-              Ungated: ({ params }) =>
+              WithoutApproval: ({ params }) =>
                 Effect.map(prepareRepaired(tool)(params), (run) => ({
                   call: { ...call, params },
                   written,
@@ -866,7 +866,7 @@ const runAccepted = Effect.fnUntraced(function* <R>(
 
   /**
    * A resume run first gives an answer to each call of the last assistant message that has none:
-   * the user's answers decide those that waited, and the gates see them again.
+   * the user's answers decide those that waited, and the hooks see them again.
    */
   const resumeStep = Effect.fnUntraced(
     function* (current: ReadonlyArray<StoredMessage>) {

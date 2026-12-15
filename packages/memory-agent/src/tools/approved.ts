@@ -33,7 +33,7 @@ import {
   deleteTextFileEffect,
   replaceTextFileEffect,
 } from "../files/text.ts";
-import { userAnswersEveryCall } from "../projects/contracts.ts";
+import { userAnswersEveryCall, type PermissionMode } from "../projects/contracts.ts";
 import type { Project } from "../projects/projects.ts";
 import { homeDirectory, temporaryDirectory } from "../runtime/host-system.ts";
 import { gitStateChange, looksOnlyOn, pathsLeaving } from "../shell/read-only.ts";
@@ -117,6 +117,11 @@ const ShellResult = Schema.Struct({
   stderrTruncated: Schema.Boolean,
 });
 
+const defaultApprovalMode = (mode: PermissionMode): "prompt" | "reviewed" => {
+  if (userAnswersEveryCall(mode)) return "prompt";
+  return "reviewed";
+};
+
 const make = Effect.gen(function* () {
   const storage = yield* StorageRoot;
   const files = yield* FileTools;
@@ -137,10 +142,10 @@ const make = Effect.gen(function* () {
       projectPathOf(project, params.path).pipe(
         Effect.map(
           Option.match({
-            onSome: (below) =>
-              project.permissionMode === "supervised"
-                ? CallPlan.AsGiven<P>()
-                : CallPlan.Ungated({ params: { ...params, path: below } }),
+            onSome: (below) => {
+              if (project.permissionMode === "supervised") return CallPlan.AsGiven<P>();
+              return CallPlan.WithoutApproval({ params: { ...params, path: below } });
+            },
             onNone: () => CallPlan.AsGiven<P>(),
           }),
         ),
@@ -430,8 +435,8 @@ const make = Effect.gen(function* () {
 
   return {
     /**
-     * The approval-gated tools. With `static` approval (`ask` mode) the gated tools carry
-     * `needsApproval`, which the loop asks the user about; with `gate` (`auto`/`full` modes,
+     * The tools that require approval. With `prompt` approval (`ask` mode) they carry
+     * `needsApproval`, which the loop asks the user about; with `reviewed` (`auto`/`full` modes,
      * subagents) the loop's review decides each call, or full mode lets it proceed. Permission mode
      * never lifts path, credential or `.git` rules. They run on the loop's fiber, so their spans
      * join the run's trace.
@@ -439,23 +444,21 @@ const make = Effect.gen(function* () {
     toolsFor: (
       project: Fenced<Project>,
       _sessionId: string,
-      approval: "static" | "gate" = userAnswersEveryCall(project.permissionMode)
-        ? "static"
-        : "gate",
+      approval: "prompt" | "reviewed" = defaultApprovalMode(project.permissionMode),
       binding?: BackgroundBinding,
     ) => {
       const calls = callsFor(project, _sessionId, binding);
-      const needsApproval = approval === "static";
+      const needsApproval = approval === "prompt";
       return [
         runTool({
           ...runCommandSpec,
           needsApproval,
-          plan: (input) =>
-            Effect.succeed(
-              runsUnasked(project, input.script)
-                ? CallPlan.Ungated({ params: input })
-                : CallPlan.AsGiven<typeof input>(),
-            ),
+          plan: (input) => {
+            if (runsUnasked(project, input.script)) {
+              return Effect.succeed(CallPlan.WithoutApproval({ params: input }));
+            }
+            return Effect.succeed(CallPlan.AsGiven<typeof input>());
+          },
           handler: (input, call) => calls.runCommand(input, call.toolCallId),
         }),
         runTool({
@@ -477,7 +480,7 @@ const make = Effect.gen(function* () {
   };
 });
 
-/** Code skills and outside writes: saving a skill and every outside write is approval-gated. */
+/** Code skills and outside writes: saving a skill and every outside write requires approval. */
 export class ApprovedTools extends Context.Service<ApprovedTools, Effect.Success<typeof make>>()(
   "memory-agent/tools/approved/ApprovedTools",
 ) {

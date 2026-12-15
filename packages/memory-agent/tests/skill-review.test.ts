@@ -74,7 +74,7 @@ testAgent({ testProvider: {} })("skill review", (it) => {
         const tools = (yield* ApprovedTools).toolsFor(
           { ...project, permissionMode: "full" },
           sessionId,
-          "gate",
+          "reviewed",
         );
         yield* callTool(tools, "save_code_skill", {
           name: "promote-me",
@@ -201,7 +201,7 @@ testAgent({ testProvider: {} })("skill review", (it) => {
       const tools = (yield* ApprovedTools).toolsFor(
         { ...project, permissionMode: "full" },
         sessionId,
-        "gate",
+        "reviewed",
       );
       yield* callTool(tools, "save_code_skill", {
         name: "promote-me-mine",

@@ -709,9 +709,9 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * Retires the approvals a page can still show after their continuation was lost. The gated tool
-   * never runs: the interrupts are cancelled and their run fails, so the thread can take a new turn.
-   * Gives how many interrupts it cancelled.
+   * Retires the approvals a page can still show after their continuation was lost. The
+   * approval-required tool never runs: the interrupts are cancelled and their run fails, so the
+   * thread can take a new turn. Gives how many interrupts it cancelled.
    */
   const discardPendingInterrupts = Effect.fn("RunStore.discardPendingInterrupts")(function* (
     threadId: string,

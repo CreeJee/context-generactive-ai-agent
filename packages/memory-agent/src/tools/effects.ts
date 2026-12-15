@@ -70,7 +70,7 @@ export const builtinToolEffects = {
  * Whether a built-in's call can change files in the project's work folder, which a point to go back
  * to is taken before (`checkpoints/work-checkpoints.ts`). Every built-in has a row, so a new tool
  * cannot be left out. `changes_when_approval_required` is a tool whose plan exempts harmless calls
- * from approval (`CallPlan.Ungated`): only its other calls change files. A tool that runs an agent or a program
+ * from approval (`CallPlan.WithoutApproval`): only its other calls change files. A tool that runs an agent or a program
  * counts as changing, for what that may call.
  */
 export const builtinToolWorkFolder = {
@@ -91,7 +91,7 @@ export const builtinToolWorkFolder = {
   delete_outside_file: "changes",
   save_code_skill: "changes",
   run_skill: "changes",
-  // A script that only looks is planned without approval (`CallPlan.Ungated`); any other script may write.
+  // A script that only looks is planned without approval (`CallPlan.WithoutApproval`); any other script may write.
   run_command: "changes_when_approval_required",
   find_skill: "keeps",
   read_skill: "keeps",

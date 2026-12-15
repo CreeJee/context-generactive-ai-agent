@@ -3,26 +3,29 @@ import { SecureRandom } from "effect/crypto";
 import { expect } from "vite-plus/test";
 import type { RunHook } from "../../src/loop/run.ts";
 import { PermissionClassifier } from "../../src/permissions/classifier.ts";
-import { makePermissionGateHook, type GateBinding } from "../../src/permissions/gate.ts";
+import {
+  createPermissionApprovalHook,
+  type PermissionApprovalBinding,
+} from "../../src/permissions/approval.ts";
 import { PermissionReviews } from "../../src/permissions/reviews.ts";
 import { runTool, type RunTool } from "../../src/tools/run-tool.ts";
 import { scriptedRun } from "../support/loop-run.ts";
 import { TestEnv, freshSession, testAgent } from "../support/test-env.ts";
 
-/** Who decides a gated call: the classifier in `auto` mode, the user in `ask` mode. */
+/** Who decides an approval-required call: the classifier in `auto` mode, the user in `ask` mode. */
 const binding = Effect.fnUntraced(function* (
   sessionId: string,
   tool: string,
-  decider: GateBinding["decider"],
+  decider: PermissionApprovalBinding["decider"],
 ) {
   const { project } = yield* TestEnv;
   return {
     project,
     sessionId,
     selection: { provider: "openai", model: "scripted-1", reasoningEffort: "none" },
-    gated: HashSet.fromIterable([tool]),
+    approvalTools: HashSet.fromIterable([tool]),
     decider,
-  } satisfies GateBinding;
+  } satisfies PermissionApprovalBinding;
 });
 
 /** A classifier that records what it saw and decides by the call's arguments. */
@@ -44,7 +47,7 @@ const countedTool = Effect.fnUntraced(function* (name: string) {
   const runs = yield* Ref.make(0);
   const tool = runTool({
     name,
-    description: "permission gate fixture",
+    description: "permission approval hook fixture",
     parameters: Schema.Struct({}),
     handler: () =>
       Effect.as(
@@ -55,9 +58,9 @@ const countedTool = Effect.fnUntraced(function* (name: string) {
   return { tool, runs: Ref.get(runs) };
 });
 
-/** One model turn that calls `tool` with `id` and `argumentsJson`, through the gate. */
-const gatedRun = Effect.fnUntraced(function* (
-  gate: RunHook<SecureRandom.SecureRandom>,
+/** One model turn that calls `tool` with `id` and `argumentsJson`, through the approval hook. */
+const reviewedRun = Effect.fnUntraced(function* (
+  approvalHook: RunHook<SecureRandom.SecureRandom>,
   tool: RunTool,
   id: string,
   argumentsJson: string,
@@ -71,19 +74,19 @@ const gatedRun = Effect.fnUntraced(function* (
     runId,
     conversation: [{ role: "user", content: "go" }],
     tools: [tool],
-    hooks: [gate],
+    hooks: [approvalHook],
   });
 });
 
-testAgent()("permission gate", (it) => {
-  it.effect("each run's gate uses its own classifier and session binding", () =>
+testAgent()("permission approval hook", (it) => {
+  it.effect("each run's approval hook uses its own classifier and session binding", () =>
     Effect.gen(function* () {
       const session = yield* freshSession;
       const nextSession = yield* freshSession;
       const reviews = yield* PermissionReviews;
       const { tool, runs } = yield* countedTool("owner_tool");
       const classified: string[] = [];
-      const allowed = yield* makePermissionGateHook(
+      const allowed = yield* createPermissionApprovalHook(
         yield* binding(session, "owner_tool", "classifier"),
       ).pipe(
         Effect.provideService(
@@ -91,7 +94,7 @@ testAgent()("permission gate", (it) => {
           classifier(classified, () => ({ decision: "allow", reason: "old run allowed" })),
         ),
       );
-      const blocked = yield* makePermissionGateHook(
+      const blocked = yield* createPermissionApprovalHook(
         yield* binding(nextSession, "owner_tool", "classifier"),
       ).pipe(
         Effect.provideService(
@@ -100,12 +103,12 @@ testAgent()("permission gate", (it) => {
         ),
       );
 
-      yield* gatedRun(allowed, tool, "same-call-id", "{}");
+      yield* reviewedRun(allowed, tool, "same-call-id", "{}");
       expect(yield* runs).toBe(1);
       expect(yield* reviews.latest(session, "same-call-id")).toMatchObject({ decision: "allow" });
       expect(yield* reviews.latest(nextSession, "same-call-id")).toBeNull();
 
-      yield* gatedRun(blocked, tool, "same-call-id", "{}");
+      yield* reviewedRun(blocked, tool, "same-call-id", "{}");
       expect(yield* runs).toBe(1);
       expect(classified).toEqual([`${session}:{}`, `${nextSession}:{}`]);
       expect(yield* reviews.latest(nextSession, "same-call-id")).toMatchObject({
@@ -126,18 +129,20 @@ testAgent()("permission gate", (it) => {
       const { tool, runs } = yield* countedTool("owner_tool");
       const classified: string[] = [];
       const run = Effect.fnUntraced(function* (argumentsJson: string) {
-        const gate = yield* makePermissionGateHook(
+        const approvalHook = yield* createPermissionApprovalHook(
           yield* binding(session, "owner_tool", "classifier"),
         ).pipe(
           Effect.provideService(
             PermissionClassifier,
-            classifier(classified, (request) => ({
-              decision: request.argumentsJson.includes("dangerous") ? "block" : "allow",
-              reason: "fixture exact input decision",
-            })),
+            classifier(classified, (request) => {
+              if (request.argumentsJson.includes("dangerous")) {
+                return { decision: "block", reason: "fixture exact input decision" };
+              }
+              return { decision: "allow", reason: "fixture exact input decision" };
+            }),
           ),
         );
-        yield* gatedRun(gate, tool, "repeat-id", argumentsJson);
+        yield* reviewedRun(approvalHook, tool, "repeat-id", argumentsJson);
       });
       yield* run('{"action":"read"}');
       expect(yield* runs).toBe(1);
@@ -167,9 +172,11 @@ testAgent()("permission gate", (it) => {
         decidedBy: "user",
         reason: "fixture original tool approval",
       });
-      const gate = yield* makePermissionGateHook(yield* binding(session, "new_tool", "user"));
+      const approvalHook = yield* createPermissionApprovalHook(
+        yield* binding(session, "new_tool", "user"),
+      );
       const { tool, runs } = yield* countedTool("new_tool");
-      yield* gatedRun(gate, tool, "reused-id", "{}");
+      yield* reviewedRun(approvalHook, tool, "reused-id", "{}");
       expect(yield* runs).toBe(0);
       expect(yield* reviews.latest(session, "reused-id")).toEqual(original);
     }),
@@ -192,8 +199,10 @@ testAgent()("permission gate", (it) => {
         });
         const { tool, runs } = yield* countedTool("owner_tool");
         const run = Effect.fnUntraced(function* (argumentsJson: string) {
-          const gate = yield* makePermissionGateHook(yield* binding(session, "owner_tool", "user"));
-          yield* gatedRun(gate, tool, "approved-id", argumentsJson);
+          const approvalHook = yield* createPermissionApprovalHook(
+            yield* binding(session, "owner_tool", "user"),
+          );
+          yield* reviewedRun(approvalHook, tool, "approved-id", argumentsJson);
         });
         yield* run(original.input);
         expect(yield* runs).toBe(1);

@@ -95,7 +95,7 @@ const copyTools = Effect.fnUntraced(function* (root: string, mark: Pick<ToolFenc
       },
     },
     session.id,
-    "gate",
+    "reviewed",
   );
 });
 
@@ -113,7 +113,7 @@ testAgent()("code skills", (it) => {
       Effect.gen(function* () {
         const { project, session } = yield* TestEnv;
         const approved = yield* ApprovedTools;
-        const tools = approved.toolsFor(project, session.id, "gate");
+        const tools = approved.toolsFor(project, session.id, "reviewed");
         yield* callTool(tools, "save_code_skill", {
           name: "echo-args",
           description: "Print the arguments",
@@ -126,7 +126,7 @@ testAgent()("code skills", (it) => {
           }),
         ).toMatchObject({ status: "succeeded", stdout: "a b|$(whoami)|it's|" });
         // A saved skill is a candidate of the conversation that saved it until a review promotes it.
-        const other = approved.toolsFor(project, yield* freshSession, "gate");
+        const other = approved.toolsFor(project, yield* freshSession, "reviewed");
         expect(
           yield* Effect.flip(callTool(other, "run_skill", { name: "echo-args" })),
         ).toMatchObject({ message: expect.stringContaining("not_found") });
@@ -145,7 +145,11 @@ testAgent()("code skills", (it) => {
           yield* Effect.flip(callTool(tools, "run_skill", { name: "hand-written" })),
         ).toMatchObject({ message: expect.stringContaining("not_approved") });
 
-        const full = approved.toolsFor({ ...project, permissionMode: "full" }, session.id, "gate");
+        const full = approved.toolsFor(
+          { ...project, permissionMode: "full" },
+          session.id,
+          "reviewed",
+        );
         expect(yield* callTool(full, "run_skill", { name: "hand-written" })).toMatchObject({
           stdout: "written",
         });
@@ -155,7 +159,7 @@ testAgent()("code skills", (it) => {
   it.effect("run_skill runs ts skills over the run's tools, and sh skills; a program cannot", () =>
     Effect.gen(function* () {
       const { project, session } = yield* TestEnv;
-      const tools = (yield* ApprovedTools).toolsFor(project, session.id, "gate");
+      const tools = (yield* ApprovedTools).toolsFor(project, session.id, "reviewed");
       const [, run] = tools;
       const echo = runTool({
         name: "echo_text",
@@ -207,7 +211,7 @@ testAgent()("code skills", (it) => {
   it.effect("a program that names the project folder by absolute path is saved as written", () =>
     Effect.gen(function* () {
       const { project, session } = yield* TestEnv;
-      const tools = (yield* ApprovedTools).toolsFor(project, session.id, "gate");
+      const tools = (yield* ApprovedTools).toolsFor(project, session.id, "reviewed");
       const script = `cd ${project.root} && pnpm test`;
       expect(
         yield* callTool(tools, "save_code_skill", {
@@ -236,7 +240,7 @@ testAgent()("code skills", (it) => {
             toolFence: { deniedRoots: [project.root], userRoot: project.root },
           },
           session.id,
-          "gate",
+          "reviewed",
         );
         const saveTool = tools.find(({ tool }) => tool.name === "save_code_skill");
         const params = {
@@ -287,7 +291,7 @@ testAgent()("code skills", (it) => {
             toolFence: { deniedRoots: [project.root], userRoot: project.root },
           },
           session.id,
-          "gate",
+          "reviewed",
         );
         const result = yield* callTool(tools, "run_skill", {
           name: "old-cd",
@@ -333,7 +337,7 @@ testAgent()("code skills", (it) => {
             toolFence: { deniedRoots: [project.root], userRoot: project.root, boardRun: true },
           },
           session.id,
-          "gate",
+          "reviewed",
         );
         const result = yield* callTool(tools, "run_skill", { name: "keys" });
         expect(result).toMatchObject({
@@ -351,7 +355,7 @@ testAgent()("code skills", (it) => {
       Effect.gen(function* () {
         const { project, session } = yield* TestEnv;
         const approved = yield* ApprovedTools;
-        const tools = approved.toolsFor(project, session.id, "gate");
+        const tools = approved.toolsFor(project, session.id, "reviewed");
         const save = (name: string, script: string) =>
           callTool(tools, "save_code_skill", {
             name,
@@ -367,7 +371,11 @@ testAgent()("code skills", (it) => {
           name: "run-sh",
           script: 'sh "$1"\n',
         });
-        const full = approved.toolsFor({ ...project, permissionMode: "full" }, session.id, "gate");
+        const full = approved.toolsFor(
+          { ...project, permissionMode: "full" },
+          session.id,
+          "reviewed",
+        );
         yield* Effect.forEach([tools, full], (each) =>
           Effect.map(Effect.flip(callTool(each, "run_skill", { name: "run-sh" })), (refused) =>
             expect(refused).toMatchObject({ message: expect.stringContaining("runs_arguments") }),
@@ -385,7 +393,7 @@ testAgent()("code skills", (it) => {
   it.effect("a script that only looks is not saved: run_command runs it without asking", () =>
     Effect.gen(function* () {
       const { project, session } = yield* TestEnv;
-      const tools = (yield* ApprovedTools).toolsFor(project, session.id, "gate");
+      const tools = (yield* ApprovedTools).toolsFor(project, session.id, "reviewed");
       expect(
         yield* Effect.flip(
           callTool(tools, "save_code_skill", {
@@ -401,7 +409,7 @@ testAgent()("code skills", (it) => {
   it.effect("a script approved with a host line as its first line runs as it is", () =>
     Effect.gen(function* () {
       const { project, session } = yield* TestEnv;
-      const tools = (yield* ApprovedTools).toolsFor(project, session.id, "gate");
+      const tools = (yield* ApprovedTools).toolsFor(project, session.id, "reviewed");
       yield* approvedFolderSkill({
         root: project.root,
         projectId: project.id,

@@ -99,8 +99,8 @@ const refusalFor = (call: Pick<WorkflowToolCall, "name" | "params">) =>
   );
 
 /**
- * Decides whether a tool call in the conversation's current `phase` is refused before any gate
- * reviews it or asks the user: while shaping, refuses each call that can change the work folder
+ * Decides whether a tool call in the conversation's current `phase` is refused before any approval
+ * hook reviews it or asks the user: while shaping, refuses each call that can change the work folder
  * (`changesWorkFolder`); while the board is running, refuses direct project file edits
  * (`changesProjectFile`). Reads `phase` only for calls that can change the work folder.
  */
@@ -133,7 +133,7 @@ export const refuseWorkflowToolCall: {
 );
 
 /**
- * Attaches {@link refuseWorkflowToolCall} to a run as a `RunHook` before approval and gates.
+ * Attaches {@link refuseWorkflowToolCall} to a run as a `RunHook` before approval prompts and hooks.
  * The tools stay offered so a phase change does not invalidate the prompt cache, and the phase is
  * read at the call because a run that starts a Goal enters shaping partway through.
  */

@@ -6,7 +6,7 @@ import { callTool } from "./support/run-tools.ts";
 import { TestEnv, testAgent } from "./support/test-env.ts";
 
 testAgent()("run_command", (it) => {
-  it.effect("only a script that looks runs without the approval and the gates", () =>
+  it.effect("only a script that looks runs without approval prompts and review hooks", () =>
     Effect.gen(function* () {
       const { project, session } = yield* TestEnv;
       const approved = yield* ApprovedTools;
@@ -18,7 +18,7 @@ testAgent()("run_command", (it) => {
       expect(command.tool.needsApproval).toBe(true);
       const plan = yield* Effect.fromNullishOr(command.plan);
       const looking = { script: "git status --short" };
-      expect(yield* plan(looking)).toEqual(CallPlan.Ungated({ params: looking }));
+      expect(yield* plan(looking)).toEqual(CallPlan.WithoutApproval({ params: looking }));
       expect(yield* plan({ script: "pnpm test" })).toEqual(CallPlan.AsGiven());
       expect(runsUnasked(project, looking.script)).toBe(process.platform !== "win32");
     }),
@@ -29,7 +29,7 @@ testAgent()("run_command", (it) => {
       const { project, session } = yield* TestEnv;
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const tools = (yield* ApprovedTools).toolsFor(project, session.id, "gate");
+      const tools = (yield* ApprovedTools).toolsFor(project, session.id, "reviewed");
       yield* fs.writeFileString(path.join(project.root, "package.json"), '{"name":"ok"}\n');
       expect(
         yield* callTool(tools, "run_command", { script: "cat package.json | grep name" }),
@@ -42,7 +42,7 @@ testAgent()("run_command", (it) => {
       const { project, session } = yield* TestEnv;
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const tools = (yield* ApprovedTools).toolsFor(project, session.id, "gate");
+      const tools = (yield* ApprovedTools).toolsFor(project, session.id, "reviewed");
       yield* fs.writeFileString(path.join(project.root, "notes.txt"), "four\n");
       expect(
         yield* callTool(tools, "run_command", {
@@ -63,7 +63,7 @@ testAgent()("run_command", (it) => {
       const { project, session } = yield* TestEnv;
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const tools = (yield* ApprovedTools).toolsFor(project, session.id, "gate");
+      const tools = (yield* ApprovedTools).toolsFor(project, session.id, "reviewed");
       expect(
         yield* callTool(tools, "run_command", { script: "printf made > made.txt && printf done" }),
       ).toMatchObject({ status: "succeeded", stdout: "done" });

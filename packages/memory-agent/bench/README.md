@@ -11,7 +11,7 @@
 - `listAll` / `searchAll` / `readAll` (모듈 내부) — `nextOffset`·`nextCursor`·`nextStartLine`을 따라 마지막 페이지까지 도구를 다시 부른다. `readAll`은 2000줄 단위로 읽고 페이지가 10개 미만이면 throw한다
 - `Page` (모듈 내부 Schema.Struct) — 도구 응답에서 페이지 정보(`snapshot`, `nextOffset`, `nextCursor`, `nextStartLine`)만 디코드하는 스키마
 - `Call<E>` (모듈 내부 타입) — 모델처럼 JsonValue 입력으로 도구를 부르는 `(input: JsonValue) => Effect.Effect<JsonValue, E>`
-- 의존 심볼: `memoryAgentLayer`, `Projects.add`, `FileTools.toolsFor`, `ApprovedTools.toolsFor(project, "gate")`, `callTool`(`tests/support/run-tools.ts`), `fakeEmbedderLayer`, `SecretStore.memory`, `isTruthy`, `optionalProperty`
+- 의존 심볼: `memoryAgentLayer`, `Projects.add`, `FileTools.toolsFor`, `ApprovedTools.toolsFor(project, sessionId, "reviewed")`, `callTool`(`tests/support/run-tools.ts`), `fakeEmbedderLayer`, `SecretStore.memory`, `isTruthy`, `optionalProperty`
 
 ## Invariants
 

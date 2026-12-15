@@ -130,7 +130,7 @@ const tools = await runNative(
       callTool(list, name, input);
     const plainFiles = files.toolsFor(plain);
     const gitFiles = files.toolsFor(git);
-    const skills = approved.toolsFor(plain, "gate");
+    const skills = approved.toolsFor(plain, "bench-session", "reviewed");
     yield* callTool(skills, "save_code_skill", {
       name: "print-ok",
       description: "Print ok",

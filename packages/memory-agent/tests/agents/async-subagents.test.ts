@@ -527,7 +527,7 @@ testAgent({ testProvider })("asynchronous subagents", (it) => {
             selection: { provider: "openai", model: "fast-1", reasoningEffort: "low" },
             tools: [],
             systemPrompts: [],
-            gated: HashSet.empty(),
+            approvalTools: HashSet.empty(),
           },
           { agent: "card-a-g1", message: "nap board child", instructions: "" },
           (handle) => Deferred.succeed(boardHandle, handle.taskId),

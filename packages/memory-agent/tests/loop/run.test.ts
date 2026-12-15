@@ -109,13 +109,15 @@ const harness = Effect.fnUntraced(function* (
         parameters: Path,
         needsApproval: true,
         plan: ({ path }) =>
-          Effect.map(Ref.get(home), (folder) =>
-            path.startsWith("project/")
-              ? CallPlan.Ungated({ params: { path: path.slice("project/".length) } })
-              : path.startsWith("~/")
-                ? CallPlan.Rewritten({ params: { path: `${folder}/${path.slice(2)}` } })
-                : CallPlan.AsGiven(),
-          ),
+          Effect.map(Ref.get(home), (folder) => {
+            if (path.startsWith("project/")) {
+              return CallPlan.WithoutApproval({ params: { path: path.slice("project/".length) } });
+            }
+            if (path.startsWith("~/")) {
+              return CallPlan.Rewritten({ params: { path: `${folder}/${path.slice(2)}` } });
+            }
+            return CallPlan.AsGiven();
+          }),
         handler: (params) =>
           Ref.get(held).pipe(Effect.flatten, Effect.andThen(record("write")(params))),
       }),
@@ -220,47 +222,54 @@ describe("run loop", () => {
     ),
   );
 
-  it.effect("runs a call its plan ungates without asking, and asks about a rewritten one", () =>
-    withRows(
-      Effect.gen(function* () {
-        const store = yield* RunStore;
-        const admitted = yield* Ref.make<ReadonlyArray<string>>([]);
-        const gate: RunHook = {
-          admit: (_scope, { call, written, requiresApproval }) =>
-            Effect.as(
-              Ref.update(admitted, (all) => [...all, `${call.id} ${written} ${requiresApproval}`]),
-              Option.none(),
-            ),
-        };
-        const { run, ran } = yield* harness(
-          {
-            toolCalls: [
-              { id: "w1", name: "write_file", arguments: '{"path":"project/a"}' },
-              { id: "w2", name: "write_file", arguments: '{"path":"~/b"}' },
+  it.effect(
+    "runs a call its plan marks without approval without asking, and asks about a rewritten one",
+    () =>
+      withRows(
+        Effect.gen(function* () {
+          const store = yield* RunStore;
+          const admitted = yield* Ref.make<ReadonlyArray<string>>([]);
+          const recordHook: RunHook = {
+            admit: (_scope, { call, written, requiresApproval }) =>
+              Effect.as(
+                Ref.update(admitted, (all) => [
+                  ...all,
+                  `${call.id} ${written} ${requiresApproval}`,
+                ]),
+                Option.none(),
+              ),
+          };
+          const { run, ran } = yield* harness(
+            {
+              toolCalls: [
+                { id: "w1", name: "write_file", arguments: '{"path":"project/a"}' },
+                { id: "w2", name: "write_file", arguments: '{"path":"~/b"}' },
+              ],
+            },
+            { text: "done" },
+          );
+
+          expect((yield* run("run-1", [user], { hooks: [recordHook] })).at(-1)).toMatchObject({
+            outcome: { type: "interrupt", interrupts: [{ id: "approval_w2" }] },
+          });
+          expect(yield* ran).toEqual(["write a"]);
+          expect(yield* rows("SELECT payload FROM chat_interrupts")).toEqual([
+            { payload: expect.stringContaining('"input":{"path":"/home/b"}') },
+          ]);
+
+          yield* run("run-2", yield* store.thread("thread"), {
+            hooks: [recordHook],
+            resume: [
+              { interruptId: "approval_w2", status: "resolved", payload: { approved: true } },
             ],
-          },
-          { text: "done" },
-        );
-
-        expect((yield* run("run-1", [user], { hooks: [gate] })).at(-1)).toMatchObject({
-          outcome: { type: "interrupt", interrupts: [{ id: "approval_w2" }] },
-        });
-        expect(yield* ran).toEqual(["write a"]);
-        expect(yield* rows("SELECT payload FROM chat_interrupts")).toEqual([
-          { payload: expect.stringContaining('"input":{"path":"/home/b"}') },
-        ]);
-
-        yield* run("run-2", yield* store.thread("thread"), {
-          hooks: [gate],
-          resume: [{ interruptId: "approval_w2", status: "resolved", payload: { approved: true } }],
-        });
-        expect(yield* ran).toEqual(["write a", "write /home/b"]);
-        expect(yield* Ref.get(admitted)).toEqual([
-          'w1 {"path":"project/a"} false',
-          'w2 {"path":"/home/b"} true',
-        ]);
-      }),
-    ),
+          });
+          expect(yield* ran).toEqual(["write a", "write /home/b"]);
+          expect(yield* Ref.get(admitted)).toEqual([
+            'w1 {"path":"project/a"} false',
+            'w2 {"path":"/home/b"} true',
+          ]);
+        }),
+      ),
   );
 
   it.effect("does not run an approved call whose plan now gives other arguments", () =>

@@ -7,8 +7,8 @@ import { ToolFailed, ToolFailureResult, toolFailedOf } from "./failure.ts";
 /**
  * A run's tools for the Effect AI loop (docs/effect-ai-migration.md step 3): the Effect AI tool the
  * model is told about, and how a call of it runs. The loop decodes a call's arguments before
- * anything else, so a call that does not match its schema never reaches a gate, and runs the call
- * once the gates and the scheduler let it. It prepares calls through `prepareRepaired`
+ * anything else, so a call that does not match its schema never reaches an admission hook, and runs
+ * the call once admission hooks and the scheduler let it. It prepares calls through `prepareRepaired`
  * (`input-repair.ts`), so arguments TanStack repaired are still accepted.
  */
 
@@ -21,19 +21,19 @@ export interface ToolCall {
 export type PreparedCall = (call: ToolCall) => Effect.Effect<JsonValue, ToolFailed>;
 
 /**
- * How one call runs, decided from its arguments before the approval and the gates see it. A path
+ * How one call runs, decided from its arguments before approval and run hooks see it. A path
  * the model wrote in another form than the tool expects must not ask the user anything it would
  * not ask otherwise (`files/path-policy.ts`).
  */
 export type CallPlan<P> = Data.TaggedEnum<{
-  /** With the arguments as given, through the approval and the gates. */
+  /** With the arguments as given, through approval and review hooks. */
   AsGiven: {};
   /**
    * With `params`, which do only what a tool without approval does (an outside write that lands in
-   * the project is a project file write), so no approval or gate asks about it.
+   * the project is a project file write), so no approval prompt or permission review asks about it.
    */
-  Ungated: { readonly params: P };
-  /** With `params` in place of the given arguments; the approval and the gates see `params`. */
+  WithoutApproval: { readonly params: P };
+  /** With `params` in place of the given arguments; approval and review hooks see `params`. */
   Rewritten: { readonly params: P };
 }>;
 interface CallPlanDefinition extends Data.TaggedEnum.WithGenerics<1> {
@@ -145,8 +145,10 @@ export const runTool = <
               Effect.flatMap(
                 CallPlan.$match({
                   AsGiven: () => Effect.succeed(CallPlan.AsGiven<JsonValue>()),
-                  Ungated: ({ params: planned }) =>
-                    Effect.map(asJson(planned), (json) => CallPlan.Ungated({ params: json })),
+                  WithoutApproval: ({ params: planned }) =>
+                    Effect.map(asJson(planned), (json) =>
+                      CallPlan.WithoutApproval({ params: json }),
+                    ),
                   Rewritten: ({ params: planned }) =>
                     Effect.map(asJson(planned), (json) => CallPlan.Rewritten({ params: json })),
                 }),

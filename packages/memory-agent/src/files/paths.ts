@@ -419,7 +419,7 @@ export interface OutsidePath {
 
 /**
  * Resolves an absolute path outside the project for the outside tools (R04 `read_outside_file`,
- * approval-gated writes).
+ * approval-required writes).
  *
  * The credential check runs on both the spelling and the canonical target, so a harmless-looking
  * symlink cannot reach `~/.ssh`. Paths inside the project, or inside the app storage root, are
