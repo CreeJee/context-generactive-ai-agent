@@ -6,7 +6,7 @@ import { failureResult, ToolFailed } from "../tools/failure.ts";
 /**
  * Runs the tool calls of one model step (docs/effect-ai-migration.md "도구 실행 방식"). The calls of a
  * step have no order between them (decisions.md "도구 호출 사이에 순서를 두지 않는다 (2026-10-27)"):
- * a read starts as soon as the gates admit it, and a write once the step's response finished
+ * a read starts as soon as admission hooks allow it, and a write once the step's response finished
  * completely, without waiting for any other call. A call already running is never cut because of
  * the response; only interrupting the step (the user's cancel) stops it.
  */
@@ -39,7 +39,7 @@ interface CallResultDefinition extends Data.TaggedEnum.WithGenerics<1> {
 }
 export const CallResult = Data.taggedEnum<CallResultDefinition>();
 
-/** A call that got its answer, whether it ran or the gates answered for it. */
+/** A call that got its answer, whether it ran or an admission hook answered for it. */
 export type CallAnswer = Exclude<CallResult<never>, { readonly _tag: "Waiting" }>;
 
 /** What the model reads for an answered call: what the tool returned, or its failure. */
@@ -50,14 +50,14 @@ export const answerResult = (answer: CallAnswer): JsonValue =>
     Refused: ({ failure }) => failureResult(failure),
   });
 
-/** The gates let the call run. */
+/** The admission hooks let the call run. */
 export interface Run {
   readonly _tag: "Run";
   readonly run: Effect.Effect<JsonValue, ToolFailed>;
 }
 export const Run = (run: Run["run"]): Run => ({ _tag: "Run", run });
 
-/** What the gates decided for one call: run it, or its result without running it. */
+/** What admission hooks decided for one call: run it, or its result without running it. */
 export type Admission<Request> = Run | CallResult<Request>;
 
 /** The answer to a write the step's incomplete response asked for: it never started. */
@@ -72,7 +72,7 @@ const notStarted = CallResult.Refused({ failure: responseIncomplete });
 
 export interface StepScheduler<Request, E, R> {
   /**
-   * Takes a call as the model makes it, with what the gates decide for it; the decision and the
+   * Takes a call as the model makes it, with what admission hooks decide for it; the decision and the
    * run go on beside the response.
    */
   readonly offer: (
@@ -82,7 +82,7 @@ export interface StepScheduler<Request, E, R> {
   /**
    * The response ended, `complete` with a finish of `stop`, `tool-calls` or `pause`. Writes start,
    * or are answered as not run when it was not complete. Waits for every call and gives their
-   * results in call order; a failure of the gates or hooks fails it after all calls settled.
+   * results in call order; a failure of an admission check or hook fails it after all calls settled.
    */
   readonly responseEnded: (
     complete: boolean,

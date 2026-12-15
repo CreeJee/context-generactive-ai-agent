@@ -84,7 +84,7 @@ import { ProjectTerms } from "../projects/terms.ts";
 import { userAnswersEveryCall } from "../projects/contracts.ts";
 import { Projects, type Project } from "../projects/projects.ts";
 import { projectUnder } from "../sessions/contracts.ts";
-import { type GateBinding, PermissionGate } from "../permissions/gate.ts";
+import { type PermissionApprovalBinding, PermissionApproval } from "../permissions/approval.ts";
 import { WorkCheckpoints } from "../checkpoints/work-checkpoints.ts";
 import { Sessions } from "../sessions/sessions.ts";
 import { SessionDispatches } from "../sessions/dispatches.ts";
@@ -95,7 +95,11 @@ import {
 import type { WaitingNotification } from "../sessions/waiting-notifications.ts";
 import { ApprovedTools } from "../tools/approved.ts";
 import { CodeTools, type ProgramCallRefusal } from "../tools/code.ts";
-import { fileChangeToolNames, gatedToolNamesUnder } from "../tools/definitions.ts";
+import {
+  approvalRequiredToolNamesFor,
+  fileChangeToolNames,
+  programAskingTools,
+} from "../tools/definitions.ts";
 import { FileTools } from "../tools/files.ts";
 import { DrawingPreviews } from "../attachments/previews.ts";
 import { SecretRedactor } from "../secrets/redactor.ts";
@@ -629,7 +633,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
   const externalAgents = yield* ExternalAgents;
   const search = yield* MemorySearch;
   const relayed = yield* RelayedApprovals;
-  const permissionGate = yield* PermissionGate;
+  const permissionApproval = yield* PermissionApproval;
   const workCheckpoints = yield* WorkCheckpoints;
   const projects = yield* Projects;
   const indexer = yield* Indexer;
@@ -1573,8 +1577,8 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
     return { prompts, orchestrator, workspace, parentNotifications, onKanbanBoard };
   });
   /**
-   * A run's tools, its standing and context prompts and its approval gate, and what its children
-   * get from it: the same tools and rules, never more.
+   * A run's tools, its standing and context prompts and its permission approval hooks, and what
+   * its children get from it: the same tools and rules, never more.
    */
   const runTooling = Effect.fnUntraced(function* (setting: RunSetting) {
     const {
@@ -1632,45 +1636,44 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
       { concurrency: "unbounded" },
     );
     const askEveryCall = everyCallMcpTools(project.permissionMode, mcp);
-    const gated = HashSet.fromIterable([
-      ...gatedToolNamesUnder(project.permissionMode),
+    const approvalTools = HashSet.fromIterable([
+      ...approvalRequiredToolNamesFor(project.permissionMode),
       ...askEveryCall,
     ]);
-    // In `auto` mode the gate reviews every gated call; in `ask` mode the built-in tools ask
-    // through their own approval, and the gate asks about the calls the page has no
-    // definitions for (MCP tools, delegations). `supervised` is `ask` with the project's file
-    // changes asked by the gate as well.
-    const userGated =
-      project.permissionMode === "supervised"
-        ? [...askEveryCall, ...fileChangeToolNames]
-        : askEveryCall;
-    const gateBindings = Match.value(project.permissionMode).pipe(
+    // In `auto` mode the permission review checks every approval-required call; in `ask` mode the
+    // built-in tools ask through their own approval, and the hook asks about the calls the page has
+    // no definitions for (MCP tools, delegations). `supervised` is `ask` with the project's file
+    // changes asked by the hook as well.
+    const userApprovalTools = Match.value(project.permissionMode).pipe(
+      Match.when("supervised", () => [...askEveryCall, ...fileChangeToolNames]),
+      Match.orElse(() => askEveryCall),
+    );
+    const approvalBindings = Match.value(project.permissionMode).pipe(
       Match.when("auto", () => [
         {
           project,
           sessionId,
           selection,
-          gated,
+          approvalTools,
           decider: "classifier",
-        } satisfies GateBinding,
+        } satisfies PermissionApprovalBinding,
       ]),
-      Match.whenOr("ask", "supervised", () =>
-        userGated.length > 0
-          ? [
-              {
-                project,
-                sessionId,
-                selection,
-                gated: HashSet.fromIterable(userGated),
-                decider: "user",
-              } satisfies GateBinding,
-            ]
-          : [],
-      ),
+      Match.whenOr("ask", "supervised", () => {
+        if (userApprovalTools.length === 0) return [];
+        return [
+          {
+            project,
+            sessionId,
+            selection,
+            approvalTools: HashSet.fromIterable(userApprovalTools),
+            decider: "user",
+          } satisfies PermissionApprovalBinding,
+        ];
+      }),
       Match.when("full", () => []),
       Match.exhaustive,
     );
-    const gate = yield* Effect.forEach(gateBindings, permissionGate.hookFor);
+    const approvalHooks = yield* Effect.forEach(approvalBindings, permissionApproval.hookFor);
     // A report session is not offered the approved tools, which can mutate.
     const phaseApprovedTools = readOnly ? [] : approvedTools.toolsFor(project, sessionId);
     const allSharedTools = redactor.withHiddenResults([
@@ -1727,20 +1730,20 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         ...sharedTools,
         ...(readOnly
           ? []
-          : redactor.withHiddenResults(approvedTools.toolsFor(project, sessionId, "gate"))),
+          : redactor.withHiddenResults(approvedTools.toolsFor(project, sessionId, "reviewed"))),
       ],
       systemPrompts: promptLayout(
         standingPrompts,
         [...(isTruthy(skills.instructions) ? [skills.instructions] : []), situation.workspace],
         [],
       ),
-      gated,
+      approvalTools,
       refuseToolCall: refuseWorkflowCall,
     };
     return {
       situation,
-      gate,
-      gated,
+      approvalHooks,
+      approvalTools,
       workflowFence,
       refuseWorkflowCall,
       phaseApprovedTools,
@@ -2465,8 +2468,8 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         const answers = { projectId, sessionId, runId, replyTo: Effect.asSome(userNodeId) };
         const {
           situation,
-          gate,
-          gated,
+          approvalHooks,
+          approvalTools,
           workflowFence,
           refuseWorkflowCall,
           phaseApprovedTools,
@@ -2490,7 +2493,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           cutFollowup,
         });
         // Children get the same tools and rules, never more, and no subagent tools of their own.
-        // Their approval-gated calls wait on the page instead of pausing this run (R18).
+        // Their approval-required calls wait on the page instead of pausing this run (R18).
         const children = yield* subagents.toolsFor({
           ...child,
           abortSignal: abortController.signal,
@@ -2506,7 +2509,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         const programs = codeTools.forRunTools(
           [...sharedTools, ...boardTools, ...redactor.withHiddenResults(phaseApprovedTools)],
           {
-            asking: project.permissionMode === "full" ? HashSet.empty() : gated,
+            asking: programAskingTools(approvalTools, project.permissionMode),
             needsApproval: userAnswersEveryCall(project.permissionMode),
             refuseCall: refuseWorkflowCall,
           },
@@ -2603,13 +2606,13 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
                 yield* projectTerms.hookFor(projectId),
                 linkedSessions.hookFor(linked),
               ]),
-          // Before the gate, so a refused repeat is never reviewed or put to the user.
+          // Before approval hooks, so a refused repeat is never reviewed or put to the user.
           yield* repeatGuardHook,
-          // Before the gate too: while the Goal is shaped, a call that would change files is
+          // Before approval hooks too: while the Goal is shaped, a call that would change files is
           // refused, never reviewed or put to the user.
           workflowFence,
-          ...gate,
-          // After the gate, so only a call that is about to run takes the point to go back to.
+          ...approvalHooks,
+          // After approval hooks, so only a call that is about to run takes the point to go back to.
           yield* workCheckpoints.hookFor({ project, sessionId }),
           notifications.hookFor(sessionId, runId),
           toldDispatches.hookFor(sessionId, runId),
@@ -2829,8 +2832,8 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
       }),
 
     /**
-     * Discards a persisted approval after its continuation has become unusable. The gated tool is
-     * never run; the abandoned run becomes terminal so the conversation can accept a new turn.
+     * Discards a persisted approval after its continuation has become unusable. The approval-required
+     * tool is never run; the abandoned run becomes terminal so the conversation can accept a new turn.
      */
     discardInterrupts: (sessionId: string) =>
       Effect.gen(function* () {

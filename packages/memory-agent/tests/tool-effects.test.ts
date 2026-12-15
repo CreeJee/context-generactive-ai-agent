@@ -2,7 +2,7 @@ import { HashSet, Effect, FileSystem, Layer, Path } from "effect";
 import { NodeFileSystem, NodePath } from "@effect/platform-node";
 import { layer } from "@effect/vitest";
 import { test, expect } from "vite-plus/test";
-import { gatedToolNames } from "../src/tools/definitions.ts";
+import { approvalRequiredToolNames } from "../src/tools/definitions.ts";
 import { delegateToolName } from "../src/tools/delegate.ts";
 import { builtinToolEffects, readOnlyToolNames } from "../src/tools/effects.ts";
 
@@ -34,7 +34,7 @@ layer(Layer.merge(NodeFileSystem.layer, NodePath.layer))((it) => {
         (path) => Effect.map(fs.readFileString(`${root}/${path}`), (source) => ({ path, source })),
       );
       const registered = HashSet.fromIterable<string>([
-        ...gatedToolNames,
+        ...approvalRequiredToolNames,
         delegateToolName,
         ...sources.flatMap(({ path, source }) => [
           // Guard the current registration syntax, including new files. Unrecognized declarations

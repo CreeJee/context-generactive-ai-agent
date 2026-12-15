@@ -217,8 +217,9 @@ const stringsIn = (value: JsonValue): ArgumentStrings => {
 const shown = (text: string) => JSON.stringify(text.length > 80 ? `${text.slice(0, 80)}…` : text);
 
 /**
- * The arguments a reviewed tool's call runs with in a program. A call its plan leaves ungated runs
- * as it would for the model. Any other runs only when the code wrote every string of its arguments,
+ * The arguments a reviewed tool's call runs with in a program. A call its plan marks without
+ * approval runs as it would for the model. Any other runs only when the code wrote every string of
+ * its arguments,
  * so the review of the code covered it; the program cannot wait for another review. A string value
  * is written as a string literal; a key is written as a property's name or as a string literal.
  */
@@ -247,7 +248,7 @@ const reviewedArguments =
         Effect.flatMap(
           planOf(args),
           CallPlan.$match({
-            Ungated: ({ params }) => Effect.succeed(params),
+            WithoutApproval: ({ params }) => Effect.succeed(params),
             AsGiven: () => whenWritten(args),
             Rewritten: ({ params }) => whenWritten(params),
           }),
@@ -273,7 +274,7 @@ const callRequiresApproval = (tool: RunTool, args: JsonValue) =>
         Effect.map(
           plan(args),
           CallPlan.$match({
-            Ungated: () => false,
+            WithoutApproval: () => false,
             AsGiven: () => true,
             Rewritten: () => true,
           }),
@@ -387,7 +388,7 @@ const make = Effect.gen(function* () {
      * Programs over a run's tools: `run_code`, and `codeSkills` to give a run_skill the ts skills.
      * A program may call each tool that does not steer the run. A tool that asks before it runs
      * here is given only to a run_code program whose code names it, and that program passes the
-     * approval and the gates before it runs; a ts skill gets none of those tools.
+     * approval and review hooks before it runs; a ts skill gets none of those tools.
      */
     forRunTools: (
       tools: ReadonlyArray<RunTool>,
@@ -396,7 +397,7 @@ const make = Effect.gen(function* () {
         needsApproval,
         refuseCall,
       }: {
-        /** The tools the run's gate decides by name (approvals, reviews). */
+        /** The tools this run's approval policy decides by name (approvals, reviews). */
         readonly asking: HashSet.HashSet<string>;
         /** `run_code` itself asks the user about a program that names a reviewed tool (`ask` mode). */
         readonly needsApproval: boolean;
@@ -405,7 +406,7 @@ const make = Effect.gen(function* () {
       },
     ) => {
       const callable = tools.filter(({ tool }) => programMayCall(tool.name));
-      /** The tool asks before it runs here: by its own approval, or by the gate. */
+      /** The tool asks before it runs here: by its own approval, or by the permission review. */
       const reviewed = ({ tool }: RunTool) =>
         isTruthy(tool.needsApproval) || HashSet.has(asking, tool.name);
       const free = callable.filter(Predicate.not(reviewed));
@@ -447,7 +448,7 @@ const make = Effect.gen(function* () {
                     HashSet.has(externalTools, tool.name),
                   ),
                   {
-                    onNone: () => CallPlan.Ungated({ params: input }),
+                    onNone: () => CallPlan.WithoutApproval({ params: input }),
                     onSome: () => CallPlan.AsGiven<typeof input>(),
                   },
                 ),

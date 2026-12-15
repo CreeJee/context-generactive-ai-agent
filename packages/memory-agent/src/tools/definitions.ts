@@ -4,7 +4,7 @@
  *
  * This module is safe to import in the browser. The server implementations live in `approved.ts`.
  */
-import { HashSet, Schema } from "effect";
+import { Function as EffectFunction, HashSet, Schema } from "effect";
 import type { PermissionMode } from "../projects/contracts.ts";
 
 export { attachmentIdOf, attachmentUrl } from "../attachments/urls.ts";
@@ -206,7 +206,7 @@ export const DeleteOutsideFileInput = Schema.Struct({
   ),
 });
 
-/** The gated tools' names, descriptions and parameters, which their Effect AI tools share. */
+/** The approval-required tools' names, descriptions and parameters, which their Effect AI tools share. */
 export const saveCodeSkillSpec = {
   name: "save_code_skill",
   description:
@@ -241,7 +241,7 @@ export const deleteOutsideFileSpec = {
  * run_code program that names none of these tools (`code.ts`), and a notify_session call that
  * wakes no conversation (`sessions/dispatches.ts`).
  */
-export const gatedToolNames = HashSet.fromIterable([
+export const approvalRequiredToolNames = HashSet.fromIterable([
   saveCodeSkillSpec.name,
   runCommandSpec.name,
   writeOutsideFileSpec.name,
@@ -254,8 +254,24 @@ export const gatedToolNames = HashSet.fromIterable([
 export const fileChangeToolNames = HashSet.fromIterable(["write_file", "edit_file", "delete_file"]);
 
 /** The built-in tools a run's approvals and reviews look at under a permission mode. */
-export const gatedToolNamesUnder = (mode: PermissionMode) =>
-  mode === "supervised" ? HashSet.union(gatedToolNames, fileChangeToolNames) : gatedToolNames;
+export const approvalRequiredToolNamesFor = (mode: PermissionMode) => {
+  if (mode === "supervised") {
+    return HashSet.union(approvalRequiredToolNames, fileChangeToolNames);
+  }
+  return approvalRequiredToolNames;
+};
+
+/** The tools whose calls ask in `run_code` under a permission mode (`full` asks nothing). */
+export const programAskingTools: {
+  (mode: PermissionMode): (approvalTools: HashSet.HashSet<string>) => HashSet.HashSet<string>;
+  (approvalTools: HashSet.HashSet<string>, mode: PermissionMode): HashSet.HashSet<string>;
+} = EffectFunction.dual(
+  2,
+  (approvalTools: HashSet.HashSet<string>, mode: PermissionMode): HashSet.HashSet<string> => {
+    if (mode === "full") return HashSet.empty<string>();
+    return approvalTools;
+  },
+);
 
 export const PermissionReviewPayload = Schema.Struct({
   toolCallId: Schema.String,

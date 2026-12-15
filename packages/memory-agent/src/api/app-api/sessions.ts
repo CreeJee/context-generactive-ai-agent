@@ -708,7 +708,7 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
         ImageRecordFailed,
       ],
     }),
-    /** Abandons approvals whose continuation was lost; the gated tools never run. */
+    /** Abandons approvals whose continuation was lost; the approval-required tools never run. */
     HttpApiEndpoint.post("discardInterrupts", "/api/sessions/:session/interrupts/discard", {
       params: session,
       success: InterruptsDiscarded,

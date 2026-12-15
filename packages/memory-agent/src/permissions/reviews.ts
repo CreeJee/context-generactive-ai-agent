@@ -94,7 +94,7 @@ const make = Effect.gen(function* () {
 });
 
 /**
- * Append-only log of who allowed or refused each approval-gated call and why. It is both the
+ * Append-only log of who allowed or refused each approval-required call and why. It is both the
  * state a resumed run reads and the evidence behind a tool result.
  */
 export class PermissionReviews extends Context.Service<

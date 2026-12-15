@@ -91,7 +91,7 @@ export const RunFailureCode = Schema.Literals([
   "provider_unreachable",
   /** The connection to the model's provider broke before its answer finished. */
   "provider_interrupted",
-  /** The user discarded approvals whose run could no longer go on; the gated tools never ran. */
+  /** The user discarded approvals whose run could no longer go on; the approval-required tools never ran. */
   "interrupt_continuation_lost",
   "run_failed",
 ]);

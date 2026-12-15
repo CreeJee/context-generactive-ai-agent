@@ -160,8 +160,8 @@ export const lazyToolsFor = Effect.fnUntraced(function* (
 
     /**
      * The tool a call by `name` runs, or none. A lazy tool called by its name opens as if
-     * discovery had found it: the run already allows it, and its approval and the hooks' gates
-     * still see the call, so refusing it would only cost the model two more steps. From the next
+     * discovery had found it: the run already allows it, and its approval and the hooks' admission
+     * checks still see the call, so refusing it would only cost the model two more steps. From the next
      * step its schema is offered, which a call with wrong arguments needs. Discovery stays
      * callable after everything is found.
      */

@@ -152,7 +152,7 @@ testAgent()("project commands", (it) => {
         const reviewed = approved.toolsFor(
           { ...project, permissionMode: "auto" },
           session.id,
-          "gate",
+          "reviewed",
         );
         expect(yield* Effect.flip(callTool(reviewed, "save_code_skill", wrapper))).toMatchObject({
           message: expect.stringContaining("project_command"),
@@ -165,7 +165,11 @@ testAgent()("project commands", (it) => {
           }),
         ).toMatchObject({ name: "run-tests" });
         // In `ask` mode a sh skill is how a command is approved once.
-        const asking = approved.toolsFor({ ...project, permissionMode: "ask" }, session.id, "gate");
+        const asking = approved.toolsFor(
+          { ...project, permissionMode: "ask" },
+          session.id,
+          "reviewed",
+        );
         expect(
           yield* callTool(asking, "save_code_skill", { ...wrapper, name: "run-tests-once" }),
         ).toMatchObject({ name: "run-tests-once" });

@@ -426,8 +426,8 @@ const make = Effect.gen(function* () {
 
     /**
      * The hook of one chat run: before the run's first call that can change the work folder
-     * (`changesWorkFolder`) runs, it takes a point keyed by the run. It is listed after the gates,
-     * so a call that is asked about or refused takes none. It never decides a call. A run takes at
+     * (`changesWorkFolder`) runs, it takes a point keyed by the run. It is listed after
+     * permission approval hooks, so a call that is asked about or refused takes none. It never decides a call. A run takes at
      * most one point and does not try again after one that could not be taken. A run the board
      * started (a card's agent, a verifier, a conflict resolver) gets a hook that does nothing.
      */

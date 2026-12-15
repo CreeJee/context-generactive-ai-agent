@@ -22,12 +22,12 @@ testAgent()("outside writes into the project", (it) => {
       const { project } = yield* TestEnv;
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const tools = (yield* ApprovedTools).toolsFor(project, "static");
+      const tools = (yield* ApprovedTools).toolsFor(project, "session-1", "prompt");
       const given = path.join(project.root, "notes", "a.md");
 
       // The call needs no approval and runs with the path write_file takes.
       expect(yield* planOf(tools, "write_outside_file", { path: given, content: "one\n" })).toEqual(
-        CallPlan.Ungated({ params: { path: "notes/a.md", content: "one\n" } }),
+        CallPlan.WithoutApproval({ params: { path: "notes/a.md", content: "one\n" } }),
       );
       expect(
         yield* planOf(tools, "write_outside_file", { path: "/elsewhere/a.md", content: "x" }),
@@ -92,11 +92,12 @@ testAgent()("outside writes into the project", (it) => {
           root: card,
           toolFence: { deniedRoots: [project.root], userRoot: project.root },
         },
-        "gate",
+        "session-1",
+        "reviewed",
       );
       const given = path.join(project.root, "a.md");
       expect(yield* planOf(tools, "write_outside_file", { path: given, content: "c\n" })).toEqual(
-        CallPlan.Ungated({ params: { path: "a.md", content: "c\n" } }),
+        CallPlan.WithoutApproval({ params: { path: "a.md", content: "c\n" } }),
       );
       yield* callTool(tools, "write_outside_file", { path: given, content: "c\n" });
       expect(yield* fs.readFileString(path.join(card, "a.md"))).toBe("c\n");

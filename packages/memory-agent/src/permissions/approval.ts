@@ -16,12 +16,12 @@ import {
   type PermissionReview,
 } from "./reviews.ts";
 
-export interface GateBinding {
+export interface PermissionApprovalBinding {
   readonly project: Project;
   readonly sessionId: string;
   readonly selection: ModelSelection;
-  /** Tools whose every call this gate decides. */
-  readonly gated: HashSet.HashSet<string>;
+  /** Tools whose every call this permission approval hook decides. */
+  readonly approvalTools: HashSet.HashSet<string>;
   /**
    * `classifier`: the permission review decides first and asks the user only when unsure (`auto`
    * mode). `user`: every call asks the user (tools without a static approval in `ask` mode, such
@@ -30,8 +30,8 @@ export interface GateBinding {
   readonly decider: "classifier" | "user";
 }
 
-/** A gated call, with its arguments as the model wrote them, which its review keeps. */
-interface GatedCall {
+/** A reviewed call, with its arguments as the model wrote them, which its review keeps. */
+interface ReviewedCall {
   readonly id: string;
   readonly name: string;
   readonly written: string;
@@ -63,17 +63,22 @@ const reviewResponseSchema = {
 const isAllowed = (review: Option.Option<PermissionReview>) =>
   Option.exists(review, ({ decision }) => decision === "allow" || decision === "approved");
 
+const approvalDecisionOf = (approved: boolean) => {
+  if (approved) return "approved" as const;
+  return "denied" as const;
+};
+
 /**
- * One run's gate: the review in force for a call, and the review a call gets when it has none.
- * Everything a gate decides is appended to the review log, which a resumed run reads.
+ * One run's permission approval state: the review in force for a call, and the review a call gets
+ * when it has none. Everything decided is appended to the review log, which a resumed run reads.
  */
-const gateFor = Effect.fnUntraced(function* (binding: GateBinding) {
+const reviewerFor = Effect.fnUntraced(function* (binding: PermissionApprovalBinding) {
   const classifier = yield* PermissionClassifier;
   const reviews = yield* PermissionReviews;
   const { sessionId } = binding;
 
   const record = (
-    call: GatedCall,
+    call: ReviewedCall,
     review: Pick<PermissionReview, "decision" | "decidedBy" | "reason">,
   ) =>
     reviews.record({
@@ -85,7 +90,7 @@ const gateFor = Effect.fnUntraced(function* (binding: GateBinding) {
     });
 
   /** The review in force for the call; one for other arguments or another tool does not count. */
-  const reviewOf = (call: GatedCall) =>
+  const reviewOf = (call: ReviewedCall) =>
     Effect.map(reviews.latest(sessionId, call.id), (latest) =>
       Option.filter(
         Option.fromNullishOr(latest),
@@ -97,28 +102,28 @@ const gateFor = Effect.fnUntraced(function* (binding: GateBinding) {
    * The review the call is decided by, the classifier's when it had none; none when the user
    * decides every call of its tool.
    */
-  const decisionOf = (call: GatedCall) =>
+  const decisionOf = (call: ReviewedCall) =>
     Effect.flatMap(
       reviewOf(call),
       Option.match({
         onSome: Effect.succeedSome,
-        onNone: () =>
-          binding.decider === "user"
-            ? Effect.succeedNone
-            : classifier
-                .classify({
-                  project: binding.project,
-                  sessionId,
-                  selection: binding.selection,
-                  toolName: call.name,
-                  argumentsJson: call.written,
-                })
-                .pipe(
-                  Effect.flatMap(({ decision, decidedBy, reason }) =>
-                    record(call, { decision, decidedBy, reason }),
-                  ),
-                  Effect.asSome,
-                ),
+        onNone: () => {
+          if (binding.decider === "user") return Effect.succeedNone;
+          return classifier
+            .classify({
+              project: binding.project,
+              sessionId,
+              selection: binding.selection,
+              toolName: call.name,
+              argumentsJson: call.written,
+            })
+            .pipe(
+              Effect.flatMap(({ decision, decidedBy, reason }) =>
+                record(call, { decision, decidedBy, reason }),
+              ),
+              Effect.asSome,
+            );
+        },
       }),
     );
 
@@ -128,18 +133,18 @@ const gateFor = Effect.fnUntraced(function* (binding: GateBinding) {
       onNone: () =>
         Option.some<Asking>({ reason: i18n._(askEveryCallReason), askedBy: "every_call" }),
       onSome: ({ decision, reason }) =>
-        decision === "ask" ? Option.some<Asking>({ reason, askedBy: "review" }) : Option.none(),
+        Option.liftPredicate<Asking>({ reason, askedBy: "review" }, () => decision === "ask"),
     });
 
   /** The user's answers to the reviews a resumed run brings, each its own append. */
   const answered = (
-    answers: ReadonlyArray<{ readonly call: GatedCall; readonly approved: boolean }>,
+    answers: ReadonlyArray<{ readonly call: ReviewedCall; readonly approved: boolean }>,
   ) =>
     Effect.forEach(
       answers,
       ({ call, approved }) =>
         record(call, {
-          decision: approved ? "approved" : "denied",
+          decision: approvalDecisionOf(approved),
           decidedBy: "user",
           reason: i18n._(answeredReason(approved)),
         }),
@@ -149,8 +154,8 @@ const gateFor = Effect.fnUntraced(function* (binding: GateBinding) {
   return { reviewOf, decisionOf, askingOf, answered };
 });
 
-/** The interrupt that asks the user about a gated call. */
-const askUser = (call: GatedCall, { reason, askedBy }: Asking) =>
+/** The interrupt that asks the user about an approval-required call. */
+const askUser = (call: ReviewedCall, { reason, askedBy }: Asking) =>
   Effect.map(
     Effect.flatMap(SecureRandom.SecureRandom, (crypto) => crypto.uuidV7()),
     (id): Admission<StoredInterruptPayload> =>
@@ -174,57 +179,56 @@ const askUser = (call: GatedCall, { reason, askedBy }: Asking) =>
   );
 
 /**
- * The gate of an Effect AI run. A call waiting on the user does not hold the others back: each
- * gated call is decided on its own, and the user is asked about those the review cannot decide.
+ * The permission approval hook of an Effect AI run. A call waiting on the user does not hold the
+ * others back: each call is decided on its own, and the user is asked about those the review cannot
+ * decide.
  */
-export const makePermissionGateHook = Effect.fnUntraced(function* (
-  binding: GateBinding,
+export const createPermissionApprovalHook = Effect.fnUntraced(function* (
+  binding: PermissionApprovalBinding,
 ): Effect.fn.Return<
   RunHook<SecureRandom.SecureRandom>,
   never,
   PermissionClassifier | PermissionReviews
 > {
-  const gate = yield* gateFor(binding);
+  const reviewer = yield* reviewerFor(binding);
   return {
     // A cancelled question counts as the user's refusal.
     started: (_scope, resumed) =>
-      gate
+      reviewer
         .answered(
-          resumed.flatMap(({ interrupt: { payload }, answer }) =>
-            payload.reason === "permission_review"
-              ? [
-                  {
-                    call: {
-                      id: payload.metadata.payload.toolCallId,
-                      name: payload.metadata.payload.toolName,
-                      written: payload.metadata.payload.arguments,
-                    },
-                    approved: InterruptAnswer.$match(answer, {
-                      Resolved: ({ response }) => response.approved,
-                      Cancelled: () => false,
-                    }),
-                  },
-                ]
-              : [],
-          ),
+          resumed.flatMap(({ interrupt: { payload }, answer }) => {
+            if (payload.reason !== "permission_review") return [];
+            return [
+              {
+                call: {
+                  id: payload.metadata.payload.toolCallId,
+                  name: payload.metadata.payload.toolName,
+                  written: payload.metadata.payload.arguments,
+                },
+                approved: InterruptAnswer.$match(answer, {
+                  Resolved: ({ response }) => response.approved,
+                  Cancelled: () => false,
+                }),
+              },
+            ];
+          }),
         )
         .pipe(Effect.mapError(asRunFailed)),
 
     admit: (_scope, { call: { id, name }, written, requiresApproval }) => {
-      const call: GatedCall = { id, name, written };
-      return requiresApproval && HashSet.has(binding.gated, name)
-        ? Effect.flatMap(gate.decisionOf(call), (decision) =>
-            Option.match(gate.askingOf(decision), {
-              onSome: (asking) => Effect.asSome(askUser(call, asking)),
-              onNone: () =>
-                Effect.succeed(
-                  isAllowed(decision)
-                    ? Option.none()
-                    : Option.some(CallResult.Refused({ failure: refusal(decision) })),
-                ),
-            }),
-          ).pipe(Effect.mapError(asRunFailed))
-        : Effect.succeedNone;
+      if (!requiresApproval || !HashSet.has(binding.approvalTools, name)) {
+        return Effect.succeedNone;
+      }
+      const call: ReviewedCall = { id, name, written };
+      return Effect.flatMap(reviewer.decisionOf(call), (decision) =>
+        Option.match(reviewer.askingOf(decision), {
+          onSome: (asking) => Effect.asSome(askUser(call, asking)),
+          onNone: () => {
+            if (isAllowed(decision)) return Effect.succeedNone;
+            return Effect.succeedSome(CallResult.Refused({ failure: refusal(decision) }));
+          },
+        }),
+      ).pipe(Effect.mapError(asRunFailed));
     },
   };
 });
@@ -232,15 +236,16 @@ export const makePermissionGateHook = Effect.fnUntraced(function* (
 const make = Effect.gen(function* () {
   const context = yield* Effect.context<PermissionClassifier | PermissionReviews>();
   return {
-    /** The gate of one Effect AI run. */
-    hookFor: (binding: GateBinding) =>
-      Effect.provideContext(makePermissionGateHook(binding), context),
+    /** The permission approval hook of one Effect AI run. */
+    hookFor: (binding: PermissionApprovalBinding) =>
+      Effect.provideContext(createPermissionApprovalHook(binding), context),
   };
 });
 
-/** `auto` permission mode: classify each gated call, ask only when the verdict says so. */
-export class PermissionGate extends Context.Service<PermissionGate, Effect.Success<typeof make>>()(
-  "memory-agent/permissions/gate/PermissionGate",
-) {
-  static readonly layer = Layer.effect(PermissionGate, make);
+/** `auto` permission mode: classify each approval-required call, ask only when the verdict says so. */
+export class PermissionApproval extends Context.Service<
+  PermissionApproval,
+  Effect.Success<typeof make>
+>()("memory-agent/permissions/approval/PermissionApproval") {
+  static readonly layer = Layer.effect(PermissionApproval, make);
 }

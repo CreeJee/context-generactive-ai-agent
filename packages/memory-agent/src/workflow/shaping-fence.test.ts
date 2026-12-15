@@ -41,7 +41,7 @@ describe("refuseWorkflowToolCall", () => {
   );
 
   it.effect(
-    "refuses direct project file edits while the board is running, leaving commands to the gates",
+    "refuses direct project file edits while the board is running, leaving commands to approval hooks",
     () =>
       Effect.gen(function* () {
         for (const name of [
@@ -100,7 +100,7 @@ describe("refuseWorkflowToolCall", () => {
     }),
   );
 
-  it.effect("leaves every other phase to the gates", () =>
+  it.effect("leaves every other phase to approval hooks", () =>
     Effect.gen(function* () {
       for (const phase of ["chat", "completed"] as const) {
         expect((yield* refuseInPhase(phase, { name: "write_file" })).refusal).toEqual(

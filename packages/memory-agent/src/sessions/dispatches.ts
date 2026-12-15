@@ -314,16 +314,19 @@ const make = Effect.gen(function* () {
         needsApproval,
         // Only a wake starts a run with no one asking for it, so only a wake is asked about. One
         // that would close a loop wakes nothing: it is left for the next run without asking.
-        plan: (input) =>
-          input.delivery !== "wake"
-            ? Effect.succeed(CallPlan.Ungated({ params: input }))
-            : wakesNothing(input.toSession).pipe(
-                Effect.map((nothing) =>
-                  nothing ? CallPlan.Ungated({ params: input }) : CallPlan.AsGiven<typeof input>(),
-                ),
-                // The store could not be read: the call goes through the approval as given.
-                Effect.orElseSucceed(() => CallPlan.AsGiven<typeof input>()),
-              ),
+        plan: (input) => {
+          if (input.delivery !== "wake") {
+            return Effect.succeed(CallPlan.WithoutApproval({ params: input }));
+          }
+          return wakesNothing(input.toSession).pipe(
+            Effect.map((nothing) => {
+              if (nothing) return CallPlan.WithoutApproval({ params: input });
+              return CallPlan.AsGiven<typeof input>();
+            }),
+            // The store could not be read: the call goes through the approval as given.
+            Effect.orElseSucceed(() => CallPlan.AsGiven<typeof input>()),
+          );
+        },
         handler: ({ toSession, body, delivery }) =>
           dispatch({
             toSessionId: toSession,

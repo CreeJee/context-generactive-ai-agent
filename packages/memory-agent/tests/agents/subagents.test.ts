@@ -283,57 +283,59 @@ testAgent({ testProvider: { responder: heldDefaultTurn } })("subagents", (it) =>
     }),
   );
 
-  it.effect("a child's gated call waits for the user on the page, and a denial never runs it", () =>
-    Effect.gen(function* () {
-      const { sessionId } = yield* parentSession("ask");
-      const subagents = yield* Subagents;
-      const relayed = yield* RelayedApprovals;
-      const approved = yield* Effect.forkChild(
-        delegate(sessionId, 'call run_subagent {"task":"shell: printf child-approved $1"}'),
-      );
-      yield* until(
-        Effect.map(relayed.pending(sessionId), (pending) => pending.length === 1),
-        "the child's approval",
-      );
-      const [request] = yield* relayed.pending(sessionId);
-      expect(request).toMatchObject({ toolName: "save_code_skill", askedBy: "every_call" });
-      expect(ApprovalRequester.guards.subagent(request!.requester)).toBe(true);
-      expect(request!.requester).toMatchObject({ name: null });
-      expect(yield* relayed.answer("another-session", request!.id, true)).toBe(false);
-      expect(yield* relayed.answer(sessionId, request!.id, true)).toBe(true);
-      const approvedAnswer = yield* Fiber.join(approved);
-      expect(approvedAnswer).toContain("scriptSha256");
-      const denied = yield* Effect.forkChild(
-        delegate(sessionId, 'call run_subagent {"task":"shell: printf child-denied $1"}'),
-      );
-      yield* until(
-        Effect.map(relayed.pending(sessionId), (pending) => pending.length === 1),
-        "the second approval",
-      );
-      yield* relayed.answer(sessionId, (yield* relayed.pending(sessionId))[0]!.id, false);
-      const deniedAnswer = yield* Fiber.join(denied);
-      expect(deniedAnswer).toContain("User denied this action");
-      expect(deniedAnswer).not.toContain("scriptSha256");
-      const reviews = yield* PermissionReviews;
-      const children = yield* subagents.statuses(sessionId, Option.none());
-      expect(
-        (yield* reviews.latest(sessionId, `subagent-${children[0]!.id}:call-shell`))?.decision,
-      ).toBe("approved");
-      expect(
-        (yield* reviews.latest(sessionId, `subagent-${children[1]!.id}:call-shell`))?.decision,
-      ).toBe("denied");
-      // The results in each child's session carry the user's answer, as the parent's would.
-      expect(
-        yield* sqlAll(
-          `SELECT json_extract(detail, '$.permission.decision') AS decision FROM nodes
+  it.effect(
+    "a child's approval-required call waits for the user on the page, and a denial never runs it",
+    () =>
+      Effect.gen(function* () {
+        const { sessionId } = yield* parentSession("ask");
+        const subagents = yield* Subagents;
+        const relayed = yield* RelayedApprovals;
+        const approved = yield* Effect.forkChild(
+          delegate(sessionId, 'call run_subagent {"task":"shell: printf child-approved $1"}'),
+        );
+        yield* until(
+          Effect.map(relayed.pending(sessionId), (pending) => pending.length === 1),
+          "the child's approval",
+        );
+        const [request] = yield* relayed.pending(sessionId);
+        expect(request).toMatchObject({ toolName: "save_code_skill", askedBy: "every_call" });
+        expect(ApprovalRequester.guards.subagent(request!.requester)).toBe(true);
+        expect(request!.requester).toMatchObject({ name: null });
+        expect(yield* relayed.answer("another-session", request!.id, true)).toBe(false);
+        expect(yield* relayed.answer(sessionId, request!.id, true)).toBe(true);
+        const approvedAnswer = yield* Fiber.join(approved);
+        expect(approvedAnswer).toContain("scriptSha256");
+        const denied = yield* Effect.forkChild(
+          delegate(sessionId, 'call run_subagent {"task":"shell: printf child-denied $1"}'),
+        );
+        yield* until(
+          Effect.map(relayed.pending(sessionId), (pending) => pending.length === 1),
+          "the second approval",
+        );
+        yield* relayed.answer(sessionId, (yield* relayed.pending(sessionId))[0]!.id, false);
+        const deniedAnswer = yield* Fiber.join(denied);
+        expect(deniedAnswer).toContain("User denied this action");
+        expect(deniedAnswer).not.toContain("scriptSha256");
+        const reviews = yield* PermissionReviews;
+        const children = yield* subagents.statuses(sessionId, Option.none());
+        expect(
+          (yield* reviews.latest(sessionId, `subagent-${children[0]!.id}:call-shell`))?.decision,
+        ).toBe("approved");
+        expect(
+          (yield* reviews.latest(sessionId, `subagent-${children[1]!.id}:call-shell`))?.decision,
+        ).toBe("denied");
+        // The results in each child's session carry the user's answer, as the parent's would.
+        expect(
+          yield* sqlAll(
+            `SELECT json_extract(detail, '$.permission.decision') AS decision FROM nodes
            WHERE session_id IN (?, ?) AND kind = 'tool_result'
              AND json_extract(detail, '$.toolCallId') = 'call-shell'
            ORDER BY seq`,
-          subagentThreadId(children[0]!.id),
-          subagentThreadId(children[1]!.id),
-        ),
-      ).toEqual([{ decision: "approved" }, { decision: "denied" }]);
-    }),
+            subagentThreadId(children[0]!.id),
+            subagentThreadId(children[1]!.id),
+          ),
+        ).toEqual([{ decision: "approved" }, { decision: "denied" }]);
+      }),
   );
 
   it.effect("a child file write records the actual artifact without copying its contents", () =>

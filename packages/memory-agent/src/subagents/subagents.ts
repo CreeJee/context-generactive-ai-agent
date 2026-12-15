@@ -66,6 +66,7 @@ import { QueueDelivery } from "../queue/delivery.ts";
 import { MessageQueue } from "../queue/queue.ts";
 import type { QueuedMessage } from "../queue/queue-state.ts";
 import { CodeTools, type ProgramCallRefusal } from "../tools/code.ts";
+import { programAskingTools } from "../tools/definitions.ts";
 import { SkillReviews } from "../skills/skill-review.ts";
 import { repeatGuardHook, repeatedToolCallCode } from "../tools/repeat-guard.ts";
 import { type RunTool, runTool } from "../tools/run-tool.ts";
@@ -318,8 +319,8 @@ export interface SubagentBinding {
   /** The parent's tools, minus subagent tools. Children never get more than this. */
   readonly tools: ReadonlyArray<RunTool>;
   readonly systemPrompts: readonly string[];
-  /** Tools whose calls need an approval. For children every one goes through the relay gate. */
-  readonly gated: HashSet.HashSet<string>;
+  /** Tools whose calls need an approval. For children every one goes through relayed approval. */
+  readonly approvalTools: HashSet.HashSet<string>;
   /**
    * The node a child's task comes from, when that is not the parent's subagent call: a card's
    * Plan version. The child's answers reply to it.
@@ -368,7 +369,7 @@ const retryMessage = (context: ResumeContext) =>
   [
     "Retry this task as a new execution attempt. Your earlier messages in this conversation show what a previous attempt already did; continue from there instead of starting over.",
     `Original task:\n${context.originalRequest}`,
-    "Old approvals are expired. Request fresh approval for any gated action.",
+    "Old approvals are expired. Request fresh approval for any approval-required action.",
   ].join("\n\n");
 
 /**
@@ -702,10 +703,10 @@ const make = Effect.gen(function* () {
     );
 
   /**
-   * A child cannot pause its parent's run to ask, so its gated calls wait here instead: the review
-   * decides first in `auto` mode, and anything left goes to the user, who answers on the page.
-   * Decisions are kept with the parent session's permission reviews. Gives what the call answers
-   * instead of running, or none when it may run.
+   * A child cannot pause its parent's run to ask, so its approval-required calls wait here
+   * instead: the review decides first in `auto` mode, and anything left goes to the user, who
+   * answers on the page. Decisions are kept with the parent session's permission reviews. Gives
+   * what the call answers instead of running, or none when it may run.
    */
   const relayDecision = (
     binding: SubagentBinding,
@@ -781,13 +782,14 @@ const make = Effect.gen(function* () {
         Match.exhaustive,
       );
     });
-    return requiresApproval && HashSet.has(binding.gated, call.name)
-      ? Match.value(binding.project.permissionMode).pipe(
-          Match.when("full", () => Effect.succeedNone),
-          Match.when("auto", () => reviewed),
-          Match.orElse(() => askUser(i18n._(askEveryCallReason), "every_call")),
-        )
-      : Effect.succeedNone;
+    if (!requiresApproval || !HashSet.has(binding.approvalTools, call.name)) {
+      return Effect.succeedNone;
+    }
+    return Match.value(binding.project.permissionMode).pipe(
+      Match.when("full", () => Effect.succeedNone),
+      Match.when("auto", () => reviewed),
+      Match.orElse(() => askUser(i18n._(askEveryCallReason), "every_call")),
+    );
   };
 
   /** A child's call settled; the file a write returned is kept as the attempt's artifact. */
@@ -884,9 +886,10 @@ const make = Effect.gen(function* () {
         }),
       ];
       yield* childSession(binding.sessionId, threadId);
-      // The child has no page to ask on: its run_code waits on the relay gate, as its other gated calls do.
+      // The child has no page to ask on: its run_code waits on relayed approval, as its other
+      // approval-required calls do.
       const programs = codeTools.forRunTools(ownTools, {
-        asking: binding.project.permissionMode === "full" ? HashSet.empty() : binding.gated,
+        asking: programAskingTools(binding.approvalTools, binding.project.permissionMode),
         needsApproval: false,
         ...optionalProperty("refuseCall", binding.refuseToolCall),
       });
@@ -900,14 +903,14 @@ const make = Effect.gen(function* () {
         cacheRetention: "short",
       });
       const started = yield* Ref.make(HashSet.empty<string>());
-      const relayGateHook: RunHook = {
+      const relayedApprovalHook: RunHook = {
         admit: (_scope, planned) =>
           relayDecision(binding, row, handle, signal, planned).pipe(
             Effect.map(Option.map((failure) => CallResult.Refused({ failure }))),
             Effect.mapError(asRunFailed),
           ),
       };
-      // After the approval gate: a call that reaches here may run, so the heartbeat names it until
+      // After the approval hook: a call that reaches here may run, so the heartbeat names it until
       // it settles. A denied or blocked call never reaches here.
       const traceHook: RunHook = {
         admit: (_scope, { call }) =>
@@ -988,10 +991,10 @@ const make = Effect.gen(function* () {
             toolCallId: childReviewId(row.id, toolCallId),
           }),
         }),
-        // Before the gate, so a refused repeat is never reviewed or relayed to the user.
+        // Before approval hooks, so a refused repeat is never reviewed or relayed to the user.
         yield* repeatGuardHook,
         parentRefusalHook,
-        relayGateHook,
+        relayedApprovalHook,
         traceHook,
         compacting.hook,
         // After compaction: the memo is shown at the end of every request, never left out.

@@ -25,7 +25,7 @@ import { Subagents } from "../subagents/subagents.ts";
 import { cutOutside, madeProgress, retriedAfter, RunStore, type StoredRun } from "../loop/store.ts";
 import { RunFailureCode } from "../runtime/shown-failure.ts";
 import { ApprovedTools } from "../tools/approved.ts";
-import { gatedToolNamesUnder } from "../tools/definitions.ts";
+import { approvalRequiredToolNamesFor } from "../tools/definitions.ts";
 import { FileTools } from "../tools/files.ts";
 import { MemoryTools, MemoryToolScope } from "../tools/memory.ts";
 import { OutsideTools } from "../tools/outside.ts";
@@ -281,8 +281,8 @@ const make = Effect.gen(function* () {
   const cardMcp = (home: Project, sessionId: string) =>
     Effect.map(mcpServers.cardRunTools(home, sessionId), (mcp) => ({
       tools: mcp.tools,
-      gated: HashSet.union(
-        gatedToolNamesUnder(home.permissionMode),
+      approvalTools: HashSet.union(
+        approvalRequiredToolNamesFor(home.permissionMode),
         HashSet.fromIterable(everyCallMcpTools(home.permissionMode, mcp)),
       ),
       systemPrompts:
@@ -441,7 +441,7 @@ const make = Effect.gen(function* () {
     ...allowed(cardToolNames)([
       ...fileTools.toolsFor(project),
       ...outsideTools.toolsFor(project),
-      ...approvedTools.toolsFor(project, sessionId, "gate"),
+      ...approvedTools.toolsFor(project, sessionId, "reviewed"),
       ...evidenceTools(projectId, sessionId),
       ...skills.tools,
       projectCommands.toolFor(projectId),
@@ -513,7 +513,7 @@ const make = Effect.gen(function* () {
                   ...mcp.systemPrompts,
                   ...(skills.instructions === null ? [] : [skills.instructions]),
                 ],
-                gated: mcp.gated,
+                approvalTools: mcp.approvalTools,
               },
               {
                 agent: `card-${run.card.id}-g${run.generation}`,
@@ -640,7 +640,7 @@ const make = Effect.gen(function* () {
                     ...mcp.systemPrompts,
                     ...(skills.instructions === null ? [] : [skills.instructions]),
                   ],
-                  gated: mcp.gated,
+                  approvalTools: mcp.approvalTools,
                 },
                 {
                   agent: `${input.agent}-${id}`,
@@ -796,7 +796,7 @@ const make = Effect.gen(function* () {
                     ...mcp.systemPrompts,
                     ...(skills.instructions === null ? [] : [skills.instructions]),
                   ],
-                  gated: mcp.gated,
+                  approvalTools: mcp.approvalTools,
                 },
                 {
                   agent: `goal-merge-${id}`,
