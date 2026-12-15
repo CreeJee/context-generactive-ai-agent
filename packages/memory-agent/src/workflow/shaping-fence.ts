@@ -1,7 +1,6 @@
-import { Effect, HashSet, Match, Option, Schema } from "effect";
-import type { JsonValue } from "../json.ts";
-import { asRunFailed, type RunFailed, type RunHook } from "../loop/run.ts";
-import { CallResult } from "../loop/scheduler.ts";
+import { Effect, Function as EffectFunction, HashSet, Match, Option, Schema } from "effect";
+import { asRunFailed, type RunHook } from "../loop/run.ts";
+import { CallResult, type StepCall } from "../loop/scheduler.ts";
 import { changesWorkFolder } from "../tools/effects.ts";
 import { ToolFailed } from "../tools/failure.ts";
 import type { WorkflowPhase } from "./contracts.ts";
@@ -17,19 +16,13 @@ const projectFileEditTools = HashSet.make(
 );
 const externalProjectFileEditPattern =
   /\bexternal_(?:write_file|edit_file|delete_file|write_outside_file|delete_outside_file)(?![A-Za-z0-9_])/;
-const decodeCodeParam = Schema.decodeUnknownOption(Schema.Struct({ code: Schema.String }));
+const decodeProgramCode = Schema.decodeUnknownOption(Schema.Struct({ code: Schema.String }));
 
-/** Whether `name` (or a `run_code` program in `params`) directly edits files. */
-export const changesProjectFile = ({
-  name,
-  params,
-}: {
-  readonly name: string;
-  readonly params?: JsonValue;
-}) =>
-  HashSet.has(projectFileEditTools, name) ||
-  (name === "run_code" &&
-    Option.exists(decodeCodeParam(params), ({ code }) =>
+/** Whether `call` directly edits project files, or runs a `run_code` program that calls a file editor. */
+export const changesProjectFile = (call: Pick<StepCall, "name" | "params">) =>
+  HashSet.has(projectFileEditTools, call.name) ||
+  (call.name === "run_code" &&
+    Option.exists(decodeProgramCode(call.params), ({ code }) =>
       externalProjectFileEditPattern.test(code),
     ));
 
@@ -51,33 +44,15 @@ export const goalRunningFileRefusal = ToolFailed.make({
   refused: true,
 });
 
-const refusalFor = (toolName: string, params?: JsonValue) =>
+const refusalFor = (call: Pick<StepCall, "name" | "params">) =>
   Match.type<WorkflowPhase>().pipe(
     Match.when("shaping", () => Option.some(goalShapingRefusal)),
     Match.when("running", () =>
-      Option.some(goalRunningFileRefusal).pipe(
-        Option.filter(() =>
-          changesProjectFile(
-            params === undefined ? { name: toolName } : { name: toolName, params },
-          ),
-        ),
-      ),
+      Option.liftPredicate(goalRunningFileRefusal, () => changesProjectFile(call)),
     ),
     Match.whenOr("chat", "completed", () => Option.none()),
     Match.exhaustive,
   );
-
-/** Evaluates the shaping fence against one tool call, returning any refusal before prompts. */
-export const goalShapingAdmit =
-  <E extends { readonly message: string }>(phase: Effect.Effect<WorkflowPhase, E>) =>
-  (
-    toolName: string,
-    gated = true,
-    params?: JsonValue,
-  ): Effect.Effect<Option.Option<ToolFailed>, RunFailed> =>
-    changesWorkFolder({ name: toolName, gated })
-      ? phase.pipe(Effect.map(refusalFor(toolName, params)), Effect.mapError(asRunFailed))
-      : Effect.succeedNone;
 
 /**
  * While the conversation shapes its Goal, refuses each call that can change the work folder
@@ -88,14 +63,18 @@ export const goalShapingAdmit =
  */
 export const goalShapingFence = <E extends { readonly message: string }>(
   phase: Effect.Effect<WorkflowPhase, E>,
-): RunHook => {
-  const admitTool = goalShapingAdmit(phase);
-  return {
-    beforeApproval: true,
-    admit: (_scope, call, _written, gated) =>
+): RunHook => ({
+  runsBeforeApproval: true,
+  admit: (_scope, call, _written, gated) => {
+    if (!changesWorkFolder({ name: call.name, gated })) return Effect.succeedNone;
+    return phase.pipe(
       Effect.map(
-        admitTool(call.name, gated, call.params),
-        Option.map((failure) => CallResult.Refused({ failure })),
+        EffectFunction.flow(
+          refusalFor(call),
+          Option.map((failure) => CallResult.Refused({ failure })),
+        ),
       ),
-  };
-};
+      Effect.mapError(asRunFailed),
+    );
+  },
+});

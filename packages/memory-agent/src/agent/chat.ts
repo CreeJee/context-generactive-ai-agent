@@ -205,7 +205,7 @@ import {
   type WorkflowState,
 } from "../workflow/workflow.ts";
 import { WorkflowTools, workflowInstructions } from "../workflow/tools.ts";
-import { goalShapingAdmit, goalShapingFence } from "../workflow/shaping-fence.ts";
+import { goalShapingFence } from "../workflow/shaping-fence.ts";
 import { OutcomeLedger, outcomeStandings } from "../workflow/outcome-ledger.ts";
 import { Boards } from "../workflow/board.ts";
 import {
@@ -1702,7 +1702,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
       ...(injectImageProviderTool ? [imageProviderWorkflowPrompt] : []),
       concurrentCallsInstructions,
     ];
-    const admitTool = goalShapingAdmit(
+    const workflowFence = goalShapingFence(
       Effect.map(workflows.get(sessionId), (state) => state.phase),
     );
     const child: Omit<SubagentBinding, "abortSignal"> = {
@@ -1722,13 +1722,13 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         [],
       ),
       gated,
-      admitTool,
+      workflowFence,
     };
     return {
       situation,
       gate,
       gated,
-      admitTool,
+      workflowFence,
       phaseApprovedTools,
       sharedTools,
       standingPrompts,
@@ -2453,7 +2453,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           situation,
           gate,
           gated,
-          admitTool,
+          workflowFence,
           phaseApprovedTools,
           sharedTools,
           standingPrompts,
@@ -2493,7 +2493,6 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           {
             asking: project.permissionMode === "full" ? HashSet.empty() : gated,
             needsApproval: userAnswersEveryCall(project.permissionMode),
-            admit: (toolName) => admitTool(toolName),
           },
         );
         const offered = [
@@ -2592,7 +2591,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           yield* repeatGuardHook,
           // Before the gate too: while the Goal is shaped, a call that would change files is
           // refused, never reviewed or put to the user.
-          goalShapingFence(Effect.map(workflows.get(sessionId), (state) => state.phase)),
+          workflowFence,
           ...gate,
           // After the gate, so only a call that is about to run takes the point to go back to.
           yield* workCheckpoints.hookFor({ project, sessionId }),
