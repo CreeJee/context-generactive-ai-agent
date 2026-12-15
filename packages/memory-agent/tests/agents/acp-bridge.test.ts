@@ -514,13 +514,14 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       const always = yield* editor("always");
       const write = (name: string) =>
         `call write_file ${JSON.stringify({ path: name, content: "from always\n" })}`;
-      const setSupervised = (sessionId: string) =>
+      const setMode = (sessionId: string, modeId: string) =>
         sdk(() =>
           always.agent.request(acp.methods.agent.session.setMode, {
             sessionId,
-            modeId: "supervised",
+            modeId,
           }),
         );
+      const setSupervised = (sessionId: string) => setMode(sessionId, "supervised");
 
       const first = yield* always.newSession;
       yield* setSupervised(first);
@@ -536,11 +537,19 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       expect((yield* always.prompt(first, write("always-2.txt"))).stopReason).toBe("end_turn");
       expect(always.permissions).toHaveLength(1);
 
+      // Switching the permission mode clears session grants so it asks again.
+      yield* setMode(first, "ask");
+      yield* setSupervised(first);
+      expect((yield* always.prompt(first, write("always-after-mode.txt"))).stopReason).toBe(
+        "end_turn",
+      );
+      expect(always.permissions).toHaveLength(2);
+
       // Another conversation still asks.
       const second = yield* always.newSession;
       yield* setSupervised(second);
       expect((yield* always.prompt(second, write("always-3.txt"))).stopReason).toBe("end_turn");
-      expect(always.permissions).toHaveLength(2);
+      expect(always.permissions).toHaveLength(3);
       const fs = yield* FileSystem.FileSystem;
       expect(yield* fs.exists(path.join(project.root, "always-2.txt"))).toBe(true);
     }),
