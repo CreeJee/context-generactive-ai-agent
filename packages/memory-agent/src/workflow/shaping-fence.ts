@@ -26,7 +26,7 @@ export const goalRunningFileRefusal = ToolFailed.make({
   code: goalShapingCode,
   tag: "GoalShaping",
   detail:
-    "While the Goal's board is running, direct file edits (write_file, edit_file, delete_file) are refused. Put the file change on the board as a card with edit_plan or edit_kanban_board so a card agent makes and verifies it in its worktree; use run_command only for environment work (git state, package installs, running checks).",
+    "While the Goal's board is running, direct file edits (write_file, edit_file, delete_file) are refused. Put the file change in the Plan as a card with edit_plan so a card agent makes and verifies it in its worktree.",
   refused: true,
 });
 
