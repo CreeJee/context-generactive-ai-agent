@@ -751,8 +751,8 @@ describe("run loop", () => {
               refuse: () =>
                 Effect.succeedSome(
                   ToolFailed.make({
-                    code: "goal_shaping",
-                    tag: "GoalShaping",
+                    code: "workflow_phase_refused",
+                    tag: "WorkflowPhaseRefused",
                     detail: "refused before approval",
                     refused: true,
                   }),
@@ -781,7 +781,7 @@ describe("run loop", () => {
           (yield* store.thread("thread")).find((message) => message.role === "tool"),
         ).toMatchObject({
           toolCallId: "w1",
-          error: "goal_shaping",
+          error: "workflow_phase_refused",
         });
       }),
     ),

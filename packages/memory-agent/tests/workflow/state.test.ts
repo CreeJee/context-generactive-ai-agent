@@ -152,7 +152,7 @@ testAgent()("Workflows", (it) => {
   it.effect("refuses a Goal that names two outcomes with one id", () =>
     Effect.gen(function* () {
       const id = yield* freshSession;
-      const updateGoal = yield* workflowTool(id, "shaping", "update_goal");
+      const updateGoal = yield* workflowTool(id, "planning", "update_goal");
       const failure = yield* Effect.flip(
         updateGoal({
           ...goal,
@@ -195,7 +195,7 @@ testAgent()("Workflows", (it) => {
       const id = yield* freshSession;
       const workflows = yield* Workflows;
       yield* workflows.updateGoal(id, goal);
-      const updatePlan = yield* workflowTool(id, "shaping", "update_plan");
+      const updatePlan = yield* workflowTool(id, "planning", "update_plan");
       const [store] = plan.steps;
       expect(
         yield* updatePlan({ ...plan, steps: [{ ...store!, outcomes: ["O1", "O9"] }] }),
@@ -270,7 +270,7 @@ testAgent()("Workflows", (it) => {
     }),
   );
 
-  it.effect("returns a running Plan to shaping when the Plan is revised", () =>
+  it.effect("returns a running Plan to planning when the Plan is revised", () =>
     Effect.gen(function* () {
       const id = yield* freshSession;
       yield* executing(id);
@@ -278,7 +278,7 @@ testAgent()("Workflows", (it) => {
         ...plan,
         summary: "Revised execution scope",
       });
-      expect(state.phase).toBe("shaping");
+      expect(state.phase).toBe("planning");
       expect(state.plan).toMatchObject({
         version: 2,
         status: "ready",
@@ -287,7 +287,7 @@ testAgent()("Workflows", (it) => {
       });
       expect(state.ledger.slice(-2)).toMatchObject([
         { kind: "plan_replanned", detail: "plan v2 (ready)" },
-        { kind: "phase_changed", detail: "running -> shaping (plan revised)" },
+        { kind: "phase_changed", detail: "running -> planning (plan revised)" },
       ]);
       expect(state.ledger.at(-1)?.sequence).toBe(state.ledger.at(-2)!.sequence + 1);
     }),
@@ -411,7 +411,7 @@ testAgent()("Workflows", (it) => {
       const workflows = yield* Workflows;
       yield* workflows.move(id, "goal");
       yield* workflows.updateGoal(id, goal);
-      const editGoal = yield* workflowTool(id, "shaping", "edit_goal");
+      const editGoal = yield* workflowTool(id, "planning", "edit_goal");
       expect(
         yield* editGoal({
           goalVersion: 1,
@@ -431,7 +431,7 @@ testAgent()("Workflows", (it) => {
             { action: "edit_question", questionId: "q1", blocking: true },
           ],
         }),
-      ).toMatchObject({ phase: "shaping", goal: { version: 2, status: "active" } });
+      ).toMatchObject({ phase: "planning", goal: { version: 2, status: "active" } });
       expect((yield* workflows.get(id)).goal).toMatchObject({
         version: 2,
         statement: goal.statement,
@@ -599,7 +599,7 @@ testAgent()("Workflows", (it) => {
     }),
   );
 
-  it.effect("reconciles a running phase whose Plan no longer runs back to shaping", () =>
+  it.effect("reconciles a running phase whose Plan no longer runs back to planning", () =>
     Effect.gen(function* () {
       const id = yield* freshSession;
       const workflows = yield* Workflows;
@@ -609,8 +609,8 @@ testAgent()("Workflows", (it) => {
         yield* stateJson({ ...current, plan: { ...current.plan, status: "ready" } }),
       );
       const state = yield* workflows.reconcile(id);
-      expect(state.phase).toBe("shaping");
-      expect(state.ledger.at(-1)?.detail).toBe("running -> shaping (state reconciled)");
+      expect(state.phase).toBe("planning");
+      expect(state.ledger.at(-1)?.detail).toBe("running -> planning (state reconciled)");
     }),
   );
 
@@ -625,8 +625,9 @@ testAgent()("Workflows", (it) => {
           Effect.andThen(workflows.get(id)),
           Effect.map((state) => state.phase),
         );
-      expect(yield* stored("goal")).toBe("shaping");
-      expect(yield* stored("plan")).toBe("shaping");
+      expect(yield* stored("goal")).toBe("planning");
+      expect(yield* stored("plan")).toBe("planning");
+      expect(yield* stored("shaping")).toBe("planning");
       expect(yield* stored("execute")).toBe("running");
       expect(yield* stored("verify")).toBe("running");
     }),
@@ -646,7 +647,7 @@ testAgent()("WorkflowTools live refresh", (it) => {
         const identity = yield* workflows.goalInstanceId(id);
         const updateGoal = yield* workflowTool(id, "running", "update_goal");
         expect(yield* updateGoal({ ...goal, nonGoals: [] })).toMatchObject({
-          phase: "shaping",
+          phase: "planning",
           goal: { version: 2 },
           goalInstanceId: identity,
         });
@@ -656,7 +657,7 @@ testAgent()("WorkflowTools live refresh", (it) => {
         expect(revised.goal?.verification.status).toBe("not_run");
         expect(revised.ledger.at(-1)).toMatchObject({
           kind: "phase_changed",
-          detail: "running -> shaping (goal revised)",
+          detail: "running -> planning (goal revised)",
         });
         yield* workflows.updatePlan(id, plan);
         expect((yield* workflows.get(id)).plan?.goalVersion).toBe(2);
@@ -686,7 +687,9 @@ testAgent()("WorkflowTools live refresh", (it) => {
           ),
         );
         yield* Effect.addFinalizer(() => Effect.sync(() => publish.mockRestore()));
-        const tool = yield* workflowTool(id, name === "update_goal" ? "shaping" : "running", name);
+        let toolPhase: "planning" | "running" = "running";
+        if (name === "update_goal") toolPhase = "planning";
+        const tool = yield* workflowTool(id, toolPhase, name);
         const input =
           name === "update_goal"
             ? { ...goal, statement: "Revised goal" }
@@ -734,7 +737,7 @@ testAgent()("server workflow action policy", (it) => {
             plan: { ...state.plan!, status },
           })),
           { ...state, goal: { ...state.goal!, version: 2 } },
-          { ...state, phase: "shaping", plan: { ...state.plan!, status: "executing" } },
+          { ...state, phase: "planning", plan: { ...state.plan!, status: "executing" } },
           { ...state, phase: "running", plan: { ...state.plan!, status: "executing" } },
         ];
         // The ledger goes on from the stored one, as a saved state's does.

@@ -25,39 +25,39 @@ const resolved = (phase: WorkflowPhase) => ({
 describe("workflowInstructions", () => {
   test("tells every planner what card agents and verifiers can do, and no other phase", () => {
     const planner = (phase: WorkflowPhase) => workflowInstructions(state(phase), resolved(phase));
-    for (const prompt of [planner("shaping"), planner("running")]) {
+    for (const prompt of [planner("planning"), planner("running")]) {
       expect(prompt).toContain(cardCapabilities);
     }
     expect(planner("completed")).not.toContain(cardCapabilities);
   });
-  test("tells the shaping planner its file changes are refused, and the running one its own work", () => {
-    const shaping = workflowInstructions(state("shaping"), resolved("shaping"));
+  test("tells the planning planner its file changes are refused, and the running one its own work", () => {
+    const planning = workflowInstructions(state("planning"), resolved("planning"));
     const running = workflowInstructions(state("running"), resolved("running"));
-    expect(shaping).toContain("every call that can change the project's files is refused");
-    expect(shaping).not.toContain(
+    expect(planning).toContain("every call that can change the project's files is refused");
+    expect(planning).not.toContain(
       "the user asks you for, belongs in the Plan as a card via edit_plan",
     );
     expect(running).toContain("direct file edits (write_file, edit_file, delete_file) are refused");
     expect(running).toContain("belongs in the Plan as a card via edit_plan");
     expect(running).not.toContain("every call that can change the project's files is refused");
   });
-  test("shapes a Goal by aligning first and names who approves the Plan", () => {
-    const shaping = workflowInstructions(state("shaping"), resolved("shaping"));
-    expect(shaping).toContain("save no Plan");
-    expect(shaping).toContain("the project's permission mode decides who approves the Plan");
+  test("plans a Goal by aligning first and names who approves the Plan", () => {
+    const planning = workflowInstructions(state("planning"), resolved("planning"));
+    expect(planning).toContain("save no Plan");
+    expect(planning).toContain("the project's permission mode decides who approves the Plan");
   });
   test("provides the owner-read Goal instance ID instead of inferring it from Goal version", () => {
     const prompt = workflowInstructions(state("completed"), resolved("completed"), "owner-id-123");
     expect(prompt).toContain("Current Goal instance ID: owner-id-123");
     expect(prompt).toContain("use this exact ID as previousGoalInstanceId");
-    expect(workflowInstructions(state("shaping"), resolved("shaping"), null)).toContain(
+    expect(workflowInstructions(state("planning"), resolved("planning"), null)).toContain(
       "Current Goal instance ID: (none; legacy/unbound)",
     );
   });
   test("lists the Goal's blocking open questions in the Plan prompt", () => {
     const prompt = workflowInstructions(
       {
-        ...state("shaping"),
+        ...state("planning"),
         goal: {
           version: 1,
           statement: "Resolve two independent changes",
@@ -80,7 +80,7 @@ describe("workflowInstructions", () => {
           updatedAt: "2026-09-30T00:00:00.000Z",
         },
       },
-      resolved("shaping"),
+      resolved("planning"),
     );
 
     expect(prompt).toContain("Which approach for the second change?");
@@ -128,7 +128,7 @@ describe("workflowInstructions", () => {
   });
 
   test("a recorded non-blocking question does not prevent a ready Plan from executing", () => {
-    const template = state("shaping");
+    const template = state("planning");
     const goal: NonNullable<WorkflowState["goal"]> = {
       version: 1,
       statement: "Investigate",
@@ -162,7 +162,7 @@ describe("workflowInstructions", () => {
     };
     const ready = { ...template, goal, plan };
     expect(workflowActions(ready).moves.run).toEqual({ allowed: true, intent: "start" });
-    expect(workflowInstructions(ready, resolved("shaping"))).toContain(
+    expect(workflowInstructions(ready, resolved("planning"))).toContain(
       "non-blocking open question",
     );
     expect(workflowActions({ ...ready, plan: { ...plan, status: "draft" } }).moves.run).toEqual({

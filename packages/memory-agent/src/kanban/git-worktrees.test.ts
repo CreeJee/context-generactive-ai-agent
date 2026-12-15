@@ -8,7 +8,7 @@ import { StorageRoot } from "../config/storage-root.ts";
 import { resolveRootPath } from "../files/path-policy.ts";
 import {
   canonicalPathEffect,
-  resolveFencedOutsidePath,
+  resolveScopedOutsidePath,
   resolveProjectPath,
 } from "../files/paths.ts";
 import { KanbanTemplate, kanbanTestLayer } from "../testing/kanban.ts";
@@ -351,7 +351,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             (yield* resolveRootPath(tools, path.join(project, "a.txt"), "file")).absolute,
           ).toBe(path.join(own.toolRoot, "a.txt"));
           const outside = (target: string, kind: "file" | "directory" | "new-or-file") =>
-            resolveFencedOutsidePath(tools.toolFence, tools.root, storage, target, kind).pipe(
+            resolveScopedOutsidePath(tools.toolScope, tools.root, storage, target, kind).pipe(
               Effect.as("allowed"),
               Effect.catchTag("PathRejected", (rejection) => Effect.succeed(rejection.reason)),
             );
@@ -585,8 +585,8 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             path.join(own.toolRoot, "a.txt"),
           );
           const outside = (target: string) =>
-            resolveFencedOutsidePath(
-              tools.toolFence,
+            resolveScopedOutsidePath(
+              tools.toolScope,
               tools.root,
               storage,
               target,
@@ -612,7 +612,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             "outside_tool_root",
             "allowed",
           ]);
-          // The Goal-level checkout is fenced the same way.
+          // The Goal-level checkout is scoped the same way.
           const checkout = yield* worktrees.goalCheckout(goal, yield* worktrees.goalHead(goal));
           expect(checkout.deniedRoots).toEqual(
             expect.arrayContaining([thread, project, elsewhere]),

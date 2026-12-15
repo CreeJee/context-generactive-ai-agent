@@ -7,10 +7,10 @@ import {
   isCredentialPath,
   PathRejected,
   relativeBelow,
-  resolveFencedOutsidePath,
+  resolveScopedOutsidePath,
   resolveOutsidePath,
   resolveProjectPath,
-  type Fenced,
+  type WithToolScope,
 } from "./paths.ts";
 
 const { isAbsolute, join, relative, resolve } = path;
@@ -35,8 +35,8 @@ const { isAbsolute, join, relative, resolve } = path;
  * every project rule (no `..`, links, `.git` or credentials).
  */
 
-/** The run a path is read for: its root, and a kanban card's fence. */
-export type ToolRoots = Fenced<{ readonly root: string }>;
+/** The run a path is read for: its root, and a kanban card's scope. */
+export type ToolRoots = WithToolScope<{ readonly root: string }>;
 
 export type PathPlace = Data.TaggedEnum<{
   /** Below the run's root; `relative` is what the file tools take (unchecked if given relative). */
@@ -58,7 +58,7 @@ const toRelative = (below: string) => (below === "" ? "." : below);
 const placeAbsolute = Effect.fnUntraced(function* (roots: ToolRoots, given: string) {
   yield* Effect.when(reject(given, "invalid_path"), Effect.succeed(hasControlCharacter(given)));
   const canonical = yield* canonicalPathEffect(resolve(given));
-  const inUserRoot = Option.match(Option.fromNullishOr(roots.toolFence?.userRoot), {
+  const inUserRoot = Option.match(Option.fromNullishOr(roots.toolScope?.userRoot), {
     onNone: () => Effect.succeed(Option.none<string>()),
     onSome: (userRoot) => relativeBelow(userRoot, canonical),
   }).pipe(
@@ -133,7 +133,7 @@ export const onlyInUserFolder = Effect.fn("PathPolicy.onlyInUserFolder")(functio
   roots: ToolRoots,
   below: string,
 ) {
-  return yield* Option.match(Option.fromNullishOr(roots.toolFence?.userRoot), {
+  return yield* Option.match(Option.fromNullishOr(roots.toolScope?.userRoot), {
     onNone: () => Effect.succeed(Option.none<string>()),
     onSome: (userRoot) =>
       Effect.zipWith(
@@ -243,7 +243,7 @@ export const resolveOutsideToolPath = Effect.fn("PathPolicy.resolveOutsideToolPa
   return yield* PathPlace.$match(yield* placePath(roots, given), {
     Root: ({ relative: below }) => insideProject(given, below),
     Mapped: ({ relative: below }) => insideProject(given, below),
-    Outside: () => resolveFencedOutsidePath(roots.toolFence, roots.root, storageRoot, given, kind),
+    Outside: () => resolveScopedOutsidePath(roots.toolScope, roots.root, storageRoot, given, kind),
   });
 });
 
@@ -346,7 +346,7 @@ export const folderMentions = Effect.fn("PathPolicy.folderMentions")(function* (
   });
   const folders: ReadonlyArray<readonly [FolderMention["folder"], string]> = [
     ["root", roots.root],
-    ...Option.match(Option.fromNullishOr(roots.toolFence?.userRoot), {
+    ...Option.match(Option.fromNullishOr(roots.toolScope?.userRoot), {
       onNone: () => [],
       onSome: (userRoot) => [["user", userRoot] as const],
     }),

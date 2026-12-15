@@ -1,5 +1,5 @@
 import { Context, Effect, Option, Layer, Schema } from "effect";
-import type { Fenced } from "../files/paths.ts";
+import type { WithToolScope } from "../files/paths.ts";
 import type { Project } from "../projects/projects.ts";
 import { ActiveProvider } from "../providers/active-provider.ts";
 import { fallbackLogged } from "../runtime/logged-failures.ts";
@@ -85,7 +85,7 @@ const make = Effect.gen(function* () {
   const skillRouter = yield* SkillRouter;
   const active = yield* ActiveProvider;
 
-  const instructionsOf = (project: Fenced<Project>, sessionId: string, name: string) =>
+  const instructionsOf = (project: WithToolScope<Project>, sessionId: string, name: string) =>
     Effect.map(skills.read(project, sessionId, name), (document) =>
       Option.match(document, {
         onNone: () => ({ error: "skill_not_found", name }),
@@ -105,7 +105,7 @@ const make = Effect.gen(function* () {
     );
 
   const read = Effect.fn("SkillTools.read")(function* (
-    project: Fenced<Project>,
+    project: WithToolScope<Project>,
     sessionId: string,
     { name, file }: typeof ReadSkillInput.Type,
   ) {
@@ -128,7 +128,7 @@ const make = Effect.gen(function* () {
    * chooses among more of them. A router that fails gives the search's best instead.
    */
   const find = Effect.fn("SkillTools.find")(function* (
-    project: Fenced<Project>,
+    project: WithToolScope<Project>,
     sessionId: string,
     { query }: typeof FindSkillInput.Type,
   ) {
@@ -165,7 +165,7 @@ const make = Effect.gen(function* () {
      * tools run on the loop's fiber, so their spans join the run's trace.
      */
     toolsFor: Effect.fn("SkillTools.toolsFor")(function* (
-      project: Fenced<Project>,
+      project: WithToolScope<Project>,
       sessionId: string,
     ) {
       yield* search.prepare(project, sessionId);

@@ -509,10 +509,10 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
 
   /**
    * The worktree as the card's tools see it, with the user's checkouts and every card worktree
-   * fenced off: the folder the Goal started in, the repository's main checkout and its other
-   * worktrees (a card must not write into another thread's folder either), and the worktrees base.
-   * The worktrees below the base, the card's own among them, are covered by the base; the fence
-   * never applies to the run's own root.
+   * excluded from outside tools: the folder the Goal started in, the repository's main checkout
+   * and its other worktrees (a card must not write into another thread's folder either), and the
+   * worktrees base. The worktrees below the base, the card's own among them, are covered by the
+   * base; the exclusion never applies to the run's own root.
    */
   const toolView = Effect.fnUntraced(function* (
     operation: Operation,

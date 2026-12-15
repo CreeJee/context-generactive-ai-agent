@@ -182,10 +182,10 @@ const Expected = Data.taggedEnum<Expected>();
 const applied = Expected.applied();
 const refused = (reason: string) => Expected.refused({ reason });
 
-/** Goal mode shaping, the earlier run completed, and the current Goal named. */
+/** Goal mode planning, the earlier run completed, and the current Goal named. */
 const admissible = {
   to: "goal",
-  phase: "shaping",
+  phase: "planning",
   closed: false,
   historicalRun: "completed",
   previous: "current",
@@ -255,7 +255,7 @@ const transitionCases: ReadonlyArray<{
 
 /** The session's start_new_goal, called as the model would from the run `runId`. */
 const goalTool = Effect.fnUntraced(function* (session: string, runId: string) {
-  const tools = (yield* WorkflowTools).toolsFor(session, "shaping", runId);
+  const tools = (yield* WorkflowTools).toolsFor(session, "planning", runId);
   return (input: JsonValue) => callTool(tools, "start_new_goal", input);
 });
 
@@ -326,7 +326,7 @@ testAgent()("explicit new Goal transition", (it) => {
           .toolsFor(f.session, phase, f.invoking)
           .some(({ tool }) => tool.name === "start_new_goal");
       (["chat", "running"] as const).forEach((phase) => expect(exposed(phase)).toBe(false));
-      (["shaping", "completed"] as const).forEach((phase) => expect(exposed(phase)).toBe(true));
+      (["planning", "completed"] as const).forEach((phase) => expect(exposed(phase)).toBe(true));
       const call = yield* goalTool(f.session, f.invoking);
       // The owner checks the session at call time: a run started since then refuses it.
       const other = `${f.session}:other`;
@@ -551,7 +551,7 @@ testAgent()("new Goal transition across reopening", (it) => {
         const newId = yield* identity(session);
         expect(newId).not.toBe(old);
         expect(yield* workflows.get(session)).toMatchObject({
-          phase: "shaping",
+          phase: "planning",
           plan: null,
           goal: { version: 1, evidence: [], verification: { status: "not_run", evidence: [] } },
         });
@@ -613,7 +613,7 @@ testAgent()("new Goal transition across reopening", (it) => {
         expect(yield* rows("goalInstances", f.session)).toHaveLength(2);
         yield* expectHistoryKept(f.session, before);
         expect(yield* f.workflows.get(f.session)).toMatchObject({
-          phase: "shaping",
+          phase: "planning",
           goal: { statement: "second", version: 1 },
           plan: null,
         });

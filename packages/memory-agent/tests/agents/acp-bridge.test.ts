@@ -1524,7 +1524,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       );
       // `/goal` alone only changes the mode: nothing is said to the model.
       yield* prompt(opened.sessionId, "/goal");
-      expect(yield* phase).toBe("shaping");
+      expect(yield* phase).toBe("planning");
       expect(yield* (yield* Nodes).session(opened.sessionId)).toEqual([]);
       expect(text()).toContain("Goal 모드");
 
@@ -1533,7 +1533,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
 
       // `/goal <what to achieve>` changes the mode and sends the rest as the user's message.
       yield* prompt(opened.sessionId, "/goal hello from the goal");
-      expect(yield* phase).toBe("shaping");
+      expect(yield* phase).toBe("planning");
       expect(
         (yield* (yield* Nodes).session(opened.sessionId)).map((node) => [node.kind, node.text]),
       ).toContainEqual(["user", "hello from the goal"]);

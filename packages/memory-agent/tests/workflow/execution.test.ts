@@ -320,7 +320,7 @@ testAgent({ testProvider: { responder } })("approved Plan execution", (it) => {
       const state = yield* env.use(
         Effect.flatMap(Workflows, (workflows) => workflows.get(session.id)),
       );
-      expect([state.phase, state.plan?.status]).toEqual(["shaping", "ready"]);
+      expect([state.phase, state.plan?.status]).toEqual(["planning", "ready"]);
       expect(yield* session.board).toBe(false);
       // The run that ends after the user answered that Goal starts its board.
       yield* runTurn(session.id, `${session.id}-answer`, "Yes, go on");
@@ -338,7 +338,7 @@ testAgent({ testProvider: { responder } })("approved Plan execution", (it) => {
       const state = yield* env.use(
         Effect.flatMap(Workflows, (workflows) => workflows.get(session.id)),
       );
-      expect([state.phase, state.plan?.status]).toEqual(["shaping", "ready"]);
+      expect([state.phase, state.plan?.status]).toEqual(["planning", "ready"]);
       expect(yield* session.board).toBe(false);
       yield* env.use(Effect.flatMap(AgentChat, (chat) => chat.moveWorkflow(session.id, "run")));
       yield* waitForBoard(session.board);
@@ -439,11 +439,11 @@ testAgent({ testProvider: { responder } })("approved Plan execution", (it) => {
       );
       yield* env.use(Effect.flatMap(AgentChat, (chat) => chat.moveWorkflow(session.id, "run")));
       yield* waitForBoard(session.board);
-      // A revised Plan waits to be confirmed in shaping while its board stays active.
+      // A revised Plan waits to be confirmed in planning while its board stays active.
       const state = yield* env.use(
         Effect.flatMap(Workflows, (workflows) => workflows.updatePlan(session.id, plan)),
       );
-      expect(state.phase).toBe("shaping");
+      expect(state.phase).toBe("planning");
       expect(yield* session.board).toBe(true);
       yield* runTurn(session.id, `${session.id}-turn`, "Why does the Plan need confirming?");
       const tools = session.invocations()[0]?.toolNames ?? [];
@@ -471,7 +471,7 @@ testAgent({ testProvider: { responder } })("approved Plan execution", (it) => {
       );
       yield* env.use(Effect.flatMap(AgentChat, (chat) => chat.moveWorkflow(session.id, "run")));
       yield* waitForBoard(session.board);
-      // Back in shaping the board stays active while the planner writes the next Plan.
+      // Back in planning the board stays active while the planner writes the next Plan.
       yield* env.use(Effect.flatMap(Workflows, (workflows) => workflows.move(session.id, "goal")));
       yield* runTurn(session.id, `${session.id}-turn`, "Plan the rest");
       // The owner approves this Plan once the run ends, and the board that kept running runs it.
@@ -513,7 +513,7 @@ testAgent({ testProvider: { responder } })("approved Plan execution", (it) => {
       const waiting = yield* env.use(
         Effect.flatMap(Workflows, (workflows) => workflows.get(session.id)),
       );
-      expect([waiting.phase, waiting.plan?.status]).toEqual(["shaping", "ready"]);
+      expect([waiting.phase, waiting.plan?.status]).toEqual(["planning", "ready"]);
       const approved = yield* env.use(
         Effect.flatMap(AgentChat, (chat) => chat.moveWorkflow(session.id, "run")),
       );

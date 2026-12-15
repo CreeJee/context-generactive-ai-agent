@@ -153,7 +153,7 @@ testAgent({ testProvider: { responder: gatedResponder } })("chat runs", (it) => 
       expect(stopped.lastRun).toMatchObject({ runId: running.running!.runId, status: "aborted" });
       expect(stopped.actions.moves.goal).toEqual({ allowed: true });
       expect(yield* (yield* Workflows).get(session.id)).toMatchObject({
-        phase: "shaping",
+        phase: "planning",
       });
     }),
   );
