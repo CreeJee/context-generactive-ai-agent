@@ -3,11 +3,11 @@ import { Effect, Option, Ref } from "effect";
 import { describe, expect } from "vite-plus/test";
 import type { WorkflowPhase } from "./contracts.ts";
 import {
-  goalRunningFileRefusal,
-  goalShapingRefusal,
+  boardRunningFileRefusal,
+  goalPlanningRefusal,
   refuseWorkflowToolCall,
   type WorkflowToolCall,
-} from "./shaping-fence.ts";
+} from "./tool-refusal.ts";
 
 const readOnlyCommand: WorkflowToolCall = { name: "run_command", requiresApproval: false };
 const mutatingCommand: WorkflowToolCall = { name: "run_command", requiresApproval: true };
@@ -25,17 +25,17 @@ const refuseInPhase = (phase: WorkflowPhase, call: WorkflowToolCall) =>
   });
 
 describe("refuseWorkflowToolCall", () => {
-  it.effect("refuses a call that would change files while the Goal is shaped", () =>
+  it.effect("refuses a call that would change files while planning the Goal", () =>
     Effect.gen(function* () {
       for (const name of ["write_file", "edit_file", "delete_file", "run_code", "run_subagent"]) {
-        expect((yield* refuseInPhase("shaping", { name })).refusal).toEqual(
-          Option.some(goalShapingRefusal),
+        expect((yield* refuseInPhase("planning", { name })).refusal).toEqual(
+          Option.some(goalPlanningRefusal),
         );
       }
       // A command its plan runs as one that only looks is let through; any other is refused.
-      expect((yield* refuseInPhase("shaping", readOnlyCommand)).refusal).toEqual(Option.none());
-      expect((yield* refuseInPhase("shaping", mutatingCommand)).refusal).toEqual(
-        Option.some(goalShapingRefusal),
+      expect((yield* refuseInPhase("planning", readOnlyCommand)).refusal).toEqual(Option.none());
+      expect((yield* refuseInPhase("planning", mutatingCommand)).refusal).toEqual(
+        Option.some(goalPlanningRefusal),
       );
     }),
   );
@@ -52,7 +52,7 @@ describe("refuseWorkflowToolCall", () => {
           "delete_outside_file",
         ]) {
           expect((yield* refuseInPhase("running", { name })).refusal).toEqual(
-            Option.some(goalRunningFileRefusal),
+            Option.some(boardRunningFileRefusal),
           );
         }
         expect(
@@ -60,19 +60,19 @@ describe("refuseWorkflowToolCall", () => {
             name: "run_code",
             params: { code: 'await external_write_file({ path: "a", content: "b" })' },
           })).refusal,
-        ).toEqual(Option.some(goalRunningFileRefusal));
+        ).toEqual(Option.some(boardRunningFileRefusal));
         expect(
           (yield* refuseInPhase("running", {
             name: "run_code",
             params: { code: "const write = external_edit_file; await write({});" },
           })).refusal,
-        ).toEqual(Option.some(goalRunningFileRefusal));
+        ).toEqual(Option.some(boardRunningFileRefusal));
         expect(
           (yield* refuseInPhase("running", {
             name: "run_code",
             params: { code: 'await globalThis["external_delete_file"]?.({});' },
           })).refusal,
-        ).toEqual(Option.some(goalRunningFileRefusal));
+        ).toEqual(Option.some(boardRunningFileRefusal));
         expect(
           (yield* refuseInPhase("running", {
             name: "run_code",
@@ -92,7 +92,7 @@ describe("refuseWorkflowToolCall", () => {
   it.effect("lets reads through without reading the phase", () =>
     Effect.gen(function* () {
       for (const name of ["read_file", "search_files", "find_memory", "edit_goal", "update_plan"]) {
-        expect(yield* refuseInPhase("shaping", { name })).toEqual({
+        expect(yield* refuseInPhase("planning", { name })).toEqual({
           refusal: Option.none(),
           reads: 0,
         });

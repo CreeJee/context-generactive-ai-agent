@@ -377,7 +377,7 @@ testAgent({ testProvider })("asynchronous subagents", (it) => {
         openQuestions: [],
         status: "active",
       });
-      // A board runs an approved Plan; while the Goal is still shaped, the fence refuses subagents.
+      // A board runs an approved Plan; while the Goal is still planned, tool refusal blocks subagents.
       yield* workflows.updatePlan(sessionId, {
         summary: "Run the board",
         steps: [],

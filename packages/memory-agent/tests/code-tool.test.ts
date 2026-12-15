@@ -262,8 +262,8 @@ testAgent()("run_code", (it) => {
         Effect.succeed(
           Option.liftPredicate(
             ToolFailed.make({
-              code: "goal_shaping",
-              tag: "GoalShaping",
+              code: "workflow_phase_refused",
+              tag: "WorkflowPhaseRefused",
               detail: "blocked dynamically",
               refused: true,
             }),
@@ -284,7 +284,7 @@ testAgent()("run_code", (it) => {
       expect(yield* Ref.get(executions)).toBe(0);
       expect(result).toMatchObject({
         status: "threw",
-        error: "Error: goal_shaping: blocked dynamically",
+        error: "Error: workflow_phase_refused: blocked dynamically",
       });
     }),
   );

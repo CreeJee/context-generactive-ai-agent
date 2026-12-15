@@ -14,7 +14,7 @@ import { changesWorkFolder } from "../tools/effects.ts";
 import { ToolFailed } from "../tools/failure.ts";
 import type { WorkflowPhase } from "./contracts.ts";
 
-export const goalShapingCode = "goal_shaping";
+export const workflowPhaseRefusalCode = "workflow_phase_refused";
 
 export interface WorkflowToolCall {
   readonly name: string;
@@ -68,19 +68,19 @@ export const changesProjectFile = (
     Match.orElse(() => Effect.succeed(false)),
   );
 
-/** What the model reads in place of a result for a call the fence refused while shaping. */
-export const goalShapingRefusal = ToolFailed.make({
-  code: goalShapingCode,
-  tag: "GoalShaping",
+/** What the model reads in place of a result for a call refused while planning the Goal. */
+export const goalPlanningRefusal = ToolFailed.make({
+  code: workflowPhaseRefusalCode,
+  tag: "WorkflowPhaseRefused",
   detail:
-    "While the Goal is being shaped, calls that can change the project's files are refused: writing or deleting files, commands that do more than look, skills, programs, subagents and delegation. Read and search the project, run commands that only look, and put the change in the Plan as a card; card agents make it once the Plan is approved.",
+    "While planning the Goal, calls that can change the project's files are refused: writing or deleting files, commands that do more than look, skills, programs, subagents and delegation. Read and search the project, run commands that only look, and put the change in the Plan as a card; card agents make it once the Plan is approved.",
   refused: true,
 });
 
 /** What the model reads in place of a result for a direct file edit refused while the board runs. */
-export const goalRunningFileRefusal = ToolFailed.make({
-  code: goalShapingCode,
-  tag: "GoalShaping",
+export const boardRunningFileRefusal = ToolFailed.make({
+  code: workflowPhaseRefusalCode,
+  tag: "WorkflowPhaseRefused",
   detail:
     "While the Goal's board is running, direct file edits (write_file, edit_file, delete_file) are refused. Put the file change in the Plan as a card with edit_plan so a card agent makes and verifies it in its worktree.",
   refused: true,
@@ -88,10 +88,10 @@ export const goalRunningFileRefusal = ToolFailed.make({
 
 const refusalFor = (call: Pick<WorkflowToolCall, "name" | "params">) =>
   Match.type<WorkflowPhase>().pipe(
-    Match.when("shaping", () => Effect.succeedSome(goalShapingRefusal)),
+    Match.when("planning", () => Effect.succeedSome(goalPlanningRefusal)),
     Match.when("running", () =>
       Effect.map(changesProjectFile(call), (editsProjectFile) =>
-        Option.liftPredicate(goalRunningFileRefusal, () => editsProjectFile),
+        Option.liftPredicate(boardRunningFileRefusal, () => editsProjectFile),
       ),
     ),
     Match.whenOr("chat", "completed", () => Effect.succeedNone),
@@ -100,8 +100,8 @@ const refusalFor = (call: Pick<WorkflowToolCall, "name" | "params">) =>
 
 /**
  * Decides whether a tool call in the conversation's current `phase` is refused before any approval
- * hook reviews it or asks the user: while shaping, refuses each call that can change the work folder
- * (`changesWorkFolder`); while the board is running, refuses direct project file edits
+ * hook reviews it or asks the user: while planning, refuses each call that can change the work
+ * folder (`changesWorkFolder`); while the board is running, refuses direct project file edits
  * (`changesProjectFile`). Reads `phase` only for calls that can change the work folder.
  */
 export const refuseWorkflowToolCall: {
@@ -135,9 +135,9 @@ export const refuseWorkflowToolCall: {
 /**
  * Attaches {@link refuseWorkflowToolCall} to a run as a `RunHook` before approval prompts and hooks.
  * The tools stay offered so a phase change does not invalidate the prompt cache, and the phase is
- * read at the call because a run that starts a Goal enters shaping partway through.
+ * read at the call because a run that starts a Goal enters planning partway through.
  */
-export const goalShapingFence = <E extends { readonly message: string }>(
+export const createWorkflowToolRefusalHook = <E extends { readonly message: string }>(
   phase: Effect.Effect<WorkflowPhase, E>,
 ): RunHook => ({
   refuse: (_scope, { call, requiresApproval }) =>

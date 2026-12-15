@@ -25,7 +25,7 @@ import {
   type Snapshot,
 } from "../files/listing.ts";
 import { resolveReadPath, resolveRootPath, type ToolRoots } from "../files/path-policy.ts";
-import { PathRejected, resolveProjectPath, type Fenced } from "../files/paths.ts";
+import { PathRejected, resolveProjectPath, type WithToolScope } from "../files/paths.ts";
 import { decodeSearchCursor, encodeSearchCursor, searchTextFilesEffect } from "../files/search.ts";
 import {
   createTextFileEffect,
@@ -349,13 +349,13 @@ const make = Effect.gen(function* () {
     optionalProperty("pathMapped", Option.getOrUndefined(note));
 
   /** The file tools' calls in the run's root, each failing with what the model reads. */
-  const callsFor = ({ root, toolFence }: ToolRoots) => ({
+  const callsFor = ({ root, toolScope }: ToolRoots) => ({
     listFiles: ({ directory, glob, snapshot, offset }: typeof listFilesInput.Type) =>
       guardedEffect(
         directory ?? ".",
         Effect.gen(function* () {
           const taken = yield* Option.match(Option.liftPredicate(snapshot, isTruthy), {
-            onNone: () => snapshotFor({ root, toolFence }, directory, glob),
+            onNone: () => snapshotFor({ root, toolScope }, directory, glob),
             onSome: (id) => earlierSnapshot(id, root),
           });
           const view = yield* unexpired(
@@ -414,7 +414,7 @@ const make = Effect.gen(function* () {
           const started = yield* Option.match(position, {
             onSome: () => Effect.succeedNone,
             onNone: () =>
-              resolveRootPath({ root, toolFence }, directory ?? ".", "directory").pipe(
+              resolveRootPath({ root, toolScope }, directory ?? ".", "directory").pipe(
                 Effect.flatMap((resolved) =>
                   Effect.forkChild(
                     gitGrepFilesEffect({
@@ -431,7 +431,7 @@ const make = Effect.gen(function* () {
           });
           const taken = yield* Option.match(position, {
             onSome: (at) => earlierSnapshot(at.snapshot, root),
-            onNone: () => snapshotFor({ root, toolFence }, directory, glob),
+            onNone: () => snapshotFor({ root, toolScope }, directory, glob),
           });
           const view = yield* unexpired(
             Effect.succeed(taken.view),
@@ -510,7 +510,7 @@ const make = Effect.gen(function* () {
       guardedEffect(
         path,
         Effect.gen(function* () {
-          const resolved = yield* resolveReadPath({ root, toolFence }, path, "file");
+          const resolved = yield* resolveReadPath({ root, toolScope }, path, "file");
           const lines = Math.min(Math.max(1, maxLines ?? 400), 2000);
           return {
             path: resolved.relative,
@@ -530,7 +530,7 @@ const make = Effect.gen(function* () {
       guardedChange(
         given,
         Effect.gen(function* () {
-          const resolved = yield* resolveRootPath({ root, toolFence }, given, "new-or-file");
+          const resolved = yield* resolveRootPath({ root, toolScope }, given, "new-or-file");
           const path = resolved.relative;
           const mapped = pathMapped(resolved.mappedNote);
           const create = Effect.map(
@@ -592,7 +592,7 @@ const make = Effect.gen(function* () {
       guardedChange(
         given,
         Effect.gen(function* () {
-          const resolved = yield* resolveRootPath({ root, toolFence }, given, "file");
+          const resolved = yield* resolveRootPath({ root, toolScope }, given, "file");
           const path = resolved.relative;
           const file = yield* readTextFileEffect({
             absolute: resolved.absolute,
@@ -631,7 +631,7 @@ const make = Effect.gen(function* () {
       guardedChange(
         given,
         Effect.gen(function* () {
-          const resolved = yield* resolveRootPath({ root, toolFence }, given, "file");
+          const resolved = yield* resolveRootPath({ root, toolScope }, given, "file");
           const path = resolved.relative;
           const removed = yield* deleteTextFileEffect({
             absolute: resolved.absolute,
@@ -656,7 +656,7 @@ const make = Effect.gen(function* () {
      * relative to the project or absolute inside it (`path-policy.ts`). They run on
      * the loop's fiber, so their spans join the run's trace.
      */
-    toolsFor: (project: Fenced<Project>) => {
+    toolsFor: (project: WithToolScope<Project>) => {
       const calls = callsFor(project);
       return [
         runTool({ ...listFiles, handler: calls.listFiles }),

@@ -15,7 +15,7 @@ import {
 } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import type { Fenced } from "../files/paths.ts";
+import type { WithToolScope } from "../files/paths.ts";
 import type { RunHook } from "../loop/run.ts";
 import type { Project } from "../projects/projects.ts";
 import { findExecutable } from "../runtime/host.ts";
@@ -432,10 +432,10 @@ const make = Effect.gen(function* () {
      * started (a card's agent, a verifier, a conflict resolver) gets a hook that does nothing.
      */
     hookFor: Effect.fnUntraced(function* (binding: {
-      readonly project: Fenced<Pick<Project, "root">>;
+      readonly project: WithToolScope<Pick<Project, "root">>;
       readonly sessionId: string;
     }) {
-      if (binding.project.toolFence?.boardRun === true) return {} satisfies RunHook;
+      if (binding.project.toolScope?.boardRun === true) return {} satisfies RunHook;
       const tried = yield* Ref.make(false);
       // Calls admitted at once wait for the point the first of them takes.
       const one = yield* Semaphore.make(1);

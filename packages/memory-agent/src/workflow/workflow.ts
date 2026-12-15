@@ -582,7 +582,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
     /**
      * The approval a card the planner adds now waits for: on a board running an approved Plan,
      * every new card it adds waits until the board's approval policy approves it. A card written
-     * while shaping is approved with the Plan, even when an earlier approval left its board
+     * while planning is approved with the Plan, even when an earlier approval left its board
      * active. A user's own cards never wait.
      */
     const approvalFor = (

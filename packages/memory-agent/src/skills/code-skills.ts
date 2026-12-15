@@ -19,7 +19,7 @@ import { SecureRandom } from "effect/crypto";
 import { SqlClient } from "effect/sql";
 import { folderMentions, isPlainPath, replaceFolderMentions } from "../files/path-policy.ts";
 import { optionalProperty } from "../optional-property.ts";
-import { resolveProjectPath, type Fenced } from "../files/paths.ts";
+import { resolveProjectPath, type WithToolScope } from "../files/paths.ts";
 import { readTextFileEffect, sha256 } from "../files/text.ts";
 import { JsonValue } from "../json.ts";
 import { userAnswersEveryCall } from "../projects/contracts.ts";
@@ -321,12 +321,12 @@ const programBody = (program: SkillProgram) =>
  * whose path a program cannot take as it is (spaces, quotes, shell characters) is refused.
  */
 const cardFolderRewritten = Effect.fnUntraced(function* (
-  project: Fenced<Project>,
+  project: WithToolScope<Project>,
   program: SkillProgram,
 ) {
   const body = programBody(program);
   const own = (yield* folderMentions(project, body.text)).filter(({ folder }) => folder === "root");
-  const userRoot = Option.filter(Option.fromNullishOr(project.toolFence?.userRoot), () =>
+  const userRoot = Option.filter(Option.fromNullishOr(project.toolScope?.userRoot), () =>
     EffectArray.isReadonlyArrayNonEmpty(own),
   );
   return yield* Option.match(userRoot, {
@@ -344,8 +344,8 @@ const cardFolderRewritten = Effect.fnUntraced(function* (
 });
 
 /** What a card's save result tells the model when the program names the user's project folder. */
-const cardFolderNote = (project: Fenced<Project>) =>
-  `In this kanban card, paths to the card's own folder (${project.root}) are saved as the user's project folder (${project.toolFence?.userRoot ?? project.root}). A skill run in a card reads that folder as the card's own copy, except files the copy does not have because git does not track them (like .env or node_modules), which it reads in the user's folder. So the skill works here and after the card is merged.`;
+const cardFolderNote = (project: WithToolScope<Project>) =>
+  `In this kanban card, paths to the card's own folder (${project.root}) are saved as the user's project folder (${project.toolScope?.userRoot ?? project.root}). A skill run in a card reads that folder as the card's own copy, except files the copy does not have because git does not track them (like .env or node_modules), which it reads in the user's folder. So the skill works here and after the card is merged.`;
 
 /** How SKILL.md tells a reader to run the skill. */
 const runLine = (name: string, program: SkillProgram) =>
@@ -510,7 +510,7 @@ const make = Effect.gen(function* () {
    * conversation's candidate, the promoted skill, or the committed skill folder.
    */
   const program = Effect.fn("CodeSkills.program")(function* (
-    project: Fenced<Project>,
+    project: WithToolScope<Project>,
     sessionId: string | undefined,
     name: string,
   ) {
@@ -529,7 +529,7 @@ const make = Effect.gen(function* () {
      * asks again. A skill keeps one program: saving it in the other runtime replaces the old one.
      */
     save: Effect.fn("CodeSkills.save")(function* (
-      project: Fenced<Project>,
+      project: WithToolScope<Project>,
       sessionId: string,
       input: {
         readonly name: string;
@@ -625,7 +625,7 @@ const make = Effect.gen(function* () {
      * The program `save` would save in place of `program`, or none when it saves it as given; the
      * approval asks about this one (`CallPlan.Rewritten`).
      */
-    rewritten: (project: Fenced<Project>, program: SkillProgram) =>
+    rewritten: (project: WithToolScope<Project>, program: SkillProgram) =>
       cardFolderRewritten(project, program).pipe(Effect.provideContext(platform)),
 
     /**
@@ -634,7 +634,7 @@ const make = Effect.gen(function* () {
      * it was approved before.
      */
     runnable: Effect.fn("CodeSkills.runnable")(function* (
-      project: Fenced<Project>,
+      project: WithToolScope<Project>,
       sessionId: string | undefined,
       name: string,
     ) {

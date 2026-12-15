@@ -60,7 +60,7 @@ testAgent()("PlanNodes", (it) => {
         text: plan.summary,
         detail: { toolName: "update_plan", toolCallId: "call-update_plan" },
       });
-      const tools = (yield* WorkflowTools).toolsFor(id, "shaping", runId);
+      const tools = (yield* WorkflowTools).toolsFor(id, "planning", runId);
       yield* callTool(tools, "update_plan", plan);
 
       const first = yield* planNodes.forVersion(id, 1);

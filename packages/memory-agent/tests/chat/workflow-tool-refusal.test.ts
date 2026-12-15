@@ -2,7 +2,7 @@ import { Effect, FileSystem, Path, Schema } from "effect";
 import { expect } from "vite-plus/test";
 import type { JsonValue } from "../../src/json.ts";
 import { AgUiEvent } from "../../src/loop/chunks.ts";
-import { goalShapingCode } from "../../src/workflow/shaping-fence.ts";
+import { workflowPhaseRefusalCode } from "../../src/workflow/tool-refusal.ts";
 import { Workflows } from "../../src/workflow/workflow.ts";
 import { runTurn, toolResults } from "../support/chat-client.ts";
 import { selectTestModel } from "../support/provider.ts";
@@ -78,9 +78,9 @@ const startRunningBoard = (sessionId: string) =>
     ),
   );
 
-testAgent({ testProvider: {} })("the Goal shaping fence", (it) => {
+testAgent({ testProvider: {} })("workflow tool refusal", (it) => {
   it.effect(
-    "a run that shapes the Goal or runs its board is refused a direct file write, and plain chat is not",
+    "a run that plans the Goal or runs its board is refused a direct file write, and plain chat is not",
     () =>
       Effect.gen(function* () {
         yield* current(selectTestModel());
@@ -89,29 +89,29 @@ testAgent({ testProvider: {} })("the Goal shaping fence", (it) => {
         const { project } = yield* TestEnv;
         const path = yield* Path.Path;
 
-        const shapingSession = yield* freshSession;
-        yield* agent.moveWorkflow(shapingSession, "goal");
-        const shapingWrite = yield* writeFrom(shapingSession, "shaping-memo.md");
-        expect(shapingWrite.answer).toContain(goalShapingCode);
-        expect(shapingWrite.fileExists).toBe(false);
+        const planningSession = yield* freshSession;
+        yield* agent.moveWorkflow(planningSession, "goal");
+        const planningWrite = yield* writeFrom(planningSession, "planning-memo.md");
+        expect(planningWrite.answer).toContain(workflowPhaseRefusalCode);
+        expect(planningWrite.fileExists).toBe(false);
 
-        const shapingCommand = yield* callFrom(
-          shapingSession,
-          `${shapingSession}-cmd`,
+        const planningCommand = yield* callFrom(
+          planningSession,
+          `${planningSession}-cmd`,
           "run_command",
-          { script: "touch shaping-cmd.txt" },
-          path.join(project.root, "shaping-cmd.txt"),
+          { script: "touch planning-cmd.txt" },
+          path.join(project.root, "planning-cmd.txt"),
         );
-        expect(shapingCommand.answer).toContain(goalShapingCode);
-        expect(shapingCommand.fileExists).toBe(false);
-        expect(shapingCommand.events.at(-1)).toSatisfy(
+        expect(planningCommand.answer).toContain(workflowPhaseRefusalCode);
+        expect(planningCommand.fileExists).toBe(false);
+        expect(planningCommand.events.at(-1)).toSatisfy(
           (last) => AgUiEvent.guards.RUN_FINISHED(last) && last.outcome?.type !== "interrupt",
         );
 
         const runningSession = yield* freshSession;
         yield* startRunningBoard(runningSession);
         const runningWrite = yield* writeFrom(runningSession, "running-memo.md");
-        expect(runningWrite.answer).toContain(goalShapingCode);
+        expect(runningWrite.answer).toContain(workflowPhaseRefusalCode);
         expect(runningWrite.fileExists).toBe(false);
 
         const outsideTarget = path.join(project.root, "running-outside.md");
@@ -122,7 +122,7 @@ testAgent({ testProvider: {} })("the Goal shaping fence", (it) => {
           { path: outsideTarget, content: "memo\n" },
           outsideTarget,
         );
-        expect(outsideWrite.answer).toContain(goalShapingCode);
+        expect(outsideWrite.answer).toContain(workflowPhaseRefusalCode);
         expect(outsideWrite.fileExists).toBe(false);
 
         const programWrite = yield* callFrom(
@@ -132,7 +132,7 @@ testAgent({ testProvider: {} })("the Goal shaping fence", (it) => {
           { code: 'await external_write_file({ path: "running-program.md", content: "memo\\n" })' },
           path.join(project.root, "running-program.md"),
         );
-        expect(programWrite.answer).toContain(goalShapingCode);
+        expect(programWrite.answer).toContain(workflowPhaseRefusalCode);
         expect(programWrite.fileExists).toBe(false);
 
         const dynamicProgramWrite = yield* callFrom(
@@ -144,12 +144,12 @@ testAgent({ testProvider: {} })("the Goal shaping fence", (it) => {
           },
           path.join(project.root, "running-dynamic.md"),
         );
-        expect(dynamicProgramWrite.answer).toContain(goalShapingCode);
+        expect(dynamicProgramWrite.answer).toContain(workflowPhaseRefusalCode);
         expect(dynamicProgramWrite.fileExists).toBe(false);
 
         const chatSession = yield* freshSession;
         const chatWrite = yield* writeFrom(chatSession, "chat-memo.md");
-        expect(chatWrite.answer).not.toContain(goalShapingCode);
+        expect(chatWrite.answer).not.toContain(workflowPhaseRefusalCode);
         expect(chatWrite.fileExists).toBe(true);
       }),
   );
