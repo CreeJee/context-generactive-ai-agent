@@ -1,62 +1,43 @@
 import { it } from "@effect/vitest";
 import { Effect, Option, Ref } from "effect";
 import { describe, expect } from "vite-plus/test";
-import type { JsonValue } from "../json.ts";
-import type { RunScope } from "../loop/run.ts";
-import { CallResult } from "../loop/scheduler.ts";
 import type { WorkflowPhase } from "./contracts.ts";
-import { goalRunningFileRefusal, goalShapingFence, goalShapingRefusal } from "./shaping-fence.ts";
+import {
+  goalRunningFileRefusal,
+  goalShapingFence,
+  goalShapingRefusal,
+  refuseWorkflowToolCall,
+  type WorkflowToolCall,
+} from "./shaping-fence.ts";
 
-const scope: RunScope = {
-  threadId: "s",
-  runId: "r",
-  emit: () => Effect.void,
-  inBackground: () => Effect.void,
-};
+const readOnlyCommand: WorkflowToolCall = { name: "run_command", requiresApproval: false };
+const mutatingCommand: WorkflowToolCall = { name: "run_command", requiresApproval: true };
 
-interface TestCall {
-  readonly name: string;
-  readonly params?: JsonValue;
-  /** Whether the call's plan requires approval before running (false for read-only commands that only look). */
-  readonly requiresApproval?: boolean;
-}
-
-const readOnlyCommand: TestCall = { name: "run_command", requiresApproval: false };
-const mutatingCommand: TestCall = { name: "run_command", requiresApproval: true };
-
-/** What the fence decides for one call while the conversation is in `phase`, and how often it read the phase. */
-const decide = (phase: WorkflowPhase, call: TestCall) =>
+/** Runs `refuseWorkflowToolCall` against `phase` and counts how often `phase` was read. */
+const refuseInPhase = (phase: WorkflowPhase, call: WorkflowToolCall) =>
   Effect.gen(function* () {
     const reads = yield* Ref.make(0);
-    const fence = goalShapingFence(
-      Effect.as(
-        Ref.update(reads, (count) => count + 1),
-        phase,
-      ),
+    const currentPhase = Effect.as(
+      Ref.update(reads, (count) => count + 1),
+      phase,
     );
-    const admit = yield* Effect.fromNullishOr(fence.admit);
-    const requiresApproval = call.requiresApproval ?? true;
-    const decision = yield* admit(
-      scope,
-      { id: "c", name: call.name, params: call.params ?? {} },
-      "{}",
-      requiresApproval,
-    );
-    return { decision, reads: yield* Ref.get(reads) };
+    const refusal = yield* refuseWorkflowToolCall(currentPhase, call);
+    return { refusal, reads: yield* Ref.get(reads) };
   });
 
-const refusedWhileShaping = Option.some(CallResult.Refused({ failure: goalShapingRefusal }));
-const refusedWhileRunning = Option.some(CallResult.Refused({ failure: goalRunningFileRefusal }));
-
-describe("goalShapingFence", () => {
+describe("refuseWorkflowToolCall", () => {
   it.effect("refuses a call that would change files while the Goal is shaped", () =>
     Effect.gen(function* () {
       for (const name of ["write_file", "edit_file", "delete_file", "run_code", "run_subagent"]) {
-        expect((yield* decide("shaping", { name })).decision).toEqual(refusedWhileShaping);
+        expect((yield* refuseInPhase("shaping", { name })).refusal).toEqual(
+          Option.some(goalShapingRefusal),
+        );
       }
       // A command its plan runs as one that only looks is let through; any other is refused.
-      expect((yield* decide("shaping", readOnlyCommand)).decision).toEqual(Option.none());
-      expect((yield* decide("shaping", mutatingCommand)).decision).toEqual(refusedWhileShaping);
+      expect((yield* refuseInPhase("shaping", readOnlyCommand)).refusal).toEqual(Option.none());
+      expect((yield* refuseInPhase("shaping", mutatingCommand)).refusal).toEqual(
+        Option.some(goalShapingRefusal),
+      );
     }),
   );
 
@@ -72,28 +53,33 @@ describe("goalShapingFence", () => {
           "write_outside_file",
           "delete_outside_file",
         ]) {
-          expect((yield* decide("running", { name })).decision).toEqual(refusedWhileRunning);
+          expect((yield* refuseInPhase("running", { name })).refusal).toEqual(
+            Option.some(goalRunningFileRefusal),
+          );
         }
         expect(
-          (yield* decide("running", {
+          (yield* refuseInPhase("running", {
             name: "run_code",
             params: { code: 'await external_write_file({ path: "a", content: "b" })' },
-          })).decision,
-        ).toEqual(refusedWhileRunning);
+          })).refusal,
+        ).toEqual(Option.some(goalRunningFileRefusal));
         expect(
-          (yield* decide("running", {
+          (yield* refuseInPhase("running", {
             name: "run_code",
             params: { code: 'await external_read_file({ path: "a" })' },
-          })).decision,
+          })).refusal,
         ).toEqual(Option.none());
-        expect((yield* decide("running", { name: "run_command" })).decision).toEqual(Option.none());
+        expect((yield* refuseInPhase("running", mutatingCommand)).refusal).toEqual(Option.none());
       }),
   );
 
   it.effect("lets reads through without reading the phase", () =>
     Effect.gen(function* () {
       for (const name of ["read_file", "search_files", "find_memory", "edit_goal", "update_plan"]) {
-        expect(yield* decide("shaping", { name })).toEqual({ decision: Option.none(), reads: 0 });
+        expect(yield* refuseInPhase("shaping", { name })).toEqual({
+          refusal: Option.none(),
+          reads: 0,
+        });
       }
     }),
   );
@@ -101,7 +87,9 @@ describe("goalShapingFence", () => {
   it.effect("leaves every other phase to the gates", () =>
     Effect.gen(function* () {
       for (const phase of ["chat", "completed"] as const) {
-        expect((yield* decide(phase, { name: "write_file" })).decision).toEqual(Option.none());
+        expect((yield* refuseInPhase(phase, { name: "write_file" })).refusal).toEqual(
+          Option.none(),
+        );
       }
     }),
   );
