@@ -1014,6 +1014,23 @@ const permissionOptionsFor = (rememberedTool: Option.Option<string>): Permission
   rejectOnceOption(),
 ];
 
+const applyPermissionOutcome = (
+  session: BridgeSession,
+  rememberedTool: Option.Option<string>,
+  outcome: RequestPermissionResponse["outcome"],
+) =>
+  Match.value(outcome).pipe(
+    Match.when({ outcome: "selected", optionId: "allow" }, () => Effect.succeed(true)),
+    Match.when({ outcome: "selected", optionId: "always" }, () =>
+      Option.match(rememberedTool, {
+        onNone: () => Effect.succeed(false),
+        onSome: (toolName) =>
+          Ref.update(session.allowedTools, HashSet.add(toolName)).pipe(Effect.as(true)),
+      }),
+    ),
+    Match.orElse(() => Effect.succeed(false)),
+  );
+
 /** What each agent a Goal's board starts does, as the editor's list of agents at work names it. */
 const boardAgentRoles = {
   card: msg({ message: "카드 작업", comment: "An agent at work on a card of the Goal's board" }),
@@ -2186,67 +2203,71 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
 
   /** Asks the editor about one call, unless the user already allowed that tool for the conversation. */
   // Promise/async-iterator boundary for the native SDK caller; domain Effects run in the caller runtime.
+  const promptEditor = (
+    turn: PromptTurn,
+    session: BridgeSession,
+    call: AskedCall,
+    rememberedTool: Option.Option<string>,
+  ) =>
+    Effect.gen(function* () {
+      const view = toolView(call.toolName);
+      const detail = approvalDetail(call);
+      // The conversation's own change of a file shows as a diff. The run waits for the answer, so
+      // the file read now is the one the change starts from.
+      const changed = Option.match(Option.fromNullishOr(call.requester), {
+        onNone: () => changeIn(session, call.toolName, call.argumentsJson),
+        onSome: () => Option.none(),
+      });
+      const diff = yield* Effect.transposeOption(
+        Option.map(changed, ({ change, path }) =>
+          Effect.map(fileText(path), (current) => proposedDiff({ change, path, current })),
+        ),
+      );
+      const said = Option.toArray(
+        Option.map(
+          Option.liftPredicate(detail, (text) => text !== ""),
+          (text): ToolCallContent => ({ type: "content", content: { type: "text", text } }),
+        ),
+      );
+      const shown = [...(diffContent(Option.flatten(diff)) ?? []), ...said];
+      const response: RequestPermissionResponse = yield* nativePromise(() =>
+        turn.client.request(acp.methods.client.session.requestPermission, {
+          sessionId: session.id,
+          toolCall: {
+            toolCallId: call.toolCallId,
+            title: approvalTitle(call, view),
+            kind: view.kind,
+            status: "pending",
+            rawInput: call.argumentsJson,
+            ...optionalProperty(
+              "content",
+              Option.getOrUndefined(Option.liftPredicate(shown, (blocks) => blocks.length > 0)),
+            ),
+          },
+          options: permissionOptionsFor(rememberedTool),
+        }),
+      );
+      return yield* applyPermissionOutcome(session, rememberedTool, response.outcome);
+    });
+
   const askEditor = Effect.fn("AcpAgent.askEditor")(function* (
     turn: PromptTurn,
     session: BridgeSession,
     call: AskedCall,
   ) {
+    const rememberedTool = rememberedToolName(call);
     return yield* session.approvalPrompt.withPermits(1)(
-      Effect.gen(function* () {
-        const rememberedTool = rememberedToolName(call);
-        const alreadyAllowed = yield* Ref.get(session.allowedTools);
-        if (Option.exists(rememberedTool, (toolName) => HashSet.has(alreadyAllowed, toolName))) {
-          return true;
-        }
-        const view = toolView(call.toolName);
-        const detail = approvalDetail(call);
-        // The conversation's own change of a file shows as a diff. The run waits for the answer, so
-        // the file read now is the one the change starts from.
-        const changed = Option.match(Option.fromNullishOr(call.requester), {
-          onNone: () => changeIn(session, call.toolName, call.argumentsJson),
-          onSome: () => Option.none(),
-        });
-        const diff = yield* Effect.transposeOption(
-          Option.map(changed, ({ change, path }) =>
-            Effect.map(fileText(path), (current) => proposedDiff({ change, path, current })),
+      Ref.get(session.allowedTools).pipe(
+        Effect.flatMap((alreadyAllowed) =>
+          Match.value(
+            Option.exists(rememberedTool, (toolName) => HashSet.has(alreadyAllowed, toolName)),
+          ).pipe(
+            Match.when(true, () => Effect.succeed(true)),
+            Match.when(false, () => promptEditor(turn, session, call, rememberedTool)),
+            Match.exhaustive,
           ),
-        );
-        const said = Option.toArray(
-          Option.map(
-            Option.liftPredicate(detail, (text) => text !== ""),
-            (text): ToolCallContent => ({ type: "content", content: { type: "text", text } }),
-          ),
-        );
-        const shown = [...(diffContent(Option.flatten(diff)) ?? []), ...said];
-        const response: RequestPermissionResponse = yield* nativePromise(() =>
-          turn.client.request(acp.methods.client.session.requestPermission, {
-            sessionId: session.id,
-            toolCall: {
-              toolCallId: call.toolCallId,
-              title: approvalTitle(call, view),
-              kind: view.kind,
-              status: "pending",
-              rawInput: call.argumentsJson,
-              ...optionalProperty(
-                "content",
-                Option.getOrUndefined(Option.liftPredicate(shown, (blocks) => blocks.length > 0)),
-              ),
-            },
-            options: permissionOptionsFor(rememberedTool),
-          }),
-        );
-        if (response.outcome.outcome !== "selected") {
-          return false;
-        }
-        if (response.outcome.optionId === "allow") {
-          return true;
-        }
-        if (response.outcome.optionId === "always" && Option.isSome(rememberedTool)) {
-          yield* Ref.update(session.allowedTools, HashSet.add(rememberedTool.value));
-          return true;
-        }
-        return false;
-      }),
+        ),
+      ),
     );
   });
 
