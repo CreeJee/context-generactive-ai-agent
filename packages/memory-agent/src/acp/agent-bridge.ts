@@ -79,6 +79,11 @@ import { changedPath, fileChangeOf, type FileText, proposedDiff, provenDiff } fr
 import { modelOptions, offeredModels, pickedModel } from "./model-options.ts";
 import { withNamedSkillsRead } from "./skill-mentions.ts";
 import { toolLocations, toolTitle, toolView, type ToolView } from "./tool-view.ts";
+import {
+  type AskedCall,
+  type ConversationToolApprovals,
+  createConversationToolApprovals,
+} from "./tool-approvals.ts";
 import type { MessageDescriptor } from "@lingui/core";
 import { msg } from "@lingui/core/runtime-macro";
 import { i18n } from "../i18n.ts";
@@ -227,10 +232,8 @@ interface BridgeSession {
   readonly planTold: Ref.Ref<Option.Option<string>>;
   readonly planCardTold: Ref.Ref<Option.Option<string>>;
   readonly titleTold: Ref.Ref<Option.Option<string>>;
-  /** Tools the editor allowed for the rest of this conversation (`allow_always`), cleared on mode change. */
-  readonly allowedTools: Ref.Ref<HashSet.HashSet<string>>;
-  /** Serializes permission prompts per session so queued calls see an `allow_always` grant. */
-  readonly approvalPrompt: Semaphore.Semaphore;
+  /** Conversation-scoped permission grants (`allow_always`), serialized and reset on mode change. */
+  readonly toolApprovals: ConversationToolApprovals;
   /** The agents at work as the editor was last told (`agentsNotification`); none at first. */
   readonly agentsTold: Ref.Ref<string>;
   /**
@@ -462,15 +465,6 @@ const waitingFor = (event: AgUiEvent): Result.Result<PendingInterrupts, AgUiEven
   RunOutcome.guards.interrupt(event.outcome)
     ? Result.succeed({ runId: event.runId, pending: event.outcome.interrupts })
     : Result.fail(event);
-
-/** A call the editor is asked about. `reason` is why the permission review wants the user to decide. */
-interface AskedCall {
-  readonly toolCallId: string;
-  readonly toolName: string;
-  readonly argumentsJson: string;
-  readonly requester?: ApprovalRequester;
-  readonly reason?: string;
-}
 
 /** The call an approval asks about, as the editor shows it. */
 const askedCall = Match.type<PendingInterrupts["pending"][number]>().pipe(
@@ -958,78 +952,11 @@ const requesterLabel = ApprovalRequester.match({
     ),
 });
 
-/**
- * The engine tool name an `allow_always` answer remembers for this conversation. An external
- * agent's request carries only a display title (`"external tool"`), not an engine tool id.
- */
-const rememberedToolName = (call: AskedCall): Option.Option<string> =>
-  Option.filter(
-    Option.some(call.toolName),
-    () => call.requester === undefined || !ApprovalRequester.guards.external_agent(call.requester),
-  );
-
 const approvalTitle = (call: AskedCall, view: ToolView) =>
   Option.match(Option.fromNullishOr(call.requester), {
     onNone: () => view.title,
     onSome: (requester) => `${requesterLabel(requester)}: ${view.title}`,
   });
-
-const allowOnceOption = (): PermissionOption => ({
-  optionId: "allow",
-  name: i18n._(
-    msg({
-      message: "이번 한 번 허용",
-      comment: "Choice of a permission request in the editor: allow this one tool call",
-    }),
-  ),
-  kind: "allow_once",
-});
-
-const allowForConversationOption = (): PermissionOption => ({
-  optionId: "always",
-  name: i18n._(
-    msg({
-      message: "이 대화에서 항상 허용",
-      comment:
-        "Choice of a permission request in the editor: allow this tool for the rest of the conversation",
-    }),
-  ),
-  kind: "allow_always",
-});
-
-const rejectOnceOption = (): PermissionOption => ({
-  optionId: "reject",
-  name: i18n._(
-    msg({
-      message: "거부",
-      comment: "Choice of a permission request in the editor: reject this tool call",
-    }),
-  ),
-  kind: "reject_once",
-});
-
-const permissionOptionsFor = (rememberedTool: Option.Option<string>): PermissionOption[] => [
-  allowOnceOption(),
-  ...Option.toArray(Option.as(rememberedTool, allowForConversationOption())),
-  rejectOnceOption(),
-];
-
-const applyPermissionOutcome = (
-  session: BridgeSession,
-  rememberedTool: Option.Option<string>,
-  outcome: RequestPermissionResponse["outcome"],
-) =>
-  Match.value(outcome).pipe(
-    Match.when({ outcome: "selected", optionId: "allow" }, () => Effect.succeed(true)),
-    Match.when({ outcome: "selected", optionId: "always" }, () =>
-      Option.match(rememberedTool, {
-        onNone: () => Effect.succeed(false),
-        onSome: (toolName) =>
-          Ref.update(session.allowedTools, HashSet.add(toolName)).pipe(Effect.as(true)),
-      }),
-    ),
-    Match.orElse(() => Effect.succeed(false)),
-  );
 
 /** What each agent a Goal's board starts does, as the editor's list of agents at work names it. */
 const boardAgentRoles = {
@@ -2085,8 +2012,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
       planTold: yield* Ref.make(Option.none<string>()),
       planCardTold: yield* Ref.make(Option.none<string>()),
       titleTold: yield* Ref.make(Option.none<string>()),
-      allowedTools: yield* Ref.make(HashSet.empty<string>()),
-      approvalPrompt: yield* Semaphore.make(1),
+      toolApprovals: yield* createConversationToolApprovals,
       agentsTold: yield* Ref.make(stringifyJson([])),
       telling: yield* Semaphore.make(1),
     };
@@ -2201,35 +2127,36 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
     return recovered;
   });
 
-  /** Asks the editor about one call, unless the user already allowed that tool for the conversation. */
-  // Promise/async-iterator boundary for the native SDK caller; domain Effects run in the caller runtime.
-  const promptEditor = (
+  const requestEditorPermission = (
     turn: PromptTurn,
     session: BridgeSession,
     call: AskedCall,
-    rememberedTool: Option.Option<string>,
+    options: ReadonlyArray<PermissionOption>,
   ) =>
     Effect.gen(function* () {
       const view = toolView(call.toolName);
       const detail = approvalDetail(call);
       // The conversation's own change of a file shows as a diff. The run waits for the answer, so
       // the file read now is the one the change starts from.
-      const changed = Option.match(Option.fromNullishOr(call.requester), {
+      const proposedFileChange = Option.match(Option.fromNullishOr(call.requester), {
         onNone: () => changeIn(session, call.toolName, call.argumentsJson),
         onSome: () => Option.none(),
       });
-      const diff = yield* Effect.transposeOption(
-        Option.map(changed, ({ change, path }) =>
+      const proposedFileDiff = yield* Effect.transposeOption(
+        Option.map(proposedFileChange, ({ change, path }) =>
           Effect.map(fileText(path), (current) => proposedDiff({ change, path, current })),
         ),
       );
-      const said = Option.toArray(
+      const detailBlocks = Option.toArray(
         Option.map(
           Option.liftPredicate(detail, (text) => text !== ""),
           (text): ToolCallContent => ({ type: "content", content: { type: "text", text } }),
         ),
       );
-      const shown = [...(diffContent(Option.flatten(diff)) ?? []), ...said];
+      const contentBlocks = [
+        ...(diffContent(Option.flatten(proposedFileDiff)) ?? []),
+        ...detailBlocks,
+      ];
       const response: RequestPermissionResponse = yield* nativePromise(() =>
         turn.client.request(acp.methods.client.session.requestPermission, {
           sessionId: session.id,
@@ -2241,35 +2168,24 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
             rawInput: call.argumentsJson,
             ...optionalProperty(
               "content",
-              Option.getOrUndefined(Option.liftPredicate(shown, (blocks) => blocks.length > 0)),
+              Option.getOrUndefined(
+                Option.liftPredicate(contentBlocks, (blocks) => blocks.length > 0),
+              ),
             ),
           },
-          options: permissionOptionsFor(rememberedTool),
+          options: [...options],
         }),
       );
-      return yield* applyPermissionOutcome(session, rememberedTool, response.outcome);
+      return response.outcome;
     });
 
-  const askEditor = Effect.fn("AcpAgent.askEditor")(function* (
-    turn: PromptTurn,
-    session: BridgeSession,
-    call: AskedCall,
-  ) {
-    const rememberedTool = rememberedToolName(call);
-    return yield* session.approvalPrompt.withPermits(1)(
-      Ref.get(session.allowedTools).pipe(
-        Effect.flatMap((alreadyAllowed) =>
-          Match.value(
-            Option.exists(rememberedTool, (toolName) => HashSet.has(alreadyAllowed, toolName)),
-          ).pipe(
-            Match.when(true, () => Effect.succeed(true)),
-            Match.when(false, () => promptEditor(turn, session, call, rememberedTool)),
-            Match.exhaustive,
-          ),
-        ),
+  /** Asks the editor about one call, unless the user already allowed that tool for the conversation. */
+  const askEditor = Effect.fn("AcpAgent.askEditor")(
+    (turn: PromptTurn, session: BridgeSession, call: AskedCall) =>
+      session.toolApprovals.decide(call, (options) =>
+        requestEditorPermission(turn, session, call, options),
       ),
-    );
-  });
+  );
 
   /** Relays calls of subagents and external agents that wait for approval, while the turn runs. */
   const relayApprovals = Effect.fnUntraced(function* (session: BridgeSession, turn: PromptTurn) {
@@ -2750,7 +2666,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
             sessionOf(ctx.params.sessionId),
             Option.match({
               onNone: () => Effect.void,
-              onSome: (session) => Ref.set(session.allowedTools, HashSet.empty()),
+              onSome: (session) => session.toolApprovals.reset,
             }),
           );
           return {};
