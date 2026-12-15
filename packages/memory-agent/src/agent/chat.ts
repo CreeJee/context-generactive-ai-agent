@@ -743,16 +743,21 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
    * the planner's model (falling back to the conversation's own model, then the app's selected
    * one); otherwise on the conversation's own model, or the app's selected one.
    */
-  const sessionModel = Effect.fnUntraced(function* (sessionId: string) {
-    const session = yield* sessions.get(sessionId);
-    if (yield* kanbanBoard(sessionId)) {
-      return yield* active.selectedFor("planner", session.model);
-    }
-    return yield* Option.match(Option.fromNullishOr(session.model), {
+  const conversationModel = (session: { readonly model: ModelSelection | null }) =>
+    Option.match(Option.fromNullishOr(session.model), {
       onNone: () => active.selected,
       onSome: Effect.succeed,
     });
-  });
+  const sessionModel = (sessionId: string) =>
+    Effect.all([sessions.get(sessionId), kanbanBoard(sessionId)]).pipe(
+      Effect.flatMap(([session, onBoard]) =>
+        Match.value(onBoard).pipe(
+          Match.when(true, () => active.selectedFor("planner", session.model)),
+          Match.when(false, () => conversationModel(session)),
+          Match.exhaustive,
+        ),
+      ),
+    );
   const workTrace = yield* WorkTraceStore;
   // A delete a crash left unfinished stops the conversation's boards first, as asking for it does.
   // Their loops started with the owner, before this.
