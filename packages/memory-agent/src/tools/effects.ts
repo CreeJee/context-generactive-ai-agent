@@ -69,8 +69,8 @@ export const builtinToolEffects = {
 /**
  * Whether a built-in's call can change files in the project's work folder, which a point to go back
  * to is taken before (`checkpoints/work-checkpoints.ts`). Every built-in has a row, so a new tool
- * cannot be left out. `changes_when_gated` is a tool whose plan runs its harmless calls ungated
- * (`CallPlan.Ungated`): only its other calls change files. A tool that runs an agent or a program
+ * cannot be left out. `changes_when_approval_required` is a tool whose plan exempts harmless calls
+ * from approval (`CallPlan.Ungated`): only its other calls change files. A tool that runs an agent or a program
  * counts as changing, for what that may call.
  */
 export const builtinToolWorkFolder = {
@@ -91,8 +91,8 @@ export const builtinToolWorkFolder = {
   delete_outside_file: "changes",
   save_code_skill: "changes",
   run_skill: "changes",
-  // A script that only looks is planned ungated; any other script may write.
-  run_command: "changes_when_gated",
+  // A script that only looks is planned without approval (`CallPlan.Ungated`); any other script may write.
+  run_command: "changes_when_approval_required",
   find_skill: "keeps",
   read_skill: "keeps",
   run_code: "changes",
@@ -122,10 +122,10 @@ export const builtinToolWorkFolder = {
   save_project_terms: "keeps",
 } as const satisfies Record<
   keyof typeof builtinToolEffects,
-  "changes" | "changes_when_gated" | "keeps"
+  "changes" | "changes_when_approval_required" | "keeps"
 >;
 
-const workFolderNames = (effect: "changes" | "changes_when_gated") =>
+const workFolderNames = (effect: "changes" | "changes_when_approval_required") =>
   HashSet.fromIterable(
     Iterable.map(
       Iterable.filter(Object.entries(builtinToolWorkFolder), ([, has]) => has === effect),
@@ -133,14 +133,19 @@ const workFolderNames = (effect: "changes" | "changes_when_gated") =>
     ),
   );
 const changing = workFolderNames("changes");
-const changingWhenGated = workFolderNames("changes_when_gated");
+const changingWhenApprovalRequired = workFolderNames("changes_when_approval_required");
 
 /**
- * Whether a call can change the work folder. `gated` is what the call's plan made of it
- * (`RunHook.admit`). MCP tools and other names that are not built-ins do not count.
+ * Whether a call can change the work folder. `requiresApproval` is false when the tool's
+ * `CallPlan` exempted a read-only call (`PlannedCall`). MCP tools and other names that are not
+ * built-ins do not count.
  */
-export const changesWorkFolder = (call: { readonly name: string; readonly gated: boolean }) =>
-  HashSet.has(changing, call.name) || (call.gated && HashSet.has(changingWhenGated, call.name));
+export const changesWorkFolder = (call: {
+  readonly name: string;
+  readonly requiresApproval: boolean;
+}) =>
+  HashSet.has(changing, call.name) ||
+  (call.requiresApproval && HashSet.has(changingWhenApprovalRequired, call.name));
 
 /** Built-ins since replaced, whose calls are still in recorded runs and history. */
 const retiredToolEffects = {

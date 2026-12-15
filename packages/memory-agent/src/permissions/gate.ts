@@ -210,9 +210,9 @@ export const makePermissionGateHook = Effect.fnUntraced(function* (
         )
         .pipe(Effect.mapError(asRunFailed)),
 
-    admit: (_scope, { id, name }, written, gated) => {
+    admit: (_scope, { call: { id, name }, written, requiresApproval }) => {
       const call: GatedCall = { id, name, written };
-      return gated && HashSet.has(binding.gated, name)
+      return requiresApproval && HashSet.has(binding.gated, name)
         ? Effect.flatMap(gate.decisionOf(call), (decision) =>
             Option.match(gate.askingOf(decision), {
               onSome: (asking) => Effect.asSome(askUser(call, asking)),

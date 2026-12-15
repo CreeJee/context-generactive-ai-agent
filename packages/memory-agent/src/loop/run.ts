@@ -121,6 +121,18 @@ export type StepEnded = Data.TaggedEnum<{
 }>;
 export const StepEnded = Data.taggedEnum<StepEnded>();
 
+/** A tool call after its tool's `CallPlan` inspected (and optionally rewrote) its arguments. */
+export interface PlannedCall {
+  readonly call: StepCall;
+  /** Arguments JSON as the model wrote them, or as `CallPlan.Rewritten` rewrote them. */
+  readonly written: string;
+  /**
+   * `false` when the tool's `CallPlan` exempted these arguments from approval (such as a
+   * read-only `run_command` or a `run_code` program calling only free tools); `true` otherwise.
+   */
+  readonly requiresApproval: boolean;
+}
+
 /** What the app adds to a run. Every member is optional; hooks run in the order they are listed. */
 export interface RunHook<R = never> {
   /** Before the first step; `resumed` holds the answers a resume run brings, else nothing. */
@@ -143,16 +155,20 @@ export interface RunHook<R = never> {
     request: StepRequest,
   ) => Effect.Effect<StepRequest, RunFailed, R>;
   /**
-   * A gate for a call whose arguments fit its tool: its decision, or none to let the next gate
-   * decide. A call that every gate lets through runs. `written` is the arguments as the model wrote
-   * them, which the stored message keeps, or as its tool's plan rewrote them (`CallPlan`). `gated`
-   * is false for a call its plan runs as a tool without approval would, which no gate asks about.
+   * Refuses a planned call before any approval prompt or permission gate asks the user: its
+   * failure, or none to continue.
+   */
+  readonly refuse?: (
+    scope: RunScope,
+    planned: PlannedCall,
+  ) => Effect.Effect<Option.Option<ToolFailed>, RunFailed, R>;
+  /**
+   * A gate for a planned call after static tool approval: its decision, or none to let the next
+   * gate decide. A call that every gate lets through runs.
    */
   readonly admit?: (
     scope: RunScope,
-    call: StepCall,
-    written: string,
-    gated: boolean,
+    planned: PlannedCall,
   ) => Effect.Effect<Option.Option<Admission<StoredInterruptPayload>>, RunFailed, R>;
   /** A call got its answer, as soon as it did. */
   readonly answered?: (
@@ -730,24 +746,25 @@ const runAccepted = Effect.fnUntraced(function* <R>(
       );
       // The call as the approval and the gates see it, and as it runs.
       const planned = yield* Option.match(Option.fromNullishOr(tool.plan), {
-        onNone: () => Effect.succeed({ call, written, gated: true, run: prepared }),
+        onNone: () => Effect.succeed({ call, written, requiresApproval: true, run: prepared }),
         onSome: (plan) =>
           Effect.flatMap(
             plan(call.params),
             CallPlan.$match({
-              AsGiven: () => Effect.succeed({ call, written, gated: true, run: prepared }),
+              AsGiven: () =>
+                Effect.succeed({ call, written, requiresApproval: true, run: prepared }),
               Ungated: ({ params }) =>
                 Effect.map(prepareRepaired(tool)(params), (run) => ({
                   call: { ...call, params },
                   written,
-                  gated: false,
+                  requiresApproval: false,
                   run,
                 })),
               Rewritten: ({ params }) =>
                 Effect.zipWith(prepareRepaired(tool)(params), encodeJson(params), (run, text) => ({
                   call: { ...call, params },
                   written: text,
-                  gated: true,
+                  requiresApproval: true,
                   run,
                 })),
             }),
@@ -776,21 +793,35 @@ const runAccepted = Effect.fnUntraced(function* <R>(
             Option.exists(review, ({ written }) => written !== planned.written),
         ),
       );
+      const plannedCall: PlannedCall = {
+        call: planned.call,
+        written: planned.written,
+        requiresApproval: planned.requiresApproval,
+      };
+      const refuseFromHook = (hook: RunHook<R>) =>
+        Option.match(Option.fromNullishOr(hook.refuse), {
+          onNone: () => Effect.void,
+          onSome: (refuse) =>
+            refuse(scope, plannedCall).pipe(
+              Effect.flatMap(Option.match({ onNone: () => Effect.void, onSome: refusedWith })),
+            ),
+        });
+      const admitFromHook = (hook: RunHook<R>) =>
+        Option.match(Option.fromNullishOr(hook.admit), {
+          onNone: () => Effect.void,
+          onSome: (admit) =>
+            admit(scope, plannedCall).pipe(
+              Effect.flatMap(Option.match({ onNone: () => Effect.void, onSome: decided })),
+            ),
+        });
+      yield* Effect.forEach(hooks, refuseFromHook, { discard: true });
       yield* Effect.when(
         decided(CallResult.Waiting({ request: approvalRequest(planned.call) })),
         Effect.succeed(
-          tool.tool.needsApproval === true && planned.gated && Option.isNone(approval),
+          tool.tool.needsApproval === true && planned.requiresApproval && Option.isNone(approval),
         ),
       );
-      yield* Effect.forEach(
-        hooks.flatMap((hook) => hook.admit ?? []),
-        (gate) =>
-          Effect.flatMap(
-            gate(scope, planned.call, planned.written, planned.gated),
-            Option.match({ onNone: () => Effect.void, onSome: decided }),
-          ),
-        { discard: true },
-      );
+      yield* Effect.forEach(hooks, admitFromHook, { discard: true });
       // Written before the tool runs, so a step cut from here on can tell what it was running. A
       // call that cannot be written does not run.
       yield* store

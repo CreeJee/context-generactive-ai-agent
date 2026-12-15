@@ -17,7 +17,7 @@
 - `SubagentOperationFailed` — `Schema.TaggedError`이며 필드는 `operation: "store"`, `cause: Defect`.
 - `childFailureOf` — 자식 run의 `RUN_ERROR` code로 보고서의 실패 이유(`AttemptFailureReason`)를 정한다.
 - `subagentThreadId` — `` (subagentId) => `subagent-${subagentId}` ``로 자식 대화 thread id를 만든다.
-- `SubagentBinding` — subagent 도구 호출이 속한 부모 run 정보(project, sessionId, runId, selection, abortSignal, tools, systemPrompts, gated, origin). `origin`은 자식 지시가 부모의 subagent 호출이 아닌 곳에서 올 때의 출처 node다(카드 에이전트와 검증자의 Plan 버전 node).
+- `SubagentBinding` — subagent 도구 호출이 속한 부모 run 정보(project, sessionId, runId, selection, abortSignal, tools, systemPrompts, gated, origin, refuseToolCall). `origin`은 자식 지시가 부모의 subagent 호출이 아닌 곳에서 올 때의 출처 node다(카드 에이전트와 검증자의 Plan 버전 node). `refuseToolCall`은 채팅 부모가 물려주는 워크플로 호출 거절 검사다(보드 카드 run에는 없다).
 - `SubagentReceipt` — 도구 호출이 부모 모델에게 돌려주는 receipt(status, subagentId, agent, taskId, attemptId, delivery).
 - `SubagentReport` — `get_subagent_reports`가 돌려주는 보고서 union 타입이며 `SubagentReceipt`와 `SubagentStatus`를 기반으로 한다. 답이 있는 보고서는 자식 세션의 진행 메모(`memo`, `memoView` 모양)도 담는다.
 - `childRunTools` (`role.ts`) — `RunTool` 배열에서 부모 전용 도구(`start_new_goal`, `update_goal`, `edit_goal`, `update_plan`, `edit_plan`, `close_plan`, `delegate_to_agent`, `cancel_background_task`, `get_background_result`, `update_memo`)를 뺀다. 부모의 `update_memo`는 부모 세션의 메모를 쓰므로, 자식은 자기 세션에 묶인 `update_memo`를 따로 받는다.

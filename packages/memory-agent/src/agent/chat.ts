@@ -94,7 +94,7 @@ import {
 } from "../sessions/orchestrator-notifications.ts";
 import type { WaitingNotification } from "../sessions/waiting-notifications.ts";
 import { ApprovedTools } from "../tools/approved.ts";
-import { CodeTools } from "../tools/code.ts";
+import { CodeTools, type ProgramCallRefusal } from "../tools/code.ts";
 import { fileChangeToolNames, gatedToolNamesUnder } from "../tools/definitions.ts";
 import { FileTools } from "../tools/files.ts";
 import { DrawingPreviews } from "../attachments/previews.ts";
@@ -205,7 +205,7 @@ import {
   type WorkflowState,
 } from "../workflow/workflow.ts";
 import { WorkflowTools, workflowInstructions } from "../workflow/tools.ts";
-import { goalShapingFence } from "../workflow/shaping-fence.ts";
+import { goalShapingFence, refuseWorkflowToolCall } from "../workflow/shaping-fence.ts";
 import { OutcomeLedger, outcomeStandings } from "../workflow/outcome-ledger.ts";
 import { Boards } from "../workflow/board.ts";
 import {
@@ -1708,6 +1708,10 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
       ...(injectImageProviderTool ? [imageProviderWorkflowPrompt] : []),
       concurrentCallsInstructions,
     ];
+    const currentWorkflowPhase = Effect.map(workflows.get(sessionId), (state) => state.phase);
+    const refuseWorkflowCall: ProgramCallRefusal = (call) =>
+      refuseWorkflowToolCall(currentWorkflowPhase, call);
+    const workflowFence = goalShapingFence(currentWorkflowPhase);
     const child: Omit<SubagentBinding, "abortSignal"> = {
       project,
       sessionId,
@@ -1725,11 +1729,14 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         [],
       ),
       gated,
+      refuseToolCall: refuseWorkflowCall,
     };
     return {
       situation,
       gate,
       gated,
+      workflowFence,
+      refuseWorkflowCall,
       phaseApprovedTools,
       sharedTools,
       standingPrompts,
@@ -2454,6 +2461,8 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           situation,
           gate,
           gated,
+          workflowFence,
+          refuseWorkflowCall,
           phaseApprovedTools,
           sharedTools,
           standingPrompts,
@@ -2493,6 +2502,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           {
             asking: project.permissionMode === "full" ? HashSet.empty() : gated,
             needsApproval: userAnswersEveryCall(project.permissionMode),
+            refuseCall: refuseWorkflowCall,
           },
         );
         const offered = [
@@ -2591,7 +2601,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           yield* repeatGuardHook,
           // Before the gate too: while the Goal is shaped, a call that would change files is
           // refused, never reviewed or put to the user.
-          goalShapingFence(Effect.map(workflows.get(sessionId), (state) => state.phase)),
+          workflowFence,
           ...gate,
           // After the gate, so only a call that is about to run takes the point to go back to.
           yield* workCheckpoints.hookFor({ project, sessionId }),

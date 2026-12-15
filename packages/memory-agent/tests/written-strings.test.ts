@@ -1,11 +1,13 @@
 import { describe, expect, it } from "@effect/vitest";
 import { Effect } from "effect";
-import { writtenIn } from "../src/code/written-strings.ts";
+import { externalToolsIn, writtenIn } from "../src/code/written-strings.ts";
 
 const strings = (code: string) =>
   Effect.map(writtenIn(code), (written) => [...written.strings].toSorted());
 const keys = (code: string) =>
   Effect.map(writtenIn(code), (written) => [...written.keys].toSorted());
+const externalTools = (code: string) =>
+  Effect.map(externalToolsIn(code), (tools) => [...tools].toSorted());
 /** The tag of the failure to read `code`. */
 const unread = (code: string) => Effect.map(Effect.flip(writtenIn(code)), ({ _tag }) => _tag);
 
@@ -105,5 +107,49 @@ describe("the keys a program's code writes", () => {
     Effect.gen(function* () {
       expect(yield* strings("const x = { text: 1 };")).toEqual([]);
     }),
+  );
+});
+
+describe("the external tools a program's code references", () => {
+  it.effect(
+    "reads direct calls, identifier aliases, shorthand properties, and member lookups",
+    () =>
+      Effect.gen(function* () {
+        const code = [
+          'await external_read_file({ path: "a" });',
+          "const edit = external_edit_file;",
+          "const obj = { external_write_file };",
+          "await globalThis.external_delete_file?.({});",
+          'await globalThis["external_write_outside_file"]?.({});',
+          "await globalThis[`external_delete_outside_file`]?.({});",
+        ].join("\n");
+        expect(yield* externalTools(code)).toEqual([
+          "delete_file",
+          "delete_outside_file",
+          "edit_file",
+          "read_file",
+          "write_file",
+          "write_outside_file",
+        ]);
+      }),
+  );
+
+  it.effect(
+    "ignores comments, TypeScript types, string literals, and non-shorthand object keys",
+    () =>
+      Effect.gen(function* () {
+        const code = [
+          "// external_write_file in line comment",
+          "/* external_edit_file in block comment */",
+          "type Alias = typeof external_delete_file;",
+          "external_write_outside_file: for (const item of [0]) { continue external_write_outside_file; }",
+          "external_delete_outside_file: { break external_delete_outside_file; }",
+          'const suffix = "file";',
+          "await globalThis[`external_write_${suffix}`]?.({});",
+          'await external_search_files({ pattern: "external_write_file", external_edit_file: 1 });',
+          "class Holder { external_delete_file() {} }",
+        ].join("\n");
+        expect(yield* externalTools(code)).toEqual(["search_files"]);
+      }),
   );
 });

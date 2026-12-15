@@ -1,4 +1,5 @@
 import {
+  Array as EffectArray,
   Context,
   Duration,
   Effect,
@@ -254,6 +255,56 @@ const reviewedArguments =
     });
   };
 
+/** Optional host-side check run before each `external_<tool>` call dispatches from QuickJS. */
+export type ProgramCallRefusal = (call: {
+  readonly name: string;
+  readonly params: JsonValue;
+  readonly requiresApproval: boolean;
+}) => Effect.Effect<Option.Option<ToolFailed>, { readonly message: string }>;
+
+const asProgramCallFailed = (failure: { readonly message: string }) =>
+  ProgramCallFailed.make({ message: failure.message });
+
+const callRequiresApproval = (tool: RunTool, args: JsonValue) =>
+  Option.fromNullishOr(tool.plan).pipe(
+    Option.match({
+      onNone: () => Effect.succeed(true),
+      onSome: (plan) =>
+        Effect.map(
+          plan(args),
+          CallPlan.$match({
+            Ungated: () => false,
+            AsGiven: () => true,
+            Rewritten: () => true,
+          }),
+        ),
+    }),
+  );
+
+const refuseProgramCall = (refuse: ProgramCallRefusal, target: RunTool, args: JsonValue) =>
+  callRequiresApproval(target, args).pipe(
+    Effect.flatMap((requiresApproval) =>
+      refuse({ name: target.tool.name, params: args, requiresApproval }),
+    ),
+    Effect.mapError(asProgramCallFailed),
+    Effect.flatMap(
+      Option.match({
+        onNone: () => Effect.void,
+        onSome: (failure) => Effect.fail(asProgramCallFailed(failure)),
+      }),
+    ),
+  );
+
+const ensureProgramCallAllowed = (
+  target: RunTool,
+  args: JsonValue,
+  refuseCall: ProgramCallRefusal | undefined,
+) =>
+  Option.match(Option.fromNullishOr(refuseCall), {
+    onNone: () => Effect.void,
+    onSome: (refuse) => refuseProgramCall(refuse, target, args),
+  });
+
 /**
  * The program's functions for one `run_code` call, one per tool. Each call is decoded as the loop
  * decodes the model's, without the repair, and stops with the program. A call that runs gets an id
@@ -265,18 +316,18 @@ const programFunctions = (
   free: ReadonlyArray<RunTool>,
   reviewed: ReadonlyArray<RunTool>,
   written: Written,
+  refuseCall?: ProgramCallRefusal,
 ) => {
   const calls = MutableRef.make(0);
   const nextId = () => `${parent}#${MutableRef.incrementAndGet(calls)}`;
-  const call = ({ prepare }: RunTool, args: JsonValue) =>
-    Effect.flatMap(
-      Effect.mapError(prepare(args), (error) =>
-        ProgramCallFailed.make({ message: `invalid_input: ${error.message}` }),
-      ),
-      (run) =>
-        Effect.mapError(run({ toolCallId: nextId() }), (failed) =>
-          ProgramCallFailed.make({ message: failed.message }),
+  const call = (target: RunTool, args: JsonValue) =>
+    ensureProgramCallAllowed(target, args, refuseCall).pipe(
+      Effect.andThen(
+        Effect.mapError(target.prepare(args), (error) =>
+          ProgramCallFailed.make({ message: `invalid_input: ${error.message}` }),
         ),
+      ),
+      Effect.flatMap((run) => Effect.mapError(run({ toolCallId: nextId() }), asProgramCallFailed)),
     );
   const allowed = reviewedArguments(written);
   return Object.fromEntries([
@@ -343,11 +394,14 @@ const make = Effect.gen(function* () {
       {
         asking,
         needsApproval,
+        refuseCall,
       }: {
         /** The tools the run's gate decides by name (approvals, reviews). */
         readonly asking: HashSet.HashSet<string>;
         /** `run_code` itself asks the user about a program that names a reviewed tool (`ask` mode). */
         readonly needsApproval: boolean;
+        /** Host-side fence checked right before any `external_<tool>` call executes. */
+        readonly refuseCall?: ProgramCallRefusal;
       },
     ) => {
       const callable = tools.filter(({ tool }) => programMayCall(tool.name));
@@ -362,14 +416,20 @@ const make = Effect.gen(function* () {
       const offered = callable.filter(
         (candidate) => reviewed(candidate) && candidate.tool.name !== saveCodeSkillSpec.name,
       );
+      /** Quick pre-filter so programs mentioning no offered reviewed tool skip parsing `oxc-parser`. */
+      const mentionsOfferedTool = (code: string) =>
+        offered.some(({ tool }) => code.includes(`external_${tool.name}`));
+      const referencedOfferedTools = (referenced: HashSet.HashSet<string>) =>
+        offered.filter(({ tool }) => HashSet.has(referenced, tool.name));
       /**
-       * The reviewed tools the code names. A program gets only these beside the free ones, so it
-       * cannot reach a reviewed tool under a name it builds.
+       * Reads `code` only when it mentions an offered reviewed tool. Unparseable code writes
+       * nothing here and ends in the sandbox with its syntax error.
        */
-      const named = (code: string) =>
-        offered.filter(({ tool }) =>
-          // The whole name: `external_read` is not named by `external_read_all`.
-          new RegExp(`external_${tool.name}(?![A-Za-z0-9_])`).test(code),
+      const readReviewedProgram = (code: string) =>
+        writtenIn(code).pipe(
+          Effect.when(Effect.succeed(mentionsOfferedTool(code))),
+          Effect.map(Option.getOrElse(() => nothingWritten)),
+          Effect.catchTag("CodeNotParsed", () => Effect.succeed(nothingWritten)),
         );
       return {
         runCode: runTool({
@@ -378,33 +438,42 @@ const make = Effect.gen(function* () {
             offered.map(({ tool }) => tool.name),
           ),
           needsApproval,
-          // A program that names no reviewed tool does only what calls without approval do.
+          // A program whose AST references no reviewed tool does only what calls without approval do.
           plan: (input) =>
-            Effect.succeed(
-              named(input.code).length === 0
-                ? CallPlan.Ungated({ params: input })
-                : CallPlan.AsGiven<typeof input>(),
-            ),
-          handler: ({ code, timeoutSeconds }, call) => {
-            const reviewedTools = named(code);
-            // Only a program that names a reviewed tool needs its code read. Code that does not
-            // parse writes nothing, and ends in the sandbox with its syntax error.
-            const written =
-              reviewedTools.length === 0
-                ? Effect.succeed(nothingWritten)
-                : writtenIn(code).pipe(
-                    Effect.catchTag("CodeNotParsed", () => Effect.succeed(nothingWritten)),
-                    Effect.mapError(() => parserUnavailable),
-                  );
-            return Effect.flatMap(written, (strings) =>
-              runProgram(
-                code,
-                null,
-                secondsOf(timeoutSeconds, runCodeSeconds),
-                programFunctions(call.toolCallId, free, reviewedTools, strings),
+            readReviewedProgram(input.code).pipe(
+              Effect.map(({ externalTools }) =>
+                Option.match(
+                  EffectArray.findFirst(offered, ({ tool }) =>
+                    HashSet.has(externalTools, tool.name),
+                  ),
+                  {
+                    onNone: () => CallPlan.Ungated({ params: input }),
+                    onSome: () => CallPlan.AsGiven<typeof input>(),
+                  },
+                ),
               ),
-            );
-          },
+              Effect.catchTag("CodeParserUnavailable", () =>
+                Effect.succeed(CallPlan.AsGiven<typeof input>()),
+              ),
+            ),
+          handler: ({ code, timeoutSeconds }, call) =>
+            readReviewedProgram(code).pipe(
+              Effect.mapError(() => parserUnavailable),
+              Effect.flatMap((written) =>
+                runProgram(
+                  code,
+                  null,
+                  secondsOf(timeoutSeconds, runCodeSeconds),
+                  programFunctions(
+                    call.toolCallId,
+                    free,
+                    referencedOfferedTools(written.externalTools),
+                    written,
+                    refuseCall,
+                  ),
+                ),
+              ),
+            ),
         }),
 
         /** `runSkill` that also runs `project`'s ts skills; any other tool comes back as it is. */
@@ -428,7 +497,13 @@ const make = Effect.gen(function* () {
                                     code,
                                     value,
                                     secondsOf(timeoutSeconds, skillSeconds),
-                                    programFunctions(call.toolCallId, free, [], nothingWritten),
+                                    programFunctions(
+                                      call.toolCallId,
+                                      free,
+                                      [],
+                                      nothingWritten,
+                                      refuseCall,
+                                    ),
                                   ),
                                 ),
                             }),

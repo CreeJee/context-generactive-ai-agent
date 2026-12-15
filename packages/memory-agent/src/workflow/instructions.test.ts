@@ -34,8 +34,11 @@ describe("workflowInstructions", () => {
     const shaping = workflowInstructions(state("shaping"), resolved("shaping"));
     const running = workflowInstructions(state("running"), resolved("running"));
     expect(shaping).toContain("every call that can change the project's files is refused");
-    expect(shaping).not.toContain("a small change the user asks you for");
-    expect(running).toContain("a small change the user asks you for");
+    expect(shaping).not.toContain(
+      "the user asks you for, belongs in the Plan as a card via edit_plan",
+    );
+    expect(running).toContain("direct file edits (write_file, edit_file, delete_file) are refused");
+    expect(running).toContain("belongs in the Plan as a card via edit_plan");
     expect(running).not.toContain("every call that can change the project's files is refused");
   });
   test("shapes a Goal by aligning first and names who approves the Plan", () => {

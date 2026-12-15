@@ -40,7 +40,13 @@ import { compactionHook, subagentBudgetFor } from "../agent/compaction.ts";
 import { CutCallChecks } from "../agent/cut-call-check.ts";
 import { cutCallsMessage } from "../agent/orchestrator-message.ts";
 import type { AgUiEvent } from "../loop/chunks.ts";
-import { asRunFailed, modelFailureOf, type RunHook, runChat } from "../loop/run.ts";
+import {
+  asRunFailed,
+  modelFailureOf,
+  type PlannedCall,
+  type RunHook,
+  runChat,
+} from "../loop/run.ts";
 import { memoryRunLogs, runAcceptedEvent, type RunLogFailed } from "../loop/run-log.ts";
 import { answerResult, CallResult } from "../loop/scheduler.ts";
 import { madeProgress, retriedAfter, RunStore } from "../loop/store.ts";
@@ -59,7 +65,7 @@ import type { Project } from "../projects/projects.ts";
 import { QueueDelivery } from "../queue/delivery.ts";
 import { MessageQueue } from "../queue/queue.ts";
 import type { QueuedMessage } from "../queue/queue-state.ts";
-import { CodeTools } from "../tools/code.ts";
+import { CodeTools, type ProgramCallRefusal } from "../tools/code.ts";
 import { SkillReviews } from "../skills/skill-review.ts";
 import { repeatGuardHook, repeatedToolCallCode } from "../tools/repeat-guard.ts";
 import { type RunTool, runTool } from "../tools/run-tool.ts";
@@ -319,6 +325,11 @@ export interface SubagentBinding {
    * Plan version. The child's answers reply to it.
    */
   readonly origin?: Effect.Effect<Option.Option<string>>;
+  /**
+   * Parent workflow refusal checked before direct calls (`RunHook.refuse`) and `run_code` RPC
+   * dispatches; absent on board runs, which work in card worktrees.
+   */
+  readonly refuseToolCall?: ProgramCallRefusal;
 }
 
 /** What a subagent tool call returns to the parent model. */
@@ -701,13 +712,7 @@ const make = Effect.gen(function* () {
     row: SubagentRow,
     handle: AttemptHandle,
     signal: AbortSignal,
-    call: {
-      readonly id: string;
-      readonly name: string;
-      readonly written: string;
-      /** False for a call its tool runs as a tool without approval would (`CallPlan`). */
-      readonly gated: boolean;
-    },
+    { call, written, requiresApproval }: PlannedCall,
   ) => {
     const record = (
       decision: "allow" | "ask" | "block" | "approved" | "denied",
@@ -718,7 +723,7 @@ const make = Effect.gen(function* () {
         sessionId: binding.sessionId,
         toolCallId: childReviewId(row.id, call.id),
         toolName: call.name,
-        input: call.written,
+        input: written,
         decision,
         decidedBy,
         reason,
@@ -741,7 +746,7 @@ const make = Effect.gen(function* () {
               name: row.name,
             }),
             toolName: call.name,
-            argumentsJson: call.written,
+            argumentsJson: written,
             reason,
             askedBy,
           },
@@ -766,7 +771,7 @@ const make = Effect.gen(function* () {
         sessionId: binding.sessionId,
         selection: binding.selection,
         toolName: call.name,
-        argumentsJson: call.written,
+        argumentsJson: written,
       });
       yield* record(verdict.decision, verdict.decidedBy, verdict.reason);
       return yield* Match.value(verdict.decision).pipe(
@@ -776,7 +781,7 @@ const make = Effect.gen(function* () {
         Match.exhaustive,
       );
     });
-    return call.gated && HashSet.has(binding.gated, call.name)
+    return requiresApproval && HashSet.has(binding.gated, call.name)
       ? Match.value(binding.project.permissionMode).pipe(
           Match.when("full", () => Effect.succeedNone),
           Match.when("auto", () => reviewed),
@@ -883,6 +888,7 @@ const make = Effect.gen(function* () {
       const programs = codeTools.forRunTools(ownTools, {
         asking: binding.project.permissionMode === "full" ? HashSet.empty() : binding.gated,
         needsApproval: false,
+        ...optionalProperty("refuseCall", binding.refuseToolCall),
       });
       const runtime = yield* active.runtime(binding.selection);
       const model = yield* runtime.model(binding.selection, {
@@ -895,13 +901,8 @@ const make = Effect.gen(function* () {
       });
       const started = yield* Ref.make(HashSet.empty<string>());
       const relayGateHook: RunHook = {
-        admit: (_scope, call, written, gated) =>
-          relayDecision(binding, row, handle, signal, {
-            id: call.id,
-            name: call.name,
-            written,
-            gated,
-          }).pipe(
+        admit: (_scope, planned) =>
+          relayDecision(binding, row, handle, signal, planned).pipe(
             Effect.map(Option.map((failure) => CallResult.Refused({ failure }))),
             Effect.mapError(asRunFailed),
           ),
@@ -909,7 +910,7 @@ const make = Effect.gen(function* () {
       // After the approval gate: a call that reaches here may run, so the heartbeat names it until
       // it settles. A denied or blocked call never reaches here.
       const traceHook: RunHook = {
-        admit: (_scope, call) =>
+        admit: (_scope, { call }) =>
           trace
             .beat(handle, binding.sessionId, { state: "working", step: `Running ${call.name}` })
             .pipe(
@@ -947,6 +948,20 @@ const make = Effect.gen(function* () {
       });
       // Its answers reply to the node its task came from; it has no user turn of its own.
       const replyTo = yield* Effect.cached(binding.origin ?? callOrigin(binding.sessionId, handle));
+      const parentRefusalHook: RunHook = Option.match(
+        Option.fromNullishOr(binding.refuseToolCall),
+        {
+          onNone: (): RunHook => ({}),
+          onSome: (refuseToolCall): RunHook => ({
+            refuse: (_scope, { call, requiresApproval }) =>
+              refuseToolCall({
+                name: call.name,
+                params: call.params,
+                requiresApproval,
+              }).pipe(Effect.mapError(asRunFailed)),
+          }),
+        },
+      );
       const hooks: ReadonlyArray<RunHook<RunStore>> = [
         // A message a person sent the child joins when a tool call returns, as in the chat.
         delivery.hookFor({
@@ -975,6 +990,7 @@ const make = Effect.gen(function* () {
         }),
         // Before the gate, so a refused repeat is never reviewed or relayed to the user.
         yield* repeatGuardHook,
+        parentRefusalHook,
         relayGateHook,
         traceHook,
         compacting.hook,

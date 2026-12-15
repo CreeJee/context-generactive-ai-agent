@@ -31,6 +31,7 @@ import { optionalProperty } from "../../src/optional-property.ts";
 import { providerTools } from "../../src/providers/provider-tools.ts";
 import { serviceShutdown } from "../../src/runtime/run-cancellation.ts";
 import { scriptedModel, type ScriptedTurn } from "../../src/testing/scripted-model.ts";
+import { ToolFailed } from "../../src/tools/failure.ts";
 import { CallPlan, runTool } from "../../src/tools/run-tool.ts";
 
 /**
@@ -225,9 +226,9 @@ describe("run loop", () => {
         const store = yield* RunStore;
         const admitted = yield* Ref.make<ReadonlyArray<string>>([]);
         const gate: RunHook = {
-          admit: (_scope, call, written, gated) =>
+          admit: (_scope, { call, written, requiresApproval }) =>
             Effect.as(
-              Ref.update(admitted, (all) => [...all, `${call.id} ${written} ${gated}`]),
+              Ref.update(admitted, (all) => [...all, `${call.id} ${written} ${requiresApproval}`]),
               Option.none(),
             ),
         };
@@ -724,6 +725,54 @@ describe("run loop", () => {
           role: "assistant",
           content: "half",
           stopReason: "aborted",
+        });
+      }),
+    ),
+  );
+
+  it.effect("refuses a call through RunHook.refuse before needsApproval asks the user", () =>
+    withRows(
+      Effect.gen(function* () {
+        const store = yield* RunStore;
+        const admitCalls = yield* Ref.make(0);
+        const { run, ran } = yield* harness({ toolCalls: [write] }, { text: "refused" });
+        const events = yield* run("run-1", [user], {
+          hooks: [
+            {
+              refuse: () =>
+                Effect.succeedSome(
+                  ToolFailed.make({
+                    code: "goal_shaping",
+                    tag: "GoalShaping",
+                    detail: "refused before approval",
+                    refused: true,
+                  }),
+                ),
+            },
+            {
+              admit: () =>
+                Effect.as(
+                  Ref.update(admitCalls, (count) => count + 1),
+                  Option.none(),
+                ),
+            },
+          ],
+        });
+        expect(events.at(-1)).toEqual({
+          type: "RUN_FINISHED",
+          threadId: "thread",
+          runId: "run-1",
+          timestamp: expect.any(Number),
+        });
+        expect(yield* runs).toEqual([{ run_id: "run-1", status: "completed", error: null }]);
+        expect(yield* rows("SELECT status FROM chat_interrupts")).toEqual([]);
+        expect(yield* Ref.get(admitCalls)).toBe(0);
+        expect(yield* ran).toEqual([]);
+        expect(
+          (yield* store.thread("thread")).find((message) => message.role === "tool"),
+        ).toMatchObject({
+          toolCallId: "w1",
+          error: "goal_shaping",
         });
       }),
     ),
