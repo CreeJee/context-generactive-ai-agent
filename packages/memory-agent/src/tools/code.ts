@@ -1,10 +1,10 @@
 import {
+  Array as EffectArray,
   Context,
   Duration,
   Effect,
   HashSet,
   Layer,
-  Match,
   MutableRef,
   Option,
   Predicate,
@@ -17,12 +17,7 @@ import {
   type CodeSandboxFailed,
   type ProgramFunction,
 } from "../code/sandbox.ts";
-import {
-  externalToolsIn,
-  nothingWritten,
-  writtenIn,
-  type Written,
-} from "../code/written-strings.ts";
+import { nothingWritten, writtenIn, type Written } from "../code/written-strings.ts";
 import { JsonValue } from "../json.ts";
 import type { Fenced } from "../files/paths.ts";
 import type { Project } from "../projects/projects.ts";
@@ -267,43 +262,49 @@ export type ProgramCallRefusal = (call: {
   readonly requiresApproval: boolean;
 }) => Effect.Effect<Option.Option<ToolFailed>, { readonly message: string }>;
 
-const callRequiresApproval = (tool: RunTool, args: JsonValue) =>
-  Option.match(Option.fromNullishOr(tool.plan), {
-    onNone: () => Effect.succeed(true),
-    onSome: (plan) =>
-      Effect.map(
-        plan(args),
-        CallPlan.$match({
-          Ungated: () => false,
-          AsGiven: () => true,
-          Rewritten: () => true,
-        }),
-      ),
-  });
+const asProgramCallFailed = (failure: { readonly message: string }) =>
+  ProgramCallFailed.make({ message: failure.message });
 
-const checkWorkflowRefusal = (
+const callRequiresApproval = (tool: RunTool, args: JsonValue) =>
+  Option.fromNullishOr(tool.plan).pipe(
+    Option.match({
+      onNone: () => Effect.succeed(true),
+      onSome: (plan) =>
+        Effect.map(
+          plan(args),
+          CallPlan.$match({
+            Ungated: () => false,
+            AsGiven: () => true,
+            Rewritten: () => true,
+          }),
+        ),
+    }),
+  );
+
+const ensureProgramCallAllowed = (
   target: RunTool,
   args: JsonValue,
   refuseCall: ProgramCallRefusal | undefined,
 ) =>
-  Option.match(Option.fromNullishOr(refuseCall), {
-    onNone: () => Effect.void,
-    onSome: (refuse) =>
-      callRequiresApproval(target, args).pipe(
-        Effect.flatMap((requiresApproval) =>
-          Effect.mapError(
-            refuse({ name: target.tool.name, params: args, requiresApproval }),
-            (error) => ProgramCallFailed.make({ message: error.message }),
+  Option.fromNullishOr(refuseCall).pipe(
+    Option.match({
+      onNone: () => Effect.void,
+      onSome: (refuse) =>
+        callRequiresApproval(target, args).pipe(
+          Effect.flatMap((requiresApproval) =>
+            refuse({ name: target.tool.name, params: args, requiresApproval }).pipe(
+              Effect.mapError(asProgramCallFailed),
+            ),
+          ),
+          Effect.flatMap(
+            Option.match({
+              onNone: () => Effect.void,
+              onSome: (failed) => Effect.fail(asProgramCallFailed(failed)),
+            }),
           ),
         ),
-        Effect.flatMap(
-          Option.match({
-            onNone: () => Effect.void,
-            onSome: (failed) => Effect.fail(ProgramCallFailed.make({ message: failed.message })),
-          }),
-        ),
-      ),
-  });
+    }),
+  );
 
 /**
  * The program's functions for one `run_code` call, one per tool. Each call is decoded as the loop
@@ -321,18 +322,13 @@ const programFunctions = (
   const calls = MutableRef.make(0);
   const nextId = () => `${parent}#${MutableRef.incrementAndGet(calls)}`;
   const call = (target: RunTool, args: JsonValue) =>
-    checkWorkflowRefusal(target, args, refuseCall).pipe(
+    ensureProgramCallAllowed(target, args, refuseCall).pipe(
       Effect.andThen(
-        Effect.flatMap(
-          Effect.mapError(target.prepare(args), (error) =>
-            ProgramCallFailed.make({ message: `invalid_input: ${error.message}` }),
-          ),
-          (run) =>
-            Effect.mapError(run({ toolCallId: nextId() }), (failed) =>
-              ProgramCallFailed.make({ message: failed.message }),
-            ),
+        Effect.mapError(target.prepare(args), (error) =>
+          ProgramCallFailed.make({ message: `invalid_input: ${error.message}` }),
         ),
       ),
+      Effect.flatMap((run) => Effect.mapError(run({ toolCallId: nextId() }), asProgramCallFailed)),
     );
   const allowed = reviewedArguments(written);
   return Object.fromEntries([
@@ -422,20 +418,19 @@ const make = Effect.gen(function* () {
         (candidate) => reviewed(candidate) && candidate.tool.name !== saveCodeSkillSpec.name,
       );
       /** Quick pre-filter so programs mentioning no offered reviewed tool skip parsing `oxc-parser`. */
-      const mentionsOffered = (code: string) =>
+      const mentionsOfferedTool = (code: string) =>
         offered.some(({ tool }) => code.includes(`external_${tool.name}`));
-      const offeredInAst = (referenced: HashSet.HashSet<string>) =>
+      const referencedOfferedTools = (referenced: HashSet.HashSet<string>) =>
         offered.filter(({ tool }) => HashSet.has(referenced, tool.name));
-      const readProgram = (code: string) =>
-        Match.value(mentionsOffered(code)).pipe(
-          Match.when(false, () => Effect.succeed(nothingWritten)),
-          Match.when(true, () =>
-            writtenIn(code).pipe(
-              Effect.catchTag("CodeNotParsed", () => Effect.succeed(nothingWritten)),
-              Effect.mapError(() => parserUnavailable),
-            ),
-          ),
-          Match.exhaustive,
+      /**
+       * Reads `code` only when it mentions an offered reviewed tool. Unparseable code writes
+       * nothing here and ends in the sandbox with its syntax error.
+       */
+      const readReviewedProgram = (code: string) =>
+        writtenIn(code).pipe(
+          Effect.when(Effect.succeed(mentionsOfferedTool(code))),
+          Effect.map(Option.getOrElse(() => nothingWritten)),
+          Effect.catchTag("CodeNotParsed", () => Effect.succeed(nothingWritten)),
         );
       return {
         runCode: runTool({
@@ -446,28 +441,21 @@ const make = Effect.gen(function* () {
           needsApproval,
           // A program whose AST references no reviewed tool does only what calls without approval do.
           plan: (input) =>
-            Match.value(mentionsOffered(input.code)).pipe(
-              Match.when(false, () => Effect.succeed(CallPlan.Ungated({ params: input }))),
-              Match.when(true, () =>
-                externalToolsIn(input.code).pipe(
-                  Effect.map((referenced) =>
-                    Match.value(offeredInAst(referenced).length > 0).pipe(
-                      Match.when(true, () => CallPlan.AsGiven<typeof input>()),
-                      Match.when(false, () => CallPlan.Ungated({ params: input })),
-                      Match.exhaustive,
-                    ),
-                  ),
-                  Effect.catchTags({
-                    CodeNotParsed: () => Effect.succeed(CallPlan.Ungated({ params: input })),
-                    CodeParserUnavailable: () => Effect.succeed(CallPlan.AsGiven<typeof input>()),
-                  }),
-                ),
+            readReviewedProgram(input.code).pipe(
+              Effect.map(({ externalTools }) =>
+                EffectArray.match(referencedOfferedTools(externalTools), {
+                  onEmpty: () => CallPlan.Ungated({ params: input }),
+                  onNonEmpty: () => CallPlan.AsGiven<typeof input>(),
+                }),
               ),
-              Match.exhaustive,
+              Effect.catchTag("CodeParserUnavailable", () =>
+                Effect.succeed(CallPlan.AsGiven<typeof input>()),
+              ),
             ),
           handler: ({ code, timeoutSeconds }, call) =>
-            readProgram(code).pipe(
-              Effect.flatMap((strings) =>
+            readReviewedProgram(code).pipe(
+              Effect.mapError(() => parserUnavailable),
+              Effect.flatMap((written) =>
                 runProgram(
                   code,
                   null,
@@ -475,8 +463,8 @@ const make = Effect.gen(function* () {
                   programFunctions(
                     call.toolCallId,
                     free,
-                    offeredInAst(strings.externalTools),
-                    strings,
+                    referencedOfferedTools(written.externalTools),
+                    written,
                     refuseCall,
                   ),
                 ),
