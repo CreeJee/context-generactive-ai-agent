@@ -3,7 +3,7 @@ import { it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
 import { StorageRoot } from "../src/config/storage-root.ts";
 import type { JsonValue } from "../src/json.ts";
-import type { ToolFence } from "../src/files/paths.ts";
+import type { ToolScope } from "../src/files/paths.ts";
 import { FileTools } from "../src/tools/files.ts";
 import { OutsideTools } from "../src/tools/outside.ts";
 import { withTestPlatform } from "./support/platform.ts";
@@ -37,7 +37,7 @@ const layout = Effect.fn("outsideTools.layout")(function* () {
 const outsideTools = Effect.fn("outsideTools")(function* (
   project: string,
   storage: string,
-  toolFence?: ToolFence,
+  toolScope?: ToolScope,
 ) {
   const services = yield* Layer.build(
     OutsideTools.layer.pipe(Layer.provide([StorageRoot.layer(storage), FileTools.layer])),
@@ -46,7 +46,7 @@ const outsideTools = Effect.fn("outsideTools")(function* (
   const tools = service.toolsFor({
     id: "p1",
     root: project,
-    toolFence,
+    toolScope,
     name: "project",
     crossRecallExcluded: false,
     permissionMode: "ask",

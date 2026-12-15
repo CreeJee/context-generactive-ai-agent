@@ -299,7 +299,7 @@ const make = Effect.gen(function* () {
     role: AgentRole,
   ) {
     // The card works under the permission mode of the Goal's conversation, and its copy stands
-    // for that conversation's folder (the fence's `userRoot`), where the Goal started.
+    // for that conversation's folder (the scope's `userRoot`), where the Goal started.
     const session = yield* sessions.get(sessionId);
     const project = yield* sessions.projectForRun(yield* projects.get(projectId), session);
     const selection = yield* active.selectedFor(role, session.model);

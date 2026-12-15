@@ -13,7 +13,7 @@ import type { GoalArtifact, PlanArtifact, WorkflowState } from "./workflow.ts";
 
 const stateTags: ReadonlyArray<GoalState["_tag"]> = [
   "NoGoal",
-  "Shaping",
+  "Planning",
   "Running",
   "GoalChanged",
   "Paused",
@@ -267,12 +267,12 @@ describe("Goal transitions", () => {
       [{ phase: "running", goal: { ...goal, status: "active" }, plan }, "Running", "running"],
       [
         {
-          phase: "shaping",
+          phase: "planning",
           goal: { ...goal, status: "draft" },
           plan: { ...plan, status: "executing" },
         },
-        "Shaping",
-        "shaping",
+        "Planning",
+        "planning",
       ],
     ];
     expect(

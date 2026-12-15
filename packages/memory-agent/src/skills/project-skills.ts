@@ -15,7 +15,7 @@ import {
 import { Digest } from "effect/crypto";
 import { Hex } from "effect/encoding";
 import { SqlClient, SqlSchema } from "effect/sql";
-import type { Fenced } from "../files/paths.ts";
+import type { WithToolScope } from "../files/paths.ts";
 import type { Project } from "../projects/projects.ts";
 import { path } from "../runtime/synchronous-path.ts";
 import { AgentSkills, StoredSkill } from "./agent-skills.ts";
@@ -77,7 +77,7 @@ const make = Effect.gen(function* () {
         );
 
   /** A kept skill as a listed one; a promoted skill's copy sits in the user's skill folder. */
-  const listed = (project: Fenced<Project>, stored: StoredSkill) =>
+  const listed = (project: WithToolScope<Project>, stored: StoredSkill) =>
     Effect.gen(function* () {
       const text = stored.files[skillDocument] ?? "";
       const { fields } = parseFrontMatter(text);
@@ -93,7 +93,7 @@ const make = Effect.gen(function* () {
         ),
         directory: StoredSkill.$match(stored, {
           promoted: ({ name }) =>
-            path.join(projectSkillsDirectory(project.toolFence?.userRoot ?? project.root), name),
+            path.join(projectSkillsDirectory(project.toolScope?.userRoot ?? project.root), name),
           candidate: () => "",
         }),
         contentHash,
@@ -107,7 +107,7 @@ const make = Effect.gen(function* () {
    * left out.
    */
   const load = Effect.fn("ProjectSkills.load")(function* (
-    project: Fenced<Project>,
+    project: WithToolScope<Project>,
     sessionId: string | undefined,
   ) {
     const committed = yield* committedSkillFolders(project.root);
@@ -138,7 +138,7 @@ const make = Effect.gen(function* () {
   });
 
   const find = Effect.fn("ProjectSkills.find")(function* (
-    project: Fenced<Project>,
+    project: WithToolScope<Project>,
     sessionId: string | undefined,
     name: string,
   ) {
@@ -171,7 +171,7 @@ const make = Effect.gen(function* () {
 
     /** The catalog a run of `sessionId` reads, or the settings page without a conversation. */
     catalog: Effect.fn("ProjectSkills.catalog")(function* (
-      project: Fenced<Project>,
+      project: WithToolScope<Project>,
       sessionId?: string,
     ) {
       const { catalog, found } = yield* load(project, sessionId);
@@ -182,12 +182,12 @@ const make = Effect.gen(function* () {
     }),
 
     /** The skill a run of `sessionId` would use for `name`, if any. */
-    find: (project: Fenced<Project>, sessionId: string | undefined, name: string) =>
+    find: (project: WithToolScope<Project>, sessionId: string | undefined, name: string) =>
       Effect.map(find(project, sessionId, name), ({ found }) => found),
 
     /** A skill's instructions and the names of its other files. */
     read: Effect.fn("ProjectSkills.read")(function* (
-      project: Fenced<Project>,
+      project: WithToolScope<Project>,
       sessionId: string | undefined,
       name: string,
     ) {
@@ -211,7 +211,7 @@ const make = Effect.gen(function* () {
 
     /** One other file of a skill the app keeps, by its path inside the skill. */
     storedFile: Effect.fn("ProjectSkills.storedFile")(function* (
-      project: Fenced<Project>,
+      project: WithToolScope<Project>,
       sessionId: string | undefined,
       name: string,
       file: string,

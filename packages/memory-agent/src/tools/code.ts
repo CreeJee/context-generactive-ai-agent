@@ -19,7 +19,7 @@ import {
 } from "../code/sandbox.ts";
 import { nothingWritten, writtenIn, type Written } from "../code/written-strings.ts";
 import { JsonValue } from "../json.ts";
-import type { Fenced } from "../files/paths.ts";
+import type { WithToolScope } from "../files/paths.ts";
 import type { Project } from "../projects/projects.ts";
 import { defaultTimeoutSeconds, maxTimeoutSeconds } from "../shell/run.ts";
 import { CodeSkills, SavedProgram, type InputSchema } from "../skills/code-skills.ts";
@@ -401,7 +401,7 @@ const make = Effect.gen(function* () {
         readonly asking: HashSet.HashSet<string>;
         /** `run_code` itself asks the user about a program that names a reviewed tool (`ask` mode). */
         readonly needsApproval: boolean;
-        /** Host-side fence checked right before any `external_<tool>` call executes. */
+        /** Host-side guard checked right before any `external_<tool>` call executes. */
         readonly refuseCall?: ProgramCallRefusal;
       },
     ) => {
@@ -478,7 +478,11 @@ const make = Effect.gen(function* () {
         }),
 
         /** `runSkill` that also runs `project`'s ts skills; any other tool comes back as it is. */
-        codeSkills: (project: Fenced<Project>, sessionId: string, runSkill: RunTool): RunTool =>
+        codeSkills: (
+          project: WithToolScope<Project>,
+          sessionId: string,
+          runSkill: RunTool,
+        ): RunTool =>
           runSkill.tool.name === "run_skill"
             ? {
                 ...runSkill,

@@ -40,7 +40,7 @@ const layout = Effect.fn("pathPolicy.layout")(function* () {
     const project: ToolRoots = { root: user };
     const cardRun: ToolRoots = {
       root: card,
-      toolFence: { deniedRoots: [user, path.join(base, "worktrees")], userRoot: user },
+      toolScope: { deniedRoots: [user, path.join(base, "worktrees")], userRoot: user },
     };
     return { base, user, card, outside, storage, project, cardRun, fs, path };
   }).pipe(Effect.provideContext(context));

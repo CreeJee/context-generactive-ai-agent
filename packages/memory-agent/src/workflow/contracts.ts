@@ -96,19 +96,19 @@ export const CompletionRequest = Schema.Struct({
 });
 
 /**
- * Where the session's workflow is: plain chat, shaping a Goal and its Plan, running the Plan on its
- * board, or completed (decisions.md "outcome 장부와 이어 쓰는 Plan, Plan 모드는 카드를 사용자가 승인하는
- * Goal이다").
+ * Where the session's workflow is: plain chat, planning a Goal and its Plan, running the Plan on
+ * its board, or completed (decisions.md "outcome 장부와 이어 쓰는 Plan, Plan 모드는 카드를 사용자가
+ * 승인하는 Goal이다").
  */
-export const WorkflowPhase = Schema.Literals(["chat", "shaping", "running", "completed"]);
+export const WorkflowPhase = Schema.Literals(["chat", "planning", "running", "completed"]);
 export type WorkflowPhase = typeof WorkflowPhase.Type;
 
-/** What the page asks of the workflow: plain chat, shaping a Goal, or running the approved Plan. */
+/** What the page asks of the workflow: plain chat, planning a Goal, or running the approved Plan. */
 export const WorkflowMove = Schema.Literals(["chat", "goal", "run"]);
 export type WorkflowMove = typeof WorkflowMove.Type;
 
-/** Phases an older version saved: "goal" and "plan" were shaping, "execute" and "verify" running. */
-const LegacyWorkflowPhase = Schema.Literals(["goal", "plan", "execute", "verify"]);
+/** Phases an older version saved: "goal", "plan" and "shaping" were planning, "execute" and "verify" running. */
+const LegacyWorkflowPhase = Schema.Literals(["goal", "plan", "shaping", "execute", "verify"]);
 
 export const WorkflowAction = Schema.Literals(["pause", "resume", "stop"]);
 export type WorkflowAction = typeof WorkflowAction.Type;
@@ -311,9 +311,9 @@ const StoredWorkflowState = Schema.Struct({ ...workflowStateFields, phase: Store
 /** A saved phase as today's phase. */
 export const decodedPhase = (phase: typeof StoredWorkflowPhase.Type): WorkflowPhase =>
   Match.value(phase).pipe(
-    Match.whenOr("goal", "plan", () => "shaping" as const),
+    Match.whenOr("goal", "plan", "shaping", () => "planning" as const),
     Match.whenOr("execute", "verify", () => "running" as const),
-    Match.whenOr("chat", "shaping", "running", "completed", (current) => current),
+    Match.whenOr("chat", "planning", "running", "completed", (current) => current),
     Match.exhaustive,
   );
 

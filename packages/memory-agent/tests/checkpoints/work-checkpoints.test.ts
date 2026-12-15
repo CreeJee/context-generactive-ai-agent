@@ -2,7 +2,7 @@ import { layer } from "@effect/vitest";
 import { Effect, FileSystem, Layer, Option, Path } from "effect";
 import { expect } from "vite-plus/test";
 import { WorkCheckpoints } from "../../src/checkpoints/work-checkpoints.ts";
-import type { ToolFence } from "../../src/files/paths.ts";
+import type { ToolScope } from "../../src/files/paths.ts";
 import type { RunHook, RunScope } from "../../src/loop/run.ts";
 import { nodePlatformLayer } from "../../src/runtime/node-platform.ts";
 import { git } from "../../src/testing/kanban.ts";
@@ -93,10 +93,10 @@ layer(WorkCheckpoints.layer.pipe(Layer.provideMerge(nodePlatformLayer)))((it) =>
         emit: () => Effect.void,
         inBackground: () => Effect.void,
       });
-      const admitted = (fence: ToolFence, runId: string) =>
+      const admitted = (toolScope: ToolScope, runId: string) =>
         Effect.gen(function* () {
           const hook: RunHook = yield* checkpoints.hookFor({
-            project: { root: repository, toolFence: fence },
+            project: { root: repository, toolScope },
             sessionId: "s",
           });
           const call = { id: "c", name: "write_file", params: {} };

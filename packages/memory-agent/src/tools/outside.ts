@@ -10,7 +10,7 @@ import {
   resolveReadPath,
   type ToolRoots,
 } from "../files/path-policy.ts";
-import type { Fenced } from "../files/paths.ts";
+import type { WithToolScope } from "../files/paths.ts";
 import { decodeSearchCursor, encodeSearchCursor, searchTextFilesEffect } from "../files/search.ts";
 import { createTextPageReader, readFileBytesEffect } from "../files/text.ts";
 import type { Project } from "../projects/projects.ts";
@@ -100,7 +100,7 @@ const make = Effect.gen(function* () {
     );
 
   /** The outside tools' own calls for `project`, each failing with what the model reads. */
-  const outsideCallsFor = (project: Fenced<Project>) => {
+  const outsideCallsFor = (project: WithToolScope<Project>) => {
     // Snapshots are keyed per project so one project's cursors never page another's listing.
     const snapshotKey = `outside:${project.id}`;
     const resolve = (path: string, kind: "file" | "directory") =>
@@ -257,7 +257,7 @@ const make = Effect.gen(function* () {
    * the project's rules (`.gitignore` for listings and searches, no links, `.git` or credentials),
    * and its result says so; a search of one project file runs here with the same rules per file.
    */
-  const callsFor = (project: Fenced<Project>) => {
+  const callsFor = (project: WithToolScope<Project>) => {
     const outside = outsideCallsFor(project);
     const inProject = files.callsFor(project);
     const byPlace = <A extends object, E, B, E2>(
@@ -305,7 +305,7 @@ const make = Effect.gen(function* () {
      * version-tracked project files. Writing outside the project is a separate, approved tool.
      * They run on the loop's fiber, so their spans join the run's trace.
      */
-    toolsFor: (project: Fenced<Project>) => {
+    toolsFor: (project: WithToolScope<Project>) => {
       const calls = callsFor(project);
       return [
         runTool({ ...listOutside, lazy: true, handler: calls.listOutside }),
