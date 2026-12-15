@@ -743,19 +743,17 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
    * the planner's model (falling back to the conversation's own model, then the app's selected
    * one); otherwise on the conversation's own model, or the app's selected one.
    */
-  const conversationModel = (session: { readonly model: ModelSelection | null }) =>
-    Option.match(Option.fromNullishOr(session.model), {
-      onNone: () => active.selected,
-      onSome: Effect.succeed,
-    });
+  const chatRoleOf = (sessionId: string) =>
+    Effect.map(kanbanBoard(sessionId), (runsKanbanBoard) =>
+      Option.liftPredicate("planner" as const, () => runsKanbanBoard),
+    );
   const sessionModel = (sessionId: string) =>
-    Effect.all([sessions.get(sessionId), kanbanBoard(sessionId)]).pipe(
-      Effect.flatMap(([session, onBoard]) =>
-        Match.value(onBoard).pipe(
-          Match.when(true, () => active.selectedFor("planner", session.model)),
-          Match.when(false, () => conversationModel(session)),
-          Match.exhaustive,
-        ),
+    Effect.all([sessions.get(sessionId), chatRoleOf(sessionId)]).pipe(
+      Effect.flatMap(([session, chatRole]) =>
+        Option.match(chatRole, {
+          onSome: (role) => active.selectedFor(role, session.model),
+          onNone: () => active.forConversation(session.model),
+        }),
       ),
     );
   const workTrace = yield* WorkTraceStore;

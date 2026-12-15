@@ -370,6 +370,38 @@ const make = Effect.gen(function* () {
     ),
   );
 
+  const conversationModelOf = (sessionId: string) =>
+    sessions.get(sessionId).pipe(
+      Effect.map((session) => session.model),
+      Effect.catchTag("SessionNotFound", () => Effect.succeed(null)),
+    );
+
+  const reviewCandidates = (
+    project: Fenced<Project>,
+    sessionId: string,
+    candidates: ReadonlyArray<UnreviewedCandidate>,
+  ) =>
+    conversationModelOf(sessionId).pipe(
+      Effect.flatMap((conversationModel) => active.selectedFor("verifier", conversationModel)),
+      Effect.flatMap((chosen) =>
+        Option.match(Option.fromNullishOr(chosen), {
+          // Without a model to run on, the candidates wait for a later run's end.
+          onNone: () => Effect.void,
+          onSome: (verifierModel) =>
+            Effect.gen(function* () {
+              const { services } = yield* active.resolve(verifierModel);
+              const selection = yield* services.models.cheapestEffort(verifierModel);
+              const others = (yield* projectSkills.catalog(project)).skills;
+              yield* Effect.forEach(
+                candidates,
+                (candidate) => reviewOne(project, sessionId, selection, candidate, others),
+                { discard: true },
+              );
+            }),
+        }),
+      ),
+    );
+
   const afterRun = Effect.fn("SkillReviews.afterRun")(function* (
     project: Fenced<Project>,
     sessionId: string,
@@ -381,21 +413,9 @@ const make = Effect.gen(function* () {
       ...(yield* agentSkills.unreviewed(project.id, sessionId)),
       ...(yield* agentSkills.unreviewedFound(project.id)),
     ];
-    if (pending.length === 0) return;
-    // Without a model to run on, the candidates wait for a later run's end.
-    const sessionModel = yield* sessions.get(sessionId).pipe(
-      Effect.map((session) => session.model),
-      Effect.catchTag("SessionNotFound", () => Effect.succeed(null)),
-    );
-    const chosen = yield* active.selectedFor("verifier", sessionModel);
-    if (chosen === null) return;
-    const { services } = yield* active.resolve(chosen);
-    const selection = yield* services.models.cheapestEffort(chosen);
-    const others = (yield* projectSkills.catalog(project)).skills;
-    yield* Effect.forEach(
-      pending,
-      (candidate) => reviewOne(project, sessionId, selection, candidate, others),
-      { discard: true },
+    yield* Effect.when(
+      reviewCandidates(project, sessionId, pending),
+      Effect.succeed(pending.length > 0),
     );
   }, oneAtATime.withPermits(1));
 

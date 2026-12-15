@@ -78,33 +78,47 @@ testAgent({ testProvider: {} })(function (it) {
       Effect.gen(function* () {
         const env = yield* TestEnv;
         const { project } = env;
-        const deepSelection = ModelSelection.members[0].make({
+        const pinnedConversationModel = ModelSelection.members[0].make({
           provider: "openai",
           model: "deep-1",
           reasoningEffort: "high",
         });
+        const configuredPlannerModel = {
+          provider: "openai",
+          model: "fast-1",
+          reasoningEffort: "low",
+        } as const;
         yield* env.use(
           Effect.gen(function* () {
             yield* selectTestModel();
             const sessions = yield* Sessions;
             const active = yield* ActiveProvider;
-            const own = yield* sessions.create(project.id, null, null, deepSelection);
-            expect(yield* active.selectedFor("planner", own.model)).toEqual(deepSelection);
-            expect(yield* active.selectedFor("executor", own.model)).toEqual(deepSelection);
-            const none = yield* sessions.create(project.id);
-            expect(yield* active.selectedFor("planner", none.model)).toEqual(
+            const pinnedConversation = yield* sessions.create(
+              project.id,
+              null,
+              null,
+              pinnedConversationModel,
+            );
+            expect(yield* active.forConversation(pinnedConversation.model)).toEqual(
+              pinnedConversationModel,
+            );
+            expect(yield* active.selectedFor("planner", pinnedConversation.model)).toEqual(
+              pinnedConversationModel,
+            );
+            expect(yield* active.selectedFor("executor", pinnedConversation.model)).toEqual(
+              pinnedConversationModel,
+            );
+            const defaultConversation = yield* sessions.create(project.id);
+            expect(yield* active.forConversation(defaultConversation.model)).toEqual(
               yield* active.selected,
             );
-            yield* active.chooseFor("planner", {
-              provider: "openai",
-              model: "fast-1",
-              reasoningEffort: "low",
-            });
-            expect(yield* active.selectedFor("planner", own.model)).toEqual({
-              provider: "openai",
-              model: "fast-1",
-              reasoningEffort: "low",
-            });
+            expect(yield* active.selectedFor("planner", defaultConversation.model)).toEqual(
+              yield* active.selected,
+            );
+            yield* active.chooseFor("planner", configuredPlannerModel);
+            expect(yield* active.selectedFor("planner", pinnedConversation.model)).toEqual(
+              configuredPlannerModel,
+            );
             yield* active.chooseFor("planner", null);
           }),
         );
@@ -124,7 +138,7 @@ testAgent({
     Effect.gen(function* () {
       const env = yield* TestEnv;
       const { project } = env;
-      const deepSelection = ModelSelection.members[0].make({
+      const pinnedConversationModel = ModelSelection.members[0].make({
         provider: "openai",
         model: "deep-1",
         reasoningEffort: "high",
@@ -133,21 +147,26 @@ testAgent({
         Effect.gen(function* () {
           yield* selectTestModel();
           const sessions = yield* Sessions;
-          const own = yield* sessions.create(project.id, null, null, deepSelection);
+          const pinnedConversation = yield* sessions.create(
+            project.id,
+            null,
+            null,
+            pinnedConversationModel,
+          );
           const agentSkills = yield* AgentSkills;
           yield* agentSkills.saveCandidate({
             projectId: project.id,
-            sessionId: own.id,
+            sessionId: pinnedConversation.id,
             name: "promote-me",
             files: {
               "SKILL.md": "---\nname: promote-me\ndescription: Promote\n---\nPromote\n",
             },
           });
-          yield* (yield* SkillReviews).afterRun(project, own.id, []);
+          yield* (yield* SkillReviews).afterRun(project, pinnedConversation.id, []);
           expect(
             yield* sqlAll(
               "SELECT model FROM api_usage_responses WHERE root_session_id = ? AND purpose = 'skill-review'",
-              own.id,
+              pinnedConversation.id,
             ),
           ).toEqual([{ model: "deep-1" }]);
         }),
