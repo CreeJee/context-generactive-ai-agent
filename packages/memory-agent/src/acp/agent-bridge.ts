@@ -78,7 +78,7 @@ import { runImageCommand } from "./image-command.ts";
 import { changedPath, fileChangeOf, type FileText, proposedDiff, provenDiff } from "./file-diff.ts";
 import { modelOptions, offeredModels, pickedModel } from "./model-options.ts";
 import { withNamedSkillsRead } from "./skill-mentions.ts";
-import { toolLocations, toolTitle, toolView } from "./tool-view.ts";
+import { toolLocations, toolTitle, toolView, type ToolView } from "./tool-view.ts";
 import type { MessageDescriptor } from "@lingui/core";
 import { msg } from "@lingui/core/runtime-macro";
 import { i18n } from "../i18n.ts";
@@ -230,7 +230,7 @@ interface BridgeSession {
   /** Tools the editor allowed for the rest of this conversation (`allow_always`), cleared on mode change. */
   readonly allowedTools: Ref.Ref<HashSet.HashSet<string>>;
   /** Serializes permission prompts per session so queued calls see an `allow_always` grant. */
-  readonly asking: Semaphore.Semaphore;
+  readonly approvalPrompt: Semaphore.Semaphore;
   /** The agents at work as the editor was last told (`agentsNotification`); none at first. */
   readonly agentsTold: Ref.Ref<string>;
   /**
@@ -468,9 +468,8 @@ interface AskedCall {
   readonly toolCallId: string;
   readonly toolName: string;
   readonly argumentsJson: string;
-  readonly requester?: string;
+  readonly requester?: ApprovalRequester;
   readonly reason?: string;
-  readonly allowAlways?: boolean;
 }
 
 /** The call an approval asks about, as the editor shows it. */
@@ -958,6 +957,62 @@ const requesterLabel = ApprovalRequester.match({
       }),
     ),
 });
+
+/**
+ * The engine tool name an `allow_always` answer remembers for this conversation. An external
+ * agent's request carries only a display title (`"external tool"`), not an engine tool id.
+ */
+const rememberedToolName = (call: AskedCall): Option.Option<string> =>
+  Option.filter(
+    Option.some(call.toolName),
+    () => call.requester === undefined || !ApprovalRequester.guards.external_agent(call.requester),
+  );
+
+const approvalTitle = (call: AskedCall, view: ToolView) =>
+  Option.match(Option.fromNullishOr(call.requester), {
+    onNone: () => view.title,
+    onSome: (requester) => `${requesterLabel(requester)}: ${view.title}`,
+  });
+
+const allowOnceOption = (): PermissionOption => ({
+  optionId: "allow",
+  name: i18n._(
+    msg({
+      message: "이번 한 번 허용",
+      comment: "Choice of a permission request in the editor: allow this one tool call",
+    }),
+  ),
+  kind: "allow_once",
+});
+
+const allowForConversationOption = (): PermissionOption => ({
+  optionId: "always",
+  name: i18n._(
+    msg({
+      message: "이 대화에서 항상 허용",
+      comment:
+        "Choice of a permission request in the editor: allow this tool for the rest of the conversation",
+    }),
+  ),
+  kind: "allow_always",
+});
+
+const rejectOnceOption = (): PermissionOption => ({
+  optionId: "reject",
+  name: i18n._(
+    msg({
+      message: "거부",
+      comment: "Choice of a permission request in the editor: reject this tool call",
+    }),
+  ),
+  kind: "reject_once",
+});
+
+const permissionOptionsFor = (rememberedTool: Option.Option<string>): PermissionOption[] => [
+  allowOnceOption(),
+  ...Option.toArray(Option.as(rememberedTool, allowForConversationOption())),
+  rejectOnceOption(),
+];
 
 /** What each agent a Goal's board starts does, as the editor's list of agents at work names it. */
 const boardAgentRoles = {
@@ -2014,7 +2069,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
       planCardTold: yield* Ref.make(Option.none<string>()),
       titleTold: yield* Ref.make(Option.none<string>()),
       allowedTools: yield* Ref.make(HashSet.empty<string>()),
-      asking: yield* Semaphore.make(1),
+      approvalPrompt: yield* Semaphore.make(1),
       agentsTold: yield* Ref.make(stringifyJson([])),
       telling: yield* Semaphore.make(1),
     };
@@ -2136,86 +2191,61 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
     session: BridgeSession,
     call: AskedCall,
   ) {
-    return yield* session.asking.withPermits(1)(
+    return yield* session.approvalPrompt.withPermits(1)(
       Effect.gen(function* () {
-        const allowAlways = call.allowAlways !== false;
-        if (allowAlways && HashSet.has(yield* Ref.get(session.allowedTools), call.toolName)) {
+        const rememberedTool = rememberedToolName(call);
+        const alreadyAllowed = yield* Ref.get(session.allowedTools);
+        if (Option.exists(rememberedTool, (toolName) => HashSet.has(alreadyAllowed, toolName))) {
           return true;
         }
         const view = toolView(call.toolName);
         const detail = approvalDetail(call);
         // The conversation's own change of a file shows as a diff. The run waits for the answer, so
         // the file read now is the one the change starts from.
-        const changed = isTruthy(call.requester)
-          ? Option.none()
-          : changeIn(session, call.toolName, call.argumentsJson);
+        const changed = Option.match(Option.fromNullishOr(call.requester), {
+          onNone: () => changeIn(session, call.toolName, call.argumentsJson),
+          onSome: () => Option.none(),
+        });
         const diff = yield* Effect.transposeOption(
           Option.map(changed, ({ change, path }) =>
             Effect.map(fileText(path), (current) => proposedDiff({ change, path, current })),
           ),
         );
-        const said: ReadonlyArray<ToolCallContent> =
-          detail === "" ? [] : [{ type: "content", content: { type: "text", text: detail } }];
+        const said = Option.toArray(
+          Option.map(
+            Option.liftPredicate(detail, (text) => text !== ""),
+            (text): ToolCallContent => ({ type: "content", content: { type: "text", text } }),
+          ),
+        );
         const shown = [...(diffContent(Option.flatten(diff)) ?? []), ...said];
-        const options: PermissionOption[] = [
-          {
-            optionId: "allow",
-            name: i18n._(
-              msg({
-                message: "이번 한 번 허용",
-                comment: "Choice of a permission request in the editor: allow this one tool call",
-              }),
-            ),
-            kind: "allow_once",
-          },
-          ...(allowAlways
-            ? [
-                {
-                  optionId: "always",
-                  name: i18n._(
-                    msg({
-                      message: "이 대화에서 항상 허용",
-                      comment:
-                        "Choice of a permission request in the editor: allow this tool for the rest of the conversation",
-                    }),
-                  ),
-                  kind: "allow_always" as const,
-                },
-              ]
-            : []),
-          {
-            optionId: "reject",
-            name: i18n._(
-              msg({
-                message: "거부",
-                comment: "Choice of a permission request in the editor: reject this tool call",
-              }),
-            ),
-            kind: "reject_once",
-          },
-        ];
         const response: RequestPermissionResponse = yield* nativePromise(() =>
           turn.client.request(acp.methods.client.session.requestPermission, {
             sessionId: session.id,
             toolCall: {
               toolCallId: call.toolCallId,
-              title: isTruthy(call.requester) ? `${call.requester}: ${view.title}` : view.title,
+              title: approvalTitle(call, view),
               kind: view.kind,
               status: "pending",
               rawInput: call.argumentsJson,
-              ...optionalProperty("content", shown.length === 0 ? undefined : shown),
+              ...optionalProperty(
+                "content",
+                Option.getOrUndefined(Option.liftPredicate(shown, (blocks) => blocks.length > 0)),
+              ),
             },
-            options,
+            options: permissionOptionsFor(rememberedTool),
           }),
         );
         if (response.outcome.outcome !== "selected") {
           return false;
         }
-        if (allowAlways && response.outcome.optionId === "always") {
-          yield* Ref.update(session.allowedTools, HashSet.add(call.toolName));
+        if (response.outcome.optionId === "allow") {
           return true;
         }
-        return response.outcome.optionId === "allow";
+        if (response.outcome.optionId === "always" && Option.isSome(rememberedTool)) {
+          yield* Ref.update(session.allowedTools, HashSet.add(rememberedTool.value));
+          return true;
+        }
+        return false;
       }),
     );
   });
@@ -2232,8 +2262,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
             toolCallId: approval.id,
             toolName: approval.toolName,
             argumentsJson: approval.argumentsJson,
-            requester: requesterLabel(approval.requester),
-            allowAlways: !ApprovalRequester.guards.external_agent(approval.requester),
+            requester: approval.requester,
           }).pipe(
             Effect.flatMap((approved) => api.answerApproval(session.id, approval.id, approved)),
             // An unanswered approval stays pending in the app, where the page can answer it.
