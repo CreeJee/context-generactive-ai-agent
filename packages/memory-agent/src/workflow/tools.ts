@@ -333,7 +333,7 @@ const outcomeLine = (standings: readonly OutcomeStanding[]) => (outcome: GoalOut
  * work and the cards' is drawn here rather than by removing tools.
  */
 const plannerOwnWork =
-  "You keep the same tools as in plain chat, and the permission mode still gates them. Work a card could carry out belongs in the Plan as a card, not in your own edits. Do yourself only what keeps the plan moving and no card can do, such as git state (fetch, switch, rebase, commit), package installs, running an existing check to ground a decision, or a small change the user asks you for. Never do a card's work in its place, and report each change you made yourself.";
+  "You keep the same tools as in plain chat, and the permission mode still gates them. While the board runs, direct file edits (write_file, edit_file, delete_file) are refused: work a card could carry out, including a small change the user asks you for, belongs in the Plan as a card via edit_plan or edit_kanban_board, not in your own edits. Do yourself only what keeps the plan moving and no card can do, such as git state (fetch, switch, rebase, commit), package installs, or running an existing check to ground a decision. Never do a card's work in its place, and report each action you took yourself.";
 
 /**
  * What the planner does itself while the Goal is shaped: it reads, and the fence refuses each call

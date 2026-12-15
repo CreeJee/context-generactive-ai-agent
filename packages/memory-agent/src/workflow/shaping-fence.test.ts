@@ -4,7 +4,7 @@ import { describe, expect } from "vite-plus/test";
 import type { RunScope } from "../loop/run.ts";
 import { CallResult } from "../loop/scheduler.ts";
 import type { WorkflowPhase } from "./contracts.ts";
-import { goalShapingFence, goalShapingRefusal } from "./shaping-fence.ts";
+import { goalRunningFileRefusal, goalShapingFence, goalShapingRefusal } from "./shaping-fence.ts";
 
 const scope: RunScope = {
   threadId: "s",
@@ -30,6 +30,7 @@ const decide = (phase: WorkflowPhase, name: string, gated: boolean) =>
   });
 
 const refused = Option.some(CallResult.Refused({ failure: goalShapingRefusal }));
+const refusedRunning = Option.some(CallResult.Refused({ failure: goalRunningFileRefusal }));
 
 describe("goalShapingFence", () => {
   it.effect("refuses a call that would change files while the Goal is shaped", () =>
@@ -48,7 +49,7 @@ describe("goalShapingFence", () => {
     () =>
       Effect.gen(function* () {
         for (const name of ["write_file", "edit_file", "delete_file"]) {
-          expect((yield* decide("running", name, true)).decision).toEqual(refused);
+          expect((yield* decide("running", name, true)).decision).toEqual(refusedRunning);
         }
         expect((yield* decide("running", "run_command", true)).decision).toEqual(Option.none());
       }),

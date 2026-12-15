@@ -12,12 +12,21 @@ const projectFileEditTools = HashSet.make("write_file", "edit_file", "delete_fil
 /** Whether `name` directly edits files in the project's work folder. */
 export const changesProjectFile = (name: string) => HashSet.has(projectFileEditTools, name);
 
-/** What the model reads in place of a result for a call the fence refused. */
+/** What the model reads in place of a result for a call the fence refused while shaping. */
 export const goalShapingRefusal = ToolFailed.make({
   code: goalShapingCode,
   tag: "GoalShaping",
   detail:
-    "While the Goal is being shaped or its board is running, calls that directly edit the project's files are refused (and during shaping, all calls that can change the work folder are refused). Read and search the project, run commands that only look, and put the change in the Plan as a card; card agents make it once the Plan is approved.",
+    "While the Goal is being shaped, calls that can change the project's files are refused: writing or deleting files, commands that do more than look, skills, programs, subagents and delegation. Read and search the project, run commands that only look, and put the change in the Plan as a card; card agents make it once the Plan is approved.",
+  refused: true,
+});
+
+/** What the model reads in place of a result for a direct file edit refused while the board runs. */
+export const goalRunningFileRefusal = ToolFailed.make({
+  code: goalShapingCode,
+  tag: "GoalShaping",
+  detail:
+    "While the Goal's board is running, direct file edits (write_file, edit_file, delete_file) are refused. Put the file change on the board as a card with edit_plan or edit_kanban_board so a card agent makes and verifies it in its worktree; use run_command only for environment work (git state, package installs, running checks).",
   refused: true,
 });
 
@@ -35,9 +44,11 @@ export const goalShapingFence = <E extends { readonly message: string }>(
     changesWorkFolder({ name: call.name, gated })
       ? phase.pipe(
           Effect.map((current) =>
-            current === "shaping" || (current === "running" && changesProjectFile(call.name))
+            current === "shaping"
               ? Option.some(CallResult.Refused({ failure: goalShapingRefusal }))
-              : Option.none(),
+              : current === "running" && changesProjectFile(call.name)
+                ? Option.some(CallResult.Refused({ failure: goalRunningFileRefusal }))
+                : Option.none(),
           ),
           Effect.mapError(asRunFailed),
         )
