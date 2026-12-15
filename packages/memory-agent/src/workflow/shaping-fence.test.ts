@@ -1,6 +1,7 @@
 import { it } from "@effect/vitest";
 import { Effect, Option, Ref } from "effect";
 import { describe, expect } from "vite-plus/test";
+import type { JsonValue } from "../json.ts";
 import type { RunScope } from "../loop/run.ts";
 import { CallResult } from "../loop/scheduler.ts";
 import type { WorkflowPhase } from "./contracts.ts";
@@ -14,7 +15,7 @@ const scope: RunScope = {
 };
 
 /** What the fence decides for one call while the conversation is in `phase`, and how often it read the phase. */
-const decide = (phase: WorkflowPhase, name: string, gated: boolean) =>
+const decide = (phase: WorkflowPhase, name: string, gated: boolean, params: JsonValue = {}) =>
   Effect.gen(function* () {
     const reads = yield* Ref.make(0);
     const fence = goalShapingFence(
@@ -25,7 +26,7 @@ const decide = (phase: WorkflowPhase, name: string, gated: boolean) =>
     );
     const admit = fence.admit;
     if (admit === undefined) return yield* Effect.die("the fence has no admit");
-    const decision = yield* admit(scope, { id: "c", name, params: {} }, "{}", gated);
+    const decision = yield* admit(scope, { id: "c", name, params }, "{}", gated);
     return { decision, reads: yield* Ref.get(reads) };
   });
 
@@ -48,9 +49,26 @@ describe("goalShapingFence", () => {
     "refuses direct project file edits while the board is running, leaving commands to the gates",
     () =>
       Effect.gen(function* () {
-        for (const name of ["write_file", "edit_file", "delete_file"]) {
+        expect(goalShapingFence(Effect.succeed("running")).beforeApproval).toBe(true);
+        for (const name of [
+          "write_file",
+          "edit_file",
+          "delete_file",
+          "write_outside_file",
+          "delete_outside_file",
+        ]) {
           expect((yield* decide("running", name, true)).decision).toEqual(refusedRunning);
         }
+        expect(
+          (yield* decide("running", "run_code", true, {
+            code: 'await external_write_file({ path: "a", content: "b" })',
+          })).decision,
+        ).toEqual(refusedRunning);
+        expect(
+          (yield* decide("running", "run_code", true, {
+            code: 'await external_read_file({ path: "a" })',
+          })).decision,
+        ).toEqual(Option.none());
         expect((yield* decide("running", "run_command", true)).decision).toEqual(Option.none());
       }),
   );

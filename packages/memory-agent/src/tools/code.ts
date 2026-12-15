@@ -265,18 +265,32 @@ const programFunctions = (
   free: ReadonlyArray<RunTool>,
   reviewed: ReadonlyArray<RunTool>,
   written: Written,
+  admit?: (
+    toolName: string,
+  ) => Effect.Effect<Option.Option<ToolFailed>, { readonly message: string }>,
 ) => {
   const calls = MutableRef.make(0);
   const nextId = () => `${parent}#${MutableRef.incrementAndGet(calls)}`;
-  const call = ({ prepare }: RunTool, args: JsonValue) =>
+  const call = ({ tool, prepare }: RunTool, args: JsonValue) =>
     Effect.flatMap(
-      Effect.mapError(prepare(args), (error) =>
-        ProgramCallFailed.make({ message: `invalid_input: ${error.message}` }),
-      ),
-      (run) =>
-        Effect.mapError(run({ toolCallId: nextId() }), (failed) =>
-          ProgramCallFailed.make({ message: failed.message }),
-        ),
+      admit === undefined
+        ? Effect.succeedNone
+        : Effect.mapError(admit(tool.name), (failed) =>
+            ProgramCallFailed.make({ message: failed.message }),
+          ),
+      Option.match({
+        onSome: (failed) => Effect.fail(ProgramCallFailed.make({ message: failed.message })),
+        onNone: () =>
+          Effect.flatMap(
+            Effect.mapError(prepare(args), (error) =>
+              ProgramCallFailed.make({ message: `invalid_input: ${error.message}` }),
+            ),
+            (run) =>
+              Effect.mapError(run({ toolCallId: nextId() }), (failed) =>
+                ProgramCallFailed.make({ message: failed.message }),
+              ),
+          ),
+      }),
     );
   const allowed = reviewedArguments(written);
   return Object.fromEntries([
@@ -343,11 +357,16 @@ const make = Effect.gen(function* () {
       {
         asking,
         needsApproval,
+        admit,
       }: {
         /** The tools the run's gate decides by name (approvals, reviews). */
         readonly asking: HashSet.HashSet<string>;
         /** `run_code` itself asks the user about a program that names a reviewed tool (`ask` mode). */
         readonly needsApproval: boolean;
+        /** Optional refusal gate run before each sandbox tool invocation (e.g. Goal shaping fence). */
+        readonly admit?: (
+          toolName: string,
+        ) => Effect.Effect<Option.Option<ToolFailed>, { readonly message: string }>;
       },
     ) => {
       const callable = tools.filter(({ tool }) => programMayCall(tool.name));
@@ -401,7 +420,7 @@ const make = Effect.gen(function* () {
                 code,
                 null,
                 secondsOf(timeoutSeconds, runCodeSeconds),
-                programFunctions(call.toolCallId, free, reviewedTools, strings),
+                programFunctions(call.toolCallId, free, reviewedTools, strings, admit),
               ),
             );
           },

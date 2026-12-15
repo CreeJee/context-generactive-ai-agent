@@ -40,11 +40,12 @@ import { compactionHook, subagentBudgetFor } from "../agent/compaction.ts";
 import { CutCallChecks } from "../agent/cut-call-check.ts";
 import { cutCallsMessage } from "../agent/orchestrator-message.ts";
 import type { AgUiEvent } from "../loop/chunks.ts";
-import { asRunFailed, modelFailureOf, type RunHook, runChat } from "../loop/run.ts";
+import { asRunFailed, modelFailureOf, type RunFailed, type RunHook, runChat } from "../loop/run.ts";
 import { memoryRunLogs, runAcceptedEvent, type RunLogFailed } from "../loop/run-log.ts";
 import { answerResult, CallResult } from "../loop/scheduler.ts";
 import { madeProgress, retriedAfter, RunStore } from "../loop/store.ts";
 import { optionalProperty } from "../optional-property.ts";
+import type { JsonValue } from "../json.ts";
 import { ActiveProvider } from "../providers/active-provider.ts";
 import type { ModelSelection } from "../providers/contracts.ts";
 import { PermissionClassifier } from "../permissions/classifier.ts";
@@ -63,6 +64,7 @@ import { CodeTools } from "../tools/code.ts";
 import { SkillReviews } from "../skills/skill-review.ts";
 import { repeatGuardHook, repeatedToolCallCode } from "../tools/repeat-guard.ts";
 import { type RunTool, runTool } from "../tools/run-tool.ts";
+import type { ToolFailed } from "../tools/failure.ts";
 import {
   ArtifactLocator,
   AttemptFailureReason,
@@ -319,6 +321,12 @@ export interface SubagentBinding {
    * Plan version. The child's answers reply to it.
    */
   readonly origin?: Effect.Effect<Option.Option<string>>;
+  /** Refusal fence inherited from the parent chat run; absent on board runs. */
+  readonly admitTool?: (
+    toolName: string,
+    gated?: boolean,
+    params?: JsonValue,
+  ) => Effect.Effect<Option.Option<ToolFailed>, RunFailed>;
 }
 
 /** What a subagent tool call returns to the parent model. */
@@ -879,10 +887,15 @@ const make = Effect.gen(function* () {
         }),
       ];
       yield* childSession(binding.sessionId, threadId);
+      const admitTool = binding.admitTool;
       // The child has no page to ask on: its run_code waits on the relay gate, as its other gated calls do.
       const programs = codeTools.forRunTools(ownTools, {
         asking: binding.project.permissionMode === "full" ? HashSet.empty() : binding.gated,
         needsApproval: false,
+        ...optionalProperty(
+          "admit",
+          admitTool === undefined ? undefined : (toolName: string) => admitTool(toolName),
+        ),
       });
       const runtime = yield* active.runtime(binding.selection);
       const model = yield* runtime.model(binding.selection, {
@@ -975,6 +988,18 @@ const make = Effect.gen(function* () {
         }),
         // Before the gate, so a refused repeat is never reviewed or relayed to the user.
         yield* repeatGuardHook,
+        ...(admitTool === undefined
+          ? []
+          : [
+              {
+                beforeApproval: true,
+                admit: (_scope, call, _written, gated) =>
+                  Effect.map(
+                    admitTool(call.name, gated, call.params),
+                    Option.map((failure) => CallResult.Refused({ failure })),
+                  ),
+              } satisfies RunHook,
+            ]),
         relayGateHook,
         traceHook,
         compacting.hook,

@@ -205,7 +205,7 @@ import {
   type WorkflowState,
 } from "../workflow/workflow.ts";
 import { WorkflowTools, workflowInstructions } from "../workflow/tools.ts";
-import { goalShapingFence } from "../workflow/shaping-fence.ts";
+import { goalShapingAdmit, goalShapingFence } from "../workflow/shaping-fence.ts";
 import { OutcomeLedger, outcomeStandings } from "../workflow/outcome-ledger.ts";
 import { Boards } from "../workflow/board.ts";
 import {
@@ -1702,6 +1702,9 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
       ...(injectImageProviderTool ? [imageProviderWorkflowPrompt] : []),
       concurrentCallsInstructions,
     ];
+    const admitTool = goalShapingAdmit(
+      Effect.map(workflows.get(sessionId), (state) => state.phase),
+    );
     const child: Omit<SubagentBinding, "abortSignal"> = {
       project,
       sessionId,
@@ -1719,11 +1722,13 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         [],
       ),
       gated,
+      admitTool,
     };
     return {
       situation,
       gate,
       gated,
+      admitTool,
       phaseApprovedTools,
       sharedTools,
       standingPrompts,
@@ -2448,6 +2453,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           situation,
           gate,
           gated,
+          admitTool,
           phaseApprovedTools,
           sharedTools,
           standingPrompts,
@@ -2487,6 +2493,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           {
             asking: project.permissionMode === "full" ? HashSet.empty() : gated,
             needsApproval: userAnswersEveryCall(project.permissionMode),
+            admit: (toolName) => admitTool(toolName),
           },
         );
         const offered = [

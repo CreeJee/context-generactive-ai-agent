@@ -1,5 +1,7 @@
 import { Effect, FileSystem, Path, Schema } from "effect";
 import { expect } from "vite-plus/test";
+import type { JsonValue } from "../../src/json.ts";
+import { AgUiEvent } from "../../src/loop/chunks.ts";
 import { goalShapingCode } from "../../src/workflow/shaping-fence.ts";
 import { Workflows } from "../../src/workflow/workflow.ts";
 import { runTurn, toolResults } from "../support/chat-client.ts";
@@ -9,18 +11,36 @@ import { agentChat, current, freshSession } from "./tab.ts";
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
+const callFrom = (
+  sessionId: string,
+  turnId: string,
+  tool: string,
+  input: JsonValue,
+  createdPath: string,
+) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const args = yield* encodeJson(input);
+    const events = yield* runTurn(sessionId, turnId, `call ${tool} ${args}`);
+    return {
+      events,
+      answer: toolResults(events).join("\n"),
+      written: yield* fs.exists(createdPath),
+    };
+  });
+
 /** The model writes `name` in the project; what the call answered, and whether the file is there. */
 const writeFrom = (sessionId: string, name: string) =>
   Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
+    const p = yield* Path.Path;
     const { project } = yield* TestEnv;
-    const args = yield* encodeJson({ path: name, content: "memo\n" });
-    const events = yield* runTurn(sessionId, `${sessionId}-${name}`, `call write_file ${args}`);
-    return {
-      answer: toolResults(events).join("\n"),
-      written: yield* fs.exists(path.join(project.root, name)),
-    };
+    return yield* callFrom(
+      sessionId,
+      `${sessionId}-${name}`,
+      "write_file",
+      { path: name, content: "memo\n" },
+      p.join(project.root, name),
+    );
   });
 
 testAgent({ testProvider: {} })("the Goal shaping fence", (it) => {
@@ -31,11 +51,27 @@ testAgent({ testProvider: {} })("the Goal shaping fence", (it) => {
         yield* current(selectTestModel());
         const agent = yield* agentChat;
 
+        const { project } = yield* TestEnv;
+        const p = yield* Path.Path;
+
         const shaping = yield* freshSession;
         yield* agent.moveWorkflow(shaping, "goal");
         const refused = yield* writeFrom(shaping, "shaping-memo.md");
         expect(refused.answer).toContain(goalShapingCode);
         expect(refused.written).toBe(false);
+
+        const refusedCmd = yield* callFrom(
+          shaping,
+          `${shaping}-cmd`,
+          "run_command",
+          { script: "touch shaping-cmd.txt" },
+          p.join(project.root, "shaping-cmd.txt"),
+        );
+        expect(refusedCmd.answer).toContain(goalShapingCode);
+        expect(refusedCmd.written).toBe(false);
+        expect(refusedCmd.events.at(-1)).toSatisfy(
+          (last) => AgUiEvent.guards.RUN_FINISHED(last) && last.outcome?.type !== "interrupt",
+        );
 
         const running = yield* freshSession;
         yield* current(
@@ -74,6 +110,28 @@ testAgent({ testProvider: {} })("the Goal shaping fence", (it) => {
         const refusedRunning = yield* writeFrom(running, "running-memo.md");
         expect(refusedRunning.answer).toContain(goalShapingCode);
         expect(refusedRunning.written).toBe(false);
+
+        const outsideTarget = p.join(project.root, "running-outside.md");
+        const refusedOutside = yield* callFrom(
+          running,
+          `${running}-outside`,
+          "write_outside_file",
+          { path: outsideTarget, content: "memo\n" },
+          outsideTarget,
+        );
+        expect(refusedOutside.answer).toContain(goalShapingCode);
+        expect(refusedOutside.written).toBe(false);
+
+        const programTarget = p.join(project.root, "running-program.md");
+        const refusedProgram = yield* callFrom(
+          running,
+          `${running}-program`,
+          "run_code",
+          { code: 'await external_write_file({ path: "running-program.md", content: "memo\\n" })' },
+          programTarget,
+        );
+        expect(refusedProgram.answer).toContain(goalShapingCode);
+        expect(refusedProgram.written).toBe(false);
 
         const chat = yield* freshSession;
         const written = yield* writeFrom(chat, "chat-memo.md");

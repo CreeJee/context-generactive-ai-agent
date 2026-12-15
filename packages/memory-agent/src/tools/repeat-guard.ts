@@ -245,6 +245,7 @@ const failureOf = (answer: CallAnswer) =>
  * call in between starts the count again. One hook serves one run.
  */
 export const repeatGuardHook = Effect.map(Ref.make(unguarded), (guard): RunHook => ({
+  beforeApproval: true,
   admit: (_scope, call) =>
     Ref.modify(guard, (current) => {
       const [refused, next] = beforeCall(current, call.id, call.name, JSON.stringify(call.params));
