@@ -23,6 +23,7 @@ import type { Fenced } from "../files/paths.ts";
 import type { RunHook } from "../loop/run.ts";
 import { singleAnswer } from "../model/single-call.ts";
 import type { Project } from "../projects/projects.ts";
+import { Sessions } from "../sessions/sessions.ts";
 import { ActiveProvider } from "../providers/active-provider.ts";
 import type { ModelSelection } from "../providers/contracts.ts";
 import { failureTags } from "../runtime/logged-failures.ts";
@@ -154,6 +155,7 @@ const make = Effect.gen(function* () {
   const agentSkills = yield* AgentSkills;
   const projectSkills = yield* ProjectSkills;
   const active = yield* ActiveProvider;
+  const sessions = yield* Sessions;
   const usageLedger = yield* ApiUsage;
   const crypto = yield* SecureRandom.SecureRandom;
   const fs = yield* FileSystem.FileSystem;
@@ -381,7 +383,11 @@ const make = Effect.gen(function* () {
     ];
     if (pending.length === 0) return;
     // Without a model to run on, the candidates wait for a later run's end.
-    const chosen = yield* active.selectedFor("verifier");
+    const sessionModel = yield* sessions.get(sessionId).pipe(
+      Effect.map((session) => session.model),
+      Effect.catchTag("SessionNotFound", () => Effect.succeed(null)),
+    );
+    const chosen = yield* active.selectedFor("verifier", sessionModel);
     if (chosen === null) return;
     const { services } = yield* active.resolve(chosen);
     const selection = yield* services.models.cheapestEffort(chosen);

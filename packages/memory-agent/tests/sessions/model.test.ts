@@ -3,7 +3,9 @@ import { expect } from "vite-plus/test";
 import { Sessions } from "memory-agent";
 import { ActiveProvider } from "../../src/providers/active-provider.ts";
 import { ModelSelection } from "../../src/providers/contracts.ts";
-import { sqlRun } from "../support/sql.ts";
+import { AgentSkills } from "../../src/skills/agent-skills.ts";
+import { SkillReviews } from "../../src/skills/skill-review.ts";
+import { sqlAll, sqlRun } from "../support/sql.ts";
 import { selectTestModel } from "../support/provider.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 
@@ -107,5 +109,49 @@ testAgent({ testProvider: {} })(function (it) {
           }),
         );
       }),
+  );
+});
+
+testAgent({
+  testProvider: {
+    responder: () => ({
+      text: '{"decision":"keep","reason":"ok"}',
+      usage: { inputTokens: { uncached: 10, total: 10 }, outputTokens: { total: 5 } },
+    }),
+  },
+})("skill review model inheritance", (it) => {
+  it.effect("SkillReviews.afterRun falls back to session.model when verifier is unset", () =>
+    Effect.gen(function* () {
+      const env = yield* TestEnv;
+      const { project } = env;
+      const deepSelection = ModelSelection.members[0].make({
+        provider: "openai",
+        model: "deep-1",
+        reasoningEffort: "high",
+      });
+      yield* env.use(
+        Effect.gen(function* () {
+          yield* selectTestModel();
+          const sessions = yield* Sessions;
+          const own = yield* sessions.create(project.id, null, null, deepSelection);
+          const agentSkills = yield* AgentSkills;
+          yield* agentSkills.saveCandidate({
+            projectId: project.id,
+            sessionId: own.id,
+            name: "promote-me",
+            files: {
+              "SKILL.md": "---\nname: promote-me\ndescription: Promote\n---\nPromote\n",
+            },
+          });
+          yield* (yield* SkillReviews).afterRun(project, own.id, []);
+          expect(
+            yield* sqlAll(
+              "SELECT model FROM api_usage_responses WHERE root_session_id = ? AND purpose = 'skill-review'",
+              own.id,
+            ),
+          ).toEqual([{ model: "deep-1" }]);
+        }),
+      );
+    }),
   );
 });
