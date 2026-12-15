@@ -694,6 +694,140 @@ testAgent()("MemorySearch.find", (it) => {
       expect(evidence?.text).toContain("UNIQUE_TAIL_NEEDLE=42");
     }),
   );
+
+  it.effect(
+    "retains graph-expanded tool evidence even when noise statements fill the vector list",
+    () =>
+      Effect.gen(function* () {
+        const { project, session } = yield* freshProject;
+        const nodes = yield* Nodes;
+        const at = { projectId: project.id, sessionId: session.id };
+        yield* Effect.forEach(
+          Array.from({ length: 15 }, (_, index) => index + 1),
+          (index) =>
+            nodes.append({
+              ...at,
+              kind: "user",
+              text: `오늘 일정과 작업 메모 #${index} sqlite decision background context`,
+            }),
+        );
+        const decision = yield* nodes.append({
+          ...at,
+          kind: "user",
+          text: "SQLite로 결정했던 이유",
+        });
+        const answer = yield* nodes.append({
+          ...at,
+          kind: "assistant",
+          text: "테이블 구조를 확인하고 답할게요.",
+          links: [{ kind: "reply", nodeId: decision.id }],
+        });
+        const call = yield* nodes.append({
+          ...at,
+          kind: "tool_call",
+          text: 'run_shell {"command":"sqlite3 .schema"}',
+          detail: { toolName: "run_shell", toolCallId: "c-h1" },
+          links: [{ kind: "calls", nodeId: answer.id }],
+        });
+        const result = yield* nodes.append({
+          ...at,
+          kind: "tool_result",
+          text: "CREATE TABLE nodes (seq INTEGER PRIMARY KEY)",
+          detail: { toolName: "run_shell", toolCallId: "c-h1", ok: true },
+          links: [{ kind: "returns", nodeId: call.id }],
+        });
+        yield* indexAll;
+        const found = yield* find({
+          query: "SQLite로 결정했던 이유",
+          projectId: project.id,
+          crossProject: false,
+          limit: 12,
+        });
+        expect(found.matches.map((match) => match.id)).toContain(result.id);
+      }),
+  );
+
+  it.effect("follows 1:1 returns(out) through touches edges across tool calls", () =>
+    Effect.gen(function* () {
+      const { project, session } = yield* freshProject;
+      const nodes = yield* Nodes;
+      const at = { projectId: project.id, sessionId: session.id };
+      const firstCall = yield* nodes.append({
+        ...at,
+        kind: "tool_call",
+        text: 'read_file {"path":"src/config.ts"}',
+        detail: { toolName: "read_file", toolCallId: "c-touch-1" },
+        refs: ["src/config.ts"],
+      });
+      yield* nodes.append({
+        ...at,
+        kind: "tool_result",
+        text: "UNIQUE_FIRST_REF_TOKEN=1",
+        detail: { toolName: "read_file", toolCallId: "c-touch-1", ok: true },
+        links: [{ kind: "returns", nodeId: firstCall.id }],
+      });
+      const laterCall = yield* nodes.append({
+        ...at,
+        kind: "tool_call",
+        text: 'edit_file {"path":"src/config.ts"}',
+        detail: { toolName: "edit_file", toolCallId: "c-touch-2" },
+        refs: ["src/config.ts"],
+      });
+      const laterResult = yield* nodes.append({
+        ...at,
+        kind: "tool_result",
+        text: "Updated timeout in src/config.ts",
+        detail: { toolName: "edit_file", toolCallId: "c-touch-2", ok: true },
+        links: [{ kind: "returns", nodeId: laterCall.id }],
+      });
+      yield* indexAll;
+      const found = yield* find({
+        query: "UNIQUE_FIRST_REF_TOKEN",
+        projectId: project.id,
+        crossProject: false,
+      });
+      expect(found.matches.map((match) => match.id)).toContain(laterResult.id);
+    }),
+  );
+
+  it.effect("excludes removed progress-memo tombstones from search results", () =>
+    Effect.gen(function* () {
+      const { project, session } = yield* freshProject;
+      const nodes = yield* Nodes;
+      const at = { projectId: project.id, sessionId: session.id };
+      const memo = yield* nodes.append({
+        ...at,
+        kind: "note",
+        text: "배포 포트는 8080이다",
+        detail: { memo: "open" },
+      });
+      const tombstone = yield* nodes.append({
+        ...at,
+        kind: "note",
+        text: "removed",
+        detail: { memo: "removed" },
+        links: [{ kind: "supersedes", nodeId: memo.id }],
+      });
+      yield* nodes.append({
+        ...at,
+        kind: "user",
+        text: "배포 포트 8080 확정",
+      });
+      yield* indexAll;
+      const byTopic = yield* find({
+        query: "배포 포트 8080",
+        projectId: project.id,
+        crossProject: false,
+      });
+      expect(byTopic.matches.map((match) => match.id)).not.toContain(tombstone.id);
+      const byRemoved = yield* find({
+        query: "removed",
+        projectId: project.id,
+        crossProject: false,
+      });
+      expect(byRemoved.matches.map((match) => match.id)).not.toContain(tombstone.id);
+    }),
+  );
 });
 
 testAgent({ searchTuning: { ...searchTuning, morph: false } })(

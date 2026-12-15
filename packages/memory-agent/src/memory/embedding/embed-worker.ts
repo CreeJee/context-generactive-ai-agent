@@ -3,7 +3,10 @@ import {
   Array as Arr,
   Cause,
   Effect,
+  Exit,
+  Fiber,
   Layer,
+  MutableRef,
   Option,
   PubSub,
   Result,
@@ -46,63 +49,111 @@ const {
 const failure = (stage: EmbeddingWorkerFailed["stage"]) => (cause: unknown) =>
   EmbeddingWorkerFailed.make({ stage, reason: String(nativeFailure(Cause.fail(cause)).cause) });
 
+const awaitCancellable = <A, E>({
+  work,
+  onCancelledSuccess,
+}: {
+  readonly work: Effect.Effect<A, E>;
+  readonly onCancelledSuccess: (value: A) => Effect.Effect<void>;
+}) =>
+  Effect.uninterruptibleMask((restore) => {
+    const cancelled = MutableRef.make(false);
+    return Effect.flatMap(
+      Effect.forkDetach(
+        Effect.filterOrElse(
+          work,
+          () => !MutableRef.get(cancelled),
+          (value) => Effect.andThen(onCancelledSuccess(value), Effect.interrupt),
+        ),
+      ),
+      (fiber) =>
+        restore(Fiber.join(fiber)).pipe(
+          Effect.onInterrupt(() => Effect.sync(() => MutableRef.set(cancelled, true))),
+        ),
+    );
+  });
+
 // Promise/async-iterator boundary for the native SDK caller; domain Effects run in the caller runtime.
 const load = Effect.fn("EmbeddingWorker.load")(function* (
   setup: EmbeddingWorkerData,
   progress_callback: (report: LoadReport) => void,
+  scope: Scope.Scope,
 ) {
+  const localFilesOnly = !setup.allowDownloads;
+  const markOfflineMissing = Effect.sync(() => {
+    if (localFilesOnly) progress_callback({ status: "unplanned" });
+  });
   env.cacheDir = setup.cacheDir;
-  env.allowLocalModels = false;
+  env.localModelPath = setup.cacheDir;
+  env.allowLocalModels = localFilesOnly;
   env.allowRemoteModels = setup.allowDownloads;
   // Read before the download is sized, which asks for it; a few kilobytes, not counted. Not read,
   // it was not cached and could not be downloaded: the download could not be sized either.
-  const config = yield* nativePromise(() => AutoConfig.from_pretrained(setup.modelId)).pipe(
-    Effect.tapError(() => Effect.sync(() => progress_callback({ status: "unplanned" }))),
-  );
+  const config = yield* nativePromise(() =>
+    AutoConfig.from_pretrained(setup.modelId, { local_files_only: localFilesOnly }),
+  ).pipe(Effect.tapError(() => Effect.sync(() => progress_callback({ status: "unplanned" }))));
   // A text-only load: without these configs the model loads no vision or audio encoder.
   if (setup.textOnly) Object.assign(config, { vision_config: null, audio_config: null });
-  yield* Effect.flatMap(
-    plannedDownload({
-      registry: ModelRegistry,
-      modelId: setup.modelId,
-      files: {
-        config,
-        dtype: "fp32",
-        model_file_name: setup.modelFileName,
-        device: setup.devices[0],
-      },
-    }),
-    (plan) => Effect.sync(() => progress_callback(plan)),
-  );
+  if (setup.allowDownloads) {
+    yield* Effect.flatMap(
+      plannedDownload({
+        registry: ModelRegistry,
+        modelId: setup.modelId,
+        files: {
+          config,
+          dtype: "fp32",
+          model_file_name: setup.modelFileName,
+          device: setup.devices[0],
+        },
+      }),
+      (plan) => Effect.sync(() => progress_callback(plan)),
+    );
+  }
   const tokenizer = yield* nativePromise(() =>
-    AutoTokenizer.from_pretrained(setup.modelId, { progress_callback }),
-  );
+    AutoTokenizer.from_pretrained(setup.modelId, {
+      local_files_only: localFilesOnly,
+      progress_callback,
+    }),
+  ).pipe(Effect.tapError(() => markOfflineMissing));
   /** The model on `device`, once it has run; one that loaded and then failed is disposed of. */
   const onDevice = (device: EmbeddingWorkerData["devices"][number]) =>
-    nativePromise(() =>
-      AutoModel.from_pretrained(setup.modelId, {
-        config,
-        dtype: "fp32",
-        model_file_name: setup.modelFileName,
-        device,
-        session_options: { enableCpuMemArena: false },
-        progress_callback,
+    Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        const deviceScope = yield* Scope.fork(scope);
+        const active = MutableRef.make(true);
+        const attemptProgress = (report: LoadReport) => {
+          if (MutableRef.get(active)) progress_callback(report);
+        };
+        const dispose = (loaded: Awaited<ReturnType<typeof AutoModel.from_pretrained>>) =>
+          nativePromise(() => loaded.dispose()).pipe(
+            ignoreLogged("embedding_model_dispose_failed", { device }),
+          );
+        const loaded = yield* restore(
+          awaitCancellable({
+            work: nativePromise(() =>
+              AutoModel.from_pretrained(setup.modelId, {
+                config,
+                dtype: "fp32",
+                model_file_name: setup.modelFileName,
+                device,
+                local_files_only: localFilesOnly,
+                session_options: { enableCpuMemArena: false },
+                progress_callback: attemptProgress,
+              }),
+            ),
+            onCancelledSuccess: dispose,
+          }),
+        ).pipe(
+          Effect.tapError(() => markOfflineMissing),
+          Effect.onInterrupt(() => Effect.sync(() => MutableRef.set(active, false))),
+        );
+        yield* Scope.addFinalizer(deviceScope, dispose(loaded));
+        yield* nativePromise(() =>
+          loaded(tokenizer([memoryPrompts.warmUp], { padding: true, truncation: true })),
+        ).pipe(Effect.onError((cause) => Scope.close(deviceScope, Exit.failCause(cause))));
+        return { tokenizer, model: loaded, device } as const;
       }),
     ).pipe(
-      Effect.flatMap((loaded) =>
-        Effect.uninterruptible(
-          nativePromise(() =>
-            loaded(tokenizer([memoryPrompts.warmUp], { padding: true, truncation: true })),
-          ),
-        ).pipe(
-          Effect.as({ tokenizer, model: loaded, device }),
-          Effect.onError(() =>
-            nativePromise(() => loaded.dispose()).pipe(
-              ignoreLogged("embedding_model_dispose_failed", { device }),
-            ),
-          ),
-        ),
-      ),
       Effect.mapError((cause) => `${device}: ${String(nativeFailure(Cause.fail(cause)).cause)}`),
       Effect.result,
     );
@@ -171,18 +222,7 @@ const handlers = EmbeddingRpcs.toLayer(
     const reports = yield* PubSub.unbounded<LoadReport>();
     const progress = (report: LoadReport) => PubSub.publishUnsafe(reports, report);
     const model = yield* Effect.cached(
-      Effect.uninterruptibleMask((restore) =>
-        restore(load(setup, progress)).pipe(
-          Effect.tap(({ model: loaded, device }) =>
-            Scope.addFinalizer(
-              scope,
-              nativePromise(() => loaded.dispose()).pipe(
-                ignoreLogged("embedding_model_dispose_failed", { device }),
-              ),
-            ),
-          ),
-        ),
-      ).pipe(Effect.mapError(failure("load"))),
+      load(setup, progress, scope).pipe(Effect.mapError(failure("load"))),
     );
     const run = <A, E>(work: (loaded: LoadedModel) => Effect.Effect<A, E>) =>
       Effect.flatMap(model, (loaded) => work(loaded).pipe(Effect.mapError(failure("run"))));

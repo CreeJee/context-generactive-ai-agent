@@ -4,9 +4,10 @@ import type { NodeKind } from "./nodes.ts";
  * Version of the rules that repair the graph and leave nodes out of search. 2 stopped demoting
  * cross-session `corrects`/`retracts` and restores those version 1 demoted. 3 leaves out read
  * results a later read of the same file superseded. 4 leaves out self-referential memory lookup
- * calls and results (`find_memory`, `read_evidence`, `trace_evidence`, `read_tool_result`).
+ * calls and results (`find_memory`, `read_evidence`, `trace_evidence`, `read_tool_result`). 5 also
+ * leaves out deleted progress-memo tombstones and drains queued lexical removals during repair.
  */
-export const memoryGraphRepairVersion = 4;
+export const memoryGraphRepairVersion = 5;
 
 export const suppressedMemoryTools = [
   "find_memory",
@@ -28,10 +29,21 @@ export const suppressedMemoryToolSql = (detailColumn: string) => {
   const extracted = `json_extract(${detailColumn}, '$.toolName')`;
   const exact = `${extracted} IN (${suppressedMemoryTools.map((name) => `'${name}'`).join(", ")})`;
   const prefixed = suppressedMemoryTools
-    .map((name) => `${extracted} LIKE '%\\_\\_${name.replaceAll("_", "\\_")}' ESCAPE '\\'`)
+    .map((name) => `${extracted} GLOB '*__${name}'`)
     .join(" OR ");
   return `(${exact} OR ${prefixed})`;
 };
+
+export const isRemovedMemoNode = ({
+  kind,
+  memo,
+}: {
+  readonly kind: NodeKind;
+  readonly memo: string | null | undefined;
+}): boolean => kind === "note" && memo === "removed";
+
+export const removedMemoSql = (detailColumn: string) =>
+  `json_extract(${detailColumn}, '$.memo') = 'removed'`;
 
 /** Empty tool-phase assistant nodes remain evidence, but are not semantic statements. */
 export const hasStatementText = (text: string) => text.trim().length > 0;

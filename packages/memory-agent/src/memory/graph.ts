@@ -1,4 +1,4 @@
-import { HashMap, HashSet } from "effect";
+import { HashMap, HashSet, Iterable } from "effect";
 import { Array as Arr, Option, Context, Effect, Layer, Match, Schema, Stream } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
 import { EdgeKind } from "./edges.ts";
@@ -60,14 +60,18 @@ interface Candidate {
 /** A traversal so far. `complete` is set once it ends. */
 interface Walk {
   readonly frontier: ReadonlyArray<Candidate>;
-  /** The best utility queued for each node. */
+  /** The best utility queued for each `nodeId`. */
   readonly best: HashMap.HashMap<string, number>;
   readonly visited: HashSet.HashSet<string>;
   readonly visits: ReadonlyArray<Visit>;
   readonly complete: Option.Option<boolean>;
 }
 
-/** Whether a candidate for `nodeId` at `utility` beats every one queued for it so far. */
+const isToolStructureEdge = (kind: EdgeKind) => kind === "calls" || kind === "returns";
+const hasClimbedTool = (path: ReadonlyArray<Hop>) =>
+  path.some((hop) => isToolStructureEdge(hop.kind) && hop.direction === "in");
+
+/** Whether a candidate at `utility` beats every one queued for that node so far. */
 const improves = (best: HashMap.HashMap<string, number>, nodeId: string, utility: number) =>
   utility > Option.getOrElse(HashMap.get(best, nodeId), () => 0);
 
@@ -94,12 +98,11 @@ const causeOf: Partial<Record<Node["kind"], { kind: EdgeKind; direction: Hop["di
   assistant: { kind: "reply", direction: "out" },
 };
 
-const isToolStructureEdge = (kind: EdgeKind) => kind === "calls" || kind === "returns";
-
 /**
- * Whether a traversal along `path` may follow `next`. Once a walk climbs out of a tool result or
- * call toward the statement that caused it (`returns` or `calls` incoming), descending back into
- * outgoing `calls` or `returns` would fan out across every unrelated sibling tool call of the turn.
+ * Whether a traversal along `path` may follow `next`. Once a walk climbs out of a tool call or
+ * result (`calls` or `returns` incoming), descending into `calls` outgoing would fan out across
+ * unrelated sibling tool calls of the turn, whereas 1:1 `returns` outgoing remains allowed after
+ * `touches` or `cites`.
  */
 export const allowsTraversalHop = ({
   path,
@@ -107,12 +110,15 @@ export const allowsTraversalHop = ({
 }: {
   readonly path: ReadonlyArray<Hop>;
   readonly next: { readonly kind: EdgeKind; readonly direction: Hop["direction"] };
-}): boolean =>
-  !(
-    isToolStructureEdge(next.kind) &&
-    next.direction === "out" &&
-    path.some((hop) => isToolStructureEdge(hop.kind) && hop.direction === "in")
-  );
+}): boolean => {
+  if (next.direction !== "out") return true;
+  if (next.kind === "calls") return !hasClimbedTool(path);
+  if (next.kind === "returns") {
+    const previous = path.at(-1);
+    return !(previous?.kind === "returns" && previous.direction === "in");
+  }
+  return true;
+};
 
 const Neighbor = Schema.Struct({
   nodeId: Schema.String,
@@ -186,6 +192,9 @@ const make = Effect.gen(function* () {
         HashMap.empty(),
         Array.from(seeds, ([nodeId, utility]) => ({ nodeId, utility, seedId: nodeId, path: [] })),
       );
+      const seedIds = HashSet.fromIterable(
+        Iterable.map(seeded.added, (candidate) => candidate.nodeId),
+      );
       const queued = { frontier: seeded.added, best: seeded.best };
 
       /** Takes the best candidate left: it is visited and expanded, or dropped. */
@@ -233,6 +242,7 @@ const make = Effect.gen(function* () {
             }),
           );
           const expanded = { frontier: [...rest.frontier, ...reached.added], best: reached.best };
+          const preservesSeedIdentity = HashSet.has(seedIds, node.id) && candidate.path.length > 0;
           return {
             ...expanded,
             visited,
@@ -241,8 +251,8 @@ const make = Effect.gen(function* () {
                 ? Arr.append(walk.visits, {
                     node,
                     utility: candidate.utility,
-                    seedId: candidate.seedId,
-                    path: candidate.path,
+                    seedId: preservesSeedIdentity ? node.id : candidate.seedId,
+                    path: preservesSeedIdentity ? [] : candidate.path,
                   })
                 : walk.visits,
             complete: Option.none<boolean>(),

@@ -19,9 +19,14 @@ describe("namesSomethingExactly", () => {
     "useSessionLease",
     "Access-Control-Allow-Origin",
     "ECONNRESET",
+    "ECONNRESET?",
+    "(ECONNRESET)",
+    "ECONNRESET이 왜 났지",
     "EADDRINUSE 5174",
     "redis:7.2-alpine",
     "@shop/payments-sdk Can't resolve",
+    ".env 파일 확인",
+    "_tag 필드 확인",
   ])("an error code, path or identifier: %s", (query) => {
     expect(namesSomethingExactly(query)).toBe(true);
   });
@@ -35,6 +40,7 @@ describe("namesSomethingExactly", () => {
     "find_memory 메모리 검색 품질 rerank 임베딩 결정",
     "ui-sdk 대화에서 스크롤 위치 문제 확인",
     "MemorySearch.ts 리랭커에서 청크 오프셋 버그 고친 이유",
+    "2026년에 무슨 결정 했지?",
   ])("a question in words: %s", (query) => {
     expect(namesSomethingExactly(query)).toBe(false);
   });
@@ -76,5 +82,28 @@ describe("locateMatchWindow", () => {
     expect(text.slice(span!.start, span!.end)).toContain("tail_target_token");
     const code = text.charCodeAt(span!.start);
     expect(code < 0xdc00 || code > 0xdfff).toBe(true);
+  });
+
+  it("prefers a discriminating tail term when a generic query word appears in the head snippet", () => {
+    const text = `오류 로그 시작: ${"일반 로그 내용입니다. ".repeat(60)}TS2345: Type mismatch tail`;
+    const span = locateMatchWindow({
+      text,
+      recordedSpan: undefined,
+      terms: ["TS2345", "오류"],
+    });
+    expect(span).toBeDefined();
+    expect(span!.start).toBeGreaterThan(300);
+    expect(text.slice(span!.start, span!.end)).toContain("TS2345");
+  });
+
+  it("keeps case-insensitive UTF-16 offset alignment when İ appears earlier in the text", () => {
+    const text = `${"\u0130stanb. ".repeat(80)}UNIQUE_LATIN_NEEDLE=99`;
+    const span = locateMatchWindow({
+      text,
+      recordedSpan: undefined,
+      terms: ["unique_latin_needle"],
+    });
+    expect(span).toBeDefined();
+    expect(text.slice(span!.start, span!.end)).toContain("UNIQUE_LATIN_NEEDLE=99");
   });
 });
