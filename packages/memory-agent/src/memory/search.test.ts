@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { namesSomethingExactly, searchTerms } from "./search.ts";
+import { locateMatchWindow, namesSomethingExactly, searchTerms } from "./search.ts";
 
 describe("searchTerms", () => {
   it("routes 3+ character terms to trigram FTS and 2-character terms to substring search", () => {
@@ -21,6 +21,7 @@ describe("namesSomethingExactly", () => {
     "ECONNRESET",
     "EADDRINUSE 5174",
     "redis:7.2-alpine",
+    "@shop/payments-sdk Can't resolve",
   ])("an error code, path or identifier: %s", (query) => {
     expect(namesSomethingExactly(query)).toBe(true);
   });
@@ -31,7 +32,49 @@ describe("namesSomethingExactly", () => {
     "ORM 도입했었나?",
     "PG사 어디랑 계약했어?",
     "Node 버전 고정",
+    "find_memory 메모리 검색 품질 rerank 임베딩 결정",
+    "ui-sdk 대화에서 스크롤 위치 문제 확인",
+    "MemorySearch.ts 리랭커에서 청크 오프셋 버그 고친 이유",
   ])("a question in words: %s", (query) => {
     expect(namesSomethingExactly(query)).toBe(false);
+  });
+});
+
+describe("locateMatchWindow", () => {
+  it("keeps the recorded vector chunk span when present", () => {
+    const span = { start: 500, end: 900 };
+    expect(locateMatchWindow({ text: "short text", recordedSpan: span, terms: ["short"] })).toEqual(
+      span,
+    );
+  });
+
+  it("returns undefined for short texts or empty terms", () => {
+    expect(
+      locateMatchWindow({
+        text: "short text with needle",
+        recordedSpan: undefined,
+        terms: ["needle"],
+      }),
+    ).toBeUndefined();
+    expect(
+      locateMatchWindow({ text: "a".repeat(400), recordedSpan: undefined, terms: [] }),
+    ).toBeUndefined();
+    expect(
+      locateMatchWindow({
+        text: `needle ${"a".repeat(400)}`,
+        recordedSpan: undefined,
+        terms: ["needle"],
+      }),
+    ).toBeUndefined();
+  });
+
+  it("locates a surrogate-safe window past the opening snippet for long lexical hits", () => {
+    const text = `${"앞부분 문맥입니다. ".repeat(35)}😀tail_target_token 다음 내용`;
+    const span = locateMatchWindow({ text, recordedSpan: undefined, terms: ["TAIL_TARGET_TOKEN"] });
+    expect(span).toBeDefined();
+    expect(span!.start).toBeGreaterThan(200);
+    expect(text.slice(span!.start, span!.end)).toContain("tail_target_token");
+    const code = text.charCodeAt(span!.start);
+    expect(code < 0xdc00 || code > 0xdfff).toBe(true);
   });
 });

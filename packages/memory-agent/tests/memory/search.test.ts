@@ -15,6 +15,7 @@ import { EmbedderRuntime, Embedder, EmbeddingError } from "../../src/memory/embe
 import { Indexer } from "../../src/memory/embedding/indexer.ts";
 import { VectorIndex } from "../../src/memory/embedding/vector-index.ts";
 import { Nodes } from "../../src/memory/nodes.ts";
+import { readStructuredEvidence } from "../../src/memory/evidence.ts";
 import { Reranker } from "../../src/memory/rerank/reranker.ts";
 import { Recorder } from "../../src/memory/record.ts";
 import { type FindInput, MemorySearch, searchTuning } from "../../src/memory/search.ts";
@@ -502,6 +503,197 @@ testAgent()("MemorySearch.find", (it) => {
       expect(refused).toEqual({ error: "not_found", id: hidden.node.id });
     }),
   );
+
+  it.effect("leaves out self-referential memory tool calls and results from search", () =>
+    Effect.gen(function* () {
+      const { project, session } = yield* freshProject;
+      const nodes = yield* Nodes;
+      const at = { projectId: project.id, sessionId: session.id };
+      const decision = yield* nodes.append({
+        ...at,
+        kind: "user",
+        text: "브리지 인증은 OAuth 토큰 캐시를 쓰기로 결정했다.",
+      });
+      const findCall = yield* nodes.append({
+        ...at,
+        kind: "tool_call",
+        text: 'find_memory {"query":"OAuth 토큰 캐시"}',
+        detail: { toolName: "find_memory", toolCallId: "m-call-1" },
+      });
+      const findResult = yield* nodes.append({
+        ...at,
+        kind: "tool_result",
+        text: '{"matches":[{"snippet":"OAuth 토큰 캐시를 쓰기로 결정했다."}]}',
+        detail: { toolName: "find_memory", toolCallId: "m-call-1", ok: true },
+        links: [{ kind: "returns", nodeId: findCall.id }],
+      });
+      const mcpCall = yield* nodes.append({
+        ...at,
+        kind: "tool_call",
+        text: 'mcp__context-agent__read_evidence {"id":"123"}',
+        detail: { toolName: "mcp__context-agent__read_evidence", toolCallId: "m-call-2" },
+      });
+      const mcpResult = yield* nodes.append({
+        ...at,
+        kind: "tool_result",
+        text: "OAuth 토큰 캐시 원문 결과",
+        detail: { toolName: "mcp__context-agent__read_evidence", toolCallId: "m-call-2", ok: true },
+        links: [{ kind: "returns", nodeId: mcpCall.id }],
+      });
+      yield* indexAll;
+      const result = yield* find({
+        query: "OAuth 토큰 캐시",
+        projectId: project.id,
+        crossProject: false,
+      });
+      const ids = result.matches.map((match) => match.id);
+      expect(ids).toEqual([decision.id]);
+      expect(ids).not.toContain(findCall.id);
+      expect(ids).not.toContain(findResult.id);
+      expect(ids).not.toContain(mcpCall.id);
+      expect(ids).not.toContain(mcpResult.id);
+      expect((yield* nodes.session(session.id)).map((node) => node.id)).toEqual([
+        decision.id,
+        findCall.id,
+        findResult.id,
+        mcpCall.id,
+        mcpResult.id,
+      ]);
+    }),
+  );
+
+  it.effect(
+    "blocks sibling tool-call fan-out and prioritizes direct seeds over graph-expanded tools",
+    () =>
+      Effect.gen(function* () {
+        const { project, session } = yield* freshProject;
+        const otherSession = yield* (yield* Sessions).create(project.id);
+        const nodes = yield* Nodes;
+        const turnUser = yield* nodes.append({
+          projectId: project.id,
+          sessionId: session.id,
+          kind: "user",
+          text: "스택 크래시 원인 확인해 줘",
+        });
+        const assistant = yield* nodes.append({
+          projectId: project.id,
+          sessionId: session.id,
+          kind: "assistant",
+          text: "로그를 먼저 살펴볼게요.",
+          links: [{ kind: "reply", nodeId: turnUser.id }],
+        });
+        const matchedCall = yield* nodes.append({
+          projectId: project.id,
+          sessionId: session.id,
+          kind: "tool_call",
+          text: 'read_file {"path":"crash.log"}',
+          detail: { toolName: "read_file", toolCallId: "c-crash" },
+          links: [{ kind: "calls", nodeId: assistant.id }],
+        });
+        const matchedResult = yield* nodes.append({
+          projectId: project.id,
+          sessionId: session.id,
+          kind: "tool_result",
+          text: "E_UNIQUE_STACK_CRASH at worker startup",
+          detail: { toolName: "read_file", toolCallId: "c-crash", ok: true },
+          links: [{ kind: "returns", nodeId: matchedCall.id }],
+        });
+        const siblingCalls = yield* Effect.forEach([1, 2, 3, 4], (index) =>
+          Effect.gen(function* () {
+            const call = yield* nodes.append({
+              projectId: project.id,
+              sessionId: session.id,
+              kind: "tool_call",
+              text: `run_shell {"command":"unrelated-${index}"}`,
+              detail: { toolName: "run_shell", toolCallId: `c-sib-${index}` },
+              links: [{ kind: "calls", nodeId: assistant.id }],
+            });
+            const result = yield* nodes.append({
+              projectId: project.id,
+              sessionId: session.id,
+              kind: "tool_result",
+              text: `unrelated output ${index}`,
+              detail: { toolName: "run_shell", toolCallId: `c-sib-${index}`, ok: true },
+              links: [{ kind: "returns", nodeId: call.id }],
+            });
+            return { call, result };
+          }),
+        );
+        const directStatement = yield* nodes.append({
+          projectId: project.id,
+          sessionId: otherSession.id,
+          kind: "user",
+          text: "E_UNIQUE_STACK_CRASH 재현 조건 정리",
+        });
+        yield* indexAll;
+        const exact = yield* find({
+          query: "E_UNIQUE_STACK_CRASH",
+          projectId: project.id,
+          crossProject: false,
+          limit: 10,
+        });
+        const exactIds = exact.matches.map((match) => match.id);
+        expect(exactIds).toContain(matchedResult.id);
+        expect(exactIds).toContain(directStatement.id);
+        expect(exactIds).toContain(turnUser.id);
+        siblingCalls.forEach((sibling) => {
+          expect(exactIds).not.toContain(sibling.call.id);
+          expect(exactIds).not.toContain(sibling.result.id);
+        });
+
+        // Expanding from `assistant` must not let graph-expanded tools crowd out direct seeds.
+        const directInFocused = yield* nodes.append({
+          projectId: project.id,
+          sessionId: otherSession.id,
+          kind: "assistant",
+          text: "로그를 먼저 살펴볼게요, 두 번째 대화입니다.",
+        });
+        yield* indexAll;
+        const limited = yield* find({
+          query: "로그를 먼저 살펴볼게요",
+          projectId: project.id,
+          crossProject: false,
+          limit: 3,
+        });
+        expect(limited.matches.length).toBeLessThanOrEqual(3);
+        expect(limited.matches.slice(0, 2).map((match) => match.id)).toEqual(
+          expect.arrayContaining([assistant.id, directInFocused.id]),
+        );
+      }),
+  );
+
+  it.effect("aligns snippet and matchedSpan to the matched region of a long lexical hit", () =>
+    Effect.gen(function* () {
+      const { project, session } = yield* freshProject;
+      const nodes = yield* Nodes;
+      const longOutput = yield* nodes.append({
+        projectId: project.id,
+        sessionId: session.id,
+        kind: "tool_result",
+        text: `${"앞부분 빌드 로그 출력입니다.\n".repeat(40)}UNIQUE_TAIL_NEEDLE=42\n끝부분`,
+        detail: { toolName: "run_shell", toolCallId: "c-long", ok: true },
+      });
+      yield* indexAll;
+      const result = yield* find({
+        query: "UNIQUE_TAIL_NEEDLE",
+        projectId: project.id,
+        crossProject: false,
+      });
+      const match = result.matches.find((item) => item.id === longOutput.id);
+      expect(match).toBeDefined();
+      expect(match?.foundBy).toBe("text");
+      expect(match?.snippet).toContain("UNIQUE_TAIL_NEEDLE=42");
+      expect(match?.matchedSpan?.unit).toBe("utf16");
+      expect(match?.matchedSpan?.start).toBeGreaterThan(300);
+      const evidence = yield* readStructuredEvidence(
+        longOutput.id,
+        match!.matchedSpan!.start,
+        project.id,
+        false,
+      );
+      expect(evidence?.text).toContain("UNIQUE_TAIL_NEEDLE=42");
+    }),
+  );
 });
 
 testAgent({ searchTuning: { ...searchTuning, morph: false } })(
@@ -650,3 +842,80 @@ testAgent({ reranker: markerReranker })("MemorySearch.find with a reranker", (it
     }),
   );
 });
+
+/** Simulates a cross-encoder that only reads the head of each candidate passage. */
+const headWindowReranker = Layer.succeed(Reranker, {
+  score: (_query, texts) =>
+    Effect.succeedSome(
+      texts.map((text) =>
+        text.slice(0, 600).includes("정답") ? 2 : text.slice(0, 600).includes("5174") ? 1.5 : 0,
+      ),
+    ),
+  retry: Effect.void,
+});
+
+testAgent({ reranker: headWindowReranker })(
+  "MemorySearch.find with matched-window and kind-tiered reranker",
+  (it) => {
+    it.effect(
+      "passes the matched late window to the reranker and keeps statements ahead of tools on semantic queries",
+      () =>
+        Effect.gen(function* () {
+          const { project, session } = yield* freshProject;
+          const nodes = yield* Nodes;
+          const at = { projectId: project.id, sessionId: session.id };
+          const toolHit = yield* nodes.append({
+            ...at,
+            kind: "tool_result",
+            text: "검색 설정 로그 출력 정답",
+            detail: { toolName: "run_shell", toolCallId: "r-tool", ok: true },
+          });
+          yield* nodes.append({ ...at, kind: "user", text: "검색 설정 이야기를 했다" });
+          const lateAnswer = yield* nodes.append({
+            ...at,
+            kind: "user",
+            text: `${"앞부분은 다른 작업 메모입니다. ".repeat(120)}검색 설정의 정답`,
+          });
+          yield* indexAll;
+          const result = yield* find({
+            query: "검색 설정",
+            projectId: project.id,
+            crossProject: false,
+            rerank: true,
+          });
+          const ids = result.matches.map((match) => match.id);
+          expect(ids.indexOf(lateAnswer.id)).toBe(0);
+          expect(ids.indexOf(lateAnswer.id)).toBeLessThan(ids.indexOf(toolHit.id));
+        }),
+    );
+
+    it.effect("still lets exact identifier queries promote a matching tool output", () =>
+      Effect.gen(function* () {
+        const { project, session } = yield* freshProject;
+        const nodes = yield* Nodes;
+        const at = { projectId: project.id, sessionId: session.id };
+        const statement = yield* nodes.append({
+          ...at,
+          kind: "user",
+          text: "개발 서버를 EADDRINUSE 때문에 확인해 줘",
+        });
+        const output = yield* nodes.append({
+          ...at,
+          kind: "tool_result",
+          text: "Error: listen EADDRINUSE: address already in use 127.0.0.1:5174",
+          detail: { toolName: "run_shell", toolCallId: "r-exact", ok: true },
+        });
+        yield* indexAll;
+        const result = yield* find({
+          query: "EADDRINUSE 5174",
+          projectId: project.id,
+          crossProject: false,
+          rerank: true,
+        });
+        const ids = result.matches.map((match) => match.id);
+        expect(ids.indexOf(output.id)).toBe(0);
+        expect(ids.indexOf(output.id)).toBeLessThan(ids.indexOf(statement.id));
+      }),
+    );
+  },
+);

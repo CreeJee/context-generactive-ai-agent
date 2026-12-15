@@ -4,7 +4,12 @@ import { AppEvents } from "../events/app-events.ts";
 import { logFailure } from "../runtime/logged-failures.ts";
 import { Indexer } from "./embedding/indexer.ts";
 import { VectorIndex } from "./embedding/vector-index.ts";
-import { meaningfulNodeFilter, memoryGraphRepairVersion, nonBlankTextSql } from "./quality.ts";
+import {
+  meaningfulNodeFilter,
+  memoryGraphRepairVersion,
+  nonBlankTextSql,
+  suppressedMemoryToolSql,
+} from "./quality.ts";
 import { createSupersededReads } from "./superseded-reads.ts";
 import { msg } from "@lingui/core/runtime-macro";
 import { i18n } from "../i18n.ts";
@@ -38,6 +43,7 @@ const make = Effect.gen(function* () {
   const version = memoryGraphRepairVersion;
   const meaningful = sql.literal(meaningfulNodeFilter);
   const nonBlankTarget = sql.literal(nonBlankTextSql("target.text"));
+  const memoryToolEcho = sql.literal(suppressedMemoryToolSql("n.detail"));
   const repaired = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     Effect.mapError(effect, (cause) => MemoryGraphRepairFailed.make({ cause }));
 
@@ -124,6 +130,11 @@ const make = Effect.gen(function* () {
       DELETE FROM interpret_jobs WHERE node_id = ${id} AND EXISTS (
         SELECT 1 FROM nodes n WHERE n.id = interpret_jobs.node_id AND NOT (${meaningful}))`;
     yield* supersedeEarlierReads(id);
+    yield* sql`
+      INSERT INTO memory_graph_suppressed_nodes (node_seq, version, reason)
+      SELECT n.seq, ${version}, 'memory_tool_echo' FROM nodes n
+      WHERE n.id = ${id} AND n.kind IN ('tool_call', 'tool_result') AND ${memoryToolEcho}
+      ON CONFLICT DO NOTHING`;
   });
 
   // Version 1 also suppressed every cross-session correction it could not tie to the same

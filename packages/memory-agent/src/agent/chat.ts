@@ -123,7 +123,7 @@ import { RelayedApprovals } from "../approvals/relayed.ts";
 import { ApprovalRequester } from "../approvals/relayed-state.ts";
 import { WaitingApproval } from "../approvals/waiting-approvals.ts";
 import { ExternalAgents } from "../external-agents/agents.ts";
-import { MemorySearch } from "../memory/search.ts";
+import { MemorySearch, type Match as MemoryMatch } from "../memory/search.ts";
 import { MemoryTools, MemoryToolScope } from "../tools/memory.ts";
 import { OutsideTools } from "../tools/outside.ts";
 import { QueueDelivery } from "../queue/delivery.ts";
@@ -375,6 +375,9 @@ interface AppendixSize {
   readonly lines: number;
   readonly tokens: number;
 }
+
+const isCurrentMemo = (match: MemoryMatch) =>
+  match.memo === undefined || match.memo.replacedBy === null;
 
 const UrlImageSource = Schema.Struct({ type: Schema.Literal("url"), value: Schema.String });
 
@@ -959,6 +962,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
                   Option.getOrElse(HashMap.get(ownTexts, match.id), () => ""),
                 ) &&
                 match.supersededBy.length === 0 &&
+                isCurrentMemo(match) &&
                 match.kind !== "topic",
             )
             .sort((left, right) => {
@@ -1245,7 +1249,9 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
       .pipe(
         Effect.map((found) => {
           const leads = found.matches
-            .filter((match) => match.id !== userNodeId && match.kind !== "topic")
+            .filter(
+              (match) => match.id !== userNodeId && isCurrentMemo(match) && match.kind !== "topic",
+            )
             .slice(0, retrievalLeadLimit)
             .map((match) => {
               const corrected =

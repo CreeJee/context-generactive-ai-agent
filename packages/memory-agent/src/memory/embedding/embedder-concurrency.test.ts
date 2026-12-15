@@ -1,6 +1,9 @@
+import { Worker as NodeThreadWorker } from "node:worker_threads";
 import { it } from "@effect/vitest";
-import { Deferred, Effect, Fiber, MutableRef, Queue } from "effect";
+import { Context, Deferred, Effect, Fiber, Layer, MutableRef, Queue } from "effect";
+import * as EffectWorker from "effect/workers/Worker";
 import { expect } from "vite-plus/test";
+import { onnxWorkerLayer } from "../onnx-worker.ts";
 import type { ChunkSpan } from "./chunks.ts";
 import { modelWorker, type ModelSession } from "./embedder.ts";
 
@@ -105,6 +108,95 @@ it.effect("a request still loading the model stops when it is cancelled", () =>
     yield* Deferred.await(loading);
     yield* Fiber.interrupt(call);
   }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "a cancelled waiter leaves an active load running for the next caller without starting a second session",
+  () =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const sessions = MutableRef.make(0);
+      const model = yield* modelWorker(
+        "/unused-test-model-cache",
+        { mode: "cpu", devices: ["cpu"], purpose: "embedding" },
+        () =>
+          Effect.gen(function* () {
+            MutableRef.increment(sessions);
+            yield* Deferred.succeed(started, undefined);
+            yield* Deferred.await(release);
+            return {
+              device: "cpu",
+              countTokens: () => Effect.succeed([]),
+              embed: () => Effect.succeed(new Float32Array()),
+              chunk: () => Effect.succeed([[{ start: 1, end: 2 }]]),
+              busy: (work) => work,
+            } satisfies ModelSession;
+          }),
+      );
+      const first = yield* Effect.forkChild(model.chunks(["first"]), { startImmediately: true });
+      yield* Deferred.await(started);
+      yield* Fiber.interrupt(first);
+      const second = yield* Effect.forkChild(model.chunks(["second"]), { startImmediately: true });
+      yield* Deferred.succeed(release, undefined);
+      expect(yield* Fiber.join(second)).toEqual([[{ start: 1, end: 2 }]]);
+      expect(MutableRef.get(sessions)).toBe(1);
+    }).pipe(Effect.scoped),
+);
+
+it.effect("onnxWorkerLayer waits for an active worker handler instead of terminating it", () =>
+  Effect.gen(function* () {
+    const signal = new SharedArrayBuffer(4);
+    const flag = new Int32Array(signal);
+    const handlerStarted = yield* Deferred.make<void>();
+    const workerCode = `
+      import { parentPort, workerData } from "node:worker_threads";
+      const shared = new Int32Array(workerData.signal);
+      parentPort.on("message", (msg) => {
+        if (Array.isArray(msg) && msg[0] === 0) {
+          parentPort.postMessage([1, "started"]);
+          Atomics.wait(shared, 0, 0, 120);
+          Atomics.store(shared, 0, 1);
+          parentPort.postMessage([1, "done"]);
+        } else if (Array.isArray(msg) && msg[0] === 1) {
+          parentPort.close();
+        }
+      });
+      parentPort.postMessage([0]);
+    `;
+    const workerExited = yield* Deferred.make<number>();
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const scope = yield* Effect.scope;
+        const services = yield* Layer.build(
+          onnxWorkerLayer(() => {
+            const spawned = new NodeThreadWorker(workerCode, {
+              eval: true,
+              workerData: { signal },
+            });
+            spawned.on("exit", (code) => {
+              Deferred.doneUnsafe(workerExited, Effect.succeed(code));
+            });
+            return spawned;
+          }),
+        );
+        const worker = yield* Context.get(services, EffectWorker.WorkerPlatform)
+          .spawn<string, string>(0)
+          .pipe(Effect.provideContext(services));
+        yield* Effect.forkIn(
+          worker.run((message) =>
+            message === "started" ? Deferred.succeed(handlerStarted, undefined) : Effect.void,
+          ),
+          scope,
+          { startImmediately: true },
+        );
+        yield* worker.send("run-sync");
+        yield* Deferred.await(handlerStarted);
+      }),
+    );
+    expect(yield* Deferred.await(workerExited)).toBe(0);
+    expect(Atomics.load(flag, 0)).toBe(1);
+  }),
 );
 
 it.effect("a question's count and batch run together, not around a backfill batch", () =>

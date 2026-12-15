@@ -3,9 +3,35 @@ import type { NodeKind } from "./nodes.ts";
 /**
  * Version of the rules that repair the graph and leave nodes out of search. 2 stopped demoting
  * cross-session `corrects`/`retracts` and restores those version 1 demoted. 3 leaves out read
- * results a later read of the same file superseded.
+ * results a later read of the same file superseded. 4 leaves out self-referential memory lookup
+ * calls and results (`find_memory`, `read_evidence`, `trace_evidence`, `read_tool_result`).
  */
-export const memoryGraphRepairVersion = 3;
+export const memoryGraphRepairVersion = 4;
+
+export const suppressedMemoryTools = [
+  "find_memory",
+  "read_evidence",
+  "trace_evidence",
+  "read_tool_result",
+] as const;
+
+export const isSuppressedMemoryTool = (toolName: string | null | undefined): boolean =>
+  toolName !== undefined &&
+  toolName !== null &&
+  suppressedMemoryTools.some((name) => toolName === name || toolName.endsWith(`__${name}`));
+
+/**
+ * Only internal column names are passed here; user input must never become SQL. Matches
+ * memory-reading tool calls and results (direct or MCP-prefixed) from their JSON detail column.
+ */
+export const suppressedMemoryToolSql = (detailColumn: string) => {
+  const extracted = `json_extract(${detailColumn}, '$.toolName')`;
+  const exact = `${extracted} IN (${suppressedMemoryTools.map((name) => `'${name}'`).join(", ")})`;
+  const prefixed = suppressedMemoryTools
+    .map((name) => `${extracted} LIKE '%\\_\\_${name.replaceAll("_", "\\_")}' ESCAPE '\\'`)
+    .join(" OR ");
+  return `(${exact} OR ${prefixed})`;
+};
 
 /** Empty tool-phase assistant nodes remain evidence, but are not semantic statements. */
 export const hasStatementText = (text: string) => text.trim().length > 0;

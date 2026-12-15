@@ -90,11 +90,13 @@ const load = Effect.fn("EmbeddingWorker.load")(function* (
       }),
     ).pipe(
       Effect.flatMap((loaded) =>
-        nativePromise(() =>
-          loaded(tokenizer([memoryPrompts.warmUp], { padding: true, truncation: true })),
+        Effect.uninterruptible(
+          nativePromise(() =>
+            loaded(tokenizer([memoryPrompts.warmUp], { padding: true, truncation: true })),
+          ),
         ).pipe(
           Effect.as({ tokenizer, model: loaded, device }),
-          Effect.tapError(() =>
+          Effect.onError(() =>
             nativePromise(() => loaded.dispose()).pipe(
               ignoreLogged("embedding_model_dispose_failed", { device }),
             ),
@@ -169,17 +171,18 @@ const handlers = EmbeddingRpcs.toLayer(
     const reports = yield* PubSub.unbounded<LoadReport>();
     const progress = (report: LoadReport) => PubSub.publishUnsafe(reports, report);
     const model = yield* Effect.cached(
-      load(setup, progress).pipe(
-        Effect.tap(({ model: loaded, device }) =>
-          Scope.addFinalizer(
-            scope,
-            nativePromise(() => loaded.dispose()).pipe(
-              ignoreLogged("embedding_model_dispose_failed", { device }),
+      Effect.uninterruptibleMask((restore) =>
+        restore(load(setup, progress)).pipe(
+          Effect.tap(({ model: loaded, device }) =>
+            Scope.addFinalizer(
+              scope,
+              nativePromise(() => loaded.dispose()).pipe(
+                ignoreLogged("embedding_model_dispose_failed", { device }),
+              ),
             ),
           ),
         ),
-        Effect.mapError(failure("load")),
-      ),
+      ).pipe(Effect.mapError(failure("load"))),
     );
     const run = <A, E>(work: (loaded: LoadedModel) => Effect.Effect<A, E>) =>
       Effect.flatMap(model, (loaded) => work(loaded).pipe(Effect.mapError(failure("run"))));
@@ -234,3 +237,7 @@ const server = RpcServer.layer(EmbeddingRpcs, { concurrency: 1 }).pipe(
 // The worker's failed spans go to the owner thread, which puts them in defect notices and
 // reports under the run that caused them.
 await runNativeEffect(Layer.launch(Layer.provide(server, workerObservabilityLayer)));
+// Stop this worker thread once its Effect scope and ONNX finalizers have finished, so an
+// interrupted download socket or detached transformers.js promise cannot keep the thread open
+// or start a native session after shutdown.
+process.exit(0);

@@ -5,7 +5,11 @@ import { Context, Effect, Layer, Match, Ref, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { SqlClient, SqlSchema } from "effect/sql";
 import { edgeWeights, type EdgeKind } from "../memory/edges.ts";
-import { hasStatementText } from "../memory/quality.ts";
+import {
+  hasStatementText,
+  isSuppressedMemoryTool,
+  memoryGraphRepairVersion,
+} from "../memory/quality.ts";
 import { NodeDetail, type NodeKind } from "../memory/nodes.ts";
 import { TranscriptItem, type ImportSourceName } from "./items.ts";
 
@@ -38,6 +42,8 @@ export class BulkWriteFailed extends Schema.TaggedError<
 }) {}
 
 const IdRow = Schema.Struct({ id: Schema.String });
+const InsertedSeq = Schema.Struct({ seq: Schema.Finite });
+const decodeInsertedSeq = Schema.decodeUnknownEffect(InsertedSeq);
 const encodeDetail = Schema.encodeEffect(Schema.fromJsonString(NodeDetail));
 
 const make = Effect.gen(function* () {
@@ -133,7 +139,7 @@ const make = Effect.gen(function* () {
           kind === "user"
             ? `imported:${id}`
             : `imported:${(yield* Ref.get(turn)).user ?? sessionId}`;
-        yield* sql`INSERT INTO nodes ${sql.insert({
+        const [inserted] = yield* sql`INSERT INTO nodes ${sql.insert({
           id,
           project_id: projectId,
           session_id: sessionId,
@@ -142,7 +148,17 @@ const make = Effect.gen(function* () {
           text,
           detail: yield* encodeDetail({ ...detail, importedFrom: source }),
           created_at: at,
-        })}`;
+        })} RETURNING seq`;
+        const { seq } = yield* decodeInsertedSeq(inserted);
+        yield* Effect.when(
+          sql`INSERT INTO memory_graph_suppressed_nodes (node_seq, version, reason)
+            VALUES (${seq}, ${memoryGraphRepairVersion}, 'memory_tool_echo')
+            ON CONFLICT DO NOTHING`,
+          Effect.succeed(
+            (kind === "tool_call" || kind === "tool_result") &&
+              isSuppressedMemoryTool(detail.toolName),
+          ),
+        );
         yield* link(yield* Ref.getAndSet(previousId, id), id, "next", at);
         // An empty answer is not a statement; interpreting it would cost a model call for nothing.
         if (migration.interpret && HashSet.has(interpretedKinds, kind) && hasStatementText(text))

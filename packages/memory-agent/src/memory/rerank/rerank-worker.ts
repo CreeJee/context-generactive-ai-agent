@@ -107,7 +107,7 @@ const load = Effect.fn("RerankWorker.load")(function* (
   // The first run also compiles the device's kernels; a load that cannot run is no load.
   return yield* score(loaded, memoryPrompts.warmUp, [memoryPrompts.warmUp]).pipe(
     Effect.as(loaded),
-    Effect.tapError(() =>
+    Effect.onError(() =>
       nativePromise(() => model.dispose()).pipe(ignoreLogged("rerank_model_dispose_failed")),
     ),
   );
@@ -131,15 +131,18 @@ const handlers = RerankRpcs.toLayer(
     const reports = yield* PubSub.unbounded<LoadReport>();
     const progress = (report: LoadReport) => PubSub.publishUnsafe(reports, report);
     const model = yield* Effect.cached(
-      load(setup, progress).pipe(
-        Effect.tap(({ model: loaded }) =>
-          Scope.addFinalizer(
-            scope,
-            nativePromise(() => loaded.dispose()).pipe(ignoreLogged("rerank_model_dispose_failed")),
+      Effect.uninterruptibleMask((restore) =>
+        restore(load(setup, progress)).pipe(
+          Effect.tap(({ model: loaded }) =>
+            Scope.addFinalizer(
+              scope,
+              nativePromise(() => loaded.dispose()).pipe(
+                ignoreLogged("rerank_model_dispose_failed"),
+              ),
+            ),
           ),
         ),
-        Effect.mapError(failure("load")),
-      ),
+      ).pipe(Effect.mapError(failure("load"))),
     );
     return RerankRpcs.of({
       Load: () =>
@@ -168,3 +171,7 @@ const server = RpcServer.layer(RerankRpcs, { concurrency: 1 }).pipe(
 // The worker's failed spans go to the owner thread, which puts them in defect notices and
 // reports under the run that caused them.
 await runNativeEffect(Layer.launch(Layer.provide(server, workerObservabilityLayer)));
+// Stop this worker thread once its Effect scope and ONNX finalizers have finished, so an
+// interrupted download socket or detached transformers.js promise cannot keep the thread open
+// or start a native session after shutdown.
+process.exit(0);

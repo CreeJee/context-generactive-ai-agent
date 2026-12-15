@@ -20,9 +20,9 @@ import { Embedder } from "./embedding/embedder.ts";
 import { Reranker } from "./rerank/reranker.ts";
 import { VectorIndex } from "./embedding/vector-index.ts";
 import { changeAuthoritySql } from "./changes.ts";
-import { Graph, type Hop } from "./graph.ts";
+import { Graph, type Hop, type Visit } from "./graph.ts";
 import { latestResolver, type LatestEvidence } from "./latest.ts";
-import type { NodeKind } from "./nodes.ts";
+import { NodeKind, textWindow } from "./nodes.ts";
 import { ChunkSpan } from "./embedding/chunks.ts";
 import { maxVectorK, type NativeReadInput, ReadStage } from "./native-search/read-protocol.ts";
 import { NativeOwnerFailed } from "./native-search/worker-protocol.ts";
@@ -219,21 +219,68 @@ const mergeRanks = (
   merge: SearchTuning["otherProjectMerge"],
 ) => (merge === "append" ? lists.flat() : alternate(lists));
 
+const isExactTerm = (term: string) =>
+  /[A-Za-z0-9][_\-./:@][A-Za-z0-9]/u.test(term) ||
+  /[a-z][A-Z]/u.test(term) ||
+  (/[A-Za-z]/u.test(term) && /\d/u.test(term)) ||
+  /^[A-Z]{5,}$/u.test(term) ||
+  /^\d{3,}$/u.test(term);
+
 /**
  * Whether a query names something exactly: an error code, a path or file name, an identifier, a
- * version, a hash, a port. Such a query is answered by the text match, not by meaning.
+ * version, a hash, a port. Multi-word natural-language questions that happen to mention one
+ * symbol stay in semantic mode so the vector channel is not demoted.
  */
 export function namesSomethingExactly(query: string) {
-  return query
+  const terms = query
+    .trim()
     .split(/\s+/u)
-    .some(
-      (term) =>
-        /[A-Za-z0-9][_\-./:@][A-Za-z0-9]/u.test(term) ||
-        /[a-z][A-Z]/u.test(term) ||
-        (/[A-Za-z]/u.test(term) && /\d/u.test(term)) ||
-        /^[A-Z]{5,}$/u.test(term) ||
-        /^\d{3,}$/u.test(term),
-    );
+    .filter((term) => term.length > 0);
+  const exactCount = EffectArray.countBy(terms, isExactTerm);
+  return exactCount > 0 && terms.length - exactCount <= 3;
+}
+
+const isToolArtifactKind = (kind: NodeKind) =>
+  kind === "tool_call" || kind === "tool_result" || kind === "file_observation";
+
+const rerankTier = (kind: NodeKind, score: number, exact: boolean) =>
+  exact ? 1 : score <= 0 ? 0 : isToolArtifactKind(kind) ? 1 : 2;
+
+/**
+ * Finds the UTF-16 span to read or rerank inside a node: the vector chunk span if available, or a
+ * window around the earliest matching query term when a long node matched past the opening snippet.
+ */
+export function locateMatchWindow({
+  text,
+  recordedSpan,
+  terms,
+}: {
+  readonly text: string;
+  readonly recordedSpan: ChunkSpan | undefined;
+  readonly terms: ReadonlyArray<string>;
+}): ChunkSpan | undefined {
+  if (recordedSpan !== undefined) return recordedSpan;
+  if (text.length <= snippetLength || terms.length === 0) return undefined;
+  const caseFold = text.toLowerCase().length === text.length;
+  const haystack = caseFold ? text.toLowerCase() : text;
+  const earliest = terms.reduce<{ readonly at: number; readonly end: number } | undefined>(
+    (best, term) => {
+      const needle = caseFold ? term.toLowerCase() : term;
+      if (needle.length === 0) return best;
+      const at = haystack.indexOf(needle);
+      if (at < 0) return best;
+      return best === undefined || at < best.at ? { at, end: at + needle.length } : best;
+    },
+    undefined,
+  );
+  if (earliest === undefined || earliest.end <= snippetLength) return undefined;
+  const rawStart = Math.max(0, earliest.at - 80);
+  const code = text.charCodeAt(rawStart);
+  const start = rawStart > 0 && code >= 0xdc00 && code <= 0xdfff ? rawStart - 1 : rawStart;
+  const page = textWindow(text, start, 1024);
+  return page.text.length > 0
+    ? { start: page.offset, end: page.offset + page.text.length }
+    : undefined;
 }
 
 const Challenge = Schema.Struct({
@@ -324,6 +371,12 @@ export interface SearchTuning {
   readonly morphWeight: number;
   /** How the other projects' text and morph ranks join the own project's: alternating, own first. */
   readonly otherProjectMerge: "alternate" | "append";
+  /**
+   * How long a search waits for its question's embedding before reading without the vector
+   * channel (`degraded: ["vector"]`). Defaults to 2 s for a warm server; one-shot CLI reads
+   * give a cold CPU model load time to finish.
+   */
+  readonly queryEmbedWait?: Duration.Duration;
 }
 
 /**
@@ -343,6 +396,7 @@ export const searchTuning: SearchTuning = {
   textWeight: 1,
   morphWeight: 1,
   otherProjectMerge: "alternate",
+  queryEmbedWait,
 };
 
 const make = (tuning: SearchTuning) =>
@@ -453,50 +507,69 @@ const make = (tuning: SearchTuning) =>
             WHERE embedder = ${embedder.identity} AND vector_id IN ${sql.in(vectorIds)}`.pipe(
             Effect.flatMap(Schema.decodeUnknownEffect(ChunkSpans)),
           );
-    const NodeText = Schema.Struct({ id: Schema.String, text: Schema.String });
+    const NodeText = Schema.Struct({ id: Schema.String, kind: NodeKind, text: Schema.String });
     const nodeTexts = SqlSchema.findAll({
       Request: Schema.Array(Schema.String),
       Result: NodeText,
-      execute: (ids) => sql`SELECT id, text FROM nodes WHERE id IN ${sql.in(ids)}`,
+      execute: (ids) => sql`SELECT id, kind, text FROM nodes WHERE id IN ${sql.in(ids)}`,
     });
     /**
      * The seeds reordered by the reranker over each channel's first ids; the fused order when the
      * reranker does not answer.
      */
-    const rerankSeeds = Effect.fn("MemorySearch.rerank")(function* (
-      query: string,
-      seeds: MutableHashMap.MutableHashMap<string, number>,
-      lists: readonly (readonly string[])[],
-    ) {
+    const rerankSeeds = Effect.fn("MemorySearch.rerank")(function* (input: {
+      readonly query: string;
+      readonly exact: boolean;
+      readonly seeds: MutableHashMap.MutableHashMap<string, number>;
+      readonly lists: readonly (readonly string[])[];
+      readonly spans: MutableHashMap.MutableHashMap<string, ChunkSpan>;
+      readonly terms: readonly string[];
+    }) {
       const candidates = EffectArray.dedupe(
-        alternate(lists.map((list) => list.slice(0, rerankDepth))),
+        alternate(input.lists.map((list) => list.slice(0, rerankDepth))),
       );
-      if (candidates.length === 0) return seeds;
-      const textOf = HashMap.fromIterable(
-        Iterable.map(
-          yield* storageRead(nodeTexts(candidates)),
-          (row) => [row.id, row.text] as const,
-        ),
+      if (candidates.length === 0) return input.seeds;
+      const byId = HashMap.fromIterable(
+        Iterable.map(yield* storageRead(nodeTexts(candidates)), (row) => [row.id, row] as const),
       );
       const present = candidates.flatMap((id) =>
-        Option.toArray(Option.map(HashMap.get(textOf, id), (text) => ({ id, text }))),
+        Option.toArray(
+          Option.map(HashMap.get(byId, id), (row) => {
+            const span = locateMatchWindow({
+              text: row.text,
+              recordedSpan: Option.getOrUndefined(MutableHashMap.get(input.spans, id)),
+              terms: input.terms,
+            });
+            const passage = span === undefined ? row.text : row.text.slice(span.start, span.end);
+            return { id, kind: row.kind, passage };
+          }),
+        ),
       );
       const scores = yield* reranker.score(
-        query,
-        present.map((candidate) => candidate.text),
+        input.query,
+        present.map((candidate) => candidate.passage),
       );
       yield* Effect.annotateCurrentSpan({
         candidates: present.length,
         reranked: Option.isSome(scores),
       });
       return Option.match(scores, {
-        onNone: () => seeds,
+        onNone: () => input.seeds,
         onSome: (scores) =>
           reorderSeeds(
-            seeds,
+            input.seeds,
             present
-              .map(({ id }, index) => ({ id, score: scores[index] ?? Number.NEGATIVE_INFINITY }))
-              .toSorted((left, right) => right.score - left.score)
+              .map(({ id, kind }, index) => {
+                const score = scores[index] ?? Number.NEGATIVE_INFINITY;
+                return { id, kind, score, tier: rerankTier(kind, score, input.exact) };
+              })
+              .toSorted((left, right) => {
+                if (right.tier !== left.tier) return right.tier - left.tier;
+                if (right.score !== left.score) return right.score > left.score ? 1 : -1;
+                return (
+                  Number(isToolArtifactKind(left.kind)) - Number(isToolArtifactKind(right.kind))
+                );
+              })
               .map(({ id }) => id),
           ),
       });
@@ -699,7 +772,7 @@ const make = (tuning: SearchTuning) =>
       // Model/network stays in the host, before the native read.
       const embedded = yield* withinWait(
         embedder.embed([input.query], "query"),
-        queryEmbedWait,
+        tuning.queryEmbedWait ?? queryEmbedWait,
       ).pipe(
         Effect.option,
         Effect.map((found) =>
@@ -783,6 +856,7 @@ const make = (tuning: SearchTuning) =>
           tuning.otherProjectMerge,
         ),
         spans: MutableHashMap.fromIterable(scopes.flatMap((scope) => [...scope.spans])),
+        terms: EffectArray.dedupe([...grouped.trigram, ...grouped.short]),
         otherProjectsSkipped: Option.getOrUndefined(Result.getFailure(otherSeeds)),
         degraded,
       };
@@ -797,7 +871,7 @@ const make = (tuning: SearchTuning) =>
           input.crossProject ?? true,
           input.otherProjects,
         );
-        const { byVector, byText, byMorph, spans, otherProjectsSkipped, degraded } =
+        const { byVector, byText, byMorph, spans, terms, otherProjectsSkipped, degraded } =
           yield* collectSeeds(input, allowed, limit);
         // The count runs in the worker while the host ranks and walks the matches.
         const counting = yield* Effect.forkChild(
@@ -806,23 +880,30 @@ const make = (tuning: SearchTuning) =>
         // The vector list is always full, related or not. For a query that names something
         // exactly it would outvote the text match, so the text ranking goes first and counts more.
         const morph = byMorph.length > 0 ? [byMorph] : [];
-        const fused =
-          tuning.text && tuning.exactFirst && namesSomethingExactly(input.query)
-            ? fuseRanks({
-                lists: [byText, ...morph, byVector],
-                weights: [tuning.exactTextWeight, ...morph.map(() => 1), 1],
-              })
-            : fuseRanks({
-                lists: [byVector, byText, ...morph],
-                weights: [
-                  tuning.vectorWeight,
-                  tuning.textWeight,
-                  ...morph.map(() => tuning.morphWeight),
-                ],
-              });
+        const exact = tuning.text && tuning.exactFirst && namesSomethingExactly(input.query);
+        const fused = exact
+          ? fuseRanks({
+              lists: [byText, ...morph, byVector],
+              weights: [tuning.exactTextWeight, ...morph.map(() => 1), 1],
+            })
+          : fuseRanks({
+              lists: [byVector, byText, ...morph],
+              weights: [
+                tuning.vectorWeight,
+                tuning.textWeight,
+                ...morph.map(() => tuning.morphWeight),
+              ],
+            });
         const seeds =
           input.rerank === true
-            ? yield* rerankSeeds(input.query, fused, [byVector, byMorph, byText])
+            ? yield* rerankSeeds({
+                query: input.query,
+                exact,
+                seeds: fused,
+                lists: [byVector, byMorph, byText],
+                spans,
+                terms,
+              })
             : fused;
         const vectorIds = HashSet.fromIterable(byVector);
 
@@ -833,7 +914,13 @@ const make = (tuning: SearchTuning) =>
           includeEmpty: false,
           ...optionalProperty("beforeSeq", input.beforeSeq),
         });
-        const matches = yield* Effect.forEach(walk.visits.slice(0, limit), (visit) =>
+        const isGraphToolVisit = (visit: Visit) =>
+          visit.path.length > 0 && isToolArtifactKind(visit.node.kind);
+        const orderedVisits = [
+          ...walk.visits.filter((visit) => !isGraphToolVisit(visit)),
+          ...walk.visits.filter(isGraphToolVisit),
+        ];
+        const matches = yield* Effect.forEach(orderedVisits.slice(0, limit), (visit) =>
           Effect.all({
             latest: latest(visit.node.id),
             projectName: projectName(visit.node.projectId),
@@ -851,7 +938,11 @@ const make = (tuning: SearchTuning) =>
                 origin,
                 memo,
               }): Match => {
-                const matched = Option.getOrUndefined(MutableHashMap.get(spans, visit.node.id));
+                const matched = locateMatchWindow({
+                  text: visit.node.text,
+                  recordedSpan: Option.getOrUndefined(MutableHashMap.get(spans, visit.node.id)),
+                  terms,
+                });
                 const start = matched?.start ?? 0;
                 return {
                   id: visit.node.id,
@@ -862,7 +953,7 @@ const make = (tuning: SearchTuning) =>
                   agent: origin.agent,
                   ...memo,
                   createdAt: visit.node.createdAt,
-                  snippet: visit.node.text.slice(start, start + snippetLength),
+                  snippet: textWindow(visit.node.text, start, snippetLength).text,
                   ...optionalProperty(
                     "matchedSpan",
                     matched === undefined ? undefined : { ...matched, unit: "utf16" as const },

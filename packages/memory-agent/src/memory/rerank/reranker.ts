@@ -1,4 +1,4 @@
-import { NodePath, NodeWorker } from "@effect/platform-node";
+import { NodePath } from "@effect/platform-node";
 // Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
 import { Worker } from "node:worker_threads";
 import {
@@ -21,6 +21,7 @@ import { RpcClient, type RpcClientError } from "effect/rpc";
 import { StorageRoot } from "../../config/storage-root.ts";
 import { logFailure } from "../../runtime/logged-failures.ts";
 import { runtimeWorker, runtimeWorkerOptions } from "../../runtime/resources.ts";
+import { onnxWorkerLayer } from "../onnx-worker.ts";
 import {
   type DownloadReport,
   ModelDownloads,
@@ -92,7 +93,7 @@ const rpcSession = (data: RerankWorkerData, report: DownloadReport) =>
       RerankWorkerFailed.make({ stage: "lost", reason: String(cause) });
     const file = yield* runtimeWorker("rerank-worker").pipe(Effect.mapError(lost));
     const options = yield* runtimeWorkerOptions(data);
-    const workers = NodeWorker.layer(() => {
+    const workers = onnxWorkerLayer(() => {
       const worker = new Worker(file, options);
       worker.unref();
       Deferred.doneUnsafe(spawned, Exit.succeed(worker));

@@ -17,7 +17,7 @@ import { SecureRandom } from "effect/crypto";
 import { SqlClient, SqlSchema } from "effect/sql";
 import { changeAuthoritySql } from "./changes.ts";
 import { createResultPageReader } from "./result-pages.ts";
-import { hasStatementText } from "./quality.ts";
+import { hasStatementText, isSuppressedMemoryTool, memoryGraphRepairVersion } from "./quality.ts";
 import { createSupersededReads } from "./superseded-reads.ts";
 import { firstMessageTitle } from "../sessions/title.ts";
 import { EdgeKind, EdgeOrigin, edgeWeights, type Edge, type NodeLink } from "./edges.ts";
@@ -418,6 +418,15 @@ const make = Effect.gen(function* () {
         yield* Effect.when(
           supersedeEarlierReads(node.id),
           Effect.succeed(node.kind === "tool_result"),
+        );
+        yield* Effect.when(
+          sql`INSERT INTO memory_graph_suppressed_nodes (node_seq, version, reason)
+            VALUES (${node.seq}, ${memoryGraphRepairVersion}, 'memory_tool_echo')
+            ON CONFLICT DO NOTHING`,
+          Effect.succeed(
+            (node.kind === "tool_call" || node.kind === "tool_result") &&
+              isSuppressedMemoryTool(input.detail?.toolName),
+          ),
         );
         if (HashSet.has(interpretedKinds, node.kind) && hasStatementText(node.text))
           yield* sql`INSERT INTO interpret_jobs (node_id, status, updated_at)
