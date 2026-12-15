@@ -14,15 +14,18 @@ const scope: RunScope = {
   inBackground: () => Effect.void,
 };
 
+interface TestCall {
+  readonly name: string;
+  readonly params?: JsonValue;
+  /** Whether the call's plan requires approval before running (false for read-only commands that only look). */
+  readonly requiresApproval?: boolean;
+}
+
+const readOnlyCommand: TestCall = { name: "run_command", requiresApproval: false };
+const mutatingCommand: TestCall = { name: "run_command", requiresApproval: true };
+
 /** What the fence decides for one call while the conversation is in `phase`, and how often it read the phase. */
-const decide = (
-  phase: WorkflowPhase,
-  call: {
-    readonly name: string;
-    readonly params?: JsonValue;
-    readonly gated?: boolean;
-  },
-) =>
+const decide = (phase: WorkflowPhase, call: TestCall) =>
   Effect.gen(function* () {
     const reads = yield* Ref.make(0);
     const fence = goalShapingFence(
@@ -31,31 +34,32 @@ const decide = (
         phase,
       ),
     );
-    const admit = fence.admit;
-    if (admit === undefined) return yield* Effect.die("the fence has no admit");
+    const admit = yield* Effect.fromNullishOr(fence.admit).pipe(
+      Effect.mapError(() => new Error("the fence has no admit")),
+      Effect.orDie,
+    );
+    const requiresApproval = call.requiresApproval ?? true;
     const decision = yield* admit(
       scope,
       { id: "c", name: call.name, params: call.params ?? {} },
       "{}",
-      call.gated ?? true,
+      requiresApproval,
     );
     return { decision, reads: yield* Ref.get(reads) };
   });
 
-const refused = Option.some(CallResult.Refused({ failure: goalShapingRefusal }));
-const refusedRunning = Option.some(CallResult.Refused({ failure: goalRunningFileRefusal }));
+const refusedWhileShaping = Option.some(CallResult.Refused({ failure: goalShapingRefusal }));
+const refusedWhileRunning = Option.some(CallResult.Refused({ failure: goalRunningFileRefusal }));
 
 describe("goalShapingFence", () => {
   it.effect("refuses a call that would change files while the Goal is shaped", () =>
     Effect.gen(function* () {
       for (const name of ["write_file", "edit_file", "delete_file", "run_code", "run_subagent"]) {
-        expect((yield* decide("shaping", { name })).decision).toEqual(refused);
+        expect((yield* decide("shaping", { name })).decision).toEqual(refusedWhileShaping);
       }
       // A command its plan runs as one that only looks is let through; any other is refused.
-      expect((yield* decide("shaping", { name: "run_command", gated: false })).decision).toEqual(
-        Option.none(),
-      );
-      expect((yield* decide("shaping", { name: "run_command" })).decision).toEqual(refused);
+      expect((yield* decide("shaping", readOnlyCommand)).decision).toEqual(Option.none());
+      expect((yield* decide("shaping", mutatingCommand)).decision).toEqual(refusedWhileShaping);
     }),
   );
 
@@ -71,14 +75,14 @@ describe("goalShapingFence", () => {
           "write_outside_file",
           "delete_outside_file",
         ]) {
-          expect((yield* decide("running", { name })).decision).toEqual(refusedRunning);
+          expect((yield* decide("running", { name })).decision).toEqual(refusedWhileRunning);
         }
         expect(
           (yield* decide("running", {
             name: "run_code",
             params: { code: 'await external_write_file({ path: "a", content: "b" })' },
           })).decision,
-        ).toEqual(refusedRunning);
+        ).toEqual(refusedWhileRunning);
         expect(
           (yield* decide("running", {
             name: "run_code",

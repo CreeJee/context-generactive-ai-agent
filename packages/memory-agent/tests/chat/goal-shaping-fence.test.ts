@@ -32,14 +32,14 @@ const callFrom = (
 /** The model writes `name` in the project; what the call answered, and whether the file is there. */
 const writeFrom = (sessionId: string, name: string) =>
   Effect.gen(function* () {
-    const p = yield* Path.Path;
+    const path = yield* Path.Path;
     const { project } = yield* TestEnv;
     return yield* callFrom(
       sessionId,
       `${sessionId}-${name}`,
       "write_file",
       { path: name, content: "memo\n" },
-      p.join(project.root, name),
+      path.join(project.root, name),
     );
   });
 
@@ -52,7 +52,7 @@ testAgent({ testProvider: {} })("the Goal shaping fence", (it) => {
         const agent = yield* agentChat;
 
         const { project } = yield* TestEnv;
-        const p = yield* Path.Path;
+        const path = yield* Path.Path;
 
         const shaping = yield* freshSession;
         yield* agent.moveWorkflow(shaping, "goal");
@@ -60,16 +60,16 @@ testAgent({ testProvider: {} })("the Goal shaping fence", (it) => {
         expect(refused.answer).toContain(goalShapingCode);
         expect(refused.written).toBe(false);
 
-        const refusedCmd = yield* callFrom(
+        const refusedCommand = yield* callFrom(
           shaping,
           `${shaping}-cmd`,
           "run_command",
           { script: "touch shaping-cmd.txt" },
-          p.join(project.root, "shaping-cmd.txt"),
+          path.join(project.root, "shaping-cmd.txt"),
         );
-        expect(refusedCmd.answer).toContain(goalShapingCode);
-        expect(refusedCmd.written).toBe(false);
-        expect(refusedCmd.events.at(-1)).toSatisfy(
+        expect(refusedCommand.answer).toContain(goalShapingCode);
+        expect(refusedCommand.written).toBe(false);
+        expect(refusedCommand.events.at(-1)).toSatisfy(
           (last) => AgUiEvent.guards.RUN_FINISHED(last) && last.outcome?.type !== "interrupt",
         );
 
@@ -111,7 +111,7 @@ testAgent({ testProvider: {} })("the Goal shaping fence", (it) => {
         expect(refusedRunning.answer).toContain(goalShapingCode);
         expect(refusedRunning.written).toBe(false);
 
-        const outsideTarget = p.join(project.root, "running-outside.md");
+        const outsideTarget = path.join(project.root, "running-outside.md");
         const refusedOutside = yield* callFrom(
           running,
           `${running}-outside`,
@@ -122,7 +122,7 @@ testAgent({ testProvider: {} })("the Goal shaping fence", (it) => {
         expect(refusedOutside.answer).toContain(goalShapingCode);
         expect(refusedOutside.written).toBe(false);
 
-        const programTarget = p.join(project.root, "running-program.md");
+        const programTarget = path.join(project.root, "running-program.md");
         const refusedProgram = yield* callFrom(
           running,
           `${running}-program`,

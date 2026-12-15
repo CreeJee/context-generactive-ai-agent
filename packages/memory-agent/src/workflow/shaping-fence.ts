@@ -65,7 +65,7 @@ export const goalShapingFence = <E extends { readonly message: string }>(
   phase: Effect.Effect<WorkflowPhase, E>,
 ): RunHook => ({
   runsBeforeApproval: true,
-  admit: (_scope, call, _written, gated) =>
+  admit: (_scope, call, _written, requiresApproval) =>
     phase.pipe(
       Effect.map(
         EffectFunction.flow(
@@ -74,7 +74,7 @@ export const goalShapingFence = <E extends { readonly message: string }>(
         ),
       ),
       Effect.mapError(asRunFailed),
-      Effect.when(Effect.succeed(changesWorkFolder({ name: call.name, gated }))),
+      Effect.when(Effect.succeed(changesWorkFolder({ name: call.name, gated: requiresApproval }))),
       Effect.map(Option.flatten),
     ),
 });
