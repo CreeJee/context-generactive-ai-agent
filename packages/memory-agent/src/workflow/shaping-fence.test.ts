@@ -66,7 +66,25 @@ describe("refuseWorkflowToolCall", () => {
         expect(
           (yield* refuseInPhase("running", {
             name: "run_code",
-            params: { code: 'await external_read_file({ path: "a" })' },
+            params: { code: "const write = external_edit_file; await write({});" },
+          })).refusal,
+        ).toEqual(Option.some(goalRunningFileRefusal));
+        expect(
+          (yield* refuseInPhase("running", {
+            name: "run_code",
+            params: { code: 'await globalThis["external_delete_file"]?.({});' },
+          })).refusal,
+        ).toEqual(Option.some(goalRunningFileRefusal));
+        expect(
+          (yield* refuseInPhase("running", {
+            name: "run_code",
+            params: {
+              code: [
+                "// external_write_file in comment",
+                'await external_search_files({ pattern: "external_write_file" });',
+                'await external_read_file({ path: "a" });',
+              ].join("\n"),
+            },
           })).refusal,
         ).toEqual(Option.none());
         expect((yield* refuseInPhase("running", mutatingCommand)).refusal).toEqual(Option.none());

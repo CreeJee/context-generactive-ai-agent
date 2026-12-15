@@ -1,4 +1,13 @@
-import { Effect, Function as EffectFunction, HashSet, Match, Option, Schema } from "effect";
+import {
+  Effect,
+  Function as EffectFunction,
+  HashSet,
+  Iterable,
+  Match,
+  Option,
+  Schema,
+} from "effect";
+import { externalToolsIn } from "../code/written-strings.ts";
 import type { JsonValue } from "../json.ts";
 import { asRunFailed, type RunHook } from "../loop/run.ts";
 import { CallResult } from "../loop/scheduler.ts";
@@ -22,17 +31,38 @@ const projectFileEditTools = HashSet.make(
   "write_outside_file",
   "delete_outside_file",
 );
-const externalProjectFileEditPattern =
-  /\bexternal_(?:write_file|edit_file|delete_file|write_outside_file|delete_outside_file)(?![A-Za-z0-9_])/;
 const decodeProgramCode = Schema.decodeUnknownOption(Schema.Struct({ code: Schema.String }));
 
-/** Whether `call` directly edits project files, or runs a `run_code` program that calls a file editor. */
-export const changesProjectFile = (call: Pick<WorkflowToolCall, "name" | "params">) =>
-  HashSet.has(projectFileEditTools, call.name) ||
-  (call.name === "run_code" &&
-    Option.exists(decodeProgramCode(call.params), ({ code }) =>
-      externalProjectFileEditPattern.test(code),
-    ));
+const referencedToolsInProgram = (params: JsonValue | undefined) =>
+  Option.match(decodeProgramCode(params), {
+    onNone: () => Effect.succeed(HashSet.empty<string>()),
+    onSome: ({ code }) =>
+      externalToolsIn(code).pipe(
+        Effect.catchTags({
+          // Unparseable code cannot execute in QuickJS; let the sandbox report its SyntaxError.
+          CodeNotParsed: () => Effect.succeed(HashSet.empty<string>()),
+          // Fail closed when the runtime parser binary cannot load.
+          CodeParserUnavailable: () => Effect.succeed(projectFileEditTools),
+        }),
+      ),
+  });
+
+/** Whether `call` directly edits project files, or runs a `run_code` program whose AST references a file editor. */
+export const changesProjectFile = (
+  call: Pick<WorkflowToolCall, "name" | "params">,
+): Effect.Effect<boolean> =>
+  Match.value(call.name).pipe(
+    Match.when(
+      (name) => HashSet.has(projectFileEditTools, name),
+      () => Effect.succeed(true),
+    ),
+    Match.when("run_code", () =>
+      Effect.map(referencedToolsInProgram(call.params), (tools) =>
+        Iterable.some(projectFileEditTools, (tool) => HashSet.has(tools, tool)),
+      ),
+    ),
+    Match.orElse(() => Effect.succeed(false)),
+  );
 
 /** What the model reads in place of a result for a call the fence refused while shaping. */
 export const goalShapingRefusal = ToolFailed.make({
@@ -54,11 +84,13 @@ export const goalRunningFileRefusal = ToolFailed.make({
 
 const refusalFor = (call: Pick<WorkflowToolCall, "name" | "params">) =>
   Match.type<WorkflowPhase>().pipe(
-    Match.when("shaping", () => Option.some(goalShapingRefusal)),
+    Match.when("shaping", () => Effect.succeedSome(goalShapingRefusal)),
     Match.when("running", () =>
-      Option.liftPredicate(goalRunningFileRefusal, () => changesProjectFile(call)),
+      Effect.map(changesProjectFile(call), (editsProjectFile) =>
+        Option.liftPredicate(goalRunningFileRefusal, () => editsProjectFile),
+      ),
     ),
-    Match.whenOr("chat", "completed", () => Option.none()),
+    Match.whenOr("chat", "completed", () => Effect.succeedNone),
     Match.exhaustive,
   );
 
@@ -83,7 +115,7 @@ export const refuseWorkflowToolCall: {
     call: WorkflowToolCall,
   ): Effect.Effect<Option.Option<ToolFailed>, E> =>
     phase.pipe(
-      Effect.map(refusalFor(call)),
+      Effect.flatMap(refusalFor(call)),
       Effect.when(
         Effect.succeed(
           changesWorkFolder({

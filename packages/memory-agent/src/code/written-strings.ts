@@ -1,4 +1,4 @@
-import { Effect, HashSet, Predicate, Schema } from "effect";
+import { Effect, HashSet, Option, Predicate, Schema } from "effect";
 import { transform } from "sucrase";
 import { requireRuntime } from "../runtime/resources.ts";
 
@@ -15,9 +15,25 @@ export interface Written {
    * name in a destructuring pattern or a class.
    */
   readonly keys: HashSet.HashSet<string>;
+  /**
+   * Tool names referenced as `external_<tool>` in executable code (identifiers, member accesses,
+   * and static string subscripts, excluding comments, types, plain strings, and property labels).
+   */
+  readonly externalTools: HashSet.HashSet<string>;
 }
 
-export const nothingWritten: Written = { strings: HashSet.empty(), keys: HashSet.empty() };
+export const nothingWritten: Written = {
+  strings: HashSet.empty(),
+  keys: HashSet.empty(),
+  externalTools: HashSet.empty(),
+};
+
+const externalPrefix = "external_";
+const externalToolName = (name: string): Option.Option<string> =>
+  Option.liftPredicate(
+    name.slice(externalPrefix.length),
+    (toolName) => name.startsWith(externalPrefix) && toolName.length > 0,
+  );
 
 /** The parser, a native addon loaded as a runtime package, could not be loaded on this machine. */
 export class CodeParserUnavailable extends Schema.TaggedError<
@@ -56,6 +72,8 @@ export const writtenIn = Effect.fn("writtenIn")(function* (code: string) {
   return yield* Effect.sync((): Written => {
     const strings: Array<string> = [];
     const keys: Array<string> = [];
+    const externalTools: Array<string> = [];
+    const nonReferenceIdentifiers = new WeakSet<object>();
     new Visitor({
       // A quoted property name is a literal too, and is visited as one.
       Literal: ({ value, raw }) => {
@@ -82,7 +100,64 @@ export const writtenIn = Effect.fn("writtenIn")(function* (code: string) {
           }
         });
       },
+      Property: (node) => {
+        if (!node.computed && !node.shorthand && node.key.type === "Identifier") {
+          nonReferenceIdentifiers.add(node.key);
+        }
+      },
+      MethodDefinition: (node) => {
+        if (!node.computed && node.key.type === "Identifier") {
+          nonReferenceIdentifiers.add(node.key);
+        }
+      },
+      PropertyDefinition: (node) => {
+        if (!node.computed && node.key.type === "Identifier") {
+          nonReferenceIdentifiers.add(node.key);
+        }
+      },
+      LabeledStatement: (node) => {
+        nonReferenceIdentifiers.add(node.label);
+      },
+      BreakStatement: (node) => {
+        if (node.label !== null) nonReferenceIdentifiers.add(node.label);
+      },
+      ContinueStatement: (node) => {
+        if (node.label !== null) nonReferenceIdentifiers.add(node.label);
+      },
+      MemberExpression: (node) => {
+        if (!node.computed) return;
+        if (node.property.type === "Literal" && Predicate.isString(node.property.value)) {
+          externalTools.push(...Option.toArray(externalToolName(node.property.value)));
+          return;
+        }
+        if (
+          node.property.type === "TemplateLiteral" &&
+          node.property.expressions.length === 0 &&
+          node.property.quasis[0] !== undefined
+        ) {
+          externalTools.push(
+            ...Option.toArray(
+              externalToolName(
+                node.property.quasis[0].value.cooked ?? node.property.quasis[0].value.raw,
+              ),
+            ),
+          );
+        }
+      },
+      Identifier: (node) => {
+        if (!nonReferenceIdentifiers.has(node)) {
+          externalTools.push(...Option.toArray(externalToolName(node.name)));
+        }
+      },
     }).visit(parsed.program);
-    return { strings: HashSet.fromIterable(strings), keys: HashSet.fromIterable(keys) };
+    return {
+      strings: HashSet.fromIterable(strings),
+      keys: HashSet.fromIterable(keys),
+      externalTools: HashSet.fromIterable(externalTools),
+    };
   });
 });
+
+/** Engine tool names referenced as `external_<tool>` in `code` (excluding comments, types, plain strings, and property labels). */
+export const externalToolsIn = (code: string) =>
+  Effect.map(writtenIn(code), ({ externalTools }) => externalTools);

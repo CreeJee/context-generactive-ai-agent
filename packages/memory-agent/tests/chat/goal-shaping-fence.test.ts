@@ -133,6 +133,19 @@ testAgent({ testProvider: {} })("the Goal shaping fence", (it) => {
         expect(refusedProgram.answer).toContain(goalShapingCode);
         expect(refusedProgram.written).toBe(false);
 
+        const dynamicTarget = path.join(project.root, "running-dynamic.md");
+        const refusedDynamicProgram = yield* callFrom(
+          running,
+          `${running}-dynamic`,
+          "run_code",
+          {
+            code: 'await globalThis[["external", "write", "file"].join("_")]({ path: "running-dynamic.md", content: "memo\\n" })',
+          },
+          dynamicTarget,
+        );
+        expect(refusedDynamicProgram.answer).toContain(goalShapingCode);
+        expect(refusedDynamicProgram.written).toBe(false);
+
         const chat = yield* freshSession;
         const written = yield* writeFrom(chat, "chat-memo.md");
         expect(written.answer).not.toContain(goalShapingCode);

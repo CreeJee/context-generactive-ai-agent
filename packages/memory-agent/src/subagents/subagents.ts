@@ -59,7 +59,7 @@ import type { Project } from "../projects/projects.ts";
 import { QueueDelivery } from "../queue/delivery.ts";
 import { MessageQueue } from "../queue/queue.ts";
 import type { QueuedMessage } from "../queue/queue-state.ts";
-import { CodeTools } from "../tools/code.ts";
+import { CodeTools, type ProgramCallRefusal } from "../tools/code.ts";
 import { SkillReviews } from "../skills/skill-review.ts";
 import { repeatGuardHook, repeatedToolCallCode } from "../tools/repeat-guard.ts";
 import { type RunTool, runTool } from "../tools/run-tool.ts";
@@ -321,6 +321,8 @@ export interface SubagentBinding {
   readonly origin?: Effect.Effect<Option.Option<string>>;
   /** Workflow fence from the parent chat conversation; absent on board runs, which work in card worktrees. */
   readonly workflowFence?: RunHook;
+  /** Host-side workflow refusal checked before `run_code` dispatches any `external_<tool>` call. */
+  readonly refuseToolCall?: ProgramCallRefusal;
 }
 
 /** What a subagent tool call returns to the parent model. */
@@ -885,6 +887,7 @@ const make = Effect.gen(function* () {
       const programs = codeTools.forRunTools(ownTools, {
         asking: binding.project.permissionMode === "full" ? HashSet.empty() : binding.gated,
         needsApproval: false,
+        ...optionalProperty("refuseCall", binding.refuseToolCall),
       });
       const runtime = yield* active.runtime(binding.selection);
       const model = yield* runtime.model(binding.selection, {
