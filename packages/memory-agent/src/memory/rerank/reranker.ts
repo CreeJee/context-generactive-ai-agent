@@ -4,16 +4,15 @@ import { Worker } from "node:worker_threads";
 import {
   Context,
   Data,
-  Deferred,
   Duration,
   Effect,
-  Exit,
   Fiber,
   Layer,
+  MutableRef,
   Option,
   Path,
   Ref,
-  Scope,
+  ScopedRef,
   Semaphore,
   Stream,
 } from "effect";
@@ -88,15 +87,32 @@ interface RerankSession {
  */
 const rpcSession = (data: RerankWorkerData, report: DownloadReport) =>
   Effect.gen(function* () {
-    const spawned = yield* Deferred.make<Worker>();
+    const activeWorker = MutableRef.make(Option.none<Worker>());
+    const workerRefs = MutableRef.make(0);
+    const withWorkerRef = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+      Effect.acquireUseRelease(
+        Effect.sync(() => {
+          MutableRef.set(workerRefs, MutableRef.get(workerRefs) + 1);
+          const current = MutableRef.get(activeWorker);
+          if (Option.isSome(current)) current.value.ref();
+        }),
+        () => effect,
+        () =>
+          Effect.sync(() => {
+            const next = Math.max(0, MutableRef.get(workerRefs) - 1);
+            MutableRef.set(workerRefs, next);
+            const current = MutableRef.get(activeWorker);
+            if (next === 0 && Option.isSome(current)) current.value.unref();
+          }),
+      );
     const lost = (cause: unknown) =>
       RerankWorkerFailed.make({ stage: "lost", reason: String(cause) });
     const file = yield* runtimeWorker("rerank-worker").pipe(Effect.mapError(lost));
     const options = yield* runtimeWorkerOptions(data);
     const workers = onnxWorkerLayer(() => {
       const worker = new Worker(file, options);
-      worker.unref();
-      Deferred.doneUnsafe(spawned, Exit.succeed(worker));
+      if (MutableRef.get(workerRefs) === 0) worker.unref();
+      MutableRef.set(activeWorker, Option.some(worker));
       return worker;
     });
     const protocol = yield* Layer.build(
@@ -106,24 +122,19 @@ const rpcSession = (data: RerankWorkerData, report: DownloadReport) =>
     const call = <A>(
       effect: Effect.Effect<A, RerankWorkerFailed | RpcClientError.RpcClientError>,
     ) => effect.pipe(Effect.catchTag("RpcClientError", (error) => Effect.fail(lost(error))));
-    yield* call(
-      client
-        .Load()
-        .pipe(
-          Stream.runForEach(
-            RerankLoadEvent.match({ downloading: report.progress, loaded: () => Effect.void }),
-          ),
+    yield* client
+      .Load()
+      .pipe(
+        Stream.runForEach(
+          RerankLoadEvent.match({ downloading: report.progress, loaded: () => Effect.void }),
         ),
-    ).pipe(Effect.onExit(report.ended));
-    const worker = yield* Deferred.await(spawned);
+        call,
+        withWorkerRef,
+        Effect.onExit(report.ended),
+      );
     return {
       score: (query, texts) => call(client.Score({ query, texts })),
-      busy: (work) =>
-        Effect.acquireUseRelease(
-          Effect.sync(() => worker.ref()),
-          () => work,
-          () => Effect.sync(() => worker.unref()),
-        ),
+      busy: withWorkerRef,
     } satisfies RerankSession;
   }).pipe(
     Effect.catchTag("WorkerError", (error) =>
@@ -149,10 +160,13 @@ const makeLocal = Effect.gen(function* () {
   const paths = yield* Path.Path;
   const scope = yield* Effect.scope;
   const state = yield* Ref.make<RerankState>(RerankState.loading());
+  const sessionRef = yield* ScopedRef.make(() => Option.none<RerankSession>());
   const unavailable = (error: RerankWorkerFailed) =>
     Effect.andThen(
       logFailure("reranker_unavailable", { stage: error.stage })(error),
-      Ref.set(state, RerankState.unavailable()),
+      ScopedRef.set(sessionRef, Effect.succeed(Option.none<RerankSession>())).pipe(
+        Effect.andThen(Ref.set(state, RerankState.unavailable())),
+      ),
     );
   const data: RerankWorkerData = {
     cacheDir: paths.join(storage.path, "models"),
@@ -163,14 +177,13 @@ const makeLocal = Effect.gen(function* () {
     pairCut: rerankModel.pairCut,
   };
   const report = yield* ModelDownloads.report("rerank", rerankModel.id);
-  // Each load's worker lives in a scope of its own, closed when the load fails.
-  const load = Effect.flatMap(Scope.fork(scope), (attempt) =>
-    rpcSession(data, report).pipe(
-      Scope.provide(attempt),
-      Effect.flatMap((session) => Ref.set(state, RerankState.ready({ session }))),
-      Effect.catch((error) => Effect.andThen(Scope.close(attempt, Exit.void), unavailable(error))),
+  const load = ScopedRef.set(
+    sessionRef,
+    Effect.interruptible(rpcSession(data, report)).pipe(
+      Effect.tap((session) => Ref.set(state, RerankState.ready({ session }))),
+      Effect.asSome,
     ),
-  );
+  ).pipe(Effect.catch(unavailable));
   yield* Effect.forkIn(load, scope);
   // ONNX inference cannot be interrupted in place: a batch runs to its end, holding the worker.
   const oneRequest = yield* Semaphore.make(1);
@@ -179,19 +192,16 @@ const makeLocal = Effect.gen(function* () {
       oneRequest.withPermits(1)(Effect.uninterruptible(session.busy(session.score(query, texts)))),
       scope,
     ).pipe(
-      Effect.flatMap((fiber) =>
-        Fiber.join(fiber).pipe(
+      Effect.flatMap((fiber) => {
+        const leave = Effect.forkIn(Fiber.interrupt(fiber), scope);
+        return Fiber.join(fiber).pipe(
           Effect.timeoutOption(rerankBudget),
-          // Past the budget, a request still waiting for the worker is dropped; a running batch
-          // ends on its own.
-          Effect.tap((scores) =>
-            Effect.when(
-              Effect.forkIn(Fiber.interrupt(fiber), scope),
-              Effect.succeed(Option.isNone(scores)),
-            ),
-          ),
-        ),
-      ),
+          // Past the budget or an early caller interrupt, drop a waiter still in the queue; a
+          // running batch ends on its own.
+          Effect.tap((scores) => Effect.when(leave, Effect.succeed(Option.isNone(scores)))),
+          Effect.onInterrupt(() => leave),
+        );
+      }),
       Effect.catch((error) =>
         error.stage === "run"
           ? Effect.as(logFailure("rerank_failed")(error), Option.none())

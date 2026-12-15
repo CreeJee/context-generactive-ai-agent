@@ -11,11 +11,11 @@ import {
   DateTime,
   Context,
   Data,
-  Deferred,
   Effect,
   Exit,
   Fiber,
   Layer,
+  MutableRef,
   Option,
   Ref,
   Schema,
@@ -141,6 +141,7 @@ interface ModelSetup {
   readonly devices: readonly EmbeddingDevice[];
   /** What the page calls the model's download. */
   readonly purpose: DownloadPurpose;
+  readonly allowDownloads?: boolean | undefined;
 }
 
 const modes = {
@@ -202,15 +203,32 @@ export interface ModelSession {
  */
 const rpcSession = (report: DownloadReport) => (data: EmbeddingWorkerData) =>
   Effect.gen(function* () {
-    const spawned = yield* Deferred.make<Worker>();
+    const activeWorker = MutableRef.make(Option.none<Worker>());
+    const workerRefs = MutableRef.make(0);
+    const withWorkerRef = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+      Effect.acquireUseRelease(
+        Effect.sync(() => {
+          MutableRef.set(workerRefs, MutableRef.get(workerRefs) + 1);
+          const current = MutableRef.get(activeWorker);
+          if (Option.isSome(current)) current.value.ref();
+        }),
+        () => effect,
+        () =>
+          Effect.sync(() => {
+            const next = Math.max(0, MutableRef.get(workerRefs) - 1);
+            MutableRef.set(workerRefs, next);
+            const current = MutableRef.get(activeWorker);
+            if (next === 0 && Option.isSome(current)) current.value.unref();
+          }),
+      );
     const lost = (cause: unknown) =>
       EmbeddingWorkerFailed.make({ stage: "lost", reason: String(cause) });
     const file = yield* runtimeWorker("embed-worker").pipe(Effect.mapError(lost));
     const options = yield* runtimeWorkerOptions(data);
     const workers = onnxWorkerLayer(() => {
       const worker = new Worker(file, options);
-      worker.unref();
-      Deferred.doneUnsafe(spawned, Exit.succeed(worker));
+      if (MutableRef.get(workerRefs) === 0) worker.unref();
+      MutableRef.set(activeWorker, Option.some(worker));
       return worker;
     });
     const protocol = yield* Layer.build(
@@ -220,30 +238,23 @@ const rpcSession = (report: DownloadReport) => (data: EmbeddingWorkerData) =>
     const call = <A>(
       effect: Effect.Effect<A, EmbeddingWorkerFailed | RpcClientError.RpcClientError>,
     ) => effect.pipe(Effect.catchTag("RpcClientError", (error) => Effect.fail(lost(error))));
-    const { device } = yield* call(
-      client
-        .Load()
-        .pipe(
-          Stream.tap(LoadEvent.match({ downloading: report.progress, loaded: () => Effect.void })),
-          Stream.filter(LoadEvent.guards.loaded),
-          Stream.runHead,
-        ),
-    ).pipe(
-      Effect.flatMap(Effect.fromOption(() => lost("the model's load ended without a device"))),
-      Effect.onExit(report.ended),
-    );
-    const worker = yield* Deferred.await(spawned);
+    const { device } = yield* client
+      .Load()
+      .pipe(
+        Stream.tap(LoadEvent.match({ downloading: report.progress, loaded: () => Effect.void })),
+        Stream.filter(LoadEvent.guards.loaded),
+        Stream.runHead,
+        call,
+        withWorkerRef,
+        Effect.flatMap(Effect.fromOption(() => lost("the model's load ended without a device"))),
+        Effect.onExit(report.ended),
+      );
     return {
       device,
       countTokens: (texts) => call(client.CountTokens({ texts })),
       embed: (texts) => call(client.Embed({ texts })),
       chunk: (texts) => call(client.Chunk({ texts })),
-      busy: (work) =>
-        Effect.acquireUseRelease(
-          Effect.sync(() => worker.ref()),
-          () => work,
-          () => Effect.sync(() => worker.unref()),
-        ),
+      busy: withWorkerRef,
     } satisfies ModelSession;
   }).pipe(
     Effect.catchTag("WorkerError", (error) =>
@@ -272,7 +283,7 @@ export const modelWorker = Effect.fnUntraced(function* (
   const open = connect ?? rpcSession(yield* ModelDownloads.report(setup.purpose, localModel.id));
   const data: EmbeddingWorkerData = {
     cacheDir,
-    allowDownloads: yield* modelDownloadsAllowed,
+    allowDownloads: setup.allowDownloads ?? (yield* modelDownloadsAllowed),
     modelId: localModel.id,
     modelFileName: localModel.files[setup.mode].file,
     output: localModel.output,
@@ -319,31 +330,45 @@ export const modelWorker = Effect.fnUntraced(function* (
         : held;
     };
   const discard = ScopedRef.set(session, Effect.succeed(Option.none<ModelSession>()));
-  const acquireSession = Effect.uninterruptible(
-    Effect.tap(
-      Effect.forkIn(
-        ScopedRef.set(session, Effect.interruptible(open(data)).pipe(Effect.asSome)).pipe(
-          Effect.andThen(ScopedRef.get(session)),
-          // `set` just stored the session it acquired.
-          Effect.map(Option.getOrThrow),
-          Effect.withSpan("Embedder.startWorker"),
-          Effect.exit,
-          Effect.ensuring(Ref.set(loading, Option.none())),
+  const live = Effect.uninterruptibleMask((restore) =>
+    Effect.gen(function* () {
+      const existing = yield* ScopedRef.get(session);
+      if (Option.isSome(existing)) return existing.value;
+      const inFlight = yield* Ref.get(loading);
+      if (Option.isSome(inFlight)) return yield* yield* restore(Fiber.join(inFlight.value));
+      const captured = MutableRef.make(Option.none<ModelSession>());
+      const work = ScopedRef.set(
+        session,
+        Effect.interruptible(open(data)).pipe(
+          Effect.tap((opened) =>
+            Effect.sync(() => {
+              MutableRef.set(captured, Option.some(opened));
+            }),
+          ),
+          Effect.asSome,
         ),
-        workerScope,
-        { startImmediately: true },
-      ),
-      (forked) =>
-        forked.pollUnsafe() === undefined ? Ref.set(loading, Option.some(forked)) : Effect.void,
-    ),
+      ).pipe(
+        Effect.andThen(
+          Effect.suspend(() =>
+            MutableRef.get(captured).pipe(
+              Effect.fromOption(() =>
+                EmbeddingWorkerFailed.make({
+                  stage: "lost",
+                  reason: "session replaced during load",
+                }),
+              ),
+            ),
+          ),
+        ),
+        Effect.withSpan("Embedder.startWorker"),
+        Effect.exit,
+        Effect.ensuring(Ref.set(loading, Option.none())),
+      );
+      const forked = yield* Effect.forkIn(work, workerScope, { startImmediately: true });
+      if (forked.pollUnsafe() === undefined) yield* Ref.set(loading, Option.some(forked));
+      return yield* yield* restore(Fiber.join(forked));
+    }),
   );
-  const live = Effect.gen(function* () {
-    const existing = yield* ScopedRef.get(session);
-    if (Option.isSome(existing)) return existing.value;
-    const inFlight = yield* Ref.get(loading);
-    const fiber = Option.isSome(inFlight) ? inFlight.value : yield* acquireSession;
-    return yield* Effect.flatten(Fiber.join(fiber));
-  });
   /** A worker that failed to load or was lost is replaced by the next request's new one. */
   const keepsSession = {
     run: true,
@@ -484,9 +509,20 @@ export class Embedder extends Context.Service<Embedder, EmbedderApi>()(
     }),
   ).pipe(Layer.provide(NodePath.layer));
   /** The file a mode runs, on the CPU, to compare files' quality and memory. */
-  static readonly localFile = (mode: EmbeddingMode) =>
+  static readonly localFile = (
+    mode: EmbeddingMode,
+    options?: { readonly allowDownloads?: boolean },
+  ) =>
     Layer.effect(
       Embedder,
-      makeLocal({ mode, devices: ["cpu"], purpose: "embedding" }, LocalPurpose.evaluation()),
+      makeLocal(
+        {
+          mode,
+          devices: ["cpu"],
+          purpose: "embedding",
+          allowDownloads: options?.allowDownloads,
+        },
+        LocalPurpose.evaluation(),
+      ),
     ).pipe(Layer.provide(NodePath.layer));
 }

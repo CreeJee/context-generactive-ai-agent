@@ -192,7 +192,13 @@ alone(
         detail: { toolName: "mcp__context-agent__find_memory", toolCallId: "legacy-2", ok: true },
         links: [{ kind: "returns", nodeId: legacyMcpCall.id }],
       });
-      // Simulate pre-v4 rows before memory_tool_echo suppression existed.
+      const legacyRemovedMemo = yield* nodes.append({
+        ...at,
+        kind: "note",
+        text: "removed",
+        detail: { memo: "removed" },
+      });
+      // Simulate pre-v5 rows before memory_tool_echo and removed_memo suppression existed.
       yield* sqlRun("DELETE FROM memory_graph_suppressed_nodes");
       yield* indexAll;
       yield* (yield* Indexer).lexicalAll();
@@ -205,7 +211,6 @@ alone(
 
       yield* sqlRun("DELETE FROM memory_graph_maintenance");
       yield* run;
-      yield* (yield* Indexer).lexicalAll();
 
       const afterRepair = yield* (yield* MemorySearch).find({
         query: "카나리",
@@ -222,6 +227,7 @@ alone(
         { node_seq: legacyResult.seq, reason: "memory_tool_echo" },
         { node_seq: legacyMcpCall.seq, reason: "memory_tool_echo" },
         { node_seq: legacyMcpResult.seq, reason: "memory_tool_echo" },
+        { node_seq: legacyRemovedMemo.seq, reason: "removed_memo" },
       ]);
       expect((yield* nodes.get(legacyResult.id))?.text).toContain("카나리 방식");
     }),

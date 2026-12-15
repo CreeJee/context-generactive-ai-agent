@@ -12,7 +12,7 @@
  * be opened.
  */
 import { DatabaseSync } from "node:sqlite";
-import { Duration, Effect, FileSystem, Layer, Option, Schema } from "effect";
+import { Duration, Effect, FileSystem, Layer, Option, Schema, Scope } from "effect";
 import { nodePlatformLayer } from "../runtime/node-platform.ts";
 import { SecureRandom } from "effect/crypto";
 import { Database, DatabaseSchemaRejected, assertDatabaseSchema } from "../db/database.ts";
@@ -89,9 +89,9 @@ export const storageEmbeddingMode = Effect.fnUntraced(function* (storage: string
 const localEmbeddingModelFile = (storage: string, mode: EmbeddingMode) =>
   path.join(storage, "models", localModel.id, modelFile(mode));
 
-/** The vectors cache folder the app built for the local model's identity in `mode`. */
-const vectorsDirectory = (storage: string, mode: EmbeddingMode) =>
-  path.join(storage, "vectors", sha256(embedderIdentity(mode)).slice(0, 16));
+/** The vectors cache folder the app built for the embedder's identity. */
+const vectorsDirectory = (storage: string, identity: string) =>
+  path.join(storage, "vectors", sha256(identity).slice(0, 16));
 
 /** The lexical index folder the app built for this lexical layout. */
 export const lexicalDirectory = (storage: string) =>
@@ -121,12 +121,13 @@ export const cliQueryEmbedWait = Duration.seconds(15);
 export function readOnlyMemoryLayer(options: {
   readonly storage: string;
   readonly tuning?: Partial<SearchTuning>;
+  readonly embedder?: Layer.Layer<Embedder>;
 }) {
   const storage = options.storage;
   const tuning: Partial<SearchTuning> = {
     ...searchTuning,
-    queryEmbedWait: cliQueryEmbedWait,
     ...options.tuning,
+    queryEmbedWait: options.tuning?.queryEmbedWait ?? cliQueryEmbedWait,
   };
   return Layer.unwrap(
     Effect.gen(function* () {
@@ -165,10 +166,14 @@ export function readOnlyMemoryLayer(options: {
         Graph.layer,
         Interpretations.layer,
       ).pipe(Layer.provide(database), Layer.provide(foundation));
+      const resolvedEmbedder = options.embedder ?? embedderLayer(storage, mode, modelFound);
+      const vectorIndex = readOnlyVectorIndex(sqlite, storage).pipe(
+        Layer.provide(resolvedEmbedder),
+      );
       const search = MemorySearch.tuned(tuning).pipe(
         Layer.provide(Reranker.none),
-        Layer.provide(embedderLayer(storage, mode, modelFound)),
-        Layer.provide(readOnlyVectorIndex(sqlite, storage, mode)),
+        Layer.provide(resolvedEmbedder),
+        Layer.provide(vectorIndex),
         Layer.provide(readServices),
         Layer.provide(database),
         Layer.provide(foundation),
@@ -189,7 +194,9 @@ export function readOnlyMemoryLayer(options: {
  */
 const embedderLayer = (storage: string, mode: EmbeddingMode, modelFound: boolean) =>
   modelFound
-    ? Embedder.localFile(mode).pipe(Layer.provide(StorageRoot.layer(storage)))
+    ? Embedder.localFile(mode, { allowDownloads: false }).pipe(
+        Layer.provide(StorageRoot.layer(storage)),
+      )
     : Layer.succeed(Embedder, {
         identity: embedderIdentity(mode),
         dimensions: localModel.dimensions,
@@ -199,119 +206,146 @@ const embedderLayer = (storage: string, mode: EmbeddingMode, modelFound: boolean
 
 /**
  * Reads the app's vector cache and lexical index in this process, without the writer lease.
- * `VectorIndex.load` never writes, `LexicalIndex.openReadOnly` takes no writer lock, and
- * `MemoryReadSession` opens its own read-only connection; the app's owner keeps its lease and its
- * writer lock. A lexical index that cannot be opened leaves the text and morph channels off and
- * says so as `textUnavailable`; a missing or unloadable index file leaves the vector channel empty
- * instead of failing the read.
+ * `VectorIndex.load` + `attachOwners` never writes, `LexicalIndex.openReadOnly` takes no writer
+ * lock, and `MemoryReadSession` opens its own read-only connection; the app's owner keeps its
+ * lease and its writer lock. Handles open lazily on the first `backend.read` and close when the
+ * layer Scope ends.
  */
-const readOnlyVectorIndex = (sqlite: DatabaseSync, storage: string, mode: EmbeddingMode) =>
-  Effect.gen(function* () {
-    const addon = yield* requireRuntime("turbovec").pipe(
-      Effect.mapError((cause) => StorageOpenFailed.make({ storage, cause })),
-    );
-    const opened = yield* Effect.try({
-      try: () => {
-        const binding = addon.loadTurbovec();
-        initializeNodeSqlite(addon.addonPath);
-        return binding;
-      },
-      catch: (cause) => StorageOpenFailed.make({ storage, cause }),
-    });
-    // An index file the CLI cannot load leaves the vector channel empty: an empty in-memory index
-    // answers reads with no candidates instead of failing every read.
-    const loaded = openedOrNull(() =>
-      opened.VectorIndex.load(path.join(vectorsDirectory(storage, mode), "index.tvim")),
-    );
-    const index = loaded ?? new opened.VectorIndex(localModel.dimensions, 4);
-    const lexical = Option.fromNullishOr(
-      openedOrNull(() => opened.LexicalIndex.openReadOnly(lexicalDirectory(storage))),
-    );
-    const session = yield* Effect.try({
-      try: () => new opened.MemoryReadSession(path.join(storage, "agent.db")),
-      catch: (cause) => StorageOpenFailed.make({ storage, cause }),
-    });
-    const owner = SecureRandom.uuidV4Unsafe();
-    /**
-     * Text or morph matching was asked for, but no lexical index is open to answer it: the read
-     * reports the text channel unavailable, so `FindResult.degraded` names it.
-     */
-    const lexicalMissing = (input: {
-      readonly textEnabled: boolean;
-      readonly morphEnabled: boolean;
-    }) => Option.isNone(lexical) && (input.textEnabled || input.morphEnabled);
-    const api: VectorIndexApi = {
-      backend: {
-        kind: "native",
-        read: (input) =>
-          Effect.flatMap(
-            Effect.try({
-              try: () => {
-                // The native read refuses a text or morph channel without a lexical index, so a
-                // CLI that could not open one asks for the vector channel alone.
-                const asked = Option.isSome(lexical)
-                  ? input
-                  : { ...input, textEnabled: false, morphEnabled: false };
-                const requestId = SecureRandom.uuidV4Unsafe();
-                const control = new opened.SearchControl(
-                  SecureRandom.uuidV4Unsafe(),
-                  owner,
-                  "read-only",
-                  requestId,
-                  input.remainingMs,
-                );
-                try {
-                  const result = session.search(
-                    index,
-                    Option.getOrNull(lexical),
-                    asked,
-                    control.token(),
-                    owner,
-                    "read-only",
-                    requestId,
-                  );
-                  return { result, control };
-                } catch (error) {
-                  control.close();
-                  throw error;
-                }
-              },
-              catch: (cause) => VectorIndexError.make({ operation: "search", cause }),
-            }),
-            ({ result, control }) =>
+const readOnlyVectorIndex = (sqlite: DatabaseSync, storage: string) =>
+  Layer.effect(
+    VectorIndex,
+    Effect.gen(function* () {
+      const layerScope = yield* Effect.scope;
+      const embedder = yield* Embedder;
+      const owner = SecureRandom.uuidV4Unsafe();
+      const lexicalMissing = (
+        hasLexical: boolean,
+        input: { readonly textEnabled: boolean; readonly morphEnabled: boolean },
+      ) => !hasLexical && (input.textEnabled || input.morphEnabled);
+      const openHandles = yield* Effect.cached(
+        Effect.gen(function* () {
+          const addon = yield* requireRuntime("turbovec");
+          const opened = yield* Effect.try(() => {
+            const binding = addon.loadTurbovec();
+            initializeNodeSqlite(addon.addonPath);
+            return binding;
+          });
+          const session = yield* Effect.acquireRelease(
+            Effect.try(() => new opened.MemoryReadSession(path.join(storage, "agent.db"))),
+            (readSession) => Effect.sync(() => readSession.close()),
+          );
+          const lexical = yield* Effect.acquireRelease(
+            Effect.sync(() =>
+              Option.fromNullishOr(
+                openedOrNull(() => opened.LexicalIndex.openReadOnly(lexicalDirectory(storage))),
+              ),
+            ),
+            (openedLexical) =>
               Effect.sync(() => {
-                control.close();
-                return {
-                  publication: { epoch: "read-only", generation: 0 },
-                  result:
-                    result.kind === "success"
-                      ? {
-                          ...result,
-                          textUnavailable: result.textUnavailable || lexicalMissing(input),
-                        }
-                      : result,
-                } as const;
+                if (Option.isSome(openedLexical)) openedLexical.value.close();
               }),
-          ),
-        coverage: (input) =>
-          readCoverage(sqlite, input).pipe(
-            Effect.mapError((cause) => VectorIndexError.make({ operation: "search", cause })),
-          ),
-      },
-      // Write paths the read-only CLI never calls; a call would be a defect, not a write.
-      size: () => 0,
-      applyLexical: () =>
-        Effect.fail(VectorIndexError.make({ operation: "lexical", cause: "read-only" })),
-      flushRemovals: Effect.fail(VectorIndexError.make({ operation: "save", cause: "read-only" })),
-      add: () => Effect.fail(VectorIndexError.make({ operation: "add", cause: "read-only" })),
-      remove: () => Effect.fail(VectorIndexError.make({ operation: "remove", cause: "read-only" })),
-      save: Effect.fail(VectorIndexError.make({ operation: "save", cause: "read-only" })),
-      search: () => Effect.fail(VectorIndexError.make({ operation: "search", cause: "read-only" })),
-      // SAFETY: `publish` belongs to the writing side of the index, which this read-only
-      // assembly never reaches; its overloads cannot be expressed as a failing stub, so the
-      // failure stands in for a call that would itself be a defect.
-      publish: (() =>
-        Effect.fail(VectorIndexError.make({ operation: "save", cause: "read-only" }))) as never,
-    };
-    return Layer.succeed(VectorIndex, api);
-  }).pipe(Layer.unwrap);
+          );
+          const index = yield* Effect.acquireRelease(
+            Effect.try(() => {
+              const loaded = openedOrNull(() =>
+                opened.VectorIndex.load(
+                  path.join(vectorsDirectory(storage, embedder.identity), "index.tvim"),
+                ),
+              );
+              if (loaded !== null) {
+                if (
+                  loaded.size() === 0 ||
+                  openedOrNull(() => loaded.attachOwners(session)) !== null
+                ) {
+                  return loaded;
+                }
+                loaded.close();
+              }
+              return new opened.VectorIndex(localModel.dimensions, 4);
+            }),
+            (vectorIndex) => Effect.sync(() => vectorIndex.close()),
+          );
+          return { opened, session, lexical, index } as const;
+        }).pipe(
+          Scope.provide(layerScope),
+          Effect.mapError((cause) => VectorIndexError.make({ operation: "search", cause })),
+        ),
+      );
+      return {
+        backend: {
+          kind: "native",
+          read: (input) =>
+            Effect.gen(function* () {
+              const { opened, session, lexical, index } = yield* openHandles;
+              // The native read refuses a text or morph channel without a lexical index, so a
+              // CLI that could not open one asks for the vector channel alone.
+              const asked = Option.isSome(lexical)
+                ? input
+                : { ...input, textEnabled: false, morphEnabled: false };
+              const requestId = SecureRandom.uuidV4Unsafe();
+              const result = yield* Effect.acquireUseRelease(
+                Effect.try({
+                  try: () =>
+                    new opened.SearchControl(
+                      SecureRandom.uuidV4Unsafe(),
+                      owner,
+                      "read-only",
+                      requestId,
+                      input.remainingMs,
+                    ),
+                  catch: (cause) => VectorIndexError.make({ operation: "search", cause }),
+                }),
+                (control) =>
+                  Effect.try({
+                    try: () =>
+                      session.search(
+                        index,
+                        Option.getOrNull(lexical),
+                        asked,
+                        control.token(),
+                        owner,
+                        "read-only",
+                        requestId,
+                      ),
+                    catch: (cause) => VectorIndexError.make({ operation: "search", cause }),
+                  }),
+                (control) => Effect.sync(() => control.close()),
+              );
+              return {
+                publication: { epoch: "read-only", generation: 0 },
+                result:
+                  result.kind === "success"
+                    ? {
+                        ...result,
+                        textUnavailable:
+                          result.textUnavailable || lexicalMissing(Option.isSome(lexical), input),
+                      }
+                    : result,
+              } as const;
+            }),
+          coverage: (input) =>
+            readCoverage(sqlite, input).pipe(
+              Effect.mapError((cause) => VectorIndexError.make({ operation: "search", cause })),
+            ),
+        },
+        // Write paths the read-only CLI never calls; a call would be a defect, not a write.
+        size: () => 0,
+        applyLexical: () =>
+          Effect.fail(VectorIndexError.make({ operation: "lexical", cause: "read-only" })),
+        flushRemovals: Effect.fail(
+          VectorIndexError.make({ operation: "save", cause: "read-only" }),
+        ),
+        add: () => Effect.fail(VectorIndexError.make({ operation: "add", cause: "read-only" })),
+        remove: () =>
+          Effect.fail(VectorIndexError.make({ operation: "remove", cause: "read-only" })),
+        save: Effect.fail(VectorIndexError.make({ operation: "save", cause: "read-only" })),
+        search: () =>
+          Effect.fail(VectorIndexError.make({ operation: "search", cause: "read-only" })),
+        // SAFETY: `publish` belongs to the writing side of the index, which this read-only
+        // assembly never reaches; its overloads cannot be expressed as a failing stub, so the
+        // failure stands in for a call that would itself be a defect.
+        publish: (() =>
+          Effect.fail(VectorIndexError.make({ operation: "save", cause: "read-only" }))) as never,
+      } satisfies VectorIndexApi;
+    }),
+  );

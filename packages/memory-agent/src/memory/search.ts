@@ -219,11 +219,17 @@ const mergeRanks = (
   merge: SearchTuning["otherProjectMerge"],
 ) => (merge === "append" ? lists.flat() : alternate(lists));
 
+const stripTermPunctuation = (term: string) =>
+  term
+    .replace(/^[,;:!?()[\]{}"'`]+|[,.;:!?()[\]{}"'`]+$/gu, "")
+    .replace(/^\.(?![A-Za-z0-9_/-])/u, "");
+
 const isExactTerm = (term: string) =>
   /[A-Za-z0-9][_\-./:@][A-Za-z0-9]/u.test(term) ||
+  /^[._][A-Za-z0-9_-]{2,}$/u.test(term) ||
   /[a-z][A-Z]/u.test(term) ||
   (/[A-Za-z]/u.test(term) && /\d/u.test(term)) ||
-  /^[A-Z]{5,}$/u.test(term) ||
+  /^[A-Z]{5,}[가-힣]*$/u.test(term) ||
   /^\d{3,}$/u.test(term);
 
 /**
@@ -232,10 +238,10 @@ const isExactTerm = (term: string) =>
  * symbol stay in semantic mode so the vector channel is not demoted.
  */
 export function namesSomethingExactly(query: string) {
-  const terms = query
-    .trim()
-    .split(/\s+/u)
-    .filter((term) => term.length > 0);
+  const terms = EffectArray.filterMap(query.trim().split(/\s+/u), (raw) => {
+    const term = stripTermPunctuation(raw);
+    return term.length > 0 ? Result.succeed(term) : Result.failVoid;
+  });
   const exactCount = EffectArray.countBy(terms, isExactTerm);
   return exactCount > 0 && terms.length - exactCount <= 3;
 }
@@ -243,12 +249,33 @@ export function namesSomethingExactly(query: string) {
 const isToolArtifactKind = (kind: NodeKind) =>
   kind === "tool_call" || kind === "tool_result" || kind === "file_observation";
 
-const rerankTier = (kind: NodeKind, score: number, exact: boolean) =>
-  exact ? 1 : score <= 0 ? 0 : isToolArtifactKind(kind) ? 1 : 2;
+const toolRerankPenalty = 1;
+
+const effectiveRerankScore = ({
+  kind,
+  score,
+  exact,
+}: {
+  readonly kind: NodeKind;
+  readonly score: number;
+  readonly exact: boolean;
+}) => {
+  if (!Number.isFinite(score)) return { positive: 0, effective: Number.NEGATIVE_INFINITY } as const;
+  if (score <= 0) return { positive: 0, effective: score } as const;
+  return {
+    positive: 1,
+    effective: !exact && isToolArtifactKind(kind) ? score - toolRerankPenalty : score,
+  } as const;
+};
+
+const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+const termSpecificity = (term: string) =>
+  isExactTerm(stripTermPunctuation(term)) ? 3 : term.length >= 3 ? 2 : 1;
 
 /**
  * Finds the UTF-16 span to read or rerank inside a node: the vector chunk span if available, or a
- * window around the earliest matching query term when a long node matched past the opening snippet.
+ * window around the most discriminating query term whose first match extends past the opening
+ * snippet.
  */
 export function locateMatchWindow({
   text,
@@ -261,20 +288,27 @@ export function locateMatchWindow({
 }): ChunkSpan | undefined {
   if (recordedSpan !== undefined) return recordedSpan;
   if (text.length <= snippetLength || terms.length === 0) return undefined;
-  const caseFold = text.toLowerCase().length === text.length;
-  const haystack = caseFold ? text.toLowerCase() : text;
-  const earliest = terms.reduce<{ readonly at: number; readonly end: number } | undefined>(
-    (best, term) => {
-      const needle = caseFold ? term.toLowerCase() : term;
-      if (needle.length === 0) return best;
-      const at = haystack.indexOf(needle);
-      if (at < 0) return best;
-      return best === undefined || at < best.at ? { at, end: at + needle.length } : best;
-    },
-    undefined,
-  );
-  if (earliest === undefined || earliest.end <= snippetLength) return undefined;
-  const rawStart = Math.max(0, earliest.at - 80);
+  const bestMatch = terms.reduce<
+    { readonly at: number; readonly specificity: number; readonly length: number } | undefined
+  >((best, term) => {
+    if (term.length === 0) return best;
+    const match = new RegExp(escapeRegExp(term), "iu").exec(text);
+    if (match === null) return best;
+    const matched = match[0];
+    const at = match.index;
+    if (at + matched.length <= snippetLength) return best;
+    const candidate = { at, specificity: termSpecificity(term), length: matched.length };
+    if (best === undefined) return candidate;
+    if (candidate.specificity !== best.specificity) {
+      return candidate.specificity > best.specificity ? candidate : best;
+    }
+    if (candidate.length !== best.length) {
+      return candidate.length > best.length ? candidate : best;
+    }
+    return candidate.at < best.at ? candidate : best;
+  }, undefined);
+  if (bestMatch === undefined) return undefined;
+  const rawStart = Math.max(0, bestMatch.at - 80);
   const code = text.charCodeAt(rawStart);
   const start = rawStart > 0 && code >= 0xdc00 && code <= 0xdfff ? rawStart - 1 : rawStart;
   const page = textWindow(text, start, 1024);
@@ -535,11 +569,15 @@ const make = (tuning: SearchTuning) =>
       const present = candidates.flatMap((id) =>
         Option.toArray(
           Option.map(HashMap.get(byId, id), (row) => {
+            const cachedSpan = MutableHashMap.get(input.spans, id);
             const span = locateMatchWindow({
               text: row.text,
-              recordedSpan: Option.getOrUndefined(MutableHashMap.get(input.spans, id)),
+              recordedSpan: Option.getOrUndefined(cachedSpan),
               terms: input.terms,
             });
+            if (Option.isNone(cachedSpan) && span !== undefined) {
+              MutableHashMap.set(input.spans, id, span);
+            }
             const passage = span === undefined ? row.text : row.text.slice(span.start, span.end);
             return { id, kind: row.kind, passage };
           }),
@@ -561,11 +599,17 @@ const make = (tuning: SearchTuning) =>
             present
               .map(({ id, kind }, index) => {
                 const score = scores[index] ?? Number.NEGATIVE_INFINITY;
-                return { id, kind, score, tier: rerankTier(kind, score, input.exact) };
+                return {
+                  id,
+                  kind,
+                  ...effectiveRerankScore({ kind, score, exact: input.exact }),
+                };
               })
               .toSorted((left, right) => {
-                if (right.tier !== left.tier) return right.tier - left.tier;
-                if (right.score !== left.score) return right.score > left.score ? 1 : -1;
+                if (right.positive !== left.positive) return right.positive - left.positive;
+                if (right.effective !== left.effective) {
+                  return right.effective > left.effective ? 1 : -1;
+                }
                 return (
                   Number(isToolArtifactKind(left.kind)) - Number(isToolArtifactKind(right.kind))
                 );
@@ -914,12 +958,34 @@ const make = (tuning: SearchTuning) =>
           includeEmpty: false,
           ...optionalProperty("beforeSeq", input.beforeSeq),
         });
+        const maxGraphToolsPerSeed = 2;
+        const graphToolRankFactor = 0.85;
         const isGraphToolVisit = (visit: Visit) =>
           visit.path.length > 0 && isToolArtifactKind(visit.node.kind);
-        const orderedVisits = [
-          ...walk.visits.filter((visit) => !isGraphToolVisit(visit)),
-          ...walk.visits.filter(isGraphToolVisit),
-        ];
+        const [, rankedVisits] = EffectArray.mapAccum(
+          walk.visits,
+          HashMap.empty<string, number>(),
+          (toolCounts, visit) => {
+            if (!isGraphToolVisit(visit)) {
+              return [toolCounts, { visit, overflow: false, rankScore: visit.utility }] as const;
+            }
+            const count = Option.getOrElse(HashMap.get(toolCounts, visit.seedId), () => 0);
+            return [
+              HashMap.set(toolCounts, visit.seedId, count + 1),
+              {
+                visit,
+                overflow: count >= maxGraphToolsPerSeed,
+                rankScore: visit.utility * graphToolRankFactor,
+              },
+            ] as const;
+          },
+        );
+        const orderedVisits = rankedVisits
+          .toSorted(
+            (left, right) =>
+              Number(left.overflow) - Number(right.overflow) || right.rankScore - left.rankScore,
+          )
+          .map(({ visit }) => visit);
         const matches = yield* Effect.forEach(orderedVisits.slice(0, limit), (visit) =>
           Effect.all({
             latest: latest(visit.node.id),

@@ -8,6 +8,7 @@ import {
   meaningfulNodeFilter,
   memoryGraphRepairVersion,
   nonBlankTextSql,
+  removedMemoSql,
   suppressedMemoryToolSql,
 } from "./quality.ts";
 import { createSupersededReads } from "./superseded-reads.ts";
@@ -44,6 +45,7 @@ const make = Effect.gen(function* () {
   const meaningful = sql.literal(meaningfulNodeFilter);
   const nonBlankTarget = sql.literal(nonBlankTextSql("target.text"));
   const memoryToolEcho = sql.literal(suppressedMemoryToolSql("n.detail"));
+  const removedMemo = sql.literal(removedMemoSql("n.detail"));
   const repaired = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     Effect.mapError(effect, (cause) => MemoryGraphRepairFailed.make({ cause }));
 
@@ -134,6 +136,11 @@ const make = Effect.gen(function* () {
       INSERT INTO memory_graph_suppressed_nodes (node_seq, version, reason)
       SELECT n.seq, ${version}, 'memory_tool_echo' FROM nodes n
       WHERE n.id = ${id} AND n.kind IN ('tool_call', 'tool_result') AND ${memoryToolEcho}
+      ON CONFLICT DO NOTHING`;
+    yield* sql`
+      INSERT INTO memory_graph_suppressed_nodes (node_seq, version, reason)
+      SELECT n.seq, ${version}, 'removed_memo' FROM nodes n
+      WHERE n.id = ${id} AND n.kind = 'note' AND ${removedMemo}
       ON CONFLICT DO NOTHING`;
   });
 
@@ -249,6 +256,7 @@ const make = Effect.gen(function* () {
     yield* events.publishGlobal("embedding");
     yield* indexer.exclusive(vectors.flushRemovals);
     yield* batch.pipe(Effect.tap(Effect.yieldNow), Effect.repeat({ while: (more) => more }));
+    yield* repaired(indexer.lexicalAll());
     yield* repaired(setStatus("completed"));
     yield* events.publishGlobal("embedding");
   }).pipe(

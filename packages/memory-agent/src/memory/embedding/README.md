@@ -42,8 +42,8 @@ memory-agent의 임베딩 계층이다. 모델 표(`models.ts`)에서 고른 로
 
 - 모델 워커는 한 번에 요청 하나만 처리한다. 워커 쪽 `RpcServer` concurrency 1, 호스트 쪽 `RpcClient.layerProtocolWorker({ size: 1, concurrency: 1 })`, `modelWorker`의 잠금(`TxRef` 두 개)이 이를 보장한다. 잠금은 문서 전체가 아니라 물리적 워커 요청 하나를 묶는다. `interactive` 요청이 기다리거나 도는 동안에는 `background` 요청이 워커를 잡지 못한다. 그래서 질문은 이미 기다리던 backfill 요청보다 먼저, backfill 배치 사이에 들어간다. backfill은 질문이 없을 때 이어서 돈다
 - `EmbeddingWorkerFailed.stage`가 `run`이면 세션을 유지한다. `load`나 `lost`이면 세션을 버리고 다음 요청이 새 워커를 띄운다(`keepsSession`). 워커는 모델을 `Effect.cached`로 한 번만 로드하며, 실패한 로드는 그 워커에서 계속 실패로 남는다. 로드한 모델의 `dispose()`는 워커 Scope finalizer에 등록되므로, 호스트가 워커를 닫으면 onnxruntime 세션이 스레드 종료 전에 해제된다
-- 세션은 호출자 Scope가 소유한 `ScopedRef`에 있다. 첫 모델 적재는 `modelWorker` 자신의 Scope에 포크되므로 개별 요청 타임아웃(예: 2초 `queryEmbedWait`)으로 기다리기를 멈춰도 진행 중인 적재를 깨뜨리지 않고 다음 요청이 이어받는다. 세션을 교체하거나 `modelWorker` Scope를 닫으면 워커에 종료를 요청하고 종료를 기다린다
-- ONNX 적재(`Load`)·추론(`Run`)은 그 자리에서 강제 종료할 수 없다. 호스트가 `worker.terminate()`를 부르거나 워커가 `process.exit`하면 실행 중인 `onnxruntime-node` 네이티브 호출이 잡히지 않는 C++ `Napi::Error`(`SIGABRT`)로 프로세스 전체를 죽인다. 따라서 `onnxWorkerLayer`(`../onnx-worker.ts`)는 종료 timeout 기반 `worker.terminate()`를 쓰지 않고(`[1]` 전달 후 exit 대기), 워커 안의 `Embed`·warm-up 추론은 `Effect.uninterruptible`, 초기 적재와 finalizer 등록은 `Effect.uninterruptibleMask`로 보호하며, `Layer.launch` 종료 후 `process.exit(0)`으로 잔여 소켓 핸들을 정리한다. 유휴 워커는 `unref` 상태여야 하고, 작업 중에만 `busy`로 `ref`한다
+- 세션은 호출자 Scope가 소유한 `ScopedRef`에 있다. 첫 모델 적재는 `modelWorker` 자신의 Scope에 포크되므로 개별 요청 타임아웃(예: 2초 `queryEmbedWait`)으로 기다리기를 멈춰도 진행 중인 적재를 깨뜨리지 않고 다음 요청이 이어받는다. `acquireSession`은 `Effect.uninterruptible` 안에서 세션과 `loading`을 원자적으로 검사해 중복 워커 기동을 막는다. 세션을 교체하거나 `modelWorker` Scope를 닫으면 워커에 종료를 요청하고 `worker.ref()`로 종료를 기다린다
+- ONNX 적재(`Load`)·추론(`Run`)은 그 자리에서 강제 종료할 수 없다. 호스트가 `worker.terminate()`를 부르거나 워커가 `process.exit`하면 실행 중인 `onnxruntime-node` 네이티브 호출이 잡히지 않는 C++ `Napi::Error`(`SIGABRT`)로 프로세스 전체를 죽인다. 따라서 `onnxWorkerLayer`(`../onnx-worker.ts`)는 종료 timeout 기반 `worker.terminate()`를 쓰지 않고(`worker.ref()` + `[1]` 전달 후 exit 대기), 호스트는 `Load()`와 `busy` 동안 `worker.ref()`를 유지하며, 워커는 `awaitCancellable`과 `Scope.fork` finalizer로 적재 취소/완료 직후 `loaded.dispose()`를 보장하고 `Layer.launch` 종료 후 `process.exit(0)`으로 잔여 소켓 핸들을 정리한다. 유휴 워커는 `unref` 상태여야 한다
 - `EmbedderApi.embed`는 L2 정규화된 벡터를 입력 순서대로 돌려준다. role의 prompt는 호스트가 붙이고, 토큰 수와 배치도 prompt를 붙인 텍스트로 정한다. 워커 `Embed` RPC는 모델의 `output`에서 읽은 정규화 전 행을 32비트 float로 돌려주며 버퍼는 복사하지 않고 transfer한다
 - 모델 표 항목의 벡터를 바꾸는 변경(prompt 포함)은 그 파일의 `tag`도 바꾼다. identity가 바뀌어야 indexer가 모든 노드를 다시 임베딩한다
 - `Embedder.identity`는 이전 벡터와 비교할 수 없게 되면 바뀌어야 한다. 네이티브 캐시 디렉터리는 `<storage>/vectors/<sha256(identity) 앞 16자>`이고, SQL 매핑은 모두 `embedder = identity`로 구분한다
@@ -64,7 +64,7 @@ memory-agent의 임베딩 계층이다. 모델 표(`models.ts`)에서 고른 로
 - 다운로드 진행은 캐시에서 읽은 파일을 세지 않는다. 계획된 파일과 중간 보고가 온 파일만 내려받는 중으로 본다. 캐시에서 읽은 파일은 완료 보고 하나만 보낸다
 - 호스트는 적재가 끝나면 `ended(exit)`를 부른다. 성공했거나 중단됐으면 그 용도의 다운로드를 지운다. 실패했는데 다운로드가 끝나지 않았으면(byte가 남았거나 크기를 몰랐거나 이미 `failed`) `failed`로 남긴다. 파일을 다 받은 뒤의 적재 실패(WebGPU 없음 등)는 다운로드 실패가 아니어서 지운다. `failed`는 다음 적재가 진행을 보고하거나 끝날 때까지 남는다
 - 남은 시간은 크기를 안 첫 보고부터의 평균 속도로 계산하고, 5초가 지나기 전에는 `null`이다
-- embed-worker는 `env.allowLocalModels = false`로 동작한다. `devices`를 선호 순서대로 시도하고, 짧은 텍스트 하나를 실제로 실행하는 첫 장치를 쓴다. 실패한 장치의 모델은 dispose한다. gpu 모드는 모델 표의 gpu 파일로 webgpu를 먼저 시도한 뒤 cpu로 넘어가고, cpu 모드는 cpu 파일을 쓴다. `textOnly` 모델은 config의 vision·audio 설정을 비우고 text 모델만 로드한다
+- embed-worker는 다운로드가 허용될 때 `env.allowLocalModels = false`로 동작하며, `allowDownloads`가 `false`(오프라인 전용 CLI 또는 `CONTEXT_AGENT_MODEL_DOWNLOADS=false`)일 때는 `env.localModelPath = setup.cacheDir`·`env.allowLocalModels = true`·`local_files_only: true`로 전환해 `plannedDownload` 네트워크 요청 없이 `<storage>/models` 캐시만 읽는다. `devices`를 선호 순서대로 시도하고, 짧은 텍스트 하나를 실제로 실행하는 첫 장치를 쓴다. 실패한 장치의 모델은 dispose한다. gpu 모드는 모델 표의 gpu 파일로 webgpu를 먼저 시도한 뒤 cpu로 넘어가고, cpu 모드는 cpu 파일을 쓴다. `textOnly` 모델은 config의 vision·audio 설정을 비우고 text 모델만 로드한다
 
 ## Side Effects
 

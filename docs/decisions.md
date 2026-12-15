@@ -7380,3 +7380,11 @@
   1. **`onnxWorkerLayer` (`src/memory/onnx-worker.ts`)**: `Embedder`와 `Reranker` 워커에 한해 5초 뒤 `worker.terminate()`를 날리는 기본 `NodeWorker.layer` 대신 `[1]` 종료 신호 후 실제 `exit`까지 기다리는 전용 `WorkerPlatform`을 사용한다.
   2. **워커 적재/해제 안전화**: `embed-worker.ts`·`rerank-worker.ts`에서 warm-up 추론을 `Effect.uninterruptible`, 초기 적재와 finalizer 등록을 `Effect.uninterruptibleMask`로 묶고(`onExit`로 부분 적재 모델 정리), Scope 종료 후 `process.exit(0)`으로 잔여 소켓 핸들을 닫아 워커가 정합성 있게 끝나도록 했다. `Embedder.modelWorker`는 초기 적재를 워커 자체 Scope에 포크해 개별 요청 타임아웃으로 진행 중인 적재를 끊지 않고 다음 요청이 이어받게 했다.
   3. **CLI 전용 예산 분리 (`SearchTuning.queryEmbedWait`, `cliQueryEmbedWait = 15s`)**: 서버의 2초 지연 제한은 그대로 둔 채 `readOnlyMemoryLayer` 기본 튜닝에 15초를 두어 단발성 CLI에서도 첫 호출부터 벡터 채널이 참여하도록 했다.
+
+## 기억 검색·그래프·CLI 읽기 전용 계층 보완 (2026-12-15)
+
+내부 리뷰에서 발견된 회상 탈락·그래프 상태 충돌·유지보수 드레인·CLI 읽기 전용 계층 누수를 함께 보완했다.
+
+- **CLI `attachOwners` 연결 및 지연 핸들 해제**: `readOnlyVectorIndex`가 `VectorIndex.load` 뒤 `index.attachOwners(session)`을 빠뜨려 CLI 벡터 히트가 `[]`가 되던 문제를 고치고, `VectorIndex`·`LexicalIndex`·`MemoryReadSession`을 첫 `backend.read`에서 지연 개방하며 `Layer` `Scope` 종료 시 `.close()`(`SearchControl`은 `Effect.acquireUseRelease`)로 해제하도록 바꿨다. 읽기 전용 CLI 임베더는 `allowDownloads: false`로 네트워크 다운로드·디스크 쓰기를 막는다.
+- **그래프·유지보수(`memoryGraphRepairVersion = 5`)·메모 tombstone 정리**: `Graph.traverse` 상태를 `(nodeId, climbedTool)`로 분리해 직접 시드의 외향 확장을 보존하고 `touches`/`cites` 뒤 1:1 `returns(out)`을 허용했다. `MemoryGraphMaintenance.run`은 수리 배치 완료 뒤 `indexer.lexicalAll()`까지 드레인하며, 삭제된 진행 메모 tombstone(`memo = 'removed'`)도 `removed_memo`로 억제하고 `suppressedMemoryToolSql`은 대소문자 일치 `GLOB`을 쓴다.
+- **검색 순위·창 선택·ONNX 워커 누수 방지**: `orderedVisits`는 시드당 최대 2개의 그래프 확장 도구 방문을 `0.85` 감쇠로 본 순위에 참여시키고, `locateMatchWindow`는 단일 `RegExp` 스캔으로 앞 300자 밖의 가장 변별력 높은 질의어를 골라 `spans`에 캐시하며, `effectiveRerankScore`는 `NaN` 격리와 도구 출력 마진 페널티(`1.0`)를 둔다. ONNX 워커는 `Load()`와 종료 finalizer에서도 `worker.ref()`를 유지하며 `from_pretrained` 취소 시에도 `dispose()`가 누락되지 않게 보호했다.

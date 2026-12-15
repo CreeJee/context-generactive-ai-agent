@@ -14,6 +14,7 @@ import { Projects } from "../../src/projects/projects.ts";
 import { Nodes } from "../../src/memory/nodes.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import { path } from "../../src/runtime/synchronous-path.ts";
+import { fakeEmbedderLayer } from "../../src/testing/fake-embedder.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 
 /**
@@ -140,6 +141,32 @@ testAgent()("the CLI's read-only storage assembly", (it) => {
         ),
       );
       expect(found.matches).toEqual([]);
+    }),
+  );
+
+  it.effect("attaches vector owners so read-only CLI searches the vector index", () =>
+    Effect.gen(function* () {
+      const env = yield* TestEnv;
+      const session = yield* (yield* Sessions).create(env.project.id);
+      const stored = yield* (yield* Nodes).append({
+        projectId: env.project.id,
+        sessionId: session.id,
+        kind: "user",
+        text: "벡터 소유자 연결 확인 문서",
+      });
+      yield* (yield* Indexer).indexAll();
+      const found = yield* find(env.project.id, "벡터 소유자 연결 확인").pipe(
+        // @effect-diagnostics-next-line strictEffectProvide:off
+        Effect.provide(
+          readOnlyMemoryLayer({
+            storage: env.storage,
+            tuning: { text: false, morph: false },
+            embedder: fakeEmbedderLayer,
+          }).pipe(Layer.provide(NodeFileSystem.layer)),
+        ),
+      );
+      expect(found.degraded).toEqual([]);
+      expect(found.matches[0]).toMatchObject({ id: stored.id, foundBy: "vector" });
     }),
   );
 });

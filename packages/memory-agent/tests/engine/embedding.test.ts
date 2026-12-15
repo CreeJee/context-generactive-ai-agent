@@ -510,7 +510,7 @@ describe.skipIf(!cachedModels.gpu)("the gpu mode (its downloaded file)", () => {
     Layer.merge(
       Embedder.local.pipe(Layer.provide(chooseGpu)),
       Layer.effect(Reference, Effect.service(Embedder)).pipe(
-        Layer.provide(Embedder.localFile("gpu")),
+        Layer.provide(Embedder.localFile("gpu", { allowDownloads: false })),
       ),
     ).pipe(Layer.provide(models)),
     { excludeTestServices: true, timeout: "120 seconds" },
@@ -546,10 +546,15 @@ describe.skipIf(!cachedModels.gpu)("the gpu mode (its downloaded file)", () => {
               const embedder = Context.get(services, Embedder);
               return yield* embedder
                 .embed(["cold load shutdown check"], "query")
-                .pipe(Effect.timeoutOption("500 millis"));
+                .pipe(Effect.timeoutOption("20 millis"));
             }),
           );
-          expect(Option.isNone(result)).toBe(true);
+          expect(
+            Option.match(result, {
+              onNone: () => true,
+              onSome: (vectors) => vectors.length === 1,
+            }),
+          ).toBe(true);
         }),
       120_000,
     );

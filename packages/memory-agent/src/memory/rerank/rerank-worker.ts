@@ -1,5 +1,17 @@
 import * as NodeWorkerRunner from "@effect/platform-node/NodeWorkerRunner";
-import { Array as Arr, Cause, Effect, Layer, PubSub, Schema, Scope, Stream } from "effect";
+import {
+  Array as Arr,
+  Cause,
+  Effect,
+  Exit,
+  Fiber,
+  Layer,
+  MutableRef,
+  PubSub,
+  Schema,
+  Scope,
+  Stream,
+} from "effect";
 import { RpcServer } from "effect/rpc";
 import { workerObservabilityLayer } from "../../runtime/worker-observability.ts";
 import { nativeFailure, nativePromise, runNativeEffect } from "../../runtime/native-effect.ts";
@@ -70,46 +82,101 @@ const score = Effect.fn("RerankWorker.score")(function* (
   return keys.map((key) => scores[distinct.indexOf(key)]!);
 });
 
+const awaitCancellable = <A, E>({
+  work,
+  onCancelledSuccess,
+}: {
+  readonly work: Effect.Effect<A, E>;
+  readonly onCancelledSuccess: (value: A) => Effect.Effect<void>;
+}) =>
+  Effect.uninterruptibleMask((restore) => {
+    const cancelled = MutableRef.make(false);
+    return Effect.flatMap(
+      Effect.forkDetach(
+        Effect.filterOrElse(
+          work,
+          () => !MutableRef.get(cancelled),
+          (value) => Effect.andThen(onCancelledSuccess(value), Effect.interrupt),
+        ),
+      ),
+      (fiber) =>
+        restore(Fiber.join(fiber)).pipe(
+          Effect.onInterrupt(() => Effect.sync(() => MutableRef.set(cancelled, true))),
+        ),
+    );
+  });
+
 // Promise/async-iterator boundary for the native SDK caller; domain Effects run in the caller runtime.
 const load = Effect.fn("RerankWorker.load")(function* (
   setup: RerankWorkerData,
   progress_callback: (report: LoadReport) => void,
+  scope: Scope.Scope,
 ) {
+  const localFilesOnly = !setup.allowDownloads;
+  const markOfflineMissing = Effect.sync(() => {
+    if (localFilesOnly) progress_callback({ status: "unplanned" });
+  });
   env.cacheDir = setup.cacheDir;
-  env.allowLocalModels = false;
+  env.localModelPath = setup.cacheDir;
+  env.allowLocalModels = localFilesOnly;
   env.allowRemoteModels = setup.allowDownloads;
-  yield* Effect.flatMap(
-    plannedDownload({
-      registry: ModelRegistry,
-      modelId: setup.modelId,
-      files: { dtype: "fp32", model_file_name: setup.modelFileName, device: "webgpu" },
-    }),
-    (plan) => Effect.sync(() => progress_callback(plan)),
-  );
+  if (setup.allowDownloads) {
+    yield* Effect.flatMap(
+      plannedDownload({
+        registry: ModelRegistry,
+        modelId: setup.modelId,
+        files: { dtype: "fp32", model_file_name: setup.modelFileName, device: "webgpu" },
+      }),
+      (plan) => Effect.sync(() => progress_callback(plan)),
+    );
+  }
   const tokenizer = yield* nativePromise(() =>
-    AutoTokenizer.from_pretrained(setup.modelId, { progress_callback }),
-  );
-  // WebGPU only: on the CPU a read's batch takes seconds, past the time a search can wait.
-  const model = yield* nativePromise(() =>
-    AutoModelForSequenceClassification.from_pretrained(setup.modelId, {
-      dtype: "fp32",
-      model_file_name: setup.modelFileName,
-      device: "webgpu",
-      session_options: { enableCpuMemArena: false },
+    AutoTokenizer.from_pretrained(setup.modelId, {
+      local_files_only: localFilesOnly,
       progress_callback,
     }),
-  );
-  const loaded = {
-    tokenizer,
-    model,
-    pairs: pairTokens({ tokenizer, maxTokens: setup.maxTokens, cut: setup.pairCut }),
-  };
-  // The first run also compiles the device's kernels; a load that cannot run is no load.
-  return yield* score(loaded, memoryPrompts.warmUp, [memoryPrompts.warmUp]).pipe(
-    Effect.as(loaded),
-    Effect.onError(() =>
-      nativePromise(() => model.dispose()).pipe(ignoreLogged("rerank_model_dispose_failed")),
-    ),
+  ).pipe(Effect.tapError(() => markOfflineMissing));
+  // WebGPU only: on the CPU a read's batch takes seconds, past the time a search can wait.
+  return yield* Effect.uninterruptibleMask((restore) =>
+    Effect.gen(function* () {
+      const modelScope = yield* Scope.fork(scope);
+      const active = MutableRef.make(true);
+      const attemptProgress = (report: LoadReport) => {
+        if (MutableRef.get(active)) progress_callback(report);
+      };
+      const dispose = (
+        loaded: Awaited<ReturnType<typeof AutoModelForSequenceClassification.from_pretrained>>,
+      ) => nativePromise(() => loaded.dispose()).pipe(ignoreLogged("rerank_model_dispose_failed"));
+      const model = yield* restore(
+        awaitCancellable({
+          work: nativePromise(() =>
+            AutoModelForSequenceClassification.from_pretrained(setup.modelId, {
+              dtype: "fp32",
+              model_file_name: setup.modelFileName,
+              device: "webgpu",
+              local_files_only: localFilesOnly,
+              session_options: { enableCpuMemArena: false },
+              progress_callback: attemptProgress,
+            }),
+          ),
+          onCancelledSuccess: dispose,
+        }),
+      ).pipe(
+        Effect.tapError(() => markOfflineMissing),
+        Effect.onInterrupt(() => Effect.sync(() => MutableRef.set(active, false))),
+      );
+      yield* Scope.addFinalizer(modelScope, dispose(model));
+      const loaded = {
+        tokenizer,
+        model,
+        pairs: pairTokens({ tokenizer, maxTokens: setup.maxTokens, cut: setup.pairCut }),
+      };
+      // The first run also compiles the device's kernels; a load that cannot run is no load.
+      return yield* score(loaded, memoryPrompts.warmUp, [memoryPrompts.warmUp]).pipe(
+        Effect.as(loaded),
+        Effect.onError((cause) => Scope.close(modelScope, Exit.failCause(cause))),
+      );
+    }),
   );
 });
 interface LoadedModel {
@@ -131,18 +198,7 @@ const handlers = RerankRpcs.toLayer(
     const reports = yield* PubSub.unbounded<LoadReport>();
     const progress = (report: LoadReport) => PubSub.publishUnsafe(reports, report);
     const model = yield* Effect.cached(
-      Effect.uninterruptibleMask((restore) =>
-        restore(load(setup, progress)).pipe(
-          Effect.tap(({ model: loaded }) =>
-            Scope.addFinalizer(
-              scope,
-              nativePromise(() => loaded.dispose()).pipe(
-                ignoreLogged("rerank_model_dispose_failed"),
-              ),
-            ),
-          ),
-        ),
-      ).pipe(Effect.mapError(failure("load"))),
+      load(setup, progress, scope).pipe(Effect.mapError(failure("load"))),
     );
     return RerankRpcs.of({
       Load: () =>

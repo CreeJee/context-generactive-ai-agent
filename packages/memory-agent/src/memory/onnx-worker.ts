@@ -24,8 +24,12 @@ const onnxWorkerPlatform = Layer.succeed(EffectWorker.WorkerPlatform)(
         Scope.addFinalizer(
           scope,
           Effect.suspend(() => {
-            worker.postMessage([1]);
-            return Deferred.await(exitDeferred);
+            if (Deferred.isDoneUnsafe(exitDeferred)) return Effect.void;
+            worker.ref();
+            return Effect.try(() => worker.postMessage([1])).pipe(
+              Effect.ignoreCause,
+              Effect.andThen(Deferred.await(exitDeferred)),
+            );
           }),
         ),
         worker,

@@ -17,7 +17,12 @@ import { SecureRandom } from "effect/crypto";
 import { SqlClient, SqlSchema } from "effect/sql";
 import { changeAuthoritySql } from "./changes.ts";
 import { createResultPageReader } from "./result-pages.ts";
-import { hasStatementText, isSuppressedMemoryTool, memoryGraphRepairVersion } from "./quality.ts";
+import {
+  hasStatementText,
+  isRemovedMemoNode,
+  isSuppressedMemoryTool,
+  memoryGraphRepairVersion,
+} from "./quality.ts";
 import { createSupersededReads } from "./superseded-reads.ts";
 import { firstMessageTitle } from "../sessions/title.ts";
 import { EdgeKind, EdgeOrigin, edgeWeights, type Edge, type NodeLink } from "./edges.ts";
@@ -427,6 +432,12 @@ const make = Effect.gen(function* () {
             (node.kind === "tool_call" || node.kind === "tool_result") &&
               isSuppressedMemoryTool(input.detail?.toolName),
           ),
+        );
+        yield* Effect.when(
+          sql`INSERT INTO memory_graph_suppressed_nodes (node_seq, version, reason)
+            VALUES (${node.seq}, ${memoryGraphRepairVersion}, 'removed_memo')
+            ON CONFLICT DO NOTHING`,
+          Effect.succeed(isRemovedMemoNode({ kind: node.kind, memo: input.detail?.memo })),
         );
         if (HashSet.has(interpretedKinds, node.kind) && hasStatementText(node.text))
           yield* sql`INSERT INTO interpret_jobs (node_id, status, updated_at)
