@@ -100,7 +100,10 @@ layer(WorkCheckpoints.layer.pipe(Layer.provideMerge(nodePlatformLayer)))((it) =>
             sessionId: "s",
           });
           const call = { id: "c", name: "write_file", params: {} };
-          yield* hook.admit?.(scope(runId), call, "{}", false) ?? Effect.void;
+          yield* (
+            hook.admit?.(scope(runId), { call, written: "{}", requiresApproval: false }) ??
+              Effect.void
+          );
         });
       const copy = { deniedRoots: [], userRoot: "/elsewhere" };
       yield* admitted({ ...copy, boardRun: true }, "card");

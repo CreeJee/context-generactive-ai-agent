@@ -124,7 +124,7 @@ export const refuseWorkflowToolCall: {
         Effect.succeed(
           changesWorkFolder({
             name: call.name,
-            gated: call.requiresApproval ?? true,
+            requiresApproval: call.requiresApproval ?? true,
           }),
         ),
       ),
@@ -140,7 +140,7 @@ export const refuseWorkflowToolCall: {
 export const goalShapingFence = <E extends { readonly message: string }>(
   phase: Effect.Effect<WorkflowPhase, E>,
 ): RunHook => ({
-  refuse: (_scope, call, _written, requiresApproval) =>
+  refuse: (_scope, { call, requiresApproval }) =>
     refuseWorkflowToolCall(phase, {
       name: call.name,
       params: call.params,

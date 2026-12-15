@@ -226,9 +226,9 @@ describe("run loop", () => {
         const store = yield* RunStore;
         const admitted = yield* Ref.make<ReadonlyArray<string>>([]);
         const gate: RunHook = {
-          admit: (_scope, call, written, gated) =>
+          admit: (_scope, { call, written, requiresApproval }) =>
             Effect.as(
-              Ref.update(admitted, (all) => [...all, `${call.id} ${written} ${gated}`]),
+              Ref.update(admitted, (all) => [...all, `${call.id} ${written} ${requiresApproval}`]),
               Option.none(),
             ),
         };

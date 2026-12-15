@@ -40,7 +40,13 @@ import { compactionHook, subagentBudgetFor } from "../agent/compaction.ts";
 import { CutCallChecks } from "../agent/cut-call-check.ts";
 import { cutCallsMessage } from "../agent/orchestrator-message.ts";
 import type { AgUiEvent } from "../loop/chunks.ts";
-import { asRunFailed, modelFailureOf, type RunHook, runChat } from "../loop/run.ts";
+import {
+  asRunFailed,
+  modelFailureOf,
+  type PlannedCall,
+  type RunHook,
+  runChat,
+} from "../loop/run.ts";
 import { memoryRunLogs, runAcceptedEvent, type RunLogFailed } from "../loop/run-log.ts";
 import { answerResult, CallResult } from "../loop/scheduler.ts";
 import { madeProgress, retriedAfter, RunStore } from "../loop/store.ts";
@@ -706,13 +712,7 @@ const make = Effect.gen(function* () {
     row: SubagentRow,
     handle: AttemptHandle,
     signal: AbortSignal,
-    call: {
-      readonly id: string;
-      readonly name: string;
-      readonly written: string;
-      /** False for a call its tool runs as a tool without approval would (`CallPlan`). */
-      readonly gated: boolean;
-    },
+    { call, written, requiresApproval }: PlannedCall,
   ) => {
     const record = (
       decision: "allow" | "ask" | "block" | "approved" | "denied",
@@ -723,7 +723,7 @@ const make = Effect.gen(function* () {
         sessionId: binding.sessionId,
         toolCallId: childReviewId(row.id, call.id),
         toolName: call.name,
-        input: call.written,
+        input: written,
         decision,
         decidedBy,
         reason,
@@ -746,7 +746,7 @@ const make = Effect.gen(function* () {
               name: row.name,
             }),
             toolName: call.name,
-            argumentsJson: call.written,
+            argumentsJson: written,
             reason,
             askedBy,
           },
@@ -771,7 +771,7 @@ const make = Effect.gen(function* () {
         sessionId: binding.sessionId,
         selection: binding.selection,
         toolName: call.name,
-        argumentsJson: call.written,
+        argumentsJson: written,
       });
       yield* record(verdict.decision, verdict.decidedBy, verdict.reason);
       return yield* Match.value(verdict.decision).pipe(
@@ -781,7 +781,7 @@ const make = Effect.gen(function* () {
         Match.exhaustive,
       );
     });
-    return call.gated && HashSet.has(binding.gated, call.name)
+    return requiresApproval && HashSet.has(binding.gated, call.name)
       ? Match.value(binding.project.permissionMode).pipe(
           Match.when("full", () => Effect.succeedNone),
           Match.when("auto", () => reviewed),
@@ -901,13 +901,8 @@ const make = Effect.gen(function* () {
       });
       const started = yield* Ref.make(HashSet.empty<string>());
       const relayGateHook: RunHook = {
-        admit: (_scope, call, written, gated) =>
-          relayDecision(binding, row, handle, signal, {
-            id: call.id,
-            name: call.name,
-            written,
-            gated,
-          }).pipe(
+        admit: (_scope, planned) =>
+          relayDecision(binding, row, handle, signal, planned).pipe(
             Effect.map(Option.map((failure) => CallResult.Refused({ failure }))),
             Effect.mapError(asRunFailed),
           ),
@@ -915,7 +910,7 @@ const make = Effect.gen(function* () {
       // After the approval gate: a call that reaches here may run, so the heartbeat names it until
       // it settles. A denied or blocked call never reaches here.
       const traceHook: RunHook = {
-        admit: (_scope, call) =>
+        admit: (_scope, { call }) =>
           trace
             .beat(handle, binding.sessionId, { state: "working", step: `Running ${call.name}` })
             .pipe(
@@ -958,7 +953,7 @@ const make = Effect.gen(function* () {
         {
           onNone: (): RunHook => ({}),
           onSome: (refuseToolCall): RunHook => ({
-            refuse: (_scope, call, _written, requiresApproval) =>
+            refuse: (_scope, { call, requiresApproval }) =>
               refuseToolCall({
                 name: call.name,
                 params: call.params,

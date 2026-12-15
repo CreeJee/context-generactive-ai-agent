@@ -440,7 +440,7 @@ const make = Effect.gen(function* () {
       // Calls admitted at once wait for the point the first of them takes.
       const one = yield* Semaphore.make(1);
       return {
-        admit: (scope, call, _written, gated) =>
+        admit: (scope, { call, requiresApproval }) =>
           Effect.as(
             Effect.when(
               one.withPermits(1)(
@@ -453,7 +453,7 @@ const make = Effect.gen(function* () {
                   Effect.map(Ref.getAndSet(tried, true), (was) => !was),
                 ),
               ),
-              Effect.succeed(changesWorkFolder({ name: call.name, gated })),
+              Effect.succeed(changesWorkFolder({ name: call.name, requiresApproval })),
             ),
             Option.none(),
           ),
