@@ -1,4 +1,4 @@
-import { Effect, HashSet, Option } from "effect";
+import { Effect, Function as EffectFunction, HashSet, Match, Option } from "effect";
 import { asRunFailed, type RunHook } from "../loop/run.ts";
 import { CallResult } from "../loop/scheduler.ts";
 import { changesWorkFolder } from "../tools/effects.ts";
@@ -30,6 +30,16 @@ export const goalRunningFileRefusal = ToolFailed.make({
   refused: true,
 });
 
+const refusalFor = (toolName: string) =>
+  Match.type<WorkflowPhase>().pipe(
+    Match.when("shaping", () => Option.some(goalShapingRefusal)),
+    Match.when("running", () =>
+      Option.some(goalRunningFileRefusal).pipe(Option.filter(() => changesProjectFile(toolName))),
+    ),
+    Match.whenOr("chat", "completed", () => Option.none()),
+    Match.exhaustive,
+  );
+
 /**
  * While the conversation shapes its Goal, refuses each call that can change the work folder
  * (`changesWorkFolder`), and while its board is running refuses direct project file edits
@@ -40,17 +50,16 @@ export const goalRunningFileRefusal = ToolFailed.make({
 export const goalShapingFence = <E extends { readonly message: string }>(
   phase: Effect.Effect<WorkflowPhase, E>,
 ): RunHook => ({
-  admit: (_scope, call, _written, gated) =>
-    changesWorkFolder({ name: call.name, gated })
-      ? phase.pipe(
-          Effect.map((current) =>
-            current === "shaping"
-              ? Option.some(CallResult.Refused({ failure: goalShapingRefusal }))
-              : current === "running" && changesProjectFile(call.name)
-                ? Option.some(CallResult.Refused({ failure: goalRunningFileRefusal }))
-                : Option.none(),
-          ),
-          Effect.mapError(asRunFailed),
-        )
-      : Effect.succeedNone,
+  admit: (_scope, call, _written, gated) => {
+    if (!changesWorkFolder({ name: call.name, gated })) return Effect.succeedNone;
+    return phase.pipe(
+      Effect.map(
+        EffectFunction.flow(
+          refusalFor(call.name),
+          Option.map((failure) => CallResult.Refused({ failure })),
+        ),
+      ),
+      Effect.mapError(asRunFailed),
+    );
+  },
 });
