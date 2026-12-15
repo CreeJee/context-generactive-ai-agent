@@ -65,9 +65,8 @@ export const goalShapingFence = <E extends { readonly message: string }>(
   phase: Effect.Effect<WorkflowPhase, E>,
 ): RunHook => ({
   runsBeforeApproval: true,
-  admit: (_scope, call, _written, gated) => {
-    if (!changesWorkFolder({ name: call.name, gated })) return Effect.succeedNone;
-    return phase.pipe(
+  admit: (_scope, call, _written, gated) =>
+    phase.pipe(
       Effect.map(
         EffectFunction.flow(
           refusalFor(call),
@@ -75,6 +74,7 @@ export const goalShapingFence = <E extends { readonly message: string }>(
         ),
       ),
       Effect.mapError(asRunFailed),
-    );
-  },
+      Effect.when(Effect.succeed(changesWorkFolder({ name: call.name, gated }))),
+      Effect.map(Option.flatten),
+    ),
 });
