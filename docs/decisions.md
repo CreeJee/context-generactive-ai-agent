@@ -7359,3 +7359,24 @@
   1. `agent-bridge.ts`의 `initialize`가 `mcpCapabilities: { http: true, sse: false }`를 알린다. T3 포크의 `makeContextAgentAcpRuntime`이 `context-agent` 자신의 엔트리만 제외(`withoutEngineMcp`)하므로 자기 루프 없이 사용자 HTTP MCP 서버를 받는다.
   2. `agent-bridge.ts`는 `<t3_code_instructions>`·`<t3_code_orchestration_instructions>` 본문을 `BridgeSession`에 보관해 `RunInput.forwardedProps.editorInstructions`로 전달하고, `AgentChat`이 세션 메모리에 유지해 `standingPrompts`에 포함한다. `user` 노드는 기존처럼 `<user_request>` 본문만 저장한다.
   3. `Match.discriminatorsExhaustive("action")`의 리터럴 분기는 유지한 채 `EditGoal`·`EditPlan`의 `Schema.NonEmptyArray`를 `Schema.Array(...).pipe(Schema.check(Schema.isMinLength(1)))`로 바꾸어 `prefixItems` 중복을 제거하고, `GoalList`·`CardStatus`·`CardPatch`·`CardName`·`GoalName`·`CardCriteria`·`CardDependsOn`·`CardBoundaries`·`CardRequiredEvidence`·`CardHumanDecision`에 `$defs` `identifier`를 붙여 반복 JSON Schema를 줄였다.
+
+## 기억 검색의 도구 출력 잠식과 청크 리랭크 보정 (2026-12-15)
+
+실제 세션에서 `find_memory`가 근거 진술 대신 `tool_call`/`tool_result` 출력과 무관한 형제 도구 호출을 상위에 돌려주는 원인을 진단하고 검색·그래프·자동 리드 계층을 보정했다.
+
+- **자기참조 기억 도구 에코 억제**: `find_memory`·`read_evidence`·`trace_evidence`·`read_tool_result`(직접 이름과 `*__<name>` MCP 접두어 모두 포함)는 과거 검색 질의와 인용 문구가 본문·인자에 반복 포함되어 벡터·텍스트 시드를 독점한다. `nodes` 원본은 감사 추적용으로 보존한 채 `memoryGraphRepairVersion`을 `4`로 올리고, `Nodes.append`, `imports/bulk.ts`, `MemoryGraphMaintenance.repairNode`에서 해당 호출·결과를 `memory_graph_suppressed_nodes`(`reason = 'memory_tool_echo'`)로 격리했다.
+- **형제 도구 지그재그 및 `next` 연쇄 차단**: `Graph.traverse`가 `calls(in) -> calls(out)`으로 같은 턴의 무관한 형제 도구 호출로 퍼지거나 `next` 간선(`weight 0.6`)을 타고 인접 `tool_call`/`tool_result`로 진입하던 경로를 `allowsTraversalHop`과 `adjacent` 필터로 막고, `MemorySearch.orderedVisits`에서 직접 시드 및 비-도구 진술을 그래프 확장 도구 노드보다 우선 배치했다.
+- **리랭크·식별자 판정·청크 정렬 보정**: `namesSomethingExactly`가 산문 다어절 질의를 정확 식별자 질의로 오인하지 않도록 식별자 비율을 검사하고(`terms.length - exactCount <= 3`), `locateMatchWindow`로 긴 노드의 질의 일치 구간을 찾아 리랭커 패시지와 lexical `snippet`/`matchedSpan`이 앞부분 `headWindow`에 갇히지 않게 했다. 또한 비-정확 질의 리랭크에서 진술이 도구 출력에 밀리지 않도록 `rerankTier`를 적용했다.
+- **대체된 메모 제외 및 스키마 호환성**: `agent/chat.ts`의 `retrievalAppendix`·`externalMemoryLeads`에서 `replacedBy !== null`인 과거 진행 메모를 걸러냈으며, 실행 중인 `0.5.2` 바이너리·`context-agent-cli`와 호환되도록 `embeddedKinds`(`user`, `assistant`, `topic`)와 SQLite 마이그레이션 스키마는 변경하지 않았다. `eval:recall`("vector(cpu file) + trigram + morph") 기준 `decisions` 27/32 (MRR 0.887), `technical` 20/27 (MRR 0.778)으로 회귀 없이 유지됨을 확인했다.
+
+## ONNX 워커 콜드 로드 중 `worker.terminate()` `SIGABRT` 차단과 CLI 질의 임베딩 예산 분리 (2026-12-15)
+
+단발성 `context-agent-cli find-memory`를 콜드 캐시·고부하 상태에서 실행할 때 `libc++abi: terminating due to uncaught exception of type Napi::Error:`(`exit 134`)로 프로세스가 비정상 종료하고, 정상 종료 시에도 CLI가 항상 `"degraded": ["vector"]`를 보고하던 원인을 진단해 수정했다.
+
+- **원인**:
+  1. `config.json`이 `embeddingDevice: "gpu"`인 저장소에서 `readOnlyMemoryLayer`가 선택하는 `Embedder.localFile("gpu")`는 GPU 충돌을 피하려고 517 MB `model_fp16` ONNX 모델을 CPU에서 콜드 로드한다(유휴 상태 실측 ~3.15 s).
+  2. 이 시간이 서버 기준 `queryEmbedWait`(2 s)를 매번 넘어 `MemorySearch`가 임베딩 요청을 중단하고, 검색 직후 CLI가 Scope를 닫으면 `@effect/platform-node`의 `NodeWorker.layer`가 5초 유예 후 `worker.terminate()`를 호출해 `onnxruntime-node` C++ `loadModel` 스레드 종료 중 `Napi::Error` `SIGABRT`를 유발했다(추론 경로는 `5b724e87`로 보호돼 있었으나 적재 경로는 비보호 상태).
+- **결정**:
+  1. **`onnxWorkerLayer` (`src/memory/onnx-worker.ts`)**: `Embedder`와 `Reranker` 워커에 한해 5초 뒤 `worker.terminate()`를 날리는 기본 `NodeWorker.layer` 대신 `[1]` 종료 신호 후 실제 `exit`까지 기다리는 전용 `WorkerPlatform`을 사용한다.
+  2. **워커 적재/해제 안전화**: `embed-worker.ts`·`rerank-worker.ts`에서 warm-up 추론을 `Effect.uninterruptible`, 초기 적재와 finalizer 등록을 `Effect.uninterruptibleMask`로 묶고(`onExit`로 부분 적재 모델 정리), Scope 종료 후 `process.exit(0)`으로 잔여 소켓 핸들을 닫아 워커가 정합성 있게 끝나도록 했다. `Embedder.modelWorker`는 초기 적재를 워커 자체 Scope에 포크해 개별 요청 타임아웃으로 진행 중인 적재를 끊지 않고 다음 요청이 이어받게 했다.
+  3. **CLI 전용 예산 분리 (`SearchTuning.queryEmbedWait`, `cliQueryEmbedWait = 15s`)**: 서버의 2초 지연 제한은 그대로 둔 채 `readOnlyMemoryLayer` 기본 튜닝에 15초를 두어 단발성 CLI에서도 첫 호출부터 벡터 채널이 참여하도록 했다.

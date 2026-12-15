@@ -12,7 +12,7 @@
  * be opened.
  */
 import { DatabaseSync } from "node:sqlite";
-import { Effect, FileSystem, Layer, Option, Schema } from "effect";
+import { Duration, Effect, FileSystem, Layer, Option, Schema } from "effect";
 import { nodePlatformLayer } from "../runtime/node-platform.ts";
 import { SecureRandom } from "effect/crypto";
 import { Database, DatabaseSchemaRejected, assertDatabaseSchema } from "../db/database.ts";
@@ -107,6 +107,12 @@ export const lexicalDirectory = (storage: string) =>
  * `MemorySearch` keeps the app's measured tuning with the reranker off.
  */
 /**
+ * One-shot CLI invocations cold-load the local ONNX model on CPU (~3–8 s for the 517 MB fp16
+ * file), exceeding the warm server's 2 s query embedding budget.
+ */
+export const cliQueryEmbedWait = Duration.seconds(15);
+
+/**
  * The CLI's read-only assembly over one storage folder.
  *
  * One options object keeps the call site a single argument, so there is no data-last form to
@@ -114,10 +120,14 @@ export const lexicalDirectory = (storage: string) =>
  */
 export function readOnlyMemoryLayer(options: {
   readonly storage: string;
-  readonly tuning?: SearchTuning;
+  readonly tuning?: Partial<SearchTuning>;
 }) {
   const storage = options.storage;
-  const tuning = options.tuning ?? searchTuning;
+  const tuning: Partial<SearchTuning> = {
+    ...searchTuning,
+    queryEmbedWait: cliQueryEmbedWait,
+    ...options.tuning,
+  };
   return Layer.unwrap(
     Effect.gen(function* () {
       // A missing model degrades the vector channel instead of failing every read.

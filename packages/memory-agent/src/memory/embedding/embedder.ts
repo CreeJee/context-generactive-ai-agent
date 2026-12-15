@@ -1,4 +1,4 @@
-import { NodePath, NodeWorker } from "@effect/platform-node";
+import { NodePath } from "@effect/platform-node";
 import {
   Array as EffectArray,
   Function as EffectFunction,
@@ -14,8 +14,10 @@ import {
   Deferred,
   Effect,
   Exit,
+  Fiber,
   Layer,
   Option,
+  Ref,
   Schema,
   Scope,
   ScopedRef,
@@ -27,6 +29,7 @@ import { type EmbeddingChoice, GpuCheck } from "../../config/contracts.ts";
 import { GlobalConfig, type Settings } from "../../config/global-config.ts";
 import { StorageRoot } from "../../config/storage-root.ts";
 import { runtimeWorker, runtimeWorkerOptions } from "../../runtime/resources.ts";
+import { onnxWorkerLayer } from "../onnx-worker.ts";
 import { type ChunkSpan, chunkPolicy } from "./chunks.ts";
 import {
   type DownloadPurpose,
@@ -204,7 +207,7 @@ const rpcSession = (report: DownloadReport) => (data: EmbeddingWorkerData) =>
       EmbeddingWorkerFailed.make({ stage: "lost", reason: String(cause) });
     const file = yield* runtimeWorker("embed-worker").pipe(Effect.mapError(lost));
     const options = yield* runtimeWorkerOptions(data);
-    const workers = NodeWorker.layer(() => {
+    const workers = onnxWorkerLayer(() => {
       const worker = new Worker(file, options);
       worker.unref();
       Deferred.doneUnsafe(spawned, Exit.succeed(worker));
@@ -277,7 +280,11 @@ export const modelWorker = Effect.fnUntraced(function* (
     maxTokens: localModel.maxTokens,
     devices: setup.devices,
   };
+  const workerScope = yield* Effect.scope;
   const session = yield* ScopedRef.make(() => Option.none<ModelSession>());
+  const loading = yield* Ref.make(
+    Option.none<Fiber.Fiber<Exit.Exit<ModelSession, EmbeddingWorkerFailed>>>(),
+  );
   // One worker request at a time, not an entire document embedding: a question takes the worker
   // between backfill batches, ahead of any background request still waiting. A cancelled waiter
   // never starts a worker request.
@@ -312,20 +319,31 @@ export const modelWorker = Effect.fnUntraced(function* (
         : held;
     };
   const discard = ScopedRef.set(session, Effect.succeed(Option.none<ModelSession>()));
-  const live = Effect.flatMap(
-    ScopedRef.get(session),
-    Option.match({
-      onSome: Effect.succeed,
-      onNone: () =>
-        // `set` acquires uninterruptibly; a model load must still stop when the Scope closes.
+  const acquireSession = Effect.uninterruptible(
+    Effect.tap(
+      Effect.forkIn(
         ScopedRef.set(session, Effect.interruptible(open(data)).pipe(Effect.asSome)).pipe(
           Effect.andThen(ScopedRef.get(session)),
           // `set` just stored the session it acquired.
           Effect.map(Option.getOrThrow),
           Effect.withSpan("Embedder.startWorker"),
+          Effect.exit,
+          Effect.ensuring(Ref.set(loading, Option.none())),
         ),
-    }),
+        workerScope,
+        { startImmediately: true },
+      ),
+      (forked) =>
+        forked.pollUnsafe() === undefined ? Ref.set(loading, Option.some(forked)) : Effect.void,
+    ),
   );
+  const live = Effect.gen(function* () {
+    const existing = yield* ScopedRef.get(session);
+    if (Option.isSome(existing)) return existing.value;
+    const inFlight = yield* Ref.get(loading);
+    const fiber = Option.isSome(inFlight) ? inFlight.value : yield* acquireSession;
+    return yield* Effect.flatten(Fiber.join(fiber));
+  });
   /** A worker that failed to load or was lost is replaced by the next request's new one. */
   const keepsSession = {
     run: true,

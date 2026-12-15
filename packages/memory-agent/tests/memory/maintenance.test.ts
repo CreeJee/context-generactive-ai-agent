@@ -1,8 +1,9 @@
 import { Effect, Scope } from "effect";
 import { expect } from "vite-plus/test";
+import { Indexer } from "../../src/memory/embedding/indexer.ts";
 import { EmbeddingSetup } from "../../src/memory/embedding/setup.ts";
 import { Graph } from "../../src/memory/graph.ts";
-import type { Node } from "../../src/memory/nodes.ts";
+import { Nodes, type Node } from "../../src/memory/nodes.ts";
 import { MemorySearch } from "../../src/memory/search.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import { type AgentServices, TestEnv, testAgent } from "../support/test-env.ts";
@@ -150,5 +151,78 @@ alone(
           c.user.id,
         ),
       ).toEqual([{ kind: "corrects" }]);
+    }),
+);
+
+alone(
+  "suppresses legacy self-referential memory tool calls and results while preserving originals",
+  () =>
+    Effect.gen(function* () {
+      const { project, session } = yield* TestEnv;
+      const nodes = yield* Nodes;
+      const at = { projectId: project.id, sessionId: session.id };
+      const decision = yield* nodes.append({
+        ...at,
+        kind: "user",
+        text: "배포 전략은 카나리 방식으로 고정했다",
+      });
+      const legacyCall = yield* nodes.append({
+        ...at,
+        kind: "tool_call",
+        text: 'find_memory {"query":"카나리"}',
+        detail: { toolName: "find_memory", toolCallId: "legacy-1" },
+      });
+      const legacyResult = yield* nodes.append({
+        ...at,
+        kind: "tool_result",
+        text: '{"matches":[{"snippet":"카나리 방식"}]}',
+        detail: { toolName: "find_memory", toolCallId: "legacy-1", ok: true },
+        links: [{ kind: "returns", nodeId: legacyCall.id }],
+      });
+      const legacyMcpCall = yield* nodes.append({
+        ...at,
+        kind: "tool_call",
+        text: 'mcp__context-agent__find_memory {"query":"카나리"}',
+        detail: { toolName: "mcp__context-agent__find_memory", toolCallId: "legacy-2" },
+      });
+      const legacyMcpResult = yield* nodes.append({
+        ...at,
+        kind: "tool_result",
+        text: '{"matches":[{"snippet":"카나리"}]}',
+        detail: { toolName: "mcp__context-agent__find_memory", toolCallId: "legacy-2", ok: true },
+        links: [{ kind: "returns", nodeId: legacyMcpCall.id }],
+      });
+      // Simulate pre-v4 rows before memory_tool_echo suppression existed.
+      yield* sqlRun("DELETE FROM memory_graph_suppressed_nodes");
+      yield* indexAll;
+      yield* (yield* Indexer).lexicalAll();
+      const beforeRepair = yield* (yield* MemorySearch).find({
+        query: "카나리",
+        projectId: project.id,
+        crossProject: false,
+      });
+      expect(beforeRepair.matches.map((match) => match.id)).toContain(legacyResult.id);
+
+      yield* sqlRun("DELETE FROM memory_graph_maintenance");
+      yield* run;
+      yield* (yield* Indexer).lexicalAll();
+
+      const afterRepair = yield* (yield* MemorySearch).find({
+        query: "카나리",
+        projectId: project.id,
+        crossProject: false,
+      });
+      expect(afterRepair.matches.map((match) => match.id)).toEqual([decision.id]);
+      expect(
+        yield* sqlAll(
+          "SELECT node_seq, reason FROM memory_graph_suppressed_nodes ORDER BY node_seq",
+        ),
+      ).toEqual([
+        { node_seq: legacyCall.seq, reason: "memory_tool_echo" },
+        { node_seq: legacyResult.seq, reason: "memory_tool_echo" },
+        { node_seq: legacyMcpCall.seq, reason: "memory_tool_echo" },
+        { node_seq: legacyMcpResult.seq, reason: "memory_tool_echo" },
+      ]);
+      expect((yield* nodes.get(legacyResult.id))?.text).toContain("카나리 방식");
     }),
 );

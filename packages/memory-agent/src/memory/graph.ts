@@ -94,6 +94,26 @@ const causeOf: Partial<Record<Node["kind"], { kind: EdgeKind; direction: Hop["di
   assistant: { kind: "reply", direction: "out" },
 };
 
+const isToolStructureEdge = (kind: EdgeKind) => kind === "calls" || kind === "returns";
+
+/**
+ * Whether a traversal along `path` may follow `next`. Once a walk climbs out of a tool result or
+ * call toward the statement that caused it (`returns` or `calls` incoming), descending back into
+ * outgoing `calls` or `returns` would fan out across every unrelated sibling tool call of the turn.
+ */
+export const allowsTraversalHop = ({
+  path,
+  next,
+}: {
+  readonly path: ReadonlyArray<Hop>;
+  readonly next: { readonly kind: EdgeKind; readonly direction: Hop["direction"] };
+}): boolean =>
+  !(
+    isToolStructureEdge(next.kind) &&
+    next.direction === "out" &&
+    path.some((hop) => isToolStructureEdge(hop.kind) && hop.direction === "in")
+  );
+
 const Neighbor = Schema.Struct({
   nodeId: Schema.String,
   kind: EdgeKind,
@@ -145,9 +165,15 @@ const make = Effect.gen(function* () {
     Request: Schema.String,
     Result: Neighbor,
     execute: (id) => sql`
-      SELECT to_id AS nodeId, kind, 'out' AS direction, weight FROM edges WHERE from_id = ${id}
+      SELECT e.to_id AS nodeId, e.kind, 'out' AS direction, e.weight
+      FROM edges e JOIN nodes target ON target.id = e.to_id
+      WHERE e.from_id = ${id}
+        AND NOT (e.kind = 'next' AND target.kind IN ('tool_call', 'tool_result'))
       UNION ALL
-      SELECT from_id AS nodeId, kind, 'in' AS direction, weight FROM edges WHERE to_id = ${id}`,
+      SELECT e.from_id AS nodeId, e.kind, 'in' AS direction, e.weight
+      FROM edges e JOIN nodes target ON target.id = e.from_id
+      WHERE e.to_id = ${id}
+        AND NOT (e.kind = 'next' AND target.kind IN ('tool_call', 'tool_result'))`,
   });
 
   const nodeById = (id: string) =>
@@ -189,7 +215,9 @@ const make = Effect.gen(function* () {
             rest.best,
             (yield* adjacent(node.id)).flatMap((next) => {
               const utility = candidate.utility * next.weight;
-              return !HashSet.has(visited, next.nodeId) && utility >= options.minUtility
+              return !HashSet.has(visited, next.nodeId) &&
+                utility >= options.minUtility &&
+                allowsTraversalHop({ path: candidate.path, next })
                 ? [
                     {
                       nodeId: next.nodeId,

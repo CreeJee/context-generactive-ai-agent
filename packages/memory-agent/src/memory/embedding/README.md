@@ -18,7 +18,7 @@ memory-agent의 임베딩 계층이다. 모델 표(`models.ts`)에서 고른 로
 - `planBatches` — dual 함수. 토큰 수 오름차순으로 크기·비용 제한 안에서 배치 인덱스를 묶는다
 - `embeddingModeFor(settings)` — 설정(`embeddingDevice` cpu/gpu/auto)에서 모드를 정한다. auto는 gpu 모드다. gpu 모드는 WebGPU가 안 되면 같은 파일을 CPU에서 돌리므로 확인 결과를 기다리지 않는다
 - `gpuModelFile` / `currentGpuCheck(settings)` — WebGPU 확인이 기록하는 gpu 모드 파일 이름, 저장된 확인이 그 파일의 것일 때만 돌려준다. 설정 화면 표시용이다
-- `ModelSession` — 실행 중인 모델 워커 하나의 인터페이스(device, countTokens, embed, chunk, terminate, busy)
+- `ModelSession` — 실행 중인 모델 워커 하나의 인터페이스(device, countTokens, embed, chunk, busy)
 - `modelWorker(cacheDir, setup, connect?)` — 첫 요청 때 워커를 띄워 `ScopedRef`에 유지하는 세션 관리자. 테스트는 `connect`로 세션을 주입한다
 - `checkGpu(storageRoot)` — gpu 모드의 모델 파일이 WebGPU에서 로드·실행되는지 별도 워커로 확인한다. 설정 화면에서 확인을 누를 때 `setup.ts`가 호출한다
 - `EmbeddingRpcs` (`Load`, `CountTokens`, `Embed`, `Chunk`) — 호스트와 embed-worker 사이의 RpcGroup 프로토콜. `Load`는 stream이다. 모델 파일을 내려받는 동안 `LoadEvent.downloading{loaded, total}`을 보내고, 적재가 끝나면 `loaded{device}`를 보내고 끝난다
@@ -42,8 +42,8 @@ memory-agent의 임베딩 계층이다. 모델 표(`models.ts`)에서 고른 로
 
 - 모델 워커는 한 번에 요청 하나만 처리한다. 워커 쪽 `RpcServer` concurrency 1, 호스트 쪽 `RpcClient.layerProtocolWorker({ size: 1, concurrency: 1 })`, `modelWorker`의 잠금(`TxRef` 두 개)이 이를 보장한다. 잠금은 문서 전체가 아니라 물리적 워커 요청 하나를 묶는다. `interactive` 요청이 기다리거나 도는 동안에는 `background` 요청이 워커를 잡지 못한다. 그래서 질문은 이미 기다리던 backfill 요청보다 먼저, backfill 배치 사이에 들어간다. backfill은 질문이 없을 때 이어서 돈다
 - `EmbeddingWorkerFailed.stage`가 `run`이면 세션을 유지한다. `load`나 `lost`이면 세션을 버리고 다음 요청이 새 워커를 띄운다(`keepsSession`). 워커는 모델을 `Effect.cached`로 한 번만 로드하며, 실패한 로드는 그 워커에서 계속 실패로 남는다. 로드한 모델의 `dispose()`는 워커 Scope finalizer에 등록되므로, 호스트가 워커를 닫으면 onnxruntime 세션이 스레드 종료 전에 해제된다
-- 세션은 호출자 Scope가 소유한 `ScopedRef`에 있다. 세션을 교체하거나 Scope를 닫으면 워커를 멈추고 종료를 기다린다. `ScopedRef.set`은 uninterruptible로 획득하므로 모델 로드는 `Effect.interruptible`로 감싸야 한다
-- ONNX 추론은 그 자리에서 중단할 수 없다. 진행 중 작업은 `terminate`로만 멈춘다. 워커 안의 `Embed` 실행은 `Effect.uninterruptible`이어서, 중단된 요청도 세션 실행이 끝날 때까지 기다리고 실행 도중에는 모델이 dispose되지 않는다. 유휴 워커는 `unref` 상태여야 하고, 작업 중에만 `busy`로 `ref`한다
+- 세션은 호출자 Scope가 소유한 `ScopedRef`에 있다. 첫 모델 적재는 `modelWorker` 자신의 Scope에 포크되므로 개별 요청 타임아웃(예: 2초 `queryEmbedWait`)으로 기다리기를 멈춰도 진행 중인 적재를 깨뜨리지 않고 다음 요청이 이어받는다. 세션을 교체하거나 `modelWorker` Scope를 닫으면 워커에 종료를 요청하고 종료를 기다린다
+- ONNX 적재(`Load`)·추론(`Run`)은 그 자리에서 강제 종료할 수 없다. 호스트가 `worker.terminate()`를 부르거나 워커가 `process.exit`하면 실행 중인 `onnxruntime-node` 네이티브 호출이 잡히지 않는 C++ `Napi::Error`(`SIGABRT`)로 프로세스 전체를 죽인다. 따라서 `onnxWorkerLayer`(`../onnx-worker.ts`)는 종료 timeout 기반 `worker.terminate()`를 쓰지 않고(`[1]` 전달 후 exit 대기), 워커 안의 `Embed`·warm-up 추론은 `Effect.uninterruptible`, 초기 적재와 finalizer 등록은 `Effect.uninterruptibleMask`로 보호하며, `Layer.launch` 종료 후 `process.exit(0)`으로 잔여 소켓 핸들을 정리한다. 유휴 워커는 `unref` 상태여야 하고, 작업 중에만 `busy`로 `ref`한다
 - `EmbedderApi.embed`는 L2 정규화된 벡터를 입력 순서대로 돌려준다. role의 prompt는 호스트가 붙이고, 토큰 수와 배치도 prompt를 붙인 텍스트로 정한다. 워커 `Embed` RPC는 모델의 `output`에서 읽은 정규화 전 행을 32비트 float로 돌려주며 버퍼는 복사하지 않고 transfer한다
 - 모델 표 항목의 벡터를 바꾸는 변경(prompt 포함)은 그 파일의 `tag`도 바꾼다. identity가 바뀌어야 indexer가 모든 노드를 다시 임베딩한다
 - `Embedder.identity`는 이전 벡터와 비교할 수 없게 되면 바뀌어야 한다. 네이티브 캐시 디렉터리는 `<storage>/vectors/<sha256(identity) 앞 16자>`이고, SQL 매핑은 모두 `embedder = identity`로 구분한다
@@ -68,7 +68,7 @@ memory-agent의 임베딩 계층이다. 모델 표(`models.ts`)에서 고른 로
 
 ## Side Effects
 
-- worker_threads: `runtimeWorker("embed-worker")` 파일로 `new Worker`를 띄운다(NodeWorker). `worker.ref()`/`unref()`/`terminate()`를 호출한다. `checkGpu`는 별도 워커를 띄웠다가 끝낸다
+- worker_threads: `runtimeWorker("embed-worker")` 파일로 `new Worker`를 띄운다(`onnxWorkerLayer`). `worker.ref()`/`unref()`를 호출하며 강제 `terminate()`는 쓰지 않는다. `checkGpu`는 별도 워커를 띄웠다가 끝낸다
 - 네이티브 추론: `@huggingface/transformers`(onnxruntime-node)로 tokenizer와 모델을 로드한다. `env.cacheDir`를 설정하고 WebGPU 또는 CPU 장치를 쓴다. 모델 파일은 `<storage>/models` 캐시에 둔다. 환경변수 `CONTEXT_AGENT_MODEL_DOWNLOADS`가 `false`면 캐시에 없는 파일을 내려받지 않고(`env.allowRemoteModels`), 적재는 다운로드가 실패한 것처럼 끝난다. 기본은 `true`이고, boolean이 아닌 값이면 프로세스가 멈춘다. 워커가 닫힐 때 모델을 dispose하고, 실패하면 `embedding_model_dispose_failed`로 로그만 남긴다
 - 네이티브 벡터 소유자: `runtimeWorker("native-search-worker")` 파일로 `NativeOwner.layer`를 연다. lease를 잡고 `<storage>/vectors/<hash>` 디렉터리에 색인을 저장한다(save/remove/add 명령)
 - SQLite 읽기·쓰기 대상 테이블: `nodes`, `node_vectors`, `node_vector_chunks`, `memory_graph_vector_removals`, `memory_chunk_vector_removals`, `lexical_changes`, `lexical_index`. `PRAGMA database_list`를 조회하고 `sql.withTransaction`을 쓴다

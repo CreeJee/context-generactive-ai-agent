@@ -1,8 +1,12 @@
 import { NodeFileSystem } from "@effect/platform-node";
-import { Effect, FileSystem, Layer } from "effect";
+import { Duration, Effect, FileSystem, Layer } from "effect";
 import { SqlClient } from "effect/sql";
 import { expect } from "vite-plus/test";
-import { readOnlyMemoryLayer, storageEmbeddingMode } from "../../src/cli/read-only-storage.ts";
+import {
+  cliQueryEmbedWait,
+  readOnlyMemoryLayer,
+  storageEmbeddingMode,
+} from "../../src/cli/read-only-storage.ts";
 import { Indexer } from "../../src/memory/embedding/indexer.ts";
 import { readStructuredEvidence, traceStructuredEvidence } from "../../src/memory/evidence.ts";
 import { MemorySearch } from "../../src/memory/search.ts";
@@ -111,6 +115,31 @@ testAgent()("the CLI's read-only storage assembly", (it) => {
       expect(yield* fs.readFileString(path.join(storage, "config.json"))).toBe(
         `{ "embeddingDevice": "auto" }`,
       );
+    }),
+  );
+
+  it.effect("uses cliQueryEmbedWait by default and accepts partial tuning overrides", () =>
+    Effect.gen(function* () {
+      expect(Duration.toMillis(cliQueryEmbedWait)).toBe(15_000);
+      const env = yield* TestEnv;
+      const session = yield* (yield* Sessions).create(env.project.id);
+      yield* (yield* Nodes).append({
+        projectId: env.project.id,
+        sessionId: session.id,
+        kind: "user",
+        text: "CLI 부분 튜닝 덮어쓰기 확인",
+      });
+      yield* (yield* Indexer).lexicalAll();
+      const found = yield* find(env.project.id, "튜닝 덮어쓰기").pipe(
+        // @effect-diagnostics-next-line strictEffectProvide:off
+        Effect.provide(
+          readOnlyMemoryLayer({
+            storage: env.storage,
+            tuning: { text: false, morph: false },
+          }).pipe(Layer.provide(NodeFileSystem.layer)),
+        ),
+      );
+      expect(found.matches).toEqual([]);
     }),
   );
 });

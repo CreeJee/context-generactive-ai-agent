@@ -10,6 +10,7 @@ import {
 import { Indexer, IndexingError } from "../../src/memory/embedding/indexer.ts";
 import { VectorIndex } from "../../src/memory/embedding/vector-index.ts";
 import { Nodes } from "../../src/memory/nodes.ts";
+import { Reranker } from "../../src/memory/rerank/reranker.ts";
 import { MemorySearch } from "../../src/memory/search.ts";
 import { readStructuredEvidence } from "../../src/memory/evidence.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
@@ -220,5 +221,48 @@ testAgent({ embedder: chunked })("chunk parent ranking", (it) => {
         });
         expect(result.matches.map((match) => match.id)).toEqual([long.id, second.id]);
       }),
+  );
+});
+
+const headChunkReranker = Layer.succeed(Reranker, {
+  score: (_query, texts) =>
+    Effect.succeedSome(
+      texts.map((text) =>
+        text.slice(0, 600).includes("목요일") ? 2 : text.slice(0, 600).includes("금요일") ? 1 : 0,
+      ),
+    ),
+  retry: Effect.void,
+});
+
+testAgent({ embedder: chunked, reranker: headChunkReranker })("chunked reranking", (it) => {
+  it.effect("passes the matched chunk span rather than offset 0 to the reranker", () =>
+    Effect.gen(function* () {
+      const { project, session } = yield* TestEnv;
+      const nodes = yield* Nodes;
+      const lateChunkMatch = yield* nodes.append({
+        projectId: project.id,
+        sessionId: session.id,
+        kind: "user",
+        text: `${"앞부분에는 관련 없는 작업 기록만 있습니다. ".repeat(300)}최종 배포 결정은 목요일입니다.`,
+      });
+      const shortDistractor = yield* nodes.append({
+        projectId: project.id,
+        sessionId: session.id,
+        kind: "user",
+        text: "release decision 은 금요일 대안입니다.",
+      });
+      yield* (yield* Indexer).lexicalAll();
+      yield* (yield* Indexer).indexAll();
+      const result = yield* (yield* MemorySearch).find({
+        projectId: project.id,
+        query: "release decision",
+        crossProject: false,
+        rerank: true,
+        limit: 2,
+      });
+      expect(result.matches[0]?.id).toBe(lateChunkMatch.id);
+      expect(result.matches[1]?.id).toBe(shortDistractor.id);
+      expect(result.matches[0]?.matchedSpan?.start).toBeGreaterThan(2048);
+    }),
   );
 });

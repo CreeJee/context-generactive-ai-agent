@@ -1,7 +1,19 @@
 import { layer } from "@effect/vitest";
 import { SqlClient } from "effect/sql";
 import { NodeFileSystem, NodePath } from "@effect/platform-node";
-import { Cause, Config, Context, Effect, Exit, FileSystem, Layer, Path, Ref, Scope } from "effect";
+import {
+  Cause,
+  Config,
+  Context,
+  Effect,
+  Exit,
+  FileSystem,
+  Layer,
+  Option,
+  Path,
+  Ref,
+  Scope,
+} from "effect";
 import { Digest } from "effect/crypto";
 import { Hex } from "effect/encoding";
 import { describe, expect } from "vite-plus/test";
@@ -518,6 +530,26 @@ describe.skipIf(!cachedModels.gpu)("the gpu mode (its downloaded file)", () => {
           );
           expect(embedder.identity).toBe(embedderIdentity("gpu"));
           expect(dot(vector!, reference!)).toBeGreaterThan(0.9999);
+        }),
+      120_000,
+    );
+
+    it.effect(
+      "waits for an in-flight cold load instead of aborting when the scope closes early",
+      () =>
+        Effect.gen(function* () {
+          const result = yield* Effect.scoped(
+            Effect.gen(function* () {
+              const services = yield* Layer.build(
+                Embedder.localFile("gpu").pipe(Layer.provide(models)),
+              );
+              const embedder = Context.get(services, Embedder);
+              return yield* embedder
+                .embed(["cold load shutdown check"], "query")
+                .pipe(Effect.timeoutOption("500 millis"));
+            }),
+          );
+          expect(Option.isNone(result)).toBe(true);
         }),
       120_000,
     );
