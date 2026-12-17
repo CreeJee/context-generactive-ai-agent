@@ -7410,3 +7410,9 @@
 - **Overlay**: `wiki_overlays`는 Goal 하나에 하나(UNIQUE(project_id, goal_instance_id)), `goal_instance_id`는 외래키 없는 TEXT, 상태는 draft|approved|promoted|discarded. 항목은 `wiki_overlay_entries`에 (kind, entry_key)마다 JSON 한 행이며 NULL은 삭제다. 삭제된 Base 행은 `changed_revision`이 사라지므로, 승격한 Overlay는 항목을 지우지 않고 남기고 `wiki_overlays.promoted_revision`에 승격으로 만든 base_revision을 적는다(status가 promoted일 때만 NOT NULL). Base 변경(삭제 포함) 조회는 promoted_revision > base_revision_at_open인 승격 Overlay의 항목을 본다.
 - **단어사전 유일성**: (project_id, lower(domain_term))와 (project_id, lower(code_term)) UNIQUE 인덱스. 기존 `project_terms`는 그대로 둔다.
 - **마이그레이션**: 새 테이블만 더하는 단계라 기존 데이터에 영향이 없고 backfill은 없다. 이 단계로 올린 DB는 `user_version`이 올라가므로 이전 빌드는 테이블을 무시하는 게 아니라 `NewerThanBuild`로 DB를 열기를 거부한다. 되돌리려면 이 빌드 이상을 써야 한다. 테이블은 planner-statistics drainedTables에 넣지 않는다.
+- **자동 승격은 Merged에서만**: `MergeQueue`가 Goal 병합 상태를 `GoalMergeState.Merged`로 기록할 때만 `Wiki.promoteOverlay(goalInstanceId)`를 부른다. 병합되지 않은 변경이 Base에 들어가는 유령 위키를 막으려고 `ManualMerge`·`PullRequestCreated`·Plan 승인에서는 승격하지 않는다. 사람이 병합을 확인하는 흐름은 나중에 공개 메서드 `promoteOverlay`를 부르면 된다.
+- **폐기 경로**: 병합 상태가 `GoalMergeState.Stopped`(no_target, target_missing, conflict_stopped, goal_replaced)가 되거나, Plan이 닫히거나(보드 Close 포함), 새 Goal이 그 대화의 Goal을 교체하면 `discardOverlay`로 Overlay를 discarded로 둔다. Base는 그대로다.
+- **외래키 없는 goal_instance_id**: Goal 인스턴스는 교체·삭제돼도 Overlay 기록(승격 이력 포함)이 남아야 하므로 `goal_instance_id`는 외래키 없는 TEXT NOT NULL이다. `project_id`만 `projects(id) ON DELETE CASCADE`다.
+- **단어사전은 project_terms와 별개**: `wiki_glossary`는 새 테이블이며 `projects/terms.ts`·`project_terms`·`save_project_terms`는 바꾸지 않고 옮기지도 않는다.
+- **마크다운은 순수 투영**: `renderWikiMarkdown(view)`는 유효 뷰에서 경로→내용 레코드를 만드는 순수 함수다. 레포 파일로 쓰거나 커밋하지 않는다.
+- **읽기 도구**: engine-mcp `list_wiki`·`read_wiki_page`·`read_glossary`는 읽기 전용이고 folder의 프로젝트만 읽는다. conversation의 Goal이 그 프로젝트에 속할 때만 Overlay를 얹고, 아니면 Base만 보여 준다.

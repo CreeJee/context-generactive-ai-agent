@@ -1,0 +1,36 @@
+# wiki
+
+## Overview
+
+`wiki` 디렉터리는 프로젝트 위키(domain 페이지·규칙, developer ADR, 한영 단어사전)를 엔진 SQLite에 저장·조회하는 서비스를 담는다. 진실의 원천은 SQLite의 Base(프로젝트별 `base_revision` 원장)와 Goal마다 하나인 Overlay다. Goal의 유효 뷰는 Base에 그 Goal의 활성 Overlay를 얹은 것이다. 마크다운은 유효 뷰의 순수 투영이며 파일로 쓰지 않는다. 결정 배경은 `docs/decisions.md` "위키는 엔진 SQLite의 Base와 Goal Overlay에 둔다 (2026-12-18)"에 있다.
+
+## Interface
+
+- `Wiki` — `Context.Service` 태그(`memory-agent/wiki/wiki`). `Wiki.layer`는 `SqlClient`만 요구한다.
+  - `openOverlay`, `activeOverlay` — Goal의 Overlay를 현재 `base_revision`으로 열거나, draft/approved인 Overlay를 찾는다.
+  - `putDomainPage`, `putDomainRule`, `putAdr`, `putGlossaryEntry` — Overlay에 항목을 쓴다. Overlay가 없으면 첫 쓰기가 연다. 키는 slug, (slug, ruleId), adrId, lower(domainTerm)이며 단어사전은 유효 뷰에서 domainTerm·codeTerm이 대소문자 무시로 겹치면 거절한다.
+  - `readView` — Base 또는 goalInstanceId 기준 유효 뷰. Overlay가 바꾼 항목에 표시가 붙는다.
+  - `promoteOverlay(goalInstanceId)` — 활성 Overlay를 Base에 반영하고 `base_revision`을 1 올린 뒤 promoted로 둔다. 새 revision을 `Option`으로 돌려준다.
+  - `discardOverlay(goalInstanceId)` — 활성 Overlay를 discarded로 둔다. Base는 그대로다.
+  - `detectOverlayConflicts` — Overlay를 연 뒤 Base에서 바뀐 키와 다른 활성 Overlay가 건드린 키를 결정론적으로 돌려준다(`conflicts.ts`의 `overlayConflicts`).
+- `contracts.ts` — 항목·뷰 Schema 계약.
+- `renderWikiMarkdown(view)` — 유효 뷰를 경로→마크다운 레코드로 바꾸는 순수 함수(`markdown.ts`).
+
+## Invariants
+
+- Goal 하나에 Overlay는 하나다(UNIQUE(project_id, goal_instance_id)). 활성 = draft 또는 approved.
+- 자동 승격은 `MergeQueue`가 `GoalMergeState.Merged`를 기록할 때만 한다. `Stopped`, Plan close, 새 Goal 교체(`workflow.ts`)는 폐기한다. ManualMerge·PR은 자동 승격하지 않는다.
+- `base_revision`은 프로젝트마다 단조 증가하고 승격으로만 바뀐다. Base 행은 `changed_revision`을, 승격한 Overlay는 `promoted_revision`과 항목을 남겨 삭제를 포함한 Base 변경을 찾는다.
+- `goal_instance_id`는 외래키가 없다. `project_id`는 projects 삭제에 CASCADE된다.
+- `project_terms`와 별개다. 위키 테이블은 planner-statistics drainedTables에 넣지 않는다.
+
+## Side Effects
+
+- `SqlClient`로 `wiki_*` 테이블을 읽고 쓴다. 승격은 한 트랜잭션 안에서 Base 행·`wiki_base_revisions`·`wiki_overlays`를 바꾼다.
+- 파일 쓰기·git 작업은 없다.
+
+## Verification
+
+- Run: `vp run memory-agent#typecheck`
+- Run: `vp test src/wiki/wiki.test.ts src/wiki/conflicts.test.ts src/wiki/markdown.test.ts` (`packages/memory-agent`에서)
+- Run: `vp test src/kanban/merge-queue.test.ts tests/workflow/goal-transition.test.ts` (`packages/memory-agent`에서, 승격·폐기 연결)
