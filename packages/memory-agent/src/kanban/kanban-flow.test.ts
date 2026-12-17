@@ -210,7 +210,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
         const run = yield* openKanbanOwner(fixture, yield* Effect.scope, {
           agent: (agent) =>
             Effect.succeed(
-              agent.card.id === "a"
+              agent.card.id === "a" && agent.generation === 1
                 ? CardAgentOutcome.Yielded({
                     reason: CardYieldReason.cases.MissingPrerequisite.make({ note: "needs x" }),
                   })
@@ -242,6 +242,40 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
               rows.some((row) => row.reasons.includes("card_yielded")),
             );
             expect(calls.some((row) => row.reasons.includes("card_yielded"))).toBe(true);
+            const actions = yield* KanbanBoardActions;
+            const author = BoardAuthor.cases.User.make({});
+            // A refused move leaves the ladder as it was: no restart ran.
+            yield* Effect.flip(
+              actions.moveCard(
+                board.sessionId,
+                { cardId: "a", from: "ready", to: "backlog" },
+                author,
+              ),
+            );
+            const refused = yield* attempts.ladder(board.goalInstanceId, "a");
+            expect(refused.generation).toBe(ladder.generation);
+            expect(refused.reason).toEqual(ladder.reason);
+            yield* actions.moveCard(
+              board.sessionId,
+              { cardId: "a", from: "blocked", to: "backlog" },
+              author,
+            );
+            const restarted = yield* attempts.ladder(board.goalInstanceId, "a");
+            expect(restarted.generation).toBe(ladder.generation + 1);
+            expect(restarted.failureStreak).toBe(ladder.failureStreak);
+            expect(restarted.reason).toBeNull();
+            const moved = (yield* (yield* Workflows).get(board.sessionId)).plan!.steps;
+            expect(["backlog", "ready", "in_progress", "verify", "done"]).toContain(
+              status(moved, "a"),
+            );
+            expect(
+              yield* git(
+                fixture.project,
+                "rev-parse",
+                "--verify",
+                `refs/kanban/snapshots/${board.goalInstanceId}/a/g${ladder.generation}`,
+              ),
+            ).not.toBe("");
           }),
         );
       }),

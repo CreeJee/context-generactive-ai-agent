@@ -19,6 +19,7 @@ import {
   CardDraft,
   CardPatch,
   UserChange,
+  cardTransitions,
   type BoardIntent,
 } from "../workflow/board-edit.ts";
 import { CardStatus, type BoardAuthor } from "../workflow/card.ts";
@@ -334,15 +335,16 @@ const make = Effect.gen(function* () {
    */
   const restartAfterPrerequisite = Effect.fnUntraced(function* (goal: KanbanGoal, cardId: string) {
     const before = yield* attempts.ladder(goal.goalInstanceId, cardId);
+    const note =
+      goal.mode === "worktree"
+        ? "Your prerequisite card is done. This card restarted from the Goal HEAD in a fresh worktree; earlier unfinished work did not carry over."
+        : "Your prerequisite card is done. This card restarted in a new conversation; the files from the earlier attempt are still in the project.";
     yield* attempts.updateLadder(goal.goalInstanceId, cardId, (current) => ({
       ...current,
       generation: current.generation + 1,
       notBefore: null,
       reason: null,
-      notes: [
-        ...current.notes,
-        "Your prerequisite card is done. This card restarted from the Goal HEAD in a fresh worktree; earlier unfinished work did not carry over.",
-      ],
+      notes: [...current.notes, note],
     }));
     yield* cardWorkspace(worktrees, goal.mode).settle(
       { projectRoot: goal.projectRoot, goalInstanceId: goal.goalInstanceId, cardId },
@@ -366,11 +368,23 @@ const make = Effect.gen(function* () {
     // Moving a waiting card decides for the person; their wait ends unanswered.
     if (card.status === "human_decision" && move.to !== "human_decision")
       yield* closeDecisions(goal, [card.id], "orchestrator_cancelled");
+    const resumed = move.to === "ready" || move.to === "backlog";
+    const allowed: readonly CardStatus[] = cardTransitions[move.from];
+    // Restart before the move: once the card is in backlog/ready the loop may start it in its old
+    // conversation or worktree. A refused move fails in transitionCard before any restart.
+    const restartsFirst =
+      resumed &&
+      waitsForPrerequisite(held) &&
+      !running(card) &&
+      card.status === move.from &&
+      allowed.includes(move.to);
+    if (restartsFirst) yield* restartAfterPrerequisite(goal, move.cardId);
     yield* running(card) && card.status === move.from
       ? interrupt(goal, card, move.to, detail, author)
       : workflows.transitionCard(sessionId, { ...move, detail }, author);
-    const resumed = move.to === "ready" || move.to === "backlog";
-    if (resumed && waitsForPrerequisite(held)) yield* restartAfterPrerequisite(goal, move.cardId);
+    if (restartsFirst) yield* Effect.void;
+    else if (resumed && waitsForPrerequisite(held))
+      yield* restartAfterPrerequisite(goal, move.cardId);
     else if (resumed)
       yield* attempts.updateLadder(goal.goalInstanceId, move.cardId, (current) => ({
         ...current,
