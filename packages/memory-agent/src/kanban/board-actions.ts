@@ -104,6 +104,8 @@ export class KanbanActionRefused extends Schema.TaggedError<
     "nothing_to_recheck",
     /** Every check without a verdict needs a person first: a verifier model, account limit or login. */
     "needs_user",
+    /** The card is a part of a part of a split; splitting it again would go past depth 2. */
+    "split_too_deep",
   ]),
 }) {}
 
@@ -390,12 +392,14 @@ const make = Effect.gen(function* () {
     ) {
       const goal = yield* board(sessionId);
       const card = yield* idle(sessionId, cardId);
+      const splitDepth = (card.splitDepth ?? 0) + 1;
+      if (splitDepth > 2) return yield* refuse("split_too_deep");
       const added = EffectArray.getSomes(
         yield* Effect.forEach(parts, (part) =>
           Effect.map(
             ops.addCard(
               sessionId,
-              { ...part, dependsOn: [...card.dependsOn, ...part.dependsOn] },
+              { ...part, dependsOn: [...card.dependsOn, ...part.dependsOn], splitDepth },
               author,
             ),
             Option.map((saved) => saved.id),

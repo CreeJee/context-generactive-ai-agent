@@ -265,6 +265,7 @@ const KanbanActionRefused = appRefusal(409, [
   "cards_started",
   "nothing_to_recheck",
   "needs_user",
+  "split_too_deep",
 ]);
 
 /** The Goal cannot start as a board: no Goal, no executing Plan, or no usable worktree. */

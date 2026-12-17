@@ -8,17 +8,22 @@ import type { PlanStep, Workflows } from "../workflow/workflow.ts";
  * saved against the Plan as it is at that moment, so a change made meanwhile is never overwritten.
  */
 export const boardOps = (workflows: Workflows["Service"]) => {
-  /** Adds a card and returns it as saved, with the id the owner gave it. */
+  /**
+   * Adds a card and returns it as saved, with the id the owner gave it. `splitDepth` is the owner's
+   * own field for a split's parts; the model's CardDraft never has it, and the saved step keeps it.
+   */
   const addCard = Effect.fnUntraced(function* (
     sessionId: string,
-    card: CardDraft,
+    card: CardDraft & { readonly splitDepth?: PlanStep["splitDepth"] },
     author: BoardAuthor,
   ) {
     const before = yield* workflows.get(sessionId);
     const known = HashSet.fromIterable(Iterable.map(before.plan?.steps ?? [], (step) => step.id));
     const result = yield* workflows.editBoard(
       sessionId,
-      BoardEdit.cases.AddCard.make({ planVersion: before.plan?.version ?? 0, card }),
+      // A plain case, not `make`, which could drop the owner's `splitDepth`; the AddCard edit
+      // spreads the draft into the step it saves.
+      { _tag: "AddCard", planVersion: before.plan?.version ?? 0, card },
       author,
     );
     return Match.valueTags(result, {

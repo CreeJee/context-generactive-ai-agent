@@ -1712,4 +1712,71 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
       }),
     gitTimeout,
   );
+
+  it.effect(
+    "counts splits in splitDepth and refuses a split past depth 2, leaving the board as it was",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* kanbanFixture;
+        const release = yield* Deferred.make<void>();
+        const run = yield* openKanbanOwner(fixture, yield* Effect.scope, {
+          agent: () => Effect.as(Deferred.await(release), finished),
+        });
+        yield* run(
+          Effect.gen(function* () {
+            // Card b waits for a, which never finishes, so b and its parts stay idle.
+            const board = yield* executingPlan(fixture, [
+              card("a"),
+              { ...card("b"), dependsOn: ["a"] },
+            ]);
+            const actions = yield* KanbanBoardActions;
+            const workflows = yield* Workflows;
+            yield* (yield* KanbanOrchestrator).start(board.sessionId);
+            yield* waitForCards(board.sessionId, (cards) => status(cards, "a") === "in_progress");
+            const part = (title: string) => ({
+              title,
+              description: `Do ${title}`,
+              dependsOn: [],
+              acceptanceCriteria: [`${title} works`],
+              outcomes: ["O1"],
+            });
+            const steps = Effect.map(workflows.get(board.sessionId), (s) => s.plan?.steps ?? []);
+            const depthOf = (id: string) =>
+              Effect.map(steps, (found) => cardOf(found, id)?.splitDepth);
+
+            const first = yield* actions.splitCard(
+              board.sessionId,
+              "b",
+              [part("b1"), part("b2")],
+              orchestrator,
+            );
+            expect(yield* Effect.forEach(first.cardIds, depthOf)).toEqual([1, 1]);
+            const second = yield* actions.splitCard(
+              board.sessionId,
+              first.cardIds[0] ?? "",
+              [part("b1x")],
+              orchestrator,
+            );
+            expect(yield* Effect.forEach(second.cardIds, depthOf)).toEqual([2]);
+
+            const before = yield* workflows.get(board.sessionId);
+            const refused = yield* Effect.flip(
+              actions.splitCard(
+                board.sessionId,
+                second.cardIds[0] ?? "",
+                [part("b1y")],
+                orchestrator,
+              ),
+            );
+            expect(refused).toMatchObject({
+              _tag: "KanbanActionRefused",
+              reason: "split_too_deep",
+            });
+            expect((yield* workflows.get(board.sessionId)).plan).toEqual(before.plan);
+            yield* Deferred.succeed(release, undefined);
+          }),
+        );
+      }),
+    gitTimeout,
+  );
 });
