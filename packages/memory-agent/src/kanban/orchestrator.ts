@@ -129,7 +129,12 @@ export class KanbanStartRefused extends Schema.TaggedError<
   KanbanStartRefused,
   { readonly brand: unique symbol }
 >()("KanbanStartRefused", {
-  reason: Schema.Literals(["goal_missing", "plan_not_executing", "worktree_unavailable"]),
+  reason: Schema.Literals([
+    "goal_missing",
+    "plan_not_executing",
+    "worktree_unavailable",
+    "spec_not_approved",
+  ]),
 }) {}
 
 /** How a repeated failure of a card is answered, by its place on the ladder. */

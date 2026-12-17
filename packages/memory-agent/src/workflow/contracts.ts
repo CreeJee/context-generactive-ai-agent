@@ -597,6 +597,8 @@ export const WorkflowActionReason = Schema.Literals([
   "goal_terminal",
   "plan_not_ready",
   "plan_outdated",
+  "spec_empty",
+  "spec_impure",
 ]);
 export type WorkflowActionReason = typeof WorkflowActionReason.Type;
 

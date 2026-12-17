@@ -143,3 +143,31 @@ export class OverlayNotActive extends Schema.TaggedError<
   goalInstanceId: Schema.String,
   status: Schema.NullOr(OverlayStatus),
 }) {}
+
+/** The Goal's Overlay is approved (spec locked) and refuses writes until it is reopened. */
+export class OverlayLocked extends Schema.TaggedError<
+  OverlayLocked,
+  { readonly brand: unique symbol }
+>()("OverlayLocked", {
+  goalInstanceId: Schema.String,
+}) {}
+
+/** The Goal's Overlay has no entries, so its spec cannot be approved. */
+export class OverlayEmpty extends Schema.TaggedError<
+  OverlayEmpty,
+  { readonly brand: unique symbol }
+>()("OverlayEmpty", {
+  goalInstanceId: Schema.String,
+}) {}
+
+/** A domain page or rule of the Overlay names a repository path or code file extension. */
+export class DomainLayerImpure extends Schema.TaggedError<
+  DomainLayerImpure,
+  { readonly brand: unique symbol }
+>()("DomainLayerImpure", {
+  goalInstanceId: Schema.String,
+  kind: Schema.Literals(["domain_page", "domain_rule"]),
+  key: Schema.String,
+  field: Schema.String,
+  matched: Schema.String,
+}) {}

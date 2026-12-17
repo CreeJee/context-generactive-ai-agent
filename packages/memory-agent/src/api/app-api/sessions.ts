@@ -273,6 +273,7 @@ const KanbanStartRefused = appRefusal(409, [
   "goal_missing",
   "plan_not_executing",
   "worktree_unavailable",
+  "spec_not_approved",
 ]);
 
 /** The Goal's dependencies were refused; the code is the reason. */
@@ -320,6 +321,8 @@ const WorkflowChangeRefused = appRefusal(409, [
   "goal_terminal",
   "plan_not_ready",
   "plan_outdated",
+  "spec_empty",
+  "spec_impure",
 ]);
 
 /** The archive, restore or delete cannot start; `blocker` says why. */
