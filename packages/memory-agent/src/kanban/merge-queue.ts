@@ -54,6 +54,7 @@ import {
 import { BoardHealth } from "./board-health.ts";
 import { LoopStep } from "../runtime/loop-health.ts";
 import { fallbackLogged } from "../runtime/logged-failures.ts";
+import { Wiki } from "../wiki/wiki.ts";
 
 /**
  * The merge queue of the project scheduler (docs/kanban-orchestration.md "브랜치 흐름" 5,
@@ -85,6 +86,26 @@ const conflictTries = 3;
 
 const merge = GoalMergeState.cases;
 
+/**
+ * What a Goal's new merge state does to its wiki Overlay: Merged promotes it into Base, Stopped
+ * discards it, and every other state (ManualMerge and PullRequestCreated included) leaves it.
+ * A wiki failure is logged and does not undo the merge state already stored.
+ */
+export const followMergeInWiki = (input: {
+  readonly goalInstanceId: string;
+  readonly state: GoalMergeState | null;
+}) =>
+  Effect.gen(function* () {
+    const wiki = yield* Wiki;
+    if (input.state === null) return;
+    yield* Match.value(input.state).pipe(
+      Match.tag("Merged", () => Effect.asVoid(wiki.promoteOverlay(input.goalInstanceId))),
+      Match.tag("Stopped", () => wiki.discardOverlay(input.goalInstanceId)),
+      Match.orElse(() => Effect.void),
+      fallbackLogged("Wiki Overlay not settled after the Goal's merge", () => undefined),
+    );
+  });
+
 /** What a step can change about a Goal's schedule. */
 const sameSchedule = Schema.toEquivalence(
   Schema.Option(
@@ -111,6 +132,7 @@ const make = Effect.gen(function* () {
   const scheduler = yield* ProjectScheduler;
   const health = yield* BoardHealth;
   const events = yield* AppEvents;
+  const wiki = yield* Wiki;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const fs = yield* FileSystem.FileSystem;
   const serially = yield* keyedSerialLimit();
@@ -140,8 +162,13 @@ const make = Effect.gen(function* () {
     goalInstanceId: goal.goalInstanceId,
   });
   const setMerge = (goal: KanbanGoal, state: GoalMergeState | null) =>
-    Effect.tap(schedules.setMerge(goal.goalInstanceId, state), () =>
-      events.publishSession(goal.sessionId, "run-state"),
+    schedules.setMerge(goal.goalInstanceId, state).pipe(
+      Effect.tap(() =>
+        followMergeInWiki({ goalInstanceId: goal.goalInstanceId, state }).pipe(
+          Effect.provideService(Wiki, wiki),
+        ),
+      ),
+      Effect.tap(() => events.publishSession(goal.sessionId, "run-state")),
     );
 
   /**
@@ -842,5 +869,5 @@ const make = Effect.gen(function* () {
 export class GoalMerges extends Context.Service<GoalMerges, Effect.Success<typeof make>>()(
   "memory-agent/kanban/merge-queue/GoalMerges",
 ) {
-  static readonly layer = Layer.effect(GoalMerges, make);
+  static readonly layer = Layer.effect(GoalMerges, make).pipe(Layer.provide(Wiki.layer));
 }

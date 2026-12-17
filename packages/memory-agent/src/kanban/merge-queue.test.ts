@@ -1,4 +1,15 @@
-import { Array as Arr, Deferred, Effect, FileSystem, Option, Path, Ref, Schedule } from "effect";
+import {
+  Array as Arr,
+  Context,
+  Deferred,
+  Effect,
+  FileSystem,
+  Layer,
+  Option,
+  Path,
+  Ref,
+  Schedule,
+} from "effect";
 import type { ChildProcessSpawner } from "effect/process";
 import { expect } from "vite-plus/test";
 import { layer } from "@effect/vitest";
@@ -28,6 +39,8 @@ import {
 } from "./human-decision.ts";
 import { KanbanOrchestrator } from "./orchestrator.ts";
 import { Projects } from "../projects/projects.ts";
+import { Wiki } from "../wiki/wiki.ts";
+import { followMergeInWiki } from "./merge-queue.ts";
 
 const finished: CardAgentOutcome = CardAgentOutcome.Finished({ report: "done" });
 const passed: CardVerdict = CardVerdict.Passed({ evidence: ["checked"] });
@@ -77,6 +90,26 @@ const mergeOf = (goalInstanceId: string) =>
     (found): GoalMergeState | null => Option.getOrNull(Option.map(found, (s) => s.merge)),
   );
 
+/** Opens the Goal's wiki Overlay with one domain page, as a Goal that changed the wiki would. */
+const ownWiki = Effect.map(Layer.build(Wiki.layer), (context) => Context.get(context, Wiki));
+
+const openOverlay = (projectId: string, goalInstanceId: string) =>
+  Effect.scoped(
+    Effect.flatMap(ownWiki, (wiki) =>
+      wiki.putDomainPage(projectId, goalInstanceId, { slug: "order", title: "주문", summary: "" }),
+    ),
+  );
+
+const overlayStatus = (projectId: string, goalInstanceId: string) =>
+  Effect.scoped(
+    Effect.flatMap(ownWiki, (wiki) =>
+      Effect.all({
+        active: Effect.map(wiki.activeOverlay(projectId, goalInstanceId), Option.isSome),
+        baseRevision: Effect.map(wiki.readView(projectId, null), (view) => view.baseRevision),
+      }),
+    ),
+  );
+
 const mergeIs =
   (tag: keyof typeof GoalMergeState.cases) =>
   (state: GoalMergeState | null): boolean =>
@@ -110,11 +143,18 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
           Effect.gen(function* () {
             const board = yield* executingPlan(fixture, [card("a1")]);
             yield* (yield* GoalSchedules).setProtectedBranches(board.projectId, []);
+            yield* openOverlay(board.projectId, board.goalInstanceId);
+            const before = yield* overlayStatus(board.projectId, board.goalInstanceId);
             yield* (yield* KanbanOrchestrator).start(board.sessionId);
             yield* Deferred.await(entered);
             const user = yield* userCommit(fixture, "user.txt", "user\n");
             yield* Deferred.succeed(release, undefined);
             yield* eventually(mergeOf(board.goalInstanceId), mergeIs("Merged"));
+            // Merged promotes the Goal's Overlay into Base.
+            expect(yield* overlayStatus(board.projectId, board.goalInstanceId)).toEqual({
+              active: false,
+              baseRevision: before.baseRevision + 1,
+            });
             return { goalInstanceId: board.goalInstanceId, user };
           }),
         );
@@ -303,6 +343,8 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             const decisions = yield* HumanDecisions;
             // main is protected unless the project says otherwise.
             const board = yield* executingPlan(fixture, [card("a1")]);
+            yield* openOverlay(board.projectId, board.goalInstanceId);
+            const wikiBefore = yield* overlayStatus(board.projectId, board.goalInstanceId);
             yield* (yield* KanbanOrchestrator).start(board.sessionId);
             const [request] = yield* eventually(
               decisions.pending(board.sessionId),
@@ -317,6 +359,8 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             });
             yield* (yield* KanbanOrchestrator).poke(board.goalInstanceId);
             yield* eventually(mergeOf(board.goalInstanceId), mergeIs("ManualMerge"));
+            // A manual merge is not confirmed: the Overlay stays active and Base unchanged.
+            expect(yield* overlayStatus(board.projectId, board.goalInstanceId)).toEqual(wikiBefore);
           }),
         );
         expect(yield* git(fixture.project, "rev-parse", "main")).toBe(before);
@@ -617,5 +661,32 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
         expect(yield* git(fixture.project, "show", "thread:b1.txt")).toBe("b1");
       }),
     gitTimeout,
+  );
+
+  it.effect("keeps the wiki Overlay on PullRequestCreated and discards it on Stopped", () =>
+    Effect.gen(function* () {
+      const fixture = yield* kanbanFixture;
+      const run = yield* openKanbanOwner(fixture, yield* Effect.scope, {
+        agent: () => Effect.succeed(finished),
+      });
+      yield* run(
+        Effect.gen(function* () {
+          const board = yield* executingPlan(fixture, [card("a1")]);
+          const goal = board.goalInstanceId;
+          yield* openOverlay(board.projectId, goal);
+          const before = yield* overlayStatus(board.projectId, goal);
+          const follow = (state: GoalMergeState) =>
+            followMergeInWiki({ goalInstanceId: goal, state }).pipe(
+              Effect.provideServiceEffect(Wiki, ownWiki),
+              Effect.scoped,
+            );
+
+          yield* follow(GoalMergeState.cases.PullRequestCreated.make({ url: "https://pr" }));
+          expect(yield* overlayStatus(board.projectId, goal)).toEqual(before);
+          yield* follow(GoalMergeState.cases.Stopped.make({ reason: "goal_replaced" }));
+          expect(yield* overlayStatus(board.projectId, goal)).toEqual({ ...before, active: false });
+        }),
+      );
+    }),
   );
 });

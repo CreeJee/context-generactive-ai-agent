@@ -132,6 +132,7 @@ import { MemoryTools } from "./tools/memory.ts";
 import { OutsideTools } from "./tools/outside.ts";
 import { WorkTraceStore } from "./work-trace/store.ts";
 import { Workflows } from "./workflow/workflow.ts";
+import { Wiki } from "./wiki/wiki.ts";
 import { Boards } from "./workflow/board.ts";
 import { OutcomeLedger } from "./workflow/outcome-ledger.ts";
 import { WorkflowExecution } from "./workflow/execution.ts";
@@ -317,6 +318,7 @@ function memoryAgentLayerBody(storageRoot: string, options: MemoryAgentLayerOpti
     Projects.layer,
     ProjectCommands.layer,
     ProjectTerms.layer,
+    Wiki.layer,
     Nodes.layer,
     PermissionReviews.layer,
     Attachments.layer,
