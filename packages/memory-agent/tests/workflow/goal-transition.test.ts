@@ -1,4 +1,5 @@
-import { Data, Effect, Schema } from "effect";
+import { Data, Effect, Match, Schema } from "effect";
+import { BoardEdit } from "../../src/workflow/board-edit.ts";
 import { expect } from "vite-plus/test";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import type { JsonValue } from "../../src/json.ts";
@@ -723,4 +724,43 @@ testAgent()("new Goal transition across reopening", (it) => {
       expect(yield* workflows.reconcile(session)).toEqual(sorted);
     }),
   );
+
+  it.effect.each(["closePlan", "board close", "new Goal"] as const)(
+    "%s discards the ended Goal's wiki Overlay",
+    (path) =>
+      Effect.gen(function* () {
+        const env = yield* TestEnv;
+        yield* env.use(overlayDiscarded(env.project.id, path));
+      }),
+  );
 });
+
+/** Opens the first Goal's Overlay, ends that Goal by `path`, and checks the Overlay. */
+const overlayDiscarded = (projectId: string, path: "closePlan" | "board close" | "new Goal") =>
+  Effect.gen(function* () {
+    const f = yield* withInvokingRun();
+    yield* sqlRun(
+      `INSERT INTO wiki_overlays (project_id, goal_instance_id, status, base_revision_at_open,
+         opened_at) VALUES (?, ?, 'draft', 0, 'now')`,
+      projectId,
+      f.old,
+    );
+    const user = BoardAuthor.cases.User.make({});
+    yield* Match.value(path).pipe(
+      Match.when("closePlan", () => f.workflows.closePlan(f.session, "dropped", user)),
+      Match.when("board close", () =>
+        f.workflows.editBoard(f.session, BoardEdit.cases.ClosePlan.make({ planVersion: 1 }), user),
+      ),
+      Match.when("new Goal", () =>
+        Effect.gen(function* () {
+          yield* f.request();
+          yield* setRun(f.invoking, "completed");
+          expect(NewGoalSettlement.$is("applied")(yield* f.settle())).toBe(true);
+        }),
+      ),
+      Match.exhaustive,
+    );
+    expect(
+      yield* sqlGet("SELECT status FROM wiki_overlays WHERE goal_instance_id = ?", f.old),
+    ).toEqual({ status: "discarded" });
+  });

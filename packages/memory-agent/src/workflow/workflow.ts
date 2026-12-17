@@ -81,6 +81,7 @@ import {
   type UserChangeRequest,
 } from "./board-edit.ts";
 import { logFailure } from "../runtime/logged-failures.ts";
+import { Wiki } from "../wiki/wiki.ts";
 
 export {
   GoalArtifact,
@@ -373,6 +374,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
   Effect.gen(function* () {
     const crypto = yield* SecureRandom.SecureRandom;
     const sql = yield* SqlClient.SqlClient;
+    const wiki = yield* Wiki;
     const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
     /**
      * One session's read-modify-write commits or rolls back as a whole. The transaction holds the
@@ -407,6 +409,13 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
       execute: (sessionId) =>
         sql`SELECT goal_instance_id FROM workflow_goal_identities WHERE session_id = ${sessionId}`,
     });
+    /** A closed Plan ends its Goal's wiki Overlay; Base stays. */
+    const discardGoalOverlay = (sessionId: string) =>
+      Effect.flatMap(goalIdentity(sessionId), (identity) =>
+        Option.isSome(identity)
+          ? wiki.discardOverlay(identity.value.goal_instance_id)
+          : Effect.void,
+      );
     const latestRevision = SqlSchema.findOneOption({
       Request: Schema.String,
       Result: Schema.Struct({ id: Schema.Finite }),
@@ -729,6 +738,8 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
               WHERE session_id = ${sessionId}`,
           )
         : insertGoalIdentity(sessionId, newId, now);
+      // The replaced Goal's wiki changes end with it; Base stays.
+      if (Option.isSome(identity)) yield* wiki.discardOverlay(identity.value.goal_instance_id);
       yield* save(sessionId, {
         phase: standing.phase,
         goal: {
@@ -1347,6 +1358,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
             if (current.plan === null)
               return yield* BoardEditRefused.make({ reason: "plan_missing" });
             const detail = `plan v${current.plan.version} closed: ${reason}`;
+            yield* discardGoalOverlay(sessionId);
             return yield* save(
               sessionId,
               closing(
@@ -1407,6 +1419,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
               Close: Effect.fnUntraced(function* ({ plan, detail }) {
                 const standing = yield* boardEdited(current, plan, true);
                 const next = closing(current, plan, detail, now, standing.phase);
+                yield* discardGoalOverlay(sessionId);
                 return BoardEditResult.Applied({ state: yield* save(sessionId, next, author) });
               }),
             });
@@ -1568,8 +1581,12 @@ export class Workflows extends Context.Service<
   Workflows,
   Effect.Success<ReturnType<typeof make>>
 >()("memory-agent/workflow/workflow/Workflows") {
-  static readonly layer = Layer.effect(Workflows, make()).pipe(Layer.provide(NodeCrypto.layer));
+  static readonly layer = Layer.effect(Workflows, make()).pipe(
+    Layer.provide(Layer.merge(NodeCrypto.layer, Wiki.layer)),
+  );
   /** Compatible code rollback disables only the new action; never deletes history or lowers schema. */
   static readonly layerWithOptions = (options: { readonly allowNewGoal: boolean }) =>
-    Layer.effect(Workflows, make(options)).pipe(Layer.provide(NodeCrypto.layer));
+    Layer.effect(Workflows, make(options)).pipe(
+      Layer.provide(Layer.merge(NodeCrypto.layer, Wiki.layer)),
+    );
 }
