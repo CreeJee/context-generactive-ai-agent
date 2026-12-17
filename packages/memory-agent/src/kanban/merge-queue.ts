@@ -228,6 +228,11 @@ const make = Effect.gen(function* () {
                     GoalMergeResolution.Unresolved({ files: conflict.files }),
                     Option.none<readonly string[]>(),
                   ] as const),
+                Yielded: () =>
+                  Effect.succeed([
+                    GoalMergeResolution.Unresolved({ files: conflict.files }),
+                    Option.none<readonly string[]>(),
+                  ] as const),
                 Finished: () =>
                   Effect.map(commit, (result) =>
                     GoalMergeResolution.$match(result, {
