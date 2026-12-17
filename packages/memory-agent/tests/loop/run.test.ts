@@ -348,6 +348,24 @@ describe("run loop", () => {
     ),
   );
 
+  it.effect("ends completed after a step whose calls were answered when a hook says finish", () =>
+    withRows(
+      Effect.gen(function* () {
+        const { run, ran, invocations } = yield* harness(
+          { toolCalls: [read] },
+          { text: "never asked" },
+        );
+        const events = yield* run("run-1", [user], {
+          hooks: [{ finishes: () => Effect.succeed(true) }],
+        });
+
+        expect(events.at(-1)).toMatchObject({ type: "RUN_FINISHED" });
+        expect(yield* ran).toEqual(["read b"]);
+        expect(yield* invocations).toHaveLength(1);
+      }),
+    ),
+  );
+
   it.effect("does not hold the next step for a background write, and ends only after it", () =>
     withRows(
       Effect.gen(function* () {

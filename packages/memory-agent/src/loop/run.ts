@@ -192,6 +192,14 @@ export interface RunHook<R = never> {
     scope: RunScope,
     conversation: ReadonlyArray<StoredMessage>,
   ) => Effect.Effect<void, RunFailed, R>;
+  /**
+   * Asked after a step whose calls were all answered, before the run goes on: `true` ends the run
+   * completed there, with no further model step.
+   */
+  readonly finishes?: (
+    scope: RunScope,
+    conversation: ReadonlyArray<StoredMessage>,
+  ) => Effect.Effect<boolean, RunFailed, R>;
   /** The run ended, or waits for the user, with its conversation as saved. */
   readonly ended?: (
     scope: RunScope,
@@ -1223,10 +1231,20 @@ const runAccepted = Effect.fnUntraced(function* <R>(
       Interrupt: ({ waiting }) => interrupted(step.conversation, waiting),
       Continue: () =>
         Effect.forEach(
-          hooks.flatMap((hook) => hook.continues ?? []),
+          hooks.flatMap((hook) => hook.finishes ?? []),
           (hook) => hook(scope, step.conversation),
-          { discard: true },
-        ).pipe(Effect.andThen(modelStep(step.conversation)), Effect.flatMap(after)),
+        ).pipe(
+          Effect.map((answers) => answers.includes(true)),
+          Effect.flatMap((finish) =>
+            finish
+              ? finished(step.conversation)
+              : Effect.forEach(
+                  hooks.flatMap((hook) => hook.continues ?? []),
+                  (hook) => hook(scope, step.conversation),
+                  { discard: true },
+                ).pipe(Effect.andThen(modelStep(step.conversation)), Effect.flatMap(after)),
+          ),
+        ),
       Finish: () => finished(step.conversation),
     });
 

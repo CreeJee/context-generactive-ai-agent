@@ -331,6 +331,8 @@ export interface SubagentBinding {
    * dispatches; absent on board runs, which work in card worktrees.
    */
   readonly refuseToolCall?: ProgramCallRefusal;
+  /** Asked after each child step whose calls were answered: `true` ends the child completed. */
+  readonly finishAfterStep?: Effect.Effect<boolean>;
 }
 
 /** What a subagent tool call returns to the parent model. */
@@ -977,6 +979,12 @@ const make = Effect.gen(function* () {
           // first step is saved.
           started: () => events.publishSession(binding.sessionId, "subagent-progress"),
           stepEnded: () => announceProgress(binding.sessionId, row.id),
+          ...optionalProperty(
+            "finishes",
+            Option.getOrUndefined(
+              Option.map(Option.fromNullishOr(binding.finishAfterStep), (finish) => () => finish),
+            ),
+          ),
         },
         yield* Effect.provideContext(projectInstructionsHook(binding.project.root), platform),
         yield* projectCommands.hookFor(binding.project.id),
