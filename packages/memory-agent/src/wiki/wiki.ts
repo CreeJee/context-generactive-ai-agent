@@ -16,7 +16,10 @@ import {
   DomainRule,
   GlossaryEntry,
   GlossaryTermTaken,
+  DomainLayerImpure,
   isOverlayActive,
+  OverlayEmpty,
+  OverlayLocked,
   OverlayNotActive,
   OverlayStatus,
   Provenance,
@@ -103,6 +106,23 @@ interface Effective {
 
 const sortedValues = <A>(map: MutableHashMap.MutableHashMap<string, A>) =>
   [...map].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, value]) => value);
+
+/** Repository path pieces and code file extensions a domain-layer text must not name. */
+const implementationDetail =
+  /\b(?:packages|apps|src|node_modules)\/|\.(?:ts|tsx|js|jsx|mjs|cjs)\b/i;
+
+/**
+ * The first repository path piece or code file extension in a domain page's title or summary or a
+ * domain rule's body, as field and matched text. ADRs and the glossary are not checked.
+ */
+export const domainLayerImpurity = (
+  fields: ReadonlyArray<readonly [field: string, text: string]>,
+): Option.Option<{ readonly field: string; readonly matched: string }> =>
+  Option.fromNullishOr(
+    fields
+      .map(([field, text]) => ({ field, match: implementationDetail.exec(text) }))
+      .find(({ match }) => match !== null),
+  ).pipe(Option.map(({ field, match }) => ({ field, matched: match?.[0] ?? "" })));
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -277,16 +297,20 @@ const make = Effect.gen(function* () {
     } satisfies WikiView;
   });
 
-  /** The Goal's Overlay to write to, opened when it has none and refused when it is closed. */
+  /**
+   * The Goal's Overlay to write to, opened when it has none. Only a draft takes writes: an approved
+   * (spec-locked) one is refused as locked, a closed one as not active.
+   */
   const writableOverlay = Effect.fn("Wiki.writableOverlay")(function* (
     projectId: string,
     goalInstanceId: string,
   ) {
     const overlay = yield* openOverlay(projectId, goalInstanceId);
-    if (!isOverlayActive(overlay.status)) {
-      return yield* OverlayNotActive.make({ goalInstanceId, status: overlay.status });
-    }
-    return overlay;
+    return yield* Match.value(overlay.status).pipe(
+      Match.when("draft", () => Effect.succeed(overlay)),
+      Match.when("approved", () => Effect.fail(OverlayLocked.make({ goalInstanceId }))),
+      Match.orElse((status) => Effect.fail(OverlayNotActive.make({ goalInstanceId, status }))),
+    );
   });
 
   const putEntry = (
@@ -294,7 +318,7 @@ const make = Effect.gen(function* () {
     goalInstanceId: string,
     kind: WikiEntryKind,
     key: string,
-    entry: string,
+    entry: string | null,
   ) =>
     Effect.flatMap(
       isoNow,
@@ -371,6 +395,108 @@ const make = Effect.gen(function* () {
       yield* encodeJson(GlossaryEntry)(entry),
     );
   }, sql.withTransaction);
+
+  /** Writes a tombstone (NULL entry) for one key in the Goal's draft Overlay. */
+  const deleteEntry = (
+    projectId: string,
+    goalInstanceId: string,
+    kind: WikiEntryKind,
+    key: string,
+  ) =>
+    Effect.andThen(
+      writableOverlay(projectId, goalInstanceId),
+      putEntry(projectId, goalInstanceId, kind, key, null),
+    ).pipe(sql.withTransaction);
+
+  const deleteDomainPage = Effect.fn("Wiki.deleteDomainPage")(
+    (projectId: string, goalInstanceId: string, slug: string) =>
+      deleteEntry(projectId, goalInstanceId, "domain_page", slug),
+  );
+  const deleteDomainRule = Effect.fn("Wiki.deleteDomainRule")(
+    (projectId: string, goalInstanceId: string, slug: string, ruleId: string) =>
+      deleteEntry(projectId, goalInstanceId, "domain_rule", ruleKey({ slug, ruleId })),
+  );
+  const deleteAdr = Effect.fn("Wiki.deleteAdr")(
+    (projectId: string, goalInstanceId: string, adrId: string) =>
+      deleteEntry(projectId, goalInstanceId, "adr", adrId),
+  );
+  const deleteGlossaryEntry = Effect.fn("Wiki.deleteGlossaryEntry")(
+    (projectId: string, goalInstanceId: string, domainTerm: string) =>
+      deleteEntry(projectId, goalInstanceId, "glossary_term", glossaryKey({ domainTerm })),
+  );
+
+  /** The first domain-layer purity violation among the Overlay's own page and rule entries. */
+  const overlayImpurity = (goalInstanceId: string, entries: ReadonlyArray<typeof EntryRow.Type>) =>
+    Effect.forEach(entries, (row) =>
+      row.entry === null
+        ? Effect.succeedNone
+        : Match.value(row.kind).pipe(
+            Match.when("domain_page", () =>
+              Effect.map(decodeJson(PageHead)(row.entry ?? ""), (page) =>
+                domainLayerImpurity([
+                  ["title", page.title],
+                  ["summary", page.summary],
+                ]),
+              ),
+            ),
+            Match.when("domain_rule", () =>
+              Effect.map(decodeJson(DomainRule)(row.entry ?? ""), (rule) =>
+                domainLayerImpurity([["body", rule.body]]),
+              ),
+            ),
+            Match.orElse(() => Effect.succeedNone),
+            Effect.map(
+              Option.map(({ field, matched }) =>
+                DomainLayerImpure.make({
+                  goalInstanceId,
+                  kind: row.kind === "domain_rule" ? "domain_rule" : "domain_page",
+                  key: row.entry_key,
+                  field,
+                  matched,
+                }),
+              ),
+            ),
+          ),
+    ).pipe(Effect.map((found) => Option.firstSomeOf(found)));
+
+  /**
+   * Locks the Goal's spec: a draft Overlay with at least one page, rule or ADR and no domain-layer
+   * purity violation becomes approved. No Overlay gives none; an approved one is given as is.
+   */
+  const approveOverlay = Effect.fn("Wiki.approveOverlay")(function* (
+    projectId: string,
+    goalInstanceId: string,
+  ) {
+    const found = yield* overlayOf(projectId, goalInstanceId);
+    if (Option.isNone(found)) return Option.none<Overlay>();
+    const overlay = found.value;
+    return yield* Match.value(overlay.status).pipe(
+      Match.when("approved", () => Effect.succeedSome(overlay)),
+      Match.when("draft", () =>
+        Effect.gen(function* () {
+          const entries = yield* overlayEntries({ projectId, goalInstanceId });
+          const spec = entries.filter(
+            ({ kind, entry }) => entry !== null && kind !== "glossary_term",
+          );
+          if (spec.length === 0) return yield* OverlayEmpty.make({ goalInstanceId });
+          const impurity = yield* overlayImpurity(goalInstanceId, entries);
+          if (Option.isSome(impurity)) return yield* impurity.value;
+          yield* sql`
+            UPDATE wiki_overlays SET status = 'approved'
+            WHERE project_id = ${projectId} AND goal_instance_id = ${goalInstanceId}`;
+          return Option.some<Overlay>({ ...overlay, status: "approved" });
+        }),
+      ),
+      Match.orElse((status) => Effect.fail(OverlayNotActive.make({ goalInstanceId, status }))),
+    );
+  }, sql.withTransaction);
+
+  /** Unlocks the Goal's spec: an approved Overlay goes back to draft; any other changes nothing. */
+  const reopenOverlay = Effect.fn("Wiki.reopenOverlay")(function* (goalInstanceId: string) {
+    yield* sql`
+      UPDATE wiki_overlays SET status = 'draft'
+      WHERE goal_instance_id = ${goalInstanceId} AND status = 'approved'`;
+  });
 
   /** Writes one Overlay entry into Base at `revision`; a NULL entry deletes the key. */
   const promoteEntry = (projectId: string, revision: number, row: typeof EntryRow.Type) => {
@@ -531,6 +657,12 @@ const make = Effect.gen(function* () {
     putDomainRule,
     putAdr,
     putGlossaryEntry,
+    deleteDomainPage,
+    deleteDomainRule,
+    deleteAdr,
+    deleteGlossaryEntry,
+    approveOverlay,
+    reopenOverlay,
     readView,
     promoteOverlay,
     discardOverlay,

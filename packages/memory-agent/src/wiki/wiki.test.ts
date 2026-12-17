@@ -115,6 +115,77 @@ describe("Wiki", () => {
     }).pipe(withWiki),
   );
 
+  it.effect("approves a draft spec once, locks writes and reopens to draft", () =>
+    Effect.gen(function* () {
+      const wiki = yield* seedBase;
+      expect(yield* wiki.approveOverlay("project", "none")).toEqual(Option.none());
+      yield* wiki.putDomainPage("project", "goal", page("refund", "환불"));
+      const approved = yield* wiki.approveOverlay("project", "goal");
+      expect(Option.map(approved, ({ status }) => status)).toEqual(Option.some("approved"));
+      expect(yield* wiki.approveOverlay("project", "goal")).toEqual(approved);
+      const locked = yield* Effect.flip(wiki.putDomainPage("project", "goal", page("x", "엑스")));
+      expect(locked._tag).toBe("OverlayLocked");
+      yield* wiki.reopenOverlay("goal");
+      yield* wiki.putDomainPage("project", "goal", page("x", "엑스"));
+      expect((yield* wiki.readView("project", "goal")).domainPages).toHaveLength(3);
+      yield* wiki.promoteOverlay("goal");
+      const closed = yield* Effect.flip(wiki.approveOverlay("project", "goal"));
+      expect(closed._tag).toBe("OverlayNotActive");
+    }).pipe(withWiki),
+  );
+
+  it.effect("refuses an empty or glossary-only spec", () =>
+    Effect.gen(function* () {
+      const wiki = yield* seedBase;
+      yield* wiki.putGlossaryEntry("project", "goal", term("환불", "Refund"));
+      const empty = yield* Effect.flip(wiki.approveOverlay("project", "goal"));
+      expect(empty._tag).toBe("OverlayEmpty");
+    }).pipe(withWiki),
+  );
+
+  it.effect("refuses code paths in domain pages and rules but not in ADRs or the glossary", () =>
+    Effect.gen(function* () {
+      const wiki = yield* seedBase;
+      yield* wiki.putAdr("project", "goal", {
+        adrId: "adr-1",
+        title: "결정",
+        status: { _tag: "accepted" },
+        problem: "p",
+        decision: "d",
+        rejectedAlternatives: [],
+        invariants: [],
+        relatedDomainSlugs: [],
+        modulePaths: ["packages/memory-agent/src/wiki/wiki.ts"],
+      });
+      yield* wiki.putGlossaryEntry("project", "goal", {
+        ...term("환불", "Refund"),
+        meaning: "src/refund.ts 에 있다",
+      });
+      expect(Option.isSome(yield* wiki.approveOverlay("project", "goal"))).toBe(true);
+      yield* wiki.reopenOverlay("goal");
+      yield* wiki.putDomainRule("project", "goal", {
+        slug: "order",
+        ruleId: "r1",
+        body: "주문은 order.ts 가 처리한다",
+        provenance: { source: "user", quote: "q" },
+      });
+      const impure = yield* Effect.flip(wiki.approveOverlay("project", "goal"));
+      expect(impure).toMatchObject({ _tag: "DomainLayerImpure", field: "body", matched: ".ts" });
+    }).pipe(withWiki),
+  );
+
+  it.effect("hides deleted entries from the Goal's view", () =>
+    Effect.gen(function* () {
+      const wiki = yield* seedBase;
+      yield* wiki.deleteDomainPage("project", "goal", "order");
+      yield* wiki.deleteGlossaryEntry("project", "goal", "주문");
+      const view = yield* wiki.readView("project", "goal");
+      expect(view.domainPages).toEqual([]);
+      expect(view.glossary).toEqual([]);
+      expect((yield* wiki.readView("project", null)).domainPages).toHaveLength(1);
+    }).pipe(withWiki),
+  );
+
   it.effect("discards an Overlay without changing Base", () =>
     Effect.gen(function* () {
       const wiki = yield* seedBase;
