@@ -320,6 +320,34 @@ const make = Effect.gen(function* () {
     );
   });
 
+  /** A card its agent stopped with yield_card because other work must be done first. */
+  const waitsForPrerequisite = (reason: CardHoldReason | null) =>
+    reason !== null &&
+    Predicate.isTagged(reason, "Yielded") &&
+    Predicate.isTagged(reason.reason, "MissingPrerequisite");
+  /**
+   * Restarts a card held for a missing prerequisite: a new agent conversation (generation + 1)
+   * with its failure streak kept, and a clean worktree from the Goal HEAD; the stopped worktree's
+   * work stays reachable from a snapshot ref.
+   */
+  const restartAfterPrerequisite = Effect.fnUntraced(function* (goal: KanbanGoal, cardId: string) {
+    const before = yield* attempts.ladder(goal.goalInstanceId, cardId);
+    yield* attempts.updateLadder(goal.goalInstanceId, cardId, (current) => ({
+      ...current,
+      generation: current.generation + 1,
+      notBefore: null,
+      reason: null,
+      notes: [
+        ...current.notes,
+        "Your prerequisite card is done. This card restarted from the Goal HEAD in a fresh worktree; earlier unfinished work did not carry over.",
+      ],
+    }));
+    yield* cardWorkspace(worktrees, goal.mode).settle(
+      { projectRoot: goal.projectRoot, goalInstanceId: goal.goalInstanceId, cardId },
+      WorktreeDisposition.Restarted({ generation: before.generation }),
+    );
+  });
+
   /**
    * Moves a card. Moving a running card stops its attempt. A blocked or waiting card moved back
    * to ready starts a new failure streak, and counts as replanned when it was waiting for that.
@@ -332,13 +360,16 @@ const make = Effect.gen(function* () {
     const goal = yield* board(sessionId);
     const card = yield* cardOf(sessionId, move.cardId);
     const detail = `card ${move.cardId} ${move.from} -> ${move.to}`;
+    const held = (yield* attempts.ladder(goal.goalInstanceId, move.cardId)).reason;
     // Moving a waiting card decides for the person; their wait ends unanswered.
     if (card.status === "human_decision" && move.to !== "human_decision")
       yield* closeDecisions(goal, [card.id], "orchestrator_cancelled");
     yield* running(card) && card.status === move.from
       ? interrupt(goal, card, move.to, detail, author)
       : workflows.transitionCard(sessionId, { ...move, detail }, author);
-    if (move.to === "ready" || move.to === "backlog")
+    const resumed = move.to === "ready" || move.to === "backlog";
+    if (resumed && waitsForPrerequisite(held)) yield* restartAfterPrerequisite(goal, move.cardId);
+    else if (resumed)
       yield* attempts.updateLadder(goal.goalInstanceId, move.cardId, (current) => ({
         ...current,
         failureStreak: 0,
@@ -395,6 +426,63 @@ const make = Effect.gen(function* () {
       const added = Option.map(saved, (card) => card.id);
       yield* ops.replaceCards(sessionId, cardIds, Option.toArray(added), author);
       yield* retire(goal, cardIds);
+      yield* orchestrator.poke(goal.goalInstanceId);
+      return { cardId: Option.getOrNull(added) };
+    }),
+
+    /**
+     * Adds one prerequisite card for cards their agents stopped with yield_card: each listed card
+     * depends on it, restarts (generation + 1, failure streak kept, clean worktree) and goes to
+     * backlog, so it becomes ready once the prerequisite is done.
+     */
+    insertPrerequisite: Effect.fn("KanbanBoardActions.insertPrerequisite")(function* (
+      sessionId: string,
+      card: CardDraft,
+      cardIds: readonly string[],
+      author: BoardAuthor,
+    ) {
+      const goal = yield* board(sessionId);
+      const yielded = yield* Effect.forEach(cardIds, (cardId) =>
+        Effect.flatMap(cardOf(sessionId, cardId), (found) =>
+          Effect.flatMap(attempts.ladder(goal.goalInstanceId, cardId), (ladder) =>
+            found.status === "blocked" &&
+            ladder.reason !== null &&
+            Predicate.isTagged(ladder.reason, "Yielded")
+              ? Effect.succeed(found)
+              : Effect.fail(refuse("card_not_blocked")),
+          ),
+        ),
+      );
+      const added = Option.map(yield* ops.addCard(sessionId, card, author), (step) => step.id);
+      yield* Effect.forEach(
+        yielded,
+        Effect.fnUntraced(function* (step) {
+          yield* Option.match(added, {
+            onNone: () => Effect.void,
+            onSome: (id) =>
+              Effect.asVoid(
+                ops.editCard(
+                  sessionId,
+                  step.id,
+                  { dependsOn: EffectArray.dedupe([...step.dependsOn, id]) },
+                  author,
+                ),
+              ),
+          });
+          yield* restartAfterPrerequisite(goal, step.id);
+          yield* workflows.transitionCard(
+            sessionId,
+            {
+              cardId: step.id,
+              from: "blocked",
+              to: "backlog",
+              detail: `card ${step.id} blocked -> backlog after its prerequisite was added`,
+            },
+            author,
+          );
+        }),
+        { discard: true },
+      );
       yield* orchestrator.poke(goal.goalInstanceId);
       return { cardId: Option.getOrNull(added) };
     }),

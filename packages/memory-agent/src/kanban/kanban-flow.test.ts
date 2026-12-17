@@ -249,6 +249,77 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
   );
 
   it.effect(
+    "adds one prerequisite card for two yielded cards and restarts them after it in a new generation",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* kanbanFixture;
+        const started = yield* Ref.make(0);
+        const bothStarted = yield* Deferred.make<void>();
+        const runs = yield* Ref.make<ReadonlyArray<Pick<CardAgentRun, "generation">>>([]);
+        const run = yield* openKanbanOwner(fixture, yield* Effect.scope, {
+          // Four cores: two cards run at once.
+          cores: 4,
+          agent: (agent) =>
+            Effect.gen(function* () {
+              if (agent.card.id === "a") yield* Ref.update(runs, Arr.append(agent));
+              if (agent.card.id !== "a" && agent.card.id !== "b") return finished;
+              if (agent.generation > 1) return finished;
+              // Both cards run at once before either yields.
+              const count = yield* Ref.updateAndGet(started, (n) => n + 1);
+              if (count === 2) yield* Deferred.succeed(bothStarted, undefined);
+              yield* Deferred.await(bothStarted);
+              return CardAgentOutcome.Yielded({
+                reason: CardYieldReason.cases.MissingPrerequisite.make({ note: "needs x" }),
+              });
+            }),
+        });
+        yield* run(
+          Effect.gen(function* () {
+            const board = yield* executingPlan(fixture, [card("a"), card("b")]);
+            yield* (yield* GoalSchedules).setProtectedBranches(board.projectId, []);
+            const attempts = yield* CardAttempts;
+            const actions = yield* KanbanBoardActions;
+            const author = BoardAuthor.cases.Orchestrator.make({ runId: "planner-run" });
+            yield* (yield* KanbanOrchestrator).start(board.sessionId);
+            yield* waitForCards(
+              board.sessionId,
+              (cards) => status(cards, "a") === "blocked" && status(cards, "b") === "blocked",
+            );
+            const before = yield* attempts.ladder(board.goalInstanceId, "a");
+            const { cardId } = yield* actions.insertPrerequisite(
+              board.sessionId,
+              { ...card("x"), title: "Card x" },
+              ["a", "b"],
+              author,
+            );
+            const steps = (yield* (yield* Workflows).get(board.sessionId)).plan!.steps;
+            // One card was added: no second prerequisite card exists.
+            expect(steps.map((step) => step.id)).toEqual(["a", "b", cardId]);
+            expect([cardOf(steps, "a"), cardOf(steps, "b")]).toMatchObject([
+              { status: "backlog", dependsOn: [cardId] },
+              { status: "backlog", dependsOn: [cardId] },
+            ]);
+            if (cardOf(steps, cardId!)?.approval !== undefined)
+              yield* actions.applyIntent(
+                board.sessionId,
+                BoardIntent.cases.Approve.make({ cardId: cardId! }),
+                BoardAuthor.cases.User.make({}),
+              );
+            yield* waitForCards(board.sessionId, (cards) => status(cards, cardId!) === "done");
+            yield* eventually(Ref.get(runs), (seen) => seen.length >= 2);
+            expect((yield* Ref.get(runs)).map((seen) => seen.generation)).toEqual([
+              before.generation,
+              before.generation + 1,
+            ]);
+            const after = yield* attempts.ladder(board.goalInstanceId, "a");
+            expect(after.failureStreak).toBe(before.failureStreak);
+          }),
+        );
+      }),
+    gitTimeout,
+  );
+
+  it.effect(
     "does not run an outcome check again at once when it ended without a verdict",
     () =>
       Effect.gen(function* () {

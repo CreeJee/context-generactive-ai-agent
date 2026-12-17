@@ -113,6 +113,11 @@ const KanbanEdit = Schema.Union([
     card: CardDraft,
   }),
   Schema.Struct({
+    action: Schema.Literal("insert_prerequisite"),
+    card: CardDraft,
+    cardIds: Schema.Array(CardId).pipe(Schema.check(Schema.isMinLength(1))),
+  }),
+  Schema.Struct({
     action: Schema.Literals(["cancel", "requeue"]),
     cardId: CardId,
   }).pipe(
@@ -186,6 +191,7 @@ const editBoard = {
   description: `Change the kanban board; edit.action picks the change:
 - split: replace a card that is not running with smaller cards. The parts keep its dependencies, and cards that depended on it wait for every part.
 - merge: replace cards that are not running with one card that does all of their work. Cards that depended on any of them depend on the new card.
+- insert_prerequisite: add one card for work that cards stopped with a MissingPrerequisite yield need first. Every card in cardIds must be blocked with a Yielded hold; each comes to depend on the new card, restarts in a fresh agent conversation on a clean worktree from the Goal HEAD (its failure streak kept) and goes to backlog, so it becomes ready once the new card is done. List every card asking for the same work in one call.
 - cancel: take a card off the board. A running attempt is stopped; the card's work stays on its branch.
 - move: move a card between statuses. Moving a running card stops its attempt. Moving a blocked card back to ready after replanning it starts a new failure streak; the next repeated failure goes to a person. A refused move answers the card's status now and the statuses it may move to.
 - requeue: put a blocked card the queue dead-lettered back on the queue. It continues in its worktree.
@@ -302,6 +308,8 @@ const make = Effect.gen(function* () {
             Match.discriminatorsExhaustive("action")({
               split: ({ cardId, parts }) => actions.splitCard(sessionId, cardId, parts, author),
               merge: ({ cardIds, card }) => actions.mergeCards(sessionId, cardIds, card, author),
+              insert_prerequisite: ({ card, cardIds }) =>
+                actions.insertPrerequisite(sessionId, card, cardIds, author),
               cancel: ({ cardId }) => actions.cancelCard(sessionId, cardId, author),
               move: ({ cardId, from, to }) =>
                 actions
@@ -352,7 +360,7 @@ Your part is what the loop cannot decide. Read the board with read_kanban_board,
 - A blocked card with a replan request: split, merge or cancel it, or change its fields with edit_plan, then move it back to ready.
 - A user's change request to a running card: settle_change_request (apply, reassign, or reject with a reason).
 - A changed Goal: apply_goal_change for the cards it holds; they wait for it. A new outcome holds no card: add cards for it.
-- A blocked card with a Yielded hold: its agent stopped it with yield_card. Read the reason and note: MissingPrerequisite needs a card for the missing work, TooLarge needs a split, RuleUnclear needs a decision or a question to the user.
+- A blocked card with a Yielded hold: its agent stopped it with yield_card. Read the reason and note: MissingPrerequisite needs a card for the missing work: give the cards whose notes ask for the same work one insert_prerequisite call listing them all, never one card each. TooLarge needs a split, RuleUnclear needs a decision or a question to the user.
 - A blocked card whose deliveries ran out: requeue once the cause is understood.
 - The user asks the board to target the branch they now have checked out: retarget.
 - A Goal outcome that is unplanned or not_met: add cards that serve it (their outcomes name its id), reading a not_met verdict for what is missing.
@@ -376,7 +384,7 @@ const reasonText = {
   upstream_regressed:
     "Another Goal merged into this Goal's target and a finished card no longer passes: add cards to fix it.",
   card_yielded:
-    "A card agent stopped its card with yield_card: read each yielded card's reason and note on the board. MissingPrerequisite: add one card for the missing work. TooLarge: split the card. RuleUnclear: decide or ask the user.",
+    "A card agent stopped its card with yield_card: read each yielded card's reason and note on the board. MissingPrerequisite: merge the requests that ask for the same work into one insert_prerequisite call listing every such card. TooLarge: split the card. RuleUnclear: decide or ask the user.",
 } as const satisfies { readonly [Reason in KanbanAttentionReason]: string };
 
 /** The automatic follow-up prompt when the loop needs the model. */
