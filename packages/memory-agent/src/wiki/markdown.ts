@@ -1,0 +1,134 @@
+import type {
+  Adr,
+  DomainPage,
+  DomainRule,
+  GlossaryEntry,
+  Provenance,
+  WikiView,
+} from "./contracts.ts";
+
+/**
+ * A pure markdown projection of a wiki view: path → file text. Entries are sorted by key so the
+ * same view always gives the same text, whatever order its arrays came in. Nothing here writes
+ * files or touches git; the engine SQLite tables stay the source of truth.
+ */
+
+const byKey =
+  <A>(key: (a: A) => string) =>
+  (a: A, b: A): number => {
+    const left = key(a);
+    const right = key(b);
+    return left < right ? -1 : left > right ? 1 : 0;
+  };
+
+const sorted = <A>(items: ReadonlyArray<A>, key: (a: A) => string): ReadonlyArray<A> =>
+  [...items].sort(byKey(key));
+
+const overlayMark = (fromOverlay: boolean): ReadonlyArray<string> =>
+  fromOverlay ? ["> Changed by the Goal Overlay.", ""] : [];
+
+const provenanceLine = (provenance: Provenance): string =>
+  `Provenance: ${provenance.source}${provenance.nodeId === undefined ? "" : ` (${provenance.nodeId})`} — "${provenance.quote}"`;
+
+const ruleLines = (rule: DomainRule): ReadonlyArray<string> => [
+  `### ${rule.ruleId}`,
+  "",
+  rule.body,
+  "",
+  provenanceLine(rule.provenance),
+  ...(rule.specAnchor === undefined
+    ? []
+    : [`Spec: ${rule.specAnchor.specKind} ${rule.specAnchor.specRef}`]),
+  "",
+];
+
+const domainPageText = (page: DomainPage, fromOverlay: boolean): string =>
+  [
+    `# ${page.title}`,
+    "",
+    ...overlayMark(fromOverlay),
+    page.summary,
+    "",
+    ...(page.rules.length === 0
+      ? []
+      : ["## Rules", "", ...sorted(page.rules, (rule) => rule.ruleId).flatMap(ruleLines)]),
+  ].join("\n");
+
+const listSection = (title: string, items: ReadonlyArray<string>): ReadonlyArray<string> =>
+  items.length === 0 ? [] : [`## ${title}`, "", ...items.map((item) => `- ${item}`), ""];
+
+const adrStatusText = (adr: Adr): string =>
+  adr.status._tag === "accepted"
+    ? "accepted"
+    : adr.status.supersededBy === undefined
+      ? "superseded"
+      : `superseded by ${adr.status.supersededBy}`;
+
+const adrText = (adr: Adr, fromOverlay: boolean): string =>
+  [
+    `# ${adr.adrId}: ${adr.title}`,
+    "",
+    ...overlayMark(fromOverlay),
+    `Status: ${adrStatusText(adr)}`,
+    "",
+    "## Problem",
+    "",
+    adr.problem,
+    "",
+    "## Decision",
+    "",
+    adr.decision,
+    "",
+    ...listSection(
+      "Rejected alternatives",
+      sorted(adr.rejectedAlternatives, (alt) => alt.alternative).map(
+        (alt) => `${alt.alternative}: ${alt.reason}`,
+      ),
+    ),
+    ...listSection("Invariants", adr.invariants),
+    ...listSection(
+      "Related domains",
+      sorted(adr.relatedDomainSlugs, (slug) => slug),
+    ),
+    ...listSection(
+      "Modules",
+      sorted(adr.modulePaths, (path) => path),
+    ),
+  ].join("\n");
+
+const glossaryLines = (entry: GlossaryEntry, fromOverlay: boolean): ReadonlyArray<string> => [
+  `## ${entry.domainTerm} — \`${entry.codeTerm}\``,
+  "",
+  ...overlayMark(fromOverlay),
+  entry.meaning,
+  "",
+  ...(entry.forbiddenSynonyms.length === 0
+    ? []
+    : [`Forbidden synonyms: ${sorted(entry.forbiddenSynonyms, (s) => s).join(", ")}`]),
+  provenanceLine(entry.provenance),
+  "",
+];
+
+/** Renders a wiki view as markdown files keyed by path, with paths in sorted order. */
+export const renderWikiMarkdown = (view: WikiView): Readonly<Record<string, string>> => {
+  const pages = view.domainPages.map(
+    ({ value, fromOverlay }) =>
+      [`domain/${value.slug}.md`, domainPageText(value, fromOverlay)] as const,
+  );
+  const adrs = view.adrs.map(
+    ({ value, fromOverlay }) => [`adr/${value.adrId}.md`, adrText(value, fromOverlay)] as const,
+  );
+  const glossary = [
+    [
+      "glossary.md",
+      [
+        "# Glossary",
+        "",
+        ...sorted(view.glossary, (entry) => entry.value.domainTerm.toLowerCase()).flatMap(
+          ({ value, fromOverlay }) => glossaryLines(value, fromOverlay),
+        ),
+      ].join("\n"),
+    ] as const,
+  ];
+  return Object.fromEntries(sorted([...pages, ...adrs, ...glossary], ([path]) => path));
+};
