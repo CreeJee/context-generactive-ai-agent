@@ -24,6 +24,7 @@ import {
   type DomainPage,
   type WikiView,
 } from "./contracts.ts";
+import { codeTermKey, overlayConflicts } from "./conflicts.ts";
 
 /**
  * The project wiki over the engine SQLite tables (decisions.md "위키는 엔진 SQLite의 Base와 Goal
@@ -473,6 +474,56 @@ const make = Effect.gen(function* () {
       WHERE goal_instance_id = ${goalInstanceId} AND status IN ('draft', 'approved')`;
   });
 
+  const overlayKeyRows = SqlSchema.findAll({
+    Request: Schema.String,
+    Result: Schema.Struct({
+      goal_instance_id: Schema.String,
+      status: OverlayStatus,
+      promoted_revision: Schema.NullOr(Schema.Int),
+      kind: WikiEntryKind,
+      entry_key: Schema.String,
+      code_term: Schema.NullOr(Schema.String),
+    }),
+    execute: (projectId) => sql`
+      SELECT o.goal_instance_id, o.status, o.promoted_revision, e.kind, e.entry_key,
+        CASE WHEN e.kind = 'glossary_term' AND e.entry IS NOT NULL
+          THEN json_extract(e.entry, '$.codeTerm') END AS code_term
+      FROM wiki_overlays o
+      JOIN wiki_overlay_entries e
+        ON e.project_id = o.project_id AND e.goal_instance_id = o.goal_instance_id
+      WHERE o.project_id = ${projectId} AND o.status IN ('draft', 'approved', 'promoted')`,
+  });
+
+  /**
+   * The keys the Goal's active Overlay changes that another active Overlay of the project also
+   * changes, or that Base changed after the Overlay opened, in a fixed order. No active Overlay
+   * gives none.
+   */
+  const detectOverlayConflicts = Effect.fn("Wiki.detectOverlayConflicts")(function* (
+    goalInstanceId: string,
+  ) {
+    const overlay = Option.filter(yield* overlayOf(null, goalInstanceId), ({ status }) =>
+      isOverlayActive(status),
+    );
+    if (Option.isNone(overlay)) return [];
+    const rows = yield* overlayKeyRows(overlay.value.projectId);
+    const keys = rows.flatMap((row) => {
+      const key = {
+        goalInstanceId: row.goal_instance_id,
+        status: row.status,
+        promotedRevision: row.promoted_revision,
+        kind: row.kind,
+      };
+      const own = { ...key, key: row.entry_key };
+      return row.code_term === null ? [own] : [own, { ...key, key: codeTermKey(row.code_term) }];
+    });
+    return overlayConflicts({
+      goalInstanceId,
+      baseRevisionAtOpen: overlay.value.baseRevisionAtOpen,
+      keys,
+    });
+  });
+
   return {
     openOverlay,
     activeOverlay,
@@ -483,6 +534,7 @@ const make = Effect.gen(function* () {
     readView,
     promoteOverlay,
     discardOverlay,
+    detectOverlayConflicts,
   };
 });
 
