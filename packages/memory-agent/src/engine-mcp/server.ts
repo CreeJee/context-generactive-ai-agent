@@ -8,6 +8,7 @@ import {
   originValidationResponse,
 } from "@modelcontextprotocol/server";
 import { Array as Arr, Cause, Effect, FileSystem, Option, Schema, Struct } from "effect";
+import { SqlClient, SqlSchema } from "effect/sql";
 import type { AppApi, AppRequestFailed, ProjectSummary, RunSummary } from "../acp/app-api.ts";
 import { StorageRoot } from "../config/storage-root.ts";
 import {
@@ -28,10 +29,15 @@ import { optionalProperty } from "../optional-property.ts";
 import { projectOfFolder } from "../projects/folder-project.ts";
 import { path } from "../runtime/synchronous-path.ts";
 import { findMemoryUse, readEvidence, traceEvidence } from "../tools/memory.ts";
+import type { WikiView } from "../wiki/contracts.ts";
+import { Wiki } from "../wiki/wiki.ts";
 import { engineMcpToken, mcpTokenFile } from "./token.ts";
 
 /** The services the memory tools read with: the search, and what reading and tracing a node use. */
 type MemoryReads = MemorySearch | Nodes | Graph | Interpretations;
+
+/** What the wiki tools read with: the wiki, and the store that names a conversation's Goal. */
+type WikiReads = Wiki | SqlClient.SqlClient;
 
 /**
  * The engine's MCP endpoint: Goals, their boards and stored memory as tools for other agents (a
@@ -66,6 +72,32 @@ const FindMemoryInput = Schema.Struct({
     }),
   ),
 });
+const WikiConversation = Schema.optionalKey(
+  Conversation.annotate({
+    description:
+      "An engine conversation of the folder's project, as list_goals names it: its Goal's Overlay is shown on top of Base. Without it, or for a conversation of another project or without a Goal, Base alone.",
+  }),
+);
+const ListWikiInput = Schema.Struct({ folder: Folder, conversation: WikiConversation });
+const ReadWikiPageInput = Schema.Struct({
+  folder: Folder,
+  kind: Schema.Literals(["domain", "adr"]).annotate({
+    description: "domain for a domain page (with its rules), adr for an ADR.",
+  }),
+  slug: Schema.String.check(Schema.isMinLength(1)).annotate({
+    description: "The domain page's slug, or the ADR's adrId.",
+  }),
+  conversation: WikiConversation,
+});
+const ReadGlossaryInput = Schema.Struct({
+  folder: Folder,
+  query: Schema.optionalKey(
+    Schema.String.annotate({
+      description: "Part of a domainTerm or codeTerm, case aside; every entry when left out.",
+    }),
+  ),
+  conversation: WikiConversation,
+});
 const ReadEvidenceInput = Schema.Struct({ ...readEvidence.parameters.fields, folder: Folder });
 const TraceEvidenceInput = Schema.Struct({ ...traceEvidence.parameters.fields, folder: Folder });
 
@@ -82,6 +114,13 @@ const findMemorySchema = Schema.toStandardJSONSchemaV1(Schema.toStandardSchemaV1
 const readEvidenceSchema = Schema.toStandardJSONSchemaV1(
   Schema.toStandardSchemaV1(ReadEvidenceInput),
 );
+const listWikiSchema = Schema.toStandardJSONSchemaV1(Schema.toStandardSchemaV1(ListWikiInput));
+const readWikiPageSchema = Schema.toStandardJSONSchemaV1(
+  Schema.toStandardSchemaV1(ReadWikiPageInput),
+);
+const readGlossarySchema = Schema.toStandardJSONSchemaV1(
+  Schema.toStandardSchemaV1(ReadGlossaryInput),
+);
 const traceEvidenceSchema = Schema.toStandardJSONSchemaV1(
   Schema.toStandardSchemaV1(TraceEvidenceInput),
 );
@@ -89,7 +128,8 @@ const traceEvidenceSchema = Schema.toStandardJSONSchemaV1(
 const instructions = `Tools of the context-agent engine on this computer: its Goals, their kanban boards, and its stored memory.
 A Goal belongs to one engine conversation. Its Plan is a board of cards; when the Plan is approved the board runs as kanban and card agents work the cards in their own git worktrees.
 Start with list_goals (pass your working folder), read one board with read_goal_board, make one change at a time with change_goal_board (a card, the Plan, or the board as a whole), and answer a decision the board waits for with answer_goal_decision. A change acts at once, as a person's change on the board does; the engine refuses what a card's state does not allow and answers with a reason code.
-Look up what the engine remembers of the project with find_memory, read a match's whole original with read_evidence (a long one in pages; matchedSpan.start is the offset of the matching part), and follow it back to the user turn it answered, with the corrections made since, with trace_evidence.`;
+Look up what the engine remembers of the project with find_memory, read a match's whole original with read_evidence (a long one in pages; matchedSpan.start is the offset of the matching part), and follow it back to the user turn it answered, with the corrections made since, with trace_evidence.
+Read the project's wiki (domain pages and rules, ADRs, glossary) with list_wiki, read_wiki_page and read_glossary; pass a conversation to see its Goal's Overlay on top of Base.`;
 
 const jsonText = Schema.fromJsonString(Schema.Unknown);
 
@@ -195,7 +235,7 @@ const unauthorized = () =>
 export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: EngineMcpApi) {
   const storage = yield* StorageRoot;
   const token = yield* engineMcpToken(storage.path);
-  const context = yield* Effect.context<MemoryReads | FileSystem.FileSystem>();
+  const context = yield* Effect.context<MemoryReads | WikiReads | FileSystem.FileSystem>();
   const release = yield* api.version.pipe(
     Effect.map(({ release }) => release),
     Effect.orElseSucceed(() => "0.0.0"),
@@ -381,13 +421,125 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     );
   });
 
+  /** The conversation's Goal instance when it has a Goal and is of the project; else none. */
+  const goalInstanceOf = Effect.fn("EngineMcp.goalInstanceOf")(function* (
+    projectId: string,
+    conversation: string,
+  ) {
+    const state = yield* api.sessionState(conversation).pipe(Effect.option);
+    if (Option.isNone(state) || goalOf(state.value) === null) return null;
+    const sql = yield* SqlClient.SqlClient;
+    const identity = SqlSchema.findOneOption({
+      Request: Schema.Struct({ projectId: Schema.String, conversation: Schema.String }),
+      Result: Schema.Struct({ goal_instance_id: Schema.String }),
+      execute: (input) => sql`SELECT g.goal_instance_id FROM workflow_goal_identities g
+        JOIN sessions s ON s.id = g.session_id
+        WHERE g.session_id = ${input.conversation} AND s.project_id = ${input.projectId}`,
+    });
+    const found = yield* identity({ projectId, conversation }).pipe(
+      Effect.orElseSucceed(() => Option.none()),
+    );
+    return Option.getOrNull(Option.map(found, (row) => row.goal_instance_id));
+  });
+
+  /**
+   * The wiki's effective view for the folder's project: Base, with the Goal Overlay of
+   * `conversation` when that conversation has a Goal and belongs to the same project.
+   */
+  const wikiRead = (
+    folder: string,
+    conversation: string | undefined,
+    read: (view: WikiView) => Effect.Effect<CallToolResult>,
+  ) =>
+    Effect.gen(function* () {
+      const project = yield* projectAt(yield* api.projects, folder);
+      if (Option.isNone(project)) return yield* refused({ error: "project_not_found", folder });
+      const projectId = project.value.id;
+      const goalInstanceId =
+        conversation === undefined ? null : yield* goalInstanceOf(projectId, conversation);
+      const wiki = yield* Wiki;
+      return yield* wiki.readView(projectId, goalInstanceId).pipe(
+        Effect.flatMap(read),
+        Effect.catch(() => refused({ error: "wiki_read_failed" })),
+      );
+    });
+
+  const listWiki = Effect.fn("EngineMcp.listWiki")(function* ({
+    folder,
+    conversation,
+  }: typeof ListWikiInput.Type) {
+    return yield* wikiRead(folder, conversation, (view) =>
+      answered({
+        baseRevision: view.baseRevision,
+        goalInstanceId: view.goalInstanceId,
+        domainPages: view.domainPages.map(({ value, fromOverlay }) => ({
+          slug: value.slug,
+          title: value.title,
+          rules: value.rules.length,
+          fromOverlay,
+        })),
+        adrs: view.adrs.map(({ value, fromOverlay }) => ({
+          adrId: value.adrId,
+          title: value.title,
+          status: value.status._tag,
+          fromOverlay,
+        })),
+        glossary: view.glossary.length,
+      }),
+    );
+  });
+
+  const readWikiPage = Effect.fn("EngineMcp.readWikiPage")(function* ({
+    folder,
+    kind,
+    slug,
+    conversation,
+  }: typeof ReadWikiPageInput.Type) {
+    return yield* wikiRead(folder, conversation, (view) => {
+      const shown = <A>(found: Option.Option<{ value: A; fromOverlay: boolean }>) =>
+        Option.match(found, {
+          onNone: () => refused({ error: "not_found", kind, slug }),
+          onSome: ({ value, fromOverlay }) =>
+            answered({ kind, baseRevision: view.baseRevision, fromOverlay, page: value }),
+        });
+      return kind === "domain"
+        ? shown(Arr.findFirst(view.domainPages, ({ value }) => value.slug === slug))
+        : shown(Arr.findFirst(view.adrs, ({ value }) => value.adrId === slug));
+    });
+  });
+
+  const readGlossary = Effect.fn("EngineMcp.readGlossary")(function* ({
+    folder,
+    query,
+    conversation,
+  }: typeof ReadGlossaryInput.Type) {
+    const needle = (query ?? "").trim().toLowerCase();
+    return yield* wikiRead(folder, conversation, (view) =>
+      answered({
+        baseRevision: view.baseRevision,
+        goalInstanceId: view.goalInstanceId,
+        entries: view.glossary
+          .filter(
+            ({ value }) =>
+              value.domainTerm.toLowerCase().includes(needle) ||
+              value.codeTerm.toLowerCase().includes(needle),
+          )
+          .map(({ value, fromOverlay }) => ({ ...value, fromOverlay })),
+      }),
+    );
+  });
+
   /**
    * Runs a tool in the app's services. The app's refusal (or an app that did not answer) is the
    * tool's answer with its code; a failure the tool did not expect is logged and answered without
    * its details.
    */
   const run = (
-    tool: Effect.Effect<CallToolResult, AppRequestFailed, MemoryReads | FileSystem.FileSystem>,
+    tool: Effect.Effect<
+      CallToolResult,
+      AppRequestFailed,
+      MemoryReads | WikiReads | FileSystem.FileSystem
+    >,
   ) =>
     Effect.runPromiseWith(context)(
       tool.pipe(
@@ -492,6 +644,36 @@ Answer only what the user decided. Answers the decision, the card before and aft
         annotations: { readOnlyHint: true, openWorldHint: false },
       },
       (input) => run(traceMemoryEvidence(input)),
+    );
+    server.registerTool(
+      "list_wiki",
+      {
+        description:
+          "List the wiki of the engine project a folder belongs to: its base revision, the domain pages (slug, title, how many rules), the ADRs (adrId, title, status) and how many glossary entries it has. Read-only; only that project's wiki. With `conversation`, the view of that conversation's Goal: Base with the Goal's Overlay, `fromOverlay` marking what the Overlay changed; without it, or for a conversation of another project or without a Goal, Base alone. Answers `{ error: project_not_found }` when the folder is in no project. Read one page with read_wiki_page.",
+        inputSchema: listWikiSchema,
+        annotations: { readOnlyHint: true, openWorldHint: false },
+      },
+      (input) => run(listWiki(input)),
+    );
+    server.registerTool(
+      "read_wiki_page",
+      {
+        description:
+          "Read one wiki page of the folder's project: `kind` domain with the page's `slug` (its body and rules), or `kind` adr with the ADR's adrId as `slug`. Read-only. `conversation` shows its Goal's Overlay on top of Base as list_wiki does; `fromOverlay` marks a page the Overlay changed. Answers `{ error }`: project_not_found, not_found.",
+        inputSchema: readWikiPageSchema,
+        annotations: { readOnlyHint: true, openWorldHint: false },
+      },
+      (input) => run(readWikiPage(input)),
+    );
+    server.registerTool(
+      "read_glossary",
+      {
+        description:
+          "Read the folder's project glossary: each Korean domainTerm with its English codeTerm, meaning, forbiddenSynonyms and provenance. `query` keeps the entries whose domainTerm or codeTerm contains it, case aside. Read-only. `conversation` shows its Goal's Overlay on top of Base as list_wiki does; `fromOverlay` marks an entry the Overlay changed. Answers `{ error: project_not_found }` when the folder is in no project.",
+        inputSchema: readGlossarySchema,
+        annotations: { readOnlyHint: true, openWorldHint: false },
+      },
+      (input) => run(readGlossary(input)),
     );
     return server;
   };

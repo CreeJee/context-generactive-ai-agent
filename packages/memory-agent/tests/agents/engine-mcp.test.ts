@@ -200,6 +200,9 @@ testAgent()("engine MCP endpoint", (it) => {
         "find_memory",
         "read_evidence",
         "trace_evidence",
+        "list_wiki",
+        "read_wiki_page",
+        "read_glossary",
       ]);
       // Clients read the arguments as an object of JSON Schema; the change is one of its shapes.
       const change = tools.find((tool) => tool.name === "change_goal_board")?.inputSchema;
@@ -230,6 +233,9 @@ testAgent()("engine MCP endpoint", (it) => {
       expect(
         (yield* called(client, "list_goals", { folder: "/nowhere/registered" })).value,
       ).toEqual({ error: "project_not_found", folder: "/nowhere/registered" });
+      expect((yield* called(client, "list_wiki", { folder: "/nowhere/registered" })).value).toEqual(
+        { error: "project_not_found", folder: "/nowhere/registered" },
+      );
 
       const read = yield* called(client, "read_goal_board", { conversation: sessionId });
       expect(read.value).toMatchObject({

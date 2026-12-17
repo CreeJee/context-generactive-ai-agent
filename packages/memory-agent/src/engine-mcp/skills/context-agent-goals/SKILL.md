@@ -1,13 +1,13 @@
 ---
 name: context-agent-goals
-description: Read and change the Goal boards of the context-agent engine on this computer, answer the decisions they wait for, and search what it remembers of a project, through its MCP server `context-agent`. Use when the user asks about a context-agent Goal, Plan, board, card or decision; asks to add, edit, move, hold, release, requeue, approve, cancel or transfer a card; to close a Plan, start, restart or retarget a board, make one Goal wait for another or reorder the project's Goals; or asks what the engine remembers of this project.
+description: Read and change the Goal boards of the context-agent engine on this computer, answer the decisions they wait for, and search what it remembers of a project, through its MCP server `context-agent`. Use when the user asks about a context-agent Goal, Plan, board, card or decision; asks to add, edit, move, hold, release, requeue, approve, cancel or transfer a card; to close a Plan, start, restart or retarget a board, make one Goal wait for another or reorder the project's Goals; asks what the engine remembers of this project; or asks about the project wiki, its domain pages, ADRs or glossary terms.
 ---
 
 # context-agent Goals
 
 The context-agent engine runs long pieces of work as **Goals**. A Goal belongs to one engine conversation. Its **Plan** is a board of **cards**; once the user approves the Plan, the board runs as kanban and card agents work the cards in their own git worktrees. When the board cannot go on by itself (a card failed every attempt, work conflicts, a protected branch) it waits for a person's **decision**. The engine also keeps a memory of each project.
 
-The engine's MCP server `context-agent` gives seven tools. They hold no logic of their own: the engine decides where a card goes and refuses what a card's state does not allow. Every change acts at once, as the user's own change on the engine's board does.
+The engine's MCP server `context-agent` gives ten tools. They hold no logic of their own: the engine decides where a card goes and refuses what a card's state does not allow. Every change acts at once, as the user's own change on the engine's board does.
 
 ## Tools
 
@@ -24,6 +24,10 @@ The engine's MCP server `context-agent` gives seven tools. They hold no logic of
 5. `find_memory({ query, folder, limit? })` — searches the project's stored memory. Read-only. Each match has a node `id`, a cut snippet, `matchedSpan` and where it came from.
 6. `read_evidence({ id, folder, offset? })` — reads a node's whole original, a page at a time (`nextOffset`), with its provenance and the corrections recorded on it. Pass a match's `matchedSpan.start` as `offset` to start at the matching part.
 7. `trace_evidence({ id, folder })` — follows a node back to its cause (tool result → tool call → assistant message → the user turn it answered), and lists later corrections, retractions and unconfirmed challenges.
+8. `list_wiki({ folder, conversation? })` — the project's wiki: domain pages, ADRs and the glossary size. Use it before designing or naming things to see the project's agreed domain and decisions.
+9. `read_wiki_page({ folder, kind: "domain" | "adr", slug, conversation? })` — one domain page with its rules, or one ADR (its adrId as `slug`).
+10. `read_glossary({ folder, query?, conversation? })` — Korean domain terms with their English code terms and forbidden synonyms; `query` matches part of either term, case aside. Use the codeTerm when naming code.
+    The wiki tools are read-only. Pass `conversation` to see that Goal's Overlay on top of Base (`fromOverlay` marks what it changed); without it you see Base.
 
 ## How to work
 
