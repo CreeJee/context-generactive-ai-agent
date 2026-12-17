@@ -117,6 +117,20 @@ const decisionView = (decision: ShownDecision) => ({
   choices: decision.choices,
 });
 
+type PendingApproval = AppApi["approvals"] extends (
+  sessionId: string,
+) => Effect.Effect<ReadonlyArray<infer Approval>, AppRequestFailed>
+  ? Approval
+  : never;
+
+/** A call waiting for approval as the model reads it: who asks under `requester.kind`, no `_tag`. */
+const approvalView = (approval: PendingApproval) => ({
+  id: approval.id,
+  requester: { kind: approval.requester._tag, ...Struct.omit(approval.requester, ["_tag"]) },
+  toolName: approval.toolName,
+  argumentsJson: approval.argumentsJson,
+});
+
 const boardView = (board: GoalBoard) => ({
   plan: board.plan,
   kanbanActive: board.kanbanActive,
@@ -260,7 +274,12 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
       [api.sessionState(conversation), board.read(conversation), api.approvals(conversation)],
       { concurrency: 3 },
     );
-    return yield* answered({ conversation, goal: goalOf(state), ...boardView(shown), approvals });
+    return yield* answered({
+      conversation,
+      goal: goalOf(state),
+      ...boardView(shown),
+      approvals: approvals.map(approvalView),
+    });
   });
 
   const changeBoard = Effect.fn("EngineMcp.changeBoard")(function* ({
@@ -398,7 +417,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
       "read_goal_board",
       {
         description:
-          "Read one conversation's Goal and its board: the Plan's version and status, whether it runs as kanban, its cards in order, and the decisions it waits on a person for. Each card has `number` (its place from 1), `id`, `title`, `description`, `status` (its column), `dependsOn` (card ids), `acceptanceCriteria`, optional `boundaries`, `risk`, `requiredEvidence` and `humanDecision`, `held` (kept in backlog until released) and `awaitingApproval` (added by the Goal's planner while the board runs; it waits for approval). `running` (null unless the board runs as kanban) says whether its loop stopped (`loopStopped`), whether the Goal is paused, which outcomes ended without a verdict (`uncheckedOutcomes`), its `targetBranch`, and the project's other kanban Goals (`otherGoals`, each with `waitedFor`). Each decision has `request`, `card` (null for the whole Goal), `kind`, `facts`, `factsChanged` and the `choices` it takes. `approvals` lists the conversation's tool calls waiting for the user's approval (`id`, `requester`, `toolName`, `argumentsJson`).",
+          "Read one conversation's Goal and its board: the Plan's version and status, whether it runs as kanban, its cards in order, and the decisions it waits on a person for. Each card has `number` (its place from 1), `id`, `title`, `description`, `status` (its column), `dependsOn` (card ids), `acceptanceCriteria`, optional `boundaries`, `risk`, `requiredEvidence` and `humanDecision`, `held` (kept in backlog until released) and `awaitingApproval` (added by the Goal's planner while the board runs; it waits for approval). `running` (null unless the board runs as kanban) says whether its loop stopped (`loopStopped`), whether the Goal is paused, which outcomes ended without a verdict (`uncheckedOutcomes`), its `targetBranch`, and the project's other kanban Goals (`otherGoals`, each with `waitedFor`). Each decision has `request`, `card` (null for the whole Goal), `kind`, `facts`, `factsChanged` and the `choices` it takes. `approvals` lists the conversation's tool calls waiting for the user's approval (`id`, `requester`, `toolName`, `argumentsJson`): `requester` is `{ kind: \"subagent\", subagentId, name }` (name may be null) or `{ kind: \"external_agent\", agent }`.",
         inputSchema: readBoardSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
       },

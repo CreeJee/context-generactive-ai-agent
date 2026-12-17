@@ -1,7 +1,7 @@
 import { type Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
-import { Effect, FileSystem, Schema } from "effect";
+import { Effect, FileSystem, Option, Schema } from "effect";
 import { expect } from "vite-plus/test";
-import { createAppApi } from "../../src/acp/app-api.ts";
+import { type AppApi, createAppApi } from "../../src/acp/app-api.ts";
 import { makeEngineMcpHandler } from "../../src/engine-mcp/server.ts";
 import type { JsonValue } from "../../src/json.ts";
 import { DecisionKind, DecisionOccasion, HumanDecisions } from "../../src/kanban/human-decision.ts";
@@ -27,12 +27,23 @@ import { appFetch } from "./app-fetch.ts";
 const url = "http://127.0.0.1:5173/mcp";
 
 /** The endpoint over the open agent, and the token as a client reads it from the storage folder. */
-const endpoint = Effect.gen(function* () {
+const endpointWith = Effect.fnUntraced(function* (
+  approvals: Option.Option<ReturnType<AppApi["approvals"]>>,
+) {
   const fetcher = yield* appFetch;
-  const made = yield* current(makeEngineMcpHandler(createAppApi("http://app.test", fetcher)));
+  const api = createAppApi("http://app.test", fetcher);
+  const made = yield* current(
+    makeEngineMcpHandler(
+      Option.match(approvals, {
+        onNone: () => api,
+        onSome: (pending) => ({ ...api, approvals: () => pending }),
+      }),
+    ),
+  );
   const token = (yield* (yield* FileSystem.FileSystem).readFileString(made.tokenFile)).trim();
   return { ...made, token };
 });
+const endpoint = endpointWith(Option.none());
 
 /** A request as a server receives it: the client's headers and the Host it dialled. */
 const received = (input: string | URL, init: RequestInit | undefined, host: string) => {
@@ -167,7 +178,18 @@ testAgent()("engine MCP endpoint", (it) => {
           });
         }),
       );
-      const { handle, token } = yield* endpoint;
+      const { handle, token } = yield* endpointWith(
+        Option.some(
+          Effect.succeed([
+            {
+              id: "approval-1",
+              requester: { _tag: "subagent" as const, subagentId: "sub-1", name: "helper" },
+              toolName: "write_file",
+              argumentsJson: '{"path":"a.ts"}',
+            },
+          ]),
+        ),
+      );
       const client = yield* connected(handle, token);
       const { tools } = yield* sdk(() => client.listTools());
       expect(tools.map((tool) => tool.name)).toEqual([
@@ -219,7 +241,16 @@ testAgent()("engine MCP endpoint", (it) => {
           { number: 1, id: "a", title: "Card a", held: false, awaitingApproval: false },
           { number: 2, id: "b", title: "Card b" },
         ],
+        approvals: [
+          {
+            id: "approval-1",
+            requester: { kind: "subagent", subagentId: "sub-1", name: "helper" },
+            toolName: "write_file",
+            argumentsJson: '{"path":"a.ts"}',
+          },
+        ],
       });
+      expect(yield* encodeJson(read.value)).not.toContain('"_tag"');
 
       const added = yield* called(client, "change_goal_board", {
         conversation: sessionId,
