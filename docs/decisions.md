@@ -7388,3 +7388,16 @@
 - **CLI `attachOwners` 연결 및 지연 핸들 해제**: `readOnlyVectorIndex`가 `VectorIndex.load` 뒤 `index.attachOwners(session)`을 빠뜨려 CLI 벡터 히트가 `[]`가 되던 문제를 고치고, `VectorIndex`·`LexicalIndex`·`MemoryReadSession`을 첫 `backend.read`에서 지연 개방하며 `Layer` `Scope` 종료 시 `.close()`(`SearchControl`은 `Effect.acquireUseRelease`)로 해제하도록 바꿨다. 읽기 전용 CLI 임베더는 `allowDownloads: false`로 네트워크 다운로드·디스크 쓰기를 막는다.
 - **그래프·유지보수(`memoryGraphRepairVersion = 5`)·메모 tombstone 정리**: `Graph.traverse` 상태를 `(nodeId, climbedTool)`로 분리해 직접 시드의 외향 확장을 보존하고 `touches`/`cites` 뒤 1:1 `returns(out)`을 허용했다. `MemoryGraphMaintenance.run`은 수리 배치 완료 뒤 `indexer.lexicalAll()`까지 드레인하며, 삭제된 진행 메모 tombstone(`memo = 'removed'`)도 `removed_memo`로 억제하고 `suppressedMemoryToolSql`은 대소문자 일치 `GLOB`을 쓴다.
 - **검색 순위·창 선택·ONNX 워커 누수 방지**: `orderedVisits`는 시드당 최대 2개의 그래프 확장 도구 방문을 `0.85` 감쇠로 본 순위에 참여시키고, `locateMatchWindow`는 단일 `RegExp` 스캔으로 앞 300자 밖의 가장 변별력 높은 질의어를 골라 `spans`에 캐시하며, `effectiveRerankScore`는 `NaN` 격리와 도구 출력 마진 페널티(`1.0`)를 둔다. ONNX 워커는 `Load()`와 종료 finalizer에서도 `worker.ref()`를 유지하며 `from_pretrained` 취소 시에도 `dispose()`가 누락되지 않게 보호했다.
+
+## 카드 에이전트의 `yield_card` 중단은 실패가 아니다 (2026-12-17)
+
+카드 에이전트가 스스로 끝내지 말아야 할 카드(범위 밖 선행 작업이 필요함, 카드가 너무 큼, 규칙이 불분명함)를 실패 사다리에 올리지 않고 멈출 수 있게 `yield_card` 도구를 두었다.
+
+- **닫힌 사유**: 사유는 `CardYieldReason`(JsonTaggedUnion: `MissingPrerequisite` | `TooLarge` | `RuleUnclear`)이다. 모델이 쓴 문장은 `note`에만 두고 그 값으로 분기하지 않는다("칸반 실패 사유는 닫힌 태그로"와 같은 원칙).
+- **벌점 없음**: `yield_card`는 그 단계가 끝난 뒤 run을 정상으로 끝내 `CardAgentOutcome.Yielded`를 준다. `CardVerifier`는 돌지 않고 `failureStreak`는 그대로이며 실행 슬롯은 바로 풀린다. 카드는 새 상태 없이 `blocked`에 `CardHoldReason.Yielded`로 두고, 시도 결과 `CardAttemptOutcome`도 Yielded로 저장해 재시작 뒤 실패로 읽지 않는다.
+- **계획자 라운드**: Yielded hold는 `"card_yielded"` 이유로 계획자를 깨운다. 기존 `planner_rounds` 한도 안에서 센다.
+- **선행 카드 병합**: 같은 요청인지는 계획자가 note를 보고 정한다. `insert_prerequisite`는 선행 카드 한 장을 넣고 그 id를 여러 yield 카드의 `dependsOn`에 넣는다.
+- **재개 경로**: `restatus`는 backlog/ready만 옮기고 blocked 카드를 깨우지 않으므로, 재개는 hold를 지우고 blocked → backlog로 옮기며 generation + 1, `failureStreak`는 그대로 둔다. 선행 카드가 끝나면 스스로 ready가 된다.
+- **깨끗한 재시작**: worktree 모드는 `WorktreeDisposition.Restarted`로 커밋하지 않은 변경을 snapshot commit으로 `refs/kanban/snapshots/<goalInstanceId>/<cardId>/g<generation>`(refs/heads 밖)에 남기고 worktree와 카드 브랜치를 지워, 다음 lease가 최신 Goal HEAD에서 시작한다. sequential 모드는 파일을 그대로 두고 stash·reset·revert를 하지 않으며 generation만 올려 새 대화를 시작한다.
+- **분할 한도**: `TooLarge`는 기존 `replaceCards` 분할을 쓴다. `PlanStep.splitDepth`(없으면 0, 분할된 카드는 부모 + 1)가 2를 넘는 분할은 `KanbanActionRefused` `"split_too_deep"`로 거절한다. 카드별 yield 횟수 한도는 따로 두지 않는다.
+- **범위 밖**: `RuleUnclear` 질문을 이해관계자에게 넘기는 질문 묶음 형식과 그 답을 되돌리는 UI·흐름은 이후 Goal에서 다룬다. 이번에는 hold 사유를 기록하고 계획자를 깨우는 데까지만 한다.
