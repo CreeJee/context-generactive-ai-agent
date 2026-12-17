@@ -824,7 +824,11 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
         checkIds("settle", [card.goalInstanceId, card.cardId]),
         WorktreeSettlement.Retained(),
       );
-      const remove = (keepBranch: boolean) =>
+      /**
+       * `snapshotRef` names a ref outside refs/heads that keeps the card branch's last commit
+       * before the branch goes, for a restart whose next lease starts again at the Goal HEAD.
+       */
+      const remove = (keepBranch: boolean, snapshotRef: Option.Option<string> = Option.none()) =>
         serially(
           cardKey(card),
           Effect.gen(function* (): Effect.fn.Return<WorktreeSettlement, CardWorktreeFailed> {
@@ -841,14 +845,14 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
                   const snapshot = yield* commitIn(
                     "settle",
                     worktree,
-                    keepBranch
-                      ? `Cancelled card ${card.cardId} (snapshot)`
+                    keepBranch || Option.isSome(snapshotRef)
+                      ? `Stopped card ${card.cardId} (snapshot)`
                       : `Changes card ${card.cardId} left uncommitted (snapshot)`,
                   );
                   yield* discard("settle", worktree.repository, worktree.path).pipe(
                     Effect.uninterruptible,
                   );
-                  return keepBranch || Option.isSome(snapshot);
+                  return keepBranch || (Option.isSome(snapshot) && Option.isNone(snapshotRef));
                 }),
               ),
               Match.when("stale", () =>
@@ -857,16 +861,24 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
               Match.when("absent", () => Effect.succeed(keepBranch)),
               Match.exhaustive,
             );
+            const head = yield* revision(
+              "settle",
+              worktree.repository,
+              `refs/heads/${worktree.branch}`,
+            );
+            yield* Option.match(
+              Option.zipWith(snapshotRef, head, (ref, commit) => ({ ref, commit })),
+              {
+                onNone: () => Effect.void,
+                onSome: ({ ref, commit }) =>
+                  expect("settle", worktree.repository, ["update-ref", ref, commit]),
+              },
+            );
             yield* Effect.when(
               expect("settle", worktree.repository, ["branch", "-D", worktree.branch]).pipe(
                 Effect.uninterruptible,
               ),
-              branchKept
-                ? Effect.succeed(false)
-                : Effect.map(
-                    revision("settle", worktree.repository, `refs/heads/${worktree.branch}`),
-                    Option.isSome,
-                  ),
+              Effect.succeed(!branchKept && Option.isSome(head)),
             );
             return WorktreeSettlement.Removed({ branchKept });
           }),
@@ -876,6 +888,13 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
         HumanDecision: () => retained,
         Done: () => remove(false),
         Cancelled: () => remove(true),
+        Restarted: ({ generation }) =>
+          remove(
+            false,
+            Option.some(
+              `refs/kanban/snapshots/${card.goalInstanceId}/${card.cardId}/g${generation}`,
+            ),
+          ),
       });
     }),
 

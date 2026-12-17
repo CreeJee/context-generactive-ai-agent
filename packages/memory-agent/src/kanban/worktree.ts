@@ -48,13 +48,17 @@ export interface CardWorktree {
  * branch, so the worktree and card branch go; changes the card left uncommitted are committed to
  * the card branch as a snapshot first, and the branch then stays. `Cancelled` work is committed to
  * the card branch as a snapshot before the worktree goes, so it stays recoverable. `Blocked` and
- * `HumanDecision` keep the worktree for the next attempt or for the person deciding.
+ * `HumanDecision` keep the worktree for the next attempt or for the person deciding. `Restarted`
+ * commits leftover changes as a snapshot, keeps that commit under
+ * `refs/kanban/snapshots/<goal>/<card>/g<generation>`, and removes the worktree and card branch so
+ * the next lease starts at the Goal HEAD. In the project itself nothing is touched.
  */
 export type WorktreeDisposition = Data.TaggedEnum<{
   Done: {};
   Cancelled: {};
   Blocked: {};
   HumanDecision: {};
+  Restarted: { readonly generation: number };
 }>;
 export const WorktreeDisposition = Data.taggedEnum<WorktreeDisposition>();
 

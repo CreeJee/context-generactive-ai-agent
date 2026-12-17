@@ -176,6 +176,36 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
       ),
   );
 
+  it.effect("restarts a card at the Goal HEAD, keeping its old work under a snapshot ref", () =>
+    run(({ fs, path, project }) =>
+      Effect.gen(function* () {
+        const worktrees = yield* CardWorktrees;
+        yield* worktrees.prepareGoal({ projectRoot: project, goalInstanceId: "g9" });
+        const card = { projectRoot: project, goalInstanceId: "g9", cardId: "c1" };
+        const first = yield* Effect.scoped(worktrees.lease(card));
+        yield* fs.writeFileString(path.join(first.toolRoot, "half.txt"), "half\n");
+        // Another card lands on the Goal meanwhile.
+        const prerequisite = { ...card, cardId: "pre" };
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const worktree = yield* worktrees.lease(prerequisite);
+            yield* fs.writeFileString(path.join(worktree.toolRoot, "pre.txt"), "pre\n");
+            yield* worktrees.commitWork(prerequisite, "prerequisite");
+          }),
+        );
+        yield* worktrees.squashIntoGoal(prerequisite, "prerequisite");
+        const goalHead = yield* git(project, "rev-parse", "ctx/goal/g9");
+
+        yield* worktrees.settle(card, WorktreeDisposition.Restarted({ generation: 1 }));
+        const again = yield* Effect.scoped(worktrees.lease(card));
+        expect(yield* git(again.toolRoot, "rev-parse", "HEAD")).toBe(goalHead);
+        expect(yield* fs.exists(path.join(again.toolRoot, "pre.txt"))).toBe(true);
+        expect(yield* fs.exists(path.join(again.toolRoot, "half.txt"))).toBe(false);
+        expect(yield* git(project, "show", "refs/kanban/snapshots/g9/c1/g1:half.txt")).toBe("half");
+      }),
+    ),
+  );
+
   it.effect(
     "squashes cards into the Goal one at a time, merging an advanced Goal first and stopping on conflicts",
     () =>
