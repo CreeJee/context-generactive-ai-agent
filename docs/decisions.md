@@ -7401,3 +7401,12 @@
 - **깨끗한 재시작**: worktree 모드는 `WorktreeDisposition.Restarted`로 커밋하지 않은 변경을 snapshot commit으로 `refs/kanban/snapshots/<goalInstanceId>/<cardId>/g<generation>`(refs/heads 밖)에 남기고 worktree와 카드 브랜치를 지워, 다음 lease가 최신 Goal HEAD에서 시작한다. sequential 모드는 파일을 그대로 두고 stash·reset·revert를 하지 않으며 generation만 올려 새 대화를 시작한다.
 - **분할 한도**: `TooLarge`는 기존 `replaceCards` 분할을 쓴다. `PlanStep.splitDepth`(없으면 0, 분할된 카드는 부모 + 1)가 2를 넘는 분할은 `KanbanActionRefused` `"split_too_deep"`로 거절한다. 카드별 yield 횟수 한도는 따로 두지 않는다.
 - **범위 밖**: `RuleUnclear` 질문을 이해관계자에게 넘기는 질문 묶음 형식과 그 답을 되돌리는 UI·흐름은 이후 Goal에서 다룬다. 이번에는 hold 사유를 기록하고 계획자를 깨우는 데까지만 한다.
+
+## 위키는 엔진 SQLite의 Base와 Goal Overlay에 둔다 (2026-12-18)
+
+프로젝트 위키(domain 페이지·규칙, developer ADR, 한영 단어사전)의 진실의 원천은 엔진 SQLite다. 레포 마크다운은 투영일 뿐이다.
+
+- **Base**: `wiki_base_revisions`가 프로젝트마다 단조 증가하는 `base_revision`을 둔다. Base 행(`wiki_domain_pages`, `wiki_domain_rules`, `wiki_adrs`, `wiki_glossary`)은 마지막으로 바뀐 revision을 `changed_revision`에 남겨, Overlay를 연 뒤의 Base 변경을 결정론적으로 찾는다.
+- **Overlay**: `wiki_overlays`는 Goal 하나에 하나(UNIQUE(project_id, goal_instance_id)), `goal_instance_id`는 외래키 없는 TEXT, 상태는 draft|approved|promoted|discarded. 항목은 `wiki_overlay_entries`에 (kind, entry_key)마다 JSON 한 행이며 NULL은 삭제다. 삭제된 Base 행은 `changed_revision`이 사라지므로, 승격한 Overlay는 항목을 지우지 않고 남기고 `wiki_overlays.promoted_revision`에 승격으로 만든 base_revision을 적는다(status가 promoted일 때만 NOT NULL). Base 변경(삭제 포함) 조회는 promoted_revision > base_revision_at_open인 승격 Overlay의 항목을 본다.
+- **단어사전 유일성**: (project_id, lower(domain_term))와 (project_id, lower(code_term)) UNIQUE 인덱스. 기존 `project_terms`는 그대로 둔다.
+- **마이그레이션**: 새 테이블만 더하는 단계라 기존 데이터에 영향이 없고 backfill은 없다. 이 단계로 올린 DB는 `user_version`이 올라가므로 이전 빌드는 테이블을 무시하는 게 아니라 `NewerThanBuild`로 DB를 열기를 거부한다. 되돌리려면 이 빌드 이상을 써야 한다. 테이블은 planner-statistics drainedTables에 넣지 않는다.

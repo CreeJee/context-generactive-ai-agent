@@ -1341,6 +1341,81 @@ export const sessionDisabledSkillsMigration = `
 `;
 
 /**
+ * The project wiki (decisions.md "위키는 엔진 SQLite의 Base와 Goal Overlay에 둔다"): Base rows per
+ * project versioned by a monotonically increasing base_revision, and one Overlay per Goal whose
+ * entries replace or delete Base rows by key. Base rows keep the base_revision they last changed
+ * at (changed_revision), so a cross-Goal conflict lookup can tell a Base change since an Overlay
+ * opened. A deleted Base row has no changed_revision, so a promoted Overlay keeps its entries
+ * (NULL = delete) and records the base_revision it made (promoted_revision): those entries are the
+ * change history that finds deletions. Purely additive with no backfill; an older build refuses
+ * the migrated DB with NewerThanBuild rather than reading it.
+ */
+export const wikiMigration = `
+  CREATE TABLE wiki_base_revisions (
+    project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+    base_revision INTEGER NOT NULL DEFAULT 0 CHECK (base_revision >= 0)
+  );
+  CREATE TABLE wiki_overlays (
+    id INTEGER PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    goal_instance_id TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('draft', 'approved', 'promoted', 'discarded')),
+    base_revision_at_open INTEGER NOT NULL,
+    opened_at TEXT NOT NULL,
+    closed_at TEXT,
+    promoted_revision INTEGER CHECK ((status = 'promoted') = (promoted_revision IS NOT NULL)),
+    UNIQUE (project_id, goal_instance_id)
+  );
+  CREATE TABLE wiki_domain_pages (
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    slug TEXT NOT NULL,
+    title TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    changed_revision INTEGER NOT NULL,
+    PRIMARY KEY (project_id, slug)
+  );
+  CREATE TABLE wiki_domain_rules (
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    slug TEXT NOT NULL,
+    rule_id TEXT NOT NULL,
+    rule TEXT NOT NULL,
+    changed_revision INTEGER NOT NULL,
+    PRIMARY KEY (project_id, slug, rule_id)
+  );
+  CREATE TABLE wiki_adrs (
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    adr_id TEXT NOT NULL,
+    adr TEXT NOT NULL,
+    changed_revision INTEGER NOT NULL,
+    PRIMARY KEY (project_id, adr_id)
+  );
+  CREATE TABLE wiki_glossary (
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    domain_term TEXT NOT NULL,
+    code_term TEXT NOT NULL,
+    meaning TEXT NOT NULL,
+    forbidden_synonyms TEXT NOT NULL DEFAULT '[]',
+    provenance TEXT NOT NULL,
+    changed_revision INTEGER NOT NULL
+  );
+  CREATE UNIQUE INDEX wiki_glossary_domain_term ON wiki_glossary (project_id, lower(domain_term));
+  CREATE UNIQUE INDEX wiki_glossary_code_term ON wiki_glossary (project_id, lower(code_term));
+  -- One Overlay entry per key: kind names the key space, entry_key the key within it
+  -- (slug, slug/ruleId, adrId, lower(domainTerm)); entry is the JSON value, NULL deletes the key.
+  CREATE TABLE wiki_overlay_entries (
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    goal_instance_id TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('domain_page', 'domain_rule', 'adr', 'glossary_term')),
+    entry_key TEXT NOT NULL,
+    entry TEXT,
+    saved_at TEXT NOT NULL,
+    PRIMARY KEY (project_id, goal_instance_id, kind, entry_key)
+  );
+  CREATE INDEX wiki_overlay_entries_key ON wiki_overlay_entries (project_id, kind, entry_key);
+  CREATE INDEX wiki_overlays_promoted ON wiki_overlays (project_id, promoted_revision);
+`;
+
+/**
  * The step that moves the stored JSON of the app's tagged unions from `_tag` to `type`. SQL alone
  * cannot find every nested case, so startup runs `migrateTypeKeys` with this step
  * (`db/database.ts`).
@@ -3688,6 +3763,7 @@ export const migrations: readonly string[] = [
   sessionForksMigration,
   sessionDisabledSkillsMigration,
   typeKeysMigration,
+  wikiMigration,
 ];
 
 /** One of the two startup migrations that may rebuild a referenced table with FK checks suspended;

@@ -1,0 +1,145 @@
+import { Match, Schema } from "effect";
+import { JsonTaggedUnion } from "../json-tagged-union.ts";
+
+/**
+ * The project wiki's values (decisions.md "위키는 엔진 SQLite의 Base와 Goal Overlay에 둔다"): domain
+ * pages and their rules, developer ADRs and the bilingual glossary, as Base or as a Goal's
+ * effective view (Base + its active Overlay).
+ */
+
+/** Where an entry came from; `quote` is the words it rests on. */
+export const Provenance = Schema.Struct({
+  source: Schema.Literals(["user", "memory", "code_confirmed"]),
+  quote: Schema.String,
+  nodeId: Schema.optional(Schema.String),
+});
+export type Provenance = typeof Provenance.Type;
+
+/** The spec that checks a rule. */
+export const SpecAnchor = Schema.Struct({
+  specKind: Schema.Literals(["e2e", "scenario", "unit"]),
+  specRef: Schema.String,
+});
+export type SpecAnchor = typeof SpecAnchor.Type;
+
+export const DomainRule = Schema.Struct({
+  slug: Schema.String,
+  ruleId: Schema.String,
+  body: Schema.String,
+  provenance: Provenance,
+  specAnchor: Schema.optional(SpecAnchor),
+});
+export type DomainRule = typeof DomainRule.Type;
+
+/** A domain page; `summary` is the Korean concept summary. */
+export const DomainPage = Schema.Struct({
+  slug: Schema.String,
+  title: Schema.String,
+  summary: Schema.String,
+  rules: Schema.Array(DomainRule),
+});
+export type DomainPage = typeof DomainPage.Type;
+
+export const AdrStatus = JsonTaggedUnion({
+  accepted: {},
+  superseded: { supersededBy: Schema.optional(Schema.String) },
+});
+export type AdrStatus = typeof AdrStatus.Type;
+
+export const RejectedAlternative = Schema.Struct({
+  alternative: Schema.String,
+  reason: Schema.String,
+});
+export type RejectedAlternative = typeof RejectedAlternative.Type;
+
+export const Adr = Schema.Struct({
+  adrId: Schema.String,
+  title: Schema.String,
+  status: AdrStatus,
+  problem: Schema.String,
+  decision: Schema.String,
+  rejectedAlternatives: Schema.Array(RejectedAlternative),
+  invariants: Schema.Array(Schema.String),
+  relatedDomainSlugs: Schema.Array(Schema.String),
+  modulePaths: Schema.Array(Schema.String),
+});
+export type Adr = typeof Adr.Type;
+
+/** A Korean domain term and its English code term root. */
+export const GlossaryEntry = Schema.Struct({
+  domainTerm: Schema.String,
+  codeTerm: Schema.String,
+  meaning: Schema.String,
+  forbiddenSynonyms: Schema.Array(Schema.String),
+  provenance: Provenance,
+});
+export type GlossaryEntry = typeof GlossaryEntry.Type;
+
+/** draft and approved are active; promoted and discarded are closed. */
+export const OverlayStatus = Schema.Literals(["draft", "approved", "promoted", "discarded"]);
+export type OverlayStatus = typeof OverlayStatus.Type;
+
+export const isOverlayActive = (status: OverlayStatus): boolean =>
+  Match.value(status).pipe(
+    Match.when("draft", () => true),
+    Match.when("approved", () => true),
+    Match.when("promoted", () => false),
+    Match.when("discarded", () => false),
+    Match.exhaustive,
+  );
+
+/** The key spaces of wiki entries, as wiki_overlay_entries.kind stores them. */
+export const WikiEntryKind = Schema.Literals([
+  "domain_page",
+  "domain_rule",
+  "adr",
+  "glossary_term",
+]);
+export type WikiEntryKind = typeof WikiEntryKind.Type;
+
+/** An effective-view value; `fromOverlay` marks one the Goal's Overlay changed. */
+const Viewed = <S extends Schema.Top>(value: S) =>
+  Schema.Struct({ value, fromOverlay: Schema.Boolean });
+
+export const WikiView = Schema.Struct({
+  baseRevision: Schema.Int,
+  goalInstanceId: Schema.NullOr(Schema.String),
+  domainPages: Schema.Array(Viewed(DomainPage)),
+  adrs: Schema.Array(Viewed(Adr)),
+  glossary: Schema.Array(Viewed(GlossaryEntry)),
+});
+export type WikiView = typeof WikiView.Type;
+
+/** A key one Goal's Overlay changes that another active Overlay or Base also changed. */
+export const WikiConflict = JsonTaggedUnion({
+  overlay_overlap: {
+    kind: WikiEntryKind,
+    key: Schema.String,
+    otherGoalInstanceId: Schema.String,
+  },
+  base_changed: {
+    kind: WikiEntryKind,
+    key: Schema.String,
+    baseRevisionAtOpen: Schema.Int,
+    changedRevision: Schema.Int,
+  },
+});
+export type WikiConflict = typeof WikiConflict.Type;
+
+/** A glossary write whose domainTerm or codeTerm another entry already holds, case aside. */
+export class GlossaryTermTaken extends Schema.TaggedError<
+  GlossaryTermTaken,
+  { readonly brand: unique symbol }
+>()("GlossaryTermTaken", {
+  field: Schema.Literals(["domainTerm", "codeTerm"]),
+  term: Schema.String,
+}) {}
+
+/** An Overlay write or promotion for a Goal whose Overlay is closed (promoted or discarded). */
+export class OverlayNotActive extends Schema.TaggedError<
+  OverlayNotActive,
+  { readonly brand: unique symbol }
+>()("OverlayNotActive", {
+  goalInstanceId: Schema.String,
+  status: Schema.NullOr(OverlayStatus),
+}) {}
