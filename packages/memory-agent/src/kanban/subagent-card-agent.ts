@@ -50,7 +50,7 @@ import {
   type OutcomeVerification,
 } from "./card-agent.ts";
 import { cardToolProject, CardWorktrees, type CardWorktree } from "./worktree.ts";
-import { CardFailure, VerdictFailure, type AgentFailureCode } from "./failures.ts";
+import { CardFailure, CardYieldReason, VerdictFailure, type AgentFailureCode } from "./failures.ts";
 import { fallbackLogged, logFailure } from "../runtime/logged-failures.ts";
 import { PlanNodes } from "../workflow/plan-nodes.ts";
 import { Workflows } from "../workflow/workflow.ts";
@@ -75,6 +75,7 @@ const cardInstructions = [
   "- Follow the workflow rules listed with the card, and gather the evidence each one asks for.",
   "- When the card is done, reply with a short report of what you changed and how you checked it against the acceptance criteria.",
   "- If you cannot finish, say exactly what is missing; do not claim the card is done.",
+  "- Call yield_card instead of finishing when you should not do the card yourself: MissingPrerequisite when out-of-scope prerequisite work must be done first, TooLarge when the card should be split, RuleUnclear when a rule or decision it depends on is unclear. Put what is needed in its note; your run ends after that step.",
 ].join("\n");
 
 const verifierInstructions = [
@@ -192,6 +193,38 @@ export const verdictRecorder = Effect.gen(function* () {
   return {
     verdict: Ref.get(verdict),
     runTool: runTool({ ...recordCardVerdict, handler: record }),
+  };
+});
+
+const yieldCard = {
+  name: "yield_card",
+  description:
+    "Stop this card without finishing it, with why: MissingPrerequisite (out-of-scope prerequisite work must be done first), TooLarge (the card should be split) or RuleUnclear (a rule or decision is unclear). Your run ends after this step.",
+  // A flat object: providers refuse a union at the top of a tool's parameters.
+  parameters: Schema.Struct({
+    reason: Schema.Literals(["MissingPrerequisite", "TooLarge", "RuleUnclear"]),
+    note: Schema.String.annotate({
+      description: "What is needed or unclear, for the planner and a person to act on.",
+    }),
+  }),
+} as const;
+
+/** yield_card for one card agent run, and the reason it recorded. */
+export const yieldRecorder = Effect.gen(function* () {
+  const reason = yield* Ref.make(Option.none<CardYieldReason>());
+  return {
+    reason: Ref.get(reason),
+    runTool: runTool({
+      ...yieldCard,
+      handler: (input: typeof yieldCard.parameters.Type) =>
+        Effect.as(
+          Ref.set(
+            reason,
+            Option.some(CardYieldReason.cases[input.reason].make({ note: input.note })),
+          ),
+          { yielded: true },
+        ),
+    }),
   };
 });
 
@@ -501,6 +534,7 @@ const make = Effect.gen(function* () {
               .filter((part) => part !== "")
               .join("\n\n");
             const origin = yield* planOrigin(run.sessionId);
+            const yielded = yield* yieldRecorder;
             const outcome = yield* subagents.runAttempt(
               {
                 project,
@@ -508,12 +542,17 @@ const make = Effect.gen(function* () {
                 origin: Effect.succeed(origin),
                 runId: boardRunId(run.goalInstanceId, run.card.id, run.attemptNo),
                 selection: chosen,
-                tools: workTools(project, run.projectId, run.sessionId, mcp, skills),
+                tools: [
+                  ...workTools(project, run.projectId, run.sessionId, mcp, skills),
+                  yielded.runTool,
+                ],
                 systemPrompts: [
                   ...mcp.systemPrompts,
                   ...(skills.instructions === null ? [] : [skills.instructions]),
                 ],
                 approvalTools: mcp.approvalTools,
+                // The step that called yield_card is the run's last.
+                finishAfterStep: Effect.map(yielded.reason, Option.isSome),
               },
               {
                 agent: `card-${run.card.id}-g${run.generation}`,
@@ -535,7 +574,11 @@ const make = Effect.gen(function* () {
                   run.register({ runId: handle.chatRunId, traceAttemptId: handle.id }),
                 ),
             );
-            return yield* cardEndedAs(outcome, yield* Ref.get(ranId));
+            // A yield stands before any other ending: the card stops without failing.
+            return yield* Option.match(yield* yielded.reason, {
+              onSome: (reason) => Effect.succeed(CardAgentOutcome.Yielded({ reason })),
+              onNone: () => Effect.flatMap(Ref.get(ranId), (id) => cardEndedAs(outcome, id)),
+            });
           });
         return yield* Option.match(selection, {
           onNone: () => Effect.succeed(failed("model_selection_required")),
