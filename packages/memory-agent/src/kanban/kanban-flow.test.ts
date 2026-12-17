@@ -45,7 +45,7 @@ import {
   type OutcomeVerification,
 } from "./card-agent.ts";
 import { CardAttempts } from "./card-attempts.ts";
-import { CardHoldReason, VerdictFailure } from "./failures.ts";
+import { CardHoldReason, CardYieldReason, VerdictFailure } from "./failures.ts";
 import { GoalMergeState, GoalSchedules } from "./goal-schedules.ts";
 import {
   DecisionAnswer,
@@ -194,6 +194,54 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             ]);
             // It checked the Goal branch with both cards' work in it.
             expect(yield* Ref.get(seen)).toEqual(["a", "b"]);
+          }),
+        );
+      }),
+    gitTimeout,
+  );
+
+  it.effect(
+    "holds a yielded card without penalty, frees its slot and wakes the planner with card_yielded",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* kanbanFixture;
+        const verified = yield* Ref.make<ReadonlyArray<string>>([]);
+        // Two cores: one card runs at a time, so b runs only once a's slot is free.
+        const run = yield* openKanbanOwner(fixture, yield* Effect.scope, {
+          agent: (agent) =>
+            Effect.succeed(
+              agent.card.id === "a"
+                ? CardAgentOutcome.Yielded({
+                    reason: CardYieldReason.cases.MissingPrerequisite.make({ note: "needs x" }),
+                  })
+                : finished,
+            ),
+          verify: (input) =>
+            Effect.as(
+              Ref.update(verified, (ids) => [...ids, input.card.id]),
+              passed,
+            ),
+        });
+        yield* run(
+          Effect.gen(function* () {
+            const board = yield* executingPlan(fixture, [card("a"), card("b")]);
+            yield* (yield* GoalSchedules).setProtectedBranches(board.projectId, []);
+            const attempts = yield* CardAttempts;
+            const before = yield* attempts.ladder(board.goalInstanceId, "a");
+            yield* (yield* KanbanOrchestrator).start(board.sessionId);
+            yield* waitForCards(
+              board.sessionId,
+              (cards) => status(cards, "a") === "blocked" && status(cards, "b") === "done",
+            );
+            expect(yield* Ref.get(verified)).not.toContain("a");
+            const ladder = yield* attempts.ladder(board.goalInstanceId, "a");
+            expect(CardHoldReason.guards.Yielded(ladder.reason)).toBe(true);
+            expect(ladder.failureStreak).toBe(before.failureStreak);
+            expect(ladder.generation).toBe(before.generation);
+            const calls = yield* eventually(waitingCalls(board.sessionId), (rows) =>
+              rows.some((row) => row.reasons.includes("card_yielded")),
+            );
+            expect(calls.some((row) => row.reasons.includes("card_yielded"))).toBe(true);
           }),
         );
       }),

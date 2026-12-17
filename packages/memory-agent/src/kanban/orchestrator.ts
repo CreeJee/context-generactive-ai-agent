@@ -112,6 +112,7 @@ const plannerRoundReasons: readonly KanbanAttentionReason[] = [
   "goal_unverified",
   "checks_unjudged",
   "upstream_regressed",
+  "card_yielded",
 ];
 
 /**
@@ -738,6 +739,24 @@ const make = (options: KanbanOrchestratorOptions) =>
           ),
         Failed: ({ failure }) =>
           Effect.as(failCard(goal, attempt.cardId, "in_progress", failure), true),
+        // No failure penalty: the streak, generation and worktree stay; the planner is woken.
+        Yielded: ({ reason }) =>
+          Effect.as(
+            Effect.andThen(
+              attempts.updateLadder(goal.goalInstanceId, attempt.cardId, (current) => ({
+                ...current,
+                reason: CardHoldReason.cases.Yielded.make({ reason }),
+              })),
+              move(
+                goal,
+                attempt.cardId,
+                "in_progress",
+                "blocked",
+                `card ${attempt.cardId} yielded (${reason._tag})`,
+              ),
+            ),
+            true,
+          ),
         // Work done against an earlier Goal waits until the cards are classified against it.
         Completed: ({ report }) =>
           holdsCard(goal.hold, attempt.cardId)
@@ -1257,6 +1276,10 @@ const make = (options: KanbanOrchestratorOptions) =>
           (step) =>
             step.status === "done" &&
             Predicate.isTagged(ladderOf(step.id).reason, "UpstreamRegressed"),
+        ),
+        card_yielded: steps.some(
+          (step) =>
+            step.status === "blocked" && Predicate.isTagged(ladderOf(step.id).reason, "Yielded"),
         ),
       } as const satisfies Record<KanbanAttentionReason, boolean>;
       // A paused Goal wakes no planner; the model hears about the board once it resumes.

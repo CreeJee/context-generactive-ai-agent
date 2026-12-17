@@ -21,7 +21,7 @@ import { boardCallWrites } from "../sessions/orchestrator-notifications.ts";
 import type { KanbanAttentionReason } from "./attention.ts";
 import { UserChange, UserChangeRequestStatus } from "../workflow/board-edit.ts";
 import { CardStatus } from "../workflow/card.ts";
-import { CardFailure, CardHoldReason } from "./failures.ts";
+import { CardFailure, CardHoldReason, CardYieldReason } from "./failures.ts";
 import { AssignmentHold, KanbanMode } from "./contracts.ts";
 import { JsonTaggedUnion } from "../json-tagged-union.ts";
 
@@ -46,6 +46,8 @@ export const CardAttemptOutcome = JsonTaggedUnion({
   Superseded: {},
   /** The card left in_progress, or the orchestrator stopped the attempt. */
   Stopped: { cardStatus: Schema.NullOr(CardStatus) },
+  /** The agent stopped the card with yield_card; no failure penalty and nothing committed. */
+  Yielded: { reason: CardYieldReason },
 });
 export type CardAttemptOutcome = typeof CardAttemptOutcome.Type;
 

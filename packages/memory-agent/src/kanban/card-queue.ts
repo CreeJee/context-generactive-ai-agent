@@ -246,6 +246,9 @@ const deliver = Effect.fnUntraced(function* (payload: CardRunPayload) {
           ),
         onSuccess: Match.valueTags({
           Failed: ({ failure }) => Effect.succeed(failedWith(failure)),
+          // A yield commits nothing: the worktree is kept as it is for the card's resume.
+          Yielded: ({ reason }) =>
+            Effect.succeed(CardAttemptOutcome.cases.Yielded.make({ reason })),
           // The card's agent may not change git state (a command of its that would is refused);
           // the owner commits its work to the card branch.
           Finished: ({ report }) =>
