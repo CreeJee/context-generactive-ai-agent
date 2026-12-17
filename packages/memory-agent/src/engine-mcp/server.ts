@@ -256,11 +256,11 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
   const readBoard = Effect.fn("EngineMcp.readBoard")(function* ({
     conversation,
   }: typeof ReadBoardInput.Type) {
-    const [state, shown] = yield* Effect.all(
-      [api.sessionState(conversation), board.read(conversation)],
-      { concurrency: 2 },
+    const [state, shown, approvals] = yield* Effect.all(
+      [api.sessionState(conversation), board.read(conversation), api.approvals(conversation)],
+      { concurrency: 3 },
     );
-    return yield* answered({ conversation, goal: goalOf(state), ...boardView(shown) });
+    return yield* answered({ conversation, goal: goalOf(state), ...boardView(shown), approvals });
   });
 
   const changeBoard = Effect.fn("EngineMcp.changeBoard")(function* ({
@@ -398,7 +398,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
       "read_goal_board",
       {
         description:
-          "Read one conversation's Goal and its board: the Plan's version and status, whether it runs as kanban, its cards in order, and the decisions it waits on a person for. Each card has `number` (its place from 1), `id`, `title`, `description`, `status` (its column), `dependsOn` (card ids), `acceptanceCriteria`, optional `boundaries`, `risk`, `requiredEvidence` and `humanDecision`, `held` (kept in backlog until released) and `awaitingApproval` (added by the Goal's planner while the board runs; it waits for approval). `running` (null unless the board runs as kanban) says whether its loop stopped (`loopStopped`), whether the Goal is paused, which outcomes ended without a verdict (`uncheckedOutcomes`), its `targetBranch`, and the project's other kanban Goals (`otherGoals`, each with `waitedFor`). Each decision has `request`, `card` (null for the whole Goal), `kind`, `facts`, `factsChanged` and the `choices` it takes.",
+          "Read one conversation's Goal and its board: the Plan's version and status, whether it runs as kanban, its cards in order, and the decisions it waits on a person for. Each card has `number` (its place from 1), `id`, `title`, `description`, `status` (its column), `dependsOn` (card ids), `acceptanceCriteria`, optional `boundaries`, `risk`, `requiredEvidence` and `humanDecision`, `held` (kept in backlog until released) and `awaitingApproval` (added by the Goal's planner while the board runs; it waits for approval). `running` (null unless the board runs as kanban) says whether its loop stopped (`loopStopped`), whether the Goal is paused, which outcomes ended without a verdict (`uncheckedOutcomes`), its `targetBranch`, and the project's other kanban Goals (`otherGoals`, each with `waitedFor`). Each decision has `request`, `card` (null for the whole Goal), `kind`, `facts`, `factsChanged` and the `choices` it takes. `approvals` lists the conversation's tool calls waiting for the user's approval (`id`, `requester`, `toolName`, `argumentsJson`).",
         inputSchema: readBoardSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
       },

@@ -51,6 +51,7 @@ export type GoalBoardApi = Pick<
   | "setGoalDependencies"
   | "retargetKanban"
   | "moveGoal"
+  | "approvals"
 >;
 
 /** A card as the board shows it; `number` is its place in the Plan from 1. */
