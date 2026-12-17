@@ -7,7 +7,7 @@ import {
   McpServer,
   originValidationResponse,
 } from "@modelcontextprotocol/server";
-import { Array as Arr, Cause, Effect, FileSystem, Option, Schema, Struct } from "effect";
+import { Array as Arr, Cause, Effect, FileSystem, Match, Option, Schema, Struct } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
 import type { AppApi, AppRequestFailed, ProjectSummary, RunSummary } from "../acp/app-api.ts";
 import { StorageRoot } from "../config/storage-root.ts";
@@ -29,7 +29,7 @@ import { optionalProperty } from "../optional-property.ts";
 import { projectOfFolder } from "../projects/folder-project.ts";
 import { path } from "../runtime/synchronous-path.ts";
 import { findMemoryUse, readEvidence, traceEvidence } from "../tools/memory.ts";
-import type { WikiView } from "../wiki/contracts.ts";
+import { type Adr, AdrStatus, type WikiView } from "../wiki/contracts.ts";
 import { Wiki } from "../wiki/wiki.ts";
 import { engineMcpToken, mcpTokenFile } from "./token.ts";
 
@@ -162,6 +162,19 @@ type PendingApproval = AppApi["approvals"] extends (
 ) => Effect.Effect<ReadonlyArray<infer Approval>, AppRequestFailed>
   ? Approval
   : never;
+
+/** An ADR as the model reads it: its status a plain word under `status`, no `_tag`. */
+const adrView = (adr: Adr) => ({
+  ...adr,
+  status: AdrStatus.match(adr.status, {
+    accepted: () => "accepted",
+    superseded: () => "superseded",
+  }),
+  supersededBy: AdrStatus.match(adr.status, {
+    accepted: () => null,
+    superseded: ({ supersededBy }) => supersededBy ?? null,
+  }),
+});
 
 /** A call waiting for approval as the model reads it: who asks under `requester.kind`, no `_tag`. */
 const approvalView = (approval: PendingApproval) => ({
@@ -481,7 +494,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
         adrs: view.adrs.map(({ value, fromOverlay }) => ({
           adrId: value.adrId,
           title: value.title,
-          status: value.status._tag,
+          status: adrView(value).status,
           fromOverlay,
         })),
         glossary: view.glossary.length,
@@ -496,15 +509,30 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     conversation,
   }: typeof ReadWikiPageInput.Type) {
     return yield* wikiRead(folder, conversation, (view) => {
-      const shown = <A>(found: Option.Option<{ value: A; fromOverlay: boolean }>) =>
+      const shown = <A, B>(
+        found: Option.Option<{ value: A; fromOverlay: boolean }>,
+        page: (value: A) => B,
+      ) =>
         Option.match(found, {
           onNone: () => refused({ error: "not_found", kind, slug }),
           onSome: ({ value, fromOverlay }) =>
-            answered({ kind, baseRevision: view.baseRevision, fromOverlay, page: value }),
+            answered({ kind, baseRevision: view.baseRevision, fromOverlay, page: page(value) }),
         });
-      return kind === "domain"
-        ? shown(Arr.findFirst(view.domainPages, ({ value }) => value.slug === slug))
-        : shown(Arr.findFirst(view.adrs, ({ value }) => value.adrId === slug));
+      return Match.value(kind).pipe(
+        Match.when("domain", () =>
+          shown(
+            Arr.findFirst(view.domainPages, ({ value }) => value.slug === slug),
+            (page) => page,
+          ),
+        ),
+        Match.when("adr", () =>
+          shown(
+            Arr.findFirst(view.adrs, ({ value }) => value.adrId === slug),
+            adrView,
+          ),
+        ),
+        Match.exhaustive,
+      );
     });
   });
 

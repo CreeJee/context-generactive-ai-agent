@@ -11,6 +11,8 @@ import { path } from "../../src/runtime/synchronous-path.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import { card, goalInput } from "../../src/testing/kanban.ts";
 import { BoardAuthor } from "../../src/workflow/card.ts";
+import { AdrStatus } from "../../src/wiki/contracts.ts";
+import { Wiki } from "../../src/wiki/wiki.ts";
 import { Workflows } from "../../src/workflow/workflow.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 import {
@@ -549,5 +551,42 @@ testAgent()("engine MCP endpoint", (it) => {
         // The cards run in the project's own folder one at a time: there is no branch to move.
         expect((yield* change({ action: "retarget" })).value).toEqual({ error: "not_worktree" });
       }),
+  );
+  it.effect("a superseded ADR reads with its status under plain keys, no _tag", () =>
+    Effect.gen(function* () {
+      const { project } = yield* TestEnv;
+      yield* current(
+        Effect.gen(function* () {
+          const wiki = yield* Wiki;
+          yield* wiki.putAdr(project.id, "goal-adr-seed", {
+            adrId: "adr-old",
+            title: "Old choice",
+            status: AdrStatus.cases.superseded.make({ supersededBy: "adr-new" }),
+            problem: "p",
+            decision: "d",
+            rejectedAlternatives: [],
+            invariants: [],
+            relatedDomainSlugs: [],
+            modulePaths: [],
+          });
+          yield* wiki.promoteOverlay("goal-adr-seed");
+        }),
+      );
+      const { handle, token } = yield* endpoint;
+      const client = yield* connected(handle, token);
+      const page = yield* called(client, "read_wiki_page", {
+        folder: project.root,
+        kind: "adr",
+        slug: "adr-old",
+      });
+      expect(page.value).toMatchObject({
+        kind: "adr",
+        page: { adrId: "adr-old", status: "superseded", supersededBy: "adr-new" },
+      });
+      expect(yield* encodeJson(page.value)).not.toContain('"_tag"');
+      const listed = yield* called(client, "list_wiki", { folder: project.root });
+      expect(listed.value).toMatchObject({ adrs: [{ adrId: "adr-old", status: "superseded" }] });
+      expect(yield* encodeJson(listed.value)).not.toContain('"_tag"');
+    }),
   );
 });

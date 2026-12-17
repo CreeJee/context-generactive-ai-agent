@@ -1,10 +1,11 @@
-import type {
-  Adr,
-  DomainPage,
-  DomainRule,
-  GlossaryEntry,
-  Provenance,
-  WikiView,
+import {
+  type Adr,
+  AdrStatus,
+  type DomainPage,
+  type DomainRule,
+  type GlossaryEntry,
+  type Provenance,
+  type WikiView,
 } from "./contracts.ts";
 
 /**
@@ -58,11 +59,11 @@ const listSection = (title: string, items: ReadonlyArray<string>): ReadonlyArray
   items.length === 0 ? [] : [`## ${title}`, "", ...items.map((item) => `- ${item}`), ""];
 
 const adrStatusText = (adr: Adr): string =>
-  adr.status._tag === "accepted"
-    ? "accepted"
-    : adr.status.supersededBy === undefined
-      ? "superseded"
-      : `superseded by ${adr.status.supersededBy}`;
+  AdrStatus.match(adr.status, {
+    accepted: () => "accepted",
+    superseded: ({ supersededBy }) =>
+      supersededBy === undefined ? "superseded" : `superseded by ${supersededBy}`,
+  });
 
 const adrText = (adr: Adr, fromOverlay: boolean): string =>
   [

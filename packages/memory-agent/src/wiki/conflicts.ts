@@ -1,5 +1,10 @@
 import { HashSet, Iterable, MutableHashMap, Order } from "effect";
-import { WikiConflict, type OverlayStatus, type WikiEntryKind } from "./contracts.ts";
+import {
+  isOverlayActive,
+  type OverlayStatus,
+  WikiConflict,
+  type WikiEntryKind,
+} from "./contracts.ts";
 
 /**
  * The deterministic cross-Goal conflict lookup of the wiki: which keys a Goal's active Overlay
@@ -20,8 +25,6 @@ export interface OverlayKey {
 
 /** A glossary entry's codeTerm key: kept apart from the lower(domainTerm) key of the same kind. */
 export const codeTermKey = (codeTerm: string) => `codeTerm:${codeTerm.toLowerCase()}`;
-
-const isActive = (status: OverlayStatus) => status === "draft" || status === "approved";
 
 const identity = (row: { readonly kind: string; readonly key: string }) =>
   `${row.kind}\u0000${row.key}`;
@@ -51,14 +54,14 @@ export const overlayConflicts = ({
 }): ReadonlyArray<WikiConflict> => {
   const own = HashSet.fromIterable(
     keys
-      .filter((row) => row.goalInstanceId === goalInstanceId && isActive(row.status))
+      .filter((row) => row.goalInstanceId === goalInstanceId && isOverlayActive(row.status))
       .map(identity),
   );
   const overlaps = keys
     .filter(
       (row) =>
         row.goalInstanceId !== goalInstanceId &&
-        isActive(row.status) &&
+        isOverlayActive(row.status) &&
         HashSet.has(own, identity(row)),
     )
     .map((row) =>
