@@ -2,7 +2,7 @@ import { Context, Data, type Effect, type Option } from "effect";
 import type { GoalArtifact, GoalOutcome, PlanStep } from "../workflow/workflow.ts";
 import type { OutcomeServed } from "../workflow/outcome-ledger.ts";
 import type { KanbanStorageFailed } from "./card-attempts.ts";
-import type { CardFailure, VerdictFailure } from "./failures.ts";
+import type { CardFailure, CardYieldReason, VerdictFailure } from "./failures.ts";
 import type { CardWorktree } from "./worktree.ts";
 
 /**
@@ -59,6 +59,8 @@ export interface CardAgentRun {
 export type CardAgentOutcome = Data.TaggedEnum<{
   Finished: { readonly report: string };
   Failed: { readonly failure: CardFailure };
+  /** The agent stopped the card with yield_card: no verifier, no failure. */
+  Yielded: { readonly reason: CardYieldReason };
 }>;
 export const CardAgentOutcome = Data.taggedEnum<CardAgentOutcome>();
 

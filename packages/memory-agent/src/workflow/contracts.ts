@@ -255,6 +255,8 @@ export const PlanStep = Schema.Struct({
   ...cardHoldFields,
   status: CardStatus,
   evidence: recordedEvidence,
+  /** How many splits the card came from; absent means 0. Only the owner sets it. */
+  splitDepth: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 2 }))),
 });
 export type PlanStep = typeof PlanStep.Type;
 

@@ -121,6 +121,20 @@ export const failureNote = (failure: CardFailure): ReadonlyArray<string> =>
 export const worktreeFailure = (failure: CardWorktreeFailed): CardFailure =>
   CardFailure.cases.Worktree.make({ reason: cardWorktreeFailedReasonName(failure.reason) });
 
+/**
+ * Why a card agent stopped a card with yield_card instead of finishing it. `note` holds the
+ * model's words for the planner and a person; the code never branches on it.
+ */
+export const CardYieldReason = JsonTaggedUnion({
+  /** Out-of-scope prerequisite work must be done first. */
+  MissingPrerequisite: { note: Schema.String },
+  /** The card is too large and should be split. */
+  TooLarge: { note: Schema.String },
+  /** A rule or decision the card depends on is unclear. */
+  RuleUnclear: { note: Schema.String },
+});
+export type CardYieldReason = typeof CardYieldReason.Type;
+
 /** Why the loop stopped or delayed a card, as the board shows it. */
 export const CardHoldReason = JsonTaggedUnion({
   RetryBackoff: { failure: CardFailure },
@@ -142,6 +156,8 @@ export const CardHoldReason = JsonTaggedUnion({
   /** The orchestrator model stopped the card or asks a person about it after a Goal change. */
   GoalChanged: { note: Schema.String },
   UpstreamRegressed: { verdict: VerdictFailure },
+  /** The card agent stopped the card with yield_card; no failure penalty. */
+  Yielded: { reason: CardYieldReason },
 });
 export type CardHoldReason = typeof CardHoldReason.Type;
 

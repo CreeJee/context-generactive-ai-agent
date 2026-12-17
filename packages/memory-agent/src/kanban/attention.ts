@@ -12,6 +12,8 @@ export const KanbanAttentionReason = Schema.Literals([
   /** An outcome check or the Goal-level check ended without a verdict. */
   "checks_unjudged",
   "upstream_regressed",
+  /** A card agent stopped a card with yield_card. */
+  "card_yielded",
 ]);
 export type KanbanAttentionReason = typeof KanbanAttentionReason.Type;
 
