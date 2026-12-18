@@ -36,7 +36,9 @@ import {
   DecisionOccasion,
   HumanDecisions,
   type DecisionCloseReason,
+  DecisionState,
 } from "./human-decision.ts";
+import { boardAllHeld } from "./all-held.ts";
 import { KanbanOrchestrator } from "./orchestrator.ts";
 import {
   cardBranchName,
@@ -987,15 +989,30 @@ const make = Effect.gen(function* () {
       const schedule = yield* scheduleView(goal.value);
       // The schedule keeps only a Goal-level check of the Goal branch's head now.
       const goalCheck = schedule?.merge ?? null;
+      const loop = yield* health.get(goalInstanceId);
+      const goalPaused = state.goal?.status === "paused";
+      const openDecisions = EffectArray.countBy(
+        yield* decisions.forGoal(sessionId, goalInstanceId),
+        (request) => DecisionState.$is("Pending")(request.state),
+      );
+      const allHeld = boardAllHeld({
+        active: state.plan?.status === "executing",
+        goalPaused,
+        loop,
+        goalChange: hold,
+        openDecisions,
+        cards: steps.map((step) => ({ ...step, notBefore: ladderOf(step.id).notBefore })),
+      });
       return Option.some<KanbanBoardView>({
         goalInstanceId,
         mode,
         goalChange: hold,
         cards,
         schedule,
-        loop: yield* health.get(goalInstanceId),
+        loop,
         plannerStalled: plannerStalled(goal.value.planner),
-        goalPaused: state.goal?.status === "paused",
+        goalPaused,
+        allHeld,
         unjudgedOutcomes: (yield* orchestrator.unjudgedOutcomes(goalInstanceId)).map(
           (unjudged) => ({ ...unjudged, needsUser: verdictNeedsUser(unjudged.failure) }),
         ),

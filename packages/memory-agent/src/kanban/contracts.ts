@@ -206,6 +206,8 @@ export const KanbanBoardView = Schema.Struct({
   plannerStalled: Schema.Boolean,
   /** The user paused the Goal: the board starts no new card; cards already running finish. */
   goalPaused: Schema.Boolean,
+  /** Every card left waits for a person's hold (`boardAllHeld`); no card moves for it. */
+  allHeld: Schema.Boolean,
   /**
    * Outcomes whose last check ended without a verdict, and why; they wait for a new check.
    * `needsUser` when only a person can unblock it (`verdictNeedsUser`), so the planner does not
