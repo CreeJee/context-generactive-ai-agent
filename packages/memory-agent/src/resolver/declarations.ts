@@ -44,6 +44,7 @@ export const changedSourceFiles = Effect.fn("Declarations.changedSourceFiles")(f
       "-C",
       toolRoot,
       "diff",
+      "--relative",
       "--name-only",
       "--diff-filter=AM",
       `refs/heads/${targetBranch}...HEAD`,
@@ -102,6 +103,8 @@ const tscDeclarations = Effect.fn("Declarations.tsc")(function* (
       "true",
       "--declarationMap",
       "false",
+      "--rootDir",
+      toolRoot,
       "--outDir",
       outDir,
     ],
@@ -109,36 +112,13 @@ const tscDeclarations = Effect.fn("Declarations.tsc")(function* (
     maxBuffer: 64 * 1024 * 1024,
     timeout: 5 * 60 * 1000,
   }).pipe(Effect.ignore);
-  const emitted = yield* fs.readDirectory(outDir, { recursive: true }).pipe(
-    Effect.map((entries) =>
-      entries
-        .filter((entry) => entry.endsWith(".d.ts"))
-        .map((entry) => entry.split(path.sep).join("/")),
+  // With --rootDir at the checkout root, each file's .d.ts sits at its own repository path.
+  const found = yield* Effect.forEach(files, (file) =>
+    fs.readFileString(path.join(outDir, declarationName(file))).pipe(
+      Effect.map((text) => Option.some([file, withoutSourceMap(text)] as const)),
+      Effect.orElseSucceed(() => Option.none<readonly [string, string]>()),
     ),
-    Effect.orElseSucceed((): ReadonlyArray<string> => []),
   );
-  const found = yield* Effect.forEach(files, (file) => {
-    const relative = declarationName(
-      tsconfigFolder === "" ? file : posix.relative(tsconfigFolder, file),
-    );
-    const longest = Arr.reduce(
-      emitted.filter((entry) => relative === entry || relative.endsWith(`/${entry}`)),
-      Option.none<string>(),
-      (best, entry) =>
-        Option.match(best, {
-          onNone: () => Option.some(entry),
-          onSome: (kept) => Option.some(entry.length > kept.length ? entry : kept),
-        }),
-    );
-    return Option.match(longest, {
-      onNone: () => Effect.succeed(Option.none<readonly [string, string]>()),
-      onSome: (entry) =>
-        fs.readFileString(path.join(outDir, entry)).pipe(
-          Effect.map((text) => Option.some([file, withoutSourceMap(text)] as const)),
-          Effect.orElseSucceed(() => Option.none<readonly [string, string]>()),
-        ),
-    });
-  });
   return Arr.getSomes(found);
 }, Effect.scoped);
 
@@ -154,6 +134,9 @@ const exportStatements = HashSet.make(
   "ExportAllDeclaration",
   "TSExportAssignment",
 );
+
+/** Top-level type declarations kept even when not exported: exported signatures may use them. */
+const localTypeStatements = HashSet.make("TSInterfaceDeclaration", "TSTypeAliasDeclaration");
 
 const defaultDeclarations = HashSet.make(
   "FunctionDeclaration",
@@ -242,7 +225,11 @@ export const fallbackDeclaration = Effect.fn("Declarations.fallback")(function* 
   const parsed = parseSync(file, source, { sourceType: "module" });
   const cuts = cutsOf(parsed.program, Visitor);
   return parsed.program.body
-    .filter((statement) => HashSet.has(exportStatements, statement.type))
+    .filter(
+      (statement) =>
+        HashSet.has(exportStatements, statement.type) ||
+        HashSet.has(localTypeStatements, statement.type),
+    )
     .map((statement) => {
       const kept = Arr.reduce(
         cuts.filter((cut) => statement.start <= cut.start && cut.end <= statement.end),
@@ -274,8 +261,6 @@ export const extractDeclarations = Effect.fn("Declarations.extract")(function* (
 ) {
   const fs = yield* FileSystem.FileSystem;
   const files = yield* changedSourceFiles(toolRoot, targetBranch);
-  const tscPath = path.join(toolRoot, "node_modules", ".bin", "tsc");
-  const hasTsc = yield* fs.exists(tscPath).pipe(Effect.orElseSucceed(() => false));
   const grouped = yield* Effect.forEach(files, (file) =>
     Effect.map(nearestTsconfig(toolRoot, file), (folder) => [folder, file] as const),
   );
@@ -285,16 +270,28 @@ export const extractDeclarations = Effect.fn("Declarations.extract")(function* (
     ),
     ([folder]) => folder,
   );
-  const emitted = hasTsc
-    ? yield* Effect.forEach(Object.entries(projects), ([folder, members]) =>
-        tscDeclarations(
-          toolRoot,
-          tscPath,
-          folder,
-          members.map(([, file]) => file),
-        ),
-      )
-    : [];
+  const emitted = yield* Effect.forEach(Object.entries(projects), ([folder, members]) =>
+    Effect.flatMap(
+      Effect.findFirst(
+        [
+          path.join(toolRoot, folder, "node_modules", ".bin", "tsc"),
+          path.join(toolRoot, "node_modules", ".bin", "tsc"),
+        ],
+        (candidate) => fs.exists(candidate).pipe(Effect.orElseSucceed(() => false)),
+      ),
+      (tsc) =>
+        Option.match(tsc, {
+          onNone: () => Effect.succeed<ReadonlyArray<readonly [string, string]>>([]),
+          onSome: (found) =>
+            tscDeclarations(
+              toolRoot,
+              found,
+              folder,
+              members.map(([, file]) => file),
+            ),
+        }),
+    ),
+  );
   const byFile = HashMap.fromIterable(emitted.flat());
   return yield* Effect.forEach(files, (file) =>
     Effect.gen(function* () {

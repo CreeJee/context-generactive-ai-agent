@@ -153,6 +153,22 @@ layer(NodeServices.layer)("BehavioralSpecRunner", (it) => {
       expect(failed).toContain("exited with code 1");
       expect(failed).toContain("/tmp/trace.zip");
 
+      const nested = yield* setup(
+        {
+          "apps/web/package.json": "{}",
+          "apps/web/e2e.config.ts": "export default {};\n",
+          "apps/web/node_modules/.bin/e2e": "",
+          "apps/web/specs/login.e2e.ts": goodSpec,
+        },
+        ok,
+      );
+      expect(
+        (yield* nested.run([{ specKind: "e2e", specRef: "apps/web/specs/login.e2e.ts:3" }]))._tag,
+      ).toBe("Passed");
+      const [nestedCall] = yield* Ref.get(nested.calls);
+      expect(nestedCall?.cwd.endsWith("apps/web")).toBe(true);
+      expect(nestedCall?.args).toEqual(["run", "specs/login.e2e.ts:3", "--no-cache"]);
+
       const slow = yield* setup(e2eFiles, { exitCode: null, output: "" });
       expect(reason(yield* slow.run([anchor]))).toContain("exit code null");
     }).pipe(Effect.scoped),

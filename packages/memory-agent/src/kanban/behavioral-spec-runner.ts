@@ -229,8 +229,15 @@ const make = Effect.gen(function* () {
           ? []
           : ["no e2e.config.{ts,mts,js,mjs} in its package or the checkout root"],
       ].flat();
-      return problems;
-    }).pipe(Effect.catch((error) => Effect.succeed([`it could not be read: ${String(error)}`])));
+      return { problems, configFolder: Option.map(config, path.dirname) };
+    }).pipe(
+      Effect.catch((error) =>
+        Effect.succeed({
+          problems: [`it could not be read: ${String(error)}`],
+          configFolder: Option.none<string>(),
+        }),
+      ),
+    );
 
   const runOne = (checkout: string, anchor: SpecAnchor) =>
     Effect.gen(function* () {
@@ -241,12 +248,16 @@ const make = Effect.gen(function* () {
       }
       const pkg = yield* owningPackage(fs, checkout, path.dirname(absolute));
       const isE2e = anchor.specKind === "e2e";
-      const problems = isE2e ? yield* entryCheck(checkout, pkg, anchor, file, line) : [];
+      const { problems, configFolder } = isE2e
+        ? yield* entryCheck(checkout, pkg, anchor, file, line)
+        : { problems: [], configFolder: Option.none<string>() };
+      const e2eCwd = Option.getOrElse(configFolder, () => checkout);
+      const e2eRef = `${path.relative(e2eCwd, absolute)}${Option.match(line, { onNone: () => "", onSome: (n) => `:${n}` })}`;
       if (problems.length > 0) {
         return yield* rejected(anchor, `entry check of ${file} failed: ${problems.join("; ")}`);
       }
       const binary = isE2e ? "e2e" : "vp";
-      const args = isE2e ? ["run", anchor.specRef, "--no-cache"] : ["test", "run", absolute];
+      const args = isE2e ? ["run", e2eRef, "--no-cache"] : ["test", "run", absolute];
       const shown = `${binary} ${args.join(" ")}`;
       const found = yield* firstExisting(
         [pkg, checkout].map((folder) => path.join(folder, "node_modules", ".bin", binary)),
@@ -262,7 +273,7 @@ const make = Effect.gen(function* () {
             command.run({
               command: bin,
               args,
-              cwd: isE2e ? checkout : pkg,
+              cwd: isE2e ? e2eCwd : pkg,
               timeout: specRunTimeout,
             }),
             ({ exitCode, output }) =>

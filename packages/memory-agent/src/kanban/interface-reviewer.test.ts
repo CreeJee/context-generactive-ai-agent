@@ -1,6 +1,6 @@
 import { Effect, Option } from "effect";
 import { describe, expect, it } from "vite-plus/test";
-import type { WikiView } from "../wiki/contracts.ts";
+import { AdrStatus, type WikiView } from "../wiki/contracts.ts";
 import {
   InterfaceReviewCallFailed,
   reviewDeclarations,
@@ -79,6 +79,36 @@ describe("InterfaceReviewer", () => {
       calls: [],
     });
     expect(run(reply("{}"), [file([])])).toEqual({ result: { _tag: "Passed" }, calls: [] });
+  });
+
+  it("shows the whole glossary for unmapped exports and passes a wiki of only superseded ADRs", () => {
+    const { calls } = run(reply('{"passed":true,"summary":"ok","issues":[]}'), [
+      file(["fetchWidget"]),
+    ]);
+    expect(calls[0]?.prompt).toContain("Glossary -> 단어사전: bilingual terms");
+    const superseded: WikiView = {
+      ...emptyView,
+      adrs: [
+        {
+          value: {
+            adrId: "ADR-1",
+            title: "t",
+            status: AdrStatus.cases.superseded.make({ supersededBy: "ADR-2" }),
+            problem: "p",
+            decision: "d",
+            rejectedAlternatives: [],
+            invariants: [],
+            relatedDomainSlugs: [],
+            modulePaths: [],
+          },
+          fromOverlay: false,
+        },
+      ],
+    };
+    expect(run(reply("{}"), [file(["fetchWidget"])], superseded)).toEqual({
+      result: { _tag: "Passed" },
+      calls: [],
+    });
   });
 
   it("follows the model's answer and leaves unreadable or failed calls undecided", () => {

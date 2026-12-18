@@ -74,12 +74,11 @@ const isAccepted = AdrStatus.guards.accepted;
 const interfaceReviewPrompt = (
   files: ReadonlyArray<FileDeclaration>,
   view: WikiView,
-  canonical: ReadonlyArray<{ readonly codeTerm: string }>,
   unmapped: ReadonlyArray<{ readonly path: string; readonly symbol: string }>,
 ) => {
-  const mapping = view.glossary
-    .filter(({ value }) => canonical.some(({ codeTerm }) => codeTerm === value.codeTerm))
-    .map(({ value: entry }) => `- ${entry.codeTerm} -> ${entry.domainTerm}: ${entry.meaning}`);
+  const mapping = view.glossary.map(
+    ({ value: entry }) => `- ${entry.codeTerm} -> ${entry.domainTerm}: ${entry.meaning}`,
+  );
   const pages = view.domainPages.map(({ value: page }) =>
     [
       `## ${page.title} (${page.slug})`,
@@ -121,7 +120,7 @@ export const reviewDeclarations = Effect.fn("InterfaceReviewer.reviewDeclaration
   });
   const wikiEmpty =
     input.view.domainPages.length === 0 &&
-    input.view.adrs.length === 0 &&
+    !input.view.adrs.some(({ value }) => isAccepted(value.status)) &&
     input.view.glossary.length === 0;
   if (check.forbidden.length > 0) {
     const offending = exporting.filter((file) =>
@@ -143,7 +142,7 @@ export const reviewDeclarations = Effect.fn("InterfaceReviewer.reviewDeclaration
   const answered = yield* ask({
     conversationModel: input.conversationModel,
     system: interfaceReviewInstructions,
-    prompt: interfaceReviewPrompt(exporting, input.view, check.canonical, check.unmapped),
+    prompt: interfaceReviewPrompt(exporting, input.view, check.unmapped),
   }).pipe(Effect.option);
   return Option.match(answered, {
     onNone: () => undecided(VerdictFailure.cases.Unavailable.make({})),
