@@ -20,10 +20,10 @@
   - `read_wiki_page({ folder, kind: "domain" | "adr", slug, conversation? })` — 도메인 페이지 하나(규칙 포함) 또는 ADR 하나(`slug`에 adrId). 없으면 `{ error: "not_found", kind, slug }`.
   - `read_glossary({ folder, query?, conversation? })` — 단어사전. `query`는 domainTerm·codeTerm의 대소문자 무시 부분 일치입니다.
   - 세 위키 도구는 `Wiki.readView`의 유효 뷰를 돌려주고 `fromOverlay`로 Overlay가 바꾼 항목을 표시합니다. folder가 어떤 프로젝트에도 없으면 `{ error: "project_not_found", folder }`입니다. `conversation`이 있으면 `sessionState`로 Goal이 있는지 보고, 그 대화가 같은 프로젝트에 속할 때만 `workflow_goal_identities`의 goalInstanceId로 Overlay를 얹습니다. 그 밖에는 Base만 보이고, 다른 프로젝트의 데이터는 돌려주지 않습니다. 쓰기 도구는 없습니다.
-  - `read_question_bundle({ conversation })` — Goal의 이해관계자 질문(복사용 텍스트 포함)과 에이전트 가정.
+  - `read_question_bundle({ conversation })` — Goal의 이해관계자 질문·번들·복사 텍스트(에이전트 가정은 `read_pre_release_briefing`에 포함).
   - `answer_stakeholder_question({ conversation, question, choiceId, note? })` — `question`은 questionId 또는 `#번호`. 응답을 기록하고 4-A 결과(confirmed_default, applied_pre_merge, reconciling, unapplied_post_merge와 suggestedGoal)를 돌려줍니다.
   - `read_pre_release_briefing({ conversation })` — 배포 전 브리핑(wikiDiff, questions, assumptions, canRelease).
-  - `approve_wiki_overlay({ conversation, action: "approve" | "reopen" })` — Checkpoint ① 스펙 승인/재오픈. 앱 `POST /api/sessions/:session/wiki`를 부릅니다.
+  - `approve_wiki_overlay({ conversation, action: "approve" | "reopen" })` — Checkpoint ① 스펙 승인/재오픈. 인프로세스에서 `Wiki.approveOverlay`/`Wiki.reopenOverlay` 뒤 세션 `run-state` 발행과 `KanbanOrchestrator.poke`를 수행합니다.
   - 입출력에 `_tag`를 싣지 않습니다.
 
 - `engineMcpToken(storageRoot)` / `mcpTokenFile(storageRoot)` — 토큰을 읽거나 처음에 만들고, 파일 위치 `<storage>/mcp-token`을 돌려줍니다(`token.ts`).

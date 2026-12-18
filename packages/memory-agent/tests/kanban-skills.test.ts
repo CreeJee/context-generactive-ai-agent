@@ -166,7 +166,12 @@ testAgent({ testProvider: {} })("kanban card agents read project skills", (it) =
           const { worker, verifier } = yield* run(skill);
           const given = verifier?.toolNames ?? [];
           expect(worker?.toolNames.length).toBeGreaterThan(0);
-          worker?.toolNames.forEach((tool) => expect(given).toContain(tool));
+          // yield_card and record_assumption belong to the working card agent, never to a verifier.
+          worker?.toolNames
+            .filter((tool) => tool !== "yield_card" && tool !== "record_assumption")
+            .forEach((tool) => expect(given).toContain(tool));
+          expect(given).not.toContain("yield_card");
+          expect(given).not.toContain("record_assumption");
           // save_code_skill is lazy: the model sees it only after asking for it, so it is not listed.
           [
             "find_skill",
