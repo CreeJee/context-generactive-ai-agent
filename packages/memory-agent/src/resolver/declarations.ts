@@ -1,0 +1,287 @@
+/**
+ * Blind declarations of the files a Goal changed, read in the Goal's `.goal` checkout: what the
+ * interface review sees instead of the code. Two tiers: the checkout's own `tsc` emits `.d.ts`
+ * files; a file it cannot give one for falls back to oxc-parser, which keeps the export statements'
+ * signatures and JSDoc and cuts function bodies and value initializers. The JS TypeScript compiler
+ * API is not used.
+ */
+import { Array as Arr, Effect, FileSystem, HashMap, HashSet, Option, Order, Schema } from "effect";
+import type { Comment, Program } from "oxc-parser";
+import { CodeParserUnavailable } from "../code/written-strings.ts";
+import { requireRuntime } from "../runtime/resources.ts";
+import { runProcess } from "../runtime/run-process.ts";
+import { path, posix } from "../runtime/synchronous-path.ts";
+import { codeModuleOf } from "./code-graph.ts";
+
+/** One changed file's declaration text and the names it exports. */
+export interface FileDeclaration {
+  /** Repository-relative path, with `/` separators. */
+  readonly path: string;
+  readonly declaration: string;
+  readonly exports: ReadonlyArray<string>;
+}
+
+/** git could not list the files the checkout changed against the target branch. */
+export class ChangedFilesUnreadable extends Schema.TaggedError<
+  ChangedFilesUnreadable,
+  { readonly brand: unique symbol }
+>()("ChangedFilesUnreadable", { targetBranch: Schema.String }) {}
+
+const sourceFile = /\.tsx?$/;
+const leftOut = /(^|\/)(__tests__|tests)\/|\.(test|spec|e2e)\.[^/]*$|\.d\.tsx?$/;
+
+/** Whether a repository-relative path is a non-test, non-declaration `.ts`/`.tsx` source file. */
+export const isDeclarationSource = (file: string) => sourceFile.test(file) && !leftOut.test(file);
+
+/** Added or modified source files of `HEAD` against `refs/heads/<targetBranch>`, tests left out. */
+export const changedSourceFiles = Effect.fn("Declarations.changedSourceFiles")(function* (
+  toolRoot: string,
+  targetBranch: string,
+) {
+  const out = yield* runProcess({
+    command: "git",
+    args: [
+      "-C",
+      toolRoot,
+      "diff",
+      "--name-only",
+      "--diff-filter=AM",
+      `refs/heads/${targetBranch}...HEAD`,
+    ],
+    maxBuffer: 64 * 1024 * 1024,
+  }).pipe(Effect.mapError(() => ChangedFilesUnreadable.make({ targetBranch })));
+  return out.stdout.split("\n").filter(isDeclarationSource);
+});
+
+/** Drops the `//# sourceMappingURL=` lines tsc writes into an emitted `.d.ts`. */
+export const withoutSourceMap = (text: string) =>
+  text
+    .split("\n")
+    .filter((line) => !line.trimStart().startsWith("//# sourceMappingURL="))
+    .join("\n");
+
+/** The nearest `tsconfig.json` at or above the file's folder, inside the checkout. */
+const nearestTsconfig = Effect.fn("Declarations.nearestTsconfig")(function* (
+  toolRoot: string,
+  file: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const folders = posix
+    .dirname(file)
+    .split("/")
+    .filter((part) => part !== "." && part.length > 0)
+    .map((_, index, parts) => parts.slice(0, parts.length - index).join("/"))
+    .concat([""]);
+  const found = yield* Effect.findFirst(folders, (folder) =>
+    fs.exists(path.join(toolRoot, folder, "tsconfig.json")).pipe(Effect.orElseSucceed(() => false)),
+  );
+  return found;
+});
+
+const declarationName = (file: string) => file.replace(/\.tsx?$/, ".d.ts");
+
+/** Tier 1: `.d.ts` texts of one tsconfig project's files, by repository path. */
+const tscDeclarations = Effect.fn("Declarations.tsc")(function* (
+  toolRoot: string,
+  tsc: string,
+  tsconfigFolder: string,
+  files: ReadonlyArray<string>,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const outDir = yield* fs.makeTempDirectoryScoped();
+  yield* runProcess({
+    command: tsc,
+    args: [
+      "-p",
+      path.join(toolRoot, tsconfigFolder, "tsconfig.json"),
+      "--noEmit",
+      "false",
+      "--declaration",
+      "true",
+      "--emitDeclarationOnly",
+      "true",
+      "--declarationMap",
+      "false",
+      "--outDir",
+      outDir,
+    ],
+    cwd: path.join(toolRoot, tsconfigFolder),
+    maxBuffer: 64 * 1024 * 1024,
+    timeout: 5 * 60 * 1000,
+  }).pipe(Effect.ignore);
+  const emitted = yield* fs.readDirectory(outDir, { recursive: true }).pipe(
+    Effect.map((entries) =>
+      entries
+        .filter((entry) => entry.endsWith(".d.ts"))
+        .map((entry) => entry.split(path.sep).join("/")),
+    ),
+    Effect.orElseSucceed((): ReadonlyArray<string> => []),
+  );
+  const found = yield* Effect.forEach(files, (file) => {
+    const relative = declarationName(
+      tsconfigFolder === "" ? file : posix.relative(tsconfigFolder, file),
+    );
+    const longest = Arr.reduce(
+      emitted.filter((entry) => relative === entry || relative.endsWith(`/${entry}`)),
+      Option.none<string>(),
+      (best, entry) =>
+        Option.match(best, {
+          onNone: () => Option.some(entry),
+          onSome: (kept) => Option.some(entry.length > kept.length ? entry : kept),
+        }),
+    );
+    return Option.match(longest, {
+      onNone: () => Effect.succeed(Option.none<readonly [string, string]>()),
+      onSome: (entry) =>
+        fs.readFileString(path.join(outDir, entry)).pipe(
+          Effect.map((text) => Option.some([file, withoutSourceMap(text)] as const)),
+          Effect.orElseSucceed(() => Option.none<readonly [string, string]>()),
+        ),
+    });
+  });
+  return Arr.getSomes(found);
+}, Effect.scoped);
+
+interface Span {
+  readonly start: number;
+  readonly end: number;
+  readonly text: string;
+}
+
+const exportStatements = HashSet.make(
+  "ExportNamedDeclaration",
+  "ExportDefaultDeclaration",
+  "ExportAllDeclaration",
+  "TSExportAssignment",
+);
+
+const functionValues = HashSet.make("ArrowFunctionExpression", "FunctionExpression");
+
+/** The JSDoc block that ends right before `start`, with only white space between. */
+const jsDocBefore = (source: string, comments: ReadonlyArray<Comment>, start: number) =>
+  Arr.findLast(
+    comments,
+    (comment) =>
+      comment.type === "Block" &&
+      comment.value.startsWith("*") &&
+      comment.end <= start &&
+      source.slice(comment.end, start).trim().length === 0,
+  ).pipe(Option.map((comment) => source.slice(comment.start, comment.end)));
+
+/** Spans to cut from the program: function bodies and value initializers, outermost only. */
+const cutsOf = (program: Program, Visitor: typeof import("oxc-parser").Visitor) => {
+  const cuts: Array<Span> = [];
+  const cutBody = (body: { readonly start: number; readonly end: number } | null) => {
+    if (body !== null) cuts.push({ start: body.start, end: body.end, text: ";" });
+  };
+  new Visitor({
+    FunctionDeclaration: (node) => cutBody(node.body),
+    FunctionExpression: (node) => cutBody(node.body),
+    ArrowFunctionExpression: (node) => {
+      cuts.push({ start: node.body.start, end: node.body.end, text: "…" });
+    },
+    VariableDeclarator: (node) => {
+      if (node.init !== null && !HashSet.has(functionValues, node.init.type)) {
+        cuts.push({ start: node.id.end, end: node.init.end, text: "" });
+      }
+    },
+    PropertyDefinition: (node) => {
+      if (node.value !== null) {
+        cuts.push({
+          start: node.typeAnnotation?.end ?? node.key.end + (node.optional === true ? 1 : 0),
+          end: node.value.end,
+          text: "",
+        });
+      }
+    },
+  }).visit(program);
+  return Arr.sort(
+    cuts.filter(
+      (cut) =>
+        !cuts.some((other) => other !== cut && other.start <= cut.start && cut.end <= other.end),
+    ),
+    Order.mapInput(Order.Number, (cut: Span) => cut.start),
+  );
+};
+
+/** Tier 2: the export statements of `source` with their JSDoc, bodies and initializers cut. */
+export const fallbackDeclaration = Effect.fn("Declarations.fallback")(function* (
+  file: string,
+  source: string,
+) {
+  const { parseSync, Visitor } = yield* requireRuntime("oxc-parser").pipe(
+    Effect.mapError(() => CodeParserUnavailable.make({})),
+  );
+  const parsed = parseSync(file, source, { sourceType: "module" });
+  const cuts = cutsOf(parsed.program, Visitor);
+  return parsed.program.body
+    .filter((statement) => HashSet.has(exportStatements, statement.type))
+    .map((statement) => {
+      const kept = Arr.reduce(
+        cuts.filter((cut) => statement.start <= cut.start && cut.end <= statement.end),
+        { text: "", at: statement.start },
+        ({ text, at }, cut) => ({
+          text: text + source.slice(at, cut.start) + cut.text,
+          at: cut.end,
+        }),
+      );
+      const body = kept.text + source.slice(kept.at, statement.end);
+      return Option.match(jsDocBefore(source, parsed.comments, statement.start), {
+        onNone: () => body,
+        onSome: (doc) => `${doc}\n${body}`,
+      });
+    })
+    .join("\n\n");
+});
+
+const noResolution = { files: HashSet.empty<string>(), packages: HashMap.empty<string, string>() };
+
+/**
+ * Declarations of the source files `HEAD` of the checkout at `toolRoot` added or changed against
+ * `refs/heads/<targetBranch>`: tsc's `.d.ts` where the checkout has a tsconfig and its own tsc,
+ * else the oxc-parser cut. A tsc that exits non-zero still gives the files it wrote.
+ */
+export const extractDeclarations = Effect.fn("Declarations.extract")(function* (
+  toolRoot: string,
+  targetBranch: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const files = yield* changedSourceFiles(toolRoot, targetBranch);
+  const tscPath = path.join(toolRoot, "node_modules", ".bin", "tsc");
+  const hasTsc = yield* fs.exists(tscPath).pipe(Effect.orElseSucceed(() => false));
+  const grouped = yield* Effect.forEach(files, (file) =>
+    Effect.map(nearestTsconfig(toolRoot, file), (folder) => [folder, file] as const),
+  );
+  const projects = Arr.groupBy(
+    grouped.flatMap(([folder, file]) =>
+      Option.match(folder, { onNone: () => [], onSome: (found) => [[found, file] as const] }),
+    ),
+    ([folder]) => folder,
+  );
+  const emitted = hasTsc
+    ? yield* Effect.forEach(Object.entries(projects), ([folder, members]) =>
+        tscDeclarations(
+          toolRoot,
+          tscPath,
+          folder,
+          members.map(([, file]) => file),
+        ),
+      )
+    : [];
+  const byFile = HashMap.fromIterable(emitted.flat());
+  return yield* Effect.forEach(files, (file) =>
+    Effect.gen(function* () {
+      const source = yield* fs.readFileString(path.join(toolRoot, file));
+      const declaration = yield* Option.match(HashMap.get(byFile, file), {
+        onSome: Effect.succeed,
+        onNone: () => fallbackDeclaration(file, source),
+      });
+      const module = yield* codeModuleOf(file, source, noResolution);
+      return {
+        path: file,
+        declaration,
+        exports: module.exports.map(({ name }) => name),
+      } satisfies FileDeclaration;
+    }),
+  );
+});
