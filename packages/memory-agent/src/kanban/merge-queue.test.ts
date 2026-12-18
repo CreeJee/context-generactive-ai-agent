@@ -1254,4 +1254,59 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
       }),
     gitTimeout,
   );
+
+  it.effect(
+    "drops a Goal check an answer to be reconciled came in during, and checks again after it",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* kanbanFixture;
+        const write = yield* writer;
+        const calls = yield* Ref.make(0);
+        const entered = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const run = yield* openKanbanOwner(fixture, yield* Effect.scope, {
+          agent: (agent) => Effect.as(write(agent, "a1.txt", "a1\n"), finished),
+          verifyGoal: () =>
+            Effect.gen(function* () {
+              if ((yield* Ref.getAndUpdate(calls, (n) => n + 1)) === 0) {
+                yield* Deferred.succeed(entered, undefined);
+                yield* Deferred.await(release);
+              }
+              return passed;
+            }),
+        });
+        yield* run(
+          Effect.gen(function* () {
+            const store = yield* GoalQuestions;
+            const schedules = yield* GoalSchedules;
+            const board = yield* executingPlan(fixture, [card("a1")]);
+            const goal = board.goalInstanceId;
+            yield* schedules.setProtectedBranches(board.projectId, []);
+            yield* store.putQuestion(board.projectId, goal, refundQuestion);
+            yield* (yield* KanbanOrchestrator).start(board.sessionId);
+            yield* Deferred.await(entered);
+            expect(yield* mergeOf(goal)).toSatisfy(mergeIs("Verifying"));
+            yield* store.saveAnswer(board.projectId, goal, refundQuestion.questionId, {
+              choiceId: "later",
+              resolution: "reconciling",
+              answeredAt: "2026-12-18T00:00:00.000Z",
+            });
+            yield* Deferred.succeed(release, undefined);
+            yield* eventually(mergeOf(goal), (state) => state === null);
+            const schedule = yield* schedules.get(goal);
+            expect(Option.map(schedule, (found) => found.verifiedHead)).toEqual(Option.some(null));
+            expect(yield* preReleaseOf(board.sessionId, goal)).toEqual([]);
+
+            yield* (yield* KanbanBoardActions).markReconciled(
+              { sessionId: board.sessionId, reconciledCardIds: [] },
+              BoardAuthor.cases.Orchestrator.make({ runId: "planner-run" }),
+            );
+            yield* answerPreRelease(board, "merge");
+            yield* eventually(mergeOf(goal), mergeIs("Merged"));
+            expect(yield* Ref.get(calls)).toBe(2);
+          }).pipe(withQuestions),
+        );
+      }),
+    gitTimeout,
+  );
 });

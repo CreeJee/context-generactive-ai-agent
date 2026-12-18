@@ -88,6 +88,17 @@ testAgent()("SessionsGroup wiki, questions and briefing", (it) => {
       expect(yield* api.changeWiki(id, { _tag: "ReopenOverlay" })).toEqual({
         overlayStatus: "draft",
       });
+      yield* wiki.putDomainRule(project, goalId, {
+        slug: "refund",
+        ruleId: "r1",
+        body: "환불은 refund.ts 가 처리한다",
+        provenance: { source: "user", quote: "said so" },
+      });
+      const impure = yield* Effect.flip(api.changeWiki(id, { _tag: "ApproveOverlay" }));
+      expect([impure.code, impure.refusalReason]).toEqual(["domain_impure", "body: .ts"]);
+      // A closed Overlay still shows its status.
+      yield* wiki.discardOverlay(goalId);
+      expect((yield* api.wiki(id)).overlayStatus).toBe("discarded");
     }),
   );
 

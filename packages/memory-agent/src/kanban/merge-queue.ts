@@ -659,6 +659,13 @@ const make = Effect.gen(function* () {
             }),
           ),
         );
+        // An answer that came in during the check (4-A) voids it: the Goal verifies again once
+        // the planner reconciles the answer.
+        if (yield* questions.hasReconciling(goal.goalInstanceId)) {
+          yield* schedules.setVerifiedHead(goal.goalInstanceId, null);
+          yield* setMerge(goal, null);
+          return Option.none();
+        }
         const passed = yield* Match.valueTags(verdict, {
           Failed: ({ failure }) => Effect.as(goalCheckFailed(goal, head, failure), false),
           Passed: () =>
@@ -673,7 +680,11 @@ const make = Effect.gen(function* () {
         if (!passed) return Option.none();
       }
       // An answer that came in during the check holds the Goal before it is reviewed or merged.
-      if (yield* questions.hasReconciling(goal.goalInstanceId)) return Option.none();
+      if (yield* questions.hasReconciling(goal.goalInstanceId)) {
+        yield* schedules.setVerifiedHead(goal.goalInstanceId, null);
+        yield* setMerge(goal, null);
+        return Option.none();
+      }
       const protectedBranch = (yield* schedules.protectedBranches(goal.projectId)).includes(target);
       const prAvailable = Effect.map(
         findExecutable("gh").pipe(Effect.provideService(FileSystem.FileSystem, fs)),

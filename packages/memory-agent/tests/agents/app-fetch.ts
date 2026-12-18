@@ -535,7 +535,7 @@ const route = Effect.fnUntraced(function* (
           Effect.gen(function* () {
             const { projectId, goalInstanceId } = yield* goalOf(sessionId!);
             const view = yield* wiki.readView(projectId, goalInstanceId);
-            const overlay = yield* wiki.activeOverlay(projectId, goalInstanceId);
+            const overlay = yield* wiki.findOverlay(projectId, goalInstanceId);
             return {
               goalInstanceId,
               overlayStatus: Option.getOrNull(Option.map(overlay, ({ status }) => status)),
@@ -562,7 +562,8 @@ const route = Effect.fnUntraced(function* (
         }).pipe(
           Effect.catchTags({
             OverlayEmpty: () => Effect.fail({ error: "spec_empty" }),
-            DomainLayerImpure: () => Effect.fail({ error: "domain_impure" }),
+            DomainLayerImpure: ({ field, matched }) =>
+              Effect.fail({ error: "domain_impure", reason: `${field}: ${matched}` }),
             OverlayNotActive: () => Effect.fail({ error: "overlay_not_active" }),
           }),
         ),

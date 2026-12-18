@@ -305,4 +305,67 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
       }),
     gitTimeout,
   );
+
+  it.effect(
+    "keeps a card held until every question holding it is reconciled, even when left out",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* kanbanFixture;
+        const holding = yield* Deferred.make<void>();
+        const run = yield* openKanbanOwner(fixture, yield* Effect.scope, {
+          agent: (agent) =>
+            Effect.gen(function* () {
+              if (agent.card.id !== "a" || (yield* Deferred.isDone(holding))) return finished;
+              yield* Deferred.succeed(holding, undefined);
+              return yield* Effect.never;
+            }),
+        });
+        yield* run(
+          Effect.gen(function* () {
+            const board = yield* executingPlan(fixture, [card("a")]);
+            yield* (yield* GoalSchedules).setProtectedBranches(board.projectId, []);
+            const store = yield* GoalQuestions;
+            const actions = yield* KanbanBoardActions;
+            const attempts = yield* CardAttempts;
+            yield* store.putQuestion(board.projectId, board.goalInstanceId, question("q1", ["a"]));
+            yield* store.putQuestion(board.projectId, board.goalInstanceId, question("q2", ["a"]));
+            yield* (yield* KanbanOrchestrator).start(board.sessionId);
+            yield* Deferred.await(holding);
+            yield* Effect.forEach(["q1", "q2"], (questionId) =>
+              actions.answerQuestion({ sessionId: board.sessionId, questionId, choiceId: "later" }),
+            );
+            expect((yield* attempts.ladder(board.goalInstanceId, "a")).reason).toEqual(
+              CardHoldReason.cases.QuestionReconciling.make({ questionIds: ["q1", "q2"] }),
+            );
+            yield* Effect.repeat(situation(board.goalInstanceId), {
+              until: (text) => text.includes("question_answered"),
+              schedule: Schedule.spaced("20 millis"),
+            }).pipe(Effect.timeout("5 seconds"));
+
+            yield* actions.markReconciled(
+              { sessionId: board.sessionId, questionIds: ["q1"], reconciledCardIds: ["a"] },
+              planner,
+            );
+            expect((yield* attempts.ladder(board.goalInstanceId, "a")).reason).toEqual(
+              CardHoldReason.cases.QuestionReconciling.make({ questionIds: ["q2"] }),
+            );
+            const steps = (yield* (yield* Workflows).get(board.sessionId)).plan!.steps;
+            expect(status(steps, "a")).toBe("blocked");
+
+            // The planner leaves a out: its last question is reconciled, so it is released.
+            yield* actions.markReconciled(
+              { sessionId: board.sessionId, questionIds: ["q2"], reconciledCardIds: [] },
+              planner,
+            );
+            expect(yield* answerOf(board.projectId, board.goalInstanceId, "q2")).toMatchObject({
+              reconciledCardIds: [],
+            });
+            expect((yield* attempts.ladder(board.goalInstanceId, "a")).reason).toBeNull();
+            const released = (yield* (yield* Workflows).get(board.sessionId)).plan!.steps;
+            expect(status(released, "a")).toBe("ready");
+          }).pipe(withQuestions),
+        );
+      }),
+    gitTimeout,
+  );
 });

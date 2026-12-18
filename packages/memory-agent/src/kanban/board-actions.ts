@@ -6,6 +6,7 @@ import {
   Effect,
   HashMap,
   HashSet,
+  Iterable,
   Layer,
   Match,
   Option,
@@ -1248,13 +1249,33 @@ const make = Effect.gen(function* () {
               }),
         { discard: true },
       );
+      const stillReconcilingIds = HashSet.fromIterable(
+        Iterable.map(
+          Iterable.filter(
+            yield* questionsOf(projectId, goalInstanceId),
+            (question) => question.answer?.resolution === "reconciling",
+          ),
+          (question) => question.questionId,
+        ),
+      );
       const steps = (yield* workflows.get(input.sessionId)).plan?.steps ?? [];
       yield* Effect.forEach(
-        steps.filter((step) => input.reconciledCardIds.includes(step.id)),
+        steps,
         Effect.fnUntraced(function* (step) {
           const ladder = yield* attempts.ladder(goalInstanceId, step.id);
           if (ladder.reason === null || !CardHoldReason.guards.QuestionReconciling(ladder.reason))
             return;
+          const remaining = ladder.reason.questionIds.filter((id) =>
+            HashSet.has(stillReconcilingIds, id),
+          );
+          if (remaining.length > 0) {
+            if (remaining.length === ladder.reason.questionIds.length) return;
+            yield* attempts.updateLadder(goalInstanceId, step.id, (current) => ({
+              ...current,
+              reason: CardHoldReason.cases.QuestionReconciling.make({ questionIds: remaining }),
+            }));
+            return;
+          }
           yield* attempts.updateLadder(goalInstanceId, step.id, (current) => ({
             ...current,
             reason: null,

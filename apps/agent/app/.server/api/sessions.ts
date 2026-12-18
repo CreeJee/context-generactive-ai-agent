@@ -200,7 +200,7 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
         Effect.gen(function* () {
           const { projectId, goalInstanceId } = yield* goalOf(session);
           const view = yield* wiki.readView(projectId, goalInstanceId);
-          const overlay = yield* wiki.activeOverlay(projectId, goalInstanceId);
+          const overlay = yield* wiki.findOverlay(projectId, goalInstanceId);
           return {
             goalInstanceId,
             overlayStatus: Option.getOrNull(Option.map(overlay, ({ status }) => status)),

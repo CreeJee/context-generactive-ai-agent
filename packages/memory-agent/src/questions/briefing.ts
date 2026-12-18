@@ -1,6 +1,7 @@
 import { Array, Effect, Option, Schema } from "effect";
 import {
   Adr,
+  AdrStatus,
   DomainRule,
   GlossaryEntry,
   OverlayStatus,
@@ -111,9 +112,9 @@ const wikiDiff = (base: WikiView, effective: WikiView): WikiDiff => {
   );
   const superseded = adrDiff.modified.filter(
     (adr) =>
-      adr.status._tag === "superseded" &&
+      AdrStatus.guards.superseded(adr.status) &&
       !base.adrs.some(
-        ({ value }) => value.adrId === adr.adrId && value.status._tag === "superseded",
+        ({ value }) => value.adrId === adr.adrId && AdrStatus.guards.superseded(value.status),
       ),
   );
   const adrs = {

@@ -1051,6 +1051,8 @@ export const subagentCardAgentsLayer = Layer.effectContext(
   Layer.provide(
     Layer.mergeAll(
       NodeCrypto.layer,
+      Wiki.layer,
+      GoalQuestions.layer,
       InterfaceReviewer.layer,
       BehavioralSpecRunner.layer.pipe(Layer.provide(SpecCommand.layer)),
     ),

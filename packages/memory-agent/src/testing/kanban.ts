@@ -1,3 +1,4 @@
+import { GoalQuestions } from "../questions/questions.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { Context, Effect, FileSystem, Layer, Option, Path, Schedule, type Scope } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
@@ -235,6 +236,7 @@ export const kanbanBoardOwner = (owner: {
     Layer.provideMerge(owner.outcomeVerifier ?? passingOutcomeVerifier),
     Layer.provideMerge(owner.conflictResolver ?? unavailableConflictResolver),
     Layer.provideMerge(OutcomeLedger.layer),
+    Layer.provideMerge(GoalQuestions.layer),
     Layer.provideMerge(kanbanOwner(owner)),
   );
 
