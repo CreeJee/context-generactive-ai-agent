@@ -231,6 +231,7 @@ testAgent()("engine MCP endpoint", (it) => {
         "list_goals",
         "start_goal",
         "read_goal_board",
+        "wait_goal_board",
         "change_goal_board",
         "answer_goal_decision",
         "find_memory",
@@ -244,6 +245,10 @@ testAgent()("engine MCP endpoint", (it) => {
         "read_pre_release_briefing",
         "approve_wiki_overlay",
       ]);
+      expect(tools.find((tool) => tool.name === "wait_goal_board")?.annotations).toMatchObject({
+        readOnlyHint: true,
+        openWorldHint: false,
+      });
       const answerDecision = tools.find((tool) => tool.name === "answer_goal_decision");
       for (const word of ["PreReleaseReview", "merge", "create_pr", "manual_merge", "rework"])
         expect(answerDecision?.description).toContain(word);

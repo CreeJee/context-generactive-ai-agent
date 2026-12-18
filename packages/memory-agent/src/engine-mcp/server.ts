@@ -45,6 +45,7 @@ import { findMemoryUse, readEvidence, traceEvidence } from "../tools/memory.ts";
 import { type Adr, AdrStatus, type WikiView } from "../wiki/contracts.ts";
 import { Wiki } from "../wiki/wiki.ts";
 import { engineMcpToken, mcpTokenFile } from "./token.ts";
+import { waitForBoard } from "./wait-board.ts";
 
 /** The services the memory tools read with: the search, and what reading and tracing a node use. */
 type MemoryReads = MemorySearch | Nodes | Graph | Interpretations;
@@ -94,6 +95,20 @@ const ReadBoardInput = Schema.Struct({
     Schema.Literals(["summary", "full"]).annotate({
       description:
         "`summary` keeps on each card only number, id, title, status, dependsOn, risk, held, awaitingApproval, failures, notBefore, stop and commitSha; `full` (the default) keeps every field.",
+    }),
+  ),
+});
+const WaitBoardInput = Schema.Struct({
+  conversation: Conversation,
+  timeoutMs: Schema.optionalKey(
+    Schema.Int.check(Schema.isBetween({ minimum: 100, maximum: 120_000 })).annotate({
+      description: "How long to wait in milliseconds; 30000 when left out.",
+    }),
+  ),
+  waitForChange: Schema.optionalKey(
+    Schema.Boolean.annotate({
+      description:
+        "true waits until the board changes even when a reason already holds; false (the default) answers at once when one holds.",
     }),
   ),
 });
@@ -161,6 +176,7 @@ const TraceEvidenceInput = Schema.Struct({ ...traceEvidence.parameters.fields, f
 const listGoalsSchema = Schema.toStandardJSONSchemaV1(Schema.toStandardSchemaV1(ListGoalsInput));
 const startGoalSchema = Schema.toStandardJSONSchemaV1(Schema.toStandardSchemaV1(StartGoalInput));
 const readBoardSchema = Schema.toStandardJSONSchemaV1(Schema.toStandardSchemaV1(ReadBoardInput));
+const waitBoardSchema = Schema.toStandardJSONSchemaV1(Schema.toStandardSchemaV1(WaitBoardInput));
 const changeBoardSchema = Schema.toStandardJSONSchemaV1(
   Schema.toStandardSchemaV1(ChangeBoardInput),
 );
@@ -535,10 +551,11 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     });
   });
 
-  const readBoard = Effect.fn("EngineMcp.readBoard")(function* ({
-    conversation,
-    view,
-  }: typeof ReadBoardInput.Type) {
+  /** A conversation's board as read_goal_board answers it, and the Goal's project. */
+  const boardSnapshot = Effect.fn("EngineMcp.boardSnapshot")(function* (
+    conversation: string,
+    view?: "summary" | "full",
+  ) {
     const [state, shown, approvals] = yield* Effect.all(
       [api.sessionState(conversation), board.read(conversation), api.approvals(conversation)],
       { concurrency: 3 },
@@ -553,7 +570,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
       goalInstanceId === null
         ? null
         : yield* goalBranchOf(root, goalInstanceId, shown.running?.mode ?? null);
-    return yield* answered({
+    const answer = {
       conversation,
       goal: goalOf(state),
       goalInstanceId,
@@ -561,6 +578,60 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
       stageOnly: state.workflow.stageOnly ?? false,
       ...(yield* boardView(shown, { goalBranch, ...optionalProperty("view", view) })),
       approvals: approvals.map(approvalView),
+    };
+    return { answer, projectId: owner?.projectId ?? null };
+  });
+
+  const readBoard = Effect.fn("EngineMcp.readBoard")(function* ({
+    conversation,
+    view,
+  }: typeof ReadBoardInput.Type) {
+    return yield* answered((yield* boardSnapshot(conversation, view)).answer);
+  });
+
+  /** The Goal's Overlay status, and how many page, rule and ADR entries it holds (none: null, 0). */
+  const overlayOf = Effect.fn("EngineMcp.overlayOf")(function* (
+    projectId: string | null,
+    goalInstanceId: string | null,
+  ) {
+    if (projectId === null || goalInstanceId === null) return { status: null, specEntries: 0 };
+    const wiki = yield* Wiki;
+    const overlay = yield* wiki.findOverlay(projectId, goalInstanceId);
+    const sql = yield* SqlClient.SqlClient;
+    const counted = yield* SqlSchema.findOne({
+      Request: Schema.Struct({ projectId: Schema.String, goalInstanceId: Schema.String }),
+      Result: Schema.Struct({ entries: Schema.Finite }),
+      execute: (request) => sql`
+        SELECT COUNT(*) AS entries FROM wiki_overlay_entries
+        WHERE project_id = ${request.projectId} AND goal_instance_id = ${request.goalInstanceId}
+          AND entry IS NOT NULL AND kind <> 'glossary_term'`,
+    })({ projectId, goalInstanceId });
+    return {
+      status: Option.getOrNull(Option.map(overlay, (found) => found.status)),
+      specEntries: counted.entries,
+    };
+  }, Effect.orDie);
+
+  const waitBoard = Effect.fn("EngineMcp.waitBoard")(function* ({
+    conversation,
+    timeoutMs,
+    waitForChange,
+  }: typeof WaitBoardInput.Type) {
+    const events = yield* AppEvents;
+    const read = Effect.gen(function* () {
+      const { answer, projectId } = yield* boardSnapshot(conversation);
+      return { ...answer, overlay: yield* overlayOf(projectId, answer.goalInstanceId) };
+    });
+    const waited = yield* waitForBoard({
+      events: events.sessionStream(conversation),
+      read,
+      timeoutMs: timeoutMs ?? 30_000,
+      waitForChange: waitForChange ?? false,
+    });
+    return yield* answered({
+      reason: waited.reason,
+      timedOut: waited.timedOut,
+      ...waited.snapshot,
     });
   });
 
@@ -1075,6 +1146,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
       | FileSystem.FileSystem
       | ChildProcessSpawner.ChildProcessSpawner
     >,
+    signal?: AbortSignal,
   ) =>
     Effect.runPromiseWith(context)(
       tool.pipe(
@@ -1086,6 +1158,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
           ),
         ),
       ),
+      optionalProperty("signal", signal),
     );
 
   const serverFor = () => {
@@ -1119,6 +1192,16 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
         annotations: { readOnlyHint: true, openWorldHint: false },
       },
       (input) => run(readBoard(input)),
+    );
+    server.registerTool(
+      "wait_goal_board",
+      {
+        description:
+          "Wait until one conversation's Goal board needs you, instead of polling read_goal_board. Answers read_goal_board's full answer plus `overlay` (`{ status, specEntries }`: the Goal's Overlay status, null without one, and its page, rule and ADR entries), with `reason` and `timedOut`. `reason` is the first that holds, in this order: decision (an open decision), approval (a tool call or card waiting for approval, or a draft Overlay with a page, rule or ADR to approve), all_held (every card left is held), loop_stopped, planner_stalled, blocked (the running board has no card working, runnable or delayed, and a blocked card), staged (stageOnly and a ready Plan not running yet), merged, completed, closed. With `waitForChange` false (the default) it answers at once when a reason holds, else when one comes. With `waitForChange` true it answers when the board changed since the call (its reason, or `changed`). After `timeoutMs` (default 30000, 100 to 120000) it answers `reason: \"timeout\", timedOut: true` with the board as it stands.",
+        inputSchema: waitBoardSchema,
+        annotations: { readOnlyHint: true, openWorldHint: false },
+      },
+      (input, extra) => run(waitBoard(input), extra.mcpReq.signal),
     );
     server.registerTool(
       "change_goal_board",
