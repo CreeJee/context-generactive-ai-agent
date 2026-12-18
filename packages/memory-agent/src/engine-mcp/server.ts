@@ -11,6 +11,7 @@ import { Array as Arr, Cause, Effect, FileSystem, Match, Option, Schema, Struct 
 import type { ChildProcessSpawner } from "effect/process";
 import { SqlClient, type SqlError, SqlSchema } from "effect/sql";
 import type { AppApi, AppRequestFailed, ProjectSummary, RunSummary } from "../acp/app-api.ts";
+import { SessionChange } from "../api/app-api/sessions.ts";
 import { StorageRoot } from "../config/storage-root.ts";
 import {
   BoardChange,
@@ -62,7 +63,8 @@ type FactoryUses = GoalQuestions | KanbanBoardActions | KanbanOrchestrator | App
  */
 
 /** The app API calls the tools make: the board's, and the ones that list Goals. */
-export type EngineMcpApi = GoalBoardApi & Pick<AppApi, "version" | "sessionState" | "sessions">;
+export type EngineMcpApi = GoalBoardApi &
+  Pick<AppApi, "version" | "sessionState" | "sessions" | "createSession" | "changeWorkflow">;
 
 const Folder = Schema.String.annotate({
   description:
@@ -73,6 +75,19 @@ const Conversation = Schema.String.annotate({
 });
 
 const ListGoalsInput = Schema.Struct({ folder: Schema.optionalKey(Folder) });
+const StartGoalInput = Schema.Struct({
+  conversation: Schema.optionalKey(Conversation),
+  folder: Schema.optionalKey(Folder),
+  title: Schema.optionalKey(
+    Schema.String.annotate({ description: "The title of a conversation made for the folder." }),
+  ),
+  stageOnly: Schema.optionalKey(
+    Schema.Boolean.annotate({
+      description:
+        "Stop at a ready Plan for review even when the permission mode approves it. Omitted on a planning conversation keeps its current value.",
+    }),
+  ),
+});
 const ReadBoardInput = Schema.Struct({
   conversation: Conversation,
   view: Schema.optionalKey(
@@ -144,6 +159,7 @@ const TraceEvidenceInput = Schema.Struct({ ...traceEvidence.parameters.fields, f
 
 /** The tools' inputs as the SDK takes them: validated on each call, listed as JSON Schema. */
 const listGoalsSchema = Schema.toStandardJSONSchemaV1(Schema.toStandardSchemaV1(ListGoalsInput));
+const startGoalSchema = Schema.toStandardJSONSchemaV1(Schema.toStandardSchemaV1(StartGoalInput));
 const readBoardSchema = Schema.toStandardJSONSchemaV1(Schema.toStandardSchemaV1(ReadBoardInput));
 const changeBoardSchema = Schema.toStandardJSONSchemaV1(
   Schema.toStandardSchemaV1(ChangeBoardInput),
@@ -175,7 +191,7 @@ const traceEvidenceSchema = Schema.toStandardJSONSchemaV1(
 
 const instructions = `Tools of the context-agent engine on this computer: its Goals, their kanban boards, and its stored memory.
 A Goal belongs to one engine conversation. Its Plan is a board of cards; when the Plan is approved the board runs as kanban and card agents work the cards in their own git worktrees.
-Start with list_goals (pass your working folder), read one board with read_goal_board, make one change at a time with change_goal_board (a card, the Plan, or the board as a whole), and answer a decision the board waits for with answer_goal_decision. A change acts at once, as a person's change on the board does; the engine refuses what a card's state does not allow and answers with a reason code.
+Start with list_goals (pass your working folder); start_goal turns a conversation (or a new one in your folder) into a Goal, with stageOnly to stop at a ready Plan for review. Read one board with read_goal_board, make one change at a time with change_goal_board (a card, the Plan, or the board as a whole), and answer a decision the board waits for with answer_goal_decision. A change acts at once, as a person's change on the board does; the engine refuses what a card's state does not allow and answers with a reason code.
 Look up what the engine remembers of the project with find_memory, read a match's whole original with read_evidence (a long one in pages; matchedSpan.start is the offset of the matching part), and follow it back to the user turn it answered, with the corrections made since, with trace_evidence.
 Read the project's wiki (domain pages and rules, ADRs, glossary) with list_wiki, read_wiki_page and read_glossary; pass a conversation to see its Goal's Overlay on top of Base.
 A Goal's stakeholder questions read with read_question_bundle (copy-paste text per role) and take an answer with answer_stakeholder_question; read_pre_release_briefing shows what the Goal changes before it merges, and approve_wiki_overlay locks or unlocks its spec.`;
@@ -817,6 +833,64 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
   });
 
   /**
+   * Puts a conversation in Goal mode: a given one, or a new one in the folder's project. Chat
+   * moves to Goal with `stageOnly`; planning only takes a given `stageOnly`; running is refused.
+   */
+  const startGoal = Effect.fn("EngineMcp.startGoal")(function* (input: typeof StartGoalInput.Type) {
+    if (input.conversation === undefined && input.folder === undefined)
+      return yield* refused({ error: "invalid_input", reason: "conversation or folder needed" });
+    const sql = yield* SqlClient.SqlClient;
+    const projects = yield* api.projects;
+    const target = yield* Option.match(Option.fromUndefinedOr(input.conversation), {
+      onSome: (conversation) =>
+        SqlSchema.findOneOption({
+          Request: Schema.String,
+          Result: Schema.Struct({ project_id: Schema.String }),
+          execute: (id) => sql`SELECT project_id FROM sessions WHERE id = ${id}`,
+        })(conversation).pipe(
+          Effect.orDie,
+          Effect.map(
+            Option.map((row) => ({ conversation, projectId: row.project_id, created: false })),
+          ),
+        ),
+      onNone: () =>
+        Effect.flatMap(projectAt(projects, input.folder ?? ""), (project) =>
+          Option.match(project, {
+            onNone: () => Effect.succeedNone,
+            onSome: ({ id }) =>
+              Effect.map(api.createSession(id, optionalProperty("title", input.title)), (session) =>
+                Option.some({ conversation: session.id, projectId: id, created: true }),
+              ),
+          }),
+        ),
+    });
+    if (Option.isNone(target))
+      return yield* input.conversation === undefined
+        ? refused({ error: "project_not_found", folder: input.folder })
+        : refused({ error: "conversation_not_found", conversation: input.conversation });
+    const { conversation, projectId } = target.value;
+    const before = yield* api.sessionState(conversation);
+    if (before.workflow.phase === "running")
+      return yield* refused({ error: "goal_already_running", conversation });
+    if (before.workflow.phase !== "planning" || input.stageOnly !== undefined)
+      yield* api.changeWorkflow(
+        conversation,
+        SessionChange.cases.Move.make({
+          move: "goal",
+          ...optionalProperty("stageOnly", input.stageOnly),
+        }),
+      );
+    const after = yield* api.sessionState(conversation);
+    return yield* answered({
+      conversation,
+      projectId,
+      phase: after.workflow.phase,
+      stageOnly: after.workflow.stageOnly ?? false,
+      goalInstanceId: yield* goalInstanceOf(projectId, conversation),
+    });
+  });
+
+  /**
    * The project and Goal of a conversation, for the tools that act on its Goal: a conversation
    * the store does not know is conversation_not_found, one outside every listed project
    * project_not_found, one without a Goal goal_missing.
@@ -1025,6 +1099,16 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
         annotations: { readOnlyHint: true, openWorldHint: false },
       },
       (input) => run(listGoals(input)),
+    );
+    server.registerTool(
+      "start_goal",
+      {
+        description:
+          "Start a Goal in a conversation: name one with `conversation`, or pass your working `folder` (and an optional `title`) to make a new conversation in its project. A Chat conversation moves to Goal planning; `stageOnly` true makes a ready Plan wait for review (change_goal_board start runs it) even when the permission mode approves it. A conversation already planning only takes a given `stageOnly`; omitted keeps its value. Answers `{ conversation, projectId, phase, stageOnly, goalInstanceId }` (goalInstanceId null until the Goal is written), or `{ error }`: invalid_input (neither conversation nor folder), project_not_found, conversation_not_found, goal_already_running.",
+        inputSchema: startGoalSchema,
+        annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+      },
+      (input) => run(startGoal(input)),
     );
     server.registerTool(
       "read_goal_board",

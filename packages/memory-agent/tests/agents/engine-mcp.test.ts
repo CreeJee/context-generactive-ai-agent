@@ -229,6 +229,7 @@ testAgent()("engine MCP endpoint", (it) => {
       const { tools } = yield* sdk(() => client.listTools());
       expect(tools.map((tool) => tool.name)).toEqual([
         "list_goals",
+        "start_goal",
         "read_goal_board",
         "change_goal_board",
         "answer_goal_decision",
@@ -975,6 +976,63 @@ testAgent()("engine MCP endpoint", (it) => {
         overlayStatus: "approved",
       });
       expect((yield* overlay("reopen")).value).toMatchObject({ overlayStatus: "draft" });
+    }),
+  );
+  it.effect("start_goal starts a Goal in a conversation or a new one in the folder", () =>
+    Effect.gen(function* () {
+      const { project, sessionId } = yield* freshProject();
+      const { handle, token } = yield* endpoint;
+      const client = yield* connected(handle, token);
+      const start = (args: { readonly [argument: string]: JsonValue }) =>
+        called(client, "start_goal", args);
+
+      expect((yield* start({})).value).toMatchObject({ error: "invalid_input" });
+      expect((yield* start({ folder: "/no/such/project/folder" })).value).toMatchObject({
+        error: "project_not_found",
+      });
+
+      // A folder alone makes a new conversation of its project and moves it to Goal.
+      const made = yield* start({ folder: project.root, title: "Made" });
+      expect(made.refused).toBe(false);
+      expect(made.value).toEqual({
+        conversation: expect.any(String),
+        projectId: project.id,
+        phase: "planning",
+        stageOnly: false,
+        goalInstanceId: null,
+      });
+
+      // Chat moves to Goal with stageOnly; planning keeps it unless given.
+      expect((yield* start({ conversation: sessionId, stageOnly: true })).value).toMatchObject({
+        conversation: sessionId,
+        phase: "planning",
+        stageOnly: true,
+      });
+      expect((yield* start({ conversation: sessionId })).value).toMatchObject({
+        phase: "planning",
+        stageOnly: true,
+      });
+      expect((yield* start({ conversation: sessionId, stageOnly: false })).value).toMatchObject({
+        phase: "planning",
+        stageOnly: false,
+      });
+
+      // A running Goal is refused.
+      yield* goalWithCards(sessionId);
+      const workflows = yield* current(Workflows);
+      yield* workflows.updatePlan(sessionId, {
+        summary: "Cards",
+        steps: [card("a")],
+        risks: [],
+        openQuestions: [],
+        status: "ready",
+      });
+      yield* workflows.move(sessionId, "run");
+      const running = yield* start({ conversation: sessionId });
+      expect(running).toEqual({
+        refused: true,
+        value: { error: "goal_already_running", conversation: sessionId },
+      });
     }),
   );
 });
