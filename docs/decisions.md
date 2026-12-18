@@ -7463,3 +7463,19 @@ Goal 7에서 대화가 준비된 Plan(plan.status ready)에서 검토를 기다�
 - **저장 위치**: `session_workflows.stage_only INTEGER NOT NULL DEFAULT 0`(마이그레이션 `sessionStageOnlyMigration`, 배열 끝에 추가). 세션 키의 고칠 수 있는 행이라 고치지 않는 `workflow_state_revisions`에는 넣지 않는다. 기존 행은 0(false)으로 읽혀 backfill이 없고, 되돌리기는 열을 지우는 것이다. 예전 revision을 디코드하면 stageOnly는 false다.
 - **읽기와 쓰기**: `Workflows.get`이 `w.stage_only`를 `WorkflowState.stageOnly`로 얹고, `save`는 phase가 planning일 때만 그 값을 쓰고 그 밖에는 0을 쓴다. 그래서 Move run·Move chat·Goal 중지(stop)·완료처럼 planning을 떠나는 모든 저장이 지운다. Move goal은 `stageOnly`가 주어지면 그 값으로, 없으면 지금 값을 유지한다.
 - **효과**: auto/full 권한 모드에서도 stageOnly인 대화의 준비된 Plan은 소유자가 자동 승인하지 않는다(`chat.ts`). 사용자가 Move run(`/execute`, 페이지 승인)으로 시작한다. ACP에서는 `/goal --stage [글]`로 켠다.
+
+## allHeld는 카드를 human_decision으로 옮기지 않는다 (2026-12-18)
+
+Goal 7에서 `KanbanBoardView.allHeld`를 순수 함수 `boardAllHeld`로 계산한다. 남은 일이 모두 사람의 hold를 기다릴 때 보드·MCP(`read_goal_board`, `wait_goal_board`의 `all_held`)에 알리기만 하고, 카드는 backlog/ready에 둔 채 hold로 남긴다. human_decision 열로 옮기지 않으며 HumanDecision 요청도 만들지 않는다. backlog/ready + hold 불변식과 실패 사다리를 그대로 두기 위해서다. hold는 그 카드의 재시도 대기(notBefore)를 지운다.
+
+## change_goal_board 하나로 보드를 다루고 requeue를 합친다 (2026-12-18)
+
+MCP·ACP의 보드 변경은 `change_goal_board`의 `BoardChange` 하나로 둔다. `requeue`는 카드의 열린 판단이 RetryExhausted면 그 판단에 requeue로 답하고, 다른 판단이 있으면 `decision_pending`으로 거절하며, 없으면 `BoardIntent.Requeue`를 보낸다. 호출자가 판단 응답과 재대기를 구별하지 않아도 된다. `hold`·`release`는 칸반 전 draft·ready Plan에서도 되고, `start`는 ready Plan을 Move run으로 승인한 뒤 보드를 돌리며, `pause`·`resume`은 `Control`로 보낸다.
+
+## wait_goal_board는 프로세스 안 이벤트로 기다린다 (2026-12-18)
+
+`wait_goal_board`는 폴링하지 않고 `AppEvents.sessionStream(conversation)`을 프로세스 안에서 구독해 `ready`·changed 프레임마다 스냅샷을 다시 읽는다. 첫 읽기는 구독 뒤라 사이 변경을 놓치지 않는다. 깨움 사유는 decision → approval → all_held → loop_stopped → planner_stalled → blocked → staged(`running === null`) → merged/completed/closed 순서이고, approval은 draft Overlay에 도메인 페이지·규칙·ADR이 하나라도 있으면 비지 않은 스펙으로 센다. 구독과 그 fiber는 답, 시간 초과, MCP 요청 취소 때 끝난다.
+
+## select_provider_account는 applyToRoles를 기본 true로, HTTP는 false로 (2026-12-18)
+
+`POST /api/accounts` 구독 `select`의 `applyToRoles`는 생략하면 false라 예전 동작(역할 슬롯 고정 유지)과 호환된다. 엔진 MCP `select_provider_account`는 사용자가 계정을 바꾸라고 할 때 역할 슬롯도 따라가길 기대하므로 생략 시 true를 보낸다. 계정 MCP 도구는 앱 API의 공개 답만 읽고 OAuth 토큰·keychain·자격 증명은 읽거나 내보내지 않는다.

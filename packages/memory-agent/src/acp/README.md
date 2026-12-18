@@ -35,6 +35,8 @@
 - `SdkStreams` — `Context.Service`(`memory-agent/acp/web-streams/SdkStreams`). `{readable, writable}` Web stream을 갖고, `SdkStreams.layer({input, output, closeOutput})`로 만든다
 - 하위 디렉터리: 없음
 
+- `/goal --stage`는 엔진 MCP `start_goal({ stageOnly: true })`와 같은 `stageOnly` 플래그를 씁니다. 보드를 읽고 고치는 `/board`는 `goal-board`의 하나로 합친 `change_goal_board` 변경(통합 `requeue`, Plan 전 `hold`·`release`, ready Plan을 승인하는 `start`, `pause`·`resume`)을 같이 쓰고, 카드의 `commitSha`와 보드의 `allHeld`도 같은 `GoalBoard`에서 옵니다.
+
 ## Invariants
 
 - 브리지는 저장소를 갖지 않는다. DB, 벡터 인덱스, 모델 제공자 연결은 앱 프로세스가 갖는다. 브리지는 앱 HTTP API로만 상태를 다룬다(`app-api.ts` 주석)

@@ -43,6 +43,8 @@
 
 - 5단계 세션 엔드포인트(`app-api/sessions.ts`, SessionsGroup): `GET /api/sessions/:session/wiki`(유효 뷰·Overlay diff·충돌; `findOverlay` 기준 `overlayStatus`), `POST /api/sessions/:session/wiki`(ApproveOverlay/ReopenOverlay, Checkpoint ①), `GET /api/sessions/:session/questions`(이해관계자 질문·번들·복사 텍스트; 에이전트 가정은 `briefing`에 포함), `POST /api/sessions/:session/questions/:question`(응답, 4-A 재조정 결과를 돌려줌), `GET /api/sessions/:session/briefing`(`PreReleaseBriefingView`). Goal이 없으면 `GoalMissing`입니다. PreReleaseReview 응답은 기존 판단 응답 엔드포인트로 받습니다. 유니온은 JsonTaggedUnion(`type` 키)입니다.
 
+- Goal 7: `KanbanBoardView`는 `allHeld`와 카드별 `commitSha`를, `WorkflowState`는 `stageOnly`를 답합니다. `AccountsGroup` 구독 `select`의 `applyToRoles`는 생략하면 false(예전과 같음)이고 true면 그 제공자의 역할 슬롯 계정 고정을 풉니다. 엔진 MCP의 `start_goal`·`change_goal_board`·`wait_goal_board`·`list_provider_accounts`·`select_provider_account`(기본 `applyToRoles: true`)는 이 엔드포인트들을 부릅니다.
+
 ## Invariants
 
 - `chat-api.ts`, `app-api.ts`, `app-api/*`, `refusal.ts`, `no-store.ts`, `chat-session.ts`, `follow-runs.ts`, `chat-view.ts`는 서버 코드를 import하지 않는다. 브라우저 번들이 쓰기 때문이다. 계약이 쓰는 도메인 Schema는 각 폴더의 `contracts.ts`(예: `config/contracts.ts`, `kagi/contracts.ts`, `memory/embedding/contracts.ts`, `imports/contracts.ts`, `improve/contracts.ts`, `providers/contracts.ts`, `providers/openai-compatible-config.ts`, `oauth/contracts.ts`, `projects/contracts.ts`, `sessions/contracts.ts`, `mcp/contracts.ts`, `external-agents/contracts.ts`, `skills/contracts.ts`, `kanban/contracts.ts`, `workflow/contracts.ts`, `attachments/contracts.ts`, `providers/image-media-contracts.ts`, `events/contracts.ts`, `generation/contracts.ts`)에서 가져온다.

@@ -48,6 +48,8 @@
 - `readWiki` / `editWikiOverlay` / `resolvePlanGraph` / `wikiToolSession` / `WikiToolSession` / `EditWikiOverlayInput` / `ResolvePlanGraphInput` / `wikiToolHandlers` — 계획자용 위키 도구(`wiki-tools.ts`; `wikiGuidance`는 `tools.ts`에 있다). `read_wiki`는 그 Goal의 유효 뷰(Overlay가 바꾼 항목에 `fromOverlay`), Overlay 상태(draft·approved·없으면 null)와 충돌을 돌려준다. `edit_wiki_overlay`는 draft Overlay에 항목 하나를 put/delete하고, 거절은 닫힌 `error` 코드(`overlay_locked`, `domain_impure`, `unverified_memory_node`, `unconfirmed_code_behavior`, `glossary_term_taken`, `overlay_not_active`, `no_goal`)로 답한다. provenance `memory`는 이 프로젝트의 기억 node id가 있어야 하고, `code_confirmed`는 Goal이 첫 초안인 동안 거절한다(확인 안 된 코드 동작이 스펙으로 세탁되지 않게). `resolve_plan_graph`는 저장된 Plan step(또는 후보 카드)을 Goal-HEAD 코드그래프로 검사해 빠진 `dependsOn`, boundary 겹침, 예산 경고, 카드에 닿는 ADR을 돌려준다. 입출력에 `_tag`는 없다. `wikiGuidance`는 권위 순서(이 Goal의 사용자 확인 > 기억 그래프의 과거 결정 > Base 위키 > 코드)와 스펙 추출·Plan 검사 지시다. `move("run")`은 `approveOverlay`로 스펙을 잠그며, `OverlayEmpty`·`DomainLayerImpure`는 `WorkflowTransitionRefused`의 `spec_empty`·`spec_impure`로 거절·롤백한다. planning으로 돌아가는 경로는 `reopenOverlay`를 부른다
 - 문구 — Lingui 런타임 매크로 메시지(`msg`)로 쓰는 곳에 두고 `src/i18n.ts`로 푼다. `src/locales/ko.po`로 추출되고 `lint/wording`가 검사한다
 
+- 엔진 MCP의 `start_goal`은 chat 대화를 Move goal(+`stageOnly`)로, planning 대화는 `stageOnly`가 주어졌을 때만 바꿉니다. `change_goal_board` `start`는 ready Plan을 Move run으로 승인하고(stageOnly를 지움) `pause`·`resume`은 `Control`로 보냅니다.
+
 ## Invariants
 
 - `goalExecutionIdempotencyKey`는 sessionId·runId·goalInstanceId·workflowRevisionId만으로 키를 만든다. owner identity와 process generation은 fencing 용도이고 실행 identity가 아니다. 다른 owner의 같은 요청은 두 번째 workflow를 만들지 않고 같은 키로 충돌해야 한다. 키 형식은 `goal-execution-v1-<sha256>`이고 원본 identity나 사용자 내용을 담지 않는다.

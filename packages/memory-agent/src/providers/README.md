@@ -37,6 +37,8 @@
 - `ModelFeatureFlags` / `decideModelFeatureFlag` / `OPENAI_CHAT_MODELS` / `ANTHROPIC_MODELS` / `OPENAI_IMAGE_MODELS` / `openAIModelToolCapabilities` / `anthropicModelToolCapabilities` / `failedReasons` — 모델별 기능 플래그 서비스, 정적 모델 카탈로그·도구 능력 표, 실패 이유 수집 헬퍼
 - 하위 디렉터리 없음
 
+- 계정 전환과 역할 슬롯: `POST /api/accounts` 구독 `select`에 `applyToRoles: true`를 주면 계정을 고른 뒤 `clearRoleAccountPins`(`RolePinFilter.AnyAccount`)로 그 제공자의 다른 계정에 고정된 역할 슬롯을 풀어 슬롯이 선택 계정을 따르게 합니다. 생략하면 false로 예전과 같습니다. 엔진 MCP의 `list_provider_accounts`(profiles, quota, roleSlots의 `inheritsSelectedAccount`)와 `select_provider_account`(`applyToRoles` 기본 true)가 이것을 쓰며 토큰·keychain·자격 증명은 읽지 않습니다.
+
 ## Invariants
 
 - `ProviderId`는 저장되는 연결 ID다. `openai-compatible`은 OpenAI 벤더 ID가 아니다. 소비자는 `providerConnection`으로 한 번 해석한 뒤 연결 종류와 `nativeTools`로 분기해야 한다(contracts.ts 주석).

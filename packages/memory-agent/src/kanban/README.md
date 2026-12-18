@@ -56,6 +56,8 @@
   - `question_answered` — 이해관계자 응답이 reconciling이 되면 계획자를 깨우는 `KanbanAttentionReason`입니다. 계획자는 보드를 새 선택에 맞춘 뒤 `mark_reconciled`(questionIds, reconciledCardIds)를 부릅니다.
   - `CardHoldReason.QuestionReconciling { questionIds }` — 4-A로 멈춘 카드의 hold입니다. in_progress/verify는 실행을 멈추고 blocked로 가며 generation·failureStreak는 그대로, backlog/ready는 열을 유지하고 `assignable`이 뺍니다. `mark_reconciled`는 남은 reconciling 질문 ID가 있으면 유지하고, 카드를 잡던 모든 질문이 완료되면(`reconciledCardIds`에 생략된 카드 포함) hold를 풀고 blocked 카드를 실패 연속 증가 없이 ready(의존 미완이면 backlog)로 돌립니다. done 카드는 역전이하지 않습니다.
 
+- `allHeld`(`KanbanBoardView`, `all-held.ts`의 순수 함수 `boardAllHeld`) — 활성 보드이고 멈춤·루프 정지·goalChange·열린 HumanDecision·in_progress/verify·notBefore·승인 대기·blocked 카드가 없으며, 남은 backlog/ready 카드가 모두 hold이거나 hold된 미완 카드에 (이행적으로) 의존할 때 참입니다. 카드를 human_decision 열로 옮기지 않으며 backlog/ready + hold 불변식을 그대로 둡니다. hold하면 그 카드의 재시도 대기(notBefore)를 지웁니다. `KanbanCardView.commitSha`는 카드가 Goal 브랜치에 들어간 커밋입니다(아래 Invariants). MCP의 `read_goal_board`(요약 뷰 포함)·`wait_goal_board`(all_held 깨움 사유)가 이 값을 보입니다.
+
 ## Invariants
 
 - 실패 사유와 hold 사유는 닫힌 tag 집합으로 유지합니다(`docs/decisions.md` "칸반 실패 사유는 닫힌 태그로 (2026-10-18)"). 모델이 쓴 문장은 `note`에만 두고 그 값으로 분기하지 않습니다. 이름이 정해지지 않은 실패는 모두 `Defect`입니다. `failureCode`는 tag만 쓰고 모델의 문장은 넣지 않습니다.

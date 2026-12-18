@@ -24,6 +24,8 @@
 - `DecisionAnswered` — `{ decision, card, now, board }`. 답한 판단, 그 카드의 답하기 전과 뒤(Goal 전체의 판단이면 없음), 보드입니다.
 - `BoardChangeRefused` — `{ reason, card?, conversation?, decision?, choices? }`. 앱이 거절한 코드(`not_kanban`, `card_not_blocked`, `reorder_across_columns`, `plan_not_executing`, `facts_changed` 등) 또는 이 모듈의 거절입니다: Plan이 없으면 `plan_missing`, 보드에 없는 카드 이름이면 `card_not_found`와 `card`, 가리킬 다른 Goal이 없으면 `conversation_not_found`와 `conversation`, requeue할 카드에 RetryExhausted가 아닌 판단이 열려 있으면 `decision_pending`, 열린 판단이 없으면 `decision_not_found`와 `decision`, 그 판단이 받지 않는 답이면 `choice_invalid`와 `choices`, 필드 없는 `edit`이면 `nothing_to_change`, 프로젝트의 열린 Plan에 없으면 `plan_not_listed`입니다.
 
+- Goal 7 필드: 카드는 `loopFacts`로 `failures`, `notBefore`, `stop`, `commitSha`(통합 커밋, 통합 전 null)를 더 담고, `RunningBoard`는 `goalInstanceId`, `mode`, `plannerStalled`, `waitingOn`, `allHeld`, `merge`, `goalCheck`, `dependsOn`을 담습니다. 엔진 MCP는 이 `GoalBoard`로 `read_goal_board`(`view: "summary"` 요약 뷰), `wait_goal_board`(깨움 사유), `start_goal`(`stageOnly`), 하나의 `change_goal_board`(통합 `requeue`, Plan 전 `hold`·`release`, ready Plan을 승인하는 `start`, `pause`·`resume`)를 만듭니다(`../engine-mcp/README.md`).
+
 ## Invariants
 
 - 카드 이름은 `#2`(두 번째 카드), 카드 id, 또는 숫자만 쓴 이름입니다. 숫자만 쓴 이름은 같은 id의 카드가 먼저이고, 없으면 그 자리의 카드입니다. `#`이 붙으면 늘 자리입니다.
