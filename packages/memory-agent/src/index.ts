@@ -768,3 +768,4 @@ export {
   type AgentAssumptionInput,
 } from "./questions/questions.ts";
 export { allCopyText, questionBundles, type QuestionBundle } from "./questions/markdown.ts";
+export { PreReleaseBriefingView, WikiDiff, preReleaseBriefing } from "./questions/briefing.ts";

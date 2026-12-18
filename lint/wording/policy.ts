@@ -28,6 +28,7 @@ export const wordingExempt = [
   "packages/memory-agent/src/db/migrations.ts",
   // Deterministic copy-paste text for stakeholders, not a Lingui message (decisions.md, Goal 5).
   "packages/memory-agent/src/questions/markdown.ts",
+  "packages/memory-agent/src/questions/briefing.ts",
   "packages/memory-agent/src/memory/native-search/read-fixture.ts",
 ];
 

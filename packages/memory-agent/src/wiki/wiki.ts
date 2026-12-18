@@ -165,6 +165,14 @@ const make = Effect.gen(function* () {
     return Option.filter(overlay, ({ status }) => isOverlayActive(status));
   });
 
+  /** The Goal's Overlay in the project whatever its status, if it has one. Read-only. */
+  const findOverlay = Effect.fn("Wiki.findOverlay")(function* (
+    projectId: string,
+    goalInstanceId: string,
+  ) {
+    return yield* overlayOf(projectId, goalInstanceId);
+  });
+
   /** The Goal's Overlay, opened as a draft at the current base_revision when it has none. */
   const openOverlay = Effect.fn("Wiki.openOverlay")(function* (
     projectId: string,
@@ -687,6 +695,7 @@ const make = Effect.gen(function* () {
   return {
     openOverlay,
     activeOverlay,
+    findOverlay,
     putDomainPage,
     putDomainRule,
     putAdr,
