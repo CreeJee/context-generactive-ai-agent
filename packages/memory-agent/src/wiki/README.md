@@ -20,6 +20,9 @@
 - `contracts.ts` — 항목·뷰 Schema 계약.
 - `renderWikiMarkdown(view)` — 유효 뷰를 경로→마크다운 레코드로 바꾸는 순수 함수(`markdown.ts`).
 
+- 배포 전 브리핑의 위키 diff는 `questions/briefing.ts`의 `overlayDiff({ base, effective })`가 만듭니다: 도메인 페이지·규칙, ADR(superseded 포함), 단어사전의 added/modified/removed와 한국어 `summaryMarkdown`. 코드 diff가 아닙니다.
+- Checkpoint ①(스펙 승인 잠금)은 `POST /api/sessions/:session/wiki`의 ApproveOverlay/ReopenOverlay와 engine-mcp `approve_wiki_overlay`로 바깥에 노출됩니다. 승인은 `Wiki.approveOverlay`, 재오픈은 `Wiki.reopenOverlay`를 그대로 씁니다.
+
 ## Invariants
 
 - 쓰기(put·delete)는 draft Overlay에만 된다. approved는 `OverlayLocked`, promoted/discarded는 `OverlayNotActive`로 거절한다. 상태 전이는 draft→approved(`approveOverlay`), approved→draft(`reopenOverlay`), 활성→promoted/discarded뿐이다.

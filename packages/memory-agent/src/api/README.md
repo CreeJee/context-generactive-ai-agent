@@ -41,6 +41,8 @@
 - `ChatView` / `RunFailure` / `viewOf` / `caughtUp` / `streamStarted` / `applyEvent` — 스냅샷과 AG-UI 이벤트로 화면 상태를 만드는 순수 리듀서(`caughtUp`·`applyEvent`는 dual)
 - `app-api/` — `AppApi`의 group 모듈(`settings.ts`, `projects.ts`, `providers.ts`: auth·accounts·models, `sessions.ts`, `trace.ts`, `reports.ts`, `media.ts`, `events.ts`, `generation.ts`)
 
+- 5단계 세션 엔드포인트(`app-api/sessions.ts`, SessionsGroup): `GET /api/sessions/:session/wiki`(유효 뷰·Overlay diff·충돌), `POST /api/sessions/:session/wiki`(ApproveOverlay/ReopenOverlay, Checkpoint ①), `GET /api/sessions/:session/questions`(이해관계자 질문 번들과 에이전트 가정), `POST /api/sessions/:session/questions/:question`(응답, 4-A 재조정 결과를 돌려줌), `GET /api/sessions/:session/briefing`(`PreReleaseBriefingView`). Goal이 없으면 `GoalMissing`입니다. PreReleaseReview 응답은 기존 판단 응답 엔드포인트로 받습니다. 유니온은 JsonTaggedUnion(`type` 키)입니다.
+
 ## Invariants
 
 - `chat-api.ts`, `app-api.ts`, `app-api/*`, `refusal.ts`, `no-store.ts`, `chat-session.ts`, `follow-runs.ts`, `chat-view.ts`는 서버 코드를 import하지 않는다. 브라우저 번들이 쓰기 때문이다. 계약이 쓰는 도메인 Schema는 각 폴더의 `contracts.ts`(예: `config/contracts.ts`, `kagi/contracts.ts`, `memory/embedding/contracts.ts`, `imports/contracts.ts`, `improve/contracts.ts`, `providers/contracts.ts`, `providers/openai-compatible-config.ts`, `oauth/contracts.ts`, `projects/contracts.ts`, `sessions/contracts.ts`, `mcp/contracts.ts`, `external-agents/contracts.ts`, `skills/contracts.ts`, `kanban/contracts.ts`, `workflow/contracts.ts`, `attachments/contracts.ts`, `providers/image-media-contracts.ts`, `events/contracts.ts`, `generation/contracts.ts`)에서 가져온다.

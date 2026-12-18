@@ -51,6 +51,11 @@
 - `spec_rejections` / `SpecCheckRejected` (`merge-queue.ts`, `goal-schedules.ts`, `human-decision.ts`) — specCheck 달린 Goal 거절은 `kanban_goals.spec_rejections`를 1 올립니다. 1회째는 `VerifyFailed`, 2회째는 `@goal` 카드의 `SpecCheckRejected` 사람 결정을 기존 `AwaitingDecision` 상태로 묻습니다(occasion 키 `spec_check_rejected:<answered>`). 답은 `redesign`·`update_wiki`뿐이고 둘 다 횟수를 0으로 되돌린 뒤 그 head의 `VerifyFailed`로 둡니다. `update_wiki`는 `Wiki.reopenOverlay`로 스펙을 draft로 엽니다. 검사 통과도 0으로 되돌립니다.
 - 하위 디렉터리 없음
 
+- 5단계(Checkpoint ②, 4-A 재조정, `docs/decisions.md` 2026-12-18):
+  - `PreReleaseReview` — Goal 검증 통과 뒤 `hasFactoryBriefing`(draft/approved Overlay, 이해관계자 질문, 에이전트 가정 중 하나)이 참인 Goal에 묻는 Goal 단위(`@goal`) HumanDecision입니다(`merge-queue.ts`). 선택지는 `merge`, `create_pr`, `manual_merge`, `rework`이고 create_pr·manual_merge는 ProtectedBranchMerge와 같은 경로(createPullRequest, ManualMerge)를 탑니다. occasion 키는 `pre_release_review:<head>:<closed>`라 rework 뒤 새 head에서 새 요청이 됩니다. 사실에는 배포 전 브리핑의 수(도메인·ADR·단어사전 변경, 답 없는 기본값, 가정)를 싣습니다. 거짓이면 기존 병합 경로 그대로입니다.
+  - `question_answered` — 이해관계자 응답이 reconciling이 되면 계획자를 깨우는 `KanbanAttentionReason`입니다. 계획자는 보드를 새 선택에 맞춘 뒤 `mark_reconciled`(questionIds, reconciledCardIds)를 부릅니다.
+  - `CardHoldReason.QuestionReconciling { questionIds }` — 4-A로 멈춘 카드의 hold입니다. in_progress/verify는 실행을 멈추고 blocked로 가며 generation·failureStreak는 그대로, backlog/ready는 열을 유지하고 `assignable`이 뺍니다. `mark_reconciled`가 hold를 풀고 blocked 카드를 실패 연속 증가 없이 ready(의존 미완이면 backlog)로 돌립니다. done 카드는 역전이하지 않습니다.
+
 ## Invariants
 
 - 실패 사유와 hold 사유는 닫힌 tag 집합으로 유지합니다(`docs/decisions.md` "칸반 실패 사유는 닫힌 태그로 (2026-10-18)"). 모델이 쓴 문장은 `note`에만 두고 그 값으로 분기하지 않습니다. 이름이 정해지지 않은 실패는 모두 `Defect`입니다. `failureCode`는 tag만 쓰고 모델의 문장은 넣지 않습니다.
@@ -83,6 +88,8 @@
 - 카드 검증은 최대 3라운드입니다. 라운드마다 카드의 현재 상태를 검증하고, 움직인 Goal 브랜치와 sync하면 다음 라운드가 필요합니다. 3라운드 안에 끝나지 않으면 카드는 `GoalBranchKeptMoving`으로 실패합니다.
 - Goal 병합은 한 번에 `mergeRounds`(3)라운드까지 다시 검증하고 대상 브랜치를 전진시킵니다. 모든 라운드에서 대상 브랜치가 움직였을 때만 merge 상태를 `TargetMoving`으로 남기고, 다음 확인 때 다시 시도합니다.
 - Goal 검사·병합 전에 `relockOverlay`가 draft Overlay를 `approveOverlay`로 다시 잠급니다. 잠그지 못하면 specCheck 없는 `VerifyFailed`로 두며 draft 스펙으로는 병합하지 않고 spec_rejections도 세지 않습니다. 다시 잠기거나, 잠긴 스펙에서 specCheck 거절이었으면 같은 head에서 Goal 검사를 다시 돕니다(`GoalMerges.reverify`, 보드 재확인). 진입 검사는 스펙 실행을 대신하지 않고, e2e 바이너리 없음·0 아닌 종료·타임아웃은 스킵 없이 `Rejected`입니다. `SpecCheckRejected`에 검사를 건너뛰는 선택지를 더하지 않으며 새 `GoalMergeState` 케이스도 쓰지 않습니다(`docs/decisions.md` "Goal 병합 전 블라인드 인터페이스 검사와 행동 스펙 실행 (2026-12-18)").
+
+- reconciling 질문이 남은 Goal은 Verifying, PreReleaseReview, Merged로 들어가지 않습니다(병합 차단). reconciling 응답은 열린 PreReleaseReview·병합 리뷰를 닫습니다. 병합 후 도착한 응답은 카드나 Goal을 다시 열지 않습니다.
 
 ## Side Effects
 
