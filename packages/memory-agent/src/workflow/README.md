@@ -69,6 +69,7 @@
 - 처음 Plan의 승인자는 프로젝트 권한 모드가 정한다. Goal을 처음 저장한 run은 Plan을 만들지 않고 보드를 시작하지 않는다. `ask`에서는 사용자가 "승인하고 실행"을 눌러야 시작한다. `auto`·`full`에서는 서버가 시작한다(`agent/chat.ts`의 `planReady`와 `goalsUserAnswered`): 끝난 run이 사용자의 턴으로 시작했고 그때 이미 지금 Goal이 있었으며, Goal에 막는 질문이 없고, 지금 Goal의 ready Plan이 있어야 한다. 서버를 재시작하면 답했다는 기록은 사라지고 사용자의 다음 턴이 다시 만든다
 - 사용자는 chat이나 Goal 만들기(`goal`)로 옮기거나 Plan을 실행(`run`)한다. `goal`로 옮기면 planning이 되고, 실행 중인 보드는 다시 승인할 때까지 카드를 배정하지 않는다. `completed`는 서버만 정한다. `run` 외의 이동은 산출물을 승인하거나 바꾸지 않는다.
 - `run`(running 진입)은 `plan.goalVersion === goal.version`이고 plan status가 `ready` 또는 `executing`일 때만 허용된다. run이 진행 중이면 이동 요청과 resume이 `run_in_progress`로 거부된다.
+- `run`은 전이가 허용된 뒤 같은 트랜잭션에서 세션의 project(`sessions`)와 Goal 인스턴스로 `Wiki.approveOverlay`를 불러 스펙을 잠근다. Overlay가 없거나 이미 활성이 아니면(`OverlayNotActive`) 그대로 실행한다. `OverlayEmpty`는 `spec_empty`, `DomainLayerImpure`는 `spec_impure`의 `WorkflowTransitionRefused`가 되어 롤백되므로 phase는 그대로다. running에서 planning으로 가는 저장은 어느 경로든(`move("goal")`, Plan 되돌림, Goal 개정) `save`에서 `Wiki.reopenOverlay`로 Overlay를 draft로 되돌린다.
 - 실행 가능 조건: phase가 running이고, goal status가 active, plan status가 executing이며, plan의 goalVersion이 goal의 version과 같아야 한다.
 - 연속 실행의 blocker는 서버만 기록한다(보드를 시작하지 못함, provider 재시도, 재시작). 모델이 `WorkflowBlocker`를 기록하던 때의 사유(`user_decision`·`permission`·`repeated_failure`)와 `dependency_stalled`는 저장된 실행을 읽으려고 남긴다.
 - 턴을 끝내는 모델 텍스트로는 Plan이 완료되지 않는다(`WorkflowExecution` doc).
@@ -83,7 +84,7 @@
 ## Side Effects
 
 - SQLite 읽기/쓰기(`owner_workflow_storage`): `owner_workflow_executions`, `owner_workflow_activities`, `owner_workflow_deferreds`, `owner_workflow_clocks`에 INSERT/UPDATE/SELECT. 실행 행의 `created_at`은 admission 때, `updated_at`은 상태가 바뀔 때마다 `Clock`의 millis로 쓴다. 이 열이 생기기 전의 행은 둘 다 NULL이다.
-- SQLite 읽기/쓰기(`workflow.ts`): `session_workflows`, `workflow_state_revisions`, `workflow_board_changes`, `workflow_ledger_events`, `workflow_goal_identities`, `workflow_goal_instances`, `workflow_new_goal_requests`, `board_change_requests`에 INSERT/UPDATE. `chat_runs`, `kanban_goals`, `work_tasks`, `workflow_run_bindings`는 조회
+- SQLite 읽기/쓰기(`workflow.ts`): `session_workflows`, `workflow_state_revisions`, `workflow_board_changes`, `workflow_ledger_events`, `workflow_goal_identities`, `workflow_goal_instances`, `workflow_new_goal_requests`, `board_change_requests`에 INSERT/UPDATE. `Wiki`로 `wiki_overlays` 상태를 바꾼다(run에서 approved, running→planning에서 draft). `chat_runs`, `sessions`, `kanban_goals`, `work_tasks`, `workflow_run_bindings`는 조회
 - SQLite 쓰기: `run-bindings.ts`는 `workflow_run_bindings`에, `durable-stream.ts`는 `workflow_run_log_entries`·`workflow_run_log_closures`에 INSERT/DELETE, `execution-subjects.ts`는 `workflow_execution_subjects`에 INSERT, `execution.ts`는 `workflow_executions`에 upsert하고 blocker 근거를 `workflow_blocker_evidence`에 지운 뒤 다시 INSERT하며, `retrying`의 진척을 보려고 `chat_runs`와 `kanban_card_runs`를 조회
 - SQLite 읽기/쓰기(`plan-nodes.ts`): `workflow_state_revisions`, `workflow_goal_identities`, `sessions`, `nodes`를 조회하고 `Nodes.append`로 `plan` node와 `cites` edge를 INSERT
 - SQLite 읽기: `board.ts`가 `kanban_goals`, `sessions`를 조회
