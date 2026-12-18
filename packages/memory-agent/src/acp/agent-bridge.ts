@@ -16,7 +16,9 @@ import {
   Stream,
   Struct,
   Deferred,
+  Data,
 } from "effect";
+import { SessionChange } from "../api/app-api/sessions.ts";
 import { Base64, Hex } from "effect/encoding";
 import { Digest, SecureRandom } from "effect/crypto";
 import { FetchHttpClient } from "effect/http";
@@ -824,10 +826,12 @@ const stagedText = (argument: string) =>
   );
 
 /** What a command comes to: words for the editor, or a message the model answers. */
-type CommandOutcome =
-  | { readonly _tag: "Said"; readonly text: string }
-  | { readonly _tag: "Sent"; readonly message: string };
-const said = (text: string): CommandOutcome => ({ _tag: "Said", text });
+type CommandOutcome = Data.TaggedEnum<{
+  Said: { readonly text: string };
+  Sent: { readonly message: string };
+}>;
+const CommandOutcome = Data.taggedEnum<CommandOutcome>();
+const said = (text: string): CommandOutcome => CommandOutcome.Said({ text });
 
 /**
  * A conversation's Goal as an editor's goal line shows it: what it is after and how it stands.
@@ -1919,7 +1923,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
     /** `/goal` with one of these words steers the Goal; any other text is what to achieve. */
     const goalWords = {
       "": change(
-        { _tag: "Move", move: "goal" },
+        SessionChange.cases.Move.make({ move: "goal" }),
         msg`Goal 모드로 바꿨습니다. 이루려는 것을 적어 주십시오.`,
       ),
       pause: change(
@@ -1937,8 +1941,8 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
         // A conversation already on a Goal keeps its phase; the model edits that Goal.
         const { workflow } = yield* api.sessionState(sessionId);
         if (workflow.phase === "chat")
-          yield* api.changeWorkflow(sessionId, { _tag: "Move", move: "goal" });
-        return { _tag: "Sent", message } satisfies CommandOutcome;
+          yield* api.changeWorkflow(sessionId, SessionChange.cases.Move.make({ move: "goal" }));
+        return CommandOutcome.Sent({ message });
       });
     /**
      * `/goal --stage [text]`: the Goal stops at a ready Plan for review. In chat or planning it
@@ -1948,10 +1952,13 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
       Effect.gen(function* () {
         const { workflow } = yield* api.sessionState(sessionId);
         if (workflow.phase === "chat" || workflow.phase === "planning")
-          yield* api.changeWorkflow(sessionId, { _tag: "Move", move: "goal", stageOnly: true });
+          yield* api.changeWorkflow(
+            sessionId,
+            SessionChange.cases.Move.make({ move: "goal", stageOnly: true }),
+          );
         return text === ""
           ? said(i18n._(msg`Goal 모드로 바꿨습니다. 이루려는 것을 적어 주십시오.`))
-          : ({ _tag: "Sent", message: text } satisfies CommandOutcome);
+          : CommandOutcome.Sent({ message: text });
       });
     const commands: Readonly<
       Record<
@@ -1967,8 +1974,12 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
               onNone: () => sendGoal(argument),
             }),
       execute: () =>
-        change({ _tag: "Move", move: "run" }, msg`Plan을 승인했습니다. 보드가 card를 시작합니다.`),
-      chat: () => change({ _tag: "Move", move: "chat" }, msg`Chat 모드로 돌아왔습니다.`),
+        change(
+          SessionChange.cases.Move.make({ move: "run" }),
+          msg`Plan을 승인했습니다. 보드가 card를 시작합니다.`,
+        ),
+      chat: () =>
+        change(SessionChange.cases.Move.make({ move: "chat" }), msg`Chat 모드로 돌아왔습니다.`),
       compact: () =>
         Effect.map(api.compact(sessionId), ({ tokensBefore, tokensAfter }) =>
           said(
@@ -2527,13 +2538,13 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
             if (yield* Ref.get(turn.cancelled))
               return { stopReason: "cancelled" as const satisfies StopReason };
             const outcome: CommandOutcome = yield* Option.match(command, {
-              onNone: () => Effect.succeed({ _tag: "Sent", message: text } as const),
+              onNone: () => Effect.succeed(CommandOutcome.Sent({ message: text })),
               onSome: (named) => runCommand(session, turn, named),
             });
             // A command the editor stopped (`/image` waiting for its picture) ends as stopped.
             if (yield* Ref.get(turn.cancelled))
               return { stopReason: "cancelled" as const satisfies StopReason };
-            if (outcome._tag === "Said") {
+            if (CommandOutcome.$is("Said")(outcome)) {
               yield* notify(turn, session.id, {
                 sessionUpdate: "agent_message_chunk",
                 content: { type: "text", text: outcome.text },
