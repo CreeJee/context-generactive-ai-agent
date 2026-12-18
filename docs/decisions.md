@@ -7433,3 +7433,13 @@
 ## 2026-12-18 스펙 검사 거절이 연속 2회면 사람에게 묻는다
 
 - `kanban_goals.spec_rejections`(기본 0, `>= 0`)는 Goal 브랜치 검증의 specCheck 달린 `Rejected` 연속 횟수다. 1회차는 평소처럼 `VerifyFailed`(계획자 `goal_unverified`), 2회차부터는 `@goal`의 `SpecCheckRejected` human_decision을 기존 `AwaitingDecision` 상태로 묻는다. 검증 통과와 답(redesign·update_wiki)은 0으로 되돌리고, specCheck 없는 거절과 미판정은 세지 않는다. update_wiki는 Overlay를 draft로 다시 연다. 마이그레이션은 전진 전용이며 기존 행은 0이다.
+
+## Goal 병합 전 블라인드 인터페이스 검사와 행동 스펙 실행 (2026-12-18)
+
+위키 4단계(Goal 4)에서 Goal 브랜치를 병합하기 전 `.goal` 체크아웃에서 `InterfaceReviewer` → `BehavioralSpecRunner` → `GoalVerifier` 서브에이전트 순서로 검사한다(`subagent-card-agent.ts`의 `verifyGoal`). 앞 단계가 통과하지 못하면 뒤 단계는 돌지 않는다.
+
+- **블라인드 .d.ts 2계층 추출**(`resolver/declarations.ts`): 1계층은 체크아웃 자신의 `node_modules/.bin/tsc`를 가장 가까운 `tsconfig.json`으로 `--emitDeclarationOnly` 실행해 `.d.ts`를 얻는다(0 아닌 종료여도 쓴 파일은 쓴다). tsc나 tsconfig가 없거나 파일의 `.d.ts`가 안 나오면 2계층으로 oxc-parser가 export 문의 시그니처와 JSDoc만 남기고 함수 본문과 값 초기화를 잘라낸다. 설치된 `typescript@7.0.2`(네이티브 tsgo)에는 JS 컴파일러 API(`ts.createProgram`, `ts.transpileDeclaration`)가 없으므로 부르지 않고, 새 의존성도 더하지 않는다.
+- **InterfaceReviewer 입력 제한**: 단어사전 금지 동의어 export(`checkGlossaryExports`의 forbidden)는 모델 호출 없이 거절한다. 위키가 비었거나 export가 없으면 호출 없이 통과한다. 그 밖에는 verifier 역할 모델에 도구·기록 없는 `singleAnswer` 한 번만 묻고, 프롬프트에는 바뀐 파일의 .d.ts 시그니처, 단어사전 역매핑과 매핑 없는 export, WikiView 도메인 규칙, accepted ADR만 넣는다. 구현 코드, 카드 설명, 에이전트의 변명은 넣지 않는다.
+- **행동 스펙 진입 검사와 실행**: 유효 WikiView 도메인 규칙의 specAnchor마다 진입 검사(스펙 파일 존재, e2e면 e2e import·`describe`·`test`, 앵커 줄의 `test(`, e2e config)를 먼저 하지만 진입 검사는 실행을 대신하거나 우회하지 않는다. e2e는 체크아웃의 로컬 `e2e` 바이너리(소유 패키지, 다음 체크아웃 루트; `PATH`는 찾지 않음)로 `e2e run <specRef> --no-cache`, scenario·unit은 로컬 `vp test run <file>`로 돈다. 바이너리 없음, 0 아닌 종료, 10분 타임아웃(exitCode null)은 모두 specCheck.check `"behavioral_spec"`의 `Rejected`이고 스킵은 없다.
+- **spec_rejections 연속 거절 정지**: specCheck가 달린 연속 거절 2회째에 Goal 단위(`@goal`) `SpecCheckRejected` human_decision으로 멈춘다(새 `GoalMergeState` 없이 기존 `AwaitingDecision`). 선택지는 `redesign`과 `update_wiki`뿐이며 검사를 건너뛰는 ignore/bypass/skip/proceed는 두지 않는다. occasion 키는 `spec_check_rejected:<answered>`로, 그 Goal에서 이미 답한 SpecCheckRejected 요청 수를 넣어 다음 정지가 앞서 답한 요청과 합쳐지지 않게 한다.
+- **Overlay 재잠금 재검증과 draft 병합 금지**: `update_wiki` 답은 Overlay를 draft로 되돌린다. Goal 브랜치를 검사·병합하기 전 `relockOverlay`가 draft Overlay를 `approveOverlay`로 다시 잠그고, 잠그지 못하면(`OverlayEmpty`, `DomainLayerImpure`, `OverlayNotActive`) specCheck 없는 `VerifyFailed`로 두어 draft 스펙으로는 병합하지 않는다. 이 실패는 spec_rejections에 세지 않는다. 다시 잠기면(또는 잠긴 스펙에서 specCheck 거절이었으면) 같은 head에서 Goal 검사를 처음부터 다시 돈다.
