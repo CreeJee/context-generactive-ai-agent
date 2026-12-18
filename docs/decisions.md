@@ -7416,3 +7416,16 @@
 - **단어사전은 project_terms와 별개**: `wiki_glossary`는 새 테이블이며 `projects/terms.ts`·`project_terms`·`save_project_terms`는 바꾸지 않고 옮기지도 않는다.
 - **마크다운은 순수 투영**: `renderWikiMarkdown(view)`는 유효 뷰에서 경로→내용 레코드를 만드는 순수 함수다. 레포 파일로 쓰거나 커밋하지 않는다.
 - **읽기 도구**: engine-mcp `list_wiki`·`read_wiki_page`·`read_glossary`는 읽기 전용이고 folder의 프로젝트만 읽는다. conversation의 Goal이 그 프로젝트에 속할 때만 Overlay를 얹고, 아니면 Base만 보여 준다.
+
+## 스펙 승인 잠금, Goal-HEAD 코드그래프와 결정론적 리졸버 (2026-12-18)
+
+위키 3단계(Goal 3)에서 Goal Overlay를 보드 실행 동안 잠그고, 계획자와 카드 검증이 모델 호출 없이 계획·코드를 검사하게 했다.
+
+- **스펙 승인 잠금**: `Workflows.move("run")`이 성공하면 `Wiki.approveOverlay`가 Overlay를 draft→approved로 바꾼다. Overlay가 없으면 `Option.none`이라 Overlay를 열지 않는 기존 흐름은 그대로다. 비었으면(`OverlayEmpty`, 단어사전만은 빈 것으로 본다) `"spec_empty"`, 순수성 위반(`DomainLayerImpure`)이면 `"spec_impure"`로 `WorkflowTransitionRefused`를 내고 전이를 롤백한다. move의 오류 타입은 늘리지 않고 `WorkflowActionReason`에만 더했다(app-api `sessions.ts` 거절 목록과 apps/agent 매칭도 맞춤). approved Overlay 쓰기는 `OverlayLocked`로 거절하고, planning으로 돌아가는 모든 경로(running→planning, Goal 개정)는 `reopenOverlay`로 draft로 되돌린다. 칸반 시작은 Overlay가 아직 draft면 `KanbanStartRefused` `"spec_not_approved"`로 거절한다. 오류 타입(`OverlayLocked`·`OverlayEmpty`·`DomainLayerImpure`)은 `wiki/contracts.ts`에 둔다. 삭제는 tombstone(`entry = NULL`)이라 스키마 마이그레이션이 없다.
+- **도메인 계층 순수성 범위**: domain_page(title, summary)와 domain_rule(body)만 검사한다. `packages/`·`apps/`·`src/`·`node_modules/` 경로 조각과 `.ts/.tsx/.js/.jsx/.mjs/.cjs` 확장자를 단어 경계로 찾는 결정론적 정규식이다. ADR(modulePaths는 원래 경로를 담는다)과 단어사전(codeTerm, meaning)은 제외한다.
+- **Goal-HEAD 코드그래프는 CodeGraph MCP와 별개**: MCP는 메인 체크아웃을 색인하므로 카드·Goal 브랜치의 코드를 보지 못한다. `resolver/code-graph.ts`는 `ctx/goal/<goalInstanceId>`의 HEAD 커밋(없으면 projectRoot HEAD) 트리를 oxc-parser(`requireRuntime`, 새 의존성 없음)로 직접 읽는다.
+- **리졸버 규칙**: 카드 boundary 파일이 다른 카드 파일을 import·re-export(barrel 한 단계)하는데 `dependsOn`으로 닿지 않으면 빠진 의존, 순서 없는 카드의 boundary가 같은 파일을 덮으면 겹침이다. 예산은 카드당 파일 4개(디렉터리 boundary는 그래프 안 파일 수, 그래프에 없는 경로는 1개)와, fanIn >= 5인 공용 계약 모듈을 그 소비자 파일 2개 초과(`consumerLimit` = 2)와 한 카드에서 바꾸면 `contract_mixed_with_consumers`다. 경고일 뿐 계획을 자동으로 고치지 않는다.
+- **단어사전 export 3단계**: 카드 검증 전에 바뀐 비테스트 .ts/.tsx의 export 식별자를 토큰화해 forbidden(카드 검증 실패, 검증자 없이 `Rejected`), canonical, unmapped로 나눈다. unmapped는 기록만 하고 소비하지 않는다(블라인드 판정은 4단계). 위키·git·파서를 못 읽으면 검사를 건너뛰고 평소대로 검증한다. `project_terms`와 무관하다.
+- **edit_wiki_overlay 세탁 방지**: provenance `memory`는 이 프로젝트의 실제 기억 node id가 있어야 하고, `code_confirmed`는 Goal이 첫 초안인 동안 거절한다. 확인하지 않은 코드 동작이나 지어낸 근거가 스펙(위키)으로 세탁되지 않게 하려는 것이다. 확인되지 않은 동작은 사용자에게 묻는 blocking 질문으로 만든다.
+- **권위 순서**: 출처가 어긋나면 이 Goal에서 사용자가 확인한 것 > 기억 그래프의 과거 결정 > Base 위키 > 코드 순으로 따른다(`wikiGuidance`).
+- **모델 입출력에 `_tag` 없음**: `read_wiki`·`edit_wiki_overlay`·`resolve_plan_graph`의 입출력은 `state`·`type`·`error` 같은 평범한 필드를 쓴다.

@@ -4,13 +4,17 @@ Deterministic checks over a Goal's plan and code, with no model call. Types are 
 
 ## Modules
 
-- `contracts.ts`: the shared types (CodeGraph, PlanCard, PlanResolution, GlossaryExportCheck).
-- `code-graph.ts`: builds the Goal-HEAD 코드그래프.
-- plan resolver: from the code graph and the cards' `boundaries`, finds missing `dependsOn` edges (`MissingDependency`), cards whose boundaries cover the same files (`BoundaryOverlap`) and budget warnings (`too_many_files`, `contract_mixed_with_consumers`).
-- `glossary-exports.ts`: the 단어사전 export 검사.
+- `contracts.ts`: the shared Schema types (`ExportSymbol`, `CodeModule`, `CodeGraph`, `PlanCard`, `MissingDependency`, `BoundaryOverlap`, `BudgetWarning` with its two structs `TooManyFilesWarning` and `ContractMixedWithConsumersWarning`, `PlanResolution`; glossary check types `GlossaryExportCheck` with `ForbiddenExport`, `CanonicalExport`, `UnmappedExport`).
+- `code-graph.ts`: builds the Goal-HEAD 코드그래프. `readCodeGraph` reads every `.ts`/`.tsx` file of the Goal HEAD commit (`codeGraphCommit`: branch `ctx/goal/<goalInstanceId>`, else the project HEAD); `codeModuleOf` parses one file with oxc-parser (loaded with `requireRuntime`). Relative imports, tsconfig paths and workspace package names (package.json `name` → directory) are resolved to repo-relative paths; unresolved external imports are dropped.
+- `resolve-plan.ts`: `resolvePlanDependencies({ graph, cards, adrs })` returns a `PlanResolutionReport` with fields `missingDependencies`, `boundaryOverlaps`, `budgetWarnings`, `modules` (graph modules inside some card's boundaries) and `relatedAdrs` (ADRs whose module paths touch a card):
+  - `missingDependencies`: card A's boundary files import or re-export (one barrel hop) files of card B, and A does not reach B through `dependsOn`.
+  - `boundaryOverlaps`: unordered cards whose boundaries cover the same files.
+  - `budgetWarnings`: `too_many_files` when a card's boundaries cover more than `cardFileLimit` (4) files (a directory boundary counts the graph files under it, a path not in the graph counts 1); `contract_mixed_with_consumers` when a card changes a module with fanIn >= `contractFanIn` (5) together with more than `consumerLimit` (2) of its consumer files.
+  - the ADRs whose `modulePaths` meet each card.
+- `glossary-exports.ts`: `identifierTokens` and `checkGlossaryExports`, the 단어사전 export 검사.
 
 ## Terms
 
 - **Goal-HEAD 코드그래프**: oxc-parser output for `.ts`/`.tsx` files: resolved repo-relative import and re-export paths, exported symbols (name, kind value|type) and line count. Read from the Goal HEAD commit of branch `ctx/goal/<goalInstanceId>` when it exists, else from the project root HEAD. It does not use the CodeGraph MCP (`.codegraph` index).
-- **fanIn**: number of distinct files that import or re-export a module. A module with fanIn >= 5 is a shared contract module; a card changing it together with its consumers gets `contract_mixed_with_consumers`.
+- **fanIn**: number of distinct files that import or re-export a module. A module with fanIn >= 5 is a shared contract module; a card changing it together with more than 2 of its consumer files gets `contract_mixed_with_consumers`.
 - **단어사전 export 검사** (`checkGlossaryExports`): splits the export identifiers of changed non-test `.ts`/`.tsx` files into word tokens and sorts them by the wiki glossary: `forbidden` (matches a forbiddenSynonym; fails card verification), `canonical` (matches a codeTerm), `unmapped` (recorded only). Unrelated to project_terms.
