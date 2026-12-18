@@ -21,7 +21,12 @@ const changed = {
     "export class Box {",
     '  label: string = "INIT_SECRET_LITERAL";',
     "  open(): void { console.log('METHOD_SECRET'); }",
+    '  accessor tag: string = "ACCESSOR_SECRET";',
+    '  static { console.log("STATIC_BLOCK_SECRET"); }',
+    '  constructor(public name: string = "CTOR_DEFAULT_SECRET") {}',
     "}",
+    'export const greet = (who: string = "ARROW_DEFAULT_SECRET"): string => who;',
+    'export default { value: "DEFAULT_EXPORT_SECRET" };',
     "",
   ].join("\n"),
   "src/api.test.ts": "export const t = 1;\n",
@@ -66,13 +71,23 @@ layer(NodeServices.layer)("declarations", (it) => {
       const root = yield* fixture;
       const [result] = yield* extractDeclarations(root, "main");
       expect(result?.path).toBe("src/api.ts");
-      expect(result?.exports).toEqual(["add", "limit", "Box"]);
+      expect(result?.exports).toEqual(["add", "limit", "Box", "greet", "default"]);
       const text = result?.declaration ?? "";
       expect(text).toContain("/** Adds two numbers. */");
       expect(text).toContain("export function add(a: number, b: number): number");
       expect(text).toContain("export const limit: number");
       expect(text).toContain("label: string");
-      for (const leak of ["BODY_SECRET_TEXT", "4242", "INIT_SECRET_LITERAL", "METHOD_SECRET"]) {
+      for (const leak of [
+        "BODY_SECRET_TEXT",
+        "4242",
+        "INIT_SECRET_LITERAL",
+        "METHOD_SECRET",
+        "ACCESSOR_SECRET",
+        "STATIC_BLOCK_SECRET",
+        "CTOR_DEFAULT_SECRET",
+        "ARROW_DEFAULT_SECRET",
+        "DEFAULT_EXPORT_SECRET",
+      ]) {
         expect(text).not.toContain(leak);
       }
     }).pipe(Effect.scoped),

@@ -155,6 +155,12 @@ const exportStatements = HashSet.make(
   "TSExportAssignment",
 );
 
+const defaultDeclarations = HashSet.make(
+  "FunctionDeclaration",
+  "ClassDeclaration",
+  "TSInterfaceDeclaration",
+);
+
 const functionValues = HashSet.make("ArrowFunctionExpression", "FunctionExpression");
 
 /** The JSDoc block that ends right before `start`, with only white space between. */
@@ -174,6 +180,20 @@ const cutsOf = (program: Program, Visitor: typeof import("oxc-parser").Visitor) 
   const cutBody = (body: { readonly start: number; readonly end: number } | null) => {
     if (body !== null) cuts.push({ start: body.start, end: body.end, text: ";" });
   };
+  const cutPropertyValue = (node: {
+    readonly key: { readonly end: number };
+    readonly optional?: boolean | null;
+    readonly typeAnnotation?: { readonly end: number } | null;
+    readonly value: { readonly end: number } | null;
+  }) => {
+    if (node.value !== null) {
+      cuts.push({
+        start: node.typeAnnotation?.end ?? node.key.end + (node.optional === true ? 1 : 0),
+        end: node.value.end,
+        text: "",
+      });
+    }
+  };
   new Visitor({
     FunctionDeclaration: (node) => cutBody(node.body),
     FunctionExpression: (node) => cutBody(node.body),
@@ -185,14 +205,21 @@ const cutsOf = (program: Program, Visitor: typeof import("oxc-parser").Visitor) 
         cuts.push({ start: node.id.end, end: node.init.end, text: "" });
       }
     },
-    PropertyDefinition: (node) => {
-      if (node.value !== null) {
-        cuts.push({
-          start: node.typeAnnotation?.end ?? node.key.end + (node.optional === true ? 1 : 0),
-          end: node.value.end,
-          text: "",
-        });
+    PropertyDefinition: cutPropertyValue,
+    AccessorProperty: cutPropertyValue,
+    StaticBlock: (node) => {
+      cuts.push({ start: node.start, end: node.end, text: "" });
+    },
+    AssignmentPattern: (node) => {
+      cuts.push({ start: node.left.end, end: node.right.end, text: "" });
+    },
+    ExportDefaultDeclaration: (node) => {
+      if (!HashSet.has(defaultDeclarations, node.declaration.type)) {
+        cuts.push({ start: node.declaration.start, end: node.declaration.end, text: "…" });
       }
+    },
+    TSExportAssignment: (node) => {
+      cuts.push({ start: node.expression.start, end: node.expression.end, text: "…" });
     },
   }).visit(program);
   return Arr.sort(
