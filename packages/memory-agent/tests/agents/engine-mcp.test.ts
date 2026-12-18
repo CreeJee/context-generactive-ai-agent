@@ -2,7 +2,8 @@ import { type Client, StreamableHTTPClientTransport } from "@modelcontextprotoco
 import { Effect, FileSystem, Option, Schema } from "effect";
 import { expect } from "vite-plus/test";
 import { type AppApi, createAppApi } from "../../src/acp/app-api.ts";
-import { makeEngineMcpHandler } from "../../src/engine-mcp/server.ts";
+import { makeEngineMcpHandler, stopCase } from "../../src/engine-mcp/server.ts";
+import { CardFailure, CardHoldReason, CardYieldReason } from "../../src/kanban/failures.ts";
 import type { JsonValue } from "../../src/json.ts";
 import { DecisionKind, DecisionOccasion, HumanDecisions } from "../../src/kanban/human-decision.ts";
 import { connectClient } from "../../src/mcp/client.ts";
@@ -163,6 +164,24 @@ testAgent()("engine MCP endpoint", (it) => {
     }),
   );
 
+  it.effect("a card's stop keeps every field, Yielded's own reason under yieldReason", () =>
+    Effect.gen(function* () {
+      const yielded = yield* stopCase(
+        CardHoldReason.cases.Yielded.make({
+          reason: CardYieldReason.cases.MissingPrerequisite.make({ note: "needs s3" }),
+        }),
+      );
+      expect(yielded).toEqual({
+        reason: "Yielded",
+        yieldReason: { type: "MissingPrerequisite", note: "needs s3" },
+      });
+      const backoff = yield* stopCase(
+        CardHoldReason.cases.RetryBackoff.make({ failure: CardFailure.cases.Defect.make({}) }),
+      );
+      expect(backoff).toEqual({ reason: "RetryBackoff", failure: { type: "Defect" } });
+    }),
+  );
+
   it.effect("an MCP client lists the Goals, reads a board and changes its cards", () =>
     Effect.gen(function* () {
       const { project } = yield* TestEnv;
@@ -267,6 +286,61 @@ testAgent()("engine MCP endpoint", (it) => {
         ],
       });
       expect(yield* encodeJson(read.value)).not.toContain('"_tag"');
+      // Without `view` every field answered before stays, with the new runtime fields beside it.
+      expect(read.value).toMatchObject({
+        goalBranch: null,
+        stageOnly: false,
+        running: null,
+        cards: [
+          {
+            description: expect.any(String),
+            acceptanceCriteria: expect.any(Array),
+            failures: 0,
+            notBefore: null,
+            stop: null,
+            commitSha: null,
+          },
+          { id: "b" },
+        ],
+      });
+      expect(read.value).toHaveProperty("goalInstanceId");
+      expect(read.value).toHaveProperty("decisions");
+      expect(read.value).toMatchObject({
+        cards: [
+          { status: expect.any(String), dependsOn: expect.any(Array) },
+          { status: expect.any(String), dependsOn: expect.any(Array) },
+        ],
+      });
+
+      // The 요약 뷰 keeps only the listed fields on each card.
+      const summary = yield* called(client, "read_goal_board", {
+        conversation: sessionId,
+        view: "summary",
+      });
+      const summaryKeys = [
+        "number",
+        "id",
+        "title",
+        "status",
+        "dependsOn",
+        "risk",
+        "held",
+        "awaitingApproval",
+        "failures",
+        "notBefore",
+        "stop",
+        "commitSha",
+      ];
+      const summaryCards = yield* Schema.decodeUnknownEffect(
+        Schema.Struct({ cards: Schema.Array(Schema.Record(Schema.String, Schema.Unknown)) }),
+      )(summary.value);
+      expect(summaryCards.cards).toHaveLength(2);
+      for (const shown of summaryCards.cards) {
+        expect(Object.keys(shown).every((key) => summaryKeys.includes(key))).toBe(true);
+        expect(Object.keys(shown)).toEqual(
+          expect.arrayContaining(summaryKeys.filter((key) => key !== "risk")),
+        );
+      }
 
       const added = yield* called(client, "change_goal_board", {
         conversation: sessionId,
@@ -549,6 +623,32 @@ testAgent()("engine MCP endpoint", (it) => {
             },
           },
         });
+        // A running board names its Goal, mode and runtime state; a sequential board has no branch.
+        const running = yield* called(client, "read_goal_board", { conversation: sessionId });
+        expect(running.value).toMatchObject({
+          goalInstanceId,
+          goalBranch: null,
+          decisions: expect.any(Array),
+          running: {
+            loopStopped: false,
+            paused: expect.any(Boolean),
+            uncheckedOutcomes: expect.any(Array),
+            targetBranch: null,
+            otherGoals: [{ conversation: otherId, waitedFor: true }],
+            goalInstanceId,
+            mode: "sequential",
+            goalBranch: null,
+            plannerStalled: false,
+            waitingOn: [otherGoal],
+            allHeld: expect.any(Boolean),
+            merge: null,
+            goalCheck: null,
+          },
+          cards: expect.arrayContaining([
+            expect.objectContaining({ id: "b", held: true, failures: 0, commitSha: null }),
+          ]),
+        });
+        expect(yield* encodeJson(running.value)).not.toContain("_tag");
         expect((yield* change({ action: "unwait", goal: otherId })).value).toMatchObject({
           board: { running: { otherGoals: [{ conversation: otherId, waitedFor: false }] } },
         });

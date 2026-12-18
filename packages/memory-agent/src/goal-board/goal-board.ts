@@ -23,6 +23,8 @@ import {
   type HumanDecisionRequest,
   preReleaseChoices,
 } from "../kanban/contracts.ts";
+import type { GoalMergeState, KanbanCardView, KanbanMode } from "../kanban/contracts.ts";
+import type { CardHoldReason, VerdictFailure } from "../kanban/failures.ts";
 import { DecisionKind } from "../kanban/human-decision-schema.ts";
 import { optionalProperty } from "../optional-property.ts";
 import { loopStopped } from "../runtime/loop-health.ts";
@@ -75,6 +77,14 @@ export interface ShownCard {
   readonly held: boolean;
   /** Added by the Goal's planner while the board runs; it waits for approval before it may run. */
   readonly awaitingApproval: boolean;
+  /** Failures in a row (the card's failure streak); 0 while the board does not run as kanban. */
+  readonly failures: number;
+  /** Clock milliseconds before which the loop does not assign the card again, or null. */
+  readonly notBefore: number | null;
+  /** Why the loop stopped or delayed the card, or null. */
+  readonly stop: CardHoldReason | null;
+  /** The Goal branch commit the card's work landed as; null before it integrates. */
+  readonly commitSha: string | null;
 }
 
 /** A decision the board waits on a person for, and the answers it takes. */
@@ -112,6 +122,19 @@ export interface OtherGoal extends NamedGoal {
 
 /** How a board that runs as kanban stands beyond its cards. */
 export interface RunningBoard {
+  /** The Goal instance the board runs, and how its cards run. */
+  readonly goalInstanceId: string;
+  readonly mode: KanbanMode;
+  /** The board stopped waking its planner until a user turn. */
+  readonly plannerStalled: boolean;
+  /** The Goals it waits for that have not merged yet. */
+  readonly waitingOn: ReadonlyArray<string>;
+  /** Every card left waits for a person's hold. */
+  readonly allHeld: boolean;
+  /** Where the Goal's merge stands, or null. */
+  readonly merge: GoalMergeState | null;
+  /** The Goal-level check that ended without a verdict, or null. */
+  readonly goalCheck: { readonly failure: VerdictFailure; readonly needsUser: boolean } | null;
   /** The board's loop stopped on exhausted retries or a defect; `restart` runs it again. */
   readonly loopStopped: boolean;
   /** The Goal is paused: no new card starts. */
@@ -358,13 +381,25 @@ const shownDecision = (request: HumanDecisionRequest): ShownDecision => ({
 });
 
 const runningBoard = ({
+  goalInstanceId,
+  mode,
   loop,
+  plannerStalled,
   goalPaused,
+  allHeld,
   unjudgedOutcomes,
+  goalCheck,
   schedule,
 }: Extract<KanbanSummary, { readonly active: true }>): RunningBoard => {
   const dependsOn = schedule?.dependsOn ?? [];
   return {
+    goalInstanceId,
+    mode,
+    plannerStalled,
+    waitingOn: schedule?.waitingOn ?? [],
+    allHeld,
+    merge: schedule?.merge ?? null,
+    goalCheck,
     loopStopped: loopStopped(loop),
     paused: goalPaused,
     uncheckedOutcomes: unjudgedOutcomes.map(({ outcomeId }) => outcomeId),
@@ -380,6 +415,14 @@ const runningBoard = ({
   };
 };
 
+/** What the loop knows about a card; none while the board does not run as kanban. */
+const loopFacts = (known: KanbanCardView | undefined) => ({
+  failures: known?.failures ?? 0,
+  notBefore: known?.notBefore ?? null,
+  stop: known?.reason ?? null,
+  commitSha: known?.commitSha ?? null,
+});
+
 const shownBoard = (
   view: BoardSummary,
   kanban: KanbanSummary,
@@ -389,6 +432,7 @@ const shownBoard = (
   kanbanActive: kanban.active,
   running: kanban.active ? runningBoard(kanban) : null,
   cards: view.cards.map(({ card }, index) => ({
+    ...loopFacts(kanban.active ? kanban.cards.find(({ cardId }) => cardId === card.id) : undefined),
     number: index + 1,
     id: card.id,
     title: card.title,

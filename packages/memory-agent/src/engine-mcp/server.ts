@@ -8,6 +8,7 @@ import {
   originValidationResponse,
 } from "@modelcontextprotocol/server";
 import { Array as Arr, Cause, Effect, FileSystem, Match, Option, Schema, Struct } from "effect";
+import type { ChildProcessSpawner } from "effect/process";
 import { SqlClient, type SqlError, SqlSchema } from "effect/sql";
 import type { AppApi, AppRequestFailed, ProjectSummary, RunSummary } from "../acp/app-api.ts";
 import { StorageRoot } from "../config/storage-root.ts";
@@ -18,9 +19,13 @@ import {
   type GoalBoard,
   goalBoard,
   type GoalBoardApi,
+  type ShownCard,
   type ShownDecision,
 } from "../goal-board/goal-board.ts";
+import { goalBranchOf } from "../goal-board/goal-branch.ts";
 import { AppEvents } from "../events/app-events.ts";
+import { GoalMergeState } from "../kanban/contracts.ts";
+import { CardHoldReason, VerdictFailure } from "../kanban/failures.ts";
 import { KanbanBoardActions } from "../kanban/board-actions.ts";
 import { KanbanOrchestrator } from "../kanban/orchestrator.ts";
 import { readStructuredEvidence, traceStructuredEvidence } from "../memory/evidence.ts";
@@ -68,7 +73,15 @@ const Conversation = Schema.String.annotate({
 });
 
 const ListGoalsInput = Schema.Struct({ folder: Schema.optionalKey(Folder) });
-const ReadBoardInput = Schema.Struct({ conversation: Conversation });
+const ReadBoardInput = Schema.Struct({
+  conversation: Conversation,
+  view: Schema.optionalKey(
+    Schema.Literals(["summary", "full"]).annotate({
+      description:
+        "`summary` keeps on each card only number, id, title, status, dependsOn, risk, held, awaitingApproval, failures, notBefore, stop and commitSha; `full` (the default) keeps every field.",
+    }),
+  ),
+});
 const ChangeBoardInput = Schema.Struct({ conversation: Conversation, change: BoardChange });
 const AnswerDecisionInput = Schema.Struct({ conversation: Conversation, ...DecisionReply.fields });
 const FindMemoryInput = Schema.Struct({
@@ -220,22 +233,103 @@ const approvalView = (approval: PendingApproval) => ({
   argumentsJson: approval.argumentsJson,
 });
 
-const boardView = (board: GoalBoard) => ({
-  plan: board.plan,
-  kanbanActive: board.kanbanActive,
-  running: Option.getOrNull(
-    Option.map(Option.fromNullOr(board.running), (running) => ({
-      loopStopped: running.loopStopped,
-      paused: running.paused,
-      uncheckedOutcomes: running.uncheckedOutcomes,
-      targetBranch: running.targetBranch,
-      otherGoals: running.otherGoals.map((other) =>
-        Struct.pick(other, ["conversation", "title", "statement", "waitedFor"]),
-      ),
-    })),
-  ),
-  cards: board.cards,
-  decisions: board.decisions.map(decisionView),
+/**
+ * A tagged value as its JSON reads, with its case under `key` instead of `type`. A field
+ * already named `key` (CardHoldReason.Yielded's `reason`) moves to `yield<Key>` so it is kept.
+ */
+const caseUnder = <const K extends string>(
+  key: K,
+  { type, ...fields }: { readonly type: string },
+) => {
+  const own = Object.entries(fields);
+  const renamed = own.map(([name, value]) =>
+    name === key ? [`yield${key.charAt(0).toUpperCase()}${key.slice(1)}`, value] : [name, value],
+  );
+  return { ...Object.fromEntries(renamed), [key]: type };
+};
+/** A tagged value as JSON reads it, its case under `key`; it never fails for a value of its type. */
+const encodedCase =
+  <S extends Schema.Encoder<{ readonly type: string }>>(schema: S) =>
+  <const K extends string>(key: K, value: S["Type"]) =>
+    Schema.encodeEffect(schema)(value).pipe(
+      Effect.orDie,
+      Effect.map((encoded) => caseUnder(key, encoded)),
+    );
+/** A card's stop as the model reads it: `{ reason: <case>, ...fields }` (Yielded's own reason under `yieldReason`). */
+const stopCaseUnder = encodedCase(CardHoldReason);
+export const stopCase = (stop: CardHoldReason) => stopCaseUnder("reason", stop);
+const mergeCase = encodedCase(GoalMergeState);
+const verdictCase = encodedCase(VerdictFailure);
+
+/** A card as the model reads it: why the loop stopped it as `{ reason, ...fields }`, no `_tag`. */
+const cardView = Effect.fnUntraced(function* (card: ShownCard) {
+  return { ...card, stop: card.stop === null ? null : yield* stopCase(card.stop) };
+});
+
+/** The fields a card keeps in the 요약 뷰 (`view: "summary"`). */
+const summaryKeys = [
+  "number",
+  "id",
+  "title",
+  "status",
+  "dependsOn",
+  "risk",
+  "held",
+  "awaitingApproval",
+  "failures",
+  "notBefore",
+  "stop",
+  "commitSha",
+] as const;
+
+/** The running part of a board as the model reads it. */
+const runningView = Effect.fnUntraced(function* (
+  running: NonNullable<GoalBoard["running"]>,
+  goalBranch: string | null | undefined,
+) {
+  return {
+    loopStopped: running.loopStopped,
+    paused: running.paused,
+    uncheckedOutcomes: running.uncheckedOutcomes,
+    targetBranch: running.targetBranch,
+    otherGoals: running.otherGoals.map((other) =>
+      Struct.pick(other, ["conversation", "title", "statement", "waitedFor"]),
+    ),
+    goalInstanceId: running.goalInstanceId,
+    mode: running.mode,
+    ...optionalProperty("goalBranch", goalBranch),
+    plannerStalled: running.plannerStalled,
+    waitingOn: running.waitingOn,
+    allHeld: running.allHeld,
+    merge: running.merge === null ? null : yield* mergeCase("state", running.merge),
+    goalCheck:
+      running.goalCheck === null
+        ? null
+        : {
+            failure: yield* verdictCase("reason", running.goalCheck.failure),
+            needsUser: running.goalCheck.needsUser,
+          },
+  };
+});
+
+/**
+ * A board as the model reads it. `goalBranch` is the running board's Goal branch when the caller
+ * looked it up; a change's answer leaves it out.
+ */
+const boardView = Effect.fnUntraced(function* (
+  board: GoalBoard,
+  options: { readonly view?: "summary" | "full"; readonly goalBranch?: string | null } = {},
+) {
+  const cards = yield* Effect.forEach(board.cards, cardView);
+  return {
+    plan: board.plan,
+    kanbanActive: board.kanbanActive,
+    running: board.running === null ? null : yield* runningView(board.running, options.goalBranch),
+    cards: cards.map((card) =>
+      options.view === "summary" ? Struct.pick(card, summaryKeys) : card,
+    ),
+    decisions: board.decisions.map(decisionView),
+  };
 });
 
 /** A refused change or answer: the code, and the name or the choices it was refused for. */
@@ -285,7 +379,11 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
   const storage = yield* StorageRoot;
   const token = yield* engineMcpToken(storage.path);
   const context = yield* Effect.context<
-    MemoryReads | WikiReads | FactoryUses | FileSystem.FileSystem
+    | MemoryReads
+    | WikiReads
+    | FactoryUses
+    | FileSystem.FileSystem
+    | ChildProcessSpawner.ChildProcessSpawner
   >();
   const release = yield* api.version.pipe(
     Effect.map(({ release }) => release),
@@ -360,15 +458,29 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
 
   const readBoard = Effect.fn("EngineMcp.readBoard")(function* ({
     conversation,
+    view,
   }: typeof ReadBoardInput.Type) {
     const [state, shown, approvals] = yield* Effect.all(
       [api.sessionState(conversation), board.read(conversation), api.approvals(conversation)],
       { concurrency: 3 },
     );
+    const owner = yield* goalOwnerOf(conversation);
+    const goalInstanceId =
+      shown.running?.goalInstanceId ??
+      (goalOf(state) === null ? null : (owner?.goalInstanceId ?? null));
+    const projects = yield* api.projects;
+    const root = projects.find(({ id }) => id === owner?.projectId)?.root ?? null;
+    const goalBranch =
+      goalInstanceId === null
+        ? null
+        : yield* goalBranchOf(root, goalInstanceId, shown.running?.mode ?? null);
     return yield* answered({
       conversation,
       goal: goalOf(state),
-      ...boardView(shown),
+      goalInstanceId,
+      goalBranch,
+      stageOnly: state.workflow.stageOnly ?? false,
+      ...(yield* boardView(shown, { goalBranch, ...optionalProperty("view", view) })),
       approvals: approvals.map(approvalView),
     });
   });
@@ -379,14 +491,16 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
   }: typeof ChangeBoardInput.Type) {
     return yield* board.change(conversation, change).pipe(
       Effect.flatMap((changed) =>
-        answered({
-          changed: change.action,
-          card: Option.getOrNull(changed.card),
-          now: Option.getOrNull(changed.now),
-          requested: changed.requested,
-          other: Option.getOrNull(changed.other),
-          board: boardView(changed.board),
-        }),
+        Effect.flatMap(boardView(changed.board), (shown) =>
+          answered({
+            changed: change.action,
+            card: Option.getOrNull(changed.card),
+            now: Option.getOrNull(changed.now),
+            requested: changed.requested,
+            other: Option.getOrNull(changed.other),
+            board: shown,
+          }),
+        ),
       ),
       Effect.catchTag("BoardChangeRefused", refusedChange),
     );
@@ -398,13 +512,15 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
   }: typeof AnswerDecisionInput.Type) {
     return yield* board.answer(conversation, reply).pipe(
       Effect.flatMap((done) =>
-        answered({
-          answered: reply.choice.trim(),
-          decision: decisionView(done.decision),
-          card: Option.getOrNull(done.card),
-          now: Option.getOrNull(done.now),
-          board: boardView(done.board),
-        }),
+        Effect.flatMap(boardView(done.board), (shown) =>
+          answered({
+            answered: reply.choice.trim(),
+            decision: decisionView(done.decision),
+            card: Option.getOrNull(done.card),
+            now: Option.getOrNull(done.now),
+            board: shown,
+          }),
+        ),
       ),
       Effect.catchTag("BoardChangeRefused", refusedChange),
     );
@@ -469,6 +585,27 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
   }: typeof TraceEvidenceInput.Type) {
     return yield* memoryRead(id, folder, (projectId) =>
       traceStructuredEvidence(id, projectId, false),
+    );
+  });
+
+  /** The project a conversation belongs to and its Goal instance (null before one), or null. */
+  const goalOwnerOf = Effect.fn("EngineMcp.goalOwnerOf")(function* (conversation: string) {
+    const sql = yield* SqlClient.SqlClient;
+    const found = yield* SqlSchema.findOneOption({
+      Request: Schema.String,
+      Result: Schema.Struct({
+        project_id: Schema.String,
+        goal_instance_id: Schema.NullOr(Schema.String),
+      }),
+      execute: (id) => sql`SELECT s.project_id, g.goal_instance_id FROM sessions s
+        LEFT JOIN workflow_goal_identities g ON g.session_id = s.id
+        WHERE s.id = ${id}`,
+    })(conversation).pipe(Effect.orElseSucceed(() => Option.none()));
+    return Option.getOrNull(
+      Option.map(found, (row) => ({
+        projectId: row.project_id,
+        goalInstanceId: row.goal_instance_id,
+      })),
     );
   });
 
@@ -795,7 +932,11 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     tool: Effect.Effect<
       CallToolResult,
       AppRequestFailed,
-      MemoryReads | WikiReads | FactoryUses | FileSystem.FileSystem
+      | MemoryReads
+      | WikiReads
+      | FactoryUses
+      | FileSystem.FileSystem
+      | ChildProcessSpawner.ChildProcessSpawner
     >,
   ) =>
     Effect.runPromiseWith(context)(
@@ -826,7 +967,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
       "read_goal_board",
       {
         description:
-          "Read one conversation's Goal and its board: the Plan's version and status, whether it runs as kanban, its cards in order, and the decisions it waits on a person for. Each card has `number` (its place from 1), `id`, `title`, `description`, `status` (its column), `dependsOn` (card ids), `acceptanceCriteria`, optional `boundaries`, `risk`, `requiredEvidence` and `humanDecision`, `held` (kept in backlog until released) and `awaitingApproval` (added by the Goal's planner while the board runs; it waits for approval). `running` (null unless the board runs as kanban) says whether its loop stopped (`loopStopped`), whether the Goal is paused, which outcomes ended without a verdict (`uncheckedOutcomes`), its `targetBranch`, and the project's other kanban Goals (`otherGoals`, each with `waitedFor`). Each decision has `request`, `card` (null for the whole Goal), `kind`, `facts`, `factsChanged` and the `choices` it takes. `approvals` lists the conversation's tool calls waiting for the user's approval (`id`, `requester`, `toolName`, `argumentsJson`): `requester` is `{ kind: \"subagent\", subagentId, name }` (name may be null) or `{ kind: \"external_agent\", agent }`.",
+          "Read one conversation's Goal and its board: the Plan's version and status, whether it runs as kanban, its cards in order, and the decisions it waits on a person for. Each card has `number` (its place from 1), `id`, `title`, `description`, `status` (its column), `dependsOn` (card ids), `acceptanceCriteria`, optional `boundaries`, `risk`, `requiredEvidence` and `humanDecision`, `held` (kept in backlog until released), `awaitingApproval` (added by the Goal's planner while the board runs; it waits for approval), `failures` (failures in a row), `notBefore` (clock milliseconds before which it is not run again, or null), `stop` (why the loop stopped or delayed it, `{ reason, ...fields }`, or null; a Yielded stop keeps its own reason as `yieldReason: { type: MissingPrerequisite|TooLarge|RuleUnclear, note }`) and `commitSha` (the Goal branch commit its work landed as, or null). `view` summary keeps on each card only number, id, title, status, dependsOn, risk, held, awaitingApproval, failures, notBefore, stop and commitSha. The answer names the Goal's `goalInstanceId` (null before a Goal), its `goalBranch` (`ctx/goal/<goalInstanceId>` when the board runs in worktree mode or the branch exists, else null) and `stageOnly` (a ready Plan waits for review). `running` (null unless the board runs as kanban) says whether its loop stopped (`loopStopped`), whether the Goal is paused, which outcomes ended without a verdict (`uncheckedOutcomes`), its `targetBranch`, the project's other kanban Goals (`otherGoals`, each with `waitedFor`), its `goalInstanceId`, `mode` (worktree or sequential), `goalBranch`, `plannerStalled`, `waitingOn` (Goal instances not merged yet), `allHeld` (every card left waits for a person's hold), `merge` (`{ state, ...fields }` or null) and `goalCheck` (`{ failure: { reason, ...fields }, needsUser }` or null). Each decision has `request`, `card` (null for the whole Goal), `kind`, `facts`, `factsChanged` and the `choices` it takes. `approvals` lists the conversation's tool calls waiting for the user's approval (`id`, `requester`, `toolName`, `argumentsJson`): `requester` is `{ kind: \"subagent\", subagentId, name }` (name may be null) or `{ kind: \"external_agent\", agent }`.",
         inputSchema: readBoardSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
       },

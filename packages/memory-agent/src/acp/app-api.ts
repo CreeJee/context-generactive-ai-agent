@@ -15,7 +15,14 @@ import { PreReleaseBriefingView } from "../questions/briefing.ts";
 import { QuestionAnswer } from "../questions/contracts.ts";
 import { ImageSettingsCommand } from "../api/app-api/settings.ts";
 import { QueueEditRequest } from "../queue/queue-state.ts";
-import { HumanDecisionRequest, KanbanScheduleView, KanbanStarted } from "../kanban/contracts.ts";
+import {
+  HumanDecisionRequest,
+  KanbanCardView,
+  KanbanMode,
+  KanbanScheduleView,
+  KanbanStarted,
+} from "../kanban/contracts.ts";
+import { VerdictFailure } from "../kanban/failures.ts";
 import { type EditorMcpServer, EditorMcpServerView } from "../mcp/contracts.ts";
 import { SubscriptionAccountsView } from "../oauth/contracts.ts";
 import { optionalProperty } from "../optional-property.ts";
@@ -97,6 +104,8 @@ const RunSummary = Schema.Struct({
   workflow: Schema.Struct({
     phase: Schema.String,
     goal: Schema.NullOr(Schema.Struct({ statement: Schema.String, status: Schema.String })),
+    /** A ready Plan waits for review even when the permission mode approves it; absent is false. */
+    stageOnly: Schema.optional(Schema.Boolean),
     /** The Plan's cards in their order, each with the board column it stands in. */
     plan: Schema.NullOr(
       Schema.Struct({
@@ -188,10 +197,16 @@ const KanbanSummary = Schema.Union([
   Schema.Struct({ active: Schema.Literal(false) }),
   Schema.Struct({
     active: Schema.Literal(true),
+    goalInstanceId: Schema.String,
+    mode: KanbanMode,
     loop: LoopHealth,
+    plannerStalled: Schema.Boolean,
     goalPaused: Schema.Boolean,
+    allHeld: Schema.Boolean,
     unjudgedOutcomes: Schema.Array(Schema.Struct({ outcomeId: Schema.String })),
+    goalCheck: Schema.NullOr(Schema.Struct({ failure: VerdictFailure, needsUser: Schema.Boolean })),
     schedule: Schema.NullOr(KanbanScheduleView),
+    cards: Schema.Array(KanbanCardView),
   }),
 ]);
 export type KanbanSummary = typeof KanbanSummary.Type;
