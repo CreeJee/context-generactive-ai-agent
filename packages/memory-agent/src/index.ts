@@ -748,3 +748,23 @@ export {
   maxFetchCharacters,
 } from "./tools/web-fetch.ts";
 export { WebFetch, WebFetchFailed, fetchTimeout, maxResponseBytes } from "./web-fetch/web-fetch.ts";
+export {
+  AgentAssumption,
+  AnswerResolution,
+  AssumptionNotFound,
+  AssumptionRecorder,
+  InvalidQuestionDefault,
+  QuestionAnswer,
+  QuestionChoice,
+  QuestionNotFound,
+  QuestionNotSelfContained,
+  QuestionOrigin,
+  StakeholderQuestion,
+  StakeholderQuestionInput,
+} from "./questions/contracts.ts";
+export {
+  GoalQuestions,
+  selfContainmentProblem,
+  type AgentAssumptionInput,
+} from "./questions/questions.ts";
+export { allCopyText, questionBundles, type QuestionBundle } from "./questions/markdown.ts";

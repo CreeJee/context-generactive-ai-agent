@@ -1422,6 +1422,34 @@ export const specRejectionsMigration = `
     CHECK (spec_rejections >= 0);
 `;
 
+export const goalQuestionsMigration = `
+  -- A Goal's stakeholder questions and agent assumptions (decisions.md, LLM-Wiki factory step 5).
+  -- New tables only, so rolling back is dropping them; no rows exist before it, so no backfill.
+  CREATE TABLE goal_questions (
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    goal_instance_id TEXT NOT NULL,
+    question_id TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    recipient_role TEXT NOT NULL,
+    origin TEXT NOT NULL CHECK (origin IN ('new_spec', 'legacy_behavior_confirmation')),
+    question_json TEXT NOT NULL,
+    answer_json TEXT,
+    saved_at TEXT NOT NULL,
+    PRIMARY KEY (project_id, goal_instance_id, question_id)
+  );
+  CREATE TABLE goal_assumptions (
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    goal_instance_id TEXT NOT NULL,
+    assumption_id TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    rationale TEXT NOT NULL,
+    card_id TEXT,
+    recorded_by TEXT NOT NULL CHECK (recorded_by IN ('planner', 'card_agent')),
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (project_id, goal_instance_id, assumption_id)
+  );
+`;
+
 /**
  * The step that moves the stored JSON of the app's tagged unions from `_tag` to `type`. SQL alone
  * cannot find every nested case, so startup runs `migrateTypeKeys` with this step
@@ -3772,6 +3800,7 @@ export const migrations: readonly string[] = [
   typeKeysMigration,
   wikiMigration,
   specRejectionsMigration,
+  goalQuestionsMigration,
 ];
 
 /** One of the two startup migrations that may rebuild a referenced table with FK checks suspended;
