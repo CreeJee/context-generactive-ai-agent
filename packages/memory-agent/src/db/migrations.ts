@@ -1415,6 +1415,13 @@ export const wikiMigration = `
   CREATE INDEX wiki_overlays_promoted ON wiki_overlays (project_id, promoted_revision);
 `;
 
+export const specRejectionsMigration = `
+  -- Consecutive Goal-branch rejections carrying a spec check; the 2nd asks a person
+  -- (decisions.md "스펙 검사 거절이 연속 2회면 사람에게 묻는다"). Forward only: rows before it count 0.
+  ALTER TABLE kanban_goals ADD COLUMN spec_rejections INTEGER NOT NULL DEFAULT 0
+    CHECK (spec_rejections >= 0);
+`;
+
 /**
  * The step that moves the stored JSON of the app's tagged unions from `_tag` to `type`. SQL alone
  * cannot find every nested case, so startup runs `migrateTypeKeys` with this step
@@ -3764,6 +3771,7 @@ export const migrations: readonly string[] = [
   sessionDisabledSkillsMigration,
   typeKeysMigration,
   wikiMigration,
+  specRejectionsMigration,
 ];
 
 /** One of the two startup migrations that may rebuild a referenced table with FK checks suspended;

@@ -50,6 +50,7 @@ it.effect("a board finds its session and project through its Goal instance", () 
         planner_rounds: 0,
         planner_met: 0,
         planner_situation: null,
+        spec_rejections: 0,
       },
     ]);
     expect(

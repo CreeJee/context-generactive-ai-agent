@@ -7429,3 +7429,7 @@
 - **edit_wiki_overlay 세탁 방지**: provenance `memory`는 이 프로젝트의 실제 기억 node id가 있어야 하고, `code_confirmed`는 Goal이 첫 초안인 동안 거절한다. 확인하지 않은 코드 동작이나 지어낸 근거가 스펙(위키)으로 세탁되지 않게 하려는 것이다. 확인되지 않은 동작은 사용자에게 묻는 blocking 질문으로 만든다.
 - **권위 순서**: 출처가 어긋나면 이 Goal에서 사용자가 확인한 것 > 기억 그래프의 과거 결정 > Base 위키 > 코드 순으로 따른다(`wikiGuidance`).
 - **모델 입출력에 `_tag` 없음**: `read_wiki`·`edit_wiki_overlay`·`resolve_plan_graph`의 입출력은 `state`·`type`·`error` 같은 평범한 필드를 쓴다.
+
+## 2026-12-18 스펙 검사 거절이 연속 2회면 사람에게 묻는다
+
+- `kanban_goals.spec_rejections`(기본 0, `>= 0`)는 Goal 브랜치 검증의 specCheck 달린 `Rejected` 연속 횟수다. 1회차는 평소처럼 `VerifyFailed`(계획자 `goal_unverified`), 2회차부터는 `@goal`의 `SpecCheckRejected` human_decision을 기존 `AwaitingDecision` 상태로 묻는다. 검증 통과와 답(redesign·update_wiki)은 0으로 되돌리고, specCheck 없는 거절과 미판정은 세지 않는다. update_wiki는 Overlay를 draft로 다시 연다. 마이그레이션은 전진 전용이며 기존 행은 0이다.

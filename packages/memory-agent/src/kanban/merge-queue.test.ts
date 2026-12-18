@@ -40,6 +40,7 @@ import {
 import { KanbanOrchestrator } from "./orchestrator.ts";
 import { Projects } from "../projects/projects.ts";
 import { Wiki } from "../wiki/wiki.ts";
+import { VerdictFailure } from "./failures.ts";
 import { followMergeInWiki } from "./merge-queue.ts";
 
 const finished: CardAgentOutcome = CardAgentOutcome.Finished({ report: "done" });
@@ -694,5 +695,114 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
         }),
       );
     }),
+  );
+
+  it.effect(
+    "asks a person on the 2nd spec check rejection in a row and follows the answer",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* kanbanFixture;
+        const write = yield* writer;
+        const specRejected = CardVerdict.Failed({
+          failure: VerdictFailure.cases.Rejected.make({
+            note: "signature differs",
+            specCheck: {
+              check: "interface",
+              specSummary: "orders are placed once",
+              extractedSignature: "export declare const place: () => void;",
+              rejectionReason: "signature differs",
+            },
+          }),
+        });
+        const verdicts = yield* Ref.make<ReadonlyArray<CardVerdict>>([specRejected]);
+        const calls = yield* Ref.make(0);
+        const run = yield* openKanbanOwner(fixture, yield* Effect.scope, {
+          agent: (agent) => Effect.as(write(agent, "a1.txt", "a1\n"), finished),
+          verifyGoal: () =>
+            Effect.andThen(
+              Ref.update(calls, (n) => n + 1),
+              Ref.modify(verdicts, ([next, ...rest]) => [next ?? passed, rest]),
+            ),
+        });
+        yield* run(
+          Effect.gen(function* () {
+            const schedules = yield* GoalSchedules;
+            const decisions = yield* HumanDecisions;
+            const orchestrator = yield* KanbanOrchestrator;
+            const board = yield* executingPlan(fixture, [card("a1")]);
+            const goal = board.goalInstanceId;
+            yield* schedules.setProtectedBranches(board.projectId, []);
+            yield* openOverlay(board.projectId, goal);
+            yield* approveOverlay(board.projectId, goal);
+            const rejections = schedules.specRejections(goal);
+            const settled = (count: number) =>
+              eventually(
+                Effect.all([Ref.get(calls), mergeOf(goal)]),
+                ([seen, state]) => seen >= count && state !== null && !mergeIs("Verifying")(state),
+              );
+            /** Checks the Goal branch again with `verdict`, as a new Goal branch commit would. */
+            const checkAgain = (verdict: CardVerdict) =>
+              Effect.gen(function* () {
+                const count = (yield* Ref.get(calls)) + 1;
+                yield* Ref.set(verdicts, [verdict]);
+                yield* schedules.setMerge(goal, null);
+                yield* orchestrator.poke(goal);
+                return yield* settled(count);
+              });
+            const pendingSpec = eventually(decisions.pending(board.sessionId), (pending) =>
+              pending.some((request) => DecisionKind.guards.SpecCheckRejected(request.kind)),
+            );
+
+            yield* orchestrator.start(board.sessionId);
+            yield* settled(1);
+            // 1st: the planner's goal_unverified, no person.
+            expect(mergeIs("VerifyFailed")(yield* mergeOf(goal))).toBe(true);
+            expect(yield* rejections).toBe(1);
+            // No verdict and a rejection without a spec check leave the count.
+            yield* checkAgain(
+              CardVerdict.Failed({ failure: VerdictFailure.cases.NoVerdict.make({}) }),
+            );
+            yield* checkAgain(
+              CardVerdict.Failed({ failure: VerdictFailure.cases.Rejected.make({ note: "no" }) }),
+            );
+            expect(yield* rejections).toBe(1);
+            // 2nd in a row: a Goal-level request, in the existing AwaitingDecision state.
+            const [first] = yield* checkAgain(specRejected).pipe(Effect.andThen(pendingSpec));
+            expect(first?.cardId).toBe(goalDecisionCardId);
+            expect(first?.kind).toMatchObject({ check: "interface", rejections: 2 });
+            expect(mergeIs("AwaitingDecision")(yield* mergeOf(goal))).toBe(true);
+            if (first === undefined) return;
+            yield* decisions.answer({
+              ...first,
+              answer: DecisionAnswer.cases.SpecCheckRejected.make({ choice: "redesign" }),
+            });
+            yield* orchestrator.poke(goal);
+            yield* eventually(mergeOf(goal), mergeIs("VerifyFailed"));
+            expect(yield* rejections).toBe(0);
+            // Two more in a row ask again, as a new request.
+            yield* checkAgain(specRejected);
+            const [second] = yield* checkAgain(specRejected).pipe(Effect.andThen(pendingSpec));
+            expect(second?.requestId).not.toBe(first.requestId);
+            if (second === undefined) return;
+            yield* decisions.answer({
+              ...second,
+              answer: DecisionAnswer.cases.SpecCheckRejected.make({ choice: "update_wiki" }),
+            });
+            yield* orchestrator.poke(goal);
+            yield* eventually(mergeOf(goal), mergeIs("VerifyFailed"));
+            expect(yield* rejections).toBe(0);
+            const overlay = yield* Effect.scoped(
+              Effect.flatMap(ownWiki, (wiki) => wiki.activeOverlay(board.projectId, goal)),
+            );
+            expect(Option.map(overlay, ({ status }) => status)).toEqual(Option.some("draft"));
+            // A pass starts the count over.
+            yield* checkAgain(specRejected);
+            expect(yield* rejections).toBe(1);
+            yield* checkAgain(passed);
+            expect(yield* rejections).toBe(0);
+          }),
+        );
+      }),
+    gitTimeout,
   );
 });

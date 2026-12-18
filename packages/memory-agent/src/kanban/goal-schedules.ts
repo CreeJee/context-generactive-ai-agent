@@ -135,6 +135,7 @@ const ScheduleRow = Schema.Struct({
   merge_json: Schema.NullOr(Schema.fromJsonString(GoalMergeState)),
   verified_head: Schema.NullOr(Schema.String),
 });
+const SpecRejectionsRow = Schema.Struct({ spec_rejections: Schema.Int });
 const DependencyRow = Schema.Struct({ goal_instance_id: Schema.String, depends_on: Schema.String });
 const SettingsRow = Schema.Struct({
   protected_branches_json: Schema.fromJsonString(ProtectedBranches),
@@ -324,6 +325,18 @@ const make = Effect.gen(function* () {
         (at) => sql`UPDATE kanban_goal_schedules SET verified_head = ${head}, updated_at = ${at}
             WHERE goal_instance_id = ${goalInstanceId}`,
       ),
+
+    /** Consecutive Goal-branch rejections carrying a spec check; 0 for a Goal without a board row. */
+    specRejections: (goalInstanceId: string) =>
+      sql`SELECT spec_rejections FROM kanban_goals WHERE goal_instance_id = ${goalInstanceId}`.pipe(
+        rows(SpecRejectionsRow),
+        Effect.map((found) => found[0]?.spec_rejections ?? 0),
+        Effect.mapError(failed),
+      ),
+
+    setSpecRejections: (goalInstanceId: string, count: number) =>
+      sql`UPDATE kanban_goals SET spec_rejections = ${count}
+          WHERE goal_instance_id = ${goalInstanceId}`.pipe(Effect.mapError(failed), Effect.asVoid),
 
     /**
      * Points the Goal at another branch of the user's. Its Goal branch was just moved onto that

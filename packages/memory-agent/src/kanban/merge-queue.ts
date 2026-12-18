@@ -368,7 +368,7 @@ const make = Effect.gen(function* () {
     const request = yield* decisions.get(requestId);
     return yield* Option.match(request, {
       onNone: () => Effect.as(setMerge(goal, null), true),
-      onSome: ({ state }) =>
+      onSome: ({ state, kind }) =>
         Match.valueTags(state, {
           Pending: () => Effect.succeed(false),
           Closed: () =>
@@ -394,11 +394,75 @@ const make = Effect.gen(function* () {
                         false,
                       )
                     : Effect.as(createPullRequest(goal, target), false),
+                SpecCheckRejected: ({ choice }) =>
+                  Effect.as(followSpecCheckAnswer(goal, kind, choice), false),
               },
               () => Effect.succeed(false),
             ),
         }),
     });
+  });
+
+  /** Records a failed Goal-level check at `head` and wakes the planner. */
+  const verifyFailed = (goal: KanbanGoal, head: string, failure: VerdictFailure) =>
+    Effect.andThen(
+      setMerge(goal, merge.VerifyFailed.make({ head, verdict: failure })),
+      scheduler.poke(goal.goalInstanceId),
+    );
+
+  /**
+   * A failed Goal-level check. A rejection carrying a spec check counts toward the Goal's
+   * consecutive spec rejections; the 2nd in a row asks a person instead of the planner. Other
+   * failures leave the count.
+   */
+  const goalCheckFailed = Effect.fnUntraced(function* (
+    goal: KanbanGoal,
+    head: string,
+    failure: VerdictFailure,
+  ) {
+    const spec = VerdictFailure.guards.Rejected(failure)
+      ? Option.fromUndefinedOr(failure.specCheck)
+      : Option.none();
+    if (Option.isNone(spec)) return yield* verifyFailed(goal, head, failure);
+    const rejections = (yield* schedules.specRejections(goal.goalInstanceId)) + 1;
+    yield* schedules.setSpecRejections(goal.goalInstanceId, rejections);
+    if (rejections < 2) return yield* verifyFailed(goal, head, failure);
+    // An answered request settled its rejections; asking again is a new occasion.
+    const answered = Arr.countBy(
+      yield* decisions.forGoal(goal.sessionId, goal.goalInstanceId),
+      (request) =>
+        DecisionKind.guards.SpecCheckRejected(request.kind) &&
+        Predicate.isTagged(request.state, "Answered"),
+    );
+    yield* askGoal(goal, {
+      occasion: DecisionOccasion.SpecCheckRejected({ answered }),
+      kind: DecisionKind.cases.SpecCheckRejected.make({ ...spec.value, rejections }),
+    });
+  });
+
+  /**
+   * Follows a SpecCheckRejected answer: the count starts over and the Goal waits as a failed check
+   * for a new Goal branch commit. update_wiki also unlocks the Goal's wiki spec for the change.
+   */
+  const followSpecCheckAnswer = Effect.fnUntraced(function* (
+    goal: KanbanGoal,
+    kind: DecisionKind,
+    choice: "redesign" | "update_wiki",
+  ) {
+    yield* schedules.setSpecRejections(goal.goalInstanceId, 0);
+    if (choice === "update_wiki") yield* wiki.reopenOverlay(goal.goalInstanceId);
+    const note = DecisionKind.guards.SpecCheckRejected(kind)
+      ? Option.some(kind)
+      : Option.none<typeof DecisionKind.cases.SpecCheckRejected.Type>();
+    const failure = Option.match(note, {
+      onNone: () => VerdictFailure.cases.Rejected.make({ note: "spec check rejected" }),
+      onSome: ({ check, specSummary, extractedSignature, rejectionReason }) =>
+        VerdictFailure.cases.Rejected.make({
+          note: rejectionReason,
+          specCheck: { check, specSummary, extractedSignature, rejectionReason },
+        }),
+    });
+    yield* verifyFailed(goal, yield* worktrees.goalHead(goalRef(goal)), failure);
   });
 
   /** Tells the project's other Goals with the same target that it moved, and wakes them. */
@@ -482,15 +546,15 @@ const make = Effect.gen(function* () {
           ),
         );
         const passed = yield* Match.valueTags(verdict, {
-          Failed: ({ failure }) =>
+          Failed: ({ failure }) => Effect.as(goalCheckFailed(goal, head, failure), false),
+          Passed: () =>
             Effect.as(
               Effect.andThen(
-                setMerge(goal, merge.VerifyFailed.make({ head, verdict: failure })),
-                scheduler.poke(goal.goalInstanceId),
+                schedules.setSpecRejections(goal.goalInstanceId, 0),
+                schedules.setVerifiedHead(goal.goalInstanceId, head),
               ),
-              false,
+              true,
             ),
-          Passed: () => Effect.as(schedules.setVerifiedHead(goal.goalInstanceId, head), true),
         });
         if (!passed) return Option.none();
       }
