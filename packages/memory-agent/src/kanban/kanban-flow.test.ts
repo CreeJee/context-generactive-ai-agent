@@ -45,7 +45,7 @@ import {
   type OutcomeVerification,
 } from "./card-agent.ts";
 import { CardAttempts } from "./card-attempts.ts";
-import { CardHoldReason, CardYieldReason, VerdictFailure } from "./failures.ts";
+import { CardFailure, CardHoldReason, CardYieldReason, VerdictFailure } from "./failures.ts";
 import { GoalMergeState, GoalSchedules } from "./goal-schedules.ts";
 import {
   DecisionAnswer,
@@ -1216,6 +1216,41 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
           attemptNo: 1,
           notes: ["A person found the earlier work missing."],
         });
+      }),
+    gitTimeout,
+  );
+
+  it.effect(
+    "holding a card in retry backoff drops its timer, so the board reads all held",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* kanbanFixture;
+        const run = yield* openKanbanOwner(fixture, yield* Effect.scope, {
+          agent: () => Effect.succeed(finished),
+        });
+        yield* run(
+          Effect.gen(function* () {
+            const board = yield* executingBoard(fixture, [card("a")]);
+            const attempts = yield* CardAttempts;
+            const actions = yield* KanbanBoardActions;
+            yield* attempts.updateLadder(board.goalInstanceId, "a", (current) => ({
+              ...current,
+              notBefore: Number.MAX_SAFE_INTEGER,
+              reason: CardHoldReason.cases.RetryBackoff.make({
+                failure: CardFailure.cases.GoalBranchKeptMoving.make({}),
+              }),
+            }));
+            yield* actions.applyIntent(
+              board.sessionId,
+              BoardIntent.cases.Hold.make({ cardId: "a" }),
+              BoardAuthor.cases.User.make({}),
+            );
+            const ladder = yield* attempts.ladder(board.goalInstanceId, "a");
+            expect([ladder.notBefore, ladder.reason]).toEqual([null, null]);
+            const view = Option.getOrThrow(yield* actions.view(board.sessionId));
+            expect(view.allHeld).toBe(true);
+          }),
+        );
       }),
     gitTimeout,
   );

@@ -692,6 +692,14 @@ const make = Effect.gen(function* () {
           ? Effect.void
           : board(sessionId);
         yield* workflows.holdCard(sessionId, { cardId: card.id, hold }, author);
+        // A held card waits for the person, not a retry timer: drop its backoff so allHeld holds.
+        yield* hold && Option.isSome(kanban)
+          ? attempts.updateLadder(kanban.value.goalInstanceId, card.id, (current) => ({
+              ...current,
+              notBefore: null,
+              reason: Predicate.isTagged(current.reason, "RetryBackoff") ? null : current.reason,
+            }))
+          : Effect.void;
         yield* poke;
         return yield* applied;
       });

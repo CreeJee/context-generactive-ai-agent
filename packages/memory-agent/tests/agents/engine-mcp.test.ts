@@ -11,6 +11,7 @@ import { SubscriptionAccountsView } from "../../src/oauth/contracts.ts";
 import { type EngineMcpApi, makeEngineMcpHandler, stopCase } from "../../src/engine-mcp/server.ts";
 import { CardFailure, CardHoldReason, CardYieldReason } from "../../src/kanban/failures.ts";
 import type { JsonValue } from "../../src/json.ts";
+import { CardAttempts } from "../../src/kanban/card-attempts.ts";
 import { DecisionKind, DecisionOccasion, HumanDecisions } from "../../src/kanban/human-decision.ts";
 import { connectClient } from "../../src/mcp/client.ts";
 import { Nodes } from "../../src/memory/nodes.ts";
@@ -824,15 +825,32 @@ testAgent()("engine MCP endpoint", (it) => {
           decision: impact.requestId,
         });
         // A plain blocked card is requeued by the board; a stopped loop runs again after it.
-        yield* called(client, "answer_goal_decision", {
+        // A card with a CardHoldReason stop answers it under plain keys, with no _tag.
+        const backoff = current(CardAttempts).pipe(
+          Effect.flatMap((attempts) =>
+            attempts.updateLadder(goalInstanceId, "c", (ladder) => ({
+              ...ladder,
+              reason: CardHoldReason.cases.RetryBackoff.make({
+                failure: CardFailure.cases.Defect.make({}),
+              }),
+            })),
+          ),
+        );
+        yield* idleKanbanBoard({ goalInstanceId, projectRoot: project.root });
+        yield* backoff;
+        const stoppedAnswer = yield* called(client, "answer_goal_decision", {
           conversation: sessionId,
           decision: "c",
           choice: "stop",
         });
-        yield* idleKanbanBoard({ goalInstanceId, projectRoot: project.root });
+        expect(yield* encodeJson(stoppedAnswer.value)).not.toContain('"_tag"');
+        expect(stoppedAnswer.value).toMatchObject({ card: { stop: { reason: "RetryBackoff" } } });
         yield* Ref.set(stopped, true);
-        expect((yield* change({ action: "requeue", card: "c" })).value).toMatchObject({
-          card: { id: "c", status: "blocked" },
+        yield* backoff;
+        const requeued = yield* change({ action: "requeue", card: "c" });
+        expect(yield* encodeJson(requeued.value)).not.toContain('"_tag"');
+        expect(requeued.value).toMatchObject({
+          card: { id: "c", status: "blocked", stop: { reason: "RetryBackoff" } },
           now: { id: "c", status: "ready" },
         });
         expect(yield* lastCall).toBe("restartKanbanLoop");

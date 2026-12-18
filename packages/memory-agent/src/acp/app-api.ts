@@ -420,7 +420,7 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
     /** The kanban settings, with the planner's, executor's and verifier's own models. */
     kanbanSettings: request(KanbanSettings, "/api/settings/kanban"),
 
-    /** The skill router's own model; null runs it on the selected model. */
+    /** The skill router's own model; null turns the skill router off. */
     skillRouterSettings: request(SkillRouterSettings, "/api/settings/skill-router"),
 
     /** The improvement scan's own model; null runs it on the selected model. */

@@ -245,10 +245,11 @@ const traceEvidenceSchema = Schema.toStandardJSONSchemaV1(
 
 const instructions = `Tools of the context-agent engine on this computer: its Goals, their kanban boards, and its stored memory.
 A Goal belongs to one engine conversation. Its Plan is a board of cards; when the Plan is approved the board runs as kanban and card agents work the cards in their own git worktrees.
-Start with list_goals (pass your working folder); start_goal turns a conversation (or a new one in your folder) into a Goal, with stageOnly to stop at a ready Plan for review. Read one board with read_goal_board, make one change at a time with change_goal_board (a card, the Plan, or the board as a whole), and answer a decision the board waits for with answer_goal_decision. A change acts at once, as a person's change on the board does; the engine refuses what a card's state does not allow and answers with a reason code.
+Start with list_goals (pass your working folder); start_goal turns a conversation (or a new one in your folder) into a Goal, with stageOnly to stop at a ready Plan for review. Read one board with read_goal_board, make one change at a time with change_goal_board (a card, the Plan, or the board as a whole), wait on a board without polling with wait_goal_board (it returns when the board needs you or changes), and answer a decision the board waits for with answer_goal_decision. A change acts at once, as a person's change on the board does; the engine refuses what a card's state does not allow and answers with a reason code.
 Look up what the engine remembers of the project with find_memory, read a match's whole original with read_evidence (a long one in pages; matchedSpan.start is the offset of the matching part), and follow it back to the user turn it answered, with the corrections made since, with trace_evidence.
 Read the project's wiki (domain pages and rules, ADRs, glossary) with list_wiki, read_wiki_page and read_glossary; pass a conversation to see its Goal's Overlay on top of Base.
-A Goal's stakeholder questions read with read_question_bundle (copy-paste text per role) and take an answer with answer_stakeholder_question; read_pre_release_briefing shows what the Goal changes before it merges, and approve_wiki_overlay locks or unlocks its spec.`;
+A Goal's stakeholder questions read with read_question_bundle (copy-paste text per role) and take an answer with answer_stakeholder_question; read_pre_release_briefing shows what the Goal changes before it merges, and approve_wiki_overlay locks or unlocks its spec.
+list_provider_accounts shows each provider's subscription accounts, quota and role slots (never a credential); select_provider_account switches the selected account, and the role slots follow it.`;
 
 const jsonText = Schema.fromJsonString(Schema.Unknown);
 
@@ -338,6 +339,9 @@ const mergeCase = encodedCase(GoalMergeState);
 const verdictCase = encodedCase(VerdictFailure);
 
 /** A card as the model reads it: why the loop stopped it as `{ reason, ...fields }`, no `_tag`. */
+const optionalCardView = (card: Option.Option<ShownCard>) =>
+  Option.match(card, { onNone: () => Effect.succeed(null), onSome: cardView });
+
 const cardView = Effect.fnUntraced(function* (card: ShownCard) {
   return { ...card, stop: card.stop === null ? null : yield* stopCase(card.stop) };
 });
@@ -684,17 +688,18 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     change,
   }: typeof ChangeBoardInput.Type) {
     return yield* board.change(conversation, change).pipe(
-      Effect.flatMap((changed) =>
-        Effect.flatMap(boardView(changed.board), (shown) =>
-          answered({
+      Effect.flatMap(
+        Effect.fnUntraced(function* (changed) {
+          const shown = yield* boardView(changed.board);
+          return yield* answered({
             changed: change.action,
-            card: Option.getOrNull(changed.card),
-            now: Option.getOrNull(changed.now),
+            card: yield* optionalCardView(changed.card),
+            now: yield* optionalCardView(changed.now),
             requested: changed.requested,
             other: Option.getOrNull(changed.other),
             board: shown,
-          }),
-        ),
+          });
+        }),
       ),
       Effect.catchTag("BoardChangeRefused", refusedChange),
     );
@@ -705,16 +710,17 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     ...reply
   }: typeof AnswerDecisionInput.Type) {
     return yield* board.answer(conversation, reply).pipe(
-      Effect.flatMap((done) =>
-        Effect.flatMap(boardView(done.board), (shown) =>
-          answered({
+      Effect.flatMap(
+        Effect.fnUntraced(function* (done) {
+          const shown = yield* boardView(done.board);
+          return yield* answered({
             answered: reply.choice.trim(),
             decision: decisionView(done.decision),
-            card: Option.getOrNull(done.card),
-            now: Option.getOrNull(done.now),
+            card: yield* optionalCardView(done.card),
+            now: yield* optionalCardView(done.now),
             board: shown,
-          }),
-        ),
+          });
+        }),
       ),
       Effect.catchTag("BoardChangeRefused", refusedChange),
     );
@@ -1472,7 +1478,7 @@ Answer only what the user decided. Answers the decision, the card before and aft
       "list_provider_accounts",
       {
         description:
-          "List the subscription accounts of each provider (anthropic, openai, or the `provider` given): `profiles` (id, label, selected), `quota` (each account's provider-reported windows, or why it is unknown) or `quotaUnavailable: true` when the quota could not be read, and `selectedModel` (the app's selected model when it runs on that provider, else null). `roleSlots` names the model of planner, executor, verifier, skillRouter and improvement (null runs on the selected model) and `inheritsSelectedAccount` (true when the slot names no account). Never a token or credential. Read-only.",
+          "List the subscription accounts of each provider (anthropic, openai, or the `provider` given): `profiles` (id, label, selected), `quota` (each account's provider-reported windows, or why it is unknown) or `quotaUnavailable: true` when the quota could not be read, and `selectedModel` (the app's selected model when it runs on that provider, else null). `roleSlots` names the model of planner, executor, verifier, skillRouter and improvement (null turns skillRouter off; null on the others runs on the selected model) and `inheritsSelectedAccount` (true when the slot names no account). Never a token or credential. Read-only.",
         inputSchema: listAccountsSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
       },

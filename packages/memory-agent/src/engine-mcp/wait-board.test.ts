@@ -83,6 +83,15 @@ describe("wakeReason", () => {
     ).toBeNull();
   });
 
+  it("counts a delay only on a card the loop starts once it ends", () => {
+    const blockedWith = (delayed: WaitSnapshot["cards"][number]) =>
+      wakeReason({ ...quiet, cards: [{ ...card, status: "blocked" }, delayed] });
+    const due = { ...card, id: "b", notBefore: 1 };
+    expect(blockedWith(due)).toBeNull();
+    expect(blockedWith({ ...due, held: true })).toBe("blocked");
+    expect(blockedWith({ ...due, dependsOn: ["a"] })).toBe("blocked");
+  });
+
   it("reads a settled merge as merged, after loop_stopped", () => {
     const merged = { ...quiet, running: { ...running, merge: { state: "ManualMerge" } } };
     expect(wakeReason(merged)).toBe("merged");

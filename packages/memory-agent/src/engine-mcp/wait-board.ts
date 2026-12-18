@@ -61,21 +61,27 @@ const settledMerges: ReadonlyArray<string> = [
   "PullRequestUncertain",
 ];
 
+/** A not-started card the loop may start once any timer ends: unheld, approved, deps done. */
+const canRunWhenDue = (snapshot: WaitSnapshot, card: WaitSnapshot["cards"][number]) =>
+  (card.status === "ready" || card.status === "backlog") &&
+  !card.held &&
+  !card.awaitingApproval &&
+  (card.dependsOn ?? []).every((id) =>
+    snapshot.cards.some((other) => other.id === id && other.status === "done"),
+  );
+
 /** A running board that cannot move without a person: nothing runs or can run, a card blocked. */
 const isBlocked = (snapshot: WaitSnapshot) => {
   const working = snapshot.cards.some(
     ({ status }) => status === "in_progress" || status === "verify",
   );
   const assignable = snapshot.cards.some(
-    (card) =>
-      (card.status === "ready" || card.status === "backlog") &&
-      !card.held &&
-      !card.awaitingApproval &&
-      (card.dependsOn ?? []).every((id) =>
-        snapshot.cards.some((other) => other.id === id && other.status === "done"),
-      ),
+    (card) => card.notBefore === null && canRunWhenDue(snapshot, card),
   );
-  const delayed = snapshot.cards.some(({ notBefore }) => notBefore !== null);
+  // Only a card the loop will start once its timer ends keeps the board from being blocked.
+  const delayed = snapshot.cards.some(
+    (card) => card.notBefore !== null && canRunWhenDue(snapshot, card),
+  );
   const blocked = snapshot.cards.some(({ status }) => status === "blocked");
   return snapshot.kanbanActive && !working && !assignable && !delayed && blocked;
 };
