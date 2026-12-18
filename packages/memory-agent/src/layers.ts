@@ -451,6 +451,8 @@ function memoryAgentLayerBody(storageRoot: string, options: MemoryAgentLayerOpti
     ),
   );
   return AgentChat.layer.pipe(
+    // Above the kanban runtime, so approving a spec reaches the merge queue.
+    Layer.provideMerge(WorkflowTools.layer),
     Layer.provideMerge(kanbanRuntime),
     Layer.provideMerge(
       Layer.mergeAll(
@@ -463,7 +465,6 @@ function memoryAgentLayerBody(storageRoot: string, options: MemoryAgentLayerOpti
         KagiTools.layer,
         WebTools.layer,
         SkillTools.layer,
-        WorkflowTools.layer,
         DelegateTools.layer,
         Subagents.layer,
         PermissionApproval.layer,

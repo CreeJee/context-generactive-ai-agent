@@ -67,6 +67,28 @@ describe("wikiContextText", () => {
     expect(text).toContain("주문 <-> order");
     expect(text).toContain("purchase");
   });
+
+  it("leaves out superseded ADRs", () => {
+    const adr = (adrId: string, accepted: boolean) => ({
+      fromOverlay: false,
+      value: {
+        adrId,
+        title: adrId,
+        status: accepted
+          ? { _tag: "accepted" as const }
+          : { _tag: "superseded" as const, supersededBy: "ADR-2" },
+        problem: "p",
+        decision: `decision of ${adrId}`,
+        rejectedAlternatives: [],
+        invariants: [`invariant of ${adrId}`],
+        relatedDomainSlugs: [],
+        modulePaths: [],
+      },
+    });
+    const text = wikiContextText({ ...emptyView, adrs: [adr("ADR-1", false), adr("ADR-2", true)] });
+    expect(text).toContain("decision of ADR-2");
+    expect(text).not.toContain("ADR-1");
+  });
 });
 
 const git = (cwd: string, ...args: ReadonlyArray<string>) =>

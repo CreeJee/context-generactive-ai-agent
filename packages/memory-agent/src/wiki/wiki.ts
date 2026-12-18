@@ -283,11 +283,32 @@ const make = Effect.gen(function* () {
       goalInstanceId === null ? Option.none() : yield* activeOverlay(projectId, goalInstanceId);
     const effective = yield* effectiveOf(projectId, overlay);
     const rules = sortedValues(effective.rules);
-    const domainPages = sortedValues(effective.pages).map(({ value, fromOverlay }) => {
+    const headed = sortedValues(effective.pages).map(({ value, fromOverlay }) => {
       const own = rules.filter((rule) => rule.value.slug === value.slug);
       const page: DomainPage = { ...value, rules: own.map((rule) => rule.value) };
       return { value: page, fromOverlay: fromOverlay || own.some((rule) => rule.fromOverlay) };
     });
+    // Rules saved without a page head still show, under a page named by their slug.
+    const headless = rules
+      .flatMap(({ value: { slug } }, index) =>
+        rules.findIndex((rule) => rule.value.slug === slug) === index &&
+        !MutableHashMap.has(effective.pages, slug)
+          ? [slug]
+          : [],
+      )
+      .map((slug) => {
+        const own = rules.filter((rule) => rule.value.slug === slug);
+        const page: DomainPage = {
+          slug,
+          title: slug,
+          summary: "",
+          rules: own.map((rule) => rule.value),
+        };
+        return { value: page, fromOverlay: own.some((rule) => rule.fromOverlay) };
+      });
+    const domainPages = [...headed, ...headless].toSorted((a, b) =>
+      a.value.slug < b.value.slug ? -1 : a.value.slug > b.value.slug ? 1 : 0,
+    );
     return {
       baseRevision,
       goalInstanceId: Option.isSome(overlay) ? overlay.value.goalInstanceId : null,
@@ -410,7 +431,20 @@ const make = Effect.gen(function* () {
 
   const deleteDomainPage = Effect.fn("Wiki.deleteDomainPage")(
     (projectId: string, goalInstanceId: string, slug: string) =>
-      deleteEntry(projectId, goalInstanceId, "domain_page", slug),
+      Effect.gen(function* () {
+        const overlay = yield* writableOverlay(projectId, goalInstanceId);
+        yield* putEntry(projectId, goalInstanceId, "domain_page", slug, null);
+        // The page's rules go with it, so a page opened again under the slug starts empty.
+        const effective = yield* effectiveOf(projectId, Option.some(overlay));
+        const ruleKeys = sortedValues(effective.rules)
+          .filter(({ value }) => value.slug === slug)
+          .map(({ value }) => ruleKey(value));
+        yield* Effect.forEach(
+          ruleKeys,
+          (key) => putEntry(projectId, goalInstanceId, "domain_rule", key, null),
+          { discard: true },
+        );
+      }).pipe(sql.withTransaction),
   );
   const deleteDomainRule = Effect.fn("Wiki.deleteDomainRule")(
     (projectId: string, goalInstanceId: string, slug: string, ruleId: string) =>

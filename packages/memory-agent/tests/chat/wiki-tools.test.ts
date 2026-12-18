@@ -1,10 +1,19 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
-import { Effect, FileSystem, Layer, Option, Path, Schema } from "effect";
+import { Context, Effect, FileSystem, Layer, Option, Path, Ref, Schema } from "effect";
+import { GoalMerges } from "../../src/kanban/merge-queue.ts";
+import { CardAttempts } from "../../src/kanban/card-attempts.ts";
+import { GoalSchedules } from "../../src/kanban/goal-schedules.ts";
+import { GoalMergeState } from "../../src/kanban/contracts.ts";
+import { VerdictFailure } from "../../src/kanban/failures.ts";
+import { WorkflowTools } from "../../src/workflow/tools.ts";
+import { Workflows } from "../../src/workflow/workflow.ts";
+import { freshSession, testAgent } from "../support/test-env.ts";
+import { callTool } from "../support/run-tools.ts";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { describe, expect } from "vite-plus/test";
 import { DatabaseSync } from "node:sqlite";
-import { sqlExec } from "../support/sql.ts";
+import { sqlExec, sqlRun } from "../support/sql.ts";
 import { Database, migrateDatabase } from "../../src/db/database.ts";
 import { Wiki } from "../../src/wiki/wiki.ts";
 import { Tool } from "effect/ai";
@@ -67,6 +76,27 @@ const rule = (
       ruleId: "r1",
       body,
       provenance: nodeId === undefined ? { source, quote: "q" } : { source, quote: "q", nodeId },
+    },
+  },
+});
+
+const adrEdit = (
+  adrId: string,
+  status: { state: "accepted" } | { state: "superseded"; supersededBy: string },
+) => ({
+  edit: {
+    action: "put" as const,
+    kind: "adr" as const,
+    adr: {
+      adrId,
+      title: "t",
+      status,
+      problem: "p",
+      decision: "d",
+      rejectedAlternatives: [],
+      invariants: [],
+      relatedDomainSlugs: [],
+      modulePaths: ["a.ts"],
     },
   },
 });
@@ -198,10 +228,136 @@ describe("wiki tools", () => {
       yield* git("init", "-q", "-b", "main");
       yield* git("add", "-A");
       yield* git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init");
-      const report = yield* session({ version: 2, status: "active" }, root).resolvePlanGraph({});
+      const tools = session({ version: 2, status: "active" }, root);
+      yield* tools.editWikiOverlay(
+        adrEdit("adr-old", { state: "superseded", supersededBy: "adr-new" }),
+      );
+      yield* tools.editWikiOverlay(adrEdit("adr-new", { state: "accepted" }));
+      const report = yield* tools.resolvePlanGraph({});
       expect(report).toMatchObject({
         missingDependencies: [{ from: "a", to: "b", fromFile: "a.ts", toFile: "b.ts" }],
+        relatedAdrs: [{ cardId: "a", adrIds: ["adr-new"] }],
       });
+      // read_wiki still shows the superseded one as history.
+      const read = yield* tools.readWiki();
+      expect(read.adrs.map(({ adrId }) => adrId)).toEqual(["adr-new", "adr-old"]);
     }).pipe(Effect.scoped, withWiki),
+  );
+});
+
+testAgent()("WorkflowTools wiki approval", (it) => {
+  it.effect("asks the owner's merge queue to check the Goal again on approve", () =>
+    Effect.gen(function* () {
+      const id = yield* freshSession;
+      const workflows = yield* Workflows;
+      yield* workflows.move(id, "goal");
+      yield* workflows.updateGoal(id, {
+        statement: "Approve the spec",
+        outcomes: [{ id: "O1", text: "Approved" }],
+        constraints: [],
+        nonGoals: [],
+        assumptions: [],
+        openQuestions: [],
+        status: "active",
+      });
+      const goalId = yield* workflows.goalInstanceId(id);
+      const merges = yield* GoalMerges;
+      const reverified = yield* Ref.make<ReadonlyArray<string>>([]);
+      const toolsLayer = WorkflowTools.layer.pipe(
+        Layer.provide(
+          Layer.succeed(GoalMerges, {
+            ...merges,
+            reverify: (goal: string) => Ref.update(reverified, (goals) => [...goals, goal]),
+          }),
+        ),
+      );
+      const runId = `${id}:run`;
+      yield* sqlRun(
+        "INSERT OR IGNORE INTO chat_runs (run_id, thread_id, status, started_at) VALUES (?, ?, 'running', 1)",
+        runId,
+        id,
+      );
+      const tools = yield* Effect.map(Layer.build(toolsLayer), (context) =>
+        Context.get(context, WorkflowTools).toolsFor(id, "planning", runId),
+      );
+      yield* callTool(tools, "edit_wiki_overlay", {
+        edit: {
+          action: "put",
+          kind: "domain_rule",
+          rule: {
+            slug: "refund",
+            ruleId: "r1",
+            body: "환불",
+            provenance: { source: "user", quote: "q" },
+          },
+        },
+      });
+      yield* callTool(tools, "edit_wiki_overlay", { edit: { action: "approve" } });
+      expect(yield* Ref.get(reverified)).toEqual([goalId]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("starts a failed Goal check over through the agent's own tools on approve", () =>
+    Effect.gen(function* () {
+      const id = yield* freshSession;
+      const workflows = yield* Workflows;
+      yield* workflows.move(id, "goal");
+      yield* workflows.updateGoal(id, {
+        statement: "Approve the spec",
+        outcomes: [{ id: "O1", text: "Approved" }],
+        constraints: [],
+        nonGoals: [],
+        assumptions: [],
+        openQuestions: [],
+        status: "active",
+      });
+      const goalId = (yield* workflows.goalInstanceId(id)) ?? "missing";
+      const attempts = yield* CardAttempts;
+      const schedules = yield* GoalSchedules;
+      yield* attempts.registerGoal({
+        goalInstanceId: goalId,
+        projectRoot: "/test",
+        mode: "sequential",
+        goalVersion: 1,
+      });
+      yield* sqlRun(
+        `INSERT INTO kanban_goal_schedules (goal_instance_id, created_at, updated_at)
+         VALUES (?, 1, 1)`,
+        goalId,
+      );
+      yield* schedules.setMerge(
+        goalId,
+        GoalMergeState.cases.VerifyFailed.make({
+          head: "0".repeat(40),
+          verdict: VerdictFailure.cases.Rejected.make({ note: "spec" }),
+        }),
+      );
+      const runId = `${id}:run`;
+      yield* sqlRun(
+        "INSERT OR IGNORE INTO chat_runs (run_id, thread_id, status, started_at) VALUES (?, ?, 'running', 1)",
+        runId,
+        id,
+      );
+      // The agent's own WorkflowTools: the fix lets it reach the owner's GoalMerges.
+      const workflowTools = yield* WorkflowTools;
+      const tools = workflowTools.toolsFor(id, "planning", runId);
+      yield* callTool(tools, "edit_wiki_overlay", {
+        edit: {
+          action: "put",
+          kind: "domain_rule",
+          rule: {
+            slug: "refund",
+            ruleId: "r1",
+            body: "환불",
+            provenance: { source: "user", quote: "q" },
+          },
+        },
+      });
+      const before = yield* schedules.get(goalId);
+      expect(Option.map(before, ({ merge }) => merge?._tag)).toEqual(Option.some("VerifyFailed"));
+      yield* callTool(tools, "edit_wiki_overlay", { edit: { action: "approve" } });
+      const schedule = yield* schedules.get(goalId);
+      expect(Option.map(schedule, ({ merge }) => merge)).toEqual(Option.some(null));
+    }).pipe(Effect.scoped),
   );
 });

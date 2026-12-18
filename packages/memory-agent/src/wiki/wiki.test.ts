@@ -204,4 +204,43 @@ describe("Wiki", () => {
       });
     }).pipe(withWiki),
   );
+
+  it.effect("shows rules saved without a page head, with their spec anchors", () =>
+    Effect.gen(function* () {
+      const wiki = yield* seedBase;
+      const rule = {
+        slug: "refund",
+        ruleId: "r1",
+        body: "환불은 주문 뒤에만 된다",
+        provenance: { source: "user" as const, quote: "q" },
+        specAnchor: { specKind: "e2e" as const, specRef: "refund.e2e" },
+      };
+      yield* wiki.putDomainRule("project", "goal", rule);
+      expect(Option.isSome(yield* wiki.approveOverlay("project", "goal"))).toBe(true);
+      const view = yield* wiki.readView("project", "goal");
+      expect(view.domainPages.find(({ value }) => value.slug === "refund")).toEqual({
+        fromOverlay: true,
+        value: { slug: "refund", title: "refund", summary: "", rules: [rule] },
+      });
+    }).pipe(withWiki),
+  );
+
+  it.effect("deletes a page's rules with it, so a page opened again starts empty", () =>
+    Effect.gen(function* () {
+      const wiki = yield* seedBase;
+      yield* wiki.putDomainRule("project", "seed2", {
+        slug: "order",
+        ruleId: "r1",
+        body: "주문은 취소할 수 있다",
+        provenance: { source: "user", quote: "q" },
+      });
+      yield* wiki.promoteOverlay("seed2");
+      yield* wiki.deleteDomainPage("project", "goal", "order");
+      yield* wiki.putDomainPage("project", "goal", page("order", "새 주문"));
+      const view = yield* wiki.readView("project", "goal");
+      expect(view.domainPages.map(({ value }) => [value.title, value.rules])).toEqual([
+        ["새 주문", []],
+      ]);
+    }).pipe(withWiki),
+  );
 });

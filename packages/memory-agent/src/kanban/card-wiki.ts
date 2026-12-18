@@ -3,7 +3,7 @@ import { codeModuleOf } from "../resolver/code-graph.ts";
 import type { ForbiddenExport } from "../resolver/contracts.ts";
 import { checkGlossaryExports } from "../resolver/glossary-exports.ts";
 import { runProcess } from "../runtime/run-process.ts";
-import type { GlossaryEntry, WikiView } from "../wiki/contracts.ts";
+import { AdrStatus, type GlossaryEntry, type WikiView } from "../wiki/contracts.ts";
 import { goalBranchName } from "./worktree.ts";
 
 /**
@@ -22,10 +22,13 @@ export const wikiContextText = (view: WikiView): string => {
         `${page.title} ${rule.ruleId}: ${rule.body}${rule.specAnchor === undefined ? "" : ` (spec: ${rule.specAnchor.specKind} ${rule.specAnchor.specRef})`}`,
     ),
   );
-  const adrs = view.adrs.flatMap(({ value: adr }) => [
-    `${adr.adrId} ${adr.title}: ${adr.decision}`,
-    ...adr.invariants.map((invariant) => `  invariant: ${invariant}`),
-  ]);
+  // Superseded decisions are history, not rules a card follows.
+  const adrs = view.adrs
+    .filter(({ value }) => AdrStatus.guards.accepted(value.status))
+    .flatMap(({ value: adr }) => [
+      `${adr.adrId} ${adr.title}: ${adr.decision}`,
+      ...adr.invariants.map((invariant) => `  invariant: ${invariant}`),
+    ]);
   const terms = view.glossary.map(({ value: entry }) =>
     [
       `${entry.domainTerm} <-> ${entry.codeTerm}`,

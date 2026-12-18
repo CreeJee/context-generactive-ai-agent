@@ -334,10 +334,12 @@ export const wikiToolHandlers = <E, R>(session: Effect.Effect<WikiToolSession, E
       const wiki = yield* Wiki;
       const current = yield* session;
       const view = yield* wiki.readView(current.projectId, current.goalInstanceId);
-      const adrs = view.adrs.map(({ value }) => ({
-        adrId: value.adrId,
-        modulePaths: value.modulePaths,
-      }));
+      const adrs = view.adrs
+        .filter(({ value }) => AdrStatus.guards.accepted(value.status))
+        .map(({ value }) => ({
+          adrId: value.adrId,
+          modulePaths: value.modulePaths,
+        }));
       return yield* readCodeGraph(
         current.projectRoot,
         Option.fromNullishOr(current.goalInstanceId),

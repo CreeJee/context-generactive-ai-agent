@@ -1,6 +1,7 @@
 import { isTruthy } from "../truthy.ts";
 import { optionalProperty } from "../optional-property.ts";
-import { Context, Effect, Function as EffectFunction, Layer, Match, Schema } from "effect";
+import { Context, Effect, Function as EffectFunction, Layer, Match, Option, Schema } from "effect";
+import { GoalMerges } from "../kanban/merge-queue.ts";
 import { AppEvents } from "../events/app-events.ts";
 import {
   StartNewGoal,
@@ -163,6 +164,13 @@ const make = Effect.gen(function* () {
   const wikiRuntime = yield* Effect.context<
     Workflows | Wiki | SqlClient.SqlClient | ChildProcessSpawner.ChildProcessSpawner
   >();
+  // The merge queue sits below these tools when this owner runs one; approving a spec rechecks it.
+  const goalMerges = yield* Effect.serviceOption(GoalMerges);
+  const withGoalMerges = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    Option.match(goalMerges, {
+      onNone: () => effect,
+      onSome: (found) => Effect.provideService(effect, GoalMerges, found),
+    });
 
   /** The tools' calls in `sessionId` from the run `runId`. */
   const callsFor = (sessionId: string, runId: string) => {
@@ -290,7 +298,7 @@ const make = Effect.gen(function* () {
     return {
       readWiki: () => handlers.readWiki().pipe(Effect.provideContext(wikiRuntime)),
       editWikiOverlay: (input: Parameters<typeof handlers.editWikiOverlay>[0]) =>
-        handlers.editWikiOverlay(input).pipe(Effect.provideContext(wikiRuntime)),
+        handlers.editWikiOverlay(input).pipe(withGoalMerges, Effect.provideContext(wikiRuntime)),
       resolvePlanGraph: (input: Parameters<typeof handlers.resolvePlanGraph>[0]) =>
         handlers.resolvePlanGraph(input).pipe(Effect.provideContext(wikiRuntime)),
     };
