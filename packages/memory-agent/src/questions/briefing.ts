@@ -171,6 +171,12 @@ const wikiDiff = (base: WikiView, effective: WikiView): WikiDiff => {
   return { domainPages, domainRules, adrs, glossary, summaryMarkdown };
 };
 
+/** What a Goal's effective view changes against Base, as the wiki endpoint shows it. */
+export const overlayDiff = (views: {
+  readonly base: WikiView;
+  readonly effective: WikiView;
+}): WikiDiff => wikiDiff(views.base, views.effective);
+
 /** Assembles the Goal's 배포 전 브리핑 from its wiki Overlay, questions and assumptions. */
 export const preReleaseBriefing = Effect.fn("preReleaseBriefing")(function* (
   projectId: string,

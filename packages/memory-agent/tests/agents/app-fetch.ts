@@ -1,4 +1,5 @@
 import {
+  Array as Arr,
   Effect,
   FiberSet,
   Layer,
@@ -55,6 +56,11 @@ import {
   WorkflowMove,
 } from "../../src/workflow/contracts.ts";
 import { Workflows } from "../../src/workflow/workflow.ts";
+import { Wiki } from "../../src/wiki/wiki.ts";
+import { GoalQuestions } from "../../src/questions/questions.ts";
+import { allCopyText, questionBundles } from "../../src/questions/markdown.ts";
+import { overlayDiff, preReleaseBriefing } from "../../src/questions/briefing.ts";
+import { QuestionAnswerRequest, WikiCommand } from "../../src/api/app-api/sessions.ts";
 import { sdk } from "./agent-env.ts";
 
 const SessionRequest = Schema.Struct({
@@ -177,6 +183,16 @@ const answeredAt = <A, E extends { readonly error: string } | { readonly _tag: s
 /** An answer as the app API's endpoint encodes it. */
 const jsonAt = <A>(endpoint: string, value: A, init?: ResponseInit) =>
   Effect.map(encodedAt(endpoint)(value), (encoded) => Response.json(encoded, init));
+
+/** The conversation's project and Goal, refused as the app refuses them. */
+const goalOf = Effect.fnUntraced(function* (sessionId: string) {
+  const { projectId } = yield* Effect.flatMap(Sessions, (sessions) => sessions.get(sessionId)).pipe(
+    Effect.catchTag("SessionNotFound", () => Effect.fail({ error: "session_not_found" } as const)),
+  );
+  const goalInstanceId = yield* (yield* Workflows).goalInstanceId(sessionId);
+  if (goalInstanceId === null) return yield* Effect.fail({ error: "goal_missing" } as const);
+  return { projectId, goalInstanceId };
+});
 
 /** A board edit refused as the app answers it: the reason is the code. */
 const editRefusals = {
@@ -310,7 +326,7 @@ const route = Effect.fnUntraced(function* (
   if (path === "/api/sessions")
     return Response.json(yield* (yield* Sessions).list(url.searchParams.get("project") ?? ""));
   const session =
-    /^\/api\/sessions\/([^/]+)(?:\/(cancel|approvals|model|permission-mode|mcp-servers|skills|disabled-skills|compact|fork|queue|board|kanban|decisions|subagents)(?:\/([^/]+))?)?$/.exec(
+    /^\/api\/sessions\/([^/]+)(?:\/(cancel|approvals|model|permission-mode|mcp-servers|skills|disabled-skills|compact|fork|queue|board|kanban|decisions|subagents|wiki|questions|briefing)(?:\/([^/]+))?)?$/.exec(
       path,
     );
   if (session === null) return Response.json({ error: "not_found" }, { status: 404 });
@@ -511,6 +527,89 @@ const route = Effect.fnUntraced(function* (
         ),
       );
     }
+    case "wiki": {
+      const wiki = yield* Wiki;
+      if (request.method !== "POST")
+        return yield* answeredAt(
+          "GET /api/sessions/:session/wiki",
+          Effect.gen(function* () {
+            const { projectId, goalInstanceId } = yield* goalOf(sessionId!);
+            const view = yield* wiki.readView(projectId, goalInstanceId);
+            const overlay = yield* wiki.activeOverlay(projectId, goalInstanceId);
+            return {
+              goalInstanceId,
+              overlayStatus: Option.getOrNull(Option.map(overlay, ({ status }) => status)),
+              view,
+              diff: overlayDiff({ base: yield* wiki.readView(projectId, null), effective: view }),
+              conflicts: yield* wiki.detectOverlayConflicts(goalInstanceId),
+            };
+          }),
+        );
+      // As the app does: the lock changes, the session hears it, and the board looks again.
+      const command = yield* Schema.decodeUnknownEffect(WikiCommand)(yield* body);
+      return yield* answeredAt(
+        "POST /api/sessions/:session/wiki",
+        Effect.gen(function* () {
+          const { projectId, goalInstanceId } = yield* goalOf(sessionId!);
+          yield* WikiCommand.match(command, {
+            ApproveOverlay: () => Effect.asVoid(wiki.approveOverlay(projectId, goalInstanceId)),
+            ReopenOverlay: () => wiki.reopenOverlay(goalInstanceId),
+          });
+          const overlay = yield* wiki.findOverlay(projectId, goalInstanceId);
+          yield* events.publishSession(sessionId!, "run-state");
+          yield* (yield* KanbanOrchestrator).poke(goalInstanceId);
+          return { overlayStatus: Option.getOrNull(Option.map(overlay, ({ status }) => status)) };
+        }).pipe(
+          Effect.catchTags({
+            OverlayEmpty: () => Effect.fail({ error: "spec_empty" }),
+            DomainLayerImpure: () => Effect.fail({ error: "domain_impure" }),
+            OverlayNotActive: () => Effect.fail({ error: "overlay_not_active" }),
+          }),
+        ),
+      );
+    }
+    case "questions": {
+      const questions = yield* GoalQuestions;
+      if (itemId === undefined)
+        return yield* answeredAt(
+          "GET /api/sessions/:session/questions",
+          Effect.gen(function* () {
+            const { projectId, goalInstanceId } = yield* goalOf(sessionId!);
+            const found = yield* questions.listQuestions(projectId, goalInstanceId);
+            return {
+              goalInstanceId,
+              questions: found,
+              reconcilingCount: Arr.countBy(
+                found,
+                (question) => question.answer?.resolution === "reconciling",
+              ),
+              bundles: questionBundles(found),
+              allCopyText: allCopyText(found),
+            };
+          }),
+        );
+      // As the app does: the answer is taken in as 4-A says and the session hears it.
+      const answer = yield* Schema.decodeUnknownEffect(QuestionAnswerRequest)(yield* body);
+      return yield* answeredAt(
+        "POST /api/sessions/:session/questions/:question",
+        (yield* KanbanBoardActions)
+          .answerQuestion({ ...answer, sessionId: sessionId!, questionId: itemId })
+          .pipe(
+            Effect.tap(() => events.publishSession(sessionId!, "run-state")),
+            Effect.catchTags({
+              QuestionAnswerRefused: ({ reason }) => Effect.fail({ error: reason }),
+              QuestionNotFound: () => Effect.fail({ error: "question_not_found" }),
+            }),
+          ),
+      );
+    }
+    case "briefing":
+      return yield* answeredAt(
+        "GET /api/sessions/:session/briefing",
+        Effect.flatMap(goalOf(sessionId!), ({ projectId, goalInstanceId }) =>
+          preReleaseBriefing(projectId, goalInstanceId),
+        ),
+      );
     case "queue":
       // A queued message's own path edits it, as the page removes or confirms one.
       if (itemId !== undefined)
@@ -573,6 +672,8 @@ export const appFetch = Effect.gen(function* () {
     | SessionForks
     | Sessions
     | Workflows
+    | Wiki
+    | GoalQuestions
   >();
   const chatApi = yield* chatApiHandler;
   const eventsApi = yield* eventsHandler;

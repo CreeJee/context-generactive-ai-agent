@@ -87,8 +87,13 @@ export {
   DecisionAnswerInput,
   KanbanCommand,
   KanbanView,
+  QuestionAnswerRequest,
   SessionChange,
+  SessionQuestionsView,
+  SessionWikiView,
   SubagentTranscript,
+  WikiCommand,
+  WikiCommandResult,
 } from "./app-api/sessions.ts";
 export {
   deliveryFailureStatus,

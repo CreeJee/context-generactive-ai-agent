@@ -4,8 +4,15 @@ import {
   DecisionAnswerInput,
   EditorMcpServersRequest,
   KanbanCommand,
+  QuestionAnswerRequest,
   SessionChange,
+  SessionQuestionsView,
+  SessionWikiView,
+  WikiCommand,
+  WikiCommandResult,
 } from "../api/app-api/sessions.ts";
+import { PreReleaseBriefingView } from "../questions/briefing.ts";
+import { QuestionAnswer } from "../questions/contracts.ts";
 import { ImageSettingsCommand } from "../api/app-api/settings.ts";
 import { QueueEditRequest } from "../queue/queue-state.ts";
 import { HumanDecisionRequest, KanbanScheduleView, KanbanStarted } from "../kanban/contracts.ts";
@@ -676,6 +683,36 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
           ),
         ),
       ),
+
+    /** The conversation's Goal wiki: effective view, Overlay diff against Base, conflicts. */
+    wiki: (sessionId: string) =>
+      request(SessionWikiView, `/api/sessions/${encodeURIComponent(sessionId)}/wiki`),
+
+    /** Locks the Goal's spec (Checkpoint ①) or opens it again. */
+    changeWiki: (sessionId: string, command: WikiCommand) =>
+      send(
+        WikiCommand,
+        command,
+        WikiCommandResult,
+        `/api/sessions/${encodeURIComponent(sessionId)}/wiki`,
+      ),
+
+    /** The Goal's stakeholder questions, their answers, bundles and copy text. */
+    questions: (sessionId: string) =>
+      request(SessionQuestionsView, `/api/sessions/${encodeURIComponent(sessionId)}/questions`),
+
+    /** A stakeholder's answer to one question, taken in as 4-A says. */
+    answerQuestion: (sessionId: string, questionId: string, answer: QuestionAnswerRequest) =>
+      send(
+        QuestionAnswerRequest,
+        answer,
+        QuestionAnswer,
+        `/api/sessions/${encodeURIComponent(sessionId)}/questions/${encodeURIComponent(questionId)}`,
+      ),
+
+    /** The Goal's 배포 전 브리핑 (Checkpoint ②). */
+    briefing: (sessionId: string) =>
+      request(PreReleaseBriefingView, `/api/sessions/${encodeURIComponent(sessionId)}/briefing`),
 
     /**
      * Puts the conversation's Goal in front of `before`'s among the project's Goals, or last; the

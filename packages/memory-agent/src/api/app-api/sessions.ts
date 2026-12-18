@@ -55,6 +55,9 @@ import {
   SelectedProviderUnavailable,
 } from "./providers.ts";
 import { JsonTaggedUnion } from "../../json-tagged-union.ts";
+import { PreReleaseBriefingView, WikiDiff } from "../../questions/briefing.ts";
+import { QuestionAnswer, StakeholderQuestion } from "../../questions/contracts.ts";
+import { OverlayStatus, WikiConflict, WikiView } from "../../wiki/contracts.ts";
 
 const appRefusal = refusalWith(appRefusalFields);
 
@@ -104,6 +107,48 @@ export const DecisionAnswerInput = Schema.Struct({
   answer: DecisionAnswer,
 });
 export type DecisionAnswerInput = typeof DecisionAnswerInput.Type;
+
+/** The conversation's Goal wiki: its effective view, what its Overlay changes and its conflicts. */
+export const SessionWikiView = Schema.Struct({
+  goalInstanceId: Schema.String,
+  overlayStatus: Schema.NullOr(OverlayStatus),
+  view: WikiView,
+  diff: WikiDiff,
+  conflicts: Schema.Array(WikiConflict),
+});
+export type SessionWikiView = typeof SessionWikiView.Type;
+
+/** A person locks the Goal's spec (Checkpoint ①) or opens it again. */
+export const WikiCommand = JsonTaggedUnion({ ApproveOverlay: {}, ReopenOverlay: {} });
+export type WikiCommand = typeof WikiCommand.Type;
+
+/** The Overlay's status after a wiki command; null when the Goal has no Overlay. */
+export const WikiCommandResult = Schema.Struct({ overlayStatus: Schema.NullOr(OverlayStatus) });
+export type WikiCommandResult = typeof WikiCommandResult.Type;
+
+/** One recipient role's questions as copy-paste text. */
+export const QuestionBundleView = Schema.Struct({
+  recipientRole: Schema.String,
+  questionIds: Schema.Array(Schema.String),
+  copyText: Schema.String,
+});
+
+/** The Goal's stakeholder questions with their answers, bundles and all their copy text. */
+export const SessionQuestionsView = Schema.Struct({
+  goalInstanceId: Schema.String,
+  questions: Schema.Array(StakeholderQuestion),
+  reconcilingCount: Schema.Int,
+  bundles: Schema.Array(QuestionBundleView),
+  allCopyText: Schema.String,
+});
+export type SessionQuestionsView = typeof SessionQuestionsView.Type;
+
+/** A stakeholder's answer to one question, as a person enters it. */
+export const QuestionAnswerRequest = Schema.Struct({
+  choiceId: Schema.String,
+  note: Schema.optional(Schema.String),
+});
+export type QuestionAnswerRequest = typeof QuestionAnswerRequest.Type;
 
 /** The board's own commands; a `BoardIntent` is what a person meant by dragging a card. */
 export const KanbanCommand = JsonTaggedUnion({
@@ -352,6 +397,18 @@ const SessionStorageFailed = appRefusal(500, [
   "worktree_failed",
 ]);
 
+/** The conversation has no Goal to read or change. */
+const GoalMissing = appRefusal(409, ["goal_missing"]);
+
+/** The Goal's spec cannot be locked: it is empty, names code, or its Overlay is not active. */
+const WikiChangeRefused = appRefusal(409, ["spec_empty", "domain_impure", "overlay_not_active"]);
+
+/** The Goal has no such question. */
+const UnknownQuestion = appRefusal(404, ["question_not_found"]);
+
+/** The answer names none of the question's choices. */
+const ChoiceInvalid = appRefusal(422, ["choice_invalid"]);
+
 /** A generated image is made and stored, but writing it into the conversation failed. */
 const ImageRecordFailed = appRefusal(500, ["image_record_failed"]);
 
@@ -381,6 +438,10 @@ export const sessionsRefusals = [
   ApprovalNotPending,
   SessionStorageFailed,
   ImageRecordFailed,
+  GoalMissing,
+  WikiChangeRefused,
+  UnknownQuestion,
+  ChoiceInvalid,
 ];
 
 const session = { session: Schema.String };
@@ -458,6 +519,38 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
       payload: DecisionAnswerInput,
       success: HumanDecisionRequest,
       error: [...DecisionRefusals, SessionStorageFailed],
+    }),
+    /** The conversation's Goal wiki: effective view, Overlay diff against Base, conflicts. */
+    HttpApiEndpoint.get("wiki", "/api/sessions/:session/wiki", {
+      params: session,
+      success: SessionWikiView,
+      error: [UnknownSession, GoalMissing, SessionStorageFailed],
+    }),
+    /** Locks the Goal's spec (draft to approved) or opens it again (approved to draft). */
+    HttpApiEndpoint.post("changeWiki", "/api/sessions/:session/wiki", {
+      params: session,
+      payload: WikiCommand,
+      success: WikiCommandResult,
+      error: [UnknownSession, GoalMissing, WikiChangeRefused, SessionStorageFailed],
+    }),
+    /** The Goal's stakeholder questions, their answers and reconciliation, and copy text. */
+    HttpApiEndpoint.get("questions", "/api/sessions/:session/questions", {
+      params: session,
+      success: SessionQuestionsView,
+      error: [UnknownSession, GoalMissing, SessionStorageFailed],
+    }),
+    /** A stakeholder's answer arrives; it is taken in as 4-A says. */
+    HttpApiEndpoint.post("answerQuestion", "/api/sessions/:session/questions/:question", {
+      params: { ...session, question: Schema.String },
+      payload: QuestionAnswerRequest,
+      success: QuestionAnswer,
+      error: [UnknownSession, GoalMissing, UnknownQuestion, ChoiceInvalid, SessionStorageFailed],
+    }),
+    /** The Goal's 배포 전 브리핑 (Checkpoint ②). Never a code diff. */
+    HttpApiEndpoint.get("briefing", "/api/sessions/:session/briefing", {
+      params: session,
+      success: PreReleaseBriefingView,
+      error: [UnknownSession, GoalMissing, SessionStorageFailed],
     }),
     /** The Plan as cards, who changed them, and the changes waiting for the orchestrator. */
     HttpApiEndpoint.get("board", "/api/sessions/:session/board", {

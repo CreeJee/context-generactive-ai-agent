@@ -1,4 +1,4 @@
-import { Effect, Match, Option, Predicate } from "effect";
+import { Array as Arr, Effect, Match, Option, Predicate } from "effect";
 import { HttpApiBuilder } from "effect/http-api";
 import {
   ActiveProvider,
@@ -22,8 +22,14 @@ import {
   SessionForks,
   Sessions,
   Workflows,
+  Wiki,
+  GoalQuestions,
+  allCopyText,
+  preReleaseBriefing,
+  questionBundles,
+  overlayDiff,
 } from "memory-agent";
-import { AppApi } from "memory-agent/app-api";
+import { AppApi, WikiCommand } from "memory-agent/app-api";
 import { kanbanRefusal } from "../kanban-failures.ts";
 import { refusalsOnly } from "./agent-chat-refusals.ts";
 import { imageGenerationRefusals } from "./media.ts";
@@ -52,6 +58,21 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
     const mcpServers = yield* McpServers;
     const forks = yield* SessionForks;
     const projectSkills = yield* ProjectSkills;
+    const wiki = yield* Wiki;
+    const goalQuestions = yield* GoalQuestions;
+    /** The conversation's project and Goal; a conversation without a Goal is refused. */
+    const goalOf = Effect.fnUntraced(function* (session: string) {
+      const { projectId } = yield* sessions.get(session);
+      const goalInstanceId = yield* workflows.goalInstanceId(session);
+      if (goalInstanceId === null) return yield* Effect.fail({ error: "goal_missing" } as const);
+      return { projectId, goalInstanceId };
+    });
+    const factoryReadRefusals = {
+      SessionNotFound: kanbanRefusal.SessionNotFound,
+      WorkflowStorageError: kanbanRefusal.WorkflowStorageError,
+      SqlError: kanbanRefusal.SqlError,
+      SchemaError: kanbanRefusal.SchemaError,
+    };
 
     /** Refuses an external agent the project has not configured, trusted and started. */
     const checkAgent = (projectId: string, external: string) =>
@@ -174,6 +195,78 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
             KanbanStorageFailed: kanbanRefusal.KanbanStorageFailed,
             WorkflowStorageError: kanbanRefusal.WorkflowStorageError,
           }),
+        ),
+      wiki: ({ params: { session } }) =>
+        Effect.gen(function* () {
+          const { projectId, goalInstanceId } = yield* goalOf(session);
+          const view = yield* wiki.readView(projectId, goalInstanceId);
+          const overlay = yield* wiki.activeOverlay(projectId, goalInstanceId);
+          return {
+            goalInstanceId,
+            overlayStatus: Option.getOrNull(Option.map(overlay, ({ status }) => status)),
+            view,
+            diff: overlayDiff({ base: yield* wiki.readView(projectId, null), effective: view }),
+            conflicts: yield* wiki.detectOverlayConflicts(goalInstanceId),
+          };
+        }).pipe(Effect.catchTags(factoryReadRefusals)),
+      changeWiki: ({ params: { session }, payload }) =>
+        Effect.gen(function* () {
+          const { projectId, goalInstanceId } = yield* goalOf(session);
+          yield* WikiCommand.match(payload, {
+            ApproveOverlay: () => Effect.asVoid(wiki.approveOverlay(projectId, goalInstanceId)),
+            ReopenOverlay: () => wiki.reopenOverlay(goalInstanceId),
+          });
+          const overlay = yield* wiki.findOverlay(projectId, goalInstanceId);
+          yield* events.publishSession(session, "run-state");
+          // An active board looks again now: the lock decides whether its Goal may merge.
+          yield* orchestrator.poke(goalInstanceId);
+          return { overlayStatus: Option.getOrNull(Option.map(overlay, ({ status }) => status)) };
+        }).pipe(
+          Effect.catchTags({
+            ...factoryReadRefusals,
+            OverlayEmpty: () => Effect.fail({ error: "spec_empty" } as const),
+            DomainLayerImpure: ({ field, matched }) =>
+              Effect.fail({ error: "domain_impure", reason: `${field}: ${matched}` } as const),
+            OverlayNotActive: () => Effect.fail({ error: "overlay_not_active" } as const),
+          }),
+        ),
+      questions: ({ params: { session } }) =>
+        Effect.gen(function* () {
+          const { projectId, goalInstanceId } = yield* goalOf(session);
+          const questions = yield* goalQuestions.listQuestions(projectId, goalInstanceId);
+          return {
+            goalInstanceId,
+            questions,
+            reconcilingCount: Arr.countBy(
+              questions,
+              (question) => question.answer?.resolution === "reconciling",
+            ),
+            bundles: questionBundles(questions),
+            allCopyText: allCopyText(questions),
+          };
+        }).pipe(Effect.catchTags(factoryReadRefusals)),
+      answerQuestion: ({ params: { session, question }, payload }) =>
+        actions.answerQuestion({ ...payload, sessionId: session, questionId: question }).pipe(
+          Effect.tap(() => events.publishSession(session, "run-state")),
+          Effect.catchTags({
+            WorkflowStorageError: kanbanRefusal.WorkflowStorageError,
+            SqlError: kanbanRefusal.SqlError,
+            QuestionAnswerRefused: ({ reason }) => Effect.fail({ error: reason }),
+            QuestionNotFound: () => Effect.fail({ error: "question_not_found" } as const),
+            KanbanStorageFailed: kanbanRefusal.KanbanStorageFailed,
+            GoalScheduleStorageFailed: kanbanRefusal.GoalScheduleStorageFailed,
+            // Holding the affected cards moves only cards the answer found running.
+            BoardEditRefused: Effect.die,
+          }),
+        ),
+      briefing: ({ params: { session } }) =>
+        Effect.gen(function* () {
+          const { projectId, goalInstanceId } = yield* goalOf(session);
+          return yield* preReleaseBriefing(projectId, goalInstanceId);
+        }).pipe(
+          Effect.provideService(Wiki, wiki),
+          Effect.provideService(GoalQuestions, goalQuestions),
+          Effect.catchTags(factoryReadRefusals),
         ),
       board: ({ params: { session } }) =>
         sessions.get(session).pipe(
