@@ -104,6 +104,8 @@ export interface GoalVerification {
   readonly cards: readonly PlanStep[];
   /** A detached checkout of the Goal branch commit being checked. */
   readonly checkout: CardWorktree;
+  /** The user's branch the Goal merges into; the interface review compares against it. */
+  readonly targetBranch?: string | null;
 }
 
 /**

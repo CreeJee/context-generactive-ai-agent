@@ -17,7 +17,10 @@ const listed = (title: string, items: ReadonlyArray<string>) =>
 /** The view as prompt text; "" for an empty view, so the prompt stays as it was. */
 export const wikiContextText = (view: WikiView): string => {
   const rules = view.domainPages.flatMap(({ value: page }) =>
-    page.rules.map((rule) => `${page.title} ${rule.ruleId}: ${rule.body}`),
+    page.rules.map(
+      (rule) =>
+        `${page.title} ${rule.ruleId}: ${rule.body}${rule.specAnchor === undefined ? "" : ` (spec: ${rule.specAnchor.specKind} ${rule.specAnchor.specRef})`}`,
+    ),
   );
   const adrs = view.adrs.flatMap(({ value: adr }) => [
     `${adr.adrId} ${adr.title}: ${adr.decision}`,

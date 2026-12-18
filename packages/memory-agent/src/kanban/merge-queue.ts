@@ -477,6 +477,7 @@ const make = Effect.gen(function* () {
               goal: artifact,
               cards: workflow.plan?.steps ?? [],
               checkout,
+              targetBranch: target,
             }),
           ),
         );

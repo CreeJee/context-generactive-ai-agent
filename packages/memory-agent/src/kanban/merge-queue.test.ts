@@ -100,6 +100,10 @@ const openOverlay = (projectId: string, goalInstanceId: string) =>
     ),
   );
 
+/** Locks the Overlay as approved, as Workflows.move("run") does before a Goal starts. */
+const approveOverlay = (projectId: string, goalInstanceId: string) =>
+  Effect.scoped(Effect.flatMap(ownWiki, (wiki) => wiki.approveOverlay(projectId, goalInstanceId)));
+
 const overlayStatus = (projectId: string, goalInstanceId: string) =>
   Effect.scoped(
     Effect.flatMap(ownWiki, (wiki) =>
@@ -144,6 +148,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             const board = yield* executingPlan(fixture, [card("a1")]);
             yield* (yield* GoalSchedules).setProtectedBranches(board.projectId, []);
             yield* openOverlay(board.projectId, board.goalInstanceId);
+            yield* approveOverlay(board.projectId, board.goalInstanceId);
             const before = yield* overlayStatus(board.projectId, board.goalInstanceId);
             yield* (yield* KanbanOrchestrator).start(board.sessionId);
             yield* Deferred.await(entered);
@@ -344,6 +349,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             // main is protected unless the project says otherwise.
             const board = yield* executingPlan(fixture, [card("a1")]);
             yield* openOverlay(board.projectId, board.goalInstanceId);
+            yield* approveOverlay(board.projectId, board.goalInstanceId);
             const wikiBefore = yield* overlayStatus(board.projectId, board.goalInstanceId);
             yield* (yield* KanbanOrchestrator).start(board.sessionId);
             const [request] = yield* eventually(

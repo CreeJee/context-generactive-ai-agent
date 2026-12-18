@@ -62,6 +62,12 @@ import { optionalProperty } from "../optional-property.ts";
 import type { WikiView } from "../wiki/contracts.ts";
 import { Wiki } from "../wiki/wiki.ts";
 import { forbiddenExportsAt, forbiddenExportsNote, wikiContextText } from "./card-wiki.ts";
+import { InterfaceReview, InterfaceReviewer } from "./interface-reviewer.ts";
+import {
+  BehavioralSpecOutcome,
+  BehavioralSpecRunner,
+  SpecCommand,
+} from "./behavioral-spec-runner.ts";
 
 /**
  * Production card agents: each card attempt and each verification is a named session subagent
@@ -259,6 +265,8 @@ const make = Effect.gen(function* () {
   const workTrace = yield* WorkTraceStore;
   const ruleContext = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
   const wiki = yield* Wiki;
+  const interfaceReviewer = yield* InterfaceReviewer;
+  const specRunner = yield* BehavioralSpecRunner;
   const checkContext = yield* Effect.context<
     FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
   >();
@@ -814,7 +822,67 @@ const make = Effect.gen(function* () {
         ),
     );
 
+  /**
+   * The Goal check in order: the blind interface review, then the behavioral specs, then the
+   * verifier subagent. A stage that does not pass ends the check; the later ones do not run.
+   */
   const verifyGoal = (input: GoalVerification) =>
+    Effect.flatMap(cardWiki(input.projectId, input.goalInstanceId), (view) =>
+      Effect.flatMap(reviewInterface(input, view), (reviewed) =>
+        Option.match(reviewed, {
+          onSome: (verdict) => Effect.succeed(verdict),
+          onNone: () =>
+            Effect.flatMap(runSpecs(input, view), (specs) =>
+              Option.match(specs, {
+                onSome: (verdict) => Effect.succeed(verdict),
+                onNone: () => runGoalVerifier(input, view),
+              }),
+            ),
+        }),
+      ),
+    );
+
+  /** The interface review's failing verdict; none when it passed or has no target to compare. */
+  const reviewInterface = (input: GoalVerification, view: Option.Option<WikiView>) =>
+    Option.match(Option.all({ view, target: Option.fromNullishOr(input.targetBranch) }), {
+      onNone: () => Effect.succeed(Option.none<CardVerdict>()),
+      onSome: ({ view: found, target }) =>
+        Effect.map(
+          interfaceReviewer.review({
+            checkout: input.checkout.toolRoot,
+            targetBranch: target,
+            view: found,
+          }),
+          (review) =>
+            InterfaceReview.$match(review, {
+              Passed: () => Option.none<CardVerdict>(),
+              NotPassed: ({ failure }) => Option.some(rejected(failure)),
+            }),
+        ),
+    });
+
+  /** The behavioral specs' failing verdict; none when every spec of the view passed. */
+  const runSpecs = (input: GoalVerification, view: Option.Option<WikiView>) =>
+    Option.match(view, {
+      onNone: () => Effect.succeed(Option.none<CardVerdict>()),
+      onSome: (found) =>
+        Effect.map(specRunner.run({ checkout: input.checkout.toolRoot, view: found }), (outcome) =>
+          BehavioralSpecOutcome.$match(outcome, {
+            Passed: () => Option.none<CardVerdict>(),
+            Rejected: ({ specCheck }) =>
+              Option.some(
+                rejected(
+                  VerdictFailure.cases.Rejected.make({
+                    note: specCheck.rejectionReason,
+                    specCheck,
+                  }),
+                ),
+              ),
+          }),
+        ),
+    });
+
+  const runGoalVerifier = (input: GoalVerification, view: Option.Option<WikiView>) =>
     runVerifier({
       sessionId: input.sessionId,
       projectId: input.projectId,
@@ -833,29 +901,33 @@ const make = Effect.gen(function* () {
           "Cards integrated into the Goal branch",
           input.cards.map((card) => `${card.id}: ${card.title}`),
         ),
+        ...[wikiText(view)].filter((part) => part !== ""),
       ].join("\n"),
       instructions: goalVerifierInstructions,
     });
 
   const verifyOutcome = (input: OutcomeVerification) =>
-    runVerifier({
-      sessionId: input.sessionId,
-      projectId: input.projectId,
-      goalInstanceId: input.goalInstanceId,
-      worktree: input.checkout,
-      runPrefix: boardRunId(input.goalInstanceId, "outcome", input.outcome.id, "verify"),
-      agent: `outcome-${input.outcome.id}-verify`,
-      message: [
-        `Goal: ${input.goal.statement}`,
-        `Outcome to check: ${input.outcome.id}: ${input.outcome.text}`,
-        ...listed("Constraints", input.goal.constraints),
-        input.served === "named"
-          ? "Cards that served it:"
-          : "No card named this outcome. Judge it against the work of every card of the Goal, all of them done:",
-        ...input.cards.map(cardText),
-      ].join("\n\n"),
-      instructions: outcomeVerifierInstructions,
-    });
+    Effect.flatMap(cardWiki(input.projectId, input.goalInstanceId), (view) =>
+      runVerifier({
+        sessionId: input.sessionId,
+        projectId: input.projectId,
+        goalInstanceId: input.goalInstanceId,
+        worktree: input.checkout,
+        runPrefix: boardRunId(input.goalInstanceId, "outcome", input.outcome.id, "verify"),
+        agent: `outcome-${input.outcome.id}-verify`,
+        message: [
+          `Goal: ${input.goal.statement}`,
+          `Outcome to check: ${input.outcome.id}: ${input.outcome.text}`,
+          ...listed("Constraints", input.goal.constraints),
+          input.served === "named"
+            ? "Cards that served it:"
+            : "No card named this outcome. Judge it against the work of every card of the Goal, all of them done:",
+          ...input.cards.map(cardText),
+          ...[wikiText(view)].filter((part) => part !== ""),
+        ].join("\n\n"),
+        instructions: outcomeVerifierInstructions,
+      }),
+    );
 
   /**
    * One run of its own per try: the checkout is the same, and the notes say what is left. A run cut
@@ -940,4 +1012,12 @@ export const subagentCardAgentsLayer = Layer.effectContext(
       Context.add(GoalConflictResolver, conflictResolver),
     ),
   ),
-).pipe(Layer.provide(NodeCrypto.layer));
+).pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      NodeCrypto.layer,
+      InterfaceReviewer.layer,
+      BehavioralSpecRunner.layer.pipe(Layer.provide(SpecCommand.layer)),
+    ),
+  ),
+);
