@@ -1644,7 +1644,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       expect((yield* cardIds).map(([id]) => id)).toEqual([added, "c1", "c2"]);
 
       // Refusals say why in plain words; nothing changes.
-      expect(yield* reply("/board hold c2")).toContain("칸반으로 실행 중일 때만");
+      expect(yield* reply("/board requeue c2")).toContain("칸반으로 실행 중일 때만");
       expect(yield* reply("/board cancel #9")).toContain("`#9` 카드가 보드에 없습니다");
       expect(yield* reply("/board frobnicate")).toContain(
         "`/board frobnicate`라는 명령은 없습니다",

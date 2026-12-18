@@ -663,8 +663,9 @@ const make = Effect.gen(function* () {
 
     /**
      * Carries out what a person meant by dragging a card; the owner decides the card's status.
-     * Reordering, change requests and cancelling work on any board. Requeueing and holding need
-     * the kanban loop that assigns cards. An intent the card's state does not fit is refused.
+     * Reordering, change requests and cancelling work on any board. Requeueing needs the kanban
+     * loop that assigns cards; holding needs it too once the Plan executes. An intent the card's
+     * state does not fit is refused.
      */
     applyIntent: Effect.fn("KanbanBoardActions.applyIntent")(function* (
       sessionId: string,
@@ -681,8 +682,15 @@ const make = Effect.gen(function* () {
       const applied = Effect.map(workflows.get(sessionId), (state): BoardEditResult =>
         BoardEditResult.Applied({ state }),
       );
+      /**
+       * Holding works on the kanban board, and before it on a draft or ready Plan: there only
+       * backlog/ready cards hold, as planCardHold keeps.
+       */
       const hold = Effect.fnUntraced(function* (hold: boolean) {
-        yield* board(sessionId);
+        const planStatus = (yield* workflows.get(sessionId)).plan?.status;
+        yield* Option.isNone(kanban) && (planStatus === "draft" || planStatus === "ready")
+          ? Effect.void
+          : board(sessionId);
         yield* workflows.holdCard(sessionId, { cardId: card.id, hold }, author);
         yield* poke;
         return yield* applied;

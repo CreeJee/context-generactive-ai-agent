@@ -1044,20 +1044,21 @@ Cards:
 - add: a new card at the end of the Plan: \`title\`, optional \`description\`, \`acceptanceCriteria\`, \`dependsOn\` (cards), \`boundaries\`, \`risk\` (low, medium, high), \`requiredEvidence\`, \`humanDecision\`.
 - edit: change \`card\`'s fields; give only the ones to change (the same fields as add; null clears boundaries, risk, requiredEvidence or humanDecision). A card an agent is working on gets a change request the Goal's planner settles (\`requested\`: true).
 - move: put \`card\` in the place of \`to\`, a card of the same column.
-- hold: keep a backlog or ready card from running until it is released. release: let a held card follow its dependencies again.
-- requeue: put a blocked card back on the queue.
+- hold: keep a backlog or ready card from running until it is released. release: let a held card follow its dependencies again. Both work on a draft or ready Plan before the board runs as kanban.
+- requeue: put a card back on the queue: a card whose open decision is RetryExhausted gets the answer requeue; a card with another kind of open decision is refused (decision_pending); else a blocked card goes back to ready. When the loop had stopped (\`running.loopStopped\`) it runs again.
 - approve: let a card the planner added while the board runs, waiting for approval, run.
 - cancel: take a card off the Plan. A card an agent is working on gets a cancel request (\`requested\`: true).
 - transfer: move a backlog, ready or blocked \`card\` to the end of \`to\`'s Plan, another conversation of the same project. It keeps its contract and loses its dependencies.
 The Plan and its board:
 - close: end the Plan without completing it; cards not done stay blocked.
-- start: run an executing Plan (approved, running without a board) as a kanban board.
+- start: approve a ready Plan and run it as a kanban board (as Move run; clears stageOnly), or run an executing Plan without a board as a kanban board. When the loop had stopped it runs again.
+- pause / resume: pause the Goal (no new card starts; running ones finish) / resume it.
 - restart: run the board's loop again after it stopped (\`running.loopStopped\`).
 - recheck: check again the outcomes whose check ended without a verdict (\`running.uncheckedOutcomes\`).
 - retarget: make the branch checked out in the project now the Goal's target branch; only before any card branch exists.
 - wait / unwait: this Goal starts no card until \`goal\`'s Goal (one of \`running.otherGoals\`) merges / stops waiting for it.
 - order: put this Goal in front of \`before\`'s Goal in the project's Goal order, or last with \`before\`: null.
-hold, release, requeue, approve, restart, retarget, wait and unwait need a board that runs as kanban. Answers the card before and after the change, the other Goal it named and the board after it, or \`{ error }\` with the refusal code (for example not_kanban, card_not_found, conversation_not_found, card_not_blocked, reorder_across_columns, plan_version_conflict, plan_not_executing, transfer_target_invalid, cards_started).`,
+requeue (of a blocked card), approve, restart, retarget, wait and unwait need a board that runs as kanban; hold and release need it once the Plan executes. Answers the card before and after the change, the other Goal it named and the board after it, or \`{ error }\` with the refusal code (for example not_kanban, card_not_found, conversation_not_found, card_not_blocked, decision_pending, reorder_across_columns, plan_version_conflict, plan_not_executing, transfer_target_invalid, cards_started).`,
         inputSchema: changeBoardSchema,
         annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
       },

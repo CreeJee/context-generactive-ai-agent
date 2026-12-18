@@ -631,6 +631,8 @@ const changedText = (change: BoardChange, done: BoardChanged) => {
       start: () =>
         i18n._(msg`Plan을 칸반 보드로 돌리기 시작했습니다. 카드마다 에이전트가 따로 일합니다.`),
       restart: () => i18n._(msg`보드 루프를 다시 돌렸습니다.`),
+      pause: () => i18n._(msg`Goal을 일시 중지했습니다. 돌고 있던 card는 끝까지 돕니다.`),
+      resume: () => i18n._(msg`Goal을 다시 시작했습니다.`),
       recheck: () => i18n._(msg`판정 없이 끝난 결과를 다시 검증합니다.`),
       retarget: () =>
         Option.match(Option.fromNullishOr(done.board.running?.targetBranch), {

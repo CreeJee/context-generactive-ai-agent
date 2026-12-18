@@ -27,6 +27,7 @@ import type { GoalMergeState, KanbanCardView, KanbanMode } from "../kanban/contr
 import type { CardHoldReason, VerdictFailure } from "../kanban/failures.ts";
 import { DecisionKind } from "../kanban/human-decision-schema.ts";
 import { optionalProperty } from "../optional-property.ts";
+import { SessionChange } from "../api/app-api/sessions.ts";
 import { loopStopped } from "../runtime/loop-health.ts";
 import { CardRisk, type CardStatus } from "../workflow/card.ts";
 import { BoardEdit, BoardIntent, type CardPatch, type PlanStatus } from "../workflow/contracts.ts";
@@ -48,6 +49,7 @@ export type GoalBoardApi = Pick<
   | "editBoard"
   | "boardIntent"
   | "answerDecision"
+  | "changeWorkflow"
   | "startKanban"
   | "restartKanbanLoop"
   | "recheckOutcomes"
@@ -268,7 +270,15 @@ export const BoardChange = Schema.Union([
     to: GoalName,
   }),
   Schema.Struct({
-    action: Schema.Literals(["close", "start", "restart", "recheck", "retarget"]),
+    action: Schema.Literals([
+      "close",
+      "start",
+      "restart",
+      "recheck",
+      "retarget",
+      "pause",
+      "resume",
+    ]),
   }).pipe(
     Schema.decodeTo(
       Schema.toType(
@@ -278,6 +288,8 @@ export const BoardChange = Schema.Union([
           Schema.Struct({ action: Schema.Literal("restart") }),
           Schema.Struct({ action: Schema.Literal("recheck") }),
           Schema.Struct({ action: Schema.Literal("retarget") }),
+          Schema.Struct({ action: Schema.Literal("pause") }),
+          Schema.Struct({ action: Schema.Literal("resume") }),
         ]),
       ),
     ),
@@ -634,7 +646,32 @@ export const goalBoard = (api: GoalBoardApi) => {
           release: ({ card }) =>
             intent(card, (cardId) => BoardIntent.cases.Release.make({ cardId })),
           requeue: ({ card }) =>
-            intent(card, (cardId) => BoardIntent.cases.Requeue.make({ cardId })),
+            Effect.gen(function* () {
+              const shown = yield* named(card);
+              const waiting = Arr.findFirst(before.decisions, (open) => open.card === shown.id);
+              if (Option.isNone(waiting))
+                return yield* intent(shown.id, (cardId) =>
+                  BoardIntent.cases.Requeue.make({ cardId }),
+                );
+              const decision = waiting.value;
+              if (!DecisionKind.guards.RetryExhausted(decision.kind))
+                return yield* BoardChangeRefused.make({
+                  reason: "decision_pending",
+                  card: shown.id,
+                  decision: decision.request,
+                });
+              yield* api.answerDecision(sessionId, decision.request, {
+                goalInstanceId: decision.goalInstanceId,
+                cardId: shown.id,
+                factsSeq: decision.factsSeq,
+                answer: DecisionAnswer.cases.RetryExhausted.make({ choice: "requeue" }),
+              });
+              return {
+                card: Option.some(shown),
+                requested: false,
+                other: Option.none(),
+              } satisfies Sent;
+            }),
           approve: ({ card }) =>
             intent(card, (cardId) => BoardIntent.cases.Approve.make({ cardId })),
           cancel: ({ card }) => intent(card, (cardId) => BoardIntent.cases.Cancel.make({ cardId })),
@@ -696,10 +733,30 @@ export const goalBoard = (api: GoalBoardApi) => {
             }),
           close: () =>
             edit(BoardEdit.cases.ClosePlan.make({ planVersion: plan.version }), Option.none()),
-          start: () => command(api.startKanban(sessionId)),
+          // A ready Plan is approved as Move run does (it starts kanban and clears stageOnly).
+          start: () =>
+            command(
+              plan.status === "ready"
+                ? api.changeWorkflow(sessionId, SessionChange.cases.Move.make({ move: "run" }))
+                : api.startKanban(sessionId),
+            ),
           restart: () => command(api.restartKanbanLoop(sessionId)),
           recheck: () => command(api.recheckOutcomes(sessionId)),
           retarget: () => command(api.retargetKanban(sessionId)),
+          pause: () =>
+            command(
+              api.changeWorkflow(
+                sessionId,
+                SessionChange.cases.Control.make({ workflowAction: "pause" }),
+              ),
+            ),
+          resume: () =>
+            command(
+              api.changeWorkflow(
+                sessionId,
+                SessionChange.cases.Control.make({ workflowAction: "resume" }),
+              ),
+            ),
           wait: ({ goal }) => waiting(goal, (dependsOn, id) => Arr.dedupe([...dependsOn, id])),
           unwait: ({ goal }) =>
             waiting(goal, (dependsOn, id) => dependsOn.filter((other) => other !== id)),
@@ -719,6 +776,14 @@ export const goalBoard = (api: GoalBoardApi) => {
               );
             }),
         }),
+      );
+      // A requeue or start on a board whose loop stopped runs the loop again.
+      yield* Effect.when(
+        api.restartKanbanLoop(sessionId),
+        Effect.succeed(
+          (wanted.action === "requeue" || wanted.action === "start") &&
+            before.running?.loopStopped === true,
+        ),
       );
       const board = yield* read(sessionId);
       const known = HashSet.fromIterable(Iterable.map(before.cards, (card) => card.id));

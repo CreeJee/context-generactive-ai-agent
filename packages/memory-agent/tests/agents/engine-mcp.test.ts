@@ -1,7 +1,7 @@
 import { type Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
-import { Effect, FileSystem, Option, Schema } from "effect";
+import { Effect, FileSystem, Option, Ref, Schema } from "effect";
 import { expect } from "vite-plus/test";
-import { type AppApi, createAppApi } from "../../src/acp/app-api.ts";
+import { type AppApi, createAppApi, type WorkflowChange } from "../../src/acp/app-api.ts";
 import { makeEngineMcpHandler, stopCase } from "../../src/engine-mcp/server.ts";
 import { CardFailure, CardHoldReason, CardYieldReason } from "../../src/kanban/failures.ts";
 import type { JsonValue } from "../../src/json.ts";
@@ -9,6 +9,7 @@ import { DecisionKind, DecisionOccasion, HumanDecisions } from "../../src/kanban
 import { connectClient } from "../../src/mcp/client.ts";
 import { Nodes } from "../../src/memory/nodes.ts";
 import { GoalQuestions } from "../../src/questions/questions.ts";
+import { LoopHealth } from "../../src/runtime/loop-health.ts";
 import { path } from "../../src/runtime/synchronous-path.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import { card, goalInput } from "../../src/testing/kanban.ts";
@@ -397,12 +398,19 @@ testAgent()("engine MCP endpoint", (it) => {
       expect(moved.value).toMatchObject({ card: { number: 3 }, now: { number: 1 } });
 
       // Refusals are the tool's answer, with the code; nothing changed.
+      // A draft Plan's waiting card holds before the board runs as kanban.
       expect(
         (yield* called(client, "change_goal_board", {
           conversation: sessionId,
           change: { action: "hold", card: "b" },
         })).value,
-      ).toEqual({ error: "not_kanban" });
+      ).toMatchObject({ now: { id: "b", held: true } });
+      expect(
+        (yield* called(client, "change_goal_board", {
+          conversation: sessionId,
+          change: { action: "release", card: "b" },
+        })).value,
+      ).toMatchObject({ now: { id: "b", held: false } });
       const missing = yield* called(client, "change_goal_board", {
         conversation: sessionId,
         change: { action: "cancel", card: "#9" },
@@ -698,6 +706,116 @@ testAgent()("engine MCP endpoint", (it) => {
         expect((yield* change({ action: "retarget" })).value).toEqual({ error: "not_worktree" });
       }),
   );
+  it.effect(
+    "change_goal_board holds before kanban, starts, pauses, resumes and requeues through decisions",
+    () =>
+      Effect.gen(function* () {
+        const { project, sessionId } = yield* freshProject();
+        const goalInstanceId = yield* goalWithCards(sessionId);
+        const workflows = yield* current(Workflows);
+        yield* workflows.updatePlan(sessionId, {
+          summary: "Cards",
+          steps: [card("a"), card("b"), card("c")],
+          risks: [],
+          openQuestions: [],
+          status: "ready",
+        });
+        // The app calls that would start real work are recorded instead.
+        const calls = yield* Ref.make<ReadonlyArray<WorkflowChange | string>>([]);
+        const record = (call: WorkflowChange | string) =>
+          Ref.update(calls, (done) => [...done, call]);
+        const stopped = yield* Ref.make(false);
+        const fetcher = yield* appFetch;
+        const api = createAppApi("http://app.test", fetcher);
+        const made = yield* current(
+          makeEngineMcpHandler({
+            ...api,
+            kanban: (id) =>
+              Effect.zipWith(Ref.get(stopped), api.kanban(id), (isStopped, summary) =>
+                summary.active && isStopped
+                  ? { ...summary, loop: LoopHealth.cases.Exhausted.make({ error: "test" }) }
+                  : summary,
+              ),
+            changeWorkflow: (_id, change) => Effect.as(record(change), null),
+            startKanban: () =>
+              Effect.as(record("startKanban"), { goalInstanceId, mode: "sequential" as const }),
+            restartKanbanLoop: () =>
+              Effect.as(record("restartKanbanLoop"), { restarted: true as const }),
+          }),
+        );
+        const token = (yield* (yield* FileSystem.FileSystem).readFileString(made.tokenFile)).trim();
+        const client = yield* connected(made.handle, token);
+        const change = (changed: { readonly [field: string]: JsonValue }) =>
+          called(client, "change_goal_board", { conversation: sessionId, change: changed });
+        const lastCall = Effect.map(Ref.get(calls), (done) => done.at(-1));
+
+        // A ready Plan with no kanban board holds and releases its waiting cards.
+        expect((yield* change({ action: "hold", card: "b" })).value).toMatchObject({
+          board: { kanbanActive: false },
+          now: { id: "b", held: true },
+        });
+        expect((yield* change({ action: "release", card: "b" })).value).toMatchObject({
+          now: { id: "b", held: false },
+        });
+
+        // start approves a ready Plan (Move run); an executing Plan without a board starts kanban.
+        yield* change({ action: "start" });
+        expect(yield* lastCall).toMatchObject({ move: "run" });
+        yield* workflows.move(sessionId, "run");
+        yield* change({ action: "start" });
+        expect(yield* lastCall).toBe("startKanban");
+        yield* change({ action: "pause" });
+        expect(yield* lastCall).toMatchObject({ workflowAction: "pause" });
+        yield* change({ action: "resume" });
+        expect(yield* lastCall).toMatchObject({ workflowAction: "resume" });
+
+        const decisions = yield* current(HumanDecisions);
+        const author = BoardAuthor.cases.Orchestrator.make({ runId: "run-mcp-test" });
+        const retryExhausted = (cardId: string) =>
+          decisions.request({
+            sessionId,
+            goalInstanceId,
+            cardId,
+            occasion: DecisionOccasion.RetryExhausted({ attemptNo: 3 }),
+            kind: DecisionKind.cases.RetryExhausted.make({ attempts: 3 }),
+            author,
+          });
+        yield* retryExhausted("a");
+        const impact = yield* decisions.request({
+          sessionId,
+          goalInstanceId,
+          cardId: "b",
+          occasion: DecisionOccasion.ImpactUnclear({ fromVersion: 1, toVersion: 2 }),
+          kind: DecisionKind.cases.ImpactUnclear.make({ fromGoalVersion: 1, toGoalVersion: 2 }),
+          author,
+        });
+        yield* retryExhausted("c");
+        // requeue answers a card's RetryExhausted decision with requeue.
+        expect((yield* change({ action: "requeue", card: "a" })).value).toMatchObject({
+          now: { id: "a", status: "ready" },
+        });
+        // Another decision kind on the card waits for its own answer.
+        expect((yield* change({ action: "requeue", card: "b" })).value).toEqual({
+          error: "decision_pending",
+          card: "b",
+          decision: impact.requestId,
+        });
+        // A plain blocked card is requeued by the board; a stopped loop runs again after it.
+        yield* called(client, "answer_goal_decision", {
+          conversation: sessionId,
+          decision: "c",
+          choice: "stop",
+        });
+        yield* idleKanbanBoard({ goalInstanceId, projectRoot: project.root });
+        yield* Ref.set(stopped, true);
+        expect((yield* change({ action: "requeue", card: "c" })).value).toMatchObject({
+          card: { id: "c", status: "blocked" },
+          now: { id: "c", status: "ready" },
+        });
+        expect(yield* lastCall).toBe("restartKanbanLoop");
+      }),
+  );
+
   it.effect("a superseded ADR reads with its status under plain keys, no _tag", () =>
     Effect.gen(function* () {
       const { project } = yield* TestEnv;

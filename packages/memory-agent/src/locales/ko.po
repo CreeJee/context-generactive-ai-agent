@@ -315,10 +315,12 @@ msgid "Goal은 자기 자신을 기다릴 수 없습니다."
 msgstr "Goal은 자기 자신을 기다릴 수 없습니다."
 
 #: src/acp/agent-bridge.ts
+#: src/acp/board-command.ts
 msgid "Goal을 다시 시작했습니다."
 msgstr "Goal을 다시 시작했습니다."
 
 #: src/acp/agent-bridge.ts
+#: src/acp/board-command.ts
 msgid "Goal을 일시 중지했습니다. 돌고 있던 card는 끝까지 돕니다."
 msgstr "Goal을 일시 중지했습니다. 돌고 있던 card는 끝까지 돕니다."
 
