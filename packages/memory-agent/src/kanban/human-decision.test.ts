@@ -1,6 +1,6 @@
 import { NodeFileSystem, NodePath } from "@effect/platform-node";
 import { Array as Arr, Effect, FileSystem, Iterable, Option, Path, Result, Schema } from "effect";
-import { expect } from "vite-plus/test";
+import { describe, expect, it as plainIt } from "vite-plus/test";
 import { freshSession, TestEnv, testAgent } from "../../tests/support/test-env.ts";
 import { sqlAll, sqlGet } from "../../tests/support/sql.ts";
 import { Projects } from "../projects/projects.ts";
@@ -20,6 +20,7 @@ import {
   HumanDecisionRefused,
   HumanDecisions,
 } from "./human-decision.ts";
+import { VerdictFailure } from "./failures.ts";
 
 const goal = {
   statement: "Run a Goal as a board",
@@ -433,4 +434,36 @@ testAgent()("human decisions across a restart", (it) => {
       });
     }),
   );
+});
+
+describe("spec check schemas", () => {
+  const verdictJson = Schema.fromJsonString(VerdictFailure);
+  plainIt("decodes a Rejected without specCheck and round-trips one with it", () =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        const old = yield* Schema.decodeEffect(verdictJson)('{"type":"Rejected","note":"short"}');
+        expect(old).toEqual({ _tag: "Rejected", note: "short" });
+        const withCheck = VerdictFailure.cases.Rejected.make({
+          note: "spec",
+          specCheck: {
+            check: "behavioral_spec",
+            specSummary: "s",
+            extractedSignature: "x",
+            rejectionReason: "r",
+          },
+        });
+        const json = yield* Schema.encodeEffect(verdictJson)(withCheck);
+        expect(yield* Schema.decodeEffect(verdictJson)(json)).toEqual(withCheck);
+      }),
+    ),
+  );
+
+  plainIt("accepts only redesign and update_wiki for SpecCheckRejected", () => {
+    const decode = Schema.decodeUnknownResult(DecisionAnswer);
+    expect(Result.isSuccess(decode({ type: "SpecCheckRejected", choice: "redesign" }))).toBe(true);
+    expect(Result.isSuccess(decode({ type: "SpecCheckRejected", choice: "update_wiki" }))).toBe(
+      true,
+    );
+    expect(Result.isFailure(decode({ type: "SpecCheckRejected", choice: "skip" }))).toBe(true);
+  });
 });

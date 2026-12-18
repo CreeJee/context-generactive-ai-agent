@@ -39,6 +39,14 @@ export const DecisionKind = JsonTaggedUnion({
     otherCardId: Schema.String,
     files: Schema.Array(Schema.String),
   },
+  /** The Goal branch's spec check rejected it twice in a row; `rejections` counts them. */
+  SpecCheckRejected: {
+    check: Schema.Literals(["interface", "behavioral_spec"]),
+    rejections: Schema.Int,
+    specSummary: Schema.String,
+    extractedSignature: Schema.String,
+    rejectionReason: Schema.String,
+  },
 });
 export type DecisionKind = typeof DecisionKind.Type;
 

@@ -24,6 +24,8 @@ export const DecisionAnswer = JsonTaggedUnion({
   ProtectedBranchMerge: { choice: Schema.Literals(["create_pr", "manual_merge"]) },
   MergeConflict: { choice: Schema.Literals(["resolved", "stop"]) },
   FileOverlap: { choice: Schema.Literals(["wait", "proceed"]) },
+  /** No choice skips the spec check. */
+  SpecCheckRejected: { choice: Schema.Literals(["redesign", "update_wiki"]) },
 });
 export type DecisionAnswer = typeof DecisionAnswer.Type;
 

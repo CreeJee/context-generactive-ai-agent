@@ -63,6 +63,7 @@ export const decisionKindName = DecisionKind.match({
   ProtectedBranchMerge: () => "ProtectedBranchMerge" as const,
   MergeConflict: () => "MergeConflict" as const,
   FileOverlap: () => "FileOverlap" as const,
+  SpecCheckRejected: () => "SpecCheckRejected" as const,
 });
 
 /** Whether a request kind is about one card or the whole Goal. */
@@ -73,6 +74,7 @@ export const decisionSubject: (kind: DecisionKind) => "card" | "goal" = Decision
   FileOverlap: () => "card" as const,
   ProtectedBranchMerge: () => "goal" as const,
   MergeConflict: () => "goal" as const,
+  SpecCheckRejected: () => "goal" as const,
 });
 
 /** The answer's tag; it names the request kind the answer is for. */
@@ -83,6 +85,7 @@ const decisionAnswerName = DecisionAnswer.match({
   ProtectedBranchMerge: () => "ProtectedBranchMerge" as const,
   MergeConflict: () => "MergeConflict" as const,
   FileOverlap: () => "FileOverlap" as const,
+  SpecCheckRejected: () => "SpecCheckRejected" as const,
 });
 
 /**
@@ -97,6 +100,7 @@ export const decisionChoices = {
   ProtectedBranchMerge: { create_pr: null, manual_merge: null },
   MergeConflict: { resolved: null, stop: null },
   FileOverlap: { wait: "ready", proceed: "ready" },
+  SpecCheckRejected: { redesign: null, update_wiki: null },
 } as const satisfies {
   readonly [Tag in keyof typeof DecisionAnswer.cases]: Record<
     (typeof DecisionAnswer.cases)[Tag]["to"]["fields"]["choice"]["Type"],
@@ -112,6 +116,7 @@ export const answeredCardStatus: (answer: DecisionAnswer) => CardStatus | null =
     ProtectedBranchMerge: ({ choice }) => decisionChoices.ProtectedBranchMerge[choice],
     MergeConflict: ({ choice }) => decisionChoices.MergeConflict[choice],
     FileOverlap: ({ choice }) => decisionChoices.FileOverlap[choice],
+    SpecCheckRejected: ({ choice }) => decisionChoices.SpecCheckRejected[choice],
   });
 
 /** Where a request stands (`contracts.ts`). */
@@ -129,6 +134,7 @@ export type DecisionOccasion = Data.TaggedEnum<{
   ProtectedBranchMerge: { readonly head: string };
   MergeConflict: { readonly goalHead: string; readonly targetHead: string };
   FileOverlap: { readonly otherGoalInstanceId: string };
+  SpecCheckRejected: { readonly answered: number };
 }>;
 export const DecisionOccasion = Data.taggedEnum<DecisionOccasion>();
 
@@ -142,6 +148,7 @@ const occasionKey = (occasion: DecisionOccasion) =>
     ProtectedBranchMerge: ({ head }) => `protected_branch:${head}`,
     MergeConflict: ({ goalHead, targetHead }) => `merge_conflict:${goalHead}:${targetHead}`,
     FileOverlap: ({ otherGoalInstanceId }) => `file_overlap:${otherGoalInstanceId}`,
+    SpecCheckRejected: ({ answered }) => `spec_check_rejected:${answered}`,
   });
 
 /** An occasion and the facts seen at it, both of one kind. */

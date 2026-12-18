@@ -13,10 +13,22 @@ import { JsonTaggedUnion } from "../json-tagged-union.ts";
  * kept apart in `note` and never branched on. Anything not named here is a `Defect`.
  */
 
+/**
+ * What a spec check (blind interface review or behavioral spec run) found when it rejected a Goal
+ * branch. Absent on an ordinary verifier rejection.
+ */
+export const SpecCheckDetail = Schema.Struct({
+  check: Schema.Literals(["interface", "behavioral_spec"]),
+  specSummary: Schema.String,
+  extractedSignature: Schema.String,
+  rejectionReason: Schema.String,
+});
+export type SpecCheckDetail = typeof SpecCheckDetail.Type;
+
 /** Why a verifier did not pass a card or a Goal branch. Only `Rejected` carries its own words. */
 export const VerdictFailure = JsonTaggedUnion({
   /** The verifier checked and found the work short; `note` is what it wrote. */
-  Rejected: { note: Schema.String },
+  Rejected: { note: Schema.String, specCheck: Schema.optionalKey(SpecCheckDetail) },
   /** The verifier finished without recording a verdict. */
   NoVerdict: {},
   /**
