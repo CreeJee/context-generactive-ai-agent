@@ -152,6 +152,13 @@ export {
 } from "./providers/contracts.ts";
 export { ActiveProvider } from "./providers/active-provider.ts";
 export {
+  clearRoleAccountPins,
+  RolePinFilter,
+  roleModelSlots,
+  type ClearedRolePins,
+  type RoleModelSlot,
+} from "./providers/role-account-pins.ts";
+export {
   CrossProviderMediaConsent,
   CrossProviderMediaConsentStoreFailed,
   crossProviderMediaConsentKey,
