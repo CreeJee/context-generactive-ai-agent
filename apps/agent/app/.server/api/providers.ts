@@ -12,7 +12,6 @@ import {
   OpenAICompatibleSettings,
   providerConnection,
   ProviderRegistry,
-  RolePinFilter,
   type SubscriptionAccountProvider,
   SubscriptionQuota,
 } from "memory-agent";
@@ -124,12 +123,12 @@ export const AccountsApiHandlers = HttpApiBuilder.group(
     const config = yield* GlobalConfig;
 
     /**
-     * Lets role slots pinned to matching accounts of the provider follow its selected account.
-     * Pages showing role models read them again when a slot changed.
+     * Releases role slots whose pinned `account` was removed so they fall back to the provider's
+     * selected account. Pages showing role models read them again when a slot changed.
      */
-    const releaseRolePins = (provider: SubscriptionAccountProvider, filter: RolePinFilter) =>
+    const releaseRolePins = (provider: SubscriptionAccountProvider, accountId: string) =>
       Effect.gen(function* () {
-        const { patch, changed } = clearRoleAccountPins(yield* config.read, provider, filter);
+        const { patch, changed } = clearRoleAccountPins(yield* config.read, provider, accountId);
         if (changed.length === 0) return;
         yield* config.update(patch);
         yield* Effect.all([
@@ -160,21 +159,15 @@ export const AccountsApiHandlers = HttpApiBuilder.group(
           // settled login is heard as `auth` through the waiter `add` started.
           complete: ({ provider, callbackUrl }) => logins.receiveCallback(provider, callbackUrl),
           cancel: ({ provider }) => logins.cancel(provider),
-          select: ({ provider, accountId, applyToRoles }) =>
+          select: ({ provider, accountId }) =>
             checkAccountId(accountId).pipe(
               Effect.andThen(profiles.select(provider, accountId)),
-              Effect.andThen(
-                Effect.when(
-                  releaseRolePins(provider, RolePinFilter.AnyAccount()),
-                  Effect.succeed(applyToRoles === true),
-                ),
-              ),
               Effect.andThen(logins.profiles(provider)),
             ),
           remove: ({ provider, accountId }) =>
             checkAccountId(accountId).pipe(
               Effect.andThen(profiles.remove(provider, accountId)),
-              Effect.andThen(releaseRolePins(provider, RolePinFilter.Account({ accountId }))),
+              Effect.andThen(releaseRolePins(provider, accountId)),
               Effect.andThen(logins.profiles(provider)),
             ),
           rename: ({ provider, accountId, label }) =>

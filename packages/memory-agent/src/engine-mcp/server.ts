@@ -7,7 +7,17 @@ import {
   McpServer,
   originValidationResponse,
 } from "@modelcontextprotocol/server";
-import { Array as Arr, Cause, Effect, FileSystem, Match, Option, Schema, Struct } from "effect";
+import {
+  Array as Arr,
+  Cause,
+  Effect,
+  FileSystem,
+  Match,
+  Option,
+  Result,
+  Schema,
+  Struct,
+} from "effect";
 import type { ChildProcessSpawner } from "effect/process";
 import { SqlClient, type SqlError, SqlSchema } from "effect/sql";
 import type { AppApi, AppRequestFailed, ProjectSummary, RunSummary } from "../acp/app-api.ts";
@@ -36,7 +46,14 @@ import type { Nodes } from "../memory/nodes.ts";
 import { MemorySearch } from "../memory/search.ts";
 import { SubscriptionQuotaReport } from "../oauth/contracts.ts";
 import { optionalProperty } from "../optional-property.ts";
-import { type ModelSelection, SubscriptionAccountProvider } from "../providers/contracts.ts";
+import {
+  ModelRole,
+  ModelSelection,
+  type ModelSelection as ModelSelectionType,
+  ProviderId,
+  SubscriptionAccountProvider,
+} from "../providers/contracts.ts";
+import { roleSlotAccountMode } from "../providers/role-account-pins.ts";
 import { projectOfFolder } from "../projects/folder-project.ts";
 import { preReleaseBriefing } from "../questions/briefing.ts";
 import type { StakeholderQuestion } from "../questions/contracts.ts";
@@ -74,8 +91,14 @@ export type EngineMcpApi = GoalBoardApi &
     | "sessions"
     | "createSession"
     | "changeWorkflow"
+    | "models"
     | "subscriptionAccounts"
     | "selectAccount"
+    | "compatibleAccounts"
+    | "selectCompatibleAccount"
+    | "selectDefaultModel"
+    | "setRoleModel"
+    | "setSessionModel"
     | "accountQuota"
     | "kanbanSettings"
     | "skillRouterSettings"
@@ -185,21 +208,35 @@ const ApproveOverlayInput = Schema.Struct({
       "approve locks the Goal's draft spec (Overlay draft to approved); reopen unlocks an approved one (back to draft).",
   }),
 });
-const AccountProvider = SubscriptionAccountProvider.annotate({
-  description: "The subscription provider: anthropic or openai.",
+const AccountProvider = ProviderId.annotate({
+  description: "The provider: anthropic, openai, or openai-compatible.",
 });
-const ListAccountsInput = Schema.Struct({ provider: Schema.optionalKey(AccountProvider) });
+const ListAccountsInput = Schema.Struct({
+  provider: Schema.optionalKey(AccountProvider),
+  includeModels: Schema.optionalKey(
+    Schema.Boolean.annotate({
+      description:
+        "True includes each signed-in provider's or endpoint's selectable model catalog.",
+    }),
+  ),
+});
 const SelectAccountInput = Schema.Struct({
   provider: AccountProvider,
   account: Schema.String.check(Schema.isMinLength(1)).annotate({
-    description: "The account's profile id, or its label (case aside) when one account has it.",
+    description: "The account or endpoint id, else its label (case aside) when unique.",
   }),
-  applyToRoles: Schema.optionalKey(
-    Schema.Boolean.annotate({
-      description:
-        "Let role slots pinned to another account of the provider follow the selection; true when left out.",
-    }),
-  ),
+});
+const ModelSelectionTarget = Schema.Literals(["default", ...ModelRole.literals, "conversation"]);
+const SetModelSelectionInput = Schema.Struct({
+  target: ModelSelectionTarget.annotate({
+    description:
+      "Which model slot to update: default (the app's global selected model), planner, executor, verifier, skillRouter, improvement, or conversation.",
+  }),
+  conversation: Schema.optionalKey(Conversation),
+  model: Schema.NullOr(ModelSelection).annotate({
+    description:
+      "Model selection ({ provider, model, reasoningEffort, account? }; account is required for openai-compatible and optional on roles/conversations for anthropic/openai to pin a profile id or label), or null (turns skillRouter off; clears a role or conversation override to follow the default model; not allowed for default).",
+  }),
 });
 const ReadEvidenceInput = Schema.Struct({ ...readEvidence.parameters.fields, folder: Folder });
 const TraceEvidenceInput = Schema.Struct({ ...traceEvidence.parameters.fields, folder: Folder });
@@ -221,6 +258,9 @@ const listAccountsSchema = Schema.toStandardJSONSchemaV1(
 );
 const selectAccountSchema = Schema.toStandardJSONSchemaV1(
   Schema.toStandardSchemaV1(SelectAccountInput),
+);
+const setModelSelectionSchema = Schema.toStandardJSONSchemaV1(
+  Schema.toStandardSchemaV1(SetModelSelectionInput),
 );
 const readEvidenceSchema = Schema.toStandardJSONSchemaV1(
   Schema.toStandardSchemaV1(ReadEvidenceInput),
@@ -249,15 +289,20 @@ Start with list_goals (pass your working folder); start_goal turns a conversatio
 Look up what the engine remembers of the project with find_memory, read a match's whole original with read_evidence (a long one in pages; matchedSpan.start is the offset of the matching part), and follow it back to the user turn it answered, with the corrections made since, with trace_evidence.
 Read the project's wiki (domain pages and rules, ADRs, glossary) with list_wiki, read_wiki_page and read_glossary; pass a conversation to see its Goal's Overlay on top of Base.
 A Goal's stakeholder questions read with read_question_bundle (copy-paste text per role) and take an answer with answer_stakeholder_question; read_pre_release_briefing shows what the Goal changes before it merges, and approve_wiki_overlay locks or unlocks its spec.
-list_provider_accounts shows each provider's subscription accounts, quota and role slots (never a credential); select_provider_account switches the selected account, and the role slots follow it.`;
+list_provider_accounts shows each provider's subscription accounts, compatible endpoints, quota, optional model catalogs and role slots (never a credential); select_provider_account switches a provider's active account or endpoint cleanly without altering role slots; set_model_selection sets or clears the default model, a conversation's model, or an individual role slot (planner, executor, verifier, skillRouter, improvement).`;
 
 const jsonText = Schema.fromJsonString(Schema.Unknown);
 
-/** A role slot's own model, and whether it runs on the provider's selected account. */
-const roleSlot = (model: ModelSelection | null) => ({
-  model,
-  inheritsSelectedAccount: model?.account === undefined,
-});
+/** A role slot's own model, how it resolves its account/endpoint, and whether it follows selection. */
+const roleSlot = (role: ModelRole, model: ModelSelectionType | null) => {
+  const accountMode = roleSlotAccountMode(role, model);
+  return {
+    model,
+    accountMode,
+    inheritsSelectedAccount:
+      accountMode === "follows_selected_model" || accountMode === "follows_provider_account",
+  };
+};
 
 /** A tool's answer as JSON text; `isError` marks a refusal the caller can act on. */
 const answered = <A>(value: A, isError = false) =>
@@ -1181,28 +1226,120 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     );
   });
 
+  type AccountResolutionFailure =
+    | {
+        readonly error: "account_ambiguous";
+        readonly accounts: ReadonlyArray<{ readonly id: string; readonly label: string }>;
+      }
+    | { readonly error: "account_not_found"; readonly provider: ProviderId };
+
+  const resolveAccountId = Effect.fn("EngineMcp.resolveAccountId")(function* (
+    provider: ProviderId,
+    account: string,
+  ): Effect.fn.Return<Result.Result<string, AccountResolutionFailure>, AppRequestFailed> {
+    const profiles: ReadonlyArray<{ readonly id: string; readonly label: string }> =
+      provider === "openai-compatible"
+        ? (yield* api.compatibleAccounts).accounts
+        : (yield* api.subscriptionAccounts(provider)).profiles;
+    const exact = profiles.find(({ id }) => id === account);
+    if (exact !== undefined) return Result.succeed(exact.id);
+    const byLabel = profiles.filter(({ label }) => label.toLowerCase() === account.toLowerCase());
+    if (byLabel.length > 1) {
+      return Result.fail<AccountResolutionFailure>({
+        error: "account_ambiguous",
+        accounts: byLabel.map(({ id, label }) => ({ id, label })),
+      });
+    }
+    const named = byLabel[0];
+    return named === undefined
+      ? Result.fail<AccountResolutionFailure>({ error: "account_not_found", provider })
+      : Result.succeed(named.id);
+  });
+
+  const catalogView = (target: { readonly provider: string; readonly account?: string }) =>
+    api.models(target).pipe(
+      Effect.map(({ models }) =>
+        models.map(({ id, displayName, defaultReasoningEffort, supportedReasoningEfforts }) => ({
+          id,
+          displayName,
+          defaultReasoningEffort,
+          supportedReasoningEfforts,
+        })),
+      ),
+      Effect.option,
+    );
+
+  const withOptionalCatalog = <A extends object, M>(
+    base: A,
+    models: Option.Option<ReadonlyArray<M>> | undefined,
+  ) =>
+    models === undefined
+      ? base
+      : Option.match(models, {
+          onNone: () => ({ ...base, modelsUnavailable: true as const }),
+          onSome: (list) => ({ ...base, models: list }),
+        });
+
+  const readCompatibleSection = Effect.fnUntraced(function* (includeModels: boolean) {
+    const { accounts } = yield* api.compatibleAccounts;
+    const selectedCompatibleModel =
+      accounts.length === 0
+        ? null
+        : yield* api.models({ provider: "openai-compatible" }).pipe(
+            Effect.map(({ selected }) => selected),
+            Effect.orElseSucceed(() => null),
+          );
+    const compatibleEndpoints = yield* Effect.forEach(
+      accounts,
+      Effect.fnUntraced(function* (endpoint) {
+        const models = includeModels
+          ? yield* catalogView({ provider: "openai-compatible", account: endpoint.id })
+          : undefined;
+        return withOptionalCatalog(
+          {
+            id: endpoint.id,
+            label: endpoint.label,
+            selected: endpoint.selected ?? false,
+          },
+          models,
+        );
+      }),
+      { concurrency: "unbounded" },
+    );
+    return { compatibleEndpoints, selectedCompatibleModel };
+  });
+
   /**
-   * Each subscription provider's accounts, quota and selected model, and every role slot's model.
-   * Only the app API's public answers are read: never a token or credential.
+   * Each subscription provider's accounts, compatible endpoints, quota, selected model, optional
+   * model catalogs and every role slot's model/mode. Never reads a token, apiKey or credential.
    */
   const providerAccounts = Effect.fn("EngineMcp.providerAccounts")(function* (
-    providers: ReadonlyArray<SubscriptionAccountProvider>,
+    providerFilter: ProviderId | undefined,
+    includeModels: boolean,
   ) {
+    const providers: ReadonlyArray<SubscriptionAccountProvider> =
+      providerFilter === undefined
+        ? SubscriptionAccountProvider.literals
+        : providerFilter === "openai-compatible"
+          ? []
+          : [providerFilter];
+    const wantsCompatible = providerFilter === undefined || providerFilter === "openai-compatible";
     const providerViews = yield* Effect.forEach(
       providers,
-      (provider) =>
-        Effect.gen(function* () {
-          const [accounts, quota, selectedModel] = yield* Effect.all(
-            [
-              api.subscriptionAccounts(provider),
-              api
-                .accountQuota(provider)
-                .pipe(Effect.flatMap(Schema.encodeEffect(SubscriptionQuotaReport)), Effect.option),
-              api.selectedModel(provider).pipe(Effect.orElseSucceed(() => null)),
-            ],
-            { concurrency: "unbounded" },
-          );
-          return {
+      Effect.fnUntraced(function* (provider) {
+        const [accounts, quota, selectedModel] = yield* Effect.all(
+          [
+            api.subscriptionAccounts(provider),
+            api
+              .accountQuota(provider)
+              .pipe(Effect.flatMap(Schema.encodeEffect(SubscriptionQuotaReport)), Effect.option),
+            api.selectedModel(provider).pipe(Effect.orElseSucceed(() => null)),
+          ],
+          { concurrency: "unbounded" },
+        );
+        const models = includeModels ? yield* catalogView({ provider }) : undefined;
+        return withOptionalCatalog(
+          {
             provider,
             profiles: accounts.profiles.map(({ id, label, selected }) => ({ id, label, selected })),
             ...Option.match(quota, {
@@ -1210,53 +1347,110 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
               onSome: (report) => ({ quota: report.accounts, quotaCheckedAt: report.checkedAt }),
             }),
             selectedModel,
-          };
-        }),
+          },
+          models,
+        );
+      }),
       { concurrency: "unbounded" },
     );
+    const compatibleSection = wantsCompatible
+      ? yield* readCompatibleSection(includeModels)
+      : undefined;
     const [kanban, skillRouter, improvement] = yield* Effect.all(
       [api.kanbanSettings, api.skillRouterSettings, api.improvementModelSettings],
       { concurrency: "unbounded" },
     );
-    return {
+    const summary = {
       providers: providerViews,
       roleSlots: {
-        planner: roleSlot(kanban.roleModels.planner),
-        executor: roleSlot(kanban.roleModels.executor),
-        verifier: roleSlot(kanban.roleModels.verifier),
-        skillRouter: roleSlot(skillRouter.model),
-        improvement: roleSlot(improvement.model),
+        planner: roleSlot("planner", kanban.roleModels.planner),
+        executor: roleSlot("executor", kanban.roleModels.executor),
+        verifier: roleSlot("verifier", kanban.roleModels.verifier),
+        skillRouter: roleSlot("skillRouter", skillRouter.model),
+        improvement: roleSlot("improvement", improvement.model),
       },
     };
+    return compatibleSection === undefined ? summary : { ...summary, ...compatibleSection };
   });
 
   const listProviderAccounts = Effect.fn("EngineMcp.listProviderAccounts")(function* ({
     provider,
+    includeModels,
   }: typeof ListAccountsInput.Type) {
-    return yield* answered(
-      yield* providerAccounts(
-        provider === undefined ? SubscriptionAccountProvider.literals : [provider],
-      ),
-    );
+    return yield* answered(yield* providerAccounts(provider, includeModels === true));
   });
 
-  /** Selects an account named by its profile id, else by the one label equal to it, case aside. */
+  /** Selects an account or compatible endpoint by id, else by unique case-insensitive label. */
   const selectProviderAccount = Effect.fn("EngineMcp.selectProviderAccount")(function* ({
     provider,
     account,
-    applyToRoles,
   }: typeof SelectAccountInput.Type) {
-    const { profiles } = yield* api.subscriptionAccounts(provider);
-    const byLabel = profiles.filter(({ label }) => label.toLowerCase() === account.toLowerCase());
-    const chosen = profiles.find(({ id }) => id === account) ?? byLabel[0];
-    if (profiles.every(({ id }) => id !== account) && byLabel.length > 1)
-      return yield* refused({
-        error: "account_ambiguous",
-        accounts: byLabel.map(({ id, label }) => ({ id, label })),
-      });
-    if (chosen === undefined) return yield* refused({ error: "account_not_found", provider });
-    yield* api.selectAccount(provider, chosen.id, applyToRoles ?? true);
-    return yield* answered(yield* providerAccounts([provider]));
+    const resolved = yield* resolveAccountId(provider, account);
+    if (Result.isFailure(resolved)) return yield* refused(resolved.failure);
+    yield* provider === "openai-compatible"
+      ? api.selectCompatibleAccount(resolved.success)
+      : api.selectAccount(provider, resolved.success);
+    return yield* answered(yield* providerAccounts(provider, false));
+  });
+
+  const withResolvedAccount = (chosen: ModelSelectionType, accountId: string): ModelSelectionType =>
+    chosen.provider === "openai-compatible"
+      ? { ...chosen, account: accountId }
+      : { ...chosen, account: accountId };
+
+  const resolveSelection = Effect.fn("EngineMcp.resolveSelection")(function* (
+    chosen: ModelSelectionType | null,
+  ): Effect.fn.Return<
+    Result.Result<ModelSelectionType | null, AccountResolutionFailure>,
+    AppRequestFailed
+  > {
+    if (chosen === null) return Result.succeed<ModelSelectionType | null>(null);
+    if (chosen.account === undefined) return Result.succeed<ModelSelectionType | null>(chosen);
+    return Result.map(yield* resolveAccountId(chosen.provider, chosen.account), (accountId) =>
+      withResolvedAccount(chosen, accountId),
+    );
+  });
+
+  /** Explicitly updates one model slot (global default, role slot, or conversation) without affecting others. */
+  const setModelSelection = Effect.fn("EngineMcp.setModelSelection")(function* ({
+    target,
+    conversation,
+    model,
+  }: typeof SetModelSelectionInput.Type) {
+    if (target === "conversation" && conversation === undefined) {
+      return yield* refused({ error: "invalid_input", target });
+    }
+    if (
+      target === "default" &&
+      (model === null || (model.provider !== "openai-compatible" && model.account !== undefined))
+    ) {
+      return yield* refused({ error: "invalid_input", target });
+    }
+    const resolved = yield* resolveSelection(model);
+    if (Result.isFailure(resolved)) return yield* refused(resolved.failure);
+    const selection = resolved.success;
+    return yield* Match.value(target).pipe(
+      Match.when("default", () =>
+        selection === null
+          ? refused({ error: "invalid_input", target })
+          : Effect.flatMap(api.selectDefaultModel(selection), (saved) =>
+              answered({ target, model: saved }),
+            ),
+      ),
+      Match.when("conversation", () =>
+        conversation === undefined
+          ? refused({ error: "invalid_input", target })
+          : Effect.flatMap(api.setSessionModel(conversation, selection), (saved) =>
+              answered({ target, conversation, model: saved.model ?? null }),
+            ),
+      ),
+      Match.whenOr("planner", "executor", "verifier", "skillRouter", "improvement", (role) =>
+        Effect.flatMap(api.setRoleModel(role, selection), (saved) =>
+          answered({ target, slot: roleSlot(role, saved) }),
+        ),
+      ),
+      Match.exhaustive,
+    );
   });
 
   /**
@@ -1478,7 +1672,7 @@ Answer only what the user decided. Answers the decision, the card before and aft
       "list_provider_accounts",
       {
         description:
-          "List the subscription accounts of each provider (anthropic, openai, or the `provider` given): `profiles` (id, label, selected), `quota` (each account's provider-reported windows, or why it is unknown) or `quotaUnavailable: true` when the quota could not be read, and `selectedModel` (the app's selected model when it runs on that provider, else null). `roleSlots` names the model of planner, executor, verifier, skillRouter and improvement (null turns skillRouter off; null on the others runs on the selected model) and `inheritsSelectedAccount` (true when the slot names no account). Never a token or credential. Read-only.",
+          "List subscription accounts (anthropic, openai), compatible endpoints (openai-compatible), quota, selected models, and each role slot (planner, executor, verifier, skillRouter, improvement) with its `accountMode` (`off`, `follows_selected_model`, `follows_provider_account`, `pinned_account`, `compatible_endpoint`) and `inheritsSelectedAccount`. Pass `provider` to filter to one provider; pass `includeModels: true` to include each signed-in provider's or endpoint's selectable model catalog. Never a token, apiKey, or credential. Read-only.",
         inputSchema: listAccountsSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
       },
@@ -1488,11 +1682,21 @@ Answer only what the user decided. Answers the decision, the card before and aft
       "select_provider_account",
       {
         description:
-          "Make an account the provider's selected one, as the user decides: `account` is its profile id, else its label (case aside). `applyToRoles` (true when left out) lets role slots pinned to another account of the provider follow it. Answers the accounts as list_provider_accounts does for that provider, or `{ error }`: account_ambiguous (several accounts have the label; with their ids), account_not_found, or the app's refusal code.",
+          "Switch the active profile or endpoint of one provider (`anthropic`, `openai`, or `openai-compatible`), without altering any role slot's model or pin: `account` is its id, else its label (case aside). Answers list_provider_accounts for that provider, or `{ error }`: account_ambiguous, account_not_found, or the app's refusal code.",
         inputSchema: selectAccountSchema,
         annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
       },
       (input) => run(selectProviderAccount(input)),
+    );
+    server.registerTool(
+      "set_model_selection",
+      {
+        description:
+          "Explicitly set or clear one model slot without affecting other roles or SQLite directly: `target` is `default`, `planner`, `executor`, `verifier`, `skillRouter`, `improvement`, or `conversation` (requires `conversation`). Pass `model: { provider, model, reasoningEffort, account? }` (`account` accepts an id or unique label, is required for openai-compatible, and disallowed on `default` for subscription providers — use select_provider_account for subscription switching), or `null` on a role/conversation (turns skillRouter off; resets other roles/conversations to follow the default model).",
+        inputSchema: setModelSelectionSchema,
+        annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+      },
+      (input) => run(setModelSelection(input)),
     );
     return server;
   };

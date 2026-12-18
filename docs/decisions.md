@@ -7476,6 +7476,10 @@ MCP·ACP의 보드 변경은 `change_goal_board`의 `BoardChange` 하나로 둔�
 
 `wait_goal_board`는 폴링하지 않고 `AppEvents.sessionStream(conversation)`을 프로세스 안에서 구독해 `ready`·changed 프레임마다 스냅샷을 다시 읽는다. 첫 읽기는 구독 뒤라 사이 변경을 놓치지 않는다. 깨움 사유는 decision → approval → all_held → loop_stopped → planner_stalled → blocked → staged(`running === null`) → merged/completed/closed 순서이고, approval은 draft Overlay에 도메인 페이지·규칙·ADR이 하나라도 있으면 비지 않은 스펙으로 센다. 구독과 그 fiber는 답, 시간 초과, MCP 요청 취소 때 끝난다.
 
-## select_provider_account는 applyToRoles를 기본 true로, HTTP는 false로 (2026-12-18)
+## 계정 전환과 역할별 모델·계정 선택은 직교 API/MCP 도구로 분리한다 (2026-12-19)
 
-`POST /api/accounts` 구독 `select`의 `applyToRoles`는 생략하면 false라 예전 동작(역할 슬롯 고정 유지)과 호환된다. 엔진 MCP `select_provider_account`는 사용자가 계정을 바꾸라고 할 때 역할 슬롯도 따라가길 기대하므로 생략 시 true를 보낸다. 계정 MCP 도구는 앱 API의 공개 답만 읽고 OAuth 토큰·keychain·자격 증명은 읽거나 내보내지 않는다.
+초안 Goal 7의 `select` `applyToRoles`는 모든 역할이 한 구독 공급자만 쓴다는 가정이라 제거하고, 계정 전환과 모델/역할 설정을 직교하게 분리했다.
+
+- **계정 전환(`POST /api/accounts` `select`, `select_provider_account`)**: `anthropic`·`openai` 프로필과 `openai-compatible` 엔드포인트의 활성 계정만 바꾼다. 역할 슬롯(`planner`·`executor`·`verifier`·`skillRouter`·`improvement`)에는 부수 효과를 내지 않으며, 계정을 `remove`할 때만 지워진 계정 id를 가리키던 죽은 핀을 정리한다(`clearRoleAccountPins`).
+- **관측(`list_provider_accounts`)**: 구독 계정·호환 엔드포인트·선택적 모델 목록(`includeModels`)·전역 선택 모델과 함께, 각 역할 슬롯의 해석 상태 `accountMode`(`off`·`follows_selected_model`·`follows_provider_account`·`pinned_account`·`compatible_endpoint`)를 명시적으로 답한다.
+- **명시적 전환(`set_model_selection`)**: 타 에이전트가 SQLite(`agent.db`)나 `config.json`을 직접 수정하지 않고, `AppApi` 검증 경로(`/api/models/:model`, `/api/settings/{kanban,skill-router,improvement-model}`, `/api/sessions/:session/model`)를 통해 `default`·각 `ModelRole`·`conversation`의 모델과 계정/엔드포인트를 하나씩 안전하게 바꾸거나 초기화(`null`)한다. 토큰·apiKey·keychain·자격 증명은 읽거나 내보내지 않는다.

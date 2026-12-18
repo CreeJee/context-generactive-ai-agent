@@ -5,9 +5,11 @@ import {
   type AppApi,
   createAppApi,
   requestFailure,
+  type SessionModelInput,
   type WorkflowChange,
 } from "../../src/acp/app-api.ts";
 import { SubscriptionAccountsView } from "../../src/oauth/contracts.ts";
+import type { ModelRole, ModelSelection } from "../../src/providers/contracts.ts";
 import { type EngineMcpApi, makeEngineMcpHandler, stopCase } from "../../src/engine-mcp/server.ts";
 import { CardFailure, CardHoldReason, CardYieldReason } from "../../src/kanban/failures.ts";
 import type { JsonValue } from "../../src/json.ts";
@@ -262,6 +264,7 @@ testAgent()("engine MCP endpoint", (it) => {
         "approve_wiki_overlay",
         "list_provider_accounts",
         "select_provider_account",
+        "set_model_selection",
       ]);
       expect(tools.find((tool) => tool.name === "wait_goal_board")?.annotations).toMatchObject({
         readOnlyHint: true,
@@ -1076,138 +1079,461 @@ testAgent()("engine MCP endpoint", (it) => {
     }),
   );
 
-  it.effect("list_provider_accounts and select_provider_account read and select accounts", () =>
-    Effect.gen(function* () {
-      const selects = yield* Ref.make<ReadonlyArray<JsonValue>>([]);
-      const selectedId = yield* Ref.make("a1");
-      const real = createAppApi("http://app.test", () => Promise.reject(new Error("unused")));
-      const profiles = (provider: "anthropic" | "openai") =>
-        Effect.flatMap(Ref.get(selectedId), (selected) =>
-          decodeAccounts({
-            type: "subscription",
-            profiles: (provider === "anthropic"
-              ? [
-                  { id: "a1", label: "Work" },
-                  { id: "a2", label: "Home" },
-                  { id: "a3", label: "home" },
-                  { id: "a4", label: "Personal" },
-                ]
-              : []
-            ).map((profile) => ({
-              ...profile,
-              provider,
-              selected: profile.id === selected,
-              createdAt: 1,
-            })),
-            login: { type: "idle" },
-          }).pipe(Effect.orDie),
+  it.effect(
+    "list_provider_accounts, select_provider_account and set_model_selection inspect and switch accounts and models orthogonally",
+    () =>
+      Effect.gen(function* () {
+        const selects = yield* Ref.make<ReadonlyArray<JsonValue>>([]);
+        const modelCalls = yield* Ref.make<
+          ReadonlyArray<
+            | { readonly target: ModelRole | "default"; readonly model: ModelSelection | null }
+            | {
+                readonly target: "conversation";
+                readonly sessionId: string;
+                readonly model: SessionModelInput;
+              }
+          >
+        >([]);
+        const selectedId = yield* Ref.make("a1");
+        const compatibleSelectedId = yield* Ref.make("c1");
+        const real = createAppApi("http://app.test", () => Promise.reject(new Error("unused")));
+        const profiles = (provider: "anthropic" | "openai") =>
+          Effect.flatMap(Ref.get(selectedId), (selected) =>
+            decodeAccounts({
+              type: "subscription",
+              profiles: (provider === "anthropic"
+                ? [
+                    { id: "a1", label: "Work" },
+                    { id: "a2", label: "Home" },
+                    { id: "a3", label: "home" },
+                    { id: "a4", label: "Personal" },
+                  ]
+                : []
+              ).map((profile) => ({
+                ...profile,
+                provider,
+                selected: profile.id === selected,
+                createdAt: 1,
+              })),
+              login: { type: "idle" },
+            }).pipe(Effect.orDie),
+          );
+        const failure = Effect.fail(
+          requestFailure({
+            status: 503,
+            code: "quota_status_unavailable",
+            reason: "RequestRejected",
+          }),
         );
-      const failure = Effect.fail(
-        requestFailure({
-          status: 503,
-          code: "quota_status_unavailable",
-          reason: "RequestRejected",
-        }),
-      );
-      const api: EngineMcpApi = {
-        ...real,
-        version: Effect.succeed({ release: "test" }),
-        subscriptionAccounts: profiles,
-        selectAccount: (provider, accountId, applyToRoles) =>
-          Ref.update(selects, (all) => [
-            ...all,
-            { provider, accountId, applyToRoles: applyToRoles ?? null },
-          ]).pipe(
-            Effect.andThen(Ref.set(selectedId, accountId)),
-            Effect.andThen(profiles(provider)),
-          ),
-        accountQuota: (provider) =>
-          provider === "anthropic"
-            ? failure
-            : Effect.succeed({ provider, checkedAt: "2026-12-18T00:00:00Z", accounts: [] }),
-        selectedModel: (provider) =>
-          Effect.succeed(
+        const roleModelsRef = yield* Ref.make<Record<ModelRole, ModelSelection | null>>({
+          planner: null,
+          executor: {
+            provider: "anthropic",
+            account: "a2",
+            model: "claude",
+            reasoningEffort: "low",
+          },
+          verifier: {
+            provider: "openai-compatible",
+            account: "c1",
+            model: "local-verifier",
+            reasoningEffort: "none",
+          },
+          skillRouter: null,
+          improvement: {
+            provider: "openai",
+            model: "gpt-mini",
+            reasoningEffort: "low",
+          },
+        });
+        const api: EngineMcpApi = {
+          ...real,
+          version: Effect.succeed({ release: "test" }),
+          subscriptionAccounts: profiles,
+          selectAccount: (provider, accountId) =>
+            Ref.update(selects, (all) => [...all, { provider, accountId }]).pipe(
+              Effect.andThen(Ref.set(selectedId, accountId)),
+              Effect.andThen(profiles(provider)),
+            ),
+          compatibleAccounts: Effect.map(Ref.get(compatibleSelectedId), (selected) => ({
+            accounts: [
+              { id: "c1", label: "Local GPU", selected: selected === "c1" },
+              { id: "c2", label: "Lab Server", selected: selected === "c2" },
+            ],
+          })),
+          selectCompatibleAccount: (accountId) =>
+            Ref.update(selects, (all) => [
+              ...all,
+              { provider: "openai-compatible", accountId },
+            ]).pipe(
+              Effect.andThen(Ref.set(compatibleSelectedId, accountId)),
+              Effect.andThen(
+                Effect.succeed({
+                  accounts: [
+                    { id: "c1", label: "Local GPU", selected: accountId === "c1" },
+                    { id: "c2", label: "Lab Server", selected: accountId === "c2" },
+                  ],
+                }),
+              ),
+            ),
+          models: ({ provider, account }) =>
+            provider === "openai"
+              ? Effect.succeed({
+                  models: [
+                    {
+                      provider: "openai",
+                      id: "gpt-5.4",
+                      displayName: "GPT-5.4",
+                      defaultReasoningEffort: "medium",
+                      supportedReasoningEfforts: ["low", "medium", "high"],
+                    },
+                  ],
+                  selected: null,
+                })
+              : provider === "anthropic"
+                ? Effect.succeed({
+                    models: [
+                      {
+                        provider: "anthropic",
+                        id: "claude",
+                        displayName: "Claude",
+                        defaultReasoningEffort: "medium",
+                        supportedReasoningEfforts: ["low", "medium", "xhigh"],
+                      },
+                    ],
+                    selected: {
+                      provider: "anthropic",
+                      model: "claude",
+                      reasoningEffort: "high",
+                    },
+                  })
+                : Effect.succeed({
+                    models: [
+                      {
+                        provider: "openai-compatible",
+                        id: account === "c2" ? "lab-model" : "local-verifier",
+                        displayName: account === "c2" ? "Lab" : "Local",
+                        defaultReasoningEffort: "none",
+                        supportedReasoningEfforts: ["none"],
+                      },
+                    ],
+                    selected: null,
+                  }),
+          accountQuota: (provider) =>
             provider === "anthropic"
-              ? { provider, model: "claude", reasoningEffort: "high" }
-              : null,
-          ),
-        kanbanSettings: Effect.succeed({
-          configured: null,
-          effective: 2,
-          projectOrder: [],
-          roleModels: {
-            planner: null,
-            executor: {
+              ? failure
+              : Effect.succeed({ provider, checkedAt: "2026-12-18T00:00:00Z", accounts: [] }),
+          selectedModel: (provider) =>
+            Effect.succeed(
+              provider === "anthropic"
+                ? { provider, model: "claude", reasoningEffort: "high" }
+                : null,
+            ),
+          kanbanSettings: Effect.map(Ref.get(roleModelsRef), (roles) => ({
+            configured: null,
+            effective: 2,
+            projectOrder: [],
+            roleModels: {
+              planner: roles.planner,
+              executor: roles.executor,
+              verifier: roles.verifier,
+            },
+          })),
+          skillRouterSettings: Effect.map(Ref.get(roleModelsRef), ({ skillRouter }) => ({
+            model: skillRouter,
+          })),
+          improvementModelSettings: Effect.map(Ref.get(roleModelsRef), ({ improvement }) => ({
+            model: improvement,
+          })),
+          setRoleModel: (role, selection) =>
+            Ref.update(modelCalls, (all) => [...all, { target: role, model: selection }]).pipe(
+              Effect.andThen(
+                Ref.update(roleModelsRef, (current) => ({ ...current, [role]: selection })),
+              ),
+              Effect.andThen(Effect.succeed(selection)),
+            ),
+          setSessionModel: (sessionId, selection) =>
+            Ref.update(modelCalls, (all) => [
+              ...all,
+              { target: "conversation" as const, sessionId, model: selection },
+            ]).pipe(
+              Effect.as({
+                id: sessionId,
+                projectId: "p1",
+                permissionMode: "ask",
+                model: selection,
+              }),
+            ),
+          selectDefaultModel: (selection) =>
+            Ref.update(modelCalls, (all) => [
+              ...all,
+              { target: "default" as const, model: selection },
+            ]).pipe(Effect.as(selection)),
+        };
+        const { handle, token } = yield* fakeEndpoint(api);
+        const client = yield* connected(handle, token);
+
+        const listed = yield* called(client, "list_provider_accounts", { includeModels: true });
+        expect(listed.refused).toBe(false);
+        expect(listed.value).toMatchObject({
+          providers: [
+            {
+              provider: "openai",
+              profiles: [],
+              quota: [],
+              selectedModel: null,
+              models: [{ id: "gpt-5.4" }],
+            },
+            {
               provider: "anthropic",
-              account: "a2",
+              quotaUnavailable: true,
+              selectedModel: { model: "claude" },
+              models: [{ id: "claude" }],
+            },
+          ],
+          compatibleEndpoints: [
+            { id: "c1", label: "Local GPU", selected: true, models: [{ id: "local-verifier" }] },
+            { id: "c2", label: "Lab Server", selected: false, models: [{ id: "lab-model" }] },
+          ],
+          selectedCompatibleModel: null,
+          roleSlots: {
+            planner: {
+              model: null,
+              accountMode: "follows_selected_model",
+              inheritsSelectedAccount: true,
+            },
+            executor: {
+              model: { account: "a2" },
+              accountMode: "pinned_account",
+              inheritsSelectedAccount: false,
+            },
+            verifier: {
+              model: { provider: "openai-compatible", account: "c1" },
+              accountMode: "compatible_endpoint",
+              inheritsSelectedAccount: false,
+            },
+            skillRouter: {
+              model: null,
+              accountMode: "off",
+              inheritsSelectedAccount: false,
+            },
+            improvement: {
+              model: { provider: "openai", model: "gpt-mini" },
+              accountMode: "follows_provider_account",
+              inheritsSelectedAccount: true,
+            },
+          },
+        });
+
+        const select = (provider: string, account: string) =>
+          called(client, "select_provider_account", { provider, account });
+        expect((yield* select("anthropic", "a2")).value).toMatchObject({
+          providers: [
+            {
+              profiles: [
+                { id: "a1", label: "Work", selected: false },
+                { id: "a2", label: "Home", selected: true },
+                { id: "a3", label: "home", selected: false },
+                { id: "a4", label: "Personal", selected: false },
+              ],
+            },
+          ],
+        });
+        expect((yield* select("anthropic", "PERSONAL")).refused).toBe(false);
+        expect((yield* select("openai-compatible", "lab server")).value).toMatchObject({
+          compatibleEndpoints: [
+            { id: "c1", selected: false },
+            { id: "c2", selected: true },
+          ],
+        });
+        expect(yield* select("anthropic", "HOME")).toEqual({
+          refused: true,
+          value: {
+            error: "account_ambiguous",
+            accounts: [
+              { id: "a2", label: "Home" },
+              { id: "a3", label: "home" },
+            ],
+          },
+        });
+        expect(yield* select("anthropic", "nobody")).toEqual({
+          refused: true,
+          value: { error: "account_not_found", provider: "anthropic" },
+        });
+        expect(yield* Ref.get(selects)).toEqual([
+          { provider: "anthropic", accountId: "a2" },
+          { provider: "anthropic", accountId: "a4" },
+          { provider: "openai-compatible", accountId: "c2" },
+        ]);
+
+        // set_model_selection updates each target orthogonally and resolves account labels to ids.
+        const setPlanner = yield* called(client, "set_model_selection", {
+          target: "planner",
+          model: {
+            provider: "anthropic",
+            account: "PERSONAL",
+            model: "claude",
+            reasoningEffort: "xhigh",
+          },
+        });
+        expect(setPlanner).toEqual({
+          refused: false,
+          value: {
+            target: "planner",
+            slot: {
+              model: {
+                provider: "anthropic",
+                account: "a4",
+                model: "claude",
+                reasoningEffort: "xhigh",
+              },
+              accountMode: "pinned_account",
+              inheritsSelectedAccount: false,
+            },
+          },
+        });
+
+        const setSkillRouter = yield* called(client, "set_model_selection", {
+          target: "skillRouter",
+          model: {
+            provider: "openai-compatible",
+            account: "lab server",
+            model: "lab-model",
+            reasoningEffort: "none",
+          },
+        });
+        expect(setSkillRouter).toEqual({
+          refused: false,
+          value: {
+            target: "skillRouter",
+            slot: {
+              model: {
+                provider: "openai-compatible",
+                account: "c2",
+                model: "lab-model",
+                reasoningEffort: "none",
+              },
+              accountMode: "compatible_endpoint",
+              inheritsSelectedAccount: false,
+            },
+          },
+        });
+
+        const turnSkillRouterOff = yield* called(client, "set_model_selection", {
+          target: "skillRouter",
+          model: null,
+        });
+        expect(turnSkillRouterOff).toEqual({
+          refused: false,
+          value: {
+            target: "skillRouter",
+            slot: {
+              model: null,
+              accountMode: "off",
+              inheritsSelectedAccount: false,
+            },
+          },
+        });
+
+        const setConversation = yield* called(client, "set_model_selection", {
+          target: "conversation",
+          conversation: "s1",
+          model: { provider: "openai", model: "gpt-5.4", reasoningEffort: "high" },
+        });
+        expect(setConversation).toEqual({
+          refused: false,
+          value: {
+            target: "conversation",
+            conversation: "s1",
+            model: { provider: "openai", model: "gpt-5.4", reasoningEffort: "high" },
+          },
+        });
+
+        const setDefault = yield* called(client, "set_model_selection", {
+          target: "default",
+          model: {
+            provider: "openai-compatible",
+            account: "LOCAL GPU",
+            model: "local-verifier",
+            reasoningEffort: "none",
+          },
+        });
+        expect(setDefault).toEqual({
+          refused: false,
+          value: {
+            target: "default",
+            model: {
+              provider: "openai-compatible",
+              account: "c1",
+              model: "local-verifier",
+              reasoningEffort: "none",
+            },
+          },
+        });
+
+        expect(
+          yield* called(client, "set_model_selection", { target: "default", model: null }),
+        ).toEqual({
+          refused: true,
+          value: { error: "invalid_input", target: "default" },
+        });
+        expect(
+          yield* called(client, "set_model_selection", { target: "conversation", model: null }),
+        ).toEqual({
+          refused: true,
+          value: { error: "invalid_input", target: "conversation" },
+        });
+        expect(
+          yield* called(client, "set_model_selection", {
+            target: "default",
+            model: {
+              provider: "anthropic",
+              account: "a1",
+              model: "claude",
+              reasoningEffort: "high",
+            },
+          }),
+        ).toEqual({
+          refused: true,
+          value: { error: "invalid_input", target: "default" },
+        });
+        expect(
+          yield* called(client, "set_model_selection", {
+            target: "executor",
+            model: {
+              provider: "anthropic",
+              account: "HOME",
               model: "claude",
               reasoningEffort: "low",
             },
-            verifier: null,
-          },
-        }),
-        skillRouterSettings: Effect.succeed({ model: null }),
-        improvementModelSettings: Effect.succeed({ model: null }),
-      };
-      const { handle, token } = yield* fakeEndpoint(api);
-      const client = yield* connected(handle, token);
-
-      const listed = yield* called(client, "list_provider_accounts", {});
-      expect(listed.refused).toBe(false);
-      expect(listed.value).toMatchObject({
-        providers: [
-          {
-            provider: "openai",
-            profiles: [],
-            quota: [],
-            selectedModel: null,
-          },
-          {
-            provider: "anthropic",
-            quotaUnavailable: true,
-            selectedModel: { model: "claude" },
-          },
-        ],
-        roleSlots: {
-          planner: { model: null, inheritsSelectedAccount: true },
-          executor: { model: { account: "a2" }, inheritsSelectedAccount: false },
-          skillRouter: { inheritsSelectedAccount: true },
-        },
-      });
-
-      const select = (account: string, more: { readonly applyToRoles?: boolean } = {}) =>
-        called(client, "select_provider_account", { provider: "anthropic", account, ...more });
-      expect((yield* select("a2")).value).toMatchObject({
-        providers: [
-          {
-            profiles: [
-              { id: "a1", label: "Work", selected: false },
-              { id: "a2", label: "Home", selected: true },
-              { id: "a3", label: "home", selected: false },
-              { id: "a4", label: "Personal", selected: false },
+          }),
+        ).toEqual({
+          refused: true,
+          value: {
+            error: "account_ambiguous",
+            accounts: [
+              { id: "a2", label: "Home" },
+              { id: "a3", label: "home" },
             ],
           },
-        ],
-      });
-      expect((yield* select("PERSONAL", { applyToRoles: false })).refused).toBe(false);
-      expect(yield* select("HOME")).toEqual({
-        refused: true,
-        value: {
-          error: "account_ambiguous",
-          accounts: [
-            { id: "a2", label: "Home" },
-            { id: "a3", label: "home" },
-          ],
-        },
-      });
-      expect(yield* select("nobody")).toEqual({
-        refused: true,
-        value: { error: "account_not_found", provider: "anthropic" },
-      });
-      expect(yield* Ref.get(selects)).toEqual([
-        { provider: "anthropic", accountId: "a2", applyToRoles: true },
-        { provider: "anthropic", accountId: "a4", applyToRoles: false },
-      ]);
-    }),
+        });
+        expect(
+          yield* called(client, "set_model_selection", {
+            target: "executor",
+            model: { provider: "anthropic", model: "claude", reasoningEffort: "low" },
+          }),
+        ).toEqual({
+          refused: false,
+          value: {
+            target: "executor",
+            slot: {
+              model: { provider: "anthropic", model: "claude", reasoningEffort: "low" },
+              accountMode: "follows_provider_account",
+              inheritsSelectedAccount: true,
+            },
+          },
+        });
+        expect(yield* Ref.get(modelCalls)).toHaveLength(6);
+      }),
   );
 });

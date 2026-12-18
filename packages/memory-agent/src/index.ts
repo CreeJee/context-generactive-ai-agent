@@ -153,9 +153,10 @@ export {
 export { ActiveProvider } from "./providers/active-provider.ts";
 export {
   clearRoleAccountPins,
-  RolePinFilter,
   roleModelSlots,
+  roleSlotAccountMode,
   type ClearedRolePins,
+  type RoleAccountMode,
   type RoleModelSlot,
 } from "./providers/role-account-pins.ts";
 export {

@@ -1,4 +1,4 @@
-import { Effect, Function as EffectFunction, Result, Schema } from "effect";
+import { Effect, Function as EffectFunction, Match, Result, Schema } from "effect";
 import { ProjectKanbanCommand } from "../api/app-api/projects.ts";
 import {
   DecisionAnswerInput,
@@ -16,6 +16,7 @@ import { QuestionAnswer } from "../questions/contracts.ts";
 import {
   ImageSettingsCommand,
   KanbanSettings,
+  KanbanSettingsCommand,
   SkillRouterSettings,
 } from "../api/app-api/settings.ts";
 import { QueueEditRequest } from "../queue/queue-state.ts";
@@ -31,7 +32,12 @@ import { type EditorMcpServer, EditorMcpServerView } from "../mcp/contracts.ts";
 import { SubscriptionAccountsView, SubscriptionQuotaReport } from "../oauth/contracts.ts";
 import { optionalProperty } from "../optional-property.ts";
 import { PermissionMode } from "../projects/contracts.ts";
-import { ProviderId, type SubscriptionAccountProvider } from "../providers/contracts.ts";
+import {
+  type ModelRole,
+  type ModelSelection,
+  ProviderId,
+  type SubscriptionAccountProvider,
+} from "../providers/contracts.ts";
 import { ApprovalRequester } from "../approvals/relayed-state.ts";
 import type { CrossProviderMediaConsentMode } from "../config/contracts.ts";
 import { CrossProviderMediaRunApproval } from "../providers/image-media-contracts.ts";
@@ -61,6 +67,19 @@ const ModelSelectionSummary = Schema.Struct({
   provider: Schema.String,
   account: Schema.optional(Schema.String),
   model: Schema.String,
+  reasoningEffort: Schema.String,
+});
+const CompatibleAccountSummary = Schema.Struct({
+  accounts: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      label: Schema.String,
+      selected: Schema.optional(Schema.Boolean),
+    }),
+  ),
+});
+const SelectDefaultModelBody = Schema.Struct({
+  provider: ProviderId,
   reasoningEffort: Schema.String,
 });
 const SessionSummary = Schema.Struct({
@@ -370,6 +389,13 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
       Effect.flatMap((json) => request(response, path, post(json))),
     );
 
+  const selectCompatibleEndpoint = (accountId: string) =>
+    request(
+      CompatibleAccountSummary,
+      "/api/accounts",
+      post(JSON.stringify({ provider: "openai-compatible", intent: "select", accountId })),
+    );
+
   return {
     baseUrl,
     fetcher,
@@ -398,19 +424,62 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
     subscriptionAccounts: (provider: SubscriptionAccountProvider) =>
       request(SubscriptionAccountsView, `/api/accounts?provider=${provider}`),
 
-    /**
-     * Makes `accountId` the provider's selected account. `applyToRoles` true lets role slots pinned
-     * to another account of the provider follow it; left out, they keep their pins.
-     */
-    selectAccount: (
-      provider: SubscriptionAccountProvider,
-      accountId: string,
-      applyToRoles?: boolean,
-    ) =>
+    /** Makes `accountId` the subscription provider's selected account without touching role slots. */
+    selectAccount: (provider: SubscriptionAccountProvider, accountId: string) =>
       request(
         SubscriptionAccountsView,
         "/api/accounts",
-        post(JSON.stringify({ provider, intent: "select", accountId, applyToRoles })),
+        post(JSON.stringify({ provider, intent: "select", accountId })),
+      ),
+
+    /** Makes `accountId` the selected OpenAI-compatible endpoint. */
+    selectCompatibleAccount: selectCompatibleEndpoint,
+
+    /**
+     * Checks and saves the app's global selected model; compatible selections switch to the named
+     * endpoint first because `/api/models/:model` selects on the active endpoint.
+     */
+    selectDefaultModel: Effect.fnUntraced(function* (selection: ModelSelection) {
+      if (selection.provider === "openai-compatible") {
+        yield* selectCompatibleEndpoint(selection.account);
+      }
+      return yield* send(
+        SelectDefaultModelBody,
+        { provider: selection.provider, reasoningEffort: selection.reasoningEffort },
+        ModelSelectionSummary,
+        `/api/models/${encodeURIComponent(selection.model)}`,
+      );
+    }),
+
+    /**
+     * Saves one role's model (`planner`, `executor`, `verifier`, `skillRouter`, `improvement`) via its
+     * `/api/settings/*` endpoint. Null turns `skillRouter` off and returns others to the default model.
+     */
+    setRoleModel: (role: ModelRole, selection: ModelSelection | null) =>
+      Match.value(role).pipe(
+        Match.when("skillRouter", () =>
+          request(
+            SkillRouterSettings,
+            "/api/settings/skill-router",
+            post(JSON.stringify({ model: selection })),
+          ).pipe(Effect.map(({ model }) => model)),
+        ),
+        Match.when("improvement", () =>
+          request(
+            SkillRouterSettings,
+            "/api/settings/improvement-model",
+            post(JSON.stringify({ model: selection })),
+          ).pipe(Effect.map(({ model }) => model)),
+        ),
+        Match.whenOr("planner", "executor", "verifier", (kanbanRole) =>
+          send(
+            KanbanSettingsCommand,
+            KanbanSettingsCommand.cases.SetRoleModel.make({ role: kanbanRole, selection }),
+            KanbanSettings,
+            "/api/settings/kanban",
+          ).pipe(Effect.map(({ roleModels }) => roleModels[kanbanRole])),
+        ),
+        Match.exhaustive,
       ),
 
     /** Each account's quota as its provider reports it, or why it is unknown. */
@@ -456,9 +525,7 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
 
     /** The OpenAI-compatible endpoints the app has registered. */
     compatibleAccounts: request(
-      Schema.Struct({
-        accounts: Schema.Array(Schema.Struct({ id: Schema.String, label: Schema.String })),
-      }),
+      CompatibleAccountSummary,
       "/api/accounts?provider=openai-compatible",
     ),
 

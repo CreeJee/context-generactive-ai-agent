@@ -1,6 +1,6 @@
-import { Data, Function as EffectFunction } from "effect";
+import { Function as EffectFunction } from "effect";
 import type { Settings } from "../config/global-config.ts";
-import type { SubscriptionAccountProvider } from "./contracts.ts";
+import type { ModelRole, ModelSelection, SubscriptionAccountProvider } from "./contracts.ts";
 
 /** The Settings keys that hold a role's model selection. */
 export const roleModelSlots = [
@@ -12,12 +12,33 @@ export const roleModelSlots = [
 ] as const;
 export type RoleModelSlot = (typeof roleModelSlots)[number];
 
-/** Which pinned accounts to let go: every pin of the provider, or only pins naming one account. */
-export type RolePinFilter = Data.TaggedEnum<{
-  AnyAccount: {};
-  Account: { readonly accountId: string };
-}>;
-export const RolePinFilter = Data.taggedEnum<RolePinFilter>();
+/** How a role slot gets its provider credentials or endpoint. */
+export type RoleAccountMode =
+  | "off"
+  | "follows_selected_model"
+  | "follows_provider_account"
+  | "pinned_account"
+  | "compatible_endpoint";
+
+/** Classifies how a role slot resolves its account or endpoint (`skillRouter: null` turns it off). */
+export const roleSlotAccountMode: {
+  (selection: ModelSelection | null): (role: ModelRole) => RoleAccountMode;
+  (role: ModelRole, selection: ModelSelection | null): RoleAccountMode;
+} = EffectFunction.dual(2, roleSlotAccountModeBody);
+function roleSlotAccountModeBody(
+  role: ModelRole,
+  selection: ModelSelection | null,
+): RoleAccountMode {
+  return selection === null
+    ? role === "skillRouter"
+      ? "off"
+      : "follows_selected_model"
+    : selection.provider === "openai-compatible"
+      ? "compatible_endpoint"
+      : selection.account === undefined
+        ? "follows_provider_account"
+        : "pinned_account";
+}
 
 export interface ClearedRolePins {
   readonly settings: Settings;
@@ -27,37 +48,27 @@ export interface ClearedRolePins {
 }
 
 /**
- * Removes `account` from the subscription role slots of `provider` that the filter matches, so
- * those roles follow the provider's selected account. Compatible selections are never touched.
+ * Removes `account` from the subscription role slots of `provider` that still name `accountId`
+ * (called when that profile is removed). Unpinned, other-provider and compatible slots stay intact.
  */
 export const clearRoleAccountPins: {
   (
     provider: SubscriptionAccountProvider,
-    filter: RolePinFilter,
+    accountId: string,
   ): (settings: Settings) => ClearedRolePins;
-  (
-    settings: Settings,
-    provider: SubscriptionAccountProvider,
-    filter: RolePinFilter,
-  ): ClearedRolePins;
+  (settings: Settings, provider: SubscriptionAccountProvider, accountId: string): ClearedRolePins;
 } = EffectFunction.dual(3, clearRoleAccountPinsBody);
 function clearRoleAccountPinsBody(
   settings: Settings,
   provider: SubscriptionAccountProvider,
-  filter: RolePinFilter,
+  accountId: string,
 ): ClearedRolePins {
-  const matches = (account: string) =>
-    RolePinFilter.$match(filter, {
-      AnyAccount: () => true,
-      Account: ({ accountId }) => account === accountId,
-    });
   const cleared = roleModelSlots.flatMap((slot) => {
     const selection = settings[slot];
     if (
       selection === undefined ||
       selection.provider !== provider ||
-      selection.account === undefined ||
-      !matches(selection.account)
+      selection.account !== accountId
     )
       return [];
     const { account: _account, ...rest } = selection;

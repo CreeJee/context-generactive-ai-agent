@@ -38,12 +38,7 @@ export const SubscriptionAccountCommand = Schema.Union([
     callbackUrl: Schema.String.check(Schema.isMaxLength(4096)),
   }),
   Schema.Struct({ ...subscription, intent: Schema.Literal("cancel") }),
-  Schema.Struct({
-    ...profile,
-    intent: Schema.Literal("select"),
-    /** True: role slots pinned to another account of this provider follow the selection. */
-    applyToRoles: Schema.optionalKey(Schema.Boolean),
-  }),
+  Schema.Struct({ ...profile, intent: Schema.Literal("select") }),
   Schema.Struct({ ...profile, intent: Schema.Literal("remove") }),
   Schema.Struct({ ...profile, intent: Schema.Literal("rename"), label: Schema.String }),
 ]);

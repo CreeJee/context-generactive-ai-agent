@@ -14,7 +14,7 @@
 - `ProviderAuthState` — 브라우저가 받는 `AuthConnectionState` Schema. pending의 `authorizationUrl`이 `authUrl`이다
 - `ModelCatalog` / `AgentModelRuntime` / `RunModel` / `ModelRun` / `ShownFailure` / `ProviderConfiguration` / `ProviderServices` — 모델 목록·선택, 런 단위 Effect AI 모델 생성(Scope 필요), 컨텍스트 창, 사용자 표시용 실패 계약
 - `ActiveProvider` — GlobalConfig와 ProviderRegistry로 저장된 공급자/모델을 resolve하고 models/runtime/auth/authFor를 제공하는 Context.Service(`ActiveProvider.layer`). 역할·대화 모델: `forConversation(conversationModel)`(대화의 자기 모델, 없으면 `selected`), `chosenFor(role)`(그 역할에 고른 모델, 없으면 null), `selectedFor(role, conversationModel?)`(Goal 역할과 개선 해석: 고른 모델, 없으면 `conversationModel`, 그것도 없으면 `selected`), `chooseFor(role, selection | null)`(공급자 목록에 그 모델·추론 단계가 있을 때만 저장, null이면 지움). `role`은 `ModelRole`이다
-- `clearRoleAccountPins` / `RolePinFilter` / `roleModelSlots` / `ClearedRolePins` — 순수 함수(role-account-pins.ts): Settings의 역할 슬롯(plannerModel·executorModel·verifierModel·skillRouterModel·improvementModel) 중 그 구독 공급자의 `account` 고정을 지운 settings·GlobalConfig patch·바뀐 슬롯을 돌려준다. `AnyAccount`는 그 공급자의 모든 고정, `Account({ accountId })`는 그 계정을 적은 고정만 지운다. 호환 선택은 건드리지 않는다
+- `clearRoleAccountPins` / `roleModelSlots` / `roleSlotAccountMode` / `RoleAccountMode` / `ClearedRolePins` — 순수 함수(role-account-pins.ts): Settings의 역할 슬롯(plannerModel·executorModel·verifierModel·skillRouterModel·improvementModel) 중 제거된 구독 계정(`accountId`)을 아직 가리키는 슬롯에서만 `account` 고정을 지운 settings·GlobalConfig patch·바뀐 슬롯을 돌려주고(호환·타 계정·타 공급자는 유지), `roleSlotAccountMode`는 역할 슬롯의 계정 해석 모드(`off`, `follows_selected_model`, `follows_provider_account`, `pinned_account`, `compatible_endpoint`)를 분류한다
 - `AgentRole` — Goal 역할 `planner`·`executor`·`verifier` 리터럴 Schema(`contracts.ts`)
 - `ModelRole` — 사용자가 모델을 따로 고를 수 있는 역할: `AgentRole`과 `find_skill`의 `skillRouter` 리터럴 Schema(`contracts.ts`)
 - `ProviderRegistry` / `ProviderRegistryApi` / `providerRegistryFrom` — 공급자 configuration 조회(`get(provider)`), 선택이 보는 configuration(`configurationOf(target)`)과 runtime(`runtime(selection)`) 조회 레지스트리 서비스(registry.ts). 호환 선택은 그 선택이 적은 계정의 모델 목록과 runtime을 받는다
@@ -37,7 +37,7 @@
 - `ModelFeatureFlags` / `decideModelFeatureFlag` / `OPENAI_CHAT_MODELS` / `ANTHROPIC_MODELS` / `OPENAI_IMAGE_MODELS` / `openAIModelToolCapabilities` / `anthropicModelToolCapabilities` / `failedReasons` — 모델별 기능 플래그 서비스, 정적 모델 카탈로그·도구 능력 표, 실패 이유 수집 헬퍼
 - 하위 디렉터리 없음
 
-- 계정 전환과 역할 슬롯: `POST /api/accounts` 구독 `select`에 `applyToRoles: true`를 주면 계정을 고른 뒤 `clearRoleAccountPins`(`RolePinFilter.AnyAccount`)로 그 제공자의 다른 계정에 고정된 역할 슬롯을 풀어 슬롯이 선택 계정을 따르게 합니다. 생략하면 false로 예전과 같습니다. 엔진 MCP의 `list_provider_accounts`(profiles, quota, roleSlots의 `inheritsSelectedAccount`)와 `select_provider_account`(`applyToRoles` 기본 true)가 이것을 쓰며 토큰·keychain·자격 증명은 읽지 않습니다.
+- 계정 전환과 역할 슬롯: `POST /api/accounts` 구독 `select`는 그 공급자의 활성 계정만 바꾸고 역할 슬롯을 건드리지 않는다(역할마다 공급자·엔진/호환 모델·계정 고정이 다를 수 있다). `remove`만 제거된 계정 id를 가리키던 죽은 핀을 지운다. 엔진 MCP의 `list_provider_accounts`(계정·호환 엔드포인트·quota·선택적 모델 목록·`roleSlots.accountMode`), `select_provider_account`(구독/호환 계정 전환), `set_model_selection`(전역 기본/역할별/대화별 모델·계정 설정)이 이것을 쓰며 토큰·apiKey·keychain·자격 증명은 읽지 않는다.
 
 ## Invariants
 
