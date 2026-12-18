@@ -20,6 +20,9 @@ import {
   type GoalBoardApi,
   type ShownDecision,
 } from "../goal-board/goal-board.ts";
+import { AppEvents } from "../events/app-events.ts";
+import { KanbanBoardActions } from "../kanban/board-actions.ts";
+import { KanbanOrchestrator } from "../kanban/orchestrator.ts";
 import { readStructuredEvidence, traceStructuredEvidence } from "../memory/evidence.ts";
 import type { Graph } from "../memory/graph.ts";
 import type { Interpretations } from "../memory/interpretations.ts";
@@ -27,6 +30,10 @@ import type { Nodes } from "../memory/nodes.ts";
 import { MemorySearch } from "../memory/search.ts";
 import { optionalProperty } from "../optional-property.ts";
 import { projectOfFolder } from "../projects/folder-project.ts";
+import { preReleaseBriefing } from "../questions/briefing.ts";
+import type { StakeholderQuestion } from "../questions/contracts.ts";
+import { allCopyText, questionBundles } from "../questions/markdown.ts";
+import { GoalQuestions } from "../questions/questions.ts";
 import { path } from "../runtime/synchronous-path.ts";
 import { findMemoryUse, readEvidence, traceEvidence } from "../tools/memory.ts";
 import { type Adr, AdrStatus, type WikiView } from "../wiki/contracts.ts";
@@ -38,6 +45,9 @@ type MemoryReads = MemorySearch | Nodes | Graph | Interpretations;
 
 /** What the wiki tools read with: the wiki, and the store that names a conversation's Goal. */
 type WikiReads = Wiki | SqlClient.SqlClient;
+
+/** What the question, briefing and Overlay tools use besides the wiki's. */
+type FactoryUses = GoalQuestions | KanbanBoardActions | KanbanOrchestrator | AppEvents;
 
 /**
  * The engine's MCP endpoint: Goals, their boards and stored memory as tools for other agents (a
@@ -98,6 +108,24 @@ const ReadGlossaryInput = Schema.Struct({
   ),
   conversation: WikiConversation,
 });
+const QuestionsInput = Schema.Struct({ conversation: Conversation });
+const AnswerQuestionInput = Schema.Struct({
+  conversation: Conversation,
+  question: Schema.String.check(Schema.isMinLength(1)).annotate({
+    description: "The question's questionId, or `#number` from read_question_bundle.",
+  }),
+  choiceId: Schema.String.annotate({ description: "The id of one of the question's choices." }),
+  note: Schema.optionalKey(
+    Schema.String.annotate({ description: "What the stakeholder added in their own words." }),
+  ),
+});
+const ApproveOverlayInput = Schema.Struct({
+  conversation: Conversation,
+  action: Schema.Literals(["approve", "reopen"]).annotate({
+    description:
+      "approve locks the Goal's draft spec (Overlay draft to approved); reopen unlocks an approved one (back to draft).",
+  }),
+});
 const ReadEvidenceInput = Schema.Struct({ ...readEvidence.parameters.fields, folder: Folder });
 const TraceEvidenceInput = Schema.Struct({ ...traceEvidence.parameters.fields, folder: Folder });
 
@@ -121,6 +149,13 @@ const readWikiPageSchema = Schema.toStandardJSONSchemaV1(
 const readGlossarySchema = Schema.toStandardJSONSchemaV1(
   Schema.toStandardSchemaV1(ReadGlossaryInput),
 );
+const questionsSchema = Schema.toStandardJSONSchemaV1(Schema.toStandardSchemaV1(QuestionsInput));
+const answerQuestionSchema = Schema.toStandardJSONSchemaV1(
+  Schema.toStandardSchemaV1(AnswerQuestionInput),
+);
+const approveOverlaySchema = Schema.toStandardJSONSchemaV1(
+  Schema.toStandardSchemaV1(ApproveOverlayInput),
+);
 const traceEvidenceSchema = Schema.toStandardJSONSchemaV1(
   Schema.toStandardSchemaV1(TraceEvidenceInput),
 );
@@ -129,7 +164,8 @@ const instructions = `Tools of the context-agent engine on this computer: its Go
 A Goal belongs to one engine conversation. Its Plan is a board of cards; when the Plan is approved the board runs as kanban and card agents work the cards in their own git worktrees.
 Start with list_goals (pass your working folder), read one board with read_goal_board, make one change at a time with change_goal_board (a card, the Plan, or the board as a whole), and answer a decision the board waits for with answer_goal_decision. A change acts at once, as a person's change on the board does; the engine refuses what a card's state does not allow and answers with a reason code.
 Look up what the engine remembers of the project with find_memory, read a match's whole original with read_evidence (a long one in pages; matchedSpan.start is the offset of the matching part), and follow it back to the user turn it answered, with the corrections made since, with trace_evidence.
-Read the project's wiki (domain pages and rules, ADRs, glossary) with list_wiki, read_wiki_page and read_glossary; pass a conversation to see its Goal's Overlay on top of Base.`;
+Read the project's wiki (domain pages and rules, ADRs, glossary) with list_wiki, read_wiki_page and read_glossary; pass a conversation to see its Goal's Overlay on top of Base.
+A Goal's stakeholder questions read with read_question_bundle (copy-paste text per role) and take an answer with answer_stakeholder_question; read_pre_release_briefing shows what the Goal changes before it merges, and approve_wiki_overlay locks or unlocks its spec.`;
 
 const jsonText = Schema.fromJsonString(Schema.Unknown);
 
@@ -248,7 +284,9 @@ const unauthorized = () =>
 export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: EngineMcpApi) {
   const storage = yield* StorageRoot;
   const token = yield* engineMcpToken(storage.path);
-  const context = yield* Effect.context<MemoryReads | WikiReads | FileSystem.FileSystem>();
+  const context = yield* Effect.context<
+    MemoryReads | WikiReads | FactoryUses | FileSystem.FileSystem
+  >();
   const release = yield* api.version.pipe(
     Effect.map(({ release }) => release),
     Effect.orElseSucceed(() => "0.0.0"),
@@ -579,6 +617,176 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
   });
 
   /**
+   * The project and Goal of a conversation, for the tools that act on its Goal: a conversation
+   * the store does not know is conversation_not_found, one outside every listed project
+   * project_not_found, one without a Goal goal_missing.
+   */
+  const goalOfConversation = <E, R>(
+    conversation: string,
+    use: (goal: {
+      readonly projectId: string;
+      readonly goalInstanceId: string;
+    }) => Effect.Effect<CallToolResult, E, R>,
+  ) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const owner = yield* SqlSchema.findOneOption({
+        Request: Schema.String,
+        Result: Schema.Struct({ project_id: Schema.String }),
+        execute: (id) => sql`SELECT project_id FROM sessions WHERE id = ${id}`,
+      })(conversation).pipe(Effect.orDie);
+      if (Option.isNone(owner))
+        return yield* refused({ error: "conversation_not_found", conversation });
+      const projectId = owner.value.project_id;
+      const projects = yield* api.projects;
+      if (!projects.some(({ id }) => id === projectId))
+        return yield* refused({ error: "project_not_found", conversation });
+      const goalInstanceId = yield* goalInstanceOf(projectId, conversation);
+      if (goalInstanceId === null) return yield* refused({ error: "goal_missing", conversation });
+      // A failure the tool did not expect dies: run logs it and answers internal_error.
+      return yield* Effect.orDie(use({ projectId, goalInstanceId }));
+    });
+
+  /** A question as the model reads it, with its effective choice and where its answer stands. */
+  const questionView = (question: StakeholderQuestion) => ({
+    ...question,
+    effectiveChoiceId: question.answer?.choiceId ?? question.defaultChoiceId,
+    resolution: question.answer?.resolution ?? null,
+  });
+
+  const readQuestionBundle = Effect.fn("EngineMcp.readQuestionBundle")(function* ({
+    conversation,
+  }: typeof QuestionsInput.Type) {
+    return yield* goalOfConversation(conversation, ({ projectId, goalInstanceId }) =>
+      Effect.gen(function* () {
+        const store = yield* GoalQuestions;
+        const questions = yield* store.listQuestions(projectId, goalInstanceId);
+        return yield* answered({
+          conversation,
+          goalInstanceId,
+          questions: questions.map(questionView),
+          reconciling: questions
+            .filter((question) => question.answer?.resolution === "reconciling")
+            .map(({ questionId }) => questionId),
+          bundles: questionBundles(questions),
+          allCopyText: allCopyText(questions),
+        });
+      }),
+    );
+  });
+
+  const answerStakeholderQuestion = Effect.fn("EngineMcp.answerStakeholderQuestion")(function* ({
+    conversation,
+    question,
+    choiceId,
+    note,
+  }: typeof AnswerQuestionInput.Type) {
+    return yield* goalOfConversation(conversation, ({ projectId, goalInstanceId }) =>
+      Effect.gen(function* () {
+        const store = yield* GoalQuestions;
+        const questions = yield* store.listQuestions(projectId, goalInstanceId);
+        const named = question.trim();
+        const number = /^#(\d+)$/.exec(named)?.[1];
+        const found = questions.find((candidate) =>
+          number === undefined
+            ? candidate.questionId === named
+            : candidate.number === Number(number),
+        );
+        if (found === undefined) return yield* refused({ error: "question_not_found", question });
+        const actions = yield* KanbanBoardActions;
+        const events = yield* AppEvents;
+        return yield* actions
+          .answerQuestion({
+            sessionId: conversation,
+            questionId: found.questionId,
+            choiceId,
+            ...optionalProperty("note", note),
+          })
+          .pipe(
+            Effect.tap(() => events.publishSession(conversation, "run-state")),
+            Effect.flatMap((answer) =>
+              answered({ question: found.questionId, number: found.number, answer }),
+            ),
+            Effect.catchTags({
+              QuestionAnswerRefused: ({ reason }) =>
+                refused({
+                  error: reason,
+                  ...optionalProperty(
+                    "choices",
+                    reason === "choice_invalid" ? found.choices.map(({ id }) => id) : undefined,
+                  ),
+                }),
+              QuestionNotFound: () => refused({ error: "question_not_found", question }),
+            }),
+          );
+      }),
+    );
+  });
+
+  const readPreReleaseBriefing = Effect.fn("EngineMcp.readPreReleaseBriefing")(function* ({
+    conversation,
+  }: typeof QuestionsInput.Type) {
+    return yield* goalOfConversation(conversation, ({ projectId, goalInstanceId }) =>
+      Effect.flatMap(preReleaseBriefing(projectId, goalInstanceId), (briefing) => {
+        const adrs = briefing.wikiDiff.adrs;
+        return answered({
+          ...briefing,
+          wikiDiff: {
+            ...briefing.wikiDiff,
+            // ADR statuses read as plain words: the model never sees a _tag.
+            adrs: {
+              added: adrs.added.map(adrView),
+              modified: adrs.modified.map(adrView),
+              removed: adrs.removed.map(adrView),
+              superseded: adrs.superseded.map(adrView),
+            },
+          },
+        });
+      }),
+    );
+  });
+
+  const approveWikiOverlay = Effect.fn("EngineMcp.approveWikiOverlay")(function* ({
+    conversation,
+    action,
+  }: typeof ApproveOverlayInput.Type) {
+    return yield* goalOfConversation(conversation, ({ projectId, goalInstanceId }) =>
+      Effect.gen(function* () {
+        const wiki = yield* Wiki;
+        const events = yield* AppEvents;
+        const orchestrator = yield* KanbanOrchestrator;
+        /** The Overlay's status after the change, with the board told and its loop woken. */
+        const changed = Effect.gen(function* () {
+          const overlay = yield* wiki.findOverlay(projectId, goalInstanceId);
+          const status = Option.getOrNull(Option.map(overlay, (found) => found.status));
+          yield* events.publishSession(conversation, "run-state");
+          yield* orchestrator.poke(goalInstanceId);
+          return yield* answered({ action, goalInstanceId, overlayStatus: status });
+        });
+        return yield* Match.value(action).pipe(
+          Match.when("approve", () =>
+            wiki.approveOverlay(projectId, goalInstanceId).pipe(
+              Effect.flatMap((approved) =>
+                Option.isSome(approved)
+                  ? changed
+                  : refused({ error: "overlay_not_active", status: null }),
+              ),
+              Effect.catchTags({
+                OverlayNotActive: ({ status }) => refused({ error: "overlay_not_active", status }),
+                OverlayEmpty: () => refused({ error: "spec_empty" }),
+                DomainLayerImpure: ({ kind, key, field, matched }) =>
+                  refused({ error: "domain_impure", kind, key, field, matched }),
+              }),
+            ),
+          ),
+          Match.when("reopen", () => Effect.andThen(wiki.reopenOverlay(goalInstanceId), changed)),
+          Match.exhaustive,
+        );
+      }),
+    );
+  });
+
+  /**
    * Runs a tool in the app's services. The app's refusal (or an app that did not answer) is the
    * tool's answer with its code; a failure the tool did not expect is logged and answered without
    * its details.
@@ -587,7 +795,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     tool: Effect.Effect<
       CallToolResult,
       AppRequestFailed,
-      MemoryReads | WikiReads | FileSystem.FileSystem
+      MemoryReads | WikiReads | FactoryUses | FileSystem.FileSystem
     >,
   ) =>
     Effect.runPromiseWith(context)(
@@ -725,6 +933,46 @@ Answer only what the user decided. Answers the decision, the card before and aft
         annotations: { readOnlyHint: true, openWorldHint: false },
       },
       (input) => run(readGlossary(input)),
+    );
+    server.registerTool(
+      "read_question_bundle",
+      {
+        description:
+          "Read a conversation's Goal stakeholder questions: each with `number` (from 1), questionId, recipientRole, origin, question, context, choices (id, label, experience, buildCost), defaultChoiceId and defaultRationale, `answer` (null until answered; choiceId, note, resolution, suggestedGoal), `effectiveChoiceId` (what the work follows now) and `resolution`. `reconciling` lists the questions whose answer waits for the planner to reconcile the cards. `bundles` gives one copy-paste text per recipient role (`copyText`) and `allCopyText` all of them. Read-only. Answers `{ error }`: conversation_not_found, project_not_found, goal_missing.",
+        inputSchema: questionsSchema,
+        annotations: { readOnlyHint: true, openWorldHint: false },
+      },
+      (input) => run(readQuestionBundle(input)),
+    );
+    server.registerTool(
+      "answer_stakeholder_question",
+      {
+        description:
+          "Record a stakeholder's answer to a Goal question, as the user relays it. Name the question by its questionId or `#number` from read_question_bundle; `choiceId` is one of its choices' ids, `note` what they added. The same choice as the one the work follows only updates the note (confirmed_default). Before the merge a different choice applies at once while no affected card started (applied_pre_merge); otherwise the affected cards stop and wait, without a failure, until the planner reconciles them (reconciling). After the merge it is kept unapplied with a suggested follow-up Goal (unapplied_post_merge); merged work is not reopened. Answer only what the stakeholder decided. Answers the stored answer, or `{ error }`: conversation_not_found, project_not_found, goal_missing, question_not_found, choice_invalid (with the `choices` it takes).",
+        inputSchema: answerQuestionSchema,
+        annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+      },
+      (input) => run(answerStakeholderQuestion(input)),
+    );
+    server.registerTool(
+      "read_pre_release_briefing",
+      {
+        description:
+          "Read a conversation's Goal pre-release briefing, what a person reviews before the Goal merges: `overlayStatus`, `wikiDiff` (the Overlay against Base: domain pages, rules, ADRs and glossary added, modified and removed, with a Korean `summaryMarkdown`), `questions` (implementedDefaults: unanswered ones built with their default; answered; reconcilingCount), `assumptions` (agent assumptions) and `canRelease` (the spec is not a draft and no answer waits to be reconciled). Never a code diff. Read-only. Answers `{ error }`: conversation_not_found, project_not_found, goal_missing.",
+        inputSchema: questionsSchema,
+        annotations: { readOnlyHint: true, openWorldHint: false },
+      },
+      (input) => run(readPreReleaseBriefing(input)),
+    );
+    server.registerTool(
+      "approve_wiki_overlay",
+      {
+        description:
+          "Lock or unlock a conversation's Goal spec (its wiki Overlay), as the user decides. `action` approve turns a draft Overlay with at least one page, rule or ADR and no file paths in its domain layer into approved; an approved one stays approved. reopen turns an approved Overlay back into draft for edits. Answers `{ action, goalInstanceId, overlayStatus }`, or `{ error }`: conversation_not_found, project_not_found, goal_missing, overlay_not_active (with its `status`), spec_empty, domain_impure.",
+        inputSchema: approveOverlaySchema,
+        annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+      },
+      (input) => run(approveWikiOverlay(input)),
     );
     return server;
   };

@@ -7,6 +7,7 @@ import type { JsonValue } from "../../src/json.ts";
 import { DecisionKind, DecisionOccasion, HumanDecisions } from "../../src/kanban/human-decision.ts";
 import { connectClient } from "../../src/mcp/client.ts";
 import { Nodes } from "../../src/memory/nodes.ts";
+import { GoalQuestions } from "../../src/questions/questions.ts";
 import { path } from "../../src/runtime/synchronous-path.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import { card, goalInput } from "../../src/testing/kanban.ts";
@@ -205,7 +206,14 @@ testAgent()("engine MCP endpoint", (it) => {
         "list_wiki",
         "read_wiki_page",
         "read_glossary",
+        "read_question_bundle",
+        "answer_stakeholder_question",
+        "read_pre_release_briefing",
+        "approve_wiki_overlay",
       ]);
+      const answerDecision = tools.find((tool) => tool.name === "answer_goal_decision");
+      for (const word of ["PreReleaseReview", "merge", "create_pr", "manual_merge", "rework"])
+        expect(answerDecision?.description).toContain(word);
       // Clients read the arguments as an object of JSON Schema; the change is one of its shapes.
       const change = tools.find((tool) => tool.name === "change_goal_board")?.inputSchema;
       expect(change).toMatchObject({ type: "object", required: ["conversation", "change"] });
@@ -623,6 +631,94 @@ testAgent()("engine MCP endpoint", (it) => {
       expect(yield* encodeJson(listed.value)).not.toContain('"_tag"');
       const base = yield* called(client, "list_wiki", { folder: project.root });
       expect(base.value).toMatchObject({ overlayStatus: null, conflicts: [] });
+    }),
+  );
+  it.effect("question, briefing and Overlay tools act on a conversation's Goal", () =>
+    Effect.gen(function* () {
+      const { project, sessionId } = yield* freshProject();
+      const goalInstanceId = yield* goalWithCards(sessionId);
+      const choices = [
+        { id: "email", label: "이메일", experience: "메일로 받는다", buildCost: "작다" },
+        { id: "sms", label: "문자", experience: "문자로 받는다", buildCost: "크다" },
+      ];
+      yield* current(
+        Effect.gen(function* () {
+          const store = yield* GoalQuestions;
+          yield* store.putQuestion(project.id, goalInstanceId, {
+            questionId: "q-notify",
+            recipientRole: "운영 담당자",
+            origin: "new_spec",
+            question: "알림은 어떻게 받으시겠어요?",
+            context: "주문이 들어오면 알린다",
+            choices,
+            defaultChoiceId: "email",
+            defaultRationale: "가장 빨리 만든다",
+            affectedRuleIds: [],
+            affectedCardIds: [],
+          });
+          yield* (yield* Wiki).putDomainPage(project.id, goalInstanceId, {
+            slug: "orders",
+            title: "주문",
+            summary: "주문을 받는다",
+          });
+        }),
+      );
+      const { handle, token } = yield* endpoint;
+      const client = yield* connected(handle, token);
+
+      const bundle = yield* called(client, "read_question_bundle", { conversation: sessionId });
+      expect(bundle.value).toMatchObject({
+        questions: [
+          { questionId: "q-notify", number: 1, answer: null, effectiveChoiceId: "email" },
+        ],
+        reconciling: [],
+        bundles: [{ recipientRole: "운영 담당자", questionIds: ["q-notify"] }],
+      });
+      expect(yield* encodeJson(bundle.value)).toContain("[운영 담당자님께 드리는 질문]");
+      expect(
+        (yield* called(client, "read_question_bundle", { conversation: "nowhere" })).value,
+      ).toEqual({ error: "conversation_not_found", conversation: "nowhere" });
+
+      const answer = (question: string, choiceId: string) =>
+        called(client, "answer_stakeholder_question", {
+          conversation: sessionId,
+          question,
+          choiceId,
+        });
+      expect(yield* answer("#1", "fax")).toEqual({
+        refused: true,
+        value: { error: "choice_invalid", choices: ["email", "sms"] },
+      });
+      expect((yield* answer("#2", "sms")).value).toEqual({
+        error: "question_not_found",
+        question: "#2",
+      });
+      // No card started and the board does not run: the answer applies at once.
+      expect((yield* answer("#1", "sms")).value).toMatchObject({
+        question: "q-notify",
+        answer: { choiceId: "sms", resolution: "applied_pre_merge" },
+      });
+
+      const briefing = yield* called(client, "read_pre_release_briefing", {
+        conversation: sessionId,
+      });
+      expect(briefing.value).toMatchObject({
+        goalInstanceId,
+        overlayStatus: "draft",
+        wikiDiff: { domainPages: { added: [{ slug: "orders" }] } },
+        questions: { answered: [{ questionId: "q-notify" }], reconcilingCount: 0 },
+        canRelease: false,
+      });
+      expect(yield* encodeJson(briefing.value)).not.toContain('"_tag"');
+
+      const overlay = (action: string) =>
+        called(client, "approve_wiki_overlay", { conversation: sessionId, action });
+      expect((yield* overlay("approve")).value).toEqual({
+        action: "approve",
+        goalInstanceId,
+        overlayStatus: "approved",
+      });
+      expect((yield* overlay("reopen")).value).toMatchObject({ overlayStatus: "draft" });
     }),
   );
 });
