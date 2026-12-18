@@ -141,8 +141,11 @@ export type DecisionOccasion = Data.TaggedEnum<{
   MergeConflict: { readonly goalHead: string; readonly targetHead: string };
   FileOverlap: { readonly otherGoalInstanceId: string };
   SpecCheckRejected: { readonly answered: number };
-  /** Keyed by the Goal head, so a rework's new head asks anew. */
-  PreReleaseReview: { readonly head: string };
+  /**
+   * Keyed by the Goal head, so a rework's new head asks anew, and by the Goal's closed reviews,
+   * so a review a 4-A answer closed is asked anew at the same head.
+   */
+  PreReleaseReview: { readonly head: string; readonly closed: number };
 }>;
 export const DecisionOccasion = Data.taggedEnum<DecisionOccasion>();
 
@@ -157,7 +160,7 @@ const occasionKey = (occasion: DecisionOccasion) =>
     MergeConflict: ({ goalHead, targetHead }) => `merge_conflict:${goalHead}:${targetHead}`,
     FileOverlap: ({ otherGoalInstanceId }) => `file_overlap:${otherGoalInstanceId}`,
     SpecCheckRejected: ({ answered }) => `spec_check_rejected:${answered}`,
-    PreReleaseReview: ({ head }) => `pre_release_review:${head}`,
+    PreReleaseReview: ({ head, closed }) => `pre_release_review:${head}:${closed}`,
   });
 
 /** An occasion and the facts seen at it, both of one kind. */

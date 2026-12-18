@@ -55,6 +55,8 @@ import { BoardHealth } from "./board-health.ts";
 import { LoopStep } from "../runtime/loop-health.ts";
 import { fallbackLogged } from "../runtime/logged-failures.ts";
 import { Wiki } from "../wiki/wiki.ts";
+import { GoalQuestions } from "../questions/questions.ts";
+import { preReleaseBriefing, type PreReleaseBriefingView } from "../questions/briefing.ts";
 
 /**
  * The merge queue of the project scheduler (docs/kanban-orchestration.md "브랜치 흐름" 5,
@@ -85,6 +87,36 @@ const mergeRounds = 3;
 const conflictTries = 3;
 
 const merge = GoalMergeState.cases;
+
+/** Why a person asked for rework at the pre-release review; the planner reads it as the failure. */
+const reworkNote = "A person asked for rework at the pre-release review.";
+
+/**
+ * Whether the Goal carries a factory briefing (Checkpoint ②): a draft or approved wiki Overlay, a
+ * stakeholder question or an agent assumption. A Goal without one keeps the old merge path.
+ */
+const hasFactoryBriefing = (briefing: PreReleaseBriefingView) =>
+  briefing.overlayStatus === "draft" ||
+  briefing.overlayStatus === "approved" ||
+  briefing.questions.implementedDefaults.length + briefing.questions.answered.length > 0 ||
+  briefing.assumptions.length > 0;
+
+interface Changes {
+  readonly added: ReadonlyArray<object>;
+  readonly modified: ReadonlyArray<object>;
+  readonly removed: ReadonlyArray<object>;
+}
+const changed = (changes: Changes) =>
+  changes.added.length + changes.modified.length + changes.removed.length;
+
+/** The counts of the 배포 전 브리핑 a PreReleaseReview request shows. */
+const briefingCounts = ({ wikiDiff, questions, assumptions }: PreReleaseBriefingView) => ({
+  domainChanges: changed(wikiDiff.domainPages) + changed(wikiDiff.domainRules),
+  adrChanges: changed(wikiDiff.adrs) + wikiDiff.adrs.superseded.length,
+  glossaryChanges: changed(wikiDiff.glossary),
+  unansweredDefaults: questions.implementedDefaults.length,
+  assumptions: assumptions.length,
+});
 
 /**
  * What a Goal's new merge state does to its wiki Overlay: Merged promotes it into Base, Stopped
@@ -133,6 +165,7 @@ const make = Effect.gen(function* () {
   const health = yield* BoardHealth;
   const events = yield* AppEvents;
   const wiki = yield* Wiki;
+  const questions = yield* GoalQuestions;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const fs = yield* FileSystem.FileSystem;
   const serially = yield* keyedSerialLimit();
@@ -187,14 +220,16 @@ const make = Effect.gen(function* () {
       : Effect.succeed(Option.none<VerdictFailure>());
 
   /** Asks a person about the Goal's merge; the same occasion returns the same request. */
-  const askGoal = Effect.fnUntraced(function* (goal: KanbanGoal, asked: DecisionAsked) {
-    const request = yield* decisions.request({
+  const requestGoal = (goal: KanbanGoal, asked: DecisionAsked) =>
+    decisions.request({
       ...asked,
       sessionId: goal.sessionId,
       goalInstanceId: goal.goalInstanceId,
       cardId: goalDecisionCardId,
       author: queueAuthor(goal.goalInstanceId),
     });
+  const askGoal = Effect.fnUntraced(function* (goal: KanbanGoal, asked: DecisionAsked) {
+    const request = yield* requestGoal(goal, asked);
     yield* setMerge(goal, merge.AwaitingDecision.make({ requestId: request.requestId }));
   });
 
@@ -371,8 +406,11 @@ const make = Effect.gen(function* () {
       onSome: ({ state, kind }) =>
         Match.valueTags(state, {
           Pending: () => Effect.succeed(false),
+          // A 4-A answer closes a pending review: the merge starts over and asks a new one.
           Closed: () =>
-            Effect.as(setMerge(goal, merge.Stopped.make({ reason: "goal_replaced" })), false),
+            DecisionKind.guards.PreReleaseReview(kind)
+              ? Effect.as(setMerge(goal, null), true)
+              : Effect.as(setMerge(goal, merge.Stopped.make({ reason: "goal_replaced" })), false),
           Answered: ({ answer }) =>
             DecisionAnswer.matchOrElse(
               answer,
@@ -396,6 +434,37 @@ const make = Effect.gen(function* () {
                     : Effect.as(createPullRequest(goal, target), false),
                 SpecCheckRejected: ({ choice }) =>
                   Effect.as(followSpecCheckAnswer(goal, kind, choice), false),
+                PreReleaseReview: ({ choice }) =>
+                  Match.value(choice).pipe(
+                    // The next round finds the answered request for this head and merges.
+                    Match.when("merge", () => Effect.succeed(true)),
+                    Match.when("create_pr", () =>
+                      Effect.as(createPullRequest(goal, target), false),
+                    ),
+                    Match.when("manual_merge", () =>
+                      Effect.as(
+                        Effect.andThen(
+                          setMerge(goal, merge.ManualMerge.make({})),
+                          scheduler.pokeProject(goal.projectId),
+                        ),
+                        false,
+                      ),
+                    ),
+                    Match.when("rework", () =>
+                      Effect.as(
+                        Effect.gen(function* () {
+                          yield* schedules.setVerifiedHead(goal.goalInstanceId, null);
+                          yield* verifyFailed(
+                            goal,
+                            yield* worktrees.goalHead(goalRef(goal)),
+                            VerdictFailure.cases.Rejected.make({ note: reworkNote }),
+                          );
+                        }),
+                        false,
+                      ),
+                    ),
+                    Match.exhaustive,
+                  ),
               },
               () => Effect.succeed(false),
             ),
@@ -550,6 +619,8 @@ const make = Effect.gen(function* () {
             Match.orElse((other) => Effect.succeed(!mergeSettled(other))),
           );
     if (!resumes) return;
+    // An answer waiting for the planner to reconcile it (4-A) holds the Goal before it verifies.
+    if (yield* questions.hasReconciling(goal.goalInstanceId)) return;
     // A draft spec is locked before the Goal branch is checked or merged; one that stays draft
     // never merges. Its failure is no spec check rejection and leaves the count.
     const { refusal } = yield* relockOverlay(goal);
@@ -601,15 +672,49 @@ const make = Effect.gen(function* () {
         });
         if (!passed) return Option.none();
       }
-      if ((yield* schedules.protectedBranches(goal.projectId)).includes(target)) {
-        const gh = yield* findExecutable("gh").pipe(
-          Effect.provideService(FileSystem.FileSystem, fs),
+      // An answer that came in during the check holds the Goal before it is reviewed or merged.
+      if (yield* questions.hasReconciling(goal.goalInstanceId)) return Option.none();
+      const protectedBranch = (yield* schedules.protectedBranches(goal.projectId)).includes(target);
+      const prAvailable = Effect.map(
+        findExecutable("gh").pipe(Effect.provideService(FileSystem.FileSystem, fs)),
+        (gh) => gh !== null,
+      );
+      const briefing = yield* preReleaseBriefing(goal.projectId, goal.goalInstanceId).pipe(
+        Effect.provideService(Wiki, wiki),
+        Effect.provideService(GoalQuestions, questions),
+      );
+      if (hasFactoryBriefing(briefing)) {
+        // Checkpoint ②: a merge answer for this head goes on; anything else waits for a person.
+        // A closed review never answers, so each one closed makes the next ask a new occasion.
+        const closed = Arr.countBy(
+          yield* decisions.forGoal(goal.sessionId, goal.goalInstanceId),
+          (request) =>
+            DecisionKind.guards.PreReleaseReview(request.kind) &&
+            Predicate.isTagged(request.state, "Closed"),
         );
+        const request = yield* requestGoal(goal, {
+          occasion: DecisionOccasion.PreReleaseReview({ head, closed }),
+          kind: DecisionKind.cases.PreReleaseReview.make({
+            targetBranch: target,
+            protectedBranch,
+            prAvailable: yield* prAvailable,
+            ...briefingCounts(briefing),
+          }),
+        });
+        const approved =
+          Predicate.isTagged(request.state, "Answered") &&
+          DecisionAnswer.guards.PreReleaseReview(request.state.answer) &&
+          request.state.answer.choice === "merge";
+        if (!approved) {
+          yield* setMerge(goal, merge.AwaitingDecision.make({ requestId: request.requestId }));
+          return Option.none();
+        }
+      } else if (protectedBranch) {
         yield* askGoal(goal, {
           occasion: DecisionOccasion.ProtectedBranchMerge({ head }),
           kind: DecisionKind.cases.ProtectedBranchMerge.make({
             targetBranch: target,
-            prAvailable: gh !== null,
+            prAvailable: yield* prAvailable,
           }),
         });
         return Option.none();
@@ -1001,5 +1106,7 @@ const make = Effect.gen(function* () {
 export class GoalMerges extends Context.Service<GoalMerges, Effect.Success<typeof make>>()(
   "memory-agent/kanban/merge-queue/GoalMerges",
 ) {
-  static readonly layer = Layer.effect(GoalMerges, make).pipe(Layer.provide(Wiki.layer));
+  static readonly layer = Layer.effect(GoalMerges, make).pipe(
+    Layer.provide([Wiki.layer, GoalQuestions.layer]),
+  );
 }

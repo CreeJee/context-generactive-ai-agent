@@ -166,7 +166,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
               sessionId: board.sessionId,
               goalInstanceId: board.goalInstanceId,
               cardId: goalDecisionCardId,
-              occasion: DecisionOccasion.PreReleaseReview({ head: "abc" }),
+              occasion: DecisionOccasion.PreReleaseReview({ head: "abc", closed: 0 }),
               kind: DecisionKind.cases.PreReleaseReview.make({
                 targetBranch: "main",
                 protectedBranch: false,

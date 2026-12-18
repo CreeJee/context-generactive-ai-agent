@@ -412,7 +412,7 @@ testAgent()("human decisions", (it) => {
             sessionId,
             goalInstanceId,
             cardId: goalDecisionCardId,
-            occasion: DecisionOccasion.PreReleaseReview({ head: "abc" }),
+            occasion: DecisionOccasion.PreReleaseReview({ head: "abc", closed: 0 }),
             kind: DecisionKind.cases.PreReleaseReview.make({
               targetBranch: "main",
               protectedBranch,

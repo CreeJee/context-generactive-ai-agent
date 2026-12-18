@@ -7,6 +7,7 @@ import {
   Layer,
   Option,
   Path,
+  Predicate,
   Ref,
   Schedule,
 } from "effect";
@@ -43,6 +44,11 @@ import { Wiki } from "../wiki/wiki.ts";
 import { VerdictFailure } from "./failures.ts";
 import { followMergeInWiki, GoalMerges } from "./merge-queue.ts";
 import { CardAttempts } from "./card-attempts.ts";
+import { preReleaseChoices } from "./contracts.ts";
+import { GoalQuestions } from "../questions/questions.ts";
+import { KanbanBoardActions } from "./board-actions.ts";
+import { BoardAuthor } from "../workflow/card.ts";
+import { SqlClient } from "effect/sql";
 
 const finished: CardAgentOutcome = CardAgentOutcome.Finished({ report: "done" });
 const passed: CardVerdict = CardVerdict.Passed({ evidence: ["checked"] });
@@ -116,6 +122,70 @@ const overlayStatus = (projectId: string, goalInstanceId: string) =>
     ),
   );
 
+/** The kanban owner leaves the question store out; the tests write it. */
+const withQuestions = <A, E, R>(program: Effect.Effect<A, E, R>) =>
+  Effect.scoped(
+    Effect.flatMap(Layer.build(GoalQuestions.layer), (context) =>
+      Effect.provideContext(program, context),
+    ),
+  );
+
+const preReleaseOf = (sessionId: string, goalInstanceId: string) =>
+  Effect.map(
+    HumanDecisions.use((decisions) => decisions.forGoal(sessionId, goalInstanceId)),
+    (all) => all.filter((request) => DecisionKind.guards.PreReleaseReview(request.kind)),
+  );
+
+/** Waits for the Goal's PreReleaseReview, answers it with `choice` and wakes the Goal. */
+const answerPreRelease = (
+  board: { readonly sessionId: string; readonly goalInstanceId: string },
+  choice: (typeof DecisionAnswer.cases.PreReleaseReview.Type)["choice"],
+) =>
+  Effect.gen(function* () {
+    const decisions = yield* HumanDecisions;
+    const pending = yield* eventually(decisions.pending(board.sessionId), (found) =>
+      found.some((request) => DecisionKind.guards.PreReleaseReview(request.kind)),
+    );
+    const request = pending.find((found) => DecisionKind.guards.PreReleaseReview(found.kind));
+    if (request === undefined) return yield* Effect.die("no PreReleaseReview");
+    yield* decisions.answer({
+      ...request,
+      answer: DecisionAnswer.cases.PreReleaseReview.make({ choice }),
+    });
+    yield* (yield* KanbanOrchestrator).poke(board.goalInstanceId);
+    return request;
+  });
+
+const offered = (kind: DecisionKind | undefined) =>
+  DecisionKind.guards.PreReleaseReview(kind) ? preReleaseChoices(kind) : [];
+
+/** The board's planner calls that wait in the conversation, with their reasons. */
+const waitingCalls = (sessionId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    return yield* sql<{ readonly reasons: string }>`
+      SELECT json_extract(payload, '$.reasons') AS reasons FROM orchestrator_notifications
+      WHERE session_id = ${sessionId} AND sender = 'board' AND state = 'waiting'`.pipe(
+      Effect.orDie,
+    );
+  });
+
+const refundQuestion = {
+  questionId: "q",
+  recipientRole: "운영",
+  origin: "new_spec",
+  question: "환불은 언제 처리할까요?",
+  context: "고객이 환불을 요청하는 상황입니다.",
+  choices: [
+    { id: "now", label: "즉시", experience: "바로", buildCost: "하루" },
+    { id: "later", label: "다음 날", experience: "하루 뒤", buildCost: "반나절" },
+  ],
+  defaultChoiceId: "now",
+  defaultRationale: "불만이 적습니다",
+  affectedRuleIds: [],
+  affectedCardIds: [],
+} as const;
+
 const mergeIs =
   (tag: keyof typeof GoalMergeState.cases) =>
   (state: GoalMergeState | null): boolean =>
@@ -156,7 +226,21 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             yield* Deferred.await(entered);
             const user = yield* userCommit(fixture, "user.txt", "user\n");
             yield* Deferred.succeed(release, undefined);
+            // A wiki Goal stops for its pre-release review before an unprotected merge.
+            const review = yield* answerPreRelease(board, "merge");
+            expect(offered(review.kind)).toEqual(["merge", "rework"]);
+            // Taking in the user's commit makes a new Goal head, which is reviewed anew.
+            yield* eventually(
+              preReleaseOf(board.sessionId, board.goalInstanceId),
+              (found) => found.length === 2,
+            );
+            yield* answerPreRelease(board, "merge");
             yield* eventually(mergeOf(board.goalInstanceId), mergeIs("Merged"));
+            // Later passes at the same head do not ask again.
+            yield* (yield* KanbanOrchestrator).poke(board.goalInstanceId);
+            yield* (yield* KanbanOrchestrator).poke(board.goalInstanceId);
+            yield* Effect.sleep("300 millis");
+            expect(yield* preReleaseOf(board.sessionId, board.goalInstanceId)).toHaveLength(2);
             // Merged promotes the Goal's Overlay into Base.
             expect(yield* overlayStatus(board.projectId, board.goalInstanceId)).toEqual({
               active: false,
@@ -350,14 +434,12 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             const decisions = yield* HumanDecisions;
             // main is protected unless the project says otherwise.
             const board = yield* executingPlan(fixture, [card("a1")]);
-            yield* openOverlay(board.projectId, board.goalInstanceId);
-            yield* approveOverlay(board.projectId, board.goalInstanceId);
-            const wikiBefore = yield* overlayStatus(board.projectId, board.goalInstanceId);
             yield* (yield* KanbanOrchestrator).start(board.sessionId);
             const [request] = yield* eventually(
               decisions.pending(board.sessionId),
               (pending) => pending.length > 0,
             );
+            // A Goal without a factory briefing keeps the ProtectedBranchMerge question.
             expect(DecisionKind.guards.ProtectedBranchMerge(request?.kind)).toBe(true);
             expect(request?.kind).toMatchObject({ targetBranch: "main" });
             if (request === undefined) return;
@@ -367,11 +449,229 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             });
             yield* (yield* KanbanOrchestrator).poke(board.goalInstanceId);
             yield* eventually(mergeOf(board.goalInstanceId), mergeIs("ManualMerge"));
+          }),
+        );
+        expect(yield* git(fixture.project, "rev-parse", "main")).toBe(before);
+      }),
+    gitTimeout,
+  );
+
+  it.effect(
+    "asks only the pre-release review, not ProtectedBranchMerge, for a wiki Goal into a protected branch",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* kanbanFixture;
+        const write = yield* writer;
+        const run = yield* openKanbanOwner(fixture, yield* Effect.scope, {
+          agent: (agent) => Effect.as(write(agent, "a1.txt", "a1\n"), finished),
+        });
+        const before = yield* git(fixture.project, "rev-parse", "main");
+        yield* run(
+          Effect.gen(function* () {
+            const board = yield* executingPlan(fixture, [card("a1")]);
+            yield* openOverlay(board.projectId, board.goalInstanceId);
+            yield* approveOverlay(board.projectId, board.goalInstanceId);
+            const wikiBefore = yield* overlayStatus(board.projectId, board.goalInstanceId);
+            yield* (yield* KanbanOrchestrator).start(board.sessionId);
+            const review = yield* answerPreRelease(board, "manual_merge");
+            expect(review.kind).toMatchObject({
+              targetBranch: "main",
+              protectedBranch: true,
+              domainChanges: 1,
+            });
+            expect([
+              ["create_pr", "manual_merge", "rework"],
+              ["manual_merge", "rework"],
+            ]).toContainEqual(offered(review.kind));
+            yield* eventually(mergeOf(board.goalInstanceId), mergeIs("ManualMerge"));
+            const asked = yield* (yield* HumanDecisions).forGoal(
+              board.sessionId,
+              board.goalInstanceId,
+            );
+            expect(asked.map((request) => request.kind._tag)).toEqual(["PreReleaseReview"]);
             // A manual merge is not confirmed: the Overlay stays active and Base unchanged.
             expect(yield* overlayStatus(board.projectId, board.goalInstanceId)).toEqual(wikiBefore);
           }),
         );
         expect(yield* git(fixture.project, "rev-parse", "main")).toBe(before);
+      }),
+    gitTimeout,
+  );
+
+  it.effect(
+    "records a rework answer as a failed Goal check and forgets the verified head",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* kanbanFixture;
+        const write = yield* writer;
+        const run = yield* openKanbanOwner(fixture, yield* Effect.scope, {
+          agent: (agent) => Effect.as(write(agent, "a1.txt", "a1\n"), finished),
+        });
+        const before = yield* git(fixture.project, "rev-parse", "main");
+        yield* run(
+          Effect.gen(function* () {
+            const schedules = yield* GoalSchedules;
+            const board = yield* executingPlan(fixture, [card("a1")]);
+            yield* schedules.setProtectedBranches(board.projectId, []);
+            // An agent assumption alone makes a factory briefing.
+            yield* (yield* GoalQuestions).recordAssumption(board.projectId, board.goalInstanceId, {
+              assumptionId: "as1",
+              summary: "환불은 하루 안에 처리한다",
+              rationale: "기본값",
+              cardId: null,
+              recordedBy: "planner",
+            });
+            yield* (yield* KanbanOrchestrator).start(board.sessionId);
+            const review = yield* answerPreRelease(board, "rework");
+            expect(review.kind).toMatchObject({ assumptions: 1, protectedBranch: false });
+            const state = yield* eventually(mergeOf(board.goalInstanceId), mergeIs("VerifyFailed"));
+            expect(
+              GoalMergeState.guards.VerifyFailed(state) &&
+                VerdictFailure.guards.Rejected(state.verdict) &&
+                state.verdict.note.includes("rework"),
+            ).toBe(true);
+            const goalHead = yield* git(
+              fixture.project,
+              "rev-parse",
+              `ctx/goal/${board.goalInstanceId}`,
+            );
+            expect(GoalMergeState.guards.VerifyFailed(state) && state.head).toBe(goalHead);
+            const schedule = yield* schedules.get(board.goalInstanceId);
+            expect(Option.map(schedule, (found) => found.verifiedHead)).toEqual(Option.some(null));
+            // The failed Goal check wakes the planner.
+            const calls = yield* eventually(waitingCalls(board.sessionId), (rows) =>
+              rows.some((row) => row.reasons.includes("goal_unverified")),
+            );
+            expect(calls.some((row) => row.reasons.includes("goal_unverified"))).toBe(true);
+          }).pipe(withQuestions),
+        );
+        expect(yield* git(fixture.project, "rev-parse", "main")).toBe(before);
+      }),
+    gitTimeout,
+  );
+
+  it.effect(
+    "asks a new pre-release review at the same head after a 4-A answer closed the pending one",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* kanbanFixture;
+        const write = yield* writer;
+        const run = yield* openKanbanOwner(fixture, yield* Effect.scope, {
+          agent: (agent) => Effect.as(write(agent, "a1.txt", "a1\n"), finished),
+        });
+        yield* run(
+          Effect.gen(function* () {
+            const board = yield* executingPlan(fixture, [card("a1")]);
+            const goal = board.goalInstanceId;
+            yield* (yield* GoalSchedules).setProtectedBranches(board.projectId, []);
+            yield* openOverlay(board.projectId, goal);
+            yield* approveOverlay(board.projectId, goal);
+            const before = yield* overlayStatus(board.projectId, goal);
+            yield* (yield* GoalQuestions).putQuestion(board.projectId, goal, refundQuestion);
+            yield* (yield* KanbanOrchestrator).start(board.sessionId);
+            yield* eventually(preReleaseOf(board.sessionId, goal), (found) =>
+              found.some((request) => Predicate.isTagged(request.state, "Pending")),
+            );
+            const head = yield* git(fixture.project, "rev-parse", `ctx/goal/${goal}`);
+            const actions = yield* KanbanBoardActions;
+            expect(
+              yield* actions.answerQuestion({
+                sessionId: board.sessionId,
+                questionId: "q",
+                choiceId: "later",
+              }),
+            ).toMatchObject({ resolution: "reconciling" });
+            // Reconciled with no new Goal-branch commit: the head stays the same.
+            yield* actions.markReconciled(
+              { sessionId: board.sessionId, reconciledCardIds: [] },
+              BoardAuthor.cases.Orchestrator.make({ runId: "planner-run" }),
+            );
+            yield* (yield* KanbanOrchestrator).poke(goal);
+            const reviews = yield* eventually(preReleaseOf(board.sessionId, goal), (found) =>
+              found.some((request) => Predicate.isTagged(request.state, "Pending")),
+            );
+            expect(reviews.map((request) => request.state._tag).sort()).toEqual([
+              "Closed",
+              "Pending",
+            ]);
+            expect(yield* git(fixture.project, "rev-parse", `ctx/goal/${goal}`)).toBe(head);
+            yield* answerPreRelease(board, "merge");
+            yield* eventually(mergeOf(goal), mergeIs("Merged"));
+            expect(yield* overlayStatus(board.projectId, goal)).toEqual({
+              active: false,
+              baseRevision: before.baseRevision + 1,
+            });
+          }).pipe(withQuestions),
+        );
+      }),
+    gitTimeout,
+  );
+
+  it.effect(
+    "neither checks, reviews nor merges a Goal while an answer waits to be reconciled",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* kanbanFixture;
+        const write = yield* writer;
+        const calls = yield* Ref.make(0);
+        const run = yield* openKanbanOwner(fixture, yield* Effect.scope, {
+          agent: (agent) => Effect.as(write(agent, "a1.txt", "a1\n"), finished),
+          verifyGoal: () =>
+            Effect.as(
+              Ref.update(calls, (n) => n + 1),
+              passed,
+            ),
+        });
+        const before = yield* git(fixture.project, "rev-parse", "main");
+        yield* run(
+          Effect.gen(function* () {
+            const store = yield* GoalQuestions;
+            const board = yield* executingPlan(fixture, [card("a1")]);
+            const goal = board.goalInstanceId;
+            yield* (yield* GoalSchedules).setProtectedBranches(board.projectId, []);
+            yield* store.putQuestion(board.projectId, goal, {
+              questionId: "q",
+              recipientRole: "운영",
+              origin: "new_spec",
+              question: "환불은 언제 처리할까요?",
+              context: "고객이 환불을 요청하는 상황입니다.",
+              choices: [
+                { id: "now", label: "즉시", experience: "바로", buildCost: "하루" },
+                { id: "later", label: "다음 날", experience: "하루 뒤", buildCost: "반나절" },
+              ],
+              defaultChoiceId: "now",
+              defaultRationale: "불만이 적습니다",
+              affectedRuleIds: [],
+              affectedCardIds: [],
+            });
+            const answer = (resolution: "reconciling" | "applied_pre_merge") =>
+              store.saveAnswer(board.projectId, goal, "q", {
+                choiceId: "later",
+                resolution,
+                answeredAt: "2026-12-18T00:00:00.000Z",
+              });
+            yield* answer("reconciling");
+            yield* (yield* KanbanOrchestrator).start(board.sessionId);
+            yield* waitForCards(board.sessionId, (cards) =>
+              cards.every((step) => step.status === "done"),
+            );
+            yield* (yield* KanbanOrchestrator).poke(goal);
+            yield* Effect.sleep("1 second");
+            expect(yield* Ref.get(calls)).toBe(0);
+            expect(yield* mergeOf(goal)).toBeNull();
+            expect(yield* preReleaseOf(board.sessionId, goal)).toEqual([]);
+            // Once reconciled, the Goal goes on to its check and pre-release review.
+            yield* answer("applied_pre_merge");
+            yield* (yield* KanbanOrchestrator).poke(goal);
+            yield* answerPreRelease(board, "merge");
+            yield* eventually(mergeOf(goal), mergeIs("Merged"));
+            yield* (yield* KanbanOrchestrator).poke(goal);
+            yield* Effect.sleep("300 millis");
+            expect(yield* preReleaseOf(board.sessionId, goal)).toHaveLength(1);
+            expect(yield* Ref.get(calls)).toBe(1);
+          }).pipe(withQuestions),
+        );
+        expect(yield* git(fixture.project, "rev-parse", "main")).not.toBe(before);
       }),
     gitTimeout,
   );
@@ -885,6 +1185,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             yield* checked(4);
             // approve (edit_wiki_overlay) asks the merge queue to check again.
             yield* merges.reverify(goal);
+            yield* answerPreRelease(board, "merge");
             yield* eventually(mergeOf(goal), mergeIs("Merged"));
             const seen = yield* Ref.get(heads);
             expect(seen.length).toBe(5);
