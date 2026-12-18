@@ -589,4 +589,40 @@ testAgent()("engine MCP endpoint", (it) => {
       expect(yield* encodeJson(listed.value)).not.toContain('"_tag"');
     }),
   );
+  it.effect("list_wiki names the Goal Overlay's status and its conflicts under plain keys", () =>
+    Effect.gen(function* () {
+      const { project, sessionId } = yield* freshProject();
+      const goalInstanceId = yield* goalWithCards(sessionId);
+      const entry = {
+        domainTerm: "주문",
+        codeTerm: "order",
+        meaning: "m",
+        forbiddenSynonyms: [],
+        provenance: { source: "user" as const, quote: "q" },
+      };
+      yield* current(
+        Effect.gen(function* () {
+          const wiki = yield* Wiki;
+          yield* wiki.putGlossaryEntry(project.id, goalInstanceId, entry);
+          yield* wiki.putGlossaryEntry(project.id, "goal-other", {
+            ...entry,
+            codeTerm: "purchase",
+          });
+        }),
+      );
+      const { handle, token } = yield* endpoint;
+      const client = yield* connected(handle, token);
+      const listed = yield* called(client, "list_wiki", {
+        folder: project.root,
+        conversation: sessionId,
+      });
+      expect(listed.value).toMatchObject({
+        overlayStatus: "draft",
+        conflicts: [{ conflict: "overlay_overlap", otherGoalInstanceId: "goal-other" }],
+      });
+      expect(yield* encodeJson(listed.value)).not.toContain('"_tag"');
+      const base = yield* called(client, "list_wiki", { folder: project.root });
+      expect(base.value).toMatchObject({ overlayStatus: null, conflicts: [] });
+    }),
+  );
 });

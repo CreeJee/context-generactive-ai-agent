@@ -23,6 +23,7 @@ import { AppEvents } from "../events/app-events.ts";
 import { Projects } from "../projects/projects.ts";
 import { projectUnder } from "../sessions/contracts.ts";
 import { Sessions } from "../sessions/sessions.ts";
+import { Wiki } from "../wiki/wiki.ts";
 import { CardApprovalChange, type BoardEditRefused } from "../workflow/board-edit.ts";
 import { BoardAuthor, cardWaitsForNobody, type CardStatus } from "../workflow/card.ts";
 import {
@@ -242,6 +243,7 @@ const make = (options: KanbanOrchestratorOptions) =>
     const items = yield* PersistedQueueItems;
     const sessions = yield* Sessions;
     const projects = yield* Projects;
+    const wiki = yield* Wiki;
     const engine = yield* WorkflowEngine.WorkflowEngine;
     const executions = yield* OwnerWorkflowStorage;
     const admission = yield* OwnerWorkflowAdmission;
@@ -1466,6 +1468,10 @@ const make = (options: KanbanOrchestratorOptions) =>
           yield* projects.get(session.projectId),
           session,
         );
+        // A Goal whose spec Overlay is still a draft runs no board until the spec is approved.
+        const overlay = yield* wiki.activeOverlay(project.id, goalInstanceId);
+        if (Option.exists(overlay, ({ status }) => status === "draft"))
+          return yield* KanbanStartRefused.make({ reason: "spec_not_approved" });
         const mode = yield* worktrees
           .prepareGoal({ projectRoot: project.root, goalInstanceId })
           .pipe(
@@ -1700,5 +1706,5 @@ export class KanbanOrchestrator extends Context.Service<
   Effect.Success<ReturnType<typeof make>>
 >()("memory-agent/kanban/orchestrator/KanbanOrchestrator") {
   static readonly layer = (options: KanbanOrchestratorOptions = {}) =>
-    Layer.effect(KanbanOrchestrator, make(options));
+    Layer.effect(KanbanOrchestrator, make(options)).pipe(Layer.provide(Wiki.layer));
 }

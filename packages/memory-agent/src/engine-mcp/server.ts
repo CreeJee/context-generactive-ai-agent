@@ -8,7 +8,7 @@ import {
   originValidationResponse,
 } from "@modelcontextprotocol/server";
 import { Array as Arr, Cause, Effect, FileSystem, Match, Option, Schema, Struct } from "effect";
-import { SqlClient, SqlSchema } from "effect/sql";
+import { SqlClient, type SqlError, SqlSchema } from "effect/sql";
 import type { AppApi, AppRequestFailed, ProjectSummary, RunSummary } from "../acp/app-api.ts";
 import { StorageRoot } from "../config/storage-root.ts";
 import {
@@ -462,7 +462,10 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
   const wikiRead = (
     folder: string,
     conversation: string | undefined,
-    read: (view: WikiView) => Effect.Effect<CallToolResult>,
+    read: (
+      view: WikiView,
+      projectId: string,
+    ) => Effect.Effect<CallToolResult, SqlError.SqlError | Schema.SchemaError>,
   ) =>
     Effect.gen(function* () {
       const project = yield* projectAt(yield* api.projects, folder);
@@ -472,7 +475,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
         conversation === undefined ? null : yield* goalInstanceOf(projectId, conversation);
       const wiki = yield* Wiki;
       return yield* wiki.readView(projectId, goalInstanceId).pipe(
-        Effect.flatMap(read),
+        Effect.flatMap((view) => read(view, projectId)),
         Effect.catch(() => refused({ error: "wiki_read_failed" })),
       );
     });
@@ -481,23 +484,41 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     folder,
     conversation,
   }: typeof ListWikiInput.Type) {
-    return yield* wikiRead(folder, conversation, (view) =>
-      answered({
-        baseRevision: view.baseRevision,
-        goalInstanceId: view.goalInstanceId,
-        domainPages: view.domainPages.map(({ value, fromOverlay }) => ({
-          slug: value.slug,
-          title: value.title,
-          rules: value.rules.length,
-          fromOverlay,
-        })),
-        adrs: view.adrs.map(({ value, fromOverlay }) => ({
-          adrId: value.adrId,
-          title: value.title,
-          status: adrView(value).status,
-          fromOverlay,
-        })),
-        glossary: view.glossary.length,
+    const wiki = yield* Wiki;
+    return yield* wikiRead(folder, conversation, (view, projectId) =>
+      Effect.gen(function* () {
+        const goalInstanceId = view.goalInstanceId;
+        const overlay =
+          goalInstanceId === null
+            ? Option.none()
+            : yield* wiki.activeOverlay(projectId, goalInstanceId);
+        // Conflicts name their type in a plain field: the model never sees a _tag.
+        const conflicts =
+          goalInstanceId === null || Option.isNone(overlay)
+            ? []
+            : (yield* wiki.detectOverlayConflicts(goalInstanceId)).map(({ _tag, ...fields }) => ({
+                conflict: _tag,
+                ...fields,
+              }));
+        return yield* answered({
+          baseRevision: view.baseRevision,
+          goalInstanceId: view.goalInstanceId,
+          overlayStatus: Option.getOrNull(Option.map(overlay, ({ status }) => status)),
+          conflicts,
+          domainPages: view.domainPages.map(({ value, fromOverlay }) => ({
+            slug: value.slug,
+            title: value.title,
+            rules: value.rules.length,
+            fromOverlay,
+          })),
+          adrs: view.adrs.map(({ value, fromOverlay }) => ({
+            adrId: value.adrId,
+            title: value.title,
+            status: adrView(value).status,
+            fromOverlay,
+          })),
+          glossary: view.glossary.length,
+        });
       }),
     );
   });

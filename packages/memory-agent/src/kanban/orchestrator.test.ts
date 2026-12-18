@@ -63,6 +63,7 @@ import {
   HumanDecisions,
   type HumanDecisionRequest,
 } from "./human-decision.ts";
+import { Wiki } from "../wiki/wiki.ts";
 import { KanbanOrchestrator } from "./orchestrator.ts";
 import { CardWorktrees } from "./worktree.ts";
 
@@ -584,6 +585,36 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
         );
         yield* second(waitForCards(board.sessionId, allDone));
         expect(Deferred.isDoneUnsafe(continued)).toBe(true);
+      }),
+    gitTimeout,
+  );
+
+  it.effect(
+    "refuses to start a board while the Goal's spec Overlay is a draft, and starts once approved",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* kanbanFixture;
+        const run = yield* openOwner(fixture, () => Effect.succeed(finished), yield* Effect.scope);
+        const wikiContext = yield* run(Layer.build(Wiki.layer).pipe(Effect.scoped));
+        const wiki = Context.get(wikiContext, Wiki);
+        yield* run(
+          Effect.gen(function* () {
+            const board = yield* executingPlan(fixture, [card("a")]);
+            yield* wiki.putDomainPage(board.projectId, board.goalInstanceId, {
+              slug: "orders",
+              title: "Orders",
+              summary: "How an order is placed.",
+            });
+            const kanban = yield* KanbanOrchestrator;
+            expect(yield* Effect.flip(kanban.start(board.sessionId))).toMatchObject({
+              _tag: "KanbanStartRefused",
+              reason: "spec_not_approved",
+            });
+            yield* wiki.approveOverlay(board.projectId, board.goalInstanceId);
+            yield* kanban.start(board.sessionId);
+            yield* waitForCards(board.sessionId, allDone);
+          }),
+        );
       }),
     gitTimeout,
   );
