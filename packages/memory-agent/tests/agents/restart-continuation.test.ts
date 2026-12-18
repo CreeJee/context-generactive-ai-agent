@@ -331,7 +331,7 @@ testAgent({ testProvider: { responder: heldDefaultTurn } })(
             // no reason, hold, replan, request or notice. The look keeps the call that waits.
             yield* attempts.recordPlanner(
               { goalInstanceId, sessionId },
-              { rounds: 0, met: 0, situation: "|||0|" },
+              { rounds: 0, met: 0, situation: "|||0||" },
               Option.some(["outcomes_open"]),
             );
           }),
