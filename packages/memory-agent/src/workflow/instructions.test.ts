@@ -3,7 +3,7 @@ import { workflowActions } from "./actions.ts";
 import { cardCapabilities } from "./card-capabilities.ts";
 import { OutcomeStatus } from "./outcome-ledger.ts";
 import { builtInWorkflowRules, rulePhases } from "./rules.ts";
-import { workflowInstructions } from "./tools.ts";
+import { wikiGuidance, workflowInstructions } from "./tools.ts";
 import type { WorkflowPhase, WorkflowState } from "./workflow.ts";
 
 const state = (phase: WorkflowPhase): WorkflowState => ({
@@ -23,6 +23,17 @@ const resolved = (phase: WorkflowPhase) => ({
 });
 
 describe("workflowInstructions", () => {
+  test("gives planners the authority order, on-demand specs and resolve_plan_graph check", () => {
+    const planning = workflowInstructions(state("planning"), resolved("planning"));
+    expect(planning).toContain(wikiGuidance);
+    expect(planning).toContain("Authority order");
+    expect(planning).toContain("one developer ADR page");
+    expect(planning).toContain("resolve_plan_graph");
+    expect(workflowInstructions(state("running"), resolved("running"))).toContain(wikiGuidance);
+    expect(workflowInstructions(state("completed"), resolved("completed"))).not.toContain(
+      wikiGuidance,
+    );
+  });
   test("tells every planner what card agents and verifiers can do, and no other phase", () => {
     const planner = (phase: WorkflowPhase) => workflowInstructions(state(phase), resolved(phase));
     for (const prompt of [planner("planning"), planner("running")]) {

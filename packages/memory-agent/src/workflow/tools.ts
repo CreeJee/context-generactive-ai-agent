@@ -410,6 +410,11 @@ const goalAlignment = `Before the Goal is saved, make sure you and the user mean
 const goalAlignmentMessage =
   "the Goal in a sentence, each outcome, what you leave out, each assumption you made, the terms you saved, and the questions whose answers would change an outcome";
 
+/** How the planner weighs sources, extracts specs into the Goal Overlay and checks the Plan graph. */
+export const wikiGuidance = `Authority order when sources disagree: the user's confirmation in this Goal, then past decisions in the memory graph, then the Base wiki (domain pages, developer ADRs, glossary), then the code.
+Extract specs on demand: a domain change gets domain pages and glossary terms in the Goal Overlay (edit_wiki_overlay); a non-domain change gets one developer ADR page; code behavior you have not confirmed becomes a blocking question that asks the user's intent.
+Before you mark a Plan ready, check its card dependencies and sizes with resolve_plan_graph and fix what it reports.`;
+
 /**
  * The workflow's standing instructions. `standings` are the outcome ledger's statuses of a Goal
  * that runs as a kanban board; without them outcomes show no status.
@@ -480,6 +485,7 @@ When the user has answered, record the answer in the Goal with edit_goal: a conf
 Give the Plan ordered steps with stable unique ids, dependencies (dependsOn names only other step ids in this Plan, without cycles), acceptance criteria, risks, applicable rule ids and the Goal outcome ids each step serves. A non-blocking open question does not by itself require a draft Plan: save a ready Plan when its steps can proceed, and leave the unresolved decision for the step it actually affects. Never assume an answer to a blocking question or mark a Plan ready if the unresolved decision prevents safe execution of its next step. Never present investigation as implementation.
 When that run ends, the project's permission mode decides who approves the Plan: in ask the user reads the Plan and approves it, in auto and full the owner approves it. The approved Plan runs on its kanban board, where card agents execute the cards and a verifier judges each outcome. Do not ask for the approval in your message and do not say the board started; say that the Plan is ready. Each card agent reads the Goal's statement, constraints, non-goals and assumptions with its card, so keep them true for every card. Do not implement the cards, verify outcomes or record progress yourself.
 ${plannerPlanningWork}
+${wikiGuidance}
 ${cardCapabilities}
 
 ${goal}
@@ -491,6 +497,7 @@ ${plan}`;
         () => `${common}
 The current Plan runs on its kanban board: card agents execute the cards in separate worktrees and a verifier judges each Goal outcome; only those verdicts complete the Goal. You do not execute cards, verify them or record their progress yourself. Answer questions about the run from the board and the outcome statuses, without claiming work you did not see done. When the user changes the scope, design or acceptance criteria, revise the Plan with edit_plan, or with update_plan, which returns the workflow to planning so the revised version can be confirmed before it runs again. Close the Plan with close_plan when its remaining work is no longer needed.
 ${plannerOwnWork}
+${wikiGuidance}
 ${cardCapabilities}
 
 ${goal}
