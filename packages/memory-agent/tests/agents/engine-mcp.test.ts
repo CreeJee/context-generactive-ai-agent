@@ -124,6 +124,15 @@ const goalOrders = Schema.decodeUnknownEffect(
   }),
 );
 
+/** The listed Goals as items whose keys a test reads. */
+const listedItems = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    projects: Schema.Array(
+      Schema.Struct({ goals: Schema.Array(Schema.Record(Schema.String, Schema.Unknown)) }),
+    ),
+  }),
+);
+
 /** A tool's answer: whether it refused, and the JSON it answered. */
 const called = Effect.fnUntraced(function* (
   client: Client,
@@ -186,9 +195,12 @@ testAgent()("engine MCP endpoint", (it) => {
     Effect.gen(function* () {
       const { project } = yield* TestEnv;
       const sessionId = yield* freshSession;
+      const draftId = yield* freshSession;
       yield* current(
         Effect.gen(function* () {
           const workflows = yield* Workflows;
+          yield* workflows.move(draftId, "goal");
+          yield* workflows.updateGoal(draftId, goalInput);
           yield* workflows.move(sessionId, "goal");
           yield* workflows.updateGoal(sessionId, goalInput);
           yield* workflows.updatePlan(sessionId, {
@@ -259,6 +271,32 @@ testAgent()("engine MCP endpoint", (it) => {
           },
         ],
       });
+      const listedGoals = (yield* listedItems(listed.value)).projects.flatMap(({ goals }) => goals);
+      for (const item of listedGoals) {
+        expect(item).toHaveProperty("goalInstanceId");
+        expect(item).toHaveProperty("goalBranch");
+        expect(item).toHaveProperty("stageOnly");
+      }
+      expect(listedGoals).toContainEqual(
+        expect.objectContaining({
+          conversation: draftId,
+          goal: { statement: "Run cards", status: "active" },
+          plan: null,
+          order: null,
+          kanbanActive: false,
+          counts: {
+            backlog: 0,
+            ready: 0,
+            in_progress: 0,
+            verify: 0,
+            human_decision: 0,
+            done: 0,
+            blocked: 0,
+          },
+          awaitingApproval: [],
+          stageOnly: false,
+        }),
+      );
       expect(
         (yield* called(client, "list_goals", { folder: "/nowhere/registered" })).value,
       ).toEqual({ error: "project_not_found", folder: "/nowhere/registered" });

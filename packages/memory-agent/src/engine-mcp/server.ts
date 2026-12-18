@@ -62,7 +62,7 @@ type FactoryUses = GoalQuestions | KanbanBoardActions | KanbanOrchestrator | App
  */
 
 /** The app API calls the tools make: the board's, and the ones that list Goals. */
-export type EngineMcpApi = GoalBoardApi & Pick<AppApi, "version" | "sessionState">;
+export type EngineMcpApi = GoalBoardApi & Pick<AppApi, "version" | "sessionState" | "sessions">;
 
 const Folder = Schema.String.annotate({
   description:
@@ -406,28 +406,91 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     return yield* projectOfFolder(projects, yield* realFolder(folder));
   });
 
-  /** A project's open Plans, each with its conversation's Goal. */
+  /** A listed Goal's ids: its Goal instance, Goal branch and whether a ready Plan waits. */
+  const goalIdsOf = Effect.fn("EngineMcp.goalIdsOf")(function* (
+    project: ProjectSummary,
+    conversation: string,
+    kanbanActive: boolean,
+    state: RunSummary,
+  ) {
+    const owner = yield* goalOwnerOf(conversation);
+    const running = kanbanActive ? (yield* board.read(conversation)).running : null;
+    const goalInstanceId = running?.goalInstanceId ?? owner?.goalInstanceId ?? null;
+    const goalBranch =
+      goalInstanceId === null
+        ? null
+        : yield* goalBranchOf(project.root, goalInstanceId, running?.mode ?? null);
+    return { goalInstanceId, goalBranch, stageOnly: state.workflow.stageOnly ?? false };
+  });
+
+  const noCards = {
+    backlog: 0,
+    ready: 0,
+    in_progress: 0,
+    verify: 0,
+    human_decision: 0,
+    done: 0,
+    blocked: 0,
+  };
+
+  /** A project's open Plans, then its conversations with a draft Goal and no Plan yet. */
   const goalsOf = (project: ProjectSummary) =>
-    Effect.flatMap(api.projectBoards(project.id), (boards) =>
-      Effect.forEach(
+    Effect.gen(function* () {
+      const boards = yield* api.projectBoards(project.id);
+      const planned = yield* Effect.forEach(
         boards,
         (listed) =>
-          Effect.map(api.sessionState(listed.sessionId), (state) => ({
-            conversation: listed.sessionId,
-            title: listed.sessionTitle,
-            goal: goalOf(state),
-            plan: listed.plan,
-            order: listed.rank + 1,
-            kanbanActive: listed.kanbanActive,
-            counts: listed.counts,
-            awaitingApproval: listed.awaitingApproval.map(({ cardId, title }) => ({
-              card: cardId,
-              title,
+          Effect.flatMap(api.sessionState(listed.sessionId), (state) =>
+            Effect.map(goalIdsOf(project, listed.sessionId, listed.kanbanActive, state), (ids) => ({
+              conversation: listed.sessionId,
+              title: listed.sessionTitle,
+              goal: goalOf(state),
+              plan: listed.plan,
+              order: listed.rank + 1,
+              kanbanActive: listed.kanbanActive,
+              counts: listed.counts,
+              awaitingApproval: listed.awaitingApproval.map(({ cardId, title }) => ({
+                card: cardId,
+                title,
+              })),
+              ...ids,
             })),
-          })),
+          ),
         { concurrency: 4 },
-      ),
-    );
+      );
+      const sessions = (yield* api.sessions(project.id)).filter(
+        ({ id }) => !boards.some(({ sessionId }) => sessionId === id),
+      );
+      const drafts = yield* Effect.forEach(
+        sessions,
+        (session) =>
+          Effect.flatMap(api.sessionState(session.id), (state) => {
+            const goal = goalOf(state);
+            const draft =
+              goal !== null &&
+              goal.status !== "completed" &&
+              goal.status !== "failed" &&
+              state.workflow.plan === null;
+            return draft
+              ? Effect.map(goalIdsOf(project, session.id, false, state), (ids) => [
+                  {
+                    conversation: session.id,
+                    title: session.title ?? null,
+                    goal,
+                    plan: null,
+                    order: null,
+                    kanbanActive: false,
+                    counts: noCards,
+                    awaitingApproval: [],
+                    ...ids,
+                  },
+                ])
+              : Effect.succeed([]);
+          }),
+        { concurrency: 4 },
+      );
+      return [...planned, ...drafts.flat()];
+    });
 
   const listGoals = Effect.fn("EngineMcp.listGoals")(function* ({
     folder,
@@ -957,7 +1020,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
       "list_goals",
       {
         description:
-          "List the Goals of the engine project a folder belongs to: each conversation with an open Plan, its Goal statement and status, the Plan's status, its place in the project's Goal order (`order`, from 1: boards take free slots in this order), how many cards stand in each column (backlog, ready, in_progress, verify, human_decision, done, blocked), whether the board runs as kanban, and the cards waiting for approval. Without `folder`, every project. Pass a Goal's `conversation` to read_goal_board, change_goal_board and answer_goal_decision.",
+          "List the Goals of the engine project a folder belongs to: each conversation with an open Plan, its Goal statement and status, the Plan's status, its place in the project's Goal order (`order`, from 1: boards take free slots in this order), how many cards stand in each column (backlog, ready, in_progress, verify, human_decision, done, blocked), whether the board runs as kanban, and the cards waiting for approval. A conversation with a draft Goal (not completed or failed) and no Plan yet is listed too, with `plan` and `order` null, `kanbanActive` false, every count 0 and `awaitingApproval` empty. Every item names its `goalInstanceId` (null before one), `goalBranch` (`ctx/goal/<goalInstanceId>` when the board runs in worktree mode or the branch exists, else null) and `stageOnly` (a ready Plan waits for review). Without `folder`, every project. Pass a Goal's `conversation` to read_goal_board, change_goal_board and answer_goal_decision.",
         inputSchema: listGoalsSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
       },

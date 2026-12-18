@@ -11,7 +11,7 @@ The engine's MCP server `context-agent` gives ten tools. They hold no logic of t
 
 ## Tools
 
-1. `list_goals({ folder })` — pass your working folder (absolute path). Lists the project's open Plans: `conversation` id, Goal statement and status, Plan status, `order` (the Goal's place in the project's order, from 1), cards per column, whether the board runs as kanban (`kanbanActive`), cards waiting for approval.
+1. `list_goals({ folder })` — pass your working folder (absolute path). Lists the project's open Plans: `conversation` id, Goal statement and status, Plan status, `order` (the Goal's place in the project's order, from 1), cards per column, whether the board runs as kanban (`kanbanActive`), cards waiting for approval. A conversation with a draft Goal and no Plan yet is listed too, with `plan` and `order` null and zero counts. Each item also has `goalInstanceId`, `goalBranch` and `stageOnly`.
 2. `read_goal_board({ conversation })` — the Goal, its cards in order, its open decisions, and how a running board stands.
    - Each card: `number` (its place, from 1), `id`, `title`, `description`, `status` (backlog, ready, in_progress, verify, human_decision, done, blocked), `dependsOn`, `acceptanceCriteria`, optional `boundaries`, `risk`, `requiredEvidence`, `humanDecision`, `held`, `awaitingApproval`.
    - `running` (null unless the board runs as kanban): `loopStopped`, `paused`, `uncheckedOutcomes`, `targetBranch`, `otherGoals` (the project's other kanban Goals, each with `waitedFor`).
