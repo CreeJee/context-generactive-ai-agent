@@ -13,7 +13,11 @@ import {
 } from "../api/app-api/sessions.ts";
 import { PreReleaseBriefingView } from "../questions/briefing.ts";
 import { QuestionAnswer } from "../questions/contracts.ts";
-import { ImageSettingsCommand } from "../api/app-api/settings.ts";
+import {
+  ImageSettingsCommand,
+  KanbanSettings,
+  SkillRouterSettings,
+} from "../api/app-api/settings.ts";
 import { QueueEditRequest } from "../queue/queue-state.ts";
 import {
   HumanDecisionRequest,
@@ -24,7 +28,7 @@ import {
 } from "../kanban/contracts.ts";
 import { VerdictFailure } from "../kanban/failures.ts";
 import { type EditorMcpServer, EditorMcpServerView } from "../mcp/contracts.ts";
-import { SubscriptionAccountsView } from "../oauth/contracts.ts";
+import { SubscriptionAccountsView, SubscriptionQuotaReport } from "../oauth/contracts.ts";
 import { optionalProperty } from "../optional-property.ts";
 import { PermissionMode } from "../projects/contracts.ts";
 import { ProviderId, type SubscriptionAccountProvider } from "../providers/contracts.ts";
@@ -393,6 +397,43 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
     /** A subscription's accounts and where the login that adds one stands. */
     subscriptionAccounts: (provider: SubscriptionAccountProvider) =>
       request(SubscriptionAccountsView, `/api/accounts?provider=${provider}`),
+
+    /**
+     * Makes `accountId` the provider's selected account. `applyToRoles` true lets role slots pinned
+     * to another account of the provider follow it; left out, they keep their pins.
+     */
+    selectAccount: (
+      provider: SubscriptionAccountProvider,
+      accountId: string,
+      applyToRoles?: boolean,
+    ) =>
+      request(
+        SubscriptionAccountsView,
+        "/api/accounts",
+        post(JSON.stringify({ provider, intent: "select", accountId, applyToRoles })),
+      ),
+
+    /** Each account's quota as its provider reports it, or why it is unknown. */
+    accountQuota: (provider: SubscriptionAccountProvider) =>
+      request(SubscriptionQuotaReport, `/api/accounts/quota?provider=${provider}`),
+
+    /** The kanban settings, with the planner's, executor's and verifier's own models. */
+    kanbanSettings: request(KanbanSettings, "/api/settings/kanban"),
+
+    /** The skill router's own model; null runs it on the selected model. */
+    skillRouterSettings: request(SkillRouterSettings, "/api/settings/skill-router"),
+
+    /** The improvement scan's own model; null runs it on the selected model. */
+    improvementModelSettings: request(SkillRouterSettings, "/api/settings/improvement-model"),
+
+    /**
+     * The app's selected model when it runs on `provider`, else null. Refused while the provider
+     * is signed out, as its catalog is.
+     */
+    selectedModel: (provider: SubscriptionAccountProvider) =>
+      request(ModelCatalog, `/api/models?provider=${provider}`).pipe(
+        Effect.map(({ selected }) => selected),
+      ),
 
     /**
      * Starts a browser login that adds an account named `label`; while it waits, the answer's

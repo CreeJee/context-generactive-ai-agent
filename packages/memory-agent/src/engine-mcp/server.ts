@@ -34,7 +34,9 @@ import type { Graph } from "../memory/graph.ts";
 import type { Interpretations } from "../memory/interpretations.ts";
 import type { Nodes } from "../memory/nodes.ts";
 import { MemorySearch } from "../memory/search.ts";
+import { SubscriptionQuotaReport } from "../oauth/contracts.ts";
 import { optionalProperty } from "../optional-property.ts";
+import { type ModelSelection, SubscriptionAccountProvider } from "../providers/contracts.ts";
 import { projectOfFolder } from "../projects/folder-project.ts";
 import { preReleaseBriefing } from "../questions/briefing.ts";
 import type { StakeholderQuestion } from "../questions/contracts.ts";
@@ -65,7 +67,21 @@ type FactoryUses = GoalQuestions | KanbanBoardActions | KanbanOrchestrator | App
 
 /** The app API calls the tools make: the board's, and the ones that list Goals. */
 export type EngineMcpApi = GoalBoardApi &
-  Pick<AppApi, "version" | "sessionState" | "sessions" | "createSession" | "changeWorkflow">;
+  Pick<
+    AppApi,
+    | "version"
+    | "sessionState"
+    | "sessions"
+    | "createSession"
+    | "changeWorkflow"
+    | "subscriptionAccounts"
+    | "selectAccount"
+    | "accountQuota"
+    | "kanbanSettings"
+    | "skillRouterSettings"
+    | "improvementModelSettings"
+    | "selectedModel"
+  >;
 
 const Folder = Schema.String.annotate({
   description:
@@ -169,6 +185,22 @@ const ApproveOverlayInput = Schema.Struct({
       "approve locks the Goal's draft spec (Overlay draft to approved); reopen unlocks an approved one (back to draft).",
   }),
 });
+const AccountProvider = SubscriptionAccountProvider.annotate({
+  description: "The subscription provider: anthropic or openai.",
+});
+const ListAccountsInput = Schema.Struct({ provider: Schema.optionalKey(AccountProvider) });
+const SelectAccountInput = Schema.Struct({
+  provider: AccountProvider,
+  account: Schema.String.check(Schema.isMinLength(1)).annotate({
+    description: "The account's profile id, or its label (case aside) when one account has it.",
+  }),
+  applyToRoles: Schema.optionalKey(
+    Schema.Boolean.annotate({
+      description:
+        "Let role slots pinned to another account of the provider follow the selection; true when left out.",
+    }),
+  ),
+});
 const ReadEvidenceInput = Schema.Struct({ ...readEvidence.parameters.fields, folder: Folder });
 const TraceEvidenceInput = Schema.Struct({ ...traceEvidence.parameters.fields, folder: Folder });
 
@@ -184,6 +216,12 @@ const answerDecisionSchema = Schema.toStandardJSONSchemaV1(
   Schema.toStandardSchemaV1(AnswerDecisionInput),
 );
 const findMemorySchema = Schema.toStandardJSONSchemaV1(Schema.toStandardSchemaV1(FindMemoryInput));
+const listAccountsSchema = Schema.toStandardJSONSchemaV1(
+  Schema.toStandardSchemaV1(ListAccountsInput),
+);
+const selectAccountSchema = Schema.toStandardJSONSchemaV1(
+  Schema.toStandardSchemaV1(SelectAccountInput),
+);
 const readEvidenceSchema = Schema.toStandardJSONSchemaV1(
   Schema.toStandardSchemaV1(ReadEvidenceInput),
 );
@@ -213,6 +251,12 @@ Read the project's wiki (domain pages and rules, ADRs, glossary) with list_wiki,
 A Goal's stakeholder questions read with read_question_bundle (copy-paste text per role) and take an answer with answer_stakeholder_question; read_pre_release_briefing shows what the Goal changes before it merges, and approve_wiki_overlay locks or unlocks its spec.`;
 
 const jsonText = Schema.fromJsonString(Schema.Unknown);
+
+/** A role slot's own model, and whether it runs on the provider's selected account. */
+const roleSlot = (model: ModelSelection | null) => ({
+  model,
+  inheritsSelectedAccount: model?.account === undefined,
+});
 
 /** A tool's answer as JSON text; `isError` marks a refusal the caller can act on. */
 const answered = <A>(value: A, isError = false) =>
@@ -1132,6 +1176,84 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
   });
 
   /**
+   * Each subscription provider's accounts, quota and selected model, and every role slot's model.
+   * Only the app API's public answers are read: never a token or credential.
+   */
+  const providerAccounts = Effect.fn("EngineMcp.providerAccounts")(function* (
+    providers: ReadonlyArray<SubscriptionAccountProvider>,
+  ) {
+    const providerViews = yield* Effect.forEach(
+      providers,
+      (provider) =>
+        Effect.gen(function* () {
+          const [accounts, quota, selectedModel] = yield* Effect.all(
+            [
+              api.subscriptionAccounts(provider),
+              api
+                .accountQuota(provider)
+                .pipe(Effect.flatMap(Schema.encodeEffect(SubscriptionQuotaReport)), Effect.option),
+              api.selectedModel(provider).pipe(Effect.orElseSucceed(() => null)),
+            ],
+            { concurrency: "unbounded" },
+          );
+          return {
+            provider,
+            profiles: accounts.profiles.map(({ id, label, selected }) => ({ id, label, selected })),
+            ...Option.match(quota, {
+              onNone: () => ({ quotaUnavailable: true }),
+              onSome: (report) => ({ quota: report.accounts, quotaCheckedAt: report.checkedAt }),
+            }),
+            selectedModel,
+          };
+        }),
+      { concurrency: "unbounded" },
+    );
+    const [kanban, skillRouter, improvement] = yield* Effect.all(
+      [api.kanbanSettings, api.skillRouterSettings, api.improvementModelSettings],
+      { concurrency: "unbounded" },
+    );
+    return {
+      providers: providerViews,
+      roleSlots: {
+        planner: roleSlot(kanban.roleModels.planner),
+        executor: roleSlot(kanban.roleModels.executor),
+        verifier: roleSlot(kanban.roleModels.verifier),
+        skillRouter: roleSlot(skillRouter.model),
+        improvement: roleSlot(improvement.model),
+      },
+    };
+  });
+
+  const listProviderAccounts = Effect.fn("EngineMcp.listProviderAccounts")(function* ({
+    provider,
+  }: typeof ListAccountsInput.Type) {
+    return yield* answered(
+      yield* providerAccounts(
+        provider === undefined ? SubscriptionAccountProvider.literals : [provider],
+      ),
+    );
+  });
+
+  /** Selects an account named by its profile id, else by the one label equal to it, case aside. */
+  const selectProviderAccount = Effect.fn("EngineMcp.selectProviderAccount")(function* ({
+    provider,
+    account,
+    applyToRoles,
+  }: typeof SelectAccountInput.Type) {
+    const { profiles } = yield* api.subscriptionAccounts(provider);
+    const byLabel = profiles.filter(({ label }) => label.toLowerCase() === account.toLowerCase());
+    const chosen = profiles.find(({ id }) => id === account) ?? byLabel[0];
+    if (profiles.every(({ id }) => id !== account) && byLabel.length > 1)
+      return yield* refused({
+        error: "account_ambiguous",
+        accounts: byLabel.map(({ id, label }) => ({ id, label })),
+      });
+    if (chosen === undefined) return yield* refused({ error: "account_not_found", provider });
+    yield* api.selectAccount(provider, chosen.id, applyToRoles ?? true);
+    return yield* answered(yield* providerAccounts([provider]));
+  });
+
+  /**
    * Runs a tool in the app's services. The app's refusal (or an app that did not answer) is the
    * tool's answer with its code; a failure the tool did not expect is logged and answered without
    * its details.
@@ -1345,6 +1467,26 @@ Answer only what the user decided. Answers the decision, the card before and aft
         annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
       },
       (input) => run(approveWikiOverlay(input)),
+    );
+    server.registerTool(
+      "list_provider_accounts",
+      {
+        description:
+          "List the subscription accounts of each provider (anthropic, openai, or the `provider` given): `profiles` (id, label, selected), `quota` (each account's provider-reported windows, or why it is unknown) or `quotaUnavailable: true` when the quota could not be read, and `selectedModel` (the app's selected model when it runs on that provider, else null). `roleSlots` names the model of planner, executor, verifier, skillRouter and improvement (null runs on the selected model) and `inheritsSelectedAccount` (true when the slot names no account). Never a token or credential. Read-only.",
+        inputSchema: listAccountsSchema,
+        annotations: { readOnlyHint: true, openWorldHint: false },
+      },
+      (input) => run(listProviderAccounts(input)),
+    );
+    server.registerTool(
+      "select_provider_account",
+      {
+        description:
+          "Make an account the provider's selected one, as the user decides: `account` is its profile id, else its label (case aside). `applyToRoles` (true when left out) lets role slots pinned to another account of the provider follow it. Answers the accounts as list_provider_accounts does for that provider, or `{ error }`: account_ambiguous (several accounts have the label; with their ids), account_not_found, or the app's refusal code.",
+        inputSchema: selectAccountSchema,
+        annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+      },
+      (input) => run(selectProviderAccount(input)),
     );
     return server;
   };

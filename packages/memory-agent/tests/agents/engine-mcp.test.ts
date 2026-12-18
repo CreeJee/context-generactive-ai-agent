@@ -1,8 +1,14 @@
 import { type Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { Effect, FileSystem, Option, Ref, Schema } from "effect";
 import { expect } from "vite-plus/test";
-import { type AppApi, createAppApi, type WorkflowChange } from "../../src/acp/app-api.ts";
-import { makeEngineMcpHandler, stopCase } from "../../src/engine-mcp/server.ts";
+import {
+  type AppApi,
+  createAppApi,
+  requestFailure,
+  type WorkflowChange,
+} from "../../src/acp/app-api.ts";
+import { SubscriptionAccountsView } from "../../src/oauth/contracts.ts";
+import { type EngineMcpApi, makeEngineMcpHandler, stopCase } from "../../src/engine-mcp/server.ts";
 import { CardFailure, CardHoldReason, CardYieldReason } from "../../src/kanban/failures.ts";
 import type { JsonValue } from "../../src/json.ts";
 import { DecisionKind, DecisionOccasion, HumanDecisions } from "../../src/kanban/human-decision.ts";
@@ -49,6 +55,13 @@ const endpointWith = Effect.fnUntraced(function* (
   return { ...made, token };
 });
 const endpoint = endpointWith(Option.none());
+
+/** The endpoint over app API calls the test gives, the rest unused. */
+const fakeEndpoint = Effect.fnUntraced(function* (api: EngineMcpApi) {
+  const made = yield* current(makeEngineMcpHandler(api));
+  const token = (yield* (yield* FileSystem.FileSystem).readFileString(made.tokenFile)).trim();
+  return { ...made, token };
+});
 
 /** A request as a server receives it: the client's headers and the Host it dialled. */
 const received = (input: string | URL, init: RequestInit | undefined, host: string) => {
@@ -133,6 +146,8 @@ const listedItems = Schema.decodeUnknownEffect(
     ),
   }),
 );
+
+const decodeAccounts = Schema.decodeUnknownEffect(SubscriptionAccountsView);
 
 /** A tool's answer: whether it refused, and the JSON it answered. */
 const called = Effect.fnUntraced(function* (
@@ -244,6 +259,8 @@ testAgent()("engine MCP endpoint", (it) => {
         "answer_stakeholder_question",
         "read_pre_release_briefing",
         "approve_wiki_overlay",
+        "list_provider_accounts",
+        "select_provider_account",
       ]);
       expect(tools.find((tool) => tool.name === "wait_goal_board")?.annotations).toMatchObject({
         readOnlyHint: true,
@@ -1038,6 +1055,141 @@ testAgent()("engine MCP endpoint", (it) => {
         refused: true,
         value: { error: "goal_already_running", conversation: sessionId },
       });
+    }),
+  );
+
+  it.effect("list_provider_accounts and select_provider_account read and select accounts", () =>
+    Effect.gen(function* () {
+      const selects = yield* Ref.make<ReadonlyArray<JsonValue>>([]);
+      const selectedId = yield* Ref.make("a1");
+      const real = createAppApi("http://app.test", () => Promise.reject(new Error("unused")));
+      const profiles = (provider: "anthropic" | "openai") =>
+        Effect.flatMap(Ref.get(selectedId), (selected) =>
+          decodeAccounts({
+            type: "subscription",
+            profiles: (provider === "anthropic"
+              ? [
+                  { id: "a1", label: "Work" },
+                  { id: "a2", label: "Home" },
+                  { id: "a3", label: "home" },
+                  { id: "a4", label: "Personal" },
+                ]
+              : []
+            ).map((profile) => ({
+              ...profile,
+              provider,
+              selected: profile.id === selected,
+              createdAt: 1,
+            })),
+            login: { type: "idle" },
+          }).pipe(Effect.orDie),
+        );
+      const failure = Effect.fail(
+        requestFailure({
+          status: 503,
+          code: "quota_status_unavailable",
+          reason: "RequestRejected",
+        }),
+      );
+      const api: EngineMcpApi = {
+        ...real,
+        version: Effect.succeed({ release: "test" }),
+        subscriptionAccounts: profiles,
+        selectAccount: (provider, accountId, applyToRoles) =>
+          Ref.update(selects, (all) => [
+            ...all,
+            { provider, accountId, applyToRoles: applyToRoles ?? null },
+          ]).pipe(
+            Effect.andThen(Ref.set(selectedId, accountId)),
+            Effect.andThen(profiles(provider)),
+          ),
+        accountQuota: (provider) =>
+          provider === "anthropic"
+            ? failure
+            : Effect.succeed({ provider, checkedAt: "2026-12-18T00:00:00Z", accounts: [] }),
+        selectedModel: (provider) =>
+          Effect.succeed(
+            provider === "anthropic"
+              ? { provider, model: "claude", reasoningEffort: "high" }
+              : null,
+          ),
+        kanbanSettings: Effect.succeed({
+          configured: null,
+          effective: 2,
+          projectOrder: [],
+          roleModels: {
+            planner: null,
+            executor: {
+              provider: "anthropic",
+              account: "a2",
+              model: "claude",
+              reasoningEffort: "low",
+            },
+            verifier: null,
+          },
+        }),
+        skillRouterSettings: Effect.succeed({ model: null }),
+        improvementModelSettings: Effect.succeed({ model: null }),
+      };
+      const { handle, token } = yield* fakeEndpoint(api);
+      const client = yield* connected(handle, token);
+
+      const listed = yield* called(client, "list_provider_accounts", {});
+      expect(listed.refused).toBe(false);
+      expect(listed.value).toMatchObject({
+        providers: [
+          {
+            provider: "openai",
+            profiles: [],
+            quota: [],
+            selectedModel: null,
+          },
+          {
+            provider: "anthropic",
+            quotaUnavailable: true,
+            selectedModel: { model: "claude" },
+          },
+        ],
+        roleSlots: {
+          planner: { model: null, inheritsSelectedAccount: true },
+          executor: { model: { account: "a2" }, inheritsSelectedAccount: false },
+          skillRouter: { inheritsSelectedAccount: true },
+        },
+      });
+
+      const select = (account: string, more: { readonly applyToRoles?: boolean } = {}) =>
+        called(client, "select_provider_account", { provider: "anthropic", account, ...more });
+      expect((yield* select("a2")).value).toMatchObject({
+        providers: [
+          {
+            profiles: [
+              { id: "a1", label: "Work", selected: false },
+              { id: "a2", label: "Home", selected: true },
+              { id: "a3", label: "home", selected: false },
+              { id: "a4", label: "Personal", selected: false },
+            ],
+          },
+        ],
+      });
+      expect((yield* select("PERSONAL", { applyToRoles: false })).refused).toBe(false);
+      expect(yield* select("HOME")).toEqual({
+        refused: true,
+        value: {
+          error: "account_ambiguous",
+          accounts: [
+            { id: "a2", label: "Home" },
+            { id: "a3", label: "home" },
+          ],
+        },
+      });
+      expect(yield* select("nobody")).toEqual({
+        refused: true,
+        value: { error: "account_not_found", provider: "anthropic" },
+      });
+      expect(yield* Ref.get(selects)).toEqual([
+        { provider: "anthropic", accountId: "a2", applyToRoles: true },
+        { provider: "anthropic", accountId: "a4", applyToRoles: false },
+      ]);
     }),
   );
 });

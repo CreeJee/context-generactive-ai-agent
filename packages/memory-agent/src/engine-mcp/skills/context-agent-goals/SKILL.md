@@ -30,6 +30,8 @@ The engine's MCP server `context-agent` gives these tools. They hold no logic of
 9. `read_wiki_page({ folder, kind: "domain" | "adr", slug, conversation? })` — one domain page with its rules, or one ADR (its adrId as `slug`).
 10. `read_glossary({ folder, query?, conversation? })` — Korean domain terms with their English code terms and forbidden synonyms; `query` matches part of either term, case aside. Use the codeTerm when naming code.
     The wiki tools are read-only. Pass `conversation` to see that Goal's Overlay on top of Base (`fromOverlay` marks what it changed); without it you see Base.
+11. `list_provider_accounts({ provider? })` — each subscription provider's accounts (anthropic, openai, or the one given): `profiles` (`id`, `label`, `selected`), `quota` (provider-reported windows per account) or `quotaUnavailable: true`, `selectedModel` (the app's model when it runs on that provider, else null), and `roleSlots` (planner, executor, verifier, skillRouter, improvement: `model`, null runs on the selected model, and `inheritsSelectedAccount`, true when the slot names no account). Read-only; never a token or credential.
+12. `select_provider_account({ provider, account, applyToRoles? })` — select an account only when the user asks. `account` is its profile id, else its label (case aside). `applyToRoles` (default true) lets role slots pinned to another account of the provider follow it. Answers the new list for that provider, or `{ error }`: `account_ambiguous` (several accounts have the label; it lists their ids, so ask which one), `account_not_found`.
 
 ## How to work
 
