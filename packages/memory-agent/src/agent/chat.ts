@@ -3112,11 +3112,11 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
       ),
 
     /** Moves the durable workflow to a mode; `run` also records the user's Plan approval. */
-    moveWorkflow: (sessionId: string, move: WorkflowMove) =>
+    moveWorkflow: (sessionId: string, move: WorkflowMove, stageOnly?: boolean) =>
       Effect.gen(function* () {
         yield* sessions.get(sessionId);
         if (isTruthy(yield* liveRuns.get(sessionId))) return yield* runInProgress();
-        const state = yield* workflows.move(sessionId, move);
+        const state = yield* workflows.move(sessionId, move, stageOnly);
         yield* execution.stop(sessionId);
         yield* stopRetries(sessionId);
         // A board that cannot start shows why, as when the owner approves it, and is offered again from the board
@@ -3669,6 +3669,8 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           const workflow =
             !restarted &&
             ownerApproves &&
+            // A staged conversation waits at its ready Plan for the user's review.
+            !reconciled.stageOnly &&
             planReady(reconciled) &&
             answered !== undefined &&
             answered === (yield* workflows.goalInstanceId(sessionId))

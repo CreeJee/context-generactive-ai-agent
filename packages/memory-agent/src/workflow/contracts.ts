@@ -304,6 +304,11 @@ const workflowStateFields = {
   goal: Schema.NullOr(GoalArtifact),
   plan: Schema.NullOr(PlanArtifact),
   ledger: Schema.Array(LedgerEvent),
+  /**
+   * The conversation waits at a ready Plan for review even when the permission mode approves it
+   * (`/goal --stage`). Kept on `session_workflows.stage_only`, never in a revision; false when absent.
+   */
+  stageOnly: Schema.Boolean.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(false))),
 };
 
 /** The phase of a saved state; an older version saved a legacy one. */

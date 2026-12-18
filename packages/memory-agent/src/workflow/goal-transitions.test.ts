@@ -193,7 +193,7 @@ const stateFor = (standing: Standing): WorkflowState => {
           updatedAt: "now",
           status: standing.plan.status,
         };
-  return { phase: standing.phase, goal, plan, ledger: [] };
+  return { phase: standing.phase, goal, plan, ledger: [], stageOnly: false };
 };
 
 /** The reviewed list of transitions, grouped by state and event. Lists keep the formatter out. */

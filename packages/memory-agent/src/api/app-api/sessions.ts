@@ -210,7 +210,8 @@ export const SessionChange = JsonTaggedUnion({
   Delete: { idempotencyKey: Schema.String },
   /** Names the conversation; `null` puts the automatic title back. */
   Rename: { title: Schema.NullOr(Schema.NonEmptyString) },
-  Move: { move: WorkflowMove },
+  /** `stageOnly` with `goal` stops at a ready Plan for review; absent keeps the current value. */
+  Move: { move: WorkflowMove, stageOnly: Schema.optionalKey(Schema.Boolean) },
   Control: { workflowAction: WorkflowAction },
 });
 export type SessionChange = typeof SessionChange.Type;

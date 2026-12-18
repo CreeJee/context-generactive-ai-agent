@@ -11,6 +11,7 @@ const state = (phase: WorkflowPhase): WorkflowState => ({
   goal: null,
   plan: null,
   ledger: [],
+  stageOnly: false,
 });
 
 const resolved = (phase: WorkflowPhase) => ({

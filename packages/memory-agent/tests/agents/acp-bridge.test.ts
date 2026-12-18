@@ -1538,6 +1538,23 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
         (yield* (yield* Nodes).session(opened.sessionId)).map((node) => [node.kind, node.text]),
       ).toContainEqual(["user", "hello from the goal"]);
 
+      // `/goal --stage` stops the Goal at a ready Plan; a leading space still names a command.
+      const stageOnly = Effect.map(
+        current(Effect.flatMap(AgentChat, (chat) => chat.status(opened.sessionId))),
+        (state) => state.workflow.stageOnly,
+      );
+      yield* prompt(opened.sessionId, "  /chat");
+      expect(yield* phase).toBe("chat");
+      yield* prompt(opened.sessionId, "/goal --stage");
+      expect([yield* phase, yield* stageOnly]).toEqual(["planning", true]);
+      yield* prompt(opened.sessionId, "/chat");
+      expect(yield* stageOnly).toBe(false);
+      yield* prompt(opened.sessionId, "/goal --stage staged goal text");
+      expect([yield* phase, yield* stageOnly]).toEqual(["planning", true]);
+      expect(
+        (yield* (yield* Nodes).session(opened.sessionId)).map((node) => [node.kind, node.text]),
+      ).toContainEqual(["user", "staged goal text"]);
+
       // A refused command says why and reaches no model.
       yield* prompt(opened.sessionId, "/execute");
       expect(text()).toContain("요청이 거절됐습니다");

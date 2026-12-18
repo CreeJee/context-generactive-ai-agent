@@ -817,6 +817,12 @@ const commandOf = (text: string) =>
     })),
   );
 
+/** The rest of a `/goal --stage` argument; none when the argument does not start with the flag. */
+const stagedText = (argument: string) =>
+  Option.map(Option.fromNullishOr(/^--stage(?:\s+([\s\S]*))?$/.exec(argument)), (found) =>
+    (found[1] ?? "").trim(),
+  );
+
 /** What a command comes to: words for the editor, or a message the model answers. */
 type CommandOutcome =
   | { readonly _tag: "Said"; readonly text: string }
@@ -1925,6 +1931,28 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
     } satisfies Record<string, Effect.Effect<CommandOutcome, AppRequestFailed>>;
     const isGoalWord = (word: string): word is keyof typeof goalWords =>
       Object.hasOwn(goalWords, word);
+    /** `/goal <what to achieve>`: a conversation already on a Goal keeps its phase. */
+    const sendGoal = (message: string) =>
+      Effect.gen(function* () {
+        // A conversation already on a Goal keeps its phase; the model edits that Goal.
+        const { workflow } = yield* api.sessionState(sessionId);
+        if (workflow.phase === "chat")
+          yield* api.changeWorkflow(sessionId, { _tag: "Move", move: "goal" });
+        return { _tag: "Sent", message } satisfies CommandOutcome;
+      });
+    /**
+     * `/goal --stage [text]`: the Goal stops at a ready Plan for review. In chat or planning it
+     * moves to the Goal with stageOnly; then the text, if any, goes to the model.
+     */
+    const staged = (text: string) =>
+      Effect.gen(function* () {
+        const { workflow } = yield* api.sessionState(sessionId);
+        if (workflow.phase === "chat" || workflow.phase === "planning")
+          yield* api.changeWorkflow(sessionId, { _tag: "Move", move: "goal", stageOnly: true });
+        return text === ""
+          ? said(i18n._(msg`Goal 모드로 바꿨습니다. 이루려는 것을 적어 주십시오.`))
+          : ({ _tag: "Sent", message: text } satisfies CommandOutcome);
+      });
     const commands: Readonly<
       Record<
         CommandName,
@@ -1934,12 +1962,9 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
       goal: (argument) =>
         isGoalWord(argument)
           ? goalWords[argument]
-          : Effect.gen(function* () {
-              // A conversation already on a Goal keeps its phase; the model edits that Goal.
-              const { workflow } = yield* api.sessionState(sessionId);
-              if (workflow.phase === "chat")
-                yield* api.changeWorkflow(sessionId, { _tag: "Move", move: "goal" });
-              return { _tag: "Sent", message: argument } satisfies CommandOutcome;
+          : Option.match(stagedText(argument), {
+              onSome: (text) => staged(text),
+              onNone: () => sendGoal(argument),
             }),
       execute: () =>
         change({ _tag: "Move", move: "run" }, msg`Plan을 승인했습니다. 보드가 card를 시작합니다.`),

@@ -9,7 +9,7 @@
 ## Interface
 
 - `Workflows` — 세션 범위의 버전 있는 Goal/Plan 산출물과 실행 ledger 서비스(`layer`, `layerWithOptions({ allowNewGoal })`)
-- `WorkflowState` / `GoalArtifact` / `PlanArtifact` / `PlanStep` / `WorkflowPhase` / `WorkflowMove` / `WorkflowAction` / `VerificationStatus` — 워크플로 상태 스키마(phase: chat|planning|running|completed). 예전 버전이 저장한 phase(goal·plan·shaping은 planning, execute·verify는 running)도 읽는다.
+- `WorkflowState` / `GoalArtifact` / `PlanArtifact` / `PlanStep` / `WorkflowPhase` / `WorkflowMove` / `WorkflowAction` / `VerificationStatus` — 워크플로 상태 스키마(phase: chat|planning|running|completed). 예전 버전이 저장한 phase(goal·plan·shaping은 planning, execute·verify는 running)도 읽는다. `stageOnly`(기본 false)는 revision이 아니라 `session_workflows.stage_only`에 두고, planning을 떠나는 저장(Move run·chat, 중지, 완료)이 지운다. `move(sessionId, "goal", stageOnly?)`는 주어지면 저장하고 없으면 유지한다. true면 auto/full 권한 모드에서도 준비된 Plan을 자동 승인하지 않는다.
 - `RulePhase` / `rulePhases` — 규칙 파일이 쓰는 어휘(goal|plan|execute|verify)와, phase마다 대화가 읽는 규칙(`rules.ts`)
 - `UpdateGoal` / `StartNewGoal` / `UpdatePlan` / `UpdateWorkflowProgress` — 모델 도구 입력 스키마
 - `GoalOutcome` / `OutcomeId` — Goal outcome은 `{ id, text }`다. 뜻이 같으면 id를 유지하고 뜻이 바뀌면 새 id를 쓴다. 한 Goal 안에서 id는 한 번만 쓴다. id 없이 문자열로 저장된 옛 outcome은 순서대로 `O1`, `O2`…로 읽는다

@@ -267,6 +267,7 @@ const emptyState = (): WorkflowState => ({
   goal: null,
   plan: null,
   ledger: [],
+  stageOnly: false,
 });
 
 // A saved Plan's steps may still hold the statuses written before cards.
@@ -279,6 +280,7 @@ const PersistedWorkflowState = Schema.Struct({
   goal: Schema.NullOr(GoalArtifact),
   plan: Schema.NullOr(PersistedPlanArtifact),
   ledger: Schema.Array(LedgerEvent),
+  stageOnly: Schema.Boolean.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(false))),
 });
 const persistedPlan = (plan: typeof PersistedPlanArtifact.Type | null): WorkflowState["plan"] =>
   plan === null ? null : { ...plan, steps: cardStatuses(plan.steps) };
@@ -289,6 +291,7 @@ export const decodeWorkflowState = (json: string) =>
       goal: stored.goal,
       plan: persistedPlan(stored.plan),
       ledger: stored.ledger,
+      stageOnly: stored.stageOnly,
     })),
   );
 const decodePersistedPlan = Schema.decodeEffect(Schema.fromJsonString(PersistedPlanArtifact));
@@ -389,7 +392,9 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
       Request: Schema.String,
       Result: Schema.Struct({ state_json: Schema.String }),
       execute: (sessionId) =>
-        sql`SELECT ${stateJson} AS state_json FROM ${currentStates} WHERE w.session_id = ${sessionId}`,
+        sql`SELECT json_set(${stateJson}, '$.stageOnly',
+            json(CASE WHEN w.stage_only = 1 THEN 'true' ELSE 'false' END)) AS state_json
+          FROM ${currentStates} WHERE w.session_id = ${sessionId}`,
     });
     const lastLedgerEvent = SqlSchema.findOneOption({
       Request: Schema.String,
@@ -551,10 +556,12 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
           (SELECT goal_instance_id FROM workflow_goal_identities WHERE session_id = ${sessionId}),
           ${authorJson})`;
       // The revision just inserted on this connection.
-      yield* sql`INSERT INTO session_workflows (session_id, revision_id, updated_at)
-        VALUES (${sessionId}, last_insert_rowid(), ${now})
+      // stageOnly lives only on the session row and only while the Goal is being planned.
+      const stageOnly = state.phase === "planning" && state.stageOnly ? 1 : 0;
+      yield* sql`INSERT INTO session_workflows (session_id, revision_id, updated_at, stage_only)
+        VALUES (${sessionId}, last_insert_rowid(), ${now}, ${stageOnly})
         ON CONFLICT(session_id) DO UPDATE SET revision_id = excluded.revision_id,
-          updated_at = excluded.updated_at`;
+          updated_at = excluded.updated_at, stage_only = excluded.stage_only`;
       yield* Option.match(change, {
         onNone: () => Effect.void,
         onSome: (json) => sql`INSERT INTO workflow_board_changes
@@ -777,6 +784,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
           updatedAt: now,
         },
         plan: null,
+        stageOnly: current.stageOnly,
         ledger: [
           ...current.ledger,
           event(
@@ -1037,8 +1045,11 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
         Effect.map((repaired) => repaired.flat()),
       ),
 
-      /** Works in plain chat or shapes the Goal as the user chose, or runs the approved Plan (`run`). */
-      move: (sessionId: string, move: WorkflowMove) =>
+      /**
+       * Works in plain chat or shapes the Goal as the user chose, or runs the approved Plan (`run`).
+       * `stageOnly` given with `goal` sets the review stop; absent keeps it; `run` and `chat` clear it.
+       */
+      move: (sessionId: string, move: WorkflowMove, stageOnly?: boolean) =>
         transacted(
           Effect.gen(function* () {
             const current = yield* get(sessionId);
@@ -1054,6 +1065,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
             if (move === "run") yield* approveGoalOverlay(sessionId);
             return yield* save(sessionId, {
               ...next,
+              stageOnly: move === "goal" && (stageOnly ?? current.stageOnly),
               ledger: [
                 ...next.ledger,
                 event(current, "phase_changed", `${current.phase} -> ${next.phase}`, now),
@@ -1093,6 +1105,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
             const next = withStanding(current, outcome.standing, now);
             return yield* save(sessionId, {
               ...next,
+              stageOnly: action === "stop" ? false : next.stageOnly,
               ledger: [...next.ledger, event(current, kind, detail, now)],
             });
           }),

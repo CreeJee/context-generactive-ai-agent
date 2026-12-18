@@ -1429,6 +1429,14 @@ export const specRejectionsMigration = `
  */
 export const cardCommitShaMigration = `ALTER TABLE kanban_cards ADD COLUMN commit_sha TEXT;`;
 
+/**
+ * A conversation's stageOnly review stop (decisions.md 2026-12-18): a mutable flag on the
+ * session's current-state row, never on the immutable revisions. Existing rows read 0 (false), so
+ * no backfill; rolling back drops the column.
+ */
+export const sessionStageOnlyMigration = `ALTER TABLE session_workflows
+  ADD COLUMN stage_only INTEGER NOT NULL DEFAULT 0;`;
+
 export const goalQuestionsMigration = `
   -- A Goal's stakeholder questions and agent assumptions (decisions.md, LLM-Wiki factory step 5).
   -- New tables only, so rolling back is dropping them; no rows exist before it, so no backfill.
@@ -3809,6 +3817,7 @@ export const migrations: readonly string[] = [
   specRejectionsMigration,
   goalQuestionsMigration,
   cardCommitShaMigration,
+  sessionStageOnlyMigration,
 ];
 
 /** One of the two startup migrations that may rebuild a referenced table with FK checks suspended;

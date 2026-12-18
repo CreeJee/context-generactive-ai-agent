@@ -201,7 +201,12 @@ const BoardChangeAnswer = Schema.Struct({ _tag: Schema.Literals(["Applied", "Req
 );
 /** A change of a conversation's mode (`Move`) or of its Goal's run (`Control`). */
 export type WorkflowChange =
-  | { readonly _tag: "Move"; readonly move: "chat" | "goal" | "run" }
+  | {
+      readonly _tag: "Move";
+      readonly move: "chat" | "goal" | "run";
+      /** With `goal`: stop at a ready Plan for review; absent keeps the current value. */
+      readonly stageOnly?: boolean;
+    }
   | { readonly _tag: "Control"; readonly workflowAction: "pause" | "resume" | "stop" };
 const ErrorBody = Schema.Struct({
   error: Schema.String,

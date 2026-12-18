@@ -7455,3 +7455,11 @@
 - **QuestionReconciling hold**: reconciling 응답은 영향받는 카드에 `CardHoldReason.QuestionReconciling { questionIds }`를 건다. in_progress/verify는 실행을 멈추고 blocked로 가며 generation·failureStreak는 그대로다. backlog/ready는 열을 유지하되 orchestrator의 assignable이 이 hold를 가진 카드를 뺀다. done 카드는 역전이하지 않는다(계획자는 새 카드를 더한다). 열린 병합 리뷰는 닫고, 계획자를 `question_answered`로 깨운다. `mark_reconciled`는 다중 `reconciling` 질문 중 일부만 완료되면 남은 질문 ID로 `QuestionReconciling` hold를 유지하고, 어떤 카드를 잡던 질문들이 모두 완료되면(`reconciledCardIds`에 생략된 카드 포함) hold를 풀고 blocked 카드를 failureStreak 증가 없이 ready(의존 미완이면 backlog)로 되돌린다. Goal 검증(`Verifying`) 도중 reconciling 응답이 들어오면 검증 종료 시 `verifiedHead`와 `merge`를 모두 `null`로 초기화하며, reconciling 질문이 남은 Goal은 Verifying·PreReleaseReview·Merged로 가지 않는다.
 - **Checkpoint ②**: Goal 검증이 통과한 뒤 `hasFactoryBriefing`(draft 또는 approved Overlay, 이해관계자 질문, 에이전트 가정 중 하나)이 참이면 Goal 단위(`@goal`) `PreReleaseReview` HumanDecision을 묻고, 아니면 기존 병합 경로(비보호 자동 병합, 보호 브랜치 ProtectedBranchMerge)를 그대로 탄다. 선택지는 merge·create_pr·manual_merge·rework이고, 보호 브랜치에서는 PreReleaseReview가 ProtectedBranchMerge를 대신해 create_pr·manual_merge가 같은 경로(createPullRequest, ManualMerge)를 탄다. occasion 키는 head를 담아 rework 뒤 새 head에서 새 요청을 만든다.
 - **배포 전 브리핑 3요소와 canRelease**: `PreReleaseBriefingView`는 wikiDiff(Overlay 대 Base의 도메인 페이지·규칙, ADR, 단어사전과 한국어 markdown 요약), questions(implementedDefaults, answered, reconcilingCount), assumptions다. 코드 diff는 싣지 않는다. `canRelease = overlayStatus !== "draft" && reconcilingCount === 0`.
+
+## stageOnly는 session_workflows의 열에 둔다 (2026-12-18)
+
+Goal 7에서 대화가 준비된 Plan(plan.status ready)에서 검토를 기다리게 하는 `stageOnly` 플래그를 더했다.
+
+- **저장 위치**: `session_workflows.stage_only INTEGER NOT NULL DEFAULT 0`(마이그레이션 `sessionStageOnlyMigration`, 배열 끝에 추가). 세션 키의 고칠 수 있는 행이라 고치지 않는 `workflow_state_revisions`에는 넣지 않는다. 기존 행은 0(false)으로 읽혀 backfill이 없고, 되돌리기는 열을 지우는 것이다. 예전 revision을 디코드하면 stageOnly는 false다.
+- **읽기와 쓰기**: `Workflows.get`이 `w.stage_only`를 `WorkflowState.stageOnly`로 얹고, `save`는 phase가 planning일 때만 그 값을 쓰고 그 밖에는 0을 쓴다. 그래서 Move run·Move chat·Goal 중지(stop)·완료처럼 planning을 떠나는 모든 저장이 지운다. Move goal은 `stageOnly`가 주어지면 그 값으로, 없으면 지금 값을 유지한다.
+- **효과**: auto/full 권한 모드에서도 stageOnly인 대화의 준비된 Plan은 소유자가 자동 승인하지 않는다(`chat.ts`). 사용자가 Move run(`/execute`, 페이지 승인)으로 시작한다. ACP에서는 `/goal --stage [글]`로 켠다.

@@ -328,6 +328,44 @@ testAgent({ testProvider: { responder } })("approved Plan execution", (it) => {
     }),
   );
 
+  it.effect("a stageOnly Goal keeps its ready Plan for review even when the owner approves", () =>
+    Effect.gen(function* () {
+      const env = yield* TestEnv;
+      yield* ownerApproves;
+      const session = yield* planned([{ text: "The Plan is ready." }]);
+      const state = env.use(Effect.flatMap(Workflows, (workflows) => workflows.get(session.id)));
+      yield* env.use(
+        Effect.flatMap(Workflows, (workflows) => workflows.move(session.id, "goal", true)),
+      );
+      // A Move goal without stageOnly keeps it.
+      yield* env.use(Effect.flatMap(Workflows, (workflows) => workflows.move(session.id, "goal")));
+      expect((yield* state).stageOnly).toBe(true);
+      yield* runTurn(session.id, `${session.id}-turn`, "Yes, go on");
+      yield* afterFollowup;
+      const waiting = yield* state;
+      expect([waiting.phase, waiting.plan?.status]).toEqual(["planning", "ready"]);
+      expect(yield* session.board).toBe(false);
+      // Move run starts the board and clears the flag.
+      yield* env.use(Effect.flatMap(AgentChat, (chat) => chat.moveWorkflow(session.id, "run")));
+      yield* waitForBoard(session.board);
+      expect((yield* state).stageOnly).toBe(false);
+    }),
+  );
+
+  it.effect("Move chat clears stageOnly", () =>
+    Effect.gen(function* () {
+      const env = yield* TestEnv;
+      const session = yield* planned([]);
+      const move = (to: "goal" | "chat", stageOnly?: boolean) =>
+        env.use(
+          Effect.flatMap(Workflows, (workflows) => workflows.move(session.id, to, stageOnly)),
+        );
+      expect((yield* move("goal", true)).stageOnly).toBe(true);
+      expect((yield* move("chat")).stageOnly).toBe(false);
+      expect((yield* move("goal")).stageOnly).toBe(false);
+    }),
+  );
+
   it.effect("in ask a ready Plan waits for the user's approval", () =>
     Effect.gen(function* () {
       const env = yield* TestEnv;

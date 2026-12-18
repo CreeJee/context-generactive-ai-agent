@@ -75,7 +75,7 @@ const ApprovalRequest = Schema.Struct({ approved: Schema.Boolean });
 const SessionChangeRequest = JsonTaggedUnion({
   Rename: { title: Schema.NullOr(Schema.NonEmptyString) },
   Archive: { archived: Schema.Boolean },
-  Move: { move: WorkflowMove },
+  Move: { move: WorkflowMove, stageOnly: Schema.optionalKey(Schema.Boolean) },
   Control: { workflowAction: WorkflowAction },
 });
 
@@ -354,10 +354,10 @@ const route = Effect.fnUntraced(function* (
               listed,
               Effect.flatMap((changed) => jsonAt("POST /api/sessions/:session", changed)),
             ),
-          Move: ({ move }) =>
+          Move: ({ move, stageOnly }) =>
             answeredAt(
               "POST /api/sessions/:session",
-              chat.moveWorkflow(sessionId!, move).pipe(workflowChanged),
+              chat.moveWorkflow(sessionId!, move, stageOnly).pipe(workflowChanged),
             ),
           Control: ({ workflowAction }) =>
             answeredAt(

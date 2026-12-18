@@ -423,9 +423,9 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
               sessions
                 .rename(session, title)
                 .pipe(Effect.tap(() => events.publishProject(projectId, "sessions"))),
-            Move: ({ move }) =>
+            Move: ({ move, stageOnly }) =>
               chat
-                .moveWorkflow(session, move)
+                .moveWorkflow(session, move, stageOnly)
                 .pipe(Effect.tap(() => events.publishSession(session, "run-state"))),
             Control: ({ workflowAction }) =>
               chat
