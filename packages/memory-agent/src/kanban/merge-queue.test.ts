@@ -41,7 +41,8 @@ import { KanbanOrchestrator } from "./orchestrator.ts";
 import { Projects } from "../projects/projects.ts";
 import { Wiki } from "../wiki/wiki.ts";
 import { VerdictFailure } from "./failures.ts";
-import { followMergeInWiki } from "./merge-queue.ts";
+import { followMergeInWiki, GoalMerges } from "./merge-queue.ts";
+import { CardAttempts } from "./card-attempts.ts";
 
 const finished: CardAgentOutcome = CardAgentOutcome.Finished({ report: "done" });
 const passed: CardVerdict = CardVerdict.Passed({ evidence: ["checked"] });
@@ -802,6 +803,153 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             expect(yield* rejections).toBe(0);
           }),
         );
+      }),
+    gitTimeout,
+  );
+
+  it.effect(
+    "checks the same Goal head again once the spec is locked again after update_wiki",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* kanbanFixture;
+        const write = yield* writer;
+        const headOf = yield* headReader;
+        const specRejected = CardVerdict.Failed({
+          failure: VerdictFailure.cases.Rejected.make({
+            note: "orders placed twice",
+            specCheck: {
+              check: "behavioral_spec",
+              specSummary: "orders are placed once",
+              extractedSignature: "",
+              rejectionReason: "orders placed twice",
+            },
+          }),
+        });
+        const verdicts = yield* Ref.make<ReadonlyArray<CardVerdict>>([
+          specRejected,
+          specRejected,
+          specRejected,
+          CardVerdict.Failed({ failure: VerdictFailure.cases.Rejected.make({ note: "no" }) }),
+        ]);
+        const heads = yield* Ref.make<ReadonlyArray<string>>([]);
+        const run = yield* openKanbanOwner(fixture, yield* Effect.scope, {
+          agent: (agent) => Effect.as(write(agent, "a1.txt", "a1\n"), finished),
+          verifyGoal: (input) =>
+            Effect.gen(function* () {
+              const head = yield* headOf(input.checkout.toolRoot);
+              yield* Ref.update(heads, (list) => [...list, head]);
+              return yield* Ref.modify(verdicts, ([next, ...rest]) => [next ?? passed, rest]);
+            }),
+        });
+        yield* run(
+          Effect.gen(function* () {
+            const schedules = yield* GoalSchedules;
+            const decisions = yield* HumanDecisions;
+            const orchestrator = yield* KanbanOrchestrator;
+            const merges = yield* GoalMerges;
+            const board = yield* executingPlan(fixture, [card("a1")]);
+            const goal = board.goalInstanceId;
+            yield* schedules.setProtectedBranches(board.projectId, []);
+            yield* openOverlay(board.projectId, goal);
+            yield* approveOverlay(board.projectId, goal);
+            const checked = (count: number) =>
+              eventually(
+                Effect.all([Ref.get(heads), mergeOf(goal)]),
+                ([seen, state]) =>
+                  seen.length >= count && state !== null && !mergeIs("Verifying")(state),
+              );
+            yield* orchestrator.start(board.sessionId);
+            yield* checked(1);
+            // The 2nd spec check rejection in a row asks a person, who updates the wiki.
+            yield* schedules.setMerge(goal, null);
+            yield* orchestrator.poke(goal);
+            const [request] = yield* eventually(decisions.pending(board.sessionId), (pending) =>
+              pending.some((found) => DecisionKind.guards.SpecCheckRejected(found.kind)),
+            );
+            if (request === undefined) return;
+            yield* decisions.answer({
+              ...request,
+              answer: DecisionAnswer.cases.SpecCheckRejected.make({ choice: "update_wiki" }),
+            });
+            yield* orchestrator.poke(goal);
+            yield* eventually(mergeOf(goal), mergeIs("VerifyFailed"));
+            const kanbanGoal = yield* (yield* CardAttempts).goal(goal);
+            if (Option.isNone(kanbanGoal)) return;
+            // recheck locks the draft spec again and checks the same head.
+            expect(yield* orchestrator.recheck(kanbanGoal.value, () => false)).toMatchObject({
+              rechecked: 1,
+            });
+            yield* checked(3);
+            // A spec check rejection under a locked spec is checked again at the same head too.
+            yield* orchestrator.recheck(kanbanGoal.value, () => false);
+            yield* checked(4);
+            // approve (edit_wiki_overlay) asks the merge queue to check again.
+            yield* merges.reverify(goal);
+            yield* eventually(mergeOf(goal), mergeIs("Merged"));
+            const seen = yield* Ref.get(heads);
+            expect(seen.length).toBe(5);
+            expect(Arr.dedupe(seen).length).toBe(1);
+          }),
+        );
+      }),
+    gitTimeout,
+  );
+
+  it.effect(
+    "never merges a Goal whose draft spec cannot be locked again",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* kanbanFixture;
+        const write = yield* writer;
+        const calls = yield* Ref.make(0);
+        const started = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const run = yield* openKanbanOwner(fixture, yield* Effect.scope, {
+          agent: (agent) =>
+            Effect.gen(function* () {
+              yield* Deferred.succeed(started, undefined);
+              yield* Deferred.await(release);
+              yield* write(agent, "a1.txt", "a1\n");
+              return finished;
+            }),
+          verifyGoal: () =>
+            Effect.as(
+              Ref.update(calls, (n) => n + 1),
+              passed,
+            ),
+        });
+        const before = yield* git(fixture.project, "rev-parse", "main");
+        yield* run(
+          Effect.gen(function* () {
+            const schedules = yield* GoalSchedules;
+            const board = yield* executingPlan(fixture, [card("a1")]);
+            const goal = board.goalInstanceId;
+            yield* schedules.setProtectedBranches(board.projectId, []);
+            yield* openOverlay(board.projectId, goal);
+            yield* approveOverlay(board.projectId, goal);
+            yield* (yield* KanbanOrchestrator).start(board.sessionId);
+            yield* Deferred.await(started);
+            // The spec is reopened and left with no page, rule or ADR, so it cannot be locked.
+            yield* Effect.scoped(
+              Effect.flatMap(ownWiki, (wiki) =>
+                Effect.andThen(
+                  wiki.reopenOverlay(goal),
+                  wiki.deleteDomainPage(board.projectId, goal, "order"),
+                ),
+              ),
+            );
+            yield* Deferred.succeed(release, undefined);
+            const state = yield* eventually(mergeOf(goal), mergeIs("VerifyFailed"));
+            expect(
+              GoalMergeState.guards.VerifyFailed(state) &&
+                VerdictFailure.guards.Rejected(state.verdict) &&
+                state.verdict.specCheck === undefined,
+            ).toBe(true);
+            expect(yield* schedules.specRejections(goal)).toBe(0);
+            expect(yield* Ref.get(calls)).toBe(0);
+          }),
+        );
+        expect(yield* git(fixture.project, "rev-parse", "main")).toBe(before);
       }),
     gitTimeout,
   );

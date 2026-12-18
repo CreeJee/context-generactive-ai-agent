@@ -13,6 +13,7 @@ import {
   type WikiConflict,
 } from "../wiki/contracts.ts";
 import { domainLayerImpurity, Wiki } from "../wiki/wiki.ts";
+import { GoalMerges } from "../kanban/merge-queue.ts";
 import { Workflows } from "./workflow.ts";
 
 /**
@@ -101,6 +102,7 @@ const WikiEdit = Schema.Union([
   remove("domain_rule", { slug: Schema.String, ruleId: Schema.String }),
   remove("adr", { adrId: Schema.String }),
   remove("glossary_term", { domainTerm: Schema.String }),
+  Schema.Struct({ action: Schema.Literal("approve") }),
 ]);
 export const EditWikiOverlayInput = Schema.Struct({ edit: WikiEdit });
 export type EditWikiOverlayInput = typeof EditWikiOverlayInput.Type;
@@ -120,7 +122,8 @@ export const readWiki = {
 
 export const editWikiOverlay = {
   name: "edit_wiki_overlay",
-  description: `Put or delete one wiki entry in this Goal's draft Overlay. Send it as edit: in edit, action is put or delete; kind is domain_page, domain_rule, adr or glossary_term. A put sends page, rule, adr or term; a delete sends the entry's key (slug, slug+ruleId, adrId or domainTerm). Refusals answer an error code:
+  description: `Put or delete one wiki entry in this Goal's draft Overlay, or lock it again. Send it as edit: in edit, action is put, delete or approve; kind is domain_page, domain_rule, adr or glossary_term. A put sends page, rule, adr or term; a delete sends the entry's key (slug, slug+ruleId, adrId or domainTerm). approve (no kind) locks the draft spec again after it was reopened, and the Goal branch's failed check runs again at the same head. Refusals answer an error code:
+- spec_empty: approve found no domain page, rule or ADR in the Overlay.
 - overlay_locked: the spec is approved while the board runs; it reopens when the workflow returns to planning.
 - domain_impure: a domain page title/summary or rule body names a repository path or code file extension; keep the domain layer in domain words.
 - unverified_memory_node: provenance source memory needs a nodeId of a memory node in this project.
@@ -223,6 +226,31 @@ export const wikiToolHandlers = <E, R>(session: Effect.Effect<WikiToolSession, E
       );
     });
 
+  /**
+   * Locks the Goal's draft spec again and asks the merge queue, when this owner runs one, to check
+   * the Goal branch again at its head now.
+   */
+  const approveSpec = (projectId: string, goal: string) =>
+    Effect.gen(function* () {
+      const wiki = yield* Wiki;
+      const approved = yield* wiki.approveOverlay(projectId, goal);
+      if (Option.isNone(approved)) return { error: "overlay_not_active" as const, status: null };
+      const merges = yield* Effect.serviceOption(GoalMerges);
+      yield* Option.match(merges, {
+        onNone: () => Effect.void,
+        onSome: (found) => found.reverify(goal),
+      });
+      return { approved: true as const, status: approved.value.status };
+    }).pipe(
+      Effect.catchTags({
+        OverlayEmpty: () => Effect.succeed({ error: "spec_empty" as const }),
+        DomainLayerImpure: ({ kind, key, field, matched }) =>
+          Effect.succeed({ error: "domain_impure" as const, kind, key, field, matched }),
+        OverlayNotActive: ({ status }) =>
+          Effect.succeed({ error: "overlay_not_active" as const, status }),
+      }),
+    );
+
   const editWikiOverlayHandler = (input: EditWikiOverlayInput) =>
     Effect.gen(function* () {
       const wiki = yield* Wiki;
@@ -231,7 +259,9 @@ export const wikiToolHandlers = <E, R>(session: Effect.Effect<WikiToolSession, E
       const goal = current.goalInstanceId;
       if (goal === null) return { error: "no_goal" as const };
       const { projectId } = current;
-      const { provenance, impurity, write } = Match.value(input.edit).pipe(
+      const edit = input.edit;
+      if (edit.action === "approve") return yield* approveSpec(projectId, goal);
+      const { provenance, impurity, write } = Match.value(edit).pipe(
         Match.discriminatorsExhaustive("action")({
           put: (put) =>
             Match.value(put).pipe(
@@ -288,7 +318,7 @@ export const wikiToolHandlers = <E, R>(session: Effect.Effect<WikiToolSession, E
         return { error: "domain_impure" as const, ...impurity.value };
       }
       return yield* write.pipe(
-        Effect.as({ saved: true as const, action: input.edit.action, kind: input.edit.kind }),
+        Effect.as({ saved: true as const, action: edit.action, kind: edit.kind }),
         Effect.catchTags({
           OverlayLocked: () => Effect.succeed({ error: "overlay_locked" as const }),
           OverlayNotActive: ({ status }) =>

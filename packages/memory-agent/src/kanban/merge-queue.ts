@@ -465,6 +465,40 @@ const make = Effect.gen(function* () {
     yield* verifyFailed(goal, yield* worktrees.goalHead(goalRef(goal)), failure);
   });
 
+  /**
+   * Locks the Goal's draft wiki Overlay again (after an update_wiki answer reopened it). `draft`
+   * says whether it was draft; `refusal` is why it stays draft.
+   */
+  const relockOverlay = Effect.fnUntraced(function* (goal: KanbanGoal) {
+    // A stored Overlay row that does not decode is a defect, not a merge failure.
+    const overlay = yield* wiki
+      .activeOverlay(goal.projectId, goal.goalInstanceId)
+      .pipe(Effect.catchTag("SchemaError", Effect.die));
+    if (!Option.exists(overlay, ({ status }) => status === "draft"))
+      return { draft: false, refusal: Option.none<string>() };
+    const refusal = yield* wiki.approveOverlay(goal.projectId, goal.goalInstanceId).pipe(
+      Effect.as(Option.none<string>()),
+      Effect.catchTags({
+        SchemaError: Effect.die,
+        OverlayEmpty: () =>
+          Effect.succeedSome("The Goal's wiki spec is empty, so it cannot be locked again."),
+        DomainLayerImpure: ({ kind, key, field, matched }) =>
+          Effect.succeedSome(
+            `The Goal's wiki spec is not locked again: ${kind} ${key} ${field} names "${matched}".`,
+          ),
+        OverlayNotActive: () =>
+          Effect.succeedSome("The Goal's wiki spec is closed, so it cannot be locked again."),
+      }),
+    );
+    return { draft: true, refusal };
+  });
+
+  /** Whether the stored state is a failed Goal-level check carrying a spec check. */
+  const specRejected = (state: GoalMergeState | null) =>
+    Predicate.isTagged(state, "VerifyFailed") &&
+    VerdictFailure.guards.Rejected(state.verdict) &&
+    state.verdict.specCheck !== undefined;
+
   /** Tells the project's other Goals with the same target that it moved, and wakes them. */
   const announceMerge = Effect.fnUntraced(function* (goal: KanbanGoal, target: string) {
     // Every Goal of the repository, whichever checkout it started in, merges into its branches.
@@ -516,6 +550,15 @@ const make = Effect.gen(function* () {
             Match.orElse((other) => Effect.succeed(!mergeSettled(other))),
           );
     if (!resumes) return;
+    // A draft spec is locked before the Goal branch is checked or merged; one that stays draft
+    // never merges. Its failure is no spec check rejection and leaves the count.
+    const { refusal } = yield* relockOverlay(goal);
+    if (Option.isSome(refusal))
+      return yield* verifyFailed(
+        goal,
+        yield* worktrees.goalHead(ref),
+        VerdictFailure.cases.Rejected.make({ note: refusal.value }),
+      );
     /**
      * One round of the merge, from the head verified so far. None when the round ended the pass;
      * the head verified by then when the target moved before it could advance.
@@ -909,12 +952,36 @@ const make = Effect.gen(function* () {
         ),
         (failure) => !VerdictFailure.guards.Rejected(failure),
       );
-      const goalAsked = Option.exists(unjudgedGoal, which);
-      yield* Effect.when(setMerge(goal, null), Effect.succeed(goalAsked));
+      const state = Option.getOrNull(Option.map(schedule, (found) => found.merge));
+      // A spec locked again, or a spec check rejection under a locked spec (the wiki changed, not
+      // the code), is checked again at the same head.
+      const relocked = Predicate.isTagged(state, "VerifyFailed")
+        ? yield* Effect.orDie(relockOverlay(goal))
+        : { draft: false, refusal: Option.some("") };
+      const specAgain = Option.isNone(relocked.refusal) && (relocked.draft || specRejected(state));
+      const goalAsked = Option.exists(unjudgedGoal, which) || specAgain;
+      yield* Effect.when(
+        Effect.andThen(setMerge(goal, null), scheduler.poke(goal.goalInstanceId)),
+        Effect.succeed(goalAsked),
+      );
       return {
         rechecked: outcomes.rechecked + (goalAsked ? 1 : 0),
         left: outcomes.left + (Option.isSome(unjudgedGoal) && !goalAsked ? 1 : 0),
       };
+    }),
+
+    /**
+     * Checks the Goal branch again at its head now after the Goal's wiki spec was locked again:
+     * a failed Goal-level check starts over. Other merge states are left.
+     */
+    reverify: Effect.fn("GoalMerges.reverify")(function* (goalInstanceId: string) {
+      const goal = yield* attempts.goal(goalInstanceId);
+      if (Option.isNone(goal)) return;
+      const schedule = yield* schedules.get(goalInstanceId);
+      if (!Option.exists(schedule, (found) => Predicate.isTagged(found.merge, "VerifyFailed")))
+        return;
+      yield* setMerge(goal.value, null);
+      yield* scheduler.poke(goalInstanceId);
     }),
 
     /** Takes in a target another Goal merged into, when the Goal was told about one. */

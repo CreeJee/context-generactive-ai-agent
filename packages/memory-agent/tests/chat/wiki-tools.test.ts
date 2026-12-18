@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
-import { Effect, FileSystem, Layer, Path, Schema } from "effect";
+import { Effect, FileSystem, Layer, Option, Path, Schema } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { describe, expect } from "vite-plus/test";
 import { DatabaseSync } from "node:sqlite";
@@ -128,6 +128,26 @@ describe("wiki tools", () => {
           edit: { action: "delete", kind: "domain_page", slug: "refund" },
         }),
       ).toEqual({ error: "overlay_locked" });
+    }).pipe(withWiki),
+  );
+
+  it.effect("approves a draft spec and refuses an empty or impure one", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      const wiki = yield* Wiki;
+      const tools = session({ version: 2, status: "active" });
+      const approve = tools.editWikiOverlay({ edit: { action: "approve" } });
+      const page = (summary: string) =>
+        wiki.putDomainPage("project", "g1", { slug: "refund", title: "환불", summary });
+      yield* wiki.deleteDomainPage("project", "g1", "refund");
+      expect(yield* approve).toEqual({ error: "spec_empty" });
+      // The tool refuses impure text, so it is written beneath it.
+      yield* page("src/refund.ts 에서 처리");
+      expect(yield* approve).toMatchObject({ error: "domain_impure", field: "summary" });
+      yield* page("주문 환불");
+      expect(yield* approve).toEqual({ approved: true, status: "approved" });
+      const overlay = yield* wiki.activeOverlay("project", "g1");
+      expect(overlay.pipe(Option.map(({ status }) => status))).toEqual(Option.some("approved"));
     }).pipe(withWiki),
   );
 
