@@ -22,7 +22,6 @@ export const builtinToolEffects = {
   write_outside_file: "effectful",
   delete_outside_file: "effectful",
   save_code_skill: "effectful",
-  run_skill: "effectful",
   // A script that only looks still starts a host process and may write temporary folders.
   run_command: "effectful",
   find_skill: "read",
@@ -68,6 +67,7 @@ export const builtinToolEffects = {
   save_project_commands: "effectful",
   // Changes the project's term list, which later runs and cards read.
   save_project_terms: "effectful",
+  yield_card: "effectful",
 } as const satisfies Record<string, "read" | "effectful">;
 
 /**
@@ -94,7 +94,6 @@ export const builtinToolWorkFolder = {
   write_outside_file: "changes",
   delete_outside_file: "changes",
   save_code_skill: "changes",
-  run_skill: "changes",
   // A script that only looks is planned without approval (`CallPlan.WithoutApproval`); any other script may write.
   run_command: "changes_when_approval_required",
   find_skill: "keeps",
@@ -127,6 +126,7 @@ export const builtinToolWorkFolder = {
   notify_session: "keeps",
   save_project_commands: "keeps",
   save_project_terms: "keeps",
+  yield_card: "keeps",
 } as const satisfies Record<
   keyof typeof builtinToolEffects,
   "changes" | "changes_when_approval_required" | "keeps"

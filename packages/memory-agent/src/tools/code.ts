@@ -70,7 +70,6 @@ const programCallable = {
   write_outside_file: true,
   delete_outside_file: true,
   save_code_skill: true,
-  run_skill: true,
   run_command: true,
   find_skill: true,
   read_skill: true,
@@ -108,6 +107,7 @@ const programCallable = {
   save_project_terms: false,
   // Fetching a public page changes no domain state and costs nothing, so a program may loop over pages.
   web_fetch: true,
+  yield_card: false,
 } as const satisfies Record<keyof typeof builtinToolEffects, boolean>;
 
 const notCallable = HashSet.fromIterable(
