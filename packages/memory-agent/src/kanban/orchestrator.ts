@@ -655,6 +655,7 @@ const make = (options: KanbanOrchestratorOptions) =>
                 failureStreak: 0,
                 conflictRounds: 0,
                 reason: null,
+                commitSha: commit ?? current.commitSha,
               }));
               return true;
             }),

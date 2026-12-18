@@ -123,6 +123,8 @@ export interface CardLadder {
   /** Clock milliseconds before which the card is not assigned again. */
   readonly notBefore: number | null;
   readonly reason: CardHoldReason | null;
+  /** The Goal branch commit the card's work landed as; null before it integrates. */
+  readonly commitSha: string | null;
   /**
    * Goal branch conflicts the card was sent to resolve in its worktree since it last joined the
    * Goal branch or a person answered about one.
@@ -195,6 +197,7 @@ const CardRow = Schema.Struct({
   reason: Schema.NullOr(Schema.fromJsonString(CardHoldReason)),
   conflict_rounds: Schema.Int,
   notes_json: Schema.fromJsonString(Schema.Array(Schema.String)),
+  commit_sha: Schema.NullOr(Schema.String),
 });
 const GoalCardRow = Schema.Struct({ card_id: Schema.String, ...CardRow.fields });
 const NumberRow = Schema.Struct({ value: Schema.NullOr(Schema.Finite) });
@@ -252,6 +255,7 @@ const freshLadder: CardLadder = {
   generation: 1,
   notBefore: null,
   reason: null,
+  commitSha: null,
   conflictRounds: 0,
   notes: [],
 };
@@ -261,6 +265,7 @@ const toLadder = (row: typeof CardRow.Type): CardLadder => ({
   generation: row.generation,
   notBefore: row.not_before,
   reason: row.reason,
+  commitSha: row.commit_sha,
   conflictRounds: row.conflict_rounds,
   notes: row.notes_json,
 });
@@ -318,7 +323,7 @@ const make = Effect.gen(function* () {
 
   const ladder = (goalInstanceId: string, cardId: string) =>
     sql`SELECT failure_streak, replans, generation, not_before, reason, conflict_rounds,
-        notes_json FROM kanban_cards WHERE goal_instance_id = ${goalInstanceId} AND card_id = ${cardId}`.pipe(
+        notes_json, commit_sha FROM kanban_cards WHERE goal_instance_id = ${goalInstanceId} AND card_id = ${cardId}`.pipe(
       rows(CardRow),
       Effect.map((found) =>
         Option.match(Option.fromUndefinedOr(found[0]), {
@@ -603,7 +608,8 @@ const make = Effect.gen(function* () {
      */
     ladders: (goalInstanceId: string) =>
       sql`SELECT card_id, failure_streak, replans, generation, not_before, reason,
-          conflict_rounds, notes_json FROM kanban_cards WHERE goal_instance_id = ${goalInstanceId}`.pipe(
+          conflict_rounds, notes_json, commit_sha FROM kanban_cards
+          WHERE goal_instance_id = ${goalInstanceId}`.pipe(
         rows(GoalCardRow),
         Effect.map((found) => {
           const stored = HashMap.fromIterable(
@@ -626,14 +632,17 @@ const make = Effect.gen(function* () {
       const reason = yield* encodeReason(next.reason).pipe(Effect.mapError(unencoded("card")));
       yield* sql`INSERT INTO kanban_cards
           (goal_instance_id, card_id, failure_streak, replans, generation, not_before, reason,
-           conflict_rounds, notes_json)
+           conflict_rounds, notes_json, commit_sha)
           VALUES (${goalInstanceId}, ${cardId}, ${next.failureStreak}, ${next.replans},
-            ${next.generation}, ${next.notBefore}, ${reason}, ${next.conflictRounds}, ${notes})
+            ${next.generation}, ${next.notBefore}, ${reason}, ${next.conflictRounds}, ${notes},
+            ${next.commitSha})
           ON CONFLICT(goal_instance_id, card_id) DO UPDATE SET
             failure_streak = excluded.failure_streak, replans = excluded.replans,
             generation = excluded.generation, not_before = excluded.not_before,
             reason = excluded.reason, conflict_rounds = excluded.conflict_rounds,
-            notes_json = excluded.notes_json`.pipe(Effect.mapError(failed("card")));
+            notes_json = excluded.notes_json, commit_sha = excluded.commit_sha`.pipe(
+        Effect.mapError(failed("card")),
+      );
       return next;
     }),
 

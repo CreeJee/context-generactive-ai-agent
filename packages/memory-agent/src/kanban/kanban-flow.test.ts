@@ -709,6 +709,9 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             expect(yield* Queue.take(started)).toBe("c");
             yield* eventually(mergeOf(board.goalInstanceId), mergeIs("Merged"));
             expect(yield* waitForCards(board.sessionId, allDone)).toHaveLength(3);
+            const integrated = Option.getOrUndefined(
+              yield* (yield* KanbanBoardActions).view(board.sessionId),
+            );
             // Merged with its one outcome met, the Goal and its Plan complete from the verdict.
             const workflows = yield* Workflows;
             const completed = yield* eventually(
@@ -720,15 +723,22 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
               verification: { status: "passed", evidence: ["O1: outcome O1 met"] },
             });
             expect(completed.plan?.status).toBe("completed");
-            return board.goalInstanceId;
+            return { goalInstanceId: board.goalInstanceId, integrated };
           }),
         );
+        // The board shows each card's squash commit; c landed last, as the Goal branch head.
+        const commitOf = (id: string) =>
+          goal.integrated?.cards.find((view) => view.cardId === id)?.commitSha;
+        expect(commitOf("c")).toBe(
+          yield* git(fixture.project, "rev-parse", `ctx/goal/${goal.goalInstanceId}`),
+        );
+        expect(commitOf("a")).toMatch(/^[0-9a-f]{40}$/);
         // A card that finished beside another syncs with the moved Goal branch and is verified again.
         expect(Arr.dedupe(yield* Ref.get(verified)).toSorted()).toEqual(["a", "b", "c"]);
         expect(yield* Ref.get(goalChecks)).toBe(1);
         // One squash commit per card, no merge commits, and main is the checked Goal branch.
         expect(yield* git(fixture.project, "rev-parse", "main")).toBe(
-          yield* git(fixture.project, "rev-parse", `ctx/goal/${goal}`),
+          yield* git(fixture.project, "rev-parse", `ctx/goal/${goal.goalInstanceId}`),
         );
         expect(yield* git(fixture.project, "rev-list", "--count", `${base}..main`)).toBe("3");
         expect(yield* git(fixture.project, "rev-list", "--merges", `${base}..main`)).toBe("");
@@ -743,7 +753,11 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             .split("\n")
             .filter((line) => line.length > 0)
             .toSorted(),
-        ).toEqual([`${goal}/a`, `${goal}/b`, `${goal}/c`]);
+        ).toEqual([
+          `${goal.goalInstanceId}/a`,
+          `${goal.goalInstanceId}/b`,
+          `${goal.goalInstanceId}/c`,
+        ]);
         expect(yield* git(fixture.project, "log", "-1", "--format=%s", "main")).toBe("Card c");
         expect(yield* git(fixture.project, "status", "--porcelain")).toBe("");
         const fs = yield* FileSystem.FileSystem;

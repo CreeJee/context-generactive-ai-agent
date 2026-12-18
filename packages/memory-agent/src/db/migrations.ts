@@ -1422,6 +1422,13 @@ export const specRejectionsMigration = `
     CHECK (spec_rejections >= 0);
 `;
 
+/**
+ * The Goal branch commit a card's work landed as (CardLadder.commitSha). Nullable and additive:
+ * existing rows read back null with no backfill; older code ignores the column, so rolling back
+ * needs nothing (or a DROP COLUMN).
+ */
+export const cardCommitShaMigration = `ALTER TABLE kanban_cards ADD COLUMN commit_sha TEXT;`;
+
 export const goalQuestionsMigration = `
   -- A Goal's stakeholder questions and agent assumptions (decisions.md, LLM-Wiki factory step 5).
   -- New tables only, so rolling back is dropping them; no rows exist before it, so no backfill.
@@ -3801,6 +3808,7 @@ export const migrations: readonly string[] = [
   wikiMigration,
   specRejectionsMigration,
   goalQuestionsMigration,
+  cardCommitShaMigration,
 ];
 
 /** One of the two startup migrations that may rebuild a referenced table with FK checks suspended;

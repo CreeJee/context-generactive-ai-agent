@@ -145,6 +145,10 @@ export const KanbanCardView = Schema.Struct({
   replans: Schema.Finite,
   /** Goal branch conflicts the card was sent to resolve since it last joined the Goal branch. */
   conflictRounds: Schema.Finite,
+  /** Clock milliseconds before which the card is not assigned again. */
+  notBefore: Schema.NullOr(Schema.Finite),
+  /** The Goal branch commit the card's work landed as; null before it integrates. */
+  commitSha: Schema.NullOr(Schema.String),
 });
 export type KanbanCardView = typeof KanbanCardView.Type;
 

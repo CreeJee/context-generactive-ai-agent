@@ -980,6 +980,8 @@ const make = Effect.gen(function* () {
           failures: ladder.failureStreak,
           replans: ladder.replans,
           conflictRounds: ladder.conflictRounds,
+          notBefore: ladder.notBefore,
+          commitSha: ladder.commitSha,
         };
       });
       const schedule = yield* scheduleView(goal.value);
