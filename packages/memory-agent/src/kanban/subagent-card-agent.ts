@@ -61,7 +61,13 @@ import { boardRunId } from "./board-run.ts";
 import { optionalProperty } from "../optional-property.ts";
 import type { WikiView } from "../wiki/contracts.ts";
 import { Wiki } from "../wiki/wiki.ts";
-import { forbiddenExportsAt, forbiddenExportsNote, wikiContextText } from "./card-wiki.ts";
+import { GoalQuestions } from "../questions/questions.ts";
+import {
+  forbiddenExportsAt,
+  forbiddenExportsNote,
+  questionContextText,
+  wikiContextText,
+} from "./card-wiki.ts";
 import { InterfaceReview, InterfaceReviewer } from "./interface-reviewer.ts";
 import {
   BehavioralSpecOutcome,
@@ -265,6 +271,7 @@ const make = Effect.gen(function* () {
   const workTrace = yield* WorkTraceStore;
   const ruleContext = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
   const wiki = yield* Wiki;
+  const goalQuestions = yield* GoalQuestions;
   const interfaceReviewer = yield* InterfaceReviewer;
   const specRunner = yield* BehavioralSpecRunner;
   const checkContext = yield* Effect.context<
@@ -278,6 +285,12 @@ const make = Effect.gen(function* () {
       Effect.catch((error) => Effect.as(logFailure("Card wiki unread")(error), Option.none())),
     );
   const wikiText = Option.match({ onNone: () => "", onSome: wikiContextText });
+  /** The Goal's stakeholder questions as prompt text; "" when there are none or they cannot be read. */
+  const cardQuestions = (projectId: string, goalInstanceId: string) =>
+    goalQuestions.listQuestions(projectId, goalInstanceId).pipe(
+      Effect.map(questionContextText),
+      fallbackLogged("Card questions unread", () => ""),
+    );
 
   /**
    * The rules `card` refers to that guide `phase`. The project's rule file is read from its own
@@ -555,6 +568,7 @@ const make = Effect.gen(function* () {
               cardText(run.card),
               yield* cardRules(run.projectId, run.card, "execute"),
               wikiText(yield* cardWiki(run.projectId, run.goalInstanceId)),
+              yield* cardQuestions(run.projectId, run.goalInstanceId),
             ]
               .filter((part) => part !== "")
               .join("\n\n");
@@ -792,8 +806,9 @@ const make = Effect.gen(function* () {
         cardGoal(input.sessionId),
         cardRules(input.projectId, input.card, "verify"),
         cardWiki(input.projectId, input.goalInstanceId),
+        cardQuestions(input.projectId, input.goalInstanceId),
       ]),
-      ([goal, rules, view]) =>
+      ([goal, rules, view, questions]) =>
         Effect.flatMap(forbiddenExports(input, view), (forbidden) =>
           Arr.isReadonlyArrayNonEmpty(forbidden)
             ? Effect.succeed(
@@ -813,6 +828,7 @@ const make = Effect.gen(function* () {
                   cardText(input.card),
                   rules,
                   wikiText(view),
+                  questions,
                   `The card's agent reported:\n${input.report}`,
                 ]
                   .filter((part) => part !== "")

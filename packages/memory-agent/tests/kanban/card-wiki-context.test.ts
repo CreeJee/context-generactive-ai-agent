@@ -6,6 +6,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   forbiddenExportsAt,
   forbiddenExportsNote,
+  questionContextText,
   wikiContextText,
 } from "../../src/kanban/card-wiki.ts";
 import type { GlossaryEntry, WikiView } from "../../src/wiki/contracts.ts";
@@ -26,6 +27,37 @@ const emptyView: WikiView = {
   adrs: [],
   glossary: [],
 };
+
+describe("questionContextText", () => {
+  const question = {
+    questionId: "q1",
+    recipientRole: "기획자",
+    origin: "new_spec",
+    question: "환불 기간은?",
+    context: "",
+    choices: [],
+    defaultChoiceId: "d7",
+    defaultRationale: "",
+    affectedRuleIds: [],
+    affectedCardIds: [],
+    number: 1,
+    answer: null,
+  } as const;
+  it("shows the default for open questions, the answer for answered ones, and nothing without questions", () => {
+    expect(questionContextText([])).toBe("");
+    const text = questionContextText([
+      question,
+      {
+        ...question,
+        questionId: "q2",
+        number: 2,
+        answer: { choiceId: "d30", resolution: "reconciling", answeredAt: "2026-12-18" },
+      },
+    ]);
+    expect(text).toContain("q1 환불 기간은?: 미응답 — 기본값(d7)으로 구현");
+    expect(text).toContain("q2 환불 기간은?: 확정 응답(d30)");
+  });
+});
 
 describe("wikiContextText", () => {
   it("is empty for an empty view and summarizes rules, ADRs and the glossary", () => {

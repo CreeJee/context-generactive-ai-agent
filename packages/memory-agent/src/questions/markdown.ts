@@ -58,3 +58,9 @@ export const allCopyText = (questions: ReadonlyArray<StakeholderQuestion>): stri
   questionBundles(questions)
     .map(({ copyText }) => copyText)
     .join("\n\n---\n\n");
+
+/** A question's state in a card prompt: the default it is built with, or the answer. */
+export const questionStatusText = (question: StakeholderQuestion): string =>
+  question.answer === null
+    ? `미응답 — 기본값(${question.defaultChoiceId})으로 구현`
+    : `확정 응답(${question.answer.choiceId})`;
