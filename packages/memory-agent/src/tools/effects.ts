@@ -54,6 +54,10 @@ export const builtinToolEffects = {
   // Kanban board reads only SELECT; every board edit saves a change with the run as its author.
   read_kanban_board: "read",
   edit_kanban_board: "effectful",
+  // Wiki reads only SELECT and read git; an Overlay edit saves a wiki entry for the Goal.
+  read_wiki: "read",
+  resolve_plan_graph: "read",
+  edit_wiki_overlay: "effectful",
   // A card verifier's verdict decides whether the card is integrated.
   record_card_verdict: "effectful",
   // Content-only handover, but the dispatch row it inserts is durable, so the response settles
@@ -116,6 +120,9 @@ export const builtinToolWorkFolder = {
   close_plan: "keeps",
   read_kanban_board: "keeps",
   edit_kanban_board: "keeps",
+  read_wiki: "keeps",
+  resolve_plan_graph: "keeps",
+  edit_wiki_overlay: "keeps",
   record_card_verdict: "keeps",
   notify_session: "keeps",
   save_project_commands: "keeps",

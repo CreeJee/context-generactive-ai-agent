@@ -93,6 +93,9 @@ const programCallable = {
   close_plan: false,
   read_kanban_board: true,
   edit_kanban_board: false,
+  read_wiki: false,
+  resolve_plan_graph: false,
+  edit_wiki_overlay: false,
   record_card_verdict: false,
   run_code: false,
   // Leaves a message in the other conversation's `orchestrator_notifications`; it does not steer

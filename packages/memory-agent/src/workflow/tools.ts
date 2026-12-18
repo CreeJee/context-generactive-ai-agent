@@ -20,6 +20,16 @@ import { BoardAuthor, stepProgressStatus } from "./card.ts";
 import { cardCapabilities } from "./card-capabilities.ts";
 import { EditPlan, type GoalOutcome } from "./contracts.ts";
 import { EditGoal } from "./goal-edit.ts";
+import { Wiki } from "../wiki/wiki.ts";
+import { SqlClient } from "effect/sql";
+import { ChildProcessSpawner } from "effect/process";
+import {
+  editWikiOverlay,
+  readWiki,
+  resolvePlanGraph,
+  wikiToolHandlers,
+  wikiToolSession,
+} from "./wiki-tools.ts";
 import {
   PlanDependencyIssue,
   planDependencyIssues,
@@ -92,7 +102,10 @@ type WorkflowTool =
   | "editGoal"
   | "updatePlan"
   | "editPlan"
-  | "closePlan";
+  | "closePlan"
+  | "readWiki"
+  | "editWikiOverlay"
+  | "resolvePlanGraph";
 
 /**
  * What a Plan save answers: the saved version and each step's id, title, status and dependencies.
@@ -119,8 +132,27 @@ const savedPlan = ({ phase, plan }: WorkflowState) => ({
 
 /** The workflow tools each phase offers, in the order the model sees them. */
 const phaseTools = {
-  planning: ["updateGoal", "editGoal", "updatePlan", "editPlan", "closePlan", "startNewGoal"],
-  running: ["updateGoal", "editGoal", "updatePlan", "editPlan", "closePlan"],
+  planning: [
+    "updateGoal",
+    "editGoal",
+    "updatePlan",
+    "editPlan",
+    "closePlan",
+    "startNewGoal",
+    "readWiki",
+    "editWikiOverlay",
+    "resolvePlanGraph",
+  ],
+  running: [
+    "updateGoal",
+    "editGoal",
+    "updatePlan",
+    "editPlan",
+    "closePlan",
+    "readWiki",
+    "editWikiOverlay",
+    "resolvePlanGraph",
+  ],
   completed: ["startNewGoal"],
   chat: [],
 } as const satisfies Record<WorkflowPhase, ReadonlyArray<WorkflowTool>>;
@@ -128,6 +160,9 @@ const phaseTools = {
 const make = Effect.gen(function* () {
   const events = yield* AppEvents;
   const runtime = yield* Effect.context<Workflows | WorkflowExecution>();
+  const wikiRuntime = yield* Effect.context<
+    Workflows | Wiki | SqlClient.SqlClient | ChildProcessSpawner.ChildProcessSpawner
+  >();
 
   /** The tools' calls in `sessionId` from the run `runId`. */
   const callsFor = (sessionId: string, runId: string) => {
@@ -244,6 +279,20 @@ const make = Effect.gen(function* () {
           ),
           Effect.provideContext(runtime),
         ),
+
+      ...wikiCalls(sessionId),
+    };
+  };
+
+  /** The wiki tools' calls in `sessionId`; each reads the session's project, Goal and Plan anew. */
+  const wikiCalls = (sessionId: string) => {
+    const handlers = wikiToolHandlers(wikiToolSession(sessionId));
+    return {
+      readWiki: () => handlers.readWiki().pipe(Effect.provideContext(wikiRuntime)),
+      editWikiOverlay: (input: Parameters<typeof handlers.editWikiOverlay>[0]) =>
+        handlers.editWikiOverlay(input).pipe(Effect.provideContext(wikiRuntime)),
+      resolvePlanGraph: (input: Parameters<typeof handlers.resolvePlanGraph>[0]) =>
+        handlers.resolvePlanGraph(input).pipe(Effect.provideContext(wikiRuntime)),
     };
   };
 
@@ -259,6 +308,9 @@ const make = Effect.gen(function* () {
         updatePlan: runTool({ ...updatePlan, lazy: replaceLazy, handler: calls.updatePlan }),
         editPlan: runTool({ ...editPlan, handler: calls.editPlan }),
         closePlan: runTool({ ...closePlan, lazy: replaceLazy, handler: calls.closePlan }),
+        readWiki: runTool({ ...readWiki, handler: calls.readWiki }),
+        editWikiOverlay: runTool({ ...editWikiOverlay, handler: calls.editWikiOverlay }),
+        resolvePlanGraph: runTool({ ...resolvePlanGraph, handler: calls.resolvePlanGraph }),
       } satisfies Record<WorkflowTool, RunTool>;
       return phaseTools[phase].map((tool) => tools[tool]);
     },
