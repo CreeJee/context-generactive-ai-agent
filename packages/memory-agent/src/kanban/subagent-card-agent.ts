@@ -16,6 +16,7 @@ import {
 import { everyCallMcpTools, McpServers, mcpInstructionsForMode } from "../mcp/servers.ts";
 import { Digest, SecureRandom } from "effect/crypto";
 import { Hex } from "effect/encoding";
+import { ChildProcessSpawner } from "effect/process";
 import { ActiveProvider } from "../providers/active-provider.ts";
 import type { AgentRole } from "../providers/contracts.ts";
 import { ProjectCommands } from "../projects/commands.ts";
@@ -58,6 +59,9 @@ import { providerRetryDelay } from "../workflow/provider-retry.ts";
 import { WorkTraceStore, type AttemptHandle } from "../work-trace/store.ts";
 import { boardRunId } from "./board-run.ts";
 import { optionalProperty } from "../optional-property.ts";
+import type { WikiView } from "../wiki/contracts.ts";
+import { Wiki } from "../wiki/wiki.ts";
+import { forbiddenExportsAt, forbiddenExportsNote, wikiContextText } from "./card-wiki.ts";
 
 /**
  * Production card agents: each card attempt and each verification is a named session subagent
@@ -254,6 +258,18 @@ const make = Effect.gen(function* () {
   const planNodes = yield* PlanNodes;
   const workTrace = yield* WorkTraceStore;
   const ruleContext = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
+  const wiki = yield* Wiki;
+  const checkContext = yield* Effect.context<
+    FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
+  >();
+
+  /** The Goal's effective wiki view; none when it cannot be read, which the logs say. */
+  const cardWiki = (projectId: string, goalInstanceId: string) =>
+    wiki.readView(projectId, goalInstanceId).pipe(
+      Effect.asSome,
+      Effect.catch((error) => Effect.as(logFailure("Card wiki unread")(error), Option.none())),
+    );
+  const wikiText = Option.match({ onNone: () => "", onSome: wikiContextText });
 
   /**
    * The rules `card` refers to that guide `phase`. The project's rule file is read from its own
@@ -530,6 +546,7 @@ const make = Effect.gen(function* () {
               yield* cardGoal(run.sessionId),
               cardText(run.card),
               yield* cardRules(run.projectId, run.card, "execute"),
+              wikiText(yield* cardWiki(run.projectId, run.goalInstanceId)),
             ]
               .filter((part) => part !== "")
               .join("\n\n");
@@ -741,27 +758,60 @@ const make = Effect.gen(function* () {
     Effect.withSpan("CardAgent.verify"),
   );
 
+  /**
+   * The 단어사전 export 검사: changed exports that use a forbidden synonym fail the card without a
+   * verifier run. When git or the parser cannot tell, the logs say so and the verifier runs.
+   */
+  const forbiddenExports = (input: CardVerification, view: Option.Option<WikiView>) =>
+    Option.match(view, {
+      onNone: () => Effect.succeed([]),
+      onSome: ({ glossary }) =>
+        forbiddenExportsAt(
+          input.worktree.toolRoot,
+          input.goalInstanceId,
+          glossary.map(({ value }) => value),
+        ).pipe(
+          Effect.provideContext(checkContext),
+          Effect.catch((error) =>
+            Effect.as(logFailure("Glossary export check skipped")(error), []),
+          ),
+        ),
+    });
+
   const verify = (input: CardVerification) =>
     Effect.flatMap(
-      Effect.all([cardGoal(input.sessionId), cardRules(input.projectId, input.card, "verify")]),
-      ([goal, rules]) =>
-        runVerifier({
-          sessionId: input.sessionId,
-          projectId: input.projectId,
-          goalInstanceId: input.goalInstanceId,
-          worktree: input.worktree,
-          runPrefix: boardRunId(input.goalInstanceId, input.card.id, "verify"),
-          agent: `card-${input.card.id}-verify`,
-          message: [
-            goal,
-            cardText(input.card),
-            rules,
-            `The card's agent reported:\n${input.report}`,
-          ]
-            .filter((part) => part !== "")
-            .join("\n\n"),
-          instructions: verifierInstructions,
-        }),
+      Effect.all([
+        cardGoal(input.sessionId),
+        cardRules(input.projectId, input.card, "verify"),
+        cardWiki(input.projectId, input.goalInstanceId),
+      ]),
+      ([goal, rules, view]) =>
+        Effect.flatMap(forbiddenExports(input, view), (forbidden) =>
+          Arr.isReadonlyArrayNonEmpty(forbidden)
+            ? Effect.succeed(
+                rejected(
+                  VerdictFailure.cases.Rejected.make({ note: forbiddenExportsNote(forbidden) }),
+                ),
+              )
+            : runVerifier({
+                sessionId: input.sessionId,
+                projectId: input.projectId,
+                goalInstanceId: input.goalInstanceId,
+                worktree: input.worktree,
+                runPrefix: boardRunId(input.goalInstanceId, input.card.id, "verify"),
+                agent: `card-${input.card.id}-verify`,
+                message: [
+                  goal,
+                  cardText(input.card),
+                  rules,
+                  wikiText(view),
+                  `The card's agent reported:\n${input.report}`,
+                ]
+                  .filter((part) => part !== "")
+                  .join("\n\n"),
+                instructions: verifierInstructions,
+              }),
+        ),
     );
 
   const verifyGoal = (input: GoalVerification) =>

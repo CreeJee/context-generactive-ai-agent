@@ -1,0 +1,123 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { layer } from "@effect/vitest";
+import { Effect, FileSystem, Path } from "effect";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import { describe, expect, it } from "vite-plus/test";
+import {
+  forbiddenExportsAt,
+  forbiddenExportsNote,
+  wikiContextText,
+} from "../../src/kanban/card-wiki.ts";
+import type { GlossaryEntry, WikiView } from "../../src/wiki/contracts.ts";
+
+const provenance = { source: "user", quote: "said so" } as const;
+const entry: GlossaryEntry = {
+  domainTerm: "주문",
+  codeTerm: "order",
+  meaning: "a purchase",
+  forbiddenSynonyms: ["purchase"],
+  provenance,
+};
+
+const emptyView: WikiView = {
+  baseRevision: 0,
+  goalInstanceId: null,
+  domainPages: [],
+  adrs: [],
+  glossary: [],
+};
+
+describe("wikiContextText", () => {
+  it("is empty for an empty view and summarizes rules, ADRs and the glossary", () => {
+    expect(wikiContextText(emptyView)).toBe("");
+    const text = wikiContextText({
+      ...emptyView,
+      domainPages: [
+        {
+          fromOverlay: false,
+          value: {
+            slug: "order",
+            title: "주문",
+            summary: "요약",
+            rules: [{ slug: "order", ruleId: "R1", body: "주문은 취소할 수 있다", provenance }],
+          },
+        },
+      ],
+      adrs: [
+        {
+          fromOverlay: true,
+          value: {
+            adrId: "ADR-1",
+            title: "Store",
+            status: { _tag: "accepted" },
+            problem: "p",
+            decision: "Use SQLite",
+            rejectedAlternatives: [],
+            invariants: ["one writer"],
+            relatedDomainSlugs: [],
+            modulePaths: [],
+          },
+        },
+      ],
+      glossary: [{ fromOverlay: false, value: entry }],
+    });
+    expect(text).toContain("R1: 주문은 취소할 수 있다");
+    expect(text).toContain("Use SQLite");
+    expect(text).toContain("one writer");
+    expect(text).toContain("주문 <-> order");
+    expect(text).toContain("purchase");
+  });
+});
+
+const git = (cwd: string, ...args: ReadonlyArray<string>) =>
+  ChildProcessSpawner.ChildProcessSpawner.use((spawner) =>
+    spawner.string(ChildProcess.make("git", args, { cwd })),
+  );
+
+/** A repository on Goal branch g1 whose working tree holds `files` on top of it. */
+const worktree = (files: Record<string, string>) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fs.makeTempDirectoryScoped();
+    yield* fs.writeFileString(path.join(root, "base.ts"), "export const purchaseOld = 1;\n");
+    yield* git(root, "init", "-q", "-b", "ctx/goal/g1");
+    yield* git(root, "add", "-A");
+    yield* git(root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init");
+    yield* Effect.forEach(Object.entries(files), ([file, text]) =>
+      Effect.andThen(
+        fs.makeDirectory(path.dirname(path.join(root, file)), { recursive: true }),
+        () => fs.writeFileString(path.join(root, file), text),
+      ),
+    );
+    return root;
+  });
+
+layer(NodeServices.layer)((it) => {
+  it.effect("finds forbidden exports in changed non-test files only", () =>
+    Effect.gen(function* () {
+      const root = yield* worktree({
+        "src/cart.ts": "export const purchaseTotal = 1;\nexport const orderId = 2;\n",
+        "src/cart.test.ts": "export const purchaseFixture = 1;\n",
+      });
+      const forbidden = yield* forbiddenExportsAt(root, "g1", [entry]);
+      expect(forbidden.map(({ path, symbol }) => [path, symbol])).toEqual([
+        ["src/cart.ts", "purchaseTotal"],
+      ]);
+      const note = forbiddenExportsNote(forbidden);
+      expect(note).toContain("src/cart.ts");
+      expect(note).toContain("purchaseTotal");
+      expect(note).toContain('"order"');
+    }),
+  );
+
+  it.effect("passes test files and unmapped exports", () =>
+    Effect.gen(function* () {
+      const root = yield* worktree({
+        "src/other.ts": "export const shipping = 1;\n",
+        "tests/x.test.ts": "export const purchaseCase = 1;\n",
+      });
+      expect(yield* forbiddenExportsAt(root, "g1", [entry])).toEqual([]);
+    }),
+  );
+});
