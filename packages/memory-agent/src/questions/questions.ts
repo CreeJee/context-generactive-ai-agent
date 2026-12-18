@@ -215,8 +215,29 @@ const make = Effect.gen(function* () {
     }));
   });
 
+  /** The Goal's answers that wait for the planner to reconcile them (4-A 재조정), oldest first. */
+  const reconcilingAnswers = Effect.fn("GoalQuestions.reconcilingAnswers")(function* (
+    goalInstanceId: string,
+  ) {
+    const rows = yield* sql<{ readonly question_id: string; readonly choice_id: string }>`
+      SELECT question_id, json_extract(answer_json, '$.choiceId') AS choice_id
+      FROM goal_questions WHERE goal_instance_id = ${goalInstanceId}
+        AND json_extract(answer_json, '$.resolution') = 'reconciling'
+      ORDER BY question_id`;
+    return rows.map((row) => ({ questionId: row.question_id, choiceId: row.choice_id }));
+  });
+
+  /**
+   * Whether an answer of the Goal still waits for the planner to reconcile it. While one does,
+   * the Goal does not verify, ask for its pre-release review or merge.
+   */
+  const hasReconciling = (goalInstanceId: string) =>
+    Effect.map(reconcilingAnswers(goalInstanceId), (answers) => answers.length > 0);
+
   return {
     listQuestions,
+    hasReconciling,
+    reconcilingAnswers,
     putQuestion,
     deleteQuestion,
     saveAnswer,

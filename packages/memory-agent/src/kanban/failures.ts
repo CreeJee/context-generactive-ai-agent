@@ -170,6 +170,11 @@ export const CardHoldReason = JsonTaggedUnion({
   UpstreamRegressed: { verdict: VerdictFailure },
   /** The card agent stopped the card with yield_card; no failure penalty. */
   Yielded: { reason: CardYieldReason },
+  /**
+   * A stakeholder's answer changed a choice the card was built on (4-A 재조정); the card waits
+   * without a failure penalty until the planner marks it reconciled.
+   */
+  QuestionReconciling: { questionIds: Schema.Array(Schema.String) },
 });
 export type CardHoldReason = typeof CardHoldReason.Type;
 

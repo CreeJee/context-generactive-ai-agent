@@ -1,6 +1,8 @@
 import {
   Array as EffectArray,
+  Clock,
   Context,
+  DateTime,
   Effect,
   HashMap,
   HashSet,
@@ -22,7 +24,7 @@ import {
   cardTransitions,
   type BoardIntent,
 } from "../workflow/board-edit.ts";
-import { CardStatus, type BoardAuthor } from "../workflow/card.ts";
+import { BoardAuthor, CardStatus } from "../workflow/card.ts";
 import { Workflows, type PlanStep } from "../workflow/workflow.ts";
 import { boardOps } from "./board-ops.ts";
 import { CardAttempts, plannerStalled, type KanbanGoal } from "./card-attempts.ts";
@@ -43,7 +45,14 @@ import {
   WorktreeDisposition,
 } from "./worktree.ts";
 import { Sessions } from "../sessions/sessions.ts";
-import { GoalSchedules } from "./goal-schedules.ts";
+import { GoalMergeState, GoalSchedules } from "./goal-schedules.ts";
+import { GoalQuestions } from "../questions/questions.ts";
+import {
+  QuestionAnswerRefused,
+  QuestionNotFound,
+  type QuestionAnswer,
+} from "../questions/contracts.ts";
+import { suggestedGoalOf } from "../questions/markdown.ts";
 import { ProjectScheduler } from "./scheduler.ts";
 import { BoardHealth } from "./board-health.ts";
 import type {
@@ -157,6 +166,39 @@ const describePatch = (patch: CardPatch) =>
     .map(([field, value]) => `${field}: ${JSON.stringify(value)}`)
     .join("; ");
 
+/** A merge that took the Goal's work out of its hands (병합 후); everything else is before it. */
+const postMergeState = GoalMergeState.match({
+  Merged: () => true,
+  ManualMerge: () => true,
+  PullRequestPending: () => true,
+  PullRequestCreated: () => true,
+  PullRequestUncertain: () => true,
+  PullRequestFailed: () => true,
+  Stopped: () => false,
+  ResolvingConflict: () => false,
+  Verifying: () => false,
+  VerifyFailed: () => false,
+  WaitingWorktree: () => false,
+  TargetMoving: () => false,
+  AwaitingDecision: () => false,
+});
+
+/** What a stakeholder answers: the conversation whose Goal asked, and the choice. */
+export interface QuestionAnswerInput {
+  readonly sessionId: string;
+  readonly questionId: string;
+  readonly choiceId: string;
+  readonly note?: string | undefined;
+}
+
+/** The planner's word that it reconciled answers with the cards it lists. */
+export interface MarkReconciledInput {
+  readonly sessionId: string;
+  /** The questions it reconciled; all of the Goal's reconciling questions when absent. */
+  readonly questionIds?: ReadonlyArray<string> | undefined;
+  readonly reconciledCardIds: ReadonlyArray<string>;
+}
+
 const make = Effect.gen(function* () {
   const workflows = yield* Workflows;
   const ops = boardOps(workflows);
@@ -168,6 +210,34 @@ const make = Effect.gen(function* () {
   const scheduler = yield* ProjectScheduler;
   const sessions = yield* Sessions;
   const health = yield* BoardHealth;
+  const questions = yield* GoalQuestions;
+  /** Stores an answer; an answer this service built always encodes, so a SchemaError is a defect. */
+  const storeAnswer = (
+    projectId: string,
+    goalInstanceId: string,
+    questionId: string,
+    answer: QuestionAnswer,
+  ) =>
+    questions
+      .saveAnswer(projectId, goalInstanceId, questionId, answer)
+      .pipe(Effect.catchTag("SchemaError", Effect.die));
+  /** The Goal's questions; a stored row that does not decode is a defect. */
+  const questionsOf = (projectId: string, goalInstanceId: string) =>
+    questions
+      .listQuestions(projectId, goalInstanceId)
+      .pipe(Effect.catchTag("SchemaError", Effect.die));
+  /** The project of a conversation that answers; one that is gone has no Goal to answer. */
+  const projectOf = (sessionId: string) =>
+    sessions.get(sessionId).pipe(
+      Effect.map((session) => session.projectId),
+      Effect.catchTags({
+        SchemaError: Effect.die,
+        SessionNotFound: () => Effect.fail(QuestionAnswerRefused.make({ reason: "goal_missing" })),
+      }),
+    );
+  const isoNow = Effect.map(Clock.currentTimeMillis, (millis) =>
+    DateTime.formatIso(DateTime.makeUnsafe(millis)),
+  );
 
   const refuse = (reason: KanbanActionRefused["reason"]) => KanbanActionRefused.make({ reason });
 
@@ -1027,6 +1097,189 @@ const make = Effect.gen(function* () {
       yield* orchestrator.restart({ sessionId, goalInstanceId: goal.goalInstanceId });
     }),
 
+    /**
+     * Takes a stakeholder's answer (4-A 재조정). The same choice as the one the work follows only
+     * updates the note. A different one after the merge is kept as unapplied with a suggested
+     * Goal; before the merge it applies at once while no affected card started, and otherwise
+     * holds the affected cards (QuestionReconciling, no failure penalty), closes the Goal's open
+     * merge reviews and wakes the planner with question_answered.
+     */
+    answerQuestion: Effect.fn("KanbanBoardActions.answerQuestion")(function* (
+      input: QuestionAnswerInput,
+    ) {
+      const goalInstanceId = yield* workflows.goalInstanceId(input.sessionId);
+      if (goalInstanceId === null)
+        return yield* QuestionAnswerRefused.make({ reason: "goal_missing" });
+      const projectId = yield* projectOf(input.sessionId);
+      const question = (yield* questionsOf(projectId, goalInstanceId)).find(
+        (found) => found.questionId === input.questionId,
+      );
+      if (question === undefined)
+        return yield* QuestionNotFound.make({ goalInstanceId, questionId: input.questionId });
+      if (!question.choices.some(({ id }) => id === input.choiceId))
+        return yield* QuestionAnswerRefused.make({ reason: "choice_invalid" });
+      const previous = question.answer;
+      const answeredAt = yield* isoNow;
+      const note = input.note ?? previous?.note;
+      const save = (answer: QuestionAnswer) =>
+        Effect.as(storeAnswer(projectId, goalInstanceId, question.questionId, answer), answer);
+      const effectiveBefore = previous?.choiceId ?? question.defaultChoiceId;
+      // The note never decides: the same choice only updates it.
+      if (input.choiceId === effectiveBefore)
+        return yield* save({
+          ...previous,
+          choiceId: input.choiceId,
+          ...optionalProperty("note", note),
+          resolution: previous?.resolution ?? "confirmed_default",
+          answeredAt,
+        });
+      const answered = { choiceId: input.choiceId, ...optionalProperty("note", note), answeredAt };
+      const state = yield* workflows.get(input.sessionId);
+      const merge = Option.getOrNull(
+        Option.map(yield* schedules.get(goalInstanceId), (found) => found.merge),
+      );
+      const postMerge =
+        (merge !== null && postMergeState(merge)) ||
+        state.goal?.status === "completed" ||
+        state.plan?.status === "completed" ||
+        state.plan?.status === "closed";
+      // Merged work and completed Goals stay as they are; a follow-up Goal is only suggested.
+      if (postMerge)
+        return yield* save({
+          ...answered,
+          resolution: "unapplied_post_merge",
+          suggestedGoal: suggestedGoalOf({ question, choiceId: input.choiceId }),
+        });
+      const steps = state.plan?.steps ?? [];
+      const affected = steps.filter((step) =>
+        question.affectedCardIds.length > 0
+          ? question.affectedCardIds.includes(step.id)
+          : step.status !== "done",
+      );
+      const kanban = yield* kanbanOf(input.sessionId);
+      const started = affected.some(
+        (step) =>
+          step.status === "in_progress" || step.status === "verify" || step.status === "done",
+      );
+      if (Option.isNone(kanban) && !started)
+        return yield* save({ ...answered, resolution: "applied_pre_merge" });
+      const saved = yield* save({ ...answered, resolution: "reconciling" });
+      if (Option.isNone(kanban)) return saved;
+      const goal = kanban.value;
+      const author = BoardAuthor.cases.User.make({});
+      // Done cards stay done; the planner adds cards for what the answer changes in them.
+      yield* Effect.forEach(
+        affected.filter((step) => step.status !== "done"),
+        Effect.fnUntraced(function* (step) {
+          yield* attempts.updateLadder(goalInstanceId, step.id, (current) => ({
+            ...current,
+            reason: CardHoldReason.cases.QuestionReconciling.make({
+              questionIds: EffectArray.dedupe([
+                ...(current.reason !== null &&
+                CardHoldReason.guards.QuestionReconciling(current.reason)
+                  ? current.reason.questionIds
+                  : []),
+                question.questionId,
+              ]),
+            }),
+          }));
+          // Its delivery ends as Stopped: no failure, and the generation stays.
+          if (step.status === "in_progress" || step.status === "verify")
+            yield* interrupt(
+              goal,
+              step,
+              "blocked",
+              `card ${step.id} waits for question ${question.questionId} to be reconciled`,
+              author,
+            );
+        }),
+        { discard: true },
+      );
+      // The Goal's merge reviews were about work the answer changes.
+      const open = (yield* decisions.forGoal(goal.sessionId, goalInstanceId)).filter(
+        (request) =>
+          Predicate.isTagged(request.state, "Pending") &&
+          (DecisionKind.guards.PreReleaseReview(request.kind) ||
+            DecisionKind.guards.ProtectedBranchMerge(request.kind)),
+      );
+      yield* Effect.forEach(
+        open,
+        (request) =>
+          decisions.close(
+            DecisionCloseScope.Request({ requestId: request.requestId }),
+            "orchestrator_cancelled",
+          ),
+        { discard: true },
+      );
+      yield* schedules.setVerifiedHead(goalInstanceId, null);
+      if (merge !== null && GoalMergeState.guards.AwaitingDecision(merge))
+        yield* schedules.setMerge(goalInstanceId, null);
+      yield* orchestrator.poke(goalInstanceId);
+      return saved;
+    }),
+
+    /**
+     * The planner reconciled answers: they count as applied before the merge, the listed cards'
+     * QuestionReconciling holds end, and blocked ones go back to ready (backlog while a
+     * dependency is unfinished) with their failure streak kept.
+     */
+    markReconciled: Effect.fn("KanbanBoardActions.markReconciled")(function* (
+      input: MarkReconciledInput,
+      author: BoardAuthor,
+    ) {
+      const goalInstanceId = yield* workflows.goalInstanceId(input.sessionId);
+      if (goalInstanceId === null)
+        return yield* QuestionAnswerRefused.make({ reason: "goal_missing" });
+      const projectId = yield* projectOf(input.sessionId);
+      const reconciling = (yield* questionsOf(projectId, goalInstanceId)).filter(
+        (question) =>
+          question.answer?.resolution === "reconciling" &&
+          (input.questionIds === undefined || input.questionIds.includes(question.questionId)),
+      );
+      yield* Effect.forEach(
+        reconciling,
+        (question) =>
+          question.answer === null
+            ? Effect.void
+            : storeAnswer(projectId, goalInstanceId, question.questionId, {
+                ...question.answer,
+                resolution: "applied_pre_merge",
+                reconciledCardIds: input.reconciledCardIds,
+              }),
+        { discard: true },
+      );
+      const steps = (yield* workflows.get(input.sessionId)).plan?.steps ?? [];
+      yield* Effect.forEach(
+        steps.filter((step) => input.reconciledCardIds.includes(step.id)),
+        Effect.fnUntraced(function* (step) {
+          const ladder = yield* attempts.ladder(goalInstanceId, step.id);
+          if (ladder.reason === null || !CardHoldReason.guards.QuestionReconciling(ladder.reason))
+            return;
+          yield* attempts.updateLadder(goalInstanceId, step.id, (current) => ({
+            ...current,
+            reason: null,
+          }));
+          if (step.status !== "blocked") return;
+          const waiting = step.dependsOn.some(
+            (id) => steps.find((other) => other.id === id)?.status !== "done",
+          );
+          yield* workflows.transitionCard(
+            input.sessionId,
+            {
+              cardId: step.id,
+              from: "blocked",
+              to: waiting ? "backlog" : "ready",
+              detail: `card ${step.id} reconciled with the stakeholder's answer`,
+            },
+            author,
+          );
+        }),
+        { discard: true },
+      );
+      yield* orchestrator.poke(goalInstanceId);
+      return { reconciledQuestionIds: reconciling.map((question) => question.questionId) };
+    }),
+
     /** Puts a dead-lettered card back on the queue. */
     requeueCard: (sessionId: string, cardId: string, author: BoardAuthor) =>
       orchestrator.requeue(sessionId, cardId, author),
@@ -1038,5 +1291,7 @@ export class KanbanBoardActions extends Context.Service<
   KanbanBoardActions,
   Effect.Success<typeof make>
 >()("memory-agent/kanban/board-actions/KanbanBoardActions") {
-  static readonly layer = Layer.effect(KanbanBoardActions, make);
+  static readonly layer = Layer.effect(KanbanBoardActions, make).pipe(
+    Layer.provide(GoalQuestions.layer),
+  );
 }

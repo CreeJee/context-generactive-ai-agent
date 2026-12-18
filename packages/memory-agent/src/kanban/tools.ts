@@ -1,5 +1,6 @@
 import { Context, Data, Effect, HashMap, Iterable, Layer, Match, Option, Schema } from "effect";
 import type { PlatformError } from "effect/PlatformError";
+import type { SqlError } from "effect/sql";
 import { AppEvents } from "../events/app-events.ts";
 import { runTool, type RunTool } from "../tools/run-tool.ts";
 import {
@@ -32,6 +33,7 @@ import type { HumanDecisionRefused } from "./human-decision.ts";
 import type { PersistedQueueItemsFailed } from "./persisted-queue-store.ts";
 import type { CardWorktreeFailed } from "./worktree.ts";
 import type { KanbanAttentionReason } from "./attention.ts";
+import type { QuestionAnswerRefused, QuestionNotFound } from "../questions/contracts.ts";
 
 /**
  * The orchestrator model's kanban tools (docs/kanban-orchestration.md "수정 권한"). The loop runs
@@ -113,6 +115,11 @@ const KanbanEdit = Schema.Union([
     card: CardDraft,
   }),
   Schema.Struct({
+    action: Schema.Literal("mark_reconciled"),
+    questionIds: Schema.optional(Schema.Array(Schema.String)),
+    reconciledCardIds: Schema.Array(CardId),
+  }),
+  Schema.Struct({
     action: Schema.Literal("insert_prerequisite"),
     card: CardDraft,
     cardIds: Schema.Array(CardId).pipe(Schema.check(Schema.isMinLength(1))),
@@ -177,6 +184,9 @@ type ActionFailure =
   | GoalScheduleStorageFailed
   | PersistedQueueItemsFailed
   | WorkflowStorageError
+  | QuestionAnswerRefused
+  | QuestionNotFound
+  | SqlError.SqlError
   | PlatformError;
 
 const readBoard = {
@@ -192,6 +202,7 @@ const editBoard = {
 - split: replace a card that is not running with smaller cards. The parts keep its dependencies, and cards that depended on it wait for every part.
 - merge: replace cards that are not running with one card that does all of their work. Cards that depended on any of them depend on the new card.
 - insert_prerequisite: add one card for work that cards stopped with a MissingPrerequisite yield need first. Every card in cardIds must be blocked with a Yielded hold; each comes to depend on the new card, restarts in a fresh agent conversation on a clean worktree from the Goal HEAD (its failure streak kept) and goes to backlog, so it becomes ready once the new card is done. List every card asking for the same work in one call.
+- mark_reconciled: after adapting the board to stakeholder answers (question_answered), mark those questions reconciled (questionIds; every reconciling question of the Goal when omitted). The cards in reconciledCardIds lose their QuestionReconciling hold; blocked ones go back to ready, or backlog while a dependency is unfinished, keeping their failure streak.
 - cancel: take a card off the board. A running attempt is stopped; the card's work stays on its branch.
 - move: move a card between statuses. Moving a running card stops its attempt. Moving a blocked card back to ready after replanning it starts a new failure streak; the next repeated failure goes to a person. A refused move answers the card's status now and the statuses it may move to.
 - requeue: put a blocked card the queue dead-lettered back on the queue. It continues in its worktree.
@@ -247,6 +258,10 @@ const make = Effect.gen(function* () {
             Effect.succeed({ error: "human_decision_refused" as const, reason: refused.reason }),
           PlanDependenciesRejected: () =>
             Effect.succeed({ error: "plan_dependencies_rejected" as const }),
+          QuestionAnswerRefused: (refused) =>
+            Effect.succeed({ error: "question_answer_refused" as const, reason: refused.reason }),
+          QuestionNotFound: ({ questionId }) =>
+            Effect.succeed({ error: "question_not_found" as const, questionId }),
           PlanOutcomesRejected: ({ unknown }) =>
             Effect.succeed({
               error: "plan_outcomes_rejected" as const,
@@ -310,6 +325,8 @@ const make = Effect.gen(function* () {
               merge: ({ cardIds, card }) => actions.mergeCards(sessionId, cardIds, card, author),
               insert_prerequisite: ({ card, cardIds }) =>
                 actions.insertPrerequisite(sessionId, card, cardIds, author),
+              mark_reconciled: ({ questionIds, reconciledCardIds }) =>
+                actions.markReconciled({ sessionId, questionIds, reconciledCardIds }, author),
               cancel: ({ cardId }) => actions.cancelCard(sessionId, cardId, author),
               move: ({ cardId, from, to }) =>
                 actions
@@ -361,6 +378,7 @@ Your part is what the loop cannot decide. Read the board with read_kanban_board,
 - A user's change request to a running card: settle_change_request (apply, reassign, or reject with a reason).
 - A changed Goal: apply_goal_change for the cards it holds; they wait for it. A new outcome holds no card: add cards for it.
 - A blocked card with a Yielded hold: its agent stopped it with yield_card. Read the reason and note: MissingPrerequisite needs a card for the missing work: give the cards whose notes ask for the same work one insert_prerequisite call listing them all, never one card each. TooLarge needs a split, RuleUnclear needs a decision or a question to the user.
+- Cards with a QuestionReconciling hold: a stakeholder's answer changed a choice they were built on. Adapt the board to the new choice (edit, add or split cards; never reopen done cards: add cards instead), then mark_reconciled with the question ids and the cards that may continue.
 - A blocked card whose deliveries ran out: requeue once the cause is understood.
 - The user asks the board to target the branch they now have checked out: retarget.
 - A Goal outcome that is unplanned or not_met: add cards that serve it (their outcomes name its id), reading a not_met verdict for what is missing.
@@ -385,6 +403,8 @@ const reasonText = {
     "Another Goal merged into this Goal's target and a finished card no longer passes: add cards to fix it.",
   card_yielded:
     "A card agent stopped its card with yield_card: read each yielded card's reason and note on the board. MissingPrerequisite: merge the requests that ask for the same work into one insert_prerequisite call listing every such card. TooLarge: split the card. RuleUnclear: decide or ask the user.",
+  question_answered:
+    "A stakeholder answered a question with a choice other than the one the work followed, before the merge. The cards it affects wait with a QuestionReconciling hold (running ones were stopped without a failure; done cards stay done). Change, add or split cards for the new choice, then call edit_kanban_board mark_reconciled with the question ids and the cards that may continue; the Goal does not verify or merge until then.",
 } as const satisfies { readonly [Reason in KanbanAttentionReason]: string };
 
 /** The automatic follow-up prompt when the loop needs the model. */

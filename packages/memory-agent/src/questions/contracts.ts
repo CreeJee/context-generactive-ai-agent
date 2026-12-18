@@ -26,11 +26,18 @@ export const AnswerResolution = Schema.Literals([
 ]);
 export type AnswerResolution = typeof AnswerResolution.Type;
 
+/** A follow-up Goal proposed for an answer that arrived after the merge; never started on its own. */
+export const SuggestedGoal = Schema.Struct({
+  statement: Schema.String,
+  rationale: Schema.String,
+});
+export type SuggestedGoal = typeof SuggestedGoal.Type;
+
 export const QuestionAnswer = Schema.Struct({
   choiceId: Schema.String,
   note: Schema.optional(Schema.String),
   resolution: AnswerResolution,
-  suggestedGoal: Schema.optional(Schema.String),
+  suggestedGoal: Schema.optional(SuggestedGoal),
   answeredAt: Schema.String,
   reconciledCardIds: Schema.optional(Schema.Array(Schema.String)),
 });
@@ -105,4 +112,12 @@ export class AssumptionNotFound extends Schema.TaggedError<
 >()("AssumptionNotFound", {
   goalInstanceId: Schema.String,
   assumptionId: Schema.String,
+}) {}
+
+/** An answer the Goal cannot take: its choice is none of the question's, or the conversation has no Goal. */
+export class QuestionAnswerRefused extends Schema.TaggedError<
+  QuestionAnswerRefused,
+  { readonly brand: unique symbol }
+>()("QuestionAnswerRefused", {
+  reason: Schema.Literals(["choice_invalid", "goal_missing"]),
 }) {}

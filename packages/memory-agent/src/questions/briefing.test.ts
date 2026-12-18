@@ -123,7 +123,7 @@ describe("preReleaseBriefing", () => {
         yield* store.saveAnswer("project", "goal", "late", {
           choiceId: "later",
           resolution: "unapplied_post_merge",
-          suggestedGoal: "환불을 다음 날로",
+          suggestedGoal: { statement: "환불을 다음 날로", rationale: "병합 뒤 답" },
           answeredAt: "t",
         });
         yield* store.saveAnswer("project", "goal", "busy", {
@@ -169,12 +169,12 @@ describe("preReleaseBriefing", () => {
         expect(summaryMarkdown).toContain("### 도메인 규칙");
 
         expect(view.questions.implementedDefaults.map((q) => q.questionId)).toEqual(["open"]);
-        expect(view.questions.answered.map((q) => [q.questionId, q.answer?.suggestedGoal])).toEqual(
-          [
-            ["late", "환불을 다음 날로"],
-            ["busy", undefined],
-          ],
-        );
+        expect(
+          view.questions.answered.map((q) => [q.questionId, q.answer?.suggestedGoal?.statement]),
+        ).toEqual([
+          ["late", "환불을 다음 날로"],
+          ["busy", undefined],
+        ]);
         expect(view.questions.reconcilingCount).toBe(1);
         expect(view.assumptions).toEqual([
           expect.objectContaining({ assumptionId: "as1", cardId: "c1", recordedBy: "card_agent" }),

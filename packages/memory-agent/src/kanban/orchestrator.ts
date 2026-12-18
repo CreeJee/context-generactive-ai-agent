@@ -24,6 +24,7 @@ import { Projects } from "../projects/projects.ts";
 import { projectUnder } from "../sessions/contracts.ts";
 import { Sessions } from "../sessions/sessions.ts";
 import { Wiki } from "../wiki/wiki.ts";
+import { GoalQuestions } from "../questions/questions.ts";
 import { CardApprovalChange, type BoardEditRefused } from "../workflow/board-edit.ts";
 import { BoardAuthor, cardWaitsForNobody, type CardStatus } from "../workflow/card.ts";
 import {
@@ -103,6 +104,10 @@ import { KanbanAttentionReason } from "./attention.ts";
  * records; nothing it did is replayed.
  */
 
+/** A card a stakeholder's answer holds until the planner reconciles it (4-A 재조정). */
+const reconciling = (ladder: CardLadder) =>
+  ladder.reason !== null && Predicate.isTagged(ladder.reason, "QuestionReconciling");
+
 /**
  * The reasons the loop's own work raises; waking the planner for one is a planner round. A user's
  * change and a changed Goal are the user's, and file overlaps are scheduling.
@@ -114,6 +119,7 @@ const plannerRoundReasons: readonly KanbanAttentionReason[] = [
   "checks_unjudged",
   "upstream_regressed",
   "card_yielded",
+  "question_answered",
 ];
 
 /**
@@ -244,6 +250,7 @@ const make = (options: KanbanOrchestratorOptions) =>
     const sessions = yield* Sessions;
     const projects = yield* Projects;
     const wiki = yield* Wiki;
+    const questions = yield* GoalQuestions;
     const engine = yield* WorkflowEngine.WorkflowEngine;
     const executions = yield* OwnerWorkflowStorage;
     const admission = yield* OwnerWorkflowAdmission;
@@ -998,12 +1005,14 @@ const make = (options: KanbanOrchestratorOptions) =>
         (step) =>
           step.status === "in_progress" &&
           !HashSet.has(busy, step.id) &&
-          !holdsCard(goal.hold, step.id),
+          !holdsCard(goal.hold, step.id) &&
+          !reconciling(ladderOf(step.id)),
       );
       const ready = steps.filter(
         (step) =>
           step.status === "ready" &&
           !holdsCard(goal.hold, step.id) &&
+          !reconciling(ladderOf(step.id)) &&
           !HashSet.has(busy, step.id) &&
           (ladderOf(step.id).notBefore ?? 0) <= now,
       );
@@ -1271,6 +1280,9 @@ const make = (options: KanbanOrchestratorOptions) =>
         Option.getOrNull(Option.map(schedule, (found) => found.merge)),
       );
       const unjudged = yield* merges.unjudged(goalInstanceId);
+      const reconcilingAnswers = (yield* questions.reconcilingAnswers(goalInstanceId)).map(
+        (answer) => `${answer.questionId}=${answer.choiceId}`,
+      );
       const raised = {
         goal_changed: goal.hold !== null,
         replan_requested: replanning.length > 0,
@@ -1290,6 +1302,7 @@ const make = (options: KanbanOrchestratorOptions) =>
           (step) =>
             step.status === "blocked" && Predicate.isTagged(ladderOf(step.id).reason, "Yielded"),
         ),
+        question_answered: reconcilingAnswers.length > 0,
       } as const satisfies Record<KanbanAttentionReason, boolean>;
       // A paused Goal wakes no planner; the model hears about the board once it resumes.
       const reasons = paused
@@ -1310,6 +1323,7 @@ const make = (options: KanbanOrchestratorOptions) =>
         replanning.join(","),
         requests,
         notices.join(","),
+        reconcilingAnswers.join(","),
       ].join("|");
       const changed = goal.planner.situation !== situation;
       const announcing = reasons.length > 0 && changed;
@@ -1708,5 +1722,7 @@ export class KanbanOrchestrator extends Context.Service<
   Effect.Success<ReturnType<typeof make>>
 >()("memory-agent/kanban/orchestrator/KanbanOrchestrator") {
   static readonly layer = (options: KanbanOrchestratorOptions = {}) =>
-    Layer.effect(KanbanOrchestrator, make(options)).pipe(Layer.provide(Wiki.layer));
+    Layer.effect(KanbanOrchestrator, make(options)).pipe(
+      Layer.provide([Wiki.layer, GoalQuestions.layer]),
+    );
 }

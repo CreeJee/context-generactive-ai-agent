@@ -14,6 +14,8 @@ export const KanbanAttentionReason = Schema.Literals([
   "upstream_regressed",
   /** A card agent stopped a card with yield_card. */
   "card_yielded",
+  /** A stakeholder's answer changed a choice before the merge; its cards wait to be reconciled. */
+  "question_answered",
 ]);
 export type KanbanAttentionReason = typeof KanbanAttentionReason.Type;
 
