@@ -11,6 +11,8 @@ const parentToolNames = HashSet.fromIterable([
   "read_wiki",
   "edit_wiki_overlay",
   "resolve_plan_graph",
+  "read_goal_questions",
+  "edit_goal_questions",
   "delegate_to_agent",
   "cancel_background_task",
   "get_background_result",

@@ -68,6 +68,9 @@ export const builtinToolEffects = {
   // Changes the project's term list, which later runs and cards read.
   save_project_terms: "effectful",
   yield_card: "effectful",
+  read_goal_questions: "read",
+  edit_goal_questions: "effectful",
+  record_assumption: "effectful",
 } as const satisfies Record<string, "read" | "effectful">;
 
 /**
@@ -127,6 +130,9 @@ export const builtinToolWorkFolder = {
   save_project_commands: "keeps",
   save_project_terms: "keeps",
   yield_card: "keeps",
+  read_goal_questions: "keeps",
+  edit_goal_questions: "keeps",
+  record_assumption: "keeps",
 } as const satisfies Record<
   keyof typeof builtinToolEffects,
   "changes" | "changes_when_approval_required" | "keeps"

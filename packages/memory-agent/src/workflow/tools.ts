@@ -32,6 +32,18 @@ import {
   wikiToolSession,
 } from "./wiki-tools.ts";
 import {
+  editGoalQuestions,
+  questionToolHandlers,
+  questionToolSession,
+  readGoalQuestions,
+  type EditGoalQuestionsInput,
+  type MarkReconciled,
+} from "./question-tools.ts";
+import { GoalQuestions } from "../questions/questions.ts";
+import { KanbanBoardActions } from "../kanban/board-actions.ts";
+import type { QuestionAnswerRefused } from "../questions/contracts.ts";
+import { SecureRandom } from "effect/crypto";
+import {
   PlanDependencyIssue,
   planDependencyIssues,
   PlanSchedule,
@@ -106,7 +118,9 @@ type WorkflowTool =
   | "closePlan"
   | "readWiki"
   | "editWikiOverlay"
-  | "resolvePlanGraph";
+  | "resolvePlanGraph"
+  | "readGoalQuestions"
+  | "editGoalQuestions";
 
 /**
  * What a Plan save answers: the saved version and each step's id, title, status and dependencies.
@@ -131,6 +145,12 @@ const savedPlan = ({ phase, plan }: WorkflowState) => ({
         },
 });
 
+/** What the board's mark_reconciled fails with besides a refusal, which answers an error code. */
+type MarkReconciledError = Exclude<
+  Effect.Error<ReturnType<KanbanBoardActions["Service"]["markReconciled"]>>,
+  QuestionAnswerRefused
+>;
+
 /** The workflow tools each phase offers, in the order the model sees them. */
 const phaseTools = {
   planning: [
@@ -143,6 +163,8 @@ const phaseTools = {
     "readWiki",
     "editWikiOverlay",
     "resolvePlanGraph",
+    "readGoalQuestions",
+    "editGoalQuestions",
   ],
   running: [
     "updateGoal",
@@ -153,6 +175,8 @@ const phaseTools = {
     "readWiki",
     "editWikiOverlay",
     "resolvePlanGraph",
+    "readGoalQuestions",
+    "editGoalQuestions",
   ],
   completed: ["startNewGoal"],
   chat: [],
@@ -166,6 +190,11 @@ const make = Effect.gen(function* () {
   >();
   // The merge queue sits below these tools when this owner runs one; approving a spec rechecks it.
   const goalMerges = yield* Effect.serviceOption(GoalMerges);
+  const questionRuntime = yield* Effect.context<
+    Workflows | GoalQuestions | SqlClient.SqlClient | SecureRandom.SecureRandom
+  >();
+  // The board sits below these tools when this owner runs one; mark_reconciled goes through it.
+  const boardActions = yield* Effect.serviceOption(KanbanBoardActions);
   const withGoalMerges = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     Option.match(goalMerges, {
       onNone: () => effect,
@@ -289,6 +318,7 @@ const make = Effect.gen(function* () {
         ),
 
       ...wikiCalls(sessionId),
+      ...questionCalls(sessionId, runId),
     };
   };
 
@@ -301,6 +331,33 @@ const make = Effect.gen(function* () {
         handlers.editWikiOverlay(input).pipe(withGoalMerges, Effect.provideContext(wikiRuntime)),
       resolvePlanGraph: (input: Parameters<typeof handlers.resolvePlanGraph>[0]) =>
         handlers.resolvePlanGraph(input).pipe(Effect.provideContext(wikiRuntime)),
+    };
+  };
+
+  /** The stakeholder question tools' calls in `sessionId`; each reads the session's Goal anew. */
+  const questionCalls = (sessionId: string, runId: string) => {
+    const handlers = (call: ToolCall) => {
+      const markReconciled: Option.Option<MarkReconciled<MarkReconciledError>> = Option.map(
+        boardActions,
+        (actions) => (input) =>
+          actions
+            .markReconciled(
+              { sessionId, ...input },
+              BoardAuthor.cases.Orchestrator.make({ runId, toolCallId: call.toolCallId }),
+            )
+            .pipe(
+              Effect.catchTag("QuestionAnswerRefused", ({ reason }) =>
+                Effect.succeed({ error: reason }),
+              ),
+            ),
+      );
+      return questionToolHandlers({ session: questionToolSession(sessionId), markReconciled });
+    };
+    return {
+      readGoalQuestions: (_input: typeof readGoalQuestions.parameters.Type, call: ToolCall) =>
+        handlers(call).readGoalQuestions().pipe(Effect.provideContext(questionRuntime)),
+      editGoalQuestions: (input: EditGoalQuestionsInput, call: ToolCall) =>
+        handlers(call).editGoalQuestions(input).pipe(Effect.provideContext(questionRuntime)),
     };
   };
 
@@ -319,6 +376,8 @@ const make = Effect.gen(function* () {
         readWiki: runTool({ ...readWiki, handler: calls.readWiki }),
         editWikiOverlay: runTool({ ...editWikiOverlay, handler: calls.editWikiOverlay }),
         resolvePlanGraph: runTool({ ...resolvePlanGraph, handler: calls.resolvePlanGraph }),
+        readGoalQuestions: runTool({ ...readGoalQuestions, handler: calls.readGoalQuestions }),
+        editGoalQuestions: runTool({ ...editGoalQuestions, handler: calls.editGoalQuestions }),
       } satisfies Record<WorkflowTool, RunTool>;
       return phaseTools[phase].map((tool) => tools[tool]);
     },

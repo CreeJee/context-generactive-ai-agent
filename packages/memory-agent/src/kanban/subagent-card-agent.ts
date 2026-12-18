@@ -54,6 +54,11 @@ import { cardToolProject, CardWorktrees, type CardWorktree } from "./worktree.ts
 import { CardFailure, CardYieldReason, VerdictFailure, type AgentFailureCode } from "./failures.ts";
 import { fallbackLogged, logFailure } from "../runtime/logged-failures.ts";
 import { PlanNodes } from "../workflow/plan-nodes.ts";
+import {
+  recordAssumption,
+  recordCardAssumption,
+  type RecordAssumptionInput,
+} from "../workflow/question-tools.ts";
 import { Workflows } from "../workflow/workflow.ts";
 import { providerRetryDelay } from "../workflow/provider-retry.ts";
 import { WorkTraceStore, type AttemptHandle } from "../work-trace/store.ts";
@@ -92,6 +97,7 @@ const cardInstructions = [
   "- When the card is done, reply with a short report of what you changed and how you checked it against the acceptance criteria.",
   "- If you cannot finish, say exactly what is missing; do not claim the card is done.",
   "- Call yield_card instead of finishing when you should not do the card yourself: MissingPrerequisite when out-of-scope prerequisite work must be done first, TooLarge when the card should be split, RuleUnclear when a rule or decision it depends on is unclear. Put what is needed in its note; your run ends after that step.",
+  "- Call record_assumption for a small non-blocking assumption you proceed on (a naming, a default the card leaves open): it is lighter than yield_card RuleUnclear and does not stop the card. Use yield_card RuleUnclear only when the card cannot proceed safely without a decision.",
 ].join("\n");
 
 const verifierInstructions = [
@@ -584,6 +590,19 @@ const make = Effect.gen(function* () {
                 tools: [
                   ...workTools(project, run.projectId, run.sessionId, mcp, skills),
                   yielded.runTool,
+                  runTool({
+                    ...recordAssumption,
+                    handler: (input: RecordAssumptionInput) =>
+                      recordCardAssumption({
+                        ...input,
+                        projectId: run.projectId,
+                        goalInstanceId: run.goalInstanceId,
+                        cardId: run.card.id,
+                      }).pipe(
+                        Effect.provideService(GoalQuestions, goalQuestions),
+                        Effect.provideService(SecureRandom.SecureRandom, crypto),
+                      ),
+                  }),
                 ],
                 systemPrompts: [
                   ...mcp.systemPrompts,
