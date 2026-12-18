@@ -26,8 +26,25 @@ export const DecisionAnswer = JsonTaggedUnion({
   FileOverlap: { choice: Schema.Literals(["wait", "proceed"]) },
   /** No choice skips the spec check. */
   SpecCheckRejected: { choice: Schema.Literals(["redesign", "update_wiki"]) },
+  PreReleaseReview: { choice: Schema.Literals(["merge", "create_pr", "manual_merge", "rework"]) },
 });
 export type DecisionAnswer = typeof DecisionAnswer.Type;
+
+type PreReleaseChoice = (typeof DecisionAnswer.cases.PreReleaseReview.Type)["choice"];
+
+/**
+ * The answers a PreReleaseReview takes: an unprotected target merges, a protected one takes a pull
+ * request (only with the GitHub CLI) or a manual merge; rework is always offered.
+ */
+export const preReleaseChoices = (facts: {
+  readonly protectedBranch: boolean;
+  readonly prAvailable: boolean;
+}): ReadonlyArray<PreReleaseChoice> =>
+  facts.protectedBranch
+    ? facts.prAvailable
+      ? ["create_pr", "manual_merge", "rework"]
+      : ["manual_merge", "rework"]
+    : ["merge", "rework"];
 
 /**
  * The card id of Goal-level requests. They are about the Goal's merge into the user's branch, not

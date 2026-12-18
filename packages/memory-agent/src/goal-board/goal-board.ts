@@ -21,6 +21,7 @@ import {
   DecisionAnswer,
   goalDecisionCardId,
   type HumanDecisionRequest,
+  preReleaseChoices,
 } from "../kanban/contracts.ts";
 import { DecisionKind } from "../kanban/human-decision-schema.ts";
 import { optionalProperty } from "../optional-property.ts";
@@ -341,6 +342,7 @@ const choicesOf: (kind: DecisionKind) => ReadonlyArray<DecisionChoice> = Decisio
   MergeConflict: () => DecisionAnswer.cases.MergeConflict.to.fields.choice.literals,
   FileOverlap: () => DecisionAnswer.cases.FileOverlap.to.fields.choice.literals,
   SpecCheckRejected: () => DecisionAnswer.cases.SpecCheckRejected.to.fields.choice.literals,
+  PreReleaseReview: preReleaseChoices,
 });
 
 const decodeAnswer = Schema.decodeUnknownOption(Schema.toType(DecisionAnswer));

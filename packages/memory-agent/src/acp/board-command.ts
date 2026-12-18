@@ -325,6 +325,10 @@ const choiceTexts = {
     message: "다시 설계",
     comment: "Decision answer: redesign the Goal's code so the spec check passes",
   }),
+  merge: msg({
+    message: "merge",
+    comment: "Decision answer: merge the Goal branch into the target branch",
+  }),
   update_wiki: msg({
     message: "위키 스펙 고치기",
     comment: "Decision answer: change the wiki spec the check used, then check again",
@@ -365,6 +369,17 @@ const decisionTexts: (kind: DecisionKind) => {
   SpecCheckRejected: ({ rejections, specSummary, extractedSignature, rejectionReason }) => ({
     title: msg`스펙 검사 연속 거절`,
     detail: msg`Goal 브랜치가 스펙 검사에서 ${{ rejections }}번 연속 거절됐습니다. 스펙 요약: ${{ specSummary }} / 추출 시그니처: ${{ extractedSignature }} / 거절 사유: ${{ rejectionReason }}. 코드를 다시 설계하거나 위키 스펙을 고쳐 주십시오. 검사를 건너뛰는 답은 없습니다.`,
+  }),
+  PreReleaseReview: ({
+    targetBranch,
+    domainChanges,
+    adrChanges,
+    glossaryChanges,
+    unansweredDefaults,
+    assumptions,
+  }) => ({
+    title: msg`배포 전 검토`,
+    detail: msg`Goal이 ${{ targetBranch }}에 merge되기 전에 검토가 필요합니다. 도메인 변경 ${{ domainChanges }}건, ADR 변경 ${{ adrChanges }}건, 단어사전 변경 ${{ glossaryChanges }}건, 답 없이 기본값으로 진행한 질문 ${{ unansweredDefaults }}건, 에이전트 가정 ${{ assumptions }}건입니다.`,
   }),
 });
 

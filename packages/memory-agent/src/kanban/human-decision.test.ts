@@ -21,6 +21,7 @@ import {
   HumanDecisions,
 } from "./human-decision.ts";
 import { VerdictFailure } from "./failures.ts";
+import { preReleaseChoices } from "./contracts.ts";
 
 const goal = {
   statement: "Run a Goal as a board",
@@ -388,6 +389,62 @@ testAgent()("human decisions", (it) => {
         [first.goalInstanceId, second.goalInstanceId].toSorted(),
       );
     }).pipe(Effect.provide([NodeFileSystem.layer, NodePath.layer])),
+  );
+
+  it.effect("takes only the PreReleaseReview answers the target branch and gh allow", () =>
+    Effect.gen(function* () {
+      const decisions = yield* HumanDecisions;
+      const all = DecisionAnswer.cases.PreReleaseReview.to.fields.choice.literals;
+      const combos = [
+        { protectedBranch: false, prAvailable: true, allowed: ["merge", "rework"] },
+        {
+          protectedBranch: true,
+          prAvailable: true,
+          allowed: ["create_pr", "manual_merge", "rework"],
+        },
+        { protectedBranch: true, prAvailable: false, allowed: ["manual_merge", "rework"] },
+      ];
+      yield* Effect.forEach(combos, ({ protectedBranch, prAvailable, allowed }) =>
+        Effect.gen(function* () {
+          expect(preReleaseChoices({ protectedBranch, prAvailable })).toEqual(allowed);
+          const { sessionId, goalInstanceId } = yield* boardSession();
+          const asked = yield* decisions.request({
+            sessionId,
+            goalInstanceId,
+            cardId: goalDecisionCardId,
+            occasion: DecisionOccasion.PreReleaseReview({ head: "abc" }),
+            kind: DecisionKind.cases.PreReleaseReview.make({
+              targetBranch: "main",
+              protectedBranch,
+              prAvailable,
+              domainChanges: 1,
+              adrChanges: 0,
+              glossaryChanges: 0,
+              unansweredDefaults: 0,
+              assumptions: 0,
+            }),
+            author: orchestrator,
+          });
+          const answer = (choice: (typeof all)[number]) =>
+            decisions.answer({
+              sessionId,
+              goalInstanceId,
+              cardId: goalDecisionCardId,
+              requestId: asked.requestId,
+              factsSeq: asked.factsSeq,
+              answer: DecisionAnswer.cases.PreReleaseReview.make({ choice }),
+            });
+          yield* Effect.forEach(
+            all.filter((choice) => !allowed.includes(choice)),
+            (choice) =>
+              Effect.map(Effect.flip(answer(choice)), (refused) =>
+                expect(refused).toMatchObject({ reason: "answer_invalid" }),
+              ),
+          );
+          yield* answer("rework");
+        }),
+      );
+    }),
   );
 });
 

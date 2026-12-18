@@ -869,6 +869,7 @@ const make = (options: KanbanOrchestratorOptions) =>
         ProtectedBranchMerge: () => Effect.void,
         MergeConflict: () => Effect.void,
         SpecCheckRejected: () => Effect.void,
+        PreReleaseReview: () => Effect.void,
       });
     };
 

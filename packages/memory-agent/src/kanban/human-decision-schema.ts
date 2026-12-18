@@ -47,6 +47,20 @@ export const DecisionKind = JsonTaggedUnion({
     extractedSignature: Schema.String,
     rejectionReason: Schema.String,
   },
+  /**
+   * Checkpoint ②: the Goal passed its Goal-level check and carries a factory briefing, so it stops
+   * for a person before it merges. The counts summarize the 배포 전 브리핑.
+   */
+  PreReleaseReview: {
+    targetBranch: Schema.String,
+    protectedBranch: Schema.Boolean,
+    prAvailable: Schema.Boolean,
+    domainChanges: Schema.Int,
+    adrChanges: Schema.Int,
+    glossaryChanges: Schema.Int,
+    unansweredDefaults: Schema.Int,
+    assumptions: Schema.Int,
+  },
 });
 export type DecisionKind = typeof DecisionKind.Type;
 

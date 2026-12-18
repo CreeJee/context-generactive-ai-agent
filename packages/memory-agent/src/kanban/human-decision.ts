@@ -39,6 +39,7 @@ import {
   type DecisionState as DecisionStateCases,
   goalDecisionCardId,
   type HumanDecisionRequest,
+  preReleaseChoices,
 } from "./contracts.ts";
 import {
   DecisionKind,
@@ -64,6 +65,7 @@ export const decisionKindName = DecisionKind.match({
   MergeConflict: () => "MergeConflict" as const,
   FileOverlap: () => "FileOverlap" as const,
   SpecCheckRejected: () => "SpecCheckRejected" as const,
+  PreReleaseReview: () => "PreReleaseReview" as const,
 });
 
 /** Whether a request kind is about one card or the whole Goal. */
@@ -75,6 +77,7 @@ export const decisionSubject: (kind: DecisionKind) => "card" | "goal" = Decision
   ProtectedBranchMerge: () => "goal" as const,
   MergeConflict: () => "goal" as const,
   SpecCheckRejected: () => "goal" as const,
+  PreReleaseReview: () => "goal" as const,
 });
 
 /** The answer's tag; it names the request kind the answer is for. */
@@ -86,6 +89,7 @@ const decisionAnswerName = DecisionAnswer.match({
   MergeConflict: () => "MergeConflict" as const,
   FileOverlap: () => "FileOverlap" as const,
   SpecCheckRejected: () => "SpecCheckRejected" as const,
+  PreReleaseReview: () => "PreReleaseReview" as const,
 });
 
 /**
@@ -101,6 +105,7 @@ export const decisionChoices = {
   MergeConflict: { resolved: null, stop: null },
   FileOverlap: { wait: "ready", proceed: "ready" },
   SpecCheckRejected: { redesign: null, update_wiki: null },
+  PreReleaseReview: { merge: null, create_pr: null, manual_merge: null, rework: null },
 } as const satisfies {
   readonly [Tag in keyof typeof DecisionAnswer.cases]: Record<
     (typeof DecisionAnswer.cases)[Tag]["to"]["fields"]["choice"]["Type"],
@@ -117,6 +122,7 @@ export const answeredCardStatus: (answer: DecisionAnswer) => CardStatus | null =
     MergeConflict: ({ choice }) => decisionChoices.MergeConflict[choice],
     FileOverlap: ({ choice }) => decisionChoices.FileOverlap[choice],
     SpecCheckRejected: ({ choice }) => decisionChoices.SpecCheckRejected[choice],
+    PreReleaseReview: ({ choice }) => decisionChoices.PreReleaseReview[choice],
   });
 
 /** Where a request stands (`contracts.ts`). */
@@ -135,6 +141,8 @@ export type DecisionOccasion = Data.TaggedEnum<{
   MergeConflict: { readonly goalHead: string; readonly targetHead: string };
   FileOverlap: { readonly otherGoalInstanceId: string };
   SpecCheckRejected: { readonly answered: number };
+  /** Keyed by the Goal head, so a rework's new head asks anew. */
+  PreReleaseReview: { readonly head: string };
 }>;
 export const DecisionOccasion = Data.taggedEnum<DecisionOccasion>();
 
@@ -149,6 +157,7 @@ const occasionKey = (occasion: DecisionOccasion) =>
     MergeConflict: ({ goalHead, targetHead }) => `merge_conflict:${goalHead}:${targetHead}`,
     FileOverlap: ({ otherGoalInstanceId }) => `file_overlap:${otherGoalInstanceId}`,
     SpecCheckRejected: ({ answered }) => `spec_check_rejected:${answered}`,
+    PreReleaseReview: ({ head }) => `pre_release_review:${head}`,
   });
 
 /** An occasion and the facts seen at it, both of one kind. */
@@ -295,6 +304,9 @@ const answerFits = (kind: DecisionKind, answer: DecisionAnswer) =>
       ProtectedBranchMerge: ({ prAvailable }) =>
         DecisionAnswer.guards.ProtectedBranchMerge(answer) &&
         (answer.choice !== "create_pr" || prAvailable),
+      PreReleaseReview: (facts) =>
+        DecisionAnswer.guards.PreReleaseReview(answer) &&
+        preReleaseChoices(facts).includes(answer.choice),
     },
     (other) => DecisionAnswer.guards[decisionKindName(other)](answer),
   );

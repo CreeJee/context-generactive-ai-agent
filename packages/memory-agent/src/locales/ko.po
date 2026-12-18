@@ -343,12 +343,21 @@ msgid "Goal의 판단에 `{choice}`라고 답했습니다."
 msgstr "Goal의 판단에 `{choice}`라고 답했습니다."
 
 #: src/acp/board-command.ts
+msgid "Goal이 {targetBranch}에 merge되기 전에 검토가 필요합니다. 도메인 변경 {domainChanges}건, ADR 변경 {adrChanges}건, 단어사전 변경 {glossaryChanges}건, 답 없이 기본값으로 진행한 질문 {unansweredDefaults}건, 에이전트 가정 {assumptions}건입니다."
+msgstr "Goal이 {targetBranch}에 merge되기 전에 검토가 필요합니다. 도메인 변경 {domainChanges}건, ADR 변경 {adrChanges}건, 단어사전 변경 {glossaryChanges}건, 답 없이 기본값으로 진행한 질문 {unansweredDefaults}건, 에이전트 가정 {assumptions}건입니다."
+
+#: src/acp/board-command.ts
 msgid "Goal이 바뀌어 이 판단 요청은 더 쓰이지 않습니다."
 msgstr "Goal이 바뀌어 이 판단 요청은 더 쓰이지 않습니다."
 
 #: src/acp/board-command.ts
 msgid "Goal이 일시 중지돼 새 카드를 시작하지 않습니다."
 msgstr "Goal이 일시 중지돼 새 카드를 시작하지 않습니다."
+
+#. Decision answer: merge the Goal branch into the target branch
+#: src/acp/board-command.ts
+msgid "merge"
+msgstr "merge"
 
 #: src/permissions/classifier.ts
 msgid "npx·pnpx는 패키지가 없으면 내려받아 실행할 수 있습니다. 이미 설치된 프로젝트 패키지만 실행하려면 pnpm exec 또는 npm exec --를 사용해 주십시오."
@@ -736,6 +745,10 @@ msgstr "반복된 도구 실패"
 #: src/improve/contracts.ts
 msgid "반복된 정정"
 msgstr "반복된 정정"
+
+#: src/acp/board-command.ts
+msgid "배포 전 검토"
+msgstr "배포 전 검토"
 
 #. Kanban card status: not ready to run yet
 #: src/acp/board-command.ts
