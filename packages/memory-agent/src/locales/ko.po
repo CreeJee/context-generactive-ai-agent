@@ -295,6 +295,10 @@ msgid "Goal 브랜치 통합 충돌"
 msgstr "Goal 브랜치 통합 충돌"
 
 #: src/acp/board-command.ts
+msgid "Goal 브랜치가 스펙 검사에서 {rejections}번 연속 거절됐습니다. 스펙 요약: {specSummary} / 추출 시그니처: {extractedSignature} / 거절 사유: {rejectionReason}. 코드를 다시 설계하거나 위키 스펙을 고쳐 주십시오. 검사를 건너뛰는 답은 없습니다."
+msgstr "Goal 브랜치가 스펙 검사에서 {rejections}번 연속 거절됐습니다. 스펙 요약: {specSummary} / 추출 시그니처: {extractedSignature} / 거절 사유: {rejectionReason}. 코드를 다시 설계하거나 위키 스펙을 고쳐 주십시오. 검사를 건너뛰는 답은 없습니다."
+
+#: src/acp/board-command.ts
 msgid "Goal 브랜치에 두 브랜치 어디에도 없는 작업이 있어 대상 브랜치를 바꿀 수 없습니다."
 msgstr "Goal 브랜치에 두 브랜치 어디에도 없는 작업이 있어 대상 브랜치를 바꿀 수 없습니다."
 
@@ -581,6 +585,11 @@ msgstr "다른 프로젝트의 Goal은 기다릴 수 없습니다."
 msgid "다시 대기열에 넣기"
 msgstr "다시 대기열에 넣기"
 
+#. Decision answer: redesign the Goal's code so the spec check passes
+#: src/acp/board-command.ts
+msgid "다시 설계"
+msgstr "다시 설계"
+
 #. Plan status: closed by the user
 #: src/acp/board-command.ts
 msgid "닫음"
@@ -853,6 +862,10 @@ msgstr "셸 스킬 저장"
 msgid "셸 실행"
 msgstr "셸 실행"
 
+#: src/acp/board-command.ts
+msgid "스펙 검사 연속 거절"
+msgstr "스펙 검사 연속 거절"
+
 #. Mark of a kanban card waiting for approval
 #: src/acp/board-command.ts
 msgid "승인 대기"
@@ -1019,6 +1032,11 @@ msgstr "웹 검색"
 #: src/acp/tool-view.ts
 msgid "웹 페이지 읽기"
 msgstr "웹 페이지 읽기"
+
+#. Decision answer: change the wiki spec the check used, then check again
+#: src/acp/board-command.ts
+msgid "위키 스펙 고치기"
+msgstr "위키 스펙 고치기"
 
 #: src/acp/agent-bridge.ts
 msgid "위험"

@@ -868,6 +868,7 @@ const make = (options: KanbanOrchestratorOptions) =>
         // Goal-level answers are the merge queue's to follow.
         ProtectedBranchMerge: () => Effect.void,
         MergeConflict: () => Effect.void,
+        SpecCheckRejected: () => Effect.void,
       });
     };
 

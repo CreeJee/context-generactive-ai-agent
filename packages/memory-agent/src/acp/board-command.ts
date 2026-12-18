@@ -321,6 +321,14 @@ const choiceTexts = {
     message: "지금 진행",
     comment: "Decision answer: go ahead now despite the overlap",
   }),
+  redesign: msg({
+    message: "다시 설계",
+    comment: "Decision answer: redesign the Goal's code so the spec check passes",
+  }),
+  update_wiki: msg({
+    message: "위키 스펙 고치기",
+    comment: "Decision answer: change the wiki spec the check used, then check again",
+  }),
 } satisfies Record<DecisionChoice, MessageDescriptor>;
 
 /** What a decision asks, from its safe metadata only, as the page's decision prompt says it. */
@@ -353,6 +361,10 @@ const decisionTexts: (kind: DecisionKind) => {
   FileOverlap: ({ otherCardId, files }) => ({
     title: msg`다른 Goal과 파일 겹침`,
     detail: msg`다른 Goal의 카드 ${{ otherCardId }}가 같은 파일(${{ files: files.join(", ") }})을 이미 바꿨지만 아직 merge되지 않았습니다. 어느 쪽을 먼저 할지 정해 주십시오.`,
+  }),
+  SpecCheckRejected: ({ rejections, specSummary, extractedSignature, rejectionReason }) => ({
+    title: msg`스펙 검사 연속 거절`,
+    detail: msg`Goal 브랜치가 스펙 검사에서 ${{ rejections }}번 연속 거절됐습니다. 스펙 요약: ${{ specSummary }} / 추출 시그니처: ${{ extractedSignature }} / 거절 사유: ${{ rejectionReason }}. 코드를 다시 설계하거나 위키 스펙을 고쳐 주십시오. 검사를 건너뛰는 답은 없습니다.`,
   }),
 });
 

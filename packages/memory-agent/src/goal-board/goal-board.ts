@@ -340,6 +340,7 @@ const choicesOf: (kind: DecisionKind) => ReadonlyArray<DecisionChoice> = Decisio
     ),
   MergeConflict: () => DecisionAnswer.cases.MergeConflict.to.fields.choice.literals,
   FileOverlap: () => DecisionAnswer.cases.FileOverlap.to.fields.choice.literals,
+  SpecCheckRejected: () => DecisionAnswer.cases.SpecCheckRejected.to.fields.choice.literals,
 });
 
 const decodeAnswer = Schema.decodeUnknownOption(Schema.toType(DecisionAnswer));
