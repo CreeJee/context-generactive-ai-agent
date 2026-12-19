@@ -142,14 +142,16 @@ it.live("dead-letters a card after its attempts, keeps it across restart and req
       }),
     );
     // Two attempts each, oldest first; retries become visible at once with a zero delay.
-    expect(yield* first.run(Effect.all([fail, fail, fail, fail]))).toHaveLength(4);
+    expect(yield* first.run(Effect.all([fail, fail, fail, fail], { concurrency: 1 }))).toHaveLength(
+      4,
+    );
     yield* Scope.close(firstScope, Exit.void);
 
     const second = yield* openOwner(file, yield* Effect.scope);
     const failed = Option.some({ state: "failed", attempts: 2, lastFailure: "CardRunFailed" });
     const statuses = yield* second.run(
       PersistedQueueItems.use((queue) =>
-        Effect.forEach(["g:b:1", "g:c:1"], (id) => queue.status("cards", id)),
+        Effect.forEach(["g:b:1", "g:c:1"], (id) => queue.status("cards", id), { concurrency: 1 }),
       ),
     );
     expect(
@@ -168,10 +170,13 @@ it.live("dead-letters a card after its attempts, keeps it across restart and req
 
     const refused = yield* second.run(
       PersistedQueueItems.use((queue) =>
-        Effect.all([
-          Effect.flip(queue.requeue("cards", "g:c:1")),
-          Effect.flip(queue.requeue("cards", "missing")),
-        ]),
+        Effect.all(
+          [
+            Effect.flip(queue.requeue("cards", "g:c:1")),
+            Effect.flip(queue.requeue("cards", "missing")),
+          ],
+          { concurrency: 1 },
+        ),
       ),
     );
     expect(refused.map(({ reason }) => reason)).toEqual([

@@ -64,8 +64,8 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })(
           "assistant",
         ]);
         const [, , call, result] = yield* nodes.session(sessionId);
-        expect(result!.runId).toBe(call!.runId);
-        expect(result!.detail).toMatchObject({ toolName: "save_code_skill", ok: true });
+        expect(result.runId).toBe(call.runId);
+        expect(result.detail).toMatchObject({ toolName: "save_code_skill", ok: true });
 
         // The model asks for save_code_skill; the run that resumes it sends the approved tool result
         // in a new model invocation.

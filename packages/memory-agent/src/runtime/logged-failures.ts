@@ -55,7 +55,7 @@ export const fallbackLogged: {
 } & typeof fallbackLoggedBody = EffectFunction.dual(2, fallbackLoggedBody);
 function fallbackLoggedBody<B>(message: string, fallback: () => B): WithFallback<B> {
   return (effect) =>
-    Effect.catch(effect, (error) => Effect.as(logFailure(message)(error), fallback()));
+    effect.pipe(Effect.catch((error) => Effect.as(logFailure(message)(error), fallback())));
 }
 type WithFallback<B> = <A, E extends { readonly _tag: string }, R>(
   effect: Effect.Effect<A, E, R>,

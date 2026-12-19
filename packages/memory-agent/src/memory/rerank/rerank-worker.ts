@@ -63,7 +63,7 @@ const score = Effect.fn("RerankWorker.score")(function* (
   const keys = read.map((tokens) => tokens.join(","));
   const distinct = Arr.dedupe(keys);
   const batch = paddedBatch({
-    pairs: distinct.map((key) => read[keys.indexOf(key)]!),
+    pairs: distinct.map((key) => read[keys.indexOf(key)]),
     padId: tokenizer.pad_token_id,
   });
   // An interrupted request still waits for its session run, so the worker never disposes of the
@@ -79,7 +79,7 @@ const score = Effect.fn("RerankWorker.score")(function* (
   const dims: ReadonlyArray<number> = logits.dims;
   if (dims[1] !== 1) return yield* NotOneLogit.make({ dims });
   const scores = Array.from(logits.to("float32").data, Number);
-  return keys.map((key) => scores[distinct.indexOf(key)]!);
+  return keys.map((key) => scores[distinct.indexOf(key)]);
 });
 
 const awaitCancellable = <A, E>({
@@ -91,18 +91,17 @@ const awaitCancellable = <A, E>({
 }) =>
   Effect.uninterruptibleMask((restore) => {
     const cancelled = MutableRef.make(false);
-    return Effect.flatMap(
-      Effect.forkDetach(
-        Effect.filterOrElse(
-          work,
-          () => !MutableRef.get(cancelled),
-          (value) => Effect.andThen(onCancelledSuccess(value), Effect.interrupt),
-        ),
+    return work.pipe(
+      Effect.filterOrElse(
+        () => !MutableRef.get(cancelled),
+        (value) => Effect.andThen(onCancelledSuccess(value), Effect.interrupt),
       ),
-      (fiber) =>
+      Effect.forkDetach,
+      Effect.flatMap((fiber) =>
         restore(Fiber.join(fiber)).pipe(
           Effect.onInterrupt(() => Effect.sync(() => MutableRef.set(cancelled, true))),
         ),
+      ),
     );
   });
 

@@ -13,7 +13,7 @@ it.effect(
         Effect.succeed(Array.from(part).length + (special ? 2 : 0));
       const spans = yield* chunkText(text, count);
       expect(spans.length).toBeGreaterThan(3);
-      expect(spans[0]!.start).toBe(0);
+      expect(spans[0].start).toBe(0);
       expect(spans.at(-1)!.end).toBe(text.length);
       yield* Effect.forEach(
         spans,
@@ -30,7 +30,7 @@ it.effect(
             );
           }
         }),
-        { discard: true },
+        { discard: true, concurrency: 1 },
       );
       expect(text.slice(spans.at(-1)!.start)).toContain("마지막 결정은 목요일");
       expect(yield* chunkText("", count)).toEqual([]);

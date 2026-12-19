@@ -120,8 +120,10 @@ const make = Effect.gen(function* () {
     function* (goal: KanbanGoal) {
       if (goal.mode === "sequential") return;
       const folder = yield* worktrees.goalFolder(goal.goalInstanceId);
-      const settled = yield* Effect.forEach(folder.cardIds, (cardId) =>
-        settleCard(cardOf(goal, cardId), WorktreeDisposition.Cancelled()),
+      const settled = yield* Effect.forEach(
+        folder.cardIds,
+        (cardId) => settleCard(cardOf(goal, cardId), WorktreeDisposition.Cancelled()),
+        { concurrency: 1 },
       );
       const removed = yield* removeGoalFolder(goal);
       yield* Effect.annotateCurrentSpan({
@@ -209,7 +211,9 @@ const make = Effect.gen(function* () {
    * prune`. Each finding is a warning with its Goal, card and judgement.
    */
   const sweep = Effect.fn("CardWorkspaceJanitor.sweep")(function* (mode: SweepMode) {
-    const judgements = yield* Effect.forEach(yield* worktrees.goalFolders, judge);
+    const judgements = yield* Effect.forEach(yield* worktrees.goalFolders, judge, {
+      concurrency: 1,
+    });
     const roots = Arr.dedupe([
       ...judgements.flatMap((judgement) =>
         judgement.projectRoot === null ? [] : [judgement.projectRoot],
@@ -220,18 +224,19 @@ const make = Effect.gen(function* () {
     ]);
     // Several projects can share a repository; each gone folder counts once. The mutable map
     // keeps the order the folders were found in, which the warnings follow.
-    const staleByRoot = yield* Effect.forEach(roots, (root) =>
-      worktrees.staleWorktrees(root).pipe(
-        Effect.map((paths) => paths.map((path) => [path, root] as const)),
-        // A Goal's folder can be gone itself: a thread's worktree removed after its Goal ran.
-        // Git has nowhere to answer from then; the other folders are still looked at.
-        Effect.catchTag("CardWorktreeFailed", (failure) =>
-          Effect.as(
-            logFailure("Registered worktrees were not listed", { root })(failure),
-            Arr.empty<readonly [string, string]>(),
+    const staleByRoot = yield* Effect.forEach(
+      roots,
+      (root) =>
+        worktrees.staleWorktrees(root).pipe(
+          Effect.map((paths) => paths.map((path) => [path, root] as const)),
+          Effect.catchTag("CardWorktreeFailed", (failure) =>
+            Effect.as(
+              logFailure("Registered worktrees were not listed", { root })(failure),
+              Arr.empty<readonly [string, string]>(),
+            ),
           ),
         ),
-      ),
+      { concurrency: 1 },
     );
     const stale = MutableHashMap.fromIterable<string, string>(Iterable.flatten(staleByRoot));
     const orphans = judgements.flatMap((judgement) => judgement.orphans);
@@ -251,24 +256,33 @@ const make = Effect.gen(function* () {
             mode,
           }),
       }),
-      { discard: true },
+      { discard: true, concurrency: 1 },
     );
     yield* Effect.forEach(
       MutableHashMap.keys(stale),
       (path) => Effect.logWarning("Registered worktree without its folder", { path, mode }),
-      { discard: true },
+      { discard: true, concurrency: 1 },
     );
     const cleaned =
       mode === "report"
         ? 0
-        : Arr.countBy(yield* Effect.forEach(orphans, clean), Boolean) +
+        : Arr.countBy(yield* Effect.forEach(orphans, clean, { concurrency: 1 }), Boolean) +
           EffectNumber.sumAll(
-            yield* Effect.forEach(Arr.dedupe(MutableHashMap.values(stale)), (root) =>
-              worktrees.prune(root).pipe(
-                Effect.as(Arr.countBy(MutableHashMap.values(stale), (other) => other === root)),
-                Effect.catchTag("CardWorktreeFailed", (failure) =>
-                  Effect.as(warned("Registered worktrees were not pruned", { root })(failure), 0),
-                ),
+            yield* stale.pipe(
+              MutableHashMap.values,
+              Arr.dedupe,
+              Effect.forEach(
+                (root) =>
+                  worktrees.prune(root).pipe(
+                    Effect.as(Arr.countBy(MutableHashMap.values(stale), (other) => other === root)),
+                    Effect.catchTag("CardWorktreeFailed", (failure) =>
+                      Effect.as(
+                        warned("Registered worktrees were not pruned", { root })(failure),
+                        0,
+                      ),
+                    ),
+                  ),
+                { concurrency: 1 },
               ),
             ),
           );

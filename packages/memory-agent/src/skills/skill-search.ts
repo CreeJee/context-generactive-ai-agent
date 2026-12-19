@@ -108,8 +108,10 @@ export const rankSkills = (input: {
   });
   return EffectArray.sort(
     catalog.flatMap((skill) =>
-      Option.toArray(
-        Option.map(MutableHashMap.get(fused, skill.name), (score) => ({ skill, score })),
+      fused.pipe(
+        MutableHashMap.get(skill.name),
+        Option.map((score) => ({ skill, score })),
+        Option.toArray,
       ),
     ),
     byScore,
@@ -145,11 +147,14 @@ const make = Effect.gen(function* () {
   const oneAtATime = yield* Semaphore.make(1);
 
   const hashed = (catalog: readonly Skill[]) =>
-    Effect.forEach(EffectArray.dedupe(catalog.map(embeddedText)), (text) =>
-      Effect.map(
-        digest.digest(Digest.sha256, new TextEncoder().encode(text)),
-        (hash) => ({ text, hash: Hex.encode(hash) }) as const,
-      ),
+    Effect.forEach(
+      EffectArray.dedupe(catalog.map(embeddedText)),
+      (text) =>
+        Effect.map(
+          digest.digest(Digest.sha256, new TextEncoder().encode(text)),
+          (hash) => ({ text, hash: Hex.encode(hash) }) as const,
+        ),
+      { concurrency: 1 },
     );
 
   const selectVectors = SqlSchema.findAll({
@@ -163,7 +168,9 @@ const make = Effect.gen(function* () {
   /** The stored vectors of these texts, by the text's hash. */
   const storedVectors = (hashes: readonly string[]) =>
     Effect.map(
-      Effect.forEach(Iterable.chunksOf(hashes, hashesPerStatement), selectVectors),
+      Effect.forEach(Iterable.chunksOf(hashes, hashesPerStatement), selectVectors, {
+        concurrency: 1,
+      }),
       (rows) =>
         HashMap.fromIterable(
           Iterable.map(rows.flat(), (row) => [row.textSha256, vectorOf(row.vector)] as const),
@@ -192,7 +199,7 @@ const make = Effect.gen(function* () {
           ([{ hash }, vector]) => sql`
             INSERT OR REPLACE INTO skill_vectors (embedder, text_sha256, vector)
             VALUES (${embedder.identity}, ${hash}, ${bytesOf(vector)})`,
-          { discard: true },
+          { discard: true, concurrency: 1 },
         ),
         sql`DELETE FROM skill_vectors WHERE embedder <> ${embedder.identity}`,
       ),
@@ -201,7 +208,11 @@ const make = Effect.gen(function* () {
 
   /** Without them, searches compare words only, so a failure is a warning. */
   const inBackground = <E extends { readonly _tag: string }>(work: Effect.Effect<void, E>) =>
-    Effect.asVoid(Effect.forkIn(Effect.catch(work, logFailure("Skill vectors not made")), scope));
+    work.pipe(
+      Effect.catch(logFailure("Skill vectors not made")),
+      Effect.forkIn(scope),
+      Effect.asVoid,
+    );
 
   /**
    * The skills of `catalog` that fit `query` best, by their stored vectors. Every skill is ranked by

@@ -140,18 +140,22 @@ const evaluate = Effect.fn("eval.evaluate")(function* (
         set.sessions,
         Effect.fnUntraced(function* (statements) {
           const session = yield* (yield* Sessions).create(project.id);
-          return yield* Effect.forEach(statements, (statement) =>
-            Effect.map(
-              nodes.append({
-                projectId: project.id,
-                sessionId: session.id,
-                kind: statement.kind ?? "user",
-                text: statement.text,
-              }),
-              (node) => [node.id, statement.key] as const,
-            ),
+          return yield* Effect.forEach(
+            statements,
+            (statement) =>
+              Effect.map(
+                nodes.append({
+                  projectId: project.id,
+                  sessionId: session.id,
+                  kind: statement.kind ?? "user",
+                  text: statement.text,
+                }),
+                (node) => [node.id, statement.key] as const,
+              ),
+            { concurrency: 1 },
           );
         }),
+        { concurrency: 1 },
       );
       const keys = MutableHashMap.fromIterable(recorded.flat());
       const indexer = yield* Indexer;
@@ -176,6 +180,7 @@ const evaluate = Effect.fn("eval.evaluate")(function* (
           );
           return { item, found, rank: found.indexOf(item.expected), degraded: result.degraded };
         }),
+        { concurrency: 1 },
       );
       const ranks = ranked.map(({ rank }) => rank);
       const within = (limit: number) => Arr.countBy(ranks, (rank) => rank >= 0 && rank < limit);
@@ -228,7 +233,7 @@ const printRecall = (only: string | undefined) =>
           ].join("\n"),
         ),
       ),
-    { discard: true },
+    { discard: true, concurrency: 1 },
   );
 
 // The configuration name is the first argument that is not a flag or a flag's value.

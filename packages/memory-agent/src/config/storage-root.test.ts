@@ -12,6 +12,7 @@ layer(Layer.merge(NodeFileSystem.layer, NodePath.layer))("storage leftovers", (i
       yield* Effect.forEach(
         ["goal-worker-assets-0RQdSp", "models/kiwi-0.24.0/models", "models/CreeJee", "vectors"],
         (folder) => fs.makeDirectory(`${root}/${folder}`, { recursive: true }),
+        { concurrency: 1 },
       );
       yield* fs.writeFileString(`${root}/goal-worker-assets-0RQdSp/worker.mjs`, "");
 

@@ -147,7 +147,7 @@ testAgent({ testProvider: {} })("compaction through AgentChat", (it) => {
         // are already summarized and the two most recent user turns must stay raw.
         yield* (yield* RunStore).chatMetadata.replaceSummary(at.sessionId, Option.none(), {
           text: "- 결정 보존",
-          end: SummaryEnd.cases.Turn.make({ turn: 4, nodeId: userNodes[4]!.id }),
+          end: SummaryEnd.cases.Turn.make({ turn: 4, nodeId: userNodes[4].id }),
         });
         const before = yield* nextRequest(messages, at.sessionId, budgetFor(200_000));
         const result = yield* (yield* AgentChat).compact(at.sessionId);
@@ -213,15 +213,18 @@ testAgent({ testProvider: {} })("compaction through AgentChat", (it) => {
       expect(yield* chatMetadata.summary(at.sessionId)).toEqual(
         Option.some({
           text: "- 사용자 메시지 8개",
-          end: SummaryEnd.cases.Turn.make({ turn: 8, nodeId: userNodes[8]!.id }),
+          end: SummaryEnd.cases.Turn.make({ turn: 8, nodeId: userNodes[8].id }),
         }),
       );
       // Two more turns: only the two now before the latest two are read, after the summary so far.
-      const more = yield* Effect.forEach(["질문 11", "질문 12"], (question) =>
-        Effect.andThen(
-          nodes.append({ ...at, kind: "assistant", text: "네" }),
-          nodes.append({ ...at, kind: "user", text: question }),
-        ),
+      const more = yield* Effect.forEach(
+        ["질문 11", "질문 12"],
+        (question) =>
+          Effect.andThen(
+            nodes.append({ ...at, kind: "assistant", text: "네" }),
+            nodes.append({ ...at, kind: "user", text: question }),
+          ),
+        { concurrency: 1 },
       );
       yield* saveThread(at.sessionId, [
         ...messages,
@@ -234,7 +237,7 @@ testAgent({ testProvider: {} })("compaction through AgentChat", (it) => {
       expect(yield* chatMetadata.summary(at.sessionId)).toEqual(
         Option.some({
           text: "- 사용자 메시지 8개\n- 사용자 메시지 2개",
-          end: SummaryEnd.cases.Turn.make({ turn: 10, nodeId: more[0]!.id }),
+          end: SummaryEnd.cases.Turn.make({ turn: 10, nodeId: more[0].id }),
         }),
       );
     }),

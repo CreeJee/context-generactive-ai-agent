@@ -130,8 +130,10 @@ testAgent({ testProvider: { responder } })("a conversation in a worktree", (it) 
       yield* fs.makeDirectory(other);
       yield* fs.makeDirectory(plain);
       yield* init(other);
-      const refusals = yield* Effect.forEach([other, plain, path.join(base, "missing")], (folder) =>
-        Effect.map(Effect.flip(create(folder)), (failure) => failure._tag),
+      const refusals = yield* Effect.forEach(
+        [other, plain, path.join(base, "missing")],
+        (folder) => Effect.map(Effect.flip(create(folder)), (failure) => failure._tag),
+        { concurrency: 1 },
       );
       expect(refusals).toEqual([
         "SessionFolderRejected",

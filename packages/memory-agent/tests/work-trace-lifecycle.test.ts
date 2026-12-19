@@ -547,6 +547,7 @@ describe("Work Trace task lifecycle", () => {
         );
         yield* Effect.forEach(["1", "2"], (n) => goalHistory(`s${n}`, `goal-${n}`, `run-${n}`), {
           discard: true,
+          concurrency: 1,
         });
         // s1's Goal waits for s2's; the wait goes with s1.
         yield* sqlRun(`INSERT INTO kanban_goal_dependencies (goal_instance_id, depends_on, created_at)

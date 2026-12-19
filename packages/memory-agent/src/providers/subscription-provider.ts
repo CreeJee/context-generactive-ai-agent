@@ -204,7 +204,7 @@ function parseSubscriptionCatalogBody(
         canonicalEffort(entry.default_reasoning_level ?? entry.default_reasoning_effort),
         (requested) => efforts.includes(requested),
       ),
-      () => (efforts.includes("medium") ? "medium" : efforts[0]!),
+      () => (efforts.includes("medium") ? "medium" : efforts[0]),
     );
     const image =
       entry.input_modalities?.some((modality) => modality === "image" || modality === "vision") ??
@@ -347,7 +347,7 @@ export const createSubscriptionProvider = Effect.fnUntraced(function* (
           Effect.catchIf(
             (failure): failure is OAuthHarnessError =>
               isHarnessError(failure) && failure.code === "credential_store_unavailable",
-            (failure) => Effect.succeed(failureState(Option.some(failure))),
+            (failure) => failure.pipe(Option.some, failureState, Effect.succeed),
           ),
         ),
     });
@@ -391,10 +391,10 @@ export const createSubscriptionProvider = Effect.fnUntraced(function* (
         onSuccess: (attempt) =>
           Ref.set(pending, Option.some(attempt)).pipe(
             Effect.andThen(
-              Effect.forkDetach(
-                Effect.flatMap(Effect.exit(attempt.completed), (exit) =>
-                  settleLogin(attempt, exit),
-                ),
+              attempt.completed.pipe(
+                Effect.exit,
+                Effect.flatMap((exit) => settleLogin(attempt, exit)),
+                Effect.forkDetach,
               ),
             ),
             Effect.as(
@@ -428,15 +428,19 @@ export const createSubscriptionProvider = Effect.fnUntraced(function* (
   );
   const catalogEntry = yield* Ref.make<CatalogEntry | null>(null);
   const catalogLock = yield* Semaphore.make(1);
-  const invalidateCatalog = catalogLock.withPermits(1)(
-    Effect.andThen(Ref.set(catalogEntry, null), Ref.set(catalogCache, Option.none())),
+  const invalidateCatalog = catalogEntry.pipe(
+    Ref.set<CatalogEntry | null>(null),
+    Effect.andThen(Ref.set(catalogCache, Option.none())),
+    catalogLock.withPermits(1),
   );
   const disconnect = Effect.gen(function* () {
     yield* invalidateCatalog;
     yield* dropLogin;
     return yield* client.disconnect.pipe(
-      Effect.map(connectionState),
-      Effect.mapError(() => operationFailure(provider, "auth")),
+      Effect.mapBoth({
+        onSuccess: connectionState,
+        onFailure: () => operationFailure(provider, "auth"),
+      }),
     );
   }).pipe(Effect.ensuring(invalidateCatalog));
 
@@ -555,13 +559,14 @@ export const createSubscriptionProvider = Effect.fnUntraced(function* (
     provider,
     // A synchronous read for the run's context budget.
     contextWindow: (model) =>
-      Option.match(
-        Option.filter(Ref.getUnsafe(catalogCache), (cache) => cache.key === currentCatalogKey()),
-        {
+      catalogCache.pipe(
+        Ref.getUnsafe,
+        Option.filter((cache) => cache.key === currentCatalogKey()),
+        Option.match({
           onNone: () => null,
           onSome: (cache) =>
             cache.models.find((candidate) => candidate.id === model)?.contextWindow ?? null,
-        },
+        }),
       ),
     auth: { provider, status, connect, cancel, disconnect },
     models: {

@@ -133,7 +133,7 @@ describe("subscription catalog concurrency", () => {
     Effect.gen(function* () {
       const { provider, gates } = yield* gatedCatalog();
       const first = yield* Effect.forkChild(provider.models.list, { startImmediately: true });
-      yield* gates[0]!.release(catalogPages("first"));
+      yield* gates[0].release(catalogPages("first"));
       yield* Fiber.join(first);
       yield* TestClock.adjust("29 seconds");
       expect((yield* provider.models.list)[0]?.id).toBe("first");
@@ -141,7 +141,7 @@ describe("subscription catalog concurrency", () => {
       yield* TestClock.adjust("1 second");
       const fresh = yield* Effect.forkChild(provider.models.list, { startImmediately: true });
       expect(gates).toHaveLength(2);
-      yield* gates[1]!.release(catalogPages("fresh"));
+      yield* gates[1].release(catalogPages("fresh"));
       expect((yield* Fiber.join(fresh))[0]?.id).toBe("fresh");
     }),
   );
@@ -151,12 +151,16 @@ describe("subscription catalog concurrency", () => {
     () =>
       Effect.gen(function* () {
         const { provider, gates } = yield* gatedCatalog();
-        const callers = yield* Effect.forEach(Array.from({ length: 8 }), () =>
-          Effect.forkChild(provider.models.list, { startImmediately: true }),
+        const callers = yield* Effect.forEach(
+          Array.from({ length: 8 }),
+          () => Effect.forkChild(provider.models.list, { startImmediately: true }),
+          { concurrency: 1 },
         );
         expect(gates).toHaveLength(1);
-        yield* gates[0]!.release(catalogPages("shared"));
-        const results = yield* Effect.forEach(callers, (fiber) => Fiber.join(fiber));
+        yield* gates[0].release(catalogPages("shared"));
+        const results = yield* Effect.forEach(callers, (fiber) => Fiber.join(fiber), {
+          concurrency: 1,
+        });
         expect(results.every((models) => models[0]?.id === "shared")).toBe(true);
         expect((yield* provider.models.list)[0]?.id).toBe("shared");
         expect(gates).toHaveLength(1);
@@ -169,16 +173,16 @@ describe("subscription catalog concurrency", () => {
       const owner = yield* Effect.forkChild(provider.models.list, { startImmediately: true });
       const waiter = yield* Effect.forkChild(provider.models.list, { startImmediately: true });
       expect(gates).toHaveLength(1);
-      yield* gates[0]!.reject;
+      yield* gates[0].reject;
       yield* Effect.forEach(
         [owner, waiter],
         (fiber) =>
           Effect.map(Fiber.await(fiber), (exit) => expect(Exit.isFailure(exit)).toBe(true)),
-        { discard: true },
+        { discard: true, concurrency: 1 },
       );
       const retry = yield* Effect.forkChild(provider.models.list, { startImmediately: true });
       expect(gates).toHaveLength(2);
-      yield* gates[1]!.release(catalogPages("retry"));
+      yield* gates[1].release(catalogPages("retry"));
       expect((yield* Fiber.join(retry))[0]?.id).toBe("retry");
     }),
   );
@@ -190,9 +194,9 @@ describe("subscription catalog concurrency", () => {
       changeProfile("profile-b");
       const current = yield* Effect.forkChild(provider.models.list, { startImmediately: true });
       expect(gates).toHaveLength(2);
-      yield* gates[1]!.release(catalogPages("current", 300_000));
+      yield* gates[1].release(catalogPages("current", 300_000));
       yield* Fiber.join(current);
-      yield* gates[0]!.release(catalogPages("old"));
+      yield* gates[0].release(catalogPages("old"));
       yield* Fiber.join(old);
       expect(provider.contextWindow("current")).toBe(300_000);
       expect(provider.contextWindow("old")).toBeNull();
@@ -206,12 +210,12 @@ describe("subscription catalog concurrency", () => {
       const { provider, gates } = yield* gatedCatalog();
       const old = yield* Effect.forkChild(provider.models.list, { startImmediately: true });
       yield* provider.auth.disconnect;
-      yield* gates[0]!.release(catalogPages("old"));
+      yield* gates[0].release(catalogPages("old"));
       yield* Fiber.join(old);
       expect(provider.contextWindow("old")).toBeNull();
       const fresh = yield* Effect.forkChild(provider.models.list, { startImmediately: true });
       expect(gates).toHaveLength(2);
-      yield* gates[1]!.release(catalogPages("fresh"));
+      yield* gates[1].release(catalogPages("fresh"));
       expect((yield* Fiber.join(fresh))[0]?.id).toBe("fresh");
     }),
   );
@@ -227,12 +231,12 @@ describe("subscription catalog concurrency", () => {
         yield* Fiber.interrupt(waiter);
         expect(gates[0]?.interrupted).toBe(false);
         expect(gates).toHaveLength(1);
-        yield* gates[0]!.release(catalogPages("shared"));
+        yield* gates[0].release(catalogPages("shared"));
         yield* Effect.forEach(
           [owner, remaining],
           (fiber) =>
             Effect.map(Fiber.join(fiber), (models) => expect(models[0]?.id).toBe("shared")),
-          { discard: true },
+          { discard: true, concurrency: 1 },
         );
         yield* provider.auth.disconnect;
         const interruptedOwner = yield* Effect.forkChild(provider.models.list, {
@@ -244,10 +248,10 @@ describe("subscription catalog concurrency", () => {
         yield* Fiber.interrupt(interruptedOwner);
         expect(gates[1]?.interrupted).toBe(true);
         expect(Exit.isFailure(yield* Fiber.await(interruptedWaiter))).toBe(true);
-        yield* gates[1]!.release(catalogPages("interrupted"));
+        yield* gates[1].release(catalogPages("interrupted"));
         const retry = yield* Effect.forkChild(provider.models.list, { startImmediately: true });
         expect(gates).toHaveLength(3);
-        yield* gates[2]!.release(catalogPages("retry"));
+        yield* gates[2].release(catalogPages("retry"));
         yield* Fiber.join(retry);
         expect(provider.contextWindow("interrupted")).toBeNull();
         expect(provider.contextWindow("retry")).toBe(400_000);

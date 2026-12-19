@@ -17,6 +17,7 @@
  * `recall` items join the three user statements before the call (as automatic recall does) and keep
  * the same relevant nodes, with limit 16.
  */
+import * as Num from "effect/Number";
 import { DatabaseSync } from "node:sqlite";
 import {
   Array as Arr,
@@ -101,7 +102,7 @@ const decodedLines = <S extends Schema.Top & { readonly DecodingServices: never 
 ) => {
   const decode = Schema.decodeUnknownEffect(Schema.fromJsonString(schema));
   return Effect.map(
-    Effect.forEach(text.split("\n"), (line) => Effect.option(decode(line))),
+    Effect.forEach(text.split("\n"), (line) => Effect.option(decode(line)), { concurrency: 1 }),
     Arr.getSomes,
   );
 };
@@ -148,10 +149,10 @@ const resultIds = (text: string) => {
   try {
     return Option.match(Schema.decodeUnknownOption(ResultIds)(JSON.parse(text)), {
       onSome: (result) => result.matches.map((match) => match.id),
-      onNone: () => [...text.matchAll(uuid)].map((match) => match[1]!),
+      onNone: () => [...text.matchAll(uuid)].map((match) => match[1]),
     });
   } catch {
-    return [...text.matchAll(uuid)].map((match) => match[1]!);
+    return [...text.matchAll(uuid)].map((match) => match[1]);
   }
 };
 
@@ -223,7 +224,7 @@ const build = Effect.gen(function* () {
             group: "recall",
             query: users
               .map((user) => user.text)
-              .reverse()
+              .toReversed()
               .join("\n")
               .slice(0, 6_000),
             projectId: call.project_id,
@@ -232,7 +233,7 @@ const build = Effect.gen(function* () {
             relevant,
           });
       }),
-    { discard: true },
+    { discard: true, concurrency: 1 },
   );
   // One item per distinct query and project; the later call's opened nodes win.
   const unique = Array.from(
@@ -245,7 +246,7 @@ const build = Effect.gen(function* () {
       ),
     ),
   );
-  const lines = yield* Effect.forEach(unique, (item) => encodeJson(item));
+  const lines = yield* Effect.forEach(unique, (item) => encodeJson(item), { concurrency: 1 });
   yield* fs.writeFileString(setFile, lines.join("\n") + "\n");
   const count = (group: string) => Arr.countBy(unique, (item) => item.group === group);
   yield* Console.log(yield* encodeJson(seen));
@@ -308,6 +309,7 @@ const score = Effect.gen(function* () {
   const items = (yield* Effect.forEach(
     (yield* fs.readFileString(setFile)).split("\n").filter((line) => line.trim().length > 0),
     (line) => decodeItem(line),
+    { concurrency: 1 },
   )).filter(
     (item) =>
       (onlyGroup === undefined || item.group === onlyGroup) &&
@@ -370,7 +372,7 @@ const score = Effect.gen(function* () {
     { concurrency },
   );
   const mean = (values: readonly number[]) =>
-    (values.reduce((sum, value) => sum + value, 0) / Math.max(1, values.length)).toFixed(3);
+    (Num.sumAll(values) / Math.max(1, values.length)).toFixed(3);
   // A resumed run scored only its remaining items; the table reads the whole dump instead (the
   // last row per query wins, a torn final line is skipped), so it stays the set's score.
   const summarized: ReadonlyArray<ScoredRow & Pick<DumpRow, "query">> =
@@ -380,8 +382,10 @@ const score = Effect.gen(function* () {
   const summaryRows = MutableHashMap.fromIterable(
     Iterable.map(summarized, (row) => [`${row.group}|${row.query}`, row] as const),
   );
-  for (const group of Arr.dedupe(
-    Iterable.map(MutableHashMap.values(summaryRows), (row) => row.group),
+  for (const group of summaryRows.pipe(
+    MutableHashMap.values,
+    Iterable.map((row) => row.group),
+    Arr.dedupe,
   )) {
     const selected = Arr.filter(MutableHashMap.values(summaryRows), (row) => row.group === group);
     yield* Console.log(
@@ -393,19 +397,19 @@ const score = Effect.gen(function* () {
 if (mode === "build") await nodePlatform.runPromise(build);
 else
   await nodePlatform.runPromise(
-    Effect.scoped(
-      Effect.flatMap(
-        Layer.build(copyLayer({ storage, tuning: Option.fromNullishOr(tuning), reranker: false })),
-        (services) =>
-          Effect.provideContext(
-            Effect.andThen(
-              Console.log(
-                "| label | group | n | failed | degraded | MRR | Recall@5 | Recall@12 | Recall@16 |\n|---|---|---|---|---|---|---|---|---|",
-              ),
-              score,
+    copyLayer({ storage, tuning: Option.fromNullishOr(tuning), reranker: false }).pipe(
+      Layer.build,
+      Effect.flatMap((services) =>
+        Effect.provideContext(
+          Effect.andThen(
+            Console.log(
+              "| label | group | n | failed | degraded | MRR | Recall@5 | Recall@12 | Recall@16 |\n|---|---|---|---|---|---|---|---|---|",
             ),
-            services,
+            score,
           ),
+          services,
+        ),
       ),
+      Effect.scoped,
     ),
   );

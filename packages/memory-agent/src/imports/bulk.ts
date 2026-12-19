@@ -1,3 +1,4 @@
+import * as Num from "effect/Number";
 import { Array as EffectArray, HashSet, Option } from "effect";
 import { isTruthy } from "../truthy.ts";
 import { NodeCrypto } from "@effect/platform-node";
@@ -169,7 +170,7 @@ const make = Effect.gen(function* () {
             VALUES (${source}, ${externalId}, ${id}) ON CONFLICT DO NOTHING`,
           Effect.succeed(externalId !== null),
         );
-        yield* Ref.update(written, (count) => count + 1);
+        yield* Ref.update(written, Num.increment);
         return id;
       });
 
@@ -197,63 +198,65 @@ const make = Effect.gen(function* () {
           }),
         );
 
-      const repeats = yield* Effect.forEach(migration.items, (item) =>
-        Match.valueTags(item, {
-          session: () => Effect.succeed(false),
-          ignored: () => Effect.succeed(false),
-          message: (item) =>
-            once(
-              item.externalId,
-              Effect.gen(function* () {
-                const id = yield* append(item.role, item.text, item.at, item.externalId, {});
-                const { user } = yield* Ref.get(turn);
-                // A user message opens a turn; an answer replies to the turn's user message.
-                yield* item.role === "user"
-                  ? Ref.set(turn, { user: id, assistant: null })
-                  : Effect.andThen(
-                      link(id, user, "reply", item.at),
-                      Ref.set(turn, { user, assistant: id }),
-                    );
-              }),
-            ),
-          tool_call: (item) =>
-            once(
-              item.externalId,
-              Effect.gen(function* () {
-                const calledBy = yield* assistantFor(item.at);
-                const id = yield* append("tool_call", item.text, item.at, item.externalId, {
-                  toolName: item.toolName,
-                  toolCallId: item.toolCallId,
-                });
-                yield* link(calledBy, id, "calls", item.at);
-                yield* Effect.forEach(
-                  EffectArray.dedupe(item.refs),
-                  (ref) =>
-                    Effect.gen(function* () {
-                      const earlier = yield* idOf(latestWithRef({ ref, projectId }));
-                      yield* sql`INSERT INTO node_refs VALUES (${id}, ${ref}) ON CONFLICT DO NOTHING`;
-                      yield* link(id, earlier, "touches", item.at);
-                    }),
-                  { discard: true },
-                );
-              }),
-            ),
-          tool_result: (item) =>
-            once(
-              item.externalId,
-              Effect.gen(function* () {
-                const called = Option.getOrNull(
-                  yield* callNode({ sessionId, toolCallId: item.toolCallId }),
-                );
-                const id = yield* append("tool_result", item.text, item.at, item.externalId, {
-                  toolName: called?.tool_name ?? undefined,
-                  toolCallId: item.toolCallId,
-                  ok: item.ok,
-                });
-                yield* link(called?.id ?? null, id, "returns", item.at);
-              }),
-            ),
-        }),
+      const repeats = yield* Effect.forEach(
+        migration.items,
+        (item) =>
+          Match.valueTags(item, {
+            session: () => Effect.succeed(false),
+            ignored: () => Effect.succeed(false),
+            message: (item) =>
+              once(
+                item.externalId,
+                Effect.gen(function* () {
+                  const id = yield* append(item.role, item.text, item.at, item.externalId, {});
+                  const { user } = yield* Ref.get(turn);
+                  yield* item.role === "user"
+                    ? Ref.set(turn, { user: id, assistant: null })
+                    : Effect.andThen(
+                        link(id, user, "reply", item.at),
+                        Ref.set(turn, { user, assistant: id }),
+                      );
+                }),
+              ),
+            tool_call: (item) =>
+              once(
+                item.externalId,
+                Effect.gen(function* () {
+                  const calledBy = yield* assistantFor(item.at);
+                  const id = yield* append("tool_call", item.text, item.at, item.externalId, {
+                    toolName: item.toolName,
+                    toolCallId: item.toolCallId,
+                  });
+                  yield* link(calledBy, id, "calls", item.at);
+                  yield* Effect.forEach(
+                    EffectArray.dedupe(item.refs),
+                    (ref) =>
+                      Effect.gen(function* () {
+                        const earlier = yield* idOf(latestWithRef({ ref, projectId }));
+                        yield* sql`INSERT INTO node_refs VALUES (${id}, ${ref}) ON CONFLICT DO NOTHING`;
+                        yield* link(id, earlier, "touches", item.at);
+                      }),
+                    { discard: true, concurrency: 1 },
+                  );
+                }),
+              ),
+            tool_result: (item) =>
+              once(
+                item.externalId,
+                Effect.gen(function* () {
+                  const called = Option.getOrNull(
+                    yield* callNode({ sessionId, toolCallId: item.toolCallId }),
+                  );
+                  const id = yield* append("tool_result", item.text, item.at, item.externalId, {
+                    toolName: called?.tool_name ?? undefined,
+                    toolCallId: item.toolCallId,
+                    ok: item.ok,
+                  });
+                  yield* link(called?.id ?? null, id, "returns", item.at);
+                }),
+              ),
+          }),
+        { concurrency: 1 },
       );
       return {
         written: yield* Ref.get(written),

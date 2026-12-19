@@ -26,7 +26,7 @@ it.effect("aborts the scoped transport when its owning request is interrupted", 
   Effect.gen(function* () {
     const started = yield* Deferred.make<AbortSignal>();
     const blocked = yield* Deferred.make<void>();
-    const context = yield* Effect.context<never>();
+    const context = yield* Effect.context();
     transport.mockImplementation((_input, init) =>
       Effect.runPromiseWith(context)(
         Effect.gen(function* () {

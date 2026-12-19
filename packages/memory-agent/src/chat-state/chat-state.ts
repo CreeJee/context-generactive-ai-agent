@@ -38,6 +38,7 @@ const make = Effect.gen(function* () {
               attachments.forNode(node.id),
               (found): readonly [string, readonly Attachment[]] => [node.id, found],
             ),
+          { concurrency: 1 },
         ),
       );
       return sessionMessages(session, (nodeId) =>
@@ -83,6 +84,7 @@ const make = Effect.gen(function* () {
       // Sessions are rebuilt one after another: each reads its own nodes and attachments.
       yield* Effect.forEach(yield* missingThreads(), ({ id }) => materialize(id, updatedAt), {
         discard: true,
+        concurrency: 1,
       });
     }),
   );
@@ -120,22 +122,25 @@ const make = Effect.gen(function* () {
   // The delivery logs those runs left open end with them.
   const restartedAt = yield* Clock.currentTimeMillis;
   const [restarted] = yield* sql.withTransaction(
-    Effect.all([
-      cutConversations(),
-      sql`
+    Effect.all(
+      [
+        cutConversations(),
+        sql`
         UPDATE chat_interrupts
         SET status = 'cancelled', resolved_at = ${restartedAt}
         WHERE status = 'pending' AND run_id IN (
           SELECT run_id FROM chat_runs WHERE status IN ('running', 'interrupted')
         )`,
-      sql`
+        sql`
         UPDATE chat_runs
         SET status = 'failed', finished_at = ${restartedAt},
             error = ${serverRestartedMessage},
             error_code = ${serverRestartedCode}
         WHERE status IN ('running', 'interrupted')`,
-      endCutRunLogs,
-    ]),
+        endCutRunLogs,
+      ],
+      { concurrency: 1 },
+    ),
   );
 
   /** Imports may create sessions after this service's startup migration has already run. */

@@ -137,13 +137,15 @@ export const skillRunsIn = (
     !calls
       .slice(index + 1)
       .some((later) => later.tool === "save_code_skill" && later.name === call.name)
-      ? Option.toArray(
-          Option.map(HashMap.get(answers, call.id), (answer) => ({
+      ? answers.pipe(
+          HashMap.get(call.id),
+          Option.map((answer) => ({
             name: call.name,
             toolCallId: call.id,
             failed: answer.error !== undefined,
             result: (answer.error ?? messageText(answer)).slice(0, resultCharacters),
           })),
+          Option.toArray,
         )
       : [],
   );
@@ -173,16 +175,21 @@ const make = Effect.gen(function* () {
     const entries = (yield* fs.readDirectory(directory, { recursive: true })).filter(
       (entry) => !entry.split(path.sep).some((part) => part.startsWith(".")),
     );
-    const files = (yield* Effect.forEach(entries, (entry) =>
-      Effect.map(fs.stat(path.join(directory, entry)), (info) => ({ entry, info })),
+    const files = (yield* Effect.forEach(
+      entries,
+      (entry) => Effect.map(fs.stat(path.join(directory, entry)), (info) => ({ entry, info })),
+      { concurrency: 1 },
     )).filter(({ info }) => info.type === "File");
     const size = EffectArray.reduce(files, 0, (total, { info }) => total + Number(info.size));
     if (files.length > maxFolderFiles || size > maxFolderBytes) return Folder.Skipped();
-    const texts = yield* Effect.forEach(files, ({ entry }) =>
-      Effect.map(
-        fs.readFileString(path.join(directory, entry)),
-        (text) => [entry.split(path.sep).join("/"), text] as const,
-      ),
+    const texts = yield* Effect.forEach(
+      files,
+      ({ entry }) =>
+        Effect.map(
+          fs.readFileString(path.join(directory, entry)),
+          (text) => [entry.split(path.sep).join("/"), text] as const,
+        ),
+      { concurrency: 1 },
     );
     return Folder.Files({ files: Object.fromEntries(texts) });
   });
@@ -226,7 +233,7 @@ const make = Effect.gen(function* () {
                 fs.writeFileString(target, text),
               );
         },
-        { discard: true },
+        { discard: true, concurrency: 1 },
       );
     }
     yield* Effect.when(
@@ -255,8 +262,10 @@ const make = Effect.gen(function* () {
         !HashSet.has(committed.value, name) &&
         !HashSet.has(promoted, name),
     );
-    const folders = yield* Effect.forEach(names, (name) =>
-      Effect.map(readFolder(path.join(directory, name)), (folder) => ({ name, folder })),
+    const folders = yield* Effect.forEach(
+      names,
+      (name) => Effect.map(readFolder(path.join(directory, name)), (folder) => ({ name, folder })),
+      { concurrency: 1 },
     );
     return Option.some<ReadonlyArray<FoundFolder>>(
       folders.flatMap(({ name, folder }) =>
@@ -277,8 +286,10 @@ const make = Effect.gen(function* () {
   ) {
     const promoted = yield* agentSkills.promotedCopies(project.id);
     const edited = EffectArray.getSomes(
-      yield* Effect.forEach(promoted, (skill) =>
-        writeCopy(project, skill, Option.fromNullishOr(skill.copySha256)),
+      yield* Effect.forEach(
+        promoted,
+        (skill) => writeCopy(project, skill, Option.fromNullishOr(skill.copySha256)),
+        { concurrency: 1 },
       ),
     );
     yield* agentSkills.syncFound(project.id, "edited", edited);
@@ -290,7 +301,7 @@ const make = Effect.gen(function* () {
     yield* Effect.forEach(
       Option.toArray(outside),
       (folders) => agentSkills.syncFound(project.id, "outside", folders),
-      { discard: true },
+      { discard: true, concurrency: 1 },
     );
   });
 
@@ -358,6 +369,7 @@ const make = Effect.gen(function* () {
                   (lastCopy) => Effect.asVoid(writeCopy(project, candidate, lastCopy)),
                   {
                     discard: true,
+                    concurrency: 1,
                   },
                 ),
               ),
@@ -397,7 +409,7 @@ const make = Effect.gen(function* () {
               yield* Effect.forEach(
                 candidates,
                 (candidate) => reviewOne(project, sessionId, selection, candidate, others),
-                { discard: true },
+                { discard: true, concurrency: 1 },
               );
             }),
         }),

@@ -282,7 +282,9 @@ const make = Effect.gen(function* () {
      * A subagent's session is shown with the session that started it, not here.
      */
     list: (projectId: string, archived = false) =>
-      Effect.flatMap(list({ projectId, archived }), (rows) => Effect.forEach(rows, withTitle)),
+      Effect.flatMap(list({ projectId, archived }), (rows) =>
+        Effect.forEach(rows, withTitle, { concurrency: 1 }),
+      ),
 
     /** Moves a conversation out of the list or back. Messages, memory and search are untouched. */
     setArchived: (id: string, archived: boolean) =>

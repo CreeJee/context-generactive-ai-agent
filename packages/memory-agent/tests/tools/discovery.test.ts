@@ -52,7 +52,7 @@ describe("lazy tools", () => {
           {
             name: "delete_file",
             description: "Delete a file.",
-            inputSchema: toolParameters(tools[1]!.tool),
+            inputSchema: toolParameters(tools[1].tool),
           },
         ],
         errors: ["Unknown tool: 'nope'. Available tools: [list_outside]"],

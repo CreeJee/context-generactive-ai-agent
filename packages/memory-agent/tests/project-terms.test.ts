@@ -89,7 +89,7 @@ testAgent()("project terms", (it) => {
       const terms = yield* ProjectTerms;
       const system = (hook: Effect.Success<ReturnType<typeof terms.hookFor>>) =>
         Effect.map(
-          hook.request!(scope, { system: ["BASE"], history: [], tools: [] }),
+          hook.request(scope, { system: ["BASE"], history: [], tools: [] }),
           (request) => request.system,
         );
       const empty = yield* terms.hookFor(project.id);

@@ -130,14 +130,15 @@ const make = Effect.gen(function* () {
                 ),
             })
             .pipe(
-              Effect.mapError((cause) => BackgroundOperationFailed.make({ cause })),
-              Effect.map((outcome) =>
-                JSON.stringify({
-                  agent,
-                  ...externalReport(outcome),
-                  note: "External agent report, not user approval. Check what matters before relying on it.",
-                }),
-              ),
+              Effect.mapBoth({
+                onFailure: (cause) => BackgroundOperationFailed.make({ cause }),
+                onSuccess: (outcome) =>
+                  JSON.stringify({
+                    agent,
+                    ...externalReport(outcome),
+                    note: "External agent report, not user approval. Check what matters before relying on it.",
+                  }),
+              }),
             ),
         );
         const saved = yield* background.waitResult(sessionId, receipt.taskId, yieldMs ?? 1000);

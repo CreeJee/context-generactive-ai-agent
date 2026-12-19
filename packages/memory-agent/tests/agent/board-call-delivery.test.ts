@@ -79,7 +79,7 @@ testAgent({ testProvider: {} })("the board's call in chat", (it) => {
       );
       const [waiting] = yield* boardCalls(session.id);
       expect(waiting).toMatchObject({ state: "waiting" });
-      const callId = waiting!.id;
+      const callId = waiting.id;
 
       // The user's run ends; the conversation wakes and the board's run takes the call.
       yield* send(session.id, "hello");
@@ -98,7 +98,7 @@ testAgent({ testProvider: {} })("the board's call in chat", (it) => {
           : [],
       );
       expect(boardMessages).toHaveLength(1);
-      const { message: told, index } = boardMessages[0]!;
+      const { message: told, index } = boardMessages[0];
       expect(messageText(told)).toContain("automatic kanban board follow-up");
       expect(messageText(told)).toContain("A Goal outcome is unplanned or not_met");
       expect(told.toldNotifications).toEqual([callId]);

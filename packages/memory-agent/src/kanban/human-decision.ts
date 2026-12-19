@@ -451,8 +451,10 @@ const make = Effect.gen(function* () {
 
   /** Every request of this kind; other workflows' executions and unreadable rows are skipped. */
   const requests = (executions: ReadonlyArray<StoredExecution>) =>
-    Effect.forEach(executions, requestOf).pipe(
-      Effect.flatMap((found) => Effect.forEach(EffectArray.getSomes(found), view)),
+    Effect.forEach(executions, requestOf, { concurrency: 1 }).pipe(
+      Effect.flatMap((found) =>
+        Effect.forEach(EffectArray.getSomes(found), view, { concurrency: 1 }),
+      ),
     );
 
   /**
@@ -511,6 +513,7 @@ const make = Effect.gen(function* () {
       const targets = (yield* open()).filter(matches);
       yield* Effect.forEach(targets, (request) => closeOne(request, reason), {
         discard: true,
+        concurrency: 1,
       });
       return targets.length;
     });
@@ -538,6 +541,7 @@ const make = Effect.gen(function* () {
               pointer(sessionId),
               (goalInstanceId) => [sessionId, goalInstanceId] as const,
             ),
+          { concurrency: 1 },
         ),
       );
       return requests
@@ -547,7 +551,7 @@ const make = Effect.gen(function* () {
             (goalInstanceId) => goalInstanceId === request.goalInstanceId,
           ),
         )
-        .sort((left, right) => left.createdAt - right.createdAt);
+        .toSorted((left, right) => left.createdAt - right.createdAt);
     });
 
   // Finish closes that a crash interrupted, and close waits whose Goal was replaced meanwhile.
@@ -558,12 +562,12 @@ const make = Effect.gen(function* () {
         provideEngine(HumanDecisionExecution.interrupt(execution.executionId)),
         Effect.map(closure(execution.executionId), Option.isSome),
       ),
-    { discard: true },
+    { discard: true, concurrency: 1 },
   );
   yield* Effect.forEach(
     EffectArray.dedupe(Iterable.map(yield* open(), (request) => request.sessionId)),
     closeSuperseded,
-    { discard: true },
+    { discard: true, concurrency: 1 },
   );
 
   return {
@@ -771,7 +775,7 @@ const make = Effect.gen(function* () {
         const titles = HashMap.fromIterable(
           Iterable.map(sessions, (session) => [session.id, session.title]),
         );
-        const requests = yield* pendingOf(HashSet.fromIterable(HashMap.keys(titles)));
+        const requests = yield* titles.pipe(HashMap.keys, HashSet.fromIterable, pendingOf);
         const cardTitles = HashMap.fromIterable(
           yield* Effect.forEach(
             EffectArray.dedupe(Iterable.map(requests, (request) => request.sessionId)),
@@ -786,14 +790,18 @@ const make = Effect.gen(function* () {
                     ),
                   ] as const,
               ),
+            { concurrency: 1 },
           ),
         );
         return requests.map((request): DecisionInboxItem => ({
           ...request,
           sessionTitle: Option.getOrNull(HashMap.get(titles, request.sessionId)),
-          cardTitle: Option.getOrElse(
-            Option.flatMap(HashMap.get(cardTitles, request.sessionId), HashMap.get(request.cardId)),
-            () => (request.cardId === goalDecisionCardId ? "Goal" : request.cardId),
+          cardTitle: cardTitles.pipe(
+            HashMap.get(request.sessionId),
+            Option.flatMap(HashMap.get(request.cardId)),
+            Option.getOrElse(() =>
+              request.cardId === goalDecisionCardId ? "Goal" : request.cardId,
+            ),
           ),
         }));
       }),

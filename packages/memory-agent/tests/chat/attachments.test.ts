@@ -246,16 +246,19 @@ testAgent({ testProvider: {} })("attachments", (it) => {
           .png()
           .toFile(secret),
       );
-      const colours = yield* Effect.forEach([`file://${secret}`, secret, "secret.png"], (href) =>
-        attachments
-          .saveDrawing(
-            Buffer.from(
-              svg(
-                `<rect width="64" height="64" fill="#ffffff"/><image href="${href}" xlink:href="${href}" width="64" height="64"/>`,
+      const colours = yield* Effect.forEach(
+        [`file://${secret}`, secret, "secret.png"],
+        (href) =>
+          attachments
+            .saveDrawing(
+              Buffer.from(
+                svg(
+                  `<rect width="64" height="64" fill="#ffffff"/><image href="${href}" xlink:href="${href}" width="64" height="64"/>`,
+                ),
               ),
-            ),
-          )
-          .pipe(Effect.flatMap((picture) => centre(attachments.pathOf(picture)))),
+            )
+            .pipe(Effect.flatMap((picture) => centre(attachments.pathOf(picture)))),
+        { concurrency: 1 },
       );
       // White everywhere: the reference was refused, not rendered.
       expect(colours).toEqual([

@@ -596,7 +596,9 @@ export const goalBoard = (api: GoalBoardApi) => {
           BoardChangeRefused.make({ reason: "card_not_found", card: name }),
         );
       const cardIds = (names: ReadonlyArray<string>) =>
-        Effect.forEach(names, (name) => Effect.map(named(name), ({ id }) => id));
+        Effect.forEach(names, (name) => Effect.map(named(name), ({ id }) => id), {
+          concurrency: 1,
+        });
       const otherNamed = <A extends NamedGoal>(candidates: ReadonlyArray<A>, name: string) =>
         Effect.fromOption(
           goalNamed(

@@ -50,7 +50,14 @@ export const connectClient = (transport: Transport) =>
       try: () => client.connect(transport),
       catch: (cause) => McpConnectFailed.make({ cause }),
     }).pipe(
-      Effect.tapError(() => Effect.ignore(Effect.tryPromise(() => client.close()))),
+      Effect.tapError(() =>
+        Effect.ignore(
+          Effect.tryPromise({
+            try: () => client.close(),
+            catch: (cause) => new Cause.UnknownError(cause),
+          }),
+        ),
+      ),
       Effect.as(client),
     );
   });
@@ -131,7 +138,7 @@ const isTextPart = (part: ResultPart) => part.type === "text";
 export const contentOf = (
   content: ReadonlyArray<ContentBlock>,
 ): Effect.Effect<string | ReadonlyArray<ResultPart>, Schema.SchemaError> =>
-  Effect.forEach(content, partOf).pipe(
+  Effect.forEach(content, partOf, { concurrency: 1 }).pipe(
     Effect.map((parts) => parts.filter((part) => !(part.type === "text" && part.content === ""))),
     Effect.map((parts) =>
       parts.every(isTextPart)

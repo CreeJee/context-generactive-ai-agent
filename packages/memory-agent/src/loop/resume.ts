@@ -101,7 +101,7 @@ const checkBatch = Effect.fnUntraced(function* (
             Effect.succeed(!isStatus(status)),
           ),
       }),
-    { discard: true },
+    { discard: true, concurrency: 1 },
   );
   const pendingIds = HashSet.fromIterable(Iterable.map(pending, ({ interruptId }) => interruptId));
   yield* Effect.forEach(
@@ -116,7 +116,7 @@ const checkBatch = Effect.fnUntraced(function* (
         ),
         Effect.succeed(!HashSet.has(pendingIds, interruptId)),
       ),
-    { discard: true },
+    { discard: true, concurrency: 1 },
   );
 });
 

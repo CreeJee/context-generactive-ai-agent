@@ -72,7 +72,7 @@ export function canonicalJson(value: Json): string {
   }
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
   return `{${Object.entries(value)
-    .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+    .toSorted(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
     .map(([key, entry]) => `${JSON.stringify(key)}:${canonicalJson(entry)}`)
     .join(",")}}`;
 }
@@ -209,11 +209,11 @@ interface ParsedVersion {
 function parseVersion(version: string): ParsedVersion {
   // Synchronous codec at the native DTO/SQLite boundary; validation failures remain with the boundary caller.
   const valid = EffectFunction.flow(Schema.decodeResult(SemVer), Result.getOrThrow)(version);
-  const withoutBuild = valid.split("+", 1)[0]!;
+  const withoutBuild = valid.split("+", 1)[0];
   const [core, suffix] = withoutBuild.split("-", 2);
-  const [major, minor, patch] = core!.split(".").map(Number);
+  const [major, minor, patch] = core.split(".").map(Number);
   return {
-    core: [major!, minor!, patch!],
+    core: [major, minor, patch],
     prerelease: suffix === undefined ? [] : suffix.split("."),
   };
 }
@@ -226,7 +226,7 @@ function compareVersionsBody(left: string, right: string) {
   const a = parseVersion(left);
   const b = parseVersion(right);
   const core = Arr.findFirst(a.core, (part, index) => {
-    const compared = part - b.core[index]!;
+    const compared = part - b.core[index];
     return compared === 0 ? Option.none() : Option.some(Math.sign(compared));
   });
   if (Option.isSome(core)) return core.value;

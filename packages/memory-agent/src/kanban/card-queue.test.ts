@@ -1,3 +1,4 @@
+import * as Num from "effect/Number";
 import { Deferred, Effect, Layer, Option, Queue, Ref, Scope } from "effect";
 import { expect } from "vite-plus/test";
 import { layer } from "@effect/vitest";
@@ -50,11 +51,11 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
           fixture,
           (agent) =>
             Effect.gen(function* () {
-              const now = yield* Ref.updateAndGet(running, (count) => count + 1);
+              const now = yield* Ref.updateAndGet(running, Num.increment);
               yield* Ref.update(peak, (max) => Math.max(max, now));
               yield* Queue.offer(started, agent.card.id);
               yield* Deferred.await(release);
-              yield* Ref.update(running, (count) => count - 1);
+              yield* Ref.update(running, Num.decrement);
               return finished;
             }),
           yield* Effect.scope,

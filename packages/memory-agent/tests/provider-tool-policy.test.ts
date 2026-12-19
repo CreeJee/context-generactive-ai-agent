@@ -259,8 +259,10 @@ describe("ProviderToolRuntime", () => {
       ] as const;
       const errors = yield* runRuntime(
         Effect.flatMap(ProviderToolRuntime, (runtime) =>
-          Effect.forEach(invalid, ([policy, request]) =>
-            errorOf(runtime.compose(policy, [request])),
+          Effect.forEach(
+            invalid,
+            ([policy, request]) => errorOf(runtime.compose(policy, [request])),
+            { concurrency: 1 },
           ),
         ),
       );
@@ -277,17 +279,20 @@ describe("ProviderToolRuntime", () => {
       Effect.gen(function* () {
         const result = yield* runRuntime(
           Effect.flatMap(ProviderToolRuntime, (runtime) =>
-            Effect.all([
-              runtime.compose(basePolicy(), []),
-              errorOf(
-                runtime.compose(basePolicy({ accountToolKinds: ["web_search"] }), [
-                  {
-                    id: "openai:file_search",
-                    config: { type: "file_search", vector_store_ids: ["vs_1"] },
-                  },
-                ]),
-              ),
-            ]),
+            Effect.all(
+              [
+                runtime.compose(basePolicy(), []),
+                errorOf(
+                  runtime.compose(basePolicy({ accountToolKinds: ["web_search"] }), [
+                    {
+                      id: "openai:file_search",
+                      config: { type: "file_search", vector_store_ids: ["vs_1"] },
+                    },
+                  ]),
+                ),
+              ],
+              { concurrency: 1 },
+            ),
           ),
         );
         expect(result[0]).toEqual([]);
@@ -304,10 +309,13 @@ describe("ProviderToolRuntime", () => {
       Reflect.set(unknownFields, "unexpected", true);
       const [unknown, mismatch] = yield* runRuntime(
         Effect.flatMap(ProviderToolRuntime, (runtime) =>
-          Effect.all([
-            errorOf(runtime.compose(basePolicy(), [unknownFields])),
-            errorOf(runtime.compose(basePolicy(), [{ id: "anthropic:web_fetch", config: {} }])),
-          ]),
+          Effect.all(
+            [
+              errorOf(runtime.compose(basePolicy(), [unknownFields])),
+              errorOf(runtime.compose(basePolicy(), [{ id: "anthropic:web_fetch", config: {} }])),
+            ],
+            { concurrency: 1 },
+          ),
         ),
       );
       expect([unknown, mismatch]).toEqual([

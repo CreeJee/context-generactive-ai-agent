@@ -88,7 +88,7 @@ const visibleTrace = Effect.fnUntraced(function* (id: string, allowed: MemorySco
 
 /** Pending corrections/retractions of the chain, with their sources loaded. */
 const pendingChanges = Effect.fnUntraced(function* (chain: readonly Node[]) {
-  const [nodes, interpretations] = yield* Effect.all([Nodes, Interpretations]);
+  const [nodes, interpretations] = yield* Effect.all([Nodes, Interpretations], { concurrency: 1 });
   const targeting = yield* storageRead(
     "pending_changes",
     interpretations.targeting(
@@ -98,16 +98,19 @@ const pendingChanges = Effect.fnUntraced(function* (chain: readonly Node[]) {
   );
   const changes = yield* storageRead(
     "pending_changes",
-    Effect.forEach(targeting, (entry): Effect.Effect<PendingChange[], NodeStoreFailed> =>
-      Match.value(entry.kind).pipe(
-        Match.whenOr("about", "related", () => Effect.succeed([])),
-        Match.whenOr("corrects", "retracts", (relation) =>
-          Effect.map(nodes.get(entry.nodeId), (source) => [
-            { source, targetId: entry.targetId, relation, reason: entry.reason },
-          ]),
+    Effect.forEach(
+      targeting,
+      (entry): Effect.Effect<PendingChange[], NodeStoreFailed> =>
+        Match.value(entry.kind).pipe(
+          Match.whenOr("about", "related", () => Effect.succeed([])),
+          Match.whenOr("corrects", "retracts", (relation) =>
+            Effect.map(nodes.get(entry.nodeId), (source) => [
+              { source, targetId: entry.targetId, relation, reason: entry.reason },
+            ]),
+          ),
+          Match.exhaustive,
         ),
-        Match.exhaustive,
-      ),
+      { concurrency: 1 },
     ),
   );
   return changes.flat();
@@ -199,7 +202,7 @@ function assemble(
   // Keep direct applied changes ahead of contextual/pending ones; assess the complete set.
   const priority = (change: Change) =>
     (change.status === "applied" ? 2 : 0) + (change.targetId === node.id ? 1 : 0);
-  const changes = [...found].sort(
+  const changes = [...found].toSorted(
     (a, b) => priority(b) - priority(a) || b.source.seq - a.source.seq,
   );
   const causes = chain.slice(1);
@@ -317,16 +320,19 @@ export const traceStructuredEvidence = Effect.fn("Memory.traceStructuredEvidence
     const interpretations = yield* Interpretations;
     const allowed = yield* visibleScope(projectId, crossProject, linkedSessions);
     const { trace, chain } = yield* visibleTrace(id, allowed);
-    const [pending, reasons] = yield* Effect.all([
-      pendingChanges(chain),
-      storageRead(
-        "change_reasons",
-        interpretations.targeting(
-          chain.map((entry) => entry.id),
-          "applied",
+    const [pending, reasons] = yield* Effect.all(
+      [
+        pendingChanges(chain),
+        storageRead(
+          "change_reasons",
+          interpretations.targeting(
+            chain.map((entry) => entry.id),
+            "applied",
+          ),
         ),
-      ),
-    ]);
+      ],
+      { concurrency: 1 },
+    );
     return summarizeTrace(chain, collectChanges(chain, trace, pending), reasons);
   },
   Effect.catchTag("NoSuchElementError", () => Effect.succeed(null)),

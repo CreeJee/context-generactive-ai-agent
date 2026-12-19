@@ -309,29 +309,34 @@ const make = Effect.gen(function* () {
       : sql`${boards} WHERE k.goal_instance_id = ${goalInstanceId}`
     ).pipe(
       rows(GoalRow),
-      Effect.map((found) => found.map(toGoal)),
-      Effect.mapError(failed("goal")),
+      Effect.mapBoth({
+        onSuccess: (found) => found.map(toGoal),
+        onFailure: failed("goal"),
+      }),
     );
 
   const attempt = (key: CardAttemptKey) =>
     sql`${attempts} WHERE a.goal_instance_id = ${key.goalInstanceId}
         AND a.card_id = ${key.cardId} AND a.attempt_no = ${key.attemptNo}`.pipe(
       rows(AttemptRow),
-      Effect.map((found) => Option.map(Option.fromUndefinedOr(found[0]), toAttempt)),
-      Effect.mapError(failed("attempt")),
+      Effect.mapBoth({
+        onSuccess: (found) => Option.map(Option.fromUndefinedOr(found[0]), toAttempt),
+        onFailure: failed("attempt"),
+      }),
     );
 
   const ladder = (goalInstanceId: string, cardId: string) =>
     sql`SELECT failure_streak, replans, generation, not_before, reason, conflict_rounds,
         notes_json, commit_sha FROM kanban_cards WHERE goal_instance_id = ${goalInstanceId} AND card_id = ${cardId}`.pipe(
       rows(CardRow),
-      Effect.map((found) =>
-        Option.match(Option.fromUndefinedOr(found[0]), {
-          onNone: () => freshLadder,
-          onSome: toLadder,
-        }),
-      ),
-      Effect.mapError(failed("card")),
+      Effect.mapBoth({
+        onSuccess: (found) =>
+          Option.match(Option.fromUndefinedOr(found[0]), {
+            onNone: () => freshLadder,
+            onSome: toLadder,
+          }),
+        onFailure: failed("card"),
+      }),
     );
 
   return {
@@ -411,8 +416,10 @@ const make = Effect.gen(function* () {
       sql`SELECT MAX(attempt_no) AS value FROM kanban_card_attempts
           WHERE goal_instance_id = ${goalInstanceId} AND card_id = ${cardId}`.pipe(
         rows(NumberRow),
-        Effect.map((found) => (found[0]?.value ?? 0) + 1),
-        Effect.mapError(failed("attempt")),
+        Effect.mapBoth({
+          onSuccess: (found) => (found[0]?.value ?? 0) + 1,
+          onFailure: failed("attempt"),
+        }),
       ),
 
     /** Stores an attempt before its queue item is offered; offering the same key again is a no-op. */
@@ -443,8 +450,10 @@ const make = Effect.gen(function* () {
       sql`${attempts} WHERE a.goal_instance_id = ${goalInstanceId}
           AND a.handled = 0 ORDER BY a.created_at, a.card_id`.pipe(
         rows(AttemptRow),
-        Effect.map((found) => found.map(toAttempt)),
-        Effect.mapError(failed("attempt")),
+        Effect.mapBoth({
+          onSuccess: (found) => found.map(toAttempt),
+          onFailure: failed("attempt"),
+        }),
       ),
 
     /** Offered attempts without a recorded outcome, per active Goal: the slots each one holds. */
@@ -453,10 +462,11 @@ const make = Effect.gen(function* () {
         WHERE g.status = 'active' AND a.outcome_json IS NULL
         GROUP BY a.goal_instance_id`.pipe(
       rows(Schema.Struct({ goal_instance_id: Schema.String, value: Schema.Int })),
-      Effect.map((found): HashMap.HashMap<string, number> =>
-        HashMap.fromIterable(Iterable.map(found, (row) => [row.goal_instance_id, row.value])),
-      ),
-      Effect.mapError(failed("attempt")),
+      Effect.mapBoth({
+        onSuccess: (found): HashMap.HashMap<string, number> =>
+          HashMap.fromIterable(Iterable.map(found, (row) => [row.goal_instance_id, row.value])),
+        onFailure: failed("attempt"),
+      }),
     ),
 
     /** The handler's record of how an attempt ended. The first record stays. */
@@ -551,8 +561,10 @@ const make = Effect.gen(function* () {
       sql`SELECT COUNT(*) AS value FROM kanban_card_runs
           WHERE goal_instance_id = ${goalInstanceId} AND card_id = ${cardId}`.pipe(
         rows(NumberRow),
-        Effect.map((found) => (found[0]?.value ?? 0) > 0),
-        Effect.mapError(failed("run")),
+        Effect.mapBoth({
+          onSuccess: (found) => (found[0]?.value ?? 0) > 0,
+          onFailure: failed("run"),
+        }),
       ),
 
     /**
@@ -567,14 +579,15 @@ const make = Effect.gen(function* () {
           ORDER BY coalesce(generation = ${generation}, 0) DESC, created_at DESC, rowid DESC
           LIMIT 1`.pipe(
         rows(CardRunRow),
-        Effect.map((found) =>
-          Option.map(Option.fromNullishOr(found[0]), (row) => ({
-            runId: row.run_id,
-            attemptNo: row.attempt_no,
-            generation: row.generation,
-          })),
-        ),
-        Effect.mapError(failed("run")),
+        Effect.mapBoth({
+          onSuccess: (found) =>
+            Option.map(Option.fromNullishOr(found[0]), (row) => ({
+              runId: row.run_id,
+              attemptNo: row.attempt_no,
+              generation: row.generation,
+            })),
+          onFailure: failed("run"),
+        }),
       ),
 
     /** Answered decisions of the Goal instance whose follow-up the loop already did. */
@@ -582,8 +595,10 @@ const make = Effect.gen(function* () {
       sql`SELECT request_id FROM kanban_decision_followups
           WHERE goal_instance_id = ${goalInstanceId}`.pipe(
         rows(RequestRow),
-        Effect.map((found) => HashSet.fromIterable(Iterable.map(found, (row) => row.request_id))),
-        Effect.mapError(failed("decision")),
+        Effect.mapBoth({
+          onSuccess: (found) => HashSet.fromIterable(Iterable.map(found, (row) => row.request_id)),
+          onFailure: failed("decision"),
+        }),
       ),
 
     /** Records that the loop did an answered decision's follow-up. */
@@ -611,14 +626,16 @@ const make = Effect.gen(function* () {
           conflict_rounds, notes_json, commit_sha FROM kanban_cards
           WHERE goal_instance_id = ${goalInstanceId}`.pipe(
         rows(GoalCardRow),
-        Effect.map((found) => {
-          const stored = HashMap.fromIterable(
-            Iterable.map(found, (row) => [row.card_id, toLadder(row)] as const),
-          );
-          return (cardId: string) =>
-            Option.getOrElse(HashMap.get(stored, cardId), () => freshLadder);
+        Effect.mapBoth({
+          onSuccess: (found) => {
+            const stored = HashMap.fromIterable(
+              Iterable.map(found, (row) => [row.card_id, toLadder(row)] as const),
+            );
+            return (cardId: string) =>
+              Option.getOrElse(HashMap.get(stored, cardId), () => freshLadder);
+          },
+          onFailure: failed("card"),
         }),
-        Effect.mapError(failed("card")),
       ),
 
     /** Saves a card's ladder position from the stored one. */
@@ -663,8 +680,10 @@ const make = Effect.gen(function* () {
       sql`SELECT COUNT(*) AS value FROM board_change_requests
           WHERE session_id = ${sessionId} AND status = 'pending'`.pipe(
         rows(NumberRow),
-        Effect.map((found) => found[0]?.value ?? 0),
-        Effect.mapError(failed("change_request")),
+        Effect.mapBoth({
+          onSuccess: (found) => found[0]?.value ?? 0,
+          onFailure: failed("change_request"),
+        }),
       ),
 
     /** A user's pending change to an executing card, by id within its session. */
@@ -672,8 +691,10 @@ const make = Effect.gen(function* () {
       sql`SELECT id, card_id, change_json, status FROM board_change_requests
           WHERE session_id = ${sessionId} AND id = ${requestId}`.pipe(
         rows(ChangeRequestRow),
-        Effect.map((found) => Option.fromUndefinedOr(found[0])),
-        Effect.mapError(failed("change_request")),
+        Effect.mapBoth({
+          onSuccess: (found) => Option.fromUndefinedOr(found[0]),
+          onFailure: failed("change_request"),
+        }),
       ),
 
     /** Settles a pending change request; one already settled stays as it was. */
@@ -709,15 +730,16 @@ const make = Effect.gen(function* () {
           WHERE q.queue_name = ${queueName} AND q.state = 'failed'
           ORDER BY q.updated_at, q.sequence`.pipe(
         rows(DeadRow),
-        Effect.map((found) =>
-          found.map((row): DeadLetteredAttempt => ({
-            itemId: row.id,
-            goalInstanceId: row.goal_instance_id,
-            cardId: row.card_id,
-            attemptNo: row.attempt_no,
-          })),
-        ),
-        Effect.mapError(failed("dead_letters")),
+        Effect.mapBoth({
+          onSuccess: (found) =>
+            found.map((row): DeadLetteredAttempt => ({
+              itemId: row.id,
+              goalInstanceId: row.goal_instance_id,
+              cardId: row.card_id,
+              attemptNo: row.attempt_no,
+            })),
+          onFailure: failed("dead_letters"),
+        }),
       ),
   };
 });

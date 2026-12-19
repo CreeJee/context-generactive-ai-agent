@@ -105,17 +105,20 @@ export function makeCrossProviderMediaConsent(
   config: GlobalConfigApi,
 ): CrossProviderMediaConsentApi {
   const read = config.read.pipe(
-    Effect.map((settings) => settings.crossProviderMediaConsent ?? emptySettings()),
-    Effect.mapError(storeFailure("read")),
+    Effect.mapBoth({
+      onSuccess: (settings) => settings.crossProviderMediaConsent ?? emptySettings(),
+      onFailure: storeFailure("read"),
+    }),
   );
   return {
     read,
     decide: (pair) =>
       config.read.pipe(
-        Effect.map((settings) =>
-          decideCrossProviderMediaConsent(settings.crossProviderMediaConsent, pair),
-        ),
-        Effect.mapError(storeFailure("read")),
+        Effect.mapBoth({
+          onSuccess: (settings) =>
+            decideCrossProviderMediaConsent(settings.crossProviderMediaConsent, pair),
+          onFailure: storeFailure("read"),
+        }),
       ),
     set: (pair, mode) =>
       Effect.flatMap(read, (current) => {

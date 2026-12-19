@@ -89,7 +89,7 @@ const fixture = Effect.fnUntraced(function* () {
           DateTime.formatIso(yield* DateTime.now),
         );
       }),
-      { discard: true },
+      { discard: true, concurrency: 1 },
     );
   });
   yield* Effect.provideContext(seed, services);

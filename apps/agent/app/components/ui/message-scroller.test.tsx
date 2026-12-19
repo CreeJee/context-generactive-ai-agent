@@ -230,6 +230,7 @@ describe("MessageScroller (jsdom)", () => {
       Effect.gen(function* () {
         yield* Effect.forEach(mounts.splice(0), (root) => acting(() => root.unmount()), {
           discard: true,
+          concurrency: 1,
         });
         documentRef.body.replaceChildren();
       }),

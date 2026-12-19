@@ -34,8 +34,8 @@ const pairLayout = (tokenizer: PreTrainedTokenizer): PairLayout => {
   const [first] = plainIds(tokenizer, "a");
   const [second] = plainIds(tokenizer, "b");
   const pair = tokenizer.encode("a", { text_pair: "b" });
-  const at = pair.indexOf(first!);
-  const then = pair.indexOf(second!, at + 1);
+  const at = pair.indexOf(first);
+  const then = pair.indexOf(second, at + 1);
   return {
     prefix: pair.slice(0, at),
     middle: pair.slice(at + 1, then),
@@ -156,11 +156,11 @@ export const paddedBatch = ({
 }): PaddedBatch => {
   const width = Math.max(0, ...pairs.map((pair) => pair.length));
   const cells = pairs.flatMap((pair) =>
-    Arr.makeBy(width, (index) => (index < pair.length ? [pair[index]!, 1] : [padId, 0])),
+    Arr.makeBy(width, (index) => (index < pair.length ? [pair[index], 1] : [padId, 0])),
   );
   return {
-    ids: BigInt64Array.from(cells, ([id]) => BigInt(id!)),
-    mask: BigInt64Array.from(cells, ([, read]) => BigInt(read!)),
+    ids: BigInt64Array.from(cells, ([id]) => BigInt(id)),
+    mask: BigInt64Array.from(cells, ([, read]) => BigInt(read)),
     dims: [pairs.length, width],
   };
 };

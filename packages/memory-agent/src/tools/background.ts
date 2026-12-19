@@ -254,6 +254,7 @@ const make = Effect.gen(function* () {
   // row here.
   yield* Effect.forEach(yield* stored("read")(selectEndsNotPut()), ({ id }) => tellEnd(id), {
     discard: true,
+    concurrency: 1,
   });
 
   const selectTask = SqlSchema.findOneOption({
@@ -502,10 +503,13 @@ const make = Effect.gen(function* () {
     hasSession: (sessionId: string) =>
       Effect.map(Ref.get(sessions), (running) => HashMap.some(running, (id) => id === sessionId)),
     stopSession: Effect.fn("BackgroundTasks.stopSession")(function* (sessionId: string) {
-      yield* Effect.forEach(
-        HashMap.keys(HashMap.filter(yield* Ref.get(sessions), (id) => id === sessionId)),
-        (taskId) => FiberMap.remove(fibers, taskId),
-        { concurrency: "unbounded", discard: true },
+      yield* (yield* Ref.get(sessions)).pipe(
+        HashMap.filter((id) => id === sessionId),
+        HashMap.keys,
+        Effect.forEach((taskId) => FiberMap.remove(fibers, taskId), {
+          concurrency: "unbounded",
+          discard: true,
+        }),
       );
     }),
     /** The tools run on the loop's fiber, so their spans join the run's trace. */

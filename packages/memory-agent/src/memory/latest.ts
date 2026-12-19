@@ -79,24 +79,28 @@ function followChanges<E>(
   depth: number,
   path: HashSet.HashSet<string>,
 ): Effect.Effect<readonly ChainEnd[], E> {
-  return Effect.forEach(changes, (change) => {
-    const here = HashSet.add(path, change.sourceId);
-    const end = (truncated: boolean): readonly ChainEnd[] => [
-      { change, depth: depth + 1, path: here, truncated },
-    ];
-    return reads.appliedChanges(change.sourceId).pipe(
-      Effect.map(EffectArray.filter((next) => !HashSet.has(here, next.sourceId))),
-      Effect.flatMap(
-        EffectArray.match({
-          onEmpty: () => Effect.succeed(end(false)),
-          onNonEmpty: (next) =>
-            depth + 1 < depthLimit
-              ? followChanges(reads, next, depth + 1, here)
-              : Effect.succeed(end(true)),
-        }),
-      ),
-    );
-  }).pipe(Effect.map(EffectArray.flatten));
+  return Effect.forEach(
+    changes,
+    (change) => {
+      const here = HashSet.add(path, change.sourceId);
+      const end = (truncated: boolean): readonly ChainEnd[] => [
+        { change, depth: depth + 1, path: here, truncated },
+      ];
+      return reads.appliedChanges(change.sourceId).pipe(
+        Effect.map(EffectArray.filter((next) => !HashSet.has(here, next.sourceId))),
+        Effect.flatMap(
+          EffectArray.match({
+            onEmpty: () => Effect.succeed(end(false)),
+            onNonEmpty: (next) =>
+              depth + 1 < depthLimit
+                ? followChanges(reads, next, depth + 1, here)
+                : Effect.succeed(end(true)),
+          }),
+        ),
+      );
+    },
+    { concurrency: 1 },
+  ).pipe(Effect.map(EffectArray.flatten));
 }
 
 /** Resolves where the recorded changes of a statement end, through the owner's storage reads. */
@@ -118,15 +122,20 @@ export const latestResolver = <E>(reads: ChainReads<E>) =>
           ),
           root,
         );
-        return Effect.all({
-          heads: Effect.forEach(found, (end) =>
-            Effect.map(reads.source(end.change.sourceId), (source) => ({ end, source })),
-          ),
-          unconfirmedAfter: Effect.map(
-            Effect.forEach(after, reads.hasUnconfirmed),
-            EffectArray.some((pending) => pending),
-          ),
-        }).pipe(
+        return Effect.all(
+          {
+            heads: Effect.forEach(
+              found,
+              (end) => Effect.map(reads.source(end.change.sourceId), (source) => ({ end, source })),
+              { concurrency: 1 },
+            ),
+            unconfirmedAfter: Effect.map(
+              Effect.forEach(after, reads.hasUnconfirmed, { concurrency: 1 }),
+              EffectArray.some((pending) => pending),
+            ),
+          },
+          { concurrency: 1 },
+        ).pipe(
           Effect.map(({ heads, unconfirmedAfter }): LatestEvidence => {
             const state = { unconfirmedAfter, truncated: found.some((end) => end.truncated) };
             const sorted = EffectArray.map(

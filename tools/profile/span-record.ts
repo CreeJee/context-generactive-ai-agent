@@ -61,7 +61,9 @@ export class SpanWriter extends Context.Service<
         const encode = Schema.encodeEffect(SpanLine);
         const write = Effect.fnUntraced(function* (records: ReadonlyArray<SpanRecord>) {
           if (records.length === 0) return;
-          const lines = yield* Effect.forEach(records, (record) => encode(record));
+          const lines = yield* Effect.forEach(records, (record) => encode(record), {
+            concurrency: 1,
+          });
           yield* oneWrite.withPermit(
             fs.writeFileString(file, `${lines.join("\n")}\n`, { flag: "a" }),
           );

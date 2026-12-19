@@ -202,6 +202,7 @@ const FailedSpanMessage = Schema.Struct({
   attributes: Schema.Record(Schema.String, Schema.Union([Schema.Finite, Schema.Boolean])),
 });
 const decodeMessage = Schema.decodeUnknownOption(FailedSpanMessage);
+const decodeEventData = Schema.decodeUnknownOption(Schema.Struct({ data: Schema.Unknown }));
 
 const decodeRunId = Schema.decodeUnknownOption(Schema.String);
 const decodePlain = Schema.decodeUnknownOption(Schema.Union([Schema.Finite, Schema.Boolean]));
@@ -220,9 +221,9 @@ const plainAttributes = (attributes: ReadonlyMap<string, unknown>) =>
 
 /** Keeps a map within `limit` entries by dropping the oldest. */
 const bounded = <K, V>(map: MutableHashMap.MutableHashMap<K, V>, limit: number) =>
-  Arr.take(Arr.fromIterable(MutableHashMap.keys(map)), MutableHashMap.size(map) - limit).forEach(
-    (key) => MutableHashMap.remove(map, key),
-  );
+  map
+    .pipe(MutableHashMap.keys, Arr.fromIterable, Arr.take(MutableHashMap.size(map) - limit))
+    .forEach((key) => MutableHashMap.remove(map, key));
 
 const make = (role: "owner" | "worker") =>
   Effect.gen(function* () {
@@ -238,17 +239,20 @@ const make = (role: "owner" | "worker") =>
     const totalsOf = (traceId: string) => MutableHashMap.get(totalsOfTrace, traceId);
 
     const channel = new BroadcastChannel(failedSpanChannel);
-    // The channel must never be the reason a thread stays alive.
-    channel.unref();
     yield* Effect.addFinalizer(() => Effect.sync(() => channel.close()));
 
     const keep = (span: FailedSpan) =>
       MutableRef.update(spans, (kept) => [...kept.slice(-(failedSpanLimits.spans - 1)), span]);
     // Only the owner takes spans in; workers just send theirs, so nothing echoes back and forth.
     if (role === "owner")
-      channel.onmessage = (event) => {
-        Option.map(decodeMessage(event.data), keep);
-      };
+      channel.addEventListener("message", (event) => {
+        decodeEventData(event).pipe(
+          Option.flatMap(({ data }) => decodeMessage(data)),
+          Option.map(keep),
+        );
+      });
+    // The channel must never be the reason a thread stays alive (attaching a listener refs it).
+    channel.unref();
 
     const record = (span: Tracer.Span, endTime: bigint, exit: Exit.Exit<unknown, unknown>) => {
       const below = Option.getOrUndefined(MutableHashMap.get(failedBelow, span.spanId));

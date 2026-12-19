@@ -496,7 +496,7 @@ testAgent()("MCP servers that failed to start", (it) => {
           );
           // Starting it again from settings does not wait.
           const started = yield* servers.setTrusted(project, "project", "fake", true);
-          expect(McpServerState.$is("connected")(started.servers[0]!.state)).toBe(true);
+          expect(McpServerState.$is("connected")(started.servers[0].state)).toBe(true);
           expect((yield* servers.runTools(project)).tools.length).toBeGreaterThan(0);
         }),
       ),

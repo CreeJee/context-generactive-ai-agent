@@ -1,3 +1,4 @@
+import * as Num from "effect/Number";
 import { Array as Arr, Effect, Schema, Stream } from "effect";
 
 /** UTF-16 offsets into the unchanged original, suitable for read_evidence(offset). */
@@ -22,7 +23,7 @@ export class ChunkingFailed extends Schema.TaggedError<
 /** Never split a surrogate pair; offsets still use the original string's UTF-16 units. */
 function boundary(text: string, offset: number): number {
   const code = text.charCodeAt(offset);
-  return code >= 0xdc00 && code <= 0xdfff ? offset - 1 : offset;
+  return Num.between(code, { minimum: 56320, maximum: 57343 }) ? offset - 1 : offset;
 }
 
 /**

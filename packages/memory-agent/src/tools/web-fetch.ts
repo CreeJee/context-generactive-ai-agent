@@ -1,3 +1,4 @@
+import * as Num from "effect/Number";
 import { Context, Effect, Layer, Schema } from "effect";
 import { WebFetch, WebFetchFailed } from "../web-fetch/web-fetch.ts";
 import { cleanPage } from "../web-fetch/clean.ts";
@@ -40,7 +41,10 @@ const make = Effect.gen(function* () {
         try: () =>
           cleanPage(page.html, {
             url: page.url,
-            maxChars: Math.min(Math.max(maxChars ?? maxFetchCharacters, 1), maxFetchCharacters),
+            maxChars: Num.clamp(maxChars ?? maxFetchCharacters, {
+              minimum: 1,
+              maximum: maxFetchCharacters,
+            }),
           }),
         catch: (cause) => WebFetchFailed.make({ reason: "conversion_failed", status: null, cause }),
       });

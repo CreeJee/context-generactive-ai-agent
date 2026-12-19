@@ -94,7 +94,7 @@ testAgent({ testProvider: {} })("chat runs", (it) => {
         "tool_result",
         "assistant",
       ]);
-      expect(recorded[3]!.text).toContain(earlier.id);
+      expect(recorded[3].text).toContain(earlier.id);
 
       // Indexing runs in the background after the run; wait for it to catch up.
       const indexed = yield* indexer.pending.pipe(
@@ -192,8 +192,10 @@ testAgent({ testProvider: {} })("chat runs", (it) => {
 
       // The stored transcript shows the image again after a reload.
       const session = yield* nodes.session(sessionId);
-      const images = yield* Effect.forEach(session, (node) =>
-        Effect.map(attachments.forNode(node.id), (found) => ({ nodeId: node.id, found })),
+      const images = yield* Effect.forEach(
+        session,
+        (node) => Effect.map(attachments.forNode(node.id), (found) => ({ nodeId: node.id, found })),
+        { concurrency: 1 },
       );
       const [firstUser] = sessionMessages(
         session,

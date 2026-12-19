@@ -376,10 +376,13 @@ testAgent()("code skills", (it) => {
           session.id,
           "reviewed",
         );
-        yield* Effect.forEach([tools, full], (each) =>
-          Effect.map(Effect.flip(callTool(each, "run_skill", { name: "run-sh" })), (refused) =>
-            expect(refused).toMatchObject({ message: expect.stringContaining("runs_arguments") }),
-          ),
+        yield* Effect.forEach(
+          [tools, full],
+          (each) =>
+            Effect.map(Effect.flip(callTool(each, "run_skill", { name: "run-sh" })), (refused) =>
+              expect(refused).toMatchObject({ message: expect.stringContaining("runs_arguments") }),
+            ),
+          { concurrency: 1 },
         );
         // Arguments after a literal `--` cannot become the program or an option.
         expect(yield* save("checks", 'vp check -- "$@"')).toMatchObject({ name: "checks" });
@@ -458,13 +461,13 @@ testAgent()("code skills", (it) => {
         [
           "cd /no-such-folder/a && mkdir x",
           "mkdir /no-such-folder/x",
-          // A git command with a folder option is not one that only looks, so its path counts.
           "git -C /no-such-folder status",
         ],
         (script) =>
           Effect.map(Effect.flip(callTool(tools, "run_command", { script })), (refused) =>
             expect(refused).toMatchObject({ code: "outside_card_folder", refused: true }),
           ),
+        { concurrency: 1 },
       );
       expect(yield* callTool(tools, "run_command", { script: "mkdir made" })).toMatchObject({
         status: "succeeded",
@@ -479,11 +482,14 @@ testAgent()("code skills", (it) => {
       Effect.gen(function* () {
         const card = yield* committedRepository;
         const tools = yield* copyTools(card, { boardRun: true });
-        const state = Effect.all([
-          git(card, "rev-parse", "HEAD"),
-          git(card, "for-each-ref"),
-          git(card, "status", "--porcelain"),
-        ]);
+        const state = Effect.all(
+          [
+            git(card, "rev-parse", "HEAD"),
+            git(card, "for-each-ref"),
+            git(card, "status", "--porcelain"),
+          ],
+          { concurrency: 1 },
+        );
         const before = yield* state;
         yield* Effect.forEach(
           [
@@ -503,12 +509,16 @@ testAgent()("code skills", (it) => {
             Effect.map(Effect.flip(callTool(tools, "run_command", { script })), (refused) =>
               expect(refused).toMatchObject({ code: "git_state", refused: true }),
             ),
+          { concurrency: 1 },
         );
         expect(yield* state).toEqual(before);
-        yield* Effect.forEach(["git status", "git diff"], (script) =>
-          Effect.map(callTool(tools, "run_command", { script }), (ran) =>
-            expect(ran).toMatchObject({ status: "succeeded" }),
-          ),
+        yield* Effect.forEach(
+          ["git status", "git diff"],
+          (script) =>
+            Effect.map(callTool(tools, "run_command", { script }), (ran) =>
+              expect(ran).toMatchObject({ status: "succeeded" }),
+            ),
+          { concurrency: 1 },
         );
         // A chat run in a copy of the project is the user's own folder to commit in.
         const chat = yield* copyTools(card, {});

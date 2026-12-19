@@ -3,7 +3,14 @@
   "compilerOptions": {
     "strict": true,
     "types": [],
-    "skipLibCheck": true
+    "skipLibCheck": true,
+    "plugins": [
+      {
+        "name": "@effect/language-service",
+        "diagnostics": false,
+        "pipeableMinArgCount": 3
+      }
+    ]
   },
   "include": ["*.ts"]
 }

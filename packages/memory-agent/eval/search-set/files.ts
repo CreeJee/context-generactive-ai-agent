@@ -161,6 +161,7 @@ export const readRows = <
       yield* Effect.forEach(
         text.split("\n").filter((line) => line.trim().length > 0),
         (line) => Effect.option(decode(line)),
+        { concurrency: 1 },
       ),
     );
   });
@@ -175,7 +176,7 @@ export const appendRows =
       if (rows.length === 0) return;
       const fs = yield* FileSystem.FileSystem;
       const encode = Schema.encodeEffect(Schema.fromJsonString(file.schema));
-      const lines = yield* Effect.forEach(rows, (row) => encode(row));
+      const lines = yield* Effect.forEach(rows, (row) => encode(row), { concurrency: 1 });
       yield* fs.makeDirectory(path.dirname(file.path), { recursive: true });
       yield* fs.writeFileString(file.path, lines.map((line) => `${line}\n`).join(""), {
         flag: "a",

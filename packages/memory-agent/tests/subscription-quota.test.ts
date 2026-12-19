@@ -1,3 +1,4 @@
+import * as Num from "effect/Number";
 import { describe, expect, it } from "@effect/vitest";
 import { Context, Duration, Effect, Layer, Option, Ref } from "effect";
 import { SqlClient } from "effect/sql";
@@ -39,7 +40,7 @@ const quotaService = Effect.fn(function* (
         // The client found the account signed out, or its refresh token was just rejected.
         if (accountId === expiredId)
           return yield* OAuthHarnessError.fromCode("not_connected", null);
-        yield* Ref.update(calls, (count) => count + 1);
+        yield* Ref.update(calls, Num.increment);
         const failure = yield* Ref.get(failing);
         if (failure !== null) return yield* failure;
         return [fiveHour];

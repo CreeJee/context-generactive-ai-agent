@@ -49,7 +49,7 @@ layer(NodeServices.layer, { excludeTestServices: true })((it) => {
         )(recorded.trim());
         yield* Fiber.interrupt(running);
         expect(Exit.hasInterrupts(yield* Fiber.await(running))).toBe(true);
-        expect(() => process.kill(pid, 0)).toThrow();
+        expect(() => process.kill(pid, 0)).toThrow(/ESRCH/);
       }),
     );
 
@@ -192,14 +192,21 @@ layer(NodeServices.layer, { excludeTestServices: true })((it) => {
           // Kills the detached child once the test ends, if it lived long enough to write its pid.
           yield* Effect.addFinalizer(() =>
             fs.readFileString(pidFile).pipe(
-              Effect.flatMap((pid) => Effect.try(() => process.kill(Number(pid), "SIGKILL"))),
+              Effect.flatMap((pid) =>
+                Effect.try({
+                  try: () => process.kill(Number(pid), "SIGKILL"),
+                  catch: (cause) => new Cause.UnknownError(cause),
+                }),
+              ),
               Effect.ignore,
             ),
           );
           const result = yield* runCommand({
             ...options(cwd),
-            command: (yield* Effect.forEach([process.execPath, holdStdio, pidFile], (part) =>
-              Schema.encodeEffect(Schema.fromJsonString(Schema.String))(part),
+            command: (yield* Effect.forEach(
+              [process.execPath, holdStdio, pidFile],
+              (part) => Schema.encodeEffect(Schema.fromJsonString(Schema.String))(part),
+              { concurrency: 1 },
             )).join(" "),
             timeoutSeconds: 1.5,
           });

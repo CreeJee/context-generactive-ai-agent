@@ -108,10 +108,11 @@ export const boardOps = (workflows: Workflows["Service"]) => {
           },
           author,
         ),
-      { discard: true },
+      { discard: true, concurrency: 1 },
     );
     yield* Effect.forEach(order, (cardId) => cancelCard(sessionId, cardId, author), {
       discard: true,
+      concurrency: 1,
     });
   });
 

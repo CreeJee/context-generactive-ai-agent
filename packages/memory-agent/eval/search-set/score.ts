@@ -9,6 +9,7 @@
  * interval (normal, from the per-item changes), and its wins and losses. With `complete`, only items whose top 10 every scored run has graded are counted: until the
  * judge has graded every run, an ungraded node would count against one run more than another.
  */
+import * as Num from "effect/Number";
 import { Array as Arr, Console, Effect, HashMap, Iterable, Option, Order } from "effect";
 import { ageBandOf, type Item, type Need, readRows, type RunRow, setFiles } from "./files.ts";
 
@@ -56,7 +57,7 @@ const scoreItem = (
     item: item.item,
     slices: slicesOf(item, need, more),
     failed: row.failed !== undefined,
-    ndcg: ideal === 0 ? 0 : dcg(top10.map((id) => gainOf(gradeAt(id)))) / ideal,
+    ndcg: Option.getOrElse(Num.divide(dcg(top10.map((id) => gainOf(gradeAt(id)))), ideal), () => 0),
     recall: Arr.countBy(top20, (id) => gradeAt(id) > 0) / Math.max(1, relevant),
     reciprocal: first < 0 ? 0 : 1 / (first + 1),
     answer: top10.some((id) => gradeAt(id) === 2) ? 1 : 0,
@@ -66,7 +67,7 @@ const scoreItem = (
 };
 
 const mean = (values: ReadonlyArray<number>) =>
-  (values.reduce((sum, value) => sum + value, 0) / Math.max(1, values.length)).toFixed(3);
+  (Num.sumAll(values) / Math.max(1, values.length)).toFixed(3);
 
 export interface ScoreInput {
   readonly storage: string;
@@ -107,34 +108,38 @@ export const scoreRuns = Effect.fn("searchSet.score")(function* ({
     Option.toArray(HashMap.get(needs, item.need)).map((need) => ({ item, need })),
   );
   const scorable = items.flatMap(({ item, need }) =>
-    Option.toArray(
-      Option.filter(HashMap.get(gradesOf, need.need), (grades) =>
-        [...HashMap.values(grades)].some((grade) => grade > 0),
-      ),
-    ).map((grades) => ({ item, need, grades })),
+    gradesOf
+      .pipe(
+        HashMap.get(need.need),
+        Option.filter((grades) => [...HashMap.values(grades)].some((grade) => grade > 0)),
+        Option.toArray,
+      )
+      .map((grades) => ({ item, need, grades })),
   );
   yield* Console.log(
     `items ${items.length}; with a relevant node ${scorable.length}; judgments ${[...HashMap.values(gradesOf)].reduce((sum, grades) => sum + HashMap.size(grades), 0)}`,
   );
-  const all = yield* Effect.forEach(runs, (run) =>
-    Effect.map(readRows(files.run(run)), (rows) => {
-      // A resumed run may hold an item twice; the last row is the one written last.
-      const rowOf = HashMap.fromIterable(Iterable.map(rows, (row) => [row.item, row] as const));
-      return {
-        run,
-        scores: scorable.flatMap(({ item, need, grades }) =>
-          Option.toArray(HashMap.get(rowOf, item.item)).map((row) =>
-            scoreItem(
-              item,
-              need,
-              Option.getOrElse(HashMap.get(moreSlices, item.item), () => []),
-              grades,
-              row,
+  const all = yield* Effect.forEach(
+    runs,
+    (run) =>
+      Effect.map(readRows(files.run(run)), (rows) => {
+        const rowOf = HashMap.fromIterable(Iterable.map(rows, (row) => [row.item, row] as const));
+        return {
+          run,
+          scores: scorable.flatMap(({ item, need, grades }) =>
+            Option.toArray(HashMap.get(rowOf, item.item)).map((row) =>
+              scoreItem(
+                item,
+                need,
+                Option.getOrElse(HashMap.get(moreSlices, item.item), () => []),
+                grades,
+                row,
+              ),
             ),
           ),
-        ),
-      };
-    }),
+        };
+      }),
+    { concurrency: 1 },
   );
   const completeIn = all.map(({ scores }) =>
     HashMap.fromIterable(Iterable.map(scores, (score) => [score.item, score.complete] as const)),
@@ -171,7 +176,7 @@ export const scoreRuns = Effect.fn("searchSet.score")(function* ({
       Console.log(
         `| ${slice} | ${run} | ${selected.length} | ${Arr.countBy(selected, (score) => score.failed)} | ${mean(selected.map((score) => score.ndcg))} | ${mean(selected.map((score) => score.recall))} | ${mean(selected.map((score) => score.reciprocal))} | ${mean(selected.map((score) => score.answer))} | ${mean(selected.map((score) => score.judged))} |`,
       ),
-    { discard: true },
+    { discard: true, concurrency: 1 },
   );
   yield* Option.match(Arr.head(scored), {
     onNone: () => Effect.void,
@@ -187,7 +192,7 @@ export const scoreRuns = Effect.fn("searchSet.score")(function* ({
               Option.toArray(HashMap.get(baseOf, score.item)).map((base) => score.ndcg - base),
             );
           const n = changes.length;
-          const average = changes.reduce((sum, change) => sum + change, 0) / Math.max(1, n);
+          const average = Num.sumAll(changes) / Math.max(1, n);
           const spread = Math.sqrt(
             changes.reduce((sum, change) => sum + (change - average) ** 2, 0) / Math.max(1, n - 1),
           );

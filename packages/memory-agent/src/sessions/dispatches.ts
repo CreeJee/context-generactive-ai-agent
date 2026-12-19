@@ -337,16 +337,18 @@ const make = Effect.gen(function* () {
             Effect.tap(({ dispatch: left }) =>
               Effect.when(wake(toSession), Effect.succeed(left.delivery === "wake")),
             ),
-            Effect.map(({ dispatch: left, loop }) => ({
-              ...left,
-              ...optionalProperty(
-                "note",
-                loop
-                  ? "Waking that conversation would send the conversations around in a loop, so the message waits for its next run."
-                  : undefined,
-              ),
-            })),
-            Effect.mapError(refused),
+            Effect.mapBoth({
+              onSuccess: ({ dispatch: left, loop }) => ({
+                ...left,
+                ...optionalProperty(
+                  "note",
+                  loop
+                    ? "Waking that conversation would send the conversations around in a loop, so the message waits for its next run."
+                    : undefined,
+                ),
+              }),
+              onFailure: refused,
+            }),
           ),
       });
     },

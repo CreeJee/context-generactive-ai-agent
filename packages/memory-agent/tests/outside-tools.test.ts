@@ -20,7 +20,7 @@ const layout = Effect.fn("outsideTools.layout")(function* () {
   yield* Effect.forEach(
     [project, storage, path.join(docs, "guide"), path.join(docs, ".ssh")],
     (directory) => fs.makeDirectory(directory, { recursive: true }),
-    { discard: true },
+    { discard: true, concurrency: 1 },
   );
   yield* fs.makeDirectory(path.join(project, "src"));
   yield* fs.writeFileString(path.join(project, "app.ts"), "export {};\n");

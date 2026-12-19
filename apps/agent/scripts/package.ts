@@ -10,6 +10,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   Array as Arr,
+  Cause,
   Config,
   Context,
   Effect,
@@ -199,7 +200,7 @@ const program = Effect.gen(function* () {
           const found = yield* findPackage(realDirectory, dependency);
           if (isTruthy(found)) yield* place(found, dependency, destination);
         }),
-        { discard: true },
+        { discard: true, concurrency: 1 },
       );
     });
     yield* Effect.forEach(
@@ -223,7 +224,7 @@ const program = Effect.gen(function* () {
           });
         yield* place(found, root, stage);
       }),
-      { discard: true },
+      { discard: true, concurrency: 1 },
     );
 
     // onnxruntime ships every platform's binaries; keep this machine's.
@@ -239,10 +240,10 @@ const program = Effect.gen(function* () {
         yield* Effect.forEach(
           otherArches,
           (arch) => fs.remove(join(binaries, platform, arch), { recursive: true }),
-          { discard: true },
+          { discard: true, concurrency: 1 },
         );
       }),
-      { discard: true },
+      { discard: true, concurrency: 1 },
     );
   });
 
@@ -425,22 +426,24 @@ const program = Effect.gen(function* () {
   yield* Effect.forEach(
     Object.entries(bundledWorkers),
     ([name, { source, packages }]) =>
-      Effect.tryPromise(() =>
-        build({
-          config: false,
-          entry: { [name]: source },
-          outDir: stage,
-          clean: false,
-          format: "esm",
-          platform: "node",
-          fixedExtension: true,
-          dts: false,
-          deps: packages ? { alwaysBundle: [/.*/], onlyBundle: false } : { neverBundle: true },
-          outputOptions: { codeSplitting: false },
-          report: false,
-          logLevel: "warn",
-        }),
-      ),
+      Effect.tryPromise({
+        try: () =>
+          build({
+            config: false,
+            entry: { [name]: source },
+            outDir: stage,
+            clean: false,
+            format: "esm",
+            platform: "node",
+            fixedExtension: true,
+            dts: false,
+            deps: packages ? { alwaysBundle: [/.*/], onlyBundle: false } : { neverBundle: true },
+            outputOptions: { codeSplitting: false },
+            report: false,
+            logLevel: "warn",
+          }),
+        catch: (cause) => new Cause.UnknownError(cause),
+      }),
     { concurrency: 6, discard: true },
   );
   // The app's own skills; `builtinSkillsDirectory` looks for them next to the runtime files.
@@ -449,7 +452,7 @@ const program = Effect.gen(function* () {
   yield* verifyNativeFiles();
 
   // Asset names and manifest entries use `/` on every platform; the executable joins them itself.
-  const files = (yield* listFiles(stage)).map((file) => toPosix(relative(stage, file))).sort();
+  const files = (yield* listFiles(stage)).map((file) => toPosix(relative(stage, file))).toSorted();
   // One digest per file, then a digest of the names and digests: no file is held past its turn.
   const digests = yield* Effect.forEach(
     files,

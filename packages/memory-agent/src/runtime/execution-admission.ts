@@ -1,3 +1,4 @@
+import * as Num from "effect/Number";
 import {
   Config,
   Context,
@@ -226,12 +227,12 @@ const make = Effect.fnUntraced(function* (limits: ExecutionAdmissionLimits) {
     return Effect.gen(function* () {
       yield* admit(kind, yield* Ref.make(false)).pipe(Effect.retry(schedule));
 
-      const waitInQueue = Ref.updateAndGet(gate.queued, (value) => value + 1).pipe(
+      const waitInQueue = Ref.updateAndGet(gate.queued, Num.increment).pipe(
         Effect.flatMap((queued) => updateGauge(queuedGauge, kind, queued)),
         Effect.andThen(
           gate.activePermits.take(1).pipe(
             Effect.ensuring(
-              Ref.updateAndGet(gate.queued, (value) => value - 1).pipe(
+              Ref.updateAndGet(gate.queued, Num.decrement).pipe(
                 Effect.flatMap((value) => updateGauge(queuedGauge, kind, value)),
               ),
             ),
@@ -245,7 +246,7 @@ const make = Effect.fnUntraced(function* (limits: ExecutionAdmissionLimits) {
           () => waitInQueue,
         ),
       );
-      const active = yield* Ref.updateAndGet(gate.active, (value) => value + 1);
+      const active = yield* Ref.updateAndGet(gate.active, Num.increment);
       yield* updateGauge(activeGauge, kind, active);
       const released = yield* Ref.make(false);
       return yield* Effect.succeed(
@@ -253,7 +254,7 @@ const make = Effect.fnUntraced(function* (limits: ExecutionAdmissionLimits) {
           Effect.flatMap((alreadyReleased) =>
             alreadyReleased
               ? Effect.void
-              : Ref.updateAndGet(gate.active, (value) => value - 1).pipe(
+              : Ref.updateAndGet(gate.active, Num.decrement).pipe(
                   Effect.flatMap((value) => updateGauge(activeGauge, kind, value)),
                   Effect.andThen(gate.activePermits.release(1)),
                   Effect.andThen(gate.admittedPermits.release(1)),

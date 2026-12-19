@@ -243,7 +243,7 @@ export const runCommand = (options: CommandOptions) =>
         );
 
       const stopRequested = yield* Deferred.make<void>();
-      const runFork = Effect.runForkWith(yield* Effect.context<never>());
+      const runFork = Effect.runForkWith(yield* Effect.context());
       const active: ActiveCommand = {
         cancel: () => Deferred.doneUnsafe(stopRequested, Effect.void),
         // Process exit cannot wait: the kill starts synchronously and the process ends after it.
@@ -264,12 +264,15 @@ export const runCommand = (options: CommandOptions) =>
           Stream.runForEach((chunk) => Ref.update(capture, (state) => captured(state, chunk))),
           Effect.forkScoped,
         );
-      const pipes = yield* Effect.all([drain(handle.stdout, stdout), drain(handle.stderr, stderr)]);
+      const pipes = yield* Effect.all(
+        [drain(handle.stdout, stdout), drain(handle.stderr, stderr)],
+        { concurrency: 1 },
+      );
       const drained = Fiber.joinAll(pipes);
 
       const outcome = yield* Effect.raceAll([
         // Done once the process exited and every pipe it shared closed.
-        Effect.all([handle.exitStatus, drained]).pipe(
+        Effect.all([handle.exitStatus, drained], { concurrency: 1 }).pipe(
           Effect.map(([status]) => CommandOutcome.Finished({ status })),
         ),
         Effect.sleep(Duration.seconds(options.timeoutSeconds)).pipe(

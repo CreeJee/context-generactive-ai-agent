@@ -1,3 +1,4 @@
+import * as Num from "effect/Number";
 import {
   Array as Arr,
   Cause,
@@ -158,7 +159,11 @@ const make = Effect.fnUntraced(function* (options?: {
     );
   const nudge = (name: string) =>
     Effect.flatMap(SynchronizedRef.get(latches), (current) =>
-      Effect.transposeOption(Option.map(HashMap.get(current, name), (latch) => latch.open)),
+      current.pipe(
+        HashMap.get(name),
+        Option.map((latch) => latch.open),
+        Effect.transposeOption,
+      ),
     ).pipe(Effect.asVoid);
 
   yield* sql`UPDATE persisted_queue_items SET acquired_by = NULL WHERE acquired_by IS NOT NULL`.pipe(
@@ -293,10 +298,10 @@ const make = Effect.fnUntraced(function* (options?: {
                   ),
                 ),
               onNone: () =>
-                Effect.all([
-                  nextVisible(options.name, options.maxAttempts),
-                  Clock.currentTimeMillis,
-                ]).pipe(
+                Effect.all(
+                  [nextVisible(options.name, options.maxAttempts), Clock.currentTimeMillis],
+                  { concurrency: 1 },
+                ).pipe(
                   Effect.flatMap(([next, at]) =>
                     restore(
                       Effect.race(
@@ -305,7 +310,7 @@ const make = Effect.fnUntraced(function* (options?: {
                           Duration.millis(
                             next === null
                               ? pollMillis
-                              : Math.min(pollMillis, Math.max(0, next - at)),
+                              : Num.clamp(next - at, { minimum: 0, maximum: pollMillis }),
                           ),
                         ),
                       ),

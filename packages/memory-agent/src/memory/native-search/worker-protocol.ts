@@ -1,3 +1,4 @@
+import * as Num from "effect/Number";
 import { Schema } from "effect";
 import { Rpc, RpcGroup } from "effect/rpc";
 import {
@@ -81,7 +82,9 @@ export const OwnerCommand = Schema.TaggedUnion({
     allowedIds: ids,
     /** Set only by host dispatch; user values are never adopted. */
     controlToken: Schema.optional(Schema.String),
-    budgetMs: Schema.Finite.check(Schema.makeFilter((value) => value >= 0 && value <= 2_000)),
+    budgetMs: Schema.Finite.check(
+      Schema.makeFilter((value) => Num.between(value, { minimum: 0, maximum: 2000 })),
+    ),
   },
   "memory-search": {
     ...correlation,

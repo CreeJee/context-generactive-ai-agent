@@ -74,7 +74,8 @@ const rows = (table: keyof typeof sessionRows, session: string) =>
 
 /** Everything a new Goal must leave as it was: earlier revisions and every bound run's record. */
 const history = ["revisions", "bindings", "events", "dispatches"] as const;
-const snapshot = (session: string) => Effect.forEach(history, (table) => rows(table, session));
+const snapshot = (session: string) =>
+  Effect.forEach(history, (table) => rows(table, session), { concurrency: 1 });
 const expectHistoryKept = (session: string, before: Effect.Success<ReturnType<typeof snapshot>>) =>
   Effect.forEach(
     history,
@@ -85,7 +86,7 @@ const expectHistoryKept = (session: string, before: Effect.Success<ReturnType<ty
           before[index],
         ),
       ),
-    { discard: true },
+    { discard: true, concurrency: 1 },
   );
 
 const identity = (session: string) =>
@@ -511,7 +512,7 @@ testAgent()("deferred new Goal request", (it) => {
             ),
             (refused) => expect(refused).toMatchObject({ reason: "workflow_changed" }),
           ),
-        { discard: true },
+        { discard: true, concurrency: 1 },
       );
       expect(yield* rows("requests", f.session)).toEqual([]);
       const other = `${f.session}:other`;
@@ -581,7 +582,7 @@ testAgent()("new Goal transition across reopening", (it) => {
             goalInstanceId,
           );
         // The first revision, recorded before any Goal existed, belongs to neither identity.
-        expect(yield* revisionsOf(old)).toHaveLength(before[0]!.length - 1);
+        expect(yield* revisionsOf(old)).toHaveLength(before[0].length - 1);
         expect(yield* revisionsOf(newId)).toHaveLength(3);
         expect(yield* sqlAll("PRAGMA foreign_key_check")).toEqual([]);
       }),

@@ -12,7 +12,7 @@ await Effect.runPromise(
     Effect.gen(function* () {
       switch (process.argv[2]) {
         case "child": {
-          const sqlite = new DatabaseSync(process.argv[3]!);
+          const sqlite = new DatabaseSync(process.argv[3]);
           try {
             sqlite.exec("PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON");
             process.stdout.write("ready\n");
@@ -66,16 +66,22 @@ await Effect.runPromise(
                 const exit = yield* Effect.gen(function* () {
                   const code = yield* child.exitCode;
                   const stderr = yield* Fiber.join(errors);
-                  expect(code, stderr).toBe(0);
+                  expect({ code, stderr: code === 0 ? "" : stderr }).toEqual({
+                    code: 0,
+                    stderr: "",
+                  });
                 }).pipe(Effect.forkScoped);
                 return { ready, exit };
               }),
+              { concurrency: 1 },
             );
-            yield* Effect.forEach(starts, (start) => Deferred.await(start.ready));
+            yield* Effect.forEach(starts, (start) => Deferred.await(start.ready), {
+              concurrency: 1,
+            });
             // Both children encounter the held migration lock before it is released.
             yield* Effect.sleep("100 millis");
             sqlite.exec("COMMIT");
-            yield* Effect.forEach(starts, (start) => Fiber.join(start.exit));
+            yield* Effect.forEach(starts, (start) => Fiber.join(start.exit), { concurrency: 1 });
             expect(sqlite.prepare("PRAGMA user_version").get()?.user_version).toBe(
               migrations.length,
             );

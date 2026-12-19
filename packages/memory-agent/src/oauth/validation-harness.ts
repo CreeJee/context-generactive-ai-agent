@@ -448,11 +448,12 @@ export class OAuthKeychain extends Context.Service<
   );
 
   /** Kept in memory only, for tests. */
-  static readonly memory = Layer.effect(
-    OAuthKeychain,
-    Effect.map(Ref.make(HashMap.empty<string, StoredCredential>()), (values) =>
+  static readonly memory = HashMap.empty<string, StoredCredential>().pipe(
+    Ref.make,
+    Effect.map((values) =>
       OAuthKeychain.of(keychainSlots((account) => memoryCredentialStore(values, account))),
     ),
+    Layer.effect(OAuthKeychain),
   );
 }
 
@@ -572,7 +573,7 @@ const safeEqual = (left: string, right: string) => {
   const a = utf8.encode(left);
   const b = utf8.encode(right);
   if (a.length !== b.length) return false;
-  return a.reduce((difference, byte, index) => difference | (byte ^ b[index]!), 0) === 0;
+  return a.reduce((difference, byte, index) => difference | (byte ^ b[index]), 0) === 0;
 };
 
 const TokenResponse = Schema.Struct({
@@ -934,12 +935,16 @@ export const createSubscriptionOAuthClient = Effect.fnUntraced(function* (
 
     const refused = (reason: CallbackRefusal) => CallbackLoginRefused.make({ reason });
     /** A callback another path admitted first: this URL's login is done either way. */
-    const alreadyReceived = Effect.flatMap(Effect.exit(Deferred.await(completion)), (exit) =>
-      Effect.fail(
-        refused(
-          Exit.isSuccess(exit)
-            ? CallbackRefusal.cases.AlreadyCompleted.make({})
-            : CallbackRefusal.cases.LoginFailed.make({}),
+    const alreadyReceived = completion.pipe(
+      Deferred.await,
+      Effect.exit,
+      Effect.flatMap((exit) =>
+        Effect.fail(
+          refused(
+            Exit.isSuccess(exit)
+              ? CallbackRefusal.cases.AlreadyCompleted.make({})
+              : CallbackRefusal.cases.LoginFailed.make({}),
+          ),
         ),
       ),
     );
@@ -1132,11 +1137,10 @@ export const createSubscriptionOAuthClient = Effect.fnUntraced(function* (
       yield* Ref.set(refreshing, Option.some(next));
       return next;
     });
-    const entry = yield* refreshLock.withPermits(1)(
-      Effect.flatMap(
-        Ref.get(refreshing),
-        Option.match({ onSome: Effect.succeed, onNone: () => begin }),
-      ),
+    const entry = yield* refreshing.pipe(
+      Ref.get,
+      Effect.flatMap(Option.match({ onSome: Effect.succeed, onNone: () => begin })),
+      refreshLock.withPermits(1),
     );
     return yield* entry.load;
   });

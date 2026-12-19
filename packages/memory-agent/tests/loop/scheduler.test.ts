@@ -22,17 +22,18 @@ const write = (id: string): StepCall => ({ id, name: "write_file", params: {} })
 const harness = Effect.fnUntraced(function* (ids: ReadonlyArray<string>) {
   const started = yield* Ref.make<ReadonlyArray<string>>([]);
   const gates: Record<string, Deferred.Deferred<void>> = Object.fromEntries(
-    yield* Effect.forEach(ids, (id) => Effect.map(Deferred.make<void>(), (gate) => [id, gate])),
+    yield* Effect.forEach(ids, (id) => Effect.map(Deferred.make<void>(), (gate) => [id, gate]), {
+      concurrency: 1,
+    }),
   );
   const release = (id: string) => Deferred.succeed(gates[id], undefined);
   const admit = (call: StepCall): Effect.Effect<Admission<string>> =>
-    Effect.succeed(
-      Run(
-        Ref.update(started, (all) => [...all, call.id]).pipe(
-          Effect.andThen(Deferred.await(gates[call.id])),
-          Effect.as(call.id),
-        ),
-      ),
+    started.pipe(
+      Ref.update((all) => [...all, call.id]),
+      Effect.andThen(Deferred.await(gates[call.id])),
+      Effect.as(call.id),
+      Run,
+      Effect.succeed,
     );
   const scheduler = yield* stepScheduler<string, never, never>({ answered: () => Effect.void });
   return {

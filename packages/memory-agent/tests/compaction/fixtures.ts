@@ -103,6 +103,7 @@ function conversationBody(nodes: Nodes["Service"], at: ConversationAt, answers: 
         ];
         return { userNode, toolResult, messages };
       }),
+      { concurrency: 1 },
     );
     const last = `질문 ${answers.length + 1}`;
     const lastNode = yield* nodes.append({ ...at, kind: "user", text: last });

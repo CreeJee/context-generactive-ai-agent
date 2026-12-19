@@ -95,7 +95,7 @@ testAgent({ testProvider: { responder } })("a chat run's point to go back to", (
       yield* page.send("write once");
       const [point] = yield* points;
       expect(yield* points).toHaveLength(1);
-      const files = yield* git(root, "ls-tree", "-r", "--name-only", point!);
+      const files = yield* git(root, "ls-tree", "-r", "--name-only", point);
       expect(files).toContain("a.txt");
       expect(files).not.toContain("once.txt");
       expect(yield* git(root, "status", "--porcelain", "once.txt")).toBe("?? once.txt");

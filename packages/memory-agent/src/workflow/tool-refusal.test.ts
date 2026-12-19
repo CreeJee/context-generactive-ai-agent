@@ -1,3 +1,4 @@
+import * as Num from "effect/Number";
 import { it } from "@effect/vitest";
 import { Effect, Option, Ref } from "effect";
 import { describe, expect } from "vite-plus/test";
@@ -16,10 +17,7 @@ const mutatingCommand: WorkflowToolCall = { name: "run_command", requiresApprova
 const refuseInPhase = (phase: WorkflowPhase, call: WorkflowToolCall) =>
   Effect.gen(function* () {
     const reads = yield* Ref.make(0);
-    const currentPhase = Effect.as(
-      Ref.update(reads, (count) => count + 1),
-      phase,
-    );
+    const currentPhase = Effect.as(Ref.update(reads, Num.increment), phase);
     const refusal = yield* refuseWorkflowToolCall(currentPhase, call);
     return { refusal, reads: yield* Ref.get(reads) };
   });

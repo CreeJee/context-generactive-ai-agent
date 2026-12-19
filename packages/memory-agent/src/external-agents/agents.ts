@@ -375,16 +375,18 @@ const make = Effect.gen(function* () {
         key.startsWith(`${project.id}/`) &&
         !Option.contains(MutableHashMap.get(usableFingerprints, key), link.fingerprint),
     );
-    const files = yield* Effect.forEach([global, local], (file, index) =>
-      // A decode error can quote the file, environment values included.
-      Effect.map(
-        file.error === null ? Effect.succeed(null) : redactor.hideDetail(file.error),
-        (error) => ({
-          scope: index === 0 ? ("global" as const) : ("project" as const),
-          path: file.path,
-          error,
-        }),
-      ),
+    const files = yield* Effect.forEach(
+      [global, local],
+      (file, index) =>
+        Effect.map(
+          file.error === null ? Effect.succeed(null) : redactor.hideDetail(file.error),
+          (error) => ({
+            scope: index === 0 ? ("global" as const) : ("project" as const),
+            path: file.path,
+            error,
+          }),
+        ),
+      { concurrency: 1 },
     );
     return { files, agents };
   });
@@ -420,7 +422,11 @@ const make = Effect.gen(function* () {
           HashMap.values(HashMap.filter(current, stale)),
           HashMap.filter(current, (link, key) => !stale(link, key)),
         ] as const,
-    ).pipe(Effect.flatMap((removed) => Effect.forEach(removed, retire, { discard: true })));
+    ).pipe(
+      Effect.flatMap((removed) =>
+        Effect.forEach(removed, retire, { discard: true, concurrency: 1 }),
+      ),
+    );
 
   const startProcess = (
     project: Project,
@@ -434,15 +440,17 @@ const make = Effect.gen(function* () {
         // The agent logs in its own official way; the app's ChatGPT and Kagi secrets are not passed.
         ...getDefaultEnvironment(),
         ...Object.fromEntries(
-          yield* Effect.forEach(Object.entries(agent.command.env), ([name, value]) =>
-            Effect.map(expand(value), (expanded) => [name, expanded] as const),
+          yield* Effect.forEach(
+            Object.entries(agent.command.env),
+            ([name, value]) => Effect.map(expand(value), (expanded) => [name, expanded] as const),
+            { concurrency: 1 },
           ),
         ),
       };
       const owner = yield* Scope.fork(serviceScope, "parallel");
       const { command, args, shell } = yield* agentCommandInvocation({
         command: yield* expand(agent.command.command),
-        args: yield* Effect.forEach(agent.command.args, expand),
+        args: yield* Effect.forEach(agent.command.args, expand, { concurrency: 1 }),
         cwd: project.root,
         env,
       }).pipe(
@@ -688,42 +696,48 @@ const make = Effect.gen(function* () {
   ): Effect.fn.Return<ExternalAgentsOverview, SqlError.SqlError | Schema.SchemaError> {
     const { files, agents } = yield* configured(project);
     const current = yield* SynchronizedRef.get(links);
-    const views = yield* Effect.forEach(agents, (entry) =>
-      Effect.map(
-        Effect.all({
-          // A command line can carry a key (`--api-key=…`); the page gets it hidden.
-          target: redactor.shownDetail(
-            [entry.agent.command.command, ...entry.agent.command.args].join(" "),
+    const views = yield* Effect.forEach(
+      agents,
+      (entry) =>
+        Effect.map(
+          Effect.all(
+            {
+              target: redactor.shownDetail(
+                [entry.agent.command.command, ...entry.agent.command.args].join(" "),
+              ),
+              link: Option.match(HashMap.get(current, linkKey(project, entry.agent)), {
+                onNone: () => Effect.succeed<AgentLinkState>(AgentLinkState.idle()),
+                onSome: (link) =>
+                  Effect.map(SynchronizedRef.get(link.state), (state) => state.shown),
+              }),
+            },
+            { concurrency: 1 },
           ),
-          link: Option.match(HashMap.get(current, linkKey(project, entry.agent)), {
-            onNone: () => Effect.succeed<AgentLinkState>(AgentLinkState.idle()),
-            onSome: (link) => Effect.map(SynchronizedRef.get(link.state), (state) => state.shown),
-          }),
-        }),
-        ({ target, link }): ExternalAgentView => ({
-          scope: entry.agent.scope,
-          name: entry.agent.name,
-          target,
-          envNames: Object.keys(entry.agent.command.env),
-          shadowed: entry.shadowed,
-          state: Match.value(entry.trusted).pipe(
-            Match.withReturnType<AgentTrustState>(),
-            Match.when(Match.null, () => AgentTrustState.untrusted()),
-            Match.when(
-              (fingerprint) => fingerprint === entry.agent.fingerprint,
-              () => AgentTrustState.trusted({ link }),
+          ({ target, link }): ExternalAgentView => ({
+            scope: entry.agent.scope,
+            name: entry.agent.name,
+            target,
+            envNames: Object.keys(entry.agent.command.env),
+            shadowed: entry.shadowed,
+            state: Match.value(entry.trusted).pipe(
+              Match.withReturnType<AgentTrustState>(),
+              Match.when(Match.null, () => AgentTrustState.untrusted()),
+              Match.when(
+                (fingerprint) => fingerprint === entry.agent.fingerprint,
+                () => AgentTrustState.trusted({ link }),
+              ),
+              Match.orElse(() => AgentTrustState.changed()),
             ),
-            Match.orElse(() => AgentTrustState.changed()),
-          ),
-        }),
-      ),
+          }),
+        ),
+      { concurrency: 1 },
     );
     return { files, agents: views };
   });
 
   yield* Effect.addFinalizer(() =>
     Effect.flatMap(SynchronizedRef.get(links), (current) =>
-      Effect.forEach(HashMap.values(current), retire, { discard: true }),
+      Effect.forEach(HashMap.values(current), retire, { discard: true, concurrency: 1 }),
     ),
   );
 
@@ -855,12 +869,13 @@ const make = Effect.gen(function* () {
           yield* Ref.update(live.sessions, HashMap.set(sessionKey, created.success.sessionId));
           return Result.succeed(created.success.sessionId);
         });
-        const opened = yield* Option.match(
-          Option.filter(HashMap.get(yield* Ref.get(live.sessions), sessionKey), isTruthy),
-          {
+        const opened = yield* (yield* Ref.get(live.sessions)).pipe(
+          HashMap.get(sessionKey),
+          Option.filter(isTruthy),
+          Option.match({
             onSome: (known) => Effect.succeed(Result.succeed(known)),
             onNone: () => newSession,
-          },
+          }),
         );
         if (Result.isFailure(opened)) return opened.failure;
         const sessionId = opened.success;

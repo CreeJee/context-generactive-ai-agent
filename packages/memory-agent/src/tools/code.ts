@@ -1,3 +1,4 @@
+import * as Num from "effect/Number";
 import {
   Array as EffectArray,
   Context,
@@ -35,7 +36,7 @@ const runCodeSeconds = { initial: 60, most: 600 };
 /** A ts skill's time, as a sh skill's. */
 const skillSeconds = { initial: defaultTimeoutSeconds, most: maxTimeoutSeconds };
 const secondsOf = (asked: number | undefined, limits: { initial: number; most: number }) =>
-  Duration.seconds(Math.min(Math.max(1, asked ?? limits.initial), limits.most));
+  Duration.seconds(Num.clamp(asked ?? limits.initial, { minimum: 1, maximum: limits.most }));
 
 const RunCodeInput = Schema.Struct({
   code: Schema.NonEmptyString.annotate({

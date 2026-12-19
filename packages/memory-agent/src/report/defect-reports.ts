@@ -263,6 +263,7 @@ const make = Effect.gen(function* () {
           return value === undefined ? [] : [{ key, value }];
         }),
         ({ key, value }) => Effect.map(hash(value), (hashed) => `${key} #${hashed}`),
+        { concurrency: 1 },
       );
       const spans = Option.isNone(current) ? [] : yield* failedSpans.ofTrace(current.value.traceId);
       yield* Queue.offer(outgoing, {

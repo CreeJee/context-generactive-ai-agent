@@ -161,31 +161,31 @@ testAgent({ testProvider: {} })("kanban card agents read project skills", (it) =
         });
         return { worker, verifier: yield* subagentSince(beforeVerifier) };
       });
-      yield* Effect.forEach(["none", "plain", "sh"] as const, (skill) =>
-        Effect.gen(function* () {
-          const { worker, verifier } = yield* run(skill);
-          const given = verifier?.toolNames ?? [];
-          expect(worker?.toolNames.length).toBeGreaterThan(0);
-          // yield_card and record_assumption belong to the working card agent, never to a verifier.
-          worker?.toolNames
-            .filter((tool) => tool !== "yield_card" && tool !== "record_assumption")
-            .forEach((tool) => expect(given).toContain(tool));
-          expect(given).not.toContain("yield_card");
-          expect(given).not.toContain("record_assumption");
-          // save_code_skill is lazy: the model sees it only after asking for it, so it is not listed.
-          [
-            "find_skill",
-            "run_command",
-            "save_project_commands",
-            "write_file",
-            "edit_file",
-            "record_card_verdict",
-          ].forEach((tool) => expect(given).toContain(tool));
-          // Skills are not listed any more: the model finds them with find_skill (decisions.md).
-          const system = verifier?.system.join("\n");
-          expect(system).not.toContain("- review (project): Review the work.");
-          expect(system).not.toContain("- glossary (project): Explain the project's words.");
-        }),
+      yield* Effect.forEach(
+        ["none", "plain", "sh"] as const,
+        (skill) =>
+          Effect.gen(function* () {
+            const { worker, verifier } = yield* run(skill);
+            const given = verifier?.toolNames ?? [];
+            expect(worker?.toolNames.length).toBeGreaterThan(0);
+            worker?.toolNames
+              .filter((tool) => tool !== "yield_card" && tool !== "record_assumption")
+              .forEach((tool) => expect(given).toContain(tool));
+            expect(given).not.toContain("yield_card");
+            expect(given).not.toContain("record_assumption");
+            [
+              "find_skill",
+              "run_command",
+              "save_project_commands",
+              "write_file",
+              "edit_file",
+              "record_card_verdict",
+            ].forEach((tool) => expect(given).toContain(tool));
+            const system = verifier?.system.join("\n");
+            expect(system).not.toContain("- review (project): Review the work.");
+            expect(system).not.toContain("- glossary (project): Explain the project's words.");
+          }),
+        { concurrency: 1 },
       );
     }),
   );

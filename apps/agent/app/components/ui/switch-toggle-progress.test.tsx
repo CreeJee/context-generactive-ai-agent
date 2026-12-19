@@ -1,4 +1,4 @@
-import { Data, Effect } from "effect";
+import { Effect, Schema } from "effect";
 import { JSDOM } from "jsdom";
 
 /**
@@ -11,9 +11,12 @@ import { JSDOM } from "jsdom";
  * component modules load dynamically after it.
  */
 
-class HarnessError extends Data.TaggedError("HarnessError")<{
-  readonly cause: unknown;
-}> {}
+class HarnessError extends Schema.TaggedError<HarnessError, { readonly brand: unique symbol }>()(
+  "HarnessError",
+  {
+    cause: Schema.Defect(),
+  },
+) {}
 
 const dom = new JSDOM("<!doctype html><html><body></body></html>", {
   url: "http://localhost/",
@@ -78,16 +81,19 @@ const documentRef = dom.window.document;
 afterEach(() =>
   Effect.runPromise(
     Effect.gen(function* () {
-      yield* Effect.forEach(mounts.splice(0), (root) =>
-        Effect.tryPromise({
-          try: () => {
-            act(() => {
-              root.unmount();
-            });
-            return Promise.resolve();
-          },
-          catch: (cause) => new HarnessError({ cause }),
-        }),
+      yield* Effect.forEach(
+        mounts.splice(0),
+        (root) =>
+          Effect.tryPromise({
+            try: () => {
+              act(() => {
+                root.unmount();
+              });
+              return Promise.resolve();
+            },
+            catch: (cause) => HarnessError.make({ cause }),
+          }),
+        { concurrency: 1 },
       );
       documentRef.body.replaceChildren();
     }),
@@ -106,7 +112,7 @@ const render = (element: React.ReactElement) =>
       });
       return Promise.resolve(container);
     },
-    catch: (cause) => new HarnessError({ cause }),
+    catch: (cause) => HarnessError.make({ cause }),
   });
 
 const first = <T extends Element = Element>(container: HTMLElement, selector: string): T => {

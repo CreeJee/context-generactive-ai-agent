@@ -10,15 +10,11 @@ import { sqlAll, sqlExec, sqlRun } from "../../tests/support/sql.ts";
 import { threadRevision, threadText, writeThread } from "../../tests/support/chat-thread.ts";
 
 const fixture = <A, E>(program: Effect.Effect<A, E, RunStore | SqlClient.SqlClient>) =>
-  Effect.scoped(
-    Effect.flatMap(
-      Layer.build(
-        RunStore.layer.pipe(
-          Layer.provideMerge(Layer.merge(Database.layer(":memory:"), NodeCrypto.layer)),
-        ),
-      ),
-      (context) => Effect.provideContext(program, context),
-    ),
+  RunStore.layer.pipe(
+    Layer.provideMerge(Layer.merge(Database.layer(":memory:"), NodeCrypto.layer)),
+    Layer.build,
+    Effect.flatMap((context) => Effect.provideContext(program, context)),
+    Effect.scoped,
   );
 
 const encodeThread = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(StoredMessage)));
@@ -79,7 +75,7 @@ it.effect("saves rewrite only the messages from the first change, and read back 
     // A step that ends without the answer its snapshot saved: the rows past it go.
     expect(yield* save(step.slice(0, 2), step.slice(0, 2))).toEqual([]);
     // Resuming puts the results in the order of the calls.
-    const resumed = [question, step[1]!, result("c-2"), result("c-1")];
+    const resumed = [question, step[1], result("c-2"), result("c-1")];
     expect(yield* save(resumed, resumed)).toEqual([2, 3]);
     // Empty user text is never kept.
     const next = user("n", "Next");
@@ -146,6 +142,7 @@ it.effect(
         (threadId) => store.saveThread(threadId, [question]),
         {
           discard: true,
+          concurrency: 1,
         },
       );
       const again = yield* store.thread("a");

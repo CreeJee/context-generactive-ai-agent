@@ -386,10 +386,10 @@ function providerEventsWithPromptCacheFallback(options: {
         client.stream(request).pipe(
           Stream.tap(() => Ref.set(received, true)),
           Stream.catch((cause) =>
-            Stream.fromEffect(
-              Effect.flatMap(Ref.get(received), (seen) =>
-                Effect.fail(streamFailure(provider, cause, seen)),
-              ),
+            received.pipe(
+              Ref.get,
+              Effect.flatMap((seen) => Effect.fail(streamFailure(provider, cause, seen))),
+              Stream.fromEffect,
             ),
           ),
         ),
@@ -410,12 +410,14 @@ function providerEventsWithPromptCacheFallback(options: {
             : Effect.as(Ref.set(emitted, true), event),
         ),
         Stream.catchTag("ProviderFeatureRejectedError", (failure) =>
-          Stream.unwrap(
-            Effect.map(Ref.get(emitted), (seen) =>
+          emitted.pipe(
+            Ref.get,
+            Effect.map((seen) =>
               provider === "anthropic" && !seen && failure.feature === "prompt-cache"
                 ? Stream.unwrap(Effect.as(options.onFallback, source(options.baselineBody)))
                 : Stream.fail(failure),
             ),
+            Stream.unwrap,
           ),
         ),
       ),

@@ -12,7 +12,7 @@ import { NodeFileSystem, NodePath } from "@effect/platform-node";
 import { Array as EffectArray } from "effect";
 // Native server integration test uses host environment, SDK Promise callbacks and I/O fixtures.
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
-import { Effect, FileSystem, Layer, Path, Schema } from "effect";
+import { Cause, Effect, FileSystem, Layer, Path, Schema } from "effect";
 import { NetAddress } from "effect/net";
 import { Sessions, Workflows } from "memory-agent";
 import { createServer } from "vite-plus";
@@ -30,7 +30,10 @@ import { sqlAll } from "../../../../packages/memory-agent/tests/support/sql.ts";
 // Node HTTP and Vite are real interoperability boundaries; Scope closes both
 // listeners even when an assertion fails. No user dev server or storage is used.
 const sdkCall = <A>(call: () => A | PromiseLike<A>) =>
-  Effect.tryPromise(() => Promise.resolve(call()));
+  Effect.tryPromise({
+    try: () => Promise.resolve(call()),
+    catch: (cause) => new Cause.UnknownError(cause),
+  });
 const withPlatform = Effect.fn("DevHmrTest.platform")(function* <A, E, R>(
   program: Effect.Effect<A, E, R>,
 ) {
@@ -54,7 +57,7 @@ testAgent({ testProvider: {} })("dev HMR API recovery", (it) => {
             const services = yield* Effect.context<AgentServices>();
             yield* selectTestModel();
             const { sessions, workflows } = yield* Effect.provideContext(
-              Effect.all({ sessions: Sessions, workflows: Workflows }),
+              Effect.all({ sessions: Sessions, workflows: Workflows }, { concurrency: 1 }),
               services,
             );
             const second = yield* Effect.provideContext(
@@ -186,7 +189,10 @@ testAgent({ testProvider: {} })("dev HMR API recovery", (it) => {
                   "export const label = 'edited UI';\n",
                 );
                 const valid = yield* post(second.id, "run-b", boundary.buildId);
-                expect(valid.status, valid.status === 200 ? "" : yield* valid.text).toBe(200);
+                expect({
+                  status: valid.status,
+                  body: valid.status === 200 ? "" : yield* valid.text,
+                }).toEqual({ status: 200, body: "" });
                 yield* valid.text;
                 const direct = yield* post(
                   second.id,
@@ -201,16 +207,16 @@ testAgent({ testProvider: {} })("dev HMR API recovery", (it) => {
                 yield* duplicate.text;
                 const wrongGoal = yield* post(second.id, "run-a", boundary.buildId);
                 expect(wrongGoal.status).toBe(409);
-                const ids = [...firstStream.matchAll(/^id: (.+)$/gm)].map((match) => match[1]!);
+                const ids = [...firstStream.matchAll(/^id: (.+)$/gm)].map((match) => match[1]);
                 expect(ids.length).toBeGreaterThan(1);
                 const reconnect = yield* http
                   .get(
-                    `${frontendUrl}/api/sessions/${context.session.id}/runs/run-a/events?after=${encodeURIComponent(ids[0]!)}`,
+                    `${frontendUrl}/api/sessions/${context.session.id}/runs/run-a/events?after=${encodeURIComponent(ids[0])}`,
                   )
                   .pipe(Effect.timeout(10000));
                 expect(reconnect.status).toBe(200);
                 const resumed = yield* reconnect.text;
-                const resumedIds = [...resumed.matchAll(/^id: (.+)$/gm)].map((match) => match[1]!);
+                const resumedIds = [...resumed.matchAll(/^id: (.+)$/gm)].map((match) => match[1]);
                 expect(resumedIds).toEqual(ids.slice(1));
                 expect(EffectArray.dedupe(resumedIds).length).toBe(resumedIds.length);
                 expect(context.provider!.invocations).toHaveLength(calls);

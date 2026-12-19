@@ -182,11 +182,14 @@ export const displayMessages = Effect.gen(function* () {
         DELETE FROM chat_thread_display_messages WHERE thread_id = ${threadId} AND seq >= ${next}`;
       // The kept message at `start` begins the scan; it is shown already.
       const starts = displayStarts(messages, start).slice(Option.isSome(kept) ? 1 : 0);
-      const taken = yield* Effect.forEach(Option.isSome(kept) ? starts : [], (seq) =>
-        takenAmong({
-          threadId,
-          preferred: preferredDisplayId(threadId, seq, Arr.getUnsafe(messages, seq)),
-        }),
+      const taken = yield* Effect.forEach(
+        Option.isSome(kept) ? starts : [],
+        (seq) =>
+          takenAmong({
+            threadId,
+            preferred: preferredDisplayId(threadId, seq, Arr.getUnsafe(messages, seq)),
+          }),
+        { concurrency: 1 },
       );
       const ids = displayIds({
         threadId,
@@ -204,7 +207,7 @@ export const displayMessages = Effect.gen(function* () {
       yield* Effect.forEach(
         EffectIterable.filter(EffectIterable.chunksOf(rows, rowsPerInsert), Arr.isArrayNonEmpty),
         (chunk) => sql`INSERT INTO chat_thread_display_messages ${sql.insert(chunk)}`,
-        { discard: true },
+        { discard: true, concurrency: 1 },
       );
       yield* sql`
         UPDATE chat_threads SET display_revision = revision, display_format = ${displayFormat}
@@ -271,7 +274,7 @@ export const displayMessages = Effect.gen(function* () {
           threads,
           ({ thread_id }) =>
             rebuild(thread_id).pipe(Effect.catchTag("SchemaError", () => Effect.void)),
-          { discard: true },
+          { discard: true, concurrency: 1 },
         ),
       ),
   };

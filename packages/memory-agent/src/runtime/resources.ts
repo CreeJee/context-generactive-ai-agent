@@ -1,5 +1,5 @@
 import { createRequire } from "node:module";
-import { Config, ConfigProvider, Effect, MutableRef, Option, Schema } from "effect";
+import { Cause, Config, ConfigProvider, Effect, MutableRef, Option, Schema } from "effect";
 import { workerData } from "node:worker_threads";
 import { path } from "./synchronous-path.ts";
 
@@ -71,7 +71,10 @@ export const runtimeRequire = Effect.map(runtimeRoot, requireAt);
 export const requireRuntime = <Name extends keyof RuntimePackages>(name: Name) =>
   Effect.flatMap(runtimeRoot, (root) =>
     // SAFETY: each name maps to the package's own published types; `require` returns that module.
-    Effect.try(() => requireAt(root)(name) as RuntimePackages[Name]),
+    Effect.try({
+      try: () => requireAt(root)(name) as RuntimePackages[Name],
+      catch: (cause) => new Cause.UnknownError(cause),
+    }),
   );
 
 /**
@@ -96,6 +99,9 @@ export type RuntimeWorker =
 export const runtimeWorker = (name: RuntimeWorker) =>
   Effect.flatMap(runtimeRoot, (root) =>
     root === null
-      ? Effect.try(() => requireAt(root).resolve(`memory-agent/${name}`))
+      ? Effect.try({
+          try: () => requireAt(root).resolve(`memory-agent/${name}`),
+          catch: (cause) => new Cause.UnknownError(cause),
+        })
       : Effect.succeed(path.join(root, `${name}.mjs`)),
   );

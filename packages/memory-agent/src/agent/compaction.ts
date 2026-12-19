@@ -1,3 +1,4 @@
+import * as Num from "effect/Number";
 import { Function as EffectFunction } from "effect";
 import { isTruthy } from "../truthy.ts";
 import { JsonValue } from "../json.ts";
@@ -178,7 +179,10 @@ export const subagentBudgetFor = (contextWindow: number): Budget => {
  */
 const withOverhead = (budget: Budget, overhead: number): Budget => ({
   ...budget,
-  leaveOutAt: Math.max(1, Math.min(budget.leaveOutAt, budget.inputCeiling - overhead)),
+  leaveOutAt: Num.clamp(budget.leaveOutAt, {
+    minimum: 1,
+    maximum: Math.max(1, budget.inputCeiling - overhead),
+  }),
 });
 
 /** The text of a message, without images or other parts. */
@@ -442,10 +446,13 @@ export const memoryLookups = Effect.fnUntraced(function* (
   messages: ReadonlyArray<ConversationMessage>,
   summary: Option.Option<SessionSummary>,
 ) {
-  const [results, texts] = yield* Effect.all([
-    sources.toolResultIds(answeredToolCalls(messages)),
-    sources.nodeTexts(Option.toArray(turnNodeOf(summary))),
-  ]).pipe(Effect.mapError(memoryReadFailed));
+  const [results, texts] = yield* Effect.all(
+    [
+      sources.toolResultIds(answeredToolCalls(messages)),
+      sources.nodeTexts(Option.toArray(turnNodeOf(summary))),
+    ],
+    { concurrency: 1 },
+  ).pipe(Effect.mapError(memoryReadFailed));
   return {
     toolResultId: (toolCallId: string) => Option.getOrNull(HashMap.get(results, toolCallId)),
     nodeText: (id: string) => Option.getOrNull(HashMap.get(texts, id)),
@@ -1719,9 +1726,10 @@ const makeLastRequests = Effect.gen(function* () {
   const get = (threadId: string) =>
     Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
-      return Option.map(
-        Option.filter(HashMap.get(yield* Ref.get(kept), threadId), cached(now)),
-        ({ sent }) => sent,
+      return (yield* Ref.get(kept)).pipe(
+        HashMap.get(threadId),
+        Option.filter(cached(now)),
+        Option.map(({ sent }) => sent),
       );
     });
   const set = (threadId: string, sent: SentRequest, cachedFor: Duration.Duration) =>
@@ -2037,7 +2045,7 @@ export const compactionHook = Effect.fnUntraced(function* (options: {
             : Effect.tap(
                 write(request),
                 Option.match({
-                  onNone: () => Ref.update(failures, (count) => count + 1),
+                  onNone: () => Ref.update(failures, Num.increment),
                   onSome: () => Ref.set(failures, 0),
                 }),
               ),

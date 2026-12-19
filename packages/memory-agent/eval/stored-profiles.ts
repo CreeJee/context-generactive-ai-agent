@@ -1,5 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
-import { Context, Effect, Layer } from "effect";
+import { Cause, Context, Effect, Layer } from "effect";
 import { defaultStorageRoot } from "../src/config/storage-root.ts";
 import { Database } from "../src/db/database.ts";
 import { OAuthProfiles } from "../src/oauth/accounts.ts";
@@ -11,7 +11,10 @@ const readOnlyProfiles = OAuthProfiles.layer.pipe(
     Database.over(
       Effect.acquireRelease(
         Effect.flatMap(defaultStorageRoot, (root) =>
-          Effect.try(() => new DatabaseSync(path.join(root, "agent.db"), { readOnly: true })),
+          Effect.try({
+            try: () => new DatabaseSync(path.join(root, "agent.db"), { readOnly: true }),
+            catch: (cause) => new Cause.UnknownError(cause),
+          }),
         ),
         (sqlite) => Effect.sync(() => sqlite.close()),
       ),

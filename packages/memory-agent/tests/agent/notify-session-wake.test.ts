@@ -127,7 +127,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })(
         expect(request).toMatchObject({ toolName: "notify_session", askedBy: "every_call" });
         expect(yield* messagesFor(target)).toEqual([]);
         // The child's run goes on once the user answers: a denial leaves nothing.
-        yield* relayed.answer(source, request!.id, false);
+        yield* relayed.answer(source, request.id, false);
         expect(yield* Fiber.join(delegated)).toContain("User denied this action");
         expect(yield* messagesFor(target)).toEqual([]);
       }),

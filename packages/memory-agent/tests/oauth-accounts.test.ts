@@ -124,7 +124,7 @@ describe("OAuth per-profile secret storage and non-destructive migration", () =>
             accounts.write(provider, id, token(`${provider}-${id}`)),
             profiles.publish(provider, id, `로컬 ${id}`, accounts),
           ),
-        { discard: true },
+        { discard: true, concurrency: 1 },
       );
       yield* Effect.forEach(
         profileIds,
@@ -132,7 +132,7 @@ describe("OAuth per-profile secret storage and non-destructive migration", () =>
           Effect.map(accounts.read(provider, id), (credential) =>
             expect(credential).toEqual(token(`${provider}-${id}`)),
           ),
-        { discard: true },
+        { discard: true, concurrency: 1 },
       );
       expect(MutableHashMap.size(profileSecrets)).toBe(4);
       expect(yield* serialize(yield* profiles.list())).not.toContain("access-");
@@ -219,10 +219,10 @@ describe("OAuth per-profile secret storage and non-destructive migration", () =>
                     yield* profiles.publish(provider, id, `계정 ${suffix}`, accounts),
                   ).toMatchObject({ selected: false });
                 }),
-                { discard: true },
+                { discard: true, concurrency: 1 },
               );
             }),
-            { discard: true },
+            { discard: true, concurrency: 1 },
           );
           expect(selectedIds(yield* profiles.list("openai"))).toEqual(["legacy-openai"]);
           yield* profiles.select("openai", chosen, accounts);
@@ -273,7 +273,7 @@ describe("OAuth per-profile secret storage and non-destructive migration", () =>
               legacy.write(provider, token(`original-${provider}`)),
               profiles.importLegacy(provider, accounts, legacy),
             ),
-          { discard: true },
+          { discard: true, concurrency: 1 },
         );
         const first = "00000000-0000-4000-8000-000000000001";
         const second = "00000000-0000-4000-8000-000000000002";

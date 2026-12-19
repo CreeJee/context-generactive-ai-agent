@@ -188,10 +188,10 @@ const makeLocal = Effect.gen(function* () {
   // ONNX inference cannot be interrupted in place: a batch runs to its end, holding the worker.
   const oneRequest = yield* Semaphore.make(1);
   const run = (session: RerankSession, query: string, texts: readonly string[]) =>
-    Effect.forkIn(
-      oneRequest.withPermits(1)(Effect.uninterruptible(session.busy(session.score(query, texts)))),
-      scope,
-    ).pipe(
+    session.busy(session.score(query, texts)).pipe(
+      Effect.uninterruptible,
+      oneRequest.withPermits(1),
+      Effect.forkIn(scope),
       Effect.flatMap((fiber) => {
         const leave = Effect.forkIn(Fiber.interrupt(fiber), scope);
         return Fiber.join(fiber).pipe(

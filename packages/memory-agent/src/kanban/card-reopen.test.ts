@@ -1,3 +1,4 @@
+import * as Num from "effect/Number";
 import { Array as Arr, Deferred, Effect, FiberMap, Option, Ref, Schedule } from "effect";
 import { expect } from "vite-plus/test";
 import { layer } from "@effect/vitest";
@@ -56,9 +57,8 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
               return finished;
             }),
           verify: () =>
-            Effect.map(
-              Ref.getAndUpdate(verdicts, (count) => count + 1),
-              (count) => (count === 0 ? rejected : passed),
+            Effect.map(Ref.getAndUpdate(verdicts, Num.increment), (count) =>
+              count === 0 ? rejected : passed,
             ),
         });
         yield* run(

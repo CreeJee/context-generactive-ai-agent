@@ -218,9 +218,9 @@ const make = Effect.gen(function* () {
             ),
           ),
         );
-      const matched = (yield* Effect.forEach(found.matches, (match) => nodes.get(match.id))).filter(
-        (node) => node !== null,
-      );
+      const matched = (yield* Effect.forEach(found.matches, (match) => nodes.get(match.id), {
+        concurrency: 1,
+      })).filter((node) => node !== null);
       return EffectArray.dedupeWith(
         [...recent, ...matched].filter(
           (node) =>
@@ -243,8 +243,11 @@ const make = Effect.gen(function* () {
   const interpretBatch = (pending: readonly Node[], selection: ModelSelection) =>
     Effect.gen(function* () {
       const candidates = HashMap.fromIterable(
-        yield* Effect.forEach(pending, (statement) =>
-          Effect.map(candidatesFor(statement), (found) => [statement.id, found] as const),
+        yield* Effect.forEach(
+          pending,
+          (statement) =>
+            Effect.map(candidatesFor(statement), (found) => [statement.id, found] as const),
+          { concurrency: 1 },
         ),
       );
       const offeredTo = (statement: Node) =>
@@ -254,12 +257,15 @@ const make = Effect.gen(function* () {
       const alone = pending.filter((statement) => !batch.includes(statement));
       yield* Effect.when(
         Effect.flatMap(nowIso, (now) =>
-          Effect.forEach(alone, (statement) => markDone(statement.id, now), { discard: true }),
+          Effect.forEach(alone, (statement) => markDone(statement.id, now), {
+            discard: true,
+            concurrency: 1,
+          }),
         ).pipe(sql.withTransaction),
         Effect.succeed(alone.length > 0),
       );
       if (batch.length === 0) return pending.length;
-      const projectId = batch[0]!.projectId;
+      const projectId = batch[0].projectId;
       const input = {
         existingTopics: (yield* topicsOf(projectId)).map((row) => row.text),
         statements: batch.map((statement) => ({
@@ -355,7 +361,7 @@ const make = Effect.gen(function* () {
                     model: cheap.model,
                   }),
                 ),
-              { discard: true },
+              { discard: true, concurrency: 1 },
             );
             yield* Effect.forEach(
               // Only ids offered for this statement: the model cannot point anywhere else.
@@ -397,11 +403,11 @@ const make = Effect.gen(function* () {
                   ),
                   Match.exhaustive,
                 ),
-              { discard: true },
+              { discard: true, concurrency: 1 },
             );
             yield* markDone(statement.id, yield* nowIso);
           }),
-          { discard: true },
+          { discard: true, concurrency: 1 },
         ),
         // A statement the answer skipped, or answered in a shape it cannot read, is retried later,
         // like any other failure.
@@ -415,7 +421,7 @@ const make = Effect.gen(function* () {
                 now,
               ),
             ),
-          { discard: true },
+          { discard: true, concurrency: 1 },
         ),
       ).pipe(sql.withTransaction);
       return pending.length;
@@ -443,6 +449,7 @@ const make = Effect.gen(function* () {
             const now = yield* nowIso;
             yield* Effect.forEach(batch, (statement) => markRunning(statement.id, now), {
               discard: true,
+              concurrency: 1,
             }).pipe(sql.withTransaction);
             return yield* interpretBatch(batch, selection).pipe(
               Effect.catch((error) =>
@@ -455,7 +462,7 @@ const make = Effect.gen(function* () {
                   yield* Effect.forEach(
                     batch,
                     (statement) => markFailed(statement.id, reason, failedAt),
-                    { discard: true },
+                    { discard: true, concurrency: 1 },
                   ).pipe(sql.withTransaction);
                   return 0;
                 }),

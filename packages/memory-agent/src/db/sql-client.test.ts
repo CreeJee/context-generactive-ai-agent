@@ -120,7 +120,9 @@ it.live("waits out another connection's write lock while the event loop keeps ru
 
 function provideFixture<R, E2>(layer: Layer.Layer<R, E2>) {
   return <A, E>(program: Effect.Effect<A, E, R>) =>
-    Effect.scoped(
-      Effect.flatMap(Layer.build(layer), (context) => Effect.provideContext(program, context)),
+    layer.pipe(
+      Layer.build,
+      Effect.flatMap((context) => Effect.provideContext(program, context)),
+      Effect.scoped,
     );
 }

@@ -19,7 +19,7 @@ const until = Effect.fnUntraced(function* <E, R>(
     Effect.repeat({ until: (value) => value, schedule: Schedule.spaced(20) }),
     Effect.timeoutOption(6_000),
   );
-  expect(Option.isSome(ready), what).toBe(true);
+  expect({ ready: Option.isSome(ready), what }).toEqual({ ready: true, what });
 });
 
 /** The session's model turns wait for a gate that never opens, so a run stays live until stopped. */
@@ -54,8 +54,8 @@ testAgent({ testProvider: { delayedTurnGate: gate.waitFor } })("archived convers
       });
       expect(found.matches.map((match) => match.id)).toContain(node.id);
       expect((yield* sessions.setArchived(session.id, false)).archivedAt).toBeNull();
-      expect((yield* sessions.list(project.id)).map((item) => item.id).sort()).toEqual(
-        [kept.id, session.id].sort(),
+      expect((yield* sessions.list(project.id)).map((item) => item.id).toSorted()).toEqual(
+        [kept.id, session.id].toSorted(),
       );
       const missing = yield* Effect.result(sessions.setArchived("no-such-session", true));
       expect(Result.isFailure(missing) && missing.failure).toBeInstanceOf(SessionNotFound);

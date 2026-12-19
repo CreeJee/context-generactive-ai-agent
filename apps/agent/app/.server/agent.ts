@@ -27,8 +27,7 @@ export function configureAgentBackend(options: {
 }
 const agentLayer: Layer.Layer<
   Layer.Success<MemoryAgentLayer>,
-  Layer.Error<MemoryAgentLayer> | Config.ConfigError,
-  Layer.Services<MemoryAgentLayer>
+  Layer.Error<MemoryAgentLayer> | Config.ConfigError
 > = Layer.unwrap(
   Effect.suspend(() =>
     configuredStorageRoot === undefined

@@ -20,7 +20,7 @@ const stringifyJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))
 const parseJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 /** Assembled at run time so no key-shaped text sits in the repository. */
-const githubToken = `${"gh"}p_${"Z9y8X7w6V5u4T3s2R1q0P9o8N7m6L5k4J3i2"}`;
+const githubToken = `ghp_Z9y8X7w6V5u4T3s2R1q0P9o8N7m6L5k4J3i2`;
 
 const decodeCount = Schema.decodeUnknownEffect(Schema.Struct({ count: Schema.Finite }));
 const decodeValue = Schema.decodeUnknownEffect(Schema.Struct({ value: Schema.String }));

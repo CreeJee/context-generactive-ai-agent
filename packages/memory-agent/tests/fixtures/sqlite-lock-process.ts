@@ -1,5 +1,5 @@
 import { NodeServices, NodeWorker, NodeWorkerRunner } from "@effect/platform-node";
-import { Context, Effect, FileSystem, Layer, MutableRef, Schema } from "effect";
+import { Cause, Context, Effect, FileSystem, Layer, MutableRef, Schema } from "effect";
 import { Rpc, RpcClient, RpcGroup, RpcServer } from "effect/rpc";
 import { Worker, isMainThread } from "node:worker_threads";
 import { createReadFixture } from "../../src/memory/native-search/read-fixture.ts";
@@ -21,9 +21,10 @@ if (!isMainThread) {
         const addon = yield* Effect.orDie(requireRuntime("turbovec"));
         const binding = addon.loadTurbovec();
         // Initialization is required before any native SQLite call and may be repeated safely.
-        const refusedBeforeInitialization = yield* Effect.try(
-          () => new binding.MemoryReadSession(path),
-        ).pipe(Effect.isFailure);
+        const refusedBeforeInitialization = yield* Effect.try({
+          try: () => new binding.MemoryReadSession(path),
+          catch: (cause) => new Cause.UnknownError(cause),
+        }).pipe(Effect.isFailure);
         if (!refusedBeforeInitialization) throw new Error("Uninitialized SQLite must fail closed");
         initializeNodeSqlite(addon.addonPath);
         initializeNodeSqlite(addon.addonPath);

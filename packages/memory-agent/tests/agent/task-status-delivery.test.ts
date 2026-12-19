@@ -30,7 +30,10 @@ const tells = (summary: string) => (message: StoredMessage) =>
 
 /** The task notification hooks as chat.ts binds them: the notifications and secure ids. */
 const told = Effect.map(
-  Effect.all({ notifications: OrchestratorNotifications, crypto: SecureRandom.SecureRandom }),
+  Effect.all(
+    { notifications: OrchestratorNotifications, crypto: SecureRandom.SecureRandom },
+    { concurrency: 1 },
+  ),
   taskNotifications,
 );
 
@@ -122,7 +125,7 @@ testAgent()(function (it) {
         // The next run sends the saved message and is not given the change as a new one.
         const invocations = yield* next.invocations;
         expect(invocations).toHaveLength(1);
-        expect(invocations[0]!.history.filter(tells(summary))).toHaveLength(1);
+        expect(invocations[0].history.filter(tells(summary))).toHaveLength(1);
         expect(yield* changeRow(id)).toEqual({ state: "delivered", delivered_run_id: nextRunId });
       }),
   );

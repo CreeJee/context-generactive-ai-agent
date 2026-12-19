@@ -414,16 +414,14 @@ const make = Effect.gen(function* () {
    * with a cut run and saved no step, and every other failure, climbs it.
    */
   const failedRun = (stored: Option.Option<StoredRun>): CardAgentOutcome =>
-    Option.match(
-      Option.flatMap(
-        Option.filter(stored, (run) => cutOutside(run) && madeProgress(run)),
-        (run) => decodeRunFailureCode(run.error?.code),
-      ),
-      {
+    stored.pipe(
+      Option.filter((run) => cutOutside(run) && madeProgress(run)),
+      Option.flatMap((run) => decodeRunFailureCode(run.error?.code)),
+      Option.match({
         onNone: () => failed("failed"),
         onSome: (code) =>
           CardAgentOutcome.Failed({ failure: CardFailure.cases.CutOff.make({ code }) }),
-      },
+      }),
     );
   /** How a card's working agent ended, read with the record of its run. */
   const cardEndedAs = (
@@ -459,10 +457,9 @@ const make = Effect.gen(function* () {
    * Work Trace, which leaves it as the failed run left it. Unread, it is not.
    */
   const stillWanted = (sessionId: string, goalInstanceId: string) => (ran: AttemptHandle) =>
-    Effect.all([
-      workflows.goalInstanceId(sessionId),
-      workTrace.taskDetail(sessionId, ran.taskId),
-    ]).pipe(
+    Effect.all([workflows.goalInstanceId(sessionId), workTrace.taskDetail(sessionId, ran.taskId)], {
+      concurrency: 1,
+    }).pipe(
       Effect.map(
         ([current, detail]) => current === goalInstanceId && detail?.task.status === "failed",
       ),
@@ -658,11 +655,13 @@ const make = Effect.gen(function* () {
   const trackedStateAt = (root: string) =>
     worktrees.trackedChanges(root).pipe(
       Effect.flatMap(
-        Effect.forEach(({ file, diff }) =>
-          Effect.map(
-            digest.digest(Digest.sha256, new TextEncoder().encode(diff)),
-            (hash) => [file, Hex.encode(hash)] as const,
-          ),
+        Effect.forEach(
+          ({ file, diff }) =>
+            Effect.map(
+              digest.digest(Digest.sha256, new TextEncoder().encode(diff)),
+              (hash) => [file, Hex.encode(hash)] as const,
+            ),
+          { concurrency: 1 },
         ),
       ),
       Effect.asSome,
@@ -821,12 +820,15 @@ const make = Effect.gen(function* () {
 
   const verify = (input: CardVerification) =>
     Effect.flatMap(
-      Effect.all([
-        cardGoal(input.sessionId),
-        cardRules(input.projectId, input.card, "verify"),
-        cardWiki(input.projectId, input.goalInstanceId),
-        cardQuestions(input.projectId, input.goalInstanceId),
-      ]),
+      Effect.all(
+        [
+          cardGoal(input.sessionId),
+          cardRules(input.projectId, input.card, "verify"),
+          cardWiki(input.projectId, input.goalInstanceId),
+          cardQuestions(input.projectId, input.goalInstanceId),
+        ],
+        { concurrency: 1 },
+      ),
       ([goal, rules, view, questions]) =>
         Effect.flatMap(forbiddenExports(input, view), (forbidden) =>
           Arr.isReadonlyArrayNonEmpty(forbidden)

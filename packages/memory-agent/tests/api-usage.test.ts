@@ -143,7 +143,7 @@ effectTest.effect(
       );
       strictEqual(columns.length, 2);
       deepStrictEqual(
-        Object.keys(columns[0]).sort(),
+        Object.keys(columns[0]).toSorted(),
         [
           "id",
           "root_session_id",
@@ -158,7 +158,7 @@ effectTest.effect(
           "cache_write_tokens",
           "cache_mode",
           "created_at",
-        ].sort(),
+        ].toSorted(),
       );
       strictEqual(columns[1]?.input_tokens, null);
     }),

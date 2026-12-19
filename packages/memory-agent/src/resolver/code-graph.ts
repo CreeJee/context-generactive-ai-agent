@@ -55,13 +55,16 @@ const candidatesOf = (base: string) => {
 
 /** The workspace package a bare specifier names, longest name first, with the rest of the path. */
 const packageTarget = (specifier: string, resolution: ModuleResolution) =>
-  Arr.findFirst(
-    Arr.sort(
-      Arr.fromIterable(resolution.packages),
-      Order.mapInput(Order.flip(Order.Number), ([name]: readonly [string, string]) => name.length),
-    ),
-    ([name]) => specifier === name || specifier.startsWith(`${name}/`),
-  ).pipe(
+  resolution.packages.pipe(
+    Arr.fromIterable,
+    (entries) =>
+      entries.toSorted(
+        Order.mapInput(
+          Order.flip(Order.Number),
+          ([name]: readonly [string, string]) => name.length,
+        ),
+      ),
+    Arr.findFirst(([name]) => specifier === name || specifier.startsWith(`${name}/`)),
     Option.map(([name, directory]) => posix.join(directory || ".", specifier.slice(name.length))),
   );
 
@@ -217,8 +220,10 @@ export const codeGraphCommit = Effect.fn("CodeGraph.commit")(function* (
     onSome: Effect.succeed,
     onNone: () =>
       git(projectRoot, ["rev-parse", "--verify", "HEAD"]).pipe(
-        Effect.map((out) => out.trim()),
-        Effect.mapError(() => CodeGraphReadFailed.make({ step: "head" })),
+        Effect.mapBoth({
+          onSuccess: (out) => out.trim(),
+          onFailure: () => CodeGraphReadFailed.make({ step: "head" }),
+        }),
       ),
   });
 });

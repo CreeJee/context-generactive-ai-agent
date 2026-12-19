@@ -105,7 +105,7 @@ function Button({
       className={cn(buttonVariants({ variant, size, className }))}
       // SAFETY: rest is the caller's button-element props with data-slot taken out, and every
       // remaining key exists on the primitive's element props.
-      {...(rest as React.ComponentProps<typeof ButtonPrimitive>)}
+      {...rest}
       render={composeRender(callerRender, dataSlot)}
     />
   );

@@ -23,7 +23,7 @@ const byKey =
   };
 
 const sorted = <A>(items: ReadonlyArray<A>, key: (a: A) => string): ReadonlyArray<A> =>
-  [...items].sort(byKey(key));
+  [...items].toSorted(byKey(key));
 
 const overlayMark = (fromOverlay: boolean): ReadonlyArray<string> =>
   fromOverlay ? ["> Changed by the Goal Overlay.", ""] : [];

@@ -202,12 +202,13 @@ testAgent()("MemorySearch.find", (it) => {
             ),
         },
       });
-      const result = yield* Effect.scoped(
-        Effect.flatMap(
-          Layer.build(MemorySearch.layer.pipe(Layer.provide(failingElsewhere))),
-          (search) =>
-            Effect.provideContext(find({ query: "SQLite", projectId: project.id }), search),
+      const result = yield* MemorySearch.layer.pipe(
+        Layer.provide(failingElsewhere),
+        Layer.build,
+        Effect.flatMap((search) =>
+          Effect.provideContext(find({ query: "SQLite", projectId: project.id }), search),
         ),
+        Effect.scoped,
       );
       expect(result.degraded).toEqual(["other-projects"]);
       expect(result.otherProjectsSkipped).toEqual({
@@ -236,10 +237,13 @@ testAgent()("MemorySearch.find", (it) => {
         ...index,
         backend: { ...index.backend, coverage: () => Effect.never },
       });
-      const result = yield* Effect.scoped(
-        Effect.flatMap(Layer.build(MemorySearch.layer.pipe(Layer.provide(stuckCount))), (search) =>
+      const result = yield* MemorySearch.layer.pipe(
+        Layer.provide(stuckCount),
+        Layer.build,
+        Effect.flatMap((search) =>
           Effect.provideContext(find({ query: "coverage", projectId: project.id }), search),
         ),
+        Effect.scoped,
       );
       expect(result.matches.map((match) => match.id)).toContain(own.id);
       expect(result.coverage).toBeUndefined();
@@ -598,26 +602,29 @@ testAgent()("MemorySearch.find", (it) => {
           detail: { toolName: "read_file", toolCallId: "c-crash", ok: true },
           links: [{ kind: "returns", nodeId: matchedCall.id }],
         });
-        const siblingCalls = yield* Effect.forEach([1, 2, 3, 4], (index) =>
-          Effect.gen(function* () {
-            const call = yield* nodes.append({
-              projectId: project.id,
-              sessionId: session.id,
-              kind: "tool_call",
-              text: `run_shell {"command":"unrelated-${index}"}`,
-              detail: { toolName: "run_shell", toolCallId: `c-sib-${index}` },
-              links: [{ kind: "calls", nodeId: assistant.id }],
-            });
-            const result = yield* nodes.append({
-              projectId: project.id,
-              sessionId: session.id,
-              kind: "tool_result",
-              text: `unrelated output ${index}`,
-              detail: { toolName: "run_shell", toolCallId: `c-sib-${index}`, ok: true },
-              links: [{ kind: "returns", nodeId: call.id }],
-            });
-            return { call, result };
-          }),
+        const siblingCalls = yield* Effect.forEach(
+          [1, 2, 3, 4],
+          (index) =>
+            Effect.gen(function* () {
+              const call = yield* nodes.append({
+                projectId: project.id,
+                sessionId: session.id,
+                kind: "tool_call",
+                text: `run_shell {"command":"unrelated-${index}"}`,
+                detail: { toolName: "run_shell", toolCallId: `c-sib-${index}` },
+                links: [{ kind: "calls", nodeId: assistant.id }],
+              });
+              const result = yield* nodes.append({
+                projectId: project.id,
+                sessionId: session.id,
+                kind: "tool_result",
+                text: `unrelated output ${index}`,
+                detail: { toolName: "run_shell", toolCallId: `c-sib-${index}`, ok: true },
+                links: [{ kind: "returns", nodeId: call.id }],
+              });
+              return { call, result };
+            }),
+          { concurrency: 1 },
         );
         const directStatement = yield* nodes.append({
           projectId: project.id,
@@ -710,6 +717,7 @@ testAgent()("MemorySearch.find", (it) => {
               kind: "user",
               text: `오늘 일정과 작업 메모 #${index} sqlite decision background context`,
             }),
+          { concurrency: 1 },
         );
         const decision = yield* nodes.append({
           ...at,
@@ -838,13 +846,16 @@ testAgent({ searchTuning: { ...searchTuning, morph: false } })(
         const { project, session } = yield* freshProject;
         const excluded = yield* otherProject("shared vector text");
         const nodes = yield* Nodes;
-        const distractors = yield* Effect.forEach(Array.from({ length: 50 }), () =>
-          nodes.append({
-            projectId: excluded.project.id,
-            sessionId: excluded.node.sessionId,
-            kind: "user",
-            text: "shared vector text",
-          }),
+        const distractors = yield* Effect.forEach(
+          Array.from({ length: 50 }),
+          () =>
+            nodes.append({
+              projectId: excluded.project.id,
+              sessionId: excluded.node.sessionId,
+              kind: "user",
+              text: "shared vector text",
+            }),
+          { concurrency: 1 },
         );
         const target = yield* nodes.append({
           projectId: project.id,

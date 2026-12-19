@@ -138,11 +138,14 @@ const worktree = (files: Record<string, string>) =>
     yield* git(root, "init", "-q", "-b", "ctx/goal/g1");
     yield* git(root, "add", "-A");
     yield* git(root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init");
-    yield* Effect.forEach(Object.entries(files), ([file, text]) =>
-      Effect.andThen(
-        fs.makeDirectory(path.dirname(path.join(root, file)), { recursive: true }),
-        () => fs.writeFileString(path.join(root, file), text),
-      ),
+    yield* Effect.forEach(
+      Object.entries(files),
+      ([file, text]) =>
+        Effect.andThen(
+          fs.makeDirectory(path.dirname(path.join(root, file)), { recursive: true }),
+          () => fs.writeFileString(path.join(root, file), text),
+        ),
+      { concurrency: 1 },
     );
     return root;
   });

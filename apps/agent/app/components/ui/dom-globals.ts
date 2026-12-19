@@ -45,8 +45,8 @@ for (const name of elementClasses) {
   const realClass = realClasses[name];
   const fallback =
     realClass ??
-    class FallbackElement {
-      // ui-sdk only probes these classes with instanceof; a marker class keeps that a
+    function FallbackElement() {
+      // ui-sdk only probes these classes with instanceof; a marker constructor keeps that a
       // safe (false) answer where the real class is unavailable.
     };
   Object.defineProperty(globalThis, name, {

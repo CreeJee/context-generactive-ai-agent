@@ -58,18 +58,17 @@ const awaitCancellable = <A, E>({
 }) =>
   Effect.uninterruptibleMask((restore) => {
     const cancelled = MutableRef.make(false);
-    return Effect.flatMap(
-      Effect.forkDetach(
-        Effect.filterOrElse(
-          work,
-          () => !MutableRef.get(cancelled),
-          (value) => Effect.andThen(onCancelledSuccess(value), Effect.interrupt),
-        ),
+    return work.pipe(
+      Effect.filterOrElse(
+        () => !MutableRef.get(cancelled),
+        (value) => Effect.andThen(onCancelledSuccess(value), Effect.interrupt),
       ),
-      (fiber) =>
+      Effect.forkDetach,
+      Effect.flatMap((fiber) =>
         restore(Fiber.join(fiber)).pipe(
           Effect.onInterrupt(() => Effect.sync(() => MutableRef.set(cancelled, true))),
         ),
+      ),
     );
   });
 
@@ -205,7 +204,10 @@ const embed = Effect.fn("EmbeddingWorker.embed")(function* (
   // model while a run is in flight.
   const outputs = yield* Effect.uninterruptible(nativePromise<ModelOutputs>(() => model(inputs)));
   // A model without the output its kind reads fails the request.
-  return yield* Effect.try(() => vectors[output](outputs));
+  return yield* Effect.try({
+    try: () => vectors[output](outputs),
+    catch: (cause) => new Cause.UnknownError(cause),
+  });
 });
 
 const handlers = EmbeddingRpcs.toLayer(
@@ -240,27 +242,32 @@ const handlers = EmbeddingRpcs.toLayer(
         ),
       CountTokens: ({ texts }) =>
         run((loaded) =>
-          Effect.try(() =>
-            texts.map(
-              (text) =>
-                loaded
-                  .tokenizer(text, { truncation: true, max_length: setup.maxTokens })
-                  .input_ids.dims.at(-1) ?? 0,
-            ),
-          ),
+          Effect.try({
+            try: () =>
+              texts.map(
+                (text) =>
+                  loaded
+                    .tokenizer(text, { truncation: true, max_length: setup.maxTokens })
+                    .input_ids.dims.at(-1) ?? 0,
+              ),
+            catch: (cause) => new Cause.UnknownError(cause),
+          }),
         ),
       Embed: ({ texts }) => run((loaded) => embed(loaded, texts, setup)),
       // The tokenizer is synchronous: one text after another, nothing to overlap.
       Chunk: ({ texts }) =>
         run((loaded) =>
-          Effect.forEach(texts, (text) =>
-            chunkText(text, (part, specialTokens) =>
-              Effect.try({
-                try: () =>
-                  loaded.tokenizer.encode(part, { add_special_tokens: specialTokens }).length,
-                catch: () => ChunkingFailed.make({ reason: "tokenization-failed" }),
-              }),
-            ),
+          Effect.forEach(
+            texts,
+            (text) =>
+              chunkText(text, (part, specialTokens) =>
+                Effect.try({
+                  try: () =>
+                    loaded.tokenizer.encode(part, { add_special_tokens: specialTokens }).length,
+                  catch: () => ChunkingFailed.make({ reason: "tokenization-failed" }),
+                }),
+              ),
+            { concurrency: 1 },
           ),
         ),
     });

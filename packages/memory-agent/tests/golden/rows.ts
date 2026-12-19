@@ -94,14 +94,14 @@ const normalizeWith = (rename: (text: string) => string) => {
     return Object.fromEntries(
       Object.entries(value)
         .map(([name, item]) => [rename(name), walk(item, name)] as const)
-        .sort(([left], [right]) => left.localeCompare(right)),
+        .toSorted(([left], [right]) => left.localeCompare(right)),
     );
   };
   return walk;
 };
 
 const column = (value: JsonValue): JsonValue =>
-  isString(value) && value.length > 1 && "[{".includes(value[0]!)
+  isString(value) && value.length > 1 && "[{".includes(value[0])
     ? Option.getOrElse(decodeJson(value), () => value)
     : value;
 
@@ -135,10 +135,13 @@ const toolResultsInIdOrder = (logged: ReadonlyArray<JsonObject>) =>
 
 const rows = (query: string, ...params: ReadonlyArray<string>) =>
   Effect.flatMap(sqlAll(query, ...params), (found) =>
-    Effect.forEach(found, (row) =>
-      Effect.map(decodeRow(row), (decoded) =>
-        Object.fromEntries(Object.entries(decoded).map(([key, value]) => [key, column(value)])),
-      ),
+    Effect.forEach(
+      found,
+      (row) =>
+        Effect.map(decodeRow(row), (decoded) =>
+          Object.fromEntries(Object.entries(decoded).map(([key, value]) => [key, column(value)])),
+        ),
+      { concurrency: 1 },
     ),
   );
 
@@ -321,7 +324,7 @@ export const withoutChunkMetadata = (chunk: JsonValue): JsonValue => {
   const entry = (key: string, value: JsonValue): ReadonlyArray<readonly [string, JsonValue]> => {
     if (key === "messages") return [[key, migrateMessages(value)]];
     if (key === "outcome" && isObject(value) && Object.hasOwn(value, "interrupts"))
-      return [[key, { ...value, interrupts: migrateInterrupts(value["interrupts"]!) }]];
+      return [[key, { ...value, interrupts: migrateInterrupts(value["interrupts"]) }]];
     if (key !== "metadata" || !isObject(value)) return [[key, value]];
     const kept = Object.entries(value).filter(([field]) => field !== "tanstack");
     return kept.length === 0 ? [] : [[key, Object.fromEntries(kept)]];
@@ -356,13 +359,16 @@ export const migratedRows = Effect.fnUntraced(function* (sessionId: string) {
     modelHandoffNamespace,
     sessionId,
   );
-  yield* Effect.forEach(handoffs, (row) =>
-    Effect.flatMap(decodeHandoffRow(row), ({ messages, value }) =>
-      HandoffState.match(value, {
-        baseline: () => Effect.succeed([]),
-        handoff: (saved) => handoffHistory(messages, saved, () => null),
-      }),
-    ),
+  yield* Effect.forEach(
+    handoffs,
+    (row) =>
+      Effect.flatMap(decodeHandoffRow(row), ({ messages, value }) =>
+        HandoffState.match(value, {
+          baseline: () => Effect.succeed([]),
+          handoff: (saved) => handoffHistory(messages, saved, () => null),
+        }),
+      ),
+    { concurrency: 1 },
   );
   return {
     ...migrated,

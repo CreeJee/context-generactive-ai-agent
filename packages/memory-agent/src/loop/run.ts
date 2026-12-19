@@ -331,12 +331,14 @@ interface StepResult {
 }
 
 /** A call answered before its tool runs: the answer short-circuits the rest of its admission. */
-class Decided extends Data.TaggedError("Decided")<{
-  readonly admission: Admission<StoredInterruptPayload>;
-}> {}
+class Decided extends Schema.TaggedError<Decided, { readonly brand: unique symbol }>()("Decided", {
+  admission: Schema.declare((value): value is Admission<StoredInterruptPayload> =>
+    Predicate.hasProperty(value, "_tag"),
+  ),
+}) {}
 
 const decided = (admission: Admission<StoredInterruptPayload>) =>
-  Effect.fail(new Decided({ admission }));
+  Effect.fail(Decided.make({ admission }));
 
 /** Why a call never reaches its tool: its code, with the tag the model reads beside it. */
 const refusalTags = {
@@ -581,8 +583,7 @@ type ListedTool = Tool.Tool<
     readonly success: typeof Schema.Unknown;
     readonly failure: typeof Schema.Unknown;
     readonly failureMode: Tool.FailureMode;
-  },
-  never
+  }
 >;
 
 /**
@@ -692,7 +693,7 @@ const runAccepted = Effect.fnUntraced(function* <R>(
       yield* Effect.forEach(
         hooks.flatMap((hook) => hook.answered ?? []),
         (hook) => hook(scope, call, answer),
-        { discard: true },
+        { discard: true, concurrency: 1 },
       );
     }).pipe(Effect.mapError(asRunFailed));
 
@@ -700,14 +701,14 @@ const runAccepted = Effect.fnUntraced(function* <R>(
     Effect.forEach(
       hooks.flatMap((hook) => hook.stepEnded ?? []),
       (hook) => hook(scope, step),
-      { discard: true },
+      { discard: true, concurrency: 1 },
     );
 
   const ended = (end: RunEnd, saved: ReadonlyArray<StoredMessage>) =>
     Effect.forEach(
       hooks.flatMap((hook) => hook.ended ?? []),
       (hook) => hook(scope, end, saved),
-      { discard: true },
+      { discard: true, concurrency: 1 },
     );
 
   /** The call the model made, with its arguments as a JSON value. */
@@ -822,14 +823,14 @@ const runAccepted = Effect.fnUntraced(function* <R>(
               Effect.flatMap(Option.match({ onNone: () => Effect.void, onSome: decided })),
             ),
         });
-      yield* Effect.forEach(hooks, refuseFromHook, { discard: true });
+      yield* Effect.forEach(hooks, refuseFromHook, { discard: true, concurrency: 1 });
       yield* Effect.when(
         decided(CallResult.Waiting({ request: approvalRequest(planned.call) })),
         Effect.succeed(
           tool.tool.needsApproval === true && planned.requiresApproval && Option.isNone(approval),
         ),
       );
-      yield* Effect.forEach(hooks, admitFromHook, { discard: true });
+      yield* Effect.forEach(hooks, admitFromHook, { discard: true, concurrency: 1 });
       // Written before the tool runs, so a step cut from here on can tell what it was running. A
       // call that cannot be written does not run.
       yield* store
@@ -870,7 +871,8 @@ const runAccepted = Effect.fnUntraced(function* <R>(
     ).pipe(Effect.mapError(asRunFailed));
 
   /** The tool messages of the answered calls, in call order; `answered` already streamed them. */
-  const results = (calls: ReadonlyArray<AnsweredCall>) => Effect.forEach(calls, toolMessage);
+  const results = (calls: ReadonlyArray<AnsweredCall>) =>
+    Effect.forEach(calls, toolMessage, { concurrency: 1 });
 
   /**
    * A resume run first gives an answer to each call of the last assistant message that has none:
@@ -891,6 +893,7 @@ const runAccepted = Effect.fnUntraced(function* <R>(
       const scheduler = yield* stepScheduler<StoredInterruptPayload, RunFailed, R>({ answered });
       yield* Effect.forEach(offered, (call) => scheduler.offer(call.call, admission(call)), {
         discard: true,
+        concurrency: 1,
       });
       // The response that made these calls finished long ago.
       const calls = answeredAndWaiting(
@@ -958,7 +961,7 @@ const runAccepted = Effect.fnUntraced(function* <R>(
       const cutMessage = yield* Arr.match(cut, {
         onEmpty: () => Effect.succeed<ReadonlyArray<StoredMessage>>([]),
         onNonEmpty: (calls) =>
-          Effect.forEach(calls, checkedCutCall).pipe(
+          Effect.forEach(calls, checkedCutCall, { concurrency: 1 }).pipe(
             Effect.flatMap((checked) =>
               Effect.flatMap(crypto.uuidV7(), spec.cutCallsMessage(checked)),
             ),
@@ -968,6 +971,7 @@ const runAccepted = Effect.fnUntraced(function* <R>(
       const joined = yield* Effect.forEach(
         hooks.flatMap((hook) => hook.joining ?? []),
         (joining) => joining(scope, before),
+        { concurrency: 1 },
       ).pipe(Effect.withSpan("RunLoop.joining"));
       const current = [...before, ...cutMessage, ...joined.flat()];
       // Together: a run stopped between the two would delete the rows of calls whose message it
@@ -1017,13 +1021,12 @@ const runAccepted = Effect.fnUntraced(function* <R>(
           // for it before saving, so it never lands over the final conversation. It keeps the
           // message telling cut calls, so it deletes their rows: a process that dies after it must
           // not tell them again.
-          yield* Effect.when(
-            inBackground(
-              Effect.flatMap(Ref.get(toldCutCalls), (told) =>
-                store.saveStep(threadId, [...current, answer], [...told]),
-              ).pipe(Effect.ignore({ log: "Warn" })),
-            ),
-            Effect.succeed(due),
+          yield* toldCutCalls.pipe(
+            Ref.get,
+            Effect.flatMap((told) => store.saveStep(threadId, [...current, answer], [...told])),
+            Effect.ignore({ log: "Warn" }),
+            inBackground,
+            Effect.when(Effect.succeed(due)),
           );
           return { ...state, text, lastSnapshot: due ? Option.some(now) : state.lastSnapshot };
         });
@@ -1050,7 +1053,7 @@ const runAccepted = Effect.fnUntraced(function* <R>(
                 { type: "TOOL_CALL_END", toolCallId: part.id },
               ] as const,
               emit,
-              { discard: true },
+              { discard: true, concurrency: 1 },
             ),
             Effect.succeed(!HashSet.has(state.streamedArguments, part.id)),
           );
@@ -1063,7 +1066,7 @@ const runAccepted = Effect.fnUntraced(function* <R>(
       const onPart = (state: Streamed, part: Response.AnyPart) => {
         const kept: Streamed = { ...state, parts: [...state.parts, part] };
         const emitted = (...events: ReadonlyArray<AgUiEvent>) =>
-          Effect.as(Effect.forEach(events, emit, { discard: true }), kept);
+          Effect.as(Effect.forEach(events, emit, { discard: true, concurrency: 1 }), kept);
         return Match.value(part).pipe(
           Match.discriminators("type")({
             "text-start": () =>
@@ -1097,7 +1100,7 @@ const runAccepted = Effect.fnUntraced(function* <R>(
             "tool-params-end": ({ id }) => emitted({ type: "TOOL_CALL_END", toolCallId: id }),
             // A call the provider ran is part of the message only.
             "tool-call": (call) =>
-              call.providerExecuted === true ? Effect.succeed(kept) : called(kept, call),
+              call.providerExecuted ? Effect.succeed(kept) : called(kept, call),
           }),
           Match.orElse(() => Effect.succeed(kept)),
         );
@@ -1167,7 +1170,7 @@ const runAccepted = Effect.fnUntraced(function* <R>(
                 Effect.forEach(
                   hooks.flatMap((hook) => hook.usage ?? []),
                   (hook) => hook(scope, part.usage, spec.source),
-                  { discard: true },
+                  { discard: true, concurrency: 1 },
                 ),
               ),
             ),
@@ -1233,6 +1236,7 @@ const runAccepted = Effect.fnUntraced(function* <R>(
         Effect.forEach(
           hooks.flatMap((hook) => hook.finishes ?? []),
           (hook) => hook(scope, step.conversation),
+          { concurrency: 1 },
         ).pipe(
           Effect.map((answers) => answers.includes(true)),
           Effect.flatMap((finish) =>
@@ -1241,7 +1245,7 @@ const runAccepted = Effect.fnUntraced(function* <R>(
               : Effect.forEach(
                   hooks.flatMap((hook) => hook.continues ?? []),
                   (hook) => hook(scope, step.conversation),
-                  { discard: true },
+                  { discard: true, concurrency: 1 },
                 ).pipe(Effect.andThen(modelStep(step.conversation)), Effect.flatMap(after)),
           ),
         ),
@@ -1316,10 +1320,10 @@ const runAccepted = Effect.fnUntraced(function* <R>(
                   RunFailed.make({ message: serverRestartedMessage, code: serverRestartedCode }),
                 ),
         )
-      : failedWith(
-          Option.getOrElse(Cause.findErrorOption(cause), () =>
-            RunFailed.make({ message: "The run stopped unexpectedly." }),
-          ),
+      : cause.pipe(
+          Cause.findErrorOption,
+          Option.getOrElse(() => RunFailed.make({ message: "The run stopped unexpectedly." })),
+          failedWith,
         );
 
   const running = Effect.gen(function* () {
@@ -1340,7 +1344,7 @@ const runAccepted = Effect.fnUntraced(function* <R>(
     yield* Effect.forEach(
       hooks.flatMap((hook) => hook.started ?? []),
       (hook) => hook(scope, resumed),
-      { discard: true },
+      { discard: true, concurrency: 1 },
     ).pipe(Effect.withSpan("RunLoop.started"));
     const first = Arr.isReadonlyArrayNonEmpty(resumed)
       ? yield* resumeStep(input.conversation)

@@ -1,3 +1,4 @@
+import * as Num from "effect/Number";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import {
   auth,
@@ -443,7 +444,7 @@ export const openMcpCredentials = Effect.fnUntraced(function* (options: {
   const saveTokens = (tokens: StoredOAuthTokens) =>
     Effect.flatMap(decodeTokens(tokens), (decoded) =>
       update((login) => ({ ...login, tokens: decoded, challenge: undefined })),
-    ).pipe(Effect.andThen(Ref.update(saved, (count) => count + 1)));
+    ).pipe(Effect.andThen(Ref.update(saved, Num.increment)));
 
   const importDpopKey = (key: StoredDpopKey) =>
     nativePromise(() =>
@@ -531,7 +532,7 @@ export const openMcpCredentials = Effect.fnUntraced(function* (options: {
         Ref.set(verifier, Option.none()),
         SynchronizedRef.set(dpop, Option.none()),
       ],
-      { discard: true },
+      { discard: true, concurrency: 1 },
     ),
     client: update((login) => ({ ...login, client: undefined })),
     tokens: update((login) => ({ ...login, tokens: undefined })),

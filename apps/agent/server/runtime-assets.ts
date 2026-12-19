@@ -50,7 +50,7 @@ const unpack = Effect.fn("runtime.unpack")(function* (storageRoot: string) {
         yield* fs.makeDirectory(dirname(target), { recursive: true, mode: 0o700 });
         yield* fs.writeFile(target, new Uint8Array(getRawAsset(`${runtimeFilePrefix}${file}`)));
       }),
-      { discard: true },
+      { discard: true, concurrency: 1 },
     );
     yield* fs.writeFileString(join(staging, completeMarker), "");
     yield* fs.remove(root, { recursive: true, force: true });
@@ -67,7 +67,7 @@ const unpack = Effect.fn("runtime.unpack")(function* (storageRoot: string) {
   yield* Effect.forEach(
     stale,
     (entry) => fs.remove(join(runtimeFolder, entry), { recursive: true, force: true }),
-    { discard: true },
+    { discard: true, concurrency: 1 },
   );
   return root;
 });

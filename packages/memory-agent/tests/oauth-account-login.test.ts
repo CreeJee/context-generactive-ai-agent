@@ -128,7 +128,7 @@ describe("multi-account OAuth login manager", () => {
         const exchanging = yield* Deferred.make<void>();
         const runNative = Effect.runPromiseWith(yield* Effect.context());
         const writes = MutableRef.make(0);
-        const tokenFetch = vi.fn(() =>
+        const tokenFetch = vi.fn<typeof fetch>(() =>
           runNative(
             Effect.gen(function* () {
               yield* Deferred.succeed(exchanging, undefined);
@@ -185,13 +185,13 @@ describe("multi-account OAuth login manager", () => {
           ],
           Effect.fnUntraced(function* ([code, state]) {
             const duplicate = new URL(callback);
-            duplicate.searchParams.set("code", code!);
-            duplicate.searchParams.set("state", state!);
+            duplicate.searchParams.set("code", code);
+            duplicate.searchParams.set("state", state);
             const rejected = yield* (yield* testHttpClient()).get(duplicate.toString());
             expect(rejected.status).toBe(410);
             yield* rejected.text;
           }),
-          { discard: true },
+          { discard: true, concurrency: 1 },
         );
         expect(tokenFetch).toHaveBeenCalledTimes(1);
         expect(MutableRef.get(writes)).toBe(0);
@@ -240,11 +240,11 @@ describe("multi-account OAuth login manager", () => {
               1000,
             );
           }),
-          { discard: true },
+          { discard: true, concurrency: 1 },
         );
         expect(
-          (yield* manager.profiles(provider)).profiles.map((profile) => profile.label).sort(),
-        ).toEqual([legacyLabels[provider], "계정 1", "계정 2"].sort());
+          (yield* manager.profiles(provider)).profiles.map((profile) => profile.label).toSorted(),
+        ).toEqual([legacyLabels[provider], "계정 1", "계정 2"].toSorted());
         expect(
           (yield* manager.profiles(provider)).profiles.filter((p) => p.selected).map((p) => p.id),
         ).toEqual([`legacy-${provider}`]);
@@ -305,7 +305,7 @@ const listenerLogins = Effect.fn("oauthLoginTest.listenerLogins")(function* (
   return { manager, slots };
 });
 const issuedTokens = () =>
-  vi.fn(() =>
+  vi.fn<typeof fetch>(() =>
     Promise.resolve(
       Response.json({
         access_token: "access-secret",
@@ -408,6 +408,7 @@ describe("finishing a login with a pasted callback URL", () => {
           pasted({ code: "pasted-code-secret", state: "another-login-state" }),
         ],
         (callbackUrl) => refusalOf(manager.receiveCallback("openai", callbackUrl)),
+        { concurrency: 1 },
       );
       expect(refusals.map((reason) => reason._tag)).toEqual([
         "InvalidUrl",
@@ -453,7 +454,7 @@ describe("finishing a login with a pasted callback URL", () => {
 
   it.live("ends the login as failed when the provider refuses the pasted code", () =>
     Effect.gen(function* () {
-      const tokenFetch = vi.fn(() =>
+      const tokenFetch = vi.fn<typeof fetch>(() =>
         Promise.resolve(Response.json({ error: "invalid_grant" }, { status: 400 })),
       );
       const { manager, slots } = yield* listenerLogins(tokenFetch);

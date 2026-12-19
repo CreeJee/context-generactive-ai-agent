@@ -75,13 +75,14 @@ export class SecretStore extends Context.Service<SecretStore, SecretStoreApi>()(
   static readonly keychain = Layer.effect(SecretStore, keychain);
 
   /** Kept in memory only, for tests. */
-  static readonly memory = Layer.effect(
-    SecretStore,
-    Effect.map(Ref.make(HashMap.empty<SecretName, string>()), (values): SecretStoreApi => ({
+  static readonly memory = HashMap.empty<SecretName, string>().pipe(
+    Ref.make,
+    Effect.map((values): SecretStoreApi => ({
       get: (name) =>
         Effect.map(Ref.get(values), (stored) => Option.getOrNull(HashMap.get(stored, name))),
       set: (name, value) => Ref.update(values, HashMap.set(name, value)),
       remove: (name) => Ref.update(values, HashMap.remove(name)),
     })),
+    Layer.effect(SecretStore),
   );
 }

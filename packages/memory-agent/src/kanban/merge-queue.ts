@@ -588,7 +588,7 @@ const make = Effect.gen(function* () {
             Option.exists((found) => found.targetBranch === target && !mergeSettled(found.merge)),
           ),
         ),
-      { discard: true },
+      { discard: true, concurrency: 1 },
     );
     yield* scheduler.pokeProject(goal.projectId);
   });
@@ -809,7 +809,7 @@ const make = Effect.gen(function* () {
                   }),
                 }));
               }),
-              { discard: true },
+              { discard: true, concurrency: 1 },
             );
           }),
         ),
@@ -926,8 +926,10 @@ const make = Effect.gen(function* () {
     }).filter((standing) => OutcomeStatus.guards.AwaitingCheck(standing.status));
     if (awaiting.length === 0) return false;
     const head = goal.mode === "worktree" ? yield* worktrees.goalHead(goalRef(goal)) : null;
-    const judged = yield* Effect.forEach(awaiting, (standing) =>
-      judgeOutcome(goal, artifact, steps, standing, head),
+    const judged = yield* Effect.forEach(
+      awaiting,
+      (standing) => judgeOutcome(goal, artifact, steps, standing, head),
+      { concurrency: 1 },
     );
     return judged.some(Boolean);
   });
@@ -985,18 +987,17 @@ const make = Effect.gen(function* () {
         schedules.setMerge(schedule.goalInstanceId, merge.PullRequestUncertain.make({})),
         Effect.succeed(Predicate.isTagged(schedule.merge, "PullRequestPending")),
       ),
-    { discard: true },
+    { discard: true, concurrency: 1 },
   );
 
   return {
     /** Starts or continues the merge of a Goal whose cards are done and outcomes all met. */
     offer: Effect.fn("GoalMerges.offer")(function* (goal: KanbanGoal) {
       const schedule = yield* schedules.get(goal.goalInstanceId);
-      yield* Effect.transposeOption(
-        Option.map(
-          Option.filter(schedule, (found) => !mergeSettled(found.merge)),
-          (found) => runFor(goal, "merge", mergeGoal(goal), found.targetBranch),
-        ),
+      yield* schedule.pipe(
+        Option.filter((found) => !mergeSettled(found.merge)),
+        Option.map((found) => runFor(goal, "merge", mergeGoal(goal), found.targetBranch)),
+        Effect.transposeOption,
       );
     }),
 
@@ -1103,11 +1104,10 @@ const make = Effect.gen(function* () {
     /** Takes in a target another Goal merged into, when the Goal was told about one. */
     takeUpstream: Effect.fn("GoalMerges.takeUpstream")(function* (goal: KanbanGoal) {
       const schedule = yield* schedules.get(goal.goalInstanceId);
-      yield* Effect.transposeOption(
-        Option.map(
-          Option.filter(schedule, (found) => found.upstreamPending),
-          (found) => runFor(goal, "upstream", takeUpstream(goal), found.targetBranch),
-        ),
+      yield* schedule.pipe(
+        Option.filter((found) => found.upstreamPending),
+        Option.map((found) => runFor(goal, "upstream", takeUpstream(goal), found.targetBranch)),
+        Effect.transposeOption,
       );
     }),
   };

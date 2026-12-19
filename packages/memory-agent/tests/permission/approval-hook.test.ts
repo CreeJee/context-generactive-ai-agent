@@ -1,3 +1,4 @@
+import * as Num from "effect/Number";
 import { Effect, HashSet, Ref, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { expect } from "vite-plus/test";
@@ -49,11 +50,7 @@ const countedTool = Effect.fnUntraced(function* (name: string) {
     name,
     description: "permission approval hook fixture",
     parameters: Schema.Struct({}),
-    handler: () =>
-      Effect.as(
-        Ref.update(runs, (count) => count + 1),
-        "executed",
-      ),
+    handler: () => Effect.as(Ref.update(runs, Num.increment), "executed"),
   });
   return { tool, runs: Ref.get(runs) };
 });

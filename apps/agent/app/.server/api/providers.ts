@@ -131,11 +131,14 @@ export const AccountsApiHandlers = HttpApiBuilder.group(
         const { patch, changed } = clearRoleAccountPins(yield* config.read, provider, accountId);
         if (changed.length === 0) return;
         yield* config.update(patch);
-        yield* Effect.all([
-          events.publishGlobal("kanban"),
-          events.publishGlobal("skillRouter"),
-          events.publishGlobal("improvementModel"),
-        ]);
+        yield* Effect.all(
+          [
+            events.publishGlobal("kanban"),
+            events.publishGlobal("skillRouter"),
+            events.publishGlobal("improvementModel"),
+          ],
+          { concurrency: 1 },
+        );
       }).pipe(
         Effect.catchTag("GlobalConfigFailed", () =>
           Effect.fail({ error: "account_store_unavailable" } as const),
@@ -171,7 +174,7 @@ export const AccountsApiHandlers = HttpApiBuilder.group(
               Effect.andThen(logins.profiles(provider)),
             ),
           rename: ({ provider, accountId, label }) =>
-            Effect.all([checkLabel(label), checkAccountId(accountId)]).pipe(
+            Effect.all([checkLabel(label), checkAccountId(accountId)], { concurrency: 1 }).pipe(
               Effect.andThen(profiles.rename(provider, accountId, label)),
               Effect.andThen(logins.profiles(provider)),
             ),

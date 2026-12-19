@@ -81,6 +81,7 @@ const interruptedAttempt = Effect.fnUntraced(function* (
   yield* toolCall(trace, handle, "tool-complete", true);
   yield* Effect.forEach(uncertain, (toolCallId) => toolCall(trace, handle, toolCallId, false), {
     discard: true,
+    concurrency: 1,
   });
   yield* trace.transitionAttempt(
     handle,

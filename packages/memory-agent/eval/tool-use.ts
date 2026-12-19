@@ -393,76 +393,87 @@ const evaluate = Effect.fn("eval.toolUse")(function* () {
       const attempts = chosen.flatMap((each) =>
         Arr.makeBy(repeat, (attempt) => ({ each, attempt })),
       );
-      const results = yield* Effect.forEach(attempts, ({ each, attempt }) =>
-        Effect.gen(function* () {
-          const root = join(base, `${each.name}-${attempt}`);
-          yield* fs.makeDirectory(root);
-          yield* Effect.forEach(Object.entries(each.files), ([relative, text]) =>
-            Effect.andThen(
-              fs.makeDirectory(dirname(join(root, relative)), { recursive: true }),
-              fs.writeFileString(join(root, relative), text),
-            ),
-          );
-          yield* Effect.forEach(Object.entries(each.links ?? {}), ([relative, target]) =>
-            Effect.andThen(
-              fs.makeDirectory(dirname(join(root, relative)), { recursive: true }),
-              fs.symlink(target, join(root, relative)),
-            ),
-          );
-          const added = yield* projects.add(root);
-          const project = yield* projects.setPermissionMode(added.id, "full");
-          const mcp = yield* McpServers;
-          yield* Effect.when(
-            Effect.forEach(["tracker", "code-index"], (name) =>
-              mcp.setTrusted(project, "global", name, true),
-            ),
-            Effect.succeed(each.mcp === true),
-          );
-          const session = yield* (yield* Sessions).create(project.id);
-          const started = DateTime.toEpochMillis(yield* DateTime.now);
-          const finished = yield* chat
-            .run({
-              params: { session: session.id },
-              payload: {
-                runId: yield* crypto.uuidV4(),
-                messages: [{ id: yield* crypto.uuidV4(), role: "user", content: each.prompt }],
-              },
-            })
-            .pipe(
-              Effect.flatMap(Stream.runDrain),
-              Effect.andThen(settled(session.id)),
-              Effect.timeoutOption("5 minutes"),
+      const results = yield* Effect.forEach(
+        attempts,
+        ({ each, attempt }) =>
+          Effect.gen(function* () {
+            const root = join(base, `${each.name}-${attempt}`);
+            yield* fs.makeDirectory(root);
+            yield* Effect.forEach(
+              Object.entries(each.files),
+              ([relative, text]) =>
+                Effect.andThen(
+                  fs.makeDirectory(dirname(join(root, relative)), { recursive: true }),
+                  fs.writeFileString(join(root, relative), text),
+                ),
+              { concurrency: 1 },
             );
-          const messages = yield* runStore.thread(session.id);
-          const outcome: Outcome = {
-            calls: callsOf(messages),
-            answer: messages
-              .filter((message) => message.role === "assistant")
-              .map(messageText)
-              .join("\n"),
-            file: (relative) =>
-              fs
-                .readFileString(join(root, relative))
-                .pipe(Effect.option, Effect.provideContext(platform)),
-          };
-          const misses = [
-            ...(Option.isNone(finished) ? ["timed out after 5 minutes"] : []),
-            ...(yield* each.misses(outcome)),
-          ];
-          return {
-            case: each.name,
-            attempt,
-            passed: misses.length === 0,
-            misses,
-            calls: outcome.calls.map((call) =>
-              Option.match(call.failure, {
-                onNone: () => call.name,
-                onSome: (code) => `${call.name} (${code})`,
-              }),
-            ),
-            seconds: Math.round((DateTime.toEpochMillis(yield* DateTime.now) - started) / 1000),
-          };
-        }),
+            yield* Effect.forEach(
+              Object.entries(each.links ?? {}),
+              ([relative, target]) =>
+                Effect.andThen(
+                  fs.makeDirectory(dirname(join(root, relative)), { recursive: true }),
+                  fs.symlink(target, join(root, relative)),
+                ),
+              { concurrency: 1 },
+            );
+            const added = yield* projects.add(root);
+            const project = yield* projects.setPermissionMode(added.id, "full");
+            const mcp = yield* McpServers;
+            yield* Effect.when(
+              Effect.forEach(
+                ["tracker", "code-index"],
+                (name) => mcp.setTrusted(project, "global", name, true),
+                { concurrency: 1 },
+              ),
+              Effect.succeed(each.mcp === true),
+            );
+            const session = yield* (yield* Sessions).create(project.id);
+            const started = DateTime.toEpochMillis(yield* DateTime.now);
+            const finished = yield* chat
+              .run({
+                params: { session: session.id },
+                payload: {
+                  runId: yield* crypto.uuidV4(),
+                  messages: [{ id: yield* crypto.uuidV4(), role: "user", content: each.prompt }],
+                },
+              })
+              .pipe(
+                Effect.flatMap(Stream.runDrain),
+                Effect.andThen(settled(session.id)),
+                Effect.timeoutOption("5 minutes"),
+              );
+            const messages = yield* runStore.thread(session.id);
+            const outcome: Outcome = {
+              calls: callsOf(messages),
+              answer: messages
+                .filter((message) => message.role === "assistant")
+                .map(messageText)
+                .join("\n"),
+              file: (relative) =>
+                fs
+                  .readFileString(join(root, relative))
+                  .pipe(Effect.option, Effect.provideContext(platform)),
+            };
+            const misses = [
+              ...(Option.isNone(finished) ? ["timed out after 5 minutes"] : []),
+              ...(yield* each.misses(outcome)),
+            ];
+            return {
+              case: each.name,
+              attempt,
+              passed: misses.length === 0,
+              misses,
+              calls: outcome.calls.map((call) =>
+                Option.match(call.failure, {
+                  onNone: () => call.name,
+                  onSome: (code) => `${call.name} (${code})`,
+                }),
+              ),
+              seconds: Math.round((DateTime.toEpochMillis(yield* DateTime.now) - started) / 1000),
+            };
+          }),
+        { concurrency: 1 },
       );
       return {
         selection,

@@ -80,10 +80,12 @@ export const steerCuttableModel = Effect.fnUntraced(function* (model: LanguageMo
           // Tracked once received, so a cut closes exactly what the run has.
           Stream.tap((part) => SynchronizedRef.update(opened, (was) => openedBy(was, part))),
           Stream.concat(
-            Stream.unwrap(
-              Effect.zipWith(Deferred.isDone(cut), SynchronizedRef.get(opened), (wasCut, was) =>
+            cut.pipe(
+              Deferred.isDone,
+              Effect.zipWith(SynchronizedRef.get(opened), (wasCut, was) =>
                 wasCut && !was.finished ? Stream.fromIterable(closing(was)) : Stream.empty,
               ),
+              Stream.unwrap,
             ),
           ),
           Stream.onStart(Ref.set(current, Option.some(opened))),

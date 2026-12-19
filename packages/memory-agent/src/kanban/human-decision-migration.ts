@@ -33,19 +33,22 @@ export const migrateHumanDecisionRows = Effect.fn("HumanDecisions.migrateRows")(
     execute: () => sql`SELECT execution_id, payload_json FROM owner_workflow_executions
       WHERE workflow_name = ${humanDecisionWorkflow} ORDER BY execution_id`,
   });
-  const moved = yield* Effect.forEach(yield* executions(), (row) =>
-    Result.match(decodeLegacy(row.payload_json), {
-      onFailure: () => Effect.succeed(false),
-      onSuccess: ({ kind, createdAt, ...payload }) =>
-        Effect.gen(function* () {
-          yield* sql`INSERT INTO human_decision_facts (execution_id, seq, kind_json, observed_at)
+  const moved = yield* Effect.forEach(
+    yield* executions(),
+    (row) =>
+      Result.match(decodeLegacy(row.payload_json), {
+        onFailure: () => Effect.succeed(false),
+        onSuccess: ({ kind, createdAt, ...payload }) =>
+          Effect.gen(function* () {
+            yield* sql`INSERT INTO human_decision_facts (execution_id, seq, kind_json, observed_at)
             VALUES (${row.execution_id}, 1, ${yield* encodeKind(kind)}, ${createdAt})`;
-          yield* sql`UPDATE owner_workflow_executions
+            yield* sql`UPDATE owner_workflow_executions
             SET payload_json = ${yield* encodePayload(payload)}, created_at = coalesce(created_at, ${createdAt})
             WHERE execution_id = ${row.execution_id}`;
-          return true;
-        }),
-    }),
+            return true;
+          }),
+      }),
+    { concurrency: 1 },
   );
   const skipped = Arr.countBy(moved, (done) => !done);
   yield* Effect.when(

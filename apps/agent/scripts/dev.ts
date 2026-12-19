@@ -333,12 +333,12 @@ const runWithBackend = Effect.fn("dev.runWithBackend")(function* (includeWeb: bo
     (signal) => () =>
       void developmentRuntime.runPromise(MutableRef.get(stopping) ? forceStop : shutdown(signal)),
   );
-  signals.forEach((signal, index) => process.on(signal, handlers[index]!));
+  signals.forEach((signal, index) => process.on(signal, handlers[index]));
   yield* Effect.addFinalizer(() =>
     shutdown("SIGTERM").pipe(
       Effect.ensuring(
         Effect.sync(() =>
-          signals.forEach((signal, index) => process.removeListener(signal, handlers[index]!)),
+          signals.forEach((signal, index) => process.removeListener(signal, handlers[index])),
         ),
       ),
     ),

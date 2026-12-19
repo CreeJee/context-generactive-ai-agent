@@ -30,6 +30,7 @@ export class WorkflowStartup extends Context.Service<
       );
       yield* Effect.forEach(Arr.dedupe([...repaired, ...halted]), execution.stopReconciled, {
         discard: true,
+        concurrency: 1,
       });
       const settled = yield* workflows.settleAbandonedNewGoalRequests;
       yield* Effect.annotateCurrentSpan({

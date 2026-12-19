@@ -110,7 +110,7 @@ describe("orchestrator notifications table", () => {
           )
           .run(sender, sender);
       // A message the user sent stays in queued_messages.
-      expect(() => insert("user")).toThrow();
+      expect(() => insert("user")).toThrow(/CHECK constraint failed.*sender/);
       insert("task");
       insert("board");
       expect(db.prepare("SELECT sender FROM orchestrator_notifications ORDER BY id").all()).toEqual(

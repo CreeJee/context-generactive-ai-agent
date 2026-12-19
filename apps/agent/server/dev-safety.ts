@@ -45,6 +45,7 @@ const fingerprintFiles = Effect.fn("dev.fingerprintFiles")(function* (
           if (Option.isSome(yield* fs.readLink(child).pipe(Effect.option))) return [];
           return yield* fingerprintFiles(child);
         }),
+        { concurrency: 1 },
       );
       return results.flat();
     }
@@ -57,20 +58,22 @@ const fingerprint = Effect.fn("dev.fingerprint")(function* (appRoot: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const crypto = yield* Digest.Digest;
-  const files = (yield* Effect.forEach(
-    developmentBackendWatchPaths(appRoot),
-    fingerprintFiles,
-  )).flat();
+  const files = (yield* Effect.forEach(developmentBackendWatchPaths(appRoot), fingerprintFiles, {
+    concurrency: 1,
+  })).flat();
   files.sort();
   const encoder = new TextEncoder();
   const delimiter = encoder.encode("\\0");
-  const chunks = (yield* Effect.forEach(files, (file) =>
-    Effect.map(fs.readFile(file), (content) => [
-      encoder.encode(path.relative(appRoot, file)),
-      delimiter,
-      content,
-      delimiter,
-    ]),
+  const chunks = (yield* Effect.forEach(
+    files,
+    (file) =>
+      Effect.map(fs.readFile(file), (content) => [
+        encoder.encode(path.relative(appRoot, file)),
+        delimiter,
+        content,
+        delimiter,
+      ]),
+    { concurrency: 1 },
   )).flat();
   // Each chunk starts where the ones before it end; the last offset is the whole size.
   const offsets = Arr.scan(chunks, 0, (offset, chunk) => offset + chunk.byteLength);

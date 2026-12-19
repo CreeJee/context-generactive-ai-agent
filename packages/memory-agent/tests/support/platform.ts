@@ -27,11 +27,10 @@ export const withOAuthTestPlatform = Effect.fn("withOAuthTestPlatform")(function
 /** Web Crypto as the Effect crypto services, for constructors that synchronous fixtures call. */
 export const webCrypto = {
   random: SecureRandom.make((size) => globalThis.crypto.getRandomValues(new Uint8Array(size))),
-  digest: Effect.runSync(
-    Effect.scoped(
-      Effect.map(Layer.build(Digest.layerWebCrypto), (services) =>
-        Context.get(services, Digest.Digest),
-      ),
-    ),
+  digest: Digest.layerWebCrypto.pipe(
+    Layer.build,
+    Effect.map((services) => Context.get(services, Digest.Digest)),
+    Effect.scoped,
+    Effect.runSync,
   ),
 };

@@ -122,6 +122,7 @@ const render = Effect.fn("command.render")(function* (ui: React.ReactElement) {
 const unmountAll = Effect.fn("command.unmountAll")(function* () {
   yield* Effect.forEach(mounts.splice(0), (root) => acting(() => root.unmount()), {
     discard: true,
+    concurrency: 1,
   });
 });
 
@@ -206,7 +207,7 @@ describe("Command on @ui-sdk/react/command (jsdom)", () => {
 
         // A click on an item runs its own onSelect too, regardless of the highlight.
         yield* acting(() => {
-          alpha!.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+          alpha.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
         });
         expect(onSelectAlpha).toHaveBeenCalledTimes(1);
       }),

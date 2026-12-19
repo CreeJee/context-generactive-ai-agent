@@ -36,7 +36,7 @@ const withDatabase = <A>(file: string, use: (db: RawDatabase) => A) =>
           return sqlite;
         }),
       );
-      return use({ sqlite: opened[0]! });
+      return use({ sqlite: opened[0] });
     }),
   );
 
@@ -409,7 +409,7 @@ describe("Database", () => {
           "INSERT INTO edges VALUES (?, ?, 'calls', 'structure', 1, ?)",
         );
         edge.run("n1", "n2", now);
-        expect(() => edge.run("n1", "missing", now)).toThrow();
+        expect(() => edge.run("n1", "missing", now)).toThrow(/FOREIGN KEY constraint failed/);
       });
     }).pipe(withTestPlatform),
   );

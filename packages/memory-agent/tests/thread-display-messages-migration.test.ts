@@ -51,7 +51,9 @@ it.effect("ready pages move with their ids, and the projection's tables go", () 
       "INSERT INTO chat_threads (thread_id, updated_at) VALUES (?, 1)",
     );
     const writeMessage = db.prepare("INSERT INTO chat_thread_messages VALUES (?, ?, ?)");
-    const texts = yield* Effect.forEach(messages, (message) => encodeMessage(message));
+    const texts = yield* Effect.forEach(messages, (message) => encodeMessage(message), {
+      concurrency: 1,
+    });
     for (const threadId of ["ready", "stale", "short", "never"]) {
       writeThread.run(threadId);
       texts.forEach((text, seq) => writeMessage.run(threadId, seq, text));
@@ -63,12 +65,18 @@ it.effect("ready pages move with their ids, and the projection's tables go", () 
           .prepare("INSERT INTO chat_history_groups VALUES (?, ?, ?, ?)")
           .run(threadId, ordinal, uiId, text),
       );
-    yield* Effect.forEach(["ready", "stale"], (threadId) =>
-      Effect.all([
-        group(threadId, 0, `stored:${threadId}:0`, 0, 1),
-        group(threadId, 1, "a", 1, 3),
-        group(threadId, 2, "u", 3, 4),
-      ]),
+    yield* Effect.forEach(
+      ["ready", "stale"],
+      (threadId) =>
+        Effect.all(
+          [
+            group(threadId, 0, `stored:${threadId}:0`, 0, 1),
+            group(threadId, 1, "a", 1, 3),
+            group(threadId, 2, "u", 3, 4),
+          ],
+          { concurrency: 1 },
+        ),
+      { concurrency: 1 },
     );
     // Groups that miss the last message do not move.
     yield* group("short", 0, "stored:short:0", 0, 1);

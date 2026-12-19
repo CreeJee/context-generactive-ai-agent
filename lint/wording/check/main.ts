@@ -50,8 +50,10 @@ const messagesOf = Effect.fnUntraced(function* (file: string) {
 const findingsOf = Effect.fnUntraced(function* (files: ReadonlyArray<string>) {
   const path = yield* Path.Path;
   const messages = Arr.flatten(
-    yield* Effect.forEach(files, (file) =>
-      messagesOf(path.relative(path.resolve("."), path.resolve(file))),
+    yield* Effect.forEach(
+      files,
+      (file) => messagesOf(path.relative(path.resolve("."), path.resolve(file))),
+      { concurrency: 1 },
     ),
   );
   if (Arr.isReadonlyArrayEmpty(messages)) return Arr.empty<Finding>();
@@ -79,6 +81,7 @@ const check = Command.make(
     const findings = yield* findingsOf(files);
     yield* Effect.forEach(findings, (finding) => Console.error(formatFinding(finding)), {
       discard: true,
+      concurrency: 1,
     });
     if (Arr.isReadonlyArrayNonEmpty(findings)) {
       return yield* WordingViolations.make({ count: findings.length });

@@ -161,7 +161,7 @@ describe("project improvement discovery", () => {
           items.map(({ source, count, evidence }) => ({
             source,
             count,
-            evidence: [...evidence].sort(),
+            evidence: [...evidence].toSorted(),
           })),
         ).toEqual([
           { source: "tool_failure", count: 3, evidence: ["f1", "f2", "f3"] },

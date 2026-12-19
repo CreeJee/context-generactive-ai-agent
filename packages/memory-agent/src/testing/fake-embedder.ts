@@ -24,7 +24,7 @@ export const fakeVector = (text: string): Float32Array => {
   Array.from({ length: Math.max(chars.length - 2, 0) }, (_, i) =>
     digestBytes(chars.slice(i, i + 3).join("")),
   ).forEach(([bucket, sign]) => {
-    vector[bucket % dimensions]! += sign % 2 === 0 ? 1 : -1;
+    vector[bucket % dimensions] += sign % 2 === 0 ? 1 : -1;
   });
   return normalize(vector);
 };

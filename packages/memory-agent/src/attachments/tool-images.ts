@@ -44,5 +44,5 @@ export const keptImages =
   (attachments: Pick<AttachmentsApi, "save">) =>
   <A>(result: A): Effect.Effect<A | ReadonlyArray<Part>> =>
     isContentParts(result) && result.some((part) => part.type === "image")
-      ? Effect.forEach(result, (part) => storedPart(attachments, part))
+      ? Effect.forEach(result, (part) => storedPart(attachments, part), { concurrency: 1 })
       : Effect.succeed(result);

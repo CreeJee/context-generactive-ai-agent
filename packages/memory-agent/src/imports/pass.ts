@@ -161,7 +161,10 @@ const make = (home: string) =>
           Effect.map(hideText(item.text), (text) => TranscriptItem.tool_result({ ...item, text })),
         tool_call: (item) =>
           Effect.map(
-            Effect.all([hideText(item.text), Effect.forEach(item.refs, hideText)]),
+            Effect.all(
+              [hideText(item.text), Effect.forEach(item.refs, hideText, { concurrency: 1 })],
+              { concurrency: 1 },
+            ),
             ([text, refs]) => TranscriptItem.tool_call({ ...item, text, refs }),
           ),
       });
@@ -240,7 +243,7 @@ const make = (home: string) =>
         const owner = EffectArray.head(
           registered
             .filter((project) => isWithin(project.root, canonical))
-            .sort((a, b) => b.root.length - a.root.length),
+            .toSorted((a, b) => b.root.length - a.root.length),
         );
         return yield* Option.match(owner, {
           onSome: (project) => Effect.succeed({ project, rejected: null }),
@@ -293,32 +296,33 @@ const make = (home: string) =>
     const foldWorktreeProjects = (placement: Placement) =>
       Effect.gen(function* () {
         const registered = yield* projects.listAll;
-        yield* Effect.forEach(registered, (project) =>
-          Effect.gen(function* () {
-            const resolved = (yield* placement.resolve(project.root, null)).path;
-            const owned = (yield* stored("Fold", ownedRows(project.id))).count;
-            if (resolved === project.root || owned > 0) return;
-            const { project: owner } = yield* projectOf(resolved);
-            if (!isTruthy(owner) || owner.id === project.id) return;
-            yield* stored(
-              "Fold",
-              Effect.gen(function* () {
-                // The folded project's folder was the worktree its conversations ran in.
-                yield* sql`UPDATE sessions SET worktree_path = coalesce(worktree_path, ${project.root})
+        yield* Effect.forEach(
+          registered,
+          (project) =>
+            Effect.gen(function* () {
+              const resolved = (yield* placement.resolve(project.root, null)).path;
+              const owned = (yield* stored("Fold", ownedRows(project.id))).count;
+              if (resolved === project.root || owned > 0) return;
+              const { project: owner } = yield* projectOf(resolved);
+              if (!isTruthy(owner) || owner.id === project.id) return;
+              yield* stored(
+                "Fold",
+                Effect.gen(function* () {
+                  yield* sql`UPDATE sessions SET worktree_path = coalesce(worktree_path, ${project.root})
                   WHERE project_id = ${project.id}`;
-                yield* sql`UPDATE sessions SET project_id = ${owner.id} WHERE project_id = ${project.id}`;
-                // Nodes are immutable evidence; a move permit lets only their project change.
-                yield* sql`INSERT INTO node_project_moves (from_project, to_project)
+                  yield* sql`UPDATE sessions SET project_id = ${owner.id} WHERE project_id = ${project.id}`;
+                  yield* sql`INSERT INTO node_project_moves (from_project, to_project)
                   VALUES (${project.id}, ${owner.id})`;
-                yield* sql`UPDATE nodes SET project_id = ${owner.id} WHERE project_id = ${project.id}`;
-                yield* sql`DELETE FROM node_project_moves WHERE from_project = ${project.id}`;
-              }).pipe(sql.withTransaction),
-            );
-            yield* Effect.when(
-              projects.setHidden(project.id, true),
-              Effect.succeed(project.hiddenAt === null),
-            );
-          }),
+                  yield* sql`UPDATE nodes SET project_id = ${owner.id} WHERE project_id = ${project.id}`;
+                  yield* sql`DELETE FROM node_project_moves WHERE from_project = ${project.id}`;
+                }).pipe(sql.withTransaction),
+              );
+              yield* Effect.when(
+                projects.setHidden(project.id, true),
+                Effect.succeed(project.hiddenAt === null),
+              );
+            }),
+          { concurrency: 1 },
         );
       });
 
@@ -395,7 +399,7 @@ const make = (home: string) =>
           lines.push(...read(line));
         }).pipe(Effect.provideContext(filesystemContext));
         // Another agent's transcript holds whatever its shell printed; memory keeps none of it.
-        const items = yield* Effect.forEach(lines, hideSecrets);
+        const items = yield* Effect.forEach(lines, hideSecrets, { concurrency: 1 });
 
         const start = items.find(TranscriptItem.$is("session"));
         const { sessionId, skipped } = yield* sessionFor(transcript, start, placement);
@@ -522,11 +526,14 @@ const make = (home: string) =>
           const placement = yield* checkouts.forRoots(
             yield* stored(
               "WorktreeParents",
-              Effect.forEach(registered, (project) =>
-                Effect.map(knownParents(project.id), (rows) => ({
-                  root: project.root,
-                  worktreeParents: rows.map((row) => row.parent),
-                })),
+              Effect.forEach(
+                registered,
+                (project) =>
+                  Effect.map(knownParents(project.id), (rows) => ({
+                    root: project.root,
+                    worktreeParents: rows.map((row) => row.parent),
+                  })),
+                { concurrency: 1 },
               ),
             ),
           );
@@ -566,7 +573,7 @@ const make = (home: string) =>
               kept,
               ({ projectId, parent }) => sql`INSERT INTO worktree_parents (project_id, parent)
                 VALUES (${projectId}, ${parent}) ON CONFLICT DO NOTHING`,
-              { discard: true },
+              { discard: true, concurrency: 1 },
             ).pipe(sql.withTransaction),
           );
           return { progress, counts: countsOf(found) };

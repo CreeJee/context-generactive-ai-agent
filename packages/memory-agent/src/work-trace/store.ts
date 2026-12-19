@@ -12,6 +12,7 @@ import {
   Effect,
   Layer,
   Match,
+  Number as Num,
   Option,
   PubSub,
   Schema,
@@ -577,7 +578,7 @@ const make = Effect.gen(function* () {
     return view;
   });
   const eventViews = (rows: ReadonlyArray<typeof StoredEventRow.Type>) =>
-    Effect.forEach(rows, eventView);
+    Effect.forEach(rows, eventView, { concurrency: 1 });
 
   const recordArtifact = (input: RecordArtifactInput) =>
     Effect.gen(function* () {
@@ -650,62 +651,62 @@ const make = Effect.gen(function* () {
     };
     const encodedFailure = yield* encodeFailure(failure);
     const failureDetail = yield* encodeFailureDetail(failure);
-    const continued = yield* Effect.forEach(attempts, (row) =>
-      Effect.gen(function* () {
-        const retryable = row.origin_session_id !== null && row.agent_id !== null;
-        const continues = retryable && !isBoardRun(row.parent_run_id);
-        yield* run(sql`UPDATE agent_run_attempts
+    const continued = yield* Effect.forEach(
+      attempts,
+      (row) =>
+        Effect.gen(function* () {
+          const retryable = row.origin_session_id !== null && row.agent_id !== null;
+          const continues = retryable && !isBoardRun(row.parent_run_id);
+          yield* run(sql`UPDATE agent_run_attempts
             SET status = 'interrupted', resume_reason = 'server_restarted', failure = ${encodedFailure},
                 heartbeat_state = 'idle', heartbeat_step = 'Stopped by a server restart',
                 finished_at = ${now}, updated_at = ${now}
             WHERE id = ${row.id}`);
-        // The board runs its work again as new tasks, so a task it started has ended here. Left
-        // resumable or blocked, it would hold the session's next Goal back with nothing to
-        // finish it: the user cannot retry a board task.
-        const { status, summary } = isBoardRun(row.parent_run_id)
-          ? {
-              status: "failed",
-              summary:
-                "Board execution was interrupted by a server restart; the board decides whether to run it again.",
-            }
-          : !retryable
+          const { status, summary } = isBoardRun(row.parent_run_id)
             ? {
-                status: "interrupted",
-                summary: "Execution was interrupted by a server restart.",
+                status: "failed",
+                summary:
+                  "Board execution was interrupted by a server restart; the board decides whether to run it again.",
               }
-            : { status: "resumable", summary: restartedSubagentSummary };
-        yield* run(sql`UPDATE work_tasks
+            : !retryable
+              ? {
+                  status: "interrupted",
+                  summary: "Execution was interrupted by a server restart.",
+                }
+              : { status: "resumable", summary: restartedSubagentSummary };
+          yield* run(sql`UPDATE work_tasks
             SET status = ${status}, active_attempt_id = NULL, updated_at = ${now}
             WHERE id = ${row.task_id}`);
-        const origin = Option.fromNullishOr(row.origin_session_id);
-        yield* Option.match(continues ? Option.none() : origin, {
-          onNone: () => Effect.void,
-          onSome: (sessionId) =>
-            taskStatus.putOnce({
-              id: restartNotificationId(row.id),
+          const origin = Option.fromNullishOr(row.origin_session_id);
+          yield* Option.match(continues ? Option.none() : origin, {
+            onNone: () => Effect.void,
+            onSome: (sessionId) =>
+              taskStatus.putOnce({
+                id: restartNotificationId(row.id),
+                sessionId,
+                delivery: row.delivery,
+                payload: {
+                  _tag: "TaskStatus",
+                  taskId: row.task_id,
+                  parentRunId: row.parent_run_id,
+                  kind: "interrupted",
+                  summary,
+                  detail: { attemptId: row.id, failure: failureDetail },
+                },
+              }),
+          });
+          return Option.map(
+            Option.filter(origin, () => continues),
+            (sessionId): RecoveredAttempt => ({
               sessionId,
-              delivery: row.delivery,
-              payload: {
-                _tag: "TaskStatus",
-                taskId: row.task_id,
-                parentRunId: row.parent_run_id,
-                kind: "interrupted",
-                summary,
-                detail: { attemptId: row.id, failure: failureDetail },
-              },
+              taskId: row.task_id,
+              attemptId: row.id,
+              chatRunId: row.chat_run_id,
+              failure,
             }),
-        });
-        return Option.map(
-          Option.filter(origin, () => continues),
-          (sessionId): RecoveredAttempt => ({
-            sessionId,
-            taskId: row.task_id,
-            attemptId: row.id,
-            chatRunId: row.chat_run_id,
-            failure,
-          }),
-        );
-      }),
+          );
+        }),
+      { concurrency: 1 },
     );
     return EffectArray.getSomes(continued);
   }).pipe(sql.withTransaction);
@@ -986,7 +987,7 @@ const make = Effect.gen(function* () {
   const artifactsForTask = (taskId: string) =>
     sql`SELECT * FROM work_artifacts WHERE task_id = ${taskId} ORDER BY created_at, id`.pipe(
       Effect.flatMap(decodeArtifactRows),
-      Effect.flatMap((rows) => Effect.forEach(rows, artifactView)),
+      Effect.flatMap((rows) => Effect.forEach(rows, artifactView, { concurrency: 1 })),
     );
 
   const taskView = Effect.fnUntraced(function* (row: typeof TaskViewRow.Type) {
@@ -1019,7 +1020,7 @@ const make = Effect.gen(function* () {
     return view;
   });
   const taskViews = (rows: ReadonlyArray<typeof TaskViewRow.Type>) =>
-    Effect.forEach(rows, taskView);
+    Effect.forEach(rows, taskView, { concurrency: 1 });
 
   /** The tasks `where` selects, with each one's latest attempt. */
   const tasksWhere = (where: Statement.Fragment) =>
@@ -1056,26 +1057,29 @@ const make = Effect.gen(function* () {
           started_at, finished_at, created_at, updated_at
         FROM agent_run_attempts a WHERE task_id = ${taskId} ORDER BY attempt_number`,
     );
-    return yield* Effect.forEach(rows, (row) =>
-      Effect.gen(function* () {
-        const view: TraceAttemptView = {
-          id: row.id,
-          invocationId: row.invocation_id,
-          attemptNumber: row.attempt_number,
-          chatRunId: row.chat_run_id,
-          threadId: row.thread_id,
-          status: row.status,
-          resumedFromAttemptId: row.resumed_from_attempt_id,
-          supersededByAttemptId: row.superseded_by_attempt_id,
-          heartbeat: heartbeatView(row.heartbeat_state, row.heartbeat_step, row.heartbeat_at),
-          failure: yield* failureOf(row.failure),
-          startedAt: row.started_at,
-          finishedAt: row.finished_at,
-          createdAt: row.created_at,
-          updatedAt: row.updated_at,
-        };
-        return view;
-      }),
+    return yield* Effect.forEach(
+      rows,
+      (row) =>
+        Effect.gen(function* () {
+          const view: TraceAttemptView = {
+            id: row.id,
+            invocationId: row.invocation_id,
+            attemptNumber: row.attempt_number,
+            chatRunId: row.chat_run_id,
+            threadId: row.thread_id,
+            status: row.status,
+            resumedFromAttemptId: row.resumed_from_attempt_id,
+            supersededByAttemptId: row.superseded_by_attempt_id,
+            heartbeat: heartbeatView(row.heartbeat_state, row.heartbeat_step, row.heartbeat_at),
+            failure: yield* failureOf(row.failure),
+            startedAt: row.started_at,
+            finishedAt: row.finished_at,
+            createdAt: row.created_at,
+            updatedAt: row.updated_at,
+          };
+          return view;
+        }),
+      { concurrency: 1 },
     );
   });
 
@@ -1348,7 +1352,7 @@ const make = Effect.gen(function* () {
           yield* Effect.forEach(
             chatRuns,
             (chatRun) => run(sql`DELETE FROM chat_interrupts WHERE run_id = ${chatRun.run_id}`),
-            { discard: true },
+            { discard: true, concurrency: 1 },
           );
           yield* run(sql`DELETE FROM chat_interrupts WHERE thread_id = ${threadId}`);
           yield* run(sql`DELETE FROM chat_runs WHERE thread_id = ${threadId}`);
@@ -1356,7 +1360,7 @@ const make = Effect.gen(function* () {
           yield* run(sql`DELETE FROM run_tool_calls WHERE thread_id = ${threadId}`);
           yield* run(sql`DELETE FROM chat_threads WHERE thread_id = ${threadId}`);
         }),
-      { discard: true },
+      { discard: true, concurrency: 1 },
     );
     yield* run(sql`DELETE FROM permission_reviews WHERE session_id = ${sessionId}`);
     // Its subagents' sessions hold the messages a person sent them.
@@ -1660,7 +1664,7 @@ const make = Effect.gen(function* () {
             if (!LifecycleRequest.$is("completed")(requested) && isTruthy(requested.operationId))
               yield* finalizeTaskLifecycle(requested.operationId);
           }),
-        { discard: true },
+        { discard: true, concurrency: 1 },
       );
     }
     return yield* finalizeSessionLifecycle(operation.id);
@@ -1705,7 +1709,7 @@ const make = Effect.gen(function* () {
             logFailure("work_trace_lifecycle_not_recovered", { operationId: operation.id }),
           ),
         ),
-      { discard: true },
+      { discard: true, concurrency: 1 },
     );
   });
 
@@ -1739,7 +1743,7 @@ const make = Effect.gen(function* () {
       FROM run_events
       WHERE origin_session_id = ${sessionId} AND seq > ${Math.max(0, afterCursor)}
         AND visibility <> 'internal' AND redaction <> 'omitted'
-      ORDER BY seq LIMIT ${Math.min(Math.max(1, limit), 500)}`.pipe(
+      ORDER BY seq LIMIT ${Num.clamp(limit, { minimum: 1, maximum: 500 })}`.pipe(
       Effect.flatMap(decodeStoredEventRows),
       Effect.flatMap(eventViews),
     );
@@ -1754,7 +1758,7 @@ const make = Effect.gen(function* () {
   const snapshot = (sessionId: string, afterCursor = 0, limit = 500) =>
     Effect.gen(function* () {
       const upperCursor = yield* latestCursor(sessionId);
-      const boundedLimit = Math.min(Math.max(1, limit), 500);
+      const boundedLimit = Num.clamp(limit, { minimum: 1, maximum: 500 });
       const rows = yield* decodeStoredEventRows(
         yield* sql`SELECT seq AS cursor, id, origin_session_id, task_id, invocation_id, attempt_id,
             attempt_sequence, kind, visibility, redaction, summary, payload, occurred_at
@@ -1852,7 +1856,7 @@ const make = Effect.gen(function* () {
           { reason: AttemptFailureReason.cases.HeartbeatLost.make({}) },
           false,
         ).pipe(Effect.catch(logFailure("work_trace_lost_attempt_not_recorded"))),
-      { discard: true },
+      { discard: true, concurrency: 1 },
     );
   });
   yield* Effect.forever(

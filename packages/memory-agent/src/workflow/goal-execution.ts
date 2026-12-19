@@ -81,8 +81,10 @@ const make = Effect.gen(function* () {
       .pendingExecutions(goalExecutionWorkflow)
       .pipe(
         Effect.flatMap((executions) =>
-          Effect.forEach(executions, (execution) =>
-            Schema.decodeUnknownEffect(GoalExecutionPayload)(execution.payload),
+          Effect.forEach(
+            executions,
+            (execution) => Schema.decodeUnknownEffect(GoalExecutionPayload)(execution.payload),
+            { concurrency: 1 },
           ),
         ),
       ),

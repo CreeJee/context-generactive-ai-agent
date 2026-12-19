@@ -1,3 +1,4 @@
+import * as Num from "effect/Number";
 import { Cause } from "effect";
 import { HashSet } from "effect";
 import { isTruthy } from "../truthy.ts";
@@ -511,7 +512,7 @@ const make = Effect.gen(function* () {
         path,
         Effect.gen(function* () {
           const resolved = yield* resolveReadPath({ root, toolScope }, path, "file");
-          const lines = Math.min(Math.max(1, maxLines ?? 400), 2000);
+          const lines = Num.clamp(maxLines ?? 400, { minimum: 1, maximum: 2000 });
           return {
             path: resolved.relative,
             ...pathMapped(resolved.mappedNote),

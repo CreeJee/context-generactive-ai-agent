@@ -139,7 +139,7 @@ export const defaultTestResponder = (invocation: ScriptedInvocation): ScriptedTu
           ...statement.text.matchAll(/\[(maybe-)?(corrects|retracts|related):([^\]]+)\]/gu),
         ].flatMap(([, maybe, relation, word]) => {
           const containing = statement.candidates.filter((candidate) =>
-            candidate.text.includes(word!),
+            candidate.text.includes(word),
           );
           const target = containing.find((candidate) => candidate.role === "user") ?? containing[0];
           return isTruthy(target)
@@ -199,7 +199,7 @@ export const defaultTestResponder = (invocation: ScriptedInvocation): ScriptedTu
     ...`${instructions}\n${user}`.matchAll(
       /Notification \S+; [Tt]ask ([^\s;]+)(?:; \w+:| \(\w+\):) Subagent (?:completed|failed); (\{.*\})$/gmu,
     ),
-  ].map(([, taskId, payload]) => ({ taskId, attemptId: JSON.parse(payload!).attemptId }));
+  ].map(([, taskId, payload]) => ({ taskId, attemptId: JSON.parse(payload).attemptId }));
   if (notified.length > 0)
     return call("call-reports", "get_subagent_reports", { attempts: notified });
   if (followUp) return { text: "Background work completed." };
@@ -245,7 +245,7 @@ export const defaultTestResponder = (invocation: ScriptedInvocation): ScriptedTu
   if (user === "dispatch only")
     return call("call-background", "run_subagent", { task: "nap background" });
   const generic = user.match(/^call (\S+) (\{.*\})$/s);
-  if (isTruthy(generic)) return call(`call-${generic[1]}`, generic[1]!, JSON.parse(generic[2]!));
+  if (isTruthy(generic)) return call(`call-${generic[1]}`, generic[1], JSON.parse(generic[2]));
   if (user.includes("remember"))
     return call("call-memory", "find_memory", { query: "SQLite 결정" });
   if (user.includes("shell"))
@@ -415,15 +415,13 @@ export function testProvider(options: TestProviderOptions = {}): TestProvider {
               return Effect.fail(
                 ModelUnavailable.make({ provider: "openai", model, reasoningEffort: effort }),
               );
-            return Effect.map(
-              config
-                .update({ provider: "openai", model, reasoningEffort: effort })
-                .pipe(
-                  Effect.mapError(() =>
-                    ProviderOperationFailed.make({ provider: "openai", operation: "model" }),
-                  ),
-                ),
-              () => ({ provider: "openai" as const, model, reasoningEffort: effort }),
+            return Effect.mapBoth(
+              config.update({ provider: "openai", model, reasoningEffort: effort }),
+              {
+                onFailure: () =>
+                  ProviderOperationFailed.make({ provider: "openai", operation: "model" }),
+                onSuccess: () => ({ provider: "openai" as const, model, reasoningEffort: effort }),
+              },
             );
           },
         },

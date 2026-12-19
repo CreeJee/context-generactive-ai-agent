@@ -353,7 +353,7 @@ describe("owner workflow engine", () => {
             yield* Effect.forEach(
               Array.from({ length: 600 }),
               () => Effect.andThen(TestClock.adjust("1 second"), settle),
-              { discard: true },
+              { discard: true, concurrency: 1 },
             );
             // The first pass, then one per step: 1, 2, 4 … 256 seconds end by 511s; the next is 300s later.
             expect(MutableRef.get(passes)).toBe(10);

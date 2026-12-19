@@ -335,7 +335,7 @@ export const migrateTanStackRows = Effect.fn("ChatStore.migrateTanStackRows")(fu
     next: JsonValue,
     write: (text: string) => Effect.Effect<A, E, R>,
   ) =>
-    Effect.all([encodeJson(before), encodeJson(next)]).pipe(
+    Effect.all([encodeJson(before), encodeJson(next)], { concurrency: 1 }).pipe(
       Effect.flatMap(([held, encoded]) =>
         write(encoded).pipe(Effect.when(Effect.succeed(encoded !== held))),
       ),
@@ -366,7 +366,7 @@ export const migrateTanStackRows = Effect.fn("ChatStore.migrateTanStackRows")(fu
             UPDATE chat_history_groups SET messages = ${text}
             WHERE thread_id = ${id} AND ordinal = ${group.ordinal}`,
         ),
-      { discard: true },
+      { discard: true, concurrency: 1 },
     );
     // The thread's update marked its groups stale; they moved with it, so they are as ready as
     // they were. A thread with no projection row has nothing to restore.
@@ -404,6 +404,7 @@ export const migrateTanStackRows = Effect.fn("ChatStore.migrateTanStackRows")(fu
       yield* sql.unsafe(releasedProjectionSchema).unprepared;
       yield* Effect.forEach(yield* threadIds(), ({ thread_id }) => migrateThread(thread_id), {
         discard: true,
+        concurrency: 1,
       });
       // A BTW thread has no history groups or handoff, only its messages.
       yield* Effect.forEach(
@@ -414,7 +415,7 @@ export const migrateTanStackRows = Effect.fn("ChatStore.migrateTanStackRows")(fu
             migrateMessages,
             (text) => sql`UPDATE btw_threads SET messages = ${text} WHERE id = ${row.id}`,
           ),
-        { discard: true },
+        { discard: true, concurrency: 1 },
       );
       yield* Effect.forEach(
         yield* interrupts(),
@@ -424,7 +425,7 @@ export const migrateTanStackRows = Effect.fn("ChatStore.migrateTanStackRows")(fu
             migrateInterruptPayload,
             (text) => sql`UPDATE chat_interrupts SET payload = ${text} WHERE seq = ${seq}`,
           ),
-        { discard: true },
+        { discard: true, concurrency: 1 },
       );
       yield* Effect.forEach(
         yield* usages(),
@@ -434,7 +435,7 @@ export const migrateTanStackRows = Effect.fn("ChatStore.migrateTanStackRows")(fu
             migrateUsage(run.input_excludes_cache === 1),
             (text) => sql`UPDATE chat_runs SET usage = ${text} WHERE run_id = ${run.run_id}`,
           ),
-        { discard: true },
+        { discard: true, concurrency: 1 },
       );
     }),
   );

@@ -76,10 +76,10 @@ export function createChunkedPasswordEntry<E>(options: {
   SecureRandom.SecureRandom | Digest.Digest
 > {
   const { open, account } = options;
-  const services = Effect.all([
-    Effect.service(SecureRandom.SecureRandom),
-    Effect.service(Digest.Digest),
-  ]);
+  const services = Effect.all(
+    [Effect.service(SecureRandom.SecureRandom), Effect.service(Digest.Digest)],
+    { concurrency: 1 },
+  );
   return Effect.map(services, ([random, digester]) => {
     const digest = (value: string) =>
       Effect.map(digester.digest(Digest.sha256, new TextEncoder().encode(value)), (bytes) =>
@@ -96,7 +96,7 @@ export function createChunkedPasswordEntry<E>(options: {
         { concurrency: 1 },
       );
       // Every fragment is tried; the first failed delete is the outcome.
-      yield* Effect.all(results, { discard: true });
+      yield* Effect.all(results, { discard: true, concurrency: 1 });
     });
     /** Cleanup only: the write's own outcome stands, so a failed delete is only logged. */
     const removeChunksBestEffort = (value: Manifest) =>
@@ -155,7 +155,7 @@ export function createChunkedPasswordEntry<E>(options: {
             Effect.flatMap(chunk(next, index), (entry) =>
               entry.setPassword(encoded.slice(index * passwordLimit, (index + 1) * passwordLimit)),
             ),
-          { discard: true },
+          { discard: true, concurrency: 1 },
         );
         const encodedManifest = yield* encodeManifest(next);
         yield* Effect.flatMap(open(account), (root) =>

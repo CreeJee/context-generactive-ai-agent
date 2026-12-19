@@ -79,14 +79,15 @@ const make = Effect.fn("searchSet.EvalModel.make")(function* ({
           Effect.succeed({ ...selected, model: Option.getOrElse(model, () => selected.model) }),
         // Another provider has no selected model here, so its model is named.
         onSome: (other) =>
-          Effect.map(
-            Effect.fromOption(model).pipe(
-              Effect.mapError(() =>
-                ModelUnavailable.make({ reason: `name the model of ${other} with --model` }),
-              ),
-            ),
-            (id): ModelSelection => ({ provider: other, model: id, reasoningEffort: "default" }),
-          ),
+          Effect.mapBoth(Effect.fromOption(model), {
+            onFailure: () =>
+              ModelUnavailable.make({ reason: `name the model of ${other} with --model` }),
+            onSuccess: (id): ModelSelection => ({
+              provider: other,
+              model: id,
+              reasoningEffort: "default",
+            }),
+          }),
       });
       const auth = yield* active.auth(selection);
       if (!AuthConnectionState.$is("signed-in")(auth))

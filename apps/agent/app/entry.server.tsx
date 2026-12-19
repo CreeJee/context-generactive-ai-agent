@@ -48,7 +48,7 @@ const renderDocument = Effect.fn("server.renderDocument")(function* (
 ) {
   if (request.method === "HEAD") return new Response(null, { status, headers });
   let shellRendered = false;
-  const logError = Effect.runForkWith(yield* Effect.context<never>());
+  const logError = Effect.runForkWith(yield* Effect.context());
   const body = yield* Effect.tryPromise({
     try: () =>
       renderToReadableStream(<ServerRouter context={context} url={request.url} />, {

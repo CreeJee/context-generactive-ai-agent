@@ -387,7 +387,7 @@ const make = Effect.gen(function* () {
           revision,
           messages: [
             ...stored.slice(0, from),
-            ...(yield* Effect.forEach(written, (text) => decodeMessage(text))),
+            ...(yield* Effect.forEach(written, (text) => decodeMessage(text), { concurrency: 1 })),
           ],
         });
         // Shown messages another writer left behind are made again from the first message.
@@ -647,7 +647,7 @@ const make = Effect.gen(function* () {
             VALUES (${interrupt.id}, ${run.runId}, ${run.threadId}, 'pending', ${requestedAt}, ${payload})
             ON CONFLICT(interrupt_id) DO NOTHING`,
         ),
-      { discard: true },
+      { discard: true, concurrency: 1 },
     );
   });
 
@@ -703,6 +703,7 @@ const make = Effect.gen(function* () {
         );
         yield* Effect.forEach(answers, answered(yield* Clock.currentTimeMillis), {
           discard: true,
+          concurrency: 1,
         });
       }),
     );
@@ -801,9 +802,12 @@ const make = Effect.gen(function* () {
   /** The same rows as compaction, model handoff and context usage use them. */
   const chatMetadata: ChatMetadata = {
     get: (namespace, key) =>
-      metadata
-        .get(namespace, key)
-        .pipe(Effect.map(Option.getOrUndefined), Effect.mapError(metadataFailed)),
+      metadata.get(namespace, key).pipe(
+        Effect.mapBoth({
+          onSuccess: Option.getOrUndefined,
+          onFailure: metadataFailed,
+        }),
+      ),
     set: (namespace, key, value) =>
       Effect.mapError(metadata.set(namespace, key, value), metadataFailed),
     summary: (sessionId) => Effect.mapError(storedSummary(sessionId), metadataFailed),

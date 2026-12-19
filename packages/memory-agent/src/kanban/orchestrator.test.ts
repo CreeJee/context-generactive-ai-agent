@@ -1,3 +1,4 @@
+import * as Num from "effect/Number";
 import {
   Array as Arr,
   Context,
@@ -388,7 +389,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
                   yield* advanceGoal(fixture, board.goalInstanceId, `from elsewhere, ${round}\n`);
                   yield* Queue.offer(released, undefined);
                 }),
-              { discard: true },
+              { discard: true, concurrency: 1 },
             );
 
             const cards = yield* waitForCards(
@@ -413,7 +414,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             expect(yield* git(worktree, "status", "--porcelain")).toBe("UU a.txt");
             yield* fs.writeFileString(path.join(worktree, "a.txt"), "resolved\n");
             yield* answer(
-              request!,
+              request,
               DecisionAnswer.cases.IntegrationConflict.make({ choice: "resolved" }),
             );
             yield* waitForCards(board.sessionId, allDone);
@@ -441,7 +442,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
           fixture,
           () =>
             Effect.gen(function* () {
-              yield* Ref.update(calls, (count) => count + 1);
+              yield* Ref.update(calls, Num.increment);
               return (yield* Ref.get(failing))
                 ? CardAgentOutcome.Failed({ failure: boom })
                 : finished;
@@ -495,10 +496,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
 
             // "다시 큐에 넣기": the card is ready again with a fresh streak, and the loop runs it.
             yield* Ref.set(failing, false);
-            yield* answer(
-              request!,
-              DecisionAnswer.cases.RetryExhausted.make({ choice: "requeue" }),
-            );
+            yield* answer(request, DecisionAnswer.cases.RetryExhausted.make({ choice: "requeue" }));
             yield* waitForCards(board.sessionId, allDone);
             expect(yield* Ref.get(calls)).toBe(7);
             expect(yield* attempts.ladder(board.goalInstanceId, "a")).toMatchObject({
@@ -641,9 +639,8 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
         const run = yield* openOwner(
           fixture,
           () =>
-            Effect.map(
-              Ref.updateAndGet(calls, (count) => count + 1),
-              (count) => (count <= 3 ? CardAgentOutcome.Failed({ failure: cut }) : finished),
+            Effect.map(Ref.updateAndGet(calls, Num.increment), (count) =>
+              count <= 3 ? CardAgentOutcome.Failed({ failure: cut }) : finished,
             ),
           yield* Effect.scope,
         );
@@ -1218,7 +1215,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             const requestOf = (cardId: string) =>
               Effect.map(
                 decisions.forCard(board.sessionId, board.goalInstanceId, cardId),
-                (requests) => requests[0]!,
+                (requests) => requests[0],
               );
             // Two cores run two cards; c waits.
             expect([yield* Queue.take(started), yield* Queue.take(started)].toSorted()).toEqual([

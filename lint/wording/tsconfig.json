@@ -4,7 +4,14 @@
     "strict": true,
     "types": ["node"],
     "typeRoots": ["../../packages/memory-agent/node_modules/@types"],
-    "skipLibCheck": true
+    "skipLibCheck": true,
+    "plugins": [
+      {
+        "name": "@effect/language-service",
+        "diagnostics": false,
+        "pipeableMinArgCount": 3
+      }
+    ]
   },
   "include": ["**/*.ts"]
 }

@@ -160,12 +160,10 @@ testAgent()("compaction over recorded history", (it) => {
         const stranger = yield* childOf(other, `subagent-${other.sessionId}`);
         const result = (at: typeof parent) =>
           nodes.append({ ...at, kind: "tool_result", text: `result of ${at.sessionId}` });
-        const [parentResult, childResult, siblingResult, strangerResult] = yield* Effect.all([
-          result(parent),
-          result(child),
-          result(sibling),
-          result(stranger),
-        ]);
+        const [parentResult, childResult, siblingResult, strangerResult] = yield* Effect.all(
+          [result(parent), result(child), result(sibling), result(stranger)],
+          { concurrency: 1 },
+        );
         const memoryTools = yield* MemoryTools;
         const opens = (at: typeof parent, id: string) =>
           Effect.map(
@@ -410,7 +408,7 @@ testAgent()("compaction over recorded history", (it) => {
       ]);
       const through = (turn: number, text: string): SessionSummary => ({
         text,
-        end: SummaryEnd.cases.Turn.make({ turn, nodeId: userNodes[turn]!.id }),
+        end: SummaryEnd.cases.Turn.make({ turn, nodeId: userNodes[turn].id }),
       });
       const sent = (conversation: ReadonlyArray<StoredMessage>) =>
         nextRequest(conversation, at.sessionId, budgetFor(200_000));

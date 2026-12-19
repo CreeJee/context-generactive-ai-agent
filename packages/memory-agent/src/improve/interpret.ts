@@ -1,3 +1,4 @@
+import * as Num from "effect/Number";
 import { AuthConnectionState } from "../providers/contracts.ts";
 import { Context, Duration, Effect, Layer, Option, Ref, Schema, Stream } from "effect";
 import { SecureRandom } from "effect/crypto";
@@ -156,7 +157,7 @@ const make = Effect.gen(function* () {
         Effect.flatMap((threadId) => answer(item, threadId)),
         Effect.matchEffect({
           onFailure: (cause) =>
-            Ref.updateAndGet(consecutiveFailures, (count) => count + 1).pipe(
+            Ref.updateAndGet(consecutiveFailures, Num.increment).pipe(
               Effect.filterOrFail(
                 (count) => count < failuresInARow,
                 () => InterpretationUnavailable.make({ reason: "model_unreachable", cause }),

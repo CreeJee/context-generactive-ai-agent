@@ -47,19 +47,20 @@ it.effect("bounds concurrent requests and removes a cancelled waiter before disp
     const calls = yield* Effect.forEach(
       Array.from({ length: 8 }, (_, i) => i),
       (i) => Effect.forkChild(model.chunks([String(i)]), { startImmediately: true }),
+      { concurrency: 1 },
     );
     expect(sessions()).toBe(1);
     expect(yield* Queue.size(sent)).toBe(1);
-    yield* Fiber.interrupt(calls[1]!);
+    yield* Fiber.interrupt(calls[1]);
     yield* Effect.forEach(
       [0, 2, 3, 4, 5, 6, 7],
       Effect.fnUntraced(function* (i) {
         const { texts, reply } = yield* Queue.take(sent);
         expect(texts).toEqual([String(i)]);
         yield* Deferred.succeed(reply, [[{ start: i, end: i + 1 }]]);
-        expect(yield* Fiber.join(calls[i]!)).toEqual([[{ start: i, end: i + 1 }]]);
+        expect(yield* Fiber.join(calls[i])).toEqual([[{ start: i, end: i + 1 }]]);
       }),
-      { discard: true },
+      { discard: true, concurrency: 1 },
     );
     expect(yield* Queue.size(sent)).toBe(0);
   }).pipe(Effect.scoped),

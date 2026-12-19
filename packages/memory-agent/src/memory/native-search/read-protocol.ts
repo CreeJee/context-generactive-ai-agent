@@ -1,3 +1,4 @@
+import * as Num from "effect/Number";
 import { Schema } from "effect";
 import { Transferable } from "effect/workers";
 
@@ -9,7 +10,9 @@ export const TransferredVector = Transferable.schema(Schema.instanceOf(Float32Ar
 // Flat SDK DTOs are not the public MemorySearch policy. Host-prepared term groups preserve
 // UTF-16 classification; no all-candidate seq list exists in this boundary.
 const Count = Schema.Int.check(Schema.makeFilter((value) => value >= 0));
-const Budget = Schema.Finite.check(Schema.makeFilter((value) => value >= 0 && value <= 2_000));
+const Budget = Schema.Finite.check(
+  Schema.makeFilter((value) => Num.between(value, { minimum: 0, maximum: 2000 })),
+);
 const Bytes = Count.check(Schema.makeFilter((value) => value <= 1_048_576));
 const ids = Schema.Array(Schema.String);
 const elapsed = Schema.Finite.check(Schema.makeFilter((value) => value >= 0));

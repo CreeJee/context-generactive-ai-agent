@@ -90,29 +90,35 @@ export function ReportDelivery({
   const [defectReportsSaving, setDefectReportsSaving] = useState(false);
   const [defectReportsFailed, setDefectReportsFailed] = useState(false);
   // The send and the settings run on their own slots so toggling one never cancels the other.
-  const sendTask = useRef<Fiber.Fiber<void> | null>(null);
-  const settingsTask = useRef<Fiber.Fiber<void> | null>(null);
-  const run = (slot: { current: Fiber.Fiber<void> | null }, program: Effect.Effect<void>) => {
-    if (slot.current !== null) Effect.runFork(Fiber.interrupt(slot.current));
-    slot.current = Effect.runFork(program);
+  const tasks = useRef<{ send: Fiber.Fiber<void> | null; settings: Fiber.Fiber<void> | null }>({
+    send: null,
+    settings: null,
+  });
+  const run = (slot: "send" | "settings", program: Effect.Effect<void>) => {
+    const previous = tasks.current[slot];
+    if (previous !== null) Effect.runFork(Fiber.interrupt(previous));
+    tasks.current[slot] = Effect.runFork(program);
   };
   useEffect(() => {
-    run(
-      settingsTask,
+    const active = tasks.current;
+    if (active.settings !== null) Effect.runFork(Fiber.interrupt(active.settings));
+    active.settings = Effect.runFork(
       readDeliveryStatus.pipe(
         Effect.match({ onSuccess: setConfig, onFailure: () => setConfig("unavailable") }),
       ),
     );
     return () => {
-      if (sendTask.current !== null) Effect.runFork(Fiber.interrupt(sendTask.current));
-      if (settingsTask.current !== null) Effect.runFork(Fiber.interrupt(settingsTask.current));
+      if (active.send !== null) Effect.runFork(Fiber.interrupt(active.send));
+      if (active.settings !== null) Effect.runFork(Fiber.interrupt(active.settings));
+      active.send = null;
+      active.settings = null;
     };
   }, []);
 
   const send = (resend: boolean) => {
     setOutcome(DeliveryOutcome.sending());
     run(
-      sendTask,
+      "send",
       sendReport({ text, evidence }, resend).pipe(
         Effect.match({
           onSuccess: setOutcome,
@@ -128,7 +134,7 @@ export function ReportDelivery({
     setDefectReportsSaving(true);
     setDefectReportsFailed(false);
     run(
-      settingsTask,
+      "settings",
       setDefectReports(enabled).pipe(
         Effect.match({ onSuccess: setConfig, onFailure: () => setDefectReportsFailed(true) }),
         Effect.ensuring(Effect.sync(() => setDefectReportsSaving(false))),

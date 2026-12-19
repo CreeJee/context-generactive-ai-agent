@@ -1,3 +1,4 @@
+import * as Num from "effect/Number";
 import { Function as EffectFunction } from "effect";
 import { isTruthy } from "../truthy.ts";
 import { NodeCrypto } from "@effect/platform-node";
@@ -141,7 +142,7 @@ export const textWindow: {
   (offset: number, length: number): (text: string) => ReturnType<typeof textWindowBody>;
 } & typeof textWindowBody = EffectFunction.dual(3, textWindowBody);
 function textWindowBody(text: string, offset: number, length: number) {
-  const start = Math.min(Math.max(0, Math.trunc(offset)), text.length);
+  const start = Num.clamp(Math.trunc(offset), { minimum: 0, maximum: text.length });
   const cut = Math.min(start + length, text.length);
   const last = text.charCodeAt(cut - 1);
   // A window that would end between the halves of a pair stops before it, unless that leaves it empty.
@@ -407,7 +408,7 @@ const make = Effect.gen(function* () {
             declared.kind === "calls" || declared.kind === "returns"
               ? link(declared.nodeId, node.id, declared.kind, createdAt)
               : link(node.id, declared.nodeId, declared.kind, createdAt),
-          { discard: true },
+          { discard: true, concurrency: 1 },
         );
         yield* Effect.forEach(
           EffectArray.dedupe(input.refs ?? []),
@@ -418,7 +419,7 @@ const make = Effect.gen(function* () {
               Option.map(earlier, (id) => link(node.id, id, "touches", createdAt)),
             );
           }),
-          { discard: true },
+          { discard: true, concurrency: 1 },
         );
         yield* Effect.when(
           supersedeEarlierReads(node.id),
@@ -470,7 +471,9 @@ const make = Effect.gen(function* () {
      */
     latestOfKind: (sessionId: string, kind: NodeKind) =>
       lineageOf(sessionId).pipe(
-        Effect.flatMap((parts) => Effect.forEach(parts, (part) => latestOf({ part, kind }))),
+        Effect.flatMap((parts) =>
+          Effect.forEach(parts, (part) => latestOf({ part, kind }), { concurrency: 1 }),
+        ),
         Effect.map(EffectArray.getSomes),
         Effect.map(EffectArray.head),
         found,
@@ -482,9 +485,9 @@ const make = Effect.gen(function* () {
       stored(
         lineageOf(sessionId).pipe(
           Effect.flatMap((parts) =>
-            Effect.forEach(parts, (part) => recentOf({ part, kind, limit })),
+            Effect.forEach(parts, (part) => recentOf({ part, kind, limit }), { concurrency: 1 }),
           ),
-          Effect.map((rows) => rows.flat().slice(0, limit).map(nodeOfRow).reverse()),
+          Effect.map((rows) => rows.flat().slice(0, limit).map(nodeOfRow).toReversed()),
         ),
       ),
 
@@ -505,7 +508,7 @@ const make = Effect.gen(function* () {
         : stored(
             // Newest first, so the first recorded result is the one each key keeps.
             lineageOf(sessionId).pipe(
-              Effect.flatMap((parts) => Effect.forEach(parts, sessionResults)),
+              Effect.flatMap((parts) => Effect.forEach(parts, sessionResults, { concurrency: 1 })),
               Effect.map((parts) => {
                 const rows = parts.flat();
                 const asked = HashSet.fromIterable(toolCallIds);
@@ -574,7 +577,7 @@ const make = Effect.gen(function* () {
     userMessages: (sessionId: string) =>
       stored(
         lineageOf(sessionId).pipe(
-          Effect.flatMap((parts) => Effect.forEach(parts, userMessagesOf)),
+          Effect.flatMap((parts) => Effect.forEach(parts, userMessagesOf, { concurrency: 1 })),
           Effect.map((parts) =>
             EffectArray.reverse(parts)
               .flat()

@@ -149,7 +149,7 @@ const make = Effect.gen(function* () {
                   title: row.title,
                   messages: rows
                     .map(({ id, kind, text }) => ({ id, kind, snippet: oneLine(text) }))
-                    .reverse(),
+                    .toReversed(),
                   total: rows[0]?.total ?? 0,
                 }),
               ),
@@ -164,7 +164,7 @@ const make = Effect.gen(function* () {
       const links = sessionLinksIn((yield* linkingTexts(sessionId)).map((row) => row.text))
         .filter((link) => link.sessionId !== sessionId)
         .slice(0, maxLinkedSessions);
-      return yield* Effect.forEach(links, (link) => resolve(projectId, link));
+      return yield* Effect.forEach(links, (link) => resolve(projectId, link), { concurrency: 1 });
     }),
 
     /**

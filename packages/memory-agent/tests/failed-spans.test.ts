@@ -1,5 +1,5 @@
 import { expect, layer } from "@effect/vitest";
-import { Data, Deferred, Effect, HashMap, Layer, Option, Schedule } from "effect";
+import { Deferred, Effect, HashMap, Layer, Option, Schedule, Schema } from "effect";
 import {
   FailedSpans,
   failedSpansLayer,
@@ -7,10 +7,16 @@ import {
   workerFailedSpansLayer,
 } from "../src/runtime/failed-spans.ts";
 
-class ProviderRejected extends Data.TaggedError("ProviderRejected")<{}> {}
-class ProviderUnreachable extends Data.TaggedError("ProviderUnreachable")<{
-  readonly cause: unknown;
-}> {}
+class ProviderRejected extends Schema.TaggedError<
+  ProviderRejected,
+  { readonly brand: unique symbol }
+>()("ProviderRejected", {}) {}
+class ProviderUnreachable extends Schema.TaggedError<
+  ProviderUnreachable,
+  { readonly brand: unique symbol }
+>()("ProviderUnreachable", {
+  cause: Schema.Defect(),
+}) {}
 
 // Live services: a worker's spans reach the owner through a real channel, a tick later.
 layer(failedSpansLayer, { excludeTestServices: true })("failed span recorder", (it) => {
@@ -21,7 +27,7 @@ layer(failedSpansLayer, { excludeTestServices: true })("failed span recorder", (
         const run = Effect.gen(function* () {
           yield* Effect.annotateCurrentSpan(runSpanAttribute, "run-1");
           yield* Effect.void.pipe(Effect.withSpan("Memory.search"));
-          return yield* Effect.fail(new ProviderRejected()).pipe(
+          return yield* Effect.fail(ProviderRejected.make()).pipe(
             Effect.withSpan("LanguageModel.streamText", {
               attributes: { "http.status": 400, url: "http://secret/x", streamed: false },
             }),
@@ -46,7 +52,7 @@ layer(failedSpansLayer, { excludeTestServices: true })("failed span recorder", (
 
   it.effect("names how a request failed by the error codes down its cause", () =>
     Effect.gen(function* () {
-      const unreachable = new ProviderUnreachable({
+      const unreachable = ProviderUnreachable.make({
         cause: new TypeError("fetch failed", {
           cause: Object.assign(new Error("connect ECONNREFUSED 10.0.0.9:80"), {
             code: "ECONNREFUSED",
@@ -72,7 +78,7 @@ layer(failedSpansLayer, { excludeTestServices: true })("failed span recorder", (
         yield* Effect.annotateCurrentSpan(runSpanAttribute, "run-4");
         yield* Effect.void.pipe(Effect.withSpan("Memory.search"));
         yield* Effect.void.pipe(Effect.withSpan("Memory.search"));
-        return yield* Effect.fail(new ProviderRejected()).pipe(
+        return yield* Effect.fail(ProviderRejected.make()).pipe(
           Effect.withSpan("LanguageModel.streamText"),
         );
       }).pipe(Effect.withSpan("AgentChat.start"));
@@ -106,7 +112,7 @@ layer(failedSpansLayer, { excludeTestServices: true })("failed span recorder", (
       // What a worker does: its own recorder keeps nothing for the report, it sends instead.
       yield* Effect.currentSpan.pipe(
         Effect.tap((span) => Deferred.succeed(trace, span.traceId)),
-        Effect.andThen(Effect.fail(new ProviderRejected())),
+        Effect.andThen(Effect.fail(ProviderRejected.make())),
         Effect.withSpan("Embedder.embed", { attributes: { texts: 8 } }),
         Effect.exit,
         Effect.provide(worker),

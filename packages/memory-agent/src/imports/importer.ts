@@ -1,3 +1,4 @@
+import * as Num from "effect/Number";
 import { NodeWorker } from "@effect/platform-node";
 import { ignoreLogged, logFailure } from "../runtime/logged-failures.ts";
 import {
@@ -122,16 +123,12 @@ const rpcSession = (setup: ImportWorkerSetup) =>
       run: client.Run().pipe(Stream.catchTag("RpcClientError", () => Stream.fail(lost()))),
       busy: (work) =>
         Effect.acquireUseRelease(
-          Ref.update(inFlight, (count) => count + 1).pipe(
-            Effect.andThen(Effect.sync(() => worker.ref())),
-          ),
+          Ref.update(inFlight, Num.increment).pipe(Effect.andThen(Effect.sync(() => worker.ref()))),
           () => work,
           () =>
             Effect.sync(() => worker.unref()).pipe(
               Effect.when(
-                Ref.updateAndGet(inFlight, (count) => count - 1).pipe(
-                  Effect.map((count) => count === 0),
-                ),
+                Ref.updateAndGet(inFlight, Num.decrement).pipe(Effect.map((count) => count === 0)),
               ),
             ),
         ),
@@ -329,6 +326,7 @@ const make = (watching: boolean, home: string) =>
                 Effect.tap(projects.listAll, (list) =>
                   Effect.forEach(list, (project) => events.publishProject(project.id, "sessions"), {
                     discard: true,
+                    concurrency: 1,
                   }),
                 ).pipe(
                   // The pass is done either way; pages only miss the hint to reload their lists.
@@ -360,7 +358,10 @@ const make = (watching: boolean, home: string) =>
      * its permit between batches, so a conversation held meanwhile is still indexed first: its
      * nodes are the newest by time, and that is the order pending nodes come out in.
      */
-    const backfill = Effect.all([indexer.lexicalAll(), indexer.indexAll()], { discard: true }).pipe(
+    const backfill = Effect.all([indexer.lexicalAll(), indexer.indexAll()], {
+      discard: true,
+      concurrency: 1,
+    }).pipe(
       // Pending nodes stay pending; the next pass or start indexes them.
       ignoreLogged("import_backfill_failed"),
       oneDrainAtATime.withPermits(1),
@@ -429,15 +430,18 @@ const make = (watching: boolean, home: string) =>
       return {
         enabled: settings.importsEnabled ?? false,
         interpret: settings.importsInterpret ?? true,
-        sources: yield* Effect.forEach(importSources, (source) =>
-          Effect.map(sourceTotals(source.name), (totals) => ({
-            name: source.name,
-            root: source.root(home),
-            transcripts: counts.find((entry) => entry.source === source.name)?.transcripts ?? 0,
-            migrated: totals.migrated,
-            nodes: totals.nodes,
-            failed: totals.failed,
-          })),
+        sources: yield* Effect.forEach(
+          importSources,
+          (source) =>
+            Effect.map(sourceTotals(source.name), (totals) => ({
+              name: source.name,
+              root: source.root(home),
+              transcripts: counts.find((entry) => entry.source === source.name)?.transcripts ?? 0,
+              migrated: totals.migrated,
+              nodes: totals.nodes,
+              failed: totals.failed,
+            })),
+          { concurrency: 1 },
         ),
         unplaced: yield* skippedFolders(),
         failures: yield* failedTranscripts(),

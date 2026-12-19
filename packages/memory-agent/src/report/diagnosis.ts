@@ -133,19 +133,19 @@ export class ReportDiagnoser extends Context.Service<
         }).pipe(
           // Counted only for a report about a session.
           Effect.tap(({ usage: counted }) =>
-            Effect.transposeOption(
-              Option.map(
-                Option.filter(Option.fromNullishOr(input.sourceSessionId), (id) => id !== ""),
-                (rootSessionId) =>
-                  recordUsage(usage, {
-                    rootSessionId,
-                    purpose: "report-diagnosis",
-                    provider: selection.provider,
-                    model: selection.model,
-                    threadId,
-                    usage: counted,
-                  }),
+            Option.fromNullishOr(input.sourceSessionId).pipe(
+              Option.filter((id) => id !== ""),
+              Option.map((rootSessionId) =>
+                recordUsage(usage, {
+                  rootSessionId,
+                  purpose: "report-diagnosis",
+                  provider: selection.provider,
+                  model: selection.model,
+                  threadId,
+                  usage: counted,
+                }),
               ),
+              Effect.transposeOption,
             ),
           ),
           Effect.mapError((cause) => ReportDiagnosisError.make({ reason: "model_failed", cause })),

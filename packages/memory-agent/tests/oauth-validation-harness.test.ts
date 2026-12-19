@@ -71,7 +71,7 @@ const nativeRunner = Effect.fn("oauthFixture.nativeRunner")(function* () {
   const scope = yield* Effect.scope;
   const runNative = Effect.runPromiseWith(yield* Effect.context());
   return <A>(program: Effect.Effect<A, Cause.UnknownError>) =>
-    runNative(Effect.forkIn(Effect.result(program), scope).pipe(Effect.flatMap(Fiber.join))).then(
+    program.pipe(Effect.result, Effect.forkIn(scope), Effect.flatMap(Fiber.join), runNative).then(
       Result.match({
         onSuccess: (value) => value,
         onFailure: (failure) => Promise.reject(failure.cause),
@@ -288,7 +288,7 @@ const fakeProvider = Effect.fn("fakeOAuthProvider")(function* (provider: OAuthPr
         if (provider === "openai") {
           events.push('data: {"type":"response.output_text.delta","delta":"hello"}\n\n');
           events.push(
-            'data: {"type":"response.output_item.done","output_index":1,"item":{"type":"function_call","call_id":"call-1","name":"lookup","arguments":"{\\\"q\\\":\\\"x\\\"}"}}\n\n',
+            'data: {"type":"response.output_item.done","output_index":1,"item":{"type":"function_call","call_id":"call-1","name":"lookup","arguments":"{\\"q\\":\\"x\\"}"}}\n\n',
           );
         } else {
           events.push(
@@ -350,7 +350,7 @@ const fakeProvider = Effect.fn("fakeOAuthProvider")(function* (provider: OAuthPr
 
 const login = Effect.fn("loginOAuthFixture")(function* (harness: SubscriptionOAuthClient) {
   const attempt = yield* harness.startLogin({ timeoutMs: 1_000 });
-  const browser = yield* (yield* testHttpClient()).get(String(attempt.authorizationUrl));
+  const browser = yield* (yield* testHttpClient()).get(attempt.authorizationUrl);
   expect(browser.status).toBe(200);
   return yield* attempt.completed;
 });
@@ -414,7 +414,7 @@ it.live("reports credential write failure without blaming the provider or exposi
       };
       const harness = yield* createSubscriptionOAuthClient({ protocol: fake.protocol, store });
       const attempt = yield* harness.startLogin({ timeoutMs: 1_000 });
-      const browser = yield* (yield* testHttpClient()).get(String(attempt.authorizationUrl));
+      const browser = yield* (yield* testHttpClient()).get(attempt.authorizationUrl);
       expect(browser.status).toBe(502);
       const text = yield* browser.text;
       expect(text).toContain("credential store is unavailable");
@@ -443,9 +443,7 @@ it.live("classifies token exchange transport failures without exposing native er
           ),
       });
       const attempt = yield* harness.startLogin({ timeoutMs: 1_000 });
-      expect((yield* (yield* testHttpClient()).get(String(attempt.authorizationUrl))).status).toBe(
-        502,
-      );
+      expect((yield* (yield* testHttpClient()).get(attempt.authorizationUrl)).status).toBe(502);
       const failure = yield* Effect.flip(attempt.completed);
       expect(failure).toMatchObject({
         code: "transport_unavailable",
@@ -514,9 +512,7 @@ it.live.each(["direct", "unavailable", "attempted"] as const)(
               : Effect.succeed({ route, response: null }),
         });
         const attempt = yield* harness.startLogin({ timeoutMs: 1_000 });
-        expect(
-          (yield* (yield* testHttpClient()).get(String(attempt.authorizationUrl))).status,
-        ).toBe(502);
+        expect((yield* (yield* testHttpClient()).get(attempt.authorizationUrl)).status).toBe(502);
         const failure = yield* Effect.flip(attempt.completed);
         expect(failure).toMatchObject({
           code: "transport_unavailable",
@@ -544,9 +540,7 @@ it.live("does not replay an authorization code after a non-connect failure", () 
           }),
       });
       const attempt = yield* harness.startLogin({ timeoutMs: 1_000 });
-      expect((yield* (yield* testHttpClient()).get(String(attempt.authorizationUrl))).status).toBe(
-        502,
-      );
+      expect((yield* (yield* testHttpClient()).get(attempt.authorizationUrl)).status).toBe(502);
       expect(yield* Effect.flip(attempt.completed)).toMatchObject({
         code: "transport_unavailable",
         transportCode: "timeout",
@@ -585,9 +579,7 @@ it.live("exposes only a validated provider error code from a failed token exchan
           ),
       });
       const attempt = yield* harness.startLogin({ timeoutMs: 1_000 });
-      expect((yield* (yield* testHttpClient()).get(String(attempt.authorizationUrl))).status).toBe(
-        502,
-      );
+      expect((yield* (yield* testHttpClient()).get(attempt.authorizationUrl)).status).toBe(502);
       expect(yield* Effect.flip(attempt.completed)).toMatchObject({
         code: "provider_rejected",
         operation: "token_exchange",
@@ -721,7 +713,7 @@ describe.each(["openai", "anthropic"] as const)("%s OAuth validation harness", (
                     }),
                   ),
                 ),
-              { discard: true },
+              { discard: true, concurrency: 1 },
             );
             const [bound, shown, plain] = fake.modelBodies.map((body) => JSON.parse(body));
             expect(bound.output_config).toEqual({ effort: "high" });

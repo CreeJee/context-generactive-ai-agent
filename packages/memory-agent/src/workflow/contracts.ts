@@ -363,9 +363,9 @@ export const CardPatch = Schema.Struct({
   acceptanceCriteria: Schema.optionalKey(Schema.Array(Schema.String)),
   ruleRefs: Schema.optionalKey(Schema.Array(Schema.String)),
   outcomes: Schema.optionalKey(Schema.Array(OutcomeId)),
-  boundaries: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.String))),
+  boundaries: Schema.String.pipe(Schema.Array, Schema.NullOr, Schema.optionalKey),
   risk: Schema.optionalKey(Schema.NullOr(CardRisk)),
-  requiredEvidence: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.String))),
+  requiredEvidence: Schema.String.pipe(Schema.Array, Schema.NullOr, Schema.optionalKey),
   humanDecision: Schema.optionalKey(Schema.NullOr(Schema.String)),
 }).annotate({ identifier: "CardPatch" });
 export type CardPatch = typeof CardPatch.Type;
@@ -529,8 +529,9 @@ export const BoardEditRequested = Schema.TaggedStruct("Requested", {
   request: UserChangeRequest,
 }).pipe(jsonTagged);
 
+export const BoardEditResultCases = Schema.Union([BoardEditApplied, BoardEditRequested]);
 /** Answer to a board change: the saved state, or the request stored for an executing card. */
-export type BoardEditResultCases = typeof BoardEditApplied.Type | typeof BoardEditRequested.Type;
+export type BoardEditResultCases = typeof BoardEditResultCases.Type;
 
 const blockerFields = {
   detail: Schema.NonEmptyString,

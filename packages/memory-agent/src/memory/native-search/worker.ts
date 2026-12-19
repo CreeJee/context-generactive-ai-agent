@@ -62,21 +62,24 @@ const stepSpans = Effect.fnUntraced(function* (
     const to = from + BigInt(Math.round(ms * 1_000_000));
     return [to, { name, from, to }] as const;
   });
-  yield* Effect.forEach(windows, ({ name, from, to }) =>
-    Effect.sync(() =>
-      tracer
-        .span({
-          name,
-          parent,
-          annotations: Context.empty(),
-          links: [],
-          startTime: from,
-          kind: "internal",
-          root: Option.isNone(parent),
-          sampled: Option.match(parent, { onNone: () => true, onSome: (span) => span.sampled }),
-        })
-        .end(to, Exit.void),
-    ),
+  yield* Effect.forEach(
+    windows,
+    ({ name, from, to }) =>
+      Effect.sync(() =>
+        tracer
+          .span({
+            name,
+            parent,
+            annotations: Context.empty(),
+            links: [],
+            startTime: from,
+            kind: "internal",
+            root: Option.isNone(parent),
+            sampled: Option.match(parent, { onNone: () => true, onSome: (span) => span.sampled }),
+          })
+          .end(to, Exit.void),
+      ),
+    { concurrency: 1 },
   );
 });
 
@@ -556,8 +559,10 @@ const handlers = NativeOwnerRpcs.toLayer(
     return NativeOwnerRpcs.of({
       Open: () =>
         opened.pipe(
-          Effect.map((current) => current.ready),
-          Effect.mapError(reported),
+          Effect.mapBoth({
+            onSuccess: (current) => current.ready,
+            onFailure: reported,
+          }),
         ),
       // Named by the command, so a trace tells a slow save from a slow add.
       Execute: (command) =>

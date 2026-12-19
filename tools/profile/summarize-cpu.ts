@@ -1,3 +1,4 @@
+import * as Num from "effect/Number";
 import {
   Array as Arr,
   Effect,
@@ -48,7 +49,7 @@ const ownerOf = (file: string) => {
   const dependency = segments.length > 1 ? segments.at(-1) : undefined;
   if (dependency !== undefined) {
     const [scope, name] = dependency.split("/");
-    return scope?.startsWith("@") === true ? `${scope}/${name}` : (scope ?? file);
+    return scope?.startsWith("@") ? `${scope}/${name}` : (scope ?? file);
   }
   if (file.startsWith("/")) return "(작업 폴더 밖)";
   return file.split("/").slice(0, 2).join("/");
@@ -89,7 +90,7 @@ const summarizeCpuProfileBody = (profile: CpuProfile, root: string, top: number)
   const owners = MutableHashMap.empty<string, number>();
   const categories = MutableHashMap.empty<string, number>();
   const wall = profile.endTime - profile.startTime;
-  const average = profile.samples.length === 0 ? 0 : wall / profile.samples.length;
+  const average = Option.getOrElse(Num.divide(wall, profile.samples.length), () => 0);
   profile.samples.forEach((sampleId, index) => {
     // A delta is the gap before its sample, so each sample lasts until the next one.
     const duration = profile.timeDeltas[index + 1] ?? average;
@@ -121,7 +122,11 @@ const summarizeCpuProfileBody = (profile: CpuProfile, root: string, top: number)
       .slice(0, top)
       .map(
         ([key, micros]) =>
-          `${ms(micros)}  ${share(micros, wall)}  ${ms(Option.getOrElse(MutableHashMap.get(total, key), () => 0))}  ${key}`,
+          `${ms(micros)}  ${share(micros, wall)}  ${total.pipe(
+            MutableHashMap.get(key),
+            Option.getOrElse(() => 0),
+            ms,
+          )}  ${key}`,
       ),
     "",
     `total 기준 상위 ${top} (VM 분류 제외)`,

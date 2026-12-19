@@ -191,7 +191,7 @@ testAgent({ testProvider: { responder: gatedResponder } })("message queue", (it)
         Effect.fnUntraced(function* (change) {
           expect(yield* Effect.flip(change)).toMatchObject({ reason: "reserved" });
         }),
-        { discard: true },
+        { discard: true, concurrency: 1 },
       );
       expect((yield* queue.get(sessionId, first.id))?.text).toBe("first");
       yield* queue.releaseNext(sessionId, "wrong-id");
@@ -472,7 +472,7 @@ testAgent({ testProvider: { responder: gatedResponder } })("message queue", (it)
 
       const [held] = (yield* queueOf(session.id)).items;
       expect(held?.state).toEqual(QueueItemState.held({ draft: null }));
-      const confirmed = yield* agent.editQueued(session.id, held!.id, QueueEdit.confirm());
+      const confirmed = yield* agent.editQueued(session.id, held.id, QueueEdit.confirm());
       expect(confirmed?.state).toEqual(QueueItemState.waiting({ delivery: "wake" }));
       // Confirming is the user's go: with nothing running, the server sends it as the next turn.
       yield* until(() => session.invocations().length === 2, "the confirmed turn");
@@ -493,8 +493,10 @@ testAgent({ testProvider: { responder: gatedResponder } })("chat across restarts
         const env = yield* TestEnv;
         const sessionId = yield* freshSession;
         const queue = yield* current(MessageQueue);
-        const [a, b, c] = yield* Effect.forEach(["first", "second", "third"], (text) =>
-          queue.add(sessionId, text, [], "wake"),
+        const [a, b, c] = yield* Effect.forEach(
+          ["first", "second", "third"],
+          (text) => queue.add(sessionId, text, [], "wake"),
+          { concurrency: 1 },
         );
         const texts = Effect.map(queue.deliverable(sessionId), (found) =>
           found.map((message) => message.text),
@@ -502,46 +504,46 @@ testAgent({ testProvider: { responder: gatedResponder } })("chat across restarts
 
         expect(yield* texts).toEqual(["first", "second", "third"]);
         expect((yield* queue.snapshot(sessionId)).nextDelivery).toEqual(NextDelivery.server());
-        yield* queue.edit(sessionId, b!.id, "second, half typed");
+        yield* queue.edit(sessionId, b.id, "second, half typed");
         // The edited message and everything after it wait; unsaved text is not the message.
         expect(yield* texts).toEqual(["first"]);
         expect((yield* queue.snapshot(sessionId)).nextDelivery).toEqual(NextDelivery.server());
         // A snapshot is advisory: delivery reselects after each edit.
-        yield* queue.edit(sessionId, a!.id, "first draft");
+        yield* queue.edit(sessionId, a.id, "first draft");
         expect((yield* queue.snapshot(sessionId)).nextDelivery).toEqual(
-          NextDelivery.blocked({ messageId: a!.id, reason: "editing" }),
+          NextDelivery.blocked({ messageId: a.id, reason: "editing" }),
         );
         expect(yield* queue.deliverable(sessionId)).toEqual([]);
-        yield* queue.save(sessionId, a!.id, "first");
-        expect(yield* queue.get(sessionId, b!.id)).toMatchObject({
+        yield* queue.save(sessionId, a.id, "first");
+        expect(yield* queue.get(sessionId, b.id)).toMatchObject({
           text: "second",
           state: QueueItemState.editing({ draft: "second, half typed" }),
         });
-        yield* queue.save(sessionId, b!.id, "second, edited");
+        yield* queue.save(sessionId, b.id, "second, edited");
         expect(yield* texts).toEqual(["first", "second, edited", "third"]);
 
-        yield* queue.remove(sessionId, a!.id);
-        yield* queue.edit(sessionId, c!.id, "third, unsaved");
+        yield* queue.remove(sessionId, a.id);
+        yield* queue.edit(sessionId, c.id, "third, unsaved");
         yield* env.reopen;
         const after = yield* current(MessageQueue);
         // Nothing goes out on its own after a restart; the unsaved edit is kept as a draft.
         expect(yield* after.deliverable(sessionId)).toEqual([]);
         expect((yield* after.snapshot(sessionId)).nextDelivery).toEqual(
-          NextDelivery.blocked({ messageId: b!.id, reason: "held" }),
+          NextDelivery.blocked({ messageId: b.id, reason: "held" }),
         );
         expect((yield* after.list(sessionId, null)).map((message) => message.state)).toEqual([
           QueueItemState.held({ draft: null }),
           QueueItemState.held({ draft: "third, unsaved" }),
         ]);
-        yield* after.confirm(sessionId, b!.id);
+        yield* after.confirm(sessionId, b.id);
         expect((yield* after.deliverable(sessionId)).map((message) => message.text)).toEqual([
           "second, edited",
         ]);
-        yield* after.markDelivered(b!.id, "next_turn", null);
+        yield* after.markDelivered(b.id, "next_turn", null);
         expect((yield* after.snapshot(sessionId)).nextDelivery).toEqual(
-          NextDelivery.blocked({ messageId: c!.id, reason: "held" }),
+          NextDelivery.blocked({ messageId: c.id, reason: "held" }),
         );
-        yield* after.remove(sessionId, c!.id);
+        yield* after.remove(sessionId, c.id);
         expect((yield* after.snapshot(sessionId)).nextDelivery).toEqual(NextDelivery.empty());
       }),
   );
@@ -585,14 +587,13 @@ testAgent({ testProvider: { responder: gatedResponder } })("chat across restarts
         ).toEqual([]);
         // The server goes on in a new run whose model is told why.
         yield* until(() => session.invocations().length > asked, "the continuation");
+        const invocation = session.invocations()[asked];
         expect(
-          session
-            .invocations()
-            [asked]!.history.some(
-              (message) =>
-                message.role === "user" &&
-                messageText(message).includes("The server restarted while the previous answer"),
-            ),
+          invocation.history.some(
+            (message) =>
+              message.role === "user" &&
+              messageText(message).includes("The server restarted while the previous answer"),
+          ),
         ).toBe(true);
       }),
   );

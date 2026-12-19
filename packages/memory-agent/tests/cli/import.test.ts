@@ -91,14 +91,14 @@ layer(NodeServices.layer)((it) => {
       const { home, storage } = yield* fixture();
       // The app's own lock, taken exactly as the server takes it.
       yield* lockStorageRoot({ storageRoot: storage, port: 5173, instanceId: "app-under-test" });
-      const refused = yield* Effect.flip(
-        Effect.scoped(
-          // @effect-diagnostics-next-line strictEffectProvide:off
-          Effect.provide(
-            Effect.flatMap(GlobalConfig, (config) => config.read),
-            writableMemoryLayer({ storage, importsHome: home, embedder: fakeEmbedderLayer }),
-          ),
+      const refused = yield* GlobalConfig.pipe(
+        Effect.flatMap((config) => config.read),
+        // @effect-diagnostics-next-line strictEffectProvide:off
+        Effect.provide(
+          writableMemoryLayer({ storage, importsHome: home, embedder: fakeEmbedderLayer }),
         ),
+        Effect.scoped,
+        Effect.flip,
       );
       if (!Schema.is(StorageLockHeld)(refused))
         return expect.unreachable("the import was refused for another reason");

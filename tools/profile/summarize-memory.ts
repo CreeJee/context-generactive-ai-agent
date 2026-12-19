@@ -1,3 +1,4 @@
+import * as Num from "effect/Number";
 import { Array as Arr, Effect, FileSystem, Order, Schema } from "effect";
 import { Function as EffectFunction } from "effect";
 import { MemoryLine, type MemorySample, type SampledProcess } from "./memory-sample.ts";
@@ -10,10 +11,11 @@ export const readMemorySamples = Effect.fnUntraced(function* (file: string) {
   return yield* Effect.forEach(
     text.split("\n").filter((line) => line.trim() !== ""),
     (line) => decodeLine(line),
+    { concurrency: 1 },
   );
 });
 
-const sum = (values: ReadonlyArray<number>) => values.reduce((total, value) => total + value, 0);
+const sum = (values: ReadonlyArray<number>) => Num.sumAll(values);
 const percentile = (sorted: ReadonlyArray<number>, fraction: number) =>
   sorted[Math.min(sorted.length - 1, Math.floor(fraction * sorted.length))] ?? 0;
 const mb = (kb: number) => (kb / 1024).toFixed(0).padStart(8);
@@ -49,14 +51,14 @@ const statsByName = (samples: ReadonlyArray<MemorySample>): ReadonlyArray<NameSt
       name,
       count: group.length,
       totalKb: rssOf(group),
-      singleKb: Math.max(...group.map((process) => process.rssKb)),
+      singleKb: Arr.reduce(group, 0, (best, process) => Math.max(best, process.rssKb)),
     })),
   );
   return Object.entries(Arr.groupBy(perSample, (entry) => entry.name)).map(([name, entries]) => ({
     name,
-    peakCount: Math.max(...entries.map((entry) => entry.count)),
-    peakTotalKb: Math.max(...entries.map((entry) => entry.totalKb)),
-    peakSingleKb: Math.max(...entries.map((entry) => entry.singleKb)),
+    peakCount: Arr.reduce(entries, 0, (best, entry) => Math.max(best, entry.count)),
+    peakTotalKb: Arr.reduce(entries, 0, (best, entry) => Math.max(best, entry.totalKb)),
+    peakSingleKb: Arr.reduce(entries, 0, (best, entry) => Math.max(best, entry.singleKb)),
   }));
 };
 

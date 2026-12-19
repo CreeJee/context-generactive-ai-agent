@@ -202,7 +202,7 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           // Frontiers stay small under the budget, so a linear scan keeps this obvious.
           const top = Arr.reduce(walk.frontier, 0, (top, candidate, index) =>
-            candidate.utility > walk.frontier[top]!.utility ? index : top,
+            candidate.utility > walk.frontier[top].utility ? index : top,
           );
           const candidate = walk.frontier[top];
           if (candidate === undefined) return { ...walk, complete: Option.some(true) };
@@ -323,20 +323,27 @@ const make = Effect.gen(function* () {
         Effect.map((causes) => Arr.prepend(causes, start)),
       );
 
-      const challenged = yield* Effect.forEach(chain, (target) =>
-        Effect.flatMap(challenges(target.id), (rows) =>
-          Effect.forEach(rows, (row) => {
-            const edge = edgeOfRow(row);
-            return Match.value(edge.kind).pipe(
-              Match.whenOr("corrects", "retracts", (kind) =>
-                Effect.map(nodeById(edge.fromId), (node) =>
-                  node === null ? [] : [{ node, kind, target: target.id }],
-                ),
-              ),
-              Match.orElse(() => Effect.succeed([])),
-            );
-          }),
-        ),
+      const challenged = yield* Effect.forEach(
+        chain,
+        (target) =>
+          Effect.flatMap(challenges(target.id), (rows) =>
+            Effect.forEach(
+              rows,
+              (row) => {
+                const edge = edgeOfRow(row);
+                return Match.value(edge.kind).pipe(
+                  Match.whenOr("corrects", "retracts", (kind) =>
+                    Effect.map(nodeById(edge.fromId), (node) =>
+                      node === null ? [] : [{ node, kind, target: target.id }],
+                    ),
+                  ),
+                  Match.orElse(() => Effect.succeed([])),
+                );
+              },
+              { concurrency: 1 },
+            ),
+          ),
+        { concurrency: 1 },
       );
       const challengedBy: Provenance["challengedBy"] = challenged.flat(2);
 

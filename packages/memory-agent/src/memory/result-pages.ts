@@ -1,3 +1,4 @@
+import * as Num from "effect/Number";
 import { Array as Arr, Effect, Iterable, Option, Ref, Schema, Stream } from "effect";
 import { SqlClient } from "effect/sql";
 import type { EvidencePage } from "./nodes.ts";
@@ -237,7 +238,7 @@ export const createResultPageReader = Effect.gen(function* () {
     const index =
       cached?.size === size ? cached : yield* indexOf(id, projectId, sessionId, size, started);
     if (index === null) return null;
-    const start = Math.min(Math.max(0, Math.trunc(offset)), index.length);
+    const start = Num.clamp(Math.trunc(offset), { minimum: 0, maximum: index.length });
     // Offsets only grow, so the last checkpoint at or before the start is the nearest.
     const point = Option.getOrElse(
       Arr.findLast(index.points, (candidate) => candidate.offset <= start),
@@ -299,7 +300,7 @@ export const createResultPageReader = Effect.gen(function* () {
     );
     if (Option.isNone(blocks)) return null;
     const text = blocks.value.map((block) => block.text).join("");
-    const start = Math.min(Math.max(0, Math.trunc(offset)), text.length);
+    const start = Num.clamp(Math.trunc(offset), { minimum: 0, maximum: text.length });
     const found = Arr.fromIterable(
       Iterable.take(
         Iterable.map(
@@ -320,7 +321,7 @@ export const createResultPageReader = Effect.gen(function* () {
       ),
       nextOffset:
         found.length > searchMatches
-          ? Option.getOrNull(Option.map(Arr.last(shown), (at) => at + 1))
+          ? Option.getOrNull(Option.map(Arr.last(shown), Num.increment))
           : null,
       length: text.length,
     };

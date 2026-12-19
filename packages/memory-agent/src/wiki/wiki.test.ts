@@ -111,7 +111,7 @@ describe("Wiki", () => {
       expect(
         base.glossary
           .map(({ value }) => [value.domainTerm, value.codeTerm])
-          .sort(([left], [right]) => left.localeCompare(right)),
+          .toSorted(([left], [right]) => left.localeCompare(right)),
       ).toEqual([
         ["발주", "Order"],
         ["주문", "Purchase"],

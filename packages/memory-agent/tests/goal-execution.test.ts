@@ -130,7 +130,7 @@ describe("GoalExecution workflow", () => {
                 GoalExecutionAdmissionRefused.make({ reason: "owner_mismatch" }),
               );
             }),
-            { discard: true },
+            { discard: true, concurrency: 1 },
           );
           expect(MutableRef.get(binds)).toBe(1);
           expect(yield* sqlGet("SELECT count(*) AS n FROM owner_workflow_executions")).toEqual({

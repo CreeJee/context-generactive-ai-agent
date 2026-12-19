@@ -33,7 +33,7 @@ const fakeDiscord = Effect.fnUntraced(function* (replies: readonly Reply[]) {
   const received = yield* Ref.make<readonly { url: string; body: string }[]>([]);
   const arrived = yield* Deferred.make<void>();
   const release = yield* Ref.make<Deferred.Deferred<void> | null>(null);
-  const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
+  const runPromise = Effect.runPromiseWith(yield* Effect.context());
   const fetch: typeof globalThis.fetch = (input, init) => {
     const request = new Request(input, init);
     return runPromise(

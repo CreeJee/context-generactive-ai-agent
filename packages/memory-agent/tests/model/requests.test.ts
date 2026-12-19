@@ -29,11 +29,14 @@ const goldenHistories = Effect.gen(function* () {
   const path = yield* Path.Path;
   const directory = path.join(import.meta.dirname, "../golden/__golden__");
   const names = (yield* fs.readDirectory(directory)).filter((name) => name.endsWith(".json"));
-  const files = yield* Effect.forEach(names.toSorted(), (name) =>
-    Effect.map(
-      Effect.flatMap(fs.readFileString(path.join(directory, name)), decodeGolden),
-      (golden) => ({ name: path.basename(name, ".json"), golden }),
-    ),
+  const files = yield* Effect.forEach(
+    names.toSorted(),
+    (name) =>
+      Effect.map(
+        Effect.flatMap(fs.readFileString(path.join(directory, name)), decodeGolden),
+        (golden) => ({ name: path.basename(name, ".json"), golden }),
+      ),
+    { concurrency: 1 },
   );
   return files.flatMap(({ name, golden: { threads = [], history = [] } }) => [
     ...threads.map((thread) => ({
@@ -236,9 +239,12 @@ describe("Effect AI subscription and compatible models", () => {
   it.effect("keeps every stored message through the prompt", () =>
     Effect.gen(function* () {
       (yield* allHistories).forEach(({ name, history }) => {
-        expect(fromPrompt(toPrompt(history, [system])), name).toStrictEqual({
-          system: [system],
-          history,
+        expect({ name, prompt: fromPrompt(toPrompt(history, [system])) }).toStrictEqual({
+          name,
+          prompt: {
+            system: [system],
+            history,
+          },
         });
       });
     }),
@@ -248,11 +254,13 @@ describe("Effect AI subscription and compatible models", () => {
   it.effect("sends the requests in the golden files", () =>
     allHistories.pipe(
       Effect.flatMap(
-        Effect.forEach(({ name, history }) =>
-          Effect.map(
-            requestBodies({ threadId: "thread-1", stored: [...history, next] }),
-            (bodies) => ({ name, bodies }),
-          ),
+        Effect.forEach(
+          ({ name, history }) =>
+            Effect.map(
+              requestBodies({ threadId: "thread-1", stored: [...history, next] }),
+              (bodies) => ({ name, bodies }),
+            ),
+          { concurrency: 1 },
         ),
       ),
       Effect.map(Arr.dedupeWith((a, b) => sameBodies(a.bodies, b.bodies))),

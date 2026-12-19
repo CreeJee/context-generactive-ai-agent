@@ -142,7 +142,7 @@ it.effect(
     Effect.gen(function* () {
       const pending = past.slice(0, 2);
       const f = fixture(pending);
-      const result = past[2]!;
+      const result = past[2];
       const restored = yield* f.restore("new", "new-model")([...pending, result]);
       expect(restored).toEqual([
         notice,
@@ -161,11 +161,7 @@ it.effect("rejects an invalidated boundary instead of dropping unrelated history
       f.restore(
         "new",
         "new-model",
-      )([
-        past[0]!,
-        past[1]!,
-        { role: "tool", toolCallId: "old-call", content: "different result" },
-      ]),
+      )([past[0], past[1], { role: "tool", toolCallId: "old-call", content: "different result" }]),
     );
     expect(ModelHandoffReason.guards.HistoryChanged(failed.reason)).toBe(true);
   }),

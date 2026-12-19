@@ -221,6 +221,7 @@ testAgent()("kanban board", (it) => {
           move("missing", "ready", "blocked"),
         ],
         Effect.flip,
+        { concurrency: 1 },
       );
       expect(refused).toEqual(
         (["card_status_changed", "card_transition_invalid", "card_missing"] as const).map(
@@ -310,7 +311,7 @@ testAgent()("kanban board", (it) => {
         ] as const,
         ([from, to]) =>
           workflows.transitionCard(executing, { cardId: "a", from, to }, orchestrator),
-        { discard: true },
+        { discard: true, concurrency: 1 },
       );
       yield* workflows.holdCard(executing, { cardId: "b", hold: true }, user);
       const closed = yield* workflows.editBoard(

@@ -70,10 +70,12 @@ export const streamStarted = (view: ChatView): ChatView => ({ ...view, streamed:
 type Parts = ReadonlyArray<MessagePart>;
 type ToolCall = (typeof MessagePart.cases)["tool-call"]["Type"];
 
-const isText = MessagePart.guards.text;
-const isThinking = MessagePart.guards.thinking;
-const isToolCall = MessagePart.guards["tool-call"];
-const isToolResult = MessagePart.guards["tool-result"];
+const {
+  text: isText,
+  thinking: isThinking,
+  "tool-call": isToolCall,
+  "tool-result": isToolResult,
+} = MessagePart.guards;
 
 /** Changes assistant message `id`, which is added when it is new. */
 const writing = (view: ChatView, id: string, change: (parts: Parts) => Parts): ChatView => {

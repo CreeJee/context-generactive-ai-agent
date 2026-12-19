@@ -3,7 +3,14 @@
   "compilerOptions": {
     "declaration": false,
     "declarationMap": false,
-    "typeRoots": ["../../packages/memory-agent/node_modules/@types"]
+    "typeRoots": ["../../packages/memory-agent/node_modules/@types"],
+    "plugins": [
+      {
+        "name": "@effect/language-service",
+        "diagnostics": false,
+        "pipeableMinArgCount": 3
+      }
+    ]
   },
   "include": ["*.ts"]
 }

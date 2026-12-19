@@ -46,10 +46,10 @@ const scopedOwner = Effect.acquireRelease(
 );
 /** The test platform, with one `RunLogSignals` for every log a test opens, as `AgentChat` has. */
 const withOwnerLogs = <A, E, R>(program: Effect.Effect<A, E, R>) =>
-  withTestPlatform(
-    Effect.flatMap(Layer.build(RunLogSignals.layer), (context) =>
-      Effect.provideContext(program, context),
-    ),
+  RunLogSignals.layer.pipe(
+    Layer.build,
+    Effect.flatMap((context) => Effect.provideContext(program, context)),
+    withTestPlatform,
   );
 /** Lets the forked reader run up to its next wait on the test clock. */
 const settle = Effect.repeat(Effect.yieldNow, { times: 50 });
@@ -89,7 +89,7 @@ describe("central SQLite run log", () => {
               reason: "invalid_offset",
             });
           }),
-          { discard: true },
+          { discard: true, concurrency: 1 },
         );
         yield* log.close;
         yield* log.close;
@@ -107,12 +107,14 @@ describe("central SQLite run log", () => {
       Effect.gen(function* () {
         const db = yield* scopedOwner;
         const reader = yield* runLog(db);
-        const tail = yield* Effect.forkChild(Stream.runCollect(Stream.take(reader.read("-1"), 1)));
+        const tail = yield* reader
+          .read("-1")
+          .pipe(Stream.take(1), Stream.runCollect, Effect.forkChild);
         const writer = yield* runLog(db);
         yield* writer.append(lifecycle("RUN_STARTED"));
         const [read] = yield* Fiber.join(tail);
         expect(read?.event.type).toBe("RUN_STARTED");
-        const waiting = yield* Effect.forkChild(Stream.runDrain(reader.read(read!.offset)));
+        const waiting = yield* Effect.forkChild(Stream.runDrain(reader.read(read.offset)));
         yield* Fiber.interrupt(waiting);
         yield* reader.append(lifecycle("RUN_FINISHED"));
       }),
@@ -127,9 +129,14 @@ describe("central SQLite run log", () => {
           const db = yield* scopedOwner;
           const log = yield* runLog(db);
           const reads = pageReads();
-          const tail = yield* Effect.forkChild(
-            Stream.runCollect(Stream.take(log.read("-1"), 2)).pipe(Effect.withTracer(reads.tracer)),
-          );
+          const tail = yield* log
+            .read("-1")
+            .pipe(
+              Stream.take(2),
+              Stream.runCollect,
+              Effect.withTracer(reads.tracer),
+              Effect.forkChild,
+            );
           yield* settle;
           yield* log.append(lifecycle("RUN_STARTED"));
           yield* settle;
@@ -195,7 +202,7 @@ describe("central SQLite run log", () => {
         yield* Effect.forEach(
           Array.from({ length: 10 }),
           () => Effect.andThen(TestClock.adjust("1 second"), settle),
-          { discard: true },
+          { discard: true, concurrency: 1 },
         );
         // The first read, then one per second.
         expect(reads.count()).toBe(11);
@@ -280,8 +287,8 @@ describe("central SQLite run log", () => {
           Effect.sync(() => owner(path)),
           (db) => Effect.sync(() => db.close()),
         );
-        const reopened = yield* runLog(after, { ...binding, resumeOffset: offsets[0]! });
-        const replay = yield* Stream.runCollect(reopened.read(offsets[0]!));
+        const reopened = yield* runLog(after, { ...binding, resumeOffset: offsets[0] });
+        const replay = yield* Stream.runCollect(reopened.read(offsets[0]));
         expect(replay.map(({ event }) => event.type)).toEqual(["RUN_FINISHED"]);
         expect(replay.map(({ offset }) => offset)).toEqual([offsets[1]]);
         expect(

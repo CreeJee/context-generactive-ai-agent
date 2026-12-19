@@ -1,3 +1,4 @@
+import * as Num from "effect/Number";
 import {
   Array as Arr,
   Deferred,
@@ -299,7 +300,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
               if (agent.card.id !== "a" && agent.card.id !== "b") return finished;
               if (agent.generation > 1) return finished;
               // Both cards run at once before either yields.
-              const count = yield* Ref.updateAndGet(started, (n) => n + 1);
+              const count = yield* Ref.updateAndGet(started, Num.increment);
               if (count === 2) yield* Deferred.succeed(bothStarted, undefined);
               yield* Deferred.await(bothStarted);
               return CardAgentOutcome.Yielded({
@@ -363,7 +364,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
           agent: () => Effect.succeed(finished),
           verifyOutcome: () =>
             Effect.as(
-              Ref.update(checks, (count) => count + 1),
+              Ref.update(checks, Num.increment),
               CardVerdict.Failed({ failure: VerdictFailure.cases.Unavailable.make({}) }),
             ),
         });
@@ -394,14 +395,12 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
           agent: ({ notes, generation }) =>
             Effect.as(Ref.update(runs, Arr.append({ notes, generation })), finished),
           verify: () =>
-            Effect.map(
-              Ref.getAndUpdate(verdicts, (count) => count + 1),
-              (count) =>
-                count === 0
-                  ? CardVerdict.Failed({
-                      failure: VerdictFailure.cases.Rejected.make({ note: "add.js is missing" }),
-                    })
-                  : passed,
+            Effect.map(Ref.getAndUpdate(verdicts, Num.increment), (count) =>
+              count === 0
+                ? CardVerdict.Failed({
+                    failure: VerdictFailure.cases.Rejected.make({ note: "add.js is missing" }),
+                  })
+                : passed,
             ),
         });
         yield* run(
@@ -477,11 +476,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
                 failure: VerdictFailure.cases.Rejected.make({ note: "search is missing" }),
               }),
             ),
-          verifyGoal: () =>
-            Effect.as(
-              Ref.update(goalChecks, (count) => count + 1),
-              passed,
-            ),
+          verifyGoal: () => Effect.as(Ref.update(goalChecks, Num.increment), passed),
         });
         yield* run(
           Effect.scoped(
@@ -684,11 +679,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
               Ref.update(verified, (ids) => [...ids, input.card.id]),
               passed,
             ),
-          verifyGoal: () =>
-            Effect.as(
-              Ref.update(goalChecks, (count) => count + 1),
-              passed,
-            ),
+          verifyGoal: () => Effect.as(Ref.update(goalChecks, Num.increment), passed),
         });
         const goal = yield* run(
           Effect.gen(function* () {
@@ -766,7 +757,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
           Effect.fnUntraced(function* (id) {
             expect(yield* fs.readFileString(`${fixture.project}/${id}.txt`)).toBe(`${id}\n`);
           }),
-          { discard: true },
+          { discard: true, concurrency: 1 },
         );
       }),
     gitTimeout,
@@ -997,7 +988,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             ).toEqual(
               [goalU, goalM]
                 .map((goal) => [goal.goalInstanceId, goalDecisionCardId, "ProtectedBranchMerge"])
-                .toSorted(([left], [right]) => left!.localeCompare(right!)),
+                .toSorted(([left], [right]) => left.localeCompare(right)),
             );
             expect(yield* (yield* ProjectScheduler).waitingOn(goalW.goalInstanceId)).toEqual([
               goalM.goalInstanceId,
@@ -1316,18 +1307,21 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             const board = yield* executingBoard(fixture, [card("a"), card("b")]);
             const attempts = yield* CardAttempts;
             const workflows = yield* Workflows;
-            yield* Effect.forEach(["a", "b"], (cardId) =>
-              Effect.andThen(
-                attempts.updateLadder(board.goalInstanceId, cardId, (current) => ({
-                  ...current,
-                  reason: CardHoldReason.cases.ReplanRequested.make({ failure: null }),
-                })),
-                workflows.transitionCard(
-                  board.sessionId,
-                  { cardId, from: "ready", to: "blocked" },
-                  orchestrator,
+            yield* Effect.forEach(
+              ["a", "b"],
+              (cardId) =>
+                Effect.andThen(
+                  attempts.updateLadder(board.goalInstanceId, cardId, (current) => ({
+                    ...current,
+                    reason: CardHoldReason.cases.ReplanRequested.make({ failure: null }),
+                  })),
+                  workflows.transitionCard(
+                    board.sessionId,
+                    { cardId, from: "ready", to: "blocked" },
+                    orchestrator,
+                  ),
                 ),
-              ),
+              { concurrency: 1 },
             );
             // The planner's run moved one card back; the other stays blocked.
             yield* workflows.transitionCard(
@@ -1550,7 +1544,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
               yield* Effect.forEach(
                 ["fix1", "fix2", "fix3"],
                 (id) => Effect.andThen(Queue.take(heard), plannerAdds(board.sessionId, id)),
-                { discard: true },
+                { discard: true, concurrency: 1 },
               );
               const stalled = Effect.map(
                 (yield* KanbanBoardActions).view(board.sessionId),
@@ -1833,14 +1827,16 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
               [part("b1"), part("b2")],
               orchestrator,
             );
-            expect(yield* Effect.forEach(first.cardIds, depthOf)).toEqual([1, 1]);
+            expect(yield* Effect.forEach(first.cardIds, depthOf, { concurrency: 1 })).toEqual([
+              1, 1,
+            ]);
             const second = yield* actions.splitCard(
               board.sessionId,
               first.cardIds[0] ?? "",
               [part("b1x")],
               orchestrator,
             );
-            expect(yield* Effect.forEach(second.cardIds, depthOf)).toEqual([2]);
+            expect(yield* Effect.forEach(second.cardIds, depthOf, { concurrency: 1 })).toEqual([2]);
 
             const before = yield* workflows.get(board.sessionId);
             const refused = yield* Effect.flip(

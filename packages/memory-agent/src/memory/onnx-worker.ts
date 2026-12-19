@@ -1,6 +1,6 @@
 // Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
 import type { Worker as NodeThreadWorker } from "node:worker_threads";
-import { Deferred, Effect, Exit, Layer, Scope } from "effect";
+import { Cause, Deferred, Effect, Exit, Layer, Scope } from "effect";
 import * as EffectWorker from "effect/workers/Worker";
 import { WorkerError, WorkerReceiveError } from "effect/workers/WorkerError";
 
@@ -26,10 +26,10 @@ const onnxWorkerPlatform = Layer.succeed(EffectWorker.WorkerPlatform)(
           Effect.suspend(() => {
             if (Deferred.isDoneUnsafe(exitDeferred)) return Effect.void;
             worker.ref();
-            return Effect.try(() => worker.postMessage([1])).pipe(
-              Effect.ignoreCause,
-              Effect.andThen(Deferred.await(exitDeferred)),
-            );
+            return Effect.try({
+              try: () => worker.postMessage([1]),
+              catch: (cause) => new Cause.UnknownError(cause),
+            }).pipe(Effect.ignoreCause, Effect.andThen(Deferred.await(exitDeferred)));
           }),
         ),
         worker,

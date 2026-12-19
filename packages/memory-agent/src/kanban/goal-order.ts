@@ -51,8 +51,10 @@ const make = Effect.gen(function* () {
         WHERE s.project_id = ${projectId} AND s.archived_at IS NULL
         ORDER BY r.rank IS NULL, r.rank, s.created_at, s.id`.pipe(
       rows(SessionRow),
-      Effect.map((found): readonly string[] => found.map((row) => row.session_id)),
-      Effect.mapError(failed),
+      Effect.mapBoth({
+        onSuccess: (found): readonly string[] => found.map((row) => row.session_id),
+        onFailure: failed,
+      }),
     );
 
   /** Every project, placed ones first. Hidden projects keep their place: their boards may run. */
@@ -60,8 +62,10 @@ const make = Effect.gen(function* () {
       LEFT JOIN kanban_project_ranks r ON r.project_id = p.id
       ORDER BY r.rank IS NULL, r.rank, p.created_at, p.id`.pipe(
     rows(ProjectRow),
-    Effect.map((found): readonly string[] => found.map((row) => row.id)),
-    Effect.mapError(failed),
+    Effect.mapBoth({
+      onSuccess: (found): readonly string[] => found.map((row) => row.id),
+      onFailure: failed,
+    }),
   );
 
   return {
@@ -90,7 +94,7 @@ const make = Effect.gen(function* () {
                   (session, rank) => sql`INSERT INTO kanban_goal_ranks
                     (project_id, session_id, rank, updated_at)
                     VALUES (${projectId}, ${session}, ${rank}, ${at})`,
-                  { discard: true },
+                  { discard: true, concurrency: 1 },
                 ),
               ),
             ),
@@ -119,7 +123,7 @@ const make = Effect.gen(function* () {
                   next,
                   (project, rank) => sql`INSERT INTO kanban_project_ranks
                     (project_id, rank, updated_at) VALUES (${project}, ${rank}, ${at})`,
-                  { discard: true },
+                  { discard: true, concurrency: 1 },
                 ),
               ),
             ),

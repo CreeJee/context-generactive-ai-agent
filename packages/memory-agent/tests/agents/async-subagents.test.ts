@@ -449,7 +449,7 @@ testAgent({ testProvider })("asynchronous subagents", (it) => {
         ),
       );
       runs.slice(1).forEach((run, index) => {
-        expect(run.started_at).toBeGreaterThanOrEqual(runs[index]!.finished_at);
+        expect(run.started_at).toBeGreaterThanOrEqual(runs[index].finished_at);
       });
       expect(yield* userNodes(sessionId)).toBe(2);
     }),

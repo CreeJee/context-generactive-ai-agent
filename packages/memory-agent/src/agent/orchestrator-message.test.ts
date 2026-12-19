@@ -72,7 +72,7 @@ describe("toldIds", () => {
 });
 
 /** The ids of a set, in order. */
-const sorted = (ids: Iterable<string>) => Array.from(ids).sort();
+const sorted = (ids: Iterable<string>) => Array.from(ids).toSorted();
 
 /** A conversation whose last message tells two notifications, with no answer after it. */
 const told: ReadonlyArray<StoredMessage> = [

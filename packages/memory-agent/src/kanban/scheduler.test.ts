@@ -1,3 +1,4 @@
+import * as Num from "effect/Number";
 import {
   Array as Arr,
   Deferred,
@@ -37,7 +38,7 @@ const eventually = <A, E, R>(check: Effect.Effect<A, E, R>, done: (value: A) => 
 /** One gate per card id; a card's agent runs until its gate opens. */
 const gates = (ids: readonly string[]) =>
   Effect.map(
-    Effect.forEach(ids, () => Deferred.make<void>()),
+    Effect.forEach(ids, () => Deferred.make<void>(), { concurrency: 1 }),
     (made) => {
       const byId = HashMap.fromIterable(Arr.zip(ids, made));
       return {
@@ -70,10 +71,10 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
         agent: (agent: CardAgentRun) =>
           Effect.gen(function* () {
             yield* Ref.update(started, (list) => [...list, agent.card.id]);
-            const now = yield* Ref.updateAndGet(running, (count) => count + 1);
+            const now = yield* Ref.updateAndGet(running, Num.increment);
             yield* Ref.update(peak, (most) => Math.max(most, now));
             yield* gate.wait(agent.card.id);
-            yield* Ref.update(running, (count) => count - 1);
+            yield* Ref.update(running, Num.decrement);
             return finished;
           }),
       });
@@ -106,9 +107,9 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
               const list = yield* eventually(Ref.get(started), (now) => now.length === before + 1);
               expect(list.at(-1)).toBe(next);
             }),
-            { discard: true },
+            { discard: true, concurrency: 1 },
           );
-          yield* Effect.forEach(ids, gate.open, { discard: true });
+          yield* Effect.forEach(ids, gate.open, { discard: true, concurrency: 1 });
         }),
       );
       expect(yield* Ref.get(peak)).toBe(2);
@@ -165,7 +166,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
               yield* scheduler.setDependencies(goal.goalInstanceId, [goalA.goalInstanceId]);
               yield* orchestrator.start(goal.sessionId);
             }),
-            { discard: true },
+            { discard: true, concurrency: 1 },
           );
           const cycle = yield* scheduler
             .setDependencies(goalA.goalInstanceId, [goalC.goalInstanceId])

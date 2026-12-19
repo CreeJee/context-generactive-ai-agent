@@ -1,3 +1,4 @@
+import * as Num from "effect/Number";
 import {
   Array as Arr,
   Effect,
@@ -19,6 +20,7 @@ export const readSpans = Effect.fnUntraced(function* (file: string) {
   return yield* Effect.forEach(
     text.split("\n").filter((line) => line.trim() !== ""),
     (line) => decodeLine(line),
+    { concurrency: 1 },
   );
 });
 
@@ -30,7 +32,7 @@ interface NameStats {
   readonly interrupted: number;
 }
 
-const sum = (values: ReadonlyArray<number>) => values.reduce((total, value) => total + value, 0);
+const sum = (values: ReadonlyArray<number>) => Num.sumAll(values);
 const percentile = (sorted: ReadonlyArray<number>, fraction: number) =>
   sorted[Math.min(sorted.length - 1, Math.floor(fraction * sorted.length))] ?? 0;
 const ms = (value: number) => value.toFixed(1).padStart(10);
@@ -67,7 +69,7 @@ const statsTable = (title: string, rows: ReadonlyArray<NameStats>) => [
   title,
   "  total ms     self ms  count     p50 ms     p95 ms     max ms  err  int  name",
   ...rows.map((row) => {
-    const sorted = row.durations.toSorted((a, b) => a - b);
+    const sorted = row.durations.toSorted(Num.Order);
     return [
       ms(sum(sorted)),
       ms(row.selfMs),
@@ -112,7 +114,7 @@ const statementTable = (spans: ReadonlyArray<SpanRecord>, top: number) => {
       .toSorted((a, b) => sum(b.durations) - sum(a.durations))
       .slice(0, top)
       .map((row) => {
-        const sorted = row.durations.toSorted((a, b) => a - b);
+        const sorted = row.durations.toSorted(Num.Order);
         return [
           ms(sum(sorted)),
           String(sorted.length).padStart(6),
@@ -139,7 +141,7 @@ const slowestPaths = (spans: ReadonlyArray<SpanRecord>, top: number) => {
       ...Arr.unfold(
         parentOf(span),
         Option.map((parent) => [parent.name, parentOf(parent)] as const),
-      ).reverse(),
+      ).toReversed(),
       span.name,
     ].join(" > ");
   return spans

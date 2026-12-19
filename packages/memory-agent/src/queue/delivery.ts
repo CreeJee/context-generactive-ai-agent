@@ -24,8 +24,9 @@ const make = Effect.gen(function* () {
 
   /** The images a queued message still has; one deleted meanwhile is left out. */
   const imagesOf = (message: QueuedMessage) =>
-    Effect.map(Effect.forEach(message.attachmentIds, attachments.get), (found) =>
-      found.filter((attachment) => attachment !== null),
+    Effect.map(
+      Effect.forEach(message.attachmentIds, attachments.get, { concurrency: 1 }),
+      (found) => found.filter((attachment) => attachment !== null),
     );
 
   /** The queued message as the user turn the model receives. */
@@ -86,7 +87,7 @@ const make = Effect.gen(function* () {
                   scope.inBackground(record(binding, message).pipe(Effect.mapError(asRunFailed))),
                 ),
               ),
-          { discard: true },
+          { discard: true, concurrency: 1 },
         ).pipe(
           Effect.andThen(
             Effect.when(
@@ -98,7 +99,7 @@ const make = Effect.gen(function* () {
               Effect.succeed(found.length > 0),
             ),
           ),
-          Effect.andThen(Effect.forEach(found, toUserMessage)),
+          Effect.andThen(Effect.forEach(found, toUserMessage, { concurrency: 1 })),
         ),
     );
 

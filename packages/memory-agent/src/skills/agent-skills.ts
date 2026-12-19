@@ -293,7 +293,7 @@ const make = Effect.gen(function* () {
           SELECT id, ${run.toolCallId}, content_sha256, ${run.failed ? 1 : 0}, ${run.result}, ${at}
           FROM skill_candidates
           WHERE project_id = ${projectId} AND session_id = ${sessionId} AND name = ${run.name}`,
-        { discard: true },
+        { discard: true, concurrency: 1 },
       );
     }),
 
@@ -320,13 +320,19 @@ const make = Effect.gen(function* () {
       found: ReadonlyArray<FoundFolder>,
     ) {
       const at = yield* now;
-      const rows = yield* Effect.forEach(found, (folder) =>
-        Effect.all({
-          folder: Effect.succeed(folder),
-          sha: contentSha256(folder.files),
-          files: encodeFiles(folder.files),
-          id: random.uuidV7(),
-        }),
+      const rows = yield* Effect.forEach(
+        found,
+        (folder) =>
+          Effect.all(
+            {
+              folder: Effect.succeed(folder),
+              sha: contentSha256(folder.files),
+              files: encodeFiles(folder.files),
+              id: random.uuidV7(),
+            },
+            { concurrency: 1 },
+          ),
+        { concurrency: 1 },
       );
       const current = HashSet.fromIterable(
         Iterable.map(rows, (row) => `${row.folder.name}\n${row.sha}`),
@@ -339,7 +345,7 @@ const make = Effect.gen(function* () {
           yield* Effect.forEach(
             stale,
             (row) => sql`DELETE FROM skill_candidates WHERE id = ${row.id}`,
-            { discard: true },
+            { discard: true, concurrency: 1 },
           );
           yield* Effect.forEach(
             rows,
@@ -349,7 +355,7 @@ const make = Effect.gen(function* () {
                   updated_at)
               VALUES (${id}, ${projectId}, ${folder.name}, NULL, ${origin}, ${files}, ${sha},
                 ${at}, ${at})`,
-            { discard: true },
+            { discard: true, concurrency: 1 },
           );
         }),
       );

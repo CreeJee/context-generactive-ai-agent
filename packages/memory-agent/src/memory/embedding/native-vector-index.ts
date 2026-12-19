@@ -97,8 +97,10 @@ const nativeOwnerLayer = Layer.effectContext(
       Effect.flatMap(
         Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ file: Schema.String }))),
       ),
-      Effect.map((rows) => rows[0]?.file ?? ""),
-      Effect.mapError(failure("open")),
+      Effect.mapBoth({
+        onSuccess: (rows) => rows[0]?.file ?? "",
+        onFailure: failure("open"),
+      }),
     );
     const worker = yield* runtimeWorker("native-search-worker").pipe(
       Effect.mapError(failure("open")),
@@ -149,7 +151,7 @@ const makeNativeVectorIndex = Effect.gen(function* () {
     ids: readonly number[],
     query: (batch: readonly number[]) => Effect.Effect<readonly A[], E>,
   ) =>
-    Effect.forEach(Iterable.chunksOf(ids, idsPerStatement), query).pipe(
+    Effect.forEach(Iterable.chunksOf(ids, idsPerStatement), query, { concurrency: 1 }).pipe(
       Effect.map((batches) => batches.flat()),
     );
   const command = (input: OwnerCommand, operation: VectorIndexError["operation"]) =>
@@ -207,7 +209,7 @@ const makeNativeVectorIndex = Effect.gen(function* () {
           const native = Number(id);
           const seq =
             native < chunkVectorIdFloor ? Option.some(native) : HashMap.get(parentOf, native);
-          return Option.toArray(Option.map(seq, (found) => ({ seq: found, score: scores[rank]! })));
+          return Option.toArray(Option.map(seq, (found) => ({ seq: found, score: scores[rank] })));
         }),
         (left, right) => left.seq === right.seq,
       );
@@ -228,8 +230,10 @@ const makeNativeVectorIndex = Effect.gen(function* () {
     // Read every node's chunk ids in one transaction before the native await, not one node
     // per await: a purge between reads would otherwise leave a partial snapshot.
     const chunkIds = yield* sql.withTransaction(chunksOfNodes(seqs)).pipe(
-      Effect.map((chunks) => chunks.map((chunk) => chunk.vector_id)),
-      Effect.mapError(failure("remove")),
+      Effect.mapBoth({
+        onSuccess: (chunks) => chunks.map((chunk) => chunk.vector_id),
+        onFailure: failure("remove"),
+      }),
     );
     yield* removeIds([...seqs, ...chunkIds]);
   });
@@ -238,16 +242,19 @@ const makeNativeVectorIndex = Effect.gen(function* () {
     // nodes while native remove/save awaits; acknowledge only these exact IDs.
     const [pending, removedChunks] = yield* sql
       .withTransaction(
-        Effect.all([
-          seqsOf(sql`SELECT node_seq AS seq FROM memory_graph_vector_removals
+        Effect.all(
+          [
+            seqsOf(sql`SELECT node_seq AS seq FROM memory_graph_vector_removals
             WHERE embedder = ${embedder.identity} ORDER BY node_seq`),
-          seqsOf(sql`
+            seqsOf(sql`
             SELECT vector_id AS seq FROM memory_chunk_vector_removals
             WHERE embedder = ${embedder.identity}
             UNION SELECT c.vector_id AS seq FROM node_vector_chunks c
             JOIN memory_graph_vector_removals r ON r.node_seq = c.node_seq AND r.embedder = c.embedder
             WHERE c.embedder = ${embedder.identity}`),
-        ]),
+          ],
+          { concurrency: 1 },
+        ),
       )
       .pipe(Effect.mapError(failure("remove")));
     if (pending.length === 0 && removedChunks.length === 0) return;
@@ -255,21 +262,22 @@ const makeNativeVectorIndex = Effect.gen(function* () {
     yield* save;
     yield* sql
       .withTransaction(
-        Effect.all([
-          inBatches(
-            pending,
-            (batch) =>
-              sql`DELETE FROM node_vectors
+        Effect.all(
+          [
+            inBatches(
+              pending,
+              (batch) => sql`DELETE FROM node_vectors
               WHERE embedder = ${embedder.identity} AND node_seq IN ${sql.in(batch)}`,
-          ),
-          inBatches(
-            pending,
-            (batch) =>
-              sql`DELETE FROM memory_graph_vector_removals
+            ),
+            inBatches(
+              pending,
+              (batch) => sql`DELETE FROM memory_graph_vector_removals
               WHERE embedder = ${embedder.identity} AND node_seq IN ${sql.in(batch)}`,
-          ),
-          ackChunkRemovals(removedChunks),
-        ]),
+            ),
+            ackChunkRemovals(removedChunks),
+          ],
+          { concurrency: 1 },
+        ),
       )
       .pipe(Effect.mapError(failure("remove")));
   });
@@ -289,7 +297,9 @@ const makeNativeVectorIndex = Effect.gen(function* () {
       // Deleting a mapping journals its id for removal. These ids are already gone natively (or
       // the reset below drops everything), so the journal entry is acknowledged in the same step.
       yield* sql
-        .withTransaction(Effect.all([deleteChunks(reserved), ackChunkRemovals(reserved)]))
+        .withTransaction(
+          Effect.all([deleteChunks(reserved), ackChunkRemovals(reserved)], { concurrency: 1 }),
+        )
         .pipe(Effect.mapError(failure("open")));
     }),
     Effect.succeed(reserved.length > 0),
@@ -300,8 +310,10 @@ const makeNativeVectorIndex = Effect.gen(function* () {
     Effect.flatMap(
       Schema.decodeUnknownEffect(Schema.Tuple([Schema.Struct({ count: Schema.Finite })])),
     ),
-    Effect.map(([{ count }]) => count),
-    Effect.mapError(failure("open")),
+    Effect.mapBoth({
+      onSuccess: ([{ count }]) => count,
+      onFailure: failure("open"),
+    }),
   );
   if (!owner.initialNeedsReset && owner.size() > indexed) {
     const unrecorded = yield* seqsOf(sql`SELECT n.seq FROM nodes n
@@ -314,11 +326,14 @@ const makeNativeVectorIndex = Effect.gen(function* () {
     yield* command(OwnerCommand.cases.reset.make(yield* identity), "open");
     yield* sql
       .withTransaction(
-        Effect.all([
-          sql`DELETE FROM node_vectors WHERE embedder = ${embedder.identity}`,
-          sql`DELETE FROM memory_graph_vector_removals WHERE embedder = ${embedder.identity}`,
-          sql`DELETE FROM memory_chunk_vector_removals WHERE embedder = ${embedder.identity}`,
-        ]),
+        Effect.all(
+          [
+            sql`DELETE FROM node_vectors WHERE embedder = ${embedder.identity}`,
+            sql`DELETE FROM memory_graph_vector_removals WHERE embedder = ${embedder.identity}`,
+            sql`DELETE FROM memory_chunk_vector_removals WHERE embedder = ${embedder.identity}`,
+          ],
+          { concurrency: 1 },
+        ),
       )
       .pipe(Effect.mapError(failure("open")));
   }
@@ -329,8 +344,10 @@ const makeNativeVectorIndex = Effect.gen(function* () {
     Effect.flatMap(
       Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ instance: Schema.String }))),
     ),
-    Effect.map((rows) => rows[0]?.instance ?? null),
-    Effect.mapError(failure("open")),
+    Effect.mapBoth({
+      onSuccess: (rows) => rows[0]?.instance ?? null,
+      onFailure: failure("open"),
+    }),
   );
   const rebuildLexical = Effect.gen(function* () {
     const instance = yield* crypto.uuidV7();
@@ -340,13 +357,15 @@ const makeNativeVectorIndex = Effect.gen(function* () {
     );
     yield* sql
       .withTransaction(
-        Effect.all([
-          sql`DELETE FROM lexical_changes`,
-          // Newest first, so the latest conversations are searchable soonest.
-          sql`INSERT INTO lexical_changes (node_seq) SELECT seq FROM nodes ORDER BY seq DESC`,
-          sql`INSERT INTO lexical_index (one, instance) VALUES (1, ${instance})
+        Effect.all(
+          [
+            sql`DELETE FROM lexical_changes`,
+            sql`INSERT INTO lexical_changes (node_seq) SELECT seq FROM nodes ORDER BY seq DESC`,
+            sql`INSERT INTO lexical_index (one, instance) VALUES (1, ${instance})
             ON CONFLICT (one) DO UPDATE SET instance = excluded.instance`,
-        ]),
+          ],
+          { concurrency: 1 },
+        ),
       )
       .pipe(Effect.mapError(failure("open")));
   });
@@ -428,16 +447,18 @@ const makeNativeVectorIndex = Effect.gen(function* () {
         allowedSeqs === undefined
           ? undefined
           : yield* sql.withTransaction(chunksOfNodes(allowedSeqs)).pipe(
-              Effect.map((chunks) => {
-                const childrenOf = EffectArray.groupBy(chunks, (chunk) => String(chunk.node_seq));
-                return allowedSeqs.flatMap(
-                  (seq) =>
-                    childrenOf[String(seq)]?.map((chunk) => String(chunk.vector_id)) ?? [
-                      String(seq),
-                    ],
-                );
+              Effect.mapBoth({
+                onSuccess: (chunks) => {
+                  const childrenOf = EffectArray.groupBy(chunks, (chunk) => String(chunk.node_seq));
+                  return allowedSeqs.flatMap(
+                    (seq) =>
+                      childrenOf[String(seq)]?.map((chunk) => String(chunk.vector_id)) ?? [
+                        String(seq),
+                      ],
+                  );
+                },
+                onFailure: failure("search"),
               }),
-              Effect.mapError(failure("search")),
             );
       const maximum = allowedIds?.length ?? owner.size();
       // Chunks of one node collapse into one hit, so `take` native hits can be fewer than `k`
@@ -467,9 +488,10 @@ const makeNativeVectorIndex = Effect.gen(function* () {
     backend: {
       kind: "native",
       read: Effect.fnUntraced(function* (input: NativeReadInput) {
-        yield* Effect.when(
-          Effect.fail(publicationError(NativeOwnerFailed.make({ reason: "invalid-input" }))),
-          Effect.succeed(input.embedder !== embedder.identity),
+        yield* NativeOwnerFailed.make({ reason: "invalid-input" }).pipe(
+          publicationError,
+          Effect.fail,
+          Effect.when(Effect.succeed(input.embedder !== embedder.identity)),
         );
         const id = yield* identity;
         const { publication: current, result } = yield* publication

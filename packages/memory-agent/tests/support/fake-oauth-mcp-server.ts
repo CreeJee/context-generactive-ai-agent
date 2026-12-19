@@ -1,3 +1,4 @@
+import * as Num from "effect/Number";
 import { createMcpHandler, Server } from "@modelcontextprotocol/server";
 import { Effect, HashSet, Option, Ref, Schema } from "effect";
 import { Digest } from "effect/crypto";
@@ -50,7 +51,7 @@ export const fakeOAuthMcpServer = Effect.gen(function* () {
   });
 
   const issue = Effect.gen(function* () {
-    const count = yield* Ref.updateAndGet(issued, (current) => current + 1);
+    const count = yield* Ref.updateAndGet(issued, Num.increment);
     yield* Ref.update(valid, HashSet.add(`access-${count}`));
     return HttpServerResponse.jsonUnsafe({
       access_token: `access-${count}`,
@@ -105,7 +106,7 @@ export const fakeOAuthMcpServer = Effect.gen(function* () {
         const field = (name: string) => Option.getOrUndefined(UrlParams.getFirst(form, name));
         if (field("resource") !== resource) return refused;
         if (field("grant_type") === "refresh_token") {
-          yield* Ref.update(refreshes, (count) => count + 1);
+          yield* Ref.update(refreshes, Num.increment);
           return yield* issue;
         }
         const verified = Base64Url.encode(

@@ -207,7 +207,7 @@ layer(kagiAgent, { excludeTestServices: true })("Kagi tools", (it) => {
           yield* Ref.set(fake.reply, () => reply);
           yield* rejects(search({ query: reason }), reason);
         }),
-        { discard: true },
+        { discard: true, concurrency: 1 },
       );
       expect(yield* received).toHaveLength(replies.length);
     }),

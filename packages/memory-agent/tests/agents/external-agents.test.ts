@@ -105,7 +105,9 @@ const fakeAgentProject = Effect.fnUntraced(function* () {
   const starts = Effect.gen(function* () {
     if (!(yield* fs.exists(log))) return [];
     const lines = (yield* fs.readFileString(log)).trim().split("\n");
-    return yield* Effect.forEach(lines, (line) => Schema.decodeEffect(Start)(line));
+    return yield* Effect.forEach(lines, (line) => Schema.decodeEffect(Start)(line), {
+      concurrency: 1,
+    });
   });
   const link = Effect.map(agents.overview(project), ({ agents: [view] }) =>
     view !== undefined && AgentTrustState.$is("trusted")(view.state) ? view.state.link : null,
@@ -182,7 +184,7 @@ testAgent({ testProvider: {} })("external ACP agents", (it) => {
         const { project, agents, config, starts, prompt, trust } = yield* fakeAgentProject();
         yield* trust;
         expect(ExternalPromptOutcome.$is("completed")(yield* prompt("hi"))).toBe(true);
-        const pid = Number((yield* starts)[0]?.pid);
+        const pid = (yield* starts)[0]?.pid;
         yield* (yield* FileSystem.FileSystem).writeFileString(
           config,
           yield* encodeJson({ agents: {} }),
@@ -356,7 +358,7 @@ testAgent({ testProvider: {} })("external ACP agents", (it) => {
             toolName: "Edit README.md",
             askedBy: "agent",
           });
-          yield* relayed.answer(sessionId, request!.id, true);
+          yield* relayed.answer(sessionId, request.id, true);
           yield* Fiber.join(resumed);
           expect(page.answer()).toContain("permission: once");
         }),

@@ -128,7 +128,7 @@ describe("external agent model", () => {
           );
           expect(error.reason).toMatchObject({ description: failure.detail ?? failure.code });
         }),
-      { discard: true },
+      { discard: true, concurrency: 1 },
     ),
   );
 

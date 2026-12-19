@@ -16,6 +16,7 @@
  * Per item, `rerank-inputs-<name>.jsonl` keeps each variant's time and how far padding moved the
  * scores, and the set's slices get how much of the read the turn path's query takes, for `score`.
  */
+import * as Num from "effect/Number";
 import {
   Array as Arr,
   Console,
@@ -124,9 +125,9 @@ const batchesOf = (pairs: ReadonlyArray<ReadonlyArray<number>>, batching: Batchi
   if (batching === "single") return indexes.map((index) => [index]);
   const sorted = Arr.sort(
     indexes,
-    Order.mapInput(Order.Number, (index: number) => pairs[index]!.length),
+    Order.mapInput(Order.Number, (index: number) => pairs[index].length),
   );
-  const width = (index: number) => pairs[sorted[index]!]!.length;
+  const width = (index: number) => pairs[sorted[index]].length;
   // Splitting before `at` pads the first batch to the length at `at - 1`, the second to the last.
   const padded = (at: number) =>
     at * width(at - 1) + (sorted.length - at) * width(sorted.length - 1);
@@ -148,10 +149,13 @@ export const rerankInputs = Effect.fn("searchSet.rerankInputs")(function* ({
     path: path.join(files.root, `rerank-inputs-${name}.jsonl`),
   };
   const done = HashSet.fromIterable(Iterable.map(yield* readRows(costFile), (row) => row.item));
-  const channels = yield* Effect.forEach(["vector", "morph", "text"], (run) =>
-    Effect.map(readRows(files.run(run)), (rows) =>
-      HashMap.fromIterable(Iterable.map(rows, (row) => [row.item, row.ids] as const)),
-    ),
+  const channels = yield* Effect.forEach(
+    ["vector", "morph", "text"],
+    (run) =>
+      Effect.map(readRows(files.run(run)), (rows) =>
+        HashMap.fromIterable(Iterable.map(rows, (row) => [row.item, row.ids] as const)),
+      ),
+    { concurrency: 1 },
   );
   const needs = HashMap.fromIterable(
     Iterable.map(yield* readRows(files.needs), (need) => [need.need, need] as const),
@@ -192,12 +196,15 @@ export const rerankInputs = Effect.fn("searchSet.rerankInputs")(function* ({
     Effect.gen(function* () {
       const keys = pairs.map((pair) => pair.join(","));
       const distinct = Arr.dedupe(keys);
-      const unique = distinct.map((key) => pairs[keys.indexOf(key)]!);
-      const results = yield* Effect.forEach(batchesOf(unique, batching), (batch) =>
-        Effect.map(
-          reranker.run(paddedBatch({ pairs: batch.map((index) => unique[index]!), padId })),
-          (scores) => batch.map((index, at) => [index, scores[at]!] as const),
-        ),
+      const unique = distinct.map((key) => pairs[keys.indexOf(key)]);
+      const results = yield* Effect.forEach(
+        batchesOf(unique, batching),
+        (batch) =>
+          Effect.map(
+            reranker.run(paddedBatch({ pairs: batch.map((index) => unique[index]), padId })),
+            (scores) => batch.map((index, at) => [index, scores[at]] as const),
+          ),
+        { concurrency: 1 },
       );
       const byIndex = HashMap.fromIterable(results.flat());
       return keys.map((key) =>
@@ -258,6 +265,7 @@ export const rerankInputs = Effect.fn("searchSet.rerankInputs")(function* ({
               ),
               (pairs) => [use.pairKey, pairs] as const,
             ),
+          { concurrency: 1 },
         ),
       );
       const pairsOf = (pairKey: string) => Option.getOrThrow(HashMap.get(built, pairKey));
@@ -273,6 +281,7 @@ export const rerankInputs = Effect.fn("searchSet.rerankInputs")(function* ({
               timed(scored(pairsOf(use.pairKey).value, use.batching)),
               (result) => [scoreKey(use), result] as const,
             ),
+          { concurrency: 1 },
         ),
       );
       const results = HashMap.fromIterable(
@@ -289,8 +298,8 @@ export const rerankInputs = Effect.fn("searchSet.rerankInputs")(function* ({
               ms: parts.reduce((sum, part) => sum + part.built.ms + part.scored.ms, 0),
               // Each statement on its own: a text keeps its best score.
               value: texts.map((_, index) =>
-                Math.max(
-                  ...parts.map((part) => part.scored.value[index] ?? Number.NEGATIVE_INFINITY),
+                Arr.reduce(parts, Number.NEGATIVE_INFINITY, (best, part) =>
+                  Math.max(best, part.scored.value[index] ?? Number.NEGATIVE_INFINITY),
                 ),
               ),
             },
@@ -302,7 +311,7 @@ export const rerankInputs = Effect.fn("searchSet.rerankInputs")(function* ({
       const gap = (padded: VariantName, single: VariantName) =>
         Math.max(
           0,
-          ...scoresOf(padded).map((score, index) => Math.abs(score - scoresOf(single)[index]!)),
+          ...scoresOf(padded).map((score, index) => Math.abs(score - scoresOf(single)[index])),
         );
       yield* Effect.forEach(
         variantNames,
@@ -311,16 +320,16 @@ export const rerankInputs = Effect.fn("searchSet.rerankInputs")(function* ({
             {
               item: item.item,
               ids: Arr.sort(
-                nodes.map((node, index) => ({ id: node.id, score: scoresOf(variant)[index]! })),
+                nodes.map((node, index) => ({ id: node.id, score: scoresOf(variant)[index] })),
                 Order.mapInput(Order.flip(Order.Number), (each: { score: number }) => each.score),
               )
                 .map(({ id }) => id)
                 .slice(0, keptIds),
             },
           ]),
-        { discard: true },
+        { discard: true, concurrency: 1 },
       );
-      const queryTokens = tokenizer.encode(queries.turn[0]!, {
+      const queryTokens = tokenizer.encode(queries.turn[0], {
         add_special_tokens: false,
       }).length;
       yield* appendRows(files.slices)([
@@ -353,7 +362,9 @@ export const rerankInputs = Effect.fn("searchSet.rerankInputs")(function* ({
       return row;
     });
 
-  const rows = yield* Effect.forEach(items, ({ item, need }) => rerankItem(item, need));
+  const rows = yield* Effect.forEach(items, ({ item, need }) => rerankItem(item, need), {
+    concurrency: 1,
+  });
   const percentile = (share: number) => (values: ReadonlyArray<number>) => {
     const sorted = Arr.sort(values, Order.Number);
     return sorted[Math.round((sorted.length - 1) * share)] ?? 0;
@@ -365,10 +376,10 @@ export const rerankInputs = Effect.fn("searchSet.rerankInputs")(function* ({
     (variant) => {
       const ms = measured.map((row) => row.ms[variant] ?? 0);
       return Console.log(
-        `| ${variant} | ${percentile(0.5)(ms).toFixed(0)} | ${percentile(0.95)(ms).toFixed(0)} | ${percentile(1)(ms).toFixed(0)} | ${(ms.reduce((sum, each) => sum + each, 0) / Math.max(1, ms.length)).toFixed(0)} |`,
+        `| ${variant} | ${percentile(0.5)(ms).toFixed(0)} | ${percentile(0.95)(ms).toFixed(0)} | ${percentile(1)(ms).toFixed(0)} | ${(Num.sumAll(ms) / Math.max(1, ms.length)).toFixed(0)} |`,
       );
     },
-    { discard: true },
+    { discard: true, concurrency: 1 },
   );
   yield* Console.log(
     `padding gap (max logit change per item) head p50 ${percentile(0.5)(measured.map((row) => row.paddingGap.head)).toFixed(3)} max ${percentile(1)(measured.map((row) => row.paddingGap.head)).toFixed(3)}; longest p50 ${percentile(0.5)(measured.map((row) => row.paddingGap.longest)).toFixed(3)} max ${percentile(1)(measured.map((row) => row.paddingGap.longest)).toFixed(3)}`,

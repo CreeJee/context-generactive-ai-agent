@@ -1,3 +1,4 @@
+import * as Num from "effect/Number";
 import { Trans, useLingui } from "@lingui/react/macro";
 import * as React from "react";
 import { mergeProps } from "@base-ui/react/merge-props";
@@ -8,6 +9,7 @@ import { Effect, Random } from "effect";
 import { isTruthy } from "../../truthy.ts";
 
 import { useIsMobile } from "~/hooks/use-mobile";
+import { useStorageState } from "react-simplikit";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Separator } from "~/components/ui/separator";
@@ -45,7 +47,7 @@ const RAIL_DRAG_THRESHOLD = 3;
 const SIDEBAR_KEYBOARD_SHORTCUT = "b";
 
 const clampSidebarWidth = (px: number) =>
-  Math.round(Math.min(SIDEBAR_WIDTH_MAX, Math.max(SIDEBAR_WIDTH_MIN, px)));
+  Math.round(Num.clamp(px, { minimum: SIDEBAR_WIDTH_MIN, maximum: SIDEBAR_WIDTH_MAX }));
 
 type SidebarContextProps = {
   state: "expanded" | "collapsed";
@@ -87,28 +89,28 @@ function SidebarProvider({
 }) {
   const isMobile = useIsMobile();
   const [openMobile, setOpenMobile] = React.useState(false);
-  const [sidebarWidth, setSidebarWidthState] = React.useState<number | null>(null);
+  // The saved width loads after hydration via react-simplikit's SSR-patched storage hook.
+  const [savedSidebarWidth, setSavedSidebarWidth] =
+    useStorageState<number>(SIDEBAR_WIDTH_STORAGE_KEY);
+  const [draggedWidth, setDraggedWidth] = React.useState<number | null>(null);
+  const sidebarWidth =
+    draggedWidth ??
+    (savedSidebarWidth !== undefined && Number.isFinite(savedSidebarWidth)
+      ? clampSidebarWidth(savedSidebarWidth)
+      : null);
 
-  // The saved width loads once after hydration, so server and client render the same markup.
-  React.useEffect(() => {
-    try {
-      const saved = localStorage.getItem(SIDEBAR_WIDTH_STORAGE_KEY);
-      if (saved !== null) setSidebarWidthState(clampSidebarWidth(Number(saved)));
-    } catch {
-      /* Without storage the sidebar keeps its default width. */
-    }
-  }, []);
-
-  const setSidebarWidth = React.useCallback((px: number, commit = false) => {
-    setSidebarWidthState(clampSidebarWidth(px));
-    if (commit) {
-      try {
-        localStorage.setItem(SIDEBAR_WIDTH_STORAGE_KEY, String(clampSidebarWidth(px)));
-      } catch {
-        /* Without storage the width lasts only this visit. */
+  const setSidebarWidth = React.useCallback(
+    (px: number, commit = false) => {
+      const clamped = clampSidebarWidth(px);
+      if (commit) {
+        setSavedSidebarWidth(clamped);
+        setDraggedWidth(null);
+      } else {
+        setDraggedWidth(clamped);
       }
-    }
-  }, []);
+    },
+    [setSavedSidebarWidth],
+  );
 
   // This is the internal state of the sidebar.
   // We use openProp and setOpenProp for control from outside the component.

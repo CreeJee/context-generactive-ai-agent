@@ -118,11 +118,14 @@ export const writeTurns = Effect.fn("searchSet.turns")(function* ({
   // Hash order, one turn per session, until both groups are full: `any` takes every turn it meets
   // until it is full, `long` the long ones after that. A turn drawn by an earlier run is drawn again
   // and counted, but not written twice.
-  const drawn = yield* Effect.forEach(turns, (turn) =>
-    Effect.map(
-      made(turn),
-      Option.map((each) => ({ turn, ...each })),
-    ),
+  const drawn = yield* Effect.forEach(
+    turns,
+    (turn) =>
+      Effect.map(
+        made(turn),
+        Option.map((each) => ({ turn, ...each })),
+      ),
+    { concurrency: 1 },
   ).pipe(
     Effect.map(Arr.getSomes),
     Effect.map((candidates) =>

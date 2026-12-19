@@ -132,7 +132,7 @@ describe("durable relayed approvals", () => {
         controller.abort();
         expect(yield* Fiber.join(waiting)).toBe(false);
         expect(yield* pending(relay, "s", 0)).toEqual([]);
-        expect(yield* relay.answer("s", approval!.id, true)).toBe(false);
+        expect(yield* relay.answer("s", approval.id, true)).toBe(false);
         expect(
           yield* sqlGet(
             "SELECT status FROM owner_workflow_executions WHERE workflow_name = 'RelayedApprovalExecution'",
@@ -162,13 +162,13 @@ describe("durable relayed approvals", () => {
 
         const reopened = yield* openRelay(file);
         expect((yield* reopened.relay.pending("s")).map((entry) => entry.id)).toEqual([
-          approval!.id,
+          approval.id,
         ]);
         const scheduled = sqlGet(
           "SELECT COUNT(*) AS count FROM owner_workflow_clocks WHERE status = 'scheduled'",
         ).pipe(Effect.provideService(SqlClient.SqlClient, reopened.sql));
         expect(yield* scheduled).toEqual({ count: 1 });
-        expect(yield* reopened.relay.answer("s", approval!.id, true)).toBe(true);
+        expect(yield* reopened.relay.answer("s", approval.id, true)).toBe(true);
         expect(yield* reopened.relay.pending("s")).toEqual([]);
         expect(yield* scheduled).toEqual({ count: 0 });
         yield* Scope.close(reopened.scope, Exit.void);
@@ -204,7 +204,7 @@ describe("durable relayed approvals", () => {
                 WHERE workflow_name = 'RelayedApprovalExecution'`);
               // Only the steps that move the requester's key run again: replaying every later
               // step would recreate their tables.
-              sqlite.exec(migrations[requesterMigration]!);
+              sqlite.exec(migrations[requesterMigration]);
               yield* migrateTypeKeys().pipe(
                 Effect.provideServiceEffect(SqlClient.SqlClient, migrationClient(sqlite)),
               );
@@ -215,11 +215,11 @@ describe("durable relayed approvals", () => {
         const reopened = yield* openRelay(file);
         expect(yield* reopened.relay.pending("s")).toMatchObject([
           {
-            id: approval!.id,
+            id: approval.id,
             requester: ApprovalRequester.cases.subagent.make({ subagentId: "child", name: null }),
           },
         ]);
-        expect(yield* reopened.relay.answer("s", approval!.id, true)).toBe(true);
+        expect(yield* reopened.relay.answer("s", approval.id, true)).toBe(true);
         expect(yield* reopened.relay.pending("s")).toEqual([]);
         yield* Scope.close(reopened.scope, Exit.void);
       }),
@@ -253,7 +253,7 @@ describe("durable relayed approvals", () => {
         const reopened = yield* openRelay(file);
         yield* completed().pipe(Effect.provideService(SqlClient.SqlClient, reopened.sql));
         expect(yield* reopened.relay.pending("s")).toEqual([]);
-        expect(yield* reopened.relay.answer("s", approval!.id, true)).toBe(false);
+        expect(yield* reopened.relay.answer("s", approval.id, true)).toBe(false);
         yield* Scope.close(reopened.scope, Exit.void);
       }),
     ).pipe(Effect.provide([NodeFileSystem.layer, NodePath.layer])),

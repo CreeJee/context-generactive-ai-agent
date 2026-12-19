@@ -1,4 +1,4 @@
-import { Effect } from "effect";
+import { Cause, Effect } from "effect";
 import { build } from "vite/rolldown";
 
 /**
@@ -7,13 +7,15 @@ import { build } from "vite/rolldown";
  * every module, which is most of its start-up time.
  */
 export const bundleScript = Effect.fn("bundleScript")(function* (entry: string, file: string) {
-  yield* Effect.tryPromise(() =>
-    build({
-      input: entry,
-      platform: "node",
-      logLevel: "warn",
-      output: { file, format: "esm", codeSplitting: false },
-    }),
-  );
+  yield* Effect.tryPromise({
+    try: () =>
+      build({
+        input: entry,
+        platform: "node",
+        logLevel: "warn",
+        output: { file, format: "esm", codeSplitting: false },
+      }),
+    catch: (cause) => new Cause.UnknownError(cause),
+  });
   return file;
 });

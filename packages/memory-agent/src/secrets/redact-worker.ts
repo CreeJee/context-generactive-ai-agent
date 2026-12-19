@@ -32,8 +32,10 @@ const handlers = RedactRpcs.toLayer(
 
     const hide = (kind: RedactKind, texts: readonly string[]) =>
       Match.value(kind).pipe(
-        Match.when("text", () => Effect.forEach(texts, (text) => redactor.redactText(text))),
-        Match.when("json", () => Effect.forEach(texts, hideJson)),
+        Match.when("text", () =>
+          Effect.forEach(texts, (text) => redactor.redactText(text), { concurrency: 1 }),
+        ),
+        Match.when("json", () => Effect.forEach(texts, hideJson, { concurrency: 1 })),
         Match.exhaustive,
       );
 

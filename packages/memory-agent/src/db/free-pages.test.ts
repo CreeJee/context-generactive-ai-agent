@@ -14,10 +14,10 @@ const pragma = (sql: SqlClient.SqlClient, name: "auto_vacuum" | "freelist_count"
 
 /** The temporary folder and the database layer need the platform's file system and paths. */
 const withNodeServices = <A, E, R>(program: Effect.Effect<A, E, R>) =>
-  Effect.scoped(
-    Effect.flatMap(Layer.build(NodeServices.layer), (context) =>
-      Effect.provideContext(program, context),
-    ),
+  NodeServices.layer.pipe(
+    Layer.build,
+    Effect.flatMap((context) => Effect.provideContext(program, context)),
+    Effect.scoped,
   );
 
 const databaseFile = Effect.gen(function* () {

@@ -80,15 +80,14 @@ function decideModelFeatureFlagBody(
       onSome: (configured) =>
         failedReasons([
           [!configured.global, "global_disabled"],
-          [configured.providers[query.provider] !== true, "provider_disabled"],
-          [configured.capabilities[query.capability] !== true, "capability_disabled"],
+          [!configured.providers[query.provider], "provider_disabled"],
+          [!configured.capabilities[query.capability], "capability_disabled"],
           [
             query.model !== undefined &&
-              configured.models[modelKey(query.provider, query.model)]?.[query.capability] ===
-                false,
+              !configured.models[modelKey(query.provider, query.model)]?.[query.capability],
             "model_disabled",
           ],
-          [query.route !== undefined && configured.routes[query.route] === false, "route_disabled"],
+          [query.route !== undefined && !configured.routes[query.route], "route_disabled"],
         ]),
     }),
   ];
@@ -125,8 +124,10 @@ function makeModelFeatureFlagsBody(
 ): ModelFeatureFlagsApi {
   const known = HashSet.fromIterable(capabilities);
   const read = config.read.pipe(
-    Effect.map((settings) => settings.modelFeatureFlags ?? emptySettings()),
-    Effect.mapError(storeFailure("read")),
+    Effect.mapBoth({
+      onSuccess: (settings) => settings.modelFeatureFlags ?? emptySettings(),
+      onFailure: storeFailure("read"),
+    }),
   );
   return {
     read,

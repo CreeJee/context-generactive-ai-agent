@@ -226,7 +226,7 @@ testAgent({ testProvider: {} })("llm-interpret", (it) => {
       yield* Effect.forEach(
         ["배포 일정은 매주 월요일", "배포 알림은 슬랙으로", "배포 담당은 돌아가며", "배포 기록"],
         (text) => Effect.andThen(context.say("user", text), interpret),
-        { discard: true },
+        { discard: true, concurrency: 1 },
       );
       expect(yield* context.job(failing.id)).toEqual({ status: "failed", attempts: 6 });
 

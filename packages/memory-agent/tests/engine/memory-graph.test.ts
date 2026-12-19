@@ -1,3 +1,5 @@
+import * as Num from "effect/Number";
+import * as Order from "effect/Order";
 import { Effect, Iterable, MutableHashMap, Option } from "effect";
 import { expect } from "vite-plus/test";
 import { Graph } from "../../src/memory/graph.ts";
@@ -28,7 +30,7 @@ testAgent()("memory graph", (it) => {
       ]);
       // Visits come out strongest first.
       expect(visits.map((visit) => visit.utility)).toEqual(
-        visits.map((visit) => visit.utility).toSorted((a, b) => b - a),
+        visits.map((visit) => visit.utility).toSorted(Order.flip(Num.Order)),
       );
     }),
   );

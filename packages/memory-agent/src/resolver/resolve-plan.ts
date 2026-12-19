@@ -120,9 +120,10 @@ export const resolvePlanDependencies = ({
           HashMap.set(
             inner,
             target,
-            HashSet.add(
-              Option.getOrElse(HashMap.get(inner, target), () => HashSet.empty<string>()),
-              module.path,
+            inner.pipe(
+              HashMap.get(target),
+              Option.getOrElse(() => HashSet.empty<string>()),
+              HashSet.add(module.path),
             ),
           ),
         acc,

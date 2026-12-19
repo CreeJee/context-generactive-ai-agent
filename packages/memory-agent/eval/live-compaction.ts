@@ -170,7 +170,9 @@ const runArm = Effect.fn("eval.runArm")(function* (variant: "auto" | "auto-plus-
       throw new Error("pilot_provider_budget_exceeded");
     return answer;
   });
-  const opening = yield* Effect.forEach(Arr.initNonEmpty(prompts), (text) => turn(text, false));
+  const opening = yield* Effect.forEach(Arr.initNonEmpty(prompts), (text) => turn(text, false), {
+    concurrency: 1,
+  });
   // Wait for equal automatic summary state; do not create a manual-only comparison.
   yield* Effect.provideContext(
     services.summaries.catchUp(services.sessionId, true, services.selection),
@@ -225,7 +227,7 @@ const runArms = Effect.forEach(
         ),
       ),
     ),
-  { discard: true },
+  { discard: true, concurrency: 1 },
 ).pipe(
   Effect.as(false),
   Effect.catchCause((cause) => {

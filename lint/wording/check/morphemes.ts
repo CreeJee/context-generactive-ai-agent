@@ -37,11 +37,14 @@ export class Morphemes extends Context.Service<
       const path = yield* Path.Path;
       const names = yield* fs.readDirectory(modelDirectory);
       const modelFiles = Object.fromEntries(
-        yield* Effect.forEach(names, (name) =>
-          Effect.map(
-            fs.readFile(path.join(modelDirectory, name)),
-            (bytes) => [name, bytes] as const,
-          ),
+        yield* Effect.forEach(
+          names,
+          (name) =>
+            Effect.map(
+              fs.readFile(path.join(modelDirectory, name)),
+              (bytes) => [name, bytes] as const,
+            ),
+          { concurrency: 1 },
         ),
       );
       const wasmPath = path.join(
@@ -95,10 +98,11 @@ const ensureModel = Effect.gen(function* () {
   const archive = yield* HttpClient.get(kiwiModel.url).pipe(
     Effect.flatMap(HttpClientResponse.filterStatusOk),
     Effect.flatMap((response) => response.arrayBuffer),
-    Effect.map((buffer) => new Uint8Array(buffer)),
-    Effect.mapError((error) =>
-      MorphemeModelUnavailable.make({ message: `모델을 받지 못했어요: ${error.message}` }),
-    ),
+    Effect.mapBoth({
+      onSuccess: (buffer) => new Uint8Array(buffer),
+      onFailure: (error) =>
+        MorphemeModelUnavailable.make({ message: `모델을 받지 못했어요: ${error.message}` }),
+    }),
   );
   const digest = yield* Digest.Digest;
   const actual = yield* digest.digestHex(Digest.sha256, archive);
