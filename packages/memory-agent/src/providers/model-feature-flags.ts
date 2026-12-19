@@ -1,5 +1,5 @@
 import { Function as EffectFunction } from "effect";
-import { Context, Data, Effect, HashSet, Layer, Option, Schema } from "effect";
+import { Context, Data, Effect, HashSet, Layer, Option, Record, Schema } from "effect";
 import { failedReasons } from "./failed-checks.ts";
 import {
   GlobalConfig,
@@ -84,10 +84,17 @@ function decideModelFeatureFlagBody(
           [!configured.capabilities[query.capability], "capability_disabled"],
           [
             query.model !== undefined &&
-              !configured.models[modelKey(query.provider, query.model)]?.[query.capability],
+              Record.get(configured.models, modelKey(query.provider, query.model)).pipe(
+                Option.flatMap((capabilities) => Record.get(capabilities, query.capability)),
+                Option.contains(false),
+              ),
             "model_disabled",
           ],
-          [query.route !== undefined && !configured.routes[query.route], "route_disabled"],
+          [
+            query.route !== undefined &&
+              Option.contains(Record.get(configured.routes, query.route), false),
+            "route_disabled",
+          ],
         ]),
     }),
   ];

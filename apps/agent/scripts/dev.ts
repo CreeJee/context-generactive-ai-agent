@@ -2,7 +2,7 @@ import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 import { NodeServices } from "@effect/platform-node";
 import { ManagedRuntime, Path } from "effect";
 import { Cause, Config, Console, Effect, Exit, FileSystem, Layer } from "effect";
-import { DateTime, MutableRef, Ref, Schedule, Sink, Stdio, Stream } from "effect";
+import { DateTime, Match, MutableRef, Ref, Schedule, Sink, Stdio, Stream } from "effect";
 import { nativePromise } from "memory-agent/native-effect";
 // Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
@@ -141,17 +141,15 @@ const removeManifest = Effect.fn("dev.removeManifest")(function* (buildId: strin
 }, Effect.ignore());
 
 /** The backend's `OTEL_*` variables for the local collector; the caller's own otherwise. */
-const spanExport = () => {
-  switch (spans.kind) {
-    case "local":
-      return {
-        OTEL_TRACES_EXPORTER: "otlp",
-        OTEL_EXPORTER_OTLP_ENDPOINT: `http://127.0.0.1:${spans.port}`,
-      };
-    case "off":
-      return {};
-  }
-};
+const spanExport = () =>
+  Match.value(spans).pipe(
+    Match.when({ kind: "local" }, ({ port }) => ({
+      OTEL_TRACES_EXPORTER: "otlp",
+      OTEL_EXPORTER_OTLP_ENDPOINT: `http://127.0.0.1:${port}`,
+    })),
+    Match.when({ kind: "off" }, () => ({})),
+    Match.exhaustive,
+  );
 
 /** The profiling tool's OTLP collector, appending the backend's spans to `file`. */
 const spanCollector = Effect.fnUntraced(function* (port: number, file: string) {

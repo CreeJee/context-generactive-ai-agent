@@ -1,11 +1,16 @@
 import { defaultExclude, defineConfig } from "vite-plus";
 
 // The memory engine's internals: native search owner and worker, vector index, embedding model,
-// ranking plumbing and SQLite locking. They run only through `test:engine`.
+// and SQLite locking. Pure logic tests beside them run in `unit`; these run only through `test:engine`.
 const engine = [
-  "src/memory/native-search/**/*.test.ts",
-  "src/memory/embedding/**/*.test.ts",
-  "src/memory/search.test.ts",
+  "src/memory/embedding/download-progress.test.ts",
+  "src/memory/embedding/embedder-concurrency.test.ts",
+  "src/memory/embedding/embedder.test.ts",
+  "src/memory/embedding/vector-index.test.ts",
+  "src/memory/native-search/client.test.ts",
+  "src/memory/native-search/control.test.ts",
+  "src/memory/native-search/read.test.ts",
+  "src/memory/native-search/worker.test.ts",
   "tests/engine/**/*.test.ts",
 ];
 

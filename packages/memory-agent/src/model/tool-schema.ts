@@ -35,13 +35,16 @@ const fromSchema = (tool: Tool.Any): JsonSchema.JsonSchema => {
   const typed =
     written["type"] === undefined && isAnyNonNull(written)
       ? { ...withoutNot, type: "object", additionalProperties: false }
-      : "properties" in written && written["type"] === undefined
+      : Object.hasOwn(written, "properties") && written["type"] === undefined
         ? { ...written, type: "object" }
         : written;
   const object = typed["type"] === "object";
   return {
     ...typed,
-    ...optionalProperty("properties", object && !("properties" in typed) ? {} : undefined),
-    ...optionalProperty("required", object && !("required" in typed) ? [] : undefined),
+    ...optionalProperty(
+      "properties",
+      object && !Object.hasOwn(typed, "properties") ? {} : undefined,
+    ),
+    ...optionalProperty("required", object && !Object.hasOwn(typed, "required") ? [] : undefined),
   };
 };

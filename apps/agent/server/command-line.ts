@@ -22,7 +22,7 @@ export const parseCommandLine = Effect.fnUntraced(function* <
     Effect.provideService(
       Console.Console,
       Object.assign(Object.create(console), {
-        log: (...args: ReadonlyArray<unknown>) => console.error(...args),
+        log: (...args: Parameters<Console.Console["log"]>) => console.error(...args),
       }),
     ),
     Effect.provideService(CliOutput.Formatter, {

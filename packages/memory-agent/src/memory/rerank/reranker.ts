@@ -105,8 +105,7 @@ const rpcSession = (data: RerankWorkerData, report: DownloadReport) =>
             if (next === 0 && Option.isSome(current)) current.value.unref();
           }),
       );
-    const lost = (cause: unknown) =>
-      RerankWorkerFailed.make({ stage: "lost", reason: String(cause) });
+    const lost = <C>(cause: C) => RerankWorkerFailed.make({ stage: "lost", reason: String(cause) });
     const file = yield* runtimeWorker("rerank-worker").pipe(Effect.mapError(lost));
     const options = yield* runtimeWorkerOptions(data);
     const workers = onnxWorkerLayer(() => {

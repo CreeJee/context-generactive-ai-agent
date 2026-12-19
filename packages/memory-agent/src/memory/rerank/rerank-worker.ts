@@ -42,8 +42,10 @@ const {
   "@huggingface/transformers",
 );
 
-const failure = (stage: RerankWorkerFailed["stage"]) => (cause: unknown) =>
-  RerankWorkerFailed.make({ stage, reason: String(nativeFailure(Cause.fail(cause)).cause) });
+const failure =
+  (stage: RerankWorkerFailed["stage"]) =>
+  <C>(cause: C) =>
+    RerankWorkerFailed.make({ stage, reason: String(nativeFailure(Cause.fail(cause)).cause) });
 
 /** The model returned more than one logit per pair: not a single-score reranker. */
 class NotOneLogit extends Schema.TaggedError<NotOneLogit, { readonly brand: unique symbol }>()(

@@ -1,4 +1,10 @@
-import { selectTestModel } from "../../../../packages/memory-agent/tests/support/provider.ts";
+import {
+  TestEnv,
+  selectTestModel,
+  sqlAll,
+  testAgent,
+  type AgentServices,
+} from "memory-agent/testing";
 import {
   FetchHttpClient,
   HttpBody,
@@ -17,15 +23,9 @@ import { NetAddress } from "effect/net";
 import { Sessions, Workflows } from "memory-agent";
 import { createServer } from "vite-plus";
 import { expect } from "vite-plus/test";
-import {
-  TestEnv,
-  testAgent,
-  type AgentServices,
-} from "../../../../packages/memory-agent/tests/support/test-env.ts";
 import { chatApiRoutes } from "../../app/.server/api";
 import { developmentApiProxy } from "../../vite.config";
 import { createDevelopmentBoundary, developmentRequestDecision } from "../dev-safety";
-import { sqlAll } from "../../../../packages/memory-agent/tests/support/sql.ts";
 
 // Node HTTP and Vite are real interoperability boundaries; Scope closes both
 // listeners even when an assertion fails. No user dev server or storage is used.

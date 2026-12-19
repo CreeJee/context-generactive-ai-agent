@@ -37,6 +37,11 @@ const stringifyJson = <A>(value: A, _replacer?: null, space?: number) =>
     Schema.encodeResult(Schema.fromJsonString(Schema.Unknown, { space: space ?? 0 }))(value),
   );
 
+class PilotFailed extends Schema.TaggedError<PilotFailed, { readonly brand: unique symbol }>()(
+  "PilotFailed",
+  { message: Schema.String },
+) {}
+
 const maxCalls = 20;
 // Estimated BPE tokens, with an additional 25% margin in exceedsRequestTokenBudget.
 // This is not a provider usage or cached-token limit.
@@ -140,7 +145,7 @@ const runArm = Effect.fn("eval.runArm")(function* (variant: "auto" | "auto-plus-
       servicesContext,
     );
     if (manual.cleared === 0 && manual.summarizedTurns === 0)
-      throw new Error("pilot_manual_compact_changed_nothing");
+      return yield* PilotFailed.make({ message: "pilot_manual_compact_changed_nothing" });
     return manual;
   });
   /** One user turn, which must complete; only the last turn may use the final provider call. */
@@ -165,9 +170,11 @@ const runArm = Effect.fn("eval.runArm")(function* (variant: "auto" | "auto-plus-
       servicesContext,
     );
     if (status.lastRun?.status !== "completed")
-      throw new Error(`pilot_run_${status.lastRun?.status ?? "missing"}`);
+      return yield* PilotFailed.make({
+        message: `pilot_run_${status.lastRun?.status ?? "missing"}`,
+      });
     if (MutableRef.get(calls) >= maxCalls && !last)
-      throw new Error("pilot_provider_budget_exceeded");
+      return yield* PilotFailed.make({ message: "pilot_provider_budget_exceeded" });
     return answer;
   });
   const opening = yield* Effect.forEach(Arr.initNonEmpty(prompts), (text) => turn(text, false), {

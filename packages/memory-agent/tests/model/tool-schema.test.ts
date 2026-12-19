@@ -1,11 +1,7 @@
 import { it } from "@effect/vitest";
 import { Effect, Schema } from "effect";
 import { describe } from "vite-plus/test";
-import {
-  RunSkillInput,
-  SaveCodeSkillInput,
-  WriteOutsideFileInput,
-} from "../../src/tools/definitions.ts";
+import { WriteOutsideFileInput } from "../../src/tools/definitions.ts";
 import { NotifySessionInput } from "../../src/sessions/dispatches.ts";
 import { runTool } from "../../src/tools/run-tool.ts";
 import { matchGolden, toolRequestBodies } from "../support/requests.ts";
@@ -17,8 +13,6 @@ import { matchGolden, toolRequestBodies } from "../support/requests.ts";
  */
 
 const cases = [
-  { name: "save_code_skill", description: "Save a skill.", parameters: SaveCodeSkillInput },
-  { name: "run_skill", description: "Run a skill.", parameters: RunSkillInput },
   { name: "write_outside_file", description: "Write a file.", parameters: WriteOutsideFileInput },
   {
     name: "notify_session",

@@ -164,7 +164,7 @@ const resultOf = (tool: McpTool) => (result: CallToolResult) =>
         ),
       )
     : tool.outputSchema !== undefined && result.structuredContent !== undefined
-      ? Effect.succeed<unknown>(result.structuredContent)
+      ? Effect.succeed(result.structuredContent)
       : contentOf(result.content);
 
 const inputRequired = McpToolFailed.make({

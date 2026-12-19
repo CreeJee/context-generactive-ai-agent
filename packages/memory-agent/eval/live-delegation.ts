@@ -48,6 +48,11 @@ const stringifyJson = <A>(value: A, _replacer?: null, space?: number) =>
     Schema.encodeResult(Schema.fromJsonString(Schema.Unknown, { space: space ?? 0 }))(value),
   );
 
+class PilotFailed extends Schema.TaggedError<PilotFailed, { readonly brand: unique symbol }>()(
+  "PilotFailed",
+  { message: Schema.String },
+) {}
+
 const Selection = Schema.Struct({
   provider: Schema.Literal("openai"),
   model: Schema.NonEmptyString,
@@ -209,7 +214,7 @@ const arm = Effect.fn("eval.arm")(function* (variant: "baseline-guidance" | "opt
       yield* (yield* GlobalConfig).update(selection);
       const provider = yield* (yield* ProviderRegistry).get(selection.provider);
       if (!AuthConnectionState.$is("signed-in")(yield* provider.auth.status))
-        throw new Error("pilot_not_signed_in");
+        return yield* PilotFailed.make({ message: "pilot_not_signed_in" });
       const projects = yield* Projects;
       const initial = yield* projects.add(projectRoot);
       const project = yield* projects.setPermissionMode(initial.id, "full");

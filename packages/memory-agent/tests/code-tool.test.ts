@@ -210,17 +210,6 @@ testAgent()("run_code", (it) => {
     }),
   );
 
-  it.effect("save_code_skill is not called from a program in a run that reviews it", () =>
-    Effect.gen(function* () {
-      const save = [plain("save_code_skill")];
-      const code = "return typeof external_save_code_skill;";
-      expect(
-        yield* run(save, { asking: HashSet.make("save_code_skill"), needsApproval: false }, code),
-      ).toMatchObject({ value: "undefined" });
-      expect(yield* run(save, nothingAsking, code)).toMatchObject({ value: "function" });
-    }),
-  );
-
   it.effect("run_code requires approval only for a program that names a reviewed tool", () =>
     Effect.gen(function* () {
       const { runCode } = (yield* CodeTools).forRunTools(tools, {

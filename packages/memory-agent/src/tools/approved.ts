@@ -39,7 +39,20 @@ import type { Project } from "../projects/projects.ts";
 import { homeDirectory, temporaryDirectory } from "../runtime/host-system.ts";
 import { gitStateChange, looksOnlyOn, pathsLeaving } from "../shell/read-only.ts";
 import { defaultTimeoutSeconds, maxTimeoutSeconds, runCommand } from "../shell/run.ts";
-import { skillCommand } from "../skills/code-skills.ts";
+
+/** One argument quoted for a POSIX shell. */
+const quoted = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
+
+/**
+ * The command line that runs exactly this script text with these arguments inline, so an edit
+ * after the check cannot change what runs; arguments are never parsed.
+ */
+const skillCommand: {
+  (text: string, args: readonly string[]): (name: string) => string;
+  (name: string, text: string, args: readonly string[]): string;
+} = EffectFunction.dual(3, (name: string, text: string, args: readonly string[]) =>
+  ["/bin/sh", "-c", text, name, ...args].map(quoted).join(" "),
+);
 import {
   deleteOutsideFileSpec,
   runCommandSpec,

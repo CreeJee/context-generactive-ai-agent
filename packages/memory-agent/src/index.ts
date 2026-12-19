@@ -555,7 +555,6 @@ export { VectorIndex, VectorIndexError, type VectorHit } from "./memory/embeddin
 export { FileTools, fileToolNames } from "./tools/files.ts";
 export { OutsideTools, outsideReadToolNames } from "./tools/outside.ts";
 export { ApprovedTools } from "./tools/approved.ts";
-export { CodeSkillRejected, CodeSkills, builtinOverlap } from "./skills/code-skills.ts";
 export { CodeTools } from "./tools/code.ts";
 export { PermissionReviewResponse, approvalRequiredToolNames } from "./tools/definitions.ts";
 export {
@@ -640,12 +639,6 @@ export { SkillTools, skillsInstructions } from "./tools/skills.ts";
 export { AgentSkills } from "./skills/agent-skills.ts";
 export { ProjectSkills } from "./skills/project-skills.ts";
 export { SkillSearch } from "./skills/skill-search.ts";
-export {
-  DelegateTools,
-  delegateInstructions,
-  delegateToolName,
-  type DelegateToolset,
-} from "./tools/delegate.ts";
 export {
   AgentScope,
   ExternalAgentsOverview,

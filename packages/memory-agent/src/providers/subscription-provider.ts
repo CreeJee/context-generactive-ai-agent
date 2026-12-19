@@ -125,7 +125,7 @@ const pageModels = (page: typeof CatalogPage.Type): ReadonlyArray<CatalogModel> 
     Match.orElse(({ data }) => data.models),
   );
 
-const catalogEntries = (provider: SubscriptionAccountProvider, pages: ReadonlyArray<unknown>) =>
+const catalogEntries = <Page>(provider: SubscriptionAccountProvider, pages: ReadonlyArray<Page>) =>
   pages
     .flatMap((page) =>
       Option.match(decodeCatalogPage(page), {
@@ -181,13 +181,13 @@ const anthropicEfforts = (model: string) => {
 };
 
 export const parseSubscriptionCatalog: {
-  (
-    pages: ReadonlyArray<unknown>,
-  ): (provider: SubscriptionAccountProvider) => ReturnType<typeof parseSubscriptionCatalogBody>;
+  <Page>(
+    pages: ReadonlyArray<Page>,
+  ): (provider: SubscriptionAccountProvider) => ReadonlyArray<ProviderModel>;
 } & typeof parseSubscriptionCatalogBody = EffectFunction.dual(2, parseSubscriptionCatalogBody);
-function parseSubscriptionCatalogBody(
+function parseSubscriptionCatalogBody<Page>(
   provider: SubscriptionAccountProvider,
-  pages: ReadonlyArray<unknown>,
+  pages: ReadonlyArray<Page>,
 ): ReadonlyArray<ProviderModel> {
   const entries = catalogEntries(provider, pages);
   const preferred = provider === "openai" ? "gpt-6-astra" : "claude-opus-5-5";

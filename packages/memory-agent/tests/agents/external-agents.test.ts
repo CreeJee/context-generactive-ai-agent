@@ -2,8 +2,6 @@
 import { Context, Effect, Fiber, FileSystem, Layer, Path, Schedule, Schema, Stream } from "effect";
 import { expect, vi } from "vite-plus/test";
 import { GlobalConfig } from "../../src/config/global-config.ts";
-import { RelayedApprovals } from "../../src/approvals/relayed.ts";
-import { ApprovalRequester } from "../../src/approvals/relayed-state.ts";
 import {
   AgentLinkState,
   AgentTrustState,
@@ -14,15 +12,10 @@ import { Indexer } from "../../src/memory/embedding/indexer.ts";
 import { AgUiEvent } from "../../src/loop/chunks.ts";
 import { Nodes } from "../../src/memory/nodes.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
-import { BackgroundTasks } from "../../src/tools/background.ts";
-import { DelegateTools } from "../../src/tools/delegate.ts";
 import { bundleScript } from "../support/bundled-script.ts";
 import { chatApi } from "../support/chat-api.ts";
-import { openPage } from "../support/chat-client.ts";
-import { selectTestModel } from "../support/provider.ts";
-import { callTool } from "../support/run-tools.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
-import { current, encodeJson, freshProject, until } from "./agent-env.ts";
+import { encodeJson, freshProject, until } from "./agent-env.ts";
 
 const isTextContent = AgUiEvent.guards.TEXT_MESSAGE_CONTENT;
 
@@ -225,55 +218,6 @@ testAgent({ testProvider: {} })("external ACP agents", (it) => {
       }),
     );
 
-    it.effect("slow delegation yields a receipt and cancellation reaches the live ACP agent", () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const { project, sessionId, agents, log, prompt, trust } = yield* fakeAgentProject();
-        yield* trust;
-        const { tools } = yield* (yield* DelegateTools).toolsFor({
-          project,
-          sessionId,
-          signal: yield* Effect.abortSignal,
-          runId: `${sessionId}:run`,
-        });
-        expect(
-          yield* callTool(tools, "delegate_to_agent", {
-            agent: "fake",
-            task: "slow task",
-            yieldMs: 0,
-          }),
-        ).toMatchObject({ status: "running" });
-        yield* eventually(fs.exists(`${log}.slow`), "the background ACP prompt to arrive");
-        const tasks = yield* BackgroundTasks;
-        yield* tasks.stopSession(sessionId);
-        expect(yield* tasks.hasSession(sessionId)).toBe(false);
-        expect(isConnected((yield* agents.overview(project)).agents[0]?.state)).toBe(true);
-        expect(ExternalPromptOutcome.$is("completed")(yield* prompt("after cancellation"))).toBe(
-          true,
-        );
-      }),
-    );
-
-    it.effect("a quick delegation returns the agent's report inline", () =>
-      Effect.gen(function* () {
-        const { project, sessionId, trust } = yield* fakeAgentProject();
-        yield* trust;
-        const { tools } = yield* (yield* DelegateTools).toolsFor({
-          project,
-          sessionId,
-          signal: yield* Effect.abortSignal,
-          runId: `${sessionId}:run`,
-        });
-        expect(
-          yield* callTool(tools, "delegate_to_agent", { agent: "fake", task: "hi", yieldMs: 5000 }),
-        ).toMatchObject({
-          agent: "fake",
-          status: "completed",
-          answer: "external: hi (turn 1)",
-        });
-      }),
-    );
-
     it.effect(
       "a dropped connection reconnects on its own, stops after two failures in a row, and never resends",
       () =>
@@ -321,49 +265,6 @@ testAgent({ testProvider: {} })("external ACP agents", (it) => {
           expect(ExternalPromptOutcome.$is("completed")(yield* prompt("back"))).toBe(true);
         }),
       30_000,
-    );
-
-    it.effect(
-      "delegation from a chat needs approval, and the agent's own request is relayed to the page",
-      () =>
-        Effect.gen(function* () {
-          const { sessionId, trust } = yield* fakeAgentProject();
-          yield* trust;
-          yield* current(selectTestModel());
-          const relayed = yield* RelayedApprovals;
-          const page = yield* openPage(sessionId);
-          // The delegation waits for its report inline, however long the relayed answer takes.
-          yield* page.send(
-            'call delegate_to_agent {"agent":"fake","task":"needs permission to edit","yieldMs":15000}',
-          );
-          expect(page.pending()).toMatchObject([
-            {
-              reason: "permission_review",
-              metadata: { payload: { toolName: "delegate_to_agent", askedBy: "every_call" } },
-            },
-          ]);
-          const resumed = yield* Effect.forkChild(
-            page.resolve(() => true),
-            {
-              startImmediately: true,
-            },
-          );
-          yield* until(
-            Effect.map(relayed.pending(sessionId), (pending) => pending.length === 1),
-            "the agent's permission request",
-          );
-          const [request] = yield* relayed.pending(sessionId);
-          expect(request).toMatchObject({
-            requester: ApprovalRequester.cases.external_agent.make({ agent: "fake" }),
-            toolName: "Edit README.md",
-            askedBy: "agent",
-          });
-          yield* relayed.answer(sessionId, request.id, true);
-          yield* Fiber.join(resumed);
-          expect(page.answer()).toContain("permission: once");
-        }),
-      // Three bounded approval/process waits can exceed Vitest's default five seconds under load.
-      20_000,
     );
   });
 });

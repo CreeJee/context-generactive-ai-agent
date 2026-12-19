@@ -179,15 +179,17 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
   // A Goal's checks share one checkout folder, so one check holds it at a time.
   const checkoutHolders = yield* RcMap.make({ lookup: (_goal: string) => Semaphore.make(1) });
 
-  const fail = (operation: Operation, reason: Reason, cause?: unknown) =>
+  const fail = <C = never>(operation: Operation, reason: Reason, cause?: C) =>
     Effect.fail(CardWorktreeFailed.make({ operation, reason, cause }));
   /** A file system failure under the worktrees base, reported as git's. */
-  const onDisk = (operation: Operation) => (cause: unknown) =>
-    CardWorktreeFailed.make({
-      operation,
-      reason: reasons.GitFailed.make({ exitCode: null }),
-      cause,
-    });
+  const onDisk =
+    (operation: Operation) =>
+    <C>(cause: C) =>
+      CardWorktreeFailed.make({
+        operation,
+        reason: reasons.GitFailed.make({ exitCode: null }),
+        cause,
+      });
 
   /** One git process, scoped so interruption ends it. Exit codes are the caller's to read. */
   const run = (operation: Operation, cwd: string, args: ReadonlyArray<string>) =>

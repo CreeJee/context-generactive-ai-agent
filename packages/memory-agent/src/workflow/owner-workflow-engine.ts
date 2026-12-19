@@ -112,10 +112,10 @@ const jsonExit = (owner: ExitSchemaOwner) =>
     ),
   );
 
-const engineFailure = (
+const engineFailure = <C>(
   operation: string,
   reason: OwnerWorkflowEngineError["reason"],
-  cause: unknown,
+  cause: C,
 ) => OwnerWorkflowEngineError.make({ operation, reason, cause });
 
 type PayloadSchemaOwner = { readonly payloadSchema: Schema.Top };
@@ -311,8 +311,8 @@ const makeEngine = Effect.gen(function* () {
         entry
           .execute(execution.payload, executionId)
           .pipe(
+            Effect.provideService(WorkflowEngine.WorkflowInstance, instance),
             Effect.provideServiceEffect(WorkflowEngine.WorkflowEngine, Deferred.await(engineMade)),
-            (effect) => deferredState.trackRun(instance, effect),
           ),
       ),
       Effect.flatMap((result) =>
@@ -410,16 +410,25 @@ const makeEngine = Effect.gen(function* () {
     executionId: string,
   ) {
     yield* annotateSizes;
-    yield* SynchronizedRef.update(executions, (current) => {
-      const live = HashMap.get(current, executionId);
-      // The library reads the mark from the instance of the pass that is running.
-      if (Option.isSome(live)) live.value.instance.interrupted = true;
-      return HashMap.remove(current, executionId);
-    });
-    yield* FiberMap.remove(runs, executionId);
-    yield* defect(operation, () => storage.setInterrupted(executionId));
-    yield* cancelClocks(executionId);
-    yield* PubSub.publish(endedExecutions, executionId);
+    // Persist terminal status before interrupting the running fiber so callers racing execution
+    // completion with cancellation never observe a suspended row after cancellation wins.
+    yield* Effect.uninterruptible(
+      Effect.gen(function* () {
+        yield* SynchronizedRef.update(executions, (current) => {
+          const live = HashMap.get(current, executionId);
+          // The library reads the mark from the instance of the pass that is running.
+          if (Option.isSome(live)) {
+            live.value.instance.interrupted = true;
+            live.value.instance.suspended = false;
+          }
+          return HashMap.remove(current, executionId);
+        });
+        yield* defect(operation, () => storage.setInterrupted(executionId));
+        yield* cancelClocks(executionId);
+        yield* FiberMap.remove(runs, executionId);
+        yield* PubSub.publish(endedExecutions, executionId);
+      }),
+    );
   });
 
   const armClock = Effect.fn("OwnerWorkflowEngine.armClock")(function* (clock: {
@@ -459,7 +468,10 @@ const makeEngine = Effect.gen(function* () {
       // intoResult still owns suspension, interruption and compensation semantics.
       const entry: RegisteredWorkflow = {
         workflow,
-        execute: (payload, executionId) => Workflow.intoResult(execute(payload, executionId)),
+        execute: (payload, executionId) =>
+          Effect.flatMap(WorkflowEngine.WorkflowInstance, (instance) =>
+            Workflow.intoResult(deferredState.trackRun(instance, execute(payload, executionId))),
+          ),
         scope,
       };
       const name = workflowName(workflow);

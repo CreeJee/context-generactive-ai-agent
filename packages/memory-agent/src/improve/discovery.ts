@@ -69,7 +69,7 @@ const make = Effect.gen(function* () {
   const reports = path.join((yield* StorageRoot).path, "improvements");
   const interpreter = yield* ImprovementInterpreter;
 
-  const storage = (cause: unknown) => DiscoveryFailed.make({ reason: "storage", cause });
+  const storage = <C>(cause: C) => DiscoveryFailed.make({ reason: "storage", cause });
 
   /** The nearest folder at or above `folder` that holds `.git`: the repository's top. */
   const repositoryTop = (folder: string): Effect.Effect<Option.Option<string>> =>
@@ -140,7 +140,7 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const failed = (cause: unknown) => DiscoveryFailed.make({ reason: "report", cause });
+  const failed = <C>(cause: C) => DiscoveryFailed.make({ reason: "report", cause });
   /** Written beside and renamed over, so a reader or a crash never sees half a file. */
   const writeWhole = (file: string, text: string) =>
     fs

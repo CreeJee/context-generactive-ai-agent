@@ -4,7 +4,7 @@ import { WaitingApproval } from "../../approvals/waiting-approvals.ts";
 import { AgentScope, ExternalAgentsOverview } from "../../external-agents/contracts.ts";
 import { DecisionInboxItem, ProtectedBranches } from "../../kanban/contracts.ts";
 import { McpOverview, McpScope, McpToolHint } from "../../mcp/contracts.ts";
-import { NodeKind } from "../../memory/nodes.ts";
+import { NodeKind } from "../../memory/contracts.ts";
 import {
   FolderPick,
   ListedProject,

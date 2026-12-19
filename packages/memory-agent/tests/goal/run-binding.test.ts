@@ -1,4 +1,4 @@
-import { DateTime, Effect, Fiber, Schema, Stream } from "effect";
+import { DateTime, Effect, Fiber, Match, Schema, Stream } from "effect";
 import { expect } from "vite-plus/test";
 import { Nodes } from "../../src/memory/nodes.ts";
 import { Admission, workflowRunBindings } from "../../src/workflow/run-bindings.ts";
@@ -74,34 +74,41 @@ const refusedRequest = Effect.fnUntraced(function* (refusal: Refusal, session: s
   expect(
     Admission.$is("bound")(yield* (yield* workflowRunBindings).bind(session, reserved, id)),
   ).toBe(true);
-  switch (refusal) {
-    case "approval-pending":
-      // The reserved run stopped on an approval nobody has answered yet.
-      yield* sqlRun(
-        "INSERT INTO chat_runs (run_id, thread_id, status, started_at) VALUES (?, ?, 'interrupted', 0)",
-        reserved,
-        session,
-      );
-      yield* sqlRun(
-        `INSERT INTO chat_interrupts (interrupt_id, run_id, thread_id, status, requested_at, payload)
-          VALUES (?, ?, ?, 'pending', 0, '{}')`,
-        `${reserved}:approval`,
-        reserved,
-        session,
-      );
-      return { session, runId: `${session}:bypass` };
-    case "starting":
-      // The reserved run is bound in this process and its run has not begun yet.
-      return { session, runId: `${session}:bypass` };
-    case "foreign-session":
-      return { session: yield* freshSession, runId: reserved };
-    case "changed-goal":
-      yield* (yield* Workflows).updateGoal(session, {
-        ...goal,
-        outcomes: [{ id: "O1", text: "New criterion" }],
-      });
-      return { session, runId: reserved };
-  }
+  return yield* Match.value(refusal).pipe(
+    Match.when("approval-pending", () =>
+      Effect.gen(function* () {
+        // The reserved run stopped on an approval nobody has answered yet.
+        yield* sqlRun(
+          "INSERT INTO chat_runs (run_id, thread_id, status, started_at) VALUES (?, ?, 'interrupted', 0)",
+          reserved,
+          session,
+        );
+        yield* sqlRun(
+          `INSERT INTO chat_interrupts (interrupt_id, run_id, thread_id, status, requested_at, payload)
+            VALUES (?, ?, ?, 'pending', 0, '{}')`,
+          `${reserved}:approval`,
+          reserved,
+          session,
+        );
+        return { session, runId: `${session}:bypass` };
+      }),
+    ),
+    // The reserved run is bound in this process and its run has not begun yet.
+    Match.when("starting", () => Effect.succeed({ session, runId: `${session}:bypass` })),
+    Match.when("foreign-session", () =>
+      Effect.map(freshSession, (other) => ({ session: other, runId: reserved })),
+    ),
+    Match.when("changed-goal", () =>
+      Effect.gen(function* () {
+        yield* (yield* Workflows).updateGoal(session, {
+          ...goal,
+          outcomes: [{ id: "O1", text: "New criterion" }],
+        });
+        return { session, runId: reserved };
+      }),
+    ),
+    Match.exhaustive,
+  );
 });
 
 // Only "slow" user turns wait for this gate, so it holds exactly the in-progress baseline run.

@@ -73,7 +73,7 @@ layer(NodeServices.layer)((it) => {
 
   it.effect("logs the update that stops the index once, with its operation and native reason", () =>
     Effect.gen(function* () {
-      const logs: Array<{ readonly level: string; readonly message: unknown }> = [];
+      const logs: Array<ReturnType<typeof Logger.formatStructured.log>> = [];
       const capture = Logger.make((log) => {
         logs.push(Logger.formatStructured.log(log));
       });

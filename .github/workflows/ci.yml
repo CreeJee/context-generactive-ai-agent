@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  ready:
+    name: Ready
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: voidzero-dev/setup-vp@9fd26ff49f9b5e6276c2b493da4454ad4527f7f4 # v1.20.0
+        with:
+          node-version-file: .node-version
+          cache: true
+          run-install: true
+
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+
+      - name: Cache Cargo and Rust targets
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            packages/turbovec/target
+            packages/native-io/target
+          key: cargo-linux-x64-${{ hashFiles('packages/turbovec/Cargo.toml', 'packages/turbovec/Cargo.lock', 'packages/native-io/Cargo.toml', 'packages/native-io/Cargo.lock') }}
+          restore-keys: |
+            cargo-linux-x64-
+
+      - name: Cache Kiwi wording model
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/context-generactive-agent/wording
+          key: kiwi-wording-${{ hashFiles('lint/wording/check/morphemes.ts') }}
+
+      - name: Install Ratchet
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          curl -fsSL "https://github.com/itsthecsguy/ratchet/releases/download/v0.1.5/ratchet-v0.1.5-x86_64-unknown-linux-gnu.tar.gz" -o /tmp/ratchet.tar.gz
+          echo "c3ac747daf6a5ef27054aacac41d4dae4e4edf5cf64dd8000be1813909a2a083  /tmp/ratchet.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/ratchet.tar.gz --strip-components=1 -C "$HOME/.local/bin" ratchet-v0.1.5-x86_64-unknown-linux-gnu/ratchet
+          rm -f /tmp/ratchet.tar.gz
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/ratchet" --version
+
+      - name: Install Playwright Chromium
+        run: vpx playwright install --with-deps chromium
+
+      - name: Run full check suite
+        run: vp run ready

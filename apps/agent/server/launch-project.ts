@@ -123,7 +123,7 @@ export const openProjectEffect = Effect.fn("launch.openProject")(function* (
   const response = yield* client.post(`${baseUrl}/api/projects`, {
     body: HttpBody.text(payload, "application/json"),
   });
-  const body: unknown = yield* response.json;
+  const body = yield* Schema.decodeEffect(Schema.fromJsonString(Schema.Json))(yield* response.text);
   if (response.status === 201 && Schema.is(Project)(body))
     return { kind: "opened", projectId: body.id, added: true } as const satisfies OpenedProject;
   if (!Schema.is(Rejected)(body))
@@ -134,7 +134,9 @@ export const openProjectEffect = Effect.fn("launch.openProject")(function* (
   if (body.reason !== "already_registered")
     return { kind: "rejected", reason: body.reason } as const satisfies OpenedProject;
   const listing = yield* client.get(`${baseUrl}/api/projects`);
-  const projects: unknown = yield* listing.json;
+  const projects = yield* Schema.decodeEffect(Schema.fromJsonString(Schema.Json))(
+    yield* listing.text,
+  );
   const existing = Schema.is(Schema.Array(Project))(projects)
     ? projects.find((project) => project.root === root)
     : undefined;

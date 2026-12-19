@@ -86,9 +86,9 @@ const sourceSnapshot = Effect.fnUntraced(function* <E, TraceE>({
   readonly taskTree: Effect.Effect<ReadonlyArray<TraceItem>, TraceE>;
 }) {
   // A failed section is reported as unverified evidence; the snapshot still covers the others.
-  const collect = <LoadE, R>(
+  const collect = <Row, LoadE, R>(
     name: keyof typeof INITIAL_LIMITS,
-    load: Effect.Effect<ReadonlyArray<unknown>, LoadE, R>,
+    load: Effect.Effect<ReadonlyArray<Row>, LoadE, R>,
   ) =>
     Effect.match(load, {
       onFailure: () => toolsPrompts.reportEvidence.sectionFailed(name),
@@ -176,14 +176,14 @@ export const initialReportEvidence = Effect.fnUntraced(function* <E, TraceE>(
   });
 });
 
-const listReportEvidence = {
+export const listReportEvidence = {
   name: "list_report_evidence",
   description:
     "List bounded, redacted evidence from this report's bound source session only. Sections: runs, approvals, transcript, calls, trace. Offset is capped at 200.",
   parameters: ListInput,
 } as const;
 
-const readReportItem = {
+export const readReportItem = {
   name: "read_report_item",
   description:
     "Read one bounded, redacted run, approval, evidence node or Work Trace item belonging to this report's source. Never executes a tool.",

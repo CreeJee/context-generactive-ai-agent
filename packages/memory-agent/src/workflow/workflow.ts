@@ -485,7 +485,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
       execute: (runId) => sql`SELECT session_id, payload_json, source_revision_id, status, reason,
         applied_goal_instance_id FROM workflow_new_goal_requests WHERE run_id = ${runId}`,
     });
-    const exists = (statement: Effect.Effect<ReadonlyArray<unknown>, SqlError.SqlError>) =>
+    const exists = <Row>(statement: Effect.Effect<ReadonlyArray<Row>, SqlError.SqlError>) =>
       Effect.map(statement, (rows) => rows.length > 0);
     const pendingNewGoal = (sessionId: string) =>
       exists(sql`SELECT run_id FROM workflow_new_goal_requests

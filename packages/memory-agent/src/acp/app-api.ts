@@ -392,8 +392,8 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
           approval,
         });
       }
-      const json: unknown = yield* Effect.fromResult(parsed);
-      return yield* Schema.decodeUnknownEffect(schema)(json).pipe(
+      return yield* Effect.fromResult(parsed).pipe(
+        Effect.flatMap(Schema.decodeUnknownEffect(schema)),
         Effect.mapError(() =>
           requestFailure({
             status: response.status,

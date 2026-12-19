@@ -8,9 +8,7 @@ import { expect, test } from "vite-plus/test";
 import type { StoredMessage } from "../src/chat-store/schema.ts";
 import { AgentSkills } from "../src/skills/agent-skills.ts";
 import { SkillReviews, skillRunsIn } from "../src/skills/skill-review.ts";
-import { ApprovedTools } from "../src/tools/approved.ts";
 import { selectTestModel } from "./support/provider.ts";
-import { callTool } from "./support/run-tools.ts";
 import { TestEnv, freshSession, testAgent } from "./support/test-env.ts";
 
 /** An assistant message calling `tool` for the skill `skill`. */
@@ -71,20 +69,24 @@ testAgent({ testProvider: {} })("skill review", (it) => {
         const { project } = yield* TestEnv;
         const sessionId = yield* freshSession;
         yield* selectTestModel();
-        const tools = (yield* ApprovedTools).toolsFor(
-          { ...project, permissionMode: "full" },
+        const agentSkills = yield* AgentSkills;
+        yield* agentSkills.saveCandidate({
+          projectId: project.id,
           sessionId,
-          "reviewed",
-        );
-        yield* callTool(tools, "save_code_skill", {
           name: "promote-me",
-          description: "Print the project's name",
-          program: { runtime: "sh", script: "printf promote $1" },
+          files: {
+            "SKILL.md": "---\nname: promote-me\ndescription: Print the project's name\n---\n",
+            "scripts/run.sh": "printf promote $1\n",
+          },
         });
-        yield* callTool(tools, "save_code_skill", {
+        yield* agentSkills.saveCandidate({
+          projectId: project.id,
+          sessionId,
           name: "one-off",
-          description: "Print one value",
-          program: { runtime: "sh", script: "printf once $1" },
+          files: {
+            "SKILL.md": "---\nname: one-off\ndescription: Print one value\n---\n",
+            "scripts/run.sh": "printf once $1\n",
+          },
         });
         const reviews = yield* SkillReviews;
         yield* reviews.afterRun(project, sessionId, [
@@ -92,7 +94,6 @@ testAgent({ testProvider: {} })("skill review", (it) => {
           answer("r1", "promote"),
         ]);
 
-        const agentSkills = yield* AgentSkills;
         const other = yield* agentSkills.visible(project.id, yield* freshSession);
         expect(other.map((skill) => [skill._tag, skill.name])).toEqual([
           ["promoted", "promote-me"],
@@ -198,15 +199,14 @@ testAgent({ testProvider: {} })("skill review", (it) => {
       yield* fs.writeFileString(path.join(folder, "SKILL.md"), "mine\n");
 
       const sessionId = yield* freshSession;
-      const tools = (yield* ApprovedTools).toolsFor(
-        { ...project, permissionMode: "full" },
+      yield* (yield* AgentSkills).saveCandidate({
+        projectId: project.id,
         sessionId,
-        "reviewed",
-      );
-      yield* callTool(tools, "save_code_skill", {
         name: "promote-me-mine",
-        description: "Print",
-        program: { runtime: "sh", script: "printf app $1" },
+        files: {
+          "SKILL.md": "---\nname: promote-me-mine\ndescription: Print\n---\n",
+          "scripts/run.sh": "printf app $1\n",
+        },
       });
       yield* (yield* SkillReviews).afterRun(project, sessionId, []);
 

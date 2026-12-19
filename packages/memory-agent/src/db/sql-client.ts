@@ -14,7 +14,7 @@ const SqliteResultCode = Schema.Struct({ errcode: Schema.Int });
 /** `SQLITE_BUSY`, the primary code of its extended codes: another connection holds the lock. */
 const sqliteBusy = 5;
 
-const sqlError = (cause: unknown) =>
+const sqlError = <C>(cause: C) =>
   SqlError.SqlError.make({
     reason:
       Schema.is(SqliteResultCode)(cause) && cause.errcode % 256 === sqliteBusy
@@ -71,9 +71,9 @@ export const sqlClientOver = Effect.fn("sqlClientOver")(function* (
     timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.minutes(10) : Duration.zero),
   });
   /** Binds decoded parameters with this fibre's integer mode, then runs `work`. */
-  const bound = <A>(
+  const bound = <A, P>(
     statement: StatementSync,
-    params: ReadonlyArray<unknown>,
+    params: ReadonlyArray<P>,
     work: (inputs: typeof SqlParameters.Type) => A,
   ) =>
     waitingForLock(
@@ -88,9 +88,9 @@ export const sqlClientOver = Effect.fn("sqlClientOver")(function* (
         }),
       ),
     );
-  const rows = (statement: StatementSync, params: ReadonlyArray<unknown>) =>
+  const rows = <P>(statement: StatementSync, params: ReadonlyArray<P>) =>
     bound(statement, params, (inputs) => statement.all(...inputs));
-  const values = (statement: StatementSync, params: ReadonlyArray<unknown>) =>
+  const values = <P>(statement: StatementSync, params: ReadonlyArray<P>) =>
     bound(statement, params, (inputs) => {
       statement.setReturnArrays(true);
       try {
@@ -99,7 +99,7 @@ export const sqlClientOver = Effect.fn("sqlClientOver")(function* (
         statement.setReturnArrays(false);
       }
     });
-  const raw = (statement: StatementSync, params: ReadonlyArray<unknown>) =>
+  const raw = <P>(statement: StatementSync, params: ReadonlyArray<P>) =>
     bound(statement, params, (inputs) => {
       if (statement.columns().length > 0) return statement.all(...inputs);
       const result = statement.run(...inputs);

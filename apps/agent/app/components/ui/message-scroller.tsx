@@ -1,4 +1,5 @@
 import * as React from "react";
+import { Effect, Predicate } from "effect";
 import { usePreservedCallback } from "react-simplikit";
 import {
   ScrollArea,
@@ -218,11 +219,9 @@ function elementViewportTop(element: HTMLElement, viewport: HTMLElement): number
 }
 
 function firstAnchorFrom(items: HTMLElement[], fromIndex: number): HTMLElement | null {
-  for (let index = fromIndex; index < items.length; index += 1) {
-    const item = items[index];
-    if (item?.dataset.scrollAnchor === "true") return item;
-  }
-  return null;
+  return (
+    items.find((item, index) => index >= fromIndex && item.dataset.scrollAnchor === "true") ?? null
+  );
 }
 
 function firstUnhandledAnchor(
@@ -236,22 +235,17 @@ function firstUnhandledAnchor(
 }
 
 function hasMultipleAnchorsFrom(items: HTMLElement[], fromIndex: number): boolean {
-  let count = 0;
-  for (let index = fromIndex; index < items.length; index += 1) {
-    if (items[index]?.dataset.scrollAnchor === "true") {
-      count += 1;
-      if (count > 1) return true;
-    }
-  }
-  return false;
+  const first = items.findIndex(
+    (item, index) => index >= fromIndex && item.dataset.scrollAnchor === "true",
+  );
+  return (
+    first !== -1 &&
+    items.some((item, index) => index > first && item.dataset.scrollAnchor === "true")
+  );
 }
 
 function lastAnchor(items: HTMLElement[]): HTMLElement | null {
-  for (let index = items.length - 1; index >= 0; index -= 1) {
-    const item = items[index];
-    if (item?.dataset.scrollAnchor === "true") return item;
-  }
-  return null;
+  return items.findLast((item) => item.dataset.scrollAnchor === "true") ?? null;
 }
 
 function firstItemInViewport(
@@ -309,12 +303,11 @@ function pendingSpacerHeight(
 
 function assignRef<T>(ref: React.Ref<T> | undefined, node: T | null) {
   if (ref === undefined || ref === null) return;
-  if ("current" in ref) {
-    // SAFETY: React's ref objects carry a mutable `current`; callback refs do not.
-    ref.current = node;
+  if (Predicate.isFunction(ref)) {
+    ref(node);
     return;
   }
-  ref(node);
+  ref.current = node;
 }
 
 function commitScrollableDataAttributes(
@@ -363,7 +356,9 @@ const RegisterMessageContext = React.createContext<
 function useMessageScrollerContext() {
   const context = React.useContext(MessageScrollerContext);
   if (context === null)
-    throw new Error("useMessageScroller must be used within a MessageScroller.");
+    return Effect.runSync(
+      Effect.die(new Error("useMessageScroller must be used within a MessageScroller.")),
+    );
   return context;
 }
 
@@ -1313,19 +1308,23 @@ export function MessageScrollerItem({
   ...props
 }: MessageScrollerItemProps) {
   const registerMessage = React.useContext(RegisterMessageContext);
-  if (registerMessage === null)
-    throw new Error("MessageScrollerItem must be used within a MessageScroller.");
   const previousElement = React.useRef<HTMLElement | null>(null);
 
   const handleRef = React.useCallback(
     (node: HTMLDivElement | null) => {
       const previous = previousElement.current;
       previousElement.current = node;
-      if (messageId !== undefined && messageId !== "") registerMessage(messageId, node, previous);
+      if (messageId !== undefined && messageId !== "" && registerMessage !== null)
+        registerMessage(messageId, node, previous);
       assignRef<HTMLDivElement>(ref, node);
     },
     [messageId, ref, registerMessage],
   );
+
+  if (registerMessage === null)
+    return Effect.runSync(
+      Effect.die(new Error("MessageScrollerItem must be used within a MessageScroller.")),
+    );
 
   return (
     <div

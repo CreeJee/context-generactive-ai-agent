@@ -328,7 +328,7 @@ const make = Effect.gen(function* () {
   const events = yield* AppEvents;
   const provideEngine = <A, E>(effect: Effect.Effect<A, E, WorkflowEngine.WorkflowEngine>) =>
     Effect.provideService(effect, WorkflowEngine.WorkflowEngine, engine);
-  const storageFailed = (cause: unknown) =>
+  const storageFailed = <C>(cause: C) =>
     KanbanStorageFailed.make({
       operation: "decision",
       reason: KanbanStorageReason.cases.Storage.make({}),

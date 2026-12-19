@@ -80,7 +80,7 @@ export class PersistedQueueItemsFailed extends Schema.TaggedError<
 const isDeadLetterSignal = Predicate.isTagged("~effect/persistence/PersistedQueue/DeadLetter");
 
 /** Error tags only: a failure cause can carry provider bodies, prompts or paths. */
-const failureSummary = (cause: Cause.Cause<unknown>) => {
+const failureSummary = <E>(cause: Cause.Cause<E>) => {
   const tags = cause.reasons.map((reason) =>
     Match.valueTags(reason, {
       Fail: ({ error }) => Option.getOrElse(tagOfUnknown(error), () => "Failure"),
@@ -96,22 +96,25 @@ const failureSummary = (cause: Cause.Cause<unknown>) => {
  * interruption hands it back without counting the attempt, an undecodable payload or the last
  * allowed attempt dead-letters it, and any other failure retries it after the queue's delay.
  */
-type Settlement = Data.TaggedEnum<{
+type Settlement<E> = Data.TaggedEnum<{
   Complete: {};
   Release: {};
-  DeadLetter: { readonly cause: Cause.Cause<unknown> };
-  Retry: { readonly cause: Cause.Cause<unknown> };
+  DeadLetter: { readonly cause: Cause.Cause<E> };
+  Retry: { readonly cause: Cause.Cause<E> };
 }>;
-const Settlement = Data.taggedEnum<Settlement>();
+interface SettlementDefinition extends Data.TaggedEnum.WithGenerics<1> {
+  readonly taggedEnum: Settlement<this["A"]>;
+}
+const Settlement = Data.taggedEnum<SettlementDefinition>();
 
-const settlementOf = (
-  exit: Exit.Exit<unknown, unknown>,
+const settlementOf = <A, E>(
+  exit: Exit.Exit<A, E>,
   attempts: number,
   maxAttempts: number,
-): Settlement =>
+): Settlement<E> =>
   Exit.match(exit, {
-    onSuccess: (): Settlement => Settlement.Complete(),
-    onFailure: (cause): Settlement =>
+    onSuccess: (): Settlement<E> => Settlement.Complete(),
+    onFailure: (cause): Settlement<E> =>
       cause.reasons.some(
         (reason) => Cause.isFailReason(reason) && isDeadLetterSignal(reason.error),
       ) ||
@@ -186,7 +189,7 @@ const make = Effect.fnUntraced(function* (options?: {
       Effect.orDie,
       Effect.asVoid,
     );
-  const markFailed = (sequence: number, cause: Cause.Cause<unknown>) =>
+  const markFailed = <E>(sequence: number, cause: Cause.Cause<E>) =>
     settle(
       sequence,
       (at) => sql`UPDATE persisted_queue_items
@@ -281,7 +284,11 @@ const make = Effect.fnUntraced(function* (options?: {
       Effect.uninterruptibleMask((restore) =>
         Effect.flatMap(latchFor(options.name), (latch) => {
           const loop: Effect.Effect<
-            { readonly id: string; readonly attempts: number; readonly element: unknown },
+            {
+              readonly id: string;
+              readonly attempts: number;
+              readonly element: typeof JsonElement.Type;
+            },
             PersistedQueue.PersistedQueueError | SqlError.SqlError | Schema.SchemaError,
             Scope.Scope
           > = Effect.gen(function* () {

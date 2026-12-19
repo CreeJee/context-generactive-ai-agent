@@ -16,6 +16,7 @@ import {
   Effect,
   FileSystem,
   Layer,
+  Match,
   Path,
   Schema,
   MutableHashMap,
@@ -140,22 +141,19 @@ const program = Effect.gen(function* () {
 
   /** Files a package needs at run time; null keeps everything except nested node_modules. */
   function keptFiles(name: string): HashSet.HashSet<string> | null {
-    switch (name) {
-      case "turbovec":
-        return HashSet.fromIterable([
-          "package.json",
-          "index.js",
-          "index.d.ts",
-          "memory-turbovec.node",
-        ]);
-      case "native-io":
-        return HashSet.fromIterable(["package.json", "index.js", "index.d.ts", "native-io.node"]);
-      case "@huggingface/transformers":
+    return Match.value(name).pipe(
+      Match.when("turbovec", () =>
+        HashSet.fromIterable(["package.json", "index.js", "index.d.ts", "memory-turbovec.node"]),
+      ),
+      Match.when("native-io", () =>
+        HashSet.fromIterable(["package.json", "index.js", "index.d.ts", "native-io.node"]),
+      ),
+      Match.when("@huggingface/transformers", () =>
         // memory-agent `require`s it: the Node CommonJS build is the only file used.
-        return HashSet.fromIterable(["package.json", "dist", "dist/transformers.node.cjs"]);
-      default:
-        return null;
-    }
+        HashSet.fromIterable(["package.json", "dist", "dist/transformers.node.cjs"]),
+      ),
+      Match.orElse(() => null),
+    );
   }
 
   /** Dependencies not needed at run time: bundled into transformers' build, or install scripts only. */
@@ -349,14 +347,11 @@ const program = Effect.gen(function* () {
             Effect.map(fs.stat(full), (info) => info.type),
           ),
         );
-        switch (type) {
-          case "Directory":
-            return yield* listFiles(full);
-          case "File":
-            return [full];
-          default:
-            return [];
-        }
+        return yield* Match.value(type).pipe(
+          Match.when("Directory", () => listFiles(full)),
+          Match.when("File", () => Effect.succeed([full])),
+          Match.orElse(() => Effect.succeed<string[]>([])),
+        );
       }),
       { concurrency: 16 },
     );
@@ -375,19 +370,22 @@ const program = Effect.gen(function* () {
     )
       return;
     const entry = yield* fs.stat(source);
-    switch (entry.type) {
-      case "Directory":
-        yield* fs.makeDirectory(destination, { recursive: true, mode: entry.mode });
-        yield* Effect.forEach(
-          yield* fs.readDirectory(source),
-          (name) => copyPackage(join(source, name), join(destination, name), root, kept),
-          { concurrency: 16, discard: true },
-        );
-        break;
-      case "File":
-        yield* fs.copyFile(source, destination);
-        break;
-    }
+    yield* Match.value(entry.type).pipe(
+      Match.when("Directory", () =>
+        fs.makeDirectory(destination, { recursive: true, mode: entry.mode }).pipe(
+          Effect.andThen(fs.readDirectory(source)),
+          Effect.flatMap((names) =>
+            Effect.forEach(
+              names,
+              (name) => copyPackage(join(source, name), join(destination, name), root, kept),
+              { concurrency: 16, discard: true },
+            ),
+          ),
+        ),
+      ),
+      Match.when("File", () => fs.copyFile(source, destination)),
+      Match.orElse(() => Effect.void),
+    );
   });
 
   if (!(yield* fs.exists(join(app, "build", "client"))))

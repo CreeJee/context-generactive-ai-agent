@@ -3,6 +3,7 @@ import { Digest } from "effect/crypto";
 import { expect } from "vite-plus/test";
 import { EmbedderRuntime, Embedder } from "../../src/memory/embedding/embedder.ts";
 import { Indexer } from "../../src/memory/embedding/indexer.ts";
+import { nativeVectorIndexLayer } from "../../src/memory/embedding/native-vector-index.ts";
 import { VectorIndex } from "../../src/memory/embedding/vector-index.ts";
 import { supersededReadSql } from "../../src/memory/superseded-reads.ts";
 import { fakeVector } from "../../src/testing/fake-embedder.ts";
@@ -27,7 +28,11 @@ const alone = <E>(
   name: string,
   test: () => Effect.Effect<void, E, AgentServices | TestEnv | Scope.Scope>,
   options?: TestEnvOptions,
-) => testAgent(options)("automatic memory graph maintenance", (it) => it.effect(name, test));
+) =>
+  testAgent({ vectorIndex: nativeVectorIndexLayer, ...options })(
+    "automatic memory graph maintenance",
+    (it) => it.effect(name, test),
+  );
 
 alone("superseded-read repairs look up file references without scanning the project", () =>
   Effect.gen(function* () {

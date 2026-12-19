@@ -173,32 +173,33 @@ const baseUrl = `http://127.0.0.1:${port}`;
 /** Opens the launch folder on the app at `baseUrl` and returns the page to show. */
 // Promise/async-iterator boundary for the native SDK caller; domain Effects run in the caller runtime.
 const pageFor = Effect.fn("launch.pageFor")(function* (folder: LaunchFolder) {
-  switch (folder.kind) {
-    case "none":
-    case "invalid":
-      return baseUrl;
-    case "folder": {
-      const opened = yield* openProjectEffect(baseUrl, folder.root);
-      switch (opened.kind) {
-        case "opened":
-          // Native stdout/stderr or SDK logging boundary preserves the existing output format.
-          yield* Console.log(
-            opened.added
-              ? i18n._(msg`프로젝트로 추가했습니다: ${{ root: folder.root }}`)
-              : i18n._(msg`등록된 프로젝트입니다: ${{ root: folder.root }}`),
-          );
-          return `${baseUrl}/?project=${encodeURIComponent(opened.projectId)}`;
-        case "rejected":
-          // Native stdout/stderr or SDK logging boundary preserves the existing output format.
-          yield* Console.error(
-            i18n._(
-              msg`이 폴더는 프로젝트로 열 수 없습니다(${{ reason: opened.reason }}): ${{ root: folder.root }}`,
+  return yield* Match.value(folder).pipe(
+    Match.whenOr({ kind: "none" }, { kind: "invalid" }, () => Effect.succeed(baseUrl)),
+    Match.when({ kind: "folder" }, ({ root }) =>
+      openProjectEffect(baseUrl, root).pipe(
+        Effect.flatMap((opened) =>
+          Match.value(opened).pipe(
+            Match.when({ kind: "opened" }, ({ added, projectId }) =>
+              // Native stdout/stderr or SDK logging boundary preserves the existing output format.
+              Console.log(
+                added
+                  ? i18n._(msg`프로젝트로 추가했습니다: ${{ root }}`)
+                  : i18n._(msg`등록된 프로젝트입니다: ${{ root }}`),
+              ).pipe(Effect.as(`${baseUrl}/?project=${encodeURIComponent(projectId)}`)),
             ),
-          );
-          return baseUrl;
-      }
-    }
-  }
+            Match.when({ kind: "rejected" }, ({ reason }) =>
+              // Native stdout/stderr or SDK logging boundary preserves the existing output format.
+              Console.error(
+                i18n._(msg`이 폴더는 프로젝트로 열 수 없습니다(${{ reason }}): ${{ root }}`),
+              ).pipe(Effect.as(baseUrl)),
+            ),
+            Match.exhaustive,
+          ),
+        ),
+      ),
+    ),
+    Match.exhaustive,
+  );
 });
 
 if (folderArgument === "acp") {
@@ -306,14 +307,10 @@ if (folderArgument === "acp") {
     ),
   );
   const runtime = await unpackRuntime(storageRoot).catch((error: Error) =>
-    closeBackend().then(() => {
-      throw error;
-    }),
+    closeBackend().then(() => Promise.reject(error)),
   );
   const buildConfig = await runNativeEffect(readBuildConfig).catch((error: Error) =>
-    closeBackend().then(() => {
-      throw error;
-    }),
+    closeBackend().then(() => Promise.reject(error)),
   );
   // Native host/SDK configuration boundary reads or forwards the host environment.
   build.entry.module.configureAgentBackend({

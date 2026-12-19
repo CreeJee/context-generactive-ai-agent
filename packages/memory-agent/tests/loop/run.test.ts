@@ -484,7 +484,9 @@ describe("run loop", () => {
         const saved = yield* store.thread("thread");
         expect(cutCallTexts(saved)).toHaveLength(1);
         expect(
-          saved.find((message) => message.role === "user" && "orchestrator" in message),
+          saved.find(
+            (message) => message.role === "user" && Predicate.hasProperty(message, "orchestrator"),
+          ),
         ).toMatchObject({ orchestrator: { next: "run", cutCalls: 2 } });
 
         yield* run("run-3", [...saved, user]);

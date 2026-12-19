@@ -1,13 +1,15 @@
-import { selectTestModel } from "../../../../packages/memory-agent/tests/support/provider.ts";
+import {
+  TestEnv,
+  selectTestModel,
+  sqlAll,
+  sqlGet,
+  testAgent,
+  type AgentServices,
+} from "memory-agent/testing";
 import { Cause, type Context, Effect, Schema } from "effect";
 import { HttpRouter } from "effect/http";
 import { Sessions, Workflows } from "memory-agent";
 import { expect } from "vite-plus/test";
-import {
-  TestEnv,
-  testAgent,
-  type AgentServices,
-} from "../../../../packages/memory-agent/tests/support/test-env.ts";
 
 const sdkCall = Effect.fn("devChatBoundaryTest.sdkCall")(function* <A>(
   operation: () => A | PromiseLike<A>,
@@ -19,7 +21,6 @@ const sdkCall = Effect.fn("devChatBoundaryTest.sdkCall")(function* <A>(
 });
 
 import { chatApiRoutes } from "../../app/.server/api";
-import { sqlAll, sqlGet } from "../../../../packages/memory-agent/tests/support/sql.ts";
 
 /** The app's chat API, as its routes serve it, answered by this test's agent. */
 const chatApi = Effect.fn("devChatBoundaryTest.chatApi")(function* (

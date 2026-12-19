@@ -273,10 +273,10 @@ const make = Effect.gen(function* () {
                 error: "plan_dependencies_rejected" as const,
                 issues: failure.issues.map(dependencyIssueText),
               }),
-            PlanOutcomesRejected: ({ unknown }) =>
+            PlanOutcomesRejected: ({ unknown: unclassified }) =>
               Effect.succeed({
                 error: "plan_outcomes_rejected" as const,
-                issues: unknown.map(unknownStepOutcomeText),
+                issues: unclassified.map(unknownStepOutcomeText),
               }),
           }),
           Effect.provideContext(runtime),
@@ -296,10 +296,10 @@ const make = Effect.gen(function* () {
                 error: "plan_dependencies_rejected" as const,
                 issues: failure.issues.map(dependencyIssueText),
               }),
-            PlanOutcomesRejected: ({ unknown }) =>
+            PlanOutcomesRejected: ({ unknown: unclassified }) =>
               Effect.succeed({
                 error: "plan_outcomes_rejected" as const,
-                issues: unknown.map(unknownStepOutcomeText),
+                issues: unclassified.map(unknownStepOutcomeText),
               }),
           }),
           Effect.provideContext(runtime),

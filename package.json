@@ -9,33 +9,32 @@
     "start": "node apps/agent/dist/context-agent.mjs",
     "start:docker": "docker build -t context-agent . && docker run --rm -it -p 127.0.0.1:5173:8080 -e CONTEXT_AGENT_SECRET_KEY -v context-agent-data:/data -v context-agent-secrets:/secrets context-agent",
     "test:browser": "vp test --config apps/agent/vite.browser.config.ts --run",
+    "test:lint": "vp test run lint/",
+    "ratchet": "ratchet check --base 4b825dc642cb6eb9a060e54bf8d69288fbee4904 --color never",
+    "i18n:check": "vp run agent#i18n:check && vp run memory-agent#i18n:check && node lint/wording/check/main.ts check apps/agent/app/locales/ko.po apps/agent/server/locales/ko.po packages/memory-agent/src/locales/ko.po",
     "typecheck": "node tools/typecheck.ts",
-    "ready": "vp check && vp run typecheck && vp run -r test && vp run -r build",
+    "ready": "vp run typecheck && vp run i18n:check && vp check && vp run ratchet && vp run test:lint && vp run -r test && vp run memory-agent#test:engine && vp run test:browser && vp run -r build",
     "dev": "vp run agent#dev",
     "dev:agent": "vp run agent#dev:agent",
     "dev:web": "vp run agent#dev:web",
-    "prepare": "vp config && effect-tsgo patch --typescript --oxlint --tsrs"
+    "prepare": "vp config && effect-tsgo patch --typescript --oxlint --tsrs && vp run agent#typegen"
   },
   "devDependencies": {
     "@effect/platform-node": "catalog:",
-    "@effect/platform-node-shared": "catalog:",
     "@effect/tsgo": "catalog:",
     "@effect/vitest": "catalog:",
     "@lingui/native-tools": "catalog:",
     "@shadcn/lint": "catalog:",
-    "@ttsc/graph": "catalog:",
     "@vitest/browser-playwright": "catalog:",
     "effect": "catalog:",
     "eslint-plugin-lingui": "catalog:",
     "kiwi-nlp": "catalog:",
     "minimatch": "catalog:",
     "playwright": "catalog:",
-    "ttsc": "catalog:",
     "typescript": "catalog:",
     "vite": "catalog:",
     "vite-plus": "catalog:",
-    "vitest-browser-react": "catalog:",
-    "zod": "catalog:"
+    "vitest-browser-react": "catalog:"
   },
   "devEngines": {
     "packageManager": {

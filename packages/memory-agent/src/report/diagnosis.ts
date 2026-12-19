@@ -105,7 +105,7 @@ export class ReportDiagnoser extends Context.Service<
       const active = yield* ActiveProvider;
       const usage = yield* ApiUsage;
       const crypto = yield* SecureRandom.SecureRandom;
-      const unavailable = (cause: unknown) =>
+      const unavailable = <C>(cause: C) =>
         ReportDiagnosisError.make({ reason: "model_unavailable", cause });
 
       const diagnose = Effect.fn("ReportDiagnoser.diagnose")(function* (

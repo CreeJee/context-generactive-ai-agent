@@ -3,8 +3,6 @@ import { expect, test } from "vite-plus/test";
 import type { RunScope } from "../src/loop/run.ts";
 import { listedCoverage, maxProjectCommands, ProjectCommands } from "../src/projects/commands.ts";
 import { Projects } from "../src/projects/projects.ts";
-import { Sessions } from "../src/sessions/sessions.ts";
-import { ApprovedTools } from "../src/tools/approved.ts";
 import { callTool, failureCode } from "./support/run-tools.ts";
 import { TestEnv, testAgent } from "./support/test-env.ts";
 
@@ -132,47 +130,5 @@ testAgent()("project commands", (it) => {
       expect(yield* system(listed)).toEqual([base, added]);
       expect(yield* system(empty)).toEqual(["BASE"]);
     }),
-  );
-
-  it.effect(
-    "a sh skill that only runs listed commands is refused, except where each command call asks",
-    () =>
-      Effect.gen(function* () {
-        const project = yield* freshProject;
-        const session = yield* (yield* Sessions).create(project.id);
-        const approved = yield* ApprovedTools;
-        yield* (yield* ProjectCommands).change(project.id, {
-          commands: [{ command: "vp test", purpose: "tests" }],
-        });
-        const wrapper = {
-          name: "run-tests",
-          description: "Run the tests",
-          program: { runtime: "sh", script: 'vp test run -- "$@"' },
-        };
-        const reviewed = approved.toolsFor(
-          { ...project, permissionMode: "auto" },
-          session.id,
-          "reviewed",
-        );
-        expect(yield* Effect.flip(callTool(reviewed, "save_code_skill", wrapper))).toMatchObject({
-          message: expect.stringContaining("project_command"),
-        });
-        // A script that does more than the listed command is a skill of its own.
-        expect(
-          yield* callTool(reviewed, "save_code_skill", {
-            ...wrapper,
-            program: { runtime: "sh", script: 'vp test run -- "$@"\nnode scripts/report.ts' },
-          }),
-        ).toMatchObject({ name: "run-tests" });
-        // In `ask` mode a sh skill is how a command is approved once.
-        const asking = approved.toolsFor(
-          { ...project, permissionMode: "ask" },
-          session.id,
-          "reviewed",
-        );
-        expect(
-          yield* callTool(asking, "save_code_skill", { ...wrapper, name: "run-tests-once" }),
-        ).toMatchObject({ name: "run-tests-once" });
-      }),
   );
 });

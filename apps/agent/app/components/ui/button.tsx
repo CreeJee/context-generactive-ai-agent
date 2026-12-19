@@ -6,8 +6,6 @@ import { type ButtonActionDetails } from "@ui-sdk/core/button";
 import { mergeProps } from "@ui-sdk/react/primitive";
 import { Button as ButtonPrimitive } from "@ui-sdk/react/button";
 
-import "./dom-globals.ts";
-
 /**
  * ui-sdk's Button reports how it was pressed as a second onClick argument. Consumers of this
  * wrapper call `onClick?.(event)` with one argument, so `details` stays optional here; the

@@ -191,39 +191,51 @@ function parseReplyThreadArgs(rawArgs: string[]) {
     threadId: null,
   };
 
-  for (let i = 0; i < rawArgs.length; i += 1) {
-    const arg = rawArgs[i];
+  const parseAt = (index: number): void => {
+    if (index >= rawArgs.length) {
+      return;
+    }
+
+    const arg = rawArgs[index];
 
     if (arg === "--help" || arg === "-h") {
       parsed.help = true;
+      parseAt(index + 1);
     } else if (arg === "--body") {
       if (parsed.body !== null) {
         fail("--body may be provided only once.");
       }
-      parsed.body = requireValue(rawArgs, ++i, arg);
+      parsed.body = requireValue(rawArgs, index + 1, arg);
+      parseAt(index + 2);
     } else if (arg.startsWith("--body=")) {
       if (parsed.body !== null) {
         fail("--body may be provided only once.");
       }
       parsed.body = arg.slice("--body=".length);
+      parseAt(index + 1);
     } else if (arg === "--body-file") {
       if (parsed.bodyFile !== null) {
         fail("--body-file may be provided only once.");
       }
-      parsed.bodyFile = requireValue(rawArgs, ++i, arg);
+      parsed.bodyFile = requireValue(rawArgs, index + 1, arg);
+      parseAt(index + 2);
     } else if (arg.startsWith("--body-file=")) {
       if (parsed.bodyFile !== null) {
         fail("--body-file may be provided only once.");
       }
       parsed.bodyFile = arg.slice("--body-file=".length);
+      parseAt(index + 1);
     } else if (arg.startsWith("--")) {
       fail(`Unknown reply-thread argument: ${arg}`);
     } else if (!parsed.threadId) {
       parsed.threadId = arg;
+      parseAt(index + 1);
     } else {
       fail(`Unexpected reply-thread argument: ${arg}`);
     }
-  }
+  };
+
+  parseAt(0);
 
   return parsed;
 }
@@ -235,21 +247,31 @@ function parseStatusArgs(rawArgs: string[]) {
     pr: null,
   };
 
-  for (let i = 0; i < rawArgs.length; i += 1) {
-    const arg = rawArgs[i];
+  const parseAt = (index: number): void => {
+    if (index >= rawArgs.length) {
+      return;
+    }
+
+    const arg = rawArgs[index];
 
     if (arg === "--help" || arg === "-h") {
       parsed.help = true;
+      parseAt(index + 1);
     } else if (arg === "--json") {
       parsed.json = true;
+      parseAt(index + 1);
     } else if (arg === "--pr") {
-      parsed.pr = requireValue(rawArgs, ++i, arg);
+      parsed.pr = requireValue(rawArgs, index + 1, arg);
+      parseAt(index + 2);
     } else if (arg.startsWith("--pr=")) {
       parsed.pr = arg.slice("--pr=".length);
+      parseAt(index + 1);
     } else {
       fail(`Unknown status argument: ${arg}`);
     }
-  }
+  };
+
+  parseAt(0);
 
   return parsed;
 }
@@ -420,13 +442,16 @@ query($owner: String!, $name: String!, $number: Int!, $cursor: String) {
 
 function readAllThreadComments(thread: ReviewThread) {
   const comments = thread.comments?.nodes ?? [];
-  let pageInfo = thread.comments?.pageInfo;
-
-  while (pageInfo?.hasNextPage) {
+  const collectRemaining = (pageInfo: PageInfo | undefined): void => {
+    if (!pageInfo?.hasNextPage) {
+      return;
+    }
     const page = readThreadCommentsPage(thread.id, pageInfo.endCursor);
     comments.push(...(page.nodes ?? []));
-    pageInfo = page.pageInfo;
-  }
+    collectRemaining(page.pageInfo);
+  };
+
+  collectRemaining(thread.comments?.pageInfo);
 
   return {
     ...thread,
@@ -691,7 +716,10 @@ function runJson(commandName: string, commandArgs: string[]) {
   }
 }
 
-function failOnGraphQLErrors(result: { errors?: unknown[] }, operation: string) {
+function failOnGraphQLErrors(
+  result: { errors?: ReadonlyArray<object | string | number | boolean | null> },
+  operation: string,
+) {
   if (Array.isArray(result?.errors) && result.errors.length > 0) {
     fail(`GraphQL errors while trying to ${operation}: ${JSON.stringify(result.errors)}`);
   }

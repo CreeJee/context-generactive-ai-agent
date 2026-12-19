@@ -1,4 +1,4 @@
-import { Effect, Fiber, Option, Schedule } from "effect";
+import { Effect, Fiber, Match, Option, Schedule } from "effect";
 import { SqlError } from "effect/sql";
 import { expect, vi } from "vite-plus/test";
 import { messageText } from "../../src/agent/compaction.ts";
@@ -561,16 +561,19 @@ testAgent({ testProvider: { responder: gatedResponder } })("chat across restarts
         const session = yield* chatSession;
         const page = yield* openPage(session.id);
         const sending = yield* sendInBackground(page, message);
-        switch (interrupted) {
-          case "answer":
-            yield* until(() => session.invocations().length === 1, "the run to be answering");
-            break;
-          case "approval":
+        yield* Match.value(interrupted).pipe(
+          Match.when("answer", () =>
+            until(() => session.invocations().length === 1, "the run to be answering"),
+          ),
+          Match.when("approval", () =>
             // Approval ends the run, so its stream ends with the approval it waits for.
-            yield* Fiber.join(sending);
-            expect(page.pending()).toHaveLength(1);
-            break;
-        }
+            Effect.gen(function* () {
+              yield* Fiber.join(sending);
+              expect(page.pending()).toHaveLength(1);
+            }),
+          ),
+          Match.exhaustive,
+        );
         yield* Fiber.interrupt(sending);
         const asked = session.invocations().length;
         const cut = (yield* statusOf(session.id)).lastRun?.runId;

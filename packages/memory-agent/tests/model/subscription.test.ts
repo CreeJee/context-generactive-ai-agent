@@ -575,7 +575,7 @@ describe("subscription language model", () => {
 
   it.effect("carries the provider's error text, not the prompt, into errors and logs", () =>
     Effect.gen(function* () {
-      const logs: unknown[] = [];
+      const logs: Array<ReturnType<typeof Logger.formatStructured.log>> = [];
       const capture = Logger.make((options) => {
         logs.push(Logger.formatStructured.log(options));
       });

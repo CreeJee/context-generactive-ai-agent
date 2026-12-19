@@ -45,13 +45,11 @@ catalog:
   "@shadcn/lint": ^0.2.1
   motion: ^14.3.0
   dayjs: ^1.11.23
-  jotai: ^3.0.1
   nuqs: ^2.10.2
   "@tanstack/react-query": ^5.104.5
   "@tanstack/react-virtual": ^3.14.22
   react-simplikit: ^0.3.3
   overlay-kit: ^1.9.0
-  ts-pattern: ^5.9.2
   "@effect/tsgo": 0.78.0
   js-tiktoken: ^1.0.21
   undici: ^8.12.2
@@ -59,24 +57,16 @@ catalog:
   playwright: ^1.64.1
   vitest-browser-react: ^2.3.0
   "@effect/platform-node": 4.2.0
-  oxc-transform-react: ^0.154.0
   # Research preview with a changing config format: pinned, upgraded deliberately.
   minimatch: 10.2.6
   "@react-router/dev": ^8.4.0
   "@react-router/node": ^8.4.0
   "@tailwindcss/vite": ^4.3.3
-  "@vitejs/plugin-react": ^6.1.2
   bumpp: ^12.3.0
   isbot: ^5.2.2
   react-router: ^8.4.0
   tailwindcss: ^4.3.3
   zod: ^4.6.7
-  "@dnd-kit/core": 6.3.1
-  "@dnd-kit/sortable": 10.0.0
-  "@dnd-kit/utilities": 3.2.2
-  # @ttsc/graph speaks a protocol tied to its ttsc release: pinned together, upgraded together.
-  ttsc: 0.40.3
-  "@ttsc/graph": 0.40.3
   # The code sandbox's engine: the core plus the build with its WASM inside the JS, so the bundled
   # worker needs no file next to it.
   quickjs-emscripten-core: 0.32.0
@@ -88,7 +78,6 @@ catalog:
   # Checks tool call arguments against the JSON Schema the model was sent, as TanStack did with the
   # same validator (packages/memory-agent/src/tools/input-repair.ts).
   "@cfworker/json-schema": 4.1.1
-  "@shadcn/react": ^0.3.1
   # Development-only wording check (lint/wording): Korean morphemes of the Lingui catalogs.
   kiwi-nlp: 0.24.1
   # UI text as Lingui messages: compile-time macros (t, msg, Trans) in the app, the runtime macro on
@@ -104,8 +93,6 @@ catalog:
   "@lingui/native-tools": 0.2.0
   # Official Lingui lint rules, loaded as an Oxlint JS plugin: text stays inside messages.
   eslint-plugin-lingui: 0.16.0
-  jsdom: ^31.0.0
-  "@types/jsdom": ^30.0.0
   # web_fetch 내장 도구의 HTML→Markdown 정제(webforai): 순수 TS, 런타임 의존성 없음.
   webforai: ^5.3.0
 overrides:
@@ -193,8 +180,6 @@ minimumReleaseAgeExclude:
   - "@oxc-project/runtime@0.163.0"
   - yuku@0.30.1
   - tinypool@2.2.0
-  - ttsc@0.40.3
-  - "@ttsc/graph@0.40.3"
   - "@ui-sdk/core@0.1.0-beta.23"
   - "@ui-sdk/react@0.1.0-beta.23"
   - webforai@5.3.0

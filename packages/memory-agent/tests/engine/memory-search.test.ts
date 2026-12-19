@@ -1,11 +1,12 @@
 import { Effect } from "effect";
 import { expect } from "vite-plus/test";
+import { nativeVectorIndexLayer } from "../../src/memory/embedding/native-vector-index.ts";
 import { Indexer } from "../../src/memory/embedding/indexer.ts";
 import { Nodes } from "../../src/memory/nodes.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 import { sqlGet } from "../support/sql.ts";
 
-testAgent()("MemorySearch.find", (it) => {
+testAgent({ vectorIndex: nativeVectorIndexLayer })("MemorySearch.find", (it) => {
   it.effect("applies every journaled node change to the lexical index", () =>
     Effect.gen(function* () {
       const { project, session } = yield* TestEnv;

@@ -29,32 +29,6 @@
           "content": [
             {
               "type": "tool_use",
-              "id": "scripted-discovery-<id-3>",
-              "name": "__lazy__tool__discovery__",
-              "input": {
-                "toolNames": [
-                  "save_code_skill"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "role": "user",
-          "content": [
-            {
-              "type": "tool_result",
-              "tool_use_id": "scripted-discovery-<id-3>",
-              "content": "{\"tools\":[{\"name\":\"save_code_skill\",\"description\":\"Save a code skill (SKILL.md with scripts/run.ts or scripts/run.sh) for run_skill to run. The app keeps it for this conversation: its runs, and the cards and verifiers of its Goal, can run it; a review later decides whether the project's other conversations get it. Make each skill one purpose-specific job, reuse a listed skill when one fits, and do not wrap a single tool call. A ts skill is a program that calls your tools as functions, as in run_code, with the input it declares. A sh skill is a script for a host command you will run again with other arguments (tests, builds, installs); a command you run once goes to run_command instead. It runs with the user's own rights and nothing confines it. A script that runs its arguments as a command, or that only looks, is refused. Saving asks for approval of the exact program; later runs of the unchanged program, with any input or arguments, do not ask. Saving under an existing skill's name replaces it for this conversation. Read the code-skill-writing skill before the first save in a conversation.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\",\"maxLength\":64,\"description\":\"Skill name: lowercase words joined by hyphens, naming the job (e.g. test-failures, package-exports).\"},\"description\":{\"type\":\"string\",\"minLength\":1,\"description\":\"One line on what the skill does and when to use it; it is listed so later runs can find it.\"},\"program\":{\"anyOf\":[{\"type\":\"object\",\"properties\":{\"runtime\":{\"type\":\"string\",\"enum\":[\"ts\"]},\"code\":{\"type\":\"string\",\"minLength\":1,\"description\":\"TypeScript for one job: the body of an async function that reads `input`, calls tools as `await external_<tool name>(input)` and returns a small JSON value.\"},\"input\":{\"type\":\"object\",\"description\":\"JSON Schema of `input`, of type \\\"object\\\"; every run is checked against it. Omit when the skill takes no input.\"}},\"required\":[\"runtime\",\"code\"],\"additionalProperties\":false},{\"type\":\"object\",\"properties\":{\"runtime\":{\"type\":\"string\",\"enum\":[\"sh\"]},\"script\":{\"type\":\"string\",\"minLength\":1,\"description\":\"POSIX sh script for one job, run in the working directory with arguments as $1, $2, …. Name project files by paths relative to it, never by the project's absolute path. Print only what the task needs: filter or cap noisy output in the script.\"}},\"required\":[\"runtime\",\"script\"],\"additionalProperties\":false}],\"description\":\"ts for work done with your tools (reading, changing and checking files, combining results, running sh skills); sh only for host commands no tool runs: builds, tests, git, package managers.\"},\"usage\":{\"type\":\"string\",\"description\":\"What the input or arguments mean and what the result shows.\"},\"reason\":{\"type\":\"string\",\"description\":\"One sentence on why, shown to the user when asking.\"}},\"required\":[\"name\",\"description\",\"program\"],\"additionalProperties\":false}}]}",
-              "is_error": false
-            }
-          ]
-        },
-        {
-          "role": "assistant",
-          "content": [
-            {
-              "type": "tool_use",
               "id": "mixed-read@<session>",
               "name": "read_file",
               "input": {
@@ -63,15 +37,10 @@
             },
             {
               "type": "tool_use",
-              "id": "mixed-skill@<session>",
-              "name": "save_code_skill",
+              "id": "mixed-shell@<session>",
+              "name": "run_command",
               "input": {
-                "name": "mixed-skill",
-                "description": "Print a line",
-                "program": {
-                  "runtime": "sh",
-                  "script": "printf mixed $1"
-                },
+                "script": "printf mixed $1",
                 "reason": "golden scenario"
               }
             },
@@ -94,14 +63,14 @@
             },
             {
               "type": "tool_result",
-              "tool_use_id": "mixed-skill@<session>",
-              "content": "{\"name\":\"mixed-skill\",\"scriptSha256\":\"a369754a79a6ed30f78c96068557fd2bade1589f9ab18fd40397f1fe9bb4a6d8\",\"replaced\":false,\"availableTo\":\"This conversation: its runs, and the cards and verifiers of its Goal, can run the skill now. A review later decides whether the project's other conversations get it too.\",\"runtime\":\"sh\"}",
+              "tool_use_id": "mixed-shell@<session>",
+              "content": "{\"workdir\":\".\",\"command\":\"printf mixed $1\",\"shell\":\"<shell>\",\"status\":\"succeeded\",\"exitCode\":0,\"signal\":null,\"durationMs\":0,\"stdout\":\"mixed\",\"stderr\":\"\",\"stdoutTruncated\":false,\"stderrTruncated\":false}",
               "is_error": false
             },
             {
               "type": "tool_result",
               "tool_use_id": "mixed-list@<session>",
-              "content": "{\"snapshot\":\"<id-5>\",\"directory\":\".\",\"glob\":null,\"source\":\"walk\",\"total\":2,\"excludedCredentialFiles\":0,\"truncated\":false,\"paths\":[\"notes.txt\",\"out.txt\"],\"nextOffset\":null}",
+              "content": "{\"snapshot\":\"<id-3>\",\"directory\":\".\",\"glob\":null,\"source\":\"walk\",\"total\":2,\"excludedCredentialFiles\":0,\"truncated\":false,\"paths\":[\"notes.txt\",\"out.txt\"],\"nextOffset\":null}",
               "is_error": false
             }
           ]
@@ -190,26 +159,15 @@
         },
         {
           "type": "function_call",
-          "call_id": "scripted-discovery-<id-3>",
-          "name": "__lazy__tool__discovery__",
-          "arguments": "{\"toolNames\":[\"save_code_skill\"]}"
-        },
-        {
-          "type": "function_call_output",
-          "call_id": "scripted-discovery-<id-3>",
-          "output": "{\"tools\":[{\"name\":\"save_code_skill\",\"description\":\"Save a code skill (SKILL.md with scripts/run.ts or scripts/run.sh) for run_skill to run. The app keeps it for this conversation: its runs, and the cards and verifiers of its Goal, can run it; a review later decides whether the project's other conversations get it. Make each skill one purpose-specific job, reuse a listed skill when one fits, and do not wrap a single tool call. A ts skill is a program that calls your tools as functions, as in run_code, with the input it declares. A sh skill is a script for a host command you will run again with other arguments (tests, builds, installs); a command you run once goes to run_command instead. It runs with the user's own rights and nothing confines it. A script that runs its arguments as a command, or that only looks, is refused. Saving asks for approval of the exact program; later runs of the unchanged program, with any input or arguments, do not ask. Saving under an existing skill's name replaces it for this conversation. Read the code-skill-writing skill before the first save in a conversation.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\",\"maxLength\":64,\"description\":\"Skill name: lowercase words joined by hyphens, naming the job (e.g. test-failures, package-exports).\"},\"description\":{\"type\":\"string\",\"minLength\":1,\"description\":\"One line on what the skill does and when to use it; it is listed so later runs can find it.\"},\"program\":{\"anyOf\":[{\"type\":\"object\",\"properties\":{\"runtime\":{\"type\":\"string\",\"enum\":[\"ts\"]},\"code\":{\"type\":\"string\",\"minLength\":1,\"description\":\"TypeScript for one job: the body of an async function that reads `input`, calls tools as `await external_<tool name>(input)` and returns a small JSON value.\"},\"input\":{\"type\":\"object\",\"description\":\"JSON Schema of `input`, of type \\\"object\\\"; every run is checked against it. Omit when the skill takes no input.\"}},\"required\":[\"runtime\",\"code\"],\"additionalProperties\":false},{\"type\":\"object\",\"properties\":{\"runtime\":{\"type\":\"string\",\"enum\":[\"sh\"]},\"script\":{\"type\":\"string\",\"minLength\":1,\"description\":\"POSIX sh script for one job, run in the working directory with arguments as $1, $2, …. Name project files by paths relative to it, never by the project's absolute path. Print only what the task needs: filter or cap noisy output in the script.\"}},\"required\":[\"runtime\",\"script\"],\"additionalProperties\":false}],\"description\":\"ts for work done with your tools (reading, changing and checking files, combining results, running sh skills); sh only for host commands no tool runs: builds, tests, git, package managers.\"},\"usage\":{\"type\":\"string\",\"description\":\"What the input or arguments mean and what the result shows.\"},\"reason\":{\"type\":\"string\",\"description\":\"One sentence on why, shown to the user when asking.\"}},\"required\":[\"name\",\"description\",\"program\"],\"additionalProperties\":false}}]}"
-        },
-        {
-          "type": "function_call",
           "call_id": "mixed-read@<session>",
           "name": "read_file",
           "arguments": "{\"path\":\"notes.txt\"}"
         },
         {
           "type": "function_call",
-          "call_id": "mixed-skill@<session>",
-          "name": "save_code_skill",
-          "arguments": "{\"name\":\"mixed-skill\",\"description\":\"Print a line\",\"program\":{\"runtime\":\"sh\",\"script\":\"printf mixed $1\"},\"reason\":\"golden scenario\"}"
+          "call_id": "mixed-shell@<session>",
+          "name": "run_command",
+          "arguments": "{\"script\":\"printf mixed $1\",\"reason\":\"golden scenario\"}"
         },
         {
           "type": "function_call",
@@ -224,13 +182,13 @@
         },
         {
           "type": "function_call_output",
-          "call_id": "mixed-skill@<session>",
-          "output": "{\"name\":\"mixed-skill\",\"scriptSha256\":\"a369754a79a6ed30f78c96068557fd2bade1589f9ab18fd40397f1fe9bb4a6d8\",\"replaced\":false,\"availableTo\":\"This conversation: its runs, and the cards and verifiers of its Goal, can run the skill now. A review later decides whether the project's other conversations get it too.\",\"runtime\":\"sh\"}"
+          "call_id": "mixed-shell@<session>",
+          "output": "{\"workdir\":\".\",\"command\":\"printf mixed $1\",\"shell\":\"<shell>\",\"status\":\"succeeded\",\"exitCode\":0,\"signal\":null,\"durationMs\":0,\"stdout\":\"mixed\",\"stderr\":\"\",\"stdoutTruncated\":false,\"stderrTruncated\":false}"
         },
         {
           "type": "function_call_output",
           "call_id": "mixed-list@<session>",
-          "output": "{\"snapshot\":\"<id-5>\",\"directory\":\".\",\"glob\":null,\"source\":\"walk\",\"total\":2,\"excludedCredentialFiles\":0,\"truncated\":false,\"paths\":[\"notes.txt\",\"out.txt\"],\"nextOffset\":null}"
+          "output": "{\"snapshot\":\"<id-3>\",\"directory\":\".\",\"glob\":null,\"source\":\"walk\",\"total\":2,\"excludedCredentialFiles\":0,\"truncated\":false,\"paths\":[\"notes.txt\",\"out.txt\"],\"nextOffset\":null}"
         },
         {
           "type": "message",
@@ -311,25 +269,6 @@
         "content": null,
         "tool_calls": [
           {
-            "id": "scripted-discovery-<id-3>",
-            "type": "function",
-            "function": {
-              "name": "__lazy__tool__discovery__",
-              "arguments": "{\"toolNames\":[\"save_code_skill\"]}"
-            }
-          }
-        ]
-      },
-      {
-        "role": "tool",
-        "tool_call_id": "scripted-discovery-<id-3>",
-        "content": "{\"tools\":[{\"name\":\"save_code_skill\",\"description\":\"Save a code skill (SKILL.md with scripts/run.ts or scripts/run.sh) for run_skill to run. The app keeps it for this conversation: its runs, and the cards and verifiers of its Goal, can run it; a review later decides whether the project's other conversations get it. Make each skill one purpose-specific job, reuse a listed skill when one fits, and do not wrap a single tool call. A ts skill is a program that calls your tools as functions, as in run_code, with the input it declares. A sh skill is a script for a host command you will run again with other arguments (tests, builds, installs); a command you run once goes to run_command instead. It runs with the user's own rights and nothing confines it. A script that runs its arguments as a command, or that only looks, is refused. Saving asks for approval of the exact program; later runs of the unchanged program, with any input or arguments, do not ask. Saving under an existing skill's name replaces it for this conversation. Read the code-skill-writing skill before the first save in a conversation.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\",\"maxLength\":64,\"description\":\"Skill name: lowercase words joined by hyphens, naming the job (e.g. test-failures, package-exports).\"},\"description\":{\"type\":\"string\",\"minLength\":1,\"description\":\"One line on what the skill does and when to use it; it is listed so later runs can find it.\"},\"program\":{\"anyOf\":[{\"type\":\"object\",\"properties\":{\"runtime\":{\"type\":\"string\",\"enum\":[\"ts\"]},\"code\":{\"type\":\"string\",\"minLength\":1,\"description\":\"TypeScript for one job: the body of an async function that reads `input`, calls tools as `await external_<tool name>(input)` and returns a small JSON value.\"},\"input\":{\"type\":\"object\",\"description\":\"JSON Schema of `input`, of type \\\"object\\\"; every run is checked against it. Omit when the skill takes no input.\"}},\"required\":[\"runtime\",\"code\"],\"additionalProperties\":false},{\"type\":\"object\",\"properties\":{\"runtime\":{\"type\":\"string\",\"enum\":[\"sh\"]},\"script\":{\"type\":\"string\",\"minLength\":1,\"description\":\"POSIX sh script for one job, run in the working directory with arguments as $1, $2, …. Name project files by paths relative to it, never by the project's absolute path. Print only what the task needs: filter or cap noisy output in the script.\"}},\"required\":[\"runtime\",\"script\"],\"additionalProperties\":false}],\"description\":\"ts for work done with your tools (reading, changing and checking files, combining results, running sh skills); sh only for host commands no tool runs: builds, tests, git, package managers.\"},\"usage\":{\"type\":\"string\",\"description\":\"What the input or arguments mean and what the result shows.\"},\"reason\":{\"type\":\"string\",\"description\":\"One sentence on why, shown to the user when asking.\"}},\"required\":[\"name\",\"description\",\"program\"],\"additionalProperties\":false}}]}"
-      },
-      {
-        "role": "assistant",
-        "content": null,
-        "tool_calls": [
-          {
             "id": "mixed-read@<session>",
             "type": "function",
             "function": {
@@ -338,11 +277,11 @@
             }
           },
           {
-            "id": "mixed-skill@<session>",
+            "id": "mixed-shell@<session>",
             "type": "function",
             "function": {
-              "name": "save_code_skill",
-              "arguments": "{\"name\":\"mixed-skill\",\"description\":\"Print a line\",\"program\":{\"runtime\":\"sh\",\"script\":\"printf mixed $1\"},\"reason\":\"golden scenario\"}"
+              "name": "run_command",
+              "arguments": "{\"script\":\"printf mixed $1\",\"reason\":\"golden scenario\"}"
             }
           },
           {
@@ -362,13 +301,13 @@
       },
       {
         "role": "tool",
-        "tool_call_id": "mixed-skill@<session>",
-        "content": "{\"name\":\"mixed-skill\",\"scriptSha256\":\"a369754a79a6ed30f78c96068557fd2bade1589f9ab18fd40397f1fe9bb4a6d8\",\"replaced\":false,\"availableTo\":\"This conversation: its runs, and the cards and verifiers of its Goal, can run the skill now. A review later decides whether the project's other conversations get it too.\",\"runtime\":\"sh\"}"
+        "tool_call_id": "mixed-shell@<session>",
+        "content": "{\"workdir\":\".\",\"command\":\"printf mixed $1\",\"shell\":\"<shell>\",\"status\":\"succeeded\",\"exitCode\":0,\"signal\":null,\"durationMs\":0,\"stdout\":\"mixed\",\"stderr\":\"\",\"stdoutTruncated\":false,\"stderrTruncated\":false}"
       },
       {
         "role": "tool",
         "tool_call_id": "mixed-list@<session>",
-        "content": "{\"snapshot\":\"<id-5>\",\"directory\":\".\",\"glob\":null,\"source\":\"walk\",\"total\":2,\"excludedCredentialFiles\":0,\"truncated\":false,\"paths\":[\"notes.txt\",\"out.txt\"],\"nextOffset\":null}"
+        "content": "{\"snapshot\":\"<id-3>\",\"directory\":\".\",\"glob\":null,\"source\":\"walk\",\"total\":2,\"excludedCredentialFiles\":0,\"truncated\":false,\"paths\":[\"notes.txt\",\"out.txt\"],\"nextOffset\":null}"
       },
       {
         "role": "assistant",

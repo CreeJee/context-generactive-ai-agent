@@ -27,10 +27,9 @@ const program = Effect.gen(function* () {
       run("vp", ["run", "agent#typecheck"], root),
       run("vp", ["run", "memory-agent#typecheck"], root),
       run("tsc", ["-p", "tools/profile/tsconfig.json"], root),
-      run("tsc", ["-p", "tools/chat-store-check/tsconfig.json"], root),
       run("tsc", ["-p", "lint/wording/tsconfig.json"], root),
     ],
-    { concurrency: 5 },
+    { concurrency: 4 },
   );
   const failed = Arr.findFirst(codes, (code) => code !== 0);
   yield* Option.match(failed, {

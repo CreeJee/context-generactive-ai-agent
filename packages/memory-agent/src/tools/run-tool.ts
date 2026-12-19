@@ -96,7 +96,7 @@ export const preparedCall =
 /** Makes a tool from its definition and its handler, which may fail in any way. */
 export const runTool = <
   const Name extends string,
-  Parameters extends Schema.Decoder<unknown>,
+  Parameters extends Schema.Top & { readonly DecodingServices: never },
   A,
   E,
 >({

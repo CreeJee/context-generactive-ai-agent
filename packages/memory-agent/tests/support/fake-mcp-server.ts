@@ -1,5 +1,5 @@
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
-import { Cause, Config, Effect, FileSystem, Layer, Schema } from "effect";
+import { Cause, Config, Effect, FileSystem, Layer, Match, Schema } from "effect";
 import { isTruthy } from "../../src/truthy.ts";
 // A small stdio MCP server for tests. Records each start in $FAKE_MCP_LOG when set.
 import { Server } from "@modelcontextprotocol/server";
@@ -104,45 +104,45 @@ await Effect.runPromise(
 
       server.setRequestHandler("tools/call", (request) =>
         runNative(
-          Effect.gen(function* () {
-            switch (request.params.name) {
-              case "later":
-                return { task: task("working"), content: [] };
-              case "picture":
-                return {
-                  content: [
-                    { type: "text", text: "a picture" },
-                    { type: "image", data: png, mimeType: "image/png" },
-                    {
-                      type: "resource",
-                      resource: { uri: "file:///picture.png", mimeType: "image/png", blob: png },
-                    },
-                    { type: "image", data: btoa("<svg/>"), mimeType: "image/svg+xml" },
-                  ],
-                };
-              case "echo":
-                return {
-                  content: [
-                    { type: "text", text: `echo: ${String(request.params.arguments?.text)}` },
-                  ],
-                };
-              case "where":
-                return {
-                  content: [
-                    {
-                      type: "text",
-                      text: yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))({
-                        cwd: process.cwd(),
-                        token,
-                        inheritedSecret,
-                      }),
-                    },
-                  ],
-                };
-              default:
-                return { isError: true, content: [{ type: "text", text: "unknown tool" }] };
-            }
-          }),
+          Match.value(request.params.name).pipe(
+            Match.when("later", () => Effect.succeed({ task: task("working"), content: [] })),
+            Match.when("picture", () =>
+              Effect.succeed({
+                content: [
+                  { type: "text" as const, text: "a picture" },
+                  { type: "image" as const, data: png, mimeType: "image/png" },
+                  {
+                    type: "resource" as const,
+                    resource: { uri: "file:///picture.png", mimeType: "image/png", blob: png },
+                  },
+                  { type: "image" as const, data: btoa("<svg/>"), mimeType: "image/svg+xml" },
+                ],
+              }),
+            ),
+            Match.when("echo", () =>
+              Effect.succeed({
+                content: [
+                  {
+                    type: "text" as const,
+                    text: `echo: ${String(request.params.arguments?.text)}`,
+                  },
+                ],
+              }),
+            ),
+            Match.when("where", () =>
+              Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))({
+                cwd: process.cwd(),
+                token,
+                inheritedSecret,
+              }).pipe(Effect.map((text) => ({ content: [{ type: "text" as const, text }] }))),
+            ),
+            Match.orElse(() =>
+              Effect.succeed({
+                isError: true,
+                content: [{ type: "text" as const, text: "unknown tool" }],
+              }),
+            ),
+          ),
         ),
       );
 

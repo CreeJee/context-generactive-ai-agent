@@ -28,6 +28,7 @@ import {
 } from "../../src/memory/embedding/embedder.ts";
 import { localModel, modelFile } from "../../src/memory/embedding/models.ts";
 import { Indexer, IndexingError } from "../../src/memory/embedding/indexer.ts";
+import { nativeVectorIndexLayer } from "../../src/memory/embedding/native-vector-index.ts";
 import { VectorIndex } from "../../src/memory/embedding/vector-index.ts";
 import { Nodes, type NodeKind } from "../../src/memory/nodes.ts";
 import { MemorySearch } from "../../src/memory/search.ts";
@@ -72,7 +73,7 @@ const nearest = Effect.fnUntraced(function* (query: string) {
   return hits[0]?.seq;
 });
 
-testAgent()("Indexer + VectorIndex", (it) => {
+testAgent({ vectorIndex: nativeVectorIndexLayer })("Indexer + VectorIndex", (it) => {
   it.effect("indexes non-empty nodes once and finds the closest one", () =>
     Effect.gen(function* () {
       const { stored } = yield* seeded(texts.map(said("user")));
@@ -113,7 +114,7 @@ testAgent()("Indexer + VectorIndex", (it) => {
 });
 
 // Each reopening block owns its agent: reopening replaces it, so later services come from `env.use`.
-testAgent()("a reopened index", (it) => {
+testAgent({ vectorIndex: nativeVectorIndexLayer })("a reopened index", (it) => {
   it.effect("reopens the saved index without re-embedding", () =>
     Effect.gen(function* () {
       const env = yield* TestEnv;
@@ -132,66 +133,72 @@ testAgent()("a reopened index", (it) => {
   );
 });
 
-testAgent()("an index file that no longer matches the database", (it) => {
-  it.effect("is rebuilt on open", () =>
-    Effect.gen(function* () {
-      const env = yield* TestEnv;
-      yield* seeded(texts.map(said("user")));
-      yield* (yield* Indexer).indexAll();
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const vectors = path.join(env.storage, "vectors");
-      const [directory] = yield* fs.readDirectory(vectors);
-      yield* fs.remove(path.join(vectors, directory, "index.tvim"));
-      yield* env.reopen;
-      const reopened = yield* env.use(
-        Effect.gen(function* () {
-          const size = (yield* VectorIndex).size();
-          return { size, indexed: yield* (yield* Indexer).indexAll() };
-        }),
-      );
-      expect(reopened).toEqual({ size: 0, indexed: 3 });
-    }),
-  );
-});
+testAgent({ vectorIndex: nativeVectorIndexLayer })(
+  "an index file that no longer matches the database",
+  (it) => {
+    it.effect("is rebuilt on open", () =>
+      Effect.gen(function* () {
+        const env = yield* TestEnv;
+        yield* seeded(texts.map(said("user")));
+        yield* (yield* Indexer).indexAll();
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const vectors = path.join(env.storage, "vectors");
+        const [directory] = yield* fs.readDirectory(vectors);
+        yield* fs.remove(path.join(vectors, directory, "index.tvim"));
+        yield* env.reopen;
+        const reopened = yield* env.use(
+          Effect.gen(function* () {
+            const size = (yield* VectorIndex).size();
+            return { size, indexed: yield* (yield* Indexer).indexAll() };
+          }),
+        );
+        expect(reopened).toEqual({ size: 0, indexed: 3 });
+      }),
+    );
+  },
+);
 
-testAgent()("an index an older build filled with tool nodes", (it) => {
-  it.effect("keeps only the statements", () =>
-    Effect.gen(function* () {
-      const env = yield* TestEnv;
-      const {
-        stored: [statement, call],
-      } = yield* seeded([
-        said("user")("저장소는 SQLite로 결정했다"),
-        said("tool_call")('Read {"file_path":"src/db.ts"}'),
-      ]);
-      // What an older build did: embed the tool call too.
-      const embedder = yield* Embedder;
-      const vectors = yield* VectorIndex;
-      const [first, second] = yield* embedder.embed([statement.text, call.text], "document");
-      yield* vectors.add([statement.seq, call.seq], [first, second]);
-      yield* vectors.save;
-      const mark = "INSERT INTO node_vectors VALUES (?, ?)";
-      yield* sqlRun(mark, statement.seq, embedder.identity);
-      yield* sqlRun(mark, call.seq, embedder.identity);
-      // The migration that stopped embedding tool nodes, as an upgrade runs it.
-      const cleanup = migrations.find((step) => step.includes("DELETE FROM node_vectors"));
-      expect(cleanup).toBeDefined();
-      yield* sqlExec(cleanup!);
+testAgent({ vectorIndex: nativeVectorIndexLayer })(
+  "an index an older build filled with tool nodes",
+  (it) => {
+    it.effect("keeps only the statements", () =>
+      Effect.gen(function* () {
+        const env = yield* TestEnv;
+        const {
+          stored: [statement, call],
+        } = yield* seeded([
+          said("user")("저장소는 SQLite로 결정했다"),
+          said("tool_call")('Read {"file_path":"src/db.ts"}'),
+        ]);
+        // What an older build did: embed the tool call too.
+        const embedder = yield* Embedder;
+        const vectors = yield* VectorIndex;
+        const [first, second] = yield* embedder.embed([statement.text, call.text], "document");
+        yield* vectors.add([statement.seq, call.seq], [first, second]);
+        yield* vectors.save;
+        const mark = "INSERT INTO node_vectors VALUES (?, ?)";
+        yield* sqlRun(mark, statement.seq, embedder.identity);
+        yield* sqlRun(mark, call.seq, embedder.identity);
+        // The migration that stopped embedding tool nodes, as an upgrade runs it.
+        const cleanup = migrations.find((step) => step.includes("DELETE FROM node_vectors"));
+        expect(cleanup).toBeDefined();
+        yield* sqlExec(cleanup!);
 
-      yield* env.reopen;
-      // The tool call's vector is dropped on open; the statement keeps its own.
-      const reopened = yield* env.use(
-        Effect.gen(function* () {
-          const pending = yield* (yield* Indexer).pending;
-          const size = (yield* VectorIndex).size();
-          return { pending, size, nearest: yield* nearest("SQLite 결정") };
-        }),
-      );
-      expect(reopened).toEqual({ pending: 0, size: 1, nearest: statement.seq });
-    }),
-  );
-});
+        yield* env.reopen;
+        // The tool call's vector is dropped on open; the statement keeps its own.
+        const reopened = yield* env.use(
+          Effect.gen(function* () {
+            const pending = yield* (yield* Indexer).pending;
+            const size = (yield* VectorIndex).size();
+            return { pending, size, nearest: yield* nearest("SQLite 결정") };
+          }),
+        );
+        expect(reopened).toEqual({ pending: 0, size: 1, nearest: statement.seq });
+      }),
+    );
+  },
+);
 
 /** What a second app server reports when it opens the first one's storage. */
 class SecondServer extends Context.Service<SecondServer, { readonly opened: string }>()(
@@ -222,18 +229,18 @@ const secondServer = Layer.effect(
   }),
 );
 
-layer(secondServer.pipe(Layer.provideMerge(TestEnv.layer())), { excludeTestServices: true })(
-  "a second app server on the same storage",
-  (it) => {
-    it.effect("is told why it cannot open the index", () =>
-      Effect.gen(function* () {
-        expect((yield* SecondServer).opened).toContain(
-          "held by another process using the same storage root",
-        );
-      }),
-    );
-  },
-);
+layer(
+  secondServer.pipe(Layer.provideMerge(TestEnv.layer({ vectorIndex: nativeVectorIndexLayer }))),
+  { excludeTestServices: true },
+)("a second app server on the same storage", (it) => {
+  it.effect("is told why it cannot open the index", () =>
+    Effect.gen(function* () {
+      expect((yield* SecondServer).opened).toContain(
+        "held by another process using the same storage root",
+      );
+    }),
+  );
+});
 
 const lateEdits = Ref.makeUnsafe<Effect.Effect<void, EmbeddingError>>(Effect.void);
 const lateIdentity = "late-publication-fixture";
@@ -251,73 +258,76 @@ const lateEmbedder = Layer.succeed(Embedder, {
   }),
 });
 
-testAgent({ embedder: lateEmbedder })("late embedding", (it) => {
-  it.effect(
-    "revalidates late embedding once per batch and preserves vector positions for unchanged nodes",
-    () =>
-      Effect.gen(function* () {
-        const {
-          stored: [stable, changed, emptied, suppressed, recorded],
-        } = yield* seeded(
-          [
-            "unchanged SQLite statement",
-            "old text before embedding",
-            "text emptied during embedding",
-            "suppressed during embedding",
-            "recorded elsewhere during embedding",
-          ].map(said("user")),
-        );
-        const index = yield* VectorIndex;
-        /** Use the permitted text-redaction path; the immutable evidence triggers stay on. */
-        const redact = Effect.fnUntraced(function* (seq: number, text: string) {
-          yield* sqlRun("INSERT INTO secret_sweep_permits VALUES (?)", seq);
-          yield* sqlRun("UPDATE nodes SET text=? WHERE seq=?", text, seq);
-          yield* sqlRun("DELETE FROM secret_sweep_permits WHERE node_seq=?", seq);
-        });
-        const sql = yield* SqlClient.SqlClient;
-        yield* Ref.set(
-          lateEdits,
-          Effect.gen(function* () {
-            // Same index owner, saved before recording: no fake mapping without a vector.
-            yield* index.add([recorded.seq], [fakeVector(recorded.text)]);
-            yield* index.save;
-            yield* Effect.gen(function* () {
-              yield* redact(changed.seq, "new current text");
-              // Referenced evidence keeps its FKs; redaction makes it no longer meaningful.
-              yield* redact(emptied.seq, " \t\n");
-              yield* sqlRun(
-                "INSERT INTO memory_graph_suppressed_nodes(node_seq,version,reason) VALUES(?,1,'fixture')",
-                suppressed.seq,
-              );
-              yield* sqlRun("INSERT INTO node_vectors VALUES(?,?)", recorded.seq, lateIdentity);
-            }).pipe(sqlTransaction, Effect.provideService(SqlClient.SqlClient, sql));
-          }).pipe(Effect.mapError((cause) => EmbeddingError.make({ cause }))),
-        );
-        const indexer = yield* Indexer;
-        expect(yield* indexer.indexBatch(16)).toBe(1);
-        expect(index.size()).toBe(2);
-        expect(yield* index.search(fakeVector(stable.text), 1)).toMatchObject([
-          { seq: stable.seq },
-        ]);
-        expect(
-          yield* sqlAll(
-            "SELECT node_seq FROM node_vectors WHERE embedder=? ORDER BY node_seq",
-            lateIdentity,
-          ),
-        ).toEqual([{ node_seq: stable.seq }, { node_seq: recorded.seq }]);
-        expect(yield* sqlAll("SELECT node_seq FROM secret_sweep_permits")).toEqual([]);
-        yield* Ref.set(lateEdits, Effect.void);
-        expect(yield* indexer.indexBatch(16)).toBe(1);
-        expect(index.size()).toBe(3);
-        expect(yield* index.search(fakeVector("new current text"), 1)).toMatchObject([
-          { seq: changed.seq },
-        ]);
-        expect(yield* indexer.pending).toBe(0);
-      }),
-  );
-});
+testAgent({ embedder: lateEmbedder, vectorIndex: nativeVectorIndexLayer })(
+  "late embedding",
+  (it) => {
+    it.effect(
+      "revalidates late embedding once per batch and preserves vector positions for unchanged nodes",
+      () =>
+        Effect.gen(function* () {
+          const {
+            stored: [stable, changed, emptied, suppressed, recorded],
+          } = yield* seeded(
+            [
+              "unchanged SQLite statement",
+              "old text before embedding",
+              "text emptied during embedding",
+              "suppressed during embedding",
+              "recorded elsewhere during embedding",
+            ].map(said("user")),
+          );
+          const index = yield* VectorIndex;
+          /** Use the permitted text-redaction path; the immutable evidence triggers stay on. */
+          const redact = Effect.fnUntraced(function* (seq: number, text: string) {
+            yield* sqlRun("INSERT INTO secret_sweep_permits VALUES (?)", seq);
+            yield* sqlRun("UPDATE nodes SET text=? WHERE seq=?", text, seq);
+            yield* sqlRun("DELETE FROM secret_sweep_permits WHERE node_seq=?", seq);
+          });
+          const sql = yield* SqlClient.SqlClient;
+          yield* Ref.set(
+            lateEdits,
+            Effect.gen(function* () {
+              // Same index owner, saved before recording: no fake mapping without a vector.
+              yield* index.add([recorded.seq], [fakeVector(recorded.text)]);
+              yield* index.save;
+              yield* Effect.gen(function* () {
+                yield* redact(changed.seq, "new current text");
+                // Referenced evidence keeps its FKs; redaction makes it no longer meaningful.
+                yield* redact(emptied.seq, " \t\n");
+                yield* sqlRun(
+                  "INSERT INTO memory_graph_suppressed_nodes(node_seq,version,reason) VALUES(?,1,'fixture')",
+                  suppressed.seq,
+                );
+                yield* sqlRun("INSERT INTO node_vectors VALUES(?,?)", recorded.seq, lateIdentity);
+              }).pipe(sqlTransaction, Effect.provideService(SqlClient.SqlClient, sql));
+            }).pipe(Effect.mapError((cause) => EmbeddingError.make({ cause }))),
+          );
+          const indexer = yield* Indexer;
+          expect(yield* indexer.indexBatch(16)).toBe(1);
+          expect(index.size()).toBe(2);
+          expect(yield* index.search(fakeVector(stable.text), 1)).toMatchObject([
+            { seq: stable.seq },
+          ]);
+          expect(
+            yield* sqlAll(
+              "SELECT node_seq FROM node_vectors WHERE embedder=? ORDER BY node_seq",
+              lateIdentity,
+            ),
+          ).toEqual([{ node_seq: stable.seq }, { node_seq: recorded.seq }]);
+          expect(yield* sqlAll("SELECT node_seq FROM secret_sweep_permits")).toEqual([]);
+          yield* Ref.set(lateEdits, Effect.void);
+          expect(yield* indexer.indexBatch(16)).toBe(1);
+          expect(index.size()).toBe(3);
+          expect(yield* index.search(fakeVector("new current text"), 1)).toMatchObject([
+            { seq: changed.seq },
+          ]);
+          expect(yield* indexer.pending).toBe(0);
+        }),
+    );
+  },
+);
 
-testAgent()("vector publication", (it) => {
+testAgent({ vectorIndex: nativeVectorIndexLayer })("vector publication", (it) => {
   it.effect("native publication saves before host commit and preserves its typed failure", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -408,6 +418,7 @@ const dot = (a: Float32Array, b: Float32Array) =>
 describe.skipIf(!cachedModels.cpu)("real model chunk retrieval", () => {
   testAgent({
     embedder: Embedder.localFile("cpu").pipe(Layer.provide(models)),
+    vectorIndex: nativeVectorIndexLayer,
   })("the cpu file through the native 4-bit index and memory search", (it) => {
     it.effect(
       "ranks the late decision first and reads the original evidence",

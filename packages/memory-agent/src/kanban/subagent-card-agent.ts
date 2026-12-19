@@ -185,7 +185,7 @@ const CardVerdictInput = Schema.Struct({
   ),
 });
 
-const recordCardVerdict = {
+export const recordCardVerdict = {
   name: "record_card_verdict",
   description: "Record whether the card meets its acceptance criteria and required evidence.",
   parameters: CardVerdictInput,
@@ -218,7 +218,7 @@ export const verdictRecorder = Effect.gen(function* () {
   };
 });
 
-const yieldCard = {
+export const yieldCard = {
   name: "yield_card",
   description:
     "Stop this card without finishing it, with why: MissingPrerequisite (out-of-scope prerequisite work must be done first), TooLarge (the card should be split) or RuleUnclear (a rule or decision is unclear). Your run ends after this step.",

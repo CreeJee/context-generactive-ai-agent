@@ -21,7 +21,6 @@ export const builtinToolEffects = {
   search_outside_file: "read",
   write_outside_file: "effectful",
   delete_outside_file: "effectful",
-  save_code_skill: "effectful",
   // A script that only looks still starts a host process and may write temporary folders.
   run_command: "effectful",
   find_skill: "read",
@@ -33,7 +32,6 @@ export const builtinToolEffects = {
   kagi_extract: "effectful",
   // A remote GET changes no domain state and costs nothing (unlike the billed Kagi calls).
   web_fetch: "read",
-  delegate_to_agent: "effectful",
   get_background_result: "read",
   cancel_background_task: "effectful",
   run_subagent: "effectful",
@@ -96,7 +94,6 @@ export const builtinToolWorkFolder = {
   search_outside_file: "keeps",
   write_outside_file: "changes",
   delete_outside_file: "changes",
-  save_code_skill: "changes",
   // A script that only looks is planned without approval (`CallPlan.WithoutApproval`); any other script may write.
   run_command: "changes_when_approval_required",
   find_skill: "keeps",
@@ -105,7 +102,6 @@ export const builtinToolWorkFolder = {
   kagi_search: "keeps",
   kagi_extract: "keeps",
   web_fetch: "keeps",
-  delegate_to_agent: "changes",
   get_background_result: "keeps",
   cancel_background_task: "keeps",
   run_subagent: "changes",
@@ -166,6 +162,9 @@ const retiredToolEffects = {
   get_subagent_report: "read",
   // Replaced by read_tool_result: a subagent's session is recorded in memory like any other.
   read_subagent_tool_result: "read",
+  // Removed with 0.5.1 tool streamlining.
+  save_code_skill: "effectful",
+  delegate_to_agent: "effectful",
   // Replaced by save_code_skill, which also saves ts skills.
   save_shell_skill: "effectful",
   // Replaced by completion notifications and their follow-up; it only read status.

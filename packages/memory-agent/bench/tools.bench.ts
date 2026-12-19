@@ -23,7 +23,6 @@ import { SecretStore } from "../src/config/secrets.ts";
 import { memoryAgentLayer } from "../src/layers.ts";
 import { Projects } from "../src/projects/projects.ts";
 import { fakeEmbedderLayer } from "../src/testing/fake-embedder.ts";
-import { ApprovedTools } from "../src/tools/approved.ts";
 import { FileTools } from "../src/tools/files.ts";
 import type { JsonValue } from "../src/json.ts";
 import type { RunTool } from "../src/tools/run-tool.ts";
@@ -123,19 +122,12 @@ const tools = await runNative(
   Effect.gen(function* () {
     const projects = yield* Projects;
     const files = yield* FileTools;
-    const approved = yield* ApprovedTools;
     const plain = yield* projects.add(join(base, "plain"));
     const git = yield* projects.add(join(base, "git"));
     const pick = (list: ReadonlyArray<RunTool>, name: string) => (input: JsonValue) =>
       callTool(list, name, input);
     const plainFiles = files.toolsFor(plain);
     const gitFiles = files.toolsFor(git);
-    const skills = approved.toolsFor(plain, "bench-session", "reviewed");
-    yield* callTool(skills, "save_code_skill", {
-      name: "print-ok",
-      description: "Print ok",
-      program: { runtime: "sh", script: "printf ok" },
-    });
     return {
       plain: {
         list: pick(plainFiles, "list_files"),
@@ -146,7 +138,6 @@ const tools = await runNative(
         list: pick(gitFiles, "list_files"),
         search: pick(gitFiles, "search_files"),
       },
-      skill: pick(skills, "run_skill"),
     };
   }).pipe(Effect.withSpan("bench")),
 );
@@ -232,9 +223,4 @@ describe("file tools (3,000 files)", () => {
       )).run());
   test("read_file 6,000 lines, all pages", ({ bench }) =>
     bench("read_file 6,000 lines, all pages", () => runNative(readAll(tools.plain.read))).run());
-});
-
-describe("code skills", () => {
-  test("run_skill printf", ({ bench }) =>
-    bench("run_skill printf", () => runNative(tools.skill({ name: "print-ok" }))).run());
 });

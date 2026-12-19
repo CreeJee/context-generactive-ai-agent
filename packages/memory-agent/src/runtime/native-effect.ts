@@ -1,7 +1,7 @@
 import { Cause, Data, Effect, Exit, Function as EffectFunction } from "effect";
 
 export type NativeRejection = Data.TaggedEnum<{
-  NativeRejection: { readonly cause: unknown };
+  NativeRejection: { readonly cause: Cause.UnknownError["cause"] };
 }>;
 const NativeRejection = Data.taggedEnum<NativeRejection>();
 

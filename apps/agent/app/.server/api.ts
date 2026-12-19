@@ -1,4 +1,4 @@
-import { type Context, Duration, Effect, Layer } from "effect";
+import { type Context, Duration, Effect, Layer, MutableRef } from "effect";
 import {
   HttpEffect,
   HttpRouter,
@@ -86,7 +86,9 @@ const serverTiming = HttpRouter.middleware(
 // Native CLI boundary: the stable dev backend is bundled with Vite's DEV flag off.
 const developmentTiming = import.meta.env.DEV || process.argv.includes("--dev-backend");
 
-let built: { readonly handler: (request: Request) => Promise<Response> } | null = null;
+const built = MutableRef.make<{ readonly handler: (request: Request) => Promise<Response> } | null>(
+  null,
+);
 
 /**
  * Answers a request to the chat API (`memory-agent/chat-api`) or the app API
@@ -94,12 +96,18 @@ let built: { readonly handler: (request: Request) => Promise<Response> } | null 
  * configures the agent runtime after this module loads.
  */
 // Promise/async-iterator boundary for the native SDK caller; domain Effects run in the caller runtime.
-export const serveApi = (request: Request) =>
-  (built ??= HttpRouter.toWebHandler(
-    Layer.mergeAll(
-      chatApiRoutes(agent.contextEffect),
-      appApiRoutes,
-      developmentTiming ? serverTiming : Layer.empty,
-    ),
-    { disableLogger: true },
-  )).handler(request);
+export const serveApi = (request: Request) => {
+  const existing = MutableRef.get(built);
+  const current =
+    existing ??
+    HttpRouter.toWebHandler(
+      Layer.mergeAll(
+        chatApiRoutes(agent.contextEffect),
+        appApiRoutes,
+        developmentTiming ? serverTiming : Layer.empty,
+      ),
+      { disableLogger: true },
+    );
+  if (existing === null) MutableRef.set(built, current);
+  return current.handler(request);
+};

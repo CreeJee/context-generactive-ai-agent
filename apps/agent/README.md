@@ -156,7 +156,7 @@ scripts/       package.ts(실행 파일 만들기), smoke-package.ts(배포물 �
 - `run.tasks` (`vite.config.ts`) — `build`(`react-router build`, 의존 워크스페이스 build 먼저), `i18n:extract`(두 설정으로 `lingui extract --clean`), `i18n:check`(두 설정으로 `lingui check sync --clean`, 커밋 hook이 돌린다), `bundle`(`vp pack`, build 의존), `typecheck`(`react-router typegen && tsc && tsc -p server/tests/tsconfig.json`), `package`(`node scripts/package.ts`, build 의존), `smoke-package`, `notarize`(`node scripts/notarize-macos.ts`) Vite Task 작업
 - `pack` (`vite.config.ts`) — entry `{ "context-agent": "server/main.ts" }`, esm/node, outDir `dist`. 모든 의존성을 번들하고 `codeSplitting: false`로 단일 파일을 만든다. `CONTEXT_AGENT_EXE_ASSETS`가 있으면 `exe`(fileName `context-agent`, `seaConfig.execArgvExtension: "none"`, assets)를 켠다
 - `default` (`react-router.config.ts`) — React Router `Config`: `ssr: true`, `future.unstable_enableNodeReadableStream: true`
-- `default` (`vite.browser.config.ts`) — 브라우저 테스트용 Vite+ 설정. Playwright chromium headless, `app/entry/...*.browser.tsx` 포함, `@dnd-kit/*`·`jotai`를 `optimizeDeps.include`로 미리 번들한다
+- `default` (`vite.browser.config.ts`) — 브라우저 테스트용 Vite+ 설정. Playwright chromium headless, `app/**/*.browser.tsx` 포함
 - `package.json` `imports["#server-build"]` — `./build/server/index.js`(React Router 서버 빌드) 별칭
 - `package.json` scripts — `dev`/`dev:agent`(`vp run memory-agent#build` 후 `node --experimental-strip-types scripts/dev.ts [agent]`), `dev:web`(`scripts/dev.ts web`), `start`(`node dist/context-agent.mjs`)
 - `tsconfig.json` — 앱 타입체크 설정. `~/*` → `./app/*` 경로 별칭, `.react-router/types` rootDirs, `server/tests`·`build`·`dist` 제외. `@effect/language-service`는 편집기 기능만 켜고 진단은 끈다(Effect 규칙은 루트 `vite.config.ts`의 Oxlint 설정)

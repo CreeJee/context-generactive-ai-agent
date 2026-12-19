@@ -222,7 +222,7 @@ const rpcSession = (report: DownloadReport) => (data: EmbeddingWorkerData) =>
             if (next === 0 && Option.isSome(current)) current.value.unref();
           }),
       );
-    const lost = (cause: unknown) =>
+    const lost = <C>(cause: C) =>
       EmbeddingWorkerFailed.make({ stage: "lost", reason: String(cause) });
     const file = yield* runtimeWorker("embed-worker").pipe(Effect.mapError(lost));
     const options = yield* runtimeWorkerOptions(data);

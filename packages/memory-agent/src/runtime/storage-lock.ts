@@ -105,7 +105,7 @@ export const lockStorageRoot = Effect.fnUntraced(function* (options: {
   const { storageRoot, port, instanceId } = options;
   const fs = yield* FileSystem.FileSystem;
   const file = storageLockFile(storageRoot);
-  const failed = (cause: unknown) => StorageLockFailed.make({ storageRoot, cause });
+  const failed = <C>(cause: C) => StorageLockFailed.make({ storageRoot, cause });
   const record: StorageLockRecord = {
     pid: process.pid,
     startedAt: performance.timeOrigin,

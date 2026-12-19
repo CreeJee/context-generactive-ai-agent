@@ -150,7 +150,7 @@ const make = Effect.gen(function* () {
   const updates = Semaphore.makeUnsafe(1);
   const jsonSettings = Schema.fromJsonString(Settings, { space: 2 });
   const storedFile = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown));
-  const invalidSettings = (cause: unknown) =>
+  const invalidSettings = (cause: Schema.SchemaError) =>
     GlobalConfigFailed.make({
       operation: "read",
       reason: GlobalConfigFailedReason.cases.InvalidSettings.make({}),

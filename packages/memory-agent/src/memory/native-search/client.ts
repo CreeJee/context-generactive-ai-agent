@@ -549,28 +549,35 @@ export const makeNativeOwner = Effect.fn("NativeOwner.make")(function* (
         Effect.mapError(() => NativeOwnerFailed.make({ reason: "invalid-input" })),
         Effect.flatMap((turbovec) =>
           Effect.try({
-            try: () => {
-              const binding = turbovec.loadTurbovec();
-              if (!Predicate.isFunction(binding.SearchControl))
-                throw NativeOwnerFailed.make({ reason: "native-incompatible" });
-              const control = new binding.SearchControl(
-                token,
-                ownerKey,
-                validated.epoch,
-                command.requestId,
-                budget,
-              );
-              return Option.some<RequestControl>({
-                token: control.token(),
-                cancel: () => control.cancel(),
-                close: () => control.close(),
-              });
-            },
-            catch: (error) =>
-              Schema.is(NativeOwnerFailed)(error)
-                ? error
-                : NativeOwnerFailed.make({ reason: "invalid-input" }),
-          }),
+            try: () => turbovec.loadTurbovec(),
+            catch: () => NativeOwnerFailed.make({ reason: "invalid-input" }),
+          }).pipe(
+            Effect.flatMap((binding) => {
+              const SearchControl = binding.SearchControl;
+              return Predicate.isFunction(SearchControl)
+                ? Effect.try({
+                    try: () => {
+                      const control = new SearchControl(
+                        token,
+                        ownerKey,
+                        validated.epoch,
+                        command.requestId,
+                        budget,
+                      );
+                      return Option.some<RequestControl>({
+                        token: control.token(),
+                        cancel: () => control.cancel(),
+                        close: () => control.close(),
+                      });
+                    },
+                    catch: (error) =>
+                      Schema.is(NativeOwnerFailed)(error)
+                        ? error
+                        : NativeOwnerFailed.make({ reason: "invalid-input" }),
+                  })
+                : Effect.fail(NativeOwnerFailed.make({ reason: "native-incompatible" }));
+            }),
+          ),
         ),
       );
     return yield* Effect.acquireUseRelease(

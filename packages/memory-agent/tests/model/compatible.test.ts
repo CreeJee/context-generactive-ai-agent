@@ -123,8 +123,10 @@ const SentMessages = Schema.Struct({
 const decodeSentMessages = Schema.decodeUnknownEffect(Schema.fromJsonString(SentMessages));
 
 /** The request's body as the model sends it: `OpenAiClient` sets the stream fields again. */
-const wireBodyOf = (payload: { readonly stream?: unknown; readonly stream_options?: unknown }) =>
-  JSON.stringify({ ...payload, stream: true, stream_options: { include_usage: true } });
+const wireBodyOf = (payload: {
+  readonly stream?: JsonValue;
+  readonly stream_options?: JsonValue;
+}) => JSON.stringify({ ...payload, stream: true, stream_options: { include_usage: true } });
 
 const tools = [
   Tool.dynamic("lookup", {
@@ -579,7 +581,7 @@ describe("compatible language model", () => {
 
   it.effect("fails an answer whose connection dropped as disconnected, logging its codes", () =>
     Effect.gen(function* () {
-      const logs: unknown[] = [];
+      const logs: Array<ReturnType<typeof Logger.formatStructured.log>> = [];
       const capture = Logger.make((log) => {
         logs.push(Logger.formatStructured.log(log));
       });
@@ -628,7 +630,7 @@ describe("compatible language model", () => {
 
   it.effect("logs and shows a failed fetch by its transport codes only", () =>
     Effect.gen(function* () {
-      const logs: unknown[] = [];
+      const logs: Array<ReturnType<typeof Logger.formatStructured.log>> = [];
       const capture = Logger.make((log) => {
         logs.push(Logger.formatStructured.log(log));
       });

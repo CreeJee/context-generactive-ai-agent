@@ -7,6 +7,7 @@ import {
   Match,
   MutableHashMap,
   Option,
+  Predicate,
   Result,
   Schema,
   Struct,
@@ -146,7 +147,7 @@ const answered = <A, R>(
 ) =>
   Effect.map(effect, (value) => Response.json(value)).pipe(
     Effect.catch((failure) =>
-      "error" in failure
+      Predicate.hasProperty(failure, "error")
         ? Effect.succeed(Response.json(failure, { status: appRefusalStatus(failure) }))
         : Effect.die(failure),
     ),
@@ -420,69 +421,80 @@ const route = Effect.fnUntraced(function* (
   if (session === null) return Response.json({ error: "not_found" }, { status: 404 });
   // The approval or the queued message the path names, below its action.
   const [, sessionId, action, itemId] = session;
-  switch (action) {
-    case undefined:
-      if (request.method === "POST") {
-        const change = yield* Schema.decodeUnknownEffect(SessionChangeRequest)(yield* body);
-        // As the app does: a changed name or archive says so on the project's stream, a changed
-        // workflow on the session's.
-        const listed = <A extends { readonly projectId: string }, E, R>(
-          changing: Effect.Effect<A, E, R>,
-        ) =>
-          Effect.tap(changing, (changed) => events.publishProject(changed.projectId, "sessions"));
-        const workflowChanged = Effect.tap(() => events.publishSession(sessionId, "run-state"));
-        return yield* SessionChangeRequest.match(change, {
-          Rename: ({ title }) =>
-            Effect.flatMap(Sessions, (sessions) => sessions.rename(sessionId, title)).pipe(
-              listed,
-              Effect.flatMap((renamed) => jsonAt("POST /api/sessions/:session", renamed)),
-            ),
-          Archive: ({ archived }) =>
-            Effect.flatMap(Sessions, (sessions) => sessions.setArchived(sessionId, archived)).pipe(
-              listed,
-              Effect.flatMap((changed) => jsonAt("POST /api/sessions/:session", changed)),
-            ),
-          Move: ({ move, stageOnly }) =>
-            answeredAt(
-              "POST /api/sessions/:session",
-              chat.moveWorkflow(sessionId, move, stageOnly).pipe(workflowChanged),
-            ),
-          Control: ({ workflowAction }) =>
-            answeredAt(
-              "POST /api/sessions/:session",
-              chat.controlWorkflow(sessionId, workflowAction).pipe(workflowChanged),
-            ),
-        });
-      }
-      return yield* answeredAt("GET /api/sessions/:session", chat.status(sessionId));
-    case "model": {
-      const { model } = yield* Schema.decodeUnknownEffect(
-        Schema.Struct({ model: Schema.NullOr(ModelSelection) }),
-      )(yield* body);
-      return Response.json(yield* (yield* Sessions).setModel(sessionId, model));
-    }
-    case "permission-mode": {
-      const { mode } = yield* Schema.decodeUnknownEffect(
-        Schema.Struct({ mode: Schema.NullOr(PermissionMode) }),
-      )(yield* body);
-      return Response.json(yield* (yield* Sessions).setPermissionMode(sessionId, mode));
-    }
-    case "mcp-servers": {
-      const { servers } = yield* Schema.decodeUnknownEffect(EditorMcpServersRequest)(yield* body);
-      // As the app does: only a conversation that exists gets servers.
-      return yield* Effect.flatMap(Sessions, (sessions) => sessions.get(sessionId)).pipe(
-        Effect.andThen(
-          Effect.flatMap(McpServers, (mcp) => mcp.setEditorServers(sessionId, servers)),
-        ),
-        Effect.map((kept) => Response.json({ servers: kept })),
-        Effect.catchTag("SessionNotFound", () =>
-          Effect.succeed(Response.json({ error: "session_not_found" }, { status: 404 })),
-        ),
-      );
-    }
-    case "skills":
+  return yield* Match.value(action ?? "").pipe(
+    Match.when("", () =>
+      Effect.gen(function* () {
+        if (request.method === "POST") {
+          const change = yield* Schema.decodeUnknownEffect(SessionChangeRequest)(yield* body);
+          // As the app does: a changed name or archive says so on the project's stream, a changed
+          // workflow on the session's.
+          const listed = <A extends { readonly projectId: string }, E, R>(
+            changing: Effect.Effect<A, E, R>,
+          ) =>
+            Effect.tap(changing, (changed) => events.publishProject(changed.projectId, "sessions"));
+          const workflowChanged = Effect.tap(() => events.publishSession(sessionId, "run-state"));
+          return yield* SessionChangeRequest.match(change, {
+            Rename: ({ title }) =>
+              Effect.flatMap(Sessions, (sessions) => sessions.rename(sessionId, title)).pipe(
+                listed,
+                Effect.flatMap((renamed) => jsonAt("POST /api/sessions/:session", renamed)),
+              ),
+            Archive: ({ archived }) =>
+              Effect.flatMap(Sessions, (sessions) =>
+                sessions.setArchived(sessionId, archived),
+              ).pipe(
+                listed,
+                Effect.flatMap((changed) => jsonAt("POST /api/sessions/:session", changed)),
+              ),
+            Move: ({ move, stageOnly }) =>
+              answeredAt(
+                "POST /api/sessions/:session",
+                chat.moveWorkflow(sessionId, move, stageOnly).pipe(workflowChanged),
+              ),
+            Control: ({ workflowAction }) =>
+              answeredAt(
+                "POST /api/sessions/:session",
+                chat.controlWorkflow(sessionId, workflowAction).pipe(workflowChanged),
+              ),
+          });
+        }
+        return yield* answeredAt("GET /api/sessions/:session", chat.status(sessionId));
+      }),
+    ),
+    Match.when("model", () =>
+      Effect.gen(function* () {
+        const { model } = yield* Schema.decodeUnknownEffect(
+          Schema.Struct({ model: Schema.NullOr(ModelSelection) }),
+        )(yield* body);
+        return Response.json(yield* (yield* Sessions).setModel(sessionId, model));
+      }),
+    ),
+    Match.when("permission-mode", () =>
+      Effect.gen(function* () {
+        const { mode } = yield* Schema.decodeUnknownEffect(
+          Schema.Struct({ mode: Schema.NullOr(PermissionMode) }),
+        )(yield* body);
+        return Response.json(yield* (yield* Sessions).setPermissionMode(sessionId, mode));
+      }),
+    ),
+    Match.when("mcp-servers", () =>
+      Effect.gen(function* () {
+        const { servers } = yield* Schema.decodeUnknownEffect(EditorMcpServersRequest)(yield* body);
+        // As the app does: only a conversation that exists gets servers.
+        return yield* Effect.flatMap(Sessions, (sessions) => sessions.get(sessionId)).pipe(
+          Effect.andThen(
+            Effect.flatMap(McpServers, (mcp) => mcp.setEditorServers(sessionId, servers)),
+          ),
+          Effect.map((kept) => Response.json({ servers: kept })),
+          Effect.catchTag("SessionNotFound", () =>
+            Effect.succeed(Response.json({ error: "session_not_found" }, { status: 404 })),
+          ),
+        );
+      }),
+    ),
+    Match.when("skills", () =>
       // As the app does: the catalog a run of the conversation reads, in its folder.
-      return yield* answered(
+      answered(
         Effect.gen(function* () {
           const sessions = yield* Sessions;
           const found = yield* sessions.get(sessionId);
@@ -498,242 +510,264 @@ const route = Effect.fnUntraced(function* (
             (failure) => Effect.die(failure),
           ),
         ),
-      );
-    case "disabled-skills": {
-      const { names } = yield* Schema.decodeUnknownEffect(DisabledSkills)(yield* body);
-      return yield* Effect.map(
-        (yield* ProjectSkills).setDisabled(sessionId, names),
-        Option.match({
-          onNone: () => Response.json({ error: "session_not_found" }, { status: 404 }),
-          onSome: (kept) => Response.json({ names: kept }),
-        }),
-      );
-    }
-    case "compact":
-      return yield* answered(chat.compact(sessionId));
-    case "fork": {
-      const forking = yield* Schema.decodeUnknownEffect(ForkSession)(yield* body);
-      // As the app does: the new conversation is listed on the project's stream.
-      const refused = (error: string, status: number) => () =>
-        Effect.succeed(Response.json({ error }, { status }));
-      return yield* Effect.flatMap(SessionForks, (forks) => forks.fork(sessionId, forking)).pipe(
-        Effect.tap((forked) => events.publishProject(forked.projectId, "sessions")),
-        Effect.map((forked) => Response.json(forked, { status: 201 })),
-        Effect.catchTags({
-          SessionNotFound: refused("session_not_found", 404),
-          ForkPointNotFound: refused("fork_point_missing", 404),
-          ExternalAgentFork: refused("external_agent_conversation", 409),
-          SessionFolderRejected: refused("worktree_rejected", 422),
-        }),
-      );
-    }
-    case "board": {
-      // As the app does: a person's change, refused with the reason as the code.
-      if (request.method !== "POST")
-        return yield* answeredAt(
-          "GET /api/sessions/:session/board",
-          Effect.flatMap(Boards, (boards) => boards.view(sessionId)),
-        );
-      const edit = yield* Schema.decodeUnknownEffect(BoardEdit)(yield* body);
-      return yield* answeredAt(
-        "POST /api/sessions/:session/board",
-        Effect.flatMap(Workflows, (workflows) =>
-          workflows.editBoard(sessionId, edit, BoardAuthor.cases.User.make({})),
-        ).pipe(
-          Effect.catchTags(editRefusals),
-          Effect.tap(() => events.publishSession(sessionId, "run-state")),
-        ),
-      );
-    }
-    case "kanban": {
-      const actions = yield* KanbanBoardActions;
-      if (request.method !== "POST")
-        return yield* answeredAt(
-          "GET /api/sessions/:session/kanban",
-          Effect.map(
-            actions.view(sessionId),
-            Option.match({
-              onNone: () => ({ active: false as const }),
-              onSome: (board) => ({ active: true as const, ...board }),
-            }),
-          ),
-        );
-      const orchestrator = yield* KanbanOrchestrator;
-      const changed = Effect.tap(() => events.publishSession(sessionId, "run-state"));
-      const intent = (sent: BoardIntent) =>
-        actions.applyIntent(sessionId, sent, BoardAuthor.cases.User.make({})).pipe(changed);
-      // As the app does: a board command, or a dragged card's intent.
-      const kanbanRequest = yield* Schema.decodeUnknownEffect(KanbanRequest)(yield* body);
-      return yield* answeredAt(
-        "POST /api/sessions/:session/kanban",
-        Match.valueTags(kanbanRequest, {
-          Start: () => orchestrator.start(sessionId).pipe(changed),
-          RestartLoop: () =>
-            Effect.as(actions.restartLoop(sessionId), { restarted: true } as const),
-          RecheckOutcomes: () =>
-            Effect.as(orchestrator.recheckOutcomes(sessionId), { rechecked: true } as const),
-          SetDependencies: ({ dependsOn }) =>
-            actions.setDependencies(sessionId, dependsOn).pipe(
-              changed,
-              Effect.map((saved) => ({ dependsOn: saved })),
-            ),
-          Retarget: () => actions.retarget(sessionId).pipe(changed),
-          Reorder: intent,
-          Requeue: intent,
-          Hold: intent,
-          Release: intent,
-          Approve: intent,
-          ChangeRequest: intent,
-          Cancel: intent,
-          Transfer: (sent) =>
-            intent(sent).pipe(
-              Effect.tap(() => events.publishSession(sent.toSessionId, "run-state")),
-            ),
-        }).pipe(Effect.catchTags(intentRefusals)),
-      );
-    }
-    case "decisions": {
-      const decisions = yield* HumanDecisions;
-      if (itemId === undefined)
-        return yield* answeredAt(
-          "GET /api/sessions/:session/decisions",
-          decisions.pending(sessionId),
-        );
-      // As the app does: the answer moves the card, and the board's loop looks now.
-      const input = yield* Schema.decodeUnknownEffect(DecisionAnswerInput)(yield* body);
-      return yield* answeredAt(
-        "POST /api/sessions/:session/decisions/:decision",
-        decisions.answer({ ...input, sessionId: sessionId, requestId: itemId }).pipe(
-          Effect.tap((done) =>
-            Effect.flatMap(KanbanOrchestrator, (orchestrator) =>
-              orchestrator.poke(done.goalInstanceId),
-            ),
-          ),
-          Effect.catchTag("HumanDecisionRefused", ({ reason }: HumanDecisionRefused) =>
-            Effect.fail({ error: reason }),
-          ),
-        ),
-      );
-    }
-    case "wiki": {
-      const wiki = yield* Wiki;
-      if (request.method !== "POST")
-        return yield* answeredAt(
-          "GET /api/sessions/:session/wiki",
-          Effect.gen(function* () {
-            const { projectId, goalInstanceId } = yield* goalOf(sessionId);
-            const view = yield* wiki.readView(projectId, goalInstanceId);
-            const overlay = yield* wiki.findOverlay(projectId, goalInstanceId);
-            return {
-              goalInstanceId,
-              overlayStatus: Option.getOrNull(Option.map(overlay, ({ status }) => status)),
-              view,
-              diff: overlayDiff({ base: yield* wiki.readView(projectId, null), effective: view }),
-              conflicts: yield* wiki.detectOverlayConflicts(goalInstanceId),
-            };
+      ),
+    ),
+    Match.when("disabled-skills", () =>
+      Effect.gen(function* () {
+        const { names } = yield* Schema.decodeUnknownEffect(DisabledSkills)(yield* body);
+        return yield* Effect.map(
+          (yield* ProjectSkills).setDisabled(sessionId, names),
+          Option.match({
+            onNone: () => Response.json({ error: "session_not_found" }, { status: 404 }),
+            onSome: (kept) => Response.json({ names: kept }),
           }),
         );
-      // As the app does: the lock changes, the session hears it, and the board looks again.
-      const command = yield* Schema.decodeUnknownEffect(WikiCommand)(yield* body);
-      return yield* answeredAt(
-        "POST /api/sessions/:session/wiki",
-        Effect.gen(function* () {
-          const { projectId, goalInstanceId } = yield* goalOf(sessionId);
-          yield* WikiCommand.match(command, {
-            ApproveOverlay: () => Effect.asVoid(wiki.approveOverlay(projectId, goalInstanceId)),
-            ReopenOverlay: () => wiki.reopenOverlay(goalInstanceId),
-          });
-          const overlay = yield* wiki.findOverlay(projectId, goalInstanceId);
-          yield* events.publishSession(sessionId, "run-state");
-          yield* (yield* KanbanOrchestrator).poke(goalInstanceId);
-          return { overlayStatus: Option.getOrNull(Option.map(overlay, ({ status }) => status)) };
-        }).pipe(
+      }),
+    ),
+    Match.when("compact", () => answered(chat.compact(sessionId))),
+    Match.when("fork", () =>
+      Effect.gen(function* () {
+        const forking = yield* Schema.decodeUnknownEffect(ForkSession)(yield* body);
+        // As the app does: the new conversation is listed on the project's stream.
+        const refused = (error: string, status: number) => () =>
+          Effect.succeed(Response.json({ error }, { status }));
+        return yield* Effect.flatMap(SessionForks, (forks) => forks.fork(sessionId, forking)).pipe(
+          Effect.tap((forked) => events.publishProject(forked.projectId, "sessions")),
+          Effect.map((forked) => Response.json(forked, { status: 201 })),
           Effect.catchTags({
-            OverlayEmpty: () => Effect.fail({ error: "spec_empty" }),
-            DomainLayerImpure: ({ field, matched }) =>
-              Effect.fail({ error: "domain_impure", reason: `${field}: ${matched}` }),
-            OverlayNotActive: () => Effect.fail({ error: "overlay_not_active" }),
-          }),
-        ),
-      );
-    }
-    case "questions": {
-      const questions = yield* GoalQuestions;
-      if (itemId === undefined)
-        return yield* answeredAt(
-          "GET /api/sessions/:session/questions",
-          Effect.gen(function* () {
-            const { projectId, goalInstanceId } = yield* goalOf(sessionId);
-            const found = yield* questions.listQuestions(projectId, goalInstanceId);
-            return {
-              goalInstanceId,
-              questions: found,
-              reconcilingCount: Arr.countBy(
-                found,
-                (question) => question.answer?.resolution === "reconciling",
-              ),
-              bundles: questionBundles(found),
-              allCopyText: allCopyText(found),
-            };
+            SessionNotFound: refused("session_not_found", 404),
+            ForkPointNotFound: refused("fork_point_missing", 404),
+            ExternalAgentFork: refused("external_agent_conversation", 409),
+            SessionFolderRejected: refused("worktree_rejected", 422),
           }),
         );
-      // As the app does: the answer is taken in as 4-A says and the session hears it.
-      const answer = yield* Schema.decodeUnknownEffect(QuestionAnswerRequest)(yield* body);
-      return yield* answeredAt(
-        "POST /api/sessions/:session/questions/:question",
-        (yield* KanbanBoardActions)
-          .answerQuestion({ ...answer, sessionId: sessionId, questionId: itemId })
-          .pipe(
+      }),
+    ),
+    Match.when("board", () =>
+      Effect.gen(function* () {
+        // As the app does: a person's change, refused with the reason as the code.
+        if (request.method !== "POST")
+          return yield* answeredAt(
+            "GET /api/sessions/:session/board",
+            Effect.flatMap(Boards, (boards) => boards.view(sessionId)),
+          );
+        const edit = yield* Schema.decodeUnknownEffect(BoardEdit)(yield* body);
+        return yield* answeredAt(
+          "POST /api/sessions/:session/board",
+          Effect.flatMap(Workflows, (workflows) =>
+            workflows.editBoard(sessionId, edit, BoardAuthor.cases.User.make({})),
+          ).pipe(
+            Effect.catchTags(editRefusals),
             Effect.tap(() => events.publishSession(sessionId, "run-state")),
+          ),
+        );
+      }),
+    ),
+    Match.when("kanban", () =>
+      Effect.gen(function* () {
+        const actions = yield* KanbanBoardActions;
+        if (request.method !== "POST")
+          return yield* answeredAt(
+            "GET /api/sessions/:session/kanban",
+            Effect.map(
+              actions.view(sessionId),
+              Option.match({
+                onNone: () => ({ active: false as const }),
+                onSome: (board) => ({ active: true as const, ...board }),
+              }),
+            ),
+          );
+        const orchestrator = yield* KanbanOrchestrator;
+        const changed = Effect.tap(() => events.publishSession(sessionId, "run-state"));
+        const intent = (sent: BoardIntent) =>
+          actions.applyIntent(sessionId, sent, BoardAuthor.cases.User.make({})).pipe(changed);
+        // As the app does: a board command, or a dragged card's intent.
+        const kanbanRequest = yield* Schema.decodeUnknownEffect(KanbanRequest)(yield* body);
+        return yield* answeredAt(
+          "POST /api/sessions/:session/kanban",
+          Match.valueTags(kanbanRequest, {
+            Start: () => orchestrator.start(sessionId).pipe(changed),
+            RestartLoop: () =>
+              Effect.as(actions.restartLoop(sessionId), { restarted: true } as const),
+            RecheckOutcomes: () =>
+              Effect.as(orchestrator.recheckOutcomes(sessionId), { rechecked: true } as const),
+            SetDependencies: ({ dependsOn }) =>
+              actions.setDependencies(sessionId, dependsOn).pipe(
+                changed,
+                Effect.map((saved) => ({ dependsOn: saved })),
+              ),
+            Retarget: () => actions.retarget(sessionId).pipe(changed),
+            Reorder: intent,
+            Requeue: intent,
+            Hold: intent,
+            Release: intent,
+            Approve: intent,
+            ChangeRequest: intent,
+            Cancel: intent,
+            Transfer: (sent) =>
+              intent(sent).pipe(
+                Effect.tap(() => events.publishSession(sent.toSessionId, "run-state")),
+              ),
+          }).pipe(Effect.catchTags(intentRefusals)),
+        );
+      }),
+    ),
+    Match.when("decisions", () =>
+      Effect.gen(function* () {
+        const decisions = yield* HumanDecisions;
+        if (itemId === undefined)
+          return yield* answeredAt(
+            "GET /api/sessions/:session/decisions",
+            decisions.pending(sessionId),
+          );
+        // As the app does: the answer moves the card, and the board's loop looks now.
+        const input = yield* Schema.decodeUnknownEffect(DecisionAnswerInput)(yield* body);
+        return yield* answeredAt(
+          "POST /api/sessions/:session/decisions/:decision",
+          decisions.answer({ ...input, sessionId: sessionId, requestId: itemId }).pipe(
+            Effect.tap((done) =>
+              Effect.flatMap(KanbanOrchestrator, (orchestrator) =>
+                orchestrator.poke(done.goalInstanceId),
+              ),
+            ),
+            Effect.catchTag("HumanDecisionRefused", ({ reason }: HumanDecisionRefused) =>
+              Effect.fail({ error: reason }),
+            ),
+          ),
+        );
+      }),
+    ),
+    Match.when("wiki", () =>
+      Effect.gen(function* () {
+        const wiki = yield* Wiki;
+        if (request.method !== "POST")
+          return yield* answeredAt(
+            "GET /api/sessions/:session/wiki",
+            Effect.gen(function* () {
+              const { projectId, goalInstanceId } = yield* goalOf(sessionId);
+              const view = yield* wiki.readView(projectId, goalInstanceId);
+              const overlay = yield* wiki.findOverlay(projectId, goalInstanceId);
+              return {
+                goalInstanceId,
+                overlayStatus: Option.getOrNull(Option.map(overlay, ({ status }) => status)),
+                view,
+                diff: overlayDiff({ base: yield* wiki.readView(projectId, null), effective: view }),
+                conflicts: yield* wiki.detectOverlayConflicts(goalInstanceId),
+              };
+            }),
+          );
+        // As the app does: the lock changes, the session hears it, and the board looks again.
+        const command = yield* Schema.decodeUnknownEffect(WikiCommand)(yield* body);
+        return yield* answeredAt(
+          "POST /api/sessions/:session/wiki",
+          Effect.gen(function* () {
+            const { projectId, goalInstanceId } = yield* goalOf(sessionId);
+            yield* WikiCommand.match(command, {
+              ApproveOverlay: () => Effect.asVoid(wiki.approveOverlay(projectId, goalInstanceId)),
+              ReopenOverlay: () => wiki.reopenOverlay(goalInstanceId),
+            });
+            const overlay = yield* wiki.findOverlay(projectId, goalInstanceId);
+            yield* events.publishSession(sessionId, "run-state");
+            yield* (yield* KanbanOrchestrator).poke(goalInstanceId);
+            return { overlayStatus: Option.getOrNull(Option.map(overlay, ({ status }) => status)) };
+          }).pipe(
             Effect.catchTags({
-              QuestionAnswerRefused: ({ reason }) => Effect.fail({ error: reason }),
-              QuestionNotFound: () => Effect.fail({ error: "question_not_found" }),
+              OverlayEmpty: () => Effect.fail({ error: "spec_empty" }),
+              DomainLayerImpure: ({ field, matched }) =>
+                Effect.fail({ error: "domain_impure", reason: `${field}: ${matched}` }),
+              OverlayNotActive: () => Effect.fail({ error: "overlay_not_active" }),
             }),
           ),
-      );
-    }
-    case "briefing":
-      return yield* answeredAt(
+        );
+      }),
+    ),
+    Match.when("questions", () =>
+      Effect.gen(function* () {
+        const questions = yield* GoalQuestions;
+        if (itemId === undefined)
+          return yield* answeredAt(
+            "GET /api/sessions/:session/questions",
+            Effect.gen(function* () {
+              const { projectId, goalInstanceId } = yield* goalOf(sessionId);
+              const found = yield* questions.listQuestions(projectId, goalInstanceId);
+              return {
+                goalInstanceId,
+                questions: found,
+                reconcilingCount: Arr.countBy(
+                  found,
+                  (question) => question.answer?.resolution === "reconciling",
+                ),
+                bundles: questionBundles(found),
+                allCopyText: allCopyText(found),
+              };
+            }),
+          );
+        // As the app does: the answer is taken in as 4-A says and the session hears it.
+        const answer = yield* Schema.decodeUnknownEffect(QuestionAnswerRequest)(yield* body);
+        return yield* answeredAt(
+          "POST /api/sessions/:session/questions/:question",
+          (yield* KanbanBoardActions)
+            .answerQuestion({ ...answer, sessionId: sessionId, questionId: itemId })
+            .pipe(
+              Effect.tap(() => events.publishSession(sessionId, "run-state")),
+              Effect.catchTags({
+                QuestionAnswerRefused: ({ reason }) => Effect.fail({ error: reason }),
+                QuestionNotFound: () => Effect.fail({ error: "question_not_found" }),
+              }),
+            ),
+        );
+      }),
+    ),
+    Match.when("briefing", () =>
+      answeredAt(
         "GET /api/sessions/:session/briefing",
         Effect.flatMap(goalOf(sessionId), ({ projectId, goalInstanceId }) =>
           preReleaseBriefing(projectId, goalInstanceId),
         ),
-      );
-    case "queue":
-      // A queued message's own path edits it, as the page removes or confirms one.
-      if (itemId !== undefined)
-        return yield* answeredAt(
-          "POST /api/sessions/:session/queue/:message",
-          Effect.flatMap(Schema.decodeUnknownEffect(QueueEditRequest)(yield* body), (edit) =>
-            chat.editQueued(sessionId, itemId, edit),
-          ),
-        );
-      return request.method === "POST"
-        ? yield* answeredAt(
-            "POST /api/sessions/:session/queue",
-            Effect.flatMap(Schema.decodeUnknownEffect(QueueRequest)(yield* body), (queued) =>
-              chat.enqueue(sessionId, queued),
+      ),
+    ),
+    Match.when("queue", () =>
+      Effect.gen(function* () {
+        // A queued message's own path edits it, as the page removes or confirms one.
+        if (itemId !== undefined)
+          return yield* answeredAt(
+            "POST /api/sessions/:session/queue/:message",
+            Effect.flatMap(Schema.decodeUnknownEffect(QueueEditRequest)(yield* body), (edit) =>
+              chat.editQueued(sessionId, itemId, edit),
             ),
-          )
-        : yield* answeredAt("GET /api/sessions/:session/queue", chat.queued(sessionId));
-    case "cancel":
-      return yield* answered(chat.cancel(sessionId));
-    case "subagents":
-      return itemId === "status"
-        ? yield* answered(chat.subagentStatuses(sessionId, undefined))
-        : Response.json({ error: "not_found" }, { status: 404 });
-    case "approvals": {
-      if (itemId === undefined)
-        return yield* answeredAt("GET /api/sessions/:session/approvals", chat.approvals(sessionId));
-      const { approved } = yield* Schema.decodeUnknownEffect(ApprovalRequest)(yield* body);
-      return yield* answeredAt(
-        "POST /api/sessions/:session/approvals/:approval",
-        chat.answerApproval(sessionId, itemId, approved),
-      );
-    }
-    default:
-      return Response.json({ error: "not_found" }, { status: 404 });
-  }
+          );
+        return request.method === "POST"
+          ? yield* answeredAt(
+              "POST /api/sessions/:session/queue",
+              Effect.flatMap(Schema.decodeUnknownEffect(QueueRequest)(yield* body), (queued) =>
+                chat.enqueue(sessionId, queued),
+              ),
+            )
+          : yield* answeredAt("GET /api/sessions/:session/queue", chat.queued(sessionId));
+      }),
+    ),
+    Match.when("cancel", () => answered(chat.cancel(sessionId))),
+    Match.when("subagents", () =>
+      itemId === "status"
+        ? answered(chat.subagentStatuses(sessionId, undefined))
+        : Effect.succeed(Response.json({ error: "not_found" }, { status: 404 })),
+    ),
+    Match.when("approvals", () =>
+      Effect.gen(function* () {
+        if (itemId === undefined)
+          return yield* answeredAt(
+            "GET /api/sessions/:session/approvals",
+            chat.approvals(sessionId),
+          );
+        const { approved } = yield* Schema.decodeUnknownEffect(ApprovalRequest)(yield* body);
+        return yield* answeredAt(
+          "POST /api/sessions/:session/approvals/:approval",
+          chat.answerApproval(sessionId, itemId, approved),
+        );
+      }),
+    ),
+    Match.orElse(() => Effect.succeed(Response.json({ error: "not_found" }, { status: 404 }))),
+  );
 });
 
 /**

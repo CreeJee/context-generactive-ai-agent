@@ -106,7 +106,7 @@ const matchLine = (text: string, at: number, length: number) => {
  */
 export const createResultPageReader = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  const failed = (cause: unknown) =>
+  const failed = <C>(cause: C) =>
     ResultPageReadFailed.make({ reason: ResultPageReadReason.cases.ReadFailed.make({ cause }) });
   /**
    * The sessions whose results `sessionId` reads: its own tree, the top-level session and its

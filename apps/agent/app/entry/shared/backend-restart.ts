@@ -8,6 +8,7 @@ import {
 import {
   Effect,
   MutableHashSet,
+  MutableRef,
   Function as EffectFunction,
   ManagedRuntime,
   Scope,
@@ -21,12 +22,11 @@ const BackendRestartBody = Schema.Struct({
   error: Schema.Literals(["backend_restart_required", "backend_restarting"]),
 });
 
-let restartRequired = false;
+const restartRequired = MutableRef.make(false);
 const listeners = MutableHashSet.empty<() => void>();
 
 const markBackendRestartRequired = () => {
-  if (restartRequired) return;
-  restartRequired = true;
+  if (MutableRef.getAndSet(restartRequired, true)) return;
   for (const listener of listeners) listener();
 };
 
@@ -198,4 +198,4 @@ export const subscribeBackendRestart = (listener: () => void) => {
   return () => MutableHashSet.remove(listeners, listener);
 };
 
-export const backendRestartSnapshot = () => restartRequired;
+export const backendRestartSnapshot = () => MutableRef.get(restartRequired);

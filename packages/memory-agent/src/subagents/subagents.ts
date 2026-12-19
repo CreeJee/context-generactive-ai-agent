@@ -520,7 +520,7 @@ const make = Effect.gen(function* () {
   const stored = <A, E>(effect: Effect.Effect<A, E>) =>
     Effect.mapError(effect, (cause) => SubagentOperationFailed.make({ operation: "store", cause }));
   /** The row a write returned; a write that matched nothing has no row to decode. */
-  const returned = (statement: Effect.Effect<ReadonlyArray<unknown>, SqlError.SqlError>) =>
+  const returned = <Row>(statement: Effect.Effect<ReadonlyArray<Row>, SqlError.SqlError>) =>
     stored(Effect.flatMap(statement, (rows) => decodeRow(rows[0])));
   const insert = Effect.fnUntraced(function* (row: {
     readonly sessionId: string;
@@ -1034,12 +1034,7 @@ const make = Effect.gen(function* () {
           model: model.model,
           source: model.source,
           system: [...binding.systemPrompts, childInstructions(row.name, row.instructions)],
-          tools: [
-            ...ownTools.map((tool) =>
-              programs.codeSkills(binding.project, binding.sessionId, tool),
-            ),
-            programs.runCode,
-          ],
+          tools: [...ownTools, programs.runCode],
           hooks,
           modelFailure: modelFailureOf(model.shownFailure),
           cutCallsMessage,

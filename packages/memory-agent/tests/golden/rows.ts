@@ -52,6 +52,8 @@ const isoTime = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}
 /** Model handoff's hash of a stored message, which holds ids and times. */
 const messageFingerprint = /^v2:[0-9a-f]{64}$/;
 const timeKey = /(?:_at|At|^timestamp|_since)$/;
+const durationMsField = /("durationMs":)\d+(?:\.\d+)?/g;
+const shellField = /("shell":)"[^"]*"/g;
 
 /**
  * Ids become `<kind-n>` in the order they first appear, so two runs of the same scenario compare
@@ -80,12 +82,17 @@ const placeholders = (fixed: ReadonlyArray<readonly [string, string]>) => {
 const normalizeWith = (rename: (text: string) => string) => {
   const walk = (value: JsonValue, key: string | undefined): JsonValue => {
     if (isString(value))
-      return isoTime.test(value)
-        ? "<time>"
-        : messageFingerprint.test(value)
-          ? "<fingerprint>"
-          : rename(value);
-    if (isNumber(value)) return key !== undefined && timeKey.test(key) ? "<time>" : value;
+      return key === "shell"
+        ? "<shell>"
+        : isoTime.test(value)
+          ? "<time>"
+          : messageFingerprint.test(value)
+            ? "<fingerprint>"
+            : rename(value)
+                .replaceAll(durationMsField, (_match, prefix: string) => `${prefix}0`)
+                .replaceAll(shellField, '$1"<shell>"');
+    if (isNumber(value))
+      return key !== undefined && timeKey.test(key) ? "<time>" : key === "durationMs" ? 0 : value;
     if (!isObject(value)) {
       if (Array.isArray(value)) return value.map((item) => walk(item, undefined));
       return value;

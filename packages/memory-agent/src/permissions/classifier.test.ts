@@ -1,11 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import { routineShellVerdict } from "./classifier.ts";
 
-const shell = (script: string) =>
-  routineShellVerdict(
-    "save_code_skill",
-    JSON.stringify({ name: "check", program: { runtime: "sh", script } }),
-  );
+const shell = (script: string) => routineShellVerdict("run_command", JSON.stringify({ script }));
 
 describe("routine shell verdict", () => {
   it.each([
@@ -88,18 +84,12 @@ describe("routine shell verdict", () => {
     },
   );
 
-  it("only classifies the sh programs of save_code_skill", () => {
+  it("only classifies run_command scripts", () => {
     expect(
-      routineShellVerdict(
-        "write_outside_file",
-        JSON.stringify({ program: { runtime: "sh", script: "pnpm i" } }),
-      ),
+      routineShellVerdict("write_outside_file", JSON.stringify({ script: "pnpm i" })),
     ).toBeUndefined();
     expect(
-      routineShellVerdict(
-        "save_code_skill",
-        JSON.stringify({ name: "check", program: { runtime: "ts", code: "pnpm i" } }),
-      ),
+      routineShellVerdict("run_command", JSON.stringify({ command: "pnpm i" })),
     ).toBeUndefined();
   });
 

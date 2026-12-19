@@ -89,7 +89,7 @@ export const logDefect: {
   (message: string, annotations: Annotations): ReturnType<typeof logDefectBody>;
 } = EffectFunction.dual(messageFirst, logDefectBody);
 function logDefectBody(message: string, annotations: Annotations = {}) {
-  return (cause: Cause.Cause<unknown>) =>
+  return <E>(cause: Cause.Cause<E>) =>
     Effect.gen(function* () {
       yield* Effect.logError(message, { ...annotations, error: failureTags(cause) });
       yield* (yield* DefectReporter).report({ message, annotations, cause });
@@ -100,7 +100,7 @@ function logDefectBody(message: string, annotations: Annotations = {}) {
  * A cause as its failures' tags, for text a person or model reads and for logs. A tagged reason,
  * such as a platform error's `PermissionDenied`, is named too; messages never are.
  */
-export const failureTags = (cause: Cause.Cause<unknown>) => {
+export const failureTags = <E>(cause: Cause.Cause<E>) => {
   const tags = cause.reasons.map(
     Match.valueTags({
       Fail: ({ error }) => Option.getOrElse(failureNameOfUnknown(error), () => "Failure"),
