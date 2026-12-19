@@ -44,6 +44,12 @@ jobs:
           restore-keys: |
             cargo-linux-x64-
 
+      - name: Cache Kiwi wording model
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/context-generactive-agent/wording
+          key: kiwi-wording-${{ hashFiles('lint/wording/check/morphemes.ts') }}
+
       - name: Install Ratchet
         run: |
           mkdir -p "$HOME/.local/bin"

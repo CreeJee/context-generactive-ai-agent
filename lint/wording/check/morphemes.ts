@@ -116,14 +116,16 @@ const ensureModel = Effect.gen(function* () {
     const file = path.join(staging, "model.tgz");
     yield* fs.writeFile(file, archive);
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    const entries = yield* spawner.lines(ChildProcess.make("tar", ["-tzf", file]));
+    const entries = yield* spawner.lines(
+      ChildProcess.make("tar", ["-tzf", file], { detached: false }),
+    );
     if (Arr.some(entries, (entry) => entry.startsWith("/") || entry.split("/").includes(".."))) {
       return yield* MorphemeModelUnavailable.make({
         message: "모델 압축 파일에 안전하지 않은 경로가 있어요",
       });
     }
     const exitCode = yield* spawner.exitCode(
-      ChildProcess.make("tar", ["-xzf", file, "-C", staging]),
+      ChildProcess.make("tar", ["-xzf", file, "-C", staging], { detached: false }),
     );
     if (exitCode !== 0) {
       return yield* MorphemeModelUnavailable.make({
@@ -131,6 +133,10 @@ const ensureModel = Effect.gen(function* () {
       });
     }
     yield* fs.remove(file);
+    if (yield* fs.exists(path.join(modelDirectory, "cong.mdl"))) {
+      yield* fs.remove(staging, { recursive: true, force: true });
+      return;
+    }
     yield* fs.remove(root, { recursive: true, force: true });
     yield* fs.rename(staging, root);
   });
