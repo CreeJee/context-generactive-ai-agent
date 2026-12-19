@@ -45,16 +45,16 @@
 - 실패를 로그하는 곳은 `logFailure`/`ignoreLogged`/`fallbackLogged`를 쓰거나, 직접 로그하면 `failureAnnotations`로 주석을 만듦. `error`에는 실패의 이름을, 실패가 cause를 가지면 그 이름 사슬을 `cause`에 남김(예: `error: IndexingError`, `cause: VectorIndexError < SqlError:LockTimeoutError`). 태그만 남기고 메시지는 남기지 않음
 - `logFailure`/`fallbackLogged`/`ignoreLogged`는 예상 실패만 처리함. defect와 인터럽트는 그대로 통과시킴. 프로세스를 끝내지 않고 기록하는 defect는 모두 `logDefect`를 거쳐 `DefectReporter.report`로 감
 - `RecentDefect`는 fingerprint(tag, location, count, lastAt)만 담음. message나 stack은 담지 않음
-- 비밀 파일 백엔드는 `CONTEXT_AGENT_SECRET_DIRECTORY`가 있을 때만 선택됨. 실패해도 OS 키체인으로 fallback하지 않음. 키는 디렉터리 밖(`CONTEXT_AGENT_SECRET_KEY` 또는 `_KEY_FILE`)에서 가져오며 base64 32바이트여야 함. 키는 사용할 때마다 읽으므로 교체가 즉시 반영됨
+- 비밀 파일 백엔드는 `CONTEXT_AGENT_SECRET_DIRECTORY`가 있을 때만 선택됨. 실패해도 OS 키체인으로 fallback하지 않음. 키는 디렉터리 밖(`CONTEXT_AGENT_SECRET_KEY` 또는 `_KEY_FILE`)에서 가져오며 base64 32바이트여야 함. 키는 사용할 때마다 읽으므로 교체가 즉시 반영됨. `CONTEXT_AGENT_SECRET_MIGRATE_KEYCHAIN`(`1` 또는 `true`)을 켜면 없는 항목을 읽을 때 파일 키를 먼저 검증한 뒤 OS 키체인을 1회 조회해 암호화 파일로 옮기고, 빈 조회·쓰기·삭제 시 `.keychain-migrated/<hash>` 표식을 남겨 OS 키체인을 다시 조회하거나 삭제된 값을 되살리지 않음(OS 키체인 항목은 지우지 않음)
 - 비밀 파일 이름은 `sha256(service\naccount).secret`이고 형식은 `v1:<iv>:<ciphertext>`(AES-GCM, 12바이트 IV)임. `service\naccount`를 additionalData로 묶어, 다른 항목에 복사된 파일은 복호화되지 않음
-- 비밀 파일 쓰기는 디렉터리 0o700, 임시 파일 `<file>.tmp-<pid>` 0o600에 쓴 뒤 rename함. 실패하면 임시 파일을 지움
+- 비밀 파일 쓰기는 디렉터리 0o700, 임시 파일 `<file>.tmp-<pid>-<nonce>` 0o600에 쓴 뒤 rename함. 실패하면 임시 파일을 지움
 - OS 키체인 항목을 열 때 `requireRuntime("@napi-rs/keyring")`로 네이티브 addon을 로드함. 로드에 실패하면 open이 실패함. Windows 키체인이 돌려주는 null은 `?? null`로 정규화함
 - node:os 같은 네이티브 호스트 API는 runtime 경계 파일 안에만 두고, 호출자는 Effect로 읽음(`host-system.ts` 주석)
 - Service/Reference 키는 `memory-agent/runtime/<file>/<Name>` 형식의 문자열임
 
 ## Side Effects
 
-- 환경변수 읽기: `CONTEXT_AGENT_WORKFLOW_CONCURRENCY`, `CONTEXT_AGENT_WORKFLOW_QUEUE_CAPACITY`, `CONTEXT_AGENT_MODEL_CONCURRENCY`, `CONTEXT_AGENT_MODEL_QUEUE_CAPACITY`, `CONTEXT_AGENT_TOOL_CONCURRENCY`, `CONTEXT_AGENT_TOOL_QUEUE_CAPACITY`, `CONTEXT_AGENT_SECRET_DIRECTORY`, `CONTEXT_AGENT_SECRET_KEY`, `CONTEXT_AGENT_SECRET_KEY_FILE`
+- 환경변수 읽기: `CONTEXT_AGENT_WORKFLOW_CONCURRENCY`, `CONTEXT_AGENT_WORKFLOW_QUEUE_CAPACITY`, `CONTEXT_AGENT_MODEL_CONCURRENCY`, `CONTEXT_AGENT_MODEL_QUEUE_CAPACITY`, `CONTEXT_AGENT_TOOL_CONCURRENCY`, `CONTEXT_AGENT_TOOL_QUEUE_CAPACITY`, `CONTEXT_AGENT_SECRET_DIRECTORY`, `CONTEXT_AGENT_SECRET_KEY`, `CONTEXT_AGENT_SECRET_KEY_FILE`, `CONTEXT_AGENT_SECRET_MIGRATE_KEYCHAIN`
 - `process.env`의 PATH/Path, PATHEXT, SystemRoot, ComSpec, SHELL과 Windows 사용자 변수 읽기, `process.platform` 읽기
 - Metric: gauge `context_agent_execution_active`·`context_agent_execution_queued`, counter `context_agent_execution_saturated_total`(attribute `kind`), span `execution.admission`, warning 로그 `execution admission saturated`
 - child process: `runProcess`가 프로세스를 실행함(시그니처만 확인)

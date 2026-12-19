@@ -64,6 +64,105 @@ describe("encrypted secret directory", () => {
       ).toEqual(SecretFileStoreFailed.make({ reason: "key_missing" }));
     }).pipe(withTestPlatform),
   );
+
+  it.live(
+    "imports an existing keychain entry once, caches it encrypted on disk, and does not re-read after restart or deletion",
+    () =>
+      Effect.gen(function* () {
+        resetKeychainCacheForTest();
+        const fs = yield* FileSystem.FileSystem;
+        const { directory } = yield* secretDirectory;
+        const openMigrating = (account: string, fixture: ReturnType<typeof countingEntry>) =>
+          keyringEntry(
+            "service",
+            account,
+            SecretBackend.file({
+              directory,
+              key: key(1),
+              keyFile: Option.none(),
+              migrateFromKeychain: true,
+              legacyEntry: () => Effect.succeed(fixture.open()),
+            }),
+          );
+
+        const initial = countingEntry("service", "migrated", () =>
+          Promise.resolve("from-keychain"),
+        );
+        const first = yield* openMigrating("migrated", initial);
+        expect(yield* first.getPassword).toBe("from-keychain");
+        expect(initial.counts.gets).toBe(1);
+
+        const files = (yield* fs.readDirectory(directory)).filter((name) =>
+          name.endsWith(".secret"),
+        );
+        expect(files).toHaveLength(1);
+        expect(yield* fs.readFileString(`${directory}/${files[0] ?? ""}`)).not.toContain(
+          "from-keychain",
+        );
+
+        resetKeychainCacheForTest();
+        const failing = countingEntry("service", "migrated", () =>
+          Promise.reject(new Error("should not probe keychain")),
+        );
+        const reopened = yield* openMigrating("migrated", failing);
+        expect(yield* reopened.getPassword).toBe("from-keychain");
+        expect(failing.counts.gets).toBe(0);
+
+        expect(yield* reopened.deleteCredential).toBe(true);
+        resetKeychainCacheForTest();
+        const stale = countingEntry("service", "migrated", () => Promise.resolve("stale-keychain"));
+        const afterDelete = yield* openMigrating("migrated", stale);
+        expect(yield* afterDelete.getPassword).toBeNull();
+        expect(stale.counts.gets).toBe(0);
+      }).pipe(withTestPlatform),
+  );
+
+  it.live(
+    "records empty legacy slots so missing secrets probe the OS keychain at most once, and fails on missing key before touching the OS keychain",
+    () =>
+      Effect.gen(function* () {
+        resetKeychainCacheForTest();
+        const { directory } = yield* secretDirectory;
+        const missingKeyFixture = countingEntry("service", "empty-slot", () =>
+          Promise.resolve("should-not-read"),
+        );
+        const withoutKey = yield* keyringEntry(
+          "service",
+          "empty-slot",
+          SecretBackend.file({
+            directory,
+            key: Option.none(),
+            keyFile: Option.none(),
+            migrateFromKeychain: true,
+            legacyEntry: () => Effect.succeed(missingKeyFixture.open()),
+          }),
+        );
+        expect(yield* Effect.flip(withoutKey.getPassword)).toEqual(
+          SecretFileStoreFailed.make({ reason: "key_missing" }),
+        );
+        expect(missingKeyFixture.counts.gets).toBe(0);
+
+        const emptyFixture = countingEntry("service", "empty-slot", () => Promise.resolve(null));
+        const openEmpty = () =>
+          keyringEntry(
+            "service",
+            "empty-slot",
+            SecretBackend.file({
+              directory,
+              key: key(1),
+              keyFile: Option.none(),
+              migrateFromKeychain: true,
+              legacyEntry: () => Effect.succeed(emptyFixture.open()),
+            }),
+          );
+        expect(yield* (yield* openEmpty()).getPassword).toBeNull();
+        expect(emptyFixture.counts.gets).toBe(1);
+
+        resetKeychainCacheForTest();
+        expect(yield* (yield* openEmpty()).getPassword).toBeNull();
+        expect(emptyFixture.counts.gets).toBe(1);
+      }).pipe(withTestPlatform),
+  );
 });
 
 const countingEntry = (

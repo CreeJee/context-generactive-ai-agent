@@ -15,7 +15,7 @@ import {
   Schema,
   Semaphore,
 } from "effect";
-import { Base64 } from "effect/encoding";
+import { Base64, Hex } from "effect/encoding";
 import { nativePromise } from "./native-effect.ts";
 import { requireRuntime } from "./resources.ts";
 import { sha256 } from "./synchronous-crypto.ts";
@@ -41,11 +41,21 @@ export interface KeyringEntry {
   readonly deleteCredential: Effect.Effect<boolean, KeyringFailure>;
 }
 
+/** Opens one secret entry using the host filesystem and path services. */
+export type OpenedEntry = Effect.Effect<
+  KeyringEntry,
+  Cause.UnknownError,
+  FileSystem.FileSystem | Path.Path
+>;
+
 /**
  * Where secrets live. `keychain` is the OS keychain (macOS Keychain, Windows Credential Manager,
  * Secret Service). `file` is one AES-GCM encrypted file per entry, for hosts without a keychain such as
  * containers. Only `CONTEXT_AGENT_SECRET_DIRECTORY` selects it, and its key comes from outside that
  * directory: `CONTEXT_AGENT_SECRET_KEY`, or the file named by `CONTEXT_AGENT_SECRET_KEY_FILE`.
+ * When `CONTEXT_AGENT_SECRET_MIGRATE_KEYCHAIN` is `"1"` or `"true"`, missing entries are imported
+ * once from the OS keychain into the encrypted directory and recorded under `.keychain-migrated/`
+ * so deleted or empty slots are never re-probed.
  */
 export type SecretBackend = Data.TaggedEnum<{
   keychain: {};
@@ -53,6 +63,8 @@ export type SecretBackend = Data.TaggedEnum<{
     readonly directory: string;
     readonly key: Option.Option<string>;
     readonly keyFile: Option.Option<string>;
+    readonly migrateFromKeychain?: boolean;
+    readonly legacyEntry?: (service: string, account: string) => OpenedEntry;
   };
 }>;
 export const SecretBackend = Data.taggedEnum<SecretBackend>();
@@ -62,16 +74,28 @@ const failWith = (reason: FailureReason) => () => failure(reason);
 const fail = (reason: FailureReason) => Effect.fail(failure(reason));
 
 const setting = (name: string) => Config.option(Config.String(name));
+const isEnabledFlag = (value: Option.Option<string>): boolean =>
+  Option.exists(value, (raw) => {
+    const normalized = raw.trim().toLowerCase();
+    return normalized === "1" || normalized === "true";
+  });
 // Native host/SDK configuration boundary reads or forwards the host environment.
 const configuredBackend: Config.Config<SecretBackend> = Config.all({
   directory: setting("CONTEXT_AGENT_SECRET_DIRECTORY"),
   key: setting("CONTEXT_AGENT_SECRET_KEY"),
   keyFile: setting("CONTEXT_AGENT_SECRET_KEY_FILE"),
+  migrateFromKeychain: setting("CONTEXT_AGENT_SECRET_MIGRATE_KEYCHAIN"),
 }).pipe(
-  Config.map(({ directory, key, keyFile }) =>
+  Config.map(({ directory, key, keyFile, migrateFromKeychain }) =>
     Option.match(directory, {
       onNone: (): SecretBackend => SecretBackend.keychain(),
-      onSome: (directory): SecretBackend => SecretBackend.file({ directory, key, keyFile }),
+      onSome: (directory): SecretBackend =>
+        SecretBackend.file({
+          directory,
+          key,
+          keyFile,
+          migrateFromKeychain: isEnabledFlag(migrateFromKeychain),
+        }),
     }),
   ),
 );
@@ -88,17 +112,41 @@ const base64 = (
 
 type FileBackend = Data.TaggedEnum.Value<SecretBackend, "file">;
 
+const fileLocks = MutableHashMap.empty<string, Semaphore.Semaphore>();
+
+const fileLockFor = (directory: string, service: string, account: string): Semaphore.Semaphore => {
+  const key = `${directory}\n${service}\n${account}`;
+  return Option.getOrElse(MutableHashMap.get(fileLocks, key), () => {
+    const created = Semaphore.makeUnsafe(1);
+    MutableHashMap.set(fileLocks, key, created);
+    return created;
+  });
+};
+
 const fileEntry = Effect.fnUntraced(function* (
   backend: FileBackend,
   service: string,
   account: string,
 ) {
+  const platform = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const { directory } = backend;
-  const file = path.join(directory, `${sha256(`${service}\n${account}`)}.secret`);
+  const entryId = sha256(`${service}\n${account}`);
+  const file = path.join(directory, `${entryId}.secret`);
+  const migratedDirectory = path.join(directory, ".keychain-migrated");
+  const migratedFile = path.join(migratedDirectory, entryId);
+  const lock = fileLockFor(directory, service, account);
+  const shouldMigrate = backend.migrateFromKeychain === true;
+  const openLegacy = backend.legacyEntry ?? keychainEntry;
   // Binds each ciphertext to its entry, so a file copied over another entry does not decrypt.
   const additionalData = new TextEncoder().encode(`${service}\n${account}`);
+
+  const markMigrated = shouldMigrate
+    ? fs
+        .makeDirectory(migratedDirectory, { recursive: true, mode: 0o700 })
+        .pipe(Effect.andThen(fs.writeFileString(migratedFile, "", { mode: 0o600 })))
+    : Effect.void;
 
   /** 32 random bytes in Base64, e.g. `openssl rand -base64 32`. Read on use, so a rotated key file applies. */
   const fileKey = Effect.fn("keyring.fileKey")(function* () {
@@ -136,10 +184,11 @@ const fileEntry = Effect.fnUntraced(function* (
     return new TextDecoder().decode(plain);
   });
 
-  const write = (password: string) =>
+  const writeUnlocked = (password: string) =>
     Effect.gen(function* () {
       const key = yield* fileKey();
       const iv = crypto.getRandomValues(new Uint8Array(12));
+      const nonce = Hex.encode(crypto.getRandomValues(new Uint8Array(8)));
       const ciphertext = yield* Effect.tryPromise({
         try: () =>
           crypto.subtle.encrypt(
@@ -149,7 +198,7 @@ const fileEntry = Effect.fnUntraced(function* (
           ),
         catch: failWith("write"),
       });
-      const temporary = `${file}.tmp-${process.pid}`;
+      const temporary = `${file}.tmp-${process.pid}-${nonce}`;
       yield* fs.makeDirectory(directory, { recursive: true, mode: 0o700 }).pipe(
         Effect.andThen(
           fs.writeFileString(
@@ -159,21 +208,51 @@ const fileEntry = Effect.fnUntraced(function* (
           ),
         ),
         Effect.andThen(fs.rename(temporary, file)),
+        Effect.andThen(markMigrated),
         Effect.onError(() => fs.remove(temporary, { force: true }).pipe(Effect.ignore)),
         Effect.mapError(failWith("write")),
       );
     });
 
-  const remove = fs.exists(file).pipe(
-    Effect.tap(() => fs.remove(file, { force: true })),
-    Effect.mapError(failWith("delete")),
+  const write = (password: string) => lock.withPermits(1)(writeUnlocked(password));
+
+  const migrateUnlocked: Effect.Effect<string | null, KeyringFailure> = Effect.gen(function* () {
+    const alreadyMigrated = yield* fs.exists(migratedFile).pipe(Effect.mapError(failWith("read")));
+    if (alreadyMigrated) return null;
+    // Validate the file encryption key first so a missing/invalid key fails with R14
+    // instead of prompting or reading the OS keychain.
+    yield* fileKey();
+    const legacy = yield* openLegacy(service, account).pipe(Effect.provideContext(platform));
+    const password = yield* legacy.getPassword;
+    if (password === null) {
+      yield* markMigrated.pipe(Effect.mapError(failWith("write")));
+      return null;
+    }
+    yield* writeUnlocked(password);
+    return password;
+  });
+
+  const getPassword: Effect.Effect<string | null, KeyringFailure> = lock.withPermits(1)(
+    Effect.gen(function* () {
+      const exists = yield* fs.exists(file).pipe(Effect.mapError(failWith("read")));
+      if (exists) return yield* read;
+      return shouldMigrate ? yield* migrateUnlocked : null;
+    }),
+  );
+
+  // Never delete from the OS keychain: deletion triggers extra prompts on ad-hoc binaries
+  // and breaks rollback; the tombstone prevents stale OS keychain values from reappearing.
+  const remove = lock.withPermits(1)(
+    Effect.gen(function* () {
+      const existed = yield* fs.exists(file);
+      yield* fs.remove(file, { force: true });
+      yield* markMigrated;
+      return existed;
+    }).pipe(Effect.mapError(failWith("delete"))),
   );
 
   return {
-    getPassword: read.pipe(
-      Effect.when(fs.exists(file).pipe(Effect.mapError(failWith("read")))),
-      Effect.map(Option.getOrNull),
-    ),
+    getPassword,
     setPassword: write,
     deletePassword: remove,
     deleteCredential: remove,
@@ -238,6 +317,7 @@ export const resetKeychainCacheForTest = (): void => {
     slot.inFlight = Option.none();
   }
   MutableHashMap.clear(keychainSlots);
+  MutableHashMap.clear(fileLocks);
 };
 
 const toKeyringFailure = (cause: unknown): KeyringFailure =>
@@ -393,11 +473,6 @@ const keychainEntry = (service: string, account: string) =>
 export const keyringEntry: {
   (account: string, backend: SecretBackend): (service: string) => OpenedEntry;
 } & typeof keyringEntryBody = EffectFunction.dual(3, keyringEntryBody);
-type OpenedEntry = Effect.Effect<
-  KeyringEntry,
-  Cause.UnknownError,
-  FileSystem.FileSystem | Path.Path
->;
 function keyringEntryBody(service: string, account: string, backend: SecretBackend): OpenedEntry {
   return SecretBackend.$match(backend, {
     keychain: (): OpenedEntry => keychainEntry(service, account),
