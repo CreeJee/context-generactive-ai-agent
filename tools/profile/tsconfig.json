@@ -3,9 +3,7 @@
   "compilerOptions": {
     "strict": true,
     "types": [],
-    "skipLibCheck": true,
-    "incremental": true,
-    "tsBuildInfoFile": "../../node_modules/.cache/tsbuildinfo/profile.tsbuildinfo"
+    "skipLibCheck": true
   },
   "include": ["*.ts"]
 }

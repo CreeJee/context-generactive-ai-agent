@@ -1,5 +1,6 @@
 {
   "$schema": "https://raw.githubusercontent.com/Effect-TS/language-service/refs/heads/main/schema.json",
+  "exclude": ["dist"],
   "compilerOptions": {
     "target": "esnext",
     "lib": ["es2023"],
@@ -12,8 +13,6 @@
     "exactOptionalPropertyTypes": true,
     "noUnusedLocals": true,
     "noImplicitOverride": true,
-    "incremental": true,
-    "composite": true,
     "declaration": true,
     "noEmit": true,
     "allowImportingTsExtensions": true,
