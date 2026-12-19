@@ -10,9 +10,11 @@ import {
   Effect,
   Equal,
   FileSystem,
+  HashMap,
   Layer,
   Option,
   Path,
+  Ref,
   Schema,
   Semaphore,
 } from "effect";
@@ -110,6 +112,20 @@ export class CompatibleKeyring extends Context.Service<CompatibleKeyring, Compat
   "memory-agent/providers/openai-compatible/CompatibleKeyring",
 ) {
   static readonly layer = Layer.effect(CompatibleKeyring, keychain);
+  static readonly memory = Layer.effect(
+    CompatibleKeyring,
+    Ref.make(HashMap.empty<string, string>()).pipe(
+      Effect.map((entries): CompatibleKeychain => (entry) => ({
+        get: Ref.get(entries).pipe(
+          Effect.map((current) => Option.getOrNull(HashMap.get(current, entry))),
+        ),
+        set: (value) =>
+          Ref.update(entries, (current) =>
+            value === null ? HashMap.remove(current, entry) : HashMap.set(current, entry, value),
+          ),
+      })),
+    ),
+  );
 }
 export class CompatibleFetch extends Context.Service<CompatibleFetch, typeof fetch>()(
   "memory-agent/providers/openai-compatible/CompatibleFetch",
@@ -971,5 +987,9 @@ export class OpenAICompatibleSettings extends Context.Service<
         fetcher: fetch,
       });
     }),
+  );
+  static readonly memoryLayer = OpenAICompatibleSettings.layerWith(
+    CompatibleKeyring.memory,
+    CompatibleFetch.layer,
   );
 }

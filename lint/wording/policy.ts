@@ -30,6 +30,7 @@ export const wordingExempt = [
   "packages/memory-agent/src/questions/markdown.ts",
   "packages/memory-agent/src/questions/briefing.ts",
   "packages/memory-agent/src/memory/native-search/read-fixture.ts",
+  "packages/memory-agent/src/testing/**",
 ];
 
 /**

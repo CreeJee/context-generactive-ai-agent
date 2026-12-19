@@ -2,8 +2,6 @@ import * as React from "react";
 import { Switch as UiSwitch, SwitchThumb as UiSwitchThumb } from "@ui-sdk/react/switch";
 import { cn } from "cn";
 
-import "./dom-globals.ts";
-
 function Switch({
   className,
   size = "default",

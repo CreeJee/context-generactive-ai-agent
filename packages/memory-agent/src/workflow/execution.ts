@@ -94,8 +94,10 @@ const executable = (state: WorkflowState) =>
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  const failed = (operation: "read" | "write") => (cause: unknown) =>
-    WorkflowExecutionFailed.make({ operation, cause });
+  const failed =
+    (operation: "read" | "write") =>
+    <C>(cause: C) =>
+      WorkflowExecutionFailed.make({ operation, cause });
   /** Reads run as one statement sequence; writes read and replace the state in one transaction. */
   const reading = <A, E>(effect: Effect.Effect<A, E>) => Effect.mapError(effect, failed("read"));
   const writing = <A, E>(effect: Effect.Effect<A, E>) =>

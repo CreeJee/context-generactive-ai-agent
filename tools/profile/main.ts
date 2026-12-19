@@ -4,7 +4,7 @@
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeSocketServer from "@effect/platform-node/NodeSocketServer";
-import { Console, Duration, Effect, Layer, Schema, Stdio, Stream } from "effect";
+import { Console, Duration, Effect, Layer, Match, Schema, Stdio, Stream } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { devtoolsCollector } from "./devtools-collector.ts";
 import { memoryCollector } from "./memory-sample.ts";
@@ -92,17 +92,19 @@ const summarize = Command.make(
       files,
       Effect.fnUntraced(function* (file) {
         yield* Console.log(`== ${file}`);
-        switch (inputKind(file)) {
-          case "cpu":
-            yield* Console.log(summarizeCpuProfile(yield* readCpuProfile(file), root, top));
-            break;
-          case "memory":
-            yield* Console.log(summarizeMemory(yield* readMemorySamples(file), top));
-            break;
-          case "spans":
-            yield* Console.log(summarizeSpans(yield* readSpans(file), top));
-            break;
-        }
+        const summary = yield* Match.value(inputKind(file)).pipe(
+          Match.when("cpu", () =>
+            Effect.map(readCpuProfile(file), (profile) => summarizeCpuProfile(profile, root, top)),
+          ),
+          Match.when("memory", () =>
+            Effect.map(readMemorySamples(file), (samples) => summarizeMemory(samples, top)),
+          ),
+          Match.when("spans", () =>
+            Effect.map(readSpans(file), (spans) => summarizeSpans(spans, top)),
+          ),
+          Match.exhaustive,
+        );
+        yield* Console.log(summary);
         yield* Console.log("");
       }),
       { discard: true, concurrency: 1 },

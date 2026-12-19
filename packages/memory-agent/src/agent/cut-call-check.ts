@@ -10,7 +10,6 @@ import { readTextFileEffect, sha256 } from "../files/text.ts";
 import { type CutCall, CutCallCheck } from "../loop/store.ts";
 import { mentionsHidden } from "../secrets/restore.ts";
 import { type BackgroundTasks, type CallTask, firstResultPage } from "../tools/background.ts";
-import { delegateToolName } from "../tools/delegate.ts";
 import {
   DeleteOutsideFileInput,
   deleteOutsideFileSpec,
@@ -208,7 +207,7 @@ const checker = (options: {
           Effect.map(background.callTask(call), (found) => byTask(found, missing));
         return Match.value(call.name).pipe(
           Match.when(runCommandSpec.name, () => task(CutCallCheck.NotStarted())),
-          Match.when(delegateToolName, () => task(CutCallCheck.NotStarted())),
+          Match.when("delegate_to_agent", () => task(CutCallCheck.NotStarted())),
           Match.when("run_skill", () => task(CutCallCheck.NotChecked())),
           Match.orElse(() => Effect.succeed(CutCallCheck.NotChecked())),
         );
@@ -218,7 +217,8 @@ const checker = (options: {
   return (call: CutCall) =>
     Match.value(call.name).pipe(
       Match.when(
-        (name) => name === runCommandSpec.name || name === delegateToolName || name === "run_skill",
+        (name) =>
+          name === runCommandSpec.name || name === "delegate_to_agent" || name === "run_skill",
         () => checkCommand(call),
       ),
       Match.orElse(() => checkFile(call)),

@@ -101,7 +101,7 @@ export const parseInterpretation = (answer: string) =>
 const make = Effect.gen(function* () {
   const active = yield* ActiveProvider;
   const crypto = yield* SecureRandom.SecureRandom;
-  const unavailable = (cause: unknown) =>
+  const unavailable = <C>(cause: C) =>
     InterpretationUnavailable.make({ reason: "model_unavailable", cause });
 
   /**

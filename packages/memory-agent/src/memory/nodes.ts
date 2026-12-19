@@ -27,20 +27,8 @@ import {
 import { createSupersededReads } from "./superseded-reads.ts";
 import { firstMessageTitle } from "../sessions/title.ts";
 import { EdgeKind, EdgeOrigin, edgeWeights, type Edge, type NodeLink } from "./edges.ts";
-
-export const NodeKind = Schema.Literals([
-  "user",
-  "assistant",
-  "tool_call",
-  "tool_result",
-  "file_observation",
-  "topic",
-  /** An entry of an agent session's progress note; it cites its evidence and may supersede an earlier one. */
-  "note",
-  /** A version of a session's Plan: where a card session's instructions come from. */
-  "plan",
-]);
-export type NodeKind = typeof NodeKind.Type;
+import { NodeKind } from "./contracts.ts";
+export { NodeKind };
 
 /** Facts about a node that are not its text. Every field is optional because kinds use different ones. */
 export const NodeDetail = Schema.Struct({

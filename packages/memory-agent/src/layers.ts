@@ -71,7 +71,9 @@ import { ProjectSkills } from "./skills/project-skills.ts";
 import { SkillReviews } from "./skills/skill-review.ts";
 import { CutCallChecks } from "./agent/cut-call-check.ts";
 import { Subagents } from "./subagents/subagents.ts";
+import type { SqlClient } from "effect/sql";
 import { Embedder } from "./memory/embedding/embedder.ts";
+import type { VectorIndex, VectorIndexError } from "./memory/embedding/vector-index.ts";
 import { ModelDownloads } from "./memory/embedding/downloads.ts";
 import { Reranker } from "./memory/rerank/reranker.ts";
 import { Indexer } from "./memory/embedding/indexer.ts";
@@ -120,11 +122,9 @@ import { OrchestratorNotifications } from "./sessions/orchestrator-notifications
 import { Sessions } from "./sessions/sessions.ts";
 import { SessionForks } from "./sessions/fork.ts";
 import { ApprovedTools } from "./tools/approved.ts";
-import { CodeSkills } from "./skills/code-skills.ts";
 import { BackgroundTasks } from "./tools/background.ts";
 import { CodeTools } from "./tools/code.ts";
 import { FileTools } from "./tools/files.ts";
-import { DelegateTools } from "./tools/delegate.ts";
 import { KagiTools } from "./tools/kagi.ts";
 import { WebTools } from "./tools/web-fetch.ts";
 import { SkillTools } from "./tools/skills.ts";
@@ -147,8 +147,16 @@ import { ExecutionAdmission } from "./runtime/execution-admission.ts";
 
 export interface MemoryAgentLayerOptions {
   readonly openDatabase?: Parameters<typeof Database.layer>[1];
+  /** Defaults to the OS keychain; tests keep OAuth credentials in memory. */
+  readonly oauthKeychain?: Layer.Layer<OAuthKeychain>;
   /** Isolated evaluation transport; production uses its endpoint-bound keyring. */
-  readonly compatibleSettings?: Layer.Layer<OpenAICompatibleSettings, never, GlobalConfig>;
+  readonly compatibleSettings?: typeof OpenAICompatibleSettings.layer;
+  /** Defaults to the native worker/turbovec index; tests can use an in-memory index. */
+  readonly vectorIndex?: Layer.Layer<
+    VectorIndex,
+    VectorIndexError,
+    SqlClient.SqlClient | Embedder | StorageRoot
+  >;
   /** Defaults to the local embedding model; tests pass a deterministic one. */
   readonly embedder?: Layer.Layer<Embedder, never, StorageRoot | GlobalConfig>;
   /** Defaults to the local reranker where the local embedder runs on the GPU. */
@@ -230,7 +238,7 @@ function memoryAgentLayerBody(storageRoot: string, options: MemoryAgentLayerOpti
     Layer.provide(Layer.merge(ReportDelivery.layer(), SecretRedactor.layer)),
   );
   const foundation = OAuthProfiles.layer.pipe(
-    Layer.provideMerge(OAuthKeychain.keychain),
+    Layer.provideMerge(options.oauthKeychain ?? OAuthKeychain.keychain),
     Layer.provideMerge(defectReports),
     Layer.provideMerge(
       GlobalConfig.layer.pipe(
@@ -362,7 +370,7 @@ function memoryAgentLayerBody(storageRoot: string, options: MemoryAgentLayerOpti
     Recorder.layer,
     DrawingPreviews.layer,
     Graph.layer,
-    nativeVectorIndexLayer,
+    options.vectorIndex ?? nativeVectorIndexLayer,
     ChatState.layer,
     RunStore.layer,
     // Above the stores: the webhook URL is read from the keychain right before each send.
@@ -460,14 +468,12 @@ function memoryAgentLayerBody(storageRoot: string, options: MemoryAgentLayerOpti
       Layer.mergeAll(
         MemoryTools.layer,
         // The outside tools run a path in the project as the file tools do.
-        Layer.mergeAll(
-          OutsideTools.layer,
-          ApprovedTools.layer.pipe(Layer.provide(CodeSkills.layer)),
-        ).pipe(Layer.provideMerge(FileTools.layer)),
+        Layer.mergeAll(OutsideTools.layer, ApprovedTools.layer).pipe(
+          Layer.provideMerge(FileTools.layer),
+        ),
         KagiTools.layer,
         WebTools.layer,
         SkillTools.layer,
-        DelegateTools.layer,
         Subagents.layer,
         PermissionApproval.layer,
         WorkCheckpoints.layer,

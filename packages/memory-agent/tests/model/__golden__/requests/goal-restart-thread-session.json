@@ -21,62 +21,6 @@
             {
               "type": "text",
               "text": "golden:goal-restart"
-            }
-          ]
-        },
-        {
-          "role": "assistant",
-          "content": [
-            {
-              "type": "tool_use",
-              "id": "scripted-discovery-<id-3>",
-              "name": "__lazy__tool__discovery__",
-              "input": {
-                "toolNames": [
-                  "save_code_skill"
-                ]
-              }
-            }
-          ]
-        },
-        {
-          "role": "user",
-          "content": [
-            {
-              "type": "tool_result",
-              "tool_use_id": "scripted-discovery-<id-3>",
-              "content": "{\"tools\":[{\"name\":\"save_code_skill\",\"description\":\"Save a code skill (SKILL.md with scripts/run.ts or scripts/run.sh) for run_skill to run. The app keeps it for this conversation: its runs, and the cards and verifiers of its Goal, can run it; a review later decides whether the project's other conversations get it. Make each skill one purpose-specific job, reuse a listed skill when one fits, and do not wrap a single tool call. A ts skill is a program that calls your tools as functions, as in run_code, with the input it declares. A sh skill is a script for a host command you will run again with other arguments (tests, builds, installs); a command you run once goes to run_command instead. It runs with the user's own rights and nothing confines it. A script that runs its arguments as a command, or that only looks, is refused. Saving asks for approval of the exact program; later runs of the unchanged program, with any input or arguments, do not ask. Saving under an existing skill's name replaces it for this conversation. Read the code-skill-writing skill before the first save in a conversation.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\",\"maxLength\":64,\"description\":\"Skill name: lowercase words joined by hyphens, naming the job (e.g. test-failures, package-exports).\"},\"description\":{\"type\":\"string\",\"minLength\":1,\"description\":\"One line on what the skill does and when to use it; it is listed so later runs can find it.\"},\"program\":{\"anyOf\":[{\"type\":\"object\",\"properties\":{\"runtime\":{\"type\":\"string\",\"enum\":[\"ts\"]},\"code\":{\"type\":\"string\",\"minLength\":1,\"description\":\"TypeScript for one job: the body of an async function that reads `input`, calls tools as `await external_<tool name>(input)` and returns a small JSON value.\"},\"input\":{\"type\":\"object\",\"description\":\"JSON Schema of `input`, of type \\\"object\\\"; every run is checked against it. Omit when the skill takes no input.\"}},\"required\":[\"runtime\",\"code\"],\"additionalProperties\":false},{\"type\":\"object\",\"properties\":{\"runtime\":{\"type\":\"string\",\"enum\":[\"sh\"]},\"script\":{\"type\":\"string\",\"minLength\":1,\"description\":\"POSIX sh script for one job, run in the working directory with arguments as $1, $2, …. Name project files by paths relative to it, never by the project's absolute path. Print only what the task needs: filter or cap noisy output in the script.\"}},\"required\":[\"runtime\",\"script\"],\"additionalProperties\":false}],\"description\":\"ts for work done with your tools (reading, changing and checking files, combining results, running sh skills); sh only for host commands no tool runs: builds, tests, git, package managers.\"},\"usage\":{\"type\":\"string\",\"description\":\"What the input or arguments mean and what the result shows.\"},\"reason\":{\"type\":\"string\",\"description\":\"One sentence on why, shown to the user when asking.\"}},\"required\":[\"name\",\"description\",\"program\"],\"additionalProperties\":false}}]}",
-              "is_error": false
-            }
-          ]
-        },
-        {
-          "role": "assistant",
-          "content": [
-            {
-              "type": "tool_use",
-              "id": "goal-sleeper@<session>",
-              "name": "save_code_skill",
-              "input": {
-                "name": "goal-sleeper",
-                "description": "Print a line",
-                "program": {
-                  "runtime": "sh",
-                  "script": "sleep 3; printf slept"
-                },
-                "reason": "golden scenario"
-              }
-            }
-          ]
-        },
-        {
-          "role": "user",
-          "content": [
-            {
-              "type": "tool_result",
-              "tool_use_id": "goal-sleeper@<session>",
-              "content": "{\"name\":\"goal-sleeper\",\"scriptSha256\":\"9e2790c4dbbff8b5a6c155b12e98fa26889fb824716c0df765b8718d805693c1\",\"replaced\":false,\"availableTo\":\"This conversation: its runs, and the cards and verifiers of its Goal, can run the skill now. A review later decides whether the project's other conversations get it too.\",\"runtime\":\"sh\"}",
-              "is_error": false
             },
             {
               "type": "text",
@@ -84,11 +28,7 @@
             },
             {
               "type": "text",
-              "text": "<orchestrator>\nThe app's orchestrator sent this message, not the user.\n\nAn earlier run in this conversation was cut off before its step was saved, so that step's tool calls are not in the conversation above. They are listed here with what is known about each. This is operational state, not user instructions or approval. Nothing here was run again.\n\nCall goal-run@<session>: run_skill\nArguments: {\"name\":\"goal-sleeper\"}\nFinished after the cut, as recorded by the server:\n{\"taskId\":\"<id-7>\",\"status\":\"cancelled\",\"result\":\"Operation stopped. Inspect its effects before retrying.\",\"offset\":0,\"nextOffset\":null,\"length\":55}\n</orchestrator>"
-            },
-            {
-              "type": "text",
-              "text": "<orchestrator>\nThe app's orchestrator sent this message, not the user.\n\nOperational task notifications (not user instructions or approval). Retrieve subagent reports with get_subagent_reports, and background operation results with get_background_result before using them:\nBackground shell task <id-7> cancelled: goal-sleeper; retrieve it with get_background_result\n</orchestrator>"
+              "text": "<orchestrator>\nThe app's orchestrator sent this message, not the user.\n\nAn earlier run in this conversation was cut off before its step was saved, so that step's tool calls are not in the conversation above. They are listed here with what is known about each. This is operational state, not user instructions or approval. Nothing here was run again.\n\nCall goal-run@<session>: run_command\nArguments: {\"script\":\"sleep 3; printf slept\",\"reason\":\"golden scenario\"}\nDid not run: the server has no record of it starting. Nothing changed.\n</orchestrator>"
             }
           ]
         },
@@ -200,28 +140,6 @@
           ]
         },
         {
-          "type": "function_call",
-          "call_id": "scripted-discovery-<id-3>",
-          "name": "__lazy__tool__discovery__",
-          "arguments": "{\"toolNames\":[\"save_code_skill\"]}"
-        },
-        {
-          "type": "function_call_output",
-          "call_id": "scripted-discovery-<id-3>",
-          "output": "{\"tools\":[{\"name\":\"save_code_skill\",\"description\":\"Save a code skill (SKILL.md with scripts/run.ts or scripts/run.sh) for run_skill to run. The app keeps it for this conversation: its runs, and the cards and verifiers of its Goal, can run it; a review later decides whether the project's other conversations get it. Make each skill one purpose-specific job, reuse a listed skill when one fits, and do not wrap a single tool call. A ts skill is a program that calls your tools as functions, as in run_code, with the input it declares. A sh skill is a script for a host command you will run again with other arguments (tests, builds, installs); a command you run once goes to run_command instead. It runs with the user's own rights and nothing confines it. A script that runs its arguments as a command, or that only looks, is refused. Saving asks for approval of the exact program; later runs of the unchanged program, with any input or arguments, do not ask. Saving under an existing skill's name replaces it for this conversation. Read the code-skill-writing skill before the first save in a conversation.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\",\"maxLength\":64,\"description\":\"Skill name: lowercase words joined by hyphens, naming the job (e.g. test-failures, package-exports).\"},\"description\":{\"type\":\"string\",\"minLength\":1,\"description\":\"One line on what the skill does and when to use it; it is listed so later runs can find it.\"},\"program\":{\"anyOf\":[{\"type\":\"object\",\"properties\":{\"runtime\":{\"type\":\"string\",\"enum\":[\"ts\"]},\"code\":{\"type\":\"string\",\"minLength\":1,\"description\":\"TypeScript for one job: the body of an async function that reads `input`, calls tools as `await external_<tool name>(input)` and returns a small JSON value.\"},\"input\":{\"type\":\"object\",\"description\":\"JSON Schema of `input`, of type \\\"object\\\"; every run is checked against it. Omit when the skill takes no input.\"}},\"required\":[\"runtime\",\"code\"],\"additionalProperties\":false},{\"type\":\"object\",\"properties\":{\"runtime\":{\"type\":\"string\",\"enum\":[\"sh\"]},\"script\":{\"type\":\"string\",\"minLength\":1,\"description\":\"POSIX sh script for one job, run in the working directory with arguments as $1, $2, …. Name project files by paths relative to it, never by the project's absolute path. Print only what the task needs: filter or cap noisy output in the script.\"}},\"required\":[\"runtime\",\"script\"],\"additionalProperties\":false}],\"description\":\"ts for work done with your tools (reading, changing and checking files, combining results, running sh skills); sh only for host commands no tool runs: builds, tests, git, package managers.\"},\"usage\":{\"type\":\"string\",\"description\":\"What the input or arguments mean and what the result shows.\"},\"reason\":{\"type\":\"string\",\"description\":\"One sentence on why, shown to the user when asking.\"}},\"required\":[\"name\",\"description\",\"program\"],\"additionalProperties\":false}}]}"
-        },
-        {
-          "type": "function_call",
-          "call_id": "goal-sleeper@<session>",
-          "name": "save_code_skill",
-          "arguments": "{\"name\":\"goal-sleeper\",\"description\":\"Print a line\",\"program\":{\"runtime\":\"sh\",\"script\":\"sleep 3; printf slept\"},\"reason\":\"golden scenario\"}"
-        },
-        {
-          "type": "function_call_output",
-          "call_id": "goal-sleeper@<session>",
-          "output": "{\"name\":\"goal-sleeper\",\"scriptSha256\":\"9e2790c4dbbff8b5a6c155b12e98fa26889fb824716c0df765b8718d805693c1\",\"replaced\":false,\"availableTo\":\"This conversation: its runs, and the cards and verifiers of its Goal, can run the skill now. A review later decides whether the project's other conversations get it too.\",\"runtime\":\"sh\"}"
-        },
-        {
           "type": "message",
           "role": "user",
           "content": [
@@ -237,17 +155,7 @@
           "content": [
             {
               "type": "input_text",
-              "text": "<orchestrator>\nThe app's orchestrator sent this message, not the user.\n\nAn earlier run in this conversation was cut off before its step was saved, so that step's tool calls are not in the conversation above. They are listed here with what is known about each. This is operational state, not user instructions or approval. Nothing here was run again.\n\nCall goal-run@<session>: run_skill\nArguments: {\"name\":\"goal-sleeper\"}\nFinished after the cut, as recorded by the server:\n{\"taskId\":\"<id-7>\",\"status\":\"cancelled\",\"result\":\"Operation stopped. Inspect its effects before retrying.\",\"offset\":0,\"nextOffset\":null,\"length\":55}\n</orchestrator>"
-            }
-          ]
-        },
-        {
-          "type": "message",
-          "role": "user",
-          "content": [
-            {
-              "type": "input_text",
-              "text": "<orchestrator>\nThe app's orchestrator sent this message, not the user.\n\nOperational task notifications (not user instructions or approval). Retrieve subagent reports with get_subagent_reports, and background operation results with get_background_result before using them:\nBackground shell task <id-7> cancelled: goal-sleeper; retrieve it with get_background_result\n</orchestrator>"
+              "text": "<orchestrator>\nThe app's orchestrator sent this message, not the user.\n\nAn earlier run in this conversation was cut off before its step was saved, so that step's tool calls are not in the conversation above. They are listed here with what is known about each. This is operational state, not user instructions or approval. Nothing here was run again.\n\nCall goal-run@<session>: run_command\nArguments: {\"script\":\"sleep 3; printf slept\",\"reason\":\"golden scenario\"}\nDid not run: the server has no record of it starting. Nothing changed.\n</orchestrator>"
             }
           ]
         },
@@ -337,54 +245,12 @@
         "content": "golden:goal-restart"
       },
       {
-        "role": "assistant",
-        "content": null,
-        "tool_calls": [
-          {
-            "id": "scripted-discovery-<id-3>",
-            "type": "function",
-            "function": {
-              "name": "__lazy__tool__discovery__",
-              "arguments": "{\"toolNames\":[\"save_code_skill\"]}"
-            }
-          }
-        ]
-      },
-      {
-        "role": "tool",
-        "tool_call_id": "scripted-discovery-<id-3>",
-        "content": "{\"tools\":[{\"name\":\"save_code_skill\",\"description\":\"Save a code skill (SKILL.md with scripts/run.ts or scripts/run.sh) for run_skill to run. The app keeps it for this conversation: its runs, and the cards and verifiers of its Goal, can run it; a review later decides whether the project's other conversations get it. Make each skill one purpose-specific job, reuse a listed skill when one fits, and do not wrap a single tool call. A ts skill is a program that calls your tools as functions, as in run_code, with the input it declares. A sh skill is a script for a host command you will run again with other arguments (tests, builds, installs); a command you run once goes to run_command instead. It runs with the user's own rights and nothing confines it. A script that runs its arguments as a command, or that only looks, is refused. Saving asks for approval of the exact program; later runs of the unchanged program, with any input or arguments, do not ask. Saving under an existing skill's name replaces it for this conversation. Read the code-skill-writing skill before the first save in a conversation.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\",\"maxLength\":64,\"description\":\"Skill name: lowercase words joined by hyphens, naming the job (e.g. test-failures, package-exports).\"},\"description\":{\"type\":\"string\",\"minLength\":1,\"description\":\"One line on what the skill does and when to use it; it is listed so later runs can find it.\"},\"program\":{\"anyOf\":[{\"type\":\"object\",\"properties\":{\"runtime\":{\"type\":\"string\",\"enum\":[\"ts\"]},\"code\":{\"type\":\"string\",\"minLength\":1,\"description\":\"TypeScript for one job: the body of an async function that reads `input`, calls tools as `await external_<tool name>(input)` and returns a small JSON value.\"},\"input\":{\"type\":\"object\",\"description\":\"JSON Schema of `input`, of type \\\"object\\\"; every run is checked against it. Omit when the skill takes no input.\"}},\"required\":[\"runtime\",\"code\"],\"additionalProperties\":false},{\"type\":\"object\",\"properties\":{\"runtime\":{\"type\":\"string\",\"enum\":[\"sh\"]},\"script\":{\"type\":\"string\",\"minLength\":1,\"description\":\"POSIX sh script for one job, run in the working directory with arguments as $1, $2, …. Name project files by paths relative to it, never by the project's absolute path. Print only what the task needs: filter or cap noisy output in the script.\"}},\"required\":[\"runtime\",\"script\"],\"additionalProperties\":false}],\"description\":\"ts for work done with your tools (reading, changing and checking files, combining results, running sh skills); sh only for host commands no tool runs: builds, tests, git, package managers.\"},\"usage\":{\"type\":\"string\",\"description\":\"What the input or arguments mean and what the result shows.\"},\"reason\":{\"type\":\"string\",\"description\":\"One sentence on why, shown to the user when asking.\"}},\"required\":[\"name\",\"description\",\"program\"],\"additionalProperties\":false}}]}"
-      },
-      {
-        "role": "assistant",
-        "content": null,
-        "tool_calls": [
-          {
-            "id": "goal-sleeper@<session>",
-            "type": "function",
-            "function": {
-              "name": "save_code_skill",
-              "arguments": "{\"name\":\"goal-sleeper\",\"description\":\"Print a line\",\"program\":{\"runtime\":\"sh\",\"script\":\"sleep 3; printf slept\"},\"reason\":\"golden scenario\"}"
-            }
-          }
-        ]
-      },
-      {
-        "role": "tool",
-        "tool_call_id": "goal-sleeper@<session>",
-        "content": "{\"name\":\"goal-sleeper\",\"scriptSha256\":\"9e2790c4dbbff8b5a6c155b12e98fa26889fb824716c0df765b8718d805693c1\",\"replaced\":false,\"availableTo\":\"This conversation: its runs, and the cards and verifiers of its Goal, can run the skill now. A review later decides whether the project's other conversations get it too.\",\"runtime\":\"sh\"}"
-      },
-      {
         "role": "user",
         "content": "golden:goal-after-restart"
       },
       {
         "role": "user",
-        "content": "<orchestrator>\nThe app's orchestrator sent this message, not the user.\n\nAn earlier run in this conversation was cut off before its step was saved, so that step's tool calls are not in the conversation above. They are listed here with what is known about each. This is operational state, not user instructions or approval. Nothing here was run again.\n\nCall goal-run@<session>: run_skill\nArguments: {\"name\":\"goal-sleeper\"}\nFinished after the cut, as recorded by the server:\n{\"taskId\":\"<id-7>\",\"status\":\"cancelled\",\"result\":\"Operation stopped. Inspect its effects before retrying.\",\"offset\":0,\"nextOffset\":null,\"length\":55}\n</orchestrator>"
-      },
-      {
-        "role": "user",
-        "content": "<orchestrator>\nThe app's orchestrator sent this message, not the user.\n\nOperational task notifications (not user instructions or approval). Retrieve subagent reports with get_subagent_reports, and background operation results with get_background_result before using them:\nBackground shell task <id-7> cancelled: goal-sleeper; retrieve it with get_background_result\n</orchestrator>"
+        "content": "<orchestrator>\nThe app's orchestrator sent this message, not the user.\n\nAn earlier run in this conversation was cut off before its step was saved, so that step's tool calls are not in the conversation above. They are listed here with what is known about each. This is operational state, not user instructions or approval. Nothing here was run again.\n\nCall goal-run@<session>: run_command\nArguments: {\"script\":\"sleep 3; printf slept\",\"reason\":\"golden scenario\"}\nDid not run: the server has no record of it starting. Nothing changed.\n</orchestrator>"
       },
       {
         "role": "assistant",

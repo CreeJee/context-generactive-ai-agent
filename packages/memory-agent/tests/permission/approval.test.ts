@@ -30,7 +30,7 @@ const kinds = (nodes: Nodes["Service"], sessionId: string) =>
 testAgent({ testProvider: { responder: sessionScopedResponder } })(
   "approval-required tools",
   (it) => {
-    it.effect("saving a code skill waits for approval, then resumes the durable app run", () =>
+    it.effect("running a command waits for approval, then resumes the durable app run", () =>
       Effect.gen(function* () {
         const { provider } = yield* TestEnv;
         const invocations = provider!.invocations;
@@ -41,11 +41,9 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })(
           reason: "tool_call",
           metadata: {
             kind: "approval",
-            toolName: "save_code_skill",
+            toolName: "run_command",
             input: {
-              name: "approved-output",
-              description: "Print the approved output",
-              program: { runtime: "sh", script: "printf approved-output $1" },
+              script: "printf approved-output $1",
               reason: "check the shell",
             },
           },
@@ -65,9 +63,9 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })(
         ]);
         const [, , call, result] = yield* nodes.session(sessionId);
         expect(result.runId).toBe(call.runId);
-        expect(result.detail).toMatchObject({ toolName: "save_code_skill", ok: true });
+        expect(result.detail).toMatchObject({ toolName: "run_command", ok: true });
 
-        // The model asks for save_code_skill; the run that resumes it sends the approved tool result
+        // The model asks for run_command; the run that resumes it sends the approved tool result
         // in a new model invocation.
         expect(invocations.length - before).toBe(2);
         expect(invocations.at(-1)?.history.at(-1)?.role).toBe("tool");
@@ -83,7 +81,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })(
         const result = (yield* (yield* Nodes).session(sessionId)).find(
           (node) => node.kind === "tool_result",
         );
-        expect(result?.detail).toMatchObject({ toolName: "save_code_skill", ok: false });
+        expect(result?.detail).toMatchObject({ toolName: "run_command", ok: false });
       }),
     );
 
@@ -94,15 +92,14 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })(
           const { sessionId } = yield* pendingApproval();
           // The page reloads; nothing of the first one survives.
           const reloaded = yield* openPage(sessionId);
-          // The turn that asked for save_code_skill, and the one that called it.
+          // The turn that called run_command (eager, so no discovery turn precedes it).
           expect(reloaded.view().messages.map((message) => message.role)).toEqual([
             "user",
-            "assistant",
             "assistant",
           ]);
           expect(reloaded.pending()[0]).toMatchObject({
             reason: "tool_call",
-            metadata: { toolName: "save_code_skill" },
+            metadata: { toolName: "run_command" },
           });
           yield* reloaded.resolve(() => true);
           expect(reloaded.answer()).toContain("approved-output");

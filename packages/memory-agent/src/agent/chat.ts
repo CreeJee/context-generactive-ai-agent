@@ -1146,20 +1146,14 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
   /** What the queue does once a run's stream ended, by how the run ended. */
   const settleQueueAfter = Effect.fnUntraced(function* (sessionId: string, runId: string) {
     const run = Option.getOrUndefined(yield* sessionRun(sessionId, runId));
-    switch (run?.status) {
-      case "completed":
-        yield* settleNewGoal(sessionId, runId);
-        return;
-      case "failed":
-      case "aborted":
-      case undefined:
-        yield* settleNewGoal(sessionId, runId);
-        yield* queue.holdWaiting(sessionId);
-        return;
-      case "interrupted":
-      case "running":
-        return;
-    }
+    yield* Match.value(run?.status).pipe(
+      Match.when("completed", () => settleNewGoal(sessionId, runId)),
+      Match.whenOr("failed", "aborted", undefined, () =>
+        settleNewGoal(sessionId, runId).pipe(Effect.andThen(queue.holdWaiting(sessionId))),
+      ),
+      Match.whenOr("interrupted", "running", () => Effect.void),
+      Match.exhaustive,
+    );
   });
 
   /**

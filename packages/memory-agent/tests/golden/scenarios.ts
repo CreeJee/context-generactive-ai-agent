@@ -230,18 +230,18 @@ export const goalRestartScenario = ({
     (chat) =>
       Effect.gen(function* () {
         yield* chat.goal;
-        // run_skill runs a sh skill as a background shell; restart once that shell is running.
+        // Restart once the long-running command call has started.
         yield* chat.restartDuring(
           "golden:goal-restart",
           Effect.map(
             sqlGet(
-              `SELECT count(*) AS shells FROM background_tasks
-               WHERE session_id = ? AND tool_call_id LIKE 'goal-run@%' AND status = 'running'`,
+              `SELECT count(*) AS shells FROM run_tool_calls
+               WHERE thread_id = ? AND tool_call_id LIKE 'goal-run@%' AND ended_at IS NULL`,
               chat.sessionId,
             ),
             (row) => Number(row?.["shells"] ?? 0) > 0,
           ),
-          "the background shell to run",
+          "the shell command to run",
         );
         yield* next(chat);
       }),

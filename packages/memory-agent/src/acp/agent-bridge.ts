@@ -445,20 +445,17 @@ const isRefusal = Schema.is(Refusal);
 const isCoded = Schema.is(Schema.Struct({ error: Schema.String }));
 
 /** A failed chat API call as the app's error: its refusal code, or an app that was not reached. */
-const appFailure = Match.type<unknown>().pipe(
-  Match.when(isRefusal, (refusal) =>
-    requestFailure({
-      status: refusalStatus(refusal),
-      code: refusal.error,
-      reason: "RequestRejected",
-    }),
-  ),
-  // A cross-site refusal, or a run log the app could not read.
-  Match.when(isCoded, ({ error }) =>
-    requestFailure({ status: 0, code: error, reason: "RequestRejected" }),
-  ),
-  Match.orElse(() => requestFailure({ status: 0, code: "unreachable", reason: "TransportFailed" })),
-);
+const appFailure = <E>(error: E) =>
+  isRefusal(error)
+    ? requestFailure({
+        status: refusalStatus(error),
+        code: error.error,
+        reason: "RequestRejected",
+      })
+    : // A cross-site refusal, or a run log the app could not read.
+      isCoded(error)
+      ? requestFailure({ status: 0, code: error.error, reason: "RequestRejected" })
+      : requestFailure({ status: 0, code: "unreachable", reason: "TransportFailed" });
 
 /** The approvals a run's last event says it waits for. */
 const waitingFor = (event: AgUiEvent): Result.Result<PendingInterrupts, AgUiEvent> =>
@@ -553,23 +550,22 @@ const decodeTextResource = Schema.decodeUnknownOption(
 /** Editor prompt blocks as one user message. Resources are inlined with their URI. */
 function promptText(blocks: readonly ContentBlock[]) {
   return blocks
-    .map((block) => {
-      switch (block.type) {
-        case "text":
-          return block.text;
-        case "resource_link":
-          return `[${block.name}](${block.uri})`;
-        case "resource":
-          return Option.match(decodeTextResource(block.resource), {
-            onNone: () => `[resource ${block.resource.uri}]`,
-            onSome: (resource) =>
-              `\n<resource uri="${resource.uri}">\n${resource.text}\n</resource>\n`,
-          });
-        case "image":
-        case "audio":
-          return "";
-      }
-    })
+    .map((block) =>
+      Match.value(block).pipe(
+        Match.discriminatorsExhaustive("type")({
+          text: (part) => part.text,
+          resource_link: (part) => `[${part.name}](${part.uri})`,
+          resource: (part) =>
+            Option.match(decodeTextResource(part.resource), {
+              onNone: () => `[resource ${part.resource.uri}]`,
+              onSome: (resource) =>
+                `\n<resource uri="${resource.uri}">\n${resource.text}\n</resource>\n`,
+            }),
+          image: () => "",
+          audio: () => "",
+        }),
+      ),
+    )
     .join("");
 }
 

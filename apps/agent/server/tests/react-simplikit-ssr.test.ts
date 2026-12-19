@@ -27,11 +27,17 @@ for (const mode of ["import", "require"])
         for (const key of ["localStorage", "sessionStorage"])
           Object.defineProperty(globalThis, key, {
             configurable: true,
-            get() { reads++; throw new Error("Browser storage accessed during SSR"); }
+            get() {
+              reads++;
+              console.error("Browser storage accessed during SSR");
+              process.exitCode = 1;
+            }
           });
         const hooks = ${mode === "import" ? 'await import("react-simplikit")' : 'createRequire(import.meta.url)("react-simplikit")'};
-        if (typeof hooks.useLoading !== "function" || reads !== 0)
-          throw new Error("SSR storage reads: " + reads);
+        if (typeof hooks.useLoading !== "function" || reads !== 0) {
+          console.error("SSR storage reads: " + reads);
+          process.exitCode = 1;
+        }
       `,
               ],
               { cwd, stderr: "inherit" },

@@ -1,4 +1,4 @@
-import { Cause, Effect, MutableHashMap, Option, Schema } from "effect";
+import { Cause, Effect, Match, MutableHashMap, Option, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import { expect } from "vite-plus/test";
 import { Sessions } from "../../src/sessions/sessions.ts";
@@ -30,7 +30,10 @@ interface Script {
   /** The Goal instance ID the model read from its prompt. */
   readonly seenId?: string;
   /** Owner state the model observed while the run was still in progress. */
-  readonly observed?: { readonly request: unknown; readonly identity: unknown };
+  readonly observed?: {
+    readonly request: Effect.Success<ReturnType<typeof requestStatus>>;
+    readonly identity: Effect.Success<ReturnType<typeof sqlGet>>;
+  };
 }
 
 /** The shared model answers each session from that session's own script. */
@@ -43,26 +46,30 @@ const requestStatus = (runId: string) =>
 
 /** The continuation after `start_new_goal`, by scenario. */
 const continuation = Effect.fnUntraced(function* (threadId: string, runId: string, script: Script) {
-  switch (script.scenario) {
-    case "goal":
-    case "completed":
-      MutableHashMap.set(scripts, threadId, {
-        ...script,
-        observed: yield* Effect.all(
-          {
-            request: requestStatus(runId),
-            identity: sqlGet(
-              "SELECT goal_instance_id FROM workflow_goal_identities WHERE session_id = ?",
-              threadId,
-            ),
-          },
-          { concurrency: 1 },
-        ).pipe(Effect.provideService(SqlClient.SqlClient, script.sql), Effect.orDie),
-      });
-      return { text: "The request was accepted, not saved yet." };
-    case "failed-run":
-      return yield* new Cause.UnknownError(undefined, "provider continuation failed");
-  }
+  return yield* Match.value(script.scenario).pipe(
+    Match.whenOr("goal", "completed", () =>
+      Effect.gen(function* () {
+        MutableHashMap.set(scripts, threadId, {
+          ...script,
+          observed: yield* Effect.all(
+            {
+              request: requestStatus(runId),
+              identity: sqlGet(
+                "SELECT goal_instance_id FROM workflow_goal_identities WHERE session_id = ?",
+                threadId,
+              ),
+            },
+            { concurrency: 1 },
+          ).pipe(Effect.provideService(SqlClient.SqlClient, script.sql), Effect.orDie),
+        });
+        return { text: "The request was accepted, not saved yet." };
+      }),
+    ),
+    Match.when("failed-run", () =>
+      Effect.fail(new Cause.UnknownError(undefined, "provider continuation failed")),
+    ),
+    Match.exhaustive,
+  );
 });
 
 const responder: ScriptedResponder = (invocation) =>

@@ -677,8 +677,8 @@ testAgent()("WorkflowTools live refresh", (it) => {
         yield* executing(id);
         const events = yield* AppEvents;
         const beforeRevision = yield* events.revision;
-        const persistedAtPublish: unknown[] = [];
-        const published: unknown[] = [];
+        const persistedAtPublish: WorkflowState[] = [];
+        const published: Array<Effect.Success<ReturnType<typeof publishSession>>> = [];
         const publishSession = events.publishSession;
         const publish = vi.spyOn(events, "publishSession").mockImplementation((sessionId, topic) =>
           workflows.get(sessionId).pipe(

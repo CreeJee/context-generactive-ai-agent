@@ -181,7 +181,7 @@ const isFileIoFailure = Schema.is(TextFileIoFailed);
  * file or text that does not occur, came from a check, so nothing was changed. A defect may have
  * come from anywhere.
  */
-const isRefusal = (error: Error, cause: Cause.Cause<unknown>) =>
+const isRefusal = <E>(error: Error, cause: Cause.Cause<E>) =>
   !isFileIoFailure(error) && !Cause.hasDies(cause);
 
 /**
@@ -200,7 +200,7 @@ function guardedChangeBody<A, E, R>(path: string, program: Effect.Effect<A, E, R
 function caught<A, E, R>(
   path: string,
   program: Effect.Effect<A, E, R>,
-  changedNothing: (error: Error, cause: Cause.Cause<unknown>) => boolean,
+  changedNothing: (error: Error, cause: Cause.Cause<E>) => boolean,
 ) {
   return program.pipe(
     Effect.catchCause((cause): Effect.Effect<never, E | Cause.UnknownError> => {

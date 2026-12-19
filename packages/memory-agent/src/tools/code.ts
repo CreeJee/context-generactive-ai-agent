@@ -11,6 +11,7 @@ import {
   Predicate,
   Schema,
 } from "effect";
+import { isTruthy } from "../truthy.ts";
 import {
   CodeSandbox,
   ProgramCallFailed,
@@ -20,21 +21,12 @@ import {
 } from "../code/sandbox.ts";
 import { nothingWritten, writtenIn, type Written } from "../code/written-strings.ts";
 import { JsonValue } from "../json.ts";
-import type { WithToolScope } from "../files/paths.ts";
-import type { Project } from "../projects/projects.ts";
-import { defaultTimeoutSeconds, maxTimeoutSeconds } from "../shell/run.ts";
-import { CodeSkills, SavedProgram, type InputSchema } from "../skills/code-skills.ts";
-import { isTruthy } from "../truthy.ts";
-import { RunSkillInput, saveCodeSkillSpec } from "./definitions.ts";
 import type { builtinToolEffects } from "./effects.ts";
-import { guardedEffect, ToolFailed } from "./failure.ts";
-import { jsonSchemaIssues } from "./input-repair.ts";
-import { CallPlan, preparedCall, runTool, type RunTool } from "./run-tool.ts";
+import { ToolFailed } from "./failure.ts";
+import { CallPlan, runTool, type RunTool } from "./run-tool.ts";
 
-/** run_code's time: a program for the step at hand, unlike a skill's build or test run. */
+/** run_code's time: a program for the step at hand. */
 const runCodeSeconds = { initial: 60, most: 600 };
-/** A ts skill's time, as a sh skill's. */
-const skillSeconds = { initial: defaultTimeoutSeconds, most: maxTimeoutSeconds };
 const secondsOf = (asked: number | undefined, limits: { initial: number; most: number }) =>
   Duration.seconds(Num.clamp(asked ?? limits.initial, { minimum: 1, maximum: limits.most }));
 
@@ -70,13 +62,11 @@ const programCallable = {
   search_outside_file: true,
   write_outside_file: true,
   delete_outside_file: true,
-  save_code_skill: true,
   run_command: true,
   find_skill: true,
   read_skill: true,
   kagi_search: true,
   kagi_extract: true,
-  delegate_to_agent: false,
   get_background_result: false,
   cancel_background_task: false,
   run_subagent: false,
@@ -348,30 +338,6 @@ const programFunctions = (
   ]);
 };
 
-const decodeRunSkillEffect = Schema.decodeUnknownEffect(RunSkillInput);
-const decodeInput = Schema.decodeUnknownEffect(JsonValue);
-
-const inputRejected = (detail: string) =>
-  ToolFailed.make({ code: "invalid_input", tag: "SkillInputRejected", detail });
-
-/** The input a ts skill gets: what run_skill was given, checked against the schema it declares. */
-const skillInput = (
-  schema: Option.Option<InputSchema>,
-  input: NonNullable<(typeof RunSkillInput.Type)["input"]>,
-): Effect.Effect<JsonValue, ToolFailed> =>
-  decodeInput(input).pipe(
-    Effect.mapError(() => inputRejected("The input is not plain JSON.")),
-    Effect.flatMap((value) =>
-      Option.match(
-        Option.flatMap(schema, (declared) => jsonSchemaIssues({ schema: declared, value })),
-        {
-          onNone: () => Effect.succeed(value),
-          onSome: (issues) => Effect.fail(inputRejected(issues.join("; "))),
-        },
-      ),
-    ),
-  );
-
 const runCode = (names: readonly string[], reviewed: readonly string[]) =>
   ({ name: "run_code", description: describe(names, reviewed), parameters: RunCodeInput }) as const;
 
@@ -381,7 +347,6 @@ const programMayCall = (name: string) =>
 
 const make = Effect.gen(function* () {
   const sandbox = yield* CodeSandbox;
-  const codeSkills = yield* CodeSkills;
   const runProgram = (
     code: string,
     input: JsonValue,
@@ -393,10 +358,9 @@ const make = Effect.gen(function* () {
       .pipe(Effect.flatMap(resultOf), Effect.mapError(sandboxFailure));
   return {
     /**
-     * Programs over a run's tools: `run_code`, and `codeSkills` to give a run_skill the ts skills.
-     * A program may call each tool that does not steer the run. A tool that asks before it runs
-     * here is given only to a run_code program whose code names it, and that program passes the
-     * approval and review hooks before it runs; a ts skill gets none of those tools.
+     * Programs over a run's tools (`run_code`). A program may call each tool that does not steer
+     * the run. A tool that asks before it runs here is given only to a run_code program whose code
+     * names it, and that program passes the approval and review hooks before it runs.
      */
     forRunTools: (
       tools: ReadonlyArray<RunTool>,
@@ -418,13 +382,7 @@ const make = Effect.gen(function* () {
       const reviewed = ({ tool }: RunTool) =>
         isTruthy(tool.needsApproval) || HashSet.has(asking, tool.name);
       const free = callable.filter(Predicate.not(reviewed));
-      /**
-       * The reviewed tools a program may name. Saving a skill is an approval of its later runs, so
-       * it is asked on its own card and never from a program.
-       */
-      const offered = callable.filter(
-        (candidate) => reviewed(candidate) && candidate.tool.name !== saveCodeSkillSpec.name,
-      );
+      const offered = callable.filter(reviewed);
       /** Quick pre-filter so programs mentioning no offered reviewed tool skip parsing `oxc-parser`. */
       const mentionsOfferedTool = (code: string) =>
         offered.some(({ tool }) => code.includes(`external_${tool.name}`));
@@ -484,48 +442,6 @@ const make = Effect.gen(function* () {
               ),
             ),
         }),
-
-        /** `runSkill` that also runs `project`'s ts skills; any other tool comes back as it is. */
-        codeSkills: (
-          project: WithToolScope<Project>,
-          sessionId: string,
-          runSkill: RunTool,
-        ): RunTool =>
-          runSkill.tool.name === "run_skill"
-            ? {
-                ...runSkill,
-                prepare: (params) =>
-                  Effect.map(
-                    Effect.zip(runSkill.prepare(params), decodeRunSkillEffect(params)),
-                    ([sh, { name, input = {}, timeoutSeconds }]) =>
-                      preparedCall((call) =>
-                        guardedEffect(
-                          name,
-                          Effect.flatMap(codeSkills.runnable(project, sessionId, name), (saved) =>
-                            SavedProgram.$match(saved, {
-                              sh: () => sh(call),
-                              ts: ({ code, input: schema }) =>
-                                Effect.flatMap(skillInput(schema, input), (value) =>
-                                  runProgram(
-                                    code,
-                                    value,
-                                    secondsOf(timeoutSeconds, skillSeconds),
-                                    programFunctions(
-                                      call.toolCallId,
-                                      free,
-                                      [],
-                                      nothingWritten,
-                                      refuseCall,
-                                    ),
-                                  ),
-                                ),
-                            }),
-                          ),
-                        ),
-                      ),
-                  ),
-              }
-            : runSkill,
       };
     },
   };
@@ -535,8 +451,5 @@ const make = Effect.gen(function* () {
 export class CodeTools extends Context.Service<CodeTools, Effect.Success<typeof make>>()(
   "memory-agent/tools/code/CodeTools",
 ) {
-  static readonly layer = Layer.effect(CodeTools, make).pipe(
-    Layer.provide(CodeSandbox.layer),
-    Layer.provide(CodeSkills.layer),
-  );
+  static readonly layer = Layer.effect(CodeTools, make).pipe(Layer.provide(CodeSandbox.layer));
 }

@@ -52,7 +52,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("auto permiss
     Effect.gen(function* () {
       const { page, review, shellResult } = yield* shellRequest("printf reviewed-ok");
       expect(page.pending()).toHaveLength(0);
-      expect(page.answer()).toContain('"scriptSha256"');
+      expect(page.answer()).toContain("reviewed-ok");
       expect(yield* review).toMatchObject({
         decision: "allow",
         decidedBy: "classifier",
@@ -84,12 +84,12 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("auto permiss
       expect(page.pending()).toMatchObject([
         {
           reason: "permission_review",
-          metadata: { payload: { toolName: "save_code_skill", reason: "검토 결과: ask" } },
+          metadata: { payload: { toolName: "run_command", reason: "검토 결과: ask" } },
         },
       ]);
       expect(yield* shellResult()).toBeUndefined();
       yield* page.resolve(() => true);
-      expect(page.answer()).toContain('"scriptSha256"');
+      expect(page.answer()).toContain("ask-me-approved");
       expect(yield* review).toMatchObject({ decision: "approved", decidedBy: "user" });
       expect((yield* shellResult())?.detail).toMatchObject({
         ok: true,

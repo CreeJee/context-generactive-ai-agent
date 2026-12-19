@@ -77,7 +77,7 @@ export class McpLoginRequired extends Schema.TaggedError<
 const isLoginRequired = Schema.is(McpLoginRequired);
 
 /** Whether the error, or one it wraps, is `McpLoginRequired`, which the SDK passes on as it is. */
-export const needsLogin = (cause: unknown): boolean =>
+export const needsLogin = <C>(cause: C): boolean =>
   isLoginRequired(cause) || (Predicate.hasProperty(cause, "cause") && needsLogin(cause.cause));
 
 /** A login could not start. */
@@ -333,7 +333,7 @@ const challengeOf = (response: Response): Challenge => {
 };
 
 /** The SDK's error for a failed login, as settings word it; the detail is hidden by the owner. */
-const loginFailureOf = (cause: unknown): ShownFailure<McpLoginFailureCode> => {
+const loginFailureOf = <C>(cause: C): ShownFailure<McpLoginFailureCode> => {
   const error = cause instanceof Cause.UnknownError ? cause.cause : cause;
   return error instanceof OAuthError
     ? {

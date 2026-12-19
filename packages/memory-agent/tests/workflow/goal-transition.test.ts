@@ -269,27 +269,18 @@ testAgent()("explicit new Goal transition", (it) => {
       yield* c.closed ? closeGoal(session) : workflows.move(session, c.to);
       expect((yield* workflows.get(session)).phase).toBe(c.phase);
       const { invoking, settle } = yield* invokingRun(history);
-      switch (c.historicalRun) {
-        case "completed":
-          break;
-        case "running":
-        case "failed":
-          yield* setRun(historical, c.historicalRun);
-          break;
-        case "missing":
-          yield* sqlRun("DELETE FROM chat_runs WHERE run_id = ?", historical);
-          break;
-      }
-      const previous = (() => {
-        switch (c.previous) {
-          case "current":
-            return old;
-          case "stale":
-            return "stale";
-          case "none":
-            return null;
-        }
-      })();
+      yield* Match.value(c.historicalRun).pipe(
+        Match.when("completed", () => Effect.void),
+        Match.whenOr("running", "failed", (status) => setRun(historical, status)),
+        Match.when("missing", () => sqlRun("DELETE FROM chat_runs WHERE run_id = ?", historical)),
+        Match.exhaustive,
+      );
+      const previous = Match.value(c.previous).pipe(
+        Match.when("current", () => old),
+        Match.when("stale", () => "stale"),
+        Match.when("none", () => null),
+        Match.exhaustive,
+      );
       const request = workflows.requestNewGoal(session, invoking, transition(previous));
       const before = yield* rows("revisions", session);
       yield* Expected.$match(c.admission, {
@@ -474,16 +465,11 @@ testAgent()("deferred new Goal request", (it) => {
         const f = yield* withInvokingRun();
         expect(yield* f.request()).toMatchObject({ status: "accepted" });
         const before = yield* rows("revisions", f.session);
-        switch (status) {
-          case "missing":
-            yield* sqlRun("DELETE FROM chat_runs WHERE run_id = ?", f.invoking);
-            break;
-          case "failed":
-          case "aborted":
-          case "interrupted":
-            yield* setRun(f.invoking, status);
-            break;
-        }
+        yield* Match.value(status).pipe(
+          Match.when("missing", () => sqlRun("DELETE FROM chat_runs WHERE run_id = ?", f.invoking)),
+          Match.whenOr("failed", "aborted", "interrupted", (next) => setRun(f.invoking, next)),
+          Match.exhaustive,
+        );
         const result = yield* f.settle();
         expect(result).toEqual(
           status === "interrupted"

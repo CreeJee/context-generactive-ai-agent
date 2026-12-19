@@ -1,4 +1,4 @@
-import { Effect, FileSystem, Option, Path, Schedule } from "effect";
+import { Effect, FileSystem, Match, Option, Path, Schedule } from "effect";
 import { SqlClient } from "effect/sql";
 import { expect } from "vite-plus/test";
 import { Projects } from "../../src/projects/projects.ts";
@@ -302,24 +302,25 @@ testAgent({ testProvider: {} })("skills in a run", (it) => {
         const { project, skills } = yield* freshProject;
         const session = (yield* (yield* Sessions).create(project.id)).id;
         yield* selectTestModel();
-        switch (phase) {
-          case "chat":
-            break;
-          case "goal": {
-            const workflows = yield* Workflows;
-            yield* workflows.updateGoal(session, {
-              statement: "Greet the user using the available skill",
-              outcomes: [{ id: "O1", text: "Say hello in Korean" }],
-              constraints: [],
-              nonGoals: [],
-              assumptions: [],
-              openQuestions: [],
-              status: "active",
-            });
-            yield* workflows.move(session, "goal");
-            break;
-          }
-        }
+        yield* Match.value(phase).pipe(
+          Match.when("chat", () => Effect.void),
+          Match.when("goal", () =>
+            Effect.gen(function* () {
+              const workflows = yield* Workflows;
+              yield* workflows.updateGoal(session, {
+                statement: "Greet the user using the available skill",
+                outcomes: [{ id: "O1", text: "Say hello in Korean" }],
+                constraints: [],
+                nonGoals: [],
+                assumptions: [],
+                openQuestions: [],
+                status: "active",
+              });
+              yield* workflows.move(session, "goal");
+            }),
+          ),
+          Match.exhaustive,
+        );
         const without = yield* send(session, `${session}:without`, "hello");
         // Offered before the project has a skill of its own: both read the skills at the call.
         expect(without.invocation?.toolNames).toEqual(

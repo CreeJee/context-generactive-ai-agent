@@ -126,13 +126,14 @@ bad: if ("error" in result) {
 ```rule
 id: no-unknown-type
 when: commit
-level: warn
-pattern: (:\s*unknown\b|<unknown>|\bas\s+unknown\b)
+level: enforce
+pattern: (:\s*unknown(?:[^\w.-]|$)|<unknown>|\bas\s+unknown\b)
 in: **/*.ts, **/*.tsx
 except: **/node_modules/**, **/fixtures/**, lint/**, .repos/**, **/*.d.ts
 say: 라이브러리가 내보내는 타입을 먼저 찾고, JSON 트리에는 `JsonValue`를 쓴다.
 fix: Use the library's exported type or JsonValue instead of unknown.
 ok: const tree: JsonValue = parsed
+ok: const prompt = "golden:unknown-tool"
 bad: const tree: unknown = parsed
 ```
 
@@ -163,9 +164,9 @@ ok: import { SecureRandom } from "effect/crypto"
 bad: import { nanoid } from "nanoid"
 ```
 
-## ttsc-graph와 CodeGraph로 코드 탐색하기
+## CodeGraph로 코드 탐색하기
 
-두 MCP를 함께 쓴다. 코드의 위치·구조·호출 관계를 찾거나 고칠 코드를 읽을 때는 텍스트 검색(`search_files`, `rg`, `grep`, `find`)이나 파일 직접 읽기(`read_file`)보다 이 둘을 먼저 사용하시오. 이 앱(context-agent)에서는 `mcp_codegraph__codegraph_explore`라는 이름으로 보인다.
+코드의 위치·구조·호출 관계를 찾거나 고칠 코드를 읽을 때는 텍스트 검색(`search_files`, `rg`, `grep`, `find`)이나 파일 직접 읽기(`read_file`)보다 CodeGraph를 먼저 사용하시오. 이 앱(context-agent)에서는 `mcp_codegraph__codegraph_explore`라는 이름으로 보인다.
 
 - 저장소 루트에 `.codegraph/`가 있으면 CodeGraph의 `codegraph_explore`를 사용하시오. `query`에는 질문, 심볼 이름 또는 파일 경로를 넣으시오. 예: `codegraph_explore({ query: "workspaceInstructions" })`, `codegraph_explore({ query: "packages/memory-agent/src/agent/project-instructions.ts" })`. 다른 저장소를 탐색할 때는 `projectPath`에 그 저장소의 절대 경로를 지정하시오.
 - 질의 요령:

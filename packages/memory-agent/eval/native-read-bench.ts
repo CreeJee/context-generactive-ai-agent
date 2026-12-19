@@ -293,7 +293,7 @@ const readOnce = (reader: InstanceType<typeof MemoryReadSession>, q: BenchQuery)
 
 const shared = sharedSession ? new MemoryReadSession(dbPath) : undefined;
 const rssBefore = process.memoryUsage().rss;
-for (let round = 0; round < rounds; round++) {
+for (const _round of Arr.makeBy(rounds, (index) => index)) {
   for (const q of queries) {
     const reader = shared ?? new MemoryReadSession(dbPath);
     try {

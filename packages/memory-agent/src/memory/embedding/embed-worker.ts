@@ -46,8 +46,10 @@ const {
   "@huggingface/transformers",
 );
 
-const failure = (stage: EmbeddingWorkerFailed["stage"]) => (cause: unknown) =>
-  EmbeddingWorkerFailed.make({ stage, reason: String(nativeFailure(Cause.fail(cause)).cause) });
+const failure =
+  (stage: EmbeddingWorkerFailed["stage"]) =>
+  <C>(cause: C) =>
+    EmbeddingWorkerFailed.make({ stage, reason: String(nativeFailure(Cause.fail(cause)).cause) });
 
 const awaitCancellable = <A, E>({
   work,

@@ -797,7 +797,7 @@ const make = Effect.gen(function* () {
   const storedSummary = (sessionId: string) =>
     Effect.map(summaryRow(sessionId), Option.map(summaryOf));
   const sameSummary = Option.makeEquivalence(Schema.toEquivalence(SessionSummary));
-  const metadataFailed = (cause: unknown) => ChatMetadataFailed.make({ cause });
+  const metadataFailed = <C>(cause: C) => ChatMetadataFailed.make({ cause });
 
   /** The same rows as compaction, model handoff and context usage use them. */
   const chatMetadata: ChatMetadata = {

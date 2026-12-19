@@ -82,29 +82,6 @@ export default defineConfig(({ command }) =>
               },
             }
           : undefined,
-        lint: {
-          plugins: ["react", "typescript", "oxc"],
-          rules: {
-            "react/rules-of-hooks": "error",
-            "react/only-export-components": [
-              "error",
-              {
-                allowConstantExport: true,
-              },
-            ],
-            "vite-plus/prefer-vite-plus-imports": "error",
-          },
-          options: {
-            typeAware: true,
-            typeCheck: true,
-          },
-          jsPlugins: [
-            {
-              name: "vite-plus",
-              specifier: "vite-plus/oxlint-plugin",
-            },
-          ],
-        },
         plugins: lazyPlugins(() => [
           // Lingui macros (t, Trans) become runtime calls natively, without Babel.
           lingui({ macroTransform: true, configPath: `${import.meta.dirname}/lingui.config.ts` }),
@@ -121,7 +98,7 @@ export default defineConfig(({ command }) =>
           // The scan starts from route modules only, so dependencies first reached through dialogs and
           // settings pages were found on first use; the optimizer then reloaded the page and dropped
           // that click. Crawling every app module finds them when the dev server starts.
-          entries: ["app/**/*.tsx", "!app/**/*.test.tsx"],
+          entries: ["app/**/*.tsx", "!app/**/*.browser.tsx", "!app/**/*.test.tsx"],
         },
         ssr: {
           // memory-agent ships TypeScript source; the dev server compiles only it. The production server
@@ -193,18 +170,20 @@ export default defineConfig(({ command }) =>
             // Never cached: the root caches package.json scripts, and a dev server that ended
             // cleanly (Ctrl+C) would then be replayed from cache instead of started again.
             dev: {
-              command:
-                "vp run memory-agent#build && node --experimental-strip-types scripts/dev.ts",
+              command: "vp run memory-agent#build && node scripts/dev.ts",
               cache: false,
             },
             "dev:agent": {
-              command:
-                "vp run memory-agent#build && node --experimental-strip-types scripts/dev.ts agent",
+              command: "vp run memory-agent#build && node scripts/dev.ts agent",
               cache: false,
             },
             "dev:web": {
-              command: "node --experimental-strip-types scripts/dev.ts web",
+              command: "node scripts/dev.ts web",
               cache: false,
+            },
+            test: {
+              command: "vp test run --exclude 'app/**/*.browser.tsx'",
+              dependsOn: [{ task: "build", from: "dependencies" }],
             },
             // Never cached: Vite Task does not see the files TypeScript 7's native tsc reads, so a cached
             // pass would hide new errors.

@@ -171,7 +171,7 @@ export class OutcomeLedger extends Context.Service<
                 WHERE w.goal_instance_id = v.goal_instance_id AND w.outcome_id = v.outcome_id)
             ORDER BY outcome_id`,
       });
-      const stored = (cause: unknown) => WorkflowStorageError.make({ cause });
+      const stored = <C>(cause: C) => WorkflowStorageError.make({ cause });
       return {
         record: (goalInstanceId, verdict) =>
           insert({

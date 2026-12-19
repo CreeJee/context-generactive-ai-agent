@@ -67,7 +67,7 @@ export const result = exportResult;
             ),
             (server) => sdkCall(() => server.close()).pipe(Effect.orDie),
           );
-          const loaded: unknown = yield* sdkCall(() =>
+          const loaded: object = yield* sdkCall(() =>
             server.ssrLoadModule("/server/.runtime-export-probe.ts"),
           );
           const { result } = yield* Schema.decodeUnknownEffect(

@@ -300,13 +300,13 @@ testAgent({ testProvider: { responder: heldDefaultTurn } })("subagents", (it) =>
           "the child's approval",
         );
         const [request] = yield* relayed.pending(sessionId);
-        expect(request).toMatchObject({ toolName: "save_code_skill", askedBy: "every_call" });
+        expect(request).toMatchObject({ toolName: "run_command", askedBy: "every_call" });
         expect(ApprovalRequester.guards.subagent(request.requester)).toBe(true);
         expect(request.requester).toMatchObject({ name: null });
         expect(yield* relayed.answer("another-session", request.id, true)).toBe(false);
         expect(yield* relayed.answer(sessionId, request.id, true)).toBe(true);
         const approvedAnswer = yield* Fiber.join(approved);
-        expect(approvedAnswer).toContain("scriptSha256");
+        expect(approvedAnswer).toContain("child-approved");
         const denied = yield* Effect.forkChild(
           delegate(sessionId, 'call run_subagent {"task":"shell: printf child-denied $1"}'),
         );
@@ -317,7 +317,7 @@ testAgent({ testProvider: { responder: heldDefaultTurn } })("subagents", (it) =>
         yield* relayed.answer(sessionId, (yield* relayed.pending(sessionId))[0].id, false);
         const deniedAnswer = yield* Fiber.join(denied);
         expect(deniedAnswer).toContain("User denied this action");
-        expect(deniedAnswer).not.toContain("scriptSha256");
+        expect(deniedAnswer).not.toContain("child-denied");
         const reviews = yield* PermissionReviews;
         const children = yield* subagents.statuses(sessionId, Option.none());
         expect(

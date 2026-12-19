@@ -8,8 +8,6 @@ import {
 } from "@ui-sdk/react/progress";
 import { cn } from "cn";
 
-import "./dom-globals.ts";
-
 function Progress({
   className,
   children,

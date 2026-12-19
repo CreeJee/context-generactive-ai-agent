@@ -57,7 +57,7 @@ const rejected = (reason: DatabaseSchemaRejected["reason"]) =>
 const UserVersion = Schema.Struct({ user_version: Schema.Finite });
 
 /** A schema rejection as it is; anything else SQLite threw, as its `SqlError`. */
-const migrationFailure = (cause: unknown) =>
+const migrationFailure = <C>(cause: C) =>
   Schema.is(DatabaseSchemaRejected)(cause)
     ? cause
     : SqlError.SqlError.make({ reason: SqlError.classifySqliteError(cause) });
@@ -104,20 +104,19 @@ export const migrateDatabase = Effect.fnUntraced(function* (sqlite: DatabaseSync
  * Returns whether any step was applied.
  */
 const migrateInTransaction = Effect.fnUntraced(function* (sqlite: DatabaseSync) {
-  const { applied, loader } = yield* attempt(() => {
-    // Read the authority only after taking the migration lock: another starter may have completed it.
-    const applied = databaseSchemaVersion(sqlite);
-    if (applied > migrations.length)
-      throw rejected(
-        schemaRejection.NewerThanBuild.make({ actual: applied, supported: migrations.length }),
-      );
-    const snapshot = () =>
-      goalHistoryMigration.preservedTables.map((table) =>
-        JSON.stringify(
-          sqlite.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all(),
-          (_key, value) => (Schema.is(Schema.BigInt)(value) ? value.toString() : value),
-        ),
-      );
+  // Read the authority only after taking the migration lock: another starter may have completed it.
+  const applied = yield* attempt(() => databaseSchemaVersion(sqlite));
+  if (applied > migrations.length)
+    return yield* rejected(
+      schemaRejection.NewerThanBuild.make({ actual: applied, supported: migrations.length }),
+    );
+  const snapshot = () =>
+    goalHistoryMigration.preservedTables.map((table) =>
+      JSON.stringify(sqlite.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all(), (_key, value) =>
+        Schema.is(Schema.BigInt)(value) ? value.toString() : value,
+      ),
+    );
+  const recorded = yield* attempt(() => {
     // Adopt the released user_version cursor without replaying historical SQL. Metadata adoption,
     // pending migrations and the original cursor all roll back together on startup failure.
     const hasMetadata =
@@ -138,88 +137,84 @@ const migrateInTransaction = Effect.fnUntraced(function* (sqlite: DatabaseSync) 
       Array.from({ length: applied }, (_, index) => index + 1).forEach((version) =>
         adopt.run(version, `schema_${version}`),
       );
-    const recorded = sqlite
+    return sqlite
       .prepare("SELECT migration_id FROM effect_sql_migrations ORDER BY migration_id")
       .all();
-    if (
-      recorded.length !== applied ||
-      recorded.some((row, index) => row.migration_id !== index + 1)
-    )
-      throw rejected(schemaRejection.MetadataMismatch.make({}));
-    const loader = Effect.succeed(
-      migrations.map(
-        (step, index) =>
-          [
-            index + 1,
-            `schema_${index + 1}`,
-            // The Migrator turns a step's failure into a generic defect; throwing keeps the reason
-            // as the defect itself, so `migrateDatabase` fails with it unchanged.
-            Effect.succeed(
-              Effect.sync(() => {
-                const rebuild = index + 1 === goalHistoryMigration.version;
-                const before = rebuild ? snapshot() : [];
-                sqlite.exec(step);
-                if (rebuild) {
-                  const after = snapshot();
-                  if (before.some((rows, table) => rows !== after[table]))
-                    throw rejected(schemaRejection.PreservedRowsChanged.make({}));
-                  if (sqlite.prepare("PRAGMA foreign_key_check").all().length !== 0)
-                    throw rejected(schemaRejection.InvalidForeignKeys.make({}));
-                }
-                if (step === memoryNoteKindsMigration) {
-                  const failure = rebuildMemoryKinds(sqlite);
-                  if (failure === "SchemaUnexpected")
-                    throw rejected(schemaRejection.RebuildSchemaUnexpected.make({}));
-                  if (failure === "RowsChanged")
-                    throw rejected(schemaRejection.PreservedRowsChanged.make({}));
-                  if (sqlite.prepare("PRAGMA foreign_key_check").all().length !== 0)
-                    throw rejected(schemaRejection.InvalidForeignKeys.make({}));
-                }
-              }).pipe(
-                Effect.andThen(
-                  migrateTanStackRows().pipe(
-                    Effect.orDie,
-                    Effect.when(Effect.succeed(step === tanStackRowsMigration)),
-                  ),
-                ),
-                Effect.andThen(
-                  migrateHumanDecisionRows().pipe(
-                    Effect.orDie,
-                    Effect.when(Effect.succeed(step === humanDecisionFactsMigration)),
-                  ),
-                ),
-                Effect.andThen(
-                  migrateBoardChanges().pipe(
-                    Effect.orDie,
-                    Effect.when(Effect.succeed(step === boardChangesMigration)),
-                  ),
-                ),
-                Effect.andThen(
-                  migrateTypeKeys().pipe(
-                    Effect.orDie,
-                    Effect.when(Effect.succeed(step === typeKeysMigration)),
-                  ),
-                ),
-                Effect.andThen(
-                  Effect.sync(() => sqlite.exec(`PRAGMA user_version = ${index + 1}`)),
+  });
+  if (recorded.length !== applied || recorded.some((row, index) => row.migration_id !== index + 1))
+    return yield* rejected(schemaRejection.MetadataMismatch.make({}));
+  const loader = Effect.succeed(
+    migrations.map(
+      (step, index) =>
+        [
+          index + 1,
+          `schema_${index + 1}`,
+          // The Migrator turns a step's failure into a generic defect; dying keeps the reason
+          // as the defect itself, so `migrateDatabase` fails with it unchanged.
+          Effect.succeed(
+            Effect.gen(function* () {
+              const rebuild = index + 1 === goalHistoryMigration.version;
+              const before = rebuild ? snapshot() : [];
+              yield* Effect.sync(() => sqlite.exec(step));
+              if (rebuild) {
+                const after = snapshot();
+                if (before.some((rows, table) => rows !== after[table]))
+                  return yield* Effect.die(rejected(schemaRejection.PreservedRowsChanged.make({})));
+                if (sqlite.prepare("PRAGMA foreign_key_check").all().length !== 0)
+                  return yield* Effect.die(rejected(schemaRejection.InvalidForeignKeys.make({})));
+              }
+              if (step === memoryNoteKindsMigration) {
+                const failure = rebuildMemoryKinds(sqlite);
+                if (failure === "SchemaUnexpected")
+                  return yield* Effect.die(
+                    rejected(schemaRejection.RebuildSchemaUnexpected.make({})),
+                  );
+                if (failure === "RowsChanged")
+                  return yield* Effect.die(rejected(schemaRejection.PreservedRowsChanged.make({})));
+                if (sqlite.prepare("PRAGMA foreign_key_check").all().length !== 0)
+                  return yield* Effect.die(rejected(schemaRejection.InvalidForeignKeys.make({})));
+              }
+            }).pipe(
+              Effect.andThen(
+                migrateTanStackRows().pipe(
+                  Effect.orDie,
+                  Effect.when(Effect.succeed(step === tanStackRowsMigration)),
                 ),
               ),
+              Effect.andThen(
+                migrateHumanDecisionRows().pipe(
+                  Effect.orDie,
+                  Effect.when(Effect.succeed(step === humanDecisionFactsMigration)),
+                ),
+              ),
+              Effect.andThen(
+                migrateBoardChanges().pipe(
+                  Effect.orDie,
+                  Effect.when(Effect.succeed(step === boardChangesMigration)),
+                ),
+              ),
+              Effect.andThen(
+                migrateTypeKeys().pipe(
+                  Effect.orDie,
+                  Effect.when(Effect.succeed(step === typeKeysMigration)),
+                ),
+              ),
+              Effect.andThen(Effect.sync(() => sqlite.exec(`PRAGMA user_version = ${index + 1}`))),
             ),
-          ] as const,
-      ),
-    );
-    return { applied, loader };
-  });
+          ),
+        ] as const,
+    ),
+  );
   yield* Migrator.make({})({ loader }).pipe(
     Effect.provideServiceEffect(SqlClient.SqlClient, migrationClient(sqlite)),
     Effect.catchDefect((defect) => Effect.fail(migrationFailure(defect))),
   );
+  if (applied < migrations.length) {
+    const foreignKeyErrors = yield* attempt(() => sqlite.prepare("PRAGMA foreign_key_check").all());
+    if (foreignKeyErrors.length !== 0)
+      return yield* rejected(schemaRejection.InvalidForeignKeys.make({}));
+  }
   yield* attempt(() => {
-    if (
-      applied < migrations.length &&
-      sqlite.prepare("PRAGMA foreign_key_check").all().length !== 0
-    )
-      throw rejected(schemaRejection.InvalidForeignKeys.make({}));
     assertDatabaseSchema(sqlite);
     sqlite.exec("COMMIT");
   });
@@ -236,9 +231,17 @@ export const databaseSchemaVersion = (sqlite: DatabaseSync) =>
 export function assertDatabaseSchema(sqlite: DatabaseSync) {
   const actual = databaseSchemaVersion(sqlite);
   if (actual > migrations.length)
-    throw rejected(schemaRejection.NewerThanBuild.make({ actual, supported: migrations.length }));
+    return Effect.runSync(
+      Effect.fail(
+        rejected(schemaRejection.NewerThanBuild.make({ actual, supported: migrations.length })),
+      ),
+    );
   if (actual < migrations.length)
-    throw rejected(schemaRejection.MigrationPending.make({ actual, supported: migrations.length }));
+    return Effect.runSync(
+      Effect.fail(
+        rejected(schemaRejection.MigrationPending.make({ actual, supported: migrations.length })),
+      ),
+    );
   // A version cursor cannot make a missing runtime contract safe; detect damage before execution.
   sqlite.prepare("SELECT run_id,thread_id,status FROM chat_runs LIMIT 0");
   sqlite.prepare(
@@ -262,7 +265,7 @@ const make = Effect.fn("Database.make")(function* (
       .makeDirectory(path.dirname(file), { recursive: true, mode: 0o700 })
       .pipe(Effect.mapError((cause) => DatabaseOpenError.make({ file, cause })));
   }
-  const openFailed = (cause: unknown) => DatabaseOpenError.make({ file, cause });
+  const openFailed = <C>(cause: C) => DatabaseOpenError.make({ file, cause });
   return yield* Effect.acquireRelease(
     Effect.try({ try: () => open(file), catch: openFailed }),
     (sqlite) => Effect.sync(() => sqlite.close()),

@@ -1,85 +1,154 @@
-import { HashSet, Effect, FileSystem, Layer, Path } from "effect";
-import { NodeFileSystem, NodePath } from "@effect/platform-node";
-import { layer } from "@effect/vitest";
-import { test, expect } from "vite-plus/test";
+import { Effect, HashSet } from "effect";
+import { expect } from "vite-plus/test";
+import { KanbanTools } from "../src/kanban/tools.ts";
+import { recordCardVerdict, yieldCard } from "../src/kanban/subagent-card-agent.ts";
+import { ProgressMemos } from "../src/memory/progress-memo.ts";
+import { ProjectCommands } from "../src/projects/commands.ts";
+import { ProjectTerms } from "../src/projects/terms.ts";
+import { SessionDispatches } from "../src/sessions/dispatches.ts";
+import { Subagents } from "../src/subagents/subagents.ts";
+import { ApprovedTools } from "../src/tools/approved.ts";
+import { BackgroundTasks } from "../src/tools/background.ts";
+import { CodeTools } from "../src/tools/code.ts";
 import { approvalRequiredToolNames } from "../src/tools/definitions.ts";
-import { delegateToolName } from "../src/tools/delegate.ts";
-import { builtinToolEffects, readOnlyToolNames } from "../src/tools/effects.ts";
+import {
+  builtinToolEffects,
+  builtinToolWorkFolder,
+  readOnlyToolNames,
+} from "../src/tools/effects.ts";
+import { FileTools } from "../src/tools/files.ts";
+import { kagiToolNames } from "../src/tools/kagi.ts";
+import { MemoryToolScope, MemoryTools } from "../src/tools/memory.ts";
+import { OutsideTools } from "../src/tools/outside.ts";
+import { listReportEvidence, readReportItem } from "../src/tools/report-evidence.ts";
+import { SkillTools } from "../src/tools/skills.ts";
+import { WebTools } from "../src/tools/web-fetch.ts";
+import { recordAssumption } from "../src/workflow/question-tools.ts";
+import { WorkflowTools } from "../src/workflow/tools.ts";
+import { TestEnv, testAgent } from "./support/test-env.ts";
 
 const unclassified = (names: readonly string[]) =>
   names.filter((name) => !Object.hasOwn(builtinToolEffects, name));
 
-/** The name a `toolDefinition({ ... })` call in `path` registers by literal, if any. */
-const definitionNames = (path: string, body: string): ReadonlyArray<string> => {
-  const literal = /\bname:\s*["']([^"']+)["']/.exec(body)?.[1];
-  if (literal !== undefined) return [literal];
-  switch (path) {
-    case "tools/delegate.ts":
-      expect(body).toMatch(/name:\s*delegateToolName\b/);
-      return [];
-    default:
-      throw new Error(
-        `Unrecognized tool registration in ${path}; declare its owner effect contract`,
-      );
-  }
-};
+testAgent()("builtin tool effects", (it) => {
+  it.effect(
+    "every live runtime built-in tool has an explicit owner effect and work-folder decision",
+    () =>
+      Effect.gen(function* () {
+        const { project, session } = yield* TestEnv;
+        const binding = {
+          projectId: project.id,
+          sessionId: session.id,
+          runId: "tool-effects-run",
+        };
+        const memory = (yield* MemoryTools).toolsFor(
+          binding,
+          MemoryToolScope.Project(),
+          Effect.succeed([]),
+        );
+        const files = (yield* FileTools).toolsFor(project);
+        const outside = (yield* OutsideTools).toolsFor(project);
+        const approved = (yield* ApprovedTools).toolsFor(project, session.id);
+        const skills = yield* (yield* SkillTools).toolsFor(project, session.id);
+        const web = yield* (yield* WebTools).runTools;
+        const workflowTools = yield* WorkflowTools;
+        const workflow = (["chat", "planning", "running", "completed"] as const).flatMap((phase) =>
+          workflowTools.toolsFor(session.id, phase, binding.runId),
+        );
+        const kanban = (yield* KanbanTools).toolsFor(session.id, binding.runId);
+        const background = (yield* BackgroundTasks).toolsFor(session.id);
+        const memos = (yield* ProgressMemos).toolFor(binding);
+        const commands = (yield* ProjectCommands).toolFor(project.id);
+        const terms = (yield* ProjectTerms).toolFor(project.id);
+        const notify = (yield* SessionDispatches).notifyToolFor({
+          projectId: project.id,
+          fromSessionId: session.id,
+          fromRunId: binding.runId,
+          needsApproval: true,
+          wake: () => Effect.void,
+          left: () => Effect.void,
+        });
+        const children = yield* (yield* Subagents).toolsFor({
+          project,
+          sessionId: session.id,
+          runId: binding.runId,
+          selection: { provider: "openai", model: "fast-1", reasoningEffort: "low" },
+          abortSignal: yield* Effect.abortSignal,
+          tools: [],
+          systemPrompts: [],
+          approvalTools: HashSet.empty(),
+        });
+        const programs = (yield* CodeTools).forRunTools([], {
+          asking: HashSet.empty(),
+          needsApproval: false,
+        });
 
-layer(Layer.merge(NodeFileSystem.layer, NodePath.layer))((it) => {
-  it.effect("every built-in source registration requires an explicit owner effect decision", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const root = yield* (yield* Path.Path).fromFileUrl(new URL("../src/", import.meta.url));
-      const sources = yield* Effect.forEach(
-        (yield* fs.readDirectory(root, { recursive: true })).filter((path) => path.endsWith(".ts")),
-        (path) => Effect.map(fs.readFileString(`${root}/${path}`), (source) => ({ path, source })),
-        { concurrency: 1 },
-      );
-      const registered = HashSet.fromIterable<string>([
-        ...approvalRequiredToolNames,
-        delegateToolName,
-        ...sources.flatMap(({ path, source }) => [
-          // Guard the current registration syntax, including new files. Unrecognized declarations
-          // fail for manual review rather than silently defaulting a new built-in to either policy.
-          ...Array.from(source.matchAll(/toolDefinition\(\s*\{([\s\S]*?)\}\s*\)/g), (call) =>
-            definitionNames(path, call[1]),
-          ).flat(),
-          // A tool that TanStack and Effect AI share names itself in a spec with its parameters.
-          ...Array.from(
-            source.matchAll(
-              /\bname:\s*["']([^"']+)["'],\s*description:(?:[^{}]|\$\{[^{}]*\})*?\bparameters:/g,
-            ),
-            (spec) => spec[1],
-          ),
-        ]),
-      ]);
-      expect(unclassified(Array.from(registered))).toEqual([]);
-      expect(
-        Object.keys(builtinToolEffects).filter((name) => !HashSet.has(registered, name)),
-      ).toEqual([]);
-      expect(unclassified([...registered, "new_unclassified_tool"])).toEqual([
-        "new_unclassified_tool",
-      ]);
-    }),
+        const registered = HashSet.fromIterable<string>([
+          ...memory.map((entry) => entry.tool.name),
+          ...files.map((entry) => entry.tool.name),
+          ...outside.map((entry) => entry.tool.name),
+          ...approved.map((entry) => entry.tool.name),
+          ...skills.tools.map((entry) => entry.tool.name),
+          ...web.map((entry) => entry.tool.name),
+          ...workflow.map((entry) => entry.tool.name),
+          ...kanban.map((entry) => entry.tool.name),
+          ...background.map((entry) => entry.tool.name),
+          memos.tool.name,
+          commands.tool.name,
+          terms.tool.name,
+          notify.tool.name,
+          listReportEvidence.name,
+          readReportItem.name,
+          ...children.tools.map((entry) => entry.tool.name),
+          programs.runCode.tool.name,
+          ...kagiToolNames,
+          recordCardVerdict.name,
+          yieldCard.name,
+          recordAssumption.name,
+        ]);
+
+        const registeredList = Array.from(registered);
+        expect(unclassified(registeredList)).toEqual([]);
+        expect(
+          Object.keys(builtinToolEffects).filter((name) => !HashSet.has(registered, name)),
+        ).toEqual([]);
+        expect(
+          Object.keys(builtinToolWorkFolder).filter((name) => !HashSet.has(registered, name)),
+        ).toEqual([]);
+        expect(unclassified([...registeredList, "new_unclassified_tool"])).toEqual([
+          "new_unclassified_tool",
+        ]);
+        for (const name of approvalRequiredToolNames) {
+          expect(Object.hasOwn(builtinToolEffects, name)).toBe(true);
+          expect(
+            Object.entries(builtinToolEffects).find(([toolName]) => toolName === name)?.[1],
+          ).toBe("effectful");
+        }
+      }),
   );
-});
 
-test("acknowledgements, durable writes, billable and unknown tools are never settled as pure reads", () => {
-  [
-    "kagi_search",
-    "kagi_extract",
-    "cancel_background_task",
-    "adopt_subagent_reports",
-    "use_promoted_memory",
-    "mcp_server__read_sounding_tool",
-    "new_tool",
-  ].forEach((name) => expect(HashSet.has(readOnlyToolNames, name)).toBe(false));
-  [
-    "find_memory",
-    "get_background_result",
-    "get_subagent_report",
-    "get_subagent_reports",
-    "wait_subagents",
-    "list_report_evidence",
-    "read_report_item",
-  ].forEach((name) => expect(HashSet.has(readOnlyToolNames, name)).toBe(true));
+  it.effect(
+    "acknowledgements, durable writes, billable and unknown tools are never settled as pure reads",
+    () =>
+      Effect.sync(() => {
+        [
+          "kagi_search",
+          "kagi_extract",
+          "cancel_background_task",
+          "adopt_subagent_reports",
+          "use_promoted_memory",
+          "mcp_server__read_sounding_tool",
+          "new_tool",
+        ].forEach((name) => expect(HashSet.has(readOnlyToolNames, name)).toBe(false));
+        [
+          "find_memory",
+          "get_background_result",
+          "get_subagent_report",
+          "get_subagent_reports",
+          "wait_subagents",
+          "list_report_evidence",
+          "read_report_item",
+        ].forEach((name) => expect(HashSet.has(readOnlyToolNames, name)).toBe(true));
+      }),
+  );
 });

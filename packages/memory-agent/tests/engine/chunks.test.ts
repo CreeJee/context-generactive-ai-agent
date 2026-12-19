@@ -8,6 +8,7 @@ import {
   normalize,
 } from "../../src/memory/embedding/embedder.ts";
 import { Indexer, IndexingError } from "../../src/memory/embedding/indexer.ts";
+import { nativeVectorIndexLayer } from "../../src/memory/embedding/native-vector-index.ts";
 import { VectorIndex } from "../../src/memory/embedding/vector-index.ts";
 import { Nodes } from "../../src/memory/nodes.ts";
 import { Reranker } from "../../src/memory/rerank/reranker.ts";
@@ -44,7 +45,7 @@ const chunked = Layer.succeed(Embedder, {
   embed: (texts) => Effect.succeed(texts.map(vector)),
 });
 
-testAgent({ embedder: chunked })("chunk recovery", (it) => {
+testAgent({ embedder: chunked, vectorIndex: nativeVectorIndexLayer })("chunk recovery", (it) => {
   it.effect(
     "removes saved but uncommitted chunks on reopen without rebuilding committed nodes",
     () =>
@@ -97,7 +98,7 @@ testAgent({ embedder: chunked })("chunk recovery", (it) => {
   );
 });
 
-testAgent({ embedder: chunked })("chunked memory", (it) => {
+testAgent({ embedder: chunked, vectorIndex: nativeVectorIndexLayer })("chunked memory", (it) => {
   it.effect(
     "retrieves a late original span, preserves it on reopen, and removes every chunk on invalidation",
     () =>
@@ -178,51 +179,54 @@ testAgent({ embedder: chunked })("chunked memory", (it) => {
   );
 });
 
-testAgent({ embedder: chunked })("chunk parent ranking", (it) => {
-  it.effect(
-    "fills the parent candidate budget even when many highest-scoring chunks belong to one node",
-    () =>
-      Effect.gen(function* () {
-        const { project, session, base } = yield* TestEnv;
-        const nodes = yield* Nodes;
-        const long = yield* nodes.append({
-          projectId: project.id,
-          sessionId: session.id,
-          kind: "user",
-          text: "목요일 ".repeat(6000),
-        });
-        const second = yield* nodes.append({
-          projectId: project.id,
-          sessionId: session.id,
-          kind: "user",
-          text: "금요일 대안",
-        });
-        const hiddenRoot = (yield* Path.Path).join(base, "hidden-project");
-        yield* (yield* FileSystem.FileSystem).makeDirectory(hiddenRoot);
-        const hiddenProject = yield* (yield* Projects).add(hiddenRoot);
-        const hiddenSession = yield* (yield* Sessions).create(hiddenProject.id);
-        yield* nodes.append({
-          projectId: hiddenProject.id,
-          sessionId: hiddenSession.id,
-          kind: "user",
-          text: "목요일 ".repeat(3000),
-        });
-        yield* (yield* Indexer).indexAll();
-        const filtered = yield* (yield* VectorIndex).search(vector("release decision"), 2, [
-          long.seq,
-          second.seq,
-        ]);
-        expect(filtered.map((hit) => hit.seq)).toEqual([long.seq, second.seq]);
-        const result = yield* (yield* MemorySearch).find({
-          projectId: project.id,
-          query: "release decision",
-          crossProject: false,
-          limit: 2,
-        });
-        expect(result.matches.map((match) => match.id)).toEqual([long.id, second.id]);
-      }),
-  );
-});
+testAgent({ embedder: chunked, vectorIndex: nativeVectorIndexLayer })(
+  "chunk parent ranking",
+  (it) => {
+    it.effect(
+      "fills the parent candidate budget even when many highest-scoring chunks belong to one node",
+      () =>
+        Effect.gen(function* () {
+          const { project, session, base } = yield* TestEnv;
+          const nodes = yield* Nodes;
+          const long = yield* nodes.append({
+            projectId: project.id,
+            sessionId: session.id,
+            kind: "user",
+            text: "목요일 ".repeat(6000),
+          });
+          const second = yield* nodes.append({
+            projectId: project.id,
+            sessionId: session.id,
+            kind: "user",
+            text: "금요일 대안",
+          });
+          const hiddenRoot = (yield* Path.Path).join(base, "hidden-project");
+          yield* (yield* FileSystem.FileSystem).makeDirectory(hiddenRoot);
+          const hiddenProject = yield* (yield* Projects).add(hiddenRoot);
+          const hiddenSession = yield* (yield* Sessions).create(hiddenProject.id);
+          yield* nodes.append({
+            projectId: hiddenProject.id,
+            sessionId: hiddenSession.id,
+            kind: "user",
+            text: "목요일 ".repeat(3000),
+          });
+          yield* (yield* Indexer).indexAll();
+          const filtered = yield* (yield* VectorIndex).search(vector("release decision"), 2, [
+            long.seq,
+            second.seq,
+          ]);
+          expect(filtered.map((hit) => hit.seq)).toEqual([long.seq, second.seq]);
+          const result = yield* (yield* MemorySearch).find({
+            projectId: project.id,
+            query: "release decision",
+            crossProject: false,
+            limit: 2,
+          });
+          expect(result.matches.map((match) => match.id)).toEqual([long.id, second.id]);
+        }),
+    );
+  },
+);
 
 const headChunkReranker = Layer.succeed(Reranker, {
   score: (_query, texts) =>
@@ -234,35 +238,38 @@ const headChunkReranker = Layer.succeed(Reranker, {
   retry: Effect.void,
 });
 
-testAgent({ embedder: chunked, reranker: headChunkReranker })("chunked reranking", (it) => {
-  it.effect("passes the matched chunk span rather than offset 0 to the reranker", () =>
-    Effect.gen(function* () {
-      const { project, session } = yield* TestEnv;
-      const nodes = yield* Nodes;
-      const lateChunkMatch = yield* nodes.append({
-        projectId: project.id,
-        sessionId: session.id,
-        kind: "user",
-        text: `${"앞부분에는 관련 없는 작업 기록만 있습니다. ".repeat(300)}최종 배포 결정은 목요일입니다.`,
-      });
-      const shortDistractor = yield* nodes.append({
-        projectId: project.id,
-        sessionId: session.id,
-        kind: "user",
-        text: "release decision 은 금요일 대안입니다.",
-      });
-      yield* (yield* Indexer).lexicalAll();
-      yield* (yield* Indexer).indexAll();
-      const result = yield* (yield* MemorySearch).find({
-        projectId: project.id,
-        query: "release decision",
-        crossProject: false,
-        rerank: true,
-        limit: 2,
-      });
-      expect(result.matches[0]?.id).toBe(lateChunkMatch.id);
-      expect(result.matches[1]?.id).toBe(shortDistractor.id);
-      expect(result.matches[0]?.matchedSpan?.start).toBeGreaterThan(2048);
-    }),
-  );
-});
+testAgent({ embedder: chunked, reranker: headChunkReranker, vectorIndex: nativeVectorIndexLayer })(
+  "chunked reranking",
+  (it) => {
+    it.effect("passes the matched chunk span rather than offset 0 to the reranker", () =>
+      Effect.gen(function* () {
+        const { project, session } = yield* TestEnv;
+        const nodes = yield* Nodes;
+        const lateChunkMatch = yield* nodes.append({
+          projectId: project.id,
+          sessionId: session.id,
+          kind: "user",
+          text: `${"앞부분에는 관련 없는 작업 기록만 있습니다. ".repeat(300)}최종 배포 결정은 목요일입니다.`,
+        });
+        const shortDistractor = yield* nodes.append({
+          projectId: project.id,
+          sessionId: session.id,
+          kind: "user",
+          text: "release decision 은 금요일 대안입니다.",
+        });
+        yield* (yield* Indexer).lexicalAll();
+        yield* (yield* Indexer).indexAll();
+        const result = yield* (yield* MemorySearch).find({
+          projectId: project.id,
+          query: "release decision",
+          crossProject: false,
+          rerank: true,
+          limit: 2,
+        });
+        expect(result.matches[0]?.id).toBe(lateChunkMatch.id);
+        expect(result.matches[1]?.id).toBe(shortDistractor.id);
+        expect(result.matches[0]?.matchedSpan?.start).toBeGreaterThan(2048);
+      }),
+    );
+  },
+);

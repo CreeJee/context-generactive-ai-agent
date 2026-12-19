@@ -1,6 +1,7 @@
 import { Effect, Scope } from "effect";
 import { expect } from "vite-plus/test";
 import { Indexer } from "../../src/memory/embedding/indexer.ts";
+import { nativeVectorIndexLayer } from "../../src/memory/embedding/native-vector-index.ts";
 import { EmbeddingSetup } from "../../src/memory/embedding/setup.ts";
 import { Graph } from "../../src/memory/graph.ts";
 import { Nodes, type Node } from "../../src/memory/nodes.ts";
@@ -21,7 +22,10 @@ import {
 const alone = <E>(
   name: string,
   test: () => Effect.Effect<void, E, AgentServices | TestEnv | Scope.Scope>,
-) => testAgent()("automatic memory graph maintenance", (it) => it.effect(name, test));
+) =>
+  testAgent({ vectorIndex: nativeVectorIndexLayer })("automatic memory graph maintenance", (it) =>
+    it.effect(name, test),
+  );
 
 alone("repairs already embedded nodes while preserving originals and useful vectors", () =>
   Effect.gen(function* () {

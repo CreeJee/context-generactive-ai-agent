@@ -10,7 +10,7 @@ import { nativeFailure } from "memory-agent/native-effect";
 import { nodePlatform } from "memory-agent/node-platform";
 import { path as hostPath } from "memory-agent/synchronous-path";
 import { lockStorageRoot } from "memory-agent/storage-lock";
-import { Array as Arr, DateTime, MutableRef, Option, Scope, Exit, Cause } from "effect";
+import { Array as Arr, DateTime, Match, MutableRef, Option, Scope, Exit, Cause } from "effect";
 
 const { resolve } = hostPath;
 
@@ -33,25 +33,27 @@ const fingerprintFiles = Effect.fn("dev.fingerprintFiles")(function* (
   const { basename, join } = yield* Path.Path;
   const info = yield* fs.stat(path).pipe(Effect.option);
   if (Option.isNone(info)) return [];
-  switch (info.value.type) {
-    case "File":
-      return basename(path).includes(".test.") ? [] : [path];
-    case "Directory": {
-      const entries = yield* fs.readDirectory(path).pipe(Effect.orDie);
-      const results = yield* Effect.forEach(
-        entries,
-        Effect.fnUntraced(function* (entry) {
-          const child = join(path, entry);
-          if (Option.isSome(yield* fs.readLink(child).pipe(Effect.option))) return [];
-          return yield* fingerprintFiles(child);
-        }),
-        { concurrency: 1 },
-      );
-      return results.flat();
-    }
-    default:
-      return [];
-  }
+  return yield* Match.value(info.value.type).pipe(
+    Match.when("File", () => Effect.succeed(basename(path).includes(".test.") ? [] : [path])),
+    Match.when("Directory", () =>
+      fs.readDirectory(path).pipe(
+        Effect.orDie,
+        Effect.flatMap((entries) =>
+          Effect.forEach(
+            entries,
+            Effect.fnUntraced(function* (entry) {
+              const child = join(path, entry);
+              if (Option.isSome(yield* fs.readLink(child).pipe(Effect.option))) return [];
+              return yield* fingerprintFiles(child);
+            }),
+            { concurrency: 1 },
+          ),
+        ),
+        Effect.map((results) => results.flat()),
+      ),
+    ),
+    Match.orElse(() => Effect.succeed<string[]>([])),
+  );
 });
 
 const fingerprint = Effect.fn("dev.fingerprint")(function* (appRoot: string) {

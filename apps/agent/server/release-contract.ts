@@ -67,7 +67,9 @@ export function canonicalJson(value: Json): string {
     return JSON.stringify(value);
   if (Schema.is(Schema.Finite)(value)) {
     if (!Number.isFinite(value))
-      throw new Error("canonical JSON cannot contain a non-finite number");
+      return Effect.runSync(
+        Effect.die(new Error("canonical JSON cannot contain a non-finite number")),
+      );
     return JSON.stringify(value);
   }
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;

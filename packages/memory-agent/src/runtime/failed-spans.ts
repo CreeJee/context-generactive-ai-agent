@@ -107,7 +107,7 @@ export const FailedSpans = Context.Reference<{
  * The first failure of a cause by its tag, with the error codes that say how it failed; `None` when
  * it was only interrupted.
  */
-const failureOf = (cause: Cause.Cause<unknown>) =>
+const failureOf = <E>(cause: Cause.Cause<E>) =>
   Arr.head(
     cause.reasons.flatMap(
       Match.valueTags({

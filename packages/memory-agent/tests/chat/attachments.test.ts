@@ -206,12 +206,12 @@ testAgent({ testProvider: {} })("attachments", (it) => {
     Effect.gen(function* () {
       const attachments = yield* Attachments;
       const bytes = samples[sample];
-      switch (kind) {
-        case "image":
-          return expect(yield* refusalOf(attachments.save(bytes))).toBe(reason);
-        case "drawing":
-          return expect(yield* refusalOf(attachments.saveDrawing(bytes))).toBe(reason);
-      }
+      const actual = yield* Match.value(kind).pipe(
+        Match.when("image", () => refusalOf(attachments.save(bytes))),
+        Match.when("drawing", () => refusalOf(attachments.saveDrawing(bytes))),
+        Match.exhaustive,
+      );
+      return expect(actual).toBe(reason);
     }),
   );
 

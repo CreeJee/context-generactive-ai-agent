@@ -45,8 +45,10 @@ export const lexicalLayout = "tantivy-0.27/ngram3+lindera-ko-dic-kiwi-rules/v1";
 /** SQLite binds at most 32,766 variables per statement; id lists are split well below that. */
 const idsPerStatement = 1000;
 
-const failure = (operation: VectorIndexError["operation"]) => (cause: unknown) =>
-  VectorIndexError.make({ operation, cause });
+const failure =
+  (operation: VectorIndexError["operation"]) =>
+  <C>(cause: C) =>
+    VectorIndexError.make({ operation, cause });
 
 const isTagged = Schema.is(Schema.Struct({ _tag: Schema.String }));
 const isVectorIndexError = Schema.is(VectorIndexError);
@@ -72,7 +74,7 @@ const indexDetails = (error: { readonly _tag: string }) =>
  * causes can hold SQL or paths. A failure without a tag (a defect, an interruption) is named by
  * the cause's tags.
  */
-const stoppedBy = (cause: Cause.Cause<unknown>) =>
+const stoppedBy = <E>(cause: Cause.Cause<E>) =>
   EffectArray.findFirst(cause.reasons, Cause.isFailReason).pipe(
     Option.map((reason) => reason.error),
     Option.filter(isTagged),
@@ -395,8 +397,7 @@ const makeNativeVectorIndex = Effect.gen(function* () {
       "add",
     );
   });
-  const publicationError = (cause: unknown) =>
-    VectorIndexError.make({ operation: "search", cause });
+  const publicationError = <C>(cause: C) => VectorIndexError.make({ operation: "search", cause });
   /**
    * Runs one update under the publication gate. A failed update stops the gate, and every later
    * read and update fails with `stopped` until the owner is opened again, so the failure that

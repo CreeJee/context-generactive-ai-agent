@@ -1,4 +1,4 @@
-import { DateTime, Effect } from "effect";
+import { DateTime, Effect, Match } from "effect";
 import { expect } from "vite-plus/test";
 import { sessionMessages } from "../../src/agent/history.ts";
 import { ChatState } from "../../src/chat-state/chat-state.ts";
@@ -15,24 +15,22 @@ const sessionWithMessage = Effect.fnUntraced(function* (
 ) {
   const { project } = yield* TestEnv;
   const sessions = yield* Sessions;
-  const session = yield* (() => {
-    switch (origin) {
-      case "new":
-        return sessions.create(project.id);
-      case "named":
-        return sessions.create(project.id, "직접 지정");
-      case "imported":
-        return Effect.flatMap(DateTime.now, (now) =>
-          sessions.createImported(
-            project.id,
-            null,
-            DateTime.formatIso(now),
-            { source: "codex", externalId: "imported" },
-            { worktreePath: null, branch: null },
-          ),
-        );
-    }
-  })();
+  const session = yield* Match.value(origin).pipe(
+    Match.when("new", () => sessions.create(project.id)),
+    Match.when("named", () => sessions.create(project.id, "직접 지정")),
+    Match.when("imported", () =>
+      Effect.flatMap(DateTime.now, (now) =>
+        sessions.createImported(
+          project.id,
+          null,
+          DateTime.formatIso(now),
+          { source: "codex", externalId: "imported" },
+          { worktreePath: null, branch: null },
+        ),
+      ),
+    ),
+    Match.exhaustive,
+  );
   yield* (yield* Nodes).append({
     projectId: project.id,
     sessionId: session.id,

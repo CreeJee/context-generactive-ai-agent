@@ -70,92 +70,6 @@ export {
 } from "../sessions/waiting-notifications.ts";
 
 /** Skill names as the Agent Skills format spells them: lowercase words joined by hyphens. */
-const SkillName = Schema.String.check(
-  Schema.isPattern(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
-  Schema.isMaxLength(64),
-);
-
-/** A JSON object as the model writes it: a skill's input, or the JSON Schema that describes it. */
-const JsonObject = Schema.Record(Schema.String, Schema.Unknown);
-
-/** A ts skill: a program that calls the run's tools, as run_code runs one. */
-export const TsSkillProgram = Schema.Struct({
-  runtime: Schema.Literal("ts"),
-  code: Schema.NonEmptyString.annotate({
-    description:
-      "TypeScript for one job: the body of an async function that reads `input`, calls tools as `await external_<tool name>(input)` and returns a small JSON value.",
-  }),
-  input: Schema.optionalKey(
-    JsonObject.annotate({
-      description:
-        'JSON Schema of `input`, of type "object"; every run is checked against it. Omit when the skill takes no input.',
-    }),
-  ),
-});
-
-/** A sh skill: a script that runs a host command again and again, approved once. */
-export const ShSkillProgram = Schema.Struct({
-  runtime: Schema.Literal("sh"),
-  script: Schema.NonEmptyString.annotate({
-    description:
-      "POSIX sh script for one job, run in the working directory with arguments as $1, $2, …. Name project files by paths relative to it, never by the project's absolute path. Print only what the task needs: filter or cap noisy output in the script.",
-  }),
-});
-
-export const SaveCodeSkillInput = Schema.Struct({
-  name: SkillName.annotate({
-    description:
-      "Skill name: lowercase words joined by hyphens, naming the job (e.g. test-failures, package-exports).",
-  }),
-  description: Schema.NonEmptyString.annotate({
-    description:
-      "One line on what the skill does and when to use it; it is listed so later runs can find it.",
-  }),
-  program: Schema.Union([TsSkillProgram, ShSkillProgram]).annotate({
-    description:
-      "ts for work done with your tools (reading, changing and checking files, combining results, running sh skills); sh only for host commands no tool runs: builds, tests, git, package managers.",
-  }),
-  usage: Schema.optionalKey(
-    Schema.String.annotate({
-      description: "What the input or arguments mean and what the result shows.",
-    }),
-  ),
-  reason: Schema.optionalKey(
-    Schema.String.annotate({
-      description: "One sentence on why, shown to the user when asking.",
-    }),
-  ),
-});
-
-export const RunSkillInput = Schema.Struct({
-  name: SkillName.annotate({ description: "A project code skill's name." }),
-  input: Schema.optionalKey(
-    JsonObject.annotate({ description: "A ts skill's input, as its Input in the list says." }),
-  ),
-  args: Schema.optionalKey(
-    Schema.Array(Schema.String).annotate({
-      description: "A sh skill's arguments, passed as $1, $2, … without shell parsing.",
-    }),
-  ),
-  workdir: Schema.optionalKey(
-    Schema.String.annotate({
-      description:
-        'A sh skill\'s directory to run in: relative to the project, absolute inside it, or absolute below a temporary folder such as /tmp. Defaults to the project root (".").',
-    }),
-  ),
-  timeoutSeconds: Schema.optionalKey(
-    Schema.Int.annotate({
-      description: "Stop the skill after this long. 120 by default, at most 1800.",
-    }),
-  ),
-  yieldMs: Schema.optionalKey(
-    Schema.Int.pipe(Schema.check(Schema.isBetween({ minimum: 0, maximum: 30_000 }))).annotate({
-      description:
-        "A sh skill returns a background taskId if unfinished after this many milliseconds (default 10000; 0 dispatches at once). Separate from timeoutSeconds.",
-    }),
-  ),
-});
-
 export const RunCommandInput = Schema.Struct({
   script: Schema.NonEmptyString.annotate({
     description:
@@ -207,13 +121,6 @@ export const DeleteOutsideFileInput = Schema.Struct({
 });
 
 /** The approval-required tools' names, descriptions and parameters, which their Effect AI tools share. */
-export const saveCodeSkillSpec = {
-  name: "save_code_skill",
-  description:
-    "Save a code skill (SKILL.md with scripts/run.ts or scripts/run.sh) for run_skill to run. The app keeps it for this conversation: its runs, and the cards and verifiers of its Goal, can run it; a review later decides whether the project's other conversations get it. Make each skill one purpose-specific job, reuse a listed skill when one fits, and do not wrap a single tool call. A ts skill is a program that calls your tools as functions, as in run_code, with the input it declares. A sh skill is a script for a host command you will run again with other arguments (tests, builds, installs); a command you run once goes to run_command instead. It runs with the user's own rights and nothing confines it. A script that runs its arguments as a command, or that only looks, is refused. Saving asks for approval of the exact program; later runs of the unchanged program, with any input or arguments, do not ask. Saving under an existing skill's name replaces it for this conversation. Read the code-skill-writing skill before the first save in a conversation.",
-  parameters: SaveCodeSkillInput,
-} as const;
-
 export const runCommandSpec = {
   name: "run_command",
   description:
@@ -242,7 +149,6 @@ export const deleteOutsideFileSpec = {
  * wakes no conversation (`sessions/dispatches.ts`).
  */
 export const approvalRequiredToolNames = HashSet.fromIterable([
-  saveCodeSkillSpec.name,
   runCommandSpec.name,
   writeOutsideFileSpec.name,
   deleteOutsideFileSpec.name,

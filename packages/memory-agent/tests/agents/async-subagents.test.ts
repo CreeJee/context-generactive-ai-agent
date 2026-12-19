@@ -694,6 +694,7 @@ testAgent({ testProvider })("asynchronous subagents", (it) => {
       yield* receiptFrom(
         yield* send(sessionId, 'call run_subagent {"task":"nap cut parent dispatch only"}'),
       );
+      yield* turns.waitFor("nap cut parent");
       // The parent's turn was still running when the server went down.
       yield* sqlRun(
         "UPDATE chat_runs SET status = 'running', finished_at = NULL WHERE thread_id = ?",

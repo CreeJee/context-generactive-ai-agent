@@ -103,7 +103,7 @@ const SyntaxProblem = Schema.Struct({
   message: Schema.String,
   loc: Schema.Struct({ line: Schema.Finite }),
 });
-const syntaxOutcome = (cause: unknown, logs: LogBook) =>
+const syntaxOutcome = <C>(cause: C, logs: LogBook) =>
   Option.match(Schema.decodeUnknownOption(SyntaxProblem)(cause), {
     onNone: () =>
       Outcome.cases.Threw.make({

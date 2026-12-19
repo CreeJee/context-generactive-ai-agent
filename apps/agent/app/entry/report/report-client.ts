@@ -46,11 +46,11 @@ export function makeReportClient(fetcher: typeof fetch) {
           phase: "status",
           httpStatus: response.status,
         });
-      const body: unknown = yield* Effect.tryPromise({
-        try: () => response.json(),
+      const text = yield* Effect.tryPromise({
+        try: () => response.text(),
         catch: () => ReportRequestFailed.make({ operation: input.operation, phase: "response" }),
       });
-      return yield* Schema.decodeUnknownEffect(input.schema)(body);
+      return yield* Schema.decodeEffect(Schema.fromJsonString(input.schema))(text);
     }).pipe(Effect.scoped);
 
   const sessionInput = Schema.fromJsonString(

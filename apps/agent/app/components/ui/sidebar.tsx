@@ -68,7 +68,9 @@ const SidebarContext = React.createContext<SidebarContextProps | null>(null);
 function useSidebar() {
   const context = React.useContext(SidebarContext);
   if (context === null) {
-    throw new Error("useSidebar must be used within a SidebarProvider.");
+    return Effect.runSync(
+      Effect.die(new Error("useSidebar must be used within a SidebarProvider.")),
+    );
   }
 
   return context;

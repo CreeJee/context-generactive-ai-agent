@@ -51,13 +51,8 @@ const call = (id: string, name: string, args: JsonValue): ScriptedToolCall => ({
 });
 
 /** A tool that always waits for approval in `ask` mode and for the review in `auto` mode. */
-const saveSkill = (id: string, script: string) =>
-  call(id, "save_code_skill", {
-    name: id,
-    description: "Print a line",
-    program: { runtime: "sh", script },
-    reason: "golden scenario",
-  });
+const runShell = (id: string, script: string) =>
+  call(id, "run_command", { script, reason: "golden scenario" });
 
 /** Provider usage with every detail, so the run's stored usage shows each of them. */
 const usage = (input: number) => ({
@@ -84,16 +79,16 @@ const scripts = {
     { text: "write done" },
   ],
   approval: [
-    { toolCalls: [saveSkill("approval", "printf approved $1")] },
+    { toolCalls: [runShell("approval", "printf approved $1")] },
     { text: "approval done" },
   ],
   // The shared test model's review answers "ask" for arguments that mention ask-me.
-  review: [{ toolCalls: [saveSkill("review", "printf ask-me $1")] }, { text: "review done" }],
+  review: [{ toolCalls: [runShell("review", "printf ask-me $1")] }, { text: "review done" }],
   mixed: [
     {
       toolCalls: [
         call("mixed-read", "read_file", { path: "notes.txt" }),
-        saveSkill("mixed-skill", "printf mixed $1"),
+        runShell("mixed-shell", "printf mixed $1"),
         call("mixed-list", "list_files", {}),
       ],
     },
@@ -121,7 +116,7 @@ const scripts = {
     { text: "goal tools done" },
   ],
   "goal-approval": [
-    { toolCalls: [saveSkill("goal-approval", "printf goal-approved $1")] },
+    { toolCalls: [runShell("goal-approval", "printf goal-approved $1")] },
     { text: "goal approval done" },
   ],
   // The read waits, so a message queued meanwhile goes out when it returns. The queued message is
@@ -129,9 +124,9 @@ const scripts = {
   queue: [
     { toolCalls: [call("queue-read", "read_file", { path: "notes.txt" })], waitFor: turns.waits },
   ],
-  // A skill of its own, as the project already holds the skills of other scenarios.
+  // A command call waiting for approval in `ask` mode.
   "hand-written": [
-    { toolCalls: [saveSkill("hand-written", "printf hand-written $1")] },
+    { toolCalls: [runShell("hand-written", "printf hand-written $1")] },
     { text: "hand-written done" },
   ],
   // The model names a tool the run never offered.
@@ -141,10 +136,9 @@ const scripts = {
   ],
   // Steering cuts this answer; the queued messages are the next turns.
   steer: [{ text: "never shown", waitFor: Effect.never }],
-  // The skill still runs when the agent restarts, so its outcome is unknown.
+  // The command still runs when the agent restarts, so its outcome is unknown.
   "goal-restart": [
-    { toolCalls: [saveSkill("goal-sleeper", "sleep 3; printf slept")] },
-    { toolCalls: [call("goal-run", "run_skill", { name: "goal-sleeper" })] },
+    { toolCalls: [runShell("goal-run", "sleep 3; printf slept")] },
     { text: "never reached" },
   ],
   // The Goal's next turn after the user continued past the cut run.
@@ -156,21 +150,16 @@ const scripts = {
     },
     { text: "after restart done" },
   ],
-  // The skill ends after its sibling writes, and one write fails: notes.txt exists, and replacing it
-  // needs the sha256 from read_file. The skill waits for the file the other write makes, at most
+  // The command ends after its sibling writes, and one write fails: notes.txt exists, and replacing it
+  // needs the sha256 from read_file. The command waits for the file the other write makes, at most
   // about a second.
   "goal-parallel": [
     {
       toolCalls: [
-        saveSkill(
-          "goal-slow",
+        runShell(
+          "goal-slow-run",
           "for _ in $(seq 100); do [ -e parallel.txt ] && break; sleep 0.01; done; printf slow",
         ),
-      ],
-    },
-    {
-      toolCalls: [
-        call("goal-slow-run", "run_skill", { name: "goal-slow", yieldMs: 10_000 }),
         call("goal-stale", "write_file", { path: "notes.txt", content: "replaced\n" }),
         call("goal-new", "write_file", { path: "parallel.txt", content: "parallel\n" }),
       ],

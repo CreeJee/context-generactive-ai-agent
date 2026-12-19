@@ -4,7 +4,7 @@
 
 `apps/agent/scripts`는 에이전트 앱의 개발·배포용 Node 스크립트 모음이다. `dev.ts`는 개발 진입점이다. 안정 백엔드(빌드된 `dist/context-agent.mjs`)와 React Router HMR 프런트엔드를 띄우고, 매니페스트·로그·OTLP 수집기를 관리한다. `dev-configuration.ts`는 설정 파싱을, `dev-process.ts`는 포트 확인을 맡는다.
 
-`package.ts`는 SEA 실행 파일을 만들고 런타임 네이티브 패키지를 스테이징·서명한다. `notarize-macos.ts`는 그 결과를 `.dmg`로 묶어 공증·스테이플한다. `smoke-package.ts`는 패키징된 실행 파일을 임시 저장소로 띄워 HTTP·ACP·SQLite 동작과 `memory` CLI의 `import`→`find-memory` 계약을 점검한다. `report-webhook-receipt.ts`는 `memory-agent`의 `ReportDelivery` 경로로 합성 메시지 한 건을 실제 웹훅에 보내 수신을 확인한다. `navigation-fixtures.ts`는 승인 인터럽트 픽스처를 제공한다.
+`package.ts`는 SEA 실행 파일을 만들고 런타임 네이티브 패키지를 스테이징·서명한다. `notarize-macos.ts`는 그 결과를 `.dmg`로 묶어 공증·스테이플한다. `smoke-package.ts`는 패키징된 실행 파일을 임시 저장소로 띄워 HTTP·ACP·SQLite 동작과 `memory` CLI의 `import`→`find-memory` 계약을 점검한다. `report-webhook-receipt.ts`는 `memory-agent`의 `ReportDelivery` 경로로 합성 메시지 한 건을 실제 웹훅에 보내 수신을 확인한다.
 
 ## Interface
 
@@ -14,7 +14,6 @@
 - `devHelp` — `vp run dev [all|agent|web] [options]` 사용법 문자열(옵션과 환경 변수 우선순위 설명)
 - `assertPortAvailable` — `Effect.fn("dev.assertPortAvailable")`; `NodeSocketServer`로 host:port를 바인드 후 해제하고, 이미 점유되어 있으면 `DevelopmentPortUnavailable`로 실패한다
 - `DevelopmentPortUnavailable` — `Schema.TaggedError`; label·host·port·cause를 담고 기존 dev 서버 중지 또는 다른 포트 선택을 안내하는 message
-- `navigationInterrupt` — threadId로 `PendingInterrupts["pending"][number]` 형태의 `permission_review` 승인 인터럽트 픽스처(`save_code_skill` 호출)를 만든다
 - `scripts/dev.ts` (CLI, `vp run dev`) — 모드별로 백엔드 빌드(`react-router build`, `vp pack`)·기동·헬스 대기, 매니페스트 기록, 웹 프런트엔드(`react-router dev --host 127.0.0.1 --strictPort`) 실행
 - `scripts/package.ts` (CLI, `vp run package`) — `dist/context-agent-<platform>-<arch>/context-agent`(+ `.sha256`) SEA 실행 파일 생성, 런타임 패키지 수집·네이티브 파일 검증·macOS 서명
 - `scripts/notarize-macos.ts` (CLI, `vp run notarize`) — 서명된 실행 파일을 `dist/context-agent-darwin-<arch>.dmg`로 묶어 `notarytool` 공증·`stapler` 스테이플·`spctl` 평가 후 `.sha256` 기록

@@ -1,11 +1,11 @@
 import { Cause, Context, Effect } from "effect";
 
 /** A defect an owner recorded instead of letting it end the process. */
-export interface DefectEvent {
+export interface DefectEvent<E = Cause.UnknownError["cause"]> {
   /** What the owner was doing, as its log message names it. */
   readonly message: string;
   readonly annotations: Readonly<Record<string, string>>;
-  readonly cause: Cause.Cause<unknown>;
+  readonly cause: Cause.Cause<E>;
 }
 
 /** A defect this process recorded lately, by its fingerprint; never its message or stack. */
@@ -23,7 +23,7 @@ export interface RecentDefect {
  * feeds the evidence bundle of a user's report.
  */
 export const DefectReporter = Context.Reference<{
-  readonly report: (event: DefectEvent) => Effect.Effect<void>;
+  readonly report: <E>(event: DefectEvent<E>) => Effect.Effect<void>;
   readonly recent: Effect.Effect<readonly RecentDefect[]>;
 }>("memory-agent/runtime/defect-reporter/DefectReporter", {
   defaultValue: () => ({ report: () => Effect.void, recent: Effect.succeed([]) }),

@@ -76,7 +76,7 @@ layer(CodeSandbox.layer, { excludeTestServices: true })("code sandbox", (it) => 
 
   it.effect("stops a busy program at its time without holding up this thread", () =>
     Effect.gen(function* () {
-      const program = yield* Effect.forkChild(run(`while (true) {}`, {}, Duration.millis(800)));
+      const program = yield* Effect.forkChild(run(`for (;;) {}`, {}, Duration.millis(800)));
       // A timer on this thread still fires while the program spins in its worker.
       yield* Effect.sleep(Duration.millis(100));
       expect(program.pollUnsafe()).toBeUndefined();

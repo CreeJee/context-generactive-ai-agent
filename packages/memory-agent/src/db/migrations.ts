@@ -1096,16 +1096,16 @@ export const uncertainCardDecisionsMigration = `
     (session_id, phase, goal_json, plan_json, ledger_length, goal_version, plan_version,
      provenance, created_at, goal_instance_id, author_json)
   SELECT r.session_id, r.phase, r.goal_json,
-    json_set(r.plan_json, '$.steps', (
+    json_set(r.plan_json, '$.steps', json((
       SELECT json_group_array(
-        CASE WHEN s.value ->> '$.status' = 'human_decision'
+        json(CASE WHEN s.value ->> '$.status' = 'human_decision'
             AND s.value ->> '$.id' IN (SELECT card_id FROM uncertain_holds h
               WHERE h.session_id = r.session_id)
           THEN json_set(s.value, '$.status', (SELECT h.status FROM uncertain_holds h
             WHERE h.session_id = r.session_id AND h.card_id = s.value ->> '$.id'))
-          ELSE json(s.value) END
+          ELSE json(s.value) END)
         ORDER BY s.key)
-      FROM json_each(r.plan_json, '$.steps') s)),
+      FROM json_each(r.plan_json, '$.steps') s))),
     r.ledger_length, r.goal_version, r.plan_version, 'recorded',
     strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), r.goal_instance_id, NULL
   FROM session_workflows w

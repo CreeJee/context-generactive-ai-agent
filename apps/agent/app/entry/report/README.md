@@ -4,10 +4,10 @@
 
 `apps/agent` 웹 앱의 `/report` 문제 제보 화면을 이루는 클라이언트 모듈 모음이다. `report-client.ts`는 `appFetch`로 앱 API의 reports group(`/api/reports/*`)을 Effect와 Schema로 호출한다. 이 라우트는 세션 열기, 증거 묶음 조회, 모델 진단, Discord 웹훅 전송과 결함 자동 전송 설정을 맡는다. 나머지 파일이 맡는 일은 다음과 같다.
 
-- `report-draft`: 사용자 설명 입력과 최종 문안 생성
-- `report-bundle`: 읽기 전용 증거 묶음 미리보기
-- `report-diagnosis`: AI 진단 검토와 편집
-- `report-delivery`: 웹훅 전송 UI
+- `report-draft` / `report-draft-model`: 사용자 설명 입력 UI와 최종 문안·증거 상태 모델
+- `report-bundle` / `report-bundle-model`: 읽기 전용 증거 묶음 미리보기 UI와 누락·잘림 계산
+- `report-diagnosis` / `report-diagnosis-model`: AI 진단 검토·편집 UI와 상태·오류 매핑 모델
+- `report-delivery` / `report-delivery-model`: 웹훅 전송 UI와 전송 상태·오류 매핑 모델
 - `report-copy`: 클립보드 복사
 - `report-link`: 다른 화면에서 들어오는 링크
 - 문구: 쓰이는 자리에 Lingui 메시지(`<Trans>`, `` t`…` ``)로 쓰고, `app/locales/ko.po`로 추출되며 `lint/wording`이 검사한다.
@@ -22,18 +22,18 @@
 - `ReportRequestFailed` — `Schema.TaggedError`이다. `operation`(session|evidence|diagnosis|delivery), `phase`(transport|status|response), 선택 필드 `httpStatus`를 담는다.
 - `/api/reports/delivery` 요청 본문은 계약의 `ReportDeliveryCommand`(`memory-agent/app-api`, `send{text, evidence, resend}`와 `defect_reports{enabled}`)다.
 - `copyReportText` — 주입된 클립보드 write 함수로 텍스트를 쓰고 `Promise<boolean>`을 돌려준다. dual이며 실패하면 false를 돌려준다.
-- `ReportBundlePreview` — memo된 React 컴포넌트다. 증거 묶음 전체(환경, 연동·루프·결함, 칸반 보드, 타임라인 run, run 없는 항목)를 읽기 전용 접이식 패널로 보여 준다.
-- `bundleGaps` / `cutTexts` — 묶음에서 수집에 실패했거나 상한으로 잘린 섹션의 문구 목록과, 잘린 원문 개수를 계산한다.
-- `DeliveryOutcome` — `Data.TaggedEnum`이다. idle, sending, delivered, duplicate, uncertain_duplicate, failed 상태로 이루어진 전송 진행 상태다.
-- `deliveryFailure` / `deliveryOutcomeText` — 전송 오류를 HTTP 상태코드로 `ReportDeliveryFailure | "request_failed"`에 매핑하고, 전송 상태를 문구로 바꾼다.
-- `ReportDelivery` — React 컴포넌트다. 웹훅 설정 조회, Discord 전송, 중복일 때 다시 보내기, 결함 자동 전송 체크박스를 제공한다.
-- `DiagnosisState` / `DiagnosisText` / `diagnosisText` — 진단 수명주기(idle, running, ready{diagnosis, included}, failed)와, 그 상태를 최종 문안에 들어갈 형태(none, failed, included)로 바꾸는 변환이다.
-- `diagnosisFailure` — 진단 오류를 상태코드로 `ReportDiagnosisFailure | "request_failed"`에 매핑한다. 사유 문구는 `diagnosisFailureReason`에 있다.
-- `ReportDiagnosisReview` — React 컴포넌트다. 진단 요청 버튼, 진행·실패 표시, 요약·관측·가설 편집과 항목 빼기, 문안 포함 여부 체크를 제공한다.
-- `ReportFields` / `DraftEvidence` — 사용자 설명 필드(symptom, expected, actual) 타입과, 증거 상태 TaggedEnum(none, failed, collected{bundle})이다.
-- `reportText` — 사용자 설명, AI 진단, 증거 묶음 요약을 합쳐 마크다운 제보 문안 문자열을 만든다.
-- `shareableText` — dual이다. 문안 뒤에 증거 묶음 JSON 전체를 붙여 복사·저장용 텍스트를 만든다.
-- `ReportDraft` — React 컴포넌트다. 사용자 설명 textarea 3개와 편집 가능한 최종 문안 textarea를 제공한다.
+- `ReportBundlePreview` — memo된 React 컴포넌트다(`report-bundle.tsx`). 증거 묶음 전체(환경, 연동·루프·결함, 칸반 보드, 타임라인 run, run 없는 항목)를 읽기 전용 접이식 패널로 보여 준다.
+- `bundleGaps` / `cutTexts` — `report-bundle-model.ts`에 두며, 묶음에서 수집에 실패했거나 상한으로 잘린 섹션의 문구 목록과 잘린 원문 개수를 계산한다.
+- `DeliveryOutcome` — `report-delivery-model.ts`의 `Data.TaggedEnum`이다. idle, sending, delivered, duplicate, uncertain_duplicate, failed 상태로 이루어진 전송 진행 상태다.
+- `deliveryFailure` / `deliveryOutcomeText` — `report-delivery-model.ts`에서 전송 오류를 HTTP 상태코드로 `ReportDeliveryFailure | "request_failed"`에 매핑하고, 전송 상태를 문구로 바꾼다.
+- `ReportDelivery` — React 컴포넌트다(`report-delivery.tsx`). 웹훅 설정 조회, Discord 전송, 중복일 때 다시 보내기, 결함 자동 전송 체크박스를 제공한다.
+- `DiagnosisState` / `DiagnosisText` / `diagnosisText` — `report-diagnosis-model.ts`의 진단 수명주기(idle, running, ready{diagnosis, included}, failed)와, 그 상태를 최종 문안에 들어갈 형태(none, failed, included)로 바꾸는 변환이다.
+- `diagnosisFailure` — `report-diagnosis-model.ts`에서 진단 오류를 상태코드로 `ReportDiagnosisFailure | "request_failed"`에 매핑한다. 사유 문구는 `diagnosisFailureReason`에 있다.
+- `ReportDiagnosisReview` — React 컴포넌트다(`report-diagnosis.tsx`). 진단 요청 버튼, 진행·실패 표시, 요약·관측·가설 편집과 항목 빼기, 문안 포함 여부 체크를 제공한다.
+- `ReportFields` / `DraftEvidence` — `report-draft-model.ts`의 사용자 설명 필드(symptom, expected, actual) 타입과 증거 상태 TaggedEnum(none, failed, collected{bundle})이다.
+- `reportText` — `report-draft-model.ts`에서 사용자 설명, AI 진단, 증거 묶음 요약을 합쳐 마크다운 제보 문안 문자열을 만든다.
+- `shareableText` — `report-draft-model.ts`의 dual 함수다. 문안 뒤에 증거 묶음 JSON 전체를 붙여 복사·저장용 텍스트를 만든다.
+- `ReportDraft` — React 컴포넌트다(`report-draft.tsx`). 사용자 설명 textarea 3개와 편집 가능한 최종 문안 textarea를 제공한다.
 - `reportHref` — `/report?project&session` 링크를 만드는 dual 함수다.
 - 하위 디렉터리 없음
 

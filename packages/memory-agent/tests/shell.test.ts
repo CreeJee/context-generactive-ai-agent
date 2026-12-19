@@ -72,9 +72,7 @@ layer(NodeServices.layer, { excludeTestServices: true })((it) => {
       Effect.gen(function* () {
         const defect = new Error("invalid command environment implementation");
         const broken = Object.defineProperty({}, "SHELL", {
-          get: () => {
-            throw defect;
-          },
+          get: () => Result.getOrThrow(Result.fail(defect)),
         });
         const exit = yield* Effect.exit(
           runCommand({ command: "true", cwd: "/tmp", timeoutSeconds: 10, env: broken }),

@@ -38,7 +38,7 @@ export const failureNameOf = <E extends { readonly _tag: string }>(error: E) =>
 export const failureNameOfUnknown = <A>(value: A) =>
   Option.map(tagOfUnknown(value), (tag) => withReason(tag, value));
 
-const causeOf = Schema.decodeUnknownOption(Schema.Struct({ cause: Schema.Unknown }));
+const causeOf = Schema.decodeUnknownOption(Schema.Struct({ cause: Schema.ObjectKeyword }));
 const reasonOf = Schema.decodeUnknownOption(Schema.Struct({ reason: Schema.Unknown }));
 
 /**
@@ -60,7 +60,7 @@ const decodeErrorCode = Schema.decodeUnknownOption(Schema.Struct({ code: ErrorCo
 /** A failure and what caused it, down its `cause` chain: each value once, at most eight. */
 const causeChain = <A>(failure: A) =>
   EffectArray.unfold(
-    { current: Option.some<unknown>(failure), seen: EffectArray.empty<unknown>() },
+    { current: Option.some<A | object>(failure), seen: EffectArray.empty<A | object>() },
     ({ current, seen }) =>
       Option.filter(current, (value) => !seen.includes(value) && seen.length < 8).pipe(
         Option.map(

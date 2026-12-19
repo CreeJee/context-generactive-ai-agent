@@ -57,8 +57,10 @@ type NodeOutcome = Data.TaggedEnum<{
 }>;
 const NodeOutcome = Data.taggedEnum<NodeOutcome>();
 
-const failed = (reason: IndexingError["reason"]) => (cause: unknown) =>
-  IndexingError.make({ reason, cause });
+const failed =
+  (reason: IndexingError["reason"]) =>
+  <C>(cause: C) =>
+    IndexingError.make({ reason, cause });
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;

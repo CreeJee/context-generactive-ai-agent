@@ -6,13 +6,13 @@ import type { ReportBundle } from "memory-agent/definitions";
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { useIsClient } from "react-simplikit";
+import { ReportDraft } from "../entry/report/report-draft";
 import {
-  ReportDraft,
+  DraftEvidence,
   reportText,
   shareableText,
-  DraftEvidence,
   type ReportFields,
-} from "../entry/report/report-draft";
+} from "../entry/report/report-draft-model";
 import { ReportBundlePreview } from "../entry/report/report-bundle";
 import { copyReportText } from "../entry/report/report-copy";
 import { ReportDelivery } from "../entry/report/report-delivery";
@@ -21,12 +21,12 @@ import {
   readReportEvidence,
   requestDiagnosis,
 } from "../entry/report/report-client";
+import { ReportDiagnosisReview } from "../entry/report/report-diagnosis";
 import {
-  ReportDiagnosisReview,
   diagnosisFailure,
   diagnosisText,
   DiagnosisState,
-} from "../entry/report/report-diagnosis";
+} from "../entry/report/report-diagnosis-model";
 
 /** The evidence bundle on the page: collected on open when the report names a session. */
 type EvidenceState = Data.TaggedEnum<{

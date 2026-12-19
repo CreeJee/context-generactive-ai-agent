@@ -987,7 +987,6 @@ msgid "외부 에이전트 연결이 끊겼습니다. 보낸 요청은 다시 �
 msgstr "외부 에이전트 연결이 끊겼습니다. 보낸 요청은 다시 보내지 않았습니다."
 
 #: src/agent/chat.ts
-#: src/tools/delegate.ts
 msgid "외부 에이전트가 권한을 요청했습니다."
 msgstr "외부 에이전트가 권한을 요청했습니다."
 

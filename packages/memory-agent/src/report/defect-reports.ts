@@ -57,10 +57,10 @@ interface DefectFacts {
   readonly stack: readonly string[];
 }
 
-const factsOf = (event: DefectEvent, span: Option.Option<string>): DefectFacts => {
+const factsOf = <E>(event: DefectEvent<E>, span: Option.Option<string>): DefectFacts => {
   const defect = event.cause.reasons.flatMap(
     Match.valueTags({
-      Die: ({ defect }): unknown[] => [defect],
+      Die: ({ defect }) => [defect],
       Fail: ({ error }) => [error],
       Interrupt: () => [],
     }),
@@ -242,7 +242,7 @@ const make = Effect.gen(function* () {
       ].slice(0, maxRecentDefects);
     });
 
-  const report = (event: DefectEvent) =>
+  const report = <E>(event: DefectEvent<E>) =>
     Effect.gen(function* () {
       const current = yield* Effect.option(Effect.currentSpan);
       const facts = factsOf(

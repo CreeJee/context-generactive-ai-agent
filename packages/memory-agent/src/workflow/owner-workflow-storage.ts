@@ -86,7 +86,7 @@ const ClockRow = Schema.Struct({
 const JsonObject = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown));
 const JsonText = Schema.fromJsonString(Schema.Json);
 
-const failure = (operation: string, reason: OwnerWorkflowStorageError["reason"], cause: unknown) =>
+const failure = <C>(operation: string, reason: OwnerWorkflowStorageError["reason"], cause: C) =>
   OwnerWorkflowStorageError.make({ operation, reason, cause });
 
 /** A fired clock completes its deferred with a void success, in the engine's encoded Exit shape. */
@@ -374,7 +374,7 @@ const makeOwnerWorkflowStorage = Effect.gen(function* () {
           Effect.asVoid(sql`
             UPDATE owner_workflow_executions
             SET status = 'running', result_json = NULL, updated_at = ${now}
-            WHERE execution_id = ${executionId} AND status <> 'completed'`),
+            WHERE execution_id = ${executionId} AND status NOT IN ('completed', 'interrupted')`),
         ),
       ),
     setInterrupted: (executionId) =>
@@ -382,24 +382,24 @@ const makeOwnerWorkflowStorage = Effect.gen(function* () {
         Effect.flatMap(Clock.currentTimeMillis, (now) =>
           Effect.asVoid(sql`
             UPDATE owner_workflow_executions SET status = 'interrupted', updated_at = ${now}
-            WHERE execution_id = ${executionId} AND status <> 'completed'`),
+            WHERE execution_id = ${executionId} AND status NOT IN ('completed', 'interrupted')`),
         ),
       ),
     setResult: Effect.fnUntraced(function* (executionId, result) {
+      const existing = yield* step("execution.result")(byExecution(executionId));
+      if (Option.isNone(existing))
+        return yield* failure("execution.result", "invalid_state", executionId);
+      if (existing.value.status === "completed" || existing.value.status === "interrupted") return;
       const status = Match.valueTags(result, {
         Complete: () => "completed" as const,
         Suspended: () => "suspended" as const,
       });
       const json = yield* encodeJson("execution.result", result);
       const now = yield* Clock.currentTimeMillis;
-      const changed = yield* step("execution.result")(sql`
+      yield* step("execution.result")(sql`
         UPDATE owner_workflow_executions
         SET status = ${status}, result_json = ${json}, updated_at = ${now}
-        WHERE execution_id = ${executionId} RETURNING execution_id`);
-      yield* Effect.when(
-        Effect.fail(failure("execution.result", "invalid_state", executionId)),
-        Effect.succeed(changed.length !== 1),
-      );
+        WHERE execution_id = ${executionId} AND status NOT IN ('completed', 'interrupted')`);
     }),
     activityResult: (executionId, activityName, attempt) =>
       step("activity.read")(activityRow({ executionId, activityName, attempt })).pipe(

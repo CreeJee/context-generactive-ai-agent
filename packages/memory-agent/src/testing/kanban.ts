@@ -323,7 +323,7 @@ export const waitForCards = Effect.fn("waitForCards")(function* (
   const workflows = yield* Workflows;
   return yield* workflows.get(sessionId).pipe(
     Effect.map((state) => state.plan?.steps ?? []),
-    Effect.repeat({ until: ready, schedule: Schedule.spaced("20 millis") }),
+    Effect.repeat({ until: ready, schedule: Schedule.spaced("10 millis") }),
     Effect.timeout("15 seconds"),
   );
 });
@@ -335,7 +335,7 @@ export const attemptOutcome = Effect.fn("attemptOutcome")(function* (key: CardAt
     .attempt(key)
     .pipe(
       Effect.map(Option.flatMapNullishOr((attempt) => attempt.outcome)),
-      Effect.repeat({ until: Option.isSome, schedule: Schedule.spaced("20 millis") }),
+      Effect.repeat({ until: Option.isSome, schedule: Schedule.spaced("10 millis") }),
       Effect.timeout("15 seconds"),
     );
   return Option.getOrThrow(outcome);

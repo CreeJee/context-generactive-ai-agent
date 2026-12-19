@@ -293,7 +293,7 @@ const make = Effect.gen(function* () {
     });
   const rows =
     <S extends Schema.Top & { readonly DecodingServices: never }>(schema: S) =>
-    <E, R>(query: Effect.Effect<ReadonlyArray<unknown>, E, R>) =>
+    <A, E, R>(query: Effect.Effect<ReadonlyArray<A>, E, R>) =>
       Effect.flatMap(query, Schema.decodeUnknownEffect(Schema.Array(schema)));
 
   /** Boards `k` with their Goal instance's session and its project. */

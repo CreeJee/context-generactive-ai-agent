@@ -2,11 +2,12 @@ import * as Num from "effect/Number";
 import * as Order from "effect/Order";
 import { Effect, Iterable, MutableHashMap, Option } from "effect";
 import { expect } from "vite-plus/test";
+import { nativeVectorIndexLayer } from "../../src/memory/embedding/native-vector-index.ts";
 import { Graph } from "../../src/memory/graph.ts";
 import { conversation } from "../support/memory-graph.ts";
 import { testAgent } from "../support/test-env.ts";
 
-testAgent()("memory graph", (it) => {
+testAgent({ vectorIndex: nativeVectorIndexLayer })("memory graph", (it) => {
   it.effect("expands from a seed with decaying utility and explains each path", () =>
     Effect.gen(function* () {
       const { project, user, assistant, call, result } = yield* conversation;

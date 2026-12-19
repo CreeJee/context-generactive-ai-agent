@@ -85,17 +85,8 @@ const listsBranches = (component: string) => {
 };
 const downloadCapablePackageRunner = /^(?:npx|pnpx)(?:\s|$)/u;
 const ShellScript = Schema.Struct({ script: Schema.String });
-const decodeSkillArguments = Schema.decodeUnknownOption(
-  Schema.fromJsonString(
-    Schema.Struct({
-      program: Schema.Struct({ runtime: Schema.Literal("sh"), ...ShellScript.fields }),
-    }),
-  ),
-);
 /** The sh script a call of each tool would run. */
 const shellScripts = {
-  save_code_skill: (argumentsJson: string) =>
-    Option.map(decodeSkillArguments(argumentsJson), ({ program }) => program),
   run_command: Schema.decodeUnknownOption(Schema.fromJsonString(ShellScript)),
 } satisfies Record<string, (argumentsJson: string) => Option.Option<typeof ShellScript.Type>>;
 const shellScriptOf = (toolName: string) =>

@@ -74,6 +74,25 @@ interface WorkerSession {
   readonly busy: <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
 }
 
+const spawnWorker =
+  (
+    file: ConstructorParameters<typeof Worker>[0],
+    options: ConstructorParameters<typeof Worker>[1],
+    spawned: Deferred.Deferred<Worker, ImportWorkerFailed>,
+  ) =>
+  () => {
+    // A spawn that throws is only retried by the protocol; settle the wait below with it.
+    try {
+      const worker = new Worker(file, options);
+      worker.unref();
+      Deferred.doneUnsafe(spawned, Exit.succeed(worker));
+      return worker;
+    } catch (cause) {
+      Deferred.doneUnsafe(spawned, Exit.fail(ImportWorkerFailed.make({ reason: "start" })));
+      return Effect.runSync(Effect.die(cause));
+    }
+  };
+
 /** The worker thread behind a session, over Effect RPC. Its Scope stops the worker. */
 const rpcSession = (setup: ImportWorkerSetup) =>
   Effect.gen(function* () {
@@ -82,18 +101,7 @@ const rpcSession = (setup: ImportWorkerSetup) =>
       Effect.mapError(() => ImportWorkerFailed.make({ reason: "start" })),
     );
     const options = yield* runtimeWorkerOptions(setup);
-    const workers = NodeWorker.layer(() => {
-      // A spawn that throws is only retried by the protocol; settle the wait below with it.
-      try {
-        const worker = new Worker(file, options);
-        worker.unref();
-        Deferred.doneUnsafe(spawned, Exit.succeed(worker));
-        return worker;
-      } catch (cause) {
-        Deferred.doneUnsafe(spawned, Exit.fail(ImportWorkerFailed.make({ reason: "start" })));
-        throw cause;
-      }
-    });
+    const workers = NodeWorker.layer(spawnWorker(file, options, spawned));
     // A count may be asked for while a pass streams; each holds a slot until it is answered. The
     // pass's write turns hold two more, and a turn must not wait for a slot while it holds the
     // server's connection.

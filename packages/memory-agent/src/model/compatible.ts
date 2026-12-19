@@ -1093,7 +1093,7 @@ const withDiagnostic = (error: AiError.AiError, diagnostic: string): AiError.AiE
     : Option.getOrElse(
         encodeReason(error.reason).pipe(
           Option.flatMap((encoded) =>
-            "description" in encoded && Predicate.isString(encoded.description)
+            Predicate.hasProperty(encoded, "description") && Predicate.isString(encoded.description)
               ? decodeReason({ ...encoded, description: `${encoded.description}\n${diagnostic}` })
               : Option.none(),
           ),

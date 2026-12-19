@@ -1,4 +1,4 @@
-import { Config, Effect, Layer, ManagedRuntime } from "effect";
+import { Config, Effect, Layer, ManagedRuntime, MutableRef } from "effect";
 import { nodePlatformLayer, type NodePlatform } from "memory-agent/node-platform";
 import { defaultStorageRoot, memoryAgentLayer, stopAllCommands } from "memory-agent";
 import { configureRuntimeRoot } from "memory-agent/runtime-resources";
@@ -7,9 +7,15 @@ import { observabilityLayer } from "./observability.ts";
 
 // Config is evaluated when the runtime first builds its services, after CLI options are applied.
 type MemoryAgentLayer = ReturnType<typeof memoryAgentLayer>;
-let configuredStorageRoot: string | undefined;
-let configuredBuildConfig: BuildServerConfig = {};
-let configuredRelease = "0.0.0-dev";
+const backendConfig = MutableRef.make<{
+  readonly storageRoot: string | undefined;
+  readonly buildConfig: BuildServerConfig;
+  readonly release: string;
+}>({
+  storageRoot: undefined,
+  buildConfig: {},
+  release: "0.0.0-dev",
+});
 
 /** Called by the bundled server entry before the first request builds any agent service. */
 export function configureAgentBackend(options: {
@@ -20,22 +26,25 @@ export function configureAgentBackend(options: {
   /** The release version this executable was built as; defect reports name it. */
   readonly release: string;
 }): void {
-  configuredStorageRoot = options.storageRoot;
-  configuredBuildConfig = options.buildConfig;
-  configuredRelease = options.release;
+  MutableRef.set(backendConfig, {
+    storageRoot: options.storageRoot,
+    buildConfig: options.buildConfig,
+    release: options.release,
+  });
   configureRuntimeRoot(options.runtimeRoot);
 }
 const agentLayer: Layer.Layer<
   Layer.Success<MemoryAgentLayer>,
   Layer.Error<MemoryAgentLayer> | Config.ConfigError
 > = Layer.unwrap(
-  Effect.suspend(() =>
-    configuredStorageRoot === undefined
+  Effect.suspend(() => {
+    const { storageRoot } = MutableRef.get(backendConfig);
+    return storageRoot === undefined
       ? Effect.flatMap(defaultStorageRoot, (home) =>
           Config.String("CONTEXT_AGENT_HOME").pipe(Config.withDefault(home)),
         )
-      : Effect.succeed(configuredStorageRoot),
-  ).pipe(Effect.map(memoryAgentLayer)),
+      : Effect.succeed(storageRoot);
+  }).pipe(Effect.map(memoryAgentLayer)),
 );
 // The tracer sits below the agent services so their construction and every later run are traced.
 const runtimeLayer: Layer.Layer<
@@ -43,9 +52,10 @@ const runtimeLayer: Layer.Layer<
   Layer.Error<typeof agentLayer> | Layer.Error<typeof observabilityLayer>
 > = agentLayer.pipe(
   Layer.provide(
-    Layer.suspend(() =>
-      buildConfigLayer({ ...configuredBuildConfig, CONTEXT_AGENT_RELEASE: configuredRelease }),
-    ),
+    Layer.suspend(() => {
+      const { buildConfig, release } = MutableRef.get(backendConfig);
+      return buildConfigLayer({ ...buildConfig, CONTEXT_AGENT_RELEASE: release });
+    }),
   ),
   Layer.provideMerge(observabilityLayer),
   Layer.provideMerge(nodePlatformLayer),

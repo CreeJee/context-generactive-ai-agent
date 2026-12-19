@@ -4,8 +4,6 @@ import { cn } from "cn";
 import { mergeProps } from "@ui-sdk/react/primitive";
 import { Textarea as TextareaPrimitive } from "@ui-sdk/react/textarea";
 
-import "./dom-globals.ts";
-
 /** A caller may rename the part's data-slot; a ui-sdk part keeps its own, so a custom one is re-applied on the rendered element. */
 type Slot = { "data-slot"?: string };
 

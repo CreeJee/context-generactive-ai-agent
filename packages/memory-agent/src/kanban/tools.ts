@@ -260,10 +260,10 @@ const make = Effect.gen(function* () {
             Effect.succeed({ error: "question_answer_refused" as const, reason: refused.reason }),
           QuestionNotFound: ({ questionId }) =>
             Effect.succeed({ error: "question_not_found" as const, questionId }),
-          PlanOutcomesRejected: ({ unknown }) =>
+          PlanOutcomesRejected: (rejected) =>
             Effect.succeed({
               error: "plan_outcomes_rejected" as const,
-              issues: unknown.map(unknownStepOutcomeText),
+              issues: rejected.unknown.map(unknownStepOutcomeText),
             }),
         }),
         Effect.provideContext(runtime),

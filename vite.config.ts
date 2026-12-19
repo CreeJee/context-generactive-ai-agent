@@ -202,6 +202,25 @@ export default defineConfig({
           "shadcn/require-static-classes": "error",
           "react/exhaustive-deps": "error",
           "react/exhaustive-effect-dependencies": "error",
+          "react/only-export-components": [
+            "error",
+            {
+              allowConstantExport: true,
+              allowExportNames: [
+                "meta",
+                "links",
+                "headers",
+                "loader",
+                "action",
+                "clientLoader",
+                "clientAction",
+                "HydrateFallback",
+                "ErrorBoundary",
+                "shouldRevalidate",
+                "handle",
+              ],
+            },
+          ],
           "react/refs": "error",
           "react/rules-of-hooks": "error",
           "react/set-state-in-effect": "error",
@@ -214,6 +233,13 @@ export default defineConfig({
         files: ["apps/agent/app/components/ui/**"],
         rules: {
           "shadcn/no-restyle": "off",
+          "react/only-export-components": "off",
+        },
+      },
+      {
+        files: ["**/*.{test,spec,browser}.{ts,tsx,js,jsx}"],
+        rules: {
+          "react/only-export-components": "off",
         },
       },
       {
@@ -245,21 +271,6 @@ export default defineConfig({
         files: ["**"],
         plugins: ["effecttsgo"],
         rules: { ...effectStrict.rules, ...effectAdoptedRules },
-      },
-      {
-        // The hand-run Playwright check is the repository's one plain JavaScript script (README):
-        // it drives the browser through Promise APIs and holds no Effect code.
-        files: ["tools/navigation-verification.mjs"],
-        // Oxlint ignores an override's plugin rules unless the override names the plugin too.
-        plugins: ["effecttsgo"],
-        rules: {
-          "effecttsgo/async-function": "off",
-          "effecttsgo/global-console": "off",
-          "effecttsgo/global-fetch": "off",
-          "effecttsgo/new-promise": "off",
-          "effecttsgo/process-env": "off",
-          "effecttsgo/strict-boolean-expressions": "off",
-        },
       },
       {
         // Packages keep collections in Effect's types (docs/map-set-audit-2026-10-06.md).

@@ -250,6 +250,23 @@ const mcpToolNames = Effect.fnUntraced(function* (sessionId: string) {
   return run.tools.map((tool) => tool.tool.name);
 });
 
+const runningGoal = (sessionId: string) =>
+  current(
+    Effect.gen(function* () {
+      const workflows = yield* Workflows;
+      yield* workflows.move(sessionId, "goal");
+      yield* workflows.updateGoal(sessionId, goalInput);
+      yield* workflows.updatePlan(sessionId, {
+        summary: "Cards",
+        steps: [card("a")],
+        risks: [],
+        openQuestions: [],
+        status: "ready",
+      });
+      yield* workflows.move(sessionId, "run");
+    }),
+  );
+
 const saveGoal = `call update_goal ${JSON.stringify({
   statement: "Ship the login page",
   outcomes: [{ id: "o1", text: "The login page is live" }],
@@ -506,8 +523,8 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       const allowed = yield* editor("allow");
       const done = yield* allowed.prompt(yield* allowed.newSession, "shell: printf from-editor $1");
       expect(done.stopReason).toBe("end_turn");
-      expect(allowed.permissions).toEqual(["코드 스킬 저장"]);
-      expect(allowed.text()).toContain("scriptSha256");
+      expect(allowed.permissions).toEqual(["명령 실행"]);
+      expect(allowed.text()).toContain("from-editor");
       const kinds = allowed.updates.map((notification) => notification.update.sessionUpdate);
       expect(kinds).toContain("tool_call");
       expect(kinds).toContain("tool_call_update");
@@ -893,6 +910,10 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       const { agent, newSession, prompt, updates } = yield* editor();
       const sessionId = yield* newSession;
       yield* prompt(sessionId, "remember this line");
+      yield* until(
+        () => updates.some((sent) => sent.update.sessionUpdate === "available_commands_update"),
+        "the composer commands",
+      );
       updates.length = 0;
       yield* sdk(() =>
         agent.request(acp.methods.agent.session.load, {
@@ -1072,7 +1093,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
         expect(page.pending()).toHaveLength(1);
         // The run goes on once the editor allowed the call, and its turn ends with the run.
         yield* until(() => allowed.work.length === 2, "the end of the resumed run");
-        expect(allowed.permissions).toEqual(["코드 스킬 저장"]);
+        expect(allowed.permissions).toEqual(["명령 실행"]);
         expect(allowed.text()).toContain("Shell said");
         expect(allowed.work).toEqual(["running", "idle"].map((state) => ({ sessionId, state })));
         expect((yield* openPage(sessionId)).opened.interrupts).toBeNull();
@@ -1082,7 +1103,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
         const declinedId = yield* rejected.newSession;
         yield* (yield* openPage(declinedId)).send("shell: printf never $1");
         yield* until(() => rejected.work.length === 2, "the end of the declined run");
-        expect(rejected.permissions).toEqual(["코드 스킬 저장"]);
+        expect(rejected.permissions).toEqual(["명령 실행"]);
         expect(rejected.text()).toContain("User declined tool execution");
         expect((yield* openPage(declinedId)).opened.interrupts).toBeNull();
         expect((yield* rejected.prompt(declinedId, "hello after the decline")).stopReason).toBe(
@@ -1097,8 +1118,8 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       // An editor that takes approvals only inside a prompt, as Zed.
       const { newSession, prompt, permissions, text, work } = yield* editor("allow");
       const sessionId = yield* newSession;
-      // A Goal's run that waits for an approval keeps every new turn out.
-      yield* prompt(sessionId, `/goal ${saveGoal}`);
+      // A Goal's run that waits for an approval keeps every new turn out (`approval_pending`).
+      yield* runningGoal(sessionId);
       const page = yield* openPage(sessionId);
       yield* page.send("shell: printf from-page $1");
       expect(page.pending()).toHaveLength(1);
@@ -1106,7 +1127,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       expect(permissions).toEqual([]);
       // The prompt asks about the waiting call, the run goes on, and then the message is sent.
       expect((yield* prompt(sessionId, "hello after the approval")).stopReason).toBe("end_turn");
-      expect(permissions).toEqual(["코드 스킬 저장"]);
+      expect(permissions).toEqual(["명령 실행"]);
       expect(text()).toContain("Shell said");
       expect(
         (yield* (yield* Nodes).session(sessionId))
@@ -1122,7 +1143,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       const answer = yield* Deferred.make<"allow" | "always" | "reject">();
       const { newSession, prompt, permissions } = yield* editor(answer, true);
       const sessionId = yield* newSession;
-      yield* prompt(sessionId, `/goal ${saveGoal}`);
+      yield* runningGoal(sessionId);
       yield* (yield* openPage(sessionId)).send("shell: printf from-page $1");
       yield* until(() => permissions.length === 1, "the question of the relayed run");
       // t3code declines the approvals it shows when the user sends a message instead.

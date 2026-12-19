@@ -8,6 +8,7 @@ import {
   storageEmbeddingMode,
 } from "../../src/cli/read-only-storage.ts";
 import { Indexer } from "../../src/memory/embedding/indexer.ts";
+import { nativeVectorIndexLayer } from "../../src/memory/embedding/native-vector-index.ts";
 import { readStructuredEvidence, traceStructuredEvidence } from "../../src/memory/evidence.ts";
 import { MemorySearch } from "../../src/memory/search.ts";
 import { Projects } from "../../src/projects/projects.ts";
@@ -22,7 +23,7 @@ import { TestEnv, testAgent } from "../support/test-env.ts";
  * is whether that second, read-only assembly opens at all next to the open agent and returns the
  * same stored text, so that is what this checks.
  */
-testAgent()("the CLI's read-only storage assembly", (it) => {
+testAgent({ vectorIndex: nativeVectorIndexLayer })("the CLI's read-only storage assembly", (it) => {
   /** The CLI's own composition root, built as a command builds it, over `storage`. */
   const readOnly = (storage: string) =>
     // The entry point's platform services are merged in, as NodeServices does for the real

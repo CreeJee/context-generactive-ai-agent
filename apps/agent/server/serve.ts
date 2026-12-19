@@ -12,6 +12,7 @@ import {
   FileSystem,
   Layer,
   ManagedRuntime,
+  Match,
   Option,
   Schema,
   Scope,
@@ -143,12 +144,11 @@ export const answer = Effect.fnUntraced(function* (
 });
 
 function listenFor(exposure: Exposure) {
-  switch (exposure.kind) {
-    case "loopback":
-      return { address: "127.0.0.1", acceptsHost: isLoopbackHost };
-    case "broadcast":
-      return { address: "0.0.0.0", acceptsHost: () => true };
-  }
+  return Match.value(exposure.kind).pipe(
+    Match.when("loopback", () => ({ address: "127.0.0.1", acceptsHost: isLoopbackHost })),
+    Match.when("broadcast", () => ({ address: "0.0.0.0", acceptsHost: () => true })),
+    Match.exhaustive,
+  );
 }
 
 /** A listening TCP server's address; a pipe's is a string. */

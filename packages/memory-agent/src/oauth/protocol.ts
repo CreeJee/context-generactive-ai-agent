@@ -1,7 +1,7 @@
 import { Data, Effect, Function as EffectFunction } from "effect";
 import { Digest, SecureRandom } from "effect/crypto";
 import { optionalProperty } from "../optional-property.ts";
-import { Option, Schema } from "effect";
+import { Match, Option, Schema } from "effect";
 import { JsonValue } from "../json.ts";
 import { SubscriptionAccountProvider } from "../providers/contracts.ts";
 
@@ -486,73 +486,81 @@ function decodeProviderEventBody(
     if (provider === "openai") {
       return Option.match(Schema.decodeUnknownOption(OpenAiWireEvent)(json), {
         onNone: () => null,
-        onSome: (event): NormalizedStreamEvent | null => {
-          switch (event.type) {
-            case "response.reasoning_summary_part.added":
-              return NormalizedStreamEvent["reasoning-summary-start"]({
-                id: event.item_id,
-                summaryIndex: event.summary_index,
-                text: event.part.text,
-              });
-            case "response.reasoning_summary_text.delta":
-              return NormalizedStreamEvent["reasoning-summary-delta"]({
-                id: event.item_id,
-                summaryIndex: event.summary_index,
-                delta: event.delta,
-              });
-            case "response.reasoning_summary_part.done":
-              return NormalizedStreamEvent["reasoning-summary-end"]({
-                id: event.item_id,
-                summaryIndex: event.summary_index,
-                text: event.part.text,
-              });
-            default:
-              break;
-          }
-          if (event.type === "response.output_text.delta")
-            return NormalizedStreamEvent.text({ text: event.delta });
-          if (event.type === "response.completed")
-            return NormalizedStreamEvent.usage({
-              promptTokens: event.response.usage.input_tokens,
-              completionTokens: event.response.usage.output_tokens,
-              ...optionalProperty(
-                "cachedPromptTokens",
-                event.response.usage.input_tokens_details?.cached_tokens,
-              ),
-            });
-          if (event.type === "response.failed")
-            return NormalizedStreamEvent.error({
-              code: event.response.error.code ?? "response_failed",
-              message: event.response.error.message,
-            });
-          if (event.type === "error")
-            return NormalizedStreamEvent.error({
-              code: event.code ?? "provider_error",
-              message: event.message,
-            });
-          if (event.type === "response.output_item.added")
-            return NormalizedStreamEvent["tool-call-start"]({
-              index: event.output_index,
-              id: event.item.call_id,
-              name: event.item.name,
-            });
-          if (event.type === "response.function_call_arguments.delta")
-            return NormalizedStreamEvent["tool-call-arguments"]({
-              index: event.output_index,
-              delta: event.delta,
-            });
-          if (event.item.type === "reasoning")
-            return NormalizedStreamEvent.reasoning({
-              id: event.item.id,
-              encryptedContent: event.item.encrypted_content,
-            });
-          return NormalizedStreamEvent["tool-call"]({
-            index: event.output_index,
-            id: event.item.call_id,
-            name: event.item.name,
-            arguments: event.item.arguments,
-          });
-        },
+        onSome: (event): NormalizedStreamEvent | null =>
+          Match.value(event).pipe(
+            Match.when({ type: "response.reasoning_summary_part.added" }, (e) =>
+              NormalizedStreamEvent["reasoning-summary-start"]({
+                id: e.item_id,
+                summaryIndex: e.summary_index,
+                text: e.part.text,
+              }),
+            ),
+            Match.when({ type: "response.reasoning_summary_text.delta" }, (e) =>
+              NormalizedStreamEvent["reasoning-summary-delta"]({
+                id: e.item_id,
+                summaryIndex: e.summary_index,
+                delta: e.delta,
+              }),
+            ),
+            Match.when({ type: "response.reasoning_summary_part.done" }, (e) =>
+              NormalizedStreamEvent["reasoning-summary-end"]({
+                id: e.item_id,
+                summaryIndex: e.summary_index,
+                text: e.part.text,
+              }),
+            ),
+            Match.when({ type: "response.output_text.delta" }, (e) =>
+              NormalizedStreamEvent.text({ text: e.delta }),
+            ),
+            Match.when({ type: "response.completed" }, (e) =>
+              NormalizedStreamEvent.usage({
+                promptTokens: e.response.usage.input_tokens,
+                completionTokens: e.response.usage.output_tokens,
+                ...optionalProperty(
+                  "cachedPromptTokens",
+                  e.response.usage.input_tokens_details?.cached_tokens,
+                ),
+              }),
+            ),
+            Match.when({ type: "response.failed" }, (e) =>
+              NormalizedStreamEvent.error({
+                code: e.response.error.code ?? "response_failed",
+                message: e.response.error.message,
+              }),
+            ),
+            Match.when({ type: "error" }, (e) =>
+              NormalizedStreamEvent.error({
+                code: e.code ?? "provider_error",
+                message: e.message,
+              }),
+            ),
+            Match.when({ type: "response.output_item.added" }, (e) =>
+              NormalizedStreamEvent["tool-call-start"]({
+                index: e.output_index,
+                id: e.item.call_id,
+                name: e.item.name,
+              }),
+            ),
+            Match.when({ type: "response.function_call_arguments.delta" }, (e) =>
+              NormalizedStreamEvent["tool-call-arguments"]({
+                index: e.output_index,
+                delta: e.delta,
+              }),
+            ),
+            Match.orElse((e) =>
+              e.item.type === "reasoning"
+                ? NormalizedStreamEvent.reasoning({
+                    id: e.item.id,
+                    encryptedContent: e.item.encrypted_content,
+                  })
+                : NormalizedStreamEvent["tool-call"]({
+                    index: e.output_index,
+                    id: e.item.call_id,
+                    name: e.item.name,
+                    arguments: e.item.arguments,
+                  }),
+            ),
+          ),
       });
     }
     return Option.match(Schema.decodeUnknownOption(AnthropicWireEvent)(json), {

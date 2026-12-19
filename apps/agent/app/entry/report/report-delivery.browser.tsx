@@ -12,7 +12,8 @@ import { ReportDelivery } from "./report-delivery";
 
 const DeliveryCommandJson = Schema.fromJsonString(DeliveryCommand);
 const encodeDeliveryResult = Schema.encodeEffect(ReportDeliveryResult);
-import { DiagnosisState, ReportDiagnosisReview } from "./report-diagnosis";
+import { ReportDiagnosisReview } from "./report-diagnosis";
+import { DiagnosisState } from "./report-diagnosis-model";
 
 describe("report review and delivery", () => {
   it.live("sends the reviewed text to the server's webhook and falls back on failure", () =>

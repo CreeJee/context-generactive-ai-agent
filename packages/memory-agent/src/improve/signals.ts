@@ -109,7 +109,7 @@ export const collectSignals = Effect.fn("Improve.collectSignals")(function* (
     SignalsFailed.make({ reason: "storage", cause });
   const rows =
     <S extends Schema.Top & { readonly DecodingServices: never }>(schema: S) =>
-    (query: Effect.Effect<ReadonlyArray<unknown>, SqlError.SqlError>) =>
+    <A>(query: Effect.Effect<ReadonlyArray<A>, SqlError.SqlError>) =>
       query.pipe(
         Effect.flatMap(Schema.decodeUnknownEffect(Schema.Array(schema))),
         Effect.mapError(failed),

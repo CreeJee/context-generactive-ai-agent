@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest";
-import { Deferred, Effect, Fiber, Stream } from "effect";
+import { Deferred, Effect, Fiber, Match, Stream } from "effect";
 import { gitNames } from "../src/files/git-grep.ts";
 import { searchTextFilesEffect } from "../src/files/search.ts";
 import { PathRejected } from "../src/files/paths.ts";
@@ -18,16 +18,16 @@ it.effect(
           query: "match",
           caseSensitive: true,
           start: { file: 0, line: 0 },
-          readBytes: (path) => {
-            switch (path) {
-              case "first":
-                return Deferred.await(first).pipe(Effect.as(bytes("match first")));
-              case "second":
-                return Deferred.succeed(second, undefined).pipe(Effect.as(bytes("match second")));
-              default:
-                return Effect.fail(PathRejected.make({ path, reason: "not_found" }));
-            }
-          },
+          readBytes: (path) =>
+            Match.value(path).pipe(
+              Match.when("first", () =>
+                Deferred.await(first).pipe(Effect.as(bytes("match first"))),
+              ),
+              Match.when("second", () =>
+                Deferred.succeed(second, undefined).pipe(Effect.as(bytes("match second"))),
+              ),
+              Match.orElse(() => Effect.fail(PathRejected.make({ path, reason: "not_found" }))),
+            ),
         }),
       );
       yield* Deferred.await(second);

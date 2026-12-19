@@ -114,8 +114,10 @@ const credentialStoreFailure = (provider: OAuthProvider, stage: CredentialStoreS
   });
 
 /** A failed open keeps its `entry_open` stage; any other failure is the stage of the call. */
-const storeFailure = (provider: OAuthProvider, stage: CredentialStoreStage) => (cause: unknown) =>
-  Schema.is(OAuthHarnessError)(cause) ? cause : credentialStoreFailure(provider, stage);
+const storeFailure =
+  (provider: OAuthProvider, stage: CredentialStoreStage) =>
+  <C>(cause: C) =>
+    Schema.is(OAuthHarnessError)(cause) ? cause : credentialStoreFailure(provider, stage);
 
 /** Credentials in the vault entry `open` gives each provider; never in SQLite. */
 export const createKeychainCredentialStore = <E>(
@@ -297,7 +299,7 @@ const safeTransportCode = (error: Error): string =>
         Option.getOrElse(() => "other"),
       );
 /** The transport code of a rejected native request; anything but an `Error` is `other`. */
-const transportCodeOf = (cause: unknown) =>
+const transportCodeOf = <C>(cause: C) =>
   Predicate.isError(cause) ? safeTransportCode(cause) : "other";
 
 // Codes raised before any request byte is written: name resolution, TCP connect or TLS handshake.

@@ -117,7 +117,7 @@ const stored = <A, E>(step: keyof typeof ImportStoreReason.cases, effect: Effect
   );
 
 /** What settings says went wrong: the failures' tags, never the transcript's content. */
-const failureOf = (cause: Cause.Cause<unknown>) => failureTags(cause).slice(0, failureLength);
+const failureOf = <E>(cause: Cause.Cause<E>) => failureTags(cause).slice(0, failureLength);
 
 /** True when `candidate` is `root` or below it. Compared by spelling: a recorded cwd may be gone. */
 function isWithin(root: string, candidate: string): boolean {
@@ -216,7 +216,7 @@ const make = (home: string) =>
      * Records why a transcript failed, so the pass can go on with the rest. Keeps how far the
      * transcript was read and what it wrote; size -1 makes the next pass retry it.
      */
-    const recordFailure = (transcript: Transcript, cause: Cause.Cause<unknown>) =>
+    const recordFailure = <E>(transcript: Transcript, cause: Cause.Cause<E>) =>
       Effect.flatMap(
         nowIso,
         (now) => sql`

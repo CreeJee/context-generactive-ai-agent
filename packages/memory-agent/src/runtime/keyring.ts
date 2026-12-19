@@ -320,7 +320,7 @@ export const resetKeychainCacheForTest = (): void => {
   MutableHashMap.clear(fileLocks);
 };
 
-const toKeyringFailure = (cause: unknown): KeyringFailure =>
+const toKeyringFailure = <C>(cause: C): KeyringFailure =>
   cause instanceof Cause.UnknownError || Schema.is(SecretFileStoreFailed)(cause)
     ? cause
     : new Cause.UnknownError(cause);
