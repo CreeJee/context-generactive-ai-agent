@@ -2,7 +2,8 @@
   "extends": "../../packages/memory-agent/tsconfig.json",
   "compilerOptions": {
     "composite": false,
-    "incremental": false,
+    "incremental": true,
+    "tsBuildInfoFile": "../../node_modules/.cache/tsbuildinfo/chat-store-check.tsbuildinfo",
     "declaration": false,
     "declarationMap": false,
     "typeRoots": ["../../packages/memory-agent/node_modules/@types"]

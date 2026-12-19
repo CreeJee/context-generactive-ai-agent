@@ -1297,12 +1297,13 @@ describe("OpenAI compatible settings", () => {
           keys: (entry) => ({
             get: Effect.sync(() => Option.getOrNull(MutableHashMap.get(stored, entry))),
             set: (value) =>
-              Effect.sync(
-                () =>
-                  void (value === null
-                    ? MutableHashMap.remove(stored, entry)
-                    : MutableHashMap.set(stored, entry, value)),
-              ),
+              Effect.sync(() => {
+                if (value === null) {
+                  MutableHashMap.remove(stored, entry);
+                  return;
+                }
+                MutableHashMap.set(stored, entry, value);
+              }),
           }),
           ...webCrypto,
         });

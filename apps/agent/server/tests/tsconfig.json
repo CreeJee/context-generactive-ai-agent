@@ -4,6 +4,7 @@
   "exclude": [],
   "compilerOptions": {
     "composite": false,
-    "incremental": false
+    "incremental": true,
+    "tsBuildInfoFile": "../../../../node_modules/.cache/tsbuildinfo/agent-server-tests.tsbuildinfo"
   }
 }

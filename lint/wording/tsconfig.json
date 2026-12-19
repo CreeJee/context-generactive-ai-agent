@@ -4,7 +4,9 @@
     "strict": true,
     "types": ["node"],
     "typeRoots": ["../../packages/memory-agent/node_modules/@types"],
-    "skipLibCheck": true
+    "skipLibCheck": true,
+    "incremental": true,
+    "tsBuildInfoFile": "../../node_modules/.cache/tsbuildinfo/wording-lint.tsbuildinfo"
   },
   "include": ["**/*.ts"]
 }
