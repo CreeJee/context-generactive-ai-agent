@@ -147,7 +147,7 @@ testAgent({ testProvider: { responder: heldDefaultTurn } })(
           expect(later).toEqual([]);
           // Its first model step is told the cut write; nothing ran it again.
           expect(
-            first!.history.some(
+            first.history.some(
               (message) => message.role === "user" && messageText(message).includes(cutCallNotice),
             ),
           ).toBe(true);
@@ -353,7 +353,7 @@ testAgent({ testProvider: { responder: heldDefaultTurn } })(
         const delivered = Effect.flatMap(
           sqlAll(
             "SELECT delivered_run_id FROM orchestrator_notifications WHERE id = ?",
-            String(waiting?.id),
+            waiting?.id,
           ),
           Schema.decodeUnknownEffect(Schema.Array(BoardCall)),
         );

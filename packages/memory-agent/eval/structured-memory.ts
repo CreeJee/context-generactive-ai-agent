@@ -132,7 +132,7 @@ const program = Effect.gen(function* () {
   // Freeze the question time after all fixture events, before any model requests.
   const questionAt = seeded.cases
     .flatMap((fixture) => fixture.sources.map((source) => source.createdAt))
-    .sort()
+    .toSorted()
     .at(-1)!;
   const snapshots = yield* Effect.forEach(
     seeded.cases,
@@ -331,8 +331,10 @@ const program = Effect.gen(function* () {
     );
 
   const profile = yield* storedOAuthProfiles("anthropic").pipe(
-    Effect.map((profiles) => profiles.find((entry) => entry.selected)),
-    Effect.mapError(() => BenchmarkFailed.make({ reason: "profile" })),
+    Effect.mapBoth({
+      onSuccess: (profiles) => profiles.find((entry) => entry.selected),
+      onFailure: () => BenchmarkFailed.make({ reason: "profile" }),
+    }),
   );
   if (profile === undefined) return yield* BenchmarkFailed.make({ reason: "profile" });
   const vault = yield* OAuthKeychain;
@@ -348,7 +350,7 @@ const program = Effect.gen(function* () {
     snapshots.flatMap((arms, index) =>
       variants.map((_, position) => ({
         repeat,
-        arm: arms[(index + repeat + position) % variants.length]!,
+        arm: arms[(index + repeat + position) % variants.length],
       })),
     ),
   );
@@ -428,7 +430,7 @@ const program = Effect.gen(function* () {
         `${rows.length}/${seeded.cases.length * variants.length * repeats} ${arm.fixture.name} ${arm.variant}: ${value === arm.fixture.expected ? "correct" : "incorrect"}`,
       );
     }),
-    { discard: true },
+    { discard: true, concurrency: 1 },
   );
   yield* Console.log(yield* encode(report().summary));
 });

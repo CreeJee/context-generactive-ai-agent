@@ -1,5 +1,6 @@
 import {
   Array as Arr,
+  Cause,
   Duration,
   Effect,
   FileSystem,
@@ -154,14 +155,22 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
   const git = yield* findExecutable("git");
   // Without the addon, included files are copied whole.
   const nativeIo = yield* requireRuntime("native-io").pipe(
-    Effect.flatMap((nativeIo) => Effect.try(() => nativeIo.loadNativeIo())),
+    Effect.flatMap((nativeIo) =>
+      Effect.try({
+        try: () => nativeIo.loadNativeIo(),
+        catch: (cause) => new Cause.UnknownError(cause),
+      }),
+    ),
     Effect.asSome,
     Effect.catch((cause) =>
       Effect.as(logFailure("File cloning unavailable")(cause), Option.none()),
     ),
   );
-  const installers = yield* Effect.forEach(dependencyInstalls, (install) =>
-    Effect.map(findExecutable(install.executable), (executable) => ({ ...install, executable })),
+  const installers = yield* Effect.forEach(
+    dependencyInstalls,
+    (install) =>
+      Effect.map(findExecutable(install.executable), (executable) => ({ ...install, executable })),
+    { concurrency: 1 },
   );
   const serially = yield* keyedSerialLimit();
   const leases = yield* Ref.make(HashSet.empty<string>());
@@ -280,7 +289,10 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
     return Option.match(nativeIo, {
       onNone: () => whole,
       onSome: (addon) =>
-        Effect.tryPromise(() => addon.copyFile(from, to)).pipe(Effect.catch(() => whole)),
+        Effect.tryPromise({
+          try: () => addon.copyFile(from, to),
+          catch: (cause) => new Cause.UnknownError(cause),
+        }).pipe(Effect.catch(() => whole)),
     });
   };
   /**
@@ -328,7 +340,9 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
               ),
             )
           : Effect.succeed([entry]);
-      const files = (yield* Effect.forEach(named.filter(isIgnored), filesOf)).flat();
+      const files = (yield* Effect.forEach(named.filter(isIgnored), filesOf, {
+        concurrency: 1,
+      })).flat();
       const byFolder = Arr.groupBy(
         files.filter((file) => !isCredentialPath(file)),
         (file) => path.dirname(file),
@@ -347,7 +361,7 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
                 ),
               ),
             ),
-        { discard: true },
+        { discard: true, concurrency: 1 },
       );
     },
     Effect.catch(logFailure("Worktree include files not copied")),
@@ -434,12 +448,15 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
   );
 
   const checkIds = (operation: Operation, ids: ReadonlyArray<string>) =>
-    Effect.forEach(ids, (id) =>
-      Schema.decodeEffect(KanbanId)(id).pipe(
-        Effect.mapError((cause) =>
-          CardWorktreeFailed.make({ operation, reason: reasons.InvalidId.make({}), cause }),
+    Effect.forEach(
+      ids,
+      (id) =>
+        Schema.decodeEffect(KanbanId)(id).pipe(
+          Effect.mapError((cause) =>
+            CardWorktreeFailed.make({ operation, reason: reasons.InvalidId.make({}), cause }),
+          ),
         ),
-      ),
+      { concurrency: 1 },
     );
 
   /**
@@ -537,8 +554,10 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
   const idsIn = (operation: Operation, folder: string) =>
     fs.exists(folder).pipe(
       Effect.flatMap((exists) => (exists ? fs.readDirectory(folder) : Effect.succeed([]))),
-      Effect.map((names) => names.filter(Schema.is(KanbanId))),
-      Effect.mapError(onDisk(operation)),
+      Effect.mapBoth({
+        onSuccess: (names) => names.filter(Schema.is(KanbanId)),
+        onFailure: onDisk(operation),
+      }),
     );
 
   const describe = Effect.fnUntraced(function* (operation: Operation, card: CardRef) {
@@ -1406,8 +1425,10 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
           .map((entry) => entry.path),
         (worktree) =>
           fs.exists(worktree).pipe(
-            Effect.map((present) => !present),
-            Effect.mapError(onDisk("list")),
+            Effect.mapBoth({
+              onSuccess: (present) => !present,
+              onFailure: onDisk("list"),
+            }),
           ),
       );
     }),
@@ -1426,11 +1447,14 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
             : fail("changes", reasons.GitFailed.make({ exitCode: output.exitCode })),
         );
       const files = nulSeparated(yield* raw(["--name-only", "-z"]));
-      return yield* Effect.forEach(files, (file) =>
-        Effect.map(raw(["--binary", "--", `:(top,literal)${file}`]), (text) => ({
-          file,
-          diff: text,
-        })),
+      return yield* Effect.forEach(
+        files,
+        (file) =>
+          Effect.map(raw(["--binary", "--", `:(top,literal)${file}`]), (text) => ({
+            file,
+            diff: text,
+          })),
+        { concurrency: 1 },
       );
     }),
   });

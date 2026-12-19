@@ -1,4 +1,4 @@
-import { DateTime, Duration, Effect, Option, Schema } from "effect";
+import { Cause, DateTime, Duration, Effect, Option, Schema } from "effect";
 import { providerProtocols, type OAuthProvider } from "./protocol.ts";
 import { OAuthHarnessError, type SubscriptionOAuthClient } from "./validation-harness.ts";
 
@@ -76,7 +76,10 @@ const requestUsage = Effect.fn("requestSubscriptionUsage")(function* (options: {
           : OAuthHarnessError.fromCode("provider_rejected", response.status, context),
     ),
   );
-  const body = yield* Effect.tryPromise(() => response.json()).pipe(
+  const body = yield* Effect.tryPromise({
+    try: () => response.json(),
+    catch: (cause) => new Cause.UnknownError(cause),
+  }).pipe(
     Effect.flatMap(Schema.decodeUnknownEffect(UsageObject)),
     Effect.mapError(() =>
       OAuthHarnessError.fromCode("provider_rejected", response.status, context),

@@ -137,9 +137,9 @@ testAgent({ testProvider: { responder: heldDefaultTurn } })("board agents", (it)
       // Only the named agents, in the list's order; an id the session lacks is left out.
       const [cardAgent, , , chatAgent] = all;
       const named = yield* chat.subagentStatuses(sessionId, [
-        chatAgent!.id,
+        chatAgent.id,
         "no-such-agent",
-        cardAgent!.id,
+        cardAgent.id,
       ]);
       expect(named).toEqual([cardAgent, chatAgent]);
 

@@ -417,7 +417,7 @@ const make = Effect.gen(function* () {
             INSERT INTO node_attachments (node_id, position, attachment_id)
             SELECT ${nodeId}, ${position}, id FROM attachments WHERE id = ${attachmentId}
             ON CONFLICT DO NOTHING`,
-        { discard: true },
+        { discard: true, concurrency: 1 },
       ),
 
     forNode: (nodeId: string) =>
@@ -444,7 +444,7 @@ const make = Effect.gen(function* () {
             (path) => fileIo("purge", fs.remove(path, { force: true })),
             { concurrency: 3, discard: true },
           ),
-        { discard: true },
+        { discard: true, concurrency: 1 },
       );
       return orphaned.length;
     }),

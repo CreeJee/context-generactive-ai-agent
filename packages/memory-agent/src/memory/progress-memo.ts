@@ -1,7 +1,6 @@
 import {
   Array as Arr,
   Context,
-  Data,
   Effect,
   HashMap,
   HashSet,
@@ -110,9 +109,14 @@ const lengthOf = (entries: ReadonlyArray<{ readonly text: string }>) =>
   Arr.reduce(entries, 0, (total, entry) => total + entry.text.length);
 
 /** Some cited ids were not found yet; `found` holds those that were. */
-class EvidencePending extends Data.TaggedError("EvidencePending")<{
-  readonly found: HashMap.HashMap<string, string>;
-}> {}
+class EvidencePending extends Schema.TaggedError<
+  EvidencePending,
+  { readonly brand: unique symbol }
+>()("EvidencePending", {
+  found: Schema.declare((value): value is HashMap.HashMap<string, string> =>
+    HashMap.isHashMap(value),
+  ),
+}) {}
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -209,7 +213,7 @@ const make = Effect.gen(function* () {
       const inAsked = HashMap.filter(found, (_node, id) => asked.includes(id));
       return yield* asked.every((id) => HashMap.has(inAsked, id))
         ? Effect.succeed(inAsked)
-        : Effect.fail(new EvidencePending({ found: inAsked }));
+        : Effect.fail(EvidencePending.make({ found: inAsked }));
     });
     return lookup.pipe(
       Effect.retry({
@@ -285,7 +289,7 @@ const make = Effect.gen(function* () {
         yield* Effect.forEach(
           added,
           (entry) => note(binding, entry.kind, entry.text, cites(entry, resolved)),
-          { discard: true },
+          { discard: true, concurrency: 1 },
         );
         yield* Effect.forEach(
           replaced,
@@ -294,12 +298,12 @@ const make = Effect.gen(function* () {
               ...cites(entry, resolved),
               { kind: "supersedes", nodeId: entry.id },
             ]),
-          { discard: true },
+          { discard: true, concurrency: 1 },
         );
         yield* Effect.forEach(
           removed,
           (id) => note(binding, "removed", "removed", [{ kind: "supersedes", nodeId: id }]),
-          { discard: true },
+          { discard: true, concurrency: 1 },
         );
       }).pipe(sql.withTransaction);
       return { memo: memoView(yield* current(binding.sessionId)) } as const;
@@ -316,22 +320,23 @@ const make = Effect.gen(function* () {
     hookFor: (sessionId: string): RunHook => ({
       request: (_scope, request) =>
         current(sessionId).pipe(
-          Effect.map((entries): StepRequest =>
-            Arr.isReadonlyArrayNonEmpty(entries)
-              ? {
-                  ...request,
-                  history: [
-                    ...request.history,
-                    {
-                      role: "user" as const,
-                      content: memoText(entries),
-                      perRequest: true as const,
-                    },
-                  ],
-                }
-              : request,
-          ),
-          Effect.mapError(asRunFailed),
+          Effect.mapBoth({
+            onSuccess: (entries): StepRequest =>
+              Arr.isReadonlyArrayNonEmpty(entries)
+                ? {
+                    ...request,
+                    history: [
+                      ...request.history,
+                      {
+                        role: "user" as const,
+                        content: memoText(entries),
+                        perRequest: true as const,
+                      },
+                    ],
+                  }
+                : request,
+            onFailure: asRunFailed,
+          }),
         ),
     }),
   };

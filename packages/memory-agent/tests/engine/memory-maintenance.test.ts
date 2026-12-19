@@ -54,7 +54,7 @@ alone("other fibers can run between repair batches", () =>
       Array.from({ length: 256 }, (_, i) => `유효한 문장 ${i}`),
       (text) =>
         c.nodes.append({ projectId: project.id, sessionId: session.id, kind: "user", text }),
-      { discard: true },
+      { discard: true, concurrency: 1 },
     );
     yield* asOlderStore;
     const observer = Stream.fromEffectRepeat(overview.pipe(Effect.tap(Effect.yieldNow))).pipe(
@@ -159,7 +159,9 @@ alone(
       const first = yield* Effect.forkChild(run);
       const second = yield* Effect.forkChild(run);
       yield* Deferred.succeed(release, undefined);
-      yield* Effect.all([Fiber.join(indexing), Fiber.join(first), Fiber.join(second)]);
+      yield* Effect.all([Fiber.join(indexing), Fiber.join(first), Fiber.join(second)], {
+        concurrency: 1,
+      });
       expect(yield* overview).toMatchObject({
         status: "completed",
         repairedEdges: 1,

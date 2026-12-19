@@ -44,7 +44,7 @@ const argumentsOf =
 const resultIds = (text: string) =>
   Option.match(Schema.decodeOption(Schema.fromJsonString(ResultIds))(text), {
     onSome: (result) => result.matches.map((match) => match.id),
-    onNone: () => [...text.matchAll(uuid)].map((match) => match[1]!),
+    onNone: () => [...text.matchAll(uuid)].map((match) => match[1]),
   });
 
 /** The nodes the model opened after the call at `index`, before its next search in the run. */
@@ -106,43 +106,45 @@ export const buildRecorded = Effect.fn("searchSet.recorded")(function* (storage:
         Option.match(HashMap.get(seqs, id), { onNone: () => false, onSome: (at) => at < seq }),
       ),
     );
-  const made = yield* Effect.forEach(searches, (search) =>
-    Effect.map(usersBefore(search.call), (users) => {
-      const { call, query, crossProject } = search;
-      const statements = users
-        .map((user) => user.text)
-        .reverse()
-        .join("\n")
-        .slice(0, recallCharacters);
-      const base = {
-        projectId: call.project_id,
-        crossProject,
-        beforeSeq: call.seq,
-        known: storedBefore(search.opened, call.seq),
-        ageDays: null,
-      };
-      const find: Need = {
-        ...base,
-        need: `find:${textId(`${call.project_id}\u0000${query}`)}`,
-        kind: "find",
-        description: Option.match(Arr.head(users), {
-          onNone: () => `Query: ${query}`,
-          onSome: (user) =>
-            `Query: ${query}\n\nThe user's message the agent was working on:\n${user.text.slice(0, contextCharacters)}`,
-        }),
-      };
-      const recall: Need = {
-        ...base,
-        need: `recall:${textId(`${call.project_id}\u0000${statements}`)}`,
-        kind: "recall",
-        description: statements,
-      };
-      return [
-        { need: find, query },
-        // Without a statement before the call there is nothing to recall from.
-        ...(users.length === 0 ? [] : [{ need: recall, query: statements }]),
-      ];
-    }),
+  const made = yield* Effect.forEach(
+    searches,
+    (search) =>
+      Effect.map(usersBefore(search.call), (users) => {
+        const { call, query, crossProject } = search;
+        const statements = users
+          .map((user) => user.text)
+          .toReversed()
+          .join("\n")
+          .slice(0, recallCharacters);
+        const base = {
+          projectId: call.project_id,
+          crossProject,
+          beforeSeq: call.seq,
+          known: storedBefore(search.opened, call.seq),
+          ageDays: null,
+        };
+        const find: Need = {
+          ...base,
+          need: `find:${textId(`${call.project_id}\u0000${query}`)}`,
+          kind: "find",
+          description: Option.match(Arr.head(users), {
+            onNone: () => `Query: ${query}`,
+            onSome: (user) =>
+              `Query: ${query}\n\nThe user's message the agent was working on:\n${user.text.slice(0, contextCharacters)}`,
+          }),
+        };
+        const recall: Need = {
+          ...base,
+          need: `recall:${textId(`${call.project_id}\u0000${statements}`)}`,
+          kind: "recall",
+          description: statements,
+        };
+        return [
+          { need: find, query },
+          ...(users.length === 0 ? [] : [{ need: recall, query: statements }]),
+        ];
+      }),
+    { concurrency: 1 },
   );
   // One need per distinct text and project: the earliest call asks it; the nodes opened by the
   // later calls that existed by then are known too.

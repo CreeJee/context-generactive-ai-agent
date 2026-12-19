@@ -48,6 +48,7 @@ const drainIndex = Effect.gen(function* () {
   const indexer = yield* Indexer;
   const reason = yield* Effect.all([indexer.lexicalAll(), indexer.indexAll()], {
     discard: true,
+    concurrency: 1,
   }).pipe(
     Effect.as<string | null>(null),
     Effect.catchCause((cause) => Effect.succeed(String(cause))),

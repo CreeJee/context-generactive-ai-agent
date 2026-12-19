@@ -60,7 +60,7 @@ testAgent({ testProvider: {} })("dev chat route boundary", (it) => {
         const serve = yield* chatApi(services);
         yield* Effect.provideContext(selectTestModel(), services);
         const { workflows } = yield* Effect.provideContext(
-          Effect.all({ workflows: Workflows }),
+          Effect.all({ workflows: Workflows }, { concurrency: 1 }),
           services,
         );
         yield* Effect.provideContext(
@@ -121,7 +121,7 @@ testAgent({ testProvider: {} })("dev chat route boundary", (it) => {
         const serve = yield* chatApi(services);
         yield* Effect.provideContext(selectTestModel(), services);
         const { workflows } = yield* Effect.provideContext(
-          Effect.all({ workflows: Workflows }),
+          Effect.all({ workflows: Workflows }, { concurrency: 1 }),
           services,
         );
         yield* Effect.provideContext(
@@ -149,8 +149,10 @@ testAgent({ testProvider: {} })("dev chat route boundary", (it) => {
           workflow_ledger_events: "session_id, sequence",
           workflow_goal_identities: "rowid",
         };
-        const snapshot = Effect.forEach(Object.entries(tables), ([table, order]) =>
-          sqlAll(`SELECT * FROM ${table} ORDER BY ${order}`),
+        const snapshot = Effect.forEach(
+          Object.entries(tables),
+          ([table, order]) => sqlAll(`SELECT * FROM ${table} ORDER BY ${order}`),
+          { concurrency: 1 },
         );
         const before = yield* snapshot;
         const cases = [
@@ -185,7 +187,7 @@ testAgent({ testProvider: {} })("dev chat route boundary", (it) => {
         const serve = yield* chatApi(services);
         yield* Effect.provideContext(selectTestModel(), services);
         const { workflows, sessions } = yield* Effect.provideContext(
-          Effect.all({ workflows: Workflows, sessions: Sessions }),
+          Effect.all({ workflows: Workflows, sessions: Sessions }, { concurrency: 1 }),
           services,
         );
         const second = yield* Effect.provideContext(sessions.create(context.project.id), services);
@@ -214,8 +216,10 @@ testAgent({ testProvider: {} })("dev chat route boundary", (it) => {
         expect(original.status).toBe(200);
         expect(yield* sdkCall(() => original.text())).toContain("Hello from fast-1");
         const tables = ["nodes", "chat_runs", "workflow_run_bindings", "workflow_run_log_entries"];
-        const snapshot = Effect.forEach(tables, (table) =>
-          sqlAll(`SELECT * FROM ${table} ORDER BY rowid`),
+        const snapshot = Effect.forEach(
+          tables,
+          (table) => sqlAll(`SELECT * FROM ${table} ORDER BY rowid`),
+          { concurrency: 1 },
         );
         const before = yield* snapshot;
         const calls = context.provider!.invocations.length;
@@ -223,10 +227,10 @@ testAgent({ testProvider: {} })("dev chat route boundary", (it) => {
         expect(context.provider!.invocations).toHaveLength(calls);
         expect(yield* snapshot).toEqual(before);
         const allowed = yield* serve(yield* native(second.id, "session-b-run"));
-        expect(
-          allowed.status,
-          allowed.status === 200 ? "" : yield* sdkCall(() => allowed.text()),
-        ).toBe(200);
+        expect({
+          status: allowed.status,
+          body: allowed.status === 200 ? "" : yield* sdkCall(() => allowed.text()),
+        }).toEqual({ status: 200, body: "" });
         yield* sdkCall(() => allowed.text());
         expect(
           yield* sqlGet(

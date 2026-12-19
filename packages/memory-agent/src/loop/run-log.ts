@@ -98,10 +98,13 @@ export const memoryRunLogs = Effect.gen(function* () {
   const sweep = Effect.fnUntraced(function* (all: HashMap.HashMap<string, MemoryLog>) {
     const now = yield* Clock.currentTimeMillis;
     const finished = Arr.getSomes(
-      yield* Effect.forEach(all, ([runId, log]) =>
-        Effect.map(SubscriptionRef.get(log), ({ closedAt }) =>
-          Option.map(closedAt, (at) => ({ runId, closedAt: at })),
-        ),
+      yield* Effect.forEach(
+        all,
+        ([runId, log]) =>
+          Effect.map(SubscriptionRef.get(log), ({ closedAt }) =>
+            Option.map(closedAt, (at) => ({ runId, closedAt: at })),
+          ),
+        { concurrency: 1 },
       ),
     );
     const expired = finished.filter(

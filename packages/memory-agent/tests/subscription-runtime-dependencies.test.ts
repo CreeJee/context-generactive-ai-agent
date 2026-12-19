@@ -78,7 +78,7 @@ const accountRegistry = Effect.gen(function* () {
           expiresAt: now + 60_000,
         }),
       ),
-    { discard: true },
+    { discard: true, concurrency: 1 },
   );
   const opened: string[] = [];
   const keychain = OAuthKeychain.of({
@@ -140,7 +140,7 @@ it.live(
             Effect.map(model.generateText({ prompt: "hello" }), (reply) =>
               expect(reply.text).toBe("reply"),
             ),
-          { discard: true },
+          { discard: true, concurrency: 1 },
         );
         expect(requests).toEqual(["Bearer first", "Bearer second", "Bearer second"]);
         expect(yield* profiles.inUse("openai", accounts.first)).toBe(true);
@@ -171,7 +171,7 @@ it.live(
         yield* Effect.forEach(
           [named, gone],
           ({ model }) => Effect.asVoid(model.generateText({ prompt: "hello" })),
-          { discard: true },
+          { discard: true, concurrency: 1 },
         );
         expect(requests).toEqual(["Bearer second", "Bearer first"]);
         expect(yield* profiles.inUse("openai", accounts.second)).toBe(true);

@@ -1,3 +1,4 @@
+import * as Num from "effect/Number";
 import { Array as Arr, Cause } from "effect";
 import { logFailure } from "../runtime/logged-failures.ts";
 import { HashSet, Context, Effect, Iterable, Layer, Option, Schema } from "effect";
@@ -57,7 +58,7 @@ const make = Effect.gen(function* () {
   const search = ({ query, limit }: typeof KagiSearchInput.Type) =>
     Effect.gen(function* () {
       const response = yield* kagi.search(
-        { query, limit: Math.min(Math.max(limit ?? 10, 1), 20) },
+        { query, limit: Num.clamp(limit ?? 10, { minimum: 1, maximum: 20 }) },
         undefined,
       );
       return {
@@ -122,12 +123,15 @@ const make = Effect.gen(function* () {
     );
 
   // An unreadable Kagi setting hides the tools, as a disabled one does.
-  const enabled = Effect.catch(kagi.status, (error) =>
-    Effect.as(logFailure("kagi_status_unavailable")(error), {
-      keyRegistered: false,
-      enabled: false,
-    }),
-  ).pipe(Effect.map((status) => status.enabled));
+  const enabled = kagi.status.pipe(
+    Effect.catch((error) =>
+      Effect.as(logFailure("kagi_status_unavailable")(error), {
+        keyRegistered: false,
+        enabled: false,
+      }),
+    ),
+    Effect.map((status) => status.enabled),
+  );
 
   return {
     /**

@@ -88,7 +88,7 @@ const dbFixture = Effect.fn("oauthBound.dbFixture")(function* (provider: OAuthPr
         (id, index) =>
           sql`INSERT INTO oauth_profiles(id, provider, label, selected, created_at)
           VALUES (${id}, ${provider}, ${`account ${index}`}, ${index === 0 ? 1 : 0}, ${index})`,
-        { discard: true },
+        { discard: true, concurrency: 1 },
       );
     }),
   );
@@ -211,7 +211,7 @@ describe("account-bound subscription provider", () => {
             ]);
             yield* Effect.scoped(bound.forRun);
           }),
-          { discard: true },
+          { discard: true, concurrency: 1 },
         );
         expect(MutableRef.get(legacyRemoved)).toBe(true);
         expect(EffectArray.dedupe(created).length).toBe(2);

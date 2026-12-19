@@ -1,3 +1,4 @@
+import * as Num from "effect/Number";
 import { Effect, HashSet, Option, Ref, Schema } from "effect";
 import { expect } from "vite-plus/test";
 import { SessionDispatches } from "../src/sessions/dispatches.ts";
@@ -252,11 +253,7 @@ testAgent()("run_code", (it) => {
         name: "echo_text",
         description: "echo_text",
         parameters: Schema.Struct({ text: Schema.String }),
-        handler: ({ text }) =>
-          Effect.as(
-            Ref.update(executions, (count) => count + 1),
-            { text },
-          ),
+        handler: ({ text }) => Effect.as(Ref.update(executions, Num.increment), { text }),
       });
       const refuseEchoCall: ProgramCallRefusal = ({ name }) =>
         Effect.succeed(

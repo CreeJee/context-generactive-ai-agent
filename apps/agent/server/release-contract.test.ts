@@ -210,7 +210,7 @@ describe("release contract", () => {
           acceptRelease(
             yield* signed({
               ...base,
-              assets: { "darwin-arm64": { ...base.assets["darwin-arm64"]!, name: "other.zip" } },
+              assets: { "darwin-arm64": { ...base.assets["darwin-arm64"], name: "other.zip" } },
             }),
             trusted,
             options,

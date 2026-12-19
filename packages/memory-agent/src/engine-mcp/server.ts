@@ -790,7 +790,7 @@ const boardView = Effect.fnUntraced(function* (
   board: GoalBoard,
   options: { readonly view?: "summary" | "full"; readonly goalBranch?: string | null } = {},
 ) {
-  const cards = yield* Effect.forEach(board.cards, cardView);
+  const cards = yield* Effect.forEach(board.cards, cardView, { concurrency: 1 });
   return {
     plan: board.plan,
     kanbanActive: board.kanbanActive,

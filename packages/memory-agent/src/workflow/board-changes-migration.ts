@@ -42,22 +42,25 @@ export const migrateBoardChanges = Effect.fn("Workflows.migrateBoardChanges")(fu
         Effect.asVoid(sql`INSERT INTO workflow_board_changes
           (revision_id, session_id, card_ids_json) VALUES (${revisionId}, ${sessionId}, ${json})`),
     });
-  const walks = yield* Effect.forEach(yield* sessions(), ({ session_id }) =>
-    Effect.flatMap(revisions(session_id), (rows) =>
-      Effect.reduce(
-        rows,
-        (): Walk => ({ cards: MutableHashMap.empty(), unreadable: 0 }),
-        (walk, row) =>
-          Effect.matchEffect(revisionCards(legacyPlan(row.plan_json)), {
-            onFailure: () => Effect.succeed({ ...walk, unreadable: walk.unreadable + 1 }),
-            onSuccess: (cards) =>
-              boardChange({ before: walk.cards, after: cards }).pipe(
-                Effect.flatMap((change) => record(row.id, session_id, change)),
-                Effect.as({ ...walk, cards }),
-              ),
-          }),
+  const walks = yield* Effect.forEach(
+    yield* sessions(),
+    ({ session_id }) =>
+      Effect.flatMap(revisions(session_id), (rows) =>
+        Effect.reduce(
+          rows,
+          (): Walk => ({ cards: MutableHashMap.empty(), unreadable: 0 }),
+          (walk, row) =>
+            Effect.matchEffect(revisionCards(legacyPlan(row.plan_json)), {
+              onFailure: () => Effect.succeed({ ...walk, unreadable: walk.unreadable + 1 }),
+              onSuccess: (cards) =>
+                boardChange({ before: walk.cards, after: cards }).pipe(
+                  Effect.flatMap((change) => record(row.id, session_id, change)),
+                  Effect.as({ ...walk, cards }),
+                ),
+            }),
+        ),
       ),
-    ),
+    { concurrency: 1 },
   );
   const unreadable = walks.reduce((total, walk) => total + walk.unreadable, 0);
   yield* Effect.when(

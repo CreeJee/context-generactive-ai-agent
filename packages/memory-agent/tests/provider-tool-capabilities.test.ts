@@ -104,7 +104,7 @@ describe("ProviderToolCapabilityRegistry", () => {
     "filters and resolves deterministically, intersecting account capabilities",
     () =>
       Effect.gen(function* () {
-        const reversed = [...providerToolDescriptors].reverse();
+        const reversed = providerToolDescriptors.toReversed();
         expect(
           filterProviderTools(reversed, { provider: "anthropic" }).map((entry) => entry.id),
         ).toEqual(

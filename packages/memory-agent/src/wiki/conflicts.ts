@@ -1,4 +1,4 @@
-import { HashSet, Iterable, MutableHashMap, Order } from "effect";
+import { HashSet, Iterable, MutableHashMap, Order, pipe } from "effect";
 import {
   isOverlayActive,
   type OverlayStatus,
@@ -53,9 +53,13 @@ export const overlayConflicts = ({
   readonly keys: ReadonlyArray<OverlayKey>;
 }): ReadonlyArray<WikiConflict> => {
   const own = HashSet.fromIterable(
-    keys
-      .filter((row) => row.goalInstanceId === goalInstanceId && isOverlayActive(row.status))
-      .map(identity),
+    pipe(
+      keys,
+      Iterable.filter(
+        (row) => row.goalInstanceId === goalInstanceId && isOverlayActive(row.status),
+      ),
+      Iterable.map(identity),
+    ),
   );
   const overlaps = keys
     .filter(
@@ -72,17 +76,19 @@ export const overlayConflicts = ({
       }),
     );
   const latest = MutableHashMap.fromIterable(
-    keys
-      .flatMap((row) =>
-        row.status === "promoted" &&
-        row.promotedRevision !== null &&
-        row.promotedRevision > baseRevisionAtOpen &&
-        HashSet.has(own, identity(row))
-          ? [{ ...row, promotedRevision: row.promotedRevision }]
-          : [],
-      )
-      .sort((a, b) => a.promotedRevision - b.promotedRevision)
-      .map((row) => [identity(row), row] as const),
+    Iterable.map(
+      keys
+        .flatMap((row) =>
+          row.status === "promoted" &&
+          row.promotedRevision !== null &&
+          row.promotedRevision > baseRevisionAtOpen &&
+          HashSet.has(own, identity(row))
+            ? [{ ...row, promotedRevision: row.promotedRevision }]
+            : [],
+        )
+        .toSorted((a, b) => a.promotedRevision - b.promotedRevision),
+      (row) => [identity(row), row] as const,
+    ),
   );
   const baseChanges = [...MutableHashMap.values(latest)].map((row) =>
     WikiConflict.cases.base_changed.make({
@@ -98,5 +104,5 @@ export const overlayConflicts = ({
       (conflict) => [JSON.stringify(conflict), conflict] as const,
     ),
   );
-  return [...MutableHashMap.values(unique)].sort(conflictOrder);
+  return [...MutableHashMap.values(unique)].toSorted(conflictOrder);
 };

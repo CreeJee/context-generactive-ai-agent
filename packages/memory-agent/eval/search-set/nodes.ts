@@ -25,7 +25,7 @@ export const nodeSeqs = Effect.fn("searchSet.nodeSeqs")(function* (ids: Readonly
     Result: Schema.Struct({ id: Schema.String, seq: Schema.Finite }),
     execute: (chunk) => sql`SELECT id, seq FROM nodes WHERE id IN ${sql.in(chunk)}`,
   });
-  const rows = (yield* Effect.forEach(chunks(ids), select)).flat();
+  const rows = (yield* Effect.forEach(chunks(ids), select, { concurrency: 1 })).flat();
   return HashMap.fromIterable(Iterable.map(rows, ({ id, seq }) => [id, seq] as const));
 });
 
@@ -42,7 +42,7 @@ export const nodeRecords = Effect.fn("searchSet.nodeRecords")(function* (
   });
   const byId = HashMap.fromIterable(
     Iterable.map(
-      (yield* Effect.forEach(chunks(ids), select)).flat(),
+      (yield* Effect.forEach(chunks(ids), select, { concurrency: 1 })).flat(),
       (row) => [row.id, row] as const,
     ),
   );
@@ -68,5 +68,5 @@ export const statementsBefore = Effect.fn("searchSet.statementsBefore")(function
         AND session_id = (SELECT session_id FROM nodes WHERE seq = ${seq})
       ORDER BY seq DESC LIMIT ${recentUserStatements}`,
   })(beforeSeq);
-  return rows.map((row) => row.text).reverse();
+  return rows.map((row) => row.text).toReversed();
 });

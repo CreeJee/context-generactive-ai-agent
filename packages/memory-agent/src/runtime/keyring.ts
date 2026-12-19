@@ -125,7 +125,7 @@ const fileEntry = Effect.fnUntraced(function* (
     const [iv, ciphertext] = yield* Effect.succeed(stored.trim().split(":")).pipe(
       Effect.filterOrFail((parts) => parts.length === 3 && parts[0] === "v1", failWith("decrypt")),
       Effect.flatMap(([, iv = "", ciphertext = ""]) =>
-        Effect.all([base64(iv, "decrypt"), base64(ciphertext, "decrypt")]),
+        Effect.all([base64(iv, "decrypt"), base64(ciphertext, "decrypt")], { concurrency: 1 }),
       ),
     );
     const key = yield* fileKey();
@@ -295,7 +295,7 @@ const finishKeychainRead = (
                 Effect.sync(() => {
                   if (slot.generation === flight.generation) {
                     slot.failedAt = Option.some(now);
-                    slot.lastFailure = Option.some(toKeyringFailure(Cause.squash(cause)));
+                    slot.lastFailure = cause.pipe(Cause.squash, toKeyringFailure, Option.some);
                   }
                 }),
               ),
@@ -380,7 +380,12 @@ function cachedKeychainEntryBody(
 /** The OS keychain entry. Opening it loads the native addon, so a failure to load fails the open. */
 const keychainEntry = (service: string, account: string) =>
   requireRuntime("@napi-rs/keyring").pipe(
-    Effect.flatMap(({ AsyncEntry }) => Effect.try(() => new AsyncEntry(service, account))),
+    Effect.flatMap(({ AsyncEntry }) =>
+      Effect.try({
+        try: () => new AsyncEntry(service, account),
+        catch: (cause) => new Cause.UnknownError(cause),
+      }),
+    ),
     Effect.map((entry) => cachedKeychainEntry(entry, service, account)),
   );
 

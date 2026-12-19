@@ -12,7 +12,7 @@
  * be opened.
  */
 import { DatabaseSync } from "node:sqlite";
-import { Duration, Effect, FileSystem, Layer, Option, Schema, Scope } from "effect";
+import { Cause, Duration, Effect, FileSystem, Layer, Option, Schema, Scope } from "effect";
 import { nodePlatformLayer } from "../runtime/node-platform.ts";
 import { SecureRandom } from "effect/crypto";
 import { Database, DatabaseSchemaRejected, assertDatabaseSchema } from "../db/database.ts";
@@ -225,13 +225,19 @@ const readOnlyVectorIndex = (sqlite: DatabaseSync, storage: string) =>
       const openHandles = yield* Effect.cached(
         Effect.gen(function* () {
           const addon = yield* requireRuntime("turbovec");
-          const opened = yield* Effect.try(() => {
-            const binding = addon.loadTurbovec();
-            initializeNodeSqlite(addon.addonPath);
-            return binding;
+          const opened = yield* Effect.try({
+            try: () => {
+              const binding = addon.loadTurbovec();
+              initializeNodeSqlite(addon.addonPath);
+              return binding;
+            },
+            catch: (cause) => new Cause.UnknownError(cause),
           });
           const session = yield* Effect.acquireRelease(
-            Effect.try(() => new opened.MemoryReadSession(path.join(storage, "agent.db"))),
+            Effect.try({
+              try: () => new opened.MemoryReadSession(path.join(storage, "agent.db")),
+              catch: (cause) => new Cause.UnknownError(cause),
+            }),
             (readSession) => Effect.sync(() => readSession.close()),
           );
           const lexical = yield* Effect.acquireRelease(
@@ -246,22 +252,25 @@ const readOnlyVectorIndex = (sqlite: DatabaseSync, storage: string) =>
               }),
           );
           const index = yield* Effect.acquireRelease(
-            Effect.try(() => {
-              const loaded = openedOrNull(() =>
-                opened.VectorIndex.load(
-                  path.join(vectorsDirectory(storage, embedder.identity), "index.tvim"),
-                ),
-              );
-              if (loaded !== null) {
-                if (
-                  loaded.size() === 0 ||
-                  openedOrNull(() => loaded.attachOwners(session)) !== null
-                ) {
-                  return loaded;
+            Effect.try({
+              try: () => {
+                const loaded = openedOrNull(() =>
+                  opened.VectorIndex.load(
+                    path.join(vectorsDirectory(storage, embedder.identity), "index.tvim"),
+                  ),
+                );
+                if (loaded !== null) {
+                  if (
+                    loaded.size() === 0 ||
+                    openedOrNull(() => loaded.attachOwners(session)) !== null
+                  ) {
+                    return loaded;
+                  }
+                  loaded.close();
                 }
-                loaded.close();
-              }
-              return new opened.VectorIndex(localModel.dimensions, 4);
+                return new opened.VectorIndex(localModel.dimensions, 4);
+              },
+              catch: (cause) => new Cause.UnknownError(cause),
             }),
             (vectorIndex) => Effect.sync(() => vectorIndex.close()),
           );

@@ -98,14 +98,16 @@ export const modelImagesHook = (attachments: ImageAttachments) =>
   Effect.map(Ref.make(HashMap.empty<string, InlinePart>()), (known): RunHook => ({
     request: (_scope, request) =>
       inlinerFor(attachments, known, attachmentsIn(request.history.map(storedParts))).pipe(
-        Effect.map((inline) => ({
-          ...request,
-          history: request.history.map((message) =>
-            message.role === "assistant" || isText(message.content)
-              ? message
-              : { ...message, content: message.content.map(inline) },
-          ),
-        })),
-        Effect.mapError(asRunFailed),
+        Effect.mapBoth({
+          onSuccess: (inline) => ({
+            ...request,
+            history: request.history.map((message) =>
+              message.role === "assistant" || isText(message.content)
+                ? message
+                : { ...message, content: message.content.map(inline) },
+            ),
+          }),
+          onFailure: asRunFailed,
+        }),
       ),
   }));

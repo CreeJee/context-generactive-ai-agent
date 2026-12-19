@@ -191,6 +191,7 @@ testAgent()("human decisions", (it) => {
           answer({ answer: DecisionAnswer.cases.ImpactUnclear.make({ choice: "continue" }) }),
         ],
         Effect.flip,
+        { concurrency: 1 },
       );
       expect(
         misdirected.map((error) => (Schema.is(HumanDecisionRefused)(error) ? error.reason : error)),
@@ -404,45 +405,49 @@ testAgent()("human decisions", (it) => {
         },
         { protectedBranch: true, prAvailable: false, allowed: ["manual_merge", "rework"] },
       ];
-      yield* Effect.forEach(combos, ({ protectedBranch, prAvailable, allowed }) =>
-        Effect.gen(function* () {
-          expect(preReleaseChoices({ protectedBranch, prAvailable })).toEqual(allowed);
-          const { sessionId, goalInstanceId } = yield* boardSession();
-          const asked = yield* decisions.request({
-            sessionId,
-            goalInstanceId,
-            cardId: goalDecisionCardId,
-            occasion: DecisionOccasion.PreReleaseReview({ head: "abc", closed: 0 }),
-            kind: DecisionKind.cases.PreReleaseReview.make({
-              targetBranch: "main",
-              protectedBranch,
-              prAvailable,
-              domainChanges: 1,
-              adrChanges: 0,
-              glossaryChanges: 0,
-              unansweredDefaults: 0,
-              assumptions: 0,
-            }),
-            author: orchestrator,
-          });
-          const answer = (choice: (typeof all)[number]) =>
-            decisions.answer({
+      yield* Effect.forEach(
+        combos,
+        ({ protectedBranch, prAvailable, allowed }) =>
+          Effect.gen(function* () {
+            expect(preReleaseChoices({ protectedBranch, prAvailable })).toEqual(allowed);
+            const { sessionId, goalInstanceId } = yield* boardSession();
+            const asked = yield* decisions.request({
               sessionId,
               goalInstanceId,
               cardId: goalDecisionCardId,
-              requestId: asked.requestId,
-              factsSeq: asked.factsSeq,
-              answer: DecisionAnswer.cases.PreReleaseReview.make({ choice }),
+              occasion: DecisionOccasion.PreReleaseReview({ head: "abc", closed: 0 }),
+              kind: DecisionKind.cases.PreReleaseReview.make({
+                targetBranch: "main",
+                protectedBranch,
+                prAvailable,
+                domainChanges: 1,
+                adrChanges: 0,
+                glossaryChanges: 0,
+                unansweredDefaults: 0,
+                assumptions: 0,
+              }),
+              author: orchestrator,
             });
-          yield* Effect.forEach(
-            all.filter((choice) => !allowed.includes(choice)),
-            (choice) =>
-              Effect.map(Effect.flip(answer(choice)), (refused) =>
-                expect(refused).toMatchObject({ reason: "answer_invalid" }),
-              ),
-          );
-          yield* answer("rework");
-        }),
+            const answer = (choice: (typeof all)[number]) =>
+              decisions.answer({
+                sessionId,
+                goalInstanceId,
+                cardId: goalDecisionCardId,
+                requestId: asked.requestId,
+                factsSeq: asked.factsSeq,
+                answer: DecisionAnswer.cases.PreReleaseReview.make({ choice }),
+              });
+            yield* Effect.forEach(
+              all.filter((choice) => !allowed.includes(choice)),
+              (choice) =>
+                Effect.map(Effect.flip(answer(choice)), (refused) =>
+                  expect(refused).toMatchObject({ reason: "answer_invalid" }),
+                ),
+              { concurrency: 1 },
+            );
+            yield* answer("rework");
+          }),
+        { concurrency: 1 },
       );
     }),
   );

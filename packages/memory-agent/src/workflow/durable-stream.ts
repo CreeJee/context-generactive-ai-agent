@@ -120,7 +120,7 @@ export const sqliteRunLog = Effect.fn("sqliteRunLog")(function* (input: {
   })().pipe(Effect.mapError(stored));
   const closed = Effect.map(closure, Option.isSome);
   /** A log past its time reads as gone, as an in-memory log does once it is swept. */
-  const readable = Effect.all([closure, Clock.currentTimeMillis]).pipe(
+  const readable = Effect.all([closure, Clock.currentTimeMillis], { concurrency: 1 }).pipe(
     Effect.filterOrFail(
       ([ended, now]) =>
         Option.match(ended, {
@@ -164,7 +164,9 @@ export const sqliteRunLog = Effect.fn("sqliteRunLog")(function* (input: {
   /** What the log holds after `after`, and whether it is closed, read at one moment. */
   const page = (after: number) =>
     check.pipe(
-      Effect.andThen(Effect.all({ rows: Effect.mapError(entries(after), stored), closed })),
+      Effect.andThen(
+        Effect.all({ rows: Effect.mapError(entries(after), stored), closed }, { concurrency: 1 }),
+      ),
       sql.withTransaction,
       Effect.catchTag("SqlError", (cause) => Effect.fail(stored(cause))),
     );
@@ -265,13 +267,16 @@ export const sqliteRunLog = Effect.fn("sqliteRunLog")(function* (input: {
     // Events that were not all written go one by one, so each is written or refused as `append`
     // would: those before a refused one stay written.
     appendAll: (events) =>
-      Effect.option(Effect.forEach(events, payload)).pipe(
+      Effect.option(Effect.forEach(events, payload, { concurrency: 1 })).pipe(
         Effect.flatMap(
           Option.match({ onNone: () => Effect.succeed(false), onSome: writeAllIfOpen }),
         ),
         Effect.catchTag("SqlError", (cause) => Effect.fail(stored(cause))),
         Effect.flatMap((written) =>
-          Effect.when(Effect.forEach(events, append, { discard: true }), Effect.succeed(!written)),
+          Effect.when(
+            Effect.forEach(events, append, { discard: true, concurrency: 1 }),
+            Effect.succeed(!written),
+          ),
         ),
         Effect.andThen(signals.written(runId)),
       ),
@@ -301,11 +306,10 @@ export const sqliteRunLog = Effect.fn("sqliteRunLog")(function* (input: {
                     rows,
                     ended
                       ? Option.none()
-                      : Option.some(
-                          Option.getOrElse(
-                            Option.map(EffectArray.last(rows), ({ cursor }) => cursor),
-                            () => after,
-                          ),
+                      : EffectArray.last(rows).pipe(
+                          Option.map(({ cursor }) => cursor),
+                          Option.getOrElse(() => after),
+                          Option.some,
                         ),
                   ] as const,
               ),

@@ -16,33 +16,29 @@ const baseUrl = await Effect.runPromise(
     Effect.map((url) => url.replace(/\/+$/, "")),
   ),
 );
-const { readable, writable } = await Effect.runPromise(
-  Effect.scoped(
-    Effect.map(
-      Layer.build(
-        SdkStreams.layer({
-          input: NodeStream.fromReadable({
-            evaluate: () => process.stdin,
-            onError: (cause) => new StreamCause.UnknownError(cause),
-          }),
-          output: NodeSink.fromWritable({
-            evaluate: () => process.stdout,
-            onError: (cause) => new StreamCause.UnknownError(cause),
-            endOnDone: false,
-          }),
-          closeOutput: Stream.run(
-            Stream.empty,
-            NodeSink.fromWritable({
-              evaluate: () => process.stdout,
-              onError: (cause) => new StreamCause.UnknownError(cause),
-              endOnDone: true,
-            }),
-          ),
-        }),
-      ),
-      (context) => Context.get(context, SdkStreams),
-    ),
+const { readable, writable } = await SdkStreams.layer({
+  input: NodeStream.fromReadable({
+    evaluate: () => process.stdin,
+    onError: (cause) => new StreamCause.UnknownError(cause),
+  }),
+  output: NodeSink.fromWritable({
+    evaluate: () => process.stdout,
+    onError: (cause) => new StreamCause.UnknownError(cause),
+    endOnDone: false,
+  }),
+  closeOutput: Stream.run(
+    Stream.empty,
+    NodeSink.fromWritable({
+      evaluate: () => process.stdout,
+      onError: (cause) => new StreamCause.UnknownError(cause),
+      endOnDone: true,
+    }),
   ),
+}).pipe(
+  Layer.build,
+  Effect.map((context) => Context.get(context, SdkStreams)),
+  Effect.scoped,
+  Effect.runPromise,
 );
 const api = createAppApi(baseUrl);
 const connection = await Effect.runPromise(

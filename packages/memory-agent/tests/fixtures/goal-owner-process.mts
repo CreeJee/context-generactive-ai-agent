@@ -58,7 +58,10 @@ const provider = testProvider({
   ...optionalProperty("model", mode === "partial" ? heldAfterText : undefined),
 });
 const sdkCall = <A,>(call: () => A | PromiseLike<A>) =>
-  Effect.tryPromise(() => Promise.resolve(call()));
+  Effect.tryPromise({
+    try: () => Promise.resolve(call()),
+    catch: (cause) => new Cause.UnknownError(cause),
+  });
 
 await Effect.runPromise(
   Effect.scoped(
@@ -92,7 +95,7 @@ await Effect.runPromise(
       yield* sdkCall(() => provider.select(runtime));
       const services = yield* runtime.contextEffect;
       const { sql, workflows } = yield* Effect.provideContext(
-        Effect.all({ sql: SqlClient.SqlClient, workflows: Workflows }),
+        Effect.all({ sql: SqlClient.SqlClient, workflows: Workflows }, { concurrency: 1 }),
         services,
       );
       // The chat API as the app serves it; these requests come from the test itself.
@@ -140,14 +143,17 @@ await Effect.runPromise(
           const incoming = yield* HttpServerRequest.HttpServerRequest;
           const url = new URL(incoming.url, "http://127.0.0.1");
           if (url.pathname === "/inspect")
-            return yield* Effect.all({
-              runs: sqlAll("SELECT * FROM chat_runs ORDER BY started_at"),
-              bindings: sqlAll("SELECT * FROM workflow_run_bindings"),
-              revisions: sqlAll("SELECT * FROM workflow_state_revisions"),
-              executions: sqlAll(
-                "SELECT json_extract(payload_json, '$.identity.runId') AS runId, status FROM owner_workflow_executions WHERE workflow_name = 'GoalExecution'",
-              ),
-            }).pipe(
+            return yield* Effect.all(
+              {
+                runs: sqlAll("SELECT * FROM chat_runs ORDER BY started_at"),
+                bindings: sqlAll("SELECT * FROM workflow_run_bindings"),
+                revisions: sqlAll("SELECT * FROM workflow_state_revisions"),
+                executions: sqlAll(
+                  "SELECT json_extract(payload_json, '$.identity.runId') AS runId, status FROM owner_workflow_executions WHERE workflow_name = 'GoalExecution'",
+                ),
+              },
+              { concurrency: 1 },
+            ).pipe(
               Effect.provideService(SqlClient.SqlClient, sql),
               Effect.flatMap(HttpServerResponse.json),
             );

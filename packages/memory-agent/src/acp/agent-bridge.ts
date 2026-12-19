@@ -720,16 +720,16 @@ const attachableServers = (
   own: ReadonlyArray<string>,
 ): ReadonlyArray<EditorMcpServer> =>
   servers.flatMap((server) =>
-    Option.toArray(
-      Option.orElse(
-        Option.map(decodeHttpServer(server), ({ name, url, headers }): EditorMcpServer =>
-          EditorMcpServer.cases.http.make({ name, url, headers, own: own.includes(name) }),
-        ),
-        () =>
-          Option.map(decodeStdioServer(server), ({ name, command, args, env }): EditorMcpServer =>
-            EditorMcpServer.cases.stdio.make({ name, command, args, env, own: own.includes(name) }),
-          ),
+    decodeHttpServer(server).pipe(
+      Option.map(({ name, url, headers }): EditorMcpServer =>
+        EditorMcpServer.cases.http.make({ name, url, headers, own: own.includes(name) }),
       ),
+      Option.orElse(() =>
+        Option.map(decodeStdioServer(server), ({ name, command, args, env }): EditorMcpServer =>
+          EditorMcpServer.cases.stdio.make({ name, command, args, env, own: own.includes(name) }),
+        ),
+      ),
+      Option.toArray,
     ),
   );
 
@@ -1166,8 +1166,9 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
       return optionalProperty("configOptions", options.length === 0 ? undefined : options);
     }
     // The editor knows the session once it has the answer, which goes out before this update.
-    yield* Effect.forkDetach(
-      Effect.flatMap(Fiber.join(listing), (catalog) => {
+    yield* listing.pipe(
+      Fiber.join,
+      Effect.flatMap((catalog) => {
         const options = configOptionsOf(catalog, own);
         return Effect.when(
           Effect.sync(
@@ -1180,6 +1181,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
           Effect.succeed(options.length > 0),
         );
       }),
+      Effect.forkDetach,
     );
     return {};
   });
@@ -1525,15 +1527,18 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
           onSome: ({ runId, pending }) =>
             Effect.uninterruptibleMask((restore) =>
               Effect.gen(function* () {
-                const resume = yield* Effect.forEach(pending, (interrupt) =>
-                  Effect.map(
-                    askEditor(turn, session, askedCall(interrupt)),
-                    (approved): ResumeEntry => ({
-                      interruptId: interrupt.id,
-                      status: "resolved",
-                      payload: { approved },
-                    }),
-                  ),
+                const resume = yield* Effect.forEach(
+                  pending,
+                  (interrupt) =>
+                    Effect.map(
+                      askEditor(turn, session, askedCall(interrupt)),
+                      (approved): ResumeEntry => ({
+                        interruptId: interrupt.id,
+                        status: "resolved",
+                        payload: { approved },
+                      }),
+                    ),
+                  { concurrency: 1 },
                 );
                 if (yield* Ref.get(turn.cancelled)) return;
                 const resumed = yield* startRun(session, {
@@ -1848,7 +1853,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
           Effect.when(reportTitle(session), Effect.succeed(Arr.contains(changed, "title"))),
           Effect.when(reportAgents(session), Effect.succeed(Arr.contains(changed, "agents"))),
         ],
-        { discard: true },
+        { discard: true, concurrency: 1 },
       ),
     );
 
@@ -2410,7 +2415,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
                   update,
                 }),
               ),
-            { discard: true },
+            { discard: true, concurrency: 1 },
           );
           const saved = (yield* api.sessions(project.id)).find(
             (listed) => listed.id === session.id,
@@ -2496,6 +2501,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
               Effect.flatMap(Effect.fromResult(Base64.decode(data)), (bytes) =>
                 api.uploadAttachment(new Uint8Array(bytes)),
               ),
+            { concurrency: 1 },
           ).pipe(
             Effect.mapError(() =>
               acp.RequestError.invalidParams(undefined, i18n._(msg`이미지를 읽지 못했습니다.`)),
@@ -2767,16 +2773,13 @@ interface AcpAgentOptions {
 /** The agent side of ACP for editors such as Zed, backed by the running app (R17). */
 export const startAcpAgent = (options: AcpAgentOptions) =>
   // The bridge runs in its own process, outside the app's services.
-  Effect.scoped(
-    Effect.flatMap(
-      Layer.build(
-        Layer.mergeAll(
-          SecretRedactor.layer,
-          FetchHttpClient.layer,
-          NodeCrypto.layer,
-          NodeFileSystem.layer,
-        ),
-      ),
-      (services) => Effect.provideContext(makeAcpAgent(options), services),
-    ),
+  Layer.mergeAll(
+    SecretRedactor.layer,
+    FetchHttpClient.layer,
+    NodeCrypto.layer,
+    NodeFileSystem.layer,
+  ).pipe(
+    Layer.build,
+    Effect.flatMap((services) => Effect.provideContext(makeAcpAgent(options), services)),
+    Effect.scoped,
   );

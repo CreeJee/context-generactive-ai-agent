@@ -1,3 +1,4 @@
+import * as Num from "effect/Number";
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, Option, Ref } from "effect";
 import { type ChatMetadata, SummaryEnd } from "../chat-store/metadata.ts";
@@ -241,7 +242,7 @@ describe("compact", () => {
           nodeText: () => null,
         }),
         retrievalAppendix: () =>
-          Ref.update(appendixCalls, (calls) => calls + 1).pipe(
+          Ref.update(appendixCalls, Num.increment).pipe(
             Effect.as({
               role: "user" as const,
               content: "[Retrieval appendix]\n- node omitted-node",
@@ -266,8 +267,7 @@ describe("compact", () => {
         state: fresh,
         sources: {
           ...sources,
-          retrievalAppendix: () =>
-            Ref.update(intactCalls, (calls) => calls + 1).pipe(Effect.as(null)),
+          retrievalAppendix: () => Ref.update(intactCalls, Num.increment).pipe(Effect.as(null)),
         },
         budget: unlimited,
       });

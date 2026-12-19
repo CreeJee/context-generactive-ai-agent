@@ -258,7 +258,6 @@ const make = Effect.gen(function* () {
         const kanban = yield* attempts.goal(other.goalInstanceId);
         if (Option.isNone(kanban)) return [];
         const sessionId = kanban.value.sessionId;
-        // A Goal its conversation replaced is not one to wait for.
         if ((yield* workflows.goalInstanceId(sessionId)) !== other.goalInstanceId) return [];
         const session = yield* sessions.get(sessionId).pipe(
           Effect.asSome,
@@ -274,6 +273,7 @@ const make = Effect.gen(function* () {
           } satisfies KanbanGoalOption,
         ];
       }),
+      { concurrency: 1 },
     );
     return {
       targetBranch: schedule.targetBranch,
@@ -333,7 +333,7 @@ const make = Effect.gen(function* () {
           }),
           reason,
         ),
-      { discard: true },
+      { discard: true, concurrency: 1 },
     );
   /** Takes a card that is not running off the board, keeping its earlier work on its branch. */
   const retire = Effect.fnUntraced(function* (goal: KanbanGoal, cardIds: readonly string[]) {
@@ -345,7 +345,7 @@ const make = Effect.gen(function* () {
           { projectRoot: goal.projectRoot, goalInstanceId: goal.goalInstanceId, cardId },
           WorktreeDisposition.Cancelled(),
         ),
-      { discard: true },
+      { discard: true, concurrency: 1 },
     );
   });
   /**
@@ -482,15 +482,18 @@ const make = Effect.gen(function* () {
       const splitDepth = (card.splitDepth ?? 0) + 1;
       if (splitDepth > 2) return yield* refuse("split_too_deep");
       const added = EffectArray.getSomes(
-        yield* Effect.forEach(parts, (part) =>
-          Effect.map(
-            ops.addCard(
-              sessionId,
-              { ...part, dependsOn: [...card.dependsOn, ...part.dependsOn], splitDepth },
-              author,
+        yield* Effect.forEach(
+          parts,
+          (part) =>
+            Effect.map(
+              ops.addCard(
+                sessionId,
+                { ...part, dependsOn: [...card.dependsOn, ...part.dependsOn], splitDepth },
+                author,
+              ),
+              Option.map((saved) => saved.id),
             ),
-            Option.map((saved) => saved.id),
-          ),
+          { concurrency: 1 },
         ),
       );
       yield* ops.replaceCards(sessionId, [cardId], added, author);
@@ -507,7 +510,9 @@ const make = Effect.gen(function* () {
       author: BoardAuthor,
     ) {
       const goal = yield* board(sessionId);
-      const cards = yield* Effect.forEach(cardIds, (cardId) => idle(sessionId, cardId));
+      const cards = yield* Effect.forEach(cardIds, (cardId) => idle(sessionId, cardId), {
+        concurrency: 1,
+      });
       const ids = HashSet.fromIterable(cardIds);
       const dependsOn = EffectArray.dedupe([
         ...cards.flatMap((card) => card.dependsOn),
@@ -533,16 +538,19 @@ const make = Effect.gen(function* () {
       author: BoardAuthor,
     ) {
       const goal = yield* board(sessionId);
-      const yielded = yield* Effect.forEach(cardIds, (cardId) =>
-        Effect.flatMap(cardOf(sessionId, cardId), (found) =>
-          Effect.flatMap(attempts.ladder(goal.goalInstanceId, cardId), (ladder) =>
-            found.status === "blocked" &&
-            ladder.reason !== null &&
-            Predicate.isTagged(ladder.reason, "Yielded")
-              ? Effect.succeed(found)
-              : Effect.fail(refuse("card_not_blocked")),
+      const yielded = yield* Effect.forEach(
+        cardIds,
+        (cardId) =>
+          Effect.flatMap(cardOf(sessionId, cardId), (found) =>
+            Effect.flatMap(attempts.ladder(goal.goalInstanceId, cardId), (ladder) =>
+              found.status === "blocked" &&
+              ladder.reason !== null &&
+              Predicate.isTagged(ladder.reason, "Yielded")
+                ? Effect.succeed(found)
+                : Effect.fail(refuse("card_not_blocked")),
+            ),
           ),
-        ),
+        { concurrency: 1 },
       );
       const added = Option.map(yield* ops.addCard(sessionId, card, author), (step) => step.id);
       yield* Effect.forEach(
@@ -572,7 +580,7 @@ const make = Effect.gen(function* () {
             author,
           );
         }),
-        { discard: true },
+        { discard: true, concurrency: 1 },
       );
       yield* orchestrator.poke(goal.goalInstanceId);
       return { cardId: Option.getOrNull(added) };
@@ -971,7 +979,7 @@ const make = Effect.gen(function* () {
               }),
           });
         }),
-        { discard: true },
+        { discard: true, concurrency: 1 },
       );
       yield* attempts.setHold(goal.goalInstanceId, null, hold.toVersion);
       yield* orchestrator.poke(goal.goalInstanceId);
@@ -1229,7 +1237,7 @@ const make = Effect.gen(function* () {
               author,
             );
         }),
-        { discard: true },
+        { discard: true, concurrency: 1 },
       );
       // The Goal's merge reviews were about work the answer changes.
       const open = (yield* decisions.forGoal(goal.sessionId, goalInstanceId)).filter(
@@ -1245,7 +1253,7 @@ const make = Effect.gen(function* () {
             DecisionCloseScope.Request({ requestId: request.requestId }),
             "orchestrator_cancelled",
           ),
-        { discard: true },
+        { discard: true, concurrency: 1 },
       );
       yield* schedules.setVerifiedHead(goalInstanceId, null);
       if (merge !== null && GoalMergeState.guards.AwaitingDecision(merge))
@@ -1282,7 +1290,7 @@ const make = Effect.gen(function* () {
                 resolution: "applied_pre_merge",
                 reconciledCardIds: input.reconciledCardIds,
               }),
-        { discard: true },
+        { discard: true, concurrency: 1 },
       );
       const stillReconcilingIds = HashSet.fromIterable(
         Iterable.map(
@@ -1330,7 +1338,7 @@ const make = Effect.gen(function* () {
             author,
           );
         }),
-        { discard: true },
+        { discard: true, concurrency: 1 },
       );
       yield* orchestrator.poke(goalInstanceId);
       return { reconciledQuestionIds: reconciling.map((question) => question.questionId) };

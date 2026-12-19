@@ -1,6 +1,6 @@
 import { NodeFileSystem, NodePath } from "@effect/platform-node";
 import { it } from "@effect/vitest";
-import { Effect, FileSystem, Layer, Path } from "effect";
+import { Cause, Effect, FileSystem, Layer, Path } from "effect";
 import { describe, expect, test } from "vite-plus/test";
 import {
   acquireStorageLock,
@@ -30,9 +30,15 @@ describe("stable development backend safety", () => {
       yield* fs.makeDirectory(uiSource, { recursive: true });
       yield* fs.writeFileString(path.join(app, "server", "main.ts"), "export const server = 1;");
       yield* fs.writeFileString(path.join(backendSource, "index.ts"), "export const runtime = 1;");
-      const initial = yield* Effect.tryPromise(() => developmentBuildId(app));
+      const initial = yield* Effect.tryPromise({
+        try: () => developmentBuildId(app),
+        catch: (cause) => new Cause.UnknownError(cause),
+      });
       yield* fs.writeFileString(path.join(uiSource, "chat-panel.tsx"), "export const ui = 2;");
-      const uiBuildId = yield* Effect.tryPromise(() => developmentBuildId(app));
+      const uiBuildId = yield* Effect.tryPromise({
+        try: () => developmentBuildId(app),
+        catch: (cause) => new Cause.UnknownError(cause),
+      });
       expect(uiBuildId).toBe(initial);
       // A UI-only HMR update must not block an otherwise valid mutation.
       expect(
@@ -44,7 +50,10 @@ describe("stable development backend safety", () => {
         ),
       ).toEqual({ kind: "allow" });
       yield* fs.writeFileString(path.join(backendSource, "index.ts"), "export const runtime = 2;");
-      const changedBackendId = yield* Effect.tryPromise(() => developmentBuildId(app));
+      const changedBackendId = yield* Effect.tryPromise({
+        try: () => developmentBuildId(app),
+        catch: (cause) => new Cause.UnknownError(cause),
+      });
       expect(changedBackendId).not.toBe(initial);
       // Editing disk sources does not change the running backend's identity.
       expect(
@@ -133,19 +142,23 @@ describe("stable development backend safety", () => {
   it.live("allows only one live backend owner for a storage root", () =>
     Effect.gen(function* () {
       const { root: storage } = yield* fixture("context-agent-dev-lock-");
-      const release = yield* Effect.tryPromise(() =>
-        acquireStorageLock(storage, 5180, "instance-a"),
-      );
+      const release = yield* Effect.tryPromise({
+        try: () => acquireStorageLock(storage, 5180, "instance-a"),
+        catch: (cause) => new Cause.UnknownError(cause),
+      });
       yield* Effect.addFinalizer(() => Effect.promise(release));
-      yield* Effect.tryPromise(() =>
-        expect(acquireStorageLock(storage, 5181, "instance-b")).rejects.toThrow(
-          "backend already owns this storage root on port 5180",
-        ),
-      );
+      yield* Effect.tryPromise({
+        try: () =>
+          expect(acquireStorageLock(storage, 5181, "instance-b")).rejects.toThrow(
+            "backend already owns this storage root on port 5180",
+          ),
+        catch: (cause) => new Cause.UnknownError(cause),
+      });
       yield* Effect.promise(release);
-      const releaseAgain = yield* Effect.tryPromise(() =>
-        acquireStorageLock(storage, 5181, "instance-b"),
-      );
+      const releaseAgain = yield* Effect.tryPromise({
+        try: () => acquireStorageLock(storage, 5181, "instance-b"),
+        catch: (cause) => new Cause.UnknownError(cause),
+      });
       yield* Effect.promise(releaseAgain);
     }),
   );

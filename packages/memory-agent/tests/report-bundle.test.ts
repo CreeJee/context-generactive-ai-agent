@@ -53,7 +53,7 @@ const seededSession = Effect.fnUntraced(function* (runs: number) {
         2,
       );
     }),
-    { discard: true },
+    { discard: true, concurrency: 1 },
   );
   return { project, session: { id: session.id, title: null } };
 });

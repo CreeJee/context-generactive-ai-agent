@@ -513,7 +513,7 @@ export const resolveScopedOutsidePath = Effect.fn("Paths.resolveScopedOutsidePat
         )
           return yield* reject(path, "outside_tool_root");
       }),
-    { discard: true },
+    { discard: true, concurrency: 1 },
   );
   return resolved;
 });

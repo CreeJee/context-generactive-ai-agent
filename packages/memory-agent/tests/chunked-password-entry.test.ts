@@ -1,5 +1,5 @@
 import { testHttpClient } from "./support/http.ts";
-import { Cause, Data, Effect, MutableHashMap, MutableRef, Option, Schema } from "effect";
+import { Cause, Effect, MutableHashMap, MutableRef, Option, Schema } from "effect";
 import { it } from "@effect/vitest";
 import { expect } from "vite-plus/test";
 import {
@@ -14,7 +14,12 @@ import {
 import { withOAuthTestPlatform, withTestPlatform } from "./support/platform.ts";
 
 /** A vault operation the synthetic vault refused. */
-class VaultRejected extends Data.TaggedError("VaultRejected")<{ readonly message: string }> {}
+class VaultRejected extends Schema.TaggedError<VaultRejected, { readonly brand: unique symbol }>()(
+  "VaultRejected",
+  {
+    message: Schema.String,
+  },
+) {}
 
 const rejects = Effect.fn("credentialRejects")(function* <
   A,
@@ -27,7 +32,7 @@ function vault() {
   const values = MutableHashMap.empty<string, string>();
   const rejectedAccount = MutableRef.make<string | null>(null);
   const fragmentWritesBeforeFailure = MutableRef.make<number | null>(null);
-  const refused = (message: string) => Effect.fail(new VaultRejected({ message }));
+  const refused = (message: string) => Effect.fail(VaultRejected.make({ message }));
   const open = (account: string): PasswordEntry<VaultRejected> => ({
     getPassword: Effect.sync(() => Option.getOrNull(MutableHashMap.get(values, account))),
     setPassword: (password) =>
@@ -122,7 +127,7 @@ it.live("preserves existing unchunked credentials and the exact 1,280 character 
         expect(yield* entry.getPassword).toBe(password);
         expect(MutableHashMap.size(storage.values)).toBe(length === 1_280 ? 1 : 3);
       }),
-      { discard: true },
+      { discard: true, concurrency: 1 },
     );
   }).pipe(withTestPlatform),
 );
@@ -178,7 +183,7 @@ it.live("rejects missing or corrupted fragments instead of returning partial cre
       else MutableHashMap.set(storage.values, account, "corrupted");
       yield* rejects(entry.getPassword, "Incomplete");
     }),
-    { discard: true },
+    { discard: true, concurrency: 1 },
   ).pipe(withTestPlatform),
 );
 

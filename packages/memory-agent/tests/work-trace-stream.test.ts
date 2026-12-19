@@ -146,6 +146,7 @@ describe("Work Trace durable stream source", () => {
         yield* Effect.forEach(
           Array.from({ length: 600 }, (_, index) => `step ${index}`),
           (summary) => step(busy, summary),
+          { concurrency: 1 },
         );
         const quiet = yield* start("call-2");
         const last = yield* step(quiet, "answered");

@@ -133,8 +133,14 @@ const make = Effect.gen(function* () {
     { commands = [], remove = [] }: typeof SaveProjectCommandsInput.Type,
   ) {
     const savedAt = yield* isoNow;
-    const taken = yield* Effect.forEach(Arr.dedupe(remove.map((line) => line.trim())), (command) =>
-      Effect.map(removed({ projectId, command }), (rows) => ({ command, found: rows.length > 0 })),
+    const taken = yield* Effect.forEach(
+      Arr.dedupe(remove.map((line) => line.trim())),
+      (command) =>
+        Effect.map(removed({ projectId, command }), (rows) => ({
+          command,
+          found: rows.length > 0,
+        })),
+      { concurrency: 1 },
     );
     yield* Effect.forEach(
       commands,
@@ -143,7 +149,7 @@ const make = Effect.gen(function* () {
         VALUES (${projectId}, ${command.trim()}, ${purpose.trim()}, ${savedAt})
         ON CONFLICT(project_id, command) DO UPDATE
           SET purpose = excluded.purpose, saved_at = excluded.saved_at`,
-      { discard: true },
+      { discard: true, concurrency: 1 },
     );
     const now = yield* list(projectId);
     yield* Effect.when(
@@ -176,8 +182,10 @@ const make = Effect.gen(function* () {
     hookFor: Effect.fnUntraced(function* (projectId: string) {
       const prompt = yield* Effect.cached(
         list(projectId).pipe(
-          Effect.map((commands) => (commands.length === 0 ? [] : [commandsPrompt(commands)])),
-          Effect.mapError(asRunFailed),
+          Effect.mapBoth({
+            onSuccess: (commands) => (commands.length === 0 ? [] : [commandsPrompt(commands)]),
+            onFailure: asRunFailed,
+          }),
         ),
       );
       return {

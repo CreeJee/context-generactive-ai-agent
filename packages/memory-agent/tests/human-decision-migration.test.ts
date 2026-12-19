@@ -169,8 +169,11 @@ describe("card decisions about a run whose effects are unknown", () => {
     Effect.gen(function* () {
       const file = yield* tempFile;
       const before = yield* plan(input.cards);
-      const payloads = yield* Effect.forEach(input.requests, ([id, cardId]) =>
-        encodeJson({ sessionId: "s", goalInstanceId: "g", cardId, key: `key:${id}` }),
+      const payloads = yield* Effect.forEach(
+        input.requests,
+        ([id, cardId]) =>
+          encodeJson({ sessionId: "s", goalInstanceId: "g", cardId, key: `key:${id}` }),
+        { concurrency: 1 },
       );
       const step0 = migrations.indexOf(uncertainCardDecisionsMigration);
       expect(step0).toBeGreaterThanOrEqual(0);
@@ -201,7 +204,7 @@ describe("card decisions about a run whose effects are unknown", () => {
               "INSERT INTO human_decision_facts (execution_id, seq, kind_json, observed_at) VALUES (?, 1, ?, 0)",
             );
             input.requests.forEach(([id, , status, kindJson], index) => {
-              execution.run(id, payloads[index]!, status);
+              execution.run(id, payloads[index], status);
               facts.run(id, kindJson);
             });
             sqlite.exec(input.fixture);
@@ -332,11 +335,14 @@ describe("card decisions about a run whose effects are unknown", () => {
       Effect.gen(function* () {
         const uncertainJson = yield* uncertain;
         const retryJson = yield* encodeJson(kind);
-        const answers = yield* Effect.all([
-          answered("go-on", { _tag: "UncertainSideEffect", choice: "continue" }),
-          answered("halt", { _tag: "UncertainSideEffect", choice: "stop" }),
-          answered("g-retry", { _tag: "RetryExhausted", choice: "stop" }),
-        ]);
+        const answers = yield* Effect.all(
+          [
+            answered("go-on", { _tag: "UncertainSideEffect", choice: "continue" }),
+            answered("halt", { _tag: "UncertainSideEffect", choice: "stop" }),
+            answered("g-retry", { _tag: "RetryExhausted", choice: "stop" }),
+          ],
+          { concurrency: 1 },
+        );
         yield* migrated({
           cards: [
             ["e", "human_decision"],

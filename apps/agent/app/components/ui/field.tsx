@@ -176,7 +176,7 @@ function FieldSeparator({
   return (
     <div
       data-slot="field-separator"
-      data-content={!!isTruthy(children)}
+      data-content={isTruthy(children)}
       className={cn(
         "relative -my-2 h-5 text-xs/relaxed group-data-[variant=outline]/field-group:-mb-2",
         className,

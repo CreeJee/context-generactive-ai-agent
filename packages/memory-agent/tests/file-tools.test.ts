@@ -58,7 +58,7 @@ const project = Effect.fn("fileToolsTest.project")(function* (
       if (isText(content)) yield* fs.writeFileString(target, content);
       else yield* fs.writeFile(target, content);
     }),
-    { discard: true },
+    { discard: true, concurrency: 1 },
   );
   return { base, root };
 });

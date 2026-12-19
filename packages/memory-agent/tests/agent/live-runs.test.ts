@@ -1,3 +1,4 @@
+import * as Num from "effect/Number";
 import { it } from "@effect/vitest";
 import { Effect, Ref } from "effect";
 import { expect } from "vite-plus/test";
@@ -25,7 +26,7 @@ it.effect("a run holds the session against a write", () =>
   Effect.gen(function* () {
     const liveRuns = yield* createLiveRuns;
     const wrote = yield* Ref.make(0);
-    const write = Ref.updateAndGet(wrote, (count) => count + 1);
+    const write = Ref.updateAndGet(wrote, Num.increment);
 
     const claim = yield* liveRuns.claim(claimOptions("s"));
     const during = yield* liveRuns.writing("s", write);
@@ -44,7 +45,7 @@ it.effect("a write is not shown as a run", () =>
 
     const seen = yield* liveRuns.writing(
       "s",
-      Effect.all({ run: liveRuns.get("s"), sessionIds: liveRuns.sessionIds }),
+      Effect.all({ run: liveRuns.get("s"), sessionIds: liveRuns.sessionIds }, { concurrency: 1 }),
     );
 
     expect(seen).toEqual({ run: null, sessionIds: [] });

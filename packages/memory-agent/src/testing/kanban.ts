@@ -411,7 +411,7 @@ export const executingSession = Effect.fn("executingSession")(function* (
     Object.entries(boundaries),
     ([cardId, files]) =>
       ops.editCard(session.id, cardId, { boundaries: files }, BoardAuthor.cases.User.make({})),
-    { discard: true },
+    { discard: true, concurrency: 1 },
   );
   yield* workflows.move(session.id, "run");
   const goalInstanceId = Option.getOrThrow(

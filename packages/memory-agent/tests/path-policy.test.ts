@@ -32,7 +32,7 @@ const layout = Effect.fn("pathPolicy.layout")(function* () {
     yield* Effect.forEach(
       [path.join(user, "src"), path.join(card, "src"), outside, storage],
       (directory) => fs.makeDirectory(directory, { recursive: true }),
-      { discard: true },
+      { discard: true, concurrency: 1 },
     );
     yield* fs.writeFileString(path.join(user, "src", "app.ts"), "user\n");
     yield* fs.writeFileString(path.join(card, "src", "app.ts"), "card\n");

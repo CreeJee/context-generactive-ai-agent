@@ -1,4 +1,4 @@
-import { Console, Data, Effect, Layer, ManagedRuntime } from "effect";
+import { Console, Effect, Layer, ManagedRuntime, Schema } from "effect";
 import { storedOAuthProfiles } from "./stored-profiles.ts";
 import { nodePlatformLayer } from "../src/runtime/node-platform.ts";
 import { anthropicSubscriptionUsageProbe } from "../src/oauth/subscription-usage-probe.ts";
@@ -9,16 +9,19 @@ import { createSubscriptionOAuthClient, OAuthKeychain } from "../src/oauth/valid
 // the single stored Anthropic profile and sends exactly one usage request through app code. Prints
 // only secret-free names and statuses: never tokens, emails, response values or the DB path.
 
-class ProbeDatabaseError extends Data.TaggedError("ProbeDatabaseError")<{
-  readonly cause: unknown;
-}> {}
+class ProbeDatabaseError extends Schema.TaggedError<
+  ProbeDatabaseError,
+  { readonly brand: unique symbol }
+>()("ProbeDatabaseError", {
+  cause: Schema.Defect(),
+}) {}
 
 const emailLike = /[^\s@]+@[^\s@]+/;
 const safeLabel = (label: string) => (emailLike.test(label) ? "[email-like label]" : label);
 
 const program = Effect.gen(function* () {
   const profiles = yield* storedOAuthProfiles("anthropic").pipe(
-    Effect.mapError((cause) => new ProbeDatabaseError({ cause })),
+    Effect.mapError((cause) => ProbeDatabaseError.make({ cause })),
   );
   const candidates = profiles.map((profile) => ({
     id: profile.id,

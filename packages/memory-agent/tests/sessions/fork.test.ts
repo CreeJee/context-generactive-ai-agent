@@ -65,7 +65,9 @@ const threeTurns = Effect.gen(function* () {
   const { project } = yield* TestEnv;
   const session = yield* (yield* Sessions).create(project.id, "갈라 볼 대화");
   const at = { projectId: project.id, sessionId: session.id };
-  const messages = (yield* Effect.forEach(["1", "2", "3"], (name) => recordTurn(at, name))).flat();
+  const messages = (yield* Effect.forEach(["1", "2", "3"], (name) => recordTurn(at, name), {
+    concurrency: 1,
+  })).flat();
   yield* (yield* RunStore).saveThread(session.id, messages);
   return { at, messages };
 });
@@ -81,7 +83,7 @@ const resultCalls = (sessionId: string) =>
     Effect.flatMap(Nodes, (nodes) =>
       nodes.toolResultIds(sessionId, ["call-1", "call-2", "call-3", "call-f"]),
     ),
-    (found) => [...HashMap.keys(found)].sort(),
+    (found) => [...HashMap.keys(found)].toSorted(),
   );
 
 const forkRow = (sessionId: string) =>

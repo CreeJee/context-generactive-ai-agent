@@ -262,6 +262,7 @@ export const conversation = Effect.fnUntraced(function* (mode: PermissionMode = 
         Effect.andThen(
           Effect.forEach(messages, ([queued, delivery]) => enqueue(queued, delivery), {
             discard: true,
+            concurrency: 1,
           }),
           Effect.sync(answer),
         ),

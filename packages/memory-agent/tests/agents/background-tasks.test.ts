@@ -1,3 +1,4 @@
+import * as Num from "effect/Number";
 import {
   Deferred,
   Effect,
@@ -71,7 +72,7 @@ testAgent()("background task lifecycle", (it) => {
       const run = yield* runOf(sessionId);
       const callId = `${sessionId}:call`;
       const executions = yield* Ref.make(0);
-      const operation = Ref.update(executions, (count) => count + 1).pipe(Effect.as("done"));
+      const operation = Ref.update(executions, Num.increment).pipe(Effect.as("done"));
       const [first, second] = yield* Effect.all(
         [
           tasks.start(run, callId, "shell", "task", operation),
@@ -461,10 +462,7 @@ testAgent()("background cancellation across restart", (it) => {
         });
       const executions = yield* Ref.make(0);
       const operation = (report: string) =>
-        Effect.as(
-          Ref.update(executions, (count) => count + 1),
-          report,
-        );
+        Effect.as(Ref.update(executions, Num.increment), report);
       const finished = yield* tasks.start(
         run,
         `${sessionId}:finished`,

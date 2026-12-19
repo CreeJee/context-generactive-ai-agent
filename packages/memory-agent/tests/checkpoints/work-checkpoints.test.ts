@@ -10,13 +10,16 @@ import { committedRepository, emptyRepository } from "./repository.ts";
 
 /** What of the user's a point must leave as it was. */
 const userState = (repository: string) =>
-  Effect.all([
-    git(repository, "status", "--porcelain"),
-    git(repository, "rev-parse", "HEAD"),
-    git(repository, "stash", "list"),
-    git(repository, "diff", "--cached", "--name-only"),
-    git(repository, "for-each-ref", "refs/heads"),
-  ]);
+  Effect.all(
+    [
+      git(repository, "status", "--porcelain"),
+      git(repository, "rev-parse", "HEAD"),
+      git(repository, "stash", "list"),
+      git(repository, "diff", "--cached", "--name-only"),
+      git(repository, "for-each-ref", "refs/heads"),
+    ],
+    { concurrency: 1 },
+  );
 
 const checkpointRefs = (repository: string) =>
   Effect.map(git(repository, "for-each-ref", "--format=%(refname)", "refs/context-agent"), (text) =>
@@ -141,7 +144,7 @@ layer(WorkCheckpoints.layer.pipe(Layer.provideMerge(nodePlatformLayer)))((it) =>
         yield* Effect.forEach(
           keys,
           (key) => checkpoints.take({ root: repository, sessionId: "s", key }),
-          { discard: true },
+          { discard: true, concurrency: 1 },
         );
         const listed = yield* checkpoints.list({ root: repository, sessionId: "s" });
         expect(listed.map(({ key }) => key)).toEqual(keys.slice(1).toReversed());

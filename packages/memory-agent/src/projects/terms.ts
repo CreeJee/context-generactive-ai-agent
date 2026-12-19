@@ -106,8 +106,11 @@ const make = Effect.gen(function* () {
     { terms = [], remove = [] }: typeof SaveProjectTermsInput.Type,
   ) {
     const savedAt = yield* isoNow;
-    const taken = yield* Effect.forEach(Arr.dedupe(remove.map((term) => term.trim())), (term) =>
-      Effect.map(removed({ projectId, term }), (rows) => ({ term, found: rows.length > 0 })),
+    const taken = yield* Effect.forEach(
+      Arr.dedupe(remove.map((term) => term.trim())),
+      (term) =>
+        Effect.map(removed({ projectId, term }), (rows) => ({ term, found: rows.length > 0 })),
+      { concurrency: 1 },
     );
     yield* Effect.forEach(
       terms,
@@ -117,7 +120,7 @@ const make = Effect.gen(function* () {
         ON CONFLICT(project_id, term) DO UPDATE
           SET term = excluded.term, meaning = excluded.meaning, source = excluded.source,
               reference = excluded.reference, saved_at = excluded.saved_at`,
-      { discard: true },
+      { discard: true, concurrency: 1 },
     );
     const now = yield* list(projectId);
     yield* Effect.when(
@@ -150,8 +153,10 @@ const make = Effect.gen(function* () {
     hookFor: Effect.fnUntraced(function* (projectId: string) {
       const prompt = yield* Effect.cached(
         list(projectId).pipe(
-          Effect.map((terms) => (terms.length === 0 ? [] : [termsPrompt(terms)])),
-          Effect.mapError(asRunFailed),
+          Effect.mapBoth({
+            onSuccess: (terms) => (terms.length === 0 ? [] : [termsPrompt(terms)]),
+            onFailure: asRunFailed,
+          }),
         ),
       );
       return {

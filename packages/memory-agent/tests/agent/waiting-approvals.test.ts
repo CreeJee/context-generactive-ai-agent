@@ -36,7 +36,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })(
           {
             _tag: "Conversation",
             sessionId,
-            runId: asked!.runId,
+            runId: asked.runId,
             toolNames: ["save_code_skill"],
           },
         ]);
@@ -93,9 +93,9 @@ testAgent({ testProvider: { responder: heldDefaultTurn } })(
             approval: { toolName: "save_code_skill", askedBy: "every_call" },
           });
           const [request] = yield* chat.approvals(sessionId);
-          expect(waiting).toMatchObject({ approval: { id: request!.id } });
+          expect(waiting).toMatchObject({ approval: { id: request.id } });
 
-          yield* chat.answerApproval(sessionId, request!.id, true);
+          yield* chat.answerApproval(sessionId, request.id, true);
           expect(yield* Fiber.join(delegated)).toContain("scriptSha256");
           expect(yield* chat.waitingApprovals(project.id)).toEqual([]);
         }),

@@ -50,7 +50,7 @@ export const agentFingerprint = (command: AgentCommand) =>
     JSON.stringify([
       command.command,
       command.args,
-      Object.entries(command.env).sort(([a], [b]) => a.localeCompare(b)),
+      Object.entries(command.env).toSorted(([a], [b]) => a.localeCompare(b)),
     ]),
   );
 

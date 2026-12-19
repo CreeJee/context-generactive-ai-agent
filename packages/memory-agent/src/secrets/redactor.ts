@@ -131,7 +131,7 @@ const formatFindings = (text: string) =>
  * the spans one by one would cut into text a previous replacement already moved.
  */
 export function mergeFindings(findings: readonly Finding[]): Finding[] {
-  const sorted = [...findings].sort((a, b) => a.start - b.start || b.end - a.end);
+  const sorted = [...findings].toSorted((a, b) => a.start - b.start || b.end - a.end);
   // Each finding gets the number of its span: it joins the span before it when it starts inside.
   const [, numbered] = Arr.mapAccum(
     sorted,
@@ -216,10 +216,11 @@ const make = Effect.sync(() => {
     text.length === 0
       ? Effect.succeed({ text, hidden: [] })
       : formatFindings(text).pipe(
-          Effect.mapError((failure) => SecretRedactionFailed.make({ cause: failure.cause })),
-          Effect.map((detected) =>
-            replaceFindings(text, mergeFindings([...detected, ...assignmentFindings(text)])),
-          ),
+          Effect.mapBoth({
+            onFailure: (failure) => SecretRedactionFailed.make({ cause: failure.cause }),
+            onSuccess: (detected) =>
+              replaceFindings(text, mergeFindings([...detected, ...assignmentFindings(text)])),
+          }),
         );
 
   const redactText = (text: string) =>
@@ -234,11 +235,13 @@ const make = Effect.sync(() => {
       Match.when(Match.null, (empty) => Effect.succeed(empty)),
       Match.when(isNumber, (number) => Effect.succeed(number)),
       Match.when(isBoolean, (flag) => Effect.succeed(flag)),
-      Match.when(isJsonArray, (items) => Effect.forEach(items, redactJson)),
+      Match.when(isJsonArray, (items) => Effect.forEach(items, redactJson, { concurrency: 1 })),
       Match.orElse((object) =>
         Effect.map(
-          Effect.forEach(Object.entries(object), ([key, item]) =>
-            Effect.map(redactJson(item), (redacted) => [key, redacted] as const),
+          Effect.forEach(
+            Object.entries(object),
+            ([key, item]) => Effect.map(redactJson(item), (redacted) => [key, redacted] as const),
+            { concurrency: 1 },
           ),
           (entries) => Object.fromEntries(entries),
         ),

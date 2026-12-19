@@ -5,6 +5,7 @@
  * user's message and the answer and writes what someone might ask later to find it again: a full
  * question and a short search query, both searched for the same need.
  */
+import * as Num from "effect/Number";
 import {
   Array as Arr,
   Console,
@@ -191,7 +192,7 @@ export const writeRounds = Effect.fn("searchSet.rounds")(function* ({
         crossProject: true,
         beforeSeq: null,
         known: [round.user.id, round.answer.id],
-        ageDays: Math.round(round.ageDays * 10) / 10,
+        ageDays: Num.round(round.ageDays, 1),
       };
       yield* appendRows(files.needs)([need]);
       yield* appendRows(files.items)(

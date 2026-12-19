@@ -32,7 +32,10 @@ it(
             ],
             { concurrency: "unbounded" },
           ).pipe(Effect.timeout("20 seconds"));
-          expect(exitCode, stderr.join("")).toBe(0);
+          expect({ exitCode, stderr: exitCode === 0 ? "" : stderr.join("") }).toEqual({
+            exitCode: 0,
+            stderr: "",
+          });
 
           const result = yield* Schema.decodeEffect(Schema.fromJsonString(Result))(
             stdout.join("").trim(),

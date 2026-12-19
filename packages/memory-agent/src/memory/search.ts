@@ -1,3 +1,5 @@
+import * as Num from "effect/Number";
+import * as Order from "effect/Order";
 import {
   MutableHashMap,
   HashMap,
@@ -195,9 +197,9 @@ function reorderSeeds(
 ): MutableHashMap.MutableHashMap<string, number> {
   const scores = ranked
     .map((id) => Option.getOrElse(MutableHashMap.get(seeds, id), () => 0))
-    .toSorted((left, right) => right - left);
+    .toSorted(Order.flip(Num.Order));
   const reordered = MutableHashMap.fromIterable(seeds);
-  ranked.forEach((id, index) => MutableHashMap.set(reordered, id, scores[index]!));
+  ranked.forEach((id, index) => MutableHashMap.set(reordered, id, scores[index]));
   return reordered;
 }
 
@@ -352,12 +354,12 @@ function keepTermsBody(terms: readonly string[], max: number): string[] {
     ? [...terms]
     : terms
         .map((term, index) => ({ term, index, name: nameLike.test(term) }))
-        .sort(
+        .toSorted(
           (a, b) =>
             Number(b.name) - Number(a.name) || b.term.length - a.term.length || a.index - b.index,
         )
         .slice(0, max)
-        .sort((a, b) => a.index - b.index)
+        .toSorted((a, b) => a.index - b.index)
         .map(({ term }) => term);
 }
 
@@ -567,8 +569,9 @@ const make = (tuning: SearchTuning) =>
         Iterable.map(yield* storageRead(nodeTexts(candidates)), (row) => [row.id, row] as const),
       );
       const present = candidates.flatMap((id) =>
-        Option.toArray(
-          Option.map(HashMap.get(byId, id), (row) => {
+        byId.pipe(
+          HashMap.get(id),
+          Option.map((row) => {
             const cachedSpan = MutableHashMap.get(input.spans, id);
             const span = locateMatchWindow({
               text: row.text,
@@ -581,6 +584,7 @@ const make = (tuning: SearchTuning) =>
             const passage = span === undefined ? row.text : row.text.slice(span.start, span.end);
             return { id, kind: row.kind, passage };
           }),
+          Option.toArray,
         ),
       );
       const scores = yield* reranker.score(
@@ -647,10 +651,13 @@ const make = (tuning: SearchTuning) =>
       node.kind !== "note"
         ? Effect.succeed({})
         : storageRead(
-            Effect.all({
-              evidence: memoEvidence(node.id),
-              replacedBy: memoReplacement(node.id),
-            }).pipe(
+            Effect.all(
+              {
+                evidence: memoEvidence(node.id),
+                replacedBy: memoReplacement(node.id),
+              },
+              { concurrency: 1 },
+            ).pipe(
               Effect.map(({ evidence, replacedBy }) => ({
                 memo: {
                   label: "agent memo, not user-confirmed" as const,
@@ -685,7 +692,7 @@ const make = (tuning: SearchTuning) =>
           const named = EffectArray.groupBy(rows, (row) => row.name);
           return rows.map((row) => ({
             id: row.id,
-            label: named[row.name]!.length > 1 ? `${row.name} (${row.root})` : row.name,
+            label: named[row.name].length > 1 ? `${row.name} (${row.root})` : row.name,
           }));
         }),
       );
@@ -742,34 +749,34 @@ const make = (tuning: SearchTuning) =>
         Match.when("cancelled", () => Effect.interrupt),
         Match.when("success", () =>
           chunkSpans(result.vectorSeqs.map(Number)).pipe(
-            Effect.mapError(() => NativeMemorySearchFailed.make({ reason: "read-failed" })),
-            Effect.map((rows) => {
-              const spanOf = HashMap.fromIterable(
-                Iterable.map(
-                  rows,
-                  ({ vector_id, start, end }) => [vector_id, { start, end }] as const,
-                ),
-              );
-              // Best-ranked chunk per node, keyed by node id. Hits arrive best first, so the first
-              // span stored for a node wins.
-              const spans = result.vectorSeqs.reduce((spans, seq, index) => {
-                const id = result.vectorIds[index]!;
-                const span = HashMap.get(spanOf, Number(seq));
-                if (Option.isSome(span) && !MutableHashMap.has(spans, id))
-                  MutableHashMap.set(spans, id, span.value);
-                return spans;
-              }, MutableHashMap.empty<string, ChunkSpan>());
-              return {
-                vector: result.vectorIds.map((id, index) => ({
-                  id,
-                  score: result.vectorScores[index]!,
-                })),
-                text: result.textIds,
-                morph: result.morphIds,
-                vectorUnavailable: result.vectorUnavailable,
-                textUnavailable: result.textUnavailable,
-                spans,
-              };
+            Effect.mapBoth({
+              onFailure: () => NativeMemorySearchFailed.make({ reason: "read-failed" }),
+              onSuccess: (rows) => {
+                const spanOf = HashMap.fromIterable(
+                  Iterable.map(
+                    rows,
+                    ({ vector_id, start, end }) => [vector_id, { start, end }] as const,
+                  ),
+                );
+                const spans = result.vectorSeqs.reduce((spans, seq, index) => {
+                  const id = result.vectorIds[index];
+                  const span = HashMap.get(spanOf, Number(seq));
+                  if (Option.isSome(span) && !MutableHashMap.has(spans, id))
+                    MutableHashMap.set(spans, id, span.value);
+                  return spans;
+                }, MutableHashMap.empty<string, ChunkSpan>());
+                return {
+                  vector: result.vectorIds.map((id, index) => ({
+                    id,
+                    score: result.vectorScores[index],
+                  })),
+                  text: result.textIds,
+                  morph: result.morphIds,
+                  vectorUnavailable: result.vectorUnavailable,
+                  textUnavailable: result.textUnavailable,
+                  spans,
+                };
+              },
             }),
           ),
         ),
@@ -869,10 +876,13 @@ const make = (tuning: SearchTuning) =>
                   }),
               }),
             );
-      const [ownSeeds, otherSeeds] = yield* Effect.all([readOver([own!]), readOthers], {
+      const [ownSeeds, otherSeeds] = yield* Effect.all([readOver([own]), readOthers], {
         concurrency: "unbounded",
       });
-      const scopes = [ownSeeds, ...Option.toArray(Option.flatten(Result.getSuccess(otherSeeds)))];
+      const scopes = [
+        ownSeeds,
+        ...otherSeeds.pipe(Result.getSuccess, Option.flatten, Option.toArray),
+      ];
       const degraded: FindResult["degraded"] = [
         ...(Option.isNone(embedded) || scopes.some((scope) => scope.vectorUnavailable)
           ? ["vector" as const]
@@ -885,7 +895,7 @@ const make = (tuning: SearchTuning) =>
       // (S8: append passed alone but lost MRR combined with the heavier vector channel).
       const vectorHits = scopes
         .flatMap((scope) => scope.vector)
-        .sort((left, right) => right.score - left.score);
+        .toSorted((left, right) => right.score - left.score);
       const bestVector = vectorHits[0]?.score ?? 0;
       return {
         byVector: vectorHits
@@ -986,64 +996,70 @@ const make = (tuning: SearchTuning) =>
               Number(left.overflow) - Number(right.overflow) || right.rankScore - left.rankScore,
           )
           .map(({ visit }) => visit);
-        const matches = yield* Effect.forEach(orderedVisits.slice(0, limit), (visit) =>
-          Effect.all({
-            latest: latest(visit.node.id),
-            projectName: projectName(visit.node.projectId),
-            supersededBy: appliedChanges(visit.node.id),
-            unconfirmedChallenges: unconfirmedCount(visit.node.id),
-            origin: sessionOrigin(visit.node.sessionId),
-            memo: memoOf(visit.node),
-          }).pipe(
-            Effect.map(
-              ({
-                latest,
-                projectName,
-                supersededBy,
-                unconfirmedChallenges,
-                origin,
-                memo,
-              }): Match => {
-                const matched = locateMatchWindow({
-                  text: visit.node.text,
-                  recordedSpan: Option.getOrUndefined(MutableHashMap.get(spans, visit.node.id)),
-                  terms,
-                });
-                const start = matched?.start ?? 0;
-                return {
-                  id: visit.node.id,
-                  kind: visit.node.kind,
-                  projectId: visit.node.projectId,
-                  sessionId: visit.node.sessionId,
-                  parentSessionId: origin.parentSessionId,
-                  agent: origin.agent,
-                  ...memo,
-                  createdAt: visit.node.createdAt,
-                  snippet: textWindow(visit.node.text, start, snippetLength).text,
-                  ...optionalProperty(
-                    "matchedSpan",
-                    matched === undefined ? undefined : { ...matched, unit: "utf16" as const },
-                  ),
-                  utility: Math.round(visit.utility * 1000) / 1000,
-                  foundBy:
-                    visit.path.length > 0
-                      ? "graph"
-                      : HashSet.has(vectorIds, visit.node.id)
-                        ? "vector"
-                        : "text",
-                  path: visit.path,
-                  projectName,
-                  fromOtherProject: visit.node.projectId !== input.projectId,
-                  supersededBy: supersededBy.map((change) => ({
-                    id: change.from_id,
-                    relation: change.kind,
-                  })),
-                  unconfirmedChallenges,
-                  latest,
-                };
+        const matches = yield* Effect.forEach(
+          orderedVisits.slice(0, limit),
+          (visit) =>
+            Effect.all(
+              {
+                latest: latest(visit.node.id),
+                projectName: projectName(visit.node.projectId),
+                supersededBy: appliedChanges(visit.node.id),
+                unconfirmedChallenges: unconfirmedCount(visit.node.id),
+                origin: sessionOrigin(visit.node.sessionId),
+                memo: memoOf(visit.node),
               },
+              { concurrency: 1 },
+            ).pipe(
+              Effect.map(
+                ({
+                  latest,
+                  projectName,
+                  supersededBy,
+                  unconfirmedChallenges,
+                  origin,
+                  memo,
+                }): Match => {
+                  const matched = locateMatchWindow({
+                    text: visit.node.text,
+                    recordedSpan: Option.getOrUndefined(MutableHashMap.get(spans, visit.node.id)),
+                    terms,
+                  });
+                  const start = matched?.start ?? 0;
+                  return {
+                    id: visit.node.id,
+                    kind: visit.node.kind,
+                    projectId: visit.node.projectId,
+                    sessionId: visit.node.sessionId,
+                    parentSessionId: origin.parentSessionId,
+                    agent: origin.agent,
+                    ...memo,
+                    createdAt: visit.node.createdAt,
+                    snippet: textWindow(visit.node.text, start, snippetLength).text,
+                    ...optionalProperty(
+                      "matchedSpan",
+                      matched === undefined ? undefined : { ...matched, unit: "utf16" as const },
+                    ),
+                    utility: Num.round(visit.utility, 3),
+                    foundBy:
+                      visit.path.length > 0
+                        ? "graph"
+                        : HashSet.has(vectorIds, visit.node.id)
+                          ? "vector"
+                          : "text",
+                    path: visit.path,
+                    projectName,
+                    fromOtherProject: visit.node.projectId !== input.projectId,
+                    supersededBy: supersededBy.map((change) => ({
+                      id: change.from_id,
+                      relation: change.kind,
+                    })),
+                    unconfirmedChallenges,
+                    latest,
+                  };
+                },
+              ),
             ),
-          ),
+          { concurrency: 1 },
         );
         return {
           found: {

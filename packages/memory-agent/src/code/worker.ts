@@ -4,6 +4,7 @@
 // In a checkout Node runs this file as TypeScript; the executable ships it bundled
 // (`scripts/package.ts`).
 // The module itself, not the package index: the index loads every Node service and slows each start.
+import * as Num from "effect/Number";
 import * as NodeWorkerRunner from "@effect/platform-node/NodeWorkerRunner";
 import variant from "@jitl/quickjs-singlefile-mjs-release-sync";
 import {
@@ -257,7 +258,7 @@ const handlers = CodeRpcs.toLayer(
     /** One call of the program: announced on the stream, answered through `Reply`. */
     const callOut = (queue: RunQueue, name: string, args: string) =>
       Effect.gen(function* () {
-        const id = yield* Ref.getAndUpdate(nextCall, (count) => count + 1);
+        const id = yield* Ref.getAndUpdate(nextCall, Num.increment);
         const reply = yield* Deferred.make<CallReply>();
         yield* Ref.update(waiting, HashMap.set(id, reply));
         yield* Queue.offer(queue, RunEvent.cases.Call.make({ id, name, args }));
@@ -282,7 +283,7 @@ const handlers = CodeRpcs.toLayer(
         const pump = () => {
           runtime.executePendingJobs().error?.dispose();
         };
-        const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
+        const runPromise = Effect.runPromiseWith(yield* Effect.context());
         const call = vm.newFunction("__call", (name: QuickJSHandle, args: QuickJSHandle) => {
           const pending = vm.newPromise();
           // Promise boundary for QuickJS: the guest awaits a promise the host settles.

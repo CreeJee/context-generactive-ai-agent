@@ -105,7 +105,7 @@ const summarize = Command.make(
         }
         yield* Console.log("");
       }),
-      { discard: true },
+      { discard: true, concurrency: 1 },
     );
   }),
 ).pipe(Command.withDescription("span NDJSON·메모리 표본·CPU 프로파일을 텍스트로 요약"));

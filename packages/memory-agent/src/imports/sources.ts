@@ -40,7 +40,7 @@ const transcriptFiles = Effect.fn("transcriptFiles")(function* (
         .readDirectory(directory)
         .pipe(Effect.catchTag("PlatformError", () => Effect.succeed([])));
       const found = yield* Effect.forEach(
-        entries.sort((a, b) => a.localeCompare(b)),
+        entries.toSorted((a, b) => a.localeCompare(b)),
         (name) =>
           Effect.gen(function* () {
             const path = join(directory, name);
@@ -54,6 +54,7 @@ const transcriptFiles = Effect.fn("transcriptFiles")(function* (
             if (stats?.type === "Directory") return yield* walk(path);
             return suffixes.some((suffix) => name.endsWith(suffix)) ? [path] : [];
           }),
+        { concurrency: 1 },
       );
       return found.flat();
     });
@@ -99,19 +100,22 @@ const codex: ImportSource = {
   name: "codex",
   root: (home) => join(home, ".codex"),
   transcripts: (root) =>
-    Effect.forEach(codexFolders, (folder) =>
-      transcriptFiles(join(root, folder.name), codexSuffixes).pipe(
-        Effect.map((paths) =>
-          paths
-            .filter((path) => basename(path).startsWith("rollout-"))
-            .map((path) => ({
-              source: "codex" as const,
-              path,
-              externalId: codexTranscriptId(path),
-              archived: folder.archived,
-            })),
+    Effect.forEach(
+      codexFolders,
+      (folder) =>
+        transcriptFiles(join(root, folder.name), codexSuffixes).pipe(
+          Effect.map((paths) =>
+            paths
+              .filter((path) => basename(path).startsWith("rollout-"))
+              .map((path) => ({
+                source: "codex" as const,
+                path,
+                externalId: codexTranscriptId(path),
+                archived: folder.archived,
+              })),
+          ),
         ),
-      ),
+      { concurrency: 1 },
     ).pipe(Effect.map((found) => found.flat())),
   reader: codexReader,
 };
@@ -121,8 +125,10 @@ export const importSources: readonly ImportSource[] = [claudeCode, codex];
 
 /** The transcripts of every source under the explicitly selected home. */
 export const findTranscripts = Effect.fn("findTranscripts")(function* (home: string) {
-  const found = yield* Effect.forEach(importSources, (source) =>
-    source.transcripts(source.root(home)),
+  const found = yield* Effect.forEach(
+    importSources,
+    (source) => source.transcripts(source.root(home)),
+    { concurrency: 1 },
   );
   return found.flat();
 });

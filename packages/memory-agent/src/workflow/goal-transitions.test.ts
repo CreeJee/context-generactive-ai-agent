@@ -85,7 +85,11 @@ const add = (
   value: string,
 ) =>
   MutableHashMap.modifyAt(map, key, (found) =>
-    Option.some(MutableHashSet.add(Option.getOrElse(found, MutableHashSet.empty<string>), value)),
+    found.pipe(
+      Option.getOrElse(MutableHashSet.empty<string>),
+      MutableHashSet.add(value),
+      Option.some,
+    ),
   );
 
 const explore = (frontier: ReadonlyArray<Standing>): void => {
@@ -212,7 +216,7 @@ const transitionsDocument = () => {
           MutableHashMap.get(reached.outcomes, `${tag}|${event}`),
           MutableHashSet.empty<string>,
         ),
-      ).sort();
+      ).toSorted();
       return results.length === 0 ? [] : [`- \`${event}\`: ${results.join(", ")}`];
     }),
   ]);

@@ -80,7 +80,7 @@ it.live("rejects missing, file and storage-overlapping roots", () =>
         Effect.map(Effect.flip(projects.add(input.root)), (rejected) =>
           expect(rejected).toEqual(ProjectRootRejected.make(input)),
         ),
-      { discard: true },
+      { discard: true, concurrency: 1 },
     );
   }),
 );
@@ -111,7 +111,7 @@ it.live("starts in ask mode and switches the permission mode", () =>
         Effect.map(projects.setPermissionMode(project.id, mode), (changed) =>
           expect(changed.permissionMode).toBe(mode),
         ),
-      { discard: true },
+      { discard: true, concurrency: 1 },
     );
     expect(yield* Effect.flip(projects.setPermissionMode("nope", "auto"))).toBeInstanceOf(
       ProjectNotFound,

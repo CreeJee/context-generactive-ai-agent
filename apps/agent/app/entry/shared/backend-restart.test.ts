@@ -65,22 +65,25 @@ describe("development backend restart detection", () => {
     () =>
       Effect.forEach(
         ["backend_restart_required", "backend_restarting"] as const,
-        (error) =>
+        (errorCode) =>
           Effect.gen(function* () {
             const store = yield* freshRestartStore;
             const listener = vi.fn<() => void>();
             store.subscribeBackendRestart(listener);
             const request = store.backendFetch("build-a", "http://localhost:5180", () =>
               Promise.resolve(
-                Response.json({ error }, { status: error === "backend_restarting" ? 503 : 409 }),
+                Response.json(
+                  { error: errorCode },
+                  { status: errorCode === "backend_restarting" ? 503 : 409 },
+                ),
               ),
             );
             const response = yield* call(() => request("/api/chat", { method: "POST" }));
             expect(listener).toHaveBeenCalledOnce();
             expect(store.backendRestartSnapshot()).toBe(true);
-            expect(yield* call(() => response.json())).toEqual({ error });
+            expect(yield* call(() => response.json())).toEqual({ error: errorCode });
           }),
-        { discard: true },
+        { discard: true, concurrency: 1 },
       ),
   );
 
@@ -101,7 +104,7 @@ describe("development backend restart detection", () => {
               { method: "POST" },
             ),
           ),
-        { discard: true },
+        { discard: true, concurrency: 1 },
       );
       expect(listener).not.toHaveBeenCalled();
       expect(store.backendRestartSnapshot()).toBe(false);
@@ -263,7 +266,7 @@ describe("official HTTP client SDK transport", () => {
 it.live("SDK cancellation before headers and body reader cancellation close the HTTP scope", () => {
   const controller = new AbortController();
   return Effect.gen(function* () {
-    const runNative = Effect.runPromiseWith(yield* Effect.context<never>());
+    const runNative = Effect.runPromiseWith(yield* Effect.context());
     vi.stubGlobal(
       "fetch",
       vi.fn<typeof fetch>((_input, init) =>

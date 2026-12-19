@@ -29,7 +29,7 @@ const scope: RunScope = {
 const stepSystem = (root: string, system: ReadonlyArray<string> = []) =>
   Effect.flatMap(projectInstructionsHook(root), (hook) =>
     Effect.map(
-      hook.request!(scope, { system, history: [], tools: [] }),
+      hook.request(scope, { system, history: [], tools: [] }),
       (request) => request.system,
     ),
   );
@@ -43,14 +43,14 @@ it.live("loads root guidance and a recursive catalog, not the scoped files' cont
         yield* fs.makeDirectory(path.join(root, directory), { recursive: true });
         yield* fs.writeFileString(path.join(root, directory, "AGENTS.md"), "EXCLUDED RULE");
       }),
-      { discard: true },
+      { discard: true, concurrency: 1 },
     );
     yield* fs.symlink(
       path.join(root, "apps", "AGENTS.md"),
       path.join(root, "packages", "memory", "src", "AGENTS.md"),
     );
     const hook = yield* projectInstructionsHook(root);
-    const first = yield* hook.request!(scope, { system: ["BASE"], history: [], tools: [] });
+    const first = yield* hook.request(scope, { system: ["BASE"], history: [], tools: [] });
     const prompt = first.system.join("\n");
     expect(first.system[0]).toBe("BASE");
     expect(prompt).toContain("ROOT RULE");
@@ -65,7 +65,7 @@ it.live("loads root guidance and a recursive catalog, not the scoped files' cont
     expect(prompt).not.toContain("packages/memory/src/AGENTS.md");
     // Read once per run: a later step of the same run is asked with the same instructions.
     yield* fs.writeFileString(path.join(root, "AGENTS.md"), "UPDATED ROOT");
-    const next = yield* hook.request!(scope, { system: ["BASE"], history: [], tools: [] });
+    const next = yield* hook.request(scope, { system: ["BASE"], history: [], tools: [] });
     expect(next.system).toEqual(first.system);
   }).pipe(withTestPlatform),
 );

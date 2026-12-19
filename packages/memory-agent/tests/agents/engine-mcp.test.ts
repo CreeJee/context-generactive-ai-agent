@@ -55,13 +55,13 @@ const endpointWith = Effect.fnUntraced(function* (
 ) {
   const fetcher = yield* appFetch;
   const api = createAppApi("http://app.test", fetcher);
-  const made = yield* current(
-    makeEngineMcpHandler(
-      Option.match(approvals, {
-        onNone: () => api,
-        onSome: (pending) => ({ ...api, approvals: () => pending }),
-      }),
-    ),
+  const made = yield* approvals.pipe(
+    Option.match({
+      onNone: () => api,
+      onSome: (pending) => ({ ...api, approvals: () => pending }),
+    }),
+    makeEngineMcpHandler,
+    current,
   );
   const token = (yield* (yield* FileSystem.FileSystem).readFileString(made.tokenFile)).trim();
   return { ...made, token };
@@ -515,11 +515,10 @@ testAgent()("engine MCP endpoint", (it) => {
     () =>
       Effect.gen(function* () {
         const { project, sessionId: otherId } = yield* freshProject();
-        const sessionId = yield* current(
-          Effect.map(
-            Effect.flatMap(Sessions, (sessions) => sessions.create(project.id)),
-            ({ id }) => id,
-          ),
+        const sessionId = yield* Sessions.pipe(
+          Effect.flatMap((sessions) => sessions.create(project.id)),
+          Effect.map(({ id }) => id),
+          current,
         );
         yield* goalWithCards(sessionId);
         yield* goalWithCards(otherId);
@@ -634,11 +633,10 @@ testAgent()("engine MCP endpoint", (it) => {
     () =>
       Effect.gen(function* () {
         const { project, sessionId: otherId } = yield* freshProject();
-        const sessionId = yield* current(
-          Effect.map(
-            Effect.flatMap(Sessions, (sessions) => sessions.create(project.id)),
-            ({ id }) => id,
-          ),
+        const sessionId = yield* Sessions.pipe(
+          Effect.flatMap((sessions) => sessions.create(project.id)),
+          Effect.map(({ id }) => id),
+          current,
         );
         const goalInstanceId = yield* goalWithCards(sessionId);
         const otherGoal = yield* goalWithCards(otherId);
@@ -1582,10 +1580,13 @@ testAgent()("engine MCP endpoint", (it) => {
         const scanStateRef = yield* Ref.make<JsonValue>({ type: "idle" });
         const settingsApi = {
           kanban: () =>
-            Effect.all({
-              configured: Ref.get(concurrencyRef),
-              projectOrder: Ref.get(projectOrderRef),
-            }).pipe(
+            Effect.all(
+              {
+                configured: Ref.get(concurrencyRef),
+                projectOrder: Ref.get(projectOrderRef),
+              },
+              { concurrency: 1 },
+            ).pipe(
               Effect.map(({ configured, projectOrder }) => ({
                 configured,
                 effective: configured ?? 2,
@@ -1630,7 +1631,7 @@ testAgent()("engine MCP endpoint", (it) => {
               watch: { type: "Healthy" },
             })),
         };
-        const context = yield* Effect.context<never>();
+        const context = yield* Effect.context();
         const settingsFetch: typeof fetch = (input, init) => {
           const req = new Request(input, init);
           const reqUrl = new URL(req.url);

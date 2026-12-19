@@ -52,10 +52,10 @@ const question = (
 
 /** The kanban owner leaves the question store out; the tests write and read it. */
 const withQuestions = <A, E, R>(program: Effect.Effect<A, E, R>) =>
-  Effect.scoped(
-    Effect.flatMap(Layer.build(GoalQuestions.layer), (context) =>
-      Effect.provideContext(program, context),
-    ),
+  GoalQuestions.layer.pipe(
+    Layer.build,
+    Effect.flatMap((context) => Effect.provideContext(program, context)),
+    Effect.scoped,
   );
 
 const status = (cards: ReadonlyArray<PlanStep>, id: string) =>
@@ -284,20 +284,23 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
                 }),
               ],
             ] as const;
-            yield* Effect.forEach(merged, ([questionId, merge]) =>
-              Effect.gen(function* () {
-                yield* schedules.setMerge(board.goalInstanceId, merge);
-                const answer = yield* actions.answerQuestion({
-                  sessionId: board.sessionId,
-                  questionId,
-                  choiceId: "later",
-                });
-                expect(answer.resolution).toBe("unapplied_post_merge");
-                expect(answer.suggestedGoal?.statement).toContain("다음 날");
-                const steps = (yield* (yield* Workflows).get(board.sessionId)).plan!.steps;
-                expect(status(steps, "a")).toBe("in_progress");
-                expect((yield* attempts.ladder(board.goalInstanceId, "a")).reason).toBeNull();
-              }),
+            yield* Effect.forEach(
+              merged,
+              ([questionId, merge]) =>
+                Effect.gen(function* () {
+                  yield* schedules.setMerge(board.goalInstanceId, merge);
+                  const answer = yield* actions.answerQuestion({
+                    sessionId: board.sessionId,
+                    questionId,
+                    choiceId: "later",
+                  });
+                  expect(answer.resolution).toBe("unapplied_post_merge");
+                  expect(answer.suggestedGoal?.statement).toContain("다음 날");
+                  const steps = (yield* (yield* Workflows).get(board.sessionId)).plan!.steps;
+                  expect(status(steps, "a")).toBe("in_progress");
+                  expect((yield* attempts.ladder(board.goalInstanceId, "a")).reason).toBeNull();
+                }),
+              { concurrency: 1 },
             );
             expect(yield* store.hasReconciling(board.goalInstanceId)).toBe(false);
           }).pipe(withQuestions),
@@ -331,8 +334,15 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             yield* store.putQuestion(board.projectId, board.goalInstanceId, question("q2", ["a"]));
             yield* (yield* KanbanOrchestrator).start(board.sessionId);
             yield* Deferred.await(holding);
-            yield* Effect.forEach(["q1", "q2"], (questionId) =>
-              actions.answerQuestion({ sessionId: board.sessionId, questionId, choiceId: "later" }),
+            yield* Effect.forEach(
+              ["q1", "q2"],
+              (questionId) =>
+                actions.answerQuestion({
+                  sessionId: board.sessionId,
+                  questionId,
+                  choiceId: "later",
+                }),
+              { concurrency: 1 },
             );
             expect((yield* attempts.ladder(board.goalInstanceId, "a")).reason).toEqual(
               CardHoldReason.cases.QuestionReconciling.make({ questionIds: ["q1", "q2"] }),

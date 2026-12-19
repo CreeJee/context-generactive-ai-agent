@@ -146,40 +146,40 @@ export class Boards extends Context.Service<
                 rank,
               ]),
             );
-            const boards = yield* Effect.forEach(rows, (row) =>
-              Effect.map(decodeRevisionPlan(row.plan_json), (plan): readonly ProjectBoard[] =>
-                // An ended Plan (completed or closed) leaves the project board list; its
-                // conversation's own board keeps showing it as it ended.
-                plan === null || planEnded(plan)
-                  ? []
-                  : [
-                      {
-                        sessionId: row.session_id,
-                        sessionTitle: row.title,
-                        plan: {
-                          version: plan.version,
-                          status: plan.status,
-                          summary: plan.summary,
+            const boards = yield* Effect.forEach(
+              rows,
+              (row) =>
+                Effect.map(decodeRevisionPlan(row.plan_json), (plan): readonly ProjectBoard[] =>
+                  plan === null || planEnded(plan)
+                    ? []
+                    : [
+                        {
+                          sessionId: row.session_id,
+                          sessionTitle: row.title,
+                          plan: {
+                            version: plan.version,
+                            status: plan.status,
+                            summary: plan.summary,
+                          },
+                          counts: countedBy(plan.steps),
+                          kanbanActive: row.kanban_active === 1,
+                          updatedAt: row.updated_at,
+                          rank: Option.getOrElse(
+                            HashMap.get(rankOf, row.session_id),
+                            () => rows.length,
+                          ),
+                          awaitingApproval:
+                            row.kanban_active === 1
+                              ? plan.steps.flatMap((step) =>
+                                  step.approval === undefined
+                                    ? []
+                                    : [{ cardId: step.id, title: step.title }],
+                                )
+                              : [],
                         },
-                        counts: countedBy(plan.steps),
-                        kanbanActive: row.kanban_active === 1,
-                        updatedAt: row.updated_at,
-                        rank: Option.getOrElse(
-                          HashMap.get(rankOf, row.session_id),
-                          () => rows.length,
-                        ),
-                        // Only a running board approves cards.
-                        awaitingApproval:
-                          row.kanban_active === 1
-                            ? plan.steps.flatMap((step) =>
-                                step.approval === undefined
-                                  ? []
-                                  : [{ cardId: step.id, title: step.title }],
-                              )
-                            : [],
-                      },
-                    ],
-              ),
+                      ],
+                ),
+              { concurrency: 1 },
             );
             return boards.flat();
           }).pipe(Effect.mapError((cause) => WorkflowStorageError.make({ cause }))),

@@ -111,7 +111,9 @@ describe("session inbox table", () => {
             "INSERT INTO orchestrator_notifications (id, session_id, sender, delivery, payload, state, delivered_run_id, created_at, delivered_at) VALUES (?, 'to', 'conversation', 'next_run', '{}', ?, ?, '2026-01-01', ?)",
           )
           .run(`${state}-${deliveredRunId}`, state, deliveredRunId, deliveredAt);
-      expect(() => insert("delivered", null, "2026-01-02")).toThrow();
+      expect(() => insert("delivered", null, "2026-01-02")).toThrow(
+        /CHECK constraint failed.*delivered_run_id/,
+      );
       // Delivering writes both fields at once.
       insert("delivered", "run-2", "2026-01-02");
     }),

@@ -1,3 +1,4 @@
+import * as Num from "effect/Number";
 import {
   Context,
   Duration,
@@ -239,7 +240,7 @@ const make = Effect.gen(function* () {
     yield* Effect.forEach(
       refs.filter((ref) => ref !== taken).slice(keptPerSession - 1),
       (ref) => expect(top, ["update-ref", "-d", ref]),
-      { discard: true },
+      { discard: true, concurrency: 1 },
     );
   });
 
@@ -358,9 +359,11 @@ const make = Effect.gen(function* () {
       // Only files that differ are written, so an unchanged file keeps its modification time.
       const changed = yield* differing("MDT");
       const remove = (names: ReadonlyArray<string>) =>
-        Effect.forEach(names, (name) => removeAdded(path.join(top, name))).pipe(
-          Effect.mapError(() => CheckpointSkipped.make({ reason: "file_system" })),
-          Effect.map((counts) => counts.reduce((sum, count) => sum + count, 0)),
+        Effect.forEach(names, (name) => removeAdded(path.join(top, name)), { concurrency: 1 }).pipe(
+          Effect.mapBoth({
+            onFailure: () => CheckpointSkipped.make({ reason: "file_system" }),
+            onSuccess: (counts) => Num.sumAll(counts),
+          }),
         );
       const writeBack = (names: ReadonlyArray<string>) =>
         Effect.when(
@@ -441,21 +444,15 @@ const make = Effect.gen(function* () {
       const one = yield* Semaphore.make(1);
       return {
         admit: (scope, { call, requiresApproval }) =>
-          Effect.as(
-            Effect.when(
-              one.withPermits(1)(
-                Effect.when(
-                  take({
-                    root: binding.project.root,
-                    sessionId: binding.sessionId,
-                    key: scope.runId,
-                  }),
-                  Effect.map(Ref.getAndSet(tried, true), (was) => !was),
-                ),
-              ),
-              Effect.succeed(changesWorkFolder({ name: call.name, requiresApproval })),
-            ),
-            Option.none(),
+          take({
+            root: binding.project.root,
+            sessionId: binding.sessionId,
+            key: scope.runId,
+          }).pipe(
+            Effect.when(Effect.map(Ref.getAndSet(tried, true), (was) => !was)),
+            one.withPermits(1),
+            Effect.when(Effect.succeed(changesWorkFolder({ name: call.name, requiresApproval }))),
+            Effect.as(Option.none()),
           ),
       } satisfies RunHook;
     }),

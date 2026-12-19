@@ -130,7 +130,7 @@ testAgent({ embedder: chunked })("chunked memory", (it) => {
             crossProject: false,
             limit: 1,
           });
-          const match = result.matches[0]!;
+          const match = result.matches[0];
           expect(match.id).toBe(node.id);
           expect(match.matchedSpan!.start).toBeGreaterThan(2048);
           expect(body.slice(match.matchedSpan!.start, match.matchedSpan!.end)).toContain("목요일");

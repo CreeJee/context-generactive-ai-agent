@@ -60,7 +60,7 @@ testAgent()("linked skill files", (it) => {
       yield* Effect.forEach(
         ["symbolic", "hard"],
         (name) => fs.makeDirectory(path.join(root, name), { recursive: true }),
-        { discard: true },
+        { discard: true, concurrency: 1 },
       );
       yield* fs.symlink(source, path.join(root, "symbolic", "SKILL.md"));
       yield* fs.link(source, path.join(root, "hard", "SKILL.md"));

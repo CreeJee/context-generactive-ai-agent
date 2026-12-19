@@ -25,8 +25,7 @@ await Effect.runPromise(
       );
       yield* fs.writeFileString(argument, String(child.pid));
       // The official unref operation also prevents the spawner Scope from killing the detached child.
-      const rereference = yield* child.unref;
-      void rereference;
+      yield* Effect.asVoid(child.unref);
     }),
   ),
 );

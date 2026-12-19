@@ -386,13 +386,16 @@ const chatMessages = (prompt: Prompt.Prompt, readsImages: boolean) => {
         }),
       ),
   );
-  return Effect.all([
-    ...(system.length > 0
-      ? [Effect.succeed<ChatMessage>({ role: "system", content: system.join("\n") })]
-      : []),
-    ...sent.flat(),
-    ...imagesMessage(waiting),
-  ]);
+  return Effect.all(
+    [
+      ...(system.length > 0
+        ? [Effect.succeed<ChatMessage>({ role: "system", content: system.join("\n") })]
+        : []),
+      ...sent.flat(),
+      ...imagesMessage(waiting),
+    ],
+    { concurrency: 1 },
+  );
 };
 
 /**
@@ -564,26 +567,20 @@ const ToolCallDelta = Schema.Struct({
 const Chunk = Schema.Struct({
   id: Loose,
   model: Loose,
-  choices: Schema.optionalKey(
-    Schema.NullOr(
-      Schema.Array(
+  choices: Schema.Struct({
+    delta: Schema.optionalKey(
+      Schema.NullOr(
         Schema.Struct({
-          delta: Schema.optionalKey(
-            Schema.NullOr(
-              Schema.Struct({
-                content: Schema.optionalKey(Schema.NullOr(Schema.String)),
-                tool_calls: Schema.optionalKey(Schema.NullOr(Schema.Array(ToolCallDelta))),
-                reasoning_content: Loose,
-                reasoning: Loose,
-                reasoning_text: Loose,
-              }),
-            ),
-          ),
-          finish_reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+          content: Schema.optionalKey(Schema.NullOr(Schema.String)),
+          tool_calls: ToolCallDelta.pipe(Schema.Array, Schema.NullOr, Schema.optionalKey),
+          reasoning_content: Loose,
+          reasoning: Loose,
+          reasoning_text: Loose,
         }),
       ),
     ),
-  ),
+    finish_reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  }).pipe(Schema.Array, Schema.NullOr, Schema.optionalKey),
   usage: Loose,
   error: Loose,
 });

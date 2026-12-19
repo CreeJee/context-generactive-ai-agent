@@ -117,11 +117,11 @@ testAgent()("run summaries", (it) => {
       expect(Option.getOrUndefined(HashMap.get(first?.rereads ?? HashMap.empty(), "read-0"))).toBe(
         "read_evidence read-0",
       );
-      const prompt = summaryPrompt(first!);
+      const prompt = summaryPrompt(first);
       expect(prompt).toContain(task);
       expect(prompt).toContain("reread: read_evidence read-0");
       expect(second?.previous).toEqual(Option.some("- 요약 0"));
-      expect(summaryPrompt(second!)).toContain("Summary so far:\n- 요약 0");
+      expect(summaryPrompt(second)).toContain("Summary so far:\n- 요약 0");
 
       // The summary stands in for those steps, calls and results alike. The task and the latest
       // ten steps stay, and the last step's result is whole.

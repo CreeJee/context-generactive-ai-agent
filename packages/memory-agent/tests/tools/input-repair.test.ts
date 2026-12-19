@@ -94,7 +94,7 @@ describe("tool input repair", () => {
         '{"count":5.5}',
       ];
       // What TanStack handed the tool for each.
-      expect(yield* Effect.forEach(cases, effectInput)).toEqual([
+      expect(yield* Effect.forEach(cases, effectInput, { concurrency: 1 })).toEqual([
         { count: 5 },
         { count: 5 },
         { count: 5, exact: true },

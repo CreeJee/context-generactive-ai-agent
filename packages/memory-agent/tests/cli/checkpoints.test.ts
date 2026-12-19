@@ -64,7 +64,7 @@ testAgent({ testProvider: { responder } })("the checkpoints commands", (it) => {
       expect(listed).toMatchObject({ root: project.root, checkpoints: [{ head: null }] });
       const restored = yield* asCommand(
         storage,
-        restoreCheckpoint(sessionId, listed.checkpoints[0]!.key),
+        restoreCheckpoint(sessionId, listed.checkpoints[0].key),
       );
       expect(restored).toMatchObject({ restored: 0, removed: 1 });
       expect(yield* fs.exists(path.join(project.root, "cli.txt"))).toBe(false);

@@ -220,74 +220,77 @@ const sourceFromServices = Effect.gen(function* () {
           }),
         ),
       );
-      const modelRoutes = yield* Effect.forEach(models, (model) =>
-        Effect.succeed(model).pipe(
-          Effect.filterOrFail(
-            (listed) => listed.provider === provider,
-            () =>
-              RouteCatalogRefreshFailed.make({
-                provider,
-                operation: "models",
-                reason: RouteCatalogRefreshFailedReason.cases.ProviderMismatch.make({}),
-              }),
-          ),
-          Effect.andThen(
-            NativeToolSupport.match(connection.nativeTools, {
-              unsupported: () => Effect.succeed([]),
-              "vendor-native": ({ vendor }) =>
-                tools.resolve({ provider: vendor, model: model.id }).pipe(
-                  Effect.catchTag("UnknownProviderToolModel", () => Effect.succeed([])),
-                  Effect.mapError((cause) =>
-                    RouteCatalogRefreshFailed.make({
-                      provider,
-                      operation: "tools",
-                      reason: RouteCatalogRefreshFailedReason.cases.Failed.make({}),
-                      cause,
-                    }),
-                  ),
-                ),
-            }),
-          ),
-          Effect.map((resolved) => ({
-            chat: Object.freeze({
-              type: "chat",
-              id: `chat:${provider}:${model.id}`,
-              provider,
-              model: model.id,
-              displayName: model.displayName,
-              capabilities: model.capabilities,
-              reasoningEfforts: Object.freeze([...model.supportedReasoningEfforts]),
-              defaultReasoningEffort: model.defaultReasoningEffort,
-              authentication,
-              entitlement: Object.freeze({
-                status: authentication.verified ? "verified" : "unverified",
-                source: compatible ? "endpoint_configuration" : "provider_model_catalog",
-                detail: compatible
-                  ? "Model is configured locally; endpoint authentication and model access are unverified."
-                  : "Model was returned by the configured provider catalog.",
-              }),
-            }) satisfies ChatRoute,
-            execution: resolved.map((descriptor): ExecutionRoute =>
-              Object.freeze({
-                type: "execution",
-                id: `execution:${descriptor.provider}:${model.id}:${descriptor.id}`,
-                provider: descriptor.provider,
-                model: model.id,
-                toolId: descriptor.id,
-                category: descriptor.category,
-                authentication,
-                entitlement: Object.freeze({
-                  status: "unverified",
-                  source: "installed_model_metadata",
-                  detail:
-                    "Installed metadata supports this tool; account entitlement remains unverified.",
+      const modelRoutes = yield* Effect.forEach(
+        models,
+        (model) =>
+          Effect.succeed(model).pipe(
+            Effect.filterOrFail(
+              (listed) => listed.provider === provider,
+              () =>
+                RouteCatalogRefreshFailed.make({
+                  provider,
+                  operation: "models",
+                  reason: RouteCatalogRefreshFailedReason.cases.ProviderMismatch.make({}),
                 }),
-                requiredAuth: Object.freeze([...descriptor.auth]),
-                cost: descriptor.cost,
+            ),
+            Effect.andThen(
+              NativeToolSupport.match(connection.nativeTools, {
+                unsupported: () => Effect.succeed([]),
+                "vendor-native": ({ vendor }) =>
+                  tools.resolve({ provider: vendor, model: model.id }).pipe(
+                    Effect.catchTag("UnknownProviderToolModel", () => Effect.succeed([])),
+                    Effect.mapError((cause) =>
+                      RouteCatalogRefreshFailed.make({
+                        provider,
+                        operation: "tools",
+                        reason: RouteCatalogRefreshFailedReason.cases.Failed.make({}),
+                        cause,
+                      }),
+                    ),
+                  ),
               }),
             ),
-          })),
-        ),
+            Effect.map((resolved) => ({
+              chat: Object.freeze({
+                type: "chat",
+                id: `chat:${provider}:${model.id}`,
+                provider,
+                model: model.id,
+                displayName: model.displayName,
+                capabilities: model.capabilities,
+                reasoningEfforts: Object.freeze([...model.supportedReasoningEfforts]),
+                defaultReasoningEffort: model.defaultReasoningEffort,
+                authentication,
+                entitlement: Object.freeze({
+                  status: authentication.verified ? "verified" : "unverified",
+                  source: compatible ? "endpoint_configuration" : "provider_model_catalog",
+                  detail: compatible
+                    ? "Model is configured locally; endpoint authentication and model access are unverified."
+                    : "Model was returned by the configured provider catalog.",
+                }),
+              }) satisfies ChatRoute,
+              execution: resolved.map((descriptor): ExecutionRoute =>
+                Object.freeze({
+                  type: "execution",
+                  id: `execution:${descriptor.provider}:${model.id}:${descriptor.id}`,
+                  provider: descriptor.provider,
+                  model: model.id,
+                  toolId: descriptor.id,
+                  category: descriptor.category,
+                  authentication,
+                  entitlement: Object.freeze({
+                    status: "unverified",
+                    source: "installed_model_metadata",
+                    detail:
+                      "Installed metadata supports this tool; account entitlement remains unverified.",
+                  }),
+                  requiredAuth: Object.freeze([...descriptor.auth]),
+                  cost: descriptor.cost,
+                }),
+              ),
+            })),
+          ),
+        { concurrency: 1 },
       );
       return {
         provider,
@@ -299,7 +302,9 @@ const sourceFromServices = Effect.gen(function* () {
 
   return {
     load: Effect.gen(function* () {
-      const loaded = yield* Effect.forEach([...providers.providers].toSorted(), providerRoutes);
+      const loaded = yield* Effect.forEach([...providers.providers].toSorted(), providerRoutes, {
+        concurrency: 1,
+      });
       const authByProvider = HashMap.fromIterable(
         Iterable.map(loaded, ({ provider, authentication }) => [provider, authentication] as const),
       );

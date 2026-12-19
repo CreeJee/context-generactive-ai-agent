@@ -1,5 +1,5 @@
 import { NodeCrypto } from "@effect/platform-node";
-import { Effect, Layer, Schema } from "effect";
+import { Cause, Effect, Layer, Schema } from "effect";
 import { expect } from "vite-plus/test";
 import {
   CompatibleFetch,
@@ -64,10 +64,10 @@ const endpoint: typeof fetch = (input, init) => {
         );
   };
   return Effect.runPromise(
-    Effect.tryPromise(() => sent.text()).pipe(
-      Effect.flatMap(Schema.decodeUnknownEffect(ChatRequest)),
-      Effect.map(answer),
-    ),
+    Effect.tryPromise({
+      try: () => sent.text(),
+      catch: (cause) => new Cause.UnknownError(cause),
+    }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(ChatRequest)), Effect.map(answer)),
   );
 };
 
@@ -81,7 +81,7 @@ testAgent({
     Effect.gen(function* () {
       const compatible = yield* OpenAICompatibleSettings;
       const account = (yield* compatible.create({ baseUrl: "http://localhost:8000/v1" }))
-        .accounts[0]!;
+        .accounts[0];
       yield* compatible.saveModel(account.id, {
         id: "manual",
         contextWindow: 200_000,

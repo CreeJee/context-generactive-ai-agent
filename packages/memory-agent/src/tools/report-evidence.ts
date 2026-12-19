@@ -104,48 +104,50 @@ const sourceSnapshot = Effect.fnUntraced(function* <E, TraceE>({
       WHERE session_id = ${sourceSessionId} AND project_id = ${projectId}
         AND kind IN (${sql.literal(kinds)})
       ORDER BY ${sql.literal(order)} LIMIT ${limit}`;
-  const sections = yield* Effect.all([
-    collect(
-      "runs",
-      sql`SELECT run_id AS id, status, started_at AS time, substr(error,1,${INITIAL_TEXT}) AS text,
+  const sections = yield* Effect.all(
+    [
+      collect(
+        "runs",
+        sql`SELECT run_id AS id, status, started_at AS time, substr(error,1,${INITIAL_TEXT}) AS text,
         length(error)>${INITIAL_TEXT} AS truncated FROM chat_runs WHERE thread_id = ${sourceSessionId}
         ORDER BY started_at DESC, run_id DESC LIMIT ${INITIAL_LIMITS.runs}`,
-    ),
-    collect(
-      "approvals",
-      sql`SELECT id, decision AS status, created_at AS time, tool_call_id AS toolCallId,
+      ),
+      collect(
+        "approvals",
+        sql`SELECT id, decision AS status, created_at AS time, tool_call_id AS toolCallId,
         substr(reason,1,${INITIAL_TEXT}) AS text, length(reason)>${INITIAL_TEXT} AS truncated
         FROM permission_reviews WHERE session_id = ${sourceSessionId}
         ORDER BY id DESC LIMIT ${INITIAL_LIMITS.approvals}`,
-    ),
-    collect("transcript", excerpts("'user','assistant'", INITIAL_LIMITS.transcript, "seq DESC")),
-    // Include failed results first, then recent calls/results (each carries its toolCallId).
-    collect(
-      "calls",
-      excerpts(
-        "'tool_call','tool_result'",
-        INITIAL_LIMITS.calls,
-        "CASE WHEN kind = 'tool_result' AND json_extract(detail,'$.ok') = 0 THEN 0 ELSE 1 END, seq DESC",
       ),
-    ),
-    collect(
-      "trace",
-      Effect.map(taskTree, (items) =>
-        items
-          .filter(
-            (item) => item.projectId === projectId && item.originSessionId === sourceSessionId,
-          )
-          .slice(0, INITIAL_LIMITS.trace)
-          .map((item) => ({
-            id: item.id,
-            status: item.status,
-            time: item.createdAt,
-            toolCallId: item.parentToolCallId,
-            text: item.title.slice(0, INITIAL_TEXT),
-          })),
+      collect("transcript", excerpts("'user','assistant'", INITIAL_LIMITS.transcript, "seq DESC")),
+      collect(
+        "calls",
+        excerpts(
+          "'tool_call','tool_result'",
+          INITIAL_LIMITS.calls,
+          "CASE WHEN kind = 'tool_result' AND json_extract(detail,'$.ok') = 0 THEN 0 ELSE 1 END, seq DESC",
+        ),
       ),
-    ),
-  ]);
+      collect(
+        "trace",
+        Effect.map(taskTree, (items) =>
+          items
+            .filter(
+              (item) => item.projectId === projectId && item.originSessionId === sourceSessionId,
+            )
+            .slice(0, INITIAL_LIMITS.trace)
+            .map((item) => ({
+              id: item.id,
+              status: item.status,
+              time: item.createdAt,
+              toolCallId: item.parentToolCallId,
+              text: item.title.slice(0, INITIAL_TEXT),
+            })),
+        ),
+      ),
+    ],
+    { concurrency: 1 },
+  );
   const snapshot = [
     toolsPrompts.reportEvidence.intro,
     toolsPrompts.reportEvidence.origin(projectId, sourceSessionId, INITIAL_TEXT),

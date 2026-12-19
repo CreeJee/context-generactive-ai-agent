@@ -36,7 +36,7 @@ testAgent()("Work Trace release limits", (it) => {
               kind: "start",
               threadId: `scale-thread-${index}`,
             }),
-          { discard: true },
+          { discard: true, concurrency: 1 },
         ).pipe(sql.withTransaction);
 
         const taskPlan = yield* planDetails(
@@ -50,10 +50,10 @@ testAgent()("Work Trace release limits", (it) => {
         expect(taskPlan).toContain("work_tasks_origin_session");
         expect(eventPlan).toContain("run_events_origin_cursor");
 
-        const [tasks, snapshot] = yield* Effect.all([
-          trace.taskTree(session.id),
-          trace.snapshot(session.id, 0),
-        ]);
+        const [tasks, snapshot] = yield* Effect.all(
+          [trace.taskTree(session.id), trace.snapshot(session.id, 0)],
+          { concurrency: 1 },
+        );
         expect(tasks).toHaveLength(1_000);
         // Replay is deliberately page-bounded even when the durable cursor contains more events.
         expect(snapshot.events).toHaveLength(500);

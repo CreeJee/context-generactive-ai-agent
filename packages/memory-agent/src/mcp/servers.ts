@@ -481,8 +481,10 @@ const expanded = (value: string) => Effect.fromResult(expandVariablesResult(valu
 
 const expandedRecord = (values: Readonly<Record<string, string>>) =>
   Effect.map(
-    Effect.forEach(Object.entries(values), ([name, value]) =>
-      Effect.map(expanded(value), (text) => [name, text] as const),
+    Effect.forEach(
+      Object.entries(values),
+      ([name, value]) => Effect.map(expanded(value), (text) => [name, text] as const),
+      { concurrency: 1 },
     ),
     Object.fromEntries,
   );
@@ -591,16 +593,17 @@ const make = Effect.gen(function* () {
   const credentialsFor = (slot: SecretName, url: URL, oauth: McpOAuthConfig) => {
     const binding = loginBinding({ url: url.href, oauth });
     return SynchronizedRef.modifyEffect(credentials, (current) =>
-      Option.match(
-        Option.filter(HashMap.get(current, slot), (existing) => existing.binding === binding),
-        {
+      current.pipe(
+        HashMap.get(slot),
+        Option.filter((existing) => existing.binding === binding),
+        Option.match({
           onSome: (existing) => Effect.succeed([existing, current] as const),
           onNone: () =>
             Effect.map(
               openMcpCredentials({ slot, url, config: oauth, binding }),
               (made) => [made, HashMap.set(current, slot, made)] as const,
             ),
-        },
+        }),
       ),
     ).pipe(Effect.provideContext(loginServices));
   };
@@ -639,16 +642,18 @@ const make = Effect.gen(function* () {
           (fingerprint) => fingerprint === connection.fingerprint,
         ),
     );
-    const files = yield* Effect.forEach([global, local], (file, index) =>
-      // A decode error can quote the file, header and environment values included.
-      Effect.map(
-        file.error === null ? Effect.succeed(null) : redactor.hideDetail(file.error),
-        (error) => ({
-          scope: index === 0 ? ("global" as const) : ("project" as const),
-          path: file.path,
-          error,
-        }),
-      ),
+    const files = yield* Effect.forEach(
+      [global, local],
+      (file, index) =>
+        Effect.map(
+          file.error === null ? Effect.succeed(null) : redactor.hideDetail(file.error),
+          (error) => ({
+            scope: index === 0 ? ("global" as const) : ("project" as const),
+            path: file.path,
+            error,
+          }),
+        ),
+      { concurrency: 1 },
     );
     return { files, servers, hints: yield* selectHints(project.id) };
   });
@@ -663,7 +668,9 @@ const make = Effect.gen(function* () {
           HashMap.filter(current, (connection, key) => !stale(connection, key)),
         ] as const,
     ).pipe(
-      Effect.flatMap((removed) => Effect.forEach(removed, stopInBackground, { discard: true })),
+      Effect.flatMap((removed) =>
+        Effect.forEach(removed, stopInBackground, { discard: true, concurrency: 1 }),
+      ),
     );
 
   /** A missing `${VAR}` fails here, and settings show which one. */
@@ -674,11 +681,14 @@ const make = Effect.gen(function* () {
     McpServerConfig.match(server.config, {
       stdio: (stdio) =>
         Effect.map(
-          Effect.all({
-            command: expanded(stdio.command),
-            args: Effect.forEach(stdio.args, expanded),
-            env: expandedRecord(stdio.env),
-          }),
+          Effect.all(
+            {
+              command: expanded(stdio.command),
+              args: Effect.forEach(stdio.args, expanded, { concurrency: 1 }),
+              env: expandedRecord(stdio.env),
+            },
+            { concurrency: 1 },
+          ),
           ({ command, args, env }) => ({
             transport: new StdioClientTransport({
               command,
@@ -767,12 +777,10 @@ const make = Effect.gen(function* () {
     return McpServerState.$is("failed")(state)
       ? Effect.flatMap(Clock.currentTimeMillis, (now) =>
           Ref.update(failedStarts, (current) => {
-            const failures = Option.match(
-              Option.filter(
-                HashMap.get(current, key),
-                (failed) => failed.fingerprint === server.fingerprint,
-              ),
-              { onNone: () => 1, onSome: (failed) => failed.failures + 1 },
+            const failures = current.pipe(
+              HashMap.get(key),
+              Option.filter((failed) => failed.fingerprint === server.fingerprint),
+              Option.match({ onNone: () => 1, onSome: (failed) => failed.failures + 1 }),
             );
             return HashMap.set(current, key, {
               fingerprint: server.fingerprint,
@@ -999,30 +1007,36 @@ const make = Effect.gen(function* () {
 
   const overview = Effect.fn("mcp.overview")(function* (project: Project) {
     const { files, servers, hints } = yield* configured(project);
-    const views = yield* Effect.forEach(servers, (entry) => {
-      const summary = summarize(entry.server.config);
-      return Effect.map(
-        Effect.all({
-          // A command line or URL can carry a key (`--api-key=…`, `?token=…`); the page gets it hidden.
-          target: redactor.shownDetail(summary.target),
-          signedIn: signedIn(slotOf(project, entry.server)),
-          clientName: loginClientName(slotOf(project, entry.server)),
-          state: stateOf(project, entry, hints),
-        }),
-        ({ target, signedIn, clientName, state }): McpServerView => ({
-          scope: entry.server.scope,
-          name: entry.server.name,
-          transport: summary.transport,
-          target,
-          envNames: summary.envNames,
-          headerNames: summary.headerNames,
-          shadowed: entry.shadowed,
-          signedIn,
-          clientName,
-          state,
-        }),
-      );
-    });
+    const views = yield* Effect.forEach(
+      servers,
+      (entry) => {
+        const summary = summarize(entry.server.config);
+        return Effect.map(
+          Effect.all(
+            {
+              target: redactor.shownDetail(summary.target),
+              signedIn: signedIn(slotOf(project, entry.server)),
+              clientName: loginClientName(slotOf(project, entry.server)),
+              state: stateOf(project, entry, hints),
+            },
+            { concurrency: 1 },
+          ),
+          ({ target, signedIn, clientName, state }): McpServerView => ({
+            scope: entry.server.scope,
+            name: entry.server.name,
+            transport: summary.transport,
+            target,
+            envNames: summary.envNames,
+            headerNames: summary.headerNames,
+            shadowed: entry.shadowed,
+            signedIn,
+            clientName,
+            state,
+          }),
+        );
+      },
+      { concurrency: 1 },
+    );
     return { files, servers: views } satisfies McpOverview;
   });
 
@@ -1209,11 +1223,10 @@ const make = Effect.gen(function* () {
         logins,
         (current) => [HashMap.get(current, slot), HashMap.remove(current, slot)] as const,
       );
-      yield* Effect.transposeOption(
-        Option.map(
-          Option.filter(state, LoginState.$is("pending")),
-          ({ attempt }) => attempt.cancel,
-        ),
+      yield* state.pipe(
+        Option.filter(LoginState.$is("pending")),
+        Option.map(({ attempt }) => attempt.cancel),
+        Effect.transposeOption,
       );
       yield* SynchronizedRef.update(credentials, HashMap.remove(slot));
       yield* secrets.remove(slot);
@@ -1293,11 +1306,10 @@ const make = Effect.gen(function* () {
     cancelLogin: (project: Project, scope: McpScope, name: string) =>
       Effect.gen(function* () {
         const state = HashMap.get(yield* Ref.get(logins), slotOf(project, { scope, name }));
-        yield* Effect.transposeOption(
-          Option.map(
-            Option.filter(state, LoginState.$is("pending")),
-            ({ attempt }) => attempt.cancel,
-          ),
+        yield* state.pipe(
+          Option.filter(LoginState.$is("pending")),
+          Option.map(({ attempt }) => attempt.cancel),
+          Effect.transposeOption,
         );
         return yield* overview(project);
       }),

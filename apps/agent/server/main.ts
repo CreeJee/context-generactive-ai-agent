@@ -96,12 +96,14 @@ if (rawArguments[0] === "memory") {
   const runtime = await unpackRuntime(storageRoot);
   configureRuntimeRoot(runtime);
   await nodePlatform.runPromise(
-    Effect.scoped(
-      Effect.flatMap(Layer.build(NodeTerminal.layer), (terminal) =>
+    NodeTerminal.layer.pipe(
+      Layer.build,
+      Effect.flatMap((terminal) =>
         runMemoryCli({ name: "memory", args: rawArguments.slice(1) }).pipe(
           Effect.provideContext(terminal),
         ),
       ),
+      Effect.scoped,
     ),
   );
   // Native host boundary: the exit status the memory CLI left behind (2 for a refusal).
@@ -111,8 +113,9 @@ if (rawArguments[0] === "memory") {
 // The parse failure already printed the usage and its details. effect/cli runs with a Terminal,
 // which subscribes to stdin; it is built for the parse alone, so the server holds no stdin listener.
 const commandLine = await nodePlatform.runPromise(
-  Effect.scoped(
-    Effect.flatMap(Layer.build(NodeTerminal.layer), (terminal) =>
+  NodeTerminal.layer.pipe(
+    Layer.build,
+    Effect.flatMap((terminal) =>
       Effect.flatMap(Stdio.Stdio, (stdio) => stdio.args).pipe(
         Effect.flatMap((args) =>
           parseCommandLine("context-agent", commandLineOptions, i18n._(usage), args),
@@ -120,7 +123,9 @@ const commandLine = await nodePlatform.runPromise(
         Effect.provideContext(terminal),
       ),
     ),
-  ).pipe(Effect.catch(() => Effect.sync(() => process.exit(2)))),
+    Effect.scoped,
+    Effect.catch(() => Effect.sync(() => process.exit(2))),
+  ),
 );
 const folderArgument = Option.getOrUndefined(commandLine.folder);
 
@@ -199,33 +204,29 @@ const pageFor = Effect.fn("launch.pageFor")(function* (folder: LaunchFolder) {
 if (folderArgument === "acp") {
   // stdout is the protocol channel: nothing else may be written to it.
   const api = createAppApi(baseUrl);
-  const { readable, writable } = await Effect.runPromise(
-    Effect.scoped(
-      Effect.map(
-        Layer.build(
-          SdkStreams.layer({
-            input: NodeStream.fromReadable({
-              evaluate: () => process.stdin,
-              onError: (cause) => new Cause.UnknownError(cause),
-            }),
-            output: NodeSink.fromWritable({
-              evaluate: () => process.stdout,
-              onError: (cause) => new Cause.UnknownError(cause),
-              endOnDone: false,
-            }),
-            closeOutput: Stream.run(
-              Stream.empty,
-              NodeSink.fromWritable({
-                evaluate: () => process.stdout,
-                onError: (cause) => new Cause.UnknownError(cause),
-                endOnDone: true,
-              }),
-            ),
-          }),
-        ),
-        (context) => Context.get(context, SdkStreams),
-      ),
+  const { readable, writable } = await SdkStreams.layer({
+    input: NodeStream.fromReadable({
+      evaluate: () => process.stdin,
+      onError: (cause) => new Cause.UnknownError(cause),
+    }),
+    output: NodeSink.fromWritable({
+      evaluate: () => process.stdout,
+      onError: (cause) => new Cause.UnknownError(cause),
+      endOnDone: false,
+    }),
+    closeOutput: Stream.run(
+      Stream.empty,
+      NodeSink.fromWritable({
+        evaluate: () => process.stdout,
+        onError: (cause) => new Cause.UnknownError(cause),
+        endOnDone: true,
+      }),
     ),
+  }).pipe(
+    Layer.build,
+    Effect.map((context) => Context.get(context, SdkStreams)),
+    Effect.scoped,
+    Effect.runPromise,
   );
   const connection = await Effect.runPromise(
     startAcpAgent({
@@ -293,7 +294,7 @@ if (folderArgument === "acp") {
             ),
           ),
         ),
-      { discard: true },
+      { discard: true, concurrency: 1 },
     ),
   );
   const beforeExit = () => void closeBackend();

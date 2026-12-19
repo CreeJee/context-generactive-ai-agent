@@ -177,7 +177,9 @@ const recorderFor = Effect.fnUntraced(function* (binding: RunBinding) {
    */
   const recordStep = (text: string, calls: ReadonlyArray<RecordedCall>) =>
     Effect.gen(function* () {
-      const permissions = yield* Effect.forEach(calls, ({ id }) => permissionOf(id));
+      const permissions = yield* Effect.forEach(calls, ({ id }) => permissionOf(id), {
+        concurrency: 1,
+      });
       const [assistantText, callTexts, callRefs, resultTexts] = yield* Effect.all(
         [
           hide(text),
@@ -203,9 +205,11 @@ const recorderFor = Effect.fnUntraced(function* (binding: RunBinding) {
       yield* Effect.gen(function* () {
         // A run resumed after an approval replays calls recorded by the interrupted run.
         const recorded = HashMap.fromIterable(
-          (yield* Effect.forEach(calls, ({ id }) =>
-            nodes.toolNode(binding.sessionId, "tool_call", id),
-          )).flatMap((node, index) => (isTruthy(node) ? [[calls[index]!.id, node] as const] : [])),
+          (yield* Effect.forEach(
+            calls,
+            ({ id }) => nodes.toolNode(binding.sessionId, "tool_call", id),
+            { concurrency: 1 },
+          )).flatMap((node, index) => (isTruthy(node) ? [[calls[index].id, node] as const] : [])),
         );
         const needsAssistant = text.length > 0 || HashMap.size(recorded) < calls.length;
         const assistant = needsAssistant ? yield* appendAssistant(assistantText) : null;
@@ -250,29 +254,25 @@ const recorderFor = Effect.fnUntraced(function* (binding: RunBinding) {
               // from deleting what the recorded result still points at.
               yield* attachments.linkStored(resultNode.id, result.value.pictures);
             }),
-          { discard: true },
+          { discard: true, concurrency: 1 },
         );
       }).pipe(sql.withTransaction);
     });
 
   /** The run's final answer. */
   const recordAnswer = (text: string) =>
-    Effect.asVoid(
-      Effect.when(
-        Effect.flatMap(hide(text), (hidden) => appendAssistant(hidden)),
-        Effect.succeed(text.length > 0),
-      ),
+    hide(text).pipe(
+      Effect.flatMap((hidden) => appendAssistant(hidden)),
+      Effect.when(Effect.succeed(text.length > 0)),
+      Effect.asVoid,
     );
 
   /** The answer a stopped run was writing, with why it stopped. */
   const recordPartial = <E>(text: string, reason: Effect.Effect<string, E>) =>
-    Effect.asVoid(
-      Effect.when(
-        Effect.flatMap(Effect.all([hide(text), reason]), ([hidden, why]) =>
-          appendAssistant(hidden, { reason: why }),
-        ),
-        Effect.succeed(text.length > 0),
-      ),
+    Effect.all([hide(text), reason], { concurrency: 1 }).pipe(
+      Effect.flatMap(([hidden, why]) => appendAssistant(hidden, { reason: why })),
+      Effect.when(Effect.succeed(text.length > 0)),
+      Effect.asVoid,
     );
 
   return { hide, permissionOf, recordStep, recordAnswer, recordPartial };

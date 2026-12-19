@@ -107,8 +107,11 @@ const cases: ReadonlyArray<
 
 describe("subscription model reasoning", () => {
   it.effect("keeps what TanStack stored for the same provider events", () =>
-    Effect.forEach(cases, ([name, selection, events]) =>
-      Effect.map(effectMessage(selection, events), (history) => ({ name, history })),
+    Effect.forEach(
+      cases,
+      ([name, selection, events]) =>
+        Effect.map(effectMessage(selection, events), (history) => ({ name, history })),
+      { concurrency: 1 },
     ).pipe(
       Effect.flatMap(encodeGolden),
       Effect.flatMap((text) =>
@@ -121,7 +124,7 @@ describe("subscription model reasoning", () => {
 
   it.effect("keeps encrypted reasoning out of the visible thinking", () =>
     Effect.gen(function* () {
-      const [, selection, events] = cases[0]!;
+      const [, selection, events] = cases[0];
       const [message] = yield* effectMessage(selection, events);
       expect(message?.role === "assistant" ? message.thinking : undefined).toEqual([
         { content: "Checking details", signature: expect.stringMatching(/^openai-reasoning:/) },

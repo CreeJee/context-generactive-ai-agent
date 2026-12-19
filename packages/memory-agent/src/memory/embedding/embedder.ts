@@ -1,3 +1,4 @@
+import * as Num from "effect/Number";
 import { NodePath } from "@effect/platform-node";
 import {
   Array as EffectArray,
@@ -115,11 +116,11 @@ function planBatchesBody(
 ): number[][] {
   const order = tokenCounts
     .map((_, index) => index)
-    .sort((a, b) => tokenCounts[a]! - tokenCounts[b]!);
+    .toSorted((a, b) => tokenCounts[a] - tokenCounts[b]);
   // Each text gets a batch number: it joins the batch before it when it fits, or starts the next.
   const [, numbered] = EffectArray.mapAccum(order, { batch: -1, size: 0 }, (current, index) => {
     // Counts ascend, so the text joining a batch is its longest.
-    const longest = tokenCounts[index]!;
+    const longest = tokenCounts[index];
     const fits =
       current.size > 0 &&
       current.size + 1 <= limits.size &&
@@ -323,9 +324,9 @@ export const modelWorker = Effect.fnUntraced(function* (
       );
       return priority === "interactive"
         ? Effect.acquireUseRelease(
-            TxRef.update(interactive, (count) => count + 1),
+            TxRef.update(interactive, Num.increment),
             () => held,
-            () => TxRef.update(interactive, (count) => count - 1),
+            () => TxRef.update(interactive, Num.decrement),
           )
         : held;
     };
@@ -394,7 +395,11 @@ export const modelWorker = Effect.fnUntraced(function* (
 
   return {
     device: (): EmbeddingDevice | null =>
-      Option.getOrNull(Option.map(ScopedRef.getUnsafe(session), (current) => current.device)),
+      session.pipe(
+        ScopedRef.getUnsafe,
+        Option.map((current) => current.device),
+        Option.getOrNull,
+      ),
     // Only the indexer chunks documents, in the background.
     chunks: (texts: readonly string[]) => request("background", (current) => current.chunk(texts)),
     // Its span shows how long a caller waits for the worker between the worker's own calls.
@@ -406,7 +411,7 @@ export const modelWorker = Effect.fnUntraced(function* (
       if (texts.length === 0) return [];
       const prompted = texts.map((text) => localModel.prompts[role] + text);
       const embedBatch = (current: ModelSession, batch: readonly number[]) =>
-        Effect.map(current.embed(batch.map((index) => prompted[index]!)), (rows) =>
+        Effect.map(current.embed(batch.map((index) => prompted[index])), (rows) =>
           batch.map((index, position) => {
             const start = position * localModel.dimensions;
             return [index, normalize(rows.slice(start, start + localModel.dimensions))] as const;
@@ -424,8 +429,10 @@ export const modelWorker = Effect.fnUntraced(function* (
         ),
       );
       // One worker serves one request at a time: batches run one after another.
-      const others = yield* Effect.forEach(first.rest, (batch) =>
-        request(priority, (current) => embedBatch(current, batch)),
+      const others = yield* Effect.forEach(
+        first.rest,
+        (batch) => request(priority, (current) => embedBatch(current, batch)),
+        { concurrency: 1 },
       );
       return [first.rows, ...others]
         .flat()

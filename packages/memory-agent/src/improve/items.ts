@@ -63,7 +63,7 @@ type ToolFailure = typeof Signal.cases.tool_failure.Type;
 type CardFailure = typeof Signal.cases.card_failure.Type;
 
 const newestFirst = <A extends { readonly createdAt: string }>(signals: readonly A[]) =>
-  [...signals].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  [...signals].toSorted((a, b) => b.createdAt.localeCompare(a.createdAt));
 
 const toolFailureItems = (repository: string, failures: readonly ToolFailure[]) =>
   Object.values(
@@ -144,5 +144,5 @@ export const improvementItems = Effect.fn("Improve.improvementItems")(function* 
     ...fromCorrections,
     ...toolFailureItems(repository, signals.filter(Signal.guards.tool_failure)),
     ...cardItems(repository, signals.filter(Signal.guards.card_failure)),
-  ].sort((a, b) => b.count - a.count);
+  ].toSorted((a, b) => b.count - a.count);
 });

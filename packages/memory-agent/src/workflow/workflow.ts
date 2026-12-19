@@ -303,8 +303,10 @@ const encodeCard = Schema.encodeEffect(Schema.fromJsonString(PlanStep));
 export const revisionCards = (json: string | null) =>
   Effect.flatMap(decodeRevisionPlan(json), (plan) =>
     Effect.map(
-      Effect.forEach(plan?.steps ?? [], (step) =>
-        Effect.map(encodeCard(step), (encoded) => [step.id, encoded] as const),
+      Effect.forEach(
+        plan?.steps ?? [],
+        (step) => Effect.map(encodeCard(step), (encoded) => [step.id, encoded] as const),
+        { concurrency: 1 },
       ),
       // The mutable map keeps Plan order, which `boardChange` reports the cards in.
       (entries): MutableHashMap.MutableHashMap<string, string> =>
@@ -1010,36 +1012,36 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
        */
       checkAll: persisted(storedStates()).pipe(
         Effect.flatMap((rows) =>
-          Effect.forEach(rows, ({ session_id: sessionId, state_json: json }) =>
-            decodeWorkflowState(json).pipe(
-              Effect.flatMap((current) =>
-                Result.isSuccess(decodeGoalState(standingOf(current)))
-                  ? Effect.succeed([])
-                  : Effect.flatMap(persisted(kanbanBoard(sessionId)), (kanban) =>
-                      kanban
-                        ? Effect.as(
-                            Effect.logWarning("Kanban Goal left in a conflicting state", {
-                              sessionId,
-                            }),
-                            [],
-                          )
-                        : Effect.as(
-                            transacted(
-                              Effect.flatMap(get(sessionId), (stored) =>
-                                reconciled(sessionId, stored, false),
-                              ),
+          Effect.forEach(
+            rows,
+            ({ session_id: sessionId, state_json: json }) =>
+              decodeWorkflowState(json).pipe(
+                Effect.flatMap((current) =>
+                  Result.isSuccess(decodeGoalState(standingOf(current)))
+                    ? Effect.succeed([])
+                    : Effect.flatMap(persisted(kanbanBoard(sessionId)), (kanban) =>
+                        kanban
+                          ? Effect.as(
+                              Effect.logWarning("Kanban Goal left in a conflicting state", {
+                                sessionId,
+                              }),
+                              [],
+                            )
+                          : get(sessionId).pipe(
+                              Effect.flatMap((stored) => reconciled(sessionId, stored, false)),
+                              transacted,
+                              Effect.as([sessionId]),
                             ),
-                            [sessionId],
-                          ),
-                    ),
-              ),
-              Effect.catch((error) =>
-                Effect.as(
-                  logFailure("Workflow state unreadable at startup", { sessionId })(error),
-                  [],
+                      ),
+                ),
+                Effect.catch((error) =>
+                  Effect.as(
+                    logFailure("Workflow state unreadable at startup", { sessionId })(error),
+                    [],
+                  ),
                 ),
               ),
-            ),
+            { concurrency: 1 },
           ),
         ),
         Effect.map((repaired) => repaired.flat()),
@@ -1169,8 +1171,11 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
        */
       settleAbandonedNewGoalRequests: persisted(acceptedRequests()).pipe(
         Effect.flatMap((rows) =>
-          Effect.forEach(rows, ({ session_id: sessionId, run_id: runId }) =>
-            settleRequest(sessionId, runId, () => false),
+          Effect.forEach(
+            rows,
+            ({ session_id: sessionId, run_id: runId }) =>
+              settleRequest(sessionId, runId, () => false),
+            { concurrency: 1 },
           ),
         ),
         Effect.map((settled) => settled.length),
@@ -1447,7 +1452,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
                   ${cardId}, ${edit.planVersion}, ${changeJson}, 'pending', ${now})
                 RETURNING id`;
                 const request: UserChangeRequest = {
-                  id: Number(inserted[0]?.id),
+                  id: inserted[0]?.id,
                   cardId,
                   planVersion: edit.planVersion,
                   change,

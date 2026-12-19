@@ -1,5 +1,14 @@
 {
   "extends": "../../tsconfig.json",
   "include": ["./**/*.ts", "../../.react-router/types/**/*", "../../app/locales/po.d.ts"],
-  "exclude": []
+  "exclude": [],
+  "compilerOptions": {
+    "plugins": [
+      {
+        "name": "@effect/language-service",
+        "diagnostics": false,
+        "pipeableMinArgCount": 3
+      }
+    ]
+  }
 }

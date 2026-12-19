@@ -84,16 +84,16 @@ testAgent()("OutcomeLedger", (it) => {
       );
 
       // Reworded outcome text, or a card whose work changed, needs a new verdict.
-      const reworded = [{ ...outcomes[0]!, text: "Notes are saved twice" }];
+      const reworded = [{ ...outcomes[0], text: "Notes are saved twice" }];
       expect(outcomeStandings({ outcomes: reworded, steps, latest: judged })[0]?.status).toEqual(
         OutcomeStatus.cases.AwaitingCheck.make({ stale: true }),
       );
-      const rewritten = [{ ...steps[0]!, description: "Saved elsewhere" }, steps[1]!];
+      const rewritten = [{ ...steps[0], description: "Saved elsewhere" }, steps[1]];
       expect(outcomeStandings({ outcomes, steps: rewritten, latest: judged })[0]?.status).toEqual(
         OutcomeStatus.cases.AwaitingCheck.make({ stale: true }),
       );
       // Serving another outcome as well is not a change of a card's work.
-      const retagged = [{ ...steps[0]!, outcomes: ["O1", "O3"] }, steps[1]!];
+      const retagged = [{ ...steps[0], outcomes: ["O1", "O3"] }, steps[1]];
       expect(outcomeStandings({ outcomes, steps: retagged, latest: judged })[0]?.status).toEqual(
         OutcomeStatus.cases.Met.make({ summary: "checked" }),
       );

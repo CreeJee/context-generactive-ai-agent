@@ -122,7 +122,7 @@ testAgent({ testProvider: { delayedTurnGate: slowTurn.waitFor } })(
               status: "completed",
             });
           }),
-          { discard: true },
+          { discard: true, concurrency: 1 },
         );
         expect(yield* count("nodes WHERE session_id = ? AND kind = 'user'", session)).toEqual({
           n: 2,
@@ -271,7 +271,7 @@ testAgent({ testProvider: {} })("Goal chat run binding across reopen", (it) => {
         expect(streamedText(delivered.map(({ data }) => data))).toContain("Hello from fast-1");
         expect(delivered.length).toBeGreaterThan(1);
         expect(delivered.every(({ id }) => id.startsWith("sdk-stream:v1:"))).toBe(true);
-        const firstOffset = delivered[0]!.id;
+        const firstOffset = delivered[0].id;
 
         // Recreate the whole agent over the same storage: persisted evidence survives an owner
         // restart. This does not cover SSE replay from a different OS process. The chat API reads
@@ -287,7 +287,7 @@ testAgent({ testProvider: {} })("Goal chat run binding across reopen", (it) => {
               error: "invalid_stream_offset",
             });
           }),
-          { discard: true },
+          { discard: true, concurrency: 1 },
         );
         const other = yield* env.use(freshSession);
         expect(yield* Effect.flip(join(other, runId, firstOffset))).toEqual({

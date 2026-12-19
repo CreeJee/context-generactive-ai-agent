@@ -172,7 +172,7 @@ const make = Effect.gen(function* () {
         Effect.map((waits) =>
           waits
             .filter((entry) => entry.sessionId === sessionId)
-            .sort((left, right) => left.retryAt - right.retryAt)
+            .toSorted((left, right) => left.retryAt - right.retryAt)
             .map(view),
         ),
       ),
@@ -191,7 +191,7 @@ const make = Effect.gen(function* () {
     /** Ends the run's pending waits: its retry is spent, or no longer wanted. */
     spend: (runId: string) =>
       Effect.flatMap(pendingOf(runId), (waits) =>
-        Effect.forEach(waits, interrupt, { discard: true }),
+        Effect.forEach(waits, interrupt, { discard: true, concurrency: 1 }),
       ),
 
     /** Owner cancellation of every pending wait in the session; never a durable failure. */
@@ -201,7 +201,7 @@ const make = Effect.gen(function* () {
           Effect.forEach(
             waits.filter((entry) => entry.sessionId === sessionId),
             interrupt,
-            { discard: true },
+            { discard: true, concurrency: 1 },
           ),
         ),
       ),

@@ -152,7 +152,9 @@ testAgent({ beforeOpen: seed })("upgrade from 0.0.17", (it) => {
         "executing",
       ]);
       expect(
-        yield* Effect.forEach([sessions.goalCompleted, sessions.planCompleted], execution.get),
+        yield* Effect.forEach([sessions.goalCompleted, sessions.planCompleted], execution.get, {
+          concurrency: 1,
+        }),
       ).toEqual(Array.from({ length: 2 }, () => ({ _tag: "stopped", reason: "state_reconciled" })));
       // The repair notice stays until the user sends the next turn, also in a Goal that is done.
       const turn = (userTurn: boolean) =>

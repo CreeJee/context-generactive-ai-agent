@@ -9,6 +9,7 @@
  * `rerank-models/` folder, and no node text leaves the machine. Prints how long each item's batch
  * took, tokenizing included, as the app would spend it on a read.
  */
+import * as Num from "effect/Number";
 import { createRequire } from "node:module";
 import type { Tensor } from "@huggingface/transformers";
 import {
@@ -125,10 +126,13 @@ export const rerankRun = Effect.fn("searchSet.rerank")(function* (options: Reran
   const done = HashSet.fromIterable(
     Iterable.map(yield* readRows(files.run(options.name)), (row) => row.item),
   );
-  const lists = yield* Effect.forEach(options.candidates, (run) =>
-    Effect.map(readRows(files.run(run)), (rows) =>
-      HashMap.fromIterable(Iterable.map(rows, (row) => [row.item, row.ids] as const)),
-    ),
+  const lists = yield* Effect.forEach(
+    options.candidates,
+    (run) =>
+      Effect.map(readRows(files.run(run)), (rows) =>
+        HashMap.fromIterable(Iterable.map(rows, (row) => [row.item, row.ids] as const)),
+      ),
+    { concurrency: 1 },
   );
   const items = (yield* readRows(files.items)).filter((item) => !HashSet.has(done, item.item));
   yield* Console.log(`items to rerank ${items.length}`);
@@ -136,35 +140,38 @@ export const rerankRun = Effect.fn("searchSet.rerank")(function* (options: Reran
   // The first batch also compiles the device's kernels; it is not one an item would wait for.
   yield* scorePairs(reranker, "준비", ["준비"], options.maxTokens);
 
-  const reranked = yield* Effect.forEach(items, (item) =>
-    Effect.gen(function* () {
-      const candidates = Arr.dedupe(
-        alternate(
-          lists.map((run) =>
-            Option.getOrElse(HashMap.get(run, item.item), () => []).slice(0, options.depth),
+  const reranked = yield* Effect.forEach(
+    items,
+    (item) =>
+      Effect.gen(function* () {
+        const candidates = Arr.dedupe(
+          alternate(
+            lists.map((run) =>
+              Option.getOrElse(HashMap.get(run, item.item), () => []).slice(0, options.depth),
+            ),
           ),
-        ),
-      );
-      const nodes = yield* nodeRecords(candidates);
-      if (!Arr.isReadonlyArrayNonEmpty(nodes))
-        return { row: { item: item.item, ids: [] }, batch: Option.none() } satisfies Reranked;
-      const [took, { scores, tokens }] = yield* Effect.timed(
-        scorePairs(
-          reranker,
-          item.query,
-          nodes.map((node) => node.text),
-          options.maxTokens,
-        ),
-      );
-      const ids = Arr.sort(
-        nodes.map((node, index) => ({ id: node.id, score: scores[index] ?? -Infinity })),
-        byScore,
-      ).map(({ id }) => id);
-      return {
-        row: { item: item.item, ids: ids.slice(0, keptIds) },
-        batch: Option.some({ ms: Duration.toMillis(took), tokens }),
-      } satisfies Reranked;
-    }).pipe(Effect.tap(({ row }) => appendRows(files.run(options.name))([row]))),
+        );
+        const nodes = yield* nodeRecords(candidates);
+        if (!Arr.isReadonlyArrayNonEmpty(nodes))
+          return { row: { item: item.item, ids: [] }, batch: Option.none() } satisfies Reranked;
+        const [took, { scores, tokens }] = yield* Effect.timed(
+          scorePairs(
+            reranker,
+            item.query,
+            nodes.map((node) => node.text),
+            options.maxTokens,
+          ),
+        );
+        const ids = Arr.sort(
+          nodes.map((node, index) => ({ id: node.id, score: scores[index] ?? -Infinity })),
+          byScore,
+        ).map(({ id }) => id);
+        return {
+          row: { item: item.item, ids: ids.slice(0, keptIds) },
+          batch: Option.some({ ms: Duration.toMillis(took), tokens }),
+        } satisfies Reranked;
+      }).pipe(Effect.tap(({ row }) => appendRows(files.run(options.name))([row]))),
+    { concurrency: 1 },
   );
 
   const batches = Arr.getSomes(reranked.map((result) => result.batch));
@@ -172,14 +179,13 @@ export const rerankRun = Effect.fn("searchSet.rerank")(function* (options: Reran
     batches.map((batch) => batch.ms),
     Order.Number,
   );
-  const mean = (values: ReadonlyArray<number>) =>
-    values.reduce((sum, value) => sum + value, 0) / Math.max(1, values.length);
+  const mean = (values: ReadonlyArray<number>) => Num.sumAll(values) / Math.max(1, values.length);
   yield* Console.log(
     `${options.name}: reranked ${ms.length}; p50 ${percentile(0.5)(ms).toFixed(0)} ms; ` +
       `p95 ${percentile(0.95)(ms).toFixed(0)} ms; max ${percentile(1)(ms).toFixed(0)} ms; ` +
       `mean ${mean(ms).toFixed(0)} ms; over ${readBudgetMs} ms ` +
       `${Arr.countBy(ms, (each) => each > readBudgetMs)}; candidates per item ` +
       `${mean(reranked.map((result) => result.row.ids.length)).toFixed(1)}; padded tokens ` +
-      `${mean(batches.map((batch) => batch.tokens)).toFixed(0)}`,
+      mean(batches.map((batch) => batch.tokens)).toFixed(0),
   );
 }, Effect.scoped);

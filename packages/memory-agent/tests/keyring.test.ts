@@ -105,7 +105,7 @@ describe("keychain entry cache", () => {
   it.effect("caches reads across repeated and concurrent opens for the same key", () =>
     Effect.gen(function* () {
       resetKeychainCacheForTest();
-      const services = yield* Effect.context<never>();
+      const services = yield* Effect.context();
       const runWithServices = Effect.runPromiseWith(services);
       const pending = yield* Deferred.make<string | null>();
       const fixture = countingEntry("service.test", "account-1", () =>
@@ -190,7 +190,7 @@ describe("keychain entry cache", () => {
   it.effect("does not start a duplicate read if the first caller is interrupted", () =>
     Effect.gen(function* () {
       resetKeychainCacheForTest();
-      const services = yield* Effect.context<never>();
+      const services = yield* Effect.context();
       const runWithServices = Effect.runPromiseWith(services);
       const pending = yield* Deferred.make<string | null>();
       const fixture = countingEntry("service.test", "account-4", () =>

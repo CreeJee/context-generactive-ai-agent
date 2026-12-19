@@ -1,4 +1,4 @@
-import { Effect } from "effect";
+import { Cause, Effect } from "effect";
 import { Attachments, maxAttachmentBytes } from "memory-agent";
 import { agent } from "~/.server/agent";
 import { rejectCrossSite } from "~/.server/http";
@@ -22,7 +22,12 @@ export function action({ request }: Route.ActionArgs) {
           { status: 413 },
         );
 
-      const bytes = new Uint8Array(yield* Effect.tryPromise(() => request.arrayBuffer()));
+      const bytes = new Uint8Array(
+        yield* Effect.tryPromise({
+          try: () => request.arrayBuffer(),
+          catch: (cause) => new Cause.UnknownError(cause),
+        }),
+      );
       const response = Effect.flatMap(Attachments, (attachments) => attachments.save(bytes)).pipe(
         Effect.map((attachment) => Response.json(attachment, { status: 201 })),
         Effect.catchTag("AttachmentRejected", (error) =>

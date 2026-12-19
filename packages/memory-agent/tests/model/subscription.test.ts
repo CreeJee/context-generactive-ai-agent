@@ -484,7 +484,7 @@ describe("subscription language model", () => {
         Effect.map(failureOf("openai", clientOf(events)), (failure) =>
           expect(Option.getOrUndefined(failure)).toBeInstanceOf(ReasoningSummaryProtocolFailed),
         ),
-      { discard: true },
+      { discard: true, concurrency: 1 },
     ),
   );
 
@@ -504,7 +504,7 @@ describe("subscription language model", () => {
               failed(SubscriptionStreamFailedReason.cases.IncompleteBlocks.make({})),
             ),
           ),
-        { discard: true },
+        { discard: true, concurrency: 1 },
       );
     }),
   );

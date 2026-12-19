@@ -36,6 +36,7 @@ describe("report evidence session", () => {
             ["p1", "missing"],
           ] as const,
           ([project, session]) => reportSession(project, session),
+          { concurrency: 1 },
         );
         expect(denied.every(Option.isNone)).toBe(true);
         expect(Option.getOrNull(yield* reportSession("p1", "s1"))).toEqual({

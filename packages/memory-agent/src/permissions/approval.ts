@@ -148,7 +148,7 @@ const reviewerFor = Effect.fnUntraced(function* (binding: PermissionApprovalBind
           decidedBy: "user",
           reason: i18n._(answeredReason(approved)),
         }),
-      { discard: true },
+      { discard: true, concurrency: 1 },
     );
 
   return { reviewOf, decisionOf, askingOf, answered };

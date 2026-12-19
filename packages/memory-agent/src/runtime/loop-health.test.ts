@@ -1,3 +1,4 @@
+import * as Num from "effect/Number";
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, Fiber, Ref } from "effect";
 import { TestClock } from "effect/testing";
@@ -25,12 +26,7 @@ describe("superviseLoopStep", () => {
     Effect.gen(function* () {
       const { seen, runs, supervise } = yield* supervised;
       const fiber = yield* Effect.forkChild(
-        supervise(
-          Effect.andThen(
-            Ref.update(runs, (n) => n + 1),
-            Effect.fail(storageFailed),
-          ),
-        ),
+        supervise(Effect.andThen(Ref.update(runs, Num.increment), Effect.fail(storageFailed))),
       );
       // 10s, 20s, 40s, 80s, 160s: well under the 5 minute cap.
       yield* TestClock.adjust("9 seconds");
@@ -53,7 +49,7 @@ describe("superviseLoopStep", () => {
       const { seen, runs, supervise } = yield* supervised;
       const fiber = yield* Effect.forkChild(
         supervise(
-          Ref.updateAndGet(runs, (n) => n + 1).pipe(
+          Ref.updateAndGet(runs, Num.increment).pipe(
             Effect.filterOrFail(
               (n) => n >= 3,
               () => storageFailed,
@@ -72,10 +68,7 @@ describe("superviseLoopStep", () => {
       const { seen, runs, supervise } = yield* supervised;
       const reported = yield* Ref.make<string[]>([]);
       const outcome = yield* supervise(
-        Effect.andThen(
-          Ref.update(runs, (n) => n + 1),
-          Effect.die("bug"),
-        ),
+        Effect.andThen(Ref.update(runs, Num.increment), Effect.die("bug")),
       ).pipe(
         Effect.provideService(DefectReporter, {
           report: (event) => Ref.update(reported, (all) => [...all, event.message]),

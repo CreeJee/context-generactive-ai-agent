@@ -190,8 +190,8 @@ export class OutcomeLedger extends Context.Service<
           }).pipe(Effect.mapError(stored)),
         latest: (goalInstanceId) =>
           latest(goalInstanceId).pipe(
-            Effect.map(
-              Arr.map((row): OutcomeVerdict => ({
+            Effect.mapBoth({
+              onSuccess: Arr.map((row): OutcomeVerdict => ({
                 outcomeId: row.outcome_id,
                 outcomeText: row.outcome_text,
                 met: row.met === 1,
@@ -202,8 +202,8 @@ export class OutcomeLedger extends Context.Service<
                 runId: row.run_id,
                 at: row.at,
               })),
-            ),
-            Effect.mapError(stored),
+              onFailure: stored,
+            }),
           ),
       };
     }),

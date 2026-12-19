@@ -120,7 +120,7 @@ const runAll = Effect.fn("eval.runAll")(function* () {
         ),
         Effect.flatMap(Console.log),
       ),
-    { discard: true },
+    { discard: true, concurrency: 1 },
   );
 });
 

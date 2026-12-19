@@ -1,3 +1,4 @@
+import * as Num from "effect/Number";
 import { ProviderOperationFailed } from "./contracts.ts";
 import { Duration, Result, Function as EffectFunction } from "effect";
 import { isTruthy } from "../truthy.ts";
@@ -157,8 +158,7 @@ export const validateCompatibleConnection = Effect.fnUntraced(function* (
 });
 /** A model whose window or output budget is out of range, or that has no id. */
 const isUnusableModel = (value: CompatibleModelInput) =>
-  value.contextWindow < 1024 ||
-  value.contextWindow > 10_000_000 ||
+  !Num.between(value.contextWindow, { minimum: 1024, maximum: 10000000 }) ||
   (value.outputBudget !== null &&
     (value.outputBudget < 1 || value.outputBudget >= value.contextWindow)) ||
   !isTruthy(value.id.trim());
@@ -738,10 +738,13 @@ function makeOpenAICompatibleSettingsBody(
      * every model written before the setting did (decisions.md 2026-11-02).
      */
     acceptsImages: (modelId: string) =>
-      Effect.map(
-        load,
-        (account) => account?.models.find((entry) => entry.id === modelId)?.imageInput === true,
-      ).pipe(Effect.mapError(() => ProviderOperationFailed.make({ provider, operation: "model" }))),
+      load.pipe(
+        Effect.mapBoth({
+          onSuccess: (account) =>
+            account?.models.find((entry) => entry.id === modelId)?.imageInput === true,
+          onFailure: () => ProviderOperationFailed.make({ provider, operation: "model" }),
+        }),
+      ),
     cheapestEffort: (selection: ModelSelection) =>
       load.pipe(
         Effect.map((account) =>
@@ -760,11 +763,15 @@ function makeOpenAICompatibleSettingsBody(
     provider,
     auth: {
       provider,
-      status: Effect.map(read, (account) =>
-        isTruthy(account)
-          ? AuthConnectionState["signed-in"]({ provider })
-          : AuthConnectionState["signed-out"]({ provider }),
-      ).pipe(Effect.mapError(() => ProviderOperationFailed.make({ provider, operation: "auth" }))),
+      status: read.pipe(
+        Effect.mapBoth({
+          onSuccess: (account) =>
+            isTruthy(account)
+              ? AuthConnectionState["signed-in"]({ provider })
+              : AuthConnectionState["signed-out"]({ provider }),
+          onFailure: () => ProviderOperationFailed.make({ provider, operation: "auth" }),
+        }),
+      ),
       connect: Effect.succeed(AuthConnectionState["signed-out"]({ provider })),
       cancel: Effect.succeed(AuthConnectionState["signed-out"]({ provider })),
       disconnect: Effect.succeed(AuthConnectionState["signed-out"]({ provider })),

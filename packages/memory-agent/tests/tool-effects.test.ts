@@ -32,6 +32,7 @@ layer(Layer.merge(NodeFileSystem.layer, NodePath.layer))((it) => {
       const sources = yield* Effect.forEach(
         (yield* fs.readDirectory(root, { recursive: true })).filter((path) => path.endsWith(".ts")),
         (path) => Effect.map(fs.readFileString(`${root}/${path}`), (source) => ({ path, source })),
+        { concurrency: 1 },
       );
       const registered = HashSet.fromIterable<string>([
         ...approvalRequiredToolNames,

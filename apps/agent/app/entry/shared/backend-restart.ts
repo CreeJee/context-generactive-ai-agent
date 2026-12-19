@@ -33,7 +33,10 @@ const markBackendRestartRequired = () => {
 const requiresRestart = (response: Response) =>
   response.ok
     ? Effect.succeed(false)
-    : Effect.tryPromise(() => response.clone().json()).pipe(
+    : Effect.tryPromise({
+        try: () => response.clone().json(),
+        catch: (cause) => new Cause.UnknownError(cause),
+      }).pipe(
         Effect.flatMap(Schema.decodeUnknownEffect(BackendRestartBody)),
         Effect.as(true),
         // Any other failed response, JSON or not, is the caller's to handle.
@@ -119,7 +122,10 @@ const sdkHttpTransport: typeof fetch = (input, init) => {
             );
           } else {
             // A Request/FormData has already fixed its encoding and multipart boundary.
-            const bytes = yield* Effect.tryPromise(() => request.arrayBuffer());
+            const bytes = yield* Effect.tryPromise({
+              try: () => request.arrayBuffer(),
+              catch: (cause) => new Cause.UnknownError(cause),
+            });
             outgoing = HttpClientRequest.bodyUint8Array(
               outgoing,
               new Uint8Array(bytes),

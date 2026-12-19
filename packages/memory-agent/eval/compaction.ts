@@ -1,3 +1,4 @@
+import * as Num from "effect/Number";
 import { Array as EffectArray, Effect, Option } from "effect";
 import { isTruthy } from "../src/truthy.ts";
 import type { StoredMessage } from "../src/chat-store/schema.ts";
@@ -171,14 +172,14 @@ function profile(
 ): ProfileResult {
   const input = requests.map((request) => fixedPrefixTokens + estimateConversation(request));
   const ratios = requests.slice(1).map((request, index) => {
-    const cached = fixedPrefixTokens + commonPrefixTokens(requests[index]!, request);
+    const cached = fixedPrefixTokens + commonPrefixTokens(requests[index], request);
     return cached / (fixedPrefixTokens + estimateConversation(request));
   });
   const mainCalls = requests.length;
   return {
     name,
-    averageInputTokens: Math.round(input.reduce((sum, value) => sum + value, 0) / input.length),
-    averageCacheableRatio: ratios.reduce((sum, value) => sum + value, 0) / ratios.length,
+    averageInputTokens: Math.round(Num.sumAll(input) / input.length),
+    averageCacheableRatio: Num.sumAll(ratios) / ratios.length,
     summaryCalls,
     mainCalls,
     providerCalls: mainCalls + summaryCalls,

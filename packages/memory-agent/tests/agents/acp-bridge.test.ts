@@ -77,7 +77,7 @@ interface EditorSelfReport {
 type PermissionChoice = "allow" | "always" | "reject";
 
 const resolvePermissionAnswer = (
-  answer: PermissionChoice | Deferred.Deferred<PermissionChoice, never>,
+  answer: PermissionChoice | Deferred.Deferred<PermissionChoice>,
 ): Effect.Effect<PermissionChoice> =>
   Match.value(answer).pipe(
     Match.when(
@@ -101,7 +101,7 @@ const resolvePermissionAnswer = (
  * unless a test gives it.
  */
 const editor = Effect.fnUntraced(function* (
-  answerPermission: PermissionChoice | Deferred.Deferred<PermissionChoice, never> = "allow",
+  answerPermission: PermissionChoice | Deferred.Deferred<PermissionChoice> = "allow",
   outsidePrompt: boolean = false,
   through: (fetcher: typeof fetch) => typeof fetch = identity,
   bridgeOptions: {
@@ -388,7 +388,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
               ),
             );
           },
-          { discard: true },
+          { discard: true, concurrency: 1 },
         );
         const told = (disabledSkills: ReadonlyArray<string>): NewSessionRequest => ({
           cwd: project.root,
@@ -1155,11 +1155,10 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       const page = yield* openPage(sessionId);
       const answering = yield* Effect.forkChild(page.send("slow"));
       yield* until(
-        current(
-          Effect.map(
-            Effect.flatMap(AgentChat, (chat) => chat.status(sessionId)),
-            (state) => state.running !== null,
-          ),
+        AgentChat.pipe(
+          Effect.flatMap((chat) => chat.status(sessionId)),
+          Effect.map((state) => state.running !== null),
+          current,
         ),
         "the page's run",
       );
@@ -1225,11 +1224,10 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
         yield* fs.writeFileString(release, "");
         yield* Fiber.join(answering);
         yield* until(
-          current(
-            Effect.map(
-              Effect.flatMap(AgentChat, (chat) => chat.status(sessionId)),
-              (state) => state.running === null,
-            ),
+          AgentChat.pipe(
+            Effect.flatMap((chat) => chat.status(sessionId)),
+            Effect.map((state) => state.running === null),
+            current,
           ),
           "the end of the page's run",
         );
@@ -1518,9 +1516,10 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       );
       expect(offered).toEqual(["goal", "execute", "chat", "compact", "board", "image"]);
 
-      const phase = Effect.map(
-        current(Effect.flatMap(AgentChat, (chat) => chat.status(opened.sessionId))),
-        (state) => state.workflow.phase,
+      const phase = AgentChat.pipe(
+        Effect.flatMap((chat) => chat.status(opened.sessionId)),
+        current,
+        Effect.map((state) => state.workflow.phase),
       );
       // `/goal` alone only changes the mode: nothing is said to the model.
       yield* prompt(opened.sessionId, "/goal");
@@ -1539,9 +1538,10 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       ).toContainEqual(["user", "hello from the goal"]);
 
       // `/goal --stage` stops the Goal at a ready Plan; a leading space still names a command.
-      const stageOnly = Effect.map(
-        current(Effect.flatMap(AgentChat, (chat) => chat.status(opened.sessionId))),
-        (state) => state.workflow.stageOnly,
+      const stageOnly = AgentChat.pipe(
+        Effect.flatMap((chat) => chat.status(opened.sessionId)),
+        current,
+        Effect.map((state) => state.workflow.stageOnly),
       );
       yield* prompt(opened.sessionId, "  /chat");
       expect(yield* phase).toBe("chat");
@@ -1622,9 +1622,10 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
           yield* prompt(sessionId, line);
           return text().slice(before);
         });
-      const cardIds = Effect.map(
-        current(Effect.flatMap(Workflows, (workflows) => workflows.get(sessionId))),
-        (state) => (state.plan?.steps ?? []).map((step) => [step.id, step.title]),
+      const cardIds = Workflows.pipe(
+        Effect.flatMap((workflows) => workflows.get(sessionId)),
+        current,
+        Effect.map((state) => (state.plan?.steps ?? []).map((step) => [step.id, step.title])),
       );
 
       expect(yield* reply("/board")).toContain("`/board hold <카드>`");
@@ -1682,9 +1683,10 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
           return text().slice(before);
         });
       const cardsOf = (id: string) =>
-        Effect.map(
-          current(Effect.flatMap(Workflows, (workflows) => workflows.get(id))),
-          (state) => state.plan?.steps ?? [],
+        Workflows.pipe(
+          Effect.flatMap((workflows) => workflows.get(id)),
+          current,
+          Effect.map((state) => state.plan?.steps ?? []),
         );
 
       // The title on the first line, the description below; criteria one a line; what it waits for.
@@ -1811,6 +1813,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
                   .text()
                   .then((body) => {
                     posted.push({ path: new URL(request.url).pathname, body });
+                    return undefined;
                   })
               : Promise.resolve();
           return kept.then(() => fetcher(request));
@@ -1878,6 +1881,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
         yield* Effect.forEach(
           posted.filter(({ path }) => path === `/api/sessions/${sessionId}/kanban`),
           ({ body }) => decodeJson(body),
+          { concurrency: 1 },
         ),
       ).toEqual([
         { type: "RestartLoop" },
@@ -2122,11 +2126,10 @@ testAgent({ testProvider: { delayedTurnGate: heldTurn.waitFor } })("ACP live cha
         // The prompt stays open, so neither its end nor a look between runs tells the editor.
         const held = yield* Effect.forkChild(prompt(sessionId, "slow"));
         yield* until(
-          current(
-            Effect.map(
-              Effect.flatMap(AgentChat, (chat) => chat.status(sessionId)),
-              (state) => state.running !== null,
-            ),
+          AgentChat.pipe(
+            Effect.flatMap((chat) => chat.status(sessionId)),
+            Effect.map((state) => state.running !== null),
+            current,
           ),
           "the held prompt's run",
         );
@@ -2176,8 +2179,9 @@ testAgent({ testProvider: { delayedTurnGate: workingTurn.waitFor } })(
           const goalInstanceId = (yield* workflows.goalInstanceId(sessionId))!;
           yield* idleKanbanBoard({ goalInstanceId, projectRoot: project.root });
           // The card's turn waits, so its agent stays at work until the test lets it go.
-          yield* Effect.forkChild(
-            Effect.flatMap(current(CardAgent), (cards) =>
+          yield* CardAgent.pipe(
+            current,
+            Effect.flatMap((cards) =>
               cards.run({
                 sessionId,
                 projectId: project.id,
@@ -2192,6 +2196,7 @@ testAgent({ testProvider: { delayedTurnGate: workingTurn.waitFor } })(
                 register: () => Effect.void,
               }),
             ),
+            Effect.forkChild,
           );
           const atWork = () => agentsAtWork.at(-1)?.agents ?? [];
           yield* until(() => atWork().length > 0, "the card's agent in the editor");

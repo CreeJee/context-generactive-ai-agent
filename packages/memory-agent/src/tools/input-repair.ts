@@ -400,9 +400,9 @@ const coerceArguments = (value: JsonValue, { schema: root, draft, lookup }: Comp
         ),
       declared,
     );
-    const known = HashSet.fromIterable(
+    const known = properties.pipe(
+      HashMap.keys,
       Iterable.appendAll(
-        HashMap.keys(properties),
         Iterable.map(
           Iterable.filter(declared, ([key]) =>
             patterns.some(([expression]) => expression.test(key)),
@@ -410,6 +410,7 @@ const coerceArguments = (value: JsonValue, { schema: root, draft, lookup }: Comp
           ([key]) => key,
         ),
       ),
+      HashSet.fromIterable,
     );
     const fields = Option.match(
       Option.filter(Option.fromUndefinedOr(schema.additionalProperties), isSchemaObject),

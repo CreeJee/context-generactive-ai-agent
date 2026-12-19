@@ -249,7 +249,7 @@ export const resolveOutsideToolPath = Effect.fn("PathPolicy.resolveOutsideToolPa
 
 /** `/tmp` and the host's temporary folder, as real paths. */
 export const temporaryRoots = Effect.flatMap(temporaryDirectory, (temporary) =>
-  Effect.forEach(["/tmp", temporary], canonicalPathEffect),
+  Effect.forEach(["/tmp", temporary], canonicalPathEffect, { concurrency: 1 }),
 ).pipe(Effect.map(Arr.dedupe));
 
 /**
@@ -351,12 +351,15 @@ export const folderMentions = Effect.fn("PathPolicy.folderMentions")(function* (
       onSome: (userRoot) => [["user", userRoot] as const],
     }),
   ];
-  const found = yield* Effect.forEach(folders, ([folder, spelled]) =>
-    Effect.map(spellings(spelled), (candidates) =>
-      candidates
-        .filter((spelling) => mentionPattern([spelling], "").test(text))
-        .map((spelling): FolderMention => ({ folder, spelling })),
-    ),
+  const found = yield* Effect.forEach(
+    folders,
+    ([folder, spelled]) =>
+      Effect.map(spellings(spelled), (candidates) =>
+        candidates
+          .filter((spelling) => mentionPattern([spelling], "").test(text))
+          .map((spelling): FolderMention => ({ folder, spelling })),
+      ),
+    { concurrency: 1 },
   );
   return found.flat();
 });
@@ -405,18 +408,22 @@ export const mapUserFolderMentions = Effect.fn("PathPolicy.mapUserFolderMentions
         text.matchAll(new RegExp(`(${mentionSource(longestFirst(mentions))})${pathRest}`, "g")),
       )
     : [];
-  const decided = yield* Effect.forEach(found, (match) => {
-    const rest = match[2] ?? "";
-    const below = Arr.takeWhile(
-      rest.split("/").slice(1),
-      (segment) =>
-        segment !== "" && segment !== "." && segment !== ".." && !isPatternSegment(segment),
-    ).join("/");
-    return Effect.map(
-      below === "" ? Effect.succeed(Option.none<string>()) : onlyInUserFolder(roots, below),
-      (userFolder) => ({ match, rest, inUserFolder: Option.isSome(userFolder) }),
-    );
-  });
+  const decided = yield* Effect.forEach(
+    found,
+    (match) => {
+      const rest = match[2] ?? "";
+      const below = Arr.takeWhile(
+        rest.split("/").slice(1),
+        (segment) =>
+          segment !== "" && segment !== "." && segment !== ".." && !isPatternSegment(segment),
+      ).join("/");
+      return Effect.map(
+        below === "" ? Effect.succeed(Option.none<string>()) : onlyInUserFolder(roots, below),
+        (userFolder) => ({ match, rest, inUserFolder: Option.isSome(userFolder) }),
+      );
+    },
+    { concurrency: 1 },
+  );
   const [end, pieces] = Arr.mapAccum(decided, 0, (start, { match, rest, inUserFolder }) => [
     match.index + match[0].length,
     `${text.slice(start, match.index)}${inUserFolder ? match[0] : `${folder}${rest}`}`,

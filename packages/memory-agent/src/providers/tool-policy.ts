@@ -392,7 +392,7 @@ function makeProviderToolRuntimeBody(
                 Object.keys(candidate).every((key) => HashSet.has(requestKeys, key)),
               () =>
                 ProviderToolFactoryOptionsFailure.make({
-                  toolId: String(request.id),
+                  toolId: request.id,
                   reason: "invalid_request",
                 }),
             ),
@@ -425,6 +425,7 @@ function makeProviderToolRuntimeBody(
           yield* Effect.forEach(
             requests.toSorted((left, right) => left.id.localeCompare(right.id)),
             composed,
+            { concurrency: 1 },
           ),
         );
       }),

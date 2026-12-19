@@ -142,6 +142,7 @@ const render = Effect.fn("overlays.render")(function* (ui: React.ReactElement) {
 const unmountAll = Effect.fn("overlays.unmountAll")(function* () {
   yield* Effect.forEach(mounts.splice(0), (root) => acting(() => root.unmount()), {
     discard: true,
+    concurrency: 1,
   });
 });
 

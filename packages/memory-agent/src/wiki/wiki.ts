@@ -1,4 +1,5 @@
 import {
+  Array as Arr,
   Clock,
   Context,
   DateTime,
@@ -105,7 +106,7 @@ interface Effective {
 }
 
 const sortedValues = <A>(map: MutableHashMap.MutableHashMap<string, A>) =>
-  [...map].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, value]) => value);
+  [...map].toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, value]) => value);
 
 /** Repository path pieces and code file extensions a domain-layer text must not name. */
 const implementationDetail =
@@ -118,11 +119,11 @@ const implementationDetail =
 export const domainLayerImpurity = (
   fields: ReadonlyArray<readonly [field: string, text: string]>,
 ): Option.Option<{ readonly field: string; readonly matched: string }> =>
-  Option.fromNullishOr(
-    fields
-      .map(([field, text]) => ({ field, match: implementationDetail.exec(text) }))
-      .find(({ match }) => match !== null),
-  ).pipe(Option.map(({ field, match }) => ({ field, matched: match?.[0] ?? "" })));
+  Arr.findFirst(fields, ([field, text]) =>
+    Option.fromNullishOr(implementationDetail.exec(text)).pipe(
+      Option.map((match) => ({ field, matched: match[0] ?? "" })),
+    ),
+  );
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -277,7 +278,10 @@ const make = Effect.gen(function* () {
       projectId,
       goalInstanceId: overlay.value.goalInstanceId,
     });
-    yield* Effect.forEach(entries, (row) => applyEntry(effective, row), { discard: true });
+    yield* Effect.forEach(entries, (row) => applyEntry(effective, row), {
+      discard: true,
+      concurrency: 1,
+    });
     return effective;
   });
 
@@ -450,7 +454,7 @@ const make = Effect.gen(function* () {
         yield* Effect.forEach(
           ruleKeys,
           (key) => putEntry(projectId, goalInstanceId, "domain_rule", key, null),
-          { discard: true },
+          { discard: true, concurrency: 1 },
         );
       }).pipe(sql.withTransaction),
   );
@@ -469,36 +473,39 @@ const make = Effect.gen(function* () {
 
   /** The first domain-layer purity violation among the Overlay's own page and rule entries. */
   const overlayImpurity = (goalInstanceId: string, entries: ReadonlyArray<typeof EntryRow.Type>) =>
-    Effect.forEach(entries, (row) =>
-      row.entry === null
-        ? Effect.succeedNone
-        : Match.value(row.kind).pipe(
-            Match.when("domain_page", () =>
-              Effect.map(decodeJson(PageHead)(row.entry ?? ""), (page) =>
-                domainLayerImpurity([
-                  ["title", page.title],
-                  ["summary", page.summary],
-                ]),
+    Effect.forEach(
+      entries,
+      (row) =>
+        row.entry === null
+          ? Effect.succeedNone
+          : Match.value(row.kind).pipe(
+              Match.when("domain_page", () =>
+                Effect.map(decodeJson(PageHead)(row.entry ?? ""), (page) =>
+                  domainLayerImpurity([
+                    ["title", page.title],
+                    ["summary", page.summary],
+                  ]),
+                ),
+              ),
+              Match.when("domain_rule", () =>
+                Effect.map(decodeJson(DomainRule)(row.entry ?? ""), (rule) =>
+                  domainLayerImpurity([["body", rule.body]]),
+                ),
+              ),
+              Match.orElse(() => Effect.succeedNone),
+              Effect.map(
+                Option.map(({ field, matched }) =>
+                  DomainLayerImpure.make({
+                    goalInstanceId,
+                    kind: row.kind === "domain_rule" ? "domain_rule" : "domain_page",
+                    key: row.entry_key,
+                    field,
+                    matched,
+                  }),
+                ),
               ),
             ),
-            Match.when("domain_rule", () =>
-              Effect.map(decodeJson(DomainRule)(row.entry ?? ""), (rule) =>
-                domainLayerImpurity([["body", rule.body]]),
-              ),
-            ),
-            Match.orElse(() => Effect.succeedNone),
-            Effect.map(
-              Option.map(({ field, matched }) =>
-                DomainLayerImpure.make({
-                  goalInstanceId,
-                  kind: row.kind === "domain_rule" ? "domain_rule" : "domain_page",
-                  key: row.entry_key,
-                  field,
-                  matched,
-                }),
-              ),
-            ),
-          ),
+      { concurrency: 1 },
     ).pipe(Effect.map((found) => Option.firstSomeOf(found)));
 
   /**
@@ -618,10 +625,11 @@ const make = Effect.gen(function* () {
       entries.filter(({ kind }) => kind === "glossary_term"),
       ({ entry_key }) => sql`DELETE FROM wiki_glossary
         WHERE project_id = ${projectId} AND lower(domain_term) = ${entry_key}`,
-      { discard: true },
+      { discard: true, concurrency: 1 },
     );
     yield* Effect.forEach(entries, (row) => promoteEntry(projectId, revision, row), {
       discard: true,
+      concurrency: 1,
     });
     yield* sql`
         INSERT INTO wiki_base_revisions (project_id, base_revision) VALUES (${projectId}, ${revision})

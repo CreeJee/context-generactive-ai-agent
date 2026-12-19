@@ -189,10 +189,10 @@ describe("image router", () => {
     "treats configured direct routes as attemptable without an operator verification flag",
     () =>
       Effect.gen(function* () {
-        const service = yield* Effect.scoped(
-          Effect.flatMap(Layer.build(ImageRouteFacts.authenticatedRoutesLayer), (services) =>
-            Effect.provideContext(ImageRouteFacts, services),
-          ),
+        const service = yield* ImageRouteFacts.authenticatedRoutesLayer.pipe(
+          Layer.build,
+          Effect.flatMap((services) => Effect.provideContext(ImageRouteFacts, services)),
+          Effect.scoped,
         );
         const routeFacts = yield* service.forRoutes([
           quality,
@@ -211,7 +211,7 @@ describe("image router", () => {
     Effect.gen(function* () {
       const [score] = yield* rankImageRoutes({
         routes: [{ ...quality, entitlement: { ...quality.entitlement, status: "unverified" } }],
-        facts: [facts[0]!],
+        facts: [facts[0]],
         intent,
         policy: {},
       });

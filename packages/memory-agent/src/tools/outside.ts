@@ -1,3 +1,4 @@
+import * as Num from "effect/Number";
 import { Cause } from "effect";
 import { isTruthy } from "../truthy.ts";
 import { Context, Effect, FileSystem, Layer, Option, Schema } from "effect";
@@ -148,7 +149,7 @@ const make = Effect.gen(function* () {
           path,
           Effect.gen(function* () {
             const resolved = yield* resolve(path, "file");
-            const lines = Math.min(Math.max(1, maxLines ?? 400), 2000);
+            const lines = Num.clamp(maxLines ?? 400, { minimum: 1, maximum: 2000 });
             return {
               path: resolved.absolute,
               ...(yield* readPage({

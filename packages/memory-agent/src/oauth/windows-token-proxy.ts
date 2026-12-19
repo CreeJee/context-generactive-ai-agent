@@ -76,9 +76,10 @@ export const windowsTokenProxy = Effect.fn("OAuth.windowsTokenProxy")(
             (size, chunk) => [size + chunk.byteLength, [{ chunk, size: size + chunk.byteLength }]],
           ),
           Stream.mapEffect(({ chunk, size }) =>
-            Effect.as(
-              Effect.when(Effect.fail(ProxyOutputTooLarge.make()), Effect.succeed(size > 2048)),
-              chunk,
+            ProxyOutputTooLarge.make().pipe(
+              Effect.fail,
+              Effect.when(Effect.succeed(size > 2048)),
+              Effect.as(chunk),
             ),
           ),
           Stream.decodeText(),
@@ -118,23 +119,30 @@ function fetchOpenAiTokenViaSystemProxyBody(
     if (resolution.route !== "proxy") return { route: resolution.route, response: null };
     return yield* Effect.acquireUseRelease(
       // An agent that cannot be built for this URL leaves the request unrouted.
-      Effect.option(Effect.try(() => new ProxyAgent(resolution.url))),
+      Effect.option(
+        Effect.try({
+          try: () => new ProxyAgent(resolution.url),
+          catch: (cause) => new Cause.UnknownError(cause),
+        }),
+      ),
       // The annotation lets both branches share one result type.
       (proxy): Effect.Effect<TokenProxyResult, Cause.UnknownError> =>
         Option.match(proxy, {
           onNone: () => Effect.succeed({ route: "unavailable" as const, response: null }),
           onSome: (dispatcher) =>
             Effect.gen(function* () {
-              const response = yield* Effect.tryPromise((ownerSignal) =>
-                undiciFetch(url, {
-                  method: "POST",
-                  headers: { Accept: "application/json", "Content-Type": contentType },
-                  body,
-                  redirect: "error",
-                  signal: AbortSignal.any([ownerSignal, AbortSignal.timeout(30_000)]),
-                  dispatcher,
-                }),
-              );
+              const response = yield* Effect.tryPromise({
+                try: (ownerSignal) =>
+                  undiciFetch(url, {
+                    method: "POST",
+                    headers: { Accept: "application/json", "Content-Type": contentType },
+                    body,
+                    redirect: "error",
+                    signal: AbortSignal.any([ownerSignal, AbortSignal.timeout(30_000)]),
+                    dispatcher,
+                  }),
+                catch: (cause) => new Cause.UnknownError(cause),
+              });
               const text = yield* nativePromise(() => response.text());
               return {
                 route: "attempted" as const,

@@ -25,7 +25,10 @@ it(
             ],
             { concurrency: "unbounded" },
           ).pipe(Effect.timeout("15 seconds"));
-          expect(exitCode, stderr.join("")).toBe(0);
+          expect({ exitCode, stderr: exitCode === 0 ? "" : stderr.join("") }).toEqual({
+            exitCode: 0,
+            stderr: "",
+          });
           expect(stdout.join("").trim()).toBe("passed");
         }),
       ),

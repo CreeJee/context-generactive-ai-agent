@@ -572,7 +572,7 @@ describe("compatible language model", () => {
           Effect.map(failureOf(options(endpointOf(streamOf(events)))), ({ error }) =>
             expect(error.message).toContain(message),
           ),
-        { discard: true },
+        { discard: true, concurrency: 1 },
       );
     }),
   );

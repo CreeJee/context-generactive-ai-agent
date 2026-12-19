@@ -190,7 +190,7 @@ const make = Effect.gen(function* () {
             (attachmentId, position) => sql`
               INSERT INTO queued_message_attachments (message_id, position, attachment_id)
               VALUES (${row.id}, ${position}, ${attachmentId})`,
-            { discard: true },
+            { discard: true, concurrency: 1 },
           ),
         ),
         Effect.andThen(sql`SELECT ${columns} FROM queued_messages q WHERE q.id = ${row.id}`),
@@ -331,12 +331,13 @@ const make = Effect.gen(function* () {
 
     releaseNext: (sessionId: string, id: string) =>
       Ref.modify(reservations, (held): readonly [boolean, Reservations] =>
-        Option.match(
-          Option.filter(HashMap.get(held, sessionId), (reservation) => reservation.id === id),
-          {
+        held.pipe(
+          HashMap.get(sessionId),
+          Option.filter((reservation) => reservation.id === id),
+          Option.match({
             onNone: () => [false, held],
             onSome: (reservation) => [reservation.holdOnRelease, HashMap.remove(held, sessionId)],
-          },
+          }),
         ),
       ).pipe(
         Effect.flatMap((hold) => Effect.when(setState(id, "held"), Effect.succeed(hold))),

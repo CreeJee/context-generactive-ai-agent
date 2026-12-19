@@ -223,9 +223,13 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         yield* repaired(
           Effect.gen(function* () {
-            yield* Effect.forEach(rows, (node) => repairNode(node.id), { discard: true });
+            yield* Effect.forEach(rows, (node) => repairNode(node.id), {
+              discard: true,
+              concurrency: 1,
+            });
             yield* Effect.forEach(candidates, (topic) => retireTopic(topic.seq), {
               discard: true,
+              concurrency: 1,
             });
             yield* update(rows.at(-1)?.seq ?? current.after_seq, rows.length);
           }).pipe(sql.withTransaction),

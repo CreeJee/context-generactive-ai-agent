@@ -1,3 +1,4 @@
+import * as Num from "effect/Number";
 import { Context, Effect, Layer, Option, PubSub, Schema } from "effect";
 import { availableCores } from "../runtime/host-system.ts";
 import { KanbanConcurrency } from "./contracts.ts";
@@ -5,7 +6,7 @@ import { GlobalConfig } from "./global-config.ts";
 
 /** Half the cores, at least 1 and at most 4 (docs/kanban-orchestration.md). */
 export const defaultKanbanConcurrency = (cores: number) =>
-  Math.min(4, Math.max(1, Math.floor(cores / 2)));
+  Num.clamp(Math.floor(cores / 2), { minimum: 1, maximum: 4 });
 
 export class KanbanSettingsRefused extends Schema.TaggedError<
   KanbanSettingsRefused,

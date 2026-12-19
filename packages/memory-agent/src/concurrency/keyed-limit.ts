@@ -11,5 +11,9 @@ import { Effect, RcMap, Semaphore } from "effect";
 export const keyedSerialLimit = Effect.fnUntraced(function* () {
   const slots = yield* RcMap.make({ lookup: (_key: string) => Semaphore.make(1) });
   return <A, E, R>(key: string, work: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
-    Effect.scoped(Effect.flatMap(RcMap.get(slots, key), (slot) => slot.withPermit(work)));
+    slots.pipe(
+      RcMap.get(key),
+      Effect.flatMap((slot) => slot.withPermit(work)),
+      Effect.scoped,
+    );
 });

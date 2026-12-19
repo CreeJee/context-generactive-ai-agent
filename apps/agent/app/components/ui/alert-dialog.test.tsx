@@ -124,6 +124,7 @@ const render = Effect.fn("alert-dialog.render")(function* (ui: React.ReactElemen
 const unmountAll = Effect.fn("alert-dialog.unmountAll")(function* () {
   yield* Effect.forEach(mounts.splice(0), (root) => acting(() => root.unmount()), {
     discard: true,
+    concurrency: 1,
   });
 });
 

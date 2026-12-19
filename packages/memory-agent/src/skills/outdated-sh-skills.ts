@@ -110,6 +110,7 @@ export const removeOutdatedShSkills = Effect.fn("CodeSkills.removeOutdatedShSkil
         const judges = yield* Effect.forEach(
           Arr.dedupe(shSkills.map(({ projectId }) => projectId)),
           (projectId) => Effect.map(options.judgeFor(projectId), (judge) => ({ projectId, judge })),
+          { concurrency: 1 },
         );
         const outdated = shSkills.flatMap((skill) =>
           Option.match(
@@ -137,7 +138,7 @@ export const removeOutdatedShSkills = Effect.fn("CodeSkills.removeOutdatedShSkil
             })),
           }),
         );
-        yield* Effect.forEach(outdated, ({ remove }) => remove, { discard: true });
+        yield* Effect.forEach(outdated, ({ remove }) => remove, { discard: true, concurrency: 1 });
         yield* Effect.logInfo("argument_running_skills_removed", {
           count: outdated.length,
           skills: outdated.map(({ table, name, reason }) => `${table}:${name}:${reason}`).join(","),

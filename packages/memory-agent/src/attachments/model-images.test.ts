@@ -1,3 +1,4 @@
+import * as Num from "effect/Number";
 import { it } from "@effect/vitest";
 import { Effect, Ref } from "effect";
 import { expect } from "vite-plus/test";
@@ -35,11 +36,7 @@ it.effect("reads an image once per run and inlines it on every step", () =>
     const attachments: Pick<AttachmentsApi, "get" | "forModel" | "dataUrl"> = {
       get: () => Effect.succeed(attachment),
       forModel: () => Effect.succeed({ path: "/images/a.png", mimeType: "image/png" }),
-      dataUrl: () =>
-        Effect.as(
-          Ref.update(reads, (count) => count + 1),
-          "data:image/png;base64,QUJD",
-        ),
+      dataUrl: () => Effect.as(Ref.update(reads, Num.increment), "data:image/png;base64,QUJD"),
     };
     const hook = yield* modelImagesHook(attachments);
     const step = (history: ReadonlyArray<StoredMessage>) =>

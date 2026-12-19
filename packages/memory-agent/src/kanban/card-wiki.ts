@@ -96,13 +96,16 @@ export const forbiddenExportsAt = Effect.fn("CardWiki.forbiddenExports")(functio
   const candidates = Arr.dedupe([...changed, ...added]).filter(
     (file) => codeFile.test(file) && !testFile.test(file),
   );
-  const files = yield* Effect.forEach(candidates, (file) =>
-    Effect.gen(function* () {
-      const full = path.join(root, file);
-      if (!(yield* fs.exists(full))) return [];
-      const module = yield* codeModuleOf(file, yield* fs.readFileString(full), noResolution);
-      return [{ path: file, exports: module.exports }];
-    }),
+  const files = yield* Effect.forEach(
+    candidates,
+    (file) =>
+      Effect.gen(function* () {
+        const full = path.join(root, file);
+        if (!(yield* fs.exists(full))) return [];
+        const module = yield* codeModuleOf(file, yield* fs.readFileString(full), noResolution);
+        return [{ path: file, exports: module.exports }];
+      }),
+    { concurrency: 1 },
   );
   return checkGlossaryExports({ files: files.flat(), glossary }).forbidden;
 });

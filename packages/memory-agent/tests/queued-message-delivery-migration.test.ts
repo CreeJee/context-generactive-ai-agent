@@ -47,7 +47,7 @@ describe("the queue's delivery", () => {
       expect(() =>
         db.exec(`INSERT INTO queued_messages (id, session_id, seq, text, state, created_at,
           updated_at, delivery) VALUES ('x', 's', 4, 'x', 'waiting', 4, 4, 'next_run')`),
-      ).toThrow();
+      ).toThrow(/CHECK constraint failed.*delivery/);
     }),
   );
 });

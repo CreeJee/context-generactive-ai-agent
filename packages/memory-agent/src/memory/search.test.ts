@@ -1,3 +1,4 @@
+import * as Num from "effect/Number";
 import { describe, expect, it } from "vite-plus/test";
 import { locateMatchWindow, namesSomethingExactly, searchTerms } from "./search.ts";
 
@@ -81,7 +82,7 @@ describe("locateMatchWindow", () => {
     expect(span!.start).toBeGreaterThan(200);
     expect(text.slice(span!.start, span!.end)).toContain("tail_target_token");
     const code = text.charCodeAt(span!.start);
-    expect(code < 0xdc00 || code > 0xdfff).toBe(true);
+    expect(!Num.between(code, { minimum: 56320, maximum: 57343 })).toBe(true);
   });
 
   it("prefers a discriminating tail term when a generic query word appears in the head snippet", () => {

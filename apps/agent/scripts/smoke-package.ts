@@ -121,7 +121,7 @@ const program = Effect.gen(function* () {
   const Created = Schema.Struct({ id: Schema.String });
   const Text = Schema.Struct({ text: Schema.String });
   /** Assembled at run time so no key-shaped text sits in the repository. */
-  const smokeToken = `${"gh"}p_${"S1m2O3k4E5t6O7k8E9n0A1b2C3d4E5f6G7h8"}`;
+  const smokeToken = `ghp_S1m2O3k4E5t6O7k8E9n0A1b2C3d4E5f6G7h8`;
   const Catalog = Schema.Struct({
     skills: Schema.Array(Schema.Struct({ name: Schema.String, scope: Schema.String })),
   });
@@ -362,22 +362,25 @@ const program = Effect.gen(function* () {
             stderr: "pipe",
           }),
         );
-        const collected = yield* Effect.all([
-          child.stdout.pipe(
-            Stream.decodeText(),
-            Stream.runFold(
-              () => "",
-              (all, part) => all + part,
+        const collected = yield* Effect.all(
+          [
+            child.stdout.pipe(
+              Stream.decodeText(),
+              Stream.runFold(
+                () => "",
+                (all, part) => all + part,
+              ),
             ),
-          ),
-          child.stderr.pipe(
-            Stream.decodeText(),
-            Stream.runFold(
-              () => "",
-              (all, part) => all + part,
+            child.stderr.pipe(
+              Stream.decodeText(),
+              Stream.runFold(
+                () => "",
+                (all, part) => all + part,
+              ),
             ),
-          ),
-        ]);
+          ],
+          { concurrency: 1 },
+        );
         const code = Number(yield* child.exitCode);
         return { code, out: collected[0], err: collected[1] };
       }),

@@ -14,16 +14,16 @@ import { runTool } from "../src/tools/run-tool.ts";
  */
 const repeat = (length: number, character: string) => character.repeat(length);
 const fake = {
-  openai: ["sk", "proj", `${repeat(58, "a")}T3Blbk${"FJ"}${repeat(58, "b")}`].join("-"),
+  openai: ["sk", "proj", `${repeat(58, "a")}T3BlbkFJ${repeat(58, "b")}`].join("-"),
   anthropic: ["sk", "ant", "api03", `${repeat(93, "c")}AA`].join("-"),
-  github: `${"gh"}p_${"A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"}`,
+  github: `ghp_A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8`,
   // The rule wants what a real key has: 100+ characters of base64 starting with an ASN.1 SEQUENCE
   // (`MI…`), so placeholders like `...` or `xxx` are not reported.
   privateKey: [
-    `-----BEGIN ${"RSA"} PRIVATE KEY-----`,
+    `-----BEGIN RSA PRIVATE KEY-----`,
     `MII${repeat(61, "E")}`,
     repeat(64, "N"),
-    `-----END ${"RSA"} PRIVATE KEY-----`,
+    `-----END RSA PRIVATE KEY-----`,
   ].join("\n"),
 };
 
@@ -76,7 +76,7 @@ describe("SecretRedactor", () => {
           cases,
           ([input, expected]) =>
             Effect.map(redact(input), (redacted) => expect(redacted.text).toBe(expected)),
-          { discard: true },
+          { discard: true, concurrency: 1 },
         );
       }),
   );
@@ -99,7 +99,7 @@ describe("SecretRedactor", () => {
         untouched,
         (text) =>
           Effect.map(redact(text), (redacted) => expect(redacted).toEqual({ text, hidden: 0 })),
-        { discard: true },
+        { discard: true, concurrency: 1 },
       );
     }),
   );
@@ -166,7 +166,7 @@ describe("SecretRedactor", () => {
         }),
       ]);
       const call = (fail: boolean) =>
-        Effect.flatMap(shell!.prepare({ fail }), (run) => run({ toolCallId: "call-1" }));
+        Effect.flatMap(shell.prepare({ fail }), (run) => run({ toolCallId: "call-1" }));
       expect(yield* call(false)).toEqual({ stdout: "GITHUB_TOKEN=[redacted:github]" });
       expect(yield* Effect.flip(call(true))).toMatchObject({
         code: "tool_failed",
@@ -214,7 +214,7 @@ describe("SecretRedactor", () => {
       yield* Effect.forEach(
         Array.from({ length: 20 }, (_, i) => `line ${i} GITHUB_TOKEN=${fake.github}`),
         redact,
-        { discard: true },
+        { discard: true, concurrency: 1 },
       );
       yield* Effect.sleep(10);
       expect(performance.getEntriesByType("mark").length).toBe(before);

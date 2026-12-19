@@ -216,7 +216,7 @@ const make = Effect.gen(function* () {
         ).pipe(
           Effect.map((results) => ({
             repository: repository.repository,
-            items: EffectArray.getSomes(results).sort((a, b) => b.count - a.count),
+            items: EffectArray.getSomes(results).toSorted((a, b) => b.count - a.count),
           })),
           Effect.tap(() =>
             advance((current) => ({
@@ -328,7 +328,7 @@ const make = Effect.gen(function* () {
   /** Interrupts a running scan; its partial results are not recorded. */
   const stop = FiberHandle.clear(running).pipe(Effect.andThen(Ref.get(state)));
 
-  const status = Effect.all({ state: Ref.get(state), scan: latest });
+  const status = Effect.all({ state: Ref.get(state), scan: latest }, { concurrency: 1 });
 
   return { discover, latest, scan, start, stop, status };
 });

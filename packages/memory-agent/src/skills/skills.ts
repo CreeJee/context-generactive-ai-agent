@@ -196,16 +196,17 @@ const make = (options: SkillsOptions) =>
         if (Number(found.value.size) > maxSkillBytes) return problem("too_large");
         const key = `${scope}:${file}`;
         const stamp = stampOf(found.value);
-        return yield* Option.match(
-          Option.filter(MutableHashMap.get(known, key), (entry) => entry.stamp === stamp),
-          {
+        return yield* known.pipe(
+          MutableHashMap.get(key),
+          Option.filter((entry) => entry.stamp === stamp),
+          Option.match({
             onSome: (entry) => Effect.succeed(entry.read),
             // A read that failed is not kept: the next catalog tries the file again.
             onNone: () =>
               Effect.tap(content, (read) =>
                 Effect.sync(() => MutableHashMap.set(known, key, { stamp, read })),
               ),
-          },
+          }),
         );
       }).pipe(
         // A skill that cannot be read is listed as a problem, not dropped silently.
@@ -269,7 +270,7 @@ const make = (options: SkillsOptions) =>
           Effect.map(fs.readDirectory(skill.directory), (files) =>
             files
               .filter((file) => file !== "SKILL.md" && !file.startsWith("."))
-              .sort()
+              .toSorted()
               .slice(0, 100),
           ),
         ),

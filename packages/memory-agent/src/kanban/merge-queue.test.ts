@@ -1,3 +1,4 @@
+import * as Num from "effect/Number";
 import {
   Array as Arr,
   Context,
@@ -115,19 +116,22 @@ const approveOverlay = (projectId: string, goalInstanceId: string) =>
 const overlayStatus = (projectId: string, goalInstanceId: string) =>
   Effect.scoped(
     Effect.flatMap(ownWiki, (wiki) =>
-      Effect.all({
-        active: Effect.map(wiki.activeOverlay(projectId, goalInstanceId), Option.isSome),
-        baseRevision: Effect.map(wiki.readView(projectId, null), (view) => view.baseRevision),
-      }),
+      Effect.all(
+        {
+          active: Effect.map(wiki.activeOverlay(projectId, goalInstanceId), Option.isSome),
+          baseRevision: Effect.map(wiki.readView(projectId, null), (view) => view.baseRevision),
+        },
+        { concurrency: 1 },
+      ),
     ),
   );
 
 /** The kanban owner leaves the question store out; the tests write it. */
 const withQuestions = <A, E, R>(program: Effect.Effect<A, E, R>) =>
-  Effect.scoped(
-    Effect.flatMap(Layer.build(GoalQuestions.layer), (context) =>
-      Effect.provideContext(program, context),
-    ),
+  GoalQuestions.layer.pipe(
+    Layer.build,
+    Effect.flatMap((context) => Effect.provideContext(program, context)),
+    Effect.scoped,
   );
 
 const preReleaseOf = (sessionId: string, goalInstanceId: string) =>
@@ -590,7 +594,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             const reviews = yield* eventually(preReleaseOf(board.sessionId, goal), (found) =>
               found.some((request) => Predicate.isTagged(request.state, "Pending")),
             );
-            expect(reviews.map((request) => request.state._tag).sort()).toEqual([
+            expect(reviews.map((request) => request.state._tag).toSorted()).toEqual([
               "Closed",
               "Pending",
             ]);
@@ -616,11 +620,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
         const calls = yield* Ref.make(0);
         const run = yield* openKanbanOwner(fixture, yield* Effect.scope, {
           agent: (agent) => Effect.as(write(agent, "a1.txt", "a1\n"), finished),
-          verifyGoal: () =>
-            Effect.as(
-              Ref.update(calls, (n) => n + 1),
-              passed,
-            ),
+          verifyGoal: () => Effect.as(Ref.update(calls, Num.increment), passed),
         });
         const before = yield* git(fixture.project, "rev-parse", "main");
         yield* run(
@@ -1021,7 +1021,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
           agent: (agent) => Effect.as(write(agent, "a1.txt", "a1\n"), finished),
           verifyGoal: () =>
             Effect.andThen(
-              Ref.update(calls, (n) => n + 1),
+              Ref.update(calls, Num.increment),
               Ref.modify(verdicts, ([next, ...rest]) => [next ?? passed, rest]),
             ),
         });
@@ -1038,7 +1038,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             const rejections = schedules.specRejections(goal);
             const settled = (count: number) =>
               eventually(
-                Effect.all([Ref.get(calls), mergeOf(goal)]),
+                Effect.all([Ref.get(calls), mergeOf(goal)], { concurrency: 1 }),
                 ([seen, state]) => seen >= count && state !== null && !mergeIs("Verifying")(state),
               );
             /** Checks the Goal branch again with `verdict`, as a new Goal branch commit would. */
@@ -1154,7 +1154,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             yield* approveOverlay(board.projectId, goal);
             const checked = (count: number) =>
               eventually(
-                Effect.all([Ref.get(heads), mergeOf(goal)]),
+                Effect.all([Ref.get(heads), mergeOf(goal)], { concurrency: 1 }),
                 ([seen, state]) =>
                   seen.length >= count && state !== null && !mergeIs("Verifying")(state),
               );
@@ -1213,11 +1213,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
               yield* write(agent, "a1.txt", "a1\n");
               return finished;
             }),
-          verifyGoal: () =>
-            Effect.as(
-              Ref.update(calls, (n) => n + 1),
-              passed,
-            ),
+          verifyGoal: () => Effect.as(Ref.update(calls, Num.increment), passed),
         });
         const before = yield* git(fixture.project, "rev-parse", "main");
         yield* run(
@@ -1268,7 +1264,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
           agent: (agent) => Effect.as(write(agent, "a1.txt", "a1\n"), finished),
           verifyGoal: () =>
             Effect.gen(function* () {
-              if ((yield* Ref.getAndUpdate(calls, (n) => n + 1)) === 0) {
+              if ((yield* Ref.getAndUpdate(calls, Num.increment)) === 0) {
                 yield* Deferred.succeed(entered, undefined);
                 yield* Deferred.await(release);
               }

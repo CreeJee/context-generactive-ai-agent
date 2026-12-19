@@ -67,20 +67,23 @@ export const importStatus = Effect.fnUntraced(function* (options: {
       WHERE v.node_seq IS NULL AND ${sql.literal(meaningfulNodeFilter)}
         AND ${sql.literal(embeddedKindFilter)}`,
   });
-  const sources = yield* Effect.forEach(importSources, (source) =>
-    Effect.gen(function* () {
-      const root = source.root(home);
-      const found = yield* source.transcripts(root);
-      const counted = yield* totals(source.name);
-      return {
-        name: source.name,
-        root,
-        transcripts: found.length,
-        migrated: counted?.migrated ?? 0,
-        nodes: counted?.nodes ?? 0,
-        failed: counted?.failed ?? 0,
-      };
-    }),
+  const sources = yield* Effect.forEach(
+    importSources,
+    (source) =>
+      Effect.gen(function* () {
+        const root = source.root(home);
+        const found = yield* source.transcripts(root);
+        const counted = yield* totals(source.name);
+        return {
+          name: source.name,
+          root,
+          transcripts: found.length,
+          migrated: counted?.migrated ?? 0,
+          nodes: counted?.nodes ?? 0,
+          failed: counted?.failed ?? 0,
+        };
+      }),
+    { concurrency: 1 },
   ).pipe(Effect.provideService(FileSystem.FileSystem, fs));
   const mode = yield* storageEmbeddingMode(options.storage);
   const backlog = yield* pending(embedderIdentity(mode));

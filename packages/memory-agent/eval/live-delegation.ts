@@ -269,19 +269,21 @@ const arm = Effect.fn("eval.arm")(function* (variant: "baseline-guidance" | "opt
   };
 }, Effect.scoped);
 await runNativeEffect(
-  Effect.flatMap(Effect.all([arm("baseline-guidance"), arm("optimized-guidance")]), (results) =>
-    // Native stdout/stderr or SDK logging boundary preserves the existing output format.
-    Console.log(
-      stringifyJson(
-        {
-          results,
-          totalCalls: MutableRef.get(totalCalls),
-          estimatedInputTokens: MutableRef.get(estimatedInputTokens),
-          note: "A serial two-arm pilot, not statistically significant. The preflight estimate is not billed usage.",
-        },
-        null,
-        2,
+  Effect.flatMap(
+    Effect.all([arm("baseline-guidance"), arm("optimized-guidance")], { concurrency: 1 }),
+    (results) =>
+      // Native stdout/stderr or SDK logging boundary preserves the existing output format.
+      Console.log(
+        stringifyJson(
+          {
+            results,
+            totalCalls: MutableRef.get(totalCalls),
+            estimatedInputTokens: MutableRef.get(estimatedInputTokens),
+            note: "A serial two-arm pilot, not statistically significant. The preflight estimate is not billed usage.",
+          },
+          null,
+          2,
+        ),
       ),
-    ),
   ),
 );

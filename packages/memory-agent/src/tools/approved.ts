@@ -1,3 +1,4 @@
+import * as Num from "effect/Number";
 import {
   Array as Arr,
   Context,
@@ -279,10 +280,10 @@ const make = Effect.gen(function* () {
             ),
           ),
         };
-        const seconds = Math.min(
-          Math.max(1, timeoutSeconds ?? defaultTimeoutSeconds),
-          maxTimeoutSeconds,
-        );
+        const seconds = Num.clamp(timeoutSeconds ?? defaultTimeoutSeconds, {
+          minimum: 1,
+          maximum: maxTimeoutSeconds,
+        });
         const execute = runCommand({
           command,
           cwd: directory.absolute,
@@ -300,15 +301,16 @@ const make = Effect.gen(function* () {
               "shell",
               label,
               execute.pipe(
-                Effect.mapError((cause) => BackgroundOperationFailed.make({ cause })),
-                Effect.map((result) =>
-                  JSON.stringify({
-                    workdir: directory.relative,
-                    ...mapped,
-                    ...result,
-                    command: label,
-                  }),
-                ),
+                Effect.mapBoth({
+                  onFailure: (cause) => BackgroundOperationFailed.make({ cause }),
+                  onSuccess: (result) =>
+                    JSON.stringify({
+                      workdir: directory.relative,
+                      ...mapped,
+                      ...result,
+                      command: label,
+                    }),
+                }),
               ),
             );
             const saved = yield* background.waitResult(

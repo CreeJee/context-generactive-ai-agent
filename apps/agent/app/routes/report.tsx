@@ -4,6 +4,8 @@ import { Data, DateTime, Effect, Fiber } from "effect";
 import { isTruthy } from "../truthy.ts";
 import type { ReportBundle } from "memory-agent/definitions";
 import { useEffect, useRef, useState } from "react";
+import { useSearchParams } from "react-router";
+import { useIsClient } from "react-simplikit";
 import {
   ReportDraft,
   reportText,
@@ -42,127 +44,163 @@ const draftEvidence = EvidenceState.$match({
   collected: ({ bundle }) => DraftEvidence.collected({ bundle }),
 });
 
-const reportSource = () => {
-  const params = new URLSearchParams(window.location.search);
-  const project = params.get("project");
-  const session = params.get("session");
-  return isTruthy(project) && isTruthy(session) ? { project, session } : null;
-};
+const formatCreatedAt = () =>
+  new Intl.DateTimeFormat("ko-KR", {
+    year: "numeric",
+    month: "numeric",
+    day: "numeric",
+    hour: "numeric",
+    minute: "numeric",
+    second: "numeric",
+  }).format(DateTime.toEpochMillis(DateTime.nowUnsafe()));
 
 export function meta() {
   return [{ title: t`문제 제보 · Context Agent` }];
 }
 
 export default function ReportPage() {
+  const [searchParams] = useSearchParams();
+  const projectParam = searchParams.get("project");
+  const sessionParam = searchParams.get("session");
+  const query = isTruthy(projectParam) ? new URLSearchParams({ project: projectParam }) : null;
+  if (query !== null && isTruthy(sessionParam)) query.set("session", sessionParam);
+  const backLink = query === null ? "/" : `/?${query}`;
+
+  return (
+    <ReportForm
+      key={`${projectParam ?? ""}\0${sessionParam ?? ""}`}
+      projectParam={projectParam}
+      sessionParam={sessionParam}
+      backLink={backLink}
+    />
+  );
+}
+
+function ReportForm({
+  projectParam,
+  sessionParam,
+  backLink,
+}: {
+  projectParam: string | null;
+  sessionParam: string | null;
+  backLink: string;
+}) {
   const { t } = useLingui();
+  const source =
+    isTruthy(projectParam) && isTruthy(sessionParam)
+      ? { project: projectParam, session: sessionParam }
+      : null;
   const [fields, setFields] = useState<ReportFields>({ symptom: "", expected: "", actual: "" });
   const [editedText, setEditedText] = useState<string | null>(null);
-  const [createdAt, setCreatedAt] = useState(
-    t({
-      message: "작성 중",
-      comment: "Shown as the report's creation time until the clock is read",
-    }),
-  );
-  useEffect(
-    () =>
-      setCreatedAt(
-        new Intl.DateTimeFormat("ko-KR", {
-          year: "numeric",
-          month: "numeric",
-          day: "numeric",
-          hour: "numeric",
-          minute: "numeric",
-          second: "numeric",
-        }).format(DateTime.toEpochMillis(DateTime.nowUnsafe())),
-      ),
-    [],
-  );
+  const isClient = useIsClient();
+  const [openedAt] = useState(() => (typeof window === "undefined" ? null : formatCreatedAt()));
+  const createdAt =
+    isClient && openedAt !== null
+      ? openedAt
+      : t({
+          message: "작성 중",
+          comment: "Shown as the report's creation time until the clock is read",
+        });
   const [evidence, setEvidence] = useState<EvidenceState>(EvidenceState.none());
-  const [evidenceRetry, setEvidenceRetry] = useState(0);
-  const [status, setStatus] = useState(t`세션 없이 열면 증상 설명만으로 제보합니다.`);
   const [copyStatus, setCopyStatus] = useState<string | null>(null);
   const [analysisSession, setAnalysisSession] = useState<{
     projectId: string;
     reportSessionId: string;
   } | null>(null);
   const [diagnosis, setDiagnosis] = useState<DiagnosisState>(DiagnosisState.idle());
-  const [sessionRetry, setSessionRetry] = useState(0);
   const [sessionFailed, setSessionFailed] = useState(false);
-  const [backLink, setBackLink] = useState("/");
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const project = params.get("project");
-    const session = params.get("session");
-    if (!isTruthy(project)) return;
-    const query = new URLSearchParams({ project });
-    if (isTruthy(session)) query.set("session", session);
-    setBackLink(`/?${query}`);
-  }, []);
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const projectId = params.get("project");
-    const sourceSessionId = params.get("session");
-    if (!isTruthy(projectId) || !isTruthy(sourceSessionId)) return;
+  const tasks = useRef<{
+    session: Fiber.Fiber<void> | null;
+    evidence: Fiber.Fiber<void> | null;
+    diagnosis: Fiber.Fiber<void> | null;
+  }>({ session: null, evidence: null, diagnosis: null });
+
+  const runSession = (target: { project: string; session: string }) => {
+    if (tasks.current.session !== null) Effect.runFork(Fiber.interrupt(tasks.current.session));
     setSessionFailed(false);
-    const task = Effect.runFork(
-      openReportSession({ projectId, sourceSessionId }).pipe(
+    tasks.current.session = Effect.runFork(
+      openReportSession({ projectId: target.project, sourceSessionId: target.session }).pipe(
         Effect.match({
-          onSuccess: ({ reportSessionId }) => setAnalysisSession({ projectId, reportSessionId }),
+          onSuccess: ({ reportSessionId }) =>
+            setAnalysisSession({ projectId: target.project, reportSessionId }),
           onFailure: () => setSessionFailed(true),
         }),
       ),
     );
+  };
+
+  const runEvidence = (target: { project: string; session: string }) => {
+    if (tasks.current.evidence !== null) Effect.runFork(Fiber.interrupt(tasks.current.evidence));
+    setEvidence(EvidenceState.loading());
+    tasks.current.evidence = Effect.runFork(
+      readReportEvidence(target).pipe(
+        Effect.match({
+          onSuccess: (collected) => setEvidence(EvidenceState.collected({ bundle: collected })),
+          onFailure: () => setEvidence(EvidenceState.failed()),
+        }),
+      ),
+    );
+  };
+
+  // The whole bundle is collected on open; the user reviews it instead of picking items.
+  useEffect(() => {
+    const active = tasks.current;
+    if (isTruthy(projectParam) && isTruthy(sessionParam)) {
+      if (active.session !== null) Effect.runFork(Fiber.interrupt(active.session));
+      active.session = Effect.runFork(
+        openReportSession({ projectId: projectParam, sourceSessionId: sessionParam }).pipe(
+          Effect.match({
+            onSuccess: ({ reportSessionId }) =>
+              setAnalysisSession({ projectId: projectParam, reportSessionId }),
+            onFailure: () => setSessionFailed(true),
+          }),
+        ),
+      );
+      if (active.evidence !== null) Effect.runFork(Fiber.interrupt(active.evidence));
+      active.evidence = Effect.runFork(
+        readReportEvidence({ project: projectParam, session: sessionParam }).pipe(
+          Effect.match({
+            onSuccess: (collected) => setEvidence(EvidenceState.collected({ bundle: collected })),
+            onFailure: () => setEvidence(EvidenceState.failed()),
+          }),
+        ),
+      );
+    }
     return () => {
-      Effect.runFork(Fiber.interrupt(task));
+      if (active.session !== null) Effect.runFork(Fiber.interrupt(active.session));
+      if (active.evidence !== null) Effect.runFork(Fiber.interrupt(active.evidence));
+      if (active.diagnosis !== null) Effect.runFork(Fiber.interrupt(active.diagnosis));
+      active.session = null;
+      active.evidence = null;
+      active.diagnosis = null;
     };
-  }, [sessionRetry]);
-  const bundle = EvidenceState.$is("collected")(evidence) ? evidence.bundle : null;
+  }, [projectParam, sessionParam]);
+
+  const displayedEvidence =
+    EvidenceState.$is("none")(evidence) && source !== null ? EvidenceState.loading() : evidence;
+  const status = EvidenceState.$match(displayedEvidence, {
+    none: () => t`세션 없이 열면 증상 설명만으로 제보합니다.`,
+    loading: () => t`세션의 증거 묶음을 모으는 중입니다. 증상은 계속 작성할 수 있습니다.`,
+    collected: () => t`증거 묶음을 모았습니다. 아래에서 보낼 내용을 확인해 주십시오.`,
+    failed: () => t`증거 묶음을 모으지 못했습니다. 증상만으로도 제보할 수 있습니다.`,
+  });
+  const bundle = EvidenceState.$is("collected")(displayedEvidence)
+    ? displayedEvidence.bundle
+    : null;
   const generatedText = reportText({
     fields,
     createdAt,
-    evidence: draftEvidence(evidence),
+    evidence: draftEvidence(displayedEvidence),
     diagnosis: diagnosisText(diagnosis),
   });
   const text = editedText ?? generatedText;
 
-  // The whole bundle is collected on open; the user reviews it instead of picking items.
-  useEffect(() => {
-    const source = reportSource();
-    if (source === null) return;
-    setEvidence(EvidenceState.loading());
-    setStatus(t`세션의 증거 묶음을 모으는 중입니다. 증상은 계속 작성할 수 있습니다.`);
-    const task = Effect.runFork(
-      readReportEvidence(source).pipe(
-        Effect.match({
-          onSuccess: (collected) => {
-            setEvidence(EvidenceState.collected({ bundle: collected }));
-            setStatus(t`증거 묶음을 모았습니다. 아래에서 보낼 내용을 확인해 주십시오.`);
-          },
-          onFailure: () => {
-            setEvidence(EvidenceState.failed());
-            setStatus(t`증거 묶음을 모으지 못했습니다. 증상만으로도 제보할 수 있습니다.`);
-          },
-        }),
-      ),
-    );
-    return () => {
-      Effect.runFork(Fiber.interrupt(task));
-    };
-  }, [evidenceRetry]);
-
-  const diagnosisTask = useRef<Fiber.Fiber<void> | null>(null);
-  useEffect(
-    () => () => {
-      if (diagnosisTask.current !== null) Effect.runFork(Fiber.interrupt(diagnosisTask.current));
-    },
-    [],
-  );
   const runDiagnosis = () => {
-    if (diagnosisTask.current !== null) Effect.runFork(Fiber.interrupt(diagnosisTask.current));
+    if (tasks.current.diagnosis !== null) Effect.runFork(Fiber.interrupt(tasks.current.diagnosis));
     setDiagnosis(DiagnosisState.running());
-    diagnosisTask.current = Effect.runFork(
+    tasks.current.diagnosis = Effect.runFork(
       requestDiagnosis({
-        sourceSessionId: new URLSearchParams(window.location.search).get("session"),
+        sourceSessionId: sessionParam,
         symptom: fields.symptom.slice(0, 4_000),
         expected: fields.expected.slice(0, 2_000),
         actual: fields.actual.slice(0, 2_000),
@@ -178,7 +216,7 @@ export default function ReportPage() {
     );
   };
   // Built only when used: the bundle can be hundreds of kilobytes.
-  const shared = () => shareableText(text, draftEvidence(evidence));
+  const shared = () => shareableText(text, draftEvidence(displayedEvidence));
   const copy = () =>
     copyReportText(shared(), (value) => navigator.clipboard.writeText(value)).then((copied) => {
       setCopyStatus(
@@ -186,6 +224,7 @@ export default function ReportPage() {
           ? t`제보문과 증거 묶음을 복사했습니다. 개발자의 Discord 채널에 직접 붙여넣어 주십시오.`
           : t`클립보드를 사용할 수 없습니다. 위 제보 문안에서 텍스트를 직접 선택해 복사해 주십시오.`,
       );
+      return undefined;
     });
 
   const download = () => {
@@ -236,7 +275,9 @@ export default function ReportPage() {
           <button
             type="button"
             className="text-primary underline"
-            onClick={() => setSessionRetry((attempt) => attempt + 1)}
+            onClick={() => {
+              if (source !== null) runSession(source);
+            }}
           >
             <Trans>분석 세션 다시 열기</Trans>
           </button>
@@ -282,11 +323,13 @@ export default function ReportPage() {
         <p role="status" className="text-sm text-muted-foreground">
           {status}
         </p>
-        {EvidenceState.$is("failed")(evidence) && (
+        {EvidenceState.$is("failed")(displayedEvidence) && (
           <button
             type="button"
             className="text-sm text-primary underline"
-            onClick={() => setEvidenceRetry((attempt) => attempt + 1)}
+            onClick={() => {
+              if (source !== null) runEvidence(source);
+            }}
           >
             <Trans>증거 묶음 다시 모으기</Trans>
           </button>

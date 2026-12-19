@@ -78,7 +78,9 @@ const seed = Effect.gen(function* () {
   yield* wiki.putDomainPage("project", "seed", { slug: "old", title: "옛것", summary: "요약" });
   yield* wiki.putDomainRule("project", "seed", rule("r1", "하나"));
   yield* wiki.putDomainRule("project", "seed", rule("r2", "둘"));
-  yield* Effect.forEach(["a1", "a2", "a3"], (id) => wiki.putAdr("project", "seed", adr(id)));
+  yield* Effect.forEach(["a1", "a2", "a3"], (id) => wiki.putAdr("project", "seed", adr(id)), {
+    concurrency: 1,
+  });
   yield* wiki.putGlossaryEntry("project", "seed", term("주문", "Order"));
   yield* wiki.putGlossaryEntry("project", "seed", term("배송", "Shipping"));
   yield* wiki.promoteOverlay("seed");

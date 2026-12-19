@@ -124,7 +124,7 @@ const shown = (message: JsonValue | undefined): JsonValue | undefined =>
 /** Where a migrated screen message differs from the original: its JSON paths, indexes left out. */
 const screenDifference = (before: JsonValue | undefined, after: JsonValue | undefined) =>
   Arr.dedupe(differingPaths(before, after, "$").map((path) => path.replace(/\.\d+/g, "[]")))
-    .sort()
+    .toSorted()
     .join(" ");
 
 /** Whether a saved handoff still finds its boundary in `messages`, as replay looks for it. */
@@ -186,15 +186,16 @@ const makeReport = () => {
     });
   const print = Effect.gen(function* () {
     const sorted = <V>(map: MutableHashMap.MutableHashMap<string, V>) =>
-      [...map].sort(([left], [right]) => left.localeCompare(right));
+      [...map].toSorted(([left], [right]) => left.localeCompare(right));
     yield* Effect.forEach(sorted(counts), ([name, total]) => Console.log(`${name}: ${total}`), {
       discard: true,
+      concurrency: 1,
     });
     yield* Effect.forEach(
       sorted(failures),
       ([name, where]) =>
         Console.log([`\n${name}:`, ...where.map((line) => `  ${line}`)].join("\n")),
-      { discard: true },
+      { discard: true, concurrency: 1 },
     );
   });
   return { count, fail, decoded, print };
@@ -332,7 +333,7 @@ const check = Effect.fn("chat-store-check")(function* (sql: SqlClient.SqlClient)
         after,
         (message, index) =>
           report.decoded("message decode", `${id}#${index}`, decodeMessage(message, exact)),
-        { discard: true },
+        { discard: true, concurrency: 1 },
       );
       checkReplay("thread", id, after);
       const groups = yield* groupPairs(id);
@@ -345,7 +346,7 @@ const check = Effect.fn("chat-store-check")(function* (sql: SqlClient.SqlClient)
           else compareMessages("group message", where, parseArray(group.before), migrated);
           return report.decoded("group decode", where, decodeGroup(migrated, exact));
         },
-        { discard: true },
+        { discard: true, concurrency: 1 },
       );
       // The screen history, group after group, is the longest history the thread had.
       if (groups.length > 0 && groups.every((group) => group.before !== null)) {
@@ -361,7 +362,7 @@ const check = Effect.fn("chat-store-check")(function* (sql: SqlClient.SqlClient)
         );
       }
     }),
-    { discard: true },
+    { discard: true, concurrency: 1 },
   );
 
   const readiness = yield* sql<{ readonly changed: number; readonly ready: number }>`
@@ -409,7 +410,7 @@ const check = Effect.fn("chat-store-check")(function* (sql: SqlClient.SqlClient)
         report.fail("usage input below its cache parts", run.run_id);
       return report.decoded("usage decode", run.run_id, decodeUsage(after, exact));
     },
-    { discard: true },
+    { discard: true, concurrency: 1 },
   );
 
   const interrupts = yield* SqlSchema.findAll({
@@ -434,7 +435,7 @@ const check = Effect.fn("chat-store-check")(function* (sql: SqlClient.SqlClient)
               decodeResponse(parseJson(row.response), exact),
             ),
       ),
-    { discard: true },
+    { discard: true, concurrency: 1 },
   );
 
   const handoffs = yield* SqlSchema.findAll({
@@ -467,7 +468,7 @@ const check = Effect.fn("chat-store-check")(function* (sql: SqlClient.SqlClient)
           `handoff ${kind} ${was ? "anchored" : "unanchored"} -> ${is ? "anchored" : "unanchored"}`,
         );
     }),
-    { discard: true },
+    { discard: true, concurrency: 1 },
   );
 
   yield* report.print;
@@ -506,7 +507,7 @@ const main = Command.make(
     yield* Effect.forEach(
       [original, migrated].flatMap((file) => [file, `${file}-wal`, `${file}-shm`]),
       (file) => fs.remove(file, { force: true }),
-      { discard: true },
+      { discard: true, concurrency: 1 },
     );
     yield* copy(source, original);
     yield* copy(original, migrated);

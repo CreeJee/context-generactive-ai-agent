@@ -108,7 +108,7 @@ describe("Work Trace migration", () => {
                      'accepted', 'duplicate', 'start:call-1', 2)`,
             )
             .run(),
-        ).toThrow();
+        ).toThrow(/UNIQUE constraint failed: agent_invocations\.idempotency_key/);
 
         db.sqlite
           .prepare(
@@ -129,7 +129,7 @@ describe("Work Trace migration", () => {
                      'subagent-agent-1', 'queued', 'attempt-1', 2, 2)`,
             )
             .run(),
-        ).toThrow();
+        ).toThrow(/UNIQUE constraint failed: agent_run_attempts\.task_id/);
 
         db.sqlite
           .prepare("UPDATE agent_run_attempts SET status = 'interrupted' WHERE id = 'attempt-1'")
@@ -164,7 +164,7 @@ describe("Work Trace migration", () => {
                      'attempt_started', 'public', 'clear', 'bad', 2)`,
             )
             .run(),
-        ).toThrow();
+        ).toThrow(/FOREIGN KEY constraint failed/);
 
         db.sqlite
           .prepare(
@@ -202,7 +202,7 @@ describe("Work Trace migration", () => {
                      '{"kind":"generated","reference":"r"}', 'verified', 3, 3)`,
             )
             .run(),
-        ).toThrow();
+        ).toThrow(/FOREIGN KEY constraint failed/);
       }),
     ),
   );
@@ -423,7 +423,9 @@ describe("Work Trace migration", () => {
           { seq: 1, id: "event-1" },
           { seq: 2, id: "event-2" },
         ]);
-        expect(() => insert.run("event-duplicate", 2, "duplicate", 3)).toThrow();
+        expect(() => insert.run("event-duplicate", 2, "duplicate", 3)).toThrow(
+          /UNIQUE constraint failed: run_events\.attempt_id, run_events\.attempt_sequence/,
+        );
       }),
     ),
   );

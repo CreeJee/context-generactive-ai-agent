@@ -51,11 +51,14 @@ const setup = (files: Record<string, string>, result: SpecCommandResult) =>
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const root = yield* fs.makeTempDirectoryScoped();
-    yield* Effect.forEach(Object.entries(files), ([file, text]) =>
-      Effect.andThen(
-        fs.makeDirectory(path.dirname(path.join(root, file)), { recursive: true }),
-        () => fs.writeFileString(path.join(root, file), text),
-      ),
+    yield* Effect.forEach(
+      Object.entries(files),
+      ([file, text]) =>
+        Effect.andThen(
+          fs.makeDirectory(path.dirname(path.join(root, file)), { recursive: true }),
+          () => fs.writeFileString(path.join(root, file), text),
+        ),
+      { concurrency: 1 },
     );
     const calls = yield* Ref.make<ReadonlyArray<SpecCommandRequest>>([]);
     const services = yield* Layer.build(

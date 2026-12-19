@@ -238,7 +238,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
               ),
             { concurrency: "unbounded" },
           );
-          expect(results.map(({ integration }) => integration).sort()).toEqual([
+          expect(results.map(({ integration }) => integration).toSorted()).toEqual([
             "GoalAdvanced",
             "Integrated",
           ]);
@@ -267,7 +267,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             history
               .split("\n")
               .filter((line) => line.length > 0)
-              .sort(),
+              .toSorted(),
           ).toEqual(["Card a|g2/a", "Card b|g2/b"]);
           expect(yield* git(project, "show", "ctx/goal/g2:a.txt")).toBe("from a");
           expect(yield* git(project, "show", "ctx/goal/g2:b.txt")).toBe("from b");
@@ -386,15 +386,17 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
               Effect.catchTag("PathRejected", (rejection) => Effect.succeed(rejection.reason)),
             );
           expect(
-            yield* Effect.all([
-              outside(path.join(other.toolRoot, "a.txt"), "file"),
-              outside(path.join(project, "a.txt"), "file"),
-              // A parent would list sibling worktrees.
-              outside(path.join(home, "worktrees", "g3"), "directory"),
-              outside(path.join(storage, "config.json"), "new-or-file"),
-              outside(path.join(own.toolRoot, "a.txt"), "file"),
-              outside(notes, "directory"),
-            ]),
+            yield* Effect.all(
+              [
+                outside(path.join(other.toolRoot, "a.txt"), "file"),
+                outside(path.join(project, "a.txt"), "file"),
+                outside(path.join(home, "worktrees", "g3"), "directory"),
+                outside(path.join(storage, "config.json"), "new-or-file"),
+                outside(path.join(own.toolRoot, "a.txt"), "file"),
+                outside(notes, "directory"),
+              ],
+              { concurrency: 1 },
+            ),
           ).toEqual([
             "outside_tool_root",
             "outside_tool_root",
@@ -484,23 +486,32 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             Effect.flatMap(
               worktrees.lease({ projectRoot: project, goalInstanceId: "g1", cardId: "c1" }),
               (worktree) =>
-                Effect.all([
-                  Effect.forEach(
-                    [
-                      "build/nested/out.js",
-                      "addon.node",
-                      ".env",
-                      "build/.env",
-                      "scratch.txt",
-                      "notes.txt",
-                    ],
-                    (file) => fs.exists(path.join(worktree.toolRoot, file)),
-                  ),
-                  Effect.all([
-                    fs.readFileString(path.join(worktree.toolRoot, "build", "nested", "out.js")),
-                    fs.stat(path.join(worktree.toolRoot, "build", "nested", "out.js")),
-                  ]),
-                ]),
+                Effect.all(
+                  [
+                    Effect.forEach(
+                      [
+                        "build/nested/out.js",
+                        "addon.node",
+                        ".env",
+                        "build/.env",
+                        "scratch.txt",
+                        "notes.txt",
+                      ],
+                      (file) => fs.exists(path.join(worktree.toolRoot, file)),
+                      { concurrency: 1 },
+                    ),
+                    Effect.all(
+                      [
+                        fs.readFileString(
+                          path.join(worktree.toolRoot, "build", "nested", "out.js"),
+                        ),
+                        fs.stat(path.join(worktree.toolRoot, "build", "nested", "out.js")),
+                      ],
+                      { concurrency: 1 },
+                    ),
+                  ],
+                  { concurrency: 1 },
+                ),
             ),
           );
           expect(present).toEqual([true, true, false, false, false, false]);
@@ -534,8 +545,10 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
         );
         const folder = yield* Deferred.await(held);
         // Without the hold, the second check would remove the first one's folder to make its own.
-        const second = yield* Effect.forkChild(
-          Effect.scoped(Effect.map(worktrees.goalCheckout(goal, head), (c) => c.toolRoot)),
+        const second = yield* worktrees.goalCheckout(goal, head).pipe(
+          Effect.map((c) => c.toolRoot),
+          Effect.scoped,
+          Effect.forkChild,
         );
         yield* Effect.sleep("500 millis");
         expect(yield* fs.exists(folder)).toBe(true);
@@ -626,15 +639,16 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
               Effect.catchTag("PathRejected", (rejection) => Effect.succeed(rejection.reason)),
             );
           expect(
-            yield* Effect.all([
-              // The main checkout, though the Goal did not start there.
-              outside(path.join(project, "a.txt")),
-              outside(path.join(project, "new.txt")),
-              // Another thread's worktree.
-              outside(path.join(elsewhere, "a.txt")),
-              outside(path.join(other.toolRoot, "a.txt")),
-              outside(path.join(notes, "note.txt")),
-            ]),
+            yield* Effect.all(
+              [
+                outside(path.join(project, "a.txt")),
+                outside(path.join(project, "new.txt")),
+                outside(path.join(elsewhere, "a.txt")),
+                outside(path.join(other.toolRoot, "a.txt")),
+                outside(path.join(notes, "note.txt")),
+              ],
+              { concurrency: 1 },
+            ),
           ).toEqual([
             "outside_tool_root",
             "outside_tool_root",

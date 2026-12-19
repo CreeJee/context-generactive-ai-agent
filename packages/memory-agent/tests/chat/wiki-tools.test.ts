@@ -39,15 +39,18 @@ const testLayer = Layer.mergeAll(
 const withWiki = <A, E, R>(program: Effect.Effect<A, E, R>) =>
   Effect.flatMap(Layer.build(testLayer), (context) => Effect.provideContext(program, context));
 
-const seed = Effect.all([
-  sqlExec(
-    "INSERT INTO projects (id, root, name, created_at) VALUES ('project', '/test', 'test', 'now')",
-  ),
-  sqlExec("INSERT INTO sessions (id, project_id, created_at) VALUES ('s', 'project', 'now')"),
-  sqlExec(
-    "INSERT INTO nodes (id, project_id, session_id, kind, text, created_at) VALUES ('n1', 'project', 's', 'user', 'hi', 'now')",
-  ),
-]);
+const seed = Effect.all(
+  [
+    sqlExec(
+      "INSERT INTO projects (id, root, name, created_at) VALUES ('project', '/test', 'test', 'now')",
+    ),
+    sqlExec("INSERT INTO sessions (id, project_id, created_at) VALUES ('s', 'project', 'now')"),
+    sqlExec(
+      "INSERT INTO nodes (id, project_id, session_id, kind, text, created_at) VALUES ('n1', 'project', 's', 'user', 'hi', 'now')",
+    ),
+  ],
+  { concurrency: 1 },
+);
 
 const session = (goal: { version: number; status: string }, projectRoot = "/test") =>
   wikiToolHandlers(

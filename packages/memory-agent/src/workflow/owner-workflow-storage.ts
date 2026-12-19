@@ -362,11 +362,11 @@ const makeOwnerWorkflowStorage = Effect.gen(function* () {
     execution: readExecution,
     executionsWith: (workflowName, payload) =>
       Effect.flatMap(step("execution.match")(matchingPayload({ workflowName, payload })), (rows) =>
-        Effect.forEach(rows, decodeExecution),
+        Effect.forEach(rows, decodeExecution, { concurrency: 1 }),
       ),
     pendingExecutions: (workflowName) =>
       Effect.flatMap(step("execution.pending")(pendingByWorkflow(workflowName)), (rows) =>
-        Effect.forEach(rows, decodeExecution),
+        Effect.forEach(rows, decodeExecution, { concurrency: 1 }),
       ),
     setRunning: (executionId) =>
       step("execution.running")(
@@ -434,18 +434,16 @@ const makeOwnerWorkflowStorage = Effect.gen(function* () {
         setDeferredRaw(workflowName, executionId, deferredName, exit),
       ),
     scheduleClock: (clock) =>
-      transaction("clock.schedule")(
-        step("clock.schedule")(
-          Effect.andThen(
-            sql`
+      sql`
               INSERT INTO owner_workflow_clocks
                 (execution_id, clock_name, workflow_name, deferred_name, due_at, status)
               VALUES (${clock.executionId}, ${clock.clockName}, ${clock.workflowName},
                 ${clock.deferredName}, ${clock.dueAt}, 'scheduled')
-              ON CONFLICT(execution_id, clock_name) DO NOTHING`,
-            clockDue({ executionId: clock.executionId, clockName: clock.clockName }),
-          ),
-        ).pipe(Effect.map((row) => row.due_at)),
+              ON CONFLICT(execution_id, clock_name) DO NOTHING`.pipe(
+        Effect.andThen(clockDue({ executionId: clock.executionId, clockName: clock.clockName })),
+        step("clock.schedule"),
+        Effect.map((row) => row.due_at),
+        transaction("clock.schedule"),
       ),
     pendingClocks: Effect.map(step("clock.pending")(scheduledClocks()), (rows) =>
       rows.map((row) => ({

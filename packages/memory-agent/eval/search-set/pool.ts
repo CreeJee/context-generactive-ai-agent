@@ -50,10 +50,13 @@ export const searchRuns = Effect.fn("searchSet.searchRuns")(function* ({
   const embedder = yield* Embedder;
   const vectors = yield* VectorIndex;
   const runs = [...Option.toArray(app), ...(channels ? ["vector", "text", "morph"] : [])];
-  const done = yield* Effect.forEach(runs, (run) =>
-    Effect.map(readRows(files.run(run)), (rows) =>
-      HashSet.fromIterable(Iterable.map(rows, (row) => row.item)),
-    ),
+  const done = yield* Effect.forEach(
+    runs,
+    (run) =>
+      Effect.map(readRows(files.run(run)), (rows) =>
+        HashSet.fromIterable(Iterable.map(rows, (row) => row.item)),
+      ),
+    { concurrency: 1 },
   );
   const needs = HashMap.fromIterable(
     Iterable.map(yield* readRows(files.needs), (need) => [need.need, need] as const),
@@ -124,6 +127,7 @@ export const searchRuns = Effect.fn("searchSet.searchRuns")(function* ({
         yield* Effect.forEach(
           [allowed.slice(0, 1), allowed.slice(1)].filter(Arr.isReadonlyArrayNonEmpty),
           read,
+          { concurrency: 1 },
         ),
       );
       const ranked = (run: string, ids: ReadonlyArray<string>): Ranked =>
@@ -137,9 +141,9 @@ export const searchRuns = Effect.fn("searchSet.searchRuns")(function* ({
           "vector",
           scopes
             .flatMap((scope) =>
-              scope.vectorIds.map((id, index) => ({ id, score: scope.vectorScores[index]! })),
+              scope.vectorIds.map((id, index) => ({ id, score: scope.vectorScores[index] })),
             )
-            .sort((left, right) => right.score - left.score)
+            .toSorted((left, right) => right.score - left.score)
             .map(({ id }) => id),
         ),
         ranked("text", alternate(scopes.map((scope) => scope.textIds))),
@@ -153,20 +157,26 @@ export const searchRuns = Effect.fn("searchSet.searchRuns")(function* ({
       ? { item: item.item, ids: Option.getOrElse(ids, () => []).slice(0, keptIds) }
       : { item: item.item, ids: [], failed };
 
-  const searched = yield* Effect.forEach(items, ({ item, need }) =>
-    Effect.gen(function* () {
-      const ranked: ReadonlyArray<Ranked> = [
-        ...(yield* Effect.forEach(Option.toArray(app), (name) => appRanked(item, need, name))),
-        ...(channels ? yield* channelRanked(item, need) : []),
-      ];
-      yield* Effect.forEach(
-        ranked,
-        (each) => appendRows(files.run(each.run))([rowOf(item, each)]),
-        {
-          discard: true,
-        },
-      );
-    }),
+  const searched = yield* Effect.forEach(
+    items,
+    ({ item, need }) =>
+      Effect.gen(function* () {
+        const ranked: ReadonlyArray<Ranked> = [
+          ...(yield* Effect.forEach(Option.toArray(app), (name) => appRanked(item, need, name), {
+            concurrency: 1,
+          })),
+          ...(channels ? yield* channelRanked(item, need) : []),
+        ];
+        yield* Effect.forEach(
+          ranked,
+          (each) => appendRows(files.run(each.run))([rowOf(item, each)]),
+          {
+            discard: true,
+            concurrency: 1,
+          },
+        );
+      }),
+    { concurrency: 1 },
   );
   yield* Console.log(`searched ${searched.length} items`);
 });

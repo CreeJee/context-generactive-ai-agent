@@ -187,7 +187,7 @@ const make = Effect.gen(function* () {
       const inputs = pending.flatMap((node, row) =>
         Segmentation.$match(segmentation, {
           whole: () => [{ node, ordinal: 0, start: 0, end: node.text.length }],
-          chunked: ({ spans }) => spans[row]!.map((span, ordinal) => ({ node, ordinal, ...span })),
+          chunked: ({ spans }) => spans[row].map((span, ordinal) => ({ node, ordinal, ...span })),
         }),
       );
       const embedded = yield* embedder.embed(
@@ -203,7 +203,7 @@ const make = Effect.gen(function* () {
           );
           const accepted = inputs.flatMap(({ node, ordinal, start, end }, row) =>
             fresh.some((current) => current.seq === node.seq && current.text === node.text)
-              ? [{ node, vector: embedded[row]!, ordinal, start, end }]
+              ? [{ node, vector: embedded[row], ordinal, start, end }]
               : [],
           );
           const acceptedNodes = pending.filter((node) =>
@@ -218,16 +218,19 @@ const make = Effect.gen(function* () {
               whole: () => Effect.succeed(accepted.map((chunk) => chunk.node.seq)),
               chunked: () =>
                 sql.withTransaction(
-                  Effect.forEach(accepted, (chunk) =>
-                    reserveChunk({ seq: chunk.node.seq, ...chunk }).pipe(
-                      Effect.map(({ vector_id }) => vector_id),
-                    ),
+                  Effect.forEach(
+                    accepted,
+                    (chunk) =>
+                      reserveChunk({ seq: chunk.node.seq, ...chunk }).pipe(
+                        Effect.map(({ vector_id }) => vector_id),
+                      ),
+                    { concurrency: 1 },
                   ),
                 ),
             }),
           ).pipe(Effect.mapError(failed("mapping-commit-failed")));
           const idsOf = (node: Pending) =>
-            accepted.flatMap((chunk, row) => (chunk.node.seq === node.seq ? [ids[row]!] : []));
+            accepted.flatMap((chunk, row) => (chunk.node.seq === node.seq ? [ids[row]] : []));
           return {
             seqs: ids,
             vectors: accepted.map((chunk) => chunk.vector),
@@ -236,19 +239,22 @@ const make = Effect.gen(function* () {
             // Each node's re-read and its write share this transaction.
             commit: sql
               .withTransaction(
-                Effect.forEach(acceptedNodes, (node) =>
-                  outcomeOf(node, segmentation, idsOf(node)).pipe(Effect.tap(settle)),
+                Effect.forEach(
+                  acceptedNodes,
+                  (node) => outcomeOf(node, segmentation, idsOf(node)).pipe(Effect.tap(settle)),
+                  { concurrency: 1 },
                 ),
               )
               .pipe(
-                Effect.map((outcomes) =>
-                  outcomes.reduce(
-                    (committed, outcome) =>
-                      NodeOutcome.$is("indexed")(outcome) ? committed + 1 : committed,
-                    0,
-                  ),
-                ),
-                Effect.mapError(failed("mapping-commit-failed")),
+                Effect.mapBoth({
+                  onSuccess: (outcomes) =>
+                    outcomes.reduce(
+                      (committed, outcome) =>
+                        NodeOutcome.$is("indexed")(outcome) ? committed + 1 : committed,
+                      0,
+                    ),
+                  onFailure: failed("mapping-commit-failed"),
+                }),
               ),
           };
         }),
@@ -322,8 +328,10 @@ const make = Effect.gen(function* () {
      * tool calls and results are never embedded.
      */
     pending: countPending().pipe(
-      Effect.map(({ count }) => count),
-      Effect.mapError(failed("read-failed")),
+      Effect.mapBoth({
+        onSuccess: ({ count }) => count,
+        onFailure: failed("read-failed"),
+      }),
     ),
     indexBatch,
     /** Indexes until nothing is pending. */

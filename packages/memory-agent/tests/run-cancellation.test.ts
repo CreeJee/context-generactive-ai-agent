@@ -1,3 +1,4 @@
+import * as Num from "effect/Number";
 import { expect, it } from "@effect/vitest";
 import { Context, Deferred, Effect, Exit, Fiber, Layer, Ref, Scope, Stream } from "effect";
 import { RunCancellations } from "../src/runtime/run-cancellation.ts";
@@ -28,7 +29,7 @@ it.effect(
         releaseResources: Deferred.succeed(started, undefined).pipe(
           Effect.andThen(Deferred.await(allowClose)),
           Effect.andThen(run.release),
-          Effect.andThen(Ref.update(endings, (count) => count + 1)),
+          Effect.andThen(Ref.update(endings, Num.increment)),
         ),
       });
       expect(claim).not.toBeNull();

@@ -168,12 +168,15 @@ const make = Effect.gen(function* () {
   /** Wakes every board of the project, after something they wait on may have changed. */
   const pokeProject = Effect.fnUntraced(function* (projectId: string) {
     const goals = (yield* attempts.activeGoals).filter((goal) => goal.projectId === projectId);
-    yield* Effect.forEach(goals, (goal) => poke(goal.goalInstanceId), { discard: true });
+    yield* Effect.forEach(goals, (goal) => poke(goal.goalInstanceId), {
+      discard: true,
+      concurrency: 1,
+    });
   });
 
   /** Wakes every board, after the order of projects changed. */
   const pokeAll = Effect.flatMap(attempts.activeGoals, (goals) =>
-    Effect.forEach(goals, (goal) => poke(goal.goalInstanceId), { discard: true }),
+    Effect.forEach(goals, (goal) => poke(goal.goalInstanceId), { discard: true, concurrency: 1 }),
   );
 
   /**
@@ -229,35 +232,38 @@ const make = Effect.gen(function* () {
           Effect.map(goalOrder.goals(projectId), (order) =>
             order.map((sessionId, index) => [`${projectId}:${sessionId}`, index] as const),
           ),
+        { concurrency: 1 },
       );
       const goalPlace = HashMap.fromIterable<string, number>(Iterable.flatten(goalOrders));
       // A Goal waiting for another Goal's merge takes no slots.
       const ready = yield* Effect.filter(active, (other) =>
         Effect.map(waitingOn(other.goalInstanceId), (waiting) => waiting.length === 0),
       );
-      const candidates = (yield* Effect.forEach(ready, (other) =>
-        Effect.map(
-          other.goalInstanceId === goal.goalInstanceId
-            ? Effect.succeed(planned)
-            : startable(other, Option.getOrUndefined(HashMap.get(known, other.goalInstanceId))),
-          (wanted) =>
-            wanted.map((step, index): Candidate => ({
-              goal: other,
-              cardId: step.id,
-              key: [
-                Option.getOrElse(
-                  HashMap.get(projectPlace, other.projectId),
-                  () => Number.POSITIVE_INFINITY,
-                ),
-                Option.getOrElse(
-                  HashMap.get(goalPlace, `${other.projectId}:${other.sessionId}`),
-                  () => Number.POSITIVE_INFINITY,
-                ),
-                // A card left in progress continues before its Goal starts anything.
-                step.status === "in_progress" ? -1 : index,
-              ],
-            })),
-        ),
+      const candidates = (yield* Effect.forEach(
+        ready,
+        (other) =>
+          Effect.map(
+            other.goalInstanceId === goal.goalInstanceId
+              ? Effect.succeed(planned)
+              : startable(other, Option.getOrUndefined(HashMap.get(known, other.goalInstanceId))),
+            (wanted) =>
+              wanted.map((step, index): Candidate => ({
+                goal: other,
+                cardId: step.id,
+                key: [
+                  Option.getOrElse(
+                    HashMap.get(projectPlace, other.projectId),
+                    () => Number.POSITIVE_INFINITY,
+                  ),
+                  Option.getOrElse(
+                    HashMap.get(goalPlace, `${other.projectId}:${other.sessionId}`),
+                    () => Number.POSITIVE_INFINITY,
+                  ),
+                  step.status === "in_progress" ? -1 : index,
+                ],
+              })),
+          ),
+        { concurrency: 1 },
       )).flat();
       const total = HashMap.reduce(held, 0, (sum, count) => sum + count);
       const assigned = assign(candidates.toSorted(byKey), held, limit - total, limit);
@@ -268,7 +274,7 @@ const make = Effect.gen(function* () {
       yield* Effect.forEach(
         Record.keys(assigned).filter((id) => id !== goal.goalInstanceId),
         poke,
-        { discard: true },
+        { discard: true, concurrency: 1 },
       );
       return planned.filter((step) => HashSet.has(mine, step.id));
     }),

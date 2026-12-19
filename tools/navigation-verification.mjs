@@ -173,7 +173,10 @@ try {
   await page.waitForURL(url(other));
   await composer.waitFor();
   // Wait for the delayed request to actually start; otherwise the cancellation assertion is vacuous.
-  for (let attempt = 0; !releaseLate && attempt < 50; attempt++) await page.waitForTimeout(20);
+  for (let attempt = 0; attempt < 50; attempt++) {
+    if (releaseLate) break;
+    await page.waitForTimeout(20);
+  }
   assert(releaseLate, "The delayed B history request must be observed");
   await link(session).click();
   await page.waitForURL(url(session));

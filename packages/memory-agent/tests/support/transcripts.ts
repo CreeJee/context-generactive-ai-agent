@@ -4,8 +4,10 @@ import { TestEnv } from "./test-env.ts";
 
 export type TranscriptLine = { readonly [key: string]: JsonValue };
 export const serialize = Effect.fn("imports.serialize")((lines: readonly TranscriptLine[]) =>
-  Effect.forEach(lines, (line) =>
-    Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))(line),
+  Effect.forEach(
+    lines,
+    (line) => Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))(line),
+    { concurrency: 1 },
   ).pipe(Effect.map((encoded) => `${encoded.join("\n")}\n`)),
 );
 

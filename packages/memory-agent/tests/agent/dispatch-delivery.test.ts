@@ -37,11 +37,14 @@ const tells = (body: string) => (message: StoredMessage) =>
 
 /** The dispatch delivery hooks as chat.ts binds them: store, holds and secure ids. */
 const told = Effect.map(
-  Effect.all({
-    dispatches: SessionDispatches,
-    trace: WorkTraceStore,
-    crypto: SecureRandom.SecureRandom,
-  }),
+  Effect.all(
+    {
+      dispatches: SessionDispatches,
+      trace: WorkTraceStore,
+      crypto: SecureRandom.SecureRandom,
+    },
+    { concurrency: 1 },
+  ),
   dispatchNotifications,
 );
 
@@ -187,7 +190,7 @@ testAgent()(function (it) {
         // The next run sends the saved message and is not given the dispatch as a new one.
         const invocations = yield* next.invocations;
         expect(invocations).toHaveLength(1);
-        expect(invocations[0]!.history.filter(tells(body))).toHaveLength(1);
+        expect(invocations[0].history.filter(tells(body))).toHaveLength(1);
         expect(yield* dispatchRow(dispatch.id)).toEqual({
           state: "delivered",
           delivered_run_id: nextRunId,

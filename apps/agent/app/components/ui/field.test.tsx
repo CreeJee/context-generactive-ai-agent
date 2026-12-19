@@ -91,6 +91,7 @@ const render = Effect.fn("fieldTest.render")(function* (ui: React.ReactElement) 
 const unmountAll = Effect.fn("fieldTest.unmountAll")(function* () {
   yield* Effect.forEach(mounts.splice(0), (root) => acting(() => root.unmount()), {
     discard: true,
+    concurrency: 1,
   });
 });
 

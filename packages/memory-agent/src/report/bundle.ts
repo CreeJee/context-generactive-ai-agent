@@ -225,11 +225,14 @@ export const collectReportBundle = Effect.fn("ReportBundle.collect")(function* (
       const parts = Option.map(joined, (redaction) => redaction.text.split(separator));
       if (Option.isSome(parts) && parts.value.length === texts.length)
         return texts.map((excerpt, index) => cut(excerpt, parts.value[index] ?? ""));
-      return yield* Effect.forEach(texts, (excerpt) =>
-        redactor.redactText(excerpt.text).pipe(
-          Effect.map((redaction) => cut(excerpt, redaction.text)),
-          Effect.catchTag("SecretRedactionFailed", () => Effect.succeed(withheld(excerpt))),
-        ),
+      return yield* Effect.forEach(
+        texts,
+        (excerpt) =>
+          redactor.redactText(excerpt.text).pipe(
+            Effect.map((redaction) => cut(excerpt, redaction.text)),
+            Effect.catchTag("SecretRedactionFailed", () => Effect.succeed(withheld(excerpt))),
+          ),
+        { concurrency: 1 },
       );
     });
 
@@ -317,26 +320,29 @@ export const collectReportBundle = Effect.fn("ReportBundle.collect")(function* (
         })),
       );
       return section(
-        yield* Effect.forEach(rows, (row) =>
-          Effect.gen(function* () {
-            return {
-              ref: yield* ref(row.goal_instance_id),
-              status: row.status,
-              health: loopHealthText(yield* health.get(row.goal_instance_id)),
-              cards: cards.flatMap((card, index) =>
-                card.goal_instance_id === row.goal_instance_id
-                  ? [
-                      {
-                        card: card.card_id,
-                        failureStreak: card.failure_streak,
-                        replans: card.replans,
-                        reason: card.reason === null ? null : (reasons[index]?.text ?? null),
-                      },
-                    ]
-                  : [],
-              ),
-            };
-          }),
+        yield* Effect.forEach(
+          rows,
+          (row) =>
+            Effect.gen(function* () {
+              return {
+                ref: yield* ref(row.goal_instance_id),
+                status: row.status,
+                health: loopHealthText(yield* health.get(row.goal_instance_id)),
+                cards: cards.flatMap((card, index) =>
+                  card.goal_instance_id === row.goal_instance_id
+                    ? [
+                        {
+                          card: card.card_id,
+                          failureStreak: card.failure_streak,
+                          replans: card.replans,
+                          reason: card.reason === null ? null : (reasons[index]?.text ?? null),
+                        },
+                      ]
+                    : [],
+                ),
+              };
+            }),
+          { concurrency: 1 },
         ),
       );
     }),
@@ -516,86 +522,92 @@ export const collectReportBundle = Effect.fn("ReportBundle.collect")(function* (
         .taskTree(session.id)
         .pipe(fallbackLogged("report_bundle_trace_failed", () => []));
       return section(
-        yield* Effect.forEach(runs, (run, runIndex) =>
-          Effect.gen(function* () {
-            const own = nodes.flatMap((node, index) =>
-              node.run_id === run.run_id ? [{ node, text: texts[index] }] : [],
-            );
-            const { events, calls } = eventsOf(
-              own.map((item) => item.node),
-              own.map((item) => item.text ?? { text: "", cut: false }),
-            );
-            const extra: BundleEvent[] = [
-              ...approvals
-                .filter((approval) => approval.run_id === run.run_id)
-                .map((approval): BundleEvent =>
-                  BundleEvent.cases.Approval.make({
-                    status: approval.status,
-                    tool: approval.tool,
-                    approved: approval.approved === null ? null : approval.approved !== 0,
-                    requestedAt: iso(approval.requested_at),
-                    resolvedAt: approval.resolved_at === null ? null : iso(approval.resolved_at),
-                  }),
-                ),
-              ...(yield* Effect.forEach(
-                tasks.filter((task) => task.parentRunId === run.run_id),
-                (task) =>
-                  Effect.map(ref(task.id), (taskRef): BundleEvent => {
-                    const call =
-                      events[
-                        Option.getOrElse(MutableHashMap.get(calls, task.parentToolCallId), () => -1)
-                      ];
-                    return BundleEvent.cases.Trace.make({
-                      ref: taskRef,
-                      status: task.status,
-                      parentToolSeq: BundleEvent.guards.ToolCall(call) ? call.seq : null,
-                      failure:
-                        task.latestFailure === null
-                          ? null
-                          : attemptFailureCode(task.latestFailure.reason),
-                      updatedAt: iso(task.updatedAt),
-                    });
-                  }),
-              )),
-            ];
-            const timed = [...events, ...extra].toSorted((a, b) =>
-              timeOf(a).localeCompare(timeOf(b)),
-            );
-            const total = own[0]?.node.run_total ?? 0;
-            // What asked for the run comes first and stays when its other events are cut.
-            const asked = asks
-              .filter((ask) => ask.runId === run.run_id)
-              .map((ask) => ask.event)
-              .slice(-bundleLimits.promptsPerRun);
-            const room = bundleLimits.eventsPerRun - asked.length;
-            const kept = [...asked, ...timed.slice(-room)];
-            return {
-              seq: run.seq,
-              ref: yield* ref(run.run_id),
-              status: run.status,
-              startedAt: iso(run.started_at),
-              finishedAt: run.finished_at === null ? null : iso(run.finished_at),
-              error:
-                run.error === null && run.error_code === null
-                  ? null
-                  : {
-                      code: run.error_code,
-                      detail: errors[runIndex] ?? { text: "", cut: false },
-                    },
-              events: kept,
-              eventsCut: timed.length > room || total > own.length,
-              failedSpans: Option.getOrElse(HashMap.get(spansOfRun, run.run_id), () => [])
-                .slice(-bundleLimits.failedSpansPerRun)
-                .map((span) => ({
-                  path: span.path,
-                  failure: span.failure,
-                  endedAt: iso(span.endedAt),
-                  durationMs: span.durationMs,
-                  attributes: span.attributes,
-                })),
-              ...runSpanTotals(HashMap.get(totalsOfRun, run.run_id)),
-            } satisfies BundleRun;
-          }),
+        yield* Effect.forEach(
+          runs,
+          (run, runIndex) =>
+            Effect.gen(function* () {
+              const own = nodes.flatMap((node, index) =>
+                node.run_id === run.run_id ? [{ node, text: texts[index] }] : [],
+              );
+              const { events, calls } = eventsOf(
+                own.map((item) => item.node),
+                own.map((item) => item.text ?? { text: "", cut: false }),
+              );
+              const extra: BundleEvent[] = [
+                ...approvals
+                  .filter((approval) => approval.run_id === run.run_id)
+                  .map((approval): BundleEvent =>
+                    BundleEvent.cases.Approval.make({
+                      status: approval.status,
+                      tool: approval.tool,
+                      approved: approval.approved === null ? null : approval.approved !== 0,
+                      requestedAt: iso(approval.requested_at),
+                      resolvedAt: approval.resolved_at === null ? null : iso(approval.resolved_at),
+                    }),
+                  ),
+                ...(yield* Effect.forEach(
+                  tasks.filter((task) => task.parentRunId === run.run_id),
+                  (task) =>
+                    Effect.map(ref(task.id), (taskRef): BundleEvent => {
+                      const call =
+                        events[
+                          Option.getOrElse(
+                            MutableHashMap.get(calls, task.parentToolCallId),
+                            () => -1,
+                          )
+                        ];
+                      return BundleEvent.cases.Trace.make({
+                        ref: taskRef,
+                        status: task.status,
+                        parentToolSeq: BundleEvent.guards.ToolCall(call) ? call.seq : null,
+                        failure:
+                          task.latestFailure === null
+                            ? null
+                            : attemptFailureCode(task.latestFailure.reason),
+                        updatedAt: iso(task.updatedAt),
+                      });
+                    }),
+                  { concurrency: 1 },
+                )),
+              ];
+              const timed = [...events, ...extra].toSorted((a, b) =>
+                timeOf(a).localeCompare(timeOf(b)),
+              );
+              const total = own[0]?.node.run_total ?? 0;
+              const asked = asks
+                .filter((ask) => ask.runId === run.run_id)
+                .map((ask) => ask.event)
+                .slice(-bundleLimits.promptsPerRun);
+              const room = bundleLimits.eventsPerRun - asked.length;
+              const kept = [...asked, ...timed.slice(-room)];
+              return {
+                seq: run.seq,
+                ref: yield* ref(run.run_id),
+                status: run.status,
+                startedAt: iso(run.started_at),
+                finishedAt: run.finished_at === null ? null : iso(run.finished_at),
+                error:
+                  run.error === null && run.error_code === null
+                    ? null
+                    : {
+                        code: run.error_code,
+                        detail: errors[runIndex] ?? { text: "", cut: false },
+                      },
+                events: kept,
+                eventsCut: timed.length > room || total > own.length,
+                failedSpans: Option.getOrElse(HashMap.get(spansOfRun, run.run_id), () => [])
+                  .slice(-bundleLimits.failedSpansPerRun)
+                  .map((span) => ({
+                    path: span.path,
+                    failure: span.failure,
+                    endedAt: iso(span.endedAt),
+                    durationMs: span.durationMs,
+                    attributes: span.attributes,
+                  })),
+                ...runSpanTotals(HashMap.get(totalsOfRun, run.run_id)),
+              } satisfies BundleRun;
+            }),
+          { concurrency: 1 },
         ),
         (runs.at(0)?.seq ?? 1) > 1,
       );

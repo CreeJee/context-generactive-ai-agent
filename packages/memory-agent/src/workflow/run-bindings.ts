@@ -36,15 +36,16 @@ export class StartingRuns extends Context.Service<
     readonly has: (runId: string) => Effect.Effect<boolean>;
   }
 >()("memory-agent/workflow/run-bindings/StartingRuns") {
-  static readonly layer = Layer.effect(
-    StartingRuns,
-    Effect.map(Ref.make(HashMap.empty<string, string>()), (starting) =>
+  static readonly layer = HashMap.empty<string, string>().pipe(
+    Ref.make,
+    Effect.map((starting) =>
       StartingRuns.of({
         enter: (sessionId, runId) => Ref.update(starting, HashMap.set(runId, sessionId)),
         leave: (runId) => Ref.update(starting, HashMap.remove(runId)),
         has: (runId) => Effect.map(Ref.get(starting), HashMap.has(runId)),
       }),
     ),
+    Layer.effect(StartingRuns),
   );
 }
 

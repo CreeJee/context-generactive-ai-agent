@@ -8,6 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import { NodeFileSystem } from "@effect/platform-node";
 import {
   Array as Arr,
+  Cause,
   Console,
   Effect,
   FileSystem,
@@ -35,7 +36,10 @@ import { path } from "../src/runtime/synchronous-path.ts";
 export const copyDatabase = (storage: string) =>
   Database.over(
     Effect.acquireRelease(
-      Effect.try(() => new DatabaseSync(path.join(storage, "agent.db"), { readOnly: true })),
+      Effect.try({
+        try: () => new DatabaseSync(path.join(storage, "agent.db"), { readOnly: true }),
+        catch: (cause) => new Cause.UnknownError(cause),
+      }),
       (sqlite) => Effect.sync(() => sqlite.close()),
     ),
   );
@@ -52,10 +56,13 @@ const cacheLine = Schema.fromJsonString(CachedLine);
 
 /** A cached vector, when it decodes to the embedder's size. */
 const vectorOf = (encoded: string, bytes: number) =>
-  Option.map(
-    Option.filter(Result.getSuccess(Base64.decode(encoded)), (decoded) => decoded.length === bytes),
-    // A copy starts at offset 0, as a Float32Array view needs.
-    (decoded) => new Float32Array(decoded.slice().buffer),
+  Base64.decode(encoded).pipe(
+    Result.getSuccess,
+    Option.filter((decoded) => decoded.length === bytes),
+    Option.map(
+      // A copy starts at offset 0, as a Float32Array view needs.
+      (decoded) => new Float32Array(decoded.slice().buffer),
+    ),
   );
 
 const encodedOf = (vector: Float32Array) =>
@@ -75,12 +82,12 @@ const loadEmbedCache = Effect.fn("copyStorage.loadEmbedCache")(function* (
   const decode = Schema.decodeUnknownOption(cacheLine);
   return MutableHashMap.fromIterable(
     text.split("\n").flatMap((line) =>
-      Option.toArray(
-        Option.flatMap(
-          Option.filter(decode(line), (cached) => cached.embedder === embedder),
-          ({ text, vector }) =>
-            Option.map(vectorOf(vector, bytes), (decoded) => [text, decoded] as const),
+      decode(line).pipe(
+        Option.filter((cached) => cached.embedder === embedder),
+        Option.flatMap(({ text, vector }) =>
+          Option.map(vectorOf(vector, bytes), (decoded) => [text, decoded] as const),
         ),
+        Option.toArray,
       ),
     ),
   );
@@ -106,14 +113,17 @@ const cachedEmbedder = Effect.fn("copyStorage.cachedEmbedder")(function* (
   const fill = (missing: ReadonlyArray<string>) =>
     Effect.gen(function* () {
       const computed = yield* embedder.embed(missing, "query");
-      const lines = yield* Effect.forEach(missing, (text, index) =>
-        encodeLine({ embedder: identity, text, vector: encodedOf(computed[index]!) }),
+      const lines = yield* Effect.forEach(
+        missing,
+        (text, index) =>
+          encodeLine({ embedder: identity, text, vector: encodedOf(computed[index]) }),
+        { concurrency: 1 },
       );
       // The cache is the copy's; failing to write it is the run's failure.
       yield* Effect.orDie(
         fs.writeFileString(cacheFile, lines.map((line) => `${line}\n`).join(""), { flag: "a" }),
       );
-      missing.forEach((text, index) => MutableHashMap.set(cache, text, computed[index]!));
+      missing.forEach((text, index) => MutableHashMap.set(cache, text, computed[index]));
     });
   return {
     ...embedder,

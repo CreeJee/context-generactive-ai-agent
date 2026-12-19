@@ -1,4 +1,5 @@
 import * as React from "react";
+import { usePreservedCallback } from "react-simplikit";
 import {
   ScrollArea,
   ScrollAreaViewport,
@@ -337,12 +338,12 @@ interface ScrollerContext {
   handleResize: () => void;
   observeVisibility: () => void;
   pendingDefaultScrollStore: SnapshotStore<boolean>;
-  preserveScrollOnPrependRef: React.MutableRefObject<boolean>;
   scrollAreaController: ReturnType<typeof createScrollAreaController>;
   scrollToEnd: (options?: MessageScrollerScrollOptions) => boolean;
   scrollToMessage: (messageId: string, options?: MessageScrollerScrollOptions) => boolean;
   scrollToStart: (options?: MessageScrollerScrollOptions) => boolean;
   setContentElement: (element: HTMLElement | null) => void;
+  setPreserveScrollOnPrepend: (value: boolean) => void;
   setRootElement: (element: HTMLElement | null) => void;
   setSpacerElement: (element: HTMLElement | null) => void;
   setViewportElement: (element: HTMLElement | null) => void;
@@ -378,7 +379,9 @@ function useScroller({
   const autoscrollingTimeoutRef = React.useRef<number | null>(null);
   const streamingTurnRef = React.useRef<HTMLElement | null>(null);
   const contentRef = React.useRef<HTMLElement | null>(null);
-  const defaultScrollPositionAppliedRef = React.useRef(false);
+  const appliedDefaultScrollPositionRef = React.useRef<MessageScrollerDefaultScrollPosition | null>(
+    null,
+  );
   const firstItemRef = React.useRef<HTMLElement | null>(null);
   const itemCountRef = React.useRef(0);
   const lastScrollTopRef = React.useRef(0);
@@ -426,21 +429,6 @@ function useScroller({
     ),
   }));
 
-  // --- render-time captures (refs are the source of truth inside callbacks) ---
-  const autoScrollRef = React.useRef(autoScroll);
-  const scrollEdgeThresholdRef = React.useRef(scrollEdgeThreshold);
-  const scrollMarginRef = React.useRef(scrollMargin);
-  const scrollPreviousItemPeekRef = React.useRef(scrollPreviousItemPeek);
-  autoScrollRef.current = autoScroll;
-  scrollEdgeThresholdRef.current = scrollEdgeThreshold;
-  scrollMarginRef.current = scrollMargin;
-  scrollPreviousItemPeekRef.current = scrollPreviousItemPeek;
-  const lastDefaultScrollPositionRef = React.useRef(defaultScrollPosition);
-  if (lastDefaultScrollPositionRef.current !== defaultScrollPosition) {
-    lastDefaultScrollPositionRef.current = defaultScrollPosition;
-    defaultScrollPositionAppliedRef.current = false;
-  }
-
   const applyDataAttributes = React.useCallback(() => {
     commitScrollableDataAttributes(
       rootRef.current,
@@ -454,12 +442,12 @@ function useScroller({
     const content = contentRef.current;
     const spacer = spacerRef.current;
     const viewport = viewportRef.current;
-    const state = getScrollable(content, spacer, viewport, scrollEdgeThresholdRef.current);
+    const state = getScrollable(content, spacer, viewport, scrollEdgeThreshold);
     const scrollTop = viewport?.scrollTop ?? 0;
     const movedUp = scrollTop < lastScrollTopRef.current - SNAP_EPSILON;
     lastScrollTopRef.current = scrollTop;
     if (
-      autoScrollRef.current &&
+      autoScroll &&
       !state.end &&
       modeRef.current !== "settling-jump" &&
       modeRef.current !== "anchored-to-message"
@@ -481,7 +469,7 @@ function useScroller({
       autoscrollingRef.current,
     );
     stateStore.setSnapshot(applied);
-  }, [stateStore]);
+  }, [autoScroll, scrollEdgeThreshold, stateStore]);
 
   const scheduleStateCommit = React.useCallback(() => {
     if (stateFrameRef.current !== null) return;
@@ -501,13 +489,13 @@ function useScroller({
           contentRef.current,
           spacerRef.current,
           viewportRef.current,
-          scrollMarginRef.current,
-          scrollPreviousItemPeekRef.current,
+          scrollMargin,
+          scrollPreviousItemPeek,
           visibleMessageIdsRef.current,
         ),
       );
     });
-  }, [visibilityStore]);
+  }, [scrollMargin, scrollPreviousItemPeek, visibilityStore]);
 
   const setSpacerHeight = React.useCallback((nextHeight: number) => {
     const spacer = spacerRef.current;
@@ -578,7 +566,7 @@ function useScroller({
       if (viewport === null) return false;
       setSpacerHeight(0);
       streamingTurnRef.current = null;
-      modeRef.current = autoScrollRef.current ? "following-bottom" : "free-scrolling";
+      modeRef.current = autoScroll ? "following-bottom" : "free-scrolling";
       updateAutoscrolling(true);
       scrollAreaController.scrollToEnd({
         behavior: options?.behavior === "smooth" ? "smooth" : "instant",
@@ -588,6 +576,7 @@ function useScroller({
       return true;
     },
     [
+      autoScroll,
       scheduleStateCommit,
       scheduleVisibilitySync,
       scrollAreaController,
@@ -611,14 +600,12 @@ function useScroller({
       if (content === null || viewport === null || !content.contains(element)) return false;
       const align = options?.align ?? "start";
       const behavior = options?.behavior ?? "auto";
-      const scrollMarginValue = options?.scrollMargin ?? scrollMarginRef.current;
+      const scrollMarginValue = options?.scrollMargin ?? scrollMargin;
       const keepPreviousPeek = extra?.keepPreviousPeek ?? false;
       const target = scrollPositionFor(
         align,
         element,
-        keepPreviousPeek
-          ? scrollMarginValue + scrollPreviousItemPeekRef.current
-          : scrollMarginValue,
+        keepPreviousPeek ? scrollMarginValue + scrollPreviousItemPeek : scrollMarginValue,
         spacerRef.current,
         viewport,
       );
@@ -631,7 +618,7 @@ function useScroller({
       scheduleVisibilitySync();
       return true;
     },
-    [scheduleVisibilitySync, scrollTo, setSpacerHeight],
+    [scheduleVisibilitySync, scrollMargin, scrollPreviousItemPeek, scrollTo, setSpacerHeight],
   );
 
   const reanchorToAnchoredMessage = React.useCallback(() => {
@@ -642,9 +629,9 @@ function useScroller({
   }, [scrollToElement]);
 
   const markDefaultScrollApplied = React.useCallback(() => {
-    defaultScrollPositionAppliedRef.current = true;
+    appliedDefaultScrollPositionRef.current = defaultScrollPosition;
     pendingDefaultScrollStore.setSnapshot(false);
-  }, [pendingDefaultScrollStore]);
+  }, [defaultScrollPosition, pendingDefaultScrollStore]);
 
   const scrollToMessage = React.useCallback(
     (
@@ -709,7 +696,10 @@ function useScroller({
   }, [flushPendingScrollToMessage, captureRestoreTarget]);
 
   const applyDefaultScrollPosition = React.useCallback(() => {
-    if (defaultScrollPositionAppliedRef.current || itemCountRef.current === 0) {
+    if (
+      appliedDefaultScrollPositionRef.current === defaultScrollPosition ||
+      itemCountRef.current === 0
+    ) {
       return false;
     }
     let applied = false;
@@ -758,7 +748,7 @@ function useScroller({
     return true;
   }, [scheduleStateCommit, scheduleVisibilitySync]);
 
-  const handleContentChange = React.useCallback(() => {
+  const handleContentChange = usePreservedCallback(() => {
     const content = contentRef.current;
     if (content === null) return;
     const items = scrollableItems(content, spacerRef.current);
@@ -771,7 +761,7 @@ function useScroller({
       if (previousCount === 0) {
         if (
           applyDefaultScrollPosition() ||
-          (items.length > 0 && autoScrollRef.current && scrollToEnd({ behavior: "auto" }))
+          (items.length > 0 && autoScroll && scrollToEnd({ behavior: "auto" }))
         ) {
           captureRestoreTarget();
           return;
@@ -793,7 +783,7 @@ function useScroller({
         const newAnchor = firstAnchorFrom(items, previousCount);
         if (newAnchor !== null) {
           if (
-            autoScrollRef.current &&
+            autoScroll &&
             modeRef.current === "following-bottom" &&
             hasMultipleAnchorsFrom(items, previousCount)
           ) {
@@ -818,7 +808,7 @@ function useScroller({
         }
       }
 
-      if (modeRef.current === "following-bottom" && autoScrollRef.current) {
+      if (modeRef.current === "following-bottom" && autoScroll) {
         scrollToEnd({ behavior: "auto" });
       } else {
         commitScrollState();
@@ -826,32 +816,23 @@ function useScroller({
       }
     }
     captureRestoreTarget();
-  }, [
-    flushPendingScrollToMessage,
-    applyDefaultScrollPosition,
-    restorePrependPosition,
-    scrollToEnd,
-    scrollToElement,
-    commitScrollState,
-    scheduleVisibilitySync,
-    captureRestoreTarget,
-  ]);
+  });
 
-  const handleResize = React.useCallback(() => {
-    if (modeRef.current === "following-bottom" && autoScrollRef.current) {
+  const handleResize = usePreservedCallback(() => {
+    if (modeRef.current === "following-bottom" && autoScroll) {
       scrollToEnd({ behavior: "auto" });
       return;
     }
     const spacerHeightBefore = spacerHeightRef.current;
     if (reanchorToAnchoredMessage()) {
-      if (autoScrollRef.current && spacerHeightBefore > 0 && spacerHeightRef.current === 0) {
+      if (autoScroll && spacerHeightBefore > 0 && spacerHeightRef.current === 0) {
         scrollToEnd({ behavior: "auto" });
       }
       return;
     }
     scheduleStateCommit();
     scheduleVisibilitySync();
-  }, [scheduleStateCommit, scheduleVisibilitySync, reanchorToAnchoredMessage, scrollToEnd]);
+  });
 
   const observeVisibility = React.useCallback(() => {
     const viewport = viewportRef.current;
@@ -876,7 +857,7 @@ function useScroller({
         },
         {
           root: viewport,
-          rootMargin: `${-(scrollMarginRef.current + scrollPreviousItemPeekRef.current)}px 0px 0px 0px`,
+          rootMargin: `${-(scrollMargin + scrollPreviousItemPeek)}px 0px 0px 0px`,
           threshold: [0, 0.01, 0.5, 1],
         },
       );
@@ -885,7 +866,7 @@ function useScroller({
       visibilityObserverRef.current?.observe(element);
     });
     scheduleVisibilitySync();
-  }, [scheduleVisibilitySync, visibilityStore]);
+  }, [scheduleVisibilitySync, scrollMargin, scrollPreviousItemPeek, visibilityStore]);
 
   const unobserveVisibility = React.useCallback(() => {
     if (visibilityFrameRef.current !== null) {
@@ -954,6 +935,10 @@ function useScroller({
     contentRef.current = element;
   }, []);
 
+  const setPreserveScrollOnPrepend = React.useCallback((value: boolean) => {
+    preserveScrollOnPrependRef.current = value;
+  }, []);
+
   const setSpacerElement = React.useCallback((element: HTMLElement | null) => {
     spacerRef.current = element;
     if (element === null) return;
@@ -973,12 +958,12 @@ function useScroller({
       handleResize,
       observeVisibility,
       pendingDefaultScrollStore,
-      preserveScrollOnPrependRef,
       scrollAreaController,
       scrollToEnd,
       scrollToMessage,
       scrollToStart,
       setContentElement,
+      setPreserveScrollOnPrepend,
       setRootElement,
       setSpacerElement,
       setViewportElement,
@@ -995,12 +980,12 @@ function useScroller({
       handleResize,
       observeVisibility,
       pendingDefaultScrollStore,
-      preserveScrollOnPrependRef,
       scrollAreaController,
       scrollToEnd,
       scrollToMessage,
       scrollToStart,
       setContentElement,
+      setPreserveScrollOnPrepend,
       setRootElement,
       setSpacerElement,
       setViewportElement,
@@ -1157,22 +1142,25 @@ export function MessageScrollerViewport({
   const {
     autoScroll,
     handleResize,
-    preserveScrollOnPrependRef,
     scrollAreaController,
+    setPreserveScrollOnPrepend,
     setViewportElement,
     syncAfterScroll,
     userScrollIntent,
     viewportRef,
   } = useMessageScrollerContext();
-  preserveScrollOnPrependRef.current = preserveScrollOnPrepend;
+  React.useEffect(() => {
+    setPreserveScrollOnPrepend(preserveScrollOnPrepend);
+  }, [preserveScrollOnPrepend, setPreserveScrollOnPrepend]);
   const pending = usePendingScroll();
 
   const handleRef = React.useCallback(
     (node: HTMLDivElement | null) => {
+      setPreserveScrollOnPrepend(preserveScrollOnPrepend);
       setViewportElement(node);
       assignRef<HTMLDivElement>(ref, node);
     },
-    [ref, setViewportElement],
+    [preserveScrollOnPrepend, ref, setPreserveScrollOnPrepend, setViewportElement],
   );
 
   const handleScroll = (event: React.UIEvent<HTMLDivElement>) => {
@@ -1455,8 +1443,6 @@ export function MessageScrollerButton({
   ...props
 }: MessageScrollerButtonProps) {
   const { scrollToEnd, scrollToStart, stateStore } = useMessageScrollerContext();
-  const onClickRef = React.useRef(onClick);
-  onClickRef.current = onClick;
 
   const subscribe = React.useCallback(
     (onStoreChange: () => void) => stateStore.subscribe(onStoreChange),
@@ -1476,7 +1462,7 @@ export function MessageScrollerButton({
 
   const handleClick = (event: React.MouseEvent<HTMLButtonElement>) => {
     if (!active) return;
-    onClickRef.current?.(event);
+    onClick?.(event);
     if (event.defaultPrevented) return;
     event.currentTarget.blur();
     if (direction === "start") {

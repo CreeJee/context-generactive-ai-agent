@@ -20,7 +20,7 @@ import { SdkStreams } from "../../src/acp/web-streams.ts";
 import { Cause as StreamCause, Context, Stream } from "effect";
 import * as acp from "@agentclientprotocol/sdk";
 
-const services = await Effect.runPromise(Effect.scoped(Layer.build(NodeFileSystem.layer)));
+const services = await NodeFileSystem.layer.pipe(Layer.build, Effect.scoped, Effect.runPromise);
 const runNative = Effect.runPromiseWith(services);
 const { fs, log } = await runNative(
   Effect.gen(function* () {
@@ -55,33 +55,29 @@ const say = (client: acp.AgentContext, sessionId: string, text: string) =>
     update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } },
   });
 
-const { readable, writable } = await Effect.runPromise(
-  Effect.scoped(
-    Effect.map(
-      Layer.build(
-        SdkStreams.layer({
-          input: NodeStream.fromReadable({
-            evaluate: () => process.stdin,
-            onError: (cause) => new StreamCause.UnknownError(cause),
-          }),
-          output: NodeSink.fromWritable({
-            evaluate: () => process.stdout,
-            onError: (cause) => new StreamCause.UnknownError(cause),
-            endOnDone: false,
-          }),
-          closeOutput: Stream.run(
-            Stream.empty,
-            NodeSink.fromWritable({
-              evaluate: () => process.stdout,
-              onError: (cause) => new StreamCause.UnknownError(cause),
-              endOnDone: true,
-            }),
-          ),
-        }),
-      ),
-      (context) => Context.get(context, SdkStreams),
-    ),
+const { readable, writable } = await SdkStreams.layer({
+  input: NodeStream.fromReadable({
+    evaluate: () => process.stdin,
+    onError: (cause) => new StreamCause.UnknownError(cause),
+  }),
+  output: NodeSink.fromWritable({
+    evaluate: () => process.stdout,
+    onError: (cause) => new StreamCause.UnknownError(cause),
+    endOnDone: false,
+  }),
+  closeOutput: Stream.run(
+    Stream.empty,
+    NodeSink.fromWritable({
+      evaluate: () => process.stdout,
+      onError: (cause) => new StreamCause.UnknownError(cause),
+      endOnDone: true,
+    }),
   ),
+}).pipe(
+  Layer.build,
+  Effect.map((context) => Context.get(context, SdkStreams)),
+  Effect.scoped,
+  Effect.runPromise,
 );
 acp
   .agent({ name: "fake-external" })

@@ -33,12 +33,10 @@ export function runProcess(
             (size, chunk) => [size + chunk.byteLength, [{ chunk, size: size + chunk.byteLength }]],
           ),
           Stream.mapEffect(({ chunk, size }) =>
-            Effect.as(
-              Effect.when(
-                Effect.fail(new Cause.UnknownError(new Error("command_output_limit"))),
-                Effect.succeed(size > (options.maxBuffer ?? 1024 * 1024)),
-              ),
-              chunk,
+            new Cause.UnknownError(new Error("command_output_limit")).pipe(
+              Effect.fail,
+              Effect.when(Effect.succeed(size > (options.maxBuffer ?? 1024 * 1024))),
+              Effect.as(chunk),
             ),
           ),
           Stream.decodeText(),

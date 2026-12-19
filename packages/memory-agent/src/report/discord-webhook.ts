@@ -78,7 +78,7 @@ const MessageBody = Schema.Struct({ id: Schema.String });
 
 interface WebhookUrl {
   readonly id: string;
-  readonly url: Redacted.Redacted<string>;
+  readonly url: Redacted.Redacted;
 }
 
 /** Server configuration key holding the developer's execute-webhook URL. */
@@ -234,8 +234,10 @@ const make = Effect.gen(function* () {
           () =>
             response.json.pipe(
               Effect.flatMap(Schema.decodeUnknownEffect(MessageBody)),
-              Effect.map((body) => body.id),
-              Effect.mapError(() => ReportDeliveryError.make({ reason: "uncertain", httpStatus })),
+              Effect.mapBoth({
+                onSuccess: (body) => body.id,
+                onFailure: () => ReportDeliveryError.make({ reason: "uncertain", httpStatus }),
+              }),
             ),
         ),
         Match.when(429, () =>

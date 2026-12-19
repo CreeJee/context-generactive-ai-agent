@@ -113,6 +113,7 @@ const render = Effect.fn("scrollAreaTest.render")(function* (ui: React.ReactElem
 const unmountAll = Effect.fn("scrollAreaTest.unmountAll")(function* () {
   yield* Effect.forEach(mounts.splice(0), (root) => acting(() => root.unmount()), {
     discard: true,
+    concurrency: 1,
   });
 });
 

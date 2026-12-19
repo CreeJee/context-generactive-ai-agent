@@ -45,7 +45,6 @@ const scopedFiles = Effect.fnUntraced(function* (root: string) {
           const relative = path.join(directory, name);
           return Effect.flatMap(typeOf(relative, type), (kind) =>
             Match.value(kind).pipe(
-              // Match glob's default: never descend through symbolic links.
               Match.when("SymbolicLink", () => Effect.succeed(nothingListed)),
               Match.when("Directory", () =>
                 Effect.succeed<Listed>({ directories: [relative], files: [] }),
@@ -64,6 +63,7 @@ const scopedFiles = Effect.fnUntraced(function* (root: string) {
             ),
           );
         },
+        { concurrency: 1 },
       ),
     );
   // A level at a time, its directories read together: a run waits a turn per level of the tree,

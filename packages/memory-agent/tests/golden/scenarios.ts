@@ -189,6 +189,7 @@ export const chatScenarios = (it: It) => {
     Effect.gen(function* () {
       yield* Effect.forEach(["turn one", "turn two", "turn three", "turn four"], chat.send, {
         discard: true,
+        concurrency: 1,
       });
       yield* chat.compact;
       yield* chat.send("turn five");

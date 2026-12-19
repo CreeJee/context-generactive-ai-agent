@@ -188,8 +188,10 @@ const make = Effect.gen(function* () {
   const schedules = (query: Effect.Effect<ReadonlyArray<unknown>, SqlError.SqlError>) =>
     query.pipe(
       rows(ScheduleRow),
-      Effect.map((found) => found.map(toSchedule)),
-      Effect.mapError(failed),
+      Effect.mapBoth({
+        onSuccess: (found) => found.map(toSchedule),
+        onFailure: failed,
+      }),
     );
   /** Schedules `s` with the project of their Goal instance's session, as `ss.project_id`. */
   const scheduled = sql`kanban_goal_schedules s
@@ -215,17 +217,18 @@ const make = Effect.gen(function* () {
         JOIN kanban_goal_dependencies d ON d.goal_instance_id = s.goal_instance_id
         WHERE ss.project_id = ${projectId} ORDER BY d.created_at, d.depends_on`.pipe(
       rows(DependencyRow),
-      Effect.map((found): HashMap.HashMap<string, readonly string[]> =>
-        HashMap.fromIterable(
-          Record.toEntries(
-            Record.map(
-              EffectArray.groupBy(found, (row) => row.goal_instance_id),
-              (group) => group.map((row) => row.depends_on),
+      Effect.mapBoth({
+        onSuccess: (found): HashMap.HashMap<string, readonly string[]> =>
+          HashMap.fromIterable(
+            Record.toEntries(
+              Record.map(
+                EffectArray.groupBy(found, (row) => row.goal_instance_id),
+                (group) => group.map((row) => row.depends_on),
+              ),
             ),
           ),
-        ),
-      ),
-      Effect.mapError(failed),
+        onFailure: failed,
+      }),
     );
   /** One update stamped with the current time. */
   const touch = (update: (at: number) => Effect.Effect<unknown, SqlError.SqlError>) =>
@@ -284,7 +287,7 @@ const make = Effect.gen(function* () {
             existing(other),
             Effect.when(refused("other_project"), Effect.succeed(!HashSet.has(project, other))),
           ),
-        { discard: true },
+        { discard: true, concurrency: 1 },
       );
       const current = HashMap.set(yield* edges(goal.projectId), goalInstanceId, wanted);
       yield* Effect.when(
@@ -300,7 +303,7 @@ const make = Effect.gen(function* () {
               wanted,
               (other) => sql`INSERT INTO kanban_goal_dependencies
                 (goal_instance_id, depends_on, created_at) VALUES (${goalInstanceId}, ${other}, ${at})`,
-              { discard: true },
+              { discard: true, concurrency: 1 },
             ),
           ),
         )
@@ -330,8 +333,10 @@ const make = Effect.gen(function* () {
     specRejections: (goalInstanceId: string) =>
       sql`SELECT spec_rejections FROM kanban_goals WHERE goal_instance_id = ${goalInstanceId}`.pipe(
         rows(SpecRejectionsRow),
-        Effect.map((found) => found[0]?.spec_rejections ?? 0),
-        Effect.mapError(failed),
+        Effect.mapBoth({
+          onSuccess: (found) => found[0]?.spec_rejections ?? 0,
+          onFailure: failed,
+        }),
       ),
 
     setSpecRejections: (goalInstanceId: string, count: number) =>
@@ -359,10 +364,11 @@ const make = Effect.gen(function* () {
       sql`SELECT protected_branches_json FROM kanban_project_settings
           WHERE project_id = ${projectId}`.pipe(
         rows(SettingsRow),
-        Effect.map((found): readonly string[] =>
-          found[0] === undefined ? defaultProtectedBranches : found[0].protected_branches_json,
-        ),
-        Effect.mapError(failed),
+        Effect.mapBoth({
+          onSuccess: (found): readonly string[] =>
+            found[0] === undefined ? defaultProtectedBranches : found[0].protected_branches_json,
+          onFailure: failed,
+        }),
       ),
 
     setProtectedBranches: Effect.fn("GoalSchedules.setProtectedBranches")(function* (

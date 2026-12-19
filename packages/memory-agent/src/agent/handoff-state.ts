@@ -36,7 +36,7 @@ export const fingerprint = (message: ConversationMessage | JsonValue | undefined
     JSON.stringify(message, (_key, value) =>
       Predicate.isObject(value) && !Array.isArray(value)
         ? Object.fromEntries(
-            Object.entries(value).sort(([left], [right]) => left.localeCompare(right)),
+            Object.entries(value).toSorted(([left], [right]) => left.localeCompare(right)),
           )
         : value,
     ) ?? "missing",

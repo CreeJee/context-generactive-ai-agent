@@ -11,6 +11,7 @@ import "../../app.css";
 import { ReportDelivery } from "./report-delivery";
 
 const DeliveryCommandJson = Schema.fromJsonString(DeliveryCommand);
+const encodeDeliveryResult = Schema.encodeEffect(ReportDeliveryResult);
 import { DiagnosisState, ReportDiagnosisReview } from "./report-diagnosis";
 
 describe("report review and delivery", () => {
@@ -20,9 +21,11 @@ describe("report review and delivery", () => {
         Response.json({ configured: true, webhookIdSuffix: "5678", defectReports: true }),
         new Response(null, { status: 504 }),
         Response.json(
-          ReportDeliveryResult.cases.uncertain_duplicate.make({
-            attemptedAt: "2026-10-12T00:00:00.000Z",
-          }),
+          yield* encodeDeliveryResult(
+            ReportDeliveryResult.cases.uncertain_duplicate.make({
+              attemptedAt: "2026-10-12T00:00:00.000Z",
+            }),
+          ),
         ),
       ];
       const bodies: string[] = [];
@@ -95,10 +98,12 @@ describe("report review and delivery", () => {
       );
       delivered.resolve(
         Response.json(
-          ReportDeliveryResult.cases.delivered.make({
-            messageId: "m-1",
-            deliveredAt: "2026-11-11T00:00:00.000Z",
-          }),
+          yield* encodeDeliveryResult(
+            ReportDeliveryResult.cases.delivered.make({
+              messageId: "m-1",
+              deliveredAt: "2026-11-11T00:00:00.000Z",
+            }),
+          ),
         ),
       );
       yield* sdkCall(() =>

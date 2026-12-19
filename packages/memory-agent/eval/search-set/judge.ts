@@ -4,6 +4,7 @@
  * search system's run only costs the nodes no earlier system returned. A second model can grade a
  * share of the same pairs into its own file, and `agreement` compares the two.
  */
+import * as Num from "effect/Number";
 import {
   Array as Arr,
   Console,
@@ -117,7 +118,7 @@ const gradeBatches = Effect.fn("searchSet.gradeBatches")(function* (
     { concurrency },
   );
   const total = batches.reduce((sum, { batch }) => sum + batch.length, 0);
-  const done = graded.reduce((sum, count) => sum + count, 0);
+  const done = Num.sumAll(graded);
   yield* Console.log(`graded ${done} of ${total}; left for a later run ${total - done}`);
 });
 
@@ -149,7 +150,9 @@ export const judgePools = Effect.fn("searchSet.judge")(function* ({
   const needOf = HashMap.fromIterable(
     Iterable.map(yield* readRows(files.items), (item) => [item.item, item.need] as const),
   );
-  const ranked = (yield* Effect.forEach(names, (name) => readRows(files.run(name)))).flat();
+  const ranked = (yield* Effect.forEach(names, (name) => readRows(files.run(name)), {
+    concurrency: 1,
+  })).flat();
   const pooled = Arr.groupBy(
     ranked.flatMap((row) =>
       Option.toArray(HashMap.get(needOf, row.item)).flatMap((need) =>
@@ -161,15 +164,18 @@ export const judgePools = Effect.fn("searchSet.judge")(function* ({
   const judged = HashSet.fromIterable(
     Iterable.map(yield* readRows(files.judgments), ({ need, node }) => pairKey(need, node)),
   );
-  const work = yield* Effect.forEach(yield* readRows(files.needs), (need) =>
-    Effect.map(
-      nodeRecords(
-        Arr.dedupe([...need.known, ...(pooled[need.need] ?? []).map(({ node }) => node)]).filter(
-          (node) => !HashSet.has(judged, pairKey(need.need, node)),
+  const work = yield* Effect.forEach(
+    yield* readRows(files.needs),
+    (need) =>
+      Effect.map(
+        nodeRecords(
+          Arr.dedupe([...need.known, ...(pooled[need.need] ?? []).map(({ node }) => node)]).filter(
+            (node) => !HashSet.has(judged, pairKey(need.need, node)),
+          ),
         ),
+        (records): Work => ({ need, records }),
       ),
-      (records): Work => ({ need, records }),
-    ),
+    { concurrency: 1 },
   );
   yield* Console.log(`runs ${names.join(", ")}; depth ${depth}`);
   yield* gradeBatches(
@@ -211,10 +217,11 @@ export const judgeCheck = Effect.fn("searchSet.judgeCheck")(function* ({
   const work = yield* Effect.forEach(
     (yield* readRows(files.needs)).filter((need) => Object.hasOwn(pending, need.need)),
     (need) =>
-      Effect.map(nodeRecords(pending[need.need]!.map(({ node }) => node)), (records): Work => ({
+      Effect.map(nodeRecords(pending[need.need].map(({ node }) => node)), (records): Work => ({
         need,
         records,
       })),
+    { concurrency: 1 },
   );
   yield* gradeBatches(file, work, concurrency);
 });
@@ -251,9 +258,9 @@ export const agreement = Effect.fn("searchSet.agreement")(function* ({
     Arr.countBy(pairs, (pair) => pair[side] === grade) / n;
   const weight = (a: number, b: number) => ((a - b) / 2) ** 2;
   const observed = pairs.reduce((sum, [a, b]) => sum + weight(a, b), 0) / n;
-  const expected = grades
-    .flatMap((a) => grades.map((b) => weight(a, b) * share(a, 0) * share(b, 1)))
-    .reduce((sum, value) => sum + value, 0);
+  const expected = Num.sumAll(
+    grades.flatMap((a) => grades.map((b) => weight(a, b) * share(a, 0) * share(b, 1))),
+  );
   const exact = Arr.countBy(pairs, ([a, b]) => a === b) / n;
   const binary = Arr.countBy(pairs, ([a, b]) => a > 0 === b > 0) / n;
   yield* Console.log(

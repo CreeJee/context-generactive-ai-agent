@@ -256,7 +256,7 @@ const makeEngine = Effect.gen(function* () {
     yield* Effect.forEach(
       cancelled,
       (clockName) => FiberMap.remove(clocks, `${executionId}/${clockName}`),
-      { discard: true },
+      { discard: true, concurrency: 1 },
     );
   });
 
@@ -476,7 +476,7 @@ const makeEngine = Effect.gen(function* () {
       yield* Effect.forEach(
         pending,
         (execution) => resumeExecution(workflow, execution.executionId),
-        { discard: true },
+        { discard: true, concurrency: 1 },
       );
     }),
     execute: <const Discard extends boolean>(
@@ -627,6 +627,7 @@ const makeEngine = Effect.gen(function* () {
 
   yield* Effect.forEach(yield* defect("clock.pending", () => storage.pendingClocks), armClock, {
     discard: true,
+    concurrency: 1,
   });
 
   return engine;

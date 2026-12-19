@@ -108,7 +108,7 @@ it.effect("retained native implementation binds fresh central clients and pins e
         Effect.map(model.generateText({ prompt: `fresh-${index}` }), (reply) =>
           expect(reply.text).toBe("native reply"),
         ),
-      { discard: true },
+      { discard: true, concurrency: 1 },
     );
     expect(requests.map((request) => request.auth)).toEqual(["Bearer first", "Bearer second"]);
     expect(requests[0]?.body).toContain("fresh-0");

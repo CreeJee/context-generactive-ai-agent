@@ -22,11 +22,11 @@ const request = HistoryPageRequest.cases;
 const snapshot = HistoryPageSnapshot.cases;
 
 const fixture = <A, E>(program: Effect.Effect<A, E, RunStore | SqlClient.SqlClient>) =>
-  Effect.scoped(
-    Effect.flatMap(
-      Layer.build(RunStore.layer.pipe(Layer.provideMerge(Database.layer(":memory:")))),
-      (context) => Effect.provideContext(program, context),
-    ),
+  RunStore.layer.pipe(
+    Layer.provideMerge(Database.layer(":memory:")),
+    Layer.build,
+    Effect.flatMap((context) => Effect.provideContext(program, context)),
+    Effect.scoped,
   );
 
 /** What `ChatState` does at startup, or for `threadId` after an import. */
@@ -95,7 +95,7 @@ describe("history pages", () => {
             details.some((detail) => /^SCAN (chat_\w+|thread|m|n|cursor)\b/.test(detail)),
           ).toBe(false);
         }),
-        { discard: true },
+        { discard: true, concurrency: 1 },
       );
       expect(yield* store.thread("a")).toEqual(messages);
     }).pipe(fixture),

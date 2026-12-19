@@ -1,3 +1,4 @@
+import * as Num from "effect/Number";
 import {
   Array as Arr,
   Chunk,
@@ -323,7 +324,7 @@ const make = (options: KanbanOrchestratorOptions) =>
 
     /** The card's latest attempt, the one whose outcome the loop is acting on. */
     const latestAttempt = (goal: KanbanGoal, cardId: string) =>
-      Effect.map(attempts.nextAttemptNo(goal.goalInstanceId, cardId), (next) => next - 1);
+      Effect.map(attempts.nextAttemptNo(goal.goalInstanceId, cardId), Num.decrement);
 
     /**
      * Asks a person about a card the loop saw in `from`; the request moves the card to
@@ -900,7 +901,7 @@ const make = (options: KanbanOrchestratorOptions) =>
             followAnswer(goal, request, answer),
             attempts.markDecisionFollowed(request),
           ),
-        { discard: true },
+        { discard: true, concurrency: 1 },
       );
     });
 
@@ -935,7 +936,7 @@ const make = (options: KanbanOrchestratorOptions) =>
               Option.exists((attempt) => !attempt.handled),
             ),
           ),
-        { discard: true },
+        { discard: true, concurrency: 1 },
       );
     });
 
@@ -952,7 +953,7 @@ const make = (options: KanbanOrchestratorOptions) =>
             runs.stop(goalInstanceId, step.id),
             FiberMap.remove(integrations, `${goalInstanceId}:${step.id}`),
           ),
-        { discard: true },
+        { discard: true, concurrency: 1 },
       );
       yield* attempts.stopGoal(goalInstanceId);
       yield* decisions.close(
@@ -1066,10 +1067,10 @@ const make = (options: KanbanOrchestratorOptions) =>
       if (waiting.length === 0 || state.goal === null) return;
       const goalArtifact = state.goal;
       // The Goal's conversation says under which permission mode its cards are approved.
-      const found = yield* Effect.all([
-        projects.get(goal.projectId),
-        sessions.get(goal.sessionId),
-      ]).pipe(Effect.option);
+      const found = yield* Effect.all(
+        [projects.get(goal.projectId), sessions.get(goal.sessionId)],
+        { concurrency: 1 },
+      ).pipe(Effect.option);
       if (Option.isNone(found)) return;
       const project = projectUnder(...found.value);
       // A card cancelled or approved since the read refuses the batch; the next look settles the rest.
@@ -1166,7 +1167,7 @@ const make = (options: KanbanOrchestratorOptions) =>
         outcomes,
         ({ attempt, outcome }) =>
           Effect.when(attempts.markHandled(attempt), takeUp(goal, before, attempt, outcome)),
-        { discard: true },
+        { discard: true, concurrency: 1 },
       );
 
       yield* settleApprovals(goal, before);
@@ -1214,7 +1215,7 @@ const make = (options: KanbanOrchestratorOptions) =>
               (integrating) => !integrating,
             ),
           ),
-        { discard: true },
+        { discard: true, concurrency: 1 },
       );
 
       const executing = state.phase === "running" && state.plan?.status === "executing";
@@ -1238,7 +1239,7 @@ const make = (options: KanbanOrchestratorOptions) =>
               ? Effect.succeed(true)
               : move(goal, step.id, "ready", "in_progress", `card ${step.id} assigned`),
           ),
-        { discard: true },
+        { discard: true, concurrency: 1 },
       );
 
       // The Goal is reached: the merge queue takes it into its target branch.
@@ -1444,7 +1445,7 @@ const make = (options: KanbanOrchestratorOptions) =>
             notes,
           });
         }),
-        { discard: true },
+        { discard: true, concurrency: 1 },
       );
     });
 
@@ -1462,7 +1463,7 @@ const make = (options: KanbanOrchestratorOptions) =>
           ),
           { onlyIfMissing: true },
         ),
-      { discard: true },
+      { discard: true, concurrency: 1 },
     );
 
     return {
@@ -1588,7 +1589,7 @@ const make = (options: KanbanOrchestratorOptions) =>
                 ? { ...current.reason, awaitingUser: true }
                 : current.reason,
             })),
-          { discard: true },
+          { discard: true, concurrency: 1 },
         );
         yield* Effect.when(
           events.publishSession(sessionId, "run-state"),
@@ -1664,9 +1665,9 @@ const make = (options: KanbanOrchestratorOptions) =>
                   "ready",
                   `card ${step.id} stopped by the user's stop`,
                 ).pipe(Effect.andThen(runs.stop(goal.goalInstanceId, step.id))),
-              { discard: true },
+              { discard: true, concurrency: 1 },
             ),
-          { discard: true },
+          { discard: true, concurrency: 1 },
         );
       }, looking.withPermits(1)),
 
@@ -1677,7 +1678,10 @@ const make = (options: KanbanOrchestratorOptions) =>
       stopSession: Effect.fn("KanbanOrchestrator.stopSession")(function* (sessionId: string) {
         const goals = (yield* attempts.activeGoals).filter((goal) => goal.sessionId === sessionId);
         const steps = (yield* workflows.get(sessionId)).plan?.steps ?? [];
-        yield* Effect.forEach(goals, (goal) => halt(goal, steps), { discard: true });
+        yield* Effect.forEach(goals, (goal) => halt(goal, steps), {
+          discard: true,
+          concurrency: 1,
+        });
       }, looking.withPermits(1)),
 
       /**

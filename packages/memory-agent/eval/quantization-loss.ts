@@ -11,6 +11,8 @@
  * it does not change it. Query vectors come from the copy's relevance set when it exists, else
  * from the project's newest user texts. Nothing it reads is printed but counts and scores.
  */
+import { Array as Arr } from "effect";
+import * as Num from "effect/Number";
 import { DatabaseSync } from "node:sqlite";
 import { NodeFileSystem } from "@effect/platform-node";
 import {
@@ -79,7 +81,7 @@ const project = (
         .all(),
     ),
   )
-)[0]!.project_id;
+)[0].project_id;
 const texts = (
   await Effect.runPromise(
     Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ text: Schema.String })))(
@@ -119,7 +121,9 @@ const relevanceQueries = Effect.gen(function* () {
   const lines = (yield* fs.readFileString(path.join(storage, "relevance.jsonl")))
     .split("\n")
     .filter((line) => line.trim().length > 0);
-  return (yield* Effect.forEach(lines, (line) => decodeItem(line))).map((item) => item.query);
+  return (yield* Effect.forEach(lines, (line) => decodeItem(line), { concurrency: 1 })).map(
+    (item) => item.query,
+  );
 }).pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
 
 interface QueryRow {
@@ -151,20 +155,17 @@ const program = Effect.gen(function* () {
   vectors.forEach((vector, position) => flat.set(vector, position * embedder.dimensions));
   const ids = vectors.map((_, position) => String(position));
   index.add(flat, ids);
-  const dot = (a: Float32Array, b: Float32Array) => {
-    let sum = 0;
-    for (let i = 0; i < a.length; i++) sum += a[i]! * b[i]!;
-    return sum;
-  };
+  const dot = (a: Float32Array, b: Float32Array) =>
+    a.reduce((sum, value, i) => sum + value * b[i], 0);
   yield* Effect.forEach(
     queries,
     (query, queryIndex) =>
       Effect.sync(() => {
-        const q = queryVectors[queryIndex]!;
+        const q = queryVectors[queryIndex];
         const exactStarted = performance.now();
         const exact = vectors
           .map((vector, position) => ({ position, score: dot(q, vector) }))
-          .sort((a, b) => b.score - a.score);
+          .toSorted((a, b) => b.score - a.score);
         const exactMs = performance.now() - exactStarted;
         const searchStarted = performance.now();
         const hits = index.search(q, Math.min(12, vectors.length));
@@ -179,14 +180,14 @@ const program = Effect.gen(function* () {
             HashSet.size(HashSet.intersection(head, quantSet)) / Math.min(limit, vectors.length)
           );
         };
-        const exactTop1 = exact[0]!.position;
+        const exactTop1 = exact[0].position;
         const quantRank = quantOrder.indexOf(exactTop1);
         const exactScore = HashMap.fromIterable(
           Iterable.map(exact, (entry) => [entry.position, entry.score] as const),
         );
         const deltas = quantOrder.map((position, rank) =>
           Math.abs(
-            hits.scores[rank]! - Option.getOrElse(HashMap.get(exactScore, position), () => 0),
+            hits.scores[rank] - Option.getOrElse(HashMap.get(exactScore, position), () => 0),
           ),
         );
         rows.push({
@@ -194,17 +195,16 @@ const program = Effect.gen(function* () {
           overlap12: overlap(12),
           top1Same: quantOrder[0] === exactTop1,
           exactTop1QuantRank: quantRank < 0 ? -1 : quantRank + 1,
-          deltaMean:
-            deltas.length === 0 ? 0 : deltas.reduce((sum, d) => sum + d, 0) / deltas.length,
-          deltaMax: deltas.length === 0 ? 0 : Math.max(...deltas),
+          deltaMean: Option.getOrElse(Num.divide(Num.sumAll(deltas), deltas.length), () => 0),
+          deltaMax: Arr.reduce(deltas, 0, (best, value) => Math.max(best, value)),
           searchMs,
           exactMs,
         });
       }),
-    { discard: true },
+    { discard: true, concurrency: 1 },
   );
   const mean = (values: readonly number[]) =>
-    values.length === 0 ? 0 : values.reduce((sum, value) => sum + value, 0) / values.length;
+    Option.getOrElse(Num.divide(Num.sumAll(values), values.length), () => 0);
   const quantRankValues = rows
     .filter((row) => row.exactTop1QuantRank > 0)
     .map((row) => row.exactTop1QuantRank);

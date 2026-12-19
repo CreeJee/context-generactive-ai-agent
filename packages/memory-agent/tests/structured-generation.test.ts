@@ -170,6 +170,7 @@ describe("structured generation", () => {
       const calls = yield* Effect.forEach(
         [unselected, signedOut, unlisted],
         ({ invocations }) => invocations,
+        { concurrency: 1 },
       );
       expect(calls).toEqual([[], [], []]);
     }).pipe(withTestPlatform),

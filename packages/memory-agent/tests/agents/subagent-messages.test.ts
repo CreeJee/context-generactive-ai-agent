@@ -1,3 +1,4 @@
+import * as Num from "effect/Number";
 import { Array as Arr, Deferred, Effect, Fiber, Option, Ref, Schema, Stream } from "effect";
 import { expect } from "vite-plus/test";
 import { AgentChat } from "../../src/agent/chat.ts";
@@ -97,9 +98,10 @@ const runCard = Effect.fnUntraced(function* (
 /** The id of the session's agent named `name`, once it exists. */
 const agentNamed = (sessionId: string, name: string) =>
   until(
-    Effect.map(
-      current(Effect.flatMap(Subagents, (all) => all.statuses(sessionId, Option.none()))),
-      (agents) => agents.some((agent) => agent.name === name),
+    Subagents.pipe(
+      Effect.flatMap((all) => all.statuses(sessionId, Option.none())),
+      current,
+      Effect.map((agents) => agents.some((agent) => agent.name === name)),
     ),
     `agent ${name}`,
   ).pipe(
@@ -196,7 +198,7 @@ testAgent({ testProvider: { responder } })("messages to subagents", (it) => {
       yield* Effect.forkChild(
         Stream.runForEach(frames, (frame) =>
           Effect.when(
-            Ref.update(progress, (count) => count + 1),
+            Ref.update(progress, Num.increment),
             Effect.succeed(frame.event === "changed" && frame.data.topic === "subagent-progress"),
           ),
         ),
@@ -229,15 +231,18 @@ testAgent({ testProvider: { responder } })("messages to subagents", (it) => {
         Effect.flatMap(Subagents, (all) => all.statuses(sessionId, Option.none())),
       );
       expect(agents.map((agent) => agent.board?.role ?? null)).toEqual(["card_verify", null]);
-      yield* Effect.forEach(agents, (agent) =>
-        Effect.map(Effect.flip(message(sessionId, agent.id, "again please")), (refused) =>
-          expect(refused).toEqual({ error: "agent_finished" }),
-        ),
+      yield* Effect.forEach(
+        agents,
+        (agent) =>
+          Effect.map(Effect.flip(message(sessionId, agent.id, "again please")), (refused) =>
+            expect(refused).toEqual({ error: "agent_finished" }),
+          ),
+        { concurrency: 1 },
       );
       expect(yield* Effect.flip(message(sessionId, "no-such-agent", "hello"))).toEqual({
         error: "subagent_not_found",
       });
-      expect(yield* Effect.flip(message(sessionId, agents[0]!.id, "  "))).toEqual({
+      expect(yield* Effect.flip(message(sessionId, agents[0].id, "  "))).toEqual({
         error: "empty_message",
       });
     }),
@@ -302,9 +307,10 @@ testAgent({ testProvider: { responder } })("messages to subagents", (it) => {
           (entry) => entry.role === "user" && messageText(entry).includes("cover empty input"),
         );
       yield* until(
-        Effect.map(
-          current(Effect.flatMap(RunStore, (store) => store.thread(sessionId))),
-          (stored) => turn(stored) !== undefined,
+        RunStore.pipe(
+          Effect.flatMap((store) => store.thread(sessionId)),
+          current,
+          Effect.map((stored) => turn(stored) !== undefined),
         ),
         "the planner's turn",
       );

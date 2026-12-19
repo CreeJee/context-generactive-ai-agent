@@ -154,12 +154,10 @@ export const pickedModel = (options: {
           provider: offered.provider,
           ...optionalProperty("account", offered.account),
           model: offered.model,
-          reasoningEffort: Option.getOrElse(
-            Option.map(
-              Option.filter(current, (now) => offers(offered, now)),
-              (now) => now.reasoningEffort,
-            ),
-            () => offered.defaultEffort,
+          reasoningEffort: current.pipe(
+            Option.filter((now) => offers(offered, now)),
+            Option.map((now) => now.reasoningEffort),
+            Option.getOrElse(() => offered.defaultEffort),
           ),
         }),
       ),

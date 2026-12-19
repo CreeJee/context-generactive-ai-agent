@@ -113,11 +113,14 @@ const tscDeclarations = Effect.fn("Declarations.tsc")(function* (
     timeout: 5 * 60 * 1000,
   }).pipe(Effect.ignore);
   // With --rootDir at the checkout root, each file's .d.ts sits at its own repository path.
-  const found = yield* Effect.forEach(files, (file) =>
-    fs.readFileString(path.join(outDir, declarationName(file))).pipe(
-      Effect.map((text) => Option.some([file, withoutSourceMap(text)] as const)),
-      Effect.orElseSucceed(() => Option.none<readonly [string, string]>()),
-    ),
+  const found = yield* Effect.forEach(
+    files,
+    (file) =>
+      fs.readFileString(path.join(outDir, declarationName(file))).pipe(
+        Effect.map((text) => Option.some([file, withoutSourceMap(text)] as const)),
+        Effect.orElseSucceed(() => Option.none<readonly [string, string]>()),
+      ),
+    { concurrency: 1 },
   );
   return Arr.getSomes(found);
 }, Effect.scoped);
@@ -261,8 +264,10 @@ export const extractDeclarations = Effect.fn("Declarations.extract")(function* (
 ) {
   const fs = yield* FileSystem.FileSystem;
   const files = yield* changedSourceFiles(toolRoot, targetBranch);
-  const grouped = yield* Effect.forEach(files, (file) =>
-    Effect.map(nearestTsconfig(toolRoot, file), (folder) => [folder, file] as const),
+  const grouped = yield* Effect.forEach(
+    files,
+    (file) => Effect.map(nearestTsconfig(toolRoot, file), (folder) => [folder, file] as const),
+    { concurrency: 1 },
   );
   const projects = Arr.groupBy(
     grouped.flatMap(([folder, file]) =>
@@ -270,42 +275,48 @@ export const extractDeclarations = Effect.fn("Declarations.extract")(function* (
     ),
     ([folder]) => folder,
   );
-  const emitted = yield* Effect.forEach(Object.entries(projects), ([folder, members]) =>
-    Effect.flatMap(
-      Effect.findFirst(
-        [
-          path.join(toolRoot, folder, "node_modules", ".bin", "tsc"),
-          path.join(toolRoot, "node_modules", ".bin", "tsc"),
-        ],
-        (candidate) => fs.exists(candidate).pipe(Effect.orElseSucceed(() => false)),
+  const emitted = yield* Effect.forEach(
+    Object.entries(projects),
+    ([folder, members]) =>
+      Effect.flatMap(
+        Effect.findFirst(
+          [
+            path.join(toolRoot, folder, "node_modules", ".bin", "tsc"),
+            path.join(toolRoot, "node_modules", ".bin", "tsc"),
+          ],
+          (candidate) => fs.exists(candidate).pipe(Effect.orElseSucceed(() => false)),
+        ),
+        (tsc) =>
+          Option.match(tsc, {
+            onNone: () => Effect.succeed<ReadonlyArray<readonly [string, string]>>([]),
+            onSome: (found) =>
+              tscDeclarations(
+                toolRoot,
+                found,
+                folder,
+                members.map(([, file]) => file),
+              ),
+          }),
       ),
-      (tsc) =>
-        Option.match(tsc, {
-          onNone: () => Effect.succeed<ReadonlyArray<readonly [string, string]>>([]),
-          onSome: (found) =>
-            tscDeclarations(
-              toolRoot,
-              found,
-              folder,
-              members.map(([, file]) => file),
-            ),
-        }),
-    ),
+    { concurrency: 1 },
   );
   const byFile = HashMap.fromIterable(emitted.flat());
-  return yield* Effect.forEach(files, (file) =>
-    Effect.gen(function* () {
-      const source = yield* fs.readFileString(path.join(toolRoot, file));
-      const declaration = yield* Option.match(HashMap.get(byFile, file), {
-        onSome: Effect.succeed,
-        onNone: () => fallbackDeclaration(file, source),
-      });
-      const module = yield* codeModuleOf(file, source, noResolution);
-      return {
-        path: file,
-        declaration,
-        exports: module.exports.map(({ name }) => name),
-      } satisfies FileDeclaration;
-    }),
+  return yield* Effect.forEach(
+    files,
+    (file) =>
+      Effect.gen(function* () {
+        const source = yield* fs.readFileString(path.join(toolRoot, file));
+        const declaration = yield* Option.match(HashMap.get(byFile, file), {
+          onSome: Effect.succeed,
+          onNone: () => fallbackDeclaration(file, source),
+        });
+        const module = yield* codeModuleOf(file, source, noResolution);
+        return {
+          path: file,
+          declaration,
+          exports: module.exports.map(({ name }) => name),
+        } satisfies FileDeclaration;
+      }),
+    { concurrency: 1 },
   );
 });

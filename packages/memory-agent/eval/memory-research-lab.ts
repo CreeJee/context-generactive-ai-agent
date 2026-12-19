@@ -239,18 +239,22 @@ const runStageEffects = Effect.fn("lab.stage.effects")(function* (stage: Stage) 
     sets.flatMap((set) => set.sessions),
     Effect.fnUntraced(function* (statements) {
       const session = yield* (yield* Sessions).create(project.id);
-      return yield* Effect.forEach(statements, (statement) =>
-        Effect.map(
-          nodes.append({
-            projectId: project.id,
-            sessionId: session.id,
-            kind: statement.kind ?? "user",
-            text: statement.text,
-          }),
-          (node) => [node.id, statement.key] as const,
-        ),
+      return yield* Effect.forEach(
+        statements,
+        (statement) =>
+          Effect.map(
+            nodes.append({
+              projectId: project.id,
+              sessionId: session.id,
+              kind: statement.kind ?? "user",
+              text: statement.text,
+            }),
+            (node) => [node.id, statement.key] as const,
+          ),
+        { concurrency: 1 },
       );
     }),
+    { concurrency: 1 },
   );
   const keys = MutableHashMap.fromIterable(recorded.flat());
   const indexer = yield* Indexer;
@@ -260,33 +264,37 @@ const runStageEffects = Effect.fn("lab.stage.effects")(function* (stage: Stage) 
   const search = yield* MemorySearch;
 
   // Each set's queries, timed one at a time, with where the expected statement ranked (-1: not found).
-  const measured = yield* Effect.forEach(sets, (set) =>
-    Effect.map(
-      Effect.forEach(
-        set.queries,
-        Effect.fnUntraced(function* (item) {
-          const startedAt = process.hrtime.bigint();
-          const result = yield* search.find({
-            query: item.query,
-            projectId: project.id,
-            limit: 10,
-          });
-          const queryNanos = process.hrtime.bigint() - startedAt;
-          const found = result.matches.map((match) =>
-            Option.getOrUndefined(MutableHashMap.get(keys, match.id)),
-          );
-          return {
-            item,
-            found,
-            rank: found.indexOf(item.expected),
-            queryNanos,
-            unindexed: result.coverage?.unindexed ?? -1,
-            degraded: result.degraded,
-          };
-        }),
+  const measured = yield* Effect.forEach(
+    sets,
+    (set) =>
+      Effect.map(
+        Effect.forEach(
+          set.queries,
+          Effect.fnUntraced(function* (item) {
+            const startedAt = process.hrtime.bigint();
+            const result = yield* search.find({
+              query: item.query,
+              projectId: project.id,
+              limit: 10,
+            });
+            const queryNanos = process.hrtime.bigint() - startedAt;
+            const found = result.matches.map((match) =>
+              Option.getOrUndefined(MutableHashMap.get(keys, match.id)),
+            );
+            return {
+              item,
+              found,
+              rank: found.indexOf(item.expected),
+              queryNanos,
+              unindexed: result.coverage?.unindexed ?? -1,
+              degraded: result.degraded,
+            };
+          }),
+          { concurrency: 1 },
+        ),
+        (queries) => ({ set, queries }),
       ),
-      (queries) => ({ set, queries }),
-    ),
+    { concurrency: 1 },
   );
   const metrics = measured.map(({ set, queries }): SetMetrics => {
     const ranks = queries.map(({ rank }) => rank);
@@ -346,25 +354,23 @@ const evaluateStage = Effect.fn("lab.stage")(function* (stage: Stage) {
   const base = yield* fs.makeTempDirectory({ directory: tmpBase, prefix: labPrefix });
   // The stage runs inside the layer's own scope: scoping the build alone would release the one
   // SQLite connection before the stage runs (eval/recall.ts owns its scope the same way).
-  const outcome = yield* Effect.scoped(
-    Effect.flatMap(
-      Layer.build(
-        memoryAgentLayer(join(base, "storage"), {
-          embedder: stage.embedder,
-          searchTuning: { text: stage.text, morph: stage.morph },
-          interpretAutomatically: false,
-          summarizeAutomatically: false,
-          sweepSecrets: false,
-          importsHome: join(base, "imports"),
-          importsWatching: false,
-          secrets: SecretStore.memory,
-          skillsHome: join(base, "home"),
-          kanbanWorktreesBase: join(base, "kanban"),
-        }),
-      ),
-      (servicesContext) => Effect.provideContext(runStageEffects(stage), servicesContext),
+  const outcome = yield* memoryAgentLayer(join(base, "storage"), {
+    embedder: stage.embedder,
+    searchTuning: { text: stage.text, morph: stage.morph },
+    interpretAutomatically: false,
+    summarizeAutomatically: false,
+    sweepSecrets: false,
+    importsHome: join(base, "imports"),
+    importsWatching: false,
+    secrets: SecretStore.memory,
+    skillsHome: join(base, "home"),
+    kanbanWorktreesBase: join(base, "kanban"),
+  }).pipe(
+    Layer.build,
+    Effect.flatMap((servicesContext) =>
+      Effect.provideContext(runStageEffects(stage), servicesContext),
     ),
-  ).pipe(
+    Effect.scoped,
     // The stage result is what matters; a failed stage becomes one failed stage, not a dead run.
     Effect.catchCause((cause) => {
       const error = Cause.squash(cause);
@@ -412,7 +418,10 @@ const stageLines = (ok: StageResult): readonly string[] => [
   }`,
   ...(ok.sets.some((set) => set.missCount > 0)
     ? [
-        `  misses (처음 ${Math.min(6, Math.max(...ok.sets.map((set) => set.missCount)))}개):`,
+        `  misses (처음 ${Math.min(
+          6,
+          Arr.reduce(ok.sets, 0, (best, set) => Math.max(best, set.missCount)),
+        )}개):`,
         ...ok.sets.flatMap((set) => set.misses.map((miss) => `    ${miss}`)),
       ]
     : []),
@@ -431,13 +440,14 @@ const results = await nodePlatform.runPromise(
           ].join("\n"),
         ),
       ),
+    { concurrency: 1 },
   ),
 );
 await nodePlatform.runPromise(
   Effect.forEach(
     skipped,
     (entry) => Console.log(`\n== stage ${entry.name} — skipped: ${entry.reason} ==`),
-    { discard: true },
+    { discard: true, concurrency: 1 },
   ),
 );
 

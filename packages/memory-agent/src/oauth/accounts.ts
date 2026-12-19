@@ -233,13 +233,17 @@ const make = Effect.gen(function* () {
       }),
       () =>
         SynchronizedRef.update(runs, (states) =>
-          Option.match(Option.filter(HashMap.get(states, name), ProfileRunState.$is("active")), {
-            onNone: () => states,
-            onSome: (active) =>
-              active.count <= 1
-                ? HashMap.remove(states, name)
-                : HashMap.set(states, name, ProfileRunState.active({ count: active.count - 1 })),
-          }),
+          states.pipe(
+            HashMap.get(name),
+            Option.filter(ProfileRunState.$is("active")),
+            Option.match({
+              onNone: () => states,
+              onSome: (active) =>
+                active.count <= 1
+                  ? HashMap.remove(states, name)
+                  : HashMap.set(states, name, ProfileRunState.active({ count: active.count - 1 })),
+            }),
+          ),
         ),
     );
   };
@@ -256,10 +260,11 @@ const make = Effect.gen(function* () {
         return Effect.gen(function* () {
           yield* Effect.when(
             Effect.fail(rejected("oauth_profile_in_use")),
-            Effect.succeed(
-              ProfileRunState.$is("active")(
-                Option.getOrUndefined(HashMap.get(states, runKey(provider, id))),
-              ),
+            states.pipe(
+              HashMap.get(runKey(provider, id)),
+              Option.getOrUndefined,
+              ProfileRunState.$is("active"),
+              Effect.succeed,
             ),
           );
           yield* Effect.when(

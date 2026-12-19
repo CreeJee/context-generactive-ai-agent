@@ -39,7 +39,11 @@ function waitUntilBody<E = never, R = never>(
   return (Effect.isEffect(condition) ? condition : Effect.sync(condition)).pipe(
     Effect.repeat({ until: (ready) => ready, schedule: Schedule.spaced(20) }),
     Effect.timeoutOption(timeout),
-    Effect.tap((ready) => Effect.sync(() => expect(Option.isSome(ready), what).toBe(true))),
+    Effect.tap((ready) =>
+      Effect.sync(() =>
+        expect({ ready: Option.isSome(ready), what }).toEqual({ ready: true, what }),
+      ),
+    ),
     Effect.withSpan("waitUntil"),
   );
 }

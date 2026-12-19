@@ -197,17 +197,17 @@ testAgent()("Workflows", (it) => {
       yield* workflows.updateGoal(id, goal);
       const updatePlan = yield* workflowTool(id, "planning", "update_plan");
       const [store] = plan.steps;
-      expect(
-        yield* updatePlan({ ...plan, steps: [{ ...store!, outcomes: ["O1", "O9"] }] }),
-      ).toEqual({
-        error: "plan_outcomes_rejected",
-        issues: ["step store names outcome O9, which the current Goal does not have"],
-      });
+      expect(yield* updatePlan({ ...plan, steps: [{ ...store, outcomes: ["O1", "O9"] }] })).toEqual(
+        {
+          error: "plan_outcomes_rejected",
+          issues: ["step store names outcome O9, which the current Goal does not have"],
+        },
+      );
       expect((yield* workflows.get(id)).plan).toBeNull();
 
       yield* workflows.updatePlan(id, plan);
       const runId = yield* startRun(id);
-      const added = { ...store!, id: "expose", outcomes: ["O2"] };
+      const added = { ...store, id: "expose", outcomes: ["O2"] };
       const refused = yield* Effect.flip(
         workflows.editPlan(
           id,
@@ -301,12 +301,12 @@ testAgent()("Workflows", (it) => {
       yield* finishCard(id, "store");
       const [store] = plan.steps;
       const expose = {
-        ...store!,
+        ...store,
         id: "expose",
         title: "Expose artifacts",
         dependsOn: ["store"],
       };
-      const kept = yield* workflows.updatePlan(id, { ...plan, steps: [store!, expose] });
+      const kept = yield* workflows.updatePlan(id, { ...plan, steps: [store, expose] });
       expect(kept.plan?.steps).toMatchObject([
         { id: "store", status: "done" },
         { id: "expose", status: "ready" },
@@ -314,7 +314,7 @@ testAgent()("Workflows", (it) => {
       // Which outcomes a step serves is not its work: naming one keeps the step's progress.
       const tagged = yield* workflows.updatePlan(id, {
         ...plan,
-        steps: [{ ...store!, outcomes: ["O1"] }, expose],
+        steps: [{ ...store, outcomes: ["O1"] }, expose],
       });
       expect(tagged.plan?.steps).toMatchObject([
         { id: "store", outcomes: ["O1"], status: "done" },
@@ -323,7 +323,7 @@ testAgent()("Workflows", (it) => {
       // A step whose fields change starts over.
       const changed = yield* workflows.updatePlan(id, {
         ...plan,
-        steps: [{ ...store!, description: "Persist elsewhere" }, expose],
+        steps: [{ ...store, description: "Persist elsewhere" }, expose],
       });
       expect(changed.plan?.steps).toMatchObject([
         { id: "store", status: "ready" },
@@ -503,8 +503,10 @@ testAgent()("Workflows", (it) => {
       const sql = yield* SqlClient.SqlClient;
       const opened = yield* Deferred.make<void>();
       // Another caller for the same session, waiting for the one connection.
-      const other = yield* Effect.forkChild(
-        Effect.andThen(Deferred.await(opened), workflows.updateGoal(id, goal)),
+      const other = yield* opened.pipe(
+        Deferred.await,
+        Effect.andThen(workflows.updateGoal(id, goal)),
+        Effect.forkChild,
       );
       yield* sql
         .withTransaction(
@@ -566,7 +568,7 @@ testAgent()("Workflows", (it) => {
       });
       expect(latest.plan).toMatchObject({ version: 3, goalVersion: 2 });
       const rewrite = yield* Effect.flip(
-        sqlRun("UPDATE workflow_state_revisions SET phase = 'plan' WHERE id = ?", rows[0]!.id),
+        sqlRun("UPDATE workflow_state_revisions SET phase = 'plan' WHERE id = ?", rows[0].id),
       );
       expect(String(rewrite.reason.cause)).toContain("workflow revisions are immutable");
       const reworded = yield* Effect.flip(
@@ -766,16 +768,16 @@ testAgent()("server workflow action policy", (it) => {
             yield* Effect.forEach(
               ["chat", "goal", "run"] as const,
               (move) => matches(current, advertised.moves[move], workflows.move(id, move)),
-              { discard: true },
+              { discard: true, concurrency: 1 },
             );
             yield* Effect.forEach(
               ["pause", "resume", "stop"] as const,
               (action) =>
                 matches(current, advertised.controls[action], workflows.controlGoal(id, action)),
-              { discard: true },
+              { discard: true, concurrency: 1 },
             );
           }),
-          { discard: true },
+          { discard: true, concurrency: 1 },
         );
       }),
   );

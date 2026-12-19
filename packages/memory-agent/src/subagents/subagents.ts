@@ -690,15 +690,12 @@ const make = Effect.gen(function* () {
         : [true, HashSet.add(pending, subagentId)],
     ).pipe(
       Effect.flatMap((first) =>
-        Effect.when(
-          Effect.forkIn(
-            Effect.sleep(progressInterval).pipe(
-              Effect.andThen(Ref.update(progressing, HashSet.remove(subagentId))),
-              Effect.andThen(events.publishSession(parentSessionId, "subagent-progress")),
-            ),
-            scope,
-          ),
-          Effect.succeed(first),
+        progressInterval.pipe(
+          Effect.sleep,
+          Effect.andThen(Ref.update(progressing, HashSet.remove(subagentId))),
+          Effect.andThen(events.publishSession(parentSessionId, "subagent-progress")),
+          Effect.forkIn(scope),
+          Effect.when(Effect.succeed(first)),
         ),
       ),
       Effect.asVoid,
@@ -908,8 +905,10 @@ const make = Effect.gen(function* () {
       const relayedApprovalHook: RunHook = {
         admit: (_scope, planned) =>
           relayDecision(binding, row, handle, signal, planned).pipe(
-            Effect.map(Option.map((failure) => CallResult.Refused({ failure }))),
-            Effect.mapError(asRunFailed),
+            Effect.mapBoth({
+              onSuccess: Option.map((failure) => CallResult.Refused({ failure })),
+              onFailure: asRunFailed,
+            }),
           ),
       };
       // After the approval hook: a call that reaches here may run, so the heartbeat names it until
@@ -1024,7 +1023,7 @@ const make = Effect.gen(function* () {
         log.close.pipe(Effect.catch(logFailure("Subagent run log was not closed"))),
       );
       const logged = (written: Effect.Effect<void, RunLogFailed>) =>
-        Effect.catch(written, logFailure("Subagent run event was not logged"));
+        written.pipe(Effect.catch(logFailure("Subagent run event was not logged")));
       yield* logged(
         Effect.flatMap(Clock.currentTimeMillis, (timestamp) =>
           log.append({ type: "CUSTOM", name: runAcceptedEvent, value: {}, timestamp }),

@@ -1,3 +1,4 @@
+import * as Num from "effect/Number";
 import { Result, Function as EffectFunction } from "effect";
 import { Array as Arr, Data, Effect, HashSet, Option, Predicate, Schema, Stream } from "effect";
 import { PathRejected } from "./paths.ts";
@@ -397,7 +398,7 @@ const searchPagedFiles = Effect.fnUntraced(function* <R>(
           // A whole page is followed by the next one; a fallback finishes the file itself.
           const next =
             Result.isSuccess(result) && !result.success.lineTruncated
-              ? Option.map(Option.fromNullishOr(result.success.nextStartLine), (start) => start - 1)
+              ? Option.map(Option.fromNullishOr(result.success.nextStartLine), Num.decrement)
               : Option.none();
           return [Arr.of({ line, result }), next] as const;
         }),

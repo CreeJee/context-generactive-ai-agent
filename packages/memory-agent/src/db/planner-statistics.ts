@@ -68,7 +68,7 @@ export const refreshPlannerStatistics = Effect.fnUntraced(function* (scope: Scop
         !Option.exists(analyzedTable(optimize), (table) => HashSet.has(drainedTables, table)),
     ),
     ({ optimize }) => sql.unsafe(optimize),
-    { discard: true },
+    { discard: true, concurrency: 1 },
   );
 });
 
@@ -82,13 +82,12 @@ const warned = Effect.catch((error: { readonly _tag: string }) =>
  * hour. A failed refresh leaves the statistics as they were until the next one.
  */
 export const PlannerStatistics = {
-  layer: Layer.effectDiscard(
-    Effect.forkScoped(
-      warned(refreshPlannerStatistics("all")).pipe(
-        Effect.andThen(
-          warned(refreshPlannerStatistics("used")).pipe(Effect.delay(checkEvery), Effect.forever),
-        ),
-      ),
+  layer: refreshPlannerStatistics("all").pipe(
+    warned,
+    Effect.andThen(
+      warned(refreshPlannerStatistics("used")).pipe(Effect.delay(checkEvery), Effect.forever),
     ),
+    Effect.forkScoped,
+    Layer.effectDiscard,
   ),
 };

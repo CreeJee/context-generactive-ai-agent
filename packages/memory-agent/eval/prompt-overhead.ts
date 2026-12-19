@@ -98,11 +98,10 @@ const delegates = (request: LanguageModel.ProviderOptions) =>
 /** A model that keeps each request the loop sends it, as the provider would receive it. */
 const capturingModel = (requests: Ref.Ref<ReadonlyArray<LanguageModel.ProviderOptions>>) => {
   const streamText = (request: LanguageModel.ProviderOptions) =>
-    Stream.unwrap(
-      Effect.as(
-        Ref.update(requests, Arr.append(request)),
-        Stream.fromIterable(delegates(request) ? delegation : answer),
-      ),
+    requests.pipe(
+      Ref.update(Arr.append(request)),
+      Effect.as(Stream.fromIterable(delegates(request) ? delegation : answer)),
+      Stream.unwrap,
     );
   return LanguageModel.make({
     streamText,
@@ -184,7 +183,7 @@ const enableEverything = Effect.fnUntraced(function* (project: Project) {
   yield* Effect.forEach(
     servers.filter((server) => !server.shadowed),
     (server) => mcp.setTrusted(project, server.scope, server.name, true),
-    { discard: true },
+    { discard: true, concurrency: 1 },
   );
 });
 

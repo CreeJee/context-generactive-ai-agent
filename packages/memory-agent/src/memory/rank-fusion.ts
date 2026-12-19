@@ -1,3 +1,4 @@
+import * as Num from "effect/Number";
 import { Iterable, MutableHashMap, Option } from "effect";
 
 /** Standard Reciprocal Rank Fusion constant; damps the gap between neighbouring ranks. */
@@ -26,7 +27,7 @@ export function fuseRanks(input: {
       ),
     );
   });
-  const best = weights.reduce((sum, weight) => sum + weight, 0) / (fusionK + 1);
+  const best = Num.sumAll(weights) / (fusionK + 1);
   return MutableHashMap.fromIterable(
     Iterable.map(scores, ([id, score]) => [id, score / best] as const),
   );

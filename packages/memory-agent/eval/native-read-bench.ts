@@ -22,6 +22,7 @@
  * OS file cache may still hold the pages). "warm" repeats it on the same session.
  * Nothing it reads is printed: only counts and times. `--json` writes per-read rows (no text).
  */
+import * as Num from "effect/Number";
 import { DatabaseSync } from "node:sqlite";
 import {
   Array as Arr,
@@ -85,7 +86,7 @@ const select = (sql: string, ...params: (string | number)[]) => db.prepare(sql).
 const Count = Schema.Array(Schema.Struct({ n: Schema.Finite }));
 const count = (sql: string, ...params: (string | number)[]) =>
   Effect.runPromise(Schema.decodeUnknownEffect(Count)(select(sql, ...params))).then(
-    (rows) => rows[0]!.n,
+    (rows) => rows[0].n,
   );
 const QueryRecord = Schema.Struct({
   group: Schema.String,
@@ -117,7 +118,7 @@ const ownProject =
         select("SELECT project_id FROM nodes WHERE kind = 'user' ORDER BY seq DESC LIMIT 1"),
       ),
     )
-  )[0]!.project_id;
+  )[0].project_id;
 
 const quotedString = /"query"\s*:\s*"((?:[^"\\]|\\.)*)"/u;
 const decodeQuoted = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.String));
@@ -178,7 +179,7 @@ const recalls = users
       ? [
           window
             .map((w) => w.text)
-            .reverse()
+            .toReversed()
             .join("\n")
             .slice(0, 6_000),
         ]
@@ -197,6 +198,7 @@ const extra: ReadonlyArray<BenchQuery> =
             Effect.forEach(
               text.split("\n").filter((line) => line.trim().length > 0),
               (line) => decodeQueryRecord(line),
+              { concurrency: 1 },
             ),
           ),
         ),
@@ -224,7 +226,7 @@ if (lexicalDirectory !== undefined && !lexicalFound) {
 const lexical = lexicalDirectory === undefined ? null : LexicalIndex.open(lexicalDirectory, false);
 const randomUnit = () => {
   const values = Float32Array.from(
-    Effect.runSync(Effect.forEach(Arr.range(1, 384), () => Random.next)),
+    Effect.runSync(Effect.forEach(Arr.range(1, 384), () => Random.next, { concurrency: 1 })),
     (value) => value - 0.5,
   );
   const norm = Math.hypot(...values);
@@ -320,8 +322,8 @@ shared?.close();
 
 const quantile = (values: readonly number[], q: number) => {
   if (values.length === 0) return Number.NaN;
-  const sorted = [...values].sort((a, b) => a - b);
-  return sorted[Math.min(sorted.length - 1, Math.ceil(q * sorted.length) - 1)]!;
+  const sorted = values.toSorted(Num.Order);
+  return sorted[Math.min(sorted.length - 1, Math.ceil(q * sorted.length) - 1)];
 };
 const fmt = (value: number) => (Number.isNaN(value) ? "-" : value.toFixed(1));
 const stat = (values: readonly number[]) =>

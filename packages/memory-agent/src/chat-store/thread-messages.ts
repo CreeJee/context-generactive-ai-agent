@@ -82,7 +82,7 @@ export const threadMessages = Effect.gen(function* () {
      * texts it wrote, in order.
      */
     insertFrom: (threadId: string, seq: number, messages: ReadonlyArray<StoredMessage>) =>
-      Effect.forEach(messages, (message) => encodeMessage(message)).pipe(
+      Effect.forEach(messages, (message) => encodeMessage(message), { concurrency: 1 }).pipe(
         Effect.tap((texts) =>
           // Iterable's chunksOf reads the rows once; its pieces are never empty, as insert needs.
           Effect.forEach(
@@ -94,7 +94,7 @@ export const threadMessages = Effect.gen(function* () {
               Arr.isArrayNonEmpty,
             ),
             (chunk) => sql`INSERT INTO chat_thread_messages ${sql.insert(chunk)}`,
-            { discard: true },
+            { discard: true, concurrency: 1 },
           ),
         ),
       ),

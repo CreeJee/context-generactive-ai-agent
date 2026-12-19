@@ -48,13 +48,16 @@ const continuation = Effect.fnUntraced(function* (threadId: string, runId: strin
     case "completed":
       MutableHashMap.set(scripts, threadId, {
         ...script,
-        observed: yield* Effect.all({
-          request: requestStatus(runId),
-          identity: sqlGet(
-            "SELECT goal_instance_id FROM workflow_goal_identities WHERE session_id = ?",
-            threadId,
-          ),
-        }).pipe(Effect.provideService(SqlClient.SqlClient, script.sql), Effect.orDie),
+        observed: yield* Effect.all(
+          {
+            request: requestStatus(runId),
+            identity: sqlGet(
+              "SELECT goal_instance_id FROM workflow_goal_identities WHERE session_id = ?",
+              threadId,
+            ),
+          },
+          { concurrency: 1 },
+        ).pipe(Effect.provideService(SqlClient.SqlClient, script.sql), Effect.orDie),
       });
       return { text: "The request was accepted, not saved yet." };
     case "failed-run":

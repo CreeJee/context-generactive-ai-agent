@@ -79,22 +79,19 @@ layer(NodeFileSystem.layer)("MCP server OAuth settings", (it) => {
     Effect.gen(function* () {
       const read = yield* Effect.forEach(
         [
-          // One way to prove the client, not two.
           {
             clientId: "app",
             issuer,
             clientSecret: "${A}",
             privateKey: { key: "${B}", algorithm: "RS256" },
           },
-          // The app as itself needs its client and the issuer that knows it.
           { grant: "client_credentials", clientId: "bot" },
           { clientSecret: "${A}" },
-          // A metadata URL is the client id.
           { clientId: "app", clientMetadataUrl: "https://app.example.com/client.json" },
-          // A secret is only ever a reference to the environment.
           { clientId: "app", issuer, clientSecret: "plain-secret" },
         ],
         withOAuth,
+        { concurrency: 1 },
       );
       expect(read.map((file) => file.error?.code)).toEqual(Array(5).fill("invalid_config"));
     }),

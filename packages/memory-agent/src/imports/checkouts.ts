@@ -166,10 +166,13 @@ const make = Effect.gen(function* () {
 
   /** A folder's shared git folder as a real path, and where the folder sits in its checkout. */
   const placeInRepository = (folder: string) =>
-    Effect.all([
-      output(folder, ["rev-parse", "--path-format=absolute", "--git-common-dir"]),
-      output(folder, ["rev-parse", "--show-prefix"]),
-    ]).pipe(
+    Effect.all(
+      [
+        output(folder, ["rev-parse", "--path-format=absolute", "--git-common-dir"]),
+        output(folder, ["rev-parse", "--show-prefix"]),
+      ],
+      { concurrency: 1 },
+    ).pipe(
       Effect.flatMap(([common, prefix]) =>
         Option.match(Option.all({ common, prefix }), {
           onNone: () => Effect.succeedNone,
@@ -191,13 +194,15 @@ const make = Effect.gen(function* () {
    */
   const projectCheckout = (root: string, folder: string): Effect.Effect<ProjectCheckout> =>
     Effect.gen(function* () {
-      const [realRoot, realFolder] = yield* Effect.all([fs.realPath(root), fs.realPath(folder)]);
+      const [realRoot, realFolder] = yield* Effect.all([fs.realPath(root), fs.realPath(folder)], {
+        concurrency: 1,
+      });
       if (realFolder === realRoot) return ProjectCheckout.ProjectRoot();
       if ((yield* fs.stat(realFolder)).type !== "Directory") return ProjectCheckout.Unrelated();
-      const [project, checkout] = yield* Effect.all([
-        placeInRepository(realRoot),
-        placeInRepository(realFolder),
-      ]);
+      const [project, checkout] = yield* Effect.all(
+        [placeInRepository(realRoot), placeInRepository(realFolder)],
+        { concurrency: 1 },
+      );
       const same = Option.exists(
         Option.all([project, checkout]),
         ([a, b]) => a.shared === b.shared && a.prefix === b.prefix,
@@ -250,10 +255,13 @@ const make = Effect.gen(function* () {
         const [top, common] = lines(text);
         return top === real && common === join(real, ".git");
       });
-      const described = Effect.all([
-        output(root, ["config", "--get", "remote.origin.url"]),
-        output(root, ["worktree", "list", "--porcelain"]),
-      ]).pipe(
+      const described = Effect.all(
+        [
+          output(root, ["config", "--get", "remote.origin.url"]),
+          output(root, ["worktree", "list", "--porcelain"]),
+        ],
+        { concurrency: 1 },
+      ).pipe(
         Effect.flatMap(([remote, worktrees]) => {
           const linked = Option.match(worktrees, {
             onNone: () => [],

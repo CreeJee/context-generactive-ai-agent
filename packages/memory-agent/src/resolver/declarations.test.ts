@@ -49,10 +49,14 @@ const fixture = Effect.gen(function* () {
   yield* fs.writeFileString(path.join(root, "base.ts"), "export const base = 1;\n");
   yield* commit("init");
   yield* run("switch", "-q", "-c", "goal");
-  yield* Effect.forEach(Object.entries(changed), ([file, text]) =>
-    Effect.andThen(fs.makeDirectory(path.dirname(path.join(root, file)), { recursive: true }), () =>
-      fs.writeFileString(path.join(root, file), text),
-    ),
+  yield* Effect.forEach(
+    Object.entries(changed),
+    ([file, text]) =>
+      Effect.andThen(
+        fs.makeDirectory(path.dirname(path.join(root, file)), { recursive: true }),
+        () => fs.writeFileString(path.join(root, file), text),
+      ),
+    { concurrency: 1 },
   );
   yield* commit("change");
   return root;

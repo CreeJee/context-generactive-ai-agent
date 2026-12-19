@@ -13,7 +13,7 @@ function importedName(specifier: Specifier): string | null {
   if (specifier.type !== "ImportSpecifier") return null;
   return specifier.imported.type === "Identifier"
     ? specifier.imported.name
-    : String(specifier.imported.value);
+    : specifier.imported.value;
 }
 
 /** Local names of Effect's Array module (`Array as Arr`, `* as Arr from "effect/Array"`). */

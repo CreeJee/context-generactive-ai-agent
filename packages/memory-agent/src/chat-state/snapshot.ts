@@ -25,7 +25,7 @@ import {
 
 const decodeShown = Schema.decodeEffect(Schema.fromJsonString(StoredShownMessages));
 const isText = Schema.is(Schema.String);
-const isCall = MessagePart.guards["tool-call"];
+const { "tool-call": isCall } = MessagePart.guards;
 
 /** Text the page shows; empty text shows nothing. */
 const textParts = (content: string): ReadonlyArray<MessagePart> =>
@@ -124,10 +124,13 @@ export const chatSnapshot = Effect.fn("chatSnapshot")(function* (
     "unknown-cursor": () => Effect.succeed(noMessages),
     page: ({ shown, nextCursor }) =>
       Effect.map(
-        Effect.forEach(shown, ({ displayId, messages }) =>
-          Effect.map(decodeShown(messages), (run) =>
-            shownMessage({ id: displayId, messages: run }),
-          ),
+        Effect.forEach(
+          shown,
+          ({ displayId, messages }) =>
+            Effect.map(decodeShown(messages), (run) =>
+              shownMessage({ id: displayId, messages: run }),
+            ),
+          { concurrency: 1 },
         ),
         (messages) => ({ messages, older: nextCursor }),
       ),

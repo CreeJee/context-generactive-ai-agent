@@ -6,6 +6,7 @@
  * binary (owning package, then checkout root; never `PATH`), scenario and unit specs with the
  * local `vp`. A missing binary, a non-zero exit or the 10-minute timeout rejects; nothing is skipped.
  */
+import * as Num from "effect/Number";
 import {
   Context,
   Data,
@@ -193,8 +194,13 @@ const make = Effect.gen(function* () {
   /** The first of `candidates` that exists. */
   const firstExisting = (candidates: ReadonlyArray<string>) =>
     Effect.map(
-      Effect.forEach(candidates, (candidate) =>
-        Effect.map(exists(candidate), (found) => (found ? Option.some(candidate) : Option.none())),
+      Effect.forEach(
+        candidates,
+        (candidate) =>
+          Effect.map(exists(candidate), (found) =>
+            found ? Option.some(candidate) : Option.none(),
+          ),
+        { concurrency: 1 },
       ),
       (found) => Option.firstSomeOf(found),
     );
@@ -220,7 +226,8 @@ const make = Effect.gen(function* () {
           onNone: () => [],
           onSome: (n) =>
             outline.tests.some(
-              ({ start, end }) => (start <= n && n <= end) || Math.abs(start - n) <= lineNear,
+              ({ start, end }) =>
+                Num.between(n, { minimum: start, maximum: end }) || Math.abs(start - n) <= lineNear,
             )
               ? []
               : [`no test( call contains line ${n} or starts within ${lineNear} lines of it`],

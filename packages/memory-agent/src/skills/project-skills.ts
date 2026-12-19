@@ -119,10 +119,13 @@ const make = Effect.gen(function* () {
       ],
       { concurrency: "unbounded" },
     );
-    const kept = yield* Effect.forEach(stored, (skill) =>
-      Effect.map(listed(project, skill), (listedSkill) =>
-        FoundSkill.stored({ skill: listedSkill, stored: skill }),
-      ),
+    const kept = yield* Effect.forEach(
+      stored,
+      (skill) =>
+        Effect.map(listed(project, skill), (listedSkill) =>
+          FoundSkill.stored({ skill: listedSkill, stored: skill }),
+        ),
+      { concurrency: 1 },
     );
     const keptNames = HashSet.fromIterable(Iterable.map(stored, (skill) => skill.name));
     return {

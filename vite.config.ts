@@ -10,42 +10,72 @@ import { notWording, wordingExempt, wordingScope } from "./lint/wording/policy.t
  */
 const effectAdoptedRules = {
   "effecttsgo/any-unknown-in-error-context": "error",
+  // Workspace-internal packages, not published npm libraries.
+  "effecttsgo/api-stability-leak": "off",
   "effecttsgo/async-function": "error",
   "effecttsgo/crypto-random-uuid": "error",
   "effecttsgo/crypto-random-uuid-in-effect": "error",
   "effecttsgo/deterministic-keys": "error",
   "effecttsgo/effect-do-notation": "error",
+  "effecttsgo/effect-try-without-catch": "error",
   "effecttsgo/extends-native-error": "error",
+  "effecttsgo/for-loop-push-to-for-each": "error",
   "effecttsgo/global-console": "error",
   "effecttsgo/global-console-in-effect": "error",
   "effecttsgo/global-date": "error",
   "effecttsgo/global-date-in-effect": "error",
   "effecttsgo/global-fetch": "error",
   "effecttsgo/global-fetch-in-effect": "error",
+  // Covered inside Effects by global-json-in-effect; pure boundary serialization uses standard JSON.
+  "effecttsgo/global-json": "off",
   "effecttsgo/global-json-in-effect": "error",
   "effecttsgo/global-random": "error",
   "effecttsgo/global-random-in-effect": "error",
   "effecttsgo/global-timers": "error",
   "effecttsgo/global-timers-in-effect": "error",
   "effecttsgo/instance-of-schema": "error",
+  "effecttsgo/map-map-error-to-map-both": "error",
+  "effecttsgo/missed-pipeable-opportunity": "error",
+  "effecttsgo/missing-concurrency-option": "error",
   "effecttsgo/missing-effect-service-dependency": "error",
   "effecttsgo/missing-pipeable-signature": "error",
   "effecttsgo/nested-effect-gen-yield": "error",
   "effecttsgo/new-promise": "error",
   "effecttsgo/new-schema-class": "error",
+  // Repo services intentionally expose static Service.layer / Service.live layers.
+  "effecttsgo/no-static-layer-on-service": "off",
   "effecttsgo/node-builtin-import": "error",
+  // Mutually exclusive import-style preferences; modules use subpath, named, or namespace imports consistently.
+  "effecttsgo/prefer-barrel-import": "off",
+  // Style-only rewrites of standard immutable Array, Object, and String methods.
+  "effecttsgo/prefer-effect-array": "off",
+  "effecttsgo/prefer-effect-number": "error",
+  "effecttsgo/prefer-effect-record": "off",
+  "effecttsgo/prefer-effect-string": "off",
+  "effecttsgo/prefer-namespace-import": "off",
+  // Covered inside Effects by global-json-in-effect; non-Effect boundary serialization uses standard JSON.
+  "effecttsgo/prefer-schema-over-json": "off",
+  "effecttsgo/prefer-schema-tagged-error": "error",
   "effecttsgo/prefer-schema-type-property": "error",
   "effecttsgo/process-env": "error",
   "effecttsgo/process-env-in-effect": "error",
+  "effecttsgo/promise-all-in-effect": "error",
+  "effecttsgo/promise-race-in-effect": "error",
+  "effecttsgo/provide-merge-all-to-array": "error",
   "effecttsgo/schema-sync": "error",
   "effecttsgo/schema-union-of-literals": "error",
   "effecttsgo/service-not-as-class": "error",
+  // SQLite queries use explicit Schema decoding at repository boundaries.
+  "effecttsgo/sql-tagged-row-type-to-sql-schema": "off",
   "effecttsgo/strict-boolean-expressions": "error",
   "effecttsgo/strict-effect-provide": "error",
+  "effecttsgo/type-union-to-schema-union": "error",
   "effecttsgo/unnecessary-arrow-block": "error",
   "effecttsgo/unsafe-effect-type-assertion": "error",
   // The official Effect RPC, Workflow and SQL modules are kept despite being unstable.
   "effecttsgo/unstable-api-usage": "off",
+  // expect(yield* ...) is idiomatic in @effect/vitest, and @effect/tsgo@0.78.0's autofixer has duplicate-id/unbraced bugs.
+  "effecttsgo/yield-in-call-argument": "off",
 } as const;
 
 const agentAndVendoredIgnorePatterns = [
@@ -89,6 +119,11 @@ export default defineConfig({
   },
   lint: {
     ignorePatterns: agentAndVendoredIgnorePatterns,
+    plugins: ["eslint", "typescript", "unicorn", "oxc", "react", "import", "promise", "vitest"],
+    categories: {
+      correctness: "error",
+      suspicious: "error",
+    },
     jsPlugins: [
       { name: "vite-plus", specifier: "vite-plus/oxlint-plugin" },
       { name: "anti-slop", specifier: "./lint/anti-slop/index.ts" },
@@ -120,9 +155,24 @@ export default defineConfig({
       "anti-slop/require-safety-comment-for-type-assertion": "error",
       "anti-slop-effect/no-service-constructor-imports": "error",
       // A fold emits through Array.mapAccum or grows a Chunk, HashMap or HashSet; no source disables these.
-      "allocation/no-accumulator-copy": "warn",
-      "allocation/no-intermediate-array": "warn",
-      "allocation/prefer-iterable-grouping": "warn",
+      "allocation/no-accumulator-copy": "error",
+      "allocation/no-intermediate-array": "error",
+      "allocation/prefer-iterable-grouping": "error",
+      // Architectural and framework exemptions for Oxlint correctness/suspicious categories:
+      "eslint/no-shadow": "off",
+      "eslint/no-underscore-dangle": "off",
+      "import/no-unassigned-import": "off",
+      "react/react-in-jsx-scope": "off",
+      "typescript/consistent-return": "off",
+      // anti-slop/no-unknown-parameters forbids (value: unknown) on JSON/error boundaries, making <A>(value: A) idiomatic.
+      "typescript/no-unnecessary-type-parameters": "off",
+      // Type assertions are already governed by anti-slop/require-safety-comment-for-type-assertion.
+      "typescript/no-unsafe-type-assertion": "off",
+      "unicorn/consistent-function-scoping": "off",
+      // Node worker_threads/BroadcastChannel/MessagePort postMessage takes no targetOrigin; re-enabled in browser UI override.
+      "unicorn/require-post-message-target-origin": "off",
+      // @effect/vitest uses it.effect / it.scoped / it.live / it.flakyTest helpers.
+      "vitest/no-standalone-expect": "off",
     },
     overrides: [
       {
@@ -150,6 +200,12 @@ export default defineConfig({
           "shadcn/no-inline-styles": "error",
           "shadcn/no-unknown-classes": "error",
           "shadcn/require-static-classes": "error",
+          "react/exhaustive-deps": "error",
+          "react/exhaustive-effect-dependencies": "error",
+          "react/refs": "error",
+          "react/rules-of-hooks": "error",
+          "react/set-state-in-effect": "error",
+          "unicorn/require-post-message-target-origin": "error",
         },
       },
       {
@@ -226,7 +282,12 @@ export default defineConfig({
         },
       },
     ],
-    options: { typeAware: true, typeCheck: true },
+    options: {
+      typeAware: true,
+      typeCheck: true,
+      denyWarnings: true,
+      reportUnusedDisableDirectives: "error",
+    },
   },
   run: {
     cache: {

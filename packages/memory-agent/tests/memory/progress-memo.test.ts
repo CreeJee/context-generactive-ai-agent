@@ -44,7 +44,7 @@ testAgent()("progress memo", (it) => {
   it.effect("an entry cites the node its evidence names, whichever id the model read", () =>
     Effect.gen(function* () {
       const { at, read, memos, update } = yield* memoSession;
-      const renamed = replayedToolCallIds("call_a|fc_b")[0]!;
+      const renamed = replayedToolCallIds("call_a|fc_b")[0];
       expect(renamed).not.toBe("call_a|fc_b");
       const updated = yield* Schema.decodeUnknownEffect(Updated)(
         yield* update({
@@ -64,7 +64,7 @@ testAgent()("progress memo", (it) => {
       ]);
       // Each entry is a note of the session, written by the run.
       const [first] = yield* memos.current(at.sessionId);
-      expect(yield* (yield* Nodes).get(first!.id)).toMatchObject({
+      expect(yield* (yield* Nodes).get(first.id)).toMatchObject({
         kind: "note",
         sessionId: at.sessionId,
         runId: at.runId,
@@ -110,17 +110,17 @@ testAgent()("progress memo", (it) => {
       const [retries, question] = yield* memos.current(at.sessionId);
       yield* update({
         replace: [
-          { id: retries!.id, kind: "found", text: "Retries are 3, per call", evidence: [read.id] },
+          { id: retries.id, kind: "found", text: "Retries are 3, per call", evidence: [read.id] },
         ],
-        remove: [question!.id],
+        remove: [question.id],
       });
       const now = yield* memos.current(at.sessionId);
       expect(now.map(({ text }) => text)).toEqual(["Retries are 3, per call"]);
       const nodes = yield* Nodes;
-      expect((yield* nodes.get(retries!.id))?.text).toBe("Retries are 3");
+      expect((yield* nodes.get(retries.id))?.text).toBe("Retries are 3");
       expect(
-        (yield* nodes.edgesOf(retries!.id)).filter((edge) => edge.kind === "supersedes"),
-      ).toMatchObject([{ fromId: now[0]!.id, toId: retries!.id }]);
+        (yield* nodes.edgesOf(retries.id)).filter((edge) => edge.kind === "supersedes"),
+      ).toMatchObject([{ fromId: now[0].id, toId: retries.id }]);
     }),
   );
 
@@ -137,7 +137,7 @@ testAgent()("progress memo", (it) => {
       ]);
       const [entry] = yield* memos.current(at.sessionId);
       // Shrinking it is always allowed.
-      yield* update({ replace: [{ id: entry!.id, kind: "open", text: "short now" }] });
+      yield* update({ replace: [{ id: entry.id, kind: "open", text: "short now" }] });
       expect((yield* memos.current(at.sessionId)).map(({ text }) => text)).toEqual(["short now"]);
     }),
   );

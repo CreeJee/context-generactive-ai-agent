@@ -57,6 +57,7 @@ layer(NodeServices.layer)("development configuration", (it) => {
           ["--unknown"],
         ],
         (args) => Effect.result(readDevConfiguration(args, {}, "/tmp/app")),
+        { concurrency: 1 },
       );
       expect(results.every(Result.isFailure)).toBe(true);
       const help = yield* readDevConfiguration(["--help"], {}, "/tmp/app");

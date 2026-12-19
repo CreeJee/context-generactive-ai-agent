@@ -100,7 +100,7 @@ testAgent()("structured memory evidence", (it) => {
             model: "fixture",
           });
         }),
-        { discard: true },
+        { discard: true, concurrency: 1 },
       );
       const { read } = reads(env, at.projectId);
       const result = yield* read({ id: original.id, offset: 4000 });
@@ -169,7 +169,7 @@ testAgent()("structured memory evidence", (it) => {
               reason: "invalid authority",
               model: "fixture",
             }),
-          { discard: true },
+          { discard: true, concurrency: 1 },
         );
         const { read } = reads(env, at.projectId);
         expect(yield* read({ id: original.id })).toMatchObject({
@@ -243,7 +243,7 @@ testAgent()("structured memory evidence", (it) => {
             reason: "fixture",
             model: "fixture",
           }),
-        { discard: true },
+        { discard: true, concurrency: 1 },
       );
       yield* env.interpretations.record({
         nodeId: later.id,

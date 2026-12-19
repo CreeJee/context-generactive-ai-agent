@@ -79,10 +79,13 @@ const view: WikiView = {
 const reversed: WikiView = {
   ...view,
   domainPages: view.domainPages
-    .map((page) => ({ ...page, value: { ...page.value, rules: [...page.value.rules].reverse() } }))
-    .reverse(),
-  adrs: [...view.adrs].reverse(),
-  glossary: [...view.glossary].reverse(),
+    .map((page) => ({
+      ...page,
+      value: { ...page.value, rules: [...page.value.rules].toReversed() },
+    }))
+    .toReversed(),
+  adrs: [...view.adrs].toReversed(),
+  glossary: [...view.glossary].toReversed(),
 };
 
 describe("renderWikiMarkdown", () => {

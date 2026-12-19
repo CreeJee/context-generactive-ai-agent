@@ -59,8 +59,10 @@ const seeded = Effect.fnUntraced(function* (
   const session = yield* (yield* Sessions).create(project.id);
   const append = yield* Nodes;
   const size = (yield* VectorIndex).size();
-  const stored = yield* Effect.forEach(nodes, ({ kind, text }) =>
-    append.append({ projectId: project.id, sessionId: session.id, kind, text }),
+  const stored = yield* Effect.forEach(
+    nodes,
+    ({ kind, text }) => append.append({ projectId: project.id, sessionId: session.id, kind, text }),
+    { concurrency: 1 },
   );
   return { session, size, stored };
 });
@@ -77,7 +79,7 @@ testAgent()("Indexer + VectorIndex", (it) => {
       const indexer = yield* Indexer;
       expect(yield* indexer.indexAll(2)).toBe(3);
       expect(yield* indexer.indexAll()).toBe(0);
-      expect(yield* nearest("cargo not found")).toBe(stored[3]!.seq);
+      expect(yield* nearest("cargo not found")).toBe(stored[3].seq);
     }),
   );
 
@@ -102,7 +104,7 @@ testAgent()("Indexer + VectorIndex", (it) => {
       const indexer = yield* Indexer;
       expect(yield* indexer.pending).toBe(3);
       // A vector from another model (the other mode) does not make a node indexed for this one.
-      yield* sqlRun("INSERT INTO node_vectors VALUES (?, 'another-model')", stored[0]!.seq);
+      yield* sqlRun("INSERT INTO node_vectors VALUES (?, 'another-model')", stored[0].seq);
       expect(yield* indexer.pending).toBe(3);
       yield* indexer.indexAll();
       expect(yield* indexer.pending).toBe(0);
@@ -125,7 +127,7 @@ testAgent()("a reopened index", (it) => {
           return { size, indexed, nearest: yield* nearest("SQLite 결정") };
         }),
       );
-      expect(reopened).toEqual({ size: 3, indexed: 0, nearest: stored[0]!.seq });
+      expect(reopened).toEqual({ size: 3, indexed: 0, nearest: stored[0].seq });
     }),
   );
 });
@@ -140,7 +142,7 @@ testAgent()("an index file that no longer matches the database", (it) => {
       const path = yield* Path.Path;
       const vectors = path.join(env.storage, "vectors");
       const [directory] = yield* fs.readDirectory(vectors);
-      yield* fs.remove(path.join(vectors, directory!, "index.tvim"));
+      yield* fs.remove(path.join(vectors, directory, "index.tvim"));
       yield* env.reopen;
       const reopened = yield* env.use(
         Effect.gen(function* () {
@@ -166,12 +168,12 @@ testAgent()("an index an older build filled with tool nodes", (it) => {
       // What an older build did: embed the tool call too.
       const embedder = yield* Embedder;
       const vectors = yield* VectorIndex;
-      const [first, second] = yield* embedder.embed([statement!.text, call!.text], "document");
-      yield* vectors.add([statement!.seq, call!.seq], [first!, second!]);
+      const [first, second] = yield* embedder.embed([statement.text, call.text], "document");
+      yield* vectors.add([statement.seq, call.seq], [first, second]);
       yield* vectors.save;
       const mark = "INSERT INTO node_vectors VALUES (?, ?)";
-      yield* sqlRun(mark, statement!.seq, embedder.identity);
-      yield* sqlRun(mark, call!.seq, embedder.identity);
+      yield* sqlRun(mark, statement.seq, embedder.identity);
+      yield* sqlRun(mark, call.seq, embedder.identity);
       // The migration that stopped embedding tool nodes, as an upgrade runs it.
       const cleanup = migrations.find((step) => step.includes("DELETE FROM node_vectors"));
       expect(cleanup).toBeDefined();
@@ -186,7 +188,7 @@ testAgent()("an index an older build filled with tool nodes", (it) => {
           return { pending, size, nearest: yield* nearest("SQLite 결정") };
         }),
       );
-      expect(reopened).toEqual({ pending: 0, size: 1, nearest: statement!.seq });
+      expect(reopened).toEqual({ pending: 0, size: 1, nearest: statement.seq });
     }),
   );
 });
@@ -277,38 +279,38 @@ testAgent({ embedder: lateEmbedder })("late embedding", (it) => {
           lateEdits,
           Effect.gen(function* () {
             // Same index owner, saved before recording: no fake mapping without a vector.
-            yield* index.add([recorded!.seq], [fakeVector(recorded!.text)]);
+            yield* index.add([recorded.seq], [fakeVector(recorded.text)]);
             yield* index.save;
             yield* Effect.gen(function* () {
-              yield* redact(changed!.seq, "new current text");
+              yield* redact(changed.seq, "new current text");
               // Referenced evidence keeps its FKs; redaction makes it no longer meaningful.
-              yield* redact(emptied!.seq, " \t\n");
+              yield* redact(emptied.seq, " \t\n");
               yield* sqlRun(
                 "INSERT INTO memory_graph_suppressed_nodes(node_seq,version,reason) VALUES(?,1,'fixture')",
-                suppressed!.seq,
+                suppressed.seq,
               );
-              yield* sqlRun("INSERT INTO node_vectors VALUES(?,?)", recorded!.seq, lateIdentity);
+              yield* sqlRun("INSERT INTO node_vectors VALUES(?,?)", recorded.seq, lateIdentity);
             }).pipe(sqlTransaction, Effect.provideService(SqlClient.SqlClient, sql));
           }).pipe(Effect.mapError((cause) => EmbeddingError.make({ cause }))),
         );
         const indexer = yield* Indexer;
         expect(yield* indexer.indexBatch(16)).toBe(1);
         expect(index.size()).toBe(2);
-        expect(yield* index.search(fakeVector(stable!.text), 1)).toMatchObject([
-          { seq: stable!.seq },
+        expect(yield* index.search(fakeVector(stable.text), 1)).toMatchObject([
+          { seq: stable.seq },
         ]);
         expect(
           yield* sqlAll(
             "SELECT node_seq FROM node_vectors WHERE embedder=? ORDER BY node_seq",
             lateIdentity,
           ),
-        ).toEqual([{ node_seq: stable!.seq }, { node_seq: recorded!.seq }]);
+        ).toEqual([{ node_seq: stable.seq }, { node_seq: recorded.seq }]);
         expect(yield* sqlAll("SELECT node_seq FROM secret_sweep_permits")).toEqual([]);
         yield* Ref.set(lateEdits, Effect.void);
         expect(yield* indexer.indexBatch(16)).toBe(1);
         expect(index.size()).toBe(3);
         expect(yield* index.search(fakeVector("new current text"), 1)).toMatchObject([
-          { seq: changed!.seq },
+          { seq: changed.seq },
         ]);
         expect(yield* indexer.pending).toBe(0);
       }),
@@ -339,13 +341,13 @@ testAgent()("vector publication", (it) => {
       );
       yield* vectors.publish(
         Effect.succeed({
-          seqs: [first!.seq],
-          vectors: [fakeVector(first!.text)],
+          seqs: [first.seq],
+          vectors: [fakeVector(first.text)],
           commit: fs.exists(file).pipe(
             Effect.flatMap((exists) =>
               Effect.sync(() => expect(exists).toBe(true)).pipe(
                 Effect.andThen(
-                  sqlRun("INSERT INTO node_vectors VALUES (?,?)", first!.seq, embedder.identity),
+                  sqlRun("INSERT INTO node_vectors VALUES (?,?)", first.seq, embedder.identity),
                 ),
                 Effect.provideService(SqlClient.SqlClient, sql),
                 Effect.mapError(() => IndexingError.make({ reason: "mapping-commit-failed" })),
@@ -358,8 +360,8 @@ testAgent()("vector publication", (it) => {
       const failure = yield* Effect.flip(
         vectors.publish(
           Effect.succeed({
-            seqs: [second!.seq],
-            vectors: [fakeVector(second!.text)],
+            seqs: [second.seq],
+            vectors: [fakeVector(second.text)],
             commit: Effect.fail(IndexingError.make({ reason: "mapping-commit-failed" })),
           }),
         ),
@@ -370,7 +372,7 @@ testAgent()("vector publication", (it) => {
       expect(vectors.size()).toBe(2);
       expect(
         yield* sqlAll("SELECT node_seq FROM node_vectors WHERE embedder=?", embedder.identity),
-      ).toEqual([{ node_seq: first!.seq }]);
+      ).toEqual([{ node_seq: first.seq }]);
     }),
   );
 });
@@ -401,7 +403,7 @@ const cachedModels = await Effect.runPromise(
 );
 const models = StorageRoot.layer(cachedModels.root);
 const dot = (a: Float32Array, b: Float32Array) =>
-  a.reduce((sum, value, i) => sum + value * b[i]!, 0);
+  a.reduce((sum, value, i) => sum + value * b[i], 0);
 
 describe.skipIf(!cachedModels.cpu)("real model chunk retrieval", () => {
   testAgent({
@@ -435,7 +437,7 @@ describe.skipIf(!cachedModels.cpu)("real model chunk retrieval", () => {
                 kind: "user",
                 text,
               }),
-            { discard: true },
+            { discard: true, concurrency: 1 },
           );
           yield* (yield* Indexer).indexAll();
           const result = yield* (yield* MemorySearch).find({
@@ -444,7 +446,7 @@ describe.skipIf(!cachedModels.cpu)("real model chunk retrieval", () => {
             crossProject: false,
             limit: 4,
           });
-          const first = result.matches[0]!;
+          const first = result.matches[0];
           expect(first.id).toBe(target.id);
           expect(first.matchedSpan!.start).toBeGreaterThan(2048);
           expect(body.slice(first.matchedSpan!.start, first.matchedSpan!.end)).toContain("목요일");
@@ -483,11 +485,11 @@ describe.skipIf(!cachedModels.cpu)("the local model (downloaded, its cpu file)",
           );
           const [alone] = yield* embedder.embed(["저장소는 SQLite로 결정했다."], "document");
           expect(question).toHaveLength(localModel.dimensions);
-          expect(dot(question!, question!)).toBeCloseTo(1, 4);
-          expect(dot(question!, match!)).toBeGreaterThan(dot(question!, unrelated!));
+          expect(dot(question, question)).toBeCloseTo(1, 4);
+          expect(dot(question, match)).toBeGreaterThan(dot(question, unrelated));
           // The cpu file quantizes activations per batch, so batch company moves a vector slightly (~0.01).
-          expect(dot(match!, alone!)).toBeGreaterThan(0.95);
-          expect(dot(match!, alone!)).toBeGreaterThan(dot(question!, alone!));
+          expect(dot(match, alone)).toBeGreaterThan(0.95);
+          expect(dot(match, alone)).toBeGreaterThan(dot(question, alone));
         }),
       120_000,
     );
@@ -529,7 +531,7 @@ describe.skipIf(!cachedModels.gpu)("the gpu mode (its downloaded file)", () => {
             EmbedderRuntime.$is("local")(runtime) ? runtime.device : null,
           );
           expect(embedder.identity).toBe(embedderIdentity("gpu"));
-          expect(dot(vector!, reference!)).toBeGreaterThan(0.9999);
+          expect(dot(vector, reference)).toBeGreaterThan(0.9999);
         }),
       120_000,
     );

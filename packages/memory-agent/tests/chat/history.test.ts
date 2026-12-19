@@ -197,7 +197,7 @@ testAgent()("chat state at startup", (it) => {
       yield* env.reopen;
       const threads = yield* env.use(
         Effect.flatMap(RunStore, (store) =>
-          Effect.all([store.thread(legacy), store.thread(saved)]),
+          Effect.all([store.thread(legacy), store.thread(saved)], { concurrency: 1 }),
         ),
       );
       expect(threads).toEqual([

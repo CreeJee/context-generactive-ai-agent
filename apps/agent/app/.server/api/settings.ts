@@ -66,11 +66,14 @@ export const SettingsApiHandlers = HttpApiBuilder.group(
     const kanbanSettings = Effect.gen(function* () {
       const concurrency = yield* kanban.concurrency;
       const projectOrder = yield* goalOrder.projects;
-      const roleModels = yield* Effect.all({
-        planner: active.chosenFor("planner"),
-        executor: active.chosenFor("executor"),
-        verifier: active.chosenFor("verifier"),
-      });
+      const roleModels = yield* Effect.all(
+        {
+          planner: active.chosenFor("planner"),
+          executor: active.chosenFor("executor"),
+          verifier: active.chosenFor("verifier"),
+        },
+        { concurrency: 1 },
+      );
       return {
         configured: Option.getOrNull(concurrency.configured),
         effective: concurrency.effective,

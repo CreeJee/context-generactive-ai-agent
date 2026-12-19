@@ -49,10 +49,13 @@ const encodeFindings = Schema.encodeEffect(FindingsJson);
 const cacheInputs = ["../policy.ts", "./check.ts", "./messages.ts", "./morphemes.ts"] as const;
 
 // Kiwi loads on the first uncached file that holds a Korean message; warm runs skip loading it.
-const morphemes = Effect.runSync(
+const morphemes = Morphemes.pipe(
+  Effect.service,
   // The worker's entry point: its Morphemes layer is built here.
   // @effect-diagnostics-next-line strictEffectProvide:off
-  Effect.cached(Effect.provide(Effect.service(Morphemes), morphemesLive)),
+  Effect.provide(morphemesLive),
+  Effect.cached,
+  Effect.runSync,
 );
 
 const cacheContext = Effect.runSync(

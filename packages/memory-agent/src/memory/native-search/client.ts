@@ -187,7 +187,10 @@ export const rpcTransport: OwnerConnect = Effect.fn("NativeOwner.rpcTransport")(
       send: (command) =>
         client.Execute(command).pipe(Effect.catchTag("RpcClientError", () => lost)),
       exited: Deferred.await(exited),
-      terminate: Effect.tryPromise(() => worker.terminate()).pipe(
+      terminate: Effect.tryPromise({
+        try: () => worker.terminate(),
+        catch: (cause) => new Cause.UnknownError(cause),
+      }).pipe(
         ignoreLogged("native_owner_terminate_failed"),
         Effect.andThen(Deferred.await(exited)),
       ),
@@ -288,30 +291,32 @@ export const makeNativeOwner = Effect.fn("NativeOwner.make")(function* (
     yield* State.$match(previous, {
       failed: () => Effect.void,
       open: (previous) =>
-        Effect.andThen(
+        previous.jobs.pipe(
+          HashMap.values,
           Effect.forEach(
-            HashMap.values(previous.jobs),
             (job) =>
-              Effect.andThen(
-                Effect.transposeOption(
-                  Option.map(job.control, (control) => Effect.sync(() => control.close())),
-                ),
-                Deferred.fail(job.result, error),
+              job.control.pipe(
+                Option.map((control) => Effect.sync(() => control.close())),
+                Effect.transposeOption,
+                Effect.andThen(Deferred.fail(job.result, error)),
               ),
-            { discard: true },
+            { discard: true, concurrency: 1 },
           ),
-          FiberMap.clear(jobs),
+          Effect.andThen(FiberMap.clear(jobs)),
         ),
     });
   });
   yield* Effect.addFinalizer(() => failAll(NativeOwnerFailed.make({ reason: "closed" })));
   // Queued waiters must settle when a worker goes, not only the request it was running.
-  yield* Effect.forEach([owner, ...readers], (lane) =>
-    Effect.forkScoped(
-      lane.transport.exited.pipe(
-        Effect.andThen(failAll(NativeOwnerFailed.make({ reason: "worker-exit" }))),
+  yield* Effect.forEach(
+    [owner, ...readers],
+    (lane) =>
+      Effect.forkScoped(
+        lane.transport.exited.pipe(
+          Effect.andThen(failAll(NativeOwnerFailed.make({ reason: "worker-exit" }))),
+        ),
       ),
-    ),
+    { concurrency: 1 },
   );
 
   const setPhase = (requestId: string, phase: Job["phase"]) =>
@@ -403,7 +408,7 @@ export const makeNativeOwner = Effect.fn("NativeOwner.make")(function* (
                         Cause.isFailReason(reason) && fatal(reason.error) ? [reason.error] : [],
                       ),
                       failAll,
-                      { discard: true },
+                      { discard: true, concurrency: 1 },
                     ),
                 }),
               ),

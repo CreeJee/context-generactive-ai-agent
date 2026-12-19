@@ -1,3 +1,4 @@
+import * as Num from "effect/Number";
 import { DatabaseSync } from "node:sqlite";
 import { NodeCrypto } from "@effect/platform-node";
 import { it } from "@effect/vitest";
@@ -506,14 +507,17 @@ describe("run loop", () => {
           ["c6", CutCallCheck.FileUnchanged()],
           ["c7", CutCallCheck.FileOther()],
         ];
-        yield* Effect.forEach([...checks.map(([id]) => id), "failing", "ended"], (toolCallId) =>
-          store.callStarted({
-            threadId: "thread",
-            runId: "run-1",
-            toolCallId,
-            name: "write_file",
-            arguments: '{"path":"a"}',
-          }),
+        yield* Effect.forEach(
+          [...checks.map(([id]) => id), "failing", "ended"],
+          (toolCallId) =>
+            store.callStarted({
+              threadId: "thread",
+              runId: "run-1",
+              toolCallId,
+              name: "write_file",
+              arguments: '{"path":"a"}',
+            }),
+          { concurrency: 1 },
         );
         yield* store.callEnded({
           threadId: "thread",
@@ -777,11 +781,7 @@ describe("run loop", () => {
                 ),
             },
             {
-              admit: () =>
-                Effect.as(
-                  Ref.update(admitCalls, (count) => count + 1),
-                  Option.none(),
-                ),
+              admit: () => Effect.as(Ref.update(admitCalls, Num.increment), Option.none()),
             },
           ],
         });

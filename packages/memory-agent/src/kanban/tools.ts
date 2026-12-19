@@ -1,14 +1,9 @@
-import { Context, Data, Effect, HashMap, Iterable, Layer, Match, Option, Schema } from "effect";
+import { Context, Effect, HashMap, Iterable, Layer, Match, Option, Schema } from "effect";
 import type { PlatformError } from "effect/PlatformError";
 import type { SqlError } from "effect/sql";
 import { AppEvents } from "../events/app-events.ts";
 import { runTool, type RunTool } from "../tools/run-tool.ts";
-import {
-  CardDraft,
-  CardPatch,
-  cardTransitions,
-  type BoardEditRefused,
-} from "../workflow/board-edit.ts";
+import { CardDraft, CardPatch, cardTransitions, BoardEditRefused } from "../workflow/board-edit.ts";
 import type { PlanDependenciesRejected } from "../workflow/plan-schedule.ts";
 import { type PlanOutcomesRejected, unknownStepOutcomeText } from "../workflow/step-outcomes.ts";
 import {
@@ -166,11 +161,14 @@ const ReadBoardInput = Schema.Struct({});
 
 /** What a board change can fail with; refusals are answered to the model, the rest fail the call. */
 /** A refused move, with the card's status now and the statuses it may move to from there. */
-class MoveRefused extends Data.TaggedError("MoveRefused")<{
-  readonly reason: BoardEditRefused["reason"];
-  readonly status: CardStatus;
-  readonly allowed: readonly CardStatus[];
-}> {}
+class MoveRefused extends Schema.TaggedError<MoveRefused, { readonly brand: unique symbol }>()(
+  "MoveRefused",
+  {
+    reason: BoardEditRefused.fields.reason,
+    status: CardStatus,
+    allowed: Schema.Array(CardStatus),
+  },
+) {}
 
 type ActionFailure =
   | KanbanActionRefused
@@ -277,7 +275,11 @@ const make = Effect.gen(function* () {
         return Effect.fail(
           status === undefined
             ? refused
-            : new MoveRefused({ reason: refused.reason, status, allowed: cardTransitions[status] }),
+            : MoveRefused.make({
+                reason: refused.reason,
+                status,
+                allowed: cardTransitions[status],
+              }),
         );
       });
 

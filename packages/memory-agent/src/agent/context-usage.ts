@@ -89,8 +89,10 @@ export const lastContextUsageEffect = (input: {
   readonly threadId: string;
 }) =>
   input.metadata.get(contextUsageNamespace, input.threadId).pipe(
-    Effect.mapError(metadataFailed("read-usage")),
-    Effect.map((stored) => Option.getOrNull(decodeContextUsage(stored))),
+    Effect.mapBoth({
+      onFailure: metadataFailed("read-usage"),
+      onSuccess: (stored) => Option.getOrNull(decodeContextUsage(stored)),
+    }),
   );
 
 /**

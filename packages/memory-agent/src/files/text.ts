@@ -1,3 +1,4 @@
+import * as Num from "effect/Number";
 import { sha256 } from "../runtime/synchronous-crypto.ts";
 import { Hex } from "effect/encoding";
 import { Context, FileSystem } from "effect";
@@ -369,7 +370,7 @@ export const linePageOf: {
 } & typeof linePageOfBody = EffectFunction.dual(3, linePageOfBody);
 function linePageOfBody(lines: readonly string[], startLine: number, maxLines: number): LinePage {
   const totalLines = lines.length;
-  const first = Math.max(1, Math.min(startLine, totalLines + 1));
+  const first = Num.clamp(startLine, { minimum: 1, maximum: totalLines + 1 });
   const window = lines.slice(first - 1, first - 1 + maxLines);
   // The page takes lines while their running length stays within the page.
   const taken = Arr.takeWhile(
@@ -380,10 +381,12 @@ function linePageOfBody(lines: readonly string[], startLine: number, maxLines: n
   const line = first + taken;
   if (line === first && line <= totalLines) {
     // One line alone is bigger than a page (minified code): show its start, never split a pair.
-    const code = lines[line - 1]!.charCodeAt(readPageCharacters - 1);
-    const end = code >= 0xd800 && code <= 0xdbff ? readPageCharacters - 1 : readPageCharacters;
+    const code = lines[line - 1].charCodeAt(readPageCharacters - 1);
+    const end = Num.between(code, { minimum: 55296, maximum: 56319 })
+      ? readPageCharacters - 1
+      : readPageCharacters;
     return {
-      content: lines[line - 1]!.slice(0, end),
+      content: lines[line - 1].slice(0, end),
       startLine: first,
       endLine: first,
       totalLines,
@@ -507,7 +510,7 @@ export const createTextPageReader = Effect.gen(function* () {
           }),
         );
         const totalLines = index.offsets.length;
-        const first = Math.max(1, Math.min(startLine, totalLines + 1));
+        const first = Num.clamp(startLine, { minimum: 1, maximum: totalLines + 1 });
         const begin = index.offsets[first - 1] ?? index.size;
         const end = index.offsets[Math.min(first - 1 + maxLines, totalLines)] ?? index.size;
         // Enough bytes for the UTF-16 page budget, plus an incomplete UTF-8 boundary.

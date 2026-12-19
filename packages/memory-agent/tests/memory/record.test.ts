@@ -1,3 +1,4 @@
+import * as Num from "effect/Number";
 import { Effect, Ref, Schema } from "effect";
 import { expect } from "vite-plus/test";
 import { Attachments } from "../../src/attachments/attachments.ts";
@@ -15,7 +16,7 @@ import { TestEnv, testAgent } from "../support/test-env.ts";
 const drawing = (fill: string) =>
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" fill="${fill}"/></svg>`;
 
-const secret = `${"gh"}p_${"Z9y8X7w6V5u4T3s2R1q0P9o8N7m6L5k4J3i2"}`;
+const secret = `ghp_Z9y8X7w6V5u4T3s2R1q0P9o8N7m6L5k4J3i2`;
 
 const readFile = runTool({
   name: "read_file",
@@ -137,21 +138,21 @@ testAgent()("Recorder", (it) => {
         Effect.map(nodes.edgesOf(id), (edges) =>
           edges.filter((edge) => edge.fromId === id).map((edge) => [edge.kind, edge.toId]),
         );
-      expect(yield* kindsFrom(firstAnswer!.id)).toEqual(
+      expect(yield* kindsFrom(firstAnswer.id)).toEqual(
         expect.arrayContaining([
           ["reply", user.id],
-          ["calls", readCall!.id],
-          ["calls", testCall!.id],
-          ["next", readCall!.id],
+          ["calls", readCall.id],
+          ["calls", testCall.id],
+          ["next", readCall.id],
         ]),
       );
-      expect(yield* kindsFrom(readCall!.id)).toEqual(
-        expect.arrayContaining([["returns", readResult!.id]]),
+      expect(yield* kindsFrom(readCall.id)).toEqual(
+        expect.arrayContaining([["returns", readResult.id]]),
       );
-      expect(yield* kindsFrom(testCall!.id)).toEqual(
-        expect.arrayContaining([["returns", testResult!.id]]),
+      expect(yield* kindsFrom(testCall.id)).toEqual(
+        expect.arrayContaining([["returns", testResult.id]]),
       );
-      expect(yield* kindsFrom(finalAnswer!.id)).toEqual([["reply", user.id]]);
+      expect(yield* kindsFrom(finalAnswer.id)).toEqual([["reply", user.id]]);
     }),
   );
 
@@ -219,17 +220,13 @@ testAgent()("Recorder", (it) => {
             ],
           });
         }),
-        { discard: true },
+        { discard: true, concurrency: 1 },
       );
 
       const calls = (yield* nodes.session(session.id)).filter((node) => node.kind === "tool_call");
       expect(calls).toHaveLength(2);
-      const touches = (yield* nodes.edgesOf(calls[1]!.id)).filter(
-        (edge) => edge.kind === "touches",
-      );
-      expect(touches.map((edge) => [edge.fromId, edge.toId])).toEqual([
-        [calls[1]!.id, calls[0]!.id],
-      ]);
+      const touches = (yield* nodes.edgesOf(calls[1].id)).filter((edge) => edge.kind === "touches");
+      expect(touches.map((edge) => [edge.fromId, edge.toId])).toEqual([[calls[1].id, calls[0].id]]);
     }),
   );
 
@@ -286,7 +283,7 @@ testAgent()("Recorder", (it) => {
             projectId: project.id,
             sessionId: entry.session.id,
             runId: entry.runId,
-            replyTo: Ref.update(reads, (count) => count + 1).pipe(
+            replyTo: Ref.update(reads, Num.increment).pipe(
               Effect.andThen(Ref.get(currentUserId)),
               Effect.asSome,
             ),
@@ -361,7 +358,7 @@ testAgent()("Recorder", (it) => {
                   ]),
                 ),
               ),
-            { discard: true },
+            { discard: true, concurrency: 1 },
           );
         }),
         { concurrency: "unbounded" },

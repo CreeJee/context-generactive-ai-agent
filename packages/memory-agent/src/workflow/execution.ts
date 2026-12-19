@@ -165,12 +165,15 @@ const make = Effect.gen(function* () {
       reading(
         sessionsIn("retrying").pipe(
           Effect.flatMap((sessions) =>
-            Effect.forEach(sessions, (sessionId) =>
-              read(sessionId).pipe(
-                Effect.map((execution) =>
-                  isRetrying(execution) ? [{ sessionId, runId: execution.runId }] : [],
+            Effect.forEach(
+              sessions,
+              (sessionId) =>
+                read(sessionId).pipe(
+                  Effect.map((execution) =>
+                    isRetrying(execution) ? [{ sessionId, runId: execution.runId }] : [],
+                  ),
                 ),
-              ),
+              { concurrency: 1 },
             ),
           ),
           Effect.map((found) => found.flat()),

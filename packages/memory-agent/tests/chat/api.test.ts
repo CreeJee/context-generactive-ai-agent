@@ -29,7 +29,7 @@ testAgent({ testProvider: {} })("chat API", (it) => {
       expect(events.at(-1)?.data.type).toBe("RUN_FINISHED");
 
       const rest = yield* api
-        .join({ params: { session, run }, query: { after: events[1]!.id } })
+        .join({ params: { session, run }, query: { after: events[1].id } })
         .pipe(Effect.flatMap(Stream.runCollect));
       expect(rest).toEqual(events.slice(2));
     }),

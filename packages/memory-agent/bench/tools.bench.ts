@@ -56,10 +56,10 @@ const makeRepository = Effect.fn("ToolBench.makeRepository")(function* (
           );
           return fs.writeFileString(join(directory, `file-${f}.ts`), `${lines.join("\n")}\n`);
         },
-        { discard: true },
+        { discard: true, concurrency: 1 },
       );
     }),
-    { discard: true },
+    { discard: true, concurrency: 1 },
   );
   const big = Array.from({ length: 6000 }, (_, line) => `line ${line}: ${"x".repeat(60)} 😀\r`);
   yield* fs.writeFileString(join(root, "big.txt"), big.join("\n"));
@@ -86,7 +86,7 @@ const makeRepository = Effect.fn("ToolBench.makeRepository")(function* (
           ),
         );
       }),
-      { discard: true },
+      { discard: true, concurrency: 1 },
     );
   });
   yield* Effect.when(commitFixture, Effect.succeed(git));

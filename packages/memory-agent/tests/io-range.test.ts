@@ -110,7 +110,7 @@ layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))((it) => {
                   : cut;
               expect(page?.text).toBe(text.slice(begin, end));
             }),
-          { discard: true },
+          { discard: true, concurrency: 1 },
         );
         const seeded = yield* Effect.provideContext(createResultPageReader, context);
         yield* seeded.remember("r", text);
@@ -153,10 +153,10 @@ layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))((it) => {
                     ...linePage(text, startLine, 2000),
                   }),
                 ),
-              { discard: true },
+              { discard: true, concurrency: 1 },
             ),
           ),
-        { discard: true },
+        { discard: true, concurrency: 1 },
       );
       yield* fs.writeFile(absolute, new Uint8Array([0xff]));
       expect(
@@ -225,7 +225,7 @@ layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))((it) => {
       yield* Effect.forEach(
         Arr.makeBy(100, (i) => path.join(directory, String(i))),
         (file) => fs.writeFileString(file, "x"),
-        { discard: true },
+        { discard: true, concurrency: 1 },
       );
       const listing = yield* Effect.forkChild(listOutsideFilesEffect(directory, undefined));
       yield* opened(directory);
@@ -233,7 +233,7 @@ layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))((it) => {
       expect(yield* handlesFor(directory)).toBe(0);
       const complete = yield* listOutsideFilesEffect(directory, undefined);
       expect(complete.paths).toHaveLength(101);
-      expect(complete.paths).toEqual([...complete.paths].sort());
+      expect(complete.paths).toEqual(complete.paths.toSorted());
     }),
   );
   it.effect("cancellation waits for close and keeps interruption distinct from I/O failure", () =>

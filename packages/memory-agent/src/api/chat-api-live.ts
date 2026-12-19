@@ -7,8 +7,10 @@ import { runEvents } from "./run-events.ts";
 
 /** A failure no refusal names is a defect, answered 500 as the page's route answers it. */
 const orDefect = <A, E>(effect: Effect.Effect<A, E>) =>
-  Effect.catch(effect, (error) =>
-    Effect.andThen(logDefect("route_defect")(Cause.fail(error)), Effect.die(error)),
+  effect.pipe(
+    Effect.catch((error) =>
+      Effect.andThen(logDefect("route_defect")(Cause.fail(error)), Effect.die(error)),
+    ),
   );
 
 /** The API's answer to a run it started or follows: the run's events, or the refusal. */

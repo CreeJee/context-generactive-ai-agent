@@ -176,9 +176,10 @@ export const createPkce = Effect.gen(function* () {
   return pkce;
 });
 
-export const createOAuthState = Effect.map(
-  Effect.flatMap(Effect.service(SecureRandom.SecureRandom), (random) => random.randomBytes(32)),
-  base64Url,
+export const createOAuthState = SecureRandom.SecureRandom.pipe(
+  Effect.service,
+  Effect.flatMap((random) => random.randomBytes(32)),
+  Effect.map(base64Url),
 );
 
 export const ToolArguments = Schema.Record(Schema.String, JsonValue);

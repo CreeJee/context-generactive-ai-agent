@@ -142,6 +142,7 @@ describe("Combobox wrapper on @ui-sdk/react parts (jsdom)", () => {
       Effect.gen(function* () {
         yield* Effect.forEach(mounts.splice(0), (root) => acting(() => root.unmount()), {
           discard: true,
+          concurrency: 1,
         });
         documentRef.body.replaceChildren();
       }),
@@ -161,7 +162,7 @@ describe("Combobox wrapper on @ui-sdk/react parts (jsdom)", () => {
 
       const picks: string[] = [];
       const tree = (
-        <Combobox<string>
+        <Combobox
           itemToLabel={(value: string) => (value === "alpha" ? "Alpha" : "Beta")}
           onValueChange={(value) => {
             if (value !== null) picks.push(value);
@@ -210,7 +211,7 @@ describe("Combobox wrapper on @ui-sdk/react parts (jsdom)", () => {
       expect(visibleItems[0]?.textContent).toContain("Beta");
 
       // Selecting it shows its label in the input.
-      yield* clickElement(visibleItems[0]!);
+      yield* clickElement(visibleItems[0]);
       expect(picks).toEqual(["beta"]);
       expect(input.value).toBe("Beta");
 

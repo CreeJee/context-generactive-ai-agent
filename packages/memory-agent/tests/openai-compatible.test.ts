@@ -93,17 +93,17 @@ function singleEndpointSettings(options: {
         id: model,
         contextWindow: limits.contextWindow,
         outputBudget: limits.outputBudget,
-        toolCalling: limits.toolCalling === true,
+        toolCalling: limits.toolCalling,
         // An unset image input leaves the model without the setting, so discovery can suggest it.
         ...optionalProperty(
           "imageInput",
-          limits.imageInput === undefined ? undefined : limits.imageInput === true,
+          limits.imageInput === undefined ? undefined : limits.imageInput,
         ),
       });
       yield* Effect.forEach(
         (existing?.models ?? []).filter((other) => other.id !== model),
         (other) => api.removeModel(id, other.id),
-        { discard: true },
+        { discard: true, concurrency: 1 },
       );
       return single(yield* api.status);
     });
@@ -140,16 +140,19 @@ const validateCompatibleConfiguration = ({
   toolCalling,
   imageInput,
 }: SingleEndpointUpdate) =>
-  Effect.all([
-    validateCompatibleConnection({ baseUrl }),
-    validateCompatibleModel({
-      id: model,
-      contextWindow,
-      outputBudget,
-      toolCalling: toolCalling === true,
-      ...optionalProperty("imageInput", imageInput === undefined ? undefined : imageInput === true),
-    }),
-  ]);
+  Effect.all(
+    [
+      validateCompatibleConnection({ baseUrl }),
+      validateCompatibleModel({
+        id: model,
+        contextWindow,
+        outputBudget,
+        toolCalling: toolCalling,
+        ...optionalProperty("imageInput", imageInput === undefined ? undefined : imageInput),
+      }),
+    ],
+    { concurrency: 1 },
+  );
 
 /** Native fetch fixture: interruption comes from the Effect running model discovery. */
 const stalledFetch =
@@ -178,7 +181,10 @@ const nativeFetch =
     nativeEffect(reply(input, init));
 /** The body a fetch fixture was given; the model's client sends bytes, not a string. */
 const requestText = (init: RequestInit | undefined) =>
-  Effect.tryPromise(() => new Response(init?.body).text());
+  Effect.tryPromise({
+    try: () => new Response(init?.body).text(),
+    catch: (cause) => new Cause.UnknownError(cause),
+  });
 // Wire fixtures encode synchronously at the SDK boundary; Effect assertions use typed decoders.
 const jsonStringify = EffectFunction.flow(
   Schema.encodeResult(Schema.fromJsonString(Schema.Unknown)),
@@ -690,7 +696,7 @@ describe("OpenAI compatible settings", () => {
                 ),
               );
             }),
-            { discard: true },
+            { discard: true, concurrency: 1 },
           );
           expect(bodies[0]?.reasoning_effort).toBe("xhigh");
           expect(bodies[1]).not.toHaveProperty("reasoning_effort");
@@ -734,7 +740,7 @@ describe("OpenAI compatible settings", () => {
             Effect.flip(validateCompatibleConfiguration({ ...configuration, ...patch })),
             (rejected) => expect(rejected.operation).toBe("validation"),
           ),
-        { discard: true },
+        { discard: true, concurrency: 1 },
       );
     }),
   );

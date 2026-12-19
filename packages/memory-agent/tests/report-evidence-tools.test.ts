@@ -107,7 +107,7 @@ describe("report evidence tools", () => {
           Effect.map(invoke("read_report_item", { section, id }), (result) =>
             expect(result).toEqual({ error: "not_found" }),
           ),
-        { discard: true },
+        { discard: true, concurrency: 1 },
       );
       expect(
         yield* Effect.flip(invoke("list_report_evidence", { section: "calls", offset: 201 })),

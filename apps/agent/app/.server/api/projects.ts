@@ -72,10 +72,13 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
       );
 
     const kanbanSettings = (projectId: string) =>
-      Effect.all({
-        protectedBranches: schedules.protectedBranches(projectId),
-        goalOrder: goalOrder.goals(projectId),
-      });
+      Effect.all(
+        {
+          protectedBranches: schedules.protectedBranches(projectId),
+          goalOrder: goalOrder.goals(projectId),
+        },
+        { concurrency: 1 },
+      );
 
     return handlers.handleAll({
       list: ({ query }) =>

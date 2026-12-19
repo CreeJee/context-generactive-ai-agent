@@ -177,7 +177,9 @@ const delayed: Delayed[] = [];
 const releaseWhere = Effect.fnUntraced(function* (matches: (entry: Delayed) => boolean) {
   const released = delayed.filter(matches);
   released.forEach((entry) => delayed.splice(delayed.indexOf(entry), 1));
-  yield* Effect.forEach(released, ({ gate }) => Deferred.succeed(gate, undefined));
+  yield* Effect.forEach(released, ({ gate }) => Deferred.succeed(gate, undefined), {
+    concurrency: 1,
+  });
 });
 
 /** The default model, except that a turn it would delay waits for the test instead of a timer. */

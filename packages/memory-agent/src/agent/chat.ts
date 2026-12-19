@@ -752,7 +752,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
       Option.liftPredicate("planner" as const, () => runsKanbanBoard),
     );
   const sessionModel = (sessionId: string) =>
-    Effect.all([sessions.get(sessionId), chatRoleOf(sessionId)]).pipe(
+    Effect.all([sessions.get(sessionId), chatRoleOf(sessionId)], { concurrency: 1 }).pipe(
       Effect.flatMap(([session, chatRole]) =>
         Option.match(chatRole, {
           onSome: (role) => active.selectedFor(role, session.model),
@@ -771,7 +771,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
       kanbanOrchestrator
         .stopSession(sessionId)
         .pipe(Effect.catch(logFailure("kanban_board_not_stopped", { sessionId }))),
-    { discard: true },
+    { discard: true, concurrency: 1 },
   );
   yield* workTrace.recoverLifecycleOperations();
   yield* attachments.purgeOrphans;
@@ -975,7 +975,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
                 isCurrentMemo(match) &&
                 match.kind !== "topic",
             )
-            .sort((left, right) => {
+            .toSorted((left, right) => {
               const sessionOrder =
                 Number(HashMap.has(ownTexts, right.id)) - Number(HashMap.has(ownTexts, left.id));
               if (sessionOrder !== 0) return sessionOrder;
@@ -1167,15 +1167,12 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
    * run. Forked: the wait outlives whoever scheduled it.
    */
   const retryWhenDue = (sessionId: string, runId: string) =>
-    Effect.forkIn(
-      Effect.when(
-        Ref.update(toRetry, HashMap.set(sessionId, runId)).pipe(
-          Effect.andThen(wakeNotifications(sessionId)),
-        ),
-        providerRetries.due(runId),
-      ).pipe(Effect.catch(logFailure("Retry of a cut run deferred", { sessionId }))),
-      scope,
-      { startImmediately: true },
+    toRetry.pipe(
+      Ref.update(HashMap.set(sessionId, runId)),
+      Effect.andThen(wakeNotifications(sessionId)),
+      Effect.when(providerRetries.due(runId)),
+      Effect.catch(logFailure("Retry of a cut run deferred", { sessionId })),
+      Effect.forkIn(scope, { startImmediately: true }),
     );
 
   /** A new wait before the run runs again, its earlier waits ended. */
@@ -1673,7 +1670,9 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
       Match.when("full", () => []),
       Match.exhaustive,
     );
-    const approvalHooks = yield* Effect.forEach(approvalBindings, permissionApproval.hookFor);
+    const approvalHooks = yield* Effect.forEach(approvalBindings, permissionApproval.hookFor, {
+      concurrency: 1,
+    });
     // A report session is not offered the approved tools, which can mutate.
     const phaseApprovedTools = readOnly ? [] : approvedTools.toolsFor(project, sessionId);
     const allSharedTools = redactor.withHiddenResults([
@@ -1899,7 +1898,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         yield* Effect.forEach(
           yield* acceptedNewGoals(sessionId),
           (pending) => settleNewGoal(sessionId, pending.run_id),
-          { discard: true },
+          { discard: true, concurrency: 1 },
         );
         // Repair stale persisted phases before choosing tools for the next turn. In particular, an
         // old Verify row with unfinished implementation must regain Execute capabilities.
@@ -2040,10 +2039,14 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
             answered === null ? rest : { ...rest, [sessionId]: answered },
           );
         }
-        const images = yield* Effect.forEach(turn?.imageUrls ?? [], (url) => {
-          const id = attachmentIdOf(url);
-          return isTruthy(id) ? attachments.get(id) : Effect.succeed(null);
-        });
+        const images = yield* Effect.forEach(
+          turn?.imageUrls ?? [],
+          (url) => {
+            const id = attachmentIdOf(url);
+            return isTruthy(id) ? attachments.get(id) : Effect.succeed(null);
+          },
+          { concurrency: 1 },
+        );
         if (images.includes(null)) return refused({ error: "unknown_attachment" });
         const attached = images.filter((image) => image !== null);
         // R06: a model that cannot read images must not appear to have read them. External agents
@@ -2396,18 +2399,17 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
                     : Result.succeed(admitted.value),
                 ),
                 Effect.catch((error) =>
-                  Effect.succeed(
-                    Result.fail(
-                      Match.value(error).pipe(
-                        Match.tags({
-                          GoalExecutionAdmissionRefused: ({ reason }): Refusal => ({
-                            error: reason,
-                          }),
-                          ExecutionSaturated: (): Refusal => ({ error: "goal_workflow_saturated" }),
-                        }),
-                        Match.orElse((): Refusal => ({ error: "goal_workflow_admission_failed" })),
-                      ),
-                    ),
+                  error.pipe(
+                    Match.value,
+                    Match.tags({
+                      GoalExecutionAdmissionRefused: ({ reason }): Refusal => ({
+                        error: reason,
+                      }),
+                      ExecutionSaturated: (): Refusal => ({ error: "goal_workflow_saturated" }),
+                    }),
+                    Match.orElse((): Refusal => ({ error: "goal_workflow_admission_failed" })),
+                    Result.fail,
+                    Effect.succeed,
                   ),
                 ),
               );
@@ -2999,7 +3001,11 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
             sessionId: ofRun[0].threadId,
             sessionTitle: titleOf(ofRun[0].threadId),
             runId: ofRun[0].runId,
-            requestedAt: Math.min(...ofRun.map((interrupt) => interrupt.requestedAt)),
+            requestedAt: EffectArray.reduce(
+              ofRun,
+              Number.POSITIVE_INFINITY,
+              (earliest, interrupt) => Math.min(earliest, interrupt.requestedAt),
+            ),
             toolNames: ofRun.map(({ payload }) =>
               payload.reason === "tool_call"
                 ? payload.metadata.toolName
@@ -3026,31 +3032,33 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
             !HashSet.has(running, board.sessionId),
         );
         // One conversation's unreadable state leaves that Plan out, not the whole list.
-        const plans = (yield* Effect.forEach(readyBoards, (board) =>
-          Effect.map(workflows.get(board.sessionId), (state): readonly WaitingApproval[] => {
-            const run = workflowActions(state, { running: false }).moves.run;
-            return state.phase !== "chat" && run.allowed && run.intent === "start"
-              ? [
-                  WaitingApproval.cases.Plan.make({
-                    sessionId: board.sessionId,
-                    sessionTitle: titleOf(board.sessionId),
-                    // A save time that does not parse sorts as the oldest.
-                    requestedAt: Option.match(DateTime.make(board.updatedAt), {
-                      onNone: () => 0,
-                      onSome: DateTime.toEpochMillis,
+        const plans = (yield* Effect.forEach(
+          readyBoards,
+          (board) =>
+            Effect.map(workflows.get(board.sessionId), (state): readonly WaitingApproval[] => {
+              const run = workflowActions(state, { running: false }).moves.run;
+              return state.phase !== "chat" && run.allowed && run.intent === "start"
+                ? [
+                    WaitingApproval.cases.Plan.make({
+                      sessionId: board.sessionId,
+                      sessionTitle: titleOf(board.sessionId),
+                      requestedAt: Option.match(DateTime.make(board.updatedAt), {
+                        onNone: () => 0,
+                        onSome: DateTime.toEpochMillis,
+                      }),
+                      planVersion: board.plan.version,
+                      summary: board.plan.summary,
+                      cardCount: EffectNumber.sumAll(Object.values(board.counts)),
                     }),
-                    planVersion: board.plan.version,
-                    summary: board.plan.summary,
-                    cardCount: EffectNumber.sumAll(Object.values(board.counts)),
-                  }),
-                ]
-              : [];
-          }).pipe(
-            fallbackLogged(
-              "Workflow state unreadable for a waiting Plan",
-              (): readonly WaitingApproval[] => [],
+                  ]
+                : [];
+            }).pipe(
+              fallbackLogged(
+                "Workflow state unreadable for a waiting Plan",
+                (): readonly WaitingApproval[] => [],
+              ),
             ),
-          ),
+          { concurrency: 1 },
         )).flat();
         const askedAt = WaitingApproval.match({
           Conversation: ({ requestedAt }) => requestedAt,
@@ -3263,7 +3271,9 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         )
           ? yield* workTrace.taskTree(sessionId)
           : [];
-        return { items: yield* Effect.forEach(untold, waitingNotification(tasks)) };
+        return {
+          items: yield* Effect.forEach(untold, waitingNotification(tasks), { concurrency: 1 }),
+        };
       }).pipe(Effect.catchTag("SessionNotFound", unknownSession)),
 
     /**
@@ -3278,7 +3288,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         const { text, attachmentIds, delivery } = request;
         if (text.trim().length === 0 && attachmentIds.length === 0)
           return yield* Effect.fail({ error: "empty_message" } as const);
-        const known = yield* Effect.forEach(attachmentIds, attachments.get);
+        const known = yield* Effect.forEach(attachmentIds, attachments.get, { concurrency: 1 });
         if (known.some((attachment) => !isTruthy(attachment)))
           return yield* Effect.fail({ error: "unknown_attachment" } as const);
         if (!isTruthy(yield* liveRuns.get(sessionId)))
@@ -3286,11 +3296,16 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         const message = yield* queue.add(sessionId, text, attachmentIds, delivery);
         // Interrupting stops the answer where it is, unless it has begun a tool call; the run then
         // completes and the server sends the message as the next turn.
-        yield* Effect.when(
-          Effect.flatMap(Ref.get(steerCuts), (cuts) =>
-            Effect.transposeOption(Option.map(HashMap.get(cuts, sessionId), (steer) => steer.cut)),
+        yield* steerCuts.pipe(
+          Ref.get,
+          Effect.flatMap((cuts) =>
+            cuts.pipe(
+              HashMap.get(sessionId),
+              Option.map((steer) => steer.cut),
+              Effect.transposeOption,
+            ),
           ),
-          Effect.succeed(delivery === "interrupt"),
+          Effect.when(Effect.succeed(delivery === "interrupt")),
         );
         return message;
       }).pipe(Effect.catchTag("SessionNotFound", unknownSession)),
@@ -3777,7 +3792,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         Effect.flatMap((goalInstanceId) => execution.restartedAgain(sessionId, goalInstanceId)),
         Effect.catch(logFailure("Retrying Goal not checked", { sessionId })),
       ),
-    { discard: true },
+    { discard: true, concurrency: 1 },
   );
   // A Goal run the previous process was still running never reached `settle`, and startup has
   // marked it failed. Close its durable execution and let the Plan continue; calls it left without
@@ -3810,10 +3825,13 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           ? execution.afterRestart(sessionId, runId)
           : execution.stop(sessionId, "run_failed", runId);
       }).pipe(Effect.catch(logFailure("Abandoned Goal execution stays fenced"))),
-    { discard: true },
+    { discard: true, concurrency: 1 },
   );
   // Only a persisted clean finish is eligible. Interrupted or failed runs are never replayed.
-  yield* Effect.forEach(yield* execution.readySessions(), wakeNotifications, { discard: true });
+  yield* Effect.forEach(yield* execution.readySessions(), wakeNotifications, {
+    discard: true,
+    concurrency: 1,
+  });
   // A board's call that waited across the restart: its conversation is woken to take it up. The
   // loop calls the planner once per situation, so nothing else would.
   yield* Effect.forEach(
@@ -3825,7 +3843,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         ),
       ),
     wakeNotifications,
-    { discard: true },
+    { discard: true, concurrency: 1 },
   );
   // A message another conversation left to wake this one, across the restart.
   yield* Effect.forEach(
@@ -3837,14 +3855,14 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         ),
       ),
     wakeNotifications,
-    { discard: true },
+    { discard: true, concurrency: 1 },
   );
   // A Goal run a restart cut off continues in a new run, whether or not it ran a tool. The ended
   // run is not replayed.
   yield* Effect.forEach(
     yield* execution.retryingSessions(),
     ({ sessionId }) => wakeNotifications(sessionId),
-    { discard: true },
+    { discard: true, concurrency: 1 },
   );
   // A run a failure on the way cut off whose wait the restart found pending runs again once the
   // wait is due, at once when it already is. A wait whose run is no longer its conversation's last
@@ -3860,13 +3878,14 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           ? retryWhenDue(sessionId, runId)
           : providerRetries.spend(runId);
       }).pipe(Effect.catch(logFailure("Retry of a cut run deferred", { sessionId }))),
-    { discard: true },
+    { discard: true, concurrency: 1 },
   );
   // A conversation outside a Goal whose last run this start cut off goes on in a new run. Its
   // first model step is told the cut tool calls; none of them runs again. The wakeup only queues
   // the conversation, so startup does not wait for it.
   yield* Effect.forEach(chatState.restartedRuns, ({ sessionId }) => wakeNotifications(sessionId), {
     discard: true,
+    concurrency: 1,
   });
   /**
    * The binding a conversation's children continue on after a restart: what its run would give
@@ -3921,7 +3940,8 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
       ),
       Effect.flatMap(
         Option.match({
-          onNone: () => Effect.forEach(attempts, tellInterrupted, { discard: true }),
+          onNone: () =>
+            Effect.forEach(attempts, tellInterrupted, { discard: true, concurrency: 1 }),
           onSome: (binding) =>
             Effect.forEach(
               attempts,
@@ -3934,7 +3954,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
                   ),
                 ),
               // In the order they were queued: a named helper takes its messages one by one.
-              { discard: true },
+              { discard: true, concurrency: 1 },
             ),
         }),
       ),

@@ -270,11 +270,11 @@ export const migrateTypeKeys = Effect.fn("Database.migrateTypeKeys")(function* (
                   WHERE rowid = ${id}`,
               );
         },
-        { discard: true },
+        { discard: true, concurrency: 1 },
       ),
     );
   yield* sql`DROP TRIGGER workflow_state_revisions_no_update`;
-  yield* Effect.forEach(storedColumns, rewrite, { discard: true });
+  yield* Effect.forEach(storedColumns, rewrite, { discard: true, concurrency: 1 });
   yield* sql`CREATE TRIGGER workflow_state_revisions_no_update BEFORE UPDATE ON workflow_state_revisions
     BEGIN SELECT RAISE(ABORT, 'workflow revisions are immutable'); END`;
 });

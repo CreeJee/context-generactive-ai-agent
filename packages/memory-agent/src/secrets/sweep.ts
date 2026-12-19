@@ -289,7 +289,9 @@ const make = (running: boolean) =>
               Effect.succeed(changed.length > 0),
             );
             yield* stored(
-              Effect.forEach(changed, rewriteNode, { discard: true }).pipe(sql.withTransaction),
+              Effect.forEach(changed, rewriteNode, { discard: true, concurrency: 1 }).pipe(
+                sql.withTransaction,
+              ),
             );
           }),
         );
@@ -323,7 +325,7 @@ const make = (running: boolean) =>
             changed,
             ({ rowKey, ref }) =>
               sql`UPDATE OR REPLACE node_refs SET ref = ${ref} WHERE rowid = ${rowKey}`,
-            { discard: true },
+            { discard: true, concurrency: 1 },
           ).pipe(sql.withTransaction),
         );
         return { rows: rows.length, last: rows.at(-1)?.row_key ?? after, hidden: changed.length };
@@ -383,19 +385,27 @@ const make = (running: boolean) =>
             WHERE c.target = ${table} AND c.row_key > ${after}
             ORDER BY c.row_key LIMIT ${batchSize}`.pipe(Effect.flatMap(decodeColumnRows)),
         );
-        const marks = yield* stored(Effect.forEach(rows, (row) => decodeMark(row)));
+        const marks = yield* stored(
+          Effect.forEach(rows, (row) => decodeMark(row), { concurrency: 1 }),
+        );
         const cells = yield* stored(
-          Effect.forEach(rows, (row) =>
-            Effect.forEach(columns, (column) => decodeCell(row[column.name])),
+          Effect.forEach(
+            rows,
+            (row) =>
+              Effect.forEach(columns, (column) => decodeCell(row[column.name]), { concurrency: 1 }),
+            { concurrency: 1 },
           ),
         );
         // One request per column rather than per cell: `swept[column][row]`.
-        const swept = yield* Effect.forEach(columns, (column, index) =>
-          redactCells(
-            redact,
-            column.json ? "json" : "text",
-            cells.map((row) => row[index] ?? null),
-          ),
+        const swept = yield* Effect.forEach(
+          columns,
+          (column, index) =>
+            redactCells(
+              redact,
+              column.json ? "json" : "text",
+              cells.map((row) => row[index] ?? null),
+            ),
+          { concurrency: 1 },
         );
         const read = marks.map((mark, rowIndex): SweptRow => ({
           rowid: mark.row_key,
@@ -411,7 +421,9 @@ const make = (running: boolean) =>
               ),
           ),
         }));
-        const hidden = yield* stored(Effect.forEach(read, settle(table)).pipe(sql.withTransaction));
+        const hidden = yield* stored(
+          Effect.forEach(read, settle(table), { concurrency: 1 }).pipe(sql.withTransaction),
+        );
         return {
           rows: rows.length,
           last: marks.at(-1)?.row_key ?? after,
@@ -489,8 +501,13 @@ const make = (running: boolean) =>
       const changedNodes = yield* Effect.scoped(
         Effect.gen(function* () {
           const redact = yield* redactionWorker;
-          const hidden = yield* Effect.forEach(targets, (target) =>
-            Effect.map(sweep(redact, target), (count) => (Target.$is("nodes")(target) ? count : 0)),
+          const hidden = yield* Effect.forEach(
+            targets,
+            (target) =>
+              Effect.map(sweep(redact, target), (count) =>
+                Target.$is("nodes")(target) ? count : 0,
+              ),
+            { concurrency: 1 },
           );
           return EffectNumber.sumAll(hidden);
         }),
@@ -498,9 +515,10 @@ const make = (running: boolean) =>
       yield* Effect.when(
         // The hidden text is already stored; nodes left unindexed are indexed by the next pass. The
         // lexical index goes first: until it has the hidden text, reads drop those nodes' matches.
-        Effect.all([indexer.lexicalAll(), indexer.indexAll()], { discard: true }).pipe(
-          ignoreLogged("secret_sweep_reindex_failed"),
-        ),
+        Effect.all([indexer.lexicalAll(), indexer.indexAll()], {
+          discard: true,
+          concurrency: 1,
+        }).pipe(ignoreLogged("secret_sweep_reindex_failed")),
         Effect.succeed(changedNodes > 0),
       );
       return changedNodes;
@@ -515,12 +533,15 @@ const make = (running: boolean) =>
     return {
       run,
       progress: stored(
-        Effect.forEach(targets, (target) =>
-          Effect.map(progressOf(target), (saved): SweepProgress => ({
-            target: targetName(target),
-            done: saved.done === 1,
-            hidden: saved.hidden,
-          })),
+        Effect.forEach(
+          targets,
+          (target) =>
+            Effect.map(progressOf(target), (saved): SweepProgress => ({
+              target: targetName(target),
+              done: saved.done === 1,
+              hidden: saved.hidden,
+            })),
+          { concurrency: 1 },
         ),
       ),
     };

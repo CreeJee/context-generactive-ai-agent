@@ -121,6 +121,7 @@ const render = Effect.fn("sheet.render")(function* (ui: React.ReactElement) {
 const unmountAll = Effect.fn("sheet.unmountAll")(function* () {
   yield* Effect.forEach(mounts.splice(0), (root) => acting(() => root.unmount()), {
     discard: true,
+    concurrency: 1,
   });
 });
 
