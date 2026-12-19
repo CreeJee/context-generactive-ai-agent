@@ -185,6 +185,10 @@ export default defineConfig(({ command }) =>
               command: "vp test run --exclude 'app/**/*.browser.tsx'",
               dependsOn: [{ task: "build", from: "dependencies" }],
             },
+            typegen: {
+              command: "react-router typegen",
+              cache: false,
+            },
             // Never cached: Vite Task does not see the files TypeScript 7's native tsc reads, so a cached
             // pass would hide new errors.
             typecheck: {
