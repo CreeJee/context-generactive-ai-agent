@@ -2,6 +2,7 @@ import {
   Array as Arr,
   Effect,
   FiberSet,
+  FileSystem,
   Layer,
   Match,
   MutableHashMap,
@@ -19,7 +20,7 @@ import { AppApi, appRefusalStatus } from "../../src/api/app-api.ts";
 import { JsonTaggedUnion } from "../../src/json-tagged-union.ts";
 import { CompatibleAccountsView } from "../../src/providers/openai-compatible-config.ts";
 import { EventsGroup } from "../../src/api/app-api/events.ts";
-import { ProjectKanbanCommand } from "../../src/api/app-api/projects.ts";
+import { ProjectKanbanCommand, ProjectSettings } from "../../src/api/app-api/projects.ts";
 import {
   DecisionAnswerInput,
   DisabledSkills,
@@ -33,7 +34,7 @@ import { McpServers } from "../../src/mcp/servers.ts";
 import { ChatApi, SameSite } from "../../src/api/chat-api.ts";
 import { ChatApiHandlers } from "../../src/api/chat-api-live.ts";
 import { PermissionMode } from "../../src/projects/contracts.ts";
-import { Projects } from "../../src/projects/projects.ts";
+import { Projects, ProjectNotFound } from "../../src/projects/projects.ts";
 import { ActiveProvider } from "../../src/providers/active-provider.ts";
 import { ModelSelection } from "../../src/providers/contracts.ts";
 import { ProviderRegistry } from "../../src/providers/registry.ts";
@@ -42,7 +43,8 @@ import { SessionForks } from "../../src/sessions/fork.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import { ProjectSkills } from "../../src/skills/project-skills.ts";
 import { KanbanActionRefused, KanbanBoardActions } from "../../src/kanban/board-actions.ts";
-import type { GoalScheduleRefused } from "../../src/kanban/goal-schedules.ts";
+import { GoalOrder } from "../../src/kanban/goal-order.ts";
+import { GoalSchedules, type GoalScheduleRefused } from "../../src/kanban/goal-schedules.ts";
 import { type HumanDecisionRefused, HumanDecisions } from "../../src/kanban/human-decision.ts";
 import { KanbanOrchestrator, type KanbanStartRefused } from "../../src/kanban/orchestrator.ts";
 import { ProjectScheduler } from "../../src/kanban/scheduler.ts";
@@ -263,26 +265,89 @@ const route = Effect.fnUntraced(function* (
   const projectBoards = /^\/api\/projects\/([^/]+)\/boards$/.exec(path);
   if (projectBoards !== null)
     return yield* answered(Effect.flatMap(Boards, (boards) => boards.list(projectBoards[1] ?? "")));
-  // As the app does: the conversation's Goal moves in the project's order, and the order answers.
   const projectKanban = /^\/api\/projects\/([^/]+)\/kanban$/.exec(path);
+  if (projectKanban !== null && request.method === "GET") {
+    const projectId = projectKanban[1] ?? "";
+    const schedules = yield* GoalSchedules;
+    const goalOrder = yield* GoalOrder;
+    return yield* answered(
+      Effect.all({
+        protectedBranches: schedules.protectedBranches(projectId),
+        goalOrder: goalOrder.goals(projectId),
+      }).pipe(
+        Effect.catchTag("GoalScheduleStorageFailed", () =>
+          Effect.fail({ error: "schedule_storage_failed" } as const),
+        ),
+      ),
+    );
+  }
   if (projectKanban !== null && request.method === "POST") {
     const projectId = projectKanban[1] ?? "";
     const command = yield* Schema.decodeUnknownEffect(ProjectKanbanCommand)(yield* body);
+    const schedules = yield* GoalSchedules;
+    const goalOrder = yield* GoalOrder;
     return yield* answered(
-      Effect.gen(function* () {
-        if (command._tag !== "MoveGoal") return yield* Effect.die("not served in tests");
-        const sessions = yield* Sessions;
-        yield* sessions.get(command.sessionId);
-        yield* Effect.transposeOption(Option.map(Option.fromNullOr(command.before), sessions.get));
-        const goalOrder = yield* (yield* ProjectScheduler).moveGoal(
-          projectId,
-          command.sessionId,
-          command.before,
-        );
-        yield* events.publishProject(projectId, "sessions");
-        return { goalOrder };
-      }).pipe(
-        Effect.catchTag("SessionNotFound", () => Effect.fail({ error: "session_not_found" })),
+      Match.value(command).pipe(
+        Match.tag("SetProtectedBranches", ({ protectedBranches }) =>
+          schedules.setProtectedBranches(projectId, protectedBranches),
+        ),
+        Match.tag("MoveGoal", ({ sessionId, before }) =>
+          Effect.gen(function* () {
+            const sessions = yield* Sessions;
+            yield* sessions.get(sessionId);
+            yield* Effect.transposeOption(Option.map(Option.fromNullOr(before), sessions.get));
+            yield* (yield* ProjectScheduler).moveGoal(projectId, sessionId, before);
+            yield* events.publishProject(projectId, "sessions");
+          }),
+        ),
+        Match.exhaustive,
+        Effect.andThen(
+          Effect.all({
+            protectedBranches: schedules.protectedBranches(projectId),
+            goalOrder: goalOrder.goals(projectId),
+          }),
+        ),
+        Effect.catchTags({
+          SessionNotFound: () => Effect.fail({ error: "session_not_found" } as const),
+          GoalScheduleStorageFailed: () =>
+            Effect.fail({ error: "schedule_storage_failed" } as const),
+        }),
+      ),
+    );
+  }
+  const projectUpdate = /^\/api\/projects\/([^/]+)$/.exec(path);
+  if (projectUpdate !== null && request.method === "POST") {
+    const projectId = projectUpdate[1] ?? "";
+    const settings = yield* Schema.decodeUnknownEffect(ProjectSettings)(yield* body);
+    const projects = yield* Projects;
+    return yield* answered(
+      projects.get(projectId).pipe(
+        Effect.andThen(
+          Effect.gen(function* () {
+            yield* Effect.transposeOption(
+              Option.map(Option.fromUndefinedOr(settings.crossRecallExcluded), (excluded) =>
+                projects.setCrossRecallExcluded(projectId, excluded),
+              ),
+            );
+            yield* Effect.transposeOption(
+              Option.map(Option.fromUndefinedOr(settings.permissionMode), (mode) =>
+                projects.setPermissionMode(projectId, mode),
+              ),
+            );
+            yield* Effect.transposeOption(
+              Option.map(Option.fromUndefinedOr(settings.hidden), (hide) =>
+                projects.setHidden(projectId, hide),
+              ),
+            );
+            yield* events.publishGlobal("projects");
+            return yield* projects.get(projectId);
+          }),
+        ),
+        Effect.catchIf(
+          Schema.is(ProjectNotFound),
+          () => Effect.fail({ error: "project_not_found" } as const),
+          Effect.die,
+        ),
       ),
     );
   }
@@ -297,7 +362,24 @@ const route = Effect.fnUntraced(function* (
       ),
     );
   }
-  if (path === "/api/projects") return Response.json(yield* (yield* Projects).list);
+  if (path === "/api/projects") {
+    const projects = yield* Projects;
+    const fs = yield* FileSystem.FileSystem;
+    const all =
+      url.searchParams.get("hidden") === "1"
+        ? (yield* projects.listAll).filter((project) => project.hiddenAt !== null)
+        : yield* projects.list;
+    const listed = yield* Effect.forEach(
+      all,
+      (project) =>
+        fs.exists(project.root).pipe(
+          Effect.orElseSucceed(() => true),
+          Effect.map((exists) => ({ ...project, folderMissing: !exists })),
+        ),
+      { concurrency: 8 },
+    );
+    return Response.json(listed);
+  }
   if (path === "/api/sessions" && request.method === "POST") {
     const { projectId, title, model, permissionMode, worktreePath } =
       yield* Schema.decodeUnknownEffect(SessionRequest)(yield* body);
@@ -665,6 +747,9 @@ export const appFetch = Effect.gen(function* () {
     | HumanDecisions
     | KanbanBoardActions
     | KanbanOrchestrator
+    | FileSystem.FileSystem
+    | GoalOrder
+    | GoalSchedules
     | McpServers
     | Projects
     | ProjectScheduler

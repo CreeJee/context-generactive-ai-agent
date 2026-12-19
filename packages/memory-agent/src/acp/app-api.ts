@@ -1,5 +1,10 @@
 import { Effect, Function as EffectFunction, Match, Result, Schema } from "effect";
-import { ProjectKanbanCommand } from "../api/app-api/projects.ts";
+import {
+  ProjectKanbanCommand,
+  ProjectKanbanSettings,
+  ProjectSettings,
+} from "../api/app-api/projects.ts";
+import { CompatibleModelList, CompatibleTestResult } from "../api/app-api/providers.ts";
 import {
   DecisionAnswerInput,
   EditorMcpServersRequest,
@@ -8,19 +13,33 @@ import {
   SessionChange,
   SessionQuestionsView,
   SessionWikiView,
+  SubagentTranscript,
   WikiCommand,
   WikiCommandResult,
 } from "../api/app-api/sessions.ts";
 import { PreReleaseBriefingView } from "../questions/briefing.ts";
 import { QuestionAnswer } from "../questions/contracts.ts";
 import {
+  ConversationSettings,
+  EmbeddingCommand,
+  ImageSettings,
   ImageSettingsCommand,
+  ImportCommand,
+  ImprovementStatus,
+  InterpretationOverview,
+  KagiCommand,
   KanbanSettings,
   KanbanSettingsCommand,
+  RecallSettings,
+  ScanCommand,
   SkillRouterSettings,
 } from "../api/app-api/settings.ts";
+import { ImportOverview } from "../imports/contracts.ts";
+import { ScanState } from "../improve/contracts.ts";
+import { KagiStatus } from "../kagi/contracts.ts";
 import { QueueEditRequest } from "../queue/queue-state.ts";
 import {
+  CardFolderView,
   HumanDecisionRequest,
   KanbanCardView,
   KanbanMode,
@@ -29,21 +48,31 @@ import {
 } from "../kanban/contracts.ts";
 import { VerdictFailure } from "../kanban/failures.ts";
 import { type EditorMcpServer, EditorMcpServerView } from "../mcp/contracts.ts";
+import {
+  type DownloadPurpose,
+  EmbeddingOverview,
+  ModelDownload,
+} from "../memory/embedding/contracts.ts";
 import { SubscriptionAccountsView, SubscriptionQuotaReport } from "../oauth/contracts.ts";
 import { optionalProperty } from "../optional-property.ts";
-import { PermissionMode } from "../projects/contracts.ts";
+import { ListedProject, PermissionMode, Project } from "../projects/contracts.ts";
 import {
   type ModelRole,
   type ModelSelection,
   ProviderId,
   type SubscriptionAccountProvider,
 } from "../providers/contracts.ts";
+import {
+  CompatibleModel,
+  type CompatibleModelInput,
+} from "../providers/openai-compatible-config.ts";
 import { ApprovalRequester } from "../approvals/relayed-state.ts";
 import type { CrossProviderMediaConsentMode } from "../config/contracts.ts";
 import { CrossProviderMediaRunApproval } from "../providers/image-media-contracts.ts";
 import { LoopHealth } from "../runtime/loop-health.ts";
 import type { UserMessageDelivery } from "../sessions/message-delivery.ts";
-import { SubagentStatusView } from "../subagents/subagent-state.ts";
+import { SkillCatalog } from "../skills/contracts.ts";
+import { SubagentMessageSent, SubagentStatusView } from "../subagents/subagent-state.ts";
 import { CardRisk, CardStatus } from "../workflow/card.ts";
 import {
   BoardEdit as BoardEditSchema,
@@ -75,6 +104,9 @@ const CompatibleAccountSummary = Schema.Struct({
       id: Schema.String,
       label: Schema.String,
       selected: Schema.optional(Schema.Boolean),
+      baseUrl: Schema.optional(Schema.String),
+      hasApiKey: Schema.optional(Schema.Boolean),
+      models: Schema.optional(Schema.Array(CompatibleModel)),
     }),
   ),
 });
@@ -405,6 +437,36 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
 
     projects: request(Schema.Array(ProjectSummary), "/api/projects"),
 
+    /** Registered projects with missing-folder status; `hidden` returns archived ones instead. */
+    listedProjects: (options?: { readonly hidden?: boolean }) =>
+      request(
+        Schema.Array(ListedProject),
+        options?.hidden === true ? "/api/projects?hidden=1" : "/api/projects",
+      ),
+
+    /** Updates one project's settings; omitted fields stay as they are. */
+    updateProject: (projectId: string, settings: ProjectSettings) =>
+      send(ProjectSettings, settings, Project, `/api/projects/${encodeURIComponent(projectId)}`),
+
+    /** A project's protected branches and Goal order. */
+    projectKanban: (projectId: string) =>
+      request(ProjectKanbanSettings, `/api/projects/${encodeURIComponent(projectId)}/kanban`),
+
+    /** Replaces the branches the project's Goals never auto-merge into. */
+    setProtectedBranches: (projectId: string, protectedBranches: ReadonlyArray<string>) =>
+      send(
+        ProjectKanbanCommand,
+        ProjectKanbanCommand.cases.SetProtectedBranches.make({
+          protectedBranches: [...protectedBranches],
+        }),
+        ProjectKanbanSettings,
+        `/api/projects/${encodeURIComponent(projectId)}/kanban`,
+      ),
+
+    /** Skills available to conversations in the project. */
+    projectSkills: (projectId: string) =>
+      request(SkillCatalog, `/api/projects/${encodeURIComponent(projectId)}/skills`),
+
     /**
      * A provider's models and, when the app runs on that provider, its selected one. A compatible
      * `account` lists that endpoint's models. Refused while the provider is signed out.
@@ -489,6 +551,87 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
     /** The kanban settings, with the planner's, executor's and verifier's own models. */
     kanbanSettings: request(KanbanSettings, "/api/settings/kanban"),
 
+    /** Changes kanban concurrency, project order, or a role model. */
+    setKanbanSettings: (command: KanbanSettingsCommand) =>
+      send(KanbanSettingsCommand, command, KanbanSettings, "/api/settings/kanban"),
+
+    /** When long conversations start being summarized, as a percent of the context window. */
+    conversationSettings: request(ConversationSettings, "/api/settings/conversation"),
+
+    /** Sets the context share (0-50%) where long conversations start being summarized. */
+    setConversationSettings: (summaryStartPercent: number) =>
+      send(
+        ConversationSettings,
+        { summaryStartPercent },
+        ConversationSettings,
+        "/api/settings/conversation",
+      ),
+
+    /** Which memory a run may reach beyond its own project. */
+    recallSettings: request(RecallSettings, "/api/settings/recall"),
+
+    /** Updates cross-project recall or external-agent memory settings; omitted fields stay as they are. */
+    setRecallSettings: (patch: {
+      readonly crossProjectRecall?: boolean | undefined;
+      readonly externalAgentMemory?: boolean | undefined;
+    }) => request(RecallSettings, "/api/settings/recall", post(JSON.stringify(patch))),
+
+    /** How the embedding model runs now, next start, WebGPU status, and maintenance state. */
+    embeddingSettings: request(EmbeddingOverview, "/api/settings/embedding"),
+
+    /** Chooses the embedding mode (`auto`, `cpu`, `gpu`) or rechecks WebGPU. */
+    embeddingAction: (command: EmbeddingCommand) =>
+      send(EmbeddingCommand, command, EmbeddingOverview, "/api/settings/embedding"),
+
+    /** Local models currently downloading or failed to download. */
+    modelDownloads: request(Schema.Array(ModelDownload), "/api/settings/model-downloads"),
+
+    /** Retries a failed local model download in the background. */
+    retryModelDownload: (purpose: DownloadPurpose) =>
+      request(
+        Schema.Array(ModelDownload),
+        "/api/settings/model-downloads/retry",
+        post(JSON.stringify({ purpose })),
+      ),
+
+    /** How many user statements memory interpretation left failed. */
+    interpretationSettings: request(InterpretationOverview, "/api/settings/interpretation"),
+
+    /** Puts failed statements back into the memory interpretation queue. */
+    retryInterpretation: request(
+      InterpretationOverview,
+      "/api/settings/interpretation/retry",
+      post("{}"),
+    ),
+
+    /** Transcript import overview, sources, unplaced folders, failures, and watch status. */
+    importSettings: request(ImportOverview, "/api/settings/imports"),
+
+    /** Starts, enables, disables, restarts watch, or toggles interpretation for transcript imports. */
+    importAction: (command: ImportCommand) =>
+      send(ImportCommand, command, ImportOverview, "/api/settings/imports"),
+
+    /** Whether a Kagi key is registered and Kagi is enabled; never returns the key. */
+    kagiSettings: request(KagiStatus, "/api/settings/kagi"),
+
+    /** Runs a Kagi settings command (register, remove, enable, disable). */
+    kagiAction: (command: KagiCommand) =>
+      send(KagiCommand, command, KagiStatus, "/api/settings/kagi"),
+
+    /** Image generation and cross-provider media consent settings. */
+    imageSettings: request(ImageSettings, "/api/settings/image"),
+
+    /** Updates image generation or cross-provider media consent settings. */
+    imageAction: (command: ImageSettingsCommand) =>
+      send(ImageSettingsCommand, command, ImageSettings, "/api/settings/image"),
+
+    /** Where the improvement scan stands and its last recorded report. */
+    improvements: request(ImprovementStatus, "/api/settings/improvements"),
+
+    /** Starts or stops the background improvement scan. */
+    improvementScan: (command: ScanCommand) =>
+      send(ScanCommand, command, Schema.Struct({ state: ScanState }), "/api/settings/improvements"),
+
     /** The skill router's own model; null turns the skill router off. */
     skillRouterSettings: request(SkillRouterSettings, "/api/settings/skill-router"),
 
@@ -528,6 +671,97 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
       CompatibleAccountSummary,
       "/api/accounts?provider=openai-compatible",
     ),
+
+    /** Renames a subscription account or compatible endpoint profile. */
+    renameAccount: (provider: ProviderId, accountId: string, label: string) =>
+      provider === "openai-compatible"
+        ? request(
+            CompatibleAccountSummary,
+            "/api/accounts",
+            post(JSON.stringify({ provider, intent: "rename", accountId, label })),
+          )
+        : request(
+            SubscriptionAccountsView,
+            "/api/accounts",
+            post(JSON.stringify({ provider, intent: "rename", accountId, label })),
+          ),
+
+    /** Registers a compatible endpoint without an API key (keys stay out of MCP). */
+    createCompatibleEndpoint: (input: {
+      readonly baseUrl: string;
+      readonly label?: string | undefined;
+    }) =>
+      request(
+        CompatibleAccountSummary,
+        "/api/accounts",
+        post(
+          JSON.stringify({
+            provider: "openai-compatible",
+            intent: "create",
+            baseUrl: input.baseUrl,
+            ...optionalProperty("label", input.label),
+          }),
+        ),
+      ),
+
+    /** Updates a compatible endpoint's URL while leaving any stored keychain key untouched. */
+    connectCompatibleEndpoint: (accountId: string, baseUrl: string) =>
+      request(
+        CompatibleAccountSummary,
+        "/api/accounts",
+        post(
+          JSON.stringify({ provider: "openai-compatible", intent: "connect", accountId, baseUrl }),
+        ),
+      ),
+
+    /** Removes a compatible endpoint. */
+    removeCompatibleEndpoint: (accountId: string) =>
+      request(
+        CompatibleAccountSummary,
+        "/api/accounts",
+        post(JSON.stringify({ provider: "openai-compatible", intent: "remove", accountId })),
+      ),
+
+    /** Reads the model catalog published by a compatible endpoint. */
+    discoverCompatibleModels: (accountId: string) =>
+      request(
+        CompatibleModelList,
+        "/api/accounts",
+        post(JSON.stringify({ provider: "openai-compatible", intent: "discover", accountId })),
+      ),
+
+    /** Registers or updates a model on a compatible endpoint. */
+    saveCompatibleModel: (accountId: string, model: CompatibleModelInput) =>
+      request(
+        CompatibleAccountSummary,
+        "/api/accounts",
+        post(
+          JSON.stringify({ provider: "openai-compatible", intent: "save-model", accountId, model }),
+        ),
+      ),
+
+    /** Removes a registered model from a compatible endpoint. */
+    removeCompatibleModel: (accountId: string, modelId: string) =>
+      request(
+        CompatibleAccountSummary,
+        "/api/accounts",
+        post(
+          JSON.stringify({
+            provider: "openai-compatible",
+            intent: "remove-model",
+            accountId,
+            modelId,
+          }),
+        ),
+      ),
+
+    /** Sends one small test request to a model on a compatible endpoint. */
+    testCompatibleModel: (accountId: string, modelId: string) =>
+      request(
+        CompatibleTestResult,
+        "/api/accounts",
+        post(JSON.stringify({ provider: "openai-compatible", intent: "test", accountId, modelId })),
+      ),
 
     /**
      * Registers a folder as a project (decided 2026-12-02: a client that opens a folder may
@@ -593,8 +827,8 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
         `/api/sessions?project=${encodeURIComponent(projectId)}`,
       ),
 
-    /** Gives the conversation a permission mode of its own. */
-    setSessionPermissionMode: (sessionId: string, mode: PermissionMode) =>
+    /** Gives the conversation a permission mode of its own, or with null follows its project's. */
+    setSessionPermissionMode: (sessionId: string, mode: PermissionMode | null) =>
       request(
         SessionSummary,
         `/api/sessions/${encodeURIComponent(sessionId)}/permission-mode`,
@@ -904,6 +1138,36 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
       request(
         Schema.Array(SubagentStatusView),
         `/api/sessions/${encodeURIComponent(sessionId)}/subagents/status`,
+      ),
+
+    /** One subagent and a page of its saved transcript messages. */
+    subagentTranscript: (
+      sessionId: string,
+      subagentId: string,
+      options?: { readonly limit?: number | undefined; readonly before?: string | undefined },
+    ) => {
+      const limit = options?.limit ?? 50;
+      const before =
+        options?.before === undefined ? "" : `&before=${encodeURIComponent(options.before)}`;
+      return request(
+        SubagentTranscript,
+        `/api/sessions/${encodeURIComponent(sessionId)}/subagents/${encodeURIComponent(subagentId)}?limit=${limit}${before}`,
+      );
+    },
+
+    /** Sends a person's message to a subagent (queued, card reopened, or routed to planner). */
+    messageSubagent: (sessionId: string, subagentId: string, text: string) =>
+      request(
+        SubagentMessageSent,
+        `/api/sessions/${encodeURIComponent(sessionId)}/subagents/${encodeURIComponent(subagentId)}/messages`,
+        post(JSON.stringify({ text })),
+      ),
+
+    /** Where a card's work lives on disk (worktree folder and branch), or null when it has none. */
+    cardFolder: (sessionId: string, cardId: string) =>
+      request(
+        Schema.NullOr(CardFolderView),
+        `/api/sessions/${encodeURIComponent(sessionId)}/kanban/cards/${encodeURIComponent(cardId)}/folder`,
       ),
 
     /** Calls of subagents and external agents waiting for the user. */

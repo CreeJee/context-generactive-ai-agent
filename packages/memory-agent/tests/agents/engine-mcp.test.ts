@@ -1,5 +1,5 @@
 import { type Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
-import { Effect, FileSystem, Option, Ref, Schema } from "effect";
+import { Effect, FileSystem, Match, Option, Ref, Schema } from "effect";
 import { expect } from "vite-plus/test";
 import {
   type AppApi,
@@ -8,6 +8,13 @@ import {
   type SessionModelInput,
   type WorkflowChange,
 } from "../../src/acp/app-api.ts";
+import {
+  ImageSettingsCommand,
+  KagiCommand,
+  KanbanSettingsCommand,
+  ScanCommand,
+} from "../../src/api/app-api/settings.ts";
+import { EmbeddingChoice } from "../../src/config/contracts.ts";
 import { SubscriptionAccountsView } from "../../src/oauth/contracts.ts";
 import type { ModelRole, ModelSelection } from "../../src/providers/contracts.ts";
 import { type EngineMcpApi, makeEngineMcpHandler, stopCase } from "../../src/engine-mcp/server.ts";
@@ -19,8 +26,10 @@ import { connectClient } from "../../src/mcp/client.ts";
 import { Nodes } from "../../src/memory/nodes.ts";
 import { GoalQuestions } from "../../src/questions/questions.ts";
 import { LoopHealth } from "../../src/runtime/loop-health.ts";
+import { QueueItemState } from "../../src/queue/queue-state.ts";
 import { path } from "../../src/runtime/synchronous-path.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
+import { SubagentMessageSent } from "../../src/subagents/subagent-state.ts";
 import { card, goalInput } from "../../src/testing/kanban.ts";
 import { BoardAuthor } from "../../src/workflow/card.ts";
 import { AdrStatus } from "../../src/wiki/contracts.ts";
@@ -265,6 +274,13 @@ testAgent()("engine MCP endpoint", (it) => {
         "list_provider_accounts",
         "select_provider_account",
         "set_model_selection",
+        "read_engine_settings",
+        "update_engine_settings",
+        "list_projects",
+        "configure_project",
+        "configure_compatible_endpoint",
+        "read_goal_agents",
+        "control_goal_session",
       ]);
       expect(tools.find((tool) => tool.name === "wait_goal_board")?.annotations).toMatchObject({
         readOnlyHint: true,
@@ -1534,6 +1550,733 @@ testAgent()("engine MCP endpoint", (it) => {
           },
         });
         expect(yield* Ref.get(modelCalls)).toHaveLength(6);
+      }),
+  );
+
+  it.effect(
+    "read_engine_settings, update_engine_settings, list_projects and configure_project work via app API without _tag",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const { project: first } = yield* freshProject();
+        const secondDir = path.join(path.dirname(first.root), "mcp-second-project");
+        yield* fs.makeDirectory(secondDir, { recursive: true });
+        const fetcher = yield* appFetch;
+        const concurrencyRef = yield* Ref.make<number | null>(null);
+        const projectOrderRef = yield* Ref.make<ReadonlyArray<string>>([first.id]);
+        const summaryRef = yield* Ref.make(20);
+        const recallRef = yield* Ref.make({
+          crossProjectRecall: false,
+          externalAgentMemory: false,
+        });
+        const embeddingRef = yield* Ref.make<EmbeddingChoice>("auto");
+        const importsRef = yield* Ref.make({ enabled: false, interpret: false });
+        const initialPairs: Readonly<Record<string, "disabled" | "ask" | "always">> = {};
+        const imageRef = yield* Ref.make({
+          imageGenerationEnabled: false,
+          crossProviderMediaConsent: {
+            version: 1 as const,
+            pairs: initialPairs,
+          },
+        });
+        const scanStateRef = yield* Ref.make<JsonValue>({ type: "idle" });
+        const settingsApi = {
+          kanban: () =>
+            Effect.all({
+              configured: Ref.get(concurrencyRef),
+              projectOrder: Ref.get(projectOrderRef),
+            }).pipe(
+              Effect.map(({ configured, projectOrder }) => ({
+                configured,
+                effective: configured ?? 2,
+                projectOrder,
+                roleModels: { planner: null, executor: null, verifier: null },
+              })),
+            ),
+          embedding: () =>
+            Effect.map(Ref.get(embeddingRef), (choice) => ({
+              choice,
+              running: { type: "local", mode: choice === "cpu" ? "cpu" : "gpu", device: "webgpu" },
+              next: choice === "cpu" ? "cpu" : "gpu",
+              gpu: { type: "available", checkedAt: "2026-12-19T00:00:00.000Z" },
+              unindexed: 0,
+              maintenance: {
+                version: 1,
+                status: "completed",
+                scanned: 0,
+                repairedEdges: 0,
+                suppressedEdges: 0,
+                retiredTopics: 0,
+                error: null,
+              },
+            })),
+          imports: () =>
+            Effect.map(Ref.get(importsRef), ({ enabled, interpret }) => ({
+              enabled,
+              interpret,
+              sources: [],
+              unplaced: [],
+              failures: [],
+              unindexed: 0,
+              activity: {
+                type: "finished",
+                checked: 1,
+                total: 1,
+                written: 0,
+                failed: 0,
+                startedAt: "2026-12-19T00:00:00.000Z",
+                finishedAt: "2026-12-19T00:00:01.000Z",
+              },
+              watch: { type: "Healthy" },
+            })),
+        };
+        const context = yield* Effect.context<never>();
+        const settingsFetch: typeof fetch = (input, init) => {
+          const req = new Request(input, init);
+          const reqUrl = new URL(req.url);
+          if (!reqUrl.pathname.startsWith("/api/settings/")) {
+            return fetcher(input, init);
+          }
+          const runSettings = Effect.gen(function* () {
+            const rawBody = req.method === "POST" ? yield* sdk(() => req.text()) : "{}";
+            const parsed = yield* decodeJson(rawBody || "{}");
+            const pathname = reqUrl.pathname;
+            if (pathname === "/api/settings/kanban") {
+              if (req.method === "POST") {
+                const command = yield* Schema.decodeUnknownEffect(KanbanSettingsCommand)(parsed);
+                yield* Match.value(command).pipe(
+                  Match.tag("SetConcurrency", ({ concurrency }) =>
+                    Ref.set(concurrencyRef, concurrency),
+                  ),
+                  Match.tag("MoveProject", ({ projectId, before }) =>
+                    Ref.update(projectOrderRef, (currentOrder) => {
+                      const rest = currentOrder.filter((id) => id !== projectId);
+                      if (before === null) return [...rest, projectId];
+                      const idx = rest.indexOf(before);
+                      return idx < 0
+                        ? [...rest, projectId]
+                        : [...rest.slice(0, idx), projectId, ...rest.slice(idx)];
+                    }),
+                  ),
+                  Match.orElse(() => Effect.void),
+                );
+              }
+              return Response.json(yield* settingsApi.kanban());
+            }
+            if (pathname === "/api/settings/skill-router") {
+              return Response.json({ model: null });
+            }
+            if (pathname === "/api/settings/improvement-model") {
+              return Response.json({ model: null });
+            }
+            if (pathname === "/api/settings/conversation") {
+              if (req.method === "POST") {
+                const { summaryStartPercent } = yield* Schema.decodeUnknownEffect(
+                  Schema.Struct({ summaryStartPercent: Schema.Int }),
+                )(parsed);
+                yield* Ref.set(summaryRef, summaryStartPercent);
+              }
+              return Response.json({ summaryStartPercent: yield* Ref.get(summaryRef) });
+            }
+            if (pathname === "/api/settings/recall") {
+              if (req.method === "POST") {
+                const patch = yield* Schema.decodeUnknownEffect(
+                  Schema.Struct({
+                    crossProjectRecall: Schema.optional(Schema.Boolean),
+                    externalAgentMemory: Schema.optional(Schema.Boolean),
+                  }),
+                )(parsed);
+                yield* Ref.update(recallRef, (prev) => ({
+                  crossProjectRecall: patch.crossProjectRecall ?? prev.crossProjectRecall,
+                  externalAgentMemory: patch.externalAgentMemory ?? prev.externalAgentMemory,
+                }));
+              }
+              return Response.json(yield* Ref.get(recallRef));
+            }
+            if (pathname === "/api/settings/embedding") {
+              if (req.method === "POST") {
+                const choiceBody = yield* Schema.decodeUnknownEffect(
+                  Schema.Struct({ type: Schema.String, choice: Schema.optional(EmbeddingChoice) }),
+                )(parsed);
+                if (choiceBody.type === "choose" && choiceBody.choice !== undefined) {
+                  yield* Ref.set(embeddingRef, choiceBody.choice);
+                }
+              }
+              return Response.json(yield* settingsApi.embedding());
+            }
+            if (pathname === "/api/settings/model-downloads") {
+              return Response.json([]);
+            }
+            if (pathname === "/api/settings/model-downloads/retry") {
+              return Response.json([]);
+            }
+            if (
+              pathname === "/api/settings/interpretation" ||
+              pathname === "/api/settings/interpretation/retry"
+            ) {
+              return Response.json({ failed: 0 });
+            }
+            if (pathname === "/api/settings/imports") {
+              if (req.method === "POST") {
+                const cmd = yield* Schema.decodeUnknownEffect(
+                  Schema.Struct({
+                    type: Schema.String,
+                    interpret: Schema.optional(Schema.Boolean),
+                  }),
+                )(parsed);
+                if (cmd.type === "enable")
+                  yield* Ref.update(importsRef, (s) => ({ ...s, enabled: true }));
+                if (cmd.type === "disable")
+                  yield* Ref.update(importsRef, (s) => ({ ...s, enabled: false }));
+                if (cmd.type === "interpret" && cmd.interpret !== undefined) {
+                  yield* Ref.update(importsRef, (s) => ({
+                    ...s,
+                    interpret: cmd.interpret === true,
+                  }));
+                }
+              }
+              return Response.json(yield* settingsApi.imports());
+            }
+            if (pathname === "/api/settings/kagi") {
+              if (req.method === "POST") {
+                const cmd = yield* Schema.decodeUnknownEffect(KagiCommand)(parsed);
+                if (cmd._tag === "enable") {
+                  return Response.json({ error: "kagi_key_required" }, { status: 409 });
+                }
+              }
+              return Response.json({ keyRegistered: false, enabled: false });
+            }
+            if (pathname === "/api/settings/image") {
+              if (req.method === "POST") {
+                const cmd = yield* Schema.decodeUnknownEffect(ImageSettingsCommand)(parsed);
+                yield* Match.value(cmd).pipe(
+                  Match.tag("image_generation", ({ enabled }) =>
+                    Ref.update(imageRef, (s) => ({ ...s, imageGenerationEnabled: enabled })),
+                  ),
+                  Match.tag("cross_provider_media", ({ mode }) =>
+                    Ref.update(imageRef, (s) => ({
+                      ...s,
+                      crossProviderMediaConsent: {
+                        version: 1 as const,
+                        pairs: {
+                          ...s.crossProviderMediaConsent.pairs,
+                          "anthropic->openai:media.image.generate": mode,
+                        },
+                      },
+                    })),
+                  ),
+                  Match.exhaustive,
+                );
+              }
+              return Response.json(yield* Ref.get(imageRef));
+            }
+            if (pathname === "/api/settings/improvements") {
+              if (req.method === "POST") {
+                const cmd = yield* Schema.decodeUnknownEffect(ScanCommand)(parsed);
+                const nextState: JsonValue =
+                  cmd._tag === "start"
+                    ? {
+                        type: "running",
+                        startedAt: "2026-12-19T00:00:00.000Z",
+                        repositories: { done: 0, total: 1 },
+                        items: { done: 0, total: 2 },
+                      }
+                    : { type: "stopped", at: "2026-12-19T00:00:01.000Z" };
+                yield* Ref.set(scanStateRef, nextState);
+                return Response.json({ state: nextState });
+              }
+              return Response.json({ state: yield* Ref.get(scanStateRef), scan: null });
+            }
+            return Response.json({ error: "not_found" }, { status: 404 });
+          });
+          return Effect.runPromiseWith(context)(runSettings);
+        };
+        const api = createAppApi("http://app.test", settingsFetch);
+        const { handle, token } = yield* fakeEndpoint(api);
+        const client = yield* connected(handle, token);
+
+        const initial = yield* called(client, "read_engine_settings", {});
+        expect(initial.refused).toBe(false);
+        expect(yield* encodeJson(initial.value)).not.toContain('"_tag"');
+        expect(initial.value).toMatchObject({
+          goals: { concurrency: { configured: null } },
+          memory: { summaryStartPercent: expect.any(Number) },
+          tools: { kagi: { keyRegistered: false, enabled: false } },
+          improvements: { state: { type: "idle" } },
+        });
+
+        const registered = yield* called(client, "configure_project", {
+          action: "register",
+          folder: secondDir,
+        });
+        expect(registered.refused).toBe(false);
+        expect(registered.value).toMatchObject({
+          action: "register",
+          project: { root: secondDir, hidden: false, protectedBranches: ["main", "staging"] },
+        });
+
+        const duplicate = yield* called(client, "configure_project", {
+          action: "register",
+          folder: secondDir,
+        });
+        expect(duplicate).toEqual({
+          refused: true,
+          value: { error: "project_rejected", reason: "already_registered" },
+        });
+
+        const updatedProject = yield* called(client, "configure_project", {
+          action: "update",
+          folder: secondDir,
+          permissionMode: "auto",
+          crossRecallExcluded: true,
+          protectedBranches: ["main", "release"],
+        });
+        expect(updatedProject.refused).toBe(false);
+        expect(updatedProject.value).toMatchObject({
+          action: "update",
+          project: {
+            root: secondDir,
+            permissionMode: "auto",
+            crossRecallExcluded: true,
+            protectedBranches: ["main", "release"],
+          },
+        });
+
+        const hiddenProject = yield* called(client, "configure_project", {
+          action: "update",
+          folder: secondDir,
+          hidden: true,
+        });
+        expect(hiddenProject.refused).toBe(false);
+        const visibleOnly = yield* called(client, "list_projects", {});
+        expect(visibleOnly.refused).toBe(false);
+        expect(yield* encodeJson(visibleOnly.value)).not.toContain(secondDir);
+        const withHidden = yield* called(client, "list_projects", { includeHidden: true });
+        expect(withHidden.refused).toBe(false);
+        expect(withHidden.value).toMatchObject({
+          projects: expect.arrayContaining([
+            expect.objectContaining({ root: secondDir, hidden: true }),
+          ]),
+        });
+
+        const concurrency = yield* called(client, "update_engine_settings", {
+          change: { setting: "concurrency", concurrency: 3 },
+        });
+        expect(concurrency).toEqual({
+          refused: false,
+          value: { setting: "concurrency", configured: 3, effective: 3 },
+        });
+        const order = yield* called(client, "update_engine_settings", {
+          change: { setting: "project_order", project: secondDir, before: first.id },
+        });
+        expect(order.refused).toBe(false);
+        const summary = yield* called(client, "update_engine_settings", {
+          change: { setting: "summary_start", summaryStartPercent: 30 },
+        });
+        expect(summary).toEqual({
+          refused: false,
+          value: { setting: "summary_start", summaryStartPercent: 30 },
+        });
+        const recall = yield* called(client, "update_engine_settings", {
+          change: { setting: "recall", crossProjectRecall: true },
+        });
+        expect(recall.refused).toBe(false);
+        expect(recall.value).toMatchObject({ setting: "recall", crossProjectRecall: true });
+        const embedding = yield* called(client, "update_engine_settings", {
+          change: { setting: "embedding_mode", choice: "cpu" },
+        });
+        expect(embedding.refused).toBe(false);
+        expect(yield* encodeJson(embedding.value)).not.toContain('"_tag"');
+        expect(embedding.value).toMatchObject({
+          setting: "embedding_mode",
+          embedding: { choice: "cpu" },
+        });
+        const image = yield* called(client, "update_engine_settings", {
+          change: { setting: "cross_provider_media", mode: "always" },
+        });
+        expect(image.refused).toBe(false);
+        expect(image.value).toMatchObject({
+          setting: "cross_provider_media",
+          image: {
+            crossProviderMediaConsent: {
+              pairs: { "anthropic->openai:media.image.generate": "always" },
+            },
+          },
+        });
+        const kagiMissing = yield* called(client, "update_engine_settings", {
+          change: { setting: "kagi", enabled: true },
+        });
+        expect(kagiMissing).toEqual({
+          refused: true,
+          value: { error: "kagi_key_required" },
+        });
+      }),
+  );
+
+  it.effect(
+    "configure_compatible_endpoint manages endpoints and models without exposing credentials",
+    () =>
+      Effect.gen(function* () {
+        const real = createAppApi("http://app.test", () => Promise.reject(new Error("unused")));
+        const endpointsRef = yield* Ref.make<
+          ReadonlyArray<{
+            readonly id: string;
+            readonly label: string;
+            readonly selected: boolean;
+            readonly baseUrl: string;
+            readonly hasApiKey: boolean;
+            readonly models: ReadonlyArray<{
+              readonly id: string;
+              readonly contextWindow: number;
+              readonly outputBudget: number | null;
+              readonly toolCalling: boolean;
+            }>;
+          }>
+        >([]);
+        const compatibleView = Effect.map(Ref.get(endpointsRef), (accounts) => ({ accounts }));
+        const api: EngineMcpApi = {
+          ...real,
+          version: Effect.succeed({ release: "test" }),
+          compatibleAccounts: compatibleView,
+          models: () => Effect.succeed({ models: [], selected: null }),
+          kanbanSettings: Effect.succeed({
+            configured: null,
+            effective: 2,
+            projectOrder: [],
+            roleModels: { planner: null, executor: null, verifier: null },
+          }),
+          skillRouterSettings: Effect.succeed({ model: null }),
+          improvementModelSettings: Effect.succeed({ model: null }),
+          createCompatibleEndpoint: ({ baseUrl, label }) =>
+            Ref.update(endpointsRef, (all) => [
+              ...all,
+              {
+                id: "ep1",
+                label: label ?? baseUrl,
+                selected: all.length === 0,
+                baseUrl,
+                hasApiKey: false,
+                models: [],
+              },
+            ]).pipe(Effect.andThen(compatibleView)),
+          connectCompatibleEndpoint: (accountId, baseUrl) =>
+            Ref.update(endpointsRef, (all) =>
+              all.map((item) =>
+                item.id === accountId ? { ...item, baseUrl, hasApiKey: true } : item,
+              ),
+            ).pipe(Effect.andThen(compatibleView)),
+          renameAccount: (provider, accountId, label) =>
+            provider === "openai-compatible"
+              ? Ref.update(endpointsRef, (all) =>
+                  all.map((item) => (item.id === accountId ? { ...item, label } : item)),
+                ).pipe(Effect.andThen(compatibleView))
+              : real.renameAccount(provider, accountId, label),
+          discoverCompatibleModels: () =>
+            Effect.succeed({ models: [{ id: "qwen3-coder", contextWindow: 65_536 }] }),
+          saveCompatibleModel: (accountId, model) =>
+            Ref.update(endpointsRef, (all) =>
+              all.map((item) =>
+                item.id === accountId
+                  ? {
+                      ...item,
+                      models: [
+                        ...item.models.filter(({ id }) => id !== model.id),
+                        {
+                          id: model.id,
+                          contextWindow: model.contextWindow,
+                          outputBudget: model.outputBudget,
+                          toolCalling: model.toolCalling,
+                        },
+                      ],
+                    }
+                  : item,
+              ),
+            ).pipe(Effect.andThen(compatibleView)),
+          removeCompatibleModel: (accountId, modelId) =>
+            Ref.update(endpointsRef, (all) =>
+              all.map((item) =>
+                item.id === accountId
+                  ? { ...item, models: item.models.filter(({ id }) => id !== modelId) }
+                  : item,
+              ),
+            ).pipe(Effect.andThen(compatibleView)),
+          testCompatibleModel: () => Effect.succeed({ ok: true as const }),
+          removeCompatibleEndpoint: (accountId) =>
+            Ref.update(endpointsRef, (all) => all.filter(({ id }) => id !== accountId)).pipe(
+              Effect.andThen(compatibleView),
+            ),
+        };
+        const { handle, token } = yield* fakeEndpoint(api);
+        const client = yield* connected(handle, token);
+
+        const added = yield* called(client, "configure_compatible_endpoint", {
+          change: { action: "add_endpoint", baseUrl: "http://127.0.0.1:8080/v1", label: "Local" },
+        });
+        expect(added.refused).toBe(false);
+        expect(added.value).toMatchObject({
+          compatibleEndpoints: [
+            { id: "ep1", label: "Local", baseUrl: "http://127.0.0.1:8080/v1", hasApiKey: false },
+          ],
+        });
+        const updated = yield* called(client, "configure_compatible_endpoint", {
+          change: {
+            action: "update_endpoint",
+            endpoint: "local",
+            baseUrl: "http://127.0.0.1:8081/v1",
+          },
+        });
+        expect(updated.value).toMatchObject({
+          compatibleEndpoints: [
+            { id: "ep1", baseUrl: "http://127.0.0.1:8081/v1", hasApiKey: true },
+          ],
+        });
+        const renamed = yield* called(client, "configure_compatible_endpoint", {
+          change: {
+            action: "rename",
+            provider: "openai-compatible",
+            account: "ep1",
+            label: "Work GPU",
+          },
+        });
+        expect(renamed.value).toMatchObject({
+          compatibleEndpoints: [{ id: "ep1", label: "Work GPU" }],
+        });
+        const discovered = yield* called(client, "configure_compatible_endpoint", {
+          change: { action: "discover_models", endpoint: "work gpu" },
+        });
+        expect(discovered).toEqual({
+          refused: false,
+          value: { endpointId: "ep1", models: [{ id: "qwen3-coder", contextWindow: 65_536 }] },
+        });
+        const savedModel = yield* called(client, "configure_compatible_endpoint", {
+          change: {
+            action: "save_model",
+            endpoint: "ep1",
+            model: {
+              id: "qwen3-coder",
+              contextWindow: 65_536,
+              outputBudget: 8_192,
+              toolCalling: true,
+            },
+          },
+        });
+        expect(savedModel.value).toMatchObject({
+          compatibleEndpoints: [
+            { id: "ep1", registeredModels: [{ id: "qwen3-coder", contextWindow: 65_536 }] },
+          ],
+        });
+        expect(yield* encodeJson(savedModel.value)).not.toContain('"apiKey"');
+        expect(
+          yield* called(client, "configure_compatible_endpoint", {
+            change: { action: "test_model", endpoint: "ep1", modelId: "qwen3-coder" },
+          }),
+        ).toEqual({
+          refused: false,
+          value: { endpointId: "ep1", modelId: "qwen3-coder", ok: true },
+        });
+        const removedModel = yield* called(client, "configure_compatible_endpoint", {
+          change: { action: "remove_model", endpoint: "ep1", modelId: "qwen3-coder" },
+        });
+        expect(removedModel.value).toMatchObject({
+          compatibleEndpoints: [{ id: "ep1", registeredModels: [] }],
+        });
+        const removed = yield* called(client, "configure_compatible_endpoint", {
+          change: { action: "remove_endpoint", endpoint: "ep1" },
+        });
+        expect(removed.value).toMatchObject({ compatibleEndpoints: [] });
+      }),
+  );
+
+  it.effect(
+    "read_goal_agents and control_goal_session inspect agents and drive session controls without _tag",
+    () =>
+      Effect.gen(function* () {
+        const { sessionId } = yield* freshProject();
+        yield* goalWithCards(sessionId);
+        const cardId = "a";
+        const fetcher = yield* appFetch;
+        const real = createAppApi("http://app.test", fetcher);
+        const answeredApprovals = yield* Ref.make<
+          ReadonlyArray<{ approvalId: string; approved: boolean }>
+        >([]);
+        const api: EngineMcpApi = {
+          ...real,
+          subagentStatuses: () =>
+            Effect.succeed([
+              {
+                id: "sub-1",
+                name: "card-a-g1",
+                status: "running",
+                error: null,
+                createdAt: 100,
+                updatedAt: 200,
+                board: { goalInstanceId: "g1", cardId, role: "card", cardTitle: "a" },
+              },
+            ]),
+          subagentTranscript: () =>
+            Effect.succeed({
+              subagent: {
+                id: "sub-1",
+                name: "card-a-g1",
+                status: "running",
+                lastTask: "work",
+                lastAnswer: null,
+                error: null,
+                createdAt: 100,
+                updatedAt: 200,
+                board: { goalInstanceId: "g1", cardId, role: "card" },
+              },
+              messages: [
+                {
+                  id: "m1",
+                  role: "assistant",
+                  parts: [
+                    { type: "text", content: "Working on card" },
+                    {
+                      type: "tool-call",
+                      id: "tc1",
+                      name: "read_file",
+                      arguments: "{}",
+                      state: "complete",
+                    },
+                    {
+                      type: "tool-result",
+                      toolCallId: "tc1",
+                      content: "secret-huge-result",
+                      state: "complete",
+                    },
+                  ],
+                },
+              ],
+              older: null,
+              activeRun: { runId: "r1" },
+            }),
+          cardFolder: () => Effect.succeed({ folder: "/tmp/card-wt", branch: "ctx/card/a" }),
+          messageSubagent: () =>
+            Effect.succeed(
+              SubagentMessageSent.cases.Queued.make({
+                message: {
+                  id: "qm-1",
+                  seq: 1,
+                  text: "focus",
+                  attachmentIds: [],
+                  state: QueueItemState.waiting({ delivery: "wake" }),
+                  createdAt: 300,
+                },
+              }),
+            ),
+          answerApproval: (_sessionId, approvalId, approved) =>
+            Ref.update(answeredApprovals, (all) => [...all, { approvalId, approved }]),
+          approvals: () => Effect.succeed([]),
+        };
+        const { handle, token } = yield* fakeEndpoint(api);
+        const client = yield* connected(handle, token);
+
+        const listAgents = yield* called(client, "read_goal_agents", {
+          conversation: sessionId,
+          card: "#1",
+        });
+        expect(listAgents.refused).toBe(false);
+        expect(listAgents.value).toMatchObject({
+          conversation: sessionId,
+          card: cardId,
+          cardFolder: { folder: "/tmp/card-wt", branch: "ctx/card/a" },
+          agents: [{ id: "sub-1", name: "card-a-g1" }],
+        });
+
+        const transcript = yield* called(client, "read_goal_agents", {
+          conversation: sessionId,
+          subagent: "card-a-g1",
+        });
+        expect(transcript.refused).toBe(false);
+        const transcriptJson = yield* encodeJson(transcript.value);
+        expect(transcriptJson).not.toContain('"_tag"');
+        expect(transcriptJson).not.toContain("secret-huge-result");
+        expect(transcript.value).toMatchObject({
+          activeRun: "r1",
+          cardFolder: { folder: "/tmp/card-wt", branch: "ctx/card/a" },
+          messages: [
+            {
+              id: "m1",
+              role: "assistant",
+              text: "Working on card",
+              tools: [{ id: "tc1", name: "read_file", state: "done" }],
+            },
+          ],
+        });
+
+        const messaged = yield* called(client, "control_goal_session", {
+          conversation: sessionId,
+          command: { action: "message_subagent", subagent: "card-a-g1", text: "focus" },
+        });
+        expect(messaged).toEqual({
+          refused: false,
+          value: {
+            conversation: sessionId,
+            subagentId: "sub-1",
+            delivery: "queued",
+            messageId: "qm-1",
+          },
+        });
+
+        const approved = yield* called(client, "control_goal_session", {
+          conversation: sessionId,
+          command: { action: "answer_approval", approvalId: "ap-1", approved: true },
+        });
+        expect(approved).toEqual({
+          refused: false,
+          value: { conversation: sessionId, approvalId: "ap-1", approved: true, approvals: [] },
+        });
+        expect(yield* Ref.get(answeredApprovals)).toEqual([{ approvalId: "ap-1", approved: true }]);
+
+        const modeSet = yield* called(client, "control_goal_session", {
+          conversation: sessionId,
+          command: { action: "set_permission_mode", permissionMode: "supervised" },
+        });
+        expect(modeSet).toEqual({
+          refused: false,
+          value: { conversation: sessionId, permissionMode: "supervised" },
+        });
+        const modeCleared = yield* called(client, "control_goal_session", {
+          conversation: sessionId,
+          command: { action: "set_permission_mode", permissionMode: null },
+        });
+        expect(modeCleared).toEqual({
+          refused: false,
+          value: { conversation: sessionId, permissionMode: null },
+        });
+
+        const skills = yield* called(client, "control_goal_session", {
+          conversation: sessionId,
+          command: { action: "read_skills" },
+        });
+        expect(skills.refused).toBe(false);
+        const disabled = yield* called(client, "control_goal_session", {
+          conversation: sessionId,
+          command: { action: "set_disabled_skills", disabledSkills: ["sample-skill"] },
+        });
+        expect(disabled).toEqual({
+          refused: false,
+          value: { conversation: sessionId, disabledSkills: ["sample-skill"] },
+        });
+
+        const renamed = yield* called(client, "control_goal_session", {
+          conversation: sessionId,
+          command: { action: "rename", title: "Renamed Goal" },
+        });
+        expect(renamed).toEqual({
+          refused: false,
+          value: { conversation: sessionId, title: "Renamed Goal" },
+        });
+
+        const queue = yield* called(client, "control_goal_session", {
+          conversation: sessionId,
+          command: { action: "read_queue" },
+        });
+        expect(queue).toEqual({
+          refused: false,
+          value: { conversation: sessionId, items: [] },
+        });
       }),
   );
 });
