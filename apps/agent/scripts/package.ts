@@ -357,6 +357,7 @@ const program = Effect.gen(function* () {
             return [];
         }
       }),
+      { concurrency: 16 },
     );
     return nested.flat();
   });
@@ -379,7 +380,7 @@ const program = Effect.gen(function* () {
         yield* Effect.forEach(
           yield* fs.readDirectory(source),
           (name) => copyPackage(join(source, name), join(destination, name), root, kept),
-          { discard: true },
+          { concurrency: 16, discard: true },
         );
         break;
       case "File":
@@ -440,7 +441,7 @@ const program = Effect.gen(function* () {
           logLevel: "warn",
         }),
       ),
-    { discard: true },
+    { concurrency: 6, discard: true },
   );
   // The app's own skills; `builtinSkillsDirectory` looks for them next to the runtime files.
   yield* fs.copy(join(memoryAgent, "skills"), join(stage, "skills"));
@@ -457,6 +458,7 @@ const program = Effect.gen(function* () {
       const digest = Hex.encode(yield* crypto.digest(Digest.sha256, content));
       return { entry: `${file}\0${digest}`, size: content.length };
     }),
+    { concurrency: 32 },
   );
   const entries = digests.map(({ entry }) => entry);
   const bytes = digests.reduce((total, { size }) => total + size, 0);

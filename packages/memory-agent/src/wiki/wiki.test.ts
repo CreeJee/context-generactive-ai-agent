@@ -108,7 +108,11 @@ describe("Wiki", () => {
       expect(yield* wiki.promoteOverlay("goal")).toEqual(Option.some(2));
 
       const base = yield* wiki.readView("project", null);
-      expect(base.glossary.map(({ value }) => [value.domainTerm, value.codeTerm]).sort()).toEqual([
+      expect(
+        base.glossary
+          .map(({ value }) => [value.domainTerm, value.codeTerm])
+          .sort(([left], [right]) => left.localeCompare(right)),
+      ).toEqual([
         ["발주", "Order"],
         ["주문", "Purchase"],
       ]);

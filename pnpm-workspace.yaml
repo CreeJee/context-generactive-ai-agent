@@ -8,7 +8,7 @@ catalog:
   "@base-ui/react": ^1.9.0
   "@fontsource-variable/inter": ^5.3.0
   "@huggingface/transformers": 4.3.2
-  "@oxlint/plugins": 1.93.0
+  "@oxlint/plugins": 1.97.0
   "@react-router/fs-routes": ^8.4.0
   "@streamdown/cjk": ^1.0.4
   "@streamdown/code": ^2.0.0
@@ -17,20 +17,20 @@ catalog:
   "@types/react-dom": ^19.3.0
   class-variance-authority: ^0.7.1
   cn: ^0.5.0
-  effect: 4.1.5
-  "@effect/vitest": 4.1.5
-  "@effect/platform-node-shared": 4.1.5
-  "@effect/ai-openai-compat": 4.1.5
-  "@effect/atom-react": 4.1.5
+  effect: 4.2.0
+  "@effect/vitest": 4.2.0
+  "@effect/platform-node-shared": 4.2.0
+  "@effect/ai-openai-compat": 4.2.0
+  "@effect/atom-react": 4.2.0
   lucide-react: ^1.58.0
   react: ^19.3.0
   react-dom: ^19.3.0
   shadcn: ^4.21.0
   streamdown: ^2.7.0
   tw-animate-css: ^1.4.0
-  typescript: ^7.0.2
-  vite: npm:@voidzero-dev/vite-plus-core@1.6.0
-  vite-plus: 1.6.0
+  typescript: 7.1.1-rc
+  vite: npm:@voidzero-dev/vite-plus-core@8.4.4001
+  vite-plus: 1.11.1
   "@agentclientprotocol/sdk": 1.9.0
   "@modelcontextprotocol/client": ^2.3.1
   "@modelcontextprotocol/server": ^2.3.1
@@ -52,13 +52,13 @@ catalog:
   react-simplikit: ^0.3.3
   overlay-kit: ^1.9.0
   ts-pattern: ^5.9.2
-  "@effect/tsgo": 0.73.2
+  "@effect/tsgo": 0.78.0
   js-tiktoken: ^1.0.21
   undici: ^8.12.2
-  "@vitest/browser-playwright": 5.1.0
+  "@vitest/browser-playwright": 5.1.2
   playwright: ^1.64.1
   vitest-browser-react: ^2.3.0
-  "@effect/platform-node": 4.1.5
+  "@effect/platform-node": 4.2.0
   oxc-transform-react: ^0.154.0
   # Research preview with a changing config format: pinned, upgraded deliberately.
   minimatch: 10.2.6
@@ -75,8 +75,8 @@ catalog:
   "@dnd-kit/sortable": 10.0.0
   "@dnd-kit/utilities": 3.2.2
   # @ttsc/graph speaks a protocol tied to its ttsc release: pinned together, upgraded together.
-  ttsc: 0.34.1
-  "@ttsc/graph": 0.34.1
+  ttsc: 0.40.3
+  "@ttsc/graph": 0.40.3
   # The code sandbox's engine: the core plus the build with its WASM inside the JS, so the bundled
   # worker needs no file next to it.
   quickjs-emscripten-core: 0.32.0
@@ -110,7 +110,10 @@ catalog:
   webforai: ^5.3.0
 overrides:
   vite@*: "catalog:"
-  vitest: 5.1.0
+  vitest: 5.1.2
+  oxlint: 1.97.0
+  "@oxlint/plugins": 1.97.0
+  tsrs: 7.1.0-rc.3
   # One zod 4 for every peer.
   "zod@^4": "catalog:"
   effect: "catalog:"
@@ -134,25 +137,69 @@ allowBuilds:
   # Image support is unused by text embeddings; prebuilt binaries come from optional deps.
   sharp: false
 minimumReleaseAgeExclude:
-  - "@effect/tsgo-darwin-arm64@0.73.2"
-  - "@effect/tsgo-darwin-x64@0.73.2"
-  - "@effect/tsgo-linux-arm64@0.73.2"
-  - "@effect/tsgo-linux-arm@0.73.2"
-  - "@effect/tsgo-linux-x64@0.73.2"
-  - "@effect/tsgo-win32-arm64@0.73.2"
-  - "@effect/tsgo-win32-x64@0.73.2"
-  - "@effect/tsgo@0.73.2"
-  - "@effect/ai-openai-compat@4.1.5"
-  - "@effect/atom-react@4.1.5"
-  - "@effect/platform-node-shared@4.1.5"
-  - "@effect/platform-node@4.1.5"
-  - "@effect/vitest@4.1.5"
-  - effect@4.1.5
+  - "@effect/tsgo-darwin-arm64@0.78.0"
+  - "@effect/tsgo-darwin-x64@0.78.0"
+  - "@effect/tsgo-linux-arm64@0.78.0"
+  - "@effect/tsgo-linux-arm@0.78.0"
+  - "@effect/tsgo-linux-x64@0.78.0"
+  - "@effect/tsgo-win32-arm64@0.78.0"
+  - "@effect/tsgo-win32-x64@0.78.0"
+  - "@effect/tsgo@0.78.0"
+  - "@effect/ai-openai-compat@4.2.0"
+  - "@effect/atom-react@4.2.0"
+  - "@effect/platform-node-shared@4.2.0"
+  - "@effect/platform-node@4.2.0"
+  - "@effect/vitest@4.2.0"
+  - effect@4.2.0
+  - "@voidzero-dev/vite-plus-core@8.4.4001"
+  - "@voidzero-dev/vite-plus-darwin-arm64@1.11.1"
+  - "@voidzero-dev/vite-plus-darwin-x64@1.11.1"
+  - "@voidzero-dev/vite-plus-linux-arm64-gnu@1.11.1"
+  - "@voidzero-dev/vite-plus-linux-arm64-musl@1.11.1"
+  - "@voidzero-dev/vite-plus-linux-x64-gnu@1.11.1"
+  - "@voidzero-dev/vite-plus-linux-x64-musl@1.11.1"
+  - "@voidzero-dev/vite-plus-win32-arm64-msvc@1.11.1"
+  - "@voidzero-dev/vite-plus-win32-x64-msvc@1.11.1"
+  - vite-plus@1.11.1
+  - oxlint@1.97.0
+  - "@oxlint/plugins@1.97.0"
+  - "@oxlint/binding-darwin-arm64@1.97.0"
+  - "@oxlint/binding-darwin-x64@1.97.0"
+  - "@oxlint/binding-linux-arm64-gnu@1.97.0"
+  - "@oxlint/binding-linux-arm64-musl@1.97.0"
+  - "@oxlint/binding-linux-x64-gnu@1.97.0"
+  - "@oxlint/binding-linux-x64-musl@1.97.0"
+  - "@oxlint/binding-win32-arm64-msvc@1.97.0"
+  - "@oxlint/binding-win32-x64-msvc@1.97.0"
+  - oxfmt@0.83.0
+  - "@oxfmt/binding-darwin-arm64@0.83.0"
+  - "@oxfmt/binding-darwin-x64@0.83.0"
+  - "@oxfmt/binding-linux-arm64-gnu@0.83.0"
+  - "@oxfmt/binding-linux-arm64-musl@0.83.0"
+  - "@oxfmt/binding-linux-x64-gnu@0.83.0"
+  - "@oxfmt/binding-linux-x64-musl@0.83.0"
+  - "@oxfmt/binding-win32-arm64-msvc@0.83.0"
+  - "@oxfmt/binding-win32-x64-msvc@0.83.0"
+  - tsrs@7.1.0-rc.3
+  - "@tsrs/darwin-arm64@7.1.0-rc.3"
+  - "@tsrs/darwin-x64@7.1.0-rc.3"
+  - "@tsrs/linux-arm64-gnu@7.1.0-rc.3"
+  - "@tsrs/linux-arm64-musl@7.1.0-rc.3"
+  - "@tsrs/linux-x64-gnu@7.1.0-rc.3"
+  - "@tsrs/linux-x64-musl@7.1.0-rc.3"
+  - "@tsrs/win32-arm64@7.1.0-rc.3"
+  - "@tsrs/win32-x64@7.1.0-rc.3"
+  - "@oxc-project/types@0.163.0"
+  - "@oxc-project/runtime@0.163.0"
+  - yuku@0.30.1
+  - tinypool@2.2.0
+  - ttsc@0.40.3
+  - "@ttsc/graph@0.40.3"
   - "@ui-sdk/core@0.1.0-beta.23"
   - "@ui-sdk/react@0.1.0-beta.23"
   - webforai@5.3.0
 patchedDependencies:
-  "@effect/platform-node-shared@4.1.5": patches/@effect__platform-node-shared@4.1.5.patch
-  "@effect/platform-node@4.1.5": patches/@effect__platform-node@4.1.5.patch
-  effect@4.1.5: patches/effect@4.1.5.patch
+  "@effect/platform-node-shared@4.2.0": patches/@effect__platform-node-shared@4.2.0.patch
+  "@effect/platform-node@4.2.0": patches/@effect__platform-node@4.2.0.patch
+  effect@4.2.0: patches/effect@4.2.0.patch
   react-simplikit@0.3.3: patches/react-simplikit@0.3.3.patch

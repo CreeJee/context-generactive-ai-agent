@@ -1,12 +1,10 @@
 diff --git a/dist/FileSystem.d.ts b/dist/FileSystem.d.ts
-index 1d34dd7e2495a9db4b7d3c38344fda5b24b1905c..cbe56407b0541015be94f4418be03753ef32f086 100644
 --- a/dist/FileSystem.d.ts
 +++ b/dist/FileSystem.d.ts
-@@ -220,6 +220,15 @@ export interface FileSystem {
-     readonly readDirectory: (path: string, options?: {
+@@ -236,6 +236,15 @@
          readonly recursive?: boolean | undefined;
      }) => Effect.Effect<Array<string>, PlatformError>;
-+    /**
+     /**
 +     * Open a directory to read its entries one at a time.
 +     *
 +     * **Details**
@@ -15,26 +13,26 @@ index 1d34dd7e2495a9db4b7d3c38344fda5b24b1905c..cbe56407b0541015be94f4418be03753
 +     * symbolic links. The handle is closed when the scope is closed.
 +     */
 +    readonly openDirectory: (path: string) => Effect.Effect<Directory, PlatformError, Scope>;
-     /**
++    /**
       * Lists a directory with the type of each entry.
       *
-@@ -280,6 +289,11 @@ export interface FileSystem {
-      * Get information about a file at `path`. See `File.Info` for metadata limits.
+      * **Details**
+@@ -297,6 +306,11 @@
       */
      readonly stat: (path: string) => Effect.Effect<File.Info, PlatformError>;
-+    /**
+     /**
 +     * Get information about an already open file descriptor, such as one this
 +     * process inherited. See `File.Info` for metadata limits.
 +     */
 +    readonly statDescriptor: (fd: number) => Effect.Effect<File.Info, PlatformError>;
-     /**
++    /**
       * Create a readable `Stream` for the specified `path`.
       *
-@@ -663,6 +677,39 @@ export interface File {
-     readonly write: (buffer: Uint8Array) => Effect.Effect<number, PlatformError>;
+      * **Details**
+@@ -680,6 +694,39 @@
      readonly writeAll: (buffer: Uint8Array) => Effect.Effect<void, PlatformError>;
  }
-+/**
+ /**
 + * An open directory handle.
 + *
 + * @stability unstable
@@ -67,10 +65,11 @@ index 1d34dd7e2495a9db4b7d3c38344fda5b24b1905c..cbe56407b0541015be94f4418be03753
 +        readonly type: File.Type;
 +    }
 +}
- /**
++/**
   * Namespace containing types associated with open file handles, including file
   * descriptors, entry kinds, and stat information.
-@@ -738,6 +785,8 @@ export declare namespace File {
+  *
+@@ -754,6 +801,8 @@
       *   mtime: Option.none(),
       *   atime: Option.none(),
       *   birthtime: Option.none(),
@@ -79,7 +78,7 @@ index 1d34dd7e2495a9db4b7d3c38344fda5b24b1905c..cbe56407b0541015be94f4418be03753
       *   dev: 1n,
       *   ino: Option.none(),
       *   mode: 0o644,
-@@ -770,6 +819,13 @@ export declare namespace File {
+@@ -786,6 +835,13 @@
          readonly mtime: Option.Option<Date>;
          readonly atime: Option.Option<Date>;
          readonly birthtime: Option.Option<Date>;
@@ -94,10 +93,9 @@ index 1d34dd7e2495a9db4b7d3c38344fda5b24b1905c..cbe56407b0541015be94f4418be03753
          readonly ino: Option.Option<bigint>;
          readonly mode: number;
 diff --git a/dist/FileSystem.js b/dist/FileSystem.js
-index 4c1f033997cf65a69db2d35ca9de7303aaa1995b..5ec016df111209ed66cde246572503cd6f6cc4c6 100644
 --- a/dist/FileSystem.js
 +++ b/dist/FileSystem.js
-@@ -259,6 +259,9 @@ export const makeNoop = fileSystem => FileSystem.of({
+@@ -260,6 +260,9 @@
    readDirectoryEntries(path) {
      return Effect.fail(notFound("readDirectoryEntries", path));
    },
@@ -107,25 +105,23 @@ index 4c1f033997cf65a69db2d35ca9de7303aaa1995b..5ec016df111209ed66cde246572503cd
    readFile(path) {
      return Effect.fail(notFound("readFile", path));
    },
-@@ -283,6 +286,9 @@ export const makeNoop = fileSystem => FileSystem.of({
+@@ -283,6 +286,9 @@
+   },
    stat(path) {
      return Effect.fail(notFound("stat", path));
-   },
++  },
 +  statDescriptor(fd) {
 +    return Effect.fail(notFound("statDescriptor", String(fd)));
-+  },
+   },
    stream(path) {
      return Stream.fail(notFound("stream", path));
-   },
 diff --git a/dist/process/ChildProcess.d.ts b/dist/process/ChildProcess.d.ts
-index 453b70c06c8380e63a3e9a7e05c04202ad4766b8..5f9e028643e73c6ef9ac0985be62023ca3b5af14 100644
 --- a/dist/process/ChildProcess.d.ts
 +++ b/dist/process/ChildProcess.d.ts
-@@ -431,6 +431,15 @@ export interface CommandOptions extends KillOptions {
-      * effect on non-Windows platforms.
+@@ -473,6 +473,15 @@
       */
      readonly windowsHide?: boolean | undefined;
-+    /**
+     /**
 +     * If set to `true`, passes the arguments to the process without quoting or
 +     * escaping them on Windows, as `cmd.exe /d /s /c "..."` needs.
 +     *
@@ -134,55 +130,17 @@ index 453b70c06c8380e63a3e9a7e05c04202ad4766b8..5f9e028643e73c6ef9ac0985be62023c
 +     * This option has no effect on non-Windows platforms.
 +     */
 +    readonly windowsVerbatimArguments?: boolean | undefined;
-     /**
++    /**
       * Configuration options for the standard input stream for the child process.
       */
-diff --git a/dist/process/ChildProcessSpawner.d.ts b/dist/process/ChildProcessSpawner.d.ts
-index 52270c09f147d5b5103b30fb8b009e3fa76e07f9..1ce5616fd7190c5cb11d2e067ea2d30e6020cb5b 100644
---- a/dist/process/ChildProcessSpawner.d.ts
-+++ b/dist/process/ChildProcessSpawner.d.ts
-@@ -35,6 +35,20 @@ export type ExitCode = Brand.Branded<number, "ExitCode">;
-  * @since 4.0.0
-  */
- export declare const ExitCode: Brand.Constructor<ExitCode>;
-+/**
-+ * How a child process ended: with an exit code, or by a signal.
-+ *
-+ * @stability unstable
-+ * @category models
-+ * @since 4.0.0
-+ */
-+export type ExitStatus = {
-+    readonly _tag: "Exited";
-+    readonly code: ExitCode;
-+} | {
-+    readonly _tag: "Signaled";
-+    readonly signal: string;
-+};
- /**
-  * Branded number representing the operating system process identifier of a
-  * child process.
-@@ -86,6 +100,11 @@ export interface ChildProcessHandle {
-      * command that was run.
-      */
-     readonly exitCode: Effect.Effect<ExitCode, PlatformError.PlatformError>;
-+    /**
-+     * Waits for the child process to exit and returns how it ended, including
-+     * the signal that stopped it.
-+     */
-+    readonly exitStatus: Effect.Effect<ExitStatus>;
-     /**
-      * Returns `true` if the child process is still running, otherwise returns
-      * `false`.
+     readonly stdin?: CommandInput | StdinConfig | undefined;
 diff --git a/src/FileSystem.ts b/src/FileSystem.ts
-index 964c11fa576ff3cded5976d3d1ed22cefd02c5f8..7a7a380b1ca19f0a2fbea31988a6b110b9bd62c7 100644
 --- a/src/FileSystem.ts
 +++ b/src/FileSystem.ts
-@@ -278,6 +278,17 @@ export interface FileSystem {
-       readonly recursive?: boolean | undefined
+@@ -294,6 +294,17 @@
      }
    ) => Effect.Effect<Array<string>, PlatformError>
-+  /**
+   /**
 +   * Open a directory to read its entries one at a time.
 +   *
 +   * **Details**
@@ -193,24 +151,25 @@ index 964c11fa576ff3cded5976d3d1ed22cefd02c5f8..7a7a380b1ca19f0a2fbea31988a6b110
 +  readonly openDirectory: (
 +    path: string
 +  ) => Effect.Effect<Directory, PlatformError, Scope>
-   /**
++  /**
     * Lists a directory with the type of each entry.
     *
-@@ -358,6 +369,13 @@ export interface FileSystem {
-   readonly stat: (
+    * **Details**
+@@ -375,6 +386,13 @@
      path: string
    ) => Effect.Effect<File.Info, PlatformError>
-+  /**
+   /**
 +   * Get information about an already open file descriptor, such as one this
 +   * process inherited. See `File.Info` for metadata limits.
 +   */
 +  readonly statDescriptor: (
 +    fd: number
 +  ) => Effect.Effect<File.Info, PlatformError>
-   /**
++  /**
     * Create a readable `Stream` for the specified `path`.
     *
-@@ -763,6 +781,9 @@ export const makeNoop = (fileSystem: Partial<FileSystem>): FileSystem =>
+    * **Details**
+@@ -779,6 +797,9 @@
      readDirectoryEntries(path) {
        return Effect.fail(notFound("readDirectoryEntries", path))
      },
@@ -220,7 +179,7 @@ index 964c11fa576ff3cded5976d3d1ed22cefd02c5f8..7a7a380b1ca19f0a2fbea31988a6b110
      readFile(path) {
        return Effect.fail(notFound("readFile", path))
      },
-@@ -787,6 +808,9 @@ export const makeNoop = (fileSystem: Partial<FileSystem>): FileSystem =>
+@@ -803,6 +824,9 @@
      stat(path) {
        return Effect.fail(notFound("stat", path))
      },
@@ -230,11 +189,10 @@ index 964c11fa576ff3cded5976d3d1ed22cefd02c5f8..7a7a380b1ca19f0a2fbea31988a6b110
      stream(path) {
        return Stream.fail(notFound("stream", path))
      },
-@@ -976,6 +1000,41 @@ export interface File {
-   readonly writeAll: (buffer: Uint8Array) => Effect.Effect<void, PlatformError>
+@@ -993,6 +1017,41 @@
  }
  
-+/**
+ /**
 + * An open directory handle.
 + *
 + * @stability unstable
@@ -269,10 +227,11 @@ index 964c11fa576ff3cded5976d3d1ed22cefd02c5f8..7a7a380b1ca19f0a2fbea31988a6b110
 +  }
 +}
 +
- /**
++/**
   * Namespace containing types associated with open file handles, including file
   * descriptors, entry kinds, and stat information.
-@@ -1061,6 +1120,8 @@ export declare namespace File {
+  *
+@@ -1077,6 +1136,8 @@
     *   mtime: Option.none(),
     *   atime: Option.none(),
     *   birthtime: Option.none(),
@@ -281,7 +240,7 @@ index 964c11fa576ff3cded5976d3d1ed22cefd02c5f8..7a7a380b1ca19f0a2fbea31988a6b110
     *   dev: 1n,
     *   ino: Option.none(),
     *   mode: 0o644,
-@@ -1093,6 +1154,13 @@ export declare namespace File {
+@@ -1109,6 +1170,13 @@
      readonly mtime: Option.Option<Date>
      readonly atime: Option.Option<Date>
      readonly birthtime: Option.Option<Date>
@@ -296,14 +255,12 @@ index 964c11fa576ff3cded5976d3d1ed22cefd02c5f8..7a7a380b1ca19f0a2fbea31988a6b110
      readonly ino: Option.Option<bigint>
      readonly mode: number
 diff --git a/src/process/ChildProcess.ts b/src/process/ChildProcess.ts
-index 88669587e44397cca04ef34ed9fb2c9ba2109182..29351970ff7ef3d4dbbc169f1796a1b787dea795 100644
 --- a/src/process/ChildProcess.ts
 +++ b/src/process/ChildProcess.ts
-@@ -543,6 +543,15 @@ export interface CommandOptions extends KillOptions {
-    * effect on non-Windows platforms.
+@@ -589,6 +589,15 @@
     */
    readonly windowsHide?: boolean | undefined
-+  /**
+   /**
 +   * If set to `true`, passes the arguments to the process without quoting or
 +   * escaping them on Windows, as `cmd.exe /d /s /c "..."` needs.
 +   *
@@ -312,40 +269,7 @@ index 88669587e44397cca04ef34ed9fb2c9ba2109182..29351970ff7ef3d4dbbc169f1796a1b7
 +   * This option has no effect on non-Windows platforms.
 +   */
 +  readonly windowsVerbatimArguments?: boolean | undefined
-   /**
++  /**
     * Configuration options for the standard input stream for the child process.
     */
-diff --git a/src/process/ChildProcessSpawner.ts b/src/process/ChildProcessSpawner.ts
-index cfef6822824c312b0d838a07a335ec59c0f89f2f..5ef77bbb6dd2af17d508310ee97307822174cebc 100644
---- a/src/process/ChildProcessSpawner.ts
-+++ b/src/process/ChildProcessSpawner.ts
-@@ -39,6 +39,17 @@ export type ExitCode = Brand.Branded<number, "ExitCode">
-  */
- export const ExitCode: Brand.Constructor<ExitCode> = Brand.nominal<ExitCode>()
- 
-+/**
-+ * How a child process ended: with an exit code, or by a signal.
-+ *
-+ * @stability unstable
-+ * @category models
-+ * @since 4.0.0
-+ */
-+export type ExitStatus =
-+  | { readonly _tag: "Exited"; readonly code: ExitCode }
-+  | { readonly _tag: "Signaled"; readonly signal: string }
-+
- /**
-  * Branded number representing the operating system process identifier of a
-  * child process.
-@@ -94,6 +105,11 @@ export interface ChildProcessHandle {
-    * command that was run.
-    */
-   readonly exitCode: Effect.Effect<ExitCode, PlatformError.PlatformError>
-+  /**
-+   * Waits for the child process to exit and returns how it ended, including
-+   * the signal that stopped it.
-+   */
-+  readonly exitStatus: Effect.Effect<ExitStatus>
-   /**
-    * Returns `true` if the child process is still running, otherwise returns
-    * `false`.
+   readonly stdin?: CommandInput | StdinConfig | undefined

@@ -1,39 +1,7 @@
-diff --git a/dist/NodeChildProcessSpawner.js b/dist/NodeChildProcessSpawner.js
-index 08d50b16dfe564551f1bffc7cae2d3b53805e172..b3b1982445bde2a4cc309b2d13436aaaeeaf1a71 100644
---- a/dist/NodeChildProcessSpawner.js
-+++ b/dist/NodeChildProcessSpawner.js
-@@ -554,10 +554,18 @@ const make = /*#__PURE__*/Effect.gen(function* () {
-             const error = new globalThis.Error(`Process interrupted due to receipt of signal: '${signal}'`);
-             return Effect.fail(toPlatformError("exitCode", error, cmd));
-           });
-+          const exitStatus = Effect.map(Deferred.await(exitSignal), ([code, signal]) => Predicate.isNotNull(code) ? {
-+            _tag: "Exited",
-+            code: ExitCode(code)
-+          } : {
-+            _tag: "Signaled",
-+            signal: signal ?? "unknown"
-+          });
-           const kill = options => terminateProcessGroup(cmd, childProcess, exitSignal, options);
-           return makeHandle({
-             pid,
-             exitCode,
-+            exitStatus,
-             isRunning,
-             kill,
-             stdin,
-@@ -643,6 +651,7 @@ const make = /*#__PURE__*/Effect.gen(function* () {
-           return makeHandle({
-             pid: handle.pid,
-             exitCode: handle.exitCode,
-+            exitStatus: handle.exitStatus,
-             isRunning: handle.isRunning,
-             kill,
-             stdin: handles[0].stdin,
 diff --git a/dist/NodeFileSystem.js b/dist/NodeFileSystem.js
-index ed12351cfd92719173e5c7829809df84c744b6cc..47479421cdf989894517330791b6f3fa3c38cec8 100644
 --- a/dist/NodeFileSystem.js
 +++ b/dist/NodeFileSystem.js
-@@ -364,6 +364,26 @@ const readDirectoryEntries = path => Effect.tryPromise({
+@@ -383,6 +383,26 @@
    name: entry.name,
    type: fileType(entry)
  }))));
@@ -60,7 +28,7 @@ index ed12351cfd92719173e5c7829809df84c744b6cc..47479421cdf989894517330791b6f3fa
  // == readFile
  const readFile = path => Effect.callback((resume, signal) => {
    try {
-@@ -403,6 +423,8 @@ const makeFileInfo = (stat, method = "stat") => Effect.try({
+@@ -422,6 +442,8 @@
      mtime: Option.fromNullishOr(stat.mtime),
      atime: Option.fromNullishOr(stat.atime),
      birthtime: Option.fromNullishOr(stat.birthtime),
@@ -69,7 +37,7 @@ index ed12351cfd92719173e5c7829809df84c744b6cc..47479421cdf989894517330791b6f3fa
      dev: toUint64(stat.dev),
      rdev: toUint64Option(stat.rdev),
      ino: toUint64Option(stat.ino),
-@@ -424,6 +446,13 @@ const statFactory = (method, nodeStatFn) => {
+@@ -443,6 +465,13 @@
  };
  const stat = /*#__PURE__*/statFactory("stat", NFS.stat);
  const lstat = /*#__PURE__*/statFactory("lstat", NFS.lstat);
@@ -83,7 +51,7 @@ index ed12351cfd92719173e5c7829809df84c744b6cc..47479421cdf989894517330791b6f3fa
  // == symlink
  const symlink = /*#__PURE__*/(() => {
    const nodeSymlink = /*#__PURE__*/effectify(NFS.symlink, /*#__PURE__*/handleErrnoException("FileSystem", "symlink"), /*#__PURE__*/handleBadArgument("symlink"));
-@@ -520,12 +549,14 @@ const makeFileSystem = /*#__PURE__*/Effect.map(/*#__PURE__*/Effect.serviceOption
+@@ -539,12 +568,14 @@
    open,
    readDirectory,
    readDirectoryEntries,
@@ -99,10 +67,9 @@ index ed12351cfd92719173e5c7829809df84c744b6cc..47479421cdf989894517330791b6f3fa
    truncate,
    utimes,
 diff --git a/dist/internal/nodeChildProcessSpawner.js b/dist/internal/nodeChildProcessSpawner.js
-index 5da1d9acd81276fd3b7136e28c186b8efced89d2..7e810ade2605ad27cff54635217a9cb6f0eb513e 100644
 --- a/dist/internal/nodeChildProcessSpawner.js
 +++ b/dist/internal/nodeChildProcessSpawner.js
-@@ -4,7 +4,8 @@ export const buildSpawnOptions = (options, base, platform) => {
+@@ -4,7 +4,8 @@
      ...base,
      detached,
      shell: options.shell,
@@ -113,52 +80,10 @@ index 5da1d9acd81276fd3b7136e28c186b8efced89d2..7e810ade2605ad27cff54635217a9cb6
  };
  //# sourceMappingURL=nodeChildProcessSpawner.js.map
 \ No newline at end of file
-diff --git a/src/NodeChildProcessSpawner.ts b/src/NodeChildProcessSpawner.ts
-index a3ead25b72db5b07e95cabe056c644b242be3393..0970fbe72a77cda5321711ec2d3c63ac49678e89 100644
---- a/src/NodeChildProcessSpawner.ts
-+++ b/src/NodeChildProcessSpawner.ts
-@@ -46,6 +46,7 @@ import type { ChildProcessHandle } from "effect/process/ChildProcessSpawner"
- import {
-   ChildProcessSpawner,
-   ExitCode,
-+  type ExitStatus,
-   make as makeSpawner,
-   makeHandle,
-   ProcessId
-@@ -745,12 +746,20 @@ const make = Effect.gen(function*() {
-             return Effect.fail(toPlatformError("exitCode", error, cmd))
-           }
-         )
-+        const exitStatus = Effect.map(
-+          Deferred.await(exitSignal),
-+          ([code, signal]): ExitStatus =>
-+            Predicate.isNotNull(code)
-+              ? { _tag: "Exited", code: ExitCode(code) }
-+              : { _tag: "Signaled", signal: signal ?? "unknown" }
-+        )
-         const kill = (options?: ChildProcess.KillOptions | undefined) =>
-           terminateProcessGroup(cmd, childProcess, exitSignal, options)
- 
-         return makeHandle({
-           pid,
-           exitCode,
-+          exitStatus,
-           isRunning,
-           kill,
-           stdin,
-@@ -834,6 +843,7 @@ const make = Effect.gen(function*() {
-         return makeHandle({
-           pid: handle.pid,
-           exitCode: handle.exitCode,
-+          exitStatus: handle.exitStatus,
-           isRunning: handle.isRunning,
-           kill,
-           stdin: handles[0].stdin,
 diff --git a/src/NodeFileSystem.ts b/src/NodeFileSystem.ts
-index a69ceb6728b7ea5a8264d12e71a821213dc48f69..9bcb7afa35d6ad00261045ccfe6d7054ab670325 100644
 --- a/src/NodeFileSystem.ts
 +++ b/src/NodeFileSystem.ts
-@@ -521,6 +521,36 @@ const readDirectoryEntries = (path: string) =>
+@@ -539,6 +539,36 @@
      )
    )
  
@@ -195,7 +120,7 @@ index a69ceb6728b7ea5a8264d12e71a821213dc48f69..9bcb7afa35d6ad00261045ccfe6d7054
  // == readFile
  
  const readFile = (path: string) =>
-@@ -600,6 +630,8 @@ const makeFileInfo = (
+@@ -618,6 +648,8 @@
        mtime: Option.fromNullishOr(stat.mtime),
        atime: Option.fromNullishOr(stat.atime),
        birthtime: Option.fromNullishOr(stat.birthtime),
@@ -204,7 +129,7 @@ index a69ceb6728b7ea5a8264d12e71a821213dc48f69..9bcb7afa35d6ad00261045ccfe6d7054
        dev: toUint64(stat.dev),
        rdev: toUint64Option(stat.rdev),
        ino: toUint64Option(stat.ino),
-@@ -624,6 +656,18 @@ const statFactory = (method: string, nodeStatFn: typeof NFS.stat) => {
+@@ -642,6 +674,18 @@
  const stat = statFactory("stat", NFS.stat)
  const lstat = statFactory("lstat", NFS.lstat)
  
@@ -223,7 +148,7 @@ index a69ceb6728b7ea5a8264d12e71a821213dc48f69..9bcb7afa35d6ad00261045ccfe6d7054
  // == symlink
  
  const symlink = (() => {
-@@ -758,12 +802,14 @@ const makeFileSystem = Effect.map(Effect.serviceOption(FileSystem.WatchBackend),
+@@ -776,12 +820,14 @@
      open,
      readDirectory,
      readDirectoryEntries,
@@ -239,10 +164,9 @@ index a69ceb6728b7ea5a8264d12e71a821213dc48f69..9bcb7afa35d6ad00261045ccfe6d7054
      truncate,
      utimes,
 diff --git a/src/internal/nodeChildProcessSpawner.ts b/src/internal/nodeChildProcessSpawner.ts
-index e2e99c73e3291e3c2cbc6a298cc85515c6358096..e0574b667c36e1e93f46000dde2a9643967e5b1e 100644
 --- a/src/internal/nodeChildProcessSpawner.ts
 +++ b/src/internal/nodeChildProcessSpawner.ts
-@@ -11,6 +11,7 @@ export const buildSpawnOptions = (
+@@ -53,6 +53,7 @@
      ...base,
      detached,
      shell: options.shell,

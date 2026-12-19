@@ -1,12 +1,10 @@
 diff --git a/dist/NodeHttpServer.d.ts b/dist/NodeHttpServer.d.ts
-index 1670ca847c0f9b68c8946612e91013dbcd0c4430..31137aaf68e968ba2c3a3e03ac3f0bc5ec299fc5 100644
 --- a/dist/NodeHttpServer.d.ts
 +++ b/dist/NodeHttpServer.d.ts
-@@ -69,6 +69,15 @@ export interface Options extends Net.ListenOptions {
-         readonly highWaterMark?: number | undefined;
+@@ -70,6 +70,15 @@
      }) | undefined;
  }
-+/**
+ /**
 + * Node's `http.createServer`, to pass as the server factory of {@link make},
 + * {@link layer} and {@link layerServer}.
 + *
@@ -15,18 +13,17 @@ index 1670ca847c0f9b68c8946612e91013dbcd0c4430..31137aaf68e968ba2c3a3e03ac3f0bc5
 + * @since 4.0.0
 + */
 +export declare const createServer: typeof Http.createServer;
- /**
++/**
   * Creates a scoped `HttpServer` from a Node `http.Server` or `node:http2`
   * server, starts listening with the supplied options, registers request and
+  * upgrade handling, and closes the server during scope finalization with
 diff --git a/dist/NodeHttpServer.js b/dist/NodeHttpServer.js
-index e79d8fa8923922ce6ca53cc63d8a0cfe849a3d81..1cf15710cefdbc28ebceb1d1f8eb77c7e273a2fe 100644
 --- a/dist/NodeHttpServer.js
 +++ b/dist/NodeHttpServer.js
-@@ -73,6 +73,15 @@ import * as NodeMultipart from "./NodeMultipart.js";
- import * as NodeServices from "./NodeServices.js";
+@@ -74,6 +74,15 @@
  import * as NodeStream from "./NodeStream.js";
  import * as NodeWS from "./NodeWS.js";
-+/**
+ /**
 + * Node's `http.createServer`, to pass as the server factory of {@link make},
 + * {@link layer} and {@link layerServer}.
 + *
@@ -35,18 +32,17 @@ index e79d8fa8923922ce6ca53cc63d8a0cfe849a3d81..1cf15710cefdbc28ebceb1d1f8eb77c7
 + * @since 4.0.0
 + */
 +export const createServer = http.createServer;
- /**
++/**
   * Creates a scoped `HttpServer` from a Node `http.Server` or `node:http2`
   * server, starts listening with the supplied options, registers request and
+  * upgrade handling, and closes the server during scope finalization with
 diff --git a/src/NodeHttpServer.ts b/src/NodeHttpServer.ts
-index c805c6cf020b0d3d6e305b3abc4303106fd37682..7324c4fadf68b5156b4fec38efe6d6105e1c0db0 100644
 --- a/src/NodeHttpServer.ts
 +++ b/src/NodeHttpServer.ts
-@@ -97,6 +97,16 @@ import * as NodeServices from "./NodeServices.ts"
- import * as NodeStream from "./NodeStream.ts"
+@@ -98,6 +98,16 @@
  import * as NodeWS from "./NodeWS.ts"
  
-+/**
+ /**
 + * Node's `http.createServer`, to pass as the server factory of {@link make},
 + * {@link layer} and {@link layerServer}.
 + *
@@ -56,6 +52,7 @@ index c805c6cf020b0d3d6e305b3abc4303106fd37682..7324c4fadf68b5156b4fec38efe6d610
 + */
 +export const createServer: typeof Http.createServer = http.createServer
 +
- /**
++/**
   * Options accepted by the Node `HttpServer` constructors and layers.
   *
+  * @stability unstable

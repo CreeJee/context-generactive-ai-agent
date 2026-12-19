@@ -102,7 +102,7 @@ layer(WorkCheckpoints.layer.pipe(Layer.provideMerge(nodePlatformLayer)))((it) =>
           const call = { id: "c", name: "write_file", params: {} };
           yield* (
             hook.admit?.(scope(runId), { call, written: "{}", requiresApproval: false }) ??
-              Effect.void
+            Effect.void
           );
         });
       const copy = { deniedRoots: [], userRoot: "/elsewhere" };

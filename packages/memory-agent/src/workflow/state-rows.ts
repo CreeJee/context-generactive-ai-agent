@@ -12,10 +12,10 @@ export const revisionStateSql = (revision: string) => `json_object(
   'phase', ${revision}.phase,
   'goal', json(${revision}.goal_json),
   'plan', json(${revision}.plan_json),
-  'ledger', (SELECT json_group_array(json_object(
+  'ledger', json((SELECT json_group_array(json_object(
       'sequence', e.sequence, 'at', e.at, 'kind', e.kind, 'detail', e.detail) ORDER BY e.sequence)
     FROM workflow_ledger_events e
-    WHERE e.session_id = ${revision}.session_id AND e.sequence <= ${revision}.ledger_length))`;
+    WHERE e.session_id = ${revision}.session_id AND e.sequence <= ${revision}.ledger_length)))`;
 
 /**
  * The sessions' current states: `session_workflows` as `w` and its latest revision as `r`, joined

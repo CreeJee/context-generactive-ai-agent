@@ -60,6 +60,19 @@ jobs:
           rustup toolchain install stable --profile minimal --no-self-update
           rustup default stable
 
+      - name: Cache Cargo and Rust targets
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            packages/turbovec/target
+            packages/native-io/target
+          key: cargo-${{ matrix.target }}-${{ hashFiles('packages/turbovec/Cargo.toml', 'packages/turbovec/Cargo.lock', 'packages/native-io/Cargo.toml', 'packages/native-io/Cargo.lock') }}
+          restore-keys: |
+            cargo-${{ matrix.target }}-
+
       # The developer's report webhook is embedded in the executable (docs/reporting.md). Only this
       # step sees the secret; an unset secret builds an app without report delivery.
       - name: Build the executable
@@ -79,7 +92,7 @@ jobs:
         working-directory: apps/agent/dist
         run: |
           archive="context-agent-${LABEL}-${{ matrix.target }}.tar.gz"
-          tar -czf "$archive" -C "context-agent-${{ matrix.target }}" context-agent context-agent.sha256
+          tar -cf - -C "context-agent-${{ matrix.target }}" context-agent context-agent.sha256 | gzip -1 > "$archive"
           shasum -a 256 "$archive" > "$archive.sha256"
           echo "ARCHIVE=$archive" >> "$GITHUB_ENV"
 
@@ -89,7 +102,10 @@ jobs:
         shell: pwsh
         run: |
           $archive = "context-agent-$env:LABEL-${{ matrix.target }}.zip"
-          Compress-Archive -Path "context-agent-${{ matrix.target }}/*" -DestinationPath $archive
+          Push-Location "context-agent-${{ matrix.target }}"
+          7z a -tzip -mx=3 -mmt=on "../$archive" *
+          Pop-Location
+          if ($LASTEXITCODE -ne 0) { throw "7z failed with exit code $LASTEXITCODE" }
           $hash = (Get-FileHash -Algorithm SHA256 $archive).Hash.ToLower()
           "$hash  $archive" | Out-File -Encoding ascii "$archive.sha256"
           "ARCHIVE=$archive" | Out-File -Encoding utf8 -Append $env:GITHUB_ENV

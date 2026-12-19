@@ -62,7 +62,7 @@
   "scripts": {
     "dev": "vp pack --watch",
     "check": "vp check",
-    "prepare": "effect-tsgo patch --typescript --oxlint",
+    "prepare": "effect-tsgo patch --typescript --oxlint --tsrs",
     "eval:recall": "node --no-warnings eval/recall.ts",
     "eval:compaction": "node --no-warnings eval/compaction-cli.ts",
     "eval:structured-memory": "node --no-warnings eval/structured-memory.ts",
@@ -112,7 +112,7 @@
     "@types/cross-spawn": "catalog:",
     "@types/node": "catalog:",
     "bumpp": "catalog:",
-    "typescript": "^7.0.2",
+    "typescript": "catalog:",
     "vite": "catalog:",
     "vite-plus": "catalog:"
   }

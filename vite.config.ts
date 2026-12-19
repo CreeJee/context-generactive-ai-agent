@@ -28,7 +28,6 @@ const effectAdoptedRules = {
   "effecttsgo/global-timers": "error",
   "effecttsgo/global-timers-in-effect": "error",
   "effecttsgo/instance-of-schema": "error",
-  "effecttsgo/missed-pipeable-opportunity": "error",
   "effecttsgo/missing-effect-service-dependency": "error",
   "effecttsgo/missing-pipeable-signature": "error",
   "effecttsgo/nested-effect-gen-yield": "error",
@@ -62,6 +61,12 @@ const agentAndVendoredIgnorePatterns = [
   ".pi/**",
   ".roo/**",
   ".windsurf/**",
+  ".codegraph/**",
+  "**/dist/**",
+  "**/build/**",
+  "**/target/**",
+  "apps/agent/.react-router/**",
+  "node_modules/**",
   "lint/anti-slop/**",
 ];
 
@@ -118,30 +123,35 @@ export default defineConfig({
       "allocation/no-accumulator-copy": "warn",
       "allocation/no-intermediate-array": "warn",
       "allocation/prefer-iterable-grouping": "warn",
-      "shadcn/no-restyle": [
-        "error",
-        {
-          allow: ["layout"],
-          contracts: [
-            // Wrappers the shadcn CLI ships without styles: callers give them their look.
-            // Keep components/ui identical to `shadcn add <name> --diff` before adding a name here.
-            {
-              pattern:
-                "^(Collapsible(Trigger|Content)?|TooltipTrigger|DropdownMenuTrigger|HoverCardTrigger)$",
-              allow: ["layout", "color", "typography", "spacing", "shape", "effects", "motion"],
-            },
-            // The scroller's content is the conversation column; each screen sets its padding and gaps.
-            { pattern: "^MessageScrollerContent$", allow: ["layout", "spacing"] },
-          ],
-        },
-      ],
-      "shadcn/no-raw-colors": "error",
-      "shadcn/no-arbitrary-values": ["error", { allow: ["layout"] }],
-      "shadcn/no-inline-styles": "error",
-      "shadcn/no-unknown-classes": "error",
-      "shadcn/require-static-classes": "error",
     },
     overrides: [
+      {
+        files: ["**/*.{tsx,jsx}", "apps/agent/app/**/*.{ts,tsx}"],
+        rules: {
+          "shadcn/no-restyle": [
+            "error",
+            {
+              allow: ["layout"],
+              contracts: [
+                // Wrappers the shadcn CLI ships without styles: callers give them their look.
+                // Keep components/ui identical to `shadcn add <name> --diff` before adding a name here.
+                {
+                  pattern:
+                    "^(Collapsible(Trigger|Content)?|TooltipTrigger|DropdownMenuTrigger|HoverCardTrigger)$",
+                  allow: ["layout", "color", "typography", "spacing", "shape", "effects", "motion"],
+                },
+                // The scroller's content is the conversation column; each screen sets its padding and gaps.
+                { pattern: "^MessageScrollerContent$", allow: ["layout", "spacing"] },
+              ],
+            },
+          ],
+          "shadcn/no-raw-colors": "error",
+          "shadcn/no-arbitrary-values": ["error", { allow: ["layout"] }],
+          "shadcn/no-inline-styles": "error",
+          "shadcn/no-unknown-classes": "error",
+          "shadcn/require-static-classes": "error",
+        },
+      },
       {
         // Design-system components own their appearance and compose each other with classes,
         // as @shadcn/lint recommends for the component directory.
@@ -219,6 +229,9 @@ export default defineConfig({
     options: { typeAware: true, typeCheck: true },
   },
   run: {
-    cache: true,
+    cache: {
+      scripts: false,
+      tasks: true,
+    },
   },
 });
