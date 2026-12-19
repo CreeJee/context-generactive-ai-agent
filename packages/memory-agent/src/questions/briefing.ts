@@ -4,6 +4,7 @@ import {
   AdrStatus,
   DomainRule,
   GlossaryEntry,
+  KnowledgeArticle,
   OverlayStatus,
   type DomainPage,
   type WikiView,
@@ -34,6 +35,7 @@ const Changes = <S extends Schema.Top>(value: S) =>
 export const WikiDiff = Schema.Struct({
   domainPages: Changes(PageSummary),
   domainRules: Changes(DomainRule),
+  knowledge: Changes(KnowledgeArticle),
   adrs: Schema.Struct({ ...Changes(Adr).fields, superseded: Schema.Array(Adr) }),
   glossary: Changes(GlossaryEntry),
   summaryMarkdown: Schema.String,
@@ -105,6 +107,11 @@ const wikiDiff = (base: WikiView, effective: WikiView): WikiDiff => {
     rulesOf(effective),
     (rule) => `${rule.slug}/${rule.ruleId}`,
   );
+  const knowledge = diffBy(
+    base.knowledge.map(({ value }) => value),
+    effective.knowledge.map(({ value }) => value),
+    (article) => article.slug,
+  );
   const adrDiff = diffBy(
     base.adrs.map(({ value }) => value),
     effective.adrs.map(({ value }) => value),
@@ -147,6 +154,15 @@ const wikiDiff = (base: WikiView, effective: WikiView): WikiDiff => {
       (rule) => `${rule.slug}/${rule.ruleId}: ${rule.body}`,
     ),
     ...section(
+      "배경 지식",
+      [
+        ["추가", knowledge.added],
+        ["수정", knowledge.modified],
+        ["삭제", knowledge.removed],
+      ],
+      (article) => `${article.title} (${article.slug})`,
+    ),
+    ...section(
       "ADR",
       [
         ["추가", adrs.added],
@@ -169,7 +185,7 @@ const wikiDiff = (base: WikiView, effective: WikiView): WikiDiff => {
   const summaryMarkdown = ["## 위키 변경 요약", "", ...(body.length === 0 ? ["변경 없음"] : body)]
     .join("\n")
     .trimEnd();
-  return { domainPages, domainRules, adrs, glossary, summaryMarkdown };
+  return { domainPages, domainRules, knowledge, adrs, glossary, summaryMarkdown };
 };
 
 /** What a Goal's effective view changes against Base, as the wiki endpoint shows it. */

@@ -24,6 +24,7 @@ const view: WikiView = {
     },
   ],
   adrs: [],
+  knowledge: [],
   glossary: [
     {
       value: {

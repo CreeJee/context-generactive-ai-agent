@@ -22,6 +22,19 @@ const view: WikiView = {
     },
     { fromOverlay: true, value: { slug: "goal", title: "Goal", summary: "목표", rules: [] } },
   ],
+  knowledge: [
+    {
+      fromOverlay: false,
+      value: {
+        slug: "overview",
+        title: "Overview",
+        summary: "배경 지식",
+        body: "설명 본문",
+        provenance,
+        relatedDomainSlugs: ["kanban"],
+      },
+    },
+  ],
   adrs: [
     {
       fromOverlay: false,
@@ -85,6 +98,7 @@ const reversed: WikiView = {
     }))
     .toReversed(),
   adrs: [...view.adrs].toReversed(),
+  knowledge: [...view.knowledge].toReversed(),
   glossary: [...view.glossary].toReversed(),
 };
 
@@ -97,6 +111,7 @@ describe("renderWikiMarkdown", () => {
       "domain/goal.md",
       "domain/kanban.md",
       "glossary.md",
+      "knowledge/overview.md",
     ]);
     expect(renderWikiMarkdown(reversed)).toEqual(files);
     expect(JSON.stringify(renderWikiMarkdown(reversed))).toBe(JSON.stringify(files));

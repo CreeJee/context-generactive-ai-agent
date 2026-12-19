@@ -247,4 +247,68 @@ describe("Wiki", () => {
       ]);
     }).pipe(withWiki),
   );
+
+  it.effect("manages non-normative Knowledge articles and lists project overlays", () =>
+    Effect.gen(function* () {
+      const wiki = yield* seedBase;
+      const article = {
+        slug: "settlement-cycle",
+        title: "정산 주기 배경",
+        summary: "카드사 정산이 며칠 걸리는지에 대한 배경 설명",
+        body: "국내 카드사는 영업일 기준으로 매입과 입금을 나눠 처리한다.",
+        provenance: { source: "user" as const, quote: "카드사 정산은 영업일 기준" },
+        relatedDomainSlugs: ["order"],
+      };
+      yield* wiki.putKnowledgeArticle("project", "goal", article);
+      expect(Option.isSome(yield* wiki.approveOverlay("project", "goal"))).toBe(true);
+      const overlayView = yield* wiki.readView("project", "goal");
+      expect(overlayView.knowledge).toEqual([{ fromOverlay: true, value: article }]);
+      yield* wiki.promoteOverlay("goal");
+      const base = yield* wiki.readView("project", null);
+      expect(base.knowledge).toEqual([{ fromOverlay: false, value: article }]);
+
+      const overlays = yield* wiki.listOverlays("project");
+      expect(overlays.map((entry) => entry.goalInstanceId)).toEqual(["goal", "seed"]);
+      expect(overlays[0]?.entryCount).toBe(1);
+
+      yield* wiki.deleteKnowledgeArticle("project", "goal2", "settlement-cycle");
+      const afterDelete = yield* wiki.readView("project", "goal2");
+      expect(afterDelete.knowledge).toEqual([]);
+    }).pipe(withWiki),
+  );
+
+  it.effect("refuses Knowledge articles with implementation paths or normative prescriptions", () =>
+    Effect.gen(function* () {
+      const wiki = yield* seedBase;
+      yield* wiki.putKnowledgeArticle("project", "goal-path", {
+        slug: "bad-path",
+        title: "경로 포함",
+        summary: "배경 설명",
+        body: "세부 구현은 packages/memory-agent/foo.ts 참고",
+        provenance: { source: "user", quote: "q" },
+        relatedDomainSlugs: [],
+      });
+      expect(yield* Effect.flip(wiki.approveOverlay("project", "goal-path"))).toMatchObject({
+        _tag: "DomainLayerImpure",
+        kind: "knowledge_article",
+        field: "body",
+        reason: "implementation_detail",
+      });
+
+      yield* wiki.putKnowledgeArticle("project", "goal-norm", {
+        slug: "bad-norm",
+        title: "규범 포함",
+        summary: "배경 설명",
+        body: "환불 요청은 반드시 승인해야 한다.",
+        provenance: { source: "user", quote: "q" },
+        relatedDomainSlugs: [],
+      });
+      expect(yield* Effect.flip(wiki.approveOverlay("project", "goal-norm"))).toMatchObject({
+        _tag: "DomainLayerImpure",
+        kind: "knowledge_article",
+        field: "body",
+        reason: "normative_statement",
+      });
+    }).pipe(withWiki),
+  );
 });

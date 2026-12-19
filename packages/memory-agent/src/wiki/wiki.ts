@@ -17,6 +17,7 @@ import {
   DomainRule,
   GlossaryEntry,
   GlossaryTermTaken,
+  KnowledgeArticle,
   DomainLayerImpure,
   isOverlayActive,
   OverlayEmpty,
@@ -101,6 +102,7 @@ interface Marked<A> {
 interface Effective {
   readonly pages: MutableHashMap.MutableHashMap<string, Marked<PageHead>>;
   readonly rules: MutableHashMap.MutableHashMap<string, Marked<DomainRule>>;
+  readonly knowledge: MutableHashMap.MutableHashMap<string, Marked<KnowledgeArticle>>;
   readonly adrs: MutableHashMap.MutableHashMap<string, Marked<Adr>>;
   readonly glossary: MutableHashMap.MutableHashMap<string, Marked<GlossaryEntry>>;
 }
@@ -111,6 +113,10 @@ const sortedValues = <A>(map: MutableHashMap.MutableHashMap<string, A>) =>
 /** Repository path pieces and code file extensions a domain-layer text must not name. */
 const implementationDetail =
   /\b(?:packages|apps|src|node_modules)\/|\.(?:ts|tsx|js|jsx|mjs|cjs)\b/i;
+
+/** Normative prescription phrasing forbidden in non-normative Knowledge articles. */
+const normativeStatement =
+  /\b(?:MUST\s+NOT|SHALL\s+NOT|MUST|REQUIRED)\b|(?:반드시\s+[^.\n]{1,40}?해야\s*(?:한다|합니다)|금지(?:한다|합니다|된다)|허용하지\s*않(?:는다|습니다))/i;
 
 /**
  * The first repository path piece or code file extension in a domain page's title or summary or a
@@ -123,6 +129,34 @@ export const domainLayerImpurity = (
     Option.fromNullishOr(implementationDetail.exec(text)).pipe(
       Option.map((match) => ({ field, matched: match[0] ?? "" })),
     ),
+  );
+
+/**
+ * Non-normative Knowledge articles (`split-wiki` Knowledge/ rule) must not name repository paths
+ * or code extensions, nor contain normative prescription markers.
+ */
+export const knowledgeLayerImpurity = (
+  fields: ReadonlyArray<readonly [field: string, text: string]>,
+): Option.Option<{
+  readonly field: string;
+  readonly matched: string;
+  readonly reason: "implementation_detail" | "normative_statement";
+}> =>
+  Option.orElse(
+    Option.map(domainLayerImpurity(fields), (found) => ({
+      ...found,
+      reason: "implementation_detail" as const,
+    })),
+    () =>
+      Arr.findFirst(fields, ([field, text]) =>
+        Option.fromNullishOr(normativeStatement.exec(text)).pipe(
+          Option.map((match) => ({
+            field,
+            matched: match[0] ?? "",
+            reason: "normative_statement" as const,
+          })),
+        ),
+      ),
   );
 
 const make = Effect.gen(function* () {
@@ -214,6 +248,11 @@ const make = Effect.gen(function* () {
       Result: Schema.Struct({ rule: Schema.fromJsonString(DomainRule) }),
       execute: (id) => sql`SELECT rule FROM wiki_domain_rules WHERE project_id = ${id}`,
     })(projectId);
+    const knowledge = yield* SqlSchema.findAll({
+      Request: Schema.String,
+      Result: Schema.Struct({ article: Schema.fromJsonString(KnowledgeArticle) }),
+      execute: (id) => sql`SELECT article FROM wiki_knowledge WHERE project_id = ${id}`,
+    })(projectId);
     const adrs = yield* SqlSchema.findAll({
       Request: Schema.String,
       Result: Schema.Struct({ adr: Schema.fromJsonString(Adr) }),
@@ -231,6 +270,9 @@ const make = Effect.gen(function* () {
       pages: MutableHashMap.fromIterable(Iterable.map(pages, (page) => [page.slug, base(page)])),
       rules: MutableHashMap.fromIterable(
         Iterable.map(rules, ({ rule }) => [ruleKey(rule), base(rule)]),
+      ),
+      knowledge: MutableHashMap.fromIterable(
+        Iterable.map(knowledge, ({ article }) => [article.slug, base(article)]),
       ),
       adrs: MutableHashMap.fromIterable(Iterable.map(adrs, ({ adr }) => [adr.adrId, base(adr)])),
       glossary: MutableHashMap.fromIterable(
@@ -262,6 +304,9 @@ const make = Effect.gen(function* () {
     return Match.value(row.kind).pipe(
       Match.when("domain_page", () => decodeInto(effective.pages, decodeJson(PageHead))),
       Match.when("domain_rule", () => decodeInto(effective.rules, decodeJson(DomainRule))),
+      Match.when("knowledge_article", () =>
+        decodeInto(effective.knowledge, decodeJson(KnowledgeArticle)),
+      ),
       Match.when("adr", () => decodeInto(effective.adrs, decodeJson(Adr))),
       Match.when("glossary_term", () => decodeInto(effective.glossary, decodeJson(GlossaryEntry))),
       Match.exhaustive,
@@ -325,6 +370,7 @@ const make = Effect.gen(function* () {
       baseRevision,
       goalInstanceId: Option.isSome(overlay) ? overlay.value.goalInstanceId : null,
       domainPages,
+      knowledge: sortedValues(effective.knowledge),
       adrs: sortedValues(effective.adrs),
       glossary: sortedValues(effective.glossary),
     } satisfies WikiView;
@@ -391,6 +437,21 @@ const make = Effect.gen(function* () {
       "domain_rule",
       ruleKey(rule),
       yield* encodeJson(DomainRule)(rule),
+    );
+  }, sql.withTransaction);
+
+  const putKnowledgeArticle = Effect.fn("Wiki.putKnowledgeArticle")(function* (
+    projectId: string,
+    goalInstanceId: string,
+    article: KnowledgeArticle,
+  ) {
+    yield* writableOverlay(projectId, goalInstanceId);
+    yield* putEntry(
+      projectId,
+      goalInstanceId,
+      "knowledge_article",
+      article.slug,
+      yield* encodeJson(KnowledgeArticle)(article),
     );
   }, sql.withTransaction);
 
@@ -462,6 +523,10 @@ const make = Effect.gen(function* () {
     (projectId: string, goalInstanceId: string, slug: string, ruleId: string) =>
       deleteEntry(projectId, goalInstanceId, "domain_rule", ruleKey({ slug, ruleId })),
   );
+  const deleteKnowledgeArticle = Effect.fn("Wiki.deleteKnowledgeArticle")(
+    (projectId: string, goalInstanceId: string, slug: string) =>
+      deleteEntry(projectId, goalInstanceId, "knowledge_article", slug),
+  );
   const deleteAdr = Effect.fn("Wiki.deleteAdr")(
     (projectId: string, goalInstanceId: string, adrId: string) =>
       deleteEntry(projectId, goalInstanceId, "adr", adrId),
@@ -471,42 +536,68 @@ const make = Effect.gen(function* () {
       deleteEntry(projectId, goalInstanceId, "glossary_term", glossaryKey({ domainTerm })),
   );
 
-  /** The first domain-layer purity violation among the Overlay's own page and rule entries. */
-  const overlayImpurity = (goalInstanceId: string, entries: ReadonlyArray<typeof EntryRow.Type>) =>
-    Effect.forEach(
+  /** The first domain- or knowledge-layer purity violation among the Overlay's own entries. */
+  const overlayImpurity = (
+    goalInstanceId: string,
+    entries: ReadonlyArray<typeof EntryRow.Type>,
+  ) => {
+    const impure = (
+      kind: "domain_page" | "domain_rule" | "knowledge_article",
+      key: string,
+      found: {
+        readonly field: string;
+        readonly matched: string;
+        readonly reason: "implementation_detail" | "normative_statement";
+      },
+    ) => DomainLayerImpure.make({ goalInstanceId, kind, key, ...found });
+    return Effect.forEach(
       entries,
-      (row) =>
+      (row): Effect.Effect<Option.Option<DomainLayerImpure>, Schema.SchemaError> =>
         row.entry === null
           ? Effect.succeedNone
           : Match.value(row.kind).pipe(
               Match.when("domain_page", () =>
                 Effect.map(decodeJson(PageHead)(row.entry ?? ""), (page) =>
-                  domainLayerImpurity([
-                    ["title", page.title],
-                    ["summary", page.summary],
-                  ]),
+                  Option.map(
+                    domainLayerImpurity([
+                      ["title", page.title],
+                      ["summary", page.summary],
+                    ]),
+                    (found) =>
+                      impure("domain_page", row.entry_key, {
+                        ...found,
+                        reason: "implementation_detail",
+                      }),
+                  ),
                 ),
               ),
               Match.when("domain_rule", () =>
                 Effect.map(decodeJson(DomainRule)(row.entry ?? ""), (rule) =>
-                  domainLayerImpurity([["body", rule.body]]),
+                  Option.map(domainLayerImpurity([["body", rule.body]]), (found) =>
+                    impure("domain_rule", row.entry_key, {
+                      ...found,
+                      reason: "implementation_detail",
+                    }),
+                  ),
+                ),
+              ),
+              Match.when("knowledge_article", () =>
+                Effect.map(decodeJson(KnowledgeArticle)(row.entry ?? ""), (article) =>
+                  Option.map(
+                    knowledgeLayerImpurity([
+                      ["title", article.title],
+                      ["summary", article.summary],
+                      ["body", article.body],
+                    ]),
+                    (found) => impure("knowledge_article", row.entry_key, found),
+                  ),
                 ),
               ),
               Match.orElse(() => Effect.succeedNone),
-              Effect.map(
-                Option.map(({ field, matched }) =>
-                  DomainLayerImpure.make({
-                    goalInstanceId,
-                    kind: row.kind === "domain_rule" ? "domain_rule" : "domain_page",
-                    key: row.entry_key,
-                    field,
-                    matched,
-                  }),
-                ),
-              ),
             ),
       { concurrency: 1 },
     ).pipe(Effect.map((found) => Option.firstSomeOf(found)));
+  };
 
   /**
    * Locks the Goal's spec: a draft Overlay with at least one page, rule or ADR and no domain-layer
@@ -576,6 +667,15 @@ const make = Effect.gen(function* () {
               ON CONFLICT(project_id, slug, rule_id) DO UPDATE SET rule = excluded.rule,
                 changed_revision = excluded.changed_revision`,
             ),
+      ),
+      Match.when("knowledge_article", () =>
+        entry === null
+          ? sql`DELETE FROM wiki_knowledge WHERE project_id = ${projectId} AND slug = ${key}`
+          : sql`
+              INSERT INTO wiki_knowledge (project_id, slug, article, changed_revision)
+              VALUES (${projectId}, ${key}, ${entry}, ${revision})
+              ON CONFLICT(project_id, slug) DO UPDATE SET article = excluded.article,
+                changed_revision = excluded.changed_revision`,
       ),
       Match.when("adr", () =>
         entry === null
@@ -700,16 +800,52 @@ const make = Effect.gen(function* () {
     });
   });
 
+  const listOverlayRows = SqlSchema.findAll({
+    Request: Schema.String,
+    Result: Schema.Struct({
+      goal_instance_id: Schema.String,
+      status: OverlayStatus,
+      base_revision_at_open: Schema.Int,
+      opened_at: Schema.String,
+      promoted_revision: Schema.NullOr(Schema.Int),
+      entry_count: Schema.Int,
+    }),
+    execute: (projectId) => sql`
+      SELECT o.goal_instance_id, o.status, o.base_revision_at_open, o.opened_at,
+        o.promoted_revision,
+        (SELECT count(*) FROM wiki_overlay_entries e
+          WHERE e.project_id = o.project_id AND e.goal_instance_id = o.goal_instance_id) AS entry_count
+      FROM wiki_overlays o
+      WHERE o.project_id = ${projectId}
+      ORDER BY o.id DESC`,
+  });
+
+  /** Every Overlay of the project, newest first, with its entry count. Read-only. */
+  const listOverlays = Effect.fn("Wiki.listOverlays")(function* (projectId: string) {
+    const rows = yield* listOverlayRows(projectId);
+    return rows.map((row) => ({
+      goalInstanceId: row.goal_instance_id,
+      status: row.status,
+      baseRevisionAtOpen: row.base_revision_at_open,
+      openedAt: row.opened_at,
+      promotedRevision: row.promoted_revision,
+      entryCount: row.entry_count,
+    }));
+  });
+
   return {
     openOverlay,
     activeOverlay,
     findOverlay,
+    listOverlays,
     putDomainPage,
     putDomainRule,
+    putKnowledgeArticle,
     putAdr,
     putGlossaryEntry,
     deleteDomainPage,
     deleteDomainRule,
+    deleteKnowledgeArticle,
     deleteAdr,
     deleteGlossaryEntry,
     approveOverlay,

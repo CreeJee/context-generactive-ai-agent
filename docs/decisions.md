@@ -7517,3 +7517,11 @@ T3 Code 설정 패널·프로젝트 설정·Goal 보드 런타임 화면에는 �
 - Context Agent Desktop 같은 호스트가 `CONTEXT_AGENT_SECRET_DIRECTORY`, `CONTEXT_AGENT_SECRET_KEY`, `CONTEXT_AGENT_SECRET_MIGRATE_KEYCHAIN=1`(또는 `true`)을 함께 넘기면 `fileEntry`(`packages/memory-agent/src/runtime/keyring.ts`)는 없는 항목을 읽을 때 OS 키체인을 1회 조회해 AES-256-GCM 파일로 옮긴다.
 - 키체인 조회 전에 파일 암호화 키(`fileKey`)를 먼저 검증해, 키가 없거나 잘못되면 키체인 창을 띄우지 않고 R14 실패(`key_missing`/`key_invalid`)로 끝낸다. 조회 실패(사용자 취소 등) 시에는 파일과 표식을 남기지 않는다.
 - 빈 조회·쓰기·삭제 시 `.keychain-migrated/<sha256>` 표식을 남겨 빈 슬롯을 반복 조회하거나 삭제한 값이 기존 키체인에서 되살아나지 않게 하며, OS 키체인 항목은 삭제하지 않는다(`SecKeychainItemDelete`의 추가 프롬프트와 구버전 롤백 손실을 피함).
+
+## 위키 `Knowledge` 층 분리와 프로젝트 단위 위키·널리지 베이스 조회 API (2026-12-19)
+
+`split-wiki`의 규범·비규범 경계와 그래프 기반 추적 규칙을 차용해, 사용자가 T3 Code 설정(`Settings > context-agent > Wiki & knowledge`)과 외부 에이전트가 프로젝트의 LLM 위키와 기억 그래프를 한곳에서 읽고 검색·추적할 수 있게 했다.
+
+- **비규범 `Knowledge` 층(`wiki_knowledge`, `knowledge_article`)**: `DomainPage`/`DomainRule`(규범), `Adr`(기술 결정), `GlossaryEntry`(용어) 옆에 `KnowledgeArticle`을 일급 위키 항목으로 추가했다. `knowledgeLayerImpurity`는 코드 경로·확장자뿐 아니라 규범적 표현(`MUST`, `반드시 ~해야 한다`, `금지한다` 등)을 차단해 배경 지식과 규범 규칙이 섞이지 않게 한다. `wiki_overlay_entries`의 `kind` CHECK 제약을 `'knowledge_article'`까지 넓히는 추가 마이그레이션(`wikiKnowledgeMigration`)을 뒤에 붙였다.
+- **프로젝트 단위 읽기 API(`/api/projects/:project/*`)**: Goal 세션 ID 없이도 프로젝트의 위키·이해관계자 질문·기억 그래프를 볼 수 있도록 `GET /api/projects/:project/wiki`, `GET /api/projects/:project/memory`, `GET /api/projects/:project/memory/:node`를 `ProjectsGroup`에 추가했다. `wiki`는 Base 또는 선택한 Goal Overlay 뷰, 프로젝트의 오버레이 목록, 정정/철회된 기억 `nodeId`를 인용하는 `challengedProvenance`, `workflow_goal_instances`·`kanban_goals`와 조인한 전체 질문·가정·오픈 번들, 마크다운 투영을 함께 내려준다. `memory`는 검색어 유무에 따라 하이브리드 검색(`MemorySearch`)과 최신 유의미 노드 탐색을 지원하고, `memoryNode`는 `readStructuredEvidence`와 `traceStructuredEvidence`를 묶어 원문 페이지·정정/철회 사유·인과 체인을 돌려준다.
+- **MCP 동등성**: `list_wiki`에 `knowledge` 요약과 `challengedProvenance`를 포함하고, `read_wiki_page`에 `kind: "knowledge"`를 추가했으며, `read_question_bundle`은 `conversation` 대신 `folder`(프로젝트 전체)와 선택적 `recipientRole` 필터를 받을 수 있다.

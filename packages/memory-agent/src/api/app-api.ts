@@ -69,11 +69,21 @@ export {
   SkillRouterSettings,
 } from "./app-api/settings.ts";
 export {
+  ChallengedProvenanceNode,
   ExternalAgentCommand,
   McpCommand,
+  ProjectAgentAssumption,
   ProjectKanbanCommand,
   ProjectKanbanSettings,
+  ProjectMemoryItem,
+  ProjectMemoryKindFilter,
+  ProjectMemoryNodeDetail,
+  ProjectMemoryView,
+  ProjectOverlaySummary,
+  ProjectQuestionBundle,
   ProjectSettings,
+  ProjectStakeholderQuestion,
+  ProjectWikiView,
 } from "./app-api/projects.ts";
 export {
   CompatibleAccountCommand,

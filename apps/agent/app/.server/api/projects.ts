@@ -1,28 +1,132 @@
-import { Effect, FileSystem, HashSet, Match, Option, Schema } from "effect";
+import {
+  Array as Arr,
+  Effect,
+  FileSystem,
+  HashMap,
+  HashSet,
+  Iterable,
+  Match,
+  Number as Num,
+  Option,
+  Result,
+  Schema,
+} from "effect";
 import { HttpApiBuilder } from "effect/http-api";
 import { ChildProcessSpawner } from "effect/process";
+import { SqlClient, SqlSchema } from "effect/sql";
 import {
   AgentChat,
+  allCopyText,
   AppEvents,
   Boards,
   ExternalAgents,
   GoalOrder,
+  GoalQuestions,
   GoalSchedules,
+  Graph,
   HumanDecisions,
+  Interpretations,
   McpServers,
+  meaningfulNodeFilter,
+  MemorySearch,
+  NodeKind,
+  Nodes,
+  overlayDiff,
   type Project,
   ProjectNotFound,
   Projects,
   ProjectScheduler,
   ProjectSkills,
   projectAtFolder,
+  questionBundles,
+  readStructuredEvidence,
+  renderWikiMarkdown,
   Sessions,
+  traceStructuredEvidence,
+  Wiki,
 } from "memory-agent";
-import { AppApi } from "memory-agent/app-api";
+import {
+  AppApi,
+  type ChallengedProvenanceNode,
+  type ProjectMemoryItem,
+  type ProjectMemoryKindFilter,
+} from "memory-agent/app-api";
 import { pickFolder } from "../folder-picker.ts";
 import { kanbanRefusal } from "../kanban-failures.ts";
 
 const projectNotFound = () => Effect.fail({ error: "project_not_found" } as const);
+const memoryNodeNotFound = () => Effect.fail({ error: "memory_node_not_found" } as const);
+
+const OverlaySessionRow = Schema.Struct({
+  goal_instance_id: Schema.String,
+  session_id: Schema.NullOr(Schema.String),
+  session_title: Schema.NullOr(Schema.String),
+});
+
+const ProvenanceChallengeRow = Schema.Struct({
+  target_id: Schema.String,
+  node_id: Schema.String,
+  kind: Schema.Literals(["corrects", "retracts"]),
+  status: Schema.Literals(["applied", "unconfirmed"]),
+  reason: Schema.String,
+});
+
+const MemoryCountsRow = Schema.Struct({
+  total_nodes: Schema.Int,
+  topic_count: Schema.Int,
+  note_count: Schema.Int,
+  challenged_count: Schema.Int,
+});
+
+const BrowseMemoryRow = Schema.Struct({
+  id: Schema.String,
+  project_id: Schema.String,
+  project_name: Schema.String,
+  session_id: Schema.NullOr(Schema.String),
+  session_title: Schema.NullOr(Schema.String),
+  kind: NodeKind,
+  text: Schema.String,
+  created_at: Schema.String,
+});
+
+const TopicLinkRow = Schema.Struct({
+  from_id: Schema.String,
+  topic_text: Schema.String,
+});
+
+const SessionTitleRow = Schema.Struct({
+  id: Schema.String,
+  title: Schema.NullOr(Schema.String),
+});
+
+const matchesKindFilter = (kind: NodeKind, filter: ProjectMemoryKindFilter): boolean =>
+  Match.value(filter).pipe(
+    Match.when("all", () => true),
+    Match.when("topic", () => kind === "topic"),
+    Match.when("note", () => kind === "note"),
+    Match.when("statement", () => kind === "user" || kind === "assistant"),
+    Match.when("plan", () => kind === "plan"),
+    Match.when("observation", () => kind === "file_observation"),
+    Match.exhaustive,
+  );
+
+const browseKindSql = (filter: ProjectMemoryKindFilter): string =>
+  Match.value(filter).pipe(
+    Match.when(
+      "all",
+      () => "n.kind IN ('topic', 'note', 'user', 'assistant', 'plan', 'file_observation')",
+    ),
+    Match.when("topic", () => "n.kind = 'topic'"),
+    Match.when("note", () => "n.kind = 'note'"),
+    Match.when("statement", () => "n.kind IN ('user', 'assistant')"),
+    Match.when("plan", () => "n.kind = 'plan'"),
+    Match.when("observation", () => "n.kind = 'file_observation'"),
+    Match.exhaustive,
+  );
+
+const toMemoryLatest = (
+  kind: "unchanged" | "changed" | "branched",
+): "unchanged" | "superseded" | "branched" => (kind === "changed" ? "superseded" : kind);
 
 /** The projects group of `AppApi` (`/api/projects/*`). */
 export const ProjectsApiHandlers = HttpApiBuilder.group(
@@ -41,6 +145,11 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
     const boards = yield* Boards;
     const decisions = yield* HumanDecisions;
     const chat = yield* AgentChat;
+    const wiki = yield* Wiki;
+    const goalQuestions = yield* GoalQuestions;
+    const memorySearch = yield* MemorySearch;
+    const sql = yield* SqlClient.SqlClient;
+    const memoryContext = yield* Effect.context<MemorySearch | Nodes | Interpretations | Graph>();
     // The folder dialog runs a process and reads the chosen path.
     const pickerServices = yield* Effect.context<
       ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem
@@ -79,6 +188,99 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
         },
         { concurrency: 1 },
       );
+
+    const overlaySessionRows = SqlSchema.findAll({
+      Request: Schema.String,
+      Result: OverlaySessionRow,
+      execute: (projectId) => sql`
+        SELECT o.goal_instance_id, g.session_id AS session_id, s.title AS session_title
+        FROM wiki_overlays o
+        LEFT JOIN workflow_goal_instances g ON g.goal_instance_id = o.goal_instance_id
+        LEFT JOIN sessions s ON s.id = g.session_id
+        WHERE o.project_id = ${projectId}`,
+    });
+
+    const challengeRowsFor = (targetIds: ReadonlyArray<string>) =>
+      targetIds.length === 0
+        ? Effect.succeed(Arr.empty<typeof ProvenanceChallengeRow.Type>())
+        : SqlSchema.findAll({
+            Request: Schema.Array(Schema.String),
+            Result: ProvenanceChallengeRow,
+            execute: (ids) => sql`
+              SELECT target_id, node_id, kind, status, reason
+              FROM interpretations
+              WHERE target_id IN ${sql.in(ids)} AND kind IN ('corrects', 'retracts')
+              ORDER BY id DESC`,
+          })(targetIds);
+
+    const topicRowsFor = (nodeIds: ReadonlyArray<string>) =>
+      nodeIds.length === 0
+        ? Effect.succeed(Arr.empty<typeof TopicLinkRow.Type>())
+        : SqlSchema.findAll({
+            Request: Schema.Array(Schema.String),
+            Result: TopicLinkRow,
+            execute: (ids) => sql`
+              SELECT e.from_id, t.text AS topic_text
+              FROM edges e
+              JOIN nodes t ON t.id = e.to_id
+              WHERE e.kind = 'about' AND e.from_id IN ${sql.in(ids)} AND t.kind = 'topic'`,
+          })(nodeIds);
+
+    const sessionTitleRowsFor = (sessionIds: ReadonlyArray<string>) =>
+      sessionIds.length === 0
+        ? Effect.succeed(Arr.empty<typeof SessionTitleRow.Type>())
+        : SqlSchema.findAll({
+            Request: Schema.Array(Schema.String),
+            Result: SessionTitleRow,
+            execute: (ids) => sql`
+              SELECT id, title FROM sessions WHERE id IN ${sql.in(ids)}`,
+          })(sessionIds);
+
+    const memoryCountsFor = SqlSchema.findOne({
+      Request: Schema.String,
+      Result: MemoryCountsRow,
+      execute: (projectId) => sql`
+        SELECT
+          count(*) AS total_nodes,
+          coalesce(sum(CASE WHEN n.kind = 'topic' THEN 1 ELSE 0 END), 0) AS topic_count,
+          coalesce(sum(CASE WHEN n.kind = 'note' THEN 1 ELSE 0 END), 0) AS note_count,
+          coalesce(sum(CASE WHEN EXISTS (
+            SELECT 1 FROM interpretations i
+            WHERE i.target_id = n.id AND i.kind IN ('corrects', 'retracts')
+          ) THEN 1 ELSE 0 END), 0) AS challenged_count
+        FROM nodes n
+        WHERE n.project_id = ${projectId} AND ${sql.literal(meaningfulNodeFilter)}`,
+    });
+
+    const summarizeChallenges = (
+      rows: ReadonlyArray<typeof ProvenanceChallengeRow.Type>,
+    ): ReadonlyArray<ChallengedProvenanceNode> => {
+      const ids = Arr.dedupe(rows.map((row) => row.target_id));
+      return ids.map((nodeId) => {
+        const mine = rows.filter((row) => row.target_id === nodeId);
+        const latest = mine[0];
+        return {
+          nodeId,
+          appliedCount: Arr.countBy(mine, (row) => row.status === "applied"),
+          unconfirmedCount: Arr.countBy(mine, (row) => row.status === "unconfirmed"),
+          latestReason: latest?.reason ?? null,
+          latestChallengingNodeId: latest?.node_id ?? null,
+        };
+      });
+    };
+
+    const wikiNodeIdsOf = (view: import("memory-agent").WikiView): ReadonlyArray<string> =>
+      Arr.dedupe(
+        [
+          ...view.domainPages.flatMap(({ value }) =>
+            value.rules.map((rule) => rule.provenance.nodeId),
+          ),
+          ...view.knowledge.map(({ value }) => value.provenance.nodeId),
+          ...view.glossary.map(({ value }) => value.provenance.nodeId),
+        ].filter((id): id is string => id !== undefined && id.length > 0),
+      );
+
+    const storageFailure = () => Effect.fail({ error: "storage_failed" } as const);
 
     return handlers.handleAll({
       list: ({ query }) =>
@@ -226,6 +428,382 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
         ),
       approvals: ({ params }) =>
         withProject(params.project, () => Effect.orDie(chat.waitingApprovals(params.project))),
+      wiki: ({ params, query }) =>
+        projects.get(params.project).pipe(
+          Effect.flatMap((project) =>
+            Effect.gen(function* () {
+              const selectedId =
+                query.goalInstanceId !== undefined && query.goalInstanceId.trim().length > 0
+                  ? query.goalInstanceId.trim()
+                  : null;
+              const base = yield* wiki.readView(project.id, null);
+              const view =
+                selectedId === null ? base : yield* wiki.readView(project.id, selectedId);
+              const selectedOverlay =
+                view.goalInstanceId === null
+                  ? Option.none()
+                  : yield* wiki.findOverlay(project.id, view.goalInstanceId);
+              const conflicts =
+                view.goalInstanceId === null
+                  ? []
+                  : yield* wiki.detectOverlayConflicts(view.goalInstanceId);
+              const [overlayList, sessionMeta, questions, assumptions, challenges] =
+                yield* Effect.all(
+                  [
+                    wiki.listOverlays(project.id),
+                    overlaySessionRows(project.id),
+                    goalQuestions.listProjectQuestions(project.id),
+                    goalQuestions.listProjectAssumptions(project.id),
+                    challengeRowsFor(wikiNodeIdsOf(view)),
+                  ],
+                  { concurrency: 1 },
+                );
+              const sessionMap = HashMap.fromIterable(
+                Iterable.map(sessionMeta, (row) => [row.goal_instance_id, row] as const),
+              );
+              const overlays = yield* Effect.forEach(
+                overlayList,
+                (overlay) =>
+                  Effect.gen(function* () {
+                    const active = overlay.status === "draft" || overlay.status === "approved";
+                    const conflictCount = active
+                      ? (yield* wiki.detectOverlayConflicts(overlay.goalInstanceId)).length
+                      : 0;
+                    const meta = Option.getOrUndefined(
+                      HashMap.get(sessionMap, overlay.goalInstanceId),
+                    );
+                    return {
+                      goalInstanceId: overlay.goalInstanceId,
+                      sessionId: meta?.session_id ?? null,
+                      sessionTitle: meta?.session_title ?? null,
+                      status: overlay.status,
+                      baseRevisionAtOpen: overlay.baseRevisionAtOpen,
+                      openedAt: overlay.openedAt,
+                      promotedRevision: overlay.promotedRevision,
+                      entryCount: overlay.entryCount,
+                      conflictCount,
+                    };
+                  }),
+                { concurrency: 4 },
+              );
+              const openQuestions = questions
+                .filter((entry) => entry.question.answer === null)
+                .map((entry) => entry.question);
+              return {
+                projectId: project.id,
+                baseRevision: view.baseRevision,
+                selectedGoalInstanceId: view.goalInstanceId,
+                overlayStatus: Option.getOrNull(
+                  Option.map(selectedOverlay, ({ status }) => status),
+                ),
+                view,
+                diff: view.goalInstanceId === null ? null : overlayDiff({ base, effective: view }),
+                conflicts,
+                overlays,
+                challengedProvenance: summarizeChallenges(challenges),
+                questions,
+                assumptions,
+                openBundles: questionBundles(openQuestions),
+                openAllCopyText: allCopyText(openQuestions),
+                markdownFiles: renderWikiMarkdown(view),
+              };
+            }),
+          ),
+          Effect.catchTag("ProjectNotFound", projectNotFound, storageFailure),
+        ),
+      memory: ({ params, query }) =>
+        projects.get(params.project).pipe(
+          Effect.flatMap((project) =>
+            Effect.gen(function* () {
+              const trimmed = (query.q ?? "").trim();
+              const kindFilter: ProjectMemoryKindFilter = query.kind ?? "all";
+              const crossProject = query.crossProject === "1";
+              const challengedOnly = query.challengedOnly === "1";
+              const limit = Num.clamp(Math.trunc(query.limit ?? 30), { minimum: 1, maximum: 80 });
+              const counts = yield* memoryCountsFor(project.id);
+              const buildEnrichment = (
+                nodeIds: ReadonlyArray<string>,
+                sessionIds: ReadonlyArray<string>,
+              ) =>
+                Effect.all(
+                  [
+                    challengeRowsFor(nodeIds),
+                    topicRowsFor(nodeIds),
+                    sessionTitleRowsFor(Arr.dedupe(sessionIds)),
+                  ],
+                  { concurrency: 1 },
+                );
+              if (trimmed.length > 0) {
+                const fetchLimit =
+                  kindFilter === "all" && !challengedOnly ? limit : Math.min(limit * 3, 80);
+                const found = yield* memorySearch.find({
+                  query: trimmed,
+                  projectId: project.id,
+                  crossProject,
+                  limit: fetchLimit,
+                  rerank: true,
+                });
+                const nodeIds = found.matches.map((match) => match.id);
+                const sessionIds = found.matches.flatMap((match) =>
+                  match.sessionId === null ? [] : [match.sessionId],
+                );
+                const [challenges, topics, titles] = yield* buildEnrichment(nodeIds, sessionIds);
+                const titleMap = HashMap.fromIterable(
+                  Iterable.map(titles, (row) => [row.id, row.title] as const),
+                );
+                const items: ReadonlyArray<ProjectMemoryItem> = Arr.filterMap(
+                  found.matches,
+                  (match) => {
+                    if (!matchesKindFilter(match.kind, kindFilter)) return Result.failVoid;
+                    const nodeChallenges = challenges.filter((row) => row.target_id === match.id);
+                    const unconfirmed = Arr.dedupe(
+                      nodeChallenges
+                        .filter((row) => row.status === "unconfirmed")
+                        .map((row) => row.node_id),
+                    );
+                    const superseded = Arr.dedupe([
+                      ...match.supersededBy.map((entry) => entry.id),
+                      ...nodeChallenges
+                        .filter((row) => row.status === "applied")
+                        .map((row) => row.node_id),
+                    ]);
+                    if (challengedOnly && superseded.length === 0 && unconfirmed.length === 0) {
+                      return Result.failVoid;
+                    }
+                    const nodeTopics = Arr.dedupe(
+                      topics
+                        .filter((row) => row.from_id === match.id)
+                        .map((row) => row.topic_text.slice(0, 120)),
+                    );
+                    const sessionTitle =
+                      match.sessionId === null
+                        ? null
+                        : HashMap.get(titleMap, match.sessionId).pipe(
+                            Option.flatMap(Option.fromNullOr),
+                            Option.getOrNull,
+                          );
+                    return Result.succeed<ProjectMemoryItem>({
+                      nodeId: match.id,
+                      projectId: match.projectId,
+                      projectName: match.projectName,
+                      fromOtherProject: match.fromOtherProject,
+                      sessionId: match.sessionId,
+                      sessionTitle,
+                      kind: match.kind,
+                      isNote: match.kind === "note",
+                      createdAt: match.createdAt,
+                      snippet: match.snippet,
+                      matchedSpan:
+                        match.matchedSpan === undefined
+                          ? null
+                          : {
+                              offset: match.matchedSpan.start,
+                              length: Math.max(0, match.matchedSpan.end - match.matchedSpan.start),
+                            },
+                      score: match.utility,
+                      latest: toMemoryLatest(match.latest.kind),
+                      supersededBy: superseded,
+                      unconfirmedChallenges: unconfirmed,
+                      topics: nodeTopics,
+                    });
+                  },
+                ).slice(0, limit);
+                return {
+                  projectId: project.id,
+                  query: trimmed,
+                  mode: "search" as const,
+                  counts: {
+                    totalNodes: counts.total_nodes,
+                    topicCount: counts.topic_count,
+                    noteCount: counts.note_count,
+                    challengedCount: counts.challenged_count,
+                  },
+                  items,
+                };
+              }
+              const challengedClause = challengedOnly
+                ? "AND EXISTS (SELECT 1 FROM interpretations i WHERE i.target_id = n.id AND i.kind IN ('corrects', 'retracts'))"
+                : "";
+              const rows = yield* SqlSchema.findAll({
+                Request: Schema.Struct({ projectId: Schema.String, limit: Schema.Int }),
+                Result: BrowseMemoryRow,
+                execute: (request) => sql`
+                  SELECT n.id, n.project_id, p.name AS project_name, n.session_id,
+                    s.title AS session_title, n.kind, n.text, n.created_at
+                  FROM nodes n
+                  JOIN projects p ON p.id = n.project_id
+                  LEFT JOIN sessions s ON s.id = n.session_id
+                  WHERE n.project_id = ${request.projectId}
+                    AND ${sql.literal(meaningfulNodeFilter)}
+                    AND ${sql.literal(browseKindSql(kindFilter))}
+                    ${sql.literal(challengedClause)}
+                  ORDER BY n.seq DESC
+                  LIMIT ${request.limit}`,
+              })({ projectId: project.id, limit });
+              const nodeIds = rows.map((row) => row.id);
+              const [challenges, topics] = yield* Effect.all(
+                [challengeRowsFor(nodeIds), topicRowsFor(nodeIds)],
+                { concurrency: 1 },
+              );
+              const items: ReadonlyArray<ProjectMemoryItem> = rows.map((row) => {
+                const nodeChallenges = challenges.filter((entry) => entry.target_id === row.id);
+                const superseded = Arr.dedupe(
+                  nodeChallenges
+                    .filter((entry) => entry.status === "applied")
+                    .map((entry) => entry.node_id),
+                );
+                const unconfirmed = Arr.dedupe(
+                  nodeChallenges
+                    .filter((entry) => entry.status === "unconfirmed")
+                    .map((entry) => entry.node_id),
+                );
+                const nodeTopics = Arr.dedupe(
+                  topics
+                    .filter((entry) => entry.from_id === row.id)
+                    .map((entry) => entry.topic_text.slice(0, 120)),
+                );
+                return {
+                  nodeId: row.id,
+                  projectId: row.project_id,
+                  projectName: row.project_name,
+                  fromOtherProject: row.project_id !== project.id,
+                  sessionId: row.session_id,
+                  sessionTitle: row.session_title,
+                  kind: row.kind,
+                  isNote: row.kind === "note",
+                  createdAt: row.created_at,
+                  snippet: row.text.slice(0, 300),
+                  matchedSpan: null,
+                  score: null,
+                  latest: superseded.length > 0 ? "superseded" : "unchanged",
+                  supersededBy: superseded,
+                  unconfirmedChallenges: unconfirmed,
+                  topics: nodeTopics,
+                };
+              });
+              return {
+                projectId: project.id,
+                query: "",
+                mode: "browse" as const,
+                counts: {
+                  totalNodes: counts.total_nodes,
+                  topicCount: counts.topic_count,
+                  noteCount: counts.note_count,
+                  challengedCount: counts.challenged_count,
+                },
+                items,
+              };
+            }),
+          ),
+          Effect.catchTag("ProjectNotFound", projectNotFound, storageFailure),
+        ),
+      memoryNode: ({ params, query }) =>
+        projects.get(params.project).pipe(
+          Effect.flatMap((project) =>
+            Effect.gen(function* () {
+              const offset = Math.max(0, Math.trunc(query.offset ?? 0));
+              const crossProject = query.crossProject === "1";
+              const [evidence, trace] = yield* Effect.all(
+                [
+                  readStructuredEvidence(params.node, offset, project.id, crossProject),
+                  traceStructuredEvidence(params.node, project.id, crossProject),
+                ],
+                { concurrency: 1 },
+              );
+              if (evidence === null) return yield* memoryNodeNotFound();
+              const mapExcerpt = (
+                source: (typeof evidence.evidenceContext.provenance)[number],
+              ) => ({
+                id: source.id,
+                kind: source.kind,
+                projectId: source.projectId,
+                sessionId: source.sessionId,
+                recordedAt: source.recordedAt,
+                text: source.text,
+                nextOffset: source.nextOffset,
+                length: source.length,
+              });
+              return {
+                nodeId: evidence.id,
+                kind: evidence.kind,
+                createdAt: evidence.createdAt,
+                projectId: evidence.projectId,
+                sessionId: evidence.sessionId,
+                text: evidence.text,
+                offset: evidence.offset,
+                endOffset: evidence.evidenceContext.sourceSpan.end,
+                totalChars: evidence.length,
+                hasMore: evidence.nextOffset !== null,
+                nextOffset: evidence.nextOffset,
+                assessment: evidence.evidenceContext.assessment.kind,
+                hasUnconfirmedChanges: evidence.evidenceContext.hasUnconfirmedChanges,
+                provenanceScopeLimited: evidence.evidenceContext.provenanceScopeLimited,
+                provenance: evidence.evidenceContext.provenance.map(mapExcerpt),
+                changes: evidence.evidenceContext.changes.map((change) => ({
+                  source: mapExcerpt(change.source),
+                  targetId: change.targetId,
+                  relation: change.relation,
+                  status: change.status,
+                })),
+                trace:
+                  trace === null
+                    ? { chain: [], challengedBy: [], unconfirmed: [] }
+                    : {
+                        chain: trace.chain.map(({ id, kind, projectId, createdAt, snippet }) => ({
+                          id,
+                          kind,
+                          projectId,
+                          createdAt,
+                          snippet,
+                        })),
+                        challengedBy: trace.challengedBy.map(
+                          ({
+                            id,
+                            kind,
+                            projectId,
+                            createdAt,
+                            snippet,
+                            relation,
+                            target,
+                            reason,
+                          }) => ({
+                            id,
+                            kind,
+                            projectId,
+                            createdAt,
+                            snippet,
+                            relation,
+                            target,
+                            reason,
+                          }),
+                        ),
+                        unconfirmed: trace.unconfirmed.map(
+                          ({
+                            id,
+                            kind,
+                            projectId,
+                            createdAt,
+                            snippet,
+                            possibleRelation,
+                            target,
+                            reason,
+                          }) => ({
+                            id,
+                            kind,
+                            projectId,
+                            createdAt,
+                            snippet,
+                            possibleRelation,
+                            target,
+                            reason,
+                          }),
+                        ),
+                      },
+              };
+            }).pipe(Effect.provide(memoryContext)),
+          ),
+          Effect.catchTag("ProjectNotFound", projectNotFound, storageFailure),
+        ),
     });
   }),
 );

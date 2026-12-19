@@ -530,6 +530,9 @@ export {
   type Visit,
 } from "./memory/graph.ts";
 export { MemorySearch, type FindInput, type FindResult, type Match } from "./memory/search.ts";
+export { readStructuredEvidence, traceStructuredEvidence } from "./memory/evidence.ts";
+export { Interpretations } from "./memory/interpretations.ts";
+export { meaningfulNodeFilter } from "./memory/quality.ts";
 export { Interpreter } from "./memory/interpret.ts";
 export {
   Embedder,
@@ -782,5 +785,7 @@ export {
   preReleaseBriefing,
   overlayDiff,
 } from "./questions/briefing.ts";
-export { Wiki } from "./wiki/wiki.ts";
+export { Wiki, domainLayerImpurity, knowledgeLayerImpurity } from "./wiki/wiki.ts";
+export { KnowledgeArticle, WikiEntryKind, WikiView } from "./wiki/contracts.ts";
+export { renderWikiMarkdown } from "./wiki/markdown.ts";
 export { QuestionAnswerRefused } from "./questions/contracts.ts";

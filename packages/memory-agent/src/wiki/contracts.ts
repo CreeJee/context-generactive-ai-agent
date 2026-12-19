@@ -75,6 +75,17 @@ export const GlossaryEntry = Schema.Struct({
 });
 export type GlossaryEntry = typeof GlossaryEntry.Type;
 
+/** Reusable, non-normative domain background knowledge (split-wiki `Knowledge/` boundary). */
+export const KnowledgeArticle = Schema.Struct({
+  slug: Schema.String,
+  title: Schema.String,
+  summary: Schema.String,
+  body: Schema.String,
+  provenance: Provenance,
+  relatedDomainSlugs: Schema.Array(Schema.String),
+});
+export type KnowledgeArticle = typeof KnowledgeArticle.Type;
+
 /** draft and approved are active; promoted and discarded are closed. */
 export const OverlayStatus = Schema.Literals(["draft", "approved", "promoted", "discarded"]);
 export type OverlayStatus = typeof OverlayStatus.Type;
@@ -94,6 +105,7 @@ export const WikiEntryKind = Schema.Literals([
   "domain_rule",
   "adr",
   "glossary_term",
+  "knowledge_article",
 ]);
 export type WikiEntryKind = typeof WikiEntryKind.Type;
 
@@ -105,6 +117,7 @@ export const WikiView = Schema.Struct({
   baseRevision: Schema.Int,
   goalInstanceId: Schema.NullOr(Schema.String),
   domainPages: Schema.Array(Viewed(DomainPage)),
+  knowledge: Schema.Array(Viewed(KnowledgeArticle)),
   adrs: Schema.Array(Viewed(Adr)),
   glossary: Schema.Array(Viewed(GlossaryEntry)),
 });
@@ -160,14 +173,15 @@ export class OverlayEmpty extends Schema.TaggedError<
   goalInstanceId: Schema.String,
 }) {}
 
-/** A domain page or rule of the Overlay names a repository path or code file extension. */
+/** A domain or knowledge entry of the Overlay violates its layer boundary. */
 export class DomainLayerImpure extends Schema.TaggedError<
   DomainLayerImpure,
   { readonly brand: unique symbol }
 >()("DomainLayerImpure", {
   goalInstanceId: Schema.String,
-  kind: Schema.Literals(["domain_page", "domain_rule"]),
+  kind: Schema.Literals(["domain_page", "domain_rule", "knowledge_article"]),
   key: Schema.String,
   field: Schema.String,
   matched: Schema.String,
+  reason: Schema.optional(Schema.Literals(["implementation_detail", "normative_statement"])),
 }) {}

@@ -250,11 +250,12 @@ const WikiConversation = Schema.optionalKey(
 const ListWikiInput = Schema.Struct({ folder: Folder, conversation: WikiConversation });
 const ReadWikiPageInput = Schema.Struct({
   folder: Folder,
-  kind: Schema.Literals(["domain", "adr"]).annotate({
-    description: "domain for a domain page (with its rules), adr for an ADR.",
+  kind: Schema.Literals(["domain", "adr", "knowledge"]).annotate({
+    description:
+      "domain for a domain page (with its rules), adr for an ADR, knowledge for a non-normative Knowledge article.",
   }),
   slug: Schema.String.check(Schema.isMinLength(1)).annotate({
-    description: "The domain page's slug, or the ADR's adrId.",
+    description: "The domain page's or knowledge article's slug, or the ADR's adrId.",
   }),
   conversation: WikiConversation,
 });
@@ -267,7 +268,16 @@ const ReadGlossaryInput = Schema.Struct({
   ),
   conversation: WikiConversation,
 });
-const QuestionsInput = Schema.Struct({ conversation: Conversation });
+const ConversationOnlyInput = Schema.Struct({ conversation: Conversation });
+const QuestionsInput = Schema.Struct({
+  conversation: Schema.optionalKey(Conversation),
+  folder: Schema.optionalKey(Folder),
+  recipientRole: Schema.optionalKey(
+    Schema.String.annotate({
+      description: "Optional filter to keep only questions addressed to this role (e.g. PM, PO).",
+    }),
+  ),
+});
 const AnswerQuestionInput = Schema.Struct({
   conversation: Conversation,
   question: Schema.String.check(Schema.isMinLength(1)).annotate({
@@ -540,6 +550,9 @@ const readWikiPageSchema = Schema.toStandardJSONSchemaV1(
 );
 const readGlossarySchema = Schema.toStandardJSONSchemaV1(
   Schema.toStandardSchemaV1(ReadGlossaryInput),
+);
+const conversationOnlySchema = Schema.toStandardJSONSchemaV1(
+  Schema.toStandardSchemaV1(ConversationOnlyInput),
 );
 const questionsSchema = Schema.toStandardJSONSchemaV1(Schema.toStandardSchemaV1(QuestionsInput));
 const answerQuestionSchema = Schema.toStandardJSONSchemaV1(
@@ -1230,7 +1243,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     read: (
       view: WikiView,
       projectId: string,
-    ) => Effect.Effect<CallToolResult, SqlError.SqlError | Schema.SchemaError>,
+    ) => Effect.Effect<CallToolResult, SqlError.SqlError | Schema.SchemaError, SqlClient.SqlClient>,
   ) =>
     Effect.gen(function* () {
       const project = yield* projectAt(yield* api.projects, folder);
@@ -1276,6 +1289,12 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
             rules: value.rules.length,
             fromOverlay,
           })),
+          knowledge: view.knowledge.map(({ value, fromOverlay }) => ({
+            slug: value.slug,
+            title: value.title,
+            summary: value.summary,
+            fromOverlay,
+          })),
           adrs: view.adrs.map(({ value, fromOverlay }) => ({
             adrId: value.adrId,
             title: value.title,
@@ -1283,10 +1302,34 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
             fromOverlay,
           })),
           glossary: view.glossary.length,
+          challengedProvenance: yield* challengedProvenanceOf(view),
         });
       }),
     );
   });
+
+  const challengedProvenanceOf = (view: WikiView) =>
+    Effect.gen(function* () {
+      const nodeIds = Arr.dedupe(
+        [
+          ...view.domainPages.flatMap(({ value }) =>
+            value.rules.map((rule) => rule.provenance.nodeId),
+          ),
+          ...view.knowledge.map(({ value }) => value.provenance.nodeId),
+          ...view.glossary.map(({ value }) => value.provenance.nodeId),
+        ].filter((id): id is string => id !== undefined && id.length > 0),
+      );
+      if (nodeIds.length === 0) return [];
+      const sql = yield* SqlClient.SqlClient;
+      const rows = yield* SqlSchema.findAll({
+        Request: Schema.Array(Schema.String),
+        Result: Schema.Struct({ target_id: Schema.String }),
+        execute: (ids) => sql`
+          SELECT DISTINCT target_id FROM interpretations
+          WHERE target_id IN ${sql.in(ids)} AND kind IN ('corrects', 'retracts')`,
+      })(nodeIds);
+      return rows.map((row) => row.target_id);
+    });
 
   const readWikiPage = Effect.fn("EngineMcp.readWikiPage")(function* ({
     folder,
@@ -1309,6 +1352,12 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
           shown(
             Arr.findFirst(view.domainPages, ({ value }) => value.slug === slug),
             (page) => page,
+          ),
+        ),
+        Match.when("knowledge", () =>
+          shown(
+            Arr.findFirst(view.knowledge, ({ value }) => value.slug === slug),
+            (article) => article,
           ),
         ),
         Match.when("adr", () =>
@@ -1441,23 +1490,60 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
 
   const readQuestionBundle = Effect.fn("EngineMcp.readQuestionBundle")(function* ({
     conversation,
+    folder,
+    recipientRole,
   }: typeof QuestionsInput.Type) {
-    return yield* goalOfConversation(conversation, ({ projectId, goalInstanceId }) =>
-      Effect.gen(function* () {
-        const store = yield* GoalQuestions;
-        const questions = yield* store.listQuestions(projectId, goalInstanceId);
-        return yield* answered({
-          conversation,
-          goalInstanceId,
-          questions: questions.map(questionView),
-          reconciling: questions
-            .filter((question) => question.answer?.resolution === "reconciling")
-            .map(({ questionId }) => questionId),
-          bundles: questionBundles(questions),
-          allCopyText: allCopyText(questions),
-        });
-      }),
+    const matchesRole = (question: StakeholderQuestion) =>
+      recipientRole === undefined ||
+      question.recipientRole.toLowerCase() === recipientRole.trim().toLowerCase();
+    if (conversation !== undefined) {
+      return yield* goalOfConversation(conversation, ({ projectId, goalInstanceId }) =>
+        Effect.gen(function* () {
+          const store = yield* GoalQuestions;
+          const questions = (yield* store.listQuestions(projectId, goalInstanceId)).filter(
+            matchesRole,
+          );
+          return yield* answered({
+            conversation,
+            goalInstanceId,
+            questions: questions.map(questionView),
+            reconciling: questions
+              .filter((question) => question.answer?.resolution === "reconciling")
+              .map(({ questionId }) => questionId),
+            bundles: questionBundles(questions),
+            allCopyText: allCopyText(questions),
+          });
+        }),
+      );
+    }
+    if (folder === undefined) {
+      return yield* refused({ error: "invalid_input", reason: "conversation or folder needed" });
+    }
+    const project = yield* projectAt(yield* api.projects, folder);
+    if (Option.isNone(project)) return yield* refused({ error: "project_not_found", folder });
+    const store = yield* GoalQuestions;
+    const rows = (yield* Effect.orDie(store.listProjectQuestions(project.value.id))).filter(
+      ({ question }) => matchesRole(question),
     );
+    const questions = rows.map(({ question }) => question);
+    return yield* answered({
+      projectId: project.value.id,
+      questions: rows.map((entry) => ({
+        ...questionView(entry.question),
+        goalInstanceId: entry.goalInstanceId,
+        conversation: entry.sessionId,
+        sessionTitle: entry.sessionTitle,
+        goalStatus: entry.goalStatus,
+      })),
+      reconciling: rows
+        .filter(({ question }) => question.answer?.resolution === "reconciling")
+        .map(({ goalInstanceId, question }) => ({
+          goalInstanceId,
+          questionId: question.questionId,
+        })),
+      bundles: questionBundles(questions),
+      allCopyText: allCopyText(questions),
+    });
   });
 
   const answerStakeholderQuestion = Effect.fn("EngineMcp.answerStakeholderQuestion")(function* ({
@@ -1510,7 +1596,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
 
   const readPreReleaseBriefing = Effect.fn("EngineMcp.readPreReleaseBriefing")(function* ({
     conversation,
-  }: typeof QuestionsInput.Type) {
+  }: typeof ConversationOnlyInput.Type) {
     return yield* goalOfConversation(conversation, ({ projectId, goalInstanceId }) =>
       Effect.flatMap(preReleaseBriefing(projectId, goalInstanceId), (briefing) => {
         const adrs = briefing.wikiDiff.adrs;
@@ -2577,7 +2663,7 @@ Answer only what the user decided. Answers the decision, the card before and aft
       "list_wiki",
       {
         description:
-          "List the wiki of the engine project a folder belongs to: its base revision, the domain pages (slug, title, how many rules), the ADRs (adrId, title, status) and how many glossary entries it has. Read-only; only that project's wiki. With `conversation`, the view of that conversation's Goal: Base with the Goal's Overlay, `fromOverlay` marking what the Overlay changed; without it, or for a conversation of another project or without a Goal, Base alone. Answers `{ error: project_not_found }` when the folder is in no project. Read one page with read_wiki_page.",
+          "List the wiki of the engine project a folder belongs to: its base revision, the domain pages (slug, title, how many rules), non-normative knowledge articles (slug, title, summary), the ADRs (adrId, title, status), how many glossary entries it has, and any memory nodeIds cited by provenance that have recorded corrections/retractions (`challengedProvenance`). Read-only; only that project's wiki. With `conversation`, the view of that conversation's Goal: Base with the Goal's Overlay, `fromOverlay` marking what the Overlay changed; without it, or for a conversation of another project or without a Goal, Base alone. Answers `{ error: project_not_found }` when the folder is in no project. Read one page with read_wiki_page.",
         inputSchema: listWikiSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
       },
@@ -2587,7 +2673,7 @@ Answer only what the user decided. Answers the decision, the card before and aft
       "read_wiki_page",
       {
         description:
-          "Read one wiki page of the folder's project: `kind` domain with the page's `slug` (its body and rules), or `kind` adr with the ADR's adrId as `slug`. Read-only. `conversation` shows its Goal's Overlay on top of Base as list_wiki does; `fromOverlay` marks a page the Overlay changed. Answers `{ error }`: project_not_found, not_found.",
+          "Read one wiki page of the folder's project: `kind` domain with the page's `slug` (its body and rules), `kind` knowledge with the article's `slug` (non-normative background knowledge), or `kind` adr with the ADR's adrId as `slug`. Read-only. `conversation` shows its Goal's Overlay on top of Base as list_wiki does; `fromOverlay` marks a page the Overlay changed. Answers `{ error }`: project_not_found, not_found.",
         inputSchema: readWikiPageSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
       },
@@ -2607,7 +2693,7 @@ Answer only what the user decided. Answers the decision, the card before and aft
       "read_question_bundle",
       {
         description:
-          "Read a conversation's Goal stakeholder questions: each with `number` (from 1), questionId, recipientRole, origin, question, context, choices (id, label, experience, buildCost), defaultChoiceId and defaultRationale, `answer` (null until answered; choiceId, note, resolution, suggestedGoal), `effectiveChoiceId` (what the work follows now) and `resolution`. `reconciling` lists the questions whose answer waits for the planner to reconcile the cards. `bundles` gives one copy-paste text per recipient role (`copyText`) and `allCopyText` all of them. Read-only. Answers `{ error }`: conversation_not_found, project_not_found, goal_missing.",
+          "Read stakeholder questions for a conversation's Goal (`conversation`) or across every Goal of a project (`folder`), optionally filtered by `recipientRole` (e.g. PM, PO). Each question has `number` (from 1), questionId, recipientRole, origin, question, context, choices (id, label, experience, buildCost), defaultChoiceId and defaultRationale, `answer` (null until answered; choiceId, note, resolution, suggestedGoal), `effectiveChoiceId` (what the work follows now) and `resolution`. `reconciling` lists the questions whose answer waits for the planner to reconcile the cards. `bundles` gives one copy-paste text per recipient role (`copyText`) and `allCopyText` all of them. Read-only. Answers `{ error }`: invalid_input, conversation_not_found, project_not_found, goal_missing.",
         inputSchema: questionsSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
       },
@@ -2628,7 +2714,7 @@ Answer only what the user decided. Answers the decision, the card before and aft
       {
         description:
           "Read a conversation's Goal pre-release briefing, what a person reviews before the Goal merges: `overlayStatus`, `wikiDiff` (the Overlay against Base: domain pages, rules, ADRs and glossary added, modified and removed, with a Korean `summaryMarkdown`), `questions` (implementedDefaults: unanswered ones built with their default; answered; reconcilingCount), `assumptions` (agent assumptions) and `canRelease` (the spec is not a draft and no answer waits to be reconciled). Never a code diff. Read-only. Answers `{ error }`: conversation_not_found, project_not_found, goal_missing.",
-        inputSchema: questionsSchema,
+        inputSchema: conversationOnlySchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
       },
       (input) => run(readPreReleaseBriefing(input)),

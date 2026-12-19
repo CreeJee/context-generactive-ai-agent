@@ -24,6 +24,9 @@ export const wikiContextText = (view: WikiView): string => {
         `${page.title} ${rule.ruleId}: ${rule.body}${rule.specAnchor === undefined ? "" : ` (spec: ${rule.specAnchor.specKind} ${rule.specAnchor.specRef})`}`,
     ),
   );
+  const knowledge = view.knowledge.map(
+    ({ value: article }) => `${article.slug} ${article.title}: ${article.summary}`,
+  );
   // Superseded decisions are history, not rules a card follows.
   const adrs = view.adrs
     .filter(({ value }) => AdrStatus.guards.accepted(value.status))
@@ -41,6 +44,7 @@ export const wikiContextText = (view: WikiView): string => {
   );
   const parts = [
     ...listed("Domain rules", rules),
+    ...listed("Background knowledge (non-normative)", knowledge),
     ...listed("Architecture decisions", adrs),
     ...listed("Glossary (domain term <-> code term)", terms),
   ];

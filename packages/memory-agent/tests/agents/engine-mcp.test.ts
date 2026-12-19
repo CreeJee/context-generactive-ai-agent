@@ -1,5 +1,6 @@
 import { type Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { Effect, FileSystem, Match, Option, Ref, Schema } from "effect";
+import { SqlClient } from "effect/sql";
 import { expect } from "vite-plus/test";
 import {
   type AppApi,
@@ -947,6 +948,49 @@ testAgent()("engine MCP endpoint", (it) => {
       expect(base.value).toMatchObject({ overlayStatus: null, conflicts: [] });
     }),
   );
+  it.effect(
+    "list_wiki and read_wiki_page expose non-normative knowledge and challenged provenance",
+    () =>
+      Effect.gen(function* () {
+        const { project, sessionId } = yield* freshProject();
+        yield* current(
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            yield* sql`INSERT INTO nodes (id, project_id, session_id, kind, text, created_at)
+              VALUES ('src-n1', ${project.id}, ${sessionId}, 'user', '옛 기준', '2026-01-01T00:00:00Z'),
+                     ('fix-n2', ${project.id}, ${sessionId}, 'user', '새 기준', '2026-01-02T00:00:00Z')`;
+            yield* sql`INSERT INTO interpretations (node_id, kind, target_id, status, reason, model, created_at)
+              VALUES ('fix-n2', 'corrects', 'src-n1', 'applied', '정책 변경', 'test', '2026-01-02T00:00:00Z')`;
+            const wiki = yield* Wiki;
+            yield* wiki.putKnowledgeArticle(project.id, "goal-k1", {
+              slug: "card-settlement",
+              title: "카드 정산 배경",
+              summary: "정산 주기 개요",
+              body: "카드사 정산은 영업일 단위로 이뤄진다.",
+              provenance: { source: "memory", quote: "옛 기준", nodeId: "src-n1" },
+              relatedDomainSlugs: [],
+            });
+            yield* wiki.promoteOverlay("goal-k1");
+          }),
+        );
+        const { handle, token } = yield* endpoint;
+        const client = yield* connected(handle, token);
+        const listed = yield* called(client, "list_wiki", { folder: project.root });
+        expect(listed.value).toMatchObject({
+          knowledge: [{ slug: "card-settlement", title: "카드 정산 배경" }],
+          challengedProvenance: ["src-n1"],
+        });
+        const article = yield* called(client, "read_wiki_page", {
+          folder: project.root,
+          kind: "knowledge",
+          slug: "card-settlement",
+        });
+        expect(article.value).toMatchObject({
+          kind: "knowledge",
+          page: { slug: "card-settlement", title: "카드 정산 배경" },
+        });
+      }),
+  );
   it.effect("question, briefing and Overlay tools act on a conversation's Goal", () =>
     Effect.gen(function* () {
       const { project, sessionId } = yield* freshProject();
@@ -989,6 +1033,19 @@ testAgent()("engine MCP endpoint", (it) => {
         bundles: [{ recipientRole: "운영 담당자", questionIds: ["q-notify"] }],
       });
       expect(yield* encodeJson(bundle.value)).toContain("[운영 담당자님께 드리는 질문]");
+      const projectBundle = yield* called(client, "read_question_bundle", {
+        folder: project.root,
+        recipientRole: "운영 담당자",
+      });
+      expect(projectBundle.value).toMatchObject({
+        projectId: project.id,
+        questions: [{ questionId: "q-notify", goalInstanceId, conversation: sessionId }],
+      });
+      const filteredEmpty = yield* called(client, "read_question_bundle", {
+        folder: project.root,
+        recipientRole: "없는 역할",
+      });
+      expect(filteredEmpty.value).toMatchObject({ questions: [] });
       expect(
         (yield* called(client, "read_question_bundle", { conversation: "nowhere" })).value,
       ).toEqual({ error: "conversation_not_found", conversation: "nowhere" });

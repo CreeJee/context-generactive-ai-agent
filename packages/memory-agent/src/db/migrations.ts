@@ -1437,6 +1437,38 @@ export const cardCommitShaMigration = `ALTER TABLE kanban_cards ADD COLUMN commi
 export const sessionStageOnlyMigration = `ALTER TABLE session_workflows
   ADD COLUMN stage_only INTEGER NOT NULL DEFAULT 0;`;
 
+/**
+ * Non-normative Knowledge articles (`split-wiki` Knowledge/ boundary) as a first-class wiki layer.
+ * Purely additive table plus rebuilding `wiki_overlay_entries` (no inbound FKs) to widen its kind
+ * CHECK constraint with `'knowledge_article'`.
+ */
+export const wikiKnowledgeMigration = `
+  CREATE TABLE wiki_knowledge (
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    slug TEXT NOT NULL,
+    article TEXT NOT NULL,
+    changed_revision INTEGER NOT NULL,
+    PRIMARY KEY (project_id, slug)
+  );
+  CREATE TABLE wiki_overlay_entries_next (
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    goal_instance_id TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('domain_page', 'domain_rule', 'adr', 'glossary_term', 'knowledge_article')),
+    entry_key TEXT NOT NULL,
+    entry TEXT,
+    saved_at TEXT NOT NULL,
+    PRIMARY KEY (project_id, goal_instance_id, kind, entry_key)
+  );
+  INSERT INTO wiki_overlay_entries_next
+    (project_id, goal_instance_id, kind, entry_key, entry, saved_at)
+    SELECT project_id, goal_instance_id, kind, entry_key, entry, saved_at
+    FROM wiki_overlay_entries;
+  DROP INDEX wiki_overlay_entries_key;
+  DROP TABLE wiki_overlay_entries;
+  ALTER TABLE wiki_overlay_entries_next RENAME TO wiki_overlay_entries;
+  CREATE INDEX wiki_overlay_entries_key ON wiki_overlay_entries (project_id, kind, entry_key);
+`;
+
 export const goalQuestionsMigration = `
   -- A Goal's stakeholder questions and agent assumptions (decisions.md, LLM-Wiki factory step 5).
   -- New tables only, so rolling back is dropping them; no rows exist before it, so no backfill.
@@ -3818,6 +3850,7 @@ export const migrations: readonly string[] = [
   goalQuestionsMigration,
   cardCommitShaMigration,
   sessionStageOnlyMigration,
+  wikiKnowledgeMigration,
 ];
 
 /** One of the two startup migrations that may rebuild a referenced table with FK checks suspended;

@@ -4,6 +4,7 @@ import {
   type DomainPage,
   type DomainRule,
   type GlossaryEntry,
+  type KnowledgeArticle,
   type Provenance,
   type WikiView,
 } from "./contracts.ts";
@@ -110,11 +111,31 @@ const glossaryLines = (entry: GlossaryEntry, fromOverlay: boolean): ReadonlyArra
   "",
 ];
 
+const knowledgeText = (article: KnowledgeArticle, fromOverlay: boolean): string =>
+  [
+    `# ${article.title}`,
+    "",
+    ...overlayMark(fromOverlay),
+    article.summary,
+    "",
+    ...(article.body.length === 0 ? [] : [article.body, ""]),
+    ...listSection(
+      "Related domains",
+      sorted(article.relatedDomainSlugs, (slug) => slug),
+    ),
+    provenanceLine(article.provenance),
+    "",
+  ].join("\n");
+
 /** Renders a wiki view as markdown files keyed by path, with paths in sorted order. */
 export const renderWikiMarkdown = (view: WikiView): Readonly<Record<string, string>> => {
   const pages = view.domainPages.map(
     ({ value, fromOverlay }) =>
       [`domain/${value.slug}.md`, domainPageText(value, fromOverlay)] as const,
+  );
+  const knowledge = view.knowledge.map(
+    ({ value, fromOverlay }) =>
+      [`knowledge/${value.slug}.md`, knowledgeText(value, fromOverlay)] as const,
   );
   const adrs = view.adrs.map(
     ({ value, fromOverlay }) => [`adr/${value.adrId}.md`, adrText(value, fromOverlay)] as const,
@@ -131,5 +152,7 @@ export const renderWikiMarkdown = (view: WikiView): Readonly<Record<string, stri
       ].join("\n"),
     ] as const,
   ];
-  return Object.fromEntries(sorted([...pages, ...adrs, ...glossary], ([path]) => path));
+  return Object.fromEntries(
+    sorted([...pages, ...knowledge, ...adrs, ...glossary], ([path]) => path),
+  );
 };

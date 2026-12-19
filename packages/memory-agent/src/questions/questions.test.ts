@@ -97,4 +97,57 @@ describe("GoalQuestions", () => {
       }),
     ),
   );
+
+  it.effect("lists questions and assumptions across project Goals with session titles", () =>
+    withQuestions(
+      Effect.gen(function* () {
+        const store = yield* seed;
+        yield* sqlExec(
+          "INSERT INTO sessions (id, project_id, title, created_at) VALUES ('s1', 'project', '결제 개편', 'now')",
+        );
+        yield* sqlExec(
+          "INSERT INTO workflow_goal_identities (session_id, goal_instance_id, created_at) VALUES ('s1', 'goal-1', 'now')",
+        );
+        yield* store.putQuestion(
+          "project",
+          "goal-1",
+          question("q1", { recipientRole: "PM", affectedRuleIds: ["refund/r1"] }),
+        );
+        yield* store.putQuestion("project", "goal-2", question("q2", { recipientRole: "PO" }));
+        yield* store.recordAssumption("project", "goal-1", {
+          assumptionId: "a1",
+          summary: "기본 통화는 원화",
+          rationale: "국내 결제 기준",
+          cardId: "c1",
+          recordedBy: "planner",
+        });
+
+        const projectQuestions = yield* store.listProjectQuestions("project");
+        expect(projectQuestions).toHaveLength(2);
+        const first = projectQuestions.find((entry) => entry.question.questionId === "q1");
+        expect(first).toMatchObject({
+          goalInstanceId: "goal-1",
+          sessionId: "s1",
+          sessionTitle: "결제 개편",
+          question: { recipientRole: "PM", affectedRuleIds: ["refund/r1"] },
+        });
+        const second = projectQuestions.find((entry) => entry.question.questionId === "q2");
+        expect(second).toMatchObject({
+          goalInstanceId: "goal-2",
+          sessionId: null,
+          sessionTitle: null,
+        });
+
+        const projectAssumptions = yield* store.listProjectAssumptions("project");
+        expect(projectAssumptions).toMatchObject([
+          {
+            goalInstanceId: "goal-1",
+            sessionId: "s1",
+            sessionTitle: "결제 개편",
+            assumption: { assumptionId: "a1", summary: "기본 통화는 원화" },
+          },
+        ]);
+      }),
+    ),
+  );
 });

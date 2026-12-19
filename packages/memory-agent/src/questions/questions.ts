@@ -61,6 +61,30 @@ const AssumptionRow = Schema.Struct({
   created_at: Schema.String,
 });
 
+const ProjectQuestionRow = Schema.Struct({
+  goal_instance_id: Schema.String,
+  session_id: Schema.NullOr(Schema.String),
+  session_title: Schema.NullOr(Schema.String),
+  goal_status: Schema.NullOr(Schema.String),
+  saved_at: Schema.String,
+  question_id: Schema.String,
+  position: Schema.Int,
+  question_json: Schema.fromJsonString(StakeholderQuestionInput),
+  answer_json: Schema.NullOr(Schema.fromJsonString(QuestionAnswer)),
+});
+
+const ProjectAssumptionRow = Schema.Struct({
+  goal_instance_id: Schema.String,
+  session_id: Schema.NullOr(Schema.String),
+  session_title: Schema.NullOr(Schema.String),
+  assumption_id: Schema.String,
+  summary: Schema.String,
+  rationale: Schema.String,
+  card_id: Schema.NullOr(Schema.String),
+  recorded_by: AssumptionRecorder,
+  created_at: Schema.String,
+});
+
 const encodeQuestion = Schema.encodeEffect(Schema.fromJsonString(StakeholderQuestionInput));
 const encodeAnswer = Schema.encodeEffect(Schema.fromJsonString(QuestionAnswer));
 
@@ -234,8 +258,89 @@ const make = Effect.gen(function* () {
   const hasReconciling = (goalInstanceId: string) =>
     Effect.map(reconcilingAnswers(goalInstanceId), (answers) => answers.length > 0);
 
+  const projectQuestionRows = SqlSchema.findAll({
+    Request: Schema.String,
+    Result: ProjectQuestionRow,
+    execute: (projectId) => sql`
+      SELECT q.goal_instance_id,
+        g.session_id AS session_id,
+        s.title AS session_title,
+        k.status AS goal_status,
+        q.saved_at,
+        q.question_id,
+        q.position,
+        q.question_json,
+        q.answer_json
+      FROM goal_questions q
+      LEFT JOIN workflow_goal_instances g ON g.goal_instance_id = q.goal_instance_id
+      LEFT JOIN kanban_goals k ON k.goal_instance_id = q.goal_instance_id
+      LEFT JOIN sessions s ON s.id = g.session_id
+      WHERE q.project_id = ${projectId}
+      ORDER BY q.saved_at DESC, q.goal_instance_id, q.position, q.question_id`,
+  });
+
+  const projectAssumptionRows = SqlSchema.findAll({
+    Request: Schema.String,
+    Result: ProjectAssumptionRow,
+    execute: (projectId) => sql`
+      SELECT a.goal_instance_id,
+        g.session_id AS session_id,
+        s.title AS session_title,
+        a.assumption_id,
+        a.summary,
+        a.rationale,
+        a.card_id,
+        a.recorded_by,
+        a.created_at
+      FROM goal_assumptions a
+      LEFT JOIN workflow_goal_instances g ON g.goal_instance_id = a.goal_instance_id
+      LEFT JOIN sessions s ON s.id = g.session_id
+      WHERE a.project_id = ${projectId}
+      ORDER BY a.created_at DESC, a.goal_instance_id, a.assumption_id`,
+  });
+
+  /** Every stakeholder question recorded across the project's Goals, newest saved first. */
+  const listProjectQuestions = Effect.fn("GoalQuestions.listProjectQuestions")(function* (
+    projectId: string,
+  ) {
+    const rows = yield* projectQuestionRows(projectId);
+    return rows.map((row) => ({
+      goalInstanceId: row.goal_instance_id,
+      sessionId: row.session_id,
+      sessionTitle: row.session_title,
+      goalStatus: row.goal_status,
+      savedAt: row.saved_at,
+      question: {
+        ...row.question_json,
+        number: row.position,
+        answer: row.answer_json,
+      } satisfies StakeholderQuestion,
+    }));
+  });
+
+  /** Every agent assumption recorded across the project's Goals, newest first. */
+  const listProjectAssumptions = Effect.fn("GoalQuestions.listProjectAssumptions")(function* (
+    projectId: string,
+  ) {
+    const rows = yield* projectAssumptionRows(projectId);
+    return rows.map((row) => ({
+      goalInstanceId: row.goal_instance_id,
+      sessionId: row.session_id,
+      sessionTitle: row.session_title,
+      assumption: {
+        assumptionId: row.assumption_id,
+        summary: row.summary,
+        rationale: row.rationale,
+        cardId: row.card_id,
+        recordedBy: row.recorded_by,
+        createdAt: row.created_at,
+      } satisfies AgentAssumption,
+    }));
+  });
+
   return {
     listQuestions,
+    listProjectQuestions,
     hasReconciling,
     reconcilingAnswers,
     putQuestion,
@@ -244,6 +349,7 @@ const make = Effect.gen(function* () {
     recordAssumption,
     deleteAssumption,
     listAssumptions,
+    listProjectAssumptions,
   };
 });
 

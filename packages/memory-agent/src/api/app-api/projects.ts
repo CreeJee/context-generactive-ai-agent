@@ -4,13 +4,17 @@ import { WaitingApproval } from "../../approvals/waiting-approvals.ts";
 import { AgentScope, ExternalAgentsOverview } from "../../external-agents/contracts.ts";
 import { DecisionInboxItem, ProtectedBranches } from "../../kanban/contracts.ts";
 import { McpOverview, McpScope, McpToolHint } from "../../mcp/contracts.ts";
+import { NodeKind } from "../../memory/nodes.ts";
 import {
   FolderPick,
   ListedProject,
   Project,
   ProjectPermissionMode,
 } from "../../projects/contracts.ts";
+import { WikiDiff } from "../../questions/briefing.ts";
+import { AgentAssumption, StakeholderQuestion } from "../../questions/contracts.ts";
 import { SkillCatalog } from "../../skills/contracts.ts";
+import { OverlayStatus, WikiConflict, WikiView } from "../../wiki/contracts.ts";
 import { ProjectBoard } from "../../workflow/contracts.ts";
 import { appRefusalFields, refusalWith, SameSite } from "../refusal.ts";
 import { JsonTaggedUnion } from "../../json-tagged-union.ts";
@@ -85,8 +89,191 @@ export const ProjectKanbanCommand = JsonTaggedUnion({
 });
 export type ProjectKanbanCommand = typeof ProjectKanbanCommand.Type;
 
+export const ProjectOverlaySummary = Schema.Struct({
+  goalInstanceId: Schema.String,
+  sessionId: Schema.NullOr(Schema.String),
+  sessionTitle: Schema.NullOr(Schema.String),
+  status: OverlayStatus,
+  baseRevisionAtOpen: Schema.Int,
+  openedAt: Schema.String,
+  promotedRevision: Schema.NullOr(Schema.Int),
+  entryCount: Schema.Int,
+  conflictCount: Schema.Int,
+});
+export type ProjectOverlaySummary = typeof ProjectOverlaySummary.Type;
+
+export const ChallengedProvenanceNode = Schema.Struct({
+  nodeId: Schema.String,
+  appliedCount: Schema.Int,
+  unconfirmedCount: Schema.Int,
+  latestReason: Schema.NullOr(Schema.String),
+  latestChallengingNodeId: Schema.NullOr(Schema.String),
+});
+export type ChallengedProvenanceNode = typeof ChallengedProvenanceNode.Type;
+
+export const ProjectStakeholderQuestion = Schema.Struct({
+  goalInstanceId: Schema.String,
+  sessionId: Schema.NullOr(Schema.String),
+  sessionTitle: Schema.NullOr(Schema.String),
+  goalStatus: Schema.NullOr(Schema.String),
+  savedAt: Schema.String,
+  question: StakeholderQuestion,
+});
+export type ProjectStakeholderQuestion = typeof ProjectStakeholderQuestion.Type;
+
+export const ProjectAgentAssumption = Schema.Struct({
+  goalInstanceId: Schema.String,
+  sessionId: Schema.NullOr(Schema.String),
+  sessionTitle: Schema.NullOr(Schema.String),
+  assumption: AgentAssumption,
+});
+export type ProjectAgentAssumption = typeof ProjectAgentAssumption.Type;
+
+export const ProjectQuestionBundle = Schema.Struct({
+  recipientRole: Schema.String,
+  questionIds: Schema.Array(Schema.String),
+  copyText: Schema.String,
+});
+export type ProjectQuestionBundle = typeof ProjectQuestionBundle.Type;
+
+export const ProjectWikiView = Schema.Struct({
+  projectId: Schema.String,
+  baseRevision: Schema.Int,
+  selectedGoalInstanceId: Schema.NullOr(Schema.String),
+  overlayStatus: Schema.NullOr(OverlayStatus),
+  view: WikiView,
+  diff: Schema.NullOr(WikiDiff),
+  conflicts: Schema.Array(WikiConflict),
+  overlays: Schema.Array(ProjectOverlaySummary),
+  challengedProvenance: Schema.Array(ChallengedProvenanceNode),
+  questions: Schema.Array(ProjectStakeholderQuestion),
+  assumptions: Schema.Array(ProjectAgentAssumption),
+  openBundles: Schema.Array(ProjectQuestionBundle),
+  openAllCopyText: Schema.String,
+  markdownFiles: Schema.Record(Schema.String, Schema.String),
+});
+export type ProjectWikiView = typeof ProjectWikiView.Type;
+
+export const ProjectMemoryKindFilter = Schema.Literals([
+  "all",
+  "topic",
+  "note",
+  "statement",
+  "plan",
+  "observation",
+]);
+export type ProjectMemoryKindFilter = typeof ProjectMemoryKindFilter.Type;
+
+export const ProjectMemoryItem = Schema.Struct({
+  nodeId: Schema.String,
+  projectId: Schema.String,
+  projectName: Schema.String,
+  fromOtherProject: Schema.Boolean,
+  sessionId: Schema.NullOr(Schema.String),
+  sessionTitle: Schema.NullOr(Schema.String),
+  kind: NodeKind,
+  isNote: Schema.Boolean,
+  createdAt: Schema.String,
+  snippet: Schema.String,
+  matchedSpan: Schema.NullOr(Schema.Struct({ offset: Schema.Int, length: Schema.Int })),
+  score: Schema.NullOr(Schema.Finite),
+  latest: Schema.Literals(["unchanged", "superseded", "branched"]),
+  supersededBy: Schema.Array(Schema.String),
+  unconfirmedChallenges: Schema.Array(Schema.String),
+  topics: Schema.Array(Schema.String),
+});
+export type ProjectMemoryItem = typeof ProjectMemoryItem.Type;
+
+export const ProjectMemoryView = Schema.Struct({
+  projectId: Schema.String,
+  query: Schema.String,
+  mode: Schema.Literals(["search", "browse"]),
+  counts: Schema.Struct({
+    totalNodes: Schema.Int,
+    topicCount: Schema.Int,
+    noteCount: Schema.Int,
+    challengedCount: Schema.Int,
+  }),
+  items: Schema.Array(ProjectMemoryItem),
+});
+export type ProjectMemoryView = typeof ProjectMemoryView.Type;
+
+const EvidenceExcerpt = Schema.Struct({
+  id: Schema.String,
+  kind: NodeKind,
+  projectId: Schema.String,
+  sessionId: Schema.NullOr(Schema.String),
+  recordedAt: Schema.String,
+  text: Schema.String,
+  nextOffset: Schema.NullOr(Schema.Int),
+  length: Schema.Int,
+});
+
+const EvidenceChangeItem = Schema.Struct({
+  source: EvidenceExcerpt,
+  targetId: Schema.String,
+  relation: Schema.Literals(["corrects", "retracts"]),
+  status: Schema.Literals(["applied", "unconfirmed"]),
+});
+
+const TraceNodeSummary = Schema.Struct({
+  id: Schema.String,
+  kind: NodeKind,
+  projectId: Schema.String,
+  createdAt: Schema.String,
+  snippet: Schema.String,
+});
+
+export const ProjectMemoryNodeDetail = Schema.Struct({
+  nodeId: Schema.String,
+  kind: NodeKind,
+  createdAt: Schema.String,
+  projectId: Schema.String,
+  sessionId: Schema.NullOr(Schema.String),
+  text: Schema.String,
+  offset: Schema.Int,
+  endOffset: Schema.Int,
+  totalChars: Schema.Int,
+  hasMore: Schema.Boolean,
+  nextOffset: Schema.NullOr(Schema.Int),
+  assessment: Schema.Literals([
+    "untraced",
+    "recorded_change",
+    "context_changed",
+    "unresolved",
+    "no_recorded_change",
+  ]),
+  hasUnconfirmedChanges: Schema.Boolean,
+  provenanceScopeLimited: Schema.Boolean,
+  provenance: Schema.Array(EvidenceExcerpt),
+  changes: Schema.Array(EvidenceChangeItem),
+  trace: Schema.Struct({
+    chain: Schema.Array(TraceNodeSummary),
+    challengedBy: Schema.Array(
+      Schema.Struct({
+        ...TraceNodeSummary.fields,
+        relation: Schema.Literals(["corrects", "retracts"]),
+        target: Schema.String,
+        reason: Schema.NullOr(Schema.String),
+      }),
+    ),
+    unconfirmed: Schema.Array(
+      Schema.Struct({
+        ...TraceNodeSummary.fields,
+        possibleRelation: Schema.Literals(["corrects", "retracts"]),
+        target: Schema.String,
+        reason: Schema.NullOr(Schema.String),
+      }),
+    ),
+  }),
+});
+export type ProjectMemoryNodeDetail = typeof ProjectMemoryNodeDetail.Type;
+
 /** The project the path names is not registered. */
 const UnknownProject = appRefusal(404, ["project_not_found"]);
+
+/** The requested memory node does not exist or is outside the caller's recall scope. */
+const UnknownMemoryNode = appRefusal(404, ["memory_node_not_found"]);
 
 /**
  * The directory cannot be a project; `reason` says why: `not_found`, `not_directory`,
@@ -119,6 +306,7 @@ const KanbanStorageFailed = appRefusal(500, [
 /** Every refusal of the group, for `appRefusalStatus`. */
 export const projectsRefusals = [
   UnknownProject,
+  UnknownMemoryNode,
   ProjectRejected,
   UnknownSession,
   InvalidKanbanSettings,
@@ -272,6 +460,44 @@ export class ProjectsGroup extends HttpApiGroup.make("projects")
       params: project,
       success: Schema.Array(WaitingApproval),
       error: [UnknownProject],
+    }),
+    /**
+     * Project-level LLM Wiki view (`Base` or one Goal Overlay lens), overlay list, challenged
+     * memory provenance, aggregated stakeholder questions/assumptions, and markdown projection.
+     */
+    HttpApiEndpoint.get("wiki", "/api/projects/:project/wiki", {
+      params: project,
+      query: { goalInstanceId: Schema.optional(Schema.String) },
+      success: ProjectWikiView,
+      error: [UnknownProject, KanbanStorageFailed],
+    }),
+    /**
+     * Browses or searches the project's stored memory graph (knowledge base), with correction and
+     * topic summaries for each returned node.
+     */
+    HttpApiEndpoint.get("memory", "/api/projects/:project/memory", {
+      params: project,
+      query: {
+        q: Schema.optional(Schema.String),
+        kind: Schema.optional(ProjectMemoryKindFilter),
+        crossProject: Schema.optional(Schema.Literals(["0", "1"])),
+        challengedOnly: Schema.optional(Schema.Literals(["0", "1"])),
+        limit: Schema.optional(Schema.FiniteFromString),
+      },
+      success: ProjectMemoryView,
+      error: [UnknownProject, KanbanStorageFailed],
+    }),
+    /**
+     * Exact paginated original evidence and causal correction/provenance trace for one memory node.
+     */
+    HttpApiEndpoint.get("memoryNode", "/api/projects/:project/memory/:node", {
+      params: { project: Schema.String, node: Schema.String },
+      query: {
+        offset: Schema.optional(Schema.FiniteFromString),
+        crossProject: Schema.optional(Schema.Literals(["0", "1"])),
+      },
+      success: ProjectMemoryNodeDetail,
+      error: [UnknownProject, UnknownMemoryNode, KanbanStorageFailed],
     }),
   )
   .middleware(SameSite) {}
