@@ -126,7 +126,7 @@ export default defineConfig({
     },
     overrides: [
       {
-        files: ["apps/agent/app/**/*.{ts,tsx}"],
+        files: ["**/*.{tsx,jsx}", "apps/agent/app/**/*.{ts,tsx}"],
         rules: {
           "shadcn/no-restyle": [
             "error",
