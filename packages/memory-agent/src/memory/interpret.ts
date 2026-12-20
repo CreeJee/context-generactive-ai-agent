@@ -1,8 +1,16 @@
 import { Result, Function as EffectFunction } from "effect";
 import { isTruthy } from "../truthy.ts";
-import { HashMap, HashSet, Iterable, Array as EffectArray, DateTime, Semaphore } from "effect";
+import {
+  HashMap,
+  HashSet,
+  Iterable,
+  Array as EffectArray,
+  DateTime,
+  Number as Num,
+  Semaphore,
+} from "effect";
 // Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
-import { Context, Effect, Layer, Match, Option, Schema, Stream } from "effect";
+import { Context, Effect, Layer, Match, Option, Ref, Schema, Stream } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { ActiveProvider } from "../providers/active-provider.ts";
 import { failureAnnotations, logFailure } from "../runtime/logged-failures.ts";
@@ -122,6 +130,65 @@ const make = Effect.gen(function* () {
       SELECT j.node_id, n.session_id FROM interpret_jobs j JOIN nodes n ON n.id = j.node_id
       WHERE j.status = 'pending' AND ${meaningful} ORDER BY n.created_at DESC, n.seq DESC LIMIT 1`,
   });
+  const newestPendingForProject = SqlSchema.findOneOption({
+    Request: Schema.String,
+    Result: Job,
+    execute: (projectId) => sql`
+      SELECT j.node_id, n.session_id FROM interpret_jobs j JOIN nodes n ON n.id = j.node_id
+      WHERE j.status = 'pending' AND n.project_id = ${projectId} AND ${meaningful}
+      ORDER BY n.created_at DESC, n.seq DESC LIMIT 1`,
+  });
+  const pendingInProjectSession = SqlSchema.findAll({
+    Request: Schema.Struct({ projectId: Schema.String, sessionId: Schema.String }),
+    Result: NodeRow,
+    execute: ({ projectId, sessionId }) => sql`
+      SELECT n.* FROM interpret_jobs j JOIN nodes n ON n.id = j.node_id
+      WHERE j.status = 'pending' AND ${meaningful} AND n.project_id = ${projectId}
+        AND n.session_id = ${sessionId}
+      ORDER BY n.seq LIMIT ${batchSize}`,
+  });
+  const hasPendingForProject = SqlSchema.findOneOption({
+    Request: Schema.String,
+    Result: Schema.Struct({ node_id: Schema.String }),
+    execute: (projectId) => sql`
+      SELECT j.node_id FROM interpret_jobs j JOIN nodes n ON n.id = j.node_id
+      WHERE j.status = 'pending' AND n.project_id = ${projectId} AND ${meaningful}
+      LIMIT 1`,
+  });
+  const countEligibleUserStatements = SqlSchema.findOne({
+    Request: Schema.String,
+    Result: Schema.Struct({ count: Schema.Finite }),
+    execute: (projectId) => sql`
+      SELECT count(*) AS count FROM nodes n
+      WHERE n.project_id = ${projectId} AND n.kind = 'user' AND ${meaningful}`,
+  });
+  const countProjectJobStatuses = SqlSchema.findAll({
+    Request: Schema.String,
+    Result: Schema.Struct({
+      status: Schema.Literals(["pending", "running", "done", "failed"]),
+      count: Schema.Finite,
+    }),
+    execute: (projectId) => sql`
+      SELECT j.status AS status, count(*) AS count
+      FROM nodes n
+      JOIN interpret_jobs j ON j.node_id = n.id
+      WHERE n.project_id = ${projectId} AND n.kind = 'user' AND ${meaningful}
+      GROUP BY j.status`,
+  });
+  const enqueueMissingProjectJobs = (projectId: string, now: string) => sql`
+    INSERT INTO interpret_jobs (node_id, status, attempts, updated_at)
+    SELECT n.id, 'pending', 0, ${now}
+    FROM nodes n
+    LEFT JOIN interpret_jobs j ON j.node_id = n.id
+    WHERE n.project_id = ${projectId} AND n.kind = 'user' AND ${meaningful} AND j.node_id IS NULL
+    ON CONFLICT(node_id) DO NOTHING`;
+  const requeueFailedProjectJobs = (projectId: string, now: string) => sql`
+    UPDATE interpret_jobs SET status = 'pending', attempts = 0, automatic_retries = 0,
+      updated_at = ${now}
+    WHERE status = 'failed' AND EXISTS (
+      SELECT 1 FROM nodes n
+      WHERE n.id = interpret_jobs.node_id AND n.project_id = ${projectId}
+        AND n.kind = 'user' AND ${meaningful})`;
   const pendingInSession = SqlSchema.findAll({
     Request: Schema.String,
     Result: NodeRow,
@@ -190,6 +257,18 @@ const make = Effect.gen(function* () {
     return (yield* pendingInSession(job.session_id)).map(nodeOfRow);
   });
 
+  const nextBatchForProject = (projectId: string) =>
+    Effect.gen(function* () {
+      const first = yield* newestPendingForProject(projectId);
+      if (Option.isNone(first)) return [];
+      const job = first.value;
+      if (!isTruthy(job.session_id))
+        return [yield* nodes.get(job.node_id)].filter((node) => node !== null);
+      return (yield* pendingInProjectSession({ projectId, sessionId: job.session_id })).map(
+        nodeOfRow,
+      );
+    });
+
   /** Earlier statements a statement may relate to: its session's recent ones and search matches. */
   const candidatesFor = (statement: Node) =>
     Effect.gen(function* () {
@@ -240,6 +319,14 @@ const make = Effect.gen(function* () {
       return (yield* nodes.append({ projectId, sessionId: null, kind: "topic", text: label })).id;
     });
 
+  type BatchOutcome = {
+    readonly settled: number;
+    readonly failed: number;
+    readonly topicsAdded: number;
+    readonly correctionsAdded: number;
+    readonly modelFailed: boolean;
+  };
+
   const interpretBatch = (pending: readonly Node[], selection: ModelSelection) =>
     Effect.gen(function* () {
       const candidates = HashMap.fromIterable(
@@ -264,7 +351,15 @@ const make = Effect.gen(function* () {
         ).pipe(sql.withTransaction),
         Effect.succeed(alone.length > 0),
       );
-      if (batch.length === 0) return pending.length;
+      if (batch.length === 0) {
+        return {
+          settled: pending.length,
+          failed: 0,
+          topicsAdded: 0,
+          correctionsAdded: 0,
+          modelFailed: false,
+        };
+      }
       const projectId = batch[0].projectId;
       const input = {
         existingTopics: (yield* topicsOf(projectId)).map((row) => row.text),
@@ -339,6 +434,12 @@ const make = Effect.gen(function* () {
           result,
         })),
       );
+      const missingCount = EffectArray.countBy(
+        batch,
+        (statement) => !answered.some((entry) => entry.statement === statement),
+      );
+      const topicsAddedRef = yield* Ref.make(0);
+      const correctionsAddedRef = yield* Ref.make(0);
 
       yield* Effect.andThen(
         Effect.forEach(
@@ -352,14 +453,17 @@ const make = Effect.gen(function* () {
               ),
               (label) =>
                 Effect.flatMap(topicNode(statement.projectId, label), (targetId) =>
-                  interpretations.record({
-                    nodeId: statement.id,
-                    kind: "about",
-                    targetId,
-                    status: "applied",
-                    reason: label,
-                    model: cheap.model,
-                  }),
+                  Effect.andThen(
+                    interpretations.record({
+                      nodeId: statement.id,
+                      kind: "about",
+                      targetId,
+                      status: "applied",
+                      reason: label,
+                      model: cheap.model,
+                    }),
+                    Ref.update(topicsAddedRef, Num.increment),
+                  ),
                 ),
               { discard: true, concurrency: 1 },
             );
@@ -371,20 +475,23 @@ const make = Effect.gen(function* () {
                   // Only the user's own words change a decision (R07 authority).
                   Match.whenOr("corrects", "retracts", (kind) =>
                     Effect.when(
-                      interpretations.record({
-                        nodeId: statement.id,
-                        kind,
-                        targetId: link.target,
-                        status:
-                          link.certainty === "clear" &&
-                          (offered.find((node) => node.id === link.target)?.sessionId ===
-                            statement.sessionId ||
-                            link.sameDecision === true)
-                            ? "applied"
-                            : "unconfirmed",
-                        reason: link.reason,
-                        model: cheap.model,
-                      }),
+                      Effect.andThen(
+                        interpretations.record({
+                          nodeId: statement.id,
+                          kind,
+                          targetId: link.target,
+                          status:
+                            link.certainty === "clear" &&
+                            (offered.find((node) => node.id === link.target)?.sessionId ===
+                              statement.sessionId ||
+                              link.sameDecision === true)
+                              ? "applied"
+                              : "unconfirmed",
+                          reason: link.reason,
+                          model: cheap.model,
+                        }),
+                        Ref.update(correctionsAddedRef, Num.increment),
+                      ),
                       Effect.succeed(statement.kind === "user"),
                     ),
                   ),
@@ -424,7 +531,45 @@ const make = Effect.gen(function* () {
           { discard: true, concurrency: 1 },
         ),
       ).pipe(sql.withTransaction);
-      return pending.length;
+      return {
+        settled: alone.length + answered.length,
+        failed: missingCount,
+        topicsAdded: yield* Ref.get(topicsAddedRef),
+        correctionsAdded: yield* Ref.get(correctionsAddedRef),
+        modelFailed: false,
+      };
+    });
+
+  const runBatchGuarded = (batch: readonly Node[], selection: ModelSelection) =>
+    Effect.gen(function* () {
+      const now = yield* nowIso;
+      yield* Effect.forEach(batch, (statement) => markRunning(statement.id, now), {
+        discard: true,
+        concurrency: 1,
+      }).pipe(sql.withTransaction);
+      return yield* interpretBatch(batch, selection).pipe(
+        Effect.catch((error) =>
+          Effect.gen(function* () {
+            const reason = Match.value(error).pipe(
+              Match.tag("InterpretationFailed", (failure) => failure.reason),
+              Match.orElse(() => "interpret_failed"),
+            );
+            const failedAt = yield* nowIso;
+            yield* Effect.forEach(
+              batch,
+              (statement) => markFailed(statement.id, reason, failedAt),
+              { discard: true, concurrency: 1 },
+            ).pipe(sql.withTransaction);
+            return {
+              settled: 0,
+              failed: batch.length,
+              topicsAdded: 0,
+              correctionsAdded: 0,
+              modelFailed: reason === "model_call_failed",
+            } satisfies BatchOutcome;
+          }),
+        ),
+      );
     });
 
   return {
@@ -445,30 +590,7 @@ const make = Effect.gen(function* () {
         Stream.take(batchesPerRun),
         Stream.takeWhile(EffectArray.isReadonlyArrayNonEmpty),
         Stream.mapEffect((batch) =>
-          Effect.gen(function* () {
-            const now = yield* nowIso;
-            yield* Effect.forEach(batch, (statement) => markRunning(statement.id, now), {
-              discard: true,
-              concurrency: 1,
-            }).pipe(sql.withTransaction);
-            return yield* interpretBatch(batch, selection).pipe(
-              Effect.catch((error) =>
-                Effect.gen(function* () {
-                  const reason = Match.value(error).pipe(
-                    Match.tag("InterpretationFailed", (failure) => failure.reason),
-                    Match.orElse(() => "interpret_failed"),
-                  );
-                  const failedAt = yield* nowIso;
-                  yield* Effect.forEach(
-                    batch,
-                    (statement) => markFailed(statement.id, reason, failedAt),
-                    { discard: true, concurrency: 1 },
-                  ).pipe(sql.withTransaction);
-                  return 0;
-                }),
-              ),
-            );
-          }),
+          Effect.map(runBatchGuarded(batch, selection), (outcome) => outcome.settled),
         ),
         Stream.runFold(
           () => ({ batches: 0, statements: 0 }),
@@ -486,6 +608,64 @@ const make = Effect.gen(function* () {
 
     /** How many statements are left failed, after their attempts and automatic retries. */
     failedCount: Effect.map(countFailed(), ({ count }) => count),
+
+    /** Per-project interpretation coverage over meaningful user statements. */
+    projectCoverage: (projectId: string) =>
+      Effect.gen(function* () {
+        const [{ count: eligibleStatements }, statuses] = yield* Effect.all(
+          [countEligibleUserStatements(projectId), countProjectJobStatuses(projectId)],
+          { concurrency: 1 },
+        );
+        const byStatus = (status: "pending" | "running" | "done" | "failed") =>
+          statuses.find((row) => row.status === status)?.count ?? 0;
+        const trackedStatements = byStatus("done");
+        const pendingStatements = byStatus("pending") + byStatus("running");
+        const failedStatements = byStatus("failed");
+        const unqueuedStatements = Math.max(
+          0,
+          eligibleStatements - trackedStatements - pendingStatements - failedStatements,
+        );
+        return {
+          eligibleStatements,
+          trackedStatements,
+          pendingStatements,
+          unqueuedStatements,
+          failedStatements,
+        };
+      }),
+
+    /** Enqueues any meaningful user statements of `projectId` lacking an `interpret_jobs` row. */
+    enqueueProjectBacklog: (projectId: string, options: { readonly retryFailed: boolean }) =>
+      Effect.gen(function* () {
+        const now = yield* nowIso;
+        yield* Effect.gen(function* () {
+          yield* enqueueMissingProjectJobs(projectId, now);
+          if (options.retryFailed) yield* requeueFailedProjectJobs(projectId, now);
+        }).pipe(sql.withTransaction);
+        yield* events.publishGlobal("interpretation");
+      }),
+
+    /** Runs one pending batch inside `projectId`, serialized with `runPending`. */
+    runOneProjectBatch: Effect.fn("Interpreter.runOneProjectBatch")(function* (
+      projectId: string,
+      selection: ModelSelection,
+    ) {
+      const batch = yield* nextBatchForProject(projectId);
+      if (batch.length === 0) {
+        return {
+          hasMore: false,
+          settled: 0,
+          failed: 0,
+          topicsAdded: 0,
+          correctionsAdded: 0,
+          modelFailed: false,
+        };
+      }
+      const outcome = yield* runBatchGuarded(batch, selection);
+      const hasMore = Option.isSome(yield* hasPendingForProject(projectId));
+      yield* events.publishGlobal("interpretation");
+      return { hasMore, ...outcome };
+    }, oneRunAtATime.withPermits(1)),
 
     /**
      * Puts every failed statement back in the queue with its attempts and automatic retries

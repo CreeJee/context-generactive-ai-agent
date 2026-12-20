@@ -3851,6 +3851,15 @@ export const migrations: readonly string[] = [
   cardCommitShaMigration,
   sessionStageOnlyMigration,
   wikiKnowledgeMigration,
+  `
+  -- Knowledge base counts, curated/kind browse, and filter push-down at 60k+ nodes without reading
+  -- every row's text payload or probing interpretations without kind in the leading key.
+  -- The WHERE predicate must stay identical to nonBlankTextSql("text").
+  CREATE INDEX nodes_meaningful_kind ON nodes(project_id, kind, seq)
+    WHERE length(trim(text, char(9,10,11,12,13,32,160,5760,8192,8193,8194,8195,8196,8197,8198,8199,8200,8201,8202,8232,8233,8239,8287,12288,65279))) > 0;
+  CREATE INDEX interpretations_kind_target ON interpretations(kind, target_id, status);
+  CREATE INDEX interpretations_kind_node ON interpretations(kind, node_id, status);
+  `,
 ];
 
 /** One of the two startup migrations that may rebuild a referenced table with FK checks suspended;

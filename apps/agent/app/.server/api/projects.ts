@@ -34,6 +34,7 @@ import {
   overlayDiff,
   type Project,
   ProjectNotFound,
+  ProjectKnowledgeJobs,
   Projects,
   ProjectScheduler,
   ProjectSkills,
@@ -48,8 +49,10 @@ import {
 import {
   AppApi,
   type ChallengedProvenanceNode,
+  ProjectKnowledgeJobCommand,
   type ProjectMemoryItem,
   type ProjectMemoryKindFilter,
+  type ProjectTopicSummary,
 } from "memory-agent/app-api";
 import { pickFolder } from "../folder-picker.ts";
 import { kanbanRefusal } from "../kanban-failures.ts";
@@ -71,14 +74,23 @@ const ProvenanceChallengeRow = Schema.Struct({
   reason: Schema.String,
 });
 
-const MemoryCountsRow = Schema.Struct({
-  total_nodes: Schema.Int,
-  topic_count: Schema.Int,
-  note_count: Schema.Int,
-  challenged_count: Schema.Int,
+const KindCountRow = Schema.Struct({
+  kind: Schema.String,
+  count: Schema.Int,
+});
+
+const CountValueRow = Schema.Struct({
+  count: Schema.Int,
+});
+
+const TopTopicRow = Schema.Struct({
+  topic_id: Schema.String,
+  label: Schema.String,
+  linked_count: Schema.Int,
 });
 
 const BrowseMemoryRow = Schema.Struct({
+  seq: Schema.Int,
   id: Schema.String,
   project_id: Schema.String,
   project_name: Schema.String,
@@ -99,8 +111,13 @@ const SessionTitleRow = Schema.Struct({
   title: Schema.NullOr(Schema.String),
 });
 
-const matchesKindFilter = (kind: NodeKind, filter: ProjectMemoryKindFilter): boolean =>
+const matchesKindFilter = (
+  kind: NodeKind,
+  filter: ProjectMemoryKindFilter,
+  isChallenged = false,
+): boolean =>
   Match.value(filter).pipe(
+    Match.when("curated", () => kind === "note" || kind === "plan" || isChallenged),
     Match.when("all", () => true),
     Match.when("topic", () => kind === "topic"),
     Match.when("note", () => kind === "note"),
@@ -112,6 +129,10 @@ const matchesKindFilter = (kind: NodeKind, filter: ProjectMemoryKindFilter): boo
 
 const browseKindSql = (filter: ProjectMemoryKindFilter): string =>
   Match.value(filter).pipe(
+    Match.when(
+      "curated",
+      () => "n.kind IN ('note', 'plan', 'user', 'assistant', 'file_observation')",
+    ),
     Match.when(
       "all",
       () => "n.kind IN ('topic', 'note', 'user', 'assistant', 'plan', 'file_observation')",
@@ -148,6 +169,7 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
     const wiki = yield* Wiki;
     const goalQuestions = yield* GoalQuestions;
     const memorySearch = yield* MemorySearch;
+    const knowledgeJobs = yield* ProjectKnowledgeJobs;
     const sql = yield* SqlClient.SqlClient;
     const memoryContext = yield* Effect.context<MemorySearch | Nodes | Interpretations | Graph>();
     // The folder dialog runs a process and reads the chosen path.
@@ -236,21 +258,82 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
               SELECT id, title FROM sessions WHERE id IN ${sql.in(ids)}`,
           })(sessionIds);
 
-    const memoryCountsFor = SqlSchema.findOne({
+    const memoryKindCountsFor = SqlSchema.findAll({
       Request: Schema.String,
-      Result: MemoryCountsRow,
+      Result: KindCountRow,
       execute: (projectId) => sql`
-        SELECT
-          count(*) AS total_nodes,
-          coalesce(sum(CASE WHEN n.kind = 'topic' THEN 1 ELSE 0 END), 0) AS topic_count,
-          coalesce(sum(CASE WHEN n.kind = 'note' THEN 1 ELSE 0 END), 0) AS note_count,
-          coalesce(sum(CASE WHEN EXISTS (
-            SELECT 1 FROM interpretations i
-            WHERE i.target_id = n.id AND i.kind IN ('corrects', 'retracts')
-          ) THEN 1 ELSE 0 END), 0) AS challenged_count
+        SELECT n.kind AS kind, count(*) AS count
         FROM nodes n
-        WHERE n.project_id = ${projectId} AND ${sql.literal(meaningfulNodeFilter)}`,
+        WHERE n.project_id = ${projectId}
+          AND n.kind IN ('user', 'assistant', 'tool_call', 'tool_result', 'file_observation', 'topic', 'note', 'plan')
+          AND ${sql.literal(meaningfulNodeFilter)}
+        GROUP BY n.kind`,
     });
+
+    const challengedCountFor = SqlSchema.findOne({
+      Request: Schema.String,
+      Result: CountValueRow,
+      execute: (projectId) => sql`
+        SELECT count(DISTINCT i.target_id) AS count
+        FROM interpretations i
+        JOIN nodes n ON n.id = i.target_id
+        WHERE i.kind IN ('corrects', 'retracts')
+          AND n.project_id = ${projectId}
+          AND ${sql.literal(meaningfulNodeFilter)}`,
+    });
+
+    const memoryCountsFor = (projectId: string) =>
+      Effect.all([memoryKindCountsFor(projectId), challengedCountFor(projectId)], {
+        concurrency: 1,
+      }).pipe(
+        Effect.map(([rows, challenged]) => {
+          const countOf = (kind: string) => rows.find((row) => row.kind === kind)?.count ?? 0;
+          const totalNodes = rows.reduce((sum, row) => sum + row.count, 0);
+          return {
+            totalNodes,
+            topicCount: countOf("topic"),
+            noteCount: countOf("note"),
+            planCount: countOf("plan"),
+            challengedCount: challenged.count,
+          };
+        }),
+      );
+
+    const topTopicsFor = SqlSchema.findAll({
+      Request: Schema.String,
+      Result: TopTopicRow,
+      execute: (projectId) => sql`
+        SELECT n.id AS topic_id, n.text AS label, count(e.from_id) AS linked_count
+        FROM nodes n
+        JOIN edges e ON e.to_id = n.id AND e.kind = 'about'
+        WHERE n.project_id = ${projectId}
+          AND n.kind = 'topic'
+          AND ${sql.literal(meaningfulNodeFilter)}
+        GROUP BY n.id
+        ORDER BY linked_count DESC, n.seq DESC
+        LIMIT 24`,
+    });
+
+    const topicIdsByLabel = SqlSchema.findAll({
+      Request: Schema.Struct({ projectId: Schema.String, label: Schema.String }),
+      Result: Schema.Struct({ id: Schema.String }),
+      execute: ({ projectId, label }) => sql`
+        SELECT n.id FROM nodes n
+        WHERE n.project_id = ${projectId} AND n.kind = 'topic' AND lower(n.text) = lower(${label})`,
+    });
+
+    const outgoingCorrectionIdsFor = (nodeIds: ReadonlyArray<string>) =>
+      nodeIds.length === 0
+        ? Effect.succeed(HashSet.empty<string>())
+        : SqlSchema.findAll({
+            Request: Schema.Array(Schema.String),
+            Result: Schema.Struct({ node_id: Schema.String }),
+            execute: (ids) => sql`
+              SELECT DISTINCT node_id FROM interpretations
+              WHERE node_id IN ${sql.in(ids)} AND kind IN ('corrects', 'retracts')`,
+          })(nodeIds).pipe(
+            Effect.map((rows) => HashSet.fromIterable(Iterable.map(rows, (row) => row.node_id))),
+          );
 
     const summarizeChallenges = (
       rows: ReadonlyArray<typeof ProvenanceChallengeRow.Type>,
@@ -516,11 +599,25 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
           Effect.flatMap((project) =>
             Effect.gen(function* () {
               const trimmed = (query.q ?? "").trim();
-              const kindFilter: ProjectMemoryKindFilter = query.kind ?? "all";
+              const rawTopic = (query.topic ?? "").trim();
+              const activeTopic = rawTopic.length > 0 ? rawTopic.slice(0, 120) : null;
+              const beforeSeq =
+                query.beforeSeq !== undefined && Number.isFinite(query.beforeSeq)
+                  ? Math.trunc(query.beforeSeq)
+                  : null;
+              const kindFilter: ProjectMemoryKindFilter = query.kind ?? "curated";
               const crossProject = query.crossProject === "1";
               const challengedOnly = query.challengedOnly === "1";
               const limit = Num.clamp(Math.trunc(query.limit ?? 30), { minimum: 1, maximum: 80 });
-              const counts = yield* memoryCountsFor(project.id);
+              const [counts, topicRows] = yield* Effect.all(
+                [memoryCountsFor(project.id), topTopicsFor(project.id)],
+                { concurrency: 1 },
+              );
+              const topTopics: ReadonlyArray<ProjectTopicSummary> = topicRows.map((row) => ({
+                topicId: row.topic_id,
+                label: row.label.slice(0, 120),
+                linkedCount: row.linked_count,
+              }));
               const buildEnrichment = (
                 nodeIds: ReadonlyArray<string>,
                 sessionIds: ReadonlyArray<string>,
@@ -530,12 +627,232 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
                     challengeRowsFor(nodeIds),
                     topicRowsFor(nodeIds),
                     sessionTitleRowsFor(Arr.dedupe(sessionIds)),
+                    outgoingCorrectionIdsFor(nodeIds),
                   ],
                   { concurrency: 1 },
                 );
+              const enrichBrowseRows = (rows: ReadonlyArray<typeof BrowseMemoryRow.Type>) =>
+                Effect.gen(function* () {
+                  const nodeIds = rows.map((row) => row.id);
+                  const sessionIds = rows.flatMap((row) =>
+                    row.session_id === null ? [] : [row.session_id],
+                  );
+                  const [challenges, topics, ,] = yield* buildEnrichment(nodeIds, sessionIds);
+                  return rows.map((row): ProjectMemoryItem => {
+                    const nodeChallenges = challenges.filter((entry) => entry.target_id === row.id);
+                    const superseded = Arr.dedupe(
+                      nodeChallenges
+                        .filter((entry) => entry.status === "applied")
+                        .map((entry) => entry.node_id),
+                    );
+                    const unconfirmed = Arr.dedupe(
+                      nodeChallenges
+                        .filter((entry) => entry.status === "unconfirmed")
+                        .map((entry) => entry.node_id),
+                    );
+                    const nodeTopics = Arr.dedupe(
+                      topics
+                        .filter((entry) => entry.from_id === row.id)
+                        .map((entry) => entry.topic_text.slice(0, 120)),
+                    );
+                    return {
+                      nodeId: row.id,
+                      projectId: row.project_id,
+                      projectName: row.project_name,
+                      fromOtherProject: row.project_id !== project.id,
+                      sessionId: row.session_id,
+                      sessionTitle: row.session_title,
+                      kind: row.kind,
+                      isNote: row.kind === "note",
+                      createdAt: row.created_at,
+                      snippet: row.text.slice(0, 300),
+                      matchedSpan: null,
+                      score: null,
+                      latest: superseded.length > 0 ? "superseded" : "unchanged",
+                      supersededBy: superseded,
+                      unconfirmedChallenges: unconfirmed,
+                      topics: nodeTopics,
+                    };
+                  });
+                });
+              const browseQueryRows = (options: {
+                readonly rowLimit: number;
+                readonly terms: ReadonlyArray<string>;
+                readonly excludeIds: ReadonlyArray<string>;
+              }) =>
+                Effect.gen(function* () {
+                  const beforeClause = beforeSeq === null ? sql`` : sql`AND n.seq < ${beforeSeq}`;
+                  const termClause =
+                    options.terms.length === 0
+                      ? sql``
+                      : sql.and(
+                          options.terms.map(
+                            (term) => sql`instr(lower(n.text), lower(${term})) > 0`,
+                          ),
+                        );
+                  const termWhere = options.terms.length === 0 ? sql`` : sql`AND ${termClause}`;
+                  const excludeWhere =
+                    options.excludeIds.length === 0
+                      ? sql``
+                      : sql`AND n.id NOT IN ${sql.in(options.excludeIds)}`;
+                  const kindSql = sql.literal(browseKindSql(kindFilter));
+                  const meaningful = sql.literal(meaningfulNodeFilter);
+
+                  if (activeTopic !== null) {
+                    const matchedTopics = yield* topicIdsByLabel({
+                      projectId: project.id,
+                      label: activeTopic,
+                    });
+                    if (matchedTopics.length === 0) return [];
+                    const topicIds = matchedTopics.map((row) => row.id);
+                    const challengedWhere = challengedOnly
+                      ? sql`AND EXISTS (SELECT 1 FROM interpretations i WHERE i.target_id = n.id AND i.kind IN ('corrects', 'retracts'))`
+                      : sql``;
+                    return yield* SqlSchema.findAll({
+                      Request: Schema.Void,
+                      Result: BrowseMemoryRow,
+                      execute: () => sql`
+                        SELECT n.seq, n.id, n.project_id, p.name AS project_name, n.session_id,
+                          s.title AS session_title, n.kind, n.text, n.created_at
+                        FROM edges e
+                        JOIN nodes n ON n.id = e.from_id
+                        JOIN projects p ON p.id = n.project_id
+                        LEFT JOIN sessions s ON s.id = n.session_id
+                        WHERE e.to_id IN ${sql.in(topicIds)}
+                          AND e.kind = 'about'
+                          AND n.project_id = ${project.id}
+                          AND ${meaningful}
+                          AND ${kindSql}
+                          ${challengedWhere}
+                          ${beforeClause}
+                          ${termWhere}
+                          ${excludeWhere}
+                        GROUP BY n.id
+                        ORDER BY n.seq DESC
+                        LIMIT ${options.rowLimit}`,
+                    })();
+                  }
+
+                  if (challengedOnly) {
+                    return yield* SqlSchema.findAll({
+                      Request: Schema.Void,
+                      Result: BrowseMemoryRow,
+                      execute: () => sql`
+                        SELECT n.seq, n.id, n.project_id, p.name AS project_name, n.session_id,
+                          s.title AS session_title, n.kind, n.text, n.created_at
+                        FROM interpretations i
+                        JOIN nodes n ON n.id = i.target_id
+                        JOIN projects p ON p.id = n.project_id
+                        LEFT JOIN sessions s ON s.id = n.session_id
+                        WHERE i.kind IN ('corrects', 'retracts')
+                          AND n.project_id = ${project.id}
+                          AND ${meaningful}
+                          AND ${kindSql}
+                          ${beforeClause}
+                          ${termWhere}
+                          ${excludeWhere}
+                        GROUP BY n.id
+                        ORDER BY n.seq DESC
+                        LIMIT ${options.rowLimit}`,
+                    })();
+                  }
+
+                  if (kindFilter === "curated") {
+                    const [notesAndPlans, targeted, authored] = yield* Effect.all(
+                      [
+                        SqlSchema.findAll({
+                          Request: Schema.Void,
+                          Result: BrowseMemoryRow,
+                          execute: () => sql`
+                            SELECT n.seq, n.id, n.project_id, p.name AS project_name, n.session_id,
+                              s.title AS session_title, n.kind, n.text, n.created_at
+                            FROM nodes n
+                            JOIN projects p ON p.id = n.project_id
+                            LEFT JOIN sessions s ON s.id = n.session_id
+                            WHERE n.project_id = ${project.id}
+                              AND n.kind IN ('note', 'plan')
+                              AND ${meaningful}
+                              ${beforeClause}
+                              ${termWhere}
+                              ${excludeWhere}
+                            ORDER BY n.seq DESC
+                            LIMIT ${options.rowLimit}`,
+                        })(),
+                        SqlSchema.findAll({
+                          Request: Schema.Void,
+                          Result: BrowseMemoryRow,
+                          execute: () => sql`
+                            SELECT n.seq, n.id, n.project_id, p.name AS project_name, n.session_id,
+                              s.title AS session_title, n.kind, n.text, n.created_at
+                            FROM interpretations i
+                            JOIN nodes n ON n.id = i.target_id
+                            JOIN projects p ON p.id = n.project_id
+                            LEFT JOIN sessions s ON s.id = n.session_id
+                            WHERE i.kind IN ('corrects', 'retracts')
+                              AND n.project_id = ${project.id}
+                              AND ${meaningful}
+                              ${beforeClause}
+                              ${termWhere}
+                              ${excludeWhere}
+                            GROUP BY n.id
+                            ORDER BY n.seq DESC
+                            LIMIT ${options.rowLimit}`,
+                        })(),
+                        SqlSchema.findAll({
+                          Request: Schema.Void,
+                          Result: BrowseMemoryRow,
+                          execute: () => sql`
+                            SELECT n.seq, n.id, n.project_id, p.name AS project_name, n.session_id,
+                              s.title AS session_title, n.kind, n.text, n.created_at
+                            FROM interpretations i
+                            JOIN nodes n ON n.id = i.node_id
+                            JOIN projects p ON p.id = n.project_id
+                            LEFT JOIN sessions s ON s.id = n.session_id
+                            WHERE i.kind IN ('corrects', 'retracts')
+                              AND n.project_id = ${project.id}
+                              AND ${meaningful}
+                              ${beforeClause}
+                              ${termWhere}
+                              ${excludeWhere}
+                            GROUP BY n.id
+                            ORDER BY n.seq DESC
+                            LIMIT ${options.rowLimit}`,
+                        })(),
+                      ],
+                      { concurrency: 1 },
+                    );
+                    const merged = new Map<string, typeof BrowseMemoryRow.Type>();
+                    for (const row of [...notesAndPlans, ...targeted, ...authored]) {
+                      merged.set(row.id, row);
+                    }
+                    return [...merged.values()]
+                      .toSorted((a, b) => b.seq - a.seq)
+                      .slice(0, options.rowLimit);
+                  }
+
+                  return yield* SqlSchema.findAll({
+                    Request: Schema.Void,
+                    Result: BrowseMemoryRow,
+                    execute: () => sql`
+                      SELECT n.seq, n.id, n.project_id, p.name AS project_name, n.session_id,
+                        s.title AS session_title, n.kind, n.text, n.created_at
+                      FROM nodes n
+                      JOIN projects p ON p.id = n.project_id
+                      LEFT JOIN sessions s ON s.id = n.session_id
+                      WHERE n.project_id = ${project.id}
+                        AND ${meaningful}
+                        AND ${kindSql}
+                        ${beforeClause}
+                        ${termWhere}
+                        ${excludeWhere}
+                      ORDER BY n.seq DESC
+                      LIMIT ${options.rowLimit}`,
+                  })();
+                });
+
               if (trimmed.length > 0) {
-                const fetchLimit =
-                  kindFilter === "all" && !challengedOnly ? limit : Math.min(limit * 3, 80);
+                const narrowFilter = kindFilter !== "all" || challengedOnly || activeTopic !== null;
+                const fetchLimit = narrowFilter ? 80 : limit;
                 const found = yield* memorySearch.find({
                   query: trimmed,
                   projectId: project.id,
@@ -547,14 +864,16 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
                 const sessionIds = found.matches.flatMap((match) =>
                   match.sessionId === null ? [] : [match.sessionId],
                 );
-                const [challenges, topics, titles] = yield* buildEnrichment(nodeIds, sessionIds);
+                const [challenges, topics, titles, outgoing] = yield* buildEnrichment(
+                  nodeIds,
+                  sessionIds,
+                );
                 const titleMap = HashMap.fromIterable(
                   Iterable.map(titles, (row) => [row.id, row.title] as const),
                 );
-                const items: ReadonlyArray<ProjectMemoryItem> = Arr.filterMap(
+                const primaryItems: ReadonlyArray<ProjectMemoryItem> = Arr.filterMap(
                   found.matches,
                   (match) => {
-                    if (!matchesKindFilter(match.kind, kindFilter)) return Result.failVoid;
                     const nodeChallenges = challenges.filter((row) => row.target_id === match.id);
                     const unconfirmed = Arr.dedupe(
                       nodeChallenges
@@ -567,6 +886,13 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
                         .filter((row) => row.status === "applied")
                         .map((row) => row.node_id),
                     ]);
+                    const isChallenged =
+                      superseded.length > 0 ||
+                      unconfirmed.length > 0 ||
+                      HashSet.has(outgoing, match.id);
+                    if (!matchesKindFilter(match.kind, kindFilter, isChallenged)) {
+                      return Result.failVoid;
+                    }
                     if (challengedOnly && superseded.length === 0 && unconfirmed.length === 0) {
                       return Result.failVoid;
                     }
@@ -575,6 +901,12 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
                         .filter((row) => row.from_id === match.id)
                         .map((row) => row.topic_text.slice(0, 120)),
                     );
+                    if (
+                      activeTopic !== null &&
+                      !nodeTopics.some((label) => label.toLowerCase() === activeTopic.toLowerCase())
+                    ) {
+                      return Result.failVoid;
+                    }
                     const sessionTitle =
                       match.sessionId === null
                         ? null
@@ -608,91 +940,72 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
                     });
                   },
                 ).slice(0, limit);
+
+                let items = primaryItems;
+                if (narrowFilter && primaryItems.length < limit) {
+                  const terms = Arr.dedupe(
+                    trimmed.split(/\s+/u).filter((token) => token.length > 0),
+                  ).slice(0, 6);
+                  const supplementRows = yield* browseQueryRows({
+                    rowLimit: limit - primaryItems.length,
+                    terms,
+                    excludeIds: primaryItems.map((item) => item.nodeId),
+                  });
+                  if (supplementRows.length > 0) {
+                    const supplementItems = yield* enrichBrowseRows(supplementRows);
+                    items = [...primaryItems, ...supplementItems].slice(0, limit);
+                  }
+                }
                 return {
                   projectId: project.id,
                   query: trimmed,
                   mode: "search" as const,
-                  counts: {
-                    totalNodes: counts.total_nodes,
-                    topicCount: counts.topic_count,
-                    noteCount: counts.note_count,
-                    challengedCount: counts.challenged_count,
-                  },
+                  counts,
+                  topTopics,
+                  activeTopic,
+                  hasMore: false,
+                  nextBeforeSeq: null,
                   items,
                 };
               }
-              const challengedClause = challengedOnly
-                ? "AND EXISTS (SELECT 1 FROM interpretations i WHERE i.target_id = n.id AND i.kind IN ('corrects', 'retracts'))"
-                : "";
-              const rows = yield* SqlSchema.findAll({
-                Request: Schema.Struct({ projectId: Schema.String, limit: Schema.Int }),
-                Result: BrowseMemoryRow,
-                execute: (request) => sql`
-                  SELECT n.id, n.project_id, p.name AS project_name, n.session_id,
-                    s.title AS session_title, n.kind, n.text, n.created_at
-                  FROM nodes n
-                  JOIN projects p ON p.id = n.project_id
-                  LEFT JOIN sessions s ON s.id = n.session_id
-                  WHERE n.project_id = ${request.projectId}
-                    AND ${sql.literal(meaningfulNodeFilter)}
-                    AND ${sql.literal(browseKindSql(kindFilter))}
-                    ${sql.literal(challengedClause)}
-                  ORDER BY n.seq DESC
-                  LIMIT ${request.limit}`,
-              })({ projectId: project.id, limit });
-              const nodeIds = rows.map((row) => row.id);
-              const [challenges, topics] = yield* Effect.all(
-                [challengeRowsFor(nodeIds), topicRowsFor(nodeIds)],
-                { concurrency: 1 },
-              );
-              const items: ReadonlyArray<ProjectMemoryItem> = rows.map((row) => {
-                const nodeChallenges = challenges.filter((entry) => entry.target_id === row.id);
-                const superseded = Arr.dedupe(
-                  nodeChallenges
-                    .filter((entry) => entry.status === "applied")
-                    .map((entry) => entry.node_id),
-                );
-                const unconfirmed = Arr.dedupe(
-                  nodeChallenges
-                    .filter((entry) => entry.status === "unconfirmed")
-                    .map((entry) => entry.node_id),
-                );
-                const nodeTopics = Arr.dedupe(
-                  topics
-                    .filter((entry) => entry.from_id === row.id)
-                    .map((entry) => entry.topic_text.slice(0, 120)),
-                );
-                return {
-                  nodeId: row.id,
-                  projectId: row.project_id,
-                  projectName: row.project_name,
-                  fromOtherProject: row.project_id !== project.id,
-                  sessionId: row.session_id,
-                  sessionTitle: row.session_title,
-                  kind: row.kind,
-                  isNote: row.kind === "note",
-                  createdAt: row.created_at,
-                  snippet: row.text.slice(0, 300),
-                  matchedSpan: null,
-                  score: null,
-                  latest: superseded.length > 0 ? "superseded" : "unchanged",
-                  supersededBy: superseded,
-                  unconfirmedChallenges: unconfirmed,
-                  topics: nodeTopics,
-                };
+
+              const rows = yield* browseQueryRows({
+                rowLimit: limit + 1,
+                terms: [],
+                excludeIds: [],
               });
+              const hasMore = rows.length > limit;
+              const pageRows = rows.slice(0, limit);
+              const items = yield* enrichBrowseRows(pageRows);
               return {
                 projectId: project.id,
                 query: "",
                 mode: "browse" as const,
-                counts: {
-                  totalNodes: counts.total_nodes,
-                  topicCount: counts.topic_count,
-                  noteCount: counts.note_count,
-                  challengedCount: counts.challenged_count,
-                },
+                counts,
+                topTopics,
+                activeTopic,
+                hasMore,
+                nextBeforeSeq: hasMore ? (pageRows.at(-1)?.seq ?? null) : null,
                 items,
               };
+            }),
+          ),
+          Effect.catchTag("ProjectNotFound", projectNotFound, storageFailure),
+        ),
+      knowledgeJobs: ({ params }) =>
+        projects.get(params.project).pipe(
+          Effect.flatMap((project) => knowledgeJobs.status(project.id)),
+          Effect.catchTag("ProjectNotFound", projectNotFound, storageFailure),
+        ),
+      knowledgeJobAction: ({ params, payload }) =>
+        projects.get(params.project).pipe(
+          Effect.flatMap((project) =>
+            ProjectKnowledgeJobCommand.match(payload, {
+              start_tracking: ({ retryFailed }) =>
+                knowledgeJobs.startTracking(project.id, { retryFailed }),
+              stop_tracking: () => knowledgeJobs.stopTracking(project.id),
+              start_wiki: () => knowledgeJobs.startWiki(project.id),
+              stop_wiki: () => knowledgeJobs.stopWiki(project.id),
             }),
           ),
           Effect.catchTag("ProjectNotFound", projectNotFound, storageFailure),

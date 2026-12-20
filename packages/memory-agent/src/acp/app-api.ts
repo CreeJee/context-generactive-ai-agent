@@ -2,6 +2,8 @@ import { Effect, Function as EffectFunction, Match, Result, Schema } from "effec
 import {
   ProjectKanbanCommand,
   ProjectKanbanSettings,
+  ProjectKnowledgeJobCommand,
+  ProjectKnowledgeJobsView,
   ProjectSettings,
 } from "../api/app-api/projects.ts";
 import { CompatibleModelList, CompatibleTestResult } from "../api/app-api/providers.ts";
@@ -451,6 +453,22 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
     /** A project's protected branches and Goal order. */
     projectKanban: (projectId: string) =>
       request(ProjectKanbanSettings, `/api/projects/${encodeURIComponent(projectId)}/kanban`),
+
+    /** A project's knowledge base batch job coverage and running states. */
+    projectKnowledgeJobs: (projectId: string) =>
+      request(
+        ProjectKnowledgeJobsView,
+        `/api/projects/${encodeURIComponent(projectId)}/knowledge-jobs`,
+      ),
+
+    /** Starts or stops a project's provenance tracking or LLM Wiki compilation job. */
+    projectKnowledgeJobAction: (projectId: string, command: ProjectKnowledgeJobCommand) =>
+      send(
+        ProjectKnowledgeJobCommand,
+        command,
+        ProjectKnowledgeJobsView,
+        `/api/projects/${encodeURIComponent(projectId)}/knowledge-jobs`,
+      ),
 
     /** Replaces the branches the project's Goals never auto-merge into. */
     setProtectedBranches: (projectId: string, protectedBranches: ReadonlyArray<string>) =>

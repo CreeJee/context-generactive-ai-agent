@@ -155,6 +155,7 @@ export const ProjectWikiView = Schema.Struct({
 export type ProjectWikiView = typeof ProjectWikiView.Type;
 
 export const ProjectMemoryKindFilter = Schema.Literals([
+  "curated",
   "all",
   "topic",
   "note",
@@ -163,6 +164,13 @@ export const ProjectMemoryKindFilter = Schema.Literals([
   "observation",
 ]);
 export type ProjectMemoryKindFilter = typeof ProjectMemoryKindFilter.Type;
+
+export const ProjectTopicSummary = Schema.Struct({
+  topicId: Schema.String,
+  label: Schema.String,
+  linkedCount: Schema.Int,
+});
+export type ProjectTopicSummary = typeof ProjectTopicSummary.Type;
 
 export const ProjectMemoryItem = Schema.Struct({
   nodeId: Schema.String,
@@ -192,11 +200,118 @@ export const ProjectMemoryView = Schema.Struct({
     totalNodes: Schema.Int,
     topicCount: Schema.Int,
     noteCount: Schema.Int,
+    planCount: Schema.Int,
     challengedCount: Schema.Int,
   }),
+  topTopics: Schema.Array(ProjectTopicSummary),
+  activeTopic: Schema.NullOr(Schema.String),
+  hasMore: Schema.Boolean,
+  nextBeforeSeq: Schema.NullOr(Schema.Int),
   items: Schema.Array(ProjectMemoryItem),
 });
 export type ProjectMemoryView = typeof ProjectMemoryView.Type;
+
+export const KnowledgeJobFailure = Schema.Literals([
+  "storage",
+  "embedding",
+  "model_unavailable",
+  "model_unreachable",
+  "internal",
+]);
+export type KnowledgeJobFailure = typeof KnowledgeJobFailure.Type;
+
+export const ProjectKnowledgeCoverage = Schema.Struct({
+  eligibleStatements: Schema.Int,
+  trackedStatements: Schema.Int,
+  pendingStatements: Schema.Int,
+  unqueuedStatements: Schema.Int,
+  failedStatements: Schema.Int,
+  unembeddedNodes: Schema.Int,
+});
+export type ProjectKnowledgeCoverage = typeof ProjectKnowledgeCoverage.Type;
+
+export const KnowledgeTrackingState = JsonTaggedUnion({
+  idle: {},
+  running: {
+    startedAt: Schema.String,
+    phase: Schema.Literals(["indexing", "interpreting"]),
+    done: Schema.Int,
+    total: Schema.Int,
+    topicsAdded: Schema.Int,
+    correctionsAdded: Schema.Int,
+    failedInRun: Schema.Int,
+  },
+  completed: {
+    startedAt: Schema.String,
+    completedAt: Schema.String,
+    processed: Schema.Int,
+    topicsAdded: Schema.Int,
+    correctionsAdded: Schema.Int,
+    failedInRun: Schema.Int,
+  },
+  failed: {
+    reason: KnowledgeJobFailure,
+    at: Schema.String,
+    processed: Schema.Int,
+  },
+  stopped: {
+    at: Schema.String,
+    processed: Schema.Int,
+  },
+});
+export type KnowledgeTrackingState = typeof KnowledgeTrackingState.Type;
+
+export const WikiCompileAdded = Schema.Struct({
+  domainPages: Schema.Int,
+  domainRules: Schema.Int,
+  knowledgeArticles: Schema.Int,
+  adrs: Schema.Int,
+  glossaryTerms: Schema.Int,
+});
+export type WikiCompileAdded = typeof WikiCompileAdded.Type;
+
+export const WikiCompileState = JsonTaggedUnion({
+  idle: {},
+  running: {
+    startedAt: Schema.String,
+    phase: Schema.Literals(["gathering", "distilling", "promoting"]),
+    clustersDone: Schema.Int,
+    clustersTotal: Schema.Int,
+    entriesPrepared: Schema.Int,
+  },
+  completed: {
+    startedAt: Schema.String,
+    completedAt: Schema.String,
+    promotedRevision: Schema.NullOr(Schema.Int),
+    clustersProcessed: Schema.Int,
+    added: WikiCompileAdded,
+    skippedImpure: Schema.Int,
+  },
+  failed: {
+    reason: KnowledgeJobFailure,
+    at: Schema.String,
+  },
+  stopped: {
+    at: Schema.String,
+  },
+});
+export type WikiCompileState = typeof WikiCompileState.Type;
+
+export const ProjectKnowledgeJobsView = Schema.Struct({
+  projectId: Schema.String,
+  coverage: ProjectKnowledgeCoverage,
+  tracking: KnowledgeTrackingState,
+  wikiCompilation: WikiCompileState,
+});
+export type ProjectKnowledgeJobsView = typeof ProjectKnowledgeJobsView.Type;
+
+export const ProjectKnowledgeJobCommand = JsonTaggedUnion({
+  start_tracking: { retryFailed: Schema.optional(Schema.Boolean) },
+  stop_tracking: {},
+  start_wiki: {},
+  stop_wiki: {},
+});
+export type ProjectKnowledgeJobCommand = typeof ProjectKnowledgeJobCommand.Type;
 
 const EvidenceExcerpt = Schema.Struct({
   id: Schema.String,
@@ -480,6 +595,8 @@ export class ProjectsGroup extends HttpApiGroup.make("projects")
       query: {
         q: Schema.optional(Schema.String),
         kind: Schema.optional(ProjectMemoryKindFilter),
+        topic: Schema.optional(Schema.String),
+        beforeSeq: Schema.optional(Schema.FiniteFromString),
         crossProject: Schema.optional(Schema.Literals(["0", "1"])),
         challengedOnly: Schema.optional(Schema.Literals(["0", "1"])),
         limit: Schema.optional(Schema.FiniteFromString),
@@ -498,6 +615,23 @@ export class ProjectsGroup extends HttpApiGroup.make("projects")
       },
       success: ProjectMemoryNodeDetail,
       error: [UnknownProject, UnknownMemoryNode, KanbanStorageFailed],
+    }),
+    /**
+     * Per-project knowledge base batch jobs: coverage, provenance tracking, and LLM Wiki compilation.
+     */
+    HttpApiEndpoint.get("knowledgeJobs", "/api/projects/:project/knowledge-jobs", {
+      params: project,
+      success: ProjectKnowledgeJobsView,
+      error: [UnknownProject, KanbanStorageFailed],
+    }),
+    /**
+     * Starts or stops the project's provenance batch tracking or LLM Wiki compilation job.
+     */
+    HttpApiEndpoint.post("knowledgeJobAction", "/api/projects/:project/knowledge-jobs", {
+      params: project,
+      payload: ProjectKnowledgeJobCommand,
+      success: ProjectKnowledgeJobsView,
+      error: [UnknownProject, KanbanStorageFailed],
     }),
   )
   .middleware(SameSite) {}

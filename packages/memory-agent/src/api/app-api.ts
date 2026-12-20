@@ -71,10 +71,15 @@ export {
 export {
   ChallengedProvenanceNode,
   ExternalAgentCommand,
+  KnowledgeJobFailure,
+  KnowledgeTrackingState,
   McpCommand,
   ProjectAgentAssumption,
   ProjectKanbanCommand,
   ProjectKanbanSettings,
+  ProjectKnowledgeCoverage,
+  ProjectKnowledgeJobCommand,
+  ProjectKnowledgeJobsView,
   ProjectMemoryItem,
   ProjectMemoryKindFilter,
   ProjectMemoryNodeDetail,
@@ -83,7 +88,10 @@ export {
   ProjectQuestionBundle,
   ProjectSettings,
   ProjectStakeholderQuestion,
+  ProjectTopicSummary,
   ProjectWikiView,
+  WikiCompileAdded,
+  WikiCompileState,
 } from "./app-api/projects.ts";
 export {
   CompatibleAccountCommand,

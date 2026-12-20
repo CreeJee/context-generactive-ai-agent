@@ -81,6 +81,7 @@ import { EmbeddingSetup } from "./memory/embedding/setup.ts";
 import { nativeVectorIndexLayer } from "./memory/embedding/native-vector-index.ts";
 import { Graph } from "./memory/graph.ts";
 import { Interpreter } from "./memory/interpret.ts";
+import { ProjectKnowledgeJobs } from "./memory/knowledge-jobs.ts";
 import { Interpretations } from "./memory/interpretations.ts";
 import { Nodes } from "./memory/nodes.ts";
 import { PlanNodes } from "./workflow/plan-nodes.ts";
@@ -463,6 +464,8 @@ function memoryAgentLayerBody(storageRoot: string, options: MemoryAgentLayerOpti
   return AgentChat.layer.pipe(
     // Above the kanban runtime, so approving a spec reaches the merge queue.
     Layer.provideMerge(WorkflowTools.layer),
+    // Above Interpreter, Indexer, Embedder, and Wiki for project batch jobs.
+    Layer.provideMerge(ProjectKnowledgeJobs.layer),
     Layer.provideMerge(kanbanRuntime),
     Layer.provideMerge(
       Layer.mergeAll(

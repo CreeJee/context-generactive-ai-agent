@@ -21,7 +21,12 @@ import { AppApi, appRefusalStatus } from "../../src/api/app-api.ts";
 import { JsonTaggedUnion } from "../../src/json-tagged-union.ts";
 import { CompatibleAccountsView } from "../../src/providers/openai-compatible-config.ts";
 import { EventsGroup } from "../../src/api/app-api/events.ts";
-import { ProjectKanbanCommand, ProjectSettings } from "../../src/api/app-api/projects.ts";
+import {
+  ProjectKanbanCommand,
+  ProjectKnowledgeJobCommand,
+  ProjectKnowledgeJobsView,
+  ProjectSettings,
+} from "../../src/api/app-api/projects.ts";
 import {
   DecisionAnswerInput,
   DisabledSkills,
@@ -61,6 +66,7 @@ import {
 import { Workflows } from "../../src/workflow/workflow.ts";
 import { Wiki } from "../../src/wiki/wiki.ts";
 import { GoalQuestions } from "../../src/questions/questions.ts";
+import { ProjectKnowledgeJobs } from "../../src/memory/knowledge-jobs.ts";
 import { allCopyText, questionBundles } from "../../src/questions/markdown.ts";
 import { overlayDiff, preReleaseBriefing } from "../../src/questions/briefing.ts";
 import { QuestionAnswerRequest, WikiCommand } from "../../src/api/app-api/sessions.ts";
@@ -266,6 +272,29 @@ const route = Effect.fnUntraced(function* (
   const projectBoards = /^\/api\/projects\/([^/]+)\/boards$/.exec(path);
   if (projectBoards !== null)
     return yield* answered(Effect.flatMap(Boards, (boards) => boards.list(projectBoards[1] ?? "")));
+  const projectKnowledgeJobs = /^\/api\/projects\/([^/]+)\/knowledge-jobs$/.exec(path);
+  if (projectKnowledgeJobs !== null && request.method === "GET") {
+    const projectId = decodeURIComponent(projectKnowledgeJobs[1] ?? "");
+    return yield* Effect.flatMap(ProjectKnowledgeJobs, (jobs) => jobs.status(projectId)).pipe(
+      Effect.flatMap((view) => Schema.encodeEffect(ProjectKnowledgeJobsView)(view)),
+      Effect.map((encoded) => Response.json(encoded)),
+    );
+  }
+  if (projectKnowledgeJobs !== null && request.method === "POST") {
+    const projectId = decodeURIComponent(projectKnowledgeJobs[1] ?? "");
+    const command = yield* Schema.decodeUnknownEffect(ProjectKnowledgeJobCommand)(yield* body);
+    return yield* Effect.flatMap(ProjectKnowledgeJobs, (jobs) =>
+      ProjectKnowledgeJobCommand.match(command, {
+        start_tracking: ({ retryFailed }) => jobs.startTracking(projectId, { retryFailed }),
+        stop_tracking: () => jobs.stopTracking(projectId),
+        start_wiki: () => jobs.startWiki(projectId),
+        stop_wiki: () => jobs.stopWiki(projectId),
+      }),
+    ).pipe(
+      Effect.flatMap((view) => Schema.encodeEffect(ProjectKnowledgeJobsView)(view)),
+      Effect.map((encoded) => Response.json(encoded)),
+    );
+  }
   const projectKanban = /^\/api\/projects\/([^/]+)\/kanban$/.exec(path);
   if (projectKanban !== null && request.method === "GET") {
     const projectId = projectKanban[1] ?? "";
@@ -789,6 +818,7 @@ export const appFetch = Effect.gen(function* () {
     | GoalSchedules
     | McpServers
     | Projects
+    | ProjectKnowledgeJobs
     | ProjectScheduler
     | ProjectSkills
     | ProviderRegistry

@@ -24,6 +24,7 @@ import type { ChildProcessSpawner } from "effect/process";
 import { SqlClient, type SqlError, SqlSchema } from "effect/sql";
 import type { AppApi, AppRequestFailed, ProjectSummary, RunSummary } from "../acp/app-api.ts";
 import { SessionChange, type SubagentTranscript } from "../api/app-api/sessions.ts";
+import { ProjectKnowledgeJobCommand, ProjectKnowledgeJobsView } from "../api/app-api/projects.ts";
 import {
   EmbeddingCommand,
   ImageSettingsCommand,
@@ -139,6 +140,8 @@ export type EngineMcpApi = GoalBoardApi &
     | "addProject"
     | "updateProject"
     | "projectKanban"
+    | "projectKnowledgeJobs"
+    | "projectKnowledgeJobAction"
     | "setProtectedBranches"
     | "setKanbanSettings"
     | "conversationSettings"
@@ -569,6 +572,22 @@ const readEngineSettingsSchema = Schema.toStandardJSONSchemaV1(
 );
 const updateEngineSettingsSchema = Schema.toStandardJSONSchemaV1(
   Schema.toStandardSchemaV1(UpdateEngineSettingsInput),
+);
+const ManageKnowledgeJobsInput = Schema.Struct({
+  folder: Schema.optionalKey(Folder),
+  projectId: Schema.optionalKey(
+    Schema.String.annotate({
+      description: "Project id (or name/root) as list_projects names it.",
+    }),
+  ),
+  action: Schema.optionalKey(
+    Schema.Literals(["status", "start_tracking", "stop_tracking", "start_wiki", "stop_wiki"]),
+  ),
+  retryFailed: Schema.optionalKey(Schema.Boolean),
+});
+const encodeKnowledgeJobsView = Schema.encodeEffect(ProjectKnowledgeJobsView);
+const manageKnowledgeJobsSchema = Schema.toStandardJSONSchemaV1(
+  Schema.toStandardSchemaV1(ManageKnowledgeJobsInput),
 );
 const listProjectsSchema = Schema.toStandardJSONSchemaV1(
   Schema.toStandardSchemaV1(ListProjectsInput),
@@ -2213,6 +2232,62 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     );
   });
 
+  const manageKnowledgeJobs = Effect.fn("EngineMcp.manageKnowledgeJobs")(function* ({
+    folder,
+    projectId,
+    action = "status",
+    retryFailed,
+  }: typeof ManageKnowledgeJobsInput.Type) {
+    if (projectId === undefined && folder === undefined) {
+      return yield* refused({ error: "invalid_input", reason: "projectId or folder needed" });
+    }
+    const projects = yield* allListedProjects(true);
+    const targetId =
+      folder !== undefined
+        ? Option.match(yield* projectAt(projects, folder), {
+            onNone: () =>
+              Result.fail<ProjectResolutionFailure>({
+                error: "project_not_found",
+                project: folder,
+              }),
+            onSome: ({ id }) => Result.succeed(id),
+          })
+        : yield* resolveProjectId(projects, projectId ?? "");
+    if (Result.isFailure(targetId)) return yield* refused(targetId.failure);
+    const view = yield* Match.value(action).pipe(
+      Match.when("status", () => api.projectKnowledgeJobs(targetId.success)),
+      Match.when("start_tracking", () =>
+        api.projectKnowledgeJobAction(
+          targetId.success,
+          ProjectKnowledgeJobCommand.cases.start_tracking.make({
+            ...optionalProperty("retryFailed", retryFailed),
+          }),
+        ),
+      ),
+      Match.when("stop_tracking", () =>
+        api.projectKnowledgeJobAction(
+          targetId.success,
+          ProjectKnowledgeJobCommand.cases.stop_tracking.make({}),
+        ),
+      ),
+      Match.when("start_wiki", () =>
+        api.projectKnowledgeJobAction(
+          targetId.success,
+          ProjectKnowledgeJobCommand.cases.start_wiki.make({}),
+        ),
+      ),
+      Match.when("stop_wiki", () =>
+        api.projectKnowledgeJobAction(
+          targetId.success,
+          ProjectKnowledgeJobCommand.cases.stop_wiki.make({}),
+        ),
+      ),
+      Match.exhaustive,
+    );
+    const encoded = yield* encodeKnowledgeJobsView(view).pipe(Effect.orDie);
+    return yield* answered(encoded);
+  });
+
   const listProjects = Effect.fn("EngineMcp.listProjects")(function* ({
     folder,
     includeHidden,
@@ -2818,6 +2893,16 @@ Answer only what the user decided. Answers the decision, the card before and aft
         annotations: { readOnlyHint: true, openWorldHint: false },
       },
       (input) => run(readGoalAgents(input)),
+    );
+    server.registerTool(
+      "manage_knowledge_jobs",
+      {
+        description:
+          "Read or control a project's knowledge base batch jobs without touching SQLite. `action`: `status` (default), `start_tracking` (backfill and run provenance/topic tracking; optional `retryFailed`), `stop_tracking`, `start_wiki` (compile non-superseded memory clusters into the LLM Wiki), or `stop_wiki`. Pass `folder` or `projectId`.",
+        inputSchema: manageKnowledgeJobsSchema,
+        annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+      },
+      (input) => run(manageKnowledgeJobs(input)),
     );
     server.registerTool(
       "control_goal_session",

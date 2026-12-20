@@ -534,6 +534,7 @@ export { readStructuredEvidence, traceStructuredEvidence } from "./memory/eviden
 export { Interpretations } from "./memory/interpretations.ts";
 export { meaningfulNodeFilter } from "./memory/quality.ts";
 export { Interpreter } from "./memory/interpret.ts";
+export { ProjectKnowledgeJobs } from "./memory/knowledge-jobs.ts";
 export {
   Embedder,
   EmbeddingError,

@@ -281,6 +281,7 @@ testAgent()("engine MCP endpoint", (it) => {
         "configure_project",
         "configure_compatible_endpoint",
         "read_goal_agents",
+        "manage_knowledge_jobs",
         "control_goal_session",
       ]);
       expect(tools.find((tool) => tool.name === "wait_goal_board")?.annotations).toMatchObject({
@@ -2336,5 +2337,30 @@ testAgent()("engine MCP endpoint", (it) => {
           value: { conversation: sessionId, items: [] },
         });
       }),
+  );
+
+  it.effect("manage_knowledge_jobs reads a registered project's knowledge coverage", () =>
+    Effect.gen(function* () {
+      const { project } = yield* freshProject();
+      const { handle, token } = yield* endpoint;
+      const client = yield* connected(handle, token);
+      const status = yield* called(client, "manage_knowledge_jobs", {
+        folder: project.root,
+      });
+      expect(status.refused).toBe(false);
+      expect(status.value).toMatchObject({
+        projectId: project.id,
+        coverage: {
+          eligibleStatements: 0,
+          trackedStatements: 0,
+          pendingStatements: 0,
+          unqueuedStatements: 0,
+          failedStatements: 0,
+          unembeddedNodes: 0,
+        },
+        tracking: { type: "idle" },
+        wikiCompilation: { type: "idle" },
+      });
+    }),
   );
 });

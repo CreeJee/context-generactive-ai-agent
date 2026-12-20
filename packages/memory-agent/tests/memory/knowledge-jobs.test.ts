@@ -1,0 +1,273 @@
+import { Effect, FileSystem, Option, Schema } from "effect";
+import { expect } from "vite-plus/test";
+import { KnowledgeTrackingState, WikiCompileState } from "../../src/api/app-api/projects.ts";
+import { Interpretations } from "../../src/memory/interpretations.ts";
+import { ProjectKnowledgeJobs } from "../../src/memory/knowledge-jobs.ts";
+import { Nodes } from "../../src/memory/nodes.ts";
+import { meaningfulNodeFilter } from "../../src/memory/quality.ts";
+import { Projects } from "../../src/projects/projects.ts";
+import { Sessions } from "../../src/sessions/sessions.ts";
+import { Wiki } from "../../src/wiki/wiki.ts";
+import { selectTestModel, defaultTestResponder } from "../support/provider.ts";
+import { sqlAll, sqlRun } from "../support/sql.ts";
+import { TestEnv, testAgent } from "../support/test-env.ts";
+
+const PlanRow = Schema.Struct({ detail: Schema.String });
+
+const seenDistillPrompts: Array<string> = [];
+
+const awaitUntil = <A, E>(
+  read: Effect.Effect<A, E>,
+  done: (value: A) => boolean,
+  remaining = 100,
+): Effect.Effect<A, E> =>
+  Effect.gen(function* () {
+    const value = yield* read;
+    if (done(value) || remaining <= 0) return value;
+    yield* Effect.sleep("20 millis");
+    return yield* awaitUntil(read, done, remaining - 1);
+  });
+
+const decodeClusterPayload = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      nodes: Schema.optional(
+        Schema.Array(Schema.Struct({ nodeId: Schema.String, text: Schema.String })),
+      ),
+    }),
+  ),
+);
+
+const distillResponder = (invocation: Parameters<typeof defaultTestResponder>[0]) => {
+  const instructions = invocation.system.join("\n");
+  if (!instructions.includes("You distill verified, non-superseded project memory nodes")) {
+    return defaultTestResponder(invocation);
+  }
+  const userMessage = invocation.history.findLast((message) => message.role === "user");
+  const content = userMessage?.content;
+  const text = Schema.is(Schema.String)(content)
+    ? content
+    : (content ?? []).flatMap((part) => (part.type === "text" ? [part.content] : [])).join("");
+  seenDistillPrompts.push(text);
+  const rawJson = text.match(/Evidence cluster \(JSON\): (.*)$/s)?.[1] ?? "{}";
+  const payload = Option.getOrUndefined(decodeClusterPayload(rawJson));
+  const firstNode = payload?.nodes?.[0];
+  const nodeId = firstNode?.nodeId ?? "missing-node";
+  return {
+    text: JSON.stringify({
+      domainPages: [
+        {
+          slug: "refund-policy",
+          title: "환불 정책",
+          summary: "결제 취소 및 환불 기준을 설명합니다.",
+          nodeId,
+          quote: firstNode?.text.slice(0, 60) ?? "",
+        },
+        {
+          slug: "hallucinated-page",
+          title: "유령 페이지",
+          summary: "없는 노드 인용",
+          nodeId: "does-not-exist",
+          quote: "invalid",
+        },
+      ],
+      domainRules: [
+        {
+          slug: "refund-policy",
+          ruleId: "window",
+          body: "환불은 결제 후 14일 안에 신청할 수 있다.",
+          nodeId,
+          quote: "14일",
+        },
+        {
+          slug: "refund-policy",
+          ruleId: "impure-path",
+          body: "apps/agent/src/index.ts 파일에서 검사한다.",
+          nodeId,
+          quote: "impure",
+        },
+      ],
+      knowledgeArticles: [
+        {
+          slug: "clearing-cycle",
+          title: "정산 주기 배경",
+          summary: "카드사 정산 일정 안내",
+          body: "국내 카드사 정산은 보통 영업일 기준 2~3일이 걸린다.",
+          relatedDomainSlugs: ["refund-policy"],
+          nodeId,
+          quote: "영업일 기준",
+        },
+        {
+          slug: "impure-normative",
+          title: "금지 규칙 혼입",
+          summary: "잘못 분류된 규범",
+          body: "환불 승인은 반드시 관리자만 처리해야 한다.",
+          relatedDomainSlugs: ["refund-policy"],
+          nodeId,
+          quote: "반드시",
+        },
+      ],
+      adrs: [],
+      glossary: [
+        {
+          domainTerm: "환불 요청",
+          codeTerm: "RefundRequest",
+          meaning: "고객이 결제 취소를 요청한 건",
+          forbiddenSynonyms: ["취소건"],
+          nodeId,
+          quote: "환불",
+        },
+      ],
+    }),
+  };
+};
+
+testAgent({ testProvider: { responder: distillResponder } })("project knowledge jobs", (it) => {
+  it.effect("uses nodes_meaningful_kind index for project kind counts and top topics", () =>
+    Effect.gen(function* () {
+      const countsPlan = yield* Schema.decodeUnknownEffect(Schema.Array(PlanRow))(
+        yield* sqlAll(
+          `EXPLAIN QUERY PLAN
+           SELECT n.kind AS kind, count(*) AS count
+           FROM nodes n
+           WHERE n.project_id = ?
+             AND n.kind IN ('user', 'assistant', 'tool_call', 'tool_result', 'file_observation', 'topic', 'note', 'plan')
+             AND ${meaningfulNodeFilter}
+           GROUP BY n.kind`,
+          "p1",
+        ),
+      );
+      expect(countsPlan.some((row) => row.detail.includes("nodes_meaningful_kind"))).toBe(true);
+
+      const topicsPlan = yield* Schema.decodeUnknownEffect(Schema.Array(PlanRow))(
+        yield* sqlAll(
+          `EXPLAIN QUERY PLAN
+           SELECT n.id AS topic_id, n.text AS label, count(e.from_id) AS linked_count
+           FROM nodes n
+           JOIN edges e ON e.to_id = n.id AND e.kind = 'about'
+           WHERE n.project_id = ?
+             AND n.kind = 'topic'
+             AND ${meaningfulNodeFilter}
+           GROUP BY n.id
+           ORDER BY linked_count DESC, n.seq DESC
+           LIMIT 24`,
+          "p1",
+        ),
+      );
+      expect(topicsPlan.some((row) => row.detail.includes("nodes_meaningful_kind"))).toBe(true);
+    }),
+  );
+
+  it.effect("backfills unqueued user statements and tracks topics and corrections", () =>
+    Effect.gen(function* () {
+      yield* selectTestModel();
+      const env = yield* TestEnv;
+      const fs = yield* FileSystem.FileSystem;
+      const project = yield* (yield* Projects).add(
+        yield* fs.makeTempDirectory({ directory: env.base }),
+      );
+      const session = yield* (yield* Sessions).create(project.id);
+      const nodes = yield* Nodes;
+      const first = yield* nodes.append({
+        projectId: project.id,
+        sessionId: session.id,
+        kind: "user",
+        text: "DB는 SQLite로 간다 #database",
+      });
+      yield* nodes.append({
+        projectId: project.id,
+        sessionId: session.id,
+        kind: "user",
+        text: "아니 Postgres로 바꾸자 [corrects:SQLite] #database",
+      });
+      // Simulate imported history that skipped interpret_jobs.
+      yield* sqlRun("DELETE FROM interpret_jobs WHERE node_id = ?", first.id);
+
+      const jobs = yield* ProjectKnowledgeJobs;
+      const before = yield* jobs.status(project.id);
+      expect(before.coverage.eligibleStatements).toBe(2);
+      expect(before.coverage.unqueuedStatements).toBe(1);
+
+      yield* jobs.startTracking(project.id, { retryFailed: true });
+      const finished = yield* awaitUntil(
+        jobs.status(project.id),
+        (view) => !KnowledgeTrackingState.guards.running(view.tracking),
+      );
+      expect(KnowledgeTrackingState.guards.completed(finished.tracking)).toBe(true);
+      expect(finished.coverage.trackedStatements).toBe(2);
+      expect(finished.coverage.unqueuedStatements).toBe(0);
+    }),
+  );
+
+  it.effect(
+    "compiles non-superseded memory clusters into LLM Wiki, filters impure/hallucinated entries, and raises base revision",
+    () =>
+      Effect.gen(function* () {
+        seenDistillPrompts.length = 0;
+        yield* selectTestModel();
+        const env = yield* TestEnv;
+        const fs = yield* FileSystem.FileSystem;
+        const project = yield* (yield* Projects).add(
+          yield* fs.makeTempDirectory({ directory: env.base }),
+        );
+        const session = yield* (yield* Sessions).create(project.id);
+        const nodes = yield* Nodes;
+        const oldNode = yield* nodes.append({
+          projectId: project.id,
+          sessionId: session.id,
+          kind: "user",
+          text: "초기 환불 기한은 7일이다 (superseded-sentinel).",
+        });
+        const newNode = yield* nodes.append({
+          projectId: project.id,
+          sessionId: session.id,
+          kind: "user",
+          text: "환불 기한은 14일로 변경한다.",
+        });
+        yield* nodes.append({
+          projectId: project.id,
+          sessionId: session.id,
+          kind: "note",
+          text: "환불은 결제 후 14일 안에 신청하며 국내 카드사 정산은 영업일 기준 2~3일이 걸린다.",
+        });
+        yield* (yield* Interpretations).record({
+          nodeId: newNode.id,
+          kind: "corrects",
+          targetId: oldNode.id,
+          status: "applied",
+          reason: "기한 연장",
+          model: "fast-1",
+        });
+
+        const jobs = yield* ProjectKnowledgeJobs;
+        yield* jobs.startWiki(project.id);
+        const finished = yield* awaitUntil(
+          jobs.status(project.id),
+          (view) => !WikiCompileState.guards.running(view.wikiCompilation),
+        );
+        expect(WikiCompileState.guards.completed(finished.wikiCompilation)).toBe(true);
+        if (WikiCompileState.guards.completed(finished.wikiCompilation)) {
+          expect(finished.wikiCompilation.promotedRevision).toBe(1);
+          expect(finished.wikiCompilation.skippedImpure).toBe(2);
+          expect(finished.wikiCompilation.added).toEqual({
+            domainPages: 1,
+            domainRules: 1,
+            knowledgeArticles: 1,
+            adrs: 0,
+            glossaryTerms: 1,
+          });
+        }
+        // Superseded statement must never enter distillation prompts; existingWiki must be present.
+        expect(seenDistillPrompts.length).toBeGreaterThan(0);
+        expect(seenDistillPrompts.every((p) => !p.includes("superseded-sentinel"))).toBe(true);
+        expect(seenDistillPrompts.every((p) => p.includes('"existingWiki"'))).toBe(true);
+
+        const baseView = yield* (yield* Wiki).readView(project.id, null);
+        expect(baseView.baseRevision).toBe(1);
+        expect(baseView.domainPages.map(({ value }) => value.slug)).toEqual(["refund-policy"]);
+        expect(baseView.domainPages[0]?.value.rules).toHaveLength(1);
+        expect(baseView.knowledge.map(({ value }) => value.slug)).toEqual(["clearing-cycle"]);
+        expect(baseView.glossary.map(({ value }) => value.codeTerm)).toEqual(["RefundRequest"]);
+      }),
+  );
+});
