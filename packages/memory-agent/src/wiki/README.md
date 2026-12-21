@@ -15,6 +15,8 @@
   - `domainLayerImpurity(fields)` — 순수성 검사 순수 함수. `packages/`·`apps/`·`src/`·`node_modules/` 경로 조각과 `.ts/.tsx/.js/.jsx/.mjs/.cjs` 확장자를 단어 경계로 찾는다(`edit_wiki_overlay`가 재사용).
   - `readView` — Base 또는 goalInstanceId 기준 유효 뷰. Overlay가 바꾼 항목에 표시가 붙는다.
   - `promoteOverlay(goalInstanceId)` — 활성 Overlay를 Base에 반영하고 `base_revision`을 1 올린 뒤 promoted로 둔다. 새 revision을 `Option`으로 돌려준다.
+  - `readBaseAtRevision(projectId, revision)` — 그 revision까지의 승격만 다시 펼친 Base. 최신 revision에서는 `readView(projectId, null)`과 같다.
+  - `entryHistory(projectId, kind, entryKey)` — 항목 하나를 쓰거나 지운 승격을 오래된 순으로. 지운 승격은 `entry`가 null이다.
   - `discardOverlay(goalInstanceId)` — 활성 Overlay를 discarded로 둔다. Base는 그대로다.
   - `detectOverlayConflicts` — Overlay를 연 뒤 Base에서 바뀐 키와 다른 활성 Overlay가 건드린 키를 결정론적으로 돌려준다(`conflicts.ts`의 `overlayConflicts`).
 - `contracts.ts` — 항목·뷰 Schema 계약.
@@ -25,6 +27,8 @@
 
 ## Invariants
 
+- 승격된 Overlay와 그 항목이 wiki의 이력이고, Base 표는 그 이력을 펼친 현재 모습이다. 이력은 더하기만 한다: 승격된 Overlay와 그 항목은 고치거나 지우거나 더할 수 없고(`wiki_history_*` 트리거, 'wiki history is append-only'), 정정과 삭제는 나중 승격으로 쌓는다. 이전 값으로 돌아가는 것도 그 값을 다시 쓰는 새 승격이다. 이력에서 내용을 없애는 기능은 없고, 프로젝트를 지울 때만 함께 사라진다.
+- 한 프로젝트에서 `promoted_revision`은 하나뿐이다(unique index).
 - 쓰기(put·delete)는 draft Overlay에만 된다. approved는 `OverlayLocked`, promoted/discarded는 `OverlayNotActive`로 거절한다. 상태 전이는 draft→approved(`approveOverlay`), approved→draft(`reopenOverlay`), 활성→promoted/discarded뿐이다.
 - 칸반 Goal 병합(`kanban/merge-queue.ts`)은 사람이 `SpecCheckRejected`에 `update_wiki`로 답하면 `reopenOverlay`로 Overlay를 draft로 열고, Goal 브랜치를 다시 검사·병합하기 전 `approveOverlay`로 다시 잠급니다(재잠금). 재잠금이 `OverlayEmpty`·`DomainLayerImpure`·`OverlayNotActive`로 거절되면 Goal은 `VerifyFailed`로 머물고 draft 스펙으로는 병합·승격하지 않습니다. 다시 잠기면 같은 head에서 인터페이스 검사·행동 스펙·Goal 검증을 처음부터 다시 돕니다(재검증).
 - 순수성 검사는 Overlay가 쓴 domain_page(title, summary)와 domain_rule(body)에만 한다. ADR(modulePaths 등)과 단어사전은 검사하지 않는다.

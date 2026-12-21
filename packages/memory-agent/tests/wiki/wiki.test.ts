@@ -2,6 +2,7 @@ import { it } from "@effect/vitest";
 import { Effect, Layer, Option } from "effect";
 import { describe, expect } from "vite-plus/test";
 import { DatabaseSync } from "node:sqlite";
+import { inspect } from "node:util";
 import { sqlExec, sqlGet } from "../../tests/support/sql.ts";
 import { Database, migrateDatabase } from "../../src/db/database.ts";
 import type { GlossaryEntry } from "../../src/wiki/contracts.ts";
@@ -47,6 +48,76 @@ const seedBase = Effect.gen(function* () {
 });
 
 describe("Wiki", () => {
+  it.effect("rebuilds Base at any revision from its promotions, and the latest equals Base", () =>
+    Effect.gen(function* () {
+      const wiki = yield* seedBase;
+      const atRevision1 = yield* wiki.readView("project", null);
+
+      yield* wiki.putDomainPage("project", "correction", page("order", "주문서"));
+      yield* wiki.putDomainPage("project", "correction", page("refund", "환불"));
+      yield* wiki.deleteGlossaryEntry("project", "correction", "주문");
+      yield* wiki.putGlossaryEntry("project", "correction", term("발주", "Order"));
+      yield* wiki.promoteOverlay("correction");
+      const atRevision2 = yield* wiki.readView("project", null);
+
+      yield* wiki.deleteDomainPage("project", "removal", "refund");
+      yield* wiki.promoteOverlay("removal");
+      const atRevision3 = yield* wiki.readView("project", null);
+
+      expect(yield* wiki.readBaseAtRevision("project", 1)).toEqual(atRevision1);
+      expect(yield* wiki.readBaseAtRevision("project", 2)).toEqual(atRevision2);
+      expect(yield* wiki.readBaseAtRevision("project", 3)).toEqual(atRevision3);
+      expect(atRevision3.domainPages.map(({ value }) => value.title)).toEqual(["주문서"]);
+
+      const orderPage = yield* wiki.entryHistory("project", "domain_page", "order");
+      expect(orderPage.map(({ revision, goalInstanceId }) => [revision, goalInstanceId])).toEqual([
+        [1, "seed"],
+        [2, "correction"],
+      ]);
+      const refundPage = yield* wiki.entryHistory("project", "domain_page", "refund");
+      expect(refundPage.map(({ revision, entry }) => [revision, entry === null])).toEqual([
+        [2, false],
+        [3, true],
+      ]);
+    }).pipe(withWiki),
+  );
+
+  it.effect("refuses to rewrite or remove a promotion, and still lets a draft change", () =>
+    Effect.gen(function* () {
+      yield* seedBase;
+      const refused = (statement: string) =>
+        Effect.map(Effect.flip(sqlExec(statement)), (failure) => inspect(failure, { depth: 8 }));
+      const appendOnly = "wiki history is append-only";
+      expect(
+        yield* refused(
+          "UPDATE wiki_overlay_entries SET entry = '{}' WHERE goal_instance_id = 'seed'",
+        ),
+      ).toContain(appendOnly);
+      expect(
+        yield* refused("DELETE FROM wiki_overlay_entries WHERE goal_instance_id = 'seed'"),
+      ).toContain(appendOnly);
+      expect(
+        yield* refused(
+          "INSERT INTO wiki_overlay_entries (project_id, goal_instance_id, kind, entry_key, entry, saved_at) VALUES ('project', 'seed', 'adr', 'late', '{}', 'now')",
+        ),
+      ).toContain(appendOnly);
+      expect(
+        yield* refused("UPDATE wiki_overlays SET status = 'draft' WHERE goal_instance_id = 'seed'"),
+      ).toContain(appendOnly);
+      expect(yield* refused("DELETE FROM wiki_overlays WHERE goal_instance_id = 'seed'")).toContain(
+        appendOnly,
+      );
+
+      const wiki = yield* Wiki;
+      yield* wiki.putDomainPage("project", "draft", page("refund", "환불"));
+      yield* wiki.putDomainPage("project", "draft", page("refund", "환불 정책"));
+      yield* wiki.discardOverlay("draft");
+
+      yield* sqlExec("DELETE FROM projects WHERE id = 'project'");
+      expect(yield* sqlGet("SELECT count(*) AS count FROM wiki_overlays")).toEqual({ count: 0 });
+    }).pipe(withWiki),
+  );
+
   it.effect("marks in the Goal's view what its Overlay changed and leaves Base alone", () =>
     Effect.gen(function* () {
       const wiki = yield* seedBase;

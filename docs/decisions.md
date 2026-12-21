@@ -7533,3 +7533,14 @@ T3 Code 설정 패널·프로젝트 설정·Goal 보드 런타임 화면에는 �
 - **격리·고속 `TestEnv` 및 스위트 재분류**: `packages/memory-agent/src/testing/`(`memory-agent/testing` subpath export)로 테스트 유틸을 모으고 `OAuthKeychain.memory`, `OpenAICompatibleSettings.memoryLayer`, `inMemoryVectorIndexLayer`, `SynchronizedRef` 캐시 사전 마이그레이션 SQLite 템플릿 DB를 기본 연결했다. `OpenAICompatibleSettings.layer`의 요구사항 타입을 `layers.ts`에서 `typeof OpenAICompatibleSettings.layer`로 맞추고, 무거운 `src/` 테스트와 네이티브 엔진 테스트를 `tests/` 및 `test:engine`으로 재분류해 `test:unit`을 3초 미만으로 줄였다.
 - **죽은 도구 제거·테스트 통합·런타임 수정**: 사용되지 않는 `0.5.1` code-skills/delegate 도구를 제거하고, 일회성 마이그레이션 테스트를 `tests/db/migrations.test.ts`로 통합하며, `tests/tool-effects.test.ts`를 정규식 파싱 대신 실제 런타임 도구 서비스 검증으로 다시 썼다. Effect `4.2.0`의 `OwnerWorkflowEngine`(`Workflow.intoResult` 내부 `deferredState.trackRun`, interrupt 시 `suspended = false` 및 `Effect.uninterruptible` 선저장, terminal 상태 가드), SQLite `3.54.1` `json(...)` 서브타입 유지, `model-feature-flags.ts`의 `Record.get` + `Option.contains(false)` 선택적 override 검사를 반영했다.
 - **고아 스크립트·의존성 정리 및 CI 일원화**: `tools/chat-store-check/`, `tools/navigation-verification.mjs`, `apps/agent/scripts/navigation-fixtures.ts`, `tsconfig.graph.json`, `ttsc`/`@ttsc/graph` 등 미사용 스크립트·의존성을 정리하고 `AGENTS.md`의 탐색 안내를 CodeGraph 단일로 맞췄다. `vp run ready`와 `.github/workflows/ci.yml`이 `vp check` → `vp run ratchet` → `vp run i18n:check` → `vp run typecheck` → `vp run test:lint` → `vp run -r test` → `vp run memory-agent#test:engine` → `vp run test:browser` → `vp run -r build`를 모두 실행한다.
+
+## 위키 이력은 더하기만 한다 (2026-12-21)
+
+- 계기: 위키화 결과를 사람이 승인해야 Base에 들어가게 바꾸면서, 잘못 승인한 것을 어떻게 바로잡는지가 문제가 됐다. 처음 안은 승격을 되돌리는 revert였다. 사용자가 방향을 바꿨다: 이력을 더하기만 하면 복잡한 revert가 필요 없고, 정정과 "이력에서 정말 지워야 하는가"가 처음부터 구분된다.
+- 확인한 것: Base는 Overlay 승격으로만 바뀌고, 승격된 Overlay의 항목을 지우는 코드는 없었다. 그래서 승격된 Overlay를 revision 순으로 늘어놓은 것이 이미 이력이었고, 정책으로 선언되거나 강제되지 않았을 뿐이다.
+- 결정(사용자):
+  - 승격된 Overlay와 그 항목은 고치거나 지우거나 더할 수 없다. SQLite 트리거가 막는다(`wikiHistoryAppendOnlyMigration`). 기억 노드의 `nodes_immutable`과 같은 방식이다.
+  - 정정은 나중 승격이다. 이전 값으로 돌아가는 것도 그 값을 다시 쓰는 새 승격이라 revert 기능을 두지 않는다.
+  - 이력에서 내용을 없애는 기능(graceful remove)은 만들지 않는다. 프로젝트를 지울 때만 이력이 함께 사라진다.
+- `Wiki.readBaseAtRevision`은 그 revision까지의 승격을 다시 펼쳐 Base를 만들고, `Wiki.entryHistory`는 항목 하나의 변천을 준다. 테스트가 "최신 revision을 다시 펼친 것 = Base"를 고정한다.
+- 남은 것: 누가 승인했는지는 아직 기록하지 않는다. 승인하는 곳이 여섯 군데(사용자의 승인, Plan 시작, 계획자 도구, merge queue, 엔진 MCP)라 주체를 따로 정해야 한다. 이력을 읽는 HTTP API와 화면도 없다.

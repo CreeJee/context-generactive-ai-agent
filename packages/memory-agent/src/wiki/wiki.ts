@@ -75,6 +75,15 @@ const EntryRow = Schema.Struct({
   entry: Schema.NullOr(Schema.String),
 });
 
+const HistoryRow = Schema.Struct({
+  revision: Schema.Int,
+  goal_instance_id: Schema.String,
+  promoted_at: Schema.String,
+  kind: WikiEntryKind,
+  entry_key: Schema.String,
+  entry: Schema.NullOr(Schema.String),
+});
+
 const GlossaryRow = Schema.Struct({
   domain_term: Schema.String,
   code_term: Schema.String,
@@ -330,15 +339,11 @@ const make = Effect.gen(function* () {
     return effective;
   });
 
-  /** Base, or for a Goal with an active Overlay, Base with the Overlay's entries marked. */
-  const readView = Effect.fn("Wiki.readView")(function* (
-    projectId: string,
+  const viewOf = (
+    effective: Effective,
+    baseRevision: number,
     goalInstanceId: string | null,
-  ) {
-    const baseRevision = yield* baseRevisionOf(projectId);
-    const overlay =
-      goalInstanceId === null ? Option.none() : yield* activeOverlay(projectId, goalInstanceId);
-    const effective = yield* effectiveOf(projectId, overlay);
+  ): WikiView => {
     const rules = sortedValues(effective.rules);
     const headed = sortedValues(effective.pages).map(({ value, fromOverlay }) => {
       const own = rules.filter((rule) => rule.value.slug === value.slug);
@@ -368,12 +373,89 @@ const make = Effect.gen(function* () {
     );
     return {
       baseRevision,
-      goalInstanceId: Option.isSome(overlay) ? overlay.value.goalInstanceId : null,
+      goalInstanceId,
       domainPages,
       knowledge: sortedValues(effective.knowledge),
       adrs: sortedValues(effective.adrs),
       glossary: sortedValues(effective.glossary),
+    };
+  };
+
+  /** Base, or for a Goal with an active Overlay, Base with the Overlay's entries marked. */
+  const readView = Effect.fn("Wiki.readView")(function* (
+    projectId: string,
+    goalInstanceId: string | null,
+  ) {
+    const baseRevision = yield* baseRevisionOf(projectId);
+    const overlay =
+      goalInstanceId === null ? Option.none() : yield* activeOverlay(projectId, goalInstanceId);
+    const effective = yield* effectiveOf(projectId, overlay);
+    return viewOf(
+      effective,
+      baseRevision,
+      Option.isSome(overlay) ? overlay.value.goalInstanceId : null,
+    );
+  });
+
+  const historyRows = SqlSchema.findAll({
+    Request: Schema.Struct({ projectId: Schema.String, throughRevision: Schema.Int }),
+    Result: HistoryRow,
+    execute: ({ projectId, throughRevision }) => sql`
+      SELECT o.promoted_revision AS revision, o.goal_instance_id, o.closed_at AS promoted_at,
+        e.kind, e.entry_key, e.entry
+      FROM wiki_overlays o
+      JOIN wiki_overlay_entries e
+        ON e.project_id = o.project_id AND e.goal_instance_id = o.goal_instance_id
+      WHERE o.project_id = ${projectId} AND o.status = 'promoted'
+        AND o.promoted_revision <= ${throughRevision}
+      ORDER BY o.promoted_revision, e.kind, e.entry_key`,
+  });
+
+  /** Base as it was at `revision`, rebuilt from the promotions up to it. */
+  const readBaseAtRevision = Effect.fn("Wiki.readBaseAtRevision")(function* (
+    projectId: string,
+    revision: number,
+  ) {
+    const effective: Effective = {
+      pages: MutableHashMap.empty(),
+      rules: MutableHashMap.empty(),
+      knowledge: MutableHashMap.empty(),
+      adrs: MutableHashMap.empty(),
+      glossary: MutableHashMap.empty(),
+    };
+    const rows = yield* historyRows({ projectId, throughRevision: revision });
+    yield* Effect.forEach(rows, (row) => applyEntry(effective, row), {
+      discard: true,
+      concurrency: 1,
+    });
+    const view = viewOf(effective, rows.at(-1)?.revision ?? 0, null);
+    const unmarked = <A>(entries: ReadonlyArray<Marked<A>>) =>
+      entries.map(({ value }) => ({ value, fromOverlay: false }));
+    return {
+      ...view,
+      domainPages: unmarked(view.domainPages),
+      knowledge: unmarked(view.knowledge),
+      adrs: unmarked(view.adrs),
+      glossary: unmarked(view.glossary),
     } satisfies WikiView;
+  });
+
+  /** Every promotion that set or deleted one entry, oldest first; a deletion has a null entry. */
+  const entryHistory = Effect.fn("Wiki.entryHistory")(function* (
+    projectId: string,
+    kind: WikiEntryKind,
+    entryKey: string,
+  ) {
+    const baseRevision = yield* baseRevisionOf(projectId);
+    const rows = yield* historyRows({ projectId, throughRevision: baseRevision });
+    return rows
+      .filter((row) => row.kind === kind && row.entry_key === entryKey)
+      .map((row) => ({
+        revision: row.revision,
+        goalInstanceId: row.goal_instance_id,
+        promotedAt: row.promoted_at,
+        entry: row.entry,
+      }));
   });
 
   /**
@@ -851,6 +933,8 @@ const make = Effect.gen(function* () {
     approveOverlay,
     reopenOverlay,
     readView,
+    readBaseAtRevision,
+    entryHistory,
     promoteOverlay,
     discardOverlay,
     detectOverlayConflicts,
