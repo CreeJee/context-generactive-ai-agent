@@ -62,9 +62,9 @@ export const importStatus = Effect.fnUntraced(function* (options: {
     Request: Schema.String,
     Result: Schema.Struct({ count: Schema.Finite }),
     execute: (identity) => sql`
-      SELECT count(*) AS count FROM nodes n
-      LEFT JOIN node_vectors v ON v.node_seq = n.seq AND v.embedder = ${identity}
-      WHERE v.node_seq IS NULL AND ${sql.literal(meaningfulNodeFilter)}
+      SELECT count(*) AS count FROM nodes node
+      LEFT JOIN node_vectors node_vector ON node_vector.node_seq = node.seq AND node_vector.embedder = ${identity}
+      WHERE node_vector.node_seq IS NULL AND ${sql.literal(meaningfulNodeFilter)}
         AND ${sql.literal(embeddedKindFilter)}`,
   });
   const sources = yield* Effect.forEach(

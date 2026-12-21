@@ -386,7 +386,7 @@ testAgent()("SecretSweep of stored nodes", (it) => {
         // Re-embedding and the lexical update ran inside the sweep; nothing is left pending.
         expect(
           yield* count(
-            `SELECT count(*) AS count FROM nodes n LEFT JOIN node_vectors v ON v.node_seq = n.seq WHERE v.node_seq IS NULL AND length(n.text) > 0 AND ${embeddedKindFilter}`,
+            `SELECT count(*) AS count FROM nodes node LEFT JOIN node_vectors v ON v.node_seq = node.seq WHERE v.node_seq IS NULL AND length(node.text) > 0 AND ${embeddedKindFilter}`,
           ),
         ).toBe(0);
         expect(yield* count("SELECT count(*) AS count FROM lexical_changes")).toBe(0);

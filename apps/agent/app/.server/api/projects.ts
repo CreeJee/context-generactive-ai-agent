@@ -132,17 +132,17 @@ const browseKindSql = (filter: ProjectMemoryKindFilter): string =>
   Match.value(filter).pipe(
     Match.when(
       "curated",
-      () => "n.kind IN ('note', 'plan', 'user', 'assistant', 'file_observation')",
+      () => "node.kind IN ('note', 'plan', 'user', 'assistant', 'file_observation')",
     ),
     Match.when(
       "all",
-      () => "n.kind IN ('topic', 'note', 'user', 'assistant', 'plan', 'file_observation')",
+      () => "node.kind IN ('topic', 'note', 'user', 'assistant', 'plan', 'file_observation')",
     ),
-    Match.when("topic", () => "n.kind = 'topic'"),
-    Match.when("note", () => "n.kind = 'note'"),
-    Match.when("statement", () => "n.kind IN ('user', 'assistant')"),
-    Match.when("plan", () => "n.kind = 'plan'"),
-    Match.when("observation", () => "n.kind = 'file_observation'"),
+    Match.when("topic", () => "node.kind = 'topic'"),
+    Match.when("note", () => "node.kind = 'note'"),
+    Match.when("statement", () => "node.kind IN ('user', 'assistant')"),
+    Match.when("plan", () => "node.kind = 'plan'"),
+    Match.when("observation", () => "node.kind = 'file_observation'"),
     Match.exhaustive,
   );
 
@@ -263,12 +263,12 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
       Request: Schema.String,
       Result: KindCountRow,
       execute: (projectId) => sql`
-        SELECT n.kind AS kind, count(*) AS count
-        FROM nodes n
-        WHERE n.project_id = ${projectId}
-          AND n.kind IN ('user', 'assistant', 'tool_call', 'tool_result', 'file_observation', 'topic', 'note', 'plan')
+        SELECT node.kind AS kind, count(*) AS count
+        FROM nodes node
+        WHERE node.project_id = ${projectId}
+          AND node.kind IN ('user', 'assistant', 'tool_call', 'tool_result', 'file_observation', 'topic', 'note', 'plan')
           AND ${sql.literal(meaningfulNodeFilter)}
-        GROUP BY n.kind`,
+        GROUP BY node.kind`,
     });
 
     const challengedCountFor = SqlSchema.findOne({
@@ -277,9 +277,9 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
       execute: (projectId) => sql`
         SELECT count(DISTINCT i.target_id) AS count
         FROM interpretations i
-        JOIN nodes n ON n.id = i.target_id
+        JOIN nodes node ON node.id = i.target_id
         WHERE i.kind IN ('corrects', 'retracts')
-          AND n.project_id = ${projectId}
+          AND node.project_id = ${projectId}
           AND ${sql.literal(meaningfulNodeFilter)}`,
     });
 
@@ -304,14 +304,14 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
       Request: Schema.String,
       Result: TopTopicRow,
       execute: (projectId) => sql`
-        SELECT n.id AS topic_id, n.text AS label, count(e.from_id) AS linked_count
-        FROM nodes n
-        JOIN edges e ON e.to_id = n.id AND e.kind = 'about'
-        WHERE n.project_id = ${projectId}
-          AND n.kind = 'topic'
+        SELECT node.id AS topic_id, node.text AS label, count(e.from_id) AS linked_count
+        FROM nodes node
+        JOIN edges e ON e.to_id = node.id AND e.kind = 'about'
+        WHERE node.project_id = ${projectId}
+          AND node.kind = 'topic'
           AND ${sql.literal(meaningfulNodeFilter)}
-        GROUP BY n.id
-        ORDER BY linked_count DESC, n.seq DESC
+        GROUP BY node.id
+        ORDER BY linked_count DESC, node.seq DESC
         LIMIT 24`,
     });
 
@@ -319,8 +319,8 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
       Request: Schema.Struct({ projectId: Schema.String, label: Schema.String }),
       Result: Schema.Struct({ id: Schema.String }),
       execute: ({ projectId, label }) => sql`
-        SELECT n.id FROM nodes n
-        WHERE n.project_id = ${projectId} AND n.kind = 'topic' AND lower(n.text) = lower(${label})`,
+        SELECT node.id FROM nodes node
+        WHERE node.project_id = ${projectId} AND node.kind = 'topic' AND lower(node.text) = lower(${label})`,
     });
 
     const outgoingCorrectionIdsFor = (nodeIds: ReadonlyArray<string>) =>
@@ -682,20 +682,21 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
                 readonly excludeIds: ReadonlyArray<string>;
               }) =>
                 Effect.gen(function* () {
-                  const beforeClause = beforeSeq === null ? sql`` : sql`AND n.seq < ${beforeSeq}`;
+                  const beforeClause =
+                    beforeSeq === null ? sql`` : sql`AND node.seq < ${beforeSeq}`;
                   const termClause =
                     options.terms.length === 0
                       ? sql``
                       : sql.and(
                           options.terms.map(
-                            (term) => sql`instr(lower(n.text), lower(${term})) > 0`,
+                            (term) => sql`instr(lower(node.text), lower(${term})) > 0`,
                           ),
                         );
                   const termWhere = options.terms.length === 0 ? sql`` : sql`AND ${termClause}`;
                   const excludeWhere =
                     options.excludeIds.length === 0
                       ? sql``
-                      : sql`AND n.id NOT IN ${sql.in(options.excludeIds)}`;
+                      : sql`AND node.id NOT IN ${sql.in(options.excludeIds)}`;
                   const kindSql = sql.literal(browseKindSql(kindFilter));
                   const meaningful = sql.literal(meaningfulNodeFilter);
 
@@ -707,29 +708,29 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
                     if (matchedTopics.length === 0) return [];
                     const topicIds = matchedTopics.map((row) => row.id);
                     const challengedWhere = challengedOnly
-                      ? sql`AND EXISTS (SELECT 1 FROM interpretations i WHERE i.target_id = n.id AND i.kind IN ('corrects', 'retracts'))`
+                      ? sql`AND EXISTS (SELECT 1 FROM interpretations i WHERE i.target_id = node.id AND i.kind IN ('corrects', 'retracts'))`
                       : sql``;
                     return yield* SqlSchema.findAll({
                       Request: Schema.Void,
                       Result: BrowseMemoryRow,
                       execute: () => sql`
-                        SELECT n.seq, n.id, n.project_id, p.name AS project_name, n.session_id,
-                          s.title AS session_title, n.kind, n.text, n.created_at
+                        SELECT node.seq, node.id, node.project_id, p.name AS project_name, node.session_id,
+                          s.title AS session_title, node.kind, node.text, node.created_at
                         FROM edges e
-                        JOIN nodes n ON n.id = e.from_id
-                        JOIN projects p ON p.id = n.project_id
-                        LEFT JOIN sessions s ON s.id = n.session_id
+                        JOIN nodes node ON node.id = e.from_id
+                        JOIN projects p ON p.id = node.project_id
+                        LEFT JOIN sessions s ON s.id = node.session_id
                         WHERE e.to_id IN ${sql.in(topicIds)}
                           AND e.kind = 'about'
-                          AND n.project_id = ${project.id}
+                          AND node.project_id = ${project.id}
                           AND ${meaningful}
                           AND ${kindSql}
                           ${challengedWhere}
                           ${beforeClause}
                           ${termWhere}
                           ${excludeWhere}
-                        GROUP BY n.id
-                        ORDER BY n.seq DESC
+                        GROUP BY node.id
+                        ORDER BY node.seq DESC
                         LIMIT ${options.rowLimit}`,
                     })();
                   }
@@ -739,21 +740,21 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
                       Request: Schema.Void,
                       Result: BrowseMemoryRow,
                       execute: () => sql`
-                        SELECT n.seq, n.id, n.project_id, p.name AS project_name, n.session_id,
-                          s.title AS session_title, n.kind, n.text, n.created_at
+                        SELECT node.seq, node.id, node.project_id, p.name AS project_name, node.session_id,
+                          s.title AS session_title, node.kind, node.text, node.created_at
                         FROM interpretations i
-                        JOIN nodes n ON n.id = i.target_id
-                        JOIN projects p ON p.id = n.project_id
-                        LEFT JOIN sessions s ON s.id = n.session_id
+                        JOIN nodes node ON node.id = i.target_id
+                        JOIN projects p ON p.id = node.project_id
+                        LEFT JOIN sessions s ON s.id = node.session_id
                         WHERE i.kind IN ('corrects', 'retracts')
-                          AND n.project_id = ${project.id}
+                          AND node.project_id = ${project.id}
                           AND ${meaningful}
                           AND ${kindSql}
                           ${beforeClause}
                           ${termWhere}
                           ${excludeWhere}
-                        GROUP BY n.id
-                        ORDER BY n.seq DESC
+                        GROUP BY node.id
+                        ORDER BY node.seq DESC
                         LIMIT ${options.rowLimit}`,
                     })();
                   }
@@ -765,58 +766,58 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
                           Request: Schema.Void,
                           Result: BrowseMemoryRow,
                           execute: () => sql`
-                            SELECT n.seq, n.id, n.project_id, p.name AS project_name, n.session_id,
-                              s.title AS session_title, n.kind, n.text, n.created_at
-                            FROM nodes n
-                            JOIN projects p ON p.id = n.project_id
-                            LEFT JOIN sessions s ON s.id = n.session_id
-                            WHERE n.project_id = ${project.id}
-                              AND n.kind IN ('note', 'plan')
+                            SELECT node.seq, node.id, node.project_id, p.name AS project_name, node.session_id,
+                              s.title AS session_title, node.kind, node.text, node.created_at
+                            FROM nodes node
+                            JOIN projects p ON p.id = node.project_id
+                            LEFT JOIN sessions s ON s.id = node.session_id
+                            WHERE node.project_id = ${project.id}
+                              AND node.kind IN ('note', 'plan')
                               AND ${meaningful}
                               ${beforeClause}
                               ${termWhere}
                               ${excludeWhere}
-                            ORDER BY n.seq DESC
+                            ORDER BY node.seq DESC
                             LIMIT ${options.rowLimit}`,
                         })(),
                         SqlSchema.findAll({
                           Request: Schema.Void,
                           Result: BrowseMemoryRow,
                           execute: () => sql`
-                            SELECT n.seq, n.id, n.project_id, p.name AS project_name, n.session_id,
-                              s.title AS session_title, n.kind, n.text, n.created_at
+                            SELECT node.seq, node.id, node.project_id, p.name AS project_name, node.session_id,
+                              s.title AS session_title, node.kind, node.text, node.created_at
                             FROM interpretations i
-                            JOIN nodes n ON n.id = i.target_id
-                            JOIN projects p ON p.id = n.project_id
-                            LEFT JOIN sessions s ON s.id = n.session_id
+                            JOIN nodes node ON node.id = i.target_id
+                            JOIN projects p ON p.id = node.project_id
+                            LEFT JOIN sessions s ON s.id = node.session_id
                             WHERE i.kind IN ('corrects', 'retracts')
-                              AND n.project_id = ${project.id}
+                              AND node.project_id = ${project.id}
                               AND ${meaningful}
                               ${beforeClause}
                               ${termWhere}
                               ${excludeWhere}
-                            GROUP BY n.id
-                            ORDER BY n.seq DESC
+                            GROUP BY node.id
+                            ORDER BY node.seq DESC
                             LIMIT ${options.rowLimit}`,
                         })(),
                         SqlSchema.findAll({
                           Request: Schema.Void,
                           Result: BrowseMemoryRow,
                           execute: () => sql`
-                            SELECT n.seq, n.id, n.project_id, p.name AS project_name, n.session_id,
-                              s.title AS session_title, n.kind, n.text, n.created_at
+                            SELECT node.seq, node.id, node.project_id, p.name AS project_name, node.session_id,
+                              s.title AS session_title, node.kind, node.text, node.created_at
                             FROM interpretations i
-                            JOIN nodes n ON n.id = i.node_id
-                            JOIN projects p ON p.id = n.project_id
-                            LEFT JOIN sessions s ON s.id = n.session_id
+                            JOIN nodes node ON node.id = i.node_id
+                            JOIN projects p ON p.id = node.project_id
+                            LEFT JOIN sessions s ON s.id = node.session_id
                             WHERE i.kind IN ('corrects', 'retracts')
-                              AND n.project_id = ${project.id}
+                              AND node.project_id = ${project.id}
                               AND ${meaningful}
                               ${beforeClause}
                               ${termWhere}
                               ${excludeWhere}
-                            GROUP BY n.id
-                            ORDER BY n.seq DESC
+                            GROUP BY node.id
+                            ORDER BY node.seq DESC
                             LIMIT ${options.rowLimit}`,
                         })(),
                       ],
@@ -835,18 +836,18 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
                     Request: Schema.Void,
                     Result: BrowseMemoryRow,
                     execute: () => sql`
-                      SELECT n.seq, n.id, n.project_id, p.name AS project_name, n.session_id,
-                        s.title AS session_title, n.kind, n.text, n.created_at
-                      FROM nodes n
-                      JOIN projects p ON p.id = n.project_id
-                      LEFT JOIN sessions s ON s.id = n.session_id
-                      WHERE n.project_id = ${project.id}
+                      SELECT node.seq, node.id, node.project_id, p.name AS project_name, node.session_id,
+                        s.title AS session_title, node.kind, node.text, node.created_at
+                      FROM nodes node
+                      JOIN projects p ON p.id = node.project_id
+                      LEFT JOIN sessions s ON s.id = node.session_id
+                      WHERE node.project_id = ${project.id}
                         AND ${meaningful}
                         AND ${kindSql}
                         ${beforeClause}
                         ${termWhere}
                         ${excludeWhere}
-                      ORDER BY n.seq DESC
+                      ORDER BY node.seq DESC
                       LIMIT ${options.rowLimit}`,
                   })();
                 });

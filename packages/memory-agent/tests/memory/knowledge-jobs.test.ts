@@ -159,12 +159,12 @@ testAgent({ testProvider: { responder: wikiProposalResponder } })(
         const countsPlan = yield* Schema.decodeUnknownEffect(Schema.Array(PlanRow))(
           yield* sqlAll(
             `EXPLAIN QUERY PLAN
-           SELECT n.kind AS kind, count(*) AS count
-           FROM nodes n
-           WHERE n.project_id = ?
-             AND n.kind IN ('user', 'assistant', 'tool_call', 'tool_result', 'file_observation', 'topic', 'note', 'plan')
+           SELECT node.kind AS kind, count(*) AS count
+           FROM nodes node
+           WHERE node.project_id = ?
+             AND node.kind IN ('user', 'assistant', 'tool_call', 'tool_result', 'file_observation', 'topic', 'note', 'plan')
              AND ${meaningfulNodeFilter}
-           GROUP BY n.kind`,
+           GROUP BY node.kind`,
             "p1",
           ),
         );
@@ -173,14 +173,14 @@ testAgent({ testProvider: { responder: wikiProposalResponder } })(
         const topicsPlan = yield* Schema.decodeUnknownEffect(Schema.Array(PlanRow))(
           yield* sqlAll(
             `EXPLAIN QUERY PLAN
-           SELECT n.id AS topic_id, n.text AS label, count(e.from_id) AS linked_count
-           FROM nodes n
-           JOIN edges e ON e.to_id = n.id AND e.kind = 'about'
-           WHERE n.project_id = ?
-             AND n.kind = 'topic'
+           SELECT node.id AS topic_id, node.text AS label, count(e.from_id) AS linked_count
+           FROM nodes node
+           JOIN edges e ON e.to_id = node.id AND e.kind = 'about'
+           WHERE node.project_id = ?
+             AND node.kind = 'topic'
              AND ${meaningfulNodeFilter}
-           GROUP BY n.id
-           ORDER BY linked_count DESC, n.seq DESC
+           GROUP BY node.id
+           ORDER BY linked_count DESC, node.seq DESC
            LIMIT 24`,
             "p1",
           ),

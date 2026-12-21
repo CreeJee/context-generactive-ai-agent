@@ -534,7 +534,7 @@ const collectPayloadProposals = (
 
 const notSupersededSql = `NOT EXISTS (
   SELECT 1 FROM interpretations interpretation
-  WHERE interpretation.target_id = n.id AND interpretation.status = 'applied' AND interpretation.kind IN ('corrects', 'retracts')
+  WHERE interpretation.target_id = node.id AND interpretation.status = 'applied' AND interpretation.kind IN ('corrects', 'retracts')
 )`;
 
 const make = Effect.gen(function* () {
@@ -582,9 +582,9 @@ const make = Effect.gen(function* () {
     Request: Schema.Struct({ projectId: Schema.String, embedder: Schema.String }),
     Result: CountRow,
     execute: ({ projectId, embedder: identity }) => sql`
-      SELECT count(*) AS count FROM nodes n
-      LEFT JOIN node_vectors node_vector ON node_vector.node_seq = n.seq AND node_vector.embedder = ${identity}
-      WHERE n.project_id = ${projectId} AND node_vector.node_seq IS NULL
+      SELECT count(*) AS count FROM nodes node
+      LEFT JOIN node_vectors node_vector ON node_vector.node_seq = node.seq AND node_vector.embedder = ${identity}
+      WHERE node.project_id = ${projectId} AND node_vector.node_seq IS NULL
         AND ${meaningful} AND ${embeddedKind}`,
   });
 
@@ -592,22 +592,22 @@ const make = Effect.gen(function* () {
     Request: Schema.String,
     Result: ClusterNodeRow,
     execute: (projectId) => sql`
-      SELECT n.id, n.kind, n.session_id, n.created_at, n.text
-      FROM nodes n
-      WHERE n.project_id = ${projectId}
+      SELECT node.id, node.kind, node.session_id, node.created_at, node.text
+      FROM nodes node
+      WHERE node.project_id = ${projectId}
         AND ${meaningful}
         AND ${notSuperseded}
         AND (
-          n.kind IN ('note', 'plan')
+          node.kind IN ('note', 'plan')
           OR (
-            n.kind = 'user'
+            node.kind = 'user'
             AND EXISTS (
               SELECT 1 FROM interpretations interpretation
-              WHERE interpretation.node_id = n.id AND interpretation.status = 'applied' AND interpretation.kind IN ('corrects', 'retracts')
+              WHERE interpretation.node_id = node.id AND interpretation.status = 'applied' AND interpretation.kind IN ('corrects', 'retracts')
             )
           )
         )
-      ORDER BY n.seq DESC
+      ORDER BY node.seq DESC
       LIMIT ${maxCuratedClusterNodes}`,
   });
 
@@ -615,15 +615,15 @@ const make = Effect.gen(function* () {
     Request: Schema.String,
     Result: TopTopicRow,
     execute: (projectId) => sql`
-      SELECT n.id, n.text AS label, count(edge.from_id) AS linked_count
-      FROM nodes n
-      JOIN edges edge ON edge.to_id = n.id AND edge.kind = 'about'
-      WHERE n.project_id = ${projectId}
-        AND n.kind = 'topic'
+      SELECT node.id, node.text AS label, count(edge.from_id) AS linked_count
+      FROM nodes node
+      JOIN edges edge ON edge.to_id = node.id AND edge.kind = 'about'
+      WHERE node.project_id = ${projectId}
+        AND node.kind = 'topic'
         AND ${meaningful}
-      GROUP BY n.id
+      GROUP BY node.id
       HAVING count(edge.from_id) >= 2
-      ORDER BY linked_count DESC, n.seq DESC
+      ORDER BY linked_count DESC, node.seq DESC
       LIMIT ${maxTopicClusters}`,
   });
 
@@ -631,17 +631,17 @@ const make = Effect.gen(function* () {
     Request: Schema.Struct({ projectId: Schema.String, topicId: Schema.String }),
     Result: ClusterNodeRow,
     execute: ({ projectId, topicId }) => sql`
-      SELECT n.id, n.kind, n.session_id, n.created_at, n.text
+      SELECT node.id, node.kind, node.session_id, node.created_at, node.text
       FROM edges edge
-      JOIN nodes n ON n.id = edge.from_id
+      JOIN nodes node ON node.id = edge.from_id
       WHERE edge.to_id = ${topicId} AND edge.kind = 'about'
-        AND n.project_id = ${projectId}
+        AND node.project_id = ${projectId}
         AND ${meaningful}
         AND ${notSuperseded}
-        AND n.kind IN ('note', 'plan', 'user')
+        AND node.kind IN ('note', 'plan', 'user')
       ORDER BY
-        CASE n.kind WHEN 'user' THEN 0 WHEN 'note' THEN 1 ELSE 2 END,
-        n.seq DESC
+        CASE node.kind WHEN 'user' THEN 0 WHEN 'note' THEN 1 ELSE 2 END,
+        node.seq DESC
       LIMIT ${maxNodesPerCluster}`,
   });
 
@@ -649,14 +649,14 @@ const make = Effect.gen(function* () {
     Request: Schema.String,
     Result: ClusterNodeRow,
     execute: (projectId) => sql`
-      SELECT n.id, n.kind, n.session_id, n.created_at, n.text
-      FROM nodes n
-      WHERE n.project_id = ${projectId}
-        AND n.kind = 'user'
+      SELECT node.id, node.kind, node.session_id, node.created_at, node.text
+      FROM nodes node
+      WHERE node.project_id = ${projectId}
+        AND node.kind = 'user'
         AND ${meaningful}
         AND ${notSuperseded}
-        AND length(n.text) >= 30
-      ORDER BY n.seq DESC
+        AND length(node.text) >= 30
+      ORDER BY node.seq DESC
       LIMIT ${maxFallbackClusters * maxNodesPerCluster * 2}`,
   });
 

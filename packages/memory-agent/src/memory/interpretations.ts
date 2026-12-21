@@ -51,8 +51,8 @@ const make = Effect.gen(function* () {
   const validEndpoints = SqlSchema.findOne({
     Request: Schema.Struct({ nodeId: Schema.String, targetId: Schema.String }),
     Result: Schema.Struct({ count: Schema.Finite }),
-    execute: ({ nodeId, targetId }) => sql`SELECT count(*) AS count FROM nodes n
-      WHERE n.id IN (${nodeId}, ${targetId}) AND ${sql.literal(meaningfulNodeFilter)}`,
+    execute: ({ nodeId, targetId }) => sql`SELECT count(*) AS count FROM nodes node
+      WHERE node.id IN (${nodeId}, ${targetId}) AND ${sql.literal(meaningfulNodeFilter)}`,
   });
   const targetingRows = SqlSchema.findAll({
     Request: Schema.Struct({

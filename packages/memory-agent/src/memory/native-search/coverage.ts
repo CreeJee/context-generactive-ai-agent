@@ -25,9 +25,9 @@ export const readCoverage = Effect.fn("readCoverage")(function* (
   return yield* Effect.all(
     {
       unindexed: count(
-        `SELECT count(*) AS count FROM nodes n
-      LEFT JOIN node_vectors v ON v.node_seq = n.seq AND v.embedder = ?
-      WHERE v.node_seq IS NULL AND ${meaningfulNodeFilter} AND ${embeddedKindFilter}`,
+        `SELECT count(*) AS count FROM nodes node
+      LEFT JOIN node_vectors node_vector ON node_vector.node_seq = node.seq AND node_vector.embedder = ?
+      WHERE node_vector.node_seq IS NULL AND ${meaningfulNodeFilter} AND ${embeddedKindFilter}`,
         embedder,
       ),
       lexicalPending: count("SELECT count(*) AS count FROM lexical_changes"),
@@ -35,9 +35,9 @@ export const readCoverage = Effect.fn("readCoverage")(function* (
         allowedProjects.length === 0
           ? Effect.succeed(0)
           : count(
-              `SELECT count(*) AS count FROM interpret_jobs j CROSS JOIN nodes n ON n.id = j.node_id
-            WHERE j.status != 'done' AND ${meaningfulNodeFilter}
-              AND n.project_id IN (${allowedProjects.map(() => "?").join(", ")})`,
+              `SELECT count(*) AS count FROM interpret_jobs interpret_job CROSS JOIN nodes node ON node.id = interpret_job.node_id
+            WHERE interpret_job.status != 'done' AND ${meaningfulNodeFilter}
+              AND node.project_id IN (${allowedProjects.map(() => "?").join(", ")})`,
               ...allowedProjects,
             ),
     },
