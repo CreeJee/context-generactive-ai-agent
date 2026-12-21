@@ -298,15 +298,15 @@ testAgent({ testProvider: { responder: distillResponder } })("project knowledge 
         expect(baseBeforeApproval.baseRevision).toBe(0);
         expect(baseBeforeApproval.domainPages).toHaveLength(0);
         expect(baseBeforeApproval.knowledge).toHaveLength(0);
-        const pendingOverlays = finished.pendingDistilledOverlays ?? [];
+        const pendingOverlays = finished.pendingDistilledOverlays;
         expect(pendingOverlays).toHaveLength(1);
         const overlayId = pendingOverlays[0]?.overlayId ?? "";
 
         yield* jobs.approveDistilledOverlay(project.id, "wiki-distill:overlay-that-does-not-exist");
         expect((yield* wiki.readView(project.id, null)).baseRevision).toBe(0);
 
-        const approved = yield* jobs.approveDistilledOverlay(project.id, overlayId);
-        expect(approved.pendingDistilledOverlays).toHaveLength(0);
+        const statusAfterApproval = yield* jobs.approveDistilledOverlay(project.id, overlayId);
+        expect(statusAfterApproval.pendingDistilledOverlays).toHaveLength(0);
         const baseView = yield* wiki.readView(project.id, null);
         expect(baseView.baseRevision).toBe(1);
         expect(baseView.domainPages.map(({ value }) => value.slug)).toEqual(["refund-policy"]);
@@ -356,24 +356,24 @@ testAgent({ testProvider: { responder: distillResponder } })("project knowledge 
         });
 
         const jobs = yield* ProjectKnowledgeJobs;
-        const runOnce = Effect.gen(function* () {
+        const runWikiCompileUntilDone = Effect.gen(function* () {
           yield* jobs.startWiki(project.id);
           return yield* awaitUntil(
             jobs.status(project.id),
             (view) => !WikiCompileState.guards.running(view.wikiCompilation),
           );
         });
-        const first = (yield* runOnce).pendingDistilledOverlays ?? [];
-        expect(first).toHaveLength(1);
-        const second = (yield* runOnce).pendingDistilledOverlays ?? [];
-        expect(second).toHaveLength(1);
-        expect(second[0]?.overlayId).not.toBe(first[0]?.overlayId);
+        const firstRunOverlays = (yield* runWikiCompileUntilDone).pendingDistilledOverlays;
+        expect(firstRunOverlays).toHaveLength(1);
+        const secondRunOverlays = (yield* runWikiCompileUntilDone).pendingDistilledOverlays;
+        expect(secondRunOverlays).toHaveLength(1);
+        expect(secondRunOverlays[0]?.overlayId).not.toBe(firstRunOverlays[0]?.overlayId);
 
-        const discarded = yield* jobs.discardDistilledOverlay(
+        const statusAfterDiscard = yield* jobs.discardDistilledOverlay(
           project.id,
-          second[0]?.overlayId ?? "",
+          secondRunOverlays[0]?.overlayId ?? "",
         );
-        expect(discarded.pendingDistilledOverlays).toHaveLength(0);
+        expect(statusAfterDiscard.pendingDistilledOverlays).toHaveLength(0);
         const baseView = yield* (yield* Wiki).readView(project.id, null);
         expect(baseView.baseRevision).toBe(0);
         expect(baseView.domainPages).toHaveLength(0);
