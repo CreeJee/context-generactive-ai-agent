@@ -4,10 +4,10 @@ import {
   Context,
   DateTime,
   Effect,
+  HashMap,
   Iterable,
   Layer,
   Match,
-  MutableHashMap,
   Number as Num,
   Option,
   Record,
@@ -84,7 +84,7 @@ const PromotedEntryRow = Schema.Struct({
   promoted_at: Schema.String,
   kind: WikiEntryKind,
   entry_key: Schema.String,
-  entry: Schema.NullOr(Schema.String),
+  entry: Schema.OptionFromNullOr(Schema.String),
 });
 
 const GlossaryRow = Schema.Struct({
@@ -112,14 +112,29 @@ interface Marked<A> {
 
 /** The effective entries of each key space, keyed as wiki_overlay_entries keys them. */
 interface Effective {
-  readonly pages: MutableHashMap.MutableHashMap<string, Marked<PageHead>>;
-  readonly rules: MutableHashMap.MutableHashMap<string, Marked<DomainRule>>;
-  readonly knowledge: MutableHashMap.MutableHashMap<string, Marked<KnowledgeArticle>>;
-  readonly adrs: MutableHashMap.MutableHashMap<string, Marked<Adr>>;
-  readonly glossary: MutableHashMap.MutableHashMap<string, Marked<GlossaryEntry>>;
+  readonly pages: HashMap.HashMap<string, Marked<PageHead>>;
+  readonly rules: HashMap.HashMap<string, Marked<DomainRule>>;
+  readonly knowledge: HashMap.HashMap<string, Marked<KnowledgeArticle>>;
+  readonly adrs: HashMap.HashMap<string, Marked<Adr>>;
+  readonly glossary: HashMap.HashMap<string, Marked<GlossaryEntry>>;
 }
 
-const sortedValues = <A>(map: MutableHashMap.MutableHashMap<string, A>) =>
+const emptyEffective: Effective = {
+  pages: HashMap.empty(),
+  rules: HashMap.empty(),
+  knowledge: HashMap.empty(),
+  adrs: HashMap.empty(),
+  glossary: HashMap.empty(),
+};
+
+/** One entry an Overlay sets, or deletes when it has no entry. */
+interface EntryChange {
+  readonly kind: WikiEntryKind;
+  readonly entry_key: string;
+  readonly entry: Option.Option<string>;
+}
+
+const sortedValues = <A>(map: HashMap.HashMap<string, A>) =>
   [...map].toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, value]) => value);
 
 /** Repository path pieces and code file extensions a domain-layer text must not name. */
@@ -279,15 +294,13 @@ const make = Effect.gen(function* () {
     })(projectId);
     const base = <A>(value: A): Marked<A> => ({ value, fromOverlay: false });
     return {
-      pages: MutableHashMap.fromIterable(Iterable.map(pages, (page) => [page.slug, base(page)])),
-      rules: MutableHashMap.fromIterable(
-        Iterable.map(rules, ({ rule }) => [ruleKey(rule), base(rule)]),
-      ),
-      knowledge: MutableHashMap.fromIterable(
+      pages: HashMap.fromIterable(Iterable.map(pages, (page) => [page.slug, base(page)])),
+      rules: HashMap.fromIterable(Iterable.map(rules, ({ rule }) => [ruleKey(rule), base(rule)])),
+      knowledge: HashMap.fromIterable(
         Iterable.map(knowledge, ({ article }) => [article.slug, base(article)]),
       ),
-      adrs: MutableHashMap.fromIterable(Iterable.map(adrs, ({ adr }) => [adr.adrId, base(adr)])),
-      glossary: MutableHashMap.fromIterable(
+      adrs: HashMap.fromIterable(Iterable.map(adrs, ({ adr }) => [adr.adrId, base(adr)])),
+      glossary: HashMap.fromIterable(
         Iterable.map(glossary, (row) => {
           const entry: GlossaryEntry = {
             domainTerm: row.domain_term,
@@ -302,25 +315,57 @@ const make = Effect.gen(function* () {
     } satisfies Effective;
   });
 
-  /** Sets (or with a NULL entry, deletes) one key of `effective` as the Overlay changed it. */
-  const applyEntry = (effective: Effective, row: typeof EntryRow.Type) => {
-    const put = <A>(map: MutableHashMap.MutableHashMap<string, Marked<A>>, value: A) =>
-      MutableHashMap.set(map, row.entry_key, { value, fromOverlay: true });
-    const decodeInto = <A>(
-      map: MutableHashMap.MutableHashMap<string, Marked<A>>,
+  /** `effective` with one key set to the change's entry, or removed when the change has none. */
+  const applyEntry = (
+    effective: Effective,
+    change: EntryChange,
+    fromOverlay: boolean,
+  ): Effect.Effect<Effective, Schema.SchemaError> => {
+    const updateEntries = <A>(
+      entries: HashMap.HashMap<string, Marked<A>>,
       decode: (json: string) => Effect.Effect<A, Schema.SchemaError>,
     ) =>
-      row.entry === null
-        ? Effect.sync(() => MutableHashMap.remove(map, row.entry_key))
-        : Effect.map(decode(row.entry), (value) => put(map, value));
-    return Match.value(row.kind).pipe(
-      Match.when("domain_page", () => decodeInto(effective.pages, decodeJson(PageHead))),
-      Match.when("domain_rule", () => decodeInto(effective.rules, decodeJson(DomainRule))),
-      Match.when("knowledge_article", () =>
-        decodeInto(effective.knowledge, decodeJson(KnowledgeArticle)),
+      Option.match(change.entry, {
+        onNone: () => Effect.succeed(HashMap.remove(entries, change.entry_key)),
+        onSome: (json) =>
+          Effect.map(decode(json), (value) =>
+            HashMap.set(entries, change.entry_key, { value, fromOverlay }),
+          ),
+      });
+    return Match.value(change.kind).pipe(
+      Match.when("domain_page", () =>
+        Effect.map(updateEntries(effective.pages, decodeJson(PageHead)), (pages) => ({
+          ...effective,
+          pages,
+        })),
       ),
-      Match.when("adr", () => decodeInto(effective.adrs, decodeJson(Adr))),
-      Match.when("glossary_term", () => decodeInto(effective.glossary, decodeJson(GlossaryEntry))),
+      Match.when("domain_rule", () =>
+        Effect.map(updateEntries(effective.rules, decodeJson(DomainRule)), (rules) => ({
+          ...effective,
+          rules,
+        })),
+      ),
+      Match.when("knowledge_article", () =>
+        Effect.map(
+          updateEntries(effective.knowledge, decodeJson(KnowledgeArticle)),
+          (knowledge) => ({
+            ...effective,
+            knowledge,
+          }),
+        ),
+      ),
+      Match.when("adr", () =>
+        Effect.map(updateEntries(effective.adrs, decodeJson(Adr)), (adrs) => ({
+          ...effective,
+          adrs,
+        })),
+      ),
+      Match.when("glossary_term", () =>
+        Effect.map(updateEntries(effective.glossary, decodeJson(GlossaryEntry)), (glossary) => ({
+          ...effective,
+          glossary,
+        })),
+      ),
       Match.exhaustive,
     );
   };
@@ -329,24 +374,24 @@ const make = Effect.gen(function* () {
     projectId: string,
     overlay: Option.Option<Overlay>,
   ) {
-    const effective = yield* baseEntries(projectId);
-    if (Option.isNone(overlay)) return effective;
+    const base = yield* baseEntries(projectId);
+    if (Option.isNone(overlay)) return base;
     const entries = yield* overlayEntries({
       projectId,
       goalInstanceId: overlay.value.goalInstanceId,
     });
-    yield* Effect.forEach(entries, (row) => applyEntry(effective, row), {
-      discard: true,
-      concurrency: 1,
-    });
-    return effective;
+    return yield* Effect.reduce(
+      entries,
+      () => base,
+      (effective, row) =>
+        applyEntry(effective, { ...row, entry: Option.fromNullOr(row.entry) }, true),
+    );
   });
 
-  const buildWikiView = (
+  /** The view's entries: domain pages with their rules, knowledge, ADRs and glossary, by key. */
+  const buildWikiEntries = (
     effective: Effective,
-    baseRevision: number,
-    overlay: Option.Option<Overlay>,
-  ): WikiView => {
+  ): Omit<WikiView, "baseRevision" | "goalInstanceId"> => {
     const rulesByPageSlug = Arr.groupBy(sortedValues(effective.rules), (rule) => rule.value.slug);
     const toDomainPage = (pageHead: Marked<PageHead>): Marked<DomainPage> => {
       const pageRules = Option.getOrElse(
@@ -361,7 +406,7 @@ const make = Effect.gen(function* () {
     const pagesWithHead = sortedValues(effective.pages).map(toDomainPage);
     // Rules saved without a page head still show, under a page named by their slug.
     const pagesWithoutHead = Record.keys(rulesByPageSlug)
-      .filter((slug) => !MutableHashMap.has(effective.pages, slug))
+      .filter((slug) => !HashMap.has(effective.pages, slug))
       .map((slug) =>
         toDomainPage({ value: { slug, title: slug, summary: "" }, fromOverlay: false }),
       );
@@ -369,8 +414,6 @@ const make = Effect.gen(function* () {
       a.value.slug < b.value.slug ? -1 : a.value.slug > b.value.slug ? 1 : 0,
     );
     return {
-      baseRevision,
-      goalInstanceId: Option.getOrNull(Option.map(overlay, (active) => active.goalInstanceId)),
       domainPages,
       knowledge: sortedValues(effective.knowledge),
       adrs: sortedValues(effective.adrs),
@@ -387,7 +430,11 @@ const make = Effect.gen(function* () {
     const overlay =
       goalInstanceId === null ? Option.none() : yield* activeOverlay(projectId, goalInstanceId);
     const effective = yield* effectiveOf(projectId, overlay);
-    return buildWikiView(effective, baseRevision, overlay);
+    return {
+      baseRevision,
+      goalInstanceId: Option.getOrNull(Option.map(overlay, (active) => active.goalInstanceId)),
+      ...buildWikiEntries(effective),
+    } satisfies WikiView;
   });
 
   const listPromotedEntries = SqlSchema.findAll({
@@ -416,27 +463,16 @@ const make = Effect.gen(function* () {
     if (!Num.between(revision, { minimum: 0, maximum: baseRevision })) {
       return yield* WikiRevisionNotFound.make({ projectId, revision });
     }
-    const entriesAtRevision: Effective = {
-      pages: MutableHashMap.empty(),
-      rules: MutableHashMap.empty(),
-      knowledge: MutableHashMap.empty(),
-      adrs: MutableHashMap.empty(),
-      glossary: MutableHashMap.empty(),
-    };
     const promotedEntries = yield* listPromotedEntries({ projectId, upToRevision: revision });
-    yield* Effect.forEach(promotedEntries, (entry) => applyEntry(entriesAtRevision, entry), {
-      discard: true,
-      concurrency: 1,
-    });
-    const view = buildWikiView(entriesAtRevision, revision, Option.none());
-    const clearOverlayMarks = <A>(entries: ReadonlyArray<Marked<A>>) =>
-      entries.map(({ value }) => ({ value, fromOverlay: false }));
+    const entriesAtRevision = yield* Effect.reduce(
+      promotedEntries,
+      () => emptyEffective,
+      (effective, promoted) => applyEntry(effective, promoted, false),
+    );
     return {
-      ...view,
-      domainPages: clearOverlayMarks(view.domainPages),
-      knowledge: clearOverlayMarks(view.knowledge),
-      adrs: clearOverlayMarks(view.adrs),
-      glossary: clearOverlayMarks(view.glossary),
+      baseRevision: revision,
+      goalInstanceId: null,
+      ...buildWikiEntries(entriesAtRevision),
     } satisfies WikiView;
   });
 
