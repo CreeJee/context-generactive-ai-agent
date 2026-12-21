@@ -833,11 +833,42 @@ const make = Effect.gen(function* () {
     }));
   });
 
+  const listActiveOverlayRows = SqlSchema.findAll({
+    Request: Schema.Struct({ projectId: Schema.String, goalInstanceIdPrefix: Schema.String }),
+    Result: Schema.Struct({
+      goal_instance_id: Schema.String,
+      opened_at: Schema.String,
+      entry_count: Schema.Int,
+    }),
+    execute: ({ projectId, goalInstanceIdPrefix }) => sql`
+      SELECT o.goal_instance_id, o.opened_at,
+        (SELECT count(*) FROM wiki_overlay_entries e
+          WHERE e.project_id = o.project_id AND e.goal_instance_id = o.goal_instance_id) AS entry_count
+      FROM wiki_overlays o
+      WHERE o.project_id = ${projectId} AND o.status IN ('draft', 'approved')
+        AND substr(o.goal_instance_id, 1, length(${goalInstanceIdPrefix})) = ${goalInstanceIdPrefix}
+      ORDER BY o.id DESC`,
+  });
+
+  /** The project's active (draft or approved) Overlays whose Goal id starts with the prefix, newest first. */
+  const listActiveOverlays = Effect.fn("Wiki.listActiveOverlays")(function* (
+    projectId: string,
+    goalInstanceIdPrefix: string,
+  ) {
+    const rows = yield* listActiveOverlayRows({ projectId, goalInstanceIdPrefix });
+    return rows.map((row) => ({
+      goalInstanceId: row.goal_instance_id,
+      openedAt: row.opened_at,
+      entryCount: row.entry_count,
+    }));
+  });
+
   return {
     openOverlay,
     activeOverlay,
     findOverlay,
     listOverlays,
+    listActiveOverlays,
     putDomainPage,
     putDomainRule,
     putKnowledgeArticle,

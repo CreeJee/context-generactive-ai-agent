@@ -350,18 +350,12 @@ const make = Effect.gen(function* () {
     );
 
   const listPendingDistilledOverlays = (projectId: string) =>
-    Effect.map(wiki.listOverlays(projectId), (overlays) =>
-      overlays
-        .filter(
-          ({ goalInstanceId, status }) =>
-            goalInstanceId.startsWith(distilledOverlayIdPrefix) &&
-            (status === "draft" || status === "approved"),
-        )
-        .map(({ goalInstanceId, openedAt, entryCount }) => ({
-          overlayId: goalInstanceId,
-          openedAt,
-          entryCount,
-        })),
+    Effect.map(wiki.listActiveOverlays(projectId, distilledOverlayIdPrefix), (overlays) =>
+      overlays.map(({ goalInstanceId, openedAt, entryCount }) => ({
+        overlayId: goalInstanceId,
+        openedAt,
+        entryCount,
+      })),
     );
 
   const status = (projectId: string) =>
@@ -1195,9 +1189,9 @@ const make = Effect.gen(function* () {
   });
 
   const isPendingDistilledOverlay = (projectId: string, overlayId: string) =>
-    Effect.map(listPendingDistilledOverlays(projectId), (pending) =>
-      pending.some((overlay) => overlay.overlayId === overlayId),
-    );
+    overlayId.startsWith(distilledOverlayIdPrefix)
+      ? Effect.map(wiki.activeOverlay(projectId, overlayId), Option.isSome)
+      : Effect.succeed(false);
 
   const approveDistilledOverlay = Effect.fn("ProjectKnowledgeJobs.approveDistilledOverlay")(
     function* (projectId: string, overlayId: string) {
