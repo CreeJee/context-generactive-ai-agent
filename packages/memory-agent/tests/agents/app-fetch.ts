@@ -289,6 +289,10 @@ const route = Effect.fnUntraced(function* (
         stop_tracking: () => jobs.stopTracking(projectId),
         start_wiki: () => jobs.startWiki(projectId),
         stop_wiki: () => jobs.stopWiki(projectId),
+        approve_distilled_overlay: ({ overlayId }) =>
+          jobs.approveDistilledOverlay(projectId, overlayId),
+        discard_distilled_overlay: ({ overlayId }) =>
+          jobs.discardDistilledOverlay(projectId, overlayId),
       }),
     ).pipe(
       Effect.flatMap((view) => Schema.encodeEffect(ProjectKnowledgeJobsView)(view)),

@@ -58,6 +58,8 @@ import { pickFolder } from "../folder-picker.ts";
 import { kanbanRefusal } from "../kanban-failures.ts";
 
 const projectNotFound = () => Effect.fail({ error: "project_not_found" } as const);
+const distilledOverlayNotPending = () =>
+  Effect.fail({ error: "distilled_overlay_not_pending" } as const);
 const memoryNodeNotFound = () => Effect.fail({ error: "memory_node_not_found" } as const);
 
 const OverlaySessionRow = Schema.Struct({
@@ -1006,9 +1008,19 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
               stop_tracking: () => knowledgeJobs.stopTracking(project.id),
               start_wiki: () => knowledgeJobs.startWiki(project.id),
               stop_wiki: () => knowledgeJobs.stopWiki(project.id),
+              approve_distilled_overlay: ({ overlayId }) =>
+                knowledgeJobs.approveDistilledOverlay(project.id, overlayId),
+              discard_distilled_overlay: ({ overlayId }) =>
+                knowledgeJobs.discardDistilledOverlay(project.id, overlayId),
             }),
           ),
-          Effect.catchTag("ProjectNotFound", projectNotFound, storageFailure),
+          Effect.catchTags(
+            {
+              ProjectNotFound: projectNotFound,
+              DistilledOverlayNotPending: distilledOverlayNotPending,
+            },
+            storageFailure,
+          ),
         ),
       memoryNode: ({ params, query }) =>
         projects.get(params.project).pipe(

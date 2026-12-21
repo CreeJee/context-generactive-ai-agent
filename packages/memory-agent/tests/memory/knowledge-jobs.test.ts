@@ -1,4 +1,4 @@
-import { Effect, FileSystem, Option, Schema } from "effect";
+import { Array as Arr, Effect, FileSystem, Option, Schema } from "effect";
 import { expect } from "vite-plus/test";
 import { KnowledgeTrackingState, WikiCompileState } from "../../src/api/app-api/projects.ts";
 import { Interpretations } from "../../src/memory/interpretations.ts";
@@ -32,7 +32,9 @@ const decodeClusterPayload = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
       nodes: Schema.optional(
-        Schema.Array(Schema.Struct({ nodeId: Schema.String, text: Schema.String })),
+        Schema.Array(
+          Schema.Struct({ nodeId: Schema.String, kind: Schema.String, text: Schema.String }),
+        ),
       ),
     }),
   ),
@@ -40,7 +42,7 @@ const decodeClusterPayload = Schema.decodeUnknownOption(
 
 const distillResponder = (invocation: Parameters<typeof defaultTestResponder>[0]) => {
   const instructions = invocation.system.join("\n");
-  if (!instructions.includes("You distill verified, non-superseded project memory nodes")) {
+  if (!instructions.includes("You propose entries for a project's wiki from its memory")) {
     return defaultTestResponder(invocation);
   }
   const userMessage = invocation.history.findLast((message) => message.role === "user");
@@ -51,8 +53,9 @@ const distillResponder = (invocation: Parameters<typeof defaultTestResponder>[0]
   seenDistillPrompts.push(text);
   const rawJson = text.match(/Evidence cluster \(JSON\): (.*)$/s)?.[1] ?? "{}";
   const payload = Option.getOrUndefined(decodeClusterPayload(rawJson));
-  const firstNode = payload?.nodes?.[0];
+  const firstNode = payload?.nodes?.find((node) => node.kind === "user");
   const nodeId = firstNode?.nodeId ?? "missing-node";
+  const noteNodeId = payload?.nodes?.find((node) => node.kind === "note")?.nodeId ?? "missing-node";
   return {
     text: JSON.stringify({
       domainPages: [
@@ -70,6 +73,13 @@ const distillResponder = (invocation: Parameters<typeof defaultTestResponder>[0]
           nodeId: "does-not-exist",
           quote: "invalid",
         },
+        {
+          slug: "note-backed-page",
+          title: "에이전트가 지은 개념",
+          summary: "사용자 발언 없이 노트만 근거로 든 페이지",
+          nodeId: noteNodeId,
+          quote: "정산",
+        },
       ],
       domainRules: [
         {
@@ -86,6 +96,13 @@ const distillResponder = (invocation: Parameters<typeof defaultTestResponder>[0]
           nodeId,
           quote: "impure",
         },
+        {
+          slug: "refund-policy",
+          ruleId: "note-backed-rule",
+          body: "정산은 영업일 기준 3일 안에 끝나야 한다.",
+          nodeId: noteNodeId,
+          quote: "영업일",
+        },
       ],
       knowledgeArticles: [
         {
@@ -93,8 +110,9 @@ const distillResponder = (invocation: Parameters<typeof defaultTestResponder>[0]
           title: "정산 주기 배경",
           summary: "카드사 정산 일정 안내",
           body: "국내 카드사 정산은 보통 영업일 기준 2~3일이 걸린다.",
+          isReusable: true,
           relatedDomainSlugs: ["refund-policy"],
-          nodeId,
+          nodeId: noteNodeId,
           quote: "영업일 기준",
         },
         {
@@ -102,9 +120,20 @@ const distillResponder = (invocation: Parameters<typeof defaultTestResponder>[0]
           title: "금지 규칙 혼입",
           summary: "잘못 분류된 규범",
           body: "환불 승인은 반드시 관리자만 처리해야 한다.",
+          isReusable: true,
           relatedDomainSlugs: ["refund-policy"],
           nodeId,
           quote: "반드시",
+        },
+        {
+          slug: "release-run",
+          title: "0.8.0 릴리스 실행 기록",
+          summary: "릴리스 빌드가 한 번 실패한 뒤 다시 돌려 통과했다.",
+          body: "릴리스 빌드가 한 번 실패한 뒤 다시 돌려 통과했다.",
+          isReusable: false,
+          relatedDomainSlugs: [],
+          nodeId: noteNodeId,
+          quote: "정산",
         },
       ],
       adrs: [],
@@ -200,7 +229,7 @@ testAgent({ testProvider: { responder: distillResponder } })("project knowledge 
   );
 
   it.effect(
-    "compiles non-superseded memory clusters into LLM Wiki, filters impure/hallucinated entries, and raises base revision",
+    "distills entries backed by user statements into a draft Overlay, leaves out note-backed rules and non-reusable knowledge, and changes Base only on approval",
     () =>
       Effect.gen(function* () {
         seenDistillPrompts.length = 0;
@@ -247,8 +276,9 @@ testAgent({ testProvider: { responder: distillResponder } })("project knowledge 
         );
         expect(WikiCompileState.guards.completed(finished.wikiCompilation)).toBe(true);
         if (WikiCompileState.guards.completed(finished.wikiCompilation)) {
-          expect(finished.wikiCompilation.promotedRevision).toBe(1);
           expect(finished.wikiCompilation.skippedImpure).toBe(2);
+          expect(finished.wikiCompilation.skippedWithoutUserStatement).toBe(2);
+          expect(finished.wikiCompilation.skippedNonReusableKnowledge).toBe(1);
           expect(finished.wikiCompilation.added).toEqual({
             domainPages: 1,
             domainRules: 1,
@@ -262,12 +292,100 @@ testAgent({ testProvider: { responder: distillResponder } })("project knowledge 
         expect(seenDistillPrompts.every((p) => !p.includes("superseded-sentinel"))).toBe(true);
         expect(seenDistillPrompts.every((p) => p.includes('"existingWiki"'))).toBe(true);
 
-        const baseView = yield* (yield* Wiki).readView(project.id, null);
+        const wiki = yield* Wiki;
+        const baseBeforeApproval = yield* wiki.readView(project.id, null);
+        expect(baseBeforeApproval.baseRevision).toBe(0);
+        expect(baseBeforeApproval.domainPages).toHaveLength(0);
+        expect(baseBeforeApproval.knowledge).toHaveLength(0);
+        expect(finished.pendingDistilledOverlays).toHaveLength(1);
+        const { overlayId } = yield* Effect.fromOption(Arr.head(finished.pendingDistilledOverlays));
+        expect(overlayId).toMatch(/^wiki-distill:/u);
+
+        const approvalOfMissingOverlay = yield* Effect.flip(
+          jobs.approveDistilledOverlay(project.id, "wiki-distill:overlay-that-does-not-exist"),
+        );
+        expect(approvalOfMissingOverlay._tag).toBe("DistilledOverlayNotPending");
+        expect((yield* wiki.readView(project.id, null)).baseRevision).toBe(0);
+
+        const statusAfterApproval = yield* jobs.approveDistilledOverlay(project.id, overlayId);
+        expect(statusAfterApproval.pendingDistilledOverlays).toHaveLength(0);
+        const baseView = yield* wiki.readView(project.id, null);
         expect(baseView.baseRevision).toBe(1);
         expect(baseView.domainPages.map(({ value }) => value.slug)).toEqual(["refund-policy"]);
         expect(baseView.domainPages[0]?.value.rules).toHaveLength(1);
         expect(baseView.knowledge.map(({ value }) => value.slug)).toEqual(["clearing-cycle"]);
         expect(baseView.glossary.map(({ value }) => value.codeTerm)).toEqual(["RefundRequest"]);
+      }),
+  );
+
+  it.effect(
+    "a discarded distilled Overlay leaves Base as it was, and a new run replaces a pending one",
+    () =>
+      Effect.gen(function* () {
+        yield* selectTestModel();
+        const env = yield* TestEnv;
+        const fs = yield* FileSystem.FileSystem;
+        const project = yield* (yield* Projects).add(
+          yield* fs.makeTempDirectory({ directory: env.base }),
+        );
+        const session = yield* (yield* Sessions).create(project.id);
+        const nodes = yield* Nodes;
+        const oldNode = yield* nodes.append({
+          projectId: project.id,
+          sessionId: session.id,
+          kind: "user",
+          text: "초기 환불 기한은 7일이다.",
+        });
+        const newNode = yield* nodes.append({
+          projectId: project.id,
+          sessionId: session.id,
+          kind: "user",
+          text: "환불 기한은 14일로 변경한다.",
+        });
+        yield* nodes.append({
+          projectId: project.id,
+          sessionId: session.id,
+          kind: "note",
+          text: "환불은 결제 후 14일 안에 신청하며 국내 카드사 정산은 영업일 기준 2~3일이 걸린다.",
+        });
+        yield* (yield* Interpretations).record({
+          nodeId: newNode.id,
+          kind: "corrects",
+          targetId: oldNode.id,
+          status: "applied",
+          reason: "기한 연장",
+          model: "fast-1",
+        });
+
+        const jobs = yield* ProjectKnowledgeJobs;
+        const runWikiCompileUntilDone = Effect.gen(function* () {
+          yield* jobs.startWiki(project.id);
+          return yield* awaitUntil(
+            jobs.status(project.id),
+            (view) => !WikiCompileState.guards.running(view.wikiCompilation),
+          );
+        });
+        const firstRunOverlays = (yield* runWikiCompileUntilDone).pendingDistilledOverlays;
+        expect(firstRunOverlays).toHaveLength(1);
+        const secondRunOverlays = (yield* runWikiCompileUntilDone).pendingDistilledOverlays;
+        expect(secondRunOverlays).toHaveLength(1);
+        const firstRunOverlay = yield* Effect.fromOption(Arr.head(firstRunOverlays));
+        const secondRunOverlay = yield* Effect.fromOption(Arr.head(secondRunOverlays));
+        expect(secondRunOverlay.overlayId).not.toBe(firstRunOverlay.overlayId);
+
+        const discardOfReplacedOverlay = yield* Effect.flip(
+          jobs.discardDistilledOverlay(project.id, firstRunOverlay.overlayId),
+        );
+        expect(discardOfReplacedOverlay._tag).toBe("DistilledOverlayNotPending");
+
+        const statusAfterDiscard = yield* jobs.discardDistilledOverlay(
+          project.id,
+          secondRunOverlay.overlayId,
+        );
+        expect(statusAfterDiscard.pendingDistilledOverlays).toHaveLength(0);
+        const baseView = yield* (yield* Wiki).readView(project.id, null);
+        expect(baseView.baseRevision).toBe(0);
+        expect(baseView.domainPages).toHaveLength(0);
       }),
   );
 });

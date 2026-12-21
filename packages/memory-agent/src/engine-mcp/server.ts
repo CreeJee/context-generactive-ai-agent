@@ -2696,11 +2696,11 @@ requeue (of a blocked card), approve, restart, retarget, wait and unwait need a 
 - IntegrationConflict (the card's work conflicts with the Goal branch): resolved (a person resolved it in the card's folder; verify again), rework, stop.
 - ImpactUnclear (a Goal change may affect the card): continue, replace, stop.
 - RetryExhausted (every attempt failed): requeue, stop.
-- ProtectedBranchMerge (the Goal would merge into a protected branch): create_pr (only when offered), manual_merge.
+- ProtectedBranchMerge (the Goal would merge into a protected branch): create_pr (only when evidenceNodesById), manual_merge.
 - MergeConflict (the target branch conflicts with the Goal branch): resolved, stop.
 - FileOverlap (another Goal changed the same files and has not merged): wait, proceed.
 - SpecCheckRejected (a decision about the whole Goal: the Goal branch's spec check, the interface review or the behavioral specs, rejected it twice in a row; the decision shows the spec summary, the extracted signature and the rejection reason): redesign (rework the Goal's code to meet the spec), update_wiki (change the wiki spec, then check again). No answer skips the check.
-- PreReleaseReview (a decision about the whole Goal: it passed its checks and stops before merging so a person reviews the pre-release briefing): merge (unprotected target only), create_pr (protected target, only when offered), manual_merge (protected target), rework.
+- PreReleaseReview (a decision about the whole Goal: it passed its checks and stops before merging so a person reviews the pre-release briefing): merge (unprotected target only), create_pr (protected target, only when evidenceNodesById), manual_merge (protected target), rework.
 Answer only what the user decided. Answers the decision, the card before and after, and the board, or \`{ error }\`: decision_not_found, choice_invalid (with the \`choices\` it takes), facts_changed (read the board again and ask anew), answer_conflict, request_closed, goal_superseded.`,
         inputSchema: answerDecisionSchema,
         annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
@@ -2898,7 +2898,7 @@ Answer only what the user decided. Answers the decision, the card before and aft
       "manage_knowledge_jobs",
       {
         description:
-          "Read or control a project's knowledge base batch jobs without touching SQLite. `action`: `status` (default), `start_tracking` (backfill and run provenance/topic tracking; optional `retryFailed`), `stop_tracking`, `start_wiki` (compile non-superseded memory clusters into the LLM Wiki), or `stop_wiki`. Pass `folder` or `projectId`.",
+          "Read or control a project's knowledge base batch jobs without touching SQLite. `action`: `status` (default), `start_tracking` (backfill and run provenance/topic tracking; optional `retryFailed`), `stop_tracking`, `start_wiki` (distill non-superseded memory into a draft wiki Overlay; it waits in `pendingDistilledOverlays` for a person to approve or discard it in the app, and Base does not change until then), or `stop_wiki`. Pass `folder` or `projectId`.",
         inputSchema: manageKnowledgeJobsSchema,
         annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
       },
