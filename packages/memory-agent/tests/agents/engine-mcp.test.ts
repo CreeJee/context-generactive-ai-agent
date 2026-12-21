@@ -983,11 +983,11 @@ testAgent()("engine MCP endpoint", (it) => {
         });
         const article = yield* called(client, "read_wiki_page", {
           folder: project.root,
-          kind: "knowledge",
+          kind: "knowledge_article",
           slug: "card-settlement",
         });
         expect(article.value).toMatchObject({
-          kind: "knowledge",
+          kind: "knowledge_article",
           page: { slug: "card-settlement", title: "카드 정산 배경" },
         });
       }),

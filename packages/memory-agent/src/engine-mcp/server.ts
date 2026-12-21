@@ -253,9 +253,9 @@ const WikiConversation = Schema.optionalKey(
 const ListWikiInput = Schema.Struct({ folder: Folder, conversation: WikiConversation });
 const ReadWikiPageInput = Schema.Struct({
   folder: Folder,
-  kind: Schema.Literals(["domain", "adr", "knowledge"]).annotate({
+  kind: Schema.Literals(["domain_page", "adr", "knowledge_article"]).annotate({
     description:
-      "domain for a domain page (with its rules), adr for an ADR, knowledge for a non-normative Knowledge article.",
+      "domain_page for a domain page (with its rules), adr for an ADR, knowledge_article for a non-normative knowledge article.",
   }),
   slug: Schema.String.check(Schema.isMinLength(1)).annotate({
     description: "The domain page's or knowledge article's slug, or the ADR's adrId.",
@@ -1367,13 +1367,13 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
             answered({ kind, baseRevision: view.baseRevision, fromOverlay, page: page(value) }),
         });
       return Match.value(kind).pipe(
-        Match.when("domain", () =>
+        Match.when("domain_page", () =>
           shown(
             Arr.findFirst(view.domainPages, ({ value }) => value.slug === slug),
             (page) => page,
           ),
         ),
-        Match.when("knowledge", () =>
+        Match.when("knowledge_article", () =>
           shown(
             Arr.findFirst(view.knowledgeArticles, ({ value }) => value.slug === slug),
             (article) => article,
@@ -2748,7 +2748,7 @@ Answer only what the user decided. Answers the decision, the card before and aft
       "read_wiki_page",
       {
         description:
-          "Read one wiki page of the folder's project: `kind` domain with the page's `slug` (its body and rules), `kind` knowledge with the article's `slug` (non-normative background knowledge), or `kind` adr with the ADR's adrId as `slug`. Read-only. `conversation` shows its Goal's Overlay on top of Base as list_wiki does; `fromOverlay` marks a page the Overlay changed. Answers `{ error }`: project_not_found, not_found.",
+          "Read one wiki page of the folder's project: `kind` domain_page with the page's `slug` (its body and rules), `kind` knowledge_article with the article's `slug` (non-normative background knowledge), or `kind` adr with the ADR's adrId as `slug`. Read-only. `conversation` shows its Goal's Overlay on top of Base as list_wiki does; `fromOverlay` marks a page the Overlay changed. Answers `{ error }`: project_not_found, not_found.",
         inputSchema: readWikiPageSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
       },
