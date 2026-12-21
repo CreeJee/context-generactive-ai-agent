@@ -8,12 +8,13 @@ import {
   Exit,
   FiberMap,
   HashMap,
+  HashSet,
   Iterable,
   Layer,
   MutableHashMap,
-  MutableHashSet,
   Number as Num,
   Option,
+  pipe,
   Ref,
   Result,
   Schema,
@@ -87,7 +88,10 @@ const DistilledKnowledge = Schema.Struct({
   title: Schema.String,
   summary: Schema.String,
   body: Schema.String,
-  relatedDomainSlugs: Schema.optional(Schema.Array(Schema.String)),
+  isReusable: Schema.optional(Schema.Boolean),
+  relatedDomainSlugs: Schema.Array(Schema.String).pipe(
+    Schema.withDecodingDefaultTypeKey(Effect.succeed([])),
+  ),
   nodeId: Schema.String,
   quote: Schema.optional(Schema.String),
 });
@@ -96,10 +100,18 @@ const DistilledAdr = Schema.Struct({
   title: Schema.String,
   problem: Schema.String,
   decision: Schema.String,
-  rejectedAlternatives: Schema.optional(Schema.Array(RejectedAlternative)),
-  invariants: Schema.optional(Schema.Array(Schema.String)),
-  relatedDomainSlugs: Schema.optional(Schema.Array(Schema.String)),
-  modulePaths: Schema.optional(Schema.Array(Schema.String)),
+  rejectedAlternatives: Schema.Array(RejectedAlternative).pipe(
+    Schema.withDecodingDefaultTypeKey(Effect.succeed([])),
+  ),
+  invariants: Schema.Array(Schema.String).pipe(
+    Schema.withDecodingDefaultTypeKey(Effect.succeed([])),
+  ),
+  relatedDomainSlugs: Schema.Array(Schema.String).pipe(
+    Schema.withDecodingDefaultTypeKey(Effect.succeed([])),
+  ),
+  modulePaths: Schema.Array(Schema.String).pipe(
+    Schema.withDecodingDefaultTypeKey(Effect.succeed([])),
+  ),
   nodeId: Schema.optional(Schema.String),
   quote: Schema.optional(Schema.String),
 });
@@ -107,17 +119,27 @@ const DistilledGlossary = Schema.Struct({
   domainTerm: Schema.String,
   codeTerm: Schema.String,
   meaning: Schema.String,
-  forbiddenSynonyms: Schema.optional(Schema.Array(Schema.String)),
+  forbiddenSynonyms: Schema.Array(Schema.String).pipe(
+    Schema.withDecodingDefaultTypeKey(Effect.succeed([])),
+  ),
   nodeId: Schema.String,
   quote: Schema.optional(Schema.String),
 });
 
 const DistilledPayload = Schema.Struct({
-  domainPages: Schema.optional(Schema.Array(Schema.Unknown)),
-  domainRules: Schema.optional(Schema.Array(Schema.Unknown)),
-  knowledgeArticles: Schema.optional(Schema.Array(Schema.Unknown)),
-  adrs: Schema.optional(Schema.Array(Schema.Unknown)),
-  glossary: Schema.optional(Schema.Array(Schema.Unknown)),
+  domainPages: Schema.Array(Schema.Unknown).pipe(
+    Schema.withDecodingDefaultTypeKey(Effect.succeed([])),
+  ),
+  domainRules: Schema.Array(Schema.Unknown).pipe(
+    Schema.withDecodingDefaultTypeKey(Effect.succeed([])),
+  ),
+  knowledgeArticles: Schema.Array(Schema.Unknown).pipe(
+    Schema.withDecodingDefaultTypeKey(Effect.succeed([])),
+  ),
+  adrs: Schema.Array(Schema.Unknown).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed([]))),
+  glossary: Schema.Array(Schema.Unknown).pipe(
+    Schema.withDecodingDefaultTypeKey(Effect.succeed([])),
+  ),
 });
 
 const decodePayload = Schema.decodeUnknownOption(Schema.fromJsonString(DistilledPayload));
@@ -192,6 +214,304 @@ class KnowledgeJobError extends Schema.TaggedError<
     "internal",
   ]),
 }) {}
+
+const distilledOverlayIdPrefix = "wiki-distill:";
+
+/** The distilled Overlay to approve or discard is not waiting for a decision. */
+export class DistilledOverlayNotPending extends Schema.TaggedError<
+  DistilledOverlayNotPending,
+  { readonly brand: unique symbol }
+>()("DistilledOverlayNotPending", {
+  overlayId: Schema.String,
+}) {}
+
+const isUserStatement = (node: { readonly kind: string }) => node.kind === "user";
+
+type EvidenceNode = typeof ClusterNodeRow.Type;
+type EvidenceNodesById = HashMap.HashMap<string, EvidenceNode>;
+
+type SkipReason =
+  | "unusable"
+  | "alreadyInWiki"
+  | "withoutUserStatement"
+  | "nonReusableKnowledge"
+  | "impure";
+
+interface ProposedDomainPage {
+  readonly slug: string;
+  readonly title: string;
+  readonly summary: string;
+}
+
+interface ProposedEntries {
+  readonly domainPages: ReadonlyArray<ProposedDomainPage>;
+  readonly domainRules: ReadonlyArray<DomainRule>;
+  readonly knowledgeArticles: ReadonlyArray<KnowledgeArticle>;
+  readonly adrs: ReadonlyArray<Adr>;
+  readonly glossaryTerms: ReadonlyArray<GlossaryEntry>;
+}
+
+interface UsedWikiKeys {
+  readonly pageSlugs: HashSet.HashSet<string>;
+  readonly ruleKeys: HashSet.HashSet<string>;
+  readonly knowledgeSlugs: HashSet.HashSet<string>;
+  readonly adrIds: HashSet.HashSet<string>;
+  readonly domainTerms: HashSet.HashSet<string>;
+  readonly codeTerms: HashSet.HashSet<string>;
+}
+
+interface DistillProgress {
+  readonly proposed: ProposedEntries;
+  readonly usedKeys: UsedWikiKeys;
+  readonly skipped: Readonly<Record<SkipReason, number>>;
+  readonly modelFailuresInARow: number;
+}
+
+const countProposedEntries = (proposed: ProposedEntries) =>
+  proposed.domainPages.length +
+  proposed.domainRules.length +
+  proposed.knowledgeArticles.length +
+  proposed.adrs.length +
+  proposed.glossaryTerms.length;
+
+const ruleKeyOf = (slug: string, ruleId: string) => `${slug}/${ruleId}`;
+
+const requireNonEmpty = (text: string): Result.Result<string, SkipReason> =>
+  text.length > 0 ? Result.succeed(text) : Result.fail("unusable");
+
+const requireUnusedKey = (
+  usedKeys: HashSet.HashSet<string>,
+  key: string,
+): Result.Result<string, SkipReason> =>
+  HashSet.has(usedKeys, key) ? Result.fail("alreadyInWiki") : Result.succeed(key);
+
+const requireEvidenceNode = (evidenceNodesById: EvidenceNodesById, nodeId: string) =>
+  Result.fromOption(HashMap.get(evidenceNodesById, nodeId), (): SkipReason => "unusable");
+
+const requireUserStatement = (node: EvidenceNode): Result.Result<EvidenceNode, SkipReason> =>
+  isUserStatement(node) ? Result.succeed(node) : Result.fail("withoutUserStatement");
+
+const requirePure = <Impurity>(
+  impurity: Option.Option<Impurity>,
+): Result.Result<void, SkipReason> =>
+  Option.isSome(impurity) ? Result.fail("impure") : Result.succeed(undefined);
+
+const proposeDomainPage = (
+  page: typeof DistilledPage.Type,
+  evidenceNodesById: EvidenceNodesById,
+  usedKeys: UsedWikiKeys,
+): Result.Result<ProposedDomainPage, SkipReason> =>
+  Result.gen(function* () {
+    const slug = yield* requireNonEmpty(normalizeSlug(page.slug));
+    const evidenceNode = yield* requireEvidenceNode(evidenceNodesById, page.nodeId);
+    yield* requireUnusedKey(usedKeys.pageSlugs, slug);
+    yield* requireUserStatement(evidenceNode);
+    const title = yield* requireNonEmpty(page.title.trim().slice(0, 160));
+    const summary = yield* requireNonEmpty(page.summary.trim().slice(0, 1_200));
+    yield* requirePure(
+      domainLayerImpurity([
+        ["title", title],
+        ["summary", summary],
+      ]),
+    );
+    return { slug, title, summary };
+  });
+
+const proposeDomainRule = (
+  rule: typeof DistilledRule.Type,
+  evidenceNodesById: EvidenceNodesById,
+  usedKeys: UsedWikiKeys,
+): Result.Result<DomainRule, SkipReason> =>
+  Result.gen(function* () {
+    const slug = yield* requireNonEmpty(normalizeSlug(rule.slug));
+    const ruleId = yield* requireNonEmpty(normalizeKey(rule.ruleId));
+    const evidenceNode = yield* requireEvidenceNode(evidenceNodesById, rule.nodeId);
+    yield* requireUnusedKey(usedKeys.ruleKeys, ruleKeyOf(slug, ruleId));
+    yield* requireUserStatement(evidenceNode);
+    const body = yield* requireNonEmpty(rule.body.trim().slice(0, 1_500));
+    yield* requirePure(domainLayerImpurity([["body", body]]));
+    return {
+      slug,
+      ruleId,
+      body,
+      provenance: {
+        source: "memory",
+        quote: verifiedQuote(rule.quote, evidenceNode.text),
+        nodeId: rule.nodeId,
+      },
+    };
+  });
+
+const proposeKnowledgeArticle = (
+  article: typeof DistilledKnowledge.Type,
+  evidenceNodesById: EvidenceNodesById,
+  usedKeys: UsedWikiKeys,
+): Result.Result<KnowledgeArticle, SkipReason> =>
+  Result.gen(function* () {
+    const slug = yield* requireNonEmpty(normalizeSlug(article.slug));
+    const evidenceNode = yield* requireEvidenceNode(evidenceNodesById, article.nodeId);
+    yield* requireUnusedKey(usedKeys.knowledgeSlugs, slug);
+    if (article.isReusable !== true) return yield* Result.fail("nonReusableKnowledge" as const);
+    const title = yield* requireNonEmpty(article.title.trim().slice(0, 160));
+    const summary = article.summary.trim().slice(0, 600);
+    const body = yield* requireNonEmpty(article.body.trim().slice(0, 4_000));
+    yield* requirePure(
+      knowledgeLayerImpurity([
+        ["title", title],
+        ["summary", summary],
+        ["body", body],
+      ]),
+    );
+    return {
+      slug,
+      title,
+      summary,
+      body,
+      relatedDomainSlugs: filterMapNonEmpty(article.relatedDomainSlugs, normalizeSlug),
+      provenance: {
+        source: "memory",
+        quote: verifiedQuote(article.quote, evidenceNode.text),
+        nodeId: article.nodeId,
+      },
+    };
+  });
+
+const proposeAdr = (
+  adr: typeof DistilledAdr.Type,
+  evidenceNodesById: EvidenceNodesById,
+  usedKeys: UsedWikiKeys,
+): Result.Result<Adr, SkipReason> =>
+  Result.gen(function* () {
+    const adrId = yield* requireNonEmpty(normalizeKey(adr.adrId));
+    yield* requireUnusedKey(usedKeys.adrIds, adrId);
+    const evidenceNode = Option.flatMap(Option.fromUndefinedOr(adr.nodeId), (nodeId) =>
+      HashMap.get(evidenceNodesById, nodeId),
+    );
+    yield* Result.fromOption(evidenceNode, (): SkipReason => "withoutUserStatement").pipe(
+      Result.flatMap(requireUserStatement),
+    );
+    const title = yield* requireNonEmpty(adr.title.trim().slice(0, 160));
+    const decision = yield* requireNonEmpty(adr.decision.trim().slice(0, 1_500));
+    return {
+      adrId,
+      title,
+      status: AdrStatus.cases.accepted.make({}),
+      problem: adr.problem.trim().slice(0, 1_500),
+      decision,
+      rejectedAlternatives: adr.rejectedAlternatives,
+      invariants: filterMapNonEmpty(adr.invariants, (item) => item.trim()),
+      relatedDomainSlugs: filterMapNonEmpty(adr.relatedDomainSlugs, normalizeSlug),
+      modulePaths: filterMapNonEmpty(adr.modulePaths, (item) => item.trim()),
+    };
+  });
+
+const proposeGlossaryTerm = (
+  term: typeof DistilledGlossary.Type,
+  evidenceNodesById: EvidenceNodesById,
+  usedKeys: UsedWikiKeys,
+): Result.Result<GlossaryEntry, SkipReason> =>
+  Result.gen(function* () {
+    const domainTerm = yield* requireNonEmpty(term.domainTerm.trim().slice(0, 100));
+    const codeTerm = yield* requireNonEmpty(term.codeTerm.trim().slice(0, 100));
+    const meaning = yield* requireNonEmpty(term.meaning.trim().slice(0, 600));
+    const evidenceNode = yield* requireEvidenceNode(evidenceNodesById, term.nodeId);
+    yield* requireUserStatement(evidenceNode);
+    yield* requireUnusedKey(usedKeys.domainTerms, domainTerm.toLowerCase());
+    yield* requireUnusedKey(usedKeys.codeTerms, codeTerm.toLowerCase());
+    return {
+      domainTerm,
+      codeTerm,
+      meaning,
+      forbiddenSynonyms: filterMapNonEmpty(term.forbiddenSynonyms, (item) => item.trim()),
+      provenance: {
+        source: "memory",
+        quote: verifiedQuote(term.quote, evidenceNode.text),
+        nodeId: term.nodeId,
+      },
+    };
+  });
+
+/** Adds every candidate that passes `propose` to the progress and counts why the others were skipped. */
+const collectProposals =
+  <Candidate, Entry>(
+    candidates: ReadonlyArray<Candidate>,
+    propose: (candidate: Candidate, usedKeys: UsedWikiKeys) => Result.Result<Entry, SkipReason>,
+    addProposal: (progress: DistillProgress, entry: Entry) => DistillProgress,
+  ) =>
+  (progress: DistillProgress): DistillProgress =>
+    Arr.reduce(candidates, progress, (current, candidate) =>
+      Result.match(propose(candidate, current.usedKeys), {
+        onSuccess: (entry) => addProposal(current, entry),
+        onFailure: (reason) => ({
+          ...current,
+          skipped: { ...current.skipped, [reason]: current.skipped[reason] + 1 },
+        }),
+      }),
+    );
+
+const collectPayloadProposals = (
+  progress: DistillProgress,
+  payload: typeof DistilledPayload.Type,
+  evidenceNodesById: EvidenceNodesById,
+): DistillProgress =>
+  pipe(
+    progress,
+    collectProposals(
+      Arr.getSomes(Arr.map(payload.domainPages, (candidate) => decodePage(candidate))),
+      (page, usedKeys) => proposeDomainPage(page, evidenceNodesById, usedKeys),
+      ({ proposed, usedKeys, ...rest }, page) => ({
+        ...rest,
+        proposed: { ...proposed, domainPages: [...proposed.domainPages, page] },
+        usedKeys: { ...usedKeys, pageSlugs: HashSet.add(usedKeys.pageSlugs, page.slug) },
+      }),
+    ),
+    collectProposals(
+      Arr.getSomes(Arr.map(payload.domainRules, (candidate) => decodeRule(candidate))),
+      (rule, usedKeys) => proposeDomainRule(rule, evidenceNodesById, usedKeys),
+      ({ proposed, usedKeys, ...rest }, rule) => ({
+        ...rest,
+        proposed: { ...proposed, domainRules: [...proposed.domainRules, rule] },
+        usedKeys: {
+          ...usedKeys,
+          ruleKeys: HashSet.add(usedKeys.ruleKeys, ruleKeyOf(rule.slug, rule.ruleId)),
+        },
+      }),
+    ),
+    collectProposals(
+      Arr.getSomes(Arr.map(payload.knowledgeArticles, (candidate) => decodeKnowledge(candidate))),
+      (article, usedKeys) => proposeKnowledgeArticle(article, evidenceNodesById, usedKeys),
+      ({ proposed, usedKeys, ...rest }, article) => ({
+        ...rest,
+        proposed: { ...proposed, knowledgeArticles: [...proposed.knowledgeArticles, article] },
+        usedKeys: {
+          ...usedKeys,
+          knowledgeSlugs: HashSet.add(usedKeys.knowledgeSlugs, article.slug),
+        },
+      }),
+    ),
+    collectProposals(
+      Arr.getSomes(Arr.map(payload.adrs, (candidate) => decodeAdr(candidate))),
+      (adr, usedKeys) => proposeAdr(adr, evidenceNodesById, usedKeys),
+      ({ proposed, usedKeys, ...rest }, adr) => ({
+        ...rest,
+        proposed: { ...proposed, adrs: [...proposed.adrs, adr] },
+        usedKeys: { ...usedKeys, adrIds: HashSet.add(usedKeys.adrIds, adr.adrId) },
+      }),
+    ),
+    collectProposals(
+      Arr.getSomes(Arr.map(payload.glossary, (candidate) => decodeGlossary(candidate))),
+      (term, usedKeys) => proposeGlossaryTerm(term, evidenceNodesById, usedKeys),
+      ({ proposed, usedKeys, ...rest }, term) => ({
+        ...rest,
+        proposed: { ...proposed, glossaryTerms: [...proposed.glossaryTerms, term] },
+        usedKeys: {
+          ...usedKeys,
+          domainTerms: HashSet.add(usedKeys.domainTerms, term.domainTerm.toLowerCase()),
+          codeTerms: HashSet.add(usedKeys.codeTerms, term.codeTerm.toLowerCase()),
+        },
+      }),
+    ),
+  );
 
 const notSupersededSql = `NOT EXISTS (
   SELECT 1 FROM interpretations i
@@ -299,9 +619,9 @@ const make = Effect.gen(function* () {
         AND n.project_id = ${projectId}
         AND ${meaningful}
         AND ${notSuperseded}
-        AND n.kind IN ('note', 'plan', 'user', 'assistant')
+        AND n.kind IN ('note', 'plan', 'user')
       ORDER BY
-        CASE n.kind WHEN 'note' THEN 0 WHEN 'plan' THEN 1 WHEN 'user' THEN 2 ELSE 3 END,
+        CASE n.kind WHEN 'user' THEN 0 WHEN 'note' THEN 1 ELSE 2 END,
         n.seq DESC
       LIMIT ${maxNodesPerCluster}`,
   });
@@ -344,13 +664,32 @@ const make = Effect.gen(function* () {
       }),
     );
 
+  const listPendingDistilledOverlays = (projectId: string) =>
+    Effect.map(wiki.listActiveOverlays(projectId, distilledOverlayIdPrefix), (overlays) =>
+      overlays.map(({ goalInstanceId, openedAt, entryCount }) => ({
+        overlayId: goalInstanceId,
+        openedAt,
+        entryCount,
+      })),
+    );
+
   const status = (projectId: string) =>
-    Effect.all([coverage(projectId), getState(projectId)], { concurrency: 1 }).pipe(
-      Effect.map(([cov, current]): ProjectKnowledgeJobsView => ({
+    Effect.all(
+      [
+        coverage(projectId),
+        getState(projectId),
+        listPendingDistilledOverlays(projectId).pipe(
+          Effect.mapError(() => KnowledgeJobError.make({ reason: "storage" })),
+        ),
+      ],
+      { concurrency: 1 },
+    ).pipe(
+      Effect.map(([cov, current, pendingDistilledOverlays]): ProjectKnowledgeJobsView => ({
         projectId,
         coverage: cov,
         tracking: current.tracking,
         wikiCompilation: current.wikiCompilation,
+        pendingDistilledOverlays,
       })),
     );
 
@@ -532,6 +871,19 @@ const make = Effect.gen(function* () {
       );
     });
 
+  const discardPendingDistilledOverlays = (projectId: string) =>
+    Effect.flatMap(listPendingDistilledOverlays(projectId), (pending) =>
+      Effect.forEach(pending, ({ overlayId }) => wiki.discardOverlay(overlayId), {
+        concurrency: 1,
+        discard: true,
+      }),
+    );
+
+  const approveOverlayUnlessGlossaryOnly = (projectId: string, overlayId: string) =>
+    wiki
+      .approveOverlay(projectId, overlayId)
+      .pipe(Effect.catchTag("OverlayEmpty", () => Effect.void));
+
   const gatherClusters = (projectId: string) =>
     Effect.gen(function* () {
       const clusters: Array<EvidenceCluster> = [];
@@ -630,10 +982,11 @@ const make = Effect.gen(function* () {
   const runWikiCompile = (projectId: string, startedAt: string) =>
     Effect.gen(function* () {
       type WikiCompileSummary = {
-        readonly promotedRevision: number | null;
         readonly clustersProcessed: number;
         readonly added: WikiCompileAdded;
         readonly skippedImpure: number;
+        readonly skippedWithoutUserStatement: number;
+        readonly skippedNonReusableKnowledge: number;
       };
       const work: Effect.Effect<WikiCompileSummary, KnowledgeJobError> = Effect.gen(function* () {
         const { selection, runtime } = yield* resolveSelection(["planner", "improvement"]);
@@ -643,45 +996,51 @@ const make = Effect.gen(function* () {
         const clusters = yield* gatherClusters(projectId);
         if (clusters.length === 0) {
           return {
-            promotedRevision: null,
             clustersProcessed: 0,
             added: emptyAdded,
             skippedImpure: 0,
+            skippedWithoutUserStatement: 0,
+            skippedNonReusableKnowledge: 0,
           };
         }
 
-        const existingPageSlugs = MutableHashSet.fromIterable(
-          Iterable.map(baseView.domainPages, ({ value }) => value.slug),
-        );
-        const existingRuleKeys = MutableHashSet.fromIterable(
-          baseView.domainPages.flatMap(({ value }) =>
-            value.rules.map((rule) => `${rule.slug}/${rule.ruleId}`),
-          ),
-        );
-        const existingKnowledgeSlugs = MutableHashSet.fromIterable(
-          Iterable.map(baseView.knowledge, ({ value }) => value.slug),
-        );
-        const existingAdrIds = MutableHashSet.fromIterable(
-          Iterable.map(baseView.adrs, ({ value }) => value.adrId),
-        );
-        const existingDomainTerms = MutableHashSet.fromIterable(
-          Iterable.map(baseView.glossary, ({ value }) => value.domainTerm.toLowerCase()),
-        );
-        const existingCodeTerms = MutableHashSet.fromIterable(
-          Iterable.map(baseView.glossary, ({ value }) => value.codeTerm.toLowerCase()),
-        );
-
-        const pagesToWrite: Array<{
-          readonly slug: string;
-          readonly title: string;
-          readonly summary: string;
-        }> = [];
-        const rulesToWrite: Array<DomainRule> = [];
-        const knowledgeToWrite: Array<KnowledgeArticle> = [];
-        const adrsToWrite: Array<Adr> = [];
-        const glossaryToWrite: Array<GlossaryEntry> = [];
-        let skippedImpure = 0;
-        let streak = 0;
+        const initialProgress: DistillProgress = {
+          proposed: {
+            domainPages: [],
+            domainRules: [],
+            knowledgeArticles: [],
+            adrs: [],
+            glossaryTerms: [],
+          },
+          usedKeys: {
+            pageSlugs: HashSet.fromIterable(
+              Iterable.map(baseView.domainPages, ({ value }) => value.slug),
+            ),
+            ruleKeys: HashSet.fromIterable(
+              baseView.domainPages.flatMap(({ value }) =>
+                value.rules.map((rule) => ruleKeyOf(rule.slug, rule.ruleId)),
+              ),
+            ),
+            knowledgeSlugs: HashSet.fromIterable(
+              Iterable.map(baseView.knowledge, ({ value }) => value.slug),
+            ),
+            adrIds: HashSet.fromIterable(Iterable.map(baseView.adrs, ({ value }) => value.adrId)),
+            domainTerms: HashSet.fromIterable(
+              Iterable.map(baseView.glossary, ({ value }) => value.domainTerm.toLowerCase()),
+            ),
+            codeTerms: HashSet.fromIterable(
+              Iterable.map(baseView.glossary, ({ value }) => value.codeTerm.toLowerCase()),
+            ),
+          },
+          skipped: {
+            unusable: 0,
+            alreadyInWiki: 0,
+            withoutUserStatement: 0,
+            nonReusableKnowledge: 0,
+            impure: 0,
+          },
+          modelFailuresInARow: 0,
+        };
 
         yield* updateWikiState(projectId, (current) =>
           WikiCompileState.guards.running(current)
@@ -695,229 +1054,45 @@ const make = Effect.gen(function* () {
             : current,
         );
 
-        yield* Effect.forEach(
-          Arr.map(clusters, (cluster, index) => ({ cluster, index })),
-          ({ cluster, index }) =>
+        const { proposed, skipped } = yield* Effect.reduce(
+          clusters,
+          () => initialProgress,
+          (progress, cluster, index) =>
             Effect.gen(function* () {
-              const offered = HashMap.fromIterable(
-                Iterable.map(cluster.nodes, (node) => [node.id, node.text] as const),
-              );
               const existingWiki: ExistingWikiSummary = {
-                domainSlugs: [...existingPageSlugs].slice(0, 40),
-                knowledgeSlugs: [...existingKnowledgeSlugs].slice(0, 40),
-                adrIds: [...existingAdrIds].slice(0, 40),
-                glossaryTerms: [...existingDomainTerms].slice(0, 60),
+                domainSlugs: Arr.take(Arr.fromIterable(progress.usedKeys.pageSlugs), 40),
+                knowledgeSlugs: Arr.take(Arr.fromIterable(progress.usedKeys.knowledgeSlugs), 40),
+                adrIds: Arr.take(Arr.fromIterable(progress.usedKeys.adrIds), 40),
+                glossaryTerms: Arr.take(Arr.fromIterable(progress.usedKeys.domainTerms), 60),
               };
-              const maybePayload = yield* distillCluster(
+              const progressAfterCluster = yield* distillCluster(
                 runtime,
                 selection,
                 cluster,
                 existingWiki,
               ).pipe(
-                Effect.tap(() =>
-                  Effect.sync(() => {
-                    streak = 0;
+                Effect.map((distilledPayload): DistillProgress =>
+                  Option.match(distilledPayload, {
+                    onNone: () => ({ ...progress, modelFailuresInARow: 0 }),
+                    onSome: (payload) =>
+                      collectPayloadProposals(
+                        { ...progress, modelFailuresInARow: 0 },
+                        payload,
+                        HashMap.fromIterable(
+                          Iterable.map(cluster.nodes, (node) => [node.id, node] as const),
+                        ),
+                      ),
                   }),
                 ),
                 Effect.catch(() =>
-                  Effect.gen(function* () {
-                    streak += 1;
-                    if (streak >= failuresInARow) {
-                      return yield* KnowledgeJobError.make({ reason: "model_unreachable" });
-                    }
-                    return Option.none();
-                  }),
+                  progress.modelFailuresInARow + 1 >= failuresInARow
+                    ? Effect.fail(KnowledgeJobError.make({ reason: "model_unreachable" }))
+                    : Effect.succeed<DistillProgress>({
+                        ...progress,
+                        modelFailuresInARow: progress.modelFailuresInARow + 1,
+                      }),
                 ),
               );
-
-              if (Option.isSome(maybePayload)) {
-                const payload = maybePayload.value;
-                for (const raw of payload.domainPages ?? []) {
-                  const parsed = decodePage(raw);
-                  if (Option.isNone(parsed)) continue;
-                  const page = parsed.value;
-                  const slug = normalizeSlug(page.slug);
-                  const nodeText = HashMap.get(offered, page.nodeId);
-                  if (
-                    slug.length === 0 ||
-                    Option.isNone(nodeText) ||
-                    MutableHashSet.has(existingPageSlugs, slug)
-                  ) {
-                    continue;
-                  }
-                  const title = page.title.trim().slice(0, 160);
-                  const summary = page.summary.trim().slice(0, 1_200);
-                  if (title.length === 0 || summary.length === 0) continue;
-                  const impurity = domainLayerImpurity([
-                    ["title", title],
-                    ["summary", summary],
-                  ]);
-                  if (Option.isSome(impurity)) {
-                    skippedImpure += 1;
-                    continue;
-                  }
-                  MutableHashSet.add(existingPageSlugs, slug);
-                  pagesToWrite.push({ slug, title, summary });
-                }
-
-                for (const raw of payload.domainRules ?? []) {
-                  const parsed = decodeRule(raw);
-                  if (Option.isNone(parsed)) continue;
-                  const rule = parsed.value;
-                  const slug = normalizeSlug(rule.slug);
-                  const ruleId = normalizeKey(rule.ruleId);
-                  const key = `${slug}/${ruleId}`;
-                  const nodeText = HashMap.get(offered, rule.nodeId);
-                  if (
-                    slug.length === 0 ||
-                    ruleId.length === 0 ||
-                    Option.isNone(nodeText) ||
-                    MutableHashSet.has(existingRuleKeys, key)
-                  ) {
-                    continue;
-                  }
-                  const body = rule.body.trim().slice(0, 1_500);
-                  if (body.length === 0) continue;
-                  if (Option.isSome(domainLayerImpurity([["body", body]]))) {
-                    skippedImpure += 1;
-                    continue;
-                  }
-                  MutableHashSet.add(existingRuleKeys, key);
-                  rulesToWrite.push({
-                    slug,
-                    ruleId,
-                    body,
-                    provenance: {
-                      source: "memory",
-                      quote: verifiedQuote(rule.quote, nodeText.value),
-                      nodeId: rule.nodeId,
-                    },
-                  });
-                }
-
-                for (const raw of payload.knowledgeArticles ?? []) {
-                  const parsed = decodeKnowledge(raw);
-                  if (Option.isNone(parsed)) continue;
-                  const article = parsed.value;
-                  const slug = normalizeSlug(article.slug);
-                  const nodeText = HashMap.get(offered, article.nodeId);
-                  if (
-                    slug.length === 0 ||
-                    Option.isNone(nodeText) ||
-                    MutableHashSet.has(existingKnowledgeSlugs, slug)
-                  ) {
-                    continue;
-                  }
-                  const title = article.title.trim().slice(0, 160);
-                  const summary = article.summary.trim().slice(0, 600);
-                  const body = article.body.trim().slice(0, 4_000);
-                  if (title.length === 0 || body.length === 0) continue;
-                  if (
-                    Option.isSome(
-                      knowledgeLayerImpurity([
-                        ["title", title],
-                        ["summary", summary],
-                        ["body", body],
-                      ]),
-                    )
-                  ) {
-                    skippedImpure += 1;
-                    continue;
-                  }
-                  MutableHashSet.add(existingKnowledgeSlugs, slug);
-                  knowledgeToWrite.push({
-                    slug,
-                    title,
-                    summary,
-                    body,
-                    relatedDomainSlugs: filterMapNonEmpty(
-                      article.relatedDomainSlugs ?? [],
-                      normalizeSlug,
-                    ),
-                    provenance: {
-                      source: "memory",
-                      quote: verifiedQuote(article.quote, nodeText.value),
-                      nodeId: article.nodeId,
-                    },
-                  });
-                }
-
-                for (const raw of payload.adrs ?? []) {
-                  const parsed = decodeAdr(raw);
-                  if (Option.isNone(parsed)) continue;
-                  const adr = parsed.value;
-                  const adrId = normalizeKey(adr.adrId);
-                  if (adrId.length === 0 || MutableHashSet.has(existingAdrIds, adrId)) continue;
-                  if (adr.nodeId !== undefined && !HashMap.has(offered, adr.nodeId)) continue;
-                  const title = adr.title.trim().slice(0, 160);
-                  const problem = adr.problem.trim().slice(0, 1_500);
-                  const decision = adr.decision.trim().slice(0, 1_500);
-                  if (title.length === 0 || decision.length === 0) continue;
-                  MutableHashSet.add(existingAdrIds, adrId);
-                  adrsToWrite.push({
-                    adrId,
-                    title,
-                    status: AdrStatus.cases.accepted.make({}),
-                    problem,
-                    decision,
-                    rejectedAlternatives: adr.rejectedAlternatives ?? [],
-                    invariants: filterMapNonEmpty(adr.invariants ?? [], (item) => item.trim()),
-                    relatedDomainSlugs: filterMapNonEmpty(
-                      adr.relatedDomainSlugs ?? [],
-                      normalizeSlug,
-                    ),
-                    modulePaths: filterMapNonEmpty(adr.modulePaths ?? [], (item) => item.trim()),
-                  });
-                }
-
-                for (const raw of payload.glossary ?? []) {
-                  const parsed = decodeGlossary(raw);
-                  if (Option.isNone(parsed)) continue;
-                  const term = parsed.value;
-                  const domainTerm = term.domainTerm.trim().slice(0, 100);
-                  const codeTerm = term.codeTerm.trim().slice(0, 100);
-                  const meaning = term.meaning.trim().slice(0, 600);
-                  const nodeText = HashMap.get(offered, term.nodeId);
-                  if (
-                    domainTerm.length === 0 ||
-                    codeTerm.length === 0 ||
-                    meaning.length === 0 ||
-                    Option.isNone(nodeText)
-                  ) {
-                    continue;
-                  }
-                  const domainKey = domainTerm.toLowerCase();
-                  const codeKey = codeTerm.toLowerCase();
-                  if (
-                    MutableHashSet.has(existingDomainTerms, domainKey) ||
-                    MutableHashSet.has(existingCodeTerms, codeKey)
-                  ) {
-                    continue;
-                  }
-                  MutableHashSet.add(existingDomainTerms, domainKey);
-                  MutableHashSet.add(existingCodeTerms, codeKey);
-                  glossaryToWrite.push({
-                    domainTerm,
-                    codeTerm,
-                    meaning,
-                    forbiddenSynonyms: filterMapNonEmpty(term.forbiddenSynonyms ?? [], (item) =>
-                      item.trim(),
-                    ),
-                    provenance: {
-                      source: "memory",
-                      quote: verifiedQuote(term.quote, nodeText.value),
-                      nodeId: term.nodeId,
-                    },
-                  });
-                }
-              }
-
-              const prepared =
-                pagesToWrite.length +
-                rulesToWrite.length +
-                knowledgeToWrite.length +
-                adrsToWrite.length +
-                glossaryToWrite.length;
               yield* updateWikiState(projectId, (current) =>
                 WikiCompileState.guards.running(current)
                   ? WikiCompileState.cases.running.make({
@@ -925,26 +1100,22 @@ const make = Effect.gen(function* () {
                       phase: "distilling",
                       clustersDone: index + 1,
                       clustersTotal: clusters.length,
-                      entriesPrepared: prepared,
+                      entriesPrepared: countProposedEntries(progressAfterCluster.proposed),
                     })
                   : current,
               );
+              return progressAfterCluster;
             }),
-          { concurrency: 1 },
         );
 
-        const totalEntries =
-          pagesToWrite.length +
-          rulesToWrite.length +
-          knowledgeToWrite.length +
-          adrsToWrite.length +
-          glossaryToWrite.length;
+        const totalEntries = countProposedEntries(proposed);
         if (totalEntries === 0) {
           return {
-            promotedRevision: null,
             clustersProcessed: clusters.length,
             added: emptyAdded,
-            skippedImpure,
+            skippedImpure: skipped.impure,
+            skippedWithoutUserStatement: skipped.withoutUserStatement,
+            skippedNonReusableKnowledge: skipped.nonReusableKnowledge,
           };
         }
 
@@ -960,55 +1131,59 @@ const make = Effect.gen(function* () {
             : current,
         );
 
-        const overlayId = `wiki-distill:${yield* crypto.uuidV4()}`;
-        const writtenGlossary = yield* Ref.make(0);
-        const promotedRevision = yield* Effect.gen(function* () {
+        const overlayId = `${distilledOverlayIdPrefix}${yield* crypto.uuidV4()}`;
+        const writeInOrder = { concurrency: 1, discard: true } as const;
+        const glossaryTermsWritten = yield* Effect.gen(function* () {
+          yield* discardPendingDistilledOverlays(projectId);
           yield* wiki.openOverlay(projectId, overlayId);
-          for (const page of pagesToWrite) {
-            yield* wiki.putDomainPage(projectId, overlayId, page);
-          }
-          for (const rule of rulesToWrite) {
-            yield* wiki.putDomainRule(projectId, overlayId, rule);
-          }
-          for (const article of knowledgeToWrite) {
-            yield* wiki.putKnowledgeArticle(projectId, overlayId, article);
-          }
-          for (const adr of adrsToWrite) {
-            yield* wiki.putAdr(projectId, overlayId, adr);
-          }
-          for (const term of glossaryToWrite) {
-            yield* wiki.putGlossaryEntry(projectId, overlayId, term).pipe(
-              Effect.tap(() => Ref.update(writtenGlossary, Num.increment)),
-              Effect.catchTag("GlossaryTermTaken", () => Effect.void),
-            );
-          }
-          const hasSpecEntries =
-            pagesToWrite.length +
-              rulesToWrite.length +
-              knowledgeToWrite.length +
-              adrsToWrite.length >
-            0;
-          if (hasSpecEntries) {
-            yield* wiki.approveOverlay(projectId, overlayId);
-          }
-          return Option.getOrNull(yield* wiki.promoteOverlay(overlayId));
+          yield* Effect.forEach(
+            proposed.domainPages,
+            (page) => wiki.putDomainPage(projectId, overlayId, page),
+            writeInOrder,
+          );
+          yield* Effect.forEach(
+            proposed.domainRules,
+            (rule) => wiki.putDomainRule(projectId, overlayId, rule),
+            writeInOrder,
+          );
+          yield* Effect.forEach(
+            proposed.knowledgeArticles,
+            (article) => wiki.putKnowledgeArticle(projectId, overlayId, article),
+            writeInOrder,
+          );
+          yield* Effect.forEach(
+            proposed.adrs,
+            (adr) => wiki.putAdr(projectId, overlayId, adr),
+            writeInOrder,
+          );
+          const glossaryWrites = yield* Effect.forEach(
+            proposed.glossaryTerms,
+            (term) =>
+              wiki.putGlossaryEntry(projectId, overlayId, term).pipe(
+                Effect.as(true),
+                Effect.catchTag("GlossaryTermTaken", () => Effect.succeed(false)),
+              ),
+            { concurrency: 1 },
+          );
+          return Arr.countBy(glossaryWrites, (wasWritten) => wasWritten);
         }).pipe(
           Effect.onError(() => wiki.discardOverlay(overlayId).pipe(Effect.ignore)),
           Effect.mapError(() => KnowledgeJobError.make({ reason: "storage" })),
         );
 
         const added: WikiCompileAdded = {
-          domainPages: pagesToWrite.length,
-          domainRules: rulesToWrite.length,
-          knowledgeArticles: knowledgeToWrite.length,
-          adrs: adrsToWrite.length,
-          glossaryTerms: yield* Ref.get(writtenGlossary),
+          domainPages: proposed.domainPages.length,
+          domainRules: proposed.domainRules.length,
+          knowledgeArticles: proposed.knowledgeArticles.length,
+          adrs: proposed.adrs.length,
+          glossaryTerms: glossaryTermsWritten,
         };
         return {
-          promotedRevision,
           clustersProcessed: clusters.length,
           added,
-          skippedImpure,
+          skippedImpure: skipped.impure,
+          skippedWithoutUserStatement: skipped.withoutUserStatement,
+          skippedNonReusableKnowledge: skipped.nonReusableKnowledge,
         };
       });
 
@@ -1022,10 +1197,11 @@ const make = Effect.gen(function* () {
                   WikiCompileState.cases.completed.make({
                     startedAt,
                     completedAt: at,
-                    promotedRevision: summary.promotedRevision,
                     clustersProcessed: summary.clustersProcessed,
                     added: summary.added,
                     skippedImpure: summary.skippedImpure,
+                    skippedWithoutUserStatement: summary.skippedWithoutUserStatement,
+                    skippedNonReusableKnowledge: summary.skippedNonReusableKnowledge,
                   }),
                 onFailure: (cause) =>
                   Cause.hasInterruptsOnly(cause)
@@ -1125,12 +1301,45 @@ const make = Effect.gen(function* () {
     return yield* status(projectId);
   });
 
+  const requirePendingDistilledOverlay = (projectId: string, overlayId: string) =>
+    Effect.gen(function* () {
+      const overlay = overlayId.startsWith(distilledOverlayIdPrefix)
+        ? yield* wiki
+            .activeOverlay(projectId, overlayId)
+            .pipe(Effect.mapError(() => KnowledgeJobError.make({ reason: "storage" })))
+        : Option.none();
+      if (Option.isNone(overlay)) return yield* DistilledOverlayNotPending.make({ overlayId });
+    });
+
+  const approveDistilledOverlay = Effect.fn("ProjectKnowledgeJobs.approveDistilledOverlay")(
+    function* (projectId: string, overlayId: string) {
+      yield* requirePendingDistilledOverlay(projectId, overlayId);
+      yield* approveOverlayUnlessGlossaryOnly(projectId, overlayId).pipe(
+        Effect.andThen(wiki.promoteOverlay(overlayId)),
+        Effect.mapError(() => KnowledgeJobError.make({ reason: "storage" })),
+      );
+      return yield* status(projectId);
+    },
+  );
+
+  const discardDistilledOverlay = Effect.fn("ProjectKnowledgeJobs.discardDistilledOverlay")(
+    function* (projectId: string, overlayId: string) {
+      yield* requirePendingDistilledOverlay(projectId, overlayId);
+      yield* wiki
+        .discardOverlay(overlayId)
+        .pipe(Effect.mapError(() => KnowledgeJobError.make({ reason: "storage" })));
+      return yield* status(projectId);
+    },
+  );
+
   return {
     status,
     startTracking,
     stopTracking,
     startWiki,
     stopWiki,
+    approveDistilledOverlay,
+    discardDistilledOverlay,
   };
 });
 
