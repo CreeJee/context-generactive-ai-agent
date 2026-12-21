@@ -51,31 +51,33 @@ describe("Wiki", () => {
   it.effect("rebuilds Base at any revision from its promotions, and the latest equals Base", () =>
     Effect.gen(function* () {
       const wiki = yield* seedBase;
-      const atRevision1 = yield* wiki.readView("project", null);
+      const baseAtRevision1 = yield* wiki.readView("project", null);
 
       yield* wiki.putDomainPage("project", "correction", page("order", "주문서"));
       yield* wiki.putDomainPage("project", "correction", page("refund", "환불"));
       yield* wiki.deleteGlossaryEntry("project", "correction", "주문");
       yield* wiki.putGlossaryEntry("project", "correction", term("발주", "Order"));
       yield* wiki.promoteOverlay("correction");
-      const atRevision2 = yield* wiki.readView("project", null);
+      const baseAtRevision2 = yield* wiki.readView("project", null);
 
       yield* wiki.deleteDomainPage("project", "removal", "refund");
       yield* wiki.promoteOverlay("removal");
-      const atRevision3 = yield* wiki.readView("project", null);
+      const baseAtRevision3 = yield* wiki.readView("project", null);
 
-      expect(yield* wiki.readBaseAtRevision("project", 1)).toEqual(atRevision1);
-      expect(yield* wiki.readBaseAtRevision("project", 2)).toEqual(atRevision2);
-      expect(yield* wiki.readBaseAtRevision("project", 3)).toEqual(atRevision3);
-      expect(atRevision3.domainPages.map(({ value }) => value.title)).toEqual(["주문서"]);
+      expect(yield* wiki.readBaseAtRevision("project", 1)).toEqual(baseAtRevision1);
+      expect(yield* wiki.readBaseAtRevision("project", 2)).toEqual(baseAtRevision2);
+      expect(yield* wiki.readBaseAtRevision("project", 3)).toEqual(baseAtRevision3);
+      expect(baseAtRevision3.domainPages.map(({ value }) => value.title)).toEqual(["주문서"]);
 
-      const orderPage = yield* wiki.entryHistory("project", "domain_page", "order");
-      expect(orderPage.map(({ revision, goalInstanceId }) => [revision, goalInstanceId])).toEqual([
+      const orderPageHistory = yield* wiki.listEntryHistory("project", "domain_page", "order");
+      expect(
+        orderPageHistory.map(({ revision, goalInstanceId }) => [revision, goalInstanceId]),
+      ).toEqual([
         [1, "seed"],
         [2, "correction"],
       ]);
-      const refundPage = yield* wiki.entryHistory("project", "domain_page", "refund");
-      expect(refundPage.map(({ revision, entry }) => [revision, entry === null])).toEqual([
+      const refundPageHistory = yield* wiki.listEntryHistory("project", "domain_page", "refund");
+      expect(refundPageHistory.map(({ revision, entry }) => [revision, entry === null])).toEqual([
         [2, false],
         [3, true],
       ]);
@@ -85,28 +87,32 @@ describe("Wiki", () => {
   it.effect("refuses to rewrite or remove a promotion, and still lets a draft change", () =>
     Effect.gen(function* () {
       yield* seedBase;
-      const refused = (statement: string) =>
+      const sqlErrorMessageOf = (statement: string) =>
         Effect.map(Effect.flip(sqlExec(statement)), (failure) => inspect(failure, { depth: 8 }));
-      const appendOnly = "wiki history is append-only";
+      const appendOnlyErrorMessage = "wiki history is append-only";
       expect(
-        yield* refused(
+        yield* sqlErrorMessageOf(
           "UPDATE wiki_overlay_entries SET entry = '{}' WHERE goal_instance_id = 'seed'",
         ),
-      ).toContain(appendOnly);
+      ).toContain(appendOnlyErrorMessage);
       expect(
-        yield* refused("DELETE FROM wiki_overlay_entries WHERE goal_instance_id = 'seed'"),
-      ).toContain(appendOnly);
+        yield* sqlErrorMessageOf(
+          "DELETE FROM wiki_overlay_entries WHERE goal_instance_id = 'seed'",
+        ),
+      ).toContain(appendOnlyErrorMessage);
       expect(
-        yield* refused(
+        yield* sqlErrorMessageOf(
           "INSERT INTO wiki_overlay_entries (project_id, goal_instance_id, kind, entry_key, entry, saved_at) VALUES ('project', 'seed', 'adr', 'late', '{}', 'now')",
         ),
-      ).toContain(appendOnly);
+      ).toContain(appendOnlyErrorMessage);
       expect(
-        yield* refused("UPDATE wiki_overlays SET status = 'draft' WHERE goal_instance_id = 'seed'"),
-      ).toContain(appendOnly);
-      expect(yield* refused("DELETE FROM wiki_overlays WHERE goal_instance_id = 'seed'")).toContain(
-        appendOnly,
-      );
+        yield* sqlErrorMessageOf(
+          "UPDATE wiki_overlays SET status = 'draft' WHERE goal_instance_id = 'seed'",
+        ),
+      ).toContain(appendOnlyErrorMessage);
+      expect(
+        yield* sqlErrorMessageOf("DELETE FROM wiki_overlays WHERE goal_instance_id = 'seed'"),
+      ).toContain(appendOnlyErrorMessage);
 
       const wiki = yield* Wiki;
       yield* wiki.putDomainPage("project", "draft", page("refund", "환불"));

@@ -75,7 +75,7 @@ const EntryRow = Schema.Struct({
   entry: Schema.NullOr(Schema.String),
 });
 
-const HistoryRow = Schema.Struct({
+const PromotedEntryRow = Schema.Struct({
   revision: Schema.Int,
   goal_instance_id: Schema.String,
   promoted_at: Schema.String,
@@ -339,7 +339,7 @@ const make = Effect.gen(function* () {
     return effective;
   });
 
-  const viewOf = (
+  const buildWikiView = (
     effective: Effective,
     baseRevision: number,
     goalInstanceId: string | null,
@@ -390,24 +390,24 @@ const make = Effect.gen(function* () {
     const overlay =
       goalInstanceId === null ? Option.none() : yield* activeOverlay(projectId, goalInstanceId);
     const effective = yield* effectiveOf(projectId, overlay);
-    return viewOf(
+    return buildWikiView(
       effective,
       baseRevision,
       Option.isSome(overlay) ? overlay.value.goalInstanceId : null,
     );
   });
 
-  const historyRows = SqlSchema.findAll({
-    Request: Schema.Struct({ projectId: Schema.String, throughRevision: Schema.Int }),
-    Result: HistoryRow,
-    execute: ({ projectId, throughRevision }) => sql`
+  const listPromotedEntries = SqlSchema.findAll({
+    Request: Schema.Struct({ projectId: Schema.String, upToRevision: Schema.Int }),
+    Result: PromotedEntryRow,
+    execute: ({ projectId, upToRevision }) => sql`
       SELECT o.promoted_revision AS revision, o.goal_instance_id, o.closed_at AS promoted_at,
         e.kind, e.entry_key, e.entry
       FROM wiki_overlays o
       JOIN wiki_overlay_entries e
         ON e.project_id = o.project_id AND e.goal_instance_id = o.goal_instance_id
       WHERE o.project_id = ${projectId} AND o.status = 'promoted'
-        AND o.promoted_revision <= ${throughRevision}
+        AND o.promoted_revision <= ${upToRevision}
       ORDER BY o.promoted_revision, e.kind, e.entry_key`,
   });
 
@@ -416,45 +416,45 @@ const make = Effect.gen(function* () {
     projectId: string,
     revision: number,
   ) {
-    const effective: Effective = {
+    const entriesAtRevision: Effective = {
       pages: MutableHashMap.empty(),
       rules: MutableHashMap.empty(),
       knowledge: MutableHashMap.empty(),
       adrs: MutableHashMap.empty(),
       glossary: MutableHashMap.empty(),
     };
-    const rows = yield* historyRows({ projectId, throughRevision: revision });
-    yield* Effect.forEach(rows, (row) => applyEntry(effective, row), {
+    const promotedEntries = yield* listPromotedEntries({ projectId, upToRevision: revision });
+    yield* Effect.forEach(promotedEntries, (entry) => applyEntry(entriesAtRevision, entry), {
       discard: true,
       concurrency: 1,
     });
-    const view = viewOf(effective, rows.at(-1)?.revision ?? 0, null);
-    const unmarked = <A>(entries: ReadonlyArray<Marked<A>>) =>
+    const view = buildWikiView(entriesAtRevision, promotedEntries.at(-1)?.revision ?? 0, null);
+    const clearOverlayMarks = <A>(entries: ReadonlyArray<Marked<A>>) =>
       entries.map(({ value }) => ({ value, fromOverlay: false }));
     return {
       ...view,
-      domainPages: unmarked(view.domainPages),
-      knowledge: unmarked(view.knowledge),
-      adrs: unmarked(view.adrs),
-      glossary: unmarked(view.glossary),
+      domainPages: clearOverlayMarks(view.domainPages),
+      knowledge: clearOverlayMarks(view.knowledge),
+      adrs: clearOverlayMarks(view.adrs),
+      glossary: clearOverlayMarks(view.glossary),
     } satisfies WikiView;
   });
 
   /** Every promotion that set or deleted one entry, oldest first; a deletion has a null entry. */
-  const entryHistory = Effect.fn("Wiki.entryHistory")(function* (
+  const listEntryHistory = Effect.fn("Wiki.listEntryHistory")(function* (
     projectId: string,
     kind: WikiEntryKind,
     entryKey: string,
   ) {
     const baseRevision = yield* baseRevisionOf(projectId);
-    const rows = yield* historyRows({ projectId, throughRevision: baseRevision });
-    return rows
-      .filter((row) => row.kind === kind && row.entry_key === entryKey)
-      .map((row) => ({
-        revision: row.revision,
-        goalInstanceId: row.goal_instance_id,
-        promotedAt: row.promoted_at,
-        entry: row.entry,
+    const promotedEntries = yield* listPromotedEntries({ projectId, upToRevision: baseRevision });
+    return promotedEntries
+      .filter((promoted) => promoted.kind === kind && promoted.entry_key === entryKey)
+      .map((promoted) => ({
+        revision: promoted.revision,
+        goalInstanceId: promoted.goal_instance_id,
+        promotedAt: promoted.promoted_at,
+        entry: promoted.entry,
       }));
   });
 
@@ -934,7 +934,7 @@ const make = Effect.gen(function* () {
     reopenOverlay,
     readView,
     readBaseAtRevision,
-    entryHistory,
+    listEntryHistory,
     promoteOverlay,
     discardOverlay,
     detectOverlayConflicts,

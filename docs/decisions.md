@@ -7542,5 +7542,5 @@ T3 Code 설정 패널·프로젝트 설정·Goal 보드 런타임 화면에는 �
   - 승격된 Overlay와 그 항목은 고치거나 지우거나 더할 수 없다. SQLite 트리거가 막는다(`wikiHistoryAppendOnlyMigration`). 기억 노드의 `nodes_immutable`과 같은 방식이다.
   - 정정은 나중 승격이다. 이전 값으로 돌아가는 것도 그 값을 다시 쓰는 새 승격이라 revert 기능을 두지 않는다.
   - 이력에서 내용을 없애는 기능(graceful remove)은 만들지 않는다. 프로젝트를 지울 때만 이력이 함께 사라진다.
-- `Wiki.readBaseAtRevision`은 그 revision까지의 승격을 다시 펼쳐 Base를 만들고, `Wiki.entryHistory`는 항목 하나의 변천을 준다. 테스트가 "최신 revision을 다시 펼친 것 = Base"를 고정한다.
+- `Wiki.readBaseAtRevision`은 그 revision까지의 승격을 다시 펼쳐 Base를 만들고, `Wiki.listEntryHistory`는 항목 하나의 변천을 준다. 테스트가 "최신 revision을 다시 펼친 것 = Base"를 고정한다.
 - 남은 것: 누가 승인했는지는 아직 기록하지 않는다. 승인하는 곳이 여섯 군데(사용자의 승인, Plan 시작, 계획자 도구, merge queue, 엔진 MCP)라 주체를 따로 정해야 한다. 이력을 읽는 HTTP API와 화면도 없다.

@@ -16,7 +16,7 @@
   - `readView` — Base 또는 goalInstanceId 기준 유효 뷰. Overlay가 바꾼 항목에 표시가 붙는다.
   - `promoteOverlay(goalInstanceId)` — 활성 Overlay를 Base에 반영하고 `base_revision`을 1 올린 뒤 promoted로 둔다. 새 revision을 `Option`으로 돌려준다.
   - `readBaseAtRevision(projectId, revision)` — 그 revision까지의 승격만 다시 펼친 Base. 최신 revision에서는 `readView(projectId, null)`과 같다.
-  - `entryHistory(projectId, kind, entryKey)` — 항목 하나를 쓰거나 지운 승격을 오래된 순으로. 지운 승격은 `entry`가 null이다.
+  - `listEntryHistory(projectId, kind, entryKey)` — 항목 하나를 쓰거나 지운 승격을 오래된 순으로. 지운 승격은 `entry`가 null이다.
   - `discardOverlay(goalInstanceId)` — 활성 Overlay를 discarded로 둔다. Base는 그대로다.
   - `detectOverlayConflicts` — Overlay를 연 뒤 Base에서 바뀐 키와 다른 활성 Overlay가 건드린 키를 결정론적으로 돌려준다(`conflicts.ts`의 `overlayConflicts`).
 - `contracts.ts` — 항목·뷰 Schema 계약.
