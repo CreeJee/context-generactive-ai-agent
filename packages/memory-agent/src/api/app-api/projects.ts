@@ -282,7 +282,6 @@ export const WikiCompileState = JsonTaggedUnion({
   completed: {
     startedAt: Schema.String,
     completedAt: Schema.String,
-    overlayId: Schema.NullOr(Schema.String),
     clustersProcessed: Schema.Int,
     added: WikiCompileAdded,
     skippedImpure: Schema.Int,
@@ -398,6 +397,9 @@ export type ProjectMemoryNodeDetail = typeof ProjectMemoryNodeDetail.Type;
 
 /** The project the path names is not registered. */
 const UnknownProject = appRefusal(404, ["project_not_found"]);
+
+/** The distilled Overlay to approve or discard is not waiting for a decision. */
+const DistilledOverlayNotPending = appRefusal(409, ["distilled_overlay_not_pending"]);
 
 /** The requested memory node does not exist or is outside the caller's recall scope. */
 const UnknownMemoryNode = appRefusal(404, ["memory_node_not_found"]);
@@ -643,7 +645,7 @@ export class ProjectsGroup extends HttpApiGroup.make("projects")
       params: project,
       payload: ProjectKnowledgeJobCommand,
       success: ProjectKnowledgeJobsView,
-      error: [UnknownProject, KanbanStorageFailed],
+      error: [UnknownProject, DistilledOverlayNotPending, KanbanStorageFailed],
     }),
   )
   .middleware(SameSite) {}

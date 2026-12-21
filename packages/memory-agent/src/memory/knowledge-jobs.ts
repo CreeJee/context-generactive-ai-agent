@@ -196,6 +196,14 @@ class KnowledgeJobError extends Schema.TaggedError<
 
 const distilledOverlayIdPrefix = "wiki-distill:";
 
+/** The distilled Overlay to approve or discard is not waiting for a decision. */
+export class DistilledOverlayNotPending extends Schema.TaggedError<
+  DistilledOverlayNotPending,
+  { readonly brand: unique symbol }
+>()("DistilledOverlayNotPending", {
+  overlayId: Schema.String,
+}) {}
+
 const isUserStatement = (node: { readonly kind: string }) => node.kind === "user";
 
 const notSupersededSql = `NOT EXISTS (
@@ -667,7 +675,6 @@ const make = Effect.gen(function* () {
   const runWikiCompile = (projectId: string, startedAt: string) =>
     Effect.gen(function* () {
       type WikiCompileSummary = {
-        readonly overlayId: string | null;
         readonly clustersProcessed: number;
         readonly added: WikiCompileAdded;
         readonly skippedImpure: number;
@@ -682,7 +689,6 @@ const make = Effect.gen(function* () {
         const clusters = yield* gatherClusters(projectId);
         if (clusters.length === 0) {
           return {
-            overlayId: null,
             clustersProcessed: 0,
             added: emptyAdded,
             skippedImpure: 0,
@@ -1007,7 +1013,6 @@ const make = Effect.gen(function* () {
           glossaryToWrite.length;
         if (totalEntries === 0) {
           return {
-            overlayId: null,
             clustersProcessed: clusters.length,
             added: emptyAdded,
             skippedImpure,
@@ -1064,7 +1069,6 @@ const make = Effect.gen(function* () {
           glossaryTerms: yield* Ref.get(writtenGlossary),
         };
         return {
-          overlayId,
           clustersProcessed: clusters.length,
           added,
           skippedImpure,
@@ -1083,7 +1087,6 @@ const make = Effect.gen(function* () {
                   WikiCompileState.cases.completed.make({
                     startedAt,
                     completedAt: at,
-                    overlayId: summary.overlayId,
                     clustersProcessed: summary.clustersProcessed,
                     added: summary.added,
                     skippedImpure: summary.skippedImpure,
@@ -1188,28 +1191,33 @@ const make = Effect.gen(function* () {
     return yield* status(projectId);
   });
 
-  const isPendingDistilledOverlay = (projectId: string, overlayId: string) =>
-    overlayId.startsWith(distilledOverlayIdPrefix)
-      ? Effect.map(wiki.activeOverlay(projectId, overlayId), Option.isSome)
-      : Effect.succeed(false);
+  const requirePendingDistilledOverlay = (projectId: string, overlayId: string) =>
+    Effect.gen(function* () {
+      const overlay = overlayId.startsWith(distilledOverlayIdPrefix)
+        ? yield* wiki
+            .activeOverlay(projectId, overlayId)
+            .pipe(Effect.mapError(() => KnowledgeJobError.make({ reason: "storage" })))
+        : Option.none();
+      if (Option.isNone(overlay)) return yield* DistilledOverlayNotPending.make({ overlayId });
+    });
 
   const approveDistilledOverlay = Effect.fn("ProjectKnowledgeJobs.approveDistilledOverlay")(
     function* (projectId: string, overlayId: string) {
-      yield* Effect.gen(function* () {
-        if (!(yield* isPendingDistilledOverlay(projectId, overlayId))) return;
-        yield* approveOverlayUnlessGlossaryOnly(projectId, overlayId);
-        yield* wiki.promoteOverlay(overlayId);
-      }).pipe(Effect.mapError(() => KnowledgeJobError.make({ reason: "storage" })));
+      yield* requirePendingDistilledOverlay(projectId, overlayId);
+      yield* approveOverlayUnlessGlossaryOnly(projectId, overlayId).pipe(
+        Effect.andThen(wiki.promoteOverlay(overlayId)),
+        Effect.mapError(() => KnowledgeJobError.make({ reason: "storage" })),
+      );
       return yield* status(projectId);
     },
   );
 
   const discardDistilledOverlay = Effect.fn("ProjectKnowledgeJobs.discardDistilledOverlay")(
     function* (projectId: string, overlayId: string) {
-      yield* Effect.gen(function* () {
-        if (!(yield* isPendingDistilledOverlay(projectId, overlayId))) return;
-        yield* wiki.discardOverlay(overlayId);
-      }).pipe(Effect.mapError(() => KnowledgeJobError.make({ reason: "storage" })));
+      yield* requirePendingDistilledOverlay(projectId, overlayId);
+      yield* wiki
+        .discardOverlay(overlayId)
+        .pipe(Effect.mapError(() => KnowledgeJobError.make({ reason: "storage" })));
       return yield* status(projectId);
     },
   );

@@ -1,4 +1,4 @@
-import { Effect, FileSystem, Option, Schema } from "effect";
+import { Array as Arr, Effect, FileSystem, Option, Schema } from "effect";
 import { expect } from "vite-plus/test";
 import { KnowledgeTrackingState, WikiCompileState } from "../../src/api/app-api/projects.ts";
 import { Interpretations } from "../../src/memory/interpretations.ts";
@@ -276,7 +276,6 @@ testAgent({ testProvider: { responder: distillResponder } })("project knowledge 
         );
         expect(WikiCompileState.guards.completed(finished.wikiCompilation)).toBe(true);
         if (WikiCompileState.guards.completed(finished.wikiCompilation)) {
-          expect(finished.wikiCompilation.overlayId).toMatch(/^wiki-distill:/u);
           expect(finished.wikiCompilation.skippedImpure).toBe(2);
           expect(finished.wikiCompilation.skippedWithoutUserStatement).toBe(2);
           expect(finished.wikiCompilation.skippedNonReusableKnowledge).toBe(1);
@@ -298,11 +297,14 @@ testAgent({ testProvider: { responder: distillResponder } })("project knowledge 
         expect(baseBeforeApproval.baseRevision).toBe(0);
         expect(baseBeforeApproval.domainPages).toHaveLength(0);
         expect(baseBeforeApproval.knowledge).toHaveLength(0);
-        const pendingOverlays = finished.pendingDistilledOverlays;
-        expect(pendingOverlays).toHaveLength(1);
-        const overlayId = pendingOverlays[0]?.overlayId ?? "";
+        expect(finished.pendingDistilledOverlays).toHaveLength(1);
+        const { overlayId } = yield* Effect.fromOption(Arr.head(finished.pendingDistilledOverlays));
+        expect(overlayId).toMatch(/^wiki-distill:/u);
 
-        yield* jobs.approveDistilledOverlay(project.id, "wiki-distill:overlay-that-does-not-exist");
+        const approvalOfMissingOverlay = yield* Effect.flip(
+          jobs.approveDistilledOverlay(project.id, "wiki-distill:overlay-that-does-not-exist"),
+        );
+        expect(approvalOfMissingOverlay._tag).toBe("DistilledOverlayNotPending");
         expect((yield* wiki.readView(project.id, null)).baseRevision).toBe(0);
 
         const statusAfterApproval = yield* jobs.approveDistilledOverlay(project.id, overlayId);
@@ -367,11 +369,18 @@ testAgent({ testProvider: { responder: distillResponder } })("project knowledge 
         expect(firstRunOverlays).toHaveLength(1);
         const secondRunOverlays = (yield* runWikiCompileUntilDone).pendingDistilledOverlays;
         expect(secondRunOverlays).toHaveLength(1);
-        expect(secondRunOverlays[0]?.overlayId).not.toBe(firstRunOverlays[0]?.overlayId);
+        const firstRunOverlay = yield* Effect.fromOption(Arr.head(firstRunOverlays));
+        const secondRunOverlay = yield* Effect.fromOption(Arr.head(secondRunOverlays));
+        expect(secondRunOverlay.overlayId).not.toBe(firstRunOverlay.overlayId);
+
+        const discardOfReplacedOverlay = yield* Effect.flip(
+          jobs.discardDistilledOverlay(project.id, firstRunOverlay.overlayId),
+        );
+        expect(discardOfReplacedOverlay._tag).toBe("DistilledOverlayNotPending");
 
         const statusAfterDiscard = yield* jobs.discardDistilledOverlay(
           project.id,
-          secondRunOverlays[0]?.overlayId ?? "",
+          secondRunOverlay.overlayId,
         );
         expect(statusAfterDiscard.pendingDistilledOverlays).toHaveLength(0);
         const baseView = yield* (yield* Wiki).readView(project.id, null);
