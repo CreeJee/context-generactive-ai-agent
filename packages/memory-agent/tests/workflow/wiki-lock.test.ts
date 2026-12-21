@@ -81,7 +81,7 @@ testAgent()("Workflows spec lock", (it) => {
   it.effect("refuses a glossary-only spec and keeps the phase", () =>
     Effect.gen(function* () {
       const { id, project, goalId } = yield* planned;
-      yield* withWiki(Effect.flatMap(Wiki, (wiki) => wiki.putGlossaryEntry(project, goalId, term)));
+      yield* withWiki(Effect.flatMap(Wiki, (wiki) => wiki.putGlossaryTerm(project, goalId, term)));
       const workflows = yield* Workflows;
       const refused = yield* Effect.flip(workflows.move(id, "run"));
       expect(refused).toMatchObject({ _tag: "WorkflowTransitionRefused", reason: "spec_empty" });

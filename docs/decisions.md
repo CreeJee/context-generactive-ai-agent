@@ -7557,3 +7557,13 @@ T3 Code 설정 패널·프로젝트 설정·Goal 보드 런타임 화면에는 �
 - 위키 화면은 SQL이 만든다(사용자): 읽은 행을 애플리케이션에서 거르고 합치지 않는다. Base와 Goal Overlay를 합친 항목 집합, revision 시점의 항목 집합(키마다 마지막 승격, `row_number()`), 페이지별 규칙 묶음(`json_group_array`)을 쿼리가 돌려주고, 코드는 스키마로 디코드만 한다. 용어의 대소문자 비교는 SQLite `lower()`라 ASCII만 접는다. 기존 유일 색인과 승격의 삭제 조건도 같은 `lower()`를 쓴다.
 - Base를 Overlay와 같은 모양으로 둔다(사용자): 종류별 테이블 다섯 개(`wiki_domain_pages`, `wiki_domain_rules`, `wiki_knowledge`, `wiki_adrs`, `wiki_glossary`)를 `wiki_base_entries(kind, entry_key, entry JSON, changed_revision)` 하나로 옮기고 지웠다(`wikiBaseEntriesMigration`). 같은 위키를 두 모양으로 저장해 읽을 때마다 Base 행을 JSON으로 바꿔 합치던 쿼리가 행을 그대로 합치고, 승격은 종류별 분기 없이 Overlay 행을 지우고 복사하는 문장 두 개가 된다. 용어 code term 중복은 `lower(json_extract(entry, '$.codeTerm'))`의 부분 유일 색인이 막는다.
 - 남은 것: 누가 승인했는지는 아직 기록하지 않는다. 승인하는 곳이 여섯 군데(사용자의 승인, Plan 시작, 계획자 도구, merge queue, 엔진 MCP)라 주체를 따로 정해야 한다. 이력을 읽는 HTTP API와 화면도 없다.
+
+## 위키 용어를 하나로 맞춘다 (2026-12-21)
+
+- 계기: 같은 개념이 코드·HTTP·MCP·화면에서 여러 이름으로 불렸다(사용자). 위키화 결과는 distilled overlay, `wiki-distill`, proposed entries, proposal로, 용어는 `GlossaryEntry`, `glossary_term`, `glossary`, `term`으로 섞였다. 변수와 SQL 별칭도 `o`, `e`, `row`, `cov`, `inter`처럼 무엇인지 드러나지 않았다.
+- 결정(사용자): 코드와 HTTP·MCP 계약 이름을 함께 맞추고, DB에 저장된 값과 컬럼 이름은 그대로 둔다.
+  - 위키 제안: `WikiProposal { proposalId, openedAt, entryCount }`, `pendingWikiProposals`, 명령 `approve_wiki_proposal` / `discard_wiki_proposal`, 거절 `WikiProposalNotPending`(HTTP 409 `wiki_proposal_not_pending`). 모델이 낸 항목은 후보(`DomainPageCandidate` 등)이고, 검사를 통과하면 제안이 된다.
+  - 위키화 단계: `gathering` → `proposing` → `saving_proposal`. 잡은 승격하지 않으므로 `promoting`을 쓰지 않는다.
+  - 항목 이름은 단수형 타입과 복수형 모음으로 맞춘다: `GlossaryTerm`/`glossaryTerms`, `KnowledgeArticle`/`knowledgeArticles`. `WikiView`, `WikiDiff`, `list_wiki` 응답의 `knowledge`, `glossary`가 이 이름으로 바뀌었다.
+  - 승인(approve)은 스펙을 잠그거나 제안을 받아들이는 일, 승격(promote)은 Base에 반영하는 일이다.
+- 그대로 둔 것: 제안 id 접두사 `wiki-distill:`(`wiki_overlays.goal_instance_id`에 저장된 값이고 승격된 이력은 고칠 수 없다), kind 값 `glossary_term`·`knowledge_article`, `read_wiki_page`의 `kind: "knowledge"`, 기억 노드 SQL의 별칭 `n`(`meaningfulNodeFilter` 같은 공유 조각이 이 별칭을 쓴다).

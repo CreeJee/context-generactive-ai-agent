@@ -62,7 +62,7 @@ testAgent()("SessionsGroup wiki, questions and briefing", (it) => {
       const { api, id, project, goalId } = yield* withGoal;
       const wiki = yield* Wiki;
       // A glossary alone is no spec to lock.
-      yield* wiki.putGlossaryEntry(project, goalId, {
+      yield* wiki.putGlossaryTerm(project, goalId, {
         domainTerm: "환불",
         codeTerm: "Refund",
         meaning: "환불 뜻",

@@ -15,8 +15,8 @@ const viewOf = (anchors: ReadonlyArray<SpecAnchor>): WikiView => ({
   baseRevision: 1,
   goalInstanceId: "g",
   adrs: [],
-  knowledge: [],
-  glossary: [],
+  knowledgeArticles: [],
+  glossaryTerms: [],
   domainPages: [
     {
       fromOverlay: true,

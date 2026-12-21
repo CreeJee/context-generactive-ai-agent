@@ -927,8 +927,8 @@ testAgent()("engine MCP endpoint", (it) => {
       yield* current(
         Effect.gen(function* () {
           const wiki = yield* Wiki;
-          yield* wiki.putGlossaryEntry(project.id, goalInstanceId, entry);
-          yield* wiki.putGlossaryEntry(project.id, "goal-other", {
+          yield* wiki.putGlossaryTerm(project.id, goalInstanceId, entry);
+          yield* wiki.putGlossaryTerm(project.id, "goal-other", {
             ...entry,
             codeTerm: "purchase",
           });
@@ -978,7 +978,7 @@ testAgent()("engine MCP endpoint", (it) => {
         const client = yield* connected(handle, token);
         const listed = yield* called(client, "list_wiki", { folder: project.root });
         expect(listed.value).toMatchObject({
-          knowledge: [{ slug: "card-settlement", title: "카드 정산 배경" }],
+          knowledgeArticles: [{ slug: "card-settlement", title: "카드 정산 배경" }],
           challengedProvenance: ["src-n1"],
         });
         const article = yield* called(client, "read_wiki_page", {

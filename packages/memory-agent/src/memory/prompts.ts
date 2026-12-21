@@ -5,8 +5,8 @@
 export const memoryPrompts = {
   /** The input a local embedding or rerank model runs once after loading, to warm up its kernels. */
   warmUp: "준비",
-  /** Standing instructions for distilling non-superseded project memory clusters into split-wiki entries. */
-  distillWikiInstructions: `You propose entries for a project's wiki from its memory. The wiki describes the PRODUCT the project builds: the concepts its users deal with, the rules it keeps, and the technical decisions behind it. It is not a log of the work done on the project.
+  /** Standing instructions for proposing wiki entries from non-superseded project memory clusters. */
+  wikiCandidateInstructions: `You propose entries for a project's wiki from its memory. The wiki describes the PRODUCT the project builds: the concepts its users deal with, the rules it keeps, and the technical decisions behind it. It is not a log of the work done on the project.
 
 First sort every evidence node into one of three kinds, and use only the first two:
 - decision: a person states what the product is, does, must do or must not do, or which approach it takes.

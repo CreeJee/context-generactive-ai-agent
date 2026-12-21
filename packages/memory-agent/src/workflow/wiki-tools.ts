@@ -6,7 +6,7 @@ import { resolvePlanDependencies } from "../resolver/resolve-plan.ts";
 import {
   Adr,
   DomainRule,
-  GlossaryEntry,
+  GlossaryTerm,
   KnowledgeArticle,
   Provenance,
   RejectedAlternative,
@@ -99,7 +99,7 @@ const WikiEdit = Schema.Union([
   put("domain_rule", { rule: DomainRule }),
   put("knowledge_article", { article: KnowledgeArticle }),
   put("adr", { adr: AdrInput }),
-  put("glossary_term", { term: GlossaryEntry }),
+  put("glossary_term", { term: GlossaryTerm }),
   remove("domain_page", { slug: Schema.String }),
   remove("domain_rule", { slug: Schema.String, ruleId: Schema.String }),
   remove("knowledge_article", { slug: Schema.String }),
@@ -183,13 +183,19 @@ export const wikiToolHandlers = <E, R>(session: Effect.Effect<WikiToolSession, E
         goalInstanceId: view.goalInstanceId,
         overlayStatus: Option.getOrNull(Option.map(overlay, ({ status }) => status)),
         domainPages: view.domainPages.map(({ value, fromOverlay }) => ({ ...value, fromOverlay })),
-        knowledge: view.knowledge.map(({ value, fromOverlay }) => ({ ...value, fromOverlay })),
+        knowledgeArticles: view.knowledgeArticles.map(({ value, fromOverlay }) => ({
+          ...value,
+          fromOverlay,
+        })),
         adrs: view.adrs.map(({ value, fromOverlay }) => ({
           ...value,
           status: adrStatusOut(value.status),
           fromOverlay,
         })),
-        glossary: view.glossary.map(({ value, fromOverlay }) => ({ ...value, fromOverlay })),
+        glossaryTerms: view.glossaryTerms.map(({ value, fromOverlay }) => ({
+          ...value,
+          fromOverlay,
+        })),
         conflicts: conflicts.map(conflictOut),
       };
     });
@@ -303,7 +309,7 @@ export const wikiToolHandlers = <E, R>(session: Effect.Effect<WikiToolSession, E
                 glossary_term: ({ term }) => ({
                   provenance: Option.some(term.provenance),
                   impurity: Option.none(),
-                  write: wiki.putGlossaryEntry(projectId, goal, term),
+                  write: wiki.putGlossaryTerm(projectId, goal, term),
                 }),
               }),
             ),
@@ -318,7 +324,7 @@ export const wikiToolHandlers = <E, R>(session: Effect.Effect<WikiToolSession, E
                 knowledge_article: ({ slug }) => wiki.deleteKnowledgeArticle(projectId, goal, slug),
                 adr: ({ adrId }) => wiki.deleteAdr(projectId, goal, adrId),
                 glossary_term: ({ domainTerm }) =>
-                  wiki.deleteGlossaryEntry(projectId, goal, domainTerm),
+                  wiki.deleteGlossaryTerm(projectId, goal, domainTerm),
               }),
             ),
           }),

@@ -22,7 +22,7 @@ const view: WikiView = {
     },
     { fromOverlay: true, value: { slug: "goal", title: "Goal", summary: "목표", rules: [] } },
   ],
-  knowledge: [
+  knowledgeArticles: [
     {
       fromOverlay: false,
       value: {
@@ -65,7 +65,7 @@ const view: WikiView = {
       },
     },
   ],
-  glossary: [
+  glossaryTerms: [
     {
       fromOverlay: false,
       value: {
@@ -98,8 +98,8 @@ const reversed: WikiView = {
     }))
     .toReversed(),
   adrs: [...view.adrs].toReversed(),
-  knowledge: [...view.knowledge].toReversed(),
-  glossary: [...view.glossary].toReversed(),
+  knowledgeArticles: [...view.knowledgeArticles].toReversed(),
+  glossaryTerms: [...view.glossaryTerms].toReversed(),
 };
 
 describe("renderWikiMarkdown", () => {

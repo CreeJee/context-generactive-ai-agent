@@ -8,8 +8,8 @@
 
 - `Wiki` — `Context.Service` 태그(`memory-agent/wiki/wiki`). `Wiki.layer`는 `SqlClient`만 요구한다.
   - `openOverlay`, `activeOverlay` — Goal의 Overlay를 현재 `base_revision`으로 열거나, draft/approved인 Overlay를 찾는다.
-  - `putDomainPage`, `putDomainRule`, `putAdr`, `putGlossaryEntry` — Overlay에 항목을 쓴다. Overlay가 없으면 첫 쓰기가 연다. 키는 slug, (slug, ruleId), adrId, lower(domainTerm)이며 단어사전은 유효 뷰에서 domainTerm·codeTerm이 대소문자 무시로 겹치면 거절한다.
-  - `deleteDomainPage(projectId, goalInstanceId, slug)`, `deleteDomainRule(…, slug, ruleId)`, `deleteAdr(…, adrId)`, `deleteGlossaryEntry(…, domainTerm)` — Overlay에 그 키의 tombstone(`entry = NULL`)을 쓴다. 유효 뷰에서 항목이 사라지고 승격 때 Base 행을 지운다.
+  - `putDomainPage`, `putDomainRule`, `putAdr`, `putGlossaryTerm` — Overlay에 항목을 쓴다. Overlay가 없으면 첫 쓰기가 연다. 키는 slug, (slug, ruleId), adrId, lower(domainTerm)이며 단어사전은 유효 뷰에서 domainTerm·codeTerm이 대소문자 무시로 겹치면 거절한다.
+  - `deleteDomainPage(projectId, goalInstanceId, slug)`, `deleteDomainRule(…, slug, ruleId)`, `deleteAdr(…, adrId)`, `deleteGlossaryTerm(…, domainTerm)` — Overlay에 그 키의 tombstone(`entry = NULL`)을 쓴다. 유효 뷰에서 항목이 사라지고 승격 때 Base 행을 지운다.
   - `approveOverlay(projectId, goalInstanceId)` — 스펙 승인 잠금. Overlay 없음→`Option.none`, approved→그대로 `Option.some`(멱등), promoted/discarded→`OverlayNotActive`. draft는 non-null domain_page·domain_rule·adr 항목이 없으면 `OverlayEmpty`(단어사전만은 비어 있는 것으로 본다), 도메인 계층 순수성을 어기면 `DomainLayerImpure`, 아니면 approved로 바꾼다.
   - `reopenOverlay(goalInstanceId)` — approved만 draft로 되돌린다. 다른 상태는 그대로다.
   - `domainLayerImpurity(fields)` — 순수성 검사 순수 함수. `packages/`·`apps/`·`src/`·`node_modules/` 경로 조각과 `.ts/.tsx/.js/.jsx/.mjs/.cjs` 확장자를 단어 경계로 찾는다(`edit_wiki_overlay`가 재사용).

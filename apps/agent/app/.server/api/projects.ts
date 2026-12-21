@@ -58,8 +58,7 @@ import { pickFolder } from "../folder-picker.ts";
 import { kanbanRefusal } from "../kanban-failures.ts";
 
 const projectNotFound = () => Effect.fail({ error: "project_not_found" } as const);
-const distilledOverlayNotPending = () =>
-  Effect.fail({ error: "distilled_overlay_not_pending" } as const);
+const wikiProposalNotPending = () => Effect.fail({ error: "wiki_proposal_not_pending" } as const);
 const memoryNodeNotFound = () => Effect.fail({ error: "memory_node_not_found" } as const);
 
 const OverlaySessionRow = Schema.Struct({
@@ -360,8 +359,8 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
           ...view.domainPages.flatMap(({ value }) =>
             value.rules.map((rule) => rule.provenance.nodeId),
           ),
-          ...view.knowledge.map(({ value }) => value.provenance.nodeId),
-          ...view.glossary.map(({ value }) => value.provenance.nodeId),
+          ...view.knowledgeArticles.map(({ value }) => value.provenance.nodeId),
+          ...view.glossaryTerms.map(({ value }) => value.provenance.nodeId),
         ].filter((id): id is string => id !== undefined && id.length > 0),
       );
 
@@ -1008,16 +1007,16 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
               stop_tracking: () => knowledgeJobs.stopTracking(project.id),
               start_wiki: () => knowledgeJobs.startWiki(project.id),
               stop_wiki: () => knowledgeJobs.stopWiki(project.id),
-              approve_distilled_overlay: ({ overlayId }) =>
-                knowledgeJobs.approveDistilledOverlay(project.id, overlayId),
-              discard_distilled_overlay: ({ overlayId }) =>
-                knowledgeJobs.discardDistilledOverlay(project.id, overlayId),
+              approve_wiki_proposal: ({ proposalId }) =>
+                knowledgeJobs.approveWikiProposal(project.id, proposalId),
+              discard_wiki_proposal: ({ proposalId }) =>
+                knowledgeJobs.discardWikiProposal(project.id, proposalId),
             }),
           ),
           Effect.catchTags(
             {
               ProjectNotFound: projectNotFound,
-              DistilledOverlayNotPending: distilledOverlayNotPending,
+              WikiProposalNotPending: wikiProposalNotPending,
             },
             storageFailure,
           ),

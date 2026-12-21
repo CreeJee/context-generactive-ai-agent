@@ -5,7 +5,7 @@ import { checkGlossaryExports } from "../resolver/glossary-exports.ts";
 import type { StakeholderQuestion } from "../questions/contracts.ts";
 import { questionStatusText } from "../questions/markdown.ts";
 import { runProcess } from "../runtime/run-process.ts";
-import { AdrStatus, type GlossaryEntry, type WikiView } from "../wiki/contracts.ts";
+import { AdrStatus, type GlossaryTerm, type WikiView } from "../wiki/contracts.ts";
 import { goalBranchName } from "./worktree.ts";
 
 /**
@@ -24,7 +24,7 @@ export const wikiContextText = (view: WikiView): string => {
         `${page.title} ${rule.ruleId}: ${rule.body}${rule.specAnchor === undefined ? "" : ` (spec: ${rule.specAnchor.specKind} ${rule.specAnchor.specRef})`}`,
     ),
   );
-  const knowledge = view.knowledge.map(
+  const knowledge = view.knowledgeArticles.map(
     ({ value: article }) => `${article.slug} ${article.title}: ${article.summary}`,
   );
   // Superseded decisions are history, not rules a card follows.
@@ -34,7 +34,7 @@ export const wikiContextText = (view: WikiView): string => {
       `${adr.adrId} ${adr.title}: ${adr.decision}`,
       ...adr.invariants.map((invariant) => `  invariant: ${invariant}`),
     ]);
-  const terms = view.glossary.map(({ value: entry }) =>
+  const terms = view.glossaryTerms.map(({ value: entry }) =>
     [
       `${entry.domainTerm} <-> ${entry.codeTerm}`,
       ...(entry.forbiddenSynonyms.length === 0
@@ -81,9 +81,11 @@ const lines = (stdout: string) => stdout.split("\n").filter((line) => line !== "
 export const forbiddenExportsAt = Effect.fn("CardWiki.forbiddenExports")(function* (
   root: string,
   goalInstanceId: string,
-  glossary: ReadonlyArray<GlossaryEntry>,
+  glossaryTerms: ReadonlyArray<GlossaryTerm>,
 ) {
-  if (glossary.every((entry) => entry.forbiddenSynonyms.length === 0)) return [];
+  if (glossaryTerms.every((glossaryTerm) => glossaryTerm.forbiddenSynonyms.length === 0)) {
+    return [];
+  }
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const git = (args: ReadonlyArray<string>) =>
@@ -111,7 +113,7 @@ export const forbiddenExportsAt = Effect.fn("CardWiki.forbiddenExports")(functio
       }),
     { concurrency: 1 },
   );
-  return checkGlossaryExports({ files: files.flat(), glossary }).forbidden;
+  return checkGlossaryExports({ files: files.flat(), glossaryTerms }).forbidden;
 });
 
 /** The verifier's reason for forbidden exports. */

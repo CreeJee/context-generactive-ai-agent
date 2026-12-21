@@ -1308,7 +1308,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
             rules: value.rules.length,
             fromOverlay,
           })),
-          knowledge: view.knowledge.map(({ value, fromOverlay }) => ({
+          knowledgeArticles: view.knowledgeArticles.map(({ value, fromOverlay }) => ({
             slug: value.slug,
             title: value.title,
             summary: value.summary,
@@ -1320,7 +1320,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
             status: adrView(value).status,
             fromOverlay,
           })),
-          glossary: view.glossary.length,
+          glossaryTerms: view.glossaryTerms.length,
           challengedProvenance: yield* challengedProvenanceOf(view),
         });
       }),
@@ -1334,8 +1334,8 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
           ...view.domainPages.flatMap(({ value }) =>
             value.rules.map((rule) => rule.provenance.nodeId),
           ),
-          ...view.knowledge.map(({ value }) => value.provenance.nodeId),
-          ...view.glossary.map(({ value }) => value.provenance.nodeId),
+          ...view.knowledgeArticles.map(({ value }) => value.provenance.nodeId),
+          ...view.glossaryTerms.map(({ value }) => value.provenance.nodeId),
         ].filter((id): id is string => id !== undefined && id.length > 0),
       );
       if (nodeIds.length === 0) return [];
@@ -1375,7 +1375,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
         ),
         Match.when("knowledge", () =>
           shown(
-            Arr.findFirst(view.knowledge, ({ value }) => value.slug === slug),
+            Arr.findFirst(view.knowledgeArticles, ({ value }) => value.slug === slug),
             (article) => article,
           ),
         ),
@@ -1400,7 +1400,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
       answered({
         baseRevision: view.baseRevision,
         goalInstanceId: view.goalInstanceId,
-        entries: view.glossary
+        entries: view.glossaryTerms
           .filter(
             ({ value }) =>
               value.domainTerm.toLowerCase().includes(needle) ||
@@ -2758,7 +2758,7 @@ Answer only what the user decided. Answers the decision, the card before and aft
       "read_glossary",
       {
         description:
-          "Read the folder's project glossary: each Korean domainTerm with its English codeTerm, meaning, forbiddenSynonyms and provenance. `query` keeps the entries whose domainTerm or codeTerm contains it, case aside. Read-only. `conversation` shows its Goal's Overlay on top of Base as list_wiki does; `fromOverlay` marks an entry the Overlay changed. Answers `{ error: project_not_found }` when the folder is in no project.",
+          "Read the folder's project glossaryTerms: each Korean domainTerm with its English codeTerm, meaning, forbiddenSynonyms and provenance. `query` keeps the entries whose domainTerm or codeTerm contains it, case aside. Read-only. `conversation` shows its Goal's Overlay on top of Base as list_wiki does; `fromOverlay` marks an entry the Overlay changed. Answers `{ error: project_not_found }` when the folder is in no project.",
         inputSchema: readGlossarySchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
       },
@@ -2898,7 +2898,7 @@ Answer only what the user decided. Answers the decision, the card before and aft
       "manage_knowledge_jobs",
       {
         description:
-          "Read or control a project's knowledge base batch jobs without touching SQLite. `action`: `status` (default), `start_tracking` (backfill and run provenance/topic tracking; optional `retryFailed`), `stop_tracking`, `start_wiki` (distill non-superseded memory into a draft wiki Overlay; it waits in `pendingDistilledOverlays` for a person to approve or discard it in the app, and Base does not change until then), or `stop_wiki`. Pass `folder` or `projectId`.",
+          "Read or control a project's knowledge base batch jobs without touching SQLite. `action`: `status` (default), `start_tracking` (backfill and run provenance/topic tracking; optional `retryFailed`), `stop_tracking`, `start_wiki` (propose wiki entries from non-superseded memory as a draft wiki proposal; it waits in `pendingWikiProposals` for a person to approve or discard it in the app, and Base does not change until then), or `stop_wiki`. Pass `folder` or `projectId`.",
         inputSchema: manageKnowledgeJobsSchema,
         annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
       },

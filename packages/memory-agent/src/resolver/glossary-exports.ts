@@ -1,4 +1,4 @@
-import type { GlossaryEntry } from "../wiki/contracts.ts";
+import type { GlossaryTerm } from "../wiki/contracts.ts";
 import type {
   CanonicalExport,
   ExportSymbol,
@@ -30,7 +30,7 @@ export const checkGlossaryExports = (input: {
     readonly path: string;
     readonly exports: ReadonlyArray<ExportSymbol>;
   }>;
-  readonly glossary: ReadonlyArray<GlossaryEntry>;
+  readonly glossaryTerms: ReadonlyArray<GlossaryTerm>;
 }): GlossaryExportCheck => {
   const symbols = input.files.flatMap((file) =>
     file.exports.map((symbol) => ({
@@ -40,7 +40,7 @@ export const checkGlossaryExports = (input: {
     })),
   );
   const forbidden: ReadonlyArray<ForbiddenExport> = symbols.flatMap(({ path, symbol, tokens }) =>
-    input.glossary.flatMap((entry) =>
+    input.glossaryTerms.flatMap((entry) =>
       entry.forbiddenSynonyms
         .filter((synonym) => containsRun(tokens, identifierTokens(synonym)))
         .map((synonym) => ({
@@ -53,7 +53,7 @@ export const checkGlossaryExports = (input: {
     ),
   );
   const canonical: ReadonlyArray<CanonicalExport> = symbols.flatMap(({ path, symbol, tokens }) =>
-    input.glossary
+    input.glossaryTerms
       .filter((entry) => containsRun(tokens, identifierTokens(entry.codeTerm)))
       .map((entry) => ({ path, symbol, codeTerm: entry.codeTerm, domainTerm: entry.domainTerm })),
   );
