@@ -1006,6 +1006,10 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
               stop_tracking: () => knowledgeJobs.stopTracking(project.id),
               start_wiki: () => knowledgeJobs.startWiki(project.id),
               stop_wiki: () => knowledgeJobs.stopWiki(project.id),
+              approve_wiki_proposal: ({ proposalId }) =>
+                knowledgeJobs.approveWikiProposal(project.id, proposalId),
+              discard_wiki_proposal: ({ proposalId }) =>
+                knowledgeJobs.discardWikiProposal(project.id, proposalId),
             }),
           ),
           Effect.catchTag("ProjectNotFound", projectNotFound, storageFailure),

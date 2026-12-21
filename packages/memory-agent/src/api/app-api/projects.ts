@@ -282,10 +282,18 @@ export const WikiCompileState = JsonTaggedUnion({
   completed: {
     startedAt: Schema.String,
     completedAt: Schema.String,
+    /** Always null since the job stopped promoting by itself; kept for clients that read it. */
     promotedRevision: Schema.NullOr(Schema.Int),
+    /** The Overlay that holds what the run proposes, waiting for a person; null when it proposes nothing. */
+    proposalId: Schema.optional(Schema.NullOr(Schema.String)),
     clustersProcessed: Schema.Int,
+    /** What the proposal holds, not what Base gained. */
     added: WikiCompileAdded,
     skippedImpure: Schema.Int,
+    /** Pages, rules, terms and ADRs left out because no user statement backs them. */
+    skippedUnbacked: Schema.optional(Schema.Int),
+    /** Knowledge articles left out because they record one event, not reusable knowledge. */
+    skippedEvents: Schema.optional(Schema.Int),
   },
   failed: {
     reason: KnowledgeJobFailure,
@@ -297,11 +305,21 @@ export const WikiCompileState = JsonTaggedUnion({
 });
 export type WikiCompileState = typeof WikiCompileState.Type;
 
+/** What a wiki compilation proposes and a person has not decided on yet. */
+export const WikiProposal = Schema.Struct({
+  proposalId: Schema.String,
+  openedAt: Schema.String,
+  entryCount: Schema.Int,
+});
+export type WikiProposal = typeof WikiProposal.Type;
+
 export const ProjectKnowledgeJobsView = Schema.Struct({
   projectId: Schema.String,
   coverage: ProjectKnowledgeCoverage,
   tracking: KnowledgeTrackingState,
   wikiCompilation: WikiCompileState,
+  /** Read from storage, so a proposal outlives the app's restart. */
+  wikiProposals: Schema.optional(Schema.Array(WikiProposal)),
 });
 export type ProjectKnowledgeJobsView = typeof ProjectKnowledgeJobsView.Type;
 
@@ -310,6 +328,10 @@ export const ProjectKnowledgeJobCommand = JsonTaggedUnion({
   stop_tracking: {},
   start_wiki: {},
   stop_wiki: {},
+  /** Puts a compilation's proposal into Base, as the person decided. */
+  approve_wiki_proposal: { proposalId: Schema.String },
+  /** Drops a compilation's proposal; Base stays. */
+  discard_wiki_proposal: { proposalId: Schema.String },
 });
 export type ProjectKnowledgeJobCommand = typeof ProjectKnowledgeJobCommand.Type;
 
