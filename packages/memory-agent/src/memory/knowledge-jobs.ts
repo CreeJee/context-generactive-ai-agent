@@ -215,9 +215,6 @@ class KnowledgeJobError extends Schema.TaggedError<
   ]),
 }) {}
 
-/** Stored in wiki_overlays.goal_instance_id, so it keeps the name it was first saved with. */
-const wikiProposalIdPrefix = "wiki-distill:";
-
 /** The wiki proposal to approve or discard is not waiting for a decision. */
 export class WikiProposalNotPending extends Schema.TaggedError<
   WikiProposalNotPending,
@@ -686,23 +683,14 @@ const make = Effect.gen(function* () {
       }),
     );
 
-  const listPendingWikiProposals = (projectId: string) =>
-    Effect.map(wiki.listActiveOverlays(projectId, wikiProposalIdPrefix), (overlays) =>
-      overlays.map(({ goalInstanceId, openedAt, entryCount }) => ({
-        proposalId: goalInstanceId,
-        openedAt,
-        entryCount,
-      })),
-    );
-
   const status = (projectId: string) =>
     Effect.all(
       [
         coverage(projectId),
         getState(projectId),
-        listPendingWikiProposals(projectId).pipe(
-          Effect.mapError(() => KnowledgeJobError.make({ reason: "storage" })),
-        ),
+        wiki
+          .listPendingWikiProposals(projectId)
+          .pipe(Effect.mapError(() => KnowledgeJobError.make({ reason: "storage" }))),
       ],
       { concurrency: 1 },
     ).pipe(
@@ -894,7 +882,7 @@ const make = Effect.gen(function* () {
     });
 
   const discardPendingWikiProposals = (projectId: string) =>
-    Effect.flatMap(listPendingWikiProposals(projectId), (pending) =>
+    Effect.flatMap(wiki.listPendingWikiProposals(projectId), (pending) =>
       Effect.forEach(pending, ({ proposalId }) => wiki.discardOverlay(proposalId), {
         concurrency: 1,
         discard: true,
@@ -1153,11 +1141,11 @@ const make = Effect.gen(function* () {
             : current,
         );
 
-        const proposalId = `${wikiProposalIdPrefix}${yield* crypto.uuidV4()}`;
+        const proposalId = yield* crypto.uuidV4();
         const writeInOrder = { concurrency: 1, discard: true } as const;
         const glossaryTermsWritten = yield* Effect.gen(function* () {
           yield* discardPendingWikiProposals(projectId);
-          yield* wiki.openOverlay(projectId, proposalId);
+          yield* wiki.openWikiProposal(projectId, proposalId);
           yield* Effect.forEach(
             proposed.domainPages,
             (page) => wiki.putDomainPage(projectId, proposalId, page),
@@ -1325,12 +1313,13 @@ const make = Effect.gen(function* () {
 
   const requirePendingWikiProposal = (projectId: string, proposalId: string) =>
     Effect.gen(function* () {
-      const overlay = proposalId.startsWith(wikiProposalIdPrefix)
-        ? yield* wiki
-            .activeOverlay(projectId, proposalId)
-            .pipe(Effect.mapError(() => KnowledgeJobError.make({ reason: "storage" })))
-        : Option.none();
-      if (Option.isNone(overlay)) return yield* WikiProposalNotPending.make({ proposalId });
+      const proposal = Option.filter(
+        yield* wiki
+          .activeOverlay(projectId, proposalId)
+          .pipe(Effect.mapError(() => KnowledgeJobError.make({ reason: "storage" }))),
+        ({ origin }) => origin === "wiki_proposal",
+      );
+      if (Option.isNone(proposal)) return yield* WikiProposalNotPending.make({ proposalId });
     });
 
   const approveWikiProposal = Effect.fn("ProjectKnowledgeJobs.approveWikiProposal")(function* (

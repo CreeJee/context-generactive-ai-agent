@@ -7566,4 +7566,5 @@ T3 Code 설정 패널·프로젝트 설정·Goal 보드 런타임 화면에는 �
   - 위키화 단계: `gathering` → `proposing` → `saving_proposal`. 잡은 승격하지 않으므로 `promoting`을 쓰지 않는다.
   - 항목 이름은 단수형 타입과 복수형 모음으로 맞춘다: `GlossaryTerm`/`glossaryTerms`, `KnowledgeArticle`/`knowledgeArticles`. `WikiView`, `WikiDiff`, `list_wiki` 응답의 `knowledge`, `glossary`가 이 이름으로 바뀌었다.
   - 승인(approve)은 스펙을 잠그거나 제안을 받아들이는 일, 승격(promote)은 Base에 반영하는 일이다.
-- 그대로 둔 것: 제안 id 접두사 `wiki-distill:`(`wiki_overlays.goal_instance_id`에 저장된 값이고 승격된 이력은 고칠 수 없다), kind 값 `glossary_term`·`knowledge_article`, `read_wiki_page`의 `kind: "knowledge"`, 기억 노드 SQL의 별칭 `n`(`meaningfulNodeFilter` 같은 공유 조각이 이 별칭을 쓴다).
+- 이어서 맞춘 것(사용자): 제안은 id 접두사(`wiki-distill:`)가 아니라 `wiki_overlays.origin`(`goal` | `wiki_proposal`)으로 구분하고, 기존 제안 id는 uuid만 남긴다(`wikiProposalOriginMigration`, 승격된 이력을 고치는 동안만 더하기 전용 트리거를 내렸다 다시 만든다). 공유 노드 필터(`meaningfulNodeFilter`, `embeddedKindFilter`)와 그 쿼리의 별칭은 `node`, `node_vector`, `interpret_job`, `suppressed_node`다. `read_wiki_page`의 `kind`는 위키 항목 kind와 같은 `domain_page`, `adr`, `knowledge_article`이다.
+- 그대로 둔 것: 저장된 kind 값(`glossary_term`, `knowledge_article` 등)은 이미 이 용어와 같다. 컬럼 이름 `goal_instance_id`는 제안의 id도 담지만 바꾸지 않았다.

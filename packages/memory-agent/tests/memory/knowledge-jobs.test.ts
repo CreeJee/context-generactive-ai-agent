@@ -301,10 +301,9 @@ testAgent({ testProvider: { responder: wikiProposalResponder } })(
           expect(baseBeforeApproval.knowledgeArticles).toHaveLength(0);
           expect(finished.pendingWikiProposals).toHaveLength(1);
           const { proposalId } = yield* Effect.fromOption(Arr.head(finished.pendingWikiProposals));
-          expect(proposalId).toMatch(/^wiki-distill:/u);
 
           const approvalOfMissingOverlay = yield* Effect.flip(
-            jobs.approveWikiProposal(project.id, "wiki-distill:overlay-that-does-not-exist"),
+            jobs.approveWikiProposal(project.id, "proposal-that-does-not-exist"),
           );
           expect(approvalOfMissingOverlay._tag).toBe("WikiProposalNotPending");
           expect((yield* wiki.readView(project.id, null)).baseRevision).toBe(0);

@@ -23,6 +23,7 @@ import {
   OverlayEmpty,
   OverlayLocked,
   OverlayNotActive,
+  OverlayOrigin,
   OverlayStatus,
   WikiEntryKind,
   WikiRevisionNotFound,
@@ -49,6 +50,7 @@ type DomainPageHeader = typeof DomainPageHeader.Type;
 const OverlayRow = Schema.Struct({
   project_id: Schema.String,
   goal_instance_id: Schema.String,
+  origin: OverlayOrigin,
   status: OverlayStatus,
   base_revision_at_open: Schema.Int,
 });
@@ -57,6 +59,7 @@ const OverlayRow = Schema.Struct({
 export interface Overlay {
   readonly projectId: string;
   readonly goalInstanceId: string;
+  readonly origin: OverlayOrigin;
   readonly status: OverlayStatus;
   readonly baseRevisionAtOpen: number;
 }
@@ -64,6 +67,7 @@ export interface Overlay {
 const toOverlay = (row: typeof OverlayRow.Type): Overlay => ({
   projectId: row.project_id,
   goalInstanceId: row.goal_instance_id,
+  origin: row.origin,
   status: row.status,
   baseRevisionAtOpen: row.base_revision_at_open,
 });
@@ -162,9 +166,9 @@ const make = Effect.gen(function* () {
     Result: OverlayRow,
     execute: ({ projectId, goalInstanceId }) =>
       projectId === null
-        ? sql`SELECT project_id, goal_instance_id, status, base_revision_at_open FROM wiki_overlays
+        ? sql`SELECT project_id, goal_instance_id, origin, status, base_revision_at_open FROM wiki_overlays
             WHERE goal_instance_id = ${goalInstanceId} ORDER BY id`
-        : sql`SELECT project_id, goal_instance_id, status, base_revision_at_open FROM wiki_overlays
+        : sql`SELECT project_id, goal_instance_id, origin, status, base_revision_at_open FROM wiki_overlays
             WHERE project_id = ${projectId} AND goal_instance_id = ${goalInstanceId}`,
   });
 
@@ -190,25 +194,31 @@ const make = Effect.gen(function* () {
     return yield* overlayOf(projectId, goalInstanceId);
   });
 
+  /** Opens an Overlay as a draft at the current base_revision, or gives the one already open. */
+  const openOverlayOf = (origin: OverlayOrigin) =>
+    Effect.fn("Wiki.openOverlay")(function* (projectId: string, goalInstanceId: string) {
+      const existing = yield* overlayOf(projectId, goalInstanceId);
+      if (Option.isSome(existing)) return existing.value;
+      const baseRevision = yield* baseRevisionOf(projectId);
+      const openedAt = yield* isoNow;
+      yield* sql`
+        INSERT INTO wiki_overlays
+          (project_id, goal_instance_id, origin, status, base_revision_at_open, opened_at)
+        VALUES (${projectId}, ${goalInstanceId}, ${origin}, 'draft', ${baseRevision}, ${openedAt})`;
+      return {
+        projectId,
+        goalInstanceId,
+        origin,
+        status: "draft",
+        baseRevisionAtOpen: baseRevision,
+      } satisfies Overlay;
+    }, sql.withTransaction);
+
   /** The Goal's Overlay, opened as a draft at the current base_revision when it has none. */
-  const openOverlay = Effect.fn("Wiki.openOverlay")(function* (
-    projectId: string,
-    goalInstanceId: string,
-  ) {
-    const existing = yield* overlayOf(projectId, goalInstanceId);
-    if (Option.isSome(existing)) return existing.value;
-    const baseRevision = yield* baseRevisionOf(projectId);
-    const openedAt = yield* isoNow;
-    yield* sql`
-        INSERT INTO wiki_overlays (project_id, goal_instance_id, status, base_revision_at_open, opened_at)
-        VALUES (${projectId}, ${goalInstanceId}, 'draft', ${baseRevision}, ${openedAt})`;
-    return {
-      projectId,
-      goalInstanceId,
-      status: "draft",
-      baseRevisionAtOpen: baseRevision,
-    } satisfies Overlay;
-  }, sql.withTransaction);
+  const openOverlay = openOverlayOf("goal");
+
+  /** A wiki proposal's Overlay, opened as a draft at the current base_revision. */
+  const openWikiProposal = openOverlayOf("wiki_proposal");
 
   const overlayEntries = SqlSchema.findAll({
     Request: Schema.Struct({ projectId: Schema.String, goalInstanceId: Schema.String }),
@@ -767,38 +777,38 @@ const make = Effect.gen(function* () {
     return yield* listOverlayRows(projectId);
   });
 
-  const listActiveOverlayRows = SqlSchema.findAll({
-    Request: Schema.Struct({ projectId: Schema.String, goalInstanceIdPrefix: Schema.String }),
+  const listPendingWikiProposalRows = SqlSchema.findAll({
+    Request: Schema.String,
     Result: Schema.Struct({
-      goalInstanceId: Schema.String,
+      proposalId: Schema.String,
       openedAt: Schema.String,
       entryCount: Schema.Int,
     }),
-    execute: ({ projectId, goalInstanceIdPrefix }) => sql`
-      SELECT overlay.goal_instance_id AS "goalInstanceId", overlay.opened_at AS "openedAt",
+    execute: (projectId) => sql`
+      SELECT overlay.goal_instance_id AS "proposalId", overlay.opened_at AS "openedAt",
         (SELECT count(*) FROM wiki_overlay_entries overlay_entry
           WHERE overlay_entry.project_id = overlay.project_id AND overlay_entry.goal_instance_id = overlay.goal_instance_id)
           AS "entryCount"
       FROM wiki_overlays overlay
-      WHERE overlay.project_id = ${projectId} AND overlay.status IN ('draft', 'approved')
-        AND substr(overlay.goal_instance_id, 1, length(${goalInstanceIdPrefix})) = ${goalInstanceIdPrefix}
+      WHERE overlay.project_id = ${projectId} AND overlay.origin = 'wiki_proposal'
+        AND overlay.status IN ('draft', 'approved')
       ORDER BY overlay.id DESC`,
   });
 
-  /** The project's active (draft or approved) Overlays whose Goal id starts with the prefix, newest first. */
-  const listActiveOverlays = Effect.fn("Wiki.listActiveOverlays")(function* (
+  /** The project's wiki proposals still waiting for a decision (draft or approved), newest first. */
+  const listPendingWikiProposals = Effect.fn("Wiki.listPendingWikiProposals")(function* (
     projectId: string,
-    goalInstanceIdPrefix: string,
   ) {
-    return yield* listActiveOverlayRows({ projectId, goalInstanceIdPrefix });
+    return yield* listPendingWikiProposalRows(projectId);
   });
 
   return {
     openOverlay,
+    openWikiProposal,
     activeOverlay,
     findOverlay,
     listOverlays,
-    listActiveOverlays,
+    listPendingWikiProposals,
     putDomainPage,
     putDomainRule,
     putKnowledgeArticle,

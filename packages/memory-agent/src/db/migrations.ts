@@ -1456,6 +1456,56 @@ export const wikiBaseEntriesMigration = `
   DROP TABLE wiki_glossary;
 `;
 
+/**
+ * Who opened an Overlay is a column, not an id prefix: a Goal, or the compile job's wiki proposal.
+ * Proposals opened as \`wiki-distill:<uuid>\` keep the uuid as their id. Rewriting promoted history
+ * is the one thing the append-only triggers refuse, so they step aside for this rename and come
+ * back unchanged in meaning.
+ */
+export const wikiProposalOriginMigration = `
+  ALTER TABLE wiki_overlays ADD COLUMN origin TEXT NOT NULL DEFAULT 'goal'
+    CHECK (origin IN ('goal', 'wiki_proposal'));
+  DROP TRIGGER wiki_history_entries_no_insert;
+  DROP TRIGGER wiki_history_entries_no_update;
+  DROP TRIGGER wiki_history_entries_no_delete;
+  DROP TRIGGER wiki_history_overlays_no_update;
+  DROP TRIGGER wiki_history_overlays_no_delete;
+  UPDATE wiki_overlay_entries SET goal_instance_id = substr(goal_instance_id, 14)
+    WHERE goal_instance_id LIKE 'wiki-distill:%';
+  UPDATE wiki_overlays SET origin = 'wiki_proposal', goal_instance_id = substr(goal_instance_id, 14)
+    WHERE goal_instance_id LIKE 'wiki-distill:%';
+
+  CREATE TRIGGER wiki_history_entries_no_insert BEFORE INSERT ON wiki_overlay_entries
+  WHEN EXISTS (
+    SELECT 1 FROM wiki_overlays overlay
+    WHERE overlay.project_id = new.project_id AND overlay.goal_instance_id = new.goal_instance_id
+      AND overlay.status = 'promoted'
+  )
+  BEGIN SELECT RAISE(ABORT, 'wiki history is append-only'); END;
+  CREATE TRIGGER wiki_history_entries_no_update BEFORE UPDATE ON wiki_overlay_entries
+  WHEN EXISTS (
+    SELECT 1 FROM wiki_overlays overlay
+    WHERE overlay.project_id = old.project_id AND overlay.goal_instance_id = old.goal_instance_id
+      AND overlay.status = 'promoted'
+  )
+  BEGIN SELECT RAISE(ABORT, 'wiki history is append-only'); END;
+  CREATE TRIGGER wiki_history_entries_no_delete BEFORE DELETE ON wiki_overlay_entries
+  WHEN EXISTS (SELECT 1 FROM projects project WHERE project.id = old.project_id)
+    AND EXISTS (
+      SELECT 1 FROM wiki_overlays overlay
+      WHERE overlay.project_id = old.project_id AND overlay.goal_instance_id = old.goal_instance_id
+        AND overlay.status = 'promoted'
+    )
+  BEGIN SELECT RAISE(ABORT, 'wiki history is append-only'); END;
+  CREATE TRIGGER wiki_history_overlays_no_update BEFORE UPDATE ON wiki_overlays
+  WHEN old.status = 'promoted'
+  BEGIN SELECT RAISE(ABORT, 'wiki history is append-only'); END;
+  CREATE TRIGGER wiki_history_overlays_no_delete BEFORE DELETE ON wiki_overlays
+  WHEN old.status = 'promoted'
+    AND EXISTS (SELECT 1 FROM projects project WHERE project.id = old.project_id)
+  BEGIN SELECT RAISE(ABORT, 'wiki history is append-only'); END;
+`;
+
 export const wikiHistoryAppendOnlyMigration = `
   -- A promoted Overlay and its entries are the wiki's history: Base is what they add up to.
   -- A correction is a later promotion, so nothing here is rewritten or removed. Deleting the
@@ -3940,6 +3990,7 @@ export const migrations: readonly string[] = [
   `,
   wikiHistoryAppendOnlyMigration,
   wikiBaseEntriesMigration,
+  wikiProposalOriginMigration,
 ];
 
 /** One of the two startup migrations that may rebuild a referenced table with FK checks suspended;

@@ -88,6 +88,10 @@ export type KnowledgeArticle = typeof KnowledgeArticle.Type;
 
 /** draft and approved are active; promoted and discarded are closed. */
 export const OverlayStatus = Schema.Literals(["draft", "approved", "promoted", "discarded"]);
+
+/** Who opened an Overlay: a Goal, or the compile job proposing wiki entries. */
+export const OverlayOrigin = Schema.Literals(["goal", "wiki_proposal"]);
+export type OverlayOrigin = typeof OverlayOrigin.Type;
 export type OverlayStatus = typeof OverlayStatus.Type;
 
 export const isOverlayActive = (status: OverlayStatus): boolean =>
