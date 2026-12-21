@@ -77,10 +77,15 @@ describe("Wiki", () => {
         [2, "correction"],
       ]);
       const refundPageHistory = yield* wiki.listEntryHistory("project", "domain_page", "refund");
-      expect(refundPageHistory.map(({ revision, entry }) => [revision, entry === null])).toEqual([
-        [2, false],
-        [3, true],
+      expect(
+        refundPageHistory.map(({ revision, entry }) => [revision, Option.isSome(entry)]),
+      ).toEqual([
+        [2, true],
+        [3, false],
       ]);
+
+      const revisionNotFound = yield* Effect.flip(wiki.readBaseAtRevision("project", 4));
+      expect(revisionNotFound._tag).toBe("WikiRevisionNotFound");
     }).pipe(withWiki),
   );
 

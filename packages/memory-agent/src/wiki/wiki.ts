@@ -8,7 +8,9 @@ import {
   Layer,
   Match,
   MutableHashMap,
+  Number as Num,
   Option,
+  Record,
   Schema,
 } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
@@ -26,6 +28,7 @@ import {
   OverlayStatus,
   Provenance,
   WikiEntryKind,
+  WikiRevisionNotFound,
   type DomainPage,
   type WikiView,
 } from "./contracts.ts";
@@ -342,38 +345,32 @@ const make = Effect.gen(function* () {
   const buildWikiView = (
     effective: Effective,
     baseRevision: number,
-    goalInstanceId: string | null,
+    overlay: Option.Option<Overlay>,
   ): WikiView => {
-    const rules = sortedValues(effective.rules);
-    const headed = sortedValues(effective.pages).map(({ value, fromOverlay }) => {
-      const own = rules.filter((rule) => rule.value.slug === value.slug);
-      const page: DomainPage = { ...value, rules: own.map((rule) => rule.value) };
-      return { value: page, fromOverlay: fromOverlay || own.some((rule) => rule.fromOverlay) };
-    });
+    const rulesByPageSlug = Arr.groupBy(sortedValues(effective.rules), (rule) => rule.value.slug);
+    const toDomainPage = (pageHead: Marked<PageHead>): Marked<DomainPage> => {
+      const pageRules = Option.getOrElse(
+        Record.get(rulesByPageSlug, pageHead.value.slug),
+        (): ReadonlyArray<Marked<DomainRule>> => [],
+      );
+      return {
+        value: { ...pageHead.value, rules: pageRules.map((rule) => rule.value) },
+        fromOverlay: pageHead.fromOverlay || pageRules.some((rule) => rule.fromOverlay),
+      };
+    };
+    const pagesWithHead = sortedValues(effective.pages).map(toDomainPage);
     // Rules saved without a page head still show, under a page named by their slug.
-    const headless = rules
-      .flatMap(({ value: { slug } }, index) =>
-        rules.findIndex((rule) => rule.value.slug === slug) === index &&
-        !MutableHashMap.has(effective.pages, slug)
-          ? [slug]
-          : [],
-      )
-      .map((slug) => {
-        const own = rules.filter((rule) => rule.value.slug === slug);
-        const page: DomainPage = {
-          slug,
-          title: slug,
-          summary: "",
-          rules: own.map((rule) => rule.value),
-        };
-        return { value: page, fromOverlay: own.some((rule) => rule.fromOverlay) };
-      });
-    const domainPages = [...headed, ...headless].toSorted((a, b) =>
+    const pagesWithoutHead = Record.keys(rulesByPageSlug)
+      .filter((slug) => !MutableHashMap.has(effective.pages, slug))
+      .map((slug) =>
+        toDomainPage({ value: { slug, title: slug, summary: "" }, fromOverlay: false }),
+      );
+    const domainPages = [...pagesWithHead, ...pagesWithoutHead].toSorted((a, b) =>
       a.value.slug < b.value.slug ? -1 : a.value.slug > b.value.slug ? 1 : 0,
     );
     return {
       baseRevision,
-      goalInstanceId,
+      goalInstanceId: Option.getOrNull(Option.map(overlay, (active) => active.goalInstanceId)),
       domainPages,
       knowledge: sortedValues(effective.knowledge),
       adrs: sortedValues(effective.adrs),
@@ -390,11 +387,7 @@ const make = Effect.gen(function* () {
     const overlay =
       goalInstanceId === null ? Option.none() : yield* activeOverlay(projectId, goalInstanceId);
     const effective = yield* effectiveOf(projectId, overlay);
-    return buildWikiView(
-      effective,
-      baseRevision,
-      Option.isSome(overlay) ? overlay.value.goalInstanceId : null,
-    );
+    return buildWikiView(effective, baseRevision, overlay);
   });
 
   const listPromotedEntries = SqlSchema.findAll({
@@ -411,11 +404,18 @@ const make = Effect.gen(function* () {
       ORDER BY o.promoted_revision, e.kind, e.entry_key`,
   });
 
-  /** Base as it was at `revision`, rebuilt from the promotions up to it. */
+  /**
+   * Base as it was at `revision`, rebuilt from the promotions up to it. Fails with
+   * `WikiRevisionNotFound` for a revision Base has never been at.
+   */
   const readBaseAtRevision = Effect.fn("Wiki.readBaseAtRevision")(function* (
     projectId: string,
     revision: number,
   ) {
+    const baseRevision = yield* baseRevisionOf(projectId);
+    if (!Num.between(revision, { minimum: 0, maximum: baseRevision })) {
+      return yield* WikiRevisionNotFound.make({ projectId, revision });
+    }
     const entriesAtRevision: Effective = {
       pages: MutableHashMap.empty(),
       rules: MutableHashMap.empty(),
@@ -428,7 +428,7 @@ const make = Effect.gen(function* () {
       discard: true,
       concurrency: 1,
     });
-    const view = buildWikiView(entriesAtRevision, promotedEntries.at(-1)?.revision ?? 0, null);
+    const view = buildWikiView(entriesAtRevision, revision, Option.none());
     const clearOverlayMarks = <A>(entries: ReadonlyArray<Marked<A>>) =>
       entries.map(({ value }) => ({ value, fromOverlay: false }));
     return {
@@ -450,7 +450,7 @@ const make = Effect.gen(function* () {
       revision: Schema.Int,
       goal_instance_id: Schema.String,
       promoted_at: Schema.String,
-      entry: Schema.NullOr(Schema.String),
+      entry: Schema.OptionFromNullOr(Schema.String),
     }),
     execute: ({ projectId, kind, entryKey }) => sql`
       SELECT o.promoted_revision AS revision, o.goal_instance_id, o.closed_at AS promoted_at,
@@ -463,7 +463,7 @@ const make = Effect.gen(function* () {
       ORDER BY o.promoted_revision`,
   });
 
-  /** Every promotion that set or deleted one entry, oldest first; a deletion has a null entry. */
+  /** Every promotion that set or deleted one entry, oldest first; a deletion has no entry. */
   const listEntryHistory = Effect.fn("Wiki.listEntryHistory")(function* (
     projectId: string,
     kind: WikiEntryKind,
