@@ -440,22 +440,42 @@ const make = Effect.gen(function* () {
     } satisfies WikiView;
   });
 
+  const listEntryPromotions = SqlSchema.findAll({
+    Request: Schema.Struct({
+      projectId: Schema.String,
+      kind: WikiEntryKind,
+      entryKey: Schema.String,
+    }),
+    Result: Schema.Struct({
+      revision: Schema.Int,
+      goal_instance_id: Schema.String,
+      promoted_at: Schema.String,
+      entry: Schema.NullOr(Schema.String),
+    }),
+    execute: ({ projectId, kind, entryKey }) => sql`
+      SELECT o.promoted_revision AS revision, o.goal_instance_id, o.closed_at AS promoted_at,
+        e.entry
+      FROM wiki_overlays o
+      JOIN wiki_overlay_entries e
+        ON e.project_id = o.project_id AND e.goal_instance_id = o.goal_instance_id
+      WHERE o.project_id = ${projectId} AND o.status = 'promoted'
+        AND e.kind = ${kind} AND e.entry_key = ${entryKey}
+      ORDER BY o.promoted_revision`,
+  });
+
   /** Every promotion that set or deleted one entry, oldest first; a deletion has a null entry. */
   const listEntryHistory = Effect.fn("Wiki.listEntryHistory")(function* (
     projectId: string,
     kind: WikiEntryKind,
     entryKey: string,
   ) {
-    const baseRevision = yield* baseRevisionOf(projectId);
-    const promotedEntries = yield* listPromotedEntries({ projectId, upToRevision: baseRevision });
-    return promotedEntries
-      .filter((promoted) => promoted.kind === kind && promoted.entry_key === entryKey)
-      .map((promoted) => ({
-        revision: promoted.revision,
-        goalInstanceId: promoted.goal_instance_id,
-        promotedAt: promoted.promoted_at,
-        entry: promoted.entry,
-      }));
+    const promotions = yield* listEntryPromotions({ projectId, kind, entryKey });
+    return promotions.map((promotion) => ({
+      revision: promotion.revision,
+      goalInstanceId: promotion.goal_instance_id,
+      promotedAt: promotion.promoted_at,
+      entry: promotion.entry,
+    }));
   });
 
   /**
