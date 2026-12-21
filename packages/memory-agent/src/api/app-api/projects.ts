@@ -282,14 +282,12 @@ export const WikiCompileState = JsonTaggedUnion({
   completed: {
     startedAt: Schema.String,
     completedAt: Schema.String,
-    /** Always null: released clients still require the field. */
-    promotedRevision: Schema.NullOr(Schema.Int),
-    overlayId: Schema.optional(Schema.NullOr(Schema.String)),
+    overlayId: Schema.NullOr(Schema.String),
     clustersProcessed: Schema.Int,
     added: WikiCompileAdded,
     skippedImpure: Schema.Int,
-    skippedWithoutUserStatement: Schema.optional(Schema.Int),
-    skippedNonReusableKnowledge: Schema.optional(Schema.Int),
+    skippedWithoutUserStatement: Schema.Int,
+    skippedNonReusableKnowledge: Schema.Int,
   },
   failed: {
     reason: KnowledgeJobFailure,
@@ -313,7 +311,7 @@ export const ProjectKnowledgeJobsView = Schema.Struct({
   coverage: ProjectKnowledgeCoverage,
   tracking: KnowledgeTrackingState,
   wikiCompilation: WikiCompileState,
-  pendingDistilledOverlays: Schema.optional(Schema.Array(PendingDistilledOverlay)),
+  pendingDistilledOverlays: Schema.Array(PendingDistilledOverlay),
 });
 export type ProjectKnowledgeJobsView = typeof ProjectKnowledgeJobsView.Type;
 

@@ -276,7 +276,6 @@ testAgent({ testProvider: { responder: distillResponder } })("project knowledge 
         );
         expect(WikiCompileState.guards.completed(finished.wikiCompilation)).toBe(true);
         if (WikiCompileState.guards.completed(finished.wikiCompilation)) {
-          expect(finished.wikiCompilation.promotedRevision).toBeNull();
           expect(finished.wikiCompilation.overlayId).toMatch(/^wiki-distill:/u);
           expect(finished.wikiCompilation.skippedImpure).toBe(2);
           expect(finished.wikiCompilation.skippedWithoutUserStatement).toBe(2);

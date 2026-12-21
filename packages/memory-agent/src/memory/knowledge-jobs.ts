@@ -1089,7 +1089,6 @@ const make = Effect.gen(function* () {
                   WikiCompileState.cases.completed.make({
                     startedAt,
                     completedAt: at,
-                    promotedRevision: null,
                     overlayId: summary.overlayId,
                     clustersProcessed: summary.clustersProcessed,
                     added: summary.added,
