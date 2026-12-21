@@ -7555,4 +7555,5 @@ T3 Code 설정 패널·프로젝트 설정·Goal 보드 런타임 화면에는 �
   - 이력에서 내용을 없애는 기능(graceful remove)은 만들지 않는다. 프로젝트를 지울 때만 이력이 함께 사라진다.
 - `Wiki.readBaseAtRevision`은 그 revision까지의 승격을 다시 펼쳐 Base를 만들고, `Wiki.listEntryHistory`는 항목 하나의 변천을 준다. 테스트가 "최신 revision을 다시 펼친 것 = Base"를 고정한다.
 - 위키 화면은 SQL이 만든다(사용자): 읽은 행을 애플리케이션에서 거르고 합치지 않는다. Base와 Goal Overlay를 합친 항목 집합, revision 시점의 항목 집합(키마다 마지막 승격, `row_number()`), 페이지별 규칙 묶음(`json_group_array`)을 쿼리가 돌려주고, 코드는 스키마로 디코드만 한다. 용어의 대소문자 비교는 SQLite `lower()`라 ASCII만 접는다. 기존 유일 색인과 승격의 삭제 조건도 같은 `lower()`를 쓴다.
+- Base를 Overlay와 같은 모양으로 둔다(사용자): 종류별 테이블 다섯 개(`wiki_domain_pages`, `wiki_domain_rules`, `wiki_knowledge`, `wiki_adrs`, `wiki_glossary`)를 `wiki_base_entries(kind, entry_key, entry JSON, changed_revision)` 하나로 옮기고 지웠다(`wikiBaseEntriesMigration`). 같은 위키를 두 모양으로 저장해 읽을 때마다 Base 행을 JSON으로 바꿔 합치던 쿼리가 행을 그대로 합치고, 승격은 종류별 분기 없이 Overlay 행을 지우고 복사하는 문장 두 개가 된다. 용어 code term 중복은 `lower(json_extract(entry, '$.codeTerm'))`의 부분 유일 색인이 막는다.
 - 남은 것: 누가 승인했는지는 아직 기록하지 않는다. 승인하는 곳이 여섯 군데(사용자의 승인, Plan 시작, 계획자 도구, merge queue, 엔진 MCP)라 주체를 따로 정해야 한다. 이력을 읽는 HTTP API와 화면도 없다.

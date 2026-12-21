@@ -24,7 +24,6 @@ import {
   OverlayLocked,
   OverlayNotActive,
   OverlayStatus,
-  Provenance,
   WikiEntryKind,
   WikiRevisionNotFound,
   type WikiView,
@@ -219,23 +218,8 @@ const make = Effect.gen(function* () {
       WHERE project_id = ${projectId} AND goal_instance_id = ${goalInstanceId}`,
   });
 
-  /** Base's entries keyed and encoded as Overlay entries are. */
   const baseEntries = (projectId: string) => sql`
-    SELECT 'domain_page' AS kind, slug AS entry_key,
-      json_object('slug', slug, 'title', title, 'summary', summary) AS entry
-    FROM wiki_domain_pages WHERE project_id = ${projectId}
-    UNION ALL
-    SELECT 'domain_rule', slug || '/' || rule_id, rule
-    FROM wiki_domain_rules WHERE project_id = ${projectId}
-    UNION ALL
-    SELECT 'knowledge_article', slug, article FROM wiki_knowledge WHERE project_id = ${projectId}
-    UNION ALL
-    SELECT 'adr', adr_id, adr FROM wiki_adrs WHERE project_id = ${projectId}
-    UNION ALL
-    SELECT 'glossary_term', lower(domain_term),
-      json_object('domainTerm', domain_term, 'codeTerm', code_term, 'meaning', meaning,
-        'forbiddenSynonyms', json(forbidden_synonyms), 'provenance', json(provenance))
-    FROM wiki_glossary WHERE project_id = ${projectId}`;
+    SELECT kind, entry_key, entry FROM wiki_base_entries WHERE project_id = ${projectId}`;
 
   /**
    * The entries a reader of the Goal's view sees, one row per key: Base's, except where the Goal's
@@ -658,76 +642,6 @@ const make = Effect.gen(function* () {
       WHERE goal_instance_id = ${goalInstanceId} AND status = 'approved'`;
   });
 
-  /** Writes one Overlay entry into Base at `revision`; a NULL entry deletes the key. */
-  const promoteEntry = (projectId: string, revision: number, row: typeof EntryRow.Type) => {
-    const key = row.entry_key;
-    const entry = row.entry;
-    return Match.value(row.kind).pipe(
-      Match.when("domain_page", () =>
-        entry === null
-          ? sql`DELETE FROM wiki_domain_pages WHERE project_id = ${projectId} AND slug = ${key}`
-          : Effect.flatMap(
-              decodeJson(PageHead)(entry),
-              (page) => sql`
-              INSERT INTO wiki_domain_pages (project_id, slug, title, summary, changed_revision)
-              VALUES (${projectId}, ${page.slug}, ${page.title}, ${page.summary}, ${revision})
-              ON CONFLICT(project_id, slug) DO UPDATE SET title = excluded.title,
-                summary = excluded.summary, changed_revision = excluded.changed_revision`,
-            ),
-      ),
-      Match.when("domain_rule", () =>
-        entry === null
-          ? sql`DELETE FROM wiki_domain_rules
-              WHERE project_id = ${projectId} AND slug || '/' || rule_id = ${key}`
-          : Effect.flatMap(
-              decodeJson(DomainRule)(entry),
-              (rule) => sql`
-              INSERT INTO wiki_domain_rules (project_id, slug, rule_id, rule, changed_revision)
-              VALUES (${projectId}, ${rule.slug}, ${rule.ruleId}, ${entry}, ${revision})
-              ON CONFLICT(project_id, slug, rule_id) DO UPDATE SET rule = excluded.rule,
-                changed_revision = excluded.changed_revision`,
-            ),
-      ),
-      Match.when("knowledge_article", () =>
-        entry === null
-          ? sql`DELETE FROM wiki_knowledge WHERE project_id = ${projectId} AND slug = ${key}`
-          : sql`
-              INSERT INTO wiki_knowledge (project_id, slug, article, changed_revision)
-              VALUES (${projectId}, ${key}, ${entry}, ${revision})
-              ON CONFLICT(project_id, slug) DO UPDATE SET article = excluded.article,
-                changed_revision = excluded.changed_revision`,
-      ),
-      Match.when("adr", () =>
-        entry === null
-          ? sql`DELETE FROM wiki_adrs WHERE project_id = ${projectId} AND adr_id = ${key}`
-          : sql`
-              INSERT INTO wiki_adrs (project_id, adr_id, adr, changed_revision)
-              VALUES (${projectId}, ${key}, ${entry}, ${revision})
-              ON CONFLICT(project_id, adr_id) DO UPDATE SET adr = excluded.adr,
-                changed_revision = excluded.changed_revision`,
-      ),
-      Match.when("glossary_term", () =>
-        // The Base rows of every glossary key were deleted before this, so moving a codeTerm
-        // between domainTerms in one Overlay never trips the code_term unique index.
-        entry === null
-          ? Effect.void
-          : Effect.gen(function* () {
-              const term = yield* decodeJson(GlossaryEntry)(entry);
-              const synonyms = yield* encodeJson(Schema.Array(Schema.String))(
-                term.forbiddenSynonyms,
-              );
-              const provenance = yield* encodeJson(Provenance)(term.provenance);
-              yield* sql`
-                  INSERT INTO wiki_glossary (project_id, domain_term, code_term, meaning,
-                    forbidden_synonyms, provenance, changed_revision)
-                  VALUES (${projectId}, ${term.domainTerm}, ${term.codeTerm}, ${term.meaning},
-                    ${synonyms}, ${provenance}, ${revision})`;
-            }),
-      ),
-      Match.exhaustive,
-    );
-  };
-
   /**
    * In one transaction, applies the Goal's active Overlay to Base, raises the project's
    * base_revision by one and marks the Overlay promoted. A Goal without an active Overlay changes
@@ -740,17 +654,21 @@ const make = Effect.gen(function* () {
     if (Option.isNone(overlay)) return Option.none<number>();
     const { projectId } = overlay.value;
     const revision = (yield* baseRevisionOf(projectId)) + 1;
-    const entries = yield* overlayEntries({ projectId, goalInstanceId });
-    yield* Effect.forEach(
-      entries.filter(({ kind }) => kind === "glossary_term"),
-      ({ entry_key }) => sql`DELETE FROM wiki_glossary
-        WHERE project_id = ${projectId} AND lower(domain_term) = ${entry_key}`,
-      { discard: true, concurrency: 1 },
-    );
-    yield* Effect.forEach(entries, (row) => promoteEntry(projectId, revision, row), {
-      discard: true,
-      concurrency: 1,
-    });
+    // Every key the Overlay changes leaves Base first, so moving a codeTerm between domainTerms
+    // in one Overlay never trips the code term's unique index.
+    yield* sql`
+        DELETE FROM wiki_base_entries
+        WHERE project_id = ${projectId} AND EXISTS (
+          SELECT 1 FROM wiki_overlay_entries changed
+          WHERE changed.project_id = wiki_base_entries.project_id
+            AND changed.goal_instance_id = ${goalInstanceId}
+            AND changed.kind = wiki_base_entries.kind
+            AND changed.entry_key = wiki_base_entries.entry_key)`;
+    yield* sql`
+        INSERT INTO wiki_base_entries (project_id, kind, entry_key, entry, changed_revision)
+        SELECT project_id, kind, entry_key, entry, ${revision} FROM wiki_overlay_entries
+        WHERE project_id = ${projectId} AND goal_instance_id = ${goalInstanceId}
+          AND entry IS NOT NULL`;
     yield* sql`
         INSERT INTO wiki_base_revisions (project_id, base_revision) VALUES (${projectId}, ${revision})
         ON CONFLICT(project_id) DO UPDATE SET base_revision = excluded.base_revision`;
