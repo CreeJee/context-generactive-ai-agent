@@ -7538,9 +7538,9 @@ T3 Code 설정 패널·프로젝트 설정·Goal 보드 런타임 화면에는 �
 
 - 계기: 엔진 프로젝트의 Base 위키를 열어 보니 "RRSI 실험 실행 3b52604e를 모니터링한 기록", "memory-agent 전체 테스트 56건 실패 원인" 같은 일회성 작업 기록이 Knowledge 층에 있었다. domain 페이지는 기능 플래그와 이미 지운 기능(Goal별 native artifact, 규칙 19개)이 차지했고, 제품의 중심 개념에는 페이지가 없었다. 위키화 잡이 대화가 많았던 묶음을 그대로 증류했고, 에이전트가 쓴 글도 근거로 인용했고, 결과를 스스로 승인해 Base에 올렸기 때문이다.
 - 결정(사용자): 위키는 제품을 설명하고, 그 제품에 한 작업을 기록하지 않는다. 기억은 페이지의 근거이고 페이지를 만드는 주체가 아니다.
-  - 잡은 제안만 한다. 결과는 `wiki-distill:<uuid>` Overlay에 draft로 남고, 사람이 승인해야 Base에 들어간다(`approve_wiki_proposal`, `discard_wiki_proposal`). 새 실행은 아무도 결정하지 않은 앞선 제안을 버리고 대신한다. 대기 중인 제안은 저장소에서 읽어 `pendingWikiProposals`로 보여 주므로 앱을 다시 시작해도 남는다.
-  - domain 페이지, 규칙, 용어, ADR은 `user` 노드를 인용해야 한다. 노트와 계획은 에이전트의 글이라 규칙의 근거가 되지 못하고, 그런 항목은 `skippedWithoutUserEvidence`로 센다. assistant 발화는 입력에서 뺀다.
-  - Knowledge 글은 모델이 `isReusable: true`로 표시한 것만 받는다. 릴리스, 검사 실행, 디버깅, 진행 보고 같은 사건은 `skippedOneTimeEvents`로 세고 올리지 않는다. 사건인지는 모델이 판정하므로 이 걸러내기는 사람의 승인을 대신하지 못한다.
+  - 잡은 제안만 한다. 결과는 `wiki-distill:<uuid>` Overlay에 draft로 남고, 사람이 승인해야 Base에 들어간다(`approve_distilled_overlay`, `discard_distilled_overlay`). 새 실행은 아무도 결정하지 않은 앞선 제안을 버리고 대신한다. 대기 중인 제안은 저장소에서 읽어 `pendingDistilledOverlays`로 보여 주므로 앱을 다시 시작해도 남는다.
+  - domain 페이지, 규칙, 용어, ADR은 `user` 노드를 인용해야 한다. 노트와 계획은 에이전트의 글이라 규칙의 근거가 되지 못하고, 그런 항목은 `skippedWithoutUserStatement`로 센다. assistant 발화는 입력에서 뺀다.
+  - Knowledge 글은 모델이 `isReusable: true`로 표시한 것만 받는다. 릴리스, 검사 실행, 디버깅, 진행 보고 같은 사건은 `skippedNonReusableKnowledge`로 세고 올리지 않는다. 사건인지는 모델이 판정하므로 이 걸러내기는 사람의 승인을 대신하지 못한다.
   - 승인과 폐기는 앱의 HTTP 명령에만 둔다. 엔진 MCP의 `manage_knowledge_jobs`는 제안을 읽기만 한다. 에이전트가 자기 제안을 승인하면 사람의 승인이 뜻을 잃는다.
 - 대체하는 결정: "위키 `Knowledge` 층 분리와 프로젝트 단위 위키·널리지 베이스 조회 API (2026-12-19)"와 함께 들어온 위키화 잡의 자동 승격.
 - 남은 것: 이미 Base에 올라간 항목은 이 변경으로 지워지지 않는다. 결정으로 없앤 기능의 페이지를 낡음으로 표시하는 일, 제품의 개념 뼈대를 코드의 공개 면에서 제안하는 일은 하지 않았다. `WikiCompileState.completed.promotedRevision`은 이제 항상 null이고, 읽는 클라이언트 때문에 남겼다.

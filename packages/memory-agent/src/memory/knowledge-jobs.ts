@@ -194,9 +194,9 @@ class KnowledgeJobError extends Schema.TaggedError<
   ]),
 }) {}
 
-const wikiProposalIdPrefix = "wiki-distill:";
+const distilledOverlayIdPrefix = "wiki-distill:";
 
-const isUserAuthored = (node: { readonly kind: string }) => node.kind === "user";
+const isUserStatement = (node: { readonly kind: string }) => node.kind === "user";
 
 const notSupersededSql = `NOT EXISTS (
   SELECT 1 FROM interpretations i
@@ -349,16 +349,16 @@ const make = Effect.gen(function* () {
       }),
     );
 
-  const listPendingWikiProposals = (projectId: string) =>
+  const listPendingDistilledOverlays = (projectId: string) =>
     Effect.map(wiki.listOverlays(projectId), (overlays) =>
       overlays
         .filter(
           ({ goalInstanceId, status }) =>
-            goalInstanceId.startsWith(wikiProposalIdPrefix) &&
+            goalInstanceId.startsWith(distilledOverlayIdPrefix) &&
             (status === "draft" || status === "approved"),
         )
         .map(({ goalInstanceId, openedAt, entryCount }) => ({
-          proposalId: goalInstanceId,
+          overlayId: goalInstanceId,
           openedAt,
           entryCount,
         })),
@@ -369,18 +369,18 @@ const make = Effect.gen(function* () {
       [
         coverage(projectId),
         getState(projectId),
-        listPendingWikiProposals(projectId).pipe(
+        listPendingDistilledOverlays(projectId).pipe(
           Effect.mapError(() => KnowledgeJobError.make({ reason: "storage" })),
         ),
       ],
       { concurrency: 1 },
     ).pipe(
-      Effect.map(([cov, current, pendingWikiProposals]): ProjectKnowledgeJobsView => ({
+      Effect.map(([cov, current, pendingDistilledOverlays]): ProjectKnowledgeJobsView => ({
         projectId,
         coverage: cov,
         tracking: current.tracking,
         wikiCompilation: current.wikiCompilation,
-        pendingWikiProposals,
+        pendingDistilledOverlays,
       })),
     );
 
@@ -562,17 +562,17 @@ const make = Effect.gen(function* () {
       );
     });
 
-  const discardPendingWikiProposals = (projectId: string) =>
-    Effect.flatMap(listPendingWikiProposals(projectId), (pending) =>
-      Effect.forEach(pending, ({ proposalId }) => wiki.discardOverlay(proposalId), {
+  const discardPendingDistilledOverlays = (projectId: string) =>
+    Effect.flatMap(listPendingDistilledOverlays(projectId), (pending) =>
+      Effect.forEach(pending, ({ overlayId }) => wiki.discardOverlay(overlayId), {
         concurrency: 1,
         discard: true,
       }),
     );
 
-  const approveOverlayUnlessGlossaryOnly = (projectId: string, proposalId: string) =>
+  const approveOverlayUnlessGlossaryOnly = (projectId: string, overlayId: string) =>
     wiki
-      .approveOverlay(projectId, proposalId)
+      .approveOverlay(projectId, overlayId)
       .pipe(Effect.catchTag("OverlayEmpty", () => Effect.void));
 
   const gatherClusters = (projectId: string) =>
@@ -673,12 +673,12 @@ const make = Effect.gen(function* () {
   const runWikiCompile = (projectId: string, startedAt: string) =>
     Effect.gen(function* () {
       type WikiCompileSummary = {
-        readonly proposalId: string | null;
+        readonly overlayId: string | null;
         readonly clustersProcessed: number;
         readonly added: WikiCompileAdded;
         readonly skippedImpure: number;
-        readonly skippedWithoutUserEvidence: number;
-        readonly skippedOneTimeEvents: number;
+        readonly skippedWithoutUserStatement: number;
+        readonly skippedNonReusableKnowledge: number;
       };
       const work: Effect.Effect<WikiCompileSummary, KnowledgeJobError> = Effect.gen(function* () {
         const { selection, runtime } = yield* resolveSelection(["planner", "improvement"]);
@@ -688,12 +688,12 @@ const make = Effect.gen(function* () {
         const clusters = yield* gatherClusters(projectId);
         if (clusters.length === 0) {
           return {
-            proposalId: null,
+            overlayId: null,
             clustersProcessed: 0,
             added: emptyAdded,
             skippedImpure: 0,
-            skippedWithoutUserEvidence: 0,
-            skippedOneTimeEvents: 0,
+            skippedWithoutUserStatement: 0,
+            skippedNonReusableKnowledge: 0,
           };
         }
 
@@ -728,8 +728,8 @@ const make = Effect.gen(function* () {
         const adrsToWrite: Array<Adr> = [];
         const glossaryToWrite: Array<GlossaryEntry> = [];
         let skippedImpure = 0;
-        let skippedWithoutUserEvidence = 0;
-        let skippedOneTimeEvents = 0;
+        let skippedWithoutUserStatement = 0;
+        let skippedNonReusableKnowledge = 0;
         let streak = 0;
 
         yield* updateWikiState(projectId, (current) =>
@@ -748,7 +748,7 @@ const make = Effect.gen(function* () {
           Arr.map(clusters, (cluster, index) => ({ cluster, index })),
           ({ cluster, index }) =>
             Effect.gen(function* () {
-              const offered = HashMap.fromIterable(
+              const evidenceNodesById = HashMap.fromIterable(
                 Iterable.map(cluster.nodes, (node) => [node.id, node] as const),
               );
               const existingWiki: ExistingWikiSummary = {
@@ -786,16 +786,16 @@ const make = Effect.gen(function* () {
                   if (Option.isNone(parsed)) continue;
                   const page = parsed.value;
                   const slug = normalizeSlug(page.slug);
-                  const citedNode = HashMap.get(offered, page.nodeId);
+                  const evidenceNode = HashMap.get(evidenceNodesById, page.nodeId);
                   if (
                     slug.length === 0 ||
-                    Option.isNone(citedNode) ||
+                    Option.isNone(evidenceNode) ||
                     MutableHashSet.has(existingPageSlugs, slug)
                   ) {
                     continue;
                   }
-                  if (!isUserAuthored(citedNode.value)) {
-                    skippedWithoutUserEvidence += 1;
+                  if (!isUserStatement(evidenceNode.value)) {
+                    skippedWithoutUserStatement += 1;
                     continue;
                   }
                   const title = page.title.trim().slice(0, 160);
@@ -820,17 +820,17 @@ const make = Effect.gen(function* () {
                   const slug = normalizeSlug(rule.slug);
                   const ruleId = normalizeKey(rule.ruleId);
                   const key = `${slug}/${ruleId}`;
-                  const citedNode = HashMap.get(offered, rule.nodeId);
+                  const evidenceNode = HashMap.get(evidenceNodesById, rule.nodeId);
                   if (
                     slug.length === 0 ||
                     ruleId.length === 0 ||
-                    Option.isNone(citedNode) ||
+                    Option.isNone(evidenceNode) ||
                     MutableHashSet.has(existingRuleKeys, key)
                   ) {
                     continue;
                   }
-                  if (!isUserAuthored(citedNode.value)) {
-                    skippedWithoutUserEvidence += 1;
+                  if (!isUserStatement(evidenceNode.value)) {
+                    skippedWithoutUserStatement += 1;
                     continue;
                   }
                   const body = rule.body.trim().slice(0, 1_500);
@@ -846,7 +846,7 @@ const make = Effect.gen(function* () {
                     body,
                     provenance: {
                       source: "memory",
-                      quote: verifiedQuote(rule.quote, citedNode.value.text),
+                      quote: verifiedQuote(rule.quote, evidenceNode.value.text),
                       nodeId: rule.nodeId,
                     },
                   });
@@ -857,16 +857,16 @@ const make = Effect.gen(function* () {
                   if (Option.isNone(parsed)) continue;
                   const article = parsed.value;
                   const slug = normalizeSlug(article.slug);
-                  const citedNode = HashMap.get(offered, article.nodeId);
+                  const evidenceNode = HashMap.get(evidenceNodesById, article.nodeId);
                   if (
                     slug.length === 0 ||
-                    Option.isNone(citedNode) ||
+                    Option.isNone(evidenceNode) ||
                     MutableHashSet.has(existingKnowledgeSlugs, slug)
                   ) {
                     continue;
                   }
                   if (article.isReusable !== true) {
-                    skippedOneTimeEvents += 1;
+                    skippedNonReusableKnowledge += 1;
                     continue;
                   }
                   const title = article.title.trim().slice(0, 160);
@@ -897,7 +897,7 @@ const make = Effect.gen(function* () {
                     ),
                     provenance: {
                       source: "memory",
-                      quote: verifiedQuote(article.quote, citedNode.value.text),
+                      quote: verifiedQuote(article.quote, evidenceNode.value.text),
                       nodeId: article.nodeId,
                     },
                   });
@@ -909,11 +909,12 @@ const make = Effect.gen(function* () {
                   const adr = parsed.value;
                   const adrId = normalizeKey(adr.adrId);
                   if (adrId.length === 0 || MutableHashSet.has(existingAdrIds, adrId)) continue;
-                  const citedNode = Option.flatMap(Option.fromUndefinedOr(adr.nodeId), (nodeId) =>
-                    HashMap.get(offered, nodeId),
+                  const evidenceNode = Option.flatMap(
+                    Option.fromUndefinedOr(adr.nodeId),
+                    (nodeId) => HashMap.get(evidenceNodesById, nodeId),
                   );
-                  if (!Option.exists(citedNode, isUserAuthored)) {
-                    skippedWithoutUserEvidence += 1;
+                  if (!Option.exists(evidenceNode, isUserStatement)) {
+                    skippedWithoutUserStatement += 1;
                     continue;
                   }
                   const title = adr.title.trim().slice(0, 160);
@@ -944,17 +945,17 @@ const make = Effect.gen(function* () {
                   const domainTerm = term.domainTerm.trim().slice(0, 100);
                   const codeTerm = term.codeTerm.trim().slice(0, 100);
                   const meaning = term.meaning.trim().slice(0, 600);
-                  const citedNode = HashMap.get(offered, term.nodeId);
+                  const evidenceNode = HashMap.get(evidenceNodesById, term.nodeId);
                   if (
                     domainTerm.length === 0 ||
                     codeTerm.length === 0 ||
                     meaning.length === 0 ||
-                    Option.isNone(citedNode)
+                    Option.isNone(evidenceNode)
                   ) {
                     continue;
                   }
-                  if (!isUserAuthored(citedNode.value)) {
-                    skippedWithoutUserEvidence += 1;
+                  if (!isUserStatement(evidenceNode.value)) {
+                    skippedWithoutUserStatement += 1;
                     continue;
                   }
                   const domainKey = domainTerm.toLowerCase();
@@ -976,7 +977,7 @@ const make = Effect.gen(function* () {
                     ),
                     provenance: {
                       source: "memory",
-                      quote: verifiedQuote(term.quote, citedNode.value.text),
+                      quote: verifiedQuote(term.quote, evidenceNode.value.text),
                       nodeId: term.nodeId,
                     },
                   });
@@ -1012,12 +1013,12 @@ const make = Effect.gen(function* () {
           glossaryToWrite.length;
         if (totalEntries === 0) {
           return {
-            proposalId: null,
+            overlayId: null,
             clustersProcessed: clusters.length,
             added: emptyAdded,
             skippedImpure,
-            skippedWithoutUserEvidence,
-            skippedOneTimeEvents,
+            skippedWithoutUserStatement,
+            skippedNonReusableKnowledge,
           };
         }
 
@@ -1033,10 +1034,10 @@ const make = Effect.gen(function* () {
             : current,
         );
 
-        const overlayId = `${wikiProposalIdPrefix}${yield* crypto.uuidV4()}`;
+        const overlayId = `${distilledOverlayIdPrefix}${yield* crypto.uuidV4()}`;
         const writtenGlossary = yield* Ref.make(0);
         yield* Effect.gen(function* () {
-          yield* discardPendingWikiProposals(projectId);
+          yield* discardPendingDistilledOverlays(projectId);
           yield* wiki.openOverlay(projectId, overlayId);
           for (const page of pagesToWrite) {
             yield* wiki.putDomainPage(projectId, overlayId, page);
@@ -1069,12 +1070,12 @@ const make = Effect.gen(function* () {
           glossaryTerms: yield* Ref.get(writtenGlossary),
         };
         return {
-          proposalId: overlayId,
+          overlayId,
           clustersProcessed: clusters.length,
           added,
           skippedImpure,
-          skippedWithoutUserEvidence,
-          skippedOneTimeEvents,
+          skippedWithoutUserStatement,
+          skippedNonReusableKnowledge,
         };
       });
 
@@ -1089,12 +1090,12 @@ const make = Effect.gen(function* () {
                     startedAt,
                     completedAt: at,
                     promotedRevision: null,
-                    proposalId: summary.proposalId,
+                    overlayId: summary.overlayId,
                     clustersProcessed: summary.clustersProcessed,
                     added: summary.added,
                     skippedImpure: summary.skippedImpure,
-                    skippedWithoutUserEvidence: summary.skippedWithoutUserEvidence,
-                    skippedOneTimeEvents: summary.skippedOneTimeEvents,
+                    skippedWithoutUserStatement: summary.skippedWithoutUserStatement,
+                    skippedNonReusableKnowledge: summary.skippedNonReusableKnowledge,
                   }),
                 onFailure: (cause) =>
                   Cause.hasInterruptsOnly(cause)
@@ -1194,33 +1195,31 @@ const make = Effect.gen(function* () {
     return yield* status(projectId);
   });
 
-  const isPendingWikiProposal = (projectId: string, proposalId: string) =>
-    Effect.map(listPendingWikiProposals(projectId), (pending) =>
-      pending.some((proposal) => proposal.proposalId === proposalId),
+  const isPendingDistilledOverlay = (projectId: string, overlayId: string) =>
+    Effect.map(listPendingDistilledOverlays(projectId), (pending) =>
+      pending.some((overlay) => overlay.overlayId === overlayId),
     );
 
-  const approveWikiProposal = Effect.fn("ProjectKnowledgeJobs.approveWikiProposal")(function* (
-    projectId: string,
-    proposalId: string,
-  ) {
-    yield* Effect.gen(function* () {
-      if (!(yield* isPendingWikiProposal(projectId, proposalId))) return;
-      yield* approveOverlayUnlessGlossaryOnly(projectId, proposalId);
-      yield* wiki.promoteOverlay(proposalId);
-    }).pipe(Effect.mapError(() => KnowledgeJobError.make({ reason: "storage" })));
-    return yield* status(projectId);
-  });
+  const approveDistilledOverlay = Effect.fn("ProjectKnowledgeJobs.approveDistilledOverlay")(
+    function* (projectId: string, overlayId: string) {
+      yield* Effect.gen(function* () {
+        if (!(yield* isPendingDistilledOverlay(projectId, overlayId))) return;
+        yield* approveOverlayUnlessGlossaryOnly(projectId, overlayId);
+        yield* wiki.promoteOverlay(overlayId);
+      }).pipe(Effect.mapError(() => KnowledgeJobError.make({ reason: "storage" })));
+      return yield* status(projectId);
+    },
+  );
 
-  const discardWikiProposal = Effect.fn("ProjectKnowledgeJobs.discardWikiProposal")(function* (
-    projectId: string,
-    proposalId: string,
-  ) {
-    yield* Effect.gen(function* () {
-      if (!(yield* isPendingWikiProposal(projectId, proposalId))) return;
-      yield* wiki.discardOverlay(proposalId);
-    }).pipe(Effect.mapError(() => KnowledgeJobError.make({ reason: "storage" })));
-    return yield* status(projectId);
-  });
+  const discardDistilledOverlay = Effect.fn("ProjectKnowledgeJobs.discardDistilledOverlay")(
+    function* (projectId: string, overlayId: string) {
+      yield* Effect.gen(function* () {
+        if (!(yield* isPendingDistilledOverlay(projectId, overlayId))) return;
+        yield* wiki.discardOverlay(overlayId);
+      }).pipe(Effect.mapError(() => KnowledgeJobError.make({ reason: "storage" })));
+      return yield* status(projectId);
+    },
+  );
 
   return {
     status,
@@ -1228,8 +1227,8 @@ const make = Effect.gen(function* () {
     stopTracking,
     startWiki,
     stopWiki,
-    approveWikiProposal,
-    discardWikiProposal,
+    approveDistilledOverlay,
+    discardDistilledOverlay,
   };
 });
 

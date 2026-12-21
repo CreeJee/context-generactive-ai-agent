@@ -284,12 +284,12 @@ export const WikiCompileState = JsonTaggedUnion({
     completedAt: Schema.String,
     /** Always null: released clients still require the field. */
     promotedRevision: Schema.NullOr(Schema.Int),
-    proposalId: Schema.optional(Schema.NullOr(Schema.String)),
+    overlayId: Schema.optional(Schema.NullOr(Schema.String)),
     clustersProcessed: Schema.Int,
     added: WikiCompileAdded,
     skippedImpure: Schema.Int,
-    skippedWithoutUserEvidence: Schema.optional(Schema.Int),
-    skippedOneTimeEvents: Schema.optional(Schema.Int),
+    skippedWithoutUserStatement: Schema.optional(Schema.Int),
+    skippedNonReusableKnowledge: Schema.optional(Schema.Int),
   },
   failed: {
     reason: KnowledgeJobFailure,
@@ -301,19 +301,19 @@ export const WikiCompileState = JsonTaggedUnion({
 });
 export type WikiCompileState = typeof WikiCompileState.Type;
 
-export const PendingWikiProposal = Schema.Struct({
-  proposalId: Schema.String,
+export const PendingDistilledOverlay = Schema.Struct({
+  overlayId: Schema.String,
   openedAt: Schema.String,
   entryCount: Schema.Int,
 });
-export type PendingWikiProposal = typeof PendingWikiProposal.Type;
+export type PendingDistilledOverlay = typeof PendingDistilledOverlay.Type;
 
 export const ProjectKnowledgeJobsView = Schema.Struct({
   projectId: Schema.String,
   coverage: ProjectKnowledgeCoverage,
   tracking: KnowledgeTrackingState,
   wikiCompilation: WikiCompileState,
-  pendingWikiProposals: Schema.optional(Schema.Array(PendingWikiProposal)),
+  pendingDistilledOverlays: Schema.optional(Schema.Array(PendingDistilledOverlay)),
 });
 export type ProjectKnowledgeJobsView = typeof ProjectKnowledgeJobsView.Type;
 
@@ -322,8 +322,8 @@ export const ProjectKnowledgeJobCommand = JsonTaggedUnion({
   stop_tracking: {},
   start_wiki: {},
   stop_wiki: {},
-  approve_wiki_proposal: { proposalId: Schema.String },
-  discard_wiki_proposal: { proposalId: Schema.String },
+  approve_distilled_overlay: { overlayId: Schema.String },
+  discard_distilled_overlay: { overlayId: Schema.String },
 });
 export type ProjectKnowledgeJobCommand = typeof ProjectKnowledgeJobCommand.Type;
 

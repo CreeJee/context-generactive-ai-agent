@@ -55,8 +55,7 @@ const distillResponder = (invocation: Parameters<typeof defaultTestResponder>[0]
   const payload = Option.getOrUndefined(decodeClusterPayload(rawJson));
   const firstNode = payload?.nodes?.find((node) => node.kind === "user");
   const nodeId = firstNode?.nodeId ?? "missing-node";
-  const agentNodeId =
-    payload?.nodes?.find((node) => node.kind === "note")?.nodeId ?? "missing-node";
+  const noteNodeId = payload?.nodes?.find((node) => node.kind === "note")?.nodeId ?? "missing-node";
   return {
     text: JSON.stringify({
       domainPages: [
@@ -75,10 +74,10 @@ const distillResponder = (invocation: Parameters<typeof defaultTestResponder>[0]
           quote: "invalid",
         },
         {
-          slug: "agent-made-page",
+          slug: "note-backed-page",
           title: "에이전트가 지은 개념",
           summary: "사용자 발언 없이 노트만 근거로 든 페이지",
-          nodeId: agentNodeId,
+          nodeId: noteNodeId,
           quote: "정산",
         },
       ],
@@ -99,9 +98,9 @@ const distillResponder = (invocation: Parameters<typeof defaultTestResponder>[0]
         },
         {
           slug: "refund-policy",
-          ruleId: "agent-made-rule",
+          ruleId: "note-backed-rule",
           body: "정산은 영업일 기준 3일 안에 끝나야 한다.",
-          nodeId: agentNodeId,
+          nodeId: noteNodeId,
           quote: "영업일",
         },
       ],
@@ -113,7 +112,7 @@ const distillResponder = (invocation: Parameters<typeof defaultTestResponder>[0]
           body: "국내 카드사 정산은 보통 영업일 기준 2~3일이 걸린다.",
           isReusable: true,
           relatedDomainSlugs: ["refund-policy"],
-          nodeId: agentNodeId,
+          nodeId: noteNodeId,
           quote: "영업일 기준",
         },
         {
@@ -133,7 +132,7 @@ const distillResponder = (invocation: Parameters<typeof defaultTestResponder>[0]
           body: "릴리스 빌드가 한 번 실패한 뒤 다시 돌려 통과했다.",
           isReusable: false,
           relatedDomainSlugs: [],
-          nodeId: agentNodeId,
+          nodeId: noteNodeId,
           quote: "정산",
         },
       ],
@@ -230,7 +229,7 @@ testAgent({ testProvider: { responder: distillResponder } })("project knowledge 
   );
 
   it.effect(
-    "proposes wiki entries backed by user statements, leaves events and agent-only claims out, and changes Base only on approval",
+    "distills entries backed by user statements into a draft Overlay, leaves out note-backed rules and non-reusable knowledge, and changes Base only on approval",
     () =>
       Effect.gen(function* () {
         seenDistillPrompts.length = 0;
@@ -278,10 +277,10 @@ testAgent({ testProvider: { responder: distillResponder } })("project knowledge 
         expect(WikiCompileState.guards.completed(finished.wikiCompilation)).toBe(true);
         if (WikiCompileState.guards.completed(finished.wikiCompilation)) {
           expect(finished.wikiCompilation.promotedRevision).toBeNull();
-          expect(finished.wikiCompilation.proposalId).toMatch(/^wiki-distill:/u);
+          expect(finished.wikiCompilation.overlayId).toMatch(/^wiki-distill:/u);
           expect(finished.wikiCompilation.skippedImpure).toBe(2);
-          expect(finished.wikiCompilation.skippedWithoutUserEvidence).toBe(2);
-          expect(finished.wikiCompilation.skippedOneTimeEvents).toBe(1);
+          expect(finished.wikiCompilation.skippedWithoutUserStatement).toBe(2);
+          expect(finished.wikiCompilation.skippedNonReusableKnowledge).toBe(1);
           expect(finished.wikiCompilation.added).toEqual({
             domainPages: 1,
             domainRules: 1,
@@ -300,15 +299,15 @@ testAgent({ testProvider: { responder: distillResponder } })("project knowledge 
         expect(baseBeforeApproval.baseRevision).toBe(0);
         expect(baseBeforeApproval.domainPages).toHaveLength(0);
         expect(baseBeforeApproval.knowledge).toHaveLength(0);
-        const proposals = finished.pendingWikiProposals ?? [];
-        expect(proposals).toHaveLength(1);
-        const proposalId = proposals[0]?.proposalId ?? "";
+        const pendingOverlays = finished.pendingDistilledOverlays ?? [];
+        expect(pendingOverlays).toHaveLength(1);
+        const overlayId = pendingOverlays[0]?.overlayId ?? "";
 
-        yield* jobs.approveWikiProposal(project.id, "wiki-distill:proposal-that-does-not-exist");
+        yield* jobs.approveDistilledOverlay(project.id, "wiki-distill:overlay-that-does-not-exist");
         expect((yield* wiki.readView(project.id, null)).baseRevision).toBe(0);
 
-        const approved = yield* jobs.approveWikiProposal(project.id, proposalId);
-        expect(approved.pendingWikiProposals).toHaveLength(0);
+        const approved = yield* jobs.approveDistilledOverlay(project.id, overlayId);
+        expect(approved.pendingDistilledOverlays).toHaveLength(0);
         const baseView = yield* wiki.readView(project.id, null);
         expect(baseView.baseRevision).toBe(1);
         expect(baseView.domainPages.map(({ value }) => value.slug)).toEqual(["refund-policy"]);
@@ -319,7 +318,7 @@ testAgent({ testProvider: { responder: distillResponder } })("project knowledge 
   );
 
   it.effect(
-    "a discarded proposal leaves Base as it was, and a new run replaces a pending one",
+    "a discarded distilled Overlay leaves Base as it was, and a new run replaces a pending one",
     () =>
       Effect.gen(function* () {
         yield* selectTestModel();
@@ -365,14 +364,17 @@ testAgent({ testProvider: { responder: distillResponder } })("project knowledge 
             (view) => !WikiCompileState.guards.running(view.wikiCompilation),
           );
         });
-        const first = (yield* runOnce).pendingWikiProposals ?? [];
+        const first = (yield* runOnce).pendingDistilledOverlays ?? [];
         expect(first).toHaveLength(1);
-        const second = (yield* runOnce).pendingWikiProposals ?? [];
+        const second = (yield* runOnce).pendingDistilledOverlays ?? [];
         expect(second).toHaveLength(1);
-        expect(second[0]?.proposalId).not.toBe(first[0]?.proposalId);
+        expect(second[0]?.overlayId).not.toBe(first[0]?.overlayId);
 
-        const discarded = yield* jobs.discardWikiProposal(project.id, second[0]?.proposalId ?? "");
-        expect(discarded.pendingWikiProposals).toHaveLength(0);
+        const discarded = yield* jobs.discardDistilledOverlay(
+          project.id,
+          second[0]?.overlayId ?? "",
+        );
+        expect(discarded.pendingDistilledOverlays).toHaveLength(0);
         const baseView = yield* (yield* Wiki).readView(project.id, null);
         expect(baseView.baseRevision).toBe(0);
         expect(baseView.domainPages).toHaveLength(0);
