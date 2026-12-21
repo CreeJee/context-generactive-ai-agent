@@ -111,7 +111,7 @@ const distillResponder = (invocation: Parameters<typeof defaultTestResponder>[0]
           title: "정산 주기 배경",
           summary: "카드사 정산 일정 안내",
           body: "국내 카드사 정산은 보통 영업일 기준 2~3일이 걸린다.",
-          nature: "enduring",
+          isReusable: true,
           relatedDomainSlugs: ["refund-policy"],
           nodeId: agentNodeId,
           quote: "영업일 기준",
@@ -121,7 +121,7 @@ const distillResponder = (invocation: Parameters<typeof defaultTestResponder>[0]
           title: "금지 규칙 혼입",
           summary: "잘못 분류된 규범",
           body: "환불 승인은 반드시 관리자만 처리해야 한다.",
-          nature: "enduring",
+          isReusable: true,
           relatedDomainSlugs: ["refund-policy"],
           nodeId,
           quote: "반드시",
@@ -131,7 +131,7 @@ const distillResponder = (invocation: Parameters<typeof defaultTestResponder>[0]
           title: "0.8.0 릴리스 실행 기록",
           summary: "릴리스 빌드가 한 번 실패한 뒤 다시 돌려 통과했다.",
           body: "릴리스 빌드가 한 번 실패한 뒤 다시 돌려 통과했다.",
-          nature: "event",
+          isReusable: false,
           relatedDomainSlugs: [],
           nodeId: agentNodeId,
           quote: "정산",
@@ -280,8 +280,8 @@ testAgent({ testProvider: { responder: distillResponder } })("project knowledge 
           expect(finished.wikiCompilation.promotedRevision).toBeNull();
           expect(finished.wikiCompilation.proposalId).toMatch(/^wiki-distill:/u);
           expect(finished.wikiCompilation.skippedImpure).toBe(2);
-          expect(finished.wikiCompilation.skippedUnbacked).toBe(2);
-          expect(finished.wikiCompilation.skippedEvents).toBe(1);
+          expect(finished.wikiCompilation.skippedWithoutUserEvidence).toBe(2);
+          expect(finished.wikiCompilation.skippedOneTimeEvents).toBe(1);
           expect(finished.wikiCompilation.added).toEqual({
             domainPages: 1,
             domainRules: 1,
@@ -295,22 +295,20 @@ testAgent({ testProvider: { responder: distillResponder } })("project knowledge 
         expect(seenDistillPrompts.every((p) => !p.includes("superseded-sentinel"))).toBe(true);
         expect(seenDistillPrompts.every((p) => p.includes('"existingWiki"'))).toBe(true);
 
-        // The run only proposes: Base is untouched until a person approves.
         const wiki = yield* Wiki;
-        const untouched = yield* wiki.readView(project.id, null);
-        expect(untouched.baseRevision).toBe(0);
-        expect(untouched.domainPages).toHaveLength(0);
-        expect(untouched.knowledge).toHaveLength(0);
-        const proposals = finished.wikiProposals ?? [];
+        const baseBeforeApproval = yield* wiki.readView(project.id, null);
+        expect(baseBeforeApproval.baseRevision).toBe(0);
+        expect(baseBeforeApproval.domainPages).toHaveLength(0);
+        expect(baseBeforeApproval.knowledge).toHaveLength(0);
+        const proposals = finished.pendingWikiProposals ?? [];
         expect(proposals).toHaveLength(1);
         const proposalId = proposals[0]?.proposalId ?? "";
 
-        // An id that names no pending proposal changes nothing.
-        yield* jobs.approveWikiProposal(project.id, "wiki-distill:no-such-proposal");
+        yield* jobs.approveWikiProposal(project.id, "wiki-distill:proposal-that-does-not-exist");
         expect((yield* wiki.readView(project.id, null)).baseRevision).toBe(0);
 
         const approved = yield* jobs.approveWikiProposal(project.id, proposalId);
-        expect(approved.wikiProposals).toHaveLength(0);
+        expect(approved.pendingWikiProposals).toHaveLength(0);
         const baseView = yield* wiki.readView(project.id, null);
         expect(baseView.baseRevision).toBe(1);
         expect(baseView.domainPages.map(({ value }) => value.slug)).toEqual(["refund-policy"]);
@@ -367,14 +365,14 @@ testAgent({ testProvider: { responder: distillResponder } })("project knowledge 
             (view) => !WikiCompileState.guards.running(view.wikiCompilation),
           );
         });
-        const first = (yield* runOnce).wikiProposals ?? [];
+        const first = (yield* runOnce).pendingWikiProposals ?? [];
         expect(first).toHaveLength(1);
-        const second = (yield* runOnce).wikiProposals ?? [];
+        const second = (yield* runOnce).pendingWikiProposals ?? [];
         expect(second).toHaveLength(1);
         expect(second[0]?.proposalId).not.toBe(first[0]?.proposalId);
 
         const discarded = yield* jobs.discardWikiProposal(project.id, second[0]?.proposalId ?? "");
-        expect(discarded.wikiProposals).toHaveLength(0);
+        expect(discarded.pendingWikiProposals).toHaveLength(0);
         const baseView = yield* (yield* Wiki).readView(project.id, null);
         expect(baseView.baseRevision).toBe(0);
         expect(baseView.domainPages).toHaveLength(0);

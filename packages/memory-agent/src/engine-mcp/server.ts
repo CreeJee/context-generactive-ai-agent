@@ -2898,7 +2898,7 @@ Answer only what the user decided. Answers the decision, the card before and aft
       "manage_knowledge_jobs",
       {
         description:
-          "Read or control a project's knowledge base batch jobs without touching SQLite. `action`: `status` (default), `start_tracking` (backfill and run provenance/topic tracking; optional `retryFailed`), `stop_tracking`, `start_wiki` (propose wiki entries from non-superseded memory; the proposal waits in `wikiProposals` for a person to approve or discard it in the app, and Base does not change until then), or `stop_wiki`. Pass `folder` or `projectId`.",
+          "Read or control a project's knowledge base batch jobs without touching SQLite. `action`: `status` (default), `start_tracking` (backfill and run provenance/topic tracking; optional `retryFailed`), `stop_tracking`, `start_wiki` (propose wiki entries from non-superseded memory; the proposal waits in `pendingWikiProposals` for a person to approve or discard it in the app, and Base does not change until then), or `stop_wiki`. Pass `folder` or `projectId`.",
         inputSchema: manageKnowledgeJobsSchema,
         annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
       },

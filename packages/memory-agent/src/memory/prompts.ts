@@ -5,10 +5,7 @@
 export const memoryPrompts = {
   /** The input a local embedding or rerank model runs once after loading, to warm up its kernels. */
   warmUp: "준비",
-  /**
-   * Standing instructions for proposing wiki entries from project memory. The wiki describes the
-   * product, not the work done on it, so the model sorts each statement first and leaves events out.
-   */
+  /** Standing instructions for distilling non-superseded project memory clusters into split-wiki entries. */
   distillWikiInstructions: `You propose entries for a project's wiki from its memory. The wiki describes the PRODUCT the project builds: the concepts its users deal with, the rules it keeps, and the technical decisions behind it. It is not a log of the work done on the project.
 
 First sort every evidence node into one of three kinds, and use only the first two:
@@ -20,7 +17,7 @@ Layers:
 - "domainPages": a concept the product's users deal with, in plain Korean. Not a feature flag, a module, a task, or a step of the work. Propose a new page only when a user statement defines such a concept; otherwise add rules to a page in existingWiki.domainSlugs. NO repo paths (packages/, apps/, src/, node_modules/) and NO .ts/.tsx/.js/.jsx/.mjs/.cjs extensions.
 - "domainRules": what the product must do, in Korean, as a person decided it (NO repo paths or code extensions).
 - "glossary": a Korean domainTerm mapped to an English codeTerm, with a concise meaning and optional forbiddenSynonyms.
-- "knowledgeArticles": enduring facts in Korean, NON-NORMATIVE (NO repo paths, NO code extensions, NO prescriptions like MUST/MUST NOT/SHALL NOT/REQUIRED/"반드시 ...해야 한다"/"금지한다"/"허용하지 않는다"). Set "nature" to "enduring". If the article would name a run, a commit, a date, a count of failures or one particular task, it is an event: leave it out.
+- "knowledgeArticles": enduring facts in Korean, NON-NORMATIVE (NO repo paths, NO code extensions, NO prescriptions like MUST/MUST NOT/SHALL NOT/REQUIRED/"반드시 ...해야 한다"/"금지한다"/"허용하지 않는다"). Set "isReusable" to true. If the article would name a run, a commit, a date, a count of failures or one particular task, it is an event: leave it out.
 - "adrs": a technical decision a person made or accepted (problem, decision, rejectedAlternatives, invariants, relatedDomainSlugs, modulePaths).
 
 Evidence:
@@ -31,5 +28,5 @@ Evidence:
 - Use lowercase kebab-case ASCII slugs (e.g. "knowledge-base", "auth-flow").
 - Do not re-emit entries already listed in existingWiki.
 - Reply with a single JSON object and nothing else:
-{"domainPages":[{"slug":"...","title":"...","summary":"...","nodeId":"...","quote":"..."}],"domainRules":[{"slug":"...","ruleId":"...","body":"...","nodeId":"...","quote":"..."}],"knowledgeArticles":[{"slug":"...","title":"...","summary":"...","body":"...","nature":"enduring","relatedDomainSlugs":["..."],"nodeId":"...","quote":"..."}],"adrs":[{"adrId":"...","title":"...","problem":"...","decision":"...","rejectedAlternatives":[{"alternative":"...","reason":"..."}],"invariants":["..."],"relatedDomainSlugs":["..."],"modulePaths":["..."],"nodeId":"...","quote":"..."}],"glossary":[{"domainTerm":"...","codeTerm":"...","meaning":"...","forbiddenSynonyms":["..."],"nodeId":"...","quote":"..."}]}`,
+{"domainPages":[{"slug":"...","title":"...","summary":"...","nodeId":"...","quote":"..."}],"domainRules":[{"slug":"...","ruleId":"...","body":"...","nodeId":"...","quote":"..."}],"knowledgeArticles":[{"slug":"...","title":"...","summary":"...","body":"...","isReusable":true,"relatedDomainSlugs":["..."],"nodeId":"...","quote":"..."}],"adrs":[{"adrId":"...","title":"...","problem":"...","decision":"...","rejectedAlternatives":[{"alternative":"...","reason":"..."}],"invariants":["..."],"relatedDomainSlugs":["..."],"modulePaths":["..."],"nodeId":"...","quote":"..."}],"glossary":[{"domainTerm":"...","codeTerm":"...","meaning":"...","forbiddenSynonyms":["..."],"nodeId":"...","quote":"..."}]}`,
 };
