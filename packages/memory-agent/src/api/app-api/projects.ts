@@ -14,7 +14,7 @@ import {
 import { WikiDiff } from "../../questions/briefing.ts";
 import { AgentAssumption, StakeholderQuestion } from "../../questions/contracts.ts";
 import { SkillCatalog } from "../../skills/contracts.ts";
-import { OverlayStatus, WikiConflict, WikiView } from "../../wiki/contracts.ts";
+import { OverlayOrigin, OverlayStatus, WikiConflict, WikiView } from "../../wiki/contracts.ts";
 import { ProjectBoard } from "../../workflow/contracts.ts";
 import { appRefusalFields, refusalWith, SameSite } from "../refusal.ts";
 import { JsonTaggedUnion } from "../../json-tagged-union.ts";
@@ -93,6 +93,7 @@ export const ProjectOverlaySummary = Schema.Struct({
   goalInstanceId: Schema.String,
   sessionId: Schema.NullOr(Schema.String),
   sessionTitle: Schema.NullOr(Schema.String),
+  origin: OverlayOrigin,
   status: OverlayStatus,
   baseRevisionAtOpen: Schema.Int,
   openedAt: Schema.String,

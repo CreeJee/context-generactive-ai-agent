@@ -563,6 +563,7 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
                       goalInstanceId: overlay.goalInstanceId,
                       sessionId: meta?.session_id ?? null,
                       sessionTitle: meta?.session_title ?? null,
+                      origin: overlay.origin,
                       status: overlay.status,
                       baseRevisionAtOpen: overlay.baseRevisionAtOpen,
                       openedAt: overlay.openedAt,

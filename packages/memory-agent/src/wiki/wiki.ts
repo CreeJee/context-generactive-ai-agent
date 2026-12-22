@@ -785,6 +785,7 @@ const make = Effect.gen(function* () {
     Request: Schema.String,
     Result: Schema.Struct({
       goalInstanceId: Schema.String,
+      origin: OverlayOrigin,
       status: OverlayStatus,
       baseRevisionAtOpen: Schema.Int,
       openedAt: Schema.String,
@@ -792,7 +793,7 @@ const make = Effect.gen(function* () {
       entryCount: Schema.Int,
     }),
     execute: (projectId) => sql`
-      SELECT overlay.goal_instance_id AS "goalInstanceId", overlay.status,
+      SELECT overlay.goal_instance_id AS "goalInstanceId", overlay.origin, overlay.status,
         overlay.base_revision_at_open AS "baseRevisionAtOpen", overlay.opened_at AS "openedAt",
         overlay.promoted_revision AS "promotedRevision",
         (SELECT count(*) FROM wiki_overlay_entries overlay_entry
