@@ -5,12 +5,13 @@
  * The counts come from the import cursors the pass keeps, the transcripts are counted by walking
  * the other agents' folders, and the backlog is the same pending-node query the indexer runs.
  */
-import { Effect, FileSystem, Schema } from "effect";
+import { Array as EffectArray, Effect, FileSystem, Schema } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
 import { embedderIdentity } from "../memory/embedding/embedder.ts";
 import { storageEmbeddingMode } from "./read-only-storage.ts";
 import { embeddedKindFilter, meaningfulNodeFilter } from "../memory/quality.ts";
 import { importSources } from "../imports/sources.ts";
+import { readSourceTotals } from "../imports/source-totals.ts";
 import { ImportSourceName } from "../imports/items.ts";
 import { homeDirectory } from "../runtime/host-system.ts";
 
@@ -24,20 +25,7 @@ export const importStatus = Effect.fnUntraced(function* (options: {
   const sql = yield* SqlClient.SqlClient;
   const fs = yield* FileSystem.FileSystem;
   const home = options.importsHome ?? (yield* homeDirectory);
-  const totals = SqlSchema.findOne({
-    Request: Schema.String,
-    Result: Schema.Struct({
-      migrated: Schema.Finite,
-      nodes: Schema.Finite,
-      failed: Schema.Finite,
-    }),
-    execute: (source) => sql`
-      SELECT
-        coalesce(sum(skipped IS NULL AND failure IS NULL), 0) AS migrated,
-        coalesce(sum(CASE WHEN skipped IS NULL AND failure IS NULL THEN imported END), 0) AS nodes,
-        coalesce(sum(failure IS NOT NULL), 0) AS failed
-      FROM import_cursors WHERE source = ${source}`,
-  });
+
   const skippedFolders = SqlSchema.findAll({
     Request: Schema.Void,
     Result: Schema.Struct({
@@ -67,22 +55,20 @@ export const importStatus = Effect.fnUntraced(function* (options: {
       WHERE node_vector.node_seq IS NULL AND ${sql.literal(meaningfulNodeFilter)}
         AND ${sql.literal(embeddedKindFilter)}`,
   });
+  const totals = yield* readSourceTotals(sql)(importSources.map((source) => source.name));
   const sources = yield* Effect.forEach(
-    importSources,
-    (source) =>
-      Effect.gen(function* () {
-        const root = source.root(home);
-        const found = yield* source.transcripts(root);
-        const counted = yield* totals(source.name);
-        return {
-          name: source.name,
-          root,
-          transcripts: found.length,
-          migrated: counted?.migrated ?? 0,
-          nodes: counted?.nodes ?? 0,
-          failed: counted?.failed ?? 0,
-        };
-      }),
+    EffectArray.zip(importSources, totals),
+    ([source, counted]) => {
+      const root = source.root(home);
+      return Effect.map(source.transcripts(root), (found) => ({
+        name: source.name,
+        root,
+        transcripts: found.length,
+        migrated: counted.migrated,
+        nodes: counted.nodes,
+        failed: counted.failed,
+      }));
+    },
     { concurrency: 1 },
   ).pipe(Effect.provideService(FileSystem.FileSystem, fs));
   const mode = yield* storageEmbeddingMode(options.storage);

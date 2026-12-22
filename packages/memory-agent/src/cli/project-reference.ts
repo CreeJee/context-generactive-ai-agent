@@ -1,6 +1,6 @@
 import os from "node:os";
 import { Effect, FileSystem, Option, Schema } from "effect";
-import { Projects, type Project } from "../projects/projects.ts";
+import { Projects } from "../projects/projects.ts";
 import { path } from "../runtime/synchronous-path.ts";
 
 /**
@@ -46,22 +46,6 @@ export const looksLikePath = (value: string) =>
   value.startsWith(`..${path.sep}`) ||
   value.includes(path.sep);
 
-/**
- * The registered project a path belongs to. Projects can nest, so the deepest root that contains
- * the path wins: a folder inside a registered project resolves to that project, not its parent.
- */
-const deepestContaining = (projects: ReadonlyArray<Project>, candidate: string) => {
-  let best: Project | undefined;
-  for (const project of projects) {
-    const contains =
-      candidate === project.root || candidate.startsWith(`${project.root}${path.sep}`);
-    if (contains && (best === undefined || project.root.length > best.root.length)) {
-      best = project;
-    }
-  }
-  return best;
-};
-
 /** How a command names the project it reads from. */
 export interface ProjectSelection {
   readonly projectId: Option.Option<string>;
@@ -78,41 +62,46 @@ export interface ProjectSelection {
 export const resolveProjectId = Effect.fn("cli.resolveProjectId")(function* (
   selection: ProjectSelection,
 ) {
-  const projects = yield* Projects;
   // Hidden projects keep their memory and stay searchable, so they stay addressable here.
-  const all = yield* projects.listAll;
+  const projects = yield* Projects;
 
   if (Option.isSome(selection.projectId)) {
     const wanted = selection.projectId.value;
-    const byId = all.find((project) => project.id === wanted);
-    if (byId !== undefined) return byId.id;
-    return yield* CliFailure.make({
-      code: "project_not_found",
-      detail: { projectId: wanted, hint: projectHint },
-    });
+    return yield* projects.get(wanted).pipe(
+      Effect.map((project) => project.id),
+      Effect.catchTag("ProjectNotFound", () =>
+        Effect.fail(
+          CliFailure.make({
+            code: "project_not_found",
+            detail: { projectId: wanted, hint: projectHint },
+          }),
+        ),
+      ),
+    );
   }
 
   if (Option.isSome(selection.project)) {
     const reference = selection.project.value;
     if (looksLikePath(reference)) {
       const candidate = yield* canonicalPath(reference);
-      const byRoot = deepestContaining(all, candidate);
-      if (byRoot !== undefined) return byRoot.id;
+      // A folder inside a registered project resolves to that project, not its parent.
+      const byRoot = yield* projects.deepestContaining(candidate);
+      if (Option.isSome(byRoot)) return byRoot.value.id;
       return yield* CliFailure.make({
         code: "project_not_found",
         detail: { project: reference, resolvedPath: candidate, hint: projectHint },
       });
     }
-    const byName = all.find((project) => project.name === reference);
-    if (byName !== undefined) return byName.id;
+    const byName = yield* projects.findByName(reference);
+    if (Option.isSome(byName)) return byName.value.id;
     return yield* CliFailure.make({
       code: "project_not_found",
       detail: { project: reference, hint: projectHint },
     });
   }
 
-  const here = deepestContaining(all, yield* canonicalPath(selection.cwd));
-  if (here !== undefined) return here.id;
+  const here = yield* projects.deepestContaining(yield* canonicalPath(selection.cwd));
+  if (Option.isSome(here)) return here.value.id;
   return yield* CliFailure.make({
     code: "project_not_found",
     detail: { cwd: selection.cwd, hint: projectHint },

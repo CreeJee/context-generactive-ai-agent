@@ -1,5 +1,4 @@
-import { Clock, Context, Effect, Layer, MutableHashMap, Option, Schema } from "effect";
-import type { Attachment } from "../attachments/attachments.ts";
+import { Clock, Context, Effect, HashMap, Layer, Option, Schema } from "effect";
 import { sessionMessages } from "../agent/history.ts";
 import { Attachments } from "../attachments/attachments.ts";
 import { threadMessages } from "../chat-store/thread-messages.ts";
@@ -30,19 +29,11 @@ const make = Effect.gen(function* () {
     Effect.gen(function* () {
       const session = yield* nodes.session(threadId);
       // Read the images first: the transcript is built in one synchronous pass.
-      const images = MutableHashMap.fromIterable(
-        yield* Effect.forEach(
-          session.filter((node) => node.kind === "user"),
-          (node) =>
-            Effect.map(
-              attachments.forNode(node.id),
-              (found): readonly [string, readonly Attachment[]] => [node.id, found],
-            ),
-          { concurrency: 1 },
-        ),
+      const images = yield* attachments.forNodes(
+        session.filter((node) => node.kind === "user").map((node) => node.id),
       );
       return sessionMessages(session, (nodeId) =>
-        Option.getOrElse(MutableHashMap.get(images, nodeId), () => []),
+        Option.getOrElse(HashMap.get(images, nodeId), () => []),
       );
     });
 

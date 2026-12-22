@@ -4,7 +4,9 @@ import {
   Context,
   Data,
   Effect,
+  HashMap,
   HashSet,
+  Iterable,
   Layer,
   Option,
   Ref,
@@ -673,30 +675,22 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const interruptStatus = SqlSchema.findOneOption({
-    Request: Schema.String,
-    Result: InterruptStatus,
-    execute: (interruptId) =>
-      sql`SELECT status FROM chat_interrupts WHERE interrupt_id = ${interruptId}`,
-  });
-
   const rejected = (reason: InterruptCommitRejected["reason"], interruptId: string) =>
     InterruptCommitRejected.make({ reason, interruptId });
 
-  /** The interrupt still waits; checked for every answer before any is written. */
-  const checkPending = (interruptId: string) =>
-    interruptStatus(interruptId).pipe(
-      Effect.flatMap(
-        Option.match({
-          onNone: () => Effect.fail(rejected("missing-interrupt", interruptId)),
-          onSome: ({ status }) =>
-            Effect.when(
-              Effect.fail(rejected("interrupt-not-pending", interruptId)),
-              Effect.succeed(status !== "pending"),
-            ),
-        }),
-      ),
-    );
+  /** The asked interrupts that do not wait; a missing one has no status. */
+  const notPendingAmong = SqlSchema.findAll({
+    Request: Schema.fromJsonString(Schema.Array(Schema.String)),
+    Result: Schema.Struct({
+      interruptId: Schema.String,
+      status: Schema.NullOr(InterruptStatus.fields.status),
+    }),
+    execute: (interruptIds) => sql`
+      SELECT asked.value AS "interruptId", interrupt.status
+      FROM json_each(${interruptIds}) asked
+      LEFT JOIN chat_interrupts interrupt ON interrupt.interrupt_id = asked.value
+      WHERE interrupt.status IS NULL OR interrupt.status != 'pending'`,
+  });
 
   const answered = (resolvedAt: number) =>
     InterruptAnswer.$match({
@@ -718,10 +712,26 @@ const make = Effect.gen(function* () {
   ) {
     yield* sql.withTransaction(
       Effect.gen(function* () {
+        // Every answer is checked before any is written; the first failing one, in order, names it.
+        const notPending = HashMap.fromIterable(
+          Iterable.map(
+            yield* notPendingAmong(answers.map((answer) => answer.interruptId)),
+            (interrupt) => [interrupt.interruptId, interrupt.status] as const,
+          ),
+        );
         yield* Effect.reduce(answers, HashSet.empty<string>, (seen, { interruptId }) =>
           HashSet.has(seen, interruptId)
             ? Effect.fail(rejected("duplicate-interrupt", interruptId))
-            : Effect.as(checkPending(interruptId), HashSet.add(seen, interruptId)),
+            : Option.match(HashMap.get(notPending, interruptId), {
+                onNone: () => Effect.succeed(HashSet.add(seen, interruptId)),
+                onSome: (status) =>
+                  Effect.fail(
+                    rejected(
+                      status === null ? "missing-interrupt" : "interrupt-not-pending",
+                      interruptId,
+                    ),
+                  ),
+              }),
         );
         yield* Effect.forEach(answers, answered(yield* Clock.currentTimeMillis), {
           discard: true,
