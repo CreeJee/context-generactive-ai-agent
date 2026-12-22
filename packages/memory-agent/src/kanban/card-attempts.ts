@@ -367,9 +367,10 @@ const make = Effect.gen(function* () {
     otherActiveWorktreeGoals: (goalInstanceId: string) =>
       goals([running, sql`k.goal_instance_id <> ${goalInstanceId}`, sql`k.mode = 'worktree'`]),
 
-    /** The project folders of running boards in their own worktrees, each once. */
-    activeWorktreeRoots: sql`SELECT DISTINCT project_root AS "projectRoot" FROM kanban_goals
-        WHERE status = 'active' AND mode = 'worktree' ORDER BY project_root`.pipe(
+    /** The project folders of running boards in their own worktrees, each once, oldest first. */
+    activeWorktreeRoots: sql`SELECT k.project_root AS "projectRoot" FROM (${boards}) k
+        WHERE k.status = 'active' AND k.mode = 'worktree'
+        GROUP BY k.project_root ORDER BY min(k.created_at), k.project_root`.pipe(
       rows(ProjectRootRow),
       Effect.mapError(failed("goal")),
     ),
