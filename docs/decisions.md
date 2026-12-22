@@ -7488,7 +7488,7 @@ MCP·ACP의 보드 변경은 `change_goal_board`의 `BoardChange` 하나로 둔�
 
 T3 Code 설정 패널·프로젝트 설정·Goal 보드 런타임 화면에는 노출되지만 타 에이전트가 접근할 수 없던 표면들을 `AppApi`를 거치는 7개 도구로 `engine-mcp`에 추가했다.
 
-- **전역 설정(`read_engine_settings`, `update_engine_settings`)**: `goals`(동시성·프로젝트 순서·역할 슬롯), `memory`(요약 시작 비율·recall·임베딩·모델 다운로드·해석 실패 재시도·대화 가져오기), `tools`(skillRouter·Kagi on/off·이미지 생성·타 공급자 미디어 동의), `improvements`(모델 슬롯·스캔 시작/중지·리포트). `JsonTaggedUnion` 응답은 항상 `Schema.encodeEffect`로 인코딩해 `_tag`를 내보내지 않는다.
+- **전역 설정(`read_engine_settings`, `update_engine_settings`)**: `goals`(동시성·프로젝트 순서·역할 슬롯), `memory`(요약 시작 비율·recall·임베딩·모델 다운로드·해석 실패 재시도·대화 가져오기), `tools`(skillRouter·Kagi on/off·이미지 생성·타 공급자 미디어 동의), `improvements`(모델 슬롯·스캔 시작/중지·리포트 요약). 리포트는 저장소, 리포트 파일 경로, 항목 제목만 돌려주고 본문과 근거는 그 파일에서 읽는다(2026-12-22, 본문까지 실으면 응답 하나가 17만 자에 달했다). `JsonTaggedUnion` 응답은 항상 `Schema.encodeEffect`로 인코딩해 `_tag`를 내보내지 않는다.
 - **프로젝트(`list_projects`, `configure_project`)**: 등록된 프로젝트(숨김 포함)·`permissionMode`·`crossRecallExcluded`·`protectedBranches`·`goalOrder` 조회와 폴더 등록(`project_rejected`의 `reason` 전달)·설정 변경.
 - **호환 엔드포인트(`configure_compatible_endpoint` + `list_provider_accounts` 확장)**: 키체인에 저장된 API 키를 받거나 내보내지 않고 엔드포인트 URL/모델 메타데이터 조회, 추가/갱신/이름 변경/삭제, 모델 탐색·등록·삭제·테스트를 지원한다.
 - **세션·서브에이전트 런타임(`read_goal_agents`, `control_goal_session`)**: 서브에이전트 목록, 카드 worktree 경로(`cardFolder`), 트랜스크립트 요약(원시 인자/결과 제외), 승인 응답(`answer_approval`), 서브에이전트 메시지(`message_subagent`), 대기열(`enqueue_message`·`read_queue`·`remove_queued`), 세션 권한 모드(`null` 복원 포함), 스킬 조회/비활성화, 이름 변경, 취소, 압축(`compact`).
