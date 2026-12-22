@@ -873,11 +873,8 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
     Effect.gen(function* () {
       if (last.status !== "failed" || cutByRestart(last) || last.finishedAt === null)
         return Option.none<string>();
-      const waiting = (yield* providerRetries.pending(sessionId)).some(
-        (wait) => wait.runId === last.runId,
-      );
-      const unstored =
-        retriedAfter(last) && (yield* providerRetries.waitsFor(last.runId)).length === 0;
+      const waiting = yield* providerRetries.isPending(last.runId);
+      const unstored = retriedAfter(last) && !(yield* providerRetries.hasWaits(last.runId));
       return waiting || unstored
         ? Option.none<string>()
         : Option.some(DateTime.formatIso(DateTime.makeUnsafe(last.finishedAt)));
@@ -1348,10 +1345,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         yield* parent.cancel;
         yield* parent.ended;
       }
-      const activeTasks = (yield* workTrace.taskTree(sessionId))
-        .filter((task) => task.activeAttemptId !== null)
-        .map((task) => task.id);
-      yield* Effect.forEach(activeTasks, subagents.stopTask, {
+      yield* Effect.forEach(yield* workTrace.activeTasks(sessionId), subagents.stopTask, {
         concurrency: "unbounded",
         discard: true,
       });
@@ -1927,9 +1921,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         // response schemas and approval arguments before executing any tool.
         const pendingResume =
           parentRunId !== undefined && (resume?.length ?? 0) > 0
-            ? (yield* runStore.pendingInterrupts(sessionId)).filter(
-                (entry) => entry.runId === parentRunId,
-              )
+            ? yield* runStore.pendingInterruptsOfRun(sessionId, parentRunId)
             : [];
         const resumeRunId =
           pendingResume.length > 0 &&
@@ -1975,19 +1967,18 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           });
         // A reserved but not yet started turn cannot silently inherit a changed Goal/Plan.
         // A continuation of an already-persisted run keeps its original pinned revision.
-        if (isTruthy(boundRun) && !isTruthy(previousRun)) {
-          const latest = Option.getOrUndefined(yield* latestRevision(sessionId));
-          if (
-            !isTruthy(latest) ||
-            latest.id !== boundRun.workflow_revision_id ||
-            latest.goal_instance_id !== boundRun.goal_instance_id
-          )
-            return refused({ error: "workflow_changed" });
-        }
-        // A new turn of a session with a Goal is a Goal run, admitted once it is ready to start.
         const latest = isTruthy(previousRun)
           ? undefined
           : Option.getOrUndefined(yield* latestRevision(sessionId));
+        if (
+          isTruthy(boundRun) &&
+          !isTruthy(previousRun) &&
+          (!isTruthy(latest) ||
+            latest.id !== boundRun.workflow_revision_id ||
+            latest.goal_instance_id !== boundRun.goal_instance_id)
+        )
+          return refused({ error: "workflow_changed" });
+        // A new turn of a session with a Goal is a Goal run, admitted once it is ready to start.
         if (isTruthy(latest?.goal_instance_id) && (!isTruthy(selection) || isTruthy(boundRun)))
           return refused({ error: "automatic_goal_admission_unavailable" });
         const newGoalRun = isTruthy(latest?.goal_instance_id)
@@ -2782,9 +2773,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         const live = yield* liveRuns.get(sessionId);
         if (!isTruthy(live)) {
           const children =
-            (yield* subagents.statuses(sessionId, Option.none())).some(
-              (child) => child.status === "running",
-            ) ||
+            (yield* subagents.hasRunning(sessionId)) ||
             (yield* background.hasSession(sessionId)) ||
             ((yield* kanbanBoard(sessionId)) &&
               (yield* workflows.get(sessionId)).goal?.status !== "paused");
@@ -2987,24 +2976,13 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         );
         const titleOf = (sessionId: string) => Option.getOrNull(HashMap.get(titles, sessionId));
         const ids = listed.map((session) => session.id);
-        const asked = yield* runStore.pendingInterruptsOf(ids);
-        const conversations = Object.values(
-          EffectArray.groupBy(asked, (interrupt) => interrupt.runId),
-        ).map((ofRun) =>
+        const conversations = (yield* runStore.waitingRunsOf(ids)).map((waiting) =>
           WaitingApproval.cases.Conversation.make({
-            sessionId: ofRun[0].threadId,
-            sessionTitle: titleOf(ofRun[0].threadId),
-            runId: ofRun[0].runId,
-            requestedAt: EffectArray.reduce(
-              ofRun,
-              Number.POSITIVE_INFINITY,
-              (earliest, interrupt) => Math.min(earliest, interrupt.requestedAt),
-            ),
-            toolNames: ofRun.map(({ payload }) =>
-              payload.reason === "tool_call"
-                ? payload.metadata.toolName
-                : payload.metadata.payload.toolName,
-            ),
+            sessionId: waiting.threadId,
+            sessionTitle: titleOf(waiting.threadId),
+            runId: waiting.runId,
+            requestedAt: waiting.requestedAt,
+            toolNames: waiting.toolNames,
           }),
         );
         const relayedRequests = (yield* relayed.pendingOf(ids)).map(({ sessionId, approval }) =>
@@ -3097,11 +3075,13 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           execution: yield* execution.get(sessionId),
           // A wait holds its retry until the retry run ended; only the wait before it is shown.
           providerRetry:
-            (yield* providerRetries
-              .pending(sessionId)
-              .pipe(fallbackLogged("Provider retry waits unreadable", () => [])))
-              .filter((wait) => !isTruthy(live) && wait.runId === last?.runId)
-              .at(-1) ?? null,
+            isTruthy(live) || !isTruthy(last)
+              ? null
+              : Option.getOrNull(
+                  yield* providerRetries
+                    .latestPending(last.runId)
+                    .pipe(fallbackLogged("Provider retry waits unreadable", Option.none)),
+                ),
           actions: workflowActions(workflow, { running: Boolean(live) }),
           background: yield* background.running(sessionId),
         };
@@ -3250,15 +3230,13 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
     waitingNotifications: (sessionId: string) =>
       Effect.gen(function* () {
         yield* sessions.get(sessionId);
-        const waiting = yield* orchestratorNotifications.pending(sessionId);
+        const waiting = yield* orchestratorNotifications.pendingForGoal(
+          sessionId,
+          yield* workflows.goalInstanceId(sessionId),
+        );
         if (waiting.length === 0) return { items: [] };
         const { told } = toldIn(yield* runStore.thread(sessionId));
-        const goalInstanceId = yield* workflows.goalInstanceId(sessionId);
-        const untold = waiting.filter(
-          (entry) =>
-            !HashSet.has(told, entry.id) &&
-            (entry.sender !== "board" || entry.payload.goalInstanceId === goalInstanceId),
-        );
+        const untold = waiting.filter((entry) => !HashSet.has(told, entry.id));
         // The Work Trace is read only when a task's status change waits.
         const tasks = untold.some(
           (entry) => entry.sender === "task" && entry.payload._tag === "TaskStatus",
@@ -3535,11 +3513,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
       Effect.gen(function* () {
         const goalInstanceId = yield* workflows.goalInstanceId(sessionId);
         if (goalInstanceId === null || !(yield* kanbanBoard(sessionId))) return [];
-        const waiting = (yield* orchestratorNotifications.untold(
-          sessionId,
-          "board",
-          HashSet.empty(),
-        )).filter((entry) => entry.payload.goalInstanceId === goalInstanceId);
+        const waiting = yield* orchestratorNotifications.boardCallsFor(sessionId, goalInstanceId);
         if (waiting.length === 0) return [];
         // After a failed run only a call that came after it starts one; the run then tells them all.
         if (Option.exists(since, (value) => !waiting.some((entry) => entry.createdAt > value)))
@@ -3579,7 +3553,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           onNone: () => notifications.wakes(sessionId),
           onSome: (value) => orchestratorNotifications.wakesSince(sessionId, value),
         });
-        if (wakes && (yield* runStore.pendingInterrupts(sessionId)).length === 0)
+        if (wakes && !(yield* runStore.hasPendingInterrupts(sessionId)))
           return Option.some(AutomaticRun.notifications());
         return Option.none<AutomaticRun>();
       });
