@@ -45,7 +45,16 @@ export default defineConfig({
           testTimeout: 15_000,
         },
       },
-      { extends: true, test: { name: "engine", include: engine } },
+      {
+        extends: true,
+        test: {
+          name: "engine",
+          include: engine,
+          // These start a real search worker and native index. On a shared CI runner they ran three
+          // to five times slower than on a laptop, and the default 5 s cut them short.
+          testTimeout: 15_000,
+        },
+      },
     ],
   },
   pack: {

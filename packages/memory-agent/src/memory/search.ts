@@ -530,7 +530,8 @@ const make = (tuning: SearchTuning) =>
         sql`SELECT p.id, p.name, p.root FROM projects p
           WHERE p.cross_recall_excluded = 0 AND p.id != ${projectId}
           ORDER BY (SELECT max(s.created_at) FROM sessions s WHERE s.project_id = p.id) DESC NULLS LAST,
-            p.created_at DESC`,
+            (SELECT max(s.rowid) FROM sessions s WHERE s.project_id = p.id) DESC NULLS LAST,
+            p.created_at DESC, p.rowid DESC`,
     });
     const ChunkSpans = Schema.Array(
       Schema.Struct({ vector_id: Schema.Finite, ...ChunkSpan.fields }),
