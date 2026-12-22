@@ -228,6 +228,7 @@ export const OverlaySummary = Schema.Struct({
   goalInstanceId: Schema.String,
   sessionId: Schema.NullOr(Schema.String),
   sessionTitle: Schema.NullOr(Schema.String),
+  origin: OverlayOrigin,
   status: OverlayStatus,
   baseRevisionAtOpen: Schema.Int,
   openedAt: Schema.String,

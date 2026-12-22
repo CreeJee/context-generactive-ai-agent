@@ -1,4 +1,4 @@
-import { Array as Arr, Effect, FileSystem, Option, Schema } from "effect";
+import { Array as Arr, Effect, FileSystem, Option, Record, Schema } from "effect";
 import { expect } from "vite-plus/test";
 import { KnowledgeTrackingState, WikiCompileState } from "../../src/api/app-api/projects.ts";
 import { Interpretations } from "../../src/memory/interpretations.ts";
@@ -40,6 +40,23 @@ const decodeClusterPayload = Schema.decodeUnknownOption(
   ),
 );
 
+const decodeExampleAnswer = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
+);
+
+/** What a model that follows the instructions answers: only the sections their example names. */
+const answerInSectionsOf = (
+  instructions: string,
+  sections: Readonly<Record<string, ReadonlyArray<object>>>,
+) => {
+  const exampleAnswer = Option.getOrThrow(
+    decodeExampleAnswer(instructions.match(/^\{"domainPages".*\}$/m)?.[0]),
+  );
+  return JSON.stringify(
+    Record.filter(sections, (_entries, section) => Record.has(exampleAnswer, section)),
+  );
+};
+
 const wikiProposalResponder = (invocation: Parameters<typeof defaultTestResponder>[0]) => {
   const instructions = invocation.system.join("\n");
   if (!instructions.includes("You propose entries for a project's wiki from its memory")) {
@@ -57,7 +74,7 @@ const wikiProposalResponder = (invocation: Parameters<typeof defaultTestResponde
   const nodeId = firstNode?.nodeId ?? "missing-node";
   const noteNodeId = payload?.nodes?.find((node) => node.kind === "note")?.nodeId ?? "missing-node";
   return {
-    text: JSON.stringify({
+    text: answerInSectionsOf(instructions, {
       domainPages: [
         {
           slug: "refund-policy",
@@ -301,6 +318,9 @@ testAgent({ testProvider: { responder: wikiProposalResponder } })(
           expect(baseBeforeApproval.knowledgeArticles).toHaveLength(0);
           expect(finished.pendingWikiProposals).toHaveLength(1);
           const { proposalId } = yield* Effect.fromOption(Arr.head(finished.pendingWikiProposals));
+          expect(yield* wiki.listOverlays(project.id)).toMatchObject([
+            { goalInstanceId: proposalId, origin: "wiki_proposal" },
+          ]);
 
           const approvalOfMissingOverlay = yield* Effect.flip(
             jobs.approveWikiProposal(project.id, "proposal-that-does-not-exist"),

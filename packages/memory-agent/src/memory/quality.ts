@@ -67,5 +67,5 @@ export const meaningfulNodeFilter = `${nonBlankTextSql("node.text")}
  */
 export const embeddedKinds = ["user", "assistant", "topic"] as const satisfies readonly NodeKind[];
 
-/** `node.kind` limited to {@link embeddedKinds}, for queries over nodes aliased `n`. */
+/** `node.kind` limited to {@link embeddedKinds}, for queries over nodes aliased `node`. */
 export const embeddedKindFilter = `node.kind IN (${embeddedKinds.map((kind) => `'${kind}'`).join(", ")})`;
