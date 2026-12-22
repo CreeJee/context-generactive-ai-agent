@@ -3,7 +3,6 @@ import { SqlClient, SqlSchema } from "effect/sql";
 import {
   AgentAssumption,
   AssumptionNotFound,
-  AssumptionRecorder,
   InvalidQuestionDefault,
   QuestionAnswer,
   QuestionNotFound,
@@ -52,15 +51,6 @@ const QuestionRow = Schema.Struct({
   answer_json: Schema.NullOr(Schema.fromJsonString(QuestionAnswer)),
 });
 
-const AssumptionRow = Schema.Struct({
-  assumption_id: Schema.String,
-  summary: Schema.String,
-  rationale: Schema.String,
-  card_id: Schema.NullOr(Schema.String),
-  recorded_by: AssumptionRecorder,
-  created_at: Schema.String,
-});
-
 const ProjectQuestionRow = Schema.Struct({
   goal_instance_id: Schema.String,
   session_id: Schema.NullOr(Schema.String),
@@ -73,17 +63,14 @@ const ProjectQuestionRow = Schema.Struct({
   answer_json: Schema.NullOr(Schema.fromJsonString(QuestionAnswer)),
 });
 
-const ProjectAssumptionRow = Schema.Struct({
-  goal_instance_id: Schema.String,
-  session_id: Schema.NullOr(Schema.String),
-  session_title: Schema.NullOr(Schema.String),
-  assumption_id: Schema.String,
-  summary: Schema.String,
-  rationale: Schema.String,
-  card_id: Schema.NullOr(Schema.String),
-  recorded_by: AssumptionRecorder,
-  created_at: Schema.String,
+const ProjectAssumption = Schema.Struct({
+  goalInstanceId: Schema.String,
+  sessionId: Schema.NullOr(Schema.String),
+  sessionTitle: Schema.NullOr(Schema.String),
+  assumption: Schema.fromJsonString(AgentAssumption),
 });
+
+const ReconcilingAnswer = Schema.Struct({ questionId: Schema.String, choiceId: Schema.String });
 
 const encodeQuestion = Schema.encodeEffect(Schema.fromJsonString(StakeholderQuestionInput));
 const encodeAnswer = Schema.encodeEffect(Schema.fromJsonString(QuestionAnswer));
@@ -233,9 +220,10 @@ const make = Effect.gen(function* () {
 
   const assumptionRows = SqlSchema.findAll({
     Request: GoalKey,
-    Result: AssumptionRow,
+    Result: AgentAssumption,
     execute: ({ projectId, goalInstanceId }) => sql`
-      SELECT assumption_id, summary, rationale, card_id, recorded_by, created_at
+      SELECT assumption_id AS "assumptionId", summary, rationale, card_id AS "cardId",
+        recorded_by AS "recordedBy", created_at AS "createdAt"
       FROM goal_assumptions
       WHERE project_id = ${projectId} AND goal_instance_id = ${goalInstanceId}
       ORDER BY created_at, assumption_id`,
@@ -245,27 +233,24 @@ const make = Effect.gen(function* () {
     projectId: string,
     goalInstanceId: string,
   ) {
-    const rows = yield* assumptionRows({ projectId, goalInstanceId });
-    return rows.map((row): AgentAssumption => ({
-      assumptionId: row.assumption_id,
-      summary: row.summary,
-      rationale: row.rationale,
-      cardId: row.card_id,
-      recordedBy: row.recorded_by,
-      createdAt: row.created_at,
-    }));
+    return yield* assumptionRows({ projectId, goalInstanceId });
+  });
+
+  const reconcilingAnswerRows = SqlSchema.findAll({
+    Request: Schema.String,
+    Result: ReconcilingAnswer,
+    execute: (goalInstanceId) => sql`
+      SELECT question_id AS "questionId", json_extract(answer_json, '$.choiceId') AS "choiceId"
+      FROM goal_questions WHERE goal_instance_id = ${goalInstanceId}
+        AND json_extract(answer_json, '$.resolution') = 'reconciling'
+      ORDER BY question_id`,
   });
 
   /** The Goal's answers that wait for the planner to reconcile them (4-A 재조정), oldest first. */
   const reconcilingAnswers = Effect.fn("GoalQuestions.reconcilingAnswers")(function* (
     goalInstanceId: string,
   ) {
-    const rows = yield* sql<{ readonly question_id: string; readonly choice_id: string }>`
-      SELECT question_id, json_extract(answer_json, '$.choiceId') AS choice_id
-      FROM goal_questions WHERE goal_instance_id = ${goalInstanceId}
-        AND json_extract(answer_json, '$.resolution') = 'reconciling'
-      ORDER BY question_id`;
-    return rows.map((row) => ({ questionId: row.question_id, choiceId: row.choice_id }));
+    return yield* reconcilingAnswerRows(goalInstanceId);
   });
 
   /**
@@ -306,22 +291,19 @@ const make = Effect.gen(function* () {
 
   const projectAssumptionRows = SqlSchema.findAll({
     Request: Schema.String,
-    Result: ProjectAssumptionRow,
+    Result: ProjectAssumption,
     execute: (projectId) => sql`
-      SELECT a.goal_instance_id,
-        g.session_id AS session_id,
-        s.title AS session_title,
-        a.assumption_id,
-        a.summary,
-        a.rationale,
-        a.card_id,
-        a.recorded_by,
-        a.created_at
-      FROM goal_assumptions a
-      LEFT JOIN workflow_goal_instances g ON g.goal_instance_id = a.goal_instance_id
-      LEFT JOIN sessions s ON s.id = g.session_id
-      WHERE a.project_id = ${projectId}
-      ORDER BY a.created_at DESC, a.goal_instance_id, a.assumption_id`,
+      SELECT assumption.goal_instance_id AS "goalInstanceId",
+        goal.session_id AS "sessionId",
+        session.title AS "sessionTitle",
+        json_object('assumptionId', assumption.assumption_id, 'summary', assumption.summary,
+          'rationale', assumption.rationale, 'cardId', assumption.card_id,
+          'recordedBy', assumption.recorded_by, 'createdAt', assumption.created_at) AS assumption
+      FROM goal_assumptions assumption
+      LEFT JOIN workflow_goal_instances goal ON goal.goal_instance_id = assumption.goal_instance_id
+      LEFT JOIN sessions session ON session.id = goal.session_id
+      WHERE assumption.project_id = ${projectId}
+      ORDER BY assumption.created_at DESC, assumption.goal_instance_id, assumption.assumption_id`,
   });
 
   /** Every stakeholder question recorded across the project's Goals, newest saved first. */
@@ -347,20 +329,7 @@ const make = Effect.gen(function* () {
   const listProjectAssumptions = Effect.fn("GoalQuestions.listProjectAssumptions")(function* (
     projectId: string,
   ) {
-    const rows = yield* projectAssumptionRows(projectId);
-    return rows.map((row) => ({
-      goalInstanceId: row.goal_instance_id,
-      sessionId: row.session_id,
-      sessionTitle: row.session_title,
-      assumption: {
-        assumptionId: row.assumption_id,
-        summary: row.summary,
-        rationale: row.rationale,
-        cardId: row.card_id,
-        recordedBy: row.recorded_by,
-        createdAt: row.created_at,
-      } satisfies AgentAssumption,
-    }));
+    return yield* projectAssumptionRows(projectId);
   });
 
   return {

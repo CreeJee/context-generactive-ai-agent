@@ -18,7 +18,7 @@ import { replayedToolCallIds } from "../model/compatible.ts";
 import { runTool } from "../tools/run-tool.ts";
 import { changeAuthoritySql } from "./changes.ts";
 import type { NodeLink } from "./edges.ts";
-import { Nodes, NodeRow, nodeOfRow } from "./nodes.ts";
+import { Nodes } from "./nodes.ts";
 
 /**
  * A session's progress memo (docs/decisions.md 2026-11-13 "진행 중인 run도 줄이고, 진행 메모는
@@ -32,17 +32,18 @@ export const MemoKind = Schema.Literals(["found", "done", "tried", "open"]);
 export type MemoKind = typeof MemoKind.Type;
 
 /** One entry of a session's memo as it stands. */
-export interface MemoEntry {
-  readonly id: string;
-  readonly kind: MemoKind;
-  readonly text: string;
+const MemoEntry = Schema.Struct({
+  id: Schema.String,
+  kind: MemoKind,
+  text: Schema.String,
   /** The nodes it rests on. */
-  readonly evidence: readonly string[];
-  readonly runId: string | null;
-  readonly createdAt: string;
+  evidence: Schema.fromJsonString(Schema.Array(Schema.String)),
+  runId: Schema.NullOr(Schema.String),
+  createdAt: Schema.String,
   /** A later message of the user corrected or retracted it. */
-  readonly changedByUser: boolean;
-}
+  changedByUser: Schema.BooleanFromBit,
+});
+export type MemoEntry = typeof MemoEntry.Type;
 
 /** The run a memo is written from. */
 export interface MemoBinding {
@@ -122,28 +123,29 @@ const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const nodes = yield* Nodes;
   const oneAtATime = yield* Semaphore.make(1);
-  const changeAuthority = sql.literal(changeAuthoritySql("s", "n"));
+  const changeAuthority = sql.literal(changeAuthoritySql("source", "note"));
 
-  const currentRows = SqlSchema.findAll({
+  /** The session's memo as it stands, oldest entry first. */
+  const current = SqlSchema.findAll({
     Request: Schema.String,
-    Result: Schema.Struct({ ...NodeRow.fields, changed_by_user: Schema.Finite }),
+    Result: MemoEntry,
     execute: (sessionId) => sql`
-      SELECT n.*, EXISTS (SELECT 1 FROM edges e JOIN nodes s ON s.id = e.from_id
-        WHERE e.to_id = n.id AND e.kind IN ('corrects', 'retracts') AND ${changeAuthority}
-      ) AS changed_by_user
-      FROM nodes n
-      WHERE n.session_id = ${sessionId} AND n.kind = 'note'
-        AND json_extract(n.detail, '$.memo') <> 'removed'
-        AND NOT EXISTS (SELECT 1 FROM edges e JOIN nodes later ON later.id = e.from_id
-          WHERE e.to_id = n.id AND e.kind = 'supersedes'
-            AND later.session_id = n.session_id AND later.seq > n.seq)
-      ORDER BY n.seq`,
-  });
-  const citesOf = SqlSchema.findAll({
-    Request: Schema.Array(Schema.String),
-    Result: Schema.Struct({ from_id: Schema.String, to_id: Schema.String }),
-    execute: (ids) => sql`SELECT from_id, to_id FROM edges
-      WHERE kind = 'cites' AND from_id IN ${sql.in(ids)} ORDER BY created_at, rowid`,
+      SELECT note.id, json_extract(note.detail, '$.memo') AS kind, note.text,
+        (SELECT json_group_array(cite.to_id ORDER BY cite.created_at, cite.rowid) FROM edges cite
+          WHERE cite.kind = 'cites' AND cite.from_id = note.id) AS evidence,
+        note.run_id AS "runId", note.created_at AS "createdAt",
+        EXISTS (SELECT 1 FROM edges change JOIN nodes source ON source.id = change.from_id
+          WHERE change.to_id = note.id AND change.kind IN ('corrects', 'retracts')
+            AND ${changeAuthority}
+        ) AS "changedByUser"
+      FROM nodes note
+      WHERE note.session_id = ${sessionId} AND note.kind = 'note'
+        AND json_extract(note.detail, '$.memo') IN ${sql.in(MemoKind.literals)}
+        AND NOT EXISTS (SELECT 1 FROM edges supersession
+          JOIN nodes later ON later.id = supersession.from_id
+          WHERE supersession.to_id = note.id AND supersession.kind = 'supersedes'
+            AND later.session_id = note.session_id AND later.seq > note.seq)
+      ORDER BY note.seq`,
   });
   const projectNodes = SqlSchema.findAll({
     Request: Schema.Struct({ projectId: Schema.String, ids: Schema.Array(Schema.String) }),
@@ -161,29 +163,6 @@ const make = Effect.gen(function* () {
         AND json_extract(detail, '$.toolCallId') > ''
       ORDER BY seq DESC`,
   });
-
-  /** The session's memo as it stands, oldest entry first. */
-  const current = (sessionId: string) =>
-    Effect.gen(function* () {
-      const rows = yield* currentRows(sessionId);
-      const cites = Arr.isReadonlyArrayNonEmpty(rows)
-        ? yield* citesOf(rows.map((row) => row.id))
-        : [];
-      return rows.flatMap((row): MemoEntry[] => {
-        const node = nodeOfRow(row);
-        return Option.toArray(
-          Option.map(Schema.decodeUnknownOption(MemoKind)(node.detail.memo), (kind): MemoEntry => ({
-            id: node.id,
-            kind,
-            text: node.text,
-            evidence: cites.filter((edge) => edge.from_id === node.id).map((edge) => edge.to_id),
-            runId: node.runId,
-            createdAt: node.createdAt,
-            changedByUser: row.changed_by_user === 1,
-          })),
-        );
-      });
-    });
 
   /**
    * The node each cited id names: a node of the project as it is, or a tool call of this

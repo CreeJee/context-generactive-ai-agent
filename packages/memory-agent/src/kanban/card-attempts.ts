@@ -179,31 +179,32 @@ const GoalRow = Schema.Struct({
   planner_situation: Schema.NullOr(Schema.String),
   status: Schema.Literals(["active", "stopped"]),
 });
-const AttemptRow = Schema.Struct({
-  goal_instance_id: Schema.String,
-  card_id: Schema.String,
-  attempt_no: Schema.Int,
-  session_id: Schema.String,
-  goal_version: Schema.Int,
-  plan_version: Schema.Int,
-  outcome_json: Schema.NullOr(Schema.fromJsonString(CardAttemptOutcome)),
-  handled: Schema.Literals([0, 1]),
+const StoredAttempt = Schema.Struct({
+  goalInstanceId: Schema.String,
+  cardId: Schema.String,
+  attemptNo: Schema.Int,
+  sessionId: Schema.String,
+  goalVersion: Schema.Int,
+  planVersion: Schema.Int,
+  outcome: Schema.NullOr(Schema.fromJsonString(CardAttemptOutcome)),
+  handled: Schema.BooleanFromBit,
 });
-const CardRow = Schema.Struct({
-  failure_streak: Schema.Int,
-  replans: Schema.Int,
-  generation: Schema.Int,
-  not_before: Schema.NullOr(Schema.Finite),
-  reason: Schema.NullOr(Schema.fromJsonString(CardHoldReason)),
-  conflict_rounds: Schema.Int,
-  notes_json: Schema.fromJsonString(Schema.Array(Schema.String)),
-  commit_sha: Schema.NullOr(Schema.String),
-});
-const GoalCardRow = Schema.Struct({ card_id: Schema.String, ...CardRow.fields });
+const StoredLadder = Schema.fromJsonString(
+  Schema.Struct({
+    failureStreak: Schema.Int,
+    replans: Schema.Int,
+    generation: Schema.Int,
+    notBefore: Schema.NullOr(Schema.Finite),
+    reason: Schema.NullOr(CardHoldReason),
+    commitSha: Schema.NullOr(Schema.String),
+    conflictRounds: Schema.Int,
+    notes: Schema.Array(Schema.String),
+  }),
+);
 const NumberRow = Schema.Struct({ value: Schema.NullOr(Schema.Finite) });
-const CardRunRow = Schema.Struct({
-  run_id: Schema.String,
-  attempt_no: Schema.Int,
+const CardRun = Schema.Struct({
+  runId: Schema.String,
+  attemptNo: Schema.Int,
   generation: Schema.NullOr(Schema.Int),
 });
 const DeliveryRow = Schema.Struct({
@@ -239,16 +240,6 @@ const toGoal = (row: typeof GoalRow.Type): KanbanGoal => ({
   planner: { rounds: row.planner_rounds, met: row.planner_met, situation: row.planner_situation },
   active: row.status === "active",
 });
-const toAttempt = (row: typeof AttemptRow.Type): CardAttempt => ({
-  goalInstanceId: row.goal_instance_id,
-  cardId: row.card_id,
-  attemptNo: row.attempt_no,
-  sessionId: row.session_id,
-  goalVersion: row.goal_version,
-  planVersion: row.plan_version,
-  outcome: row.outcome_json,
-  handled: row.handled === 1,
-});
 const freshLadder: CardLadder = {
   failureStreak: 0,
   replans: 0,
@@ -259,16 +250,6 @@ const freshLadder: CardLadder = {
   conflictRounds: 0,
   notes: [],
 };
-const toLadder = (row: typeof CardRow.Type): CardLadder => ({
-  failureStreak: row.failure_streak,
-  replans: row.replans,
-  generation: row.generation,
-  notBefore: row.not_before,
-  reason: row.reason,
-  commitSha: row.commit_sha,
-  conflictRounds: row.conflict_rounds,
-  notes: row.notes_json,
-});
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -300,9 +281,17 @@ const make = Effect.gen(function* () {
   const boards = sql`SELECT k.*, g.session_id, s.project_id FROM kanban_goals k
     JOIN workflow_goal_instances g ON g.goal_instance_id = k.goal_instance_id
     JOIN sessions s ON s.id = g.session_id`;
-  /** Attempts `a` with their Goal instance's session. */
-  const attempts = sql`SELECT a.*, g.session_id FROM kanban_card_attempts a
-    JOIN workflow_goal_instances g ON g.goal_instance_id = a.goal_instance_id`;
+  /** Attempts `attempt` with their Goal instance's session. */
+  const attempts = sql`SELECT attempt.goal_instance_id AS "goalInstanceId",
+      attempt.card_id AS "cardId", attempt.attempt_no AS "attemptNo", goal.session_id AS "sessionId",
+      attempt.goal_version AS "goalVersion", attempt.plan_version AS "planVersion",
+      attempt.outcome_json AS outcome, attempt.handled
+    FROM kanban_card_attempts attempt
+    JOIN workflow_goal_instances goal ON goal.goal_instance_id = attempt.goal_instance_id`;
+  /** A `kanban_cards` row's ladder as one JSON object. */
+  const ladderObject = sql`json_object('failureStreak', failure_streak, 'replans', replans,
+    'generation', generation, 'notBefore', not_before, 'reason', json(reason),
+    'commitSha', commit_sha, 'conflictRounds', conflict_rounds, 'notes', json(notes_json))`;
   /** Boards that meet every condition, oldest first. */
   const goals = (conditions: ReadonlyArray<Statement.Fragment>) =>
     sql`${boards} WHERE ${sql.and(conditions)} ORDER BY k.created_at`.pipe(
@@ -326,24 +315,24 @@ const make = Effect.gen(function* () {
     );
 
   const attempt = (key: CardAttemptKey) =>
-    sql`${attempts} WHERE a.goal_instance_id = ${key.goalInstanceId}
-        AND a.card_id = ${key.cardId} AND a.attempt_no = ${key.attemptNo}`.pipe(
-      rows(AttemptRow),
+    sql`${attempts} WHERE attempt.goal_instance_id = ${key.goalInstanceId}
+        AND attempt.card_id = ${key.cardId} AND attempt.attempt_no = ${key.attemptNo}`.pipe(
+      rows(StoredAttempt),
       Effect.mapBoth({
-        onSuccess: (found) => Option.map(Option.fromUndefinedOr(found[0]), toAttempt),
+        onSuccess: (found): Option.Option<CardAttempt> => Option.fromUndefinedOr(found[0]),
         onFailure: failed("attempt"),
       }),
     );
 
   const ladder = (goalInstanceId: string, cardId: string) =>
-    sql`SELECT failure_streak, replans, generation, not_before, reason, conflict_rounds,
-        notes_json, commit_sha FROM kanban_cards WHERE goal_instance_id = ${goalInstanceId} AND card_id = ${cardId}`.pipe(
-      rows(CardRow),
+    sql`SELECT ${ladderObject} AS ladder FROM kanban_cards
+        WHERE goal_instance_id = ${goalInstanceId} AND card_id = ${cardId}`.pipe(
+      rows(Schema.Struct({ ladder: StoredLadder })),
       Effect.mapBoth({
-        onSuccess: (found) =>
+        onSuccess: (found): CardLadder =>
           Option.match(Option.fromUndefinedOr(found[0]), {
             onNone: () => freshLadder,
-            onSome: toLadder,
+            onSome: (stored) => stored.ladder,
           }),
         onFailure: failed("card"),
       }),
@@ -480,11 +469,11 @@ const make = Effect.gen(function* () {
 
     /** Attempts the orchestrator has not taken up yet: running ones and finished ones. */
     pending: (goalInstanceId: string) =>
-      sql`${attempts} WHERE a.goal_instance_id = ${goalInstanceId}
-          AND a.handled = 0 ORDER BY a.created_at, a.card_id`.pipe(
-        rows(AttemptRow),
+      sql`${attempts} WHERE attempt.goal_instance_id = ${goalInstanceId}
+          AND attempt.handled = 0 ORDER BY attempt.created_at, attempt.card_id`.pipe(
+        rows(StoredAttempt),
         Effect.mapBoth({
-          onSuccess: (found) => found.map(toAttempt),
+          onSuccess: (found): ReadonlyArray<CardAttempt> => found,
           onFailure: failed("attempt"),
         }),
       ),
@@ -607,18 +596,13 @@ const make = Effect.gen(function* () {
      * back to that agent's generation, whose runs are older than the latest.
      */
     lastRun: (goalInstanceId: string, cardId: string, generation: number) =>
-      sql`SELECT run_id, attempt_no, generation FROM kanban_card_runs
+      sql`SELECT run_id AS "runId", attempt_no AS "attemptNo", generation FROM kanban_card_runs
           WHERE goal_instance_id = ${goalInstanceId} AND card_id = ${cardId}
           ORDER BY coalesce(generation = ${generation}, 0) DESC, created_at DESC, rowid DESC
           LIMIT 1`.pipe(
-        rows(CardRunRow),
+        rows(CardRun),
         Effect.mapBoth({
-          onSuccess: (found) =>
-            Option.map(Option.fromNullishOr(found[0]), (row) => ({
-              runId: row.run_id,
-              attemptNo: row.attempt_no,
-              generation: row.generation,
-            })),
+          onSuccess: (found) => Option.fromUndefinedOr(found[0]),
           onFailure: failed("run"),
         }),
       ),
@@ -644,14 +628,16 @@ const make = Effect.gen(function* () {
      * fresh. A board's look reads them all.
      */
     ladders: (goalInstanceId: string) =>
-      sql`SELECT card_id, failure_streak, replans, generation, not_before, reason,
-          conflict_rounds, notes_json, commit_sha FROM kanban_cards
+      sql`SELECT card_id AS "cardId", ${ladderObject} AS ladder FROM kanban_cards
           WHERE goal_instance_id = ${goalInstanceId}`.pipe(
-        rows(GoalCardRow),
+        rows(Schema.Struct({ cardId: Schema.String, ladder: StoredLadder })),
         Effect.mapBoth({
           onSuccess: (found) => {
             const stored = HashMap.fromIterable(
-              Iterable.map(found, (row) => [row.card_id, toLadder(row)] as const),
+              Iterable.map(found, (card): readonly [string, CardLadder] => [
+                card.cardId,
+                card.ladder,
+              ]),
             );
             return (cardId: string) =>
               Option.getOrElse(HashMap.get(stored, cardId), () => freshLadder);
