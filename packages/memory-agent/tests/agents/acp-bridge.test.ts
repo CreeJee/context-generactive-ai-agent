@@ -1467,6 +1467,20 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
     }),
   );
 
+  it.effect("the editor sees which command a call runs while it runs", () =>
+    Effect.gen(function* () {
+      const { newSession, prompt, updates } = yield* editor();
+      const sessionId = yield* newSession;
+      yield* prompt(sessionId, sleepCommand);
+      const [started] = updates.flatMap(({ update }) =>
+        update.sessionUpdate === "tool_call_update" && update.status === "in_progress"
+          ? [update]
+          : [],
+      );
+      expect(started).toMatchObject({ title: "sleep 3", rawInput: { command: "sleep 3" } });
+    }),
+  );
+
   it.effect("a tool call that failed shows as failed", () =>
     Effect.gen(function* () {
       const { newSession, prompt, updates } = yield* editor();

@@ -7608,3 +7608,12 @@ t3code에서 엔진을 쓰면 부모가 띄운 일회성 서브에이전트가 �
 - 부모가 `run_subagent`와 `resume_subagent`로 띄운 서브에이전트만 t3code의 자식 thread가 된다. card 작업·검증·병합 에이전트는 Card agents 패널에 남는다.
 - 브리지는 자식 대화의 글을 ACP로 중계하지 않는다. 도구 호출의 `_meta["context-agent"].subagent`에 일을 받은 서브에이전트의 id만 싣고, 포크가 그 id로 `GET /api/sessions/:session/subagents/:subagent`를 읽는다. 글과 상태가 이미 그 endpoint에 있고, card 에이전트 화면도 같은 endpoint를 읽는다.
 - 자식 thread는 호출마다 하나다. 이름 있는 helper에게 다시 보낸 일도 새 자식 thread로 보인다. t3code의 자식 thread는 부모의 도구 호출 하나에 묶여서, 한 thread를 다시 쓰면 앞 호출의 지시와 결과를 덮어쓴다.
+
+## 에디터에 실행 중인 명령을 보인다 (2026-12-23)
+
+t3code에서 `run_command`가 도는 동안 제목이 "명령 실행"뿐이라 무슨 명령인지 알 수 없었다. 명령이 오래 걸리면 멈춘 것과 구별되지 않았다. 도구의 인자는 `script`인데 제목은 `command`만 읽었고, `rawInput`은 JSON 글이라 t3code가 그 안의 `command`를 읽지 못했다.
+
+- 제목은 스크립트에서 주석과 빈 줄을 뺀 첫 줄이다. 실행할 것이 없으면 "명령 실행"으로 둔다.
+- `rawInput`은 스크립트 전체를 `command`로 담은 객체다. t3code가 다른 ACP 에이전트의 명령을 읽는 이름이라 포크는 고치지 않는다. 실행 중인 호출, 승인 요청, 다시 불러온 대화가 같은 모양이다.
+- 도구의 인자 이름 `script`는 바꾸지 않는다. 모델에 보이는 계약과 저장된 호출이 그 이름을 쓴다.
+- 실행 중 출력은 아직 보이지 않는다. 명령이 끝나야 결과가 온다.

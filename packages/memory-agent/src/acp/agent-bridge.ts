@@ -81,7 +81,7 @@ import { runImageCommand } from "./image-command.ts";
 import { changedPath, fileChangeOf, type FileText, proposedDiff, provenDiff } from "./file-diff.ts";
 import { modelOptions, offeredModels, pickedModel } from "./model-options.ts";
 import { withNamedSkillsRead } from "./skill-mentions.ts";
-import { toolLocations, toolTitle, toolView, type ToolView } from "./tool-view.ts";
+import { toolLocations, toolRawInput, toolTitle, toolView, type ToolView } from "./tool-view.ts";
 import {
   type AskedCall,
   type ConversationToolApprovals,
@@ -1085,7 +1085,7 @@ const replayed = (message: ChatMessage) =>
             title: toolTitle(call.name, call.arguments),
             kind: view.kind,
             status: "completed",
-            rawInput: call.arguments,
+            rawInput: toolRawInput(call.name, call.arguments),
           },
         ];
       },
@@ -1302,11 +1302,13 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
               status: "in_progress",
               // The path, command, query or skill makes a better title than the tool name alone.
               ...Option.match(call, {
-                onNone: () => ({}),
-                onSome: ({ name }) => ({ title: toolTitle(name, args) }),
+                onNone: () => ({ rawInput: args }),
+                onSome: ({ name }) => ({
+                  title: toolTitle(name, args),
+                  rawInput: toolRawInput(name, args),
+                }),
               }),
               locations: toolLocations(args, session.root),
-              rawInput: args,
               ...optionalProperty("content", content),
               ...subagentCallMeta(call, Option.none()),
             });
@@ -2259,7 +2261,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
             title: approvalTitle(call, view),
             kind: view.kind,
             status: "pending",
-            rawInput: call.argumentsJson,
+            rawInput: toolRawInput(call.toolName, call.argumentsJson),
             ...optionalProperty(
               "content",
               Option.getOrUndefined(

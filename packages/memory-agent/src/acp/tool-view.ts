@@ -4,6 +4,7 @@ import type { MessageDescriptor } from "@lingui/core";
 import { msg } from "@lingui/core/runtime-macro";
 import { i18n } from "../i18n.ts";
 import { path } from "../runtime/synchronous-path.ts";
+import { scriptLines } from "../shell/script-text.ts";
 import type { ToolKind } from "@agentclientprotocol/sdk";
 import { HashMap, Option, Schema } from "effect";
 
@@ -128,21 +129,51 @@ const PathArguments = Schema.fromJsonString(
   Schema.Struct({
     path: Schema.optional(Schema.String),
     command: Schema.optional(Schema.String),
+    script: Schema.optional(Schema.String),
     query: Schema.optional(Schema.String),
     task: Schema.optional(Schema.String),
   }),
 );
 const decodePathArguments = Schema.decodeUnknownOption(PathArguments);
 
-/** A short detail for the title: the path, command, query or task the call is about. */
+/** A short detail for the title: the path, command, script's first line, query or task. */
 export function toolDetail(argumentsJson: string): string | null {
   return Option.match(decodePathArguments(argumentsJson), {
     onNone: () => null,
     onSome: (args) => {
-      const detail = args.path ?? args.command ?? args.query ?? args.task ?? null;
+      const scriptStart = args.script === undefined ? undefined : scriptLines(args.script)[0];
+      const detail = args.path ?? args.command ?? scriptStart ?? args.query ?? args.task ?? null;
       return detail === null ? null : detail.length > 80 ? `${detail.slice(0, 77)}…` : detail;
     },
   });
+}
+
+const decodeCommandArguments = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      script: Schema.String,
+      workdir: Schema.optionalKey(Schema.String),
+      timeoutSeconds: Schema.optionalKey(Schema.Finite),
+      reason: Schema.optionalKey(Schema.String),
+    }),
+  ),
+);
+
+/**
+ * A call's `rawInput` for the editor. A run_command call gives its whole script as `command`, the
+ * name editors read a command under; any other call gives its arguments as the model wrote them.
+ */
+export const toolRawInput: {
+  (argumentsJson: string): (name: string) => ReturnType<typeof toolRawInputBody>;
+} & typeof toolRawInputBody = EffectFunction.dual(2, toolRawInputBody);
+function toolRawInputBody(name: string, argumentsJson: string) {
+  return Option.match(
+    Option.filter(decodeCommandArguments(argumentsJson), () => name === "run_command"),
+    {
+      onNone: () => argumentsJson,
+      onSome: ({ script, ...options }) => ({ command: script, ...options }),
+    },
+  );
 }
 
 const decodeSkillArguments = Schema.decodeUnknownOption(
