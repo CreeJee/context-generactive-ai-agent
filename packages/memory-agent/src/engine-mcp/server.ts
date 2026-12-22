@@ -29,7 +29,6 @@ import {
   EmbeddingCommand,
   ImageSettingsCommand,
   ImportCommand,
-  ImprovementStatus,
   KagiCommand,
   KanbanSettingsCommand,
   ScanCommand,
@@ -619,7 +618,6 @@ const jsonText = Schema.fromJsonString(Schema.Unknown);
 const encodeEmbedding = Schema.encodeEffect(EmbeddingOverview);
 const encodeDownloads = Schema.encodeEffect(Schema.Array(ModelDownload));
 const encodeImports = Schema.encodeEffect(ImportOverview);
-const encodeImprovements = Schema.encodeEffect(ImprovementStatus);
 const encodeScanState = Schema.encodeEffect(ScanState);
 
 const TRANSCRIPT_TEXT_LIMIT = 16_000;
@@ -2072,9 +2070,22 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
       const [model, status] = yield* Effect.all([api.improvementModelSettings, api.improvements], {
         concurrency: "unbounded",
       });
+      // A report's Markdown and evidence run to tens of thousands of characters per repository,
+      // so the settings answer names each report's file and items instead of carrying them.
       return {
         model: roleSlot("improvement", model.model),
-        ...(yield* encodeImprovements(status).pipe(Effect.orDie)),
+        state: yield* encodeScanState(status.state).pipe(Effect.orDie),
+        scan:
+          status.scan === null
+            ? null
+            : {
+                generatedAt: status.scan.generatedAt,
+                reports: status.scan.reports.map((report) => ({
+                  repository: report.repository,
+                  file: report.file,
+                  itemTitles: report.items.map((item) => item.title),
+                })),
+              },
       };
     });
     return yield* answered({
@@ -2838,7 +2849,7 @@ Answer only what the user decided. Answers the decision, the card before and aft
       "read_engine_settings",
       {
         description:
-          "Read the engine's global settings across `goals` (concurrency, project order, role slots), `memory` (summaryStartPercent, recall, embedding, modelDownloads, interpretation, imports), `tools` (skillRouter, kagi status without key, image settings), and `improvements` (model slot, scan state and last report). Pass `section` to read just one section. Read-only; never returns secrets.",
+          "Read the engine's global settings across `goals` (concurrency, project order, role slots), `memory` (summaryStartPercent, recall, embedding, modelDownloads, interpretation, imports), `tools` (skillRouter, kagi status without key, image settings), and `improvements` (model slot, scan state, and the last scan's reports as repository, report `file` and item titles; read the file for a report's full text). Pass `section` to read just one section. Read-only; never returns secrets.",
         inputSchema: readEngineSettingsSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
       },
