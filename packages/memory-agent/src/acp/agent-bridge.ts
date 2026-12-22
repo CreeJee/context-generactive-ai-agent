@@ -44,6 +44,7 @@ import type {
 } from "@agentclientprotocol/sdk";
 import { ApprovalRequester } from "../approvals/relayed-state.ts";
 import type { BoardAgentRole, SubagentStatusView } from "../subagents/subagent-state.ts";
+import type { subagentToolNames } from "../subagents/subagents.ts";
 import { Option, Schema } from "effect";
 import {
   ChatApi,
@@ -677,6 +678,59 @@ const messageIdUpdate = (messageId: string): SessionUpdate => ({
   _meta: { "context-agent": { userMessageId: messageId } },
 });
 
+/** The tools whose call gives a subagent work. */
+const subagentStartingTools: ReadonlyArray<string> = [
+  "run_subagent",
+  "resume_subagent",
+] satisfies ReadonlyArray<(typeof subagentToolNames)[number]>;
+
+/** The part of a subagent call's receipt that names the subagent; a refused call has none. */
+const decodeSubagentReceipt = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      status: Schema.Literal("running"),
+      subagentId: Schema.NonEmptyString,
+      agent: Schema.NullOr(Schema.String),
+    }),
+  ),
+);
+const decodeSubagentTask = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ task: Schema.String })),
+);
+
+/**
+ * Marks a tool call that gives a subagent work, under `_meta["context-agent"].subagent`: which
+ * subagent took it once the call's result names it, null until then and when none did. The editor
+ * reads the subagent's own conversation from the app by that id. Every update of the call carries
+ * it, as an editor may keep only the latest `_meta`. Empty for every other tool.
+ */
+const subagentCallMeta = (
+  call: Option.Option<{ readonly name: string; readonly args: string }>,
+  result: Option.Option<string>,
+): Pick<ToolCallUpdate, "_meta"> =>
+  Option.match(
+    Option.filter(call, ({ name }) => Arr.contains(subagentStartingTools, name)),
+    {
+      onNone: () => ({}),
+      onSome: ({ args }) => ({
+        _meta: {
+          "context-agent": {
+            subagent: result.pipe(
+              Option.flatMap(decodeSubagentReceipt),
+              Option.map((receipt) => ({
+                id: receipt.subagentId,
+                agent: receipt.agent,
+                // A retry (`resume_subagent`) names no task of its own.
+                task: Option.getOrNull(Option.map(decodeSubagentTask(args), ({ task }) => task)),
+              })),
+              Option.getOrNull,
+            ),
+          },
+        },
+      }),
+    },
+  );
+
 const sessionSettings = (params: NewSessionRequest) => {
   const decoded = Option.getOrNull(
     Schema.decodeUnknownOption(SessionSettings)(params._meta?.["context-agent"]),
@@ -1212,6 +1266,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
                 title: view.title,
                 kind: view.kind,
                 status: "pending",
+                ...subagentCallMeta(Option.some({ name: toolCallName, args: "" }), Option.none()),
               }),
             ),
           );
@@ -1253,6 +1308,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
               locations: toolLocations(args, session.root),
               rawInput: args,
               ...optionalProperty("content", content),
+              ...subagentCallMeta(call, Option.none()),
             });
           }),
         TOOL_CALL_RESULT: ({ toolCallId, content }) =>
@@ -1287,6 +1343,7 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
                 { type: "content", content: { type: "text", text: cut(content) } },
               ],
               ...optionalProperty("rawOutput", Option.getOrUndefined(failedChange)),
+              ...subagentCallMeta(started, Option.some(content)),
             });
           }),
         // What the model thought before it answered, shown apart from the answer.
