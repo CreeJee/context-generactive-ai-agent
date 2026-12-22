@@ -7553,5 +7553,5 @@ T3 Code 설정 패널·프로젝트 설정·Goal 보드 런타임 화면에는 �
   - billing 블록이 없으면 429 `rate_limit_error`다. 버전 문자열은 검사하지 않았다(`2.1.296`+`cch`, `2.1.355`, 틀린 지문 모두 200).
   - Opus 5.6과 Sonnet 5.6은 `thinking.type: disabled`를 400으로 거절하고 `block_binding`을 받는다.
 - 결정: Anthropic 구독 요청은 billing 블록과 `oauth-2025-04-20` beta만 Claude Code와 맞춘다. User-Agent는 `context-agent`다. billing 블록은 현재 Claude Code 형식(`cc_version=<버전>; cc_entrypoint=sdk-cli;`, `cch` 없음)으로 보내고, 버전은 `claudeCodeVersion`을 새 모델이 나올 때 현재 릴리스로 올린다. Claude Code가 버전 뒤에 붙이는 메시지 지문(`2.1.355.433`)은 검사되지 않아 만들지 않는다.
-- Opus 5.6, Sonnet 5.6을 모델 목록에 넣고 thinking을 끌 수 없는 모델로 다룬다. 기본 모델은 Opus 5.5 그대로다.
+- Opus 5.6, Sonnet 5.6을 모델 목록에 넣고 thinking을 끌 수 없는 모델로 다룬다. 계정 카탈로그의 기본 모델은 Opus 5.6이다(사용자 결정, 2026-12-22).
 - 남은 것: OpenAI 구독 요청의 `originator: codex_cli_rs`는 이번에 실측하지 않아 그대로 둔다. Anthropic이 검사를 바꾸면 429가 바로 나므로 그때 이 실측을 다시 한다.
