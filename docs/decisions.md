@@ -304,8 +304,8 @@
 - Anthropic 구독 OAuth 토큰으로 `/v1/models`를 호출하면 모델 추론 권한이 있어도 403이 반환된다. 모델 선택 UI는 이 API를 entitlement 근거로 사용하지 않는다.
 - Claude 모델 목록은 앱이 이미 설치한 `@tanstack/ai-anthropic`의 `ANTHROPIC_MODELS` 메타데이터에서 만든다. 실제 계정 entitlement는 실행 요청의 provider 응답으로 검증하며, OpenAI 구독 모델은 기존 원격 카탈로그를 유지한다.
 - 이 결정은 개발 서버 시작과 모델 선택 시 불필요한 403, 토큰 갱신, 재시도 왕복을 제거한다.
-- 수정(2026-10-13): 구독 요청이 밝히는 Claude Code 버전(`User-Agent`, billing header의 `cc_version`)은 `claudeCodeVersion` 한 곳에서 관리한다. 모델마다 최소 Claude Code 버전이 있어(Opus 5.5는 2.1.280), 옛 버전을 밝히면 새 모델만 실패한다. 새 모델을 목록에 받을 때 이 값을 현재 Claude Code 릴리스로 올린다.
-- 수정(2026-10-13): Opus 5.5와 Fable 5.1은 thinking을 끌 수 없다. 이 두 모델의 구독 요청에만 `thinking: { type: "adaptive", display: "summarized", block_binding: { prefix_mismatch_behavior: "drop_block" } }`와 `thinking-binding-controls-2026-08-01` 베타를 보낸다. `display`가 없으면 빈 thinking이 오고, `block_binding`이 없으면 압축·모델 전환·system/도구 변경 뒤 옛 서명 thinking이 요청 전체를 거절시킨다. 요청 본문 정리 Schema가 모르는 필드를 지워 `output_config`(effort)가 전송되지 않던 문제도 함께 고쳤다.
+- 수정(2026-10-13): 구독 요청이 밝히는 Claude Code 버전(`User-Agent`, billing header의 `cc_version`)은 `claudeCodeVersion` 한 곳에서 관리한다. 모델마다 최소 Claude Code 버전이 있어(Opus 5.5는 2.1.280), 옛 버전을 밝히면 새 모델만 실패한다. 새 모델을 목록에 받을 때 이 값을 현재 Claude Code 릴리스로 올린다. (2026-12-22에 User-Agent는 위장을 그만두며 빠졌고, 이 값은 billing 블록에만 남는다. 아래 "Claude 구독 요청에서 Claude Code 위장 제거" 참고.)
+- 수정(2026-10-13): Opus 5.5와 Fable 5.1은 thinking을 끌 수 없다(2026-12-22: Opus 5.6, Sonnet 5.6도 같다). 이 두 모델의 구독 요청에만 `thinking: { type: "adaptive", display: "summarized", block_binding: { prefix_mismatch_behavior: "drop_block" } }`와 `thinking-binding-controls-2026-08-01` 베타를 보낸다. `display`가 없으면 빈 thinking이 오고, `block_binding`이 없으면 압축·모델 전환·system/도구 변경 뒤 옛 서명 thinking이 요청 전체를 거절시킨다. 요청 본문 정리 Schema가 모르는 필드를 지워 `output_config`(effort)가 전송되지 않던 문제도 함께 고쳤다.
 
 ### Provider 간 대화 전환 (2026-09-21)
 
@@ -7544,3 +7544,14 @@ T3 Code 설정 패널·프로젝트 설정·Goal 보드 런타임 화면에는 �
   - 승인과 폐기는 앱의 HTTP 명령에만 둔다. 엔진 MCP의 `manage_knowledge_jobs`는 제안을 읽기만 한다. 에이전트가 자기 제안을 승인하면 사람의 승인이 뜻을 잃는다.
 - 대체하는 결정: "위키 `Knowledge` 층 분리와 프로젝트 단위 위키·널리지 베이스 조회 API (2026-12-19)"와 함께 들어온 위키화 잡의 자동 승격.
 - 남은 것: 이미 Base에 올라간 항목은 이 변경으로 지워지지 않는다. 결정으로 없앤 기능의 페이지를 낡음으로 표시하는 일, 제품의 개념 뼈대를 코드의 공개 면에서 제안하는 일은 하지 않았다. `WikiCompileState.completed.promotedRevision`은 잡이 승격하지 않으므로 지웠다. 이 필드를 필수로 읽는 T3 `v0.6.0`은 이 엔진의 작업 상태를 읽지 못하므로, 승인·폐기 버튼을 더한 T3와 함께 릴리스한다.
+
+## Claude 구독 요청에서 Claude Code 위장 제거, Opus 5.6·Sonnet 5.6 추가 (2026-12-22)
+
+- 계기: jcode가 2026-11-05 실측 뒤 Claude Code 위장을 걷어냈다(`1jehuang/jcode` `fd0ea5999`, `d84831699`). 우리 요청은 system 맨 앞에 "You are a Claude agent, built on Anthropic's Claude Agent SDK."를 넣었고, 모델은 이 문장을 믿고 자기가 Agent SDK로 만들어졌다고 답했다.
+- 실측(2026-12-22, 이 기기의 Claude 구독, Claude Code 2.1.355 요청과 비교): Opus 5.6, Opus 5.5, Sonnet 5.6 모두
+  - Claude Code 헤더(`claude-cli/...` User-Agent, `x-app`, `X-Stainless-*`, `X-Claude-Code-Session-Id`, browser-access, `claude-code-20250219` beta)와 SDK 문장이 없어도 200이고, 같은 7일 사용량 버킷으로 잡혔다.
+  - billing 블록이 없으면 429 `rate_limit_error`다. 버전 문자열은 검사하지 않았다(`2.1.296`+`cch`, `2.1.355`, 틀린 지문 모두 200).
+  - Opus 5.6과 Sonnet 5.6은 `thinking.type: disabled`를 400으로 거절하고 `block_binding`을 받는다.
+- 결정: Anthropic 구독 요청은 billing 블록과 `oauth-2025-04-20` beta만 Claude Code와 맞춘다. User-Agent는 `context-agent`다. billing 블록은 현재 Claude Code 형식(`cc_version=<버전>; cc_entrypoint=sdk-cli;`, `cch` 없음)으로 보내고, 버전은 `claudeCodeVersion`을 새 모델이 나올 때 현재 릴리스로 올린다. Claude Code가 버전 뒤에 붙이는 메시지 지문(`2.1.355.433`)은 검사되지 않아 만들지 않는다.
+- Opus 5.6, Sonnet 5.6을 모델 목록에 넣고 thinking을 끌 수 없는 모델로 다룬다. 계정 카탈로그의 기본 모델은 Opus 5.6이다(사용자 결정, 2026-12-22).
+- 남은 것: OpenAI 구독 요청의 `originator: codex_cli_rs`는 이번에 실측하지 않아 그대로 둔다. Anthropic이 검사를 바꾸면 429가 바로 나므로 그때 이 실측을 다시 한다.

@@ -190,7 +190,7 @@ function parseSubscriptionCatalogBody<Page>(
   pages: ReadonlyArray<Page>,
 ): ReadonlyArray<ProviderModel> {
   const entries = catalogEntries(provider, pages);
-  const preferred = provider === "openai" ? "gpt-6-astra" : "claude-opus-5-5";
+  const preferred = provider === "openai" ? "gpt-6-astra" : "claude-opus-5-6";
   // A model listed twice keeps its first entry, and the place of that entry.
   const firsts = Arr.dedupeWith(
     entries.map((listed, index) => ({ ...listed, index })),
