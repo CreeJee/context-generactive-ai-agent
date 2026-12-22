@@ -31,11 +31,17 @@ export const DomainRule = Schema.Struct({
 });
 export type DomainRule = typeof DomainRule.Type;
 
-/** A domain page; `summary` is the Korean concept summary. */
-export const DomainPage = Schema.Struct({
+/** A domain page's own fields; its rules are entries of their own. */
+export const DomainPageHeader = Schema.Struct({
   slug: Schema.String,
   title: Schema.String,
   summary: Schema.String,
+});
+export type DomainPageHeader = typeof DomainPageHeader.Type;
+
+/** A domain page; `summary` is the Korean concept summary. */
+export const DomainPage = Schema.Struct({
+  ...DomainPageHeader.fields,
   rules: Schema.Array(DomainRule),
 });
 export type DomainPage = typeof DomainPage.Type;
@@ -114,7 +120,7 @@ export const WikiEntryKind = Schema.Literals([
 export type WikiEntryKind = typeof WikiEntryKind.Type;
 
 /** An effective-view value; `fromOverlay` marks one the Goal's Overlay changed. */
-const Viewed = <S extends Schema.Top>(value: S) =>
+export const Viewed = <S extends Schema.Top>(value: S) =>
   Schema.Struct({ value, fromOverlay: Schema.Boolean });
 
 /**
@@ -144,6 +150,92 @@ export const WikiConflict = JsonTaggedUnion({
   },
 });
 export type WikiConflict = typeof WikiConflict.Type;
+
+/** What the wiki holds, by title: what list_wiki shows without any page's body. */
+export const WikiIndex = Schema.Struct({
+  domainPages: Schema.Array(
+    Schema.Struct({
+      slug: Schema.String,
+      title: Schema.String,
+      ruleCount: Schema.Int,
+      fromOverlay: Schema.Boolean,
+    }),
+  ),
+  knowledgeArticles: Schema.Array(
+    Schema.Struct({
+      slug: Schema.String,
+      title: Schema.String,
+      summary: Schema.String,
+      fromOverlay: Schema.Boolean,
+    }),
+  ),
+  adrs: Schema.Array(
+    Schema.Struct({
+      adrId: Schema.String,
+      title: Schema.String,
+      status: Schema.Literals(["accepted", "superseded"]),
+      fromOverlay: Schema.Boolean,
+    }),
+  ),
+  glossaryTermCount: Schema.Int,
+});
+export type WikiIndex = typeof WikiIndex.Type;
+
+const Changes = <S extends Schema.Top>(value: S) =>
+  Schema.Struct({
+    added: Schema.Array(value),
+    modified: Schema.Array(value),
+    removed: Schema.Array(value),
+  });
+
+/**
+ * What a Goal's active Overlay changes against Base, by entry: added and modified carry the
+ * Overlay's entry, removed the Base entry it deletes. An ADR the Overlay newly marks superseded is
+ * listed under `superseded`, not `modified`.
+ */
+export const OverlayChanges = Schema.Struct({
+  domainPages: Changes(DomainPageHeader),
+  domainRules: Changes(DomainRule),
+  knowledgeArticles: Changes(KnowledgeArticle),
+  adrs: Schema.Struct({ ...Changes(Adr).fields, superseded: Schema.Array(Adr) }),
+  glossaryTerms: Changes(GlossaryTerm),
+});
+export type OverlayChanges = typeof OverlayChanges.Type;
+
+/** The keys Base holds, each kind apart; glossary terms lowercased. */
+export const BaseKeys = Schema.Struct({
+  pageSlugs: Schema.Array(Schema.String),
+  ruleKeys: Schema.Array(Schema.String),
+  knowledgeSlugs: Schema.Array(Schema.String),
+  adrIds: Schema.Array(Schema.String),
+  domainTerms: Schema.Array(Schema.String),
+  codeTerms: Schema.Array(Schema.String),
+});
+export type BaseKeys = typeof BaseKeys.Type;
+
+/** A memory node a wiki entry cites as provenance that later turns corrected or retracted. */
+export const ChallengedProvenanceNode = Schema.Struct({
+  nodeId: Schema.String,
+  appliedCount: Schema.Int,
+  unconfirmedCount: Schema.Int,
+  latestReason: Schema.NullOr(Schema.String),
+  latestChallengingNodeId: Schema.NullOr(Schema.String),
+});
+export type ChallengedProvenanceNode = typeof ChallengedProvenanceNode.Type;
+
+/** An Overlay of the project as its list shows it: the Goal's conversation, size and conflicts. */
+export const OverlaySummary = Schema.Struct({
+  goalInstanceId: Schema.String,
+  sessionId: Schema.NullOr(Schema.String),
+  sessionTitle: Schema.NullOr(Schema.String),
+  status: OverlayStatus,
+  baseRevisionAtOpen: Schema.Int,
+  openedAt: Schema.String,
+  promotedRevision: Schema.NullOr(Schema.Int),
+  entryCount: Schema.Int,
+  conflictCount: Schema.Int,
+});
+export type OverlaySummary = typeof OverlaySummary.Type;
 
 /** A glossary write whose domainTerm or codeTerm another entry already holds, case aside. */
 export class GlossaryTermTaken extends Schema.TaggedError<

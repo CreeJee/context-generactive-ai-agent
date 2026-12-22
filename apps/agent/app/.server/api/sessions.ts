@@ -27,7 +27,7 @@ import {
   allCopyText,
   preReleaseBriefing,
   questionBundles,
-  overlayDiff,
+  wikiDiff,
 } from "memory-agent";
 import { AppApi, WikiCommand } from "memory-agent/app-api";
 import { kanbanRefusal } from "../kanban-failures.ts";
@@ -199,18 +199,13 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
       wiki: ({ params: { session } }) =>
         Effect.gen(function* () {
           const { projectId, goalInstanceId } = yield* goalOf(session);
-          const view = yield* wiki.readGoalView(projectId, goalInstanceId);
           const overlay = yield* wiki.findOverlay(projectId, goalInstanceId);
-          const activeOverlay = yield* wiki.activeOverlay(projectId, goalInstanceId);
           return {
             goalInstanceId,
             overlayStatus: Option.getOrNull(Option.map(overlay, ({ status }) => status)),
-            view,
-            diff: overlayDiff({ base: yield* wiki.readBase(projectId), effective: view }),
-            conflicts: yield* Option.match(activeOverlay, {
-              onNone: () => Effect.succeed([]),
-              onSome: wiki.detectOverlayConflicts,
-            }),
+            view: yield* wiki.readGoalView(projectId, goalInstanceId),
+            diff: wikiDiff(yield* wiki.readOverlayChanges(projectId, goalInstanceId)),
+            conflicts: yield* wiki.detectOverlayConflicts(projectId, goalInstanceId),
           };
         }).pipe(Effect.catchTags(factoryReadRefusals)),
       changeWiki: ({ params: { session }, payload }) =>

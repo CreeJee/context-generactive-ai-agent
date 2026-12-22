@@ -14,7 +14,13 @@ import {
 import { WikiDiff } from "../../questions/briefing.ts";
 import { AgentAssumption, StakeholderQuestion } from "../../questions/contracts.ts";
 import { SkillCatalog } from "../../skills/contracts.ts";
-import { OverlayStatus, WikiConflict, WikiView } from "../../wiki/contracts.ts";
+import {
+  ChallengedProvenanceNode,
+  OverlayStatus,
+  OverlaySummary,
+  WikiConflict,
+  WikiView,
+} from "../../wiki/contracts.ts";
 import { ProjectBoard } from "../../workflow/contracts.ts";
 import { appRefusalFields, refusalWith, SameSite } from "../refusal.ts";
 import { JsonTaggedUnion } from "../../json-tagged-union.ts";
@@ -89,28 +95,6 @@ export const ProjectKanbanCommand = JsonTaggedUnion({
 });
 export type ProjectKanbanCommand = typeof ProjectKanbanCommand.Type;
 
-export const ProjectOverlaySummary = Schema.Struct({
-  goalInstanceId: Schema.String,
-  sessionId: Schema.NullOr(Schema.String),
-  sessionTitle: Schema.NullOr(Schema.String),
-  status: OverlayStatus,
-  baseRevisionAtOpen: Schema.Int,
-  openedAt: Schema.String,
-  promotedRevision: Schema.NullOr(Schema.Int),
-  entryCount: Schema.Int,
-  conflictCount: Schema.Int,
-});
-export type ProjectOverlaySummary = typeof ProjectOverlaySummary.Type;
-
-export const ChallengedProvenanceNode = Schema.Struct({
-  nodeId: Schema.String,
-  appliedCount: Schema.Int,
-  unconfirmedCount: Schema.Int,
-  latestReason: Schema.NullOr(Schema.String),
-  latestChallengingNodeId: Schema.NullOr(Schema.String),
-});
-export type ChallengedProvenanceNode = typeof ChallengedProvenanceNode.Type;
-
 export const ProjectStakeholderQuestion = Schema.Struct({
   goalInstanceId: Schema.String,
   sessionId: Schema.NullOr(Schema.String),
@@ -144,7 +128,7 @@ export const ProjectWikiView = Schema.Struct({
   view: WikiView,
   diff: Schema.NullOr(WikiDiff),
   conflicts: Schema.Array(WikiConflict),
-  overlays: Schema.Array(ProjectOverlaySummary),
+  overlays: Schema.Array(OverlaySummary),
   challengedProvenance: Schema.Array(ChallengedProvenanceNode),
   questions: Schema.Array(ProjectStakeholderQuestion),
   assumptions: Schema.Array(ProjectAgentAssumption),

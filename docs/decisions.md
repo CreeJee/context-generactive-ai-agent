@@ -7570,3 +7570,13 @@ T3 Code 설정 패널·프로젝트 설정·Goal 보드 런타임 화면에는 �
   - 승인(approve)은 스펙을 잠그거나 제안을 받아들이는 일, 승격(promote)은 Base에 반영하는 일이다.
 - 이어서 맞춘 것(사용자): 제안은 id 접두사(`wiki-distill:`)가 아니라 `wiki_overlays.origin`(`goal` | `wiki_proposal`)으로 구분하고, 기존 제안 id는 uuid만 남긴다(`wikiProposalOriginMigration`, 승격된 이력을 고치는 동안만 더하기 전용 트리거를 내렸다 다시 만든다). 대기 중인 제안인지는 `Wiki.findPendingWikiProposal`이 SQL에서 origin과 상태로 고른다. 공유 노드 필터(`meaningfulNodeFilter`, `embeddedKindFilter`)와 그 쿼리의 별칭은 `node`, `node_vector`, `interpret_job`, `suppressed_node`다. `read_wiki_page`의 `kind`는 위키 항목 kind와 같은 `domain_page`, `adr`, `knowledge_article`이다.
 - 그대로 둔 것: 저장된 kind 값(`glossary_term`, `knowledge_article` 등)은 이미 이 용어와 같다. 컬럼 이름 `goal_instance_id`는 제안의 id도 담지만 바꾸지 않았다.
+
+## 위키는 필요한 것만 SQL로 골라 읽는다 (2026-12-22)
+
+- 계기: 위키 도구와 화면이 뷰 전체를 읽은 뒤 앱에서 `filter`·`find`·집합 비교로 다시 골랐다(사용자: "전체적으로 다 불러온 뒤에 정제하는 거들을 정리"). 충돌 탐지는 프로젝트의 모든 Overlay 키를 읽어 `conflicts.ts`에서 판정했고, 프로젝트 위키 화면은 그것을 Overlay마다 되풀이했다. diff는 Base 뷰와 유효 뷰를 통째로 읽어 비교했다.
+- 결정: 위키 서비스가 질문마다 좁은 조회를 둔다. 앱은 렌더링만 한다.
+  - 충돌: `overlayConflictsOf` CTE 하나가 프로젝트의 활성 Overlay별 충돌을 낸다. `detectOverlayConflicts(projectId, goalInstanceId)`는 그 Goal 것을 정렬해 JSON 배열로, `listOverlays`는 Overlay마다 개수와 Goal의 대화를 함께 준다. `conflicts.ts`는 지웠다.
+  - diff: `readOverlayChanges`가 활성 Overlay 항목을 Base 항목에 LEFT JOIN해 added·modified·removed·superseded를 낸다. Overlay만 Base와 다를 수 있으므로 두 뷰를 비교할 필요가 없다. 도메인 페이지 변경은 페이지 머리 항목으로 센다(규칙만 있는 페이지는 규칙 변경으로만 나온다). `wikiDiff(changes)`는 한국어 요약만 붙인다.
+  - MCP: `list_wiki`는 `readWikiIndex`(본문 없이 제목·개수; 응답 필드 `ruleCount`, `glossaryTermCount`), `read_wiki_page`는 `findDomainPage`·`findKnowledgeArticle`·`findAdr`, `read_glossary`는 `readGlossaryTerms`(SQLite `lower`라 대소문자 무시는 ASCII만)로 읽는다.
+  - provenance 챌린지(`listChallengedProvenance`), 계획 그래프의 accepted ADR(`listAcceptedAdrs`), 위키화 잡이 이미 있는 키(`readBaseKeys`)도 SQL에서 고르고, 대기 중인 제안 폐기(`discardPendingWikiProposals`)와 페이지 삭제 때 규칙 tombstone은 쿼리 하나로 한다.
+- 그대로 둔 것: 위키 전체가 필요한 곳(`read_wiki` 에이전트 도구, 프로젝트 위키 화면의 뷰와 마크다운)은 뷰를 읽는다.

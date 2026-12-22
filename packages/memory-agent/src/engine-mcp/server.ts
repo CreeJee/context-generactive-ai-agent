@@ -93,7 +93,7 @@ import { GoalQuestions } from "../questions/questions.ts";
 import { path } from "../runtime/synchronous-path.ts";
 import { UserMessageDelivery } from "../sessions/message-delivery.ts";
 import { findMemoryUse, readEvidence, traceEvidence } from "../tools/memory.ts";
-import { type Adr, AdrStatus, type WikiView } from "../wiki/contracts.ts";
+import { type Adr, AdrStatus } from "../wiki/contracts.ts";
 import { type Overlay, Wiki } from "../wiki/wiki.ts";
 import { engineMcpToken, mcpTokenFile } from "./token.ts";
 import { waitForBoard } from "./wait-board.ts";
@@ -1253,22 +1253,19 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
   });
 
   /**
-   * The wiki's effective view for the folder's project: Base, with the Goal Overlay of
-   * `conversation` when that conversation has a Goal and belongs to the same project.
+   * Reads the folder's project wiki: Base, with the Goal Overlay of `conversation` when that
+   * conversation has a Goal with an active Overlay and belongs to the same project.
    */
   const wikiRead = (
     folder: string,
     conversation: string | undefined,
     read: (read: {
-      readonly view: WikiView;
+      readonly wiki: Wiki["Service"];
+      readonly projectId: string;
       readonly baseRevision: number;
-      /** The Goal Overlay the view applies, when the conversation's Goal has an active one. */
+      /** The Goal Overlay the read applies, when the conversation's Goal has an active one. */
       readonly overlay: Option.Option<Overlay>;
-    }) => Effect.Effect<
-      CallToolResult,
-      SqlError.SqlError | Schema.SchemaError,
-      SqlClient.SqlClient
-    >,
+    }) => Effect.Effect<CallToolResult, SqlError.SqlError | Schema.SchemaError>,
   ) =>
     Effect.gen(function* () {
       const project = yield* projectAt(yield* api.projects, folder);
@@ -1284,12 +1281,8 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
           onNone: () => Effect.succeedNone,
           onSome: (goal) => wiki.activeOverlay(projectId, goal),
         });
-        const view = yield* Option.match(overlay, {
-          onNone: () => wiki.readBase(projectId),
-          onSome: wiki.readOverlayView,
-        });
         const baseRevision = yield* wiki.readBaseRevision(projectId);
-        return yield* read({ view, baseRevision, overlay });
+        return yield* read({ wiki, projectId, baseRevision, overlay });
       }).pipe(Effect.catch(() => refused({ error: "wiki_read_failed" })));
     });
 
@@ -1297,66 +1290,29 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     folder,
     conversation,
   }: typeof ListWikiInput.Type) {
-    const wiki = yield* Wiki;
-    return yield* wikiRead(folder, conversation, ({ view, baseRevision, overlay }) =>
+    return yield* wikiRead(folder, conversation, ({ wiki, projectId, baseRevision, overlay }) =>
       Effect.gen(function* () {
+        const index = yield* wiki.readWikiIndex(projectId, overlay);
         const conflicts = yield* Option.match(overlay, {
           onNone: () => Effect.succeed([]),
-          onSome: wiki.detectOverlayConflicts,
+          onSome: ({ goalInstanceId }) => wiki.detectOverlayConflicts(projectId, goalInstanceId),
         });
+        const challenged = yield* wiki.listChallengedProvenance(projectId, overlay);
         return yield* answered({
           baseRevision,
           goalInstanceId: Option.getOrNull(Option.map(overlay, (active) => active.goalInstanceId)),
           overlayStatus: Option.getOrNull(Option.map(overlay, ({ status }) => status)),
           // Conflicts name their type in a plain field: the model never sees a _tag.
           conflicts: conflicts.map(({ _tag, ...fields }) => ({ conflict: _tag, ...fields })),
-          domainPages: view.domainPages.map(({ value, fromOverlay }) => ({
-            slug: value.slug,
-            title: value.title,
-            rules: value.rules.length,
-            fromOverlay,
-          })),
-          knowledgeArticles: view.knowledgeArticles.map(({ value, fromOverlay }) => ({
-            slug: value.slug,
-            title: value.title,
-            summary: value.summary,
-            fromOverlay,
-          })),
-          adrs: view.adrs.map(({ value, fromOverlay }) => ({
-            adrId: value.adrId,
-            title: value.title,
-            status: adrView(value).status,
-            fromOverlay,
-          })),
-          glossaryTerms: view.glossaryTerms.length,
-          challengedProvenance: yield* challengedProvenanceOf(view),
+          domainPages: index.domainPages,
+          knowledgeArticles: index.knowledgeArticles,
+          adrs: index.adrs,
+          glossaryTermCount: index.glossaryTermCount,
+          challengedProvenance: challenged.map(({ nodeId }) => nodeId),
         });
       }),
     );
   });
-
-  const challengedProvenanceOf = (view: WikiView) =>
-    Effect.gen(function* () {
-      const nodeIds = Arr.dedupe(
-        [
-          ...view.domainPages.flatMap(({ value }) =>
-            value.rules.map((rule) => rule.provenance.nodeId),
-          ),
-          ...view.knowledgeArticles.map(({ value }) => value.provenance.nodeId),
-          ...view.glossaryTerms.map(({ value }) => value.provenance.nodeId),
-        ].filter((id): id is string => id !== undefined && id.length > 0),
-      );
-      if (nodeIds.length === 0) return [];
-      const sql = yield* SqlClient.SqlClient;
-      const rows = yield* SqlSchema.findAll({
-        Request: Schema.Array(Schema.String),
-        Result: Schema.Struct({ target_id: Schema.String }),
-        execute: (ids) => sql`
-          SELECT DISTINCT target_id FROM interpretations
-          WHERE target_id IN ${sql.in(ids)} AND kind IN ('corrects', 'retracts')`,
-      })(nodeIds);
-      return rows.map((row) => row.target_id);
-    });
 
   const readWikiPage = Effect.fn("EngineMcp.readWikiPage")(function* ({
     folder,
@@ -1364,35 +1320,29 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     slug,
     conversation,
   }: typeof ReadWikiPageInput.Type) {
-    return yield* wikiRead(folder, conversation, ({ view, baseRevision }) => {
+    return yield* wikiRead(folder, conversation, ({ wiki, projectId, baseRevision, overlay }) => {
       const shown = <A, B>(
-        found: Option.Option<{ value: A; fromOverlay: boolean }>,
+        lookup: Effect.Effect<
+          Option.Option<{ readonly value: A; readonly fromOverlay: boolean }>,
+          SqlError.SqlError | Schema.SchemaError
+        >,
         page: (value: A) => B,
       ) =>
-        Option.match(found, {
-          onNone: () => refused({ error: "not_found", kind, slug }),
-          onSome: ({ value, fromOverlay }) =>
-            answered({ kind, baseRevision, fromOverlay, page: page(value) }),
-        });
+        Effect.flatMap(lookup, (found) =>
+          Option.match(found, {
+            onNone: () => refused({ error: "not_found", kind, slug }),
+            onSome: ({ value, fromOverlay }) =>
+              answered({ kind, baseRevision, fromOverlay, page: page(value) }),
+          }),
+        );
       return Match.value(kind).pipe(
         Match.when("domain_page", () =>
-          shown(
-            Arr.findFirst(view.domainPages, ({ value }) => value.slug === slug),
-            (page) => page,
-          ),
+          shown(wiki.findDomainPage(projectId, overlay, slug), (page) => page),
         ),
         Match.when("knowledge_article", () =>
-          shown(
-            Arr.findFirst(view.knowledgeArticles, ({ value }) => value.slug === slug),
-            (article) => article,
-          ),
+          shown(wiki.findKnowledgeArticle(projectId, overlay, slug), (article) => article),
         ),
-        Match.when("adr", () =>
-          shown(
-            Arr.findFirst(view.adrs, ({ value }) => value.adrId === slug),
-            adrView,
-          ),
-        ),
+        Match.when("adr", () => shown(wiki.findAdr(projectId, overlay, slug), adrView)),
         Match.exhaustive,
       );
     });
@@ -1403,19 +1353,12 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     query,
     conversation,
   }: typeof ReadGlossaryInput.Type) {
-    const needle = (query ?? "").trim().toLowerCase();
-    return yield* wikiRead(folder, conversation, ({ view, baseRevision, overlay }) =>
-      answered({
+    return yield* wikiRead(folder, conversation, ({ wiki, projectId, baseRevision, overlay }) =>
+      Effect.map(wiki.readGlossaryTerms(projectId, overlay, (query ?? "").trim()), (terms) => ({
         baseRevision,
         goalInstanceId: Option.getOrNull(Option.map(overlay, (active) => active.goalInstanceId)),
-        entries: view.glossaryTerms
-          .filter(
-            ({ value }) =>
-              value.domainTerm.toLowerCase().includes(needle) ||
-              value.codeTerm.toLowerCase().includes(needle),
-          )
-          .map(({ value, fromOverlay }) => ({ ...value, fromOverlay })),
-      }),
+        entries: terms.map(({ value, fromOverlay }) => ({ ...value, fromOverlay })),
+      })).pipe(Effect.flatMap(answered)),
     );
   });
 
@@ -2744,7 +2687,7 @@ Answer only what the user decided. Answers the decision, the card before and aft
       "list_wiki",
       {
         description:
-          "List the wiki of the engine project a folder belongs to: its base revision, the domain pages (slug, title, how many rules), non-normative knowledge articles (slug, title, summary), the ADRs (adrId, title, status), how many glossary entries it has, and any memory nodeIds cited by provenance that have recorded corrections/retractions (`challengedProvenance`). Read-only; only that project's wiki. With `conversation`, the view of that conversation's Goal: Base with the Goal's Overlay, `fromOverlay` marking what the Overlay changed; without it, or for a conversation of another project or without a Goal, Base alone. Answers `{ error: project_not_found }` when the folder is in no project. Read one page with read_wiki_page.",
+          "List the wiki of the engine project a folder belongs to: its base revision, the domain pages (slug, title, `ruleCount`), non-normative knowledge articles (slug, title, summary), the ADRs (adrId, title, status), `glossaryTermCount`, and any memory nodeIds cited by provenance that have recorded corrections/retractions (`challengedProvenance`). Read-only; only that project's wiki. With `conversation`, the view of that conversation's Goal: Base with the Goal's Overlay, `fromOverlay` marking what the Overlay changed; without it, or for a conversation of another project or without a Goal, Base alone. Answers `{ error: project_not_found }` when the folder is in no project. Read one page with read_wiki_page.",
         inputSchema: listWikiSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
       },
