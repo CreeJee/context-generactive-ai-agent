@@ -1844,7 +1844,32 @@ testAgent()("engine MCP endpoint", (it) => {
                 yield* Ref.set(scanStateRef, nextState);
                 return Response.json({ state: nextState });
               }
-              return Response.json({ state: yield* Ref.get(scanStateRef), scan: null });
+              return Response.json({
+                state: yield* Ref.get(scanStateRef),
+                scan: {
+                  generatedAt: "2026-12-18T00:00:00.000Z",
+                  reports: [
+                    {
+                      repository: "/work/app",
+                      file: "/store/improvements/app.md",
+                      markdown: "# A long report body",
+                      items: [
+                        {
+                          id: "tool-failure-1",
+                          repository: "/work/app",
+                          source: "tool_failure",
+                          title: "Tests time out under load",
+                          count: 3,
+                          evidence: ["node-1"],
+                          excerpts: ["an excerpt of the failing run"],
+                          latestAt: null,
+                          interpretation: { type: "failed", reason: "model_failed" },
+                        },
+                      ],
+                    },
+                  ],
+                },
+              });
             }
             return Response.json({ error: "not_found" }, { status: 404 });
           });
@@ -1861,8 +1886,23 @@ testAgent()("engine MCP endpoint", (it) => {
           goals: { concurrency: { configured: null } },
           memory: { summaryStartPercent: expect.any(Number) },
           tools: { kagi: { keyRegistered: false, enabled: false } },
-          improvements: { state: { type: "idle" } },
+          improvements: {
+            state: { type: "idle" },
+            scan: {
+              generatedAt: "2026-12-18T00:00:00.000Z",
+              reports: [
+                {
+                  repository: "/work/app",
+                  file: "/store/improvements/app.md",
+                  itemTitles: ["Tests time out under load"],
+                },
+              ],
+            },
+          },
         });
+        const settingsText = yield* encodeJson(initial.value);
+        expect(settingsText).not.toContain("A long report body");
+        expect(settingsText).not.toContain("an excerpt of the failing run");
 
         const registered = yield* called(client, "configure_project", {
           action: "register",
