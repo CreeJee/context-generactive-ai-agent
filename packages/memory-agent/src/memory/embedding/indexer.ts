@@ -1,20 +1,9 @@
-import {
-  Array as Arr,
-  Context,
-  Data,
-  Effect,
-  HashMap,
-  HashSet,
-  Iterable,
-  Layer,
-  Option,
-  Schema,
-  Semaphore,
-} from "effect";
+import { Context, Data, Effect, Layer, Option, Schema, Semaphore } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
 import { AppEvents } from "../../events/app-events.ts";
 import { embeddedKindFilter, meaningfulNodeFilter } from "../quality.ts";
 import type { ChunkSpan } from "./chunks.ts";
+import { LexicalDocument } from "../native-search/worker-protocol.ts";
 import { Embedder } from "./embedder.ts";
 import { VectorIndex } from "./vector-index.ts";
 
@@ -34,12 +23,11 @@ type Pending = typeof Pending.Type;
  * wait behind it, at a few MB a second, and the batch must answer within the owner's reply time.
  */
 const lexicalBatchBytes = 1 << 20;
-const LexicalChange = Schema.Struct({ id: Schema.Finite, node_seq: Schema.Finite });
-const NodeBytes = Schema.Struct({ seq: Schema.Finite, bytes: Schema.Finite });
-const LexicalNode = Schema.Struct({
-  seq: Schema.Finite,
-  project_id: Schema.String,
-  text: Schema.String,
+const LexicalBatch = Schema.Struct({
+  lastChangeId: Schema.Finite,
+  changeCount: Schema.Finite,
+  documents: Schema.fromJsonString(Schema.Array(LexicalDocument)),
+  removed: Schema.fromJsonString(Schema.Array(Schema.Finite)),
 });
 
 /** How one batch is cut before embedding: whole nodes, or the embedder's chunk windows. */
@@ -122,24 +110,36 @@ const make = Effect.gen(function* () {
   });
   // Two batches reading the same journal rows would apply them twice, the second after newer ones.
   const oneLexicalBatchAtATime = yield* Semaphore.make(1);
-  const selectChanges = SqlSchema.findAll({
+  // The longest prefix of the journal within lexicalBatchBytes, and never less than one change. Each
+  // change counts its node's size, so a node journaled twice counts twice; a node that is gone
+  // counts nothing. octet_length reads a column's size from its record header, not its text.
+  const selectLexicalBatch = SqlSchema.findOneOption({
     Request: Schema.Finite,
-    Result: LexicalChange,
-    execute: (limit) => sql`SELECT id, node_seq FROM lexical_changes ORDER BY id LIMIT ${limit}`,
-  });
-  // octet_length reads a column's size from its record header, not its text.
-  const selectBytes = SqlSchema.findAll({
-    Request: Schema.Array(Schema.Finite),
-    Result: NodeBytes,
-    execute: (seqs) =>
-      sql`SELECT seq, octet_length(text) AS bytes FROM nodes WHERE seq IN ${sql.in(seqs)}`,
-  });
-  const selectSearchable = SqlSchema.findAll({
-    Request: Schema.Array(Schema.Finite),
-    Result: LexicalNode,
-    execute: (seqs) => sql`
-      SELECT node.seq, node.project_id, node.text FROM nodes node
-      WHERE node.seq IN ${sql.in(seqs)} AND ${sql.literal(meaningfulNodeFilter)}`,
+    Result: LexicalBatch,
+    execute: (limit) => sql`
+      WITH journal AS (
+        SELECT change.id, change.node_seq,
+          row_number() OVER (ORDER BY change.id) AS position,
+          sum(coalesce(octet_length(node.text), 0)) OVER (ORDER BY change.id) AS running_bytes
+        FROM (SELECT id, node_seq FROM lexical_changes ORDER BY id LIMIT ${limit}) change
+        LEFT JOIN nodes node ON node.seq = change.node_seq),
+      applied AS (
+        SELECT id, node_seq FROM journal
+        WHERE position = 1 OR running_bytes <= ${lexicalBatchBytes}),
+      applied_node AS (
+        SELECT applied.node_seq, min(applied.id) AS first_change_id,
+          EXISTS (SELECT 1 FROM nodes node
+            WHERE node.seq = applied.node_seq AND ${sql.literal(meaningfulNodeFilter)}) AS searchable
+        FROM applied GROUP BY applied.node_seq)
+      SELECT max(applied.id) AS "lastChangeId", count(*) AS "changeCount",
+        (SELECT json_group_array(json_object(
+            'seq', node.seq, 'project', node.project_id, 'text', node.text) ORDER BY node.seq)
+          FROM applied_node JOIN nodes node ON node.seq = applied_node.node_seq
+          WHERE applied_node.searchable) AS documents,
+        (SELECT json_group_array(applied_node.node_seq ORDER BY applied_node.first_change_id)
+          FROM applied_node WHERE NOT applied_node.searchable) AS removed
+      FROM applied
+      HAVING count(*) > 0`,
   });
   // Runs end concurrently; two batches picking the same pending nodes would index them twice.
   const oneBatchAtATime = yield* Semaphore.make(1);
@@ -276,37 +276,14 @@ const make = Effect.gen(function* () {
    */
   const lexicalBatch = (limit: number) =>
     Effect.gen(function* () {
-      const changes = yield* selectChanges(limit).pipe(Effect.mapError(failed("read-failed")));
-      if (changes.length === 0) return 0;
-      const sizes = yield* selectBytes(
-        Arr.dedupe(Iterable.map(changes, (change) => change.node_seq)),
-      ).pipe(Effect.mapError(failed("read-failed")));
-      const bytesOf = HashMap.fromIterable(
-        Iterable.map(sizes, (row) => [row.seq, row.bytes] as const),
-      );
-      // The longest prefix of the journal within the budget, and never less than one change.
-      const taken = changes.reduce<{ readonly count: number; readonly bytes: number }>(
-        (cut, change, index) => {
-          const bytes =
-            cut.bytes + Option.getOrElse(HashMap.get(bytesOf, change.node_seq), () => 0);
-          return cut.count === index && (index === 0 || bytes <= lexicalBatchBytes)
-            ? { count: index + 1, bytes }
-            : cut;
-        },
-        { count: 0, bytes: 0 },
-      ).count;
-      const applied = changes.slice(0, taken);
-      const seqs = Arr.dedupe(Iterable.map(applied, (change) => change.node_seq));
-      const searchable = yield* selectSearchable(seqs).pipe(Effect.mapError(failed("read-failed")));
-      const kept = HashSet.fromIterable(Iterable.map(searchable, (node) => node.seq));
-      yield* vectors.applyLexical(
-        searchable.map((node) => ({ seq: node.seq, project: node.project_id, text: node.text })),
-        seqs.filter((seq) => !HashSet.has(kept, seq)),
-      );
-      yield* sql`DELETE FROM lexical_changes WHERE id <= ${applied.at(-1)!.id}`.pipe(
+      const batch = yield* selectLexicalBatch(limit).pipe(Effect.mapError(failed("read-failed")));
+      if (Option.isNone(batch)) return 0;
+      const { lastChangeId, changeCount, documents, removed } = batch.value;
+      yield* vectors.applyLexical(documents, removed);
+      yield* sql`DELETE FROM lexical_changes WHERE id <= ${lastChangeId}`.pipe(
         Effect.mapError(failed("mapping-commit-failed")),
       );
-      return applied.length;
+      return changeCount;
     }).pipe(oneLexicalBatchAtATime.withPermits(1));
 
   /** Runs `work` in batches until nothing is pending or `budget` nodes have been done. */

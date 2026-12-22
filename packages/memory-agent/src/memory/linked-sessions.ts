@@ -105,27 +105,43 @@ const make = Effect.gen(function* () {
   const sessionOf = SqlSchema.findOneOption({
     Request: Schema.String,
     Result: Schema.Struct({
-      project_id: Schema.String,
+      projectId: Schema.String,
       title: Schema.NullOr(Schema.String),
-      project_name: Schema.String,
-      cross_recall_excluded: Schema.Finite,
+      projectName: Schema.String,
+      crossRecallExcluded: Schema.BooleanFromBit,
     }),
-    execute: (sessionId) => sql`SELECT s.project_id, s.title, p.name AS project_name,
-        p.cross_recall_excluded
-      FROM sessions s JOIN projects p ON p.id = s.project_id WHERE s.id = ${sessionId}`,
+    execute: (sessionId) => sql`
+      SELECT session.project_id AS "projectId", session.title, project.name AS "projectName",
+        project.cross_recall_excluded AS "crossRecallExcluded"
+      FROM sessions session JOIN projects project ON project.id = session.project_id
+      WHERE session.id = ${sessionId}`,
   });
-  // The count is over every message, taken before the limit.
-  const latestMessages = SqlSchema.findAll({
+  // The latest messages, oldest first; the total counts every message, not only those listed.
+  const latestMessages = SqlSchema.findOne({
     Request: Schema.String,
     Result: Schema.Struct({
-      id: Schema.String,
-      kind: Schema.Literals(["user", "assistant"]),
-      text: Schema.String,
+      messages: Schema.fromJsonString(
+        Schema.Array(
+          Schema.Struct({
+            id: Schema.String,
+            kind: Schema.Literals(["user", "assistant"]),
+            text: Schema.String,
+          }),
+        ),
+      ),
       total: Schema.Finite,
     }),
-    execute: (sessionId) => sql`SELECT id, kind, text, count(*) OVER () AS total FROM nodes
-      WHERE session_id = ${sessionId} AND kind IN ('user', 'assistant') AND text <> ''
-      ORDER BY seq DESC LIMIT ${linkedMessageLimit}`,
+    execute: (sessionId) => sql`
+      SELECT
+        (SELECT json_group_array(json_object('id', latest.id, 'kind', latest.kind, 'text', latest.text)
+            ORDER BY latest.seq)
+          FROM (SELECT message.seq, message.id, message.kind, message.text FROM nodes message
+            WHERE message.session_id = ${sessionId} AND message.kind IN ('user', 'assistant')
+              AND message.text <> ''
+            ORDER BY message.seq DESC LIMIT ${linkedMessageLimit}) latest) AS messages,
+        (SELECT count(*) FROM nodes message
+          WHERE message.session_id = ${sessionId} AND message.kind IN ('user', 'assistant')
+            AND message.text <> '') AS total`,
   });
 
   const resolve = (projectId: string, link: SessionLink) =>
@@ -133,24 +149,26 @@ const make = Effect.gen(function* () {
       sessionOf(link.sessionId),
       Option.match({
         onNone: () => Effect.succeed(LinkedSession.Unknown({ link })),
-        onSome: (row) =>
-          Match.value(row).pipe(
-            Match.when({ project_id: (id) => id !== link.projectId }, () =>
+        onSome: (session) =>
+          Match.value(session).pipe(
+            Match.when({ projectId: (id) => id !== link.projectId }, () =>
               Effect.succeed(LinkedSession.Unknown({ link })),
             ),
-            Match.when({ project_id: (id) => id !== projectId, cross_recall_excluded: 1 }, () =>
-              Effect.succeed(LinkedSession.Closed({ link, projectName: row.project_name })),
+            Match.when({ projectId: (id) => id !== projectId, crossRecallExcluded: true }, () =>
+              Effect.succeed(LinkedSession.Closed({ link, projectName: session.projectName })),
             ),
             Match.orElse(() =>
-              Effect.map(latestMessages(link.sessionId), (rows) =>
+              Effect.map(latestMessages(link.sessionId), ({ messages, total }) =>
                 LinkedSession.Open({
                   link,
-                  projectName: row.project_name,
-                  title: row.title,
-                  messages: rows
-                    .map(({ id, kind, text }) => ({ id, kind, snippet: oneLine(text) }))
-                    .toReversed(),
-                  total: rows[0]?.total ?? 0,
+                  projectName: session.projectName,
+                  title: session.title,
+                  messages: messages.map(({ id, kind, text }) => ({
+                    id,
+                    kind,
+                    snippet: oneLine(text),
+                  })),
+                  total,
                 }),
               ),
             ),
@@ -161,7 +179,7 @@ const make = Effect.gen(function* () {
   return {
     /** The conversations the user linked in `sessionId`'s messages, other than itself. */
     linked: Effect.fn("LinkedSessions.linked")(function* (projectId: string, sessionId: string) {
-      const links = sessionLinksIn((yield* linkingTexts(sessionId)).map((row) => row.text))
+      const links = sessionLinksIn((yield* linkingTexts(sessionId)).map((message) => message.text))
         .filter((link) => link.sessionId !== sessionId)
         .slice(0, maxLinkedSessions);
       return yield* Effect.forEach(links, (link) => resolve(projectId, link), { concurrency: 1 });
