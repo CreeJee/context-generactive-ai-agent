@@ -105,6 +105,13 @@ const SessionTitleRow = Schema.Struct({
   title: Schema.NullOr(Schema.String),
 });
 
+/** Rows grouped once by node, keeping their order: a lookup per node instead of a scan. */
+const groupedBy = <Row>(rows: ReadonlyArray<Row>, nodeIdOf: (row: Row) => string) => {
+  const groups = HashMap.fromIterable(Object.entries(Arr.groupBy(rows, nodeIdOf)));
+  return (nodeId: string): ReadonlyArray<Row> =>
+    Option.getOrElse(HashMap.get(groups, nodeId), () => []);
+};
+
 const matchesKindFilter = (
   kind: NodeKind,
   filter: ProjectMemoryKindFilter,
@@ -322,13 +329,9 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
 
     return handlers.handleAll({
       list: ({ query }) =>
-        Effect.orDie(
-          query.hidden === "1"
-            ? Effect.map(projects.listAll, (all) =>
-                all.filter((project) => project.hiddenAt !== null),
-              )
-            : projects.list,
-        ).pipe(Effect.flatMap(listed)),
+        Effect.orDie(query.hidden === "1" ? projects.listHidden : projects.list).pipe(
+          Effect.flatMap(listed),
+        ),
       add: ({ payload }) =>
         projects.add(payload.root).pipe(
           Effect.tap(() => events.publishGlobal("projects")),
@@ -551,28 +554,22 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
                 label: row.label.slice(0, 120),
                 linkedCount: row.linked_count,
               }));
-              const buildEnrichment = (
-                nodeIds: ReadonlyArray<string>,
-                sessionIds: ReadonlyArray<string>,
-              ) =>
-                Effect.all(
-                  [
-                    challengeRowsFor(nodeIds),
-                    topicRowsFor(nodeIds),
-                    sessionTitleRowsFor(Arr.dedupe(sessionIds)),
-                    outgoingCorrectionIdsFor(nodeIds),
-                  ],
-                  { concurrency: 1 },
+              const challengesAndTopicsFor = (nodeIds: ReadonlyArray<string>) =>
+                Effect.all([challengeRowsFor(nodeIds), topicRowsFor(nodeIds)], {
+                  concurrency: 1,
+                }).pipe(
+                  Effect.map(([challenges, topics]) => ({
+                    challengesOf: groupedBy(challenges, (entry) => entry.target_id),
+                    topicsOf: groupedBy(topics, (entry) => entry.from_id),
+                  })),
                 );
               const enrichBrowseRows = (rows: ReadonlyArray<typeof BrowseMemoryRow.Type>) =>
                 Effect.gen(function* () {
-                  const nodeIds = rows.map((row) => row.id);
-                  const sessionIds = rows.flatMap((row) =>
-                    row.session_id === null ? [] : [row.session_id],
+                  const { challengesOf, topicsOf } = yield* challengesAndTopicsFor(
+                    rows.map((row) => row.id),
                   );
-                  const [challenges, topics, ,] = yield* buildEnrichment(nodeIds, sessionIds);
                   return rows.map((row): ProjectMemoryItem => {
-                    const nodeChallenges = challenges.filter((entry) => entry.target_id === row.id);
+                    const nodeChallenges = challengesOf(row.id);
                     const superseded = Arr.dedupe(
                       nodeChallenges
                         .filter((entry) => entry.status === "applied")
@@ -584,9 +581,7 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
                         .map((entry) => entry.node_id),
                     );
                     const nodeTopics = Arr.dedupe(
-                      topics
-                        .filter((entry) => entry.from_id === row.id)
-                        .map((entry) => entry.topic_text.slice(0, 120)),
+                      topicsOf(row.id).map((entry) => entry.topic_text.slice(0, 120)),
                     );
                     return {
                       nodeId: row.id,
@@ -798,9 +793,10 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
                 const sessionIds = found.matches.flatMap((match) =>
                   match.sessionId === null ? [] : [match.sessionId],
                 );
-                const [challenges, topics, titles, outgoing] = yield* buildEnrichment(
-                  nodeIds,
-                  sessionIds,
+                const { challengesOf, topicsOf } = yield* challengesAndTopicsFor(nodeIds);
+                const [titles, outgoing] = yield* Effect.all(
+                  [sessionTitleRowsFor(Arr.dedupe(sessionIds)), outgoingCorrectionIdsFor(nodeIds)],
+                  { concurrency: 1 },
                 );
                 const titleMap = HashMap.fromIterable(
                   Iterable.map(titles, (row) => [row.id, row.title] as const),
@@ -808,7 +804,7 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
                 const primaryItems: ReadonlyArray<ProjectMemoryItem> = Arr.filterMap(
                   found.matches,
                   (match) => {
-                    const nodeChallenges = challenges.filter((row) => row.target_id === match.id);
+                    const nodeChallenges = challengesOf(match.id);
                     const unconfirmed = Arr.dedupe(
                       nodeChallenges
                         .filter((row) => row.status === "unconfirmed")
@@ -831,9 +827,7 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
                       return Result.failVoid;
                     }
                     const nodeTopics = Arr.dedupe(
-                      topics
-                        .filter((row) => row.from_id === match.id)
-                        .map((row) => row.topic_text.slice(0, 120)),
+                      topicsOf(match.id).map((entry) => entry.topic_text.slice(0, 120)),
                     );
                     if (
                       activeTopic !== null &&

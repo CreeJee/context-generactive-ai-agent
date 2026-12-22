@@ -77,6 +77,7 @@ SELECT state.is_current, state.display_format, state.cursor_valid, page.seq, pag
        EXISTS (SELECT 1 FROM chat_thread_display_messages
                WHERE thread_id = ?1 AND seq < (SELECT MIN(seq) FROM page)) AS has_earlier
 FROM state LEFT JOIN page ON 1 = 1
+ORDER BY page.seq
 `;
 
 const threadState = `
@@ -171,13 +172,11 @@ export class HistoryPageReader extends Context.Service<
         if (state.is_current === 0) return snapshot["not-ready"].make({ reason: "stale" });
         if (state.cursor_valid === 0) return snapshot["unknown-cursor"].make({});
         // The messages stay JSON text here; the chat snapshot (`snapshot.ts`) decodes the page's.
-        const shown = rows
-          .flatMap((row): Array<typeof PageMessage.Type> =>
-            row.seq === null
-              ? []
-              : [{ seq: row.seq, displayId: row.display_id, messages: row.messages }],
-          )
-          .toSorted((a, b) => a.seq - b.seq);
+        const shown = rows.flatMap((row): Array<typeof PageMessage.Type> =>
+          row.seq === null
+            ? []
+            : [{ seq: row.seq, displayId: row.display_id, messages: row.messages }],
+        );
         const truncated = state.has_earlier === 1;
         return snapshot.page.make({
           shown,

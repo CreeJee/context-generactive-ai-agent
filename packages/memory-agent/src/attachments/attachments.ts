@@ -1,6 +1,7 @@
 import {
   Array as EffectArray,
   HashMap,
+  Iterable,
   Option,
   DateTime,
   Clock,
@@ -131,6 +132,46 @@ const make = Effect.gen(function* () {
     execute: (nodeId) => sql`
       SELECT a.* FROM node_attachments l JOIN attachments a ON a.id = l.attachment_id
       WHERE l.node_id = ${nodeId} ORDER BY l.position`,
+  });
+  const selectForNodes = SqlSchema.findAll({
+    Request: Schema.fromJsonString(Schema.Array(Schema.String)),
+    Result: Schema.Struct({
+      nodeId: Schema.String,
+      attachments: Schema.fromJsonString(Schema.Array(Attachment)),
+    }),
+    execute: (nodeIds) => sql`
+      SELECT link.node_id AS "nodeId",
+        json_group_array(json_object('id', attachment.id, 'mimeType', attachment.mime_type,
+          'bytes', attachment.bytes, 'createdAt', attachment.created_at)
+          ORDER BY link.position) AS attachments
+      FROM node_attachments link JOIN attachments attachment ON attachment.id = link.attachment_id
+      WHERE link.node_id IN (SELECT value FROM json_each(${nodeIds}))
+      GROUP BY link.node_id`,
+  });
+  // The no-op update makes RETURNING give the row already stored, which DO NOTHING would not.
+  const storeAttachment = SqlSchema.findOneOption({
+    Request: Attachment,
+    Result: AttachmentRow,
+    execute: (attachment) => sql`
+      INSERT INTO attachments
+      VALUES (${attachment.id}, ${attachment.mimeType}, ${attachment.bytes}, ${attachment.createdAt})
+      ON CONFLICT(id) DO UPDATE SET id = id
+      RETURNING *`,
+  });
+  // Each id keeps its place in the list as its position, skipped ids included. `WHERE true`
+  // keeps SQLite from reading ON CONFLICT as the join's ON.
+  const linkStoredIds = SqlSchema.void({
+    Request: Schema.Struct({
+      nodeId: Schema.String,
+      attachmentIds: Schema.fromJsonString(Schema.Array(Schema.String)),
+    }),
+    execute: ({ nodeId, attachmentIds }) => sql`
+      INSERT INTO node_attachments (node_id, position, attachment_id)
+      SELECT ${nodeId}, carried.key, attachment.id
+      FROM json_each(${attachmentIds}) carried
+      JOIN attachments attachment ON attachment.id = carried.value
+      WHERE true
+      ON CONFLICT DO NOTHING`,
   });
   const selectSessionImages = SqlSchema.findOne({
     Request: Schema.String,
@@ -323,11 +364,10 @@ const make = Effect.gen(function* () {
         .pipe(Effect.catchTag("PlatformError", () => Effect.void));
       if (existing === undefined || Number(existing.size) !== bytes.length)
         yield* publish("save", path, bytes);
-      yield* sql`
-        INSERT INTO attachments
-        VALUES (${attachment.id}, ${attachment.mimeType}, ${attachment.bytes}, ${attachment.createdAt})
-        ON CONFLICT(id) DO NOTHING`;
-      const stored = (yield* get(attachment.id)) ?? attachment;
+      const stored = Option.match(yield* storeAttachment(attachment), {
+        onNone: () => attachment,
+        onSome: toAttachment,
+      });
       // Start eagerly without retaining the upload request buffer while Sharp waits in the queue.
       // An immediate chat call joins this same in-flight conversion through forModel.
       yield* conversionFor(stored);
@@ -410,18 +450,16 @@ const make = Effect.gen(function* () {
      * An id whose picture is already gone is skipped: the insert reads from `attachments`.
      */
     linkStored: (nodeId: string, attachmentIds: readonly string[]) =>
-      Effect.forEach(
-        attachmentIds,
-        (attachmentId, position) =>
-          sql`
-            INSERT INTO node_attachments (node_id, position, attachment_id)
-            SELECT ${nodeId}, ${position}, id FROM attachments WHERE id = ${attachmentId}
-            ON CONFLICT DO NOTHING`,
-        { discard: true, concurrency: 1 },
-      ),
+      linkStoredIds({ nodeId, attachmentIds }),
 
     forNode: (nodeId: string) =>
       Effect.map(selectForNode(nodeId), (rows) => rows.map(toAttachment)),
+
+    /** The images each of these messages carried, in order; a message with none is left out. */
+    forNodes: (nodeIds: readonly string[]) =>
+      Effect.map(selectForNodes(nodeIds), (rows) =>
+        HashMap.fromIterable(Iterable.map(rows, (row) => [row.nodeId, row.attachments] as const)),
+      ),
 
     /** Whether a user message of the session carried an image. */
     inSession: (sessionId: string) =>

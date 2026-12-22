@@ -1,4 +1,4 @@
-import { Array as Arr, Clock, Context, DateTime, Effect, Layer, Result, Schema } from "effect";
+import { Array as Arr, Clock, Context, DateTime, Effect, Layer, Schema } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
 import { asRunFailed, type RunHook } from "../loop/run.ts";
 import { ToolFailed } from "../tools/failure.ts";
@@ -82,12 +82,26 @@ const make = Effect.gen(function* () {
       SELECT term, meaning, source, reference FROM project_terms
       WHERE project_id = ${projectId} ORDER BY rowid`,
   });
-  const removed = SqlSchema.findAll({
-    Request: Schema.Struct({ projectId: Schema.String, term: Schema.String }),
+  const RemovedTerms = Schema.Struct({
+    projectId: Schema.String,
+    terms: Schema.fromJsonString(Schema.Array(Schema.String)),
+  });
+  // The column's NOCASE collation decides what matches, so the asked terms that are not listed
+  // come from SQL rather than from comparing the deleted ones in app code.
+  const notListedAmong = SqlSchema.findAll({
+    Request: RemovedTerms,
     Result: Schema.Struct({ term: Schema.String }),
-    execute: ({ projectId, term }) => sql`
+    execute: ({ projectId, terms }) => sql`
+      SELECT asked.value AS term FROM json_each(${terms}) asked
+      WHERE NOT EXISTS (SELECT 1 FROM project_terms listed
+        WHERE listed.project_id = ${projectId} AND listed.term = asked.value)
+      ORDER BY asked.key`,
+  });
+  const removed = SqlSchema.void({
+    Request: RemovedTerms,
+    execute: ({ projectId, terms }) => sql`
       DELETE FROM project_terms
-      WHERE project_id = ${projectId} AND term = ${term} RETURNING term`,
+      WHERE project_id = ${projectId} AND term IN (SELECT value FROM json_each(${terms}))`,
   });
   const isoNow = Effect.map(Clock.currentTimeMillis, (millis) =>
     DateTime.formatIso(DateTime.makeUnsafe(millis)),
@@ -106,12 +120,9 @@ const make = Effect.gen(function* () {
     { terms = [], remove = [] }: typeof SaveProjectTermsInput.Type,
   ) {
     const savedAt = yield* isoNow;
-    const taken = yield* Effect.forEach(
-      Arr.dedupe(remove.map((term) => term.trim())),
-      (term) =>
-        Effect.map(removed({ projectId, term }), (rows) => ({ term, found: rows.length > 0 })),
-      { concurrency: 1 },
-    );
+    const asked = { projectId, terms: Arr.dedupe(remove.map((term) => term.trim())) };
+    const notListed = (yield* notListedAmong(asked)).map((row) => row.term);
+    yield* removed(asked);
     yield* Effect.forEach(
       terms,
       ({ term, meaning, source, reference }) => sql`
@@ -134,9 +145,7 @@ const make = Effect.gen(function* () {
       ),
       Effect.succeed(now.length > maxProjectTerms),
     );
-    const notListed = Arr.filterMap(taken, ({ term, found }) =>
-      found ? Result.failVoid : Result.succeed(term),
-    );
+
     return notListed.length === 0 ? { terms: now } : { terms: now, notListed };
   }, sql.withTransaction);
 
