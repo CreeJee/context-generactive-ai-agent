@@ -9,13 +9,10 @@ import { endCutRunLogs } from "../workflow/durable-stream.ts";
 import { displayMessages } from "./display-messages.ts";
 
 const MissingThread = Schema.Struct({ id: Schema.String });
-const RestartedRunRow = Schema.Struct({ session_id: Schema.String, run_id: Schema.String });
 
 /** A conversation's last run, cut off by this start, that the server continues in a new run. */
-export interface RestartedRun {
-  readonly sessionId: string;
-  readonly runId: string;
-}
+const RestartedRun = Schema.Struct({ sessionId: Schema.String, runId: Schema.String });
+export type RestartedRun = typeof RestartedRun.Type;
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -90,19 +87,20 @@ const make = Effect.gen(function* () {
    */
   const cutConversations = SqlSchema.findAll({
     Request: Schema.Void,
-    Result: RestartedRunRow,
+    Result: RestartedRun,
     execute: () => sql`
-      SELECT r.thread_id AS session_id, r.run_id FROM chat_runs r
-      JOIN sessions s ON s.id = r.thread_id
-        AND s.parent_session_id IS NULL AND s.agent IS NULL AND s.archived_at IS NULL
-      WHERE r.status IN ('running', 'interrupted')
-        AND r.run_id = (
-          SELECT l.run_id FROM chat_runs l WHERE l.thread_id = r.thread_id
-          ORDER BY l.started_at DESC, l.run_id DESC LIMIT 1
+      SELECT run.thread_id AS "sessionId", run.run_id AS "runId" FROM chat_runs run
+      JOIN sessions session ON session.id = run.thread_id
+        AND session.parent_session_id IS NULL AND session.agent IS NULL
+        AND session.archived_at IS NULL
+      WHERE run.status IN ('running', 'interrupted')
+        AND run.run_id = (
+          SELECT latest.run_id FROM chat_runs latest WHERE latest.thread_id = run.thread_id
+          ORDER BY latest.started_at DESC, latest.run_id DESC LIMIT 1
         )
-        AND NOT EXISTS (SELECT 1 FROM workflow_run_bindings b WHERE b.run_id = r.run_id)
-        AND NOT (r.continues_cut = 1 AND r.saved_steps = 0)
-      ORDER BY r.thread_id`,
+        AND NOT EXISTS (SELECT 1 FROM workflow_run_bindings binding WHERE binding.run_id = run.run_id)
+        AND NOT (run.continues_cut = 1 AND run.saved_steps = 0)
+      ORDER BY run.thread_id`,
   });
 
   // One process owns the database, so running and approval-interrupted runs belonged to the old
@@ -154,10 +152,7 @@ const make = Effect.gen(function* () {
      * The conversations this start cut off, one per conversation: its last run, which was running
      * or waiting for approval, outside a Goal.
      */
-    restartedRuns: restarted.map((row): RestartedRun => ({
-      sessionId: row.session_id,
-      runId: row.run_id,
-    })),
+    restartedRuns: restarted,
   };
 });
 

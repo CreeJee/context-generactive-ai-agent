@@ -1,4 +1,4 @@
-import { Array as Arr, Context, Effect, Layer, Order, Schema } from "effect";
+import { Array as Arr, Context, Effect, Layer, Order, Schema, Struct } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
 import {
   type GoalOutcome,
@@ -120,15 +120,15 @@ export const outcomeStandings = ({
     return { outcomeId: id, outcomeText: text, status };
   });
 
-const VerdictRow = Schema.Struct({
-  outcome_id: OutcomeId,
-  outcome_text: Schema.String,
-  met: Schema.Literals([0, 1]),
+const StoredVerdict = Schema.Struct({
+  outcomeId: OutcomeId,
+  outcomeText: Schema.String,
+  met: Schema.BooleanFromBit,
   summary: Schema.String,
-  evidence_json: Schema.fromJsonString(Schema.Array(Schema.String)),
-  cards_json: Schema.fromJsonString(Schema.Array(StepWork)),
-  goal_head: Schema.NullOr(Schema.String),
-  run_id: Schema.NullOr(Schema.String),
+  evidence: Schema.fromJsonString(Schema.Array(Schema.String)),
+  cards: Schema.fromJsonString(Schema.Array(StepWork)),
+  goalHead: Schema.NullOr(Schema.String),
+  runId: Schema.NullOr(Schema.String),
   at: Schema.String,
 });
 
@@ -151,60 +151,35 @@ export class OutcomeLedger extends Context.Service<
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       const insert = SqlSchema.void({
-        Request: Schema.Struct({ goalInstanceId: Schema.String, row: VerdictRow }),
-        execute: ({ goalInstanceId, row }) =>
+        Request: Schema.Struct({ goalInstanceId: Schema.String, verdict: StoredVerdict }),
+        execute: ({ goalInstanceId, verdict }) =>
           sql`INSERT INTO workflow_outcome_verdicts (goal_instance_id, outcome_id, outcome_text, met,
               summary, evidence_json, cards_json, goal_head, run_id, at)
-            VALUES (${goalInstanceId}, ${row.outcome_id}, ${row.outcome_text}, ${row.met},
-              ${row.summary}, ${row.evidence_json}, ${row.cards_json}, ${row.goal_head},
-              ${row.run_id}, ${row.at})`,
+            VALUES (${goalInstanceId}, ${verdict.outcomeId}, ${verdict.outcomeText}, ${verdict.met},
+              ${verdict.summary}, ${verdict.evidence}, ${verdict.cards}, ${verdict.goalHead},
+              ${verdict.runId}, ${verdict.at})`,
       });
       const latest = SqlSchema.findAll({
         Request: Schema.String,
-        Result: VerdictRow,
+        Result: StoredVerdict,
         execute: (goalInstanceId) =>
-          sql`SELECT outcome_id, outcome_text, met, summary, evidence_json, cards_json, goal_head,
-              run_id, at
-            FROM workflow_outcome_verdicts v
+          sql`SELECT outcome_id AS "outcomeId", outcome_text AS "outcomeText", met, summary,
+              evidence_json AS evidence, cards_json AS cards, goal_head AS "goalHead",
+              run_id AS "runId", at
+            FROM workflow_outcome_verdicts verdict
             WHERE goal_instance_id = ${goalInstanceId}
-              AND id = (SELECT max(id) FROM workflow_outcome_verdicts w
-                WHERE w.goal_instance_id = v.goal_instance_id AND w.outcome_id = v.outcome_id)
+              AND id = (SELECT max(id) FROM workflow_outcome_verdicts latest
+                WHERE latest.goal_instance_id = verdict.goal_instance_id
+                  AND latest.outcome_id = verdict.outcome_id)
             ORDER BY outcome_id`,
       });
       const stored = <C>(cause: C) => WorkflowStorageError.make({ cause });
       return {
         record: (goalInstanceId, verdict) =>
-          insert({
-            goalInstanceId,
-            row: {
-              outcome_id: verdict.outcomeId,
-              outcome_text: verdict.outcomeText,
-              met: verdict.met ? 1 : 0,
-              summary: verdict.summary,
-              evidence_json: verdict.evidence,
-              cards_json: workOf(verdict.cards),
-              goal_head: verdict.goalHead,
-              run_id: verdict.runId,
-              at: verdict.at,
-            },
-          }).pipe(Effect.mapError(stored)),
-        latest: (goalInstanceId) =>
-          latest(goalInstanceId).pipe(
-            Effect.mapBoth({
-              onSuccess: Arr.map((row): OutcomeVerdict => ({
-                outcomeId: row.outcome_id,
-                outcomeText: row.outcome_text,
-                met: row.met === 1,
-                summary: row.summary,
-                evidence: row.evidence_json,
-                cards: row.cards_json,
-                goalHead: row.goal_head,
-                runId: row.run_id,
-                at: row.at,
-              })),
-              onFailure: stored,
-            }),
+          insert({ goalInstanceId, verdict: Struct.evolve(verdict, { cards: workOf }) }).pipe(
+            Effect.mapError(stored),
           ),
+        latest: (goalInstanceId) => latest(goalInstanceId).pipe(Effect.mapError(stored)),
       };
     }),
   );

@@ -20,27 +20,18 @@ export interface ApiUsageResponse {
   readonly cacheWriteTokens?: number | null;
 }
 
-export interface ApiUsageTotals {
-  readonly responses: number;
-  /** Null means at least one response did not report this count. */
-  readonly inputTokens: number | null;
-  readonly outputTokens: number | null;
-  readonly cacheReadTokens: number | null;
-  readonly cacheWriteTokens: number | null;
-  /** Derived without double-counting cache reads or writes. */
-  readonly uncachedInputTokens: number | null;
-  readonly totalInputTokens: number | null;
-}
-
-const CountRow = Schema.Struct({
+const ApiUsageTotals = Schema.Struct({
   responses: Schema.Finite,
-  input_tokens: Schema.NullOr(Schema.Finite),
-  output_tokens: Schema.NullOr(Schema.Finite),
-  cache_read_tokens: Schema.NullOr(Schema.Finite),
-  cache_write_tokens: Schema.NullOr(Schema.Finite),
-  uncached_input_tokens: Schema.NullOr(Schema.Finite),
-  total_input_tokens: Schema.NullOr(Schema.Finite),
+  /** Null means at least one response did not report this count. */
+  inputTokens: Schema.NullOr(Schema.Finite),
+  outputTokens: Schema.NullOr(Schema.Finite),
+  cacheReadTokens: Schema.NullOr(Schema.Finite),
+  cacheWriteTokens: Schema.NullOr(Schema.Finite),
+  /** Derived without double-counting cache reads or writes. */
+  uncachedInputTokens: Schema.NullOr(Schema.Finite),
+  totalInputTokens: Schema.NullOr(Schema.Finite),
 });
+export type ApiUsageTotals = typeof ApiUsageTotals.Type;
 /** A usage record the ledger refuses: it would make the totals wrong or unattributed. */
 export class ApiUsageRejected extends Schema.TaggedError<
   ApiUsageRejected,
@@ -66,20 +57,20 @@ const make = Effect.gen(function* () {
   // A NULL count is unknown, not zero. SUM by itself silently drops unknown rows.
   const totals = SqlSchema.findOne({
     Request: Schema.String,
-    Result: CountRow,
+    Result: ApiUsageTotals,
     execute: (rootSessionId) => sql`SELECT count(*) AS responses,
-      CASE WHEN count(input_tokens) = count(*) THEN sum(input_tokens) ELSE NULL END AS input_tokens,
-      CASE WHEN count(output_tokens) = count(*) THEN sum(output_tokens) ELSE NULL END AS output_tokens,
-      CASE WHEN count(cache_read_tokens) = count(*) THEN sum(cache_read_tokens) ELSE NULL END AS cache_read_tokens,
-      CASE WHEN count(cache_write_tokens) = count(*) THEN sum(cache_write_tokens) ELSE NULL END AS cache_write_tokens,
+      CASE WHEN count(input_tokens) = count(*) THEN sum(input_tokens) ELSE NULL END AS "inputTokens",
+      CASE WHEN count(output_tokens) = count(*) THEN sum(output_tokens) ELSE NULL END AS "outputTokens",
+      CASE WHEN count(cache_read_tokens) = count(*) THEN sum(cache_read_tokens) ELSE NULL END AS "cacheReadTokens",
+      CASE WHEN count(cache_write_tokens) = count(*) THEN sum(cache_write_tokens) ELSE NULL END AS "cacheWriteTokens",
       CASE WHEN count(input_tokens) = count(*) AND count(cache_read_tokens) = count(*)
         THEN sum(CASE WHEN cache_mode = 'included' THEN input_tokens - cache_read_tokens ELSE input_tokens END)
-        ELSE NULL END AS uncached_input_tokens,
+        ELSE NULL END AS "uncachedInputTokens",
       CASE WHEN count(input_tokens) = count(*) AND count(cache_read_tokens) = count(*)
         AND count(cache_write_tokens) = count(*)
         THEN sum(CASE WHEN cache_mode = 'included' THEN input_tokens + cache_write_tokens
           ELSE input_tokens + cache_read_tokens + cache_write_tokens END)
-        ELSE NULL END AS total_input_tokens
+        ELSE NULL END AS "totalInputTokens"
       FROM api_usage_responses WHERE root_session_id = ${rootSessionId}`,
   });
   const insert = SqlSchema.findOne({
@@ -140,16 +131,7 @@ const make = Effect.gen(function* () {
       });
       return id;
     }),
-    byRootSession: (rootSessionId: string) =>
-      Effect.map(totals(rootSessionId), (row): ApiUsageTotals => ({
-        responses: row.responses,
-        inputTokens: row.input_tokens,
-        outputTokens: row.output_tokens,
-        cacheReadTokens: row.cache_read_tokens,
-        cacheWriteTokens: row.cache_write_tokens,
-        uncachedInputTokens: row.uncached_input_tokens,
-        totalInputTokens: row.total_input_tokens,
-      })),
+    byRootSession: (rootSessionId: string) => totals(rootSessionId),
   };
 });
 

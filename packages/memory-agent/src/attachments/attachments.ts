@@ -41,21 +41,6 @@ export class AttachmentStorageFailed extends Schema.TaggedError<
   cause: Schema.Defect(),
 }) {}
 
-const AttachmentRow = Schema.Struct({
-  id: Schema.String,
-  mime_type: AttachmentMimeType,
-  bytes: Schema.Finite,
-  created_at: Schema.String,
-});
-function toAttachment(decoded: typeof AttachmentRow.Type): Attachment {
-  return {
-    id: decoded.id,
-    mimeType: decoded.mime_type,
-    bytes: decoded.bytes,
-    createdAt: decoded.created_at,
-  };
-}
-
 const startsWith = (bytes: Uint8Array, signature: readonly number[], offset = 0) =>
   signature.every((value, index) => bytes[offset + index] === value);
 
@@ -123,15 +108,19 @@ const make = Effect.gen(function* () {
 
   const selectAttachment = SqlSchema.findOneOption({
     Request: Schema.String,
-    Result: AttachmentRow,
-    execute: (id) => sql`SELECT * FROM attachments WHERE id = ${id}`,
+    Result: Attachment,
+    execute: (id) => sql`
+      SELECT id, mime_type AS "mimeType", bytes, created_at AS "createdAt"
+      FROM attachments WHERE id = ${id}`,
   });
   const selectForNode = SqlSchema.findAll({
     Request: Schema.String,
-    Result: AttachmentRow,
+    Result: Attachment,
     execute: (nodeId) => sql`
-      SELECT a.* FROM node_attachments l JOIN attachments a ON a.id = l.attachment_id
-      WHERE l.node_id = ${nodeId} ORDER BY l.position`,
+      SELECT attachment.id, attachment.mime_type AS "mimeType", attachment.bytes,
+        attachment.created_at AS "createdAt"
+      FROM node_attachments link JOIN attachments attachment ON attachment.id = link.attachment_id
+      WHERE link.node_id = ${nodeId} ORDER BY link.position`,
   });
   const selectForNodes = SqlSchema.findAll({
     Request: Schema.fromJsonString(Schema.Array(Schema.String)),
@@ -151,12 +140,12 @@ const make = Effect.gen(function* () {
   // The no-op update makes RETURNING give the row already stored, which DO NOTHING would not.
   const storeAttachment = SqlSchema.findOneOption({
     Request: Attachment,
-    Result: AttachmentRow,
+    Result: Attachment,
     execute: (attachment) => sql`
       INSERT INTO attachments
       VALUES (${attachment.id}, ${attachment.mimeType}, ${attachment.bytes}, ${attachment.createdAt})
       ON CONFLICT(id) DO UPDATE SET id = id
-      RETURNING *`,
+      RETURNING id, mime_type AS "mimeType", bytes, created_at AS "createdAt"`,
   });
   // Each id keeps its place in the list as its position, skipped ids included. `WHERE true`
   // keeps SQLite from reading ON CONFLICT as the join's ON.
@@ -175,29 +164,29 @@ const make = Effect.gen(function* () {
   });
   const selectSessionImages = SqlSchema.findOne({
     Request: Schema.String,
-    Result: Schema.Struct({ held: Schema.Literals([0, 1]) }),
+    Result: Schema.Struct({ held: Schema.BooleanFromBit }),
     execute: (sessionId) => sql`SELECT EXISTS (
-      SELECT 1 FROM nodes n JOIN node_attachments l ON l.node_id = n.id
-      WHERE n.session_id = ${sessionId} AND n.kind = 'user') AS held`,
+      SELECT 1 FROM nodes node JOIN node_attachments link ON link.node_id = node.id
+      WHERE node.session_id = ${sessionId} AND node.kind = 'user') AS held`,
   });
   // One statement decides and deletes, so a link added meanwhile keeps its blob.
   const deleteOrphans = SqlSchema.findAll({
     Request: Schema.Void,
-    Result: AttachmentRow,
+    Result: Attachment,
     execute: () => sql`
-      DELETE FROM attachments AS a
-      WHERE NOT EXISTS (SELECT 1 FROM node_attachments n WHERE n.attachment_id = a.id)
-        AND NOT EXISTS (SELECT 1 FROM queued_message_attachments q WHERE q.attachment_id = a.id)
-      RETURNING *`,
+      DELETE FROM attachments AS attachment
+      WHERE NOT EXISTS (
+          SELECT 1 FROM node_attachments link WHERE link.attachment_id = attachment.id)
+        AND NOT EXISTS (
+          SELECT 1 FROM queued_message_attachments queued WHERE queued.attachment_id = attachment.id)
+      RETURNING id, mime_type AS "mimeType", bytes, created_at AS "createdAt"`,
   });
 
   const fileOf = (attachment: Attachment) =>
     path.join(directory, `${attachment.id}.${extensions[attachment.mimeType]}`);
 
   const get = (id: string) =>
-    isAttachmentId(id)
-      ? Effect.map(selectAttachment(id), (row) => Option.getOrNull(Option.map(row, toAttachment)))
-      : Effect.succeed(null);
+    isAttachmentId(id) ? Effect.map(selectAttachment(id), Option.getOrNull) : Effect.succeed(null);
 
   const conversionPermits = yield* Semaphore.make(maxConcurrentImageConversions);
 
@@ -364,10 +353,7 @@ const make = Effect.gen(function* () {
         .pipe(Effect.catchTag("PlatformError", () => Effect.void));
       if (existing === undefined || Number(existing.size) !== bytes.length)
         yield* publish("save", path, bytes);
-      const stored = Option.match(yield* storeAttachment(attachment), {
-        onNone: () => attachment,
-        onSome: toAttachment,
-      });
+      const stored = Option.getOrElse(yield* storeAttachment(attachment), () => attachment);
       // Start eagerly without retaining the upload request buffer while Sharp waits in the queue.
       // An immediate chat call joins this same in-flight conversion through forModel.
       yield* conversionFor(stored);
@@ -452,8 +438,7 @@ const make = Effect.gen(function* () {
     linkStored: (nodeId: string, attachmentIds: readonly string[]) =>
       linkStoredIds({ nodeId, attachmentIds }),
 
-    forNode: (nodeId: string) =>
-      Effect.map(selectForNode(nodeId), (rows) => rows.map(toAttachment)),
+    forNode: (nodeId: string) => selectForNode(nodeId),
 
     /** The images each of these messages carried, in order; a message with none is left out. */
     forNodes: (nodeIds: readonly string[]) =>
@@ -463,11 +448,11 @@ const make = Effect.gen(function* () {
 
     /** Whether a user message of the session carried an image. */
     inSession: (sessionId: string) =>
-      Effect.map(selectSessionImages(sessionId), ({ held }) => held === 1),
+      Effect.map(selectSessionImages(sessionId), ({ held }) => held),
 
     /** Removes content-addressed blobs only after their last message reference is gone. */
     purgeOrphans: Effect.gen(function* () {
-      const orphaned = (yield* deleteOrphans()).map(toAttachment);
+      const orphaned = yield* deleteOrphans();
       yield* Effect.forEach(
         orphaned,
         (attachment) =>

@@ -76,12 +76,12 @@ const ExecutionRow = Schema.Struct({
   updated_at: Schema.NullOr(Schema.Finite),
 });
 type ExecutionRow = typeof ExecutionRow.Type;
-const ClockRow = Schema.Struct({
-  workflow_name: Schema.String,
-  execution_id: Schema.String,
-  clock_name: Schema.String,
-  deferred_name: Schema.String,
-  due_at: Schema.Finite,
+const PendingClock = Schema.Struct({
+  workflowName: Schema.String,
+  executionId: Schema.String,
+  clockName: Schema.String,
+  deferredName: Schema.String,
+  dueAt: Schema.Finite,
 });
 const JsonObject = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown));
 const JsonText = Schema.fromJsonString(Schema.Json);
@@ -244,9 +244,10 @@ const makeOwnerWorkflowStorage = Effect.gen(function* () {
   });
   const scheduledClocks = SqlSchema.findAll({
     Request: Schema.Void,
-    Result: ClockRow,
+    Result: PendingClock,
     execute: () => sql`
-      SELECT workflow_name, execution_id, clock_name, deferred_name, due_at
+      SELECT workflow_name AS "workflowName", execution_id AS "executionId",
+        clock_name AS "clockName", deferred_name AS "deferredName", due_at AS "dueAt"
       FROM owner_workflow_clocks WHERE status = 'scheduled' ORDER BY due_at`,
   });
   const clockForFire = SqlSchema.findOneOption({
@@ -445,15 +446,7 @@ const makeOwnerWorkflowStorage = Effect.gen(function* () {
         Effect.map((row) => row.due_at),
         transaction("clock.schedule"),
       ),
-    pendingClocks: Effect.map(step("clock.pending")(scheduledClocks()), (rows) =>
-      rows.map((row) => ({
-        workflowName: row.workflow_name,
-        executionId: row.execution_id,
-        clockName: row.clock_name,
-        deferredName: row.deferred_name,
-        dueAt: row.due_at,
-      })),
-    ),
+    pendingClocks: step("clock.pending")(scheduledClocks()),
     fireClock: (executionId, clockName) =>
       transaction("clock.fire")(
         Effect.gen(function* () {
