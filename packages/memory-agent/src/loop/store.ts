@@ -86,13 +86,6 @@ export interface PendingInterrupt {
   readonly payload: StoredInterruptPayload;
 }
 
-/** A waiting interrupt read across threads: with the thread it belongs to and when it was asked. */
-export interface ThreadPendingInterrupt extends PendingInterrupt {
-  readonly threadId: string;
-  /** In milliseconds. */
-  readonly requestedAt: number;
-}
-
 /** An interrupt batch commit the stored interrupts refuse; nothing of the batch is written. */
 export class InterruptCommitRejected extends Schema.TaggedError<
   InterruptCommitRejected,
@@ -159,11 +152,6 @@ const InterruptRow = Schema.Struct({
   interrupt_id: Schema.String,
   run_id: Schema.String,
   payload: Payload,
-});
-const ThreadInterruptRow = Schema.Struct({
-  ...InterruptRow.fields,
-  thread_id: Schema.String,
-  requested_at: Schema.Finite,
 });
 const InterruptStatus = Schema.Struct({
   status: Schema.Literals(["pending", "resolved", "cancelled"]),
@@ -608,28 +596,62 @@ const make = Effect.gen(function* () {
       })),
     );
 
-  const pendingRowsOf = SqlSchema.findAll({
-    Request: Schema.Array(Schema.String),
-    Result: ThreadInterruptRow,
-    execute: (threadIds) => sql`
-      SELECT interrupt_id, run_id, payload, thread_id, requested_at FROM chat_interrupts
-      WHERE thread_id IN ${sql.in(threadIds)} AND status = 'pending'
+  const pendingRowsOfRun = SqlSchema.findAll({
+    Request: Schema.Struct({ threadId: Schema.String, runId: Schema.String }),
+    Result: InterruptRow,
+    execute: ({ threadId, runId }) => sql`
+      SELECT interrupt_id, run_id, payload FROM chat_interrupts
+      WHERE thread_id = ${threadId} AND run_id = ${runId} AND status = 'pending'
       ORDER BY requested_at, seq`,
   });
 
-  /** The interrupts of these threads that wait for an answer, in the order they were asked. */
-  const pendingInterruptsOf = (threadIds: ReadonlyArray<string>) =>
-    threadIds.length === 0
-      ? Effect.succeed<ReadonlyArray<ThreadPendingInterrupt>>([])
-      : Effect.map(pendingRowsOf(threadIds), (rows) =>
-          rows.map((row): ThreadPendingInterrupt => ({
-            interruptId: row.interrupt_id,
-            runId: row.run_id,
-            payload: row.payload,
-            threadId: row.thread_id,
-            requestedAt: row.requested_at,
-          })),
-        );
+  /** The run's interrupts that wait for an answer, in the order they were asked. */
+  const pendingInterruptsOfRun = (threadId: string, runId: string) =>
+    Effect.map(pendingRowsOfRun({ threadId, runId }), (rows) =>
+      rows.map((row): PendingInterrupt => ({
+        interruptId: row.interrupt_id,
+        runId: row.run_id,
+        payload: row.payload,
+      })),
+    );
+
+  const anyPending = SqlSchema.findOne({
+    Request: Schema.String,
+    Result: Schema.Struct({ pending: Schema.BooleanFromBit }),
+    execute: (threadId) => sql`SELECT EXISTS (SELECT 1 FROM chat_interrupts
+      WHERE thread_id = ${threadId} AND status = 'pending') AS "pending"`,
+  });
+
+  /** Whether an interrupt of the thread waits for an answer. */
+  const hasPendingInterrupts = (threadId: string) =>
+    Effect.map(anyPending(threadId), (row) => row.pending);
+
+  const waitingRunRows = SqlSchema.findAll({
+    Request: Schema.Array(Schema.String),
+    Result: Schema.Struct({
+      threadId: Schema.String,
+      runId: Schema.String,
+      requestedAt: Schema.Finite,
+      toolNames: Schema.fromJsonString(Schema.Array(Schema.String)),
+    }),
+    execute: (threadIds) => sql`
+      SELECT thread_id AS "threadId", run_id AS "runId", min(requested_at) AS "requestedAt",
+        json_group_array(CASE json_extract(payload, '$.reason')
+            WHEN 'tool_call' THEN json_extract(payload, '$.metadata.toolName')
+            ELSE json_extract(payload, '$.metadata.payload.toolName') END
+          ORDER BY requested_at, seq) AS "toolNames"
+      FROM chat_interrupts
+      WHERE thread_id IN ${sql.in(threadIds)} AND status = 'pending'
+      GROUP BY thread_id, run_id
+      ORDER BY min(requested_at)`,
+  });
+
+  /**
+   * The runs of these threads that wait for the user's answers: when the first was asked and the
+   * tools each answer is for, in the order they were asked.
+   */
+  const waitingRunsOf = (threadIds: ReadonlyArray<string>) =>
+    Arr.isReadonlyArrayNonEmpty(threadIds) ? waitingRunRows(threadIds) : Effect.succeed([]);
 
   /** Asks the user: one pending row per interrupt of the run. */
   const createInterrupts = Effect.fn("RunStore.createInterrupts")(function* (
@@ -847,7 +869,9 @@ const make = Effect.gen(function* () {
     run,
     lastRun,
     pendingInterrupts,
-    pendingInterruptsOf,
+    pendingInterruptsOfRun,
+    hasPendingInterrupts,
+    waitingRunsOf,
     createInterrupts,
     commitInterrupts,
     discardPendingInterrupts,
