@@ -1433,6 +1433,40 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
     }),
   );
 
+  it.effect("a call that gives a subagent work names the subagent that took it", () =>
+    Effect.gen(function* () {
+      const { newSession, prompt, updates } = yield* editor();
+      const sessionId = yield* newSession;
+      const subagentsNamed = () =>
+        updates
+          .splice(0)
+          .flatMap(({ update }) =>
+            update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update"
+              ? [{ status: update.status, meta: update._meta?.["context-agent"] }]
+              : [],
+          );
+
+      yield* prompt(sessionId, 'call run_subagent {"agent":"helper","task":"say hi"}');
+      expect(subagentsNamed()).toEqual([
+        { status: "pending", meta: { subagent: null } },
+        { status: "in_progress", meta: { subagent: null } },
+        {
+          status: "completed",
+          meta: { subagent: { id: expect.any(String), agent: "helper", task: "say hi" } },
+        },
+      ]);
+
+      // A refused call started none, and any other tool says nothing of subagents.
+      yield* prompt(
+        sessionId,
+        'call resume_subagent {"taskId":"unknown","expectedAttemptId":"unknown"}',
+      );
+      expect(subagentsNamed().at(-1)?.meta).toEqual({ subagent: null });
+      yield* prompt(sessionId, "call list_files {}");
+      expect(subagentsNamed().map(({ meta }) => meta)).toEqual([undefined, undefined, undefined]);
+    }),
+  );
+
   it.effect("a tool call that failed shows as failed", () =>
     Effect.gen(function* () {
       const { newSession, prompt, updates } = yield* editor();

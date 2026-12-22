@@ -7600,3 +7600,11 @@ T3 Code 설정 패널·프로젝트 설정·Goal 보드 런타임 화면에는 �
   - Goal 일정: 의존 관계(`dependenciesOf`), merge를 기다리는 의존(`unreleasedDependencies`, `waitingGoals`), 의존 설정의 검사(같은 프로젝트, `WITH RECURSIVE` 순환 검사)와 저장을 SQL로 한다. merge 상태가 기다림을 풀거나 끝났는지는 상태별 표 하나(`releasingMerge`, `settledMerge`)에서 앱과 SQL이 함께 읽는다. 기록 안 된 PR 표시와 upstream 알림은 `UPDATE` 하나다.
   - 실행 중인 보드: 대화·프로젝트·자기 제외·worktree 조건과 dead letter의 Goal·카드 조건을 SQL로 건다. 스케줄러의 Goal 순서는 `goalPlaces`(`row_number`) 하나로, 보드 일정 화면의 다른 Goal 목록은 `otherGoalsOf` 하나로 읽는다(Goal마다 4번 읽던 것).
 - 그대로 둔 것: 저장소가 같은지(`goalsInRepositoryOf`)는 git으로 판정하므로 앱에서 고른다. 스케줄러가 기억하는 각 보드의 시작 가능한 카드는 메모리에 있다.
+
+## t3code에서 서브에이전트를 자식 thread로 보인다 (2026-12-23)
+
+t3code에서 엔진을 쓰면 부모가 띄운 일회성 서브에이전트가 도구 호출 한 줄로만 보여, 그 대화를 볼 곳이 없었다. 사용자는 구조를 t3code와 같게 가져가고, card 에이전트는 전용 화면이 있으므로 그대로 두기로 했다.
+
+- 부모가 `run_subagent`와 `resume_subagent`로 띄운 서브에이전트만 t3code의 자식 thread가 된다. card 작업·검증·병합 에이전트는 Card agents 패널에 남는다.
+- 브리지는 자식 대화의 글을 ACP로 중계하지 않는다. 도구 호출의 `_meta["context-agent"].subagent`에 일을 받은 서브에이전트의 id만 싣고, 포크가 그 id로 `GET /api/sessions/:session/subagents/:subagent`를 읽는다. 글과 상태가 이미 그 endpoint에 있고, card 에이전트 화면도 같은 endpoint를 읽는다.
+- 자식 thread는 호출마다 하나다. 이름 있는 helper에게 다시 보낸 일도 새 자식 thread로 보인다. t3code의 자식 thread는 부모의 도구 호출 하나에 묶여서, 한 thread를 다시 쓰면 앞 호출의 지시와 결과를 덮어쓴다.
