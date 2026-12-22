@@ -7,7 +7,6 @@ import {
   HashSet,
   Layer,
   Option,
-  Result,
   Schema,
 } from "effect";
 import { SecureRandom } from "effect/crypto";
@@ -124,6 +123,17 @@ const toEntry = ({
   createdAt: created_at,
   deliveredAt: delivered_at,
 });
+
+/** Rows read for one sender, typed as that sender's entries. */
+const entriesOf = <Sender extends StoredSender>(
+  sender: Sender,
+  rows: ReadonlyArray<NotificationRow>,
+) =>
+  Arr.filter(
+    rows.map(toEntry),
+    (entry): entry is Extract<NotificationEntry, { readonly sender: Sender }> =>
+      entry.sender === sender,
+  );
 
 const isoNow = Effect.map(Clock.currentTimeMillis, (millis) =>
   DateTime.formatIso(DateTime.makeUnsafe(millis)),
@@ -256,6 +266,32 @@ const make = Effect.gen(function* () {
       WHERE session_id = ${sessionId} AND state = 'waiting'
       ORDER BY created_at, id`,
   });
+  /**
+   * The rows of a conversation that wait, oldest first, but a board's call only when it is of
+   * `goalInstanceId`, the Goal the conversation runs.
+   */
+  const waitingForGoal = SqlSchema.findAll({
+    Request: Schema.Struct({
+      sessionId: Schema.String,
+      goalInstanceId: Schema.NullOr(Schema.String),
+    }),
+    Result: NotificationRow,
+    execute: ({ sessionId, goalInstanceId }) => sql`
+      SELECT * FROM orchestrator_notifications
+      WHERE session_id = ${sessionId} AND state = 'waiting'
+        AND (sender <> 'board' OR json_extract(payload, '$.goalInstanceId') = ${goalInstanceId})
+      ORDER BY created_at, id`,
+  });
+  /** The board's calls of one Goal that wait in a conversation, oldest first. */
+  const waitingBoardCalls = SqlSchema.findAll({
+    Request: Schema.Struct({ sessionId: Schema.String, goalInstanceId: Schema.String }),
+    Result: NotificationRow,
+    execute: ({ sessionId, goalInstanceId }) => sql`
+      SELECT * FROM orchestrator_notifications
+      WHERE session_id = ${sessionId} AND sender = 'board' AND state = 'waiting'
+        AND json_extract(payload, '$.goalInstanceId') = ${goalInstanceId}
+      ORDER BY created_at, id`,
+  });
   /** The rows of one sender that wait in a conversation, oldest first. */
   const waitingFrom = SqlSchema.findAll({
     Request: Schema.Struct({ sessionId: Schema.String, sender: NotificationSender }),
@@ -355,6 +391,32 @@ const make = Effect.gen(function* () {
       Effect.map(waiting(sessionId), (rows) => rows.map(toEntry)).pipe(stored),
 
     /**
+     * As `pending`, leaving out a board's call of a Goal other than `goalInstanceId`, or every
+     * board's call when the conversation runs no Goal.
+     */
+    pendingForGoal: (sessionId: string, goalInstanceId: string | null) =>
+      Effect.map(waitingForGoal({ sessionId, goalInstanceId }), (rows) => rows.map(toEntry)).pipe(
+        stored,
+      ),
+
+    /**
+     * The board's calls of the Goal `goalInstanceId` that wait in a conversation, oldest first.
+     * A session whose user stopped the notifications is given none, as with `untold`.
+     */
+    boardCallsFor: (sessionId: string, goalInstanceId: string) =>
+      Effect.gen(function* () {
+        const held = yield* notificationsHeld(sessionId);
+        if (Option.isSome(held)) return [];
+        return entriesOf("board", yield* waitingBoardCalls({ sessionId, goalInstanceId }));
+      }).pipe(stored),
+
+    /** The rows of the sender `sender` that still wait in a conversation, oldest first. */
+    pendingFrom: <Sender extends StoredSender>(sessionId: string, sender: Sender) =>
+      Effect.map(waitingFrom({ sessionId, sender }), (rows) => entriesOf(sender, rows)).pipe(
+        stored,
+      ),
+
+    /**
      * Whether the conversation has a waiting row that wakes it (`wake` delivery), sent by a task or
      * a conversation. It stays true until the model answers the row. A conversation whose user stopped the
      * notifications is not woken.
@@ -390,17 +452,7 @@ const make = Effect.gen(function* () {
         const held = yield* notificationsHeld(sessionId);
         if (Option.isSome(held)) return [];
         const rows = yield* waitingFrom({ sessionId, sender });
-        // The rows read are this sender's already; the guard gives them that sender's type.
-        const fromSender = (
-          entry: NotificationEntry,
-        ): entry is Extract<NotificationEntry, { readonly sender: Sender }> =>
-          entry.sender === sender;
-        return Arr.filterMap(rows, (row) => {
-          const entry = toEntry(row);
-          return !HashSet.has(told, row.id) && fromSender(entry)
-            ? Result.succeed(entry)
-            : Result.failVoid;
-        });
+        return entriesOf(sender, rows).filter((entry) => !HashSet.has(told, entry.id));
       }).pipe(stored),
 
     /**
@@ -412,18 +464,14 @@ const make = Effect.gen(function* () {
     heard: (sessionId: string, runId: string, delivered: HashSet.HashSet<string>) =>
       Effect.gen(function* () {
         if (HashSet.size(delivered) === 0) return [];
-        const ids = (yield* waiting(sessionId)).flatMap((row) =>
-          HashSet.has(delivered, row.id) ? [row.id] : [],
-        );
-        if (ids.length === 0) return [];
         const marked = yield* markDeliveredRows({
           sessionId,
-          ids,
+          ids: Arr.fromIterable(delivered),
           deliveredRunId: runId,
           deliveredAt: yield* isoNow,
         });
         return marked.map((row) => row.id);
-      }).pipe(sql.withTransaction, stored),
+      }).pipe(stored),
 
     /**
      * Marks the listed waiting rows of the conversation delivered by the run `deliveredRunId`;
