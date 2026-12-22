@@ -2,8 +2,8 @@ import { Function as EffectFunction } from "effect";
 import { Option, Schema } from "effect";
 import { claudeCodeVersion } from "./protocol.ts";
 
-const CLAUDE_CODE_BILLING = `x-anthropic-billing-header: cc_version=${claudeCodeVersion}; cc_entrypoint=sdk-cli; cch=33f85;`;
-const CLAUDE_CODE_IDENTITY = "You are a Claude agent, built on Anthropic's Claude Agent SDK.";
+// Anthropic rejects a subscription request without this block (429), and strips it before the model reads it.
+const CLAUDE_CODE_BILLING = `x-anthropic-billing-header: cc_version=${claudeCodeVersion}; cc_entrypoint=sdk-cli;`;
 
 const AnthropicValidationRequestSchema = Schema.Struct({
   model: Schema.optional(Schema.String),
@@ -53,11 +53,7 @@ const prepareAnthropicValidationBodyBody = (serializedBody: string, sessionId: s
   return {
     body: JSON.stringify({
       ...decoded,
-      system: [
-        { type: "text", text: CLAUDE_CODE_BILLING },
-        { type: "text", text: CLAUDE_CODE_IDENTITY },
-        ...originalSystem,
-      ],
+      system: [{ type: "text", text: CLAUDE_CODE_BILLING }, ...originalSystem],
       metadata: { user_id: userId },
     }),
     betas: decoded.thinking?.block_binding === undefined ? [] : [THINKING_BINDING_BETA],

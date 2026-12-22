@@ -1061,7 +1061,7 @@ const make = Effect.gen(function* () {
       sql`
         WITH conflict AS (${overlayConflictsOf(projectId)})
         SELECT overlay.goal_instance_id AS "goalInstanceId", goal.session_id AS "sessionId",
-          session.title AS "sessionTitle", overlay.status,
+          session.title AS "sessionTitle", overlay.origin, overlay.status,
           overlay.base_revision_at_open AS "baseRevisionAtOpen", overlay.opened_at AS "openedAt",
           overlay.promoted_revision AS "promotedRevision",
           (SELECT count(*) FROM wiki_overlay_entries overlay_entry

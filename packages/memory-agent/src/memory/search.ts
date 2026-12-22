@@ -585,7 +585,9 @@ const make = (tuning: SearchTuning) =>
           WHERE project.cross_recall_excluded = 0 AND project.id != ${projectId}
           ORDER BY (SELECT max(session.created_at) FROM sessions session
               WHERE session.project_id = project.id) DESC NULLS LAST,
-            project.created_at DESC`,
+            (SELECT max(session.rowid) FROM sessions session
+              WHERE session.project_id = project.id) DESC NULLS LAST,
+            project.created_at DESC, project.rowid DESC`,
     });
     const otherProjects = (projectId: string) => storageRead(otherProjectRows(projectId));
     const ChunkSpans = Schema.Array(
