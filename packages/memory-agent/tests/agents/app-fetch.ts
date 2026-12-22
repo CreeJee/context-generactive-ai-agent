@@ -68,7 +68,7 @@ import { Wiki } from "../../src/wiki/wiki.ts";
 import { GoalQuestions } from "../../src/questions/questions.ts";
 import { ProjectKnowledgeJobs } from "../../src/memory/knowledge-jobs.ts";
 import { allCopyText, questionBundles } from "../../src/questions/markdown.ts";
-import { overlayDiff, preReleaseBriefing } from "../../src/questions/briefing.ts";
+import { preReleaseBriefing, wikiDiff } from "../../src/questions/briefing.ts";
 import { QuestionAnswerRequest, WikiCommand } from "../../src/api/app-api/sessions.ts";
 import { sdk } from "./agent-env.ts";
 
@@ -676,20 +676,13 @@ const route = Effect.fnUntraced(function* (
             "GET /api/sessions/:session/wiki",
             Effect.gen(function* () {
               const { projectId, goalInstanceId } = yield* goalOf(sessionId);
-              const view = yield* wiki.readGoalView(projectId, goalInstanceId);
               const overlay = yield* wiki.findOverlay(projectId, goalInstanceId);
               return {
                 goalInstanceId,
                 overlayStatus: Option.getOrNull(Option.map(overlay, ({ status }) => status)),
-                view,
-                diff: overlayDiff({ base: yield* wiki.readBase(projectId), effective: view }),
-                conflicts: yield* Option.match(
-                  yield* wiki.activeOverlay(projectId, goalInstanceId),
-                  {
-                    onNone: () => Effect.succeed([]),
-                    onSome: wiki.detectOverlayConflicts,
-                  },
-                ),
+                view: yield* wiki.readGoalView(projectId, goalInstanceId),
+                diff: wikiDiff(yield* wiki.readOverlayChanges(projectId, goalInstanceId)),
+                conflicts: yield* wiki.detectOverlayConflicts(projectId, goalInstanceId),
               };
             }),
           );

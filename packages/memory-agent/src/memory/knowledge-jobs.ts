@@ -881,14 +881,6 @@ const make = Effect.gen(function* () {
       );
     });
 
-  const discardPendingWikiProposals = (projectId: string) =>
-    Effect.flatMap(wiki.listPendingWikiProposals(projectId), (pending) =>
-      Effect.forEach(pending, ({ proposalId }) => wiki.discardOverlay(proposalId), {
-        concurrency: 1,
-        discard: true,
-      }),
-    );
-
   const approveOverlayUnlessGlossaryOnly = (projectId: string, proposalId: string) =>
     wiki
       .approveOverlay(projectId, proposalId)
@@ -1000,8 +992,8 @@ const make = Effect.gen(function* () {
       };
       const work: Effect.Effect<WikiCompileSummary, KnowledgeJobError> = Effect.gen(function* () {
         const { selection, runtime } = yield* resolveSelection(["planner", "improvement"]);
-        const baseView = yield* wiki
-          .readBase(projectId)
+        const baseKeys = yield* wiki
+          .readBaseKeys(projectId)
           .pipe(Effect.mapError(() => KnowledgeJobError.make({ reason: "storage" })));
         const clusters = yield* gatherClusters(projectId);
         if (clusters.length === 0) {
@@ -1023,24 +1015,12 @@ const make = Effect.gen(function* () {
             glossaryTerms: [],
           },
           usedKeys: {
-            pageSlugs: HashSet.fromIterable(
-              Iterable.map(baseView.domainPages, ({ value }) => value.slug),
-            ),
-            ruleKeys: HashSet.fromIterable(
-              baseView.domainPages.flatMap(({ value }) =>
-                value.rules.map((rule) => ruleKeyOf(rule.slug, rule.ruleId)),
-              ),
-            ),
-            knowledgeSlugs: HashSet.fromIterable(
-              Iterable.map(baseView.knowledgeArticles, ({ value }) => value.slug),
-            ),
-            adrIds: HashSet.fromIterable(Iterable.map(baseView.adrs, ({ value }) => value.adrId)),
-            domainTerms: HashSet.fromIterable(
-              Iterable.map(baseView.glossaryTerms, ({ value }) => value.domainTerm.toLowerCase()),
-            ),
-            codeTerms: HashSet.fromIterable(
-              Iterable.map(baseView.glossaryTerms, ({ value }) => value.codeTerm.toLowerCase()),
-            ),
+            pageSlugs: HashSet.fromIterable(baseKeys.pageSlugs),
+            ruleKeys: HashSet.fromIterable(baseKeys.ruleKeys),
+            knowledgeSlugs: HashSet.fromIterable(baseKeys.knowledgeSlugs),
+            adrIds: HashSet.fromIterable(baseKeys.adrIds),
+            domainTerms: HashSet.fromIterable(baseKeys.domainTerms),
+            codeTerms: HashSet.fromIterable(baseKeys.codeTerms),
           },
           skipped: {
             unusable: 0,
@@ -1144,7 +1124,7 @@ const make = Effect.gen(function* () {
         const proposalId = yield* crypto.uuidV4();
         const writeInOrder = { concurrency: 1, discard: true } as const;
         const glossaryTermsWritten = yield* Effect.gen(function* () {
-          yield* discardPendingWikiProposals(projectId);
+          yield* wiki.discardPendingWikiProposals(projectId);
           yield* wiki.openWikiProposal(projectId, proposalId);
           yield* Effect.forEach(
             proposed.domainPages,

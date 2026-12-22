@@ -68,8 +68,8 @@ export {
   ScanCommand,
   SkillRouterSettings,
 } from "./app-api/settings.ts";
+export { ChallengedProvenanceNode, OverlaySummary } from "../wiki/contracts.ts";
 export {
-  ChallengedProvenanceNode,
   ExternalAgentCommand,
   KnowledgeJobFailure,
   KnowledgeTrackingState,
@@ -84,7 +84,6 @@ export {
   ProjectMemoryKindFilter,
   ProjectMemoryNodeDetail,
   ProjectMemoryView,
-  ProjectOverlaySummary,
   ProjectQuestionBundle,
   ProjectSettings,
   ProjectStakeholderQuestion,

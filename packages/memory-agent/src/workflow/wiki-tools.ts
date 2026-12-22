@@ -181,7 +181,7 @@ export const wikiToolHandlers = <E, R>(session: Effect.Effect<WikiToolSession, E
       });
       const conflicts = yield* Option.match(overlay, {
         onNone: () => Effect.succeed([]),
-        onSome: wiki.detectOverlayConflicts,
+        onSome: (active) => wiki.detectOverlayConflicts(projectId, active.goalInstanceId),
       });
       return {
         baseRevision: yield* wiki.readBaseRevision(projectId),
@@ -358,16 +358,11 @@ export const wikiToolHandlers = <E, R>(session: Effect.Effect<WikiToolSession, E
     Effect.gen(function* () {
       const wiki = yield* Wiki;
       const current = yield* session;
-      const view = yield* Option.match(Option.fromNullishOr(current.goalInstanceId), {
-        onNone: () => wiki.readBase(current.projectId),
-        onSome: (goal) => wiki.readGoalView(current.projectId, goal),
+      const overlay = yield* Option.match(Option.fromNullishOr(current.goalInstanceId), {
+        onNone: () => Effect.succeedNone,
+        onSome: (goal) => wiki.activeOverlay(current.projectId, goal),
       });
-      const adrs = view.adrs
-        .filter(({ value }) => AdrStatus.guards.accepted(value.status))
-        .map(({ value }) => ({
-          adrId: value.adrId,
-          modulePaths: value.modulePaths,
-        }));
+      const adrs = yield* wiki.listAcceptedAdrs(current.projectId, overlay);
       return yield* readCodeGraph(
         current.projectRoot,
         Option.fromNullishOr(current.goalInstanceId),

@@ -1,14 +1,5 @@
 import { Array, Effect, Option, Schema } from "effect";
-import {
-  Adr,
-  AdrStatus,
-  DomainRule,
-  GlossaryTerm,
-  KnowledgeArticle,
-  OverlayStatus,
-  type DomainPage,
-  type WikiView,
-} from "../wiki/contracts.ts";
+import { OverlayChanges, OverlayStatus } from "../wiki/contracts.ts";
 import { Wiki } from "../wiki/wiki.ts";
 import { AgentAssumption, StakeholderQuestion } from "./contracts.ts";
 import { GoalQuestions } from "./questions.ts";
@@ -18,26 +9,9 @@ import { GoalQuestions } from "./questions.ts";
  * questions and agent assumptions. Never a code diff.
  */
 
-const PageSummary = Schema.Struct({
-  slug: Schema.String,
-  title: Schema.String,
-  summary: Schema.String,
-});
-type PageSummary = typeof PageSummary.Type;
-
-const Changes = <S extends Schema.Top>(value: S) =>
-  Schema.Struct({
-    added: Schema.Array(value),
-    modified: Schema.Array(value),
-    removed: Schema.Array(value),
-  });
-
+/** What a Goal's Overlay changes against Base, with a Korean markdown summary. */
 export const WikiDiff = Schema.Struct({
-  domainPages: Changes(PageSummary),
-  domainRules: Changes(DomainRule),
-  knowledgeArticles: Changes(KnowledgeArticle),
-  adrs: Schema.Struct({ ...Changes(Adr).fields, superseded: Schema.Array(Adr) }),
-  glossaryTerms: Changes(GlossaryTerm),
+  ...OverlayChanges.fields,
   summaryMarkdown: Schema.String,
 });
 export type WikiDiff = typeof WikiDiff.Type;
@@ -56,38 +30,6 @@ export const PreReleaseBriefingView = Schema.Struct({
 });
 export type PreReleaseBriefingView = typeof PreReleaseBriefingView.Type;
 
-interface Diffed<A> {
-  readonly added: ReadonlyArray<A>;
-  readonly modified: ReadonlyArray<A>;
-  readonly removed: ReadonlyArray<A>;
-}
-
-/** Compares two keyed lists; modified carries the new value. */
-const diffBy = <A>(
-  base: ReadonlyArray<A>,
-  next: ReadonlyArray<A>,
-  key: (value: A) => string,
-): Diffed<A> => {
-  const before = (value: A) => base.find((old) => key(old) === key(value));
-  return {
-    added: next.filter((value) => before(value) === undefined),
-    modified: next.filter((value) => {
-      const old = before(value);
-      return old !== undefined && JSON.stringify(old) !== JSON.stringify(value);
-    }),
-    removed: base.filter((old) => !next.some((value) => key(value) === key(old))),
-  };
-};
-
-const pagesOf = (view: WikiView): ReadonlyArray<PageSummary> =>
-  view.domainPages.map(({ value }) => ({
-    slug: value.slug,
-    title: value.title,
-    summary: value.summary,
-  }));
-const rulesOf = (view: WikiView): ReadonlyArray<DomainRule> =>
-  view.domainPages.flatMap(({ value }: { readonly value: DomainPage }) => value.rules);
-
 const section = <A>(
   heading: string,
   lines: ReadonlyArray<[string, ReadonlyArray<A>]>,
@@ -99,41 +41,9 @@ const section = <A>(
   return items.length === 0 ? [] : [`### ${heading}`, ...items, ""];
 };
 
-/** Diffs the Goal's effective view against Base, with a Korean markdown summary. */
-const wikiDiff = (base: WikiView, effective: WikiView): WikiDiff => {
-  const domainPages = diffBy(pagesOf(base), pagesOf(effective), (page) => page.slug);
-  const domainRules = diffBy(
-    rulesOf(base),
-    rulesOf(effective),
-    (rule) => `${rule.slug}/${rule.ruleId}`,
-  );
-  const knowledgeArticles = diffBy(
-    base.knowledgeArticles.map(({ value }) => value),
-    effective.knowledgeArticles.map(({ value }) => value),
-    (article) => article.slug,
-  );
-  const adrDiff = diffBy(
-    base.adrs.map(({ value }) => value),
-    effective.adrs.map(({ value }) => value),
-    (adr) => adr.adrId,
-  );
-  const superseded = adrDiff.modified.filter(
-    (adr) =>
-      AdrStatus.guards.superseded(adr.status) &&
-      !base.adrs.some(
-        ({ value }) => value.adrId === adr.adrId && AdrStatus.guards.superseded(value.status),
-      ),
-  );
-  const adrs = {
-    ...adrDiff,
-    modified: adrDiff.modified.filter((adr) => !superseded.includes(adr)),
-    superseded,
-  };
-  const glossaryTerms = diffBy(
-    base.glossaryTerms.map(({ value }) => value),
-    effective.glossaryTerms.map(({ value }) => value),
-    (entry) => entry.domainTerm.toLowerCase(),
-  );
+/** The Overlay's changes with their Korean markdown summary. */
+export const wikiDiff = (changes: OverlayChanges): WikiDiff => {
+  const { domainPages, domainRules, knowledgeArticles, adrs, glossaryTerms } = changes;
   const body = [
     ...section(
       "도메인 페이지",
@@ -188,12 +98,6 @@ const wikiDiff = (base: WikiView, effective: WikiView): WikiDiff => {
   return { domainPages, domainRules, knowledgeArticles, adrs, glossaryTerms, summaryMarkdown };
 };
 
-/** What a Goal's effective view changes against Base, as the wiki endpoint shows it. */
-export const overlayDiff = (views: {
-  readonly base: WikiView;
-  readonly effective: WikiView;
-}): WikiDiff => wikiDiff(views.base, views.effective);
-
 /** Assembles the Goal's 배포 전 브리핑 from its wiki Overlay, questions and assumptions. */
 export const preReleaseBriefing = Effect.fn("preReleaseBriefing")(function* (
   projectId: string,
@@ -202,8 +106,7 @@ export const preReleaseBriefing = Effect.fn("preReleaseBriefing")(function* (
   const wiki = yield* Wiki;
   const store = yield* GoalQuestions;
   const overlay = yield* wiki.findOverlay(projectId, goalInstanceId);
-  const base = yield* wiki.readBase(projectId);
-  const effective = yield* wiki.readGoalView(projectId, goalInstanceId);
+  const changes = yield* wiki.readOverlayChanges(projectId, goalInstanceId);
   const questions = yield* store.listQuestions(projectId, goalInstanceId);
   const assumptions = yield* store.listAssumptions(projectId, goalInstanceId);
   const overlayStatus = Option.getOrNull(Option.map(overlay, ({ status }) => status));
@@ -214,7 +117,7 @@ export const preReleaseBriefing = Effect.fn("preReleaseBriefing")(function* (
   return {
     goalInstanceId,
     overlayStatus,
-    wikiDiff: wikiDiff(base, effective),
+    wikiDiff: wikiDiff(changes),
     questions: {
       implementedDefaults: questions.filter((question) => question.answer === null),
       answered: questions.filter((question) => question.answer !== null),

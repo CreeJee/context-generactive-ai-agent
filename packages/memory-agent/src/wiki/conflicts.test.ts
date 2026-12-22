@@ -39,10 +39,7 @@ describe("Wiki.detectOverlayConflicts", () => {
       yield* wiki.putDomainPage("project", "alpha", page("order", "주문3"));
       yield* wiki.putDomainPage("project", "alpha", page("other", "기타"));
 
-      const first = yield* Effect.flatMap(
-        wiki.openOverlay("project", "goal"),
-        wiki.detectOverlayConflicts,
-      );
+      const first = yield* wiki.detectOverlayConflicts("project", "goal");
       expect(
         first.map((c) => [
           c._tag,
@@ -54,9 +51,7 @@ describe("Wiki.detectOverlayConflicts", () => {
         ["overlay_overlap", "refund", "alpha"],
         ["overlay_overlap", "refund", "zeta"],
       ]);
-      expect(
-        yield* Effect.flatMap(wiki.openOverlay("project", "goal"), wiki.detectOverlayConflicts),
-      ).toEqual(first);
+      expect(yield* wiki.detectOverlayConflicts("project", "goal")).toEqual(first);
     }).pipe(withWiki),
   );
 
@@ -69,9 +64,7 @@ describe("Wiki.detectOverlayConflicts", () => {
       yield* wiki.putDomainPage("project", "promoted", page("order", "주문2"));
       yield* wiki.putDomainPage("project", "dropped", page("order", "주문3"));
       yield* wiki.discardOverlay("dropped");
-      expect(
-        yield* Effect.flatMap(wiki.openOverlay("project", "goal"), wiki.detectOverlayConflicts),
-      ).toEqual([
+      expect(yield* wiki.detectOverlayConflicts("project", "goal")).toEqual([
         {
           _tag: "overlay_overlap",
           kind: "domain_page",
@@ -81,9 +74,7 @@ describe("Wiki.detectOverlayConflicts", () => {
       ]);
 
       yield* wiki.promoteOverlay("promoted");
-      expect(
-        yield* Effect.flatMap(wiki.openOverlay("project", "goal"), wiki.detectOverlayConflicts),
-      ).toEqual([
+      expect(yield* wiki.detectOverlayConflicts("project", "goal")).toEqual([
         {
           _tag: "base_changed",
           kind: "domain_page",

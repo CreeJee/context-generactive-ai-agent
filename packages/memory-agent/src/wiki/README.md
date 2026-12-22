@@ -18,11 +18,15 @@
   - `readBaseAtRevision(projectId, revision)` — 그 revision까지의 승격만 다시 펼친 Base. 최신 revision에서는 `readBase(projectId)`와 같다. Base가 거친 적 없는 revision이면 `WikiRevisionNotFound`.
   - `listEntryHistory(projectId, kind, entryKey)` — 항목 하나를 쓰거나 지운 승격을 오래된 순으로. `entry`는 `Option`이고, 지운 승격은 `Option.none`이다.
   - `discardOverlay(goalInstanceId)` — 활성 Overlay를 discarded로 둔다. Base는 그대로다.
-  - `detectOverlayConflicts(overlay)` — 활성 Overlay를 받아, 그 Overlay를 연 뒤 Base에서 바뀐 키와 다른 활성 Overlay가 건드린 키를 결정론적으로 돌려준다(`conflicts.ts`의 `overlayConflicts`).
+  - `detectOverlayConflicts(projectId, goalInstanceId)` — Goal의 활성 Overlay를 연 뒤 Base에서 바뀐 키와 다른 활성 Overlay가 건드린 키를 SQL(`overlayConflictsOf`)에서 정렬된 순서로 돌려준다. 활성 Overlay가 없으면 빈 목록이다.
+  - `listOverlays(projectId)` — 프로젝트의 Overlay를 최신순으로, Goal의 대화·항목 수·충돌 수와 함께.
+  - `readOverlayChanges(projectId, goalInstanceId)` — 활성 Overlay가 Base에 대해 바꾼 항목(added·modified·removed, ADR은 superseded도). Overlay 항목을 Base 항목에 LEFT JOIN해 구한다.
+  - 좁은 조회: `readWikiIndex`(본문 없는 목록), `findDomainPage`·`findKnowledgeArticle`·`findAdr`(하나), `readGlossaryTerms`(검색), `listAcceptedAdrs`, `listChallengedProvenance`(인용한 메모리 노드의 정정·철회 요약), `readBaseKeys`(Base의 키). 모두 `(projectId, overlay: Option<Overlay>)`로 Base나 Base+활성 Overlay를 읽고, 앱에서 다시 거르지 않는다.
+  - `discardPendingWikiProposals(projectId)` — 결정을 기다리는 위키 제안을 한 번에 discarded로 둔다.
 - `contracts.ts` — 항목·뷰 Schema 계약.
 - `renderWikiMarkdown(view)` — 유효 뷰를 경로→마크다운 레코드로 바꾸는 순수 함수(`markdown.ts`).
 
-- 배포 전 브리핑의 위키 diff는 `questions/briefing.ts`의 `overlayDiff({ base, effective })`가 만듭니다: 도메인 페이지·규칙, ADR(superseded 포함), 단어사전의 added/modified/removed와 한국어 `summaryMarkdown`. 코드 diff가 아닙니다.
+- 배포 전 브리핑의 위키 diff는 `Wiki.readOverlayChanges`의 결과에 `questions/briefing.ts`의 `wikiDiff(changes)`가 한국어 `summaryMarkdown`을 붙여 만듭니다. 코드 diff가 아닙니다.
 - Checkpoint ①(스펙 승인 잠금)은 `POST /api/sessions/:session/wiki`의 ApproveOverlay/ReopenOverlay와 engine-mcp `approve_wiki_overlay`로 바깥에 노출됩니다. 승인은 `Wiki.approveOverlay`, 재오픈은 `Wiki.reopenOverlay`를 그대로 씁니다.
 
 ## Invariants
@@ -46,5 +50,5 @@
 ## Verification
 
 - Run: `vp run memory-agent#typecheck`
-- Run: `vp test src/wiki/wiki.test.ts src/wiki/conflicts.test.ts src/wiki/markdown.test.ts` (`packages/memory-agent`에서)
+- Run: `vp test src/wiki/wiki.test.ts src/wiki/conflicts.test.ts src/wiki/markdown.test.ts tests/wiki/narrow-reads.test.ts` (`packages/memory-agent`에서)
 - Run: `vp test src/kanban/merge-queue.test.ts tests/workflow/goal-transition.test.ts` (`packages/memory-agent`에서, 승격·폐기 연결)
