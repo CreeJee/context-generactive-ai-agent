@@ -69,7 +69,7 @@ const make = Effect.gen(function* () {
   const vectors = yield* VectorIndex;
 
   const unindexed = sql.literal(
-    `v.node_seq IS NULL AND ${meaningfulNodeFilter} AND ${embeddedKindFilter}`,
+    `node_vector.node_seq IS NULL AND ${meaningfulNodeFilter} AND ${embeddedKindFilter}`,
   );
   // Newest by the time the statement was made, not by the order rows landed here. A migrated
   // transcript arrives with high seqs and old times; without this it would be indexed ahead of the
@@ -78,33 +78,33 @@ const make = Effect.gen(function* () {
     Request: Schema.Finite,
     Result: Pending,
     execute: (limit) => sql`
-      SELECT n.seq, n.text FROM nodes n
-      LEFT JOIN node_vectors v ON v.node_seq = n.seq AND v.embedder = ${embedder.identity}
+      SELECT node.seq, node.text FROM nodes node
+      LEFT JOIN node_vectors node_vector ON node_vector.node_seq = node.seq AND node_vector.embedder = ${embedder.identity}
       WHERE ${unindexed}
-      ORDER BY n.created_at DESC, n.seq DESC LIMIT ${limit}`,
+      ORDER BY node.created_at DESC, node.seq DESC LIMIT ${limit}`,
   });
   const selectFresh = SqlSchema.findAll({
     Request: Schema.Array(Schema.Finite),
     Result: Pending,
     execute: (seqs) => sql`
-      SELECT n.seq, n.text FROM nodes n
-      LEFT JOIN node_vectors v ON v.node_seq = n.seq AND v.embedder = ${embedder.identity}
-      WHERE ${unindexed} AND n.seq IN ${sql.in(seqs)}`,
+      SELECT node.seq, node.text FROM nodes node
+      LEFT JOIN node_vectors node_vector ON node_vector.node_seq = node.seq AND node_vector.embedder = ${embedder.identity}
+      WHERE ${unindexed} AND node.seq IN ${sql.in(seqs)}`,
   });
   const selectUnindexed = SqlSchema.findOneOption({
     Request: Schema.Finite,
     Result: Pending,
     execute: (seq) => sql`
-      SELECT n.seq, n.text FROM nodes n
-      LEFT JOIN node_vectors v ON v.node_seq = n.seq AND v.embedder = ${embedder.identity}
-      WHERE n.seq = ${seq} AND ${unindexed}`,
+      SELECT node.seq, node.text FROM nodes node
+      LEFT JOIN node_vectors node_vector ON node_vector.node_seq = node.seq AND node_vector.embedder = ${embedder.identity}
+      WHERE node.seq = ${seq} AND ${unindexed}`,
   });
   const countPending = SqlSchema.findOne({
     Request: Schema.Void,
     Result: Schema.Struct({ count: Schema.Finite }),
     execute: () => sql`
-      SELECT count(*) AS count FROM nodes n
-      LEFT JOIN node_vectors v ON v.node_seq = n.seq AND v.embedder = ${embedder.identity}
+      SELECT count(*) AS count FROM nodes node
+      LEFT JOIN node_vectors node_vector ON node_vector.node_seq = node.seq AND node_vector.embedder = ${embedder.identity}
       WHERE ${unindexed}`,
   });
   const reserveChunk = SqlSchema.findOne({
@@ -138,8 +138,8 @@ const make = Effect.gen(function* () {
     Request: Schema.Array(Schema.Finite),
     Result: LexicalNode,
     execute: (seqs) => sql`
-      SELECT n.seq, n.project_id, n.text FROM nodes n
-      WHERE n.seq IN ${sql.in(seqs)} AND ${sql.literal(meaningfulNodeFilter)}`,
+      SELECT node.seq, node.project_id, node.text FROM nodes node
+      WHERE node.seq IN ${sql.in(seqs)} AND ${sql.literal(meaningfulNodeFilter)}`,
   });
   // Runs end concurrently; two batches picking the same pending nodes would index them twice.
   const oneBatchAtATime = yield* Semaphore.make(1);

@@ -35,7 +35,7 @@ const setup = (goalInstanceId: string) =>
     );
     yield* selectTestModel();
     const session = (yield* (yield* Sessions).create(project.id)).id;
-    yield* (yield* Wiki).putGlossaryEntry(project.id, goalInstanceId, {
+    yield* (yield* Wiki).putGlossaryTerm(project.id, goalInstanceId, {
       domainTerm: "주문",
       codeTerm: "order",
       meaning: "a purchase",

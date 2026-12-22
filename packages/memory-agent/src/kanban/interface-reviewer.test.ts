@@ -22,8 +22,8 @@ const view: WikiView = {
     },
   ],
   adrs: [],
-  knowledge: [],
-  glossary: [
+  knowledgeArticles: [],
+  glossaryTerms: [
     {
       value: {
         domainTerm: "단어사전",
@@ -36,7 +36,7 @@ const view: WikiView = {
     },
   ],
 };
-const emptyView: WikiView = { ...view, domainPages: [], glossary: [] };
+const emptyView: WikiView = { ...view, domainPages: [], glossaryTerms: [] };
 const file = (exports: ReadonlyArray<string>) => ({
   path: "src/glossary.ts",
   declaration: `export declare const ${exports[0] ?? "x"}: () => number;`,

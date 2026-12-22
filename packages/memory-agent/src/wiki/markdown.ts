@@ -3,7 +3,7 @@ import {
   AdrStatus,
   type DomainPage,
   type DomainRule,
-  type GlossaryEntry,
+  type GlossaryTerm,
   type KnowledgeArticle,
   type Provenance,
   type WikiView,
@@ -98,7 +98,7 @@ const adrText = (adr: Adr, fromOverlay: boolean): string =>
     ),
   ].join("\n");
 
-const glossaryLines = (entry: GlossaryEntry, fromOverlay: boolean): ReadonlyArray<string> => [
+const glossaryLines = (entry: GlossaryTerm, fromOverlay: boolean): ReadonlyArray<string> => [
   `## ${entry.domainTerm} — \`${entry.codeTerm}\``,
   "",
   ...overlayMark(fromOverlay),
@@ -133,26 +133,26 @@ export const renderWikiMarkdown = (view: WikiView): Readonly<Record<string, stri
     ({ value, fromOverlay }) =>
       [`domain/${value.slug}.md`, domainPageText(value, fromOverlay)] as const,
   );
-  const knowledge = view.knowledge.map(
+  const knowledgeArticles = view.knowledgeArticles.map(
     ({ value, fromOverlay }) =>
       [`knowledge/${value.slug}.md`, knowledgeText(value, fromOverlay)] as const,
   );
   const adrs = view.adrs.map(
     ({ value, fromOverlay }) => [`adr/${value.adrId}.md`, adrText(value, fromOverlay)] as const,
   );
-  const glossary = [
+  const glossaryTerms = [
     [
       "glossary.md",
       [
         "# Glossary",
         "",
-        ...sorted(view.glossary, (entry) => entry.value.domainTerm.toLowerCase()).flatMap(
+        ...sorted(view.glossaryTerms, (entry) => entry.value.domainTerm.toLowerCase()).flatMap(
           ({ value, fromOverlay }) => glossaryLines(value, fromOverlay),
         ),
       ].join("\n"),
     ] as const,
   ];
   return Object.fromEntries(
-    sorted([...pages, ...knowledge, ...adrs, ...glossary], ([path]) => path),
+    sorted([...pages, ...knowledgeArticles, ...adrs, ...glossaryTerms], ([path]) => path),
   );
 };

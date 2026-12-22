@@ -3,7 +3,7 @@ import {
   Adr,
   AdrStatus,
   DomainRule,
-  GlossaryEntry,
+  GlossaryTerm,
   KnowledgeArticle,
   OverlayStatus,
   type DomainPage,
@@ -35,9 +35,9 @@ const Changes = <S extends Schema.Top>(value: S) =>
 export const WikiDiff = Schema.Struct({
   domainPages: Changes(PageSummary),
   domainRules: Changes(DomainRule),
-  knowledge: Changes(KnowledgeArticle),
+  knowledgeArticles: Changes(KnowledgeArticle),
   adrs: Schema.Struct({ ...Changes(Adr).fields, superseded: Schema.Array(Adr) }),
-  glossary: Changes(GlossaryEntry),
+  glossaryTerms: Changes(GlossaryTerm),
   summaryMarkdown: Schema.String,
 });
 export type WikiDiff = typeof WikiDiff.Type;
@@ -107,9 +107,9 @@ const wikiDiff = (base: WikiView, effective: WikiView): WikiDiff => {
     rulesOf(effective),
     (rule) => `${rule.slug}/${rule.ruleId}`,
   );
-  const knowledge = diffBy(
-    base.knowledge.map(({ value }) => value),
-    effective.knowledge.map(({ value }) => value),
+  const knowledgeArticles = diffBy(
+    base.knowledgeArticles.map(({ value }) => value),
+    effective.knowledgeArticles.map(({ value }) => value),
     (article) => article.slug,
   );
   const adrDiff = diffBy(
@@ -129,9 +129,9 @@ const wikiDiff = (base: WikiView, effective: WikiView): WikiDiff => {
     modified: adrDiff.modified.filter((adr) => !superseded.includes(adr)),
     superseded,
   };
-  const glossary = diffBy(
-    base.glossary.map(({ value }) => value),
-    effective.glossary.map(({ value }) => value),
+  const glossaryTerms = diffBy(
+    base.glossaryTerms.map(({ value }) => value),
+    effective.glossaryTerms.map(({ value }) => value),
     (entry) => entry.domainTerm.toLowerCase(),
   );
   const body = [
@@ -156,9 +156,9 @@ const wikiDiff = (base: WikiView, effective: WikiView): WikiDiff => {
     ...section(
       "배경 지식",
       [
-        ["추가", knowledge.added],
-        ["수정", knowledge.modified],
-        ["삭제", knowledge.removed],
+        ["추가", knowledgeArticles.added],
+        ["수정", knowledgeArticles.modified],
+        ["삭제", knowledgeArticles.removed],
       ],
       (article) => `${article.title} (${article.slug})`,
     ),
@@ -175,9 +175,9 @@ const wikiDiff = (base: WikiView, effective: WikiView): WikiDiff => {
     ...section(
       "단어사전",
       [
-        ["추가", glossary.added],
-        ["수정", glossary.modified],
-        ["삭제", glossary.removed],
+        ["추가", glossaryTerms.added],
+        ["수정", glossaryTerms.modified],
+        ["삭제", glossaryTerms.removed],
       ],
       (entry) => `${entry.domainTerm} ↔ ${entry.codeTerm}`,
     ),
@@ -185,7 +185,7 @@ const wikiDiff = (base: WikiView, effective: WikiView): WikiDiff => {
   const summaryMarkdown = ["## 위키 변경 요약", "", ...(body.length === 0 ? ["변경 없음"] : body)]
     .join("\n")
     .trimEnd();
-  return { domainPages, domainRules, knowledge, adrs, glossary, summaryMarkdown };
+  return { domainPages, domainRules, knowledgeArticles, adrs, glossaryTerms, summaryMarkdown };
 };
 
 /** What a Goal's effective view changes against Base, as the wiki endpoint shows it. */

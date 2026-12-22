@@ -76,7 +76,7 @@ const interfaceReviewPrompt = (
   view: WikiView,
   unmapped: ReadonlyArray<{ readonly path: string; readonly symbol: string }>,
 ) => {
-  const mapping = view.glossary.map(
+  const mapping = view.glossaryTerms.map(
     ({ value: entry }) => `- ${entry.codeTerm} -> ${entry.domainTerm}: ${entry.meaning}`,
   );
   const pages = view.domainPages.map(({ value: page }) =>
@@ -116,12 +116,12 @@ export const reviewDeclarations = Effect.fn("InterfaceReviewer.reviewDeclaration
       path: file.path,
       exports: file.exports.map((name) => ({ name, kind: "value" as const })),
     })),
-    glossary: input.view.glossary.map(({ value }) => value),
+    glossaryTerms: input.view.glossaryTerms.map(({ value }) => value),
   });
   const wikiEmpty =
     input.view.domainPages.length === 0 &&
     !input.view.adrs.some(({ value }) => isAccepted(value.status)) &&
-    input.view.glossary.length === 0;
+    input.view.glossaryTerms.length === 0;
   if (check.forbidden.length > 0) {
     const offending = exporting.filter((file) =>
       check.forbidden.some((hit) => hit.path === file.path),

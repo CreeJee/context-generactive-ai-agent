@@ -66,14 +66,14 @@ export const Adr = Schema.Struct({
 export type Adr = typeof Adr.Type;
 
 /** A Korean domain term and its English code term root. */
-export const GlossaryEntry = Schema.Struct({
+export const GlossaryTerm = Schema.Struct({
   domainTerm: Schema.String,
   codeTerm: Schema.String,
   meaning: Schema.String,
   forbiddenSynonyms: Schema.Array(Schema.String),
   provenance: Provenance,
 });
-export type GlossaryEntry = typeof GlossaryEntry.Type;
+export type GlossaryTerm = typeof GlossaryTerm.Type;
 
 /** Reusable, non-normative domain background knowledge (split-wiki `Knowledge/` boundary). */
 export const KnowledgeArticle = Schema.Struct({
@@ -88,6 +88,10 @@ export type KnowledgeArticle = typeof KnowledgeArticle.Type;
 
 /** draft and approved are active; promoted and discarded are closed. */
 export const OverlayStatus = Schema.Literals(["draft", "approved", "promoted", "discarded"]);
+
+/** Who opened an Overlay: a Goal, or the compile job proposing wiki entries. */
+export const OverlayOrigin = Schema.Literals(["goal", "wiki_proposal"]);
+export type OverlayOrigin = typeof OverlayOrigin.Type;
 export type OverlayStatus = typeof OverlayStatus.Type;
 
 export const isOverlayActive = (status: OverlayStatus): boolean =>
@@ -119,9 +123,9 @@ const Viewed = <S extends Schema.Top>(value: S) =>
  */
 export const WikiView = Schema.Struct({
   domainPages: Schema.Array(Viewed(DomainPage)),
-  knowledge: Schema.Array(Viewed(KnowledgeArticle)),
+  knowledgeArticles: Schema.Array(Viewed(KnowledgeArticle)),
   adrs: Schema.Array(Viewed(Adr)),
-  glossary: Schema.Array(Viewed(GlossaryEntry)),
+  glossaryTerms: Schema.Array(Viewed(GlossaryTerm)),
 });
 export type WikiView = typeof WikiView.Type;
 

@@ -116,8 +116,8 @@ const make = Effect.gen(function* () {
   // Earlier builds queued assistant answers too; only the user's words are interpreted now.
   // EXISTS looks up each pending job's node by id; `IN (SELECT ... WHERE kind = ...)` scanned every
   // node on each startup and blocked the event loop past the native index's startup deadline.
-  yield* sql`DELETE FROM interpret_jobs WHERE status = 'pending' AND EXISTS (SELECT 1 FROM nodes n
-    WHERE n.id = interpret_jobs.node_id AND n.kind = 'assistant')`;
+  yield* sql`DELETE FROM interpret_jobs WHERE status = 'pending' AND EXISTS (SELECT 1 FROM nodes node
+    WHERE node.id = interpret_jobs.node_id AND node.kind = 'assistant')`;
 
   // The newest pending statement picks the session, so the conversation just held is interpreted
   // before an old backlog; inside that session statements still go oldest first. "Newest" is when
@@ -127,40 +127,40 @@ const make = Effect.gen(function* () {
     Request: Schema.Void,
     Result: Job,
     execute: () => sql`
-      SELECT j.node_id, n.session_id FROM interpret_jobs j JOIN nodes n ON n.id = j.node_id
-      WHERE j.status = 'pending' AND ${meaningful} ORDER BY n.created_at DESC, n.seq DESC LIMIT 1`,
+      SELECT interpret_job.node_id, node.session_id FROM interpret_jobs interpret_job JOIN nodes node ON node.id = interpret_job.node_id
+      WHERE interpret_job.status = 'pending' AND ${meaningful} ORDER BY node.created_at DESC, node.seq DESC LIMIT 1`,
   });
   const newestPendingForProject = SqlSchema.findOneOption({
     Request: Schema.String,
     Result: Job,
     execute: (projectId) => sql`
-      SELECT j.node_id, n.session_id FROM interpret_jobs j JOIN nodes n ON n.id = j.node_id
-      WHERE j.status = 'pending' AND n.project_id = ${projectId} AND ${meaningful}
-      ORDER BY n.created_at DESC, n.seq DESC LIMIT 1`,
+      SELECT interpret_job.node_id, node.session_id FROM interpret_jobs interpret_job JOIN nodes node ON node.id = interpret_job.node_id
+      WHERE interpret_job.status = 'pending' AND node.project_id = ${projectId} AND ${meaningful}
+      ORDER BY node.created_at DESC, node.seq DESC LIMIT 1`,
   });
   const pendingInProjectSession = SqlSchema.findAll({
     Request: Schema.Struct({ projectId: Schema.String, sessionId: Schema.String }),
     Result: NodeRow,
     execute: ({ projectId, sessionId }) => sql`
-      SELECT n.* FROM interpret_jobs j JOIN nodes n ON n.id = j.node_id
-      WHERE j.status = 'pending' AND ${meaningful} AND n.project_id = ${projectId}
-        AND n.session_id = ${sessionId}
-      ORDER BY n.seq LIMIT ${batchSize}`,
+      SELECT node.* FROM interpret_jobs interpret_job JOIN nodes node ON node.id = interpret_job.node_id
+      WHERE interpret_job.status = 'pending' AND ${meaningful} AND node.project_id = ${projectId}
+        AND node.session_id = ${sessionId}
+      ORDER BY node.seq LIMIT ${batchSize}`,
   });
   const hasPendingForProject = SqlSchema.findOneOption({
     Request: Schema.String,
     Result: Schema.Struct({ node_id: Schema.String }),
     execute: (projectId) => sql`
-      SELECT j.node_id FROM interpret_jobs j JOIN nodes n ON n.id = j.node_id
-      WHERE j.status = 'pending' AND n.project_id = ${projectId} AND ${meaningful}
+      SELECT interpret_job.node_id FROM interpret_jobs interpret_job JOIN nodes node ON node.id = interpret_job.node_id
+      WHERE interpret_job.status = 'pending' AND node.project_id = ${projectId} AND ${meaningful}
       LIMIT 1`,
   });
   const countEligibleUserStatements = SqlSchema.findOne({
     Request: Schema.String,
     Result: Schema.Struct({ count: Schema.Finite }),
     execute: (projectId) => sql`
-      SELECT count(*) AS count FROM nodes n
-      WHERE n.project_id = ${projectId} AND n.kind = 'user' AND ${meaningful}`,
+      SELECT count(*) AS count FROM nodes node
+      WHERE node.project_id = ${projectId} AND node.kind = 'user' AND ${meaningful}`,
   });
   const countProjectJobStatuses = SqlSchema.findAll({
     Request: Schema.String,
@@ -169,33 +169,33 @@ const make = Effect.gen(function* () {
       count: Schema.Finite,
     }),
     execute: (projectId) => sql`
-      SELECT j.status AS status, count(*) AS count
-      FROM nodes n
-      JOIN interpret_jobs j ON j.node_id = n.id
-      WHERE n.project_id = ${projectId} AND n.kind = 'user' AND ${meaningful}
-      GROUP BY j.status`,
+      SELECT interpret_job.status AS status, count(*) AS count
+      FROM nodes node
+      JOIN interpret_jobs interpret_job ON interpret_job.node_id = node.id
+      WHERE node.project_id = ${projectId} AND node.kind = 'user' AND ${meaningful}
+      GROUP BY interpret_job.status`,
   });
   const enqueueMissingProjectJobs = (projectId: string, now: string) => sql`
     INSERT INTO interpret_jobs (node_id, status, attempts, updated_at)
-    SELECT n.id, 'pending', 0, ${now}
-    FROM nodes n
-    LEFT JOIN interpret_jobs j ON j.node_id = n.id
-    WHERE n.project_id = ${projectId} AND n.kind = 'user' AND ${meaningful} AND j.node_id IS NULL
+    SELECT node.id, 'pending', 0, ${now}
+    FROM nodes node
+    LEFT JOIN interpret_jobs interpret_job ON interpret_job.node_id = node.id
+    WHERE node.project_id = ${projectId} AND node.kind = 'user' AND ${meaningful} AND interpret_job.node_id IS NULL
     ON CONFLICT(node_id) DO NOTHING`;
   const requeueFailedProjectJobs = (projectId: string, now: string) => sql`
     UPDATE interpret_jobs SET status = 'pending', attempts = 0, automatic_retries = 0,
       updated_at = ${now}
     WHERE status = 'failed' AND EXISTS (
-      SELECT 1 FROM nodes n
-      WHERE n.id = interpret_jobs.node_id AND n.project_id = ${projectId}
-        AND n.kind = 'user' AND ${meaningful})`;
+      SELECT 1 FROM nodes node
+      WHERE node.id = interpret_jobs.node_id AND node.project_id = ${projectId}
+        AND node.kind = 'user' AND ${meaningful})`;
   const pendingInSession = SqlSchema.findAll({
     Request: Schema.String,
     Result: NodeRow,
     execute: (sessionId) => sql`
-      SELECT n.* FROM interpret_jobs j JOIN nodes n ON n.id = j.node_id
-      WHERE j.status = 'pending' AND ${meaningful} AND n.session_id = ${sessionId}
-      ORDER BY n.seq LIMIT ${batchSize}`,
+      SELECT node.* FROM interpret_jobs interpret_job JOIN nodes node ON node.id = interpret_job.node_id
+      WHERE interpret_job.status = 'pending' AND ${meaningful} AND node.session_id = ${sessionId}
+      ORDER BY node.seq LIMIT ${batchSize}`,
   });
   const markRunning = (nodeId: string, now: string) =>
     sql`UPDATE interpret_jobs SET status = 'running', attempts = attempts + 1, updated_at = ${now}
@@ -207,8 +207,8 @@ const make = Effect.gen(function* () {
     UPDATE interpret_jobs SET status = CASE WHEN attempts >= ${maxAttempts} THEN 'failed' ELSE 'pending' END,
     error = ${error}, updated_at = ${now} WHERE node_id = ${nodeId} AND status = 'running'`;
   // Only statements a run would pick up: a hidden or blank node's job would wait forever.
-  const isMeaningful = sql.literal(`EXISTS (SELECT 1 FROM nodes n
-    WHERE n.id = interpret_jobs.node_id AND ${meaningfulNodeFilter})`);
+  const isMeaningful = sql.literal(`EXISTS (SELECT 1 FROM nodes node
+    WHERE node.id = interpret_jobs.node_id AND ${meaningfulNodeFilter})`);
   /** A model call answered, so model calls that failed before may work now. */
   const requeueModelCallFailures = (now: string) => sql`
     UPDATE interpret_jobs SET status = 'pending', automatic_retries = automatic_retries + 1,
@@ -223,27 +223,27 @@ const make = Effect.gen(function* () {
   const countFailed = SqlSchema.findOne({
     Request: Schema.Void,
     Result: Schema.Struct({ count: Schema.Finite }),
-    execute: () => sql`SELECT count(*) AS count FROM interpret_jobs j
-      CROSS JOIN nodes n ON n.id = j.node_id WHERE j.status = 'failed' AND ${meaningful}`,
+    execute: () => sql`SELECT count(*) AS count FROM interpret_jobs interpret_job
+      CROSS JOIN nodes node ON node.id = interpret_job.node_id WHERE interpret_job.status = 'failed' AND ${meaningful}`,
   });
   const earlierInSession = SqlSchema.findAll({
     Request: Schema.Struct({ sessionId: Schema.String, seq: Schema.Finite }),
     Result: NodeRow,
     execute: ({ sessionId, seq }) => sql`
-      SELECT n.* FROM nodes n WHERE ${meaningful} AND session_id = ${sessionId}
+      SELECT node.* FROM nodes node WHERE ${meaningful} AND session_id = ${sessionId}
         AND kind IN ('user', 'assistant') AND seq < ${seq}
       ORDER BY seq DESC LIMIT 6`,
   });
   const topicsOf = SqlSchema.findAll({
     Request: Schema.String,
     Result: Schema.Struct({ text: Schema.String }),
-    execute: (projectId) => sql`SELECT n.text FROM nodes n WHERE ${meaningful}
+    execute: (projectId) => sql`SELECT node.text FROM nodes node WHERE ${meaningful}
       AND project_id = ${projectId} AND kind = 'topic' ORDER BY seq DESC LIMIT 50`,
   });
   const topicByLabel = SqlSchema.findOneOption({
     Request: Schema.Struct({ projectId: Schema.String, label: Schema.String }),
     Result: Schema.Struct({ id: Schema.String }),
-    execute: ({ projectId, label }) => sql`SELECT n.id FROM nodes n WHERE ${meaningful}
+    execute: ({ projectId, label }) => sql`SELECT node.id FROM nodes node WHERE ${meaningful}
       AND project_id = ${projectId} AND kind = 'topic' AND lower(text) = lower(${label}) LIMIT 1`,
   });
 

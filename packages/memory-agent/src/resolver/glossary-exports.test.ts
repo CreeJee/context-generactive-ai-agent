@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import { checkGlossaryExports } from "./glossary-exports.ts";
 
-const glossary = [
+const glossaryTerms = [
   {
     domainTerm: "단어사전",
     codeTerm: "Glossary",
@@ -14,7 +14,7 @@ const glossary = [
 describe("checkGlossaryExports", () => {
   it("sorts exports into forbidden, canonical and unmapped", () => {
     const result = checkGlossaryExports({
-      glossary,
+      glossaryTerms,
       files: [
         {
           path: "src/a.ts",

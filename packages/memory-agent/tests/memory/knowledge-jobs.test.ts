@@ -1,4 +1,4 @@
-import { Array as Arr, Effect, FileSystem, Option, Schema } from "effect";
+import { Array as Arr, Effect, FileSystem, Option, Record, Schema } from "effect";
 import { expect } from "vite-plus/test";
 import { KnowledgeTrackingState, WikiCompileState } from "../../src/api/app-api/projects.ts";
 import { Interpretations } from "../../src/memory/interpretations.ts";
@@ -14,7 +14,7 @@ import { TestEnv, testAgent } from "../support/test-env.ts";
 
 const PlanRow = Schema.Struct({ detail: Schema.String });
 
-const seenDistillPrompts: Array<string> = [];
+const seenProposalPrompts: Array<string> = [];
 
 const awaitUntil = <A, E>(
   read: Effect.Effect<A, E>,
@@ -40,7 +40,24 @@ const decodeClusterPayload = Schema.decodeUnknownOption(
   ),
 );
 
-const distillResponder = (invocation: Parameters<typeof defaultTestResponder>[0]) => {
+const decodeExampleAnswer = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
+);
+
+/** What a model that follows the instructions answers: only the sections their example names. */
+const answerInSectionsOf = (
+  instructions: string,
+  sections: Readonly<Record<string, ReadonlyArray<object>>>,
+) => {
+  const exampleAnswer = Option.getOrThrow(
+    decodeExampleAnswer(instructions.match(/^\{"domainPages".*\}$/m)?.[0]),
+  );
+  return JSON.stringify(
+    Record.filter(sections, (_entries, section) => Record.has(exampleAnswer, section)),
+  );
+};
+
+const wikiProposalResponder = (invocation: Parameters<typeof defaultTestResponder>[0]) => {
   const instructions = invocation.system.join("\n");
   if (!instructions.includes("You propose entries for a project's wiki from its memory")) {
     return defaultTestResponder(invocation);
@@ -50,14 +67,14 @@ const distillResponder = (invocation: Parameters<typeof defaultTestResponder>[0]
   const text = Schema.is(Schema.String)(content)
     ? content
     : (content ?? []).flatMap((part) => (part.type === "text" ? [part.content] : [])).join("");
-  seenDistillPrompts.push(text);
+  seenProposalPrompts.push(text);
   const rawJson = text.match(/Evidence cluster \(JSON\): (.*)$/s)?.[1] ?? "{}";
   const payload = Option.getOrUndefined(decodeClusterPayload(rawJson));
   const firstNode = payload?.nodes?.find((node) => node.kind === "user");
   const nodeId = firstNode?.nodeId ?? "missing-node";
   const noteNodeId = payload?.nodes?.find((node) => node.kind === "note")?.nodeId ?? "missing-node";
   return {
-    text: JSON.stringify({
+    text: answerInSectionsOf(instructions, {
       domainPages: [
         {
           slug: "refund-policy",
@@ -137,7 +154,7 @@ const distillResponder = (invocation: Parameters<typeof defaultTestResponder>[0]
         },
       ],
       adrs: [],
-      glossary: [
+      glossaryTerms: [
         {
           domainTerm: "환불 요청",
           codeTerm: "RefundRequest",
@@ -151,88 +168,46 @@ const distillResponder = (invocation: Parameters<typeof defaultTestResponder>[0]
   };
 };
 
-testAgent({ testProvider: { responder: distillResponder } })("project knowledge jobs", (it) => {
-  it.effect("uses nodes_meaningful_kind index for project kind counts and top topics", () =>
-    Effect.gen(function* () {
-      const countsPlan = yield* Schema.decodeUnknownEffect(Schema.Array(PlanRow))(
-        yield* sqlAll(
-          `EXPLAIN QUERY PLAN
-           SELECT n.kind AS kind, count(*) AS count
-           FROM nodes n
-           WHERE n.project_id = ?
-             AND n.kind IN ('user', 'assistant', 'tool_call', 'tool_result', 'file_observation', 'topic', 'note', 'plan')
-             AND ${meaningfulNodeFilter}
-           GROUP BY n.kind`,
-          "p1",
-        ),
-      );
-      expect(countsPlan.some((row) => row.detail.includes("nodes_meaningful_kind"))).toBe(true);
-
-      const topicsPlan = yield* Schema.decodeUnknownEffect(Schema.Array(PlanRow))(
-        yield* sqlAll(
-          `EXPLAIN QUERY PLAN
-           SELECT n.id AS topic_id, n.text AS label, count(e.from_id) AS linked_count
-           FROM nodes n
-           JOIN edges e ON e.to_id = n.id AND e.kind = 'about'
-           WHERE n.project_id = ?
-             AND n.kind = 'topic'
-             AND ${meaningfulNodeFilter}
-           GROUP BY n.id
-           ORDER BY linked_count DESC, n.seq DESC
-           LIMIT 24`,
-          "p1",
-        ),
-      );
-      expect(topicsPlan.some((row) => row.detail.includes("nodes_meaningful_kind"))).toBe(true);
-    }),
-  );
-
-  it.effect("backfills unqueued user statements and tracks topics and corrections", () =>
-    Effect.gen(function* () {
-      yield* selectTestModel();
-      const env = yield* TestEnv;
-      const fs = yield* FileSystem.FileSystem;
-      const project = yield* (yield* Projects).add(
-        yield* fs.makeTempDirectory({ directory: env.base }),
-      );
-      const session = yield* (yield* Sessions).create(project.id);
-      const nodes = yield* Nodes;
-      const first = yield* nodes.append({
-        projectId: project.id,
-        sessionId: session.id,
-        kind: "user",
-        text: "DB는 SQLite로 간다 #database",
-      });
-      yield* nodes.append({
-        projectId: project.id,
-        sessionId: session.id,
-        kind: "user",
-        text: "아니 Postgres로 바꾸자 [corrects:SQLite] #database",
-      });
-      // Simulate imported history that skipped interpret_jobs.
-      yield* sqlRun("DELETE FROM interpret_jobs WHERE node_id = ?", first.id);
-
-      const jobs = yield* ProjectKnowledgeJobs;
-      const before = yield* jobs.status(project.id);
-      expect(before.coverage.eligibleStatements).toBe(2);
-      expect(before.coverage.unqueuedStatements).toBe(1);
-
-      yield* jobs.startTracking(project.id, { retryFailed: true });
-      const finished = yield* awaitUntil(
-        jobs.status(project.id),
-        (view) => !KnowledgeTrackingState.guards.running(view.tracking),
-      );
-      expect(KnowledgeTrackingState.guards.completed(finished.tracking)).toBe(true);
-      expect(finished.coverage.trackedStatements).toBe(2);
-      expect(finished.coverage.unqueuedStatements).toBe(0);
-    }),
-  );
-
-  it.effect(
-    "distills entries backed by user statements into a draft Overlay, leaves out note-backed rules and non-reusable knowledge, and changes Base only on approval",
-    () =>
+testAgent({ testProvider: { responder: wikiProposalResponder } })(
+  "project knowledge jobs",
+  (it) => {
+    it.effect("uses nodes_meaningful_kind index for project kind counts and top topics", () =>
       Effect.gen(function* () {
-        seenDistillPrompts.length = 0;
+        const countsPlan = yield* Schema.decodeUnknownEffect(Schema.Array(PlanRow))(
+          yield* sqlAll(
+            `EXPLAIN QUERY PLAN
+           SELECT node.kind AS kind, count(*) AS count
+           FROM nodes node
+           WHERE node.project_id = ?
+             AND node.kind IN ('user', 'assistant', 'tool_call', 'tool_result', 'file_observation', 'topic', 'note', 'plan')
+             AND ${meaningfulNodeFilter}
+           GROUP BY node.kind`,
+            "p1",
+          ),
+        );
+        expect(countsPlan.some((row) => row.detail.includes("nodes_meaningful_kind"))).toBe(true);
+
+        const topicsPlan = yield* Schema.decodeUnknownEffect(Schema.Array(PlanRow))(
+          yield* sqlAll(
+            `EXPLAIN QUERY PLAN
+           SELECT node.id AS topic_id, node.text AS label, count(e.from_id) AS linked_count
+           FROM nodes node
+           JOIN edges e ON e.to_id = node.id AND e.kind = 'about'
+           WHERE node.project_id = ?
+             AND node.kind = 'topic'
+             AND ${meaningfulNodeFilter}
+           GROUP BY node.id
+           ORDER BY linked_count DESC, node.seq DESC
+           LIMIT 24`,
+            "p1",
+          ),
+        );
+        expect(topicsPlan.some((row) => row.detail.includes("nodes_meaningful_kind"))).toBe(true);
+      }),
+    );
+
+    it.effect("backfills unqueued user statements and tracks topics and corrections", () =>
+      Effect.gen(function* () {
         yield* selectTestModel();
         const env = yield* TestEnv;
         const fs = yield* FileSystem.FileSystem;
@@ -241,151 +216,202 @@ testAgent({ testProvider: { responder: distillResponder } })("project knowledge 
         );
         const session = yield* (yield* Sessions).create(project.id);
         const nodes = yield* Nodes;
-        const oldNode = yield* nodes.append({
+        const first = yield* nodes.append({
           projectId: project.id,
           sessionId: session.id,
           kind: "user",
-          text: "초기 환불 기한은 7일이다 (superseded-sentinel).",
-        });
-        const newNode = yield* nodes.append({
-          projectId: project.id,
-          sessionId: session.id,
-          kind: "user",
-          text: "환불 기한은 14일로 변경한다.",
+          text: "DB는 SQLite로 간다 #database",
         });
         yield* nodes.append({
           projectId: project.id,
           sessionId: session.id,
-          kind: "note",
-          text: "환불은 결제 후 14일 안에 신청하며 국내 카드사 정산은 영업일 기준 2~3일이 걸린다.",
+          kind: "user",
+          text: "아니 Postgres로 바꾸자 [corrects:SQLite] #database",
         });
-        yield* (yield* Interpretations).record({
-          nodeId: newNode.id,
-          kind: "corrects",
-          targetId: oldNode.id,
-          status: "applied",
-          reason: "기한 연장",
-          model: "fast-1",
-        });
+        // Simulate imported history that skipped interpret_jobs.
+        yield* sqlRun("DELETE FROM interpret_jobs WHERE node_id = ?", first.id);
 
         const jobs = yield* ProjectKnowledgeJobs;
-        yield* jobs.startWiki(project.id);
+        const before = yield* jobs.status(project.id);
+        expect(before.coverage.eligibleStatements).toBe(2);
+        expect(before.coverage.unqueuedStatements).toBe(1);
+
+        yield* jobs.startTracking(project.id, { retryFailed: true });
         const finished = yield* awaitUntil(
           jobs.status(project.id),
-          (view) => !WikiCompileState.guards.running(view.wikiCompilation),
+          (view) => !KnowledgeTrackingState.guards.running(view.tracking),
         );
-        expect(WikiCompileState.guards.completed(finished.wikiCompilation)).toBe(true);
-        if (WikiCompileState.guards.completed(finished.wikiCompilation)) {
-          expect(finished.wikiCompilation.skippedImpure).toBe(2);
-          expect(finished.wikiCompilation.skippedWithoutUserStatement).toBe(2);
-          expect(finished.wikiCompilation.skippedNonReusableKnowledge).toBe(1);
-          expect(finished.wikiCompilation.added).toEqual({
-            domainPages: 1,
-            domainRules: 1,
-            knowledgeArticles: 1,
-            adrs: 0,
-            glossaryTerms: 1,
-          });
-        }
-        // Superseded statement must never enter distillation prompts; existingWiki must be present.
-        expect(seenDistillPrompts.length).toBeGreaterThan(0);
-        expect(seenDistillPrompts.every((p) => !p.includes("superseded-sentinel"))).toBe(true);
-        expect(seenDistillPrompts.every((p) => p.includes('"existingWiki"'))).toBe(true);
-
-        const wiki = yield* Wiki;
-        const baseBeforeApproval = yield* wiki.readBase(project.id);
-        expect(yield* wiki.readBaseRevision(project.id)).toBe(0);
-        expect(baseBeforeApproval.domainPages).toHaveLength(0);
-        expect(baseBeforeApproval.knowledge).toHaveLength(0);
-        expect(finished.pendingDistilledOverlays).toHaveLength(1);
-        const { overlayId } = yield* Effect.fromOption(Arr.head(finished.pendingDistilledOverlays));
-        expect(overlayId).toMatch(/^wiki-distill:/u);
-
-        const approvalOfMissingOverlay = yield* Effect.flip(
-          jobs.approveDistilledOverlay(project.id, "wiki-distill:overlay-that-does-not-exist"),
-        );
-        expect(approvalOfMissingOverlay._tag).toBe("DistilledOverlayNotPending");
-        expect(yield* wiki.readBaseRevision(project.id)).toBe(0);
-
-        const statusAfterApproval = yield* jobs.approveDistilledOverlay(project.id, overlayId);
-        expect(statusAfterApproval.pendingDistilledOverlays).toHaveLength(0);
-        const baseView = yield* wiki.readBase(project.id);
-        expect(yield* wiki.readBaseRevision(project.id)).toBe(1);
-        expect(baseView.domainPages.map(({ value }) => value.slug)).toEqual(["refund-policy"]);
-        expect(baseView.domainPages[0]?.value.rules).toHaveLength(1);
-        expect(baseView.knowledge.map(({ value }) => value.slug)).toEqual(["clearing-cycle"]);
-        expect(baseView.glossary.map(({ value }) => value.codeTerm)).toEqual(["RefundRequest"]);
+        expect(KnowledgeTrackingState.guards.completed(finished.tracking)).toBe(true);
+        expect(finished.coverage.trackedStatements).toBe(2);
+        expect(finished.coverage.unqueuedStatements).toBe(0);
       }),
-  );
+    );
 
-  it.effect(
-    "a discarded distilled Overlay leaves Base as it was, and a new run replaces a pending one",
-    () =>
-      Effect.gen(function* () {
-        yield* selectTestModel();
-        const env = yield* TestEnv;
-        const fs = yield* FileSystem.FileSystem;
-        const project = yield* (yield* Projects).add(
-          yield* fs.makeTempDirectory({ directory: env.base }),
-        );
-        const session = yield* (yield* Sessions).create(project.id);
-        const nodes = yield* Nodes;
-        const oldNode = yield* nodes.append({
-          projectId: project.id,
-          sessionId: session.id,
-          kind: "user",
-          text: "초기 환불 기한은 7일이다.",
-        });
-        const newNode = yield* nodes.append({
-          projectId: project.id,
-          sessionId: session.id,
-          kind: "user",
-          text: "환불 기한은 14일로 변경한다.",
-        });
-        yield* nodes.append({
-          projectId: project.id,
-          sessionId: session.id,
-          kind: "note",
-          text: "환불은 결제 후 14일 안에 신청하며 국내 카드사 정산은 영업일 기준 2~3일이 걸린다.",
-        });
-        yield* (yield* Interpretations).record({
-          nodeId: newNode.id,
-          kind: "corrects",
-          targetId: oldNode.id,
-          status: "applied",
-          reason: "기한 연장",
-          model: "fast-1",
-        });
+    it.effect(
+      "proposes entries backed by user statements as a draft Overlay, leaves out note-backed rules and non-reusable knowledge, and changes Base only on approval",
+      () =>
+        Effect.gen(function* () {
+          seenProposalPrompts.length = 0;
+          yield* selectTestModel();
+          const env = yield* TestEnv;
+          const fs = yield* FileSystem.FileSystem;
+          const project = yield* (yield* Projects).add(
+            yield* fs.makeTempDirectory({ directory: env.base }),
+          );
+          const session = yield* (yield* Sessions).create(project.id);
+          const nodes = yield* Nodes;
+          const oldNode = yield* nodes.append({
+            projectId: project.id,
+            sessionId: session.id,
+            kind: "user",
+            text: "초기 환불 기한은 7일이다 (superseded-sentinel).",
+          });
+          const newNode = yield* nodes.append({
+            projectId: project.id,
+            sessionId: session.id,
+            kind: "user",
+            text: "환불 기한은 14일로 변경한다.",
+          });
+          yield* nodes.append({
+            projectId: project.id,
+            sessionId: session.id,
+            kind: "note",
+            text: "환불은 결제 후 14일 안에 신청하며 국내 카드사 정산은 영업일 기준 2~3일이 걸린다.",
+          });
+          yield* (yield* Interpretations).record({
+            nodeId: newNode.id,
+            kind: "corrects",
+            targetId: oldNode.id,
+            status: "applied",
+            reason: "기한 연장",
+            model: "fast-1",
+          });
 
-        const jobs = yield* ProjectKnowledgeJobs;
-        const runWikiCompileUntilDone = Effect.gen(function* () {
+          const jobs = yield* ProjectKnowledgeJobs;
           yield* jobs.startWiki(project.id);
-          return yield* awaitUntil(
+          const finished = yield* awaitUntil(
             jobs.status(project.id),
             (view) => !WikiCompileState.guards.running(view.wikiCompilation),
           );
-        });
-        const firstRunOverlays = (yield* runWikiCompileUntilDone).pendingDistilledOverlays;
-        expect(firstRunOverlays).toHaveLength(1);
-        const secondRunOverlays = (yield* runWikiCompileUntilDone).pendingDistilledOverlays;
-        expect(secondRunOverlays).toHaveLength(1);
-        const firstRunOverlay = yield* Effect.fromOption(Arr.head(firstRunOverlays));
-        const secondRunOverlay = yield* Effect.fromOption(Arr.head(secondRunOverlays));
-        expect(secondRunOverlay.overlayId).not.toBe(firstRunOverlay.overlayId);
+          expect(WikiCompileState.guards.completed(finished.wikiCompilation)).toBe(true);
+          if (WikiCompileState.guards.completed(finished.wikiCompilation)) {
+            expect(finished.wikiCompilation.skippedImpure).toBe(2);
+            expect(finished.wikiCompilation.skippedWithoutUserStatement).toBe(2);
+            expect(finished.wikiCompilation.skippedNonReusableKnowledge).toBe(1);
+            expect(finished.wikiCompilation.added).toEqual({
+              domainPages: 1,
+              domainRules: 1,
+              knowledgeArticles: 1,
+              adrs: 0,
+              glossaryTerms: 1,
+            });
+          }
+          // Superseded statement must never enter proposal prompts; existingWiki must be present.
+          expect(seenProposalPrompts.length).toBeGreaterThan(0);
+          expect(seenProposalPrompts.every((p) => !p.includes("superseded-sentinel"))).toBe(true);
+          expect(seenProposalPrompts.every((p) => p.includes('"existingWiki"'))).toBe(true);
 
-        const discardOfReplacedOverlay = yield* Effect.flip(
-          jobs.discardDistilledOverlay(project.id, firstRunOverlay.overlayId),
-        );
-        expect(discardOfReplacedOverlay._tag).toBe("DistilledOverlayNotPending");
+          const wiki = yield* Wiki;
+          const baseBeforeApproval = yield* wiki.readBase(project.id);
+          expect(yield* wiki.readBaseRevision(project.id)).toBe(0);
+          expect(baseBeforeApproval.domainPages).toHaveLength(0);
+          expect(baseBeforeApproval.knowledgeArticles).toHaveLength(0);
+          expect(finished.pendingWikiProposals).toHaveLength(1);
+          const { proposalId } = yield* Effect.fromOption(Arr.head(finished.pendingWikiProposals));
+          expect(yield* wiki.listOverlays(project.id)).toMatchObject([
+            { goalInstanceId: proposalId, origin: "wiki_proposal" },
+          ]);
 
-        const statusAfterDiscard = yield* jobs.discardDistilledOverlay(
-          project.id,
-          secondRunOverlay.overlayId,
-        );
-        expect(statusAfterDiscard.pendingDistilledOverlays).toHaveLength(0);
-        const baseView = yield* (yield* Wiki).readBase(project.id);
-        expect(yield* (yield* Wiki).readBaseRevision(project.id)).toBe(0);
-        expect(baseView.domainPages).toHaveLength(0);
-      }),
-  );
-});
+          const approvalOfMissingOverlay = yield* Effect.flip(
+            jobs.approveWikiProposal(project.id, "proposal-that-does-not-exist"),
+          );
+          expect(approvalOfMissingOverlay._tag).toBe("WikiProposalNotPending");
+          expect(yield* wiki.readBaseRevision(project.id)).toBe(0);
+
+          const statusAfterApproval = yield* jobs.approveWikiProposal(project.id, proposalId);
+          expect(statusAfterApproval.pendingWikiProposals).toHaveLength(0);
+          const baseView = yield* wiki.readBase(project.id);
+          expect(yield* wiki.readBaseRevision(project.id)).toBe(1);
+          expect(baseView.domainPages.map(({ value }) => value.slug)).toEqual(["refund-policy"]);
+          expect(baseView.domainPages[0]?.value.rules).toHaveLength(1);
+          expect(baseView.knowledgeArticles.map(({ value }) => value.slug)).toEqual([
+            "clearing-cycle",
+          ]);
+          expect(baseView.glossaryTerms.map(({ value }) => value.codeTerm)).toEqual([
+            "RefundRequest",
+          ]);
+        }),
+    );
+
+    it.effect(
+      "a discarded wiki proposal leaves Base as it was, and a new run replaces a pending one",
+      () =>
+        Effect.gen(function* () {
+          yield* selectTestModel();
+          const env = yield* TestEnv;
+          const fs = yield* FileSystem.FileSystem;
+          const project = yield* (yield* Projects).add(
+            yield* fs.makeTempDirectory({ directory: env.base }),
+          );
+          const session = yield* (yield* Sessions).create(project.id);
+          const nodes = yield* Nodes;
+          const oldNode = yield* nodes.append({
+            projectId: project.id,
+            sessionId: session.id,
+            kind: "user",
+            text: "초기 환불 기한은 7일이다.",
+          });
+          const newNode = yield* nodes.append({
+            projectId: project.id,
+            sessionId: session.id,
+            kind: "user",
+            text: "환불 기한은 14일로 변경한다.",
+          });
+          yield* nodes.append({
+            projectId: project.id,
+            sessionId: session.id,
+            kind: "note",
+            text: "환불은 결제 후 14일 안에 신청하며 국내 카드사 정산은 영업일 기준 2~3일이 걸린다.",
+          });
+          yield* (yield* Interpretations).record({
+            nodeId: newNode.id,
+            kind: "corrects",
+            targetId: oldNode.id,
+            status: "applied",
+            reason: "기한 연장",
+            model: "fast-1",
+          });
+
+          const jobs = yield* ProjectKnowledgeJobs;
+          const runWikiCompileUntilDone = Effect.gen(function* () {
+            yield* jobs.startWiki(project.id);
+            return yield* awaitUntil(
+              jobs.status(project.id),
+              (view) => !WikiCompileState.guards.running(view.wikiCompilation),
+            );
+          });
+          const firstRunOverlays = (yield* runWikiCompileUntilDone).pendingWikiProposals;
+          expect(firstRunOverlays).toHaveLength(1);
+          const secondRunOverlays = (yield* runWikiCompileUntilDone).pendingWikiProposals;
+          expect(secondRunOverlays).toHaveLength(1);
+          const firstRunOverlay = yield* Effect.fromOption(Arr.head(firstRunOverlays));
+          const secondRunOverlay = yield* Effect.fromOption(Arr.head(secondRunOverlays));
+          expect(secondRunOverlay.proposalId).not.toBe(firstRunOverlay.proposalId);
+
+          const discardOfReplacedOverlay = yield* Effect.flip(
+            jobs.discardWikiProposal(project.id, firstRunOverlay.proposalId),
+          );
+          expect(discardOfReplacedOverlay._tag).toBe("WikiProposalNotPending");
+
+          const statusAfterDiscard = yield* jobs.discardWikiProposal(
+            project.id,
+            secondRunOverlay.proposalId,
+          );
+          expect(statusAfterDiscard.pendingWikiProposals).toHaveLength(0);
+          const baseView = yield* (yield* Wiki).readBase(project.id);
+          expect(yield* (yield* Wiki).readBaseRevision(project.id)).toBe(0);
+          expect(baseView.domainPages).toHaveLength(0);
+        }),
+    );
+  },
+);

@@ -4,7 +4,7 @@ import { describe, expect } from "vite-plus/test";
 import { DatabaseSync } from "node:sqlite";
 import { sqlExec } from "../../tests/support/sql.ts";
 import { Database, migrateDatabase } from "../db/database.ts";
-import type { Adr, DomainRule, GlossaryEntry } from "../wiki/contracts.ts";
+import type { Adr, DomainRule, GlossaryTerm } from "../wiki/contracts.ts";
 import { Wiki } from "../wiki/wiki.ts";
 import { preReleaseBriefing } from "./briefing.ts";
 import type { StakeholderQuestionInput } from "./contracts.ts";
@@ -45,7 +45,7 @@ const adr = (adrId: string, over: Partial<Adr> = {}): Adr => ({
   modulePaths: [],
   ...over,
 });
-const term = (domainTerm: string, codeTerm: string, meaning = "뜻"): GlossaryEntry => ({
+const term = (domainTerm: string, codeTerm: string, meaning = "뜻"): GlossaryTerm => ({
   domainTerm,
   codeTerm,
   meaning,
@@ -81,8 +81,8 @@ const seed = Effect.gen(function* () {
   yield* Effect.forEach(["a1", "a2", "a3"], (id) => wiki.putAdr("project", "seed", adr(id)), {
     concurrency: 1,
   });
-  yield* wiki.putGlossaryEntry("project", "seed", term("주문", "Order"));
-  yield* wiki.putGlossaryEntry("project", "seed", term("배송", "Shipping"));
+  yield* wiki.putGlossaryTerm("project", "seed", term("주문", "Order"));
+  yield* wiki.putGlossaryTerm("project", "seed", term("배송", "Shipping"));
   yield* wiki.promoteOverlay("seed");
   return wiki;
 });
@@ -115,9 +115,9 @@ describe("preReleaseBriefing", () => {
           adr("a2", { status: { _tag: "superseded", supersededBy: "a4" } }),
         );
         yield* wiki.deleteAdr("project", "goal", "a3");
-        yield* wiki.putGlossaryEntry("project", "goal", term("환불", "Refund"));
-        yield* wiki.putGlossaryEntry("project", "goal", term("주문", "Order", "새 뜻"));
-        yield* wiki.deleteGlossaryEntry("project", "goal", "배송");
+        yield* wiki.putGlossaryTerm("project", "goal", term("환불", "Refund"));
+        yield* wiki.putGlossaryTerm("project", "goal", term("주문", "Order", "새 뜻"));
+        yield* wiki.deleteGlossaryTerm("project", "goal", "배송");
 
         yield* store.putQuestion("project", "goal", question("open"));
         yield* store.putQuestion("project", "goal", question("late"));
@@ -161,7 +161,7 @@ describe("preReleaseBriefing", () => {
           removed: ["a3"],
           superseded: ["a2"],
         });
-        expect(ids(diff.glossary, (g) => g.domainTerm)).toEqual({
+        expect(ids(diff.glossaryTerms, (g) => g.domainTerm)).toEqual({
           added: ["환불"],
           modified: ["주문"],
           removed: ["배송"],
