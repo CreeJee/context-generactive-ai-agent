@@ -94,6 +94,42 @@ testAgent()("memory graph", (it) => {
     }),
   );
 
+  it.effect("trace stops at a cause already in the chain and at a suppressed cause", () =>
+    Effect.gen(function* () {
+      const { nodes, project, session, call, result } = yield* conversation;
+      const loopResult = yield* nodes.append({
+        projectId: project.id,
+        sessionId: session.id,
+        kind: "tool_result",
+        text: "looped result",
+      });
+      const loopCall = yield* nodes.append({
+        projectId: project.id,
+        sessionId: session.id,
+        kind: "tool_call",
+        text: "looped call",
+      });
+      const loopAnswer = yield* nodes.append({
+        projectId: project.id,
+        sessionId: session.id,
+        kind: "assistant",
+        text: "looped answer",
+      });
+      yield* addLlmEdge(loopAnswer.id, loopResult.id, "reply", 0.9);
+      yield* addLlmEdge(loopCall.id, loopResult.id, "returns", 0.9);
+      yield* addLlmEdge(loopAnswer.id, loopCall.id, "calls", 0.9);
+      yield* sqlRun("INSERT INTO memory_graph_suppressed_nodes VALUES (?, 1, 'fixture')", call.seq);
+      const graph = yield* Graph;
+      expect((yield* graph.trace(loopAnswer.id))?.chain.map((node) => node.id)).toEqual([
+        loopAnswer.id,
+        loopResult.id,
+        loopCall.id,
+      ]);
+      expect((yield* graph.trace(result.id))?.chain.map((node) => node.id)).toEqual([result.id]);
+      expect((yield* graph.trace(call.id))?.chain[0]?.id).toBe(call.id);
+    }),
+  );
+
   it.effect(
     "evidence pages split original text without breaking surrogate pairs or touching CRLF",
     () =>

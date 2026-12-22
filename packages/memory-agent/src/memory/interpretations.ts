@@ -1,7 +1,10 @@
 import { Array as EffectArray, DateTime, Context, Effect, Layer, Schema } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
+import { changeAuthoritySql } from "./changes.ts";
 import { meaningfulNodeFilter } from "./quality.ts";
 import { edgeWeights } from "./edges.ts";
+import { nodeJsonSql } from "./nodes.ts";
+import { Node } from "./nodes.ts";
 
 export const InterpretedKind = Schema.Literals(["about", "corrects", "retracts", "related"]);
 export type InterpretedKind = typeof InterpretedKind.Type;
@@ -18,6 +21,15 @@ export const Interpretation = Schema.Struct({
   createdAt: Schema.String,
 });
 export type Interpretation = typeof Interpretation.Type;
+
+/** An unconfirmed correction or retraction, with the statement that may make it. */
+export const PendingChange = Schema.Struct({
+  source: Schema.fromJsonString(Node),
+  targetId: Schema.String,
+  relation: Schema.Literals(["corrects", "retracts"]),
+  reason: Schema.String,
+});
+export type PendingChange = typeof PendingChange.Type;
 
 const Row = Schema.Struct({
   node_id: Schema.String,
@@ -63,6 +75,22 @@ const make = Effect.gen(function* () {
     execute: ({ targetIds, status }) => sql`SELECT * FROM interpretations
       WHERE status = ${status} AND target_id IN ${sql.in(targetIds)} ORDER BY id`,
   });
+  const pendingChangeRows = SqlSchema.findAll({
+    Request: Schema.Array(Schema.String),
+    Result: PendingChange,
+    execute: (targetIds) => sql`
+      SELECT ${sql.literal(nodeJsonSql("source_node"))} AS source,
+        interpretation.target_id AS "targetId", interpretation.kind AS relation,
+        interpretation.reason
+      FROM interpretations interpretation
+      JOIN nodes source_node ON source_node.id = interpretation.node_id
+      JOIN nodes target_node ON target_node.id = interpretation.target_id
+      WHERE interpretation.status = 'unconfirmed'
+        AND interpretation.kind IN ('corrects', 'retracts')
+        AND interpretation.target_id IN ${sql.in(targetIds)}
+        AND ${sql.literal(changeAuthoritySql("source_node", "target_node"))}
+      ORDER BY interpretation.id`,
+  });
 
   return {
     /**
@@ -101,6 +129,15 @@ const make = Effect.gen(function* () {
         : stored(
             Effect.map(targetingRows({ targetIds, status }), (rows) => rows.map(toInterpretation)),
           ),
+
+    /**
+     * Unconfirmed corrections and retractions of these nodes whose statement has authority over
+     * its target, oldest first.
+     */
+    pendingChanges: (targetIds: readonly string[]) =>
+      targetIds.length === 0
+        ? Effect.succeed(EffectArray.empty<PendingChange>())
+        : stored(pendingChangeRows(targetIds)),
   };
 });
 

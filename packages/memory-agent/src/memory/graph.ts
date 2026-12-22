@@ -1,9 +1,9 @@
 import { HashMap, HashSet, Iterable } from "effect";
-import { Array as Arr, Option, Context, Effect, Layer, Match, Schema, Stream } from "effect";
+import { Array as Arr, Option, Context, Effect, Layer, Schema, Stream } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
 import { EdgeKind } from "./edges.ts";
 import { hasStatementText } from "./quality.ts";
-import { EdgeRow, edgeOfRow, NodeRow, nodeOfRow, type Node } from "./nodes.ts";
+import { Node, nodeJsonSql } from "./nodes.ts";
 
 export interface Hop {
   readonly nodeId: string;
@@ -91,13 +91,6 @@ const improving = (best: HashMap.HashMap<string, number>, candidates: ReadonlyAr
   return { best: after, added: Arr.getSomes(kept) };
 };
 
-/** Which edge leads one step closer to the cause of a node, by node kind. */
-const causeOf: Partial<Record<Node["kind"], { kind: EdgeKind; direction: Hop["direction"] }>> = {
-  tool_result: { kind: "returns", direction: "in" },
-  tool_call: { kind: "calls", direction: "in" },
-  assistant: { kind: "reply", direction: "out" },
-};
-
 /**
  * Whether a traversal along `path` may follow `next`. Once a walk climbs out of a tool call or
  * result (`calls` or `returns` incoming), descending into `calls` outgoing would fan out across
@@ -127,6 +120,20 @@ const Neighbor = Schema.Struct({
   weight: Schema.Finite,
 });
 
+const VisitRow = Schema.Struct({
+  node: Schema.fromJsonString(Node),
+  neighbors: Schema.fromJsonString(Schema.Array(Neighbor)),
+});
+
+const ChangeKind = Schema.Literals(["corrects", "retracts"]);
+
+const ProvenanceRow = Schema.Struct({
+  chain: Schema.fromJsonString(Schema.Array(Node)),
+  challengedBy: Schema.fromJsonString(
+    Schema.Array(Schema.Struct({ node: Node, kind: ChangeKind, target: Schema.String })),
+  ),
+});
+
 /** The memory graph could not be read; the cause stays with the error. */
 export class GraphReadFailed extends Schema.TaggedError<
   GraphReadFailed,
@@ -137,54 +144,66 @@ export class GraphReadFailed extends Schema.TaggedError<
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  const selectNode = SqlSchema.findOneOption({
+  const selectVisit = SqlSchema.findOneOption({
     Request: Schema.String,
-    Result: NodeRow,
-    execute: (id) => sql`SELECT n.* FROM nodes n WHERE n.id = ${id}
-      AND NOT EXISTS (SELECT 1 FROM memory_graph_suppressed_nodes s WHERE s.node_seq = n.seq)`,
-  });
-  // A read superseded by a later one leaves graph walks, but its own provenance still exists.
-  const selectStart = SqlSchema.findOneOption({
-    Request: Schema.String,
-    Result: NodeRow,
-    execute: (id) => sql`SELECT * FROM nodes WHERE id = ${id}`,
-  });
-  const causeEdge = SqlSchema.findOneOption({
-    Request: Schema.Struct({
-      id: Schema.String,
-      kind: EdgeKind,
-      direction: Schema.Literals(["out", "in"]),
-    }),
-    Result: EdgeRow,
-    execute: ({ id, kind, direction }) =>
-      direction === "in"
-        ? sql`SELECT * FROM edges WHERE to_id = ${id} AND kind = ${kind} LIMIT 1`
-        : sql`SELECT * FROM edges WHERE from_id = ${id} AND kind = ${kind} LIMIT 1`,
-  });
-  const challenges = SqlSchema.findAll({
-    Request: Schema.String,
-    Result: EdgeRow,
-    execute: (id) =>
-      sql`SELECT * FROM edges WHERE to_id = ${id} AND kind IN ('corrects', 'retracts')`,
-  });
-  const adjacent = SqlSchema.findAll({
-    Request: Schema.String,
-    Result: Neighbor,
+    Result: VisitRow,
     execute: (id) => sql`
-      SELECT e.to_id AS nodeId, e.kind, 'out' AS direction, e.weight
-      FROM edges e JOIN nodes target ON target.id = e.to_id
-      WHERE e.from_id = ${id}
-        AND NOT (e.kind = 'next' AND target.kind IN ('tool_call', 'tool_result'))
-      UNION ALL
-      SELECT e.from_id AS nodeId, e.kind, 'in' AS direction, e.weight
-      FROM edges e JOIN nodes target ON target.id = e.from_id
-      WHERE e.to_id = ${id}
-        AND NOT (e.kind = 'next' AND target.kind IN ('tool_call', 'tool_result'))`,
+      SELECT ${sql.literal(nodeJsonSql("node"))} AS node,
+        (SELECT json_group_array(json_object('nodeId', neighbor.node_id, 'kind', neighbor.kind,
+            'direction', neighbor.direction, 'weight', neighbor.weight))
+          FROM (
+            SELECT edge.to_id AS node_id, edge.kind, 'out' AS direction, edge.weight
+            FROM edges edge JOIN nodes target ON target.id = edge.to_id
+            WHERE edge.from_id = node.id
+              AND NOT (edge.kind = 'next' AND target.kind IN ('tool_call', 'tool_result'))
+            UNION ALL
+            SELECT edge.from_id AS node_id, edge.kind, 'in' AS direction, edge.weight
+            FROM edges edge JOIN nodes target ON target.id = edge.from_id
+            WHERE edge.to_id = node.id
+              AND NOT (edge.kind = 'next' AND target.kind IN ('tool_call', 'tool_result'))
+          ) neighbor) AS neighbors
+      FROM nodes node
+      WHERE node.id = ${id}
+        AND NOT EXISTS (SELECT 1 FROM memory_graph_suppressed_nodes suppressed
+          WHERE suppressed.node_seq = node.seq)`,
   });
-
-  const nodeById = (id: string) =>
-    Effect.map(selectNode(id), Option.match({ onNone: () => null, onSome: nodeOfRow }));
-
+  // The chain stops where a node has no cause, or where its cause is already in it. A read
+  // superseded by a later one leaves graph walks, but its own provenance still exists: only the
+  // start may be suppressed.
+  const selectProvenance = SqlSchema.findOneOption({
+    Request: Schema.String,
+    Result: ProvenanceRow,
+    execute: (id) => sql`
+      WITH RECURSIVE chain(step, id, kind, path) AS (
+        SELECT 0, start.id, start.kind, json_array(start.id) FROM nodes start WHERE start.id = ${id}
+        UNION ALL
+        SELECT chain.step + 1, cause.id, cause.kind, json_insert(chain.path, '$[#]', cause.id)
+        FROM chain JOIN nodes cause ON cause.id = CASE chain.kind
+          WHEN 'tool_result' THEN (SELECT edge.from_id FROM edges edge
+            WHERE edge.to_id = chain.id AND edge.kind = 'returns' LIMIT 1)
+          WHEN 'tool_call' THEN (SELECT edge.from_id FROM edges edge
+            WHERE edge.to_id = chain.id AND edge.kind = 'calls' LIMIT 1)
+          WHEN 'assistant' THEN (SELECT edge.to_id FROM edges edge
+            WHERE edge.from_id = chain.id AND edge.kind = 'reply' LIMIT 1)
+        END
+        WHERE NOT EXISTS (SELECT 1 FROM memory_graph_suppressed_nodes suppressed
+            WHERE suppressed.node_seq = cause.seq)
+          AND NOT EXISTS (SELECT 1 FROM json_each(chain.path) visited
+            WHERE visited.value = cause.id))
+      SELECT
+        json_group_array(json(${sql.literal(nodeJsonSql("node"))}) ORDER BY chain.step) AS chain,
+        (SELECT json_group_array(json_object(
+            'node', json(${sql.literal(nodeJsonSql("source_node"))}),
+            'kind', edge.kind,
+            'target', edge.to_id) ORDER BY target.step, edge.kind, edge.rowid)
+          FROM chain target
+          JOIN edges edge ON edge.to_id = target.id AND edge.kind IN ('corrects', 'retracts')
+          JOIN nodes source_node ON source_node.id = edge.from_id
+          WHERE NOT EXISTS (SELECT 1 FROM memory_graph_suppressed_nodes suppressed
+            WHERE suppressed.node_seq = source_node.seq)) AS "challengedBy"
+      FROM chain JOIN nodes node ON node.id = chain.id
+      HAVING count(*) > 0`,
+  });
   const traverse = (seeds: Iterable<readonly [string, number]>, options: TraverseOptions) =>
     Effect.gen(function* () {
       const allowed = HashSet.fromIterable(options.projectIds);
@@ -212,17 +231,18 @@ const make = Effect.gen(function* () {
           if (HashSet.size(walk.visited) >= options.budget)
             return { ...rest, complete: Option.some(false) };
 
-          const node = yield* nodeById(candidate.nodeId);
+          const found = yield* selectVisit(candidate.nodeId);
           if (
-            node === null ||
-            !HashSet.has(allowed, node.projectId) ||
-            node.seq >= (options.beforeSeq ?? Number.POSITIVE_INFINITY)
+            Option.isNone(found) ||
+            !HashSet.has(allowed, found.value.node.projectId) ||
+            found.value.node.seq >= (options.beforeSeq ?? Number.POSITIVE_INFINITY)
           )
             return rest;
+          const { node, neighbors } = found.value;
           const visited = HashSet.add(walk.visited, node.id);
           const reached = improving(
             rest.best,
-            (yield* adjacent(node.id)).flatMap((next) => {
+            neighbors.flatMap((next) => {
               const utility = candidate.utility * next.weight;
               return !HashSet.has(visited, next.nodeId) &&
                 utility >= options.minUtility &&
@@ -284,71 +304,13 @@ const make = Effect.gen(function* () {
       }) satisfies TraverseResult;
     }).pipe(Effect.mapError((cause) => GraphReadFailed.make({ cause })));
 
-  /** The node one step closer to what caused this one, when there is one. */
-  const causeOfNode = (node: Node) =>
-    Option.match(Option.fromNullishOr(causeOf[node.kind]), {
-      onNone: () => Effect.succeedNone,
-      onSome: (rule) =>
-        Effect.flatMap(
-          causeEdge({ id: node.id, ...rule }),
-          Option.match({
-            onNone: () => Effect.succeedNone,
-            onSome: (edge) =>
-              Effect.map(
-                nodeById(rule.direction === "in" ? edge.from_id : edge.to_id),
-                Option.fromNullishOr,
-              ),
-          }),
-        ),
-    });
-
   const trace = (id: string) =>
-    Effect.gen(function* () {
-      const startRow = yield* selectStart(id);
-      if (Option.isNone(startRow)) return null;
-      const start = nodeOfRow(startRow.value);
-      // The chain stops where a node has no cause, or where a cause is already in it.
-      const chain = yield* Stream.paginate(Arr.of(start), (chain) =>
-        Effect.map(causeOfNode(Arr.lastNonEmpty(chain)), (cause) =>
-          Option.match(
-            Option.filter(cause, (found) => !chain.some((node) => node.id === found.id)),
-            {
-              onNone: () => [Arr.empty<Node>(), Option.none<Arr.NonEmptyArray<Node>>()] as const,
-              onSome: (found) => [Arr.of(found), Option.some(Arr.append(chain, found))] as const,
-            },
-          ),
-        ),
-      ).pipe(
-        Stream.runCollect,
-        Effect.map((causes) => Arr.prepend(causes, start)),
-      );
-
-      const challenged = yield* Effect.forEach(
-        chain,
-        (target) =>
-          Effect.flatMap(challenges(target.id), (rows) =>
-            Effect.forEach(
-              rows,
-              (row) => {
-                const edge = edgeOfRow(row);
-                return Match.value(edge.kind).pipe(
-                  Match.whenOr("corrects", "retracts", (kind) =>
-                    Effect.map(nodeById(edge.fromId), (node) =>
-                      node === null ? [] : [{ node, kind, target: target.id }],
-                    ),
-                  ),
-                  Match.orElse(() => Effect.succeed([])),
-                );
-              },
-              { concurrency: 1 },
-            ),
-          ),
-        { concurrency: 1 },
-      );
-      const challengedBy: Provenance["challengedBy"] = challenged.flat(2);
-
-      return { chain, challengedBy } satisfies Provenance;
-    }).pipe(Effect.mapError((cause) => GraphReadFailed.make({ cause })));
+    selectProvenance(id).pipe(
+      Effect.mapBoth({
+        onSuccess: (found): Provenance | null => Option.getOrNull(found),
+        onFailure: (cause) => GraphReadFailed.make({ cause }),
+      }),
+    );
 
   return { traverse, trace };
 });
