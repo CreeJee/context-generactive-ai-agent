@@ -1415,6 +1415,47 @@ export const wikiMigration = `
   CREATE INDEX wiki_overlays_promoted ON wiki_overlays (project_id, promoted_revision);
 `;
 
+/**
+ * Base keeps its entries in the shape Overlay entries have, one row per key with the value as JSON,
+ * so a read merges the two without converting and a promotion copies rows. The five per-kind
+ * tables move into it and go.
+ */
+export const wikiBaseEntriesMigration = `
+  CREATE TABLE wiki_base_entries (
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('domain_page', 'domain_rule', 'adr', 'glossary_term', 'knowledge_article')),
+    entry_key TEXT NOT NULL,
+    entry TEXT NOT NULL CHECK (json_valid(entry)),
+    changed_revision INTEGER NOT NULL,
+    PRIMARY KEY (project_id, kind, entry_key)
+  );
+  CREATE UNIQUE INDEX wiki_base_entries_code_term
+    ON wiki_base_entries (project_id, lower(json_extract(entry, '$.codeTerm')))
+    WHERE kind = 'glossary_term';
+  INSERT INTO wiki_base_entries (project_id, kind, entry_key, entry, changed_revision)
+    SELECT project_id, 'domain_page', slug,
+      json_object('slug', slug, 'title', title, 'summary', summary), changed_revision
+    FROM wiki_domain_pages
+    UNION ALL
+    SELECT project_id, 'domain_rule', slug || '/' || rule_id, rule, changed_revision
+    FROM wiki_domain_rules
+    UNION ALL
+    SELECT project_id, 'knowledge_article', slug, article, changed_revision FROM wiki_knowledge
+    UNION ALL
+    SELECT project_id, 'adr', adr_id, adr, changed_revision FROM wiki_adrs
+    UNION ALL
+    SELECT project_id, 'glossary_term', lower(domain_term),
+      json_object('domainTerm', domain_term, 'codeTerm', code_term, 'meaning', meaning,
+        'forbiddenSynonyms', json(forbidden_synonyms), 'provenance', json(provenance)),
+      changed_revision
+    FROM wiki_glossary;
+  DROP TABLE wiki_domain_pages;
+  DROP TABLE wiki_domain_rules;
+  DROP TABLE wiki_knowledge;
+  DROP TABLE wiki_adrs;
+  DROP TABLE wiki_glossary;
+`;
+
 export const wikiHistoryAppendOnlyMigration = `
   -- A promoted Overlay and its entries are the wiki's history: Base is what they add up to.
   -- A correction is a later promotion, so nothing here is rewritten or removed. Deleting the
@@ -3898,6 +3939,7 @@ export const migrations: readonly string[] = [
   CREATE INDEX interpretations_kind_node ON interpretations(kind, node_id, status);
   `,
   wikiHistoryAppendOnlyMigration,
+  wikiBaseEntriesMigration,
 ];
 
 /** One of the two startup migrations that may rebuild a referenced table with FK checks suspended;
