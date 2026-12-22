@@ -106,8 +106,8 @@ const decodeProfiles = Schema.decodeUnknownEffect(
       id: Schema.String,
       provider: SubscriptionAccountProvider,
       label: Schema.String,
-      selected: Schema.Literals([0, 1]),
-      created_at: Schema.Finite,
+      selected: Schema.BooleanFromBit,
+      createdAt: Schema.Finite,
     }),
   ),
 );
@@ -161,21 +161,15 @@ const make = Effect.gen(function* () {
   type DatabaseFailure = SqlError.SqlError | Schema.SchemaError;
 
   const load = Effect.gen(function* () {
-    const rows = yield* decodeProfiles(
-      yield* sql`SELECT id, provider, label, selected, created_at FROM oauth_profiles
+    const profiles = yield* decodeProfiles(
+      yield* sql`SELECT id, provider, label, selected, created_at AS "createdAt" FROM oauth_profiles
         ORDER BY provider, created_at, id`,
     );
     const removed = yield* decodeProviders(
       yield* sql`SELECT provider FROM oauth_legacy_removed ORDER BY provider`,
     );
     const snapshot: ProfileSnapshot = {
-      profiles: rows.map((row) => ({
-        id: row.id,
-        provider: row.provider,
-        label: row.label,
-        selected: row.selected === 1,
-        createdAt: row.created_at,
-      })),
+      profiles,
       legacyRemoved: removed.map((row) => row.provider),
     };
     return snapshot;
