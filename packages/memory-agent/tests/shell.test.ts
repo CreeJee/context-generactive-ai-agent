@@ -1,6 +1,17 @@
 import { layer } from "@effect/vitest";
 import { NodeServices } from "@effect/platform-node";
-import { Cause, Effect, Exit, Fiber, FileSystem, Path, Result, Schedule, Schema } from "effect";
+import {
+  Cause,
+  Effect,
+  Exit,
+  Fiber,
+  FileSystem,
+  Path,
+  Ref,
+  Result,
+  Schedule,
+  Schema,
+} from "effect";
 import { describe, expect } from "vite-plus/test";
 import {
   commandEnvironment,
@@ -128,6 +139,20 @@ layer(NodeServices.layer, { excludeTestServices: true })((it) => {
           status: "failed",
           exitCode: 3,
         });
+      }),
+    );
+
+    it.effect("tells whole lines of a running command's output before it ends", () =>
+      Effect.gen(function* () {
+        const told = yield* Ref.make<ReadonlyArray<string>>([]);
+        const result = yield* runCommand({
+          ...options(yield* workdir()),
+          command: "echo one; echo oops >&2; printf half; sleep 1.5; echo ' done'",
+          onOutput: (text) => Ref.update(told, (all) => [...all, text]),
+        });
+        // The line still being written waits for its end; nothing is told twice.
+        expect((yield* Ref.get(told))[0]).toBe("one\noops\n");
+        expect(result.stdout).toBe("one\nhalf done\n");
       }),
     );
 

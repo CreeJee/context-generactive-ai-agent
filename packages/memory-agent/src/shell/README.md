@@ -6,9 +6,10 @@
 
 ## Interface
 
-- `runCommand` — `CommandOptions`(`command`, `cwd`, `timeoutSeconds`, `env`)로 호스트에서 명령 하나를 실행하고 `CommandResult`를 돌려주는 Effect. `ChildProcessSpawner`가 필요하고, 실패하면 `CommandStartFailed`를 낸다
+- `runCommand` — `CommandOptions`(`command`, `cwd`, `timeoutSeconds`, `env`, 선택 `onOutput`)로 호스트에서 명령 하나를 실행하고 `CommandResult`를 돌려주는 Effect. `ChildProcessSpawner`가 필요하고, 실패하면 `CommandStartFailed`를 낸다
 - `CommandResult` — 실행 결과 타입: `status`(`succeeded`|`failed`|`timed_out`|`cancelled`), `exitCode`, `signal`, `durationMs`, `stdout`/`stderr`, `*Truncated` 플래그
-- `CommandOptions` — `runCommand` 입력 타입
+- `CommandOptions` — `runCommand` 입력 타입. `onOutput`은 명령이 도는 동안 지금까지의 출력을 받는다. 1초마다, 바뀌었을 때만, 끝난 줄까지만 준다. 반만 찍힌 비밀은 가릴 수 없기 때문이다
+- `outputText({ stdout, stderr })` — 두 stream을 사람이 읽는 글 하나로 잇는다
 - `CommandStartFailed` — 프로세스 spawn 실패를 나타내는 `Schema.TaggedError`(`reason: SpawnFailed`, `cause: Defect`)
 - `stopAllCommands(force?)` — 이 프로세스가 소유한 모든 셸 명령을 취소한다. `force`면 `SIGKILL`로 즉시 죽인다. 서버 종료 때 쓴다
 - `commandEnvironment(source)` — 비밀로 보이는 환경 변수와 에이전트 자신의 trace 내보내기 설정(`OTEL_*`)을 빼고 `TERM=dumb`, `NO_COLOR`, `PAGER=cat`, `GIT_PAGER=cat`, `GIT_TERMINAL_PROMPT=0`을 넣은 env를 만든다
@@ -37,7 +38,7 @@
 - 자식 프로세스 spawn: 셸(로그인 셸, `/bin/sh`, `cmd.exe`)로 명령을 실행한다. stdin은 ignore이고 stdout/stderr pipe를 drain한다
 - 프로세스 시그널: `SIGTERM`/`SIGKILL`을 프로세스 그룹에 보낸다(타임아웃, 취소, `stopAllCommands`, process exit)
 - 전역 상태: `globalThis.__contextGeneractiveAgentShellProcessState` 레지스트리를 변경하고 `process.once('exit')` 리스너를 설치한다
-- 타이머: 명령 타임아웃 sleep, kill grace 3s, close grace 100ms
+- 타이머: 명령 타임아웃 sleep, `onOutput`이 있으면 1초마다 출력 읽기, kill grace 3s, close grace 100ms
 - 환경 변수 읽기: `process.env`, `process.platform`, 홈/임시 디렉터리
 
 ## Verification

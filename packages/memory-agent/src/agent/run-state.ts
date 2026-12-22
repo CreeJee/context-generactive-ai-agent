@@ -136,3 +136,12 @@ export const SessionRunState = Schema.Struct({
 export type SessionRunState = typeof SessionRunState.Type;
 
 export const contextUsageEvent = "memory-agent.context";
+
+/** A compaction of a run's conversation before a model request, told as it begins and ends. */
+export const compactionEvent = "memory-agent.compaction";
+export const CompactionReport = Schema.Struct({
+  /** The same for one compaction's reports. */
+  id: Schema.String,
+  status: Schema.Literals(["in_progress", "completed", "failed"]),
+});
+export type CompactionReport = typeof CompactionReport.Type;

@@ -25,6 +25,8 @@ describe("toolTitle", () => {
 describe("the title of a tool that keeps its name", () => {
   it.each([
     ["find_memory", { query: "릴리스 절차" }, "기억 검색 · 릴리스 절차"],
+    // t3code adds the query itself.
+    ["kagi_search", { query: "effect 4" }, "웹 검색"],
     ["list_files", { directory: "src", glob: "**/*.ts" }, "파일 목록 · src/**/*.ts"],
     ["web_fetch", { url: "https://example.com" }, "웹 페이지 읽기 · https://example.com"],
     ["run_code", { code: "\n  const a = 1;\nreturn a;" }, "코드 실행 · const a = 1;"],

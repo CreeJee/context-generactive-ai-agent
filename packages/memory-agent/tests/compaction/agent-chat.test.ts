@@ -164,7 +164,7 @@ testAgent({ testProvider: {} })("compaction through AgentChat", (it) => {
       const selection = yield* (yield* ActiveProvider).selected;
       const summary = (yield* RunStore).chatMetadata.summary(at.sessionId);
 
-      expect(yield* summaries.startPercent).toBe(25);
+      expect(yield* summaries.startPercent).toBe(50);
       expect(yield* summaries.catchUp(at.sessionId, false, selection)).toBe("done");
       expect(yield* summary).toEqual(Option.none());
 
@@ -273,7 +273,7 @@ testAgent({
         compactionStage: null,
         windowTokens: 200_000,
         windowKnown: false,
-        leaveOutAtTokens: 110_000,
+        leaveOutAtTokens: 167_000,
       });
       expect(
         (yield* events("run-1")).some(

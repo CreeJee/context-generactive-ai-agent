@@ -748,6 +748,10 @@ msgstr "멈춤"
 msgid "명령 실행"
 msgstr "명령 실행"
 
+#: src/acp/tool-result.ts
+msgid "명령이 취소되었습니다."
+msgstr "명령이 취소되었습니다."
+
 #. Name of the model picker an editor shows
 #: src/acp/model-options.ts
 msgid "모델"
@@ -987,6 +991,10 @@ msgstr "실패 span:\n"
 #: src/acp/board-command.ts
 msgid "실행 중"
 msgstr "실행 중"
+
+#: src/acp/tool-result.ts
+msgid "실행이 시간 제한을 넘어 중지되었습니다."
+msgstr "실행이 시간 제한을 넘어 중지되었습니다."
 
 #: src/acp/board-command.ts
 msgid "아직 시작하지 않은 카드(백로그나 준비)만 보류할 수 있습니다."

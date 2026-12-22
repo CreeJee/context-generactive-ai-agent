@@ -296,6 +296,7 @@ const writeTwice = `call write_file ${JSON.stringify({ path: "twice.txt", conten
 const editDiffed = `call edit_file ${JSON.stringify({ path: "diffed.txt", oldText: "b", newText: "B" })}`;
 const writeCreated = `call write_file ${JSON.stringify({ path: "created.txt", content: "new\n" })}`;
 const sleepCommand = `call run_command ${JSON.stringify({ script: "sleep 3" })}`;
+const noisyCommand = `call run_command ${JSON.stringify({ script: "echo first; sleep 1.5; echo last; exit 3" })}`;
 const editDeclined = `call edit_file ${JSON.stringify({ path: "declined.txt", oldText: "b", newText: "B" })}`;
 
 // Approval IDs come from tool-call IDs, which are global, so the model scopes them per session.
@@ -1527,6 +1528,27 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
     }),
   );
 
+  it.effect("a command shows what it prints while it runs, and its exit code when it ends", () =>
+    Effect.gen(function* () {
+      const { newSession, prompt, updates } = yield* editor();
+      yield* prompt(yield* newSession, noisyCommand);
+      const told = updates.flatMap(({ update }) =>
+        update.sessionUpdate === "tool_call_update" && (update.content ?? []).length > 0
+          ? [{ status: update.status, content: update.content, rawOutput: update.rawOutput }]
+          : [],
+      );
+      const text = (shown: string) => [{ type: "content", content: { type: "text", text: shown } }];
+      expect(told).toEqual([
+        { status: "in_progress", content: text("first\n"), rawOutput: undefined },
+        {
+          status: "failed",
+          content: text("first\nlast\n"),
+          rawOutput: { output: "first\nlast\n", exitCode: 3 },
+        },
+      ]);
+    }),
+  );
+
   it.effect("a declined file change shows its failure and gives no text to read as a patch", () =>
     Effect.gen(function* () {
       const { project } = yield* TestEnv;
@@ -2288,3 +2310,25 @@ testAgent({ testProvider: { delayedTurnGate: workingTurn.waitFor } })(
     );
   },
 );
+
+testAgent({
+  testProvider: {
+    responder: () => ({
+      text: "ok",
+      usage: { inputTokens: { uncached: 120, total: 120 }, outputTokens: { total: 5 } },
+    }),
+  },
+})("ACP agent bridge context meter", (it) => {
+  it.effect("comes with where the app compacts the conversation", () =>
+    Effect.gen(function* () {
+      const { newSession, prompt, updates } = yield* editor();
+      yield* prompt(yield* newSession, "hello");
+      expect(updates.map(({ update }) => update)).toContainEqual({
+        sessionUpdate: "usage_update",
+        used: 120,
+        size: 200_000,
+        _meta: { "context-agent": { autoCompactThreshold: 167_000 } },
+      });
+    }),
+  );
+});

@@ -64,7 +64,7 @@ import {
 import { guardedChange, guardedEffect, ToolFailed } from "./failure.ts";
 import { FileTools } from "./files.ts";
 import { byPathPlace } from "./outside.ts";
-import { CallPlan, runTool } from "./run-tool.ts";
+import { CallPlan, runTool, type ToolCall } from "./run-tool.ts";
 
 /** One script to run: a command written for this call. */
 interface ScriptRun {
@@ -226,7 +226,7 @@ const make = Effect.gen(function* () {
      */
     const runScript = (
       { kind, name, label, text, args, workdir, timeoutSeconds, yieldMs }: ScriptRun,
-      toolCallId: string,
+      { toolCallId, showOutput }: ToolCall,
     ) =>
       Effect.gen(function* () {
         const directory = yield* resolveWorkingDirectory(
@@ -302,6 +302,7 @@ const make = Effect.gen(function* () {
           cwd: directory.absolute,
           timeoutSeconds: seconds,
           env: process.env,
+          onOutput: showOutput,
         }).pipe(
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
@@ -356,7 +357,7 @@ const make = Effect.gen(function* () {
 
     return {
       /** A script run once and not saved. */
-      runCommand: (input: typeof RunCommandInput.Type, toolCallId: string) =>
+      runCommand: (input: typeof RunCommandInput.Type, call: ToolCall) =>
         guardedEffect(
           runCommandSpec.name,
           Effect.gen(function* () {
@@ -371,7 +372,7 @@ const make = Effect.gen(function* () {
                 ...optionalProperty("workdir", workdir),
                 ...optionalProperty("timeoutSeconds", timeoutSeconds),
               },
-              toolCallId,
+              call,
             );
           }),
         ),
@@ -478,7 +479,7 @@ const make = Effect.gen(function* () {
             }
             return Effect.succeed(CallPlan.AsGiven<typeof input>());
           },
-          handler: (input, call) => calls.runCommand(input, call.toolCallId),
+          handler: calls.runCommand,
         }),
         runTool({
           ...writeOutsideFileSpec,

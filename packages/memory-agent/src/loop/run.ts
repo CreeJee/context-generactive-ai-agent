@@ -38,6 +38,7 @@ import { optionalProperty } from "../optional-property.ts";
 import { userDenied } from "../permissions/refusals.ts";
 import { lazyToolsFor } from "../tools/discovery.ts";
 import { ToolFailed } from "../tools/failure.ts";
+import { callOutputEvent, latestOutput } from "./call-output.ts";
 import { jsonSchemaIssues, prepareRepaired } from "../tools/input-repair.ts";
 import { CallPlan, type RunTool } from "../tools/run-tool.ts";
 import { serverRestartedCode, serverRestartedMessage } from "../agent/run-state.ts";
@@ -852,7 +853,17 @@ const runAccepted = Effect.fnUntraced(function* <R>(
             ),
           ),
         );
-      return Run(planned.run({ toolCallId: call.id }));
+      return Run(
+        planned.run({
+          toolCallId: call.id,
+          showOutput: (text) =>
+            scope.emit({
+              type: "CUSTOM",
+              name: callOutputEvent,
+              value: { toolCallId: call.id, text: latestOutput(text) },
+            }),
+        }),
+      );
     }).pipe(
       Effect.catchTag("Decided", ({ admission }) =>
         Effect.succeed<Admission<StoredInterruptPayload>>(admission),

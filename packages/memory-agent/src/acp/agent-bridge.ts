@@ -11,6 +11,7 @@ import {
   FileSystem,
   Layer,
   Match,
+  Predicate,
   Ref,
   Semaphore,
   Stream,
@@ -23,6 +24,7 @@ import { Base64, Hex } from "effect/encoding";
 import { Digest, SecureRandom } from "effect/crypto";
 import { FetchHttpClient } from "effect/http";
 import { HttpApi, HttpApiClient } from "effect/http-api";
+import type { JsonValue } from "../json.ts";
 import { optionalProperty } from "../optional-property.ts";
 import { isTruthy } from "../truthy.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -58,7 +60,13 @@ import {
   type RunEvent,
   type RunInput,
 } from "../api/chat-api.ts";
-import { ContextView, contextUsageEvent } from "../agent/run-state.ts";
+import {
+  compactionEvent,
+  CompactionReport,
+  ContextView,
+  contextUsageEvent,
+} from "../agent/run-state.ts";
+import { CallOutput, callOutputEvent } from "../loop/call-output.ts";
 import { EventsGroup } from "../api/app-api/events.ts";
 import type { AppEventFrame } from "../events/contracts.ts";
 import { attachmentUrl } from "../attachments/urls.ts";
@@ -81,6 +89,7 @@ import { runImageCommand } from "./image-command.ts";
 import { changedPath, fileChangeOf, type FileText, proposedDiff, provenDiff } from "./file-diff.ts";
 import { modelOptions, offeredModels, pickedModel } from "./model-options.ts";
 import { withNamedSkillsRead } from "./skill-mentions.ts";
+import { toolResultView } from "./tool-result.ts";
 import { toolLocations, toolRawInput, toolTitle, toolView, type ToolView } from "./tool-view.ts";
 import {
   type AskedCall,
@@ -111,8 +120,6 @@ import { logFailure } from "../runtime/logged-failures.ts";
 const relayPollMs = 1_500;
 /** How often a prompt looks again for the turn the app starts from a left message. */
 const idleRecheckMs = 300;
-/** Longest tool output passed to the editor. */
-const maxToolOutput = 4_000;
 /** Largest file whose change the editor is shown as a diff of the whole file. */
 const maxDiffFileBytes = 1024 * 1024;
 /**
@@ -963,6 +970,8 @@ const planDocument = ({ workflow }: RunSummary): string | null => {
 };
 
 const decodeContextView = Schema.decodeUnknownOption(ContextView);
+const decodeCompactionReport = Schema.decodeUnknownOption(CompactionReport);
+const decodeCallOutput = Schema.decodeUnknownOption(CallOutput);
 
 /**
  * A tool's result says it failed when it is JSON with an `error` text, as the model reads it:
@@ -1062,9 +1071,6 @@ const agentAtWorkTitle = (agent: SubagentStatusView) =>
     },
   });
 
-const cut = (text: string) =>
-  text.length > maxToolOutput ? `${text.slice(0, maxToolOutput)}\n…` : text;
-
 /** What the editor shows of a saved message's part; nothing for the parts it does not show. */
 const replayed = (message: ChatMessage) =>
   MessagePart.matchOrElse(
@@ -1102,6 +1108,8 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
   const editorError = toEditorError(redactor);
   /** Whether the editor said at initialize that it answers approvals outside a prompt. */
   const asksOutsidePrompt = yield* Ref.make(false);
+  /** Whether the editor said at initialize that it shows compactions. */
+  const showsCompaction = yield* Ref.make(false);
   /** The editor's own MCP servers it named at initialize (`OwnMcpServers`). */
   const ownMcpServers = yield* Ref.make<ReadonlyArray<string>>([]);
   const sessions = yield* Ref.make(HashMap.empty<string, BridgeSession>());
@@ -1243,6 +1251,49 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
       onSome: (shown) => [{ type: "diff", ...shown }],
     });
 
+  const textContent = (text: string): Array<ToolCallContent> =>
+    text === "" ? [] : [{ type: "content", content: { type: "text", text } }];
+
+  /** What the editor is told of an event of the app's own; most tell it nothing. */
+  const customUpdate = (
+    name: string,
+    value: JsonValue,
+    showsCompactions: boolean,
+  ): Option.Option<SessionUpdate> =>
+    Match.value(name).pipe(
+      // The context meter: how much of the model's window the latest request filled, and how much
+      // it fills before the app compacts the conversation, which ACP has no field for.
+      Match.when(contextUsageEvent, () =>
+        Option.flatMap(decodeContextView(value), ({ usedTokens, windowTokens, leaveOutAtTokens }) =>
+          Option.map(Option.fromNullishOr(usedTokens), (used): SessionUpdate => ({
+            sessionUpdate: "usage_update",
+            used,
+            size: windowTokens,
+            _meta: { "context-agent": { autoCompactThreshold: leaveOutAtTokens } },
+          })),
+        ),
+      ),
+      Match.when(compactionEvent, () =>
+        Option.map(
+          Option.filter(decodeCompactionReport(value), () => showsCompactions),
+          ({ id, status }): SessionUpdate => ({
+            sessionUpdate: "compaction_update",
+            compactionId: id,
+            status,
+          }),
+        ),
+      ),
+      Match.when(callOutputEvent, () =>
+        Option.map(decodeCallOutput(value), ({ toolCallId, text }): SessionUpdate => ({
+          sessionUpdate: "tool_call_update",
+          toolCallId,
+          status: "in_progress",
+          content: textContent(text),
+        })),
+      ),
+      Match.orElse(() => Option.none()),
+    );
+
   /** Streams the app's run events to the editor as session updates. */
   const forward = (session: BridgeSession, turn: PromptTurn) =>
     AgUiEvent.matchOrElse(
@@ -1316,9 +1367,12 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
         TOOL_CALL_RESULT: ({ toolCallId, content }) =>
           Effect.gen(function* () {
             const failure = decodeToolFailure(content);
-            const failed = Option.isSome(failure);
             const started = yield* callOf(turn, toolCallId);
-            const call = Option.filter(started, () => !failed);
+            const call = Option.filter(started, () => Option.isNone(failure));
+            const result = toolResultView(
+              Option.match(started, { onNone: () => "", onSome: ({ name }) => name }),
+              content,
+            );
             // A file the call changed shows as the change it made, read back from the file now.
             const diff = yield* Effect.transposeOption(
               Option.flatMap(call, ({ name, args, before }) =>
@@ -1340,11 +1394,12 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
             yield* notify(turn, session.id, {
               sessionUpdate: "tool_call_update",
               toolCallId,
-              status: failed ? "failed" : "completed",
-              content: diffContent(Option.flatten(diff)) ?? [
-                { type: "content", content: { type: "text", text: cut(content) } },
-              ],
-              ...optionalProperty("rawOutput", Option.getOrUndefined(failedChange)),
+              status: Option.isSome(failure) || result.failed ? "failed" : "completed",
+              content: diffContent(Option.flatten(diff)) ?? textContent(result.text),
+              ...optionalProperty(
+                "rawOutput",
+                Option.getOrUndefined(Option.orElse(failedChange, () => result.rawOutput)),
+              ),
               ...subagentCallMeta(started, Option.some(content)),
             });
           }),
@@ -1355,22 +1410,12 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
             content: { type: "text", text: delta },
             messageId,
           }),
-        // The context meter: how much of the model's window the latest request filled.
         CUSTOM: ({ name, value }) =>
-          Option.match(
-            Option.filter(
-              name === contextUsageEvent ? decodeContextView(value) : Option.none(),
-              (view) => view.usedTokens !== null,
-            ),
-            {
+          Effect.flatMap(Ref.get(showsCompaction), (showsCompactions) =>
+            Option.match(customUpdate(name, value, showsCompactions), {
               onNone: () => Effect.void,
-              onSome: (view) =>
-                notify(turn, session.id, {
-                  sessionUpdate: "usage_update",
-                  used: view.usedTokens ?? 0,
-                  size: view.windowTokens,
-                }),
-            },
+              onSome: (update) => notify(turn, session.id, update),
+            }),
           ),
         // The app hid secrets in the message before sending it.
         RUN_ERROR: ({ code, message }) =>
@@ -2369,6 +2414,12 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
           asksOutsidePrompt,
           Option.isSome(decodePermissionOutsidePrompt(ctx.params.clientCapabilities?._meta)),
         ).pipe(
+          Effect.andThen(
+            Ref.set(
+              showsCompaction,
+              Predicate.isNotNullish(ctx.params.clientCapabilities?.session?.compaction),
+            ),
+          ),
           Effect.andThen(
             Ref.set(
               ownMcpServers,

@@ -8,7 +8,7 @@ import { path } from "../runtime/synchronous-path.ts";
 import { scriptLines } from "../shell/script-text.ts";
 import { discoveryToolName } from "../tools/discovery.ts";
 import type { ToolKind } from "@agentclientprotocol/sdk";
-import { Array as Arr, HashMap, Option, Predicate, Schema } from "effect";
+import { Array as Arr, HashMap, HashSet, Option, Predicate, Schema } from "effect";
 
 /** How an editor should show one of the agent's tools: a title and an ACP tool kind. */
 export interface ToolView {
@@ -155,7 +155,8 @@ const views = HashMap.fromIterable<string, ToolViewMessage>([
   ["run_code", { title: titles.run_code, kind: "execute" }],
   ["write_outside_file", { title: titles.write_outside_file, kind: "edit" }],
   ["delete_outside_file", { title: titles.delete_outside_file, kind: "delete" }],
-  ["kagi_search", { title: titles.kagi_search, kind: "fetch" }],
+  // With the `variant` of `toolRawInput`, t3code shows these as searches of the web, not of files.
+  ["kagi_search", { title: titles.kagi_search, kind: "search" }],
   ["kagi_extract", { title: titles.kagi_extract, kind: "fetch" }],
   ["find_skill", { title: titles.find_skill, kind: "other" }],
   ["read_skill", { title: titles.read_skill, kind: "read" }],
@@ -164,7 +165,7 @@ const views = HashMap.fromIterable<string, ToolViewMessage>([
   ["message_subagent", { title: titles.message_subagent, kind: "other" }],
   ["delegate_to_agent", { title: titles.delegate_to_agent, kind: "other" }],
   ["read_tool_result", { title: titles.read_tool_result, kind: "read" }],
-  ["web_search", { title: titles.web_search, kind: "fetch" }],
+  ["web_search", { title: titles.web_search, kind: "search" }],
   ["web_fetch", { title: titles.web_fetch, kind: "fetch" }],
   ["update_memo", { title: titles.update_memo, kind: "other" }],
   ["get_background_result", { title: titles.get_background_result, kind: "other" }],
@@ -343,6 +344,9 @@ const subjectReaders = HashMap.fromIterable<
       code.split("\n").find((line) => line.trim() !== ""),
     ]),
   ],
+  // t3code puts what was searched for after the title itself.
+  ["kagi_search", () => []],
+  ["web_search", () => []],
   ["web_fetch", subjectsOf(Schema.Struct({ url: Schema.String }), ({ url }) => [url])],
   [
     "kagi_extract",
@@ -431,6 +435,8 @@ const mcpSubjects = subjectsOf(JsonArguments, (args) => [
 const decodeArguments = Schema.decodeUnknownOption(Schema.fromJsonString(JsonArguments));
 /** The argument that holds the program a tool runs. */
 const programArguments = HashMap.make(["run_command", "script"], ["run_code", "code"]);
+/** The tools that search the web, whose calls say so in a `variant`: ACP has no kind for that. */
+const webSearches = HashSet.make("kagi_search", "web_search");
 
 /**
  * A call's `rawInput` for the editor: its arguments as an object, which editors read fields from,
@@ -445,7 +451,7 @@ function toolRawInputBody(name: string, argumentsJson: string) {
     onNone: () => argumentsJson,
     onSome: (args) =>
       Option.match(HashMap.get(programArguments, name), {
-        onNone: () => args,
+        onNone: () => (HashSet.has(webSearches, name) ? { ...args, variant: "web_search" } : args),
         onSome: (program) =>
           Object.fromEntries(
             Object.entries(args).map(([key, value]) => [key === program ? "command" : key, value]),
