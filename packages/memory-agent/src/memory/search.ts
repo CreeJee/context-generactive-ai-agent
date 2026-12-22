@@ -555,8 +555,8 @@ const make = (tuning: SearchTuning) =>
                   AND applied.to_id = interpretation.target_id
                   AND applied.kind = interpretation.kind)) AS "unconfirmedChallenges",
           CASE WHEN node.kind = 'note' THEN json_object(
-            'evidence', (SELECT json_group_array(cite.to_id ORDER BY cite.created_at, cite.rowid)
-              FROM edges cite WHERE cite.from_id = node.id AND cite.kind = 'cites'),
+            'evidence', json((SELECT json_group_array(cite.to_id ORDER BY cite.created_at, cite.rowid)
+              FROM edges cite WHERE cite.from_id = node.id AND cite.kind = 'cites')),
             'replacedBy', (SELECT later.id FROM edges replacement
               JOIN nodes later ON later.id = replacement.from_id
               WHERE replacement.to_id = node.id AND replacement.kind = 'supersedes'
