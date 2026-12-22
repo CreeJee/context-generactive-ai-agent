@@ -94,7 +94,7 @@ import { path } from "../runtime/synchronous-path.ts";
 import { UserMessageDelivery } from "../sessions/message-delivery.ts";
 import { findMemoryUse, readEvidence, traceEvidence } from "../tools/memory.ts";
 import { type Adr, AdrStatus, type WikiView } from "../wiki/contracts.ts";
-import { Wiki } from "../wiki/wiki.ts";
+import { type Overlay, Wiki } from "../wiki/wiki.ts";
 import { engineMcpToken, mcpTokenFile } from "./token.ts";
 import { waitForBoard } from "./wait-board.ts";
 
@@ -1237,7 +1237,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     conversation: string,
   ) {
     const state = yield* api.sessionState(conversation).pipe(Effect.option);
-    if (Option.isNone(state) || goalOf(state.value) === null) return null;
+    if (Option.isNone(state) || goalOf(state.value) === null) return Option.none<string>();
     const sql = yield* SqlClient.SqlClient;
     const identity = SqlSchema.findOneOption({
       Request: Schema.Struct({ projectId: Schema.String, conversation: Schema.String }),
@@ -1249,7 +1249,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     const found = yield* identity({ projectId, conversation }).pipe(
       Effect.orElseSucceed(() => Option.none()),
     );
-    return Option.getOrNull(Option.map(found, (row) => row.goal_instance_id));
+    return Option.map(found, (row) => row.goal_instance_id);
   });
 
   /**
@@ -1259,22 +1259,38 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
   const wikiRead = (
     folder: string,
     conversation: string | undefined,
-    read: (
-      view: WikiView,
-      projectId: string,
-    ) => Effect.Effect<CallToolResult, SqlError.SqlError | Schema.SchemaError, SqlClient.SqlClient>,
+    read: (read: {
+      readonly view: WikiView;
+      readonly baseRevision: number;
+      /** The Goal Overlay the view applies, when the conversation's Goal has an active one. */
+      readonly overlay: Option.Option<Overlay>;
+    }) => Effect.Effect<
+      CallToolResult,
+      SqlError.SqlError | Schema.SchemaError,
+      SqlClient.SqlClient
+    >,
   ) =>
     Effect.gen(function* () {
       const project = yield* projectAt(yield* api.projects, folder);
       if (Option.isNone(project)) return yield* refused({ error: "project_not_found", folder });
       const projectId = project.value.id;
       const goalInstanceId =
-        conversation === undefined ? null : yield* goalInstanceOf(projectId, conversation);
+        conversation === undefined
+          ? Option.none<string>()
+          : yield* goalInstanceOf(projectId, conversation);
       const wiki = yield* Wiki;
-      return yield* wiki.readView(projectId, goalInstanceId).pipe(
-        Effect.flatMap((view) => read(view, projectId)),
-        Effect.catch(() => refused({ error: "wiki_read_failed" })),
-      );
+      return yield* Effect.gen(function* () {
+        const overlay = yield* Option.match(goalInstanceId, {
+          onNone: () => Effect.succeedNone,
+          onSome: (goal) => wiki.activeOverlay(projectId, goal),
+        });
+        const view = yield* Option.match(overlay, {
+          onNone: () => wiki.readBase(projectId),
+          onSome: wiki.readOverlayView,
+        });
+        const baseRevision = yield* wiki.readBaseRevision(projectId);
+        return yield* read({ view, baseRevision, overlay });
+      }).pipe(Effect.catch(() => refused({ error: "wiki_read_failed" })));
     });
 
   const listWiki = Effect.fn("EngineMcp.listWiki")(function* ({
@@ -1282,26 +1298,18 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     conversation,
   }: typeof ListWikiInput.Type) {
     const wiki = yield* Wiki;
-    return yield* wikiRead(folder, conversation, (view, projectId) =>
+    return yield* wikiRead(folder, conversation, ({ view, baseRevision, overlay }) =>
       Effect.gen(function* () {
-        const goalInstanceId = view.goalInstanceId;
-        const overlay =
-          goalInstanceId === null
-            ? Option.none()
-            : yield* wiki.activeOverlay(projectId, goalInstanceId);
-        // Conflicts name their type in a plain field: the model never sees a _tag.
-        const conflicts =
-          goalInstanceId === null || Option.isNone(overlay)
-            ? []
-            : (yield* wiki.detectOverlayConflicts(goalInstanceId)).map(({ _tag, ...fields }) => ({
-                conflict: _tag,
-                ...fields,
-              }));
+        const conflicts = yield* Option.match(overlay, {
+          onNone: () => Effect.succeed([]),
+          onSome: wiki.detectOverlayConflicts,
+        });
         return yield* answered({
-          baseRevision: view.baseRevision,
-          goalInstanceId: view.goalInstanceId,
+          baseRevision,
+          goalInstanceId: Option.getOrNull(Option.map(overlay, (active) => active.goalInstanceId)),
           overlayStatus: Option.getOrNull(Option.map(overlay, ({ status }) => status)),
-          conflicts,
+          // Conflicts name their type in a plain field: the model never sees a _tag.
+          conflicts: conflicts.map(({ _tag, ...fields }) => ({ conflict: _tag, ...fields })),
           domainPages: view.domainPages.map(({ value, fromOverlay }) => ({
             slug: value.slug,
             title: value.title,
@@ -1356,7 +1364,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     slug,
     conversation,
   }: typeof ReadWikiPageInput.Type) {
-    return yield* wikiRead(folder, conversation, (view) => {
+    return yield* wikiRead(folder, conversation, ({ view, baseRevision }) => {
       const shown = <A, B>(
         found: Option.Option<{ value: A; fromOverlay: boolean }>,
         page: (value: A) => B,
@@ -1364,7 +1372,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
         Option.match(found, {
           onNone: () => refused({ error: "not_found", kind, slug }),
           onSome: ({ value, fromOverlay }) =>
-            answered({ kind, baseRevision: view.baseRevision, fromOverlay, page: page(value) }),
+            answered({ kind, baseRevision, fromOverlay, page: page(value) }),
         });
       return Match.value(kind).pipe(
         Match.when("domain", () =>
@@ -1396,10 +1404,10 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     conversation,
   }: typeof ReadGlossaryInput.Type) {
     const needle = (query ?? "").trim().toLowerCase();
-    return yield* wikiRead(folder, conversation, (view) =>
+    return yield* wikiRead(folder, conversation, ({ view, baseRevision, overlay }) =>
       answered({
-        baseRevision: view.baseRevision,
-        goalInstanceId: view.goalInstanceId,
+        baseRevision,
+        goalInstanceId: Option.getOrNull(Option.map(overlay, (active) => active.goalInstanceId)),
         entries: view.glossary
           .filter(
             ({ value }) =>
@@ -1465,7 +1473,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
       projectId,
       phase: after.workflow.phase,
       stageOnly: after.workflow.stageOnly ?? false,
-      goalInstanceId: yield* goalInstanceOf(projectId, conversation),
+      goalInstanceId: Option.getOrNull(yield* goalInstanceOf(projectId, conversation)),
     });
   });
 
@@ -1495,9 +1503,10 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
       if (!projects.some(({ id }) => id === projectId))
         return yield* refused({ error: "project_not_found", conversation });
       const goalInstanceId = yield* goalInstanceOf(projectId, conversation);
-      if (goalInstanceId === null) return yield* refused({ error: "goal_missing", conversation });
+      if (Option.isNone(goalInstanceId))
+        return yield* refused({ error: "goal_missing", conversation });
       // A failure the tool did not expect dies: run logs it and answers internal_error.
-      return yield* Effect.orDie(use({ projectId, goalInstanceId }));
+      return yield* Effect.orDie(use({ projectId, goalInstanceId: goalInstanceId.value }));
     });
 
   /** A question as the model reads it, with its effective choice and where its answer stands. */
@@ -1656,12 +1665,9 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
         return yield* Match.value(action).pipe(
           Match.when("approve", () =>
             wiki.approveOverlay(projectId, goalInstanceId).pipe(
-              Effect.flatMap((approved) =>
-                Option.isSome(approved)
-                  ? changed
-                  : refused({ error: "overlay_not_active", status: null }),
-              ),
+              Effect.andThen(changed),
               Effect.catchTags({
+                OverlayNotFound: () => refused({ error: "overlay_not_found" }),
                 OverlayNotActive: ({ status }) => refused({ error: "overlay_not_active", status }),
                 OverlayEmpty: () => refused({ error: "spec_empty" }),
                 DomainLayerImpure: ({ kind, key, field, matched }) =>

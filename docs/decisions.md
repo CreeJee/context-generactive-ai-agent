@@ -7555,4 +7555,6 @@ T3 Code 설정 패널·프로젝트 설정·Goal 보드 런타임 화면에는 �
   - 이력에서 내용을 없애는 기능(graceful remove)은 만들지 않는다. 프로젝트를 지울 때만 이력이 함께 사라진다.
 - `Wiki.readBaseAtRevision`은 그 revision까지의 승격을 다시 펼쳐 Base를 만들고, `Wiki.listEntryHistory`는 항목 하나의 변천을 준다. 테스트가 "최신 revision을 다시 펼친 것 = Base"를 고정한다.
 - 위키 화면은 SQL이 만든다(사용자): 읽은 행을 애플리케이션에서 거르고 합치지 않는다. Base와 Goal Overlay를 합친 항목 집합, revision 시점의 항목 집합(키마다 마지막 승격, `row_number()`), 페이지별 규칙 묶음(`json_group_array`)을 쿼리가 돌려주고, 코드는 스키마로 디코드만 한다. 용어의 대소문자 비교는 SQLite `lower()`라 ASCII만 접는다. 기존 유일 색인과 승격의 삭제 조건도 같은 `lower()`를 쓴다.
+- 뷰는 항목만 담는다(사용자): 읽은 항목을 `{ baseRevision, goalInstanceId, ...항목 }`으로 펼쳐 붙이면 타입은 모양만 맞추고, `goalInstanceId`는 "Overlay 없음"을 null로 실어 나른다. 그래서 `WikiView`는 항목만 담고, 읽기는 `readBase`·`readGoalView`·`readOverlayView`·`readBaseAtRevision`으로 나눴다. 어느 revision과 Overlay에서 읽었는지는 `readBaseRevision`·`activeOverlay`로 따로 묻는다. HTTP 응답은 이미 그 값을 뷰 바깥에 두고 있었다.
+- 없는 Overlay는 오류다: `approveOverlay`와 `promoteOverlay`는 Overlay가 없으면 `Option.none` 대신 `OverlayNotFound`로 실패한다. 위키를 쓰지 않은 Goal의 병합은 merge queue가 그 오류를 받아 넘기고, 승인 요청은 `overlay_not_found`로 거절된다. `detectOverlayConflicts`는 활성 Overlay를 받는다. 승인이 세는 스펙 항목, 순수성 검사 대상, 충돌 키(단어사전의 codeTerm 키 포함)는 SQL이 고른다.
 - 남은 것: 누가 승인했는지는 아직 기록하지 않는다. 승인하는 곳이 여섯 군데(사용자의 승인, Plan 시작, 계획자 도구, merge queue, 엔진 MCP)라 주체를 따로 정해야 한다. 이력을 읽는 HTTP API와 화면도 없다.

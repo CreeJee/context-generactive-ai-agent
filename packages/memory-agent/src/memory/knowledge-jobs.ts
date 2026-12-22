@@ -991,7 +991,7 @@ const make = Effect.gen(function* () {
       const work: Effect.Effect<WikiCompileSummary, KnowledgeJobError> = Effect.gen(function* () {
         const { selection, runtime } = yield* resolveSelection(["planner", "improvement"]);
         const baseView = yield* wiki
-          .readView(projectId, null)
+          .readBase(projectId)
           .pipe(Effect.mapError(() => KnowledgeJobError.make({ reason: "storage" })));
         const clusters = yield* gatherClusters(projectId);
         if (clusters.length === 0) {
