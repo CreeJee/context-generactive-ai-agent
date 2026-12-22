@@ -213,7 +213,9 @@ const make = Effect.gen(function* () {
       const projectPlace = HashMap.fromIterable(
         Iterable.map(yield* goalOrder.projects, (projectId, index) => [projectId, index] as const),
       );
-      const goalPlace = yield* goalOrder.goalPlaces;
+      const goalPlace = yield* goalOrder.goalPlaces(
+        HashSet.fromIterable(Iterable.map(active, (other) => other.projectId)),
+      );
       // A Goal waiting for another Goal's merge takes no slots.
       const waiting = yield* schedules.waitingGoals;
       const ready = active.filter((other) => !HashSet.has(waiting, other.goalInstanceId));

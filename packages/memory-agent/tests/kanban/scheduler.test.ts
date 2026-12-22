@@ -10,6 +10,7 @@ import {
   Schedule,
   Stream,
 } from "effect";
+import { SqlClient } from "effect/sql";
 import { expect } from "vite-plus/test";
 import { layer } from "@effect/vitest";
 import {
@@ -200,6 +201,17 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             [goalA.goalInstanceId, goalA.sessionId],
             [goalC.goalInstanceId, goalC.sessionId],
           ]);
+
+          // A leftover dependency of a Goal no longer scheduled makes no cycle.
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`INSERT INTO kanban_goal_dependencies (goal_instance_id, depends_on, created_at)
+              VALUES (${goalC.goalInstanceId}, 'goal-unscheduled', 0),
+                ('goal-unscheduled', ${goalB.goalInstanceId}, 0)`;
+          expect(
+            yield* scheduler.setDependencies(goalB.goalInstanceId, [goalC.goalInstanceId]),
+          ).toEqual([goalC.goalInstanceId]);
+          yield* sql`DELETE FROM kanban_goal_dependencies
+              WHERE 'goal-unscheduled' IN (goal_instance_id, depends_on)`;
 
           // A person lifts B's wait: B runs while A has not merged.
           yield* scheduler.setDependencies(goalB.goalInstanceId, []);
