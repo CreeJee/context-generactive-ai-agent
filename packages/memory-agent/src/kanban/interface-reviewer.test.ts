@@ -10,8 +10,6 @@ import {
 
 const provenance = { source: "user" as const, quote: "q" };
 const view: WikiView = {
-  baseRevision: 1,
-  goalInstanceId: null,
   domainPages: [
     {
       value: {

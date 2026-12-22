@@ -286,7 +286,7 @@ const make = Effect.gen(function* () {
 
   /** The Goal's effective wiki view; none when it cannot be read, which the logs say. */
   const cardWiki = (projectId: string, goalInstanceId: string) =>
-    wiki.readView(projectId, goalInstanceId).pipe(
+    wiki.readGoalView(projectId, goalInstanceId).pipe(
       Effect.asSome,
       Effect.catch((error) => Effect.as(logFailure("Card wiki unread")(error), Option.none())),
     );

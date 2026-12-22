@@ -113,9 +113,11 @@ export type WikiEntryKind = typeof WikiEntryKind.Type;
 const Viewed = <S extends Schema.Top>(value: S) =>
   Schema.Struct({ value, fromOverlay: Schema.Boolean });
 
+/**
+ * The wiki's entries as a reader sees them: Base, or Base with a Goal's active Overlay applied.
+ * Which revision and Overlay it was read at is the reader's to say, not the view's.
+ */
 export const WikiView = Schema.Struct({
-  baseRevision: Schema.Int,
-  goalInstanceId: Schema.NullOr(Schema.String),
   domainPages: Schema.Array(Viewed(DomainPage)),
   knowledge: Schema.Array(Viewed(KnowledgeArticle)),
   adrs: Schema.Array(Viewed(Adr)),
@@ -154,7 +156,24 @@ export class OverlayNotActive extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("OverlayNotActive", {
   goalInstanceId: Schema.String,
-  status: Schema.NullOr(OverlayStatus),
+  status: OverlayStatus,
+}) {}
+
+/** An approval or promotion for a Goal that never wrote to the wiki, so has no Overlay. */
+export class OverlayNotFound extends Schema.TaggedError<
+  OverlayNotFound,
+  { readonly brand: unique symbol }
+>()("OverlayNotFound", {
+  goalInstanceId: Schema.String,
+}) {}
+
+/** The project's Base has never been at this revision. */
+export class WikiRevisionNotFound extends Schema.TaggedError<
+  WikiRevisionNotFound,
+  { readonly brand: unique symbol }
+>()("WikiRevisionNotFound", {
+  projectId: Schema.String,
+  revision: Schema.Int,
 }) {}
 
 /** The Goal's Overlay is approved (spec locked) and refuses writes until it is reopened. */

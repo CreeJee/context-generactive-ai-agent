@@ -517,21 +517,23 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
         projects.get(params.project).pipe(
           Effect.flatMap((project) =>
             Effect.gen(function* () {
-              const selectedId =
-                query.goalInstanceId !== undefined && query.goalInstanceId.trim().length > 0
-                  ? query.goalInstanceId.trim()
-                  : null;
-              const base = yield* wiki.readView(project.id, null);
-              const view =
-                selectedId === null ? base : yield* wiki.readView(project.id, selectedId);
-              const selectedOverlay =
-                view.goalInstanceId === null
-                  ? Option.none()
-                  : yield* wiki.findOverlay(project.id, view.goalInstanceId);
-              const conflicts =
-                view.goalInstanceId === null
-                  ? []
-                  : yield* wiki.detectOverlayConflicts(view.goalInstanceId);
+              const selectedGoal = Option.filter(
+                Option.map(Option.fromNullishOr(query.goalInstanceId), (id) => id.trim()),
+                (id) => id.length > 0,
+              );
+              const selectedOverlay = yield* Option.match(selectedGoal, {
+                onNone: () => Effect.succeedNone,
+                onSome: (goal) => wiki.activeOverlay(project.id, goal),
+              });
+              const base = yield* wiki.readBase(project.id);
+              const view = yield* Option.match(selectedOverlay, {
+                onNone: () => Effect.succeed(base),
+                onSome: wiki.readOverlayView,
+              });
+              const conflicts = yield* Option.match(selectedOverlay, {
+                onNone: () => Effect.succeed([]),
+                onSome: wiki.detectOverlayConflicts,
+              });
               const [overlayList, sessionMeta, questions, assumptions, challenges] =
                 yield* Effect.all(
                   [
@@ -552,7 +554,8 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
                   Effect.gen(function* () {
                     const active = overlay.status === "draft" || overlay.status === "approved";
                     const conflictCount = active
-                      ? (yield* wiki.detectOverlayConflicts(overlay.goalInstanceId)).length
+                      ? (yield* wiki.detectOverlayConflicts({ ...overlay, projectId: project.id }))
+                          .length
                       : 0;
                     const meta = Option.getOrUndefined(
                       HashMap.get(sessionMap, overlay.goalInstanceId),
@@ -576,13 +579,17 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
                 .map((entry) => entry.question);
               return {
                 projectId: project.id,
-                baseRevision: view.baseRevision,
-                selectedGoalInstanceId: view.goalInstanceId,
+                baseRevision: yield* wiki.readBaseRevision(project.id),
+                selectedGoalInstanceId: Option.getOrNull(
+                  Option.map(selectedOverlay, ({ goalInstanceId }) => goalInstanceId),
+                ),
                 overlayStatus: Option.getOrNull(
                   Option.map(selectedOverlay, ({ status }) => status),
                 ),
                 view,
-                diff: view.goalInstanceId === null ? null : overlayDiff({ base, effective: view }),
+                diff: Option.getOrNull(
+                  Option.map(selectedOverlay, () => overlayDiff({ base, effective: view })),
+                ),
                 conflicts,
                 overlays,
                 challengedProvenance: summarizeChallenges(challenges),

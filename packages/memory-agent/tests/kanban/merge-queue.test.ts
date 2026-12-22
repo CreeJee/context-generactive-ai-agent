@@ -120,7 +120,7 @@ const overlayStatus = (projectId: string, goalInstanceId: string) =>
       Effect.all(
         {
           active: Effect.map(wiki.activeOverlay(projectId, goalInstanceId), Option.isSome),
-          baseRevision: Effect.map(wiki.readView(projectId, null), (view) => view.baseRevision),
+          baseRevision: wiki.readBaseRevision(projectId),
         },
         { concurrency: 1 },
       ),

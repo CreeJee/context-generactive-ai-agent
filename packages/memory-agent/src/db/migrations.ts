@@ -1415,6 +1415,43 @@ export const wikiMigration = `
   CREATE INDEX wiki_overlays_promoted ON wiki_overlays (project_id, promoted_revision);
 `;
 
+export const wikiHistoryAppendOnlyMigration = `
+  -- A promoted Overlay and its entries are the wiki's history: Base is what they add up to.
+  -- A correction is a later promotion, so nothing here is rewritten or removed. Deleting the
+  -- project still takes its history with it: by then the projects row is gone.
+  CREATE TRIGGER wiki_history_entries_no_insert BEFORE INSERT ON wiki_overlay_entries
+  WHEN EXISTS (
+    SELECT 1 FROM wiki_overlays o
+    WHERE o.project_id = new.project_id AND o.goal_instance_id = new.goal_instance_id
+      AND o.status = 'promoted'
+  )
+  BEGIN SELECT RAISE(ABORT, 'wiki history is append-only'); END;
+  CREATE TRIGGER wiki_history_entries_no_update BEFORE UPDATE ON wiki_overlay_entries
+  WHEN EXISTS (
+    SELECT 1 FROM wiki_overlays o
+    WHERE o.project_id = old.project_id AND o.goal_instance_id = old.goal_instance_id
+      AND o.status = 'promoted'
+  )
+  BEGIN SELECT RAISE(ABORT, 'wiki history is append-only'); END;
+  CREATE TRIGGER wiki_history_entries_no_delete BEFORE DELETE ON wiki_overlay_entries
+  WHEN EXISTS (SELECT 1 FROM projects p WHERE p.id = old.project_id)
+    AND EXISTS (
+      SELECT 1 FROM wiki_overlays o
+      WHERE o.project_id = old.project_id AND o.goal_instance_id = old.goal_instance_id
+        AND o.status = 'promoted'
+    )
+  BEGIN SELECT RAISE(ABORT, 'wiki history is append-only'); END;
+  CREATE TRIGGER wiki_history_overlays_no_update BEFORE UPDATE ON wiki_overlays
+  WHEN old.status = 'promoted'
+  BEGIN SELECT RAISE(ABORT, 'wiki history is append-only'); END;
+  CREATE TRIGGER wiki_history_overlays_no_delete BEFORE DELETE ON wiki_overlays
+  WHEN old.status = 'promoted' AND EXISTS (SELECT 1 FROM projects p WHERE p.id = old.project_id)
+  BEGIN SELECT RAISE(ABORT, 'wiki history is append-only'); END;
+  DROP INDEX wiki_overlays_promoted;
+  CREATE UNIQUE INDEX wiki_overlays_promoted ON wiki_overlays (project_id, promoted_revision)
+    WHERE promoted_revision IS NOT NULL;
+`;
+
 export const specRejectionsMigration = `
   -- Consecutive Goal-branch rejections carrying a spec check; the 2nd asks a person
   -- (decisions.md "스펙 검사 거절이 연속 2회면 사람에게 묻는다"). Forward only: rows before it count 0.
@@ -3860,6 +3897,7 @@ export const migrations: readonly string[] = [
   CREATE INDEX interpretations_kind_target ON interpretations(kind, target_id, status);
   CREATE INDEX interpretations_kind_node ON interpretations(kind, node_id, status);
   `,
+  wikiHistoryAppendOnlyMigration,
 ];
 
 /** One of the two startup migrations that may rebuild a referenced table with FK checks suspended;

@@ -293,8 +293,8 @@ testAgent({ testProvider: { responder: distillResponder } })("project knowledge 
         expect(seenDistillPrompts.every((p) => p.includes('"existingWiki"'))).toBe(true);
 
         const wiki = yield* Wiki;
-        const baseBeforeApproval = yield* wiki.readView(project.id, null);
-        expect(baseBeforeApproval.baseRevision).toBe(0);
+        const baseBeforeApproval = yield* wiki.readBase(project.id);
+        expect(yield* wiki.readBaseRevision(project.id)).toBe(0);
         expect(baseBeforeApproval.domainPages).toHaveLength(0);
         expect(baseBeforeApproval.knowledge).toHaveLength(0);
         expect(finished.pendingDistilledOverlays).toHaveLength(1);
@@ -305,12 +305,12 @@ testAgent({ testProvider: { responder: distillResponder } })("project knowledge 
           jobs.approveDistilledOverlay(project.id, "wiki-distill:overlay-that-does-not-exist"),
         );
         expect(approvalOfMissingOverlay._tag).toBe("DistilledOverlayNotPending");
-        expect((yield* wiki.readView(project.id, null)).baseRevision).toBe(0);
+        expect(yield* wiki.readBaseRevision(project.id)).toBe(0);
 
         const statusAfterApproval = yield* jobs.approveDistilledOverlay(project.id, overlayId);
         expect(statusAfterApproval.pendingDistilledOverlays).toHaveLength(0);
-        const baseView = yield* wiki.readView(project.id, null);
-        expect(baseView.baseRevision).toBe(1);
+        const baseView = yield* wiki.readBase(project.id);
+        expect(yield* wiki.readBaseRevision(project.id)).toBe(1);
         expect(baseView.domainPages.map(({ value }) => value.slug)).toEqual(["refund-policy"]);
         expect(baseView.domainPages[0]?.value.rules).toHaveLength(1);
         expect(baseView.knowledge.map(({ value }) => value.slug)).toEqual(["clearing-cycle"]);
@@ -383,8 +383,8 @@ testAgent({ testProvider: { responder: distillResponder } })("project knowledge 
           secondRunOverlay.overlayId,
         );
         expect(statusAfterDiscard.pendingDistilledOverlays).toHaveLength(0);
-        const baseView = yield* (yield* Wiki).readView(project.id, null);
-        expect(baseView.baseRevision).toBe(0);
+        const baseView = yield* (yield* Wiki).readBase(project.id);
+        expect(yield* (yield* Wiki).readBaseRevision(project.id)).toBe(0);
         expect(baseView.domainPages).toHaveLength(0);
       }),
   );

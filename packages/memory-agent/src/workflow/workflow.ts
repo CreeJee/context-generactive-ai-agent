@@ -437,7 +437,9 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
       const project = yield* sessionProject(sessionId);
       if (Option.isNone(identity) || Option.isNone(project)) return;
       yield* wiki.approveOverlay(project.value.project_id, identity.value.goal_instance_id).pipe(
+        Effect.asVoid,
         Effect.catchTags({
+          OverlayNotFound: () => Effect.void,
           OverlayNotActive: () => Effect.void,
           OverlayEmpty: () => Effect.fail(WorkflowTransitionRefused.make({ reason: "spec_empty" })),
           DomainLayerImpure: () =>

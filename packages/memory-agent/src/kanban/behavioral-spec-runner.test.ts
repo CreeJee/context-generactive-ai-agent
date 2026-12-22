@@ -12,8 +12,6 @@ import {
 } from "./behavioral-spec-runner.ts";
 
 const viewOf = (anchors: ReadonlyArray<SpecAnchor>): WikiView => ({
-  baseRevision: 1,
-  goalInstanceId: "g",
   adrs: [],
   knowledge: [],
   glossary: [],

@@ -23,9 +23,6 @@ export interface OverlayKey {
   readonly key: string;
 }
 
-/** A glossary entry's codeTerm key: kept apart from the lower(domainTerm) key of the same kind. */
-export const codeTermKey = (codeTerm: string) => `codeTerm:${codeTerm.toLowerCase()}`;
-
 const identity = (row: { readonly kind: string; readonly key: string }) =>
   `${row.kind}\u0000${row.key}`;
 

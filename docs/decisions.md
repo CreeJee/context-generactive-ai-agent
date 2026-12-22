@@ -7555,3 +7555,17 @@ T3 Code 설정 패널·프로젝트 설정·Goal 보드 런타임 화면에는 �
 - 결정: Anthropic 구독 요청은 billing 블록과 `oauth-2025-04-20` beta만 Claude Code와 맞춘다. User-Agent는 `context-agent`다. billing 블록은 현재 Claude Code 형식(`cc_version=<버전>; cc_entrypoint=sdk-cli;`, `cch` 없음)으로 보내고, 버전은 `claudeCodeVersion`을 새 모델이 나올 때 현재 릴리스로 올린다. Claude Code가 버전 뒤에 붙이는 메시지 지문(`2.1.355.433`)은 검사되지 않아 만들지 않는다.
 - Opus 5.6, Sonnet 5.6을 모델 목록에 넣고 thinking을 끌 수 없는 모델로 다룬다. 계정 카탈로그의 기본 모델은 Opus 5.6이다(사용자 결정, 2026-12-22).
 - 남은 것: OpenAI 구독 요청의 `originator: codex_cli_rs`는 이번에 실측하지 않아 그대로 둔다. Anthropic이 검사를 바꾸면 429가 바로 나므로 그때 이 실측을 다시 한다.
+
+## 위키 이력은 더하기만 한다 (2026-12-21)
+
+- 계기: 위키화 결과를 사람이 승인해야 Base에 들어가게 바꾸면서, 잘못 승인한 것을 어떻게 바로잡는지가 문제가 됐다. 처음 안은 승격을 되돌리는 revert였다. 사용자가 방향을 바꿨다: 이력을 더하기만 하면 복잡한 revert가 필요 없고, 정정과 "이력에서 정말 지워야 하는가"가 처음부터 구분된다.
+- 확인한 것: Base는 Overlay 승격으로만 바뀌고, 승격된 Overlay의 항목을 지우는 코드는 없었다. 그래서 승격된 Overlay를 revision 순으로 늘어놓은 것이 이미 이력이었고, 정책으로 선언되거나 강제되지 않았을 뿐이다.
+- 결정(사용자):
+  - 승격된 Overlay와 그 항목은 고치거나 지우거나 더할 수 없다. SQLite 트리거가 막는다(`wikiHistoryAppendOnlyMigration`). 기억 노드의 `nodes_immutable`과 같은 방식이다.
+  - 정정은 나중 승격이다. 이전 값으로 돌아가는 것도 그 값을 다시 쓰는 새 승격이라 revert 기능을 두지 않는다.
+  - 이력에서 내용을 없애는 기능(graceful remove)은 만들지 않는다. 프로젝트를 지울 때만 이력이 함께 사라진다.
+- `Wiki.readBaseAtRevision`은 그 revision까지의 승격을 다시 펼쳐 Base를 만들고, `Wiki.listEntryHistory`는 항목 하나의 변천을 준다. 테스트가 "최신 revision을 다시 펼친 것 = Base"를 고정한다.
+- 위키 화면은 SQL이 만든다(사용자): 읽은 행을 애플리케이션에서 거르고 합치지 않는다. Base와 Goal Overlay를 합친 항목 집합, revision 시점의 항목 집합(키마다 마지막 승격, `row_number()`), 페이지별 규칙 묶음(`json_group_array`)을 쿼리가 돌려주고, 코드는 스키마로 디코드만 한다. 용어의 대소문자 비교는 SQLite `lower()`라 ASCII만 접는다. 기존 유일 색인과 승격의 삭제 조건도 같은 `lower()`를 쓴다.
+- 뷰는 항목만 담는다(사용자): 읽은 항목을 `{ baseRevision, goalInstanceId, ...항목 }`으로 펼쳐 붙이면 타입은 모양만 맞추고, `goalInstanceId`는 "Overlay 없음"을 null로 실어 나른다. 그래서 `WikiView`는 항목만 담고, 읽기는 `readBase`·`readGoalView`·`readOverlayView`·`readBaseAtRevision`으로 나눴다. 어느 revision과 Overlay에서 읽었는지는 `readBaseRevision`·`activeOverlay`로 따로 묻는다. HTTP 응답은 이미 그 값을 뷰 바깥에 두고 있었다.
+- 없는 Overlay는 오류다: `approveOverlay`와 `promoteOverlay`는 Overlay가 없으면 `Option.none` 대신 `OverlayNotFound`로 실패한다. 위키를 쓰지 않은 Goal의 병합은 merge queue가 그 오류를 받아 넘기고, 승인 요청은 `overlay_not_found`로 거절된다. `detectOverlayConflicts`는 활성 Overlay를 받는다. 승인이 세는 스펙 항목, 순수성 검사 대상, 충돌 키(단어사전의 codeTerm 키 포함)는 SQL이 고른다.
+- 남은 것: 누가 승인했는지는 아직 기록하지 않는다. 승인하는 곳이 여섯 군데(사용자의 승인, Plan 시작, 계획자 도구, merge queue, 엔진 MCP)라 주체를 따로 정해야 한다. 이력을 읽는 HTTP API와 화면도 없다.
