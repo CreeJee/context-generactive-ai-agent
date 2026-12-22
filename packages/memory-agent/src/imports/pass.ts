@@ -34,6 +34,7 @@ import type { PassProgress } from "./contracts.ts";
 import { readLinesFrom } from "./lines.ts";
 import { findTranscripts, importSources, type Transcript } from "./sources.ts";
 import { WriteTurns } from "./write-turns.ts";
+import { keepWorktreeParents, readKnownRoots } from "./worktree-parents.ts";
 
 /** How long a conversation's title may be; the session list shows one line. */
 const titleLength = 60;
@@ -239,12 +240,7 @@ const make = (home: string) =>
     const projectOf = (cwd: string) =>
       Effect.gen(function* () {
         const canonical = yield* canonicalPath(cwd);
-        const registered = yield* projects.listAll;
-        const owner = EffectArray.head(
-          registered
-            .filter((project) => isWithin(project.root, canonical))
-            .toSorted((a, b) => b.root.length - a.root.length),
-        );
+        const owner = yield* projects.deepestContaining(canonical);
         return yield* Option.match(owner, {
           onSome: (project) => Effect.succeed({ project, rejected: null }),
           // A folder that has been deleted, or one inside this app's own storage, is left alone.
@@ -270,21 +266,29 @@ const make = (home: string) =>
             Effect.map(({ project }) => project !== null),
           );
 
-    const knownParents = SqlSchema.findAll({
-      Request: Schema.String,
-      Result: Schema.Struct({ parent: Schema.String }),
-      execute: (projectId) =>
-        sql`SELECT parent FROM worktree_parents WHERE project_id = ${projectId}`,
-    });
-    /** Conversations held here and memory outside a session: what makes a project someone's own. */
-    const ownedRows = SqlSchema.findOne({
-      Request: Schema.String,
-      Result: Schema.Struct({ count: Schema.Finite }),
-      execute: (projectId) => sql`SELECT
-        (SELECT count(*) FROM sessions s WHERE s.project_id = ${projectId}
-          AND s.parent_session_id IS NULL AND NOT EXISTS (SELECT 1 FROM imported_sessions i WHERE i.session_id = s.id))
-        + (SELECT count(*) FROM nodes WHERE project_id = ${projectId} AND session_id IS NULL)
-        AS count`,
+    const knownRoots = readKnownRoots(sql);
+    const keepParents = keepWorktreeParents(sql);
+    /**
+     * Every registered project, hidden ones included, and whether it is someone's own: a
+     * conversation held here or memory outside a session.
+     */
+    const foldCandidates = SqlSchema.findAll({
+      Request: Schema.Void,
+      Result: Schema.Struct({
+        id: Schema.String,
+        root: Schema.String,
+        hidden: Schema.BooleanFromBit,
+        owned: Schema.BooleanFromBit,
+      }),
+      execute: () => sql`
+        SELECT project.id, project.root, project.hidden_at IS NOT NULL AS hidden,
+          EXISTS (SELECT 1 FROM sessions session WHERE session.project_id = project.id
+              AND session.parent_session_id IS NULL
+              AND NOT EXISTS (SELECT 1 FROM imported_sessions imported
+                WHERE imported.session_id = session.id))
+            OR EXISTS (SELECT 1 FROM nodes node
+              WHERE node.project_id = project.id AND node.session_id IS NULL) AS owned
+        FROM projects project ORDER BY project.created_at, project.id`,
     });
 
     /**
@@ -295,14 +299,12 @@ const make = (home: string) =>
      */
     const foldWorktreeProjects = (placement: Placement) =>
       Effect.gen(function* () {
-        const registered = yield* projects.listAll;
         yield* Effect.forEach(
-          registered,
+          yield* stored("Fold", foldCandidates()),
           (project) =>
             Effect.gen(function* () {
               const resolved = (yield* placement.resolve(project.root, null)).path;
-              const owned = (yield* stored("Fold", ownedRows(project.id))).count;
-              if (resolved === project.root || owned > 0) return;
+              if (resolved === project.root || project.owned) return;
               const { project: owner } = yield* projectOf(resolved);
               if (!isTruthy(owner) || owner.id === project.id) return;
               yield* stored(
@@ -319,7 +321,7 @@ const make = (home: string) =>
               );
               yield* Effect.when(
                 projects.setHidden(project.id, true),
-                Effect.succeed(project.hiddenAt === null),
+                Effect.succeed(!project.hidden),
               );
             }),
           { concurrency: 1 },
@@ -522,20 +524,8 @@ const make = (home: string) =>
           const found = yield* transcripts();
           const started: PassProgress = { checked: 0, total: found.length, written: 0, failed: 0 };
           yield* onProgress(started);
-          const registered = yield* projects.listAll;
           const placement = yield* checkouts.forRoots(
-            yield* stored(
-              "WorktreeParents",
-              Effect.forEach(
-                registered,
-                (project) =>
-                  Effect.map(knownParents(project.id), (rows) => ({
-                    root: project.root,
-                    worktreeParents: rows.map((row) => row.parent),
-                  })),
-                { concurrency: 1 },
-              ),
-            ),
+            yield* stored("WorktreeParents", knownRoots()),
           );
           yield* foldWorktreeProjects(placement);
           const progress = yield* Effect.reduce(
@@ -561,21 +551,7 @@ const make = (home: string) =>
               ),
           );
           // What git showed this pass outlives the worktrees it was seen through.
-          const seen = yield* placement.seen;
-          const kept = seen.flatMap(({ root, parents }) =>
-            registered
-              .filter((project) => project.root === root)
-              .flatMap((owner) => parents.map((parent) => ({ projectId: owner.id, parent }))),
-          );
-          yield* stored(
-            "WorktreeParents",
-            Effect.forEach(
-              kept,
-              ({ projectId, parent }) => sql`INSERT INTO worktree_parents (project_id, parent)
-                VALUES (${projectId}, ${parent}) ON CONFLICT DO NOTHING`,
-              { discard: true, concurrency: 1 },
-            ).pipe(sql.withTransaction),
-          );
+          yield* stored("WorktreeParents", keepParents(yield* placement.seen));
           return { progress, counts: countsOf(found) };
         }),
     };

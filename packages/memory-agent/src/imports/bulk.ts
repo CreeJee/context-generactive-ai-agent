@@ -1,5 +1,5 @@
 import * as Num from "effect/Number";
-import { Array as EffectArray, HashSet, Option } from "effect";
+import { Array as EffectArray, HashSet, Iterable, Option } from "effect";
 import { isTruthy } from "../truthy.ts";
 import { NodeCrypto } from "@effect/platform-node";
 import { Context, Effect, Layer, Match, Ref, Schema } from "effect";
@@ -91,11 +91,16 @@ const make = Effect.gen(function* () {
       WHERE session_id = ${sessionId} AND kind = 'tool_call'
       AND json_extract(detail, '$.toolCallId') = ${toolCallId} ORDER BY seq LIMIT 1`,
   });
-  const alreadyImported = SqlSchema.findOneOption({
-    Request: Schema.Struct({ source: Schema.String, externalId: Schema.String }),
-    Result: IdRow,
-    execute: ({ source, externalId }) => sql`SELECT node_id AS id FROM imported_nodes
-      WHERE source = ${source} AND external_id = ${externalId}`,
+  const alreadyImported = SqlSchema.findAll({
+    Request: Schema.Struct({
+      source: Schema.String,
+      externalIds: Schema.fromJsonString(Schema.Array(Schema.String)),
+    }),
+    Result: Schema.Struct({ externalId: Schema.String }),
+    execute: ({ source, externalIds }) => sql`
+      SELECT imported.external_id AS "externalId" FROM imported_nodes imported
+      WHERE imported.source = ${source}
+        AND imported.external_id IN (SELECT value FROM json_each(${externalIds}))`,
   });
 
   /** An edge between two nodes; none while an end is unknown (nothing before it, a call unseen). */
@@ -125,6 +130,26 @@ const make = Effect.gen(function* () {
         assistant: yield* idOf(answerInOpenTurn(sessionId)),
       });
       const written = yield* Ref.make(0);
+      // Lines this batch writes join the set too, so a line repeated within the batch counts once.
+      const imported = yield* Ref.make(
+        HashSet.fromIterable(
+          Iterable.map(
+            yield* alreadyImported({
+              source,
+              externalIds: migration.items.flatMap((item) =>
+                Match.valueTags(item, {
+                  session: () => [],
+                  ignored: () => [],
+                  message: (item) => [item.externalId],
+                  tool_call: (item) => [item.externalId],
+                  tool_result: (item) => [item.externalId],
+                }),
+              ),
+            }),
+            (row) => row.externalId,
+          ),
+        ),
+      );
 
       const append = Effect.fnUntraced(function* (
         kind: NodeKind,
@@ -190,12 +215,13 @@ const make = Effect.gen(function* () {
 
       /** Writes an item unless its line already became a node; those only count as repeated. */
       const once = <E, R>(externalId: string, writeItem: Effect.Effect<void, E, R>) =>
-        Effect.flatMap(
-          alreadyImported({ source, externalId }),
-          Option.match({
-            onSome: () => Effect.succeed(true),
-            onNone: () => Effect.as(writeItem, false),
-          }),
+        Effect.flatMap(Ref.get(imported), (known) =>
+          HashSet.has(known, externalId)
+            ? Effect.succeed(true)
+            : writeItem.pipe(
+                Effect.andThen(Ref.update(imported, HashSet.add(externalId))),
+                Effect.as(false),
+              ),
         );
 
       const repeats = yield* Effect.forEach(

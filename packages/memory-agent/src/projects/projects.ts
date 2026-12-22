@@ -116,6 +116,25 @@ const make = Effect.gen(function* () {
     execute: (id) => sql`SELECT * FROM projects WHERE id = ${id}`,
   });
   const find = (id: string) => one(byId)(id, id);
+  const byName = SqlSchema.findOneOption({
+    Request: Schema.String,
+    Result: ProjectRow,
+    execute: (name) =>
+      sql`SELECT * FROM projects WHERE name = ${name} ORDER BY created_at, id LIMIT 1`,
+  });
+  /** The folder and every folder above it, up to the file system root. */
+  const foldersHolding = (folder: string): ReadonlyArray<string> => {
+    const parent = path.dirname(folder);
+    return parent === folder ? [folder] : [folder, ...foldersHolding(parent)];
+  };
+  const deepest = SqlSchema.findOneOption({
+    Request: Schema.String,
+    Result: ProjectRow,
+    execute: (folder) => sql`
+      SELECT * FROM projects
+      WHERE root IN (SELECT value FROM json_each(${JSON.stringify(foldersHolding(folder))}))
+      ORDER BY length(root) DESC LIMIT 1`,
+  });
   const all = SqlSchema.findAll({
     Request: Schema.Boolean,
     Result: ProjectRow,
@@ -123,6 +142,11 @@ const make = Effect.gen(function* () {
       SELECT * FROM projects
       WHERE ${includeHidden ? sql.literal("1") : sql.literal("hidden_at IS NULL")}
       ORDER BY created_at, id`,
+  });
+  const hidden = SqlSchema.findAll({
+    Request: Schema.Void,
+    Result: ProjectRow,
+    execute: () => sql`SELECT * FROM projects WHERE hidden_at IS NOT NULL ORDER BY created_at, id`,
   });
   const hide = one(
     SqlSchema.findOneOption({
@@ -177,6 +201,9 @@ const make = Effect.gen(function* () {
     /** Every project, hidden ones included: what the importer matches a recorded folder against. */
     listAll: Effect.map(all(true), (rows) => rows.map(toProject)),
 
+    /** The projects taken out of the sidebar, in the order they were added. */
+    listHidden: Effect.map(hidden(), (rows) => rows.map(toProject)),
+
     /** Taken out of the sidebar, or put back. Nothing about its memory changes either way. */
     setHidden: (id: string, hidden: boolean) =>
       Effect.flatMap(Clock.currentTimeMillis, (millis) =>
@@ -184,6 +211,15 @@ const make = Effect.gen(function* () {
       ),
 
     get: find,
+
+    /** The earliest registered project with this name, hidden ones included. */
+    findByName: (name: string) => Effect.map(byName(name), Option.map(toProject)),
+
+    /**
+     * The project whose root is `folder` or holds it, hidden ones included. Projects can nest, so
+     * the deepest root wins. The folder is compared as given; roots are stored as real paths.
+     */
+    deepestContaining: (folder: string) => Effect.map(deepest(folder), Option.map(toProject)),
 
     /** Registering a root widens what file tools and code skills may touch, so it is checked here. */
     add: (requestedRoot: string) =>

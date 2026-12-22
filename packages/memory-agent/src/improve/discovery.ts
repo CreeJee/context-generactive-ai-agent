@@ -16,6 +16,7 @@ import {
 import { SqlClient } from "effect/sql";
 import { StorageRoot } from "../config/storage-root.ts";
 import { Checkouts } from "../imports/checkouts.ts";
+import { readKnownRoots } from "../imports/worktree-parents.ts";
 import { Embedder } from "../memory/embedding/embedder.ts";
 import { Projects } from "../projects/projects.ts";
 import { sha256 } from "../runtime/synchronous-crypto.ts";
@@ -57,8 +58,6 @@ export interface RepositoryImprovements {
 /** Older signals are likely fixed already or about code that has since changed. */
 const lookbackDays = 90;
 
-const ParentRow = Schema.Struct({ project_id: Schema.String, parent: Schema.String });
-
 const make = Effect.gen(function* () {
   const projects = yield* Projects;
   const checkouts = yield* Checkouts;
@@ -68,6 +67,7 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const reports = path.join((yield* StorageRoot).path, "improvements");
   const interpreter = yield* ImprovementInterpreter;
+  const knownRoots = readKnownRoots(sql);
 
   const storage = <C>(cause: C) => DiscoveryFailed.make({ reason: "storage", cause });
 
@@ -90,17 +90,7 @@ const make = Effect.gen(function* () {
    * outside any existing repository is left out, since there is nowhere to propose a change.
    */
   const repositories = Effect.gen(function* () {
-    const parents = yield* sql`SELECT project_id, parent FROM worktree_parents`.pipe(
-      Effect.flatMap(Schema.decodeUnknownEffect(Schema.Array(ParentRow))),
-      Effect.mapError(storage),
-    );
-    const parentsOf = EffectArray.groupBy(parents, (row) => row.project_id);
-    const placement = yield* checkouts.forRoots(
-      (yield* projects.listAll.pipe(Effect.mapError(storage))).map((project) => ({
-        root: project.root,
-        worktreeParents: (parentsOf[project.id] ?? []).map((row) => row.parent),
-      })),
-    );
+    const placement = yield* checkouts.forRoots(yield* knownRoots().pipe(Effect.mapError(storage)));
     const placed = yield* Effect.forEach(
       yield* projects.list.pipe(Effect.mapError(storage)),
       (project) =>

@@ -158,14 +158,20 @@ export const displayMessages = Effect.gen(function* () {
       ORDER BY seq DESC LIMIT 1`,
   });
 
-  /** The ids kept shown messages hold among an id and its fallbacks. */
+  /** The ids kept shown messages hold among these ids and their fallbacks. */
   const takenAmong = SqlSchema.findAll({
-    Request: Schema.Struct({ threadId: Schema.String, preferred: Schema.String }),
+    Request: Schema.Struct({
+      threadId: Schema.String,
+      preferred: Schema.fromJsonString(Schema.Array(Schema.String)),
+    }),
     Result: Taken,
     execute: ({ threadId, preferred }) => sql`
-      SELECT display_id FROM chat_thread_display_messages
-      WHERE thread_id = ${threadId} AND (display_id = ${preferred}
-        OR (display_id > ${`${preferred}:fallback:`} AND display_id < ${`${preferred}:fallback;`}))`,
+      SELECT DISTINCT shown.display_id FROM chat_thread_display_messages shown
+      JOIN json_each(${preferred}) wanted
+        ON shown.display_id = wanted.value
+          OR (shown.display_id > wanted.value || ':fallback:'
+            AND shown.display_id < wanted.value || ':fallback;')
+      WHERE shown.thread_id = ${threadId}`,
   });
 
   /**
@@ -182,20 +188,19 @@ export const displayMessages = Effect.gen(function* () {
         DELETE FROM chat_thread_display_messages WHERE thread_id = ${threadId} AND seq >= ${next}`;
       // The kept message at `start` begins the scan; it is shown already.
       const starts = displayStarts(messages, start).slice(Option.isSome(kept) ? 1 : 0);
-      const taken = yield* Effect.forEach(
-        Option.isSome(kept) ? starts : [],
-        (seq) =>
-          takenAmong({
+      const taken = Option.isSome(kept)
+        ? yield* takenAmong({
             threadId,
-            preferred: preferredDisplayId(threadId, seq, Arr.getUnsafe(messages, seq)),
-          }),
-        { concurrency: 1 },
-      );
+            preferred: starts.map((seq) =>
+              preferredDisplayId(threadId, seq, Arr.getUnsafe(messages, seq)),
+            ),
+          })
+        : [];
       const ids = displayIds({
         threadId,
         messages,
         starts,
-        taken: taken.flat().map((row) => row.display_id),
+        taken: taken.map((row) => row.display_id),
       });
       const rows = Arr.zip(starts, ids).map(([seq, displayId], index) => ({
         thread_id: threadId,

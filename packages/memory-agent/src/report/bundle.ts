@@ -108,6 +108,12 @@ const CardRow = Schema.Struct({
 
 const iso = (millis: number) => DateTime.formatIso(DateTime.makeUnsafe(millis));
 
+/** Rows grouped once by a key, keeping their order: a lookup per key instead of a scan. */
+const groupedBy = <Row>(rows: ReadonlyArray<Row>, keyOf: (row: Row) => string) => {
+  const groups = HashMap.fromIterable(Object.entries(Arr.groupBy(rows, keyOf)));
+  return (key: string): ReadonlyArray<Row> => Option.getOrElse(HashMap.get(groups, key), () => []);
+};
+
 /** A run's longest span totals; cut when the recorder dropped spans or the bundle left some out. */
 const runSpanTotals = Option.match({
   onNone: () => ({ spanTotals: [], spanTotalsCut: false }),
@@ -319,6 +325,16 @@ export const collectReportBundle = Effect.fn("ReportBundle.collect")(function* (
           length: card.reason?.length ?? 0,
         })),
       );
+      const cardsOf = groupedBy(
+        cards.map((card, index) => ({
+          goalInstanceId: card.goal_instance_id,
+          card: card.card_id,
+          failureStreak: card.failure_streak,
+          replans: card.replans,
+          reason: card.reason === null ? null : (reasons[index]?.text ?? null),
+        })),
+        (card) => card.goalInstanceId,
+      );
       return section(
         yield* Effect.forEach(
           rows,
@@ -328,18 +344,12 @@ export const collectReportBundle = Effect.fn("ReportBundle.collect")(function* (
                 ref: yield* ref(row.goal_instance_id),
                 status: row.status,
                 health: loopHealthText(yield* health.get(row.goal_instance_id)),
-                cards: cards.flatMap((card, index) =>
-                  card.goal_instance_id === row.goal_instance_id
-                    ? [
-                        {
-                          card: card.card_id,
-                          failureStreak: card.failure_streak,
-                          replans: card.replans,
-                          reason: card.reason === null ? null : (reasons[index]?.text ?? null),
-                        },
-                      ]
-                    : [],
-                ),
+                cards: cardsOf(row.goal_instance_id).map((card) => ({
+                  card: card.card,
+                  failureStreak: card.failureStreak,
+                  replans: card.replans,
+                  reason: card.reason,
+                })),
               };
             }),
           { concurrency: 1 },
@@ -518,35 +528,40 @@ export const collectReportBundle = Effect.fn("ReportBundle.collect")(function* (
       const recorder = yield* FailedSpans;
       const spansOfRun = yield* recorder.ofRuns(runIds);
       const totalsOfRun = yield* recorder.totalsOfRuns(runIds);
-      const tasks = yield* (yield* WorkTraceStore)
-        .taskTree(session.id)
-        .pipe(fallbackLogged("report_bundle_trace_failed", () => []));
+      const tasksOf = groupedBy(
+        yield* (yield* WorkTraceStore)
+          .taskTree(session.id)
+          .pipe(fallbackLogged("report_bundle_trace_failed", () => [])),
+        (task) => task.parentRunId ?? "",
+      );
+      const nodesOf = groupedBy(
+        nodes.map((node, index) => ({ node, text: texts[index] })),
+        (item) => item.node.run_id ?? "",
+      );
+      const approvalsOf = groupedBy(approvals, (approval) => approval.run_id);
+      const asksOf = groupedBy(asks, (ask) => ask.runId);
       return section(
         yield* Effect.forEach(
           runs,
           (run, runIndex) =>
             Effect.gen(function* () {
-              const own = nodes.flatMap((node, index) =>
-                node.run_id === run.run_id ? [{ node, text: texts[index] }] : [],
-              );
+              const own = nodesOf(run.run_id);
               const { events, calls } = eventsOf(
                 own.map((item) => item.node),
                 own.map((item) => item.text ?? { text: "", cut: false }),
               );
               const extra: BundleEvent[] = [
-                ...approvals
-                  .filter((approval) => approval.run_id === run.run_id)
-                  .map((approval): BundleEvent =>
-                    BundleEvent.cases.Approval.make({
-                      status: approval.status,
-                      tool: approval.tool,
-                      approved: approval.approved === null ? null : approval.approved !== 0,
-                      requestedAt: iso(approval.requested_at),
-                      resolvedAt: approval.resolved_at === null ? null : iso(approval.resolved_at),
-                    }),
-                  ),
+                ...approvalsOf(run.run_id).map((approval): BundleEvent =>
+                  BundleEvent.cases.Approval.make({
+                    status: approval.status,
+                    tool: approval.tool,
+                    approved: approval.approved === null ? null : approval.approved !== 0,
+                    requestedAt: iso(approval.requested_at),
+                    resolvedAt: approval.resolved_at === null ? null : iso(approval.resolved_at),
+                  }),
+                ),
                 ...(yield* Effect.forEach(
-                  tasks.filter((task) => task.parentRunId === run.run_id),
+                  tasksOf(run.run_id),
                   (task) =>
                     Effect.map(ref(task.id), (taskRef): BundleEvent => {
                       const call =
@@ -574,8 +589,7 @@ export const collectReportBundle = Effect.fn("ReportBundle.collect")(function* (
                 timeOf(a).localeCompare(timeOf(b)),
               );
               const total = own[0]?.node.run_total ?? 0;
-              const asked = asks
-                .filter((ask) => ask.runId === run.run_id)
+              const asked = asksOf(run.run_id)
                 .map((ask) => ask.event)
                 .slice(-bundleLimits.promptsPerRun);
               const room = bundleLimits.eventsPerRun - asked.length;

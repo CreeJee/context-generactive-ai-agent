@@ -13,12 +13,15 @@ import { DateTime, Clock, Semaphore } from "effect";
 // NodeWorker spawns the thread this constructor makes.
 import { Worker } from "node:worker_threads";
 import {
+  Array as EffectArray,
   Context,
   Data,
   Deferred,
   Effect,
   Exit,
   FiberHandle,
+  HashMap,
+  Iterable,
   Layer,
   Option,
   Ref,
@@ -40,6 +43,7 @@ import { runtimeWorker, runtimeWorkerOptions } from "../runtime/resources.ts";
 import { ImportSourceName } from "./items.ts";
 import type { ImportOverview, PassProgress } from "./contracts.ts";
 import type { TranscriptCounts } from "./pass.ts";
+import { readSourceTotals } from "./source-totals.ts";
 import { importSources } from "./sources.ts";
 import {
   ImportRpcs,
@@ -155,20 +159,7 @@ const make = (watching: boolean, home: string) =>
     const projects = yield* Projects;
     const oneDrainAtATime = yield* Semaphore.make(1);
 
-    const sourceTotals = SqlSchema.findOne({
-      Request: Schema.String,
-      Result: Schema.Struct({
-        migrated: Schema.Finite,
-        nodes: Schema.Finite,
-        failed: Schema.Finite,
-      }),
-      execute: (source) => sql`
-        SELECT
-          coalesce(sum(skipped IS NULL AND failure IS NULL), 0) AS migrated,
-          coalesce(sum(CASE WHEN skipped IS NULL AND failure IS NULL THEN imported END), 0) AS nodes,
-          coalesce(sum(failure IS NOT NULL), 0) AS failed
-        FROM import_cursors WHERE source = ${source}`,
-    });
+    const sourceTotals = readSourceTotals(sql);
     const skippedFolders = SqlSchema.findAll({
       Request: Schema.Void,
       Result: Schema.Struct({
@@ -435,21 +426,23 @@ const make = (watching: boolean, home: string) =>
                 ),
               ),
             );
+      const transcriptsBySource = HashMap.fromIterable(
+        Iterable.map(counts, (entry) => [entry.source, entry.transcripts] as const),
+      );
       return {
         enabled: settings.importsEnabled ?? false,
         interpret: settings.importsInterpret ?? true,
-        sources: yield* Effect.forEach(
+        sources: EffectArray.zipWith(
           importSources,
-          (source) =>
-            Effect.map(sourceTotals(source.name), (totals) => ({
-              name: source.name,
-              root: source.root(home),
-              transcripts: counts.find((entry) => entry.source === source.name)?.transcripts ?? 0,
-              migrated: totals.migrated,
-              nodes: totals.nodes,
-              failed: totals.failed,
-            })),
-          { concurrency: 1 },
+          yield* sourceTotals(importSources.map((source) => source.name)),
+          (source, totals) => ({
+            name: source.name,
+            root: source.root(home),
+            transcripts: Option.getOrElse(HashMap.get(transcriptsBySource, source.name), () => 0),
+            migrated: totals.migrated,
+            nodes: totals.nodes,
+            failed: totals.failed,
+          }),
         ),
         unplaced: yield* skippedFolders(),
         failures: yield* failedTranscripts(),

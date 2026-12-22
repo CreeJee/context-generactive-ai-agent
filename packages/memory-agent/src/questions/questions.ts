@@ -272,8 +272,16 @@ const make = Effect.gen(function* () {
    * Whether an answer of the Goal still waits for the planner to reconcile it. While one does,
    * the Goal does not verify, ask for its pre-release review or merge.
    */
+  const reconcilingExists = SqlSchema.findOne({
+    Request: Schema.String,
+    Result: Schema.Struct({ waiting: Schema.BooleanFromBit }),
+    execute: (goalInstanceId) => sql`
+      SELECT EXISTS (SELECT 1 FROM goal_questions question
+        WHERE question.goal_instance_id = ${goalInstanceId}
+          AND json_extract(question.answer_json, '$.resolution') = 'reconciling') AS waiting`,
+  });
   const hasReconciling = (goalInstanceId: string) =>
-    Effect.map(reconcilingAnswers(goalInstanceId), (answers) => answers.length > 0);
+    Effect.map(reconcilingExists(goalInstanceId), (row) => row.waiting);
 
   const projectQuestionRows = SqlSchema.findAll({
     Request: Schema.String,

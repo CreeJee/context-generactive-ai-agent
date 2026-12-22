@@ -5,9 +5,10 @@ import {
   DateTime,
   Effect,
   Function as EffectFunction,
+  HashSet,
+  Iterable,
   Layer,
   Option,
-  Result,
   Schema,
 } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
@@ -110,11 +111,15 @@ const make = Effect.gen(function* () {
       WHERE project_id = ${projectId} ORDER BY rowid`,
   });
   const removed = SqlSchema.findAll({
-    Request: Schema.Struct({ projectId: Schema.String, command: Schema.String }),
+    Request: Schema.Struct({
+      projectId: Schema.String,
+      commands: Schema.fromJsonString(Schema.Array(Schema.String)),
+    }),
     Result: Schema.Struct({ command: Schema.String }),
-    execute: ({ projectId, command }) => sql`
+    execute: ({ projectId, commands }) => sql`
       DELETE FROM project_commands
-      WHERE project_id = ${projectId} AND command = ${command} RETURNING command`,
+      WHERE project_id = ${projectId} AND command IN (SELECT value FROM json_each(${commands}))
+      RETURNING command`,
   });
   const isoNow = Effect.map(Clock.currentTimeMillis, (millis) =>
     DateTime.formatIso(DateTime.makeUnsafe(millis)),
@@ -133,14 +138,9 @@ const make = Effect.gen(function* () {
     { commands = [], remove = [] }: typeof SaveProjectCommandsInput.Type,
   ) {
     const savedAt = yield* isoNow;
-    const taken = yield* Effect.forEach(
-      Arr.dedupe(remove.map((line) => line.trim())),
-      (command) =>
-        Effect.map(removed({ projectId, command }), (rows) => ({
-          command,
-          found: rows.length > 0,
-        })),
-      { concurrency: 1 },
+    const asked = Arr.dedupe(remove.map((line) => line.trim()));
+    const taken = HashSet.fromIterable(
+      Iterable.map(yield* removed({ projectId, commands: asked }), (row) => row.command),
     );
     yield* Effect.forEach(
       commands,
@@ -163,9 +163,7 @@ const make = Effect.gen(function* () {
       ),
       Effect.succeed(now.length > maxProjectCommands),
     );
-    const notListed = Arr.filterMap(taken, ({ command, found }) =>
-      found ? Result.failVoid : Result.succeed(command),
-    );
+    const notListed = asked.filter((command) => !HashSet.has(taken, command));
     return notListed.length === 0 ? { commands: now } : { commands: now, notListed };
   }, sql.withTransaction);
 
