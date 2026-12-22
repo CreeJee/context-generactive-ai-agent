@@ -2261,7 +2261,12 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
             title: approvalTitle(call, view),
             kind: view.kind,
             status: "pending",
-            rawInput: toolRawInput(call.toolName, call.argumentsJson),
+            // The diff names the changed file by its absolute path; t3code would list the path the
+            // model wrote as a second file.
+            rawInput: Option.match(proposedFileChange, {
+              onNone: () => toolRawInput(call.toolName, call.argumentsJson),
+              onSome: () => call.argumentsJson,
+            }),
             ...optionalProperty(
               "content",
               Option.getOrUndefined(

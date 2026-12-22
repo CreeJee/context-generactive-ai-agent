@@ -302,6 +302,16 @@ msgstr "Goal 브랜치가 스펙 검사에서 {rejections}번 연속 거절됐�
 msgid "Goal 브랜치에 두 브랜치 어디에도 없는 작업이 있어 대상 브랜치를 바꿀 수 없습니다."
 msgstr "Goal 브랜치에 두 브랜치 어디에도 없는 작업이 있어 대상 브랜치를 바꿀 수 없습니다."
 
+#. Tool call title in the editor
+#: src/acp/tool-view.ts
+msgid "Goal 저장"
+msgstr "Goal 저장"
+
+#. Tool call title in the editor
+#: src/acp/tool-view.ts
+msgid "Goal 편집"
+msgstr "Goal 편집"
+
 #: src/acp/board-command.ts
 msgid "Goal끼리 서로 기다리게 되어 그렇게 할 수 없습니다."
 msgstr "Goal끼리 서로 기다리게 되어 그렇게 할 수 없습니다."
@@ -384,6 +394,26 @@ msgstr "OS 키체인을 쓸 수 없어 {name} 로그인을 시작하지 못했�
 #: src/acp/agent-bridge.ts
 msgid "Plan"
 msgstr "Plan"
+
+#. Tool call title in the editor
+#: src/acp/tool-view.ts
+msgid "Plan 닫기"
+msgstr "Plan 닫기"
+
+#. Tool call title in the editor
+#: src/acp/tool-view.ts
+msgid "Plan 의존 관계 확인"
+msgstr "Plan 의존 관계 확인"
+
+#. Tool call title in the editor
+#: src/acp/tool-view.ts
+msgid "Plan 저장"
+msgstr "Plan 저장"
+
+#. Tool call title in the editor
+#: src/acp/tool-view.ts
+msgid "Plan 편집"
+msgstr "Plan 편집"
 
 #. Help heading: /board words for the Plan and its board as a whole
 #: src/acp/board-command.ts
@@ -583,6 +613,11 @@ msgstr "다른 Goal과 파일 겹침"
 msgid "다른 Goal의 카드 {otherCardId}가 같은 파일({files})을 이미 바꿨지만 아직 merge되지 않았습니다. 어느 쪽을 먼저 할지 정해 주십시오."
 msgstr "다른 Goal의 카드 {otherCardId}가 같은 파일({files})을 이미 바꿨지만 아직 merge되지 않았습니다. 어느 쪽을 먼저 할지 정해 주십시오."
 
+#. Tool call title in the editor
+#: src/acp/tool-view.ts
+msgid "다른 대화에 메시지 남기기"
+msgstr "다른 대화에 메시지 남기기"
+
 #: src/acp/board-command.ts
 msgid "다른 카드가 이 카드를 기다리고 있어 옮길 수 없습니다. 그 카드의 `/board depends`를 먼저 고쳐 주십시오."
 msgstr "다른 카드가 이 카드를 기다리고 있어 옮길 수 없습니다. 그 카드의 `/board depends`를 먼저 고쳐 주십시오."
@@ -625,6 +660,16 @@ msgstr "대상 브랜치: `{branch}`"
 #: src/runtime/shown-failure.ts
 msgid "대화를 줄여도 모델의 컨텍스트 창에 들어가지 않아 요청을 보내지 않았습니다. /compact로 줄이거나 설정에서 창 크기를 확인해 주십시오."
 msgstr "대화를 줄여도 모델의 컨텍스트 창에 들어가지 않아 요청을 보내지 않았습니다. /compact로 줄이거나 설정에서 창 크기를 확인해 주십시오."
+
+#. Tool call title in the editor
+#: src/acp/tool-view.ts
+msgid "도구 결과 읽기"
+msgstr "도구 결과 읽기"
+
+#. Tool call title in the editor
+#: src/acp/tool-view.ts
+msgid "도구 찾기"
+msgstr "도구 찾기"
 
 #: src/acp/agent-bridge.ts
 msgid "등록된 프로젝트가 아닙니다. 앱에서 {root}를 먼저 추가해 주십시오."
@@ -752,6 +797,16 @@ msgstr "반복된 정정"
 msgid "배포 전 검토"
 msgstr "배포 전 검토"
 
+#. Tool call title in the editor
+#: src/acp/tool-view.ts
+msgid "백그라운드 작업 결과 읽기"
+msgstr "백그라운드 작업 결과 읽기"
+
+#. Tool call title in the editor
+#: src/acp/tool-view.ts
+msgid "백그라운드 작업 중지"
+msgstr "백그라운드 작업 중지"
+
 #. Kanban card status: not ready to run yet
 #: src/acp/board-command.ts
 msgid "백로그"
@@ -842,6 +897,11 @@ msgstr "사용자가 거부했습니다."
 msgid "사용자가 승인했습니다."
 msgstr "사용자가 승인했습니다."
 
+#. Tool call title in the editor
+#: src/acp/tool-view.ts
+msgid "새 Goal 시작"
+msgstr "새 Goal 시작"
+
 #. Decision answer: replace the card with a new one
 #: src/acp/board-command.ts
 msgid "새 카드로 대체"
@@ -856,6 +916,16 @@ msgstr "서버 기본값"
 #: src/acp/agent-bridge.ts
 msgid "서브에이전트 {name}"
 msgstr "서브에이전트 {name}"
+
+#. Tool call title in the editor
+#: src/acp/tool-view.ts
+msgid "서브에이전트 다시 실행"
+msgstr "서브에이전트 다시 실행"
+
+#. Tool call title in the editor
+#: src/acp/tool-view.ts
+msgid "서브에이전트 보고 읽기"
+msgstr "서브에이전트 보고 읽기"
 
 #. Tool call title in the editor
 #: src/acp/tool-view.ts
@@ -1038,10 +1108,12 @@ msgid "원문 읽기"
 msgstr "원문 읽기"
 
 #. Tool call title in the editor
+#. Tool call title in the editor
 #: src/acp/tool-view.ts
 msgid "웹 검색"
 msgstr "웹 검색"
 
+#. Tool call title in the editor
 #. Tool call title in the editor
 #: src/acp/tool-view.ts
 msgid "웹 페이지 읽기"
@@ -1051,6 +1123,16 @@ msgstr "웹 페이지 읽기"
 #: src/acp/board-command.ts
 msgid "위키 스펙 고치기"
 msgstr "위키 스펙 고치기"
+
+#. Tool call title in the editor
+#: src/acp/tool-view.ts
+msgid "위키 읽기"
+msgstr "위키 읽기"
+
+#. Tool call title in the editor
+#: src/acp/tool-view.ts
+msgid "위키 편집"
+msgstr "위키 편집"
 
 #: src/acp/agent-bridge.ts
 msgid "위험"
@@ -1243,6 +1325,16 @@ msgstr "이번만 허용"
 msgid "이어갈 수 없던 승인 요청을 폐기했습니다. 승인을 기다리던 작업은 실행하지 않았습니다."
 msgstr "이어갈 수 없던 승인 요청을 폐기했습니다. 승인을 기다리던 작업은 실행하지 않았습니다."
 
+#. Tool call title in the editor
+#: src/acp/tool-view.ts
+msgid "이해관계자 질문 읽기"
+msgstr "이해관계자 질문 읽기"
+
+#. Tool call title in the editor
+#: src/acp/tool-view.ts
+msgid "이해관계자 질문 편집"
+msgstr "이해관계자 질문 편집"
+
 #: src/permissions/classifier.ts
 msgid "일반적인 프로젝트 개발 명령이라 자동 허용했습니다."
 msgstr "일반적인 프로젝트 개발 명령이라 자동 허용했습니다."
@@ -1312,6 +1404,11 @@ msgstr "직접 merge"
 #: src/acp/board-command.ts
 msgid "직접 해결함, 다시 진행"
 msgstr "직접 해결함, 다시 진행"
+
+#. Tool call title in the editor
+#: src/acp/tool-view.ts
+msgid "진행 메모 갱신"
+msgstr "진행 메모 갱신"
 
 #. Kanban card status: an agent works on it
 #: src/acp/board-command.ts
@@ -1393,6 +1490,16 @@ msgstr "카드의 작업 폴더를 다른 작업이 쓰고 있습니다. 잠시 
 #: src/acp/board-command.ts
 msgid "카드의 작업 폴더를 만들 수 없어 칸반 보드를 시작하지 못했습니다."
 msgstr "카드의 작업 폴더를 만들 수 없어 칸반 보드를 시작하지 못했습니다."
+
+#. Tool call title in the editor
+#: src/acp/tool-view.ts
+msgid "칸반 보드 읽기"
+msgstr "칸반 보드 읽기"
+
+#. Tool call title in the editor
+#: src/acp/tool-view.ts
+msgid "칸반 보드 편집"
+msgstr "칸반 보드 편집"
 
 #. The board's loop runs the cards
 #. The board's loop runs the cards

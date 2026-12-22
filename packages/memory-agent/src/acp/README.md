@@ -18,8 +18,8 @@
 - `toolView` — 도구 이름을 `{title, kind}`로 바꾼다. 표에 없는 `mcp_<server>__<tool>` 이름은 `MCP server · tool`로, 그 밖의 이름은 원래 이름과 kind `other`로 보여 준다
 - `ToolView` — 에디터 표시용 인터페이스 `{ title: string; kind: ToolKind }`
 - `toolDetail` — 인자 JSON의 `path`·`command`·`script`(주석과 빈 줄을 뺀 첫 줄)·`query`·`task` 중 첫 값을 80자 제한(77자 + `…`)으로 돌려준다. 없으면 `null`
-- `toolTitle` — dual `(name, argumentsJson)`. 에디터에 보일 도구 호출 제목이다. `run_skill`은 도구 제목 뒤에 ` · <스킬 이름>`을 붙이고, 그 밖의 도구는 `toolDetail`, 없으면 도구 제목을 쓴다
-- `toolRawInput` — dual `(name, argumentsJson)`. 에디터에 보낼 `rawInput`이다. `run_command`는 스크립트 전체를 `command`로 담은 객체(`workdir`, `timeoutSeconds`, `reason`은 그대로)이고, 그 밖의 도구나 읽지 못한 인자는 모델이 쓴 JSON 글 그대로다
+- `toolTitle` — dual `(name, argumentsJson)`. 에디터에 보일 도구 호출 제목이다. 파일을 읽고 고치거나 찾는 도구와 `run_command`는 `toolDetail`, 없으면 도구 제목을 쓴다. `subjectReaders`에 있는 도구는 도구 제목 뒤에 ` · <대상>`(메모 글, URL, Plan 변경 등)을 붙이고, MCP 도구는 글로 된 첫 인자를 붙인다
+- `toolRawInput` — dual `(name, argumentsJson)`. 에디터에 보낼 `rawInput`이다. 인자를 객체로 주고, `run_command`의 `script`와 `run_code`의 `code`는 `command`라는 이름으로 준다. 객체로 읽지 못한 인자는 모델이 쓴 글 그대로다. 파일 변경의 승인 요청은 diff가 절대 경로를 말하므로 `rawInput`을 글로 둔다(t3code가 같은 파일을 둘로 세지 않게)
 - `toolLocations` — dual `(argumentsJson, projectRoot)`. `path` 인자를 `path.resolve`로 절대 경로 `[{ path }]`로 바꾼다
 - `FileChange` — 파일을 바꾸는 도구(`fileChangeToolNames`: `write_file`, `edit_file`, `delete_file`)와 그 인자의 TaggedUnion. `fileChangeOf`(dual `(name, argumentsJson)`)가 만든다
 - `changedPath` — dual `(change, root)`. 바뀌는 파일의 절대 경로. 대화의 폴더 밖 파일이면 없다
