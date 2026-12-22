@@ -459,7 +459,6 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
           Effect.catchTags({
             ProjectNotFound: kanbanRefusal.ProjectNotFound,
             KanbanStorageFailed: kanbanRefusal.KanbanStorageFailed,
-            WorkflowStorageError: kanbanRefusal.WorkflowStorageError,
             SqlError: kanbanRefusal.SqlError,
             SchemaError: kanbanRefusal.SchemaError,
           }),

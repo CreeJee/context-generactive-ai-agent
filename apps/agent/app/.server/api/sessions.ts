@@ -9,7 +9,7 @@ import {
   BoardEdit,
   type BoardIntent,
   Boards,
-  DecisionCloseScope,
+  DecisionScope,
   ExternalAgents,
   HumanDecisions,
   ImageMediaWorkflow,
@@ -92,7 +92,7 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
         // A stopped card's decision is closed, not answered: nobody refused it.
         if (BoardEdit.guards.CancelCard(edit))
           yield* decisions.close(
-            DecisionCloseScope.Card({ sessionId: session, goalInstanceId, cardId: edit.cardId }),
+            DecisionScope.Card({ sessionId: session, goalInstanceId, cardId: edit.cardId }),
             "card_stopped",
           );
         // A closed Plan's board loop stops its cards and itself on its next look; wake it now.
@@ -181,7 +181,6 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
           Effect.catchTags({
             SessionNotFound: kanbanRefusal.SessionNotFound,
             KanbanStorageFailed: kanbanRefusal.KanbanStorageFailed,
-            WorkflowStorageError: kanbanRefusal.WorkflowStorageError,
             SqlError: kanbanRefusal.SqlError,
             SchemaError: kanbanRefusal.SchemaError,
           }),

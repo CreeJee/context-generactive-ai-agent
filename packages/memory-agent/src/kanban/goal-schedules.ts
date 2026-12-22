@@ -3,17 +3,14 @@ import {
   Clock,
   Context,
   Effect,
-  HashMap,
   HashSet,
-  Iterable,
   Layer,
-  MutableHashSet,
   Option,
   Record,
   Schema,
 } from "effect";
 import { SqlClient, type SqlError } from "effect/sql";
-import { GoalMergeState, ProtectedBranches } from "./contracts.ts";
+import { GoalMergeState, KanbanGoalOption, ProtectedBranches } from "./contracts.ts";
 
 export { GoalMergeState, ProtectedBranches };
 
@@ -27,44 +24,51 @@ export { GoalMergeState, ProtectedBranches };
 /** Branches a project protects when the user has not chosen any. */
 export const defaultProtectedBranches = ["main", "staging"] as const;
 
-const settledMerge = GoalMergeState.match({
-  Merged: () => true,
-  ManualMerge: () => true,
-  PullRequestPending: () => true,
-  PullRequestCreated: () => true,
-  PullRequestUncertain: () => true,
-  PullRequestFailed: () => true,
-  Stopped: () => true,
-  ResolvingConflict: () => false,
-  Verifying: () => false,
-  VerifyFailed: () => false,
-  WaitingWorktree: () => false,
-  TargetMoving: () => false,
-  AwaitingDecision: () => false,
-});
+/** Each merge state, and whether it is true of that state. */
+type MergeStates = Record<GoalMergeState["_tag"], boolean>;
+/** The merge states a table holds true of, for SQL to match `merge_json` against. */
+const statesOf = (table: MergeStates) =>
+  EffectArray.filter(Record.keys(table), (state) => table[state]);
+
+const settledMerge: MergeStates = {
+  Merged: true,
+  ManualMerge: true,
+  PullRequestPending: true,
+  PullRequestCreated: true,
+  PullRequestUncertain: true,
+  PullRequestFailed: true,
+  Stopped: true,
+  ResolvingConflict: false,
+  Verifying: false,
+  VerifyFailed: false,
+  WaitingWorktree: false,
+  TargetMoving: false,
+  AwaitingDecision: false,
+};
 
 /** A merge that is over: nothing more happens to it without a person. */
-export const mergeSettled = (state: GoalMergeState | null) => state !== null && settledMerge(state);
+export const mergeSettled = (state: GoalMergeState | null) =>
+  state !== null && settledMerge[state._tag];
 
-const releasingMerge = GoalMergeState.match({
-  Merged: () => true,
-  ManualMerge: () => true,
-  PullRequestPending: () => false,
-  PullRequestCreated: () => false,
-  PullRequestUncertain: () => false,
-  PullRequestFailed: () => false,
-  Stopped: () => false,
-  ResolvingConflict: () => false,
-  Verifying: () => false,
-  VerifyFailed: () => false,
-  WaitingWorktree: () => false,
-  TargetMoving: () => false,
-  AwaitingDecision: () => false,
-});
+const releasingMerge: MergeStates = {
+  Merged: true,
+  ManualMerge: true,
+  PullRequestPending: false,
+  PullRequestCreated: false,
+  PullRequestUncertain: false,
+  PullRequestFailed: false,
+  Stopped: false,
+  ResolvingConflict: false,
+  Verifying: false,
+  VerifyFailed: false,
+  WaitingWorktree: false,
+  TargetMoving: false,
+  AwaitingDecision: false,
+};
 
 /** A Goal that waits for this one may go on: its work is in the target, or a person took it. */
 export const mergeReleases = (state: GoalMergeState | null) =>
-  state !== null && releasingMerge(state);
+  state !== null && releasingMerge[state._tag];
 
 const deliveringMerge = GoalMergeState.match({
   Merged: () => true,
@@ -136,7 +140,17 @@ const ScheduleRow = Schema.Struct({
   verified_head: Schema.NullOr(Schema.String),
 });
 const SpecRejectionsRow = Schema.Struct({ spec_rejections: Schema.Int });
-const DependencyRow = Schema.Struct({ goal_instance_id: Schema.String, depends_on: Schema.String });
+/** The one row an aggregate query returns: Goal instance ids as a JSON array. */
+const GoalIdsRow = Schema.Tuple([
+  Schema.Struct({ value: Schema.fromJsonString(Schema.Array(Schema.String)) }),
+]);
+const DependencyCheckRow = Schema.Tuple([
+  Schema.Struct({ found: Schema.Int, sameProject: Schema.Int, cycle: Schema.BooleanFromBit }),
+]);
+const GoalOptionsRow = Schema.Tuple([
+  Schema.Struct({ value: Schema.fromJsonString(Schema.Array(KanbanGoalOption)) }),
+]);
+const encodeGoalIds = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
 const SettingsRow = Schema.Struct({
   protected_branches_json: Schema.fromJsonString(ProtectedBranches),
 });
@@ -151,21 +165,6 @@ const toSchedule = (row: typeof ScheduleRow.Type): GoalSchedule => ({
   merge: row.merge_json,
   verifiedHead: row.verified_head,
 });
-
-/** Whether `from` reaches `to` along the dependency edges. */
-const reaches = (edges: HashMap.HashMap<string, readonly string[]>, from: string, to: string) => {
-  const seen = MutableHashSet.empty<string>();
-  const visit = (next: string): boolean => {
-    MutableHashSet.add(seen, next);
-    return (
-      next === to ||
-      Option.getOrElse(HashMap.get(edges, next), () => []).some(
-        (other) => !MutableHashSet.has(seen, other) && visit(other),
-      )
-    );
-  };
-  return visit(from);
-};
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -211,25 +210,19 @@ const make = Effect.gen(function* () {
       sql`SELECT ${columns} FROM ${scheduled} WHERE ss.project_id = ${projectId}
           ORDER BY s.created_at`,
     );
-  /** Dependency edges among the project's Goals. */
-  const edges = (projectId: string) =>
-    sql`SELECT d.goal_instance_id, d.depends_on FROM ${scheduled}
-        JOIN kanban_goal_dependencies d ON d.goal_instance_id = s.goal_instance_id
-        WHERE ss.project_id = ${projectId} ORDER BY d.created_at, d.depends_on`.pipe(
-      rows(DependencyRow),
-      Effect.mapBoth({
-        onSuccess: (found): HashMap.HashMap<string, readonly string[]> =>
-          HashMap.fromIterable(
-            Record.toEntries(
-              Record.map(
-                EffectArray.groupBy(found, (row) => row.goal_instance_id),
-                (group) => group.map((row) => row.depends_on),
-              ),
-            ),
-          ),
-        onFailure: failed,
-      }),
+  const goalIds = <A>(query: Effect.Effect<ReadonlyArray<A>, SqlError.SqlError>) =>
+    query.pipe(
+      Effect.flatMap(Schema.decodeUnknownEffect(GoalIdsRow)),
+      Effect.mapBoth({ onSuccess: ([row]) => row.value, onFailure: failed }),
     );
+  /** A dependency `d` on a scheduled Goal `s` whose merge does not release its waiters yet. */
+  const unreleased = sql`${scheduled}
+    JOIN kanban_goal_dependencies d ON d.depends_on = s.goal_instance_id
+    WHERE EXISTS (SELECT 1 FROM kanban_goal_schedules waiting
+        WHERE waiting.goal_instance_id = d.goal_instance_id)
+      AND NOT coalesce(s.merge_json ->> '$.type' IN ${sql.in(statesOf(releasingMerge))}, 0)`;
+  /** Goals `d.goal_instance_id` waits for, in the order they were set. */
+  const dependencyOrder = sql.literal(`d.created_at, d.depends_on`);
   /** One update stamped with the current time. */
   const touch = (update: (at: number) => Effect.Effect<unknown, SqlError.SqlError>) =>
     Effect.flatMap(now, (at) => update(at).pipe(Effect.mapError(failed), Effect.asVoid));
@@ -251,7 +244,51 @@ const make = Effect.gen(function* () {
 
     get,
     forProject,
-    edges,
+
+    /**
+     * The project's other kanban Goals this Goal may wait for, oldest first: each still its
+     * conversation's current Goal, with the conversation's title and the Goal's statement.
+     */
+    otherGoalsOf: (goalInstanceId: string, projectId: string) =>
+      sql`SELECT json_group_array(json_object(
+          'goalInstanceId', s.goal_instance_id,
+          'sessionId', g.session_id,
+          'sessionTitle', ss.title,
+          'statement', r.goal_json ->> '$.statement',
+          'merge', json(s.merge_json)
+        ) ORDER BY s.created_at) AS value
+        FROM ${scheduled}
+        JOIN kanban_goals k ON k.goal_instance_id = s.goal_instance_id
+        JOIN workflow_goal_identities identity ON identity.session_id = g.session_id
+          AND identity.goal_instance_id = s.goal_instance_id
+        LEFT JOIN session_workflows w ON w.session_id = g.session_id
+        LEFT JOIN workflow_state_revisions r ON r.id = w.revision_id
+        WHERE ss.project_id = ${projectId} AND s.goal_instance_id <> ${goalInstanceId}`.pipe(
+        Effect.flatMap(Schema.decodeUnknownEffect(GoalOptionsRow)),
+        Effect.mapBoth({ onSuccess: ([row]) => row.value, onFailure: failed }),
+      ),
+
+    /** The Goals this Goal waits for, in the order they were set. */
+    dependenciesOf: (goalInstanceId: string) =>
+      goalIds(
+        sql`SELECT json_group_array(d.depends_on ORDER BY ${dependencyOrder}) AS value
+          FROM kanban_goal_dependencies d WHERE d.goal_instance_id = ${goalInstanceId}`,
+      ),
+
+    /** The Goals this Goal waits for that have not merged yet. */
+    unreleasedDependencies: (goalInstanceId: string) =>
+      goalIds(
+        sql`SELECT json_group_array(d.depends_on ORDER BY ${dependencyOrder}) AS value
+          FROM ${unreleased} AND d.goal_instance_id = ${goalInstanceId}`,
+      ),
+
+    /** Every Goal that waits for another Goal that has not merged yet. */
+    waitingGoals: Effect.map(
+      goalIds(
+        sql`SELECT json_group_array(DISTINCT d.goal_instance_id) AS value FROM ${unreleased}`,
+      ),
+      HashSet.fromIterable,
+    ),
 
     /** Every scheduled Goal, oldest first. */
     all: schedules(sql`SELECT ${columns} FROM ${scheduled} ORDER BY s.created_at`),
@@ -277,34 +314,33 @@ const make = Effect.gen(function* () {
         refused("self_dependency"),
         Effect.succeed(wanted.includes(goalInstanceId)),
       );
-      const project = HashSet.fromIterable(
-        Iterable.map(yield* forProject(goal.projectId), (s) => s.goalInstanceId),
+      const json = yield* encodeGoalIds(wanted).pipe(Effect.mapError(unencoded));
+      const wantedIds = sql`SELECT value FROM json_each(${json})`;
+      // Every wanted Goal is scheduled in this Goal's project, and none of them reaches this Goal
+      // along the dependencies already set.
+      const [check] = yield* sql`
+        WITH RECURSIVE reach(goal_instance_id) AS (
+          ${wantedIds}
+          UNION
+          SELECT d.depends_on FROM kanban_goal_dependencies d
+          JOIN reach ON d.goal_instance_id = reach.goal_instance_id
+        )
+        SELECT count(*) AS found, coalesce(sum(ss.project_id = ${goal.projectId}), 0) AS "sameProject",
+          EXISTS (SELECT 1 FROM reach WHERE goal_instance_id = ${goalInstanceId}) AS cycle
+        FROM ${scheduled} WHERE s.goal_instance_id IN (${wantedIds})`.pipe(
+        Effect.flatMap(Schema.decodeUnknownEffect(DependencyCheckRow)),
+        Effect.mapError(failed),
       );
-      yield* Effect.forEach(
-        wanted,
-        (other) =>
-          Effect.andThen(
-            existing(other),
-            Effect.when(refused("other_project"), Effect.succeed(!HashSet.has(project, other))),
-          ),
-        { discard: true, concurrency: 1 },
-      );
-      const current = HashMap.set(yield* edges(goal.projectId), goalInstanceId, wanted);
-      yield* Effect.when(
-        refused("dependency_cycle"),
-        Effect.succeed(wanted.some((other) => reaches(current, other, goalInstanceId))),
-      );
+      yield* Effect.when(refused("goal_missing"), Effect.succeed(check.found < wanted.length));
+      yield* Effect.when(refused("other_project"), Effect.succeed(check.sameProject < check.found));
+      yield* Effect.when(refused("dependency_cycle"), Effect.succeed(check.cycle));
       const at = yield* now;
       yield* sql
         .withTransaction(
           Effect.andThen(
             sql`DELETE FROM kanban_goal_dependencies WHERE goal_instance_id = ${goalInstanceId}`,
-            Effect.forEach(
-              wanted,
-              (other) => sql`INSERT INTO kanban_goal_dependencies
-                (goal_instance_id, depends_on, created_at) VALUES (${goalInstanceId}, ${other}, ${at})`,
-              { discard: true, concurrency: 1 },
-            ),
+            sql`INSERT INTO kanban_goal_dependencies (goal_instance_id, depends_on, created_at)
+              SELECT ${goalInstanceId}, value, ${at} FROM json_each(${json})`,
           ),
         )
         .pipe(Effect.mapError(failed));
@@ -320,6 +356,39 @@ const make = Effect.gen(function* () {
       yield* touch(
         (at) => sql`UPDATE kanban_goal_schedules SET merge_json = ${json}, updated_at = ${at}
             WHERE goal_instance_id = ${goalInstanceId}`,
+      );
+    }),
+
+    /**
+     * Marks every pull request whose result was never recorded as one a person checks; none is
+     * ever run again.
+     */
+    markPendingPullRequestsUncertain: Effect.fn("GoalSchedules.markPendingPullRequestsUncertain")(
+      function* () {
+        const json = yield* encodeMerge(GoalMergeState.cases.PullRequestUncertain.make({})).pipe(
+          Effect.mapError(unencoded),
+        );
+        yield* touch(
+          (at) => sql`UPDATE kanban_goal_schedules SET merge_json = ${json}, updated_at = ${at}
+              WHERE merge_json ->> '$.type' = 'PullRequestPending'`,
+        );
+      },
+    ),
+
+    /**
+     * Tells these Goals that `target` moved, so they take it in: those that merge into it and
+     * whose own merge is not over yet.
+     */
+    markUpstreamPending: Effect.fn("GoalSchedules.markUpstreamPending")(function* (
+      goalInstanceIds: ReadonlyArray<string>,
+      target: string,
+    ) {
+      const json = yield* encodeGoalIds(goalInstanceIds).pipe(Effect.mapError(unencoded));
+      yield* touch(
+        (at) => sql`UPDATE kanban_goal_schedules SET upstream_pending = 1, updated_at = ${at}
+            WHERE goal_instance_id IN (SELECT value FROM json_each(${json}))
+              AND target_branch = ${target}
+              AND NOT coalesce(merge_json ->> '$.type' IN ${sql.in(statesOf(settledMerge))}, 0)`,
       );
     }),
 

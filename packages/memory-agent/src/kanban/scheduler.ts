@@ -10,7 +10,6 @@ import {
   Layer,
   Match,
   Option,
-  Predicate,
   PubSub,
   Record,
   Ref,
@@ -23,7 +22,7 @@ import { cardWaitsForNobody } from "../workflow/card.ts";
 import { CardAttempts, type KanbanGoal, type KanbanStorageFailed } from "./card-attempts.ts";
 import { GoalOrder } from "./goal-order.ts";
 import { GoalSchedules, type GoalScheduleStorageFailed, mergeReleases } from "./goal-schedules.ts";
-import { HumanDecisions } from "./human-decision.ts";
+import { DecisionScope, HumanDecisions } from "./human-decision.ts";
 import { CardWorktrees, goalsInRepositoryOf } from "./worktree.ts";
 
 /**
@@ -151,23 +150,11 @@ const make = Effect.gen(function* () {
   const poke = (goalInstanceId: string) => PubSub.publish(wakeups, goalInstanceId);
 
   /** Goals this one waits for that have not merged yet. */
-  const waitingOn = Effect.fnUntraced(function* (goalInstanceId: string) {
-    const schedule = yield* schedules.get(goalInstanceId);
-    if (Option.isNone(schedule)) return [];
-    const edges = yield* schedules.edges(schedule.value.projectId);
-    return yield* Effect.filter(
-      Option.getOrElse(HashMap.get(edges, goalInstanceId), () => []),
-      (other) =>
-        Effect.map(
-          schedules.get(other),
-          Option.exists((found) => !mergeReleases(found.merge)),
-        ),
-    );
-  });
+  const waitingOn = schedules.unreleasedDependencies;
 
   /** Wakes every board of the project, after something they wait on may have changed. */
   const pokeProject = Effect.fnUntraced(function* (projectId: string) {
-    const goals = (yield* attempts.activeGoals).filter((goal) => goal.projectId === projectId);
+    const goals = yield* attempts.activeGoalsOfProject(projectId);
     yield* Effect.forEach(goals, (goal) => poke(goal.goalInstanceId), {
       discard: true,
       concurrency: 1,
@@ -226,19 +213,10 @@ const make = Effect.gen(function* () {
       const projectPlace = HashMap.fromIterable(
         Iterable.map(yield* goalOrder.projects, (projectId, index) => [projectId, index] as const),
       );
-      const goalOrders = yield* Effect.forEach(
-        HashSet.fromIterable(Iterable.map(active, (other) => other.projectId)),
-        (projectId) =>
-          Effect.map(goalOrder.goals(projectId), (order) =>
-            order.map((sessionId, index) => [`${projectId}:${sessionId}`, index] as const),
-          ),
-        { concurrency: 1 },
-      );
-      const goalPlace = HashMap.fromIterable<string, number>(Iterable.flatten(goalOrders));
+      const goalPlace = yield* goalOrder.goalPlaces;
       // A Goal waiting for another Goal's merge takes no slots.
-      const ready = yield* Effect.filter(active, (other) =>
-        Effect.map(waitingOn(other.goalInstanceId), (waiting) => waiting.length === 0),
-      );
+      const waiting = yield* schedules.waitingGoals;
+      const ready = active.filter((other) => !HashSet.has(waiting, other.goalInstanceId));
       const candidates = (yield* Effect.forEach(
         ready,
         (other) =>
@@ -256,7 +234,7 @@ const make = Effect.gen(function* () {
                     () => Number.POSITIVE_INFINITY,
                   ),
                   Option.getOrElse(
-                    HashMap.get(goalPlace, `${other.projectId}:${other.sessionId}`),
+                    HashMap.get(goalPlace, other.sessionId),
                     () => Number.POSITIVE_INFINITY,
                   ),
                   step.status === "in_progress" ? -1 : index,
@@ -299,9 +277,7 @@ const make = Effect.gen(function* () {
       const others = yield* goalsInRepositoryOf(
         worktrees,
         goal,
-        (yield* attempts.activeGoals).filter(
-          (other) => other.goalInstanceId !== goal.goalInstanceId,
-        ),
+        yield* attempts.otherActiveGoals(goal.goalInstanceId),
       );
       /** How the card meets one card of another Goal, when it does. */
       const overlapWith = (
@@ -321,27 +297,23 @@ const make = Effect.gen(function* () {
               ),
               Match.when("done", () =>
                 Effect.map(
-                  decisions.forCard(goal.sessionId, goal.goalInstanceId, card.id),
-                  (requests) =>
-                    Option.match(
-                      EffectArray.findFirst(requests, (request) =>
-                        Predicate.isTagged(request.kind, "FileOverlap") &&
-                        request.kind.otherGoalInstanceId === other.goalInstanceId &&
-                        Predicate.isTagged(request.state, "Answered") &&
-                        Predicate.isTagged(request.state.answer, "FileOverlap")
-                          ? Option.some(request.state.answer.choice)
-                          : Option.none(),
-                      ),
-                      {
-                        onNone: () =>
-                          Option.some(CrossGoalOverlap.Unmerged({ ...otherCard, files })),
-                        // A person who chose to go ahead is not asked again.
-                        onSome: (choice) =>
-                          choice === "proceed"
-                            ? Option.none()
-                            : Option.some(CrossGoalOverlap.Waiting(otherCard)),
-                      },
-                    ),
+                  decisions.overlapChoice(
+                    DecisionScope.Card({
+                      sessionId: goal.sessionId,
+                      goalInstanceId: goal.goalInstanceId,
+                      cardId: card.id,
+                    }),
+                    other.goalInstanceId,
+                  ),
+                  (choice) =>
+                    Option.match(choice, {
+                      onNone: () => Option.some(CrossGoalOverlap.Unmerged({ ...otherCard, files })),
+                      // A person who chose to go ahead is not asked again.
+                      onSome: (choice) =>
+                        choice === "proceed"
+                          ? Option.none()
+                          : Option.some(CrossGoalOverlap.Waiting(otherCard)),
+                    }),
                 ),
               ),
               Match.orElse(() => Effect.succeedNone),

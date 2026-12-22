@@ -177,6 +177,29 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             .pipe(Effect.flip);
           expect(cycle).toBeInstanceOf(GoalScheduleRefused);
           expect(cycle).toMatchObject({ reason: "dependency_cycle" });
+          const refusal = (dependsOn: ReadonlyArray<string>) =>
+            scheduler.setDependencies(goalB.goalInstanceId, dependsOn).pipe(Effect.flip);
+          expect(yield* refusal(["goal-nobody-scheduled"])).toMatchObject({
+            reason: "goal_missing",
+          });
+          expect(yield* refusal([goalB.goalInstanceId])).toMatchObject({
+            reason: "self_dependency",
+          });
+          expect(yield* schedules.dependenciesOf(goalB.goalInstanceId)).toEqual([
+            goalA.goalInstanceId,
+          ]);
+          expect(yield* schedules.unreleasedDependencies(goalC.goalInstanceId)).toEqual([
+            goalA.goalInstanceId,
+          ]);
+          expect(
+            (yield* schedules.otherGoalsOf(goalB.goalInstanceId, goalA.projectId)).map((other) => [
+              other.goalInstanceId,
+              other.sessionId,
+            ]),
+          ).toEqual([
+            [goalA.goalInstanceId, goalA.sessionId],
+            [goalC.goalInstanceId, goalC.sessionId],
+          ]);
 
           // A person lifts B's wait: B runs while A has not merged.
           yield* scheduler.setDependencies(goalB.goalInstanceId, []);
