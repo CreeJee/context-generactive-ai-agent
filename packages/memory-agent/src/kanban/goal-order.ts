@@ -36,6 +36,13 @@ function movedBody(
   return at < 0 ? order : [...rest.slice(0, at), item, ...rest.slice(at)];
 }
 
+/**
+ * The order of a project's Goals, for a query joining the session as `session` and its
+ * `kanban_goal_ranks` row as `goal_rank`: placed ones first, then the oldest.
+ */
+export const goalOrderSql =
+  "goal_rank.rank IS NULL, goal_rank.rank, session.created_at, session.id";
+
 const SessionRow = Schema.Struct({ session_id: Schema.String });
 const ProjectRow = Schema.Struct({ id: Schema.String });
 const GoalPlaceRow = Schema.Struct({ sessionId: Schema.String, place: Schema.Int });
@@ -55,11 +62,12 @@ const make = Effect.gen(function* () {
 
   /** The project's conversations that have workflow state, placed ones first. */
   const goals = (projectId: string) =>
-    sql`SELECT s.id AS session_id FROM sessions s
-        JOIN session_workflows w ON w.session_id = s.id
-        LEFT JOIN kanban_goal_ranks r ON r.project_id = s.project_id AND r.session_id = s.id
-        WHERE s.project_id = ${projectId} AND s.archived_at IS NULL
-        ORDER BY r.rank IS NULL, r.rank, s.created_at, s.id`.pipe(
+    sql`SELECT session.id AS session_id FROM sessions session
+        JOIN session_workflows workflow ON workflow.session_id = session.id
+        LEFT JOIN kanban_goal_ranks goal_rank
+          ON goal_rank.project_id = session.project_id AND goal_rank.session_id = session.id
+        WHERE session.project_id = ${projectId} AND session.archived_at IS NULL
+        ORDER BY ${sql.literal(goalOrderSql)}`.pipe(
       rows(SessionRow),
       Effect.mapBoth({
         onSuccess: (found): readonly string[] => found.map((row) => row.session_id),

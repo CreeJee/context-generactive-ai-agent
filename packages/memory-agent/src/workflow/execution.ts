@@ -116,6 +116,12 @@ const make = Effect.gen(function* () {
     Result: Schema.Struct({ session_id: Schema.String }),
     execute: (kind) => sql`SELECT session_id FROM workflow_executions WHERE state = ${kind}`,
   });
+  const retryingRuns = SqlSchema.findAll({
+    Request: Schema.Void,
+    Result: Schema.Struct({ sessionId: Schema.String, runId: Schema.String }),
+    execute: () => sql`SELECT session_id AS "sessionId", run_id AS "runId"
+      FROM workflow_executions WHERE state = 'retrying' AND run_id IS NOT NULL`,
+  });
   const progressed = SqlSchema.findOne({
     Request: Schema.Struct({
       sessionId: Schema.String,
@@ -164,23 +170,7 @@ const make = Effect.gen(function* () {
 
     /** Sessions whose restarted run continues, with that run. */
     retryingSessions: Effect.fn("WorkflowExecution.retryingSessions")(() =>
-      reading(
-        sessionsIn("retrying").pipe(
-          Effect.flatMap((sessions) =>
-            Effect.forEach(
-              sessions,
-              (sessionId) =>
-                read(sessionId).pipe(
-                  Effect.map((execution) =>
-                    isRetrying(execution) ? [{ sessionId, runId: execution.runId }] : [],
-                  ),
-                ),
-              { concurrency: 1 },
-            ),
-          ),
-          Effect.map((found) => found.flat()),
-        ),
-      ),
+      reading(retryingRuns()),
     ),
 
     /**

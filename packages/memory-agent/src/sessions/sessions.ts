@@ -38,6 +38,11 @@ const SessionRow = Schema.Struct({
   model_selection: Schema.NullOr(Schema.String),
   permission_mode: Schema.NullOr(PermissionMode),
 });
+/** A listed session row with the text of its first message, when that names it. */
+const ListedSessionRow = Schema.Struct({
+  ...SessionRow.fields,
+  first_message: Schema.OptionFromNullOr(Schema.String),
+});
 const decodeModel = Schema.decodeUnknownOption(Schema.fromJsonString(ModelSelection));
 /** The stored model; text that no longer reads as one counts as none. */
 const storedModel = (text: string | null): ModelSelection | null =>
@@ -154,9 +159,16 @@ const make = Effect.gen(function* () {
   });
   const list = SqlSchema.findAll({
     Request: Schema.Struct({ projectId: Schema.String, archived: Schema.Boolean }),
-    Result: SessionRow,
+    Result: ListedSessionRow,
     execute: ({ projectId, archived }) => sql`
-      SELECT ${columns} FROM sessions
+      SELECT ${columns},
+        CASE WHEN sessions.title IS NULL AND NOT EXISTS
+            (SELECT 1 FROM imported_sessions imported WHERE imported.session_id = sessions.id)
+          THEN (SELECT message.text FROM nodes message
+            WHERE message.session_id = sessions.id AND message.kind = 'user'
+            ORDER BY message.seq LIMIT 1)
+        END AS first_message
+      FROM sessions
       WHERE project_id = ${projectId} AND parent_session_id IS NULL
         AND archived_at IS ${sql.literal(archived ? "NOT NULL" : "NULL")}
       ORDER BY created_at DESC, id`,
@@ -282,8 +294,13 @@ const make = Effect.gen(function* () {
      * A subagent's session is shown with the session that started it, not here.
      */
     list: (projectId: string, archived = false) =>
-      Effect.flatMap(list({ projectId, archived }), (rows) =>
-        Effect.forEach(rows, withTitle, { concurrency: 1 }),
+      Effect.map(list({ projectId, archived }), (rows) =>
+        rows.map((row): Session =>
+          Option.match(row.first_message, {
+            onNone: () => toSession(row),
+            onSome: (text) => ({ ...toSession(row), title: firstMessageTitle(text) }),
+          }),
+        ),
       ),
 
     /** Moves a conversation out of the list or back. Messages, memory and search are untouched. */
