@@ -397,13 +397,15 @@ const ListProjectsInput = Schema.Struct({
     Schema.Boolean.annotate({ description: "True also includes archived (hidden) projects." }),
   ),
 });
+const ProjectFolder = Schema.Struct({ folder: Folder });
+const isProjectFolder = Schema.is(ProjectFolder);
 const ReadProjectInput = Schema.Union([
   Schema.Struct({
     project: Schema.NonEmptyString.annotate({
       description: "The project's id, or its name when no other project shares it.",
     }),
   }),
-  Schema.Struct({ folder: Folder }),
+  ProjectFolder,
 ]);
 const ConfigureProjectInput = Schema.Union([
   Schema.Struct({
@@ -2334,7 +2336,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     projects: ReadonlyArray<ListedProject>,
     target: { readonly project: string } | { readonly folder: string },
   ) {
-    if ("folder" in target) {
+    if (isProjectFolder(target)) {
       return Option.match(yield* projectAt(projects, target.folder), {
         onNone: () =>
           Result.fail<ProjectResolutionFailure>({
