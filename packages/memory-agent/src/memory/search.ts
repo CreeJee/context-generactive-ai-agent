@@ -323,6 +323,26 @@ const Challenge = Schema.Struct({
   from_id: Schema.String,
   kind: Schema.Literals(["corrects", "retracts"]),
 });
+const MatchFacts = Schema.Struct({
+  id: Schema.String,
+  projectName: Schema.String,
+  parentSessionId: Schema.NullOr(Schema.String),
+  agent: Schema.NullOr(Schema.String),
+  supersededBy: Schema.fromJsonString(
+    Schema.Array(
+      Schema.Struct({ id: Schema.String, relation: Schema.Literals(["corrects", "retracts"]) }),
+    ),
+  ),
+  unconfirmedChallenges: Schema.Finite,
+  memo: Schema.NullOr(
+    Schema.fromJsonString(
+      Schema.Struct({
+        evidence: Schema.Array(Schema.String),
+        replacedBy: Schema.NullOr(Schema.String),
+      }),
+    ),
+  ),
+});
 const ChainSource = Schema.Struct({
   id: Schema.String,
   seq: Schema.Finite,
@@ -507,32 +527,69 @@ const make = (tuning: SearchTuning) =>
         ),
     });
 
-    const nameOf = SqlSchema.findOneOption({
-      Request: Schema.String,
-      Result: Schema.Struct({ name: Schema.String }),
-      execute: (projectId) => sql`SELECT name FROM projects WHERE id = ${projectId}`,
+    const matchAuthority = sql.literal(changeAuthoritySql("source", "node"));
+    /**
+     * What a match shows besides its node, for every match in one read: its project's name, the
+     * conversation a subagent's session runs under, its applied and unconfirmed changes, and for a
+     * memo entry what it cites and the later entry that replaced it.
+     */
+    const matchFacts = SqlSchema.findAll({
+      Request: Schema.Array(Schema.String),
+      Result: MatchFacts,
+      execute: (ids) => sql`
+        SELECT node.id AS "id",
+          coalesce(project.name, node.project_id) AS "projectName",
+          session.parent_session_id AS "parentSessionId",
+          subagent.name AS "agent",
+          (SELECT json_group_array(
+              json_object('id', edge.from_id, 'relation', edge.kind) ORDER BY source.seq)
+            FROM edges edge JOIN nodes source ON source.id = edge.from_id
+            WHERE edge.to_id = node.id AND edge.kind IN ('corrects', 'retracts')
+              AND ${matchAuthority}) AS "supersededBy",
+          (SELECT count(*) FROM interpretations interpretation
+            JOIN nodes source ON source.id = interpretation.node_id
+            WHERE interpretation.target_id = node.id AND interpretation.status = 'unconfirmed'
+              AND interpretation.kind IN ('corrects', 'retracts') AND ${matchAuthority}
+              AND NOT EXISTS (SELECT 1 FROM edges applied
+                WHERE applied.from_id = interpretation.node_id
+                  AND applied.to_id = interpretation.target_id
+                  AND applied.kind = interpretation.kind)) AS "unconfirmedChallenges",
+          CASE WHEN node.kind = 'note' THEN json_object(
+            'evidence', json((SELECT json_group_array(cite.to_id ORDER BY cite.created_at, cite.rowid)
+              FROM edges cite WHERE cite.from_id = node.id AND cite.kind = 'cites')),
+            'replacedBy', (SELECT later.id FROM edges replacement
+              JOIN nodes later ON later.id = replacement.from_id
+              WHERE replacement.to_id = node.id AND replacement.kind = 'supersedes'
+                AND later.session_id = node.session_id AND later.seq > node.seq
+              ORDER BY later.seq DESC LIMIT 1)) END AS "memo"
+        FROM nodes node
+        LEFT JOIN projects project ON project.id = node.project_id
+        LEFT JOIN sessions session ON session.id = node.session_id
+        LEFT JOIN subagents subagent
+          ON session.parent_session_id IS NOT NULL AND session.id = 'subagent-' || subagent.id
+        WHERE node.id IN ${sql.in(ids)}`,
     });
-    const sessionOf = SqlSchema.findOneOption({
-      Request: Schema.String,
-      Result: Schema.Struct({
-        parent_session_id: Schema.NullOr(Schema.String),
-        agent: Schema.NullOr(Schema.String),
-      }),
-      execute: (sessionId) => sql`SELECT s.parent_session_id, a.name AS agent FROM sessions s
-        LEFT JOIN subagents a ON s.parent_session_id IS NOT NULL AND s.id = 'subagent-' || a.id
-        WHERE s.id = ${sessionId}`,
-    });
-    /** The projects cross recall reads besides `projectId`, the one with the newest conversation first. */
+    /**
+     * The projects cross recall reads besides `projectId`, the one with the newest conversation
+     * first, each under a label the model can name it by: its name, or its name and folder when
+     * another of them has the same name.
+     */
     const otherProjectRows = SqlSchema.findAll({
       Request: Schema.String,
-      Result: Schema.Struct({ id: Schema.String, name: Schema.String, root: Schema.String }),
+      Result: Schema.Struct({ id: Schema.String, label: Schema.String }),
       execute: (projectId) =>
-        sql`SELECT p.id, p.name, p.root FROM projects p
-          WHERE p.cross_recall_excluded = 0 AND p.id != ${projectId}
-          ORDER BY (SELECT max(s.created_at) FROM sessions s WHERE s.project_id = p.id) DESC NULLS LAST,
-            (SELECT max(s.rowid) FROM sessions s WHERE s.project_id = p.id) DESC NULLS LAST,
-            p.created_at DESC, p.rowid DESC`,
+        sql`SELECT project.id AS "id",
+            CASE WHEN count(*) OVER (PARTITION BY project.name) > 1
+              THEN project.name || ' (' || project.root || ')' ELSE project.name END AS "label"
+          FROM projects project
+          WHERE project.cross_recall_excluded = 0 AND project.id != ${projectId}
+          ORDER BY (SELECT max(session.created_at) FROM sessions session
+              WHERE session.project_id = project.id) DESC NULLS LAST,
+            (SELECT max(session.rowid) FROM sessions session
+              WHERE session.project_id = project.id) DESC NULLS LAST,
+            project.created_at DESC, project.rowid DESC`,
     });
+    const otherProjects = (projectId: string) => storageRead(otherProjectRows(projectId));
     const ChunkSpans = Schema.Array(
       Schema.Struct({ vector_id: Schema.Finite, ...ChunkSpan.fields }),
     );
@@ -623,80 +680,6 @@ const make = (tuning: SearchTuning) =>
           ),
       });
     });
-
-    const projectName = (projectId: string) =>
-      storageRead(
-        Effect.map(
-          nameOf(projectId),
-          Option.match({ onNone: () => projectId, onSome: (row) => row.name }),
-        ),
-      );
-
-    const memoEvidence = SqlSchema.findAll({
-      Request: Schema.String,
-      Result: Schema.Struct({ id: Schema.String }),
-      execute: (noteId) => sql`SELECT to_id AS id FROM edges
-        WHERE from_id = ${noteId} AND kind = 'cites' ORDER BY created_at, rowid`,
-    });
-    const memoReplacement = SqlSchema.findOneOption({
-      Request: Schema.String,
-      Result: Schema.Struct({ id: Schema.String }),
-      execute: (noteId) => sql`SELECT later.id FROM edges e
-        JOIN nodes later ON later.id = e.from_id JOIN nodes n ON n.id = e.to_id
-        WHERE e.to_id = ${noteId} AND e.kind = 'supersedes'
-          AND later.session_id = n.session_id AND later.seq > n.seq
-        ORDER BY later.seq DESC LIMIT 1`,
-    });
-    /** What a memo entry rests on and whether it still stands; nothing for any other node. */
-    const memoOf = (node: { readonly id: string; readonly kind: NodeKind }) =>
-      node.kind !== "note"
-        ? Effect.succeed({})
-        : storageRead(
-            Effect.all(
-              {
-                evidence: memoEvidence(node.id),
-                replacedBy: memoReplacement(node.id),
-              },
-              { concurrency: 1 },
-            ).pipe(
-              Effect.map(({ evidence, replacedBy }) => ({
-                memo: {
-                  label: "agent memo, not user-confirmed" as const,
-                  evidence: evidence.map((row) => row.id),
-                  replacedBy: Option.getOrNull(Option.map(replacedBy, (row) => row.id)),
-                },
-              })),
-            ),
-          );
-
-    /** Which session a match comes from: a conversation's own, or a subagent's under one. */
-    const sessionOrigin = (sessionId: string | null) =>
-      sessionId === null
-        ? Effect.succeed({ parentSessionId: null, agent: null })
-        : storageRead(
-            Effect.map(
-              sessionOf(sessionId),
-              Option.match({
-                onNone: () => ({ parentSessionId: null, agent: null }),
-                onSome: (row) => ({ parentSessionId: row.parent_session_id, agent: row.agent }),
-              }),
-            ),
-          );
-
-    /**
-     * The other projects a search may name, each under a label the model can name it by: its
-     * name, or its name and folder when another of them has the same name.
-     */
-    const otherProjects = (projectId: string) =>
-      storageRead(
-        Effect.map(otherProjectRows(projectId), (rows): readonly RecallProject[] => {
-          const named = EffectArray.groupBy(rows, (row) => row.name);
-          return rows.map((row) => ({
-            id: row.id,
-            label: named[row.name].length > 1 ? `${row.name} (${row.root})` : row.name,
-          }));
-        }),
-      );
 
     /**
      * The projects a search reads: `projectId` first, then, with `crossProject`, the others cross
@@ -997,69 +980,70 @@ const make = (tuning: SearchTuning) =>
               Number(left.overflow) - Number(right.overflow) || right.rankScore - left.rankScore,
           )
           .map(({ visit }) => visit);
-        const matches = yield* Effect.forEach(
-          orderedVisits.slice(0, limit),
-          (visit) =>
-            Effect.all(
-              {
-                latest: latest(visit.node.id),
-                projectName: projectName(visit.node.projectId),
-                supersededBy: appliedChanges(visit.node.id),
-                unconfirmedChallenges: unconfirmedCount(visit.node.id),
-                origin: sessionOrigin(visit.node.sessionId),
-                memo: memoOf(visit.node),
-              },
-              { concurrency: 1 },
-            ).pipe(
-              Effect.map(
-                ({
-                  latest,
-                  projectName,
-                  supersededBy,
-                  unconfirmedChallenges,
-                  origin,
-                  memo,
-                }): Match => {
-                  const matched = locateMatchWindow({
-                    text: visit.node.text,
-                    recordedSpan: Option.getOrUndefined(MutableHashMap.get(spans, visit.node.id)),
-                    terms,
-                  });
-                  const start = matched?.start ?? 0;
-                  return {
-                    id: visit.node.id,
-                    kind: visit.node.kind,
-                    projectId: visit.node.projectId,
-                    sessionId: visit.node.sessionId,
-                    parentSessionId: origin.parentSessionId,
-                    agent: origin.agent,
-                    ...memo,
-                    createdAt: visit.node.createdAt,
-                    snippet: textWindow(visit.node.text, start, snippetLength).text,
-                    ...optionalProperty(
-                      "matchedSpan",
-                      matched === undefined ? undefined : { ...matched, unit: "utf16" as const },
-                    ),
-                    utility: Num.round(visit.utility, 3),
-                    foundBy:
-                      visit.path.length > 0
-                        ? "graph"
-                        : HashSet.has(vectorIds, visit.node.id)
-                          ? "vector"
-                          : "text",
-                    path: visit.path,
-                    projectName,
-                    fromOtherProject: visit.node.projectId !== input.projectId,
-                    supersededBy: supersededBy.map((change) => ({
-                      id: change.from_id,
-                      relation: change.kind,
-                    })),
-                    unconfirmedChallenges,
-                    latest,
-                  };
-                },
-              ),
+        const shownVisits = orderedVisits.slice(0, limit);
+        const factsById = HashMap.fromIterable(
+          Iterable.map(
+            yield* storageRead(
+              EffectArray.isReadonlyArrayNonEmpty(shownVisits)
+                ? matchFacts(shownVisits.map((visit) => visit.node.id))
+                : Effect.succeed([]),
             ),
+            (facts) => [facts.id, facts] as const,
+          ),
+        );
+        const matches = yield* Effect.forEach(
+          shownVisits,
+          (visit) =>
+            Effect.gen(function* () {
+              const facts = yield* Effect.fromOption(HashMap.get(factsById, visit.node.id), () =>
+                NativeMemorySearchFailed.make({ reason: "read-failed" }),
+              );
+              const latestEvidence: LatestEvidence = EffectArray.isReadonlyArrayNonEmpty(
+                facts.supersededBy,
+              )
+                ? yield* latest(visit.node.id)
+                : { kind: "unchanged" };
+              const matched = locateMatchWindow({
+                text: visit.node.text,
+                recordedSpan: Option.getOrUndefined(MutableHashMap.get(spans, visit.node.id)),
+                terms,
+              });
+              const start = matched?.start ?? 0;
+              const match: Match = {
+                id: visit.node.id,
+                kind: visit.node.kind,
+                projectId: visit.node.projectId,
+                sessionId: visit.node.sessionId,
+                parentSessionId: facts.parentSessionId,
+                agent: facts.agent,
+                ...optionalProperty(
+                  "memo",
+                  facts.memo === null
+                    ? undefined
+                    : { label: "agent memo, not user-confirmed" as const, ...facts.memo },
+                ),
+                createdAt: visit.node.createdAt,
+                snippet: textWindow(visit.node.text, start, snippetLength).text,
+                ...optionalProperty(
+                  "matchedSpan",
+                  matched === undefined ? undefined : { ...matched, unit: "utf16" as const },
+                ),
+                utility: Num.round(visit.utility, 3),
+                foundBy:
+                  visit.path.length > 0
+                    ? "graph"
+                    : HashSet.has(vectorIds, visit.node.id)
+                      ? "vector"
+                      : "text",
+                path: visit.path,
+                projectName: facts.projectName,
+                fromOtherProject: visit.node.projectId !== input.projectId,
+                supersededBy: facts.supersededBy,
+                unconfirmedChallenges: facts.unconfirmedChallenges,
+                latest: latestEvidence,
+              };
+              return match;
+            }),
           { concurrency: 1 },
         );
         return {

@@ -1,8 +1,8 @@
-import { Array as EffectArray, Effect, HashSet, Match, Schema } from "effect";
+import { Array as EffectArray, Effect, HashSet, Schema } from "effect";
 import { inScope, isChangeAuthority, type MemoryScope, scopedChain } from "./changes.ts";
 import { Graph, type Provenance } from "./graph.ts";
-import { Interpretations, type Interpretation } from "./interpretations.ts";
-import { Nodes, textWindow, type EvidencePage, type Node, type NodeStoreFailed } from "./nodes.ts";
+import { Interpretations, type Interpretation, type PendingChange } from "./interpretations.ts";
+import { Nodes, textWindow, type EvidencePage, type Node } from "./nodes.ts";
 import { MemorySearch } from "./search.ts";
 
 const ReadStage = Schema.Literals([
@@ -34,13 +34,6 @@ interface Change {
   readonly targetId: string;
   readonly relation: "corrects" | "retracts";
   readonly status: "applied" | "unconfirmed";
-}
-
-interface PendingChange {
-  readonly source: Node | null;
-  readonly targetId: string;
-  readonly relation: "corrects" | "retracts";
-  readonly reason: string;
 }
 
 interface UnconfirmedChange extends Change {
@@ -86,34 +79,13 @@ const visibleTrace = Effect.fnUntraced(function* (id: string, allowed: MemorySco
   return { trace, chain };
 });
 
-/** Pending corrections/retractions of the chain, with their sources loaded. */
+/** Pending corrections/retractions of the chain by authorized sources, with those sources. */
 const pendingChanges = Effect.fnUntraced(function* (chain: readonly Node[]) {
-  const [nodes, interpretations] = yield* Effect.all([Nodes, Interpretations], { concurrency: 1 });
-  const targeting = yield* storageRead(
+  const interpretations = yield* Interpretations;
+  return yield* storageRead(
     "pending_changes",
-    interpretations.targeting(
-      chain.map((entry) => entry.id),
-      "unconfirmed",
-    ),
+    interpretations.pendingChanges(chain.map((entry) => entry.id)),
   );
-  const changes = yield* storageRead(
-    "pending_changes",
-    Effect.forEach(
-      targeting,
-      (entry): Effect.Effect<PendingChange[], NodeStoreFailed> =>
-        Match.value(entry.kind).pipe(
-          Match.whenOr("about", "related", () => Effect.succeed([])),
-          Match.whenOr("corrects", "retracts", (relation) =>
-            Effect.map(nodes.get(entry.nodeId), (source) => [
-              { source, targetId: entry.targetId, relation, reason: entry.reason },
-            ]),
-          ),
-          Match.exhaustive,
-        ),
-      { concurrency: 1 },
-    ),
-  );
-  return changes.flat();
 });
 
 /**
@@ -145,8 +117,6 @@ function collectChanges(
         change.relation === entry.relation,
     );
   const unconfirmed = pending.flatMap((entry): UnconfirmedChange[] =>
-    entry.source === null ||
-    !hasAuthority(entry.source, entry.targetId) ||
     resolved(entry.source, entry)
       ? []
       : [

@@ -82,6 +82,12 @@ export const Node = Schema.Struct({
 });
 export type Node = typeof Node.Type;
 
+/** The `nodes` row aliased `alias` as a JSON object of {@link Node}. Only internal aliases go here. */
+export const nodeJsonSql = (alias: string) =>
+  `json_object('seq', ${alias}.seq, 'id', ${alias}.id, 'projectId', ${alias}.project_id,
+    'sessionId', ${alias}.session_id, 'runId', ${alias}.run_id, 'kind', ${alias}.kind,
+    'text', ${alias}.text, 'detail', json(${alias}.detail), 'createdAt', ${alias}.created_at)`;
+
 export interface NewNode {
   readonly projectId: string;
   /** Required for every kind except topic. */
@@ -110,12 +116,6 @@ export interface EvidencePage {
   readonly nextOffset: number | null;
   readonly length: number;
 }
-
-/**
- * A session, or a conversation it was forked from, with the last node seq of it that the session
- * carries.
- */
-const LineagePart = Schema.Struct({ session_id: Schema.String, through_seq: Schema.Finite });
 
 /** A user message as memory recorded it. */
 export interface RecordedUserMessage {
@@ -220,30 +220,38 @@ const make = Effect.gen(function* () {
   // A session forked from another carries the source's nodes up to where it was forked
   // (`session_forks`), and those of the source's own source up to there, and so on. Every node a
   // fork records comes after the nodes it carries, so its lineage is newest first, part by part.
-  const lineageOf = SqlSchema.findAll({
-    Request: Schema.String,
-    Result: LineagePart,
-    execute: (sessionId) => sql`
-      WITH RECURSIVE lineage(session_id, through_seq, depth) AS (
-        SELECT ${sessionId}, ${Number.MAX_SAFE_INTEGER}, 0
-        UNION ALL
-        SELECT f.source_session_id, min(l.through_seq, f.through_seq), l.depth + 1
-        FROM session_forks f JOIN lineage l ON f.session_id = l.session_id)
-      SELECT session_id, through_seq FROM lineage ORDER BY depth`,
-  });
-  const latestOf = SqlSchema.findOneOption({
-    Request: Schema.Struct({ part: LineagePart, kind: NodeKind }),
+  const lineage = (sessionId: string) => sql`lineage(session_id, through_seq, depth) AS (
+      SELECT ${sessionId}, ${Number.MAX_SAFE_INTEGER}, 0
+      UNION ALL
+      SELECT fork.source_session_id, min(lineage.through_seq, fork.through_seq), lineage.depth + 1
+      FROM session_forks fork JOIN lineage ON fork.session_id = lineage.session_id)`;
+  // Each part is read newest first on its own session index, so a long conversation is not scanned.
+  const latestInLineage = SqlSchema.findOneOption({
+    Request: Schema.Struct({ sessionId: Schema.String, kind: NodeKind }),
     Result: NodeRow,
-    execute: ({ part, kind }) => sql`SELECT * FROM nodes
-      WHERE session_id = ${part.session_id} AND kind = ${kind} AND seq <= ${part.through_seq}
-      ORDER BY seq DESC LIMIT 1`,
+    execute: ({ sessionId, kind }) => sql`
+      WITH RECURSIVE ${lineage(sessionId)}
+      SELECT node.* FROM lineage JOIN nodes node ON node.id = (
+        SELECT latest.id FROM nodes latest
+        WHERE latest.session_id = lineage.session_id AND latest.kind = ${kind}
+          AND latest.seq <= lineage.through_seq
+        ORDER BY latest.seq DESC LIMIT 1)
+      ORDER BY lineage.depth LIMIT 1`,
   });
-  const recentOf = SqlSchema.findAll({
-    Request: Schema.Struct({ part: LineagePart, kind: NodeKind, limit: Schema.Finite }),
+  const recentInLineage = SqlSchema.findAll({
+    Request: Schema.Struct({ sessionId: Schema.String, kind: NodeKind, limit: Schema.Finite }),
     Result: NodeRow,
-    execute: ({ part, kind, limit }) => sql`SELECT * FROM nodes
-      WHERE session_id = ${part.session_id} AND kind = ${kind} AND seq <= ${part.through_seq}
-      ORDER BY seq DESC LIMIT ${limit}`,
+    execute: ({ sessionId, kind, limit }) => sql`
+      WITH RECURSIVE ${lineage(sessionId)},
+      recent AS (
+        SELECT node.*, lineage.depth AS lineage_depth FROM lineage JOIN nodes node ON node.id IN (
+          SELECT part_node.id FROM nodes part_node
+          WHERE part_node.session_id = lineage.session_id AND part_node.kind = ${kind}
+            AND part_node.seq <= lineage.through_seq
+          ORDER BY part_node.seq DESC LIMIT ${limit})
+        ORDER BY lineage.depth, node.seq DESC LIMIT ${limit})
+      SELECT seq, id, project_id, session_id, run_id, kind, text, detail, created_at FROM recent
+      ORDER BY lineage_depth DESC, seq`,
   });
   const toolNodeOf = SqlSchema.findOneOption({
     Request: Schema.Struct({
@@ -298,16 +306,24 @@ const make = Effect.gen(function* () {
       WHERE r.ref = ${ref} AND n.project_id = ${projectId} ORDER BY n.seq DESC LIMIT 1`,
   });
   const encodeDetail = Schema.encodeEffect(Schema.fromJsonString(NodeDetail));
-  // Every result of the session, read from its tool call index (the range condition keeps the
-  // planner on it) instead of binding one value per call: a long conversation asks for thousands.
-  const sessionResults = SqlSchema.findAll({
-    Request: LineagePart,
-    Result: Schema.Struct({ tool_call_id: Schema.String, id: Schema.String }),
-    execute: (part) => sql`
-      SELECT json_extract(detail, '$.toolCallId') AS tool_call_id, id FROM nodes
-      WHERE session_id = ${part.session_id} AND kind = 'tool_result'
-        AND json_extract(detail, '$.toolCallId') > '' AND seq <= ${part.through_seq}
-      ORDER BY seq DESC`,
+  // The asked calls go in as one JSON array, not one bound value each: a long conversation asks
+  // for thousands. The first recorded result is the oldest one of the deepest part.
+  const firstResultsInLineage = SqlSchema.findAll({
+    Request: Schema.Struct({ sessionId: Schema.String, toolCallIds: Schema.String }),
+    Result: Schema.Struct({ toolCallId: Schema.String, resultId: Schema.String }),
+    execute: ({ sessionId, toolCallIds }) => sql`
+      WITH RECURSIVE ${lineage(sessionId)}
+      SELECT "toolCallId", "resultId" FROM (
+        SELECT json_extract(tool_result.detail, '$.toolCallId') AS "toolCallId",
+          tool_result.id AS "resultId",
+          row_number() OVER (PARTITION BY json_extract(tool_result.detail, '$.toolCallId')
+            ORDER BY lineage.depth DESC, tool_result.seq) AS recorded_order
+        FROM lineage JOIN nodes tool_result ON tool_result.session_id = lineage.session_id
+          AND tool_result.seq <= lineage.through_seq
+        WHERE tool_result.kind = 'tool_result'
+          AND json_extract(tool_result.detail, '$.toolCallId')
+            IN (SELECT value FROM json_each(${toolCallIds})))
+      WHERE recorded_order = 1`,
   });
   const textsOf = SqlSchema.findAll({
     Request: Schema.Array(Schema.String),
@@ -318,26 +334,29 @@ const make = Effect.gen(function* () {
     Request: Schema.Struct({ sessionId: Schema.String, ids: Schema.Array(Schema.String) }),
     Result: Schema.Struct({ id: Schema.String, text: Schema.String }),
     execute: ({ sessionId, ids }) => sql`
-      WITH RECURSIVE lineage(session_id, through_seq) AS (
-        SELECT ${sessionId}, ${Number.MAX_SAFE_INTEGER}
-        UNION ALL
-        SELECT f.source_session_id, min(l.through_seq, f.through_seq)
-        FROM session_forks f JOIN lineage l ON f.session_id = l.session_id)
-      SELECT n.id, n.text FROM nodes n
-      JOIN lineage l ON l.session_id = n.session_id AND n.seq <= l.through_seq
-      WHERE n.id IN ${sql.in(ids)}`,
+      WITH RECURSIVE ${lineage(sessionId)}
+      SELECT node.id, node.text FROM nodes node
+      JOIN lineage ON lineage.session_id = node.session_id AND node.seq <= lineage.through_seq
+      WHERE node.id IN ${sql.in(ids)}`,
   });
-  const changeAuthority = sql.literal(changeAuthoritySql("s", "n"));
-  const userMessagesOf = SqlSchema.findAll({
-    Request: LineagePart,
-    Result: Schema.Struct({ id: Schema.String, text: Schema.String, changed_later: Schema.Finite }),
-    execute: (part) => sql`
-      SELECT n.id, n.text, EXISTS (SELECT 1 FROM edges e JOIN nodes s ON s.id = e.from_id
-        WHERE e.to_id = n.id AND e.kind IN ('corrects', 'retracts') AND ${changeAuthority}
-      ) AS changed_later
-      FROM nodes n WHERE n.session_id = ${part.session_id} AND n.kind = 'user'
-        AND n.seq <= ${part.through_seq}
-      ORDER BY n.seq`,
+  const changeAuthority = sql.literal(changeAuthoritySql("source", "node"));
+  const userMessagesInLineage = SqlSchema.findAll({
+    Request: Schema.String,
+    Result: Schema.Struct({
+      id: Schema.String,
+      text: Schema.String,
+      changedLater: Schema.BooleanFromBit,
+    }),
+    execute: (sessionId) => sql`
+      WITH RECURSIVE ${lineage(sessionId)}
+      SELECT node.id, node.text, EXISTS (SELECT 1 FROM edges edge
+        JOIN nodes source ON source.id = edge.from_id
+        WHERE edge.to_id = node.id AND edge.kind IN ('corrects', 'retracts') AND ${changeAuthority}
+      ) AS "changedLater"
+      FROM lineage JOIN nodes node
+        ON node.session_id = lineage.session_id AND node.seq <= lineage.through_seq
+      WHERE node.kind = 'user'
+      ORDER BY lineage.depth DESC, node.seq`,
   });
   const idOf = Option.map((row: typeof IdRow.Type) => row.id);
   /** Rows keyed by `key`; a later row replaces an earlier one with the same key. */
@@ -458,26 +477,11 @@ const make = Effect.gen(function* () {
      * forked session's lineage counts as its own: these read what its copied messages recorded.
      */
     latestOfKind: (sessionId: string, kind: NodeKind) =>
-      lineageOf(sessionId).pipe(
-        Effect.flatMap((parts) =>
-          Effect.forEach(parts, (part) => latestOf({ part, kind }), { concurrency: 1 }),
-        ),
-        Effect.map(EffectArray.getSomes),
-        Effect.map(EffectArray.head),
-        found,
-        stored,
-      ),
+      latestInLineage({ sessionId, kind }).pipe(found, stored),
 
     /** The latest `limit` nodes of a kind in a session and its lineage, oldest first. */
     recentOfKind: (sessionId: string, kind: NodeKind, limit: number) =>
-      stored(
-        lineageOf(sessionId).pipe(
-          Effect.flatMap((parts) =>
-            Effect.forEach(parts, (part) => recentOf({ part, kind, limit }), { concurrency: 1 }),
-          ),
-          Effect.map((rows) => rows.flat().slice(0, limit).map(nodeOfRow).toReversed()),
-        ),
-      ),
+      stored(Effect.map(recentInLineage({ sessionId, kind, limit }), EffectArray.map(nodeOfRow))),
 
     /**
      * The tool_call or tool_result node for a tool call id in a session. A run resumed after an
@@ -494,18 +498,14 @@ const make = Effect.gen(function* () {
       toolCallIds.length === 0
         ? Effect.succeed(HashMap.empty<string, string>())
         : stored(
-            // Newest first, so the first recorded result is the one each key keeps.
-            lineageOf(sessionId).pipe(
-              Effect.flatMap((parts) => Effect.forEach(parts, sessionResults, { concurrency: 1 })),
-              Effect.map((parts) => {
-                const rows = parts.flat();
-                const asked = HashSet.fromIterable(toolCallIds);
-                return keyed(
-                  rows.filter((row) => HashSet.has(asked, row.tool_call_id)),
-                  (row) => row.tool_call_id,
-                  (row) => row.id,
-                );
-              }),
+            firstResultsInLineage({ sessionId, toolCallIds: JSON.stringify(toolCallIds) }).pipe(
+              Effect.map((results) =>
+                keyed(
+                  results,
+                  (result) => result.toolCallId,
+                  (result) => result.resultId,
+                ),
+              ),
             ),
           ),
 
@@ -564,17 +564,9 @@ const make = Effect.gen(function* () {
     /** The user messages of the session and its lineage, oldest first. */
     userMessages: (sessionId: string) =>
       stored(
-        lineageOf(sessionId).pipe(
-          Effect.flatMap((parts) => Effect.forEach(parts, userMessagesOf, { concurrency: 1 })),
-          Effect.map((parts) =>
-            EffectArray.reverse(parts)
-              .flat()
-              .map((row): RecordedUserMessage => ({
-                id: row.id,
-                text: row.text,
-                changedLater: row.changed_later === 1,
-              })),
-          ),
+        Effect.map(
+          userMessagesInLineage(sessionId),
+          (messages): readonly RecordedUserMessage[] => messages,
         ),
       ),
 
