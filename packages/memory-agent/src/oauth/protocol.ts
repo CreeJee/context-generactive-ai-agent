@@ -92,8 +92,8 @@ export interface ProviderProtocol {
   readonly authorizeParameters?: Readonly<Record<string, string>>;
 }
 
-/** Claude Code release the subscription requests identify as; models gate on its minimum version. */
-export const claudeCodeVersion = "2.1.296";
+/** Claude Code release named in the billing block of Claude subscription requests. */
+export const claudeCodeVersion = "2.1.355";
 
 export const providerProtocols: Readonly<Record<OAuthProvider, ProviderProtocol>> = {
   openai: {
@@ -141,18 +141,10 @@ export const providerProtocols: Readonly<Record<OAuthProvider, ProviderProtocol>
     modelHeaders: {
       Accept: "application/json",
       "Content-Type": "application/json",
-      "User-Agent": `claude-cli/${claudeCodeVersion} (external, sdk-cli)`,
+      "User-Agent": "context-agent",
       "anthropic-version": "2023-06-01",
       "anthropic-beta":
-        "claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14,context-management-2025-06-27,prompt-caching-scope-2026-01-05,advisor-tool-2026-03-01,advanced-tool-use-2025-11-20,effort-2025-11-24",
-      "anthropic-dangerous-direct-browser-access": "true",
-      "x-app": "cli",
-      "X-Stainless-Lang": "js",
-      "X-Stainless-Package-Version": "0.81.0",
-      "X-Stainless-Retry-Count": "0",
-      "X-Stainless-Runtime": "node",
-      "X-Stainless-Runtime-Version": "v24.3.0",
-      "X-Stainless-Timeout": "600",
+        "oauth-2025-04-20,interleaved-thinking-2025-05-14,context-management-2025-06-27,prompt-caching-scope-2026-01-05,advisor-tool-2026-03-01,advanced-tool-use-2025-11-20,effort-2025-11-24",
     },
     authorizeParameters: { code: "true" },
   },

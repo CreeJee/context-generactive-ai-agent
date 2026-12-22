@@ -9,7 +9,7 @@ memory-agent의 프로바이더/런 계층은 `OAuthProfiles`·`OAuthAccountLogi
 ## Interface
 
 - `providerProtocols` / `ProviderProtocol` — openai·anthropic별 clientId, authorize/token/model/catalog URL, 콜백 경로·포트, tokenEncoding(form|json), refreshStatuses, 모델 요청 헤더를 담은 정적 표
-- `claudeCodeVersion` — 구독 요청이 자신을 밝히는 Claude Code 버전 문자열(`"2.1.296"`). User-Agent와 Anthropic billing 헤더에 쓰인다
+- `claudeCodeVersion` — Anthropic 구독 요청의 billing system 블록에 넣는 Claude Code 버전 문자열(`"2.1.355"`)
 - `OAuthProvider` — `SubscriptionAccountProvider`(openai|anthropic)의 별칭 타입
 - `createPkce` / `createOAuthState` — `SecureRandom.SecureRandom`과 `Digest.Digest`(PKCE challenge)로 PKCE verifier/challenge(SHA-256, base64url)와 OAuth state를 만드는 Effect
 - `NormalizedStreamEvent` — 두 프로바이더의 SSE 이벤트를 디코드해 담는 프로바이더 중립 TaggedEnum(text, tool-call*, reasoning*, usage, error). `Stream*Event` 타입 별칭들이 함께 있다
@@ -58,8 +58,8 @@ memory-agent의 프로바이더/런 계층은 `OAuthProfiles`·`OAuthAccountLogi
 - 실패 정리는 best-effort다. 이미 게시된 계정은 select 실패나 늦은 취소가 있어도 남는다. 게시되지 않은 slot만 제거한다. 정리 실패는 tag 이름만 경고 로그로 남기고, 원래 실패 결과를 그대로 둔다.
 - `ProviderStreamFailedReason`에서 요청이 프로바이더에 닿지 않았음을 증명하는 것은 `RequestNotSent`(dns/connect/tls)뿐이다. `RequestOutcomeUnknown`은 보낸 것으로 취급한다. `ProviderStatusRejected`는 status class만 남기고 응답 body는 남기지 않는다.
 - OpenAI 콜백 redirect host는 `127.0.0.1`, 포트는 1455로 고정이다(Codex 등록값. Windows에서 localhost가 ::1로 풀릴 수 있음). refreshStatuses는 openai [401], anthropic [401, 403]이다.
-- `claudeCodeVersion`은 모델이 최소 버전을 검사하는 값이다. Anthropic 모델 헤더(User-Agent)와 billing system 블록이 이 값을 함께 쓴다.
-- `prepareAnthropicValidationBody`는 원래 system 앞에 billing 헤더와 Claude Agent SDK identity 텍스트를 붙인다. `thinking.block_binding`이 있을 때만 `thinking-binding-controls-2026-08-01` beta를 추가한다. 디코드할 수 없는 본문이면 `Error("invalid_anthropic_request")`를 throw한다.
+- Anthropic 구독 요청은 Claude Code로 위장하지 않는다. User-Agent는 `context-agent`이고 Claude Code 전용 헤더(`x-app`, `X-Stainless-*`, `X-Claude-Code-Session-Id`, browser-access)와 `claude-code-20250219` beta를 보내지 않는다. 꼭 필요한 것은 billing system 블록과 `oauth-2025-04-20` beta뿐이다.
+- `prepareAnthropicValidationBody`는 원래 system 앞에 billing 블록만 붙인다(모델은 이 블록을 보지 못한다). `thinking.block_binding`이 있을 때만 `thinking-binding-controls-2026-08-01` beta를 추가한다. 디코드할 수 없는 본문이면 `Error("invalid_anthropic_request")`를 throw한다.
 - 조각 저장(`createChunkedPasswordEntry`): Windows `CRED_MAX_CREDENTIAL_BLOB_SIZE` 2,560바이트와 UTF-16 인코딩 때문에 한 조각은 1,280자로 제한한다. manifest는 `context-agent:chunked-password:v1:` 접두에 generation(UUIDv4)·count(1..256)·SHA-256 digest를 담는다. 새 generation은 모든 조각 쓰기가 성공한 뒤에만 공개한다. 조각 삭제는 모두 시도하고 첫 실패를 결과로 삼는다. 읽는 중 manifest가 바뀌면 한 번 더 읽는다.
 - Effect 요구사항: `createAccountBoundSubscriptionClients`와 `createOAuthAccountLoginManager`는 `OAuthKeychain`, `SecureRandom.SecureRandom`, `Digest.Digest`, `ChildProcessSpawner`가 필요하다. `OAuthProfiles` 생성에는 `SqlClient`와 `OAuthKeychain`, `OAuthAccountLogins.layer`에는 `OAuthProfiles`가 필요하다. `createChunkedPasswordEntry`는 `SecureRandom.SecureRandom`과 `Digest.Digest`가 필요하다.
 
