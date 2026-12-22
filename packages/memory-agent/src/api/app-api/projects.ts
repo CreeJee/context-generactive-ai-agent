@@ -14,7 +14,7 @@ import {
 import { WikiDiff } from "../../questions/briefing.ts";
 import { AgentAssumption, StakeholderQuestion } from "../../questions/contracts.ts";
 import { SkillCatalog } from "../../skills/contracts.ts";
-import { OverlayStatus, WikiConflict, WikiView } from "../../wiki/contracts.ts";
+import { OverlayOrigin, OverlayStatus, WikiConflict, WikiView } from "../../wiki/contracts.ts";
 import { ProjectBoard } from "../../workflow/contracts.ts";
 import { appRefusalFields, refusalWith, SameSite } from "../refusal.ts";
 import { JsonTaggedUnion } from "../../json-tagged-union.ts";
@@ -93,6 +93,7 @@ export const ProjectOverlaySummary = Schema.Struct({
   goalInstanceId: Schema.String,
   sessionId: Schema.NullOr(Schema.String),
   sessionTitle: Schema.NullOr(Schema.String),
+  origin: OverlayOrigin,
   status: OverlayStatus,
   baseRevisionAtOpen: Schema.Int,
   openedAt: Schema.String,
@@ -274,7 +275,7 @@ export const WikiCompileState = JsonTaggedUnion({
   idle: {},
   running: {
     startedAt: Schema.String,
-    phase: Schema.Literals(["gathering", "distilling", "promoting"]),
+    phase: Schema.Literals(["gathering", "proposing", "saving_proposal"]),
     clustersDone: Schema.Int,
     clustersTotal: Schema.Int,
     entriesPrepared: Schema.Int,
@@ -298,19 +299,19 @@ export const WikiCompileState = JsonTaggedUnion({
 });
 export type WikiCompileState = typeof WikiCompileState.Type;
 
-export const PendingDistilledOverlay = Schema.Struct({
-  overlayId: Schema.String,
+export const WikiProposal = Schema.Struct({
+  proposalId: Schema.String,
   openedAt: Schema.String,
   entryCount: Schema.Int,
 });
-export type PendingDistilledOverlay = typeof PendingDistilledOverlay.Type;
+export type WikiProposal = typeof WikiProposal.Type;
 
 export const ProjectKnowledgeJobsView = Schema.Struct({
   projectId: Schema.String,
   coverage: ProjectKnowledgeCoverage,
   tracking: KnowledgeTrackingState,
   wikiCompilation: WikiCompileState,
-  pendingDistilledOverlays: Schema.Array(PendingDistilledOverlay),
+  pendingWikiProposals: Schema.Array(WikiProposal),
 });
 export type ProjectKnowledgeJobsView = typeof ProjectKnowledgeJobsView.Type;
 
@@ -319,8 +320,8 @@ export const ProjectKnowledgeJobCommand = JsonTaggedUnion({
   stop_tracking: {},
   start_wiki: {},
   stop_wiki: {},
-  approve_distilled_overlay: { overlayId: Schema.String },
-  discard_distilled_overlay: { overlayId: Schema.String },
+  approve_wiki_proposal: { proposalId: Schema.String },
+  discard_wiki_proposal: { proposalId: Schema.String },
 });
 export type ProjectKnowledgeJobCommand = typeof ProjectKnowledgeJobCommand.Type;
 
@@ -398,8 +399,8 @@ export type ProjectMemoryNodeDetail = typeof ProjectMemoryNodeDetail.Type;
 /** The project the path names is not registered. */
 const UnknownProject = appRefusal(404, ["project_not_found"]);
 
-/** The distilled Overlay to approve or discard is not waiting for a decision. */
-const DistilledOverlayNotPending = appRefusal(409, ["distilled_overlay_not_pending"]);
+/** The wiki proposal to approve or discard is not waiting for a decision. */
+const WikiProposalNotPending = appRefusal(409, ["wiki_proposal_not_pending"]);
 
 /** The requested memory node does not exist or is outside the caller's recall scope. */
 const UnknownMemoryNode = appRefusal(404, ["memory_node_not_found"]);
@@ -645,7 +646,7 @@ export class ProjectsGroup extends HttpApiGroup.make("projects")
       params: project,
       payload: ProjectKnowledgeJobCommand,
       success: ProjectKnowledgeJobsView,
-      error: [UnknownProject, DistilledOverlayNotPending, KanbanStorageFailed],
+      error: [UnknownProject, WikiProposalNotPending, KanbanStorageFailed],
     }),
   )
   .middleware(SameSite) {}

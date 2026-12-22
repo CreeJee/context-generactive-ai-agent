@@ -44,8 +44,8 @@ const make = Effect.gen(function* () {
   const version = memoryGraphRepairVersion;
   const meaningful = sql.literal(meaningfulNodeFilter);
   const nonBlankTarget = sql.literal(nonBlankTextSql("target.text"));
-  const memoryToolEcho = sql.literal(suppressedMemoryToolSql("n.detail"));
-  const removedMemo = sql.literal(removedMemoSql("n.detail"));
+  const memoryToolEcho = sql.literal(suppressedMemoryToolSql("node.detail"));
+  const removedMemo = sql.literal(removedMemoSql("node.detail"));
   const repaired = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     Effect.mapError(effect, (cause) => MemoryGraphRepairFailed.make({ cause }));
 
@@ -79,7 +79,7 @@ const make = Effect.gen(function* () {
   });
   const emptyNode = (id: string) =>
     Effect.map(
-      sql`SELECT 1 FROM nodes n WHERE n.id = ${id} AND NOT (${meaningful})`,
+      sql`SELECT 1 FROM nodes node WHERE node.id = ${id} AND NOT (${meaningful})`,
       (rows) => rows.length > 0,
     );
   // Stores older than the rule recorded their reads without it.
@@ -104,11 +104,11 @@ const make = Effect.gen(function* () {
         CASE WHEN e.kind = 'returns' THEN NOT EXISTS (
           SELECT 1 FROM edges canonical WHERE canonical.from_id = e.to_id
           AND canonical.to_id = e.from_id AND canonical.kind = e.kind) ELSE 0 END
-      FROM edges e JOIN nodes n ON n.id = e.from_id JOIN nodes target ON target.id = e.to_id
-      WHERE n.id = ${id} AND (
-        (e.kind = 'returns' AND e.origin = 'structure' AND n.kind = 'tool_result'
-          AND target.kind = 'tool_call' AND n.project_id = target.project_id
-          AND n.session_id = target.session_id)
+      FROM edges e JOIN nodes node ON node.id = e.from_id JOIN nodes target ON target.id = e.to_id
+      WHERE node.id = ${id} AND (
+        (e.kind = 'returns' AND e.origin = 'structure' AND node.kind = 'tool_result'
+          AND target.kind = 'tool_call' AND node.project_id = target.project_id
+          AND node.session_id = target.session_id)
         OR (e.origin = 'llm' AND (NOT (${meaningful}) OR NOT (${nonBlankTarget})))
       ) ON CONFLICT DO NOTHING`;
     yield* sql`
@@ -130,17 +130,17 @@ const make = Effect.gen(function* () {
         AND r.from_id = edges.from_id AND r.to_id = edges.to_id AND r.kind = edges.kind)`;
     yield* sql`
       DELETE FROM interpret_jobs WHERE node_id = ${id} AND EXISTS (
-        SELECT 1 FROM nodes n WHERE n.id = interpret_jobs.node_id AND NOT (${meaningful}))`;
+        SELECT 1 FROM nodes node WHERE node.id = interpret_jobs.node_id AND NOT (${meaningful}))`;
     yield* supersedeEarlierReads(id);
     yield* sql`
       INSERT INTO memory_graph_suppressed_nodes (node_seq, version, reason)
-      SELECT n.seq, ${version}, 'memory_tool_echo' FROM nodes n
-      WHERE n.id = ${id} AND n.kind IN ('tool_call', 'tool_result') AND ${memoryToolEcho}
+      SELECT node.seq, ${version}, 'memory_tool_echo' FROM nodes node
+      WHERE node.id = ${id} AND node.kind IN ('tool_call', 'tool_result') AND ${memoryToolEcho}
       ON CONFLICT DO NOTHING`;
     yield* sql`
       INSERT INTO memory_graph_suppressed_nodes (node_seq, version, reason)
-      SELECT n.seq, ${version}, 'removed_memo' FROM nodes n
-      WHERE n.id = ${id} AND n.kind = 'note' AND ${removedMemo}
+      SELECT node.seq, ${version}, 'removed_memo' FROM nodes node
+      WHERE node.id = ${id} AND node.kind = 'note' AND ${removedMemo}
       ON CONFLICT DO NOTHING`;
   });
 
@@ -148,9 +148,9 @@ const make = Effect.gen(function* () {
   // decision. Those with a meaningful source and target were suppressed for that reason alone.
   const demotedAcrossSessions = sql.literal(`
     FROM memory_graph_edge_repairs r
-    JOIN nodes n ON n.id = r.from_id JOIN nodes target ON target.id = r.to_id
+    JOIN nodes node ON node.id = r.from_id JOIN nodes target ON target.id = r.to_id
     WHERE r.version = 1 AND r.action = 'suppress' AND r.kind IN ('corrects', 'retracts')
-      AND n.session_id IS NOT target.session_id
+      AND node.session_id IS NOT target.session_id
       AND ${meaningfulNodeFilter} AND ${nonBlankTextSql("target.text")}`);
   /** Undoes version 1's cross-session demotions. Running it again finds nothing left to undo. */
   const restoreCrossSession = indexer.exclusive(
@@ -182,24 +182,24 @@ const make = Effect.gen(function* () {
     Request: Schema.Void,
     Result: Position,
     execute: () => sql`
-      SELECT n.seq, n.id FROM memory_graph_topic_candidates c CROSS JOIN nodes n ON n.seq = c.node_seq
+      SELECT node.seq, node.id FROM memory_graph_topic_candidates c CROSS JOIN nodes node ON node.seq = c.node_seq
       ORDER BY c.node_seq LIMIT ${batchSize}`,
   });
   const retireTopic = Effect.fnUntraced(function* (seq: number) {
     yield* sql`
       INSERT INTO memory_graph_suppressed_nodes (node_seq, version, reason)
-      SELECT n.seq, ${version}, 'empty_statement_topic' FROM nodes n WHERE n.seq = ${seq}
-        AND n.kind = 'topic'
-        AND json_extract(n.detail, '$.memoryCandidateId') IS NULL
-        AND json_extract(n.detail, '$.authorizedByUserNodeId') IS NULL
-        AND NOT EXISTS (SELECT 1 FROM node_refs r WHERE r.node_id = n.id)
-        AND NOT EXISTS (SELECT 1 FROM edges e WHERE e.from_id = n.id OR e.to_id = n.id)
+      SELECT node.seq, ${version}, 'empty_statement_topic' FROM nodes node WHERE node.seq = ${seq}
+        AND node.kind = 'topic'
+        AND json_extract(node.detail, '$.memoryCandidateId') IS NULL
+        AND json_extract(node.detail, '$.authorizedByUserNodeId') IS NULL
+        AND NOT EXISTS (SELECT 1 FROM node_refs r WHERE r.node_id = node.id)
+        AND NOT EXISTS (SELECT 1 FROM edges e WHERE e.from_id = node.id OR e.to_id = node.id)
       ON CONFLICT DO NOTHING`;
     yield* sql`
       INSERT INTO memory_graph_vector_removals (node_seq, embedder)
-      SELECT v.node_seq, v.embedder FROM node_vectors v
-      JOIN memory_graph_suppressed_nodes s ON s.node_seq = v.node_seq
-      WHERE v.node_seq = ${seq} ON CONFLICT DO NOTHING`;
+      SELECT node_vector.node_seq, node_vector.embedder FROM node_vectors node_vector
+      JOIN memory_graph_suppressed_nodes suppressed_node ON suppressed_node.node_seq = node_vector.node_seq
+      WHERE node_vector.node_seq = ${seq} ON CONFLICT DO NOTHING`;
     yield* sql`DELETE FROM memory_graph_topic_candidates WHERE node_seq = ${seq}`;
   });
   const update = (afterSeq: number, scanned: number) => sql`

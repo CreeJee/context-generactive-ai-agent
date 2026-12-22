@@ -8,7 +8,7 @@ import {
   Adr,
   AdrStatus,
   DomainRule,
-  GlossaryEntry,
+  GlossaryTerm,
   KnowledgeArticle,
   Provenance,
 } from "../../src/wiki/contracts.ts";
@@ -39,7 +39,7 @@ const adr: Adr = {
   relatedDomainSlugs: [],
   modulePaths: [],
 };
-const term: GlossaryEntry = {
+const term: GlossaryTerm = {
   domainTerm: "Order",
   codeTerm: "Order",
   meaning: "주문",
@@ -106,12 +106,12 @@ describe("wikiBaseEntriesMigration", () => {
           fromOverlay: false,
         },
       ]);
-      expect(view.knowledge).toEqual([{ value: article, fromOverlay: false }]);
+      expect(view.knowledgeArticles).toEqual([{ value: article, fromOverlay: false }]);
       expect(view.adrs).toEqual([{ value: adr, fromOverlay: false }]);
-      expect(view.glossary).toEqual([{ value: term, fromOverlay: false }]);
+      expect(view.glossaryTerms).toEqual([{ value: term, fromOverlay: false }]);
 
       const takenCodeTerm = yield* Effect.flip(
-        wiki.putGlossaryEntry("project", "goal", { ...term, domainTerm: "구매" }),
+        wiki.putGlossaryTerm("project", "goal", { ...term, domainTerm: "구매" }),
       );
       expect(takenCodeTerm._tag).toBe("GlossaryTermTaken");
     }).pipe((program) =>

@@ -7570,3 +7570,14 @@ T3 Code 설정 패널·프로젝트 설정·Goal 보드 런타임 화면에는 �
 - 결정: Anthropic 구독 요청은 billing 블록과 `oauth-2025-04-20` beta만 Claude Code와 맞춘다. User-Agent는 `context-agent`다. billing 블록은 현재 Claude Code 형식(`cc_version=<버전>; cc_entrypoint=sdk-cli;`, `cch` 없음)으로 보내고, 버전은 `claudeCodeVersion`을 새 모델이 나올 때 현재 릴리스로 올린다. Claude Code가 버전 뒤에 붙이는 메시지 지문(`2.1.355.433`)은 검사되지 않아 만들지 않는다.
 - Opus 5.6, Sonnet 5.6을 모델 목록에 넣고 thinking을 끌 수 없는 모델로 다룬다. 계정 카탈로그의 기본 모델은 Opus 5.6이다(사용자 결정, 2026-12-22).
 - 남은 것: OpenAI 구독 요청의 `originator: codex_cli_rs`는 이번에 실측하지 않아 그대로 둔다. Anthropic이 검사를 바꾸면 429가 바로 나므로 그때 이 실측을 다시 한다.
+
+## 위키 용어를 하나로 맞춘다 (2026-12-21)
+
+- 계기: 같은 개념이 코드·HTTP·MCP·화면에서 여러 이름으로 불렸다(사용자). 위키화 결과는 distilled overlay, `wiki-distill`, proposed entries, proposal로, 용어는 `GlossaryEntry`, `glossary_term`, `glossary`, `term`으로 섞였다. 변수와 SQL 별칭도 `o`, `e`, `row`, `cov`, `inter`처럼 무엇인지 드러나지 않았다.
+- 결정(사용자): 코드와 HTTP·MCP 계약 이름을 함께 맞추고, DB에 저장된 값과 컬럼 이름은 그대로 둔다.
+  - 위키 제안: `WikiProposal { proposalId, openedAt, entryCount }`, `pendingWikiProposals`, 명령 `approve_wiki_proposal` / `discard_wiki_proposal`, 거절 `WikiProposalNotPending`(HTTP 409 `wiki_proposal_not_pending`). 모델이 낸 항목은 후보(`DomainPageCandidate` 등)이고, 검사를 통과하면 제안이 된다.
+  - 위키화 단계: `gathering` → `proposing` → `saving_proposal`. 잡은 승격하지 않으므로 `promoting`을 쓰지 않는다.
+  - 항목 이름은 단수형 타입과 복수형 모음으로 맞춘다: `GlossaryTerm`/`glossaryTerms`, `KnowledgeArticle`/`knowledgeArticles`. `WikiView`, `WikiDiff`, `list_wiki` 응답의 `knowledge`, `glossary`가 이 이름으로 바뀌었다.
+  - 승인(approve)은 스펙을 잠그거나 제안을 받아들이는 일, 승격(promote)은 Base에 반영하는 일이다.
+- 이어서 맞춘 것(사용자): 제안은 id 접두사(`wiki-distill:`)가 아니라 `wiki_overlays.origin`(`goal` | `wiki_proposal`)으로 구분하고, 기존 제안 id는 uuid만 남긴다(`wikiProposalOriginMigration`, 승격된 이력을 고치는 동안만 더하기 전용 트리거를 내렸다 다시 만든다). 대기 중인 제안인지는 `Wiki.findPendingWikiProposal`이 SQL에서 origin과 상태로 고른다. 공유 노드 필터(`meaningfulNodeFilter`, `embeddedKindFilter`)와 그 쿼리의 별칭은 `node`, `node_vector`, `interpret_job`, `suppressed_node`다. `read_wiki_page`의 `kind`는 위키 항목 kind와 같은 `domain_page`, `adr`, `knowledge_article`이다.
+- 그대로 둔 것: 저장된 kind 값(`glossary_term`, `knowledge_article` 등)은 이미 이 용어와 같다. 컬럼 이름 `goal_instance_id`는 제안의 id도 담지만 바꾸지 않았다.
