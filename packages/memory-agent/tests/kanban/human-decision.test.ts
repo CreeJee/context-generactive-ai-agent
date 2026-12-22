@@ -12,7 +12,7 @@ import { Workflows } from "../../src/workflow/workflow.ts";
 import {
   type DecisionAsked,
   DecisionAnswer,
-  DecisionCloseScope,
+  DecisionScope,
   DecisionKind,
   DecisionOccasion,
   DecisionState,
@@ -20,6 +20,7 @@ import {
   HumanDecisionRefused,
   HumanDecisions,
 } from "../../src/kanban/human-decision.ts";
+import { CardAttempts } from "../../src/kanban/card-attempts.ts";
 import { VerdictFailure } from "../../src/kanban/failures.ts";
 import { preReleaseChoices } from "../../src/kanban/contracts.ts";
 
@@ -238,13 +239,13 @@ testAgent()("human decisions", (it) => {
 
       expect(
         yield* decisions.close(
-          DecisionCloseScope.Card({ sessionId, goalInstanceId, cardId: "a" }),
+          DecisionScope.Card({ sessionId, goalInstanceId, cardId: "a" }),
           "card_stopped",
         ),
       ).toBe(1);
       expect(
         yield* decisions.close(
-          DecisionCloseScope.Goal({ sessionId, goalInstanceId }),
+          DecisionScope.Goal({ sessionId, goalInstanceId }),
           "orchestrator_cancelled",
         ),
       ).toBe(1);
@@ -270,6 +271,72 @@ testAgent()("human decisions", (it) => {
       );
       expect(late).toBeInstanceOf(HumanDecisionRefused);
       expect(late).toMatchObject({ reason: "request_closed" });
+    }),
+  );
+
+  it.effect("counts, closes and picks out requests by kind and state in SQL", () =>
+    Effect.gen(function* () {
+      const decisions = yield* HumanDecisions;
+      const attempts = yield* CardAttempts;
+      const board = yield* boardSession();
+      const goalScope = DecisionScope.Goal(board);
+      const cardA = DecisionScope.Card({ ...board, cardId: "a" });
+      const overlap = (otherGoalInstanceId: string): DecisionAsked => ({
+        occasion: DecisionOccasion.FileOverlap({ otherGoalInstanceId }),
+        kind: DecisionKind.cases.FileOverlap.make({
+          otherGoalInstanceId,
+          otherCardId: "x",
+          files: ["src/a.ts"],
+        }),
+      });
+      const waited = yield* decisions.request({
+        ...board,
+        cardId: "a",
+        ...overlap("goal-other"),
+        author: orchestrator,
+      });
+      const unclearOnB = yield* decisions.request({
+        ...board,
+        cardId: "b",
+        ...unclear,
+        author: orchestrator,
+      });
+      expect(yield* decisions.countOpen(goalScope)).toBe(2);
+      expect(yield* decisions.overlapChoice(cardA, "goal-other")).toEqual(Option.none());
+
+      yield* decisions.answer({
+        ...board,
+        cardId: "a",
+        requestId: waited.requestId,
+        factsSeq: waited.factsSeq,
+        answer: DecisionAnswer.cases.FileOverlap.make({ choice: "proceed" }),
+      });
+      expect(yield* decisions.overlapChoice(cardA, "goal-other")).toEqual(Option.some("proceed"));
+      expect(yield* decisions.overlapChoice(cardA, "goal-third")).toEqual(Option.none());
+      expect(yield* decisions.count(goalScope, "FileOverlap", "Answered")).toBe(1);
+      expect(yield* decisions.count(goalScope, "ImpactUnclear", "Answered")).toBe(0);
+      expect(yield* decisions.countOpen(goalScope)).toBe(1);
+
+      // The loop follows each answer once.
+      const unfollowed = yield* decisions.unfollowedAnswers(board.sessionId, board.goalInstanceId);
+      expect(unfollowed.map(({ request, answer }) => [request.requestId, answer.choice])).toEqual([
+        [waited.requestId, "proceed"],
+      ]);
+      yield* attempts.markDecisionFollowed({ ...board, cardId: "a", requestId: waited.requestId });
+      expect(yield* decisions.unfollowedAnswers(board.sessionId, board.goalInstanceId)).toEqual([]);
+
+      // Closing by kind leaves waits of other kinds.
+      expect(
+        yield* decisions.closeKinds(goalScope, ["PreReleaseReview"], "orchestrator_cancelled"),
+      ).toBe(0);
+      expect(
+        yield* decisions.closeKinds(goalScope, ["ImpactUnclear"], "orchestrator_cancelled"),
+      ).toBe(1);
+      expect(yield* decisions.count(goalScope, "ImpactUnclear", "Closed")).toBe(1);
+      expect(
+        Option.map(yield* decisions.get(unclearOnB.requestId), (entry) => entry.state),
+      ).toEqual(Option.some(DecisionState.Closed({ reason: "orchestrator_cancelled" })));
+      expect(yield* decisions.countOpen(goalScope)).toBe(0);
     }),
   );
 

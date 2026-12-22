@@ -418,7 +418,7 @@ export {
   decisionChoices,
   goalDecisionCardId,
   type DecisionAnswerInput,
-  DecisionCloseScope,
+  DecisionScope,
   type DecisionInboxItem,
   type DecisionRequestInput,
   type DecisionState,

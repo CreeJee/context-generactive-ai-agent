@@ -1,4 +1,13 @@
-import { Clock, Context, Effect, Function as EffectFunction, Layer, Schema } from "effect";
+import {
+  Clock,
+  Context,
+  Effect,
+  Function as EffectFunction,
+  HashMap,
+  Iterable,
+  Layer,
+  Schema,
+} from "effect";
 import { SqlClient, type SqlError } from "effect/sql";
 import { GoalScheduleStorageFailed, GoalScheduleStorageReason } from "./goal-schedules.ts";
 
@@ -29,6 +38,8 @@ function movedBody(
 
 const SessionRow = Schema.Struct({ session_id: Schema.String });
 const ProjectRow = Schema.Struct({ id: Schema.String });
+const GoalPlaceRow = Schema.Struct({ sessionId: Schema.String, place: Schema.Int });
+const encodeProjectIds = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -68,8 +79,32 @@ const make = Effect.gen(function* () {
     }),
   );
 
+  /**
+   * Where each conversation with workflow state stands among its project's Goals, from 0, for
+   * these projects at once.
+   */
+  const goalPlaces = (projectIds: Iterable<string>) =>
+    encodeProjectIds(Array.from(projectIds)).pipe(
+      Effect.flatMap(
+        (json) => sql`SELECT s.id AS "sessionId",
+            row_number() OVER (PARTITION BY s.project_id
+              ORDER BY r.rank IS NULL, r.rank, s.created_at, s.id) - 1 AS place
+          FROM sessions s
+          JOIN session_workflows w ON w.session_id = s.id
+          LEFT JOIN kanban_goal_ranks r ON r.project_id = s.project_id AND r.session_id = s.id
+          WHERE s.project_id IN (SELECT value FROM json_each(${json})) AND s.archived_at IS NULL`,
+      ),
+      rows(GoalPlaceRow),
+      Effect.mapBoth({
+        onSuccess: (found) =>
+          HashMap.fromIterable(Iterable.map(found, (row) => [row.sessionId, row.place])),
+        onFailure: failed,
+      }),
+    );
+
   return {
     goals,
+    goalPlaces,
     projects,
 
     /**

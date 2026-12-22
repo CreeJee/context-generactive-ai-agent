@@ -5,17 +5,12 @@ import {
   Data,
   DateTime,
   Effect,
-  HashMap,
-  HashSet,
-  Iterable,
   Layer,
   Match,
   Option,
-  Predicate,
-  Result,
   Schema,
 } from "effect";
-import { SqlClient, SqlSchema } from "effect/sql";
+import { SqlClient, type Statement } from "effect/sql";
 import { Activity, DurableDeferred, Workflow, WorkflowEngine } from "effect/workflow";
 import { AppEvents } from "../events/app-events.ts";
 import { KanbanStorageFailed, KanbanStorageReason } from "./card-attempts.ts";
@@ -25,20 +20,19 @@ import {
   suspendedRetrySchedule,
 } from "../workflow/owner-workflow-engine.ts";
 import { executionSubjects } from "../workflow/execution-subjects.ts";
+import { currentStatesSql } from "../workflow/state-rows.ts";
 import {
   OwnerWorkflowAdmission,
   OwnerWorkflowAdmissionResult,
-  OwnerWorkflowStorage,
-  type StoredExecution,
 } from "../workflow/owner-workflow-storage.ts";
 import { Workflows, WorkflowStorageError } from "../workflow/workflow.ts";
 import {
   DecisionAnswer,
   DecisionCloseReason,
-  type DecisionInboxItem,
+  DecisionInboxItem,
   type DecisionState as DecisionStateCases,
   goalDecisionCardId,
-  type HumanDecisionRequest,
+  HumanDecisionRequest,
   preReleaseChoices,
 } from "./contracts.ts";
 import {
@@ -191,8 +185,8 @@ export interface DecisionAnswerInput {
   readonly answer: DecisionAnswer;
 }
 
-/** Which open waits a close ends. */
-export type DecisionCloseScope = Data.TaggedEnum<{
+/** Which requests a read, a count or a close is about. */
+export type DecisionScope = Data.TaggedEnum<{
   Request: { readonly requestId: string };
   Card: {
     readonly sessionId: string;
@@ -201,7 +195,7 @@ export type DecisionCloseScope = Data.TaggedEnum<{
   };
   Goal: { readonly sessionId: string; readonly goalInstanceId: string };
 }>;
-export const DecisionCloseScope = Data.taggedEnum<DecisionCloseScope>();
+export const DecisionScope = Data.taggedEnum<DecisionScope>();
 
 export class HumanDecisionRefused extends Schema.TaggedError<
   HumanDecisionRefused,
@@ -272,32 +266,17 @@ const decisionHandler = (payload: HumanDecisionPayload) =>
     return { answer, applied };
   });
 
-const StoredAnswer = Schema.TaggedStruct("Success", { value: DecisionAnswer });
-const ClosureRow = Schema.Struct({ reason: DecisionCloseReason });
-const FactsRow = Schema.Struct({
-  seq: Schema.Int,
-  kind_json: Schema.String,
-  observed_at: Schema.Finite,
-});
-const decodeKind = Schema.decodeUnknownResult(Schema.fromJsonString(DecisionKind));
 const encodeKind = Schema.encodeEffect(Schema.fromJsonString(DecisionKind));
 
-/** What the orchestrator saw at an occasion, as the request's latest `human_decision_facts` row. */
-interface Facts {
-  readonly seq: number;
-  readonly kind: DecisionKind;
-  /** The stored JSON, which tells whether facts seen again changed. */
-  readonly json: string;
-  readonly observedAt: number;
-}
-
-/** A stored request: its execution, its identity and its latest facts. */
-interface StoredRequest {
-  readonly execution: StoredExecution;
-  readonly payload: HumanDecisionPayload;
-  readonly facts: Facts;
-}
-const SessionRow = Schema.Struct({ id: Schema.String, title: Schema.NullOr(Schema.String) });
+/** A stored request and the payload key its execution is identified by. */
+const StoredRequest = Schema.Struct({ key: Schema.String, request: HumanDecisionRequest });
+/** An answered request and its answer. */
+const AnsweredRequest = Schema.Struct({ request: HumanDecisionRequest, answer: DecisionAnswer });
+/** The one row an aggregate query returns, its JSON under `value`. */
+const AggregateRow = Schema.Tuple([Schema.Struct({ value: Schema.String })]);
+const CountRow = Schema.Tuple([Schema.Struct({ count: Schema.Int })]);
+const OverlapChoiceRow = Schema.Struct({ choice: Schema.Literals(["wait", "proceed"]) });
+const RequestIdRow = Schema.Struct({ requestId: Schema.String });
 
 /** An answer must be for the request's kind; a pull request needs the GitHub CLI. */
 const answerFits = (kind: DecisionKind, answer: DecisionAnswer) =>
@@ -319,7 +298,6 @@ const sameAnswer = (left: DecisionAnswer, right: DecisionAnswer) =>
 
 const make = Effect.gen(function* () {
   const engine = yield* WorkflowEngine.WorkflowEngine;
-  const storage = yield* OwnerWorkflowStorage;
   const admission = yield* OwnerWorkflowAdmission;
   const workflows = yield* Workflows;
   const sql = yield* SqlClient.SqlClient;
@@ -340,155 +318,149 @@ const make = Effect.gen(function* () {
     operation: "decision",
     reason: KanbanStorageReason.cases.Missing.make({}),
   });
+  const decoded =
+    <S extends Schema.Top & { readonly DecodingServices: never }>(schema: S) =>
+    <A, E>(query: Effect.Effect<ReadonlyArray<A>, E>) =>
+      stored(Effect.flatMap(query, Schema.decodeUnknownEffect(Schema.Array(schema))));
+  /** Decodes the JSON an aggregate query builds, such as an array with one element per request. */
+  const aggregated =
+    <S extends Schema.Top & { readonly DecodingServices: never }>(schema: S) =>
+    <A, E>(query: Effect.Effect<ReadonlyArray<A>, E>) =>
+      stored(
+        Effect.flatMap(query, Schema.decodeUnknownEffect(AggregateRow)).pipe(
+          Effect.flatMap(([row]) => Schema.decodeEffect(Schema.fromJsonString(schema))(row.value)),
+        ),
+      );
 
-  const closureRow = SqlSchema.findOneOption({
-    Request: Schema.String,
-    Result: ClosureRow,
-    execute: (executionId) =>
-      sql`SELECT reason FROM human_decision_closures WHERE execution_id = ${executionId}`,
-  });
-  const closure = (executionId: string) => stored(closureRow(executionId));
-  const recordClosure = (executionId: string, reason: DecisionCloseReason, closedAt: string) =>
-    stored(sql`INSERT OR IGNORE INTO human_decision_closures (execution_id, reason, closed_at)
-      VALUES (${executionId}, ${reason}, ${closedAt})`);
-  const projectSessions = SqlSchema.findAll({
-    Request: Schema.String,
-    Result: SessionRow,
-    execute: (projectId) =>
-      sql`SELECT id, title FROM sessions WHERE project_id = ${projectId} AND parent_session_id IS NULL`,
-  });
+  /**
+   * Every stored request as one row `request`: its identity from the payload, its latest facts,
+   * and where it stands. A stored answer decides over a close, and an interrupt with no recorded
+   * reason is a close too.
+   */
+  const decisionRequests = sql`(
+    SELECT e.execution_id AS request_id,
+      e.payload_json ->> '$.sessionId' AS session_id,
+      e.payload_json ->> '$.goalInstanceId' AS goal_instance_id,
+      e.payload_json ->> '$.cardId' AS card_id,
+      e.payload_json ->> '$.key' AS key,
+      e.status AS execution_status,
+      facts.seq AS facts_seq,
+      facts.kind_json,
+      coalesce(e.created_at, facts.observed_at) AS created_at,
+      CASE
+        WHEN answer.execution_id IS NOT NULL THEN 'Answered'
+        WHEN closure.execution_id IS NOT NULL OR e.status = 'interrupted' THEN 'Closed'
+        ELSE 'Pending'
+      END AS state,
+      answer.exit_json -> '$.value' AS answer_json,
+      closure.reason AS close_reason
+    FROM owner_workflow_executions e
+    JOIN human_decision_facts facts ON facts.execution_id = e.execution_id
+      AND facts.seq = (SELECT max(latest.seq) FROM human_decision_facts latest
+        WHERE latest.execution_id = e.execution_id)
+    LEFT JOIN owner_workflow_deferreds answer ON answer.execution_id = e.execution_id
+      AND answer.deferred_name = ${DecisionAnswered.name}
+      AND answer.exit_json ->> '$._tag' = 'Success'
+    LEFT JOIN human_decision_closures closure ON closure.execution_id = e.execution_id
+    WHERE e.workflow_name = ${humanDecisionWorkflow}) request`;
+  /** A `request` row as the `HumanDecisionRequest` JSON. */
+  const requestJson = sql.literal(`json_object(
+    'requestId', request.request_id,
+    'sessionId', request.session_id,
+    'goalInstanceId', request.goal_instance_id,
+    'cardId', request.card_id,
+    'kind', json(request.kind_json),
+    'factsSeq', request.facts_seq,
+    'factsChanged', json(CASE WHEN request.facts_seq > 1 THEN 'true' ELSE 'false' END),
+    'createdAt', request.created_at,
+    'state', json(CASE request.state
+      WHEN 'Answered' THEN json_object('type', 'Answered', 'answer', json(request.answer_json))
+      WHEN 'Closed' THEN json_object('type', 'Closed', 'reason', request.close_reason)
+      ELSE json_object('type', 'Pending')
+    END))`);
+  /** Waits that are still open: not answered, not closed, and not interrupted. */
+  const openRequest = sql.literal(
+    `request.state = 'Pending' AND request.execution_status IN ('running', 'suspended')`,
+  );
+  /** The request's Goal is still its session's current Goal. */
+  const currentGoal = sql.literal(`EXISTS (SELECT 1 FROM workflow_goal_identities identity
+    WHERE identity.session_id = request.session_id
+      AND identity.goal_instance_id = request.goal_instance_id)`);
+  const replacedGoal: Condition = sql`NOT ${currentGoal}`;
+  const answered = sql.literal(`request.state = 'Answered'`);
+  const oldestFirst = sql.literal(`request.created_at, request.request_id`);
+  const newestFirst = sql.literal(`request.created_at DESC, request.request_id`);
+  type Condition = Statement.Fragment;
+  const inScope = (scope: DecisionScope): Condition =>
+    DecisionScope.$match(scope, {
+      Request: ({ requestId }): Condition => sql`request.request_id = ${requestId}`,
+      Card: ({ sessionId, goalInstanceId, cardId }): Condition =>
+        sql`request.session_id = ${sessionId} AND request.goal_instance_id = ${goalInstanceId}
+          AND request.card_id = ${cardId}`,
+      Goal: ({ sessionId, goalInstanceId }): Condition =>
+        sql`request.session_id = ${sessionId} AND request.goal_instance_id = ${goalInstanceId}`,
+    });
+  const ofKind = (kinds: EffectArray.NonEmptyReadonlyArray<DecisionKind["_tag"]>): Condition =>
+    sql`request.kind_json ->> '$.type' IN ${sql.in(kinds)}`;
 
-  const decoded = (execution: StoredExecution) =>
-    execution.workflowName === humanDecisionWorkflow
-      ? Result.getSuccess(Schema.decodeUnknownResult(HumanDecisionPayload)(execution.payload))
-      : Option.none();
-  const latestFacts = SqlSchema.findOneOption({
-    Request: Schema.String,
-    Result: FactsRow,
-    execute: (executionId) => sql`SELECT seq, kind_json, observed_at FROM human_decision_facts
-      WHERE execution_id = ${executionId} ORDER BY seq DESC LIMIT 1`,
-  });
-  /** A request's latest facts; none when there are none it can read. */
-  const factsOf = (executionId: string) =>
-    Effect.map(
-      stored(latestFacts(executionId)),
-      Option.flatMap((row) =>
-        Option.map(Result.getSuccess(decodeKind(row.kind_json)), (kind): Facts => ({
-          seq: row.seq,
-          kind,
-          json: row.kind_json,
-          observedAt: row.observed_at,
-        })),
-      ),
+  const requestsWhere = (conditions: ReadonlyArray<Condition>, order: Condition) =>
+    sql`SELECT json_group_array(json_object('key', request.key, 'request', json(${requestJson}))
+        ORDER BY ${order}) AS value
+      FROM ${decisionRequests} WHERE ${sql.and(conditions)}`.pipe(
+      aggregated(Schema.Array(StoredRequest)),
     );
+  const countWhere = (conditions: ReadonlyArray<Condition>) =>
+    stored(
+      Effect.flatMap(
+        sql`SELECT count(*) AS count FROM ${decisionRequests} WHERE ${sql.and(conditions)}`,
+        Schema.decodeUnknownEffect(CountRow),
+      ),
+    ).pipe(Effect.map(([row]) => row.count));
+  const read = (requestId: string) =>
+    Effect.map(
+      requestsWhere([inScope(DecisionScope.Request({ requestId }))], newestFirst),
+      EffectArray.head,
+    );
+  /** A request this owner just stored or answered, which must be there to read back. */
+  const readStored = (requestId: string) =>
+    Effect.flatMap(read(requestId), (found) => Effect.fromOption(found, () => missing));
+  /** The answer stored for a request, which must be there once its deferred completed. */
+  const storedAnswer = (requestId: string) =>
+    Effect.flatMap(readStored(requestId), ({ request }) =>
+      Match.valueTags(request.state, {
+        Answered: ({ answer }) => Effect.succeed(answer),
+        Pending: () => Effect.fail(missing),
+        Closed: () => Effect.fail(missing),
+      }),
+    );
+  const requestsOf = (conditions: ReadonlyArray<Condition>, order: Condition) =>
+    sql`SELECT json_group_array(json(${requestJson}) ORDER BY ${order}) AS value
+      FROM ${decisionRequests} WHERE ${sql.and(conditions)}`.pipe(
+      aggregated(Schema.Array(HumanDecisionRequest)),
+    );
+
+  /**
+   * Adds the facts seen at an occasion again to its open request when they changed. An answered
+   * or closed request keeps its facts: the answer was for that occasion. Returns whether it added
+   * them.
+   */
+  const appendFacts = (requestId: string, kind: DecisionKind) =>
+    Effect.gen(function* () {
+      const json = yield* stored(encodeKind(kind));
+      const now = yield* Clock.currentTimeMillis;
+      const added = yield* stored(sql`
+        INSERT INTO human_decision_facts (execution_id, seq, kind_json, observed_at)
+        SELECT request.request_id, request.facts_seq + 1, ${json}, ${now} FROM ${decisionRequests}
+        WHERE request.request_id = ${requestId} AND request.state = 'Pending'
+          AND request.kind_json IS NOT ${json}
+        RETURNING execution_id`);
+      return added.length > 0;
+    });
   const insertFacts = (executionId: string, seq: number, json: string) =>
     Effect.flatMap(
       Clock.currentTimeMillis,
       (now) => sql`INSERT INTO human_decision_facts (execution_id, seq, kind_json, observed_at)
         VALUES (${executionId}, ${seq}, ${json}, ${now})`,
-    );
-
-  const storedAnswer = (executionId: string) =>
-    Effect.map(stored(storage.deferredResult(executionId, DecisionAnswered.name)), (result) =>
-      Option.flatMap(result, (value) =>
-        Option.map(
-          Result.getSuccess(Schema.decodeUnknownResult(StoredAnswer)(value)),
-          (exit) => exit.value,
-        ),
-      ),
-    );
-
-  const stateOf = (execution: StoredExecution): Effect.Effect<DecisionState, KanbanStorageFailed> =>
-    Effect.flatMap(
-      storedAnswer(execution.executionId),
-      Option.match({
-        onSome: (answer) => Effect.succeed(DecisionState.Answered({ answer })),
-        onNone: () =>
-          Effect.map(
-            closure(execution.executionId),
-            Option.match({
-              onSome: (closed): DecisionState => DecisionState.Closed({ reason: closed.reason }),
-              onNone: (): DecisionState =>
-                execution.status === "interrupted"
-                  ? DecisionState.Closed({ reason: null })
-                  : DecisionState.Pending(),
-            }),
-          ),
-      }),
-    );
-
-  const view = ({ execution, payload, facts }: StoredRequest) =>
-    Effect.map(stateOf(execution), (state): HumanDecisionRequest => ({
-      requestId: execution.executionId,
-      sessionId: payload.sessionId,
-      goalInstanceId: payload.goalInstanceId,
-      cardId: payload.cardId,
-      kind: facts.kind,
-      factsSeq: facts.seq,
-      factsChanged: facts.seq > 1,
-      createdAt: execution.createdAt ?? facts.observedAt,
-      state,
-    }));
-
-  /** The request an execution holds; none for other workflows and for rows it cannot read. */
-  const requestOf = (execution: StoredExecution) =>
-    Option.match(decoded(execution), {
-      onNone: () => Effect.succeedNone,
-      onSome: (payload) =>
-        Effect.map(
-          factsOf(execution.executionId),
-          Option.map((facts): StoredRequest => ({ execution, payload, facts })),
-        ),
-    });
-  const read = (requestId: string) =>
-    Effect.flatMap(
-      stored(storage.execution(requestId)),
-      Option.match({ onNone: () => Effect.succeedNone, onSome: requestOf }),
-    );
-  /** A request this owner just stored or answered, which must be there to read back. */
-  const readStored = (requestId: string) =>
-    Effect.flatMap(read(requestId), (found) => Effect.fromOption(found, () => missing));
-
-  /** Every request of this kind; other workflows' executions and unreadable rows are skipped. */
-  const requests = (executions: ReadonlyArray<StoredExecution>) =>
-    Effect.forEach(executions, requestOf, { concurrency: 1 }).pipe(
-      Effect.flatMap((found) =>
-        Effect.forEach(EffectArray.getSomes(found), view, { concurrency: 1 }),
-      ),
-    );
-
-  /**
-   * Adds the facts seen at an occasion again to its open request when they changed, in one
-   * transaction. An answered or closed request keeps its facts: the answer was for that occasion.
-   * Returns whether it added them.
-   */
-  const appendFacts = (requestId: string, kind: DecisionKind) =>
-    Effect.flatMap(stored(encodeKind(kind)), (json) =>
-      sql
-        .withTransaction(
-          Effect.gen(function* () {
-            const found = yield* read(requestId);
-            if (Option.isNone(found) || found.value.facts.json === json) return false;
-            if (!DecisionState.$is("Pending")(yield* stateOf(found.value.execution))) return false;
-            yield* insertFacts(requestId, found.value.facts.seq + 1, json);
-            return true;
-          }),
-        )
-        .pipe(Effect.catchTag("SqlError", (cause) => Effect.fail(storageFailed(cause)))),
-    );
-
-  /** Waits that are still open: not answered and not closed. */
-  const open = () =>
-    stored(storage.pendingExecutions(humanDecisionWorkflow)).pipe(
-      Effect.flatMap(requests),
-      Effect.map((all) => all.filter((request) => Predicate.isTagged(request.state, "Pending"))),
-    );
-
-  /** Requests whose payload has these fields, in any state, newest first. */
-  const requestsWith = (payload: Partial<HumanDecisionPayload>) =>
-    stored(storage.executionsWith(humanDecisionWorkflow, payload)).pipe(
-      Effect.flatMap(requests),
-      Effect.map((all) => all.toSorted((left, right) => right.createdAt - left.createdAt)),
     );
 
   const pointer = (sessionId: string) => workflows.goalInstanceId(sessionId);
@@ -500,17 +472,16 @@ const make = Effect.gen(function* () {
   ) =>
     Effect.gen(function* () {
       const now = DateTime.formatIso(DateTime.makeUnsafe(yield* Clock.currentTimeMillis));
-      yield* recordClosure(request.requestId, reason, now);
+      yield* stored(sql`INSERT OR IGNORE INTO human_decision_closures
+        (execution_id, reason, closed_at) VALUES (${request.requestId}, ${reason}, ${now})`);
       yield* provideEngine(HumanDecisionExecution.interrupt(request.requestId));
       yield* events.publishSession(request.sessionId, "run-state");
     });
 
-  const closeWhere = (
-    matches: (request: HumanDecisionRequest) => boolean,
-    reason: DecisionCloseReason,
-  ) =>
+  /** Closes the open waits that meet every condition. Returns how many it closed. */
+  const closeWhere = (conditions: ReadonlyArray<Condition>, reason: DecisionCloseReason) =>
     Effect.gen(function* () {
-      const targets = (yield* open()).filter(matches);
+      const targets = yield* requestsOf([openRequest, ...conditions], oldestFirst);
       yield* Effect.forEach(targets, (request) => closeOne(request, reason), {
         discard: true,
         concurrency: 1,
@@ -519,56 +490,20 @@ const make = Effect.gen(function* () {
     });
 
   const closeSuperseded = (sessionId: string) =>
-    Effect.gen(function* () {
-      const current = yield* pointer(sessionId);
-      return yield* closeWhere(
-        (request) => request.sessionId === sessionId && request.goalInstanceId !== current,
-        "goal_replaced",
-      );
-    });
-
-  /** Open requests of the session's current Goal, oldest first. */
-  const pendingOf = (sessionIds: HashSet.HashSet<string>) =>
-    Effect.gen(function* () {
-      const requests = (yield* open()).filter((request) =>
-        HashSet.has(sessionIds, request.sessionId),
-      );
-      const current = HashMap.fromIterable(
-        yield* Effect.forEach(
-          EffectArray.dedupe(Iterable.map(requests, (request) => request.sessionId)),
-          (sessionId) =>
-            Effect.map(
-              pointer(sessionId),
-              (goalInstanceId) => [sessionId, goalInstanceId] as const,
-            ),
-          { concurrency: 1 },
-        ),
-      );
-      return requests
-        .filter((request) =>
-          Option.exists(
-            HashMap.get(current, request.sessionId),
-            (goalInstanceId) => goalInstanceId === request.goalInstanceId,
-          ),
-        )
-        .toSorted((left, right) => left.createdAt - right.createdAt);
-    });
+    closeWhere([sql`request.session_id = ${sessionId}`, replacedGoal], "goal_replaced");
 
   // Finish closes that a crash interrupted, and close waits whose Goal was replaced meanwhile.
+  const unfinishedCloses = yield* sql`
+    SELECT e.execution_id AS "requestId" FROM owner_workflow_executions e
+    JOIN human_decision_closures closure ON closure.execution_id = e.execution_id
+    WHERE e.workflow_name = ${humanDecisionWorkflow} AND e.status IN ('running', 'suspended')
+    ORDER BY e.execution_id`.pipe(decoded(RequestIdRow));
   yield* Effect.forEach(
-    yield* stored(storage.pendingExecutions(humanDecisionWorkflow)),
-    (execution) =>
-      Effect.when(
-        provideEngine(HumanDecisionExecution.interrupt(execution.executionId)),
-        Effect.map(closure(execution.executionId), Option.isSome),
-      ),
+    unfinishedCloses,
+    ({ requestId }) => provideEngine(HumanDecisionExecution.interrupt(requestId)),
     { discard: true, concurrency: 1 },
   );
-  yield* Effect.forEach(
-    EffectArray.dedupe(Iterable.map(yield* open(), (request) => request.sessionId)),
-    closeSuperseded,
-    { discard: true, concurrency: 1 },
-  );
+  yield* closeWhere([replacedGoal], "goal_replaced");
 
   return {
     /**
@@ -589,7 +524,7 @@ const make = Effect.gen(function* () {
           Effect.when(events.publishSession(input.sessionId, "run-state"), Effect.succeed(added));
         if (Option.isSome(yield* read(requestId))) {
           yield* changed(yield* appendFacts(requestId, input.kind));
-          return yield* view(yield* readStored(requestId));
+          return (yield* readStored(requestId)).request;
         }
         yield* Effect.when(
           Effect.fail(HumanDecisionRefused.make({ reason: "goal_superseded" })),
@@ -650,7 +585,7 @@ const make = Effect.gen(function* () {
         );
         yield* provideEngine(HumanDecisionExecution.execute(payload, { discard: true }));
         yield* events.publishSession(input.sessionId, "run-state");
-        return yield* view(yield* readStored(requestId));
+        return (yield* readStored(requestId)).request;
       }),
 
     /**
@@ -660,27 +595,27 @@ const make = Effect.gen(function* () {
      */
     answer: (input: DecisionAnswerInput) =>
       Effect.gen(function* () {
-        const { execution, payload, facts } = yield* Effect.flatMap(
-          read(input.requestId),
-          (found) =>
-            Effect.fromOption(found, () =>
-              HumanDecisionRefused.make({ reason: "request_missing" }),
-            ),
+        const { key, request } = yield* Effect.flatMap(read(input.requestId), (found) =>
+          Effect.fromOption(found, () => HumanDecisionRefused.make({ reason: "request_missing" })),
         );
         if (
-          payload.sessionId !== input.sessionId ||
-          payload.goalInstanceId !== input.goalInstanceId ||
-          payload.cardId !== input.cardId
+          request.sessionId !== input.sessionId ||
+          request.goalInstanceId !== input.goalInstanceId ||
+          request.cardId !== input.cardId
         )
           return yield* HumanDecisionRefused.make({ reason: "request_mismatch" });
         yield* Effect.when(
           Effect.fail(HumanDecisionRefused.make({ reason: "answer_invalid" })),
-          Effect.succeed(!answerFits(facts.kind, input.answer)),
+          Effect.succeed(!answerFits(request.kind, input.answer)),
         );
+        const payload: HumanDecisionPayload = {
+          sessionId: request.sessionId,
+          goalInstanceId: request.goalInstanceId,
+          cardId: request.cardId,
+          key,
+        };
         const settle = Effect.gen(function* () {
-          const answer = yield* Effect.flatMap(storedAnswer(execution.executionId), (found) =>
-            Effect.fromOption(found, () => missing),
-          );
+          const answer = yield* storedAnswer(input.requestId);
           yield* Effect.when(
             Effect.fail(HumanDecisionRefused.make({ reason: "answer_conflict" })),
             Effect.succeed(!sameAnswer(answer, input.answer)),
@@ -688,24 +623,24 @@ const make = Effect.gen(function* () {
           // Joins the run, so the card has moved when the answer returns. A failed move stays a
           // failure: the answer is stored, but the card did not leave human_decision.
           yield* provideEngine(HumanDecisionExecution.execute(payload));
-          return yield* view(yield* readStored(input.requestId));
+          return (yield* readStored(input.requestId)).request;
         });
         const admit = Effect.gen(function* () {
           // Compared without a lock: facts added between this and the answer are one step newer.
           yield* Effect.when(
             Effect.fail(HumanDecisionRefused.make({ reason: "facts_changed" })),
-            Effect.succeed(input.factsSeq !== facts.seq),
+            Effect.succeed(input.factsSeq !== request.factsSeq),
           );
           yield* Effect.when(
             Effect.andThen(
               closeOne(input, "goal_replaced"),
               Effect.fail(HumanDecisionRefused.make({ reason: "goal_superseded" })),
             ),
-            Effect.map(pointer(input.sessionId), (current) => current !== payload.goalInstanceId),
+            Effect.map(pointer(input.sessionId), (current) => current !== request.goalInstanceId),
           );
           const token = DurableDeferred.tokenFromExecutionId(DecisionAnswered, {
             workflow: HumanDecisionExecution,
-            executionId: execution.executionId,
+            executionId: request.requestId,
           });
           yield* provideEngine(
             DurableDeferred.succeed(DecisionAnswered, { token, value: input.answer }),
@@ -715,96 +650,107 @@ const make = Effect.gen(function* () {
           yield* events.publishSession(input.sessionId, "run-state");
           return settled;
         });
-        const state = yield* stateOf(execution);
-        return yield* Match.valueTags(state, {
+        return yield* Match.valueTags(request.state, {
           Answered: () => settle,
           Closed: () => Effect.fail(HumanDecisionRefused.make({ reason: "request_closed" })),
           Pending: () => admit,
         });
       }),
 
-    /** Ends open waits without an answer. Returns how many it closed. */
-    close: (scope: DecisionCloseScope, reason: DecisionCloseReason) =>
-      Match.valueTags(scope, {
-        Request: ({ requestId }) =>
-          closeWhere((request) => request.requestId === requestId, reason),
-        Card: (card) =>
-          closeWhere(
-            (request) =>
-              request.sessionId === card.sessionId &&
-              request.goalInstanceId === card.goalInstanceId &&
-              request.cardId === card.cardId,
-            reason,
-          ),
-        Goal: (goal) =>
-          closeWhere(
-            (request) =>
-              request.sessionId === goal.sessionId &&
-              request.goalInstanceId === goal.goalInstanceId,
-            reason,
-          ),
-      }),
+    /** Ends the scope's open waits without an answer. Returns how many it closed. */
+    close: (scope: DecisionScope, reason: DecisionCloseReason) =>
+      closeWhere([inScope(scope)], reason),
+
+    /** Ends the scope's open waits of these kinds without an answer. Returns how many it closed. */
+    closeKinds: (
+      scope: DecisionScope,
+      kinds: EffectArray.NonEmptyReadonlyArray<DecisionKind["_tag"]>,
+      reason: DecisionCloseReason,
+    ) => closeWhere([inScope(scope), ofKind(kinds)], reason),
 
     /** Closes the session's open waits whose Goal is no longer the session's current one. */
     closeSuperseded,
 
     /** A request in any state, for the orchestrator to read the answer after the card moved. */
     get: (requestId: string) =>
-      Effect.flatMap(read(requestId), (found) =>
-        Option.match(found, {
-          onNone: () => Effect.succeedNone,
-          onSome: (found) => Effect.asSome(view(found)),
-        }),
+      Effect.map(
+        read(requestId),
+        Option.map((found) => found.request),
+      ),
+
+    /** How many of the scope's waits are still open. */
+    countOpen: (scope: DecisionScope) => countWhere([openRequest, inScope(scope)]),
+
+    /** How many of the scope's requests of one kind stand where `state` says. */
+    count: (scope: DecisionScope, kind: DecisionKind["_tag"], state: DecisionState["_tag"]) =>
+      countWhere([inScope(scope), ofKind([kind]), sql`request.state = ${state}`]),
+
+    /**
+     * The Goal's answered requests whose follow-up the orchestrator loop has not done yet, oldest
+     * first, with their answers.
+     */
+    unfollowedAnswers: (sessionId: string, goalInstanceId: string) =>
+      sql`SELECT json_group_array(json_object('request', json(${requestJson}),
+          'answer', json(request.answer_json)) ORDER BY ${oldestFirst}) AS value
+        FROM ${decisionRequests}
+        WHERE ${sql.and([
+          inScope(DecisionScope.Goal({ sessionId, goalInstanceId })),
+          answered,
+          sql`NOT EXISTS (SELECT 1 FROM kanban_decision_followups followup
+            WHERE followup.request_id = request.request_id)`,
+        ])}`.pipe(aggregated(Schema.Array(AnsweredRequest))),
+
+    /**
+     * What a person chose for the card's newest answered file overlap with another Goal; none
+     * when nobody chose yet.
+     */
+    overlapChoice: (scope: DecisionScope, otherGoalInstanceId: string) =>
+      sql`SELECT request.answer_json ->> '$.choice' AS choice FROM ${decisionRequests}
+        WHERE ${sql.and([
+          inScope(scope),
+          ofKind(["FileOverlap"]),
+          answered,
+          sql`request.kind_json ->> '$.otherGoalInstanceId' = ${otherGoalInstanceId}`,
+          sql`request.answer_json ->> '$.type' = 'FileOverlap'`,
+        ])}
+        ORDER BY ${newestFirst} LIMIT 1`.pipe(
+        decoded(OverlapChoiceRow),
+        Effect.map((rows) => Option.map(EffectArray.head(rows), (row) => row.choice)),
       ),
 
     /** A card's requests in any state, newest first. */
     forCard: (sessionId: string, goalInstanceId: string, cardId: string) =>
-      requestsWith({ sessionId, goalInstanceId, cardId }),
+      requestsOf([inScope(DecisionScope.Card({ sessionId, goalInstanceId, cardId }))], newestFirst),
 
-    /** A Goal instance's requests in any state, newest first, for the loop to take up answers. */
+    /** A Goal instance's requests in any state, newest first. */
     forGoal: (sessionId: string, goalInstanceId: string) =>
-      requestsWith({ sessionId, goalInstanceId }),
+      requestsOf([inScope(DecisionScope.Goal({ sessionId, goalInstanceId }))], newestFirst),
 
     /** Unanswered requests of the session's current Goal, oldest first. */
-    pending: (sessionId: string) => pendingOf(HashSet.make(sessionId)),
+    pending: (sessionId: string) =>
+      requestsOf([openRequest, sql`request.session_id = ${sessionId}`, currentGoal], oldestFirst),
 
-    /** Unanswered requests across the project's sessions and their current Goals, oldest first. */
+    /**
+     * Unanswered requests across the project's conversations and their current Goals, oldest
+     * first, with the conversation's title and the card's title.
+     */
     inbox: (projectId: string) =>
-      Effect.gen(function* () {
-        const sessions = yield* stored(projectSessions(projectId));
-        const titles = HashMap.fromIterable(
-          Iterable.map(sessions, (session) => [session.id, session.title]),
-        );
-        const requests = yield* titles.pipe(HashMap.keys, HashSet.fromIterable, pendingOf);
-        const cardTitles = HashMap.fromIterable(
-          yield* Effect.forEach(
-            EffectArray.dedupe(Iterable.map(requests, (request) => request.sessionId)),
-            (sessionId) =>
-              Effect.map(
-                workflows.get(sessionId),
-                (state) =>
-                  [
-                    sessionId,
-                    HashMap.fromIterable(
-                      Iterable.map(state.plan?.steps ?? [], (step) => [step.id, step.title]),
-                    ),
-                  ] as const,
-              ),
-            { concurrency: 1 },
-          ),
-        );
-        return requests.map((request): DecisionInboxItem => ({
-          ...request,
-          sessionTitle: Option.getOrNull(HashMap.get(titles, request.sessionId)),
-          cardTitle: cardTitles.pipe(
-            HashMap.get(request.sessionId),
-            Option.flatMap(HashMap.get(request.cardId)),
-            Option.getOrElse(() =>
-              request.cardId === goalDecisionCardId ? "Goal" : request.cardId,
-            ),
-          ),
-        }));
-      }),
+      sql`SELECT json_group_array(json(json_set(${requestJson},
+          '$.sessionTitle', session.title,
+          '$.cardTitle', coalesce(
+            (SELECT step.value ->> '$.title'
+              FROM ${sql.literal(currentStatesSql)}, json_each(r.plan_json, '$.steps') step
+              WHERE w.session_id = request.session_id AND step.value ->> '$.id' = request.card_id),
+            CASE WHEN request.card_id = ${goalDecisionCardId} THEN 'Goal' ELSE request.card_id END
+          ))) ORDER BY ${oldestFirst}) AS value
+        FROM ${decisionRequests}
+        JOIN sessions session ON session.id = request.session_id
+        WHERE ${sql.and([
+          openRequest,
+          currentGoal,
+          sql`session.project_id = ${projectId}`,
+          sql`session.parent_session_id IS NULL`,
+        ])}`.pipe(aggregated(Schema.Array(DecisionInboxItem))),
   };
 });
 

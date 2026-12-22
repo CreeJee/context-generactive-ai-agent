@@ -68,7 +68,7 @@ import {
   type CardWorktree,
 } from "./worktree.ts";
 import {
-  DecisionCloseScope,
+  DecisionScope,
   type DecisionAsked,
   DecisionKind,
   DecisionOccasion,
@@ -563,11 +563,14 @@ const make = (options: KanbanOrchestratorOptions) =>
       }));
       const attemptNo = yield* latestAttempt(goal, card.id);
       // A person who answered sends the card on; a conflict after that is a new occasion.
-      const answered = Arr.countBy(
-        yield* decisions.forCard(goal.sessionId, goal.goalInstanceId, card.id),
-        (request) =>
-          Predicate.isTagged(request.kind, "IntegrationConflict") &&
-          Predicate.isTagged(request.state, "Answered"),
+      const answered = yield* decisions.count(
+        DecisionScope.Card({
+          sessionId: goal.sessionId,
+          goalInstanceId: goal.goalInstanceId,
+          cardId: card.id,
+        }),
+        "IntegrationConflict",
+        "Answered",
       );
       yield* askPerson(goal, card.id, "verify", {
         occasion: DecisionOccasion.IntegrationConflict({ attemptNo, answered }),
@@ -884,18 +887,8 @@ const make = (options: KanbanOrchestratorOptions) =>
 
     /** Follows each answered request of the board once, before cards are assigned. */
     const followAnswers = Effect.fnUntraced(function* (goal: KanbanGoal) {
-      const followed = yield* attempts.followedDecisions(goal.goalInstanceId);
-      const answered = (yield* decisions.forGoal(goal.sessionId, goal.goalInstanceId)).flatMap(
-        (request) =>
-          Match.valueTags(request.state, {
-            Answered: ({ answer }) =>
-              HashSet.has(followed, request.requestId) ? [] : [{ request, answer }],
-            Pending: () => [],
-            Closed: () => [],
-          }),
-      );
       yield* Effect.forEach(
-        answered.toReversed(),
+        yield* decisions.unfollowedAnswers(goal.sessionId, goal.goalInstanceId),
         ({ request, answer }) =>
           Effect.andThen(
             followAnswer(goal, request, answer),
@@ -907,9 +900,7 @@ const make = (options: KanbanOrchestratorOptions) =>
 
     /** Turns dead-lettered attempts of the Goal into blocked cards a person or the model requeues. */
     const blockDeadLetters = Effect.fnUntraced(function* (goal: KanbanGoal) {
-      const dead = (yield* attempts.deadLettered(cardQueueName)).filter(
-        (item) => item.goalInstanceId === goal.goalInstanceId,
-      );
+      const dead = yield* attempts.deadLetteredOfGoal(cardQueueName, goal.goalInstanceId);
       yield* Effect.forEach(
         dead,
         (item) =>
@@ -957,7 +948,7 @@ const make = (options: KanbanOrchestratorOptions) =>
       );
       yield* attempts.stopGoal(goalInstanceId);
       yield* decisions.close(
-        DecisionCloseScope.Goal({ sessionId: goal.sessionId, goalInstanceId }),
+        DecisionScope.Goal({ sessionId: goal.sessionId, goalInstanceId }),
         "card_stopped",
       );
       yield* scheduler.forget(goalInstanceId);
@@ -1650,7 +1641,7 @@ const make = (options: KanbanOrchestratorOptions) =>
        * failure is counted. Verifications go on. No look runs meanwhile.
        */
       stopCards: Effect.fn("KanbanOrchestrator.stopCards")(function* (sessionId: string) {
-        const goals = (yield* attempts.activeGoals).filter((goal) => goal.sessionId === sessionId);
+        const goals = yield* attempts.activeGoalsOfSession(sessionId);
         const steps = (yield* workflows.get(sessionId)).plan?.steps ?? [];
         yield* Effect.forEach(
           goals,
@@ -1676,7 +1667,7 @@ const make = (options: KanbanOrchestratorOptions) =>
        * No look runs meanwhile, so none starts a card after its board stopped.
        */
       stopSession: Effect.fn("KanbanOrchestrator.stopSession")(function* (sessionId: string) {
-        const goals = (yield* attempts.activeGoals).filter((goal) => goal.sessionId === sessionId);
+        const goals = yield* attempts.activeGoalsOfSession(sessionId);
         const steps = (yield* workflows.get(sessionId)).plan?.steps ?? [];
         yield* Effect.forEach(goals, (goal) => halt(goal, steps), {
           discard: true,
@@ -1694,11 +1685,10 @@ const make = (options: KanbanOrchestratorOptions) =>
         author: BoardAuthor,
       ) {
         const goalInstanceId = yield* workflows.goalInstanceId(sessionId);
-        const dead = (yield* attempts.deadLettered(cardQueueName)).filter(
-          (item) => item.goalInstanceId === goalInstanceId && item.cardId === cardId,
-        );
-        const item = dead.at(-1);
-        if (item === undefined) return false;
+        if (goalInstanceId === null) return false;
+        const dead = yield* attempts.lastDeadLetteredOfCard(cardQueueName, goalInstanceId, cardId);
+        if (Option.isNone(dead)) return false;
+        const item = dead.value;
         yield* attempts.updateLadder(item.goalInstanceId, cardId, (current) => ({
           ...current,
           reason: null,

@@ -218,9 +218,7 @@ const make = Effect.gen(function* () {
       ...judgements.flatMap((judgement) =>
         judgement.projectRoot === null ? [] : [judgement.projectRoot],
       ),
-      ...(yield* attempts.activeGoals)
-        .filter((goal) => goal.mode === "worktree")
-        .map((goal) => goal.projectRoot),
+      ...(yield* attempts.activeWorktreeRoots).map((row) => row.projectRoot),
     ]);
     // Several projects can share a repository; each gone folder counts once. The mutable map
     // keeps the order the folders were found in, which the warnings follow.
