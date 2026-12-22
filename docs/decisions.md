@@ -7555,6 +7555,8 @@ T3 Code 설정 패널·프로젝트 설정·Goal 보드 런타임 화면에는 �
   - 이력에서 내용을 없애는 기능(graceful remove)은 만들지 않는다. 프로젝트를 지울 때만 이력이 함께 사라진다.
 - `Wiki.readBaseAtRevision`은 그 revision까지의 승격을 다시 펼쳐 Base를 만들고, `Wiki.listEntryHistory`는 항목 하나의 변천을 준다. 테스트가 "최신 revision을 다시 펼친 것 = Base"를 고정한다.
 - 위키 화면은 SQL이 만든다(사용자): 읽은 행을 애플리케이션에서 거르고 합치지 않는다. Base와 Goal Overlay를 합친 항목 집합, revision 시점의 항목 집합(키마다 마지막 승격, `row_number()`), 페이지별 규칙 묶음(`json_group_array`)을 쿼리가 돌려주고, 코드는 스키마로 디코드만 한다. 용어의 대소문자 비교는 SQLite `lower()`라 ASCII만 접는다. 기존 유일 색인과 승격의 삭제 조건도 같은 `lower()`를 쓴다.
+- 뷰는 항목만 담는다(사용자): 읽은 항목을 `{ baseRevision, goalInstanceId, ...항목 }`으로 펼쳐 붙이면 타입은 모양만 맞추고, `goalInstanceId`는 "Overlay 없음"을 null로 실어 나른다. 그래서 `WikiView`는 항목만 담고, 읽기는 `readBase`·`readGoalView`·`readOverlayView`·`readBaseAtRevision`으로 나눴다. 어느 revision과 Overlay에서 읽었는지는 `readBaseRevision`·`activeOverlay`로 따로 묻는다. HTTP 응답은 이미 그 값을 뷰 바깥에 두고 있었다.
+- 없는 Overlay는 오류다: `approveOverlay`와 `promoteOverlay`는 Overlay가 없으면 `Option.none` 대신 `OverlayNotFound`로 실패한다. 위키를 쓰지 않은 Goal의 병합은 merge queue가 그 오류를 받아 넘기고, 승인 요청은 `overlay_not_found`로 거절된다. `detectOverlayConflicts`는 활성 Overlay를 받는다. 승인이 세는 스펙 항목, 순수성 검사 대상, 충돌 키(단어사전의 codeTerm 키 포함)는 SQL이 고른다.
 - Base를 Overlay와 같은 모양으로 둔다(사용자): 종류별 테이블 다섯 개(`wiki_domain_pages`, `wiki_domain_rules`, `wiki_knowledge`, `wiki_adrs`, `wiki_glossary`)를 `wiki_base_entries(kind, entry_key, entry JSON, changed_revision)` 하나로 옮기고 지웠다(`wikiBaseEntriesMigration`). 같은 위키를 두 모양으로 저장해 읽을 때마다 Base 행을 JSON으로 바꿔 합치던 쿼리가 행을 그대로 합치고, 승격은 종류별 분기 없이 Overlay 행을 지우고 복사하는 문장 두 개가 된다. 용어 code term 중복은 `lower(json_extract(entry, '$.codeTerm'))`의 부분 유일 색인이 막는다.
 - 남은 것: 누가 승인했는지는 아직 기록하지 않는다. 승인하는 곳이 여섯 군데(사용자의 승인, Plan 시작, 계획자 도구, merge queue, 엔진 MCP)라 주체를 따로 정해야 한다. 이력을 읽는 HTTP API와 화면도 없다.
 
@@ -7566,5 +7568,5 @@ T3 Code 설정 패널·프로젝트 설정·Goal 보드 런타임 화면에는 �
   - 위키화 단계: `gathering` → `proposing` → `saving_proposal`. 잡은 승격하지 않으므로 `promoting`을 쓰지 않는다.
   - 항목 이름은 단수형 타입과 복수형 모음으로 맞춘다: `GlossaryTerm`/`glossaryTerms`, `KnowledgeArticle`/`knowledgeArticles`. `WikiView`, `WikiDiff`, `list_wiki` 응답의 `knowledge`, `glossary`가 이 이름으로 바뀌었다.
   - 승인(approve)은 스펙을 잠그거나 제안을 받아들이는 일, 승격(promote)은 Base에 반영하는 일이다.
-- 이어서 맞춘 것(사용자): 제안은 id 접두사(`wiki-distill:`)가 아니라 `wiki_overlays.origin`(`goal` | `wiki_proposal`)으로 구분하고, 기존 제안 id는 uuid만 남긴다(`wikiProposalOriginMigration`, 승격된 이력을 고치는 동안만 더하기 전용 트리거를 내렸다 다시 만든다). 공유 노드 필터(`meaningfulNodeFilter`, `embeddedKindFilter`)와 그 쿼리의 별칭은 `node`, `node_vector`, `interpret_job`, `suppressed_node`다. `read_wiki_page`의 `kind`는 위키 항목 kind와 같은 `domain_page`, `adr`, `knowledge_article`이다.
+- 이어서 맞춘 것(사용자): 제안은 id 접두사(`wiki-distill:`)가 아니라 `wiki_overlays.origin`(`goal` | `wiki_proposal`)으로 구분하고, 기존 제안 id는 uuid만 남긴다(`wikiProposalOriginMigration`, 승격된 이력을 고치는 동안만 더하기 전용 트리거를 내렸다 다시 만든다). 대기 중인 제안인지는 `Wiki.findPendingWikiProposal`이 SQL에서 origin과 상태로 고른다. 공유 노드 필터(`meaningfulNodeFilter`, `embeddedKindFilter`)와 그 쿼리의 별칭은 `node`, `node_vector`, `interpret_job`, `suppressed_node`다. `read_wiki_page`의 `kind`는 위키 항목 kind와 같은 `domain_page`, `adr`, `knowledge_article`이다.
 - 그대로 둔 것: 저장된 kind 값(`glossary_term`, `knowledge_article` 등)은 이미 이 용어와 같다. 컬럼 이름 `goal_instance_id`는 제안의 id도 담지만 바꾸지 않았다.

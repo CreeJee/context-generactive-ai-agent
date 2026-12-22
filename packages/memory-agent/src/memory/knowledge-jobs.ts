@@ -1001,7 +1001,7 @@ const make = Effect.gen(function* () {
       const work: Effect.Effect<WikiCompileSummary, KnowledgeJobError> = Effect.gen(function* () {
         const { selection, runtime } = yield* resolveSelection(["planner", "improvement"]);
         const baseView = yield* wiki
-          .readView(projectId, null)
+          .readBase(projectId)
           .pipe(Effect.mapError(() => KnowledgeJobError.make({ reason: "storage" })));
         const clusters = yield* gatherClusters(projectId);
         if (clusters.length === 0) {
@@ -1313,12 +1313,9 @@ const make = Effect.gen(function* () {
 
   const requirePendingWikiProposal = (projectId: string, proposalId: string) =>
     Effect.gen(function* () {
-      const proposal = Option.filter(
-        yield* wiki
-          .activeOverlay(projectId, proposalId)
-          .pipe(Effect.mapError(() => KnowledgeJobError.make({ reason: "storage" }))),
-        ({ origin }) => origin === "wiki_proposal",
-      );
+      const proposal = yield* wiki
+        .findPendingWikiProposal(projectId, proposalId)
+        .pipe(Effect.mapError(() => KnowledgeJobError.make({ reason: "storage" })));
       if (Option.isNone(proposal)) return yield* WikiProposalNotPending.make({ proposalId });
     });
 

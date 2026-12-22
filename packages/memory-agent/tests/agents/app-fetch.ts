@@ -676,14 +676,20 @@ const route = Effect.fnUntraced(function* (
             "GET /api/sessions/:session/wiki",
             Effect.gen(function* () {
               const { projectId, goalInstanceId } = yield* goalOf(sessionId);
-              const view = yield* wiki.readView(projectId, goalInstanceId);
+              const view = yield* wiki.readGoalView(projectId, goalInstanceId);
               const overlay = yield* wiki.findOverlay(projectId, goalInstanceId);
               return {
                 goalInstanceId,
                 overlayStatus: Option.getOrNull(Option.map(overlay, ({ status }) => status)),
                 view,
-                diff: overlayDiff({ base: yield* wiki.readView(projectId, null), effective: view }),
-                conflicts: yield* wiki.detectOverlayConflicts(goalInstanceId),
+                diff: overlayDiff({ base: yield* wiki.readBase(projectId), effective: view }),
+                conflicts: yield* Option.match(
+                  yield* wiki.activeOverlay(projectId, goalInstanceId),
+                  {
+                    onNone: () => Effect.succeed([]),
+                    onSome: wiki.detectOverlayConflicts,
+                  },
+                ),
               };
             }),
           );

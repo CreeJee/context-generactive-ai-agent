@@ -401,8 +401,16 @@ const SessionStorageFailed = appRefusal(500, [
 /** The conversation has no Goal to read or change. */
 const GoalMissing = appRefusal(409, ["goal_missing"]);
 
-/** The Goal's spec cannot be locked: it is empty, names code, or its Overlay is not active. */
-const WikiChangeRefused = appRefusal(409, ["spec_empty", "domain_impure", "overlay_not_active"]);
+/**
+ * The Goal's spec cannot be locked: it is empty, names code, its Overlay is not active, or the Goal
+ * never wrote to the wiki.
+ */
+const WikiChangeRefused = appRefusal(409, [
+  "spec_empty",
+  "domain_impure",
+  "overlay_not_active",
+  "overlay_not_found",
+]);
 
 /** The Goal has no such question. */
 const UnknownQuestion = appRefusal(404, ["question_not_found"]);

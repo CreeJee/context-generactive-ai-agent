@@ -21,8 +21,6 @@ const entry: GlossaryTerm = {
 };
 
 const emptyView: WikiView = {
-  baseRevision: 0,
-  goalInstanceId: null,
   domainPages: [],
   knowledgeArticles: [],
   adrs: [],

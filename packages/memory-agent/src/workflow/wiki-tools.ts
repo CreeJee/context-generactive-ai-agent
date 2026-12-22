@@ -171,16 +171,21 @@ export const wikiToolHandlers = <E, R>(session: Effect.Effect<WikiToolSession, E
     Effect.gen(function* () {
       const wiki = yield* Wiki;
       const { projectId, goalInstanceId } = yield* session;
-      const view = yield* wiki.readView(projectId, goalInstanceId);
-      const overlay =
-        goalInstanceId === null
-          ? Option.none()
-          : yield* wiki.activeOverlay(projectId, goalInstanceId);
-      const conflicts =
-        goalInstanceId === null ? [] : yield* wiki.detectOverlayConflicts(goalInstanceId);
+      const overlay = yield* Option.match(Option.fromNullishOr(goalInstanceId), {
+        onNone: () => Effect.succeedNone,
+        onSome: (goal) => wiki.activeOverlay(projectId, goal),
+      });
+      const view = yield* Option.match(overlay, {
+        onNone: () => wiki.readBase(projectId),
+        onSome: wiki.readOverlayView,
+      });
+      const conflicts = yield* Option.match(overlay, {
+        onNone: () => Effect.succeed([]),
+        onSome: wiki.detectOverlayConflicts,
+      });
       return {
-        baseRevision: view.baseRevision,
-        goalInstanceId: view.goalInstanceId,
+        baseRevision: yield* wiki.readBaseRevision(projectId),
+        goalInstanceId: Option.getOrNull(Option.map(overlay, (active) => active.goalInstanceId)),
         overlayStatus: Option.getOrNull(Option.map(overlay, ({ status }) => status)),
         domainPages: view.domainPages.map(({ value, fromOverlay }) => ({ ...value, fromOverlay })),
         knowledgeArticles: view.knowledgeArticles.map(({ value, fromOverlay }) => ({
@@ -244,15 +249,15 @@ export const wikiToolHandlers = <E, R>(session: Effect.Effect<WikiToolSession, E
     Effect.gen(function* () {
       const wiki = yield* Wiki;
       const approved = yield* wiki.approveOverlay(projectId, goal);
-      if (Option.isNone(approved)) return { error: "overlay_not_active" as const, status: null };
       const merges = yield* Effect.serviceOption(GoalMerges);
       yield* Option.match(merges, {
         onNone: () => Effect.void,
         onSome: (found) => found.reverify(goal),
       });
-      return { approved: true as const, status: approved.value.status };
+      return { approved: true as const, status: approved.status };
     }).pipe(
       Effect.catchTags({
+        OverlayNotFound: () => Effect.succeed({ error: "overlay_not_found" as const }),
         OverlayEmpty: () => Effect.succeed({ error: "spec_empty" as const }),
         DomainLayerImpure: ({ kind, key, field, matched }) =>
           Effect.succeed({ error: "domain_impure" as const, kind, key, field, matched }),
@@ -353,7 +358,10 @@ export const wikiToolHandlers = <E, R>(session: Effect.Effect<WikiToolSession, E
     Effect.gen(function* () {
       const wiki = yield* Wiki;
       const current = yield* session;
-      const view = yield* wiki.readView(current.projectId, current.goalInstanceId);
+      const view = yield* Option.match(Option.fromNullishOr(current.goalInstanceId), {
+        onNone: () => wiki.readBase(current.projectId),
+        onSome: (goal) => wiki.readGoalView(current.projectId, goal),
+      });
       const adrs = view.adrs
         .filter(({ value }) => AdrStatus.guards.accepted(value.status))
         .map(({ value }) => ({

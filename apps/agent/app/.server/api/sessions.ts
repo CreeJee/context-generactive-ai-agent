@@ -199,14 +199,18 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
       wiki: ({ params: { session } }) =>
         Effect.gen(function* () {
           const { projectId, goalInstanceId } = yield* goalOf(session);
-          const view = yield* wiki.readView(projectId, goalInstanceId);
+          const view = yield* wiki.readGoalView(projectId, goalInstanceId);
           const overlay = yield* wiki.findOverlay(projectId, goalInstanceId);
+          const activeOverlay = yield* wiki.activeOverlay(projectId, goalInstanceId);
           return {
             goalInstanceId,
             overlayStatus: Option.getOrNull(Option.map(overlay, ({ status }) => status)),
             view,
-            diff: overlayDiff({ base: yield* wiki.readView(projectId, null), effective: view }),
-            conflicts: yield* wiki.detectOverlayConflicts(goalInstanceId),
+            diff: overlayDiff({ base: yield* wiki.readBase(projectId), effective: view }),
+            conflicts: yield* Option.match(activeOverlay, {
+              onNone: () => Effect.succeed([]),
+              onSome: wiki.detectOverlayConflicts,
+            }),
           };
         }).pipe(Effect.catchTags(factoryReadRefusals)),
       changeWiki: ({ params: { session }, payload }) =>
@@ -228,6 +232,7 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
             DomainLayerImpure: ({ field, matched }) =>
               Effect.fail({ error: "domain_impure", reason: `${field}: ${matched}` } as const),
             OverlayNotActive: () => Effect.fail({ error: "overlay_not_active" } as const),
+            OverlayNotFound: () => Effect.fail({ error: "overlay_not_found" } as const),
           }),
         ),
       questions: ({ params: { session } }) =>
