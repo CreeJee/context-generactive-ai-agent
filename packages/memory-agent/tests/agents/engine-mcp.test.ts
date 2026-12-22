@@ -278,6 +278,7 @@ testAgent()("engine MCP endpoint", (it) => {
         "read_engine_settings",
         "update_engine_settings",
         "list_projects",
+        "read_project",
         "configure_project",
         "configure_compatible_endpoint",
         "read_goal_agents",
@@ -1916,7 +1917,7 @@ testAgent()("engine MCP endpoint", (it) => {
         expect(registered.refused).toBe(false);
         expect(registered.value).toMatchObject({
           action: "register",
-          project: { root: secondDir, hidden: false, protectedBranches: ["main", "staging"] },
+          project: { root: secondDir, hiddenAt: null, protectedBranches: ["main", "staging"] },
         });
         // The scheduler's order names only the first project, so the new one has no place yet.
         expect(registered.value).not.toHaveProperty("project.order");
@@ -1963,6 +1964,32 @@ testAgent()("engine MCP endpoint", (it) => {
           projects: expect.arrayContaining([
             expect.objectContaining({ root: secondDir, hidden: true }),
           ]),
+        });
+        // The list names projects; their settings and Goal order are read one at a time.
+        expect(withHidden.value).not.toHaveProperty("projects.0.permissionMode");
+        expect(withHidden.value).not.toHaveProperty("projects.0.protectedBranches");
+        expect(withHidden.value).not.toHaveProperty("projects.0.goalOrder");
+
+        const byFolder = yield* called(client, "read_project", { folder: secondDir });
+        expect(byFolder.refused).toBe(false);
+        expect(byFolder.value).toMatchObject({
+          project: {
+            root: secondDir,
+            permissionMode: "auto",
+            crossRecallExcluded: true,
+            hiddenAt: expect.any(String),
+            folderMissing: false,
+            protectedBranches: ["main", "release"],
+            goalOrder: [],
+          },
+        });
+        const byId = yield* called(client, "read_project", { project: first.id });
+        expect(byId.refused).toBe(false);
+        expect(byId.value).toMatchObject({ project: { id: first.id, root: first.root } });
+        const unknown = yield* called(client, "read_project", { project: "no-such-project" });
+        expect(unknown).toEqual({
+          refused: true,
+          value: { error: "project_not_found", project: "no-such-project" },
         });
 
         const concurrency = yield* called(client, "update_engine_settings", {

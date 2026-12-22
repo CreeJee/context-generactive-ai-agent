@@ -397,6 +397,14 @@ const ListProjectsInput = Schema.Struct({
     Schema.Boolean.annotate({ description: "True also includes archived (hidden) projects." }),
   ),
 });
+const ReadProjectInput = Schema.Union([
+  Schema.Struct({
+    project: Schema.NonEmptyString.annotate({
+      description: "The project's id, or its name when no other project shares it.",
+    }),
+  }),
+  Schema.Struct({ folder: Folder }),
+]);
 const ConfigureProjectInput = Schema.Union([
   Schema.Struct({
     action: Schema.Literal("register"),
@@ -590,6 +598,9 @@ const manageKnowledgeJobsSchema = Schema.toStandardJSONSchemaV1(
 const listProjectsSchema = Schema.toStandardJSONSchemaV1(
   Schema.toStandardSchemaV1(ListProjectsInput),
 );
+const readProjectSchema = Schema.toStandardJSONSchemaV1(
+  Schema.toStandardSchemaV1(ReadProjectInput),
+);
 const configureProjectSchema = Schema.toStandardJSONSchemaV1(
   Schema.toStandardSchemaV1(ConfigureProjectInput),
 );
@@ -610,7 +621,7 @@ Inspect a Goal's subagents, card worktree folder and transcript with read_goal_a
 Look up what the engine remembers of the project with find_memory, read a match's whole original with read_evidence (a long one in pages; matchedSpan.start is the offset of the matching part), and follow it back to the user turn it answered, with the corrections made since, with trace_evidence.
 Read the project's wiki (domain pages and rules, ADRs, glossary) with list_wiki, read_wiki_page and read_glossary; pass a conversation to see its Goal's Overlay on top of Base.
 A Goal's stakeholder questions read with read_question_bundle (copy-paste text per role) and take an answer with answer_stakeholder_question; read_pre_release_briefing shows what the Goal changes before it merges, and approve_wiki_overlay locks or unlocks its spec.
-Read and update global engine settings with read_engine_settings and update_engine_settings, and manage registered projects and protected branches with list_projects and configure_project.
+Read and update global engine settings with read_engine_settings and update_engine_settings, and manage registered projects and protected branches with list_projects, read_project and configure_project.
 list_provider_accounts shows each provider's subscription accounts, compatible endpoints (with URL, key presence and registered models), quota, optional model catalogs and role slots (never a credential); select_provider_account switches a provider's active account or endpoint cleanly without altering role slots; set_model_selection sets or clears the default model, a conversation's model, or an individual role slot (planner, executor, verifier, skillRouter, improvement); configure_compatible_endpoint manages compatible endpoints, renames accounts/endpoints, discovers models, registers/removes models and tests models without ever taking or returning credentials.`;
 
 const jsonText = Schema.fromJsonString(Schema.Unknown);
@@ -1912,10 +1923,24 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
   });
 
   /**
-   * `order` is the project's place in the order the Goal scheduler serves projects, counted from
-   * 0; a project the app has not placed in that order has none.
+   * What a project list shows of a project: enough to tell projects apart (names repeat, roots
+   * do not) and to name one to read_project. `order` is its place in the order the Goal scheduler
+   * serves projects, counted from 0, and absent when the app has not placed it; `hidden` appears
+   * only on an archived project.
    */
-  const projectView = Effect.fnUntraced(function* (
+  const projectSummary = (project: ListedProject, projectOrder: ReadonlyArray<string>) => {
+    const order = projectOrder.indexOf(project.id);
+    return {
+      id: project.id,
+      name: project.name,
+      root: project.root,
+      ...optionalProperty("order", order === -1 ? undefined : order),
+      ...optionalProperty("hidden", project.hiddenAt === null ? undefined : true),
+    };
+  };
+
+  /** One project's settings and Goal order, which a project list leaves out. */
+  const projectDetail = Effect.fnUntraced(function* (
     project: ListedProject,
     projectOrder: ReadonlyArray<string>,
   ) {
@@ -1928,7 +1953,6 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
       ...optionalProperty("order", order === -1 ? undefined : order),
       permissionMode: project.permissionMode,
       crossRecallExcluded: project.crossRecallExcluded,
-      hidden: project.hiddenAt !== null,
       hiddenAt: project.hiddenAt,
       folderMissing: project.folderMissing,
       protectedBranches: kanban.protectedBranches,
@@ -2301,13 +2325,42 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     return yield* Option.match(chosen, {
       onNone: () => refused({ error: "project_not_found", folder }),
       onSome: (listed) =>
-        Effect.flatMap(
-          Effect.forEach(listed, (project) => projectView(project, projectOrder), {
-            concurrency: 4,
-          }),
-          (views) => answered({ projects: views }),
-        ),
+        answered({ projects: listed.map((project) => projectSummary(project, projectOrder)) }),
     });
+  });
+
+  /** The project a folder or a project reference names, among every listed project. */
+  const resolveProjectTarget = Effect.fnUntraced(function* (
+    projects: ReadonlyArray<ListedProject>,
+    target: { readonly project: string } | { readonly folder: string },
+  ) {
+    if ("folder" in target) {
+      return Option.match(yield* projectAt(projects, target.folder), {
+        onNone: () =>
+          Result.fail<ProjectResolutionFailure>({
+            error: "project_not_found",
+            project: target.folder,
+          }),
+        onSome: ({ id }) => Result.succeed(id),
+      });
+    }
+    return yield* resolveProjectId(projects, target.project);
+  });
+
+  const readProject = Effect.fn("EngineMcp.readProject")(function* (
+    input: typeof ReadProjectInput.Type,
+  ) {
+    const [projects, { projectOrder }] = yield* Effect.all(
+      [allListedProjects(true), api.kanbanSettings],
+      { concurrency: "unbounded" },
+    );
+    const targetId = yield* resolveProjectTarget(projects, input);
+    if (Result.isFailure(targetId)) return yield* refused(targetId.failure);
+    const found = projects.find(({ id }) => id === targetId.success);
+    if (found === undefined) {
+      return yield* refused({ error: "project_not_found", project: targetId.success });
+    }
+    return yield* answered({ project: yield* projectDetail(found, projectOrder) });
   });
 
   const configureProject = Effect.fn("EngineMcp.configureProject")(function* (
@@ -2322,7 +2375,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
           const { projectOrder } = yield* api.kanbanSettings;
           return yield* answered({
             action: "register",
-            project: found === undefined ? added : yield* projectView(found, projectOrder),
+            project: found === undefined ? added : yield* projectDetail(found, projectOrder),
           });
         }),
       ),
@@ -2334,17 +2387,10 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
               return yield* refused({ error: "invalid_input", reason: "project or folder needed" });
             }
             const projects = yield* allListedProjects(true);
-            const targetId =
-              folder !== undefined
-                ? Option.match(yield* projectAt(projects, folder), {
-                    onNone: () =>
-                      Result.fail<ProjectResolutionFailure>({
-                        error: "project_not_found",
-                        project: folder,
-                      }),
-                    onSome: ({ id }) => Result.succeed(id),
-                  })
-                : yield* resolveProjectId(projects, project ?? "");
+            const targetId = yield* resolveProjectTarget(
+              projects,
+              folder !== undefined ? { folder } : { project: project ?? "" },
+            );
             if (Result.isFailure(targetId)) return yield* refused(targetId.failure);
             const patch = {
               ...optionalProperty("permissionMode", permissionMode),
@@ -2365,7 +2411,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
             const { projectOrder } = yield* api.kanbanSettings;
             return yield* answered({
               action: "update",
-              project: yield* projectView(found, projectOrder),
+              project: yield* projectDetail(found, projectOrder),
             });
           }),
       ),
@@ -2861,11 +2907,21 @@ Answer only what the user decided. Answers the decision, the card before and aft
       "list_projects",
       {
         description:
-          "List registered engine projects in the order the Goal scheduler serves them, each with `order` (its place in that order from 0; absent when the app has not placed it), `permissionMode`, `crossRecallExcluded`, `hidden`, `folderMissing`, `protectedBranches`, and `goalOrder`. Pass `folder` to filter to the project owning that path; pass `includeHidden: true` to include archived projects. Read-only.",
+          "List registered engine projects in the order the Goal scheduler serves them, each with `id`, `name`, `root`, `order` (its place in that order from 0; absent when the app has not placed it) and `hidden: true` on an archived one. Read one project's settings with read_project. Pass `folder` to filter to the project owning that path; pass `includeHidden: true` to include archived projects. Read-only.",
         inputSchema: listProjectsSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
       },
       (input) => run(listProjects(input)),
+    );
+    server.registerTool(
+      "read_project",
+      {
+        description:
+          "Read one registered project, named by `project` (its id, or a name no other project shares) or by `folder` (a path in it): `id`, `name`, `root`, `order`, `permissionMode`, `crossRecallExcluded`, `hiddenAt`, `folderMissing`, `protectedBranches` and `goalOrder`. Archived projects are found too. Read-only.",
+        inputSchema: readProjectSchema,
+        annotations: { readOnlyHint: true, openWorldHint: false },
+      },
+      (input) => run(readProject(input)),
     );
     server.registerTool(
       "configure_project",
