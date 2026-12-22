@@ -64,7 +64,9 @@ it.live("the note kinds rebuild keeps every node, edge, index, trigger and issue
 
     expect(db.prepare("SELECT * FROM nodes ORDER BY seq").all()).toEqual(nodes);
     expect(db.prepare("SELECT * FROM edges ORDER BY rowid").all()).toEqual(edges);
-    expect(schemaOf(db)).toEqual(attached);
+    // Later migrations add their own indexes (nodes_meaningful_kind); every one attached before
+    // the rebuild must still be there as it was.
+    expect(schemaOf(db)).toEqual(expect.arrayContaining(attached));
     expect(db.prepare("SELECT seq FROM sqlite_sequence WHERE name = 'nodes'").get()).toEqual(
       issued,
     );
