@@ -31,7 +31,6 @@ import {
   MemorySearch,
   NodeKind,
   Nodes,
-  overlayDiff,
   type Project,
   ProjectNotFound,
   ProjectKnowledgeJobs,
@@ -45,10 +44,10 @@ import {
   Sessions,
   traceStructuredEvidence,
   Wiki,
+  wikiDiff,
 } from "memory-agent";
 import {
   AppApi,
-  type ChallengedProvenanceNode,
   ProjectKnowledgeJobCommand,
   type ProjectMemoryItem,
   type ProjectMemoryKindFilter,
@@ -60,12 +59,6 @@ import { kanbanRefusal } from "../kanban-failures.ts";
 const projectNotFound = () => Effect.fail({ error: "project_not_found" } as const);
 const wikiProposalNotPending = () => Effect.fail({ error: "wiki_proposal_not_pending" } as const);
 const memoryNodeNotFound = () => Effect.fail({ error: "memory_node_not_found" } as const);
-
-const OverlaySessionRow = Schema.Struct({
-  goal_instance_id: Schema.String,
-  session_id: Schema.NullOr(Schema.String),
-  session_title: Schema.NullOr(Schema.String),
-});
 
 const ProvenanceChallengeRow = Schema.Struct({
   target_id: Schema.String,
@@ -212,17 +205,6 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
         { concurrency: 1 },
       );
 
-    const overlaySessionRows = SqlSchema.findAll({
-      Request: Schema.String,
-      Result: OverlaySessionRow,
-      execute: (projectId) => sql`
-        SELECT o.goal_instance_id, g.session_id AS session_id, s.title AS session_title
-        FROM wiki_overlays o
-        LEFT JOIN workflow_goal_instances g ON g.goal_instance_id = o.goal_instance_id
-        LEFT JOIN sessions s ON s.id = g.session_id
-        WHERE o.project_id = ${projectId}`,
-    });
-
     const challengeRowsFor = (targetIds: ReadonlyArray<string>) =>
       targetIds.length === 0
         ? Effect.succeed(Arr.empty<typeof ProvenanceChallengeRow.Type>())
@@ -335,34 +317,6 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
           })(nodeIds).pipe(
             Effect.map((rows) => HashSet.fromIterable(Iterable.map(rows, (row) => row.node_id))),
           );
-
-    const summarizeChallenges = (
-      rows: ReadonlyArray<typeof ProvenanceChallengeRow.Type>,
-    ): ReadonlyArray<ChallengedProvenanceNode> => {
-      const ids = Arr.dedupe(rows.map((row) => row.target_id));
-      return ids.map((nodeId) => {
-        const mine = rows.filter((row) => row.target_id === nodeId);
-        const latest = mine[0];
-        return {
-          nodeId,
-          appliedCount: Arr.countBy(mine, (row) => row.status === "applied"),
-          unconfirmedCount: Arr.countBy(mine, (row) => row.status === "unconfirmed"),
-          latestReason: latest?.reason ?? null,
-          latestChallengingNodeId: latest?.node_id ?? null,
-        };
-      });
-    };
-
-    const wikiNodeIdsOf = (view: import("memory-agent").WikiView): ReadonlyArray<string> =>
-      Arr.dedupe(
-        [
-          ...view.domainPages.flatMap(({ value }) =>
-            value.rules.map((rule) => rule.provenance.nodeId),
-          ),
-          ...view.knowledgeArticles.map(({ value }) => value.provenance.nodeId),
-          ...view.glossaryTerms.map(({ value }) => value.provenance.nodeId),
-        ].filter((id): id is string => id !== undefined && id.length > 0),
-      );
 
     const storageFailure = () => Effect.fail({ error: "storage_failed" } as const);
 
@@ -524,55 +478,28 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
                 onNone: () => Effect.succeedNone,
                 onSome: (goal) => wiki.activeOverlay(project.id, goal),
               });
-              const base = yield* wiki.readBase(project.id);
               const view = yield* Option.match(selectedOverlay, {
-                onNone: () => Effect.succeed(base),
+                onNone: () => wiki.readBase(project.id),
                 onSome: wiki.readOverlayView,
               });
               const conflicts = yield* Option.match(selectedOverlay, {
                 onNone: () => Effect.succeed([]),
-                onSome: wiki.detectOverlayConflicts,
+                onSome: ({ goalInstanceId }) =>
+                  wiki.detectOverlayConflicts(project.id, goalInstanceId),
               });
-              const [overlayList, sessionMeta, questions, assumptions, challenges] =
-                yield* Effect.all(
-                  [
-                    wiki.listOverlays(project.id),
-                    overlaySessionRows(project.id),
-                    goalQuestions.listProjectQuestions(project.id),
-                    goalQuestions.listProjectAssumptions(project.id),
-                    challengeRowsFor(wikiNodeIdsOf(view)),
-                  ],
-                  { concurrency: 1 },
-                );
-              const sessionMap = HashMap.fromIterable(
-                Iterable.map(sessionMeta, (row) => [row.goal_instance_id, row] as const),
+              const diff = yield* Effect.transposeOption(
+                Option.map(selectedOverlay, ({ goalInstanceId }) =>
+                  Effect.map(wiki.readOverlayChanges(project.id, goalInstanceId), wikiDiff),
+                ),
               );
-              const overlays = yield* Effect.forEach(
-                overlayList,
-                (overlay) =>
-                  Effect.gen(function* () {
-                    const active = overlay.status === "draft" || overlay.status === "approved";
-                    const conflictCount = active
-                      ? (yield* wiki.detectOverlayConflicts({ ...overlay, projectId: project.id }))
-                          .length
-                      : 0;
-                    const meta = Option.getOrUndefined(
-                      HashMap.get(sessionMap, overlay.goalInstanceId),
-                    );
-                    return {
-                      goalInstanceId: overlay.goalInstanceId,
-                      sessionId: meta?.session_id ?? null,
-                      sessionTitle: meta?.session_title ?? null,
-                      origin: overlay.origin,
-                      status: overlay.status,
-                      baseRevisionAtOpen: overlay.baseRevisionAtOpen,
-                      openedAt: overlay.openedAt,
-                      promotedRevision: overlay.promotedRevision,
-                      entryCount: overlay.entryCount,
-                      conflictCount,
-                    };
-                  }),
-                { concurrency: 4 },
+              const [overlays, questions, assumptions, challengedProvenance] = yield* Effect.all(
+                [
+                  wiki.listOverlays(project.id),
+                  goalQuestions.listProjectQuestions(project.id),
+                  goalQuestions.listProjectAssumptions(project.id),
+                  wiki.listChallengedProvenance(project.id, selectedOverlay),
+                ],
+                { concurrency: 1 },
               );
               const openQuestions = questions
                 .filter((entry) => entry.question.answer === null)
@@ -587,12 +514,10 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
                   Option.map(selectedOverlay, ({ status }) => status),
                 ),
                 view,
-                diff: Option.getOrNull(
-                  Option.map(selectedOverlay, () => overlayDiff({ base, effective: view })),
-                ),
+                diff: Option.getOrNull(diff),
                 conflicts,
                 overlays,
-                challengedProvenance: summarizeChallenges(challenges),
+                challengedProvenance,
                 questions,
                 assumptions,
                 openBundles: questionBundles(openQuestions),

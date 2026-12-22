@@ -777,7 +777,7 @@ export {
   PreReleaseBriefingView,
   WikiDiff,
   preReleaseBriefing,
-  overlayDiff,
+  wikiDiff,
 } from "./questions/briefing.ts";
 export { Wiki, domainLayerImpurity, knowledgeLayerImpurity } from "./wiki/wiki.ts";
 export { KnowledgeArticle, WikiEntryKind, WikiView } from "./wiki/contracts.ts";
