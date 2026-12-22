@@ -1,5 +1,5 @@
 import { it } from "@effect/vitest";
-import { Effect, Layer } from "effect";
+import { Effect, Layer, Option } from "effect";
 import { describe, expect } from "vite-plus/test";
 import { DatabaseSync } from "node:sqlite";
 import { sqlExec } from "../../tests/support/sql.ts";
@@ -39,7 +39,10 @@ describe("Wiki.detectOverlayConflicts", () => {
       yield* wiki.putDomainPage("project", "alpha", page("order", "주문3"));
       yield* wiki.putDomainPage("project", "alpha", page("other", "기타"));
 
-      const first = yield* wiki.detectOverlayConflicts("goal");
+      const first = yield* Effect.flatMap(
+        wiki.openOverlay("project", "goal"),
+        wiki.detectOverlayConflicts,
+      );
       expect(
         first.map((c) => [
           c._tag,
@@ -51,7 +54,9 @@ describe("Wiki.detectOverlayConflicts", () => {
         ["overlay_overlap", "refund", "alpha"],
         ["overlay_overlap", "refund", "zeta"],
       ]);
-      expect(yield* wiki.detectOverlayConflicts("goal")).toEqual(first);
+      expect(
+        yield* Effect.flatMap(wiki.openOverlay("project", "goal"), wiki.detectOverlayConflicts),
+      ).toEqual(first);
     }).pipe(withWiki),
   );
 
@@ -64,7 +69,9 @@ describe("Wiki.detectOverlayConflicts", () => {
       yield* wiki.putDomainPage("project", "promoted", page("order", "주문2"));
       yield* wiki.putDomainPage("project", "dropped", page("order", "주문3"));
       yield* wiki.discardOverlay("dropped");
-      expect(yield* wiki.detectOverlayConflicts("goal")).toEqual([
+      expect(
+        yield* Effect.flatMap(wiki.openOverlay("project", "goal"), wiki.detectOverlayConflicts),
+      ).toEqual([
         {
           _tag: "overlay_overlap",
           kind: "domain_page",
@@ -74,7 +81,9 @@ describe("Wiki.detectOverlayConflicts", () => {
       ]);
 
       yield* wiki.promoteOverlay("promoted");
-      expect(yield* wiki.detectOverlayConflicts("goal")).toEqual([
+      expect(
+        yield* Effect.flatMap(wiki.openOverlay("project", "goal"), wiki.detectOverlayConflicts),
+      ).toEqual([
         {
           _tag: "base_changed",
           kind: "domain_page",
@@ -83,7 +92,7 @@ describe("Wiki.detectOverlayConflicts", () => {
           changedRevision: 2,
         },
       ]);
-      expect(yield* wiki.detectOverlayConflicts("dropped")).toEqual([]);
+      expect(Option.isNone(yield* wiki.activeOverlay("project", "dropped"))).toBe(true);
     }).pipe(withWiki),
   );
 });

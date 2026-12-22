@@ -202,8 +202,8 @@ export const preReleaseBriefing = Effect.fn("preReleaseBriefing")(function* (
   const wiki = yield* Wiki;
   const store = yield* GoalQuestions;
   const overlay = yield* wiki.findOverlay(projectId, goalInstanceId);
-  const base = yield* wiki.readView(projectId, null);
-  const effective = yield* wiki.readView(projectId, goalInstanceId);
+  const base = yield* wiki.readBase(projectId);
+  const effective = yield* wiki.readGoalView(projectId, goalInstanceId);
   const questions = yield* store.listQuestions(projectId, goalInstanceId);
   const assumptions = yield* store.listAssumptions(projectId, goalInstanceId);
   const overlayStatus = Option.getOrNull(Option.map(overlay, ({ status }) => status));

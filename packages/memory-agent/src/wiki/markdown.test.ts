@@ -5,8 +5,6 @@ import { renderWikiMarkdown } from "./markdown.ts";
 const provenance = { source: "user", quote: "said so" } as const;
 
 const view: WikiView = {
-  baseRevision: 3,
-  goalInstanceId: null,
   domainPages: [
     {
       fromOverlay: false,

@@ -131,7 +131,13 @@ export const followMergeInWiki = (input: {
     const wiki = yield* Wiki;
     if (input.state === null) return;
     yield* Match.value(input.state).pipe(
-      Match.tag("Merged", () => Effect.asVoid(wiki.promoteOverlay(input.goalInstanceId))),
+      Match.tag("Merged", () =>
+        wiki.promoteOverlay(input.goalInstanceId).pipe(
+          Effect.asVoid,
+          // A Goal that never wrote to the wiki has nothing to promote.
+          Effect.catchTag("OverlayNotFound", () => Effect.void),
+        ),
+      ),
       Match.tag("Stopped", () => wiki.discardOverlay(input.goalInstanceId)),
       Match.orElse(() => Effect.void),
       fallbackLogged("Wiki Overlay not settled after the Goal's merge", () => undefined),
@@ -557,6 +563,8 @@ const make = Effect.gen(function* () {
           ),
         OverlayNotActive: () =>
           Effect.succeedSome("The Goal's wiki spec is closed, so it cannot be locked again."),
+        OverlayNotFound: () =>
+          Effect.succeedSome("The Goal has no wiki spec, so it cannot be locked again."),
       }),
     );
     return { draft: true, refusal };

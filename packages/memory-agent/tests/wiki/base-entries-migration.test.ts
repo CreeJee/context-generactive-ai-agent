@@ -98,8 +98,8 @@ describe("wikiBaseEntriesMigration", () => {
   it.effect("moves every per-kind Base row into wiki_base_entries unchanged", () =>
     Effect.gen(function* () {
       const wiki = yield* Wiki;
-      const view = yield* wiki.readView("project", null);
-      expect(view.baseRevision).toBe(1);
+      const view = yield* wiki.readBase("project");
+      expect(yield* wiki.readBaseRevision("project")).toBe(1);
       expect(view.domainPages).toEqual([
         {
           value: { slug: "order", title: "주문", summary: "주문 요약", rules: [rule] },
