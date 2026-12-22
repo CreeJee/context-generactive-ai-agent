@@ -278,6 +278,7 @@ testAgent()("engine MCP endpoint", (it) => {
         "read_engine_settings",
         "update_engine_settings",
         "list_projects",
+        "read_project",
         "configure_project",
         "configure_compatible_endpoint",
         "read_goal_agents",
@@ -1844,7 +1845,32 @@ testAgent()("engine MCP endpoint", (it) => {
                 yield* Ref.set(scanStateRef, nextState);
                 return Response.json({ state: nextState });
               }
-              return Response.json({ state: yield* Ref.get(scanStateRef), scan: null });
+              return Response.json({
+                state: yield* Ref.get(scanStateRef),
+                scan: {
+                  generatedAt: "2026-12-18T00:00:00.000Z",
+                  reports: [
+                    {
+                      repository: "/work/app",
+                      file: "/store/improvements/app.md",
+                      markdown: "# A long report body",
+                      items: [
+                        {
+                          id: "tool-failure-1",
+                          repository: "/work/app",
+                          source: "tool_failure",
+                          title: "Tests time out under load",
+                          count: 3,
+                          evidence: ["node-1"],
+                          excerpts: ["an excerpt of the failing run"],
+                          latestAt: null,
+                          interpretation: { type: "failed", reason: "model_failed" },
+                        },
+                      ],
+                    },
+                  ],
+                },
+              });
             }
             return Response.json({ error: "not_found" }, { status: 404 });
           });
@@ -1861,8 +1887,28 @@ testAgent()("engine MCP endpoint", (it) => {
           goals: { concurrency: { configured: null } },
           memory: { summaryStartPercent: expect.any(Number) },
           tools: { kagi: { keyRegistered: false, enabled: false } },
-          improvements: { state: { type: "idle" } },
+          improvements: {
+            state: { type: "idle" },
+            scan: {
+              generatedAt: "2026-12-18T00:00:00.000Z",
+              reports: [
+                {
+                  repository: "/work/app",
+                  file: "/store/improvements/app.md",
+                  itemTitles: ["Tests time out under load"],
+                },
+              ],
+            },
+          },
         });
+        // Project order and role slots belong to list_projects and list_provider_accounts.
+        expect(initial.value).not.toHaveProperty("goals.projectOrder");
+        expect(initial.value).not.toHaveProperty("goals.roleSlots");
+        expect(initial.value).not.toHaveProperty("tools.skillRouter");
+        expect(initial.value).not.toHaveProperty("improvements.model");
+        const settingsText = yield* encodeJson(initial.value);
+        expect(settingsText).not.toContain("A long report body");
+        expect(settingsText).not.toContain("an excerpt of the failing run");
 
         const registered = yield* called(client, "configure_project", {
           action: "register",
@@ -1871,8 +1917,10 @@ testAgent()("engine MCP endpoint", (it) => {
         expect(registered.refused).toBe(false);
         expect(registered.value).toMatchObject({
           action: "register",
-          project: { root: secondDir, hidden: false, protectedBranches: ["main", "staging"] },
+          project: { root: secondDir, hiddenAt: null, protectedBranches: ["main", "staging"] },
         });
+        // The scheduler's order names only the first project, so the new one has no place yet.
+        expect(registered.value).not.toHaveProperty("project.order");
 
         const duplicate = yield* called(client, "configure_project", {
           action: "register",
@@ -1917,6 +1965,32 @@ testAgent()("engine MCP endpoint", (it) => {
             expect.objectContaining({ root: secondDir, hidden: true }),
           ]),
         });
+        // The list names projects; their settings and Goal order are read one at a time.
+        expect(withHidden.value).not.toHaveProperty("projects.0.permissionMode");
+        expect(withHidden.value).not.toHaveProperty("projects.0.protectedBranches");
+        expect(withHidden.value).not.toHaveProperty("projects.0.goalOrder");
+
+        const byFolder = yield* called(client, "read_project", { folder: secondDir });
+        expect(byFolder.refused).toBe(false);
+        expect(byFolder.value).toMatchObject({
+          project: {
+            root: secondDir,
+            permissionMode: "auto",
+            crossRecallExcluded: true,
+            hiddenAt: expect.any(String),
+            folderMissing: false,
+            protectedBranches: ["main", "release"],
+            goalOrder: [],
+          },
+        });
+        const byId = yield* called(client, "read_project", { project: first.id });
+        expect(byId.refused).toBe(false);
+        expect(byId.value).toMatchObject({ project: { id: first.id, root: first.root } });
+        const unknown = yield* called(client, "read_project", { project: "no-such-project" });
+        expect(unknown).toEqual({
+          refused: true,
+          value: { error: "project_not_found", project: "no-such-project" },
+        });
 
         const concurrency = yield* called(client, "update_engine_settings", {
           change: { setting: "concurrency", concurrency: 3 },
@@ -1929,6 +2003,18 @@ testAgent()("engine MCP endpoint", (it) => {
           change: { setting: "project_order", project: secondDir, before: first.id },
         });
         expect(order.refused).toBe(false);
+        const ordered = yield* called(client, "list_projects", { includeHidden: true });
+        expect(ordered.refused).toBe(false);
+        expect(ordered.value).toHaveProperty(
+          "projects.0",
+          expect.objectContaining({ root: secondDir, order: 0 }),
+        );
+        expect(ordered.value).toHaveProperty(
+          "projects.1",
+          expect.objectContaining({ id: first.id, order: 1 }),
+        );
+        // Other tests' projects, which the scheduler's order does not name, follow without a place.
+        expect(ordered.value).not.toHaveProperty("projects.2.order");
         const summary = yield* called(client, "update_engine_settings", {
           change: { setting: "summary_start", summaryStartPercent: 30 },
         });

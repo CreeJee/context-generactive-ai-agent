@@ -304,8 +304,8 @@
 - Anthropic 구독 OAuth 토큰으로 `/v1/models`를 호출하면 모델 추론 권한이 있어도 403이 반환된다. 모델 선택 UI는 이 API를 entitlement 근거로 사용하지 않는다.
 - Claude 모델 목록은 앱이 이미 설치한 `@tanstack/ai-anthropic`의 `ANTHROPIC_MODELS` 메타데이터에서 만든다. 실제 계정 entitlement는 실행 요청의 provider 응답으로 검증하며, OpenAI 구독 모델은 기존 원격 카탈로그를 유지한다.
 - 이 결정은 개발 서버 시작과 모델 선택 시 불필요한 403, 토큰 갱신, 재시도 왕복을 제거한다.
-- 수정(2026-10-13): 구독 요청이 밝히는 Claude Code 버전(`User-Agent`, billing header의 `cc_version`)은 `claudeCodeVersion` 한 곳에서 관리한다. 모델마다 최소 Claude Code 버전이 있어(Opus 5.5는 2.1.280), 옛 버전을 밝히면 새 모델만 실패한다. 새 모델을 목록에 받을 때 이 값을 현재 Claude Code 릴리스로 올린다.
-- 수정(2026-10-13): Opus 5.5와 Fable 5.1은 thinking을 끌 수 없다. 이 두 모델의 구독 요청에만 `thinking: { type: "adaptive", display: "summarized", block_binding: { prefix_mismatch_behavior: "drop_block" } }`와 `thinking-binding-controls-2026-08-01` 베타를 보낸다. `display`가 없으면 빈 thinking이 오고, `block_binding`이 없으면 압축·모델 전환·system/도구 변경 뒤 옛 서명 thinking이 요청 전체를 거절시킨다. 요청 본문 정리 Schema가 모르는 필드를 지워 `output_config`(effort)가 전송되지 않던 문제도 함께 고쳤다.
+- 수정(2026-10-13): 구독 요청이 밝히는 Claude Code 버전(`User-Agent`, billing header의 `cc_version`)은 `claudeCodeVersion` 한 곳에서 관리한다. 모델마다 최소 Claude Code 버전이 있어(Opus 5.5는 2.1.280), 옛 버전을 밝히면 새 모델만 실패한다. 새 모델을 목록에 받을 때 이 값을 현재 Claude Code 릴리스로 올린다. (2026-12-22에 User-Agent는 위장을 그만두며 빠졌고, 이 값은 billing 블록에만 남는다. 아래 "Claude 구독 요청에서 Claude Code 위장 제거" 참고.)
+- 수정(2026-10-13): Opus 5.5와 Fable 5.1은 thinking을 끌 수 없다(2026-12-22: Opus 5.6, Sonnet 5.6도 같다). 이 두 모델의 구독 요청에만 `thinking: { type: "adaptive", display: "summarized", block_binding: { prefix_mismatch_behavior: "drop_block" } }`와 `thinking-binding-controls-2026-08-01` 베타를 보낸다. `display`가 없으면 빈 thinking이 오고, `block_binding`이 없으면 압축·모델 전환·system/도구 변경 뒤 옛 서명 thinking이 요청 전체를 거절시킨다. 요청 본문 정리 Schema가 모르는 필드를 지워 `output_config`(effort)가 전송되지 않던 문제도 함께 고쳤다.
 
 ### Provider 간 대화 전환 (2026-09-21)
 
@@ -7488,8 +7488,8 @@ MCP·ACP의 보드 변경은 `change_goal_board`의 `BoardChange` 하나로 둔�
 
 T3 Code 설정 패널·프로젝트 설정·Goal 보드 런타임 화면에는 노출되지만 타 에이전트가 접근할 수 없던 표면들을 `AppApi`를 거치는 7개 도구로 `engine-mcp`에 추가했다.
 
-- **전역 설정(`read_engine_settings`, `update_engine_settings`)**: `goals`(동시성·프로젝트 순서·역할 슬롯), `memory`(요약 시작 비율·recall·임베딩·모델 다운로드·해석 실패 재시도·대화 가져오기), `tools`(skillRouter·Kagi on/off·이미지 생성·타 공급자 미디어 동의), `improvements`(모델 슬롯·스캔 시작/중지·리포트). `JsonTaggedUnion` 응답은 항상 `Schema.encodeEffect`로 인코딩해 `_tag`를 내보내지 않는다.
-- **프로젝트(`list_projects`, `configure_project`)**: 등록된 프로젝트(숨김 포함)·`permissionMode`·`crossRecallExcluded`·`protectedBranches`·`goalOrder` 조회와 폴더 등록(`project_rejected`의 `reason` 전달)·설정 변경.
+- **전역 설정(`read_engine_settings`, `update_engine_settings`)**: `goals`(동시성·프로젝트 순서·역할 슬롯), `memory`(요약 시작 비율·recall·임베딩·모델 다운로드·해석 실패 재시도·대화 가져오기), `tools`(skillRouter·Kagi on/off·이미지 생성·타 공급자 미디어 동의), `improvements`(모델 슬롯·스캔 시작/중지·리포트 요약). 리포트는 저장소, 리포트 파일 경로, 항목 제목만 돌려주고 본문과 근거는 그 파일에서 읽는다(2026-12-22, 본문까지 실으면 응답 하나가 17만 자에 달했다). 읽기 응답은 다른 도구가 이미 돌려주는 데이터를 싣지 않는다. 프로젝트 순서는 `list_projects`가 그 순서로 정렬하고 프로젝트마다 `order`를 붙여 돌려주며, 역할 슬롯(planner·executor·verifier·skillRouter·improvement)은 `list_provider_accounts`만 돌려준다(2026-12-22, 프로젝트 102개의 순서 목록만으로 1.5만 자였다). 순서 변경(`project_order`)은 여전히 `update_engine_settings`로 한다. `JsonTaggedUnion` 응답은 항상 `Schema.encodeEffect`로 인코딩해 `_tag`를 내보내지 않는다.
+- **프로젝트(`list_projects`, `read_project`, `configure_project`)**: `list_projects`는 등록된 프로젝트(숨김 포함)를 Goal 스케줄러가 처리하는 순서로 정렬해, 프로젝트를 구별하는 데 필요한 것만 돌려준다. `id`, `name`, `root`(이름은 겹칠 수 있다), 순서 위치 `order`(순서에 없으면 생략), 숨긴 프로젝트에만 붙는 `hidden: true`다. 설정과 Goal 순서(`permissionMode`·`crossRecallExcluded`·`hiddenAt`·`folderMissing`·`protectedBranches`·`goalOrder`)는 `read_project`로 한 프로젝트씩 읽는다(2026-12-22, 목록마다 상세를 실으면 프로젝트 102개에 3만 자였고 프로젝트마다 앱 API를 한 번씩 불렀다). `configure_project`는 폴더 등록(`project_rejected`의 `reason` 전달)과 설정 변경을 하고, 바뀐 프로젝트를 `read_project`와 같은 형태로 돌려준다.
 - **호환 엔드포인트(`configure_compatible_endpoint` + `list_provider_accounts` 확장)**: 키체인에 저장된 API 키를 받거나 내보내지 않고 엔드포인트 URL/모델 메타데이터 조회, 추가/갱신/이름 변경/삭제, 모델 탐색·등록·삭제·테스트를 지원한다.
 - **세션·서브에이전트 런타임(`read_goal_agents`, `control_goal_session`)**: 서브에이전트 목록, 카드 worktree 경로(`cardFolder`), 트랜스크립트 요약(원시 인자/결과 제외), 승인 응답(`answer_approval`), 서브에이전트 메시지(`message_subagent`), 대기열(`enqueue_message`·`read_queue`·`remove_queued`), 세션 권한 모드(`null` 복원 포함), 스킬 조회/비활성화, 이름 변경, 취소, 압축(`compact`).
 
@@ -7559,6 +7559,17 @@ T3 Code 설정 패널·프로젝트 설정·Goal 보드 런타임 화면에는 �
 - 없는 Overlay는 오류다: `approveOverlay`와 `promoteOverlay`는 Overlay가 없으면 `Option.none` 대신 `OverlayNotFound`로 실패한다. 위키를 쓰지 않은 Goal의 병합은 merge queue가 그 오류를 받아 넘기고, 승인 요청은 `overlay_not_found`로 거절된다. `detectOverlayConflicts`는 활성 Overlay를 받는다. 승인이 세는 스펙 항목, 순수성 검사 대상, 충돌 키(단어사전의 codeTerm 키 포함)는 SQL이 고른다.
 - Base를 Overlay와 같은 모양으로 둔다(사용자): 종류별 테이블 다섯 개(`wiki_domain_pages`, `wiki_domain_rules`, `wiki_knowledge`, `wiki_adrs`, `wiki_glossary`)를 `wiki_base_entries(kind, entry_key, entry JSON, changed_revision)` 하나로 옮기고 지웠다(`wikiBaseEntriesMigration`). 같은 위키를 두 모양으로 저장해 읽을 때마다 Base 행을 JSON으로 바꿔 합치던 쿼리가 행을 그대로 합치고, 승격은 종류별 분기 없이 Overlay 행을 지우고 복사하는 문장 두 개가 된다. 용어 code term 중복은 `lower(json_extract(entry, '$.codeTerm'))`의 부분 유일 색인이 막는다.
 - 남은 것: 누가 승인했는지는 아직 기록하지 않는다. 승인하는 곳이 여섯 군데(사용자의 승인, Plan 시작, 계획자 도구, merge queue, 엔진 MCP)라 주체를 따로 정해야 한다. 이력을 읽는 HTTP API와 화면도 없다.
+
+## Claude 구독 요청에서 Claude Code 위장 제거, Opus 5.6·Sonnet 5.6 추가 (2026-12-22)
+
+- 계기: jcode가 2026-11-05 실측 뒤 Claude Code 위장을 걷어냈다(`1jehuang/jcode` `fd0ea5999`, `d84831699`). 우리 요청은 system 맨 앞에 "You are a Claude agent, built on Anthropic's Claude Agent SDK."를 넣었고, 모델은 이 문장을 믿고 자기가 Agent SDK로 만들어졌다고 답했다.
+- 실측(2026-12-22, 이 기기의 Claude 구독, Claude Code 2.1.355 요청과 비교): Opus 5.6, Opus 5.5, Sonnet 5.6 모두
+  - Claude Code 헤더(`claude-cli/...` User-Agent, `x-app`, `X-Stainless-*`, `X-Claude-Code-Session-Id`, browser-access, `claude-code-20250219` beta)와 SDK 문장이 없어도 200이고, 같은 7일 사용량 버킷으로 잡혔다.
+  - billing 블록이 없으면 429 `rate_limit_error`다. 버전 문자열은 검사하지 않았다(`2.1.296`+`cch`, `2.1.355`, 틀린 지문 모두 200).
+  - Opus 5.6과 Sonnet 5.6은 `thinking.type: disabled`를 400으로 거절하고 `block_binding`을 받는다.
+- 결정: Anthropic 구독 요청은 billing 블록과 `oauth-2025-04-20` beta만 Claude Code와 맞춘다. User-Agent는 `context-agent`다. billing 블록은 현재 Claude Code 형식(`cc_version=<버전>; cc_entrypoint=sdk-cli;`, `cch` 없음)으로 보내고, 버전은 `claudeCodeVersion`을 새 모델이 나올 때 현재 릴리스로 올린다. Claude Code가 버전 뒤에 붙이는 메시지 지문(`2.1.355.433`)은 검사되지 않아 만들지 않는다.
+- Opus 5.6, Sonnet 5.6을 모델 목록에 넣고 thinking을 끌 수 없는 모델로 다룬다. 계정 카탈로그의 기본 모델은 Opus 5.6이다(사용자 결정, 2026-12-22).
+- 남은 것: OpenAI 구독 요청의 `originator: codex_cli_rs`는 이번에 실측하지 않아 그대로 둔다. Anthropic이 검사를 바꾸면 429가 바로 나므로 그때 이 실측을 다시 한다.
 
 ## 위키 용어를 하나로 맞춘다 (2026-12-21)
 

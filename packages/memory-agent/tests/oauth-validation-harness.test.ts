@@ -672,13 +672,12 @@ describe.each(["openai", "anthropic"] as const)("%s OAuth validation harness", (
           expect(fake.modelHeaders[0]?.["chatgpt-account-id"]).toBe("account-internal-1");
         if (provider === "anthropic") {
           expect(fake.modelHeaders[0]?.["anthropic-version"]).toBe("2023-06-01");
-          expect(fake.modelHeaders[0]?.["anthropic-beta"]).toContain("claude-code-20250219");
           expect(fake.modelHeaders[0]?.["anthropic-beta"]).toContain("oauth-2025-04-20");
-          expect(fake.modelHeaders[0]?.["x-claude-code-session-id"]).toBeTruthy();
+          expect(fake.modelHeaders[0]?.["anthropic-beta"]).not.toContain("claude-code-");
+          expect(fake.modelHeaders[0]?.["user-agent"]).toBe("context-agent");
           expect(fake.modelHeaders[0]?.["x-client-request-id"]).toBeTruthy();
-          expect(fake.modelHeaders[0]?.["anthropic-dangerous-direct-browser-access"]).toBe("true");
           expect(fake.modelBodies[0]).toContain("x-anthropic-billing-header");
-          expect(fake.modelBodies[0]).toContain("Claude Agent SDK");
+          expect(fake.modelBodies[0]).not.toContain("Claude Agent SDK");
           expect(fake.modelBodies[0]).toContain('\\"account_uuid\\":\\"unknown-account\\"');
           expect(fake.modelBodies[0]).toContain('"metadata":{"user_id":');
           expect(fake.modelBodies[0]).not.toContain("access-secret");

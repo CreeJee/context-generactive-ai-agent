@@ -562,13 +562,6 @@ export interface SubscriptionOAuthClientOptions {
   readonly now?: () => number;
 }
 
-/** The SDK's own operating system names; other platforms send Node's name. */
-const stainlessOsNames: Partial<Record<NodeJS.Platform, string>> = {
-  darwin: "MacOS",
-  win32: "Windows",
-  linux: "Linux",
-};
-
 const utf8 = new TextEncoder();
 // Equal-length inputs are compared in constant time: every byte is folded in, with no early exit.
 const safeEqual = (left: string, right: string) => {
@@ -1168,10 +1161,7 @@ export const createSubscriptionOAuthClient = Effect.fnUntraced(function* (
     headers.set("Authorization", `Bearer ${credential.accessToken}`);
     if (protocol.provider === "openai" && credential.accountId !== undefined)
       headers.set("chatgpt-account-id", credential.accountId);
-    if (protocol.provider === "anthropic") {
-      headers.set("x-client-request-id", yield* requestId);
-      headers.set("X-Claude-Code-Session-Id", anthropicSessionId);
-    }
+    if (protocol.provider === "anthropic") headers.set("x-client-request-id", yield* requestId);
     return yield* Effect.tryPromise({
       try: (signal) =>
         fetcher(url, {
@@ -1286,14 +1276,11 @@ export const createSubscriptionOAuthClient = Effect.fnUntraced(function* (
         headers.set("chatgpt-account-id", current.accountId);
       if (protocol.provider === "anthropic") {
         headers.set("x-client-request-id", yield* requestId);
-        headers.set("X-Claude-Code-Session-Id", anthropicSessionId);
         if (prepared.betas.length > 0)
           headers.set(
             "anthropic-beta",
             [headers.get("anthropic-beta"), ...prepared.betas].filter(isTruthy).join(","),
           );
-        headers.set("X-Stainless-Arch", process.arch === "x64" ? "x64" : process.arch);
-        headers.set("X-Stainless-OS", stainlessOsNames[process.platform] ?? process.platform);
       }
       return yield* Effect.tryPromise({
         try: (signal) =>

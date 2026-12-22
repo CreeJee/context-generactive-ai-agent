@@ -69,13 +69,15 @@ const openRelay = Effect.fnUntraced(function* (file: string) {
   return { sql, relay, scope };
 });
 
+// Waits up to 2 s for the session to hold `count` approvals: the asking workflow registers its
+// approval on its own fiber, which a busy CI runner reaches later than back-to-back retries do.
 const pending = (relay: RelayedApprovals["Service"], sessionId: string, count: number) =>
   relay.pending(sessionId).pipe(
     Effect.filterOrFail(
       (approvals) => approvals.length === count,
-      (approvals) => approvals.length,
+      (approvals) => `expected ${count} pending approvals, found ${approvals.length}`,
     ),
-    Effect.retry(Schedule.recurs(100)),
+    Effect.retry({ schedule: Schedule.spaced("10 millis"), times: 200 }),
   );
 
 // Looks for the completed workflow 100 times, yielding to it between looks.
