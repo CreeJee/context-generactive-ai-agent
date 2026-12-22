@@ -13,7 +13,6 @@ import {
   Effect,
   FileSystem,
   HashMap,
-  Iterable,
   Match,
   Option,
   Result,
@@ -398,6 +397,16 @@ const ListProjectsInput = Schema.Struct({
     Schema.Boolean.annotate({ description: "True also includes archived (hidden) projects." }),
   ),
 });
+const ProjectFolder = Schema.Struct({ folder: Folder });
+const isProjectFolder = Schema.is(ProjectFolder);
+const ReadProjectInput = Schema.Union([
+  Schema.Struct({
+    project: Schema.NonEmptyString.annotate({
+      description: "The project's id, or its name when no other project shares it.",
+    }),
+  }),
+  ProjectFolder,
+]);
 const ConfigureProjectInput = Schema.Union([
   Schema.Struct({
     action: Schema.Literal("register"),
@@ -591,6 +600,9 @@ const manageKnowledgeJobsSchema = Schema.toStandardJSONSchemaV1(
 const listProjectsSchema = Schema.toStandardJSONSchemaV1(
   Schema.toStandardSchemaV1(ListProjectsInput),
 );
+const readProjectSchema = Schema.toStandardJSONSchemaV1(
+  Schema.toStandardSchemaV1(ReadProjectInput),
+);
 const configureProjectSchema = Schema.toStandardJSONSchemaV1(
   Schema.toStandardSchemaV1(ConfigureProjectInput),
 );
@@ -611,7 +623,7 @@ Inspect a Goal's subagents, card worktree folder and transcript with read_goal_a
 Look up what the engine remembers of the project with find_memory, read a match's whole original with read_evidence (a long one in pages; matchedSpan.start is the offset of the matching part), and follow it back to the user turn it answered, with the corrections made since, with trace_evidence.
 Read the project's wiki (domain pages and rules, ADRs, glossary) with list_wiki, read_wiki_page and read_glossary; pass a conversation to see its Goal's Overlay on top of Base.
 A Goal's stakeholder questions read with read_question_bundle (copy-paste text per role) and take an answer with answer_stakeholder_question; read_pre_release_briefing shows what the Goal changes before it merges, and approve_wiki_overlay locks or unlocks its spec.
-Read and update global engine settings with read_engine_settings and update_engine_settings, and manage registered projects and protected branches with list_projects and configure_project.
+Read and update global engine settings with read_engine_settings and update_engine_settings, and manage registered projects and protected branches with list_projects, read_project and configure_project.
 list_provider_accounts shows each provider's subscription accounts, compatible endpoints (with URL, key presence and registered models), quota, optional model catalogs and role slots (never a credential); select_provider_account switches a provider's active account or endpoint cleanly without altering role slots; set_model_selection sets or clears the default model, a conversation's model, or an individual role slot (planner, executor, verifier, skillRouter, improvement); configure_compatible_endpoint manages compatible endpoints, renames accounts/endpoints, discovers models, registers/removes models and tests models without ever taking or returning credentials.`;
 
 const jsonText = Schema.fromJsonString(Schema.Unknown);
@@ -1912,15 +1924,37 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     return [...visible, ...hidden];
   });
 
-  const projectView = Effect.fnUntraced(function* (project: ListedProject) {
-    const kanban = yield* api.projectKanban(project.id);
+  /**
+   * What a project list shows of a project: enough to tell projects apart (names repeat, roots
+   * do not) and to name one to read_project. `order` is its place in the order the Goal scheduler
+   * serves projects, counted from 0, and absent when the app has not placed it; `hidden` appears
+   * only on an archived project.
+   */
+  const projectSummary = (project: ListedProject, projectOrder: ReadonlyArray<string>) => {
+    const order = projectOrder.indexOf(project.id);
     return {
       id: project.id,
       name: project.name,
       root: project.root,
+      ...optionalProperty("order", order === -1 ? undefined : order),
+      ...optionalProperty("hidden", project.hiddenAt === null ? undefined : true),
+    };
+  };
+
+  /** One project's settings and Goal order, which a project list leaves out. */
+  const projectDetail = Effect.fnUntraced(function* (
+    project: ListedProject,
+    projectOrder: ReadonlyArray<string>,
+  ) {
+    const kanban = yield* api.projectKanban(project.id);
+    const order = projectOrder.indexOf(project.id);
+    return {
+      id: project.id,
+      name: project.name,
+      root: project.root,
+      ...optionalProperty("order", order === -1 ? undefined : order),
       permissionMode: project.permissionMode,
       crossRecallExcluded: project.crossRecallExcluded,
-      hidden: project.hiddenAt !== null,
       hiddenAt: project.hiddenAt,
       folderMissing: project.folderMissing,
       protectedBranches: kanban.protectedBranches,
@@ -2000,36 +2034,11 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
   }: typeof ReadEngineSettingsInput.Type) {
     const want = (name: typeof EngineSettingsSection.Type) =>
       section === undefined || section === name;
-    const readGoals = Effect.gen(function* () {
-      const [kanban, skillRouter, improvement, projects] = yield* Effect.all(
-        [
-          api.kanbanSettings,
-          api.skillRouterSettings,
-          api.improvementModelSettings,
-          allListedProjects(true),
-        ],
-        { concurrency: "unbounded" },
-      );
-      const byId = HashMap.fromIterable(
-        Iterable.map(projects, (project) => [project.id, project] as const),
-      );
-      return {
-        concurrency: { configured: kanban.configured, effective: kanban.effective },
-        projectOrder: kanban.projectOrder.flatMap((id) =>
-          Option.match(HashMap.get(byId, id), {
-            onNone: () => [],
-            onSome: (found) => [{ id: found.id, name: found.name, root: found.root }],
-          }),
-        ),
-        roleSlots: {
-          planner: roleSlot("planner", kanban.roleModels.planner),
-          executor: roleSlot("executor", kanban.roleModels.executor),
-          verifier: roleSlot("verifier", kanban.roleModels.verifier),
-          skillRouter: roleSlot("skillRouter", skillRouter.model),
-          improvement: roleSlot("improvement", improvement.model),
-        },
-      };
-    });
+    // Project order lives in list_projects and role slots in list_provider_accounts; this
+    // answer keeps only what no other tool reads.
+    const readGoals = Effect.map(api.kanbanSettings, (kanban) => ({
+      concurrency: { configured: kanban.configured, effective: kanban.effective },
+    }));
     const readMemory = Effect.gen(function* () {
       const [conversation, recall, embedding, downloads, interpretation, imports] =
         yield* Effect.all(
@@ -2053,12 +2062,10 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
       };
     });
     const readTools = Effect.gen(function* () {
-      const [skillRouter, kagi, image] = yield* Effect.all(
-        [api.skillRouterSettings, api.kagiSettings, api.imageSettings],
-        { concurrency: "unbounded" },
-      );
+      const [kagi, image] = yield* Effect.all([api.kagiSettings, api.imageSettings], {
+        concurrency: "unbounded",
+      });
       return {
-        skillRouter: roleSlot("skillRouter", skillRouter.model),
         kagi,
         image: {
           enabled: image.imageGenerationEnabled,
@@ -2067,13 +2074,10 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
       };
     });
     const readImprovements = Effect.gen(function* () {
-      const [model, status] = yield* Effect.all([api.improvementModelSettings, api.improvements], {
-        concurrency: "unbounded",
-      });
+      const status = yield* api.improvements;
       // A report's Markdown and evidence run to tens of thousands of characters per repository,
       // so the settings answer names each report's file and items instead of carrying them.
       return {
-        model: roleSlot("improvement", model.model),
         state: yield* encodeScanState(status.state).pipe(Effect.orDie),
         scan:
           status.scan === null
@@ -2303,7 +2307,16 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     folder,
     includeHidden,
   }: typeof ListProjectsInput.Type) {
-    const projects = yield* allListedProjects(includeHidden === true);
+    const [listedProjects, { projectOrder }] = yield* Effect.all(
+      [allListedProjects(includeHidden === true), api.kanbanSettings],
+      { concurrency: "unbounded" },
+    );
+    // Projects come in the scheduler's order; those it has not placed follow in listing order.
+    const placeOf = (id: string) => {
+      const place = projectOrder.indexOf(id);
+      return place === -1 ? projectOrder.length : place;
+    };
+    const projects = listedProjects.toSorted((left, right) => placeOf(left.id) - placeOf(right.id));
     const chosen =
       folder === undefined
         ? Option.some(projects)
@@ -2314,10 +2327,42 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     return yield* Option.match(chosen, {
       onNone: () => refused({ error: "project_not_found", folder }),
       onSome: (listed) =>
-        Effect.flatMap(Effect.forEach(listed, projectView, { concurrency: 4 }), (views) =>
-          answered({ projects: views }),
-        ),
+        answered({ projects: listed.map((project) => projectSummary(project, projectOrder)) }),
     });
+  });
+
+  /** The project a folder or a project reference names, among every listed project. */
+  const resolveProjectTarget = Effect.fnUntraced(function* (
+    projects: ReadonlyArray<ListedProject>,
+    target: { readonly project: string } | { readonly folder: string },
+  ) {
+    if (isProjectFolder(target)) {
+      return Option.match(yield* projectAt(projects, target.folder), {
+        onNone: () =>
+          Result.fail<ProjectResolutionFailure>({
+            error: "project_not_found",
+            project: target.folder,
+          }),
+        onSome: ({ id }) => Result.succeed(id),
+      });
+    }
+    return yield* resolveProjectId(projects, target.project);
+  });
+
+  const readProject = Effect.fn("EngineMcp.readProject")(function* (
+    input: typeof ReadProjectInput.Type,
+  ) {
+    const [projects, { projectOrder }] = yield* Effect.all(
+      [allListedProjects(true), api.kanbanSettings],
+      { concurrency: "unbounded" },
+    );
+    const targetId = yield* resolveProjectTarget(projects, input);
+    if (Result.isFailure(targetId)) return yield* refused(targetId.failure);
+    const found = projects.find(({ id }) => id === targetId.success);
+    if (found === undefined) {
+      return yield* refused({ error: "project_not_found", project: targetId.success });
+    }
+    return yield* answered({ project: yield* projectDetail(found, projectOrder) });
   });
 
   const configureProject = Effect.fn("EngineMcp.configureProject")(function* (
@@ -2329,9 +2374,10 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
           const added = yield* api.addProject(yield* realFolder(folder));
           const listed = yield* allListedProjects(true);
           const found = listed.find(({ id }) => id === added.id);
+          const { projectOrder } = yield* api.kanbanSettings;
           return yield* answered({
             action: "register",
-            project: found === undefined ? added : yield* projectView(found),
+            project: found === undefined ? added : yield* projectDetail(found, projectOrder),
           });
         }),
       ),
@@ -2343,17 +2389,10 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
               return yield* refused({ error: "invalid_input", reason: "project or folder needed" });
             }
             const projects = yield* allListedProjects(true);
-            const targetId =
-              folder !== undefined
-                ? Option.match(yield* projectAt(projects, folder), {
-                    onNone: () =>
-                      Result.fail<ProjectResolutionFailure>({
-                        error: "project_not_found",
-                        project: folder,
-                      }),
-                    onSome: ({ id }) => Result.succeed(id),
-                  })
-                : yield* resolveProjectId(projects, project ?? "");
+            const targetId = yield* resolveProjectTarget(
+              projects,
+              folder !== undefined ? { folder } : { project: project ?? "" },
+            );
             if (Result.isFailure(targetId)) return yield* refused(targetId.failure);
             const patch = {
               ...optionalProperty("permissionMode", permissionMode),
@@ -2371,9 +2410,10 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
             if (found === undefined) {
               return yield* refused({ error: "project_not_found", project: targetId.success });
             }
+            const { projectOrder } = yield* api.kanbanSettings;
             return yield* answered({
               action: "update",
-              project: yield* projectView(found),
+              project: yield* projectDetail(found, projectOrder),
             });
           }),
       ),
@@ -2849,7 +2889,7 @@ Answer only what the user decided. Answers the decision, the card before and aft
       "read_engine_settings",
       {
         description:
-          "Read the engine's global settings across `goals` (concurrency, project order, role slots), `memory` (summaryStartPercent, recall, embedding, modelDownloads, interpretation, imports), `tools` (skillRouter, kagi status without key, image settings), and `improvements` (model slot, scan state, and the last scan's reports as repository, report `file` and item titles; read the file for a report's full text). Pass `section` to read just one section. Read-only; never returns secrets.",
+          "Read the engine's global settings across `goals` (concurrency), `memory` (summaryStartPercent, recall, embedding, modelDownloads, interpretation, imports), `tools` (kagi status without key, image settings), and `improvements` (scan state, and the last scan's reports as repository, report `file` and item titles; read the file for a report's full text). Project order is in list_projects and role slots in list_provider_accounts. Pass `section` to read just one section. Read-only; never returns secrets.",
         inputSchema: readEngineSettingsSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
       },
@@ -2869,11 +2909,21 @@ Answer only what the user decided. Answers the decision, the card before and aft
       "list_projects",
       {
         description:
-          "List registered engine projects with `permissionMode`, `crossRecallExcluded`, `hidden`, `folderMissing`, `protectedBranches`, and `goalOrder`. Pass `folder` to filter to the project owning that path; pass `includeHidden: true` to include archived projects. Read-only.",
+          "List registered engine projects in the order the Goal scheduler serves them, each with `id`, `name`, `root`, `order` (its place in that order from 0; absent when the app has not placed it) and `hidden: true` on an archived one. Read one project's settings with read_project. Pass `folder` to filter to the project owning that path; pass `includeHidden: true` to include archived projects. Read-only.",
         inputSchema: listProjectsSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
       },
       (input) => run(listProjects(input)),
+    );
+    server.registerTool(
+      "read_project",
+      {
+        description:
+          "Read one registered project, named by `project` (its id, or a name no other project shares) or by `folder` (a path in it): `id`, `name`, `root`, `order`, `permissionMode`, `crossRecallExcluded`, `hiddenAt`, `folderMissing`, `protectedBranches` and `goalOrder`. Archived projects are found too. Read-only.",
+        inputSchema: readProjectSchema,
+        annotations: { readOnlyHint: true, openWorldHint: false },
+      },
+      (input) => run(readProject(input)),
     );
     server.registerTool(
       "configure_project",
