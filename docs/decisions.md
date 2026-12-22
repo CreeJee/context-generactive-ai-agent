@@ -7591,3 +7591,12 @@ T3 Code 설정 패널·프로젝트 설정·Goal 보드 런타임 화면에는 �
   - MCP: `list_wiki`는 `readWikiIndex`(본문 없이 제목·개수; 응답 필드 `ruleCount`, `glossaryTermCount`), `read_wiki_page`는 `findDomainPage`·`findKnowledgeArticle`·`findAdr`, `read_glossary`는 `readGlossaryTerms`(SQLite `lower`라 대소문자 무시는 ASCII만)로 읽는다.
   - provenance 챌린지(`listChallengedProvenance`), 계획 그래프의 accepted ADR(`listAcceptedAdrs`), 위키화 잡이 이미 있는 키(`readBaseKeys`)도 SQL에서 고르고, 대기 중인 제안 폐기(`discardPendingWikiProposals`)와 페이지 삭제 때 규칙 tombstone은 쿼리 하나로 한다.
 - 그대로 둔 것: 위키 전체가 필요한 곳(`read_wiki` 에이전트 도구, 프로젝트 위키 화면의 뷰와 마크다운)은 뷰를 읽는다.
+
+## 칸반도 필요한 것만 SQL로 골라 읽는다 (2026-12-22)
+
+- 계기: 위키와 같은 정리(사용자: "전체적으로 다 불러온 뒤에 정제하는 거들을 정리")를 칸반에 한다. 사람 결정은 요청 하나를 읽을 때마다 실행·최신 사실·답·닫힘을 따로 읽었고(요청마다 쿼리 3개 넘게), 호출하는 쪽은 Goal의 요청을 모두 읽은 뒤 종류·상태로 세거나 걸렀다. 스케줄러는 Goal마다 일정과 의존 관계를 따로 읽었다(N+1).
+- 결정:
+  - 사람 결정: `decisionRequests` 하나가 요청을 한 행으로 모은다. 목록은 `json_group_array`로 한 번에 읽는다. 세기(`count`, `countOpen`), 종류별 닫기(`closeKinds`), 따르지 않은 답(`unfollowedAnswers`, `kanban_decision_followups` anti-join), 파일 겹침 답(`overlapChoice`), inbox 제목, 사실 추가(`INSERT … SELECT`)를 SQL로 한다. 읽지 못하는 행은 건너뛰지 않고 저장 실패로 알린다. `DecisionCloseScope`는 읽기에도 쓰이므로 `DecisionScope`로 이름을 바꿨다.
+  - Goal 일정: 의존 관계(`dependenciesOf`), merge를 기다리는 의존(`unreleasedDependencies`, `waitingGoals`), 의존 설정의 검사(같은 프로젝트, `WITH RECURSIVE` 순환 검사)와 저장을 SQL로 한다. merge 상태가 기다림을 풀거나 끝났는지는 상태별 표 하나(`releasingMerge`, `settledMerge`)에서 앱과 SQL이 함께 읽는다. 기록 안 된 PR 표시와 upstream 알림은 `UPDATE` 하나다.
+  - 실행 중인 보드: 대화·프로젝트·자기 제외·worktree 조건과 dead letter의 Goal·카드 조건을 SQL로 건다. 스케줄러의 Goal 순서는 `goalPlaces`(`row_number`) 하나로, 보드 일정 화면의 다른 Goal 목록은 `otherGoalsOf` 하나로 읽는다(Goal마다 4번 읽던 것).
+- 그대로 둔 것: 저장소가 같은지(`goalsInRepositoryOf`)는 git으로 판정하므로 앱에서 고른다. 스케줄러가 기억하는 각 보드의 시작 가능한 카드는 메모리에 있다.

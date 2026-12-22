@@ -1,11 +1,11 @@
 import {
+  Array as EffectArray,
   Clock,
   Context,
   Data,
   DateTime,
   Effect,
   HashMap,
-  HashSet,
   Iterable,
   Layer,
   Match,
@@ -15,7 +15,7 @@ import {
   Stream,
 } from "effect";
 import { SecureRandom } from "effect/crypto";
-import { SqlClient, type SqlError } from "effect/sql";
+import { SqlClient, type SqlError, type Statement } from "effect/sql";
 import { NodeCrypto } from "@effect/platform-node";
 import { boardCallWrites } from "../sessions/orchestrator-notifications.ts";
 import type { KanbanAttentionReason } from "./attention.ts";
@@ -216,13 +216,13 @@ const ChangeRequestRow = Schema.Struct({
   change_json: Schema.fromJsonString(UserChange),
   status: UserChangeRequestStatus,
 });
-const RequestRow = Schema.Struct({ request_id: Schema.String });
 const DeadRow = Schema.Struct({
-  id: Schema.String,
-  goal_instance_id: Schema.String,
-  card_id: Schema.String,
-  attempt_no: Schema.Int,
+  itemId: Schema.String,
+  goalInstanceId: Schema.String,
+  cardId: Schema.String,
+  attemptNo: Schema.Int,
 });
+const ProjectRootRow = Schema.Struct({ projectRoot: Schema.String });
 const encodeOutcome = Schema.encodeEffect(Schema.fromJsonString(CardAttemptOutcome));
 const encodeHold = Schema.encodeEffect(Schema.fromJsonString(AssignmentHold));
 const encodeNotes = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
@@ -303,16 +303,26 @@ const make = Effect.gen(function* () {
   /** Attempts `a` with their Goal instance's session. */
   const attempts = sql`SELECT a.*, g.session_id FROM kanban_card_attempts a
     JOIN workflow_goal_instances g ON g.goal_instance_id = a.goal_instance_id`;
-  const goals = (where: "active" | "one", goalInstanceId = "") =>
-    (where === "active"
-      ? sql`${boards} WHERE k.status = 'active' ORDER BY k.created_at`
-      : sql`${boards} WHERE k.goal_instance_id = ${goalInstanceId}`
-    ).pipe(
+  /** Boards that meet every condition, oldest first. */
+  const goals = (conditions: ReadonlyArray<Statement.Fragment>) =>
+    sql`${boards} WHERE ${sql.and(conditions)} ORDER BY k.created_at`.pipe(
       rows(GoalRow),
       Effect.mapBoth({
         onSuccess: (found) => found.map(toGoal),
         onFailure: failed("goal"),
       }),
+    );
+
+  const running: Statement.Fragment = sql`k.status = 'active'`;
+  /** Dead-lettered items of a queue that meet every condition, oldest first. */
+  const deadLettered = (queueName: string, conditions: ReadonlyArray<Statement.Fragment>) =>
+    sql`SELECT q.id AS "itemId", a.goal_instance_id AS "goalInstanceId", a.card_id AS "cardId",
+          a.attempt_no AS "attemptNo"
+        FROM persisted_queue_items q JOIN kanban_card_attempts a ON a.queue_item_id = q.id
+        WHERE ${sql.and([sql`q.queue_name = ${queueName}`, sql`q.state = 'failed'`, ...conditions])}
+        ORDER BY q.updated_at, q.sequence`.pipe(
+      rows(DeadRow),
+      Effect.mapError(failed("dead_letters")),
     );
 
   const attempt = (key: CardAttemptKey) =>
@@ -341,10 +351,34 @@ const make = Effect.gen(function* () {
 
   return {
     /** Every Goal instance whose board is running, oldest first. */
-    activeGoals: goals("active"),
+    activeGoals: goals([running]),
+
+    /** The conversation's running boards, oldest first. */
+    activeGoalsOfSession: (sessionId: string) => goals([running, sql`g.session_id = ${sessionId}`]),
+
+    /** The project's running boards, oldest first. */
+    activeGoalsOfProject: (projectId: string) => goals([running, sql`s.project_id = ${projectId}`]),
+
+    /** Every running board but this Goal's, oldest first. */
+    otherActiveGoals: (goalInstanceId: string) =>
+      goals([running, sql`k.goal_instance_id <> ${goalInstanceId}`]),
+
+    /** Every running board in its own worktrees but this Goal's, oldest first. */
+    otherActiveWorktreeGoals: (goalInstanceId: string) =>
+      goals([running, sql`k.goal_instance_id <> ${goalInstanceId}`, sql`k.mode = 'worktree'`]),
+
+    /** The project folders of running boards in their own worktrees, each once, oldest first. */
+    activeWorktreeRoots: sql`SELECT k.project_root AS "projectRoot" FROM (${boards}) k
+        WHERE k.status = 'active' AND k.mode = 'worktree'
+        GROUP BY k.project_root ORDER BY min(k.created_at), k.project_root`.pipe(
+      rows(ProjectRootRow),
+      Effect.mapError(failed("goal")),
+    ),
 
     goal: (goalInstanceId: string) =>
-      Effect.map(goals("one", goalInstanceId), (found) => Option.fromUndefinedOr(found[0])),
+      Effect.map(goals([sql`k.goal_instance_id = ${goalInstanceId}`]), (found) =>
+        Option.fromUndefinedOr(found[0]),
+      ),
 
     /** Starts (or restarts) running a Goal instance as a board. An existing row keeps its state. */
     registerGoal: Effect.fn("CardAttempts.registerGoal")(function* (
@@ -590,17 +624,6 @@ const make = Effect.gen(function* () {
         }),
       ),
 
-    /** Answered decisions of the Goal instance whose follow-up the loop already did. */
-    followedDecisions: (goalInstanceId: string) =>
-      sql`SELECT request_id FROM kanban_decision_followups
-          WHERE goal_instance_id = ${goalInstanceId}`.pipe(
-        rows(RequestRow),
-        Effect.mapBoth({
-          onSuccess: (found) => HashSet.fromIterable(Iterable.map(found, (row) => row.request_id)),
-          onFailure: failed("decision"),
-        }),
-      ),
-
     /** Records that the loop did an answered decision's follow-up. */
     markDecisionFollowed: Effect.fn("CardAttempts.markDecisionFollowed")(function* (request: {
       readonly requestId: string;
@@ -723,23 +746,21 @@ const make = Effect.gen(function* () {
         Effect.mapError(failed("attempt")),
       ),
 
-    /** Dead-lettered items of a queue, named by the attempt that names them. */
-    deadLettered: (queueName: string) =>
-      sql`SELECT q.id, a.goal_instance_id, a.card_id, a.attempt_no
-          FROM persisted_queue_items q JOIN kanban_card_attempts a ON a.queue_item_id = q.id
-          WHERE q.queue_name = ${queueName} AND q.state = 'failed'
-          ORDER BY q.updated_at, q.sequence`.pipe(
-        rows(DeadRow),
-        Effect.mapBoth({
-          onSuccess: (found) =>
-            found.map((row): DeadLetteredAttempt => ({
-              itemId: row.id,
-              goalInstanceId: row.goal_instance_id,
-              cardId: row.card_id,
-              attemptNo: row.attempt_no,
-            })),
-          onFailure: failed("dead_letters"),
-        }),
+    /** The Goal's dead-lettered items of a queue, oldest first. */
+    deadLetteredOfGoal: (
+      queueName: string,
+      goalInstanceId: string,
+    ): Effect.Effect<ReadonlyArray<DeadLetteredAttempt>, KanbanStorageFailed> =>
+      deadLettered(queueName, [sql`a.goal_instance_id = ${goalInstanceId}`]),
+
+    /** The card's newest dead-lettered item of a queue; none when it has none. */
+    lastDeadLetteredOfCard: (queueName: string, goalInstanceId: string, cardId: string) =>
+      Effect.map(
+        deadLettered(queueName, [
+          sql`a.goal_instance_id = ${goalInstanceId}`,
+          sql`a.card_id = ${cardId}`,
+        ]),
+        (found): Option.Option<DeadLetteredAttempt> => EffectArray.last(found),
       ),
   };
 });

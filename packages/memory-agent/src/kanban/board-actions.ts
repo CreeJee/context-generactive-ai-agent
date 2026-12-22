@@ -4,7 +4,6 @@ import {
   Context,
   DateTime,
   Effect,
-  HashMap,
   HashSet,
   Iterable,
   Layer,
@@ -31,12 +30,11 @@ import { boardOps } from "./board-ops.ts";
 import { CardAttempts, plannerStalled, type KanbanGoal } from "./card-attempts.ts";
 import { CardHoldReason, VerdictFailure, verdictNeedsUser } from "./failures.ts";
 import {
-  DecisionCloseScope,
+  DecisionScope,
   DecisionKind,
   DecisionOccasion,
   HumanDecisions,
   type DecisionCloseReason,
-  DecisionState,
 } from "./human-decision.ts";
 import { boardAllHeld } from "./all-held.ts";
 import { KanbanOrchestrator } from "./orchestrator.ts";
@@ -62,7 +60,6 @@ import type {
   CardFolderView,
   KanbanBoardView,
   KanbanCardView,
-  KanbanGoalOption,
   KanbanScheduleView,
 } from "./contracts.ts";
 
@@ -249,35 +246,9 @@ const make = Effect.gen(function* () {
     const found = yield* schedules.get(goal.goalInstanceId);
     if (Option.isNone(found)) return null;
     const schedule = found.value;
-    const edges = yield* schedules.edges(schedule.projectId);
-    const others = yield* Effect.forEach(
-      (yield* schedules.forProject(schedule.projectId)).filter(
-        (other) => other.goalInstanceId !== goal.goalInstanceId,
-      ),
-      Effect.fnUntraced(function* (other) {
-        const kanban = yield* attempts.goal(other.goalInstanceId);
-        if (Option.isNone(kanban)) return [];
-        const sessionId = kanban.value.sessionId;
-        if ((yield* workflows.goalInstanceId(sessionId)) !== other.goalInstanceId) return [];
-        const session = yield* sessions.get(sessionId).pipe(
-          Effect.asSome,
-          Effect.catchTag("SessionNotFound", () => Effect.succeedNone),
-        );
-        return [
-          {
-            goalInstanceId: other.goalInstanceId,
-            sessionId,
-            sessionTitle: Option.getOrNull(Option.map(session, (s) => s.title ?? null)),
-            statement: (yield* workflows.get(sessionId)).goal?.statement ?? null,
-            merge: other.merge,
-          } satisfies KanbanGoalOption,
-        ];
-      }),
-      { concurrency: 1 },
-    );
     return {
       targetBranch: schedule.targetBranch,
-      dependsOn: Option.getOrElse(HashMap.get(edges, goal.goalInstanceId), () => []),
+      dependsOn: yield* schedules.dependenciesOf(goal.goalInstanceId),
       waitingOn: yield* scheduler.waitingOn(goal.goalInstanceId),
       // A Goal-level check that failed at an earlier head no longer stands: the merge checks the
       // Goal branch again after the cards added since.
@@ -287,7 +258,7 @@ const make = Effect.gen(function* () {
           ? null
           : schedule.merge,
       upstreamPending: schedule.upstreamPending,
-      otherGoals: others.flat(),
+      otherGoals: yield* schedules.otherGoalsOf(goal.goalInstanceId, schedule.projectId),
     } satisfies KanbanScheduleView;
   });
 
@@ -326,7 +297,7 @@ const make = Effect.gen(function* () {
       cardIds,
       (cardId) =>
         decisions.close(
-          DecisionCloseScope.Card({
+          DecisionScope.Card({
             sessionId: goal.sessionId,
             goalInstanceId: goal.goalInstanceId,
             cardId,
@@ -1015,9 +986,8 @@ const make = Effect.gen(function* () {
       const goalCheck = schedule?.merge ?? null;
       const loop = yield* health.get(goalInstanceId);
       const goalPaused = state.goal?.status === "paused";
-      const openDecisions = EffectArray.countBy(
-        yield* decisions.forGoal(sessionId, goalInstanceId),
-        (request) => DecisionState.$is("Pending")(request.state),
+      const openDecisions = yield* decisions.countOpen(
+        DecisionScope.Goal({ sessionId, goalInstanceId }),
       );
       const allHeld = boardAllHeld({
         active: state.plan?.status === "executing",
@@ -1240,20 +1210,10 @@ const make = Effect.gen(function* () {
         { discard: true, concurrency: 1 },
       );
       // The Goal's merge reviews were about work the answer changes.
-      const open = (yield* decisions.forGoal(goal.sessionId, goalInstanceId)).filter(
-        (request) =>
-          Predicate.isTagged(request.state, "Pending") &&
-          (DecisionKind.guards.PreReleaseReview(request.kind) ||
-            DecisionKind.guards.ProtectedBranchMerge(request.kind)),
-      );
-      yield* Effect.forEach(
-        open,
-        (request) =>
-          decisions.close(
-            DecisionCloseScope.Request({ requestId: request.requestId }),
-            "orchestrator_cancelled",
-          ),
-        { discard: true, concurrency: 1 },
+      yield* decisions.closeKinds(
+        DecisionScope.Goal({ sessionId: goal.sessionId, goalInstanceId }),
+        ["PreReleaseReview", "ProtectedBranchMerge"],
+        "orchestrator_cancelled",
       );
       yield* schedules.setVerifiedHead(goalInstanceId, null);
       if (merge !== null && GoalMergeState.guards.AwaitingDecision(merge))

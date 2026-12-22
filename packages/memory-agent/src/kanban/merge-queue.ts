@@ -40,6 +40,7 @@ import {
   DecisionKind,
   DecisionOccasion,
   goalDecisionCardId,
+  DecisionScope,
   HumanDecisions,
 } from "./human-decision.ts";
 import { overlappingBoundaries, ProjectScheduler } from "./scheduler.ts";
@@ -503,11 +504,10 @@ const make = Effect.gen(function* () {
     yield* schedules.setSpecRejections(goal.goalInstanceId, rejections);
     if (rejections < 2) return yield* verifyFailed(goal, head, failure);
     // An answered request settled its rejections; asking again is a new occasion.
-    const answered = Arr.countBy(
-      yield* decisions.forGoal(goal.sessionId, goal.goalInstanceId),
-      (request) =>
-        DecisionKind.guards.SpecCheckRejected(request.kind) &&
-        Predicate.isTagged(request.state, "Answered"),
+    const answered = yield* decisions.count(
+      DecisionScope.Goal({ sessionId: goal.sessionId, goalInstanceId: goal.goalInstanceId }),
+      "SpecCheckRejected",
+      "Answered",
     );
     yield* askGoal(goal, {
       occasion: DecisionOccasion.SpecCheckRejected({ answered }),
@@ -582,21 +582,11 @@ const make = Effect.gen(function* () {
     const others = yield* goalsInRepositoryOf(
       worktrees,
       goal,
-      (yield* attempts.activeGoals).filter(
-        (other) => other.goalInstanceId !== goal.goalInstanceId && other.mode === "worktree",
-      ),
+      yield* attempts.otherActiveWorktreeGoals(goal.goalInstanceId),
     );
-    yield* Effect.forEach(
-      others,
-      (other) =>
-        Effect.when(
-          schedules.setUpstreamPending(other.goalInstanceId, true),
-          Effect.map(
-            schedules.get(other.goalInstanceId),
-            Option.exists((found) => found.targetBranch === target && !mergeSettled(found.merge)),
-          ),
-        ),
-      { discard: true, concurrency: 1 },
+    yield* schedules.markUpstreamPending(
+      others.map((other) => other.goalInstanceId),
+      target,
     );
     yield* scheduler.pokeProject(goal.projectId);
   });
@@ -705,11 +695,10 @@ const make = Effect.gen(function* () {
       if (hasFactoryBriefing(briefing)) {
         // Checkpoint ②: a merge answer for this head goes on; anything else waits for a person.
         // A closed review never answers, so each one closed makes the next ask a new occasion.
-        const closed = Arr.countBy(
-          yield* decisions.forGoal(goal.sessionId, goal.goalInstanceId),
-          (request) =>
-            DecisionKind.guards.PreReleaseReview(request.kind) &&
-            Predicate.isTagged(request.state, "Closed"),
+        const closed = yield* decisions.count(
+          DecisionScope.Goal({ sessionId: goal.sessionId, goalInstanceId: goal.goalInstanceId }),
+          "PreReleaseReview",
+          "Closed",
         );
         const request = yield* requestGoal(goal, {
           occasion: DecisionOccasion.PreReleaseReview({ head, closed }),
@@ -988,15 +977,7 @@ const make = Effect.gen(function* () {
     );
 
   // A pull request whose result was never recorded is a person's to check; it is never re-run.
-  yield* Effect.forEach(
-    yield* schedules.all,
-    (schedule) =>
-      Effect.when(
-        schedules.setMerge(schedule.goalInstanceId, merge.PullRequestUncertain.make({})),
-        Effect.succeed(Predicate.isTagged(schedule.merge, "PullRequestPending")),
-      ),
-    { discard: true, concurrency: 1 },
-  );
+  yield* schedules.markPendingPullRequestsUncertain();
 
   return {
     /** Starts or continues the merge of a Goal whose cards are done and outcomes all met. */
