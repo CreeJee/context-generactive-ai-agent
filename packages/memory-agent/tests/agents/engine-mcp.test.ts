@@ -1900,6 +1900,11 @@ testAgent()("engine MCP endpoint", (it) => {
             },
           },
         });
+        // Project order and role slots belong to list_projects and list_provider_accounts.
+        expect(initial.value).not.toHaveProperty("goals.projectOrder");
+        expect(initial.value).not.toHaveProperty("goals.roleSlots");
+        expect(initial.value).not.toHaveProperty("tools.skillRouter");
+        expect(initial.value).not.toHaveProperty("improvements.model");
         const settingsText = yield* encodeJson(initial.value);
         expect(settingsText).not.toContain("A long report body");
         expect(settingsText).not.toContain("an excerpt of the failing run");
@@ -1913,6 +1918,8 @@ testAgent()("engine MCP endpoint", (it) => {
           action: "register",
           project: { root: secondDir, hidden: false, protectedBranches: ["main", "staging"] },
         });
+        // The scheduler's order names only the first project, so the new one has no place yet.
+        expect(registered.value).not.toHaveProperty("project.order");
 
         const duplicate = yield* called(client, "configure_project", {
           action: "register",
@@ -1969,6 +1976,18 @@ testAgent()("engine MCP endpoint", (it) => {
           change: { setting: "project_order", project: secondDir, before: first.id },
         });
         expect(order.refused).toBe(false);
+        const ordered = yield* called(client, "list_projects", { includeHidden: true });
+        expect(ordered.refused).toBe(false);
+        expect(ordered.value).toHaveProperty(
+          "projects.0",
+          expect.objectContaining({ root: secondDir, order: 0 }),
+        );
+        expect(ordered.value).toHaveProperty(
+          "projects.1",
+          expect.objectContaining({ id: first.id, order: 1 }),
+        );
+        // Other tests' projects, which the scheduler's order does not name, follow without a place.
+        expect(ordered.value).not.toHaveProperty("projects.2.order");
         const summary = yield* called(client, "update_engine_settings", {
           change: { setting: "summary_start", summaryStartPercent: 30 },
         });
