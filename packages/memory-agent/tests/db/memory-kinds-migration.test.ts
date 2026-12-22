@@ -64,7 +64,14 @@ it.live("the note kinds rebuild keeps every node, edge, index, trigger and issue
 
     expect(db.prepare("SELECT * FROM nodes ORDER BY seq").all()).toEqual(nodes);
     expect(db.prepare("SELECT * FROM edges ORDER BY rowid").all()).toEqual(edges);
-    expect(schemaOf(db)).toEqual(attached);
+    // Every index and trigger attached before the rebuild is still there as it was, and the
+    // tables end with exactly a fresh install's, so later migrations' indexes count but no stray.
+    expect(schemaOf(db)).toEqual(expect.arrayContaining(attached));
+    const fresh = yield* scopedDatabase(
+      () => new DatabaseSync(path.join(directory, "fresh.sqlite")),
+    );
+    yield* migrateDatabase(fresh);
+    expect(schemaOf(db)).toEqual(schemaOf(fresh));
     expect(db.prepare("SELECT seq FROM sqlite_sequence WHERE name = 'nodes'").get()).toEqual(
       issued,
     );
