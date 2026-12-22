@@ -1,21 +1,25 @@
 import {
+  type Cause,
   Clock,
   Context,
   Duration,
   Effect,
   Function as EffectFunction,
   Layer,
+  Match,
+  Option,
   Random,
   Result,
   Schema,
 } from "effect";
+import { SqlClient, type SqlError, SqlSchema } from "effect/sql";
 import { DurableDeferred, Workflow, WorkflowEngine } from "effect/workflow";
 import { ExecutionAdmission } from "../runtime/execution-admission.ts";
 import { sha256 } from "../runtime/synchronous-crypto.ts";
 import type { ProviderRetryView } from "./contracts.ts";
 import { ownerWorkflowEngineLayer, suspendedRetrySchedule } from "./owner-workflow-engine.ts";
 import { executionSubjects } from "./execution-subjects.ts";
-import { OwnerWorkflowStorage, type StoredExecution } from "./owner-workflow-storage.ts";
+import { OwnerWorkflowStorageError } from "./owner-workflow-storage.ts";
 
 /**
  * How long the server waits before it runs again a run cut from outside. The wait is not what
@@ -92,30 +96,120 @@ export interface ProviderRetryRequest {
   readonly runId: string;
 }
 
+const ProviderRetryViewRow = Schema.Struct({ runId: Identifier, retryAt: Schema.Finite });
+
+/** A stored wait whose payload a wait reads; a payload it cannot read is no wait. */
+const readableWait = `workflow_name = '${providerRetryWorkflow}'
+  AND json_valid(payload_json) AND json_type(payload_json) = 'object'
+  AND json_type(payload_json, '$.sessionId') = 'text'
+  AND trim(json_extract(payload_json, '$.sessionId')) = json_extract(payload_json, '$.sessionId')
+  AND json_extract(payload_json, '$.sessionId') <> ''
+  AND json_type(payload_json, '$.runId') = 'text'
+  AND trim(json_extract(payload_json, '$.runId')) = json_extract(payload_json, '$.runId')
+  AND json_extract(payload_json, '$.runId') <> ''
+  AND json_type(payload_json, '$.sequence') = 'integer'
+  AND json_extract(payload_json, '$.sequence') >= 0
+  AND json_type(payload_json, '$.retryAt') IN ('integer', 'real')`;
+
 const make = Effect.gen(function* () {
   const engine = yield* WorkflowEngine.WorkflowEngine;
-  const storage = yield* OwnerWorkflowStorage;
+  const sql = yield* SqlClient.SqlClient;
   const admission = yield* ExecutionAdmission;
   const subjects = yield* executionSubjects;
   const provideEngine = <A, E>(effect: Effect.Effect<A, E, WorkflowEngine.WorkflowEngine>) =>
     Effect.provideService(effect, WorkflowEngine.WorkflowEngine, engine);
 
-  /** The waits these executions hold; unreadable payloads are skipped. */
-  const waitsOf = <E>(read: Effect.Effect<ReadonlyArray<StoredExecution>, E>) =>
-    Effect.map(read, (executions) =>
-      executions.flatMap((entry) => {
-        const decoded = Schema.decodeUnknownResult(ProviderRetryWaitPayload)(entry.payload);
-        return Result.isSuccess(decoded) ? [decoded.success] : [];
-      }),
-    );
-  const pendingWaits = waitsOf(storage.pendingExecutions(providerRetryWorkflow));
+  const readable = sql.literal(readableWait);
+  const pendingStatus = sql.literal("status IN ('running', 'suspended')");
+  const waitColumns = sql.literal(`json_extract(payload_json, '$.sessionId') AS "sessionId",
+    json_extract(payload_json, '$.runId') AS "runId",
+    json_extract(payload_json, '$.sequence') AS "sequence",
+    json_extract(payload_json, '$.retryAt') AS "retryAt"`);
+  const viewColumns = sql.literal(`json_extract(payload_json, '$.runId') AS "runId",
+    json_extract(payload_json, '$.retryAt') AS "retryAt"`);
+  const ofRun = (runId: string) => sql`json_extract(payload_json, '$.runId') = ${runId}`;
+  const ofSession = (sessionId: string) =>
+    sql`json_extract(payload_json, '$.sessionId') = ${sessionId}`;
 
-  const view = (wait: ProviderRetryWaitPayload): ProviderRetryView => ({
-    runId: wait.runId,
-    retryAt: wait.retryAt,
+  const storedWaitCount = SqlSchema.findOne({
+    Request: Schema.String,
+    Result: Schema.Struct({ count: Schema.Int }),
+    execute: (runId) => sql`SELECT count(*) AS "count" FROM owner_workflow_executions
+      WHERE ${readable} AND ${ofRun(runId)}`,
   });
-  const pendingOf = (runId: string) =>
-    Effect.map(pendingWaits, (waits) => waits.filter((wait) => wait.runId === runId));
+  const storedViews = SqlSchema.findAll({
+    Request: Schema.String,
+    Result: ProviderRetryViewRow,
+    execute: (runId) => sql`SELECT ${viewColumns} FROM owner_workflow_executions
+      WHERE ${readable} AND ${ofRun(runId)}
+      ORDER BY json_extract(payload_json, '$.sequence')`,
+  });
+  const pendingOfRun = SqlSchema.findAll({
+    Request: Schema.String,
+    Result: ProviderRetryWaitPayload,
+    execute: (runId) => sql`SELECT ${waitColumns} FROM owner_workflow_executions
+      WHERE ${readable} AND ${pendingStatus} AND ${ofRun(runId)}
+      ORDER BY json_extract(payload_json, '$.sequence')`,
+  });
+  const latestPendingOfRun = SqlSchema.findOneOption({
+    Request: Schema.String,
+    Result: ProviderRetryViewRow,
+    execute: (runId) => sql`SELECT ${viewColumns} FROM owner_workflow_executions
+      WHERE ${readable} AND ${pendingStatus} AND ${ofRun(runId)}
+      ORDER BY json_extract(payload_json, '$.retryAt') DESC,
+        json_extract(payload_json, '$.sequence') DESC
+      LIMIT 1`,
+  });
+  const runIsPending = SqlSchema.findOne({
+    Request: Schema.String,
+    Result: Schema.Struct({ pending: Schema.BooleanFromBit }),
+    execute: (runId) => sql`SELECT EXISTS (SELECT 1 FROM owner_workflow_executions
+      WHERE ${readable} AND ${pendingStatus} AND ${ofRun(runId)}) AS "pending"`,
+  });
+  const runHasWaits = SqlSchema.findOne({
+    Request: Schema.String,
+    Result: Schema.Struct({ stored: Schema.BooleanFromBit }),
+    execute: (runId) => sql`SELECT EXISTS (SELECT 1 FROM owner_workflow_executions
+      WHERE ${readable} AND ${ofRun(runId)}) AS "stored"`,
+  });
+  const pendingInSession = SqlSchema.findAll({
+    Request: Schema.String,
+    Result: ProviderRetryWaitPayload,
+    execute: (sessionId) => sql`SELECT ${waitColumns} FROM owner_workflow_executions
+      WHERE ${readable} AND ${pendingStatus} AND ${ofSession(sessionId)}
+      ORDER BY execution_id`,
+  });
+  const pendingViewsInSession = SqlSchema.findAll({
+    Request: Schema.String,
+    Result: ProviderRetryViewRow,
+    execute: (sessionId) => sql`SELECT ${viewColumns} FROM owner_workflow_executions
+      WHERE ${readable} AND ${pendingStatus} AND ${ofSession(sessionId)}
+      ORDER BY json_extract(payload_json, '$.retryAt')`,
+  });
+  const pendingRunRows = SqlSchema.findAll({
+    Request: Schema.Void,
+    Result: Schema.Struct({ sessionId: Identifier, runId: Identifier }),
+    execute: () => sql`SELECT json_extract(payload_json, '$.sessionId') AS "sessionId",
+        json_extract(payload_json, '$.runId') AS "runId"
+      FROM owner_workflow_executions WHERE ${readable} AND ${pendingStatus}
+      ORDER BY execution_id`,
+  });
+
+  const stored =
+    (operation: string) =>
+    <A>(
+      effect: Effect.Effect<A, SqlError.SqlError | Schema.SchemaError | Cause.NoSuchElementError>,
+    ) =>
+      Effect.mapError(effect, (cause) =>
+        Match.valueTags(cause, {
+          SqlError: (cause) =>
+            OwnerWorkflowStorageError.make({ operation, reason: "database", cause }),
+          SchemaError: (cause) =>
+            OwnerWorkflowStorageError.make({ operation, reason: "invalid_state", cause }),
+          NoSuchElementError: (cause) =>
+            OwnerWorkflowStorageError.make({ operation, reason: "invalid_state", cause }),
+        }),
+      );
 
   const interrupt = (payload: ProviderRetryWaitPayload) =>
     ProviderRetryWait.executionId(payload).pipe(
@@ -132,13 +226,11 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
         const retryAt = now + Duration.toMillis(yield* providerRetryDelay);
-        const runWaits = yield* waitsOf(
-          storage.executionsWith(providerRetryWorkflow, { runId: request.runId }),
-        );
+        const { count } = yield* stored("provider-retry.count")(storedWaitCount(request.runId));
         const payload: ProviderRetryWaitPayload = {
           sessionId: request.sessionId,
           runId: request.runId,
-          sequence: runWaits.length,
+          sequence: count,
           retryAt,
         };
         yield* subjects.record(yield* ProviderRetryWait.executionId(payload), {
@@ -150,7 +242,7 @@ const make = Effect.gen(function* () {
           provideEngine(ProviderRetryWait.execute(payload, { discard: true })),
         );
         yield* changed;
-        return view(payload);
+        return { runId: payload.runId, retryAt: payload.retryAt } satisfies ProviderRetryView;
       }),
 
     /**
@@ -159,51 +251,49 @@ const make = Effect.gen(function* () {
      */
     due: (runId: string) =>
       Effect.gen(function* () {
-        const latest = (yield* pendingOf(runId)).at(-1);
-        if (latest === undefined) return false;
-        const remaining = latest.retryAt - (yield* Clock.currentTimeMillis);
+        const latest = yield* stored("provider-retry.latest")(latestPendingOfRun(runId));
+        if (Option.isNone(latest)) return false;
+        const remaining = latest.value.retryAt - (yield* Clock.currentTimeMillis);
         yield* Effect.sleep(Duration.millis(Math.max(0, remaining)));
-        return (yield* pendingOf(runId)).length > 0;
+        return (yield* stored("provider-retry.pending")(runIsPending(runId))).pending;
       }),
 
     /** Waits still pending in a session, oldest first. */
-    pending: (sessionId: string) =>
-      pendingWaits.pipe(
-        Effect.map((waits) =>
-          waits
-            .filter((entry) => entry.sessionId === sessionId)
-            .toSorted((left, right) => left.retryAt - right.retryAt)
-            .map(view),
-        ),
-      ),
+    pending: (
+      sessionId: string,
+    ): Effect.Effect<readonly ProviderRetryView[], OwnerWorkflowStorageError> =>
+      stored("provider-retry.session")(pendingViewsInSession(sessionId)),
+
+    /** The run's pending wait that is due last, if a wait of the run is pending. */
+    latestPending: (runId: string) => stored("provider-retry.latest")(latestPendingOfRun(runId)),
+
+    /** Whether a wait of the run is still pending. */
+    isPending: (runId: string) =>
+      Effect.map(stored("provider-retry.pending")(runIsPending(runId)), (row) => row.pending),
+
+    /** Whether any wait, pending or ended, was ever stored for the run. */
+    hasWaits: (runId: string) =>
+      Effect.map(stored("provider-retry.stored")(runHasWaits(runId)), (row) => row.stored),
 
     /** Every wait stored for the run, pending or ended, oldest first. */
-    waitsFor: (runId: string) =>
-      Effect.map(waitsOf(storage.executionsWith(providerRetryWorkflow, { runId })), (waits) =>
-        waits.toSorted((left, right) => left.sequence - right.sequence).map(view),
-      ),
+    waitsFor: (
+      runId: string,
+    ): Effect.Effect<readonly ProviderRetryView[], OwnerWorkflowStorageError> =>
+      stored("provider-retry.run")(storedViews(runId)),
 
     /** The runs with a wait still pending, in every session. */
-    pendingRuns: pendingWaits.pipe(
-      Effect.map((waits) => waits.map(({ sessionId, runId }) => ({ sessionId, runId }))),
-    ),
+    pendingRuns: stored("provider-retry.runs")(pendingRunRows()),
 
     /** Ends the run's pending waits: its retry is spent, or no longer wanted. */
     spend: (runId: string) =>
-      Effect.flatMap(pendingOf(runId), (waits) =>
+      Effect.flatMap(stored("provider-retry.spend")(pendingOfRun(runId)), (waits) =>
         Effect.forEach(waits, interrupt, { discard: true, concurrency: 1 }),
       ),
 
     /** Owner cancellation of every pending wait in the session; never a durable failure. */
     cancelSession: (sessionId: string) =>
-      pendingWaits.pipe(
-        Effect.flatMap((waits) =>
-          Effect.forEach(
-            waits.filter((entry) => entry.sessionId === sessionId),
-            interrupt,
-            { discard: true, concurrency: 1 },
-          ),
-        ),
+      Effect.flatMap(stored("provider-retry.cancel")(pendingInSession(sessionId)), (waits) =>
+        Effect.forEach(waits, interrupt, { discard: true, concurrency: 1 }),
       ),
   };
 });

@@ -398,6 +398,12 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
             json(CASE WHEN w.stage_only = 1 THEN 'true' ELSE 'false' END)) AS state_json
           FROM ${currentStates} WHERE w.session_id = ${sessionId}`,
     });
+    const selectPhase = SqlSchema.findOneOption({
+      Request: Schema.String,
+      Result: Schema.Struct({ phase: Schema.String }),
+      execute: (sessionId) =>
+        sql`SELECT r.phase FROM ${currentStates} WHERE w.session_id = ${sessionId}`,
+    });
     const lastLedgerEvent = SqlSchema.findOneOption({
       Request: Schema.String,
       Result: Schema.Struct({ sequence: Schema.Finite }),
@@ -513,7 +519,11 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
     ) {
       const now = yield* nowIso;
       // Going back from running to planning unlocks the Goal's spec for edits.
-      if (state.phase === "planning" && (yield* get(sessionId)).phase === "running") {
+      const storedPhase = yield* selectPhase(sessionId);
+      if (
+        state.phase === "planning" &&
+        Option.exists(storedPhase, (stored) => stored.phase === "running")
+      ) {
         const identity = yield* goalIdentity(sessionId);
         if (Option.isSome(identity)) yield* wiki.reopenOverlay(identity.value.goal_instance_id);
       }

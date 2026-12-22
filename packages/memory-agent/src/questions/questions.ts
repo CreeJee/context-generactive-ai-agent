@@ -107,6 +107,23 @@ const make = Effect.gen(function* () {
       ORDER BY position, question_id`,
   });
 
+  const questionStored = SqlSchema.findOne({
+    Request: Schema.Struct({ ...GoalKey.fields, questionId: Schema.String }),
+    Result: Schema.Struct({ stored: Schema.BooleanFromBit }),
+    execute: ({ projectId, goalInstanceId, questionId }) => sql`
+      SELECT EXISTS (SELECT 1 FROM goal_questions
+        WHERE project_id = ${projectId} AND goal_instance_id = ${goalInstanceId}
+          AND question_id = ${questionId}) AS "stored"`,
+  });
+  /** Whether the Goal has a question with this id. */
+  const hasQuestion = Effect.fn("GoalQuestions.hasQuestion")(function* (
+    projectId: string,
+    goalInstanceId: string,
+    questionId: string,
+  ) {
+    return (yield* questionStored({ projectId, goalInstanceId, questionId })).stored;
+  });
+
   /** The Goal's questions in position order, numbered from 1. */
   const listQuestions = Effect.fn("GoalQuestions.listQuestions")(function* (
     projectId: string,
@@ -340,6 +357,7 @@ const make = Effect.gen(function* () {
 
   return {
     listQuestions,
+    hasQuestion,
     listProjectQuestions,
     hasReconciling,
     reconcilingAnswers,

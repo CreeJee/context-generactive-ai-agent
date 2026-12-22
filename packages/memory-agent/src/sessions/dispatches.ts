@@ -126,9 +126,6 @@ const toDispatch = (entry: ConversationEntry): SessionDispatch => ({
   createdAt: entry.createdAt,
   deliveredAt: entry.deliveredAt,
 });
-/** The notifications another conversation left, as dispatches. */
-const toDispatches = (entries: ReadonlyArray<NotificationEntry>) =>
-  entries.filter((entry) => entry.sender === "conversation").map(toDispatch);
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -239,7 +236,10 @@ const make = Effect.gen(function* () {
 
     /** The dispatches of a conversation that still wait, oldest first. */
     pending: (toSessionId: string) =>
-      Effect.map(fromNotifications(notifications.pending(toSessionId)), toDispatches),
+      Effect.map(
+        fromNotifications(notifications.pendingFrom(toSessionId, "conversation")),
+        Arr.map(toDispatch),
+      ),
 
     /**
      * Marks the listed dispatches of the conversation that delivered them; rows another call
@@ -256,7 +256,7 @@ const make = Effect.gen(function* () {
     untold: (toSessionId: string, told: HashSet.HashSet<string>) =>
       Effect.map(
         fromNotifications(notifications.untold(toSessionId, "conversation", told)),
-        toDispatches,
+        Arr.map(toDispatch),
       ),
 
     /** Marks delivered by the run `runId` the waiting rows of the conversation the run delivered. */

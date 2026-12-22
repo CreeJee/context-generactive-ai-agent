@@ -6,9 +6,8 @@ import {
   Data,
   DateTime,
   Effect,
-  HashSet,
-  Iterable,
   Layer,
+  Match,
   Option,
   Order,
   Schema,
@@ -50,12 +49,13 @@ export type StoredSkill = Data.TaggedEnum<{
 }>;
 export const StoredSkill = Data.taggedEnum<StoredSkill>();
 
-const CandidateRow = Schema.Struct({
+/** A skill a run sees, from the conversation's candidates or the project's promoted skills. */
+const VisibleRow = Schema.Struct({
+  kind: Schema.Literals(["candidate", "promoted"]),
   name: Schema.String,
-  files_json: Schema.fromJsonString(SkillFiles),
-  content_sha256: Schema.String,
+  files: Schema.fromJsonString(SkillFiles),
+  contentSha256: Schema.String,
 });
-const PromotedRow = CandidateRow;
 
 const ProjectSkillKey = Schema.Struct({ projectId: Schema.String, sessionId: Schema.String });
 
@@ -88,11 +88,19 @@ const PromotedCopyRow = Schema.Struct({
 });
 export type PromotedCopy = typeof PromotedCopyRow.Type;
 
-const FoundRow = Schema.Struct({
-  id: Schema.String,
-  name: Schema.String,
-  contentSha256: Schema.String,
-});
+/** The folders found now, as the JSON array `syncFound` reads back with json_each. */
+const encodeFoundFolders = Schema.encodeEffect(
+  Schema.fromJsonString(
+    Schema.Array(
+      Schema.Struct({
+        id: Schema.String,
+        name: Schema.String,
+        files: Schema.String,
+        contentSha256: Schema.String,
+      }),
+    ),
+  ),
+);
 
 /** One run_skill call of a candidate as the model read its result. */
 export interface SkillRun {
@@ -108,7 +116,6 @@ export type RecordedRun = typeof RunRow.Type;
 /** Recorded runs a review reads, the newest. */
 const shownRuns = 8;
 
-const byName = Order.mapInput(Order.String, (skill: StoredSkill) => skill.name);
 const byPath = Order.mapInput(Order.String, (entry: readonly [string, string]) => entry[0]);
 const encodeEntries = Schema.encodeEffect(
   Schema.fromJsonString(Schema.Array(Schema.Tuple([Schema.String, Schema.String]))),
@@ -131,12 +138,23 @@ const make = Effect.gen(function* () {
     return Hex.encode(yield* digest.digest(Digest.sha256, new TextEncoder().encode(text)));
   });
 
-  const selectCandidates = SqlSchema.findAll({
-    Request: ProjectSkillKey,
-    Result: CandidateRow,
+  // Without a conversation no candidate matches `session_id = NULL`, so only promoted skills show.
+  const selectVisible = SqlSchema.findAll({
+    Request: Schema.Struct({ projectId: Schema.String, sessionId: Schema.NullOr(Schema.String) }),
+    Result: VisibleRow,
     execute: ({ projectId, sessionId }) => sql`
-      SELECT name, files_json, content_sha256 FROM skill_candidates
-      WHERE project_id = ${projectId} AND session_id = ${sessionId}`,
+      SELECT 'candidate' AS "kind", candidate.name AS "name", candidate.files_json AS "files",
+        candidate.content_sha256 AS "contentSha256"
+      FROM skill_candidates candidate
+      WHERE candidate.project_id = ${projectId} AND candidate.session_id = ${sessionId}
+      UNION ALL
+      SELECT 'promoted', promoted.name, promoted.files_json, promoted.content_sha256
+      FROM promoted_skills promoted
+      WHERE promoted.project_id = ${projectId} AND NOT EXISTS (
+        SELECT 1 FROM skill_candidates candidate
+        WHERE candidate.project_id = promoted.project_id
+          AND candidate.session_id = ${sessionId} AND candidate.name = promoted.name)
+      ORDER BY "name"`,
   });
   const selectUnreviewed = SqlSchema.findAll({
     Request: ProjectSkillKey,
@@ -162,13 +180,7 @@ const make = Effect.gen(function* () {
         AND reviewed_sha256 IS NOT content_sha256
       ORDER BY name`,
   });
-  const selectFound = SqlSchema.findAll({
-    Request: Schema.Struct({ projectId: Schema.String, origin: CandidateOrigin }),
-    Result: FoundRow,
-    execute: ({ projectId, origin }) => sql`
-      SELECT id, name, content_sha256 AS contentSha256 FROM skill_candidates
-      WHERE project_id = ${projectId} AND session_id IS NULL AND origin = ${origin}`,
-  });
+
   const selectPromotedCopies = SqlSchema.findAll({
     Request: Schema.String,
     Result: PromotedCopyRow,
@@ -204,12 +216,6 @@ const make = Effect.gen(function* () {
         promoted_at = excluded.promoted_at
       RETURNING copy_sha256`,
   });
-  const selectPromoted = SqlSchema.findAll({
-    Request: Schema.String,
-    Result: PromotedRow,
-    execute: (projectId) => sql`
-      SELECT name, files_json, content_sha256 FROM promoted_skills WHERE project_id = ${projectId}`,
-  });
 
   return {
     contentSha256,
@@ -222,27 +228,25 @@ const make = Effect.gen(function* () {
       projectId: string,
       sessionId: string | undefined,
     ) {
-      const promoted = (yield* selectPromoted(projectId)).map((row) =>
-        StoredSkill.promoted({
-          name: row.name,
-          files: row.files_json,
-          contentSha256: row.content_sha256,
-        }),
-      );
-      const candidates =
-        sessionId === undefined
-          ? []
-          : (yield* selectCandidates({ projectId, sessionId })).map((row) =>
-              StoredSkill.candidate({
-                name: row.name,
-                files: row.files_json,
-                contentSha256: row.content_sha256,
-              }),
-            );
-      const taken = HashSet.fromIterable(Iterable.map(candidates, (skill) => skill.name));
-      return EffectArray.sort(
-        [...candidates, ...promoted.filter((skill) => !HashSet.has(taken, skill.name))],
-        byName,
+      const skills = yield* selectVisible({ projectId, sessionId: sessionId ?? null });
+      return skills.map((skill): StoredSkill =>
+        Match.value(skill.kind).pipe(
+          Match.when("candidate", () =>
+            StoredSkill.candidate({
+              name: skill.name,
+              files: skill.files,
+              contentSha256: skill.contentSha256,
+            }),
+          ),
+          Match.when("promoted", () =>
+            StoredSkill.promoted({
+              name: skill.name,
+              files: skill.files,
+              contentSha256: skill.contentSha256,
+            }),
+          ),
+          Match.exhaustive,
+        ),
       );
     }),
 
@@ -320,43 +324,41 @@ const make = Effect.gen(function* () {
       found: ReadonlyArray<FoundFolder>,
     ) {
       const at = yield* now;
-      const rows = yield* Effect.forEach(
-        found,
-        (folder) =>
-          Effect.all(
-            {
-              folder: Effect.succeed(folder),
-              sha: contentSha256(folder.files),
-              files: encodeFiles(folder.files),
-              id: random.uuidV7(),
-            },
-            { concurrency: 1 },
-          ),
-        { concurrency: 1 },
-      );
-      const current = HashSet.fromIterable(
-        Iterable.map(rows, (row) => `${row.folder.name}\n${row.sha}`),
+      const folders = yield* encodeFoundFolders(
+        yield* Effect.forEach(
+          found,
+          (folder) =>
+            Effect.all(
+              {
+                id: random.uuidV7(),
+                name: Effect.succeed(folder.name),
+                files: encodeFiles(folder.files),
+                contentSha256: contentSha256(folder.files),
+              },
+              { concurrency: 1 },
+            ),
+          { concurrency: 1 },
+        ),
       );
       yield* sql.withTransaction(
         Effect.gen(function* () {
-          const stale = (yield* selectFound({ projectId, origin })).filter(
-            (row) => !HashSet.has(current, `${row.name}\n${row.contentSha256}`),
-          );
-          yield* Effect.forEach(
-            stale,
-            (row) => sql`DELETE FROM skill_candidates WHERE id = ${row.id}`,
-            { discard: true, concurrency: 1 },
-          );
-          yield* Effect.forEach(
-            rows,
-            ({ folder, sha, files, id }) => sql`
-              INSERT OR IGNORE INTO skill_candidates
-                (id, project_id, name, session_id, origin, files_json, content_sha256, created_at,
-                  updated_at)
-              VALUES (${id}, ${projectId}, ${folder.name}, NULL, ${origin}, ${files}, ${sha},
-                ${at}, ${at})`,
-            { discard: true, concurrency: 1 },
-          );
+          yield* sql`
+            DELETE FROM skill_candidates
+            WHERE project_id = ${projectId} AND session_id IS NULL AND origin = ${origin}
+              AND NOT EXISTS (
+                SELECT 1 FROM json_each(${folders}) folder
+                WHERE json_extract(folder.value, '$.name') = skill_candidates.name
+                  AND json_extract(folder.value, '$.contentSha256')
+                    = skill_candidates.content_sha256)`;
+          yield* sql`
+            INSERT OR IGNORE INTO skill_candidates
+              (id, project_id, name, session_id, origin, files_json, content_sha256, created_at,
+                updated_at)
+            SELECT json_extract(folder.value, '$.id'), ${projectId},
+              json_extract(folder.value, '$.name'), NULL, ${origin},
+              json_extract(folder.value, '$.files'), json_extract(folder.value, '$.contentSha256'),
+              ${at}, ${at}
+            FROM json_each(${folders}) folder ORDER BY folder.key`;
         }),
       );
     }),

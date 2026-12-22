@@ -1,7 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { Array as EffectArray } from "effect";
 import { isTruthy } from "../truthy.ts";
-import { isBoardRun } from "../kanban/board-run.ts";
+
 import { deliveryFor, NotificationDelivery } from "../agent/notification-delivery.ts";
 import { logFailure } from "../runtime/logged-failures.ts";
 import {
@@ -18,7 +18,7 @@ import {
   Schema,
 } from "effect";
 import { SecureRandom } from "effect/crypto";
-import { SqlClient, type Statement } from "effect/sql";
+import { SqlClient, SqlSchema, type Statement } from "effect/sql";
 import { JsonValue } from "../json.ts";
 import { taskStatusWrites } from "../sessions/orchestrator-notifications.ts";
 import type { TaskStatusKind } from "./task-status.ts";
@@ -96,14 +96,14 @@ const AttemptRow = Schema.Struct({
   status: AttemptStatus,
 });
 const RecoveryRow = Schema.Struct({
-  id: Schema.String,
-  task_id: Schema.String,
-  chat_run_id: Schema.String,
-  project_id: Schema.String,
-  origin_session_id: Schema.NullOr(Schema.String),
-  agent_id: Schema.NullOr(Schema.String),
-  parent_run_id: Schema.String,
+  attemptId: Schema.String,
+  taskId: Schema.String,
+  chatRunId: Schema.String,
+  parentRunId: Schema.String,
   delivery: NotificationDelivery,
+  continuedSessionId: Schema.OptionFromNullOr(Schema.String),
+  notifiedSessionId: Schema.OptionFromNullOr(Schema.String),
+  summary: Schema.String,
 });
 
 const LostAttemptRow = Schema.Struct({
@@ -290,13 +290,14 @@ const decodeLifecycleTask = Schema.decodeUnknownEffect(LifecycleTaskRow);
 const decodeTaskViewRows = Schema.decodeUnknownEffect(Schema.Array(TaskViewRow));
 const decodeAttemptViewRows = Schema.decodeUnknownEffect(Schema.Array(AttemptViewRow));
 const decodeStoredEventRows = Schema.decodeUnknownEffect(Schema.Array(StoredEventRow));
+const decodeAnswerRows = Schema.decodeUnknownEffect(
+  Schema.Array(Schema.Struct({ messageId: Schema.String })),
+);
 const decodeResumeTask = Schema.decodeUnknownEffect(ResumeTaskRow);
 const decodeArtifactRows = Schema.decodeUnknownEffect(Schema.Array(ArtifactRow));
 const decodeArtifactRow = Schema.decodeUnknownEffect(ArtifactRow);
 const decodeSessionLifecycle = Schema.decodeUnknownEffect(Schema.UndefinedOr(SessionLifecycleRow));
-const decodeRunIds = Schema.decodeUnknownEffect(
-  Schema.Array(Schema.Struct({ run_id: Schema.String })),
-);
+
 const decodePendingLifecycleRows = Schema.decodeUnknownEffect(Schema.Array(PendingLifecycleRow));
 const decodeArtifactLocator = Schema.decodeUnknownEffect(Schema.fromJsonString(ArtifactLocator));
 const decodeRunResult = Schema.decodeUnknownEffect(
@@ -638,12 +639,27 @@ const make = Effect.gen(function* () {
   // others are told to their parent.
   const recoveredAttempts = yield* Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
+    // A board run (`isBoardRun`) is the board's to run again; one without a conversation or an
+    // agent cannot be continued.
+    const outcome = sql`CASE
+        WHEN task.parent_run_id GLOB 'kanban:*' THEN 'board'
+        WHEN task.origin_session_id IS NULL OR task.agent_id IS NULL THEN 'stopped'
+        ELSE 'continued'
+      END`;
     const attempts = yield* decodeRecoveryRows(
-      yield* sql`SELECT a.id, a.task_id, a.chat_run_id, t.project_id, t.origin_session_id, t.agent_id,
-          t.parent_run_id, t.delivery
-        FROM agent_run_attempts a JOIN work_tasks t ON t.id = a.task_id
-        WHERE a.status IN ('queued', 'running', 'waiting', 'blocked')
-        ORDER BY a.created_at, a.attempt_number`,
+      yield* sql`SELECT attempt.id AS "attemptId", attempt.task_id AS "taskId",
+          attempt.chat_run_id AS "chatRunId", task.parent_run_id AS "parentRunId",
+          task.delivery AS "delivery",
+          CASE ${outcome} WHEN 'continued' THEN task.origin_session_id END AS "continuedSessionId",
+          CASE ${outcome} WHEN 'continued' THEN NULL ELSE task.origin_session_id END
+            AS "notifiedSessionId",
+          CASE ${outcome}
+            WHEN 'board' THEN ${"Board execution was interrupted by a server restart; the board decides whether to run it again."}
+            ELSE ${"Execution was interrupted by a server restart."}
+          END AS "summary"
+        FROM agent_run_attempts attempt JOIN work_tasks task ON task.id = attempt.task_id
+        WHERE attempt.status IN ('queued', 'running', 'waiting', 'blocked')
+        ORDER BY attempt.created_at, attempt.attempt_number`,
     );
     const failure: AttemptFailure = {
       reason: AttemptFailureReason.cases.ServerRestarted.make({}),
@@ -651,64 +667,51 @@ const make = Effect.gen(function* () {
     };
     const encodedFailure = yield* encodeFailure(failure);
     const failureDetail = yield* encodeFailureDetail(failure);
-    const continued = yield* Effect.forEach(
+    yield* run(sql`UPDATE work_tasks AS task
+      SET status = CASE ${outcome}
+          WHEN 'board' THEN 'failed' WHEN 'stopped' THEN 'interrupted' ELSE 'resumable'
+        END,
+        active_attempt_id = NULL, updated_at = ${now}
+      WHERE task.id IN (SELECT task_id FROM agent_run_attempts
+        WHERE status IN ('queued', 'running', 'waiting', 'blocked'))`);
+    yield* run(sql`UPDATE agent_run_attempts
+      SET status = 'interrupted', resume_reason = 'server_restarted', failure = ${encodedFailure},
+          heartbeat_state = 'idle', heartbeat_step = 'Stopped by a server restart',
+          finished_at = ${now}, updated_at = ${now}
+      WHERE status IN ('queued', 'running', 'waiting', 'blocked')`);
+    yield* Effect.forEach(
       attempts,
-      (row) =>
-        Effect.gen(function* () {
-          const retryable = row.origin_session_id !== null && row.agent_id !== null;
-          const continues = retryable && !isBoardRun(row.parent_run_id);
-          yield* run(sql`UPDATE agent_run_attempts
-            SET status = 'interrupted', resume_reason = 'server_restarted', failure = ${encodedFailure},
-                heartbeat_state = 'idle', heartbeat_step = 'Stopped by a server restart',
-                finished_at = ${now}, updated_at = ${now}
-            WHERE id = ${row.id}`);
-          const { status, summary } = isBoardRun(row.parent_run_id)
-            ? {
-                status: "failed",
-                summary:
-                  "Board execution was interrupted by a server restart; the board decides whether to run it again.",
-              }
-            : !retryable
-              ? {
-                  status: "interrupted",
-                  summary: "Execution was interrupted by a server restart.",
-                }
-              : { status: "resumable", summary: restartedSubagentSummary };
-          yield* run(sql`UPDATE work_tasks
-            SET status = ${status}, active_attempt_id = NULL, updated_at = ${now}
-            WHERE id = ${row.task_id}`);
-          const origin = Option.fromNullishOr(row.origin_session_id);
-          yield* Option.match(continues ? Option.none() : origin, {
-            onNone: () => Effect.void,
-            onSome: (sessionId) =>
-              taskStatus.putOnce({
-                id: restartNotificationId(row.id),
-                sessionId,
-                delivery: row.delivery,
-                payload: {
-                  _tag: "TaskStatus",
-                  taskId: row.task_id,
-                  parentRunId: row.parent_run_id,
-                  kind: "interrupted",
-                  summary,
-                  detail: { attemptId: row.id, failure: failureDetail },
-                },
-              }),
-          });
-          return Option.map(
-            Option.filter(origin, () => continues),
-            (sessionId): RecoveredAttempt => ({
+      (attempt) =>
+        Option.match(attempt.notifiedSessionId, {
+          onNone: () => Effect.void,
+          onSome: (sessionId) =>
+            taskStatus.putOnce({
+              id: restartNotificationId(attempt.attemptId),
               sessionId,
-              taskId: row.task_id,
-              attemptId: row.id,
-              chatRunId: row.chat_run_id,
-              failure,
+              delivery: attempt.delivery,
+              payload: {
+                _tag: "TaskStatus",
+                taskId: attempt.taskId,
+                parentRunId: attempt.parentRunId,
+                kind: "interrupted",
+                summary: attempt.summary,
+                detail: { attemptId: attempt.attemptId, failure: failureDetail },
+              },
             }),
-          );
         }),
-      { concurrency: 1 },
+      { discard: true, concurrency: 1 },
     );
-    return EffectArray.getSomes(continued);
+    return EffectArray.getSomes(
+      attempts.map((attempt) =>
+        Option.map(attempt.continuedSessionId, (sessionId): RecoveredAttempt => ({
+          sessionId,
+          taskId: attempt.taskId,
+          attemptId: attempt.attemptId,
+          chatRunId: attempt.chatRunId,
+          failure,
+        })),
+      ),
+    );
   }).pipe(sql.withTransaction);
 
   const changes = yield* PubSub.unbounded<TraceChange>();
@@ -1049,13 +1052,22 @@ const make = Effect.gen(function* () {
 
   const taskTree = (sessionId: string) => tasksWhere(sql`t.origin_session_id = ${sessionId}`);
 
-  const attemptsForTask = Effect.fnUntraced(function* (taskId: string) {
+  /** The session's tasks with an attempt running or waiting to run, oldest first. */
+  const activeTaskIds = SqlSchema.findAll({
+    Request: Schema.String,
+    Result: Schema.Struct({ id: Schema.String }),
+    execute: (sessionId) => sql`SELECT id FROM work_tasks
+      WHERE origin_session_id = ${sessionId} AND active_attempt_id IS NOT NULL
+      ORDER BY created_at, id`,
+  });
+
+  const attemptsWhere = Effect.fnUntraced(function* (where: Statement.Fragment) {
     const rows = yield* decodeAttemptViewRows(
       yield* sql`SELECT id, invocation_id, attempt_number, chat_run_id, thread_id, status,
           resumed_from_attempt_id, superseded_by_attempt_id, heartbeat_state, heartbeat_step,
           heartbeat_at, failure,
           started_at, finished_at, created_at, updated_at
-        FROM agent_run_attempts a WHERE task_id = ${taskId} ORDER BY attempt_number`,
+        FROM agent_run_attempts WHERE ${where} ORDER BY attempt_number`,
     );
     return yield* Effect.forEach(
       rows,
@@ -1082,6 +1094,7 @@ const make = Effect.gen(function* () {
       { concurrency: 1 },
     );
   });
+  const attemptsForTask = (taskId: string) => attemptsWhere(sql`task_id = ${taskId}`);
 
   const detailOf = Effect.fnUntraced(function* <E>(
     task: TraceTaskView,
@@ -1112,6 +1125,41 @@ const make = Effect.gen(function* () {
     const [task] = yield* tasksWhere(sql`t.id = ${taskId} AND t.origin_session_id = ${sessionId}`);
     if (!isTruthy(task)) return null;
     return yield* detailOf(task, taskEvents(taskId, sql`origin_session_id = ${sessionId}`));
+  });
+
+  /**
+   * One attempt of a live task of the conversation, with the assistant message its latest
+   * visible answer event names, if any.
+   */
+  const attemptReport = Effect.fnUntraced(function* (
+    sessionId: string,
+    taskId: string,
+    attemptId: string,
+  ) {
+    const task = EffectArray.head(
+      yield* tasksWhere(sql`t.id = ${taskId} AND t.origin_session_id = ${sessionId}
+        AND t.deleted_at IS NULL AND t.delete_requested_at IS NULL`),
+    );
+    if (Option.isNone(task)) return Option.none();
+    const attempt = EffectArray.head(
+      yield* attemptsWhere(sql`id = ${attemptId} AND task_id = ${taskId}`),
+    );
+    if (Option.isNone(attempt)) return Option.none();
+    const answer = EffectArray.head(
+      yield* decodeAnswerRows(
+        yield* sql`SELECT json_extract(payload, '$.messageId') AS "messageId" FROM run_events
+          WHERE task_id = ${taskId} AND origin_session_id = ${sessionId}
+            AND attempt_id = ${attemptId}
+            AND visibility <> 'internal' AND redaction NOT IN ('omitted', 'redacted')
+            AND json_valid(payload) AND json_type(payload, '$.messageId') = 'text'
+          ORDER BY seq DESC LIMIT 1`,
+      ),
+    );
+    return Option.some({
+      task: task.value,
+      attempt: attempt.value,
+      answerMessageId: Option.map(answer, (event) => event.messageId),
+    });
   });
 
   const resumeBlocked = (reason: ResumeBlocker): ResumeClaim => ResumeClaim.blocked({ reason });
@@ -1215,17 +1263,16 @@ const make = Effect.gen(function* () {
    * Whether a running board of another conversation's Goal waits for one of this conversation's
    * Goals to merge. Deleting this conversation would end that wait without the merge.
    */
+  const goalDependentsOf = (sessionId: Statement.Fragment) =>
+    sql`SELECT 1 FROM kanban_goal_dependencies dependency
+        JOIN workflow_goal_instances goal ON goal.goal_instance_id = dependency.depends_on
+        JOIN kanban_goals board ON board.goal_instance_id = dependency.goal_instance_id
+        JOIN workflow_goal_instances waiting
+          ON waiting.goal_instance_id = dependency.goal_instance_id
+        WHERE goal.session_id = ${sessionId} AND waiting.session_id <> ${sessionId}
+          AND board.status = 'active'`;
   const goalDependents = (sessionId: string) =>
-    Effect.map(
-      first(sql`SELECT 1 AS found FROM kanban_goal_dependencies d
-        JOIN workflow_goal_instances g ON g.goal_instance_id = d.depends_on
-        JOIN kanban_goals k ON k.goal_instance_id = d.goal_instance_id
-        JOIN workflow_goal_instances waiting ON waiting.goal_instance_id = d.goal_instance_id
-        WHERE g.session_id = ${sessionId} AND waiting.session_id <> ${sessionId}
-          AND k.status = 'active'
-        LIMIT 1`),
-      isTruthy,
-    );
+    Effect.map(first(sql`${goalDependentsOf(sql`${sessionId}`)} LIMIT 1`), isTruthy);
 
   const requestSessionLifecycle = (input: {
     readonly sessionId: string;
@@ -1314,9 +1361,6 @@ const make = Effect.gen(function* () {
     now: number,
   ) {
     const sessionId = operation.target_id;
-    const subagentRows = yield* decodeIds(
-      yield* sql`SELECT id FROM subagents WHERE session_id = ${sessionId}`,
-    );
     // The session and its subagents' sessions, whose records go with it.
     const tree = sql`SELECT ${sessionId} UNION ALL
       SELECT id FROM sessions WHERE parent_session_id = ${sessionId}`;
@@ -1341,27 +1385,14 @@ const make = Effect.gen(function* () {
       .changes;
     yield* run(sql`DELETE FROM lifecycle_operations
       WHERE target_kind = 'task' AND origin_session_id = ${sessionId}`);
-    const threadIds = [sessionId, ...subagentRows.map((row) => `subagent-${row.id}`)];
-    yield* Effect.forEach(
-      threadIds,
-      (threadId) =>
-        Effect.gen(function* () {
-          const chatRuns = yield* decodeRunIds(
-            yield* sql`SELECT run_id FROM chat_runs WHERE thread_id = ${threadId}`,
-          );
-          yield* Effect.forEach(
-            chatRuns,
-            (chatRun) => run(sql`DELETE FROM chat_interrupts WHERE run_id = ${chatRun.run_id}`),
-            { discard: true, concurrency: 1 },
-          );
-          yield* run(sql`DELETE FROM chat_interrupts WHERE thread_id = ${threadId}`);
-          yield* run(sql`DELETE FROM chat_runs WHERE thread_id = ${threadId}`);
-          yield* run(sql`DELETE FROM chat_metadata WHERE key = ${threadId}`);
-          yield* run(sql`DELETE FROM run_tool_calls WHERE thread_id = ${threadId}`);
-          yield* run(sql`DELETE FROM chat_threads WHERE thread_id = ${threadId}`);
-        }),
-      { discard: true, concurrency: 1 },
-    );
+    const threads = sql`SELECT ${sessionId} UNION ALL
+      SELECT 'subagent-' || id FROM subagents WHERE session_id = ${sessionId}`;
+    yield* run(sql`DELETE FROM chat_interrupts WHERE thread_id IN (${threads})
+      OR run_id IN (SELECT run_id FROM chat_runs WHERE thread_id IN (${threads}))`);
+    yield* run(sql`DELETE FROM chat_runs WHERE thread_id IN (${threads})`);
+    yield* run(sql`DELETE FROM chat_metadata WHERE key IN (${threads})`);
+    yield* run(sql`DELETE FROM run_tool_calls WHERE thread_id IN (${threads})`);
+    yield* run(sql`DELETE FROM chat_threads WHERE thread_id IN (${threads})`);
     yield* run(sql`DELETE FROM permission_reviews WHERE session_id = ${sessionId}`);
     // Its subagents' sessions hold the messages a person sent them.
     yield* run(sql`DELETE FROM queued_message_attachments
@@ -1382,12 +1413,13 @@ const make = Effect.gen(function* () {
       WHERE s.session_id = ${sessionId} AND f.source_session_id = ${sessionId}`);
     yield* run(sql`DELETE FROM session_forks
       WHERE session_id = ${sessionId} OR source_session_id = ${sessionId}`);
-    yield* run(sql`DELETE FROM subagents WHERE session_id = ${sessionId}`);
+    const subagents = (yield* run(sql`DELETE FROM subagents WHERE session_id = ${sessionId}`))
+      .changes;
     yield* run(sql`DELETE FROM sessions WHERE parent_session_id = ${sessionId}`);
     yield* run(sql`DELETE FROM sessions WHERE id = ${sessionId}`);
     const purgedCounts = yield* encodeJson({
       nodes,
-      subagents: subagentRows.length,
+      subagents,
       goals,
       tasks,
     });
@@ -1678,17 +1710,15 @@ const make = Effect.gen(function* () {
    * Conversations whose unfinished delete recovery takes on. One another Goal still waits for is
    * left out: its delete stays blocked, and its own board keeps running.
    */
-  const pendingSessionDeletes = Effect.flatMap(
+  const pendingSessionDeletes = Effect.map(
     Effect.flatMap(
-      sql`SELECT DISTINCT target_id AS id FROM lifecycle_operations
-        WHERE target_kind = 'session' AND intent = 'delete' AND ${unfinishedLifecycle}`,
+      sql`SELECT DISTINCT operation.target_id AS id FROM lifecycle_operations operation
+        WHERE operation.target_kind = 'session' AND operation.intent = 'delete'
+          AND ${unfinishedLifecycle}
+          AND NOT EXISTS (${goalDependentsOf(sql`operation.target_id`)})`,
       decodeIds,
     ),
-    (rows) =>
-      Effect.filter(
-        rows.map((row) => row.id),
-        (sessionId) => Effect.map(goalDependents(sessionId), (waited) => !waited),
-      ),
+    (rows) => rows.map((row) => row.id),
   );
 
   /**
@@ -1893,7 +1923,10 @@ const make = Effect.gen(function* () {
     recordArtifact,
     artifactsForTask,
     taskTree,
+    activeTasks: (sessionId: string) =>
+      Effect.map(activeTaskIds(sessionId), (tasks) => tasks.map((task) => task.id)),
     taskDetail,
+    attemptReport,
     claimResume,
     requestSessionLifecycle,
     finalizeSessionLifecycle,

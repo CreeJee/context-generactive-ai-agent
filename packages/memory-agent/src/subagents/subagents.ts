@@ -481,9 +481,6 @@ const continuedElsewhere = HashSet.fromIterable<ResumeBlocker>([
   "origin_archived",
 ]);
 
-/** The terminal event of an attempt that answered carries its last assistant message id. */
-const isAnswerPayload = Schema.is(Schema.Struct({ messageId: Schema.String }));
-
 const make = Effect.gen(function* () {
   const scope = yield* Effect.scope;
   const sql = yield* SqlClient.SqlClient;
@@ -609,6 +606,12 @@ const make = Effect.gen(function* () {
     execute: (sessionId) =>
       sql`SELECT ${statusColumns} FROM subagents WHERE session_id = ${sessionId}
         ORDER BY created_at, rowid`,
+  });
+  const runningChild = SqlSchema.findOne({
+    Request: Schema.String,
+    Result: Schema.Struct({ running: Schema.BooleanFromBit }),
+    execute: (sessionId) => sql`SELECT EXISTS (SELECT 1 FROM subagents
+      WHERE session_id = ${sessionId} AND status = 'running') AS "running"`,
   });
   /** As `statusBySession`, for the agents `ids` names. */
   const statusByIds = SqlSchema.findAll({
@@ -1636,26 +1639,12 @@ const make = Effect.gen(function* () {
     });
 
   const attemptState = (sessionId: string, taskId: string, attemptId: string) =>
-    trace.taskDetail(sessionId, taskId).pipe(
-      Effect.flatMap((found) =>
-        Effect.fromOption(
-          Option.fromNullishOr(found).pipe(
-            Option.filter(
-              (detail) => detail.task.deletedAt === null && detail.task.deleteRequestedAt === null,
-            ),
-            Option.flatMap((detail) =>
-              Option.map(
-                Arr.findFirst(detail.attempts, (candidate) => candidate.id === attemptId),
-                (attempt) => ({ detail, attempt }),
-              ),
-            ),
-          ),
-          () =>
-            WorkTraceRejected.make({
-              reason: "attempt_not_found",
-              message: "Subagent attempt not found in this session",
-            }),
-        ),
+    Effect.flatMap(trace.attemptReport(sessionId, taskId, attemptId), (found) =>
+      Effect.fromOption(found, () =>
+        WorkTraceRejected.make({
+          reason: "attempt_not_found",
+          message: "Subagent attempt not found in this session",
+        }),
       ),
     );
   const terminal = (status: string) => !["queued", "running", "waiting"].includes(status);
@@ -1664,12 +1653,9 @@ const make = Effect.gen(function* () {
     taskId: string,
     attemptId: string,
   ) {
-    const { detail, attempt } = yield* attemptState(sessionId, taskId, attemptId);
+    const { task, attempt, answerMessageId } = yield* attemptState(sessionId, taskId, attemptId);
     const gone = () => new Cause.UnknownError(new Error("Subagent no longer exists"));
-    const subagentId = yield* Effect.fromOption(
-      Option.liftPredicate(detail.task.agentId, isTruthy),
-      gone,
-    );
+    const subagentId = yield* Effect.fromOption(Option.liftPredicate(task.agentId, isTruthy), gone);
     const row = yield* Effect.flatMap(byId(sessionId, subagentId), (found) =>
       Effect.fromOption(found, gone),
     );
@@ -1677,12 +1663,11 @@ const make = Effect.gen(function* () {
     const memo = memoView(yield* memos.current(subagentThreadId(subagentId)));
     const settled = Effect.map(runStore.thread(attempt.threadId), (messages): SubagentReport => {
       // The attempt's terminal event names its last assistant message.
-      const answerId = detail.events.findLast(
-        (event) => event.attemptId === attemptId && isAnswerPayload(event.payload),
-      )?.payload;
-      const message = isAnswerPayload(answerId)
-        ? messages.find((entry) => entry.role === "assistant" && entry.id === answerId.messageId)
-        : undefined;
+      const message = Option.getOrUndefined(
+        Option.flatMap(answerMessageId, (messageId) =>
+          Arr.findFirst(messages, (entry) => entry.role === "assistant" && entry.id === messageId),
+        ),
+      );
       const answer = Schema.is(Schema.String)(message?.content)
         ? message.content
         : (message?.content ?? [])
@@ -1923,6 +1908,10 @@ const make = Effect.gen(function* () {
           onSome: (named) => statusByIds({ sessionId, ids: named }),
         }),
       ).pipe(Effect.map((rows) => rows.map(toStatus))),
+
+    /** Whether a child of the session is running. */
+    hasRunning: (sessionId: string) =>
+      stored(Effect.map(runningChild(sessionId), (found) => found.running)),
 
     /** One child of a session with its last task and answer. */
     find: (sessionId: string, subagentId: string) =>

@@ -161,10 +161,7 @@ export const questionToolHandlers = <E, R, ME>({
       if (goal === null) return { error: "no_goal" as const };
       if (current.finished) return { error: "goal_finished" as const };
       const { projectId } = current;
-      const exists = (questionId: string) =>
-        Effect.map(questions.listQuestions(projectId, goal), (all) =>
-          all.some((found) => found.questionId === questionId),
-        );
+      const exists = (questionId: string) => questions.hasQuestion(projectId, goal, questionId);
       const put = (question: StakeholderQuestionInput) =>
         questions.putQuestion(projectId, goal, question).pipe(
           Effect.as({ saved: true as const, questionId: question.questionId }),
