@@ -60,6 +60,8 @@ import { kanbanRefusal } from "../kanban-failures.ts";
 
 const projectNotFound = () => Effect.fail({ error: "project_not_found" } as const);
 const wikiProposalNotPending = () => Effect.fail({ error: "wiki_proposal_not_pending" } as const);
+const glossaryWordNotFound = () => Effect.fail({ error: "glossary_word_not_found" } as const);
+const glossaryWordTaken = () => Effect.fail({ error: "glossary_word_taken" } as const);
 const memoryNodeNotFound = () => Effect.fail({ error: "memory_node_not_found" } as const);
 
 const ProvenanceChallengeRow = Schema.Struct({
@@ -531,6 +533,7 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
                   Option.map(selectedOverlay, ({ status }) => status),
                 ),
                 view,
+                glossary: yield* glossary.read(project.id),
                 diff: Option.getOrNull(diff),
                 conflicts,
                 overlays,
@@ -544,6 +547,20 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
             }),
           ),
           Effect.catchTag("ProjectNotFound", projectNotFound, storageFailure),
+        ),
+      glossaryAction: ({ params, payload }) =>
+        projects.get(params.project).pipe(
+          Effect.flatMap((project) => glossary.edit(project.id, payload)),
+          Effect.catchTags(
+            {
+              ProjectNotFound: projectNotFound,
+              GlossaryWordNotFound: glossaryWordNotFound,
+              GlossaryWordTaken: glossaryWordTaken,
+              // The one refusal of the saved terms: the list is at its limit.
+              ToolFailed: () => Effect.fail({ error: "glossary_full" } as const),
+            },
+            storageFailure,
+          ),
         ),
       memory: ({ params, query }) =>
         projects.get(params.project).pipe(

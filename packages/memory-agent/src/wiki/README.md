@@ -17,6 +17,7 @@
   - `promoteOverlay(goalInstanceId)` — 활성 Overlay를 Base에 반영하고 `base_revision`을 1 올린 뒤 promoted로 둔다. 새 revision을 돌려준다. Overlay 없음→`OverlayNotFound`, 닫힌 Overlay→`OverlayNotActive`. merge queue는 위키를 쓰지 않은 Goal의 `OverlayNotFound`를 넘긴다.
   - `readBaseAtRevision(projectId, revision)` — 그 revision까지의 승격만 다시 펼친 Base. 최신 revision에서는 `readBase(projectId)`와 같다. Base가 거친 적 없는 revision이면 `WikiRevisionNotFound`.
   - `listEntryHistory(projectId, kind, entryKey)` — 항목 하나를 쓰거나 지운 승격을 오래된 순으로. `entry`는 `Option`이고, 지운 승격은 `Option.none`이다.
+  - `openUserEdit(projectId, editId)` — 사용자가 손으로 고친 변경의 Overlay(origin `user_edit`)를 연다. 부른 쪽이 바로 승격한다(`ProjectGlossary.edit`).
   - `discardOverlay(goalInstanceId)` — 활성 Overlay를 discarded로 둔다. Base는 그대로다.
   - `detectOverlayConflicts(projectId, goalInstanceId)` — Goal의 활성 Overlay를 연 뒤 Base에서 바뀐 키와 다른 활성 Overlay가 건드린 키를 SQL(`overlayConflictsOf`)에서 정렬된 순서로 돌려준다. 활성 Overlay가 없으면 빈 목록이다.
   - `listOverlays(projectId)` — 프로젝트의 Overlay를 최신순으로, Goal의 대화·항목 수·충돌 수와 함께.

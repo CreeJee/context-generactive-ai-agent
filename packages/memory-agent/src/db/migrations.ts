@@ -1506,6 +1506,22 @@ export const wikiProposalOriginMigration = `
   BEGIN SELECT RAISE(ABORT, 'wiki history is append-only'); END;
 `;
 
+/**
+ * An Overlay can also be the user's own change to an entry. SQLite cannot change a CHECK, so the
+ * column is written again; the trigger that keeps promoted history steps aside for the copy.
+ */
+export const userEditOriginMigration = `
+  DROP TRIGGER wiki_history_overlays_no_update;
+  ALTER TABLE wiki_overlays RENAME COLUMN origin TO origin_before;
+  ALTER TABLE wiki_overlays ADD COLUMN origin TEXT NOT NULL DEFAULT 'goal'
+    CHECK (origin IN ('goal', 'wiki_proposal', 'user_edit'));
+  UPDATE wiki_overlays SET origin = origin_before;
+  ALTER TABLE wiki_overlays DROP COLUMN origin_before;
+  CREATE TRIGGER wiki_history_overlays_no_update BEFORE UPDATE ON wiki_overlays
+  WHEN old.status = 'promoted'
+  BEGIN SELECT RAISE(ABORT, 'wiki history is append-only'); END;
+`;
+
 export const wikiHistoryAppendOnlyMigration = `
   -- A promoted Overlay and its entries are the wiki's history: Base is what they add up to.
   -- A correction is a later promotion, so nothing here is rewritten or removed. Deleting the
@@ -3996,6 +4012,7 @@ export const migrations: readonly string[] = [
   -- (decisions.md "모든 대화가 단어사전 하나를 읽는다 (2026-12-23)").
   ALTER TABLE project_terms ADD COLUMN forbidden_synonyms TEXT NOT NULL DEFAULT '[]';
   `,
+  userEditOriginMigration,
 ];
 
 /** One of the two startup migrations that may rebuild a referenced table with FK checks suspended;

@@ -245,6 +245,9 @@ const make = Effect.gen(function* () {
   /** A wiki proposal's Overlay, opened as a draft at the current base_revision. */
   const openWikiProposal = openOverlayOf("wiki_proposal");
 
+  /** The Overlay of a change the user makes by hand, which its caller promotes at once. */
+  const openUserEdit = openOverlayOf("user_edit");
+
   const baseEntries = (projectId: string) => sql`
     SELECT kind, entry_key, entry FROM wiki_base_entries WHERE project_id = ${projectId}`;
 
@@ -504,7 +507,14 @@ const make = Effect.gen(function* () {
             WHERE saved.term = glossary.domain_term OR saved.term = glossary.code_term
             ORDER BY saved.term = glossary.domain_term DESC LIMIT 1))
         ORDER BY from_wiki, saved_order, entry_key`,
-      Schema.decodeUnknownEffect(Schema.Array(ProjectGlossaryEntry)),
+      Schema.decodeUnknownEffect(
+        Schema.Array(
+          Schema.Struct({
+            ...ProjectGlossaryEntry.fields,
+            forbiddenSynonyms: Schema.fromJsonString(ProjectGlossaryEntry.fields.forbiddenSynonyms),
+          }),
+        ),
+      ),
     );
   });
 
@@ -1179,6 +1189,7 @@ const make = Effect.gen(function* () {
   return {
     openOverlay,
     openWikiProposal,
+    openUserEdit,
     activeOverlay,
     findOverlay,
     listOverlays,

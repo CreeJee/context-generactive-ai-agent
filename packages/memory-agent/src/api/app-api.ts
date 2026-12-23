@@ -69,7 +69,12 @@ export {
   ScanCommand,
   SkillRouterSettings,
 } from "./app-api/settings.ts";
-export { ChallengedProvenanceNode, OverlaySummary } from "../wiki/contracts.ts";
+export { ProjectGlossaryCommand } from "../projects/glossary-command.ts";
+export {
+  ChallengedProvenanceNode,
+  OverlaySummary,
+  ProjectGlossaryEntry,
+} from "../wiki/contracts.ts";
 export {
   ExternalAgentCommand,
   KnowledgeJobFailure,

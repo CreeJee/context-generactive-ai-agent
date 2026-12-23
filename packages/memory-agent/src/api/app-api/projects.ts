@@ -11,6 +11,7 @@ import {
   Project,
   ProjectPermissionMode,
 } from "../../projects/contracts.ts";
+import { ProjectGlossaryCommand } from "../../projects/glossary-command.ts";
 import { WikiDiff } from "../../questions/briefing.ts";
 import { AgentAssumption, StakeholderQuestion } from "../../questions/contracts.ts";
 import { SkillCatalog } from "../../skills/contracts.ts";
@@ -18,6 +19,7 @@ import {
   ChallengedProvenanceNode,
   OverlayStatus,
   OverlaySummary,
+  ProjectGlossaryEntry,
   WikiConflict,
   WikiView,
 } from "../../wiki/contracts.ts";
@@ -126,6 +128,8 @@ export const ProjectWikiView = Schema.Struct({
   selectedGoalInstanceId: Schema.NullOr(Schema.String),
   overlayStatus: Schema.NullOr(OverlayStatus),
   view: WikiView,
+  /** The words the project's runs read: the wiki's glossary and the saved terms, as one list. */
+  glossary: Schema.Array(ProjectGlossaryEntry),
   diff: Schema.NullOr(WikiDiff),
   conflicts: Schema.Array(WikiConflict),
   overlays: Schema.Array(OverlaySummary),
@@ -385,6 +389,13 @@ const UnknownProject = appRefusal(404, ["project_not_found"]);
 /** The wiki proposal to approve or discard is not waiting for a decision. */
 const WikiProposalNotPending = appRefusal(409, ["wiki_proposal_not_pending"]);
 
+/** The user's change to the glossary does not fit what it now holds. */
+const GlossaryChangeRefused = appRefusal(409, [
+  "glossary_word_not_found",
+  "glossary_word_taken",
+  "glossary_full",
+]);
+
 /** The requested memory node does not exist or is outside the caller's recall scope. */
 const UnknownMemoryNode = appRefusal(404, ["memory_node_not_found"]);
 
@@ -420,6 +431,7 @@ const KanbanStorageFailed = appRefusal(500, [
 export const projectsRefusals = [
   UnknownProject,
   UnknownMemoryNode,
+  GlossaryChangeRefused,
   ProjectRejected,
   UnknownSession,
   InvalidKanbanSettings,
@@ -591,6 +603,13 @@ export class ProjectsGroup extends HttpApiGroup.make("projects")
       query: { goalInstanceId: Schema.optional(Schema.String) },
       success: ProjectWikiView,
       error: [UnknownProject, KanbanStorageFailed],
+    }),
+    /** Adds, changes or removes one word of the project's glossary; answers it as it is then. */
+    HttpApiEndpoint.post("glossaryAction", "/api/projects/:project/glossary", {
+      params: project,
+      payload: ProjectGlossaryCommand,
+      success: Schema.Array(ProjectGlossaryEntry),
+      error: [UnknownProject, GlossaryChangeRefused, KanbanStorageFailed],
     }),
     /**
      * Browses or searches the project's stored memory graph (knowledge base), with correction and

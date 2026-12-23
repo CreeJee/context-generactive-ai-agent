@@ -89,7 +89,7 @@ export const ProjectGlossaryEntry = Schema.Struct({
   term: Schema.String,
   codeTerm: Schema.NullOr(Schema.String),
   meaning: Schema.String,
-  forbiddenSynonyms: Schema.fromJsonString(Schema.Array(Schema.String)),
+  forbiddenSynonyms: Schema.Array(Schema.String),
 });
 export type ProjectGlossaryEntry = typeof ProjectGlossaryEntry.Type;
 
@@ -107,8 +107,11 @@ export type KnowledgeArticle = typeof KnowledgeArticle.Type;
 /** draft and approved are active; promoted and discarded are closed. */
 export const OverlayStatus = Schema.Literals(["draft", "approved", "promoted", "discarded"]);
 
-/** Who opened an Overlay: a Goal, or the compile job proposing wiki entries. */
-export const OverlayOrigin = Schema.Literals(["goal", "wiki_proposal"]);
+/**
+ * Who opened an Overlay: a Goal, the compile job proposing wiki entries, or the user changing an
+ * entry by hand, whose Overlay is promoted at once.
+ */
+export const OverlayOrigin = Schema.Literals(["goal", "wiki_proposal", "user_edit"]);
 export type OverlayOrigin = typeof OverlayOrigin.Type;
 export type OverlayStatus = typeof OverlayStatus.Type;
 
