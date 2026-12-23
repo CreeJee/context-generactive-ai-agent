@@ -61,6 +61,10 @@ testAgent()("project terms", (it) => {
       const tool = [terms.toolFor(project.id)];
       const numbered = (count: number, from = 0) =>
         Arr.makeBy(count, (index) => ({ ...card, term: `term ${from + index}` }));
+      // The answer names what was saved, without the list or where each meaning was found.
+      expect(
+        yield* callTool(tool, "save_project_terms", { terms: numbered(2), remove: ["Plan"] }),
+      ).toEqual({ saved: ["term 0", "term 1"], listed: 2, notListed: ["Plan"] });
       yield* callTool(tool, "save_project_terms", { terms: numbered(maxProjectTerms) });
       expect(
         yield* failureCode(

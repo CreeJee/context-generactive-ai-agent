@@ -1,5 +1,6 @@
 import { Array as Arr, Clock, Context, DateTime, Effect, Layer, Schema } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
+import { optionalProperty } from "../optional-property.ts";
 import { ToolFailed } from "../tools/failure.ts";
 import { runTool, type RunTool } from "../tools/run-tool.ts";
 
@@ -63,7 +64,7 @@ export const SaveProjectTermsInput = Schema.Struct({
 
 export const saveProjectTermsSpec = {
   name: "save_project_terms",
-  description: `Keep what words mean in this project on the project's term list, which every later conversation, card agent and verifier of the project starts with. Save a term once you found what it means: the user said it, the project's code or a document shows it, or an outside page defines it. Never save a guess: when you could not find what a word of the request means, ask the user. Save a term when the request uses a word that could be read two ways, a word the project uses in its own sense, or two words for one thing (keep one and give the other as a forbidden synonym). When the user corrects a meaning, save the term again with the corrected one. The list holds at most ${maxProjectTerms} terms. Returns the list as it is now.`,
+  description: `Keep what words mean in this project on the project's term list, which every later conversation, card agent and verifier of the project starts with. Save a term once you found what it means: the user said it, the project's code or a document shows it, or an outside page defines it. Never save a guess: when you could not find what a word of the request means, ask the user. Save a term when the request uses a word that could be read two ways, a word the project uses in its own sense, or two words for one thing (keep one and give the other as a forbidden synonym). When the user corrects a meaning, save the term again with the corrected one. The list holds at most ${maxProjectTerms} terms. Returns which terms were saved and how many the list holds.`,
   parameters: SaveProjectTermsInput,
 } as const;
 
@@ -155,19 +156,31 @@ const make = Effect.gen(function* () {
       Effect.succeed(now.length > maxProjectTerms),
     );
 
-    return notListed.length === 0 ? { terms: now } : { terms: now, notListed };
+    return {
+      terms: now,
+      ...optionalProperty("notListed", notListed.length === 0 ? undefined : notListed),
+    };
   }, sql.withTransaction);
 
   return {
     list,
     change,
 
-    /** The run's `save_project_terms` tool. A failure of the store names no statement. */
+    /**
+     * The run's `save_project_terms` tool. It answers what changed, not the list: the run already
+     * reads the glossary in its prompt, and where a meaning was found is a record, not something to
+     * read back at every save. A failure of the store names no statement.
+     */
     toolFor: (projectId: string): RunTool =>
       runTool({
         ...saveProjectTermsSpec,
         handler: (input) =>
           change(projectId, input).pipe(
+            Effect.map(({ terms, notListed }) => ({
+              saved: (input.terms ?? []).map(({ term }) => term.trim()),
+              listed: terms.length,
+              ...optionalProperty("notListed", notListed),
+            })),
             Effect.catchTags({
               SqlError: (error) =>
                 Effect.fail(
