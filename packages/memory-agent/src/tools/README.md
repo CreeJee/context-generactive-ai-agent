@@ -58,7 +58,7 @@
 - `guardedChange`는 파일 쓰기가 파일 연산뿐인 변경에만 쓴다. 실패가 `TextFileIoFailed`가 아니고 defect도 없을 때만 `refused: true`(아무것도 바뀌지 않음)로 표시한다.
 - `PermissionReviewPayload.askedBy`는 이 필드가 생기기 전에 저장된 요청과 호환되도록 optional이다(없으면 review로 간주).
 - ts 스킬은 `CodeTools`가 실행한다. 프로그램에서 `ApprovedTools.runSkill`로 ts 스킬에 닿으면 `CodeSkillRejected(reason: "ts_skill")`로 거부한다.
-- 보드가 띄운 run(`project.toolScope?.boardRun`: 카드 agent, 검증자, 충돌 해결자)에서 읽기만 하는 것이 아닌 스크립트는 실행 전에 글로 두 가지를 본다(`cardRefusal`). 스크립트가 적은 경로가 run의 폴더와 임시 폴더 밖으로 나가면 `outside_card_folder`로, 읽기 git 명령의 표에 없는 `git` 단계가 있으면 `git_state`로 실행하지 않고 실패시킨다(`refused: true`). 벽이 아니라 실수를 잡는 장치다. `$`로 만든 경로, 프로그램이 스스로 고르는 경로, 다른 프로그램이 안에서 부르는 git은 보지 못한다. `boardRun`이 없는 run(채팅, 사본에서 도는 채팅)에는 적용하지 않는다.
+- 보드가 띄운 run(`project.toolScope?.boardRun`: 카드 agent, 검증자, 충돌 해결자)에서 읽기만 하는 것이 아닌 스크립트는 실행 전에 글로 두 가지를 본다(`cardRefusal`). 스크립트가 적은 경로가 run의 폴더와 임시 폴더 밖으로 나가면 `outside_card_folder`로, 저장소를 바꿀 수 있는 `git` 단계가 있으면 `git_state`로 실행하지 않고 실패시킨다(`refused: true`). `git_state`의 답은 걸린 명령과, 다른 커밋을 보는 방법(`git show`, `git archive`)을 말한다. 벽이 아니라 실수를 잡는 장치다. `$`로 만든 경로, 프로그램이 스스로 고르는 경로, 다른 프로그램이 안에서 부르는 git은 보지 못한다. `boardRun`이 없는 run(채팅, 사본에서 도는 채팅)에는 적용하지 않는다.
 - `run_skill` 타임아웃은 `[1, maxTimeoutSeconds]`로 고정되고 기본값은 `defaultTimeoutSeconds`다. `yieldMs` 기본값은 1000, 범위는 0~30000이다.
 - `write_outside_file`은 `expectedSha256`가 없으면 새 파일만 만들고, 있으면 기존 파일이 있어야 한다(없으면 `not_found`). 외부 경로는 `project.toolScope`로 제한된다.
 - 도구의 경로는 모두 `files/path-policy.ts` 한 정책으로 읽는다. 파일 도구와 `run_skill`의 `workdir`는 프로젝트 상대 경로와 프로젝트 안 절대 경로를 받고(결과의 `path`·`workdir`는 상대 경로), 그 밖의 절대 경로는 `outside_project`로 거부한다. `workdir`만 임시 폴더 아래 절대 경로도 받는다.
