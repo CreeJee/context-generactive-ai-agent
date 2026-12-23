@@ -93,6 +93,9 @@ export const ModelCatalogView = Schema.Struct({
 });
 export type ModelCatalogView = typeof ModelCatalogView.Type;
 
+/** The global selection alone, or null before one is made. */
+export const SelectedModelView = Schema.Struct({ selected: Schema.NullOr(ModelSelection) });
+
 /** The provider is not configured in this app. */
 export const ProviderUnavailable = appRefusal(404, ["provider_unavailable"]);
 
@@ -259,12 +262,18 @@ export class ModelsGroup extends HttpApiGroup.make("models")
   .add(
     /**
      * The signed-in provider's catalog and the current selection. A compatible `account` lists that
-     * endpoint's models instead of the selected one's.
+     * endpoint's models instead of the selected one's. A compatible answer is the registered models
+     * as saved; when the endpoint then publishes something else about them, `models` is announced.
      */
     HttpApiEndpoint.get("list", "/api/models", {
       query: { provider: ProviderId, account: Schema.optional(Schema.NonEmptyString) },
       success: ModelCatalogView,
       error: [LoginRequired, ProviderUnavailable, ModelListFailed],
+    }),
+    /** The global selection, read without any provider's catalog. */
+    HttpApiEndpoint.get("selection", "/api/models/selection", {
+      success: SelectedModelView,
+      error: ProviderUnavailable,
     }),
     /** Checks and saves the provider, model and effort exactly as given; nothing falls back. */
     HttpApiEndpoint.post("select", "/api/models/:model", {

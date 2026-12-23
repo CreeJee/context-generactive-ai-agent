@@ -10,7 +10,7 @@
 
 - `settings.ts` `SettingsApiHandlers` — `/api/settings/*`.
 - `projects.ts` `ProjectsApiHandlers` — `/api/projects`, `/api/projects/pick`, `/api/projects/:project`과 그 아래 agents·mcp·skills·kanban·boards·decisions·approvals.
-- `providers.ts` `AuthApiHandlers`·`AccountsApiHandlers`·`ModelsApiHandlers` — `/api/auth`, `/api/accounts`, `/api/accounts/quota`, `/api/models`, `/api/models/:model`.
+- `providers.ts` `AuthApiHandlers`·`AccountsApiHandlers`·`ModelsApiHandlers` — `/api/auth`, `/api/accounts`, `/api/accounts/quota`, `/api/models`, `/api/models/selection`, `/api/models/:model`.
 - `sessions.ts` `SessionsApiHandlers` — `/api/sessions`, `/api/sessions/:session`과 그 아래 결정·보드·칸반·큐·하위 에이전트·중계 승인·run 제어·이미지 생성(`/api/sessions/:session/images`)·에디터가 붙인 MCP 서버(`/api/sessions/:session/mcp-servers`, 세션이 있는지 확인한 뒤 `McpServers.setEditorServers`)·대화 가르기(`/api/sessions/:session/fork`, `SessionForks.fork` 뒤 `publishProject(project, "sessions")`).
 - `trace.ts` `TraceApiHandlers` — 세션의 Work Trace, 세션 trace SSE(`/api/sessions/:session/trace/stream`).
 - `reports.ts` `ReportsApiHandlers` — `/api/reports/{sessions,evidence,diagnosis,delivery}`.
@@ -28,6 +28,7 @@
 - 구독 quota는 검증되고 허용된 경로만 숫자를 보고한다. 로컬 토큰 수로 대체하지 않는다.
 - 레거시 OAuth import(`OAuthProfiles.importLegacy`)가 실패하면 로그만 남긴다. 기존 인증은 그대로 쓰고, 다음 요청에서 다시 시도한다.
 - auth group의 `action`은 구독 공급자만 받는다(계약의 payload가 `SubscriptionAccountProvider`). 브라우저 응답에서는 pending 상태의 `authorizationUrl`을 `authUrl`로 바꿔 내보낸다(`browserState`). models `list`의 401 `auth`도 같은 모양이다.
+- models group의 `list`는 호환 엔드포인트에 등록된 모델을 저장된 대로 바로 답하고, 그 뒤에 엔드포인트가 공개한 정보를 다시 읽는다(`compatible-model-refresh.ts`). 달라졌을 때만 `publishGlobal("models")`를 발행한다.
 - models group의 `select`는 공급자 fallback 없이 명시된 provider/model/effort만 저장한다.
 - generation group의 `generate`는 `StructuredGeneration.generate`가 낸 거부 값을 그대로 답한다. `login_required`의 `auth`만 `browserState`로 페이지 모양(`authUrl`)으로 바꾼다. 설정을 읽지 못한 실패(`Error`)는 `refusalsOnly`가 500 defect로 바꾼다.
 - reports group 계약의 `deliveryFailureStatus`와 `diagnosisFailureStatus`는 실패 reason마다 상태 하나를 둔다. 제보 페이지는 거부된 본문을 읽지 않고 이 표로 상태에서 reason을 찾는다.

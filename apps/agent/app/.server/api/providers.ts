@@ -23,6 +23,7 @@ import {
 } from "memory-agent/app-api";
 import { accountRefusal } from "../account-failures.ts";
 import { compatibleAccountAction, compatibleAccounts } from "../compatible-handlers.ts";
+import { compatibleModelRefresh } from "../compatible-model-refresh.ts";
 
 /** The page receives a pending login's URL as `authUrl`. */
 export const browserState = (state: AuthConnectionState): ProviderAuthState =>
@@ -232,6 +233,11 @@ export const ModelsApiHandlers = HttpApiBuilder.group(
   Effect.fn(function* (handlers) {
     const registry = yield* ProviderRegistry;
     const events = yield* AppEvents;
+    const active = yield* ActiveProvider;
+    const refreshCompatibleModels = yield* compatibleModelRefresh(
+      yield* OpenAICompatibleSettings,
+      Effect.asVoid(events.publishGlobal("models")),
+    );
     const catalogRefusal = {
       ProviderUnavailable: () => Effect.fail({ error: "provider_unavailable" } as const),
       ProviderOperationFailed: () => Effect.fail({ error: "model_list_failed" } as const),
@@ -249,12 +255,22 @@ export const ModelsApiHandlers = HttpApiBuilder.group(
               error: "login_required",
               auth: browserState(status),
             } as const);
+          const models = yield* configured.models.list;
+          if (provider === "openai-compatible")
+            yield* Effect.forkDetach(refreshCompatibleModels({ account, models }));
           return {
-            models: yield* configured.models.list,
+            models,
             // The settings file failing to read stays a 500, as before.
             selected: yield* Effect.orDie(configured.models.selected),
           };
         }).pipe(Effect.catchTags(catalogRefusal)),
+      selection: () =>
+        // The settings file failing to read stays a 500, as in `list`.
+        active.selected.pipe(
+          Effect.catchTag("GlobalConfigFailed", Effect.die),
+          Effect.map((selected) => ({ selected })),
+          Effect.catchTag("ProviderUnavailable", catalogRefusal.ProviderUnavailable),
+        ),
       select: ({ params: { model }, payload: { provider, reasoningEffort } }) =>
         registry.get(provider).pipe(
           Effect.flatMap((configured) => configured.models.select(model, reasoningEffort)),
