@@ -148,12 +148,16 @@ const harness = Effect.fnUntraced(function* (
       readonly hooks?: ReadonlyArray<RunHook>;
       readonly checkCutCall?: RunSpec<never>["checkCutCall"];
       readonly modelFailure?: RunSpec<never>["modelFailure"];
+      readonly lazyTools?: RunSpec<never>["tools"];
+      readonly defersTools?: boolean;
     } = {},
   ): Effect.Effect<ReadonlyArray<AgUiEvent>, never, RunStore | SecureRandom.SecureRandom> =>
     Stream.runCollect(
       runChat(
         {
           ...spec,
+          tools: [...spec.tools, ...(options.lazyTools ?? [])],
+          ...optionalProperty("defersTools", options.defersTools),
           hooks: options.hooks ?? [],
           checkCutCall: options.checkCutCall ?? spec.checkCutCall,
           modelFailure: options.modelFailure ?? spec.modelFailure,
@@ -800,6 +804,34 @@ describe("run loop", () => {
           content: "half",
           stopReason: "aborted",
         });
+      }),
+    ),
+  );
+
+  it.effect("shows the schema of a deferred tool called by name with wrong arguments", () =>
+    withRows(
+      Effect.gen(function* () {
+        const { run, invocations } = yield* harness(
+          { toolCalls: [{ id: "d1", name: "delete_file", arguments: '{"file":"a"}' }] },
+          { text: "done" },
+        );
+        const lazyTools = [
+          runTool({
+            name: "delete_file",
+            description: "Delete.",
+            parameters: Path,
+            lazy: true,
+            handler: () => Effect.void,
+          }),
+        ];
+        const events = yield* run("run-1", [user], { lazyTools, defersTools: true });
+        expect(events.find((event) => event.type === "TOOL_CALL_RESULT")).toMatchObject({
+          toolCallId: "d1",
+          content: expect.stringContaining("Input schema: "),
+        });
+        const [first, second] = yield* invocations;
+        expect(first?.toolNames).toContain("delete_file");
+        expect(second?.toolNames).toEqual(first?.toolNames);
       }),
     ),
   );

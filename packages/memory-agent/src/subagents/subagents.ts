@@ -1040,6 +1040,7 @@ const make = Effect.gen(function* () {
           tools: [...ownTools, programs.runCode],
           hooks,
           modelFailure: modelFailureOf(model.shownFailure),
+          defersTools: model.defersTools ?? false,
           cutCallsMessage,
           checkCutCall: cutCallChecks.checkerFor({
             background: Option.none(),

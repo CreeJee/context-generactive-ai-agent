@@ -339,6 +339,19 @@ const ErrorEnvelope = Schema.Struct({
 });
 const decodeErrorEnvelope = Schema.decodeUnknownOption(Schema.fromJsonString(ErrorEnvelope));
 
+/**
+ * The request feature Anthropic's rejection names. Deferred tools come first: a cache marker on one
+ * is refused with words about both.
+ */
+const rejectedFeature = (
+  responseText: string,
+): Option.Option<ProviderFeatureRejectedError["feature"]> =>
+  /defer_loading|tool[_ ]reference/i.test(responseText)
+    ? Option.some("deferred-tools")
+    : /cache[_ -]?control|prompt[_ -]?cach/i.test(responseText)
+      ? Option.some("prompt-cache")
+      : Option.none();
+
 const modelRequestFailed = (provider: OAuthProvider, transportCode: string) =>
   ProviderStreamFailed.make({
     provider,
@@ -1297,18 +1310,18 @@ export const createSubscriptionOAuthClient = Effect.fnUntraced(function* (
 
     const { response } = yield* refreshingOnce(credential, request);
     if (!response.ok) {
-      // An unreadable body is neither a prompt-cache rejection nor an error envelope.
+      // An unreadable body is neither a feature's rejection nor an error envelope.
       const responseText = yield* nativePromise(() => response.text()).pipe(
         Effect.orElseSucceed(() => ""),
       );
-      if (
-        protocol.provider === "anthropic" &&
-        (response.status === 400 || response.status === 422) &&
-        /cache[_ -]?control|prompt[_ -]?cach/i.test(responseText)
-      )
+      const rejected =
+        protocol.provider === "anthropic" && (response.status === 400 || response.status === 422)
+          ? rejectedFeature(responseText)
+          : Option.none();
+      if (Option.isSome(rejected))
         return yield* ProviderFeatureRejectedError.make({
           provider: "anthropic",
-          feature: "prompt-cache",
+          feature: rejected.value,
           status: response.status,
         });
       // The provider's error type, message and request id go on to the user, as Claude Code shows

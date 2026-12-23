@@ -2665,6 +2665,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
             providerTools: providerTools.map(({ modelTool }) => modelTool),
             hooks,
             modelFailure: modelFailureOf(runModel.shownFailure),
+            defersTools: runModel.defersTools ?? false,
             cutCallsMessage,
             checkCutCall: cutCallChecks.checkerFor({
               background: Option.some(background),

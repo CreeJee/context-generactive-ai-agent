@@ -31,7 +31,7 @@ const discover = (lazyTools: Effect.Success<ReturnType<typeof lazyToolsFor>>, na
   });
 
 const offeredNames = (lazyTools: Effect.Success<ReturnType<typeof lazyToolsFor>>) =>
-  Effect.map(lazyTools.offered, (offered) => offered.map((tool) => tool.tool.name));
+  Effect.map(lazyTools.offered, ({ tools: offered }) => offered.map((tool) => tool.tool.name));
 
 const foundName = (lazyTools: Effect.Success<ReturnType<typeof lazyToolsFor>>, name: string) =>
   Effect.map(
@@ -85,6 +85,21 @@ describe("lazy tools", () => {
         "delete_file",
         discoveryToolName,
       ]);
+    }),
+  );
+
+  it.effect("stay deferred to a provider that defers tools, whatever the run opened", () =>
+    Effect.gen(function* () {
+      const lazyTools = yield* lazyToolsFor(tools, [], true);
+      const before = yield* lazyTools.offered;
+      expect(before.tools.map((tool) => tool.tool.name)).toEqual(["read_file", discoveryToolName]);
+      expect(before.deferredTools?.map((tool) => tool.tool.name)).toEqual([
+        "delete_file",
+        "list_outside",
+      ]);
+      yield* discover(lazyTools, ["delete_file"]);
+      expect(yield* foundName(lazyTools, "list_outside")).toEqual(Option.some("list_outside"));
+      expect(yield* lazyTools.offered).toEqual(before);
     }),
   );
 

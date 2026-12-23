@@ -1,5 +1,6 @@
 import {
   Array as Arr,
+  Context,
   Effect,
   HashSet,
   Iterable,
@@ -13,6 +14,7 @@ import {
 } from "effect";
 import type { StoredMessage } from "../chat-store/schema.ts";
 import { toolParameters } from "../model/tool-schema.ts";
+import type { StoredContent } from "../model/prompt.ts";
 import { optionalProperty } from "../optional-property.ts";
 import { runTool, type RunTool } from "./run-tool.ts";
 
@@ -21,6 +23,9 @@ import { runTool, type RunTool } from "./run-tool.ts";
  * step 3). A request lists a lazy tool by name only, in the discovery tool's description, until the
  * model asks for it or calls it by name; from then on, in this run or a later one of the
  * conversation, it is offered in full.
+ *
+ * A provider that defers tools gets every lazy one in full from the start and holds it back until a
+ * discovery answer names it, so opening one leaves what the provider cached as it was.
  */
 
 /** The discovery tool's name, which stored conversations call it by. */
@@ -28,6 +33,11 @@ export const discoveryToolName = "__lazy__tool__discovery__";
 
 /** The discovery call is how the model asks for a lazy tool; it is not part of the work. */
 export const isDiscoveryCall = (name: string) => name === discoveryToolName;
+
+/** Whether the provider holds a tool back until a discovery answer names it. */
+export const DeferredTool = Context.Reference<boolean>("memory-agent/tools/DeferredTool", {
+  defaultValue: () => false,
+});
 
 const DiscoveryInput = Schema.Struct({ toolNames: Schema.Array(Schema.String) });
 
@@ -52,6 +62,13 @@ const decodeAnswer = Schema.decodeUnknownOption(
   ),
 );
 
+/** The tools a discovery call's stored answer found. */
+export const discoveredTools = (content: StoredContent): ReadonlyArray<string> =>
+  Option.match(decodeAnswer(Predicate.isString(content) ? content : JSON.stringify(content)), {
+    onNone: () => [],
+    onSome: ({ tools }) => tools.map(({ name }) => name),
+  });
+
 /** The lazy tools a conversation discovered or called by name, in the order it did. */
 const discoveredIn = (history: ReadonlyArray<StoredMessage>, lazy: HashSet.HashSet<string>) => {
   const calls = HashSet.fromIterable(
@@ -70,18 +87,7 @@ const discoveredIn = (history: ReadonlyArray<StoredMessage>, lazy: HashSet.HashS
             .filter((call) => HashSet.has(lazy, call.function.name))
             .map((call) => call.function.name)
         : message.role === "tool" && HashSet.has(calls, message.toolCallId)
-          ? Option.match(
-              decodeAnswer(
-                Predicate.isString(message.content)
-                  ? message.content
-                  : JSON.stringify(message.content),
-              ),
-              {
-                onNone: () => [],
-                onSome: ({ tools }) =>
-                  tools.filter((tool) => HashSet.has(lazy, tool.name)).map((tool) => tool.name),
-              },
-            )
+          ? discoveredTools(message.content).filter((name) => HashSet.has(lazy, name))
           : [],
     ),
   );
@@ -94,10 +100,22 @@ interface Found {
   readonly inputSchema: JsonSchema.JsonSchema;
 }
 
-/** The run's tools with TanStack's lazy discovery, seeded with what `history` discovered. */
+/** What a step offers the model. */
+export interface OfferedTools {
+  /** The tools the request lists before the conversation. */
+  readonly tools: ReadonlyArray<RunTool>;
+  /** The lazy tools sent beside them to a provider that defers tools; absent for the others. */
+  readonly deferredTools?: ReadonlyArray<RunTool>;
+}
+
+/**
+ * The run's tools with TanStack's lazy discovery, seeded with what `history` discovered.
+ * `defersTools` is the model's (`RunModel.defersTools`).
+ */
 export const lazyToolsFor = Effect.fnUntraced(function* (
   tools: ReadonlyArray<RunTool>,
   history: ReadonlyArray<StoredMessage>,
+  defersTools?: boolean,
 ) {
   const lazy = tools.filter((tool) => tool.lazy);
   const eager = tools.filter((tool) => !tool.lazy);
@@ -151,19 +169,28 @@ export const lazyToolsFor = Effect.fnUntraced(function* (
   });
 
   return {
-    /** The tools a step offers: eager ones, discovered ones, and discovery while some remain. */
-    offered: Effect.map(Ref.get(discovered), (names): ReadonlyArray<RunTool> => [
-      ...eager,
-      ...names.flatMap((name) => Option.toArray(MutableHashMap.get(lazyByName, name))),
-      ...(lazy.length > names.length ? [discovery] : []),
-    ]),
+    /**
+     * The tools a step offers: eager ones, discovered ones, and discovery while some remain. With
+     * `defersTools` every step offers the same: eager ones and discovery, and the lazy ones deferred.
+     */
+    offered: Effect.map(Ref.get(discovered), (names): OfferedTools =>
+      defersTools === true && lazy.length > 0
+        ? { tools: [...eager, discovery], deferredTools: lazy }
+        : {
+            tools: [
+              ...eager,
+              ...names.flatMap((name) => Option.toArray(MutableHashMap.get(lazyByName, name))),
+              ...(lazy.length > names.length ? [discovery] : []),
+            ],
+          },
+    ),
 
     /**
      * The tool a call by `name` runs, or none. A lazy tool called by its name opens as if
      * discovery had found it: the run already allows it, and its approval and the hooks' admission
      * checks still see the call, so refusing it would only cost the model two more steps. From the next
-     * step its schema is offered, which a call with wrong arguments needs. Discovery stays
-     * callable after everything is found.
+     * step its schema is offered, which a call with wrong arguments needs; a deferred tool's comes
+     * with the refusal of its arguments instead. Discovery stays callable after everything is found.
      */
     find: (name: string): Effect.Effect<Option.Option<RunTool>> =>
       Option.match(

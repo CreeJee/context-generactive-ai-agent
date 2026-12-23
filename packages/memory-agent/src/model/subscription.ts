@@ -1,8 +1,11 @@
 import {
   Array as Arr,
+  Context,
   Data,
   Effect,
   HashMap,
+  HashSet,
+  Iterable,
   type JsonSchema,
   Match,
   Option,
@@ -39,6 +42,7 @@ import type {
   SubscriptionModelSelection,
 } from "../providers/contracts.ts";
 import { providerToolFunction } from "../providers/provider-tools.ts";
+import { DeferredTool, discoveredTools, isDiscoveryCall } from "../tools/discovery.ts";
 import { providerPrompt } from "./history.ts";
 import {
   addedPerRequest,
@@ -205,12 +209,14 @@ type ImageBlock = {
     | { readonly type: "url"; readonly url: string };
 };
 type AnthropicContentBlock = { readonly type: "text"; readonly text: string } | ImageBlock;
+/** Stands for a deferred tool's definition, which Anthropic shows the model in its place. */
+type ToolReference = { readonly type: "tool_reference"; readonly tool_name: string };
 type AnthropicBlock =
   | AnthropicContentBlock
   | {
       readonly type: "tool_result";
       readonly tool_use_id: string | undefined;
-      readonly content: string | ReadonlyArray<AnthropicContentBlock>;
+      readonly content: string | ReadonlyArray<AnthropicContentBlock | ToolReference>;
       readonly is_error: boolean;
     }
   | { readonly type: "thinking"; readonly thinking: string; readonly signature: string }
@@ -368,16 +374,18 @@ const rejectedStatusClass = (failure: SubscriptionFailure) =>
 const streamFailureCode = (failure: SubscriptionFailure) =>
   [failureNameOf(failure), ...rejectedStatusClass(failure)].join(":");
 
+type RequestFeature = ProviderFeatureRejectedError["feature"];
+
 /**
- * The provider's events for `body`. When Anthropic rejects the prompt-cache feature before any
- * event, `onFallback` runs and `baselineBody`, the request without caching, goes once instead.
+ * The provider's events for `body`. When Anthropic rejects one of the request's features before any
+ * event, `onFallback` runs and `bodyWithout` that feature goes once instead.
  */
-function providerEventsWithPromptCacheFallback(options: {
+function providerEventsWithFeatureFallback(options: {
   readonly client: StreamingOAuthClient;
   readonly provider: OAuthProvider;
   readonly body: string;
-  readonly baselineBody: string;
-  readonly onFallback: Effect.Effect<void>;
+  readonly bodyWithout: (feature: RequestFeature) => string;
+  readonly onFallback: (feature: RequestFeature) => Effect.Effect<void>;
 }) {
   const { client, provider } = options;
   const source = (request: string) =>
@@ -413,8 +421,12 @@ function providerEventsWithPromptCacheFallback(options: {
           emitted.pipe(
             Ref.get,
             Effect.map((seen) =>
-              provider === "anthropic" && !seen && failure.feature === "prompt-cache"
-                ? Stream.unwrap(Effect.as(options.onFallback, source(options.baselineBody)))
+              provider === "anthropic" && !seen
+                ? Stream.unwrap(
+                    Effect.map(options.onFallback(failure.feature), () =>
+                      source(options.bodyWithout(failure.feature)),
+                    ),
+                  )
                 : Stream.fail(failure),
             ),
             Stream.unwrap,
@@ -494,7 +506,7 @@ const anthropicStoredImage = ({ source }: StoredImage): ImageBlock => ({
 });
 
 /** A tool result as Anthropic reads it: its text, or its text and images as blocks. */
-const anthropicToolContent = (content: StoredContent) =>
+const anthropicStoredContent = (content: StoredContent) =>
   Option.getOrElse(
     toolBlocks<AnthropicContentBlock>(
       content,
@@ -503,6 +515,20 @@ const anthropicToolContent = (content: StoredContent) =>
     ),
     () => textOf(content),
   );
+
+/**
+ * A tool result, or the references to the `deferred` tools a discovery answer found. The names the
+ * same answer did not find are left out: Anthropic documents a result of references alone.
+ */
+const anthropicToolContent = (part: Prompt.ToolResultPart, deferred: HashSet.HashSet<string>) => {
+  const content = toolResultContent(part);
+  const found = isDiscoveryCall(part.name)
+    ? Arr.dedupe(discoveredTools(content)).filter((name) => HashSet.has(deferred, name))
+    : [];
+  return found.length > 0
+    ? found.map((name): ToolReference => ({ type: "tool_reference", tool_name: name }))
+    : anthropicStoredContent(content);
+};
 
 /** A tool result as the Responses API reads it: its text, or its text and images as blocks. */
 const openAiToolOutput = (content: StoredContent) =>
@@ -586,6 +612,7 @@ const anthropicAssistant = (message: Prompt.AssistantMessage): ReadonlyArray<Ant
 /** `messages` as Anthropic turns, after the turns in `before`. */
 const anthropicMessages = (
   messages: ReadonlyArray<Prompt.Message>,
+  deferred: HashSet.HashSet<string>,
   before: ReadonlyArray<AnthropicMessage> = [],
 ) =>
   Arr.reduce(messages, before, (output: ReadonlyArray<AnthropicMessage>, message) =>
@@ -602,7 +629,7 @@ const anthropicMessages = (
                     {
                       type: "tool_result",
                       tool_use_id: part.id,
-                      content: anthropicToolContent(toolResultContent(part)),
+                      content: anthropicToolContent(part, deferred),
                       is_error: part.isFailure,
                     },
                   ]
@@ -732,6 +759,8 @@ const canonicalTools = (tools: ReadonlyArray<Tool.Any>) =>
     )
     .toSorted((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0));
 
+const isDeferred = (tool: Tool.Any) => Context.get(tool.annotations, DeferredTool);
+
 /** What a subscription request is made of. */
 export interface SubscriptionRequest {
   readonly provider: OAuthProvider;
@@ -744,14 +773,17 @@ export interface SubscriptionRequest {
 const anthropicBody = (request: SubscriptionRequest) => {
   const { selection, prompt } = request;
   const system = systemText(prompt);
-  const tools = canonicalTools(request.tools);
+  const tools = canonicalTools(request.tools.filter((tool) => !isDeferred(tool)));
+  const deferredTools = canonicalTools(request.tools.filter(isDeferred));
+  const deferred = HashSet.fromIterable(Iterable.map(deferredTools, ({ name }) => name));
   const cacheControl = anthropicCacheControlFor(request.promptCache?.retention);
   // What the app adds to this request alone comes after the marker: the next request has the
   // conversation before it, which it then reads from the cache.
   const [perRequest, conversation] = Arr.span(Arr.reverse(prompt.content), addedPerRequest);
-  const saved = endingOnUser(anthropicMessages(Arr.reverse(conversation)));
+  const saved = endingOnUser(anthropicMessages(Arr.reverse(conversation), deferred));
   const messages = anthropicMessages(
     Arr.reverse(perRequest),
+    deferred,
     cacheControl === undefined ? saved : markLastUserBlock(saved, cacheControl),
   );
   return JSON.stringify({
@@ -766,11 +798,19 @@ const anthropicBody = (request: SubscriptionRequest) => {
     // Without eager streaming Anthropic buffers each top-level input key until its whole value is
     // generated, so a large Plan's `steps` arrive minutes later in one burst. Arguments that do not
     // parse stay text and the toolkit's parameter decode refuses them.
-    tools: tools.map((tool, index) =>
-      cacheControl !== undefined && index === tools.length - 1
-        ? { ...tool, eager_input_streaming: true, cache_control: cacheControl }
-        : { ...tool, eager_input_streaming: true },
-    ),
+    tools: [
+      ...tools.map((tool, index) =>
+        cacheControl !== undefined && index === tools.length - 1
+          ? { ...tool, eager_input_streaming: true, cache_control: cacheControl }
+          : { ...tool, eager_input_streaming: true },
+      ),
+      // Not part of the cached prefix, and refused with a cache marker.
+      ...deferredTools.map((tool) => ({
+        ...tool,
+        eager_input_streaming: true,
+        defer_loading: true,
+      })),
+    ],
     tool_choice: tools.length > 0 ? { type: "auto" } : undefined,
     thinking: anthropicThinking(selection.model),
     output_config:
@@ -1380,6 +1420,8 @@ export interface SubscriptionModelOptions {
 export const subscriptionModel = Effect.fnUntraced(function* (options: SubscriptionModelOptions) {
   const { client, selection } = options;
   const provider = selection.provider;
+  /** Whether Anthropic rejected deferred tools, which the later steps then list like the others. */
+  const listsDeferred = yield* Ref.make(false);
   const streamText = (request: LanguageModel.ProviderOptions) =>
     Stream.unwrap(
       Effect.gen(function* () {
@@ -1388,14 +1430,14 @@ export const subscriptionModel = Effect.fnUntraced(function* (options: Subscript
           Effect.succeed(request.responseFormat.type === "json"),
         );
         // Subscription providers read another model's turns as their own: no replay target.
-        const replayed = { ...request, prompt: providerPrompt(request.prompt, undefined) };
-        const body = subscriptionBody({ ...options, provider, ...replayed });
-        const baselineBody = subscriptionBody({
-          ...options,
-          provider,
-          ...replayed,
-          promptCache: { retention: "none" },
-        });
+        const listedTools = request.tools.map((tool) => tool.annotate(DeferredTool, false));
+        const replayed = {
+          ...request,
+          tools: (yield* Ref.get(listsDeferred)) ? listedTools : request.tools,
+          prompt: providerPrompt(request.prompt, undefined),
+        };
+        const bodyWith = (changed: Partial<SubscriptionRequest>) =>
+          subscriptionBody({ ...options, provider, ...replayed, ...changed });
         const fingerprints = requestFingerprints(replayed);
         yield* Effect.logDebug("subscription model request").pipe(
           Effect.annotateLogs({
@@ -1414,14 +1456,26 @@ export const subscriptionModel = Effect.fnUntraced(function* (options: Subscript
           Effect.succeed(provider === "anthropic" && endsOnAssistant(replayed.prompt.content)),
         );
         const translator = makeTranslator(provider);
-        return providerEventsWithPromptCacheFallback({
+        return providerEventsWithFeatureFallback({
           client,
           provider,
-          body,
-          baselineBody,
-          onFallback: Effect.logDebug(
-            "subscription prompt cache rejected; retrying baseline request",
-          ).pipe(Effect.annotateLogs({ provider })),
+          body: bodyWith({}),
+          bodyWithout: (feature) =>
+            bodyWith(
+              feature === "deferred-tools"
+                ? { tools: listedTools }
+                : { promptCache: { retention: "none" } },
+            ),
+          onFallback: (feature) =>
+            Effect.logWarning("subscription request feature rejected; asking without it").pipe(
+              Effect.annotateLogs({ provider, feature }),
+              Effect.andThen(
+                Effect.when(
+                  Ref.set(listsDeferred, true),
+                  Effect.succeed(feature === "deferred-tools"),
+                ),
+              ),
+            ),
         }).pipe(
           Stream.tap((event) =>
             Effect.logTrace("subscription stream event").pipe(
