@@ -61,6 +61,7 @@ import { kanbanRefusal } from "../kanban-failures.ts";
 const projectNotFound = () => Effect.fail({ error: "project_not_found" } as const);
 const wikiProposalNotPending = () => Effect.fail({ error: "wiki_proposal_not_pending" } as const);
 const glossaryWordNotFound = () => Effect.fail({ error: "glossary_word_not_found" } as const);
+const glossaryWordChanged = () => Effect.fail({ error: "glossary_word_changed" } as const);
 const glossaryWordTaken = () => Effect.fail({ error: "glossary_word_taken" } as const);
 const memoryNodeNotFound = () => Effect.fail({ error: "memory_node_not_found" } as const);
 
@@ -556,6 +557,7 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
               ProjectNotFound: projectNotFound,
               GlossaryWordNotFound: glossaryWordNotFound,
               GlossaryWordTaken: glossaryWordTaken,
+              GlossaryWordChanged: glossaryWordChanged,
               // The one refusal of the saved terms: the list is at its limit.
               ToolFailed: () => Effect.fail({ error: "glossary_full" } as const),
             },

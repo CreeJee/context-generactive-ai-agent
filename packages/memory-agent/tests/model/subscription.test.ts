@@ -18,6 +18,7 @@ import {
   decodeProviderEvent,
   NormalizedStreamEvent,
   ProviderFeatureRejectedError,
+  ProviderStatusRejected,
   ProviderStreamFailed,
   ReasoningSummaryProtocolFailed,
   ReasoningSummaryProtocolFailedReason,
@@ -543,6 +544,41 @@ describe("subscription language model", () => {
       expect(yield* cut(OAuthHarnessError.fromCode("transport_unavailable"))).toBe(
         "provider_interrupted",
       );
+    }),
+  );
+
+  it.effect("tells a request longer than the model reads from other refusals", () =>
+    Effect.gen(function* () {
+      const codeOf = (message: string) =>
+        Effect.map(
+          Effect.flip(
+            partsOf(
+              "anthropic",
+              clientOf(
+                [],
+                ProviderStreamFailed.make({
+                  provider: "anthropic",
+                  reason: ProviderStatusRejected.make({
+                    statusClass: "client_error",
+                    status: 400,
+                    error: { type: "invalid_request_error", message },
+                    requestId: null,
+                  }),
+                }),
+              ),
+            ),
+          ),
+          (error) => shownSubscriptionFailure(error).code,
+        );
+      const tooLong = [
+        "prompt is too long: 205000 tokens > 200000 maximum",
+        "input length and `max_tokens` exceed context limit: 180000 + 32000 > 200000",
+        "Your input exceeds the context window of this model.",
+      ];
+      expect(yield* Effect.forEach(tooLong, codeOf, { concurrency: 1 })).toEqual(
+        tooLong.map(() => "context_limit_exceeded"),
+      );
+      expect(yield* codeOf("messages: text content blocks must be non-empty")).toBeUndefined();
     }),
   );
 

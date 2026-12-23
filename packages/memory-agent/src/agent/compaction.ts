@@ -207,18 +207,18 @@ const imagesIn = (message: ConversationMessage) =>
 export function estimateTokens(message: ConversationMessage): number {
   const calls = isTruthy(message.toolCalls?.length) ? JSON.stringify(message.toolCalls) : "";
   const thinking = (message.thinking ?? []).map(({ content }) => content).join("");
-  const text = thinking + messageText(message) + calls;
+  return (
+    estimateTextTokens(thinking + messageText(message) + calls) + imagesIn(message) * imageTokens
+  );
+}
+
+const estimateTextTokens = (text: string) => {
   // Only the text outside ASCII is copied; counting it needs no array of its characters.
   const other = text.replace(/\p{ASCII}+/gu, "");
   // Each character outside ASCII is a token; a surrogate pair is one character.
   const pairs = other.match(/[\u{10000}-\u{10FFFF}]/gu)?.length ?? 0;
-  return (
-    Math.ceil((text.length - other.length) / 4) +
-    other.length -
-    pairs +
-    imagesIn(message) * imageTokens
-  );
-}
+  return Math.ceil((text.length - other.length) / 4) + other.length - pairs;
+};
 
 export const estimateConversation = (messages: ReadonlyArray<ConversationMessage>) =>
   messages.reduce((sum, message) => sum + estimateTokens(message), 0);
@@ -1695,6 +1695,13 @@ export const requestPrefix = (request: {
   system: request.system,
 });
 
+/** Our estimate of what a request sends before its messages. */
+const estimatePrefix = ({ tools, system }: RequestPrefix) =>
+  estimateTextTokens([...system, ...tools.flat()].join("\n"));
+
+/** The part of a request the provider refused as too long that the next one may hold. */
+const keptOfRefused = 0.75;
+
 /** A request as it was sent, and the conversation it was made from. */
 export interface SentRequest {
   /** The stored conversation, or the one a model handoff put in its place. */
@@ -2027,7 +2034,9 @@ const preparedEvery = ({ leaveOutAt }: Budget) =>
  *
  * Our estimate counts the messages alone. What the provider counted beyond it holds requests under
  * `budget.inputCeiling`: the conversation's latest count before the run (`overhead`) for its first
- * step, then each step's as its usage comes back. Without either, a step goes by the estimate.
+ * step, then each step's as its usage comes back. Without either, a step goes by our estimate of
+ * its system prompt and tool definitions. A request the provider refuses as too long is made once
+ * more at {@link keptOfRefused} of its size.
  *
  * A request that leaves messages out waits for them to be summarized into the session's summary
  * ({@link compactEffect}). Once summaries fail {@link summaryFailureLimit} times
@@ -2228,10 +2237,11 @@ export const compactionHook = Effect.fnUntraced(function* (options: {
           options.promptCacheExpired === true && Option.isNone(previous)
             ? idleBudget(options.budget)
             : options.budget;
-        const budget = Option.match(yield* Ref.get(overhead), {
-          onNone: () => whole,
-          onSome: (tokens) => withOverhead(whole, tokens),
-        });
+        const prefix = requestPrefix(request);
+        const budget = withOverhead(
+          whole,
+          Option.getOrElse(yield* Ref.get(overhead), () => estimatePrefix(prefix)),
+        );
         const sent = yield* nextRequestHistory({
           metadata: store.chatMetadata,
           threadId,
@@ -2249,7 +2259,7 @@ export const compactionHook = Effect.fnUntraced(function* (options: {
             ),
           ),
           previous,
-          prefix: requestPrefix(request),
+          prefix,
           prepared: Ref.get(preparation).pipe(
             Effect.map(Option.filter(isWriting)),
             Effect.flatMap(
@@ -2292,6 +2302,18 @@ export const compactionHook = Effect.fnUntraced(function* (options: {
         yield* Ref.set(sentEstimate, Option.some(sent.estimatedTokens));
         return { ...request, history: sent.messages };
       }).pipe(Effect.mapError(asRunFailed)),
+    tooLong: () =>
+      Effect.flatMap(
+        Ref.get(sentEstimate),
+        Option.match({
+          onNone: () => Effect.void,
+          onSome: (refused) =>
+            Ref.set(
+              overhead,
+              Option.some(options.budget.inputCeiling - Math.floor(refused * keptOfRefused)),
+            ),
+        }),
+      ),
     // A response that reported no input count keeps the overhead the one before it measured.
     usage: (_scope, { inputTokens }) =>
       Effect.flatMap(Ref.get(sentEstimate), (estimate) =>

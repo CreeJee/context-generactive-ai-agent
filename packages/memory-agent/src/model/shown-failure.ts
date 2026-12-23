@@ -3,7 +3,7 @@ import type { AiError } from "effect/ai";
 import { optionalProperty } from "../optional-property.ts";
 import type { ShownFailure } from "../providers/contracts.ts";
 import { errorCodesOf } from "../runtime/failure-tag.ts";
-import type { RunFailureCode } from "../runtime/shown-failure.ts";
+import { contextLimitExceededCode, type RunFailureCode } from "../runtime/shown-failure.ts";
 
 /**
  * A failed model call that carries no failure of the app's own, as the user sees it: the kind of
@@ -104,6 +104,17 @@ const providerFacts = (reason: AiError.AiErrorReason) =>
   });
 
 /**
+ * How providers say a request is longer than the model reads: Anthropic's words, OpenAI's code and
+ * words, and those of vLLM, llama.cpp and other OpenAI-compatible servers. None has a status or an
+ * error type of its own that all of them share.
+ */
+const contextLimitWords =
+  /context_length_exceeded|exceed_context_size|prompt is too long|exceeds? (?:the |this model's )?(?:available |maximum )?context|maximum context length/i;
+
+/** Whether a provider's refusal, by its error type and message, is for the context window. */
+export const saysContextLimit = (refusal: string) => contextLimitWords.test(refusal);
+
+/**
  * A failed model call as the user sees it, with the facts that tell apart failures that read the
  * same: the provider's status and error kind, or how the connection failed
  * (`The provider could not be reached. (UND_ERR_CONNECT_TIMEOUT)`).
@@ -113,6 +124,12 @@ export const shownReason = (error: AiError.AiError): ShownFailure => {
   const text = reasonText[error.reason._tag];
   return {
     message: facts.length === 0 ? text : `${text} (${facts.join(", ")})`,
-    ...optionalProperty("code", reasonCode[error.reason._tag]),
+    ...optionalProperty(
+      "code",
+      error.reason._tag === "InvalidRequestError" &&
+        saysContextLimit([error.message, ...facts].join(" "))
+        ? contextLimitExceededCode
+        : reasonCode[error.reason._tag],
+    ),
   };
 };

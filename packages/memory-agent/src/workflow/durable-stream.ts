@@ -6,14 +6,18 @@ import {
   Duration,
   Effect,
   Layer,
+  HashMap,
   Option,
   PubSub,
+  Ref,
   Result,
   Schema,
   type Scope,
   Stream,
 } from "effect";
+import * as Num from "effect/Number";
 import { SqlClient, type SqlError, SqlSchema } from "effect/sql";
+import { replacedOutputs, type ToldOutputs } from "../loop/call-output.ts";
 import { AgUiEvent } from "../loop/chunks.ts";
 import { finishedLogTtl, RunLogFailed, type RunLog, type RunLogEntry } from "../loop/run-log.ts";
 
@@ -60,6 +64,11 @@ const stored = (cause: SqlError.SqlError | Schema.SchemaError | Cause.NoSuchElem
   RunLogFailed.make({ reason: "storage", cause });
 
 const Entry = Schema.Struct({ cursor: Schema.Finite, event_json: Schema.String });
+const decodeCursors = Schema.decodeUnknownOption(
+  Schema.Array(Schema.Struct({ cursor: Schema.Finite })),
+);
+/** What an entry holds once a later one stands in for it: no event, so a reader passes over it. */
+const replacedEntry = "null";
 const Closure = Schema.Struct({ closed_at: Schema.Finite });
 const encodeEvent = Schema.encodeEffect(Schema.fromJsonString(AgUiEvent));
 /** Entries' JSON as one JSON array, which `json_each` reads back in order. */
@@ -223,9 +232,30 @@ export const sqliteRunLog = Effect.fn("sqliteRunLog")(function* (input: {
         RETURNING cursor`,
       (rows) => rows.length > 0,
     );
+  const told = yield* Ref.make<ToldOutputs>(HashMap.empty());
+  /**
+   * Empties the entries of the outputs that `events`, written at `cursors`, stand in for. The
+   * entries stay, since a page may resume after one; a reader passes over them.
+   */
+  const emptyReplacedOutputs = (events: ReadonlyArray<AgUiEvent>, cursors: ReadonlyArray<number>) =>
+    Ref.modify(told, (before) => {
+      const { told: after, replaced } = replacedOutputs({
+        told: before,
+        written: EffectArray.zipWith(events, cursors, (event, at) => ({ event, at })),
+      });
+      return [replaced, after];
+    }).pipe(
+      Effect.flatMap((replaced) =>
+        Effect.when(
+          sql`UPDATE workflow_run_log_entries SET event_json = ${replacedEntry}
+            WHERE run_id = ${runId} AND ${sql.in("cursor", replaced)}`,
+          Effect.succeed(replaced.length > 0),
+        ),
+      ),
+    );
   /**
    * Writes the entries in their order in one statement when the binding holds and the log is open;
-   * whether it wrote them. It writes all of them or none.
+   * where it wrote them. It writes all of them or none.
    */
   const writeAllIfOpen = (texts: ReadonlyArray<string>) =>
     Effect.flatMap(Effect.mapError(encodeTexts(texts), stored), (array) =>
@@ -237,7 +267,11 @@ export const sqliteRunLog = Effect.fn("sqliteRunLog")(function* (input: {
             AND NOT EXISTS (SELECT 1 FROM workflow_run_log_closures WHERE run_id = ${runId})
           ORDER BY key
           RETURNING cursor`,
-        (rows) => rows.length === texts.length,
+        (rows) =>
+          Option.map(
+            Option.filter(decodeCursors(rows), ({ length }) => length === texts.length),
+            (written) => written.map(({ cursor }) => cursor).toSorted(Num.Order),
+          ),
       ),
     );
   /** Checks the binding, the closure and the event in turn, and writes the entry if all hold. */
@@ -268,14 +302,18 @@ export const sqliteRunLog = Effect.fn("sqliteRunLog")(function* (input: {
     // would: those before a refused one stay written.
     appendAll: (events) =>
       Effect.option(Effect.forEach(events, payload, { concurrency: 1 })).pipe(
-        Effect.flatMap(
-          Option.match({ onNone: () => Effect.succeed(false), onSome: writeAllIfOpen }),
+        Effect.flatMap(Option.match({ onNone: () => Effect.succeedNone, onSome: writeAllIfOpen })),
+        Effect.tap(
+          Option.match({
+            onNone: () => Effect.void,
+            onSome: (cursors) => emptyReplacedOutputs(events, cursors),
+          }),
         ),
         Effect.catchTag("SqlError", (cause) => Effect.fail(stored(cause))),
         Effect.flatMap((written) =>
           Effect.when(
             Effect.forEach(events, append, { discard: true, concurrency: 1 }),
-            Effect.succeed(!written),
+            Effect.succeed(Option.isNone(written)),
           ),
         ),
         Effect.andThen(signals.written(runId)),

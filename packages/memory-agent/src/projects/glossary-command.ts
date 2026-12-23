@@ -1,13 +1,17 @@
 import { Schema } from "effect";
 import { JsonTaggedUnion } from "../json-tagged-union.ts";
+import { ProjectGlossaryEntry } from "../wiki/contracts.ts";
 import { oneLine } from "./one-line.ts";
 
 /**
  * What the user changes in a project's glossary by hand.
  *
- * - `put` { term, codeTerm, meaning, forbiddenSynonyms, replaces? }: adds a word, or writes over
- *   the one now called `replaces`.
- * - `remove` { term }: takes a word off the glossary.
+ * - `put` { term, codeTerm, meaning, forbiddenSynonyms, replaces?, asRead? }: adds a word, or
+ *   writes over the one now called `replaces`.
+ * - `remove` { term, asRead? }: takes a word off the glossary.
+ *
+ * `asRead` is the word as the user saw it when they began the change. The change is refused when
+ * the word is another by now, so it never writes over what they did not see.
  */
 export const ProjectGlossaryCommand = JsonTaggedUnion({
   put: {
@@ -16,7 +20,8 @@ export const ProjectGlossaryCommand = JsonTaggedUnion({
     meaning: oneLine(400),
     forbiddenSynonyms: Schema.Array(oneLine(80)).check(Schema.isMaxLength(10)),
     replaces: Schema.optionalKey(Schema.String),
+    asRead: Schema.optionalKey(ProjectGlossaryEntry),
   },
-  remove: { term: Schema.String },
+  remove: { term: Schema.String, asRead: Schema.optionalKey(ProjectGlossaryEntry) },
 });
 export type ProjectGlossaryCommand = typeof ProjectGlossaryCommand.Type;

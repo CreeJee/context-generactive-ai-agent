@@ -144,7 +144,16 @@ testAgent()("project glossary", (it) => {
       );
       expect(gone._tag).toBe("GlossaryWordNotFound");
 
-      yield* glossary.edit(projectId, Put.make({ ...card, codeTerm: null, replaces: "카드" }));
+      // A change begun from a word that is another by now writes over nothing.
+      const stale = { term: "카드", asRead: named };
+      const changed = yield* Effect.flip(glossary.edit(projectId, Remove.make(stale)));
+      expect(changed._tag).toBe("GlossaryWordChanged");
+      expect(yield* glossary.read(projectId)).toEqual([corrected]);
+
+      yield* glossary.edit(
+        projectId,
+        Put.make({ ...card, codeTerm: null, replaces: "카드", asRead: corrected }),
+      );
       expect((yield* wiki.readBase(projectId)).glossaryTerms).toEqual([]);
       expect(yield* glossary.edit(projectId, Remove.make({ term: "Card" }))).toEqual([]);
     }),

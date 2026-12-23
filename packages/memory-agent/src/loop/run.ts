@@ -43,6 +43,7 @@ import { jsonSchemaIssues, prepareRepaired } from "../tools/input-repair.ts";
 import { CallPlan, type RunTool } from "../tools/run-tool.ts";
 import { serverRestartedCode, serverRestartedMessage } from "../agent/run-state.ts";
 import { abortedByShutdown } from "../runtime/run-cancellation.ts";
+import { contextLimitExceededCode } from "../runtime/shown-failure.ts";
 import { type AgUiEvent, reasoningMessageId } from "./chunks.ts";
 import { type ResumeEntry, type ResumeRejected, type Resumed, resumeAnswers } from "./resume.ts";
 import {
@@ -155,6 +156,11 @@ export interface RunHook<R = never> {
     scope: RunScope,
     request: StepRequest,
   ) => Effect.Effect<StepRequest, RunFailed, R>;
+  /**
+   * The model did not take the step's request because it is longer than the model reads. The
+   * request is then made and asked once more, so a hook that shapes it makes it shorter.
+   */
+  readonly tooLong?: (scope: RunScope) => Effect.Effect<void, RunFailed, R>;
   /**
    * Refuses a planned call before any approval prompt or permission review asks the user: its
    * failure, or none to continue.
@@ -1001,11 +1007,12 @@ const runAccepted = Effect.fnUntraced(function* <R>(
       );
       const offeredTools = yield* tools.offered;
       // The time from here to the model call is the hooks' (memory recall, compaction, images).
-      const request = yield* Effect.reduce(
+      const makeRequest = Effect.reduce(
         hooks.flatMap((hook) => hook.request ?? []),
         (): StepRequest => ({ system: spec.system, history: current, tools: offeredTools }),
         (sent, hook) => hook(scope, sent),
       ).pipe(Effect.withSpan("RunLoop.request"));
+      const firstRequest = yield* makeRequest;
       const messageId = yield* crypto.uuidV7();
       const createdAt = DateTime.formatIso(yield* DateTime.now);
       const scheduler = yield* stepScheduler<StoredInterruptPayload, RunFailed, R>({ answered });
@@ -1117,19 +1124,44 @@ const runAccepted = Effect.fnUntraced(function* <R>(
         );
       };
 
-      yield* spec.model
-        .streamText({
-          prompt: toPrompt(request.history, request.system),
-          toolkit: toolkitOf(request.tools, spec.providerTools ?? []),
-          disableToolCallResolution: true,
-          toolCallValidation: "deferred",
-        })
-        .pipe(
-          Stream.mapError(spec.modelFailure),
-          Stream.runForEach((part) =>
-            SynchronizedRef.updateEffect(streamed, (state) => onPart(state, part)),
-          ),
-        );
+      const ask = (request: StepRequest) =>
+        spec.model
+          .streamText({
+            prompt: toPrompt(request.history, request.system),
+            toolkit: toolkitOf(request.tools, spec.providerTools ?? []),
+            disableToolCallResolution: true,
+            toolCallValidation: "deferred",
+          })
+          .pipe(
+            Stream.mapError(spec.modelFailure),
+            Stream.runForEach((part) =>
+              SynchronizedRef.updateEffect(streamed, (state) => onPart(state, part)),
+            ),
+          );
+      const shortenRequest = hooks.flatMap((hook) => hook.tooLong ?? []);
+      yield* ask(firstRequest).pipe(
+        Effect.catch((failure) =>
+          Effect.gen(function* () {
+            const { parts } = yield* SynchronizedRef.get(streamed);
+            const unanswered = parts.every(({ type }) => type === "response-metadata");
+            if (
+              failure.code !== contextLimitExceededCode ||
+              !unanswered ||
+              shortenRequest.length === 0
+            ) {
+              return yield* failure;
+            }
+            yield* Effect.logWarning(
+              "The model's window is too small for a request; it is shortened",
+            );
+            yield* Effect.forEach(shortenRequest, (tooLong) => tooLong(scope), {
+              discard: true,
+              concurrency: 1,
+            });
+            yield* ask(yield* makeRequest);
+          }),
+        ),
+      );
 
       const done = yield* SynchronizedRef.get(streamed);
       const finish = Arr.findFirst(

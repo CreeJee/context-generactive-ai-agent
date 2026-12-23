@@ -5,6 +5,7 @@ import {
   Duration,
   Effect,
   HashMap,
+  Iterable,
   Match,
   Option,
   Schema,
@@ -12,6 +13,7 @@ import {
   SubscriptionRef,
   SynchronizedRef,
 } from "effect";
+import { replacedOutputs, type ToldOutputs } from "./call-output.ts";
 import type { AgUiEvent } from "./chunks.ts";
 
 /**
@@ -67,8 +69,12 @@ export const finishedLogTtl = Duration.minutes(5);
 const maxLogs = 1024;
 
 interface LogState {
-  /** Appended only, so a reader slices what its last count left out. */
-  readonly events: Chunk.Chunk<AgUiEvent>;
+  /**
+   * Appended only, so a reader slices what its last count left out. A call's output leaves its
+   * place empty once a later one is told.
+   */
+  readonly events: Chunk.Chunk<Option.Option<AgUiEvent>>;
+  readonly told: ToldOutputs;
   /** When the log closed. A closed log refuses appends. */
   readonly closedAt: Option.Option<number>;
 }
@@ -129,6 +135,7 @@ export const memoryRunLogs = Effect.gen(function* () {
           Effect.gen(function* () {
             const log = yield* SubscriptionRef.make<LogState>({
               events: Chunk.empty(),
+              told: HashMap.empty(),
               closedAt: Option.none(),
             });
             return [log, HashMap.set(yield* sweep(all), runId, log)] as const;
@@ -152,19 +159,39 @@ export const memoryRunLogs = Effect.gen(function* () {
       ),
     );
 
-  const appended = (runId: string, events: Chunk.Chunk<AgUiEvent>) =>
+  const appended = (runId: string, events: ReadonlyArray<AgUiEvent>) =>
     Effect.flatMap(logOf(runId), (log) =>
       SubscriptionRef.updateEffect(log, (state) =>
         Option.isSome(state.closedAt)
           ? Effect.fail(RunLogFailed.make({ reason: "closed" }))
-          : Effect.succeed({ ...state, events: Chunk.appendAll(state.events, events) }),
+          : Effect.sync(() => {
+              const count = Chunk.size(state.events);
+              const { told, replaced } = replacedOutputs({
+                told: state.told,
+                written: events.map((event, index) => ({ event, at: count + index })),
+              });
+              const kept = Chunk.appendAll(
+                state.events,
+                Chunk.fromIterable(Iterable.map(events, Option.some)),
+              );
+              return {
+                ...state,
+                told,
+                events:
+                  replaced.length === 0
+                    ? kept
+                    : Chunk.map(kept, (event, at) =>
+                        replaced.includes(at) ? Option.none() : event,
+                      ),
+              };
+            }),
       ),
     );
 
   /** The run's log. Appending or closing makes it; reading a log this process never made fails. */
   const of = (runId: string): RunLog => ({
-    append: (event) => appended(runId, Chunk.of(event)),
-    appendAll: (events) => appended(runId, Chunk.fromIterable(events)),
+    append: (event) => appended(runId, [event]),
+    appendAll: (events) => appended(runId, events),
     read: (offset) =>
       Stream.unwrap(
         Effect.gen(function* () {
@@ -183,10 +210,14 @@ export const memoryRunLogs = Effect.gen(function* () {
               () => after,
               (read, { events }) => [
                 Math.max(read, Chunk.size(events)),
-                Chunk.toReadonlyArray(Chunk.drop(events, read)).map((event, index) => ({
-                  offset: memoryOffset(runId, read + index + 1),
-                  event,
-                })),
+                Chunk.toReadonlyArray(Chunk.drop(events, read)).flatMap((kept, index) =>
+                  Option.toArray(
+                    Option.map(kept, (event) => ({
+                      offset: memoryOffset(runId, read + index + 1),
+                      event,
+                    })),
+                  ),
+                ),
               ],
             ),
           );

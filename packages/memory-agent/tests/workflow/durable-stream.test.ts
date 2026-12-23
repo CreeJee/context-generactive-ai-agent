@@ -6,7 +6,9 @@ import { withTestPlatform } from "../../tests/support/platform.ts";
 import { isTruthy } from "../../src/truthy.ts";
 import { describe, expect } from "vite-plus/test";
 import { DatabaseSync } from "node:sqlite";
+import { callOutputEvent } from "../../src/loop/call-output.ts";
 import type { AgUiEvent } from "../../src/loop/chunks.ts";
+import { memoryRunLogs } from "../../src/loop/run-log.ts";
 import { endCutRunLogs, RunLogSignals, sqliteRunLog } from "../../src/workflow/durable-stream.ts";
 import { connectionContext } from "../../src/db/database.ts";
 import { migrations } from "../../src/db/migrations.ts";
@@ -236,6 +238,37 @@ describe("central SQLite run log", () => {
         expect(yield* Effect.flip(log.append(lifecycle("RUN_FINISHED")))).toMatchObject({
           reason: "closed",
         });
+      }),
+    ),
+  );
+
+  it.live("keeps the latest output of each running call, and a page resumes after any", () =>
+    withOwnerLogs(
+      Effect.gen(function* () {
+        const db = yield* scopedOwner;
+        const log = yield* runLog(db);
+        const output = (toolCallId: string, text: string): AgUiEvent => ({
+          type: "CUSTOM",
+          name: callOutputEvent,
+          value: { toolCallId, text },
+        });
+        yield* log.appendAll([output("a", "1"), output("b", "1")]);
+        const [first] = yield* Stream.runCollect(Stream.take(log.read("-1"), 1));
+        yield* log.appendAll([output("a", "12"), lifecycle("RUN_STARTED"), output("a", "123")]);
+        yield* log.close;
+        const kept = [output("b", "1"), lifecycle("RUN_STARTED"), output("a", "123")];
+        const eventsAfter = (offset: string) =>
+          Effect.map(Stream.runCollect(log.read(offset)), (read) => read.map(({ event }) => event));
+        expect(yield* eventsAfter("-1")).toEqual(kept);
+        expect(yield* eventsAfter(first?.offset ?? "")).toEqual(kept);
+
+        const inMemory = yield* (yield* memoryRunLogs).open("run");
+        yield* inMemory.appendAll([output("a", "1"), output("b", "1")]);
+        yield* inMemory.appendAll([output("a", "12"), lifecycle("RUN_STARTED")]);
+        yield* inMemory.append(output("a", "123"));
+        yield* inMemory.close;
+        const read = yield* Stream.runCollect(inMemory.read("-1"));
+        expect(read.map(({ event }) => event)).toEqual(kept);
       }),
     ),
   );
