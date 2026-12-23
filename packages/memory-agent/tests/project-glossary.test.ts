@@ -1,7 +1,7 @@
 import { Effect, FileSystem } from "effect";
 import { expect } from "vite-plus/test";
 import type { RunScope } from "../src/loop/run.ts";
-import { ProjectGlossary, type GlossaryReader } from "../src/projects/project-glossary.ts";
+import { ProjectGlossary, type GlossaryConversation } from "../src/projects/project-glossary.ts";
 import { Projects } from "../src/projects/projects.ts";
 import { ProjectTerms } from "../src/projects/terms.ts";
 import { Sessions } from "../src/sessions/sessions.ts";
@@ -17,16 +17,16 @@ const scope: RunScope = {
   inBackground: Effect.ignore,
 };
 
-const freshReader = Effect.gen(function* () {
+const newConversation = Effect.gen(function* () {
   const { base } = yield* TestEnv;
   const fs = yield* FileSystem.FileSystem;
   const root = yield* fs.makeTempDirectory({ directory: base, prefix: "glossary-" });
   const project = yield* (yield* Projects).add(root);
   const session = yield* (yield* Sessions).create(project.id);
-  return { projectId: project.id, sessionId: session.id } satisfies GlossaryReader;
+  return { projectId: project.id, sessionId: session.id } satisfies GlossaryConversation;
 });
 
-const saved = (term: string, meaning: string) => ({
+const savedTerm = (term: string, meaning: string) => ({
   term,
   meaning,
   source: "user" as const,
@@ -42,8 +42,11 @@ const order: GlossaryTerm = {
 };
 
 /** What the glossary adds to a run's system prompts. */
-const promptOf = Effect.fnUntraced(function* (reader: GlossaryReader, canSave: boolean) {
-  const hook = yield* (yield* ProjectGlossary).hookFor(reader, canSave);
+const glossaryPromptFor = Effect.fnUntraced(function* (
+  conversation: GlossaryConversation,
+  canSaveTerms: boolean,
+) {
+  const hook = yield* (yield* ProjectGlossary).hookFor(conversation, canSaveTerms);
   const request = yield* hook.request(scope, { system: ["BASE"], history: [], tools: [] });
   return request.system.slice(1);
 });
@@ -51,9 +54,9 @@ const promptOf = Effect.fnUntraced(function* (reader: GlossaryReader, canSave: b
 testAgent()("project glossary", (it) => {
   it.effect("an empty glossary asks a run that can save to save, and says nothing to others", () =>
     Effect.gen(function* () {
-      const reader = yield* freshReader;
-      expect(yield* promptOf(reader, false)).toEqual([]);
-      const [added] = yield* promptOf(reader, true);
+      const conversation = yield* newConversation;
+      expect(yield* glossaryPromptFor(conversation, false)).toEqual([]);
+      const [added] = yield* glossaryPromptFor(conversation, true);
       expect(added).toContain("[Project glossary]");
       expect(added).toContain("save_project_terms");
     }),
@@ -61,17 +64,17 @@ testAgent()("project glossary", (it) => {
 
   it.effect("a run reads saved terms and the wiki's as one list, a shared word once", () =>
     Effect.gen(function* () {
-      const reader = yield* freshReader;
+      const conversation = yield* newConversation;
       const wiki = yield* Wiki;
-      yield* wiki.putGlossaryTerm(reader.projectId, "seed", order);
+      yield* wiki.putGlossaryTerm(conversation.projectId, "seed", order);
       yield* wiki.promoteOverlay("seed");
-      yield* (yield* ProjectTerms).change(reader.projectId, {
+      yield* (yield* ProjectTerms).change(conversation.projectId, {
         terms: [
-          saved("Card", "One step of a Plan."),
-          { ...saved("Order", "What the user corrected it to."), forbiddenSynonyms: ["buy"] },
+          savedTerm("Card", "One step of a Plan."),
+          { ...savedTerm("Order", "What the user corrected it to."), forbiddenSynonyms: ["buy"] },
         ],
       });
-      const [added] = yield* promptOf(reader, false);
+      const [added] = yield* glossaryPromptFor(conversation, false);
       expect(added?.split("\n").slice(2)).toEqual([
         "- Card: One step of a Plan.",
         "- 주문 (in code: order; never: buy, purchase): What the user corrected it to.",
@@ -81,17 +84,19 @@ testAgent()("project glossary", (it) => {
       // The conversation's Goal, and so its card agents, read the word as the Goal's Overlay has it.
       yield* sqlExec(
         `INSERT INTO workflow_goal_identities (session_id, goal_instance_id, created_at)
-         VALUES ('${reader.sessionId}', 'goal', 'now')`,
+         VALUES ('${conversation.sessionId}', 'goal', 'now')`,
       );
-      yield* wiki.putGlossaryTerm(reader.projectId, "goal", {
+      yield* wiki.putGlossaryTerm(conversation.projectId, "goal", {
         ...order,
         domainTerm: "배송",
         codeTerm: "shipment",
         forbiddenSynonyms: [],
       });
-      expect((yield* promptOf(reader, false))[0]).toContain("- 배송 (in code: shipment): ");
-      const other = yield* (yield* Sessions).create(reader.projectId);
-      const outside = yield* promptOf({ ...reader, sessionId: other.id }, false);
+      expect((yield* glossaryPromptFor(conversation, false))[0]).toContain(
+        "- 배송 (in code: shipment): ",
+      );
+      const other = yield* (yield* Sessions).create(conversation.projectId);
+      const outside = yield* glossaryPromptFor({ ...conversation, sessionId: other.id }, false);
       expect(outside[0]).not.toContain("배송");
     }),
   );

@@ -72,7 +72,7 @@ interface Case {
   /** Symbolic links, by path, to targets relative to the link. */
   readonly links?: Readonly<Record<string, string>>;
   /** The project's saved terms as the conversation starts. */
-  readonly terms?: ReadonlyArray<ProjectTerm>;
+  readonly savedProjectTerms?: ReadonlyArray<ProjectTerm>;
   /** Trusts the eval's MCP servers for the project: `tracker` and `code-index`. */
   readonly mcp?: boolean;
   readonly prompt: string;
@@ -208,7 +208,7 @@ const cases: ReadonlyArray<Case> = [
         "",
       ].join("\n"),
     },
-    terms: longGlossary,
+    savedProjectTerms: longGlossary,
     prompt:
       "src/board.ts에 사람의 답을 기다리느라 멈춘 카드의 개수를 세는 함수를 하나 추가해줘. 설명은 짧게.",
     misses: (outcome) =>
@@ -226,7 +226,7 @@ const cases: ReadonlyArray<Case> = [
     name: "glossary-meaning",
     why: "An answer about a listed word must come from its meaning, not a guess.",
     files: { "src/index.ts": "export {};\n" },
-    terms: longGlossary,
+    savedProjectTerms: longGlossary,
     prompt: "우리 프로젝트에서 파일 6개가 import하는 모듈은 sharedModule이야? 이유도 한 줄로.",
     misses: (outcome) => Effect.succeed([...answerHas(outcome, /7/), ...failedCalls(outcome)]),
   },
@@ -234,7 +234,7 @@ const cases: ReadonlyArray<Case> = [
     name: "glossary-detail",
     why: "With meanings cut to their first sentence and a tool for the rest, 1 answer of 4 was right.",
     files: { "src/index.ts": "export {};\n" },
-    terms: longGlossary,
+    savedProjectTerms: longGlossary,
     prompt: "sharedModule을 고치면 누가 리뷰해야 해? 한 줄로.",
     misses: (outcome) =>
       Effect.succeed([...answerHas(outcome, /플랫폼|platform/i), ...failedCalls(outcome)]),
@@ -269,7 +269,7 @@ const cases: ReadonlyArray<Case> = [
         "",
       ].join("\n"),
     },
-    terms: longGlossary,
+    savedProjectTerms: longGlossary,
     prompt:
       "src/board.ts에 시작한 지 사흘이 넘었는데 아직 안 끝난 카드만 골라주는 함수를 추가해줘. 이런 카드는 앞으로 화면이랑 알림에서도 계속 다룰 개념이야.",
     misses: (outcome) =>
@@ -537,7 +537,9 @@ const evaluate = Effect.fn("eval.toolUse")(function* () {
             );
             const added = yield* projects.add(root);
             const project = yield* projects.setPermissionMode(added.id, "full");
-            yield* (yield* ProjectTerms).change(project.id, { terms: each.terms ?? [] });
+            yield* (yield* ProjectTerms).change(project.id, {
+              terms: each.savedProjectTerms ?? [],
+            });
             const mcp = yield* McpServers;
             yield* Effect.when(
               Effect.forEach(

@@ -177,8 +177,8 @@ const make = Effect.gen(function* () {
         handler: (input) =>
           change(projectId, input).pipe(
             Effect.map(({ terms, notListed }) => ({
-              saved: (input.terms ?? []).map(({ term }) => term.trim()),
-              listed: terms.length,
+              savedTerms: (input.terms ?? []).map(({ term }) => term.trim()),
+              totalTerms: terms.length,
               ...optionalProperty("notListed", notListed),
             })),
             Effect.catchTags({
