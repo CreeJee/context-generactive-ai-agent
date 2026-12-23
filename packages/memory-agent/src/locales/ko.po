@@ -801,6 +801,10 @@ msgstr "반복된 정정"
 msgid "배포 전 검토"
 msgstr "배포 전 검토"
 
+#: src/acp/tool-result.ts
+msgid "백그라운드 실행이 끝나지 못했습니다. ({taskId})"
+msgstr "백그라운드 실행이 끝나지 못했습니다. ({taskId})"
+
 #. Tool call title in the editor
 #: src/acp/tool-view.ts
 msgid "백그라운드 작업 결과 읽기"
@@ -810,6 +814,10 @@ msgstr "백그라운드 작업 결과 읽기"
 #: src/acp/tool-view.ts
 msgid "백그라운드 작업 중지"
 msgstr "백그라운드 작업 중지"
+
+#: src/acp/tool-result.ts
+msgid "백그라운드에서 계속 실행 중입니다. ({taskId})"
+msgstr "백그라운드에서 계속 실행 중입니다. ({taskId})"
 
 #. Kanban card status: not ready to run yet
 #: src/acp/board-command.ts

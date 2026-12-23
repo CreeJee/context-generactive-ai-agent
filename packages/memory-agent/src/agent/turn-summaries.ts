@@ -118,6 +118,11 @@ const make = Effect.fnUntraced(function* (automatic: boolean) {
 
     /** The share of the size a request is compacted at, in percent, at which summarizing starts. */
     startPercent,
+    /** {@link startPercent} for the summaries a run prepares as it goes, when they are automatic. */
+    preparedPercent: Effect.map(
+      startPercent,
+      Option.liftPredicate(() => automatic),
+    ),
     setStartPercent: (percent: number) =>
       Effect.as(config.update({ summaryStartPercent: percent }), percent),
 

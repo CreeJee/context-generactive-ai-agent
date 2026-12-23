@@ -63,6 +63,23 @@ const commandResult = resultOf(
   },
 );
 
+/** A command that went on in the background, or ended there without a result of its own. */
+const backgroundResult = resultOf(
+  Schema.Struct({
+    taskId: Schema.String,
+    status: Schema.Literals(["running", "failed", "cancelled", "interrupted"]),
+    result: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  }),
+  ({ taskId, status, result }) => ({
+    ...shown(
+      status === "running"
+        ? i18n._(msg`백그라운드에서 계속 실행 중입니다. (${{ taskId }})`)
+        : (result ?? i18n._(msg`백그라운드 실행이 끝나지 못했습니다. (${{ taskId }})`)),
+    ),
+    failed: status !== "running",
+  }),
+);
+
 const valueText = (value: JsonValue) =>
   Predicate.isString(value) ? value : JSON.stringify(value, null, 2);
 
@@ -158,7 +175,7 @@ const webPagesResult = resultOf(
 
 /** The shapes the results of each kind of tool come in. */
 const resultReaders = {
-  execute: [commandResult, programResult],
+  execute: [commandResult, backgroundResult, programResult],
   read: [fileResult],
   search: [matchesResult, listingResult, webSearchResult],
   fetch: [webPagesResult, webPageResult],

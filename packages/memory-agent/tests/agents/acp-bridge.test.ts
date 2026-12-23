@@ -2327,7 +2327,12 @@ testAgent({
         sessionUpdate: "usage_update",
         used: 120,
         size: 200_000,
-        _meta: { "context-agent": { autoCompactThreshold: 167_000 } },
+        _meta: {
+          "context-agent": {
+            autoCompactThreshold: 167_000,
+            promptCacheExpiresAt: expect.any(String),
+          },
+        },
       });
     }),
   );

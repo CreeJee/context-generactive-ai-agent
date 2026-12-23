@@ -26,8 +26,14 @@ const tailBytes = 14 * 1024;
 const killGraceMs = 3_000;
 /** Final wait for the output pipes after the process group stopped, before detached pipes are abandoned. */
 const closeGraceMs = 100;
-/** How often a running command's output is told, when there is more of it. */
-const outputEveryMs = 1_000;
+/**
+ * When a running command's output is told, if there is more of it: four times a second for the first
+ * minute, as t3code shows it live, then once a second, since each telling is kept with the run.
+ */
+const outputTimes = Schedule.spaced(Duration.millis(250)).pipe(
+  Schedule.upTo({ times: 240 }),
+  Schedule.concat(Schedule.spaced(Duration.seconds(1))),
+);
 
 interface ActiveCommand {
   readonly cancel: () => void;
@@ -155,8 +161,12 @@ const capturedText = ({ head, tailChunks, total }: Captured) => {
   return { text, truncated: omitted > 0, bytes: total };
 };
 
-/** `text` through its last whole line: a secret half printed is not recognized as one. */
-const wholeLines = (text: string) => text.slice(0, text.lastIndexOf("\n") + 1);
+/**
+ * `text` through its last whole line: a secret half printed is not recognized as one. A progress
+ * bar ends its lines with a carriage return alone.
+ */
+const wholeLines = (text: string) =>
+  text.slice(0, Math.max(text.lastIndexOf("\n"), text.lastIndexOf("\r")) + 1);
 
 export interface CommandResult {
   readonly command: string;
@@ -178,8 +188,8 @@ export interface CommandOptions {
   readonly timeoutSeconds: number;
   readonly env: NodeJS.ProcessEnv;
   /**
-   * Told what the command printed so far, whole lines only, while it runs: at most once a second,
-   * and only when it printed more.
+   * Told what the command printed so far, whole lines only, while it runs: at most four times a
+   * second, and only when it printed more.
    */
   readonly onOutput?: ((text: string) => Effect.Effect<void>) | undefined;
 }
@@ -293,10 +303,7 @@ export const runCommand = (options: CommandOptions) =>
             });
             const before = yield* Ref.getAndSet(told, text);
             yield* Effect.when(tell(text), Effect.succeed(text !== before));
-          }).pipe(
-            Effect.schedule(Schedule.spaced(Duration.millis(outputEveryMs))),
-            Effect.forkScoped,
-          ),
+          }).pipe(Effect.schedule(outputTimes), Effect.forkScoped),
         { concurrency: 1, discard: true },
       );
 

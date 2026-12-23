@@ -60,6 +60,7 @@ const run = Effect.fnUntraced(function* (
   rereadable: boolean,
   summarize: (attempt: number) => Option.Option<string>,
   leaveOutAt: number,
+  prepareAt: Option.Option<number> = Option.none(),
 ) {
   const { project } = yield* TestEnv;
   const session = yield* (yield* Sessions).create(project.id);
@@ -69,6 +70,7 @@ const run = Effect.fnUntraced(function* (
     budget: { leaveOutAt, inputCeiling: noLimit },
     restore: () => Effect.succeed(null),
     promptCacheFor: Duration.hours(1),
+    prepareAt,
     summarize: (request) => Ref.modify(asked, (all) => [summarize(all.length), [...all, request]]),
   });
   const conversation: ReadonlyArray<StoredMessage> = [{ role: "user", content: task }];
@@ -157,6 +159,30 @@ testAgent()("run summaries", (it) => {
         Option.some(`- 요약 ${asked.length - 1}`),
       );
       expect(resultOf(saved, "read-0")?.content).toContain("y".repeat(4_000));
+    }),
+  );
+
+  it.effect("a run summarizes ahead of a request that passes leaveOutAt", () =>
+    Effect.gen(function* () {
+      const { asked, told, last, summary } = yield* run(
+        "prepared",
+        true,
+        (attempt) => Option.some(`- 요약 ${attempt}`),
+        leaveOutAt,
+        Option.some(leaveOutAt / 2),
+      );
+      const ids = (status: CompactionReport["status"]) =>
+        told.flatMap((report) => (report.status === status ? [report.id] : []));
+      // The first request past leaveOutAt found its summary written, so it waited for none. Later
+      // ones may: the latest ten steps alone nearly fill this small a budget.
+      const [first] = ids("completed");
+      expect(first).toBeDefined();
+      expect(ids("in_progress")).not.toContain(first);
+      expect(last[0]?.content).toContain("- 요약");
+      expect(last).toContainEqual({ role: "user", content: task });
+      expect(Option.map(summary, ({ text }) => text)).toEqual(
+        Option.some(`- 요약 ${asked.length - 1}`),
+      );
     }),
   );
 

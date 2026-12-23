@@ -1,7 +1,8 @@
-import { Effect } from "effect";
+import { DateTime, Duration, Effect } from "effect";
 import type { ChatMetadata, ChatMetadataFailed } from "../chat-store/metadata.ts";
 import { asRunFailed, type RunHook } from "../loop/run.ts";
 import { RunStore } from "../loop/store.ts";
+import { optionalProperty } from "../optional-property.ts";
 import { Option, Schema } from "effect";
 import { budgetFor } from "./compaction.ts";
 import { contextUsageEvent, type CompactionStage, type ContextView } from "./run-state.ts";
@@ -106,6 +107,8 @@ export const contextUsageHook = (options: {
   /** Our estimate of the messages the latest request sent, once one was sent. */
   readonly estimatedTokens: Effect.Effect<Option.Option<number>>;
   readonly windowKnown: Effect.Effect<boolean>;
+  /** How long the provider likely caches a request after it was sent; zero when it does not. */
+  readonly promptCacheFor: Duration.Duration;
 }): RunHook<RunStore> => ({
   usage: ({ threadId, emit }, { inputTokens }) =>
     Effect.transposeOption(
@@ -122,13 +125,23 @@ export const contextUsageHook = (options: {
           yield* emit({
             type: "CUSTOM",
             name: contextUsageEvent,
-            value: contextView({
-              usedTokens,
-              windowTokens: yield* options.windowTokens,
-              cachedTokens: stored.cachedTokens,
-              compactionStage: stored.compactionStage,
-              windowKnown: yield* options.windowKnown,
-            }),
+            value: {
+              ...contextView({
+                usedTokens,
+                windowTokens: yield* options.windowTokens,
+                cachedTokens: stored.cachedTokens,
+                compactionStage: stored.compactionStage,
+                windowKnown: yield* options.windowKnown,
+              }),
+              ...optionalProperty(
+                "promptCacheExpiresAt",
+                Duration.isPositive(options.promptCacheFor)
+                  ? DateTime.formatIso(
+                      DateTime.addDuration(yield* DateTime.now, options.promptCacheFor),
+                    )
+                  : undefined,
+              ),
+            },
           });
         }),
       ),

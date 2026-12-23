@@ -1264,13 +1264,20 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
       // The context meter: how much of the model's window the latest request filled, and how much
       // it fills before the app compacts the conversation, which ACP has no field for.
       Match.when(contextUsageEvent, () =>
-        Option.flatMap(decodeContextView(value), ({ usedTokens, windowTokens, leaveOutAtTokens }) =>
-          Option.map(Option.fromNullishOr(usedTokens), (used): SessionUpdate => ({
-            sessionUpdate: "usage_update",
-            used,
-            size: windowTokens,
-            _meta: { "context-agent": { autoCompactThreshold: leaveOutAtTokens } },
-          })),
+        Option.flatMap(
+          decodeContextView(value),
+          ({ usedTokens, windowTokens, leaveOutAtTokens, promptCacheExpiresAt }) =>
+            Option.map(Option.fromNullishOr(usedTokens), (used): SessionUpdate => ({
+              sessionUpdate: "usage_update",
+              used,
+              size: windowTokens,
+              _meta: {
+                "context-agent": {
+                  autoCompactThreshold: leaveOutAtTokens,
+                  ...optionalProperty("promptCacheExpiresAt", promptCacheExpiresAt),
+                },
+              },
+            })),
         ),
       ),
       Match.when(compactionEvent, () =>

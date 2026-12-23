@@ -156,6 +156,18 @@ layer(NodeServices.layer, { excludeTestServices: true })((it) => {
       }),
     );
 
+    it.effect("tells a progress bar that rewrites its line while it runs", () =>
+      Effect.gen(function* () {
+        const told = yield* Ref.make<ReadonlyArray<string>>([]);
+        yield* runCommand({
+          ...options(yield* workdir()),
+          command: "printf '10%%\\r'; sleep 0.8; printf '90%%\\r'; sleep 0.8; printf done",
+          onOutput: (text) => Ref.update(told, (all) => [...all, text]),
+        });
+        expect(yield* Ref.get(told)).toEqual(["10%\r", "10%\r90%\r"]);
+      }),
+    );
+
     it.effect("keeps the start and end of long output", () =>
       Effect.gen(function* () {
         const result = yield* runCommand({

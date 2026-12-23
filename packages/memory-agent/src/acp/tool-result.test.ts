@@ -24,6 +24,16 @@ it.each([
     },
   ],
   [
+    "run_command",
+    { taskId: "task-1", status: "running" },
+    { text: "백그라운드에서 계속 실행 중입니다. (task-1)", failed: false, rawOutput: null },
+  ],
+  [
+    "run_command",
+    { taskId: "task-1", status: "failed", result: "spawn failed" },
+    { text: "spawn failed", failed: true, rawOutput: null },
+  ],
+  [
     "run_code",
     { status: "returned", value: { total: 2 }, logs: ["counting"] },
     { text: 'counting\n{\n  "total": 2\n}', failed: false, rawOutput: null },

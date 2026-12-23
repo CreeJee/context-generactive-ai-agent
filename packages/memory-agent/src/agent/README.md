@@ -97,7 +97,8 @@
 - `projectInstructionsHook`은 실행마다 프로젝트 루트의 안내 파일과 경로 카탈로그를 읽는다.
 - `chat.ts`의 `AgentChat`은 import 기준으로 SqlClient(실행·워크플로 바인딩 SQL, `sqliteRunLog` durable 로그), `RunLogSignals`(로그 끝 reader 깨우기), FileSystem/Path, Queue/Fiber/Scope 기반 동시성, SecureRandom/NodeCrypto id 생성, 프로바이더 네트워크 호출(ActiveProvider·ProviderRegistry·subscription runtime), MCP 서버, 외부 에이전트, 백그라운드 작업, AppEvents를 사용한다.
 - `TurnSummaries`와 `compactionHook`은 `summaryInstructions`로 모델에 세션 요약을 요청한다(purpose `summary`). `TurnSummaries`는 `layer(automatic = true)` 설정이 있고, 밀린 부분을 `summaryInputCharacters`씩 차례로 요약해 하나씩 저장한다. 한 부분이 실패하면 거기서 멈추고 다음 번에 다시 요약한다.
-- `compactionHook`은 compaction을 `memory-agent.compaction` CUSTOM 이벤트(`compactionEvent`, `CompactionReport`)로 알린다. 요약을 처음 요청할 때 `in_progress`, 끝나면 `completed`, 실패하거나 멈추면 `failed`다. 요약 없이 `leaveOutAt` 아래로 내린 compaction은 `completed`만 알린다.
+- `compactionHook`은 compaction을 `memory-agent.compaction` CUSTOM 이벤트(`compactionEvent`, `CompactionReport`)로 알린다. 요약을 처음 요청할 때 `in_progress`, 끝나면 `completed`, 실패하거나 멈추면 `failed`다. 요약 없이 내렸거나 미리 써 둔 요약으로 내린 compaction은 `completed`만 알린다.
+- run이 도는 동안에도 요약을 미리 쓴다(`compactionHook({prepareAt})`). 보낸 요청이 `prepareAt`(`TurnSummaries.preparedPercent`, `leaveOutAt`의 `summaryStartPercent`)을 넘으면 뺄 부분을 뒤에서 요약하고, 그 뒤로는 대화가 요약 한 번에 읽을 만큼(`preparedEvery`) 늘 때마다 이어 쓴다. 보내는 요청은 `leaveOutAt`을 넘을 때까지 바뀌지 않아 캐시가 유지된다. 넘으면 쓰고 있던 요약을 기다리고, 요약으로 `keptOf`와 `leaveOutAt`의 중간까지 내려왔으면 그대로 보낸다. run이 끝나거나 멈추면 쓰던 요약을 멈춘다. 서브에이전트와 모델을 넘겨받은 대화는 미리 쓰지 않는다.
 
 ## Verification
 

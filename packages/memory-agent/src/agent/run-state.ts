@@ -86,6 +86,11 @@ export const ContextView = Schema.Struct({
   windowKnown: Schema.Boolean,
   /** Estimated conversation size past which the oldest messages are left out (`budgetFor(windowTokens).leaveOutAt`). */
   leaveOutAtTokens: Schema.Finite,
+  /**
+   * When the provider likely lets go of the latest request's prompt cache (ISO 8601). Told live
+   * only, for a model whose provider caches.
+   */
+  promptCacheExpiresAt: Schema.optionalKey(Schema.String),
 });
 export type ContextView = typeof ContextView.Type;
 

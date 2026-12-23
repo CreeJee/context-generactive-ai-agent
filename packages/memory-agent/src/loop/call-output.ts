@@ -7,8 +7,8 @@ export const CallOutput = Schema.Struct({ toolCallId: Schema.String, text: Schem
 /** Most of a running call's output one event tells, in characters. */
 const maxCallOutput = 4_000;
 
-/** The latest lines of `text` that one event tells. */
+/** The latest whole lines of `text` that one event tells: one cut in half could hide half a secret. */
 export const latestOutput = (text: string) => {
   const latest = text.slice(-maxCallOutput);
-  return latest.length === text.length ? text : latest.slice(latest.indexOf("\n") + 1);
+  return latest.length === text.length ? text : latest.replace(/^[^\r\n]*[\r\n]?/, "");
 };
