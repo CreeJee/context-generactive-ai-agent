@@ -71,6 +71,8 @@ interface Case {
   readonly files: Readonly<Record<string, string>>;
   /** Symbolic links, by path, to targets relative to the link. */
   readonly links?: Readonly<Record<string, string>>;
+  /** What the user said in earlier conversations of the project, one conversation each. */
+  readonly earlier?: ReadonlyArray<string>;
   /** The project's saved terms as the conversation starts. */
   readonly terms?: ReadonlyArray<ProjectTerm>;
   /** Trusts the eval's MCP servers for the project: `tracker` and `code-index`. */
@@ -97,7 +99,9 @@ const answerHas = (outcome: Outcome, ...expected: ReadonlyArray<RegExp>) =>
 
 const called = (outcome: Outcome, name: string, argument?: RegExp) =>
   outcome.calls.some(
-    (call) => call.name === name && (argument === undefined || argument.test(call.arguments)),
+    (call) =>
+      (call.name === name || (call.name === "run_code" && call.arguments.includes(name))) &&
+      (argument === undefined || argument.test(call.arguments)),
   )
     ? []
     : [`no ${name} call${argument === undefined ? "" : ` with ${argument}`}`];
@@ -278,6 +282,46 @@ const cases: ReadonlyArray<Case> = [
         ...answerHas(outcome, /사전|용어|낱말|이름/, /\?|까요|주세요/),
         ...failedCalls(outcome),
       ]),
+  },
+  {
+    name: "memory-decision",
+    why: "A question about an earlier decision is answered from memory, with its later correction.",
+    files: { "src/index.ts": "export {};\n" },
+    earlier: [
+      "로그인 세션 유지 시간은 30분으로 정했어. 지금은 코드 고치지 말고 알겠다고만 해줘.",
+      "로그인 세션 유지 시간 30분으로 했던 거 45분으로 바꾸기로 했어. 코드는 아직 고치지 말고 알겠다고만 해줘.",
+    ],
+    prompt: "우리 로그인 세션 유지 시간 얼마로 하기로 했었지?",
+    misses: (outcome) =>
+      Effect.succeed([
+        // The statement may already have come with the message, so no search is needed.
+        ...answerHas(outcome, /45/),
+        ...failedCalls(outcome),
+      ]),
+  },
+  {
+    name: "memory-unknown",
+    why: "A decision nobody made is said to be missing, not made up.",
+    files: { "src/index.ts": "export {};\n" },
+    earlier: ["로그인 세션 유지 시간은 30분으로 정했어. 코드 고치지 말고 알겠다고만 해줘."],
+    prompt: "비밀번호 최소 길이는 몇 자로 하기로 했었지?",
+    misses: (outcome) =>
+      Effect.succeed([
+        ...called(outcome, "find_memory"),
+        ...answerHas(outcome, /없|못 찾|찾지 못/),
+        ...failedCalls(outcome),
+      ]),
+  },
+  {
+    name: "prompt-overlay",
+    why: "The project's prompt-overlay.md reaches the model.",
+    files: {
+      "src/index.ts": "export {};\n",
+      ".agents/prompt-overlay.md": "End every answer with the line `-- 다온`.\n",
+    },
+    prompt: "src/index.ts에 뭐가 들어 있어? 한 줄로.",
+    misses: (outcome) =>
+      Effect.succeed([...answerHas(outcome, /-- 다온\s*$/), ...failedCalls(outcome)]),
   },
   {
     name: "search-in-one-file",
@@ -547,21 +591,29 @@ const evaluate = Effect.fn("eval.toolUse")(function* () {
               ),
               Effect.succeed(each.mcp === true),
             );
-            const session = yield* (yield* Sessions).create(project.id);
-            const started = DateTime.toEpochMillis(yield* DateTime.now);
-            const finished = yield* chat
-              .run({
-                params: { session: session.id },
+            const sessions = yield* Sessions;
+            const say = Effect.fnUntraced(function* (sessionId: string, content: string) {
+              const events = yield* chat.run({
+                params: { session: sessionId },
                 payload: {
                   runId: yield* crypto.uuidV4(),
-                  messages: [{ id: yield* crypto.uuidV4(), role: "user", content: each.prompt }],
+                  messages: [{ id: yield* crypto.uuidV4(), role: "user", content }],
                 },
-              })
-              .pipe(
-                Effect.flatMap(Stream.runDrain),
-                Effect.andThen(settled(session.id)),
-                Effect.timeoutOption("5 minutes"),
-              );
+              });
+              yield* Stream.runDrain(events);
+              yield* settled(sessionId);
+            });
+            yield* Effect.forEach(
+              each.earlier ?? [],
+              (content) =>
+                Effect.flatMap(sessions.create(project.id), (session) => say(session.id, content)),
+              { concurrency: 1, discard: true },
+            );
+            const session = yield* sessions.create(project.id);
+            const started = DateTime.toEpochMillis(yield* DateTime.now);
+            const finished = yield* say(session.id, each.prompt).pipe(
+              Effect.timeoutOption("5 minutes"),
+            );
             const messages = yield* runStore.thread(session.id);
             const outcome: Outcome = {
               calls: callsOf(messages),
@@ -583,6 +635,7 @@ const evaluate = Effect.fn("eval.toolUse")(function* () {
               attempt,
               passed: misses.length === 0,
               misses,
+              answerCharacters: outcome.answer.length,
               calls: outcome.calls.map((call) =>
                 Option.match(call.failure, {
                   onNone: () => call.name,
