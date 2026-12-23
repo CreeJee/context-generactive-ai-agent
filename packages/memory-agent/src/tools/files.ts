@@ -18,6 +18,7 @@ import {
   Schema,
 } from "effect";
 import { Digest, SecureRandom } from "effect/crypto";
+import { keyedSerialLimit } from "../concurrency/keyed-limit.ts";
 import { gitGrepFilesEffect } from "../files/git-grep.ts";
 import {
   listProjectFilesEffect,
@@ -85,7 +86,12 @@ const searchFilesInput = Schema.Struct({
   query: Schema.NonEmptyString.annotate({
     description: "Literal text to find (not a regular expression).",
   }),
-  directory: directoryField,
+  directory: Schema.optionalKey(
+    Schema.String.annotate({
+      description:
+        'Directory to look in, or one file: relative to the project, or absolute inside it. Defaults to the project root (".").',
+    }),
+  ),
   glob: globField,
   caseSensitive: Schema.optionalKey(Schema.Boolean.annotate({ description: "Defaults to true." })),
   cursor: Schema.optionalKey(
@@ -280,6 +286,9 @@ const make = Effect.gen(function* () {
   /** Oldest first. */
   const candidateCache = yield* Ref.make<ReadonlyArray<readonly [string, Candidates]>>([]);
   const readPage = yield* createTextPageReader;
+  // A step's calls run together, so two edits of one file would each start from the same text: one
+  // was refused as `changed`, or was lost when both got past the check before the swap.
+  const oneChangeAtATime = yield* keyedSerialLimit();
 
   /** Keeps `candidates` under `key`, dropping the oldest entries past the cache's size. */
   const remember = (key: string, candidates: Candidates) =>
@@ -327,21 +336,36 @@ const make = Effect.gen(function* () {
         );
   };
 
-  // Promise/async-iterator boundary for the native SDK caller; domain Effects run in the caller runtime.
-  const snapshotFor = Effect.fn("FileTools.snapshot")(function* (
-    roots: ToolRoots,
-    directory: string | undefined,
+  /** A view of the files below `directory`, a path already resolved in `root`. */
+  const directorySnapshot = Effect.fn("FileTools.snapshot")(function* (
+    root: string,
+    directory: string,
     glob: string | undefined,
   ) {
-    const resolved = yield* resolveRootPath(roots, directory ?? ".", "directory");
-    const view = yield* snapshots.add(
-      roots.root,
-      resolved.relative,
+    return yield* snapshots.add(
+      root,
+      directory,
       glob,
-      yield* listProjectFilesEffect(roots.root, resolved.relative, glob),
+      yield* listProjectFilesEffect(root, directory, glob),
     );
-    return { view, mappedNote: resolved.mappedNote };
   });
+  /** A view of one file. It is searched whether or not Git ignores it: the call named it. */
+  const fileSnapshot = (root: string, path: string) =>
+    snapshots.add(root, path, undefined, {
+      paths: [path],
+      source: "walk",
+      excluded: 0,
+      truncated: false,
+    });
+  /** Where a search looks: below a directory, or in the one file its path names. */
+  const searchPlace = (roots: ToolRoots, path: string) =>
+    resolveRootPath(roots, path, "directory").pipe(
+      Effect.catchTag("PathRejected", (rejection) =>
+        rejection.reason === "not_directory"
+          ? resolveRootPath(roots, path, "file")
+          : Effect.fail(rejection),
+      ),
+    );
   /** A listing taken earlier, for a later page; its path was already reported. */
   const earlierSnapshot = (id: string, root: string) =>
     Effect.map(snapshots.get(id, root), (view) => ({ view, mappedNote: Option.none<string>() }));
@@ -356,7 +380,15 @@ const make = Effect.gen(function* () {
         directory ?? ".",
         Effect.gen(function* () {
           const taken = yield* Option.match(Option.liftPredicate(snapshot, isTruthy), {
-            onNone: () => snapshotFor({ root, toolScope }, directory, glob),
+            onNone: () =>
+              Effect.flatMap(
+                resolveRootPath({ root, toolScope }, directory ?? ".", "directory"),
+                ({ relative, mappedNote }) =>
+                  Effect.map(directorySnapshot(root, relative, glob), (view) => ({
+                    view,
+                    mappedNote,
+                  })),
+              ),
             onSome: (id) => earlierSnapshot(id, root),
           });
           const view = yield* unexpired(
@@ -411,28 +443,40 @@ const make = Effect.gen(function* () {
                 ),
             ),
           );
-          // On the first page, ask Git for candidate files while the listing is being taken.
-          const started = yield* Option.match(position, {
-            onSome: () => Effect.succeedNone,
-            onNone: () =>
-              resolveRootPath({ root, toolScope }, directory ?? ".", "directory").pipe(
-                Effect.flatMap((resolved) =>
-                  Effect.forkChild(
-                    gitGrepFilesEffect({
-                      root,
-                      directory: resolved.relative,
-                      query,
-                      caseSensitive,
-                      limit: walkLimit,
-                    }),
-                  ),
-                ),
-                Effect.asSome,
-              ),
+          const firstPage = Effect.gen(function* () {
+            const { relative, stats, mappedNote } = yield* searchPlace(
+              { root, toolScope },
+              directory ?? ".",
+            );
+            if (stats?.type === "File")
+              return {
+                view: yield* fileSnapshot(root, relative),
+                mappedNote,
+                started: Option.none<Fiber.Fiber<Candidates>>(),
+              };
+            // Git looks for candidate files while the listing is being taken.
+            const started = yield* Effect.forkChild(
+              gitGrepFilesEffect({
+                root,
+                directory: relative,
+                query,
+                caseSensitive,
+                limit: walkLimit,
+              }),
+            );
+            return {
+              view: yield* directorySnapshot(root, relative, glob),
+              mappedNote,
+              started: Option.some<Fiber.Fiber<Candidates>>(started),
+            };
           });
           const taken = yield* Option.match(position, {
-            onSome: (at) => earlierSnapshot(at.snapshot, root),
-            onNone: () => snapshotFor({ root, toolScope }, directory, glob),
+            onSome: (at) =>
+              Effect.map(earlierSnapshot(at.snapshot, root), (earlier) => ({
+                ...earlier,
+                started: Option.none<Fiber.Fiber<Candidates>>(),
+              })),
+            onNone: () => firstPage,
           });
           const view = yield* unexpired(
             Effect.succeed(taken.view),
@@ -445,7 +489,7 @@ const make = Effect.gen(function* () {
           const directories = yield* Ref.make(
             HashMap.empty<string, Result.Result<void, PathRejected>>(),
           );
-          const candidates = yield* candidatesFor(view, query, caseSensitive, started);
+          const candidates = yield* candidatesFor(view, query, caseSensitive, taken.started);
           const page = yield* searchTextFilesEffect({
             paths: view.paths,
             readBytes: Effect.fnUntraced(function* (path: string) {
@@ -576,10 +620,13 @@ const make = Effect.gen(function* () {
               });
               return { path, ...mapped, created: false, ...replaced };
             });
-          return yield* Option.match(Option.fromNullishOr(expectedSha256), {
-            onNone: () => create,
-            onSome: replace,
-          });
+          return yield* oneChangeAtATime(
+            resolved.absolute,
+            Option.match(Option.fromNullishOr(expectedSha256), {
+              onNone: () => create,
+              onSome: replace,
+            }),
+          );
         }).pipe(Effect.provideContext(platform)),
       ),
 
@@ -595,36 +642,39 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           const resolved = yield* resolveRootPath({ root, toolScope }, given, "file");
           const path = resolved.relative;
-          const file = yield* readTextFileEffect({
-            absolute: resolved.absolute,
-            path: path,
-          }).pipe(
-            Effect.filterOrFail(
-              (read) => expectedSha256 === undefined || expectedSha256 === read.sha256,
-              () =>
-                TextFileRejected.make({
-                  path,
-                  reason: TextFileRejectedReason.cases.changed.make({}),
-                }),
-            ),
-          );
-          const crlf = file.text.includes("\r\n") && !oldText.includes("\r\n");
-          const find = crlf ? oldText.replaceAll("\n", "\r\n") : oldText;
-          const replacement = crlf ? newText.replaceAll("\n", "\r\n") : newText;
-          const edit = { path, current: file.text, find, replacement, replaceAll };
-          const edited = yield* mentionsHidden(oldText) ? keepingHidden(edit) : replaced(edit);
-          const written = yield* replaceTextFileEffect({
-            absolute: resolved.absolute,
-            path: path,
-            expectedSha256: file.sha256,
-            text: edited.text,
+          const changeOnce = Effect.gen(function* () {
+            const file = yield* readTextFileEffect({
+              absolute: resolved.absolute,
+              path: path,
+            }).pipe(
+              Effect.filterOrFail(
+                (read) => expectedSha256 === undefined || expectedSha256 === read.sha256,
+                () =>
+                  TextFileRejected.make({
+                    path,
+                    reason: TextFileRejectedReason.cases.changed.make({}),
+                  }),
+              ),
+            );
+            const crlf = file.text.includes("\r\n") && !oldText.includes("\r\n");
+            const find = crlf ? oldText.replaceAll("\n", "\r\n") : oldText;
+            const replacement = crlf ? newText.replaceAll("\n", "\r\n") : newText;
+            const edit = { path, current: file.text, find, replacement, replaceAll };
+            const edited = yield* mentionsHidden(oldText) ? keepingHidden(edit) : replaced(edit);
+            const written = yield* replaceTextFileEffect({
+              absolute: resolved.absolute,
+              path: path,
+              expectedSha256: file.sha256,
+              text: edited.text,
+            });
+            return {
+              path,
+              ...pathMapped(resolved.mappedNote),
+              replacements: edited.replacements,
+              ...written,
+            };
           });
-          return {
-            path,
-            ...pathMapped(resolved.mappedNote),
-            replacements: edited.replacements,
-            ...written,
-          };
+          return yield* oneChangeAtATime(resolved.absolute, changeOnce);
         }).pipe(Effect.provideContext(platform)),
       ),
 
@@ -634,11 +684,14 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           const resolved = yield* resolveRootPath({ root, toolScope }, given, "file");
           const path = resolved.relative;
-          const removed = yield* deleteTextFileEffect({
-            absolute: resolved.absolute,
-            path: path,
-            expectedSha256: expectedSha256,
-          });
+          const removed = yield* oneChangeAtATime(
+            resolved.absolute,
+            deleteTextFileEffect({
+              absolute: resolved.absolute,
+              path: path,
+              expectedSha256: expectedSha256,
+            }),
+          );
           return { path, ...pathMapped(resolved.mappedNote), deleted: true, ...removed };
         }).pipe(Effect.provideContext(platform)),
       ),
