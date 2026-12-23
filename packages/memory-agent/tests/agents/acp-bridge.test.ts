@@ -1,6 +1,7 @@
 import * as acp from "@agentclientprotocol/sdk";
 import type {
   AnyMessage,
+  ClientCapabilities,
   McpServerStdio,
   NewSessionRequest,
   PermissionOption,
@@ -108,9 +109,12 @@ const editor = Effect.fnUntraced(function* (
     readonly appUrl?: string;
     readonly openUrl?: (url: string) => Effect.Effect<void>;
     readonly ownMcpServers?: ReadonlyArray<string>;
+    readonly showsCompaction?: boolean;
   } = {},
 ) {
   const { appUrl = "http://app.test", openUrl = () => Effect.void, ownMcpServers } = bridgeOptions;
+  const session: ClientCapabilities =
+    bridgeOptions.showsCompaction === true ? { session: { compaction: {} } } : {};
   yield* current(selectTestModel());
   const fetcher = through(yield* appFetch);
   const streams = linkedStreams();
@@ -164,7 +168,7 @@ const editor = Effect.fnUntraced(function* (
     agent.request(acp.methods.agent.initialize, {
       protocolVersion: acp.PROTOCOL_VERSION,
       clientCapabilities:
-        Object.keys(told).length === 0 ? {} : { _meta: { "context-agent": told } },
+        Object.keys(told).length === 0 ? session : { ...session, _meta: { "context-agent": told } },
     }),
   );
   const { project } = yield* TestEnv;
@@ -1652,6 +1656,30 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       // A refused command says why and reaches no model.
       yield* prompt(opened.sessionId, "/execute");
       expect(text()).toContain("요청이 거절됐습니다");
+    }),
+  );
+
+  it.effect("a refused /compact tells the editor that the compaction failed", () =>
+    Effect.gen(function* () {
+      const refusing =
+        (fetcher: typeof fetch): typeof fetch =>
+        (input, init) =>
+          new Request(input, init).url.endsWith("/compact")
+            ? Promise.resolve(Response.json({ error: "run_in_progress" }, { status: 409 }))
+            : fetcher(input, init);
+      const { newSession, prompt, text, updates } = yield* editor("allow", false, refusing, {
+        showsCompaction: true,
+      });
+      const sessionId = yield* newSession;
+      expect((yield* prompt(sessionId, "/compact")).stopReason).toBe("end_turn");
+      expect(text()).toContain("run_in_progress");
+      expect(updates.map(({ update }) => update)).toContainEqual(
+        expect.objectContaining({
+          sessionUpdate: "compaction_update",
+          status: "failed",
+          error: expect.stringContaining("run_in_progress"),
+        }),
+      );
     }),
   );
 

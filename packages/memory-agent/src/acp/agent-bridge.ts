@@ -2137,7 +2137,18 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
     const outcome = commands[command.name](command.argument);
     return yield* outcome.pipe(
       Effect.catchTag("AppRequestFailed", ({ code }) =>
-        Effect.succeed(said(i18n._(msg`요청이 거절됐습니다: ${{ code }}`))),
+        Effect.gen(function* () {
+          const refusal = i18n._(msg`요청이 거절됐습니다: ${{ code }}`);
+          // An editor that compacts by itself would read a prompt that ended well as compacted.
+          if (command.name === "compact" && (yield* Ref.get(showsCompaction)))
+            yield* notify(turn, sessionId, {
+              sessionUpdate: "compaction_update",
+              compactionId: `compact:${yield* crypto.uuidV7()}`,
+              status: "failed",
+              error: refusal,
+            });
+          return said(refusal);
+        }),
       ),
     );
   });

@@ -2799,7 +2799,8 @@ Answer only what the user decided. Answers the decision, the card before and aft
       {
         description: saveProjectTermsSpec.description,
         inputSchema: saveProjectTermsSchema,
-        annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+        // It also removes words.
+        annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
       },
       (input) => run(saveProjectTerms(input)),
     );
