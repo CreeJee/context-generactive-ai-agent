@@ -196,7 +196,7 @@ export interface MemoryAgentLayerOptions {
   readonly directImageExecutor?: Layer.Layer<DirectImageExecutor>;
   /** Separate durable media workflow override. */
   readonly imageMediaWorkflow?: Layer.Layer<ImageMediaWorkflow>;
-  /** Interpret statements in the background after each run. Default true; tests turn it off. */
+  /** Interpret statements in the background after each run and import. Default true; tests turn it off. */
   readonly interpretAutomatically?: boolean;
   /** Summarize earlier turns in the background after each run. Default true; tests turn it off. */
   readonly summarizeAutomatically?: boolean;
@@ -485,9 +485,17 @@ function memoryAgentLayerBody(storageRoot: string, options: MemoryAgentLayerOpti
         Subagents.layer,
         PermissionApproval.layer,
         WorkCheckpoints.layer,
-        Interpreter.layer(options.interpretAutomatically),
-        // Above retrieval: migrating a transcript hands its nodes straight to the indexer.
-        Importer.layer(options.importsWatching, options.importsHome),
+        // Above retrieval: migrating a transcript hands its nodes straight to the indexer, then to
+        // the interpreter.
+        Layer.unwrap(
+          Effect.map(Interpreter, ({ automatic, runPending }) =>
+            Importer.layer(
+              options.importsWatching,
+              options.importsHome,
+              automatic ? runPending : Effect.void,
+            ),
+          ),
+        ).pipe(Layer.provideMerge(Interpreter.layer(options.interpretAutomatically))),
         EmbeddingSetup.layer,
         leftoverStorageCleanup,
         // Above retrieval too: a swept node's vector and terms are dropped and made again.

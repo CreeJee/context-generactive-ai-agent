@@ -9,6 +9,7 @@ import {
   FileSystem,
   Layer,
   Path,
+  Schedule,
   Schema,
   Scope,
   Stream,
@@ -21,6 +22,7 @@ import { ImportActivity, Importer } from "../../src/imports/importer.ts";
 import { Nodes } from "../../src/memory/nodes.ts";
 import { Projects } from "../../src/projects/projects.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
+import { selectTestModel } from "../support/provider.ts";
 import { type AgentServices, TestEnv, testAgent } from "../support/test-env.ts";
 import { sqlAll, sqlGet } from "../support/sql.ts";
 import {
@@ -621,3 +623,42 @@ testAgent()("migrating other agents' transcripts", (it) => {
       }),
   );
 });
+
+testAgent({ testProvider: {}, interpretAutomatically: true })(
+  "migrating other agents' transcripts",
+  (it) => {
+    it.effect("interprets what a pass added, with no run of the app's own", () =>
+      Effect.gen(function* () {
+        const { project } = yield* TestEnv;
+        yield* selectTestModel();
+        const said = (uuid: string, minute: number, content: string): TranscriptLine => ({
+          type: "user",
+          uuid,
+          timestamp: `2026-03-01T09:0${minute}:00.000Z`,
+          cwd: project.root,
+          sessionId: "cc-1",
+          message: { role: "user", content },
+        });
+        yield* writeTranscript(yield* claudePath(), [
+          said("u-1", 0, "DB는 SQLite로 간다 #database"),
+          said("u-2", 1, "아니 Postgres로 바꾸자 [corrects:SQLite] #database"),
+        ]);
+        yield* (yield* Importer).start;
+        const corrections = yield* sqlAll(
+          `SELECT source.text AS source, target.text AS target FROM edges edge
+           JOIN nodes source ON source.id = edge.from_id JOIN nodes target ON target.id = edge.to_id
+           WHERE edge.kind = 'corrects'`,
+        ).pipe(
+          Effect.repeat({ until: (rows) => rows.length > 0, schedule: Schedule.spaced(20) }),
+          Effect.timeout("10 seconds"),
+        );
+        expect(corrections).toEqual([
+          {
+            source: "아니 Postgres로 바꾸자 [corrects:SQLite] #database",
+            target: "DB는 SQLite로 간다 #database",
+          },
+        ]);
+      }),
+    );
+  },
+);

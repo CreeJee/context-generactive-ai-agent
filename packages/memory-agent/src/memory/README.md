@@ -53,7 +53,7 @@
 - `edgeWeights` 값은 (0, 1] 범위다. writer가 선언할 수 있는 링크는 calls·returns·reply·cites·supersedes뿐이고, `next`와 `touches`는 규칙으로 파생된다
 - `Interpretations.record`는 양 끝 노드가 모두 존재하고 meaningful할 때만(count === 2) 한 트랜잭션 안에서 기록한다. applied 결론만 llm edge로도 넣고(`ON CONFLICT DO NOTHING`), unconfirmed는 사실이 아닌 질문으로 남긴다
 - Interpreter는 시작할 때 `running` 작업을 `pending`으로 되돌리고, assistant 노드의 pending 작업을 지운다. 사용자 발화만 해석한다. 삭제는 `EXISTS`로 조회한다. `IN (SELECT ...)` 전체 스캔이 네이티브 인덱스의 시작 deadline을 넘겨 event loop를 막았기 때문이다
-- Interpreter의 배치 순서: 생성 시각(`created_at`)이 가장 늦은 pending 발화의 세션을 먼저 고르고, 그 세션 안에서는 seq 오름차순으로 처리한다. 세션 선택에는 seq 순서를 쓰지 않는다. 고정값은 batchSize 8, 실행당 5배치, 최대 3회 시도, 모델 호출 타임아웃 90초다. `Semaphore(1)`로 실행은 한 번에 하나만 돈다
+- Interpreter의 배치 순서: 생성 시각(`created_at`)이 가장 늦은 pending 발화의 세션을 먼저 고르고, 그 세션 안에서는 seq 오름차순으로 처리한다. 세션 선택에는 seq 순서를 쓰지 않는다. run이 끝난 뒤와, 다른 에이전트의 대화를 가져와 색인한 뒤에 실행한다. 고정값은 batchSize 8, 실행당 5배치, 최대 3회 시도, 모델 호출 타임아웃 90초다. `Semaphore(1)`로 실행은 한 번에 하나만 돈다
 - 해석 후보는 seq와 `createdAt`이 모두 앞선 user·assistant 노드로 한정한다. 검색도 `beforeSeq`로 그 발화 전에 저장된 노드만 찾아, 나중 노드가 후보 자리를 차지하지 않는다. 모델이 돌려준 link는 그 발화에 제시한 후보 id만 인정한다. 후보가 없는 발화는 모델을 부르지 않고 done으로 표시한다
 - 모델 호출이 실패해(`model_call_failed`) `failed`가 된 작업은 뒤의 모델 호출이 답을 받으면 `pending`으로 돌아간다. 작업마다 3번까지(`automatic_retries`)이고, 시도 수는 그대로라 돌아갈 때마다 한 번만 더 시도한다. 답을 읽지 못한 실패는 자동으로 돌리지 않는다
 - `failedCount`는 meaningful 노드의 `failed` 작업 수, `retryFailed`는 그 작업을 모두 `pending`으로 돌리고 시도 수와 `automatic_retries`를 0으로 되돌린다(설정의 다시 시도). 배치를 하나라도 돈 실행과 `retryFailed`는 global `interpretation` 이벤트를 발행한다

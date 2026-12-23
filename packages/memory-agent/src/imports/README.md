@@ -44,6 +44,7 @@
 - 조각은 서버가 준 차례 안에서만 쓴다(`WriteTurns`). 서버는 차례마다 자기 연결을 `sql.reserve`로 쥐고 `Turn`이 돌아올 때까지 놓지 않는다. 서버의 statement와 조각이 같은 semaphore에서 FIFO로 줄을 서므로, 두 연결은 SQLite 쓰기 잠금을 두고 서로 기다리지 않고 서버의 쓰기는 길어야 앞선 조각 하나만큼 기다린다. 30초 안에 차례를 받지 못한 조각은 그냥 쓴다. 그때는 SQLite 잠금이 두 연결을 가르고 순서만 잃는다. 대화마다 한 번인 cursor·제목·보관 같은 작은 쓰기는 차례 없이 쓰고, 잠금이 겹치면 client가 다시 시도한다.
 - bulk 경로는 일부러 `Nodes.append`를 쓰지 않는다. `Nodes.append`는 현재 시각을 찍고 node마다 transaction을 연다. bulk 경로는 다른 도구가 기록한 시각(`created_at: at`)을 유지한다. node는 불변 evidence이고 live node와 같은 구조 edge를 받는다.
 - 중간부터 이어 쓸 때(다음 pass, 긴 transcript의 다음 조각) turn 상태(previous, user, 열린 turn의 assistant)는 배치가 아니라 session의 DB 행에서 가져와야 한다.
+- pass가 node를 쓰면 서버는 색인(`lexicalAll`, `indexAll`)을 마친 뒤 기다리는 발화를 해석한다(`Importer.layer`의 `interpret`, 앱은 `Interpreter.runPending`). 한 번에 5배치까지이고, 다음 pass는 해석을 기다리지 않는다. 앞 해석이 도는 중이면 새로 시작하지 않는다. `importsInterpret`을 끄면 하지 않는다. CLI는 부를 모델이 없어 해석을 넘기지 않는다.
 - 중복 방지 키는 `imported_nodes(source, external_id)`이다. 이미 node가 된 줄은 다시 쓰지 않고 `repeated`로만 센다. transcript를 다시 읽어도 비용이 없어야 한다.
 - `run_id` 규칙: user node는 `imported:<id>`, 나머지는 `imported:<userNodeId ?? sessionId>`이다. `history.ts`가 run id로 turn을 묶는다.
 - `interpret_jobs`는 `migration.interpret`가 참이고, kind가 `user`이고, `hasStatementText`일 때만 넣는다. 빈 답은 model 호출을 낭비하지 않도록 넣지 않는다.
