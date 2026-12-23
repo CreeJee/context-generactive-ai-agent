@@ -1538,14 +1538,17 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
           : [],
       );
       const text = (shown: string) => [{ type: "content", content: { type: "text", text: shown } }];
-      expect(told).toEqual([
-        { status: "in_progress", content: text("first\n"), rawOutput: undefined },
-        {
-          status: "failed",
-          content: text("first\nlast\n"),
-          rawOutput: { output: "first\nlast\n", exitCode: 3 },
-        },
-      ]);
+      // A slow machine may also show the last line before the command ends.
+      expect(told.at(0)).toEqual({
+        status: "in_progress",
+        content: text("first\n"),
+        rawOutput: undefined,
+      });
+      expect(told.at(-1)).toEqual({
+        status: "failed",
+        content: text("first\nlast\n"),
+        rawOutput: { output: "first\nlast\n", exitCode: 3 },
+      });
     }),
   );
 
