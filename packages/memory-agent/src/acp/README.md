@@ -17,8 +17,10 @@
 - `ProjectSummary` / `SessionSummary` — 앱 응답 타입. 프로젝트는 `{id, root, name}`, 세션은 `{id, projectId}`
 - `toolView` — 도구 이름을 `{title, kind}`로 바꾼다. 표에 없는 `mcp_<server>__<tool>` 이름은 `MCP server · tool`로, 그 밖의 이름은 원래 이름과 kind `other`로 보여 준다
 - `ToolView` — 에디터 표시용 인터페이스 `{ title: string; kind: ToolKind }`
-- `toolDetail` — 인자 JSON의 `path`·`command`·`query`·`task` 중 첫 값을 80자 제한(77자 + `…`)으로 돌려준다. 없으면 `null`
-- `toolTitle` — dual `(name, argumentsJson)`. 에디터에 보일 도구 호출 제목이다. `run_skill`은 도구 제목 뒤에 ` · <스킬 이름>`을 붙이고, 그 밖의 도구는 `toolDetail`, 없으면 도구 제목을 쓴다
+- `toolDetail` — 인자 JSON의 `path`·`command`·`script`(주석과 빈 줄을 뺀 첫 줄)·`query`·`task` 중 첫 값을 80자 제한(77자 + `…`)으로 돌려준다. 없으면 `null`
+- `toolTitle` — dual `(name, argumentsJson)`. 에디터에 보일 도구 호출 제목이다. 파일을 읽고 고치거나 찾는 도구와 `run_command`는 `toolDetail`, 없으면 도구 제목을 쓴다. `subjectReaders`에 있는 도구는 도구 제목 뒤에 ` · <대상>`(메모 글, URL, Plan 변경 등)을 붙이고, MCP 도구는 글로 된 첫 인자를 붙인다
+- `toolRawInput` — dual `(name, argumentsJson)`. 에디터에 보낼 `rawInput`이다. 인자를 객체로 주고, `run_command`의 `script`와 `run_code`의 `code`는 `command`라는 이름으로 준다. 객체로 읽지 못한 인자는 모델이 쓴 글 그대로다. 파일 변경의 승인 요청은 diff가 절대 경로를 말하므로 `rawInput`을 글로 둔다(t3code가 같은 파일을 둘로 세지 않게) 웹 검색은 `variant: "web_search"`를 함께 준다. t3code가 파일 검색과 구별하는 값이다
+- `toolResultView` — dual `(name, content)`. 도구 결과(모델이 읽는 JSON)를 에디터에 보일 `{ text, failed, rawOutput }`으로 바꾼다. 명령은 출력과 종료 코드, 파일은 본문, 검색은 `path:line:text`, 웹 검색은 찾은 페이지다. 모르는 모양은 결과 글 그대로다
 - `toolLocations` — dual `(argumentsJson, projectRoot)`. `path` 인자를 `path.resolve`로 절대 경로 `[{ path }]`로 바꾼다
 - `FileChange` — 파일을 바꾸는 도구(`fileChangeToolNames`: `write_file`, `edit_file`, `delete_file`)와 그 인자의 TaggedUnion. `fileChangeOf`(dual `(name, argumentsJson)`)가 만든다
 - `changedPath` — dual `(change, root)`. 바뀌는 파일의 절대 경로. 대화의 폴더 밖 파일이면 없다
@@ -85,7 +87,10 @@
 - 앱에 닿지 못하면 `status 0`, `code "unreachable"`, `TransportFailed`다. 앱의 오류 본문 `{error}`는 code로 쓴다. 응답이 스키마에 맞지 않으면 `unexpected_response`, `InvalidResponse`다
 - `request`는 호출자 `init.signal`과 소유 fiber의 `Effect.abortSignal`을 `AbortSignal.any`로 합치고, `Effect.scoped`로 실행한다. fiber를 중단하면 fetch도 취소된다
 - session update 알림(`client.notify`)은 기다리지 않는다. 실행은 알림 전송을 기다리지 않는다(주석)
-- 에디터로 보내는 도구 출력은 `maxToolOutput = 4_000`자에서 자른다
+- 에디터로 보내는 도구 출력은 `maxToolOutput = 4_000`자에서 자른다(`tool-result.ts`). 명령의 출력은 실행할 때 이미 앞뒤만 남겼으므로 더 자르지 않는다
+- 0이 아닌 종료 코드, 시간 초과, 취소로 끝난 명령은 `failed`로 알린다. 모델이 읽는 결과는 그대로다
+- 실행 중인 명령의 출력(`callOutputEvent`)은 `in_progress`인 `tool_call_update`의 content로 보낸다. 매번 지금까지의 출력 전체(마지막 4,000자)이며 앞의 것을 대신한다
+- `usage_update`는 `_meta["context-agent"].autoCompactThreshold`로 자동 compaction 기준을, `promptCacheExpiresAt`(ISO 8601)으로 provider의 프롬프트 캐시가 만료될 시각을 싣는다. t3code가 그 시각으로 쉬는 대화의 compaction을 제안하거나 시작한다. compaction은 클라이언트가 `clientCapabilities.session.compaction`을 알렸을 때만 `compaction_update`로 보낸다
 - 파일을 바꾸는 도구 호출(`write_file`, `edit_file`, `delete_file`)은 인자가 다 오면(`in_progress`) 바뀔 모습을, 성공하면(`completed`) 바뀐 모습을 ACP `diff`로 보낸다. `path`는 절대 경로이고 `oldText`와 `newText`는 파일 전체다. 그래야 t3code가 hunk에 맞는 줄 번호를 붙인다(t3code는 v1 diff의 조각을 1번 줄부터 센다). 성공한 호출에는 결과 글 대신 diff만 싣는다. 증명되지 않는 diff는 보내지 않고 결과 글을 보낸다(`provenDiff`)
 - 파일을 바꾸는 kind(`edit`, `delete`, `move`)의 호출이 실패하거나 거부되면 diff 없이 실패 글을 content로 보내고, 그 실패(`{ error, cause?, detail? }`)를 `rawOutput`으로도 보낸다. t3code는 이런 호출에 `rawOutput`이 없으면 content의 글을 그 호출의 patch로 읽어 diff 창에 "Unsupported diff format"과 함께 보인다. `rawOutput`이 있으면 거기서 글을 찾는데, 실패의 키에는 t3code가 읽는 글 키가 없다. 실패는 `failed` 상태와 content의 글로 보인다
 - diff에 쓰는 파일은 대화의 폴더 안, 1 MiB 이하, UTF-8 글만 읽는다. 글은 모델이 읽는 것과 같게 `SecretRedactor.redactText`로 비밀을 가린 뒤 보낸다. 승인 요청에는 지금 파일로 만든 diff를 글 블록 앞에 싣는다(대화 자신의 호출만. 서브에이전트와 외부 에이전트의 호출에는 싣지 않는다)

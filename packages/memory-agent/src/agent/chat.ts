@@ -2575,6 +2575,10 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           promptCacheFor: runModel.promptCacheFor,
           overhead: measuredOverhead(lastUsage),
           restore,
+          prepareAt: Option.map(
+            yield* summaries.preparedPercent,
+            (percent) => (budgetFor(window()).leaveOutAt * percent) / 100,
+          ),
           summarize: sessionSummarizer({
             services: { active, usageLedger, crypto },
             rootSessionId: sessionId,
@@ -2618,6 +2622,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
             compactionStage: compacting.stage,
             estimatedTokens: compacting.sentEstimate,
             windowKnown: Effect.sync(() => runtime.contextWindowKnown?.(selection.model) ?? false),
+            promptCacheFor: runModel.promptCacheFor,
           }),
           apiUsageHook(usageLedger, {
             rootSessionId: sessionId,
