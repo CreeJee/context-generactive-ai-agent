@@ -3991,6 +3991,11 @@ export const migrations: readonly string[] = [
   wikiHistoryAppendOnlyMigration,
   wikiBaseEntriesMigration,
   wikiProposalOriginMigration,
+  `
+  -- The words a term replaces, a JSON array, so a glossary shown without meanings still names them
+  -- (decisions.md "모든 대화가 단어사전 하나를 읽는다 (2026-12-23)").
+  ALTER TABLE project_terms ADD COLUMN forbidden_synonyms TEXT NOT NULL DEFAULT '[]';
+  `,
 ];
 
 /** One of the two startup migrations that may rebuild a referenced table with FK checks suspended;

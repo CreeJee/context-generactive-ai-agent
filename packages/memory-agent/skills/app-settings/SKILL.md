@@ -1,6 +1,6 @@
 ---
 name: "app-settings"
-description: "Where this app (context-agent) keeps its settings: external ACP agents, MCP servers, skills, the model, web search. Read before adding or changing one, or when asked where a setting lives."
+description: "Where this app (context-agent) keeps its settings: external ACP agents, MCP servers, skills, the system prompt, the model, web search. Read before adding or changing one, or when asked where a setting lives."
 ---
 
 # This app's settings
@@ -11,6 +11,10 @@ every project, the second to the current one:
 - External ACP agents: `<storage root>/agents.json`, `<project>/.agents/agents.json`
 - MCP servers: `<storage root>/mcp.json`, `<project>/.mcp.json`
 - Skills (one folder with a SKILL.md each): `~/.agents/skills`, `<project>/.agents/skills`
+- System prompt, replaced: `<storage root>/system-prompt.md`, `<project>/.agents/system-prompt.md`
+  (the project's wins). It replaces how the agent works, not the rules on tools, permissions and memory.
+- System prompt, added to: `<storage root>/prompt-overlay.md`, `<project>/.agents/prompt-overlay.md`
+  (both are sent)
 - App settings such as the model and web search: `<storage root>/config.json`
 
 Settings in the project can be changed with the file tools. The storage root also holds the

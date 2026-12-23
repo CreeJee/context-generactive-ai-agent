@@ -2,12 +2,13 @@ import { Array as Arr, Duration, Effect, HashMap, Option, Ref, Schema } from "ef
 import { expect } from "vite-plus/test";
 import {
   compactionHook,
+  estimateConversation,
   type ConversationMessage,
   lookupSources,
   messageText,
   type SummaryRequest,
 } from "../../src/agent/compaction.ts";
-import { summaryFailureLimit } from "../../src/agent/compaction-policy.ts";
+import { idleInputTokens, summaryFailureLimit } from "../../src/agent/compaction-policy.ts";
 import { compactionEvent, CompactionReport } from "../../src/agent/run-state.ts";
 import { summaryPrompt } from "../../src/agent/session-summary.ts";
 import type { StoredMessage } from "../../src/chat-store/schema.ts";
@@ -235,6 +236,42 @@ testAgent()("run summaries", (it) => {
       );
       expect(asked).toEqual([]);
       expect(firstCall(last[1])).toBe("read-0");
+    }),
+  );
+});
+
+/** The tokens of the first request of a run after a conversation of about 250,000 tokens. */
+const firstRequestTokens = Effect.fnUntraced(function* (promptCacheExpired: boolean) {
+  const { project } = yield* TestEnv;
+  const session = yield* (yield* Sessions).create(project.id);
+  const compacting = yield* compactionHook({
+    sources: sources(true),
+    budget: { leaveOutAt: 900_000, inputCeiling: 900_000 },
+    restore: () => Effect.succeed(null),
+    promptCacheFor: Duration.hours(1),
+    promptCacheExpired,
+  });
+  const { invocations } = yield* scriptedRun({
+    turns: [{ text: "네" }],
+    runId: `${session.id}:return`,
+    threadId: session.id,
+    conversation: [
+      { role: "user", content: "설계를 설명해 줘" },
+      { role: "assistant", content: "x".repeat(1_000_000) },
+      { role: "user", content: "고마워" },
+      { role: "assistant", content: "네" },
+      { role: "user", content: "이어서 하자" },
+    ],
+    hooks: [compacting.hook],
+  });
+  return estimateConversation((yield* invocations)[0]?.history ?? []);
+});
+
+testAgent()("a conversation returned to", (it) => {
+  it.effect("is made smaller only once the provider let its cached request go", () =>
+    Effect.gen(function* () {
+      expect(yield* firstRequestTokens(false)).toBeGreaterThan(idleInputTokens);
+      expect(yield* firstRequestTokens(true)).toBeLessThan(idleInputTokens);
     }),
   );
 });

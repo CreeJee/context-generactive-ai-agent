@@ -89,7 +89,7 @@ testAgent({ testProvider: {} })("kanban card agents read project skills", (it) =
           register: () => Effect.void,
         });
         const child = yield* subagentSince(before);
-        expect(child?.system.join("\n")).toContain("find them with find_skill");
+        expect(child?.system.join("\n")).toContain("call find_skill with what the task is about");
         expect(child?.toolNames).toContain("read_skill");
         expect(child?.toolNames).toContain("find_skill");
       }),

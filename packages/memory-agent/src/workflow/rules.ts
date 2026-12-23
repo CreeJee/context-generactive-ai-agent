@@ -54,15 +54,15 @@ export interface ResolvedRules {
 const builtInRuleInputs: readonly Omit<WorkflowRule, "source">[] = [
   {
     id: "workflow.goal.definition",
-    version: 2,
+    version: 3,
     title: "Define outcomes before implementation",
     phases: ["goal"],
     priority: "required",
     instruction:
-      "Record the problem, observable outcomes, constraints, non-goals, assumptions and blocking questions. Do not turn implementation guesses into requirements. Give every word one meaning: find what an unknown or ambiguous word means and keep it on the project's term list, and ask about a meaning you could not find.",
+      "Record the problem, observable outcomes, constraints, non-goals, assumptions and blocking questions. Do not turn implementation guesses into requirements. Give every word one meaning: find what an unknown or ambiguous word means, keep it on the project's term list once the user confirmed it, and ask about a meaning you could not find.",
     requiredEvidence: [
       "A saved Goal artifact with no unanswered blocking question before acting",
-      "The words the Goal depends on are on the project's term list with where each meaning was found",
+      "The words the Goal depends on are on the project's term list with meanings the user confirmed",
     ],
   },
   {

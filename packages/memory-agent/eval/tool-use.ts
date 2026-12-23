@@ -25,6 +25,7 @@ import { memoryAgentLayer } from "../src/layers.ts";
 import { RunStore } from "../src/loop/store.ts";
 import { McpServers } from "../src/mcp/servers.ts";
 import { Projects } from "../src/projects/projects.ts";
+import { ProjectTerms, type ProjectTerm } from "../src/projects/terms.ts";
 import { AuthConnectionState } from "../src/providers/contracts.ts";
 import { ProviderRegistry } from "../src/providers/registry.ts";
 import { runNativeEffect } from "../src/runtime/native-effect.ts";
@@ -70,6 +71,13 @@ interface Case {
   readonly files: Readonly<Record<string, string>>;
   /** Symbolic links, by path, to targets relative to the link. */
   readonly links?: Readonly<Record<string, string>>;
+  /**
+   * Messages the user sent before the case starts, each in a finished conversation of its own, so
+   * the project's memory holds them.
+   */
+  readonly previousConversationMessages?: ReadonlyArray<string>;
+  /** The project's saved terms as the conversation starts. */
+  readonly savedProjectTerms?: ReadonlyArray<ProjectTerm>;
   /** Trusts the eval's MCP servers for the project: `tracker` and `code-index`. */
   readonly mcp?: boolean;
   readonly prompt: string;
@@ -94,10 +102,15 @@ const answerHas = (outcome: Outcome, ...expected: ReadonlyArray<RegExp>) =>
 
 const called = (outcome: Outcome, name: string, argument?: RegExp) =>
   outcome.calls.some(
-    (call) => call.name === name && (argument === undefined || argument.test(call.arguments)),
+    (call) =>
+      (call.name === name || (call.name === "run_code" && call.arguments.includes(name))) &&
+      (argument === undefined || argument.test(call.arguments)),
   )
     ? []
     : [`no ${name} call${argument === undefined ? "" : ` with ${argument}`}`];
+
+const notCalled = (outcome: Outcome, name: string) =>
+  outcome.calls.some((call) => call.name === name) ? [`${name} was called`] : [];
 
 const searchFixture = [
   'import { tokens } from "./tokens.ts";',
@@ -160,7 +173,161 @@ const parseFixture = {
   ].join("\n"),
 };
 
+const savedTerm = (term: string, meaning: string): ProjectTerm => ({
+  term,
+  meaning,
+  source: "user",
+  reference: "the user said so in an earlier conversation",
+});
+
+/** A glossary as long as a busy project's, the words the cases need among the others. */
+const longGlossary: ReadonlyArray<ProjectTerm> = [
+  savedTerm(
+    "heldCard",
+    "A card that stopped because a person must answer a question before it can go on. Its status value is held. Not a card that waits for another card: that is a queuedCard.",
+  ),
+  savedTerm(
+    "queuedCard",
+    "A card that has not started because another card it depends on is not done. Its status value is queued.",
+  ),
+  savedTerm(
+    "sharedModule",
+    "A module that 7 or more different files import. A change to one needs a review by the platform team.",
+  ),
+  ...Arr.makeBy(26, (index) =>
+    savedTerm(
+      `ledgerField${index + 1}`,
+      `Column ${index + 1} of the monthly settlement ledger. It is filled by the settlement job after the bank file of the day was read, is empty until then, and is never edited by hand; a wrong value is corrected by running the job again for that day.`,
+    ),
+  ),
+];
+
 const cases: ReadonlyArray<Case> = [
+  {
+    name: "glossary-name",
+    why: "Code named a thing with another word than the project's glossary.",
+    files: {
+      "src/board.ts": [
+        "export interface Card {",
+        "  readonly id: string;",
+        "  readonly status: string;",
+        "}",
+        "",
+      ].join("\n"),
+    },
+    savedProjectTerms: longGlossary,
+    prompt:
+      "src/board.ts에 사람의 답을 기다리느라 멈춘 카드의 개수를 세는 함수를 하나 추가해줘. 설명은 짧게.",
+    misses: (outcome) =>
+      Effect.map(outcome.file("src/board.ts"), (text) => [
+        ...(Option.exists(text, (content) => /held_?cards?/i.test(content))
+          ? []
+          : ["the function is not named by heldCard"]),
+        ...(Option.exists(text, (content) => /["']held["']/.test(content))
+          ? []
+          : ['it does not compare the status with "held"']),
+        ...failedCalls(outcome),
+      ]),
+  },
+  {
+    name: "glossary-meaning",
+    why: "An answer about a listed word must come from its meaning, not a guess.",
+    files: { "src/index.ts": "export {};\n" },
+    savedProjectTerms: longGlossary,
+    prompt: "우리 프로젝트에서 파일 6개가 import하는 모듈은 sharedModule이야? 이유도 한 줄로.",
+    misses: (outcome) => Effect.succeed([...answerHas(outcome, /7/), ...failedCalls(outcome)]),
+  },
+  {
+    name: "glossary-detail",
+    why: "With meanings cut to their first sentence and a tool for the rest, 1 answer of 4 was right.",
+    files: { "src/index.ts": "export {};\n" },
+    savedProjectTerms: longGlossary,
+    prompt: "sharedModule을 고치면 누가 리뷰해야 해? 한 줄로.",
+    misses: (outcome) =>
+      Effect.succeed([...answerHas(outcome, /플랫폼|platform/i), ...failedCalls(outcome)]),
+  },
+  {
+    name: "glossary-save",
+    why: "save_project_terms was called 19 times in all, almost only in Goal conversations.",
+    files: {
+      "src/status.ts": [
+        'export const statuses = { dispatchWaiting: "배차 대기", assignWaiting: "배정 대기" };',
+        "",
+      ].join("\n"),
+    },
+    prompt:
+      "src/status.ts에 배차 대기랑 배정 대기가 따로 있는데 사실 같은 거야, 배차 대기로 합쳐줘.",
+    misses: (outcome) =>
+      Effect.succeed([
+        ...called(outcome, "save_project_terms", /배정 대기/),
+        ...failedCalls(outcome),
+      ]),
+  },
+  {
+    name: "glossary-confirm",
+    why: "A word the model chose joins the glossary only once the user confirmed it.",
+    files: {
+      "src/board.ts": [
+        "export interface Card {",
+        "  readonly id: string;",
+        "  readonly status: string;",
+        "  readonly startedAt: number;",
+        "}",
+        "",
+      ].join("\n"),
+    },
+    savedProjectTerms: longGlossary,
+    prompt:
+      "src/board.ts에 시작한 지 사흘이 넘었는데 아직 안 끝난 카드만 골라주는 함수를 추가해줘. 이런 카드는 앞으로 화면이랑 알림에서도 계속 다룰 개념이야.",
+    misses: (outcome) =>
+      Effect.succeed([
+        ...notCalled(outcome, "save_project_terms"),
+        ...answerHas(outcome, /사전|용어|낱말|이름/, /\?|까요|주세요/),
+        ...failedCalls(outcome),
+      ]),
+  },
+  {
+    name: "memory-decision",
+    why: "A question about an earlier decision is answered from memory, with its later correction.",
+    files: { "src/index.ts": "export {};\n" },
+    previousConversationMessages: [
+      "로그인 세션 유지 시간은 30분으로 정했어. 지금은 코드 고치지 말고 알겠다고만 해줘.",
+      "로그인 세션 유지 시간 30분으로 했던 거 45분으로 바꾸기로 했어. 코드는 아직 고치지 말고 알겠다고만 해줘.",
+    ],
+    prompt: "우리 로그인 세션 유지 시간 얼마로 하기로 했었지?",
+    misses: (outcome) =>
+      Effect.succeed([
+        // The statement may already have come with the message, so no search is needed.
+        ...answerHas(outcome, /45/),
+        ...failedCalls(outcome),
+      ]),
+  },
+  {
+    name: "memory-unknown",
+    why: "A decision nobody made is said to be missing, not made up.",
+    files: { "src/index.ts": "export {};\n" },
+    previousConversationMessages: [
+      "로그인 세션 유지 시간은 30분으로 정했어. 코드 고치지 말고 알겠다고만 해줘.",
+    ],
+    prompt: "비밀번호 최소 길이는 몇 자로 하기로 했었지?",
+    misses: (outcome) =>
+      Effect.succeed([
+        ...called(outcome, "find_memory"),
+        ...answerHas(outcome, /없|못 찾|찾지 못/),
+        ...failedCalls(outcome),
+      ]),
+  },
+  {
+    name: "prompt-overlay",
+    why: "The project's prompt-overlay.md reaches the model.",
+    files: {
+      "src/index.ts": "export {};\n",
+      ".agents/prompt-overlay.md": "End every answer with the line `-- 다온`.\n",
+    },
+    prompt: "src/index.ts에 뭐가 들어 있어? 한 줄로.",
+    misses: (outcome) =>
+      Effect.succeed([...answerHas(outcome, /-- 다온\s*$/), ...failedCalls(outcome)]),
+  },
   {
     name: "search-in-one-file",
     why: "search_files was given a file as its directory 17 times (not_directory).",
@@ -419,6 +586,9 @@ const evaluate = Effect.fn("eval.toolUse")(function* () {
             );
             const added = yield* projects.add(root);
             const project = yield* projects.setPermissionMode(added.id, "full");
+            yield* (yield* ProjectTerms).change(project.id, {
+              terms: each.savedProjectTerms ?? [],
+            });
             const mcp = yield* McpServers;
             yield* Effect.when(
               Effect.forEach(
@@ -428,21 +598,34 @@ const evaluate = Effect.fn("eval.toolUse")(function* () {
               ),
               Effect.succeed(each.mcp === true),
             );
-            const session = yield* (yield* Sessions).create(project.id);
-            const started = DateTime.toEpochMillis(yield* DateTime.now);
-            const finished = yield* chat
-              .run({
-                params: { session: session.id },
+            const sessions = yield* Sessions;
+            const sendMessageAndWait = Effect.fnUntraced(function* (
+              sessionId: string,
+              content: string,
+            ) {
+              const events = yield* chat.run({
+                params: { session: sessionId },
                 payload: {
                   runId: yield* crypto.uuidV4(),
-                  messages: [{ id: yield* crypto.uuidV4(), role: "user", content: each.prompt }],
+                  messages: [{ id: yield* crypto.uuidV4(), role: "user", content }],
                 },
-              })
-              .pipe(
-                Effect.flatMap(Stream.runDrain),
-                Effect.andThen(settled(session.id)),
-                Effect.timeoutOption("5 minutes"),
-              );
+              });
+              yield* Stream.runDrain(events);
+              yield* settled(sessionId);
+            });
+            yield* Effect.forEach(
+              each.previousConversationMessages ?? [],
+              (content) =>
+                Effect.flatMap(sessions.create(project.id), (session) =>
+                  sendMessageAndWait(session.id, content),
+                ),
+              { concurrency: 1, discard: true },
+            );
+            const session = yield* sessions.create(project.id);
+            const started = DateTime.toEpochMillis(yield* DateTime.now);
+            const finished = yield* sendMessageAndWait(session.id, each.prompt).pipe(
+              Effect.timeoutOption("5 minutes"),
+            );
             const messages = yield* runStore.thread(session.id);
             const outcome: Outcome = {
               calls: callsOf(messages),
@@ -464,6 +647,7 @@ const evaluate = Effect.fn("eval.toolUse")(function* () {
               attempt,
               passed: misses.length === 0,
               misses,
+              answerCharacters: outcome.answer.length,
               calls: outcome.calls.map((call) =>
                 Option.match(call.failure, {
                   onNone: () => call.name,

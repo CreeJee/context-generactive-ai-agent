@@ -15,6 +15,7 @@ import {
 import { AgentChat } from "./agent/chat.ts";
 import { ProjectImprovement } from "./improve/discovery.ts";
 import { ApiUsage } from "./agent/api-usage.ts";
+import { ContextEngines } from "./agent/context-engine.ts";
 import { TurnSummaries } from "./agent/turn-summaries.ts";
 import { ReportDiagnoser } from "./report/diagnosis.ts";
 import { StructuredGeneration } from "./generation/generate.ts";
@@ -96,6 +97,7 @@ import { PermissionApproval } from "./permissions/approval.ts";
 import { WorkCheckpoints } from "./checkpoints/work-checkpoints.ts";
 import { PermissionReviews } from "./permissions/reviews.ts";
 import { ProjectCommands } from "./projects/commands.ts";
+import { ProjectGlossary } from "./projects/project-glossary.ts";
 import { ProjectTerms } from "./projects/terms.ts";
 import { Projects } from "./projects/projects.ts";
 import { ActiveProvider } from "./providers/active-provider.ts";
@@ -365,6 +367,7 @@ function memoryAgentLayerBody(storageRoot: string, options: MemoryAgentLayerOpti
   );
   const memory = Layer.mergeAll(
     Sessions.layer,
+    ProjectGlossary.layer,
     PlanNodes.layer,
     ProgressMemos.layer,
     LinkedSessions.layer,
@@ -432,7 +435,9 @@ function memoryAgentLayerBody(storageRoot: string, options: MemoryAgentLayerOpti
     PermissionClassifier.layer,
     SkillReviews.layer,
     QueueDelivery.layer,
-    TurnSummaries.layer(options.summarizeAutomatically),
+    ContextEngines.layer.pipe(
+      Layer.provideMerge(TurnSummaries.layer(options.summarizeAutomatically)),
+    ),
     ReportDiagnoser.layer,
     StructuredGeneration.layer,
     ProjectImprovement.layer,

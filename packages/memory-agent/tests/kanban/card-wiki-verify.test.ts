@@ -1,4 +1,4 @@
-import { Effect, FileSystem, Path, Schema } from "effect";
+import { Effect, FileSystem, Path } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { expect } from "vite-plus/test";
 import { CardVerdict, CardVerifier } from "../../src/kanban/card-agent.ts";
@@ -6,6 +6,7 @@ import { Projects } from "../../src/projects/projects.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import { Wiki } from "../../src/wiki/wiki.ts";
 import { selectTestModel } from "../support/provider.ts";
+import { sqlExec } from "../support/sql.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 
 const card = {
@@ -45,13 +46,10 @@ const setup = (goalInstanceId: string) =>
     return { env, fs, project, session };
   });
 
-const sentToVerifier = (
+const systemOfVerifier = (
   invocations: NonNullable<TestEnv["Service"]["provider"]>["invocations"],
   session: string,
-) =>
-  (invocations.findLast(({ run }) => run.threadId !== session)?.history ?? [])
-    .map(({ content }) => (Schema.is(Schema.String)(content) ? content : ""))
-    .join("\n");
+) => (invocations.findLast(({ run }) => run.threadId !== session)?.system ?? []).join("\n");
 
 testAgent({ testProvider: {} })("card verifier wiki", (it) => {
   it.effect("a changed file exporting a forbidden synonym fails the card without a verifier", () =>
@@ -88,7 +86,7 @@ testAgent({ testProvider: {} })("card verifier wiki", (it) => {
     }),
   );
 
-  it.effect("the verifier's message carries the wiki summary only when the view has one", () =>
+  it.effect("the verifier reads the glossary of the conversation's Goal", () =>
     Effect.gen(function* () {
       const { env, project, session } = yield* setup("g1");
       const verify = (goalInstanceId: string) =>
@@ -103,14 +101,15 @@ testAgent({ testProvider: {} })("card verifier wiki", (it) => {
           }),
         );
       yield* verify("g1");
-      const withWiki = sentToVerifier(env.provider!.invocations, session);
-      expect(withWiki).toContain("Project wiki (read-only context");
-      expect(withWiki).toContain("주문 <-> order");
-      expect(withWiki).toContain("purchase");
-      yield* verify("other");
-      const without = sentToVerifier(env.provider!.invocations, session);
-      expect(without).toContain("The card's agent reported");
-      expect(without).not.toContain("Project wiki");
+      expect(systemOfVerifier(env.provider!.invocations, session)).not.toContain("주문");
+      yield* sqlExec(
+        `INSERT INTO workflow_goal_identities (session_id, goal_instance_id, created_at)
+         VALUES ('${session}', 'g1', 'now')`,
+      );
+      yield* verify("g1");
+      expect(systemOfVerifier(env.provider!.invocations, session)).toContain(
+        "- 주문 (in code: order; never: purchase): ",
+      );
     }),
   );
 });

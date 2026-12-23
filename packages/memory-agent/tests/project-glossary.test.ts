@@ -1,0 +1,103 @@
+import { Effect, FileSystem } from "effect";
+import { expect } from "vite-plus/test";
+import type { RunScope } from "../src/loop/run.ts";
+import { ProjectGlossary, type GlossaryConversation } from "../src/projects/project-glossary.ts";
+import { Projects } from "../src/projects/projects.ts";
+import { ProjectTerms } from "../src/projects/terms.ts";
+import { Sessions } from "../src/sessions/sessions.ts";
+import type { GlossaryTerm } from "../src/wiki/contracts.ts";
+import { Wiki } from "../src/wiki/wiki.ts";
+import { sqlExec } from "./support/sql.ts";
+import { TestEnv, testAgent } from "./support/test-env.ts";
+
+const scope: RunScope = {
+  threadId: "thread",
+  runId: "run",
+  emit: () => Effect.void,
+  inBackground: Effect.ignore,
+};
+
+const newConversation = Effect.gen(function* () {
+  const { base } = yield* TestEnv;
+  const fs = yield* FileSystem.FileSystem;
+  const root = yield* fs.makeTempDirectory({ directory: base, prefix: "glossary-" });
+  const project = yield* (yield* Projects).add(root);
+  const session = yield* (yield* Sessions).create(project.id);
+  return { projectId: project.id, sessionId: session.id } satisfies GlossaryConversation;
+});
+
+const savedTerm = (term: string, meaning: string) => ({
+  term,
+  meaning,
+  source: "user" as const,
+  reference: "the user said so",
+});
+
+const order: GlossaryTerm = {
+  domainTerm: "주문",
+  codeTerm: "order",
+  meaning: "The wiki's meaning of an order.",
+  forbiddenSynonyms: ["purchase"],
+  provenance: { source: "user", quote: "said so" },
+};
+
+/** What the glossary adds to a run's system prompts. */
+const glossaryPromptFor = Effect.fnUntraced(function* (
+  conversation: GlossaryConversation,
+  canSaveTerms: boolean,
+) {
+  const hook = yield* (yield* ProjectGlossary).hookFor(conversation, canSaveTerms);
+  const request = yield* hook.request(scope, { system: ["BASE"], history: [], tools: [] });
+  return request.system.slice(1);
+});
+
+testAgent()("project glossary", (it) => {
+  it.effect("an empty glossary asks a run that can save to save, and says nothing to others", () =>
+    Effect.gen(function* () {
+      const conversation = yield* newConversation;
+      expect(yield* glossaryPromptFor(conversation, false)).toEqual([]);
+      const [added] = yield* glossaryPromptFor(conversation, true);
+      expect(added).toContain("[Project glossary]");
+      expect(added).toContain("save_project_terms");
+    }),
+  );
+
+  it.effect("a run reads saved terms and the wiki's as one list, a shared word once", () =>
+    Effect.gen(function* () {
+      const conversation = yield* newConversation;
+      const wiki = yield* Wiki;
+      yield* wiki.putGlossaryTerm(conversation.projectId, "seed", order);
+      yield* wiki.promoteOverlay("seed");
+      yield* (yield* ProjectTerms).change(conversation.projectId, {
+        terms: [
+          savedTerm("Card", "One step of a Plan."),
+          { ...savedTerm("Order", "What the user corrected it to."), forbiddenSynonyms: ["buy"] },
+        ],
+      });
+      const [added] = yield* glossaryPromptFor(conversation, false);
+      expect(added?.split("\n").slice(2)).toEqual([
+        "- Card: One step of a Plan.",
+        "- 주문 (in code: order; never: buy, purchase): What the user corrected it to.",
+      ]);
+      expect(added).not.toContain("save_project_terms");
+
+      // The conversation's Goal, and so its card agents, read the word as the Goal's Overlay has it.
+      yield* sqlExec(
+        `INSERT INTO workflow_goal_identities (session_id, goal_instance_id, created_at)
+         VALUES ('${conversation.sessionId}', 'goal', 'now')`,
+      );
+      yield* wiki.putGlossaryTerm(conversation.projectId, "goal", {
+        ...order,
+        domainTerm: "배송",
+        codeTerm: "shipment",
+        forbiddenSynonyms: [],
+      });
+      expect((yield* glossaryPromptFor(conversation, false))[0]).toContain(
+        "- 배송 (in code: shipment): ",
+      );
+      const other = yield* (yield* Sessions).create(conversation.projectId);
+      const outside = yield* glossaryPromptFor({ ...conversation, sessionId: other.id }, false);
+      expect(outside[0]).not.toContain("배송");
+    }),
+  );
+});

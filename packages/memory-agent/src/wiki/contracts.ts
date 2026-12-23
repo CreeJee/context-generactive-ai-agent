@@ -81,6 +81,18 @@ export const GlossaryTerm = Schema.Struct({
 });
 export type GlossaryTerm = typeof GlossaryTerm.Type;
 
+/**
+ * A word of the project as a run reads it: a wiki glossary term, a term a conversation saved
+ * (`project_terms`, which has no codeTerm), or one both keep.
+ */
+export const ProjectGlossaryEntry = Schema.Struct({
+  term: Schema.String,
+  codeTerm: Schema.NullOr(Schema.String),
+  meaning: Schema.String,
+  forbiddenSynonyms: Schema.fromJsonString(Schema.Array(Schema.String)),
+});
+export type ProjectGlossaryEntry = typeof ProjectGlossaryEntry.Type;
+
 /** Reusable, non-normative domain background knowledge (split-wiki `Knowledge/` boundary). */
 export const KnowledgeArticle = Schema.Struct({
   slug: Schema.String,

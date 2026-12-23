@@ -10,6 +10,8 @@ import {
   type WorkflowChange,
 } from "../../src/acp/app-api.ts";
 import {
+  type ConversationSettings,
+  ConversationSettingsChange,
   ImageSettingsCommand,
   KagiCommand,
   KanbanSettingsCommand,
@@ -1621,7 +1623,10 @@ testAgent()("engine MCP endpoint", (it) => {
         const fetcher = yield* appFetch;
         const concurrencyRef = yield* Ref.make<number | null>(null);
         const projectOrderRef = yield* Ref.make<ReadonlyArray<string>>([first.id]);
-        const summaryRef = yield* Ref.make(20);
+        const conversationRef = yield* Ref.make<ConversationSettings>({
+          contextEngine: "summary",
+          summaryStartPercent: 20,
+        });
         const recallRef = yield* Ref.make({
           crossProjectRecall: false,
           externalAgentMemory: false,
@@ -1731,12 +1736,12 @@ testAgent()("engine MCP endpoint", (it) => {
             }
             if (pathname === "/api/settings/conversation") {
               if (req.method === "POST") {
-                const { summaryStartPercent } = yield* Schema.decodeUnknownEffect(
-                  Schema.Struct({ summaryStartPercent: Schema.Int }),
-                )(parsed);
-                yield* Ref.set(summaryRef, summaryStartPercent);
+                const change = yield* Schema.decodeUnknownEffect(ConversationSettingsChange)(
+                  parsed,
+                );
+                yield* Ref.update(conversationRef, (before) => ({ ...before, ...change }));
               }
-              return Response.json({ summaryStartPercent: yield* Ref.get(summaryRef) });
+              return Response.json(yield* Ref.get(conversationRef));
             }
             if (pathname === "/api/settings/recall") {
               if (req.method === "POST") {
@@ -2021,6 +2026,13 @@ testAgent()("engine MCP endpoint", (it) => {
         expect(summary).toEqual({
           refused: false,
           value: { setting: "summary_start", summaryStartPercent: 30 },
+        });
+        const engine = yield* called(client, "update_engine_settings", {
+          change: { setting: "context_engine", contextEngine: "memory" },
+        });
+        expect(engine).toEqual({
+          refused: false,
+          value: { setting: "context_engine", contextEngine: "memory" },
         });
         const recall = yield* called(client, "update_engine_settings", {
           change: { setting: "recall", crossProjectRecall: true },

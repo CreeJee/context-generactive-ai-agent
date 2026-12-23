@@ -123,8 +123,6 @@ const make = Effect.fnUntraced(function* (automatic: boolean) {
       startPercent,
       Option.liftPredicate(() => automatic),
     ),
-    setStartPercent: (percent: number) =>
-      Effect.as(config.update({ summaryStartPercent: percent }), percent),
 
     /**
      * Summarizes in the background once a run has finished, so the next run starts from the

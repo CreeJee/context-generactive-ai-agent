@@ -54,6 +54,7 @@ export type AppRefusalCode = typeof AppRefusalCode.Type;
 
 export {
   ConversationSettings,
+  ConversationSettingsChange,
   EmbeddingCommand,
   ImageSettings,
   ImageSettingsCommand,

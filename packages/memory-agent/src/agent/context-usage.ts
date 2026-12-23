@@ -1,10 +1,9 @@
-import { DateTime, Duration, Effect } from "effect";
+import { Clock, DateTime, Duration, Effect } from "effect";
 import type { ChatMetadata, ChatMetadataFailed } from "../chat-store/metadata.ts";
 import { asRunFailed, type RunHook } from "../loop/run.ts";
 import { RunStore } from "../loop/store.ts";
 import { optionalProperty } from "../optional-property.ts";
 import { Option, Schema } from "effect";
-import { budgetFor } from "./compaction.ts";
 import { contextUsageEvent, type CompactionStage, type ContextView } from "./run-state.ts";
 
 /** Where a session's latest model request size is kept. */
@@ -17,6 +16,10 @@ const ContextUsage = Schema.Struct({
     Schema.withDecodingDefaultTypeKey(Effect.succeed(null)),
   ),
   compactionStage: Schema.NullOr(CompactionStageSchema).pipe(
+    Schema.withDecodingDefaultTypeKey(Effect.succeed(null)),
+  ),
+  /** When the response came, in epoch milliseconds; null in usage kept before it was. */
+  respondedAt: Schema.NullOr(Schema.Finite).pipe(
     Schema.withDecodingDefaultTypeKey(Effect.succeed(null)),
   ),
   /** Our estimate of the messages the request sent, which `inputTokens` counts with the rest. */
@@ -36,15 +39,32 @@ export const measuredOverhead = (usage: StoredContextUsage | null) =>
     Option.map(Option.fromNullishOr(estimatedTokens), (estimate) => inputTokens - estimate),
   );
 
+/** Whether a provider that caches a request for `promptCacheFor` likely let the latest one go. */
+export const promptCacheExpired = Effect.fnUntraced(function* (
+  usage: StoredContextUsage | null,
+  promptCacheFor: Duration.Duration,
+) {
+  const now = yield* Clock.currentTimeMillis;
+  return Option.exists(
+    Option.flatMap(Option.fromNullishOr(usage), ({ respondedAt }) =>
+      Option.fromNullishOr(respondedAt),
+    ),
+    (respondedAt) => now >= respondedAt + Duration.toMillis(promptCacheFor),
+  );
+});
+
 export const contextView = ({
   usedTokens,
   windowTokens,
+  leaveOutAtTokens,
   cachedTokens = null,
   compactionStage = null,
   windowKnown = false,
 }: {
   readonly usedTokens: number | null;
   readonly windowTokens: number;
+  /** The size at which the conversation's context engine compacts a request. */
+  readonly leaveOutAtTokens: number;
   readonly cachedTokens?: number | null;
   readonly compactionStage?: CompactionStage | null;
   readonly windowKnown?: boolean;
@@ -58,7 +78,7 @@ export const contextView = ({
   compactionStage,
   windowTokens,
   windowKnown,
-  leaveOutAtTokens: budgetFor(windowTokens).leaveOutAt,
+  leaveOutAtTokens,
 });
 
 export const ContextUsageReason = Schema.TaggedUnion({ ReadFailed: {}, WriteFailed: {} });
@@ -103,6 +123,8 @@ export const lastContextUsageEffect = (input: {
  */
 export const contextUsageHook = (options: {
   readonly windowTokens: Effect.Effect<number>;
+  /** The size at which a request of a model with this window is compacted. */
+  readonly compactsAt: (windowTokens: number) => number;
   readonly compactionStage: Effect.Effect<CompactionStage>;
   /** Our estimate of the messages the latest request sent, once one was sent. */
   readonly estimatedTokens: Effect.Effect<Option.Option<number>>;
@@ -115,10 +137,12 @@ export const contextUsageHook = (options: {
       Option.map(Option.fromNullishOr(inputTokens.total), (usedTokens) =>
         Effect.gen(function* () {
           const store = yield* RunStore;
+          const windowTokens = yield* options.windowTokens;
           const stored: StoredContextUsage = {
             inputTokens: usedTokens,
             cachedTokens: inputTokens.cacheRead ?? null,
             compactionStage: yield* options.compactionStage,
+            respondedAt: yield* Clock.currentTimeMillis,
             estimatedTokens: Option.getOrNull(yield* options.estimatedTokens),
           };
           yield* store.metadata.set(contextUsageNamespace, threadId, stored);
@@ -128,7 +152,8 @@ export const contextUsageHook = (options: {
             value: {
               ...contextView({
                 usedTokens,
-                windowTokens: yield* options.windowTokens,
+                windowTokens,
+                leaveOutAtTokens: options.compactsAt(windowTokens),
                 cachedTokens: stored.cachedTokens,
                 compactionStage: stored.compactionStage,
                 windowKnown: yield* options.windowKnown,
