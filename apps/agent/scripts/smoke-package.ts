@@ -206,6 +206,17 @@ const program = Effect.gen(function* () {
     builtin.map((skill) => skill.name).join(", ") || "none",
   );
 
+  // T3 Code reads this for Claude Code and Codex; an empty glossary still says how to save a word.
+  const glossary = yield* json(
+    Schema.Struct({ prompt: Schema.String }),
+    yield* client.get(`${url}/api/projects/glossary?folder=${encodeURIComponent(project)}`),
+  );
+  yield* check(
+    "project glossary answered for its folder",
+    glossary.prompt.includes("save_project_terms"),
+    `${glossary.prompt.length} characters`,
+  );
+
   const initialize = yield* Schema.encodeEffect(
     Schema.fromJsonString(
       Schema.Struct({

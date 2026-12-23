@@ -162,45 +162,46 @@ const make = Effect.gen(function* () {
     };
   }, sql.withTransaction);
 
-  return {
-    list,
-    change,
-
-    /**
-     * The run's `save_project_terms` tool. It answers what changed, not the list: the run already
-     * reads the glossary in its prompt, and where a meaning was found is a record, not something to
-     * read back at every save. A failure of the store names no statement.
-     */
-    toolFor: (projectId: string): RunTool =>
-      runTool({
-        ...saveProjectTermsSpec,
-        handler: (input) =>
-          change(projectId, input).pipe(
-            Effect.map(({ terms, notListed }) => ({
-              savedTerms: (input.terms ?? []).map(({ term }) => term.trim()),
-              totalTerms: terms.length,
-              ...optionalProperty("notListed", notListed),
-            })),
-            Effect.catchTags({
-              SqlError: (error) =>
-                Effect.fail(
-                  ToolFailed.make({
-                    code: "project_terms_store_failed",
-                    tag: error._tag,
-                    detail: "The term list could not be saved; try again or tell the user.",
-                  }),
-                ),
-              SchemaError: (error) =>
-                Effect.fail(
-                  ToolFailed.make({
-                    code: "project_terms_store_failed",
-                    tag: error._tag,
-                    detail: "The term list could not be read back; try again or tell the user.",
-                  }),
-                ),
+  /**
+   * What `save_project_terms` does. It answers what changed, not the list: the agent already reads
+   * the glossary in its prompt, and where a meaning was found is a record, not something to read
+   * back at every save. A failure of the store names no statement.
+   */
+  const save = (projectId: string, input: typeof SaveProjectTermsInput.Type) =>
+    change(projectId, input).pipe(
+      Effect.map(({ terms, notListed }) => ({
+        savedTerms: (input.terms ?? []).map(({ term }) => term.trim()),
+        totalTerms: terms.length,
+        ...optionalProperty("notListed", notListed),
+      })),
+      Effect.catchTags({
+        SqlError: (error) =>
+          Effect.fail(
+            ToolFailed.make({
+              code: "project_terms_store_failed",
+              tag: error._tag,
+              detail: "The term list could not be saved; try again or tell the user.",
+            }),
+          ),
+        SchemaError: (error) =>
+          Effect.fail(
+            ToolFailed.make({
+              code: "project_terms_store_failed",
+              tag: error._tag,
+              detail: "The term list could not be read back; try again or tell the user.",
             }),
           ),
       }),
+    );
+
+  return {
+    list,
+    change,
+    save,
+
+    /** The run's `save_project_terms` tool. */
+    toolFor: (projectId: string): RunTool =>
+      runTool({ ...saveProjectTermsSpec, handler: (input) => save(projectId, input) }),
   };
 });
 

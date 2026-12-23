@@ -108,6 +108,7 @@ UI 컴포넌트는 shadcn으로 추가합니다(`AGENT.md`).
 | `POST /api/projects/pick`                     | 앱이 도는 컴퓨터의 폴더 선택 창을 열고 고른 경로를 돌려줌(등록은 하지 않음)                                          |
 | `GET/POST /api/projects/:project/agents`      | 외부 ACP 에이전트 목록과 연결 상태, `trust`, `reconnect`                                                             |
 | `GET /api/projects/:project/skills`           | 이 프로젝트에서 쓸 수 있는 skill과 읽지 못한 폴더                                                                    |
+| `GET /api/projects/glossary?folder=`          | 그 폴더 프로젝트의 단어사전 프롬프트. 외부 에이전트용이며 프로젝트가 없으면 빈 글                                    |
 | `GET/POST /api/projects/:project/mcp`         | MCP 서버 목록과 상태, `{scope, name, trusted}`로 신뢰/중지                                                           |
 | `POST /api/projects/:project`                 | `crossRecallExcluded`, `permissionMode`(`ask`/`auto`), `hidden`(보관과 해제) 변경                                    |
 | `GET/POST /api/sessions`                      | 프로젝트별 대화 목록(`archived=1`이면 보관함), 새 대화(`agent`로 외부 에이전트 직접, 아니면 그때 선택된 모델로 시작) |

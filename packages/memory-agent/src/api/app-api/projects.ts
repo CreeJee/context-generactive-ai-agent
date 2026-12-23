@@ -518,6 +518,14 @@ export class ProjectsGroup extends HttpApiGroup.make("projects")
       query: { folder: Schema.NonEmptyString },
       success: SkillCatalog,
     }),
+    /**
+     * The glossary of the project `folder` belongs to, as the text an agent outside the engine
+     * puts in its prompt. Empty when the folder is in no project.
+     */
+    HttpApiEndpoint.get("glossary", "/api/projects/glossary", {
+      query: { folder: Schema.NonEmptyString },
+      success: Schema.Struct({ prompt: Schema.String }),
+    }),
     HttpApiEndpoint.get("kanban", "/api/projects/:project/kanban", {
       params: project,
       success: ProjectKanbanSettings,
