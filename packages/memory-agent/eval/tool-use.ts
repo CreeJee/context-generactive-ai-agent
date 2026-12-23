@@ -71,8 +71,11 @@ interface Case {
   readonly files: Readonly<Record<string, string>>;
   /** Symbolic links, by path, to targets relative to the link. */
   readonly links?: Readonly<Record<string, string>>;
-  /** What the user said in earlier conversations of the project, one conversation each. */
-  readonly earlier?: ReadonlyArray<string>;
+  /**
+   * Messages the user sent before the case starts, each in a finished conversation of its own, so
+   * the project's memory holds them.
+   */
+  readonly previousConversationMessages?: ReadonlyArray<string>;
   /** The project's saved terms as the conversation starts. */
   readonly savedProjectTerms?: ReadonlyArray<ProjectTerm>;
   /** Trusts the eval's MCP servers for the project: `tracker` and `code-index`. */
@@ -287,7 +290,7 @@ const cases: ReadonlyArray<Case> = [
     name: "memory-decision",
     why: "A question about an earlier decision is answered from memory, with its later correction.",
     files: { "src/index.ts": "export {};\n" },
-    earlier: [
+    previousConversationMessages: [
       "로그인 세션 유지 시간은 30분으로 정했어. 지금은 코드 고치지 말고 알겠다고만 해줘.",
       "로그인 세션 유지 시간 30분으로 했던 거 45분으로 바꾸기로 했어. 코드는 아직 고치지 말고 알겠다고만 해줘.",
     ],
@@ -303,7 +306,9 @@ const cases: ReadonlyArray<Case> = [
     name: "memory-unknown",
     why: "A decision nobody made is said to be missing, not made up.",
     files: { "src/index.ts": "export {};\n" },
-    earlier: ["로그인 세션 유지 시간은 30분으로 정했어. 코드 고치지 말고 알겠다고만 해줘."],
+    previousConversationMessages: [
+      "로그인 세션 유지 시간은 30분으로 정했어. 코드 고치지 말고 알겠다고만 해줘.",
+    ],
     prompt: "비밀번호 최소 길이는 몇 자로 하기로 했었지?",
     misses: (outcome) =>
       Effect.succeed([
@@ -594,7 +599,10 @@ const evaluate = Effect.fn("eval.toolUse")(function* () {
               Effect.succeed(each.mcp === true),
             );
             const sessions = yield* Sessions;
-            const say = Effect.fnUntraced(function* (sessionId: string, content: string) {
+            const sendMessageAndWait = Effect.fnUntraced(function* (
+              sessionId: string,
+              content: string,
+            ) {
               const events = yield* chat.run({
                 params: { session: sessionId },
                 payload: {
@@ -606,14 +614,16 @@ const evaluate = Effect.fn("eval.toolUse")(function* () {
               yield* settled(sessionId);
             });
             yield* Effect.forEach(
-              each.earlier ?? [],
+              each.previousConversationMessages ?? [],
               (content) =>
-                Effect.flatMap(sessions.create(project.id), (session) => say(session.id, content)),
+                Effect.flatMap(sessions.create(project.id), (session) =>
+                  sendMessageAndWait(session.id, content),
+                ),
               { concurrency: 1, discard: true },
             );
             const session = yield* sessions.create(project.id);
             const started = DateTime.toEpochMillis(yield* DateTime.now);
-            const finished = yield* say(session.id, each.prompt).pipe(
+            const finished = yield* sendMessageAndWait(session.id, each.prompt).pipe(
               Effect.timeoutOption("5 minutes"),
             );
             const messages = yield* runStore.thread(session.id);

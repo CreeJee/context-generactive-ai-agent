@@ -28,7 +28,7 @@ export interface PromptFilePlaces {
 }
 
 /** The text of a prompt file; none when it is missing or blank. One it cannot read is logged. */
-const promptFile = (root: string, relative: string) =>
+const readPromptFile = (root: string, relative: string) =>
   resolveProjectPath(root, relative, "new-or-file").pipe(
     Effect.flatMap(({ absolute, stats }) =>
       stats === undefined
@@ -50,18 +50,19 @@ export const basePrompts = Effect.fn("AgentChat.basePrompts")(function* ({
   projectRoot,
   storageRoot,
 }: PromptFilePlaces) {
-  const { projectBase, globalBase, globalOverlay, projectOverlay } = yield* Effect.all(
-    {
-      projectBase: promptFile(projectRoot, `.agents/${basePromptFile}`),
-      globalBase: promptFile(storageRoot, basePromptFile),
-      globalOverlay: promptFile(storageRoot, overlayPromptFile),
-      projectOverlay: promptFile(projectRoot, `.agents/${overlayPromptFile}`),
-    },
-    { concurrency: "unbounded" },
-  );
-  const base = projectBase.pipe(
-    Option.orElse(() => globalBase),
+  const { projectSystemPrompt, globalSystemPrompt, globalOverlay, projectOverlay } =
+    yield* Effect.all(
+      {
+        projectSystemPrompt: readPromptFile(projectRoot, `.agents/${basePromptFile}`),
+        globalSystemPrompt: readPromptFile(storageRoot, basePromptFile),
+        globalOverlay: readPromptFile(storageRoot, overlayPromptFile),
+        projectOverlay: readPromptFile(projectRoot, `.agents/${overlayPromptFile}`),
+      },
+      { concurrency: "unbounded" },
+    );
+  const basePrompt = projectSystemPrompt.pipe(
+    Option.orElse(() => globalSystemPrompt),
     Option.getOrElse(() => builtInBasePrompt),
   );
-  return [base, ...Arr.getSomes([globalOverlay, projectOverlay])];
+  return [basePrompt, ...Arr.getSomes([globalOverlay, projectOverlay])];
 });

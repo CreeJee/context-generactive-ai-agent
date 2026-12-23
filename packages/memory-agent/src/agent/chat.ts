@@ -1587,11 +1587,11 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
       webTools,
       webFetchTools,
       mcp,
-      base,
+      basePromptTexts,
       context: { skills, situation },
     } = yield* Effect.all(
       {
-        base: unlessReport(
+        basePromptTexts: unlessReport(
           basePrompts({ projectRoot: project.root, storageRoot: places.storageRoot }).pipe(
             Effect.provideContext(workflowRuleContext),
           ),
@@ -1694,7 +1694,9 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         : allSharedTools;
     /** The standing rules of this run's agent and of its children. */
     const standingPrompts = [
-      ...(reportSource !== null ? [reportAnalysisInstructions] : [...base, memoryInstructions]),
+      ...(reportSource !== null
+        ? [reportAnalysisInstructions]
+        : [...basePromptTexts, memoryInstructions]),
       ...(webTools.length > 0 ? [kagiInstructions] : []),
       ...(webFetchTools.length > 0 ? [webFetchInstructions] : []),
       ...(mcp.tools.length > 0 ? [mcpInstructionsForMode(project.permissionMode, mcp.guides)] : []),
