@@ -1182,10 +1182,11 @@ const make = Effect.gen(function* () {
       const goal = kanban.value;
       const author = BoardAuthor.cases.User.make({});
       // Done cards stay done; the planner adds cards for what the answer changes in them.
-      yield* Effect.forEach(
-        affected.filter((step) => step.status !== "done"),
-        Effect.fnUntraced(function* (step) {
-          yield* attempts.updateLadder(goalInstanceId, step.id, (current) => ({
+      const unfinished = affected.filter((step) => step.status !== "done");
+      const holdCards = Effect.forEach(
+        unfinished,
+        (step) =>
+          attempts.updateLadder(goalInstanceId, step.id, (current) => ({
             ...current,
             reason: CardHoldReason.cases.QuestionReconciling.make({
               questionIds: EffectArray.dedupe([
@@ -1196,19 +1197,41 @@ const make = Effect.gen(function* () {
                 question.questionId,
               ]),
             }),
-          }));
-          // Its delivery ends as Stopped: no failure, and the generation stays.
-          if (step.status === "in_progress" || step.status === "verify")
-            yield* interrupt(
-              goal,
-              step,
-              "blocked",
-              `card ${step.id} waits for question ${question.questionId} to be reconciled`,
-              author,
-            );
-        }),
+          })),
         { discard: true, concurrency: 1 },
       );
+      const stopRunningCards = Effect.forEach(
+        unfinished,
+        (step) =>
+          // Read again: the loop may have started the card since the answer read the board.
+          Effect.flatMap(cardOf(goal.sessionId, step.id), (card) =>
+            // Its delivery ends as Stopped: no failure, and the generation stays.
+            Effect.when(
+              interrupt(
+                goal,
+                card,
+                "blocked",
+                `card ${card.id} waits for question ${question.questionId} to be reconciled`,
+                author,
+              ),
+              Effect.succeed(running(card)),
+            ),
+          ).pipe(
+            // A verification may move its card between the read and the stop.
+            Effect.retry({
+              times: 3,
+              while: (error) =>
+                Predicate.isTagged(error, "BoardEditRefused") &&
+                error.reason === "card_status_changed",
+            }),
+            // Taken off the board meanwhile: nothing of it runs.
+            Effect.catchTag("KanbanActionRefused", () => Effect.void),
+          ),
+        { discard: true, concurrency: 1 },
+      );
+      // A stopped card frees a slot. A look in between would give it to a card not held yet, which
+      // would work on the old answer.
+      yield* orchestrator.betweenLooks(Effect.andThen(holdCards, stopRunningCards));
       // The Goal's merge reviews were about work the answer changes.
       yield* decisions.closeKinds(
         DecisionScope.Goal({ sessionId: goal.sessionId, goalInstanceId }),
