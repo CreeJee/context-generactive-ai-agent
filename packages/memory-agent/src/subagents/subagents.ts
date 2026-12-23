@@ -61,7 +61,6 @@ import { answeredReason, askEveryCallReason, PermissionReviews } from "../permis
 import { i18n } from "../i18n.ts";
 import { ProjectCommands } from "../projects/commands.ts";
 import { ProjectGlossary } from "../projects/project-glossary.ts";
-import { saveProjectTermsSpec } from "../projects/terms.ts";
 import type { Project } from "../projects/projects.ts";
 import { QueueDelivery } from "../queue/delivery.ts";
 import { MessageQueue } from "../queue/queue.ts";
@@ -993,7 +992,7 @@ const make = Effect.gen(function* () {
         yield* projectCommands.hookFor(binding.project.id),
         yield* projectGlossary.hookFor(
           { projectId: binding.project.id, sessionId: binding.sessionId },
-          binding.tools.some(({ tool }) => tool.name === saveProjectTermsSpec.name),
+          false,
         ),
         yield* recorder.hookFor({
           projectId: binding.project.id,

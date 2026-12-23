@@ -30,12 +30,10 @@ const glossaryPrompt = (entries: ReadonlyArray<ProjectGlossaryEntry>, canSave: b
   const orders = [
     ...(entries.length === 0
       ? []
-      : [
-          "Use only these words for what they mean, in what you write and in the names you choose.",
-        ]),
+      : ["Use these words, with these meanings, in what you write and in the names you choose."]),
     ...(canSave
       ? [
-          `When a new word of this project or a word with two meanings comes up, settle what it means and save it at once with ${saveProjectTermsSpec.name}.`,
+          `Get a new word confirmed: propose the word and its meaning to the user in your answer, and save it with ${saveProjectTermsSpec.name} only once they agree. A word or meaning the user gave you is already confirmed; save it.`,
         ]
       : []),
     ...(entries.length === 0

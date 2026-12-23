@@ -64,7 +64,7 @@ export const SaveProjectTermsInput = Schema.Struct({
 
 export const saveProjectTermsSpec = {
   name: "save_project_terms",
-  description: `Keep what words mean in this project on the project's term list, which every later conversation, card agent and verifier of the project starts with. Save a term once you found what it means: the user said it, the project's code or a document shows it, or an outside page defines it. Never save a guess: when you could not find what a word of the request means, ask the user. Save a term when the request uses a word that could be read two ways, a word the project uses in its own sense, or two words for one thing (keep one and give the other as a forbidden synonym). When the user corrects a meaning, save the term again with the corrected one. The list holds at most ${maxProjectTerms} terms. Returns which terms were saved and how many the list holds.`,
+  description: `Keep what words mean in this project on the project's term list, which every later conversation, card agent and verifier of the project starts with. Save only what the user confirmed: a word or meaning they gave you, or one you proposed and they agreed to. What you found in the code, a document or an outside page is a proposal until then. A term is worth proposing when the request uses a word that could be read two ways, a word the project uses in its own sense, or two words for one thing (keep one and give the other as a forbidden synonym). When the user corrects a meaning, save the term again with the corrected one. The list holds at most ${maxProjectTerms} terms. Returns which terms were saved and how many the list holds.`,
   parameters: SaveProjectTermsInput,
 } as const;
 

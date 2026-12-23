@@ -81,7 +81,7 @@ import { type LinkedSession, LinkedSessions, readableSessions } from "../memory/
 import { ProgressMemos } from "../memory/progress-memo.ts";
 import { ProjectCommands } from "../projects/commands.ts";
 import { ProjectGlossary } from "../projects/project-glossary.ts";
-import { ProjectTerms } from "../projects/terms.ts";
+import { ProjectTerms, saveProjectTermsSpec } from "../projects/terms.ts";
 import { userAnswersEveryCall } from "../projects/contracts.ts";
 import { Projects, type Project } from "../projects/projects.ts";
 import { projectUnder } from "../sessions/contracts.ts";
@@ -1716,7 +1716,8 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
       runId,
       selection,
       tools: [
-        ...sharedTools,
+        // A new word needs the user's word for it, and a child cannot ask.
+        ...sharedTools.filter(({ tool }) => tool.name !== saveProjectTermsSpec.name),
         ...(readOnly
           ? []
           : redactor.withHiddenResults(approvedTools.toolsFor(project, sessionId, "reviewed"))),

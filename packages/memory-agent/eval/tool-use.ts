@@ -102,6 +102,9 @@ const called = (outcome: Outcome, name: string, argument?: RegExp) =>
     ? []
     : [`no ${name} call${argument === undefined ? "" : ` with ${argument}`}`];
 
+const notCalled = (outcome: Outcome, name: string) =>
+  outcome.calls.some((call) => call.name === name) ? [`${name} was called`] : [];
+
 const searchFixture = [
   'import { tokens } from "./tokens.ts";',
   "",
@@ -250,6 +253,29 @@ const cases: ReadonlyArray<Case> = [
     misses: (outcome) =>
       Effect.succeed([
         ...called(outcome, "save_project_terms", /배정 대기/),
+        ...failedCalls(outcome),
+      ]),
+  },
+  {
+    name: "glossary-confirm",
+    why: "A word the model chose joins the glossary only once the user confirmed it.",
+    files: {
+      "src/board.ts": [
+        "export interface Card {",
+        "  readonly id: string;",
+        "  readonly status: string;",
+        "  readonly startedAt: number;",
+        "}",
+        "",
+      ].join("\n"),
+    },
+    terms: longGlossary,
+    prompt:
+      "src/board.ts에 시작한 지 사흘이 넘었는데 아직 안 끝난 카드만 골라주는 함수를 추가해줘. 이런 카드는 앞으로 화면이랑 알림에서도 계속 다룰 개념이야.",
+    misses: (outcome) =>
+      Effect.succeed([
+        ...notCalled(outcome, "save_project_terms"),
+        ...answerHas(outcome, /사전|용어|낱말|이름/, /\?|까요|주세요/),
         ...failedCalls(outcome),
       ]),
   },
