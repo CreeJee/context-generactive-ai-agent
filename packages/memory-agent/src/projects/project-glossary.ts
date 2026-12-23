@@ -26,12 +26,12 @@ const entryLine = ({ term, codeTerm, forbiddenSynonyms, meaning }: ProjectGlossa
  * answers wrong: the model did not look up what it did not know was cut (eval/tool-use.ts
  * `glossary-meaning`, `glossary-detail`).
  */
-const glossaryPrompt = (entries: ReadonlyArray<ProjectGlossaryEntry>, canSave: boolean) => {
-  const orders = [
+const glossaryPrompt = (entries: ReadonlyArray<ProjectGlossaryEntry>, canSaveTerms: boolean) => {
+  const glossaryRules = [
     ...(entries.length === 0
       ? []
       : ["Use these words, with these meanings, in what you write and in the names you choose."]),
-    ...(canSave
+    ...(canSaveTerms
       ? [
           `Get a new word confirmed: propose the word and its meaning to the user in your answer, and save it with ${saveProjectTermsSpec.name} only once they agree. A word or meaning the user gave you is already confirmed; save it.`,
         ]
@@ -40,13 +40,13 @@ const glossaryPrompt = (entries: ReadonlyArray<ProjectGlossaryEntry>, canSave: b
       ? []
       : ["When the user, the code or your task gives one another meaning, say so."]),
   ];
-  return orders.length === 0
+  return glossaryRules.length === 0
     ? []
-    : [["[Project glossary]", orders.join(" "), ...entries.map(entryLine)].join("\n")];
+    : [["[Project glossary]", glossaryRules.join(" "), ...entries.map(entryLine)].join("\n")];
 };
 
 /** Whose glossary: a project's, with what the conversation's Goal changes in the wiki. */
-export interface GlossaryReader {
+export interface GlossaryConversation {
   readonly projectId: string;
   /** The conversation; for a subagent or a card agent the one that started it. */
   readonly sessionId: string;
@@ -59,7 +59,7 @@ const make = Effect.gen(function* () {
   const entriesFor = Effect.fn("ProjectGlossary.entriesFor")(function* ({
     projectId,
     sessionId,
-  }: GlossaryReader) {
+  }: GlossaryConversation) {
     const goalInstanceId = yield* workflows.goalInstanceId(sessionId);
     const overlay = yield* Option.match(Option.fromNullishOr(goalInstanceId), {
       onNone: () => Effect.succeedNone,
@@ -72,14 +72,17 @@ const make = Effect.gen(function* () {
     /**
      * The glossary, read once as the run starts and sent after the system prompts the hooks before
      * this one chose. A term the run itself saves shows in the next run, so the run's prompt stays
-     * the same from its first request to its last. `canSave` is whether the run has
+     * the same from its first request to its last. `canSaveTerms` is whether the run has
      * save_project_terms; a run that cannot save gets no prompt from an empty glossary.
      */
-    hookFor: Effect.fnUntraced(function* (reader: GlossaryReader, canSave: boolean) {
+    hookFor: Effect.fnUntraced(function* (
+      conversation: GlossaryConversation,
+      canSaveTerms: boolean,
+    ) {
       const prompt = yield* Effect.cached(
-        entriesFor(reader).pipe(
+        entriesFor(conversation).pipe(
           Effect.mapBoth({
-            onSuccess: (entries) => glossaryPrompt(entries, canSave),
+            onSuccess: (entries) => glossaryPrompt(entries, canSaveTerms),
             onFailure: asRunFailed,
           }),
         ),
