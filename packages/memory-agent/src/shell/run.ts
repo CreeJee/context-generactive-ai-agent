@@ -9,12 +9,14 @@ import {
   MutableHashSet,
   Option,
   Ref,
+  Schedule,
   Schema,
   Stream,
 } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import type { PlatformError } from "effect";
 import { shellInvocation } from "../runtime/host.ts";
+import { outputText } from "./output-text.ts";
 
 /** Output bytes kept from the start of each stream once it is too long. */
 const headBytes = 2 * 1024;
@@ -24,6 +26,14 @@ const tailBytes = 14 * 1024;
 const killGraceMs = 3_000;
 /** Final wait for the output pipes after the process group stopped, before detached pipes are abandoned. */
 const closeGraceMs = 100;
+/**
+ * When a running command's output is told, if there is more of it: four times a second for the first
+ * minute, as t3code shows it live, then once a second, since each telling is kept with the run.
+ */
+const outputTimes = Schedule.spaced(Duration.millis(250)).pipe(
+  Schedule.upTo({ times: 240 }),
+  Schedule.concat(Schedule.spaced(Duration.seconds(1))),
+);
 
 interface ActiveCommand {
   readonly cancel: () => void;
@@ -151,6 +161,13 @@ const capturedText = ({ head, tailChunks, total }: Captured) => {
   return { text, truncated: omitted > 0, bytes: total };
 };
 
+/**
+ * `text` through its last whole line: a secret half printed is not recognized as one. A progress
+ * bar ends its lines with a carriage return alone.
+ */
+const wholeLines = (text: string) =>
+  text.slice(0, Math.max(text.lastIndexOf("\n"), text.lastIndexOf("\r")) + 1);
+
 export interface CommandResult {
   readonly command: string;
   readonly shell: string;
@@ -170,6 +187,11 @@ export interface CommandOptions {
   readonly cwd: string;
   readonly timeoutSeconds: number;
   readonly env: NodeJS.ProcessEnv;
+  /**
+   * Told what the command printed so far, whole lines only, while it runs: at most four times a
+   * second, and only when it printed more.
+   */
+  readonly onOutput?: ((text: string) => Effect.Effect<void>) | undefined;
 }
 
 const SpawnFailed = Schema.TaggedStruct("SpawnFailed", {});
@@ -269,6 +291,21 @@ export const runCommand = (options: CommandOptions) =>
         { concurrency: 1 },
       );
       const drained = Fiber.joinAll(pipes);
+
+      const told = yield* Ref.make("");
+      yield* Effect.forEach(
+        Option.toArray(Option.fromNullishOr(options.onOutput)),
+        (tell) =>
+          Effect.gen(function* () {
+            const text = outputText({
+              stdout: wholeLines(capturedText(yield* Ref.get(stdout)).text),
+              stderr: wholeLines(capturedText(yield* Ref.get(stderr)).text),
+            });
+            const before = yield* Ref.getAndSet(told, text);
+            yield* Effect.when(tell(text), Effect.succeed(text !== before));
+          }).pipe(Effect.schedule(outputTimes), Effect.forkScoped),
+        { concurrency: 1, discard: true },
+      );
 
       const outcome = yield* Effect.raceAll([
         // Done once the process exited and every pipe it shared closed.

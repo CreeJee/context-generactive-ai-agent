@@ -1,9 +1,9 @@
 /**
- * How full the model's context window gets, in percent, before the conversation's earlier turns
- * are summarized after a run. Below it the conversation is sent as it was said (docs/decisions.md,
- * 2026-10-13).
+ * How far the conversation gets, in percent of the size it is compacted at, before its earlier
+ * turns are summarized after a run. Below it the conversation is sent as it was said
+ * (docs/decisions.md, 2026-12-23).
  */
-export const defaultSummaryStartPercent = 25;
+export const defaultSummaryStartPercent = 50;
 /** Latest user turns always sent in their original form. */
 export const recentRawUserTurns = 2;
 /** How long a session's summary gets, in characters. */

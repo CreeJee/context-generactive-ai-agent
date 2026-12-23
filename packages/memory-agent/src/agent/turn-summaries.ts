@@ -13,10 +13,10 @@ import { fallbackLogged, logDefect } from "../runtime/logged-failures.ts";
 import type { RunHook } from "../loop/run.ts";
 import { finishedRun, RunStore } from "../loop/store.ts";
 import {
+  budgetFor,
   compactionStateEffect,
   summarizeEarlierTurns,
   summaryWriter,
-  workingWindow,
   type CompactionSources,
   type SummaryOutcome,
 } from "./compaction.ts";
@@ -52,7 +52,7 @@ const make = Effect.fnUntraced(function* (automatic: boolean) {
   /**
    * Writes the session's summary on through the turns before the latest few, which are always sent
    * as they are, or for `/compact` (`whole`) whatever the size. Otherwise only once what the
-   * conversation sends fills the configured share of the model's context window: once it has a
+   * conversation sends fills the configured share of what a request may hold before it is compacted: once it has a
    * summary it keeps it, so the request prefix stays stable. A saved conversation that does not
    * match what memory recorded (an imported one, say) is left alone. The summary is made with the
    * model the caller passes, that is, the model the conversation itself runs on.
@@ -96,7 +96,7 @@ const make = Effect.fnUntraced(function* (automatic: boolean) {
           }),
         }),
         threshold: Option.liftPredicate(
-          (workingWindow(runtime.contextWindow(selection.model)) * percent) / 100,
+          (budgetFor(runtime.contextWindow(selection.model)).leaveOutAt * percent) / 100,
           () => !whole,
         ),
       });
@@ -116,8 +116,13 @@ const make = Effect.fnUntraced(function* (automatic: boolean) {
   return {
     catchUp,
 
-    /** The share of the context window, in percent, at which summarizing starts. */
+    /** The share of the size a request is compacted at, in percent, at which summarizing starts. */
     startPercent,
+    /** {@link startPercent} for the summaries a run prepares as it goes, when they are automatic. */
+    preparedPercent: Effect.map(
+      startPercent,
+      Option.liftPredicate(() => automatic),
+    ),
     setStartPercent: (percent: number) =>
       Effect.as(config.update({ summaryStartPercent: percent }), percent),
 

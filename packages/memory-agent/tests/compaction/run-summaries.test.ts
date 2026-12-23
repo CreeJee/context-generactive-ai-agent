@@ -1,4 +1,4 @@
-import { Duration, Effect, HashMap, Option, Ref, Schema } from "effect";
+import { Array as Arr, Duration, Effect, HashMap, Option, Ref, Schema } from "effect";
 import { expect } from "vite-plus/test";
 import {
   compactionHook,
@@ -8,8 +8,10 @@ import {
   type SummaryRequest,
 } from "../../src/agent/compaction.ts";
 import { summaryFailureLimit } from "../../src/agent/compaction-policy.ts";
+import { compactionEvent, CompactionReport } from "../../src/agent/run-state.ts";
 import { summaryPrompt } from "../../src/agent/session-summary.ts";
 import type { StoredMessage } from "../../src/chat-store/schema.ts";
+import { AgUiEvent } from "../../src/loop/chunks.ts";
 import { RunStore } from "../../src/loop/store.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import type { ScriptedTurn } from "../../src/testing/scripted-model.ts";
@@ -58,6 +60,7 @@ const run = Effect.fnUntraced(function* (
   rereadable: boolean,
   summarize: (attempt: number) => Option.Option<string>,
   leaveOutAt: number,
+  prepareAt: Option.Option<number> = Option.none(),
 ) {
   const { project } = yield* TestEnv;
   const session = yield* (yield* Sessions).create(project.id);
@@ -67,10 +70,11 @@ const run = Effect.fnUntraced(function* (
     budget: { leaveOutAt, inputCeiling: noLimit },
     restore: () => Effect.succeed(null),
     promptCacheFor: Duration.hours(1),
+    prepareAt,
     summarize: (request) => Ref.modify(asked, (all) => [summarize(all.length), [...all, request]]),
   });
   const conversation: ReadonlyArray<StoredMessage> = [{ role: "user", content: task }];
-  const { invocations } = yield* scriptedRun({
+  const { events, invocations } = yield* scriptedRun({
     turns,
     runId: `${session.id}:${name}`,
     threadId: session.id,
@@ -81,6 +85,12 @@ const run = Effect.fnUntraced(function* (
   const store = yield* RunStore;
   return {
     asked: yield* Ref.get(asked),
+    /** The compactions the run told the page of, in order. */
+    told: events.flatMap((event) =>
+      AgUiEvent.guards.CUSTOM(event) && event.name === compactionEvent
+        ? Option.toArray(Schema.decodeUnknownOption(CompactionReport)(event.value))
+        : [],
+    ),
     last: (yield* invocations).at(-1)?.history ?? [],
     stage: yield* compacting.stage,
     saved: yield* store.thread(session.id),
@@ -101,7 +111,7 @@ const calls = (history: ReadonlyArray<StoredMessage>) =>
 testAgent()("run summaries", (it) => {
   it.effect("a long run's older steps are summarized into the session's summary as they go", () =>
     Effect.gen(function* () {
-      const { asked, last, stage, saved, summary } = yield* run(
+      const { asked, told, last, stage, saved, summary } = yield* run(
         "summarized",
         true,
         (attempt) => Option.some(`- 요약 ${attempt}`),
@@ -123,6 +133,13 @@ testAgent()("run summaries", (it) => {
       expect(second?.previous).toEqual(Option.some("- 요약 0"));
       expect(summaryPrompt(second)).toContain("Summary so far:\n- 요약 0");
 
+      // Each compaction is told as it ends, and one that asks for a summary as it begins too.
+      const ids = (status: CompactionReport["status"]) =>
+        told.flatMap((report) => (report.status === status ? [report.id] : []));
+      expect(ids("in_progress")).toHaveLength(asked.length);
+      expect(ids("completed")).toEqual(Arr.dedupe(ids("completed")));
+      expect(ids("completed")).toEqual(expect.arrayContaining(ids("in_progress")));
+
       // The summary stands in for those steps, calls and results alike. The task and the latest
       // ten steps stay, and the last step's result is whole.
       expect(last[0]?.role).toBe("assistant");
@@ -142,6 +159,30 @@ testAgent()("run summaries", (it) => {
         Option.some(`- 요약 ${asked.length - 1}`),
       );
       expect(resultOf(saved, "read-0")?.content).toContain("y".repeat(4_000));
+    }),
+  );
+
+  it.effect("a run summarizes ahead of a request that passes leaveOutAt", () =>
+    Effect.gen(function* () {
+      const { asked, told, last, summary } = yield* run(
+        "prepared",
+        true,
+        (attempt) => Option.some(`- 요약 ${attempt}`),
+        leaveOutAt,
+        Option.some(leaveOutAt / 2),
+      );
+      const ids = (status: CompactionReport["status"]) =>
+        told.flatMap((report) => (report.status === status ? [report.id] : []));
+      // The first request past leaveOutAt found its summary written, so it waited for none. Later
+      // ones may: the latest ten steps alone nearly fill this small a budget.
+      const [first] = ids("completed");
+      expect(first).toBeDefined();
+      expect(ids("in_progress")).not.toContain(first);
+      expect(last[0]?.content).toContain("- 요약");
+      expect(last).toContainEqual({ role: "user", content: task });
+      expect(Option.map(summary, ({ text }) => text)).toEqual(
+        Option.some(`- 요약 ${asked.length - 1}`),
+      );
     }),
   );
 

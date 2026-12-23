@@ -10,6 +10,7 @@ import {
   Duration,
   Equal,
   Equivalence,
+  Fiber,
   HashMap,
   HashSet,
   Effect,
@@ -21,6 +22,7 @@ import {
   Result,
   Schedule,
   Schema,
+  Struct,
 } from "effect";
 import {
   type ChatMetadata,
@@ -31,6 +33,7 @@ import {
 import { type OrchestratorNote, StoredMessage } from "../chat-store/schema.ts";
 import { firstChange } from "../chat-store/thread-messages.ts";
 import { asRunFailed, type RunHook } from "../loop/run.ts";
+import { ignoreLogged } from "../runtime/logged-failures.ts";
 import { toolParameters } from "../model/tool-schema.ts";
 import type { RunTool } from "../tools/run-tool.ts";
 import { RunStore } from "../loop/store.ts";
@@ -47,7 +50,12 @@ import {
   summaryInputCharacters,
   userMessageCharacters,
 } from "./compaction-policy.ts";
-import type { CompactResult, CompactionStage } from "./run-state.ts";
+import {
+  compactionEvent,
+  type CompactionReport,
+  type CompactionStage,
+  type CompactResult,
+} from "./run-state.ts";
 import { isEmptyUserText } from "../messages/empty-user.ts";
 import type { NodeStoreFailed, RecordedUserMessage } from "../memory/nodes.ts";
 
@@ -122,54 +130,44 @@ export class CompactionFailed extends Schema.TaggedError<
   cause: Schema.Defect(),
 }) {}
 
-/** Share past which the oldest messages are left out, whatever else was done. */
-export const leaveOutAtShare = 0.55;
-
 /**
- * The most a request carries before its oldest messages are left out, whatever the window. A run
- * appends to its previous request until then, so the cache is rewritten about once per this many
- * tokens of new steps; a large window would otherwise let requests grow to hundreds of thousands
- * of tokens that every step sends again.
+ * Room a request leaves in the window when it is compacted: what t3code reserves for Claude Code's
+ * own compaction, and at most a fifth of a small window. The answer, reasoning included, has to
+ * fit in it.
  */
-export const leaveOutAtMost = 128_000;
-
-/**
- * The part of a context window that compaction works in: all of it, up to the window whose share
- * reaches {@link leaveOutAtMost}. Shares of the window, such as where summaries start, are taken of
- * this.
- */
-export const workingWindow = (contextWindow: number) =>
-  Math.min(contextWindow, Math.floor(leaveOutAtMost / leaveOutAtShare));
-
-/**
- * Room a request leaves in the window for its answer, reasoning included: pi's default, and at most
- * a fifth of a small window.
- */
-const answerRoom = (contextWindow: number) => Math.min(16_384, Math.floor(contextWindow / 5));
+const compactionReserve = (contextWindow: number) =>
+  Math.min(33_000, Math.floor(contextWindow / 5));
 
 /** Estimated leave-out ceiling. */
 export interface Budget {
   readonly leaveOutAt: number;
   /**
-   * The most a request may hold in all, as the provider counts it: the window less room for the
-   * answer. What the provider counted beyond the messages lowers `leaveOutAt` to fit under it.
+   * The most a request may hold in all, as the provider counts it. What the provider counted
+   * beyond the messages lowers `leaveOutAt` to fit under it.
    */
   readonly inputCeiling: number;
 }
 
-export const budgetFor = (contextWindow: number): Budget => ({
-  leaveOutAt: Math.min(Math.floor(contextWindow * leaveOutAtShare), leaveOutAtMost),
-  inputCeiling: contextWindow - answerRoom(contextWindow),
-});
+/**
+ * A conversation is compacted when it nearly fills its model's window, as t3code's other providers
+ * are (docs/decisions.md, 2026-12-23).
+ */
+export const budgetFor = (contextWindow: number): Budget => {
+  const compactAt = contextWindow - compactionReserve(contextWindow);
+  return { leaveOutAt: compactAt, inputCeiling: compactAt };
+};
 
 /**
- * A subagent's budget: once the provider has counted a request, the next are held under
- * {@link subagentInputTokens} in all. Its steps follow each other within seconds and each sends the
- * whole request again, so a smaller request costs less than the more frequent cache rewrites.
+ * A subagent's budget: its requests are held under {@link subagentInputTokens} in all. Its steps
+ * follow each other within seconds and each sends the whole request again, so a smaller request
+ * costs less than the more frequent cache rewrites.
  */
 export const subagentBudgetFor = (contextWindow: number): Budget => {
-  const budget = budgetFor(contextWindow);
-  return { ...budget, inputCeiling: Math.min(budget.inputCeiling, subagentInputTokens) };
+  const { leaveOutAt, inputCeiling } = budgetFor(contextWindow);
+  return {
+    leaveOutAt: Math.min(leaveOutAt, subagentInputTokens),
+    inputCeiling: Math.min(inputCeiling, subagentInputTokens),
+  };
 };
 
 /**
@@ -775,8 +773,11 @@ const clearedOldest = <M extends ConversationMessage>(
     ),
   );
 
+/** The most a compacted request keeps of the conversation, whatever the window. */
+const keptAtMost = 64_000;
+
 /** What a request past `leaveOutAt` is brought down to. */
-const keptOf = (leaveOutAt: number) => Math.floor(leaveOutAt / 2);
+const keptOf = (leaveOutAt: number) => Math.min(Math.floor(leaveOutAt / 2), keptAtMost);
 
 /** What a summary is asked to write: the summary so far and the messages that came after it. */
 export interface SummaryRequest {
@@ -1055,8 +1056,7 @@ const prepare = Effect.fnUntraced(function* <M extends ConversationMessage>(opti
 /**
  * Writes the summary on from where `from` ends through `to`, a part at a time, each part at most
  * {@link summaryInputCharacters} as the summarizer reads it, and keeps each as it is written. It
- * stops after `parts` parts, or at one that could not be written or kept. `to` is where a summary
- * can end. Where the summary then ends, and the summary.
+ * stops at one that could not be written or kept. `to` is where a summary can end. Where the summary then ends, and the summary.
  */
 const summarizedThrough = Effect.fnUntraced(function* (input: {
   readonly messages: ReadonlyArray<ConversationMessage>;
@@ -1067,7 +1067,6 @@ const summarizedThrough = Effect.fnUntraced(function* (input: {
   readonly endAt: (index: number) => Option.Option<SummaryEnd>;
   readonly toolResultId: (toolCallId: string) => string | null;
   readonly writer: SummaryWriter;
-  readonly parts: number;
 }) {
   const { messages, from, to, writer } = input;
   const rereads = HashMap.fromIterable(
@@ -1103,7 +1102,7 @@ const summarizedThrough = Effect.fnUntraced(function* (input: {
     },
   );
   const ends = [...EffectArray.getSomes(partEnds), to];
-  const parts = EffectArray.take(EffectArray.zip([from.summarized, ...ends], ends), input.parts);
+  const parts = EffectArray.zip([from.summarized, ...ends], ends);
   const initial: Written = { written: from, stored: input.stored, stopped: false };
   return yield* Effect.reduce(
     parts,
@@ -1196,15 +1195,20 @@ export const compactEffect = Effect.fnUntraced(function* <M extends Conversation
    * later and be written to the provider's cache again.
    */
   readonly overBudget?: boolean;
+  /**
+   * The run summarized earlier messages as it went. A request over budget that the summary brings
+   * halfway from `leaveOutAt` to the latest half is sent so, without waiting for another summary.
+   */
+  readonly prepared?: boolean;
   /** User turns a model handoff left out before `messages`. */
   readonly turnOffset?: number;
   /**
-   * Summarizes what the request leaves out, one part at most, before it is sent; without it, a
-   * note stands in for it.
+   * Summarizes what the request leaves out before it is sent; without it, a note stands in for
+   * it.
    */
   readonly writer?: SummaryWriter | undefined;
 }): Effect.fn.Return<Compacted<M>, CompactionFailed> {
-  const { sources, budget, overBudget = false } = options;
+  const { sources, budget, overBudget = false, prepared = false } = options;
   const at = yield* prepare({
     messages: options.messages,
     state: options.state,
@@ -1217,6 +1221,7 @@ export const compactEffect = Effect.fnUntraced(function* <M extends Conversation
   const recent = recentStepsStart(messages);
   const latest = latestStep(messages);
   const first = sending(current, start);
+  const enough = prepared ? (keep + budget.leaveOutAt) / 2 : keep;
 
   const brought = yield* Effect.gen(function* () {
     // The reasoning before the run's latest steps goes all at once. The provider writes its cache
@@ -1280,7 +1285,6 @@ export const compactEffect = Effect.fnUntraced(function* <M extends Conversation
                   endAt: at.endAt,
                   toolResultId: at.toolResultId,
                   writer,
-                  parts: 1,
                 }),
                 (written): Cut => ({ ...written, cut: to }),
               ),
@@ -1296,7 +1300,7 @@ export const compactEffect = Effect.fnUntraced(function* <M extends Conversation
     return { outgoing: inRun, cut };
   }).pipe(
     Effect.when(
-      Effect.succeed(estimateConversation(first) > (overBudget ? keep : budget.leaveOutAt)),
+      Effect.succeed(estimateConversation(first) > (overBudget ? enough : budget.leaveOutAt)),
     ),
   );
 
@@ -1358,7 +1362,6 @@ export const summarizeEarlierTurns = Effect.fnUntraced(function* (options: {
           endAt: at.endAt,
           toolResultId: at.toolResultId,
           writer: options.writer,
-          parts: Number.POSITIVE_INFINITY,
         }),
         (written) => written.summarized === to,
       ),
@@ -1588,6 +1591,8 @@ interface HistoryRequest<M> {
   readonly writer?: SummaryWriter | undefined;
   /** The request would pass `leaveOutAt` (see {@link compactEffect}). */
   readonly overBudget?: boolean;
+  /** The run summarized earlier messages as it went (see {@link compactEffect}). */
+  readonly prepared?: boolean;
 }
 
 const compactedRequest = Effect.fnUntraced(function* <M extends ConversationMessage>(
@@ -1596,7 +1601,7 @@ const compactedRequest = Effect.fnUntraced(function* <M extends ConversationMess
   { readonly messages: ReadonlyArray<M | CompactionMessage>; readonly stage: CompactionStage },
   CompactionFailed
 > {
-  const { state, messages, restored, sources, budget, writer, overBudget = false } = options;
+  const { state, messages, restored, sources, budget, writer } = options;
   const removedTurns =
     restored === null ? 0 : userTurns(messages).length - userTurns(restored).length;
   const restoredContext = restored?.[0];
@@ -1613,7 +1618,8 @@ const compactedRequest = Effect.fnUntraced(function* <M extends ConversationMess
             ...budget,
             leaveOutAt: Math.max(1, budget.leaveOutAt - estimateTokens(restoredContext)),
           },
-    overBudget,
+    overBudget: options.overBudget ?? false,
+    prepared: options.prepared ?? false,
   });
   const question = restored?.findLast(
     (message) => startsRun(message) && messageText(message).trim(),
@@ -1916,11 +1922,16 @@ export const nextRequestHistory = Effect.fnUntraced(function* (options: {
   readonly previous: Option.Option<SentRequest>;
   /** What the request sends before its messages. */
   readonly prefix: RequestPrefix;
+  /**
+   * Waits for the summary the run is writing as it goes; whether the run wrote one. A request over
+   * budget is made from it.
+   */
+  readonly prepared?: Effect.Effect<boolean>;
 }): Effect.fn.Return<NextRequest, CompactionFailed> {
   const { metadata, threadId, sources, budget, prefix } = options;
   const from = options.restored ?? options.messages;
-  const state = yield* compactionStateEffect({ metadata, threadId });
-  const { manual } = state;
+  const stored = compactionStateEffect({ metadata, threadId });
+  const { manual } = yield* stored;
   const appended = yield* Option.match(options.previous, {
     onNone: () => Effect.succeed(Result.fail<RebuildReason>("no-previous")),
     onSome: (previous) =>
@@ -1939,19 +1950,30 @@ export const nextRequestHistory = Effect.fnUntraced(function* (options: {
         estimatedTokens: tokens,
       }),
     onFailure: (reason) =>
-      Effect.map(
-        compactedRequest({ ...options, state, overBudget: reason === "over-budget" }),
-        (made): NextRequest => ({
+      Effect.gen(function* () {
+        const passed = reason === "over-budget";
+        const prepared = passed && (yield* options.prepared ?? Effect.succeed(false));
+        // Read again: a summary may have been written since.
+        const state = yield* stored;
+        const made = yield* compactedRequest({ ...options, state, overBudget: passed, prepared });
+        return {
           ...made,
           basis: RequestBasis.Rebuilt({ reason }),
-          sent: { from, messages: made.messages, stage: made.stage, manual, prefix },
+          sent: {
+            from,
+            messages: made.messages,
+            stage: made.stage,
+            manual: state.manual,
+            prefix,
+          },
           estimatedTokens: estimateConversation(made.messages),
-        }),
-      ),
+        } satisfies NextRequest;
+      }),
   });
 });
 
 const toolsChanged = RequestBasis.Rebuilt({ reason: "tools-changed" });
+const overBudget = RequestBasis.Rebuilt({ reason: "over-budget" });
 
 /** How a request was made and how much of the previous one it kept, to find what breaks caching. */
 const logRequestBasis = (
@@ -1990,6 +2012,21 @@ const logRequestBasis = (
     }),
   );
 
+/** A summary a run writes as it goes on, and the size of the request it was started after. */
+interface Preparation {
+  readonly fiber: Fiber.Fiber<void>;
+  readonly startedAt: number;
+}
+
+const isWriting = ({ fiber }: Preparation) => fiber.pollUnsafe() === undefined;
+
+/**
+ * How much a conversation grows, in estimated tokens, before a run summarizes on: about what one
+ * summary reads, or less where little fits between what is kept and `leaveOutAt`.
+ */
+const preparedEvery = ({ leaveOutAt }: Budget) =>
+  Math.min(summaryInputCharacters / 4, (leaveOutAt - keptOf(leaveOutAt)) / 4);
+
 /**
  * Compaction in the Effect AI loop: what each model step sends of its conversation. Goes last
  * among the hooks that shape the request, before local images are inlined. `stage` is the stage
@@ -1999,12 +2036,18 @@ const logRequestBasis = (
  * `budget.inputCeiling`: the conversation's latest count before the run (`overhead`) for its first
  * step, then each step's as its usage comes back. Without either, a step goes by the estimate.
  *
- * A request that leaves messages out waits for them to be summarized into the session's summary,
- * one part at most ({@link compactEffect}). Once summaries fail {@link summaryFailureLimit} times
+ * A request that leaves messages out waits for them to be summarized into the session's summary
+ * ({@link compactEffect}). Once summaries fail {@link summaryFailureLimit} times
  * in a row, the run asks for none again and a note stands in for what it leaves out.
+ *
+ * From `prepareAt` on, what a request would leave out is summarized while the run goes on, so the
+ * request that passes `leaveOutAt` finds its summary written. What is sent until then stays as it
+ * was: a new summary would be written to the provider's cache.
  *
  * Each request appends to the previous one ({@link nextRequestHistory}). Search leads are looked up
  * once a run, so a run's requests send the same ones.
+ *
+ * Each compaction is told to the page as it begins and ends ({@link compactionEvent}).
  */
 export const compactionHook = Effect.fnUntraced(function* (options: {
   readonly sources: CompactionSources;
@@ -2024,8 +2067,19 @@ export const compactionHook = Effect.fnUntraced(function* (options: {
   ) => Effect.Effect<ReadonlyArray<StoredMessage> | null, ModelHandoffFailed>;
   /** Summarizes what a request leaves out; without it, a note stands in for what it leaves out. */
   readonly summarize?: Summarize;
+  /**
+   * The size of a request, in estimated tokens, from which its earlier messages are summarized while
+   * the run goes on; none to summarize only what a request leaves out.
+   */
+  readonly prepareAt?: Option.Option<number>;
 }) {
+  const scope = yield* Effect.scope;
+  const preparation = yield* Ref.make(Option.none<Preparation>());
+  /** Whether the run wrote a summary as it went. */
+  const prepared = yield* Ref.make(false);
   const stage = yield* Ref.make<CompactionStage>("none");
+  /** Requests the run made, which tell its compactions apart. */
+  const requests = yield* Ref.make(0);
   /** Our estimate of the messages the latest request sent. */
   const sentEstimate = yield* Ref.make(Option.none<number>());
   /** What the provider counted of the latest request it reported beyond {@link sentEstimate}. */
@@ -2079,10 +2133,89 @@ export const compactionHook = Effect.fnUntraced(function* (options: {
     },
   );
 
+  /** Summarizes on in the background what `sent` would leave out, once it grew enough. */
+  const prepare = (
+    sent: NextRequest,
+    now: {
+      readonly metadata: ChatMetadata;
+      readonly threadId: string;
+      readonly messages: ReadonlyArray<StoredMessage>;
+      readonly budget: Budget;
+    },
+  ) =>
+    Option.match(
+      Option.all({
+        write: summarize,
+        from: Option.filter(
+          options.prepareAt ?? Option.none(),
+          (from) => sent.estimatedTokens >= from,
+        ),
+      }),
+      {
+        onNone: () => Effect.void,
+        onSome: ({ write }) =>
+          Effect.gen(function* () {
+            const fiber = yield* Effect.flatMap(compactionStateEffect(now), (state) =>
+              compactEffect({
+                messages: now.messages,
+                state,
+                // Its request is not sent, so it needs no search leads.
+                sources: Struct.omit(sources, ["retrievalAppendix"]),
+                budget: now.budget,
+                overBudget: true,
+                writer: summaryWriter({
+                  ...now,
+                  summarize: (asked) =>
+                    Effect.tap(write(asked), (text) =>
+                      Effect.when(Ref.set(prepared, true), Effect.succeed(Option.isSome(text))),
+                    ),
+                }),
+              }),
+            ).pipe(
+              ignoreLogged("Summary prepared during the run stopped"),
+              Effect.asVoid,
+              Effect.forkIn(scope),
+            );
+            yield* Ref.set(preparation, Option.some({ fiber, startedAt: sent.estimatedTokens }));
+          }).pipe(
+            Effect.when(
+              Effect.map(
+                Ref.get(preparation),
+                Option.match({
+                  onNone: () => true,
+                  onSome: (last) =>
+                    !isWriting(last) &&
+                    (sent.estimatedTokens < last.startedAt ||
+                      sent.estimatedTokens >= last.startedAt + preparedEvery(now.budget)),
+                }),
+              ),
+            ),
+            Effect.asVoid,
+          ),
+      },
+    );
+
   const hook: RunHook<RunStore> = {
-    request: ({ threadId }, request) =>
+    // The conversation's summary after a run is TurnSummaries' to write.
+    ended: () =>
+      Effect.flatMap(
+        Ref.get(preparation),
+        Option.match({
+          onNone: () => Effect.void,
+          onSome: ({ fiber }) => Fiber.interrupt(fiber),
+        }),
+      ),
+    request: ({ threadId, runId, emit }, request) =>
       Effect.gen(function* () {
         const store = yield* RunStore;
+        const id = `${runId}:${yield* Ref.getAndUpdate(requests, Num.increment)}`;
+        const report = (status: CompactionReport["status"]) =>
+          emit({ type: "CUSTOM", name: compactionEvent, value: { id, status } });
+        /** Whether this request's compaction was told to have begun. */
+        const begun = yield* Ref.make(false);
+        const begin = Effect.flatMap(Ref.getAndSet(begun, true), (already) =>
+          already ? Effect.void : report("in_progress"),
+        );
         const restored = yield* options.restore(request.history).pipe(
           Effect.mapError((cause) =>
             CompactionFailed.make({
@@ -2106,13 +2239,52 @@ export const compactionHook = Effect.fnUntraced(function* (options: {
           budget,
           writer: Option.getOrUndefined(
             Option.map(summarize, (write) =>
-              summaryWriter({ metadata: store.chatMetadata, threadId, summarize: write }),
+              summaryWriter({
+                metadata: store.chatMetadata,
+                threadId,
+                summarize: (asked) => Effect.andThen(begin, write(asked)),
+              }),
             ),
           ),
           previous,
           prefix: requestPrefix(request),
-        });
+          prepared: Ref.get(preparation).pipe(
+            Effect.map(Option.filter(isWriting)),
+            Effect.flatMap(
+              Option.match({
+                onNone: () => Effect.void,
+                onSome: ({ fiber }) => Effect.andThen(begin, Fiber.await(fiber)),
+              }),
+            ),
+            Effect.andThen(Ref.get(prepared)),
+          ),
+        }).pipe(
+          Effect.onError(() => Effect.when(report("failed"), Ref.get(begun)).pipe(Effect.asVoid)),
+        );
+        // One that asks for no summary leaves out what it can without one, or has it written already. Where the
+        // latest steps alone fill the budget nothing gives way, at every step: that is no compaction.
+        yield* Effect.when(
+          report("completed"),
+          Effect.map(
+            Ref.get(begun),
+            (already) =>
+              already ||
+              ((sent.stage === "leave-out" || sent.stage === "summarize") &&
+                Equal.equals(sent.basis, overBudget) &&
+                sent.estimatedTokens <= budget.leaveOutAt),
+          ),
+        );
         yield* lastRequests.set(threadId, sent.sent, options.promptCacheFor);
+        // A handoff's history is not the conversation the summary is of.
+        yield* Effect.when(
+          prepare(sent, {
+            metadata: store.chatMetadata,
+            threadId,
+            messages: request.history,
+            budget,
+          }),
+          Effect.succeed(restored === null),
+        );
         yield* logRequestBasis(threadId, previous, sent);
         yield* Ref.set(stage, sent.stage);
         yield* Ref.set(sentEstimate, Option.some(sent.estimatedTokens));

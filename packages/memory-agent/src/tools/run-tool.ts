@@ -15,6 +15,8 @@ import { ToolFailed, ToolFailureResult, toolFailedOf } from "./failure.ts";
 /** One call of a tool, as its handler sees it. */
 export interface ToolCall {
   readonly toolCallId: string;
+  /** Shows the page what the call printed so far, all of it, while it runs. */
+  readonly showOutput?: (text: string) => Effect.Effect<void>;
 }
 
 /** A call whose arguments matched its tool's schema. Its failure is what the model reads. */

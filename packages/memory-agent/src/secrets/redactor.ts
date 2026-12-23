@@ -13,6 +13,7 @@ import {
   Schema,
 } from "effect";
 import { JsonValue, type JsonValue as Json } from "../json.ts";
+import { optionalProperty } from "../optional-property.ts";
 import { fallbackLogged } from "../runtime/logged-failures.ts";
 import type { ShownFailure } from "../runtime/shown-failure.ts";
 import { ToolFailed, withDetail } from "../tools/failure.ts";
@@ -271,13 +272,29 @@ const make = Effect.sync(() => {
     );
 
   /**
-   * The call with secrets hidden in its result and in its failure's text. When hiding fails,
+   * The call with secrets hidden in its result, in its failure's text and in what it shows while
+   * it runs. When hiding fails,
    * neither is shown.
    */
   const hiddenCall =
     (run: PreparedCall): PreparedCall =>
     (call) =>
-      run(call).pipe(
+      run({
+        ...call,
+        ...optionalProperty(
+          "showOutput",
+          Option.getOrUndefined(
+            Option.map(
+              Option.fromNullishOr(call.showOutput),
+              (show) => (text: string) =>
+                redactText(text).pipe(
+                  Effect.flatMap((redaction) => show(redaction.text)),
+                  fallbackLogged("A running call's output withheld", () => undefined),
+                ),
+            ),
+          ),
+        ),
+      }).pipe(
         Effect.flatMap(redactJson),
         Effect.catchTag("ToolFailed", (failed) =>
           Effect.flatMap(redactText(failed.detail), ({ text }) =>
