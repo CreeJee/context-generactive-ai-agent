@@ -1,6 +1,7 @@
 import * as acp from "@agentclientprotocol/sdk";
 import type {
   AnyMessage,
+  ClientCapabilities,
   McpServerStdio,
   NewSessionRequest,
   PermissionOption,
@@ -108,9 +109,12 @@ const editor = Effect.fnUntraced(function* (
     readonly appUrl?: string;
     readonly openUrl?: (url: string) => Effect.Effect<void>;
     readonly ownMcpServers?: ReadonlyArray<string>;
+    readonly showsCompaction?: boolean;
   } = {},
 ) {
   const { appUrl = "http://app.test", openUrl = () => Effect.void, ownMcpServers } = bridgeOptions;
+  const session: ClientCapabilities =
+    bridgeOptions.showsCompaction === true ? { session: { compaction: {} } } : {};
   yield* current(selectTestModel());
   const fetcher = through(yield* appFetch);
   const streams = linkedStreams();
@@ -164,7 +168,7 @@ const editor = Effect.fnUntraced(function* (
     agent.request(acp.methods.agent.initialize, {
       protocolVersion: acp.PROTOCOL_VERSION,
       clientCapabilities:
-        Object.keys(told).length === 0 ? {} : { _meta: { "context-agent": told } },
+        Object.keys(told).length === 0 ? session : { ...session, _meta: { "context-agent": told } },
     }),
   );
   const { project } = yield* TestEnv;
@@ -1655,24 +1659,28 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
     }),
   );
 
-  it.effect(
-    "a refused /compact fails its prompt, so the editor does not read it as compacted",
-    () =>
-      Effect.gen(function* () {
-        const refusing =
-          (fetcher: typeof fetch): typeof fetch =>
-          (input, init) =>
-            new Request(input, init).url.endsWith("/compact")
-              ? Promise.resolve(Response.json({ error: "run_in_progress" }, { status: 409 }))
-              : fetcher(input, init);
-        const { agent, newSession } = yield* editor("allow", false, refusing);
-        const sessionId = yield* newSession;
-        const refused = agent.request(acp.methods.agent.session.prompt, {
-          sessionId,
-          prompt: [{ type: "text", text: "/compact" }],
-        });
-        yield* sdk(() => expect(refused).rejects.toThrow("run_in_progress"));
-      }),
+  it.effect("a refused /compact tells the editor that the compaction failed", () =>
+    Effect.gen(function* () {
+      const refusing =
+        (fetcher: typeof fetch): typeof fetch =>
+        (input, init) =>
+          new Request(input, init).url.endsWith("/compact")
+            ? Promise.resolve(Response.json({ error: "run_in_progress" }, { status: 409 }))
+            : fetcher(input, init);
+      const { newSession, prompt, text, updates } = yield* editor("allow", false, refusing, {
+        showsCompaction: true,
+      });
+      const sessionId = yield* newSession;
+      expect((yield* prompt(sessionId, "/compact")).stopReason).toBe("end_turn");
+      expect(text()).toContain("run_in_progress");
+      expect(updates.map(({ update }) => update)).toContainEqual(
+        expect.objectContaining({
+          sessionUpdate: "compaction_update",
+          status: "failed",
+          error: expect.stringContaining("run_in_progress"),
+        }),
+      );
+    }),
   );
 
   it.effect("/image asks the editor before the paid run and replies with the stored image", () =>
