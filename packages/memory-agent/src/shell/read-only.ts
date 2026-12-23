@@ -1,4 +1,4 @@
-import { Array as Arr, Function as EffectFunction, HashSet, Option } from "effect";
+import { Array as Arr, Function as EffectFunction, HashSet, Iterable, Option } from "effect";
 import { isCredentialPath } from "../files/paths.ts";
 import { path } from "../runtime/synchronous-path.ts";
 
@@ -11,7 +11,7 @@ import { path } from "../runtime/synchronous-path.ts";
  * - {@link runsArguments}: the script runs its arguments as a command, so one approval of it
  *   would cover any command.
  * - {@link pathsLeaving}: the paths a script names outside the folders it may change.
- * - {@link gitStateChange}: a `git` step that is not one of the read-only ones.
+ * - {@link gitStateChange}: a `git` step that is not known to leave the repository as it is.
  *
  * What a `true` from `looksOnly` does not promise: a program the repository's git settings name
  * (`core.fsmonitor`, a diff driver) runs with read-only git commands too, and what a name on
@@ -143,6 +143,27 @@ export const gitBranchListArguments = HashSet.make(
   "--no-color",
 );
 
+/** Options that make `git branch` list, and read its other arguments as patterns or a commit. */
+const gitBranchFilters = HashSet.make(
+  "--list",
+  "--contains",
+  "--no-contains",
+  "--merged",
+  "--no-merged",
+  "--points-at",
+);
+const listsBranches: ArgumentRule = (args) => {
+  const filters = (arg: string) => HashSet.has(gitBranchFilters, arg.split("=")[0] ?? "");
+  const lists = (arg: string) =>
+    filters(arg) ||
+    HashSet.has(gitBranchListArguments, arg) ||
+    ["--format=", "--sort="].some((start) => arg.startsWith(start));
+  return (
+    args.every(lists) ||
+    (args.some(filters) && args.every((arg) => lists(arg) || !arg.startsWith("-")))
+  );
+};
+
 /** Arguments that make a read-only git subcommand write a file or run a program. */
 const gitWritingArgument = (subcommand: string, args: ReadonlyArray<string>) =>
   args.some((arg) => arg.startsWith("--output") || arg === "--ext-diff") ||
@@ -177,8 +198,9 @@ const gitSubcommands = {
   "diff-tree": anyArguments,
   "count-objects": anyArguments,
   whatchanged: anyArguments,
+  "check-ignore": anyArguments,
   grep: anyArguments,
-  branch: (args) => args.every((arg) => HashSet.has(gitBranchListArguments, arg)),
+  branch: listsBranches,
   tag: (args) =>
     args.every((arg) => ["-l", "--list", "-n", "--sort="].some((start) => arg.startsWith(start))),
   remote: (args) =>
@@ -187,7 +209,7 @@ const gitSubcommands = {
     (args.length === 2 && args[0] === "get-url" && isProgramName(args[1] ?? "")),
   stash: startsWithOneOf("list", "show"),
   worktree: startsWithOneOf("list"),
-  reflog: (args) => args.length === 0 || args[0] === "show",
+  reflog: (args) => args.length === 0 || args[0] === "show" || (args[0] ?? "").startsWith("-"),
 } satisfies Record<string, ArgumentRule>;
 
 /**
@@ -480,11 +502,24 @@ export const runsArguments = (script: string): boolean => {
   );
 };
 
-/** The first `git` command of a script that is not a read-only one, as written. */
+/** A `git` command without the `-C <folder>` before its subcommand. */
+const withoutGitFolder = ([git = "", ...words]: ReadonlyArray<string>): ReadonlyArray<string> =>
+  words[0] === "-C" ? withoutGitFolder([git, ...words.slice(2)]) : [git, ...words];
+
+/**
+ * Whether a `git` command leaves the repository as it is: it only reads, in whichever folder, or
+ * writes a commit's files out as an archive.
+ */
+const keepsGitState = (words: ReadonlyArray<string>) => {
+  const command = withoutGitFolder(words);
+  return command[1] === "archive" || readOnlyGitStep(command);
+};
+
+/** The first `git` command of a script that may change the repository, as written. */
 export const gitStateChange = (script: string): Option.Option<string> =>
   Arr.findFirst(scan(script).steps.flat(), (piece) => {
     const command = texts(fromProgram(piece));
-    return baseName(command[0] ?? "") === "git" && !readOnlyGitStep(command)
+    return baseName(command[0] ?? "") === "git" && !keepsGitState(command)
       ? Option.some(command.join(" "))
       : Option.none();
   });
@@ -509,12 +544,15 @@ export interface PathsLeavingOptions {
   readonly roots: ReadonlyArray<string>;
   /** What `~` stands for. */
   readonly home: string;
+  /** The names directly below `/`; none when they could not be read. */
+  readonly rootEntries: Option.Option<ReadonlyArray<string>>;
 }
 
 /**
  * The paths a script names outside `roots`, each resolved as text against the folder its command
  * runs in, which `cd` steps move. It catches a slip, and is no wall: a path built with `$`, and a
- * path a program picks by itself, are not seen.
+ * path a program picks by itself, are not seen. A word that starts with `/` is a path only when its
+ * first name is there below `/`: `/error TS/p`, `/api/goals` and `/**` are patterns, routes and code.
  */
 export const pathsLeaving: {
   (options: PathsLeavingOptions): (script: string) => ReadonlyArray<string>;
@@ -522,8 +560,17 @@ export const pathsLeaving: {
 } = EffectFunction.dual(2, pathsLeavingBody);
 function pathsLeavingBody(
   script: string,
-  { cwd, roots, home }: PathsLeavingOptions,
+  { cwd, roots, home, rootEntries }: PathsLeavingOptions,
 ): ReadonlyArray<string> {
+  const belowRoot = Option.map(rootEntries, (names) =>
+    HashSet.fromIterable(Iterable.map(names, (name) => name.toLowerCase())),
+  );
+  const startsAtRoot = (spelling: string) =>
+    spelling === "/" ||
+    Option.match(belowRoot, {
+      onNone: () => true,
+      onSome: (names) => HashSet.has(names, (spelling.split("/")[1] ?? "").toLowerCase()),
+    });
   const inside = (absolute: string) =>
     absolute === "/dev/null" ||
     roots.some((root) => absolute === root || absolute.startsWith(`${root}${path.sep}`));
@@ -537,7 +584,10 @@ function pathsLeavingBody(
       : spelling.startsWith("~")
         ? Option.some(spelling)
         : path.isAbsolute(spelling)
-          ? Option.some(path.resolve(spelling))
+          ? Option.liftPredicate(
+              path.resolve(spelling),
+              () => !spelling.startsWith("/") || startsAtRoot(spelling),
+            )
           : Option.map(folder, (known) => path.resolve(known, spelling));
   const pieces = scan(script).steps.flat().map(texts);
   const start: Folder = Option.some(cwd);

@@ -15,6 +15,9 @@ describe("looksOnly", () => {
     "git log --oneline -20 | head -5",
     "git --no-pager show HEAD:package.json",
     "git branch --show-current",
+    "git branch -a --contains HEAD~2",
+    "git check-ignore -v dist/a.js",
+    "git reflog -8",
     "git log --format='%h %s' | grep fix | wc -l",
     "cd packages/memory-agent && git status",
     "node --version",
@@ -36,6 +39,10 @@ describe("looksOnly", () => {
     "git checkout main",
     "git branch -D old",
     "git branch new-branch",
+    "git branch -v new-branch",
+    "git branch --list -D old",
+    "git reflog expire --all",
+    "git archive HEAD",
     "git tag v1",
     "git fetch",
     "git -c core.pager=less log",
@@ -141,7 +148,12 @@ describe("runsArguments", () => {
 });
 
 describe("pathsLeaving", () => {
-  const options = { cwd: "/w/card", roots: ["/w/card", "/tmp"], home: "/Users/u" };
+  const options = {
+    cwd: "/w/card",
+    roots: ["/w/card", "/tmp"],
+    home: "/Users/u",
+    rootEntries: Option.some(["Users", "tmp", "usr", "w"]),
+  };
 
   it.each([
     ["cd ../.. && pnpm test", ["/"]],
@@ -152,6 +164,8 @@ describe("pathsLeaving", () => {
     ["git -C /Users/u/project commit -m x", ["/Users/u/project"]],
     ["pnpm test >~/.zshrc", ["/Users/u/.zshrc"]],
     ["cp a.ts ~other/a.ts", ["~other/a.ts"]],
+    ["rm -rf /", ["/"]],
+    ["cp a.ts /users/u/a.ts", ["/users/u/a.ts"]],
   ])("a path outside the roots: %s", (script, leaving) => {
     expect(pathsLeaving(script, options)).toEqual(leaving);
   });
@@ -165,8 +179,18 @@ describe("pathsLeaving", () => {
     "cmd 2>/dev/null",
     "/usr/bin/env node scripts/x.mjs",
     "cd - && rm ../x",
+    "tsc | sed -n '/error TS/p'",
+    "awk '/^export {/,/^}/' src/a.ts",
+    "grep -rn '/api/goals' src > /tmp/x",
+    "cat > a.ts <<'EOF'\n/** Doc. */\n// more\nEOF",
   ])("no path outside the roots: %s", (script) => {
     expect(pathsLeaving(script, options)).toEqual([]);
+  });
+
+  it("every absolute word is a path when the root folder could not be read", () => {
+    expect(pathsLeaving("sed -n /x/p a.ts", { ...options, rootEntries: Option.none() })).toEqual([
+      "/x/p",
+    ]);
   });
 });
 
@@ -185,14 +209,22 @@ describe("gitStateChange", () => {
     "pnpm test && git add -A",
     "env GIT_DIR=x /usr/bin/git stash",
     'git "$1"',
+    "git -C ../other commit -m x",
+    "git worktree add --detach /tmp/base HEAD~1",
+    "git stash -q; pnpm test; git stash pop",
   ])("a git command that is not read-only: %s", (script) => {
     expect(Option.isSome(gitStateChange(script))).toBe(true);
   });
 
-  it.each(["git status", "git diff", "pnpm test", "git log --oneline | head -3"])(
-    "nothing that changes git state: %s",
-    (script) => {
-      expect(gitStateChange(script)).toEqual(Option.none());
-    },
-  );
+  it.each([
+    "git status",
+    "git diff",
+    "pnpm test",
+    "git log --oneline | head -3",
+    "git archive HEAD~1 | tar -x -C /tmp/base",
+    'git -C "$ROOT" status --short',
+    "git branch --list 'ctx/goal/*'",
+  ])("nothing that changes git state: %s", (script) => {
+    expect(gitStateChange(script)).toEqual(Option.none());
+  });
 });

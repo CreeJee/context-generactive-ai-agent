@@ -61,7 +61,7 @@
 - 해석 프롬프트는 발화 안의 텍스트를 데이터로 다루고, 그 안의 지시를 따르지 않는다. corrects·retracts는 user 발화만 할 수 있다
 - API 사용량(`memory-interpretation`)은 세션이 있는 발화에 대해서만 기록한다
 - 진행 메모의 node는 고치지 않는다. 항목을 바꾸거나 지우면 `supersedes` edge로 그 항목을 가리키는 뒤의 `note`를 쓴다(지울 때는 `memo: removed`). 같은 세션의 뒤 note가 대체한 항목과 removed note는 메모에 없다
-- `update_memo`는 바꿈 전체를 받거나 전체를 거절한다(`memo_not_updated`와 problems). 거절 이유는 없는 항목 id, 근거 없는 open 아닌 항목, 이 대화의 tool call id(호환 요청이 바꿔 보낸 id 포함)도 이 프로젝트의 node id도 아닌 근거, `summaryCharacters`를 넘으면서 늘어나는 메모다. 줄어드는 바꿈은 한도를 넘어도 받는다. 아직 기록되지 않은 call id는 1초까지 다시 찾는다
+- `update_memo`는 바꿈 전체를 받거나 전체를 거절한다(`memo_not_updated`와 problems). 거절 이유는 없는 항목 id, 근거 없는 open 아닌 항목, 이 대화의 호출을 가리키지 못하고 이 프로젝트의 node id도 아닌 근거, `summaryCharacters`를 넘으면서 늘어나는 메모다. 줄어드는 바꿈은 한도를 넘어도 받는다. 근거는 도구 이름과 인자의 일부로 호출을 인용하고(`run_command vp test`), 인용한 단어가 모두 앞 400자 안에 있는 가장 최근 호출을 찾는다. 도구 이름만으로는 그 도구를 한 번만 불렀을 때 찾는다. 못 찾으면 최근 호출 목록을 함께 답한다. 아직 기록되지 않은 호출은 1초까지 다시 찾는다
 - 메모 node는 `inFlow: false`라 대화 흐름의 `next` edge를 받지 않고, 임베딩 대상이 아니라 lexical 검색으로만 찾힌다
 - Layer 요구: `Graph`와 `Interpretations`에는 `SqlClient`가 필요하다. `Interpreter`에는 `SqlClient`, `Nodes`, `MemorySearch`, `Interpretations`, `ActiveProvider`, `ApiUsage`, `AppEvents`, `SecureRandom.SecureRandom`이 필요하다. 증거 함수에는 `Nodes`, `Graph`, `Interpretations`, `MemorySearch`가 필요하다. `MemorySearch`에는 `Reranker`가 필요하다
 

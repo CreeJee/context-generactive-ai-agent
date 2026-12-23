@@ -224,6 +224,12 @@ describe("search_files", () => {
       expect(second.matches).toHaveLength(52);
       expect(second.nextCursor).toBeNull();
       expect(yield* failureCode(searchFiles({ query: "other", cursor }))).toBe("invalid_cursor");
+      // A file in place of a directory is searched alone.
+      expect(yield* searchFiles({ query: "TODO", directory: "src/a.ts" })).toMatchObject({
+        filesInView: 1,
+        matches: [{ path: "src/a.ts", line: 3 }],
+        complete: true,
+      });
     }).pipe(withTestPlatform),
   );
 });
@@ -445,6 +451,24 @@ describe("read, write, edit and delete", () => {
       ).toMatchObject({ replacements: 2 });
       expect(yield* failureCode(editFile({ path: "twice.ts", oldText: "zzz", newText: "" }))).toBe(
         "no_match",
+      );
+    }).pipe(withTestPlatform),
+  );
+
+  it.live("edits of one file made in the same step all land", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const names = Array.from({ length: 12 }, (_, index) => `value${index};`);
+      const { root } = yield* project(MutableHashMap.fromIterable([["app.ts", names.join("\n")]]));
+      const { editFile } = yield* fileTools(root);
+      yield* Effect.forEach(
+        names,
+        (name) => editFile({ path: "app.ts", oldText: name, newText: `new ${name}` }),
+        { concurrency: "unbounded" },
+      );
+      expect(yield* fs.readFileString(path.join(root, "app.ts"))).toBe(
+        names.map((name) => `new ${name}`).join("\n"),
       );
     }).pipe(withTestPlatform),
   );
