@@ -622,6 +622,7 @@ describe("compatible language model", () => {
       );
       expect(shownCompatibleFailure(error)).toEqual({
         message: "Compatible API connection closed before the answer finished: UND_ERR_SOCKET",
+        code: "provider_interrupted",
       });
       expect(yield* encodeJson(logs)).toContain(
         "Compatible API connection closed before the answer finished: UND_ERR_SOCKET",

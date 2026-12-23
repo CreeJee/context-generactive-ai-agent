@@ -22,7 +22,7 @@ import {
 import { SessionChange } from "../api/app-api/sessions.ts";
 import { Base64, Hex } from "effect/encoding";
 import { Digest, SecureRandom } from "effect/crypto";
-import { FetchHttpClient } from "effect/http";
+import { FetchHttpClient, HttpClientError } from "effect/http";
 import { HttpApi, HttpApiClient } from "effect/http-api";
 import type { JsonValue } from "../json.ts";
 import { optionalProperty } from "../optional-property.ts";
@@ -143,6 +143,8 @@ const changeBatch = 64;
 const changeSilenceMs = 45_000;
 /** How long the bridge waits before it follows the app's changes again after a stream ended. */
 const changeReconnectMs = 5_000;
+/** How long the bridge waits before it joins a run again whose stream was cut off. */
+const rejoinDelayMs = 1_000;
 
 /**
  * The ACP extension notification that tells the client when a run the bridge relays outside a
@@ -285,9 +287,33 @@ const ownTopics = {
 const ownChanges = (frame: AppEventFrame): ReadonlyArray<Change> =>
   Arr.filter(["goal", "agents"] as const, (change) => namesChange(ownTopics[change])(frame));
 
-/** Tells the editor that a run relayed outside a prompt began or ended (`workNotification`). */
-const reportWork = (session: BridgeSession, state: "running" | "idle") =>
-  Effect.sync(() => void session.client.notify(workNotification, { sessionId: session.id, state }));
+/** Tells the editor that a run relayed outside a prompt began (`workNotification`). */
+const reportWorkBegan = (session: BridgeSession) =>
+  Effect.sync(
+    () => void session.client.notify(workNotification, { sessionId: session.id, state: "running" }),
+  );
+
+/**
+ * Tells the editor that the run ended. No prompt answers it, so a failed run's error, the one a
+ * prompt would have failed with, goes with the notification.
+ */
+const reportWorkEnded = (
+  session: BridgeSession,
+  failure: Option.Option<ShownFailure<RunFailureCode>>,
+) =>
+  Effect.sync(
+    () =>
+      void session.client.notify(workNotification, {
+        sessionId: session.id,
+        state: "idle",
+        ...optionalProperty(
+          "error",
+          Option.getOrUndefined(
+            Option.map(failure, (failed) => runFailedError(failed).toErrorResponse()),
+          ),
+        ),
+      }),
+  );
 
 const stringifyJson = Function.flow(
   Schema.encodeResult(Schema.fromJsonString(Schema.Unknown)),
@@ -1469,19 +1495,48 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
       Option.some({ runId, after: afterIn(last, runId), readToEnd: true }),
     );
 
+  /** A run's events from where they last reached the editor. */
+  const eventsFromLast = (session: BridgeSession, runId: string) =>
+    Effect.gen(function* () {
+      const after = Option.getOrUndefined(afterIn(yield* Ref.get(session.relayed), runId));
+      return yield* chat.join({
+        params: { session: session.id, run: runId },
+        query: optionalProperty("after", after),
+      });
+    }).pipe(withAppFetch);
+  type RunEvents = Effect.Success<ReturnType<typeof eventsFromLast>>;
+
+  /**
+   * A run's events, joined again each time their stream is cut off. The run goes on in the app
+   * meanwhile: Node's fetch alone drops a stream that is quiet for 5 minutes, as one is while a
+   * long command prints nothing. An app that cannot be joined again fails the stream.
+   */
+  const throughCuts = (
+    session: BridgeSession,
+    runId: string,
+    events: RunEvents,
+  ): Stream.Stream<
+    RunEvent,
+    Stream.Error<RunEvents> | Effect.Error<ReturnType<typeof eventsFromLast>>
+  > =>
+    events.pipe(
+      Stream.catchIf(HttpClientError.isHttpClientError, () =>
+        eventsFromLast(session, runId).pipe(
+          Effect.delay(rejoinDelayMs),
+          Effect.map((rest) => throughCuts(session, runId, rest)),
+          Stream.unwrap,
+        ),
+      ),
+    );
+
   /**
    * Forwards a run's events and notes how far they got; the approvals the run ends waiting for.
    * Each event is forwarded and noted in one step a handover cannot cut in two, so whoever reads
    * the run on neither skips it nor sends it again.
    */
-  const relayed = <E, R>(
-    session: BridgeSession,
-    turn: PromptTurn,
-    runId: string,
-    events: Stream.Stream<RunEvent, E, R>,
-  ) =>
+  const relayed = (session: BridgeSession, turn: PromptTurn, runId: string, events: RunEvents) =>
     Effect.gen(function* () {
-      const waiting = yield* events.pipe(
+      const waiting = yield* throughCuts(session, runId, events).pipe(
         Stream.tap(({ id, data }) =>
           Effect.uninterruptible(
             Effect.andThen(
@@ -1549,14 +1604,8 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
   const joinRun = Effect.fn("AcpAgent.joinRun")(
     function* (session: BridgeSession, turn: PromptTurn, runId: string) {
       yield* beginRead(session, turn, runId);
-      const after = Option.getOrUndefined(afterIn(yield* Ref.get(session.relayed), runId));
-      const events = yield* chat.join({
-        params: { session: session.id, run: runId },
-        query: optionalProperty("after", after),
-      });
-      return yield* relayed(session, turn, runId, events);
+      return yield* relayed(session, turn, runId, yield* eventsFromLast(session, runId));
     },
-    withAppFetch,
     Effect.mapError(appFailure),
     // A run the app refuses to give again (its log is gone or unreadable) stays as the editor got
     // it, so no one asks for it again.
@@ -1786,19 +1835,20 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
       };
       if (!(yield* claimTurn(session, turn))) return;
       // The editor shows the run as a turn that no prompt answers, so it hears when the run begins
-      // and when it ends, however it ends. A prompt that takes the session over ends that turn
-      // with its own answer instead.
-      yield* reportWork(session, "running");
+      // and when it ends, however it ends, with the error of one that failed. A prompt that takes
+      // the session over ends that turn with its own answer instead.
+      yield* reportWorkBegan(session);
       yield* joinRun(session, turn, runId).pipe(
         Effect.flatMap((waiting) =>
           Effect.when(answered(session, turn, waiting), Ref.get(asksOutsidePrompt)),
         ),
         Effect.raceFirst(Deferred.await(handover)),
         Effect.ensuring(
-          Effect.when(
-            reportWork(session, "idle"),
-            Effect.map(Deferred.isDone(handover), (handedOver) => !handedOver),
-          ).pipe(Effect.andThen(releaseTurn(session, turn))),
+          Ref.get(turn.failure).pipe(
+            Effect.flatMap((failure) => reportWorkEnded(session, failure)),
+            Effect.when(Effect.map(Deferred.isDone(handover), (handedOver) => !handedOver)),
+            Effect.andThen(releaseTurn(session, turn)),
+          ),
         ),
       );
     }).pipe(

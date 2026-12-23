@@ -50,10 +50,17 @@ const linkedStreams = () => {
   };
 };
 
-/** The bridge's report that a run it relays outside a prompt began or ended. */
+/** The bridge's report that a run it relays outside a prompt began or ended, or how it failed. */
 const WorkReport = Schema.Struct({
   sessionId: Schema.String,
   state: Schema.Literals(["running", "idle"]),
+  error: Schema.optionalKey(
+    Schema.Struct({
+      code: Schema.Int,
+      message: Schema.String,
+      data: Schema.Struct({ code: Schema.String, detail: Schema.String }),
+    }),
+  ),
 });
 const decodeWork = Schema.decodeUnknownOption(WorkReport);
 
@@ -1068,6 +1075,51 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
     }),
   );
 
+  it.effect("a prompt whose run stream is cut off reads the rest of the run and ends with it", () =>
+    Effect.gen(function* () {
+      const joined: string[] = [];
+      // Node's fetch ends a body that is quiet for 5 minutes; here the first read of the run and
+      // the first join end that way after one chunk.
+      const cutOff = (response: Response) => {
+        const reader = response.body!.getReader();
+        const chunks = { read: 0 };
+        return new Response(
+          new ReadableStream({
+            pull: (controller) => {
+              chunks.read += 1;
+              return chunks.read === 1
+                ? reader.read().then(({ value }) => controller.enqueue(value))
+                : reader.cancel().then(() => controller.error(new TypeError("terminated")));
+            },
+          }),
+          response,
+        );
+      };
+      const { newSession, prompt, text, updates } = yield* editor(
+        "allow",
+        false,
+        (fetcher) => (input, init) => {
+          const { method, url } = new Request(input, init);
+          const path = new URL(url).pathname;
+          const starts = method === "POST" && path.endsWith("/runs");
+          if (method === "GET" && /\/runs\/[^/]+\/events$/.test(path)) joined.push(url);
+          const firstJoin = joined.length === 1 && joined[0] === url;
+          return fetcher(input, init).then((response) =>
+            starts || firstJoin ? cutOff(response) : response,
+          );
+        },
+      );
+      const sessionId = yield* newSession;
+      expect((yield* prompt(sessionId, sleepCommand)).stopReason).toBe("end_turn");
+      // Two for the run that asks the approval, one for the run that resumes it.
+      expect(joined).toHaveLength(3);
+      // Nothing is sent twice or left out.
+      const calls = updates.filter(({ update }) => update.sessionUpdate === "tool_call");
+      expect(calls).toHaveLength(1);
+      expect(text().length).toBeGreaterThan(0);
+    }),
+  );
+
   it.effect("a run the app started by itself is reported running, then idle however it ends", () =>
     Effect.gen(function* () {
       const { newSession, prompt, work } = yield* editor();
@@ -1075,12 +1127,23 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       const page = yield* openPage(sessionId);
       yield* page.send("hello from the page");
       yield* until(() => work.length === 2, "the end of the page's run");
-      // A run that fails ends the editor's turn the same way.
+      // A run that fails ends the editor's turn too, and says why.
       yield* page.send("fail on the page");
       yield* until(() => work.length === 4, "the end of the page's failed run");
-      expect(work).toEqual(
-        ["running", "idle", "running", "idle"].map((state) => ({ sessionId, state })),
-      );
+      expect(work).toEqual([
+        { sessionId, state: "running" },
+        { sessionId, state: "idle" },
+        { sessionId, state: "running" },
+        {
+          sessionId,
+          state: "idle",
+          error: {
+            code: -32603,
+            message: "Internal error: 응답하는 중에 오류가 났습니다.",
+            data: { code: "run_failed", detail: "boom" },
+          },
+        },
+      ]);
       // A prompt's runs end with the prompt's answer; nothing is reported for them.
       yield* prompt(sessionId, "hello from the editor");
       expect(work).toHaveLength(4);

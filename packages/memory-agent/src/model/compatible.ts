@@ -30,7 +30,7 @@ import {
   type OpenAICompatibleConfiguration,
 } from "../providers/openai-compatible-config.ts";
 import { errorCodesOf } from "../runtime/failure-tag.ts";
-import { contextLimitExceededCode } from "../runtime/shown-failure.ts";
+import { contextLimitExceededCode, type RunFailureCode } from "../runtime/shown-failure.ts";
 import { isTruthy } from "../truthy.ts";
 import { providerPrompt, type ReplayTarget } from "./history.ts";
 import { optionsKey, partOptions, toolResultContent, type StoredContent } from "./prompt.ts";
@@ -1105,21 +1105,30 @@ const withDiagnostic = (error: AiError.AiError, diagnostic: string): AiError.AiE
       );
 
 /**
+ * The code a request's failure is worded with. The two of the network are the codes a subscription
+ * model's have, so the server also runs such a run again by itself (`cutFromOutside`).
+ */
+const requestFailureCode = CompatibleRunRequestFailedReason.match({
+  Cancelled: (): RunFailureCode | undefined => undefined,
+  KeychainUnavailable: () => undefined,
+  ContextLimitExceeded: () => contextLimitExceededCode,
+  ToolCallingDisabled: () => undefined,
+  Transport: () => "provider_unreachable",
+  Disconnected: () => "provider_interrupted",
+});
+
+/**
  * A compatible model's failure as the user sees it. A chat template's refusal keeps its text and
  * the request's role counts after it (decisions.md 2026-10-04); the rest of the provider's
- * description, with the URL in it, is left out. A request the guard refused for the context window
- * says so in its code, so the page and a subagent's report can tell it from other failures.
+ * description, with the URL in it, is left out. A request the guard refused for the context window,
+ * or the network cut off, says so in its code, so the page, the editor and a subagent's report can
+ * tell it from other failures.
  */
 export const shownCompatibleFailure = (error: AiError.AiError): ShownFailure =>
   Option.match(compatibleFailure(error), {
     onSome: (failure) => ({
       message: failure.message,
-      ...optionalProperty(
-        "code",
-        CompatibleRunRequestFailedReason.guards.ContextLimitExceeded(failure.reason)
-          ? contextLimitExceededCode
-          : undefined,
-      ),
+      ...optionalProperty("code", requestFailureCode(failure.reason)),
     }),
     onNone: () =>
       error.message.includes(templateError)
