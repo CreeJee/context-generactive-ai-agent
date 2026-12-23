@@ -17,10 +17,11 @@ export const retrievalLeadLimit = 5;
 /** Estimated-token ceiling for the variable retrieval appendix. */
 export const retrievalTokenLimit = 600;
 /**
- * The most a subagent's request holds in all, as the provider counts it, before its oldest
- * messages give way (docs/decisions.md, 2026-12-08).
+ * The most the first request of a run holds in all once the provider let the conversation's latest
+ * request go: it writes the whole request to its cache anew then, so a smaller one costs less.
+ * Claude Code and t3code compact an idle conversation from the same size.
  */
-export const subagentInputTokens = 120_000;
+export const idleInputTokens = 200_000;
 /**
  * An MCP result longer than this, in characters, is sent as its start, its end and an outline,
  * with where to read or search the rest (docs/decisions.md, 2026-12-08).

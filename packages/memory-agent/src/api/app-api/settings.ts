@@ -5,6 +5,7 @@ import {
   CrossProviderMediaConsentSettings,
   EmbeddingChoice,
   KanbanConcurrency,
+  ContextEngineId,
   SummaryStartPercent,
 } from "../../config/contracts.ts";
 import { ImportOverview } from "../../imports/contracts.ts";
@@ -21,9 +22,22 @@ import { JsonTaggedUnion } from "../../json-tagged-union.ts";
 
 const appRefusal = refusalWith(appRefusalFields);
 
-/** When long conversations start being summarized, as a percent of the context window. */
-export const ConversationSettings = Schema.Struct({ summaryStartPercent: SummaryStartPercent });
+/**
+ * How long conversations are made to fit: by which context engine, and from which percent of the
+ * size a request is compacted at the `summary` engine starts writing its summary.
+ */
+export const ConversationSettings = Schema.Struct({
+  contextEngine: ContextEngineId,
+  summaryStartPercent: SummaryStartPercent,
+});
 export type ConversationSettings = typeof ConversationSettings.Type;
+
+/** What to change of {@link ConversationSettings}; what is left out stays. */
+export const ConversationSettingsChange = Schema.Struct({
+  contextEngine: Schema.optionalKey(ContextEngineId),
+  summaryStartPercent: Schema.optionalKey(SummaryStartPercent),
+});
+export type ConversationSettingsChange = typeof ConversationSettingsChange.Type;
 
 /** Which memory a run may reach beyond its own project; both start off. */
 export const RecallSettings = Schema.Struct({
@@ -184,7 +198,7 @@ export class SettingsGroup extends HttpApiGroup.make("settings")
     }),
     /** The share of the context window, 0-50 percent; applies from the next run. */
     HttpApiEndpoint.post("setConversation", "/api/settings/conversation", {
-      payload: ConversationSettings,
+      payload: ConversationSettingsChange,
       success: ConversationSettings,
       error: SettingsFailed,
     }),

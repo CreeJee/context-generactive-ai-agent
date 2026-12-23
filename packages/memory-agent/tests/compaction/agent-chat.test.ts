@@ -3,6 +3,7 @@ import { expect } from "vite-plus/test";
 import { AgentChat } from "../../src/agent/chat.ts";
 import { budgetFor, messageText } from "../../src/agent/compaction.ts";
 import { SummaryEnd } from "../../src/chat-store/metadata.ts";
+import { GlobalConfig, type Settings } from "../../src/config/global-config.ts";
 import { TurnSummaries } from "../../src/agent/turn-summaries.ts";
 import { AgUiEvent } from "../../src/loop/chunks.ts";
 import { RunStore } from "../../src/loop/store.ts";
@@ -22,6 +23,21 @@ const freshSession = Effect.gen(function* () {
   yield* selectTestModel();
   const session = yield* (yield* Sessions).create(project.id);
   return { projectId: project.id, sessionId: session.id };
+});
+
+/** Changes the shared agent's settings until the test ends. */
+const settingsForTest = Effect.fnUntraced(function* (change: Partial<Settings>) {
+  const config = yield* GlobalConfig;
+  const before = yield* config.read;
+  yield* config.update(change);
+  yield* Effect.addFinalizer(() =>
+    Effect.orDie(
+      config.update({
+        contextEngine: before.contextEngine,
+        summaryStartPercent: before.summaryStartPercent,
+      }),
+    ),
+  );
 });
 
 /** Sends one user turn as the page does, returning its run's events. */
@@ -156,6 +172,28 @@ testAgent({ testProvider: {} })("compaction through AgentChat", (it) => {
       }),
   );
 
+  it.effect(
+    "the memory context engine writes no summary, and the summary one does once chosen",
+    () =>
+      Effect.gen(function* () {
+        const at = yield* freshSession;
+        yield* savedConversation(at, ["네", "네", "네", "네", "네"]);
+        const summary = (yield* RunStore).chatMetadata.summary(at.sessionId);
+        const agent = yield* AgentChat;
+        yield* settingsForTest({ contextEngine: "memory", summaryStartPercent: 0 });
+
+        expect(yield* agent.compact(at.sessionId)).toMatchObject({
+          summarizedTurns: 0,
+          summaryFailed: false,
+        });
+        expect(yield* summary).toEqual(Option.none());
+
+        yield* (yield* GlobalConfig).update({ contextEngine: "summary" });
+        expect(yield* agent.compact(at.sessionId)).toMatchObject({ summarizedTurns: 4 });
+        expect(Option.isSome(yield* summary)).toBe(true);
+      }),
+  );
+
   it.effect("automatic summaries wait until the conversation fills the configured share", () =>
     Effect.gen(function* () {
       const at = yield* freshSession;
@@ -168,8 +206,7 @@ testAgent({ testProvider: {} })("compaction through AgentChat", (it) => {
       expect(yield* summaries.catchUp(at.sessionId, false, selection)).toBe("done");
       expect(yield* summary).toEqual(Option.none());
 
-      yield* summaries.setStartPercent(0);
-      yield* Effect.addFinalizer(() => Effect.orDie(summaries.setStartPercent(25)));
+      yield* settingsForTest({ summaryStartPercent: 0 });
       expect(yield* summaries.catchUp(at.sessionId, false, selection)).toBe("done");
       expect(Option.isSome(yield* summary)).toBe(true);
     }),
@@ -182,8 +219,7 @@ testAgent({ testProvider: {} })("compaction through AgentChat", (it) => {
       const summaries = yield* TurnSummaries;
       const selection = yield* (yield* ActiveProvider).selected;
       const summary = (yield* RunStore).chatMetadata.summary(at.sessionId);
-      yield* summaries.setStartPercent(0);
-      yield* Effect.addFinalizer(() => Effect.orDie(summaries.setStartPercent(25)));
+      yield* settingsForTest({ summaryStartPercent: 0 });
 
       // The app has a model selected, but this call passes none: nothing is summarized.
       expect(yield* summaries.catchUp(at.sessionId, false, null)).toBe("unavailable");
@@ -205,8 +241,7 @@ testAgent({ testProvider: {} })("compaction through AgentChat", (it) => {
       );
       const summaries = yield* TurnSummaries;
       const selection = yield* (yield* ActiveProvider).selected;
-      yield* summaries.setStartPercent(0);
-      yield* Effect.addFinalizer(() => Effect.orDie(summaries.setStartPercent(25)));
+      yield* settingsForTest({ summaryStartPercent: 0 });
       const { chatMetadata, saveThread } = yield* RunStore;
 
       expect(yield* summaries.catchUp(at.sessionId, false, selection)).toBe("done");

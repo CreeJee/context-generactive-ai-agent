@@ -35,8 +35,7 @@ import { keyedSerialLimit } from "../concurrency/keyed-limit.ts";
 import { ApiUsage, apiUsageHook } from "../agent/api-usage.ts";
 import { Attachments } from "../attachments/attachments.ts";
 import { modelImagesHook } from "../attachments/model-images.ts";
-import { sessionSummarizer } from "../agent/session-summary.ts";
-import { compactionHook, subagentBudgetFor } from "../agent/compaction.ts";
+import { ContextEngines } from "../agent/context-engine.ts";
 import { CutCallChecks } from "../agent/cut-call-check.ts";
 import { cutCallsMessage } from "../agent/orchestrator-message.ts";
 import type { AgUiEvent } from "../loop/chunks.ts";
@@ -499,6 +498,7 @@ const make = Effect.gen(function* () {
   const attachments = yield* Attachments;
   const projectCommands = yield* ProjectCommands;
   const projectGlossary = yield* ProjectGlossary;
+  const contextEngines = yield* ContextEngines;
   const queue = yield* MessageQueue;
   const delivery = yield* QueueDelivery;
   /**
@@ -935,21 +935,20 @@ const make = Effect.gen(function* () {
             Effect.map(Ref.get(started), HashSet.has(call.id)),
           ).pipe(Effect.asVoid, Effect.mapError(asRunFailed)),
       };
-      // The conversation's compaction, on the same model's window, over the child's own session. A
-      // child has no model handoff of its own.
-      const compacting = yield* compactionHook({
+      // The conversation's context engine, on the same model's window, over the child's own session.
+      // A child has no model handoff of its own.
+      const runContext = yield* (yield* contextEngines.current).startRun({
+        threadId,
+        rootSessionId: binding.sessionId,
+        selection: binding.selection,
         sources: {
           toolResultIds: (toolCallIds) => nodes.toolResultIds(threadId, toolCallIds),
           nodeTexts: nodes.texts,
         },
-        budget: subagentBudgetFor(runtime.contextWindow(binding.selection.model)),
+        contextWindow: runtime.contextWindow(binding.selection.model),
         promptCacheFor: model.promptCacheFor,
+        promptCacheExpired: false,
         restore: () => Effect.succeed(null),
-        summarize: sessionSummarizer({
-          services: { active, usageLedger, crypto },
-          rootSessionId: binding.sessionId,
-          selection: binding.selection,
-        }),
       });
       // Its answers reply to the node its task came from; it has no user turn of its own.
       const replyTo = yield* Effect.cached(binding.origin ?? callOrigin(binding.sessionId, handle));
@@ -1007,7 +1006,7 @@ const make = Effect.gen(function* () {
         parentRefusalHook,
         relayedApprovalHook,
         traceHook,
-        compacting.hook,
+        runContext.hook,
         // After compaction: the memo is shown at the end of every request, never left out.
         memos.hookFor(threadId),
         // After compaction, as in the chat: the images tools returned go to the model inline.

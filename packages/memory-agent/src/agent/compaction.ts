@@ -41,10 +41,10 @@ import type { ModelHandoffFailed } from "./model-handoff.ts";
 import { isMcpToolName } from "../mcp/servers.ts";
 import { textPreview } from "./text-outline.ts";
 import {
+  idleInputTokens,
   mcpPreviewCharacters,
   recentRawSteps,
   recentRawUserTurns,
-  subagentInputTokens,
   summaryCharacters,
   summaryFailureLimit,
   summaryInputCharacters,
@@ -157,18 +157,11 @@ export const budgetFor = (contextWindow: number): Budget => {
   return { leaveOutAt: compactAt, inputCeiling: compactAt };
 };
 
-/**
- * A subagent's budget: its requests are held under {@link subagentInputTokens} in all. Its steps
- * follow each other within seconds and each sends the whole request again, so a smaller request
- * costs less than the more frequent cache rewrites.
- */
-export const subagentBudgetFor = (contextWindow: number): Budget => {
-  const { leaveOutAt, inputCeiling } = budgetFor(contextWindow);
-  return {
-    leaveOutAt: Math.min(leaveOutAt, subagentInputTokens),
-    inputCeiling: Math.min(inputCeiling, subagentInputTokens),
-  };
-};
+/** `budget` for the first request after the provider let the latest one go ({@link idleInputTokens}). */
+const idleBudget = (budget: Budget): Budget => ({
+  leaveOutAt: Math.min(budget.leaveOutAt, idleInputTokens),
+  inputCeiling: Math.min(budget.inputCeiling, idleInputTokens),
+});
 
 /**
  * `budget` once the provider counted `overhead` tokens beyond our estimate of the messages: the
@@ -2057,6 +2050,11 @@ export const compactionHook = Effect.fnUntraced(function* (options: {
   /** How long the provider likely caches a request after it was sent: the run model's. */
   readonly promptCacheFor: Duration.Duration;
   /**
+   * Whether the provider likely let the conversation's latest request go before this run. Its first
+   * request is then held under {@link idleInputTokens}.
+   */
+  readonly promptCacheExpired?: boolean;
+  /**
    * What the provider counted of the conversation's latest request before this run beyond our
    * estimate of its messages, if that was kept.
    */
@@ -2225,11 +2223,15 @@ export const compactionHook = Effect.fnUntraced(function* (options: {
             }),
           ),
         );
-        const budget = Option.match(yield* Ref.get(overhead), {
-          onNone: () => options.budget,
-          onSome: (tokens) => withOverhead(options.budget, tokens),
-        });
         const previous = yield* lastRequests.get(threadId);
+        const whole =
+          options.promptCacheExpired === true && Option.isNone(previous)
+            ? idleBudget(options.budget)
+            : options.budget;
+        const budget = Option.match(yield* Ref.get(overhead), {
+          onNone: () => whole,
+          onSome: (tokens) => withOverhead(whole, tokens),
+        });
         const sent = yield* nextRequestHistory({
           metadata: store.chatMetadata,
           threadId,

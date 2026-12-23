@@ -16,6 +16,7 @@ import {
   ProjectImprovement,
   ProjectScheduler,
   Projects,
+  ContextEngines,
   TurnSummaries,
 } from "memory-agent";
 import { AppApi } from "memory-agent/app-api";
@@ -41,6 +42,7 @@ export const SettingsApiHandlers = HttpApiBuilder.group(
   "settings",
   Effect.fn(function* (handlers) {
     const summaries = yield* TurnSummaries;
+    const contextEngines = yield* ContextEngines;
     const config = yield* GlobalConfig;
     const kanban = yield* KanbanSettings;
     const active = yield* ActiveProvider;
@@ -89,6 +91,11 @@ export const SettingsApiHandlers = HttpApiBuilder.group(
       };
     });
 
+    const conversationSettings = Effect.all(
+      { contextEngine: contextEngines.selected, summaryStartPercent: summaries.startPercent },
+      { concurrency: "unbounded" },
+    );
+
     return handlers.handleAll({
       version: () =>
         Config.String("CONTEXT_AGENT_RELEASE").pipe(
@@ -97,15 +104,14 @@ export const SettingsApiHandlers = HttpApiBuilder.group(
           Effect.map((release) => ({ release })),
         ),
       conversation: () =>
-        summaries.startPercent.pipe(
-          Effect.map((summaryStartPercent) => ({ summaryStartPercent })),
-          Effect.catchTag("GlobalConfigFailed", settingsFailed),
-        ),
+        conversationSettings.pipe(Effect.catchTag("GlobalConfigFailed", settingsFailed)),
       setConversation: ({ payload }) =>
-        summaries.setStartPercent(payload.summaryStartPercent).pipe(
-          Effect.map((summaryStartPercent) => ({ summaryStartPercent })),
-          Effect.catchTag("GlobalConfigFailed", settingsFailed),
-        ),
+        config
+          .update(payload)
+          .pipe(
+            Effect.andThen(conversationSettings),
+            Effect.catchTag("GlobalConfigFailed", settingsFailed),
+          ),
       recall: () =>
         config.read.pipe(
           Effect.map(recallView),

@@ -13,6 +13,14 @@ import { JsonTaggedUnion } from "../json-tagged-union.ts";
  */
 export const SummaryStartPercent = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 50 }));
 
+/**
+ * How a long conversation is made to fit its model (`agent/context-engine.ts`): `summary` keeps a
+ * running summary of what is left out, `memory` asks no model and leaves it to the memory search.
+ */
+export const ContextEngineId = Schema.Literals(["summary", "memory"]);
+export type ContextEngineId = typeof ContextEngineId.Type;
+export const defaultContextEngine: ContextEngineId = "summary";
+
 /** The most kanban cards the user may let run at once. */
 export const kanbanConcurrencyLimit = 32;
 

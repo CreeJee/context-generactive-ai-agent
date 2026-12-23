@@ -23,6 +23,7 @@ import {
   EmbeddingChoice,
   GpuCheck,
   KanbanConcurrency,
+  ContextEngineId,
   SummaryStartPercent,
 } from "./contracts.ts";
 import { StorageRoot } from "./storage-root.ts";
@@ -104,6 +105,8 @@ export const Settings = Schema.Struct({
   gpuCheck: Schema.optional(GpuCheck),
   /** `defaultSummaryStartPercent` when unset. */
   summaryStartPercent: Schema.optional(SummaryStartPercent),
+  /** `defaultContextEngine` when unset. Read via `ContextEngines`. */
+  contextEngine: Schema.optional(ContextEngineId),
   /** Half the CPU cores (1 to 4) when unset; read via `KanbanSettings`. */
   kanbanConcurrency: Schema.optional(KanbanConcurrency),
   /** The planner's model; the selected model when unset. Read via `ActiveProvider.selectedFor`. */

@@ -143,21 +143,14 @@ import {
   type QueueRequest,
 } from "../queue/queue-state.ts";
 import { modelHandoffHistoryEffect } from "./model-handoff.ts";
-import {
-  budgetFor,
-  compactByHand,
-  compactionHook,
-  estimateTokens,
-  LastRequests,
-  messageText,
-  type CompactionSources,
-} from "./compaction.ts";
+import { estimateTokens, LastRequests, messageText, type CompactionSources } from "./compaction.ts";
 import { retrievalLeadLimit, retrievalTokenLimit } from "./compaction-policy.ts";
 import { CutCallChecks } from "./cut-call-check.ts";
 import { leadSnippet, leadSource } from "./memory-leads.ts";
 import {
   contextUsageHook,
   contextView,
+  promptCacheExpired,
   lastContextUsageEffect,
   measuredOverhead,
 } from "./context-usage.ts";
@@ -177,8 +170,7 @@ import {
 import { taskNotifications } from "./task-notifications.ts";
 import { dispatchNotifications } from "./dispatch-notifications.ts";
 import { ApiUsage, apiUsageHook } from "./api-usage.ts";
-import { sessionSummarizer } from "./session-summary.ts";
-import { TurnSummaries } from "./turn-summaries.ts";
+import { ContextEngines } from "./context-engine.ts";
 import {
   failureAnnotations,
   failureTags,
@@ -641,7 +633,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
   const projectCommands = yield* ProjectCommands;
   const projectTerms = yield* ProjectTerms;
   const projectGlossary = yield* ProjectGlossary;
-  const summaries = yield* TurnSummaries;
+  const contextEngines = yield* ContextEngines;
   const workflows = yield* Workflows;
   const boards = yield* Boards;
   const execution = yield* WorkflowExecution;
@@ -2569,27 +2561,25 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           ),
         );
         // What a request leaves out is summarized into the session's summary before it is sent.
-        const compacting = yield* compactionHook({
-          sources: compactionSources(sessionId, reportSource !== null ? undefined : project, [
-            turn?.text ?? "",
-            workflow.goal?.statement ?? "",
-            workflow.plan?.summary ?? "",
-          ]),
-          budget: budgetFor(window()),
-          lastRequests,
-          promptCacheFor: runModel.promptCacheFor,
-          overhead: measuredOverhead(lastUsage),
-          restore,
-          prepareAt: Option.map(
-            yield* summaries.preparedPercent,
-            (percent) => (budgetFor(window()).leaveOutAt * percent) / 100,
-          ),
-          summarize: sessionSummarizer({
-            services: { active, usageLedger, crypto },
+        const contextEngine = yield* contextEngines.current;
+        const runContext = yield* contextEngine
+          .startRun({
+            threadId: sessionId,
             rootSessionId: sessionId,
             selection,
-          }),
-        }).pipe(Effect.provideService(Scope.Scope, modelScope));
+            contextWindow: window(),
+            sources: compactionSources(sessionId, reportSource !== null ? undefined : project, [
+              turn?.text ?? "",
+              workflow.goal?.statement ?? "",
+              workflow.plan?.summary ?? "",
+            ]),
+            lastRequests,
+            promptCacheFor: runModel.promptCacheFor,
+            promptCacheExpired: yield* promptCacheExpired(lastUsage, runModel.promptCacheFor),
+            overhead: measuredOverhead(lastUsage),
+            restore,
+          })
+          .pipe(Effect.provideService(Scope.Scope, modelScope));
         const hooks: ReadonlyArray<RunHook<RunStore | SecureRandom.SecureRandom>> = [
           delivery.hookFor({ projectId, sessionId, runId }),
           ...(reportSource !== null
@@ -2616,16 +2606,17 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           workflowLifecycle.hook,
           indexInBackground,
           skillReviews.hookFor(project, sessionId),
-          summaries.hookFor(sessionId, selection),
+          contextEngine.afterRun(sessionId, selection),
           // Last to choose the history sent to the model; only retained local images are inlined.
-          compacting.hook,
+          runContext.hook,
           // After compaction: the memo is shown at the end of every request, never left out.
           memos.hookFor(sessionId),
           yield* modelImagesHook(attachments),
           contextUsageHook({
             windowTokens: Effect.sync(window),
-            compactionStage: compacting.stage,
-            estimatedTokens: compacting.sentEstimate,
+            compactsAt: contextEngine.compactsAt,
+            compactionStage: runContext.stage,
+            estimatedTokens: runContext.sentEstimate,
             windowKnown: Effect.sync(() => runtime.contextWindowKnown?.(selection.model) ?? false),
             promptCacheFor: runModel.promptCacheFor,
           }),
@@ -2848,14 +2839,15 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         yield* sessions.get(sessionId);
         if (isTruthy(yield* liveRuns.get(sessionId))) return yield* runInProgress();
         const selected = yield* sessionModel(sessionId);
-        const budget = budgetFor((yield* windowFor(selected)).tokens);
-        const result: CompactResult = yield* compactByHand(
-          runStore.chatMetadata,
-          sessionId,
+        const contextEngine = yield* contextEngines.current;
+        const result: CompactResult = yield* contextEngine.compactNow(
+          {
+            threadId: sessionId,
+            selection: selected,
+            contextWindow: (yield* windowFor(selected)).tokens,
+            sources: compactionSources(sessionId),
+          },
           yield* runStore.thread(sessionId),
-          compactionSources(sessionId),
-          budget,
-          () => summaries.catchUp(sessionId, true, selected),
         );
         return result;
       }).pipe(
@@ -3076,6 +3068,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           context: contextView({
             usedTokens: usage?.inputTokens ?? null,
             windowTokens: window.tokens,
+            leaveOutAtTokens: (yield* contextEngines.current).compactsAt(window.tokens),
             cachedTokens: usage?.cachedTokens ?? null,
             compactionStage: usage?.compactionStage ?? null,
             windowKnown: window.known,

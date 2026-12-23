@@ -23,6 +23,7 @@ import { PreReleaseBriefingView } from "../questions/briefing.ts";
 import { QuestionAnswer } from "../questions/contracts.ts";
 import {
   ConversationSettings,
+  ConversationSettingsChange,
   EmbeddingCommand,
   ImageSettings,
   ImageSettingsCommand,
@@ -573,17 +574,12 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
     setKanbanSettings: (command: KanbanSettingsCommand) =>
       send(KanbanSettingsCommand, command, KanbanSettings, "/api/settings/kanban"),
 
-    /** When long conversations start being summarized, as a percent of the context window. */
+    /** How long conversations are made to fit the model. */
     conversationSettings: request(ConversationSettings, "/api/settings/conversation"),
 
-    /** Sets the context share (0-50%) where long conversations start being summarized. */
-    setConversationSettings: (summaryStartPercent: number) =>
-      send(
-        ConversationSettings,
-        { summaryStartPercent },
-        ConversationSettings,
-        "/api/settings/conversation",
-      ),
+    /** Sets the context engine, or the share (0-50%) where it starts summarizing. */
+    setConversationSettings: (change: ConversationSettingsChange) =>
+      send(ConversationSettingsChange, change, ConversationSettings, "/api/settings/conversation"),
 
     /** Which memory a run may reach beyond its own project. */
     recallSettings: request(RecallSettings, "/api/settings/recall"),

@@ -14,7 +14,8 @@
         "cachedTokens": 60,
         "compactionStage": "none",
         "estimatedTokens": 94,
-        "inputTokens": 140
+        "inputTokens": 140,
+        "respondedAt": "<time>"
       }
     },
     {

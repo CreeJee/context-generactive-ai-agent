@@ -36,6 +36,7 @@ import {
   CrossProviderMediaConsentMode,
   EmbeddingChoice,
   KanbanConcurrency,
+  ContextEngineId,
   SummaryStartPercent,
 } from "../config/contracts.ts";
 import { StorageRoot } from "../config/storage-root.ts";
@@ -351,6 +352,10 @@ const UpdateEngineSettingsChange = Schema.Union([
   Schema.Struct({
     setting: Schema.Literal("summary_start"),
     summaryStartPercent: SummaryStartPercent,
+  }),
+  Schema.Struct({
+    setting: Schema.Literal("context_engine"),
+    contextEngine: ContextEngineId,
   }),
   Schema.Struct({
     setting: Schema.Literal("recall"),
@@ -2002,7 +2007,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
           { concurrency: "unbounded" },
         );
       return {
-        summaryStartPercent: conversation.summaryStartPercent,
+        ...conversation,
         recall,
         embedding: yield* encodeEmbedding(embedding).pipe(Effect.orDie),
         modelDownloads: yield* encodeDownloads(downloads).pipe(Effect.orDie),
@@ -2087,8 +2092,13 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
         }),
       ),
       Match.when({ setting: "summary_start" }, ({ summaryStartPercent }) =>
-        Effect.flatMap(api.setConversationSettings(summaryStartPercent), (saved) =>
-          answered({ setting: "summary_start", ...saved }),
+        Effect.flatMap(api.setConversationSettings({ summaryStartPercent }), (saved) =>
+          answered({ setting: "summary_start", summaryStartPercent: saved.summaryStartPercent }),
+        ),
+      ),
+      Match.when({ setting: "context_engine" }, ({ contextEngine }) =>
+        Effect.flatMap(api.setConversationSettings({ contextEngine }), (saved) =>
+          answered({ setting: "context_engine", contextEngine: saved.contextEngine }),
         ),
       ),
       Match.when({ setting: "recall" }, ({ crossProjectRecall, externalAgentMemory }) =>
@@ -2838,7 +2848,7 @@ Answer only what the user decided. Answers the decision, the card before and aft
       "read_engine_settings",
       {
         description:
-          "Read the engine's global settings across `goals` (concurrency), `memory` (summaryStartPercent, recall, embedding, modelDownloads, interpretation, imports), `tools` (kagi status without key, image settings), and `improvements` (scan state, and the last scan's reports as repository, report `file` and item titles; read the file for a report's full text). Project order is in list_projects and role slots in list_provider_accounts. Pass `section` to read just one section. Read-only; never returns secrets.",
+          "Read the engine's global settings across `goals` (concurrency), `memory` (contextEngine, summaryStartPercent, recall, embedding, modelDownloads, interpretation, imports), `tools` (kagi status without key, image settings), and `improvements` (scan state, and the last scan's reports as repository, report `file` and item titles; read the file for a report's full text). Project order is in list_projects and role slots in list_provider_accounts. Pass `section` to read just one section. Read-only; never returns secrets.",
         inputSchema: readEngineSettingsSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
       },
@@ -2848,7 +2858,7 @@ Answer only what the user decided. Answers the decision, the card before and aft
       "update_engine_settings",
       {
         description:
-          "Update one global engine setting without editing SQLite or config files. `change.setting`: `concurrency` (`concurrency`: 1..32 or null), `project_order` (`project`, `before`: id/root/unique name or null), `summary_start` (`summaryStartPercent`: 0..50), `recall` (`crossProjectRecall?`, `externalAgentMemory?`), `embedding_mode` (`choice`: auto/cpu/gpu), `check_webgpu`, `retry_model_download` (`purpose`: embedding/rerank/gpu-check), `retry_interpretation`, `imports` (`action`: run/enable/disable/restart_watch/set_interpret, `interpret?`), `kagi` (`enabled`, never accepts a key), `image_generation` (`enabled`), `cross_provider_media` (`mode`: disabled/ask/always), or `improvement_scan` (`action`: start/stop).",
+          "Update one global engine setting without editing SQLite or config files. `change.setting`: `concurrency` (`concurrency`: 1..32 or null), `project_order` (`project`, `before`: id/root/unique name or null), `context_engine` (`contextEngine`: `summary` keeps a running summary of what long conversations leave out, `memory` asks no model and leaves it to the memory search), `summary_start` (`summaryStartPercent`: 0..50), `recall` (`crossProjectRecall?`, `externalAgentMemory?`), `embedding_mode` (`choice`: auto/cpu/gpu), `check_webgpu`, `retry_model_download` (`purpose`: embedding/rerank/gpu-check), `retry_interpretation`, `imports` (`action`: run/enable/disable/restart_watch/set_interpret, `interpret?`), `kagi` (`enabled`, never accepts a key), `image_generation` (`enabled`), `cross_provider_media` (`mode`: disabled/ask/always), or `improvement_scan` (`action`: start/stop).",
         inputSchema: updateEngineSettingsSchema,
         annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
       },
