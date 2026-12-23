@@ -3,6 +3,7 @@ import { SqlClient, SqlSchema } from "effect/sql";
 import { optionalProperty } from "../optional-property.ts";
 import { ToolFailed } from "../tools/failure.ts";
 import { runTool, type RunTool } from "../tools/run-tool.ts";
+import { oneLine } from "./one-line.ts";
 
 /**
  * What words mean in a project, kept as one list per project (docs/decisions.md "Goal은 맞춘 뒤에
@@ -14,10 +15,6 @@ import { runTool, type RunTool } from "../tools/run-tool.ts";
 
 /** How many terms one project keeps. Every run is sent them all. */
 export const maxProjectTerms = 80;
-
-/** One line of text of at most `characters`, starting with something written. */
-const oneLine = (characters: number) =>
-  Schema.String.check(Schema.isPattern(/^\S[^\n\r]*$/), Schema.isMaxLength(characters));
 
 /** Where a term's meaning was found. A guess is not a source: it is a question for the user. */
 export const TermSource = Schema.Literals(["user", "code", "document", "web"]);

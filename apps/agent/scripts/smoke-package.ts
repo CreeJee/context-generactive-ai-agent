@@ -134,7 +134,7 @@ const program = Effect.gen(function* () {
   const url = `http://127.0.0.1:${port}`;
   const post = (
     route: string,
-    body: Record<string, string>,
+    body: Readonly<Record<string, Schema.Json>>,
     headers: Record<string, string> = {},
   ) =>
     client.execute(
@@ -216,6 +216,10 @@ const program = Effect.gen(function* () {
     glossary.prompt.includes("save_project_terms"),
     `${glossary.prompt.length} characters`,
   );
+
+  const word = { term: "Card", codeTerm: null, meaning: "One step.", forbiddenSynonyms: [] };
+  const changed = yield* post(`/api/projects/${projectId}/glossary`, { type: "put", ...word });
+  yield* check("glossary word added by the user", changed.status === 200, String(changed.status));
 
   const initialize = yield* Schema.encodeEffect(
     Schema.fromJsonString(

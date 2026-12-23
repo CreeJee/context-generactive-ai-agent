@@ -1,6 +1,7 @@
 import { Effect, FileSystem } from "effect";
 import { expect } from "vite-plus/test";
 import type { RunScope } from "../src/loop/run.ts";
+import { ProjectGlossaryCommand } from "../src/projects/glossary-command.ts";
 import { ProjectGlossary, type GlossaryConversation } from "../src/projects/project-glossary.ts";
 import { Projects } from "../src/projects/projects.ts";
 import { ProjectTerms } from "../src/projects/terms.ts";
@@ -98,6 +99,54 @@ testAgent()("project glossary", (it) => {
       const other = yield* (yield* Sessions).create(conversation.projectId);
       const outside = yield* glossaryPromptFor({ ...conversation, sessionId: other.id }, false);
       expect(outside[0]).not.toContain("배송");
+    }),
+  );
+
+  it.effect("the user's change is one word in one store, and the wiki's history keeps it", () =>
+    Effect.gen(function* () {
+      const { projectId } = yield* newConversation;
+      const glossary = yield* ProjectGlossary;
+      const wiki = yield* Wiki;
+      const terms = yield* ProjectTerms;
+      const { put: Put, remove: Remove } = ProjectGlossaryCommand.cases;
+      const card = { term: "Card", meaning: "One step.", forbiddenSynonyms: ["ticket"] };
+
+      // A word without a name in code is a saved term; the wiki does not change.
+      expect(yield* glossary.edit(projectId, Put.make({ ...card, codeTerm: null }))).toEqual([
+        { ...card, codeTerm: null },
+      ]);
+      expect(yield* wiki.readBaseRevision(projectId)).toBe(0);
+
+      // Given one, it moves to the wiki under its new name.
+      const named = { ...card, term: "카드", codeTerm: "Card" };
+      expect(yield* glossary.edit(projectId, Put.make({ ...named, replaces: "Card" }))).toEqual([
+        named,
+      ]);
+      expect(yield* terms.list(projectId)).toEqual([]);
+      expect(yield* wiki.listOverlays(projectId)).toMatchObject([
+        { origin: "user_edit", status: "promoted", promotedRevision: 1, entryCount: 1 },
+      ]);
+
+      // A meaning a conversation saved for the same word goes with the change that replaces it.
+      yield* terms.change(projectId, { terms: [savedTerm("card", "A saved meaning.")] });
+      const corrected = { ...named, meaning: "The user's meaning." };
+      expect(yield* glossary.edit(projectId, Put.make({ ...corrected, replaces: "카드" }))).toEqual(
+        [corrected],
+      );
+      expect(yield* terms.list(projectId)).toEqual([]);
+
+      const taken = yield* Effect.flip(
+        glossary.edit(projectId, Put.make({ ...card, term: "CARD", codeTerm: null })),
+      );
+      expect(taken._tag).toBe("GlossaryWordTaken");
+      const gone = yield* Effect.flip(
+        glossary.edit(projectId, Put.make({ ...named, replaces: "Card" })),
+      );
+      expect(gone._tag).toBe("GlossaryWordNotFound");
+
+      yield* glossary.edit(projectId, Put.make({ ...card, codeTerm: null, replaces: "카드" }));
+      expect((yield* wiki.readBase(projectId)).glossaryTerms).toEqual([]);
+      expect(yield* glossary.edit(projectId, Remove.make({ term: "Card" }))).toEqual([]);
     }),
   );
 });
