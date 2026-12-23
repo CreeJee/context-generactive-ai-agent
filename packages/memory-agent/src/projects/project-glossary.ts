@@ -70,6 +70,15 @@ const make = Effect.gen(function* () {
 
   return {
     /**
+     * The glossary for an agent outside the engine, such as Claude Code or Codex, that has this
+     * engine's MCP tools: the project's own, since its conversation has no Goal here.
+     */
+    promptForExternalAgent: (projectId: string) =>
+      Effect.map(wiki.readProjectGlossary(projectId, Option.none()), (entries) =>
+        glossaryPrompt(entries, true).join("\n"),
+      ),
+
+    /**
      * The glossary, read once as the run starts and sent after the system prompts the hooks before
      * this one chose. A term the run itself saves shows in the next run, so the run's prompt stays
      * the same from its first request to its last. `canSaveTerms` is whether the run has

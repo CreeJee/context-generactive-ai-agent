@@ -32,12 +32,14 @@ import {
   NodeKind,
   Nodes,
   type Project,
+  ProjectGlossary,
   ProjectNotFound,
   ProjectKnowledgeJobs,
   Projects,
   ProjectScheduler,
   ProjectSkills,
   projectAtFolder,
+  projectOfFolder,
   questionBundles,
   readStructuredEvidence,
   renderWikiMarkdown,
@@ -168,6 +170,7 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
     const decisions = yield* HumanDecisions;
     const chat = yield* AgentChat;
     const wiki = yield* Wiki;
+    const glossary = yield* ProjectGlossary;
     const goalQuestions = yield* GoalQuestions;
     const memorySearch = yield* MemorySearch;
     const knowledgeJobs = yield* ProjectKnowledgeJobs;
@@ -396,6 +399,18 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
             onSome: (project) => skills.catalog({ ...project, root: real }),
             onNone: () => skills.folderCatalog(real),
           });
+        }).pipe(Effect.orDie),
+      glossary: ({ query: { folder } }) =>
+        Effect.gen(function* () {
+          const real = yield* fs.realPath(folder).pipe(Effect.orElseSucceed(() => folder));
+          const owner = yield* projectOfFolder(yield* projects.list, real).pipe(
+            Effect.provideService(FileSystem.FileSystem, fs),
+          );
+          const prompt = yield* Option.match(owner, {
+            onNone: () => Effect.succeed(""),
+            onSome: ({ id }) => glossary.promptForExternalAgent(id),
+          });
+          return { prompt };
         }).pipe(Effect.orDie),
       kanban: ({ params }) =>
         projects.get(params.project).pipe(

@@ -36,6 +36,7 @@ import { SubagentMessageSent } from "../../src/subagents/subagent-state.ts";
 import { card, goalInput } from "../../src/testing/kanban.ts";
 import { BoardAuthor } from "../../src/workflow/card.ts";
 import { AdrStatus } from "../../src/wiki/contracts.ts";
+import { ProjectGlossary } from "../../src/projects/project-glossary.ts";
 import { Wiki } from "../../src/wiki/wiki.ts";
 import { Workflows } from "../../src/workflow/workflow.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
@@ -270,6 +271,7 @@ testAgent()("engine MCP endpoint", (it) => {
         "list_wiki",
         "read_wiki_page",
         "read_glossary",
+        "save_project_terms",
         "read_question_bundle",
         "answer_stakeholder_question",
         "read_pre_release_briefing",
@@ -914,6 +916,29 @@ testAgent()("engine MCP endpoint", (it) => {
       const listed = yield* called(client, "list_wiki", { folder: project.root });
       expect(listed.value).toMatchObject({ adrs: [{ adrId: "adr-old", status: "superseded" }] });
       expect(yield* encodeJson(listed.value)).not.toContain('"_tag"');
+    }),
+  );
+  it.effect("a word saved from outside the engine is in the glossary an outside agent reads", () =>
+    Effect.gen(function* () {
+      const { project } = yield* freshProject();
+      const { handle, token } = yield* endpoint;
+      const client = yield* connected(handle, token);
+      const terms = [
+        {
+          term: "주문",
+          meaning: "What a customer asked for.",
+          source: "user",
+          reference: "said so",
+        },
+      ];
+      expect(
+        (yield* called(client, "save_project_terms", { folder: project.root, terms })).value,
+      ).toEqual({ savedTerms: ["주문"], totalTerms: 1 });
+      const prompt = yield* current(
+        Effect.flatMap(ProjectGlossary, (glossary) => glossary.promptForExternalAgent(project.id)),
+      );
+      expect(prompt).toContain("- 주문: What a customer asked for.");
+      expect(prompt).toContain("save_project_terms");
     }),
   );
   it.effect("list_wiki names the Goal Overlay's status and its conflicts under plain keys", () =>

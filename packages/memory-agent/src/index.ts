@@ -354,7 +354,8 @@ export {
 export { maxProjectCommands, ProjectCommand, ProjectCommands } from "./projects/commands.ts";
 export { maxProjectTerms, ProjectTerm, ProjectTerms, TermSource } from "./projects/terms.ts";
 export { FolderPick, ListedProject } from "./projects/contracts.ts";
-export { projectAtFolder } from "./projects/folder-project.ts";
+export { ProjectGlossary } from "./projects/project-glossary.ts";
+export { projectAtFolder, projectOfFolder } from "./projects/folder-project.ts";
 export { Session, SessionFolderRejected, SessionNotFound, Sessions } from "./sessions/sessions.ts";
 export {
   ExternalAgentFork,

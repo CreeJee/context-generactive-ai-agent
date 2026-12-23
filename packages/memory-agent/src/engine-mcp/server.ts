@@ -85,6 +85,7 @@ import {
   ProjectPermissionMode,
 } from "../projects/contracts.ts";
 import { projectOfFolder } from "../projects/folder-project.ts";
+import { ProjectTerms, SaveProjectTermsInput, saveProjectTermsSpec } from "../projects/terms.ts";
 import { preReleaseBriefing } from "../questions/briefing.ts";
 import type { StakeholderQuestion } from "../questions/contracts.ts";
 import { allCopyText, questionBundles } from "../questions/markdown.ts";
@@ -101,7 +102,7 @@ import { waitForBoard } from "./wait-board.ts";
 type MemoryReads = MemorySearch | Nodes | Graph | Interpretations;
 
 /** What the wiki tools read with: the wiki, and the store that names a conversation's Goal. */
-type WikiReads = Wiki | SqlClient.SqlClient;
+type WikiReads = Wiki | ProjectTerms | SqlClient.SqlClient;
 
 /** What the question, briefing and Overlay tools use besides the wiki's. */
 type FactoryUses = GoalQuestions | KanbanBoardActions | KanbanOrchestrator | AppEvents;
@@ -269,6 +270,10 @@ const ReadGlossaryInput = Schema.Struct({
     }),
   ),
   conversation: WikiConversation,
+});
+const SaveProjectTermsToolInput = Schema.Struct({
+  folder: Folder,
+  ...SaveProjectTermsInput.fields,
 });
 const ConversationOnlyInput = Schema.Struct({ conversation: Conversation });
 const QuestionsInput = Schema.Struct({
@@ -567,6 +572,9 @@ const readWikiPageSchema = Schema.toStandardJSONSchemaV1(
 const readGlossarySchema = Schema.toStandardJSONSchemaV1(
   Schema.toStandardSchemaV1(ReadGlossaryInput),
 );
+const saveProjectTermsSchema = Schema.toStandardJSONSchemaV1(
+  Schema.toStandardSchemaV1(SaveProjectTermsToolInput),
+);
 const conversationOnlySchema = Schema.toStandardJSONSchemaV1(
   Schema.toStandardSchemaV1(ConversationOnlyInput),
 );
@@ -626,7 +634,7 @@ A Goal belongs to one engine conversation. Its Plan is a board of cards; when th
 Start with list_goals (pass your working folder); start_goal turns a conversation (or a new one in your folder) into a Goal, with stageOnly to stop at a ready Plan for review. Read one board with read_goal_board, make one change at a time with change_goal_board (a card, the Plan, or the board as a whole), wait on a board without polling with wait_goal_board (it returns when the board needs you or changes), and answer a decision the board waits for with answer_goal_decision. A change acts at once, as a person's change on the board does; the engine refuses what a card's state does not allow and answers with a reason code.
 Inspect a Goal's subagents, card worktree folder and transcript with read_goal_agents; answer tool approvals, message subagents, manage the message queue, permission mode, disabled skills, title, cancel or compact with control_goal_session.
 Look up what the engine remembers of the project with find_memory, read a match's whole original with read_evidence (a long one in pages; matchedSpan.start is the offset of the matching part), and follow it back to the user turn it answered, with the corrections made since, with trace_evidence.
-Read the project's wiki (domain pages and rules, ADRs, glossary) with list_wiki, read_wiki_page and read_glossary; pass a conversation to see its Goal's Overlay on top of Base.
+Read the project's wiki (domain pages and rules, ADRs, glossary) with list_wiki, read_wiki_page and read_glossary; pass a conversation to see its Goal's Overlay on top of Base. Save a word the user confirmed with save_project_terms.
 A Goal's stakeholder questions read with read_question_bundle (copy-paste text per role) and take an answer with answer_stakeholder_question; read_pre_release_briefing shows what the Goal changes before it merges, and approve_wiki_overlay locks or unlocks its spec.
 Read and update global engine settings with read_engine_settings and update_engine_settings, and manage registered projects and protected branches with list_projects, read_project and configure_project.
 list_provider_accounts shows each provider's subscription accounts, compatible endpoints (with URL, key presence and registered models), quota, optional model catalogs and role slots (never a credential); select_provider_account switches a provider's active account or endpoint cleanly without altering role slots; set_model_selection sets or clears the default model, a conversation's model, or an individual role slot (planner, executor, verifier, skillRouter, improvement); configure_compatible_endpoint manages compatible endpoints, renames accounts/endpoints, discovers models, registers/removes models and tests models without ever taking or returning credentials.`;
@@ -1374,6 +1382,18 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
         goalInstanceId: Option.getOrNull(Option.map(overlay, (active) => active.goalInstanceId)),
         entries: terms.map(({ value, fromOverlay }) => ({ ...value, fromOverlay })),
       })).pipe(Effect.flatMap(answered)),
+    );
+  });
+
+  const saveProjectTerms = Effect.fn("EngineMcp.saveProjectTerms")(function* ({
+    folder,
+    ...terms
+  }: typeof SaveProjectTermsToolInput.Type) {
+    const project = yield* projectAt(yield* api.projects, folder);
+    if (Option.isNone(project)) return yield* refused({ error: "project_not_found", folder });
+    return yield* (yield* ProjectTerms).save(project.value.id, terms).pipe(
+      Effect.flatMap(answered),
+      Effect.catchTag("ToolFailed", ({ code, detail }) => refused({ error: code, detail })),
     );
   });
 
@@ -2773,6 +2793,15 @@ Answer only what the user decided. Answers the decision, the card before and aft
         annotations: { readOnlyHint: true, openWorldHint: false },
       },
       (input) => run(readGlossary(input)),
+    );
+    server.registerTool(
+      saveProjectTermsSpec.name,
+      {
+        description: saveProjectTermsSpec.description,
+        inputSchema: saveProjectTermsSchema,
+        annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+      },
+      (input) => run(saveProjectTerms(input)),
     );
     server.registerTool(
       "read_question_bundle",
