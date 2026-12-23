@@ -1655,6 +1655,26 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
     }),
   );
 
+  it.effect(
+    "a refused /compact fails its prompt, so the editor does not read it as compacted",
+    () =>
+      Effect.gen(function* () {
+        const refusing =
+          (fetcher: typeof fetch): typeof fetch =>
+          (input, init) =>
+            new Request(input, init).url.endsWith("/compact")
+              ? Promise.resolve(Response.json({ error: "run_in_progress" }, { status: 409 }))
+              : fetcher(input, init);
+        const { agent, newSession } = yield* editor("allow", false, refusing);
+        const sessionId = yield* newSession;
+        const refused = agent.request(acp.methods.agent.session.prompt, {
+          sessionId,
+          prompt: [{ type: "text", text: "/compact" }],
+        });
+        yield* sdk(() => expect(refused).rejects.toThrow("run_in_progress"));
+      }),
+  );
+
   it.effect("/image asks the editor before the paid run and replies with the stored image", () =>
     Effect.gen(function* () {
       const posted: string[] = [];
