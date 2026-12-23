@@ -557,6 +557,7 @@ describe("compatible language model", () => {
       );
       expect(shownCompatibleFailure(error)).toEqual({
         message: "The provider rejected the request. (HTTP 400, exceed_context_size_error)",
+        code: "context_limit_exceeded",
       });
     }),
   );

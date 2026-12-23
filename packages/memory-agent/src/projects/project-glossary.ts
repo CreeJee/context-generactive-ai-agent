@@ -2,7 +2,7 @@ import { Array as Arr, Context, Effect, Layer, Option, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { SqlClient } from "effect/sql";
 import { asRunFailed, type RunHook } from "../loop/run.ts";
-import type { GlossaryTerm, ProjectGlossaryEntry } from "../wiki/contracts.ts";
+import { type GlossaryTerm, ProjectGlossaryEntry } from "../wiki/contracts.ts";
 import { Wiki } from "../wiki/wiki.ts";
 import { Workflows } from "../workflow/workflow.ts";
 import { ProjectGlossaryCommand } from "./glossary-command.ts";
@@ -53,6 +53,14 @@ export class GlossaryWordNotFound extends Schema.TaggedError<
   GlossaryWordNotFound,
   { readonly brand: unique symbol }
 >()("GlossaryWordNotFound", { term: Schema.String }) {}
+
+/** The word was changed since the user read it, by a conversation, a Goal or another window. */
+export class GlossaryWordChanged extends Schema.TaggedError<
+  GlossaryWordChanged,
+  { readonly brand: unique symbol }
+>()("GlossaryWordChanged", { term: Schema.String }) {}
+
+const sameEntry = Schema.toEquivalence(ProjectGlossaryEntry);
 
 /** Another word of the glossary already has this term or this name in code, case aside. */
 export class GlossaryWordTaken extends Schema.TaggedError<
@@ -126,9 +134,15 @@ const make = Effect.gen(function* () {
     command: ProjectGlossaryCommand,
   ) {
     const entries = yield* read(projectId);
+    const { asRead } = command;
+    /** The word the change is to, if it is still as the user read it. */
     const entryNamed = (term: string) =>
       Effect.fromOption(Arr.findFirst(entries, (entry) => entry.term === term)).pipe(
         Effect.mapError(() => GlossaryWordNotFound.make({ term })),
+        Effect.filterOrFail(
+          (entry) => asRead === undefined || sameEntry(entry, asRead),
+          () => GlossaryWordChanged.make({ term }),
+        ),
       );
     const inWiki = (entry: ProjectGlossaryEntry) =>
       entry.codeTerm === null ? Option.none() : Option.some(entry.term);
@@ -142,7 +156,7 @@ const make = Effect.gen(function* () {
             yield* changeWikiGlossary(projectId, inWiki(entry), Option.none());
           }
         }),
-      put: ({ replaces, ...written }) =>
+      put: ({ replaces, asRead: _read, ...written }) =>
         Effect.gen(function* () {
           const replaced = yield* Effect.transposeOption(
             Option.map(Option.fromUndefinedOr(replaces), entryNamed),

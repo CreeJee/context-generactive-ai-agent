@@ -28,7 +28,7 @@ const killGraceMs = 3_000;
 const closeGraceMs = 100;
 /**
  * When a running command's output is told, if there is more of it: four times a second for the first
- * minute, as t3code shows it live, then once a second, since each telling is kept with the run.
+ * minute, as t3code shows it live, then once a second, since each telling is written to the run's log.
  */
 const outputTimes = Schedule.spaced(Duration.millis(250)).pipe(
   Schedule.upTo({ times: 240 }),

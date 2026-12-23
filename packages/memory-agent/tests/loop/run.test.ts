@@ -17,6 +17,7 @@ import {
   Stream,
 } from "effect";
 import type { SecureRandom } from "effect/crypto";
+import { AiError } from "effect/ai";
 import { SqlClient } from "effect/sql";
 import { describe, expect } from "vite-plus/test";
 import { uncheckedCutCall } from "../../src/agent/cut-call-check.ts";
@@ -26,11 +27,19 @@ import { connectionContext } from "../../src/db/database.ts";
 import { migrations } from "../../src/db/migrations.ts";
 import type { AgUiEvent } from "../../src/loop/chunks.ts";
 import type { ResumeEntry } from "../../src/loop/resume.ts";
-import { RunFailed, runChat, type RunHook, type RunSpec } from "../../src/loop/run.ts";
+import {
+  modelFailureOf,
+  RunFailed,
+  runChat,
+  type RunHook,
+  type RunSpec,
+} from "../../src/loop/run.ts";
 import { type CutCall, CutCallCheck, RunStore } from "../../src/loop/store.ts";
+import { shownReason } from "../../src/model/shown-failure.ts";
 import { optionalProperty } from "../../src/optional-property.ts";
 import { providerTools } from "../../src/providers/provider-tools.ts";
 import { serviceShutdown } from "../../src/runtime/run-cancellation.ts";
+import { contextLimitExceededCode } from "../../src/runtime/shown-failure.ts";
 import { scriptedModel, type ScriptedTurn } from "../../src/testing/scripted-model.ts";
 import { ToolFailed } from "../../src/tools/failure.ts";
 import { CallPlan, runTool } from "../../src/tools/run-tool.ts";
@@ -138,6 +147,7 @@ const harness = Effect.fnUntraced(function* (
       readonly signal?: AbortSignal;
       readonly hooks?: ReadonlyArray<RunHook>;
       readonly checkCutCall?: RunSpec<never>["checkCutCall"];
+      readonly modelFailure?: RunSpec<never>["modelFailure"];
     } = {},
   ): Effect.Effect<ReadonlyArray<AgUiEvent>, never, RunStore | SecureRandom.SecureRandom> =>
     Stream.runCollect(
@@ -146,6 +156,7 @@ const harness = Effect.fnUntraced(function* (
           ...spec,
           hooks: options.hooks ?? [],
           checkCutCall: options.checkCutCall ?? spec.checkCutCall,
+          modelFailure: options.modelFailure ?? spec.modelFailure,
         },
         {
           threadId: "thread",
@@ -676,6 +687,36 @@ describe("run loop", () => {
         expect(yield* runs).toEqual([
           { run_id: "run-1", status: "failed", error: "The model failed." },
         ]);
+      }),
+    ),
+  );
+
+  it.effect("asks once more for a request the model finds too long, never after it answered", () =>
+    withRows(
+      Effect.gen(function* () {
+        const refused = {
+          failWith: AiError.InvalidRequestError.make({
+            description: "prompt is too long: 205000 tokens > 200000 maximum",
+          }),
+        };
+        const { run, invocations } = yield* harness(refused, { text: "fits" }, refused, refused, {
+          text: "half",
+          ...refused,
+        });
+        const shortened = yield* Ref.make(0);
+        const options = {
+          modelFailure: modelFailureOf(shownReason),
+          hooks: [{ tooLong: () => Ref.update(shortened, Num.increment) }],
+        };
+        expect((yield* run("run-1", [user], options)).at(-1)?.type).toBe("RUN_FINISHED");
+        expect(yield* Ref.get(shortened)).toBe(1);
+        // Refused again, the run ends with the provider's refusal.
+        const tooLong = { type: "RUN_ERROR", code: contextLimitExceededCode };
+        expect((yield* run("run-2", [user], options)).at(-1)).toMatchObject(tooLong);
+        expect(yield* Ref.get(shortened)).toBe(2);
+        expect((yield* run("run-3", [user], options)).at(-1)).toMatchObject(tooLong);
+        expect(yield* Ref.get(shortened)).toBe(2);
+        expect(yield* invocations).toHaveLength(5);
       }),
     ),
   );

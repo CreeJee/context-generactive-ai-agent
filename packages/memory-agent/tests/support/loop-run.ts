@@ -2,7 +2,7 @@ import { Effect, Stream } from "effect";
 import { uncheckedCutCall } from "../../src/agent/cut-call-check.ts";
 import { cutCallsMessage } from "../../src/agent/orchestrator-message.ts";
 import type { StoredMessage } from "../../src/chat-store/schema.ts";
-import { RunFailed, runChat, type RunHook } from "../../src/loop/run.ts";
+import { RunFailed, runChat, type RunHook, type RunSpec } from "../../src/loop/run.ts";
 import {
   scriptedModel,
   scriptedSource,
@@ -25,6 +25,7 @@ export const scriptedRun = Effect.fnUntraced(function* <R = never>(options: {
   readonly conversation: ReadonlyArray<StoredMessage>;
   readonly tools?: ReadonlyArray<RunTool>;
   readonly hooks?: ReadonlyArray<RunHook<R>>;
+  readonly modelFailure?: RunSpec<R>["modelFailure"];
 }) {
   const { model, invocations } = yield* scriptedModel(options.turns);
   const events = yield* Stream.runCollect(
@@ -35,7 +36,7 @@ export const scriptedRun = Effect.fnUntraced(function* <R = never>(options: {
         system: [],
         tools: options.tools ?? [],
         hooks: options.hooks ?? [],
-        modelFailure: () => RunFailed.make({ message: modelFailed }),
+        modelFailure: options.modelFailure ?? (() => RunFailed.make({ message: modelFailed })),
         cutCallsMessage,
         checkCutCall: uncheckedCutCall,
       },

@@ -13,7 +13,7 @@ import {
 } from "effect";
 import { AiError, LanguageModel, type Prompt, type Response, Tool } from "effect/ai";
 import { failureNameOf } from "../runtime/failure-tag.ts";
-import type { RunFailureCode } from "../runtime/shown-failure.ts";
+import { contextLimitExceededCode, type RunFailureCode } from "../runtime/shown-failure.ts";
 import { sha256 } from "../runtime/synchronous-crypto.ts";
 import {
   boundedErrorDetail,
@@ -48,7 +48,7 @@ import {
   type StoredContent,
 } from "./prompt.ts";
 import { collectResponse } from "./response.ts";
-import { shownReason } from "./shown-failure.ts";
+import { saysContextLimit, shownReason } from "./shown-failure.ts";
 import { toolParameters } from "./tool-schema.ts";
 
 /**
@@ -1316,6 +1316,10 @@ export const subscriptionFailure = (error: AiError.AiError): Option.Option<Subsc
     ? decodeFailure(error.reason.metadata[optionsKey])
     : Option.none();
 
+/** Whether the provider's own words refuse a request for the model's context window. */
+const refusedForContext = (error: ProviderErrorDetail | null) =>
+  error !== null && saysContextLimit(`${error.type}: ${error.message}`);
+
 /**
  * The code the page words a subscription failure with, for the kinds the user can act on: the
  * provider not reached, the connection lost on the way, a login it could not use, or the status
@@ -1331,14 +1335,19 @@ const subscriptionFailureCode = (failure: SubscriptionFailure): RunFailureCode |
           "RequestOutcomeUnknown",
           () => "provider_interrupted" as const,
         ),
-        Match.tag("ProviderStatusRejected", ({ status }) =>
+        Match.tag("ProviderRejected", ({ error }) =>
+          refusedForContext(error) ? contextLimitExceededCode : undefined,
+        ),
+        Match.tag("ProviderStatusRejected", ({ status, error }) =>
           status === 401 || status === 403
             ? ("provider_auth_failed" as const)
             : status === 429
               ? ("provider_rate_limited" as const)
               : status >= 500
                 ? ("provider_failed" as const)
-                : undefined,
+                : refusedForContext(error)
+                  ? contextLimitExceededCode
+                  : undefined,
         ),
         Match.orElse(() => undefined),
       )

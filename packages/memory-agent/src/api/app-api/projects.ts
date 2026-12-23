@@ -393,6 +393,7 @@ const WikiProposalNotPending = appRefusal(409, ["wiki_proposal_not_pending"]);
 const GlossaryChangeRefused = appRefusal(409, [
   "glossary_word_not_found",
   "glossary_word_taken",
+  "glossary_word_changed",
   "glossary_full",
 ]);
 

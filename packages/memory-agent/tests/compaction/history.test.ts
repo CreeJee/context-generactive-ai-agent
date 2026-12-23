@@ -1,4 +1,5 @@
 import { DateTime, Duration, Effect, HashMap, Option, Schema } from "effect";
+import { AiError } from "effect/ai";
 import { expect } from "vite-plus/test";
 import {
   budgetFor,
@@ -11,11 +12,13 @@ import {
 import { type SessionSummary, SummaryEnd } from "../../src/chat-store/metadata.ts";
 import type { StoredMessage } from "../../src/chat-store/schema.ts";
 import type { JsonValue } from "../../src/json.ts";
+import { modelFailureOf } from "../../src/loop/run.ts";
 import { RunStore } from "../../src/loop/store.ts";
 import { Nodes } from "../../src/memory/nodes.ts";
+import { shownReason } from "../../src/model/shown-failure.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import { MemoryTools, MemoryToolScope } from "../../src/tools/memory.ts";
-import { runTool } from "../../src/tools/run-tool.ts";
+import { runTool, type RunTool } from "../../src/tools/run-tool.ts";
 import type { ScriptedTurn } from "../../src/testing/scripted-model.ts";
 import { scriptedRun } from "../support/loop-run.ts";
 import { callTool } from "../support/run-tools.ts";
@@ -365,6 +368,7 @@ testAgent()("compaction over recorded history", (it) => {
       const firstRequest = Effect.fnUntraced(function* (
         name: string,
         overhead: Option.Option<number>,
+        tools: ReadonlyArray<RunTool> = [],
       ) {
         const compacting = yield* compactionHook({
           sources: sourcesOf(yield* Nodes, at.sessionId),
@@ -378,7 +382,7 @@ testAgent()("compaction over recorded history", (it) => {
           runId: `${at.sessionId}:${name}`,
           threadId: at.sessionId,
           conversation,
-          tools: [],
+          tools,
           hooks: [compacting.hook],
         });
         return (yield* invocations)[0]?.history ?? [];
@@ -390,6 +394,48 @@ testAgent()("compaction over recorded history", (it) => {
       expect(counted.at(-1)?.content).toBe("요약해 줘");
       const unknown = yield* firstRequest("unknown", Option.none());
       expect(unknown.some((message) => message.content === earlier)).toBe(true);
+      // Nothing counted yet, the tool definitions are estimated: these leave no room for it.
+      const estimated = yield* firstRequest("estimated", Option.none(), [
+        runTool({
+          name: "long_tool",
+          description: "z".repeat(48_000),
+          parameters: Schema.Struct({}),
+          handler: () => Effect.succeed({}),
+        }),
+      ]);
+      expect(estimated.some((message) => message.content === earlier)).toBe(false);
+    }),
+  );
+
+  it.effect("makes a request the provider refused as too long again without earlier messages", () =>
+    Effect.gen(function* () {
+      const at = yield* freshSession;
+      const earlier = "x".repeat(16_000);
+      const compacting = yield* compactionHook({
+        sources: sourcesOf(yield* Nodes, at.sessionId),
+        budget: { leaveOutAt: noLimit, inputCeiling: 100_000 },
+        restore: () => Effect.succeed(null),
+        promptCacheFor: Duration.hours(1),
+      });
+      const { invocations } = yield* scriptedRun({
+        turns: [
+          { failWith: AiError.InvalidRequestError.make({ description: "prompt is too long" }) },
+          { text: "요약했어요." },
+        ],
+        runId: `${at.sessionId}:refused`,
+        threadId: at.sessionId,
+        conversation: [
+          { role: "user", content: "설계를 설명해 줘" },
+          { role: "assistant", content: earlier },
+          { role: "user", content: "요약해 줘" },
+        ],
+        hooks: [compacting.hook],
+        modelFailure: modelFailureOf(shownReason),
+      });
+      const sent = (yield* invocations).map(({ history }) =>
+        history.some((message) => message.content === earlier),
+      );
+      expect(sent).toEqual([true, false]);
     }),
   );
 
