@@ -467,7 +467,7 @@ const plannerPlanningWork =
  * 맡긴다").
  */
 const goalAlignment = `Before the Goal is saved, make sure you and the user mean the same thing:
-- Read first, then ask. Look in the project's files, its term list ([Project terms]) and memory for what the request refers to, and look up what you do not know.
+- Read first, then ask. Look in the project's files, its glossary ([Project glossary]) and memory for what the request refers to, and look up what you do not know.
 - One word, one meaning. For each word of the request that could be read two ways, that this project uses in its own sense, or that you did not know, find what it means and save it with save_project_terms, with where you found it. Use the listed terms in the Goal and in every card. A meaning you could not find is a blocking question, never a guess.
 - One Goal, one result. A Goal is a result that can be finished and checked on its own. When the request holds several such results, tell the user, shape only the first as this Goal, and name the others as non-goals that later Goals take up. Many outcomes that do not depend on each other are a sign of several Goals.
 - Word each outcome as something a verifier can check by reading files or running a check, not as an intention ("works well", "is improved").

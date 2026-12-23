@@ -1,6 +1,5 @@
 import { Array as Arr, Clock, Context, DateTime, Effect, Layer, Schema } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
-import { asRunFailed, type RunHook } from "../loop/run.ts";
 import { ToolFailed } from "../tools/failure.ts";
 import { runTool, type RunTool } from "../tools/run-tool.ts";
 
@@ -8,11 +7,11 @@ import { runTool, type RunTool } from "../tools/run-tool.ts";
  * What words mean in a project, kept as one list per project (docs/decisions.md "Goal은 맞춘 뒤에
  * 맡긴다"). The conversation that shapes a Goal finds what each word of the request means, from the
  * user, the code, a document or the web, and saves it here. Every later run of the project, its
- * card agents and verifiers included, starts with the list, so one word keeps one meaning across
- * cards and across Goals.
+ * card agents and verifiers included, starts with the list as part of the project glossary
+ * (`project-glossary.ts`), so one word keeps one meaning across cards and across Goals.
  */
 
-/** How many terms one project keeps. The whole list is sent with every run. */
+/** How many terms one project keeps. Every run is sent them all. */
 export const maxProjectTerms = 80;
 
 /** One line of text of at most `characters`, starting with something written. */
@@ -32,6 +31,11 @@ export const ProjectTerm = Schema.Struct({
     description:
       "What it means in this project, in one or two plain sentences, and what it is not when another meaning is likely.",
   }),
+  forbiddenSynonyms: Schema.optionalKey(
+    Schema.Array(oneLine(80)).check(Schema.isMaxLength(10)).annotate({
+      description: "Other words for the same thing that this term replaces and nobody should use.",
+    }),
+  ),
   source: TermSource.annotate({
     description:
       "Where the meaning was found: user (the user said it), code (the project's code names or does it), document (a file of the project or one the user gave), web (an outside page).",
@@ -47,7 +51,7 @@ export const SaveProjectTermsInput = Schema.Struct({
   terms: Schema.optionalKey(
     Schema.Array(ProjectTerm).check(Schema.isMaxLength(maxProjectTerms)).annotate({
       description:
-        "Terms to put on the list. One that is already listed gets the meaning, source and reference given here.",
+        "Terms to put on the list. One that is already listed gets the meaning, source and reference given here, and keeps its forbidden synonyms when none are given.",
     }),
   ),
   remove: Schema.optionalKey(
@@ -59,27 +63,21 @@ export const SaveProjectTermsInput = Schema.Struct({
 
 export const saveProjectTermsSpec = {
   name: "save_project_terms",
-  description: `Keep what words mean in this project on the project's term list, which every later conversation, card agent and verifier of the project starts with. Save a term once you found what it means: the user said it, the project's code or a document shows it, or an outside page defines it. Never save a guess: when you could not find what a word of the request means, ask the user. Save a term when the request uses a word that could be read two ways, a word the project uses in its own sense, or two words for one thing (keep one and say in its meaning which word it replaces). When the user corrects a meaning, save the term again with the corrected one. The list holds at most ${maxProjectTerms} terms. Returns the list as it is now.`,
+  description: `Keep what words mean in this project on the project's term list, which every later conversation, card agent and verifier of the project starts with. Save a term once you found what it means: the user said it, the project's code or a document shows it, or an outside page defines it. Never save a guess: when you could not find what a word of the request means, ask the user. Save a term when the request uses a word that could be read two ways, a word the project uses in its own sense, or two words for one thing (keep one and give the other as a forbidden synonym). When the user corrects a meaning, save the term again with the corrected one. The list holds at most ${maxProjectTerms} terms. Returns the list as it is now.`,
   parameters: SaveProjectTermsInput,
 } as const;
-
-/** The list as every run of the project reads it, after the system prompts before it. */
-const termsPrompt = (terms: ReadonlyArray<ProjectTerm>) =>
-  [
-    "[Project terms]",
-    "What words mean in this project, kept from earlier conversations. Use each term with the meaning given here, in what you write and in the names you choose: no other word for the same thing, and not the same word for another thing. When the user, the code or your task uses one of them with another meaning, say so instead of picking one silently.",
-    ...terms.map(
-      ({ term, meaning, source, reference }) => `- ${term}: ${meaning} (${source}: ${reference})`,
-    ),
-  ].join("\n");
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const listed = SqlSchema.findAll({
     Request: Schema.String,
-    Result: ProjectTerm,
+    Result: Schema.Struct({
+      ...ProjectTerm.fields,
+      forbiddenSynonyms: Schema.fromJsonString(Schema.Array(Schema.String)),
+    }),
     execute: (projectId) => sql`
-      SELECT term, meaning, source, reference FROM project_terms
+      SELECT term, meaning, forbidden_synonyms AS "forbiddenSynonyms", source, reference
+      FROM project_terms
       WHERE project_id = ${projectId} ORDER BY rowid`,
   });
   const RemovedTerms = Schema.Struct({
@@ -108,7 +106,14 @@ const make = Effect.gen(function* () {
   );
 
   /** The project's terms, in the order they were first saved. */
-  const list = (projectId: string) => listed(projectId);
+  const list = (projectId: string) =>
+    listed(projectId).pipe(
+      Effect.map((terms) =>
+        terms.map(({ forbiddenSynonyms, ...term }): ProjectTerm =>
+          forbiddenSynonyms.length === 0 ? term : { ...term, forbiddenSynonyms },
+        ),
+      ),
+    );
 
   /**
    * Takes `remove` off the list and puts `terms` on it, as one change: a list that would hold more
@@ -125,11 +130,15 @@ const make = Effect.gen(function* () {
     yield* removed(asked);
     yield* Effect.forEach(
       terms,
-      ({ term, meaning, source, reference }) => sql`
-        INSERT INTO project_terms (project_id, term, meaning, source, reference, saved_at)
-        VALUES (${projectId}, ${term.trim()}, ${meaning.trim()}, ${source}, ${reference.trim()}, ${savedAt})
+      ({ term, meaning, forbiddenSynonyms, source, reference }) => sql`
+        INSERT INTO project_terms (project_id, term, meaning, forbidden_synonyms, source, reference, saved_at)
+        VALUES (${projectId}, ${term.trim()}, ${meaning.trim()},
+          ${JSON.stringify(forbiddenSynonyms ?? [])}, ${source}, ${reference.trim()}, ${savedAt})
         ON CONFLICT(project_id, term) DO UPDATE
-          SET term = excluded.term, meaning = excluded.meaning, source = excluded.source,
+          SET term = excluded.term, meaning = excluded.meaning,
+              forbidden_synonyms = iif(${forbiddenSynonyms === undefined ? 0 : 1},
+                excluded.forbidden_synonyms, project_terms.forbidden_synonyms),
+              source = excluded.source,
               reference = excluded.reference, saved_at = excluded.saved_at`,
       { discard: true, concurrency: 1 },
     );
@@ -152,27 +161,6 @@ const make = Effect.gen(function* () {
   return {
     list,
     change,
-
-    /**
-     * The term list, read once as the run starts and sent after the system prompts the hooks
-     * before this one chose. A change the run itself saves shows in the next run, so the run's
-     * prompt stays the same from its first request to its last. A project without terms gets no
-     * prompt.
-     */
-    hookFor: Effect.fnUntraced(function* (projectId: string) {
-      const prompt = yield* Effect.cached(
-        list(projectId).pipe(
-          Effect.mapBoth({
-            onSuccess: (terms) => (terms.length === 0 ? [] : [termsPrompt(terms)]),
-            onFailure: asRunFailed,
-          }),
-        ),
-      );
-      return {
-        request: (_scope, request) =>
-          Effect.map(prompt, (added) => ({ ...request, system: [...request.system, ...added] })),
-      } satisfies RunHook;
-    }),
 
     /** The run's `save_project_terms` tool. A failure of the store names no statement. */
     toolFor: (projectId: string): RunTool =>

@@ -80,6 +80,7 @@ import { Recorder } from "../memory/record.ts";
 import { type LinkedSession, LinkedSessions, readableSessions } from "../memory/linked-sessions.ts";
 import { ProgressMemos } from "../memory/progress-memo.ts";
 import { ProjectCommands } from "../projects/commands.ts";
+import { ProjectGlossary } from "../projects/project-glossary.ts";
 import { ProjectTerms } from "../projects/terms.ts";
 import { userAnswersEveryCall } from "../projects/contracts.ts";
 import { Projects, type Project } from "../projects/projects.ts";
@@ -646,6 +647,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
   const orchestratorNotifications = yield* OrchestratorNotifications;
   const projectCommands = yield* ProjectCommands;
   const projectTerms = yield* ProjectTerms;
+  const projectGlossary = yield* ProjectGlossary;
   const summaries = yield* TurnSummaries;
   const workflows = yield* Workflows;
   const boards = yield* Boards;
@@ -2590,7 +2592,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
                   Effect.provideContext(workflowRuleContext),
                 ),
                 yield* projectCommands.hookFor(projectId),
-                yield* projectTerms.hookFor(projectId),
+                yield* projectGlossary.hookFor({ projectId, sessionId }, true),
                 linkedSessions.hookFor(linked),
               ]),
           // Before approval hooks, so a refused repeat is never reviewed or put to the user.

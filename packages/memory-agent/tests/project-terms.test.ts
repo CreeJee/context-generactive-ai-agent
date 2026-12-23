@@ -1,17 +1,9 @@
 import { Array as Arr, Effect, FileSystem } from "effect";
 import { expect } from "vite-plus/test";
-import type { RunScope } from "../src/loop/run.ts";
 import { maxProjectTerms, ProjectTerms } from "../src/projects/terms.ts";
 import { Projects } from "../src/projects/projects.ts";
 import { callTool, failureCode } from "./support/run-tools.ts";
 import { TestEnv, testAgent } from "./support/test-env.ts";
-
-const scope: RunScope = {
-  threadId: "thread",
-  runId: "run",
-  emit: () => Effect.void,
-  inBackground: Effect.ignore,
-};
 
 /** A project of its own, so the term list a test reads is the one it wrote. */
 const freshProject = Effect.gen(function* () {
@@ -41,6 +33,7 @@ testAgent()("project terms", (it) => {
           {
             term: "Goal",
             meaning: "What the user wants done.",
+            forbiddenSynonyms: ["Objective"],
             source: "user",
             reference: '"Goal"',
           },
@@ -51,6 +44,13 @@ testAgent()("project terms", (it) => {
         yield* terms.change(project.id, { terms: [corrected], remove: ["GOAL", "Plan"] }),
       ).toEqual({ terms: [corrected], notListed: ["Plan"] });
       expect(yield* terms.list(other.id)).toEqual([]);
+      // A corrected meaning keeps the forbidden synonyms unless the correction gives others.
+      const forbidding = { ...corrected, forbiddenSynonyms: ["Ticket"] };
+      yield* terms.change(project.id, { terms: [forbidding] });
+      yield* terms.change(project.id, { terms: [card] });
+      expect(yield* terms.list(project.id)).toEqual([{ ...card, forbiddenSynonyms: ["Ticket"] }]);
+      yield* terms.change(project.id, { terms: [{ ...card, forbiddenSynonyms: [] }] });
+      expect(yield* terms.list(project.id)).toEqual([card]);
     }),
   );
 
@@ -80,31 +80,6 @@ testAgent()("project terms", (it) => {
           callTool(tool, "save_project_terms", { terms: [{ ...card, source: "assumed" }] }),
         ),
       ).toMatchObject({ _tag: "Failure" });
-    }),
-  );
-
-  it.effect("a run starts with the list it found, and a project without one gets no prompt", () =>
-    Effect.gen(function* () {
-      const project = yield* freshProject;
-      const terms = yield* ProjectTerms;
-      const system = (hook: Effect.Success<ReturnType<typeof terms.hookFor>>) =>
-        Effect.map(
-          hook.request(scope, { system: ["BASE"], history: [], tools: [] }),
-          (request) => request.system,
-        );
-      const empty = yield* terms.hookFor(project.id);
-      expect(yield* system(empty)).toEqual(["BASE"]);
-      yield* terms.change(project.id, { terms: [card] });
-      const listed = yield* terms.hookFor(project.id);
-      const [base, added] = yield* system(listed);
-      expect(base).toBe("BASE");
-      expect(added).toMatch(/^\[Project terms\]\n/);
-      expect(added).toContain(
-        "- Card: One step of a Plan, run by one agent in a folder of its own. (code: src/workflow/card.ts CardStatus)",
-      );
-      // What the run saves shows in the next run: this run's prompt stays as it started.
-      yield* terms.change(project.id, { remove: ["Card"] });
-      expect(yield* system(listed)).toEqual([base, added]);
     }),
   );
 });

@@ -60,7 +60,8 @@ import { blockedByReview, userDenied } from "../permissions/refusals.ts";
 import { answeredReason, askEveryCallReason, PermissionReviews } from "../permissions/reviews.ts";
 import { i18n } from "../i18n.ts";
 import { ProjectCommands } from "../projects/commands.ts";
-import { ProjectTerms } from "../projects/terms.ts";
+import { ProjectGlossary } from "../projects/project-glossary.ts";
+import { saveProjectTermsSpec } from "../projects/terms.ts";
 import type { Project } from "../projects/projects.ts";
 import { QueueDelivery } from "../queue/delivery.ts";
 import { MessageQueue } from "../queue/queue.ts";
@@ -500,7 +501,7 @@ const make = Effect.gen(function* () {
   const memos = yield* ProgressMemos;
   const attachments = yield* Attachments;
   const projectCommands = yield* ProjectCommands;
-  const projectTerms = yield* ProjectTerms;
+  const projectGlossary = yield* ProjectGlossary;
   const queue = yield* MessageQueue;
   const delivery = yield* QueueDelivery;
   /**
@@ -990,7 +991,10 @@ const make = Effect.gen(function* () {
         },
         yield* Effect.provideContext(projectInstructionsHook(binding.project.root), platform),
         yield* projectCommands.hookFor(binding.project.id),
-        yield* projectTerms.hookFor(binding.project.id),
+        yield* projectGlossary.hookFor(
+          { projectId: binding.project.id, sessionId: binding.sessionId },
+          binding.tools.some(({ tool }) => tool.name === saveProjectTermsSpec.name),
+        ),
         yield* recorder.hookFor({
           projectId: binding.project.id,
           sessionId: threadId,

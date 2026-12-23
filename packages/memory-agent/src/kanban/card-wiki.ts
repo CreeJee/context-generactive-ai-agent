@@ -16,7 +16,10 @@ import { goalBranchName } from "./worktree.ts";
 const listed = (title: string, items: ReadonlyArray<string>) =>
   items.length === 0 ? [] : [`${title}:`, ...items.map((item) => `- ${item}`)];
 
-/** The view as prompt text; "" for an empty view, so the prompt stays as it was. */
+/**
+ * The view as prompt text; "" for an empty view, so the prompt stays as it was. Its glossary is not
+ * here: every run reads it in the project glossary (`projects/project-glossary.ts`).
+ */
 export const wikiContextText = (view: WikiView): string => {
   const rules = view.domainPages.flatMap(({ value: page }) =>
     page.rules.map(
@@ -34,19 +37,10 @@ export const wikiContextText = (view: WikiView): string => {
       `${adr.adrId} ${adr.title}: ${adr.decision}`,
       ...adr.invariants.map((invariant) => `  invariant: ${invariant}`),
     ]);
-  const terms = view.glossaryTerms.map(({ value: entry }) =>
-    [
-      `${entry.domainTerm} <-> ${entry.codeTerm}`,
-      ...(entry.forbiddenSynonyms.length === 0
-        ? []
-        : [`(do not use: ${entry.forbiddenSynonyms.join(", ")})`]),
-    ].join(" "),
-  );
   const parts = [
     ...listed("Domain rules", rules),
     ...listed("Background knowledge (non-normative)", knowledge),
     ...listed("Architecture decisions", adrs),
-    ...listed("Glossary (domain term <-> code term)", terms),
   ];
   return parts.length === 0
     ? ""

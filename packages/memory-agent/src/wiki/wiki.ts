@@ -31,6 +31,7 @@ import {
   OverlayChanges,
   OverlayStatus,
   OverlaySummary,
+  ProjectGlossaryEntry,
   WikiConflict,
   WikiEntryKind,
   WikiIndex,
@@ -460,6 +461,50 @@ const make = Effect.gen(function* () {
             OR instr(lower(json_extract(entry, '$.codeTerm')), lower(${query})) > 0)
         ORDER BY entry_key`,
       Schema.decodeUnknownEffect(ViewedRow(GlossaryTerm)),
+    );
+  });
+
+  /**
+   * The project's saved terms, in the order they were saved, and then its glossary terms by key. A
+   * word both keep, as the domainTerm or the codeTerm, is one entry with the saved meaning, which
+   * the user can correct at any time, and the forbidden synonyms of both. Letter case makes no
+   * other word (SQLite folds ASCII letters only).
+   */
+  const readProjectGlossary = Effect.fn("Wiki.readProjectGlossary")(function* (
+    projectId: string,
+    overlay: Option.Option<Overlay>,
+  ) {
+    return yield* Effect.flatMap(
+      sql`
+        WITH glossary AS (
+          SELECT entry_key, json_extract(entry, '$.domainTerm') AS domain_term,
+            json_extract(entry, '$.codeTerm') AS code_term,
+            json_extract(entry, '$.meaning') AS meaning,
+            json_extract(entry, '$.forbiddenSynonyms') AS forbidden_synonyms
+          FROM (${effectiveEntries(projectId, overlay)}) WHERE kind = 'glossary_term'),
+        saved AS (
+          SELECT rowid AS saved_order, term, meaning, forbidden_synonyms
+          FROM project_terms WHERE project_id = ${projectId})
+        SELECT term, codeTerm AS "codeTerm", meaning, forbiddenSynonyms AS "forbiddenSynonyms"
+        FROM (
+          SELECT 0 AS from_wiki, saved_order, '' AS entry_key, term, NULL AS codeTerm, meaning,
+            forbidden_synonyms AS forbiddenSynonyms
+          FROM saved
+          WHERE NOT EXISTS (
+            SELECT 1 FROM glossary
+            WHERE saved.term = glossary.domain_term OR saved.term = glossary.code_term)
+          UNION ALL
+          SELECT 1, 0, entry_key, domain_term, code_term, coalesce(same.meaning, glossary.meaning),
+            (SELECT json_group_array(value) FROM (
+              SELECT value FROM json_each(glossary.forbidden_synonyms)
+              UNION
+              SELECT value FROM json_each(coalesce(same.forbidden_synonyms, '[]'))))
+          FROM glossary LEFT JOIN saved same ON same.saved_order = (
+            SELECT saved_order FROM saved
+            WHERE saved.term = glossary.domain_term OR saved.term = glossary.code_term
+            ORDER BY saved.term = glossary.domain_term DESC LIMIT 1))
+        ORDER BY from_wiki, saved_order, entry_key`,
+      Schema.decodeUnknownEffect(Schema.Array(ProjectGlossaryEntry)),
     );
   });
 
@@ -1160,6 +1205,7 @@ const make = Effect.gen(function* () {
     findKnowledgeArticle,
     findAdr,
     readGlossaryTerms,
+    readProjectGlossary,
     listAcceptedAdrs,
     readWikiIndex,
     listChallengedProvenance,

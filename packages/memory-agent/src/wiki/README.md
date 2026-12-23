@@ -21,7 +21,7 @@
   - `detectOverlayConflicts(projectId, goalInstanceId)` — Goal의 활성 Overlay를 연 뒤 Base에서 바뀐 키와 다른 활성 Overlay가 건드린 키를 SQL(`overlayConflictsOf`)에서 정렬된 순서로 돌려준다. 활성 Overlay가 없으면 빈 목록이다.
   - `listOverlays(projectId)` — 프로젝트의 Overlay를 최신순으로, Goal의 대화·항목 수·충돌 수와 함께.
   - `readOverlayChanges(projectId, goalInstanceId)` — 활성 Overlay가 Base에 대해 바꾼 항목(added·modified·removed, ADR은 superseded도). Overlay 항목을 Base 항목에 LEFT JOIN해 구한다.
-  - 좁은 조회: `readWikiIndex`(본문 없는 목록), `findDomainPage`·`findKnowledgeArticle`·`findAdr`(하나), `readGlossaryTerms`(검색), `listAcceptedAdrs`, `listChallengedProvenance`(인용한 메모리 노드의 정정·철회 요약), `readBaseKeys`(Base의 키). 모두 `(projectId, overlay: Option<Overlay>)`로 Base나 Base+활성 Overlay를 읽고, 앱에서 다시 거르지 않는다.
+  - 좁은 조회: `readWikiIndex`(본문 없는 목록), `findDomainPage`·`findKnowledgeArticle`·`findAdr`(하나), `readGlossaryTerms`(검색), `readProjectGlossary`(`project_terms`의 저장된 용어와 합친 목록. 둘 다 가진 낱말은 저장된 뜻을 쓴다), `listAcceptedAdrs`, `listChallengedProvenance`(인용한 메모리 노드의 정정·철회 요약), `readBaseKeys`(Base의 키). 모두 `(projectId, overlay: Option<Overlay>)`로 Base나 Base+활성 Overlay를 읽고, 앱에서 다시 거르지 않는다.
   - `discardPendingWikiProposals(projectId)` — 결정을 기다리는 위키 제안을 한 번에 discarded로 둔다.
 - `contracts.ts` — 항목·뷰 Schema 계약.
 - `renderWikiMarkdown(view)` — 유효 뷰를 경로→마크다운 레코드로 바꾸는 순수 함수(`markdown.ts`).
@@ -40,7 +40,7 @@
 - 자동 승격은 `MergeQueue`가 `GoalMergeState.Merged`를 기록할 때만 한다. `Stopped`, Plan close, 새 Goal 교체(`workflow.ts`)는 폐기한다. ManualMerge·PR은 자동 승격하지 않는다.
 - `base_revision`은 프로젝트마다 단조 증가하고 승격으로만 바뀐다. Base 행은 `changed_revision`을, 승격한 Overlay는 `promoted_revision`과 항목을 남겨 삭제를 포함한 Base 변경을 찾는다.
 - `goal_instance_id`는 외래키가 없다. `project_id`는 projects 삭제에 CASCADE된다.
-- `project_terms`와 별개다. 위키 테이블은 planner-statistics drainedTables에 넣지 않는다.
+- `project_terms`와 따로 저장하고, run이 읽을 때만 `readProjectGlossary`가 합친다. 위키 테이블은 planner-statistics drainedTables에 넣지 않는다.
 
 ## Side Effects
 

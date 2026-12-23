@@ -96,6 +96,7 @@ import { PermissionApproval } from "./permissions/approval.ts";
 import { WorkCheckpoints } from "./checkpoints/work-checkpoints.ts";
 import { PermissionReviews } from "./permissions/reviews.ts";
 import { ProjectCommands } from "./projects/commands.ts";
+import { ProjectGlossary } from "./projects/project-glossary.ts";
 import { ProjectTerms } from "./projects/terms.ts";
 import { Projects } from "./projects/projects.ts";
 import { ActiveProvider } from "./providers/active-provider.ts";
@@ -365,6 +366,7 @@ function memoryAgentLayerBody(storageRoot: string, options: MemoryAgentLayerOpti
   );
   const memory = Layer.mergeAll(
     Sessions.layer,
+    ProjectGlossary.layer,
     PlanNodes.layer,
     ProgressMemos.layer,
     LinkedSessions.layer,

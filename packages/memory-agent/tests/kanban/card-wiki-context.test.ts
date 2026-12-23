@@ -59,7 +59,7 @@ describe("questionContextText", () => {
 });
 
 describe("wikiContextText", () => {
-  it("is empty for an empty view and summarizes rules, ADRs and the glossary", () => {
+  it("is empty for an empty view and summarizes rules and ADRs, leaving the glossary to the run's own", () => {
     expect(wikiContextText(emptyView)).toBe("");
     const text = wikiContextText({
       ...emptyView,
@@ -95,8 +95,7 @@ describe("wikiContextText", () => {
     expect(text).toContain("R1: 주문은 취소할 수 있다");
     expect(text).toContain("Use SQLite");
     expect(text).toContain("one writer");
-    expect(text).toContain("주문 <-> order");
-    expect(text).toContain("purchase");
+    expect(text).not.toContain("purchase");
   });
 
   it("leaves out superseded ADRs", () => {
