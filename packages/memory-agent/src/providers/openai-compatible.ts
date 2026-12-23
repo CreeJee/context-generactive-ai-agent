@@ -721,26 +721,38 @@ function makeOpenAICompatibleSettingsBody(
   /** The endpoint a compatible choice names, read again on every call so edits show up. */
   const accountNamed = (id: string) =>
     Effect.map(accountsOf, (all) => all.accounts.find((account) => account.id === id) ?? null);
-  /** One endpoint's models; `load` reads that endpoint's account. */
+  /**
+   * Reads again what the endpoint (the selected one when `id` is absent) publishes about its
+   * registered models, and answers whether that changed any. An endpoint that does not answer
+   * changes nothing.
+   */
+  const refreshPublished = (id?: string) => {
+    const load = id === undefined ? read : accountNamed(id);
+    return Effect.gen(function* () {
+      const before = yield* load;
+      if (before === null) return false;
+      yield* discover(before.id);
+      return !Equal.equals(before.models, (yield* load)?.models);
+    }).pipe(
+      Effect.catchTag(["OpenAICompatibleFailed", "GlobalConfigFailed"], () =>
+        Effect.succeed(false),
+      ),
+    );
+  };
+  /**
+   * One endpoint's registered models, as saved: listing them never waits for the endpoint
+   * (`refreshPublished` asks it). `load` reads that endpoint's account.
+   */
   const catalogOf = (load: Effect.Effect<CompatibleAccount | null, GlobalConfigFailed>) => ({
     list: Effect.gen(function* () {
-      const listed = yield* load;
-      // Discovery only refreshes published reasoning; the registered models list without it.
-      yield* Option.match(Option.liftPredicate(listed, isTruthy), {
-        onNone: () => Effect.void,
-        onSome: (account) =>
-          discover(account.id).pipe(
-            Effect.catchTag(["OpenAICompatibleFailed", "GlobalConfigFailed"], () => Effect.void),
-          ),
-      });
       const account = yield* load;
       return Option.match(Option.liftPredicate(account, isTruthy), {
         onNone: () => [],
-        onSome: (refreshed) =>
-          refreshed.models.flatMap((entry, index) =>
+        onSome: (registered) =>
+          registered.models.flatMap((entry, index) =>
             Option.toArray(
               Option.map(
-                Option.fromNullishOr(compatibleEndpointModel(refreshed, entry.id)),
+                Option.fromNullishOr(compatibleEndpointModel(registered, entry.id)),
                 (settings) => model(settings, index === 0),
               ),
             ),
@@ -948,6 +960,7 @@ function makeOpenAICompatibleSettingsBody(
     select,
     test,
     discover,
+    refreshPublished,
     services,
     runtime,
     configurationOf,

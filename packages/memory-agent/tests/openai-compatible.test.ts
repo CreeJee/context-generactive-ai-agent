@@ -114,6 +114,8 @@ function singleEndpointSettings(options: {
     test: Effect.flatMap(first, (account) =>
       api.test(account?.id ?? "", account?.models[0]?.id ?? ""),
     ),
+    /** The catalog once the endpoint's own list has been read, as clients see it a moment later. */
+    modelsAfterRefresh: Effect.andThen(api.refreshPublished(), api.services.models.list),
     listModels: Effect.flatMap(first, (account) => api.discover(account?.id ?? "")),
   };
 }
@@ -324,7 +326,7 @@ describe("OpenAI compatible settings", () => {
             ),
           );
           yield* f.api.update(configuration);
-          expect((yield* f.api.services.models.list)[0]?.supportedReasoningEfforts).toEqual([
+          expect((yield* f.api.modelsAfterRefresh)[0]?.supportedReasoningEfforts).toEqual([
             "default",
             "low",
             "high",
@@ -355,7 +357,7 @@ describe("OpenAI compatible settings", () => {
         ),
       );
       yield* f.api.update(configuration);
-      const model = (yield* f.api.services.models.list)[0];
+      const model = (yield* f.api.modelsAfterRefresh)[0];
       // Parameter support names no levels: the standard ones are offered as unconfirmed.
       expect(model?.capabilities.reasoning).toBe(false);
       expect(model?.reasoningEffortsSource).toBe("standard");
@@ -383,7 +385,7 @@ describe("OpenAI compatible settings", () => {
           });
         const f = fixture(nativeFetch(() => Effect.sync(() => listing(true))));
         yield* f.api.update(configuration);
-        const [model] = yield* f.api.services.models.list;
+        const [model] = yield* f.api.modelsAfterRefresh;
         expect(model?.capabilities.inputModalities).toEqual(["text", "image"]);
         expect(storedEndpointOf(f.saved())?.imageInput).toBe(true);
         expect(storedEndpointOf(f.saved())?.imageInputSource).toBe("models");
@@ -398,7 +400,7 @@ describe("OpenAI compatible settings", () => {
             openaiCompatible: { ...configuration, imageInput: true, imageInputSource: "models" },
           },
         );
-        yield* f2.api.services.models.list;
+        yield* f2.api.modelsAfterRefresh;
         expect(storedEndpointOf(f2.saved())?.imageInput).toBe(false);
 
         // A user's own choice survives discovery, on or off.
@@ -411,7 +413,7 @@ describe("OpenAI compatible settings", () => {
             openaiCompatible: { ...configuration, imageInput: false, imageInputSource: "user" },
           },
         );
-        yield* user.api.services.models.list;
+        yield* user.api.modelsAfterRefresh;
         expect(storedEndpointOf(user.saved())?.imageInput).toBe(false);
         expect(storedEndpointOf(user.saved())?.imageInputSource).toBe("user");
       }),
@@ -455,7 +457,7 @@ describe("OpenAI compatible settings", () => {
           ),
         );
         yield* f.api.update(configuration);
-        const [model] = yield* f.api.services.models.list;
+        const [model] = yield* f.api.modelsAfterRefresh;
         expect(model?.capabilities.inputModalities).toEqual(["text"]);
         expect(storedEndpointOf(f.saved())?.imageInput).toBeUndefined();
         expect(storedEndpointOf(f.saved())?.imageInputSource).toBeUndefined();
@@ -475,7 +477,7 @@ describe("OpenAI compatible settings", () => {
         ),
       );
       yield* f.api.update(configuration);
-      expect((yield* f.api.services.models.list)[0]?.supportedReasoningEfforts).toEqual([
+      expect((yield* f.api.modelsAfterRefresh)[0]?.supportedReasoningEfforts).toEqual([
         "default",
         "none",
         "low",
@@ -493,7 +495,7 @@ describe("OpenAI compatible settings", () => {
           Response.json({ data: [{ id: configuration.model, owned_by: owner }] });
         const f = fixture(nativeFetch(() => Effect.sync(() => page("strata"))));
         yield* f.api.update(configuration);
-        yield* f.api.services.models.list;
+        yield* f.api.modelsAfterRefresh;
         const { models } = f.api.services;
         const cheapest = (effort: string) =>
           Effect.flatMap(models.select(configuration.model, effort), models.cheapestEffort);
@@ -503,7 +505,7 @@ describe("OpenAI compatible settings", () => {
 
         const unpublished = fixture(nativeFetch(() => Effect.sync(() => page("openai"))));
         yield* unpublished.api.update(configuration);
-        yield* unpublished.api.services.models.list;
+        yield* unpublished.api.modelsAfterRefresh;
         const selection = yield* unpublished.api.services.models.select(configuration.model);
         expect(
           (yield* unpublished.api.services.models.cheapestEffort(selection)).reasoningEffort,
@@ -630,10 +632,10 @@ describe("OpenAI compatible settings", () => {
             openaiCompatible: configuration,
           },
         );
-        yield* f.api.services.models.list;
+        yield* f.api.modelsAfterRefresh;
         expect(f.saved().reasoningEffort).toBe("default");
         yield* f.api.services.models.select(configuration.model, "none");
-        yield* f.api.services.models.list;
+        yield* f.api.modelsAfterRefresh;
         expect(f.saved().reasoningEffort).toBe("none");
       }),
   );
@@ -676,7 +678,7 @@ describe("OpenAI compatible settings", () => {
             ),
           );
           yield* f.api.update(configuration);
-          expect((yield* f.api.services.models.list)[0]?.supportedReasoningEfforts).toEqual([
+          expect((yield* f.api.modelsAfterRefresh)[0]?.supportedReasoningEfforts).toEqual([
             "default",
             "none",
             "low",
@@ -766,6 +768,37 @@ describe("OpenAI compatible settings", () => {
         expect((yield* f.api.runtime).contextWindow(configuration.model)).toBe(7680);
       }),
     ),
+  );
+  effectTest.live("lists the registered models while the endpoint does not answer", () =>
+    Effect.gen(function* () {
+      const f = fixture(stalledFetch(() => undefined));
+      yield* f.api.update(configuration);
+      expect((yield* f.api.services.models.list)[0]?.id).toBe("manual-model");
+    }),
+  );
+  effectTest.effect("a refresh says whether the endpoint published something new", () =>
+    Effect.gen(function* () {
+      const levels = MutableRef.make(["low"]);
+      const f = fixture(
+        nativeFetch(() =>
+          Effect.sync(() =>
+            Response.json({
+              data: [
+                {
+                  id: configuration.model,
+                  capabilities: { reasoning: { allowed_options: MutableRef.get(levels) } },
+                },
+              ],
+            }),
+          ),
+        ),
+      );
+      yield* f.api.update(configuration);
+      expect(yield* f.api.refreshPublished()).toBe(true);
+      expect(yield* f.api.refreshPublished()).toBe(false);
+      MutableRef.set(levels, ["low", "high"]);
+      expect(yield* f.api.refreshPublished(selectedAccountId(f.saved()))).toBe(true);
+    }),
   );
   effectTest.live("interrupting discovery aborts the actual fetch", () =>
     Effect.scoped(
