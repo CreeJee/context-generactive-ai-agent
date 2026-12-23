@@ -1635,6 +1635,9 @@ const make = (options: KanbanOrchestratorOptions) =>
       /** Stops a card's running attempt; its delivery completes as Stopped. */
       stopAttempt: (goalInstanceId: string, cardId: string) => runs.stop(goalInstanceId, cardId),
 
+      /** Runs a change of the board while no look runs, so none starts a card in the middle of it. */
+      betweenLooks: looking.withPermits(1),
+
       /**
        * Puts the in_progress cards of the conversation's boards back to ready and stops their
        * agents, as the user's stop of the chat asks. Their deliveries end as Stopped, so no
