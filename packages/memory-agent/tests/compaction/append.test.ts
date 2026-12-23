@@ -1,4 +1,4 @@
-import { Duration, Effect, Layer, Option, Schema } from "effect";
+import { Array as Arr, Duration, Effect, Layer, Option, Schema } from "effect";
 import { expect } from "vite-plus/test";
 import {
   compactionHook,
@@ -8,6 +8,7 @@ import {
   nextRequestHistory,
   RequestBasis,
   type CompactionMessage,
+  type CompactionSources,
   type RequestPrefix,
   type SentRequest,
 } from "../../src/agent/compaction.ts";
@@ -36,6 +37,13 @@ const readCall = (id: string): ScriptedTurn => ({
 /** Every output can be read again by its call id, so compaction may clear any of them. */
 const sources = lookupSources({ toolResultId: (id) => id, nodeText: () => null });
 
+/** A progress memo of one entry, for a request that does not show it yet. */
+const memo: CompactionMessage = { role: "user", content: "Progress memo" };
+const withMemo: CompactionSources = {
+  ...sources,
+  memoNote: (sent) => Effect.succeed(Option.liftPredicate(memo, () => !sent.includes(memo))),
+};
+
 const sameMessage = Schema.toEquivalence(StoredMessage);
 
 /** What the requests these tests make send before their messages: the same every time. */
@@ -57,9 +65,10 @@ const run = Effect.fnUntraced(function* (options: {
   readonly leaveOutAt: number;
   readonly lastRequests: LastRequests["Service"];
   readonly promptCacheFor: Duration.Duration;
+  readonly sources?: CompactionSources;
 }) {
   const compacting = yield* compactionHook({
-    sources,
+    sources: options.sources ?? sources,
     budget: { leaveOutAt: options.leaveOutAt, inputCeiling: noLimit },
     restore: () => Effect.succeed(null),
     lastRequests: options.lastRequests,
@@ -142,6 +151,71 @@ testAgent()("requests append to the one before", (it) => {
       expect(rewritten.length).toBeGreaterThan(0);
       expect(rewritten.length).toBeLessThanOrEqual(2);
       expect(sent.every((request) => estimateConversation(request) <= leaveOutAt)).toBe(true);
+    }),
+  );
+
+  it.effect("the progress memo stays where it was first sent until the run compacts again", () =>
+    Effect.gen(function* () {
+      const { project } = yield* TestEnv;
+      const session = yield* (yield* Sessions).create(project.id);
+      const sent = yield* run({
+        name: "memo",
+        sessionId: session.id,
+        conversation: [{ role: "user", content: "파일들을 읽어 줘" }],
+        turns: longRun,
+        leaveOutAt: 12_000,
+        lastRequests: yield* freshLastRequests,
+        promptCacheFor: Duration.hours(1),
+        sources: withMemo,
+      });
+      const rewritten = sent.filter(
+        (request, index) => index > 0 && !startsWith(request, sent[index - 1] ?? []),
+      );
+      expect(rewritten.length).toBeGreaterThan(0);
+      expect(rewritten.length).toBeLessThanOrEqual(2);
+      expect(
+        sent.map((request) => Arr.countBy(request, ({ content }) => content === memo.content)),
+      ).toEqual(sent.map(() => 1));
+    }),
+  );
+
+  it.effect("a progress memo not sent yet goes before the message that starts the run", () =>
+    Effect.gen(function* () {
+      const { project } = yield* TestEnv;
+      const session = yield* (yield* Sessions).create(project.id);
+      const metadata = (yield* RunStore).chatMetadata;
+      const before: ReadonlyArray<StoredMessage> = [
+        { role: "user", content: "질문" },
+        { role: "assistant", content: "답" },
+      ];
+      const asked: StoredMessage = { role: "user", content: "다음 질문" };
+      const previous: SentRequest = {
+        from: before,
+        messages: before,
+        stage: "none",
+        manual: { clearedThrough: 0, summarizedTurns: 0 },
+        prefix,
+      };
+      const next = yield* Effect.forEach(
+        // After the request before it, and compacted again.
+        [Option.some(previous), Option.none()],
+        (last) =>
+          nextRequestHistory({
+            metadata,
+            threadId: session.id,
+            messages: [...before, asked],
+            restored: null,
+            sources: withMemo,
+            budget: { leaveOutAt: noLimit, inputCeiling: noLimit },
+            previous: last,
+            prefix,
+          }),
+        { concurrency: 1 },
+      );
+      expect(next.map(({ messages }) => messages)).toEqual([
+        [...before, memo, asked],
+        [...before, memo, asked],
+      ]);
     }),
   );
 

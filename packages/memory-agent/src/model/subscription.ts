@@ -44,13 +44,7 @@ import type {
 import { providerToolFunction } from "../providers/provider-tools.ts";
 import { DeferredTool, discoveredTools, isDiscoveryCall } from "../tools/discovery.ts";
 import { providerPrompt } from "./history.ts";
-import {
-  addedPerRequest,
-  optionsKey,
-  partOptions,
-  toolResultContent,
-  type StoredContent,
-} from "./prompt.ts";
+import { optionsKey, partOptions, toolResultContent, type StoredContent } from "./prompt.ts";
 import { collectResponse } from "./response.ts";
 import { saysContextLimit, shownReason } from "./shown-failure.ts";
 import { toolParameters } from "./tool-schema.ts";
@@ -609,13 +603,12 @@ const anthropicAssistant = (message: Prompt.AssistantMessage): ReadonlyArray<Ant
   ),
 ];
 
-/** `messages` as Anthropic turns, after the turns in `before`. */
+/** `messages` as Anthropic turns. */
 const anthropicMessages = (
   messages: ReadonlyArray<Prompt.Message>,
   deferred: HashSet.HashSet<string>,
-  before: ReadonlyArray<AnthropicMessage> = [],
 ) =>
-  Arr.reduce(messages, before, (output: ReadonlyArray<AnthropicMessage>, message) =>
+  Arr.reduce(messages, [], (output: ReadonlyArray<AnthropicMessage>, message) =>
     Match.value(message).pipe(
       Match.discriminatorsExhaustive("role")({
         system: () => output,
@@ -777,15 +770,7 @@ const anthropicBody = (request: SubscriptionRequest) => {
   const deferredTools = canonicalTools(request.tools.filter(isDeferred));
   const deferred = HashSet.fromIterable(Iterable.map(deferredTools, ({ name }) => name));
   const cacheControl = anthropicCacheControlFor(request.promptCache?.retention);
-  // What the app adds to this request alone comes after the marker: the next request has the
-  // conversation before it, which it then reads from the cache.
-  const [perRequest, conversation] = Arr.span(Arr.reverse(prompt.content), addedPerRequest);
-  const saved = endingOnUser(anthropicMessages(Arr.reverse(conversation), deferred));
-  const messages = anthropicMessages(
-    Arr.reverse(perRequest),
-    deferred,
-    cacheControl === undefined ? saved : markLastUserBlock(saved, cacheControl),
-  );
+  const messages = endingOnUser(anthropicMessages(prompt.content, deferred));
   return JSON.stringify({
     model: selection.model,
     max_tokens: 32_000,
@@ -794,7 +779,7 @@ const anthropicBody = (request: SubscriptionRequest) => {
       cacheControl !== undefined && system.length > 0
         ? [{ type: "text", text: system, cache_control: cacheControl }]
         : system,
-    messages,
+    messages: cacheControl === undefined ? messages : markLastUserBlock(messages, cacheControl),
     // Without eager streaming Anthropic buffers each top-level input key until its whole value is
     // generated, so a large Plan's `steps` arrive minutes later in one burst. Arguments that do not
     // parse stay text and the toolkit's parameter decode refuses them.

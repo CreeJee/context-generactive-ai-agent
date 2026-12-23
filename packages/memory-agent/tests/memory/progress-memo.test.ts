@@ -1,6 +1,6 @@
-import { Effect, Schema } from "effect";
+import { Effect, Option, Schema } from "effect";
 import { expect } from "vite-plus/test";
-import type { RunScope, StepRequest } from "../../src/loop/run.ts";
+import type { StoredMessage } from "../../src/chat-store/schema.ts";
 import { replayedToolCallIds } from "../../src/model/compatible.ts";
 import { Nodes } from "../../src/memory/nodes.ts";
 import { memoText, ProgressMemos } from "../../src/memory/progress-memo.ts";
@@ -39,6 +39,8 @@ const memoSession = Effect.gen(function* () {
   const update = (input: JsonValue) => callTool([tool], "update_memo", input);
   return { at, read, memos, update };
 });
+
+const jsonText = (value: JsonValue) => JSON.stringify(value);
 
 testAgent()("progress memo", (it) => {
   it.effect("an entry cites the node its evidence names, whichever id the model read", () =>
@@ -142,28 +144,49 @@ testAgent()("progress memo", (it) => {
     }),
   );
 
-  it.effect("the memo is shown at the end of every request, once it has an entry", () =>
+  it.effect("the memo is a message only for a request that does not show it as it stands", () =>
     Effect.gen(function* () {
       const { at, memos, update } = yield* memoSession;
-      const hook = memos.hookFor(at.sessionId);
-      const request: StepRequest = {
-        system: ["system"],
-        history: [{ role: "user", content: "find the retry count" }],
-        tools: [],
-      };
-      const scope: RunScope = {
-        threadId: at.sessionId,
-        runId: at.runId,
-        emit: () => Effect.void,
-        inBackground: Effect.ignore,
-      };
-      expect(yield* hook.request!(scope, request)).toEqual(request);
-      yield* update({ add: [{ kind: "open", text: "Is 3 enough?" }] });
-      const entries = yield* memos.current(at.sessionId);
-      expect((yield* hook.request!(scope, request)).history).toEqual([
-        ...request.history,
-        { role: "user", content: memoText(entries), perRequest: true },
-      ]);
+      const note = memos.noteFor(at.sessionId);
+      const asked: StoredMessage = { role: "user", content: "find the retry count" };
+      /** A run's update_memo call and the answer it read. */
+      const updated = Effect.fnUntraced(function* (id: string, input: JsonValue) {
+        const call: StoredMessage = {
+          role: "assistant",
+          content: null,
+          toolCalls: [
+            { id, type: "function", function: { name: "update_memo", arguments: jsonText(input) } },
+          ],
+        };
+        const answer: StoredMessage = {
+          role: "tool",
+          toolCallId: id,
+          content: jsonText(yield* update(input)),
+        };
+        return [call, answer];
+      });
+      const standing = Effect.map(memos.current(at.sessionId), (entries) =>
+        Option.some({ role: "user", content: memoText(entries) }),
+      );
+      expect(yield* note([asked])).toEqual(Option.none());
+
+      const first = yield* updated("memo-1", { add: [{ kind: "open", text: "Is 3 enough?" }] });
+      const placed = yield* note([asked]);
+      expect(placed).toEqual(yield* standing);
+      // Either the answer or the message shows it.
+      expect(yield* note([asked, ...first])).toEqual(Option.none());
+      expect(yield* note([asked, ...Option.toArray(placed)])).toEqual(Option.none());
+      // An answer compaction cleared shows nothing.
+      const cleared: ReadonlyArray<StoredMessage> = [
+        ...first.slice(0, 1),
+        { role: "tool", toolCallId: "memo-1", content: "[cleared]" },
+      ];
+      expect(yield* note([asked, ...cleared])).toEqual(yield* standing);
+
+      // What was shown before a change is out of date.
+      const second = yield* updated("memo-2", { add: [{ kind: "open", text: "Per call?" }] });
+      expect(yield* note([asked, ...first])).toEqual(yield* standing);
+      expect(yield* note([asked, ...first, ...second])).toEqual(Option.none());
     }),
   );
 });

@@ -379,6 +379,10 @@ export interface CompactionSources {
    * the pointer is.
    */
   readonly userMessages?: Effect.Effect<ReadonlyArray<RecordedUserMessage>, NodeStoreFailed>;
+  /** The session's progress memo, unless it has none or `sent` shows it as it stands. */
+  readonly memoNote?: (
+    sent: ReadonlyArray<ConversationMessage>,
+  ) => Effect.Effect<Option.Option<CompactionMessage>, { readonly _tag: string }>;
 }
 
 /** Sources answered from lookups already in memory, as evaluations and fixtures have them. */
@@ -1859,6 +1863,38 @@ const withTurnLeads = (
   );
 
 /**
+ * `sent` with the `added` messages after it, and the session's progress memo among those unless the
+ * request shows it already. The memo then stays where it went in, as the requests after this one
+ * append to it: a memo that moved to the end of each request changed what came before the model's
+ * latest reasoning, and Anthropic drops reasoning whose earlier messages changed. It goes before a
+ * message that starts a run, which the model is to answer rather than its own notes.
+ */
+const withMemo = (
+  sources: CompactionSources,
+  sent: ReadonlyArray<StoredMessage | CompactionMessage>,
+  added: ReadonlyArray<StoredMessage | CompactionMessage>,
+): Effect.Effect<ReadonlyArray<StoredMessage | CompactionMessage>, CompactionFailed> => {
+  const messages = [...sent, ...added];
+  return Option.match(Option.fromNullishOr(sources.memoNote), {
+    onNone: () => Effect.succeed(messages),
+    onSome: (memoNote) =>
+      memoNote(messages).pipe(
+        Effect.mapBoth({
+          onSuccess: Option.match({
+            onNone: () => messages,
+            onSome: (memo) => {
+              const turn = added.findLastIndex(startsRun);
+              const at = turn < 0 ? added.length : turn;
+              return [...sent, ...added.slice(0, at), memo, ...added.slice(at)];
+            },
+          }),
+          onFailure: memoryReadFailed,
+        }),
+      ),
+  });
+};
+
+/**
  * `previous` with the messages added to the conversation since, each as {@link requestHistory}
  * would send it, or why the conversation is compacted again instead.
  */
@@ -1882,10 +1918,9 @@ const appendedTo = Effect.fnUntraced(function* (
     (message) => !isEmptyUserText(message),
   );
   // What was sent is replayable already, so pairing calls with results keeps all of it.
-  const messages = replayableToolHistory([
-    ...previous.messages,
-    ...(yield* withTurnLeads(sources, previous, shown)),
-  ]);
+  const messages = replayableToolHistory(
+    yield* withMemo(sources, previous.messages, yield* withTurnLeads(sources, previous, shown)),
+  );
   const tokens = estimateConversation(messages);
   return tokens > budget.leaveOutAt
     ? Result.fail("over-budget")
@@ -1956,17 +1991,24 @@ export const nextRequestHistory = Effect.fnUntraced(function* (options: {
         // Read again: a summary may have been written since.
         const state = yield* stored;
         const made = yield* compactedRequest({ ...options, state, overBudget: passed, prepared });
+        const answered = made.messages.findLastIndex((message) => message.role !== "user") + 1;
+        const messages = yield* withMemo(
+          sources,
+          made.messages.slice(0, answered),
+          made.messages.slice(answered),
+        );
         return {
-          ...made,
+          messages,
+          stage: made.stage,
           basis: RequestBasis.Rebuilt({ reason }),
           sent: {
             from,
-            messages: made.messages,
+            messages,
             stage: made.stage,
             manual: state.manual,
             prefix,
           },
-          estimatedTokens: estimateConversation(made.messages),
+          estimatedTokens: estimateConversation(messages),
         } satisfies NextRequest;
       }),
   });
