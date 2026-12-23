@@ -3814,7 +3814,7 @@
 ## 답 도중 끊긴 호환 연결은 `Disconnected`로 실패한다 (2026-11-03)
 
 - 2026-11-03 GLM 서버(LiteLLM→vLLM) 세션의 run이 "The provider's answer could not be read."로 반복해 죽었다. 같은 순간 다른 요청은 `ECONNRESET`·`ETIMEDOUT`으로 끊겼다. 답을 받는 중 소켓이 끊기면 effect http가 body 읽기 실패를 `DecodeError`로 만들고, 호환 클라이언트가 이를 `InvalidOutputError`로 바꿔 연결 문제가 읽을 수 없는 답으로 보였다. transport 코드도 로그에 남지 않았다.
-- 이제 응답 body를 읽다 transport 코드와 함께 끊기면 그 코드를 로그에 남기고(`Compatible API connection closed before the answer finished: UND_ERR_SOCKET`) body를 그 자리에서 끝낸다. 스트림이 finish_reason(또는 usage 꼬리)도 `[DONE]`도 없이 끝나면 `CompatibleRunRequestFailed`의 `Disconnected`로 실패하고, 화면과 run 행에는 코드 없이 같은 문장이 남는다. `[DONE]`까지 왔는데 finish_reason이 없으면 서버가 끝낸 답이라 이전처럼 `InvalidOutputError`다.
+- 이제 응답 body를 읽다 transport 코드와 함께 끊기면 그 코드를 로그에 남기고(`Compatible API connection closed before the answer finished: UND_ERR_SOCKET`) body를 그 자리에서 끝낸다. 스트림이 finish_reason(또는 usage 꼬리)도 `[DONE]`도 없이 끝나면 `CompatibleRunRequestFailed`의 `Disconnected`로 실패하고, 화면과 run 행에는 코드 없이 같은 문장이 남는다(2026-12-24 대체: 코드 `provider_interrupted`가 붙는다). `[DONE]`까지 왔는데 finish_reason이 없으면 서버가 끝낸 답이라 이전처럼 `InvalidOutputError`다.
 - 채팅 run의 자동 재시도는 이번에 하지 않았다. 재시도한다면 3회로 하자는 안과 타임아웃을 늘리는 안을 고민 중이다.
 
 ## worker 스레드의 실패 span도 같은 trace로 owner에 모은다 (2026-11-03)
@@ -7748,3 +7748,18 @@ ACP의 명령은 거절되면 이유를 글로 답하고 prompt를 정상으로 
 ## 단어사전은 사용자가 본 낱말만 고친다 (2026-12-23)
 
 편집 중에 대화나 Goal이 같은 낱말을 바꾸면 사용자의 저장이 그것을 말없이 덮었다. 명령에 사용자가 읽은 낱말(`asRead`)을 함께 보내고, 지금과 다르면 `glossary_word_changed`로 거절한다. 없으면 전처럼 받는다. 이미 나간 t3code가 보내지 않는다.
+
+## 에디터에는 실행이 왜 실패했는지 모두 보낸다 (2026-12-24)
+
+사용자가 t3code에서 "Provider turn failed."만 보고 원인을 알 수 없었다. 기록된 실패 18건의 원인은 요청 제한(429), 로컬 모델 서버의 연결 끊김, 403이었다. t3code가 브리지의 오류 내용을 버린 것이 가장 컸고, 엔진에도 빠진 것이 둘 있었다.
+
+- 호환 모델의 연결이 끊기면 구독 모델과 같은 코드(`provider_interrupted`, 보내지 못했으면 `provider_unreachable`)를 단다. 지금까지는 코드가 없어 "응답하는 중에 오류가 났습니다."로 보였고, 구독 모델과 달리 스스로 이어 가지도 않았다("끊긴 실행은 사람에게 묻지 않고 이어 간다").
+- 엔진이 스스로 시작한 run이 실패하면 `_context-agent/work`의 `idle`에 그 오류를 싣는다. 지금까지는 에디터에 완료로 보였다.
+- 실패를 답 글로 보내는 안은 버렸다. 모델이 한 말처럼 남고, 에디터가 실패한 turn으로 다루지 못한다.
+
+## 브리지는 끊긴 run 스트림을 이어 읽는다 (2026-12-24)
+
+맥 스튜디오의 t3code에서 실패로 보인 turn이 앱에서는 계속 돌고 있었다(16:28:09, 16:36:52 UTC의 실패 둘, 그 run은 16:41:14에 `completed`). 브리지의 오류는 "앱에 연결하지 못했습니다."였고, 두 번 모두 마지막 이벤트에서 약 300초 뒤였다. Node의 fetch는 300초 동안 아무것도 오지 않는 응답을 끊는데, run 스트림은 변경 스트림과 달리 heartbeat가 없다.
+
+- run 스트림이 연결 문제로 끊기면 브리지가 마지막으로 보낸 이벤트 다음부터 다시 읽는다. 실패는 다시 읽기를 시작하지 못할 때만이다. 모델과 상관없다.
+- run 스트림에 heartbeat를 넣는 것만으로는 다른 이유로 끊긴 연결을 막지 못해 고르지 않았다.
