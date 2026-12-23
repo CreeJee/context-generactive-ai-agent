@@ -1,7 +1,6 @@
 import { Effect, Schema } from "effect";
 import { expect } from "vite-plus/test";
 import type { RunScope, StepRequest } from "../../src/loop/run.ts";
-import { replayedToolCallIds } from "../../src/model/compatible.ts";
 import { Nodes } from "../../src/memory/nodes.ts";
 import { memoText, ProgressMemos } from "../../src/memory/progress-memo.ts";
 import { summaryCharacters } from "../../src/agent/compaction-policy.ts";
@@ -21,36 +20,59 @@ const Updated = Schema.Struct({
 });
 const Refused = Schema.Struct({ error: Schema.String, problems: Schema.Array(Schema.String) });
 
-/** A session with one recorded read, and update_memo for a run of it. */
+/** A session with recorded calls, and update_memo for a run of it. */
 const memoSession = Effect.gen(function* () {
   const { project } = yield* TestEnv;
   const sessionId = yield* freshSession;
   const nodes = yield* Nodes;
   const at = { projectId: project.id, sessionId, runId: `${sessionId}:run` };
-  // A call id another model wrote: a compatible request replays it under another id.
-  const read = yield* nodes.append({
-    ...at,
-    kind: "tool_result",
-    text: "export const retries = 3;",
-    detail: { toolName: "read_file", toolCallId: "call_a|fc_b", ok: true },
+  /** Records an answered call, and gives its result's node. */
+  const answered = Effect.fnUntraced(function* (
+    toolCallId: string,
+    toolName: string,
+    args: string,
+  ) {
+    const call = yield* nodes.append({
+      ...at,
+      kind: "tool_call",
+      text: `${toolName} ${args}`,
+      detail: { toolName, toolCallId },
+    });
+    return yield* nodes.append({
+      ...at,
+      kind: "tool_result",
+      text: "answer",
+      detail: { toolName, toolCallId, ok: true },
+      links: [{ kind: "returns", nodeId: call.id }],
+    });
   });
+  const read = yield* answered("call_1", "read_file", '{"path":"src/config.ts","startLine":1}');
   const memos = yield* ProgressMemos;
   const tool = memos.toolFor(at);
   const update = (input: JsonValue) => callTool([tool], "update_memo", input);
-  return { at, read, memos, update };
+  return { at, answered, read, memos, update };
 });
 
 testAgent()("progress memo", (it) => {
-  it.effect("an entry cites the node its evidence names, whichever id the model read", () =>
+  it.effect("an entry cites the latest call its evidence quotes, or a node by its id", () =>
     Effect.gen(function* () {
-      const { at, read, memos, update } = yield* memoSession;
-      const renamed = replayedToolCallIds("call_a|fc_b")[0];
-      expect(renamed).not.toBe("call_a|fc_b");
+      const { at, answered, read, memos, update } = yield* memoSession;
+      yield* answered(
+        "call_2",
+        "run_command",
+        String.raw`{"script":"cd app && vp test \"retry\""}`,
+      );
+      const rerun = yield* answered(
+        "call_3",
+        "run_command",
+        String.raw`{"script":"vp test \"retry\" -t two"}`,
+      );
       const updated = yield* Schema.decodeUnknownEffect(Updated)(
         yield* update({
           add: [
-            { kind: "found", text: "Retries are 3", evidence: ["call_a|fc_b"] },
-            { kind: "found", text: "Read under its replayed id", evidence: [renamed] },
+            { kind: "found", text: "Retries are 3", evidence: ["read_file src/config.ts:12-30"] },
+            { kind: "done", text: "Tests pass", evidence: ['run_command vp test "retry"'] },
+            { kind: "found", text: "Only one read", evidence: ["read_file"] },
             { kind: "found", text: "Cited by node id", evidence: [read.id] },
             { kind: "open", text: "Is 3 enough?" },
           ],
@@ -58,7 +80,8 @@ testAgent()("progress memo", (it) => {
       );
       expect(updated.memo.map(({ kind, text, evidence }) => ({ kind, text, evidence }))).toEqual([
         { kind: "found", text: "Retries are 3", evidence: [read.id] },
-        { kind: "found", text: "Read under its replayed id", evidence: [read.id] },
+        { kind: "done", text: "Tests pass", evidence: [rerun.id] },
+        { kind: "found", text: "Only one read", evidence: [read.id] },
         { kind: "found", text: "Cited by node id", evidence: [read.id] },
         { kind: "open", text: "Is 3 enough?", evidence: [] },
       ]);
@@ -77,13 +100,15 @@ testAgent()("progress memo", (it) => {
     "refuses the whole change when an entry lacks evidence or cites what is not there",
     () =>
       Effect.gen(function* () {
-        const { at, memos, update } = yield* memoSession;
+        const { at, answered, memos, update } = yield* memoSession;
+        yield* answered("call_2", "read_file", '{"path":"src/app.ts"}');
         const refused = yield* Schema.decodeUnknownEffect(Refused)(
           yield* update({
             add: [
               { kind: "open", text: "fine on its own" },
               { kind: "done", text: "Changed the config" },
-              { kind: "found", text: "From a line", evidence: ["src/config.ts:12"] },
+              { kind: "found", text: "Made up", evidence: ["toolu_01"] },
+              { kind: "found", text: "One of two reads", evidence: ["read_file"] },
             ],
             remove: ["no-such-entry"],
           }),
@@ -92,7 +117,13 @@ testAgent()("progress memo", (it) => {
         expect(refused.problems).toEqual([
           "No entry no-such-entry in the memo.",
           '"Changed the config" needs evidence: only open entries go without.',
-          "Evidence src/config.ts:12 is neither a tool call ID of this conversation nor a memory node ID of this project. For a file, cite the call that read it.",
+          'Evidence "toolu_01" does not say which call of this conversation it means.',
+          'Evidence "read_file" does not say which call of this conversation it means.',
+          [
+            "Quote a call by its tool's name and part of its arguments; a call of this same step can be cited from the next one. The latest calls:",
+            '- read_file {"path":"src/app.ts"}',
+            '- read_file {"path":"src/config.ts","startLine":1}',
+          ].join("\n"),
         ]);
         expect(yield* memos.current(at.sessionId)).toEqual([]);
       }),
