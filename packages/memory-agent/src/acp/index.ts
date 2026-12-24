@@ -4,3 +4,4 @@ export { startAcpAgent } from "./agent-bridge.ts";
 export { toolDetail, toolLocations, toolTitle, toolView, type ToolView } from "./tool-view.ts";
 
 export { SdkStreams } from "./web-streams.ts";
+export { stdioAcpStream } from "./stdio.ts";

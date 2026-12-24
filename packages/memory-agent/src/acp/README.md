@@ -35,6 +35,7 @@
 - `runImageCommand` — `(context, prompt)`. `/image`를 돌려 답할 글을 돌려준다(`image-command.ts`). `context`는 `api`(`generateImage`, `setClaudeImageConsent`), `sessionId`, `toolCallId`, 에디터에 묻는 `ask`(고른 option id, 없으면 none), 알리는 `tell`, turn이 멈추면 끝나는 `stopped`다. `fileImageMarkdown`은 파일 경로를 t3code가 생성 이미지에 쓰는 Markdown 이미지로 쓴다(드라이브 경로는 `/`로, 목적지를 자르거나 푸는 글자는 escape)
 - `withNamedSkillsRead` — `{text, skills}`. 글이 `$<이름>`으로 부른 `skills`마다 read_skill로 읽고 따르라는 줄을 처음 부른 순서로 하나씩 쓰고, 빈 줄 뒤에 글을 그대로 붙인다. `$`는 글의 처음이나 공백, 여는 괄호, 따옴표 뒤에 있어야 한다. 이름은 긴 것부터 맞추고, 이름 뒤에 글자, 숫자, `_`, `-`가 이어지면 그 이름이 아니다(`$reviewer`는 `review`가 아니다). 문장 부호나 조사는 이어져도 된다. 부른 skill이 없으면(`$HOME` 같은 글) 글 그대로다(`skill-mentions.ts`)
 - `SdkStreams` — `Context.Service`(`memory-agent/acp/web-streams/SdkStreams`). `{readable, writable}` Web stream을 갖고, `SdkStreams.layer({input, output, closeOutput})`로 만든다
+- `stdioAcpStream` — 이 프로세스의 stdin/stdout 위 ACP 연결을 만드는 Effect(`stdio.ts`). 만들기 전에 프로세스의 `console`을 stderr로 돌린다. 두 진입점(`bin/context-agent-acp.ts`, `context-agent acp`)이 함께 쓴다
 - 하위 디렉터리: 없음
 
 - `/goal --stage`는 엔진 MCP `start_goal({ stageOnly: true })`와 같은 `stageOnly` 플래그를 씁니다. 보드를 읽고 고치는 `/board`는 `goal-board`의 하나로 합친 `change_goal_board` 변경(통합 `requeue`, Plan 전 `hold`·`release`, ready Plan을 승인하는 `start`, `pause`·`resume`)을 같이 쓰고, 카드의 `commitSha`와 보드의 `allHeld`도 같은 `GoalBoard`에서 옵니다.
@@ -96,6 +97,8 @@
 - 파일을 바꾸는 kind(`edit`, `delete`, `move`)의 호출이 실패하거나 거부되면 diff 없이 실패 글을 content로 보내고, 그 실패(`{ error, cause?, detail? }`)를 `rawOutput`으로도 보낸다. t3code는 이런 호출에 `rawOutput`이 없으면 content의 글을 그 호출의 patch로 읽어 diff 창에 "Unsupported diff format"과 함께 보인다. `rawOutput`이 있으면 거기서 글을 찾는데, 실패의 키에는 t3code가 읽는 글 키가 없다. 실패는 `failed` 상태와 content의 글로 보인다
 - diff에 쓰는 파일은 대화의 폴더 안, 1 MiB 이하, UTF-8 글만 읽는다. 글은 모델이 읽는 것과 같게 `SecretRedactor.redactText`로 비밀을 가린 뒤 보낸다. 승인 요청에는 지금 파일로 만든 diff를 글 블록 앞에 싣는다(대화 자신의 호출만. 서브에이전트와 외부 에이전트의 호출에는 싣지 않는다)
 - `tool-view.ts` 표에서 예전 도구 이름 `run_shell`, `save_shell_skill`, `message_subagent`를 지우지 않는다. 기록된 과거 호출을 다시 보여 줄 때 쓰인다(주석)
+- stdout에는 프로토콜 줄만 나간다. t3code는 프로토콜이 아닌 줄이 하나라도 오면 연결을 끝내는데, Effect의 기본 logger와 `console.log`는 stdout에 쓴다. 그래서 `stdioAcpStream`이 이 프로세스의 로그를 모두 stderr로 보낸다(decisions.md 2026-12-25). `process.stdout`에 바로 쓰는 코드를 브리지에 두지 않는다
+- stdout sink는 `endOnDone: false`라 쓰기가 끝나도 stdout을 닫지 않는다. 닫는 일은 `closeOutput`(`endOnDone: true` sink에 `Stream.empty` 실행)만 한다. `ndJsonStream(writable, readable)`은 출력이 먼저다
 - `SdkStreams`의 `write`는 Effect sink의 backpressure를 기다린다. `close`와 `abort`는 모두 `closeOutput`을 실행한다. Web stream reader/writer는 ACP SDK가 갖는다
 - `askedCall`은 `Match.discriminatorsExhaustive("reason")`으로 `tool_call`과 `permission_review`를 모두 다룬다. 새 interrupt reason을 추가하면 이 매치를 갱신해야 한다
 
