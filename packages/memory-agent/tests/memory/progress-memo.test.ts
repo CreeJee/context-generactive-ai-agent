@@ -99,6 +99,24 @@ testAgent()("progress memo", (it) => {
     }),
   );
 
+  it.effect("a line of a longer script is quoted as it reads, not as an older call's", () =>
+    Effect.gen(function* () {
+      const { answered, update } = yield* memoSession;
+      yield* answered("call_2", "run_command", '{"script":"vp test"}');
+      const latest = yield* answered(
+        "call_3",
+        "run_command",
+        String.raw`{"script":"cd app\nvp test\n\ttail log"}`,
+      );
+      const cited = yield* Schema.decodeUnknownEffect(Updated)(
+        yield* update({
+          add: [{ kind: "done", text: "Tests pass", evidence: ["run_command vp test"] }],
+        }),
+      );
+      expect(cited.memo.map(({ evidence }) => evidence)).toEqual([[latest.id]]);
+    }),
+  );
+
   it.effect("a quote names whole parts of a call, and one tool", () =>
     Effect.gen(function* () {
       const { answered, update } = yield* memoSession;
