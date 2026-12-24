@@ -5,8 +5,10 @@ import {
   Effect,
   Exit,
   Fiber,
+  HashMap,
   Layer,
   MutableRef,
+  Option,
   PubSub,
   Schema,
   Scope,
@@ -21,7 +23,7 @@ import {
   type LoadReport,
   plannedDownload,
 } from "../embedding/download-progress.ts";
-import { paddedBatch, type PairTokens, pairTokens } from "./pairs.ts";
+import { lengthBatches, paddedBatch, type PairTokens, pairTokens } from "./pairs.ts";
 import { RerankLoadEvent, RerankRpcs, RerankWorkerData, RerankWorkerFailed } from "./rerank-rpc.ts";
 import { memoryPrompts } from "../prompts.ts";
 // The reranker in a worker thread: onnxruntime-node runs a session synchronously, so on the main
@@ -53,21 +55,13 @@ class NotOneLogit extends Schema.TaggedError<NotOneLogit, { readonly brand: uniq
   { dims: Schema.Array(Schema.Finite) },
 ) {}
 
-/** The model's relevance logits for the pairs, one per text. */
+/** The model's relevance logits for one batch of pairs, one per pair. */
 // Promise/async-iterator boundary for the native SDK caller; domain Effects run in the caller runtime.
-const score = Effect.fn("RerankWorker.score")(function* (
-  { tokenizer, model, pairs }: LoadedModel,
-  query: string,
-  texts: readonly string[],
+const batchScores = Effect.fn("RerankWorker.batch")(function* (
+  { tokenizer, model }: Pick<LoadedModel, "tokenizer" | "model">,
+  pairs: ReadonlyArray<ReadonlyArray<number>>,
 ) {
-  // The tokens the model reads of each pair. Pairs that read the same are scored once.
-  const read = pairs(query, texts);
-  const keys = read.map((tokens) => tokens.join(","));
-  const distinct = Arr.dedupe(keys);
-  const batch = paddedBatch({
-    pairs: distinct.map((key) => read[keys.indexOf(key)]),
-    padId: tokenizer.pad_token_id,
-  });
+  const batch = paddedBatch({ pairs, padId: tokenizer.pad_token_id });
   // An interrupted request still waits for its session run, so the worker never disposes of the
   // model while a run is in flight.
   const { logits } = yield* Effect.uninterruptible(
@@ -80,8 +74,37 @@ const score = Effect.fn("RerankWorker.score")(function* (
   );
   const dims: ReadonlyArray<number> = logits.dims;
   if (dims[1] !== 1) return yield* NotOneLogit.make({ dims });
-  const scores = Array.from(logits.to("float32").data, Number);
-  return keys.map((key) => scores[distinct.indexOf(key)]);
+  return Array.from(logits.to("float32").data, Number);
+});
+
+/** The model's relevance logits for the query and each text, in order. */
+const score = Effect.fn("RerankWorker.score")(function* (
+  { tokenizer, model, pairs }: LoadedModel,
+  query: string,
+  texts: readonly string[],
+) {
+  // The tokens the model reads of each pair. Pairs that read the same are scored once.
+  const read = pairs(query, texts);
+  const keys = read.map((tokens) => tokens.join(","));
+  const distinct = Arr.dedupe(keys);
+  const unique = distinct.map((key) => read[keys.indexOf(key)]);
+  const batches = lengthBatches(unique);
+  const scored = yield* Effect.forEach(
+    batches,
+    (batch) =>
+      batchScores(
+        { tokenizer, model },
+        batch.map((index) => unique[index]),
+      ),
+    { concurrency: 1 },
+  );
+  const scores = HashMap.fromIterable(
+    batches.flatMap((batch, at) => batch.map((index, pair) => [index, scored[at][pair]] as const)),
+  );
+  yield* Effect.annotateCurrentSpan({ pairs: unique.length, batches: batches.length });
+  return keys.map((key) =>
+    Option.getOrElse(HashMap.get(scores, distinct.indexOf(key)), () => Number.NEGATIVE_INFINITY),
+  );
 });
 
 const awaitCancellable = <A, E>({

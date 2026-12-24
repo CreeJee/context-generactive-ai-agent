@@ -1,5 +1,6 @@
-import { Array as Arr, Option, Schema } from "effect";
+import { Array as Arr, Option, Order, Schema } from "effect";
 import type { PreTrainedTokenizer } from "@huggingface/transformers";
+import { closestPart } from "./closest-part.ts";
 
 /**
  * How a (query, text) pair longer than the model reads is cut to `maxTokens` tokens.
@@ -11,9 +12,12 @@ import type { PreTrainedTokenizer } from "@huggingface/transformers";
  *   longest_first`), which transformers.js does not apply: the shorter side keeps its tokens up to
  *   half the room, and the longer side gets the rest.
  * - `query-share`: the query keeps at most `share` of the room and the text gets the rest.
+ * - `closest-part`: the query is read whole, as `head` reads it, and a text longer than the room
+ *   left is read from the part that shares the most with the query (`closestPart`).
  */
 export const PairCut = Schema.TaggedUnion({
   head: {},
+  "closest-part": {},
   "longest-first": {},
   "query-share": { share: Schema.Finite },
 });
@@ -83,6 +87,9 @@ const longestFirst = (query: number, text: number, room: number) => {
       : ([Math.min(query, room - shorter), shorter] as const);
 };
 
+/** Characters a token of a text holds at most, on average: enough of the text to fill the room. */
+const tokenCharacters = 6;
+
 /** The token ids the model reads of each (query, text) pair, special tokens included. */
 export type PairTokens = (
   query: string,
@@ -123,11 +130,29 @@ export const pairTokens = ({
         ];
       });
     };
+  /** Pairs of the whole query and the texts, cut at their end. */
+  const head: PairTokens = (query, texts) => {
+    const question = leading(query);
+    return texts.map((text) =>
+      tokenizer.encode(question, { text_pair: leading(text) }).slice(0, maxTokens),
+    );
+  };
   return PairCut.match(cut, {
-    head: (): PairTokens => (query, texts) => {
+    head: () => head,
+    "closest-part": (): PairTokens => (query, texts) => {
       const question = leading(query);
-      return texts.map((text) =>
-        tokenizer.encode(question, { text_pair: leading(text) }).slice(0, maxTokens),
+      const left = room - plainIds(tokenizer, question).length;
+      if (left <= 0) return head(query, texts);
+      const partOf = closestPart({ question, texts });
+      return head(
+        query,
+        texts.map((text) => {
+          const start = text.slice(0, left * tokenCharacters);
+          const tokens = plainIds(tokenizer, start).length;
+          return tokens <= left && start.length === text.length
+            ? text
+            : partOf(text, Math.floor(start.length * Math.min(1, left / tokens)));
+        }),
       );
     },
     "longest-first": () => assembled((query, text) => longestFirst(query, text, room)),
@@ -163,4 +188,35 @@ export const paddedBatch = ({
     mask: BigInt64Array.from(cells, ([, read]) => BigInt(read)),
     dims: [pairs.length, width],
   };
+};
+
+/**
+ * What one more batch costs, in tokens the model could have read instead: about 40 ms on an
+ * M1 Pro, where a token of a search's pairs takes 0.14 ms (docs/memory-search-measurements.md).
+ */
+const batchCost = 300;
+
+/**
+ * The pairs' indexes in one batch, or in a shorter and a longer one where the model then reads
+ * enough less padding to pay for the second batch. About half of a search's candidates are shorter
+ * than the longest read, and one batch pads them all to it. Padding does not change the scores.
+ */
+export const lengthBatches = (
+  pairs: ReadonlyArray<ReadonlyArray<number>>,
+): ReadonlyArray<ReadonlyArray<number>> => {
+  const sorted = Arr.sort(
+    pairs.map((_, index) => index),
+    Order.mapInput(Order.Number, (index: number) => pairs[index].length),
+  );
+  const longest = Math.max(0, ...pairs.map((pair) => pair.length));
+  // Every place to cut the sorted pairs in two; the first batch is padded to its own longest.
+  const least = sorted.slice(0, -1).reduce(
+    (best, index, before) => {
+      const at = before + 1;
+      const read = at * pairs[index].length + (sorted.length - at) * longest + batchCost;
+      return read < best.read ? { at, read } : best;
+    },
+    { at: sorted.length, read: sorted.length * longest },
+  );
+  return [sorted.slice(0, least.at), sorted.slice(least.at)].filter(Arr.isReadonlyArrayNonEmpty);
 };

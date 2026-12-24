@@ -8,8 +8,8 @@
  *   statement alone; or each statement on its own, a text keeping its best score. Items that are
  *   not recall needs have one query, so all four are the item's.
  * - how a pair longer than the model reads is cut (`PairCut`).
- * - how pairs go to the model: one batch padded to the longest pair, as the app runs them; each pair
- *   alone, which no padding can move; or two batches split by length where the padding is least.
+ * - how pairs go to the model: one batch padded to the longest pair; each pair alone, which no
+ *   padding can move; or a shorter and a longer batch, as the app runs them (`lengthBatches`).
  *
  * All variants of an item run back to back, so load on the machine falls on all of them alike. A
  * variant whose pairs and batching match one already run for the item takes its scores and time.
@@ -29,7 +29,7 @@ import {
   Order,
   Schema,
 } from "effect";
-import { PairCut, paddedBatch, pairTokens } from "../../src/memory/rerank/pairs.ts";
+import { lengthBatches, PairCut, paddedBatch, pairTokens } from "../../src/memory/rerank/pairs.ts";
 import { rerankModel } from "../../src/memory/rerank/reranker.ts";
 import { path } from "../../src/runtime/synchronous-path.ts";
 import { appReranker } from "./app-reranker.ts";
@@ -51,12 +51,14 @@ interface Variant {
 
 const head = PairCut.cases.head.make({});
 const longestFirst = PairCut.cases["longest-first"].make({});
+const closestPart = PairCut.cases["closest-part"].make({});
 
 /** The variants' names, the suffix of their runs' names. */
 const VariantName = Schema.Literals([
   "head",
   "head-single",
   "item-head",
+  "closest-split",
   "longest",
   "longest-single",
   "longest-split",
@@ -68,11 +70,12 @@ const VariantName = Schema.Literals([
 type VariantName = typeof VariantName.Type;
 const variantNames = VariantName.literals;
 
-/** The variants. `head` is what the app runs now. */
+/** The variants. `closest-split` is what the app runs now. */
 const inputVariants = {
   head: { query: "turn", cut: head, batching: "padded" },
   "head-single": { query: "turn", cut: head, batching: "single" },
   "item-head": { query: "item", cut: head, batching: "padded" },
+  "closest-split": { query: "turn", cut: closestPart, batching: "split" },
   longest: { query: "turn", cut: longestFirst, batching: "padded" },
   "longest-single": { query: "turn", cut: longestFirst, batching: "single" },
   "longest-split": { query: "turn", cut: longestFirst, batching: "split" },
@@ -118,23 +121,12 @@ const timed = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     value,
   }));
 
-/** Indexes of the pairs in batches: all, each alone, or two by length with the least padding. */
+/** Indexes of the pairs in batches: all, each alone, or split by length as the app does. */
 const batchesOf = (pairs: ReadonlyArray<ReadonlyArray<number>>, batching: Batching) => {
   const indexes = Arr.makeBy(pairs.length, (index) => index);
   if (batching === "padded") return [indexes];
   if (batching === "single") return indexes.map((index) => [index]);
-  const sorted = Arr.sort(
-    indexes,
-    Order.mapInput(Order.Number, (index: number) => pairs[index].length),
-  );
-  const width = (index: number) => pairs[sorted[index]].length;
-  // Splitting before `at` pads the first batch to the length at `at - 1`, the second to the last.
-  const padded = (at: number) =>
-    at * width(at - 1) + (sorted.length - at) * width(sorted.length - 1);
-  const at = Arr.reduce(Arr.range(1, sorted.length), sorted.length, (best, each) =>
-    padded(each) < padded(best) ? each : best,
-  );
-  return [sorted.slice(0, at), sorted.slice(at)].filter(Arr.isReadonlyArrayNonEmpty);
+  return lengthBatches(pairs);
 };
 
 export const rerankInputs = Effect.fn("searchSet.rerankInputs")(function* ({
@@ -173,6 +165,7 @@ export const rerankInputs = Effect.fn("searchSet.rerankInputs")(function* ({
   /** A cut's name, by which its pairs are shared between variants. */
   const cutName = PairCut.match({
     head: () => "head",
+    "closest-part": () => "closest-part",
     "longest-first": () => "longest-first",
     "query-share": ({ share }) => `query-share ${share}`,
   });
