@@ -58,7 +58,7 @@
 - `guardedChange`는 파일 쓰기가 파일 연산뿐인 변경에만 쓴다. 실패가 `TextFileIoFailed`가 아니고 defect도 없을 때만 `refused: true`(아무것도 바뀌지 않음)로 표시한다.
 - `PermissionReviewPayload.askedBy`는 이 필드가 생기기 전에 저장된 요청과 호환되도록 optional이다(없으면 review로 간주).
 - ts 스킬은 `CodeTools`가 실행한다. 프로그램에서 `ApprovedTools.runSkill`로 ts 스킬에 닿으면 `CodeSkillRejected(reason: "ts_skill")`로 거부한다.
-- 보드가 띄운 run(`project.toolScope?.boardRun`: 카드 agent, 검증자, 충돌 해결자)에서 읽기만 하는 것이 아닌 스크립트는 실행 전에 글로 두 가지를 본다(`cardRefusal`). 스크립트가 적은 경로가 run의 폴더와 임시 폴더 밖으로 나가면 `outside_card_folder`로, 읽기 git 명령의 표에 없는 `git` 단계가 있으면 `git_state`로 실행하지 않고 실패시킨다(`refused: true`). 벽이 아니라 실수를 잡는 장치다. `$`로 만든 경로, 프로그램이 스스로 고르는 경로, 다른 프로그램이 안에서 부르는 git은 보지 못한다. `boardRun`이 없는 run(채팅, 사본에서 도는 채팅)에는 적용하지 않는다.
+- 보드가 띄운 run(`project.toolScope?.boardRun`: 카드 agent, 검증자, 충돌 해결자)에서 읽기만 하는 것이 아닌 스크립트는 실행 전에 글로 두 가지를 본다(`cardRefusal`). 스크립트가 적은 경로가 run의 폴더와 임시 폴더 밖으로 나가면 `outside_card_folder`로, 저장소를 바꿀 수 있는 `git` 단계가 있으면 `git_state`로 실행하지 않고 실패시킨다(`refused: true`). `git_state`의 답은 걸린 명령과, 다른 커밋을 보는 방법(`git show`, `git archive`)을 말한다. 벽이 아니라 실수를 잡는 장치다. `$`로 만든 경로, 프로그램이 스스로 고르는 경로, 다른 프로그램이 안에서 부르는 git은 보지 못한다. `boardRun`이 없는 run(채팅, 사본에서 도는 채팅)에는 적용하지 않는다.
 - `run_skill` 타임아웃은 `[1, maxTimeoutSeconds]`로 고정되고 기본값은 `defaultTimeoutSeconds`다. `yieldMs` 기본값은 1000, 범위는 0~30000이다.
 - `write_outside_file`은 `expectedSha256`가 없으면 새 파일만 만들고, 있으면 기존 파일이 있어야 한다(없으면 `not_found`). 외부 경로는 `project.toolScope`로 제한된다.
 - 도구의 경로는 모두 `files/path-policy.ts` 한 정책으로 읽는다. 파일 도구와 `run_skill`의 `workdir`는 프로젝트 상대 경로와 프로젝트 안 절대 경로를 받고(결과의 `path`·`workdir`는 상대 경로), 그 밖의 절대 경로는 `outside_project`로 거부한다. `workdir`만 임시 폴더 아래 절대 경로도 받는다.
@@ -76,7 +76,7 @@
 - 자식 프로세스: `ApprovedTools.runSkill`과 `runCommand`가 `shell/run.ts`의 `runCommand`로 스크립트를 실행하고 `process.env`를 그대로 넘긴다(`ChildProcessSpawner`).
 - 파일 시스템: `write_outside_file`/`delete_outside_file`이 프로젝트 밖 텍스트 파일을 생성·교체·삭제한다(`createTextFileEffect`, `replaceTextFileEffect`, `deleteTextFileEffect`). 작업 디렉터리 해석 때 `/tmp`와 호스트 임시 디렉터리의 canonical 경로를 읽는다(`temporaryRoots`).
 - SQLite: `save_code_skill`이 `CodeSkills.save`로 스킬(SKILL.md, scripts/run.ts 또는 run.sh)을 그 대화의 후보로 `skill_candidates`에 저장한다. 사용자 폴더의 `.agents/skills`에는 쓰지 않는다.
-- 프로젝트 파일 도구(`FileTools`)가 `write_file`/`edit_file`/`delete_file`로 프로젝트 파일을 바꾼다. 목록·검색은 파일 시스템 페이징/스냅샷 캐시만 쓴다(`effects.ts` 주석 근거).
+- 프로젝트 파일 도구(`FileTools`)가 `write_file`/`edit_file`/`delete_file`로 프로젝트 파일을 바꾼다. 같은 파일의 변경은 읽기부터 쓰기까지 한 번에 하나씩 한다. 한 step의 호출은 함께 돌기 때문이다. `search_files`의 `directory`에 파일을 주면 그 파일 하나만 찾는다. 목록·검색은 파일 시스템 페이징/스냅샷 캐시만 쓴다(`effects.ts` 주석 근거).
 - 백그라운드 작업: `BackgroundTasks.start`가 작업 한 개당 `background_tasks` 한 행을 만들고, 끝나면 마스킹한 결과로 그 행을 바꾼다. 시작할 때 앞 프로세스가 남긴 실행 중 행을 `interrupted`로 바꾼다. 끝난 작업마다 `orchestrator_notifications`에 한 행을 넣는다(`OrchestratorNotifications.putOnce`: 작업이 끝날 때, 시작할 때 빠진 행, `waitResult`). `waitResult`는 그 행을 delivered로 바꾼다(`deliver`). 시작과 끝에 세션의 `run-state` 이벤트를 발행한다.
 - 메모리 도구와 리포트 증거 도구는 범위가 정해진 SELECT만 하고 아무것도 기록하지 않는다(`effects.ts` 주석 근거).
 - 네트워크: `kagi_search`/`kagi_extract`가 원격 Kagi API를 호출한다. 응답이 실패해도 요금이 나올 수 있다(`effects.ts` 주석 근거). `web_fetch`가 지정한 http(s) 페이지를 GET한다(요금 없음).

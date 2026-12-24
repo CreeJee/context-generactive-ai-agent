@@ -14,7 +14,6 @@ import {
 import { SqlClient, SqlSchema } from "effect/sql";
 import { summaryCharacters } from "../agent/compaction-policy.ts";
 import { asRunFailed, type RunHook, type StepRequest } from "../loop/run.ts";
-import { replayedToolCallIds } from "../model/compatible.ts";
 import { runTool } from "../tools/run-tool.ts";
 import { changeAuthoritySql } from "./changes.ts";
 import type { NodeLink } from "./edges.ts";
@@ -61,7 +60,7 @@ const entryFields = {
   evidence: Schema.optionalKey(
     Schema.Array(Schema.NonEmptyString).annotate({
       description:
-        "What it rests on: tool call IDs from this conversation, or memory node IDs. Required unless kind is open. Not file:line: cite the call that read the file.",
+        "The calls it rests on, each quoted as its tool's name and the part of its arguments that sets it apart: `read_file src/app.ts`, `run_command vp test`. The latest call with every quoted word is cited; give whole names, not parts of them. A memory node ID works too. Required unless kind is open.",
     }),
   ),
 };
@@ -109,15 +108,79 @@ export const memoView = (entries: ReadonlyArray<MemoEntry>) =>
 const lengthOf = (entries: ReadonlyArray<{ readonly text: string }>) =>
   Arr.reduce(entries, 0, (total, entry) => total + entry.text.length);
 
-/** Some cited ids were not found yet; `found` holds those that were. */
-class EvidencePending extends Schema.TaggedError<
-  EvidencePending,
-  { readonly brand: unique symbol }
->()("EvidencePending", {
-  found: Schema.declare((value): value is HashMap.HashMap<string, string> =>
-    HashMap.isHashMap(value),
-  ),
-}) {}
+/** How much of a call a quote is looked for in, from its start: file contents later on are not it. */
+const quotableCharacters = 400;
+/** How many of the latest calls a refusal shows, and how much of each. */
+const shownCalls = 8;
+const shownCallCharacters = 120;
+
+/** One answered call of the conversation: its tool's name and arguments as recorded. */
+const AnsweredCall = Schema.Struct({
+  toolName: Schema.String,
+  text: Schema.String,
+  resultId: Schema.String,
+});
+type AnsweredCall = typeof AnsweredCall.Type;
+
+/**
+ * The start of a recorded call as its arguments read, on one line: they are recorded as JSON, where
+ * the line end in `cd app\nvp test` would make one word of its `n` and the next line's `vp`.
+ */
+const readableCall = (recorded: string) =>
+  recorded.replace(/\\(?:u([0-9a-fA-F]{4})|([\s\S]))/gu, (_whole, code: string, letter: string) =>
+    code === undefined
+      ? letter.replace(/[nrtbf]/u, " ")
+      : String.fromCodePoint(Number.parseInt(code, 16)),
+  );
+
+/** The words a call is quoted by. One without a letter, such as a line range, says nothing. */
+const quotedWords = (text: string): ReadonlyArray<string> =>
+  (text.match(/[^\s"'`\\(),;:{}[\]<>=|…]+/gu) ?? [])
+    .filter((word) => /\p{L}/u.test(word))
+    .map((word) => word.replace(/^\.\/|[./]+$/gu, ""));
+
+/**
+ * How a word of a quote may stand in a word of a call, the surest way first: as that word, as some
+ * names of that path, or as the beginning of one of its names (`README`, `app.test`). `app.ts` is no
+ * part of `app.tsx` or `my-app.ts`.
+ */
+const waysToQuote: ReadonlyArray<(word: string, part: string) => boolean> = [
+  (word, part) => word === part,
+  (word, part) => `/${word}/`.includes(`/${part}/`),
+  (word, part) =>
+    `/${word}/`
+      .split(`/${part}`)
+      .some((after, index) => index > 0 && /^[^\p{L}\p{N}]/u.test(after)),
+];
+
+/**
+ * The latest call with every word of the quote, of the tool the quote names when it names one. A
+ * quote that fits several calls has to say more than their tool's name, and one that fits calls of
+ * several tools says nothing.
+ */
+const quotedCall = (
+  calls: ReadonlyArray<AnsweredCall & { readonly words: ReadonlyArray<string> }>,
+  quote: string,
+) => {
+  const words = quotedWords(quote);
+  if (words.length === 0) return Option.none();
+  const named = calls.filter(({ toolName }) => words.includes(toolName));
+  const asked = named.length > 0 ? named : calls;
+  const fitting = Arr.findFirst(waysToQuote, (fits) =>
+    Option.liftPredicate(
+      asked.filter((call) => words.every((part) => call.words.some((word) => fits(word, part)))),
+      Arr.isReadonlyArrayNonEmpty,
+    ),
+  ).pipe(Option.getOrElse((): ReadonlyArray<AnsweredCall> => []));
+  return Arr.head(fitting).pipe(
+    Option.filter(
+      ({ toolName }) =>
+        fitting.length === 1 ||
+        (words.some((word) => word !== toolName) &&
+          fitting.every((call) => call.toolName === toolName)),
+    ),
+  );
+};
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -153,54 +216,48 @@ const make = Effect.gen(function* () {
     execute: ({ projectId, ids }) =>
       sql`SELECT id FROM nodes WHERE id IN ${sql.in(ids)} AND project_id = ${projectId}`,
   });
-  // Newest first, so the first recorded result of a call is the one a key keeps.
-  const sessionResults = SqlSchema.findAll({
+  /** The conversation's answered calls but its memo changes, latest first. */
+  const answeredCalls = SqlSchema.findAll({
     Request: Schema.String,
-    Result: Schema.Struct({ tool_call_id: Schema.String, id: Schema.String }),
+    Result: AnsweredCall,
     execute: (sessionId) => sql`
-      SELECT json_extract(detail, '$.toolCallId') AS tool_call_id, id FROM nodes
-      WHERE session_id = ${sessionId} AND kind = 'tool_result'
-        AND json_extract(detail, '$.toolCallId') > ''
-      ORDER BY seq DESC`,
+      SELECT json_extract(call.detail, '$.toolName') AS "toolName",
+        substr(call.text, 1, ${quotableCharacters}) AS text, answer.to_id AS "resultId"
+      FROM nodes call JOIN edges answer ON answer.from_id = call.id AND answer.kind = 'returns'
+      WHERE call.session_id = ${sessionId} AND call.kind = 'tool_call'
+        AND json_extract(call.detail, '$.toolName') <> ${updateMemo.name}
+      ORDER BY call.seq DESC`,
   });
 
   /**
-   * The node each cited id names: a node of the project as it is, or a tool call of this
-   * conversation by its result, also under the id a replayed request gave it. A call's result is
-   * recorded as its step ends, beside the run, so a call the model just read is looked for again a
-   * few times.
+   * The node each piece of evidence names: a node of the project by its id, or the result of the
+   * call it quotes. A call is recorded as its step ends, beside the run, so a call the model just
+   * read is looked for again a few times.
    */
   const resolve = (binding: MemoBinding, cited: ReadonlyArray<string>) => {
     const asked = Arr.dedupe(cited);
-    const lookup = Effect.gen(function* () {
+    return Effect.gen(function* () {
       const asNodes = Arr.isReadonlyArrayNonEmpty(asked)
         ? yield* projectNodes({ projectId: binding.projectId, ids: asked })
         : [];
-      const results = yield* sessionResults(binding.sessionId);
-      const byCall = HashMap.fromIterable(
-        Iterable.flatMap(results, ({ tool_call_id, id }) =>
-          Iterable.map(
-            [tool_call_id, ...replayedToolCallIds(tool_call_id)],
-            (seen) => [seen, id] as const,
-          ),
+      const calls = (yield* answeredCalls(binding.sessionId)).map((call) => ({
+        ...call,
+        text: readableCall(call.text),
+      }));
+      const quotable = calls.map((call) => ({ ...call, words: quotedWords(call.text) }));
+      const byQuote = asked.flatMap((quote) =>
+        Option.toArray(quotedCall(quotable, quote)).map(
+          ({ resultId }) => [quote, resultId] as const,
         ),
       );
-      const found = HashMap.union(
-        byCall,
-        HashMap.fromIterable(Iterable.map(asNodes, ({ id }) => [id, id] as const)),
-      );
-      const inAsked = HashMap.filter(found, (_node, id) => asked.includes(id));
-      return yield* asked.every((id) => HashMap.has(inAsked, id))
-        ? Effect.succeed(inAsked)
-        : Effect.fail(EvidencePending.make({ found: inAsked }));
-    });
-    return lookup.pipe(
-      Effect.retry({
-        while: (failure) => failure._tag === "EvidencePending",
+      const byId = asNodes.map(({ id }) => [id, id] as const);
+      return { calls, found: HashMap.fromIterable([...byQuote, ...byId]) };
+    }).pipe(
+      Effect.repeat({
+        until: ({ found }) => HashMap.size(found) === asked.length,
         schedule: Schedule.spaced("100 millis"),
         times: 10,
       }),
-      Effect.catchTag("EvidencePending", ({ found }) => Effect.succeed(found)),
     );
   };
 
@@ -222,9 +279,9 @@ const make = Effect.gen(function* () {
       inFlow: false,
     });
 
-  const cites = (entry: WrittenEntry, resolved: HashMap.HashMap<string, string>) =>
+  const cites = (entry: WrittenEntry, found: HashMap.HashMap<string, string>) =>
     Arr.dedupe(
-      (entry.evidence ?? []).flatMap((id) => Option.toArray(HashMap.get(resolved, id))),
+      (entry.evidence ?? []).flatMap((cited) => Option.toArray(HashMap.get(found, cited))),
     ).map((nodeId): NodeLink => ({ kind: "cites", nodeId }));
 
   /** Applies a memo change, all of it or, when any part is refused, none of it. */
@@ -236,9 +293,12 @@ const make = Effect.gen(function* () {
       const replaced = input.replace ?? [];
       const removed = input.remove ?? [];
       const written: ReadonlyArray<WrittenEntry> = [...added, ...replaced];
-      const resolved = yield* resolve(
+      const { calls, found } = yield* resolve(
         binding,
         written.flatMap((entry) => entry.evidence ?? []),
+      );
+      const notFound = Arr.dedupe(written.flatMap((entry) => entry.evidence ?? [])).filter(
+        (cited) => !HashMap.has(found, cited),
       );
       const gone = HashSet.fromIterable([...replaced.map((entry) => entry.id), ...removed]);
       const after =
@@ -250,12 +310,19 @@ const make = Effect.gen(function* () {
         ...written
           .filter((entry) => entry.kind !== "open" && (entry.evidence ?? []).length === 0)
           .map((entry) => `"${entry.text}" needs evidence: only open entries go without.`),
-        ...Arr.dedupe(written.flatMap((entry) => entry.evidence ?? []))
-          .filter((id) => !HashMap.has(resolved, id))
-          .map(
-            (id) =>
-              `Evidence ${id} is neither a tool call ID of this conversation nor a memory node ID of this project. For a file, cite the call that read it.`,
-          ),
+        ...notFound.map(
+          (cited) => `Evidence "${cited}" does not say which call of this conversation it means.`,
+        ),
+        ...(notFound.length > 0
+          ? [
+              [
+                "Quote a call by its tool's name and part of its arguments; a call of this same step can be cited from the next one. The latest calls:",
+                ...calls
+                  .slice(0, shownCalls)
+                  .map(({ text }) => `- ${text.slice(0, shownCallCharacters)}`),
+              ].join("\n"),
+            ]
+          : []),
         ...(after > summaryCharacters && after > lengthOf(before)
           ? [
               `The memo would hold ${after} characters, over ${summaryCharacters}: replace or remove entries first.`,
@@ -267,14 +334,14 @@ const make = Effect.gen(function* () {
       yield* Effect.gen(function* () {
         yield* Effect.forEach(
           added,
-          (entry) => note(binding, entry.kind, entry.text, cites(entry, resolved)),
+          (entry) => note(binding, entry.kind, entry.text, cites(entry, found)),
           { discard: true, concurrency: 1 },
         );
         yield* Effect.forEach(
           replaced,
           (entry) =>
             note(binding, entry.kind, entry.text, [
-              ...cites(entry, resolved),
+              ...cites(entry, found),
               { kind: "supersedes", nodeId: entry.id },
             ]),
           { discard: true, concurrency: 1 },
