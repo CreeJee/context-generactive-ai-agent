@@ -669,7 +669,7 @@ const make = Effect.gen(function* () {
 
     /**
      * Puts every failed statement back in the queue with its attempts and automatic retries
-     * restored. Finished runs interpret them a few batches at a time, newest conversation first.
+     * restored. Finished runs and imports interpret them a few batches at a time, newest conversation first.
      */
     retryFailed: Effect.andThen(
       Effect.flatMap(nowIso, requeueAllFailed),
@@ -682,7 +682,7 @@ const make = Effect.gen(function* () {
 export class Interpreter extends Context.Service<
   Interpreter,
   Effect.Success<typeof make> & {
-    /** Whether finished runs start interpretation on their own. Tests run it by hand instead. */
+    /** Whether finished runs and imports start interpretation on their own. Tests run it by hand. */
     readonly automatic: boolean;
   }
 >()("memory-agent/memory/interpret/Interpreter") {

@@ -1,6 +1,6 @@
 import * as Num from "effect/Number";
 import { NodeWorker } from "@effect/platform-node";
-import { ignoreLogged, logFailure } from "../runtime/logged-failures.ts";
+import { ignoreLogged, logDefect, logFailure } from "../runtime/logged-failures.ts";
 import {
   healthyLoop,
   LoopStep,
@@ -14,6 +14,7 @@ import { DateTime, Clock, Semaphore } from "effect";
 import { Worker } from "node:worker_threads";
 import {
   Array as EffectArray,
+  Cause,
   Context,
   Data,
   Deferred,
@@ -149,7 +150,10 @@ const rpcSession = (setup: ImportWorkerSetup) =>
     Effect.catchTag("WorkerError", () => Effect.fail(ImportWorkerFailed.make({ reason: "start" }))),
   );
 
-const make = (watching: boolean, home: string) =>
+/** Interprets statements that wait for it. Its errors are logged by tag. */
+type Interpretation = Effect.Effect<unknown, { readonly _tag: string }>;
+
+const make = (watching: boolean, home: string, interpret: Interpretation) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const storage = yield* StorageRoot;
@@ -366,11 +370,33 @@ const make = (watching: boolean, home: string) =>
       oneDrainAtATime.withPermits(1),
     );
 
+    const interpreting = yield* FiberHandle.make();
+    /**
+     * Interprets some of what is waiting, unless imported statements are not to be. Its model calls
+     * take longer than a pass may wait, so passes go on beside it; one asked for meanwhile is left
+     * to the pass after.
+     */
+    const interpretInBackground = FiberHandle.run(
+      interpreting,
+      config.read.pipe(
+        Effect.flatMap((settings) =>
+          Effect.when(interpret, Effect.succeed(settings.importsInterpret ?? true)),
+        ),
+        // Statements stay pending; a later pass or run interprets them. No one waits for this, so
+        // the log is where a failure or a defect shows.
+        Effect.catch(logFailure("import_interpret_failed")),
+        Effect.catchDefect((defect) => logDefect("import_interpret_failed")(Cause.die(defect))),
+      ),
+      { onlyIfMissing: true },
+    );
+    /** What follows a pass that wrote nodes. Interpretation searches them, so it comes last. */
+    const settleWritten = Effect.andThen(backfill, interpretInBackground);
+
     /** Starts a pass (or joins the running one) and returns at once; its backlog follows it. */
     const startPass = Effect.flatMap(begin, (done) =>
       Effect.forkIn(
         Deferred.await(done).pipe(
-          Effect.flatMap((written) => (written > 0 ? backfill : Effect.void)),
+          Effect.flatMap((written) => (written > 0 ? settleWritten : Effect.void)),
           // The pass already recorded its outcome; settings shows it.
           ignoreLogged("import_pass_failed"),
         ),
@@ -394,7 +420,7 @@ const make = (watching: boolean, home: string) =>
     const watchLoop = Effect.gen(function* () {
       const settings = yield* config.read;
       const pass = Effect.flatMap(runOnce, (written) =>
-        Effect.when(backfill, Effect.succeed(written > 0)),
+        Effect.when(settleWritten, Effect.succeed(written > 0)),
       );
       yield* Effect.when(pass, Effect.succeed(settings.importsEnabled === true));
     }).pipe(
@@ -477,16 +503,22 @@ const make = (watching: boolean, home: string) =>
 /**
  * Migrates other coding agents' local transcripts into this app's memory, and keeps following them
  * as they grow. Reads only; the transcripts stay where their tool wrote them. The reading runs in a
- * worker thread; this service starts passes, reports on them and embeds what they wrote.
+ * worker thread; this service starts passes, reports on them, embeds what they wrote and has it
+ * interpreted.
  */
 export class Importer extends Context.Service<Importer, Effect.Success<ReturnType<typeof make>>>()(
   "memory-agent/imports/importer",
 ) {
-  static readonly layer = (watching: boolean = true, home?: string) =>
+  /** `interpret` interprets statements waiting for it; none without a model to call, as in the CLI. */
+  static readonly layer = (
+    watching: boolean = true,
+    home?: string,
+    interpret: Interpretation = Effect.void,
+  ) =>
     Layer.effect(
       Importer,
       Effect.flatMap(home === undefined ? homeDirectory : Effect.succeed(home), (home) =>
-        make(watching, home),
+        make(watching, home, interpret),
       ),
     );
 }
