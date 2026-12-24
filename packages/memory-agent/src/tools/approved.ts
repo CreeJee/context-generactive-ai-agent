@@ -201,6 +201,7 @@ const make = Effect.gen(function* () {
         cwd,
         roots: Arr.dedupe([project.root, realRoot, "/tmp", temporary, ...realTemporary]),
         home: yield* homeDirectory,
+        rootEntries: yield* Effect.option(fileSystem.readDirectory("/")),
       });
       // A path is looked at first: `git -C ../.. status` is refused for where it goes.
       return Option.orElse(
@@ -211,10 +212,10 @@ const make = Effect.gen(function* () {
           ),
         ),
         () =>
-          Option.map(gitStateChange(script), () =>
+          Option.map(gitStateChange(script), (command) =>
             scriptRefused(
               "git_state",
-              "This card's commands may not change git state (commit, branch, reset, checkout, push, tag, merge, rebase…); the owner does that after you finish. Leave your changes in the files.",
+              `This card's commands may not change git state (commit, branch, reset, checkout, stash, worktree, push, tag, merge, rebase…), and this one may: ${command}. The owner does that after you finish. Leave your changes in the files. To look at another commit, use git show <rev>:<path>, or copy its files out: base=$(mktemp -d) && git archive <rev> | tar -x -C "$base" && echo "$base"`,
             ),
           ),
       );

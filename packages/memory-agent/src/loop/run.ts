@@ -36,7 +36,7 @@ import { fromPrompt, optionsKey, PartOptions, toPrompt } from "../model/prompt.t
 import { toolParameters } from "../model/tool-schema.ts";
 import { optionalProperty } from "../optional-property.ts";
 import { userDenied } from "../permissions/refusals.ts";
-import { lazyToolsFor } from "../tools/discovery.ts";
+import { DeferredTool, lazyToolsFor, type OfferedTools } from "../tools/discovery.ts";
 import { ToolFailed } from "../tools/failure.ts";
 import { callOutputEvent, latestOutput } from "./call-output.ts";
 import { jsonSchemaIssues, prepareRepaired } from "../tools/input-repair.ts";
@@ -100,12 +100,13 @@ export interface RunScope {
   readonly inBackground: (write: Effect.Effect<void, RunFailed>) => Effect.Effect<void>;
 }
 
-/** What one model step is asked with. */
-export interface StepRequest {
+/**
+ * What one model step is asked with. Its `tools` are the run's, with the lazy ones it discovered so
+ * far unless those are deferred.
+ */
+export interface StepRequest extends OfferedTools {
   readonly system: ReadonlyArray<string>;
   readonly history: ReadonlyArray<StoredMessage>;
-  /** The tools the step offers: the run's, with the lazy ones it discovered so far. */
-  readonly tools: ReadonlyArray<RunTool>;
 }
 
 /** A call and the answer it got. */
@@ -227,6 +228,8 @@ export interface RunSpec<R> {
   readonly hooks: ReadonlyArray<RunHook<R>>;
   /** A failed model call as the user sees it, which never shows a provider's text. */
   readonly modelFailure: (error: AiError.AiError | Schema.SchemaError) => RunFailed;
+  /** Whether the model takes lazy tools it holds back until found (`RunModel.defersTools`). */
+  readonly defersTools?: boolean;
   /** The message that tells the model the tool calls of a step an earlier run was cut in. */
   readonly cutCallsMessage: (
     calls: ReadonlyArray<CheckedCutCall>,
@@ -393,8 +396,17 @@ const issueList = (issues: ReadonlyArray<string>) =>
     ...(issues.length > listedIssues ? [`and ${issues.length - listedIssues} more`] : []),
   ].join(", ");
 
-/** What the model reads for arguments that do not match their tool's schema. */
-const invalidInput = (tool: RunTool, { call, sent }: OfferedCall, error: Schema.SchemaError) =>
+/**
+ * What the model reads for arguments that do not match their tool's schema. It may have called a
+ * `deferred` tool by name without reading its schema, which no later request shows either, so the
+ * schema goes along.
+ */
+const invalidInput = (
+  tool: RunTool,
+  { call, sent }: OfferedCall,
+  error: Schema.SchemaError,
+  deferred: boolean,
+) =>
   [
     `Input validation failed for tool ${call.name}: ${issueList(
       Option.getOrElse(
@@ -403,6 +415,7 @@ const invalidInput = (tool: RunTool, { call, sent }: OfferedCall, error: Schema.
       ),
     )}`,
     `Received arguments: ${sent.text}`,
+    ...(deferred ? [`Input schema: ${JSON.stringify(toolParameters(tool.tool))}`] : []),
   ].join("\n");
 
 /** The interrupt that asks the user to approve a call of a tool that needs it. */
@@ -597,10 +610,17 @@ type ListedTool = Tool.Tool<
  * The toolkit a step offers. It only lists the tools to the provider: the loop resolves no call
  * through it, so none of the services `Tool.Any` leaves open is ever asked for.
  */
-const toolkitOf = (tools: ReadonlyArray<RunTool>, providerTools: ReadonlyArray<Tool.Any>) =>
+const toolkitOf = (
+  { tools, deferredTools = [] }: OfferedTools,
+  providerTools: ReadonlyArray<Tool.Any>,
+) =>
   Toolkit.make(
     // SAFETY: with `disableToolCallResolution` no handler runs and no arguments are encoded.
-    ...[...tools.map(({ tool }) => tool), ...providerTools].map((tool) => tool as ListedTool),
+    ...[
+      ...tools.map(({ tool }) => tool),
+      ...deferredTools.map(({ tool }) => tool.annotate(DeferredTool, true)),
+      ...providerTools,
+    ].map((tool) => tool as ListedTool),
   );
 
 const isRunFailed = Schema.is(RunFailed);
@@ -632,7 +652,7 @@ const runAccepted = Effect.fnUntraced(function* <R>(
   const { threadId, runId } = input;
   const run = { threadId, runId };
   const hooks = spec.hooks;
-  const tools = yield* lazyToolsFor(spec.tools, input.conversation);
+  const tools = yield* lazyToolsFor(spec.tools, input.conversation, spec.defersTools);
   const approvals = approvalsOf(resumed);
   const reviews = reviewsOf(resumed);
   const conversation = yield* Ref.make(input.conversation);
@@ -758,7 +778,12 @@ const runAccepted = Effect.fnUntraced(function* <R>(
         Effect.succeed(Option.exists(approval, Approval.$is("Declined"))),
       );
       const prepared = yield* prepareRepaired(tool)(call.params).pipe(
-        Effect.catch((error) => refused("invalid_input", invalidInput(tool, offered, error))),
+        Effect.catch((error) =>
+          refused(
+            "invalid_input",
+            invalidInput(tool, offered, error, tool.lazy && spec.defersTools === true),
+          ),
+        ),
       );
       // The call as the approval and the hooks see it, and as it runs.
       const planned = yield* Option.match(Option.fromNullishOr(tool.plan), {
@@ -785,7 +810,12 @@ const runAccepted = Effect.fnUntraced(function* <R>(
                 })),
             }),
           ).pipe(
-            Effect.catch((error) => refused("invalid_input", invalidInput(tool, offered, error))),
+            Effect.catch((error) =>
+              refused(
+                "invalid_input",
+                invalidInput(tool, offered, error, tool.lazy && spec.defersTools === true),
+              ),
+            ),
           ),
       });
       // A resumed call runs only with the arguments the user answered about. When its plan now
@@ -1005,11 +1035,11 @@ const runAccepted = Effect.fnUntraced(function* <R>(
         ),
         Effect.uninterruptible,
       );
-      const offeredTools = yield* tools.offered;
+      const stepTools = yield* tools.offered;
       // The time from here to the model call is the hooks' (memory recall, compaction, images).
       const makeRequest = Effect.reduce(
         hooks.flatMap((hook) => hook.request ?? []),
-        (): StepRequest => ({ system: spec.system, history: current, tools: offeredTools }),
+        (): StepRequest => ({ system: spec.system, history: current, ...stepTools }),
         (sent, hook) => hook(scope, sent),
       ).pipe(Effect.withSpan("RunLoop.request"));
       const firstRequest = yield* makeRequest;
@@ -1128,7 +1158,7 @@ const runAccepted = Effect.fnUntraced(function* <R>(
         spec.model
           .streamText({
             prompt: toPrompt(request.history, request.system),
-            toolkit: toolkitOf(request.tools, spec.providerTools ?? []),
+            toolkit: toolkitOf(request, spec.providerTools ?? []),
             disableToolCallResolution: true,
             toolCallValidation: "deferred",
           })

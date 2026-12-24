@@ -164,7 +164,7 @@ export const toolRequestBodies = (modelTools: ReadonlyArray<Tool.Any>) =>
 /** The requests for a tool set as the loop offers it, lazy ones by name. */
 export const runToolRequestBodies = (runTools: ReadonlyArray<RunTool>) =>
   Effect.flatMap(lazyToolsFor(runTools, []), (lazyTools) =>
-    Effect.flatMap(lazyTools.offered, (offered) =>
+    Effect.flatMap(lazyTools.offered, ({ tools: offered }) =>
       toolRequestBodies(offered.map((tool) => tool.tool)),
     ),
   );

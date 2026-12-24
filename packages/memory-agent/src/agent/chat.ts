@@ -909,6 +909,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
       toolResultIds: (toolCallIds) => nodes.toolResultIds(sessionId, toolCallIds),
       nodeTexts: nodes.texts,
       userMessages: nodes.userMessages(sessionId),
+      memoNote: memos.noteFor(sessionId),
     };
     if (!(project !== undefined)) return base;
     return {
@@ -2609,8 +2610,6 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           contextEngine.afterRun(sessionId, selection),
           // Last to choose the history sent to the model; only retained local images are inlined.
           runContext.hook,
-          // After compaction: the memo is shown at the end of every request, never left out.
-          memos.hookFor(sessionId),
           yield* modelImagesHook(attachments),
           contextUsageHook({
             windowTokens: Effect.sync(window),
@@ -2665,6 +2664,7 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
             providerTools: providerTools.map(({ modelTool }) => modelTool),
             hooks,
             modelFailure: modelFailureOf(runModel.shownFailure),
+            defersTools: runModel.defersTools ?? false,
             cutCallsMessage,
             checkCutCall: cutCallChecks.checkerFor({
               background: Option.some(background),
