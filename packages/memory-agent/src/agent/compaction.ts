@@ -35,6 +35,7 @@ import { firstChange } from "../chat-store/thread-messages.ts";
 import { asRunFailed, type RunHook } from "../loop/run.ts";
 import { ignoreLogged } from "../runtime/logged-failures.ts";
 import { toolParameters } from "../model/tool-schema.ts";
+import { isDiscoveryCall } from "../tools/discovery.ts";
 import type { RunTool } from "../tools/run-tool.ts";
 import { RunStore } from "../loop/store.ts";
 import type { ModelHandoffFailed } from "./model-handoff.ts";
@@ -894,7 +895,8 @@ const endAt = (
 
 /**
  * Where the first step from `from` whose output is not recorded yet starts, the end when there is
- * none. Nothing could read such an output again, so it is not left out until it is recorded.
+ * none. Nothing could read such an output again, so it is not left out until it is recorded. What a
+ * discovery call found is never recorded, and the run keeps it for itself.
  */
 const firstUnrecorded = (
   messages: ReadonlyArray<ConversationMessage>,
@@ -907,7 +909,9 @@ const firstUnrecorded = (
       (message, index) =>
         index >= from &&
         message.role === "assistant" &&
-        (message.toolCalls ?? []).some((call) => toolResultId(call.id) === null),
+        (message.toolCalls ?? []).some(
+          (call) => !isDiscoveryCall(call.function.name) && toolResultId(call.id) === null,
+        ),
     ),
     () => messages.length,
   );

@@ -88,6 +88,7 @@ export function createSubscriptionRuntimeImplementation(provider: SubscriptionAc
               // As TanStack wrote it: the adapter's name and kind.
               source: { provider, api: "text", model: chosen.model },
               shownFailure: shownSubscriptionFailure,
+              defersTools: provider === "anthropic",
               promptCacheFor: promptCacheFor[provider][run.cacheRetention],
             };
           }),

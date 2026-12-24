@@ -239,6 +239,11 @@ export interface RunModel {
   /** Written on every message the model writes; replay compares it with the model it sends to. */
   readonly source: typeof MessageSource.Type;
   readonly shownFailure: (error: AiError.AiError) => ShownFailure;
+  /**
+   * The provider takes tools it holds back until a discovery answer names them, so a run sends it
+   * every lazy tool from the start (`tools/discovery.ts`).
+   */
+  readonly defersTools?: boolean;
   /** Pinned connection identity for detecting a server change without retaining credentials. */
   readonly historyKey?: string;
   /**

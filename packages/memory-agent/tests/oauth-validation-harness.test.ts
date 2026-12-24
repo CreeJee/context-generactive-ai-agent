@@ -944,7 +944,7 @@ describe("provider wire contracts", () => {
     );
   });
 
-  it.live("classifies only Anthropic cache-feature HTTP rejection for safe fallback", () =>
+  it.live("classifies only an Anthropic rejection of a request feature for safe fallback", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const store = new MemoryCredentialStore();
@@ -963,6 +963,28 @@ describe("provider wire contracts", () => {
               }),
             ),
         });
+        const deferralRejected = yield* createSubscriptionOAuthClient({
+          protocol: providerProtocols.anthropic,
+          store,
+          fetch: () =>
+            Promise.resolve(
+              new Response(
+                '{"error":{"message":"tools.3: cache_control and defer_loading cannot be combined"}}',
+                { status: 400 },
+              ),
+            ),
+        });
+        const schemaRejected = yield* createSubscriptionOAuthClient({
+          protocol: providerProtocols.anthropic,
+          store,
+          fetch: () =>
+            Promise.resolve(
+              new Response(
+                '{"type":"error","error":{"type":"invalid_request_error","message":"tools.4.custom.input_schema: JSON schema is invalid."}}',
+                { status: 400 },
+              ),
+            ),
+        });
         const unrelated = yield* createSubscriptionOAuthClient({
           protocol: providerProtocols.anthropic,
           store,
@@ -977,9 +999,11 @@ describe("provider wire contracts", () => {
         const drain = (harness: SubscriptionOAuthClient) =>
           Stream.runDrain(harness.stream('{"model":"test","stream":true}'));
 
-        expect(yield* Effect.flip(drain(cacheRejected))).toBeInstanceOf(
-          ProviderFeatureRejectedError,
-        );
+        const rejected = (feature: ProviderFeatureRejectedError["feature"]) =>
+          ProviderFeatureRejectedError.make({ provider: "anthropic", feature, status: 400 });
+        expect(yield* Effect.flip(drain(cacheRejected))).toEqual(rejected("prompt-cache"));
+        expect(yield* Effect.flip(drain(deferralRejected))).toEqual(rejected("deferred-tools"));
+        expect(yield* Effect.flip(drain(schemaRejected))).toEqual(rejected("tool-schemas"));
         const unrelatedFailure = yield* Effect.flip(drain(unrelated));
         expect(unrelatedFailure).toBeInstanceOf(ProviderStreamFailed);
         expect(unrelatedFailure).toMatchObject({
