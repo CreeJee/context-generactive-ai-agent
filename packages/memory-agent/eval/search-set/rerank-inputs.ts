@@ -121,11 +121,13 @@ const timed = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     value,
   }));
 
-/** Indexes of the pairs in batches: all, each alone, or split by length as the app does. */
-const batchesOf = (pairs: ReadonlyArray<ReadonlyArray<number>>, batching: Batching) => {
-  const indexes = Arr.makeBy(pairs.length, (index) => index);
-  if (batching === "padded") return [indexes];
-  if (batching === "single") return indexes.map((index) => [index]);
+/** The pairs in batches: all together, each alone, or split by length as the app does. */
+const batchesOf = (
+  pairs: ReadonlyArray<ReadonlyArray<number>>,
+  batching: Batching,
+): ReadonlyArray<ReadonlyArray<ReadonlyArray<number>>> => {
+  if (batching === "padded") return [pairs];
+  if (batching === "single") return Arr.map(pairs, Arr.of);
   return lengthBatches(pairs);
 };
 
@@ -187,24 +189,17 @@ export const rerankInputs = Effect.fn("searchSet.rerankInputs")(function* ({
   /** Scores of the pairs, the same pairs scored once as the app does, in the variant's batches. */
   const scored = (pairs: ReadonlyArray<ReadonlyArray<number>>, batching: Batching) =>
     Effect.gen(function* () {
-      const keys = pairs.map((pair) => pair.join(","));
-      const distinct = Arr.dedupe(keys);
-      const unique = distinct.map((key) => pairs[keys.indexOf(key)]);
-      const results = yield* Effect.forEach(
-        batchesOf(unique, batching),
+      const scoredPairs = yield* Effect.forEach(
+        batchesOf(Arr.dedupe(pairs), batching),
         (batch) =>
-          Effect.map(
-            reranker.run(paddedBatch({ pairs: batch.map((index) => unique[index]), padId })),
-            (scores) => batch.map((index, at) => [index, scores[at]] as const),
+          Effect.map(reranker.run(paddedBatch({ pairs: batch, padId })), (scores) =>
+            Arr.zip(batch, scores),
           ),
         { concurrency: 1 },
       );
-      const byIndex = HashMap.fromIterable(results.flat());
-      return keys.map((key) =>
-        Option.getOrElse(
-          HashMap.get(byIndex, distinct.indexOf(key)),
-          () => Number.NEGATIVE_INFINITY,
-        ),
+      const scoreByPair = HashMap.fromIterable(Arr.flatten(scoredPairs));
+      return yield* Effect.fromOption(
+        Option.all(Arr.map(pairs, (pair) => HashMap.get(scoreByPair, pair))),
       );
     });
 

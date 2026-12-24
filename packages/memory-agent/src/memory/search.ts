@@ -14,6 +14,7 @@ import {
   Fiber,
   Layer,
   Match,
+  pipe,
   Result,
   Schema,
 } from "effect";
@@ -622,12 +623,17 @@ const make = (tuning: SearchTuning) =>
       readonly spans: MutableHashMap.MutableHashMap<string, ChunkSpan>;
       readonly terms: readonly string[];
     }) {
-      const fusedScore = (id: string) =>
-        Option.getOrElse(MutableHashMap.get(input.seeds, id), () => 0);
-      const candidates = EffectArray.sort(
-        EffectArray.dedupe(alternate(input.lists.map((list) => list.slice(0, rerankDepth)))),
-        Order.mapInput(Order.flip(Num.Order), fusedScore),
-      ).slice(0, rerankedCandidates);
+      const candidates = pipe(
+        input.lists,
+        EffectArray.map(EffectArray.take(rerankDepth)),
+        alternate,
+        EffectArray.dedupe,
+        EffectArray.sortWith(
+          (id) => Option.getOrElse(MutableHashMap.get(input.seeds, id), () => 0),
+          Order.flip(Num.Order),
+        ),
+        EffectArray.take(rerankedCandidates),
+      );
       if (candidates.length === 0) return input.seeds;
       const byId = HashMap.fromIterable(
         Iterable.map(yield* storageRead(nodeTexts(candidates)), (row) => [row.id, row] as const),

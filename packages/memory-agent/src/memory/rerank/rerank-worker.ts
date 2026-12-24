@@ -49,7 +49,7 @@ const failure =
   <C>(cause: C) =>
     RerankWorkerFailed.make({ stage, reason: String(nativeFailure(Cause.fail(cause)).cause) });
 
-/** The model returned more than one logit per pair: not a single-score reranker. */
+/** The model did not return one logit per pair: not a single-score reranker. */
 class NotOneLogit extends Schema.TaggedError<NotOneLogit, { readonly brand: unique symbol }>()(
   "NotOneLogit",
   { dims: Schema.Array(Schema.Finite) },
@@ -73,7 +73,7 @@ const batchScores = Effect.fn("RerankWorker.batch")(function* (
     ),
   );
   const dims: ReadonlyArray<number> = logits.dims;
-  if (dims[1] !== 1) return yield* NotOneLogit.make({ dims });
+  if (dims[0] !== pairs.length || dims[1] !== 1) return yield* NotOneLogit.make({ dims });
   return Array.from(logits.to("float32").data, Number);
 });
 
@@ -83,27 +83,22 @@ const score = Effect.fn("RerankWorker.score")(function* (
   query: string,
   texts: readonly string[],
 ) {
-  // The tokens the model reads of each pair. Pairs that read the same are scored once.
-  const read = pairs(query, texts);
-  const keys = read.map((tokens) => tokens.join(","));
-  const distinct = Arr.dedupe(keys);
-  const unique = distinct.map((key) => read[keys.indexOf(key)]);
-  const batches = lengthBatches(unique);
-  const scored = yield* Effect.forEach(
+  const pairsRead = pairs(query, texts);
+  // Pairs that read the same are scored once.
+  const batches = lengthBatches(Arr.dedupe(pairsRead));
+  const scoredPairs = yield* Effect.forEach(
     batches,
     (batch) =>
-      batchScores(
-        { tokenizer, model },
-        batch.map((index) => unique[index]),
-      ),
+      Effect.map(batchScores({ tokenizer, model }, batch), (scores) => Arr.zip(batch, scores)),
     { concurrency: 1 },
   );
-  const scores = HashMap.fromIterable(
-    batches.flatMap((batch, at) => batch.map((index, pair) => [index, scored[at][pair]] as const)),
-  );
-  yield* Effect.annotateCurrentSpan({ pairs: unique.length, batches: batches.length });
-  return keys.map((key) =>
-    Option.getOrElse(HashMap.get(scores, distinct.indexOf(key)), () => Number.NEGATIVE_INFINITY),
+  const scoreByPair = HashMap.fromIterable(Arr.flatten(scoredPairs));
+  yield* Effect.annotateCurrentSpan({
+    pairs: HashMap.size(scoreByPair),
+    batches: batches.length,
+  });
+  return yield* Effect.fromOption(
+    Option.all(Arr.map(pairsRead, (pair) => HashMap.get(scoreByPair, pair))),
   );
 });
 
