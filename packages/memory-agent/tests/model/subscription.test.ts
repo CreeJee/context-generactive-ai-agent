@@ -1,6 +1,15 @@
 import { it } from "@effect/vitest";
 // Stream fakes implement the subscription client contract.
-import { Effect, Logger, MutableRef, Option, References, Schema, Stream } from "effect";
+import {
+  Array as Arr,
+  Effect,
+  Logger,
+  MutableRef,
+  Option,
+  References,
+  Schema,
+  Stream,
+} from "effect";
 import { Prompt, Tool, Toolkit } from "effect/ai";
 import { describe, expect } from "vite-plus/test";
 import type { StoredMessage } from "../../src/chat-store/schema.ts";
@@ -48,6 +57,29 @@ const prompt = Prompt.make([
 const Path = Schema.Struct({ path: Schema.String });
 const readFile = Tool.make("read_file", { parameters: Path });
 const deleteFile = Tool.make("delete_file", { parameters: Path }).annotate(DeferredTool, true);
+const issueProperties = {
+  type: "object",
+  properties: { id: { type: "string" }, url: { type: "string" } },
+};
+const issueSchema = {
+  ...issueProperties,
+  anyOf: [{ required: ["id"] }, { required: ["url"] }],
+};
+/** An MCP server's tool, whose schema Anthropic would refuse the whole request for. */
+const findIssue = Tool.dynamic("find_issue", {
+  description: "Finds an issue.",
+  parameters: issueSchema,
+}).annotate(DeferredTool, true);
+
+const OfferedTools = Schema.fromJsonString(
+  Schema.Struct({
+    tools: Schema.Array(
+      Schema.StructWithRest(Schema.Struct({ name: Schema.String }), [
+        Schema.Record(Schema.String, Schema.Json),
+      ]),
+    ),
+  }),
+);
 
 /** A client that yields `events`, then fails with `failure` as the client would. */
 const clientOf = (
@@ -388,6 +420,78 @@ describe("subscription language model", () => {
       expect(bodies.map((body) => body.includes("defer_loading"))).toEqual([true, false, false]);
       expect(bodies[1]).toContain("delete_file");
       expect(bodies[2]).toBe(bodies[1]);
+    }),
+  );
+
+  it("has the models that bind their thinking to the request drop it instead of refusing", () => {
+    const dropsThinking = (model: string) =>
+      subscriptionBody({
+        provider: "anthropic",
+        selection: { provider: "anthropic", model, reasoningEffort: "medium" },
+        prompt,
+        tools: [],
+        promptCache: undefined,
+      }).includes('"block_binding":{"prefix_mismatch_behavior":"drop_block"}');
+    expect(
+      ["claude-opus-5-6", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-sonnet-5"].map(
+        dropsThinking,
+      ),
+    ).toEqual([true, true, true, false]);
+  });
+
+  it.effect("goes without each feature Anthropic rejects, one after the other", () =>
+    Effect.gen(function* () {
+      const bodies: string[] = [];
+      const refusals = ["tool-schemas", "deferred-tools"] as const;
+      const model = yield* modelOf("anthropic", {
+        stream: (body) => {
+          bodies.push(body);
+          return Option.match(Arr.get(refusals, bodies.length - 1), {
+            onNone: () => Stream.make(NormalizedStreamEvent.text({ text: "answered" })),
+            onSome: (feature) =>
+              Stream.fail(
+                ProviderFeatureRejectedError.make({ provider: "anthropic", feature, status: 400 }),
+              ),
+          });
+        },
+      });
+      const step = Stream.runDrain(
+        model.streamText({
+          prompt,
+          toolkit: Toolkit.make(readFile, findIssue),
+          disableToolCallResolution: true,
+        }),
+      );
+      yield* step;
+      yield* step;
+      const issue = {
+        name: "find_issue",
+        description:
+          'Finds an issue.\n\nThe arguments must also match this JSON Schema: {"anyOf":[{"required":["id"]},{"required":["url"]}]}',
+        input_schema: issueProperties,
+        eager_input_streaming: true,
+        defer_loading: true,
+      };
+      const told = yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Json))(issueSchema);
+      const issueInWords = {
+        name: "find_issue",
+        description: `Finds an issue.\n\nThe arguments must also match this JSON Schema: ${told}`,
+        input_schema: { type: "object", properties: {} },
+        eager_input_streaming: true,
+      };
+      const offered = yield* Effect.forEach(
+        bodies,
+        (body) => Schema.decodeEffect(OfferedTools)(body),
+        { concurrency: 1 },
+      );
+      expect(
+        offered.map(({ tools }) => Arr.findFirst(tools, ({ name }) => name === "find_issue")),
+      ).toEqual(
+        [issue, { ...issueInWords, defer_loading: true }, issueInWords, issueInWords].map(
+          Option.some,
+        ),
+      );
+      expect(bodies[3]).toBe(bodies[2]);
     }),
   );
 
