@@ -210,14 +210,34 @@ function reorderSeeds(
  * the rest too ranked the first results little better. Taking the best of all fused ids instead of
  * the channels' tops ranked them worse (docs/memory-search-measurements.md, "rerank 속도").
  */
-const rerankDepth = 10;
-const rerankedCandidates = 20;
+export const rerankDepth = 10;
+export const rerankedCandidates = 20;
 
 /** The lists' ids in turns: every list's first, then every list's second, and so on. */
 const alternate = (lists: readonly (readonly string[])[]) =>
   Array.from({ length: Math.max(0, ...lists.map((list) => list.length)) }, (_, rank) =>
     lists.flatMap((list) => list.slice(rank, rank + 1)),
   ).flat();
+
+/** The ids the reranker scores of the channels' `lists`, which `seeds` gives the fused score of. */
+export const rerankCandidates = ({
+  lists,
+  seeds,
+}: {
+  readonly lists: ReadonlyArray<ReadonlyArray<string>>;
+  readonly seeds: MutableHashMap.MutableHashMap<string, number>;
+}): ReadonlyArray<string> =>
+  pipe(
+    lists,
+    EffectArray.map(EffectArray.take(rerankDepth)),
+    alternate,
+    EffectArray.dedupe,
+    EffectArray.sortWith(
+      (id) => Option.getOrElse(MutableHashMap.get(seeds, id), () => 0),
+      Order.flip(Num.Order),
+    ),
+    EffectArray.take(rerankedCandidates),
+  );
 
 /** How per-project rank lists join into one: alternating, own first, or appended per project. */
 const mergeRanks = (
@@ -623,17 +643,7 @@ const make = (tuning: SearchTuning) =>
       readonly spans: MutableHashMap.MutableHashMap<string, ChunkSpan>;
       readonly terms: readonly string[];
     }) {
-      const candidates = pipe(
-        input.lists,
-        EffectArray.map(EffectArray.take(rerankDepth)),
-        alternate,
-        EffectArray.dedupe,
-        EffectArray.sortWith(
-          (id) => Option.getOrElse(MutableHashMap.get(input.seeds, id), () => 0),
-          Order.flip(Num.Order),
-        ),
-        EffectArray.take(rerankedCandidates),
-      );
+      const candidates = rerankCandidates(input);
       if (candidates.length === 0) return input.seeds;
       const byId = HashMap.fromIterable(
         Iterable.map(yield* storageRead(nodeTexts(candidates)), (row) => [row.id, row] as const),

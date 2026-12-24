@@ -1,5 +1,13 @@
-import { describe, expect, it } from "vite-plus/test";
-import { lengthBatches, PairCut, pairTokens, type PairTokenizer } from "./pairs.ts";
+import { it } from "@effect/vitest";
+import { Array as Arr, Effect, Number as Num, Ref } from "effect";
+import { describe, expect } from "vite-plus/test";
+import {
+  lengthBatches,
+  PairCut,
+  pairTokens,
+  type PairTokenizer,
+  scoredInBatches,
+} from "./pairs.ts";
 
 /** Pairs of the given numbers of tokens. */
 const pairsOfLengths = (lengths: ReadonlyArray<number>) =>
@@ -21,6 +29,26 @@ describe("lengthBatches", () => {
     expect(batchedLengths([40])).toEqual([[40]]);
     expect(batchedLengths([])).toEqual([]);
   });
+});
+
+describe("scoredInBatches", () => {
+  it.effect("gives each pair its own score, whichever batch it was read in", () =>
+    Effect.gen(function* () {
+      const pairs = [180, 20, 190, 25, 20, 192].map((length, index) =>
+        Array.from({ length }, () => (length === 20 ? 7 : index)),
+      );
+      const read = yield* Ref.make<ReadonlyArray<number>>([]);
+      const scores = yield* scoredInBatches(pairs, (batch) =>
+        Effect.as(
+          Ref.update(read, Arr.append(batch.length)),
+          batch.map((pair) => Num.sumAll(pair)),
+        ),
+      );
+      expect(scores).toEqual(pairs.map((pair) => Num.sumAll(pair)));
+      // The two that read the same went once.
+      expect(yield* Ref.get(read)).toEqual([2, 3]);
+    }),
+  );
 });
 
 describe("pairTokens", () => {

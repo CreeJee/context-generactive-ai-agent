@@ -1,14 +1,11 @@
 import * as NodeWorkerRunner from "@effect/platform-node/NodeWorkerRunner";
 import {
-  Array as Arr,
   Cause,
   Effect,
   Exit,
   Fiber,
-  HashMap,
   Layer,
   MutableRef,
-  Option,
   PubSub,
   Schema,
   Scope,
@@ -23,7 +20,7 @@ import {
   type LoadReport,
   plannedDownload,
 } from "../embedding/download-progress.ts";
-import { lengthBatches, paddedBatch, type PairTokens, pairTokens } from "./pairs.ts";
+import { paddedBatch, type PairTokens, pairTokens, scoredInBatches } from "./pairs.ts";
 import { RerankLoadEvent, RerankRpcs, RerankWorkerData, RerankWorkerFailed } from "./rerank-rpc.ts";
 import { memoryPrompts } from "../prompts.ts";
 // The reranker in a worker thread: onnxruntime-node runs a session synchronously, so on the main
@@ -83,22 +80,8 @@ const score = Effect.fn("RerankWorker.score")(function* (
   query: string,
   texts: readonly string[],
 ) {
-  const pairsRead = pairs(query, texts);
-  // Pairs that read the same are scored once.
-  const batches = lengthBatches(Arr.dedupe(pairsRead));
-  const scoredPairs = yield* Effect.forEach(
-    batches,
-    (batch) =>
-      Effect.map(batchScores({ tokenizer, model }, batch), (scores) => Arr.zip(batch, scores)),
-    { concurrency: 1 },
-  );
-  const scoreByPair = HashMap.fromIterable(Arr.flatten(scoredPairs));
-  yield* Effect.annotateCurrentSpan({
-    pairs: HashMap.size(scoreByPair),
-    batches: batches.length,
-  });
-  return yield* Effect.fromOption(
-    Option.all(Arr.map(pairsRead, (pair) => HashMap.get(scoreByPair, pair))),
+  return yield* scoredInBatches(pairs(query, texts), (batch) =>
+    batchScores({ tokenizer, model }, batch),
   );
 });
 

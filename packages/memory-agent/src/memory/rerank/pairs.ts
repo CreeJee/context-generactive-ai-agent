@@ -1,4 +1,4 @@
-import { Array as Arr, Number as Num, Option, Order, pipe, Schema } from "effect";
+import { Array as Arr, Effect, HashMap, Number as Num, Option, Order, pipe, Schema } from "effect";
 import type { PreTrainedTokenizer } from "@huggingface/transformers";
 import { closestPart } from "./closest-part.ts";
 
@@ -235,3 +235,29 @@ export const lengthBatches = (
     Arr.min(Order.mapInput(Order.Number, batchesTokens)),
   );
 };
+
+/**
+ * Each pair's score, in the pairs' order. `scoreBatch` scores a batch in the batch's order; pairs
+ * that read the same are scored once.
+ */
+export const scoredInBatches = Effect.fnUntraced(function* <E, R>(
+  pairs: ReadonlyArray<ReadonlyArray<number>>,
+  scoreBatch: (
+    batch: ReadonlyArray<ReadonlyArray<number>>,
+  ) => Effect.Effect<ReadonlyArray<number>, E, R>,
+) {
+  const batches = lengthBatches(Arr.dedupe(pairs));
+  const scoredPairs = yield* Effect.forEach(
+    batches,
+    (batch) => Effect.map(scoreBatch(batch), (scores) => Arr.zip(batch, scores)),
+    { concurrency: 1 },
+  );
+  const scoreByPair = HashMap.fromIterable(Arr.flatten(scoredPairs));
+  yield* Effect.annotateCurrentSpan({
+    pairs: HashMap.size(scoreByPair),
+    batches: batches.length,
+  });
+  return yield* Effect.fromOption(
+    Option.all(Arr.map(pairs, (pair) => HashMap.get(scoreByPair, pair))),
+  );
+});

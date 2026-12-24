@@ -1,6 +1,14 @@
+import { Array as Arr, Iterable, MutableHashMap } from "effect";
 import * as Num from "effect/Number";
 import { describe, expect, it } from "vite-plus/test";
-import { locateMatchWindow, namesSomethingExactly, searchTerms } from "./search.ts";
+import {
+  locateMatchWindow,
+  namesSomethingExactly,
+  rerankCandidates,
+  rerankDepth,
+  rerankedCandidates,
+  searchTerms,
+} from "./search.ts";
 
 describe("searchTerms", () => {
   it("routes 3+ character terms to trigram FTS and 2-character terms to substring search", () => {
@@ -44,6 +52,31 @@ describe("namesSomethingExactly", () => {
     "2026년에 무슨 결정 했지?",
   ])("a question in words: %s", (query) => {
     expect(namesSomethingExactly(query)).toBe(false);
+  });
+});
+
+describe("rerankCandidates", () => {
+  const channel = (name: string) =>
+    Arr.makeBy(rerankDepth + 5, (rank) => ({ id: `${name}${rank}`, score: 1 / (rank + 1) }));
+
+  it("keeps the best of every channel's first hits, up to what the reranker scores", () => {
+    const channels = ["a", "b", "c"].map(channel);
+    const seeds = MutableHashMap.fromIterable(
+      Iterable.map(channels.flat(), ({ id, score }) => [id, score] as const),
+    );
+    const candidates = rerankCandidates({
+      lists: channels.map((hits) => hits.map(({ id }) => id)),
+      seeds,
+    });
+    expect(candidates).toHaveLength(rerankedCandidates);
+    expect(candidates.slice(0, 6)).toEqual(["a0", "b0", "c0", "a1", "b1", "c1"]);
+  });
+
+  it("takes no hit past a channel's depth, and one that two channels found once", () => {
+    const ids = channel("a").map(({ id }) => id);
+    expect(rerankCandidates({ lists: [ids, ids], seeds: MutableHashMap.empty() })).toEqual(
+      ids.slice(0, rerankDepth),
+    );
   });
 });
 

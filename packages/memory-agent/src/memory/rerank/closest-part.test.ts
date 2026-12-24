@@ -54,6 +54,17 @@ describe("closestPart", () => {
     expect(readPart).toContain("EADDRINUSE");
   });
 
+  it("starts at the sentence that holds the match, not before it", () => {
+    const other = "Another piece of work is noted here. ";
+    const text = `${other.repeat(10)}Reranked searches took one second. ${other.repeat(10)}`;
+    expect(closestPart("reranked searches")(text, 80)).toBe(text.slice(text.indexOf("Reranked")));
+  });
+
+  it("counts from the text's own letters where lower case is longer", () => {
+    const text = `${"İİİİ. ".repeat(40)}Sıralama bir saniye sürdü. ${"İİİİ. ".repeat(40)}`;
+    expect(closestPart("sıralama kaç saniye")(text, 60)).toBe(text.slice(text.indexOf("Sıralama")));
+  });
+
   it("keeps the beginning of a text that shares nothing, and a short text whole", () => {
     const closestTo = closestPart("전혀 상관없는 질문");
     expect(closestTo(filler, 60)).toBe(filler);

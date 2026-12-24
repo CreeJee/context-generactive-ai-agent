@@ -35,9 +35,24 @@ const wordsOf = (text: string) =>
     (word) => word.segment,
   );
 
+/**
+ * The text in lower case, every letter where it was: one whose lower case is longer, such as the
+ * Turkish `İ`, stays as it is.
+ */
+const lowerCaseInPlace = (text: string) =>
+  pipe(Str.toLowerCase(text), (lowered) =>
+    lowered.length === text.length
+      ? lowered
+      : text.replace(/\p{Lu}/gu, (letter) =>
+          pipe(Str.toLowerCase(letter), (lower) =>
+            lower.length === letter.length ? lower : letter,
+          ),
+        ),
+  );
+
 /** The question in the terms a text is searched for. */
 const questionTerms: (question: string) => ReadonlyArray<string> = flow(
-  Str.toLowerCase,
+  lowerCaseInPlace,
   Str.split(cjkRun),
   Arr.flatMap((run) =>
     cjkRun.test(run)
@@ -82,7 +97,8 @@ const sentenceStartOf = (sentences: Intl.Segments, position: number) =>
 
 /**
  * The windows of `characters` that `snippet()` compares for a text: from every match, one moved so
- * that the matches it holds are in its middle, and one from the start of the match's sentence.
+ * that the matches it holds are in its middle, and one from the start of the match's sentence. The
+ * text is in its own letters: Unicode ends no sentence before a small one.
  */
 const windowsAround = (
   text: string,
@@ -133,11 +149,11 @@ const windowsAround = (
 export const closestPart = (question: string) => {
   const terms = questionTerms(question);
   return (text: string, characters: number): string => {
-    const searched = pipe(text, Str.takeLeft(searchedCharacters), Str.toLowerCase);
+    const searched = Str.takeLeft(text, searchedCharacters);
     if (searched.length <= characters) return text;
     const matches = pipe(
       terms,
-      Arr.flatMap(termMatches(searched)),
+      Arr.flatMap(termMatches(lowerCaseInPlace(searched))),
       Arr.sortWith((match) => match.start, Order.Number),
     );
     return Arr.match(windowsAround(searched, characters, matches), {
