@@ -1,6 +1,6 @@
 import * as Num from "effect/Number";
 import { NodeWorker } from "@effect/platform-node";
-import { ignoreLogged, logFailure } from "../runtime/logged-failures.ts";
+import { ignoreLogged, logDefect, logFailure } from "../runtime/logged-failures.ts";
 import {
   healthyLoop,
   LoopStep,
@@ -14,6 +14,7 @@ import { DateTime, Clock, Semaphore } from "effect";
 import { Worker } from "node:worker_threads";
 import {
   Array as EffectArray,
+  Cause,
   Context,
   Data,
   Deferred,
@@ -381,8 +382,10 @@ const make = (watching: boolean, home: string, interpret: Interpretation) =>
         Effect.flatMap((settings) =>
           Effect.when(interpret, Effect.succeed(settings.importsInterpret ?? true)),
         ),
-        // Statements stay pending; a later pass or run interprets them.
-        ignoreLogged("import_interpret_failed"),
+        // Statements stay pending; a later pass or run interprets them. No one waits for this, so
+        // the log is where a failure or a defect shows.
+        Effect.catch(logFailure("import_interpret_failed")),
+        Effect.catchDefect((defect) => logDefect("import_interpret_failed")(Cause.die(defect))),
       ),
       { onlyIfMissing: true },
     );
