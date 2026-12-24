@@ -1,6 +1,14 @@
+import { Array as Arr, Iterable, MutableHashMap } from "effect";
 import * as Num from "effect/Number";
 import { describe, expect, it } from "vite-plus/test";
-import { locateMatchWindow, namesSomethingExactly, searchTerms } from "./search.ts";
+import {
+  locateMatchWindow,
+  namesSomethingExactly,
+  rerankCandidates,
+  rerankDepth,
+  rerankedCandidates,
+  searchTerms,
+} from "./search.ts";
 
 describe("searchTerms", () => {
   it("routes 3+ character terms to trigram FTS and 2-character terms to substring search", () => {
@@ -44,6 +52,40 @@ describe("namesSomethingExactly", () => {
     "2026년에 무슨 결정 했지?",
   ])("a question in words: %s", (query) => {
     expect(namesSomethingExactly(query)).toBe(false);
+  });
+});
+
+describe("rerankCandidates", () => {
+  /** A channel's hits, scored as rank fusion scores them for a channel of this weight. */
+  const channel = (name: string, weight: number) =>
+    Arr.makeBy(rerankDepth + 5, (rank) => ({ id: `${name}${rank}`, score: weight / (60 + rank) }));
+
+  it("keeps the highest fused scores of every channel's first hits", () => {
+    const channels = [channel("text", 1), channel("morph", 1), channel("vector", 2)];
+    const seeds = MutableHashMap.fromIterable(
+      Iterable.map(channels.flat(), ({ id, score }) => [id, score] as const),
+    );
+    const candidates = rerankCandidates({
+      lists: channels.map((hits) => hits.map(({ id }) => id)),
+      seeds,
+    });
+    expect(candidates).toHaveLength(rerankedCandidates);
+    expect(candidates.slice(0, rerankDepth)).toEqual(
+      Arr.makeBy(rerankDepth, (rank) => `vector${rank}`),
+    );
+    expect(candidates.slice(rerankDepth, rerankDepth + 4)).toEqual([
+      "text0",
+      "morph0",
+      "text1",
+      "morph1",
+    ]);
+  });
+
+  it("takes no hit past a channel's depth, and one that two channels found once", () => {
+    const ids = channel("text", 1).map(({ id }) => id);
+    expect(rerankCandidates({ lists: [ids, ids], seeds: MutableHashMap.empty() })).toEqual(
+      ids.slice(0, rerankDepth),
+    );
   });
 });
 

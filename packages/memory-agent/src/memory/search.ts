@@ -14,6 +14,7 @@ import {
   Fiber,
   Layer,
   Match,
+  pipe,
   Result,
   Schema,
 } from "effect";
@@ -204,16 +205,39 @@ function reorderSeeds(
 }
 
 /**
- * Ids the reranker scores from the top of each channel's list, in turns: the setting measured
- * (docs/memory-search-measurements.md).
+ * Ids the reranker may score from the top of each channel's list, and how many of them it does:
+ * the ones the channels together rank best. Its time grows with every text it reads, and reading
+ * the rest too ranked the first results little better. Taking the best of all fused ids instead of
+ * the channels' tops ranked them worse (docs/memory-search-measurements.md, "rerank 속도").
  */
-const rerankDepth = 10;
+export const rerankDepth = 10;
+export const rerankedCandidates = 20;
 
 /** The lists' ids in turns: every list's first, then every list's second, and so on. */
 const alternate = (lists: readonly (readonly string[])[]) =>
   Array.from({ length: Math.max(0, ...lists.map((list) => list.length)) }, (_, rank) =>
     lists.flatMap((list) => list.slice(rank, rank + 1)),
   ).flat();
+
+/** The ids the reranker scores of the channels' `lists`, which `seeds` gives the fused score of. */
+export const rerankCandidates = ({
+  lists,
+  seeds,
+}: {
+  readonly lists: ReadonlyArray<ReadonlyArray<string>>;
+  readonly seeds: MutableHashMap.MutableHashMap<string, number>;
+}): ReadonlyArray<string> =>
+  pipe(
+    lists,
+    EffectArray.map(EffectArray.take(rerankDepth)),
+    alternate,
+    EffectArray.dedupe,
+    EffectArray.sortWith(
+      (id) => Option.getOrElse(MutableHashMap.get(seeds, id), () => 0),
+      Order.flip(Num.Order),
+    ),
+    EffectArray.take(rerankedCandidates),
+  );
 
 /** How per-project rank lists join into one: alternating, own first, or appended per project. */
 const mergeRanks = (
@@ -608,8 +632,8 @@ const make = (tuning: SearchTuning) =>
       execute: (ids) => sql`SELECT id, kind, text FROM nodes WHERE id IN ${sql.in(ids)}`,
     });
     /**
-     * The seeds reordered by the reranker over each channel's first ids; the fused order when the
-     * reranker does not answer.
+     * The seeds reordered by the reranker over the best of each channel's first ids; the fused order
+     * when the reranker does not answer.
      */
     const rerankSeeds = Effect.fn("MemorySearch.rerank")(function* (input: {
       readonly query: string;
@@ -619,9 +643,7 @@ const make = (tuning: SearchTuning) =>
       readonly spans: MutableHashMap.MutableHashMap<string, ChunkSpan>;
       readonly terms: readonly string[];
     }) {
-      const candidates = EffectArray.dedupe(
-        alternate(input.lists.map((list) => list.slice(0, rerankDepth))),
-      );
+      const candidates = rerankCandidates(input);
       if (candidates.length === 0) return input.seeds;
       const byId = HashMap.fromIterable(
         Iterable.map(yield* storageRead(nodeTexts(candidates)), (row) => [row.id, row] as const),
