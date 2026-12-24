@@ -73,6 +73,11 @@ export const publicReasoningLimits = {
 export const SubscriptionStreamFailedReason = Schema.TaggedUnion({
   /** The provider sent an error event in the stream. */
   ProviderRejected: { error: ProviderErrorDetail },
+  /** The provider's safety classifier stopped the answer. The provider may give no details. */
+  ProviderRefused: {
+    category: Schema.NullOr(Schema.String),
+    explanation: Schema.NullOr(Schema.String),
+  },
   RequestNotSent: { stage: RequestNotSent.fields.stage },
   ProviderStatusRejected: {
     statusClass: ProviderStatusRejected.fields.statusClass,
@@ -109,7 +114,8 @@ export class SubscriptionStreamFailed extends Schema.TaggedError<
 }) {
   /** What the provider said when it rejected the request, as Claude Code's `API Error` shows it. */
   override get message() {
-    const api = `${providerNames[this.provider]} API error`;
+    const provider = providerNames[this.provider];
+    const api = `${provider} API error`;
     return SubscriptionStreamFailedReason.matchOrElse(
       this.reason,
       {
@@ -118,14 +124,20 @@ export class SubscriptionStreamFailed extends Schema.TaggedError<
             requestId === null ? "" : ` (request ${requestId})`
           }`,
         ProviderRejected: ({ error }) => `${api}${providerWords(error)}`,
-        LoginUnusable: ({ code }) =>
-          `${providerNames[this.provider]} login could not be used: ${code}`,
+        ProviderRefused: ({ category, explanation }) =>
+          `${provider} refused to answer${category === null ? "" : ` (${category})`}${
+            explanation === null ? "" : `: ${explanation}`
+          }`,
+        LoginUnusable: ({ code }) => `${provider} login could not be used: ${code}`,
+        RequestNotSent: ({ stage }) => `${provider} API could not be reached: ${stage}`,
+        RequestOutcomeUnknown: () => `${provider} API connection closed before an answer came`,
         ResponseInterrupted: ({ codes }) =>
-          `${providerNames[this.provider]} API connection closed before the answer finished${
+          `${provider} API connection closed before the answer finished${
             codes.length > 0 ? `: ${codes.join(" <- ")}` : ""
           }`,
       },
-      () => "Subscription provider stream failed.",
+      // The answer broke the block protocol; the name says how, and nothing else records it.
+      () => `${provider} API answer could not be read: ${failureNameOf(this)}`,
     );
   }
 }
@@ -297,6 +309,7 @@ const streamEventType = NormalizedStreamEvent.$match({
   "reasoning-summary-end": () => "reasoning-summary-end",
   usage: () => "usage",
   error: () => "error",
+  refusal: () => "refusal",
 });
 
 /** A public reasoning summary part: still receiving text, or ended. */
@@ -1091,6 +1104,13 @@ const makeTranslator = (provider: OAuthProvider) => {
             }),
           ),
         ),
+      // A refused answer is not one: failing here keeps a call it had streamed from running.
+      refusal: ({ category, explanation }) =>
+        Effect.fail(
+          failed(
+            SubscriptionStreamFailedReason.cases.ProviderRefused.make({ category, explanation }),
+          ),
+        ),
       // Public OpenAI summary parts are reasoning blocks of their own, not Anthropic block ends.
       "reasoning-summary-start": (start) => {
         const summaryId = summaryIdOf(start);
@@ -1394,14 +1414,15 @@ const refusedForContext = (error: ProviderErrorDetail | null) =>
 
 /**
  * The code the page words a subscription failure with, for the kinds the user can act on: the
- * provider not reached, the connection lost on the way, a login it could not use, or the status
- * it rejected the request with. The others are general.
+ * provider not reached, the connection lost on the way, a login it could not use, an answer its
+ * safety classifier stopped, or the status it rejected the request with. The others are general.
  */
 const subscriptionFailureCode = (failure: SubscriptionFailure): RunFailureCode | undefined =>
   Predicate.isTagged(failure, "SubscriptionStreamFailed")
     ? Match.value(failure.reason).pipe(
         Match.tag("RequestNotSent", () => "provider_unreachable" as const),
         Match.tag("LoginUnusable", () => "provider_auth_failed" as const),
+        Match.tag("ProviderRefused", () => "provider_refused" as const),
         Match.tag(
           "ResponseInterrupted",
           "RequestOutcomeUnknown",

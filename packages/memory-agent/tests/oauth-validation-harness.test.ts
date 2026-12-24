@@ -1089,6 +1089,14 @@ describe("provider wire contracts", () => {
             ),
           ),
         ).toEqual(ResponseInterrupted.make({ codes: ["UND_ERR_SOCKET"] }));
+        // A proxy or the provider can also close the body cleanly in the middle of an answer.
+        expect(
+          yield* failureOf(() =>
+            Promise.resolve(
+              new Response('data: {"type":"response.output_text.delta","delta":"par"}\n\n'),
+            ),
+          ),
+        ).toEqual(ResponseInterrupted.make({ codes: [] }));
       }),
     ).pipe(withOAuthTestPlatform),
   );

@@ -1,4 +1,4 @@
-import { Data, Effect, Function as EffectFunction } from "effect";
+import { Array as EffectArray, Data, Effect, Function as EffectFunction } from "effect";
 import { Digest, SecureRandom } from "effect/crypto";
 import { optionalProperty } from "../optional-property.ts";
 import { Match, Option, Schema } from "effect";
@@ -237,6 +237,11 @@ export type NormalizedStreamEvent = Data.TaggedEnum<{
     readonly code: string;
     readonly message: string;
   };
+  /** The provider's safety classifier stopped the answer; what came before it is not one. */
+  refusal: {
+    readonly category: string | null;
+    readonly explanation: string | null;
+  };
 }>;
 export const NormalizedStreamEvent = Data.taggedEnum<NormalizedStreamEvent>();
 
@@ -392,6 +397,23 @@ const OpenAiWireEvent = Schema.Union([
   }),
 ]);
 
+/** A `message_delta` that says a safety classifier stopped the answer, and why when it tells. */
+const AnthropicRefusal = Schema.Struct({
+  type: Schema.Literal("message_delta"),
+  delta: Schema.Struct({
+    stop_reason: Schema.Literal("refusal"),
+    stop_details: Schema.optional(
+      Schema.NullOr(
+        Schema.Struct({
+          category: Schema.optional(Schema.NullOr(Schema.String)),
+          explanation: Schema.optional(Schema.NullOr(Schema.String)),
+        }),
+      ),
+    ),
+  }),
+});
+const isAnthropicRefusal = Schema.is(AnthropicRefusal);
+
 const AnthropicWireEvent = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("content_block_delta"),
@@ -455,6 +477,8 @@ const AnthropicWireEvent = Schema.Union([
       }),
     }),
   }),
+  // Before the other `message_delta`, which would read a refusal as its token count alone.
+  AnthropicRefusal,
   Schema.Struct({
     type: Schema.Literal("message_delta"),
     usage: Schema.Struct({ output_tokens: Schema.Finite }),
@@ -464,6 +488,22 @@ const AnthropicWireEvent = Schema.Union([
     error: Schema.Struct({ type: Schema.String, message: Schema.String }),
   }),
 ]);
+
+/** The events after which a provider sends nothing more of an answer. */
+const lastEventTypes = {
+  anthropic: ["message_stop", "error"],
+  openai: ["response.completed", "response.incomplete", "response.failed", "error"],
+} as const satisfies Record<OAuthProvider, ReadonlyArray<string>>;
+const decodeEventType = Schema.decodeOption(
+  Schema.fromJsonString(Schema.Struct({ type: Schema.String })),
+);
+
+/** Whether an SSE data value is the last of an answer. A stream that ends without one was cut. */
+export const endsAnswer = (provider: OAuthProvider) => (data: string) =>
+  data === "[DONE]" ||
+  Option.exists(decodeEventType(data), ({ type }) =>
+    EffectArray.contains(lastEventTypes[provider], type),
+  );
 
 /** Parses one provider SSE data value into the provider-neutral stream contract. */
 export const decodeProviderEvent: {
@@ -572,6 +612,11 @@ function decodeProviderEventBody(
             ...optionalProperty("cacheWriteTokens", usage.cache_creation_input_tokens),
           });
         }
+        if (isAnthropicRefusal(event))
+          return NormalizedStreamEvent.refusal({
+            category: event.delta.stop_details?.category ?? null,
+            explanation: event.delta.stop_details?.explanation ?? null,
+          });
         if (event.type === "message_delta")
           return NormalizedStreamEvent.usage({ completionTokens: event.usage.output_tokens });
         if (event.type === "error")

@@ -91,6 +91,8 @@ export const RunFailureCode = Schema.Literals([
   "provider_unreachable",
   /** The connection to the model's provider broke before its answer finished. */
   "provider_interrupted",
+  /** The provider's safety classifier stopped the answer; the same conversation is refused again. */
+  "provider_refused",
   /** The user discarded approvals whose run could no longer go on; the approval-required tools never ran. */
   "interrupt_continuation_lost",
   "run_failed",
@@ -133,6 +135,7 @@ const outsideCause = {
   provider_failed: true,
   provider_unreachable: true,
   provider_interrupted: true,
+  provider_refused: false,
   interrupt_continuation_lost: false,
   run_failed: false,
   server_restarted: true,
@@ -190,6 +193,9 @@ export const runFailureText = {
   ),
   provider_interrupted: i18n._(
     msg`답변을 받는 중에 공급자와의 연결이 끊겼습니다. 잠시 뒤 다시 보내 주십시오.`,
+  ),
+  provider_refused: i18n._(
+    msg`공급자의 안전 정책이 이 답변을 막았습니다. 그대로 다시 보내면 또 막힐 수 있으니 요청을 바꾸거나 다른 모델을 골라 주십시오.`,
   ),
   interrupt_continuation_lost: i18n._(
     msg`이어갈 수 없던 승인 요청을 폐기했습니다. 승인을 기다리던 작업은 실행하지 않았습니다.`,

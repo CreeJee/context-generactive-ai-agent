@@ -16,12 +16,13 @@ describe("cutFromOutside", () => {
       [
         "provider_auth_failed",
         "provider_quota_exhausted",
+        "provider_refused",
         "repeated_tool_call",
         "context_limit_exceeded",
         "run_failed",
         "unknown_code",
         undefined,
       ].map(cutFromOutside),
-    ).toEqual([false, false, false, false, false, false, false]);
+    ).toEqual([false, false, false, false, false, false, false, false]);
   });
 });
