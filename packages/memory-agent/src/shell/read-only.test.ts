@@ -49,6 +49,10 @@ describe("looksOnly", () => {
     "git -C /tmp status",
     "git diff --output=x.patch",
     "git grep -Oless foo",
+    "git grep --open=less foo",
+    "git grep --untrack foo",
+    "sort --out=out.txt in.txt",
+    "sort --compress-prog=./x in.txt",
     "git log > log.txt",
     "git log | tee log.txt",
     "git status; rm -rf build",
@@ -165,6 +169,15 @@ describe("pathsLeaving", () => {
     ["pnpm test >~/.zshrc", ["/Users/u/.zshrc"]],
     ["cp a.ts ~other/a.ts", ["~other/a.ts"]],
     ["rm -rf /", ["/"]],
+    ["rm -rf /*", ["/*"]],
+    ["rm -rf //", ["/"]],
+    ["rm -rf /.", ["/"]],
+    ["rm -rf //Users/u/x", ["/Users/u/x"]],
+    ["rm -rf '/./Users/u/x'", ["/Users/u/x"]],
+    ["rm -rf /U*/u/'My files'", ["/U*/u/My files"]],
+    ["rm -rf /$DIR/x", ["/$DIR/x"]],
+    ["make -C/Users/u/x", ["/Users/u/x"]],
+    ["bash <<'EOF'\nrm -rf /*\nEOF", ["/*"]],
     ["cp a.ts /users/u/a.ts", ["/users/u/a.ts"]],
   ])("a path outside the roots: %s", (script, leaving) => {
     expect(pathsLeaving(script, options)).toEqual(leaving);
@@ -182,7 +195,7 @@ describe("pathsLeaving", () => {
     "tsc | sed -n '/error TS/p'",
     "awk '/^export {/,/^}/' src/a.ts",
     "grep -rn '/api/goals' src > /tmp/x",
-    "cat > a.ts <<'EOF'\n/** Doc. */\n// more\nEOF",
+    "cat > a.ts <<'EOF'\n/** Doc. */\nconst a = [ // one\n  1, /** two */\n];\nEOF",
   ])("no path outside the roots: %s", (script) => {
     expect(pathsLeaving(script, options)).toEqual([]);
   });
@@ -212,6 +225,9 @@ describe("gitStateChange", () => {
     "git -C ../other commit -m x",
     "git worktree add --detach /tmp/base HEAD~1",
     "git stash -q; pnpm test; git stash pop",
+    "git archive -o.git/HEAD HEAD",
+    "git archive --out=.git/HEAD HEAD",
+    "git archive --remote=x --exec=./x HEAD",
   ])("a git command that is not read-only: %s", (script) => {
     expect(Option.isSome(gitStateChange(script))).toBe(true);
   });
@@ -221,7 +237,7 @@ describe("gitStateChange", () => {
     "git diff",
     "pnpm test",
     "git log --oneline | head -3",
-    "git archive HEAD~1 | tar -x -C /tmp/base",
+    "git archive --format=tar HEAD~1 src | tar -x -C /tmp/base",
     'git -C "$ROOT" status --short',
     "git branch --list 'ctx/goal/*'",
   ])("nothing that changes git state: %s", (script) => {
