@@ -944,6 +944,7 @@ const make = Effect.gen(function* () {
         sources: {
           toolResultIds: (toolCallIds) => nodes.toolResultIds(threadId, toolCallIds),
           nodeTexts: nodes.texts,
+          memoNote: memos.noteFor(threadId),
         },
         contextWindow: runtime.contextWindow(binding.selection.model),
         promptCacheFor: model.promptCacheFor,
@@ -1007,8 +1008,6 @@ const make = Effect.gen(function* () {
         relayedApprovalHook,
         traceHook,
         runContext.hook,
-        // After compaction: the memo is shown at the end of every request, never left out.
-        memos.hookFor(threadId),
         // After compaction, as in the chat: the images tools returned go to the model inline.
         yield* modelImagesHook(attachments),
         skillReviews.hookFor(binding.project, binding.sessionId),

@@ -7,13 +7,17 @@ import {
   Iterable,
   Layer,
   Option,
+  Predicate,
+  Result,
   Schedule,
   Schema,
   Semaphore,
 } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
 import { summaryCharacters } from "../agent/compaction-policy.ts";
-import { asRunFailed, type RunHook, type StepRequest } from "../loop/run.ts";
+import type { CompactionMessage, ConversationMessage } from "../agent/compaction.ts";
+import { optionalProperty } from "../optional-property.ts";
+import { SecretRedactor } from "../secrets/redactor.ts";
 import { runTool } from "../tools/run-tool.ts";
 import { changeAuthoritySql } from "./changes.ts";
 import type { NodeLink } from "./edges.ts";
@@ -23,8 +27,9 @@ import { Nodes } from "./nodes.ts";
  * A session's progress memo (docs/decisions.md 2026-11-13 "진행 중인 run도 줄이고, 진행 메모는
  * 근거와 함께 남긴다"): the agent's own notes of what it found, did, tried and left open, each resting
  * on memory nodes. Every entry is a `note` node that `cites` its evidence; changing or removing one
- * writes a later note that `supersedes` it, so nothing written is lost. The memo is shown at the end
- * of every request, so it outlasts what compaction leaves out.
+ * writes a later note that `supersedes` it, so nothing written is lost. The model reads the memo in
+ * update_memo's answer; a request that no longer has that answer is given the memo as a message, so
+ * it outlasts what compaction leaves out.
  */
 
 export const MemoKind = Schema.Literals(["found", "done", "tried", "open"]);
@@ -85,14 +90,17 @@ type WrittenEntry = Schema.Struct.Type<typeof entryFields>;
 
 const updateMemo = {
   name: "update_memo",
-  description: `Keep this conversation's progress memo: what you found, did and tried, each with the evidence it rests on, and what is still open. The memo is shown at the end of every request and stays when older messages are left out, so keep it current and short (at most ${summaryCharacters} characters). Entries are your notes, not the user's words.`,
+  description: `Keep this conversation's progress memo: what you found, did and tried, each with the evidence it rests on, and what is still open. The memo stays in view when older messages are left out, so keep it current and short (at most ${summaryCharacters} characters). Entries are your notes, not the user's words.`,
   parameters: UpdateMemoInput,
 } as const;
 
-/** What the memo says at the end of a request. */
+const memoHeading =
+  "Progress memo: your own notes for this conversation as they stand here, kept when older messages are left out. They are not the user's words. A later update_memo answer or progress memo replaces them. Keep them current with update_memo.";
+
+/** The memo as a message of a request. */
 export const memoText = (entries: ReadonlyArray<MemoEntry>) =>
   [
-    "Progress memo: your own notes for this conversation, shown at the end of every request and kept when older messages are left out. They are not the user's words. Keep them current with update_memo.",
+    memoHeading,
     ...entries.map(
       (entry) =>
         `- ${entry.kind} ${entry.id}: ${entry.text}${
@@ -101,9 +109,55 @@ export const memoText = (entries: ReadonlyArray<MemoEntry>) =>
     ),
   ].join("\n");
 
+const MemoView = Schema.Array(
+  Schema.Struct({
+    id: Schema.String,
+    kind: MemoKind,
+    text: Schema.String,
+    evidence: Schema.Array(Schema.String),
+    /** There only when the user corrected or retracted the entry. */
+    changedByUser: Schema.optionalKey(Schema.Literal(true)),
+  }),
+);
+
 /** The entries as a tool answer or a subagent's report gives them. */
 export const memoView = (entries: ReadonlyArray<MemoEntry>) =>
-  entries.map(({ id, kind, text, evidence }) => ({ id, kind, text, evidence }));
+  entries.map(({ id, kind, text, evidence, changedByUser }): (typeof MemoView.Type)[number] => ({
+    id,
+    kind,
+    text,
+    evidence,
+    ...optionalProperty("changedByUser", changedByUser ? true : undefined),
+  }));
+
+const sameView = Schema.toEquivalence(MemoView);
+const decodeUpdated = Schema.decodeOption(Schema.fromJsonString(Schema.Struct({ memo: MemoView })));
+
+/** Whether the memo `messages` showed last, as a message or update_memo's answer, is `entries`. */
+const showsMemo = (
+  messages: ReadonlyArray<ConversationMessage>,
+  entries: ReadonlyArray<MemoEntry>,
+) => {
+  const updates = HashSet.fromIterable(
+    Iterable.flatMap(messages, ({ toolCalls = [] }) =>
+      Iterable.filterMap(toolCalls, (call) =>
+        call.function.name === updateMemo.name ? Result.succeed(call.id) : Result.failVoid,
+      ),
+    ),
+  );
+  const text = memoText(entries);
+  const view = memoView(entries);
+  const shown = Arr.findLast(messages, ({ role, content, toolCallId }) =>
+    !Predicate.isString(content)
+      ? Option.none()
+      : role === "user" && content.startsWith(memoHeading)
+        ? Option.some(content === text)
+        : role === "tool" && toolCallId !== undefined && HashSet.has(updates, toolCallId)
+          ? Option.map(decodeUpdated(content), ({ memo }) => sameView(view, memo))
+          : Option.none(),
+  );
+  return Option.getOrElse(shown, () => false);
+};
 
 const lengthOf = (entries: ReadonlyArray<{ readonly text: string }>) =>
   Arr.reduce(entries, 0, (total, entry) => total + entry.text.length);
@@ -185,6 +239,7 @@ const quotedCall = (
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const nodes = yield* Nodes;
+  const redactor = yield* SecretRedactor;
   const oneAtATime = yield* Semaphore.make(1);
   const changeAuthority = sql.literal(changeAuthoritySql("source", "note"));
 
@@ -284,13 +339,21 @@ const make = Effect.gen(function* () {
       (entry.evidence ?? []).flatMap((cited) => Option.toArray(HashMap.get(found, cited))),
     ).map((nodeId): NodeLink => ({ kind: "cites", nodeId }));
 
+  /** The entries as memory keeps them: without the secrets that the tool's answer hides too. */
+  const withoutSecrets = <Entry extends WrittenEntry>(entries: ReadonlyArray<Entry>) =>
+    Effect.forEach(
+      entries,
+      (entry) => Effect.map(redactor.redactText(entry.text), ({ text }) => ({ ...entry, text })),
+      { concurrency: 1 },
+    );
+
   /** Applies a memo change, all of it or, when any part is refused, none of it. */
   const write = (binding: MemoBinding, input: typeof UpdateMemoInput.Type) =>
     Effect.gen(function* () {
       const before = yield* current(binding.sessionId);
       const known = HashSet.fromIterable(Iterable.map(before, (entry) => entry.id));
-      const added = input.add ?? [];
-      const replaced = input.replace ?? [];
+      const added = yield* withoutSecrets(input.add ?? []);
+      const replaced = yield* withoutSecrets(input.replace ?? []);
       const removed = input.remove ?? [];
       const written: ReadonlyArray<WrittenEntry> = [...added, ...replaced];
       const { calls, found } = yield* resolve(
@@ -362,29 +425,21 @@ const make = Effect.gen(function* () {
     toolFor: (binding: MemoBinding) =>
       runTool({ ...updateMemo, handler: (input) => write(binding, input) }),
 
-    /** Shows the session's memo at the end of each request, when it has one. */
-    hookFor: (sessionId: string): RunHook => ({
-      request: (_scope, request) =>
-        current(sessionId).pipe(
-          Effect.mapBoth({
-            onSuccess: (entries): StepRequest =>
-              Arr.isReadonlyArrayNonEmpty(entries)
-                ? {
-                    ...request,
-                    history: [
-                      ...request.history,
-                      {
-                        role: "user" as const,
-                        content: memoText(entries),
-                        perRequest: true as const,
-                      },
-                    ],
-                  }
-                : request,
-            onFailure: asRunFailed,
-          }),
+    /** The session's memo as a message, unless it has none or `sent` shows it as it stands. */
+    noteFor:
+      (sessionId: string) =>
+      (
+        sent: ReadonlyArray<ConversationMessage>,
+      ): Effect.Effect<
+        Option.Option<CompactionMessage>,
+        Effect.Error<ReturnType<typeof current>>
+      > =>
+        Effect.map(current(sessionId), (entries) =>
+          Option.liftPredicate(
+            { role: "user" as const, content: memoText(entries) },
+            () => entries.length > 0 && !showsMemo(sent, entries),
+          ),
         ),
-    }),
   };
 });
 
