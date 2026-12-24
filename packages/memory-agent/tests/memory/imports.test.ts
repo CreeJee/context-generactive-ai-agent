@@ -8,7 +8,10 @@ import {
   Fiber,
   FileSystem,
   Layer,
+  Number as Num,
   Path,
+  Ref,
+  Schedule,
   Schema,
   Scope,
   Stream,
@@ -17,12 +20,15 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { expect } from "vite-plus/test";
 import type { JsonValue } from "../../src/json.ts";
 import { sessionMessages } from "../../src/agent/history.ts";
+import { GlobalConfig } from "../../src/config/global-config.ts";
 import { ImportActivity, Importer } from "../../src/imports/importer.ts";
 import { Nodes } from "../../src/memory/nodes.ts";
 import { Projects } from "../../src/projects/projects.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
+import { selectTestModel } from "../support/provider.ts";
 import { type AgentServices, TestEnv, testAgent } from "../support/test-env.ts";
 import { sqlAll, sqlGet } from "../support/sql.ts";
+import { waitUntil } from "../support/wait-until.ts";
 import {
   type TranscriptLine,
   claudeLines,
@@ -621,3 +627,105 @@ testAgent()("migrating other agents' transcripts", (it) => {
       }),
   );
 });
+
+/** An importer beside the agent's own, and how often it asked for an interpretation. */
+const countingImporter = Effect.fnUntraced(function* (watching: boolean) {
+  const { home } = yield* TestEnv;
+  const asked = yield* Ref.make(0);
+  const services = yield* Layer.build(
+    Importer.layer(watching, home, Ref.update(asked, Num.increment)),
+  );
+  return { importer: Context.get(services, Importer), asked: Ref.get(asked) };
+});
+
+testAgent()("migrating other agents' transcripts", (it) => {
+  it.effect("asks for no interpretation while imported statements are not to have one", () =>
+    Effect.gen(function* () {
+      const { project } = yield* TestEnv;
+      const { importer, asked } = yield* countingImporter(false);
+      yield* importer.setInterpret(false);
+      const path = yield* writeOwnClaude(claudeLines(project.root));
+      yield* importer.start;
+      yield* waitUntil(
+        Effect.map(
+          importer.overview,
+          ({ activity, unindexed }) => ImportActivity.$is("finished")(activity) && unindexed === 0,
+        ),
+        "the first pass to be indexed",
+      );
+      // A pass with nothing to read takes longer than asking after the first one would.
+      expect(yield* importer.runOnce).toBe(0);
+      expect(yield* asked).toBe(0);
+      yield* importer.setInterpret(true);
+      yield* appendTranscript(path, [
+        {
+          type: "user",
+          uuid: "u-3",
+          timestamp: "2026-03-01T09:05:00.000Z",
+          cwd: project.root,
+          sessionId: "cc-1",
+          message: { role: "user", content: "기준은 재현율로 하자" },
+        },
+      ]);
+      yield* importer.start;
+      yield* waitUntil(
+        Effect.map(asked, (times) => times > 0),
+        "the second pass to ask",
+      );
+    }),
+  );
+});
+
+testAgent()("migrating other agents' transcripts", (it) => {
+  it.effect("asks for an interpretation of what the watcher found", () =>
+    Effect.gen(function* () {
+      const { project } = yield* TestEnv;
+      yield* (yield* GlobalConfig).update({ importsEnabled: true });
+      yield* writeOwnClaude(claudeLines(project.root));
+      const { asked } = yield* countingImporter(true);
+      yield* waitUntil(
+        Effect.map(asked, (times) => times > 0),
+        "the watcher to ask",
+      );
+    }),
+  );
+});
+
+testAgent({ testProvider: {}, interpretAutomatically: true })(
+  "migrating other agents' transcripts",
+  (it) => {
+    it.effect("interprets what a pass added, with no run of the app's own", () =>
+      Effect.gen(function* () {
+        const { project } = yield* TestEnv;
+        yield* selectTestModel();
+        const said = (uuid: string, minute: number, content: string): TranscriptLine => ({
+          type: "user",
+          uuid,
+          timestamp: `2026-03-01T09:0${minute}:00.000Z`,
+          cwd: project.root,
+          sessionId: "cc-1",
+          message: { role: "user", content },
+        });
+        yield* writeTranscript(yield* claudePath(), [
+          said("u-1", 0, "DB는 SQLite로 간다 #database"),
+          said("u-2", 1, "아니 Postgres로 바꾸자 [corrects:SQLite] #database"),
+        ]);
+        yield* (yield* Importer).start;
+        const corrections = yield* sqlAll(
+          `SELECT source.text AS source, target.text AS target FROM edges edge
+           JOIN nodes source ON source.id = edge.from_id JOIN nodes target ON target.id = edge.to_id
+           WHERE edge.kind = 'corrects'`,
+        ).pipe(
+          Effect.repeat({ until: (rows) => rows.length > 0, schedule: Schedule.spaced(20) }),
+          Effect.timeout("10 seconds"),
+        );
+        expect(corrections).toEqual([
+          {
+            source: "아니 Postgres로 바꾸자 [corrects:SQLite] #database",
+            target: "DB는 SQLite로 간다 #database",
+          },
+        ]);
+      }),
+    );
+  },
+);
