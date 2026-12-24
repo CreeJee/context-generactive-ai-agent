@@ -6,7 +6,7 @@
 
 ## Interface
 
-- `Importer` — 다른 에이전트 transcript를 가져오고 계속 따라가는 Effect 서비스. `Importer.layer(watching = true, home?)`이고 앱 API settings group과 `collectReportBundle`이 사용한다
+- `Importer` — 다른 에이전트 transcript를 가져오고 계속 따라가는 Effect 서비스. `Importer.layer(watching = true, home?, interpret?)`이고 앱 API settings group과 `collectReportBundle`이 사용한다
 - `ImportOverview` / `ImportFailure` / `UnplacedFolder` / `PassProgress` / `ImportWorkerFailureReason` — settings에 보여 줄 가져오기 현황 Schema(소스별 transcript·migrated·nodes·failed, unplaced 폴더, 실패 목록, unindexed, activity, watch `LoopHealth`)와 그 부품(`contracts.ts`). 서버 코드를 import하지 않아 앱 API 계약과 브라우저가 쓴다
 - `ImportActivity` — `ImportOverview["activity"]`(`running`·`finished`·`crashed`)의 `Data.taggedEnum` 생성자(`importer.ts`)
 - `ImportWorkerFailed` — worker 실패 TaggedError. reason은 `ImportWorkerFailureReason`(`start`·`count`·`pass`·`lost`)이고 `importer.ts`에서 re-export한다
