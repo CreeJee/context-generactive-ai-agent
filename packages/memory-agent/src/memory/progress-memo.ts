@@ -122,6 +122,17 @@ const AnsweredCall = Schema.Struct({
 });
 type AnsweredCall = typeof AnsweredCall.Type;
 
+/**
+ * The start of a recorded call as its arguments read, on one line: they are recorded as JSON, where
+ * the line end in `cd app\nvp test` would make one word of its `n` and the next line's `vp`.
+ */
+const readableCall = (recorded: string) =>
+  recorded.replace(/\\(?:u([0-9a-fA-F]{4})|([\s\S]))/gu, (_whole, code: string, letter: string) =>
+    code === undefined
+      ? letter.replace(/[nrtbf]/u, " ")
+      : String.fromCodePoint(Number.parseInt(code, 16)),
+  );
+
 /** The words a call is quoted by. One without a letter, such as a line range, says nothing. */
 const quotedWords = (text: string): ReadonlyArray<string> =>
   (text.match(/[^\s"'`\\(),;:{}[\]<>=|…]+/gu) ?? [])
@@ -229,7 +240,10 @@ const make = Effect.gen(function* () {
       const asNodes = Arr.isReadonlyArrayNonEmpty(asked)
         ? yield* projectNodes({ projectId: binding.projectId, ids: asked })
         : [];
-      const calls = yield* answeredCalls(binding.sessionId);
+      const calls = (yield* answeredCalls(binding.sessionId)).map((call) => ({
+        ...call,
+        text: readableCall(call.text),
+      }));
       const quotable = calls.map((call) => ({ ...call, words: quotedWords(call.text) }));
       const byQuote = asked.flatMap((quote) =>
         Option.toArray(quotedCall(quotable, quote)).map(
