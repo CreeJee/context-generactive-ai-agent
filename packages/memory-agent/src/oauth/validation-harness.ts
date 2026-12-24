@@ -348,9 +348,11 @@ const rejectedFeature = (
 ): Option.Option<ProviderFeatureRejectedError["feature"]> =>
   /defer_loading|tool[_ ]reference/i.test(responseText)
     ? Option.some("deferred-tools")
-    : /cache[_ -]?control|prompt[_ -]?cach/i.test(responseText)
-      ? Option.some("prompt-cache")
-      : Option.none();
+    : /tools\.\d+\.(?:\w+\.)?input_schema/.test(responseText)
+      ? Option.some("tool-schemas")
+      : /cache[_ -]?control|prompt[_ -]?cach/i.test(responseText)
+        ? Option.some("prompt-cache")
+        : Option.none();
 
 const modelRequestFailed = (provider: OAuthProvider, transportCode: string) =>
   ProviderStreamFailed.make({

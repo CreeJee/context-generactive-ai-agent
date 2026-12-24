@@ -63,7 +63,7 @@ const entryFields = {
   evidence: Schema.optionalKey(
     Schema.Array(Schema.NonEmptyString).annotate({
       description:
-        "The calls it rests on, each quoted as its tool's name and the part of its arguments that sets it apart: `read_file src/app.ts`, `run_command vp test`. The latest call with every quoted word is cited. A memory node ID works too. Required unless kind is open.",
+        "The calls it rests on, each quoted as its tool's name and the part of its arguments that sets it apart: `read_file src/app.ts`, `run_command vp test`. The latest call with every quoted word is cited; give whole names, not parts of them. A memory node ID works too. Required unless kind is open.",
     }),
   ),
 };
@@ -171,18 +171,50 @@ const AnsweredCall = Schema.Struct({
 type AnsweredCall = typeof AnsweredCall.Type;
 
 /** The words a call is quoted by. One without a letter, such as a line range, says nothing. */
-const quotedWords = (quote: string) =>
-  (quote.match(/[^\s"'`\\(),;:]+/gu) ?? []).filter((word) => /\p{L}/u.test(word));
+const quotedWords = (text: string): ReadonlyArray<string> =>
+  (text.match(/[^\s"'`\\(),;:{}[\]<>=|…]+/gu) ?? [])
+    .filter((word) => /\p{L}/u.test(word))
+    .map((word) => word.replace(/^\.\/|[./]+$/gu, ""));
 
-/** The latest call with every word of the quote. A tool's name alone will do when only one call has it. */
-const quotedCall = (calls: ReadonlyArray<AnsweredCall>, quote: string) => {
+/**
+ * How a word of a quote may stand in a word of a call, the surest way first: as that word, as some
+ * names of that path, or as the beginning of one of its names (`README`, `app.test`). `app.ts` is no
+ * part of `app.tsx` or `my-app.ts`.
+ */
+const waysToQuote: ReadonlyArray<(word: string, part: string) => boolean> = [
+  (word, part) => word === part,
+  (word, part) => `/${word}/`.includes(`/${part}/`),
+  (word, part) =>
+    `/${word}/`
+      .split(`/${part}`)
+      .some((after, index) => index > 0 && /^[^\p{L}\p{N}]/u.test(after)),
+];
+
+/**
+ * The latest call with every word of the quote, of the tool the quote names when it names one. A
+ * quote that fits several calls has to say more than their tool's name, and one that fits calls of
+ * several tools says nothing.
+ */
+const quotedCall = (
+  calls: ReadonlyArray<AnsweredCall & { readonly words: ReadonlyArray<string> }>,
+  quote: string,
+) => {
   const words = quotedWords(quote);
-  const fitting = Arr.isReadonlyArrayNonEmpty(words)
-    ? calls.filter(({ text }) => words.every((word) => text.includes(word)))
-    : [];
+  if (words.length === 0) return Option.none();
+  const named = calls.filter(({ toolName }) => words.includes(toolName));
+  const asked = named.length > 0 ? named : calls;
+  const fitting = Arr.findFirst(waysToQuote, (fits) =>
+    Option.liftPredicate(
+      asked.filter((call) => words.every((part) => call.words.some((word) => fits(word, part)))),
+      Arr.isReadonlyArrayNonEmpty,
+    ),
+  ).pipe(Option.getOrElse((): ReadonlyArray<AnsweredCall> => []));
   return Arr.head(fitting).pipe(
     Option.filter(
-      ({ toolName }) => fitting.length === 1 || words.some((word) => word !== toolName),
+      ({ toolName }) =>
+        fitting.length === 1 ||
+        (words.some((word) => word !== toolName) &&
+          fitting.every((call) => call.toolName === toolName)),
     ),
   );
 };
@@ -246,8 +278,11 @@ const make = Effect.gen(function* () {
         ? yield* projectNodes({ projectId: binding.projectId, ids: asked })
         : [];
       const calls = yield* answeredCalls(binding.sessionId);
+      const quotable = calls.map((call) => ({ ...call, words: quotedWords(call.text) }));
       const byQuote = asked.flatMap((quote) =>
-        Option.toArray(quotedCall(calls, quote)).map(({ resultId }) => [quote, resultId] as const),
+        Option.toArray(quotedCall(quotable, quote)).map(
+          ({ resultId }) => [quote, resultId] as const,
+        ),
       );
       const byId = asNodes.map(({ id }) => [id, id] as const);
       return { calls, found: HashMap.fromIterable([...byQuote, ...byId]) };

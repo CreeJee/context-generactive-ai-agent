@@ -154,20 +154,20 @@ const decodeToolInput = Schema.decodeOption(Schema.fromJsonString(ToolArguments)
 const toolInput = (serialized: string): ToolArguments =>
   Option.getOrElse(decodeToolInput(serialized), () => ({}));
 
-/** Models whose adaptive thinking cannot be turned off and is bound to the request prefix. */
-const anthropicThinkingAlwaysOn = (model: string) =>
-  /^claude-(?:opus-5-[56]|sonnet-5-6|fable-5-[12])(?:-\d{8})?(?:\[1m\])?$/.test(model);
+/** Models that check a thinking block against the request prefix it was written after. */
+const anthropicThinkingBound = (model: string) =>
+  /^claude-(?:opus-5-[56]|sonnet-5-[56]|haiku-5-5|fable-5-[12])(?:-\d{8})?(?:\[1m\])?$/.test(model);
 
 /**
  * Models that think when the request does not ask for it, and by default show none of it: their
  * thinking blocks stream with empty text unless the request asks for a summary.
  */
 const anthropicThinkingByDefault = (model: string) =>
-  /^claude-(?:opus-5|sonnet-5(?:-5)?|haiku-5-5|fable-5)(?:-\d{8})?(?:\[1m\])?$/.test(model);
+  /^claude-(?:opus|sonnet|fable)-5(?:-\d{8})?(?:\[1m\])?$/.test(model);
 
 /** The thinking a subscription request asks for, or none to leave the model's own default. */
 const anthropicThinking = (model: string) =>
-  anthropicThinkingAlwaysOn(model)
+  anthropicThinkingBound(model)
     ? {
         type: "adaptive",
         // Without an explicit display these models return empty thinking blocks.
@@ -371,14 +371,14 @@ const streamFailureCode = (failure: SubscriptionFailure) =>
 type RequestFeature = ProviderFeatureRejectedError["feature"];
 
 /**
- * The provider's events for `body`. When Anthropic rejects one of the request's features before any
- * event, `onFallback` runs and `bodyWithout` that feature goes once instead.
+ * The provider's events for the request without the features `refused` before. When Anthropic
+ * rejects another one before any event, `onFallback` runs and the request goes without that one too.
  */
 function providerEventsWithFeatureFallback(options: {
   readonly client: StreamingOAuthClient;
   readonly provider: OAuthProvider;
-  readonly body: string;
-  readonly bodyWithout: (feature: RequestFeature) => string;
+  readonly refused: ReadonlyArray<RequestFeature>;
+  readonly bodyWithout: (features: ReadonlyArray<RequestFeature>) => string;
   readonly onFallback: (feature: RequestFeature) => Effect.Effect<void>;
 }) {
   const { client, provider } = options;
@@ -397,38 +397,42 @@ function providerEventsWithFeatureFallback(options: {
         ),
       ),
     );
-  return Stream.unwrap(
-    Effect.map(Ref.make(false), (emitted) =>
-      source(options.body).pipe(
-        Stream.mapEffect((event) =>
-          provider === "anthropic" && isPromptCacheRejection(event)
-            ? Effect.fail(
-                ProviderFeatureRejectedError.make({
-                  provider: "anthropic",
-                  feature: "prompt-cache",
-                  status: null,
-                }),
-              )
-            : Effect.as(Ref.set(emitted, true), event),
-        ),
-        Stream.catchTag("ProviderFeatureRejectedError", (failure) =>
-          emitted.pipe(
-            Ref.get,
-            Effect.map((seen) =>
-              provider === "anthropic" && !seen
-                ? Stream.unwrap(
-                    Effect.map(options.onFallback(failure.feature), () =>
-                      source(options.bodyWithout(failure.feature)),
-                    ),
-                  )
-                : Stream.fail(failure),
+  const eventsWithout = (
+    refused: ReadonlyArray<RequestFeature>,
+  ): Stream.Stream<NormalizedStreamEvent, SubscriptionFailure> =>
+    Stream.unwrap(
+      Effect.map(Ref.make(false), (emitted) =>
+        source(options.bodyWithout(refused)).pipe(
+          Stream.mapEffect((event) =>
+            provider === "anthropic" && isPromptCacheRejection(event)
+              ? Effect.fail(
+                  ProviderFeatureRejectedError.make({
+                    provider: "anthropic",
+                    feature: "prompt-cache",
+                    status: null,
+                  }),
+                )
+              : Effect.as(Ref.set(emitted, true), event),
+          ),
+          Stream.catchTag("ProviderFeatureRejectedError", (failure) =>
+            emitted.pipe(
+              Ref.get,
+              Effect.map((seen) =>
+                provider === "anthropic" && !seen && !refused.includes(failure.feature)
+                  ? Stream.unwrap(
+                      Effect.map(options.onFallback(failure.feature), () =>
+                        eventsWithout([...refused, failure.feature]),
+                      ),
+                    )
+                  : Stream.fail(failure),
+              ),
+              Stream.unwrap,
             ),
-            Stream.unwrap,
           ),
         ),
       ),
-    ),
-  );
+    );
+  return eventsWithout(options.refused);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -741,15 +745,50 @@ const systemText = (prompt: Prompt.Prompt) =>
     .flatMap((message) => (message.role === "system" ? [message.content] : []))
     .join("\n\n");
 
-const canonicalTools = (tools: ReadonlyArray<Tool.Any>) =>
+interface ToolFunction {
+  readonly name: string;
+  readonly description?: string;
+  readonly input_schema: JsonSchema.JsonSchema;
+}
+
+/** `tool` offered with `input_schema`, and the part of its schema a provider refuses told in words. */
+const toldInWords = (
+  tool: ToolFunction,
+  told: JsonSchema.JsonSchema,
+  input_schema: JsonSchema.JsonSchema,
+): ToolFunction => ({
+  ...tool,
+  description: [
+    ...(tool.description === undefined ? [] : [tool.description]),
+    `The arguments must also match this JSON Schema: ${JSON.stringify(told)}`,
+  ].join("\n\n"),
+  input_schema,
+});
+
+/**
+ * The tools as functions, by name. A tool written in JSON Schema (MCP) can have a schema the
+ * provider refuses. What is known to be refused is told in the description, and with
+ * `schemasInWords` such a tool's whole schema is. The call's arguments are checked against the
+ * whole schema either way.
+ */
+const canonicalTools = (tools: ReadonlyArray<Tool.Any>, schemasInWords: boolean) =>
   tools
-    .map((tool): { name: string; description?: string; input_schema: JsonSchema.JsonSchema } =>
-      Option.getOrElse(providerToolFunction(tool), () => ({
+    .map((tool): ToolFunction => {
+      const offered: ToolFunction = Option.getOrElse(providerToolFunction(tool), () => ({
         name: tool.name,
         ...optionalProperty("description", Tool.getDescription(tool)),
         input_schema: toolParameters(tool),
-      })),
-    )
+      }));
+      // Anthropic and OpenAI refuse the whole request for one tool with these at its schema's top.
+      const { anyOf, oneOf, allOf, ...accepted } = offered.input_schema;
+      return !Tool.isDynamic(tool) || isDiscoveryCall(tool.name)
+        ? offered
+        : schemasInWords
+          ? toldInWords(offered, offered.input_schema, { type: "object", properties: {} })
+          : anyOf === undefined && oneOf === undefined && allOf === undefined
+            ? offered
+            : toldInWords(offered, { anyOf, oneOf, allOf }, accepted);
+    })
     .toSorted((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0));
 
 const isDeferred = (tool: Tool.Any) => Context.get(tool.annotations, DeferredTool);
@@ -761,13 +800,21 @@ export interface SubscriptionRequest {
   readonly prompt: Prompt.Prompt;
   readonly tools: ReadonlyArray<Tool.Any>;
   readonly promptCache: PromptCache | undefined;
+  /** Whether the provider refused a tool's schema, so the ones written elsewhere are told in words. */
+  readonly schemasInWords?: boolean;
 }
 
 const anthropicBody = (request: SubscriptionRequest) => {
   const { selection, prompt } = request;
   const system = systemText(prompt);
-  const tools = canonicalTools(request.tools.filter((tool) => !isDeferred(tool)));
-  const deferredTools = canonicalTools(request.tools.filter(isDeferred));
+  const tools = canonicalTools(
+    request.tools.filter((tool) => !isDeferred(tool)),
+    request.schemasInWords === true,
+  );
+  const deferredTools = canonicalTools(
+    request.tools.filter(isDeferred),
+    request.schemasInWords === true,
+  );
   const deferred = HashSet.fromIterable(Iterable.map(deferredTools, ({ name }) => name));
   const cacheControl = anthropicCacheControlFor(request.promptCache?.retention);
   const messages = endingOnUser(anthropicMessages(prompt.content, deferred));
@@ -808,7 +855,7 @@ const anthropicBody = (request: SubscriptionRequest) => {
 // `'long'` retention still sends only the key and relies on the provider's automatic cache.
 const openAiBody = (request: SubscriptionRequest) => {
   const { selection, prompt } = request;
-  const tools = canonicalTools(request.tools);
+  const tools = canonicalTools(request.tools, request.schemasInWords === true);
   return JSON.stringify({
     model: selection.model,
     instructions: systemText(prompt),
@@ -840,7 +887,7 @@ export const subscriptionBody = (request: SubscriptionRequest) =>
 /** The text the request log hashes: the history, and the tools in their sent order. */
 const fingerprintSources = (prompt: Prompt.Prompt, tools: ReadonlyArray<Tool.Any>) => ({
   messages: JSON.stringify({ system: systemText(prompt), messages: openAiInput(prompt) }),
-  tools: JSON.stringify(canonicalTools(tools)),
+  tools: JSON.stringify(canonicalTools(tools, false)),
 });
 
 /** Hashes of the history and of the tools, which the request log carries instead of their text. */
@@ -1405,8 +1452,8 @@ export interface SubscriptionModelOptions {
 export const subscriptionModel = Effect.fnUntraced(function* (options: SubscriptionModelOptions) {
   const { client, selection } = options;
   const provider = selection.provider;
-  /** Whether Anthropic rejected deferred tools, which the later steps then list like the others. */
-  const listsDeferred = yield* Ref.make(false);
+  /** What Anthropic rejected about the run's tools, which the later steps then go without. */
+  const refusedFeatures = yield* Ref.make<ReadonlyArray<RequestFeature>>([]);
   const streamText = (request: LanguageModel.ProviderOptions) =>
     Stream.unwrap(
       Effect.gen(function* () {
@@ -1418,11 +1465,8 @@ export const subscriptionModel = Effect.fnUntraced(function* (options: Subscript
         const listedTools = request.tools.map((tool) => tool.annotate(DeferredTool, false));
         const replayed = {
           ...request,
-          tools: (yield* Ref.get(listsDeferred)) ? listedTools : request.tools,
           prompt: providerPrompt(request.prompt, undefined),
         };
-        const bodyWith = (changed: Partial<SubscriptionRequest>) =>
-          subscriptionBody({ ...options, provider, ...replayed, ...changed });
         const fingerprints = requestFingerprints(replayed);
         yield* Effect.logDebug("subscription model request").pipe(
           Effect.annotateLogs({
@@ -1444,20 +1488,26 @@ export const subscriptionModel = Effect.fnUntraced(function* (options: Subscript
         return providerEventsWithFeatureFallback({
           client,
           provider,
-          body: bodyWith({}),
-          bodyWithout: (feature) =>
-            bodyWith(
-              feature === "deferred-tools"
-                ? { tools: listedTools }
-                : { promptCache: { retention: "none" } },
-            ),
+          refused: yield* Ref.get(refusedFeatures),
+          bodyWithout: (features) =>
+            subscriptionBody({
+              provider,
+              selection,
+              prompt: replayed.prompt,
+              tools: features.includes("deferred-tools") ? listedTools : request.tools,
+              promptCache: features.includes("prompt-cache")
+                ? { retention: "none" }
+                : options.promptCache,
+              schemasInWords: features.includes("tool-schemas"),
+            }),
           onFallback: (feature) =>
             Effect.logWarning("subscription request feature rejected; asking without it").pipe(
               Effect.annotateLogs({ provider, feature }),
               Effect.andThen(
+                // The cache is asked for again: only this request goes without it.
                 Effect.when(
-                  Ref.set(listsDeferred, true),
-                  Effect.succeed(feature === "deferred-tools"),
+                  Ref.update(refusedFeatures, (features) => [...features, feature]),
+                  Effect.succeed(feature !== "prompt-cache"),
                 ),
               ),
             ),

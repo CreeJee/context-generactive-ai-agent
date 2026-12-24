@@ -14,7 +14,7 @@ export class ProviderFeatureRejectedError extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("ProviderFeatureRejectedError", {
   provider: SubscriptionAccountProvider,
-  feature: Schema.Literals(["prompt-cache", "deferred-tools"]),
+  feature: Schema.Literals(["prompt-cache", "deferred-tools", "tool-schemas"]),
   status: Schema.NullOr(Schema.Int),
 }) {
   override get message() {

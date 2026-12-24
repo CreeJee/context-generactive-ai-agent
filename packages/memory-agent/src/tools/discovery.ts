@@ -7,6 +7,7 @@ import {
   type JsonSchema,
   MutableHashMap,
   Option,
+  Order,
   Predicate,
   Ref,
   Result,
@@ -130,7 +131,8 @@ export const lazyToolsFor = Effect.fnUntraced(function* (
 
   const discovery = runTool({
     name: discoveryToolName,
-    description: `You have access to additional tools that can be discovered. Available tools: [${Arr.fromIterable(MutableHashMap.keys(lazyByName)).join(", ")}]. Call this tool with a list of tool names to discover their full descriptions and argument schemas before using them.`,
+    // Sorted, so MCP servers that answer in another order leave the request's prefix as it was.
+    description: `You have access to additional tools that can be discovered. Available tools: [${Arr.sort(MutableHashMap.keys(lazyByName), Order.String).join(", ")}]. Call this tool with a list of tool names to discover their full descriptions and argument schemas before using them.`,
     parameters: DiscoveryInput,
     jsonSchema: discoveryParameters,
     handler: ({ toolNames }) =>

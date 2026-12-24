@@ -974,6 +974,17 @@ describe("provider wire contracts", () => {
               ),
             ),
         });
+        const schemaRejected = yield* createSubscriptionOAuthClient({
+          protocol: providerProtocols.anthropic,
+          store,
+          fetch: () =>
+            Promise.resolve(
+              new Response(
+                '{"type":"error","error":{"type":"invalid_request_error","message":"tools.4.custom.input_schema: JSON schema is invalid."}}',
+                { status: 400 },
+              ),
+            ),
+        });
         const unrelated = yield* createSubscriptionOAuthClient({
           protocol: providerProtocols.anthropic,
           store,
@@ -992,6 +1003,7 @@ describe("provider wire contracts", () => {
           ProviderFeatureRejectedError.make({ provider: "anthropic", feature, status: 400 });
         expect(yield* Effect.flip(drain(cacheRejected))).toEqual(rejected("prompt-cache"));
         expect(yield* Effect.flip(drain(deferralRejected))).toEqual(rejected("deferred-tools"));
+        expect(yield* Effect.flip(drain(schemaRejected))).toEqual(rejected("tool-schemas"));
         const unrelatedFailure = yield* Effect.flip(drain(unrelated));
         expect(unrelatedFailure).toBeInstanceOf(ProviderStreamFailed);
         expect(unrelatedFailure).toMatchObject({
