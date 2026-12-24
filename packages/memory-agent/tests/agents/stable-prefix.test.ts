@@ -1,11 +1,14 @@
-import { Array as Arr, Effect, MutableRef, Schema, Stream } from "effect";
+import { Array as Arr, Effect, MutableRef, Option, Schema, Stream } from "effect";
 import { expect } from "vite-plus/test";
+import { ProgressMemos } from "../../src/memory/progress-memo.ts";
 import { NormalizedStreamEvent } from "../../src/oauth/protocol.ts";
 import { createSubscriptionRuntime } from "../../src/providers/subscription-runtime.ts";
+import { Subagents, subagentThreadId } from "../../src/subagents/subagents.ts";
 import { discoveryToolName } from "../../src/tools/discovery.ts";
 import { selectTestModel } from "../support/provider.ts";
-import { testAgent } from "../support/test-env.ts";
-import { current, delegate, freshSession } from "./agent-env.ts";
+import { callTool } from "../support/run-tools.ts";
+import { TestEnv, testAgent } from "../support/test-env.ts";
+import { current, delegate, encodeJson, freshSession } from "./agent-env.ts";
 
 const Sent = Schema.fromJsonString(
   Schema.Struct({
@@ -21,26 +24,39 @@ const Sent = Schema.fromJsonString(
 );
 
 const bodies = MutableRef.make<ReadonlyArray<string>>([]);
+const nextMessage = "now the rest";
 const isChild = (body: string) => body.includes("You are a subagent");
 const isWork = (body: string) => body.includes(discoveryToolName);
 
-const calls = (id: string, name: string, args: string) =>
-  Stream.make(NormalizedStreamEvent["tool-call"]({ index: 0, id, name, arguments: args }));
+/** What each conversation calls, in order: it finds a tool, uses it, and the chat delegates. */
+const callsOf = (body: string) =>
+  isChild(body)
+    ? [
+        ["child-find", discoveryToolName, '{"toolNames":["delete_file"]}'],
+        ["child-use", "delete_file", '{"path":"none.txt","expectedSha256":"0"}'],
+      ]
+    : [
+        ["chat-find", discoveryToolName, '{"toolNames":["delete_file"]}'],
+        ["chat-use", "delete_file", '{"path":"none.txt","expectedSha256":"0"}'],
+        ["chat-delegate", "run_subagent", '{"agent":"cleaner","task":"clean up"}'],
+        ...(body.includes(nextMessage)
+          ? [["chat-delegate-again", "run_subagent", '{"agent":"cleaner","task":"and the rest"}']]
+          : []),
+      ];
 
-/** Finds a tool, uses what it found, and answers; the parent also delegates to a child that does. */
+/** Makes each conversation's calls that its request does not show yet, then answers. */
 const anthropic = createSubscriptionRuntime("anthropic", {
   stream: (body) => {
     if (!isWork(body)) return Stream.make(NormalizedStreamEvent.text({ text: "title" }));
-    const step = Arr.countBy(MutableRef.get(bodies), (sent) => isChild(sent) === isChild(body));
     MutableRef.update(bodies, Arr.append(body));
-    const who = isChild(body) ? "child" : "parent";
-    return step === 0
-      ? calls(`${who}-1`, discoveryToolName, '{"toolNames":["delete_file"]}')
-      : step === 1
-        ? calls(`${who}-2`, "delete_file", '{"path":"none.txt","expectedSha256":"0"}')
-        : step === 2 && who === "parent"
-          ? calls("parent-3", "run_subagent", '{"task":"clean up"}')
-          : Stream.make(NormalizedStreamEvent.text({ text: "done" }));
+    return Option.match(
+      Arr.findFirst(callsOf(body), ([id]) => !body.includes(`"${id}"`)),
+      {
+        onNone: () => Stream.make(NormalizedStreamEvent.text({ text: "done" })),
+        onSome: ([id, name, args]) =>
+          Stream.make(NormalizedStreamEvent["tool-call"]({ index: 0, id, name, arguments: args })),
+      },
+    );
   },
 });
 
@@ -67,15 +83,35 @@ testAgent({
   it.effect("only adds to what it sent before, in the chat and in a subagent", () =>
     Effect.gen(function* () {
       yield* current(selectTestModel());
+      const { project } = yield* TestEnv;
       const sessionId = yield* freshSession;
       yield* delegate(sessionId, "clean up");
-      const parent = yield* requests(false);
-      const child = yield* requests(true);
-      expect(parent.length).toBeGreaterThanOrEqual(4);
-      expect(child).toHaveLength(3);
-      for (const sent of [parent, child]) {
+      const [child] = yield* current(
+        Effect.flatMap(Subagents, (subagents) => subagents.statuses(sessionId, Option.none())),
+      );
+      // Written outside the conversations, so no answer of theirs shows it.
+      yield* Effect.forEach(
+        [sessionId, subagentThreadId(child.id)],
+        (threadId) =>
+          current(
+            Effect.flatMap(ProgressMemos, (memos) =>
+              callTool(
+                [memos.toolFor({ projectId: project.id, sessionId: threadId, runId: "earlier" })],
+                "update_memo",
+                { add: [{ kind: "open", text: `left by ${threadId}` }] },
+              ),
+            ),
+          ),
+        { concurrency: 1 },
+      );
+      yield* delegate(sessionId, nextMessage);
+      for (const [threadId, sent] of [
+        [sessionId, yield* requests(false)],
+        [subagentThreadId(child.id), yield* requests(true)],
+      ] as const) {
         const [first] = sent;
         expect(first?.tools).toContainEqual({ name: "delete_file", defer_loading: true });
+        expect(yield* encodeJson(sent.at(-1)?.messages)).toContain(`left by ${threadId}`);
         Arr.zip(sent, sent.slice(1)).forEach(([before, after]) => {
           expect(after.tools).toEqual(before.tools);
           expect(after.system).toEqual(before.system);

@@ -1,6 +1,7 @@
 import { Effect, Option, Schema } from "effect";
 import { expect } from "vite-plus/test";
 import type { StoredMessage } from "../../src/chat-store/schema.ts";
+import { Interpretations } from "../../src/memory/interpretations.ts";
 import { Nodes } from "../../src/memory/nodes.ts";
 import { memoText, ProgressMemos } from "../../src/memory/progress-memo.ts";
 import { summaryCharacters } from "../../src/agent/compaction-policy.ts";
@@ -198,6 +199,15 @@ testAgent()("progress memo", (it) => {
     }),
   );
 
+  it.effect("keeps an entry without the secrets in it", () =>
+    Effect.gen(function* () {
+      const { at, memos, update } = yield* memoSession;
+      yield* update({ add: [{ kind: "open", text: "Is KAGI_API_KEY=kg9f2c4e1a7b still valid?" }] });
+      const [entry] = yield* memos.current(at.sessionId);
+      expect(entry.text).toBe("Is KAGI_API_KEY=[redacted:credential] still valid?");
+    }),
+  );
+
   it.effect("the memo is a message only for a request that does not show it as it stands", () =>
     Effect.gen(function* () {
       const { at, memos, update } = yield* memoSession;
@@ -241,6 +251,21 @@ testAgent()("progress memo", (it) => {
       const second = yield* updated("memo-2", { add: [{ kind: "open", text: "Per call?" }] });
       expect(yield* note([asked, ...first])).toEqual(yield* standing);
       expect(yield* note([asked, ...first, ...second])).toEqual(Option.none());
+
+      // So is what the user corrected since, which the next answer tells.
+      const [entry] = yield* memos.current(at.sessionId);
+      const correction = yield* (yield* Nodes).append({ ...at, kind: "user", text: "It is 5." });
+      yield* (yield* Interpretations).record({
+        nodeId: correction.id,
+        kind: "corrects",
+        targetId: entry.id,
+        status: "applied",
+        reason: "a new value",
+        model: "fast-1",
+      });
+      expect(yield* note([asked, ...first, ...second])).toEqual(yield* standing);
+      const third = yield* updated("memo-3", { add: [{ kind: "open", text: "Since when?" }] });
+      expect(yield* note([asked, ...first, ...second, ...third])).toEqual(Option.none());
     }),
   );
 });

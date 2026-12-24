@@ -16,6 +16,8 @@ import {
 import { SqlClient, SqlSchema } from "effect/sql";
 import { summaryCharacters } from "../agent/compaction-policy.ts";
 import type { CompactionMessage, ConversationMessage } from "../agent/compaction.ts";
+import { optionalProperty } from "../optional-property.ts";
+import { SecretRedactor } from "../secrets/redactor.ts";
 import { runTool } from "../tools/run-tool.ts";
 import { changeAuthoritySql } from "./changes.ts";
 import type { NodeLink } from "./edges.ts";
@@ -107,18 +109,27 @@ export const memoText = (entries: ReadonlyArray<MemoEntry>) =>
     ),
   ].join("\n");
 
-/** The entries as a tool answer or a subagent's report gives them. */
-export const memoView = (entries: ReadonlyArray<MemoEntry>) =>
-  entries.map(({ id, kind, text, evidence }) => ({ id, kind, text, evidence }));
-
 const MemoView = Schema.Array(
   Schema.Struct({
     id: Schema.String,
     kind: MemoKind,
     text: Schema.String,
     evidence: Schema.Array(Schema.String),
+    /** There only when the user corrected or retracted the entry. */
+    changedByUser: Schema.optionalKey(Schema.Literal(true)),
   }),
 );
+
+/** The entries as a tool answer or a subagent's report gives them. */
+export const memoView = (entries: ReadonlyArray<MemoEntry>) =>
+  entries.map(({ id, kind, text, evidence, changedByUser }): (typeof MemoView.Type)[number] => ({
+    id,
+    kind,
+    text,
+    evidence,
+    ...optionalProperty("changedByUser", changedByUser ? true : undefined),
+  }));
+
 const sameView = Schema.toEquivalence(MemoView);
 const decodeUpdated = Schema.decodeOption(Schema.fromJsonString(Schema.Struct({ memo: MemoView })));
 
@@ -135,19 +146,14 @@ const showsMemo = (
     ),
   );
   const text = memoText(entries);
-  // The answer does not tell what the user changed since.
-  const answered = entries.some((entry) => entry.changedByUser)
-    ? Option.none()
-    : Option.some(memoView(entries));
+  const view = memoView(entries);
   const shown = Arr.findLast(messages, ({ role, content, toolCallId }) =>
     !Predicate.isString(content)
       ? Option.none()
       : role === "user" && content.startsWith(memoHeading)
         ? Option.some(content === text)
         : role === "tool" && toolCallId !== undefined && HashSet.has(updates, toolCallId)
-          ? Option.map(decodeUpdated(content), ({ memo }) =>
-              Option.exists(answered, (view) => sameView(view, memo)),
-            )
+          ? Option.map(decodeUpdated(content), ({ memo }) => sameView(view, memo))
           : Option.none(),
   );
   return Option.getOrElse(shown, () => false);
@@ -222,6 +228,7 @@ const quotedCall = (
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const nodes = yield* Nodes;
+  const redactor = yield* SecretRedactor;
   const oneAtATime = yield* Semaphore.make(1);
   const changeAuthority = sql.literal(changeAuthoritySql("source", "note"));
 
@@ -318,13 +325,21 @@ const make = Effect.gen(function* () {
       (entry.evidence ?? []).flatMap((cited) => Option.toArray(HashMap.get(found, cited))),
     ).map((nodeId): NodeLink => ({ kind: "cites", nodeId }));
 
+  /** The entries as memory keeps them: without the secrets that the tool's answer hides too. */
+  const withoutSecrets = <Entry extends WrittenEntry>(entries: ReadonlyArray<Entry>) =>
+    Effect.forEach(
+      entries,
+      (entry) => Effect.map(redactor.redactText(entry.text), ({ text }) => ({ ...entry, text })),
+      { concurrency: 1 },
+    );
+
   /** Applies a memo change, all of it or, when any part is refused, none of it. */
   const write = (binding: MemoBinding, input: typeof UpdateMemoInput.Type) =>
     Effect.gen(function* () {
       const before = yield* current(binding.sessionId);
       const known = HashSet.fromIterable(Iterable.map(before, (entry) => entry.id));
-      const added = input.add ?? [];
-      const replaced = input.replace ?? [];
+      const added = yield* withoutSecrets(input.add ?? []);
+      const replaced = yield* withoutSecrets(input.replace ?? []);
       const removed = input.remove ?? [];
       const written: ReadonlyArray<WrittenEntry> = [...added, ...replaced];
       const { calls, found } = yield* resolve(
