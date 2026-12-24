@@ -96,6 +96,29 @@ testAgent()("progress memo", (it) => {
     }),
   );
 
+  it.effect("a quote names whole parts of a call, and one tool", () =>
+    Effect.gen(function* () {
+      const { answered, update } = yield* memoSession;
+      const app = yield* answered("call_2", "read_file", '{"path":"/w/src/app.ts"}');
+      yield* answered("call_3", "read_file", '{"path":"src/app.tsx"}');
+      yield* answered("call_4", "read_file", '{"path":"src/my-app.ts"}');
+      yield* answered("call_5", "run_command", '{"script":"grep read_file src/app.ts"}');
+      const cited = yield* Schema.decodeUnknownEffect(Updated)(
+        yield* update({
+          add: [
+            { kind: "found", text: "The path", evidence: ["read_file src/app.ts"] },
+            { kind: "found", text: "The name", evidence: ['read_file({"path": "app.ts"})'] },
+          ],
+        }),
+      );
+      expect(cited.memo.map(({ evidence }) => evidence)).toEqual([[app.id], [app.id]]);
+      const refused = yield* Schema.decodeUnknownEffect(Refused)(
+        yield* update({ add: [{ kind: "found", text: "Which tool?", evidence: ["app.ts"] }] }),
+      );
+      expect(refused.error).toBe("memo_not_updated");
+    }),
+  );
+
   it.effect(
     "refuses the whole change when an entry lacks evidence or cites what is not there",
     () =>

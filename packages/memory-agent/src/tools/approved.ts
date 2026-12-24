@@ -215,7 +215,7 @@ const make = Effect.gen(function* () {
           Option.map(gitStateChange(script), (command) =>
             scriptRefused(
               "git_state",
-              `This card's commands may not change git state (commit, branch, reset, checkout, stash, worktree, push, tag, merge, rebase…), and this one may: ${command}. The owner does that after you finish. Leave your changes in the files. To look at another commit, use git show <rev>:<path>, or copy its files out: mkdir -p /tmp/base && git archive <rev> | tar -x -C /tmp/base`,
+              `This card's commands may not change git state (commit, branch, reset, checkout, stash, worktree, push, tag, merge, rebase…), and this one may: ${command}. The owner does that after you finish. Leave your changes in the files. To look at another commit, use git show <rev>:<path>, or copy its files out: base=$(mktemp -d) && git archive <rev> | tar -x -C "$base" && echo "$base"`,
             ),
           ),
       );

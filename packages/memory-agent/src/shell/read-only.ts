@@ -105,10 +105,20 @@ type ArgumentRule = (args: ReadonlyArray<string>) => boolean;
 
 const anyArguments: ArgumentRule = () => true;
 const noArguments: ArgumentRule = (args) => args.length === 0;
-const noneStartsWith =
-  (...starts: ReadonlyArray<string>): ArgumentRule =>
+/**
+ * Whether an argument gives one of these long options. Programs also take the beginning of a long
+ * option (`--out=x` for `--output=x`), so an argument that could be cut short from one counts too.
+ */
+const givesOption = (arg: string, options: ReadonlyArray<string>) => {
+  const name = arg.split("=")[0] ?? "";
+  return options.some(
+    (option) => arg.startsWith(option) || (/^--./u.test(name) && option.startsWith(name)),
+  );
+};
+const givesNone =
+  (...options: ReadonlyArray<string>): ArgumentRule =>
   (args) =>
-    !args.some((arg) => starts.some((start) => arg.startsWith(start)));
+    !args.some((arg) => givesOption(arg, options));
 /** A short option written alone (`-o`) or with others (`-no`). */
 const hasShortOption = (args: ReadonlyArray<string>, letters: string) =>
   args.some(
@@ -166,16 +176,16 @@ const listsBranches: ArgumentRule = (args) => {
 
 /** Arguments that make a read-only git subcommand write a file or run a program. */
 const gitWritingArgument = (subcommand: string, args: ReadonlyArray<string>) =>
-  args.some((arg) => arg.startsWith("--output") || arg === "--ext-diff") ||
+  args.some((arg) => givesOption(arg, ["--output", "--ext-diff"])) ||
   (subcommand === "grep" &&
-    (hasShortOption(args, "O") || args.some((arg) => arg.startsWith("--open-files-in-pager"))));
+    (hasShortOption(args, "O") || args.some((arg) => givesOption(arg, ["--open-files-in-pager"]))));
 
 /**
  * Arguments that make git read every file of a folder, the ignored ones too, as `grep -r` does:
  * a credential file among them has a name no check here sees.
  */
 const gitUntrackedArgument = (args: ReadonlyArray<string>) =>
-  args.some((arg) => ["--no-index", "--untracked", "--no-exclude-standard"].includes(arg));
+  args.some((arg) => givesOption(arg, ["--no-index", "--untracked", "--no-exclude-standard"]));
 
 /** The git subcommands that only read, each with the arguments it only reads with. */
 const gitSubcommands = {
@@ -265,37 +275,27 @@ const lookingPrograms = {
   realpath: anyArguments,
   stat: anyArguments,
   // `-C` compiles a magic file and writes it beside the source.
-  file: both(noneStartsWith("--compile"), (args) => !hasShortOption(args, "C")),
+  file: both(givesNone("--compile"), (args) => !hasShortOption(args, "C")),
   du: anyArguments,
   df: anyArguments,
   // With recursion diff prints every file of a folder, as `grep -r` reads them.
-  diff: both(noneStartsWith("--recursive"), (args) => !hasShortOption(args, "r")),
+  diff: both(givesNone("--recursive"), (args) => !hasShortOption(args, "r")),
   cmp: anyArguments,
   comm: anyArguments,
   // `-o` and `--output` write a file; `--compress-program` starts another program.
-  sort: both(
-    noneStartsWith("--output", "--compress-program"),
-    (args) => !hasShortOption(args, "o"),
-  ),
+  sort: both(givesNone("--output", "--compress-program"), (args) => !hasShortOption(args, "o")),
   // A second file name is where the output goes.
   uniq: (args) => Arr.countBy(args, (arg) => !arg.startsWith("-")) <= 1,
   tree: (args) => !hasShortOption(args, "o"),
   // Without recursion grep reads only the files it is given.
   grep: both(
-    noneStartsWith("--recursive", "--dereference-recursive", "--directories"),
+    givesNone("--recursive", "--dereference-recursive", "--directories"),
     (args) => !hasShortOption(args, "rRd"),
   ),
   // rg searches the working folder but skips hidden and ignored files; what lifts that, or
   // starts another program, is not looking.
   rg: both(
-    noneStartsWith(
-      "--pre",
-      "--hostname-bin",
-      "--no-ignore",
-      "--unrestricted",
-      "--hidden",
-      "--follow",
-    ),
+    givesNone("--pre", "--hostname-bin", "--no-ignore", "--unrestricted", "--hidden", "--follow"),
     (args) => !hasShortOption(args, "uL."),
   ),
   git: (args) => readOnlyGitStep(["git", ...args]) && !gitUntrackedArgument(args),
@@ -506,13 +506,19 @@ export const runsArguments = (script: string): boolean => {
 const withoutGitFolder = ([git = "", ...words]: ReadonlyArray<string>): ReadonlyArray<string> =>
   words[0] === "-C" ? withoutGitFolder([git, ...words.slice(2)]) : [git, ...words];
 
+/** The options with which `git archive` writes only to its output: no `-o`, `--remote` or `--exec`. */
+const archiveOption =
+  /^(?:--(?:format|prefix)(?:=.*)?|--(?:list|verbose|worktree-attributes)|-[lv\d])$/su;
+
 /**
  * Whether a `git` command leaves the repository as it is: it only reads, in whichever folder, or
- * writes a commit's files out as an archive.
+ * writes a commit's files to its output as an archive.
  */
 const keepsGitState = (words: ReadonlyArray<string>) => {
   const command = withoutGitFolder(words);
-  return command[1] === "archive" || readOnlyGitStep(command);
+  return command[1] === "archive"
+    ? command.slice(2).every((arg) => !arg.startsWith("-") || archiveOption.test(arg))
+    : readOnlyGitStep(command);
 };
 
 /** The first `git` command of a script that may change the repository, as written. */
@@ -527,12 +533,43 @@ export const gitStateChange = (script: string): Option.Option<string> =>
 /** A word without a redirection written against it (`>out.txt`, `2>>log`). */
 const withoutRedirection = (word: string) => word.replace(/^\d*(?:>>?|<)&?/u, "");
 
-/** The paths one argument names: the word, or what follows `=` in `--name=value`. */
-const namedPaths = (word: string) => {
+/**
+ * What may be a path in one argument: the word, or what follows `=` in `--name=value` and the letter
+ * of `-C` and `-o`, the options that commonly take a folder or a file to write.
+ */
+const pathValue = (word: string) => {
   const spelling = withoutRedirection(word);
-  const value = /^--[^=]+=(.*)$/su.exec(spelling)?.[1] ?? spelling;
-  return value.includes("/") || value === ".." || value.startsWith("~") ? [value] : [];
+  return /^(?:--[^=]+=|-[Co](?=[/~.]))(.*)$/su.exec(spelling)?.[1] ?? spelling;
 };
+
+/** A path an argument names, and how much of it is before any quote, which the shell expands. */
+interface NamedPath {
+  readonly spelling: string;
+  readonly unquoted: string;
+}
+const namedPaths = ({ raw, text }: Word): ReadonlyArray<NamedPath> => {
+  const spelling = pathValue(text);
+  return spelling.includes("/") || spelling === ".." || spelling.startsWith("~")
+    ? [{ spelling, unquoted: pathValue(raw).split(/['"\\]/u)[0] ?? "" }]
+    : [];
+};
+
+/** The name directly below `/` that an absolute path goes through; empty for `/` itself. */
+const nameBelowRoot = (absolute: string) => path.resolve(absolute).split(path.sep)[1] ?? "";
+
+/** A heredoc: the line that opens it, and its text. */
+const heredoc =
+  /^(?<opening>.*<<-?[ \t]*(?<quote>['"]?)(?<end>\w+)\k<quote>.*\n)(?<text>[\s\S]*?)(?=\n[ \t]*\k<end>[ \t]*$)/gmu;
+const namesShell = /(?<![\w.-])(?:ba|da|k|z)?sh(?![\w.-])/u;
+
+/**
+ * The script with the comments of its heredocs (`/** … `, `// …`) escaped, so none is read as names
+ * the shell expands: it expands none in a heredoc. One a shell reads is left as commands.
+ */
+const heredocsAsText = (script: string) =>
+  script.replace(heredoc, (whole: string, opening: string, _quote, _end, text: string) =>
+    namesShell.test(opening) ? whole : opening + text.replace(/(?<!\S)\/(?=[/*])/gu, "\\/"),
+  );
 
 /** The folder the script is in at one of its commands, or unknown after a `cd` it cannot follow. */
 type Folder = Option.Option<string>;
@@ -552,7 +589,8 @@ export interface PathsLeavingOptions {
  * The paths a script names outside `roots`, each resolved as text against the folder its command
  * runs in, which `cd` steps move. It catches a slip, and is no wall: a path built with `$`, and a
  * path a program picks by itself, are not seen. A word that starts with `/` is a path only when its
- * first name is there below `/`: `/error TS/p`, `/api/goals` and `/**` are patterns, routes and code.
+ * first name is there below `/`, or when the shell expands that name (`/*`, `/U*`): `'/error TS/p'`
+ * and `/api/goals` are a pattern and a route.
  */
 export const pathsLeaving: {
   (options: PathsLeavingOptions): (script: string) => ReadonlyArray<string>;
@@ -565,12 +603,18 @@ function pathsLeavingBody(
   const belowRoot = Option.map(rootEntries, (names) =>
     HashSet.fromIterable(Iterable.map(names, (name) => name.toLowerCase())),
   );
-  const startsAtRoot = (spelling: string) =>
-    spelling === "/" ||
-    Option.match(belowRoot, {
-      onNone: () => true,
-      onSome: (names) => HashSet.has(names, (spelling.split("/")[1] ?? "").toLowerCase()),
-    });
+  const startsAtRoot = ({ spelling, unquoted }: NamedPath) => {
+    const name = nameBelowRoot(spelling);
+    return (
+      spelling === "/" ||
+      (name === "" && unquoted === spelling) ||
+      (unquoted.startsWith("/") && /[*?[{$]/u.test(nameBelowRoot(unquoted))) ||
+      Option.match(belowRoot, {
+        onNone: () => true,
+        onSome: (names) => HashSet.has(names, name.toLowerCase()),
+      })
+    );
+  };
   const inside = (absolute: string) =>
     absolute === "/dev/null" ||
     roots.some((root) => absolute === root || absolute.startsWith(`${root}${path.sep}`));
@@ -578,32 +622,40 @@ function pathsLeavingBody(
    * A path as written, made absolute; a relative one cannot be while the folder is unknown.
    * Another user's home (`~name`) stays as written, which is below no root.
    */
-  const absoluteOf = (folder: Folder, spelling: string): Option.Option<string> =>
-    spelling === "~" || spelling.startsWith("~/")
+  const absoluteOf = (folder: Folder, named: NamedPath): Option.Option<string> => {
+    const { spelling } = named;
+    return spelling === "~" || spelling.startsWith("~/")
       ? Option.some(path.resolve(home, `.${spelling.slice(1)}`))
       : spelling.startsWith("~")
         ? Option.some(spelling)
         : path.isAbsolute(spelling)
           ? Option.liftPredicate(
               path.resolve(spelling),
-              () => !spelling.startsWith("/") || startsAtRoot(spelling),
+              () => !spelling.startsWith("/") || startsAtRoot(named),
             )
           : Option.map(folder, (known) => path.resolve(known, spelling));
-  const pieces = scan(script).steps.flat().map(texts);
+  };
+  const pieces = scan(heredocsAsText(script)).steps.flat();
   const start: Folder = Option.some(cwd);
   return Arr.dedupe(
     Arr.mapAccum(pieces, start, (folder, [program, ...args]) => {
-      const named = Arr.getSomes(
-        args.flatMap(namedPaths).map((spelling) => absoluteOf(folder, spelling)),
+      const absolutes = Arr.getSomes(
+        args.flatMap(namedPaths).map((named) => absoluteOf(folder, named)),
       );
       const target = args[0];
       const next: Folder =
-        program !== "cd"
+        program?.text !== "cd"
           ? folder
-          : args.length !== 1 || target === undefined || target === "-" || /[$`]/u.test(target)
+          : args.length !== 1 ||
+              target === undefined ||
+              target.text === "-" ||
+              /[$`]/u.test(target.text)
             ? Option.none()
-            : Option.filter(absoluteOf(folder, target), path.isAbsolute);
-      return [next, named.filter((absolute) => !inside(absolute))];
+            : Option.filter(
+                absoluteOf(folder, { spelling: target.text, unquoted: target.raw }),
+                path.isAbsolute,
+              );
+      return [next, absolutes.filter((absolute) => !inside(absolute))];
     })[1].flat(),
   );
 }

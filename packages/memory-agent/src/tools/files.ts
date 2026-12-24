@@ -288,7 +288,10 @@ const make = Effect.gen(function* () {
   const readPage = yield* createTextPageReader;
   // A step's calls run together, so two edits of one file would each start from the same text: one
   // was refused as `changed`, or was lost when both got past the check before the swap.
-  const oneChangeAtATime = yield* keyedSerialLimit();
+  const oneAtATime = yield* keyedSerialLimit();
+  // A folder may take `App.ts` and `app.ts` for one file, so both wait on the same turn.
+  const oneChangeAtATime = <A, E, R>(absolute: string, change: Effect.Effect<A, E, R>) =>
+    oneAtATime(absolute.normalize("NFC").toLowerCase(), change);
 
   /** Keeps `candidates` under `key`, dropping the oldest entries past the cache's size. */
   const remember = (key: string, candidates: Candidates) =>
