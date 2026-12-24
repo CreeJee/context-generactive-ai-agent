@@ -1,5 +1,6 @@
-import { Array as Arr, Option, Schema } from "effect";
+import { Array as Arr, Effect, HashMap, Number as Num, Option, Order, pipe, Schema } from "effect";
 import type { PreTrainedTokenizer } from "@huggingface/transformers";
+import { closestPart } from "./closest-part.ts";
 
 /**
  * How a (query, text) pair longer than the model reads is cut to `maxTokens` tokens.
@@ -11,13 +12,20 @@ import type { PreTrainedTokenizer } from "@huggingface/transformers";
  *   longest_first`), which transformers.js does not apply: the shorter side keeps its tokens up to
  *   half the room, and the longer side gets the rest.
  * - `query-share`: the query keeps at most `share` of the room and the text gets the rest.
+ * - `closest-part`: the query is read whole, as `head` reads it, and a text longer than the room
+ *   left is read from the part that shares the most with the query (`closestPart`). A query that
+ *   leaves less than `leastPartTokens` reads as `head` does.
  */
 export const PairCut = Schema.TaggedUnion({
   head: {},
+  "closest-part": {},
   "longest-first": {},
   "query-share": { share: Schema.Finite },
 });
 export type PairCut = typeof PairCut.Type;
+
+/** What a pair is cut with: the text's token ids, alone or joined to a second text's. */
+export type PairTokenizer = Pick<PreTrainedTokenizer, "encode">;
 
 /** The special tokens the tokenizer puts around a pair's two sides. */
 interface PairLayout {
@@ -26,11 +34,11 @@ interface PairLayout {
   readonly suffix: ReadonlyArray<number>;
 }
 
-const plainIds = (tokenizer: PreTrainedTokenizer, text: string) =>
+const plainIds = (tokenizer: PairTokenizer, text: string) =>
   tokenizer.encode(text, { add_special_tokens: false });
 
 /** The tokenizer's pair template, read from a pair of two one-token sides. */
-const pairLayout = (tokenizer: PreTrainedTokenizer): PairLayout => {
+const pairLayout = (tokenizer: PairTokenizer): PairLayout => {
   const [first] = plainIds(tokenizer, "a");
   const [second] = plainIds(tokenizer, "b");
   const pair = tokenizer.encode("a", { text_pair: "b" });
@@ -54,7 +62,7 @@ const lastSpace = (text: string, chars: number) =>
  * whole 100 KB tool result took about a second, and 800 KB eight, while the model reads a pair's
  * first `maxTokens` tokens only.
  */
-const leadingText = (tokenizer: PreTrainedTokenizer, tokens: number) => (text: string) =>
+const leadingText = (tokenizer: PairTokenizer, tokens: number) => (text: string) =>
   Option.getOrElse(
     Arr.findFirst(
       Arr.unfold(tokens, (chars) =>
@@ -83,6 +91,16 @@ const longestFirst = (query: number, text: number, room: number) => {
       : ([Math.min(query, room - shorter), shorter] as const);
 };
 
+/** Characters a token of a text holds at most, on average: enough of the text to fill the room. */
+const tokenCharacters = 6;
+
+/**
+ * The least tokens the closest part of a text is read in. Read in fewer, closest parts put a
+ * search's candidates in a worse order than the texts' beginnings did
+ * (docs/memory-search-measurements.md, "질문과 가까운 부분").
+ */
+const leastPartTokens = 64;
+
 /** The token ids the model reads of each (query, text) pair, special tokens included. */
 export type PairTokens = (
   query: string,
@@ -99,7 +117,7 @@ export const pairTokens = ({
   maxTokens,
   cut,
 }: {
-  readonly tokenizer: PreTrainedTokenizer;
+  readonly tokenizer: PairTokenizer;
   readonly maxTokens: number;
   readonly cut: PairCut;
 }): PairTokens => {
@@ -123,12 +141,31 @@ export const pairTokens = ({
         ];
       });
     };
+  /** Pairs of the whole query and the texts, cut at their end. */
+  const head: PairTokens = (query, texts) => {
+    const question = leading(query);
+    return texts.map((text) =>
+      tokenizer.encode(question, { text_pair: leading(text) }).slice(0, maxTokens),
+    );
+  };
   return PairCut.match(cut, {
-    head: (): PairTokens => (query, texts) => {
+    head: () => head,
+    "closest-part": (): PairTokens => (query, texts) => {
       const question = leading(query);
-      return texts.map((text) =>
-        tokenizer.encode(question, { text_pair: leading(text) }).slice(0, maxTokens),
-      );
+      const textRoom = room - plainIds(tokenizer, question).length;
+      const closestTo = closestPart(question);
+      /** The text when it fits the room left, or the text from its closest part on. */
+      const readPart = (text: string) => {
+        const opening = text.slice(0, textRoom * tokenCharacters);
+        const openingTokens = plainIds(tokenizer, opening).length;
+        return opening.length === text.length && openingTokens <= textRoom
+          ? text
+          : closestTo(
+              text,
+              Math.floor(opening.length * Math.min(1, textRoom / Math.max(1, openingTokens))),
+            );
+      };
+      return head(query, textRoom >= leastPartTokens ? Arr.map(texts, readPart) : texts);
     },
     "longest-first": () => assembled((query, text) => longestFirst(query, text, room)),
     "query-share": ({ share }) =>
@@ -164,3 +201,63 @@ export const paddedBatch = ({
     dims: [pairs.length, width],
   };
 };
+
+/**
+ * What running one more batch costs, in tokens the model could have read instead: about 40 ms on an
+ * M1 Pro, where a token of a search's pairs takes 0.14 ms (docs/memory-search-measurements.md).
+ */
+const batchRunTokens = 300;
+
+/** The tokens the batches cost: each pair is padded to the longest of its batch, which is last. */
+const batchesTokens = (batches: ReadonlyArray<ReadonlyArray<ReadonlyArray<number>>>) =>
+  Num.sumAll(
+    Arr.map(batches, (batch) =>
+      Option.match(Arr.last(batch), {
+        onNone: () => batchRunTokens,
+        onSome: (longestPair) => batchRunTokens + batch.length * longestPair.length,
+      }),
+    ),
+  );
+
+/**
+ * The pairs in one batch, or in a shorter and a longer one where the model then reads enough less
+ * padding to pay for the second batch. About half of a search's candidates are shorter than the
+ * longest read, and one batch pads them all to it. Padding moves a logit by about 0.1 at most.
+ */
+export const lengthBatches = (
+  pairs: ReadonlyArray<ReadonlyArray<number>>,
+): ReadonlyArray<ReadonlyArray<ReadonlyArray<number>>> => {
+  const shortestFirst = Arr.sortWith(pairs, (pair) => pair.length, Order.Number);
+  return pipe(
+    Arr.makeBy(pairs.length, (shorterPairs) =>
+      Arr.filter(Arr.splitAt(shortestFirst, shorterPairs), Arr.isReadonlyArrayNonEmpty),
+    ),
+    Arr.min(Order.mapInput(Order.Number, batchesTokens)),
+  );
+};
+
+/**
+ * Each pair's score, in the pairs' order. `scoreBatch` scores a batch in the batch's order; pairs
+ * that read the same are scored once.
+ */
+export const scoredInBatches = Effect.fnUntraced(function* <E, R>(
+  pairs: ReadonlyArray<ReadonlyArray<number>>,
+  scoreBatch: (
+    batch: ReadonlyArray<ReadonlyArray<number>>,
+  ) => Effect.Effect<ReadonlyArray<number>, E, R>,
+) {
+  const batches = lengthBatches(Arr.dedupe(pairs));
+  const scoredPairs = yield* Effect.forEach(
+    batches,
+    (batch) => Effect.map(scoreBatch(batch), (scores) => Arr.zip(batch, scores)),
+    { concurrency: 1 },
+  );
+  const scoreByPair = HashMap.fromIterable(Arr.flatten(scoredPairs));
+  yield* Effect.annotateCurrentSpan({
+    pairs: HashMap.size(scoreByPair),
+    batches: batches.length,
+  });
+  return yield* Effect.fromOption(
+    Option.all(Arr.map(pairs, (pair) => HashMap.get(scoreByPair, pair))),
+  );
+});

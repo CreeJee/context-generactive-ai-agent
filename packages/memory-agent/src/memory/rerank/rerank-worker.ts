@@ -1,6 +1,5 @@
 import * as NodeWorkerRunner from "@effect/platform-node/NodeWorkerRunner";
 import {
-  Array as Arr,
   Cause,
   Effect,
   Exit,
@@ -21,7 +20,7 @@ import {
   type LoadReport,
   plannedDownload,
 } from "../embedding/download-progress.ts";
-import { paddedBatch, type PairTokens, pairTokens } from "./pairs.ts";
+import { paddedBatch, type PairTokens, pairTokens, scoredInBatches } from "./pairs.ts";
 import { RerankLoadEvent, RerankRpcs, RerankWorkerData, RerankWorkerFailed } from "./rerank-rpc.ts";
 import { memoryPrompts } from "../prompts.ts";
 // The reranker in a worker thread: onnxruntime-node runs a session synchronously, so on the main
@@ -47,27 +46,19 @@ const failure =
   <C>(cause: C) =>
     RerankWorkerFailed.make({ stage, reason: String(nativeFailure(Cause.fail(cause)).cause) });
 
-/** The model returned more than one logit per pair: not a single-score reranker. */
+/** The model did not return one logit per pair: not a single-score reranker. */
 class NotOneLogit extends Schema.TaggedError<NotOneLogit, { readonly brand: unique symbol }>()(
   "NotOneLogit",
   { dims: Schema.Array(Schema.Finite) },
 ) {}
 
-/** The model's relevance logits for the pairs, one per text. */
+/** The model's relevance logits for one batch of pairs, one per pair. */
 // Promise/async-iterator boundary for the native SDK caller; domain Effects run in the caller runtime.
-const score = Effect.fn("RerankWorker.score")(function* (
-  { tokenizer, model, pairs }: LoadedModel,
-  query: string,
-  texts: readonly string[],
+const batchScores = Effect.fn("RerankWorker.batch")(function* (
+  { tokenizer, model }: Pick<LoadedModel, "tokenizer" | "model">,
+  pairs: ReadonlyArray<ReadonlyArray<number>>,
 ) {
-  // The tokens the model reads of each pair. Pairs that read the same are scored once.
-  const read = pairs(query, texts);
-  const keys = read.map((tokens) => tokens.join(","));
-  const distinct = Arr.dedupe(keys);
-  const batch = paddedBatch({
-    pairs: distinct.map((key) => read[keys.indexOf(key)]),
-    padId: tokenizer.pad_token_id,
-  });
+  const batch = paddedBatch({ pairs, padId: tokenizer.pad_token_id });
   // An interrupted request still waits for its session run, so the worker never disposes of the
   // model while a run is in flight.
   const { logits } = yield* Effect.uninterruptible(
@@ -79,9 +70,19 @@ const score = Effect.fn("RerankWorker.score")(function* (
     ),
   );
   const dims: ReadonlyArray<number> = logits.dims;
-  if (dims[1] !== 1) return yield* NotOneLogit.make({ dims });
-  const scores = Array.from(logits.to("float32").data, Number);
-  return keys.map((key) => scores[distinct.indexOf(key)]);
+  if (dims[0] !== pairs.length || dims[1] !== 1) return yield* NotOneLogit.make({ dims });
+  return Array.from(logits.to("float32").data, Number);
+});
+
+/** The model's relevance logits for the query and each text, in order. */
+const score = Effect.fn("RerankWorker.score")(function* (
+  { tokenizer, model, pairs }: LoadedModel,
+  query: string,
+  texts: readonly string[],
+) {
+  return yield* scoredInBatches(pairs(query, texts), (batch) =>
+    batchScores({ tokenizer, model }, batch),
+  );
 });
 
 const awaitCancellable = <A, E>({
