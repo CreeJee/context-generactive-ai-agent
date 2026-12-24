@@ -56,11 +56,12 @@ describe("namesSomethingExactly", () => {
 });
 
 describe("rerankCandidates", () => {
-  const channel = (name: string) =>
-    Arr.makeBy(rerankDepth + 5, (rank) => ({ id: `${name}${rank}`, score: 1 / (rank + 1) }));
+  /** A channel's hits, scored as rank fusion scores them for a channel of this weight. */
+  const channel = (name: string, weight: number) =>
+    Arr.makeBy(rerankDepth + 5, (rank) => ({ id: `${name}${rank}`, score: weight / (60 + rank) }));
 
-  it("keeps the best of every channel's first hits, up to what the reranker scores", () => {
-    const channels = ["a", "b", "c"].map(channel);
+  it("keeps the highest fused scores of every channel's first hits", () => {
+    const channels = [channel("text", 1), channel("morph", 1), channel("vector", 2)];
     const seeds = MutableHashMap.fromIterable(
       Iterable.map(channels.flat(), ({ id, score }) => [id, score] as const),
     );
@@ -69,11 +70,19 @@ describe("rerankCandidates", () => {
       seeds,
     });
     expect(candidates).toHaveLength(rerankedCandidates);
-    expect(candidates.slice(0, 6)).toEqual(["a0", "b0", "c0", "a1", "b1", "c1"]);
+    expect(candidates.slice(0, rerankDepth)).toEqual(
+      Arr.makeBy(rerankDepth, (rank) => `vector${rank}`),
+    );
+    expect(candidates.slice(rerankDepth, rerankDepth + 4)).toEqual([
+      "text0",
+      "morph0",
+      "text1",
+      "morph1",
+    ]);
   });
 
   it("takes no hit past a channel's depth, and one that two channels found once", () => {
-    const ids = channel("a").map(({ id }) => id);
+    const ids = channel("text", 1).map(({ id }) => id);
     expect(rerankCandidates({ lists: [ids, ids], seeds: MutableHashMap.empty() })).toEqual(
       ids.slice(0, rerankDepth),
     );
