@@ -25,6 +25,7 @@ const Sent = Schema.fromJsonString(
 
 const bodies = MutableRef.make<ReadonlyArray<string>>([]);
 const nextMessage = "now the rest";
+const secret = `ghp_${"a1B2".repeat(9)}`;
 const isChild = (body: string) => body.includes("You are a subagent");
 const isWork = (body: string) => body.includes(discoveryToolName);
 
@@ -40,7 +41,10 @@ const callsOf = (body: string) =>
         ["chat-use", "delete_file", '{"path":"none.txt","expectedSha256":"0"}'],
         ["chat-delegate", "run_subagent", '{"agent":"cleaner","task":"clean up"}'],
         ...(body.includes(nextMessage)
-          ? [["chat-delegate-again", "run_subagent", '{"agent":"cleaner","task":"and the rest"}']]
+          ? [
+              ["chat-memo", "update_memo", `{"add":[{"kind":"open","text":"rotate ${secret}"}]}`],
+              ["chat-delegate-again", "run_subagent", '{"agent":"cleaner","task":"and the rest"}'],
+            ]
           : []),
       ];
 
@@ -111,7 +115,10 @@ testAgent({
       ] as const) {
         const [first] = sent;
         expect(first?.tools).toContainEqual({ name: "delete_file", defer_loading: true });
-        expect(yield* encodeJson(sent.at(-1)?.messages)).toContain(`left by ${threadId}`);
+        const told = yield* encodeJson(sent.at(-1)?.messages);
+        expect(told).toContain(`left by ${threadId}`);
+        // The chat's own change is told by its answer, though a secret in it is not kept.
+        expect(told.split("Progress memo: your own notes")).toHaveLength(2);
         Arr.zip(sent, sent.slice(1)).forEach(([before, after]) => {
           expect(after.tools).toEqual(before.tools);
           expect(after.system).toEqual(before.system);
