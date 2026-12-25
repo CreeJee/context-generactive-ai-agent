@@ -401,6 +401,7 @@ overrides:
 patchedDependencies:
   '@effect/platform-node-shared@4.2.0': 8e7e94d85eb4097808216992ccbf697f6ed978c7fc9bd85a19287e59bc6e4a4c
   '@effect/platform-node@4.2.0': 748e4c25c0a68ed072c78b6c6449494d528269c28a10c17b6578c58472479e43
+  '@huggingface/transformers@4.3.2': bb30469c51cce1119b25fe837059e8d984c90f88863ad9d292d44ded29578b60
   effect@4.2.0: 42af5643b7b161e64cef1ab69ae5f26697aa7ebf98c586f170c5ad4062d9e616
   react-simplikit@0.3.3: 9570e6c7166ad0f77aaecf872cff939621299620e91851ef97e2d4c60f8453f3
 
@@ -618,7 +619,7 @@ importers:
         version: 0.78.0
       '@huggingface/transformers':
         specifier: 'catalog:'
-        version: 4.3.2(@types/node@26.6.5)
+        version: 4.3.2(patch_hash=bb30469c51cce1119b25fe837059e8d984c90f88863ad9d292d44ded29578b60)(@types/node@26.6.5)
       '@jitl/quickjs-singlefile-mjs-release-sync':
         specifier: 'catalog:'
         version: 0.32.0
@@ -5927,7 +5928,7 @@ snapshots:
 
   '@huggingface/tokenizers@0.2.0': {}
 
-  '@huggingface/transformers@4.3.2(@types/node@26.6.5)':
+  '@huggingface/transformers@4.3.2(patch_hash=bb30469c51cce1119b25fe837059e8d984c90f88863ad9d292d44ded29578b60)(@types/node@26.6.5)':
     dependencies:
       '@huggingface/jinja': 0.5.10
       '@huggingface/tokenizers': 0.2.0

@@ -1,0 +1,111 @@
+diff --git a/dist/transformers.node.cjs b/dist/transformers.node.cjs
+--- a/dist/transformers.node.cjs
++++ b/dist/transformers.node.cjs
+@@ -7515,17 +7515,23 @@ var FileResponse = class _FileResponse {
+       let stats = import_node_fs2.default.statSync(filePath);
+       this.headers.set("content-length", stats.size.toString());
+       this.updateContentType();
+-      const stream = import_node_fs2.default.createReadStream(filePath);
+-      this.body = new ReadableStream({
+-        start(controller) {
+-          stream.on("data", (chunk2) => controller.enqueue(chunk2));
+-          stream.on("end", () => controller.close());
+-          stream.on("error", (err) => controller.error(err));
++      // Read as it is consumed. A model file is only sized or loaded by its path, and reading it
++      // whole each time put twice its size in memory.
++      let chunks;
++      this.body = new ReadableStream(
++        {
++          async pull(controller) {
++            chunks ??= import_node_fs2.default.createReadStream(filePath)[Symbol.asyncIterator]();
++            const { done, value } = await chunks.next();
++            if (done) controller.close();
++            else controller.enqueue(value);
++          },
++          async cancel() {
++            await chunks?.return();
++          }
+         },
+-        cancel() {
+-          stream.destroy();
+-        }
+-      });
++        { highWaterMark: 0 }
++      );
+     } else {
+       this.status = 404;
+       this.statusText = "Not Found";
+diff --git a/dist/transformers.node.mjs b/dist/transformers.node.mjs
+--- a/dist/transformers.node.mjs
++++ b/dist/transformers.node.mjs
+@@ -6519,17 +6519,23 @@ var FileResponse = class _FileResponse {
+       let stats = fs2.statSync(filePath);
+       this.headers.set("content-length", stats.size.toString());
+       this.updateContentType();
+-      const stream = fs2.createReadStream(filePath);
+-      this.body = new ReadableStream({
+-        start(controller) {
+-          stream.on("data", (chunk2) => controller.enqueue(chunk2));
+-          stream.on("end", () => controller.close());
+-          stream.on("error", (err) => controller.error(err));
++      // Read as it is consumed. A model file is only sized or loaded by its path, and reading it
++      // whole each time put twice its size in memory.
++      let chunks;
++      this.body = new ReadableStream(
++        {
++          async pull(controller) {
++            chunks ??= fs2.createReadStream(filePath)[Symbol.asyncIterator]();
++            const { done, value } = await chunks.next();
++            if (done) controller.close();
++            else controller.enqueue(value);
++          },
++          async cancel() {
++            await chunks?.return();
++          }
+         },
+-        cancel() {
+-          stream.destroy();
+-        }
+-      });
++        { highWaterMark: 0 }
++      );
+     } else {
+       this.status = 404;
+       this.statusText = "Not Found";
+diff --git a/src/utils/hub/FileResponse.js b/src/utils/hub/FileResponse.js
+--- a/src/utils/hub/FileResponse.js
++++ b/src/utils/hub/FileResponse.js
+@@ -34,17 +34,23 @@ export class FileResponse {
+ 
+             this.updateContentType();
+ 
+-            const stream = fs.createReadStream(filePath);
+-            this.body = new ReadableStream({
+-                start(controller) {
+-                    stream.on('data', (chunk) => controller.enqueue(chunk));
+-                    stream.on('end', () => controller.close());
+-                    stream.on('error', (err) => controller.error(err));
++            // Read as it is consumed. A model file is only sized or loaded by its path, and reading it
++            // whole each time put twice its size in memory.
++            let chunks;
++            this.body = new ReadableStream(
++                {
++                    async pull(controller) {
++                        chunks ??= fs.createReadStream(filePath)[Symbol.asyncIterator]();
++                        const { done, value } = await chunks.next();
++                        if (done) controller.close();
++                        else controller.enqueue(value);
++                    },
++                    async cancel() {
++                        await chunks?.return();
++                    },
+                 },
+-                cancel() {
+-                    stream.destroy();
+-                },
+-            });
++                { highWaterMark: 0 },
++            );
+         } else {
+             this.status = 404;
+             this.statusText = 'Not Found';
