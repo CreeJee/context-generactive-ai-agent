@@ -372,30 +372,27 @@ const retryMessage = (context: ResumeContext) =>
   ].join("\n\n");
 
 /**
- * What a child's model run left: the text of each message it wrote, the last of them, and why the
- * run ended abnormally, if it did.
+ * What a child's model run left: the last message it wrote text in, which is its answer once the
+ * run ends, and why the run ended abnormally, if it did.
  */
 interface ChildRun {
-  readonly texts: HashMap.HashMap<string, string>;
-  readonly lastMessageId: Option.Option<string>;
+  readonly lastMessage: Option.Option<{ readonly id: string; readonly text: string }>;
   readonly failure: Option.Option<AttemptFailureReason>;
 }
 
 const childRunStart: ChildRun = {
-  texts: HashMap.empty(),
-  lastMessageId: Option.none(),
+  lastMessage: Option.none(),
   failure: Option.none(),
 };
 
 /** The run after its model wrote `delta` into message `messageId`. */
 const childRunText = (run: ChildRun, messageId: string, delta: string): ChildRun => ({
   ...run,
-  texts: HashMap.set(
-    run.texts,
-    messageId,
-    `${Option.getOrElse(HashMap.get(run.texts, messageId), () => "")}${delta}`,
+  lastMessage: run.lastMessage.pipe(
+    Option.filter(({ id }) => id === messageId),
+    Option.match({ onNone: () => delta, onSome: ({ text }) => text + delta }),
+    (text) => Option.some({ id: messageId, text }),
   ),
-  lastMessageId: Option.some(messageId),
 });
 
 /**
@@ -886,6 +883,8 @@ const make = Effect.gen(function* () {
         }),
       ];
       yield* childSession(binding.sessionId, threadId);
+      // Held from before the run reads it: after a restart, all of a board's cards start at once.
+      yield* runStore.holdThread(threadId);
       // The child has no page to ask on: its run_code waits on relayed approval, as its other
       // approval-required calls do.
       const programs = codeTools.forRunTools(ownTools, {
@@ -1117,13 +1116,14 @@ const make = Effect.gen(function* () {
       const ran = yield* Ref.get(progress);
       const persisted = yield* runStore.thread(threadId);
       // Where the report's answer is in the child's transcript.
-      const answerMessageId = Option.filter(ran.lastMessageId, (id) =>
-        persisted.some((message) => message.id === id),
+      const answerMessageId = ran.lastMessage.pipe(
+        Option.map(({ id }) => id),
+        Option.filter((id) => persisted.some((message) => message.id === id)),
       );
-      const answer = Option.getOrElse(
-        Option.flatMap(ran.lastMessageId, (id) => HashMap.get(ran.texts, id)),
-        () => "",
-      );
+      const answer = Option.match(ran.lastMessage, {
+        onNone: () => "",
+        onSome: ({ text }) => text,
+      });
       const failureCode = Option.getOrNull(Option.map(ran.failure, attemptFailureCode));
       const status = stoppedForRestart
         ? "interrupted"

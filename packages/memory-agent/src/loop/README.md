@@ -48,12 +48,13 @@ run·thread·interrupt 행은 `RunStore`(SqlClient)가 `chat_threads`, `chat_thr
 - `InterruptCommitRejected`가 나면 그 batch는 하나도 기록하지 않는다. 기록 전에 모든 응답에 대해 pending 여부를 먼저 확인한다(`checkPending`)
 - `RunError.message`와 `RunSpec.modelFailure` 결과에는 provider의 텍스트를 절대 담지 않는다(사용자에게 보이는 값)
 - `saveThread`는 thread 행과 화면 메시지 행을 한 트랜잭션에서 함께 바꾸고, 빈 user 텍스트 메시지는 저장하지 않는다. 저장본과 구조로 비교하고(`firstChange`), 처음 달라진 순번부터만 지우고 다시 쓴다. 다른 writer(비밀 정리 등)가 바꾼 행도 이 비교로 덮어쓴다. 화면 메시지는 그 순번이 든 화면 메시지부터 다시 쓴다(`displayMessages.rewrite`). 저장 전에 화면 메시지가 최신이 아니었으면 처음부터 다시 만든다. 아무것도 바뀌지 않은 저장은 화면 메시지를 건드리지 않는다
-- `RunStore`는 최근에 읽거나 저장한 thread 4개(`rememberedThreads`)의 메시지를 revision과 함께 기억한다. `thread()`와 `saveThread`의 저장본은 thread가 아직 그 revision이면 기억한 배열이고, 아니면 행을 읽어 디코드한다. 기억은 트랜잭션이 커밋된 뒤에만 남긴다(`sql.afterCommit`). 롤백된 revision 번호는 다음 변경이 다시 받기 때문이다. 저장이 남기는 기억은 읽기가 디코드할 값이다(새 메시지는 쓴 JSON 텍스트를 디코드한다). 같은 revision 이상을 이미 기억했으면 덮지 않는다
+- `RunStore`는 run이 붙든 thread(`holdThread`, Scope가 닫힐 때까지)와, 아무도 붙들지 않은 thread 가운데 최근에 읽거나 저장한 4개(`idleThreads`)의 메시지를 revision과 함께 기억한다. run은 쓰는 동안 1초마다 thread를 저장하므로, 붙들지 않으면 동시에 도는 run이 4개를 넘을 때 저장마다 thread 전체를 다시 읽고 디코드한다. `runChat`은 자기 thread를 붙들고, 자식 run은 thread를 처음 읽기 전에 붙든다. `thread()`와 `saveThread`의 저장본은 thread가 아직 그 revision이면 기억한 배열이고, 아니면 행을 읽어 디코드한다. 기억은 트랜잭션이 커밋된 뒤에만 남긴다(`sql.afterCommit`). 롤백된 revision 번호는 다음 변경이 다시 받기 때문이다. 저장이 남기는 기억은 읽기가 디코드할 값이다(새 메시지는 쓴 JSON 텍스트를 디코드한다). 같은 revision 이상을 이미 기억했으면 덮지 않는다
 - 저장된 적 없는 thread는 빈 메시지 목록으로 본다. node에서 다시 만들지 않는다. 다시 만들면 `AgentChat`이 첫 run 직전에 기록한 user node가 중복된다
 - `startRun`은 `ON CONFLICT(run_id) DO NOTHING`으로 기존 run을 이어 받고, 이미 집계된 usage를 돌려준다. `Interrupted` 종료는 terminal이 아니므로 `finished_at`을 쓰지 않는다
 - run id는 thread 사이에서도 고유하다는 전제를 둔다(`run(runId)` 조회)
 - run 로그 offset 형식은 `memory:v1:<encodeURIComponent(runId)>:<seq>`(seq ≥ 1)이다. `-1`은 처음부터, `now`는 현재 끝부터 읽는다. 닫힌 로그는 append를 `closed`로 거부하고, 두 번째 close는 아무것도 하지 않는다
-- 메모리 run 로그는 종료 후 5분(`finishedLogTtl`)까지만 유지되고 최대 1024개(`maxLogs`)다. 초과하면 오래된 종료 로그부터 지운다. 실행 중인 로그는 지우지 않는다. 로그는 프로세스와 함께 사라지며, 재시작 후 재접속한 페이지는 저장된 transcript를 읽는다
+- 메모리 run 로그는 한 메시지나 한 도구 호출의 인자에 잇달아 붙은 delta를 이벤트 하나로 합쳐 두고, 각 delta가 끝난 길이만 따로 적는다. seq는 합치기 전 이벤트를 센다. 합친 이벤트의 offset은 그 안 마지막 delta의 offset이고, 그 중간 offset에서 이어 읽는 독자는 아직 못 읽은 글만 이벤트 하나로 받는다. 그래서 늦게 온 독자가 받는 이벤트 수는 run이 낸 수보다 적을 수 있지만 글은 같다
+- 메모리 run 로그는 종료 후 5분(`finishedLogTtl`)이 지나면 지운다. 새 로그를 만들 때와 5분마다 지우므로 길어야 10분 남는다. 최대 1024개(`maxLogs`)이고, 초과하면 오래된 종료 로그부터 지운다. 실행 중인 로그는 지우지 않는다. 로그는 프로세스와 함께 사라지며, 재시작 후 재접속한 페이지는 저장된 transcript를 읽는다
 - `AgUiEvent`는 TanStack 필드 없이 표준 AG-UI 1.0 형태만 쓴다. 클라이언트도 같은 Schema로 디코드하므로, 형태를 바꾸면 양쪽이 함께 바뀐다
 - 시각은 `Clock.currentTimeMillis`로 읽는다(`Date.now` 직접 호출 안 함). `runChat`에는 `RunStore`와 `SecureRandom.SecureRandom` 서비스가 필요하다
 
@@ -67,7 +68,8 @@ run·thread·interrupt 행은 `RunStore`(SqlClient)가 `chat_threads`, `chat_thr
 - SQLite 읽기·쓰기: `store.ts`의 `chatMetadata`(`ChatMetadata`)가 `chat_metadata`를 namespace·key로 upsert하고, 세션 요약을 `session_summaries`에서 읽는다. 요약 교체는 한 트랜잭션에서 저장된 요약이 읽은 것과 같은지 확인하고 upsert한다
 - 도구 실행: `stepScheduler`가 호출마다 fiber를 run Scope에 fork한다. Scope를 닫으면 실행 중인 호출이 interrupt된다
 - LanguageModel 호출(외부 provider 네트워크)이 run step마다 일어난다(`RunSpec.model`)
-- 프로세스 메모리 상태: `memoryRunLogs`의 SynchronizedRef/SubscriptionRef 맵. 새 로그를 만들 때 오래된 로그를 정리한다
+- 프로세스 메모리 상태: `memoryRunLogs`의 SynchronizedRef/SubscriptionRef 맵. 새 로그를 만들 때, 그리고 만든 Scope 안의 fiber가 5분마다 오래된 로그를 정리한다
+- 프로세스 메모리 상태: `RunStore`가 기억하는 thread 메시지(위 Invariants)
 - id 생성에 `SecureRandom` 서비스를 쓰고, 시각을 `Clock`으로 읽는다
 
 ## Verification
