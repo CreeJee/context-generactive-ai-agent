@@ -1,14 +1,12 @@
 import { NodePath } from "@effect/platform-node";
-// Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
-import { Worker } from "node:worker_threads";
 import {
   Context,
   Data,
+  Deferred,
   Duration,
   Effect,
   Fiber,
   Layer,
-  MutableRef,
   Option,
   Path,
   Ref,
@@ -19,8 +17,8 @@ import {
 import { RpcClient, type RpcClientError } from "effect/rpc";
 import { StorageRoot } from "../../config/storage-root.ts";
 import { logFailure } from "../../runtime/logged-failures.ts";
-import { runtimeWorker, runtimeWorkerOptions } from "../../runtime/resources.ts";
-import { onnxWorkerLayer } from "../onnx-worker.ts";
+import { modelProcess } from "../model-process.ts";
+import { releaseWhenIdle } from "../idle-release.ts";
 import {
   type DownloadReport,
   ModelDownloads,
@@ -28,12 +26,7 @@ import {
 } from "../embedding/downloads.ts";
 import { Embedder, EmbedderRuntime } from "../embedding/embedder.ts";
 import { PairCut } from "./pairs.ts";
-import {
-  RerankLoadEvent,
-  RerankRpcs,
-  type RerankWorkerData,
-  RerankWorkerFailed,
-} from "./rerank-rpc.ts";
+import { RerankLoadEvent, RerankRpcs, RerankWorkerData, RerankWorkerFailed } from "./rerank-rpc.ts";
 
 /**
  * The reranker the app runs: nlpai-lab/KURE-Reranker-nano, a Korean and English cross-encoder,
@@ -58,6 +51,12 @@ export const rerankModel = {
  */
 const rerankBudget = Duration.seconds(2);
 
+/**
+ * How long a search waits for a reranker that was released after no use to load again, about 1.5 s
+ * on the machine measured. Unlike a first load, it never waits for a download.
+ */
+const wakeBudget = Duration.seconds(6);
+
 export interface RerankerApi {
   /**
    * One relevance score per text for the query, in order, higher is more relevant. None when the
@@ -70,6 +69,11 @@ export interface RerankerApi {
   ) => Effect.Effect<Option.Option<readonly number[]>>;
   /** Loads the model again, in the background, when it is off after a failed load. */
   readonly retry: Effect.Effect<void>;
+  /**
+   * Loads the model again, in the background, when it was released after no use. A search says so
+   * before it has the texts to score, so the load runs beside its reads.
+   */
+  readonly wake: Effect.Effect<void>;
 }
 
 /** The running worker as the host uses it. */
@@ -78,46 +82,22 @@ interface RerankSession {
     query: string,
     texts: readonly string[],
   ) => Effect.Effect<readonly number[], RerankWorkerFailed>;
-  /** Keeps the process alive while `work` runs; an idle worker must not. */
+  /** Keeps the app's process alive while `work` runs; an idle worker must not. */
   readonly busy: <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
 }
 
 /**
- * The worker thread behind the reranker, with its model loaded; the load's download goes to
+ * The worker process behind the reranker, with its model loaded; the load's download goes to
  * `report`. Transport failures mean it is gone.
  */
 const rpcSession = (data: RerankWorkerData, report: DownloadReport) =>
   Effect.gen(function* () {
-    const activeWorker = MutableRef.make(Option.none<Worker>());
-    const workerRefs = MutableRef.make(0);
-    const withWorkerRef = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-      Effect.acquireUseRelease(
-        Effect.sync(() => {
-          MutableRef.set(workerRefs, MutableRef.get(workerRefs) + 1);
-          const current = MutableRef.get(activeWorker);
-          if (Option.isSome(current)) current.value.ref();
-        }),
-        () => effect,
-        () =>
-          Effect.sync(() => {
-            const next = Math.max(0, MutableRef.get(workerRefs) - 1);
-            MutableRef.set(workerRefs, next);
-            const current = MutableRef.get(activeWorker);
-            if (next === 0 && Option.isSome(current)) current.value.unref();
-          }),
-      );
     const lost = <C>(cause: C) => RerankWorkerFailed.make({ stage: "lost", reason: String(cause) });
-    const file = yield* runtimeWorker("rerank-worker").pipe(Effect.mapError(lost));
-    const options = yield* runtimeWorkerOptions(data);
-    const workers = onnxWorkerLayer(() => {
-      const worker = new Worker(file, options);
-      if (MutableRef.get(workerRefs) === 0) worker.unref();
-      MutableRef.set(activeWorker, Option.some(worker));
-      return worker;
-    });
-    const protocol = yield* Layer.build(
-      RpcClient.layerProtocolWorker({ size: 1, concurrency: 1 }).pipe(Layer.provide(workers)),
-    );
+    const { protocol, busy } = yield* modelProcess({
+      script: "rerank-worker",
+      schema: RerankWorkerData,
+      data,
+    }).pipe(Effect.mapError(lost));
     const client = yield* RpcClient.make(RerankRpcs).pipe(Effect.provide(protocol));
     const call = <A>(
       effect: Effect.Effect<A, RerankWorkerFailed | RpcClientError.RpcClientError>,
@@ -129,31 +109,34 @@ const rpcSession = (data: RerankWorkerData, report: DownloadReport) =>
           RerankLoadEvent.match({ downloading: report.progress, loaded: () => Effect.void }),
         ),
         call,
-        withWorkerRef,
+        busy,
         Effect.onExit(report.ended),
       );
     return {
       score: (query, texts) => call(client.Score({ query, texts })),
-      busy: withWorkerRef,
+      busy,
     } satisfies RerankSession;
-  }).pipe(
-    Effect.catchTag("WorkerError", (error) =>
-      Effect.fail(RerankWorkerFailed.make({ stage: "lost", reason: String(error) })),
-    ),
-  );
+  });
 
-/** Where the reranker is: loading in the background, ready, or not available until a restart. */
+/**
+ * Where the reranker is: loading in the background, ready, released after no use, loading again
+ * after that, or not available until a restart.
+ */
 type RerankState = Data.TaggedEnum<{
   loading: {};
   ready: { readonly session: RerankSession };
+  asleep: {};
+  waking: { readonly ended: Deferred.Deferred<void> };
   unavailable: {};
 }>;
 const RerankState = Data.taggedEnum<RerankState>();
 
 /**
- * The reranker in a worker thread on WebGPU, loaded in the background when the layer is built: the
- * first start downloads the model, and a search never waits for that. A worker that fails to load
- * or is lost leaves the reranker off until the app restarts or a retry loads it again.
+ * The reranker in a worker process on WebGPU, loaded in the background when the layer is built: the
+ * first start downloads the model, and a search never waits for that. After `modelIdleTime` without
+ * a search the process ends, and the next search loads the model again and waits for it. A worker
+ * that fails to load or is lost leaves the reranker off until the app restarts or a retry loads it
+ * again.
  */
 const makeLocal = Effect.gen(function* () {
   const storage = yield* StorageRoot;
@@ -177,18 +160,60 @@ const makeLocal = Effect.gen(function* () {
     pairCut: rerankModel.pairCut,
   };
   const report = yield* ModelDownloads.report("rerank", rerankModel.id);
+  // ONNX inference cannot be interrupted in place: a batch runs to its end, holding the worker.
+  const oneRequest = yield* Semaphore.make(1);
+  const used = yield* releaseWhenIdle(
+    // Under the permit, so no batch is using the session it closes.
+    Ref.modify(state, (current) =>
+      RerankState.$is("ready")(current) ? [true, RerankState.asleep()] : [false, current],
+    ).pipe(
+      Effect.flatMap((idle) =>
+        Effect.when(
+          ScopedRef.set(sessionRef, Effect.succeed(Option.none<RerankSession>())),
+          Effect.succeed(idle),
+        ),
+      ),
+      Effect.asVoid,
+      oneRequest.withPermits(1),
+      Effect.withSpan("Reranker.releaseIdle"),
+    ),
+  );
   const load = ScopedRef.set(
     sessionRef,
     Effect.interruptible(rpcSession(data, report)).pipe(
       Effect.tap((session) => Ref.set(state, RerankState.ready({ session }))),
       Effect.asSome,
     ),
-  ).pipe(Effect.catch(unavailable));
+  ).pipe(Effect.catch(unavailable), Effect.ensuring(used));
   yield* Effect.forkIn(load, scope);
-  // ONNX inference cannot be interrupted in place: a batch runs to its end, holding the worker.
-  const oneRequest = yield* Semaphore.make(1);
-  const run = (session: RerankSession, query: string, texts: readonly string[]) =>
-    session.busy(session.score(query, texts)).pipe(
+  const wake = Effect.uninterruptible(
+    Effect.gen(function* () {
+      const ended = yield* Deferred.make<void>();
+      const asleep = yield* Ref.modify(state, (current) =>
+        RerankState.$is("asleep")(current)
+          ? [true, RerankState.waking({ ended })]
+          : [false, current],
+      );
+      if (asleep)
+        yield* Effect.forkIn(
+          load.pipe(Effect.interruptible, Effect.ensuring(Deferred.succeed(ended, undefined))),
+          scope,
+        );
+    }),
+  );
+  const run = (query: string, texts: readonly string[]) =>
+    // Under the permit, so a session read here is not released before its batch ends.
+    Effect.flatMap(
+      Ref.get(state),
+      RerankState.$match({
+        ready: ({ session }) => Effect.asSome(session.busy(session.score(query, texts))),
+        loading: () => Effect.succeedNone,
+        asleep: () => Effect.succeedNone,
+        waking: () => Effect.succeedNone,
+        unavailable: () => Effect.succeedNone,
+      }),
+    ).pipe(
+      Effect.ensuring(used),
       Effect.uninterruptible,
       oneRequest.withPermits(1),
       Effect.forkIn(scope),
@@ -196,6 +221,7 @@ const makeLocal = Effect.gen(function* () {
         const leave = Effect.forkIn(Fiber.interrupt(fiber), scope);
         return Fiber.join(fiber).pipe(
           Effect.timeoutOption(rerankBudget),
+          Effect.map(Option.flatten),
           // Past the budget or an early caller interrupt, drop a waiter still in the queue; a
           // running batch ends on its own.
           Effect.tap((scores) => Effect.when(leave, Effect.succeed(Option.isNone(scores)))),
@@ -208,17 +234,20 @@ const makeLocal = Effect.gen(function* () {
           : Effect.as(unavailable(error), Option.none()),
       ),
     );
+  /** Whether there is a model to score with, once a released one has loaded again. */
+  const ready = Effect.gen(function* () {
+    yield* wake;
+    const before = yield* Ref.get(state);
+    if (RerankState.$is("waking")(before))
+      yield* Effect.timeoutOption(Deferred.await(before.ended), wakeBudget);
+    return RerankState.$is("ready")(yield* Ref.get(state));
+  });
   return {
-    score: (query, texts) =>
-      Effect.flatMap(
-        Ref.get(state),
-        RerankState.$match({
-          loading: () => Effect.succeedNone,
-          unavailable: () => Effect.succeedNone,
-          ready: ({ session }) =>
-            texts.length === 0 ? Effect.succeedSome([]) : run(session, query, texts),
-        }),
-      ),
+    score: Effect.fnUntraced(function* (query, texts) {
+      if (!(yield* ready)) return Option.none();
+      return texts.length === 0 ? Option.some([]) : yield* run(query, texts);
+    }),
+    wake,
     retry: Ref.modify(state, (current) =>
       RerankState.$is("unavailable")(current) ? [true, RerankState.loading()] : [false, current],
     ).pipe(
@@ -236,6 +265,7 @@ export class Reranker extends Context.Service<Reranker, RerankerApi>()(
   static readonly none = Layer.succeed(Reranker, {
     score: () => Effect.succeedNone,
     retry: Effect.void,
+    wake: Effect.void,
   });
   /** The local reranker on WebGPU, whatever the embedder; evaluations use it over a copy. */
   static readonly localGpu = Layer.effect(Reranker, makeLocal).pipe(Layer.provide(NodePath.layer));

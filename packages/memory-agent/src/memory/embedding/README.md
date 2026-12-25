@@ -2,12 +2,12 @@
 
 ## Overview
 
-memory-agent의 임베딩 계층이다. 모델 표(`models.ts`)에서 고른 로컬 임베딩 모델을 워커 스레드(onnxruntime-node, Effect RPC)에서 돌리는 `Embedder`, 문서를 토큰 창으로 자르는 `chunkText`, turbovec 네이티브 소유자 워커 위의 `VectorIndex`, nodes 테이블과 벡터 색인을 맞추는 `Indexer`를 제공한다. `EmbeddingSetup`은 설정 화면(`apps/agent`의 `settings.embedding` 라우트)에 실행 모드와 WebGPU 상태를 알려 준다. 이 디렉터리는 SQLite의 `nodes`/`node_vectors`/`node_vector_chunks` 매핑과 네이티브 벡터 저장소 사이의 게시(publication) 순서를 책임진다.
+memory-agent의 임베딩 계층이다. 모델 표(`models.ts`)에서 고른 로컬 임베딩 모델을 워커 프로세스(onnxruntime-node, Effect RPC)에서 돌리는 `Embedder`, 문서를 토큰 창으로 자르는 `chunkText`, turbovec 네이티브 소유자 워커 위의 `VectorIndex`, nodes 테이블과 벡터 색인을 맞추는 `Indexer`를 제공한다. `EmbeddingSetup`은 설정 화면(`apps/agent`의 `settings.embedding` 라우트)에 실행 모드와 WebGPU 상태를 알려 준다. 이 디렉터리는 SQLite의 `nodes`/`node_vectors`/`node_vector_chunks` 매핑과 네이티브 벡터 저장소 사이의 게시(publication) 순서를 책임진다.
 
 ## Interface
 
 - `Embedder` — `Context.Service<Embedder, EmbedderApi>`. `Embedder.local`은 GlobalConfig 설정과 메모리로 모드를 골라 `<storage>/models`의 로컬 모델 Layer를 만들고, `Embedder.localFile(mode)`는 그 모드의 파일을 CPU에서 돌리는 평가용 Layer다
-- `EmbedderApi` — `identity`(비교 불가 벡터가 되면 바뀜), `dimensions`, `embed(texts, role, priority?)`(role의 prompt를 붙여 임베딩한 L2 정규화 벡터. `priority`는 `interactive`·`background`이고, 생략하면 `defaultPriority`대로 query는 `interactive`, document는 `background`다), 선택적 `chunks`, `runtime()`
+- `EmbedderApi` — `identity`(비교 불가 벡터가 되면 바뀜), `dimensions`, `embed(texts, role, priority?)`(role의 prompt를 붙여 임베딩한 L2 정규화 벡터. `priority`는 `interactive`·`background`이고, 생략하면 `defaultPriority`대로 query는 `interactive`, document는 `background`다), 선택적 `chunks`, `runtime()`, 선택적 `asleep()`(쉬다가 모델을 끝내서 다음 요청이 먼저 다시 올려야 하는지. 첫 적재 전에는 false다)
 - `EmbedderRuntime` — `EmbeddingOverview["running"]`의 `Data.taggedEnum` 생성자. `local{mode, device}` 또는 `other`(테스트·평가용)
 - `EmbeddingError` — 임베더 실패를 나타내는 TaggedError(`cause: Defect`)
 - `EmbeddingMode` / `embedderIdentity(mode)` / `identityMode(identity)` — cpu/gpu 모드 Schema(`contracts.ts`), 로컬 모델의 그 모드 파일이 만드는 벡터의 identity(`<id>@<tag>/<output>/<maxTokens>/chunks-v<version>-<tokens>-<overlap>`), identity를 만든 모드(로컬 모델이 아니면 None)
@@ -19,7 +19,7 @@ memory-agent의 임베딩 계층이다. 모델 표(`models.ts`)에서 고른 로
 - `embeddingModeFor(settings)` — 설정(`embeddingDevice` cpu/gpu/auto)에서 모드를 정한다. auto는 gpu 모드다. gpu 모드는 WebGPU가 안 되면 같은 파일을 CPU에서 돌리므로 확인 결과를 기다리지 않는다
 - `gpuModelFile` / `currentGpuCheck(settings)` — WebGPU 확인이 기록하는 gpu 모드 파일 이름, 저장된 확인이 그 파일의 것일 때만 돌려준다. 설정 화면 표시용이다
 - `ModelSession` — 실행 중인 모델 워커 하나의 인터페이스(device, countTokens, embed, chunk, busy)
-- `modelWorker(cacheDir, setup, connect?)` — 첫 요청 때 워커를 띄워 `ScopedRef`에 유지하는 세션 관리자. 테스트는 `connect`로 세션을 주입한다
+- `modelWorker(cacheDir, setup, connect?)` — 첫 요청 때 워커를 띄워 `ScopedRef`에 두고, 5분(`modelIdleTime`) 동안 요청이 없으면 끝내는 세션 관리자. 다음 요청이 다시 띄운다. 테스트는 `connect`로 세션을 주입한다
 - `checkGpu(storageRoot)` — gpu 모드의 모델 파일이 WebGPU에서 로드·실행되는지 별도 워커로 확인한다. 설정 화면에서 확인을 누를 때 `setup.ts`가 호출한다
 - `EmbeddingRpcs` (`Load`, `CountTokens`, `Embed`, `Chunk`) — 호스트와 embed-worker 사이의 RpcGroup 프로토콜. `Load`는 stream이다. 모델 파일을 내려받는 동안 `LoadEvent.downloading{loaded, total}`을 보내고, 적재가 끝나면 `loaded{device}`를 보내고 끝난다
 - `plannedDownload({ registry, modelId, files })` / `LoadReport` — 워커가 모델을 불러오기 전에 transformers.js `ModelRegistry`(`get_files`, `get_file_metadata`)로 캐시에 없는 파일과 그 크기를 읽는다. 결과는 `planned{files}`(모두 캐시에 있으면 빈 목록)이고, 읽지 못하면(네트워크가 끊긴 때 등) `unplanned`다. `LoadReport`는 이 둘과 transformers.js `ProgressInfo`의 합이다
@@ -27,7 +27,7 @@ memory-agent의 임베딩 계층이다. 모델 표(`models.ts`)에서 고른 로
 - `ModelDownloads` / `ModelDownloads.layer` / `ModelDownloads.report(purpose, model)` / `DownloadReport` — 로컬 모델 워커가 보고한 다운로드를 용도별로 하나씩 모아 두는 서비스. `DownloadReport`는 `progress`와 적재가 끝났을 때의 `ended(exit)`다. 지금까지의 평균 속도로 남은 시간(`secondsLeft`)을 계산한다. `report`는 서비스가 없으면(테스트·평가) 아무 데도 기록하지 않는 `untrackedDownload`를 준다
 - `DownloadProgress` / `DownloadPurpose` / `ModelDownload` — 내려받는 byte 합 `{loaded, total}`, 용도(`embedding`/`rerank`/`gpu-check`), 그리고 `downloading{purpose, model, loaded, total, secondsLeft}` 또는 `failed{purpose, model}`인 TaggedUnion Schema(`contracts.ts`)
 - `EmbeddingWorkerData` / `EmbeddingDevice` / `EmbeddingWorkerFailed` — 워커 시작 데이터 스키마(모델 id, 파일, `output`, `textOnly`, maxTokens, 장치 순서), `cpu`/`webgpu` 장치(`contracts.ts`), `stage: load|run|lost` 실패 타입
-- `embed-worker.ts` — 워커 스레드 진입점. `runtimeWorker("embed-worker")`로 실행되고 `RpcServer.layer(EmbeddingRpcs, { concurrency: 1 })`을 띄운다
+- `embed-worker.ts` — 워커 프로세스 진입점. `modelProcess({ script: "embed-worker" })`(`../model-process.ts`)로 실행되고 `RpcServer.layer(EmbeddingRpcs, { concurrency: 1 })`을 `serveModel`로 돌린다. 시작 데이터는 RPC worker의 첫 메시지로 받는다
 - `ChunkSpan` / `chunkPolicy` / `chunkVectorIdFloor` / `ChunkingFailed` / `chunkText` — UTF-16 offset span 스키마, 512토큰·128 overlap 정책(version 1), chunk vector id 하한 2^52, 청킹 실패, 이분 탐색 청킹
 - `VectorIndex` — 네이티브 벡터 색인 서비스 태그(`vector-index.ts`). 서비스 형태는 `VectorIndexApi`다
 - `VectorIndexApi` / `VectorBackend` / `VectorHit` / `VectorIndexError` — add/remove/search/save/flushRemovals/publish, lexical 색인 반영 `applyLexical`과 native read API, 검색 결과(seq, cosine score), operation별 오류(`lexical` 포함)
@@ -41,10 +41,11 @@ memory-agent의 임베딩 계층이다. 모델 표(`models.ts`)에서 고른 로
 ## Invariants
 
 - 모델 워커는 한 번에 요청 하나만 처리한다. 워커 쪽 `RpcServer` concurrency 1, 호스트 쪽 `RpcClient.layerProtocolWorker({ size: 1, concurrency: 1 })`, `modelWorker`의 잠금(`TxRef` 두 개)이 이를 보장한다. 잠금은 문서 전체가 아니라 물리적 워커 요청 하나를 묶는다. `interactive` 요청이 기다리거나 도는 동안에는 `background` 요청이 워커를 잡지 못한다. 그래서 질문은 이미 기다리던 backfill 요청보다 먼저, backfill 배치 사이에 들어간다. backfill은 질문이 없을 때 이어서 돈다
-- `EmbeddingWorkerFailed.stage`가 `run`이면 세션을 유지한다. `load`나 `lost`이면 세션을 버리고 다음 요청이 새 워커를 띄운다(`keepsSession`). 워커는 모델을 `Effect.cached`로 한 번만 로드하며, 실패한 로드는 그 워커에서 계속 실패로 남는다. 로드한 모델의 `dispose()`는 워커 Scope finalizer에 등록되므로, 호스트가 워커를 닫으면 onnxruntime 세션이 스레드 종료 전에 해제된다
-- 세션은 호출자 Scope가 소유한 `ScopedRef`에 있다. 첫 모델 적재는 `modelWorker` 자신의 Scope에 포크되므로 개별 요청 타임아웃(예: 2초 `queryEmbedWait`)으로 기다리기를 멈춰도 진행 중인 적재를 깨뜨리지 않고 다음 요청이 이어받는다. `acquireSession`은 `Effect.uninterruptible` 안에서 세션과 `loading`을 원자적으로 검사해 중복 워커 기동을 막는다. 세션을 교체하거나 `modelWorker` Scope를 닫으면 워커에 종료를 요청하고 `worker.ref()`로 종료를 기다린다
-- ONNX 적재(`Load`)·추론(`Run`)은 그 자리에서 강제 종료할 수 없다. 호스트가 `worker.terminate()`를 부르거나 워커가 `process.exit`하면 실행 중인 `onnxruntime-node` 네이티브 호출이 잡히지 않는 C++ `Napi::Error`(`SIGABRT`)로 프로세스 전체를 죽인다. 따라서 `onnxWorkerLayer`(`../onnx-worker.ts`)는 종료 timeout 기반 `worker.terminate()`를 쓰지 않고(`worker.ref()` + `[1]` 전달 후 exit 대기), 호스트는 `Load()`와 `busy` 동안 `worker.ref()`를 유지하며, 워커는 `awaitCancellable`과 `Scope.fork` finalizer로 적재 취소/완료 직후 `loaded.dispose()`를 보장하고 `Layer.launch` 종료 후 `process.exit(0)`으로 잔여 소켓 핸들을 정리한다. 유휴 워커는 `unref` 상태여야 한다
-- `EmbedderApi.embed`는 L2 정규화된 벡터를 입력 순서대로 돌려준다. role의 prompt는 호스트가 붙이고, 토큰 수와 배치도 prompt를 붙인 텍스트로 정한다. 워커 `Embed` RPC는 모델의 `output`에서 읽은 정규화 전 행을 32비트 float로 돌려주며 버퍼는 복사하지 않고 transfer한다
+- `EmbeddingWorkerFailed.stage`가 `run`이면 세션을 유지한다. `load`나 `lost`이면 세션을 버리고 다음 요청이 새 워커를 띄운다(`keepsSession`). 워커는 모델을 `Effect.cached`로 한 번만 로드하며, 실패한 로드는 그 워커에서 계속 실패로 남는다. 로드한 모델의 `dispose()`는 워커 Scope finalizer에 등록되므로, 호스트가 워커를 닫으면 onnxruntime 세션이 프로세스 종료 전에 해제된다
+- 세션은 호출자 Scope가 소유한 `ScopedRef`에 있다. 첫 모델 적재는 `modelWorker` 자신의 Scope에 포크되므로 개별 요청 타임아웃(예: 2초 `queryEmbedWait`)으로 기다리기를 멈춰도 진행 중인 적재를 깨뜨리지 않고 다음 요청이 이어받는다. `acquireSession`은 `Effect.uninterruptible` 안에서 세션과 `loading`을 원자적으로 검사해 중복 워커 기동을 막는다. 세션을 교체하거나 `modelWorker` Scope를 닫으면 워커에 종료를 요청하고 종료를 기다린다
+- 유휴 해제는 `background` 잠금 안에서 세션을 닫는다. 그래서 쓰는 중인 세션은 닫히지 않는다. 적재가 도는 중이면 아무것도 하지 않고, 적재가 끝날 때 5분을 다시 센다. 요청이 끝날 때마다 다시 센다. 끝낸 뒤에도 `runtime()`은 마지막에 돌던 장치를 말한다
+- ONNX 적재(`Load`)·추론(`Run`)은 그 자리에서 중단할 수 없다. 중단된 요청은 돌던 호출이 끝날 때까지 잠금을 쥔다. 호스트는 `Load()`와 `busy` 동안에만 워커 프로세스를 `ref`하고, 유휴 워커는 `unref` 상태여야 한다. 워커는 `awaitCancellable`과 `Scope.fork` finalizer로 적재 취소/완료 직후 `loaded.dispose()`를 보장하고, 서버가 끝나면 `process.exit(0)`으로 잔여 소켓 핸들을 정리한다. 제한 시간 안에 끝나지 않는 워커는 호스트가 SIGKILL로 끝낸다. 다른 프로세스라 앱에는 영향이 없다
+- `EmbedderApi.embed`는 L2 정규화된 벡터를 입력 순서대로 돌려준다. role의 prompt는 호스트가 붙이고, 토큰 수와 배치도 prompt를 붙인 텍스트로 정한다. 워커 `Embed` RPC는 모델의 `output`에서 읽은 정규화 전 행을 32비트 float로 돌려준다(IPC의 `serialization: "advanced"`라 JSON을 거치지 않는다)
 - 모델 표 항목의 벡터를 바꾸는 변경(prompt 포함)은 그 파일의 `tag`도 바꾼다. identity가 바뀌어야 indexer가 모든 노드를 다시 임베딩한다
 - `Embedder.identity`는 이전 벡터와 비교할 수 없게 되면 바뀌어야 한다. 네이티브 캐시 디렉터리는 `<storage>/vectors/<sha256(identity) 앞 16자>`이고, SQL 매핑은 모두 `embedder = identity`로 구분한다
 - chunk vector id는 `chunkVectorIdFloor`(2^52, migration CHECK) 이상이고 node seq는 그 아래에 둔다. 검색 결과 `nodeHits`는 이 경계로 chunk id와 node seq를 구분한다
@@ -68,8 +69,8 @@ memory-agent의 임베딩 계층이다. 모델 표(`models.ts`)에서 고른 로
 
 ## Side Effects
 
-- worker_threads: `runtimeWorker("embed-worker")` 파일로 `new Worker`를 띄운다(`onnxWorkerLayer`). `worker.ref()`/`unref()`를 호출하며 강제 `terminate()`는 쓰지 않는다. `checkGpu`는 별도 워커를 띄웠다가 끝낸다
-- 네이티브 추론: `@huggingface/transformers`(onnxruntime-node)로 tokenizer와 모델을 로드한다. `env.cacheDir`를 설정하고 WebGPU 또는 CPU 장치를 쓴다. 모델 파일은 `<storage>/models` 캐시에 둔다. 환경변수 `CONTEXT_AGENT_MODEL_DOWNLOADS`가 `false`면 캐시에 없는 파일을 내려받지 않고(`env.allowRemoteModels`), 적재는 다운로드가 실패한 것처럼 끝난다. 기본은 `true`이고, boolean이 아닌 값이면 프로세스가 멈춘다. 워커가 닫힐 때 모델을 dispose하고, 실패하면 `embedding_model_dispose_failed`로 로그만 남긴다
+- 자식 프로세스: `runtimeWorker("embed-worker")` 파일을 `modelProcess`로 띄운다. `checkGpu`는 별도 워커를 띄웠다가 끝낸다
+- 네이티브 추론: `@huggingface/transformers`(onnxruntime-node)로 tokenizer와 모델을 로드한다. `env.cacheDir`를 설정하고 WebGPU 또는 CPU 장치를 쓴다. WebGPU는 다 쓴 버퍼를 크기별로 모아 두지 않고 실행마다 돌려준다(`storageBufferCacheMode: "lazyRelease"`). 저장소의 pnpm patch는 transformers.js가 캐시에 있는 모델 파일을 JS 메모리로 통째로 읽지 않게 한다. 모델 파일은 `<storage>/models` 캐시에 둔다. 환경변수 `CONTEXT_AGENT_MODEL_DOWNLOADS`가 `false`면 캐시에 없는 파일을 내려받지 않고(`env.allowRemoteModels`), 적재는 다운로드가 실패한 것처럼 끝난다. 기본은 `true`이고, boolean이 아닌 값이면 프로세스가 멈춘다. 워커가 닫힐 때 모델을 dispose하고, 실패하면 `embedding_model_dispose_failed`로 로그만 남긴다
 - 네이티브 벡터 소유자: `runtimeWorker("native-search-worker")` 파일로 `NativeOwner.layer`를 연다. lease를 잡고 `<storage>/vectors/<hash>` 디렉터리에 색인을 저장한다(save/remove/add 명령)
 - SQLite 읽기·쓰기 대상 테이블: `nodes`, `node_vectors`, `node_vector_chunks`, `memory_graph_vector_removals`, `memory_chunk_vector_removals`, `lexical_changes`, `lexical_index`. `PRAGMA database_list`를 조회하고 `sql.withTransaction`을 쓴다
 - AppEvents: 색인이 하나 이상 커밋되면 `publishGlobal("embedding")`과 `publishGlobal("imports")`를 발행한다. `EmbeddingSetup`은 `ModelDownloads`가 바뀔 때마다 `publishGlobal("downloads")`를 발행한다

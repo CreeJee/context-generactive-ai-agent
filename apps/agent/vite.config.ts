@@ -102,16 +102,16 @@ export default defineConfig(({ command }) =>
         },
         ssr: {
           // memory-agent ships TypeScript source; the dev server compiles only it. The production server
-          // build carries every JS dependency, so `server/main.ts` and the executable need no node_modules.
+          // build carries every JS dependency, so `server/entry.ts` and the executable need no node_modules.
           // Native and embedding packages are not imported statically: memory-agent `require`s them from
           // its runtime folder.
           noExternal: command === "build" ? true : ["memory-agent"],
         },
-        // `vp pack` after `react-router build`: the production server (`server/main.ts`) with the server
+        // `vp pack` after `react-router build`: the production server (`server/entry.ts`) with the server
         // build and every JS dependency in one file, `dist/context-agent.mjs`. `vp pack --exe` wraps the
         // same bundle into the executable.
         pack: {
-          entry: { "context-agent": "server/main.ts" },
+          entry: { "context-agent": "server/entry.ts" },
           format: "esm",
           platform: "node",
           outDir: "dist",

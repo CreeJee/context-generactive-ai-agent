@@ -52,7 +52,7 @@ export const CountTokens = Rpc.make("CountTokens", {
   success: Schema.Array(Schema.Finite),
   error: EmbeddingWorkerFailed,
 });
-/** The batch's sentence vectors, not yet normalized; the buffer is transferred, not copied. */
+/** The batch's sentence vectors, not yet normalized. */
 export const Embed = Rpc.make("Embed", {
   payload: Texts,
   success: Transferable.schema(Schema.instanceOf(Float32Array), (rows) => [rows.buffer]),

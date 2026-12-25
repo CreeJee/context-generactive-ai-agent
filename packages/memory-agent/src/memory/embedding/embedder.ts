@@ -5,8 +5,6 @@ import {
   Function as EffectFunction,
   Iterable as EffectIterable,
 } from "effect";
-// Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
-import { Worker } from "node:worker_threads";
 import {
   Path,
   DateTime,
@@ -29,8 +27,8 @@ import { RpcClient, type RpcClientError } from "effect/rpc";
 import { type EmbeddingChoice, GpuCheck } from "../../config/contracts.ts";
 import { GlobalConfig, type Settings } from "../../config/global-config.ts";
 import { StorageRoot } from "../../config/storage-root.ts";
-import { runtimeWorker, runtimeWorkerOptions } from "../../runtime/resources.ts";
-import { onnxWorkerLayer } from "../onnx-worker.ts";
+import { releaseWhenIdle } from "../idle-release.ts";
+import { modelProcess } from "../model-process.ts";
 import { type ChunkSpan, chunkPolicy } from "./chunks.ts";
 import {
   type DownloadPurpose,
@@ -41,7 +39,7 @@ import {
 import { type DownloadReport, ModelDownloads, modelDownloadsAllowed } from "./downloads.ts";
 import {
   EmbeddingRpcs,
-  type EmbeddingWorkerData,
+  EmbeddingWorkerData,
   EmbeddingWorkerFailed,
   LoadEvent,
 } from "./embedding-rpc.ts";
@@ -89,6 +87,11 @@ export interface EmbedderApi {
     texts: readonly string[],
   ) => Effect.Effect<readonly (readonly ChunkSpan[])[], EmbeddingError>;
   readonly runtime: () => EmbedderRuntime;
+  /**
+   * Whether the model was released after no use, so that the next request first loads it again:
+   * seconds, where a first load may be a download of minutes. An embedder without it never is.
+   */
+  readonly asleep?: () => boolean;
 }
 
 export function normalize(vector: Float32Array): Float32Array {
@@ -194,47 +197,23 @@ export interface ModelSession {
   readonly chunk: (
     texts: readonly string[],
   ) => Effect.Effect<readonly (readonly ChunkSpan[])[], EmbeddingWorkerFailed>;
-  /** Keeps the process alive while `work` runs; an idle worker must not. */
+  /** Keeps the app's process alive while `work` runs; an idle worker must not. */
   readonly busy: <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
 }
 
 /**
- * The worker thread behind a session, with its model loaded; the load's download goes to `report`.
- * Transport failures mean the worker is gone.
+ * The worker process behind a session, with its model loaded; the load's download goes to
+ * `report`. Transport failures mean the worker is gone.
  */
 const rpcSession = (report: DownloadReport) => (data: EmbeddingWorkerData) =>
   Effect.gen(function* () {
-    const activeWorker = MutableRef.make(Option.none<Worker>());
-    const workerRefs = MutableRef.make(0);
-    const withWorkerRef = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-      Effect.acquireUseRelease(
-        Effect.sync(() => {
-          MutableRef.set(workerRefs, MutableRef.get(workerRefs) + 1);
-          const current = MutableRef.get(activeWorker);
-          if (Option.isSome(current)) current.value.ref();
-        }),
-        () => effect,
-        () =>
-          Effect.sync(() => {
-            const next = Math.max(0, MutableRef.get(workerRefs) - 1);
-            MutableRef.set(workerRefs, next);
-            const current = MutableRef.get(activeWorker);
-            if (next === 0 && Option.isSome(current)) current.value.unref();
-          }),
-      );
     const lost = <C>(cause: C) =>
       EmbeddingWorkerFailed.make({ stage: "lost", reason: String(cause) });
-    const file = yield* runtimeWorker("embed-worker").pipe(Effect.mapError(lost));
-    const options = yield* runtimeWorkerOptions(data);
-    const workers = onnxWorkerLayer(() => {
-      const worker = new Worker(file, options);
-      if (MutableRef.get(workerRefs) === 0) worker.unref();
-      MutableRef.set(activeWorker, Option.some(worker));
-      return worker;
-    });
-    const protocol = yield* Layer.build(
-      RpcClient.layerProtocolWorker({ size: 1, concurrency: 1 }).pipe(Layer.provide(workers)),
-    );
+    const { protocol, busy } = yield* modelProcess({
+      script: "embed-worker",
+      schema: EmbeddingWorkerData,
+      data,
+    }).pipe(Effect.mapError(lost));
     const client = yield* RpcClient.make(EmbeddingRpcs).pipe(Effect.provide(protocol));
     const call = <A>(
       effect: Effect.Effect<A, EmbeddingWorkerFailed | RpcClientError.RpcClientError>,
@@ -246,7 +225,7 @@ const rpcSession = (report: DownloadReport) => (data: EmbeddingWorkerData) =>
         Stream.filter(LoadEvent.guards.loaded),
         Stream.runHead,
         call,
-        withWorkerRef,
+        busy,
         Effect.flatMap(Effect.fromOption(() => lost("the model's load ended without a device"))),
         Effect.onExit(report.ended),
       );
@@ -255,23 +234,20 @@ const rpcSession = (report: DownloadReport) => (data: EmbeddingWorkerData) =>
       countTokens: (texts) => call(client.CountTokens({ texts })),
       embed: (texts) => call(client.Embed({ texts })),
       chunk: (texts) => call(client.Chunk({ texts })),
-      busy: withWorkerRef,
+      busy,
     } satisfies ModelSession;
-  }).pipe(
-    Effect.catchTag("WorkerError", (error) =>
-      Effect.fail(EmbeddingWorkerFailed.make({ stage: "lost", reason: String(error) })),
-    ),
-  );
+  });
 
 /**
- * The model in a worker thread, started on the first request and kept. onnxruntime-node runs a
+ * The model in a worker process, started on the first request, kept while it is used and ended
+ * after `modelIdleTime` without a request; the next one starts it again. onnxruntime-node runs a
  * session synchronously, so on the main thread a backlog of batches held up every request the
  * server answered meanwhile: a start with ~1,100 nodes to embed kept settings waiting for over a
- * minute. Releasing the model when idle was measured and dropped: the freed memory mostly stays with
- * the allocator (granite quint8: ~40 MB back) and each reload grows the footprint a little.
+ * minute.
  *
  * The session lives in a `ScopedRef` owned by the caller's Scope: replacing it (after a lost
- * worker or a failed load) and closing the Scope both stop the worker and await its exit.
+ * worker or a failed load), releasing it and closing the Scope all stop the worker and await its
+ * exit.
  */
 export const modelWorker = Effect.fnUntraced(function* (
   cacheDir: string,
@@ -331,6 +307,20 @@ export const modelWorker = Effect.fnUntraced(function* (
         : held;
     };
   const discard = ScopedRef.set(session, Effect.succeed(Option.none<ModelSession>()));
+  /** The device the model ran on when it was released after no use, until it loads again. */
+  const asleepOn = MutableRef.make(Option.none<EmbeddingDevice>());
+  const loadedOn = () => Option.map(ScopedRef.getUnsafe(session), ({ device }) => device);
+  const used = yield* releaseWhenIdle(
+    // Under the permit, so no request is using the session it closes.
+    oneRequest("background")(
+      Effect.gen(function* () {
+        // A load whose callers all left is still running: its end starts the wait again.
+        if (Option.isSome(yield* Ref.get(loading))) return;
+        MutableRef.set(asleepOn, loadedOn());
+        yield* discard;
+      }),
+    ).pipe(Effect.withSpan("Embedder.releaseIdle")),
+  );
   const live = Effect.uninterruptibleMask((restore) =>
     Effect.gen(function* () {
       const existing = yield* ScopedRef.get(session);
@@ -363,7 +353,13 @@ export const modelWorker = Effect.fnUntraced(function* (
         ),
         Effect.withSpan("Embedder.startWorker"),
         Effect.exit,
-        Effect.ensuring(Ref.set(loading, Option.none())),
+        Effect.ensuring(
+          Effect.gen(function* () {
+            yield* Ref.set(loading, Option.none());
+            MutableRef.set(asleepOn, Option.none());
+            yield* used;
+          }),
+        ),
       );
       const forked = yield* Effect.forkIn(work, workerScope, { startImmediately: true });
       if (forked.pollUnsafe() === undefined) yield* Ref.set(loading, Option.some(forked));
@@ -381,25 +377,26 @@ export const modelWorker = Effect.fnUntraced(function* (
     call: (current: ModelSession) => Effect.Effect<A, EmbeddingWorkerFailed>,
   ) =>
     Effect.flatMap(live, (current) =>
-      // ONNX inference cannot be interrupted in place, and terminating the thread during a
-      // session call aborts the whole process: onnxruntime-node cannot throw into a stopping
-      // worker. An interrupted request holds the permit until its calls end, a count and one batch
-      // at most, and leaves the worker and its loaded model to the next request.
+      // ONNX inference cannot be interrupted in place, and ending the process instead would cost
+      // the next request a load. An interrupted request holds the permit until its calls end, a
+      // count and one batch at most, and leaves the worker and its loaded model to the next one.
       Effect.uninterruptible(current.busy(call(current))).pipe(
         Effect.tapError((error) => (keepsSession[error.stage] ? Effect.void : discard)),
       ),
     ).pipe(
+      Effect.ensuring(used),
       Effect.mapError((cause) => EmbeddingError.make({ cause })),
       oneRequest(priority),
     );
 
   return {
+    /** The device the model runs on, or last ran on while it is asleep; null before it loads. */
     device: (): EmbeddingDevice | null =>
-      session.pipe(
-        ScopedRef.getUnsafe,
-        Option.map((current) => current.device),
+      loadedOn().pipe(
+        Option.orElse(() => MutableRef.get(asleepOn)),
         Option.getOrNull,
       ),
+    asleep: () => Option.isSome(MutableRef.get(asleepOn)),
     // Only the indexer chunks documents, in the background.
     chunks: (texts: readonly string[]) => request("background", (current) => current.chunk(texts)),
     // Its span shows how long a caller waits for the worker between the worker's own calls.
@@ -464,6 +461,7 @@ const makeLocal = (setup: ModelSetup, purpose: LocalPurpose) =>
         }),
       embed: model.embed,
       chunks: model.chunks,
+      asleep: model.asleep,
     } satisfies EmbedderApi;
   });
 

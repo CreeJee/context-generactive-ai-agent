@@ -27,7 +27,7 @@ src/
   imports/      Claude Code·Codex CLI 기록 이관: 줄 읽기 어댑터, 대량 노드 쓰기, 커서와 따라붙기
   secrets/      비밀 가리기(secretlint)와 저장된 텍스트의 소급 정리(탐지는 worker thread)
   memory/       기억: 노드·구조 edge·그래프 탐색·근거 추적·검색·기록 middleware
-    embedding/  로컬 임베딩 모델(worker thread) + turbovec 벡터 인덱스 + 인덱서(벡터와 lexical 색인)
+    embedding/  로컬 임베딩 모델(자식 프로세스) + turbovec 벡터 인덱스 + 인덱서(벡터와 lexical 색인)
   oauth/        provider 구독 계정의 OAuth 로그인·토큰 갱신
   providers/    provider별 모델 목록·Effect AI 모델·실행 중 모델 선택
   files/        경로·자격 증명 검사, 텍스트 파일 읽기/쓰기, 목록, 줄 검색
@@ -50,7 +50,7 @@ skills/
 
 앱 기본 skill은 `SKILL.md` 하나로 완결해야 합니다. 실행 파일에서는 저장 루트 아래에 풀리고 파일 도구가 저장 루트를 읽지 않아서, 옆에 둔 파일은 모델이 읽을 수 없습니다. 같은 이름의 공통 및 프로젝트 skill이 기본 skill을 덮어씁니다.
 
-네이티브 패키지(turbovec, `@napi-rs/keyring`, sharp, oxc-parser)는 정적 import하지 않고 `runtime/resources.ts`의 `requireRuntime`으로 불러옵니다. 실행 파일(Node SEA)은 디스크 파일을 `import()`하지 못하고, 이 패키지들을 `CONTEXT_AGENT_RUNTIME` 폴더에 풀어 두기 때문입니다. 임베딩 모델과 reranker(`@huggingface/transformers`)는 worker thread에서 돌고, worker 스크립트(`embed-worker.ts`, `rerank-worker.ts`)가 옆의 패키지를 직접 불러옵니다. 가져오기(`imports/worker.ts`)와 비밀 소급 정리의 탐지(`secrets/redact-worker.ts`)도 worker thread에서 돕니다. worker는 TypeScript라 저장소에서는 그대로 돌고, 실행 파일에는 worker마다 한 파일로 묶여 들어갑니다. 임베딩·rerank worker는 자기 모듈만 묶고 패키지는 runtime 폴더의 것을 씁니다. 스크립트 위치는 `runtimeWorker`가 정합니다(저장소에서는 package exports, 실행 파일에서는 runtime 폴더).
+네이티브 패키지(turbovec, `@napi-rs/keyring`, sharp, oxc-parser)는 정적 import하지 않고 `runtime/resources.ts`의 `requireRuntime`으로 불러옵니다. 실행 파일(Node SEA)은 디스크 파일을 `import()`하지 못하고, 이 패키지들을 `CONTEXT_AGENT_RUNTIME` 폴더에 풀어 두기 때문입니다. 임베딩 모델과 reranker(`@huggingface/transformers`)는 각자 자식 프로세스에서 돌고(`memory/model-process.ts`), 스크립트(`embed-worker.ts`, `rerank-worker.ts`)가 옆의 패키지를 직접 불러옵니다. 실행 파일은 자기 자신을 `model-process <스크립트>`로 다시 띄워 그 스크립트를 돌립니다(`runtime/model-process-entry.ts`). 가져오기(`imports/worker.ts`)와 비밀 소급 정리의 탐지(`secrets/redact-worker.ts`)도 worker thread에서 돕니다. worker는 TypeScript라 저장소에서는 그대로 돌고, 실행 파일에는 worker마다 한 파일로 묶여 들어갑니다. 임베딩·rerank worker는 자기 모듈만 묶고 패키지는 runtime 폴더의 것을 씁니다. 스크립트 위치는 `runtimeWorker`가 정합니다(저장소에서는 package exports, 실행 파일에서는 runtime 폴더).
 
 서비스는 Effect `Context.Tag` + `Layer`로 만들고, 앱은 `ManagedRuntime` 하나로 씁니다.
 도구 입력 스키마는 Effect Schema이며 provider에는 `model/tool-schema.ts`가 만든 draft 2020-12 JSON Schema로 보냅니다.
@@ -61,7 +61,7 @@ skills/
 - 저장할 때 구조 edge를 만듭니다: `next`(세션 순서), `reply`, `calls`, `returns`, `touches`(같은 파일/URL).
 - 검색(`find_memory`)은 임베딩 벡터 순위, lexical 색인의 trigram 순위와 형태소(명사와 어간) BM25 순위를 RRF로 합친 뒤 그래프를 탐색해 결과를 확장합니다. lexical 색인은 native 검색 worker 안의 Tantivy 색인이고, 형태소는 Lindera ko-dic 분석에서 Kiwi 규칙으로 고릅니다. 노드 변경은 `lexical_changes`에 기록되고 실행이 끝날 때 반영되므로, 실행 중에 쓴 노드는 그 뒤에 글자·형태소로 찾을 수 있습니다. 임베딩은 사용자, assistant 발언과 주제 노드만 합니다(`embeddedKinds`). 도구 호출과 결과는 trigram, 형태소 순위로 찾고, 발언에서 `calls`, `returns` edge를 따라 닿습니다. 검색어가 에러 코드, 경로, 식별자처럼 무언가를 정확히 가리키면(`namesSomethingExactly`) trigram 순위를 앞에 두고 두 배로 칩니다. 벡터 순위는 관련이 없어도 늘 차 있어서, 그대로 합치면 정확히 맞은 도구 출력을 가까운 발언이 밀어냅니다.
 
-  임베딩은 worker thread에서 처리합니다. 모델은 `src/memory/embedding/models.ts`의 모델 표에서 고르며, 지금은 EmbeddingGemma 2입니다. 긴 노드는 512토큰 창으로 나눠 임베딩하고, 토큰 길이에 따라 배치를 나눕니다. CPU 모드는 q8 모델을 CPU에서, GPU 모드는 fp16 모델을 WebGPU에서(안 되면 CPU에서) 돌리고, 자동은 GPU 모드입니다(`EmbeddingSetup`, 설정의 "기억" 탭). onnxruntime-node는 추론을 동기로 돌려서, 메인 스레드에서 돌리면 밀린 노드를 임베딩하는 동안 서버의 모든 요청이 기다립니다. 메모리 측정은 `node --expose-gc --no-warnings eval/memory.ts`. 품질 평가는 `vp run eval:recall`(두 모델이 `~/.context-generactive-agent/models`에 있어야 함).
+  임베딩은 자식 프로세스에서 처리하고, 5분 동안 쓰지 않으면 그 프로세스를 끝내 메모리를 돌려받습니다. 다음 요청이 모델을 다시 올립니다(약 2초). 모델은 `src/memory/embedding/models.ts`의 모델 표에서 고르며, 지금은 EmbeddingGemma 2입니다. 긴 노드는 512토큰 창으로 나눠 임베딩하고, 토큰 길이에 따라 배치를 나눕니다. CPU 모드는 q8 모델을 CPU에서, GPU 모드는 fp16 모델을 WebGPU에서(안 되면 CPU에서) 돌리고, 자동은 GPU 모드입니다(`EmbeddingSetup`, 설정의 "기억" 탭). onnxruntime-node는 추론을 동기로 돌려서, 앱의 메인 스레드에서 돌리면 밀린 노드를 임베딩하는 동안 서버의 모든 요청이 기다립니다. 메모리 측정은 `node --expose-gc --no-warnings eval/memory.ts`. 품질 평가는 `vp run eval:recall`(두 모델이 `~/.context-generactive-agent/models`에 있어야 함).
 
 - `read_evidence`는 원문을 페이지로 읽고, `trace_evidence`는 tool result → call → assistant → user 발언까지 거슬러 갑니다.
 - 교차 프로젝트 회상은 기본 포함이며, 프로젝트별로 제외할 수 있습니다. 결과에는 출처 프로젝트 이름(`projectName`)이 붙습니다.

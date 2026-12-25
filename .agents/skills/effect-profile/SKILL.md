@@ -50,6 +50,7 @@ node --cpu-prof --cpu-prof-dir=<스크래치>/cpu <진입점>
 
 - 프로세스가 정상 종료해야 파일이 써진다. SIGKILL로 끝내면 남지 않는다.
 - worker thread도 각자 `CPU.<날짜>.<시각>.<pid>.<thread>.<seq>.cpuprofile`을 남긴다. thread 번호가 0이면 메인 스레드다.
+- 임베딩 모델과 reranker는 자식 프로세스에서 돌고, 앱의 `--cpu-prof`는 그 프로세스에 전해지지 않는다. 저장소에서 돌릴 때 함께 보려면 `NODE_OPTIONS="--cpu-prof --cpu-prof-dir=<스크래치>/cpu"`로 앱을 띄운다. 실행 파일은 `NODE_OPTIONS`를 무시한다.
 
 ## 3. 요약
 
@@ -72,7 +73,7 @@ node tools/profile/main.ts summarize <스크래치>/spans.ndjson <스크래치>/
 
 ## 알려진 공백
 
-- worker(임베딩·Kiwi·가져오기·redaction·native 검색) 내부의 span은 내보내지 않는다. worker 런타임에는 tracer가 없다. worker 쪽 CPU는 `--cpu-prof`로 본다.
+- worker(가져오기·native 검색·코드 실행)와 모델 프로세스(임베딩·rerank)의 span은 `OTEL_*` 변수를 물려받아 OTLP로만 내보낸다. devtools 프로토콜로는 나가지 않는다. redaction worker에는 tracer가 없다. CPU는 위의 `--cpu-prof`로 본다.
 - run 도구(메모리·파일·셸·MCP·스킬·Kagi·delegate·workflow·백그라운드)는 채팅 실행(`AgentChat.handle`, Goal native owner 포함), 칸반 카드 실행(`CardAgent.run`·`CardAgent.verify`)의 span 아래 같은 trace에 붙는다. 응답을 스트리밍하는 동안 도구가 계속 돌므로, 도구 span은 부모 span이 끝난 뒤에 시작할 수 있다.
 - 백그라운드 작업 자체(셸·외부 에이전트)는 run보다 오래 살 수 있어 Layer의 context로 돌고, run과 별개의 trace가 된다.
 - span이 없는 구간은 보이지 않는다. 필요하면 해당 함수를 `Effect.fn("이름")`으로 바꾸거나 `Effect.withSpan`을 단다. hot path에는 `Effect.fnUntraced`를 유지한다.

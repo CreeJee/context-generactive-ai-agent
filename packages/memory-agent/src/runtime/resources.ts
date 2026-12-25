@@ -6,8 +6,8 @@ import { path } from "./synchronous-path.ts";
 /**
  * Packages this app loads from disk at run time rather than bundling: native addons (vector index,
  * file cloning, keychain, image encoding, the parser of a program's code). The app server build keeps them external, and the executable cannot hold them
- * (a Node SEA embeds only JS and cannot load a package from disk with `import`). The embedding
- * runtime is loaded the same way, by its worker script ({@link runtimeWorker}).
+ * (a Node SEA embeds only JS and cannot load a package from disk with `import`). The model
+ * runtime is loaded the same way, by the model scripts ({@link runtimeWorker}).
  */
 interface RuntimePackages {
   readonly turbovec: typeof import("turbovec");
@@ -78,9 +78,9 @@ export const requireRuntime = <Name extends keyof RuntimePackages>(name: Name) =
   );
 
 /**
- * Worker scripts. The embedder and the reranker are plain `.mjs` files that load their runtime
- * package; the import and redaction workers are TypeScript in a checkout and bundled into one
- * `.mjs` each for the executable.
+ * Worker scripts: TypeScript in a checkout, bundled into one `.mjs` each for the executable. The
+ * embedder and the reranker run in processes of their own (`memory/model-process.ts`), the others
+ * in worker threads.
  */
 export type RuntimeWorker =
   | "embed-worker"

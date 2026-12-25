@@ -188,6 +188,12 @@ const coverageWait = Duration.seconds(2);
  */
 const queryEmbedWait = Duration.seconds(2);
 /**
+ * The same wait when the embedding model was released after no use, for the first search after a
+ * quiet while. Loading it again takes about 2 s, and reading without the vector channel each time
+ * someone comes back would lose what only the vectors find.
+ */
+const wakingEmbedWait = Duration.seconds(8);
+/**
  * The seeds with the fused scores of `ranked` handed out again in its order: the reranker decides
  * the order among its candidates, and the fusion keeps the scale the graph walk's utility floor
  * reads.
@@ -826,10 +832,11 @@ const make = (tuning: SearchTuning) =>
       allowed: readonly string[],
       limit: number,
     ) {
+      const wait = tuning.queryEmbedWait ?? queryEmbedWait;
       // Model/network stays in the host, before the native read.
       const embedded = yield* withinWait(
         embedder.embed([input.query], "query"),
-        tuning.queryEmbedWait ?? queryEmbedWait,
+        embedder.asleep?.() === true ? Duration.max(wait, wakingEmbedWait) : wait,
       ).pipe(
         Effect.option,
         Effect.map((found) =>
@@ -931,6 +938,8 @@ const make = (tuning: SearchTuning) =>
           input.crossProject ?? true,
           input.otherProjects,
         );
+        // A released reranker loads beside the reads that find its candidates.
+        yield* Effect.when(reranker.wake, Effect.succeed(input.rerank === true));
         const { byVector, byText, byMorph, spans, terms, otherProjectsSkipped, degraded } =
           yield* collectSeeds(input, allowed, limit);
         // The count runs in the worker while the host ranks and walks the matches.

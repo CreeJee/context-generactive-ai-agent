@@ -6,4 +6,4 @@
 
 ## Subdirectories & Boundaries
 
-- agent: [`./agent/README.md`](./agent/README.md) - React Router v7 SSR 기반 에이전트 웹 앱 패키지(`agent`)다. API 라우트와 UI를 제공하고, 서버 로직은 `packages/memory-agent`가 맡는다. 루트의 `vite.config.ts`·`package.json`·`entitlements.plist`가 dev `/api` 프록시(`developmentApiProxy`), lint, SSR 번들 범위, `vp pack` 단일 파일 번들(entry `server/main.ts`, outDir `dist`)과 SEA 실행 파일, Vite Task 작업(`build`, `bundle`, `typecheck`, `package`, `smoke-package`, `notarize`)을 정의한다. UI는 `app/`, 실행 파일 엔트리는 `server/`, 개발·배포 스크립트는 `scripts/`에 있다.
+- agent: [`./agent/README.md`](./agent/README.md) - React Router v7 SSR 기반 에이전트 웹 앱 패키지(`agent`)다. API 라우트와 UI를 제공하고, 서버 로직은 `packages/memory-agent`가 맡는다. 루트의 `vite.config.ts`·`package.json`·`entitlements.plist`가 dev `/api` 프록시(`developmentApiProxy`), lint, SSR 번들 범위, `vp pack` 단일 파일 번들(entry `server/entry.ts`, outDir `dist`)과 SEA 실행 파일, Vite Task 작업(`build`, `bundle`, `typecheck`, `package`, `smoke-package`, `notarize`)을 정의한다. UI는 `app/`, 실행 파일 엔트리는 `server/`, 개발·배포 스크립트는 `scripts/`에 있다.

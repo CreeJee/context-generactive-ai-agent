@@ -40,7 +40,10 @@
 - `memoryPrompts` (`prompts.ts`) — 모델이 읽는 텍스트. 임베딩·rerank 모델이 적재 직후 한 번 돌리는 준비 입력(`warmUp`)을 담고, `embedding`과 `rerank` 하위 디렉터리도 이 파일을 쓴다
 - [`embedding`](./embedding/README.md) — 모델 표(`models.ts`)의 로컬 임베딩 모델(`Embedder`), 토큰 창 청킹, turbovec 위의 `VectorIndex`, nodes와 벡터 색인을 맞추는 `Indexer`
 - [`native-search`](./native-search/README.md) — turbovec 벡터 인덱스와 SQLite 읽기 세션을 전용 worker thread에 가두는 `NativeOwner`
-- [`rerank`](./rerank/README.md) — 검색 결과를 다시 줄 세우는 로컬 cross-encoder `Reranker`(KURE-Reranker-nano, WebGPU worker)
+- [`rerank`](./rerank/README.md) — 검색 결과를 다시 줄 세우는 로컬 cross-encoder `Reranker`(KURE-Reranker-nano, WebGPU 자식 프로세스)
+- `modelProcess({ script, schema, data })` (`model-process.ts`) — 모델 스크립트(`embed-worker`, `rerank-worker`)를 자식 프로세스로 띄우고 그 IPC 채널을 RPC client의 protocol로 준다. `busy(work)`는 일하는 동안에만 앱 프로세스를 붙든다. 임베더와 reranker가 같이 쓴다
+- `serveModel(server)` (`model-process-script.ts`) — 모델 스크립트의 RPC 서버를 앱이 닫을 때까지 돌리고 프로세스를 끝낸다
+- `modelIdleTime`(5분) / `releaseWhenIdle(release)` (`idle-release.ts`) — 마지막으로 쓴 뒤 5분이 지나면 `release`를 돌린다. 쓸 때마다 다시 센다
 
 ## Invariants
 
@@ -64,9 +67,13 @@
 - `update_memo`는 바꿈 전체를 받거나 전체를 거절한다(`memo_not_updated`와 problems). 거절 이유는 없는 항목 id, 근거 없는 open 아닌 항목, 이 대화의 호출을 가리키지 못하고 이 프로젝트의 node id도 아닌 근거, `summaryCharacters`를 넘으면서 늘어나는 메모다. 줄어드는 바꿈은 한도를 넘어도 받는다. 근거는 도구 이름과 인자의 일부로 호출을 인용하고(`run_command vp test`), 인용한 단어가 모두 앞 400자 안에 있는 가장 최근 호출을 찾는다. 도구 이름만으로는 그 도구를 한 번만 불렀을 때 찾는다. 못 찾으면 최근 호출 목록을 함께 답한다. 아직 기록되지 않은 호출은 1초까지 다시 찾는다
 - 메모 node는 `inFlow: false`라 대화 흐름의 `next` edge를 받지 않고, 임베딩 대상이 아니라 lexical 검색으로만 찾힌다
 - Layer 요구: `Graph`와 `Interpretations`에는 `SqlClient`가 필요하다. `Interpreter`에는 `SqlClient`, `Nodes`, `MemorySearch`, `Interpretations`, `ActiveProvider`, `ApiUsage`, `AppEvents`, `SecureRandom.SecureRandom`이 필요하다. 증거 함수에는 `Nodes`, `Graph`, `Interpretations`, `MemorySearch`가 필요하다. `MemorySearch`에는 `Reranker`가 필요하다
+- 모델은 worker thread가 아니라 자식 프로세스에서 돌린다. 스레드를 끝내면 네이티브 할당자가 최대 1.5 GB를 붙들지만, 프로세스를 끝내면 모두 돌아온다(`docs/decisions.md` 2026-12-25). 앱이 닫기를 요청하면 스크립트는 돌던 batch를 마치고 모델을 해제한 뒤 끝나고, 제한 시간을 넘기면 앱이 SIGKILL로 끝낸다. 앱이 먼저 죽으면(IPC 채널이 끊기면) 스크립트는 자신을 SIGKILL로 끝낸다
+- 모델 프로세스의 stdout은 stderr로 잇는다. 앱의 stdout은 ACP 프로토콜이나 명령의 답일 수 있다
+- 쉬다가 끝낸 모델을 기다리는 검색은 임베딩을 8초(`wakingEmbedWait`), reranker를 6초(`wakeBudget`)까지 기다린다. 평소의 임베딩 대기는 2초(`queryEmbedWait`)이고, 첫 적재는 다운로드일 수 있어 기다리지 않는다
 
 ## Side Effects
 
+- 자식 프로세스: `model-process.ts`가 `node <스크립트>`(실행 파일이면 자기 자신을 `model-process <스크립트>`로)를 띄운다. macOS에서 해제한 큰 블록을 쥐고 있지 않게 `MallocLargeCache=0`을 준다
 - SQLite 읽기: `nodes`, `edges`, `memory_graph_suppressed_nodes`, `interpretations`, `interpret_jobs`
 - SQLite 쓰기: `interpretations` INSERT와 applied 결론의 `edges` INSERT(llm origin), `interpret_jobs` 상태 갱신(running/done/failed/pending)과 시작 시 정리(UPDATE·DELETE), topic 노드 append(`nodes.append`)
 - SQLite 쓰기: `Nodes`의 append-only 노드와 구조 edge 기록, `Recorder`의 채팅 run 기록과 `node_attachments`(결과가 가리키는 그림 연결), `ProgressMemos`의 메모 `note` node와 cites·supersedes edge, `MemoryGraphMaintenance`의 링크 수리

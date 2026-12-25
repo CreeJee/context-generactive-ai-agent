@@ -1,5 +1,6 @@
 import {
   Clock,
+  Duration,
   Effect,
   FileSystem,
   Iterable,
@@ -957,11 +958,38 @@ testAgent({ embedder: slowEmbedder })("MemorySearch.find with a slow embedder", 
   );
 });
 
+/** A model released after no use: its next embedding first loads it, past the usual wait. */
+const wakingEmbedder = Layer.succeed(Embedder, {
+  identity: "waking",
+  dimensions: 64,
+  embed: (texts, role) =>
+    Effect.succeed(texts.map(() => Float32Array.from({ length: 64 }, () => 1 / 8))).pipe(
+      Effect.delay(role === "query" ? "300 millis" : 0),
+    ),
+  runtime: () => EmbedderRuntime.other(),
+  asleep: () => true,
+});
+
+testAgent({
+  embedder: wakingEmbedder,
+  searchTuning: { ...searchTuning, queryEmbedWait: Duration.millis(20) },
+})("MemorySearch.find with a released embedder", (it) => {
+  it.effect("waits for the model to load again instead of reading without the vector channel", () =>
+    Effect.gen(function* () {
+      const earlier = yield* earlierSession;
+      yield* indexAll;
+      const result = yield* find({ query: "Postgres", projectId: earlier.project.id });
+      expect(result.degraded).toEqual([]);
+    }),
+  );
+});
+
 /** Scores a text 1 when it holds the answer's marker, 0 otherwise. */
 const markerReranker = Layer.succeed(Reranker, {
   score: (_query, texts) =>
     Effect.succeedSome(texts.map((text) => (text.includes("정답") ? 1 : 0))),
   retry: Effect.void,
+  wake: Effect.void,
 });
 
 testAgent({ reranker: markerReranker })("MemorySearch.find with a reranker", (it) => {
@@ -997,6 +1025,7 @@ const headWindowReranker = Layer.succeed(Reranker, {
       ),
     ),
   retry: Effect.void,
+  wake: Effect.void,
 });
 
 testAgent({ reranker: headWindowReranker })(

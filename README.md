@@ -66,7 +66,7 @@ curl -fsSL https://raw.githubusercontent.com/CreeJee/context-generactive-ai-agen
 
 ## 아키텍처
 
-웹 서버와 에이전트는 한 프로세스(`context-agent`)에서 실행됩니다. Effect `Layer`로 서비스를 조립하고 `ManagedRuntime` 하나로 관리합니다. 임베딩, 검색 색인(벡터·글자·형태소), 다른 에이전트의 기록 가져오기는 worker thread에서 처리합니다.
+웹 서버와 에이전트는 한 프로세스(`context-agent`)에서 실행됩니다. Effect `Layer`로 서비스를 조립하고 `ManagedRuntime` 하나로 관리합니다. 검색 색인(벡터·글자·형태소)과 다른 에이전트의 기록 가져오기는 worker thread에서 처리합니다. 임베딩 모델과 reranker는 각자 자식 프로세스에서 돌고, 5분 동안 쓰지 않으면 프로세스를 끝내 메모리를 돌려줍니다.
 
 ```mermaid
 flowchart TB
@@ -93,17 +93,24 @@ flowchart TB
     end
 
     subgraph Workers["worker threads"]
-      Embed["embed-worker<br/>ONNX · CPU 또는 WebGPU"]
       Native["native-search-worker<br/>turbovec 벡터 · Tantivy 글자·형태소"]
       ImportW["import-worker<br/>기록 읽기 · 비밀 가리기 · 대량 쓰기"]
     end
 
     Tools --> Search
     Search --> Native
-    Indexer --> Embed
     Indexer --> Native
     Importer --> ImportW
   end
+
+  subgraph ModelProcesses["모델 프로세스 (5분 쉬면 끝남)"]
+    Embed["embed-worker<br/>ONNX · CPU 또는 WebGPU"]
+    Rerank["rerank-worker<br/>ONNX · WebGPU"]
+  end
+
+  Search --> Embed
+  Search --> Rerank
+  Indexer --> Embed
 
   Providers["모델 공급자 API<br/>ChatGPT · Claude 구독 · OpenAI 호환"]
   External["MCP 서버 · 외부 ACP 에이전트 · Kagi"]
@@ -112,7 +119,7 @@ flowchart TB
   subgraph Storage["~/.context-generactive-agent"]
     DB[("agent.db (SQLite)<br/>nodes · edges · chat state")]
     Vec[("turbovec 벡터 인덱스<br/>Tantivy 글자·형태소 색인")]
-    Models[("임베딩 모델")]
+    Models[("임베딩 모델 · reranker")]
   end
 
   Chat <--> Providers
@@ -124,6 +131,7 @@ flowchart TB
   Native --> Vec
   ImportW --> DB
   Embed --> Models
+  Rerank --> Models
 ```
 
 ### 대화 루프
@@ -236,7 +244,7 @@ pnpm 워크스페이스 모노레포이고, Vite+(`vp`)로 설치·검사·테�
 - tools: [`./tools/README.md`](./tools/README.md) - 개발 도구. 세션 이동 검증 스크립트, 채팅 저장소 마이그레이션 검사 CLI, 프로파일 요약 CLI를 둡니다.
 - lint: [`./lint/README.md`](./lint/README.md) - 저장소 전용 lint 규칙. oxlint JS 플러그인 `anti-slop`과 하위 플러그인 `anti-slop-effect`를 둡니다. 가져온 코드라 lint·fmt 대상에서 빠집니다.
 - `docs/` - 설계 문서, 성능·평가 기록, 확정 결정(`docs/decisions.md`). 코드가 없어 계약 문서를 두지 않습니다.
-- `patches/` - pnpm patch(`effect`, `@effect/platform-node`, `@effect/platform-node-shared`, `react-simplikit`). 코드가 없어 계약 문서를 두지 않습니다.
+- `patches/` - pnpm patch(`effect`, `@effect/platform-node`, `@effect/platform-node-shared`, `react-simplikit`, `@huggingface/transformers`). 코드가 없어 계약 문서를 두지 않습니다.
 
 ## Global Invariants
 
@@ -252,7 +260,8 @@ pnpm 워크스페이스 모노레포이고, Vite+(`vp`)로 설치·검사·테�
 - OS 키체인: OAuth 토큰과 API 키 같은 비밀값을 저장합니다.
 - 네트워크: 모델 공급자 API(OpenAI·Anthropic 구독 OAuth, OpenAI 호환 엔드포인트), MCP 서버, 외부 ACP 에이전트 프로세스, Kagi Search를 사용합니다.
 - 로컬 기록 읽기: Claude Code(`~/.claude/projects`)와 Codex CLI(`~/.codex/sessions`) transcript를 가져옵니다.
-- worker thread: 임베딩, 가져오기, 비밀 가리기, 네이티브 검색(벡터·글자·형태소 색인), 코드 실행.
+- worker thread: 가져오기, 비밀 가리기, 네이티브 검색(벡터·글자·형태소 색인), 코드 실행.
+- 자식 프로세스: 임베딩 모델과 reranker를 하나씩 띄우고, 5분 동안 쓰지 않으면 끝냅니다.
 - 빌드 산출물: `packages/turbovec/memory-turbovec.node`(cargo), `apps/agent/dist` 번들과 실행 파일.
 
 ## System Verification

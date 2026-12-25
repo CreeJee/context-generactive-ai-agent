@@ -48,6 +48,7 @@
     "./acp": "./src/acp/index.ts",
     "./engine-mcp": "./src/engine-mcp/index.ts",
     "./memory-cli": "./src/cli/commands.ts",
+    "./model-process-entry": "./src/runtime/model-process-entry.ts",
     "./embed-worker": "./src/memory/embedding/embed-worker.ts",
     "./rerank-worker": "./src/memory/rerank/rerank-worker.ts",
     "./import-worker": "./src/imports/worker.ts",

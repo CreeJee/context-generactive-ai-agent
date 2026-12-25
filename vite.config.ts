@@ -292,6 +292,15 @@ export default defineConfig({
           "anti-slop-effect/no-native-collections": "off",
         },
       },
+      {
+        // A model script answers over the IPC channel, which `effect/process` cannot open.
+        files: [
+          "packages/memory-agent/src/memory/model-process.ts",
+          "packages/memory-agent/tests/memory/model-process.test.ts",
+        ],
+        plugins: ["effecttsgo"],
+        rules: { "effecttsgo/node-builtin-import": "off" },
+      },
     ],
     options: {
       typeAware: true,

@@ -10,14 +10,13 @@ import {
   Option,
   PubSub,
   Result,
-  Schema,
   Scope,
   Stream,
 } from "effect";
-import { RpcServer } from "effect/rpc";
-import { workerObservabilityLayer } from "../../runtime/worker-observability.ts";
-import { nativeFailure, nativePromise, runNativeEffect } from "../../runtime/native-effect.ts";
+import { RpcServer, RpcWorker } from "effect/rpc";
+import { nativeFailure, nativePromise } from "../../runtime/native-effect.ts";
 import { ignoreLogged } from "../../runtime/logged-failures.ts";
+import { serveModel } from "../model-process-script.ts";
 import { ChunkingFailed, chunkText } from "./chunks.ts";
 import { downloadProgress, type LoadReport, plannedDownload } from "./download-progress.ts";
 import {
@@ -26,12 +25,13 @@ import {
   EmbeddingWorkerFailed,
   LoadEvent,
 } from "./embedding-rpc.ts";
+import type { EmbeddingDevice } from "./contracts.ts";
 import type { EmbeddingOutput } from "./models.ts";
 import { memoryPrompts } from "../prompts.ts";
-// The embedding model in a worker thread: onnxruntime-node runs a session synchronously, so on the
-// main thread every batch would hold up the requests the server is answering meanwhile.
+// The embedding model in a process of its own (`../model-process.ts`): onnxruntime-node runs a
+// session synchronously, so in the app every batch would hold up the requests the server is
+// answering meanwhile, and only a process gives the model's memory back when it ends.
 import { createRequire } from "node:module";
-import { workerData } from "node:worker_threads";
 import type { Tensor } from "@huggingface/transformers";
 
 // The CommonJS build, resolved next to this file: in the package in a checkout, in the runtime
@@ -45,6 +45,20 @@ const {
 }: typeof import("@huggingface/transformers") = createRequire(import.meta.url)(
   "@huggingface/transformers",
 );
+
+type LoadOptions = NonNullable<Parameters<typeof AutoModel.from_pretrained>[1]>;
+/**
+ * How onnxruntime runs the model on each device. WebGPU keeps freed buffers for reuse, by default
+ * in size buckets that a varied backfill filled to 1.5 GB of GPU memory; released after each run
+ * they took 0.55 GB, at the same speed and with the same vectors (2026-12-25).
+ */
+const sessionOptions = {
+  cpu: { enableCpuMemArena: false },
+  webgpu: {
+    enableCpuMemArena: false,
+    executionProviders: [{ name: "webgpu", storageBufferCacheMode: "lazyRelease" }],
+  },
+} satisfies Record<EmbeddingDevice, LoadOptions["session_options"]>;
 
 const failure =
   (stage: EmbeddingWorkerFailed["stage"]) =>
@@ -138,7 +152,8 @@ const load = Effect.fn("EmbeddingWorker.load")(function* (
                 model_file_name: setup.modelFileName,
                 device,
                 local_files_only: localFilesOnly,
-                session_options: { enableCpuMemArena: false },
+                // A copy: transformers.js fills in the rest on the object it gets.
+                session_options: { ...sessionOptions[device] },
                 progress_callback: attemptProgress,
               }),
             ),
@@ -214,12 +229,12 @@ const embed = Effect.fn("EmbeddingWorker.embed")(function* (
 
 const handlers = EmbeddingRpcs.toLayer(
   Effect.gen(function* () {
-    const setup = yield* Schema.decodeUnknownEffect(EmbeddingWorkerData)(workerData).pipe(
+    const setup = yield* RpcWorker.initialMessage(EmbeddingWorkerData).pipe(
       Effect.mapError(failure("load")),
     );
     // Loaded once per worker; a failed load stays failed, and the host starts a new worker.
     // The worker's scope disposes of the model when the host closes the worker, so the
-    // onnxruntime session is released before the thread exits rather than left to process exit.
+    // onnxruntime session is released before the process exits.
     const scope = yield* Scope.Scope;
     // transformers.js reports a load's progress synchronously; each report goes on to the `Load`
     // stream as it is.
@@ -283,10 +298,4 @@ const server = RpcServer.layer(EmbeddingRpcs, { concurrency: 1 }).pipe(
   Layer.provide(protocol),
 );
 
-// The worker's failed spans go to the owner thread, which puts them in defect notices and
-// reports under the run that caused them.
-await runNativeEffect(Layer.launch(Layer.provide(server, workerObservabilityLayer)));
-// Stop this worker thread once its Effect scope and ONNX finalizers have finished, so an
-// interrupted download socket or detached transformers.js promise cannot keep the thread open
-// or start a native session after shutdown.
-process.exit(0);
+serveModel(server);

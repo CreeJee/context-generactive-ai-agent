@@ -202,6 +202,12 @@ const FailedSpanMessage = Schema.Struct({
   attributes: Schema.Record(Schema.String, Schema.Union([Schema.Finite, Schema.Boolean])),
 });
 const decodeMessage = Schema.decodeUnknownOption(FailedSpanMessage);
+/**
+ * A failed span on a child process's IPC channel, which it shares with the RPC protocol: that
+ * protocol's messages are arrays, so an object is never one of them.
+ */
+const ProcessMessage = Schema.Struct({ failedSpan: FailedSpanMessage });
+const decodeProcessMessage = Schema.decodeUnknownOption(ProcessMessage);
 const decodeEventData = Schema.decodeUnknownOption(Schema.Struct({ data: Schema.Unknown }));
 
 const decodeRunId = Schema.decodeUnknownOption(Schema.String);
@@ -225,7 +231,12 @@ const bounded = <K, V>(map: MutableHashMap.MutableHashMap<K, V>, limit: number) 
     .pipe(MutableHashMap.keys, Arr.fromIterable, Arr.take(MutableHashMap.size(map) - limit))
     .forEach((key) => MutableHashMap.remove(map, key));
 
-const make = (role: "owner" | "worker") =>
+const openChannel = Effect.acquireRelease(
+  Effect.sync(() => new BroadcastChannel(failedSpanChannel)),
+  (channel) => Effect.sync(() => channel.close()),
+);
+
+const make = (role: "owner" | "worker" | "process") =>
   Effect.gen(function* () {
     const inner = yield* Effect.tracer;
     // The tracer interface is synchronous, so the recorder's state is plain mutable data that never
@@ -238,8 +249,7 @@ const make = (role: "owner" | "worker") =>
     const totalsOfTrace = MutableHashMap.empty<string, TraceTotals>();
     const totalsOf = (traceId: string) => MutableHashMap.get(totalsOfTrace, traceId);
 
-    const channel = new BroadcastChannel(failedSpanChannel);
-    yield* Effect.addFinalizer(() => Effect.sync(() => channel.close()));
+    const channel = yield* openChannel;
 
     const keep = (span: FailedSpan) =>
       MutableRef.update(spans, (kept) => [...kept.slice(-(failedSpanLimits.spans - 1)), span]);
@@ -253,6 +263,12 @@ const make = (role: "owner" | "worker") =>
       });
     // The channel must never be the reason a thread stays alive (attaching a listener refs it).
     channel.unref();
+    // A worker's own memory is thrown away when it exits: the owner keeps the report's copy.
+    const send = {
+      owner: () => undefined,
+      worker: (failedSpan) => channel.postMessage(failedSpan),
+      process: (failedSpan) => process.send?.({ failedSpan }),
+    } satisfies Record<typeof role, (span: FailedSpan) => void>;
 
     const record = (span: Tracer.Span, endTime: bigint, exit: Exit.Exit<unknown, unknown>) => {
       const below = Option.getOrUndefined(MutableHashMap.get(failedBelow, span.spanId));
@@ -286,8 +302,7 @@ const make = (role: "owner" | "worker") =>
         attributes: plainAttributes(span.attributes),
       };
       keep(failed);
-      // A worker's own memory is thrown away when it exits: the owner keeps the report's copy.
-      if (role === "worker") channel.postMessage(failed);
+      send[role](failed);
     };
 
     const tracer = Tracer.make({
@@ -381,3 +396,22 @@ export const failedSpansLayer = Layer.effectContext(make("owner"));
  * run that caused them. Provide it to the worker's whole program, not only to its server layer.
  */
 export const workerFailedSpansLayer = Layer.effectContext(make("worker"));
+
+/**
+ * The same recorder for a child process, whose failed spans go over its IPC channel: the owner's
+ * {@link failedSpanRelay} takes them from there.
+ */
+export const processFailedSpansLayer = Layer.effectContext(make("process"));
+
+/**
+ * Hands the failed spans among a child process's messages to the recorder, as a worker thread's
+ * are. Answers whether the message was one; any other message is the caller's.
+ */
+export const failedSpanRelay = Effect.map(openChannel, (channel) => {
+  channel.unref();
+  return <M>(message: M): boolean =>
+    decodeProcessMessage(message).pipe(
+      Option.map(({ failedSpan }) => channel.postMessage(failedSpan)),
+      Option.isSome,
+    );
+});

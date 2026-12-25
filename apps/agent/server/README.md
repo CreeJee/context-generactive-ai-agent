@@ -8,7 +8,8 @@
 
 ## Interface
 
-- `main.ts` — 실행 파일 엔트리. 쓰는 법은 `context-agent [folder] [--port 5173] [--no-open] [--storage <폴더>] [--broadcast] [--dev-backend]`, `context-agent acp`, `--version`, `--help`이다
+- `entry.ts` — 번들과 실행 파일의 첫 모듈. 실행 파일이 임베딩·rerank 모델 스크립트를 돌리려고 자기 자신을 다시 띄운 것이면(`runModelProcess()`) 그 스크립트만 돌리고, 아니면 `main.ts`를 읽는다. 모델 프로세스에 앱을 올리지 않으려는 것이라 `main.ts`를 정적으로 import하면 안 된다
+- `main.ts` — 앱의 명령줄. 쓰는 법은 `context-agent [folder] [--port 5173] [--no-open] [--storage <폴더>] [--broadcast] [--dev-backend]`, `context-agent acp`, `--version`, `--help`이다
 - `serve(options: ServeOptions)` — 노출 범위에 따라 client 정적 파일은 직접 내주고 나머지는 React Router(`#server-build`)로 서빙한다. 호스트 검사와 개발 차단은 Node 콜백에서 먼저 하고, 통과한 요청은 `NodeHttpServer.makeHandler`의 `answer`가 답한다. 응답은 `HttpMiddleware.compression`이 브라우저가 받는 대로 `br`, 그다음 `gzip`으로 압축한다. 스트림(SSE)은 chunk마다 flush한다
 - `answer(clientDirectory, handle)` — client 빌드 파일 또는 React Router의 답. React Router에 넘기는 `Request.signal`은 요청 scope에 묶여, 응답을 다 보내거나 클라이언트가 떠나면 abort된다
 - `ServeOptions` / `Exposure` — 서버 옵션(build, port, exposure, clientDirectory, developmentBuildId?, runtimeInstanceId)과 노출 범위 `{kind:"loopback"} | {kind:"broadcast"}`

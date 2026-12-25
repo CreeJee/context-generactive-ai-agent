@@ -142,7 +142,8 @@ app/
   entry/       화면: 사이드바, 대화, 메시지, 마크다운, 승인 카드, API 클라이언트
   components/  shadcn UI
   routes/      _index.tsx, api/*
-server/        프로덕션 진입점: main.ts(CLI/acp), serve.ts(node:http + React Router, Host 검사, 정적 파일),
+server/        프로덕션 진입점: entry.ts(앱 또는 모델 프로세스), main.ts(CLI/acp),
+               serve.ts(node:http + React Router, Host 검사, 정적 파일),
                runtime-assets.ts(실행 파일 자원 풀기), launch-project.ts(실행 폴더를 프로젝트로 열기)
 scripts/       package.ts(실행 파일 만들기), smoke-package.ts(배포물 확인)
 ```
@@ -157,7 +158,7 @@ scripts/       package.ts(실행 파일 만들기), smoke-package.ts(배포물 �
 - `lingui.config.ts` — 앱(`app/`)의 Lingui 설정. 원문·유일 로케일 `ko`, 카탈로그 `app/locales/{locale}`, 추출기는 `@lingui/native-tools`의 `createSwcExtractor()`, 출처는 줄 번호 없이 적는다. Vite 플러그인도 이 설정으로 매크로를 바꾼다
 - `server/lingui.config.ts` — `vp pack`으로 묶는 `server/`의 Lingui 설정. 런타임 매크로(`experimental.runtimeMacro`)를 켜고 카탈로그는 `server/locales/{locale}`이다. 앱 설정에서 켜면 Vite 플러그인이 memory-agent의 런타임 메시지를 ID만 남기게 바꾸므로 따로 둔다
 - `run.tasks` (`vite.config.ts`) — `build`(`react-router build`, 의존 워크스페이스 build 먼저), `i18n:extract`(두 설정으로 `lingui extract --clean`), `i18n:check`(두 설정으로 `lingui check sync --clean`, 커밋 hook이 돌린다), `bundle`(`vp pack`, build 의존), `typecheck`(`react-router typegen && tsc && tsc -p server/tests/tsconfig.json`), `package`(`node scripts/package.ts`, build 의존), `smoke-package`, `notarize`(`node scripts/notarize-macos.ts`) Vite Task 작업
-- `pack` (`vite.config.ts`) — entry `{ "context-agent": "server/main.ts" }`, esm/node, outDir `dist`. 모든 의존성을 번들하고 `codeSplitting: false`로 단일 파일을 만든다. `CONTEXT_AGENT_EXE_ASSETS`가 있으면 `exe`(fileName `context-agent`, `seaConfig.execArgvExtension: "none"`, assets)를 켠다
+- `pack` (`vite.config.ts`) — entry `{ "context-agent": "server/entry.ts" }`, esm/node, outDir `dist`. 모든 의존성을 번들하고 `codeSplitting: false`로 단일 파일을 만든다. `CONTEXT_AGENT_EXE_ASSETS`가 있으면 `exe`(fileName `context-agent`, `seaConfig.execArgvExtension: "none"`, assets)를 켠다
 - `default` (`react-router.config.ts`) — React Router `Config`: `ssr: true`, `future.unstable_enableNodeReadableStream: true`
 - `default` (`vite.browser.config.ts`) — 브라우저 테스트용 Vite+ 설정. Playwright chromium headless, `app/**/*.browser.tsx` 포함
 - `package.json` `imports["#server-build"]` — `./build/server/index.js`(React Router 서버 빌드) 별칭
@@ -168,7 +169,7 @@ scripts/       package.ts(실행 파일 만들기), smoke-package.ts(배포물 �
 - [AGENTS.md](./AGENTS.md) — 앱 작업 지침
 - [app](./app/README.md) — React Router v7 앱 루트(`root.tsx`, `entry.server.tsx`, `routes.ts`, `app.css`)
 - [scripts](./scripts/README.md) — 개발(`dev.ts`)과 SEA 실행 파일 패키징·공증·스모크 점검 스크립트
-- [server](./server/README.md) — `context-agent` 실행 파일의 프로덕션 진입점(`main.ts`, `serve`, 저장소 lock, 개발 백엔드 경계)
+- [server](./server/README.md) — `context-agent` 실행 파일의 프로덕션 진입점(`entry.ts`, `main.ts`, `serve`, 저장소 lock, 개발 백엔드 경계)
 
 ## Invariants
 
@@ -176,7 +177,7 @@ scripts/       package.ts(실행 파일 만들기), smoke-package.ts(배포물 �
 - `/api` 프록시는 `CONTEXT_AGENT_DEV_BACKEND`가 truthy(`isTruthy`)일 때만 켜진다
 - SSR `noExternal`은 `command === "build"`일 때 `true`(모든 JS 의존성 번들)이고, dev에서는 `["memory-agent"]`만이다. memory-agent는 TypeScript 소스로 배포되기 때문이다. 프로덕션 서버와 실행 파일은 node_modules 없이 동작해야 한다
 - 네이티브·임베딩 패키지는 정적으로 import하지 않는다. memory-agent가 runtime 폴더에서 `require`한다
-- Node SEA는 스크립트 하나만 담으므로 `pack.outputOptions.codeSplitting: false`로 동적 import도 인라인해야 한다
+- Node SEA는 스크립트 하나만 담으므로 `pack.outputOptions.codeSplitting: false`로 동적 import도 인라인해야 한다. 인라인한 동적 import는 그 줄에 닿을 때 평가되므로, 모델 프로세스로 뜬 실행 파일은 `server/entry.ts`에서 앱을 읽지 않는다
 - SEA `execArgvExtension: "none"` — 배포 앱은 `NODE_OPTIONS`를 무시해야 한다. 개발자·도구의 Node 플래그가 앱을 바꾸거나 깨뜨리면 안 된다
 - `typecheck`·`package`·`smoke-package`·`notarize` 작업은 캐시하지 않는다(`cache: false`). Vite Task가 TypeScript 7 native tsc가 읽는 파일을 추적하지 못하고, 실행 파일 기동이 파일 추적과 충돌하기 때문이다
 - `build` 작업은 워크스페이스 의존성 build(turbovec 네이티브 애드온까지)가 먼저 끝나야 한다. `bundle`과 `package`는 `build`에 의존한다

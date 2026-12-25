@@ -236,6 +236,7 @@ const headChunkReranker = Layer.succeed(Reranker, {
       ),
     ),
   retry: Effect.void,
+  wake: Effect.void,
 });
 
 testAgent({ embedder: chunked, reranker: headChunkReranker, vectorIndex: nativeVectorIndexLayer })(

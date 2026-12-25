@@ -210,7 +210,7 @@ const program = Effect.gen(function* () {
         "sharp",
         // Reads the code of a program that names a tool that asks before it runs.
         "oxc-parser",
-        // The embedding worker loads Effect and its platform services from here.
+        // The model scripts load Effect and its platform services from here.
         "effect",
         "@effect/platform-node",
       ],
@@ -397,8 +397,9 @@ const program = Effect.gen(function* () {
   yield* fs.makeDirectory(stage, { recursive: true });
   yield* fs.copy(join(app, "build", "client"), join(stage, "client"));
   // Workers are TypeScript importing sibling modules, so each is bundled into one file; a checkout
-  // runs the source. Most bundle their dependencies too (Effect, secretlint). The embedding worker
-  // loads its model packages from the runtime `node_modules`, so only its own modules are bundled.
+  // runs the source. Most bundle their dependencies too (Effect, secretlint). The model scripts,
+  // which run in processes of their own, load their packages from the runtime `node_modules`, so
+  // only their own modules are bundled.
   // `runtimeWorker()` looks for every worker next to the runtime files.
   const bundledWorkers = {
     "import-worker": { source: join(memoryAgent, "src", "imports", "worker.ts"), packages: true },
