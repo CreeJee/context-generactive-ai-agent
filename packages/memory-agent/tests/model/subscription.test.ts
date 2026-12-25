@@ -689,6 +689,37 @@ describe("subscription language model", () => {
     }),
   );
 
+  it.effect(
+    "fails an answer Anthropic's safety classifier stopped, with the call it streamed",
+    () =>
+      Effect.gen(function* () {
+        const wire = [
+          {
+            type: "content_block_start",
+            index: 0,
+            content_block: { type: "tool_use", id: "call", name: "fixture", input: {} },
+          },
+          { type: "content_block_stop", index: 0 },
+          {
+            type: "message_delta",
+            delta: {
+              stop_reason: "refusal",
+              stop_details: { type: "refusal", category: "cyber", explanation: "Not allowed." },
+            },
+            usage: { output_tokens: 18 },
+          },
+        ];
+        const events = wire.flatMap(
+          (event) => decodeProviderEvent("anthropic", JSON.stringify(event)) ?? [],
+        );
+        const error = yield* Effect.flip(partsOf("anthropic", clientOf(events)));
+        expect(shownSubscriptionFailure(error)).toEqual({
+          code: "provider_refused",
+          message: "Anthropic refused to answer (cyber): Not allowed.",
+        });
+      }),
+  );
+
   it.effect("tells a request longer than the model reads from other refusals", () =>
     Effect.gen(function* () {
       const codeOf = (message: string) =>

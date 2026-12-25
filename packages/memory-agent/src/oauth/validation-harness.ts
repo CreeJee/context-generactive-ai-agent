@@ -49,6 +49,7 @@ import {
   createOAuthState,
   createPkce,
   decodeProviderEvent,
+  endsAnswer,
   ProviderErrorDetail,
   ProviderFeatureRejectedError,
   ProviderStatusRejected,
@@ -672,17 +673,31 @@ function sseEvents(provider: OAuthProvider, response: Response) {
     ProviderStreamFailed.make({ provider, reason: ResponseInterrupted.make({ codes }) });
   const body = response.body;
   if (body === null) return Stream.fail(interrupted([]));
-  return Stream.fromReadableStream({
-    evaluate: () => body.pipeThrough(new TextDecoderStream()),
-    // undici fails a dropped body with `TypeError: terminated`; the socket's code is in its cause.
-    onError: (error) => interrupted(errorCodesOf(error)),
-  }).pipe(
-    Stream.pipeThroughChannel(Sse.decode()),
-    // Neither provider sends `retry`; one, or an oversized event, ends the response like a lost one.
-    Stream.catchTag(["Retry", "SseError"], () => Stream.fail(interrupted([]))),
-    Stream.takeWhile((event) => event.data !== "[DONE]"),
-    Stream.map((event) => decodeProviderEvent(provider, event.data)),
-    Stream.filter(Predicate.isNotNull),
+  return Stream.unwrap(
+    Effect.map(Ref.make(false), (answerEnded) =>
+      Stream.fromReadableStream({
+        evaluate: () => body.pipeThrough(new TextDecoderStream()),
+        // undici fails a dropped body with `TypeError: terminated`; the socket's code is in its cause.
+        onError: (error) => interrupted(errorCodesOf(error)),
+      }).pipe(
+        Stream.pipeThroughChannel(Sse.decode()),
+        // Neither provider sends `retry`; one, or an oversized event, ends the response like a lost one.
+        Stream.catchTag(["Retry", "SseError"], () => Stream.fail(interrupted([]))),
+        Stream.tap((event) =>
+          Effect.when(Ref.set(answerEnded, true), Effect.succeed(endsAnswer(provider)(event.data))),
+        ),
+        Stream.takeWhile((event) => event.data !== "[DONE]"),
+        Stream.map((event) => decodeProviderEvent(provider, event.data)),
+        Stream.filter(Predicate.isNotNull),
+        // A connection can also close cleanly in the middle of an answer, without a read error.
+        Stream.concat(
+          Ref.get(answerEnded).pipe(
+            Effect.map((ended) => (ended ? Stream.empty : Stream.fail(interrupted([])))),
+            Stream.unwrap,
+          ),
+        ),
+      ),
+    ),
   );
 }
 

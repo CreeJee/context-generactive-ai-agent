@@ -2,7 +2,7 @@
 
 ## Overview
 
-`bin`은 memory-agent 패키지의 ACP(Agent Client Protocol) CLI 진입점 하나(`context-agent-acp.ts`)만 둔다. Zed 같은 에디터가 이 스크립트를 실행하면 stdin/stdout으로 ACP를 주고받고, 실제 작업은 이미 실행 중인 context-generactive-agent 앱의 HTTP API(`createAppApi`)로 넘긴다. 스크립트는 `packages/memory-agent/src/acp`의 `SdkStreams`, `createAppApi`, `startAcpAgent`, `defaultAppUrl`을 조립하는 얇은 래퍼이며, 연결이 닫힐 때까지 기다린다.
+`bin`은 memory-agent 패키지의 ACP(Agent Client Protocol) CLI 진입점 하나(`context-agent-acp.ts`)만 둔다. Zed 같은 에디터가 이 스크립트를 실행하면 stdin/stdout으로 ACP를 주고받고, 실제 작업은 이미 실행 중인 context-generactive-agent 앱의 HTTP API(`createAppApi`)로 넘긴다. 스크립트는 `packages/memory-agent/src/acp`의 `stdioAcpStream`, `createAppApi`, `startAcpAgent`, `defaultAppUrl`을 조립하는 얇은 래퍼이며, 연결이 닫힐 때까지 기다린다.
 
 ## Interface
 
@@ -12,13 +12,9 @@
 
 ## Invariants
 
-- stdin/stdout은 ACP 프로토콜 채널이다. 에디터와 ACP를 주고받는 데 쓴다(파일 머리 주석: speaks ACP on stdin/stdout)
+- stdin/stdout은 ACP 프로토콜 채널이다. 에디터와 ACP를 주고받는 데 쓴다(파일 머리 주석: speaks ACP on stdin/stdout). 로그는 모두 stderr로 나간다(`stdioAcpStream`)
 - 이 바이너리는 에이전트 로직을 직접 돌리지 않는다. 실행 중인 앱에 `createAppApi(baseUrl)`로 위임하므로 앱이 먼저 떠 있어야 한다(주석: works through the running context-generactive-agent app)
 - `baseUrl`은 `/+$` 정규식으로 끝 슬래시를 지운 뒤 `createAppApi`에 넘긴다
-- 출력 sink는 `endOnDone: false`로 stdout을 닫지 않는다. stdout 종료는 따로 둔 `closeOutput`(`endOnDone: true` sink에 `Stream.empty` 실행)만 맡는다
-- `NodeStream`/`NodeSink` 오류는 모두 `Cause.UnknownError`로 감싼다
-- ACP 스트림은 `ndJsonStream(writable, readable)` 순서로 만든다. 출력이 먼저, 입력이 다음이다
-- `SdkStreams.layer`는 `Effect.scoped` 안에서 `Layer.build`로 만들고, `Context.get(context, SdkStreams)`로 `readable`/`writable`을 꺼낸다
 
 ## Side Effects
 

@@ -1503,13 +1503,25 @@ const makeAcpAgent = Effect.fnUntraced(function* (options: AcpAgentOptions) {
         params: { session: session.id, run: runId },
         query: optionalProperty("after", after),
       });
-    }).pipe(withAppFetch);
+    }).pipe(
+      withAppFetch,
+      // The app sends a quiet run's headers with its next event, so Node's fetch gives up on
+      // joining one after 5 minutes too. The run is lost only when the app itself does not answer.
+      Effect.retry({
+        while: (error) =>
+          HttpClientError.isHttpClientError(error) &&
+          Predicate.isTagged(error.reason, "TransportError")
+            ? Effect.map(launch.addressAnswer(api), (answer) => answer === "app")
+            : Effect.succeed(false),
+        schedule: Schedule.spaced(rejoinDelayMs),
+      }),
+    );
   type RunEvents = Effect.Success<ReturnType<typeof eventsFromLast>>;
 
   /**
    * A run's events, joined again each time their stream is cut off. The run goes on in the app
    * meanwhile: Node's fetch alone drops a stream that is quiet for 5 minutes, as one is while a
-   * long command prints nothing. An app that cannot be joined again fails the stream.
+   * long command prints nothing. An app that no longer answers fails the stream.
    */
   const throughCuts = (
     session: BridgeSession,

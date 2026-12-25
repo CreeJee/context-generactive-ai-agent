@@ -221,6 +221,23 @@ const editor = Effect.fnUntraced(function* (
   };
 });
 
+/** The response cut off after one chunk, as Node's fetch ends a body that is quiet for 5 minutes. */
+const cutOff = (response: Response) => {
+  const reader = response.body!.getReader();
+  const chunks = { read: 0 };
+  return new Response(
+    new ReadableStream({
+      pull: (controller) => {
+        chunks.read += 1;
+        return chunks.read === 1
+          ? reader.read().then(({ value }) => controller.enqueue(value))
+          : reader.cancel().then(() => controller.error(new TypeError("terminated")));
+      },
+    }),
+    response,
+  );
+};
+
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 const processAlive = (pid: number) => {
@@ -1078,23 +1095,8 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
   it.effect("a prompt whose run stream is cut off reads the rest of the run and ends with it", () =>
     Effect.gen(function* () {
       const joined: string[] = [];
-      // Node's fetch ends a body that is quiet for 5 minutes; here the first read of the run and
-      // the first join end that way after one chunk.
-      const cutOff = (response: Response) => {
-        const reader = response.body!.getReader();
-        const chunks = { read: 0 };
-        return new Response(
-          new ReadableStream({
-            pull: (controller) => {
-              chunks.read += 1;
-              return chunks.read === 1
-                ? reader.read().then(({ value }) => controller.enqueue(value))
-                : reader.cancel().then(() => controller.error(new TypeError("terminated")));
-            },
-          }),
-          response,
-        );
-      };
+      // The first read of the run and the first join are cut off. Node's fetch gives up on a quiet
+      // run's headers as well, as the second join does.
       const { newSession, prompt, text, updates } = yield* editor(
         "allow",
         false,
@@ -1102,8 +1104,10 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
           const { method, url } = new Request(input, init);
           const path = new URL(url).pathname;
           const starts = method === "POST" && path.endsWith("/runs");
-          if (method === "GET" && /\/runs\/[^/]+\/events$/.test(path)) joined.push(url);
-          const firstJoin = joined.length === 1 && joined[0] === url;
+          const joins = method === "GET" && /\/runs\/[^/]+\/events$/.test(path);
+          if (joins) joined.push(url);
+          const firstJoin = joins && joined.length === 1;
+          if (joins && joined.length === 2) return Promise.reject(new TypeError("fetch failed"));
           return fetcher(input, init).then((response) =>
             starts || firstJoin ? cutOff(response) : response,
           );
@@ -1111,12 +1115,27 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
       );
       const sessionId = yield* newSession;
       expect((yield* prompt(sessionId, sleepCommand)).stopReason).toBe("end_turn");
-      // Two for the run that asks the approval, one for the run that resumes it.
-      expect(joined).toHaveLength(3);
+      // Three for the run that asks the approval, one for the run that resumes it.
+      expect(joined).toHaveLength(4);
       // Nothing is sent twice or left out.
       const calls = updates.filter(({ update }) => update.sessionUpdate === "tool_call");
       expect(calls).toHaveLength(1);
       expect(text().length).toBeGreaterThan(0);
+    }),
+  );
+
+  it.effect("a prompt whose run stream is cut off fails when the app no longer answers", () =>
+    Effect.gen(function* () {
+      const app = { gone: false };
+      const { newSession, prompt } = yield* editor("allow", false, (fetcher) => (input, init) => {
+        if (app.gone) return Promise.reject(new TypeError("fetch failed"));
+        const { method, url } = new Request(input, init);
+        const starts = method === "POST" && new URL(url).pathname.endsWith("/runs");
+        app.gone = starts;
+        return fetcher(input, init).then((response) => (starts ? cutOff(response) : response));
+      });
+      const failure = yield* Effect.flip(prompt(yield* newSession, "hello"));
+      expect(String(failure.cause)).toContain("앱에 연결하지 못했습니다.");
     }),
   );
 

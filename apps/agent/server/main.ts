@@ -15,15 +15,13 @@ import { runNativeEffect } from "memory-agent/native-effect";
 
 import { isSea } from "node:sea";
 // Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
-import { NodeStream, NodeSink, NodeTerminal } from "@effect/platform-node";
-import { ndJsonStream } from "@agentclientprotocol/sdk";
-import { createAppApi, startAcpAgent } from "memory-agent/acp";
+import { NodeTerminal } from "@effect/platform-node";
+import { createAppApi, startAcpAgent, stdioAcpStream } from "memory-agent/acp";
 import { engineMcpToken } from "memory-agent/engine-mcp";
 import { resolveStorage, runMemoryCli, resolveStorageRoot } from "memory-agent/memory-cli";
 import { servingAppPort } from "memory-agent/storage-lock";
 import { configureRuntimeRoot } from "memory-agent/runtime-resources";
-import { SdkStreams } from "memory-agent/acp";
-import { Cause, Context, Exit, Layer, MutableRef, Scope, Stream } from "effect";
+import { Exit, Layer, MutableRef, Scope, Stream } from "effect";
 import * as build from "#server-build";
 import {
   isThisApp,
@@ -203,38 +201,9 @@ const pageFor = Effect.fn("launch.pageFor")(function* (folder: LaunchFolder) {
 });
 
 if (folderArgument === "acp") {
-  // stdout is the protocol channel: nothing else may be written to it.
-  const api = createAppApi(baseUrl);
-  const { readable, writable } = await SdkStreams.layer({
-    input: NodeStream.fromReadable({
-      evaluate: () => process.stdin,
-      onError: (cause) => new Cause.UnknownError(cause),
-    }),
-    output: NodeSink.fromWritable({
-      evaluate: () => process.stdout,
-      onError: (cause) => new Cause.UnknownError(cause),
-      endOnDone: false,
-    }),
-    closeOutput: Stream.run(
-      Stream.empty,
-      NodeSink.fromWritable({
-        evaluate: () => process.stdout,
-        onError: (cause) => new Cause.UnknownError(cause),
-        endOnDone: true,
-      }),
-    ),
-  }).pipe(
-    Layer.build,
-    Effect.map((context) => Context.get(context, SdkStreams)),
-    Effect.scoped,
-    Effect.runPromise,
-  );
-  const connection = await Effect.runPromise(
-    startAcpAgent({
-      api,
-      stream: ndJsonStream(writable, readable),
-    }),
-  );
+  // stdout is the protocol channel: nothing else may be written to it, so logs go to stderr.
+  const stream = await Effect.runPromise(stdioAcpStream);
+  const connection = await Effect.runPromise(startAcpAgent({ api: createAppApi(baseUrl), stream }));
   await connection.closed;
 } else {
   // Only the executable has a folder of its own; `node` running the bundle does not count.
