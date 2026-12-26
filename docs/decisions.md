@@ -7931,3 +7931,11 @@ t3code에서 context-agent 대화가 "응답하는 중에 오류가 났습니다
 - 이어 가는 카드 시도(`deliver`)는 `workspace.lease` 직후 `catchUpWithGoal`로 깨끗하고 병합 중이 아닌 worktree에 Goal 브랜치를 먼저 합친다. 충돌하면 병합을 취소해 worktree를 그대로 두고, 충돌 처리 경로는 `verifyAndIntegrate`의 `resolveConflict` 하나로 둔다.
 - 병합 부작용 보완: `syncWithGoal`/`catchUpWithGoal` 병합 전후 커밋 사이에 의존성 매니페스트·lockfile(`package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `package-lock.json`)이 바뀌면 `installDependencies`를 다시 실행한다.
 - 오염 worktree 부작용 보완: 검증 직후 격리된 카드 worktree에서 `cleanAfterVerify`(`git checkout -- . && git clean -fd`, ignored 캐시 유지)를 실행해 검증기가 남긴 미추적·수정 파일 때문에 다음 라운드 `syncWithGoal`이 `WorktreeDirty`로 실패하거나 `catchUpWithGoal`이 건너뛰지 않게 한다.
+
+## Goal 수준 체크아웃은 Goal이 끝날 때까지 재사용한다 (2026-12-26)
+
+최근 6개 Goal에서 `checkOutcomes`가 `{ concurrency: 1 }`로 돌며 Outcome 하나마다 `.goal` worktree를 새로 만들고 `pnpm install`을 돌린 뒤 삭제해, Outcome 70회·Goal 13회(총 83회)의 설치·삭제가 반복됐고 마지막 카드 통합 후 꼬리 시간만 2.48시간에 달했다.
+
+- `goalCheckoutAt`은 `.goal` worktree가 이미 등록되어 있고 폴더도 남아 있으면 삭제하지 않고 재사용한다. acquire 시점에 진행 중 merge를 취소하고 `head`로 강제 checkout·reset·clean(`-fd`)한 뒤, `node_modules`가 없거나 의존성 매니페스트·lockfile이 바뀌었을 때만 `installDependencies`를 다시 돌린다.
+- scope가 닫힐 때는 폴더를 버리지 않고 미추적·수정 파일과 진행 중 merge만 정리한다. 개별 읽기 전용 `OutcomeVerifier`는 정리하지 않고, `checkOutcomes` 한 묶음이 하나의 `goalCheckout` scope를 공유해 최대 4개(`outcomeCheckConcurrency`)까지 병렬 실행한다(`sequential` 모드는 프로젝트 자체라 계속 1개씩).
+- Goal이 완료될 때 오케스트레이터가 `removeGoalFolder`로 `.goal`을 치우고, janitor도 `plan.status === "completed"`이며 대기 시도가 없는 Goal 폴더를 orphan으로 정리한다.

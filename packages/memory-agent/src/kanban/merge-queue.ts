@@ -27,10 +27,15 @@ import {
   OutcomeStatus,
   servingCards,
   servingSteps,
-  type OutcomeStanding,
 } from "../workflow/outcome-ledger.ts";
 import { Workflows } from "../workflow/workflow.ts";
-import { CardVerifier, GoalConflictResolver, GoalVerifier, OutcomeVerifier } from "./card-agent.ts";
+import {
+  type CardVerdict,
+  CardVerifier,
+  GoalConflictResolver,
+  GoalVerifier,
+  OutcomeVerifier,
+} from "./card-agent.ts";
 import { CardAttempts, type KanbanGoal } from "./card-attempts.ts";
 import { CardHoldReason, VerdictFailure } from "./failures.ts";
 import { GoalMergeState, GoalSchedules, mergeSettled } from "./goal-schedules.ts";
@@ -80,6 +85,9 @@ const queueAuthor = (goalInstanceId: string): BoardAuthor =>
 
 /** How many times the user's branch may move under one merge before the next look tries again. */
 const mergeRounds = 3;
+
+/** How many read-only outcome checks share one Goal checkout at the same time. */
+const outcomeCheckConcurrency = 4;
 
 /**
  * How many runs the conflict resolver gets in one checkout before a person is asked; the same as a
@@ -817,45 +825,44 @@ const make = Effect.gen(function* () {
     yield* events.publishSession(goal.sessionId, "run-state");
   });
 
-  /**
-   * Judges one outcome whose cards are all done, on the Goal branch at `head` or, for a Goal
-   * without worktrees, in the project itself. True when a verdict was recorded.
-   */
-  const judgeOutcome = Effect.fnUntraced(function* (
+  interface PreparedOutcome {
+    readonly outcome: { readonly id: string; readonly text: string };
+    readonly served: ReturnType<typeof servingSteps>["served"];
+    readonly cards: ReturnType<typeof servingSteps>["steps"];
+    readonly attempt: string;
+    readonly key: string;
+  }
+
+  /** Runs one read-only outcome verification against `checkout` without recording or cleaning. */
+  const verifyOutcome = (
     goal: KanbanGoal,
     artifact: GoalArtifact,
-    steps: readonly PlanStep[],
-    standing: OutcomeStanding,
-    head: string | null,
-  ) {
-    const outcome = { id: standing.outcomeId, text: standing.outcomeText };
-    const { served, steps: cards } = servingSteps({ steps, outcomeId: outcome.id });
-    const attempt = [goal.goalInstanceId, outcome.id, outcome.text, head ?? ""]
-      .concat(cards.map((card) => card.id))
-      .join("\n");
-    const key = unjudgedKey(goal.goalInstanceId, outcome.id);
-    if (
-      Option.exists(
-        HashMap.get(yield* Ref.get(unjudged), key),
-        (found) => found.attempt === attempt,
-      )
-    )
-      return false;
-    const check = (checkout: CardWorktree) =>
+    prepared: PreparedOutcome,
+    checkout: CardWorktree,
+  ) =>
+    Effect.map(
       outcomeVerifier.verify({
         sessionId: goal.sessionId,
         projectId: goal.projectId,
         goalInstanceId: goal.goalInstanceId,
         goal: artifact,
-        outcome,
-        served,
-        cards,
+        outcome: prepared.outcome,
+        served: prepared.served,
+        cards: prepared.cards,
         checkout,
-      });
-    const verdict =
-      head === null
-        ? yield* check({ toolRoot: goal.projectRoot, deniedRoots: [] })
-        : yield* Effect.scoped(Effect.flatMap(worktrees.goalCheckout(goalRef(goal), head), check));
+      }),
+      (verdict) => ({ prepared, verdict }),
+    );
+
+  /** Records one outcome verdict after any shared Goal checkout scope has already closed. */
+  const recordOutcomeVerdict = Effect.fnUntraced(function* (
+    goal: KanbanGoal,
+    steps: readonly PlanStep[],
+    prepared: PreparedOutcome,
+    head: string | null,
+    verdict: CardVerdict,
+  ) {
+    const { outcome, attempt, key } = prepared;
     const recorded = (met: boolean, summary: string, evidence: readonly string[]) =>
       Effect.gen(function* () {
         yield* ledger.record(goal.goalInstanceId, {
@@ -903,33 +910,77 @@ const make = Effect.gen(function* () {
     });
   });
 
-  /**
-   * Judges each outcome of the Goal whose cards are all done and that no verdict holds for. A Goal
-   * without worktrees runs its cards in the project, so its outcomes are checked between cards.
-   * True when a verdict was recorded.
-   */
-  const checkOutcomes = Effect.fnUntraced(function* (goal: KanbanGoal) {
+  const checkOutcomesOnce = Effect.fnUntraced(function* (goal: KanbanGoal) {
     const state = yield* workflows.get(goal.sessionId);
     const artifact = state.goal;
     const steps = state.plan?.steps ?? [];
     const cardRunning = steps.some(
       (step) => step.status === "in_progress" || step.status === "verify",
     );
-    if (artifact === null || (goal.mode === "sequential" && cardRunning)) return false;
+    if (artifact === null || (goal.mode === "sequential" && cardRunning))
+      return { ran: false, recorded: false };
     const awaiting = outcomeStandings({
       outcomes: artifact.outcomes,
       steps,
       latest: yield* ledger.latest(goal.goalInstanceId),
     }).filter((standing) => OutcomeStatus.guards.AwaitingCheck(standing.status));
-    if (awaiting.length === 0) return false;
+    if (awaiting.length === 0) return { ran: false, recorded: false };
     const head = goal.mode === "worktree" ? yield* worktrees.goalHead(goalRef(goal)) : null;
+    const knownUnjudged = yield* Ref.get(unjudged);
+    const pending: readonly PreparedOutcome[] = awaiting.flatMap((standing) => {
+      const outcome = { id: standing.outcomeId, text: standing.outcomeText };
+      const { served, steps: cards } = servingSteps({ steps, outcomeId: outcome.id });
+      const attempt = [goal.goalInstanceId, outcome.id, outcome.text, head ?? ""]
+        .concat(cards.map((card) => card.id))
+        .join("\n");
+      const key = unjudgedKey(goal.goalInstanceId, outcome.id);
+      return Option.exists(HashMap.get(knownUnjudged, key), (found) => found.attempt === attempt)
+        ? []
+        : [{ outcome, served, cards, attempt, key }];
+    });
+    if (pending.length === 0) return { ran: false, recorded: false };
+    const checked =
+      head === null
+        ? yield* Effect.forEach(
+            pending,
+            (item) =>
+              verifyOutcome(goal, artifact, item, {
+                toolRoot: goal.projectRoot,
+                deniedRoots: [],
+              }),
+            { concurrency: 1 },
+          )
+        : yield* Effect.scoped(
+            Effect.flatMap(worktrees.goalCheckout(goalRef(goal), head), (checkout) =>
+              Effect.forEach(pending, (item) => verifyOutcome(goal, artifact, item, checkout), {
+                concurrency: outcomeCheckConcurrency,
+              }),
+            ),
+          );
     const judged = yield* Effect.forEach(
-      awaiting,
-      (standing) => judgeOutcome(goal, artifact, steps, standing, head),
+      checked,
+      ({ prepared, verdict }) => recordOutcomeVerdict(goal, steps, prepared, head, verdict),
       { concurrency: 1 },
     );
-    return judged.some(Boolean);
+    return { ran: true, recorded: judged.some(Boolean) };
   });
+
+  /**
+   * Judges each outcome of the Goal whose cards are all done and that no verdict holds for. A Goal
+   * with worktrees checks them in parallel against one shared checkout at `head`; one without
+   * worktrees runs them one at a time in the project between cards. Verdicts are recorded after the
+   * checkout scope closes so a recheck triggered from them sees the runner free. Drains rechecks
+   * cleared while recording before exiting.
+   */
+  const checkOutcomes = (goal: KanbanGoal) => {
+    const drain = (
+      anyRecorded: boolean,
+    ): Effect.Effect<boolean, Effect.Error<ReturnType<typeof checkOutcomesOnce>>> =>
+      Effect.flatMap(checkOutcomesOnce(goal), ({ ran, recorded }) =>
+        ran ? drain(anyRecorded || recorded) : Effect.succeed(anyRecorded || recorded),
+      );
+    return drain(false);
+  };
 
   /**
    * Runs `work` for the Goal beside its loop, once at a time per Goal and per target. The board's
@@ -1066,10 +1117,10 @@ const make = Effect.gen(function* () {
         : { draft: false, refusal: Option.some("") };
       const specAgain = Option.isNone(relocked.refusal) && (relocked.draft || specRejected(state));
       const goalAsked = Option.exists(unjudgedGoal, which) || specAgain;
-      yield* Effect.when(
-        Effect.andThen(setMerge(goal, null), scheduler.poke(goal.goalInstanceId)),
-        Effect.succeed(goalAsked),
-      );
+      if (goalAsked || outcomes.rechecked > 0) {
+        if (goalAsked) yield* setMerge(goal, null);
+        yield* scheduler.poke(goal.goalInstanceId);
+      }
       return {
         rechecked: outcomes.rechecked + (goalAsked ? 1 : 0),
         left: outcomes.left + (Option.isSome(unjudgedGoal) && !goalAsked ? 1 : 0),

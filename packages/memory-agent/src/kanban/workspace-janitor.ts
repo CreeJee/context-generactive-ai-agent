@@ -185,8 +185,9 @@ const make = Effect.gen(function* () {
     const pending = HashSet.fromIterable(
       Iterable.map(yield* attempts.pending(goalInstanceId), (attempt) => attempt.cardId),
     );
-    const steps = (yield* workflows.get(goal.sessionId)).plan?.steps ?? [];
-    const orphans = folder.cardIds.flatMap((cardId) => {
+    const workflow = yield* workflows.get(goal.sessionId);
+    const steps = workflow.plan?.steps ?? [];
+    const cardOrphans = folder.cardIds.flatMap((cardId) => {
       const step = steps.find((candidate) => candidate.id === cardId);
       if (HashSet.has(pending, cardId) || (step !== undefined && step.status !== "done")) return [];
       return [
@@ -197,7 +198,19 @@ const make = Effect.gen(function* () {
         }),
       ];
     });
-    return { ...kept, skipped: found - orphans.length, orphans };
+    const goalOrphan =
+      workflow.plan?.status === "completed" &&
+      HashSet.size(pending) === 0 &&
+      (folder.goalCheckout ||
+        folder.cardIds.length === 0 ||
+        cardOrphans.length === folder.cardIds.length);
+    const orphans = goalOrphan ? [...cardOrphans, Orphan.Goal({ goal })] : cardOrphans;
+    return {
+      ...kept,
+      skipped:
+        goalOrphan && cardOrphans.length === folder.cardIds.length ? 0 : found - orphans.length,
+      orphans,
+    };
   });
 
   const clean = Orphan.$match({

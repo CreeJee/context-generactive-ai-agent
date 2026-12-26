@@ -699,4 +699,53 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
       }),
     ),
   );
+
+  it.effect(
+    "reuses the Goal checkout across checks while cleaning untracked files and keeping node_modules",
+    () =>
+      run(({ fs, path, project }) =>
+        Effect.gen(function* () {
+          const worktrees = yield* CardWorktrees;
+          const goal = { projectRoot: project, goalInstanceId: "g1" };
+          yield* fs.writeFileString(path.join(project, ".gitignore"), "node_modules/\n");
+          yield* git(project, "add", ".gitignore");
+          yield* git(project, "commit", "--quiet", "-m", "ignore node_modules");
+          yield* worktrees.prepareGoal(goal);
+          const head1 = yield* git(project, "rev-parse", "HEAD");
+          yield* fs.writeFileString(path.join(project, "next.txt"), "v2\n");
+          yield* git(project, "add", "next.txt");
+          yield* git(project, "commit", "--quiet", "-m", "second commit");
+          const head2 = yield* git(project, "rev-parse", "HEAD");
+
+          const cachedPath = yield* Effect.scoped(
+            Effect.gen(function* () {
+              const checkout = yield* worktrees.goalCheckout(goal, head1);
+              expect(yield* fs.exists(path.join(checkout.toolRoot, "next.txt"))).toBe(false);
+              yield* fs.makeDirectory(path.join(checkout.toolRoot, "node_modules"), {
+                recursive: true,
+              });
+              const cached = path.join(checkout.toolRoot, "node_modules", "cached");
+              yield* fs.writeFileString(cached, "keep\n");
+              yield* fs.writeFileString(path.join(checkout.toolRoot, "litter.tmp"), "drop\n");
+              return cached;
+            }),
+          );
+
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const checkout = yield* worktrees.goalCheckout(goal, head2);
+              expect(yield* fs.readFileString(path.join(checkout.toolRoot, "next.txt"))).toBe(
+                "v2\n",
+              );
+              expect(yield* fs.exists(path.join(checkout.toolRoot, "litter.tmp"))).toBe(false);
+              expect(yield* fs.exists(cachedPath)).toBe(true);
+              expect(yield* fs.readFileString(cachedPath)).toBe("keep\n");
+            }),
+          );
+
+          expect(yield* worktrees.removeGoalFolder(goal)).toBe(true);
+          expect((yield* worktrees.goalFolder(goal.goalInstanceId)).goalCheckout).toBe(false);
+        }),
+      ),
+  );
 });

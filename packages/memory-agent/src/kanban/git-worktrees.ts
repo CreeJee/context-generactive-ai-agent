@@ -734,9 +734,85 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
         : fail(operation, reasons.WorktreeMissing.make({})),
     );
 
+  const cleanGoalCheckout = Effect.fnUntraced(function* (folder: string) {
+    if (yield* merging("checkout", folder))
+      yield* run("checkout", folder, ["merge", "--abort"]).pipe(Effect.uninterruptible);
+    yield* expect("checkout", folder, ["checkout", "--", "."]);
+    yield* expect("checkout", folder, ["clean", "-fd", "--quiet"]);
+  });
+
+  const checkoutNeedsInstall = Effect.fnUntraced(function* (
+    folder: string,
+    previous: Option.Option<string>,
+    head: string,
+  ) {
+    const presentInstallers = yield* Effect.filter(installers, (install) =>
+      fs.exists(path.join(folder, install.lockfile)).pipe(Effect.orElseSucceed(() => false)),
+    );
+    if (presentInstallers.length === 0) return false;
+    const hasNodeModules = yield* fs
+      .exists(path.join(folder, "node_modules"))
+      .pipe(Effect.orElseSucceed(() => false));
+    if (!hasNodeModules) return true;
+    return yield* Option.match(previous, {
+      onNone: () => Effect.succeed(true),
+      onSome: (prev) =>
+        prev === head
+          ? Effect.succeed(false)
+          : Effect.map(expect("checkout", folder, ["diff", "--name-only", prev, head]), (out) =>
+              lines(out).some(touchesDependencyManifest),
+            ),
+    });
+  });
+
+  const openGoalCheckout = Effect.fnUntraced(function* (goal: GoalRef, head: string) {
+    yield* checkIds("checkout", [goal.goalInstanceId]);
+    const { repository, prefix, base } = yield* repositoryOf("checkout", goal.projectRoot);
+    const folder = path.join(base, goal.goalInstanceId, goalCheckoutFolder);
+    const isRegistered = (yield* registered("checkout", repository)).some(
+      (entry) => entry.path === folder,
+    );
+    const exists = yield* fs.exists(folder).pipe(Effect.mapError(onDisk("checkout")));
+    if (isRegistered && exists) {
+      const previous = yield* revision("checkout", folder, "HEAD");
+      if (yield* merging("checkout", folder))
+        yield* run("checkout", folder, ["merge", "--abort"]).pipe(Effect.uninterruptible);
+      yield* expect("checkout", folder, ["checkout", "--detach", "--force", "--quiet", head]).pipe(
+        Effect.uninterruptible,
+      );
+      yield* expect("checkout", folder, ["reset", "--hard", "--quiet", head]).pipe(
+        Effect.uninterruptible,
+      );
+      yield* expect("checkout", folder, ["clean", "-fd", "--quiet"]);
+      if (yield* checkoutNeedsInstall(folder, previous, head)) yield* installDependencies(folder);
+      yield* copyIncluded("checkout", repository, folder);
+    } else {
+      yield* exists
+        ? discard("checkout", repository, folder)
+        : expect("checkout", repository, ["worktree", "prune"]);
+      yield* fs
+        .makeDirectory(path.dirname(folder), { recursive: true, mode: 0o700 })
+        .pipe(Effect.mapError(onDisk("checkout")));
+      yield* expect("checkout", repository, ["worktree", "add", "--detach", folder, head]).pipe(
+        Effect.uninterruptible,
+      );
+      yield* installDependencies(folder);
+      yield* copyIncluded("checkout", repository, folder);
+    }
+    yield* Ref.update(checkouts, HashSet.add(goalKey(goal)));
+    return {
+      repository,
+      branch: goalBranchName(goal.goalInstanceId),
+      path: folder,
+      toolRoot: prefix.length === 0 ? folder : path.join(folder, prefix),
+      worktreesBase: base,
+    } satisfies GitWorktree;
+  });
+
   /**
-   * A detached worktree of the Goal branch at `head`; a checkout a crash left behind is removed
-   * first. A second checkout of the same Goal waits until the first one's scope closes.
+   * A detached worktree of the Goal branch at `head`, reused across the Goal's checks and removed
+   * by `removeGoalFolder` once the Goal finishes. A second checkout scope of the same Goal waits
+   * until the first scope closes.
    */
   const goalCheckoutAt = (goal: GoalRef, head: string) =>
     Effect.flatMap(RcMap.get(checkoutHolders, goal.goalInstanceId), (holder) =>
@@ -744,45 +820,10 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
     ).pipe(
       Effect.andThen(
         Effect.acquireRelease(
-          serially(
-            `checkout:${goal.goalInstanceId}`,
-            Effect.gen(function* () {
-              yield* checkIds("checkout", [goal.goalInstanceId]);
-              const { repository, prefix, base } = yield* repositoryOf(
-                "checkout",
-                goal.projectRoot,
-              );
-              const folder = path.join(base, goal.goalInstanceId, goalCheckoutFolder);
-              const leftover = yield* fs.exists(folder).pipe(Effect.mapError(onDisk("checkout")));
-              yield* leftover
-                ? discard("checkout", repository, folder)
-                : expect("checkout", repository, ["worktree", "prune"]);
-              yield* fs.makeDirectory(path.dirname(folder), { recursive: true, mode: 0o700 }).pipe(
-                Effect.mapError((cause) =>
-                  CardWorktreeFailed.make({
-                    operation: "checkout",
-                    reason: reasons.GitFailed.make({ exitCode: null }),
-                    cause,
-                  }),
-                ),
-              );
-              yield* expect("checkout", repository, ["worktree", "add", "--detach", folder, head]);
-              yield* installDependencies(folder);
-              yield* copyIncluded("checkout", repository, folder);
-              yield* Ref.update(checkouts, HashSet.add(goalKey(goal)));
-              return {
-                repository,
-                branch: goalBranchName(goal.goalInstanceId),
-                path: folder,
-                toolRoot: prefix.length === 0 ? folder : path.join(folder, prefix),
-                worktreesBase: base,
-              } satisfies GitWorktree;
-            }),
-          ),
+          serially(`checkout:${goal.goalInstanceId}`, openGoalCheckout(goal, head)),
           (checkout) =>
-            discard("checkout", checkout.repository, checkout.path).pipe(
-              Effect.catchTag("CardWorktreeFailed", logFailure("Goal checkout was not removed")),
-              // One left behind is removed with the Goal's folder.
+            cleanGoalCheckout(checkout.path).pipe(
+              Effect.catchTag("CardWorktreeFailed", logFailure("Goal checkout was not cleaned")),
               Effect.ensuring(Ref.update(checkouts, HashSet.remove(goalKey(goal)))),
             ),
         ),

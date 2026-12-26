@@ -351,15 +351,18 @@ export interface CardWorktreesApi extends CardWorkspace {
     target: string,
     head: string,
   ) => Effect.Effect<TargetAdvance, CardWorktreeFailed>;
-  /** A checkout of the Goal branch at `head` for the Goal-level check, removed when the scope closes. */
+  /**
+   * A checkout of the Goal branch at `head`, reused across the Goal's checks and cleaned when the
+   * scope closes. Removed by {@link CardWorktreesApi.removeGoalFolder} when the Goal finishes.
+   */
   readonly goalCheckout: (
     goal: GoalRef,
     head: string,
   ) => Effect.Effect<CardWorktree, CardWorktreeFailed, Scope.Scope>;
   /**
    * A checkout of the Goal branch at the conflict's Goal head with the conflict's target commit
-   * merged in and the conflicts left as markers, for an agent to resolve. It is the Goal-level
-   * checkout, so it waits for a running check, and it is removed when the scope closes.
+   * merged in and the conflicts left as markers, for an agent to resolve. It shares the Goal-level
+   * checkout, so it waits for a running check, and is cleaned when the scope closes.
    */
   readonly conflictCheckout: (
     goal: GoalRef,

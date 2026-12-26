@@ -1253,6 +1253,10 @@ const make = (options: KanbanOrchestratorOptions) =>
       const settled = executing && goal.hold === null && reached;
       if (settled) yield* merges.offer(goal);
       // Its work delivered, or run in the project itself, the Goal and its Plan complete.
+      const goalCompleted =
+        settled &&
+        (goal.mode === "sequential" ||
+          Option.exists(schedule, (found) => mergeDelivers(found.merge)));
       yield* Effect.when(
         workflows.completeFromOutcomes(
           goal.sessionId,
@@ -1265,11 +1269,13 @@ const make = (options: KanbanOrchestratorOptions) =>
           },
           loopAuthor(goalInstanceId),
         ),
-        Effect.succeed(
-          settled &&
-            (goal.mode === "sequential" ||
-              Option.exists(schedule, (found) => mergeDelivers(found.merge))),
-        ),
+        Effect.succeed(goalCompleted),
+      );
+      yield* Effect.when(
+        worktrees
+          .removeGoalFolder(goal)
+          .pipe(Effect.catchTag("CardWorktreeFailed", logFailure("Goal folder was not removed"))),
+        Effect.succeed(goalCompleted && goal.mode === "worktree"),
       );
       // An outcome whose cards are all done is judged on the Goal's work.
       yield* Effect.when(
