@@ -48,8 +48,8 @@ const Payload = Schema.fromJsonString(StoredInterruptPayload);
 const Response = Schema.fromJsonString(StoredInterruptResponse);
 const Value = Schema.fromJsonString(JsonValue);
 
-/** Threads a store remembers the messages of at once: the ones running and the ones just read. */
-const rememberedThreads = 4;
+/** Threads nothing holds that a store still remembers: the last it read or saved. */
+const idleThreads = 4;
 
 /** A thread's messages at one revision. The revision names them, so they hold while it does. */
 interface RememberedThread {
@@ -57,6 +57,26 @@ interface RememberedThread {
   readonly revision: number;
   readonly messages: ReadonlyArray<StoredMessage>;
 }
+
+/** One holder of a thread's messages; two holders of the same thread are told apart. */
+interface ThreadHold {
+  readonly threadId: string;
+}
+
+/** What a store remembers. */
+interface Remembered {
+  readonly holds: ReadonlyArray<ThreadHold>;
+  /** The last read or saved first. */
+  readonly threads: ReadonlyArray<RememberedThread>;
+}
+
+/** Forgets the threads nothing holds, but for the newest {@link idleThreads}. */
+const withoutOldIdle = ({ holds, threads }: Remembered): Remembered => {
+  const held = HashSet.fromIterable(Iterable.map(holds, ({ threadId }) => threadId));
+  const isHeld = ({ threadId }: RememberedThread) => HashSet.has(held, threadId);
+  const newest = threads.filter((entry) => !isHeld(entry)).slice(0, idleThreads);
+  return { holds, threads: threads.filter((entry) => isHeld(entry) || newest.includes(entry)) };
+};
 
 /** How a run ended, or that it waits for the user. */
 export type RunEnd = Data.TaggedEnum<{
@@ -239,7 +259,27 @@ const make = Effect.gen(function* () {
   const rows = yield* threadMessages;
   const decodeThread = Schema.decodeEffect(Thread);
   const decodeMessage = Schema.decodeEffect(Schema.fromJsonString(StoredMessage));
-  const remembered = yield* Ref.make<ReadonlyArray<RememberedThread>>([]);
+  const remembered = yield* Ref.make<Remembered>({ holds: [], threads: [] });
+
+  /**
+   * Keeps the thread's messages remembered until the scope closes, however many threads are in use.
+   * A run saves its thread every second while it writes: were the thread forgotten in between, each
+   * save would read and decode the whole of it again.
+   */
+  const holdThread = (threadId: string) =>
+    Effect.acquireRelease(
+      Effect.suspend(() => {
+        const hold: ThreadHold = { threadId };
+        return Effect.as(
+          Ref.update(remembered, ({ holds, threads }) => ({ holds: [...holds, hold], threads })),
+          hold,
+        );
+      }),
+      (hold) =>
+        Ref.update(remembered, ({ holds, threads }) =>
+          withoutOldIdle({ holds: holds.filter((other) => other !== hold), threads }),
+        ),
+    ).pipe(Effect.asVoid);
 
   /**
    * Remembers the thread's messages at a revision once the transaction that read or wrote them
@@ -249,19 +289,19 @@ const make = Effect.gen(function* () {
    */
   const remember = (entry: RememberedThread) =>
     sql.afterCommit(
-      Ref.update(remembered, (entries) =>
+      Ref.update(remembered, (current) =>
         Arr.some(
-          entries,
+          current.threads,
           (other) => other.threadId === entry.threadId && other.revision >= entry.revision,
         )
-          ? entries
-          : Arr.take(
-              Arr.prepend(
-                Arr.filter(entries, (other) => other.threadId !== entry.threadId),
+          ? current
+          : withoutOldIdle({
+              holds: current.holds,
+              threads: Arr.prepend(
+                Arr.filter(current.threads, (other) => other.threadId !== entry.threadId),
                 entry,
               ),
-              rememberedThreads,
-            ),
+            }),
       ),
     );
 
@@ -302,19 +342,21 @@ const make = Effect.gen(function* () {
    * are read.
    */
   const thread = (threadId: string) =>
-    Effect.flatMap(Effect.zip(savedRevision(threadId), Ref.get(remembered)), ([saved, entries]) =>
-      Option.match(
-        Option.flatMap(saved, ({ revision }) =>
-          Arr.findFirst(
-            entries,
-            (entry) => entry.threadId === threadId && entry.revision === revision,
+    Effect.flatMap(
+      Effect.zip(savedRevision(threadId), Ref.get(remembered)),
+      ([saved, { threads }]) =>
+        Option.match(
+          Option.flatMap(saved, ({ revision }) =>
+            Arr.findFirst(
+              threads,
+              (entry) => entry.threadId === threadId && entry.revision === revision,
+            ),
           ),
+          {
+            onNone: () => readThread(threadId),
+            onSome: (entry) => Effect.succeed(entry.messages),
+          },
         ),
-        {
-          onNone: () => readThread(threadId),
-          onSome: (entry) => Effect.succeed(entry.messages),
-        },
-      ),
     ).pipe(Effect.withSpan("RunStore.thread"));
 
   const threadRow = SqlSchema.findOne({
@@ -874,6 +916,7 @@ const make = Effect.gen(function* () {
     inheritCutCalls,
     saveStep,
     saveEndedStep,
+    holdThread,
     startRun,
     endRun,
     run,

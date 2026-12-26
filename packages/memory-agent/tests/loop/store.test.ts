@@ -1,6 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import { it } from "@effect/vitest";
-import { Context, Effect, Layer, Schema } from "effect";
+import { Array as Arr, Context, Effect, Layer, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import { expect } from "vite-plus/test";
 import type { StoredMessage } from "../../src/chat-store/schema.ts";
@@ -70,6 +70,31 @@ it.effect("does not keep empty user text, and keeps tool-only answers and images
     ];
     yield* store.saveThread("thread", [{ id: "empty", role: "user", content: "" }, ...kept]);
     expect(yield* store.thread("thread")).toEqual(kept);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("does not read a held thread again, however many others are in use", () =>
+  Effect.gen(function* () {
+    const store = yield* Effect.map(fixture, Context.get(RunStore));
+    const threadIds = Arr.makeBy(12, (index) => `thread-${index}`);
+    const readEach = Effect.forEach(threadIds, (threadId) => store.thread(threadId), {
+      concurrency: 1,
+    });
+    yield* Effect.forEach(
+      threadIds,
+      (threadId) =>
+        Effect.andThen(
+          store.holdThread(threadId),
+          store.saveThread(threadId, [{ role: "user", content: threadId }]),
+        ),
+      { discard: true, concurrency: 1 },
+    );
+    const first = yield* readEach;
+    const again = yield* readEach;
+    // A thread read from its rows again is decoded into a new array.
+    expect(again.map((messages, index) => messages === first[index])).toEqual(
+      threadIds.map(() => true),
+    );
   }).pipe(Effect.scoped),
 );
 

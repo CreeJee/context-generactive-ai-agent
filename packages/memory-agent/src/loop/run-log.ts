@@ -5,16 +5,17 @@ import {
   Duration,
   Effect,
   HashMap,
-  Iterable,
   Match,
+  Number as Num,
   Option,
+  Schedule,
   Schema,
   Stream,
   SubscriptionRef,
   SynchronizedRef,
 } from "effect";
 import { replacedOutputs, type ToldOutputs } from "./call-output.ts";
-import type { AgUiEvent } from "./chunks.ts";
+import { AgUiEvent } from "./chunks.ts";
 
 /**
  * A run's log (docs/effect-ai-migration.md "SSE와 재접속"): the run fills it with its events whether
@@ -68,15 +69,101 @@ export const finishedLogTtl = Duration.minutes(5);
 /** At most this many logs are kept; the oldest finished ones go first. Running logs always stay. */
 const maxLogs = 1024;
 
+/** An event that adds text to a message or a call's arguments. */
+type DeltaEvent = Extract<AgUiEvent, { readonly delta: string }>;
+const isDelta: (event: AgUiEvent) => event is DeltaEvent = AgUiEvent.isAnyOf([
+  "TEXT_MESSAGE_CONTENT",
+  "REASONING_MESSAGE_CONTENT",
+  "TOOL_CALL_ARGS",
+]);
+/** The message or call a delta adds to. */
+const writtenInto = (event: DeltaEvent) =>
+  event.type === "TOOL_CALL_ARGS" ? event.toolCallId : event.messageId;
+
+/** Whether `next` goes on writing what `before` wrote. */
+const goesOn = (before: AgUiEvent, next: AgUiEvent) =>
+  isDelta(before) &&
+  isDelta(next) &&
+  before.type === next.type &&
+  writtenInto(before) === writtenInto(next);
+
+/**
+ * One event of a log, or deltas in a row that wrote one message or call, joined into one event. A
+ * delta kept as an event of its own took 200 to 400 bytes, and a card agent's run writes tens of
+ * thousands of them.
+ */
+interface Stretch {
+  /** Empty once a later `callOutputEvent` of the same call replaced this one. */
+  readonly event: Option.Option<AgUiEvent>;
+  /** How many events the log had when the stretch ended: its last event's seq. */
+  readonly through: number;
+  /** The length of the joined text after each delta; empty for one event. */
+  readonly ends: ReadonlyArray<number>;
+}
+
+/** `events`, which go on from each other, as one stretch that ends at `through`. */
+const stretchOf = (events: Arr.NonEmptyReadonlyArray<AgUiEvent>, through: number): Stretch => {
+  const [first] = events;
+  const deltas = events.filter(isDelta).map(({ delta }) => delta);
+  return events.length > 1 && isDelta(first)
+    ? {
+        event: Option.some({ ...first, delta: deltas.join("") }),
+        through,
+        ends: Arr.mapAccum(deltas, 0, (length, delta) => [
+          length + delta.length,
+          length + delta.length,
+        ])[1],
+      }
+    : { event: Option.some(first), through, ends: [] };
+};
+
+/** What a reader that read the log's first `read` events has yet to read of the stretch. */
+const unreadOf = (event: AgUiEvent, { through, ends }: Stretch, read: number): AgUiEvent =>
+  Option.match(Arr.get(ends, read - (through - ends.length) - 1), {
+    onNone: () => event,
+    onSome: (from) => (isDelta(event) ? { ...event, delta: event.delta.slice(from) } : event),
+  });
+
 interface LogState {
-  /**
-   * Appended only, so a reader slices what its last count left out. A call's output leaves its
-   * place empty once a later one is told.
-   */
-  readonly events: Chunk.Chunk<Option.Option<AgUiEvent>>;
+  /** Appended only, so a reader takes the ones after those it passed. */
+  readonly stretches: Chunk.Chunk<Stretch>;
+  /** The newest events, which the next one may go on from. */
+  readonly open: Chunk.Chunk<AgUiEvent>;
   readonly told: ToldOutputs;
   /** When the log closed. A closed log refuses appends. */
   readonly closedAt: Option.Option<number>;
+}
+
+const emptyLog: LogState = {
+  stretches: Chunk.empty(),
+  open: Chunk.empty(),
+  told: HashMap.empty(),
+  closedAt: Option.none(),
+};
+
+/** How many of the log's events its stretches hold. */
+const stretched = ({ stretches }: LogState) =>
+  Option.match(Chunk.last(stretches), { onNone: () => 0, onSome: ({ through }) => through });
+
+/** How many events the log has. */
+const eventCount = (log: LogState) => stretched(log) + Chunk.size(log.open);
+
+const withEvent = (log: LogState, event: AgUiEvent): LogState =>
+  Option.exists(Chunk.last(log.open), (before) => goesOn(before, event))
+    ? { ...log, open: Chunk.append(log.open, event) }
+    : {
+        ...log,
+        stretches: Arr.match(Chunk.toReadonlyArray(log.open), {
+          onEmpty: () => log.stretches,
+          onNonEmpty: (open) => Chunk.append(log.stretches, stretchOf(open, eventCount(log))),
+        }),
+        open: Chunk.of(event),
+      };
+
+/** Where a reader is in a log: the events it read and the stretches it passed. */
+interface ReaderPlace {
+  readonly read: number;
+  readonly passed: number;
 }
 
 type MemoryLog = SubscriptionRef.SubscriptionRef<LogState>;
@@ -126,6 +213,13 @@ export const memoryRunLogs = Effect.gen(function* () {
     );
   });
 
+  // A finished log goes in time even when no run opens another one.
+  yield* logs.pipe(
+    SynchronizedRef.updateEffect(sweep),
+    Effect.repeat(Schedule.spaced(finishedLogTtl)),
+    Effect.forkScoped,
+  );
+
   // Looked up when it runs: a log's `close` is made before its first append makes the log.
   const logOf = (runId: string) =>
     SynchronizedRef.modifyEffect(logs, (all) =>
@@ -133,11 +227,7 @@ export const memoryRunLogs = Effect.gen(function* () {
         onSome: (log) => Effect.succeed([log, all] as const),
         onNone: () =>
           Effect.gen(function* () {
-            const log = yield* SubscriptionRef.make<LogState>({
-              events: Chunk.empty(),
-              told: HashMap.empty(),
-              closedAt: Option.none(),
-            });
+            const log = yield* SubscriptionRef.make(emptyLog);
             return [log, HashMap.set(yield* sweep(all), runId, log)] as const;
           }),
       }),
@@ -159,34 +249,61 @@ export const memoryRunLogs = Effect.gen(function* () {
       ),
     );
 
-  const appended = (runId: string, events: ReadonlyArray<AgUiEvent>) =>
+  const appended = (runId: string, events: Arr.NonEmptyReadonlyArray<AgUiEvent>) =>
     Effect.flatMap(logOf(runId), (log) =>
       SubscriptionRef.updateEffect(log, (state) =>
         Option.isSome(state.closedAt)
           ? Effect.fail(RunLogFailed.make({ reason: "closed" }))
           : Effect.sync(() => {
-              const count = Chunk.size(state.events);
+              const count = eventCount(state);
               const { told, replaced } = replacedOutputs({
                 told: state.told,
                 written: events.map((event, index) => ({ event, at: count + index })),
               });
-              const kept = Chunk.appendAll(
-                state.events,
-                Chunk.fromIterable(Iterable.map(events, Option.some)),
-              );
-              return {
-                ...state,
-                told,
-                events:
-                  replaced.length === 0
-                    ? kept
-                    : Chunk.map(kept, (event, at) =>
-                        replaced.includes(at) ? Option.none() : event,
-                      ),
-              };
+              const replacedThrough = replaced.map(Num.increment);
+              const next = events.reduce(withEvent, { ...state, told });
+              return replacedThrough.length === 0
+                ? next
+                : {
+                    ...next,
+                    stretches: Chunk.map(next.stretches, (stretch) =>
+                      replacedThrough.includes(stretch.through)
+                        ? { ...stretch, event: Option.none() }
+                        : stretch,
+                    ),
+                  };
             }),
       ),
     );
+
+  /** What a reader at `place` has yet to read of the log, and its place once it read that. */
+  const unread = (
+    runId: string,
+    { read, passed }: ReaderPlace,
+    log: LogState,
+  ): readonly [ReaderPlace, ReadonlyArray<RunLogEntry>] => {
+    const inStretches = stretched(log);
+    const readOpen = Math.max(0, read - inStretches);
+    return [
+      { read: Math.max(read, eventCount(log)), passed: Chunk.size(log.stretches) },
+      [
+        ...Chunk.toReadonlyArray(Chunk.drop(log.stretches, passed))
+          .filter(({ through }) => through > read)
+          .flatMap((stretch) =>
+            Option.toArray(
+              Option.map(stretch.event, (event) => ({
+                offset: memoryOffset(runId, stretch.through),
+                event: unreadOf(event, stretch, read),
+              })),
+            ),
+          ),
+        ...Chunk.toReadonlyArray(Chunk.drop(log.open, readOpen)).map((event, index) => ({
+          offset: memoryOffset(runId, inStretches + readOpen + index + 1),
+          event,
+        })),
+      ],
+    ];
+  };
 
   /** The run's log. Appending or closing makes it; reading a log this process never made fails. */
   const of = (runId: string): RunLog => ({
@@ -198,27 +315,13 @@ export const memoryRunLogs = Effect.gen(function* () {
           const log = yield* Effect.flatMap(SynchronizedRef.get(logs), (all) =>
             Effect.fromOption(HashMap.get(all, runId)),
           ).pipe(Effect.mapError(() => RunLogFailed.make({ reason: "unknown_run" })));
-          const after = yield* skipped(
-            runId,
-            offset,
-            Chunk.size((yield* SubscriptionRef.get(log)).events),
-          );
+          const after = yield* skipped(runId, offset, eventCount(yield* SubscriptionRef.get(log)));
           // The current state comes first, then each change; the closing one is read too.
           return SubscriptionRef.changes(log).pipe(
             Stream.takeUntil(({ closedAt }) => Option.isSome(closedAt)),
             Stream.mapAccum(
-              () => after,
-              (read, { events }) => [
-                Math.max(read, Chunk.size(events)),
-                Chunk.toReadonlyArray(Chunk.drop(events, read)).flatMap((kept, index) =>
-                  Option.toArray(
-                    Option.map(kept, (event) => ({
-                      offset: memoryOffset(runId, read + index + 1),
-                      event,
-                    })),
-                  ),
-                ),
-              ],
+              (): ReaderPlace => ({ read: after, passed: 0 }),
+              (place, state) => unread(runId, place, state),
             ),
           );
         }),
