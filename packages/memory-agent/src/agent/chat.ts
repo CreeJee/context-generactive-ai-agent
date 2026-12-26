@@ -74,6 +74,7 @@ import { ProviderRegistry } from "../providers/registry.ts";
 import { ProviderToolRuntime } from "../providers/tool-policy.ts";
 import { everyCallMcpTools, McpServers, mcpInstructionsForMode } from "../mcp/servers.ts";
 import { Indexer } from "../memory/embedding/indexer.ts";
+import { hasRunningGoalBoard } from "../memory/goal-activity.ts";
 import { Interpreter } from "../memory/interpret.ts";
 import { Nodes } from "../memory/nodes.ts";
 import { Recorder } from "../memory/record.ts";
@@ -1310,9 +1311,20 @@ export const makeAgentChatImplementation = Effect.fnUntraced(function* () {
       Effect.catchDefect((defect) => logDefect("Background indexing stopped")(Cause.die(defect))),
     );
   // The lexical index first: it needs no model, so the run's words are searchable soonest.
+  // Vector embedding and interpretation wait while a Goal board executes so ONNX work does not
+  // contend with card builds and tests.
   const indexAfterRun = quietlyIndexing(indexer.lexicalUpTo(afterRunBudget)).pipe(
-    Effect.andThen(quietlyIndexing(indexer.indexUpTo(afterRunBudget))),
-    Effect.andThen(interpreter.automatic ? quietlyIndexing(interpreter.runPending) : Effect.void),
+    Effect.andThen(
+      Effect.flatMap(hasRunningGoalBoard(sql), (boardRunning) =>
+        boardRunning
+          ? Effect.void
+          : quietlyIndexing(indexer.indexUpTo(afterRunBudget)).pipe(
+              Effect.andThen(
+                interpreter.automatic ? quietlyIndexing(interpreter.runPending) : Effect.void,
+              ),
+            ),
+      ),
+    ),
   );
   /** Indexes once a run has ended; the work outlives the run that started it. */
   const indexInBackground: RunHook = {

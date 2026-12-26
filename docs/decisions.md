@@ -7909,3 +7909,10 @@ t3code에서 context-agent 대화가 "응답하는 중에 오류가 났습니다
 
 - 버린 안: 카드의 무거운 명령(테스트, 타입 검사, 빌드) 동시 실행 상한. 기록에서 무거운 명령이 셋 이상 겹친 시간은 4%뿐이라, 얻는 것보다 카드가 기다리는 비용이 크다.
 - 남은 것: 트랜스포머(임베딩·reranker) 프로세스 분리와 유휴 해제는 Goal·색인 큐 인지형 유휴 해제 및 로컬 파일 경로 전달 방식으로 별도 검토한다.
+
+## Goal 실행 중에는 백그라운드 벡터·스킬 임베딩을 멈추고, 보드 자식의 중간 `assistant` 노드는 벡터에서 뺀다 (2026-12-26)
+
+- 계기: 사용자: Goal 실행 중 임베딩 모델이 반복 실행되어 RAM·CPU를 과도하게 사용한다.
+- 원인: 보드 자식(카드 에이전트, 검증자, 충돌 해결자)의 모든 step `assistant` 노드가 일반 대화와 같이 `nodes`에 기록되어 벡터 임베딩 대상에 들어갔고, 계획자 자동 run 뒤(`indexAfterRun`)·임포터 주기 실행(`settleWritten`)·카드 시작마다 도는 `SkillSearch.prepare`/`find_skill`이 Goal 빌드·테스트와 동시에 ONNX 모델을 계속 돌렸다.
+- 결정: 보드 자식(`kanban:*`)이 기록하는 `assistant` 노드에 `detail.boardRun: true`를 남기고 `embeddedKindFilter`·`nodes_embeddable` 인덱스에서 제외한다(기존 DB는 마이그레이션으로 표식 보정). 노드 자체와 lexical 색인은 그대로 유지해 근거 조회·단어 검색에는 남는다.
+- 결정: 활성 Goal 보드(`kanban_goals.status = 'active'`, `phase = 'running'`, `plan.status = 'executing'`, `goal.status != 'paused'`)가 도는 동안에는 `indexAfterRun`·`Importer` `settleWritten`·`SkillSearch`의 벡터 임베딩(및 후속 해석)을 멈추고 모델 없는 lexical 색인·BM25 단어 검색만 수행한다. Goal이 일시정지되거나 끝나면 다시 벡터 색인이 이어진다.

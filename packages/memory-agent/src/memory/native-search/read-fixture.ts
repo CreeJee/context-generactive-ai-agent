@@ -17,14 +17,16 @@ export function createReadFixture(path: string) {
   const db = new DatabaseSync(path);
   db.exec(`
     PRAGMA journal_mode=WAL;
-    CREATE TABLE nodes(seq INTEGER PRIMARY KEY, id TEXT UNIQUE, kind TEXT, project_id TEXT, text TEXT);
+    CREATE TABLE nodes(seq INTEGER PRIMARY KEY, id TEXT UNIQUE, kind TEXT, project_id TEXT, text TEXT, detail TEXT NOT NULL DEFAULT '{}');
     CREATE TABLE node_vectors(node_seq INTEGER, embedder TEXT);
     CREATE TABLE node_vector_chunks(vector_id INTEGER PRIMARY KEY, node_seq INTEGER, embedder TEXT, start_offset INTEGER, end_offset INTEGER);
     CREATE TABLE memory_graph_suppressed_nodes(node_seq INTEGER);
     CREATE TABLE interpret_jobs(node_id TEXT, status TEXT);
     CREATE TABLE lexical_changes(id INTEGER PRIMARY KEY, node_seq INTEGER);
   `);
-  const node = db.prepare("INSERT INTO nodes VALUES (?, ?, ?, ?, ?)");
+  const node = db.prepare(
+    "INSERT INTO nodes(seq, id, kind, project_id, text) VALUES (?, ?, ?, ?, ?)",
+  );
   rows.forEach(([seq, id, kind, project, body]) => node.run(seq, id, kind, project, body));
   db.exec(`
     INSERT INTO memory_graph_suppressed_nodes VALUES (4);

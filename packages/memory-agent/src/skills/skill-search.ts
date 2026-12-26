@@ -17,6 +17,7 @@ import { Hex } from "effect/encoding";
 import { SqlClient, SqlSchema } from "effect/sql";
 import type { WithToolScope } from "../files/paths.ts";
 import { Embedder } from "../memory/embedding/embedder.ts";
+import { hasRunningGoalBoard } from "../memory/goal-activity.ts";
 import { fuseRanks } from "../memory/rank-fusion.ts";
 import type { Project } from "../projects/projects.ts";
 import { fallbackLogged, logFailure } from "../runtime/logged-failures.ts";
@@ -249,12 +250,20 @@ const make = Effect.gen(function* () {
     } satisfies FoundSkills;
   });
 
+  /** Board runs and runs started while a Goal executes rank skills by words only without ONNX work. */
+  const skipEmbedding = (project: WithToolScope<Project>) =>
+    project.toolScope?.boardRun === true ? Effect.succeed(true) : hasRunningGoalBoard(sql);
+
   return {
     /** Starts embedding the vectors a run's skills miss, so its first search finds them made. */
     prepare: (project: WithToolScope<Project>, sessionId: string) =>
       inBackground(
-        Effect.flatMap(skills.catalog(project, sessionId), ({ skills: catalog }) =>
-          embedMissing(catalog),
+        Effect.flatMap(skipEmbedding(project), (skip) =>
+          skip
+            ? Effect.void
+            : Effect.flatMap(skills.catalog(project, sessionId), ({ skills: catalog }) =>
+                embedMissing(catalog),
+              ),
         ),
       ),
 
@@ -262,7 +271,7 @@ const make = Effect.gen(function* () {
      * The skills a run of `sessionId` can use now that fit `query` best. The catalog is read as it
      * is at the call, so a skill deleted meanwhile is never found and one saved meanwhile is.
      * The vectors its skills miss are made in the background, and they are compared by words until
-     * then.
+     * then. While a Goal board executes (or inside a board child), no embedding model runs.
      */
     find: Effect.fn("SkillSearch.find")(function* (
       project: WithToolScope<Project>,
@@ -270,7 +279,21 @@ const make = Effect.gen(function* () {
       query: string,
       limit: number,
     ) {
-      const { skills: catalog } = yield* skills.catalog(project, sessionId);
+      const [{ skills: catalog }, wordsOnlyMode] = yield* Effect.all(
+        [skills.catalog(project, sessionId), skipEmbedding(project)],
+        { concurrency: 1 },
+      );
+      if (wordsOnlyMode)
+        return {
+          skills: rankSkills({
+            catalog,
+            query,
+            queryVector: Option.none(),
+            vectorOf: () => Option.none(),
+            limit,
+          }),
+          wordsOnly: catalog.length,
+        } satisfies FoundSkills;
       yield* inBackground(embedMissing(catalog));
       return yield* rank(catalog, query, limit);
     }),

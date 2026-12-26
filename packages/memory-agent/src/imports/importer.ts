@@ -39,6 +39,7 @@ import { homeDirectory } from "../runtime/host-system.ts";
 import { SqlClient, SqlSchema } from "effect/sql";
 import { AppEvents } from "../events/app-events.ts";
 import { Indexer } from "../memory/embedding/indexer.ts";
+import { hasRunningGoalBoard } from "../memory/goal-activity.ts";
 import { Projects } from "../projects/projects.ts";
 import { runtimeWorker, runtimeWorkerOptions } from "../runtime/resources.ts";
 import { ImportSourceName } from "./items.ts";
@@ -389,8 +390,17 @@ const make = (watching: boolean, home: string, interpret: Interpretation) =>
       ),
       { onlyIfMissing: true },
     );
-    /** What follows a pass that wrote nodes. Interpretation searches them, so it comes last. */
-    const settleWritten = Effect.andThen(backfill, interpretInBackground);
+    /**
+     * What follows a pass that wrote nodes. Lexical indexing runs immediately; vector embedding and
+     * interpretation wait while a Goal board executes so ONNX work does not contend with cards.
+     */
+    const settleWritten = Effect.flatMap(hasRunningGoalBoard(sql), (boardRunning) =>
+      boardRunning
+        ? indexer
+            .lexicalAll()
+            .pipe(ignoreLogged("import_backfill_failed"), oneDrainAtATime.withPermits(1))
+        : Effect.andThen(backfill, interpretInBackground),
+    );
 
     /** Starts a pass (or joins the running one) and returns at once; its backlog follows it. */
     const startPass = Effect.flatMap(begin, (done) =>

@@ -1,12 +1,20 @@
 import * as Num from "effect/Number";
-import { Effect, Ref, Schema } from "effect";
+// Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
+import { DatabaseSync } from "node:sqlite";
+import { Effect, Layer, MutableRef, Path, Predicate, Ref, Schema } from "effect";
+import { SqlClient } from "effect/sql";
 import { expect } from "vite-plus/test";
 import { Attachments } from "../../src/attachments/attachments.ts";
+import { migrations } from "../../src/db/migrations.ts";
 import type { JsonValue } from "../../src/json.ts";
+import { Embedder, EmbedderRuntime } from "../../src/memory/embedding/embedder.ts";
+import { Indexer } from "../../src/memory/embedding/indexer.ts";
+import { hasRunningGoalBoard } from "../../src/memory/goal-activity.ts";
 import { Nodes } from "../../src/memory/nodes.ts";
 import { makeRecordingHook, Recorder } from "../../src/memory/record.ts";
 import { PermissionReviews } from "../../src/permissions/reviews.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
+import { SkillSearch } from "../../src/skills/skill-search.ts";
 import { ToolFailed } from "../../src/tools/failure.ts";
 import { runTool } from "../../src/tools/run-tool.ts";
 import { modelFailed, scriptedRun } from "../support/loop-run.ts";
@@ -415,5 +423,156 @@ testAgent()("Recorder", (it) => {
       expect(yield* attachments.purgeOrphans).toBe(1);
       expect(yield* attachments.get(picture.id)).toBeNull();
     }),
+  );
+});
+
+const embedCalls = MutableRef.make(0);
+const countingEmbedder = Layer.succeed(Embedder, {
+  identity: "counting-test",
+  dimensions: 4,
+  embed: (texts) =>
+    Effect.sync(() => {
+      MutableRef.increment(embedCalls);
+      return texts.map(() => Float32Array.from([1, 0, 0, 0]));
+    }),
+  runtime: () => EmbedderRuntime.other(),
+});
+
+testAgent({ embedder: countingEmbedder })("Goal embedding suppression", (it) => {
+  it.effect("keeps boardRun assistant nodes searchable in SQL without embedding them", () =>
+    Effect.gen(function* () {
+      MutableRef.set(embedCalls, 0);
+      const env = yield* TestEnv;
+      const path = yield* Path.Path;
+      const { project, session, user } = yield* userTurn("board child test");
+      const nodes = yield* Nodes;
+      const indexer = yield* Indexer;
+      const sql = yield* SqlClient.SqlClient;
+      yield* scriptedRun({
+        turns: [{ text: "intermediate card reasoning" }],
+        runId: "kanban:goal-1:card-1:1",
+        conversation: [{ role: "user", content: user.text }],
+        tools: [],
+        hooks: [
+          yield* (yield* Recorder).hookFor({
+            projectId: project.id,
+            sessionId: session.id,
+            runId: "kanban:goal-1:card-1:1",
+            replyTo: Effect.succeedSome(user.id),
+            boardRun: true,
+          }),
+        ],
+      });
+      const recorded = yield* nodes.session(session.id);
+      expect(recorded.find(({ kind }) => kind === "assistant")?.detail).toEqual({
+        boardRun: true,
+      });
+      // Only the user node is embeddable; the board child's assistant node is excluded.
+      expect(yield* indexer.pending).toBe(1);
+      expect(yield* indexer.indexAll()).toBe(1);
+      expect(yield* indexer.pending).toBe(0);
+
+      // Existing unmarked board subagent assistant nodes are marked by the latest migration.
+      yield* sql`INSERT INTO subagents
+        (id, session_id, name, instructions, status, parent_run_id, last_task, created_at, updated_at)
+        VALUES ('sub-1', ${session.id}, 'card-1-g1', NULL, 'completed', 'kanban:goal-1:card-1:1', 'task', 1, 1)`;
+      yield* sql`INSERT INTO sessions (id, project_id, title, created_at)
+        VALUES ('subagent-sub-1', ${project.id}, NULL, '2026-12-26T00:00:00.000Z')`;
+      const legacy = yield* nodes.append({
+        projectId: project.id,
+        sessionId: "subagent-sub-1",
+        kind: "assistant",
+        text: "legacy card step",
+      });
+      expect(yield* indexer.pending).toBe(1);
+      const lastMigration = migrations.at(-1);
+      if (Predicate.isString(lastMigration))
+        yield* Effect.acquireUseRelease(
+          Effect.sync(() => new DatabaseSync(path.join(env.storage, "agent.db"))),
+          (sqlite) => Effect.sync(() => sqlite.exec(lastMigration)),
+          (sqlite) => Effect.sync(() => sqlite.close()),
+        );
+      expect((yield* nodes.get(legacy.id))?.detail).toEqual({ boardRun: true });
+      expect(yield* indexer.pending).toBe(0);
+    }),
+  );
+
+  it.effect(
+    "pauses SkillSearch embeddings while an executing Goal board runs and on boardRun scopes",
+    () =>
+      Effect.gen(function* () {
+        MutableRef.set(embedCalls, 0);
+        const { project, session } = yield* userTurn("goal board embedding pause");
+        const sql = yield* SqlClient.SqlClient;
+        const skillSearch = yield* SkillSearch;
+        const now = "2026-12-26T00:00:00.000Z";
+        const boardProject = {
+          ...project,
+          toolScope: { userRoot: project.root, deniedRoots: [], boardRun: true as const },
+        };
+
+        expect(yield* hasRunningGoalBoard(sql)).toBe(false);
+        const boardScoped = yield* skillSearch.find(boardProject, session.id, "test", 5);
+        expect(boardScoped.wordsOnly).toBeGreaterThanOrEqual(0);
+        expect(MutableRef.get(embedCalls)).toBe(0);
+
+        yield* sql`INSERT INTO workflow_goal_identities (session_id, goal_instance_id, created_at)
+          VALUES (${session.id}, 'goal-inst-1', ${now})`;
+        const inserted = yield* sql<{ readonly id: number }>`
+          INSERT INTO workflow_state_revisions
+            (session_id, phase, goal_json, plan_json, ledger_length, goal_version, plan_version,
+             provenance, created_at, goal_instance_id)
+          VALUES (
+            ${session.id},
+            'running',
+            '{"status":"active"}',
+            '{"status":"executing"}',
+            0, 1, 1, 'recorded', ${now}, 'goal-inst-1'
+          )
+          RETURNING id`;
+        yield* sql`INSERT INTO session_workflows (session_id, revision_id, updated_at)
+          VALUES (${session.id}, ${inserted[0].id}, ${now})`;
+        yield* sql`INSERT INTO kanban_goals
+          (goal_instance_id, project_root, mode, goal_version, hold_json, status, created_at, updated_at)
+          VALUES ('goal-inst-1', ${project.root}, 'worktree', 1, NULL, 'active', 1, 1)`;
+
+        expect(yield* hasRunningGoalBoard(sql)).toBe(true);
+        yield* skillSearch.prepare(project, session.id);
+        yield* skillSearch.find(project, session.id, "test", 5);
+        expect(MutableRef.get(embedCalls)).toBe(0);
+
+        // Pausing the Goal lets background embeddings resume.
+        const paused = yield* sql<{ readonly id: number }>`
+          INSERT INTO workflow_state_revisions
+            (session_id, phase, goal_json, plan_json, ledger_length, goal_version, plan_version,
+             provenance, created_at, goal_instance_id)
+          VALUES (
+            ${session.id},
+            'running',
+            '{"status":"paused"}',
+            '{"status":"executing"}',
+            0, 1, 1, 'recorded', ${now}, 'goal-inst-1'
+          )
+          RETURNING id`;
+        yield* sql`UPDATE session_workflows SET revision_id = ${paused[0].id} WHERE session_id = ${session.id}`;
+        expect(yield* hasRunningGoalBoard(sql)).toBe(false);
+
+        // Stopping the board also clears the running check.
+        const resumed = yield* sql<{ readonly id: number }>`
+          INSERT INTO workflow_state_revisions
+            (session_id, phase, goal_json, plan_json, ledger_length, goal_version, plan_version,
+             provenance, created_at, goal_instance_id)
+          VALUES (
+            ${session.id},
+            'running',
+            '{"status":"active"}',
+            '{"status":"executing"}',
+            0, 1, 1, 'recorded', ${now}, 'goal-inst-1'
+          )
+          RETURNING id`;
+        yield* sql`UPDATE session_workflows SET revision_id = ${resumed[0].id} WHERE session_id = ${session.id}`;
+        yield* sql`UPDATE kanban_goals SET status = 'stopped' WHERE goal_instance_id = 'goal-inst-1'`;
+        expect(yield* hasRunningGoalBoard(sql)).toBe(false);
+      }),
   );
 });

@@ -4013,6 +4013,39 @@ export const migrations: readonly string[] = [
   ALTER TABLE project_terms ADD COLUMN forbidden_synonyms TEXT NOT NULL DEFAULT '[]';
   `,
   userEditOriginMigration,
+  `
+  -- Kanban board child steps (card agents, verifiers, conflict resolvers) stay searchable by words
+  -- and readable as evidence, but are not embedded into long-term vector memory.
+  DROP TRIGGER nodes_immutable;
+  UPDATE nodes
+    SET detail = json_set(detail, '$.boardRun', json('true'))
+    WHERE kind = 'assistant'
+      AND json_extract(detail, '$.boardRun') IS NOT 1
+      AND EXISTS (
+        SELECT 1 FROM subagents s
+        WHERE nodes.session_id = 'subagent-' || s.id
+          AND instr(s.parent_run_id, 'kanban:') = 1
+      );
+  CREATE TRIGGER nodes_immutable BEFORE UPDATE ON nodes
+  WHEN NOT (
+    new.seq = old.seq AND new.id = old.id
+    AND new.session_id IS old.session_id AND new.run_id IS old.run_id
+    AND new.kind = old.kind AND new.detail = old.detail AND new.created_at = old.created_at
+    AND (
+      (EXISTS (SELECT 1 FROM secret_sweep_permits WHERE node_seq = old.seq)
+        AND new.project_id = old.project_id)
+      OR (EXISTS (SELECT 1 FROM node_project_moves
+            WHERE from_project = old.project_id AND to_project = new.project_id)
+        AND new.text = old.text)
+    )
+  )
+  BEGIN SELECT RAISE(ABORT, 'nodes are immutable evidence'); END;
+  DROP INDEX IF EXISTS nodes_embeddable;
+  CREATE INDEX nodes_embeddable ON nodes(project_id, seq)
+    WHERE kind IN ('user', 'assistant', 'topic')
+      AND json_extract(detail, '$.boardRun') IS NOT 1
+      AND length(trim(text, char(9,10,11,12,13,32,160,5760,8192,8193,8194,8195,8196,8197,8198,8199,8200,8201,8202,8232,8233,8239,8287,12288,65279))) > 0;
+  `,
 ];
 
 /** One of the two startup migrations that may rebuild a referenced table with FK checks suspended;

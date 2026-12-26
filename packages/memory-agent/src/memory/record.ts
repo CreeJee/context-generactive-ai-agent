@@ -17,6 +17,7 @@ import type { StoredMessage, StoredToolCall } from "../chat-store/schema.ts";
 import type { JsonValue } from "../json.ts";
 import { type AnsweredCall, asRunFailed, type RunHook, StepEnded } from "../loop/run.ts";
 import { RunEnd } from "../loop/store.ts";
+import { optionalProperty } from "../optional-property.ts";
 import { PermissionReviews } from "../permissions/reviews.ts";
 import type { ToolFailed } from "../tools/failure.ts";
 import { SecretRedactor } from "../secrets/redactor.ts";
@@ -36,6 +37,8 @@ export interface RunBinding {
   readonly replyTo: Effect.Effect<Option.Option<string>>;
   /** Set when an external ACP agent answers instead of the app's model. */
   readonly externalAgent?: string;
+  /** Set when a kanban board child (card agent, verifier, or conflict resolver) writes the run. */
+  readonly boardRun?: boolean;
   /**
    * Where the permission review of a call is kept, when not with the run's session under its call
    * id: a subagent's reviews are kept with its parent session's, which the user answers on.
@@ -152,10 +155,14 @@ const recorderFor = Effect.fnUntraced(function* (binding: RunBinding) {
     runId: binding.runId,
   };
 
-  /** Who answered, when it was an external agent in a direct conversation. */
-  const source: NodeDetail = isTruthy(binding.externalAgent)
-    ? { externalAgent: binding.externalAgent }
-    : {};
+  /** Who answered, when it was an external agent or a kanban board child. */
+  const source: NodeDetail = {
+    ...optionalProperty(
+      "externalAgent",
+      isTruthy(binding.externalAgent) ? binding.externalAgent : undefined,
+    ),
+    ...optionalProperty("boardRun", binding.boardRun === true ? true : undefined),
+  };
 
   /** The text has been through `hide` already. */
   const appendAssistant = (text: string, partial?: { reason: string }) =>

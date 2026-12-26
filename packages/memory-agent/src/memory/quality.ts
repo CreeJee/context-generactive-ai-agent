@@ -67,5 +67,14 @@ export const meaningfulNodeFilter = `${nonBlankTextSql("node.text")}
  */
 export const embeddedKinds = ["user", "assistant", "topic"] as const satisfies readonly NodeKind[];
 
-/** `node.kind` limited to {@link embeddedKinds}, for queries over nodes aliased `node`. */
-export const embeddedKindFilter = `node.kind IN (${embeddedKinds.map((kind) => `'${kind}'`).join(", ")})`;
+/**
+ * Only internal column names are passed here; user input must never become SQL. Matches statements
+ * not written by a kanban board child (`card`, `verifier`, or `conflict resolver`), which stay
+ * searchable by words and readable as evidence without entering vector memory.
+ */
+const notBoardRunSql = (detailColumn: string) =>
+  `json_extract(${detailColumn}, '$.boardRun') IS NOT 1`;
+
+/** `node.kind` limited to {@link embeddedKinds} excluding board child steps, for nodes aliased `node`. */
+export const embeddedKindFilter = `node.kind IN (${embeddedKinds.map((kind) => `'${kind}'`).join(", ")})
+  AND ${notBoardRunSql("node.detail")}`;

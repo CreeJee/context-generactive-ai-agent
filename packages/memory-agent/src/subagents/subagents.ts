@@ -996,6 +996,7 @@ const make = Effect.gen(function* () {
           sessionId: threadId,
           runId: handle.chatRunId,
           replyTo,
+          ...optionalProperty("boardRun", isBoardRun(binding.runId) ? true : undefined),
           reviewOf: (toolCallId) => ({
             sessionId: binding.sessionId,
             toolCallId: childReviewId(row.id, toolCallId),

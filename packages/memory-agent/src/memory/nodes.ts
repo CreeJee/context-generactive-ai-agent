@@ -45,6 +45,8 @@ export const NodeDetail = Schema.Struct({
   ),
   /** assistant: said by an external ACP agent in a direct conversation, not the app's model. */
   externalAgent: Schema.optional(Schema.String),
+  /** assistant: written by a kanban board child (card agent, verifier, or conflict resolver). */
+  boardRun: Schema.optional(Schema.Boolean),
   /**
    * Migrated from another coding agent's local transcript ('claude-code', 'codex'), not said here.
    * Its approvals and permissions were that tool's, and do not carry over.
