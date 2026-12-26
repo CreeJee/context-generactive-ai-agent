@@ -253,7 +253,7 @@ export const memoryReadRunTools = ({
  * The memory tools of one chat run, which also read the conversation's saved tool results. The
  * calls run on the loop's fiber, so their spans nest under the run.
  */
-export const memoryRunTools = ({
+const memoryRunTools = ({
   env,
   binding,
   scope,

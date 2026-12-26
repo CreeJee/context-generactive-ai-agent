@@ -53,10 +53,10 @@ export const CardRunPayload = Schema.Struct({
 });
 export type CardRunPayload = typeof CardRunPayload.Type;
 
-export const cardAttemptKey = (attempt: CardAttemptKey) =>
+const cardAttemptKey = (attempt: CardAttemptKey) =>
   `${attempt.goalInstanceId}:${attempt.cardId}:${attempt.attemptNo}`;
 
-export const CardQueue = DurableQueue.make({
+const CardQueue = DurableQueue.make({
   name: "KanbanCard",
   payload: CardRunPayload,
   success: CardAttemptOutcome,

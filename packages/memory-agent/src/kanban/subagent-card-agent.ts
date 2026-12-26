@@ -232,7 +232,7 @@ export const yieldCard = {
 } as const;
 
 /** yield_card for one card agent run, and the reason it recorded. */
-export const yieldRecorder = Effect.gen(function* () {
+const yieldRecorder = Effect.gen(function* () {
   const reason = yield* Ref.make(Option.none<CardYieldReason>());
   return {
     reason: Ref.get(reason),

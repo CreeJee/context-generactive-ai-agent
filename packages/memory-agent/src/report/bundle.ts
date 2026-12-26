@@ -150,7 +150,7 @@ const agentStatus = AgentTrustState.$match({
     }),
 });
 
-export const loopHealthText = LoopHealth.match({
+const loopHealthText = LoopHealth.match({
   Healthy: () => "Healthy",
   Retrying: ({ attempt, of }) => `Retrying ${attempt}/${of}`,
   Exhausted: ({ error }) => `Exhausted (${error})`,

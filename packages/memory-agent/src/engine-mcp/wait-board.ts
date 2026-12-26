@@ -8,7 +8,7 @@ import type { AppEventFrame } from "../events/contracts.ts";
  */
 
 /** The 깨움 사유 a board holds, in priority order. */
-export const wakeReasons = [
+const wakeReasons = [
   "decision",
   "approval",
   "all_held",
@@ -118,7 +118,7 @@ export const wakeReason = (snapshot: WaitSnapshot): WakeReason | null => {
 };
 
 /** What a waiter compares to see that the board changed. */
-export const boardFingerprint = (snapshot: WaitSnapshot): string =>
+const boardFingerprint = (snapshot: WaitSnapshot): string =>
   JSON.stringify({
     plan: snapshot.plan === null ? null : [snapshot.plan.version, snapshot.plan.status],
     goal: snapshot.goal?.status ?? null,

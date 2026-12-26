@@ -14,9 +14,9 @@ import { Array as Arr, DateTime, Match, MutableRef, Option, Scope, Exit, Cause }
 
 const { resolve } = hostPath;
 
-export const developmentBuildHeader = "x-context-agent-build-id";
+const developmentBuildHeader = "x-context-agent-build-id";
 
-export const developmentBackendWatchPaths = (appRoot: string) => [
+const developmentBackendWatchPaths = (appRoot: string) => [
   resolve(appRoot, "../../packages/memory-agent/src"),
   resolve(appRoot, "app/routes/api"),
   resolve(appRoot, "app/.server"),

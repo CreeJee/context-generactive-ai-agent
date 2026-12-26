@@ -135,15 +135,6 @@ export type KanbanFixture = Effect.Success<typeof kanbanFixture>;
 export const scriptedAgent = (run: (run: CardAgentRun) => Effect.Effect<CardAgentOutcome>) =>
   Layer.succeed(CardAgent, CardAgent.of({ run }));
 
-/** A verifier that passes every card unless told otherwise. */
-export const passingVerifier = Layer.succeed(
-  CardVerifier,
-  CardVerifier.of({
-    verify: (input) =>
-      Effect.succeed(CardVerdict.Passed({ evidence: [`verified ${input.card.id}`] })),
-  }),
-);
-
 /** The owner services the card queue needs, below its workers. */
 const kanbanOwnerBase = (fixture: KanbanFixture, cores: number) =>
   cardQueueFactoryLayer.pipe(
@@ -174,7 +165,7 @@ const kanbanOwnerBase = (fixture: KanbanFixture, cores: number) =>
   );
 
 /** A Goal-level check that passes every Goal branch. */
-export const passingGoalVerifier = Layer.succeed(
+const passingGoalVerifier = Layer.succeed(
   GoalVerifier,
   GoalVerifier.of({
     verify: () => Effect.succeed(CardVerdict.Passed({ evidence: ["goal verified"] })),
@@ -182,7 +173,7 @@ export const passingGoalVerifier = Layer.succeed(
 );
 
 /** An outcome check that finds every outcome met. */
-export const passingOutcomeVerifier = Layer.succeed(
+const passingOutcomeVerifier = Layer.succeed(
   OutcomeVerifier,
   OutcomeVerifier.of({
     verify: (input) =>
@@ -191,7 +182,7 @@ export const passingOutcomeVerifier = Layer.succeed(
 );
 
 /** A conflict resolver without a model: every conflict goes to a person. */
-export const unavailableConflictResolver = Layer.succeed(
+const unavailableConflictResolver = Layer.succeed(
   GoalConflictResolver,
   GoalConflictResolver.of({
     resolve: () =>
@@ -204,7 +195,7 @@ export const unavailableConflictResolver = Layer.succeed(
 );
 
 /** An auto mode reviewer that approves every card. */
-export const approvingCardReviewer = Layer.succeed(
+const approvingCardReviewer = Layer.succeed(
   CardApprovalReviewer,
   CardApprovalReviewer.of({ review: () => Effect.succeedNone }),
 );

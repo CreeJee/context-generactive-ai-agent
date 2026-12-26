@@ -54,7 +54,7 @@ import { projectSkillsDirectory } from "./skills.ts";
  */
 
 /** Standing instructions for the reviewer. It sees the skill, its runs and the other skills. */
-export const skillReviewInstructions = `You review a skill that one conversation of a software project has, or that was found in the project's folder, and decide whether every conversation of the project should get it.
+const skillReviewInstructions = `You review a skill that one conversation of a software project has, or that was found in the project's folder, and decide whether every conversation of the project should get it.
 
 A skill is a SKILL.md, whose description tells agents when to use it, usually with a script that run_skill runs. Most come from save_code_skill in a conversation, with the runs recorded there. Others were found in the project's .agents/skills folder, uncommitted: written by the user or another coding agent, or a changed copy of a promoted skill. The app has no runs of those; judge them by their files. A promoted skill is listed to every conversation and kanban card of the project, and the app copies it into the project's .agents/skills folder, where other coding agents find it.
 

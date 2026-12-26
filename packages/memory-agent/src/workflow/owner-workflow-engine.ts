@@ -23,7 +23,6 @@ import {
 import { Workflow } from "effect/workflow";
 import type { Activity, DurableDeferred } from "effect/workflow";
 import * as WorkflowEngine from "effect/workflow/WorkflowEngine";
-import type { SqlClient } from "effect/sql";
 import { WorkflowStartup } from "./workflow-startup.ts";
 import {
   OwnerWorkflowAdmission,
@@ -671,11 +670,3 @@ export const ownerWorkflowEngineLayer = Layer.merge(engineLayer, admissionServic
   Layer.provideMerge(ownerWorkflowStorageLayer),
   Layer.provide(WorkflowStartup.layer),
 );
-
-/** Project-owned durable Effect WorkflowEngine backed by the shared SqlClient connection. */
-export const layer: Layer.Layer<WorkflowEngine.WorkflowEngine, never, SqlClient.SqlClient> =
-  engineLayer.pipe(Layer.provide([ownerWorkflowStorageLayer, WorkflowStartup.layer]));
-
-/** Atomic owner admission; bind and the first durable workflow request share one transaction. */
-export const admissionLayer: Layer.Layer<OwnerWorkflowAdmission, never, SqlClient.SqlClient> =
-  admissionServiceLayer.pipe(Layer.provide(ownerWorkflowStorageLayer));

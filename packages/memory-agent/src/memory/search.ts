@@ -381,7 +381,7 @@ const ChainSource = Schema.Struct({
  * at most 8 of each. Morph terms are not capped: the lexical index splits the question itself and
  * scores them in one pass.
  */
-export const maxSearchTerms = { trigram: 24, short: 8 } as const;
+const maxSearchTerms = { trigram: 24, short: 8 } as const;
 
 /** Looks like a name: code, a path, a version, an issue number, or a Latin-script acronym. */
 const nameLike = /[0-9_./#@:-]|[a-z][A-Z]|^[A-Z]{2,}$/u;
@@ -390,7 +390,7 @@ const nameLike = /[0-9_./#@:-]|[a-z][A-Z]|^[A-Z]{2,}$/u;
  * The terms worth searching first: names before words, then longer before shorter (rarer, so
  * they discriminate more), then in question order.
  */
-export const keepTerms: {
+const keepTerms: {
   (max: number): (terms: readonly string[]) => string[];
 } & typeof keepTermsBody = EffectFunction.dual(2, keepTermsBody);
 function keepTermsBody(terms: readonly string[], max: number): string[] {

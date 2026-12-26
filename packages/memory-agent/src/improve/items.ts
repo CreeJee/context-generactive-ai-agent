@@ -34,7 +34,7 @@ const dot = (a: Float32Array, b: Float32Array) =>
  * Groups by leader: each vector joins the first group whose first member is similar enough,
  * otherwise it starts a group. Returns member indexes per group, in input order.
  */
-export const clusterByVector: {
+const clusterByVector: {
   (threshold: number): (vectors: readonly Float32Array[]) => number[][];
 } & typeof clusterByVectorBody = EffectFunction.dual(2, clusterByVectorBody);
 function clusterByVectorBody(vectors: readonly Float32Array[], threshold: number): number[][] {

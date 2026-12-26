@@ -14,8 +14,6 @@ export const sdk = <A>(operation: () => A | PromiseLike<A>) =>
     catch: (cause) => new Cause.UnknownError(cause),
   });
 
-export const json = (response: Response) => sdk(() => response.json());
-
 export const until = Effect.fnUntraced(function* (condition: () => boolean, what: string) {
   return yield* waitUntil(condition, what, 6_000);
 });

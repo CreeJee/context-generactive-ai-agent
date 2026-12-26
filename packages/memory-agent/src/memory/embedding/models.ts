@@ -59,7 +59,7 @@ export interface EmbeddingModel {
 export const EmbeddingModelName = Schema.Literals(["granite-97m-r2", "embeddinggemma-2"]);
 export type EmbeddingModelName = typeof EmbeddingModelName.Type;
 
-export const embeddingModels = {
+const embeddingModels = {
   /**
    * Chosen 2026-09: Apache-2.0, 384 dims, 32k context, Korean in its enhanced-support set. On the CPU
    * `quint8` has about 1 GB less memory and is twice as fast as `fp32`, for MRR 0.831 instead of

@@ -35,7 +35,7 @@ export const loopStopped = LoopHealth.match({
   Defected: () => true,
 });
 
-export const maxLoopRetries = 5;
+const maxLoopRetries = 5;
 
 /** Exponential backoff from 10 seconds, each wait capped at 5 minutes, at most five retries. */
 export const loopRetrySchedule = Schedule.max([

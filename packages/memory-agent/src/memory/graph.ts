@@ -97,7 +97,7 @@ const improving = (best: HashMap.HashMap<string, number>, candidates: ReadonlyAr
  * unrelated sibling tool calls of the turn, whereas 1:1 `returns` outgoing remains allowed after
  * `touches` or `cites`.
  */
-export const allowsTraversalHop = ({
+const allowsTraversalHop = ({
   path,
   next,
 }: {

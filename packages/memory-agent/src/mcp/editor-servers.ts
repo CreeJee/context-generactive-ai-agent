@@ -28,7 +28,7 @@ import { EditorMcpServer } from "./contracts.ts";
  * the characters a tool name allows and fit in the 55 characters a cut tool name keeps, or two
  * servers' tools could not be told apart.
  */
-export const usableEditorServerName = (name: string) => /^[A-Za-z0-9_-]{1,49}$/.test(name);
+const usableEditorServerName = (name: string) => /^[A-Za-z0-9_-]{1,49}$/.test(name);
 
 /** The servers of a list that can be used: the first of each usable name. */
 const usable = (servers: ReadonlyArray<EditorMcpServer>) =>

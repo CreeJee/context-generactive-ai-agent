@@ -19,7 +19,7 @@ export class ReportDiagnosisError extends Schema.TaggedError<
   cause: Schema.optional(Schema.Defect()),
 }) {}
 
-export const diagnosisInstructions = `You help a user write a bug report for a local coding-agent app.
+const diagnosisInstructions = `You help a user write a bug report for a local coding-agent app.
 The developer reading the report cannot open the user's sessions; the report must explain the problem on its own.
 You receive the user's description and parts of the evidence bundle collected from their session, each headed by [id | label].
 Runs are named run-N (N counts from the session's first run) and tool calls run-N/call-M.

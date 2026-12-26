@@ -31,7 +31,7 @@ const sourceFile = /\.tsx?$/;
 const leftOut = /(^|\/)(__tests__|tests)\/|\.(test|spec|e2e)\.[^/]*$|\.d\.tsx?$/;
 
 /** Whether a repository-relative path is a non-test, non-declaration `.ts`/`.tsx` source file. */
-export const isDeclarationSource = (file: string) => sourceFile.test(file) && !leftOut.test(file);
+const isDeclarationSource = (file: string) => sourceFile.test(file) && !leftOut.test(file);
 
 /** Added or modified source files of `HEAD` against `refs/heads/<targetBranch>`, tests left out. */
 export const changedSourceFiles = Effect.fn("Declarations.changedSourceFiles")(function* (
@@ -218,7 +218,7 @@ const cutsOf = (program: Program, Visitor: typeof import("oxc-parser").Visitor) 
 };
 
 /** Tier 2: the export statements of `source` with their JSDoc, bodies and initializers cut. */
-export const fallbackDeclaration = Effect.fn("Declarations.fallback")(function* (
+const fallbackDeclaration = Effect.fn("Declarations.fallback")(function* (
   file: string,
   source: string,
 ) {

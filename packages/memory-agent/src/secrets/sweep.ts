@@ -27,7 +27,7 @@ import type { Redaction } from "./redactor.ts";
  * Which detector swept a table. Raise it when the rules start finding things they did not, and
  * every table is swept again from the start.
  */
-export const sweepVersion = 1;
+const sweepVersion = 1;
 
 /** Rows looked at per transaction; redaction runs before it, so the database is held briefly. */
 const batchSize = 200;

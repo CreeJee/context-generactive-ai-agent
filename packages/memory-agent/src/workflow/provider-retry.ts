@@ -26,7 +26,7 @@ import { OwnerWorkflowStorageError } from "./owner-workflow-storage.ts";
  * stops the retries: a run that goes on with a cut run and saves no step stops them (decisions.md
  * "끊긴 실행은 사람에게 묻지 않고 이어 간다", 2026-12-04).
  */
-export const providerRetryLimits = {
+const providerRetryLimits = {
   initialDelayMs: 2_000,
   /** Each wait is scaled by a random factor in [1 - jitter, 1 + jitter]. */
   jitter: 0.2,
@@ -70,7 +70,7 @@ const encodeRetryKey = EffectFunction.flow(
  * Stable key of one retry wait: the cut run and the wait's order among its waits.
  * Neither time, randomness nor a process-local counter takes part.
  */
-export const providerRetryIdempotencyKey: {
+const providerRetryIdempotencyKey: {
   (sequence: number): (runId: string) => string;
   (runId: string, sequence: number): string;
 } = EffectFunction.dual(

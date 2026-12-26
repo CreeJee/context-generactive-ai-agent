@@ -9,7 +9,7 @@ import type { NodeKind } from "./nodes.ts";
  */
 export const memoryGraphRepairVersion = 5;
 
-export const suppressedMemoryTools = [
+const suppressedMemoryTools = [
   "find_memory",
   "read_evidence",
   "trace_evidence",
@@ -65,7 +65,7 @@ export const meaningfulNodeFilter = `${nonBlankTextSql("node.text")}
  * are found by text match and reached from the statements around them; embedding them took most of
  * the indexing time and crowded statements out of the vector ranking (docs/decisions.md).
  */
-export const embeddedKinds = ["user", "assistant", "topic"] as const satisfies readonly NodeKind[];
+const embeddedKinds = ["user", "assistant", "topic"] as const satisfies readonly NodeKind[];
 
 /**
  * Only internal column names are passed here; user input must never become SQL. Matches statements

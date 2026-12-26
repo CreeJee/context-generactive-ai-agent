@@ -54,7 +54,7 @@ const decodeAnswer = Schema.decodeUnknownOption(Schema.fromJsonString(ReviewAnsw
 
 const reviewTimeoutMs = 5 * 60 * 1000;
 
-export const interfaceReviewInstructions = `You review the public interface of a change against a project's domain wiki. You see only declaration signatures, never implementation code.
+const interfaceReviewInstructions = `You review the public interface of a change against a project's domain wiki. You see only declaration signatures, never implementation code.
 Check that the exported names and signatures fit the glossary's terms, the domain rules and the accepted architecture decisions. Judge only what the signatures show.
 Answer with JSON alone: {"passed": boolean, "summary": string, "issues": [{"path": string, "symbol": string, "reason": string}]}.`;
 

@@ -231,7 +231,7 @@ const clearedPrefix = "[Tool output cleared.";
  * long run sends one per call; at about 48 tokens each, 190 of them held 9,000 tokens of a 60,000
  * window, so it says no more than the tool and id that read it.
  */
-export const clearedNotice = (whereToRead: string) => `${clearedPrefix} ${whereToRead}]`;
+const clearedNotice = (whereToRead: string) => `${clearedPrefix} ${whereToRead}]`;
 
 /** What a cleared tool result of the conversation says: it is a memory node. */
 export const clearedOutput = (nodeId: string) => clearedNotice(`Reread: read_evidence ${nodeId}`);
@@ -303,7 +303,7 @@ const sameTurnBody = (message: ConversationMessage | undefined, recorded: string
   message?.role === "user" &&
   recorded !== null &&
   (messageText(message) === recorded || recorded.includes("[redacted:"));
-export const sameTurn: {
+const sameTurn: {
   (
     recorded: string | null,
   ): (message: ConversationMessage | undefined) => ReturnType<typeof sameTurnBody>;
@@ -437,7 +437,7 @@ const turnNodeOf = (summary: Option.Option<SessionSummary>) =>
  * What memory recorded for these messages and the session's summary, read once so compaction can
  * decide synchronously.
  */
-export const memoryLookups = Effect.fnUntraced(function* (
+const memoryLookups = Effect.fnUntraced(function* (
   sources: CompactionSources,
   messages: ReadonlyArray<ConversationMessage>,
   summary: Option.Option<SessionSummary>,
@@ -462,7 +462,7 @@ const droppedMarker = (count: number) =>
 const shortenBody = (text: string, limit: number) =>
   text.length > limit ? `${text.slice(0, limit)}… (${text.length - limit} more characters)` : text;
 /** `text` cut to `limit` characters, saying how many were left out. */
-export const shorten: {
+const shorten: {
   (limit: number): (text: string) => string;
 } & typeof shortenBody = EffectFunction.dual(2, shortenBody);
 
@@ -1692,7 +1692,7 @@ export interface RequestPrefix {
 }
 
 /** The prefix of a step's request (see {@link RequestPrefix}). */
-export const requestPrefix = (request: {
+const requestPrefix = (request: {
   readonly tools: ReadonlyArray<RunTool>;
   readonly system: ReadonlyArray<string>;
 }): RequestPrefix => ({

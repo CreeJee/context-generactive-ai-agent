@@ -78,7 +78,7 @@ const gitConcurrency = 4;
 const commitPattern = /^[0-9a-f]{7,64}$/u;
 
 /** `git@github.com:a/b.git`, `ssh://git@github.com/a/b`, `https://github.com/a/b` → `github.com/a/b`. */
-export const remoteKey = (url: string) =>
+const remoteKey = (url: string) =>
   url
     .trim()
     .toLowerCase()

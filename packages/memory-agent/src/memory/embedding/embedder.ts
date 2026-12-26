@@ -66,7 +66,7 @@ export const EmbedderRuntime = Data.taggedEnum<EmbedderRuntime>();
 export type EmbeddingPriority = "interactive" | "background";
 
 /** A query is asked by someone waiting; documents are indexed in the background. */
-export const defaultPriority = {
+const defaultPriority = {
   query: "interactive",
   document: "background",
 } as const satisfies Record<EmbeddingRole, EmbeddingPriority>;

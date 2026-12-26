@@ -9,24 +9,18 @@
     "start": "node dist/context-agent.mjs"
   },
   "dependencies": {
-    "@agentclientprotocol/sdk": "catalog:",
     "@base-ui/react": "catalog:",
-    "@effect/atom-react": "catalog:",
     "@effect/platform-node": "catalog:",
     "@fontsource-variable/inter": "catalog:",
     "@lingui/core": "catalog:",
     "@lingui/react": "catalog:",
     "@react-router/fs-routes": "catalog:",
     "@react-router/node": "catalog:",
-    "@streamdown/cjk": "catalog:",
-    "@streamdown/code": "catalog:",
     "@tanstack/react-query": "catalog:",
     "@ui-sdk/core": "0.1.0-beta.23",
     "@ui-sdk/react": "0.1.0-beta.23",
     "class-variance-authority": "catalog:",
-    "cmdk": "catalog:",
     "cn": "catalog:",
-    "dayjs": "catalog:",
     "effect": "catalog:",
     "isbot": "catalog:",
     "lucide-react": "catalog:",
@@ -39,7 +33,6 @@
     "react-router": "catalog:",
     "react-simplikit": "catalog:",
     "shadcn": "^4.22.0",
-    "streamdown": "catalog:",
     "tw-animate-css": "catalog:"
   },
   "devDependencies": {
@@ -57,6 +50,7 @@
     "tailwindcss": "catalog:",
     "typescript": "catalog:",
     "vite": "catalog:",
-    "vite-plus": "catalog:"
+    "vite-plus": "catalog:",
+    "vitest-browser-react": "catalog:"
   }
 }

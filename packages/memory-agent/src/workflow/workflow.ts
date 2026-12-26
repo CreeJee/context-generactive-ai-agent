@@ -284,7 +284,7 @@ const PersistedWorkflowState = Schema.Struct({
 });
 const persistedPlan = (plan: typeof PersistedPlanArtifact.Type | null): WorkflowState["plan"] =>
   plan === null ? null : { ...plan, steps: cardStatuses(plan.steps) };
-export const decodeWorkflowState = (json: string) =>
+const decodeWorkflowState = (json: string) =>
   Schema.decodeEffect(Schema.fromJsonString(PersistedWorkflowState))(json).pipe(
     Effect.map((stored): WorkflowState => ({
       phase: decodedPhase(stored.phase),

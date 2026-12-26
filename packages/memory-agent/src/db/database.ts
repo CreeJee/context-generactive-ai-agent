@@ -221,7 +221,7 @@ const migrateInTransaction = Effect.fnUntraced(function* (sqlite: DatabaseSync) 
   return applied < migrations.length;
 });
 
-export const databaseSchemaVersion = (sqlite: DatabaseSync) =>
+const databaseSchemaVersion = (sqlite: DatabaseSync) =>
   EffectFunction.flow(
     Schema.decodeUnknownResult(UserVersion),
     Result.getOrThrow,

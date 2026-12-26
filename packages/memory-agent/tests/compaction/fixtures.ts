@@ -1,4 +1,4 @@
-import { Cause, Effect, Function as EffectFunction, Option } from "effect";
+import { Effect, Function as EffectFunction, Option } from "effect";
 import {
   requestHistory,
   type Budget,
@@ -8,12 +8,6 @@ import {
 import type { StoredMessage } from "../../src/chat-store/schema.ts";
 import { RunStore } from "../../src/loop/store.ts";
 import { type Node, Nodes } from "../../src/memory/nodes.ts";
-
-export const call = <A>(operation: () => A | PromiseLike<A>) =>
-  Effect.tryPromise({
-    try: () => Promise.resolve(operation()),
-    catch: (cause) => new Cause.UnknownError(cause),
-  });
 
 export const noLimit = 1_000_000;
 

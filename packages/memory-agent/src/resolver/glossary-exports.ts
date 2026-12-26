@@ -11,7 +11,7 @@ import type {
  * Splits an identifier into lower-cased word tokens: PascalCase, camelCase and snake_case,
  * keeping a run of capitals as one acronym (`HTTPServer` → `http`, `server`).
  */
-export const identifierTokens = (identifier: string): ReadonlyArray<string> =>
+const identifierTokens = (identifier: string): ReadonlyArray<string> =>
   (identifier.match(/[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+|\d+/g) ?? []).map((token) =>
     token.toLowerCase(),
   );

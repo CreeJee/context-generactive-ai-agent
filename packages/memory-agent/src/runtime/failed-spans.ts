@@ -66,7 +66,7 @@ export interface RunSpanTotals {
 }
 
 /** How much the recorder keeps (decided 2026-11-03). */
-export const failedSpanLimits = {
+const failedSpanLimits = {
   spans: 200,
   /** Runs whose trace the recorder remembers, with their span totals. */
   runs: 500,

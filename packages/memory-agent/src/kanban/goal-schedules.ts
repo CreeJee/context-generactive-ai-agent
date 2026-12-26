@@ -22,7 +22,7 @@ export { GoalMergeState, ProtectedBranches };
  */
 
 /** Branches a project protects when the user has not chosen any. */
-export const defaultProtectedBranches = ["main", "staging"] as const;
+const defaultProtectedBranches = ["main", "staging"] as const;
 
 /** Each merge state, and whether it is true of that state. */
 type MergeStates = Record<GoalMergeState["_tag"], boolean>;

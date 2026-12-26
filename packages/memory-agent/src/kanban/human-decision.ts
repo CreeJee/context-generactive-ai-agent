@@ -63,7 +63,7 @@ export const decisionKindName = DecisionKind.match({
 });
 
 /** Whether a request kind is about one card or the whole Goal. */
-export const decisionSubject: (kind: DecisionKind) => "card" | "goal" = DecisionKind.match({
+const decisionSubject: (kind: DecisionKind) => "card" | "goal" = DecisionKind.match({
   IntegrationConflict: () => "card" as const,
   ImpactUnclear: () => "card" as const,
   RetryExhausted: () => "card" as const,

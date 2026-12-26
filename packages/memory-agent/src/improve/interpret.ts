@@ -19,7 +19,7 @@ export class InterpretationUnavailable extends Schema.TaggedError<
   cause: Schema.optional(Schema.Defect()),
 }) {}
 
-export const interpretationInstructions = `You review evidence gathered from one developer's use of coding agents in one repository.
+const interpretationInstructions = `You review evidence gathered from one developer's use of coding agents in one repository.
 Decide whether it shows a recurring problem worth fixing in that repository, and if so, how to stop it.
 The evidence is a group of similar signals: user messages that corrected the agent (with the agent message they corrected), or tool calls that failed the same way.
 Reply with JSON only, no prose and no code fence, in one of two shapes:
@@ -54,7 +54,7 @@ const sourceDescriptions: Record<ImprovementItem["source"], string> = {
   card_failure: "kanban cards that failed or were replanned",
 };
 
-export const interpretationPrompt = (item: ImprovementItem) =>
+const interpretationPrompt = (item: ImprovementItem) =>
   [
     `Signals: ${item.count} ${sourceDescriptions[item.source]}.`,
     `Group label: ${item.title}`,

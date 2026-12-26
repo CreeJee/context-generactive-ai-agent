@@ -239,7 +239,7 @@ const replayHistory = (
 };
 
 /** Removes lone UTF-16 surrogates, which are invalid on the wire; valid pairs stay. */
-export const sanitizeText = (text: string) =>
+const sanitizeText = (text: string) =>
   text.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "");
 
 /** Cleans the strings inside the arguments; arguments that change nothing keep their bytes. */
@@ -296,7 +296,7 @@ const sanitizeHistory = (history: ReadonlyArray<StoredMessage>): Array<StoredMes
  * The history a request to `target` carries. The subscription providers pass no target: they
  * read another model's turns as their own. `providerPrompt` applies it to a prompt.
  */
-export const providerHistory: {
+const providerHistory: {
   (
     target: ReplayTarget | undefined,
   ): (history: ReadonlyArray<StoredMessage>) => Array<StoredMessage>;

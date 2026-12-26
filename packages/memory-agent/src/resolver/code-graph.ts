@@ -199,7 +199,7 @@ const git = (projectRoot: string, args: ReadonlyArray<string>) =>
   }).pipe(Effect.map(({ stdout }) => stdout));
 
 /** The commit to read: the Goal HEAD when the Goal branch exists, else the project's HEAD. */
-export const codeGraphCommit = Effect.fn("CodeGraph.commit")(function* (
+const codeGraphCommit = Effect.fn("CodeGraph.commit")(function* (
   projectRoot: string,
   goalInstanceId: Option.Option<string>,
 ) {

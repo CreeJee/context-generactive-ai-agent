@@ -155,11 +155,6 @@ msgstr "Discord에 연결할 수 없습니다"
 msgid "MCP·외부 에이전트"
 msgstr "MCP·외부 에이전트"
 
-#. dayjs format pattern for when a conversation started. Keep the tokens M, D, A, hh and mm.
-#: app/lib/dates.ts
-msgid "M월 D일 A hh:mm"
-msgstr "M월 D일 A hh:mm"
-
 #: app/entry/report/report-bundle-model.ts
 msgid "run 없는 항목"
 msgstr "run 없는 항목"

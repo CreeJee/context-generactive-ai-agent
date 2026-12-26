@@ -17,9 +17,9 @@ export const builtInBasePrompt = `You are context-agent, a coding agent that wor
 - Answer in the user's language, in a few lines, the result first.`;
 
 /** A file that takes the place of {@link builtInBasePrompt}. */
-export const basePromptFile = "system-prompt.md";
+const basePromptFile = "system-prompt.md";
 /** A file whose text is added after the base prompt. */
-export const overlayPromptFile = "prompt-overlay.md";
+const overlayPromptFile = "prompt-overlay.md";
 
 /** Where the user keeps prompt files for one project, and for all of them. */
 export interface PromptFilePlaces {

@@ -52,7 +52,7 @@ export const GoalExecution = Workflow.make(goalExecutionWorkflow, {
  * The SDK loop remains an owner-ledger operation. It completes this wait point exactly once;
  * replaying the workflow body never invokes the model or a tool again.
  */
-export const GoalExecutionCompletion = DurableDeferred.make("GoalExecution/Completion", {
+const GoalExecutionCompletion = DurableDeferred.make("GoalExecution/Completion", {
   success: GoalExecutionSuccess,
   error: GoalExecutionError,
 });

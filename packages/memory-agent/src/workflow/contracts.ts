@@ -225,7 +225,7 @@ export const GoalArtifact = Schema.Struct({
 export type GoalArtifact = typeof GoalArtifact.Type;
 
 /** A step's work: what a replan must leave alone for the step to keep its progress. */
-export const stepWorkFields = {
+const stepWorkFields = {
   id: Schema.String,
   title: Schema.String,
   description: Schema.String,

@@ -135,7 +135,7 @@ export const WikiEntryKind = Schema.Literals([
 export type WikiEntryKind = typeof WikiEntryKind.Type;
 
 /** An effective-view value; `fromOverlay` marks one the Goal's Overlay changed. */
-export const Viewed = <S extends Schema.Top>(value: S) =>
+const Viewed = <S extends Schema.Top>(value: S) =>
   Schema.Struct({ value, fromOverlay: Schema.Boolean });
 
 /**

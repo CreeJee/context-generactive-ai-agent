@@ -45,7 +45,7 @@ export class ExternalAgentTurnFailed extends Schema.TaggedError<
 }
 
 /** Why a turn did not produce an answer; none when it did. */
-export const turnFailure = ExternalPromptOutcome.$match({
+const turnFailure = ExternalPromptOutcome.$match({
   completed: () => Option.none<ExternalAgentTurnFailed>(),
   cancelled: () => Option.none<ExternalAgentTurnFailed>(),
   unavailable: ({ failure }) => Option.some(ExternalAgentTurnFailed.make(failure)),

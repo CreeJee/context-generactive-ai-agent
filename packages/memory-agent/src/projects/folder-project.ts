@@ -11,9 +11,7 @@ import { path } from "../runtime/synchronous-path.ts";
  * The repository root a git worktree belongs to, or none when the folder is not the top of a
  * linked worktree: its `.git` file names `<repository>/.git/worktrees/<name>`.
  */
-export const worktreeRepositoryRoot = Effect.fn("worktreeRepositoryRoot")(function* (
-  folder: string,
-) {
+const worktreeRepositoryRoot = Effect.fn("worktreeRepositoryRoot")(function* (folder: string) {
   const fileSystem = yield* FileSystem.FileSystem;
   const dotGit = yield* fileSystem
     .readFileString(path.join(folder, ".git"))

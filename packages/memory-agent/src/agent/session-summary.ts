@@ -36,7 +36,7 @@ const withinCharacters = (text: string, characters: number) => {
  * One summary from the selected model at its cheapest published effort, recorded as `purpose`
  * usage of `rootSessionId`, at most `characters` long.
  */
-export const cheapSummary = Effect.fnUntraced(function* (request: {
+const cheapSummary = Effect.fnUntraced(function* (request: {
   readonly services: SummaryServices;
   readonly rootSessionId: string;
   readonly purpose: string;
@@ -78,7 +78,7 @@ export const cheapSummary = Effect.fnUntraced(function* (request: {
  * Standing instructions for the session's summary: one summary, rewritten as compaction leaves
  * more of the conversation out. It points back to memory, it never replaces it.
  */
-export const summaryInstructions = `You keep the running summary of a conversation between a user and an agent, so the agent can carry on without the messages it covers.
+const summaryInstructions = `You keep the running summary of a conversation between a user and an agent, so the agent can carry on without the messages it covers.
 
 You get the summary so far, if there is one, then the messages that came after it, in order: what the user said, what the agent wrote, the tools it called with their arguments, and what each returned, with where to reread the output in full. Write one summary of both, as short bullet points in the language the user writes in:
 - what the user asked for, decided or changed their mind about,

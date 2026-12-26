@@ -78,7 +78,7 @@ export interface PlannerRounds {
 }
 
 /** How many times in a row the board wakes its planner without a newly met outcome. */
-export const maxPlannerRounds = 3;
+const maxPlannerRounds = 3;
 
 /**
  * Whether the board stopped waking its planner: it woke it `maxPlannerRounds` times and no new

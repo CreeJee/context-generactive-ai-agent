@@ -438,7 +438,7 @@ export const compatibleBody = Effect.fnUntraced(function* (request: CompatibleRe
  * The tokens one image part counts for in the local context guard, as other chat apps budget
  * images instead of counting their base64 characters (decisions.md 2026-11-02).
  */
-export const tokensPerImage = 1_000;
+const tokensPerImage = 1_000;
 
 /**
  * The image parts of a Chat Completions message, in user content and in tool results' trailing

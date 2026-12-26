@@ -176,7 +176,7 @@ const deleteFile = {
   parameters: deleteFileInput,
 } as const;
 
-export const listPageSize = 500;
+const listPageSize = 500;
 
 /** Characters of paths one list page holds, so long paths cannot crowd the model's context. */
 export const listPageCharacters = 16_000;

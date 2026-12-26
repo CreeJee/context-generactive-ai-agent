@@ -436,7 +436,7 @@ const projectItself = (card: CardRef): CardWorktree => ({
  * The cards of a project that cannot have worktrees: each runs in the project itself, one at a
  * time, so its work is already where it belongs and there is nothing to keep, commit or merge.
  */
-export const sequentialWorkspace: CardWorkspace = {
+const sequentialWorkspace: CardWorkspace = {
   lease: (card) => Effect.succeed(projectItself(card)),
   present: (card) => Effect.succeed(projectItself(card)),
   settle: () => Effect.succeed(WorktreeSettlement.Retained()),

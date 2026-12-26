@@ -181,7 +181,7 @@ export const EdgeRow = Schema.Struct({
 });
 
 /** An edge from its decoded `edges` row. */
-export const edgeOfRow = (row: typeof EdgeRow.Type): Edge => ({
+const edgeOfRow = (row: typeof EdgeRow.Type): Edge => ({
   fromId: row.from_id,
   toId: row.to_id,
   kind: row.kind,

@@ -19,9 +19,9 @@ import type {
  */
 
 /** Files a card may cover before it gets `too_many_files`. */
-export const cardFileLimit = 4;
+const cardFileLimit = 4;
 /** fanIn from which a module is a shared contract module. */
-export const contractFanIn = 5;
+const contractFanIn = 5;
 /** Consumer files a card may change together with a contract module. */
 const consumerLimit = 2;
 

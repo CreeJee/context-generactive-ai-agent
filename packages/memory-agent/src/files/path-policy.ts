@@ -76,10 +76,7 @@ const placeAbsolute = Effect.fnUntraced(function* (roots: ToolRoots, given: stri
 });
 
 /** Where a tool path lands for this run. */
-export const placePath = Effect.fn("PathPolicy.placePath")(function* (
-  roots: ToolRoots,
-  given: string,
-) {
+const placePath = Effect.fn("PathPolicy.placePath")(function* (roots: ToolRoots, given: string) {
   return isAbsolute(given)
     ? yield* placeAbsolute(roots, given)
     : PathPlace.Root({ relative: given });
@@ -129,7 +126,7 @@ const hasEntry = (absolute: string, unreadable: boolean) =>
  * never got. None outside a card, for a path the copy has, and for a new one. A copy that cannot
  * be read counts as having the path, so a read stays in the copy as before.
  */
-export const onlyInUserFolder = Effect.fn("PathPolicy.onlyInUserFolder")(function* (
+const onlyInUserFolder = Effect.fn("PathPolicy.onlyInUserFolder")(function* (
   roots: ToolRoots,
   below: string,
 ) {
