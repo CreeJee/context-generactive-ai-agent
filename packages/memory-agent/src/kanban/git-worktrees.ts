@@ -655,28 +655,131 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
   const merging = (operation: Operation, worktree: string) =>
     Effect.map(revision(operation, worktree, "MERGE_HEAD"), Option.isSome);
 
+  const baseRefName = (goal: string, card: string) => `refs/kanban/base/${goal}/${card}`;
+  const deleteRefIfPresent = Effect.fnUntraced(function* (
+    operation: Operation,
+    repository: string,
+    ref: string,
+  ) {
+    if (Option.isSome(yield* revision(operation, repository, ref)))
+      yield* expect(operation, repository, ["update-ref", "-d", ref]).pipe(Effect.uninterruptible);
+  });
+
+  const reinstallIfManifestChanged = Effect.fnUntraced(function* (
+    operation: Operation,
+    folder: string,
+    before: string,
+    after: string,
+  ) {
+    if (before === after) return;
+    const changed = lines(yield* expect(operation, folder, ["diff", "--name-only", before, after]));
+    if (changed.some(touchesDependencyManifest)) yield* installDependencies(folder);
+  });
+
   /**
    * Commits everything in the worktree to the card branch; none when there was nothing to commit. A
    * merge in progress is committed as the merge, even when its result equals HEAD.
    */
-  const commitIn = (operation: Operation, worktree: GitWorktree, message: string) =>
-    Effect.when(
-      Effect.gen(function* () {
-        yield* expect(operation, worktree.path, ["add", "--all"]);
-        // The card branch is internal; repository hooks run when the Goal reaches the user's branch.
-        yield* expect(operation, worktree.path, [
-          "commit",
-          "--no-verify",
-          "--quiet",
-          "-m",
-          message,
-        ]).pipe(Effect.uninterruptible);
-        return yield* expect(operation, worktree.path, ["rev-parse", "HEAD"]);
-      }),
-      Effect.flatMap(isClean(operation, worktree.path), (clean) =>
-        clean ? merging(operation, worktree.path) : Effect.succeed(true),
-      ),
+  const commitIn = Effect.fnUntraced(function* (
+    operation: Operation,
+    worktree: GitWorktree,
+    message: string,
+  ) {
+    const clean = yield* isClean(operation, worktree.path);
+    if (clean && !(yield* merging(operation, worktree.path))) return Option.none<string>();
+    yield* expect(operation, worktree.path, ["add", "--all"]);
+    const [inMerge, noStagedDiff] = yield* Effect.all(
+      [
+        merging(operation, worktree.path),
+        answers(operation, worktree.path, ["diff", "--cached", "--quiet"]),
+      ],
+      { concurrency: 2 },
     );
+    if (!inMerge && noStagedDiff) return Option.none<string>();
+    // The card branch is internal; repository hooks run when the Goal reaches the user's branch.
+    yield* expect(operation, worktree.path, [
+      "commit",
+      "--no-verify",
+      "--quiet",
+      "-m",
+      message,
+    ]).pipe(Effect.uninterruptible);
+    return Option.some(yield* expect(operation, worktree.path, ["rev-parse", "HEAD"]));
+  });
+
+  const transplantOntoGoal = Effect.fnUntraced(function* (
+    worktree: GitWorktree,
+    card: CardRef,
+    baseCommit: string,
+    head: string,
+    onConflict: "leave" | "abort",
+  ): Effect.fn.Return<GoalSync, CardWorktreeFailed | CardIntegrationConflict> {
+    const baseRef = baseRefName(card.goalInstanceId, card.cardId);
+    const before = yield* expect("sync", worktree.path, ["rev-parse", "HEAD"]);
+    const [currentTree, baseTree] = yield* Effect.all(
+      [
+        expect("sync", worktree.path, ["rev-parse", "HEAD^{tree}"]),
+        expect("sync", worktree.repository, ["rev-parse", `${baseCommit}^{tree}`]),
+      ],
+      { concurrency: 2 },
+    );
+    if (currentTree === baseTree) {
+      yield* expect("sync", worktree.path, ["reset", "--hard", "--quiet", head]).pipe(
+        Effect.uninterruptible,
+      );
+      yield* deleteRefIfPresent("sync", worktree.repository, baseRef);
+      yield* reinstallIfManifestChanged("sync", worktree.path, before, head);
+      return before === head ? GoalSync.UpToDate() : GoalSync.Merged({ head });
+    }
+    const delta = yield* expect("sync", worktree.repository, [
+      "commit-tree",
+      currentTree,
+      "-p",
+      baseCommit,
+      "-m",
+      `Card ${card.cardId} delta`,
+    ]);
+    yield* expect("sync", worktree.path, ["reset", "--hard", "--quiet", head]).pipe(
+      Effect.uninterruptible,
+    );
+    const applied = yield* run("sync", worktree.path, ["cherry-pick", "--no-commit", delta]).pipe(
+      Effect.uninterruptible,
+    );
+    if (applied.exitCode === 0) {
+      yield* deleteRefIfPresent("sync", worktree.repository, baseRef);
+      const committed = yield* commitIn(
+        "sync",
+        worktree,
+        `Rebase card ${card.cardId} onto ${goalBranchName(card.goalInstanceId)}`,
+      );
+      const after = Option.getOrElse(committed, () => head);
+      yield* reinstallIfManifestChanged("sync", worktree.path, before, after);
+      return GoalSync.Merged({ head: after });
+    }
+    if (onConflict === "abort") {
+      yield* expect("sync", worktree.path, ["reset", "--hard", "--quiet", before]).pipe(
+        Effect.uninterruptible,
+      );
+      yield* expect("sync", worktree.path, ["clean", "-fd", "--quiet"]);
+      return GoalSync.UpToDate();
+    }
+    const files = lines(
+      yield* expect("sync", worktree.path, ["diff", "--name-only", "--diff-filter=U"]),
+    );
+    if (files.length === 0) {
+      yield* expect("sync", worktree.path, ["reset", "--hard", "--quiet", before]).pipe(
+        Effect.uninterruptible,
+      );
+      yield* expect("sync", worktree.path, ["clean", "-fd", "--quiet"]);
+      return yield* fail("sync", reasons.GitFailed.make({ exitCode: applied.exitCode }));
+    }
+    yield* deleteRefIfPresent("sync", worktree.repository, baseRef);
+    return yield* CardIntegrationConflict.make({
+      goalInstanceId: card.goalInstanceId,
+      cardId: card.cardId,
+      files,
+    });
+  });
 
   /** Files a merge left conflicted that still carry conflict markers. */
   const unresolved = Effect.fnUntraced(function* (operation: Operation, worktree: string) {
@@ -945,6 +1048,13 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
             );
             yield* Effect.when(
               expect("settle", worktree.repository, ["branch", "-D", worktree.branch]).pipe(
+                Effect.andThen(
+                  deleteRefIfPresent(
+                    "settle",
+                    worktree.repository,
+                    baseRefName(card.goalInstanceId, card.cardId),
+                  ),
+                ),
                 Effect.uninterruptible,
               ),
               Effect.succeed(!branchKept && Option.isSome(head)),
@@ -998,6 +1108,13 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
             const worktree = yield* presentWorktree("sync", card);
             yield* requireClean("sync", worktree.path);
             const head = yield* goalHead("sync", worktree.repository, card.goalInstanceId);
+            const existingBase = yield* revision(
+              "sync",
+              worktree.repository,
+              baseRefName(card.goalInstanceId, card.cardId),
+            );
+            if (Option.isSome(existingBase))
+              return yield* transplantOntoGoal(worktree, card, existingBase.value, head, "leave");
             if (
               yield* answers("sync", worktree.path, ["merge-base", "--is-ancestor", head, "HEAD"])
             )
@@ -1014,11 +1131,7 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
             ]).pipe(Effect.uninterruptible);
             if (merged.exitCode === 0) {
               const after = yield* expect("sync", worktree.path, ["rev-parse", "HEAD"]);
-              const changed = lines(
-                yield* expect("sync", worktree.path, ["diff", "--name-only", before, after]),
-              );
-              if (changed.some(touchesDependencyManifest))
-                yield* installDependencies(worktree.path);
+              yield* reinstallIfManifestChanged("sync", worktree.path, before, after);
               return GoalSync.Merged({ head: after });
             }
             const files = lines(
@@ -1058,6 +1171,23 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
             );
             if (!clean || inMerge) return GoalSync.UpToDate();
             const head = yield* goalHead("sync", worktree.repository, card.goalInstanceId);
+            const existingBase = yield* revision(
+              "sync",
+              worktree.repository,
+              baseRefName(card.goalInstanceId, card.cardId),
+            );
+            if (Option.isSome(existingBase))
+              return yield* transplantOntoGoal(
+                worktree,
+                card,
+                existingBase.value,
+                head,
+                "abort",
+              ).pipe(
+                Effect.catchTag("CardIntegrationConflict", () =>
+                  Effect.succeed(GoalSync.UpToDate()),
+                ),
+              );
             if (
               yield* answers("sync", worktree.path, ["merge-base", "--is-ancestor", head, "HEAD"])
             )
@@ -1074,15 +1204,116 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
             ]).pipe(Effect.uninterruptible);
             if (merged.exitCode === 0) {
               const after = yield* expect("sync", worktree.path, ["rev-parse", "HEAD"]);
-              const changed = lines(
-                yield* expect("sync", worktree.path, ["diff", "--name-only", before, after]),
-              );
-              if (changed.some(touchesDependencyManifest))
-                yield* installDependencies(worktree.path);
+              yield* reinstallIfManifestChanged("sync", worktree.path, before, after);
               return GoalSync.Merged({ head: after });
             }
             yield* expect("sync", worktree.path, ["merge", "--abort"]).pipe(Effect.uninterruptible);
             return GoalSync.UpToDate();
+          }),
+        ),
+      );
+    }),
+
+    /**
+     * Merges committed predecessor branches in verify into a clean fresh card worktree, recording
+     * the seeded commit under `refs/kanban/base/...` so later Goal syncs transplant only the card's
+     * own edits. Returns false without leaving a base ref if any predecessor branch is missing or
+     * conflicts.
+     */
+    seedVerifyDependencies: Effect.fn("CardWorktrees.seedVerifyDependencies")(function* (
+      card: CardRef,
+      verifyDeps: readonly string[],
+    ) {
+      if (verifyDeps.length === 0) return true;
+      return yield* serially(
+        goalKey(card),
+        serially(
+          cardKey(card),
+          Effect.gen(function* (): Effect.fn.Return<boolean, CardWorktreeFailed> {
+            const worktree = yield* presentWorktree("sync", card);
+            const [clean, inMerge] = yield* Effect.all(
+              [isClean("sync", worktree.path), merging("sync", worktree.path)],
+              { concurrency: 2 },
+            );
+            if (!clean || inMerge) return true;
+            const head = yield* goalHead("sync", worktree.repository, card.goalInstanceId);
+            const baseRef = baseRefName(card.goalInstanceId, card.cardId);
+            const [existingBase, currentHead, currentTree] = yield* Effect.all(
+              [
+                revision("sync", worktree.repository, baseRef),
+                expect("sync", worktree.path, ["rev-parse", "HEAD"]),
+                expect("sync", worktree.path, ["rev-parse", "HEAD^{tree}"]),
+              ],
+              { concurrency: 3 },
+            );
+            const hasOwnWork = yield* Option.match(existingBase, {
+              onNone: () => Effect.succeed(currentHead !== head),
+              onSome: (base) =>
+                Effect.map(
+                  expect("sync", worktree.repository, ["rev-parse", `${base}^{tree}`]),
+                  (baseTree) => currentTree !== baseTree,
+                ),
+            });
+            if (hasOwnWork) return true;
+            const depCommits = yield* Effect.forEach(
+              verifyDeps,
+              (depId) =>
+                Effect.map(
+                  revision(
+                    "sync",
+                    worktree.repository,
+                    `refs/heads/${cardBranchName(card.goalInstanceId, depId)}`,
+                  ),
+                  (commit) => ({ depId, commit }),
+                ),
+              { concurrency: 1 },
+            );
+            if (depCommits.some(({ commit }) => Option.isNone(commit))) return false;
+            yield* expect("sync", worktree.path, ["reset", "--hard", "--quiet", head]).pipe(
+              Effect.uninterruptible,
+            );
+            const allMerged = yield* Effect.reduce(
+              depCommits,
+              () => true,
+              (ok, { depId, commit }) =>
+                !ok || Option.isNone(commit)
+                  ? Effect.succeed(false)
+                  : run("sync", worktree.path, [
+                      "merge",
+                      "--no-ff",
+                      "--no-edit",
+                      "--no-verify",
+                      "-m",
+                      `Seed verify dependency ${depId} into card ${card.cardId}`,
+                      commit.value,
+                    ]).pipe(
+                      Effect.uninterruptible,
+                      Effect.flatMap((merged) =>
+                        merged.exitCode === 0
+                          ? Effect.succeed(true)
+                          : run("sync", worktree.path, ["merge", "--abort"]).pipe(
+                              Effect.uninterruptible,
+                              Effect.as(false),
+                            ),
+                      ),
+                    ),
+            );
+            if (!allMerged) {
+              yield* expect("sync", worktree.path, ["reset", "--hard", "--quiet", head]).pipe(
+                Effect.uninterruptible,
+              );
+              yield* deleteRefIfPresent("sync", worktree.repository, baseRef);
+              yield* reinstallIfManifestChanged("sync", worktree.path, currentHead, head);
+              return false;
+            }
+            const seededHead = yield* expect("sync", worktree.path, ["rev-parse", "HEAD"]);
+            yield* seededHead === head
+              ? deleteRefIfPresent("sync", worktree.repository, baseRef)
+              : expect("sync", worktree.repository, ["update-ref", baseRef, seededHead]).pipe(
+                  Effect.uninterruptible,
+                );
+            yield* reinstallIfManifestChanged("sync", worktree.path, currentHead, seededHead);
+            return true;
           }),
         ),
       );

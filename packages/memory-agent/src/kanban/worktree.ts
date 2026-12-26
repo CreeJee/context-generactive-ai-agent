@@ -290,6 +290,16 @@ export interface CardWorkspace {
    */
   readonly catchUpWithGoal: (card: CardRef) => Effect.Effect<GoalSync, CardWorktreeFailed>;
   /**
+   * Seeds a fresh worktree with committed predecessor branches currently in verify (in
+   * topological order) and records the combined tree under a base ref so later Goal syncs
+   * transplant only the card's own edits. Returns false without modifying the base ref when a
+   * predecessor branch is missing or conflicts.
+   */
+  readonly seedVerifyDependencies: (
+    card: CardRef,
+    verifyDependencies: readonly string[],
+  ) => Effect.Effect<boolean, CardWorktreeFailed>;
+  /**
    * Restores tracked edits and deletes untracked non-ignored files left by a verifier run in an
    * isolated card worktree, keeping ignored caches such as `node_modules`.
    */
@@ -446,6 +456,7 @@ export const sequentialWorkspace: CardWorkspace = {
   commitWork: () => Effect.succeedNone,
   syncWithGoal: () => Effect.succeed(GoalSync.UpToDate()),
   catchUpWithGoal: () => Effect.succeed(GoalSync.UpToDate()),
+  seedVerifyDependencies: () => Effect.succeed(true),
   cleanAfterVerify: () => Effect.void,
   squashIntoGoal: () => Effect.succeed(CardIntegration.NoChanges()),
 };

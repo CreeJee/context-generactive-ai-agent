@@ -7939,3 +7939,12 @@ t3code에서 context-agent 대화가 "응답하는 중에 오류가 났습니다
 - `goalCheckoutAt`은 `.goal` worktree가 이미 등록되어 있고 폴더도 남아 있으면 삭제하지 않고 재사용한다. acquire 시점에 진행 중 merge를 취소하고 `head`로 강제 checkout·reset·clean(`-fd`)한 뒤, `node_modules`가 없거나 의존성 매니페스트·lockfile이 바뀌었을 때만 `installDependencies`를 다시 돌린다.
 - scope가 닫힐 때는 폴더를 버리지 않고 미추적·수정 파일과 진행 중 merge만 정리한다. 개별 읽기 전용 `OutcomeVerifier`는 정리하지 않고, `checkOutcomes` 한 묶음이 하나의 `goalCheckout` scope를 공유해 최대 4개(`outcomeCheckConcurrency`)까지 병렬 실행한다(`sequential` 모드는 프로젝트 자체라 계속 1개씩).
 - Goal이 완료될 때 오케스트레이터가 `removeGoalFolder`로 `.goal`을 치우고, janitor도 `plan.status === "completed"`이며 대기 시도가 없는 Goal 폴더를 orphan으로 정리한다.
+
+## 선행 카드가 검증에 들어가면 후속 카드를 먼저 시작한다 (2026-12-26)
+
+최근 6개 Goal에서 보드 활성 시간의 41.8%(6.34시간)가 코딩 0장인 `ONLY_card_verify` 상태였다. 의존 간선마다 선행 카드의 코딩(중앙값 1.53분) 뒤에 검증(2.62분)까지 모두 끝나 `done`이 되어야 후속 카드가 시작했기 때문이다.
+
+- worktree 모드에서는 모든 이행적 선행 카드가 `done` 또는 `verify`에 있으면 `backlog` 카드를 먼저 `in_progress`로 시작한다(`dependenciesCommitted`). `assignable`의 경계 겹침 검사에서 이 카드가 위에 쌓는 `verify` 선행 카드는 막지 않는다.
+- `deliver`는 `seedVerifyDependencies`로 `verify` 선행 브랜치를 위상 순서대로 합치고 기준 트리를 `refs/kanban/base/<goal>/<card>`에 기록한다. 선행 브랜치가 없거나 충돌하면 기준 ref 없이 실패 사다리 증가 없이 `backlog`로 되돌린다.
+- 이후 `syncWithGoal`/`catchUpWithGoal`은 기준 ref가 있으면 전체 머지 대신 기준 커밋 대비 이 카드 자신의 변경(`commit-tree` + `cherry-pick --no-commit`)만 최신 Goal HEAD 위로 이식한다. 그래서 선행 카드가 검증에서 반려되어 고친 뒤 통합되어도 버려진 파일이 살아나지 않는다. 시드·이식·롤백 모두 의존성 매니페스트·lockfile이 바뀌면 `installDependencies`를 다시 돌린다.
+- 후속 카드의 검증과 통합은 모든 이행적 선행 카드가 `done`이 된 뒤에만 시작한다(`dependenciesDone`). `sequential` 모드는 기존처럼 `done`까지 기다린다.

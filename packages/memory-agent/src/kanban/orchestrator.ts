@@ -29,6 +29,11 @@ import { GoalQuestions } from "../questions/questions.ts";
 import { CardApprovalChange, type BoardEditRefused } from "../workflow/board-edit.ts";
 import { BoardAuthor, cardWaitsForNobody, type CardStatus } from "../workflow/card.ts";
 import {
+  dependenciesCommitted,
+  dependenciesDone,
+  verifyDependencies,
+} from "../workflow/plan-schedule.ts";
+import {
   Workflows,
   type GoalArtifact,
   type PlanStep,
@@ -326,6 +331,23 @@ const make = (options: KanbanOrchestratorOptions) =>
     /** The card's latest attempt, the one whose outcome the loop is acting on. */
     const latestAttempt = (goal: KanbanGoal, cardId: string) =>
       Effect.map(attempts.nextAttemptNo(goal.goalInstanceId, cardId), Num.decrement);
+
+    const latestReport = Effect.fnUntraced(function* (goal: KanbanGoal, cardId: string) {
+      const attemptNo = yield* latestAttempt(goal, cardId);
+      if (attemptNo < 1) return "";
+      const found = yield* attempts.attempt({
+        goalInstanceId: goal.goalInstanceId,
+        cardId,
+        attemptNo,
+      });
+      return Option.match(
+        Option.flatMapNullishOr(found, (attempt) => attempt.outcome),
+        {
+          onNone: () => "",
+          onSome: (outcome) => (Predicate.isTagged(outcome, "Completed") ? outcome.report : ""),
+        },
+      );
+    });
 
     /**
      * Asks a person about a card the loop saw in `from`; the request moves the card to
@@ -630,11 +652,14 @@ const make = (options: KanbanOrchestratorOptions) =>
        * classified against it.
        */
       const verifying = Effect.gen(function* () {
-        const card = Option.getOrUndefined(stepOf(yield* workflows.get(goal.sessionId), cardId));
+        const steps = (yield* workflows.get(goal.sessionId)).plan?.steps ?? [];
+        const card = steps.find((step) => step.id === cardId);
         const held = Option.exists(yield* attempts.goal(goal.goalInstanceId), (current) =>
           holdsCard(current.hold, cardId),
         );
-        return card?.status === "verify" && !held ? card : undefined;
+        return card?.status === "verify" && !held && dependenciesDone(steps)(card)
+          ? card
+          : undefined;
       });
       /** Moves an integrated card to done, settles its worktree and clears its failure streak. */
       const completeIntegration = Effect.fnUntraced(function* (
@@ -795,19 +820,21 @@ const make = (options: KanbanOrchestratorOptions) =>
         Completed: ({ report }) =>
           holdsCard(goal.hold, attempt.cardId)
             ? Effect.succeed(false)
-            : Effect.as(
-                Effect.when(
-                  startIntegration(goal, attempt.cardId, report),
-                  move(
-                    goal,
-                    attempt.cardId,
-                    "in_progress",
-                    "verify",
-                    `card ${attempt.cardId} finished`,
-                  ),
-                ),
-                true,
-              ),
+            : Effect.gen(function* () {
+                const moved = yield* move(
+                  goal,
+                  attempt.cardId,
+                  "in_progress",
+                  "verify",
+                  `card ${attempt.cardId} finished`,
+                );
+                if (!moved) return true;
+                const latestSteps = (yield* workflows.get(goal.sessionId)).plan?.steps ?? [];
+                const current = latestSteps.find((step) => step.id === attempt.cardId);
+                if (current !== undefined && dependenciesDone(latestSteps)(current))
+                  yield* startIntegration(goal, attempt.cardId, report);
+                return true;
+              }),
       });
     });
 
@@ -1016,9 +1043,15 @@ const make = (options: KanbanOrchestratorOptions) =>
           !holdsCard(goal.hold, step.id) &&
           !reconciling(ladderOf(step.id)),
       );
+      const canStart = dependenciesCommitted(steps);
+      const verifyDepsOf = verifyDependencies(steps);
       const ready = steps.filter(
         (step) =>
-          step.status === "ready" &&
+          (step.status === "ready" ||
+            (goal.mode === "worktree" &&
+              step.status === "backlog" &&
+              cardWaitsForNobody(step) &&
+              canStart(step))) &&
           !holdsCard(goal.hold, step.id) &&
           !reconciling(ladderOf(step.id)) &&
           !HashSet.has(busy, step.id) &&
@@ -1028,11 +1061,20 @@ const make = (options: KanbanOrchestratorOptions) =>
       const planned = yield* Effect.reduce(
         [...orphans, ...ready],
         (): Chunk.Chunk<PlanStep> => Chunk.empty(),
-        (planned, step) =>
-          // Expected files that overlap a working card wait for it; this is a hint, not a lock.
-          [working, planned].some((cards) =>
-            Iterable.some(cards, (other) => other.id !== step.id && boundariesOverlap(step, other)),
-          )
+        (planned, step) => {
+          const ancestorVerify = HashSet.fromIterable(verifyDepsOf(step));
+          // Expected files that overlap a working card wait for it, except a predecessor in verify
+          // whose committed tree this card builds directly on top of.
+          const blockedByOverlap = [working, planned].some((cards) =>
+            Iterable.some(
+              cards,
+              (other) =>
+                other.id !== step.id &&
+                !(other.status === "verify" && HashSet.has(ancestorVerify, other.id)) &&
+                boundariesOverlap(step, other),
+            ),
+          );
+          return blockedByOverlap
             ? Effect.succeed(planned)
             : Effect.flatMap(scheduler.crossGoalOverlap(goal, step), (overlap) =>
                 Match.valueTags(overlap, {
@@ -1055,7 +1097,8 @@ const make = (options: KanbanOrchestratorOptions) =>
                       planned,
                     ),
                 }),
-              ),
+              );
+        },
       );
       return Chunk.toReadonlyArray(planned);
     });
@@ -1211,16 +1254,19 @@ const make = (options: KanbanOrchestratorOptions) =>
       // Cards in verify that no integration is working on (after a restart, or a person moved
       // them there) are verified again. A held Goal verifies none until its cards are classified:
       // the integration would end at once and wake the board for another look, over and over.
-      yield* Effect.forEach(
-        steps.filter((step) => !holdsCard(goal.hold, step.id) && step.status === "verify"),
+      const readyToVerify = steps.filter(
         (step) =>
-          Effect.when(
-            startIntegration(goal, step.id, ""),
-            Effect.map(
-              FiberMap.has(integrations, `${goalInstanceId}:${step.id}`),
-              (integrating) => !integrating,
-            ),
-          ),
+          !holdsCard(goal.hold, step.id) &&
+          step.status === "verify" &&
+          dependenciesDone(steps)(step),
+      );
+      yield* Effect.forEach(
+        readyToVerify,
+        (step) =>
+          Effect.gen(function* () {
+            if (yield* FiberMap.has(integrations, `${goalInstanceId}:${step.id}`)) return;
+            yield* startIntegration(goal, step.id, yield* latestReport(goal, step.id));
+          }),
         { discard: true, concurrency: 1 },
       );
 
@@ -1243,7 +1289,7 @@ const make = (options: KanbanOrchestratorOptions) =>
             offer(goal, state, step),
             step.status === "in_progress"
               ? Effect.succeed(true)
-              : move(goal, step.id, "ready", "in_progress", `card ${step.id} assigned`),
+              : move(goal, step.id, step.status, "in_progress", `card ${step.id} assigned`),
           ),
         { discard: true, concurrency: 1 },
       );
@@ -1372,13 +1418,16 @@ const make = (options: KanbanOrchestratorOptions) =>
       );
       // A card that waits only for a free slot, a working card or its retry delay starts without
       // anyone waking the board, so the board keeps looking for it.
+      const canStart = dependenciesCommitted(steps);
       const startable =
         executing &&
         !paused &&
         waitingOn.length === 0 &&
         steps.some(
           (step) =>
-            (step.status === "ready" || step.status === "in_progress") &&
+            (step.status === "ready" ||
+              step.status === "in_progress" ||
+              (goal.mode === "worktree" && step.status === "backlog" && canStart(step))) &&
             cardWaitsForNobody(step) &&
             !holdsCard(goal.hold, step.id),
         );

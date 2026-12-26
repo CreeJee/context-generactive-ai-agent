@@ -509,50 +509,55 @@ const make = Effect.gen(function* () {
       author: BoardAuthor,
     ) {
       const goal = yield* board(sessionId);
-      const yielded = yield* Effect.forEach(
-        cardIds,
-        (cardId) =>
-          Effect.flatMap(cardOf(sessionId, cardId), (found) =>
-            Effect.flatMap(attempts.ladder(goal.goalInstanceId, cardId), (ladder) =>
-              found.status === "blocked" &&
-              ladder.reason !== null &&
-              Predicate.isTagged(ladder.reason, "Yielded")
-                ? Effect.succeed(found)
-                : Effect.fail(refuse("card_not_blocked")),
-            ),
-          ),
-        { concurrency: 1 },
-      );
-      const added = Option.map(yield* ops.addCard(sessionId, card, author), (step) => step.id);
-      yield* Effect.forEach(
-        yielded,
-        Effect.fnUntraced(function* (step) {
-          yield* Option.match(added, {
-            onNone: () => Effect.void,
-            onSome: (id) =>
-              Effect.asVoid(
-                ops.editCard(
-                  sessionId,
-                  step.id,
-                  { dependsOn: EffectArray.dedupe([...step.dependsOn, id]) },
-                  author,
-                ),
+      const applyPrerequisite = Effect.gen(function* () {
+        const yielded = yield* Effect.forEach(
+          cardIds,
+          (cardId) =>
+            Effect.flatMap(cardOf(sessionId, cardId), (found) =>
+              Effect.flatMap(attempts.ladder(goal.goalInstanceId, cardId), (ladder) =>
+                found.status === "blocked" &&
+                ladder.reason !== null &&
+                Predicate.isTagged(ladder.reason, "Yielded")
+                  ? Effect.succeed(found)
+                  : Effect.fail(refuse("card_not_blocked")),
               ),
-          });
-          yield* restartAfterPrerequisite(goal, step.id);
-          yield* workflows.transitionCard(
-            sessionId,
-            {
-              cardId: step.id,
-              from: "blocked",
-              to: "backlog",
-              detail: `card ${step.id} blocked -> backlog after its prerequisite was added`,
-            },
-            author,
-          );
-        }),
-        { discard: true, concurrency: 1 },
-      );
+            ),
+          { concurrency: 1 },
+        );
+        const addedId = Option.map(yield* ops.addCard(sessionId, card, author), (step) => step.id);
+        yield* Effect.forEach(
+          yielded,
+          Effect.fnUntraced(function* (step) {
+            yield* Option.match(addedId, {
+              onNone: () => Effect.void,
+              onSome: (id) =>
+                Effect.asVoid(
+                  ops.editCard(
+                    sessionId,
+                    step.id,
+                    { dependsOn: EffectArray.dedupe([...step.dependsOn, id]) },
+                    author,
+                  ),
+                ),
+            });
+            yield* restartAfterPrerequisite(goal, step.id);
+            yield* workflows.transitionCard(
+              sessionId,
+              {
+                cardId: step.id,
+                from: "blocked",
+                to: "backlog",
+                detail: `card ${step.id} blocked -> backlog after its prerequisite was added`,
+              },
+              author,
+            );
+          }),
+          { discard: true, concurrency: 1 },
+        );
+        return addedId;
+      });
+      // Hold looks until the prerequisite is wired and every yielded card is back in backlog.
+      const added = yield* orchestrator.betweenLooks(applyPrerequisite);
       yield* orchestrator.poke(goal.goalInstanceId);
       return { cardId: Option.getOrNull(added) };
     }),
