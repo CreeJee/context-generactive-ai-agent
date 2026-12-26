@@ -87,6 +87,7 @@ import {
   worktreeFailure,
 } from "./failures.ts";
 import { loopStopped } from "../runtime/loop-health.ts";
+import { logFailure } from "../runtime/logged-failures.ts";
 import { BoardHealth, type BoardRef } from "./board-health.ts";
 import { GoalMerges } from "./merge-queue.ts";
 import { overlappingBoundaries, ProjectScheduler } from "./scheduler.ts";
@@ -635,42 +636,53 @@ const make = (options: KanbanOrchestratorOptions) =>
         );
         return card?.status === "verify" && !held ? card : undefined;
       });
+      /** Moves an integrated card to done, settles its worktree and clears its failure streak. */
+      const completeIntegration = Effect.fnUntraced(function* (
+        commit: string | null,
+        evidence: readonly string[],
+      ) {
+        yield* Effect.when(
+          workspace(goal).settle(cardRef(goal, cardId), WorktreeDisposition.Done()),
+          move(
+            goal,
+            cardId,
+            "verify",
+            "done",
+            `card ${cardId} integrated${commit === null ? " (no changes)" : ` as ${commit}`}; evidence: ${evidence.join("; ")}`,
+          ),
+        );
+        yield* attempts.updateLadder(goal.goalInstanceId, cardId, (current) => ({
+          ...current,
+          failureStreak: 0,
+          conflictRounds: 0,
+          reason: null,
+          commitSha: commit ?? current.commitSha,
+        }));
+        return true;
+      });
       /** Puts a verified card on the Goal branch. True once the card is settled; false asks for another round. */
       const integrate = Effect.fnUntraced(function* (card: PlanStep, evidence: readonly string[]) {
         const squashed = yield* squash(goal, card);
-        const integration = Predicate.isTagged(squashed, "GoalAdvanced")
-          ? yield* sync(goal, card)
-          : squashed;
-        return yield* Match.valueTags(integration, {
-          Integrated: ({ commit }) =>
-            Effect.gen(function* () {
-              yield* Effect.when(
-                workspace(goal).settle(cardRef(goal, cardId), WorktreeDisposition.Done()),
-                move(
-                  goal,
-                  cardId,
-                  "verify",
-                  "done",
-                  `card ${cardId} integrated${commit === null ? " (no changes)" : ` as ${commit}`}; evidence: ${evidence.join("; ")}`,
-                ),
-              );
-              yield* attempts.updateLadder(goal.goalInstanceId, cardId, (current) => ({
-                ...current,
-                failureStreak: 0,
-                conflictRounds: 0,
-                reason: null,
-                commitSha: commit ?? current.commitSha,
-              }));
-              return true;
-            }),
+        return yield* Match.valueTags(squashed, {
+          Integrated: ({ commit }) => completeIntegration(commit, evidence),
           Synced: () => Effect.succeed(false),
           GoalAdvanced: () => Effect.succeed(false),
           Conflict: ({ files }) => Effect.as(resolveConflict(goal, card, files), true),
           Failed: ({ failure }) => Effect.as(failCard(goal, cardId, "verify", failure), true),
         });
       });
-      /** Verifies the card in its worktree once. True once the card is settled; false asks for another round. */
+      /** Syncs with the Goal branch and verifies the card once. True once settled; false asks for another round. */
       const verifyIn = Effect.fnUntraced(function* (card: PlanStep, worktree: CardWorktree) {
+        const synced = yield* sync(goal, card);
+        if (!Predicate.isTagged(synced, "Synced"))
+          return yield* Match.valueTags(synced, {
+            Conflict: ({ files }) => Effect.as(resolveConflict(goal, card, files), true),
+            Failed: ({ failure }) => Effect.as(failCard(goal, cardId, "verify", failure), true),
+            Synced: () => Effect.succeed(true),
+            Integrated: () => Effect.succeed(true),
+            GoalAdvanced: () => Effect.succeed(true),
+          });
+        if ((yield* verifying) === undefined) return true;
         const verdict = yield* verifier.verify({
           sessionId: goal.sessionId,
           projectId: goal.projectId,
@@ -679,6 +691,9 @@ const make = (options: KanbanOrchestratorOptions) =>
           worktree,
           report,
         });
+        yield* workspace(goal)
+          .cleanAfterVerify(cardRef(goal, cardId))
+          .pipe(Effect.catch(logFailure("Card worktree was not cleaned after verification")));
         // A card amended or held while it was verified: the verdict is about work that no longer
         // counts, so nothing joins the Goal branch on it.
         if ((yield* verifying) === undefined) return true;

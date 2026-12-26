@@ -126,6 +126,13 @@ const dependencyInstalls = [
   },
 ] as const;
 
+const touchesDependencyManifest = (file: string) =>
+  file === "pnpm-lock.yaml" ||
+  file === "pnpm-workspace.yaml" ||
+  file === "package-lock.json" ||
+  file === "package.json" ||
+  file.endsWith("/package.json");
+
 /**
  * The file at the repository top whose gitignore patterns name ignored files a new worktree gets
  * copied from the user's checkout, such as a native module built outside the package manager. It
@@ -954,6 +961,7 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
               yield* answers("sync", worktree.path, ["merge-base", "--is-ancestor", head, "HEAD"])
             )
               return GoalSync.UpToDate();
+            const before = yield* expect("sync", worktree.path, ["rev-parse", "HEAD"]);
             const merged = yield* run("sync", worktree.path, [
               "merge",
               "--no-ff",
@@ -963,10 +971,15 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
               `Merge ${goalBranchName(card.goalInstanceId)} into card ${card.cardId}`,
               head,
             ]).pipe(Effect.uninterruptible);
-            if (merged.exitCode === 0)
-              return GoalSync.Merged({
-                head: yield* expect("sync", worktree.path, ["rev-parse", "HEAD"]),
-              });
+            if (merged.exitCode === 0) {
+              const after = yield* expect("sync", worktree.path, ["rev-parse", "HEAD"]);
+              const changed = lines(
+                yield* expect("sync", worktree.path, ["diff", "--name-only", before, after]),
+              );
+              if (changed.some(touchesDependencyManifest))
+                yield* installDependencies(worktree.path);
+              return GoalSync.Merged({ head: after });
+            }
             const files = lines(
               yield* expect("sync", worktree.path, ["diff", "--name-only", "--diff-filter=U"]),
             );
@@ -984,6 +997,69 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
                 );
           }),
         ),
+      );
+    }),
+
+    /**
+     * Merges the Goal branch into a clean worktree not already in a merge. A conflict is aborted
+     * so the card starts cleanly and syncWithGoal reports the conflict after it finishes.
+     */
+    catchUpWithGoal: Effect.fn("CardWorktrees.catchUpWithGoal")(function* (card: CardRef) {
+      return yield* serially(
+        goalKey(card),
+        serially(
+          cardKey(card),
+          Effect.gen(function* (): Effect.fn.Return<GoalSync, CardWorktreeFailed> {
+            const worktree = yield* presentWorktree("sync", card);
+            const [clean, inMerge] = yield* Effect.all(
+              [isClean("sync", worktree.path), merging("sync", worktree.path)],
+              { concurrency: 2 },
+            );
+            if (!clean || inMerge) return GoalSync.UpToDate();
+            const head = yield* goalHead("sync", worktree.repository, card.goalInstanceId);
+            if (
+              yield* answers("sync", worktree.path, ["merge-base", "--is-ancestor", head, "HEAD"])
+            )
+              return GoalSync.UpToDate();
+            const before = yield* expect("sync", worktree.path, ["rev-parse", "HEAD"]);
+            const merged = yield* run("sync", worktree.path, [
+              "merge",
+              "--no-ff",
+              "--no-edit",
+              "--no-verify",
+              "-m",
+              `Merge ${goalBranchName(card.goalInstanceId)} into card ${card.cardId}`,
+              head,
+            ]).pipe(Effect.uninterruptible);
+            if (merged.exitCode === 0) {
+              const after = yield* expect("sync", worktree.path, ["rev-parse", "HEAD"]);
+              const changed = lines(
+                yield* expect("sync", worktree.path, ["diff", "--name-only", before, after]),
+              );
+              if (changed.some(touchesDependencyManifest))
+                yield* installDependencies(worktree.path);
+              return GoalSync.Merged({ head: after });
+            }
+            yield* expect("sync", worktree.path, ["merge", "--abort"]).pipe(Effect.uninterruptible);
+            return GoalSync.UpToDate();
+          }),
+        ),
+      );
+    }),
+
+    /**
+     * Removes tracked edits and untracked non-ignored files left behind by a verifier run, while
+     * keeping ignored folders such as `node_modules`.
+     */
+    cleanAfterVerify: Effect.fn("CardWorktrees.cleanAfterVerify")(function* (card: CardRef) {
+      yield* serially(
+        cardKey(card),
+        Effect.gen(function* () {
+          const worktree = yield* presentWorktree("sync", card);
+          if (yield* merging("sync", worktree.path)) return;
+          yield* expect("sync", worktree.path, ["checkout", "--", "."]);
+          yield* expect("sync", worktree.path, ["clean", "-fd"]);
+        }),
       );
     }),
 

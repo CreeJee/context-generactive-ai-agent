@@ -284,6 +284,17 @@ export interface CardWorkspace {
     card: CardRef,
   ) => Effect.Effect<GoalSync, CardWorktreeFailed | CardIntegrationConflict>;
   /**
+   * Merges the Goal branch into a clean worktree that is not already in a merge; aborts the merge
+   * and leaves the worktree as it was when the merge conflicts, so {@link CardWorkspace.syncWithGoal}
+   * reports the conflict after the card finishes.
+   */
+  readonly catchUpWithGoal: (card: CardRef) => Effect.Effect<GoalSync, CardWorktreeFailed>;
+  /**
+   * Restores tracked edits and deletes untracked non-ignored files left by a verifier run in an
+   * isolated card worktree, keeping ignored caches such as `node_modules`.
+   */
+  readonly cleanAfterVerify: (card: CardRef) => Effect.Effect<void, CardWorktreeFailed>;
+  /**
    * Puts the card on the Goal branch as one commit. The card must already contain the Goal HEAD
    * ({@link CardWorkspace.syncWithGoal}); otherwise `GoalAdvanced`. Integrations of one Goal run one
    * at a time.
@@ -431,6 +442,8 @@ export const sequentialWorkspace: CardWorkspace = {
   settle: () => Effect.succeed(WorktreeSettlement.Retained()),
   commitWork: () => Effect.succeedNone,
   syncWithGoal: () => Effect.succeed(GoalSync.UpToDate()),
+  catchUpWithGoal: () => Effect.succeed(GoalSync.UpToDate()),
+  cleanAfterVerify: () => Effect.void,
   squashIntoGoal: () => Effect.succeed(CardIntegration.NoChanges()),
 };
 

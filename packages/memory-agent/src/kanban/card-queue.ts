@@ -28,6 +28,7 @@ import {
 } from "./card-attempts.ts";
 import { cardWorkspace, CardWorktrees } from "./worktree.ts";
 import { CardFailure, worktreeFailure } from "./failures.ts";
+import { logFailure } from "../runtime/logged-failures.ts";
 import { CardWorkspaceJanitor } from "./workspace-janitor.ts";
 
 /**
@@ -213,6 +214,12 @@ const deliver = Effect.fnUntraced(function* (payload: CardRunPayload) {
   const run = Effect.scoped(
     Effect.gen(function* () {
       const worktree = yield* workspace.lease(cardRef);
+      yield* Effect.when(
+        workspace
+          .catchUpWithGoal(cardRef)
+          .pipe(Effect.catch(logFailure("Card worktree did not catch up with Goal"))),
+        Effect.succeed(continuation),
+      );
       const fiber = yield* FiberMap.run(
         runs.running,
         `${payload.goalInstanceId}:${payload.cardId}`,

@@ -7922,3 +7922,12 @@ t3code에서 context-agent 대화가 "응답하는 중에 오류가 났습니다
 `runCommand`는 정상 종료(`exitStatus`) 뒤에도 stdout/stderr pipe가 모두 닫힐 때까지 끝없이 기다렸다. 빌드 서버처럼 분리된 자손 프로세스가 상속한 pipe를 붙잡고 있으면, 이미 0으로 끝난 명령도 `timed_out`으로 바뀐다.
 
 - 이제 정상 종료 뒤에도 중지 경로와 같게 `drained`를 최대 100ms(`closeGraceMs`)만 기다리고 종료 코드로 판정한다.
+
+## 카드 검증과 재시도는 Goal 브랜치와 먼저 맞춘다 (2026-12-26)
+
+12-07 이후 기록을 다시 보니, `verifyAndIntegrate`가 `verifier.verify`를 끝까지 돌린 뒤에야 `squashIntoGoal`에서 `GoalAdvanced`를 발견해 `syncWithGoal` 뒤 처음부터 다시 검증했다. 이 때문에 중복 검증 49회(2.69시간, 카드 검증 14.1시간의 19%)가 버려졌고, 그중 27회(1.45시간)는 검증이 시작되기 전에 이미 다른 카드가 통합돼 있었다. `behavioral-spec-runner`(`cb49c717`)의 5회 연속 반려도 원인이 같았다. 원인 커밋(`2089a49f`)의 타입 오류를 고친 형제 카드(`decision-matchers`, `c9c4dba9`)는 첫 반려보다 40초 앞서 Goal 브랜치에 들어갔지만, 재시도와 검증 모두 통과 전에는 `syncWithGoal`을 부르지 않아 4·5번째까지 낡은 트리에서 반려됐다.
+
+- `verifyAndIntegrate`는 `verifier.verify` 전에 `syncWithGoal`을 먼저 실행한다. 충돌은 검증을 돌리기 전에 바로 `resolveConflict`로 보내고, 검증 도중에 Goal 브랜치가 움직여 `squashIntoGoal`이 `GoalAdvanced`를 돌려줄 때만 다음 라운드에서 다시 맞추고 검증한다.
+- 이어 가는 카드 시도(`deliver`)는 `workspace.lease` 직후 `catchUpWithGoal`로 깨끗하고 병합 중이 아닌 worktree에 Goal 브랜치를 먼저 합친다. 충돌하면 병합을 취소해 worktree를 그대로 두고, 충돌 처리 경로는 `verifyAndIntegrate`의 `resolveConflict` 하나로 둔다.
+- 병합 부작용 보완: `syncWithGoal`/`catchUpWithGoal` 병합 전후 커밋 사이에 의존성 매니페스트·lockfile(`package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `package-lock.json`)이 바뀌면 `installDependencies`를 다시 실행한다.
+- 오염 worktree 부작용 보완: 검증 직후 격리된 카드 worktree에서 `cleanAfterVerify`(`git checkout -- . && git clean -fd`, ignored 캐시 유지)를 실행해 검증기가 남긴 미추적·수정 파일 때문에 다음 라운드 `syncWithGoal`이 `WorktreeDirty`로 실패하거나 `catchUpWithGoal`이 건너뛰지 않게 한다.
