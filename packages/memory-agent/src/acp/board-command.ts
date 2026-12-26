@@ -379,7 +379,7 @@ const decisionTexts: (kind: DecisionKind) => {
     assumptions,
   }) => ({
     title: msg`배포 전 검토`,
-    detail: msg`Goal이 ${{ targetBranch }}에 merge되기 전에 검토가 필요합니다. 도메인 변경 ${{ domainChanges }}건, ADR 변경 ${{ adrChanges }}건, 단어사전 변경 ${{ glossaryChanges }}건, 답 없이 기본값으로 진행한 질문 ${{ unansweredDefaults }}건, 에이전트 가정 ${{ assumptions }}건입니다.`,
+    detail: msg`Goal이 ${{ targetBranch }}에 merge되기 전에 검토가 필요합니다. 도메인 변경 ${{ domainChanges }}건, ADR 변경 ${{ adrChanges }}건, 어휘 변경 ${{ glossaryChanges }}건, 답 없이 기본값으로 진행한 질문 ${{ unansweredDefaults }}건, 에이전트 가정 ${{ assumptions }}건입니다.`,
   }),
 });
 
@@ -694,7 +694,7 @@ const refusalTexts = {
   card_not_blocked: msg`막힌 카드만 다시 대기열에 넣을 수 있습니다.`,
   card_not_running: msg`에이전트가 일하는 카드가 아닙니다.`,
   reorder_across_columns: msg`같은 열에 있는 카드의 자리로만 옮길 수 있습니다.`,
-  card_waiting: msg`사람의 판단을 기다리는 카드입니다. 판단에 답하면 옮겨집니다.`,
+  card_waiting: msg`개발자 판단을 기다리는 카드입니다. 판단에 답하면 옮겨집니다.`,
   card_has_dependents: msg`다른 카드가 이 카드를 기다리고 있어 옮길 수 없습니다. 그 카드의 \`/board depends\`를 먼저 고쳐 주십시오.`,
   transfer_target_invalid: msg`같은 프로젝트에서 Plan이 있는 다른 대화로만 옮길 수 있습니다.`,
   plan_dependencies_rejected: msg`카드 사이의 순서(의존 관계)가 맞지 않게 됩니다.`,

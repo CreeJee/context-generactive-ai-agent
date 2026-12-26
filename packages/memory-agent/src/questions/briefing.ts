@@ -83,7 +83,7 @@ export const wikiDiff = (changes: OverlayChanges): WikiDiff => {
       (adr) => `${adr.adrId} ${adr.title}`,
     ),
     ...section(
-      "단어사전",
+      "어휘",
       [
         ["추가", glossaryTerms.added],
         ["수정", glossaryTerms.modified],

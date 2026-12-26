@@ -47,6 +47,8 @@ release. Add a tool name to select part of the graph. For example, run
 - 테스트를 추가할때 명확히 필요한 부분만 테스트를 만들것
 - 하위호환성의 기준점은 github 릴리즈 기준으로만 잡기
 - 확정한 제품과 설계 결정은 [docs/decisions.md](docs/decisions.md)에 날짜와 함께 남기시오.
+- 도메인·위키·실행 표준 어휘와 모호한 `settle*` 금지 기준은 [docs/vocabulary.md](docs/vocabulary.md)와 `lint/wording/policy.ts`를 따른다.
+- 미사용 파일·의존성·내부 export는 `vp run knip:check`로 검사한다(`ready`에 포함됨).
 - 타입으로 확인되지않는 테스트만 만들어야하며, 타입으로 확인이 되는경우 과감히 지워야함
 
 ## 코드 규칙 (ratchet)

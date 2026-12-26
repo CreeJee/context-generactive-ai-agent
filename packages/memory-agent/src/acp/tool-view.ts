@@ -113,11 +113,11 @@ const titles = {
   read_kanban_board: msg({ message: "칸반 보드 읽기", comment: "Tool call title in the editor" }),
   edit_kanban_board: msg({ message: "칸반 보드 편집", comment: "Tool call title in the editor" }),
   read_goal_questions: msg({
-    message: "이해관계자 질문 읽기",
+    message: "도메인 질문 읽기",
     comment: "Tool call title in the editor",
   }),
   edit_goal_questions: msg({
-    message: "이해관계자 질문 편집",
+    message: "도메인 질문 편집",
     comment: "Tool call title in the editor",
   }),
   read_wiki: msg({ message: "위키 읽기", comment: "Tool call title in the editor" }),

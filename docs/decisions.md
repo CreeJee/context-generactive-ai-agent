@@ -7931,3 +7931,14 @@ t3code에서 context-agent 대화가 "응답하는 중에 오류가 났습니다
 - 이어 가는 카드 시도(`deliver`)는 `workspace.lease` 직후 `catchUpWithGoal`로 깨끗하고 병합 중이 아닌 worktree에 Goal 브랜치를 먼저 합친다. 충돌하면 병합을 취소해 worktree를 그대로 두고, 충돌 처리 경로는 `verifyAndIntegrate`의 `resolveConflict` 하나로 둔다.
 - 병합 부작용 보완: `syncWithGoal`/`catchUpWithGoal` 병합 전후 커밋 사이에 의존성 매니페스트·lockfile(`package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `package-lock.json`)이 바뀌면 `installDependencies`를 다시 실행한다.
 - 오염 worktree 부작용 보완: 검증 직후 격리된 카드 worktree에서 `cleanAfterVerify`(`git checkout -- . && git clean -fd`, ignored 캐시 유지)를 실행해 검증기가 남긴 미추적·수정 파일 때문에 다음 라운드 `syncWithGoal`이 `WorktreeDirty`로 실패하거나 `catchUpWithGoal`이 건너뛰지 않게 한다.
+
+## `knip`과 Effect `Schema`·`Rpc` 프리프로세서를 `ready` 검사에 더한다 (2026-12-26)
+
+- 대규모 용어·심볼 리네임 전에 미사용 파일·의존성·내부 export를 자동으로 잡기 위해 `knip@6.56.2`(캐시 패치 포함)와 TS 6 컴파일러 API용 `typescript-legacy@6.0.3`을 도입하고 `vp run knip:check`를 `ready` 게이트에 연결했다.
+- `tools/knip/schemas.ts`는 `~effect/Schema/Schema`와 `~effect/rpc/Rpc` 브랜드가 붙은 계약을 미사용 export 보고에서 제외하고, `tools/knip/check.ts`는 파일 목록·매니페스트·tsconfig·lockfile 지문으로 `node_modules/.cache/knip-check` 캐시를 무효화한다. 두 스크립트 모두 억제 주석 없이 저장소의 `ratchet`·`effecttsgo`·`anti-slop` 규칙을 통과한다.
+- `apps/agent/app/components/ui/*.tsx`와 `*.browser.tsx`는 디자인 시스템 프리미티브 및 Chromium 테스트 자산으로 유지한다. `packages/*`는 `package.json` `exports`(및 `requireRuntime`으로 읽는 `native-io`·`turbovec`)를 공개 경계로 존중해 `includeEntryExports`를 끄고, `src/db/migrations.ts`의 개별 마이그레이션 상수 export와 `src/providers/image-contracts.ts`의 공개 별칭 중복만 `ignoreIssues`로 남겼다.
+
+## 표준 도메인 어휘를 정하고 한국어 문구는 `lint/wording`으로 강제한다 (2026-12-26)
+
+- `context-generactive-t3code`와 용어를 1:1로 맞추기 위해 [docs/vocabulary.md](vocabulary.md)에 표준 어휘를 확정했다: 실행 단위 `Run`/`Statement`(`Turn`은 외부 프로토콜 경계에만 허용), `Vocabulary`(구 `Glossary`/`ProjectTerms`/`단어사전`/`용어집`), `DomainQuestion`(구 `StakeholderQuestion`/`이해관계자 질문`), `DeveloperDecision`(구 `HumanDecision`/`사람의 판단`, 짧은 라벨 `판단` 허용), `WikiProposal`(구 `DistilledOverlay`/`증류 오버레이`), 그리고 모호한 `settle*`/`Settlement` 대신 6개 영역별 구체 동사(`cleanup*`, `resolve*`, `advanceQueue`/`completeRequest`, `finishLogin`, `mergeCompleted`).
+- 1차 전환으로 `lint/wording/policy.ts`의 `glossary`에 금지 표현을 등록해 한국어 문구를 즉시 강제하고, 기존 Lingui 메시지(`board-command.ts`, `tool-view.ts`)와 브리핑 헤더(`questions/briefing.ts`)를 맞췄다. 내부 심볼 리네임(2차)과 HTTP/MCP/도구명 wire 전환(3차)은 별도 단계로 진행한다.

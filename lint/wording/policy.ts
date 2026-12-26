@@ -124,6 +124,17 @@ export const glossary = {
   plan: { use: "Plan", avoid: ["계획", "플랜"] },
   // What a run produced reads as plain Korean.
   outcome: { use: "결과", avoid: ["outcome"] },
+  // Shared terms and phrases across wiki and project runs (docs/vocabulary.md).
+  vocabulary: { use: "어휘", avoid: ["단어사전", "용어집", "glossary", "vocabulary"] },
+  // Role-grouped, code-free product behavior questions (docs/vocabulary.md).
+  domainQuestion: { use: "도메인 질문", avoid: ["이해관계자 질문", "stakeholder question"] },
+  // Kanban and runtime gates resolved by a developer; short label "판단" stays allowed.
+  developerDecision: {
+    use: "개발자 판단",
+    avoid: ["인간 결정", "사람의 결정", "사람의 판단", "human decision"],
+  },
+  // Batch-extracted wiki changes awaiting approval before touching Wiki Base.
+  wikiProposal: { use: "위키 제안", avoid: ["증류 오버레이", "distilled overlay"] },
 } as const satisfies Readonly<Record<string, GlossaryEntry>>;
 
 /** Kiwi tags whose morpheme ends a sentence: final endings, and connective endings before a full stop. */
