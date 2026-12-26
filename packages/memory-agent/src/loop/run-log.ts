@@ -6,6 +6,7 @@ import {
   Effect,
   HashMap,
   Match,
+  Number as Num,
   Option,
   Schedule,
   Schema,
@@ -259,7 +260,7 @@ export const memoryRunLogs = Effect.gen(function* () {
                 told: state.told,
                 written: events.map((event, index) => ({ event, at: count + index })),
               });
-              const replacedThrough = replaced.map((at) => at + 1);
+              const replacedThrough = replaced.map(Num.increment);
               const next = events.reduce(withEvent, { ...state, told });
               return replacedThrough.length === 0
                 ? next

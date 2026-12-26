@@ -1176,7 +1176,7 @@ const runAccepted = Effect.fnUntraced(function* <R>(
         Effect.catch((failure) =>
           Effect.gen(function* () {
             const { parts } = yield* SynchronizedRef.get(streamed);
-            const unanswered = Iterable.every(parts, ({ type }) => type === "response-metadata");
+            const unanswered = Chunk.every(parts, ({ type }) => type === "response-metadata");
             if (
               failure.code !== contextLimitExceededCode ||
               !unanswered ||
