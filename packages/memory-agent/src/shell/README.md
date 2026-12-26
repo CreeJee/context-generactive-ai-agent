@@ -27,7 +27,7 @@
 - `activeCommands` 레지스트리는 `globalThis.__contextGeneractiveAgentShellProcessState`에 하나만 둔다. 번들 중복이나 dev reload로 모듈이 여러 번 평가돼도 exit hook은 하나만 설치된다
 - process `'exit'` 훅이 `activeCommands`를 동기로 읽으므로, 레지스트리는 네이티브 `MutableHashSet`이어야 한다. force 경로의 kill은 동기로 시작한다
 - 명령 환경은 `extendEnv: false`인 `commandEnvironment`를 쓴다. 이름이 `TOKEN`/`SECRET`/`PASSWORD`/`API_KEY`/`AUTH` 등에 맞는 변수는 명령에 넘기지 않는다(R14). `OTEL_*`도 넘기지 않는다. 넘기면 카드가 돌린 테스트의 worker span이 에이전트 수집기로 가고, `OTEL_EXPORTER_OTLP_HEADERS`에 든 인증 헤더도 명령에 보인다
-- POSIX에서는 `detached: true`로 자체 프로세스 그룹을 만든다. 중지는 `SIGTERM`으로 시작하고 3000ms 뒤 `SIGKILL`을 보낸다. 그 뒤 pipe와 `exitStatus`를 각각 최대 100ms만 기다린다(detached 자손이 pipe를 붙잡고 있을 수 있음)
+- POSIX에서는 `detached: true`로 자체 프로세스 그룹을 만든다. 중지는 `SIGTERM`으로 시작하고 3000ms 뒤 `SIGKILL`을 보낸다. 정상 종료(`exitStatus`)와 중지 뒤 모두 pipe는 최대 100ms(`closeGraceMs`)만 기다린다(분리된 자손이나 빌드 서버가 pipe를 붙잡고 있어 끝난 명령이 `timed_out`으로 바뀌지 않게 함). 중지 뒤 `exitStatus`도 최대 100ms만 기다린다
 - 출력 캡처는 stream마다 앞 2KiB와 뒤 14KiB만 남기고, 생략한 바이트 수를 표시한다. 상한은 모델 컨텍스트 크기에 맞춘 값이다
 - `runCommand`는 호스트 실행이다. 경로 규칙도 OS도 스크립트를 가두지 않는다. 승인되거나 읽기로 판정된 스크립트는 사용자 권한 그대로 돈다
 - `read-only.ts`의 판정은 모두 허용 목록이고, 읽을 수 없는 글에는 조심스러운 쪽으로 답한다. 셸을 해석하지 않고 파일 시스템도 읽지 않는다. `looksOnly`의 false는 "위험하다"가 아니라 "승인 길로 간다"는 뜻이다. 프로그램의 표는 `satisfies`로 묶은 고정 조회 표라, 프로그램을 더하는 일은 표에 줄을 더하는 일이다

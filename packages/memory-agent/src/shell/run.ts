@@ -308,10 +308,10 @@ export const runCommand = (options: CommandOptions) =>
       );
 
       const outcome = yield* Effect.raceAll([
-        // Done once the process exited and every pipe it shared closed.
-        Effect.all([handle.exitStatus, drained], { concurrency: 1 }).pipe(
-          Effect.map(([status]) => CommandOutcome.Finished({ status })),
-        ),
+        // Done once the process exited; a detached descendant that kept the pipes gets `closeGraceMs`.
+        Effect.tap(handle.exitStatus, () =>
+          drained.pipe(Effect.timeoutOption(Duration.millis(closeGraceMs))),
+        ).pipe(Effect.map((status) => CommandOutcome.Finished({ status }))),
         Effect.sleep(Duration.seconds(options.timeoutSeconds)).pipe(
           Effect.as(CommandOutcome.Stopped({ reason: "timed_out" })),
         ),

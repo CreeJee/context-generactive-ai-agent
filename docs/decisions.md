@@ -7916,3 +7916,9 @@ t3code에서 context-agent 대화가 "응답하는 중에 오류가 났습니다
 - 원인: 보드 자식(카드 에이전트, 검증자, 충돌 해결자)의 모든 step `assistant` 노드가 일반 대화와 같이 `nodes`에 기록되어 벡터 임베딩 대상에 들어갔고, 계획자 자동 run 뒤(`indexAfterRun`)·임포터 주기 실행(`settleWritten`)·카드 시작마다 도는 `SkillSearch.prepare`/`find_skill`이 Goal 빌드·테스트와 동시에 ONNX 모델을 계속 돌렸다.
 - 결정: 보드 자식(`kanban:*`)이 기록하는 `assistant` 노드에 `detail.boardRun: true`를 남기고 `embeddedKindFilter`·`nodes_embeddable` 인덱스에서 제외한다(기존 DB는 마이그레이션으로 표식 보정). 노드 자체와 lexical 색인은 그대로 유지해 근거 조회·단어 검색에는 남는다.
 - 결정: 활성 Goal 보드(`kanban_goals.status = 'active'`, `phase = 'running'`, `plan.status = 'executing'`, `goal.status != 'paused'`)가 도는 동안에는 `indexAfterRun`·`Importer` `settleWritten`·`SkillSearch`의 벡터 임베딩(및 후속 해석)을 멈추고 모델 없는 lexical 색인·BM25 단어 검색만 수행한다. Goal이 일시정지되거나 끝나면 다시 벡터 색인이 이어진다.
+
+## 끝난 명령은 분리된 자식이 파이프를 잡고 있어도 기다리지 않는다 (2026-12-26)
+
+`runCommand`는 정상 종료(`exitStatus`) 뒤에도 stdout/stderr pipe가 모두 닫힐 때까지 끝없이 기다렸다. 빌드 서버처럼 분리된 자손 프로세스가 상속한 pipe를 붙잡고 있으면, 이미 0으로 끝난 명령도 `timed_out`으로 바뀐다.
+
+- 이제 정상 종료 뒤에도 중지 경로와 같게 `drained`를 최대 100ms(`closeGraceMs`)만 기다리고 종료 코드로 판정한다.

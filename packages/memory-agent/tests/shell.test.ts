@@ -236,16 +236,55 @@ layer(NodeServices.layer, { excludeTestServices: true })((it) => {
               Effect.ignore,
             ),
           );
+          const holdCommand = (yield* Effect.forEach(
+            [process.execPath, holdStdio, pidFile],
+            (part) => Schema.encodeEffect(Schema.fromJsonString(Schema.String))(part),
+            { concurrency: 1 },
+          )).join(" ");
           const result = yield* runCommand({
             ...options(cwd),
-            command: (yield* Effect.forEach(
-              [process.execPath, holdStdio, pidFile],
-              (part) => Schema.encodeEffect(Schema.fromJsonString(Schema.String))(part),
-              { concurrency: 1 },
-            )).join(" "),
+            command: `${holdCommand}; sleep 30`,
             timeoutSeconds: 1.5,
           });
           expect(result.status).toBe("timed_out");
+          expect(result.durationMs).toBeLessThan(4_500);
+        }),
+      8_000,
+    );
+
+    it.effect(
+      "settles once the command exits even when a detached Node child keeps the output pipes open",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* workdir();
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const holdStdio = yield* path.fromFileUrl(
+            new URL("./support/hold-stdio.ts", import.meta.url),
+          );
+          const pidFile = path.join(cwd, "detached.pid");
+          yield* Effect.addFinalizer(() =>
+            fs.readFileString(pidFile).pipe(
+              Effect.flatMap((pid) =>
+                Effect.try({
+                  try: () => process.kill(Number(pid), "SIGKILL"),
+                  catch: (cause) => new Cause.UnknownError(cause),
+                }),
+              ),
+              Effect.ignore,
+            ),
+          );
+          const holdCommand = (yield* Effect.forEach(
+            [process.execPath, holdStdio, pidFile],
+            (part) => Schema.encodeEffect(Schema.fromJsonString(Schema.String))(part),
+            { concurrency: 1 },
+          )).join(" ");
+          const result = yield* runCommand({
+            ...options(cwd),
+            command: holdCommand,
+            timeoutSeconds: 10,
+          });
+          expect(result).toMatchObject({ status: "succeeded", exitCode: 0 });
           expect(result.durationMs).toBeLessThan(4_500);
         }),
       8_000,
