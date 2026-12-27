@@ -2,7 +2,7 @@ import * as Num from "effect/Number";
 import { Array as EffectArray, Effect, Option } from "effect";
 import { isTruthy } from "../src/truthy.ts";
 import type { StoredMessage } from "../src/chat-store/schema.ts";
-import { recentRawUserTurns, retrievalTokenLimit } from "../src/agent/compaction-policy.ts";
+import { recentRawUserStatements, retrievalTokenLimit } from "../src/agent/compaction-policy.ts";
 import {
   compactEffect,
   estimateConversation,
@@ -115,13 +115,13 @@ const nodeText = (id: string) => {
 
 /** The session's summary, written on through the turns before the latest two. */
 function sessionSummary(turns: number): Option.Option<SessionSummary> {
-  const through = turns - recentRawUserTurns;
+  const through = turns - recentRawUserStatements;
   const decision =
     through < 14 ? "배포 창은 화요일 오후라는 초기 결정" : "배포 창은 목요일 오후라는 최신 정정";
   return Option.liftPredicate(
     {
       text: `- ${decision}을 포함해 1-${through}턴을 요약했다. (node ${nodeId(through)})`,
-      end: SummaryEnd.cases.Turn.make({ turn: through, nodeId: nodeId(through + 1) }),
+      end: SummaryEnd.cases.Statement.make({ statement: through, nodeId: nodeId(through + 1) }),
     },
     () => through > 0,
   );

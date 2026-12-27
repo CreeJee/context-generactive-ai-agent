@@ -8,14 +8,14 @@ import {
 import type { ImageFeatureStatus } from "./contracts.ts";
 import type { ImageRouteDecision } from "./image-router.ts";
 
-export interface ImageTurnIntent {
+export interface ImageRunIntent {
   readonly kind: "none" | "generate_image";
   readonly source: "composer_action" | "api";
 }
 
 export interface ImageContextGateInput {
   readonly status: ImageFeatureStatus;
-  readonly intent: ImageTurnIntent;
+  readonly intent: ImageRunIntent;
   readonly route: ImageRouteDecision | null;
 }
 

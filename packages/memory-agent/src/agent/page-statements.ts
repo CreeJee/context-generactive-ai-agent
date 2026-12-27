@@ -15,7 +15,7 @@ import { type StoredMessage, StoredUserMessage } from "../chat-store/schema.ts";
  */
 
 /** The user messages of a request as the thread keeps them, each with the time the server received it. */
-export const pageTurns = (messages: ReadonlyArray<typeof StoredUserMessage.Type>) =>
+export const pageStatements = (messages: ReadonlyArray<typeof StoredUserMessage.Type>) =>
   Effect.map(DateTime.now, (now) =>
     messages.map((message) =>
       StoredUserMessage.make({ ...message, createdAt: DateTime.formatIso(now) }),
@@ -23,7 +23,7 @@ export const pageTurns = (messages: ReadonlyArray<typeof StoredUserMessage.Type>
   );
 
 /** The stored thread with the turns it does not hold yet. Stored messages stay as they were saved. */
-export const withPageTurns: {
+export const withPageStatements: {
   (
     turns: ReadonlyArray<typeof StoredUserMessage.Type>,
   ): (stored: ReadonlyArray<StoredMessage>) => Array<StoredMessage>;

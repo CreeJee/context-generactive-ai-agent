@@ -8,7 +8,7 @@ import { modelFailureOf, runChat, type RunHook } from "../loop/run.ts";
 import { cutOutside, finishedRun, retriedAfter, RunStore, type StoredRun } from "../loop/store.ts";
 import { chatSnapshot } from "../chat-state/snapshot.ts";
 import { projectInstructionsHook } from "./project-instructions.ts";
-import { pageTurns, withPageTurns } from "./page-turns.ts";
+import { pageStatements, withPageStatements } from "./page-statements.ts";
 import { aborted } from "../runtime/aborted.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { workflowActions } from "../workflow/actions.ts";
@@ -298,10 +298,10 @@ export class AgentOperationFailed extends Schema.TaggedError<
 }) {}
 
 /** The run read its user turn as evidence before the turn was admitted: a defect in the run. */
-class UserTurnReadEarly extends Schema.TaggedError<
-  UserTurnReadEarly,
+class UserStatementReadEarly extends Schema.TaggedError<
+  UserStatementReadEarly,
   { readonly brand: unique symbol }
->()("UserTurnReadEarly", {}) {}
+>()("UserStatementReadEarly", {}) {}
 
 /**
  * Where the file tools work, how to change files without losing the user's edits, the current
@@ -356,7 +356,7 @@ export const workspaceInstructions: {
 /** How attached images are referred to in the user's text. */
 export const attachmentInstructions = `Images the user attached arrive with their message, in order. "#1" in the user's text means the first attached image, "#2" the second, and so on. If an image did not arrive or cannot be read, say so instead of guessing its contents.`;
 
-interface UserTurn {
+interface UserStatement {
   readonly text: string;
   readonly imageUrls: readonly string[];
 }
@@ -373,7 +373,7 @@ const isCurrentMemo = (match: MemoryMatch) =>
 const UrlImageSource = Schema.Struct({ type: Schema.Literal("url"), value: Schema.String });
 
 /** The text and image URLs of a new user turn. Images held inline are not kept. */
-const userTurn = (content: (typeof StoredUserMessage.Type)["content"]): UserTurn =>
+const userStatement = (content: (typeof StoredUserMessage.Type)["content"]): UserStatement =>
   Schema.is(Schema.String)(content)
     ? { text: content, imageUrls: [] }
     : {
@@ -857,7 +857,7 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
    * while a retry of it waits, and while one it should get is not stored yet: the retry run goes
    * first and tells what waits. A wait that cannot be read counts as one.
    */
-  const afterFailedTurn = (sessionId: string, last: StoredRun) =>
+  const afterFailedRun = (sessionId: string, last: StoredRun) =>
     Effect.gen(function* () {
       if (last.status !== "failed" || cutByRestart(last) || last.finishedAt === null)
         return Option.none<string>();
@@ -921,10 +921,10 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         Effect.gen(function* () {
           const currentUser = yield* nodes.latestOfKind(sessionId, "user");
           if (!isTruthy(currentUser)) return null;
-          const recentTurns = (yield* nodes.recentOfKind(sessionId, "user", 3)).map(
+          const recentStatements = (yield* nodes.recentOfKind(sessionId, "user", 3)).map(
             (node) => node.text,
           );
-          const query = EffectArray.dedupe([...retrievalSeed, ...recentTurns])
+          const query = EffectArray.dedupe([...retrievalSeed, ...recentStatements])
             .filter((text) => text.length > 0)
             .join("\n")
             .slice(0, 6_000);
@@ -2019,7 +2019,7 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           internalFollowup !== null && !InternalFollowup.$is("queued")(internalFollowup)
             ? null
             : Option.getOrNull(
-                Option.map(EffectArray.last(messages), ({ content }) => userTurn(content)),
+                Option.map(EffectArray.last(messages), ({ content }) => userStatement(content)),
               );
         const lastMessage = messages.at(-1);
         if (turn !== null && isTruthy(lastMessage) && isEmptyUserText(lastMessage))
@@ -2060,23 +2060,23 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         const userNode = yield* Ref.make(
           turn !== null ? null : yield* nodes.latestOfKind(sessionId, "user"),
         );
-        const keptTurn = turn !== null ? (yield* redactor.redactText(turn.text)).text : null;
-        const persistUserTurn = Effect.gen(function* () {
-          if (keptTurn === null) return;
+        const keptStatement = turn !== null ? (yield* redactor.redactText(turn.text)).text : null;
+        const persistUserStatement = Effect.gen(function* () {
+          if (keptStatement === null) return;
           const appended = yield* nodes.append({
             projectId,
             sessionId,
             kind: "user",
-            text: keptTurn,
+            text: keptStatement,
           });
           yield* Ref.set(userNode, appended);
           yield* attachments.link(appended.id, attached);
           if (title === null) yield* events.publishProject(projectId, "sessions");
         });
         const userNodeId = Effect.flatMap(Ref.get(userNode), (node) =>
-          isTruthy(node) ? Effect.succeed(node.id) : Effect.die(UserTurnReadEarly.make({})),
+          isTruthy(node) ? Effect.succeed(node.id) : Effect.die(UserStatementReadEarly.make({})),
         );
-        if (newGoalRun === null) yield* persistUserTurn;
+        if (newGoalRun === null) yield* persistUserStatement;
         if (!isTruthy(yield* Ref.get(userNode)) && !(turn !== null))
           return refused({ error: "no_user_turn" });
 
@@ -2113,9 +2113,9 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
             replyTo: Effect.asSome(userNodeId),
             externalAgent: answeredBy,
           };
-          const conversation = withPageTurns(
+          const conversation = withPageStatements(
             yield* runStore.thread(sessionId),
-            yield* pageTurns(messages),
+            yield* pageStatements(messages),
           );
           const model = yield* externalModel({
             agent: answeredBy,
@@ -2276,7 +2276,7 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           );
           const afterFailure =
             cutFollowup === null && isTruthy(last)
-              ? yield* afterFailedTurn(sessionId, last)
+              ? yield* afterFailedRun(sessionId, last)
               : Option.none<string>();
           const resumedAfter =
             cutFollowup === null && isTruthy(last)
@@ -2528,8 +2528,8 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         // The page sends only its new user turn; a turn the thread already holds is not added again.
         // An automatic run starts from the orchestrator's message instead.
         const stored = yield* runStore.thread(sessionId);
-        const conversation = withPageTurns(stored, [
-          ...(yield* pageTurns(messages)),
+        const conversation = withPageStatements(stored, [
+          ...(yield* pageStatements(messages)),
           ...(situation.orchestrator === null ? [] : [situation.orchestrator]),
         ]);
 
@@ -2662,7 +2662,7 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
             }),
           );
           if (Result.isFailure(admitted)) return refused(admitted.failure);
-          yield* persistUserTurn;
+          yield* persistUserStatement;
         }
         const loopEvents = runChat(
           {
@@ -3650,7 +3650,7 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           // it still starts a run.
           const afterFailure = resumes
             ? Option.none<string>()
-            : yield* afterFailedTurn(sessionId, last);
+            : yield* afterFailedRun(sessionId, last);
           // After the user resumed the Goal a run their stop ended, what came meanwhile starts a run.
           const resumedAfter = resumes ? false : yield* resumedAfterStop(sessionId, last);
           if (!resumes && Option.isNone(afterFailure) && !resumedAfter) return;

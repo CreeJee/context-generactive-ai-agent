@@ -5,7 +5,7 @@
  */
 export const defaultSummaryStartPercent = 50;
 /** Latest user turns always sent in their original form. */
-export const recentRawUserTurns = 2;
+export const recentRawUserStatements = 2;
 /** How long a session's summary gets, in characters. */
 export const summaryCharacters = 6_000;
 /** How much of what is summarized at once the summarizer reads, in characters. */

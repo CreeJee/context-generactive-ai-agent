@@ -192,7 +192,7 @@ testAgent()("forking a conversation", (it) => {
         const forks = yield* SessionForks;
         const throughTurn: SessionSummary = {
           text: "첫 턴의 요약",
-          end: SummaryEnd.cases.Turn.make({ turn: 1, nodeId: "second-turn" }),
+          end: SummaryEnd.cases.Statement.make({ statement: 1, nodeId: "second-turn" }),
         };
         yield* metadata.replaceSummary(at.sessionId, Option.none(), throughTurn);
         yield* metadata.set(manualCompactionNamespace, at.sessionId, { compacted: true });

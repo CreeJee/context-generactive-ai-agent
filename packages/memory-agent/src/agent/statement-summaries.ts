@@ -22,18 +22,18 @@ import {
 } from "./compaction.ts";
 import { sessionSummarizer } from "./session-summary.ts";
 
-export class TurnSummaryFailed extends Schema.TaggedError<
-  TurnSummaryFailed,
+export class StatementSummaryFailed extends Schema.TaggedError<
+  StatementSummaryFailed,
   { readonly brand: unique symbol }
->()("TurnSummaryFailed", {
+>()("StatementSummaryFailed", {
   operation: Schema.Literals(["load-messages", "load-state"]),
   cause: Schema.optional(Schema.Defect()),
 }) {}
 
 const summaryFailed =
-  (operation: TurnSummaryFailed["operation"]) =>
+  (operation: StatementSummaryFailed["operation"]) =>
   <E>(cause: E) =>
-    TurnSummaryFailed.make({ operation, cause });
+    StatementSummaryFailed.make({ operation, cause });
 
 const make = Effect.fnUntraced(function* (automatic: boolean) {
   const scope = yield* Effect.scope;
@@ -138,11 +138,12 @@ const make = Effect.fnUntraced(function* (automatic: boolean) {
 });
 
 /** The session's summary of its earlier turns, written after its runs. */
-export class TurnSummaries extends Context.Service<
-  TurnSummaries,
+export class StatementSummaries extends Context.Service<
+  StatementSummaries,
   Effect.Success<ReturnType<typeof make>>
->()("memory-agent/agent/turn-summaries/TurnSummaries") {
-  static readonly layerNoDeps = (automatic = true) => Layer.effect(TurnSummaries, make(automatic));
+>()("memory-agent/agent/statement-summaries/StatementSummaries") {
+  static readonly layerNoDeps = (automatic = true) =>
+    Layer.effect(StatementSummaries, make(automatic));
   static readonly layer = (automatic = true) =>
-    TurnSummaries.layerNoDeps(automatic).pipe(Layer.provide(NodeCrypto.layer));
+    StatementSummaries.layerNoDeps(automatic).pipe(Layer.provide(NodeCrypto.layer));
 }

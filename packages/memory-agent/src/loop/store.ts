@@ -865,7 +865,7 @@ const make = Effect.gen(function* () {
     text: row.text,
     end:
       row.nextCallId === null
-        ? SummaryEnd.cases.Turn.make({ turn: row.nextTurn, nodeId: row.nextTurnNodeId })
+        ? SummaryEnd.cases.Statement.make({ statement: row.nextTurn, nodeId: row.nextTurnNodeId })
         : SummaryEnd.cases.Step.make({ callId: row.nextCallId }),
   });
   const storedSummary = (sessionId: string) =>
@@ -889,13 +889,13 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const current = yield* storedSummary(sessionId);
         if (!sameSummary(current, from)) return false;
-        const [turn, callId] = SummaryEnd.match(next.end, {
-          Turn: ({ turn, nodeId }) => [{ turn, nodeId }, null] as const,
+        const [statement, callId] = SummaryEnd.match(next.end, {
+          Statement: ({ statement, nodeId }) => [{ statement, nodeId }, null] as const,
           Step: ({ callId }) => [null, callId] as const,
         });
         yield* sql`INSERT INTO session_summaries
             (session_id, text, next_turn, next_turn_node_id, next_call_id)
-          VALUES (${sessionId}, ${next.text}, ${turn?.turn ?? null}, ${turn?.nodeId ?? null},
+          VALUES (${sessionId}, ${next.text}, ${statement?.statement ?? null}, ${statement?.nodeId ?? null},
             ${callId})
           ON CONFLICT(session_id) DO UPDATE SET text = excluded.text,
             next_turn = excluded.next_turn, next_turn_node_id = excluded.next_turn_node_id,

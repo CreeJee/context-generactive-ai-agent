@@ -294,7 +294,7 @@ export {
   type ImageContextGateDecision,
   type ImageContextGateInput,
   type ImageFeatureApi,
-  type ImageTurnIntent,
+  type ImageRunIntent,
 } from "./providers/image-feature.ts";
 export { ImageFeatureStatus } from "./providers/contracts.ts";
 export {
@@ -483,7 +483,7 @@ export { Importer, ImportWorkerFailed, ImportActivity } from "./imports/importer
 export { ImportFailure, ImportOverview, UnplacedFolder } from "./imports/contracts.ts";
 export { ImportSourceName } from "./imports/items.ts";
 export { ContextEngines } from "./agent/context-engine.ts";
-export { TurnSummaries } from "./agent/turn-summaries.ts";
+export { StatementSummaries } from "./agent/statement-summaries.ts";
 export { MessageQueue, QueueChangeRefused } from "./queue/queue.ts";
 export { QueueDelivery, queueDeliveredEvent, type DeliveryBinding } from "./queue/delivery.ts";
 export {

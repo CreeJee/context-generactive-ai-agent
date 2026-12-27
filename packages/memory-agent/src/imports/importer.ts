@@ -119,9 +119,9 @@ const rpcSession = (setup: ImportWorkerSetup) =>
     // Each piece of a pass is written while the server's connection is held for it, in line with
     // the server's own statements (`write-turns.ts`).
     const sql = yield* SqlClient.SqlClient;
-    yield* client.WriteTurns().pipe(
+    yield* client.WriteSlots().pipe(
       Stream.runForEach(() =>
-        Effect.scoped(Effect.andThen(sql.reserve, client.Turn())).pipe(
+        Effect.scoped(Effect.andThen(sql.reserve, client.WriteSlot())).pipe(
           // A turn not given only makes that piece wait out its timeout.
           Effect.ignore,
         ),

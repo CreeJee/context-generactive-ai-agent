@@ -16,7 +16,7 @@ import { AgentChat } from "./agent/chat.ts";
 import { ProjectImprovement } from "./improve/discovery.ts";
 import { ApiUsage } from "./agent/api-usage.ts";
 import { ContextEngines } from "./agent/context-engine.ts";
-import { TurnSummaries } from "./agent/turn-summaries.ts";
+import { StatementSummaries } from "./agent/statement-summaries.ts";
 import { ReportDiagnoser } from "./report/diagnosis.ts";
 import { StructuredGeneration } from "./generation/generate.ts";
 import { ChatState } from "./chat-state/chat-state.ts";
@@ -436,7 +436,7 @@ function memoryAgentLayerBody(storageRoot: string, options: MemoryAgentLayerOpti
     SkillReviews.layer,
     QueueDelivery.layer,
     ContextEngines.layer.pipe(
-      Layer.provideMerge(TurnSummaries.layer(options.summarizeAutomatically)),
+      Layer.provideMerge(StatementSummaries.layer(options.summarizeAutomatically)),
     ),
     ReportDiagnoser.layer,
     StructuredGeneration.layer,

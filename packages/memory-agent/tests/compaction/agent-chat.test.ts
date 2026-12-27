@@ -4,7 +4,7 @@ import { AgentChat } from "../../src/agent/chat.ts";
 import { budgetFor, messageText } from "../../src/agent/compaction.ts";
 import { SummaryEnd } from "../../src/chat-store/metadata.ts";
 import { GlobalConfig, type Settings } from "../../src/config/global-config.ts";
-import { TurnSummaries } from "../../src/agent/turn-summaries.ts";
+import { StatementSummaries } from "../../src/agent/statement-summaries.ts";
 import { AgUiEvent } from "../../src/loop/chunks.ts";
 import { RunStore } from "../../src/loop/store.ts";
 import { Nodes } from "../../src/memory/nodes.ts";
@@ -163,7 +163,7 @@ testAgent({ testProvider: {} })("compaction through AgentChat", (it) => {
         // are already summarized and the two most recent user turns must stay raw.
         yield* (yield* RunStore).chatMetadata.replaceSummary(at.sessionId, Option.none(), {
           text: "- 결정 보존",
-          end: SummaryEnd.cases.Turn.make({ turn: 4, nodeId: userNodes[4].id }),
+          end: SummaryEnd.cases.Statement.make({ statement: 4, nodeId: userNodes[4].id }),
         });
         const before = yield* nextRequest(messages, at.sessionId, budgetFor(200_000));
         const result = yield* (yield* AgentChat).compact(at.sessionId);
@@ -198,7 +198,7 @@ testAgent({ testProvider: {} })("compaction through AgentChat", (it) => {
     Effect.gen(function* () {
       const at = yield* freshSession;
       yield* savedConversation(at, ["네", "네", "네", "네", "네"]);
-      const summaries = yield* TurnSummaries;
+      const summaries = yield* StatementSummaries;
       const selection = yield* (yield* ActiveProvider).selected;
       const summary = (yield* RunStore).chatMetadata.summary(at.sessionId);
 
@@ -216,7 +216,7 @@ testAgent({ testProvider: {} })("compaction through AgentChat", (it) => {
     Effect.gen(function* () {
       const at = yield* freshSession;
       yield* savedConversation(at, ["네", "네", "네", "네", "네"]);
-      const summaries = yield* TurnSummaries;
+      const summaries = yield* StatementSummaries;
       const selection = yield* (yield* ActiveProvider).selected;
       const summary = (yield* RunStore).chatMetadata.summary(at.sessionId);
       yield* settingsForTest({ summaryStartPercent: 0 });
@@ -239,7 +239,7 @@ testAgent({ testProvider: {} })("compaction through AgentChat", (it) => {
         at,
         Array.from({ length: 9 }, () => "네"),
       );
-      const summaries = yield* TurnSummaries;
+      const summaries = yield* StatementSummaries;
       const selection = yield* (yield* ActiveProvider).selected;
       yield* settingsForTest({ summaryStartPercent: 0 });
       const { chatMetadata, saveThread } = yield* RunStore;
@@ -248,7 +248,7 @@ testAgent({ testProvider: {} })("compaction through AgentChat", (it) => {
       expect(yield* chatMetadata.summary(at.sessionId)).toEqual(
         Option.some({
           text: "- 사용자 메시지 8개",
-          end: SummaryEnd.cases.Turn.make({ turn: 8, nodeId: userNodes[8].id }),
+          end: SummaryEnd.cases.Statement.make({ statement: 8, nodeId: userNodes[8].id }),
         }),
       );
       // Two more turns: only the two now before the latest two are read, after the summary so far.
@@ -272,7 +272,7 @@ testAgent({ testProvider: {} })("compaction through AgentChat", (it) => {
       expect(yield* chatMetadata.summary(at.sessionId)).toEqual(
         Option.some({
           text: "- 사용자 메시지 8개\n- 사용자 메시지 2개",
-          end: SummaryEnd.cases.Turn.make({ turn: 10, nodeId: more[0].id }),
+          end: SummaryEnd.cases.Statement.make({ statement: 10, nodeId: more[0].id }),
         }),
       );
     }),

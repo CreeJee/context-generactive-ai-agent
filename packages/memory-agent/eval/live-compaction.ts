@@ -26,7 +26,7 @@ import { ActiveProvider } from "../src/providers/active-provider.ts";
 import { ProviderRegistry } from "../src/providers/registry.ts";
 import { SubscriptionProviderRegistry } from "../src/providers/subscriptions.ts";
 import { Sessions } from "../src/sessions/sessions.ts";
-import { TurnSummaries } from "../src/agent/turn-summaries.ts";
+import { StatementSummaries } from "../src/agent/statement-summaries.ts";
 import { pilotGuarded, pilotStopped, type PilotRequest } from "./pilot-guard.ts";
 import { exceedsRequestTokenBudget } from "./request-token-budget.ts";
 
@@ -129,7 +129,7 @@ const runArm = Effect.fn("eval.runArm")(function* (variant: "auto" | "auto-plus-
         agent: yield* AgentChat,
         chat: yield* inProcessChatApi,
         usage: yield* ApiUsage,
-        summaries: yield* TurnSummaries,
+        summaries: yield* StatementSummaries,
         selection: yield* (yield* ActiveProvider).selected,
         metadata: (yield* RunStore).chatMetadata,
         sessionId: session.id,

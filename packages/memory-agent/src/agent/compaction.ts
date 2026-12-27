@@ -45,7 +45,7 @@ import {
   idleInputTokens,
   mcpPreviewCharacters,
   recentRawSteps,
-  recentRawUserTurns,
+  recentRawUserStatements,
   summaryCharacters,
   summaryFailureLimit,
   summaryInputCharacters,
@@ -290,7 +290,7 @@ const changed = (
 ) => after.length !== before.length || after.some((message, index) => message !== before[index]);
 
 /** Where each user turn of a conversation starts; the orchestrator's messages are none. */
-export const userTurns = (messages: ReadonlyArray<ConversationMessage>) =>
+export const userStatements = (messages: ReadonlyArray<ConversationMessage>) =>
   messages.flatMap((message, index) =>
     message.role === "user" && message.orchestrator === undefined ? [index] : [],
   );
@@ -299,15 +299,15 @@ export const userTurns = (messages: ReadonlyArray<ConversationMessage>) =>
  * Whether a user message is the turn a node recorded. Memory keeps a turn without a pasted key,
  * so a node with a hidden secret matches whatever the message says.
  */
-const sameTurnBody = (message: ConversationMessage | undefined, recorded: string | null) =>
+const sameStatementBody = (message: ConversationMessage | undefined, recorded: string | null) =>
   message?.role === "user" &&
   recorded !== null &&
   (messageText(message) === recorded || recorded.includes("[redacted:"));
-const sameTurn: {
+const sameStatement: {
   (
     recorded: string | null,
-  ): (message: ConversationMessage | undefined) => ReturnType<typeof sameTurnBody>;
-} & typeof sameTurnBody = EffectFunction.dual(2, sameTurnBody);
+  ): (message: ConversationMessage | undefined) => ReturnType<typeof sameStatementBody>;
+} & typeof sameStatementBody = EffectFunction.dual(2, sameStatementBody);
 
 /** Where `/compact` records how far it compacted a session's conversation. */
 export const manualCompactionNamespace = "memory-agent/manual-compaction";
@@ -425,10 +425,10 @@ const memoryReadFailed = (cause: { readonly _tag: string }) =>
   });
 
 /** The user node a summary that ends at a user turn names, to tell whether the turn is still it. */
-const turnNodeOf = (summary: Option.Option<SessionSummary>) =>
+const statementNodeOf = (summary: Option.Option<SessionSummary>) =>
   Option.flatMap(summary, ({ end }) =>
     SummaryEnd.match(end, {
-      Turn: ({ nodeId }) => Option.some(nodeId),
+      Statement: ({ nodeId }) => Option.some(nodeId),
       Step: () => Option.none(),
     }),
   );
@@ -445,7 +445,7 @@ const memoryLookups = Effect.fnUntraced(function* (
   const [results, texts] = yield* Effect.all(
     [
       sources.toolResultIds(answeredToolCalls(messages)),
-      sources.nodeTexts(Option.toArray(turnNodeOf(summary))),
+      sources.nodeTexts(Option.toArray(statementNodeOf(summary))),
     ],
     { concurrency: 1 },
   ).pipe(Effect.mapError(memoryReadFailed));
@@ -466,17 +466,17 @@ const shorten: {
   (limit: number): (text: string) => string;
 } & typeof shortenBody = EffectFunction.dual(2, shortenBody);
 
-const recordedTurnsBody = (
+const recordedStatementsBody = (
   messages: ReadonlyArray<ConversationMessage>,
   recorded: ReadonlyArray<RecordedUserMessage>,
 ): ReadonlyArray<Option.Option<RecordedUserMessage>> =>
   EffectArray.mapAccum(
-    userTurns(messages),
+    userStatements(messages),
     0,
     (from, at): readonly [number, Option.Option<RecordedUserMessage>] =>
       Option.match(
         EffectArray.findFirstIndex(recorded.slice(from), (message) =>
-          sameTurn(messages[at], message.text),
+          sameStatement(messages[at], message.text),
         ),
         {
           onNone: () => [from, Option.none()],
@@ -488,13 +488,13 @@ const recordedTurnsBody = (
  * The node memory recorded for each user turn of `messages`, oldest first: none for a turn it did
  * not record, or one of a branch the user went back from. Memory records the turns in order.
  */
-export const recordedTurns: {
+export const recordedStatements: {
   (
     recorded: ReadonlyArray<RecordedUserMessage>,
   ): (
     messages: ReadonlyArray<ConversationMessage>,
   ) => ReadonlyArray<Option.Option<RecordedUserMessage>>;
-} & typeof recordedTurnsBody = EffectFunction.dual(2, recordedTurnsBody);
+} & typeof recordedStatementsBody = EffectFunction.dual(2, recordedStatementsBody);
 
 /**
  * The words of the user in these turns that no later message of theirs corrected or retracted, as
@@ -672,7 +672,7 @@ const unanswered = (messages: ReadonlyArray<ConversationMessage>) => {
 const alwaysSent = (messages: ReadonlyArray<ConversationMessage>) =>
   HashSet.union(
     HashSet.add(
-      HashSet.fromIterable(userTurns(messages).slice(-recentRawUserTurns)),
+      HashSet.fromIterable(userStatements(messages).slice(-recentRawUserStatements)),
       runStart(messages),
     ),
     HashSet.fromIterable(unanswered(messages)),
@@ -862,12 +862,12 @@ const placedEnd = (
   messages: ReadonlyArray<ConversationMessage>,
   end: SummaryEnd,
   nodeText: (id: string) => string | null,
-  turnOffset: number,
+  statementOffset: number,
 ): Option.Option<number> =>
   SummaryEnd.match(end, {
-    Turn: ({ turn, nodeId }) =>
-      Option.filter(EffectArray.get(userTurns(messages), turn - turnOffset), (at) =>
-        sameTurn(messages[at], nodeText(nodeId)),
+    Statement: ({ statement, nodeId }) =>
+      Option.filter(EffectArray.get(userStatements(messages), statement - statementOffset), (at) =>
+        sameStatement(messages[at], nodeText(nodeId)),
       ),
     Step: ({ callId }) =>
       EffectArray.findFirstIndex(messages, (message) =>
@@ -882,17 +882,17 @@ const placedEnd = (
 const endAt = (
   messages: ReadonlyArray<ConversationMessage>,
   turns: ReadonlyArray<Option.Option<RecordedUserMessage>>,
-  turnOffset: number,
+  statementOffset: number,
   index: number,
 ): Option.Option<SummaryEnd> =>
   Option.orElse(
     Option.map(firstCallOf(messages[index]), (callId) => SummaryEnd.cases.Step.make({ callId })),
     () =>
       Option.flatMap(
-        EffectArray.findFirstIndex(userTurns(messages), (at) => at === index),
-        (turn) =>
-          Option.map(Option.flatten(EffectArray.get(turns, turn)), ({ id }) =>
-            SummaryEnd.cases.Turn.make({ turn: turn + turnOffset, nodeId: id }),
+        EffectArray.findFirstIndex(userStatements(messages), (at) => at === index),
+        (statement) =>
+          Option.map(Option.flatten(EffectArray.get(turns, statement)), ({ id }) =>
+            SummaryEnd.cases.Statement.make({ statement: statement + statementOffset, nodeId: id }),
           ),
       ),
   );
@@ -974,9 +974,9 @@ const prepare = Effect.fnUntraced(function* <M extends ConversationMessage>(opti
   readonly messages: ReadonlyArray<M>;
   readonly state: CompactionState;
   readonly sources: CompactionSources;
-  readonly turnOffset: number;
+  readonly statementOffset: number;
 }) {
-  const { state, sources, turnOffset } = options;
+  const { state, sources, statementOffset } = options;
   // A record for a longer conversation was made for another one.
   const manual =
     state.manual.clearedThrough <= options.messages.length ? state.manual : noManualCompaction;
@@ -990,8 +990,8 @@ const prepare = Effect.fnUntraced(function* <M extends ConversationMessage>(opti
     sources.userMessages ?? Effect.succeed(EffectArray.empty<RecordedUserMessage>()),
     memoryReadFailed,
   );
-  const turns = userTurns(messages);
-  const turnRecords = recordedTurns(messages, recorded);
+  const turns = userStatements(messages);
+  const turnRecords = recordedStatements(messages, recorded);
   const recall = recallOf(toolResultId);
   const kept = alwaysSent(messages);
 
@@ -1003,7 +1003,7 @@ const prepare = Effect.fnUntraced(function* <M extends ConversationMessage>(opti
   // still in progress.
   const cleared = clearAnswered(byHand, recall.cleared, true);
   const placed = Option.flatMap(state.summary, (summary) =>
-    Option.map(placedEnd(messages, summary.end, nodeText, turnOffset), (at): Cut => ({
+    Option.map(placedEnd(messages, summary.end, nodeText, statementOffset), (at): Cut => ({
       summary: Option.some(summary),
       summarized: at,
       cut: at,
@@ -1048,7 +1048,7 @@ const prepare = Effect.fnUntraced(function* <M extends ConversationMessage>(opti
     turns,
     recall,
     toolResultId,
-    endAt: (index: number) => endAt(messages, turnRecords, turnOffset, index),
+    endAt: (index: number) => endAt(messages, turnRecords, statementOffset, index),
     leavesOut,
     sending,
   };
@@ -1202,7 +1202,7 @@ export const compactEffect = Effect.fnUntraced(function* <M extends Conversation
    */
   readonly prepared?: boolean;
   /** User turns a model handoff left out before `messages`. */
-  readonly turnOffset?: number;
+  readonly statementOffset?: number;
   /**
    * Summarizes what the request leaves out before it is sent; without it, a note stands in for
    * it.
@@ -1214,7 +1214,7 @@ export const compactEffect = Effect.fnUntraced(function* <M extends Conversation
     messages: options.messages,
     state: options.state,
     sources,
-    turnOffset: options.turnOffset ?? 0,
+    statementOffset: options.statementOffset ?? 0,
   });
   const { messages, current, start, sending, recall } = at;
   const keep = keptOf(budget.leaveOutAt);
@@ -1337,14 +1337,14 @@ export const summarizeEarlierTurns = Effect.fnUntraced(function* (options: {
   readonly writer: SummaryWriter;
   readonly threshold: Option.Option<number>;
 }) {
-  const at = yield* prepare({ ...options, turnOffset: 0 });
+  const at = yield* prepare({ ...options, statementOffset: 0 });
   const { messages, start } = at;
   const small = Option.exists(
     options.threshold,
     (threshold) => !at.placed && estimateConversation(at.sending(at.current, start)) <= threshold,
   );
   const target = Option.filter(
-    EffectArray.get(at.turns, at.turns.length - recentRawUserTurns),
+    EffectArray.get(at.turns, at.turns.length - recentRawUserStatements),
     (to) =>
       !small &&
       to > start.summarized &&
@@ -1604,12 +1604,12 @@ const compactedRequest = Effect.fnUntraced(function* <M extends ConversationMess
 > {
   const { state, messages, restored, sources, budget, writer } = options;
   const removedTurns =
-    restored === null ? 0 : userTurns(messages).length - userTurns(restored).length;
+    restored === null ? 0 : userStatements(messages).length - userStatements(restored).length;
   const restoredContext = restored?.[0];
   const compacted = yield* compactEffect({
     messages: restored === null ? messages : restored.slice(1),
     state: restored === null ? state : { ...state, manual: noManualCompaction },
-    turnOffset: removedTurns,
+    statementOffset: removedTurns,
     writer,
     sources,
     budget:
@@ -2249,7 +2249,7 @@ export const compactionHook = Effect.fnUntraced(function* (options: {
     );
 
   const hook: RunHook<RunStore> = {
-    // The conversation's summary after a run is TurnSummaries' to write.
+    // The conversation's summary after a run is StatementSummaries' to write.
     ended: () =>
       Effect.flatMap(
         Ref.get(preparation),

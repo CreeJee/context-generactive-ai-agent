@@ -85,7 +85,7 @@ describe("compact", () => {
           manual: { clearedThrough: 0, summarizedTurns: 0 },
           summary: Option.some({
             text: "Earlier image discussed.",
-            end: SummaryEnd.cases.Turn.make({ turn: 1, nodeId: "next" }),
+            end: SummaryEnd.cases.Statement.make({ statement: 1, nodeId: "next" }),
           }),
         },
         sources: lookupSources({ toolResultId: () => null, nodeText: () => "next question" }),

@@ -17,7 +17,7 @@ import {
   ProjectScheduler,
   Projects,
   ContextEngines,
-  TurnSummaries,
+  StatementSummaries,
 } from "memory-agent";
 import { AppApi } from "memory-agent/app-api";
 
@@ -41,7 +41,7 @@ export const SettingsApiHandlers = HttpApiBuilder.group(
   AppApi,
   "settings",
   Effect.fn(function* (handlers) {
-    const summaries = yield* TurnSummaries;
+    const summaries = yield* StatementSummaries;
     const contextEngines = yield* ContextEngines;
     const config = yield* GlobalConfig;
     const kanban = yield* KanbanSettings;

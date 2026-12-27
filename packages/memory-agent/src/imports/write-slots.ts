@@ -52,8 +52,8 @@ const make = Effect.gen(function* () {
  * writes waiting. So each piece first asks the server, which holds its own connection for the
  * piece (`sql.reserve`) in line with its own statements, and neither waits on the lock.
  */
-export class WriteTurns extends Context.Service<WriteTurns, Effect.Success<typeof make>>()(
-  "memory-agent/imports/write-turns/WriteTurns",
+export class WriteSlots extends Context.Service<WriteSlots, Effect.Success<typeof make>>()(
+  "memory-agent/imports/write-slots/WriteSlots",
 ) {
-  static readonly layer = Layer.effect(WriteTurns, make);
+  static readonly layer = Layer.effect(WriteSlots, make);
 }

@@ -12,9 +12,9 @@ import { SummaryEnd, type SessionSummary } from "../chat-store/metadata.ts";
 import type { StoredMessage } from "../chat-store/schema.ts";
 import {
   manualCompactionNamespace,
-  recordedTurns,
+  recordedStatements,
   startsRun,
-  userTurns,
+  userStatements,
 } from "../agent/compaction.ts";
 import { modelHandoffNamespace } from "../agent/handoff-state.ts";
 import { RunStore } from "../loop/store.ts";
@@ -66,7 +66,7 @@ export const forkCut: {
  */
 const endsWithin = (copied: ReadonlyArray<StoredMessage>) => (summary: SessionSummary) =>
   SummaryEnd.match(summary.end, {
-    Turn: ({ turn }) => turn < userTurns(copied).length,
+    Statement: ({ statement }) => statement < userStatements(copied).length,
     Step: ({ callId }) =>
       copied.some(
         (message) => message.role === "assistant" && message.toolCalls?.[0]?.id === callId,
@@ -117,8 +117,8 @@ const make = Effect.gen(function* () {
    */
   const carriedThrough = (sourceId: string, messages: ReadonlyArray<StoredMessage>, cut: number) =>
     Effect.gen(function* () {
-      const turns = userTurns(messages);
-      const records = recordedTurns(messages, yield* nodes.userMessages(sourceId));
+      const turns = userStatements(messages);
+      const records = recordedStatements(messages, yield* nodes.userMessages(sourceId));
       const next = Option.flatten(
         EffectArray.findFirst(
           records,

@@ -454,7 +454,7 @@ testAgent()("compaction over recorded history", (it) => {
       ]);
       const through = (turn: number, text: string): SessionSummary => ({
         text,
-        end: SummaryEnd.cases.Turn.make({ turn, nodeId: userNodes[turn].id }),
+        end: SummaryEnd.cases.Statement.make({ statement: turn, nodeId: userNodes[turn].id }),
       });
       const sent = (conversation: ReadonlyArray<StoredMessage>) =>
         nextRequest(conversation, at.sessionId, budgetFor(200_000));
@@ -538,7 +538,7 @@ testAgent()("compaction over recorded history", (it) => {
         const summarized = yield* leftOut(
           Option.some({
             text: "요약",
-            end: SummaryEnd.cases.Turn.make({ turn: 2, nodeId: correction.id }),
+            end: SummaryEnd.cases.Statement.make({ statement: 2, nodeId: correction.id }),
           }),
           3_000,
         );

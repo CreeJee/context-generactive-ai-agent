@@ -1,12 +1,12 @@
 import { Deferred, Effect, Fiber, Stream } from "effect";
 import { expect } from "vite-plus/test";
 import { layer } from "@effect/vitest";
-import { WriteTurns } from "./write-turns.ts";
+import { WriteSlots } from "./write-slots.ts";
 
-layer(WriteTurns.layer)((it) => {
+layer(WriteSlots.layer)((it) => {
   it.effect("writes a piece only in its turn, and holds the turn until it is written", () =>
     Effect.gen(function* () {
-      const turns = yield* WriteTurns;
+      const turns = yield* WriteSlots;
       const writing = yield* Deferred.make<void>();
       const written = yield* Deferred.make<void>();
       const piece = yield* Effect.forkChild(

@@ -74,7 +74,7 @@ const make = Effect.gen(function* () {
       AND kind = 'user' ORDER BY seq DESC LIMIT 1`,
   });
   // Only an answer in the turn still open: after a user message nothing has answered yet.
-  const answerInOpenTurn = SqlSchema.findOneOption({
+  const answerInOpenExchange = SqlSchema.findOneOption({
     Request: Schema.String,
     Result: IdRow,
     execute: (sessionId) => sql`
@@ -127,7 +127,7 @@ const make = Effect.gen(function* () {
       /** The user node of the open turn, and the answer it has so far. */
       const turn = yield* Ref.make({
         user: yield* idOf(lastUser(sessionId)),
-        assistant: yield* idOf(answerInOpenTurn(sessionId)),
+        assistant: yield* idOf(answerInOpenExchange(sessionId)),
       });
       const written = yield* Ref.make(0);
       // Lines this batch writes join the set too, so a line repeated within the batch counts once.
