@@ -155,7 +155,7 @@ export const AccountsApiHandlers = HttpApiBuilder.group(
               const started = yield* logins.start(provider, label);
               // The login finishes in another tab; pages hear it instead of polling.
               yield* Effect.forkDetach(
-                logins.settled(provider).pipe(Effect.ensuring(events.publishGlobal("auth"))),
+                logins.finished(provider).pipe(Effect.ensuring(events.publishGlobal("auth"))),
               );
               return started;
             }),

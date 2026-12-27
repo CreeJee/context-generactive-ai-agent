@@ -39,7 +39,7 @@ interface Attempt {
   /** The started login; none while it is still starting. */
   readonly login: Ref.Ref<Option.Option<CallbackLoginAttempt>>;
   /** Done once the attempt has finished either way. */
-  readonly settled: Deferred.Deferred<void>;
+  readonly finished: Deferred.Deferred<void>;
 }
 export type AccountLoginState = AccountLoginStateCases;
 export const AccountLoginState = Data.taggedEnum<AccountLoginState>();
@@ -47,7 +47,7 @@ export const AccountLoginState = Data.taggedEnum<AccountLoginState>();
 type LoginEntry = Data.TaggedEnum<{
   running: { readonly attempt: Attempt; readonly result: AccountLoginState };
   /** `login` is kept so a callback pasted after the login ended can be told it is done. */
-  settled: {
+  finished: {
     readonly result: AccountLoginState;
     readonly login: Option.Option<CallbackLoginAttempt>;
   };
@@ -93,7 +93,7 @@ export const createOAuthAccountLoginManager = Effect.fnUntraced(function* (optio
         current,
         provider,
         Option.match(runningEntry(current, provider), {
-          onNone: () => LoginEntry.settled({ result: value, login: Option.none() }),
+          onNone: () => LoginEntry.finished({ result: value, login: Option.none() }),
           onSome: (entry) => LoginEntry.running({ attempt: entry.attempt, result: value }),
         }),
       ),
@@ -111,7 +111,7 @@ export const createOAuthAccountLoginManager = Effect.fnUntraced(function* (optio
                   AccountLoginState.pending({ authorizationUrl: started.authorizationUrl }),
               }),
             ),
-          settled: (entry) => Effect.succeed(entry.result),
+          finished: (entry) => Effect.succeed(entry.result),
         }),
       }),
     );
@@ -176,10 +176,10 @@ export const createOAuthAccountLoginManager = Effect.fnUntraced(function* (optio
       Effect.catchTag("OAuthProfileStoreFailed", () =>
         recordResult(provider, AccountLoginState.error({ error: "login_failed" })),
       ),
-      Effect.ensuring(settle(provider, attempt, login)),
+      Effect.ensuring(finishLogin(provider, attempt, login)),
     );
-  /** Only this attempt's own running entry settles; a newer login keeps its state. */
-  const settle = (provider: OAuthProvider, attempt: Attempt, login: CallbackLoginAttempt) =>
+  /** Only this attempt's own running entry finishes; a newer login keeps its state. */
+  const finishLogin = (provider: OAuthProvider, attempt: Attempt, login: CallbackLoginAttempt) =>
     SynchronizedRef.update(entries, (current) =>
       Option.match(
         Option.filter(runningEntry(current, provider), (entry) => entry.attempt === attempt),
@@ -189,11 +189,11 @@ export const createOAuthAccountLoginManager = Effect.fnUntraced(function* (optio
             HashMap.set(
               current,
               provider,
-              LoginEntry.settled({ result: entry.result, login: Option.some(login) }),
+              LoginEntry.finished({ result: entry.result, login: Option.some(login) }),
             ),
         },
       ),
-    ).pipe(Effect.andThen(Deferred.succeed(attempt.settled, undefined)));
+    ).pipe(Effect.andThen(Deferred.succeed(attempt.finished, undefined)));
 
   const start = Effect.fn("OAuthAccountLogins.start")(function* (
     provider: OAuthProvider,
@@ -206,7 +206,7 @@ export const createOAuthAccountLoginManager = Effect.fnUntraced(function* (optio
       label: label.trim(),
       cancelled: yield* Ref.make(false),
       login: yield* Ref.make(Option.none<CallbackLoginAttempt>()),
-      settled: yield* Deferred.make<void>(),
+      finished: yield* Deferred.make<void>(),
     };
     yield* SynchronizedRef.modifyEffect(entries, (current) =>
       Option.isSome(runningEntry(current, provider))
@@ -234,13 +234,13 @@ export const createOAuthAccountLoginManager = Effect.fnUntraced(function* (optio
           entries,
           HashMap.set<OAuthProvider, LoginEntry>(
             provider,
-            LoginEntry.settled({
+            LoginEntry.finished({
               result: AccountLoginState.error({ error: "credential_unavailable" }),
               login: Option.none(),
             }),
           ),
         ).pipe(
-          Effect.andThen(Deferred.succeed(attempt.settled, undefined)),
+          Effect.andThen(Deferred.succeed(attempt.finished, undefined)),
           Effect.andThen(profiles(provider)),
         ),
       ),
@@ -254,7 +254,7 @@ export const createOAuthAccountLoginManager = Effect.fnUntraced(function* (optio
           // A login still starting has no completion yet; its start sees the flag instead.
           yield* Effect.transposeOption(
             Option.map(yield* Ref.get(attempt.login), (login) =>
-              Effect.andThen(login.cancel, Deferred.await(attempt.settled)),
+              Effect.andThen(login.cancel, Deferred.await(attempt.finished)),
             ),
           );
         }),
@@ -263,9 +263,9 @@ export const createOAuthAccountLoginManager = Effect.fnUntraced(function* (optio
     return yield* profiles(provider);
   });
   /** Done once the provider's running login, if any, has finished either way. */
-  const settled = (provider: OAuthProvider) =>
+  const finished = (provider: OAuthProvider) =>
     Effect.flatMap(activeAttempt(provider), (attempt) =>
-      Effect.transposeOption(Option.map(attempt, (running) => Deferred.await(running.settled))),
+      Effect.transposeOption(Option.map(attempt, (running) => Deferred.await(running.finished))),
     ).pipe(Effect.asVoid);
   /** The provider's latest started login, and what is done once its account is published. */
   const latestLogin = (provider: OAuthProvider) =>
@@ -276,9 +276,9 @@ export const createOAuthAccountLoginManager = Effect.fnUntraced(function* (optio
           running: ({ attempt }) =>
             Effect.map(
               Ref.get(attempt.login),
-              Option.map((login) => ({ login, published: Deferred.await(attempt.settled) })),
+              Option.map((login) => ({ login, published: Deferred.await(attempt.finished) })),
             ),
-          settled: ({ login }) =>
+          finished: ({ login }) =>
             Effect.succeed(
               Option.map(login, (ended) => ({ login: ended, published: Effect.void })),
             ),
@@ -316,7 +316,7 @@ export const createOAuthAccountLoginManager = Effect.fnUntraced(function* (optio
     );
     return accounts;
   });
-  return { profiles, start, cancel, settled, receiveCallback };
+  return { profiles, start, cancel, finished, receiveCallback };
 });
 
 /** One pending OAuth callback per provider for the app's profile store. */

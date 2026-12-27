@@ -394,7 +394,7 @@ const make = (watching: boolean, home: string, interpret: Interpretation) =>
      * What follows a pass that wrote nodes. Lexical indexing runs immediately; vector embedding and
      * interpretation wait while a Goal board executes so ONNX work does not contend with cards.
      */
-    const settleWritten = Effect.flatMap(hasRunningGoalBoard(sql), (boardRunning) =>
+    const indexWritten = Effect.flatMap(hasRunningGoalBoard(sql), (boardRunning) =>
       boardRunning
         ? indexer
             .lexicalAll()
@@ -406,7 +406,7 @@ const make = (watching: boolean, home: string, interpret: Interpretation) =>
     const startPass = Effect.flatMap(begin, (done) =>
       Effect.forkIn(
         Deferred.await(done).pipe(
-          Effect.flatMap((written) => (written > 0 ? settleWritten : Effect.void)),
+          Effect.flatMap((written) => (written > 0 ? indexWritten : Effect.void)),
           // The pass already recorded its outcome; settings shows it.
           ignoreLogged("import_pass_failed"),
         ),
@@ -430,7 +430,7 @@ const make = (watching: boolean, home: string, interpret: Interpretation) =>
     const watchLoop = Effect.gen(function* () {
       const settings = yield* config.read;
       const pass = Effect.flatMap(runOnce, (written) =>
-        Effect.when(settleWritten, Effect.succeed(written > 0)),
+        Effect.when(indexWritten, Effect.succeed(written > 0)),
       );
       yield* Effect.when(pass, Effect.succeed(settings.importsEnabled === true));
     }).pipe(

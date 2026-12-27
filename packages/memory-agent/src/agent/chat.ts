@@ -660,7 +660,7 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
   const outcomeLedger = yield* OutcomeLedger;
   const humanDecisions = yield* HumanDecisions;
   /** Settles a queued new Goal; once it applies, the replaced Goal's waits for people close. */
-  const settleNewGoal = (sessionId: string, runId: string) =>
+  const resolveNewGoal = (sessionId: string, runId: string) =>
     workflows
       .settleNewGoalRequest(sessionId, runId)
       .pipe(
@@ -1130,12 +1130,12 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
     });
 
   /** What the queue does once a run's stream ended, by how the run ended. */
-  const settleQueueAfter = Effect.fnUntraced(function* (sessionId: string, runId: string) {
+  const advanceQueueAfterRun = Effect.fnUntraced(function* (sessionId: string, runId: string) {
     const run = Option.getOrUndefined(yield* sessionRun(sessionId, runId));
     yield* Match.value(run?.status).pipe(
-      Match.when("completed", () => settleNewGoal(sessionId, runId)),
+      Match.when("completed", () => resolveNewGoal(sessionId, runId)),
       Match.whenOr("failed", "aborted", undefined, () =>
-        settleNewGoal(sessionId, runId).pipe(Effect.andThen(queue.holdWaiting(sessionId))),
+        resolveNewGoal(sessionId, runId).pipe(Effect.andThen(queue.holdWaiting(sessionId))),
       ),
       Match.whenOr("interrupted", "running", () => Effect.void),
       Match.exhaustive,
@@ -1182,11 +1182,11 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
    * may be sent on its own after a run whose end is unknown. When even that fails, the failure goes
    * to the defect report. The page always hears about the queue and the run state.
    */
-  const settleQueue = Effect.fn("AgentChat.settleQueue")(function* (
+  const advanceQueue = Effect.fn("AgentChat.advanceQueue")(function* (
     sessionId: string,
     runId: string,
   ) {
-    yield* settleQueueAfter(sessionId, runId).pipe(
+    yield* advanceQueueAfterRun(sessionId, runId).pipe(
       Effect.catch((error) =>
         logFailure("Queue settlement failed")(error).pipe(
           Effect.andThen(queue.holdWaiting(sessionId)),
@@ -1266,7 +1266,7 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
     // Hooks only capture the candidate terminal outcome. Settlement runs after the run's whole
     // stream has stopped, hooks included, so a later audited finalizer can still downgrade an
     // earlier finish to failure before the durable decision is published.
-    const settle = Effect.gen(function* () {
+    const finalize = Effect.gen(function* () {
       if (yield* Ref.getAndSet(settled, true)) return;
       const outcome = yield* Ref.get(terminalOutcome);
       const persistedStatus = Option.getOrUndefined(
@@ -1296,7 +1296,7 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
       else yield* execution.stop(sessionId, "run_failed", runId);
       yield* events.publishSession(sessionId, "run-state");
     });
-    return { hook, settle };
+    return { hook, finalize };
   });
 
   // Embedding can take seconds (the model loads on first use), and interpretation is a model
@@ -1895,7 +1895,7 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         // running/interrupted ones remain pending and can never prove completion.
         yield* Effect.forEach(
           yield* acceptedNewGoals(sessionId),
-          (pending) => settleNewGoal(sessionId, pending.run_id),
+          (pending) => resolveNewGoal(sessionId, pending.run_id),
           { discard: true, concurrency: 1 },
         );
         // Repair stale persisted phases before choosing tools for the next turn. In particular, an
@@ -2163,7 +2163,7 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
             controller: abortController,
             releaseResources: cancellation.release,
             cancelExecution: Effect.sync(() => abortController.abort(cancelRequested)),
-            settle: settleQueue(sessionId, runId),
+            afterRun: advanceQueue(sessionId, runId),
           });
           if (!isTruthy(claim)) return refused({ error: "run_in_progress" });
           yield* Ref.set(
@@ -2312,7 +2312,7 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           runId,
           Ref.get(goalExecutionPayload),
         );
-        const settleWorkflow = workflowLifecycle.settle.pipe(
+        const finalizeWorkflow = workflowLifecycle.finalize.pipe(
           Effect.uninterruptible,
           // The stream already ended; a settlement that failed leaves the execution fenced.
           Effect.catch((error) =>
@@ -2705,7 +2705,7 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           // The loop ends a cancelled run itself, so a cancel only aborts it and the page still
           // hears how the run ended.
           cancelExecution: Effect.sync(() => abortController.abort(cancelRequested)),
-          settle: settleQueue(sessionId, runId),
+          afterRun: advanceQueue(sessionId, runId),
         });
         if (!isTruthy(claim)) return refused({ error: "run_in_progress" });
         yield* Ref.set(
@@ -2726,7 +2726,7 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           goalRun ? boundRunDelivered(loopEvents) : loopEvents,
         );
         const delivered = claim.track(chunks).pipe(
-          Stream.ensuring(settleWorkflow),
+          Stream.ensuring(finalizeWorkflow),
           Stream.ensuring(Scope.close(modelScope, Exit.void)),
           Stream.ensuring(stopSteering(sessionId, cuttable.steer)),
           // Its run is in the store before its output ends; until then it is still starting.

@@ -200,7 +200,7 @@ describe("multi-account OAuth login manager", () => {
         const response = yield* Fiber.join(initiated);
         expect(response.status).toBe(200);
         yield* response.text;
-        yield* manager.settled(provider);
+        yield* manager.finished(provider);
         yield* waitUntil(
           Effect.map(manager.profiles(provider), (state) =>
             AccountLoginState.$is("completed")(state.login),
@@ -363,7 +363,7 @@ describe("finishing a login with a pasted callback URL", () => {
             const { state, pasted } = redirectOf(pending.login);
             const callbackUrl = pasted({ code: "pasted-code-secret", state });
             // The app publishes `auth` once this is done; it starts waiting when `add` answers.
-            const announced = yield* Effect.forkChild(manager.settled(provider), {
+            const announced = yield* Effect.forkChild(manager.finished(provider), {
               startImmediately: true,
             });
             const accounts = yield* manager.receiveCallback(provider, callbackUrl);
@@ -441,7 +441,7 @@ describe("finishing a login with a pasted callback URL", () => {
         )
         .pipe(refusalOf, loggedBy);
       expect(refused).toEqual({ _tag: "ProviderDenied", providerCode: "access_denied" });
-      yield* manager.settled("openai");
+      yield* manager.finished("openai");
       expect(yield* manager.profiles("openai")).toEqual({
         profiles: [],
         login: AccountLoginState.error({ error: "login_failed" }),
@@ -464,7 +464,7 @@ describe("finishing a login with a pasted callback URL", () => {
         manager.receiveCallback("anthropic", pasted({ code: "expired-code", state })),
       );
       expect(refused._tag).toBe("LoginFailed");
-      yield* manager.settled("anthropic");
+      yield* manager.finished("anthropic");
       expect(yield* loginOf(manager, "anthropic")).toBe("error");
       expect(MutableHashMap.size(slots)).toBe(0);
       expect(tokenFetch).toHaveBeenCalledTimes(1);
@@ -481,7 +481,7 @@ describe("finishing a login with a pasted callback URL", () => {
       const response = yield* Effect.flatMap(testHttpClient(), (client) => client.get(callbackUrl));
       expect(response.status).toBe(200);
       yield* response.text;
-      yield* manager.settled("openai");
+      yield* manager.finished("openai");
       expect((yield* refusalOf(manager.receiveCallback("openai", callbackUrl)))._tag).toBe(
         "AlreadyCompleted",
       );

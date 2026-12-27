@@ -83,7 +83,7 @@ describe("createLiveRuns", () => {
         sessionId: "session",
         runId: "first",
         controller: first,
-        settle: Deferred.succeed(settling, undefined).pipe(
+        afterRun: Deferred.succeed(settling, undefined).pipe(
           Effect.andThen(Deferred.await(complete)),
         ),
       });

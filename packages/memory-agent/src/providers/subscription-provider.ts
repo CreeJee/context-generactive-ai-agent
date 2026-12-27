@@ -354,7 +354,7 @@ export const createSubscriptionProvider = Effect.fnUntraced(function* (
   });
   const status = authState().pipe(Effect.mapError(() => operationFailure(provider, "auth")));
   /** Only the attempt still pending settles the login state. */
-  const settleLogin = (
+  const finishLogin = (
     attempt: LoginAttempt<ProductClientFailure>,
     exit: Exit.Exit<OAuthConnectionStatus, ProductClientFailure>,
   ) =>
@@ -393,7 +393,7 @@ export const createSubscriptionProvider = Effect.fnUntraced(function* (
             Effect.andThen(
               attempt.completed.pipe(
                 Effect.exit,
-                Effect.flatMap((exit) => settleLogin(attempt, exit)),
+                Effect.flatMap((exit) => finishLogin(attempt, exit)),
                 Effect.forkDetach,
               ),
             ),
