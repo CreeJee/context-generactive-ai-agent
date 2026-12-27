@@ -291,7 +291,7 @@ const make = Effect.gen(function* () {
       Effect.catch((error) => Effect.as(logFailure("Card wiki unread")(error), Option.none())),
     );
   const wikiText = Option.match({ onNone: () => "", onSome: wikiContextText });
-  /** The Goal's stakeholder questions as prompt text; "" when there are none or they cannot be read. */
+  /** The Goal's domain questions as prompt text; "" when there are none or they cannot be read. */
   const cardQuestions = (projectId: string, goalInstanceId: string) =>
     goalQuestions.listQuestions(projectId, goalInstanceId).pipe(
       Effect.map(questionContextText),

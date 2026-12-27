@@ -7,7 +7,7 @@ import { Database, migrateDatabase } from "../db/database.ts";
 import type { Adr, DomainRule, GlossaryTerm } from "../wiki/contracts.ts";
 import { Wiki } from "../wiki/wiki.ts";
 import { preReleaseBriefing } from "./briefing.ts";
-import type { StakeholderQuestionInput } from "./contracts.ts";
+import type { DomainQuestionInput } from "./contracts.ts";
 import { GoalQuestions } from "./questions.ts";
 
 const migrated = Effect.acquireRelease(
@@ -52,7 +52,7 @@ const term = (domainTerm: string, codeTerm: string, meaning = "뜻"): GlossaryTe
   forbiddenSynonyms: [],
   provenance,
 });
-const question = (questionId: string): StakeholderQuestionInput => ({
+const question = (questionId: string): DomainQuestionInput => ({
   questionId,
   recipientRole: "운영 담당자",
   origin: "new_spec",

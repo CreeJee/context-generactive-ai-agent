@@ -1073,7 +1073,7 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
         `/api/sessions/${encodeURIComponent(sessionId)}/wiki`,
       ),
 
-    /** The Goal's stakeholder questions, their answers, bundles and copy text. */
+    /** The Goal's domain questions, their answers, bundles and copy text. */
     questions: (sessionId: string) =>
       request(SessionQuestionsView, `/api/sessions/${encodeURIComponent(sessionId)}/questions`),
 

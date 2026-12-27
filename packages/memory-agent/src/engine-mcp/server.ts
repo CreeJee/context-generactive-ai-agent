@@ -87,7 +87,7 @@ import {
 import { projectOfFolder } from "../projects/folder-project.ts";
 import { ProjectTerms, SaveProjectTermsInput, saveProjectTermsSpec } from "../projects/terms.ts";
 import { preReleaseBriefing } from "../questions/briefing.ts";
-import type { StakeholderQuestion } from "../questions/contracts.ts";
+import type { DomainQuestion } from "../questions/contracts.ts";
 import { allCopyText, questionBundles } from "../questions/markdown.ts";
 import { GoalQuestions } from "../questions/questions.ts";
 import { path } from "../runtime/synchronous-path.ts";
@@ -635,7 +635,7 @@ Start with list_goals (pass your working folder); start_goal turns a conversatio
 Inspect a Goal's subagents, card worktree folder and transcript with read_goal_agents; answer tool approvals, message subagents, manage the message queue, permission mode, disabled skills, title, cancel or compact with control_goal_session.
 Look up what the engine remembers of the project with find_memory, read a match's whole original with read_evidence (a long one in pages; matchedSpan.start is the offset of the matching part), and follow it back to the user turn it answered, with the corrections made since, with trace_evidence.
 Read the project's wiki (domain pages and rules, ADRs, glossary) with list_wiki, read_wiki_page and read_glossary; pass a conversation to see its Goal's Overlay on top of Base. Save a word the user confirmed with save_project_terms.
-A Goal's stakeholder questions read with read_question_bundle (copy-paste text per role) and take an answer with answer_stakeholder_question; read_pre_release_briefing shows what the Goal changes before it merges, and approve_wiki_overlay locks or unlocks its spec.
+A Goal's domain questions read with read_question_bundle (copy-paste text per role) and take an answer with answer_domain_question; read_pre_release_briefing shows what the Goal changes before it merges, and approve_wiki_overlay locks or unlocks its spec.
 Read and update global engine settings with read_engine_settings and update_engine_settings, and manage registered projects and protected branches with list_projects, read_project and configure_project.
 list_provider_accounts shows each provider's subscription accounts, compatible endpoints (with URL, key presence and registered models), quota, optional model catalogs and role slots (never a credential); select_provider_account switches a provider's active account or endpoint cleanly without altering role slots; set_model_selection sets or clears the default model, a conversation's model, or an individual role slot (planner, executor, verifier, skillRouter, improvement); configure_compatible_endpoint manages compatible endpoints, renames accounts/endpoints, discovers models, registers/removes models and tests models without ever taking or returning credentials.`;
 
@@ -1488,7 +1488,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     });
 
   /** A question as the model reads it, with its effective choice and where its answer stands. */
-  const questionView = (question: StakeholderQuestion) => ({
+  const questionView = (question: DomainQuestion) => ({
     ...question,
     effectiveChoiceId: question.answer?.choiceId ?? question.defaultChoiceId,
     resolution: question.answer?.resolution ?? null,
@@ -1499,7 +1499,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     folder,
     recipientRole,
   }: typeof QuestionsInput.Type) {
-    const matchesRole = (question: StakeholderQuestion) =>
+    const matchesRole = (question: DomainQuestion) =>
       recipientRole === undefined ||
       question.recipientRole.toLowerCase() === recipientRole.trim().toLowerCase();
     if (conversation !== undefined) {
@@ -1552,7 +1552,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     });
   });
 
-  const answerStakeholderQuestion = Effect.fn("EngineMcp.answerStakeholderQuestion")(function* ({
+  const answerDomainQuestion = Effect.fn("EngineMcp.answerDomainQuestion")(function* ({
     conversation,
     question,
     choiceId,
@@ -2808,21 +2808,21 @@ Answer only what the user decided. Answers the decision, the card before and aft
       "read_question_bundle",
       {
         description:
-          "Read stakeholder questions for a conversation's Goal (`conversation`) or across every Goal of a project (`folder`), optionally filtered by `recipientRole` (e.g. PM, PO). Each question has `number` (from 1), questionId, recipientRole, origin, question, context, choices (id, label, experience, buildCost), defaultChoiceId and defaultRationale, `answer` (null until answered; choiceId, note, resolution, suggestedGoal), `effectiveChoiceId` (what the work follows now) and `resolution`. `reconciling` lists the questions whose answer waits for the planner to reconcile the cards. `bundles` gives one copy-paste text per recipient role (`copyText`) and `allCopyText` all of them. Read-only. Answers `{ error }`: invalid_input, conversation_not_found, project_not_found, goal_missing.",
+          "Read domain questions for a conversation's Goal (`conversation`) or across every Goal of a project (`folder`), optionally filtered by `recipientRole` (e.g. PM, PO). Each question has `number` (from 1), questionId, recipientRole, origin, question, context, choices (id, label, experience, buildCost), defaultChoiceId and defaultRationale, `answer` (null until answered; choiceId, note, resolution, suggestedGoal), `effectiveChoiceId` (what the work follows now) and `resolution`. `reconciling` lists the questions whose answer waits for the planner to reconcile the cards. `bundles` gives one copy-paste text per recipient role (`copyText`) and `allCopyText` all of them. Read-only. Answers `{ error }`: invalid_input, conversation_not_found, project_not_found, goal_missing.",
         inputSchema: questionsSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
       },
       (input) => run(readQuestionBundle(input)),
     );
     server.registerTool(
-      "answer_stakeholder_question",
+      "answer_domain_question",
       {
         description:
           "Record a stakeholder's answer to a Goal question, as the user relays it. Name the question by its questionId or `#number` from read_question_bundle; `choiceId` is one of its choices' ids, `note` what they added. The same choice as the one the work follows only updates the note (confirmed_default). Before the merge a different choice applies at once while no affected card started (applied_pre_merge); otherwise the affected cards stop and wait, without a failure, until the planner reconciles them (reconciling). After the merge it is kept unapplied with a suggested follow-up Goal (unapplied_post_merge); merged work is not reopened. Answer only what the stakeholder decided. Answers the stored answer, or `{ error }`: conversation_not_found, project_not_found, goal_missing, question_not_found, choice_invalid (with the `choices` it takes).",
         inputSchema: answerQuestionSchema,
         annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
       },
-      (input) => run(answerStakeholderQuestion(input)),
+      (input) => run(answerDomainQuestion(input)),
     );
     server.registerTool(
       "read_pre_release_briefing",

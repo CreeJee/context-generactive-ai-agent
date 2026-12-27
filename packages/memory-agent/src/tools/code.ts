@@ -99,7 +99,7 @@ const programCallable = {
   // Fetching a public page changes no domain state and costs nothing, so a program may loop over pages.
   web_fetch: true,
   yield_card: false,
-  // Stakeholder questions and assumptions are the planner's and card agent's own judgement.
+  // Domain questions and assumptions are the planner's and card agent's own judgement.
   read_goal_questions: false,
   edit_goal_questions: false,
   record_assumption: false,

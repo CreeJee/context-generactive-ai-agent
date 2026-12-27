@@ -1,8 +1,8 @@
 import { Array as Arr } from "effect";
-import type { StakeholderQuestion } from "./contracts.ts";
+import type { DomainQuestion } from "./contracts.ts";
 
 /**
- * Copy-paste text of a Goal's stakeholder questions, one bundle per recipient role. The Korean
+ * Copy-paste text of a Goal's domain questions, one bundle per recipient role. The Korean
  * wording is fixed and deterministic, not a lingui message: the same questions give the same text.
  */
 
@@ -12,10 +12,10 @@ export interface QuestionBundle {
   readonly copyText: string;
 }
 
-const choiceLabel = (question: StakeholderQuestion, choiceId: string) =>
+const choiceLabel = (question: DomainQuestion, choiceId: string) =>
   question.choices.find(({ id }) => id === choiceId)?.label ?? choiceId;
 
-const questionText = (question: StakeholderQuestion): string => {
+const questionText = (question: DomainQuestion): string => {
   const choices = question.choices.map(
     (choice) =>
       `- ${choice.label}\n  - 사용 경험: ${choice.experience}\n  - 만드는 비용: ${choice.buildCost}`,
@@ -35,12 +35,12 @@ const questionText = (question: StakeholderQuestion): string => {
   ].join("\n");
 };
 
-const bundleText = (recipientRole: string, questions: ReadonlyArray<StakeholderQuestion>) =>
+const bundleText = (recipientRole: string, questions: ReadonlyArray<DomainQuestion>) =>
   [`[${recipientRole}님께 드리는 질문]`, ...questions.map(questionText)].join("\n\n");
 
 /** One bundle per recipient role, in the order each role first appears. */
 export const questionBundles = (
-  questions: ReadonlyArray<StakeholderQuestion>,
+  questions: ReadonlyArray<DomainQuestion>,
 ): ReadonlyArray<QuestionBundle> => {
   const roles = Arr.dedupe(questions.map(({ recipientRole }) => recipientRole));
   return roles.map((recipientRole) => {
@@ -54,13 +54,13 @@ export const questionBundles = (
 };
 
 /** Every bundle's text, separated by a rule. */
-export const allCopyText = (questions: ReadonlyArray<StakeholderQuestion>): string =>
+export const allCopyText = (questions: ReadonlyArray<DomainQuestion>): string =>
   questionBundles(questions)
     .map(({ copyText }) => copyText)
     .join("\n\n---\n\n");
 
 /** A question's state in a card prompt: the default it is built with, or the answer. */
-export const questionStatusText = (question: StakeholderQuestion): string =>
+export const questionStatusText = (question: DomainQuestion): string =>
   question.answer === null
     ? `미응답 — 기본값(${question.defaultChoiceId})으로 구현`
     : `확정 응답(${question.answer.choiceId})`;
@@ -73,7 +73,7 @@ export const suggestedGoalOf = ({
   question,
   choiceId,
 }: {
-  readonly question: StakeholderQuestion;
+  readonly question: DomainQuestion;
   readonly choiceId: string;
 }) => {
   const choice = question.choices.find(({ id }) => id === choiceId);

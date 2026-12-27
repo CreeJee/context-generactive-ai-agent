@@ -92,7 +92,7 @@ export {
   ProjectMemoryView,
   ProjectQuestionBundle,
   ProjectSettings,
-  ProjectStakeholderQuestion,
+  ProjectDomainQuestion,
   ProjectTopicSummary,
   ProjectWikiView,
   WikiCompileAdded,

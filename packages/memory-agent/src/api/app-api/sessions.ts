@@ -56,7 +56,7 @@ import {
 } from "./providers.ts";
 import { JsonTaggedUnion } from "../../json-tagged-union.ts";
 import { PreReleaseBriefingView, WikiDiff } from "../../questions/briefing.ts";
-import { QuestionAnswer, StakeholderQuestion } from "../../questions/contracts.ts";
+import { QuestionAnswer, DomainQuestion } from "../../questions/contracts.ts";
 import { OverlayStatus, WikiConflict, WikiView } from "../../wiki/contracts.ts";
 
 const appRefusal = refusalWith(appRefusalFields);
@@ -133,10 +133,10 @@ export const QuestionBundleView = Schema.Struct({
   copyText: Schema.String,
 });
 
-/** The Goal's stakeholder questions with their answers, bundles and all their copy text. */
+/** The Goal's domain questions with their answers, bundles and all their copy text. */
 export const SessionQuestionsView = Schema.Struct({
   goalInstanceId: Schema.String,
-  questions: Schema.Array(StakeholderQuestion),
+  questions: Schema.Array(DomainQuestion),
   reconcilingCount: Schema.Int,
   bundles: Schema.Array(QuestionBundleView),
   allCopyText: Schema.String,
@@ -542,7 +542,7 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
       success: WikiCommandResult,
       error: [UnknownSession, GoalMissing, WikiChangeRefused, SessionStorageFailed],
     }),
-    /** The Goal's stakeholder questions, their answers and reconciliation, and copy text. */
+    /** The Goal's domain questions, their answers and reconciliation, and copy text. */
     HttpApiEndpoint.get("questions", "/api/sessions/:session/questions", {
       params: session,
       success: SessionQuestionsView,

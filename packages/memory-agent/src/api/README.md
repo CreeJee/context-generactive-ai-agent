@@ -41,7 +41,7 @@
 - `ChatView` / `RunFailure` / `viewOf` / `caughtUp` / `streamStarted` / `applyEvent` — 스냅샷과 AG-UI 이벤트로 화면 상태를 만드는 순수 리듀서(`caughtUp`·`applyEvent`는 dual)
 - `app-api/` — `AppApi`의 group 모듈(`settings.ts`, `projects.ts`, `providers.ts`: auth·accounts·models, `sessions.ts`, `trace.ts`, `reports.ts`, `media.ts`, `events.ts`, `generation.ts`)
 
-- 5단계 세션 엔드포인트(`app-api/sessions.ts`, SessionsGroup): `GET /api/sessions/:session/wiki`(유효 뷰·Overlay diff·충돌; `findOverlay` 기준 `overlayStatus`), `POST /api/sessions/:session/wiki`(ApproveOverlay/ReopenOverlay, Checkpoint ①), `GET /api/sessions/:session/questions`(이해관계자 질문·번들·복사 텍스트; 에이전트 가정은 `briefing`에 포함), `POST /api/sessions/:session/questions/:question`(응답, 4-A 재조정 결과를 돌려줌), `GET /api/sessions/:session/briefing`(`PreReleaseBriefingView`). Goal이 없으면 `GoalMissing`입니다. PreReleaseReview 응답은 기존 판단 응답 엔드포인트로 받습니다. 유니온은 JsonTaggedUnion(`type` 키)입니다.
+- 5단계 세션 엔드포인트(`app-api/sessions.ts`, SessionsGroup): `GET /api/sessions/:session/wiki`(유효 뷰·Overlay diff·충돌; `findOverlay` 기준 `overlayStatus`), `POST /api/sessions/:session/wiki`(ApproveOverlay/ReopenOverlay, Checkpoint ①), `GET /api/sessions/:session/questions`(도메인 질문·번들·복사 텍스트; 에이전트 가정은 `briefing`에 포함), `POST /api/sessions/:session/questions/:question`(응답, 4-A 재조정 결과를 돌려줌), `GET /api/sessions/:session/briefing`(`PreReleaseBriefingView`). Goal이 없으면 `GoalMissing`입니다. PreReleaseReview 응답은 기존 판단 응답 엔드포인트로 받습니다. 유니온은 JsonTaggedUnion(`type` 키)입니다.
 
 - Goal 7: `KanbanBoardView`는 `allHeld`와 카드별 `commitSha`를, `WorkflowState`는 `stageOnly`를 답합니다. `AccountsGroup` 구독 `select`는 해당 공급자의 활성 계정만 바꾸고 `remove`만 지운 계정의 죽은 역할 핀을 정리합니다. 엔진 MCP의 `start_goal`·`change_goal_board`·`wait_goal_board`·`list_provider_accounts`·`select_provider_account`·`set_model_selection`은 이 엔드포인트들을 부릅니다.
 

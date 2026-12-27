@@ -273,7 +273,7 @@ testAgent()("engine MCP endpoint", (it) => {
         "read_glossary",
         "save_project_terms",
         "read_question_bundle",
-        "answer_stakeholder_question",
+        "answer_domain_question",
         "read_pre_release_briefing",
         "approve_wiki_overlay",
         "list_provider_accounts",
@@ -1080,7 +1080,7 @@ testAgent()("engine MCP endpoint", (it) => {
       ).toEqual({ error: "conversation_not_found", conversation: "nowhere" });
 
       const answer = (question: string, choiceId: string) =>
-        called(client, "answer_stakeholder_question", {
+        called(client, "answer_domain_question", {
           conversation: sessionId,
           question,
           choiceId,

@@ -7,12 +7,12 @@ import {
   QuestionAnswer,
   QuestionNotFound,
   QuestionNotSelfContained,
-  StakeholderQuestionInput,
-  type StakeholderQuestion,
+  DomainQuestionInput,
+  type DomainQuestion,
 } from "./contracts.ts";
 
 /**
- * A Goal's stakeholder questions and agent assumptions in the owner's SQLite. A question is put
+ * A Goal's domain questions and agent assumptions in the owner's SQLite. A question is put
  * (added at the end, or replaced in place) only when its default names one of its choices and its
  * stakeholder-facing text reads on its own, without code paths, wiki links or commit hashes.
  */
@@ -23,7 +23,7 @@ const notSelfContained =
 
 /** The first stakeholder-facing field of the question that is not self-contained. */
 export const selfContainmentProblem = (
-  question: StakeholderQuestionInput,
+  question: DomainQuestionInput,
 ): Option.Option<{ readonly field: string; readonly matched: string }> => {
   const fields: ReadonlyArray<readonly [string, string]> = [
     ["recipientRole", question.recipientRole],
@@ -47,7 +47,7 @@ export const selfContainmentProblem = (
 const QuestionRow = Schema.Struct({
   question_id: Schema.String,
   position: Schema.Int,
-  question_json: Schema.fromJsonString(StakeholderQuestionInput),
+  question_json: Schema.fromJsonString(DomainQuestionInput),
   answer_json: Schema.NullOr(Schema.fromJsonString(QuestionAnswer)),
 });
 
@@ -59,7 +59,7 @@ const ProjectQuestionRow = Schema.Struct({
   saved_at: Schema.String,
   question_id: Schema.String,
   position: Schema.Int,
-  question_json: Schema.fromJsonString(StakeholderQuestionInput),
+  question_json: Schema.fromJsonString(DomainQuestionInput),
   answer_json: Schema.NullOr(Schema.fromJsonString(QuestionAnswer)),
 });
 
@@ -72,7 +72,7 @@ const ProjectAssumption = Schema.Struct({
 
 const ReconcilingAnswer = Schema.Struct({ questionId: Schema.String, choiceId: Schema.String });
 
-const encodeQuestion = Schema.encodeEffect(Schema.fromJsonString(StakeholderQuestionInput));
+const encodeQuestion = Schema.encodeEffect(Schema.fromJsonString(DomainQuestionInput));
 const encodeAnswer = Schema.encodeEffect(Schema.fromJsonString(QuestionAnswer));
 
 /** What a caller records as an assumption; the store stamps createdAt. */
@@ -117,7 +117,7 @@ const make = Effect.gen(function* () {
     goalInstanceId: string,
   ) {
     const rows = yield* questionRows({ projectId, goalInstanceId });
-    return rows.map((row, index): StakeholderQuestion => ({
+    return rows.map((row, index): DomainQuestion => ({
       ...row.question_json,
       number: index + 1,
       answer: row.answer_json,
@@ -128,7 +128,7 @@ const make = Effect.gen(function* () {
   const putQuestion = Effect.fn("GoalQuestions.putQuestion")(function* (
     projectId: string,
     goalInstanceId: string,
-    question: StakeholderQuestionInput,
+    question: DomainQuestionInput,
   ) {
     if (!question.choices.some(({ id }) => id === question.defaultChoiceId)) {
       return yield* InvalidQuestionDefault.make({
@@ -306,7 +306,7 @@ const make = Effect.gen(function* () {
       ORDER BY assumption.created_at DESC, assumption.goal_instance_id, assumption.assumption_id`,
   });
 
-  /** Every stakeholder question recorded across the project's Goals, newest saved first. */
+  /** Every domain question recorded across the project's Goals, newest saved first. */
   const listProjectQuestions = Effect.fn("GoalQuestions.listProjectQuestions")(function* (
     projectId: string,
   ) {
@@ -321,7 +321,7 @@ const make = Effect.gen(function* () {
         ...row.question_json,
         number: row.position,
         answer: row.answer_json,
-      } satisfies StakeholderQuestion,
+      } satisfies DomainQuestion,
     }));
   });
 
@@ -348,7 +348,7 @@ const make = Effect.gen(function* () {
   };
 });
 
-/** Each Goal's stakeholder questions and agent assumptions, in the owner's `SqlClient`. */
+/** Each Goal's domain questions and agent assumptions, in the owner's `SqlClient`. */
 export class GoalQuestions extends Context.Service<GoalQuestions, Effect.Success<typeof make>>()(
   "memory-agent/questions/questions/GoalQuestions",
 ) {

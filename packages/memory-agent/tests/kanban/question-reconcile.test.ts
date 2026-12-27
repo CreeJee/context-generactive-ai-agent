@@ -11,7 +11,7 @@ import {
   waitForCards,
 } from "../../src/testing/kanban.ts";
 import { GoalQuestions } from "../../src/questions/questions.ts";
-import type { StakeholderQuestionInput } from "../../src/questions/contracts.ts";
+import type { DomainQuestionInput } from "../../src/questions/contracts.ts";
 import { BoardAuthor } from "../../src/workflow/card.ts";
 import { Workflows, type PlanStep } from "../../src/workflow/workflow.ts";
 import { KanbanBoardActions } from "../../src/kanban/board-actions.ts";
@@ -34,7 +34,7 @@ const planner = BoardAuthor.cases.Orchestrator.make({ runId: "planner-run" });
 const question = (
   questionId: string,
   affectedCardIds: readonly string[] = [],
-): StakeholderQuestionInput => ({
+): DomainQuestionInput => ({
   questionId,
   recipientRole: "운영 담당자",
   origin: "new_spec",

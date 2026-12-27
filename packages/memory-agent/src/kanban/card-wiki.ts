@@ -2,7 +2,7 @@ import { Array as Arr, Effect, FileSystem, HashMap, HashSet, Path } from "effect
 import { codeModuleOf } from "../resolver/code-graph.ts";
 import type { ForbiddenExport } from "../resolver/contracts.ts";
 import { checkGlossaryExports } from "../resolver/glossary-exports.ts";
-import type { StakeholderQuestion } from "../questions/contracts.ts";
+import type { DomainQuestion } from "../questions/contracts.ts";
 import { questionStatusText } from "../questions/markdown.ts";
 import { runProcess } from "../runtime/run-process.ts";
 import { AdrStatus, type GlossaryTerm, type WikiView } from "../wiki/contracts.ts";
@@ -48,14 +48,14 @@ export const wikiContextText = (view: WikiView): string => {
 };
 
 /**
- * The Goal's stakeholder questions as prompt text: an open question is built with its default, an
+ * The Goal's domain questions as prompt text: an open question is built with its default, an
  * answered one (also while reconciling or after merge) with the answer. "" without questions.
  */
-export const questionContextText = (questions: ReadonlyArray<StakeholderQuestion>): string =>
+export const questionContextText = (questions: ReadonlyArray<DomainQuestion>): string =>
   questions.length === 0
     ? ""
     : [
-        "Stakeholder questions (build what each line says):",
+        "Domain questions (build what each line says):",
         ...questions.map(
           (question) =>
             `- ${question.questionId} ${question.question}: ${questionStatusText(question)}`,

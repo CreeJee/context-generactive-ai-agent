@@ -334,7 +334,7 @@ const make = Effect.gen(function* () {
     };
   };
 
-  /** The stakeholder question tools' calls in `sessionId`; each reads the session's Goal anew. */
+  /** The domain question tools' calls in `sessionId`; each reads the session's Goal anew. */
   const questionCalls = (sessionId: string, runId: string) => {
     const handlers = (call: ToolCall) => {
       const markReconciled: Option.Option<MarkReconciled<MarkReconciledError>> = Option.map(

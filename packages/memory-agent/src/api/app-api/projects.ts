@@ -13,7 +13,7 @@ import {
 } from "../../projects/contracts.ts";
 import { ProjectGlossaryCommand } from "../../projects/glossary-command.ts";
 import { WikiDiff } from "../../questions/briefing.ts";
-import { AgentAssumption, StakeholderQuestion } from "../../questions/contracts.ts";
+import { AgentAssumption, DomainQuestion } from "../../questions/contracts.ts";
 import { SkillCatalog } from "../../skills/contracts.ts";
 import {
   ChallengedProvenanceNode,
@@ -97,15 +97,15 @@ export const ProjectKanbanCommand = JsonTaggedUnion({
 });
 export type ProjectKanbanCommand = typeof ProjectKanbanCommand.Type;
 
-export const ProjectStakeholderQuestion = Schema.Struct({
+export const ProjectDomainQuestion = Schema.Struct({
   goalInstanceId: Schema.String,
   sessionId: Schema.NullOr(Schema.String),
   sessionTitle: Schema.NullOr(Schema.String),
   goalStatus: Schema.NullOr(Schema.String),
   savedAt: Schema.String,
-  question: StakeholderQuestion,
+  question: DomainQuestion,
 });
-export type ProjectStakeholderQuestion = typeof ProjectStakeholderQuestion.Type;
+export type ProjectDomainQuestion = typeof ProjectDomainQuestion.Type;
 
 export const ProjectAgentAssumption = Schema.Struct({
   goalInstanceId: Schema.String,
@@ -134,7 +134,7 @@ export const ProjectWikiView = Schema.Struct({
   conflicts: Schema.Array(WikiConflict),
   overlays: Schema.Array(OverlaySummary),
   challengedProvenance: Schema.Array(ChallengedProvenanceNode),
-  questions: Schema.Array(ProjectStakeholderQuestion),
+  questions: Schema.Array(ProjectDomainQuestion),
   assumptions: Schema.Array(ProjectAgentAssumption),
   openBundles: Schema.Array(ProjectQuestionBundle),
   openAllCopyText: Schema.String,
@@ -597,7 +597,7 @@ export class ProjectsGroup extends HttpApiGroup.make("projects")
     }),
     /**
      * Project-level LLM Wiki view (`Base` or one Goal Overlay lens), overlay list, challenged
-     * memory provenance, aggregated stakeholder questions/assumptions, and markdown projection.
+     * memory provenance, aggregated domain questions/assumptions, and markdown projection.
      */
     HttpApiEndpoint.get("wiki", "/api/projects/:project/wiki", {
       params: project,

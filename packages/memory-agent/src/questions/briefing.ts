@@ -1,7 +1,7 @@
 import { Array, Effect, Option, Schema } from "effect";
 import { OverlayChanges, OverlayStatus } from "../wiki/contracts.ts";
 import { Wiki } from "../wiki/wiki.ts";
-import { AgentAssumption, StakeholderQuestion } from "./contracts.ts";
+import { AgentAssumption, DomainQuestion } from "./contracts.ts";
 import { GoalQuestions } from "./questions.ts";
 
 /**
@@ -21,8 +21,8 @@ export const PreReleaseBriefingView = Schema.Struct({
   overlayStatus: Schema.NullOr(OverlayStatus),
   wikiDiff: WikiDiff,
   questions: Schema.Struct({
-    implementedDefaults: Schema.Array(StakeholderQuestion),
-    answered: Schema.Array(StakeholderQuestion),
+    implementedDefaults: Schema.Array(DomainQuestion),
+    answered: Schema.Array(DomainQuestion),
     reconcilingCount: Schema.Int,
   }),
   assumptions: Schema.Array(AgentAssumption),

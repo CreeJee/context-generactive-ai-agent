@@ -766,8 +766,8 @@ export {
   QuestionNotFound,
   QuestionNotSelfContained,
   QuestionOrigin,
-  StakeholderQuestion,
-  StakeholderQuestionInput,
+  DomainQuestion,
+  DomainQuestionInput,
 } from "./questions/contracts.ts";
 export {
   GoalQuestions,

@@ -94,7 +94,7 @@ const reworkNote = "A person asked for rework at the pre-release review.";
 
 /**
  * Whether the Goal carries a factory briefing (Checkpoint ②): a draft or approved wiki Overlay, a
- * stakeholder question or an agent assumption. A Goal without one keeps the old merge path.
+ * domain question or an agent assumption. A Goal without one keeps the old merge path.
  */
 const hasFactoryBriefing = (briefing: PreReleaseBriefingView) =>
   briefing.overlayStatus === "draft" ||
