@@ -707,7 +707,7 @@ const make = Effect.gen(function* () {
       ),
 
     /** Settles a pending change request; one already settled stays as it was. */
-    settleChangeRequest: Effect.fn("CardAttempts.settleChangeRequest")(function* (
+    resolveChangeRequest: Effect.fn("CardAttempts.resolveChangeRequest")(function* (
       requestId: number,
       settlement: {
         readonly status: "applied" | "reassigned" | "rejected";

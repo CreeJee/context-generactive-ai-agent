@@ -22,7 +22,7 @@ describe("kanbanRefusal", () => {
         yield* Effect.flip(
           kanbanRefusal.CardWorktreeFailed(
             CardWorktreeFailed.make({
-              operation: "settle",
+              operation: "cleanup",
               reason: CardWorktreeFailed.fields.reason.cases.GitFailed.make({ exitCode: 128 }),
               cause: "fatal: /Users/someone/project is not clean",
             }),

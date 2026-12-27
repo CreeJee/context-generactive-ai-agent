@@ -283,7 +283,7 @@ const deliver = Effect.fnUntraced(function* (payload: CardRunPayload) {
       failure.pipe(worktreeFailure, failedWith, Effect.succeed),
     ),
     // The lease is closed: a Goal that ended while the card ran left its worktree to this delivery.
-    Effect.tap(() => janitor.settleDelivered(payload.goalInstanceId, payload.cardId)),
+    Effect.tap(() => janitor.cleanupDeliveredCard(payload.goalInstanceId, payload.cardId)),
   );
 });
 

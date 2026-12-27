@@ -77,7 +77,7 @@ const make = Effect.gen(function* () {
 
   return {
     /** Admitted executions still waiting for their run to settle them, as their stored payloads. */
-    unsettled: storage
+    unfinished: storage
       .pendingExecutions(goalExecutionWorkflow)
       .pipe(
         Effect.flatMap((executions) =>

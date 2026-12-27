@@ -36,7 +36,7 @@ import {
   GoalSync,
   TargetAdvance,
   TargetSync,
-  WorktreeSettlement,
+  WorktreeCleanup,
   cardBranchFolder,
   cardBranchName,
   goalBranchName,
@@ -844,13 +844,13 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
         toolView("lease", card.projectRoot, worktree),
       ),
 
-    settle: Effect.fn("CardWorktrees.settle")(function* (
+    cleanup: Effect.fn("CardWorktrees.cleanup")(function* (
       card: CardRef,
       disposition: WorktreeDisposition,
     ) {
       const retained = Effect.as(
-        checkIds("settle", [card.goalInstanceId, card.cardId]),
-        WorktreeSettlement.Retained(),
+        checkIds("cleanup", [card.goalInstanceId, card.cardId]),
+        WorktreeCleanup.Retained(),
       );
       /**
        * `snapshotRef` names a ref outside refs/heads that keeps the card branch's last commit
@@ -859,38 +859,41 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
       const remove = (keepBranch: boolean, snapshotRef: Option.Option<string> = Option.none()) =>
         serially(
           cardKey(card),
-          Effect.gen(function* (): Effect.fn.Return<WorktreeSettlement, CardWorktreeFailed> {
+          Effect.gen(function* (): Effect.fn.Return<WorktreeCleanup, CardWorktreeFailed> {
             yield* Effect.when(
-              fail("settle", reasons.InUse.make({})),
+              fail("cleanup", reasons.InUse.make({})),
               Effect.map(Ref.get(leases), HashSet.has(cardKey(card))),
             );
-            const { worktree, state } = yield* lookup("settle", card);
+            const { worktree, state } = yield* lookup("cleanup", card);
             const branchKept = yield* Match.value(state).pipe(
               Match.when("present", () =>
                 Effect.gen(function* () {
                   // A cancelled card's work is kept on its branch, and so are changes a finished
                   // card left uncommitted.
                   const snapshot = yield* commitIn(
-                    "settle",
+                    "cleanup",
                     worktree,
                     keepBranch || Option.isSome(snapshotRef)
                       ? `Stopped card ${card.cardId} (snapshot)`
                       : `Changes card ${card.cardId} left uncommitted (snapshot)`,
                   );
-                  yield* discard("settle", worktree.repository, worktree.path).pipe(
+                  yield* discard("cleanup", worktree.repository, worktree.path).pipe(
                     Effect.uninterruptible,
                   );
                   return keepBranch || (Option.isSome(snapshot) && Option.isNone(snapshotRef));
                 }),
               ),
               Match.when("stale", () =>
-                Effect.as(expect("settle", worktree.repository, ["worktree", "prune"]), keepBranch),
+                Effect.as(
+                  expect("cleanup", worktree.repository, ["worktree", "prune"]),
+                  keepBranch,
+                ),
               ),
               Match.when("absent", () => Effect.succeed(keepBranch)),
               Match.exhaustive,
             );
             const head = yield* revision(
-              "settle",
+              "cleanup",
               worktree.repository,
               `refs/heads/${worktree.branch}`,
             );
@@ -899,16 +902,16 @@ const make = Effect.fnUntraced(function* (worktreesBase: string) {
               {
                 onNone: () => Effect.void,
                 onSome: ({ ref, commit }) =>
-                  expect("settle", worktree.repository, ["update-ref", ref, commit]),
+                  expect("cleanup", worktree.repository, ["update-ref", ref, commit]),
               },
             );
             yield* Effect.when(
-              expect("settle", worktree.repository, ["branch", "-D", worktree.branch]).pipe(
+              expect("cleanup", worktree.repository, ["branch", "-D", worktree.branch]).pipe(
                 Effect.uninterruptible,
               ),
               Effect.succeed(!branchKept && Option.isSome(head)),
             );
-            return WorktreeSettlement.Removed({ branchKept });
+            return WorktreeCleanup.Removed({ branchKept });
           }),
         );
       return yield* Match.valueTags(disposition, {

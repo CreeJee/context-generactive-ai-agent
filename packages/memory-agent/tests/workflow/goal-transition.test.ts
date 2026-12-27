@@ -7,7 +7,7 @@ import { Admission, workflowRunBindings } from "../../src/workflow/run-bindings.
 import { BoardAuthor } from "../../src/workflow/card.ts";
 import { WorkflowTools } from "../../src/workflow/tools.ts";
 import {
-  NewGoalSettlement,
+  NewGoalResolution,
   Workflows,
   type WorkflowMove,
   type WorkflowState,
@@ -168,7 +168,7 @@ const invokingRun = Effect.fnUntraced(function* (
   yield* startRun(f.session, invoking, "running");
   const request = (runId = invoking) =>
     f.workflows.requestNewGoal(f.session, runId, transition(f.old));
-  const settle = () => f.workflows.settleNewGoalRequest(f.session, invoking);
+  const settle = () => f.workflows.resolveNewGoalRequest(f.session, invoking);
   return { ...f, invoking, request, settle };
 });
 
@@ -288,7 +288,7 @@ testAgent()("explicit new Goal transition", (it) => {
           Effect.gen(function* () {
             expect(yield* request).toEqual({ status: "accepted", runId: invoking });
             yield* setRun(invoking, "completed");
-            expect(NewGoalSettlement.$is("applied")(yield* settle())).toBe(true);
+            expect(NewGoalResolution.$is("applied")(yield* settle())).toBe(true);
             expect(yield* workflows.get(session)).toMatchObject({
               goal: { version: 1 },
               plan: null,
@@ -448,7 +448,7 @@ testAgent()("explicit new Goal transition", (it) => {
       const before = yield* rows("revisions", session);
       yield* setRun(invoking, "completed");
       expect(
-        NewGoalSettlement.$is("applied")(yield* workflows.settleNewGoalRequest(session, invoking)),
+        NewGoalResolution.$is("applied")(yield* workflows.resolveNewGoalRequest(session, invoking)),
       ).toBe(true);
       expect(yield* workflows.get(session)).toMatchObject({ goal: { version: 1, evidence: [] } });
       expect((yield* rows("revisions", session)).slice(0, before.length)).toEqual(before);
@@ -473,8 +473,8 @@ testAgent()("deferred new Goal request", (it) => {
         const result = yield* f.settle();
         expect(result).toEqual(
           status === "interrupted"
-            ? NewGoalSettlement.accepted()
-            : NewGoalSettlement.rejected({ reason: "run_outcome_uncertain" }),
+            ? NewGoalResolution.accepted()
+            : NewGoalResolution.rejected({ reason: "run_outcome_uncertain" }),
         );
         expect(yield* f.settle()).toEqual(result);
         expect(yield* identity(f.session)).toBe(f.old);
@@ -584,7 +584,7 @@ testAgent()("new Goal transition across reopening", (it) => {
         const state = yield* f.workflows.get(f.session);
         expect(yield* f.request()).toEqual({ status: "accepted", runId: f.invoking });
         expect(yield* f.request()).toEqual({ status: "accepted", runId: f.invoking });
-        expect(yield* f.settle()).toEqual(NewGoalSettlement.accepted());
+        expect(yield* f.settle()).toEqual(NewGoalResolution.accepted());
         expect(yield* identity(f.session)).toBe(f.old);
         expect(yield* f.workflows.get(f.session)).toEqual(state);
         const source = yield* latestRevision(f.session);
@@ -596,7 +596,7 @@ testAgent()("new Goal transition across reopening", (it) => {
         const applied = yield* f.settle();
         const newId = yield* identity(f.session);
         expect(newId).not.toBe(f.old);
-        expect(applied).toEqual(NewGoalSettlement.applied({ goalInstanceId: newId }));
+        expect(applied).toEqual(NewGoalResolution.applied({ goalInstanceId: newId }));
         expect(yield* f.settle()).toEqual(applied);
         expect(yield* rows("goalInstances", f.session)).toHaveLength(2);
         yield* expectHistoryKept(f.session, before);
@@ -607,7 +607,7 @@ testAgent()("new Goal transition across reopening", (it) => {
         });
         yield* env.reopen;
         const workflows = yield* env.use(Workflows);
-        expect(yield* workflows.settleNewGoalRequest(f.session, f.invoking)).toEqual(applied);
+        expect(yield* workflows.resolveNewGoalRequest(f.session, f.invoking)).toEqual(applied);
         expect(yield* identity(f.session)).toBe(newId);
         expect(yield* sqlAll("PRAGMA foreign_key_check")).toEqual([]);
       }),
@@ -621,13 +621,13 @@ testAgent()("new Goal transition across reopening", (it) => {
       yield* f.workflows.updatePlan(f.session, { ...plan, summary: "concurrent revision" });
       const before = yield* rows("revisions", f.session);
       yield* setRun(f.invoking, "completed");
-      expect(yield* f.settle()).toEqual(NewGoalSettlement.rejected({ reason: "workflow_changed" }));
+      expect(yield* f.settle()).toEqual(NewGoalResolution.rejected({ reason: "workflow_changed" }));
       expect(yield* identity(f.session)).toBe(f.old);
       expect(yield* rows("revisions", f.session)).toEqual(before);
       yield* env.reopen;
       const workflows = yield* env.use(Workflows);
-      expect(yield* workflows.settleNewGoalRequest(f.session, f.invoking)).toEqual(
-        NewGoalSettlement.rejected({ reason: "workflow_changed" }),
+      expect(yield* workflows.resolveNewGoalRequest(f.session, f.invoking)).toEqual(
+        NewGoalResolution.rejected({ reason: "workflow_changed" }),
       );
     }),
   );
@@ -643,7 +643,7 @@ testAgent()("new Goal transition across reopening", (it) => {
         f.invoking,
       );
       expect(yield* f.settle()).toEqual(
-        NewGoalSettlement.rejected({ reason: "owner_effect_uncertain" }),
+        NewGoalResolution.rejected({ reason: "owner_effect_uncertain" }),
       );
     }),
   );
@@ -666,9 +666,9 @@ testAgent()("new Goal transition across reopening", (it) => {
         expect(yield* rows("requests", f.session)).toMatchObject([
           { status: "rejected", reason: "run_outcome_uncertain" },
         ]);
-        const result = yield* workflows.settleNewGoalRequest(f.session, f.invoking);
-        expect(result).toEqual(NewGoalSettlement.rejected({ reason: "run_outcome_uncertain" }));
-        expect(yield* workflows.settleNewGoalRequest(f.session, f.invoking)).toEqual(result);
+        const result = yield* workflows.resolveNewGoalRequest(f.session, f.invoking);
+        expect(result).toEqual(NewGoalResolution.rejected({ reason: "run_outcome_uncertain" }));
+        expect(yield* workflows.resolveNewGoalRequest(f.session, f.invoking)).toEqual(result);
         expect(yield* identity(f.session)).toBe(f.old);
         expect(yield* rows("goalInstances", f.session)).toHaveLength(1);
         expect(yield* rows("revisions", f.session)).toEqual(before);
@@ -742,7 +742,7 @@ const overlayDiscarded = (projectId: string, path: "closePlan" | "board close" |
         Effect.gen(function* () {
           yield* f.request();
           yield* setRun(f.invoking, "completed");
-          expect(NewGoalSettlement.$is("applied")(yield* f.settle())).toBe(true);
+          expect(NewGoalResolution.$is("applied")(yield* f.settle())).toBe(true);
         }),
       ),
       Match.exhaustive,

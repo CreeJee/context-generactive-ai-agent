@@ -1034,7 +1034,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
               expect(
                 Exit.isFailure(
                   yield* Effect.exit(
-                    edit({ action: "settle_change_request", requestId: 1, decision: "reject" }),
+                    edit({ action: "resolve_change_request", requestId: 1, decision: "reject" }),
                   ),
                 ),
               ).toBe(true);
@@ -1162,7 +1162,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
 
             const rejected = yield* request("Rejected title");
             expect(
-              yield* actions.settleChangeRequest(
+              yield* actions.resolveChangeRequest(
                 board.sessionId,
                 rejected,
                 ChangeDecision.cases.Reject.make({ reason: "out of scope" }),
@@ -1175,7 +1175,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             });
 
             const applied = yield* request("Applied title");
-            yield* actions.settleChangeRequest(
+            yield* actions.resolveChangeRequest(
               board.sessionId,
               applied,
               ChangeDecision.cases.Apply.make({}),
@@ -1192,7 +1192,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             expect(yield* requestStatus(applied)).toMatchObject({ status: "applied" });
 
             const reassigned = yield* request("Reassigned title");
-            yield* actions.settleChangeRequest(
+            yield* actions.resolveChangeRequest(
               board.sessionId,
               reassigned,
               ChangeDecision.cases.Reassign.make({}),

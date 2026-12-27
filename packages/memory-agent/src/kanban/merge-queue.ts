@@ -33,7 +33,7 @@ import { Workflows } from "../workflow/workflow.ts";
 import { CardVerifier, GoalConflictResolver, GoalVerifier, OutcomeVerifier } from "./card-agent.ts";
 import { CardAttempts, type KanbanGoal } from "./card-attempts.ts";
 import { CardHoldReason, VerdictFailure } from "./failures.ts";
-import { GoalMergeState, GoalSchedules, mergeSettled } from "./goal-schedules.ts";
+import { GoalMergeState, GoalSchedules, mergeCompleted } from "./goal-schedules.ts";
 import {
   DecisionAnswer,
   type DecisionAsked,
@@ -614,7 +614,7 @@ const make = Effect.gen(function* () {
                 Effect.map(worktrees.goalHead(ref), (current) => current !== head),
               AwaitingDecision: ({ requestId }) => followDecision(goal, requestId, target),
             }),
-            Match.orElse((other) => Effect.succeed(!mergeSettled(other))),
+            Match.orElse((other) => Effect.succeed(!mergeCompleted(other))),
           );
     if (!resumes) return;
     // An answer waiting for the planner to reconcile it (4-A) holds the Goal before it verifies.
@@ -984,7 +984,7 @@ const make = Effect.gen(function* () {
     offer: Effect.fn("GoalMerges.offer")(function* (goal: KanbanGoal) {
       const schedule = yield* schedules.get(goal.goalInstanceId);
       yield* schedule.pipe(
-        Option.filter((found) => !mergeSettled(found.merge)),
+        Option.filter((found) => !mergeCompleted(found.merge)),
         Option.map((found) => runFor(goal, "merge", mergeGoal(goal), found.targetBranch)),
         Effect.transposeOption,
       );

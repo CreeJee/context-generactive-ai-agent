@@ -295,7 +295,7 @@ const KanbanActionRefused = appRefusal(409, [
   "card_missing",
   "card_running",
   "request_missing",
-  "request_settled",
+  "request_resolved",
   "reassign_needs_edit",
   "no_goal_change",
   "card_not_blocked",

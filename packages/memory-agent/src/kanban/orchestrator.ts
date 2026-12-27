@@ -642,7 +642,7 @@ const make = (options: KanbanOrchestratorOptions) =>
         evidence: readonly string[],
       ) {
         yield* Effect.when(
-          workspace(goal).settle(cardRef(goal, cardId), WorktreeDisposition.Done()),
+          workspace(goal).cleanup(cardRef(goal, cardId), WorktreeDisposition.Done()),
           move(
             goal,
             cardId,
@@ -764,7 +764,7 @@ const make = (options: KanbanOrchestratorOptions) =>
         Stopped: () =>
           Effect.as(
             Option.isNone(card)
-              ? workspace(goal).settle(
+              ? workspace(goal).cleanup(
                   cardRef(goal, attempt.cardId),
                   WorktreeDisposition.Cancelled(),
                 )
@@ -1066,7 +1066,7 @@ const make = (options: KanbanOrchestratorOptions) =>
      * reviewer judge the ones not reviewed yet and leaves the rest to the user with the reason.
      * The cards wait in backlog meanwhile; the cards already approved keep running.
      */
-    const settleApprovals = Effect.fnUntraced(function* (goal: KanbanGoal, state: WorkflowState) {
+    const resolveApprovals = Effect.fnUntraced(function* (goal: KanbanGoal, state: WorkflowState) {
       const waiting = (state.plan?.steps ?? []).filter(
         (step) => step.approval !== undefined && step.approval.review === undefined,
       );
@@ -1080,9 +1080,9 @@ const make = (options: KanbanOrchestratorOptions) =>
       if (Option.isNone(found)) return;
       const project = projectUnder(...found.value);
       // A card cancelled or approved since the read refuses the batch; the next look settles the rest.
-      const settle = (change: CardApprovalChange) =>
+      const applyApproval = (change: CardApprovalChange) =>
         workflows
-          .settleCardApproval(
+          .resolveCardApproval(
             goal.sessionId,
             waiting.map((step) => step.id),
             change,
@@ -1090,7 +1090,7 @@ const make = (options: KanbanOrchestratorOptions) =>
           )
           .pipe(Effect.catchTag("BoardEditRefused", () => Effect.void));
       yield* Match.value(project.permissionMode).pipe(
-        Match.when("full", () => settle(CardApprovalChange.Approve())),
+        Match.when("full", () => applyApproval(CardApprovalChange.Approve())),
         Match.whenOr("ask", "supervised", () => Effect.void),
         Match.when("auto", () =>
           FiberMap.run(
@@ -1101,8 +1101,8 @@ const make = (options: KanbanOrchestratorOptions) =>
               .pipe(
                 Effect.flatMap(
                   Option.match({
-                    onNone: () => settle(CardApprovalChange.Approve()),
-                    onSome: (review) => settle(CardApprovalChange.Review({ review })),
+                    onNone: () => applyApproval(CardApprovalChange.Approve()),
+                    onSome: (review) => applyApproval(CardApprovalChange.Review({ review })),
                   }),
                 ),
                 Effect.andThen(PubSub.publish(pokes, goal.goalInstanceId)),
@@ -1134,7 +1134,7 @@ const make = (options: KanbanOrchestratorOptions) =>
         yield* decisions.closeSuperseded(stored.sessionId);
         yield* scheduler.forget(goalInstanceId);
         yield* scheduler.clearNotices(goalInstanceId);
-        yield* janitor.settleGoal(stored);
+        yield* janitor.cleanupEndedGoal(stored);
         return "stopped" as const;
       }
       const before = yield* workflows.get(stored.sessionId);
@@ -1143,7 +1143,7 @@ const make = (options: KanbanOrchestratorOptions) =>
         // its board stops and its people's waits close with the cards.
         yield* halt(stored, before.plan?.steps ?? []);
         // Not in `halt`: a conversation being deleted halts its boards too and keeps the disk.
-        yield* janitor.settleGoal(stored);
+        yield* janitor.cleanupEndedGoal(stored);
         return "stopped" as const;
       }
       const goal: KanbanGoal =
@@ -1176,7 +1176,7 @@ const make = (options: KanbanOrchestratorOptions) =>
         { discard: true, concurrency: 1 },
       );
 
-      yield* settleApprovals(goal, before);
+      yield* resolveApprovals(goal, before);
       const state = yield* workflows.get(goal.sessionId);
       // After reading the board: an answer is stored before it moves its card, so every card an
       // answer moved in this board is followed before it can be assigned.

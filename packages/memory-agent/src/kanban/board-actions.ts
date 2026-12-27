@@ -88,7 +88,7 @@ export class KanbanActionRefused extends Schema.TaggedError<
     "card_missing",
     "card_running",
     "request_missing",
-    "request_settled",
+    "request_resolved",
     "reassign_needs_edit",
     "no_goal_change",
     "card_not_blocked",
@@ -312,7 +312,7 @@ const make = Effect.gen(function* () {
     yield* Effect.forEach(
       cardIds,
       (cardId) =>
-        cardWorkspace(worktrees, goal.mode).settle(
+        cardWorkspace(worktrees, goal.mode).cleanup(
           { projectRoot: goal.projectRoot, goalInstanceId: goal.goalInstanceId, cardId },
           WorktreeDisposition.Cancelled(),
         ),
@@ -390,7 +390,7 @@ const make = Effect.gen(function* () {
       reason: null,
       notes: [...current.notes, note],
     }));
-    yield* cardWorkspace(worktrees, goal.mode).settle(
+    yield* cardWorkspace(worktrees, goal.mode).cleanup(
       { projectRoot: goal.projectRoot, goalInstanceId: goal.goalInstanceId, cardId },
       WorktreeDisposition.Restarted({ generation: before.generation }),
     );
@@ -770,7 +770,7 @@ const make = Effect.gen(function* () {
         Release: () => hold(false),
         Approve: Effect.fnUntraced(function* () {
           yield* board(sessionId);
-          yield* workflows.settleCardApproval(
+          yield* workflows.resolveCardApproval(
             sessionId,
             [card.id],
             CardApprovalChange.Approve(),
@@ -804,7 +804,7 @@ const make = Effect.gen(function* () {
     }),
 
     /** Settles a user's pending change to an executing card and records the decision. */
-    settleChangeRequest: Effect.fn("KanbanBoardActions.settleChangeRequest")(function* (
+    resolveChangeRequest: Effect.fn("KanbanBoardActions.resolveChangeRequest")(function* (
       sessionId: string,
       requestId: number,
       decision: ChangeDecision,
@@ -815,12 +815,14 @@ const make = Effect.gen(function* () {
         yield* attempts.changeRequest(sessionId, requestId),
       ).pipe(Effect.mapError(() => refuse("request_missing")));
       yield* Effect.when(
-        Effect.fail(refuse("request_settled")),
+        Effect.fail(refuse("request_resolved")),
         Effect.succeed(request.status !== "pending"),
       );
       const change: UserChange = request.change_json;
-      const settle = (status: "applied" | "reassigned" | "rejected", reason: string | null) =>
-        attempts.settleChangeRequest(requestId, { status, reason });
+      const recordResolution = (
+        status: "applied" | "reassigned" | "rejected",
+        reason: string | null,
+      ) => attempts.resolveChangeRequest(requestId, { status, reason });
       const apply = Effect.fnUntraced(function* (fresh: boolean) {
         yield* UserChange.match(change, {
           Cancel: () =>
@@ -846,13 +848,13 @@ const make = Effect.gen(function* () {
               ),
             ),
         });
-        yield* settle(fresh ? "reassigned" : "applied", null);
+        yield* recordResolution(fresh ? "reassigned" : "applied", null);
         yield* orchestrator.poke(goal.goalInstanceId);
         return { status: fresh ? ("reassigned" as const) : ("applied" as const) };
       });
       return yield* Match.valueTags(decision, {
         Reject: ({ reason }) =>
-          Effect.as(settle("rejected", reason), { status: "rejected" as const }),
+          Effect.as(recordResolution("rejected", reason), { status: "rejected" as const }),
         Apply: () => apply(false),
         Reassign: () => apply(true),
       });

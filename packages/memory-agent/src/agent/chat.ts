@@ -196,7 +196,7 @@ import {
   type SessionRunState,
 } from "./run-state.ts";
 import {
-  NewGoalSettlement,
+  NewGoalResolution,
   Workflows,
   type WorkflowAction,
   type WorkflowMove,
@@ -662,12 +662,12 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
   /** Settles a queued new Goal; once it applies, the replaced Goal's waits for people close. */
   const resolveNewGoal = (sessionId: string, runId: string) =>
     workflows
-      .settleNewGoalRequest(sessionId, runId)
+      .resolveNewGoalRequest(sessionId, runId)
       .pipe(
         Effect.tap((settled) =>
           Effect.when(
             humanDecisions.closeSuperseded(sessionId),
-            Effect.succeed(NewGoalSettlement.$is("applied")(settled)),
+            Effect.succeed(NewGoalResolution.$is("applied")(settled)),
           ),
         ),
       );
@@ -3782,7 +3782,7 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
   // a result reach the next run as a notice. The run is not replayed. An execution that cannot be
   // closed stays fenced, as before.
   yield* Effect.forEach(
-    yield* goalExecutions.unsettled.pipe(
+    yield* goalExecutions.unfinished.pipe(
       Effect.catch((error) =>
         Effect.as(logFailure("Unsettled Goal executions unavailable")(error), []),
       ),

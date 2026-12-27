@@ -245,13 +245,13 @@ const unfinishedTaskStatuses: ReadonlyArray<TaskStatus> = [
 ];
 
 /** Where a run's queued new Goal stands once the owner settles it; `none` when it queued none. */
-export type NewGoalSettlement = Data.TaggedEnum<{
+export type NewGoalResolution = Data.TaggedEnum<{
   none: {};
   accepted: {};
   applied: { readonly goalInstanceId: string | null };
   rejected: { readonly reason: typeof StoredNewGoalRefusal.Type | null };
 }>;
-export const NewGoalSettlement = Data.taggedEnum<NewGoalSettlement>();
+export const NewGoalResolution = Data.taggedEnum<NewGoalResolution>();
 
 export const UpdatePlan = Schema.Struct({
   summary: Schema.String,
@@ -480,7 +480,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
       execute: (runId) =>
         sql`SELECT payload_json, status FROM workflow_new_goal_requests WHERE run_id = ${runId}`,
     });
-    const settlementOf = SqlSchema.findOneOption({
+    const requestRowOf = SqlSchema.findOneOption({
       Request: Schema.String,
       Result: Schema.Struct({
         session_id: Schema.String,
@@ -815,22 +815,22 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
      * Idempotent owner settlement of a run's new Goal request. A run `waiting` may still finish, so
      * its request stays accepted; a failed or missing run can never apply its intent.
      */
-    const settleRequest = (
+    const completeRequest = (
       sessionId: string,
       runId: string,
       waiting: (run: { readonly status: string }) => boolean,
     ) =>
       transacted(
         Effect.gen(function* () {
-          const found = yield* settlementOf(runId);
+          const found = yield* requestRowOf(runId);
           if (Option.isNone(found) || found.value.session_id !== sessionId)
-            return NewGoalSettlement.none();
+            return NewGoalResolution.none();
           const row = found.value;
           if (row.status === "applied")
-            return NewGoalSettlement.applied({ goalInstanceId: row.applied_goal_instance_id });
-          if (row.status === "rejected") return NewGoalSettlement.rejected({ reason: row.reason });
+            return NewGoalResolution.applied({ goalInstanceId: row.applied_goal_instance_id });
+          if (row.status === "rejected") return NewGoalResolution.rejected({ reason: row.reason });
           const run = Option.getOrUndefined(yield* runOf(runId));
-          if (run?.thread_id === sessionId && waiting(run)) return NewGoalSettlement.accepted();
+          if (run?.thread_id === sessionId && waiting(run)) return NewGoalResolution.accepted();
           const reject = (reason: NewGoalTransitionRefused["reason"]) =>
             nowIso.pipe(
               Effect.flatMap(
@@ -839,7 +839,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
                 ) => sql`UPDATE workflow_new_goal_requests SET status = 'rejected', reason = ${reason},
               settled_at = ${now} WHERE run_id = ${runId} AND status = 'accepted'`,
               ),
-              Effect.as(NewGoalSettlement.rejected({ reason })),
+              Effect.as(NewGoalResolution.rejected({ reason })),
             );
           if (run?.thread_id !== sessionId || run.status !== "completed")
             return yield* reject("run_outcome_uncertain");
@@ -855,7 +855,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
                 SET status = 'applied', applied_goal_instance_id = ${newId}, settled_at = ${now}
                 WHERE run_id = ${runId} AND status = 'accepted'`,
                 ),
-                Effect.as(NewGoalSettlement.applied({ goalInstanceId: newId })),
+                Effect.as(NewGoalResolution.applied({ goalInstanceId: newId })),
               ),
             ),
             Effect.catchTag("NewGoalTransitionRefused", (error) => reject(error.reason)),
@@ -1169,8 +1169,8 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
         ),
 
       /** Idempotent owner settlement. A failed or missing run can never apply its intent. */
-      settleNewGoalRequest: (sessionId: string, runId: string) =>
-        settleRequest(
+      resolveNewGoalRequest: (sessionId: string, runId: string) =>
+        completeRequest(
           sessionId,
           runId,
           // A run waiting for an approval in this process settles once it finishes.
@@ -1181,12 +1181,12 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
        * Settles every accepted request at startup. No run of an earlier process can still finish, so
        * only a completed run applies its request. Returns how many were settled.
        */
-      settleAbandonedNewGoalRequests: persisted(acceptedRequests()).pipe(
+      resolveAbandonedNewGoalRequests: persisted(acceptedRequests()).pipe(
         Effect.flatMap((rows) =>
           Effect.forEach(
             rows,
             ({ session_id: sessionId, run_id: runId }) =>
-              settleRequest(sessionId, runId, () => false),
+              completeRequest(sessionId, runId, () => false),
             { concurrency: 1 },
           ),
         ),
@@ -1603,7 +1603,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
        * Approves cards the planner added, or records why the auto mode's reviewer left them to the
        * user. Recorded with its author.
        */
-      settleCardApproval: (
+      resolveCardApproval: (
         sessionId: string,
         cardIds: readonly string[],
         change: CardApprovalChange,

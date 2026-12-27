@@ -74,7 +74,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
 
             yield* closePlan(board.sessionId);
             yield* attempts.stopGoal(board.goalInstanceId);
-            yield* janitor.settleGoal(
+            yield* janitor.cleanupEndedGoal(
               Option.getOrThrow(yield* attempts.goal(board.goalInstanceId)),
             );
             expect(yield* worktrees.goalFolder(board.goalInstanceId)).toEqual({
@@ -87,7 +87,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
 
             // The attempt ends: its delivery settles b, and the Goal's folder goes with it.
             yield* Scope.close(attempt, Exit.void);
-            yield* janitor.settleDelivered(board.goalInstanceId, "b");
+            yield* janitor.cleanupDeliveredCard(board.goalInstanceId, "b");
             expect(yield* fs.exists(path.join(fixture.worktrees, board.goalInstanceId))).toBe(
               false,
             );

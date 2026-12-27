@@ -24,7 +24,7 @@ import {
   GoalSync,
   TargetAdvance,
   WorktreeDisposition,
-  WorktreeSettlement,
+  WorktreeCleanup,
 } from "../../src/kanban/worktree.ts";
 import { gitCardWorktreesLayer, worktreesBesideStorage } from "../../src/kanban/git-worktrees.ts";
 
@@ -128,7 +128,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
                 CardWorktreeFailedReason.cases.InUse.make({}),
               );
               expect(
-                (yield* Effect.flip(worktrees.settle(card, WorktreeDisposition.Done()))).reason,
+                (yield* Effect.flip(worktrees.cleanup(card, WorktreeDisposition.Done()))).reason,
               ).toEqual(CardWorktreeFailedReason.cases.InUse.make({}));
               yield* fs.writeFileString(path.join(worktree.toolRoot, "progress.txt"), "half\n");
               return worktree;
@@ -136,8 +136,8 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
           );
 
           // Blocked keeps the worktree; the next attempt continues in it with the earlier files.
-          expect(yield* worktrees.settle(card, WorktreeDisposition.Blocked())).toEqual(
-            WorktreeSettlement.Retained(),
+          expect(yield* worktrees.cleanup(card, WorktreeDisposition.Blocked())).toEqual(
+            WorktreeCleanup.Retained(),
           );
           const again = yield* Effect.scoped(worktrees.lease(card));
           expect(again.toolRoot).toBe(leased.toolRoot);
@@ -145,23 +145,23 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             "half\n",
           );
           // A finished card's uncommitted changes stay on its branch; a clean one's branch goes.
-          expect(yield* worktrees.settle(card, WorktreeDisposition.Done())).toEqual(
-            WorktreeSettlement.Removed({ branchKept: true }),
+          expect(yield* worktrees.cleanup(card, WorktreeDisposition.Done())).toEqual(
+            WorktreeCleanup.Removed({ branchKept: true }),
           );
           expect(yield* fs.exists(leased.toolRoot)).toBe(false);
           expect(yield* git(project, "show", "ctx/card/g1/c1:progress.txt")).toBe("half");
           const clean = { ...card, cardId: "c3" };
           yield* Effect.scoped(worktrees.lease(clean));
-          expect(yield* worktrees.settle(clean, WorktreeDisposition.Done())).toEqual(
-            WorktreeSettlement.Removed({ branchKept: false }),
+          expect(yield* worktrees.cleanup(clean, WorktreeDisposition.Done())).toEqual(
+            WorktreeCleanup.Removed({ branchKept: false }),
           );
           expect(yield* git(project, "branch", "--list", "ctx/card/g1/c3")).toBe("");
 
           // Cancelled work stays recoverable on the card branch.
           const other = yield* Effect.scoped(worktrees.lease(cancelled));
           yield* fs.writeFileString(path.join(other.toolRoot, "draft.txt"), "draft\n");
-          expect(yield* worktrees.settle(cancelled, WorktreeDisposition.Cancelled())).toEqual(
-            WorktreeSettlement.Removed({ branchKept: true }),
+          expect(yield* worktrees.cleanup(cancelled, WorktreeDisposition.Cancelled())).toEqual(
+            WorktreeCleanup.Removed({ branchKept: true }),
           );
           expect(yield* fs.exists(other.toolRoot)).toBe(false);
           expect(yield* git(project, "show", "ctx/card/g1/c2:draft.txt")).toBe("draft");
@@ -196,7 +196,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
         yield* worktrees.squashIntoGoal(prerequisite, "prerequisite");
         const goalHead = yield* git(project, "rev-parse", "ctx/goal/g9");
 
-        yield* worktrees.settle(card, WorktreeDisposition.Restarted({ generation: 1 }));
+        yield* worktrees.cleanup(card, WorktreeDisposition.Restarted({ generation: 1 }));
         const again = yield* Effect.scoped(worktrees.lease(card));
         expect(yield* git(again.toolRoot, "rev-parse", "HEAD")).toBe(goalHead);
         expect(yield* fs.exists(path.join(again.toolRoot, "pre.txt"))).toBe(true);
@@ -338,8 +338,8 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
           expect(yield* worktrees.retargetGoal(goal, "feature", "main")).toEqual(
             GoalRetarget.CardsStarted({ branches: ["ctx/card/g3/c1"] }),
           );
-          expect(yield* worktrees.settle(card, WorktreeDisposition.Done())).toEqual(
-            WorktreeSettlement.Removed({ branchKept: false }),
+          expect(yield* worktrees.cleanup(card, WorktreeDisposition.Done())).toEqual(
+            WorktreeCleanup.Removed({ branchKept: false }),
           );
           // The card's squash commit is in neither user branch.
           expect(yield* worktrees.retargetGoal(goal, "feature", "main")).toEqual(

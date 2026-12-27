@@ -10,7 +10,7 @@ import { Workflows } from "./workflow.ts";
  */
 export class WorkflowStartup extends Context.Service<
   WorkflowStartup,
-  { readonly repaired: number; readonly halted: number; readonly settled: number }
+  { readonly repaired: number; readonly halted: number; readonly resolved: number }
 >()("memory-agent/workflow/workflow-startup/WorkflowStartup") {
   static readonly layer = Layer.effect(
     WorkflowStartup,
@@ -32,19 +32,19 @@ export class WorkflowStartup extends Context.Service<
         discard: true,
         concurrency: 1,
       });
-      const settled = yield* workflows.settleAbandonedNewGoalRequests;
+      const resolved = yield* workflows.resolveAbandonedNewGoalRequests;
       yield* Effect.annotateCurrentSpan({
         repaired: repaired.length,
         halted: halted.length,
-        settled,
+        resolved,
       });
-      return WorkflowStartup.of({ repaired: repaired.length, halted: halted.length, settled });
+      return WorkflowStartup.of({ repaired: repaired.length, halted: halted.length, resolved });
     }).pipe(
       // A failed check leaves the sessions as an earlier version did; the app still starts.
       Effect.catchCause((cause) =>
         Effect.as(
           Effect.logError("Workflow startup check failed", cause),
-          WorkflowStartup.of({ repaired: 0, halted: 0, settled: 0 }),
+          WorkflowStartup.of({ repaired: 0, halted: 0, resolved: 0 }),
         ),
       ),
       Effect.withSpan("WorkflowStartup.check"),

@@ -53,7 +53,7 @@ export interface WaitSnapshot {
 }
 
 /** Merge states after which the Goal no longer waits on its board. */
-const settledMerges: ReadonlyArray<string> = [
+const completedMerges: ReadonlyArray<string> = [
   "Merged",
   "ManualMerge",
   "PullRequestCreated",
@@ -107,7 +107,7 @@ export const wakeReason = (snapshot: WaitSnapshot): WakeReason | null => {
     merged:
       running?.merge !== null &&
       running?.merge !== undefined &&
-      settledMerges.includes(running.merge.state),
+      completedMerges.includes(running.merge.state),
     completed:
       snapshot.goal?.status === "completed" ||
       snapshot.goal?.status === "failed" ||
@@ -175,7 +175,7 @@ export const waitForBoard = Effect.fnUntraced(function* <S extends WaitSnapshot,
   readonly waitForChange: boolean;
 }) {
   const baseline = yield* Ref.make(Option.none<string>());
-  const settle = (snapshot: S) =>
+  const evaluate = (snapshot: S) =>
     Ref.modify(baseline, (seen): [Option.Option<WaitAnswer<S>>, Option.Option<string>] => {
       const fingerprint = boardFingerprint(snapshot);
       const reason = wakeReason(snapshot);
@@ -195,7 +195,7 @@ export const waitForBoard = Effect.fnUntraced(function* <S extends WaitSnapshot,
   const events = yield* options.events;
   const found = yield* events.pipe(
     Stream.filter(readsAgain),
-    Stream.mapEffect(() => Effect.flatMap(options.read, settle)),
+    Stream.mapEffect(() => Effect.flatMap(options.read, evaluate)),
     Stream.filter(Option.isSome),
     Stream.runHead,
     Effect.map(Option.flatten),

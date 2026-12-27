@@ -70,11 +70,11 @@ export interface GoalFolder {
   readonly goalCheckout: boolean;
 }
 
-export type WorktreeSettlement = Data.TaggedEnum<{
+export type WorktreeCleanup = Data.TaggedEnum<{
   Removed: { readonly branchKept: boolean };
   Retained: {};
 }>;
-export const WorktreeSettlement = Data.taggedEnum<WorktreeSettlement>();
+export const WorktreeCleanup = Data.taggedEnum<WorktreeCleanup>();
 
 export type GoalSync = Data.TaggedEnum<{
   UpToDate: {};
@@ -210,7 +210,7 @@ export class CardWorktreeFailed extends Schema.TaggedError<
   operation: Schema.Literals([
     "goal_branch",
     "lease",
-    "settle",
+    "cleanup",
     "commit",
     "sync",
     "squash",
@@ -261,10 +261,10 @@ export interface CardWorkspace {
   /** The card's worktree as it is now; `WorktreeMissing` when it is gone. */
   readonly present: (card: CardRef) => Effect.Effect<CardWorktree, CardWorktreeFailed>;
   /** Applies the retention rule for a card that left execution; see {@link WorktreeDisposition}. */
-  readonly settle: (
+  readonly cleanup: (
     card: CardRef,
     disposition: WorktreeDisposition,
-  ) => Effect.Effect<WorktreeSettlement, CardWorktreeFailed>;
+  ) => Effect.Effect<WorktreeCleanup, CardWorktreeFailed>;
   /**
    * Commits the card's uncommitted work, for verify and integration to see; none when there was
    * nothing. A merge left by {@link CardWorkspace.syncWithGoal} is committed as the merge once its
@@ -439,7 +439,7 @@ const projectItself = (card: CardRef): CardWorktree => ({
 const sequentialWorkspace: CardWorkspace = {
   lease: (card) => Effect.succeed(projectItself(card)),
   present: (card) => Effect.succeed(projectItself(card)),
-  settle: () => Effect.succeed(WorktreeSettlement.Retained()),
+  cleanup: () => Effect.succeed(WorktreeCleanup.Retained()),
   commitWork: () => Effect.succeedNone,
   syncWithGoal: () => Effect.succeed(GoalSync.UpToDate()),
   catchUpWithGoal: () => Effect.succeed(GoalSync.UpToDate()),

@@ -74,21 +74,21 @@ const toVerdict = VerdictInput.match({
 });
 
 /** Settling a change request; a rejection carries the reason the user is shown. */
-const SettleInput = Schema.Union([
+const ResolveChangeRequestInput = Schema.Union([
   Schema.Struct({
-    action: Schema.Literal("settle_change_request"),
+    action: Schema.Literal("resolve_change_request"),
     requestId: Schema.Int,
     decision: Schema.Literals(["apply", "reassign"]),
   }),
   Schema.Struct({
-    action: Schema.Literal("settle_change_request"),
+    action: Schema.Literal("resolve_change_request"),
     requestId: Schema.Int,
     decision: Schema.Literal("reject"),
     reason: Schema.NonEmptyString,
   }),
 ]);
 
-const toDecision = (settle: typeof SettleInput.Type): ChangeDecision =>
+const toDecision = (settle: typeof ResolveChangeRequestInput.Type): ChangeDecision =>
   Match.value(settle).pipe(
     Match.discriminatorsExhaustive("decision")({
       apply: () => ChangeDecision.cases.Apply.make({}),
@@ -138,7 +138,7 @@ const KanbanEdit = Schema.Union([
     from: CardStatus,
     to: CardStatus,
   }),
-  ...SettleInput.members,
+  ...ResolveChangeRequestInput.members,
   Schema.Struct({
     action: Schema.Literal("apply_goal_change"),
     verdicts: Schema.Array(VerdictInput),
@@ -204,7 +204,7 @@ const editBoard = {
 - cancel: take a card off the board. A running attempt is stopped; the card's work stays on its branch.
 - move: move a card between statuses. Moving a running card stops its attempt. Moving a blocked card back to ready after replanning it starts a new failure streak; the next repeated failure goes to a person. A refused move answers the card's status now and the statuses it may move to.
 - requeue: put a blocked card the queue dead-lettered back on the queue. It continues in its worktree.
-- settle_change_request: settle a user's pending change to a running card. decision apply continues the card with the change at once, reassign applies it and restarts the card in a fresh agent conversation, reject keeps the card as it is and records your reason for the user.
+- resolve_change_request: settle a user's pending change to a running card. decision apply continues the card with the change at once, reassign applies it and restarts the card in a fresh agent conversation, reject keeps the card as it is and records your reason for the user.
 - apply_goal_change: after the Goal changed, give one verdict per card goalChange.cards names (a card without one continues): continue, amend (change the card and tell its agent), stop (block it with a reason), replace (a new card takes its place) or needs_decision (a person decides). Only cards serving a changed or dropped outcome are held, or every unfinished card when the statement, constraints or non-goals changed; the others keep running. The held cards resume once this is saved.
 - recheck: check again the checks that ended without a verdict: the outcomes in unjudgedOutcomes and the goalCheck whose needsUser is false. Refused with needs_user when every such check waits for the user (no verifier model chosen, its account's limit spent or its login refused), or nothing_to_recheck.
 - retarget: make the branch checked out in the project now the Goal's target (the board's schedule.targetBranch) and restart the Goal branch from it, so new cards start from that branch. Only before the Goal has work of its own; refused with not_worktree, merge_started, detached_head, goal_has_work (the Goal branch has commits neither branch holds) or cards_started (branches ctx/card/<goalInstanceId>/* exist, cancelled cards' included).
@@ -338,8 +338,8 @@ const make = Effect.gen(function* () {
                 Effect.map(actions.requeueCard(sessionId, cardId, author), (requeued) => ({
                   requeued,
                 })),
-              settle_change_request: (settle) =>
-                actions.settleChangeRequest(
+              resolve_change_request: (settle) =>
+                actions.resolveChangeRequest(
                   sessionId,
                   settle.requestId,
                   toDecision(settle),
@@ -377,7 +377,7 @@ export class KanbanTools extends Context.Service<KanbanTools, Effect.Success<typ
 export const kanbanInstructions = `This Goal runs as a kanban board. The owner's loop assigns ready cards to card agents in separate git worktrees, verifies each finished card and squashes it into the Goal branch; you do not execute cards or mark their progress yourself.
 Your part is what the loop cannot decide. Read the board with read_kanban_board, then change it with edit_kanban_board:
 - A blocked card with a replan request: split, merge or cancel it, or change its fields with edit_plan, then move it back to ready.
-- A user's change request to a running card: settle_change_request (apply, reassign, or reject with a reason).
+- A user's change request to a running card: resolve_change_request (apply, reassign, or reject with a reason).
 - A changed Goal: apply_goal_change for the cards it holds; they wait for it. A new outcome holds no card: add cards for it.
 - A blocked card with a Yielded hold: its agent stopped it with yield_card. Read the reason and note: MissingPrerequisite needs a card for the missing work: give the cards whose notes ask for the same work one insert_prerequisite call listing them all, never one card each. TooLarge needs a split, RuleUnclear needs a decision or a question to the user.
 - Cards with a QuestionReconciling hold: a stakeholder's answer changed a choice they were built on. Adapt the board to the new choice (edit, add or split cards; never reopen done cards: add cards instead), then mark_reconciled with the question ids and the cards that may continue.
