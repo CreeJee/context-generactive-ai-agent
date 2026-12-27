@@ -1,6 +1,7 @@
-import { Effect, FileSystem, Path } from "effect";
+import { Effect, FileSystem, Path, Schema } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { expect } from "vite-plus/test";
+import type { StoredMessage } from "../../src/chat-store/schema.ts";
 import { CardVerdict, CardVerifier } from "../../src/kanban/card-agent.ts";
 import { Projects } from "../../src/projects/projects.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
@@ -50,6 +51,21 @@ const systemOfVerifier = (
   invocations: NonNullable<TestEnv["Service"]["provider"]>["invocations"],
   session: string,
 ) => (invocations.findLast(({ run }) => run.threadId !== session)?.system ?? []).join("\n");
+
+const contentText = (content: StoredMessage["content"]) =>
+  Schema.is(Schema.String)(content)
+    ? content
+    : (content ?? []).flatMap((part) => (part.type === "text" ? [part.content] : [])).join("");
+
+const userMessageOfVerifier = (
+  invocations: NonNullable<TestEnv["Service"]["provider"]>["invocations"],
+  session: string,
+) =>
+  contentText(
+    invocations
+      .findLast(({ run }) => run.threadId !== session)
+      ?.history.find((message) => message.role === "user")?.content ?? "",
+  );
 
 testAgent({ testProvider: {} })("card verifier wiki", (it) => {
   it.effect("a changed file exporting a forbidden synonym fails the card without a verifier", () =>
@@ -110,6 +126,79 @@ testAgent({ testProvider: {} })("card verifier wiki", (it) => {
       expect(systemOfVerifier(env.provider!.invocations, session)).toContain(
         "- 주문 (in code: order; never: purchase): ",
       );
+      expect(userMessageOfVerifier(env.provider!.invocations, session)).not.toContain(
+        "Changed files against Goal branch:",
+      );
+    }),
+  );
+
+  it.effect("the verifier receives changed files, boundary check, and bounded diff", () =>
+    Effect.gen(function* () {
+      const { env, fs, project, session } = yield* setup("g1");
+      const path = yield* Path.Path;
+      const root = project.root;
+      yield* fs.writeFileString(path.join(root, "base.ts"), "export const a = 1;\n");
+      yield* git(root, "init", "-q", "-b", "ctx/goal/g1");
+      yield* git(root, "add", "-A");
+      yield* git(root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "i");
+      yield* fs.writeFileString(path.join(root, "base.ts"), "export const a = 2;\n");
+      yield* fs.makeDirectory(path.join(root, "src"));
+      yield* fs.writeFileString(path.join(root, "src/cart.ts"), "export const orderTotal = 1;\n");
+      yield* fs.writeFileString(path.join(root, "outside.txt"), "outside-note\n");
+      yield* fs.writeFileString(path.join(root, "pnpm-lock.yaml"), "LOCKFILE_SENTINEL_BODY\n");
+      yield* (yield* CardVerifier).verify({
+        sessionId: session,
+        projectId: project.id,
+        goalInstanceId: "g1",
+        card: { ...card, boundaries: ["base.ts", "src/"] },
+        worktree: { toolRoot: root, deniedRoots: [] },
+        report: "Done.",
+      });
+      const prompt = userMessageOfVerifier(env.provider!.invocations, session);
+      expect(prompt).toContain("Changed files against Goal branch:");
+      expect(prompt).toContain("- M base.ts");
+      expect(prompt).toContain("- A src/cart.ts");
+      expect(prompt).toContain("- A outside.txt");
+      expect(prompt).toContain("- A pnpm-lock.yaml");
+      expect(prompt).toContain(
+        "Changed files outside Expected files:\n- outside.txt\n- pnpm-lock.yaml",
+      );
+      expect(prompt).not.toContain("Changed files outside Expected files:\n- src/cart.ts");
+      expect(prompt).toContain("Lockfile patches omitted: pnpm-lock.yaml");
+      expect(prompt).not.toContain("LOCKFILE_SENTINEL_BODY");
+      expect(prompt).toContain("Diff against Goal branch:");
+      expect(prompt).toContain("-export const a = 1;");
+      expect(prompt).toContain("+export const a = 2;");
+      expect(prompt).toContain("+export const orderTotal = 1;");
+    }),
+  );
+
+  it.effect("truncates oversized diffs cleanly in the verifier prompt", () =>
+    Effect.gen(function* () {
+      const { env, fs, project, session } = yield* setup("g1");
+      const path = yield* Path.Path;
+      const root = project.root;
+      yield* fs.writeFileString(path.join(root, "big.txt"), "start\n");
+      yield* git(root, "init", "-q", "-b", "ctx/goal/g1");
+      yield* git(root, "add", "-A");
+      yield* git(root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "i");
+      const large = Array.from(
+        { length: 1_500 },
+        (_, i) => `line-${i}-abcdefghijklmnopqrstuvwxyz`,
+      ).join("\n");
+      yield* fs.writeFileString(path.join(root, "big.txt"), `${large}\n`);
+      yield* (yield* CardVerifier).verify({
+        sessionId: session,
+        projectId: project.id,
+        goalInstanceId: "g1",
+        card,
+        worktree: { toolRoot: root, deniedRoots: [] },
+        report: "Done.",
+      });
+      const prompt = userMessageOfVerifier(env.provider!.invocations, session);
+      expect(prompt).toContain("Diff against Goal branch:");
+      expect(prompt).toContain("... (diff truncated; read remaining files directly)");
+      expect(prompt.length).toBeLessThan(28_000);
     }),
   );
 });

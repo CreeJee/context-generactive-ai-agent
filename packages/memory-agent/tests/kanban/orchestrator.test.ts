@@ -54,7 +54,7 @@ import {
 } from "../../src/kanban/card-agent.ts";
 import { CardAttemptOutcome, CardAttempts } from "../../src/kanban/card-attempts.ts";
 import { CardRuns, handleCardRun } from "../../src/kanban/card-queue.ts";
-import { CardFailure, CardHoldReason } from "../../src/kanban/failures.ts";
+import { CardFailure, CardHoldReason, VerdictFailure } from "../../src/kanban/failures.ts";
 import { GoalSchedules } from "../../src/kanban/goal-schedules.ts";
 import { KanbanTools } from "../../src/kanban/tools.ts";
 import { GoalOrder } from "../../src/kanban/goal-order.ts";
@@ -1720,6 +1720,175 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
         expect(yield* Ref.get(sawLitter)).toBe(false);
         expect(yield* goalFile(fixture, goalInstanceId, "a.txt")).toBe("sibling");
         expect(yield* goalFile(fixture, goalInstanceId, "card.txt")).toBe("done");
+      }),
+    gitTimeout,
+  );
+
+  it.effect(
+    "starts a dependent card from its predecessor's verify commit and waits for done before verifying it",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* kanbanFixture;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const write = yield* writer;
+        const aVerifying = yield* Deferred.make<void>();
+        const releaseA = yield* Deferred.make<void>();
+        const bSawA = yield* Ref.make<string | null>(null);
+        const bVerifiedWhileAOpen = yield* Ref.make(false);
+        const aDone = yield* Ref.make(false);
+        const run = yield* openOwner(
+          fixture,
+          (agent) =>
+            Effect.gen(function* () {
+              if (agent.card.id === "a") {
+                yield* write(agent, "a.txt", "from a\n");
+                return finished;
+              }
+              const content = yield* fs
+                .readFileString(path.join(agent.worktree.toolRoot, "a.txt"))
+                .pipe(
+                  Effect.map((text) => text.trim()),
+                  Effect.orElseSucceed(() => null),
+                );
+              yield* Ref.set(bSawA, content);
+              yield* write(agent, "b.txt", "from b\n");
+              return finished;
+            }),
+          yield* Effect.scope,
+          {
+            cores: 2,
+            verify: (input) =>
+              Effect.gen(function* () {
+                if (input.card.id === "a") {
+                  yield* Deferred.succeed(aVerifying, undefined);
+                  yield* Deferred.await(releaseA);
+                  yield* Ref.set(aDone, true);
+                  return;
+                }
+                if (!(yield* Ref.get(aDone))) yield* Ref.set(bVerifiedWhileAOpen, true);
+              }),
+          },
+        );
+        const { goalInstanceId } = yield* run(
+          Effect.gen(function* () {
+            const board = yield* executingPlan(
+              fixture,
+              [card("a"), { ...card("b"), dependsOn: ["a"] }],
+              { a: ["shared/"], b: ["shared/"] },
+            );
+            yield* (yield* KanbanOrchestrator).start(board.sessionId);
+            yield* Deferred.await(aVerifying);
+            yield* waitForCards(board.sessionId, (cards) => status(cards, "b") === "verify");
+            yield* Deferred.succeed(releaseA, undefined);
+            yield* waitForCards(board.sessionId, allDone);
+            return board;
+          }),
+        );
+        expect(yield* Ref.get(bSawA)).toBe("from a");
+        expect(yield* Ref.get(bVerifiedWhileAOpen)).toBe(false);
+        expect(yield* goalFile(fixture, goalInstanceId, "a.txt")).toBe("from a");
+        expect(yield* goalFile(fixture, goalInstanceId, "b.txt")).toBe("from b");
+      }),
+    gitTimeout,
+  );
+
+  it.effect(
+    "transplants a speculative dependent onto its predecessor's fixed Goal commit without resurrecting dropped files",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* kanbanFixture;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const write = yield* writer;
+        const aVerifying = yield* Deferred.make<void>();
+        const releaseA = yield* Deferred.make<void>();
+        const aVerifyCount = yield* Ref.make(0);
+        const bVerifySaw = yield* Ref.make<{
+          readonly aText: string | null;
+          readonly discardedExists: boolean;
+        } | null>(null);
+        const context = yield* Layer.buildWithScope(
+          kanbanBoardOwner({
+            fixture,
+            agent: scriptedAgent((agent) =>
+              Effect.gen(function* () {
+                if (agent.card.id === "a") {
+                  if (agent.attemptNo === 1) {
+                    yield* write(agent, "a.txt", "v1\n");
+                    yield* write(agent, "discarded.txt", "bad\n");
+                    return finished;
+                  }
+                  yield* fs
+                    .remove(path.join(agent.worktree.toolRoot, "discarded.txt"))
+                    .pipe(Effect.orDie);
+                  yield* write(agent, "a.txt", "v2\n");
+                  return finished;
+                }
+                yield* write(agent, "b.txt", "from b\n");
+                return finished;
+              }),
+            ),
+            verifier: Layer.succeed(
+              CardVerifier,
+              CardVerifier.of({
+                verify: (input) =>
+                  Effect.gen(function* () {
+                    if (input.card.id === "a") {
+                      const count = yield* Ref.updateAndGet(aVerifyCount, Num.increment);
+                      if (count === 1) {
+                        yield* Deferred.succeed(aVerifying, undefined);
+                        yield* Deferred.await(releaseA);
+                        return CardVerdict.Failed({
+                          failure: VerdictFailure.cases.Rejected.make({
+                            note: "remove discarded.txt",
+                          }),
+                        });
+                      }
+                      return CardVerdict.Passed({ evidence: ["a ok"] });
+                    }
+                    const aText = yield* fs
+                      .readFileString(path.join(input.worktree.toolRoot, "a.txt"))
+                      .pipe(
+                        Effect.map((text) => text.trim()),
+                        Effect.orElseSucceed(() => null),
+                      );
+                    const discardedExists = yield* fs
+                      .exists(path.join(input.worktree.toolRoot, "discarded.txt"))
+                      .pipe(Effect.orDie);
+                    yield* Ref.set(bVerifySaw, { aText, discardedExists });
+                    return CardVerdict.Passed({ evidence: ["b ok"] });
+                  }),
+              }),
+            ),
+            cores: 2,
+          }),
+          yield* Effect.scope,
+        );
+        const { goalInstanceId } = yield* Effect.provideContext(
+          Effect.gen(function* () {
+            const board = yield* startBoard(fixture, [
+              card("a"),
+              { ...card("b"), dependsOn: ["a"] },
+            ]);
+            yield* Deferred.await(aVerifying);
+            yield* waitForCards(board.sessionId, (cards) => status(cards, "b") === "verify");
+            yield* Deferred.succeed(releaseA, undefined);
+            yield* waitForCards(board.sessionId, allDone);
+            return board;
+          }),
+          context,
+        );
+        expect(yield* Ref.get(bVerifySaw)).toEqual({ aText: "v2", discardedExists: false });
+        expect(yield* goalFile(fixture, goalInstanceId, "a.txt")).toBe("v2");
+        expect(yield* goalFile(fixture, goalInstanceId, "b.txt")).toBe("from b");
+        const files = yield* git(
+          fixture.project,
+          "ls-tree",
+          "--name-only",
+          `ctx/goal/${goalInstanceId}`,
+        );
+        expect(files.split("\n")).not.toContain("discarded.txt");
       }),
     gitTimeout,
   );

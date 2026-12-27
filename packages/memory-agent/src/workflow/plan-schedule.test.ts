@@ -1,9 +1,12 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
+  dependenciesCommitted,
+  dependenciesDone,
   PlanDependencyIssue,
   planDependencyIssues,
   PlanSchedule,
   planSchedule,
+  verifyDependencies,
 } from "./plan-schedule.ts";
 import type { PlanStep } from "./workflow.ts";
 
@@ -97,5 +100,27 @@ describe("planSchedule", () => {
       }),
     );
     expect(planSchedule([step("a", [], "done")])).toEqual(PlanSchedule.finished());
+  });
+});
+
+describe("transitive dependency readiness", () => {
+  it("tracks committed verify predecessors and blocks when an ancestor is rejected", () => {
+    const a = step("a", [], "in_progress");
+    const b = step("b", ["a"], "verify");
+    const c = step("c", ["b"], "backlog");
+    const steps = [a, b, c];
+    expect(dependenciesCommitted(steps)(c)).toBe(false);
+    expect(dependenciesDone(steps)(c)).toBe(false);
+    expect(verifyDependencies(steps)(c)).toEqual(["b"]);
+
+    const committedSteps = [step("a", [], "verify"), b, c];
+    expect(dependenciesCommitted(committedSteps)(c)).toBe(true);
+    expect(dependenciesDone(committedSteps)(c)).toBe(false);
+    expect(verifyDependencies(committedSteps)(c)).toEqual(["a", "b"]);
+
+    const doneSteps = [step("a", [], "done"), step("b", ["a"], "done"), c];
+    expect(dependenciesCommitted(doneSteps)(c)).toBe(true);
+    expect(dependenciesDone(doneSteps)(c)).toBe(true);
+    expect(verifyDependencies(doneSteps)(c)).toEqual([]);
   });
 });

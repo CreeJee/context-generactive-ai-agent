@@ -12,7 +12,7 @@
   - `change`는 바꾸기 전의 보드를 읽어 카드와 다른 Goal의 이름을 풀고, 앱에 요청을 보낸 뒤, 보드를 다시 읽어 `BoardChanged`를 돌려줍니다.
   - `answer`는 열린 판단 하나에 답합니다. 보드를 읽어 판단과 답을 확인하고, 앱에 답을 보낸 뒤, 다시 읽어 `DecisionAnswered`를 돌려줍니다.
 - `GoalBoard` — `{ plan, kanbanActive, running, cards, decisions }`.
-  - `running`은 칸반으로 돌 때만 있습니다(`RunningBoard`): `loopStopped`(멈춘 루프, `restart`가 다시 돌림), `paused`, `uncheckedOutcomes`(판정 없이 끝난 결과, `recheck`가 다시 검증), `targetBranch`, `otherGoals`(프로젝트의 다른 칸반 Goal과 이 Goal이 기다리는지 `waitedFor`), `dependsOn`(기다리는 Goal instance).
+  - `running`은 칸반으로 돌 때만 있습니다(`RunningBoard`): `loopStopped`(멈춘 루프, `restart`가 다시 돌림), `paused`, `uncheckedCards`(판정 없이 끝난 카드 검증, `recheck`가 다시 검증), `uncheckedOutcomes`(판정 없이 끝난 결과, `recheck`가 다시 검증), `targetBranch`, `otherGoals`(프로젝트의 다른 칸반 Goal과 이 Goal이 기다리는지 `waitedFor`), `dependsOn`(기다리는 Goal instance).
   - `decisions`는 사람을 기다리는 판단(`ShownDecision`)입니다: `request`(요청 id), `card`(카드 id, Goal 전체의 판단이면 null), `kind`(`DecisionKind`, 오케스트레이터가 본 사실 포함), `factsChanged`, `choices`(고를 수 있는 답. 보호 브랜치 merge의 `create_pr`는 gh가 있을 때만), 그리고 답할 때 쓰는 `goalInstanceId`, `factsSeq`.
 - `ShownCard` — `{ number, id, title, description, status, dependsOn, acceptanceCriteria, boundaries?, risk?, requiredEvidence?, developerDecision?, held, awaitingApproval }`. `number`는 Plan 안의 자리(1부터)이고 보드 글과 명령이 카드를 가리키는 번호입니다. `cardNamed(board, name)`은 이름이 가리키는 카드입니다(dual).
 - `BoardChange` — 바꿀 것 하나. 모델이 보내는 모양 그대로 `action` 키를 씁니다(`_tag`를 쓰지 않음).

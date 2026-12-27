@@ -141,6 +141,8 @@ export interface RunningBoard {
   readonly loopStopped: boolean;
   /** The Goal is paused: no new card starts. */
   readonly paused: boolean;
+  /** Cards whose last verification ended without a verdict; `recheck` checks them again. */
+  readonly uncheckedCards: ReadonlyArray<string>;
   /** Outcomes whose last check ended without a verdict; `recheck` checks them again. */
   readonly uncheckedOutcomes: ReadonlyArray<string>;
   /** The branch the Goal merges into; null on a detached HEAD or before it is scheduled. */
@@ -399,6 +401,7 @@ const runningBoard = ({
   plannerStalled,
   goalPaused,
   allHeld,
+  unjudgedCards,
   unjudgedOutcomes,
   goalCheck,
   schedule,
@@ -414,6 +417,7 @@ const runningBoard = ({
     goalCheck,
     loopStopped: loopStopped(loop),
     paused: goalPaused,
+    uncheckedCards: unjudgedCards.map(({ cardId }) => cardId),
     uncheckedOutcomes: unjudgedOutcomes.map(({ outcomeId }) => outcomeId),
     targetBranch: schedule?.targetBranch ?? null,
     otherGoals: (schedule?.otherGoals ?? []).map((other) => ({

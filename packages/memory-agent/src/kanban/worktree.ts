@@ -290,6 +290,16 @@ export interface CardWorkspace {
    */
   readonly catchUpWithGoal: (card: CardRef) => Effect.Effect<GoalSync, CardWorktreeFailed>;
   /**
+   * Seeds a fresh worktree with committed predecessor branches currently in verify (in
+   * topological order) and records the combined tree under a base ref so later Goal syncs
+   * transplant only the card's own edits. Returns false without modifying the base ref when a
+   * predecessor branch is missing or conflicts.
+   */
+  readonly seedVerifyDependencies: (
+    card: CardRef,
+    verifyDependencies: readonly string[],
+  ) => Effect.Effect<boolean, CardWorktreeFailed>;
+  /**
    * Restores tracked edits and deletes untracked non-ignored files left by a verifier run in an
    * isolated card worktree, keeping ignored caches such as `node_modules`.
    */
@@ -351,15 +361,18 @@ export interface CardWorktreesApi extends CardWorkspace {
     target: string,
     head: string,
   ) => Effect.Effect<TargetAdvance, CardWorktreeFailed>;
-  /** A checkout of the Goal branch at `head` for the Goal-level check, removed when the scope closes. */
+  /**
+   * A checkout of the Goal branch at `head`, reused across the Goal's checks and cleaned when the
+   * scope closes. Removed by {@link CardWorktreesApi.removeGoalFolder} when the Goal finishes.
+   */
   readonly goalCheckout: (
     goal: GoalRef,
     head: string,
   ) => Effect.Effect<CardWorktree, CardWorktreeFailed, Scope.Scope>;
   /**
    * A checkout of the Goal branch at the conflict's Goal head with the conflict's target commit
-   * merged in and the conflicts left as markers, for an agent to resolve. It is the Goal-level
-   * checkout, so it waits for a running check, and it is removed when the scope closes.
+   * merged in and the conflicts left as markers, for an agent to resolve. It shares the Goal-level
+   * checkout, so it waits for a running check, and is cleaned when the scope closes.
    */
   readonly conflictCheckout: (
     goal: GoalRef,
@@ -443,6 +456,7 @@ const sequentialWorkspace: CardWorkspace = {
   commitWork: () => Effect.succeedNone,
   syncWithGoal: () => Effect.succeed(GoalSync.UpToDate()),
   catchUpWithGoal: () => Effect.succeed(GoalSync.UpToDate()),
+  seedVerifyDependencies: () => Effect.succeed(true),
   cleanAfterVerify: () => Effect.void,
   squashIntoGoal: () => Effect.succeed(CardIntegration.NoChanges()),
 };

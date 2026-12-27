@@ -17,7 +17,10 @@ import { Activity, DurableQueue, Workflow } from "effect/workflow";
 import { kanbanConcurrencyLimit } from "../config/contracts.ts";
 import type { GlobalConfigFailed } from "../config/global-config.ts";
 import { KanbanSettings } from "../config/kanban-settings.ts";
+import { BoardAuthor } from "../workflow/card.ts";
+import { verifyDependencies } from "../workflow/plan-schedule.ts";
 import { Workflows } from "../workflow/workflow.ts";
+import { boardRunId } from "./board-run.ts";
 import { CardAgent, type CardAgentOutcome } from "./card-agent.ts";
 import {
   CardAttemptOutcome,
@@ -210,16 +213,37 @@ const deliver = Effect.fnUntraced(function* (payload: CardRunPayload) {
     cardId: payload.cardId,
   };
   const workspace = cardWorkspace(worktrees, goal.value.mode);
+  const verifyDeps =
+    goal.value.mode === "worktree" ? verifyDependencies(state.plan?.steps ?? [])(card) : [];
 
   const run = Effect.scoped(
     Effect.gen(function* () {
       const worktree = yield* workspace.lease(cardRef);
-      yield* Effect.when(
-        workspace
-          .catchUpWithGoal(cardRef)
-          .pipe(Effect.catch(logFailure("Card worktree did not catch up with Goal"))),
-        Effect.succeed(continuation),
-      );
+      if (verifyDeps.length > 0) {
+        const seeded = yield* workspace.seedVerifyDependencies(cardRef, verifyDeps);
+        if (!seeded) {
+          yield* workflows
+            .transitionCard(
+              payload.sessionId,
+              {
+                cardId: card.id,
+                from: "in_progress",
+                to: "ready",
+                detail: `card ${card.id} waits for conflicting verify dependencies`,
+              },
+              BoardAuthor.cases.Orchestrator.make({ runId: boardRunId(payload.goalInstanceId) }),
+            )
+            .pipe(Effect.catchTag("BoardEditRefused", () => Effect.void));
+          return CardAttemptOutcome.cases.Stopped.make({ cardStatus: "backlog" });
+        }
+      } else {
+        yield* Effect.when(
+          workspace
+            .catchUpWithGoal(cardRef)
+            .pipe(Effect.catch(logFailure("Card worktree did not catch up with Goal"))),
+          Effect.succeed(continuation),
+        );
+      }
       const fiber = yield* FiberMap.run(
         runs.running,
         `${payload.goalInstanceId}:${payload.cardId}`,

@@ -12,6 +12,7 @@ import { optionalProperty } from "../optional-property.ts";
 import {
   BoardAuthor,
   cardContractKeys,
+  cardWaitsForNobody,
   type CardApproval,
   type CardApprovalReview,
   type CardStatus,
@@ -27,6 +28,7 @@ import {
   type PlanStep,
 } from "./contracts.ts";
 import {
+  dependenciesCommitted,
   notStartedStatus,
   validatePlanDependencies,
   type PlanDependenciesRejected,
@@ -305,7 +307,12 @@ export const planCardTransition = Effect.fnUntraced(function* (
   if (card.status !== transition.from)
     return yield* BoardEditRefused.make({ reason: "card_status_changed" });
   const allowed: readonly CardStatus[] = cardTransitions[transition.from];
-  if (!allowed.includes(transition.to))
+  const speculativeStart =
+    transition.from === "backlog" &&
+    transition.to === "in_progress" &&
+    cardWaitsForNobody(card) &&
+    dependenciesCommitted(plan.steps)(card);
+  if (!allowed.includes(transition.to) && !speculativeStart)
     return yield* BoardEditRefused.make({ reason: "card_transition_invalid" });
   const steps = restatusAll(
     plan.steps.map((step) => (step.id === card.id ? { ...step, status: transition.to } : step)),

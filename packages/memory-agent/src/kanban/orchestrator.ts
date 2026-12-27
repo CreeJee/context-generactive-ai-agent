@@ -7,7 +7,10 @@ import {
   Data,
   Duration,
   Effect,
+  Exit,
+  Fiber,
   FiberMap,
+  HashMap,
   HashSet,
   Iterable,
   Layer,
@@ -15,6 +18,7 @@ import {
   Option,
   Predicate,
   PubSub,
+  Ref,
   Schema,
   Semaphore,
   Stream,
@@ -28,6 +32,11 @@ import { Wiki } from "../wiki/wiki.ts";
 import { GoalQuestions } from "../questions/questions.ts";
 import { CardApprovalChange, type BoardEditRefused } from "../workflow/board-edit.ts";
 import { BoardAuthor, cardWaitsForNobody, type CardStatus } from "../workflow/card.ts";
+import {
+  dependenciesCommitted,
+  dependenciesDone,
+  verifyDependencies,
+} from "../workflow/plan-schedule.ts";
 import {
   Workflows,
   type GoalArtifact,
@@ -84,9 +93,11 @@ import {
   failureCode,
   failureNote,
   VerdictFailure,
+  verdictNeedsUser,
+  verdictUnjudged,
   worktreeFailure,
 } from "./failures.ts";
-import { loopStopped } from "../runtime/loop-health.ts";
+import { LoopStep, loopStopped } from "../runtime/loop-health.ts";
 import { logFailure } from "../runtime/logged-failures.ts";
 import { BoardHealth, type BoardRef } from "./board-health.ts";
 import { GoalMerges } from "./merge-queue.ts";
@@ -241,6 +252,33 @@ type Integration = Data.TaggedEnum<{
 }>;
 const Integration = Data.taggedEnum<Integration>();
 
+interface UnjudgedCard {
+  readonly goalInstanceId: string;
+  readonly cardId: string;
+  readonly attempt: string;
+  readonly failure: VerdictFailure;
+}
+
+type VerifyRound = Data.TaggedEnum<{
+  Done: {};
+  RetrySync: {};
+  Unjudged: { readonly entry: UnjudgedCard };
+}>;
+const VerifyRound = Data.taggedEnum<VerifyRound>();
+
+const unjudgedCardKey = (goalInstanceId: string, cardId: string) => `${goalInstanceId}\n${cardId}`;
+
+const cardCheckAttempt = (card: PlanStep, generation: number) =>
+  JSON.stringify([
+    card.id,
+    generation,
+    card.title,
+    card.description,
+    card.acceptanceCriteria,
+    card.requiredEvidence ?? [],
+    card.ruleRefs,
+  ]);
+
 const make = (options: KanbanOrchestratorOptions) =>
   Effect.gen(function* () {
     const attempts = yield* CardAttempts;
@@ -271,8 +309,10 @@ const make = (options: KanbanOrchestratorOptions) =>
       options.idlePollInterval ?? Duration.minutes(1),
     );
     const backoff = Duration.fromInputUnsafe(options.backoff ?? Duration.minutes(2));
+    const orchestratorScope = yield* Effect.scope;
     const loops = yield* FiberMap.make<string>();
     const integrations = yield* FiberMap.make<string>();
+    const unjudgedCards = yield* Ref.make(HashMap.empty<string, UnjudgedCard>());
     // One auto mode review of a board's waiting cards at a time; it runs beside the loop.
     const approvals = yield* FiberMap.make<string>();
     const pokes = yield* PubSub.unbounded<string>();
@@ -326,6 +366,23 @@ const make = (options: KanbanOrchestratorOptions) =>
     /** The card's latest attempt, the one whose outcome the loop is acting on. */
     const latestAttempt = (goal: KanbanGoal, cardId: string) =>
       Effect.map(attempts.nextAttemptNo(goal.goalInstanceId, cardId), Num.decrement);
+
+    const latestReport = Effect.fnUntraced(function* (goal: KanbanGoal, cardId: string) {
+      const attemptNo = yield* latestAttempt(goal, cardId);
+      if (attemptNo < 1) return "";
+      const found = yield* attempts.attempt({
+        goalInstanceId: goal.goalInstanceId,
+        cardId,
+        attemptNo,
+      });
+      return Option.match(
+        Option.flatMapNullishOr(found, (attempt) => attempt.outcome),
+        {
+          onNone: () => "",
+          onSome: (outcome) => (Predicate.isTagged(outcome, "Completed") ? outcome.report : ""),
+        },
+      );
+    });
 
     /**
      * Asks a person about a card the loop saw in `from`; the request moves the card to
@@ -618,6 +675,67 @@ const make = (options: KanbanOrchestratorOptions) =>
         : askAboutConflict(goal, card, files);
     });
 
+    const clearUnjudgedCard = (goalInstanceId: string, cardId: string) =>
+      Ref.update(unjudgedCards, HashMap.remove(unjudgedCardKey(goalInstanceId, cardId)));
+
+    const clearGoalUnjudgedCards = (goalInstanceId: string) =>
+      Ref.update(
+        unjudgedCards,
+        HashMap.filter((entry) => entry.goalInstanceId !== goalInstanceId),
+      );
+
+    const pruneUnjudgedCards = (
+      goalInstanceId: string,
+      steps: readonly PlanStep[],
+      ladderOf: (cardId: string) => CardLadder,
+    ) =>
+      Ref.modify(unjudgedCards, (found) => {
+        const byId = HashMap.fromIterable(Iterable.map(steps, (step) => [step.id, step] as const));
+        const next = HashMap.filter(found, (entry) =>
+          entry.goalInstanceId !== goalInstanceId
+            ? true
+            : Option.exists(
+                HashMap.get(byId, entry.cardId),
+                (step) =>
+                  step.status === "verify" &&
+                  entry.attempt === cardCheckAttempt(step, ladderOf(step.id).generation),
+              ),
+        );
+        const active = Arr.fromIterable(HashMap.values(next)).filter(
+          (entry) => entry.goalInstanceId === goalInstanceId,
+        );
+        return [active, next] as const;
+      });
+
+    const recheckCards = (goalInstanceId: string, which: (failure: VerdictFailure) => boolean) => {
+      const asked = (entry: UnjudgedCard) =>
+        entry.goalInstanceId === goalInstanceId && which(entry.failure);
+      return Ref.modify(unjudgedCards, (found) => {
+        const mine = Arr.fromIterable(HashMap.values(found)).filter(
+          (entry) => entry.goalInstanceId === goalInstanceId,
+        );
+        return [
+          {
+            rechecked: Arr.countBy(mine, asked),
+            left: Arr.countBy(mine, (entry) => !asked(entry)),
+          },
+          HashMap.filter(found, (entry) => !asked(entry)),
+        ] as const;
+      });
+    };
+
+    const recordUnjudgedCard = Effect.fnUntraced(function* (goal: KanbanGoal, entry: UnjudgedCard) {
+      const steps = (yield* workflows.get(goal.sessionId)).plan?.steps ?? [];
+      const step = steps.find((candidate) => candidate.id === entry.cardId);
+      if (step === undefined || step.status !== "verify") return;
+      const ladder = yield* attempts.ladder(goal.goalInstanceId, entry.cardId);
+      if (cardCheckAttempt(step, ladder.generation) !== entry.attempt) return;
+      yield* Ref.update(
+        unjudgedCards,
+        HashMap.set(unjudgedCardKey(entry.goalInstanceId, entry.cardId), entry),
+      );
+    });
+
     /** Verifies a finished card and puts it on the Goal branch, syncing when the Goal moved. */
     const verifyAndIntegrate = Effect.fnUntraced(function* (
       goal: KanbanGoal,
@@ -630,11 +748,14 @@ const make = (options: KanbanOrchestratorOptions) =>
        * classified against it.
        */
       const verifying = Effect.gen(function* () {
-        const card = Option.getOrUndefined(stepOf(yield* workflows.get(goal.sessionId), cardId));
+        const steps = (yield* workflows.get(goal.sessionId)).plan?.steps ?? [];
+        const card = steps.find((step) => step.id === cardId);
         const held = Option.exists(yield* attempts.goal(goal.goalInstanceId), (current) =>
           holdsCard(current.hold, cardId),
         );
-        return card?.status === "verify" && !held ? card : undefined;
+        return card?.status === "verify" && !held && dependenciesDone(steps)(card)
+          ? card
+          : undefined;
       });
       /** Moves an integrated card to done, settles its worktree and clears its failure streak. */
       const completeIntegration = Effect.fnUntraced(function* (
@@ -658,36 +779,85 @@ const make = (options: KanbanOrchestratorOptions) =>
           reason: null,
           commitSha: commit ?? current.commitSha,
         }));
+        yield* clearUnjudgedCard(goal.goalInstanceId, cardId);
         return true;
       });
-      /** Puts a verified card on the Goal branch. True once the card is settled; false asks for another round. */
+      /** Puts a verified card on the Goal branch. True once the card ends; false asks for another round. */
       const integrate = Effect.fnUntraced(function* (card: PlanStep, evidence: readonly string[]) {
         const squashed = yield* squash(goal, card);
         return yield* Match.valueTags(squashed, {
           Integrated: ({ commit }) => completeIntegration(commit, evidence),
           Synced: () => Effect.succeed(false),
           GoalAdvanced: () => Effect.succeed(false),
-          Conflict: ({ files }) => Effect.as(resolveConflict(goal, card, files), true),
-          Failed: ({ failure }) => Effect.as(failCard(goal, cardId, "verify", failure), true),
+          Conflict: ({ files }) =>
+            Effect.andThen(
+              clearUnjudgedCard(goal.goalInstanceId, cardId),
+              Effect.as(resolveConflict(goal, card, files), true),
+            ),
+          Failed: ({ failure }) =>
+            Effect.andThen(
+              clearUnjudgedCard(goal.goalInstanceId, cardId),
+              Effect.as(failCard(goal, cardId, "verify", failure), true),
+            ),
         });
       });
-      /** Syncs with the Goal branch and verifies the card once. True once settled; false asks for another round. */
+      const finishFailure = Effect.fnUntraced(function* (failure: VerdictFailure) {
+        yield* clearUnjudgedCard(goal.goalInstanceId, cardId);
+        yield* failCard(
+          goal,
+          cardId,
+          "verify",
+          CardFailure.cases.Verification.make({ verdict: failure }),
+        );
+        return VerifyRound.Done();
+      });
+      const holdUnjudgedCard = Effect.fnUntraced(function* (
+        card: PlanStep,
+        failure: VerdictFailure,
+      ) {
+        const ladder = yield* attempts.ladder(goal.goalInstanceId, cardId);
+        yield* Effect.logWarning("Card check ended without a verdict").pipe(
+          Effect.annotateLogs({
+            goalInstanceId: goal.goalInstanceId,
+            cardId,
+            failure: failure._tag,
+          }),
+        );
+        const entry: UnjudgedCard = {
+          goalInstanceId: goal.goalInstanceId,
+          cardId,
+          attempt: cardCheckAttempt(card, ladder.generation),
+          failure,
+        };
+        yield* recordUnjudgedCard(goal, entry);
+        return VerifyRound.Unjudged({ entry });
+      });
+      /** Syncs with the Goal branch and verifies the card once. */
       const verifyIn = Effect.fnUntraced(function* (card: PlanStep, worktree: CardWorktree) {
         const synced = yield* sync(goal, card);
         if (!Predicate.isTagged(synced, "Synced"))
           return yield* Match.valueTags(synced, {
-            Conflict: ({ files }) => Effect.as(resolveConflict(goal, card, files), true),
-            Failed: ({ failure }) => Effect.as(failCard(goal, cardId, "verify", failure), true),
-            Synced: () => Effect.succeed(true),
-            Integrated: () => Effect.succeed(true),
-            GoalAdvanced: () => Effect.succeed(true),
+            Conflict: ({ files }) =>
+              Effect.andThen(
+                clearUnjudgedCard(goal.goalInstanceId, cardId),
+                Effect.as(resolveConflict(goal, card, files), VerifyRound.Done()),
+              ),
+            Failed: ({ failure }) =>
+              Effect.andThen(
+                clearUnjudgedCard(goal.goalInstanceId, cardId),
+                Effect.as(failCard(goal, cardId, "verify", failure), VerifyRound.Done()),
+              ),
+            Synced: () => Effect.succeed(VerifyRound.Done()),
+            Integrated: () => Effect.succeed(VerifyRound.Done()),
+            GoalAdvanced: () => Effect.succeed(VerifyRound.Done()),
           });
-        if ((yield* verifying) === undefined) return true;
+        const current = yield* verifying;
+        if (current === undefined) return VerifyRound.Done();
         const verdict = yield* verifier.verify({
           sessionId: goal.sessionId,
           projectId: goal.projectId,
           goalInstanceId: goal.goalInstanceId,
-          card,
+          card: current,
           worktree,
           report,
         });
@@ -696,25 +866,23 @@ const make = (options: KanbanOrchestratorOptions) =>
           .pipe(Effect.catch(logFailure("Card worktree was not cleaned after verification")));
         // A card amended or held while it was verified: the verdict is about work that no longer
         // counts, so nothing joins the Goal branch on it.
-        if ((yield* verifying) === undefined) return true;
+        const stillVerifying = yield* verifying;
+        if (stillVerifying === undefined) return VerifyRound.Done();
         return yield* Match.valueTags(verdict, {
           Failed: ({ failure }) =>
-            Effect.as(
-              failCard(
-                goal,
-                cardId,
-                "verify",
-                CardFailure.cases.Verification.make({ verdict: failure }),
-              ),
-              true,
+            verdictUnjudged(failure)
+              ? holdUnjudgedCard(stillVerifying, failure)
+              : finishFailure(failure),
+          Passed: ({ evidence }) =>
+            Effect.map(integrate(stillVerifying, evidence), (done) =>
+              done ? VerifyRound.Done() : VerifyRound.RetrySync(),
             ),
-          Passed: ({ evidence }) => integrate(card, evidence),
         });
       });
-      /** One round; true once the card is settled or no longer waits for verification. */
+      /** One round; finishes once the card moves on, holds unjudged, or leaves verify. */
       const round = Effect.flatMap(verifying, (card) =>
         card === undefined
-          ? Effect.succeed(true)
+          ? Effect.succeed(VerifyRound.Done())
           : // A card whose worktree is gone is not verified anywhere else; it fails, and its next
             // attempt leases the worktree again.
             workspace(goal)
@@ -722,32 +890,58 @@ const make = (options: KanbanOrchestratorOptions) =>
               .pipe(
                 Effect.matchEffect({
                   onFailure: (failure) =>
-                    Effect.as(failCard(goal, cardId, "verify", worktreeFailure(failure)), true),
+                    Effect.andThen(
+                      clearUnjudgedCard(goal.goalInstanceId, cardId),
+                      Effect.as(
+                        failCard(goal, cardId, "verify", worktreeFailure(failure)),
+                        VerifyRound.Done(),
+                      ),
+                    ),
                   onSuccess: (worktree) => verifyIn(card, worktree),
                 }),
               ),
       );
       // Each round verifies the card as it now is; a sync with a moved Goal branch needs another.
-      const settled = yield* round.pipe(Effect.repeat({ until: (settled) => settled, times: 2 }));
-      yield* Effect.when(
-        failCard(goal, cardId, "verify", CardFailure.cases.GoalBranchKeptMoving.make({})),
-        Effect.succeed(!settled),
+      const outcome = yield* round.pipe(
+        Effect.repeat({ until: (result) => !VerifyRound.$is("RetrySync")(result), times: 2 }),
       );
+      if (VerifyRound.$is("RetrySync")(outcome)) {
+        yield* clearUnjudgedCard(goal.goalInstanceId, cardId);
+        yield* failCard(goal, cardId, "verify", CardFailure.cases.GoalBranchKeptMoving.make({}));
+      }
+      return VerifyRound.$is("Unjudged")(outcome) ? Option.some(outcome.entry) : Option.none();
     });
 
     /** Runs a card's verification and integration once, beside the loop. */
-    const startIntegration = (goal: KanbanGoal, cardId: string, report: string) =>
-      FiberMap.run(
+    const startIntegration = Effect.fnUntraced(function* (
+      goal: KanbanGoal,
+      cardId: string,
+      report: string,
+    ) {
+      const key = `${goal.goalInstanceId}:${cardId}`;
+      if (yield* FiberMap.has(integrations, key)) return;
+      const fiber = yield* FiberMap.run(
         integrations,
-        `${goal.goalInstanceId}:${cardId}`,
+        key,
         verifyAndIntegrate(goal, cardId, report).pipe(
           // The card stays in verify. A failure that outlasts the retries stops the board, and the
           // look after a restart starts the integration again.
           health.supervise(goal, "Kanban card integration stopped", { cardId }),
-          Effect.ensuring(PubSub.publish(pokes, goal.goalInstanceId)),
         ),
         { onlyIfMissing: true },
       );
+      yield* Fiber.await(fiber).pipe(
+        Effect.flatMap((exit) =>
+          Exit.isSuccess(exit) &&
+          LoopStep.$is("Continued")(exit.value) &&
+          Option.isSome(exit.value.value)
+            ? events.publishSession(goal.sessionId, "run-state")
+            : Effect.void,
+        ),
+        Effect.ensuring(PubSub.publish(pokes, goal.goalInstanceId)),
+        Effect.forkIn(orchestratorScope),
+      );
+    });
 
     /** Takes up one recorded outcome. */
     const takeUp = Effect.fnUntraced(function* (
@@ -795,19 +989,21 @@ const make = (options: KanbanOrchestratorOptions) =>
         Completed: ({ report }) =>
           holdsCard(goal.hold, attempt.cardId)
             ? Effect.succeed(false)
-            : Effect.as(
-                Effect.when(
-                  startIntegration(goal, attempt.cardId, report),
-                  move(
-                    goal,
-                    attempt.cardId,
-                    "in_progress",
-                    "verify",
-                    `card ${attempt.cardId} finished`,
-                  ),
-                ),
-                true,
-              ),
+            : Effect.gen(function* () {
+                const moved = yield* move(
+                  goal,
+                  attempt.cardId,
+                  "in_progress",
+                  "verify",
+                  `card ${attempt.cardId} finished`,
+                );
+                if (!moved) return true;
+                const latestSteps = (yield* workflows.get(goal.sessionId)).plan?.steps ?? [];
+                const current = latestSteps.find((step) => step.id === attempt.cardId);
+                if (current !== undefined && dependenciesDone(latestSteps)(current))
+                  yield* startIntegration(goal, attempt.cardId, report);
+                return true;
+              }),
       });
     });
 
@@ -961,6 +1157,7 @@ const make = (options: KanbanOrchestratorOptions) =>
           ),
         { discard: true, concurrency: 1 },
       );
+      yield* clearGoalUnjudgedCards(goalInstanceId);
       yield* attempts.stopGoal(goalInstanceId);
       yield* decisions.close(
         DecisionScope.Goal({ sessionId: goal.sessionId, goalInstanceId }),
@@ -1016,9 +1213,15 @@ const make = (options: KanbanOrchestratorOptions) =>
           !holdsCard(goal.hold, step.id) &&
           !reconciling(ladderOf(step.id)),
       );
+      const canStart = dependenciesCommitted(steps);
+      const verifyDepsOf = verifyDependencies(steps);
       const ready = steps.filter(
         (step) =>
-          step.status === "ready" &&
+          (step.status === "ready" ||
+            (goal.mode === "worktree" &&
+              step.status === "backlog" &&
+              cardWaitsForNobody(step) &&
+              canStart(step))) &&
           !holdsCard(goal.hold, step.id) &&
           !reconciling(ladderOf(step.id)) &&
           !HashSet.has(busy, step.id) &&
@@ -1028,11 +1231,20 @@ const make = (options: KanbanOrchestratorOptions) =>
       const planned = yield* Effect.reduce(
         [...orphans, ...ready],
         (): Chunk.Chunk<PlanStep> => Chunk.empty(),
-        (planned, step) =>
-          // Expected files that overlap a working card wait for it; this is a hint, not a lock.
-          [working, planned].some((cards) =>
-            Iterable.some(cards, (other) => other.id !== step.id && boundariesOverlap(step, other)),
-          )
+        (planned, step) => {
+          const ancestorVerify = HashSet.fromIterable(verifyDepsOf(step));
+          // Expected files that overlap a working card wait for it, except a predecessor in verify
+          // whose committed tree this card builds directly on top of.
+          const blockedByOverlap = [working, planned].some((cards) =>
+            Iterable.some(
+              cards,
+              (other) =>
+                other.id !== step.id &&
+                !(other.status === "verify" && HashSet.has(ancestorVerify, other.id)) &&
+                boundariesOverlap(step, other),
+            ),
+          );
+          return blockedByOverlap
             ? Effect.succeed(planned)
             : Effect.flatMap(scheduler.crossGoalOverlap(goal, step), (overlap) =>
                 Match.valueTags(overlap, {
@@ -1055,7 +1267,8 @@ const make = (options: KanbanOrchestratorOptions) =>
                       planned,
                     ),
                 }),
-              ),
+              );
+        },
       );
       return Chunk.toReadonlyArray(planned);
     });
@@ -1130,6 +1343,7 @@ const make = (options: KanbanOrchestratorOptions) =>
       if ((yield* workflows.goalInstanceId(stored.sessionId)) !== goalInstanceId) {
         // A new Goal took over the session; this board's items complete as Superseded and its
         // people's waits close.
+        yield* clearGoalUnjudgedCards(goalInstanceId);
         yield* attempts.stopGoal(goalInstanceId);
         yield* decisions.closeSuperseded(stored.sessionId);
         yield* scheduler.forget(goalInstanceId);
@@ -1209,18 +1423,27 @@ const make = (options: KanbanOrchestratorOptions) =>
       );
 
       // Cards in verify that no integration is working on (after a restart, or a person moved
-      // them there) are verified again. A held Goal verifies none until its cards are classified:
-      // the integration would end at once and wake the board for another look, over and over.
-      yield* Effect.forEach(
-        steps.filter((step) => !holdsCard(goal.hold, step.id) && step.status === "verify"),
+      // them there) are verified again, unless their last check ended without a verdict and waits
+      // for a recheck. A held Goal verifies none until its cards are classified: the integration
+      // would end at once and wake the board for another look, over and over.
+      const activeUnjudgedCards = yield* pruneUnjudgedCards(goalInstanceId, steps, ladderOf);
+      const unjudgedCardIds = HashSet.fromIterable(
+        Iterable.map(activeUnjudgedCards, (entry) => entry.cardId),
+      );
+      const readyToVerify = steps.filter(
         (step) =>
-          Effect.when(
-            startIntegration(goal, step.id, ""),
-            Effect.map(
-              FiberMap.has(integrations, `${goalInstanceId}:${step.id}`),
-              (integrating) => !integrating,
-            ),
-          ),
+          !holdsCard(goal.hold, step.id) &&
+          !HashSet.has(unjudgedCardIds, step.id) &&
+          step.status === "verify" &&
+          dependenciesDone(steps)(step),
+      );
+      yield* Effect.forEach(
+        readyToVerify,
+        (step) =>
+          Effect.gen(function* () {
+            if (yield* FiberMap.has(integrations, `${goalInstanceId}:${step.id}`)) return;
+            yield* startIntegration(goal, step.id, yield* latestReport(goal, step.id));
+          }),
         { discard: true, concurrency: 1 },
       );
 
@@ -1243,7 +1466,7 @@ const make = (options: KanbanOrchestratorOptions) =>
             offer(goal, state, step),
             step.status === "in_progress"
               ? Effect.succeed(true)
-              : move(goal, step.id, "ready", "in_progress", `card ${step.id} assigned`),
+              : move(goal, step.id, step.status, "in_progress", `card ${step.id} assigned`),
           ),
         { discard: true, concurrency: 1 },
       );
@@ -1253,6 +1476,10 @@ const make = (options: KanbanOrchestratorOptions) =>
       const settled = executing && goal.hold === null && reached;
       if (settled) yield* merges.offer(goal);
       // Its work delivered, or run in the project itself, the Goal and its Plan complete.
+      const goalCompleted =
+        settled &&
+        (goal.mode === "sequential" ||
+          Option.exists(schedule, (found) => mergeDelivers(found.merge)));
       yield* Effect.when(
         workflows.completeFromOutcomes(
           goal.sessionId,
@@ -1265,11 +1492,13 @@ const make = (options: KanbanOrchestratorOptions) =>
           },
           loopAuthor(goalInstanceId),
         ),
-        Effect.succeed(
-          settled &&
-            (goal.mode === "sequential" ||
-              Option.exists(schedule, (found) => mergeDelivers(found.merge))),
-        ),
+        Effect.succeed(goalCompleted),
+      );
+      yield* Effect.when(
+        worktrees
+          .removeGoalFolder(goal)
+          .pipe(Effect.catchTag("CardWorktreeFailed", logFailure("Goal folder was not removed"))),
+        Effect.succeed(goalCompleted && goal.mode === "worktree"),
       );
       // An outcome whose cards are all done is judged on the Goal's work.
       yield* Effect.when(
@@ -1299,6 +1528,7 @@ const make = (options: KanbanOrchestratorOptions) =>
         file_overlap: notices.length > 0,
         goal_unverified: Option.exists(goalCheck, VerdictFailure.guards.Rejected),
         checks_unjudged:
+          activeUnjudgedCards.length > 0 ||
           unjudged.length > 0 ||
           Option.exists(goalCheck, (failure) => !VerdictFailure.guards.Rejected(failure)),
         upstream_regressed: steps.some(
@@ -1325,7 +1555,21 @@ const make = (options: KanbanOrchestratorOptions) =>
 
       // The model hears about a situation once; a later look finding the same one stays quiet.
       // The Goal's row keeps the situation, so a restarted owner stays quiet about it too.
-      const situation = [
+      const unjudgedSummary = [
+        ...activeUnjudgedCards.map(
+          (entry) => `card:${entry.cardId}:${verdictNeedsUser(entry.failure) ? "user" : "retry"}`,
+        ),
+        ...unjudged.map(
+          (entry) =>
+            `outcome:${entry.outcomeId}:${verdictNeedsUser(entry.failure) ? "user" : "retry"}`,
+        ),
+        ...goalCheck.pipe(
+          Option.filter((failure) => !VerdictFailure.guards.Rejected(failure)),
+          Option.map((failure) => `goal:${verdictNeedsUser(failure) ? "user" : "retry"}`),
+          Option.toArray,
+        ),
+      ].join(",");
+      const baseSituation = [
         reasons.join(","),
         goal.hold?.toVersion ?? "",
         replanning.join(","),
@@ -1333,6 +1577,8 @@ const make = (options: KanbanOrchestratorOptions) =>
         notices.join(","),
         reconcilingAnswers.join(","),
       ].join("|");
+      const situation =
+        unjudgedSummary === "" ? baseSituation : `${baseSituation}|${unjudgedSummary}`;
       const changed = goal.planner.situation !== situation;
       const announcing = reasons.length > 0 && changed;
       const round = announcing && reasons.some((reason) => plannerRoundReasons.includes(reason));
@@ -1366,13 +1612,16 @@ const make = (options: KanbanOrchestratorOptions) =>
       );
       // A card that waits only for a free slot, a working card or its retry delay starts without
       // anyone waking the board, so the board keeps looking for it.
+      const canStart = dependenciesCommitted(steps);
       const startable =
         executing &&
         !paused &&
         waitingOn.length === 0 &&
         steps.some(
           (step) =>
-            (step.status === "ready" || step.status === "in_progress") &&
+            (step.status === "ready" ||
+              step.status === "in_progress" ||
+              (goal.mode === "worktree" && step.status === "backlog" && canStart(step))) &&
             cardWaitsForNobody(step) &&
             !holdsCard(goal.hold, step.id),
         );
@@ -1603,6 +1852,16 @@ const make = (options: KanbanOrchestratorOptions) =>
         );
       }),
 
+      /** The board's cards whose last verification ended without a verdict, and why. */
+      unjudgedCards: (goalInstanceId: string) =>
+        Effect.map(Ref.get(unjudgedCards), (found) =>
+          Arr.fromIterable(HashMap.values(found)).flatMap((entry) =>
+            entry.goalInstanceId === goalInstanceId
+              ? [{ cardId: entry.cardId, failure: entry.failure }]
+              : [],
+          ),
+        ),
+
       /** The board's outcomes whose last check ended without a verdict, and why. */
       unjudgedOutcomes: (goalInstanceId: string) => merges.unjudged(goalInstanceId),
 
@@ -1614,18 +1873,21 @@ const make = (options: KanbanOrchestratorOptions) =>
 
       /**
        * Asks again for the board's checks that ended without a verdict and that `which` picks
-       * (outcome checks and the Goal-level check); the board looks now and starts them. How many
-       * it asked again for, and how many it left.
+       * (card checks, outcome checks and the Goal-level check); the board looks now and starts
+       * them. How many it asked again for, and how many it left.
        */
       recheck: Effect.fn("KanbanOrchestrator.recheck")(function* (
         goal: KanbanGoal,
         which: (failure: VerdictFailure) => boolean,
       ) {
-        const asked = yield* merges.recheck(goal, which);
-        yield* Effect.when(
-          PubSub.publish(pokes, goal.goalInstanceId),
-          Effect.succeed(asked.rechecked > 0),
-        );
+        const cardsAsked = yield* recheckCards(goal.goalInstanceId, which);
+        const mergesAsked = yield* merges.recheck(goal, which);
+        const asked = {
+          rechecked: cardsAsked.rechecked + mergesAsked.rechecked,
+          left: cardsAsked.left + mergesAsked.left,
+        };
+        if (cardsAsked.rechecked > 0) yield* events.publishSession(goal.sessionId, "run-state");
+        if (asked.rechecked > 0) yield* PubSub.publish(pokes, goal.goalInstanceId);
         return asked;
       }),
 
@@ -1640,7 +1902,9 @@ const make = (options: KanbanOrchestratorOptions) =>
         if (goalInstanceId === null) return;
         const goal = yield* attempts.goal(goalInstanceId);
         if (Option.isNone(goal)) return;
+        const cardsAsked = yield* recheckCards(goalInstanceId, () => true);
         yield* merges.recheck(goal.value, () => true);
+        if (cardsAsked.rechecked > 0) yield* events.publishSession(sessionId, "run-state");
         yield* PubSub.publish(pokes, goalInstanceId);
       }),
 
