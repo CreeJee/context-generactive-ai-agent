@@ -1012,6 +1012,10 @@ const make = Effect.gen(function* () {
         plannerStalled: plannerStalled(goal.value.planner),
         goalPaused,
         allHeld,
+        unjudgedCards: (yield* orchestrator.unjudgedCards(goalInstanceId)).map((unjudged) => ({
+          ...unjudged,
+          needsUser: verdictNeedsUser(unjudged.failure),
+        })),
         unjudgedOutcomes: (yield* orchestrator.unjudgedOutcomes(goalInstanceId)).map(
           (unjudged) => ({ ...unjudged, needsUser: verdictNeedsUser(unjudged.failure) }),
         ),
@@ -1099,8 +1103,8 @@ const make = Effect.gen(function* () {
     }),
 
     /**
-     * The planner asks again for the board's checks that ended without a verdict, the outcome
-     * checks and the Goal-level check, except those only a person can unblock
+     * The planner asks again for the board's checks that ended without a verdict, the card
+     * checks, outcome checks and the Goal-level check, except those only a person can unblock
      * (`verdictNeedsUser`): checking them again as they are would fail the same way.
      */
     recheck: Effect.fn("KanbanBoardActions.recheck")(function* (sessionId: string) {

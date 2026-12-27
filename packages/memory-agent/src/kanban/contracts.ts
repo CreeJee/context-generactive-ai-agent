@@ -209,6 +209,14 @@ export const KanbanBoardView = Schema.Struct({
   /** Every card left waits for a person's hold (`boardAllHeld`); no card moves for it. */
   allHeld: Schema.Boolean,
   /**
+   * Cards whose last verification ended without a verdict, and why; they stay in verify waiting
+   * for a new check. `needsUser` when only a person can unblock it (`verdictNeedsUser`), so the
+   * planner does not check it again.
+   */
+  unjudgedCards: Schema.Array(
+    Schema.Struct({ cardId: Schema.String, failure: VerdictFailure, needsUser: Schema.Boolean }),
+  ),
+  /**
    * Outcomes whose last check ended without a verdict, and why; they wait for a new check.
    * `needsUser` when only a person can unblock it (`verdictNeedsUser`), so the planner does not
    * check it again.

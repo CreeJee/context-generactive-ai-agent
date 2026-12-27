@@ -7948,3 +7948,12 @@ t3code에서 context-agent 대화가 "응답하는 중에 오류가 났습니다
 - `deliver`는 `seedVerifyDependencies`로 `verify` 선행 브랜치를 위상 순서대로 합치고 기준 트리를 `refs/kanban/base/<goal>/<card>`에 기록한다. 선행 브랜치가 없거나 충돌하면 기준 ref 없이 실패 사다리 증가 없이 `backlog`로 되돌린다.
 - 이후 `syncWithGoal`/`catchUpWithGoal`은 기준 ref가 있으면 전체 머지 대신 기준 커밋 대비 이 카드 자신의 변경(`commit-tree` + `cherry-pick --no-commit`)만 최신 Goal HEAD 위로 이식한다. 그래서 선행 카드가 검증에서 반려되어 고친 뒤 통합되어도 버려진 파일이 살아나지 않는다. 시드·이식·롤백 모두 의존성 매니페스트·lockfile이 바뀌면 `installDependencies`를 다시 돌린다.
 - 후속 카드의 검증과 통합은 모든 이행적 선행 카드가 `done`이 된 뒤에만 시작한다(`dependenciesDone`). `sequential` 모드는 기존처럼 `done`까지 기다린다.
+
+## 판정 없이 끝난 카드 검증은 재코딩하지 않고 `verify`에 보류한다 (2026-12-27)
+
+5시간 구독 한도 `429` 구간 기록에서 이미 코딩을 마치고 `verify`에 들어간 카드들이 `CardVerifier`에서 `VerdictFailure.NotFinished`(`provider_rate_limited`)로 끝났는데, `OutcomeVerifier`·`GoalVerifier`와 달리 `orchestrator.ts`의 `verifyIn`이 이를 `failCard`로 처리했다. 그래서 끝난 카드가 `ready`(`generation + 1`, `failureStreak + 1`)로 밀려나 처음부터 다시 코딩하다 `blocked`(`ReplanRequested`)까지 번졌다.
+
+- `verdictUnjudged`(`NoVerdict`, `NotFinished`, `ModelSelectionRequired`, `Unavailable`)는 실패 사다리를 올리지 않고 카드를 `verify`에 그대로 보류한다(`unjudgedCards`). `Rejected`와 `ChangedWork`만 기존처럼 `failCard`로 보낸다.
+- 보류된 카드는 `checks_unjudged`로 계획자에게 알리고, `KanbanBoardView.unjudgedCards`·`RunningBoard.uncheckedCards`·`/board`·MCP(`read_goal_board`, `wait_goal_board`)에 드러낸다. `recheck`는 사람만 풀 수 있는 실패(`verdictNeedsUser`)를 제외하고, 사용자의 `recheckOutcomes`는 모든 보류 카드·결과·Goal 검증을 다시 실행한다.
+- `unjudgedCards` 기록은 검증 fiber 종료 전에 끝나고 `run-state` 발행과 `pokes`는 `Fiber.await` 뒤로 미뤄, 종료 직후 `recheck`가 `FiberMap`에 걸려 버려지거나 다음 look이 즉시 중복 검증을 시작하지 않게 한다.
+

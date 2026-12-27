@@ -1608,6 +1608,10 @@ msgstr "판정 없이 끝난 결과가 {count}개 있습니다. `/board recheck`
 msgid "판정 없이 끝난 결과를 다시 검증합니다."
 msgstr "판정 없이 끝난 결과를 다시 검증합니다."
 
+#: src/acp/board-command.ts
+msgid "판정 없이 끝난 카드 검증이 {count}개 있습니다. `/board recheck`로 다시 검증합니다."
+msgstr "판정 없이 끝난 카드 검증이 {count}개 있습니다. `/board recheck`로 다시 검증합니다."
+
 #: src/acp/agent-bridge.ts
 msgid "폴더를 찾을 수 없습니다: {cwd}"
 msgstr "폴더를 찾을 수 없습니다: {cwd}"

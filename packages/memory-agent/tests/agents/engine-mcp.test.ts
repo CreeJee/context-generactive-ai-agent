@@ -726,6 +726,7 @@ testAgent()("engine MCP endpoint", (it) => {
           running: {
             loopStopped: false,
             paused: expect.any(Boolean),
+            uncheckedCards: expect.any(Array),
             uncheckedOutcomes: expect.any(Array),
             targetBranch: null,
             otherGoals: [{ conversation: otherId, waitedFor: true }],

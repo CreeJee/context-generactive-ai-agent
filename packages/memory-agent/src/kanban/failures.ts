@@ -69,6 +69,16 @@ export const verdictNeedsUser = VerdictFailure.match({
   ChangedWork: () => false,
 });
 
+/** Whether a verifier run ended without judging the work: it could not run or recorded no verdict. */
+export const verdictUnjudged = VerdictFailure.match({
+  Rejected: () => false,
+  ChangedWork: () => false,
+  NoVerdict: () => true,
+  NotFinished: () => true,
+  ModelSelectionRequired: () => true,
+  Unavailable: () => true,
+});
+
 /** How a card's agent run ended without finishing the card. */
 export const AgentFailureCode = Schema.Literals([
   "model_selection_required",

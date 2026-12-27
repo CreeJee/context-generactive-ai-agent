@@ -1619,6 +1619,82 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
   );
 
   it.effect(
+    "holds a card whose verification ended without a verdict instead of re-running its agent",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* kanbanFixture;
+        const agentRuns = yield* Ref.make(0);
+        const cardFailure = yield* Ref.make<VerdictFailure | null>(
+          VerdictFailure.cases.NotFinished.make({ code: "provider_quota_exhausted" }),
+        );
+        const run = yield* openKanbanOwner(fixture, yield* Effect.scope, {
+          agent: () => Effect.as(Ref.update(agentRuns, Num.increment), finished),
+          verify: () =>
+            Effect.map(Ref.get(cardFailure), (failure) =>
+              failure === null ? passed : CardVerdict.Failed({ failure }),
+            ),
+        });
+        yield* run(
+          Effect.scoped(
+            Effect.gen(function* () {
+              const board = yield* executingPlan(fixture, [card("a")]);
+              const orchestrator = yield* KanbanOrchestrator;
+              const actions = yield* KanbanBoardActions;
+              const heard = yield* Queue.unbounded<string>();
+              yield* orchestrator.attention.pipe(
+                Stream.filter((attention) => attention.reasons.includes("checks_unjudged")),
+                Stream.runForEach((attention) => Queue.offer(heard, attention.sessionId)),
+                Effect.forkScoped,
+              );
+              yield* orchestrator.start(board.sessionId);
+              const viewOf = Effect.map(actions.view(board.sessionId), Option.getOrUndefined);
+              expect(yield* Queue.take(heard)).toBe(board.sessionId);
+              const firstView = yield* viewOf;
+              expect(firstView?.cards.find((entry) => entry.cardId === "a")).toMatchObject({
+                status: "verify",
+                failures: 0,
+              });
+              expect(firstView?.unjudgedCards).toEqual([
+                {
+                  cardId: "a",
+                  failure: VerdictFailure.cases.NotFinished.make({
+                    code: "provider_quota_exhausted",
+                  }),
+                  needsUser: true,
+                },
+              ]);
+              expect(yield* Ref.get(agentRuns)).toBe(1);
+              expect(yield* Effect.flip(actions.recheck(board.sessionId))).toMatchObject({
+                _tag: "KanbanActionRefused",
+                reason: "needs_user",
+              });
+
+              // The user switched the account and asked again; now the provider limits requests.
+              yield* Ref.set(
+                cardFailure,
+                VerdictFailure.cases.NotFinished.make({ code: "provider_rate_limited" }),
+              );
+              yield* orchestrator.recheckOutcomes(board.sessionId);
+              expect(yield* Queue.take(heard)).toBe(board.sessionId);
+              expect((yield* viewOf)?.unjudgedCards).toMatchObject([
+                { cardId: "a", needsUser: false },
+              ]);
+              expect(yield* Ref.get(agentRuns)).toBe(1);
+
+              // A failure that passes: the planner checks the card again without re-coding it.
+              yield* Ref.set(cardFailure, null);
+              expect(yield* actions.recheck(board.sessionId)).toEqual({ rechecked: 1 });
+              yield* waitForCards(board.sessionId, (cards) => status(cards, "a") === "done");
+              expect((yield* viewOf)?.unjudgedCards).toEqual([]);
+              expect(yield* Ref.get(agentRuns)).toBe(1);
+            }),
+          ),
+        );
+      }),
+    gitTimeout,
+  );
+
+  it.effect(
     "tells the planner about an outcome check without a verdict, which it checks again unless only the user can unblock it",
     () =>
       Effect.gen(function* () {

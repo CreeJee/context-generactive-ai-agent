@@ -261,6 +261,9 @@ const KanbanSummary = Schema.Union([
     plannerStalled: Schema.Boolean,
     goalPaused: Schema.Boolean,
     allHeld: Schema.Boolean,
+    unjudgedCards: Schema.Array(Schema.Struct({ cardId: Schema.String })).pipe(
+      Schema.withDecodingDefaultTypeKey(Effect.succeed([])),
+    ),
     unjudgedOutcomes: Schema.Array(Schema.Struct({ outcomeId: Schema.String })),
     goalCheck: Schema.NullOr(Schema.Struct({ failure: VerdictFailure, needsUser: Schema.Boolean })),
     schedule: Schema.NullOr(KanbanScheduleView),
