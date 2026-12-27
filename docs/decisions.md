@@ -7957,3 +7957,12 @@ t3code에서 context-agent 대화가 "응답하는 중에 오류가 났습니다
 - 보류된 카드는 `checks_unjudged`로 계획자에게 알리고, `KanbanBoardView.unjudgedCards`·`RunningBoard.uncheckedCards`·`/board`·MCP(`read_goal_board`, `wait_goal_board`)에 드러낸다. `recheck`는 사람만 풀 수 있는 실패(`verdictNeedsUser`)를 제외하고, 사용자의 `recheckOutcomes`는 모든 보류 카드·결과·Goal 검증을 다시 실행한다.
 - `unjudgedCards` 기록은 검증 fiber 종료 전에 끝나고 `run-state` 발행과 `pokes`는 `Fiber.await` 뒤로 미뤄, 종료 직후 `recheck`가 `FiberMap`에 걸려 버려지거나 다음 look이 즉시 중복 검증을 시작하지 않게 한다.
 
+## 카드 검증 프롬프트에 Goal 브랜치 대비 변경 파일과 diff를 넣는다 (2026-12-27)
+
+`CardVerifier`가 카드 에이전트보다 많은 step을 쓰며 초반에 `git status`·`git log`·`git diff`로 변경 범위를 다시 찾았다. 프로젝트별 도구(`ratchet` 등)는 대상 저장소마다 있거나 없을 수 있으므로 엔진에 하드코딩하지 않는다.
+
+- `card-changes.ts`는 범용 `git` 명령과 카드 계약(`boundaries`)만 사용해 `refs/heads/ctx/goal/<goalInstanceId>` 대비 변경 파일 목록(`--name-status`), `boundaries` 밖 변경 파일, 주요 lockfile 본문을 뺀 크기 제한(24,000자) unified diff를 `CardVerifier` 메시지에 넣는다.
+- Goal 브랜치가 없는 순차 모드나 비-git 폴더에서는 빈 문자열로 생략하고, 실패해도 로그만 남기고 검증은 그대로 진행한다.
+- `forbiddenExports`가 먼저 통과한 경우에만 계산해 금지 동의어 조기 거절에는 불필요한 `git diff`를 돌리지 않는다.
+
+
