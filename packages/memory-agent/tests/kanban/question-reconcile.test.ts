@@ -160,6 +160,10 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             );
             yield* (yield* KanbanOrchestrator).start(board.sessionId);
             yield* Deferred.await(holding);
+            yield* waitForCards(
+              board.sessionId,
+              (cards) => status(cards, "z") === "done" && status(cards, "r") === "ready",
+            );
             const before = yield* attempts.ladder(board.goalInstanceId, "a");
 
             const review = yield* decisions.request({
