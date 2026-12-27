@@ -24,7 +24,11 @@ import { type EngineMcpApi, makeEngineMcpHandler, stopCase } from "../../src/eng
 import { CardFailure, CardHoldReason, CardYieldReason } from "../../src/kanban/failures.ts";
 import type { JsonValue } from "../../src/json.ts";
 import { CardAttempts } from "../../src/kanban/card-attempts.ts";
-import { DecisionKind, DecisionOccasion, HumanDecisions } from "../../src/kanban/human-decision.ts";
+import {
+  DecisionKind,
+  DecisionOccasion,
+  DeveloperDecisions,
+} from "../../src/kanban/developer-decision.ts";
 import { connectClient } from "../../src/mcp/client.ts";
 import { Nodes } from "../../src/memory/nodes.ts";
 import { GoalQuestions } from "../../src/questions/questions.ts";
@@ -340,7 +344,7 @@ testAgent()("engine MCP endpoint", (it) => {
             ready: 0,
             in_progress: 0,
             verify: 0,
-            human_decision: 0,
+            developer_decision: 0,
             done: 0,
             blocked: 0,
           },
@@ -648,7 +652,7 @@ testAgent()("engine MCP endpoint", (it) => {
         const goalInstanceId = yield* goalWithCards(sessionId);
         const otherGoal = yield* goalWithCards(otherId);
         const asked = yield* current(
-          Effect.flatMap(HumanDecisions, (decisions) =>
+          Effect.flatMap(DeveloperDecisions, (decisions) =>
             decisions.request({
               sessionId,
               goalInstanceId,
@@ -692,7 +696,7 @@ testAgent()("engine MCP endpoint", (it) => {
         expect((yield* answer(asked.requestId, "requeue")).value).toMatchObject({
           answered: "requeue",
           decision: { request: asked.requestId, kind: "RetryExhausted" },
-          card: { id: "a", status: "human_decision" },
+          card: { id: "a", status: "developer_decision" },
           now: { id: "a", status: "ready" },
           board: { decisions: [] },
         });
@@ -817,7 +821,7 @@ testAgent()("engine MCP endpoint", (it) => {
         yield* change({ action: "resume" });
         expect(yield* lastCall).toMatchObject({ workflowAction: "resume" });
 
-        const decisions = yield* current(HumanDecisions);
+        const decisions = yield* current(DeveloperDecisions);
         const author = BoardAuthor.cases.Orchestrator.make({ runId: "run-mcp-test" });
         const retryExhausted = (cardId: string) =>
           decisions.request({

@@ -38,8 +38,8 @@ import {
   DecisionAnswer,
   DecisionKind,
   goalDecisionCardId,
-  HumanDecisions,
-} from "../../src/kanban/human-decision.ts";
+  DeveloperDecisions,
+} from "../../src/kanban/developer-decision.ts";
 import { KanbanOrchestrator } from "../../src/kanban/orchestrator.ts";
 import { Projects } from "../../src/projects/projects.ts";
 import { Wiki } from "../../src/wiki/wiki.ts";
@@ -137,7 +137,7 @@ const withQuestions = <A, E, R>(program: Effect.Effect<A, E, R>) =>
 
 const preReleaseOf = (sessionId: string, goalInstanceId: string) =>
   Effect.map(
-    HumanDecisions.use((decisions) => decisions.forGoal(sessionId, goalInstanceId)),
+    DeveloperDecisions.use((decisions) => decisions.forGoal(sessionId, goalInstanceId)),
     (all) => all.filter((request) => DecisionKind.guards.PreReleaseReview(request.kind)),
   );
 
@@ -147,7 +147,7 @@ const answerPreRelease = (
   choice: (typeof DecisionAnswer.cases.PreReleaseReview.Type)["choice"],
 ) =>
   Effect.gen(function* () {
-    const decisions = yield* HumanDecisions;
+    const decisions = yield* DeveloperDecisions;
     const pending = yield* eventually(decisions.pending(board.sessionId), (found) =>
       found.some((request) => DecisionKind.guards.PreReleaseReview(request.kind)),
     );
@@ -308,7 +308,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             const user = yield* userCommit(fixture, "a.txt", "user\n");
             yield* Deferred.succeed(gate, undefined);
             yield* eventually(mergeOf(board.goalInstanceId), mergeIs("Merged"));
-            expect(yield* (yield* HumanDecisions).pending(board.sessionId)).toEqual([]);
+            expect(yield* (yield* DeveloperDecisions).pending(board.sessionId)).toEqual([]);
             // The resolved merge holds the user's commit, was checked, and is what main is now.
             const main = yield* git(fixture.project, "rev-parse", "main");
             yield* git(fixture.project, "merge-base", "--is-ancestor", user, main);
@@ -353,7 +353,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             const user = yield* userCommit(fixture, "a.txt", "user\n");
             yield* Deferred.succeed(gate, undefined);
             const [request] = yield* eventually(
-              (yield* HumanDecisions).pending(board.sessionId),
+              (yield* DeveloperDecisions).pending(board.sessionId),
               (pending) => pending.length > 0,
             );
             expect(request?.kind).toMatchObject({ _tag: "MergeConflict", files: ["a.txt"] });
@@ -402,7 +402,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             const user = yield* userCommit(fixture, "a.txt", "user\n");
             yield* Deferred.succeed(gate, undefined);
             const [request] = yield* eventually(
-              (yield* HumanDecisions).pending(board.sessionId),
+              (yield* DeveloperDecisions).pending(board.sessionId),
               (pending) => pending.length > 0,
             );
             expect(request).toMatchObject({
@@ -436,7 +436,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
         const before = yield* git(fixture.project, "rev-parse", "main");
         yield* run(
           Effect.gen(function* () {
-            const decisions = yield* HumanDecisions;
+            const decisions = yield* DeveloperDecisions;
             // main is protected unless the project says otherwise.
             const board = yield* executingPlan(fixture, [card("a1")]);
             yield* (yield* KanbanOrchestrator).start(board.sessionId);
@@ -489,7 +489,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
               ["manual_merge", "rework"],
             ]).toContainEqual(offered(review.kind));
             yield* eventually(mergeOf(board.goalInstanceId), mergeIs("ManualMerge"));
-            const asked = yield* (yield* HumanDecisions).forGoal(
+            const asked = yield* (yield* DeveloperDecisions).forGoal(
               board.sessionId,
               board.goalInstanceId,
             );
@@ -1029,7 +1029,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
         yield* run(
           Effect.gen(function* () {
             const schedules = yield* GoalSchedules;
-            const decisions = yield* HumanDecisions;
+            const decisions = yield* DeveloperDecisions;
             const orchestrator = yield* KanbanOrchestrator;
             const board = yield* executingPlan(fixture, [card("a1")]);
             const goal = board.goalInstanceId;
@@ -1145,7 +1145,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
         yield* run(
           Effect.gen(function* () {
             const schedules = yield* GoalSchedules;
-            const decisions = yield* HumanDecisions;
+            const decisions = yield* DeveloperDecisions;
             const orchestrator = yield* KanbanOrchestrator;
             const merges = yield* GoalMerges;
             const board = yield* executingPlan(fixture, [card("a1")]);

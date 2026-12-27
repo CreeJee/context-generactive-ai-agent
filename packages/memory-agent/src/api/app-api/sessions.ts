@@ -5,7 +5,7 @@ import { RelayedApprovalView } from "../../approvals/relayed-state.ts";
 import {
   CardFolderView,
   DecisionAnswer,
-  HumanDecisionRequest,
+  DeveloperDecisionRequest,
   KanbanBoardView,
   KanbanStarted,
 } from "../../kanban/contracts.ts";
@@ -516,7 +516,7 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
     /** The board's cards waiting for a person's decision. */
     HttpApiEndpoint.get("decisions", "/api/sessions/:session/decisions", {
       params: session,
-      success: Schema.Array(HumanDecisionRequest),
+      success: Schema.Array(DeveloperDecisionRequest),
       error: [UnknownSession, SessionStorageFailed],
     }),
     /**
@@ -526,7 +526,7 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
     HttpApiEndpoint.post("answerDecision", "/api/sessions/:session/decisions/:decision", {
       params: { ...session, decision: Schema.String },
       payload: DecisionAnswerInput,
-      success: HumanDecisionRequest,
+      success: DeveloperDecisionRequest,
       error: [...DecisionRefusals, SessionStorageFailed],
     }),
     /** The conversation's Goal wiki: effective view, Overlay diff against Base, conflicts. */

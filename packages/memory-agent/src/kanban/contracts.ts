@@ -2,12 +2,12 @@ import { Schema } from "effect";
 import { LoopHealth } from "../runtime/loop-health.ts";
 import { CardStatus } from "../workflow/card.ts";
 import { CardHoldReason, VerdictFailure } from "./failures.ts";
-import { DecisionKind } from "./human-decision-schema.ts";
+import { DecisionKind } from "./developer-decision-schema.ts";
 import { jsonLabeled, JsonTaggedUnion } from "../json-tagged-union.ts";
 
 /**
  * Kanban boards, decisions and project kanban settings as the page reads and answers them. This
- * module imports no server code, so the browser bundle can use it; `human-decision.ts`,
+ * module imports no server code, so the browser bundle can use it; `developer-decision.ts`,
  * `goal-schedules.ts`, `card-attempts.ts` and `board-actions.ts` keep them.
  */
 
@@ -67,7 +67,7 @@ const State = JsonTaggedUnion({
 });
 export type DecisionState = typeof State.Type;
 
-export const HumanDecisionRequest = Schema.Struct({
+export const DeveloperDecisionRequest = Schema.Struct({
   requestId: Schema.String,
   sessionId: Schema.String,
   goalInstanceId: Schema.String,
@@ -81,11 +81,11 @@ export const HumanDecisionRequest = Schema.Struct({
   createdAt: Schema.Finite,
   state: State,
 });
-export type HumanDecisionRequest = typeof HumanDecisionRequest.Type;
+export type DeveloperDecisionRequest = typeof DeveloperDecisionRequest.Type;
 
 /** An unanswered request in a project's inbox, with names to show it by. */
 export const DecisionInboxItem = Schema.Struct({
-  ...HumanDecisionRequest.fields,
+  ...DeveloperDecisionRequest.fields,
   sessionTitle: Schema.NullOr(Schema.String),
   cardTitle: Schema.String,
 });

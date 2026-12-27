@@ -231,13 +231,13 @@ testAgent()("kanban board", (it) => {
 
       yield* workflows.transitionCard(
         id,
-        { cardId: "b", from: "ready", to: "human_decision" },
+        { cardId: "b", from: "ready", to: "developer_decision" },
         user,
       );
       const view = yield* (yield* Boards).view(id);
       expect(view.cards.map(({ card, lastChange }) => [card.status, lastChange?.author])).toEqual([
         ["done", orchestrator],
-        ["human_decision", user],
+        ["developer_decision", user],
       ]);
     }),
   );

@@ -7942,3 +7942,8 @@ t3code에서 context-agent 대화가 "응답하는 중에 오류가 났습니다
 
 - `context-generactive-t3code`와 용어를 1:1로 맞추기 위해 [docs/vocabulary.md](vocabulary.md)에 표준 어휘를 확정했다: 실행 단위 `Run`/`Statement`(`Turn`은 외부 프로토콜 경계에만 허용), `Vocabulary`(구 `Glossary`/`ProjectTerms`/`단어사전`/`용어집`), `DomainQuestion`(구 `StakeholderQuestion`/`이해관계자 질문`), `DeveloperDecision`(구 `HumanDecision`/`사람의 판단`, 짧은 라벨 `판단` 허용), `WikiProposal`(구 `DistilledOverlay`/`증류 오버레이`), 그리고 모호한 `settle*`/`Settlement` 대신 6개 영역별 구체 동사(`cleanup*`, `resolve*`, `advanceQueue`/`completeRequest`, `finishLogin`, `mergeCompleted`).
 - 1차 전환으로 `lint/wording/policy.ts`의 `glossary`에 금지 표현을 등록해 한국어 문구를 즉시 강제하고, 기존 Lingui 메시지(`board-command.ts`, `tool-view.ts`)와 브리핑 헤더(`questions/briefing.ts`)를 맞췄다. 내부 심볼 리네임(2차)과 HTTP/MCP/도구명 wire 전환(3차)은 별도 단계로 진행한다.
+
+## 표준 어휘 2·3차 전환을 마치고 `0.11.4` SQLite 하위호환은 경계에서 유지한다 (2026-12-27)
+
+- `StakeholderQuestion` → `DomainQuestion`(`answer_domain_question`), `Glossary`·`ProjectTerms` → `Vocabulary`(`read_vocabulary`, `save_vocabulary`, `/api/projects/vocabulary`, `/api/projects/:project/vocabulary`, `vocabulary_term`), 내부 `Turn` → `Statement`·`WriteSlots`, `HumanDecision` → `DeveloperDecision`(`developer_decision`, `developerDecision`, `vocabularyChanges`), 모호한 `settle*` 6개 영역을 구체 동사로 모두 전환했다.
+- `0.11.4` 및 `0.0.17` DB를 테이블 재구축 마이그레이션 없이 그대로 열 수 있도록 물리 SQLite 테이블·컬럼·workflow 이름(`project_terms`, `wiki_base_glossary`, `kind = 'glossary_term'`, `next_turn`, `settled_at`, `human_decision_facts`, `human_decision_closures`, `"HumanDecisionExecution"`)은 유지하고, 읽기/쓰기 경계(`storedEntryKind`, `PersistedPlanStep`/`cardStatuses`, `requestJson`의 `PreReleaseReview.glossaryChanges` → `vocabularyChanges`, `acp/tool-view.ts`의 `save_project_terms` 표시 별칭)에서 표준 이름으로 변환한다.

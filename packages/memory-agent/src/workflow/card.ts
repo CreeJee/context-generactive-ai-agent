@@ -7,7 +7,7 @@ export const CardStatus = Schema.Literals([
   "ready",
   "in_progress",
   "verify",
-  "human_decision",
+  "developer_decision",
   "done",
   "blocked",
 ]).annotate({ identifier: "CardStatus" });
@@ -27,7 +27,7 @@ const progressOfCard = {
   ready: "pending",
   in_progress: "in_progress",
   verify: "in_progress",
-  human_decision: "blocked",
+  developer_decision: "blocked",
   blocked: "blocked",
   done: "completed",
 } as const satisfies Record<CardStatus, StepProgressStatus>;
@@ -50,14 +50,14 @@ export const cardContractFields = {
   boundaries: Schema.optionalKey(Schema.Array(Schema.String)),
   risk: Schema.optionalKey(CardRisk),
   requiredEvidence: Schema.optionalKey(Schema.Array(Schema.String)),
-  humanDecision: Schema.optionalKey(Schema.String),
+  developerDecision: Schema.optionalKey(Schema.String),
 } as const;
 
 export const cardContractKeys = [
   "boundaries",
   "risk",
   "requiredEvidence",
-  "humanDecision",
+  "developerDecision",
 ] as const satisfies ReadonlyArray<keyof typeof cardContractFields>;
 
 /** The contract fields a card carries, kept when the model replans the same step id. */

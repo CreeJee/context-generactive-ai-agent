@@ -57,30 +57,30 @@ export const DecisionKind = JsonTaggedUnion({
     prAvailable: Schema.Boolean,
     domainChanges: Schema.Int,
     adrChanges: Schema.Int,
-    glossaryChanges: Schema.Int,
+    vocabularyChanges: Schema.Int,
     unansweredDefaults: Schema.Int,
     assumptions: Schema.Int,
   },
 });
 export type DecisionKind = typeof DecisionKind.Type;
 
-export const humanDecisionWorkflow = "HumanDecisionExecution";
+export const developerDecisionWorkflow = "HumanDecisionExecution";
 
 /**
  * A request's identity: the same occasion of the same card is the same payload. What the
  * orchestrator saw when it asked is kept apart, as rows of `human_decision_facts`.
  */
-export const HumanDecisionPayload = Schema.Struct({
+export const DeveloperDecisionPayload = Schema.Struct({
   sessionId: Schema.String,
   goalInstanceId: Schema.String,
   cardId: Schema.String,
   key: Schema.String,
 });
-export type HumanDecisionPayload = typeof HumanDecisionPayload.Type;
+export type DeveloperDecisionPayload = typeof DeveloperDecisionPayload.Type;
 
 /** The payload 0.0.17 stored, with the facts and the time it asked. */
-export const LegacyHumanDecisionPayload = Schema.Struct({
-  ...HumanDecisionPayload.fields,
+export const LegacyDeveloperDecisionPayload = Schema.Struct({
+  ...DeveloperDecisionPayload.fields,
   kind: DecisionKind,
   createdAt: Schema.Finite,
 });

@@ -64,10 +64,10 @@ import {
   DecisionAnswer,
   DecisionKind,
   DecisionState,
-  HumanDecisionRefused,
-  HumanDecisions,
-  type HumanDecisionRequest,
-} from "../../src/kanban/human-decision.ts";
+  DeveloperDecisionRefused,
+  DeveloperDecisions,
+  type DeveloperDecisionRequest,
+} from "../../src/kanban/developer-decision.ts";
 import { Wiki } from "../../src/wiki/wiki.ts";
 import { KanbanOrchestrator } from "../../src/kanban/orchestrator.ts";
 import { CardWorktrees } from "../../src/kanban/worktree.ts";
@@ -147,10 +147,10 @@ const eventually = <A, E, R>(check: Effect.Effect<A, E, R>, done: (value: A) => 
 
 /** Answers a card's request as a person on the board does, then wakes the board's loop. */
 const answer = Effect.fn("answer")(function* (
-  request: HumanDecisionRequest,
+  request: DeveloperDecisionRequest,
   decided: DecisionAnswer,
 ) {
-  const answered = yield* (yield* HumanDecisions).answer({ ...request, answer: decided });
+  const answered = yield* (yield* DeveloperDecisions).answer({ ...request, answer: decided });
   yield* (yield* KanbanOrchestrator).poke(request.goalInstanceId);
   return answered;
 });
@@ -509,7 +509,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
 
             const cards = yield* waitForCards(
               board.sessionId,
-              (cards) => status(cards, "b") === "human_decision",
+              (cards) => status(cards, "b") === "developer_decision",
             );
             expect(cards.map((step) => step.id)).toEqual(["a", "b"]);
             const ladder = yield* (yield* CardAttempts).ladder(board.goalInstanceId, "b");
@@ -517,7 +517,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             expect(ladder.reason).toEqual(
               CardHoldReason.cases.MergeConflict.make({ files: ["a.txt"] }),
             );
-            const [request] = yield* (yield* HumanDecisions).pending(board.sessionId);
+            const [request] = yield* (yield* DeveloperDecisions).pending(board.sessionId);
             expect(request).toMatchObject({
               cardId: "b",
               kind: DecisionKind.cases.IntegrationConflict.make({ files: ["a.txt"] }),
@@ -581,14 +581,14 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             );
             yield* waitForCards(
               board.sessionId,
-              (cards) => status(cards, "a") === "human_decision",
+              (cards) => status(cards, "a") === "developer_decision",
             );
             expect(yield* Ref.get(calls)).toBe(6);
             expect(yield* attempts.ladder(board.goalInstanceId, "a")).toMatchObject({
               replans: 1,
               reason: CardHoldReason.cases.RepeatedFailure.make({ failure: boom }),
             });
-            const decisions = yield* HumanDecisions;
+            const decisions = yield* DeveloperDecisions;
             // The request moves the card before its wait is stored.
             const [request] = yield* eventually(
               decisions.pending(board.sessionId),
@@ -1026,7 +1026,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
                 error: "board_edit_refused",
                 reason: "card_status_changed",
                 status: "ready",
-                allowed: ["backlog", "in_progress", "human_decision", "blocked"],
+                allowed: ["backlog", "in_progress", "developer_decision", "blocked"],
               });
               // Nothing changed, so pages are not told the board moved.
               expect(yield* events.revision).toBe(published);
@@ -1318,7 +1318,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             const board = yield* startBoard(fixture, [card("a"), card("b"), card("c")]);
             const workflows = yield* Workflows;
             const attempts = yield* CardAttempts;
-            const decisions = yield* HumanDecisions;
+            const decisions = yield* DeveloperDecisions;
             const actions = yield* KanbanBoardActions;
             const changeGoal = Effect.fnUntraced(function* (statement: string) {
               yield* workflows.updateGoal(board.sessionId, { ...goalInput, statement });
@@ -1351,9 +1351,9 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             );
             const cards = yield* waitForCards(board.sessionId, () => true);
             expect(cards.map((step) => step.status)).toEqual([
-              "human_decision",
-              "human_decision",
-              "human_decision",
+              "developer_decision",
+              "developer_decision",
+              "developer_decision",
             ]);
             expect(yield* decisions.pending(board.sessionId)).toMatchObject(
               ["a", "b", "c"].map((cardId) => ({
@@ -1386,7 +1386,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             const late = yield* Effect.flip(
               answer(b, DecisionAnswer.cases.ImpactUnclear.make({ choice: "continue" })),
             );
-            expect(late).toBeInstanceOf(HumanDecisionRefused);
+            expect(late).toBeInstanceOf(DeveloperDecisionRefused);
             expect(late).toMatchObject({ reason: "request_closed" });
 
             // Back in Plan, a new Goal takes over the session: the loop stops and closes c's wait.

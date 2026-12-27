@@ -14,9 +14,9 @@
 - `GoalBoard` — `{ plan, kanbanActive, running, cards, decisions }`.
   - `running`은 칸반으로 돌 때만 있습니다(`RunningBoard`): `loopStopped`(멈춘 루프, `restart`가 다시 돌림), `paused`, `uncheckedOutcomes`(판정 없이 끝난 결과, `recheck`가 다시 검증), `targetBranch`, `otherGoals`(프로젝트의 다른 칸반 Goal과 이 Goal이 기다리는지 `waitedFor`), `dependsOn`(기다리는 Goal instance).
   - `decisions`는 사람을 기다리는 판단(`ShownDecision`)입니다: `request`(요청 id), `card`(카드 id, Goal 전체의 판단이면 null), `kind`(`DecisionKind`, 오케스트레이터가 본 사실 포함), `factsChanged`, `choices`(고를 수 있는 답. 보호 브랜치 merge의 `create_pr`는 gh가 있을 때만), 그리고 답할 때 쓰는 `goalInstanceId`, `factsSeq`.
-- `ShownCard` — `{ number, id, title, description, status, dependsOn, acceptanceCriteria, boundaries?, risk?, requiredEvidence?, humanDecision?, held, awaitingApproval }`. `number`는 Plan 안의 자리(1부터)이고 보드 글과 명령이 카드를 가리키는 번호입니다. `cardNamed(board, name)`은 이름이 가리키는 카드입니다(dual).
+- `ShownCard` — `{ number, id, title, description, status, dependsOn, acceptanceCriteria, boundaries?, risk?, requiredEvidence?, developerDecision?, held, awaitingApproval }`. `number`는 Plan 안의 자리(1부터)이고 보드 글과 명령이 카드를 가리키는 번호입니다. `cardNamed(board, name)`은 이름이 가리키는 카드입니다(dual).
 - `BoardChange` — 바꿀 것 하나. 모델이 보내는 모양 그대로 `action` 키를 씁니다(`_tag`를 쓰지 않음).
-  - 카드: `hold`, `release`, `requeue`, `approve`, `cancel`(`{ card }`), `move`(`{ card, to }`, `card`가 같은 열의 `to` 카드 자리로), `add`(`{ title, description?, acceptanceCriteria?, dependsOn?, boundaries?, risk?, requiredEvidence?, humanDecision? }`, Plan 끝에), `edit`(`{ card, ...add의 필드 }`, 준 필드만 바꾸고 `boundaries`·`risk`·`requiredEvidence`·`humanDecision`은 null이면 지움), `transfer`(`{ card, to }`, 같은 프로젝트의 다른 대화 Plan 끝으로).
+  - 카드: `hold`, `release`, `requeue`, `approve`, `cancel`(`{ card }`), `move`(`{ card, to }`, `card`가 같은 열의 `to` 카드 자리로), `add`(`{ title, description?, acceptanceCriteria?, dependsOn?, boundaries?, risk?, requiredEvidence?, developerDecision? }`, Plan 끝에), `edit`(`{ card, ...add의 필드 }`, 준 필드만 바꾸고 `boundaries`·`risk`·`requiredEvidence`·`developerDecision`은 null이면 지움), `transfer`(`{ card, to }`, 같은 프로젝트의 다른 대화 Plan 끝으로).
   - Plan과 보드: `close`, `start`, `restart`, `recheck`, `retarget`, `pause`·`resume`(Goal 일시 중지·재개, `Control`), `wait`·`unwait`(`{ goal }`, 다른 대화의 Goal이 먼저 merge되기를 기다리거나 그만 기다림), `order`(`{ before }`, 프로젝트의 Goal 순서에서 그 대화의 Goal 앞으로, null이면 맨 뒤로).
   - 제목은 앞뒤 공백을 지우고 빈 제목은 받지 않습니다.
 - `DecisionReply` — `{ decision, choice }`. `decision`은 요청 id, 카드 이름, 또는 Goal 전체의 판단이면 `goal`입니다.
@@ -37,7 +37,7 @@
 - `hold`·`release`는 칸반 보드가 없어도 draft나 ready Plan의 backlog/ready 카드에 됩니다(앱의 `KanbanBoardActions`가 `Workflows.holdCard`로). executing Plan은 칸반 보드가 있어야 합니다.
 - 답은 고르기 전에 확인합니다. 판단이 받는 답(`choices`)이 아니면 앱에 보내지 않고 `choice_invalid`입니다. 보낼 때는 방금 읽은 사실(`factsSeq`)에 답하므로, 그사이 사실이 바뀌면 앱이 `facts_changed`로 거절합니다.
 - 앱이 거절한 요청(`RequestRejected`)만 `BoardChangeRefused`가 됩니다. 앱에 닿지 못했거나 답을 읽지 못한 것은 `AppRequestFailed`로 남습니다.
-- 이 모듈은 저장소를 갖지 않고 앱의 규칙을 다시 구현하지 않습니다. 카드 열의 판단과 거절은 앱의 `KanbanBoardActions`, `Workflows.editBoard`, `HumanDecisions`, `KanbanOrchestrator`, `ProjectScheduler`가 합니다.
+- 이 모듈은 저장소를 갖지 않고 앱의 규칙을 다시 구현하지 않습니다. 카드 열의 판단과 거절은 앱의 `KanbanBoardActions`, `Workflows.editBoard`, `DeveloperDecisions`, `KanbanOrchestrator`, `ProjectScheduler`가 합니다.
 
 ## Side Effects
 

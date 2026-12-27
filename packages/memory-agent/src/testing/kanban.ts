@@ -34,7 +34,7 @@ import { ProjectScheduler } from "../kanban/scheduler.ts";
 import { CardAttempts, type CardAttemptKey } from "../kanban/card-attempts.ts";
 import { executionSubjects } from "../workflow/execution-subjects.ts";
 import { OutcomeLedger } from "../workflow/outcome-ledger.ts";
-import { HumanDecisions } from "../kanban/human-decision.ts";
+import { DeveloperDecisions } from "../kanban/developer-decision.ts";
 import {
   cardAttemptExecutionLayer,
   CardAttemptExecution,
@@ -147,7 +147,7 @@ const kanbanOwnerBase = (fixture: KanbanFixture, cores: number) =>
     Layer.provideMerge(
       Layer.mergeAll(
         Workflows.layer,
-        HumanDecisions.layer,
+        DeveloperDecisions.layer,
         CardAttempts.layer,
         CardRuns.layer,
         GoalOrder.layer,

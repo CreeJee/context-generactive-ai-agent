@@ -42,7 +42,7 @@ import {
 import { SecureRandom } from "effect/crypto";
 import type { SqlError } from "effect/sql";
 import { CardAttempts } from "../kanban/card-attempts.ts";
-import { HumanDecisions } from "../kanban/human-decision.ts";
+import { DeveloperDecisions } from "../kanban/developer-decision.ts";
 import { reasonsOf, type KanbanAttentionReason } from "../kanban/attention.ts";
 import { KanbanOrchestrator } from "../kanban/orchestrator.ts";
 import { KanbanTools, kanbanAttentionPrompt, kanbanInstructions } from "../kanban/tools.ts";
@@ -658,7 +658,7 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
   const kanbanOrchestrator = yield* KanbanOrchestrator;
   const boardActions = yield* KanbanBoardActions;
   const outcomeLedger = yield* OutcomeLedger;
-  const humanDecisions = yield* HumanDecisions;
+  const developerDecisions = yield* DeveloperDecisions;
   /** Settles a queued new Goal; once it applies, the replaced Goal's waits for people close. */
   const resolveNewGoal = (sessionId: string, runId: string) =>
     workflows
@@ -666,7 +666,7 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
       .pipe(
         Effect.tap((settled) =>
           Effect.when(
-            humanDecisions.closeSuperseded(sessionId),
+            developerDecisions.closeSuperseded(sessionId),
             Effect.succeed(NewGoalResolution.$is("applied")(settled)),
           ),
         ),

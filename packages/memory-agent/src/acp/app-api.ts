@@ -43,7 +43,7 @@ import { KagiStatus } from "../kagi/contracts.ts";
 import { QueueEditRequest } from "../queue/queue-state.ts";
 import {
   CardFolderView,
-  HumanDecisionRequest,
+  DeveloperDecisionRequest,
   KanbanCardView,
   KanbanMode,
   KanbanScheduleView,
@@ -223,7 +223,7 @@ const BoardSummary = Schema.Struct({
         boundaries: Schema.optionalKey(Schema.Array(Schema.String)),
         risk: Schema.optionalKey(CardRisk),
         requiredEvidence: Schema.optionalKey(Schema.Array(Schema.String)),
-        humanDecision: Schema.optionalKey(Schema.String),
+        developerDecision: Schema.optionalKey(Schema.String),
         hold: Schema.optionalKey(Schema.Struct({ at: Schema.String })),
         approval: Schema.optionalKey(Schema.Struct({ at: Schema.String })),
       }),
@@ -1043,7 +1043,7 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
     /** The board's cards and its Goal waiting for a person's decision. */
     decisions: (sessionId: string) =>
       request(
-        Schema.Array(HumanDecisionRequest),
+        Schema.Array(DeveloperDecisionRequest),
         `/api/sessions/${encodeURIComponent(sessionId)}/decisions`,
       ),
 
@@ -1053,7 +1053,7 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
         Effect.orDie,
         Effect.flatMap((body) =>
           request(
-            HumanDecisionRequest,
+            DeveloperDecisionRequest,
             `/api/sessions/${encodeURIComponent(sessionId)}/decisions/${encodeURIComponent(requestId)}`,
             post(body),
           ),

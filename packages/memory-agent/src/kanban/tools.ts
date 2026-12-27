@@ -24,7 +24,7 @@ import {
 } from "./board-actions.ts";
 import type { KanbanStorageFailed } from "./card-attempts.ts";
 import type { GoalScheduleStorageFailed } from "./goal-schedules.ts";
-import type { HumanDecisionRefused } from "./human-decision.ts";
+import type { DeveloperDecisionRefused } from "./developer-decision.ts";
 import type { PersistedQueueItemsFailed } from "./persisted-queue-store.ts";
 import type { CardWorktreeFailed } from "./worktree.ts";
 import type { KanbanAttentionReason } from "./attention.ts";
@@ -174,7 +174,7 @@ type ActionFailure =
   | KanbanActionRefused
   | BoardEditRefused
   | MoveRefused
-  | HumanDecisionRefused
+  | DeveloperDecisionRefused
   | PlanDependenciesRejected
   | PlanOutcomesRejected
   | KanbanStorageFailed
@@ -252,8 +252,11 @@ const make = Effect.gen(function* () {
             Effect.succeed({ error: "board_edit_refused" as const, reason: refused.reason }),
           MoveRefused: ({ reason, status, allowed }) =>
             Effect.succeed({ error: "board_edit_refused" as const, reason, status, allowed }),
-          HumanDecisionRefused: (refused) =>
-            Effect.succeed({ error: "human_decision_refused" as const, reason: refused.reason }),
+          DeveloperDecisionRefused: (refused) =>
+            Effect.succeed({
+              error: "developer_decision_refused" as const,
+              reason: refused.reason,
+            }),
           PlanDependenciesRejected: () =>
             Effect.succeed({ error: "plan_dependencies_rejected" as const }),
           QuestionAnswerRefused: (refused) =>
@@ -387,7 +390,7 @@ Your part is what the loop cannot decide. Read the board with read_kanban_board,
 - A check that ended without a verdict (unjudgedOutcomes, goalCheck) is not work that failed: do not add cards for it. recheck it once when its failure is passing, such as the provider failing or limiting requests. When needsUser is set, or recheck is refused with needs_user, tell the user what to change (the verifier's model or account in settings) and that they can check again from the board.
 Cards you add while the board runs wait for approval (awaitingApproval) before the loop assigns them: the project's permission mode decides who approves them (the user in ask, a reviewer model in auto, nobody in full). The cards already approved keep running meanwhile; do not add the same cards again.
 The verifier judges each outcome once its cards are done. When every outcome is met the owner merges the Goal branch and completes the Goal and its Plan; you never record their completion.
-Cards in human_decision wait for a person; do not move them yourself unless the user tells you to.`;
+Cards in developer_decision wait for a person; do not move them yourself unless the user tells you to.`;
 
 const reasonText = {
   goal_changed:

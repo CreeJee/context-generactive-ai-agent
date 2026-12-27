@@ -24,7 +24,7 @@ import {
   GoalQuestions,
   GoalSchedules,
   Graph,
-  HumanDecisions,
+  DeveloperDecisions,
   Interpretations,
   McpServers,
   meaningfulNodeFilter,
@@ -170,7 +170,7 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
     const scheduler = yield* ProjectScheduler;
     const sessions = yield* Sessions;
     const boards = yield* Boards;
-    const decisions = yield* HumanDecisions;
+    const decisions = yield* DeveloperDecisions;
     const chat = yield* AgentChat;
     const wiki = yield* Wiki;
     const vocabulary = yield* ProjectVocabulary;

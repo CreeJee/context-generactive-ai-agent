@@ -418,8 +418,8 @@ export {
   DecisionCloseReason,
   DecisionKind,
   DecisionOccasion,
-  HumanDecisionRefused,
-  HumanDecisions,
+  DeveloperDecisionRefused,
+  DeveloperDecisions,
   answeredCardStatus,
   decisionChoices,
   goalDecisionCardId,
@@ -428,8 +428,8 @@ export {
   type DecisionInboxItem,
   type DecisionRequestInput,
   type DecisionState,
-  type HumanDecisionRequest,
-} from "./kanban/human-decision.ts";
+  type DeveloperDecisionRequest,
+} from "./kanban/developer-decision.ts";
 export { KanbanOrchestrator, KanbanStartRefused } from "./kanban/orchestrator.ts";
 export { KanbanStorageFailed } from "./kanban/card-attempts.ts";
 export { CardWorktreeFailed } from "./kanban/worktree.ts";

@@ -23,8 +23,8 @@ import {
   DecisionKind,
   DecisionOccasion,
   goalDecisionCardId,
-  HumanDecisions,
-} from "../../src/kanban/human-decision.ts";
+  DeveloperDecisions,
+} from "../../src/kanban/developer-decision.ts";
 import { KanbanOrchestrator } from "../../src/kanban/orchestrator.ts";
 
 const finished = CardAgentOutcome.Finished({ report: "done" });
@@ -152,7 +152,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             const actions = yield* KanbanBoardActions;
             const attempts = yield* CardAttempts;
             const schedules = yield* GoalSchedules;
-            const decisions = yield* HumanDecisions;
+            const decisions = yield* DeveloperDecisions;
             yield* store.putQuestion(
               board.projectId,
               board.goalInstanceId,
@@ -173,7 +173,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
                 prAvailable: false,
                 domainChanges: 0,
                 adrChanges: 0,
-                glossaryChanges: 0,
+                vocabularyChanges: 0,
                 unansweredDefaults: 1,
                 assumptions: 0,
               }),

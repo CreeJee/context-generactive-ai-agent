@@ -109,14 +109,14 @@ const field = <A>(current: A | undefined, next: A | null | undefined) =>
   next === undefined ? current : (next ?? undefined);
 
 const patched = (card: PlanStep, patch: CardPatch): PlanStep => {
-  const { boundaries, risk, requiredEvidence, humanDecision, ...core } = patch;
+  const { boundaries, risk, requiredEvidence, developerDecision, ...core } = patch;
   return {
     ...Struct.omit(card, cardContractKeys),
     ...core,
     ...optionalProperty("boundaries", field(card.boundaries, boundaries)),
     ...optionalProperty("risk", field(card.risk, risk)),
     ...optionalProperty("requiredEvidence", field(card.requiredEvidence, requiredEvidence)),
-    ...optionalProperty("humanDecision", field(card.humanDecision, humanDecision)),
+    ...optionalProperty("developerDecision", field(card.developerDecision, developerDecision)),
   };
 };
 
@@ -158,7 +158,7 @@ const restatus = (steps: readonly PlanStep[], card: PlanStep): PlanStep =>
       );
       return { ...card, status: notStartedStatus(steps, (id) => HashSet.has(done, id))(card) };
     }),
-    Match.whenOr("in_progress", "verify", "human_decision", "done", "blocked", () => card),
+    Match.whenOr("in_progress", "verify", "developer_decision", "done", "blocked", () => card),
     Match.exhaustive,
   );
 
@@ -269,12 +269,12 @@ export const planBoardEdit = Effect.fnUntraced(function* (
  * on whichever of the two the card's dependencies allow.
  */
 export const cardTransitions = {
-  backlog: ["ready", "human_decision", "blocked"],
-  ready: ["backlog", "in_progress", "human_decision", "blocked"],
-  in_progress: ["ready", "verify", "human_decision", "blocked"],
-  verify: ["ready", "in_progress", "done", "human_decision", "blocked"],
-  human_decision: ["backlog", "ready", "in_progress", "verify", "done", "blocked"],
-  blocked: ["backlog", "ready", "human_decision"],
+  backlog: ["ready", "developer_decision", "blocked"],
+  ready: ["backlog", "in_progress", "developer_decision", "blocked"],
+  in_progress: ["ready", "verify", "developer_decision", "blocked"],
+  verify: ["ready", "in_progress", "done", "developer_decision", "blocked"],
+  developer_decision: ["backlog", "ready", "in_progress", "verify", "done", "blocked"],
+  blocked: ["backlog", "ready", "developer_decision"],
   done: [],
 } as const satisfies { readonly [From in CardStatus]: readonly CardStatus[] };
 

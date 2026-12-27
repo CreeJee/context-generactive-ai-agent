@@ -12,7 +12,7 @@ import {
 } from "../../src/db/migrations.ts";
 import { CardAttemptOutcome, KanbanStorageFailed } from "../../src/kanban/card-attempts.ts";
 import { CardFailure } from "../../src/kanban/failures.ts";
-import { HumanDecisionPayload } from "../../src/kanban/human-decision-schema.ts";
+import { DeveloperDecisionPayload } from "../../src/kanban/developer-decision-schema.ts";
 import {
   OwnerWorkflowStorage,
   ownerWorkflowStorageLayer,
@@ -28,7 +28,7 @@ const identity = (cardId: string) => ({
 const kind = { _tag: "RetryExhausted", attempts: 3 };
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 /** The payload as the app encodes it, which asking the same occasion again compares. */
-const encodePayload = Schema.encodeEffect(Schema.fromJsonString(HumanDecisionPayload));
+const encodePayload = Schema.encodeEffect(Schema.fromJsonString(DeveloperDecisionPayload));
 /** A request as 0.0.17 stored it: the facts and the time it asked ride in the payload. */
 const legacy = (cardId: string, createdAt: number) =>
   encodeJson({ ...identity(cardId), kind, createdAt });

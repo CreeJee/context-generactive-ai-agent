@@ -98,16 +98,15 @@ export {
 } from "./contracts.ts";
 export type { Verification } from "./contracts.ts";
 
-// Plans saved before cards hold pending/completed; they are read, never rewritten in place.
+// Plans saved before cards hold pending/completed; 0.11.4 plans hold human_decision/humanDecision.
 const PersistedPlanStep = Schema.Struct({
   ...PlanStep.fields,
-  status: Schema.Union([CardStatus, StepProgressStatus]),
+  status: Schema.Union([CardStatus, StepProgressStatus, Schema.Literal("human_decision")]),
+  humanDecision: Schema.optionalKey(Schema.String),
 });
 
-/** Reads saved step statuses as cards: pending is ready, or backlog until its dependencies are done. */
-const cardStatuses = <S extends typeof PersistedPlanStep.Type>(
-  steps: readonly S[],
-): Array<Omit<S, "status"> & { readonly status: CardStatus }> => {
+/** Reads saved step statuses and legacy card field names as current cards. */
+const cardStatuses = (steps: ReadonlyArray<typeof PersistedPlanStep.Type>): Array<PlanStep> => {
   const done = HashSet.fromIterable(
     Iterable.map(
       Iterable.filter(steps, (step) => step.status === "done" || step.status === "completed"),
@@ -115,15 +114,20 @@ const cardStatuses = <S extends typeof PersistedPlanStep.Type>(
     ),
   );
   const notStarted = notStartedStatus(steps, (id) => HashSet.has(done, id));
-  return steps.map((step) => ({
-    ...step,
-    status: Match.value(step.status).pipe(
-      Match.withReturnType<CardStatus>(),
-      Match.when("pending", () => notStarted(step)),
-      Match.when("completed", () => "done"),
-      Match.orElse((status) => status),
-    ),
-  }));
+  return steps.map((raw): PlanStep => {
+    const { humanDecision, ...step } = raw;
+    return {
+      ...step,
+      ...optionalProperty("developerDecision", step.developerDecision ?? humanDecision),
+      status: Match.value(step.status).pipe(
+        Match.withReturnType<CardStatus>(),
+        Match.when("pending", () => notStarted(raw)),
+        Match.when("completed", () => "done"),
+        Match.when("human_decision", () => "developer_decision"),
+        Match.orElse((status) => status),
+      ),
+    };
+  });
 };
 
 /** Whether a replan left a step's work the same; which outcomes it serves is not its work. */

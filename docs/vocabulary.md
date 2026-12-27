@@ -51,6 +51,6 @@
 
 ## 단계별 전환 원칙
 
-1. **1차 (현재)**: 표준 어휘 정의(`docs/vocabulary.md`, `docs/decisions.md`, 엔진 `save_project_terms`), 한국어 문구 린트(`lint/wording/policy.ts`) 강제, `knip:check` 도입.
-2. **2차**: 내부 심볼·서비스 리네임(`settle*` 6개 영역 → `DomainQuestion` / `DeveloperDecision` / `WikiProposal` → `Vocabulary` → 내부 `Turn` 심볼).
-3. **3차**: 다음 엔진 릴리스에서 HTTP API·`engine-mcp`·플래너 도구명 wire 전환 후 `context-generactive-t3code`의 `packages/provider-context-agent` 어댑터 매핑 정리.
+1. **1차 (완료)**: 표준 어휘 정의(`docs/vocabulary.md`, `docs/decisions.md`, 엔진 `save_vocabulary`), 한국어 문구 린트(`lint/wording/policy.ts`) 강제, `knip:check` 도입.
+2. **2차 (완료)**: 내부 심볼·서비스 리네임(`settle*` 6개 영역 → `DomainQuestion` / `DeveloperDecision` → `Vocabulary` → 내부 `Turn` 심볼 `Statement`/`WriteSlots`).
+3. **3차 (완료)**: HTTP API(`/api/projects/vocabulary`, `/api/projects/:project/vocabulary`), `engine-mcp`(`read_vocabulary`, `save_vocabulary`, `answer_domain_question`), 플래너 도구명(`save_vocabulary`, `resolve_change_request`, `developer_decision`, `vocabulary_term`) 전환 완료. `0.11.4` SQLite DB는 물리 테이블·컬럼을 유지하고 읽기 경계에서 디코딩한다. `context-generactive-t3code` 어댑터는 새 wire 이름과 `0.11.4` fallback을 함께 지원한다.

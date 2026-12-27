@@ -20,12 +20,12 @@ import type {
 import {
   DecisionAnswer,
   goalDecisionCardId,
-  type HumanDecisionRequest,
+  type DeveloperDecisionRequest,
   preReleaseChoices,
 } from "../kanban/contracts.ts";
 import type { GoalMergeState, KanbanCardView, KanbanMode } from "../kanban/contracts.ts";
 import type { CardHoldReason, VerdictFailure } from "../kanban/failures.ts";
-import { DecisionKind } from "../kanban/human-decision-schema.ts";
+import { DecisionKind } from "../kanban/developer-decision-schema.ts";
 import { optionalProperty } from "../optional-property.ts";
 import { SessionChange } from "../api/app-api/sessions.ts";
 import { loopStopped } from "../runtime/loop-health.ts";
@@ -74,7 +74,7 @@ export interface ShownCard {
   /** The evidence its check asks for, when it says. */
   readonly requiredEvidence?: ReadonlyArray<string>;
   /** What a person decides before the card may finish, when it says. */
-  readonly humanDecision?: string;
+  readonly developerDecision?: string;
   /** Put on hold: it stays in backlog, and nothing runs it until it is released. */
   readonly held: boolean;
   /** Added by the Goal's planner while the board runs; it waits for approval before it may run. */
@@ -250,7 +250,7 @@ export const BoardChange = Schema.Union([
     boundaries: Schema.optionalKey(Boundaries),
     risk: Schema.optionalKey(CardRisk),
     requiredEvidence: Schema.optionalKey(RequiredEvidence),
-    humanDecision: Schema.optionalKey(HumanDecision),
+    developerDecision: Schema.optionalKey(HumanDecision),
   }),
   Schema.Struct({
     action: Schema.Literal("edit"),
@@ -262,7 +262,7 @@ export const BoardChange = Schema.Union([
     boundaries: Schema.optionalKey(Schema.NullOr(Boundaries)),
     risk: Schema.optionalKey(Schema.NullOr(CardRisk)),
     requiredEvidence: Schema.optionalKey(Schema.NullOr(RequiredEvidence)),
-    humanDecision: Schema.optionalKey(Schema.NullOr(HumanDecision)),
+    developerDecision: Schema.optionalKey(Schema.NullOr(HumanDecision)),
   }),
   Schema.Struct({
     action: Schema.Literal("transfer"),
@@ -382,7 +382,7 @@ const choicesOf: (kind: DecisionKind) => ReadonlyArray<DecisionChoice> = Decisio
 
 const decodeAnswer = Schema.decodeUnknownOption(Schema.toType(DecisionAnswer));
 
-const shownDecision = (request: HumanDecisionRequest): ShownDecision => ({
+const shownDecision = (request: DeveloperDecisionRequest): ShownDecision => ({
   request: request.requestId,
   card: request.cardId === goalDecisionCardId ? null : request.cardId,
   kind: request.kind,
@@ -438,7 +438,7 @@ const loopFacts = (known: KanbanCardView | undefined) => ({
 const shownBoard = (
   view: BoardSummary,
   kanban: KanbanSummary,
-  decisions: ReadonlyArray<HumanDecisionRequest>,
+  decisions: ReadonlyArray<DeveloperDecisionRequest>,
 ): GoalBoard => ({
   plan: view.plan,
   kanbanActive: kanban.active,
@@ -455,7 +455,7 @@ const shownBoard = (
     ...optionalProperty("boundaries", card.boundaries),
     ...optionalProperty("risk", card.risk),
     ...optionalProperty("requiredEvidence", card.requiredEvidence),
-    ...optionalProperty("humanDecision", card.humanDecision),
+    ...optionalProperty("developerDecision", card.developerDecision),
     held: card.hold !== undefined,
     awaitingApproval: card.approval !== undefined,
   })),

@@ -57,8 +57,8 @@ import {
   DecisionAnswer,
   decisionKindName,
   goalDecisionCardId,
-  HumanDecisions,
-} from "../../src/kanban/human-decision.ts";
+  DeveloperDecisions,
+} from "../../src/kanban/developer-decision.ts";
 import { BoardHealth } from "../../src/kanban/board-health.ts";
 import { KanbanOrchestrator } from "../../src/kanban/orchestrator.ts";
 import { ProjectScheduler } from "../../src/kanban/scheduler.ts";
@@ -831,7 +831,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
           Effect.gen(function* () {
             yield* waitForCards(board.sessionId, allDone);
             expect(
-              yield* (yield* HumanDecisions).forGoal(board.sessionId, board.goalInstanceId),
+              yield* (yield* DeveloperDecisions).forGoal(board.sessionId, board.goalInstanceId),
             ).toEqual([]);
           }),
         );
@@ -980,7 +980,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
           Effect.gen(function* () {
             const { goalU, goalM, goalW } = goals;
             const orchestrator = yield* KanbanOrchestrator;
-            const decisions = yield* HumanDecisions;
+            const decisions = yield* DeveloperDecisions;
             const inbox = (yield* decisions.inbox(goalU.projectId)).toSorted((left, right) =>
               left.goalInstanceId.localeCompare(right.goalInstanceId),
             );

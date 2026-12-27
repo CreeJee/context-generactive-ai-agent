@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { Context, Effect, Exit, FileSystem, Layer, Path, Schema, Semaphore } from "effect";
 import { Migrator, SqlClient, SqlError } from "effect/sql";
 import { migrateTanStackRows } from "../chat-store/tanstack-migration.ts";
-import { migrateHumanDecisionRows } from "../kanban/human-decision-migration.ts";
+import { migrateDeveloperDecisionRows } from "../kanban/developer-decision-migration.ts";
 import { migrateBoardChanges } from "../workflow/board-changes-migration.ts";
 import {
   boardChangesMigration,
@@ -182,7 +182,7 @@ const migrateInTransaction = Effect.fnUntraced(function* (sqlite: DatabaseSync) 
                 ),
               ),
               Effect.andThen(
-                migrateHumanDecisionRows().pipe(
+                migrateDeveloperDecisionRows().pipe(
                   Effect.orDie,
                   Effect.when(Effect.succeed(step === humanDecisionFactsMigration)),
                 ),

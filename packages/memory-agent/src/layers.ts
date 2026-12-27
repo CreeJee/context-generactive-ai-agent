@@ -30,7 +30,7 @@ import {
   persistedQueueCleanupLayer,
   persistedQueueStoreLayer,
 } from "./kanban/persisted-queue-store.ts";
-import { HumanDecisions } from "./kanban/human-decision.ts";
+import { DeveloperDecisions } from "./kanban/developer-decision.ts";
 import { gitCardWorktreesLayer, worktreesBesideStorage } from "./kanban/git-worktrees.ts";
 import { KanbanBoardActions } from "./kanban/board-actions.ts";
 import { CardAttempts } from "./kanban/card-attempts.ts";
@@ -321,7 +321,7 @@ function memoryAgentLayerBody(storageRoot: string, options: MemoryAgentLayerOpti
     persistedQueueCleanupLayer().pipe(Layer.provide(persistedQueueStore)),
     KanbanSettings.layer(),
     gitCardWorktreesLayer(options.kanbanWorktreesBase ?? worktreesBesideStorage(storageRoot)),
-    HumanDecisions.layer,
+    DeveloperDecisions.layer,
   );
   const stores = Layer.mergeAll(
     kanban,

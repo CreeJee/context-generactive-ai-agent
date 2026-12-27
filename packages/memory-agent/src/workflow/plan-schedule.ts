@@ -153,7 +153,7 @@ const scheduleStage = {
   in_progress: "inProgress",
   verify: "inProgress",
   blocked: "blocked",
-  human_decision: "blocked",
+  developer_decision: "blocked",
   backlog: "notStarted",
   ready: "notStarted",
 } as const satisfies Record<CardStatus, string>;

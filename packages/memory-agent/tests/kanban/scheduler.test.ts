@@ -28,7 +28,11 @@ import {
   GoalScheduleRefused,
   GoalSchedules,
 } from "../../src/kanban/goal-schedules.ts";
-import { DecisionAnswer, DecisionKind, HumanDecisions } from "../../src/kanban/human-decision.ts";
+import {
+  DecisionAnswer,
+  DecisionKind,
+  DeveloperDecisions,
+} from "../../src/kanban/developer-decision.ts";
 import { KanbanOrchestrator } from "../../src/kanban/orchestrator.ts";
 import { ProjectScheduler } from "../../src/kanban/scheduler.ts";
 
@@ -298,7 +302,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
           Effect.gen(function* () {
             const orchestrator = yield* KanbanOrchestrator;
             const scheduler = yield* ProjectScheduler;
-            const decisions = yield* HumanDecisions;
+            const decisions = yield* DeveloperDecisions;
             const goalA = yield* executingPlan(fixture, [card("a1")], { a1: ["src/shared.ts"] });
             yield* orchestrator.start(goalA.sessionId);
             yield* eventually(Ref.get(started), (list) => list.includes("a1"));

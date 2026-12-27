@@ -20,7 +20,7 @@ import {
 } from "../goal-board/goal-board.ts";
 import { i18n } from "../i18n.ts";
 import type { AppRequestFailed } from "./app-api.ts";
-import { DecisionKind } from "../kanban/human-decision-schema.ts";
+import { DecisionKind } from "../kanban/developer-decision-schema.ts";
 import { optionalProperty } from "../optional-property.ts";
 import type { CardRisk, CardStatus } from "../workflow/card.ts";
 import type { PlanStatus } from "../workflow/contracts.ts";
@@ -257,7 +257,7 @@ const columnTexts = {
   ready: msg({ message: "준비", comment: "Kanban card status: waiting for an agent" }),
   in_progress: msg({ message: "진행 중", comment: "Kanban card status: an agent works on it" }),
   verify: msg({ message: "검증", comment: "Kanban card status: its result is checked" }),
-  human_decision: msg({
+  developer_decision: msg({
     message: "판단 필요",
     comment: "Kanban card status: waits for a person's decision",
   }),
@@ -374,12 +374,12 @@ const decisionTexts: (kind: DecisionKind) => {
     targetBranch,
     domainChanges,
     adrChanges,
-    glossaryChanges,
+    vocabularyChanges,
     unansweredDefaults,
     assumptions,
   }) => ({
     title: msg`배포 전 검토`,
-    detail: msg`Goal이 ${{ targetBranch }}에 merge되기 전에 검토가 필요합니다. 도메인 변경 ${{ domainChanges }}건, ADR 변경 ${{ adrChanges }}건, 어휘 변경 ${{ glossaryChanges }}건, 답 없이 기본값으로 진행한 질문 ${{ unansweredDefaults }}건, 에이전트 가정 ${{ assumptions }}건입니다.`,
+    detail: msg`Goal이 ${{ targetBranch }}에 merge되기 전에 검토가 필요합니다. 도메인 변경 ${{ domainChanges }}건, ADR 변경 ${{ adrChanges }}건, 어휘 변경 ${{ vocabularyChanges }}건, 답 없이 기본값으로 진행한 질문 ${{ unansweredDefaults }}건, 에이전트 가정 ${{ assumptions }}건입니다.`,
   }),
 });
 
@@ -528,7 +528,7 @@ const cardText = (board: GoalBoard, card: ShownCard) => {
       ),
     ),
     ...Option.toArray(
-      Option.map(Option.fromUndefinedOr(card.humanDecision), (decision) =>
+      Option.map(Option.fromUndefinedOr(card.developerDecision), (decision) =>
         i18n._(msg`사람이 정할 것: ${{ decision }}`),
       ),
     ),

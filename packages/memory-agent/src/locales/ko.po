@@ -355,8 +355,8 @@ msgid "Goal의 판단에 `{choice}`라고 답했습니다."
 msgstr "Goal의 판단에 `{choice}`라고 답했습니다."
 
 #: src/acp/board-command.ts
-msgid "Goal이 {targetBranch}에 merge되기 전에 검토가 필요합니다. 도메인 변경 {domainChanges}건, ADR 변경 {adrChanges}건, 어휘 변경 {glossaryChanges}건, 답 없이 기본값으로 진행한 질문 {unansweredDefaults}건, 에이전트 가정 {assumptions}건입니다."
-msgstr "Goal이 {targetBranch}에 merge되기 전에 검토가 필요합니다. 도메인 변경 {domainChanges}건, ADR 변경 {adrChanges}건, 어휘 변경 {glossaryChanges}건, 답 없이 기본값으로 진행한 질문 {unansweredDefaults}건, 에이전트 가정 {assumptions}건입니다."
+msgid "Goal이 {targetBranch}에 merge되기 전에 검토가 필요합니다. 도메인 변경 {domainChanges}건, ADR 변경 {adrChanges}건, 어휘 변경 {vocabularyChanges}건, 답 없이 기본값으로 진행한 질문 {unansweredDefaults}건, 에이전트 가정 {assumptions}건입니다."
+msgstr "Goal이 {targetBranch}에 merge되기 전에 검토가 필요합니다. 도메인 변경 {domainChanges}건, ADR 변경 {adrChanges}건, 어휘 변경 {vocabularyChanges}건, 답 없이 기본값으로 진행한 질문 {unansweredDefaults}건, 에이전트 가정 {assumptions}건입니다."
 
 #: src/acp/board-command.ts
 msgid "Goal이 바뀌어 이 판단 요청은 더 쓰이지 않습니다."

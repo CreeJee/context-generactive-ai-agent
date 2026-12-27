@@ -22,7 +22,7 @@ import { cardWaitsForNobody } from "../workflow/card.ts";
 import { CardAttempts, type KanbanGoal, type KanbanStorageFailed } from "./card-attempts.ts";
 import { GoalOrder } from "./goal-order.ts";
 import { GoalSchedules, type GoalScheduleStorageFailed, mergeReleases } from "./goal-schedules.ts";
-import { DecisionScope, HumanDecisions } from "./human-decision.ts";
+import { DecisionScope, DeveloperDecisions } from "./developer-decision.ts";
 import { CardWorktrees, goalsInRepositoryOf } from "./worktree.ts";
 
 /**
@@ -140,7 +140,7 @@ const make = Effect.gen(function* () {
   const schedules = yield* GoalSchedules;
   const settings = yield* KanbanSettings;
   const workflows = yield* Workflows;
-  const decisions = yield* HumanDecisions;
+  const decisions = yield* DeveloperDecisions;
   const goalOrder = yield* GoalOrder;
   // The cards each Goal's last look could start.
   const demand = yield* Ref.make(HashMap.empty<string, readonly PlanStep[]>());

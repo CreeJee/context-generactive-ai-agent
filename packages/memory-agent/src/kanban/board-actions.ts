@@ -33,9 +33,9 @@ import {
   DecisionScope,
   DecisionKind,
   DecisionOccasion,
-  HumanDecisions,
+  DeveloperDecisions,
   type DecisionCloseReason,
-} from "./human-decision.ts";
+} from "./developer-decision.ts";
 import { boardAllHeld } from "./all-held.ts";
 import { KanbanOrchestrator } from "./orchestrator.ts";
 import {
@@ -158,7 +158,7 @@ const draftOf = (card: PlanStep): CardDraft => ({
   ...optionalProperty("boundaries", card.boundaries),
   ...optionalProperty("risk", card.risk),
   ...optionalProperty("requiredEvidence", card.requiredEvidence),
-  ...optionalProperty("humanDecision", card.humanDecision),
+  ...optionalProperty("developerDecision", card.developerDecision),
 });
 
 const describePatch = (patch: CardPatch) =>
@@ -205,7 +205,7 @@ const make = Effect.gen(function* () {
   const attempts = yield* CardAttempts;
   const orchestrator = yield* KanbanOrchestrator;
   const worktrees = yield* CardWorktrees;
-  const decisions = yield* HumanDecisions;
+  const decisions = yield* DeveloperDecisions;
   const schedules = yield* GoalSchedules;
   const scheduler = yield* ProjectScheduler;
   const sessions = yield* Sessions;
@@ -410,7 +410,7 @@ const make = Effect.gen(function* () {
     const detail = `card ${move.cardId} ${move.from} -> ${move.to}`;
     const held = (yield* attempts.ladder(goal.goalInstanceId, move.cardId)).reason;
     // Moving a waiting card decides for the person; their wait ends unanswered.
-    if (card.status === "human_decision" && move.to !== "human_decision")
+    if (card.status === "developer_decision" && move.to !== "developer_decision")
       yield* closeDecisions(goal, [card.id], "orchestrator_cancelled");
     const resumed = move.to === "ready" || move.to === "backlog";
     const allowed: readonly CardStatus[] = cardTransitions[move.from];
@@ -630,7 +630,7 @@ const make = Effect.gen(function* () {
         Match.when("verify", () =>
           Effect.andThen(restart, interrupt(goal.value, card.value, "in_progress", detail, author)),
         ),
-        Match.whenOr("blocked", "human_decision", (from) =>
+        Match.whenOr("blocked", "developer_decision", (from) =>
           moveCard(sessionId, { cardId: reopen.cardId, from, to: "ready" }, author),
         ),
         Match.when("ready", () => restart),
@@ -692,7 +692,7 @@ const make = Effect.gen(function* () {
           Effect.when(Effect.fail(refuse(reason)), Effect.succeed(refused));
         yield* refuseWhen("transfer_target_invalid", toSessionId === sessionId);
         yield* refuseWhen("card_running", running(card));
-        yield* refuseWhen("card_waiting", card.status === "human_decision");
+        yield* refuseWhen("card_waiting", card.status === "developer_decision");
         yield* Effect.when(
           Effect.fail(BoardEditRefused.make({ reason: "card_finished" })),
           Effect.succeed(card.status === "done"),

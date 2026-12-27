@@ -350,7 +350,7 @@ export const CardDraft = Schema.Struct({
   boundaries: Schema.optionalKey(Schema.Array(Schema.String)),
   risk: Schema.optionalKey(CardRisk),
   requiredEvidence: Schema.optionalKey(Schema.Array(Schema.String)),
-  humanDecision: Schema.optionalKey(Schema.String),
+  developerDecision: Schema.optionalKey(Schema.String),
   // A tool that takes several cards states the shape once, as a JSON Schema definition.
 }).annotate({ identifier: "CardDraft" });
 export type CardDraft = typeof CardDraft.Type;
@@ -366,7 +366,7 @@ export const CardPatch = Schema.Struct({
   boundaries: Schema.String.pipe(Schema.Array, Schema.NullOr, Schema.optionalKey),
   risk: Schema.optionalKey(Schema.NullOr(CardRisk)),
   requiredEvidence: Schema.String.pipe(Schema.Array, Schema.NullOr, Schema.optionalKey),
-  humanDecision: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  developerDecision: Schema.optionalKey(Schema.NullOr(Schema.String)),
 }).annotate({ identifier: "CardPatch" });
 export type CardPatch = typeof CardPatch.Type;
 

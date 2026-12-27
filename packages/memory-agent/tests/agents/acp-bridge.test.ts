@@ -30,7 +30,11 @@ import { openPage, sessionScopedResponder } from "../support/chat-client.ts";
 import { fakeServer, lines } from "../support/fake-mcp.ts";
 import { selectTestModel, turnGate } from "../support/provider.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
-import { DecisionKind, DecisionOccasion, HumanDecisions } from "../../src/kanban/human-decision.ts";
+import {
+  DecisionKind,
+  DecisionOccasion,
+  DeveloperDecisions,
+} from "../../src/kanban/developer-decision.ts";
 import { BoardAuthor } from "../../src/workflow/card.ts";
 import { CardAgent } from "../../src/kanban/card-agent.ts";
 import { card, git, goalInput } from "../../src/testing/kanban.ts";
@@ -2038,7 +2042,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })("ACP agent br
 
       // The orchestrator gave up on card `a` after three attempts and asks the user.
       const asked = yield* current(
-        Effect.flatMap(HumanDecisions, (decisions) =>
+        Effect.flatMap(DeveloperDecisions, (decisions) =>
           decisions.request({
             sessionId,
             goalInstanceId,

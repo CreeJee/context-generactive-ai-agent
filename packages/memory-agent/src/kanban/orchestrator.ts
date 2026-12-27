@@ -72,10 +72,10 @@ import {
   type DecisionAsked,
   DecisionKind,
   DecisionOccasion,
-  HumanDecisions,
+  DeveloperDecisions,
   type DecisionAnswer,
-  type HumanDecisionRequest,
-} from "./human-decision.ts";
+  type DeveloperDecisionRequest,
+} from "./developer-decision.ts";
 import { GoalSchedules, mergeDelivers } from "./goal-schedules.ts";
 import { OutcomeLedger, outcomeStandings, OutcomeStatus } from "../workflow/outcome-ledger.ts";
 import {
@@ -258,7 +258,7 @@ const make = (options: KanbanOrchestratorOptions) =>
     const admission = yield* OwnerWorkflowAdmission;
     const subjects = yield* executionSubjects;
     const events = yield* AppEvents;
-    const decisions = yield* HumanDecisions;
+    const decisions = yield* DeveloperDecisions;
     const scheduler = yield* ProjectScheduler;
     const merges = yield* GoalMerges;
     const schedules = yield* GoalSchedules;
@@ -329,7 +329,7 @@ const make = (options: KanbanOrchestratorOptions) =>
 
     /**
      * Asks a person about a card the loop saw in `from`; the request moves the card to
-     * `human_decision`. Taking up the same occasion again returns the existing request instead of
+     * `developer_decision`. Taking up the same occasion again returns the existing request instead of
      * asking twice. A card someone moved meanwhile stays put.
      */
     const askPerson = Effect.fnUntraced(function* (
@@ -349,7 +349,7 @@ const make = (options: KanbanOrchestratorOptions) =>
           })
           .pipe(
             Effect.catchTags({
-              HumanDecisionRefused: (refused) =>
+              DeveloperDecisionRefused: (refused) =>
                 Match.value(refused.reason).pipe(
                   Match.whenOr("goal_superseded", "card_missing", () => Effect.void),
                   Match.orElse(() => Effect.fail(refused)),
@@ -364,7 +364,7 @@ const make = (options: KanbanOrchestratorOptions) =>
         Effect.map(workflows.get(goal.sessionId), (state) =>
           Option.exists(
             stepOf(state, cardId),
-            (step) => step.status === from || step.status === "human_decision",
+            (step) => step.status === from || step.status === "developer_decision",
           ),
         ),
       );
@@ -817,7 +817,7 @@ const make = (options: KanbanOrchestratorOptions) =>
      */
     const followAnswer = (
       goal: KanbanGoal,
-      request: HumanDecisionRequest,
+      request: DeveloperDecisionRequest,
       answer: DecisionAnswer,
     ) => {
       const resume = (note: string | null) =>

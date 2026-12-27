@@ -41,8 +41,8 @@ import {
   DecisionOccasion,
   goalDecisionCardId,
   DecisionScope,
-  HumanDecisions,
-} from "./human-decision.ts";
+  DeveloperDecisions,
+} from "./developer-decision.ts";
 import { overlappingBoundaries, ProjectScheduler } from "./scheduler.ts";
 import {
   type CardWorktree,
@@ -114,7 +114,7 @@ const changed = (changes: Changes) =>
 const briefingCounts = ({ wikiDiff, questions, assumptions }: PreReleaseBriefingView) => ({
   domainChanges: changed(wikiDiff.domainPages) + changed(wikiDiff.domainRules),
   adrChanges: changed(wikiDiff.adrs) + wikiDiff.adrs.superseded.length,
-  glossaryChanges: changed(wikiDiff.vocabularyTerms),
+  vocabularyChanges: changed(wikiDiff.vocabularyTerms),
   unansweredDefaults: questions.implementedDefaults.length,
   assumptions: assumptions.length,
 });
@@ -160,7 +160,7 @@ const sameSchedule = Schema.toEquivalence(
 const make = Effect.gen(function* () {
   const schedules = yield* GoalSchedules;
   const worktrees = yield* CardWorktrees;
-  const decisions = yield* HumanDecisions;
+  const decisions = yield* DeveloperDecisions;
   const goalVerifier = yield* GoalVerifier;
   const conflictResolver = yield* GoalConflictResolver;
   const cardVerifier = yield* CardVerifier;

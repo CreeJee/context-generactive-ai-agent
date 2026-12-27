@@ -3,7 +3,7 @@ import type {
   BoardEditRefused,
   CardWorktreeFailed,
   GoalScheduleRefused,
-  HumanDecisionRefused,
+  DeveloperDecisionRefused,
   KanbanActionRefused,
   KanbanStartRefused,
   PersistedQueueItemsFailed,
@@ -26,7 +26,8 @@ export const kanbanRefusal = {
         ? ({ error: "invalid_kanban_settings" } as const)
         : { error: reason },
     ),
-  HumanDecisionRefused: ({ reason }: HumanDecisionRefused) => Effect.fail({ error: reason }),
+  DeveloperDecisionRefused: ({ reason }: DeveloperDecisionRefused) =>
+    Effect.fail({ error: reason }),
   KanbanActionRefused: ({ reason }: KanbanActionRefused) => Effect.fail({ error: reason }),
   BoardEditRefused: ({ reason }: BoardEditRefused) => Effect.fail({ error: reason }),
   KanbanStartRefused: ({ reason }: KanbanStartRefused) => Effect.fail({ error: reason }),
