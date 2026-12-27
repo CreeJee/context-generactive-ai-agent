@@ -32,7 +32,7 @@ import {
   NodeKind,
   Nodes,
   type Project,
-  ProjectGlossary,
+  ProjectVocabulary,
   ProjectNotFound,
   ProjectKnowledgeJobs,
   Projects,
@@ -60,9 +60,9 @@ import { kanbanRefusal } from "../kanban-failures.ts";
 
 const projectNotFound = () => Effect.fail({ error: "project_not_found" } as const);
 const wikiProposalNotPending = () => Effect.fail({ error: "wiki_proposal_not_pending" } as const);
-const glossaryWordNotFound = () => Effect.fail({ error: "glossary_word_not_found" } as const);
-const glossaryWordChanged = () => Effect.fail({ error: "glossary_word_changed" } as const);
-const glossaryWordTaken = () => Effect.fail({ error: "glossary_word_taken" } as const);
+const vocabularyEntryNotFound = () => Effect.fail({ error: "vocabulary_term_not_found" } as const);
+const vocabularyEntryChanged = () => Effect.fail({ error: "vocabulary_term_changed" } as const);
+const vocabularyEntryTaken = () => Effect.fail({ error: "vocabulary_term_taken" } as const);
 const memoryNodeNotFound = () => Effect.fail({ error: "memory_node_not_found" } as const);
 
 const ProvenanceChallengeRow = Schema.Struct({
@@ -173,7 +173,7 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
     const decisions = yield* HumanDecisions;
     const chat = yield* AgentChat;
     const wiki = yield* Wiki;
-    const glossary = yield* ProjectGlossary;
+    const vocabulary = yield* ProjectVocabulary;
     const goalQuestions = yield* GoalQuestions;
     const memorySearch = yield* MemorySearch;
     const knowledgeJobs = yield* ProjectKnowledgeJobs;
@@ -403,7 +403,7 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
             onNone: () => skills.folderCatalog(real),
           });
         }).pipe(Effect.orDie),
-      glossary: ({ query: { folder } }) =>
+      vocabulary: ({ query: { folder } }) =>
         Effect.gen(function* () {
           const real = yield* fs.realPath(folder).pipe(Effect.orElseSucceed(() => folder));
           const owner = yield* projectOfFolder(yield* projects.list, real).pipe(
@@ -411,7 +411,7 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
           );
           const prompt = yield* Option.match(owner, {
             onNone: () => Effect.succeed(""),
-            onSome: ({ id }) => glossary.promptForExternalAgent(id),
+            onSome: ({ id }) => vocabulary.promptForExternalAgent(id),
           });
           return { prompt };
         }).pipe(Effect.orDie),
@@ -534,7 +534,7 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
                   Option.map(selectedOverlay, ({ status }) => status),
                 ),
                 view,
-                glossary: yield* glossary.read(project.id),
+                vocabulary: yield* vocabulary.read(project.id),
                 diff: Option.getOrNull(diff),
                 conflicts,
                 overlays,
@@ -549,17 +549,17 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
           ),
           Effect.catchTag("ProjectNotFound", projectNotFound, storageFailure),
         ),
-      glossaryAction: ({ params, payload }) =>
+      vocabularyAction: ({ params, payload }) =>
         projects.get(params.project).pipe(
-          Effect.flatMap((project) => glossary.edit(project.id, payload)),
+          Effect.flatMap((project) => vocabulary.edit(project.id, payload)),
           Effect.catchTags(
             {
               ProjectNotFound: projectNotFound,
-              GlossaryWordNotFound: glossaryWordNotFound,
-              GlossaryWordTaken: glossaryWordTaken,
-              GlossaryWordChanged: glossaryWordChanged,
+              VocabularyEntryNotFound: vocabularyEntryNotFound,
+              VocabularyEntryTaken: vocabularyEntryTaken,
+              VocabularyEntryChanged: vocabularyEntryChanged,
               // The one refusal of the saved terms: the list is at its limit.
-              ToolFailed: () => Effect.fail({ error: "glossary_full" } as const),
+              ToolFailed: () => Effect.fail({ error: "vocabulary_full" } as const),
             },
             storageFailure,
           ),

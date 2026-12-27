@@ -154,7 +154,7 @@ const wikiProposalResponder = (invocation: Parameters<typeof defaultTestResponde
         },
       ],
       adrs: [],
-      glossaryTerms: [
+      vocabularyTerms: [
         {
           domainTerm: "환불 요청",
           codeTerm: "RefundRequest",
@@ -303,7 +303,7 @@ testAgent({ testProvider: { responder: wikiProposalResponder } })(
               domainRules: 1,
               knowledgeArticles: 1,
               adrs: 0,
-              glossaryTerms: 1,
+              vocabularyTerms: 1,
             });
           }
           // Superseded statement must never enter proposal prompts; existingWiki must be present.
@@ -337,7 +337,7 @@ testAgent({ testProvider: { responder: wikiProposalResponder } })(
           expect(baseView.knowledgeArticles.map(({ value }) => value.slug)).toEqual([
             "clearing-cycle",
           ]);
-          expect(baseView.glossaryTerms.map(({ value }) => value.codeTerm)).toEqual([
+          expect(baseView.vocabularyTerms.map(({ value }) => value.codeTerm)).toEqual([
             "RefundRequest",
           ]);
         }),

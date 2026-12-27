@@ -23,10 +23,10 @@ const view: WikiView = {
   ],
   adrs: [],
   knowledgeArticles: [],
-  glossaryTerms: [
+  vocabularyTerms: [
     {
       value: {
-        domainTerm: "단어사전",
+        domainTerm: "어휘",
         codeTerm: "Glossary",
         meaning: "bilingual terms",
         forbiddenSynonyms: ["Dictionary"],
@@ -36,9 +36,9 @@ const view: WikiView = {
     },
   ],
 };
-const emptyView: WikiView = { ...view, domainPages: [], glossaryTerms: [] };
+const emptyView: WikiView = { ...view, domainPages: [], vocabularyTerms: [] };
 const file = (exports: ReadonlyArray<string>) => ({
-  path: "src/glossary.ts",
+  path: "src/vocabulary.ts",
   declaration: `export declare const ${exports[0] ?? "x"}: () => number;`,
   exports,
 });
@@ -84,7 +84,7 @@ describe("InterfaceReviewer", () => {
     const { calls } = run(reply('{"passed":true,"summary":"ok","issues":[]}'), [
       file(["fetchWidget"]),
     ]);
-    expect(calls[0]?.prompt).toContain("Glossary -> 단어사전: bilingual terms");
+    expect(calls[0]?.prompt).toContain("Glossary -> 어휘: bilingual terms");
     const superseded: WikiView = {
       ...emptyView,
       adrs: [
@@ -117,7 +117,7 @@ describe("InterfaceReviewer", () => {
     );
     const failure = failureOf(rejected.result);
     expect(failure?._tag === "Rejected" ? failure.specCheck?.check : undefined).toBe("interface");
-    expect(rejected.calls[0]?.prompt).toContain("Glossary -> 단어사전: bilingual terms");
+    expect(rejected.calls[0]?.prompt).toContain("Glossary -> 어휘: bilingual terms");
     expect(rejected.calls[0]?.prompt).not.toContain("=> {");
 
     expect(

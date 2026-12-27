@@ -209,16 +209,16 @@ const program = Effect.gen(function* () {
   // T3 Code reads this for Claude Code and Codex; an empty glossary still says how to save a word.
   const glossary = yield* json(
     Schema.Struct({ prompt: Schema.String }),
-    yield* client.get(`${url}/api/projects/glossary?folder=${encodeURIComponent(project)}`),
+    yield* client.get(`${url}/api/projects/vocabulary?folder=${encodeURIComponent(project)}`),
   );
   yield* check(
-    "project glossary answered for its folder",
-    glossary.prompt.includes("save_project_terms"),
+    "project vocabulary answered for its folder",
+    glossary.prompt.includes("save_vocabulary"),
     `${glossary.prompt.length} characters`,
   );
 
   const word = { term: "Card", codeTerm: null, meaning: "One step.", forbiddenSynonyms: [] };
-  const changed = yield* post(`/api/projects/${projectId}/glossary`, { type: "put", ...word });
+  const changed = yield* post(`/api/projects/${projectId}/vocabulary`, { type: "put", ...word });
   yield* check("glossary word added by the user", changed.status === 200, String(changed.status));
 
   const initialize = yield* Schema.encodeEffect(

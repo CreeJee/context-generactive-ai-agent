@@ -799,17 +799,17 @@ const make = Effect.gen(function* () {
   );
 
   /**
-   * The 단어사전 export 검사: changed exports that use a forbidden synonym fail the card without a
+   * The 어휘 export 검사: changed exports that use a forbidden synonym fail the card without a
    * verifier run. When git or the parser cannot tell, the logs say so and the verifier runs.
    */
   const forbiddenExports = (input: CardVerification, view: Option.Option<WikiView>) =>
     Option.match(view, {
       onNone: () => Effect.succeed([]),
-      onSome: ({ glossaryTerms }) =>
+      onSome: ({ vocabularyTerms }) =>
         forbiddenExportsAt(
           input.worktree.toolRoot,
           input.goalInstanceId,
-          glossaryTerms.map(({ value }) => value),
+          vocabularyTerms.map(({ value }) => value),
         ).pipe(
           Effect.provideContext(checkContext),
           Effect.catch((error) =>

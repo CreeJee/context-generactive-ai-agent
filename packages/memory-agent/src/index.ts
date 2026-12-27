@@ -352,9 +352,14 @@ export {
   Projects,
 } from "./projects/projects.ts";
 export { maxProjectCommands, ProjectCommand, ProjectCommands } from "./projects/commands.ts";
-export { maxProjectTerms, ProjectTerm, ProjectTerms, TermSource } from "./projects/terms.ts";
+export {
+  maxVocabularyTerms,
+  VocabularyTermEntry,
+  ProjectVocabularyTerms,
+  TermSource,
+} from "./projects/vocabulary-terms.ts";
 export { FolderPick, ListedProject } from "./projects/contracts.ts";
-export { ProjectGlossary } from "./projects/project-glossary.ts";
+export { ProjectVocabulary } from "./projects/project-vocabulary.ts";
 export { projectAtFolder, projectOfFolder } from "./projects/folder-project.ts";
 export { Session, SessionFolderRejected, SessionNotFound, Sessions } from "./sessions/sessions.ts";
 export {

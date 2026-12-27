@@ -85,7 +85,11 @@ import {
   ProjectPermissionMode,
 } from "../projects/contracts.ts";
 import { projectOfFolder } from "../projects/folder-project.ts";
-import { ProjectTerms, SaveProjectTermsInput, saveProjectTermsSpec } from "../projects/terms.ts";
+import {
+  ProjectVocabularyTerms,
+  SaveVocabularyInput,
+  saveVocabularySpec,
+} from "../projects/vocabulary-terms.ts";
 import { preReleaseBriefing } from "../questions/briefing.ts";
 import type { DomainQuestion } from "../questions/contracts.ts";
 import { allCopyText, questionBundles } from "../questions/markdown.ts";
@@ -102,7 +106,7 @@ import { waitForBoard } from "./wait-board.ts";
 type MemoryReads = MemorySearch | Nodes | Graph | Interpretations;
 
 /** What the wiki tools read with: the wiki, and the store that names a conversation's Goal. */
-type WikiReads = Wiki | ProjectTerms | SqlClient.SqlClient;
+type WikiReads = Wiki | ProjectVocabularyTerms | SqlClient.SqlClient;
 
 /** What the question, briefing and Overlay tools use besides the wiki's. */
 type FactoryUses = GoalQuestions | KanbanBoardActions | KanbanOrchestrator | AppEvents;
@@ -262,7 +266,7 @@ const ReadWikiPageInput = Schema.Struct({
   }),
   conversation: WikiConversation,
 });
-const ReadGlossaryInput = Schema.Struct({
+const ReadVocabularyInput = Schema.Struct({
   folder: Folder,
   query: Schema.optionalKey(
     Schema.String.annotate({
@@ -271,9 +275,9 @@ const ReadGlossaryInput = Schema.Struct({
   ),
   conversation: WikiConversation,
 });
-const SaveProjectTermsToolInput = Schema.Struct({
+const SaveVocabularyToolInput = Schema.Struct({
   folder: Folder,
-  ...SaveProjectTermsInput.fields,
+  ...SaveVocabularyInput.fields,
 });
 const ConversationOnlyInput = Schema.Struct({ conversation: Conversation });
 const QuestionsInput = Schema.Struct({
@@ -569,11 +573,11 @@ const listWikiSchema = Schema.toStandardJSONSchemaV1(Schema.toStandardSchemaV1(L
 const readWikiPageSchema = Schema.toStandardJSONSchemaV1(
   Schema.toStandardSchemaV1(ReadWikiPageInput),
 );
-const readGlossarySchema = Schema.toStandardJSONSchemaV1(
-  Schema.toStandardSchemaV1(ReadGlossaryInput),
+const readVocabularySchema = Schema.toStandardJSONSchemaV1(
+  Schema.toStandardSchemaV1(ReadVocabularyInput),
 );
-const saveProjectTermsSchema = Schema.toStandardJSONSchemaV1(
-  Schema.toStandardSchemaV1(SaveProjectTermsToolInput),
+const saveVocabularySchema = Schema.toStandardJSONSchemaV1(
+  Schema.toStandardSchemaV1(SaveVocabularyToolInput),
 );
 const conversationOnlySchema = Schema.toStandardJSONSchemaV1(
   Schema.toStandardSchemaV1(ConversationOnlyInput),
@@ -634,7 +638,7 @@ A Goal belongs to one engine conversation. Its Plan is a board of cards; when th
 Start with list_goals (pass your working folder); start_goal turns a conversation (or a new one in your folder) into a Goal, with stageOnly to stop at a ready Plan for review. Read one board with read_goal_board, make one change at a time with change_goal_board (a card, the Plan, or the board as a whole), wait on a board without polling with wait_goal_board (it returns when the board needs you or changes), and answer a decision the board waits for with answer_goal_decision. A change acts at once, as a person's change on the board does; the engine refuses what a card's state does not allow and answers with a reason code.
 Inspect a Goal's subagents, card worktree folder and transcript with read_goal_agents; answer tool approvals, message subagents, manage the message queue, permission mode, disabled skills, title, cancel or compact with control_goal_session.
 Look up what the engine remembers of the project with find_memory, read a match's whole original with read_evidence (a long one in pages; matchedSpan.start is the offset of the matching part), and follow it back to the user turn it answered, with the corrections made since, with trace_evidence.
-Read the project's wiki (domain pages and rules, ADRs, glossary) with list_wiki, read_wiki_page and read_glossary; pass a conversation to see its Goal's Overlay on top of Base. Save a word the user confirmed with save_project_terms.
+Read the project's wiki (domain pages and rules, ADRs, glossary) with list_wiki, read_wiki_page and read_vocabulary; pass a conversation to see its Goal's Overlay on top of Base. Save a word the user confirmed with save_vocabulary.
 A Goal's domain questions read with read_question_bundle (copy-paste text per role) and take an answer with answer_domain_question; read_pre_release_briefing shows what the Goal changes before it merges, and approve_wiki_overlay locks or unlocks its spec.
 Read and update global engine settings with read_engine_settings and update_engine_settings, and manage registered projects and protected branches with list_projects, read_project and configure_project.
 list_provider_accounts shows each provider's subscription accounts, compatible endpoints (with URL, key presence and registered models), quota, optional model catalogs and role slots (never a credential); select_provider_account switches a provider's active account or endpoint cleanly without altering role slots; set_model_selection sets or clears the default model, a conversation's model, or an individual role slot (planner, executor, verifier, skillRouter, improvement); configure_compatible_endpoint manages compatible endpoints, renames accounts/endpoints, discovers models, registers/removes models and tests models without ever taking or returning credentials.`;
@@ -1330,7 +1334,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
           domainPages: index.domainPages,
           knowledgeArticles: index.knowledgeArticles,
           adrs: index.adrs,
-          glossaryTermCount: index.glossaryTermCount,
+          vocabularyTermCount: index.vocabularyTermCount,
           challengedProvenance: challenged.map(({ nodeId }) => nodeId),
         });
       }),
@@ -1371,13 +1375,13 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     });
   });
 
-  const readGlossary = Effect.fn("EngineMcp.readGlossary")(function* ({
+  const readVocabulary = Effect.fn("EngineMcp.readVocabulary")(function* ({
     folder,
     query,
     conversation,
-  }: typeof ReadGlossaryInput.Type) {
+  }: typeof ReadVocabularyInput.Type) {
     return yield* wikiRead(folder, conversation, ({ wiki, projectId, baseRevision, overlay }) =>
-      Effect.map(wiki.readGlossaryTerms(projectId, overlay, (query ?? "").trim()), (terms) => ({
+      Effect.map(wiki.readVocabularyTerms(projectId, overlay, (query ?? "").trim()), (terms) => ({
         baseRevision,
         goalInstanceId: Option.getOrNull(Option.map(overlay, (active) => active.goalInstanceId)),
         entries: terms.map(({ value, fromOverlay }) => ({ ...value, fromOverlay })),
@@ -1385,13 +1389,13 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     );
   });
 
-  const saveProjectTerms = Effect.fn("EngineMcp.saveProjectTerms")(function* ({
+  const saveVocabulary = Effect.fn("EngineMcp.saveVocabulary")(function* ({
     folder,
     ...terms
-  }: typeof SaveProjectTermsToolInput.Type) {
+  }: typeof SaveVocabularyToolInput.Type) {
     const project = yield* projectAt(yield* api.projects, folder);
     if (Option.isNone(project)) return yield* refused({ error: "project_not_found", folder });
-    return yield* (yield* ProjectTerms).save(project.value.id, terms).pipe(
+    return yield* (yield* ProjectVocabularyTerms).save(project.value.id, terms).pipe(
       Effect.flatMap(answered),
       Effect.catchTag("ToolFailed", ({ code, detail }) => refused({ error: code, detail })),
     );
@@ -2768,7 +2772,7 @@ Answer only what the user decided. Answers the decision, the card before and aft
       "list_wiki",
       {
         description:
-          "List the wiki of the engine project a folder belongs to: its base revision, the domain pages (slug, title, `ruleCount`), non-normative knowledge articles (slug, title, summary), the ADRs (adrId, title, status), `glossaryTermCount`, and any memory nodeIds cited by provenance that have recorded corrections/retractions (`challengedProvenance`). Read-only; only that project's wiki. With `conversation`, the view of that conversation's Goal: Base with the Goal's Overlay, `fromOverlay` marking what the Overlay changed; without it, or for a conversation of another project or without a Goal, Base alone. Answers `{ error: project_not_found }` when the folder is in no project. Read one page with read_wiki_page.",
+          "List the wiki of the engine project a folder belongs to: its base revision, the domain pages (slug, title, `ruleCount`), non-normative knowledge articles (slug, title, summary), the ADRs (adrId, title, status), `vocabularyTermCount`, and any memory nodeIds cited by provenance that have recorded corrections/retractions (`challengedProvenance`). Read-only; only that project's wiki. With `conversation`, the view of that conversation's Goal: Base with the Goal's Overlay, `fromOverlay` marking what the Overlay changed; without it, or for a conversation of another project or without a Goal, Base alone. Answers `{ error: project_not_found }` when the folder is in no project. Read one page with read_wiki_page.",
         inputSchema: listWikiSchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
       },
@@ -2785,24 +2789,24 @@ Answer only what the user decided. Answers the decision, the card before and aft
       (input) => run(readWikiPage(input)),
     );
     server.registerTool(
-      "read_glossary",
+      "read_vocabulary",
       {
         description:
-          "Read the folder's project glossaryTerms: each Korean domainTerm with its English codeTerm, meaning, forbiddenSynonyms and provenance. `query` keeps the entries whose domainTerm or codeTerm contains it, case aside. Read-only. `conversation` shows its Goal's Overlay on top of Base as list_wiki does; `fromOverlay` marks an entry the Overlay changed. Answers `{ error: project_not_found }` when the folder is in no project.",
-        inputSchema: readGlossarySchema,
+          "Read the folder's project vocabularyTerms: each Korean domainTerm with its English codeTerm, meaning, forbiddenSynonyms and provenance. `query` keeps the entries whose domainTerm or codeTerm contains it, case aside. Read-only. `conversation` shows its Goal's Overlay on top of Base as list_wiki does; `fromOverlay` marks an entry the Overlay changed. Answers `{ error: project_not_found }` when the folder is in no project.",
+        inputSchema: readVocabularySchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
       },
-      (input) => run(readGlossary(input)),
+      (input) => run(readVocabulary(input)),
     );
     server.registerTool(
-      saveProjectTermsSpec.name,
+      saveVocabularySpec.name,
       {
-        description: saveProjectTermsSpec.description,
-        inputSchema: saveProjectTermsSchema,
+        description: saveVocabularySpec.description,
+        inputSchema: saveVocabularySchema,
         // It also removes words.
         annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
       },
-      (input) => run(saveProjectTerms(input)),
+      (input) => run(saveVocabulary(input)),
     );
     server.registerTool(
       "read_question_bundle",

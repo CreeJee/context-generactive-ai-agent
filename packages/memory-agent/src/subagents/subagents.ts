@@ -59,7 +59,7 @@ import { blockedByReview, userDenied } from "../permissions/refusals.ts";
 import { answeredReason, askEveryCallReason, PermissionReviews } from "../permissions/reviews.ts";
 import { i18n } from "../i18n.ts";
 import { ProjectCommands } from "../projects/commands.ts";
-import { ProjectGlossary } from "../projects/project-glossary.ts";
+import { ProjectVocabulary } from "../projects/project-vocabulary.ts";
 import type { Project } from "../projects/projects.ts";
 import { QueueDelivery } from "../queue/delivery.ts";
 import { MessageQueue } from "../queue/queue.ts";
@@ -494,7 +494,7 @@ const make = Effect.gen(function* () {
   const memos = yield* ProgressMemos;
   const attachments = yield* Attachments;
   const projectCommands = yield* ProjectCommands;
-  const projectGlossary = yield* ProjectGlossary;
+  const projectGlossary = yield* ProjectVocabulary;
   const contextEngines = yield* ContextEngines;
   const queue = yield* MessageQueue;
   const delivery = yield* QueueDelivery;

@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { inspect } from "node:util";
 import { sqlExec, sqlGet } from "../../tests/support/sql.ts";
 import { Database, migrateDatabase } from "../../src/db/database.ts";
-import type { GlossaryTerm } from "../../src/wiki/contracts.ts";
+import type { VocabularyTerm } from "../../src/wiki/contracts.ts";
 import { Wiki } from "../../src/wiki/wiki.ts";
 
 const migrated = Effect.acquireRelease(
@@ -27,7 +27,7 @@ const seedProject = sqlExec(
   "INSERT INTO projects (id, root, name, created_at) VALUES ('project', '/test', 'test', 'now')",
 );
 
-const term = (domainTerm: string, codeTerm: string): GlossaryTerm => ({
+const term = (domainTerm: string, codeTerm: string): VocabularyTerm => ({
   domainTerm,
   codeTerm,
   meaning: `${domainTerm} meaning`,
@@ -42,7 +42,7 @@ const seedBase = Effect.gen(function* () {
   const wiki = yield* Wiki;
   yield* seedProject;
   yield* wiki.putDomainPage("project", "seed", page("order", "주문"));
-  yield* wiki.putGlossaryTerm("project", "seed", term("주문", "Order"));
+  yield* wiki.putVocabularyTerm("project", "seed", term("주문", "Order"));
   yield* wiki.promoteOverlay("seed");
   return wiki;
 });
@@ -55,8 +55,8 @@ describe("Wiki", () => {
 
       yield* wiki.putDomainPage("project", "correction", page("order", "주문서"));
       yield* wiki.putDomainPage("project", "correction", page("refund", "환불"));
-      yield* wiki.deleteGlossaryTerm("project", "correction", "주문");
-      yield* wiki.putGlossaryTerm("project", "correction", term("발주", "Order"));
+      yield* wiki.deleteVocabularyTerm("project", "correction", "주문");
+      yield* wiki.putVocabularyTerm("project", "correction", term("발주", "Order"));
       yield* wiki.promoteOverlay("correction");
       const baseAtRevision2 = yield* wiki.readBase("project");
 
@@ -144,7 +144,7 @@ describe("Wiki", () => {
         ["주문서", true],
         ["환불", true],
       ]);
-      expect(view.glossaryTerms.map(({ fromOverlay }) => fromOverlay)).toEqual([false]);
+      expect(view.vocabularyTerms.map(({ fromOverlay }) => fromOverlay)).toEqual([false]);
     }).pipe(withWiki),
   );
 
@@ -152,26 +152,26 @@ describe("Wiki", () => {
     Effect.gen(function* () {
       const wiki = yield* seedBase;
       const fromBase = yield* Effect.flip(
-        wiki.putGlossaryTerm("project", "goal", term("발주", "ORDER")),
+        wiki.putVocabularyTerm("project", "goal", term("발주", "ORDER")),
       );
-      expect(fromBase._tag).toBe("GlossaryTermTaken");
-      yield* wiki.putGlossaryTerm("project", "goal", term("환불", "Refund"));
+      expect(fromBase._tag).toBe("VocabularyTermTaken");
+      yield* wiki.putVocabularyTerm("project", "goal", term("환불", "Refund"));
       const fromOverlay = yield* Effect.flip(
-        wiki.putGlossaryTerm("project", "goal", term("반품", "refund")),
+        wiki.putVocabularyTerm("project", "goal", term("반품", "refund")),
       );
-      expect(fromOverlay._tag).toBe("GlossaryTermTaken");
+      expect(fromOverlay._tag).toBe("VocabularyTermTaken");
     }).pipe(withWiki),
   );
 
   it.effect("promotes an Overlay into Base at base_revision + 1", () =>
     Effect.gen(function* () {
       const wiki = yield* seedBase;
-      yield* wiki.putGlossaryTerm("project", "goal", term("환불", "Refund"));
+      yield* wiki.putVocabularyTerm("project", "goal", term("환불", "Refund"));
       expect(yield* wiki.promoteOverlay("goal")).toEqual(2);
 
       const base = yield* wiki.readBase("project");
       expect(yield* wiki.readBaseRevision("project")).toBe(2);
-      expect(base.glossaryTerms.map(({ value }) => value.codeTerm)).toEqual(["Order", "Refund"]);
+      expect(base.vocabularyTerms.map(({ value }) => value.codeTerm)).toEqual(["Order", "Refund"]);
       expect(
         yield* sqlGet("SELECT status FROM wiki_overlays WHERE goal_instance_id = 'goal'"),
       ).toEqual({
@@ -187,13 +187,13 @@ describe("Wiki", () => {
   it.effect("promotes an Overlay that moves a codeTerm to another domainTerm", () =>
     Effect.gen(function* () {
       const wiki = yield* seedBase;
-      yield* wiki.putGlossaryTerm("project", "goal", term("주문", "Purchase"));
-      yield* wiki.putGlossaryTerm("project", "goal", term("발주", "Order"));
+      yield* wiki.putVocabularyTerm("project", "goal", term("주문", "Purchase"));
+      yield* wiki.putVocabularyTerm("project", "goal", term("발주", "Order"));
       expect(yield* wiki.promoteOverlay("goal")).toEqual(2);
 
       const base = yield* wiki.readBase("project");
       expect(
-        base.glossaryTerms
+        base.vocabularyTerms
           .map(({ value }) => [value.domainTerm, value.codeTerm])
           .toSorted(([left], [right]) => left.localeCompare(right)),
       ).toEqual([
@@ -226,7 +226,7 @@ describe("Wiki", () => {
   it.effect("refuses an empty or glossary-only spec", () =>
     Effect.gen(function* () {
       const wiki = yield* seedBase;
-      yield* wiki.putGlossaryTerm("project", "goal", term("환불", "Refund"));
+      yield* wiki.putVocabularyTerm("project", "goal", term("환불", "Refund"));
       const empty = yield* Effect.flip(wiki.approveOverlay("project", "goal"));
       expect(empty._tag).toBe("OverlayEmpty");
     }).pipe(withWiki),
@@ -246,7 +246,7 @@ describe("Wiki", () => {
         relatedDomainSlugs: [],
         modulePaths: ["packages/memory-agent/src/wiki/wiki.ts"],
       });
-      yield* wiki.putGlossaryTerm("project", "goal", {
+      yield* wiki.putVocabularyTerm("project", "goal", {
         ...term("환불", "Refund"),
         meaning: "src/refund.ts 에 있다",
       });
@@ -267,10 +267,10 @@ describe("Wiki", () => {
     Effect.gen(function* () {
       const wiki = yield* seedBase;
       yield* wiki.deleteDomainPage("project", "goal", "order");
-      yield* wiki.deleteGlossaryTerm("project", "goal", "주문");
+      yield* wiki.deleteVocabularyTerm("project", "goal", "주문");
       const view = yield* wiki.readGoalView("project", "goal");
       expect(view.domainPages).toEqual([]);
-      expect(view.glossaryTerms).toEqual([]);
+      expect(view.vocabularyTerms).toEqual([]);
       expect((yield* wiki.readBase("project")).domainPages).toHaveLength(1);
     }).pipe(withWiki),
   );

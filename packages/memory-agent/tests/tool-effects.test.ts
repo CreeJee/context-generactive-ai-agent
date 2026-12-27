@@ -4,7 +4,7 @@ import { KanbanTools } from "../src/kanban/tools.ts";
 import { recordCardVerdict, yieldCard } from "../src/kanban/subagent-card-agent.ts";
 import { ProgressMemos } from "../src/memory/progress-memo.ts";
 import { ProjectCommands } from "../src/projects/commands.ts";
-import { ProjectTerms } from "../src/projects/terms.ts";
+import { ProjectVocabularyTerms } from "../src/projects/vocabulary-terms.ts";
 import { SessionDispatches } from "../src/sessions/dispatches.ts";
 import { Subagents } from "../src/subagents/subagents.ts";
 import { ApprovedTools } from "../src/tools/approved.ts";
@@ -59,7 +59,7 @@ testAgent()("builtin tool effects", (it) => {
         const background = (yield* BackgroundTasks).toolsFor(session.id);
         const memos = (yield* ProgressMemos).toolFor(binding);
         const commands = (yield* ProjectCommands).toolFor(project.id);
-        const terms = (yield* ProjectTerms).toolFor(project.id);
+        const terms = (yield* ProjectVocabularyTerms).toolFor(project.id);
         const notify = (yield* SessionDispatches).notifyToolFor({
           projectId: project.id,
           fromSessionId: session.id,

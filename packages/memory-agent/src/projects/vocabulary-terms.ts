@@ -9,18 +9,18 @@ import { oneLine } from "./one-line.ts";
  * What words mean in a project, kept as one list per project (docs/decisions.md "Goal은 맞춘 뒤에
  * 맡긴다"). The conversation that shapes a Goal finds what each word of the request means, from the
  * user, the code, a document or the web, and saves it here. Every later run of the project, its
- * card agents and verifiers included, starts with the list as part of the project glossary
- * (`project-glossary.ts`), so one word keeps one meaning across cards and across Goals.
+ * card agents and verifiers included, starts with the list as part of the project vocabulary
+ * (`project-vocabulary.ts`), so one word keeps one meaning across cards and across Goals.
  */
 
 /** How many terms one project keeps. Every run is sent them all. */
-export const maxProjectTerms = 80;
+export const maxVocabularyTerms = 80;
 
 /** Where a term's meaning was found. A guess is not a source: it is a question for the user. */
 export const TermSource = Schema.Literals(["user", "code", "document", "web"]);
 export type TermSource = typeof TermSource.Type;
 
-export const ProjectTerm = Schema.Struct({
+export const VocabularyTermEntry = Schema.Struct({
   term: oneLine(80).annotate({
     description:
       "The word or phrase as the project writes it. Letter case does not make another term.",
@@ -43,26 +43,26 @@ export const ProjectTerm = Schema.Struct({
       "What shows the meaning: the user's words quoted, a file path with the name or line, or a URL.",
   }),
 });
-export type ProjectTerm = typeof ProjectTerm.Type;
+export type VocabularyTermEntry = typeof VocabularyTermEntry.Type;
 
-export const SaveProjectTermsInput = Schema.Struct({
+export const SaveVocabularyInput = Schema.Struct({
   terms: Schema.optionalKey(
-    Schema.Array(ProjectTerm).check(Schema.isMaxLength(maxProjectTerms)).annotate({
+    Schema.Array(VocabularyTermEntry).check(Schema.isMaxLength(maxVocabularyTerms)).annotate({
       description:
         "Terms to put on the list. One that is already listed gets the meaning, source and reference given here, and keeps its forbidden synonyms when none are given.",
     }),
   ),
   remove: Schema.optionalKey(
-    Schema.Array(Schema.String).check(Schema.isMaxLength(maxProjectTerms)).annotate({
+    Schema.Array(Schema.String).check(Schema.isMaxLength(maxVocabularyTerms)).annotate({
       description: "Listed terms to take off the list: ones the project no longer uses.",
     }),
   ),
 });
 
-export const saveProjectTermsSpec = {
-  name: "save_project_terms",
-  description: `Keep what words mean in this project on the project's term list, which every later conversation, card agent and verifier of the project starts with. Save only what the user confirmed: a word or meaning they gave you, or one you proposed and they agreed to. What you found in the code, a document or an outside page is a proposal until then. A term is worth proposing when the request uses a word that could be read two ways, a word the project uses in its own sense, or two words for one thing (keep one and give the other as a forbidden synonym). When the user corrects a meaning, save the term again with the corrected one. The list holds at most ${maxProjectTerms} terms. Returns which terms were saved and how many the list holds.`,
-  parameters: SaveProjectTermsInput,
+export const saveVocabularySpec = {
+  name: "save_vocabulary",
+  description: `Keep what words mean in this project on the project's term list, which every later conversation, card agent and verifier of the project starts with. Save only what the user confirmed: a word or meaning they gave you, or one you proposed and they agreed to. What you found in the code, a document or an outside page is a proposal until then. A term is worth proposing when the request uses a word that could be read two ways, a word the project uses in its own sense, or two words for one thing (keep one and give the other as a forbidden synonym). When the user corrects a meaning, save the term again with the corrected one. The list holds at most ${maxVocabularyTerms} terms. Returns which terms were saved and how many the list holds.`,
+  parameters: SaveVocabularyInput,
 } as const;
 
 const make = Effect.gen(function* () {
@@ -70,7 +70,7 @@ const make = Effect.gen(function* () {
   const listed = SqlSchema.findAll({
     Request: Schema.String,
     Result: Schema.Struct({
-      ...ProjectTerm.fields,
+      ...VocabularyTermEntry.fields,
       forbiddenSynonyms: Schema.fromJsonString(Schema.Array(Schema.String)),
     }),
     execute: (projectId) => sql`
@@ -107,7 +107,7 @@ const make = Effect.gen(function* () {
   const list = (projectId: string) =>
     listed(projectId).pipe(
       Effect.map((terms) =>
-        terms.map(({ forbiddenSynonyms, ...term }): ProjectTerm =>
+        terms.map(({ forbiddenSynonyms, ...term }): VocabularyTermEntry =>
           forbiddenSynonyms.length === 0 ? term : { ...term, forbiddenSynonyms },
         ),
       ),
@@ -115,12 +115,12 @@ const make = Effect.gen(function* () {
 
   /**
    * Takes `remove` off the list and puts `terms` on it, as one change: a list that would hold more
-   * than {@link maxProjectTerms} is refused and nothing changes. Gives the list as it is afterwards,
+   * than {@link maxVocabularyTerms} is refused and nothing changes. Gives the list as it is afterwards,
    * and the terms of `remove` that were not on it.
    */
-  const change = Effect.fn("ProjectTerms.change")(function* (
+  const change = Effect.fn("ProjectVocabularyTerms.change")(function* (
     projectId: string,
-    { terms = [], remove = [] }: typeof SaveProjectTermsInput.Type,
+    { terms = [], remove = [] }: typeof SaveVocabularyInput.Type,
   ) {
     const savedAt = yield* isoNow;
     const asked = { projectId, terms: Arr.dedupe(remove.map((term) => term.trim())) };
@@ -145,12 +145,12 @@ const make = Effect.gen(function* () {
       Effect.fail(
         ToolFailed.make({
           code: "too_many_terms",
-          tag: "ProjectTermsFull",
-          detail: `The list would hold ${now.length} terms and holds at most ${maxProjectTerms}. In the same call, take off with remove the ones the project no longer uses. Nothing was changed.`,
+          tag: "ProjectVocabularyTermsFull",
+          detail: `The list would hold ${now.length} terms and holds at most ${maxVocabularyTerms}. In the same call, take off with remove the ones the project no longer uses. Nothing was changed.`,
           refused: true,
         }),
       ),
-      Effect.succeed(now.length > maxProjectTerms),
+      Effect.succeed(now.length > maxVocabularyTerms),
     );
 
     return {
@@ -160,11 +160,11 @@ const make = Effect.gen(function* () {
   }, sql.withTransaction);
 
   /**
-   * What `save_project_terms` does. It answers what changed, not the list: the agent already reads
+   * What `save_vocabulary` does. It answers what changed, not the list: the agent already reads
    * the glossary in its prompt, and where a meaning was found is a record, not something to read
    * back at every save. A failure of the store names no statement.
    */
-  const save = (projectId: string, input: typeof SaveProjectTermsInput.Type) =>
+  const save = (projectId: string, input: typeof SaveVocabularyInput.Type) =>
     change(projectId, input).pipe(
       Effect.map(({ terms, notListed }) => ({
         savedTerms: (input.terms ?? []).map(({ term }) => term.trim()),
@@ -196,15 +196,16 @@ const make = Effect.gen(function* () {
     change,
     save,
 
-    /** The run's `save_project_terms` tool. */
+    /** The run's `save_vocabulary` tool. */
     toolFor: (projectId: string): RunTool =>
-      runTool({ ...saveProjectTermsSpec, handler: (input) => save(projectId, input) }),
+      runTool({ ...saveVocabularySpec, handler: (input) => save(projectId, input) }),
   };
 });
 
 /** Each project's term list. Reads and writes go through the owner's own `SqlClient`. */
-export class ProjectTerms extends Context.Service<ProjectTerms, Effect.Success<typeof make>>()(
-  "memory-agent/projects/terms/ProjectTerms",
-) {
-  static readonly layer = Layer.effect(ProjectTerms, make);
+export class ProjectVocabularyTerms extends Context.Service<
+  ProjectVocabularyTerms,
+  Effect.Success<typeof make>
+>()("memory-agent/projects/vocabulary-terms/ProjectVocabularyTerms") {
+  static readonly layer = Layer.effect(ProjectVocabularyTerms, make);
 }

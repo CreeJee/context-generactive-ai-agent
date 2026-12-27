@@ -18,10 +18,10 @@
   - `read_evidence({ id, folder, offset? })` — 노드 원문 한 쪽과 출처, 기록된 정정·철회(`readStructuredEvidence`). 긴 원문은 `nextOffset`으로 넘기고, `find_memory`의 `matchedSpan.start`를 `offset`으로 주면 맞은 곳부터 읽습니다.
   - `trace_evidence({ id, folder })` — 노드를 원인까지 거슬러 갑니다: 도구 결과 → 도구 호출 → assistant 발언 → 그 발언이 답한 사용자 턴. 그 뒤의 정정·철회와 확인되지 않은 반박도 적습니다(`traceStructuredEvidence`).
   - `read_evidence`와 `trace_evidence`는 엔진 도구(`tools/memory.ts`의 `readEvidence`, `traceEvidence`)의 이름·설명·입력을 그대로 쓰고 `folder`만 더합니다. 노드가 없거나 다른 프로젝트의 것이면 `{ error: "not_found", id }`, 저장소를 읽지 못하면 `{ error: "memory_read_failed" }`입니다.
-  - `list_wiki({ folder, conversation? })` — folder의 프로젝트(`projectOfFolder`) 위키 목록: `baseRevision`, 도메인 페이지(slug, title, 규칙 수), ADR(adrId, title, status), 단어사전 항목 수. 읽기 전용(`readOnlyHint`).
+  - `list_wiki({ folder, conversation? })` — folder의 프로젝트(`projectOfFolder`) 위키 목록: `baseRevision`, 도메인 페이지(slug, title, 규칙 수), ADR(adrId, title, status), 어휘 항목 수. 읽기 전용(`readOnlyHint`).
   - `read_wiki_page({ folder, kind: "domain" | "adr", slug, conversation? })` — 도메인 페이지 하나(규칙 포함) 또는 ADR 하나(`slug`에 adrId). 없으면 `{ error: "not_found", kind, slug }`.
-  - `read_glossary({ folder, query?, conversation? })` — 단어사전. `query`는 domainTerm·codeTerm의 대소문자 무시 부분 일치입니다.
-  - `save_project_terms({ folder, terms?, remove? })` — 사용자가 확인한 낱말과 뜻을 그 프로젝트의 용어 목록에 적거나 뺍니다. 엔진 대화의 `save_project_terms`와 같은 저장입니다(`ProjectTerms.save`). 목록이 넘치면 `{ error: "too_many_terms", detail }`입니다.
+  - `read_vocabulary({ folder, query?, conversation? })` — 어휘. `query`는 domainTerm·codeTerm의 대소문자 무시 부분 일치입니다.
+  - `save_vocabulary({ folder, terms?, remove? })` — 사용자가 확인한 낱말과 뜻을 그 프로젝트의 용어 목록에 적거나 뺍니다. 엔진 대화의 `save_vocabulary`와 같은 저장입니다(`ProjectVocabularyTerms.save`). 목록이 넘치면 `{ error: "too_many_terms", detail }`입니다.
   - 세 위키 도구는 `Wiki.readView`의 유효 뷰를 돌려주고 `fromOverlay`로 Overlay가 바꾼 항목을 표시합니다. folder가 어떤 프로젝트에도 없으면 `{ error: "project_not_found", folder }`입니다. `conversation`이 있으면 `sessionState`로 Goal이 있는지 보고, 그 대화가 같은 프로젝트에 속할 때만 `workflow_goal_identities`의 goalInstanceId로 Overlay를 얹습니다. 그 밖에는 Base만 보이고, 다른 프로젝트의 데이터는 돌려주지 않습니다. 쓰기 도구는 없습니다.
   - `read_question_bundle({ conversation })` — Goal의 도메인 질문·번들·복사 텍스트(에이전트 가정은 `read_pre_release_briefing`에 포함).
   - `answer_domain_question({ conversation, question, choiceId, note? })` — `question`은 questionId 또는 `#번호`. 응답을 기록하고 4-A 결과(confirmed_default, applied_pre_merge, reconciling, unapplied_post_merge와 suggestedGoal)를 돌려줍니다.

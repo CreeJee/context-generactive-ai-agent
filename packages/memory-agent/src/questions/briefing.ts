@@ -43,7 +43,7 @@ const section = <A>(
 
 /** The Overlay's changes with their Korean markdown summary. */
 export const wikiDiff = (changes: OverlayChanges): WikiDiff => {
-  const { domainPages, domainRules, knowledgeArticles, adrs, glossaryTerms } = changes;
+  const { domainPages, domainRules, knowledgeArticles, adrs, vocabularyTerms } = changes;
   const body = [
     ...section(
       "도메인 페이지",
@@ -85,9 +85,9 @@ export const wikiDiff = (changes: OverlayChanges): WikiDiff => {
     ...section(
       "어휘",
       [
-        ["추가", glossaryTerms.added],
-        ["수정", glossaryTerms.modified],
-        ["삭제", glossaryTerms.removed],
+        ["추가", vocabularyTerms.added],
+        ["수정", vocabularyTerms.modified],
+        ["삭제", vocabularyTerms.removed],
       ],
       (entry) => `${entry.domainTerm} ↔ ${entry.codeTerm}`,
     ),
@@ -95,7 +95,7 @@ export const wikiDiff = (changes: OverlayChanges): WikiDiff => {
   const summaryMarkdown = ["## 위키 변경 요약", "", ...(body.length === 0 ? ["변경 없음"] : body)]
     .join("\n")
     .trimEnd();
-  return { domainPages, domainRules, knowledgeArticles, adrs, glossaryTerms, summaryMarkdown };
+  return { domainPages, domainRules, knowledgeArticles, adrs, vocabularyTerms, summaryMarkdown };
 };
 
 /** Assembles the Goal's 배포 전 브리핑 from its wiki Overlay, questions and assumptions. */

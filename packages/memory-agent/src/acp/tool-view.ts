@@ -54,8 +54,8 @@ const titles = {
     message: "프로젝트 명령 저장",
     comment: "Tool call title in the editor",
   }),
-  save_project_terms: msg({
-    message: "프로젝트 용어 저장",
+  save_vocabulary: msg({
+    message: "프로젝트 어휘 저장",
     comment: "Tool call title in the editor",
   }),
   run_code: msg({ message: "코드 실행", comment: "Tool call title in the editor" }),
@@ -151,7 +151,9 @@ const views = HashMap.fromIterable<string, ToolViewMessage>([
   ["run_skill", { title: titles.run_skill, kind: "execute" }],
   ["run_command", { title: titles.run_command, kind: "execute" }],
   ["save_project_commands", { title: titles.save_project_commands, kind: "other" }],
-  ["save_project_terms", { title: titles.save_project_terms, kind: "other" }],
+  ["save_vocabulary", { title: titles.save_vocabulary, kind: "other" }],
+  // Calls recorded before save_vocabulary replaced save_project_terms.
+  ["save_project_terms", { title: titles.save_vocabulary, kind: "other" }],
   ["run_code", { title: titles.run_code, kind: "execute" }],
   ["write_outside_file", { title: titles.write_outside_file, kind: "edit" }],
   ["delete_outside_file", { title: titles.delete_outside_file, kind: "delete" }],
@@ -317,6 +319,13 @@ const querySubjects = subjectsOf(Schema.Struct({ query: Schema.String }), ({ que
 const taskSubjects = subjectsOf(Schema.Struct({ taskId: Schema.String }), ({ taskId }) => [taskId]);
 /** An entry taken off a list, as a title tells it from one put on. */
 const removed = (entry: string) => `-${entry}`;
+const vocabularySubjects = subjectsOf(
+  Schema.Struct({
+    terms: Schema.optionalKey(Schema.Array(Schema.Struct({ term: Schema.String }))),
+    remove: texts,
+  }),
+  ({ terms = [], remove = [] }) => [...terms.map(({ term }) => term), ...remove.map(removed)],
+);
 
 /** What a call is about, by tool, for the tools whose title keeps their name beside it. */
 const subjectReaders = HashMap.fromIterable<
@@ -372,16 +381,8 @@ const subjectReaders = HashMap.fromIterable<
       ],
     ),
   ],
-  [
-    "save_project_terms",
-    subjectsOf(
-      Schema.Struct({
-        terms: Schema.optionalKey(Schema.Array(Schema.Struct({ term: Schema.String }))),
-        remove: texts,
-      }),
-      ({ terms = [], remove = [] }) => [...terms.map(({ term }) => term), ...remove.map(removed)],
-    ),
-  ],
+  ["save_vocabulary", vocabularySubjects],
+  ["save_project_terms", vocabularySubjects],
   [
     "update_memo",
     subjectsOf(

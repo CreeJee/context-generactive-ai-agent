@@ -36,7 +36,7 @@ import { SubagentMessageSent } from "../../src/subagents/subagent-state.ts";
 import { card, goalInput } from "../../src/testing/kanban.ts";
 import { BoardAuthor } from "../../src/workflow/card.ts";
 import { AdrStatus } from "../../src/wiki/contracts.ts";
-import { ProjectGlossary } from "../../src/projects/project-glossary.ts";
+import { ProjectVocabulary } from "../../src/projects/project-vocabulary.ts";
 import { Wiki } from "../../src/wiki/wiki.ts";
 import { Workflows } from "../../src/workflow/workflow.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
@@ -270,8 +270,8 @@ testAgent()("engine MCP endpoint", (it) => {
         "trace_evidence",
         "list_wiki",
         "read_wiki_page",
-        "read_glossary",
-        "save_project_terms",
+        "read_vocabulary",
+        "save_vocabulary",
         "read_question_bundle",
         "answer_domain_question",
         "read_pre_release_briefing",
@@ -932,13 +932,15 @@ testAgent()("engine MCP endpoint", (it) => {
         },
       ];
       expect(
-        (yield* called(client, "save_project_terms", { folder: project.root, terms })).value,
+        (yield* called(client, "save_vocabulary", { folder: project.root, terms })).value,
       ).toEqual({ savedTerms: ["주문"], totalTerms: 1 });
       const prompt = yield* current(
-        Effect.flatMap(ProjectGlossary, (glossary) => glossary.promptForExternalAgent(project.id)),
+        Effect.flatMap(ProjectVocabulary, (glossary) =>
+          glossary.promptForExternalAgent(project.id),
+        ),
       );
       expect(prompt).toContain("- 주문: What a customer asked for.");
-      expect(prompt).toContain("save_project_terms");
+      expect(prompt).toContain("save_vocabulary");
     }),
   );
   it.effect("list_wiki names the Goal Overlay's status and its conflicts under plain keys", () =>
@@ -955,8 +957,8 @@ testAgent()("engine MCP endpoint", (it) => {
       yield* current(
         Effect.gen(function* () {
           const wiki = yield* Wiki;
-          yield* wiki.putGlossaryTerm(project.id, goalInstanceId, entry);
-          yield* wiki.putGlossaryTerm(project.id, "goal-other", {
+          yield* wiki.putVocabularyTerm(project.id, goalInstanceId, entry);
+          yield* wiki.putVocabularyTerm(project.id, "goal-other", {
             ...entry,
             codeTerm: "purchase",
           });

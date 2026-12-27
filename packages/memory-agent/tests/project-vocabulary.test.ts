@@ -1,12 +1,15 @@
 import { Effect, FileSystem } from "effect";
 import { expect } from "vite-plus/test";
 import type { RunScope } from "../src/loop/run.ts";
-import { ProjectGlossaryCommand } from "../src/projects/glossary-command.ts";
-import { ProjectGlossary, type GlossaryConversation } from "../src/projects/project-glossary.ts";
+import { ProjectVocabularyCommand } from "../src/projects/vocabulary-command.ts";
+import {
+  ProjectVocabulary,
+  type VocabularyConversation,
+} from "../src/projects/project-vocabulary.ts";
 import { Projects } from "../src/projects/projects.ts";
-import { ProjectTerms } from "../src/projects/terms.ts";
+import { ProjectVocabularyTerms } from "../src/projects/vocabulary-terms.ts";
 import { Sessions } from "../src/sessions/sessions.ts";
-import type { GlossaryTerm } from "../src/wiki/contracts.ts";
+import type { VocabularyTerm } from "../src/wiki/contracts.ts";
 import { Wiki } from "../src/wiki/wiki.ts";
 import { sqlExec } from "./support/sql.ts";
 import { TestEnv, testAgent } from "./support/test-env.ts";
@@ -24,7 +27,7 @@ const newConversation = Effect.gen(function* () {
   const root = yield* fs.makeTempDirectory({ directory: base, prefix: "glossary-" });
   const project = yield* (yield* Projects).add(root);
   const session = yield* (yield* Sessions).create(project.id);
-  return { projectId: project.id, sessionId: session.id } satisfies GlossaryConversation;
+  return { projectId: project.id, sessionId: session.id } satisfies VocabularyConversation;
 });
 
 const savedTerm = (term: string, meaning: string) => ({
@@ -34,7 +37,7 @@ const savedTerm = (term: string, meaning: string) => ({
   reference: "the user said so",
 });
 
-const order: GlossaryTerm = {
+const order: VocabularyTerm = {
   domainTerm: "주문",
   codeTerm: "order",
   meaning: "The wiki's meaning of an order.",
@@ -43,23 +46,23 @@ const order: GlossaryTerm = {
 };
 
 /** What the glossary adds to a run's system prompts. */
-const glossaryPromptFor = Effect.fnUntraced(function* (
-  conversation: GlossaryConversation,
+const vocabularyPromptFor = Effect.fnUntraced(function* (
+  conversation: VocabularyConversation,
   canSaveTerms: boolean,
 ) {
-  const hook = yield* (yield* ProjectGlossary).hookFor(conversation, canSaveTerms);
+  const hook = yield* (yield* ProjectVocabulary).hookFor(conversation, canSaveTerms);
   const request = yield* hook.request(scope, { system: ["BASE"], history: [], tools: [] });
   return request.system.slice(1);
 });
 
-testAgent()("project glossary", (it) => {
+testAgent()("project vocabulary", (it) => {
   it.effect("an empty glossary asks a run that can save to save, and says nothing to others", () =>
     Effect.gen(function* () {
       const conversation = yield* newConversation;
-      expect(yield* glossaryPromptFor(conversation, false)).toEqual([]);
-      const [added] = yield* glossaryPromptFor(conversation, true);
-      expect(added).toContain("[Project glossary]");
-      expect(added).toContain("save_project_terms");
+      expect(yield* vocabularyPromptFor(conversation, false)).toEqual([]);
+      const [added] = yield* vocabularyPromptFor(conversation, true);
+      expect(added).toContain("[Project vocabulary]");
+      expect(added).toContain("save_vocabulary");
     }),
   );
 
@@ -67,37 +70,37 @@ testAgent()("project glossary", (it) => {
     Effect.gen(function* () {
       const conversation = yield* newConversation;
       const wiki = yield* Wiki;
-      yield* wiki.putGlossaryTerm(conversation.projectId, "seed", order);
+      yield* wiki.putVocabularyTerm(conversation.projectId, "seed", order);
       yield* wiki.promoteOverlay("seed");
-      yield* (yield* ProjectTerms).change(conversation.projectId, {
+      yield* (yield* ProjectVocabularyTerms).change(conversation.projectId, {
         terms: [
           savedTerm("Card", "One step of a Plan."),
           { ...savedTerm("Order", "What the user corrected it to."), forbiddenSynonyms: ["buy"] },
         ],
       });
-      const [added] = yield* glossaryPromptFor(conversation, false);
+      const [added] = yield* vocabularyPromptFor(conversation, false);
       expect(added?.split("\n").slice(2)).toEqual([
         "- Card: One step of a Plan.",
         "- 주문 (in code: order; never: buy, purchase): What the user corrected it to.",
       ]);
-      expect(added).not.toContain("save_project_terms");
+      expect(added).not.toContain("save_vocabulary");
 
       // The conversation's Goal, and so its card agents, read the word as the Goal's Overlay has it.
       yield* sqlExec(
         `INSERT INTO workflow_goal_identities (session_id, goal_instance_id, created_at)
          VALUES ('${conversation.sessionId}', 'goal', 'now')`,
       );
-      yield* wiki.putGlossaryTerm(conversation.projectId, "goal", {
+      yield* wiki.putVocabularyTerm(conversation.projectId, "goal", {
         ...order,
         domainTerm: "배송",
         codeTerm: "shipment",
         forbiddenSynonyms: [],
       });
-      expect((yield* glossaryPromptFor(conversation, false))[0]).toContain(
+      expect((yield* vocabularyPromptFor(conversation, false))[0]).toContain(
         "- 배송 (in code: shipment): ",
       );
       const other = yield* (yield* Sessions).create(conversation.projectId);
-      const outside = yield* glossaryPromptFor({ ...conversation, sessionId: other.id }, false);
+      const outside = yield* vocabularyPromptFor({ ...conversation, sessionId: other.id }, false);
       expect(outside[0]).not.toContain("배송");
     }),
   );
@@ -105,10 +108,10 @@ testAgent()("project glossary", (it) => {
   it.effect("the user's change is one word in one store, and the wiki's history keeps it", () =>
     Effect.gen(function* () {
       const { projectId } = yield* newConversation;
-      const glossary = yield* ProjectGlossary;
+      const glossary = yield* ProjectVocabulary;
       const wiki = yield* Wiki;
-      const terms = yield* ProjectTerms;
-      const { put: Put, remove: Remove } = ProjectGlossaryCommand.cases;
+      const terms = yield* ProjectVocabularyTerms;
+      const { put: Put, remove: Remove } = ProjectVocabularyCommand.cases;
       const card = { term: "Card", meaning: "One step.", forbiddenSynonyms: ["ticket"] };
 
       // A word without a name in code is a saved term; the wiki does not change.
@@ -138,23 +141,23 @@ testAgent()("project glossary", (it) => {
       const taken = yield* Effect.flip(
         glossary.edit(projectId, Put.make({ ...card, term: "CARD", codeTerm: null })),
       );
-      expect(taken._tag).toBe("GlossaryWordTaken");
+      expect(taken._tag).toBe("VocabularyEntryTaken");
       const gone = yield* Effect.flip(
         glossary.edit(projectId, Put.make({ ...named, replaces: "Card" })),
       );
-      expect(gone._tag).toBe("GlossaryWordNotFound");
+      expect(gone._tag).toBe("VocabularyEntryNotFound");
 
       // A change begun from a word that is another by now writes over nothing.
       const stale = { term: "카드", asRead: named };
       const changed = yield* Effect.flip(glossary.edit(projectId, Remove.make(stale)));
-      expect(changed._tag).toBe("GlossaryWordChanged");
+      expect(changed._tag).toBe("VocabularyEntryChanged");
       expect(yield* glossary.read(projectId)).toEqual([corrected]);
 
       yield* glossary.edit(
         projectId,
         Put.make({ ...card, codeTerm: null, replaces: "카드", asRead: corrected }),
       );
-      expect((yield* wiki.readBase(projectId)).glossaryTerms).toEqual([]);
+      expect((yield* wiki.readBase(projectId)).vocabularyTerms).toEqual([]);
       expect(yield* glossary.edit(projectId, Remove.make({ term: "Card" }))).toEqual([]);
     }),
   );

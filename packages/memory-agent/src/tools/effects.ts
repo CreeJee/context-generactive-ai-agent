@@ -64,7 +64,7 @@ export const builtinToolEffects = {
   // Changes the project's command list, which later runs read.
   save_project_commands: "effectful",
   // Changes the project's term list, which later runs and cards read.
-  save_project_terms: "effectful",
+  save_vocabulary: "effectful",
   yield_card: "effectful",
   read_goal_questions: "read",
   edit_goal_questions: "effectful",
@@ -124,7 +124,7 @@ export const builtinToolWorkFolder = {
   record_card_verdict: "keeps",
   notify_session: "keeps",
   save_project_commands: "keeps",
-  save_project_terms: "keeps",
+  save_vocabulary: "keeps",
   yield_card: "keeps",
   read_goal_questions: "keeps",
   edit_goal_questions: "keeps",

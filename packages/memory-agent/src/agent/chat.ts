@@ -81,8 +81,8 @@ import { Recorder } from "../memory/record.ts";
 import { type LinkedSession, LinkedSessions, readableSessions } from "../memory/linked-sessions.ts";
 import { ProgressMemos } from "../memory/progress-memo.ts";
 import { ProjectCommands } from "../projects/commands.ts";
-import { ProjectGlossary } from "../projects/project-glossary.ts";
-import { ProjectTerms, saveProjectTermsSpec } from "../projects/terms.ts";
+import { ProjectVocabulary } from "../projects/project-vocabulary.ts";
+import { ProjectVocabularyTerms, saveVocabularySpec } from "../projects/vocabulary-terms.ts";
 import { userAnswersEveryCall } from "../projects/contracts.ts";
 import { Projects, type Project } from "../projects/projects.ts";
 import { projectUnder } from "../sessions/contracts.ts";
@@ -632,8 +632,8 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
   const sessionDispatches = yield* SessionDispatches;
   const orchestratorNotifications = yield* OrchestratorNotifications;
   const projectCommands = yield* ProjectCommands;
-  const projectTerms = yield* ProjectTerms;
-  const projectGlossary = yield* ProjectGlossary;
+  const projectTerms = yield* ProjectVocabularyTerms;
+  const projectGlossary = yield* ProjectVocabulary;
   const contextEngines = yield* ContextEngines;
   const workflows = yield* Workflows;
   const boards = yield* Boards;
@@ -1724,7 +1724,7 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
       selection,
       tools: [
         // A new word needs the user's word for it, and a child cannot ask.
-        ...sharedTools.filter(({ tool }) => tool.name !== saveProjectTermsSpec.name),
+        ...sharedTools.filter(({ tool }) => tool.name !== saveVocabularySpec.name),
         ...(readOnly
           ? []
           : redactor.withHiddenResults(approvedTools.toolsFor(project, sessionId, "reviewed"))),

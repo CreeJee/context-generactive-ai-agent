@@ -63,7 +63,7 @@ const view: WikiView = {
       },
     },
   ],
-  glossaryTerms: [
+  vocabularyTerms: [
     {
       fromOverlay: false,
       value: {
@@ -97,7 +97,7 @@ const reversed: WikiView = {
     .toReversed(),
   adrs: [...view.adrs].toReversed(),
   knowledgeArticles: [...view.knowledgeArticles].toReversed(),
-  glossaryTerms: [...view.glossaryTerms].toReversed(),
+  vocabularyTerms: [...view.vocabularyTerms].toReversed(),
 };
 
 describe("renderWikiMarkdown", () => {

@@ -11,7 +11,7 @@ import {
   Project,
   ProjectPermissionMode,
 } from "../../projects/contracts.ts";
-import { ProjectGlossaryCommand } from "../../projects/glossary-command.ts";
+import { ProjectVocabularyCommand } from "../../projects/vocabulary-command.ts";
 import { WikiDiff } from "../../questions/briefing.ts";
 import { AgentAssumption, DomainQuestion } from "../../questions/contracts.ts";
 import { SkillCatalog } from "../../skills/contracts.ts";
@@ -19,7 +19,7 @@ import {
   ChallengedProvenanceNode,
   OverlayStatus,
   OverlaySummary,
-  ProjectGlossaryEntry,
+  ProjectVocabularyEntry,
   WikiConflict,
   WikiView,
 } from "../../wiki/contracts.ts";
@@ -129,7 +129,7 @@ export const ProjectWikiView = Schema.Struct({
   overlayStatus: Schema.NullOr(OverlayStatus),
   view: WikiView,
   /** The words the project's runs read: the wiki's glossary and the saved terms, as one list. */
-  glossary: Schema.Array(ProjectGlossaryEntry),
+  vocabulary: Schema.Array(ProjectVocabularyEntry),
   diff: Schema.NullOr(WikiDiff),
   conflicts: Schema.Array(WikiConflict),
   overlays: Schema.Array(OverlaySummary),
@@ -254,7 +254,7 @@ export const WikiCompileAdded = Schema.Struct({
   domainRules: Schema.Int,
   knowledgeArticles: Schema.Int,
   adrs: Schema.Int,
-  glossaryTerms: Schema.Int,
+  vocabularyTerms: Schema.Int,
 });
 export type WikiCompileAdded = typeof WikiCompileAdded.Type;
 
@@ -390,11 +390,11 @@ const UnknownProject = appRefusal(404, ["project_not_found"]);
 const WikiProposalNotPending = appRefusal(409, ["wiki_proposal_not_pending"]);
 
 /** The user's change to the glossary does not fit what it now holds. */
-const GlossaryChangeRefused = appRefusal(409, [
-  "glossary_word_not_found",
-  "glossary_word_taken",
-  "glossary_word_changed",
-  "glossary_full",
+const VocabularyChangeRefused = appRefusal(409, [
+  "vocabulary_term_not_found",
+  "vocabulary_term_taken",
+  "vocabulary_term_changed",
+  "vocabulary_full",
 ]);
 
 /** The requested memory node does not exist or is outside the caller's recall scope. */
@@ -432,7 +432,7 @@ const KanbanStorageFailed = appRefusal(500, [
 export const projectsRefusals = [
   UnknownProject,
   UnknownMemoryNode,
-  GlossaryChangeRefused,
+  VocabularyChangeRefused,
   ProjectRejected,
   UnknownSession,
   InvalidKanbanSettings,
@@ -535,7 +535,7 @@ export class ProjectsGroup extends HttpApiGroup.make("projects")
      * The glossary of the project `folder` belongs to, as the text an agent outside the engine
      * puts in its prompt. Empty when the folder is in no project.
      */
-    HttpApiEndpoint.get("glossary", "/api/projects/glossary", {
+    HttpApiEndpoint.get("vocabulary", "/api/projects/vocabulary", {
       query: { folder: Schema.NonEmptyString },
       success: Schema.Struct({ prompt: Schema.String }),
     }),
@@ -606,11 +606,11 @@ export class ProjectsGroup extends HttpApiGroup.make("projects")
       error: [UnknownProject, KanbanStorageFailed],
     }),
     /** Adds, changes or removes one word of the project's glossary; answers it as it is then. */
-    HttpApiEndpoint.post("glossaryAction", "/api/projects/:project/glossary", {
+    HttpApiEndpoint.post("vocabularyAction", "/api/projects/:project/vocabulary", {
       params: project,
-      payload: ProjectGlossaryCommand,
-      success: Schema.Array(ProjectGlossaryEntry),
-      error: [UnknownProject, GlossaryChangeRefused, KanbanStorageFailed],
+      payload: ProjectVocabularyCommand,
+      success: Schema.Array(ProjectVocabularyEntry),
+      error: [UnknownProject, VocabularyChangeRefused, KanbanStorageFailed],
     }),
     /**
      * Browses or searches the project's stored memory graph (knowledge base), with correction and

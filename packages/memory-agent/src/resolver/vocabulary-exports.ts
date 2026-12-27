@@ -1,9 +1,9 @@
-import type { GlossaryTerm } from "../wiki/contracts.ts";
+import type { VocabularyTerm } from "../wiki/contracts.ts";
 import type {
   CanonicalExport,
   ExportSymbol,
   ForbiddenExport,
-  GlossaryExportCheck,
+  VocabularyExportCheck,
   UnmappedExport,
 } from "./contracts.ts";
 
@@ -25,13 +25,13 @@ const containsRun = (haystack: ReadonlyArray<string>, needle: ReadonlyArray<stri
  * forbidden synonym's tokens appear as a contiguous run, canonical when a codeTerm's tokens do,
  * unmapped when neither does. Pure.
  */
-export const checkGlossaryExports = (input: {
+export const checkVocabularyExports = (input: {
   readonly files: ReadonlyArray<{
     readonly path: string;
     readonly exports: ReadonlyArray<ExportSymbol>;
   }>;
-  readonly glossaryTerms: ReadonlyArray<GlossaryTerm>;
-}): GlossaryExportCheck => {
+  readonly vocabularyTerms: ReadonlyArray<VocabularyTerm>;
+}): VocabularyExportCheck => {
   const symbols = input.files.flatMap((file) =>
     file.exports.map((symbol) => ({
       path: file.path,
@@ -40,7 +40,7 @@ export const checkGlossaryExports = (input: {
     })),
   );
   const forbidden: ReadonlyArray<ForbiddenExport> = symbols.flatMap(({ path, symbol, tokens }) =>
-    input.glossaryTerms.flatMap((entry) =>
+    input.vocabularyTerms.flatMap((entry) =>
       entry.forbiddenSynonyms
         .filter((synonym) => containsRun(tokens, identifierTokens(synonym)))
         .map((synonym) => ({
@@ -53,7 +53,7 @@ export const checkGlossaryExports = (input: {
     ),
   );
   const canonical: ReadonlyArray<CanonicalExport> = symbols.flatMap(({ path, symbol, tokens }) =>
-    input.glossaryTerms
+    input.vocabularyTerms
       .filter((entry) => containsRun(tokens, identifierTokens(entry.codeTerm)))
       .map((entry) => ({ path, symbol, codeTerm: entry.codeTerm, domainTerm: entry.domainTerm })),
   );

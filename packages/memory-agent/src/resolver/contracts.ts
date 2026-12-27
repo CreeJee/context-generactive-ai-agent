@@ -109,9 +109,9 @@ export const UnmappedExport = Schema.Struct({
 });
 export type UnmappedExport = typeof UnmappedExport.Type;
 
-export const GlossaryExportCheck = Schema.Struct({
+export const VocabularyExportCheck = Schema.Struct({
   forbidden: Schema.Array(ForbiddenExport),
   canonical: Schema.Array(CanonicalExport),
   unmapped: Schema.Array(UnmappedExport),
 });
-export type GlossaryExportCheck = typeof GlossaryExportCheck.Type;
+export type VocabularyExportCheck = typeof VocabularyExportCheck.Type;

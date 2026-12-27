@@ -14,7 +14,7 @@ import { singleAnswer } from "../model/single-call.ts";
 import { ActiveProvider } from "../providers/active-provider.ts";
 import type { ModelSelection } from "../providers/contracts.ts";
 import { extractDeclarations, type FileDeclaration } from "../resolver/declarations.ts";
-import { checkGlossaryExports } from "../resolver/glossary-exports.ts";
+import { checkVocabularyExports } from "../resolver/vocabulary-exports.ts";
 import { AdrStatus, type WikiView } from "../wiki/contracts.ts";
 import { VerdictFailure, type SpecCheckDetail } from "./failures.ts";
 
@@ -76,7 +76,7 @@ const interfaceReviewPrompt = (
   view: WikiView,
   unmapped: ReadonlyArray<{ readonly path: string; readonly symbol: string }>,
 ) => {
-  const mapping = view.glossaryTerms.map(
+  const mapping = view.vocabularyTerms.map(
     ({ value: entry }) => `- ${entry.codeTerm} -> ${entry.domainTerm}: ${entry.meaning}`,
   );
   const pages = view.domainPages.map(({ value: page }) =>
@@ -111,17 +111,17 @@ export const reviewDeclarations = Effect.fn("InterfaceReviewer.reviewDeclaration
   },
 ) {
   const exporting = input.files.filter((file) => file.exports.length > 0);
-  const check = checkGlossaryExports({
+  const check = checkVocabularyExports({
     files: exporting.map((file) => ({
       path: file.path,
       exports: file.exports.map((name) => ({ name, kind: "value" as const })),
     })),
-    glossaryTerms: input.view.glossaryTerms.map(({ value }) => value),
+    vocabularyTerms: input.view.vocabularyTerms.map(({ value }) => value),
   });
   const wikiEmpty =
     input.view.domainPages.length === 0 &&
     !input.view.adrs.some(({ value }) => isAccepted(value.status)) &&
-    input.view.glossaryTerms.length === 0;
+    input.view.vocabularyTerms.length === 0;
   if (check.forbidden.length > 0) {
     const offending = exporting.filter((file) =>
       check.forbidden.some((hit) => hit.path === file.path),

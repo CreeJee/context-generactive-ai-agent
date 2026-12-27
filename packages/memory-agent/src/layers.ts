@@ -97,8 +97,8 @@ import { PermissionApproval } from "./permissions/approval.ts";
 import { WorkCheckpoints } from "./checkpoints/work-checkpoints.ts";
 import { PermissionReviews } from "./permissions/reviews.ts";
 import { ProjectCommands } from "./projects/commands.ts";
-import { ProjectGlossary } from "./projects/project-glossary.ts";
-import { ProjectTerms } from "./projects/terms.ts";
+import { ProjectVocabulary } from "./projects/project-vocabulary.ts";
+import { ProjectVocabularyTerms } from "./projects/vocabulary-terms.ts";
 import { Projects } from "./projects/projects.ts";
 import { ActiveProvider } from "./providers/active-provider.ts";
 import { CrossProviderMediaConsent } from "./providers/cross-provider-media-consent.ts";
@@ -329,7 +329,7 @@ function memoryAgentLayerBody(storageRoot: string, options: MemoryAgentLayerOpti
     ApiUsage.layer,
     Projects.layer,
     ProjectCommands.layer,
-    ProjectTerms.layer,
+    ProjectVocabularyTerms.layer,
     Wiki.layer,
     GoalQuestions.layer,
     Nodes.layer,
@@ -367,7 +367,7 @@ function memoryAgentLayerBody(storageRoot: string, options: MemoryAgentLayerOpti
   );
   const memory = Layer.mergeAll(
     Sessions.layer,
-    ProjectGlossary.layer,
+    ProjectVocabulary.layer,
     PlanNodes.layer,
     ProgressMemos.layer,
     LinkedSessions.layer,

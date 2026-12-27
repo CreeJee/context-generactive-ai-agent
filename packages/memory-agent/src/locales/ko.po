@@ -1648,8 +1648,8 @@ msgstr "프로젝트 안 파일 수정은 바로 하고, 명령과 프로젝트 
 
 #. Tool call title in the editor
 #: src/acp/tool-view.ts
-msgid "프로젝트 용어 저장"
-msgstr "프로젝트 용어 저장"
+msgid "프로젝트 어휘 저장"
+msgstr "프로젝트 어휘 저장"
 
 #: src/acp/board-command.ts
 msgid "프로젝트에 checkout한 브랜치가 없어 대상으로 삼을 수 없습니다."

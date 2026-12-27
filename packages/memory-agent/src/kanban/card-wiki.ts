@@ -1,16 +1,16 @@
 import { Array as Arr, Effect, FileSystem, HashMap, HashSet, Path } from "effect";
 import { codeModuleOf } from "../resolver/code-graph.ts";
 import type { ForbiddenExport } from "../resolver/contracts.ts";
-import { checkGlossaryExports } from "../resolver/glossary-exports.ts";
+import { checkVocabularyExports } from "../resolver/vocabulary-exports.ts";
 import type { DomainQuestion } from "../questions/contracts.ts";
 import { questionStatusText } from "../questions/markdown.ts";
 import { runProcess } from "../runtime/run-process.ts";
-import { AdrStatus, type GlossaryTerm, type WikiView } from "../wiki/contracts.ts";
+import { AdrStatus, type VocabularyTerm, type WikiView } from "../wiki/contracts.ts";
 import { goalBranchName } from "./worktree.ts";
 
 /**
  * The wiki in a card's run: the Goal's effective view as read-only context for the card's agent
- * and verifier, and the 단어사전 export 검사 the verifier runs before its subagent.
+ * and verifier, and the 어휘 export 검사 the verifier runs before its subagent.
  */
 
 const listed = (title: string, items: ReadonlyArray<string>) =>
@@ -18,7 +18,7 @@ const listed = (title: string, items: ReadonlyArray<string>) =>
 
 /**
  * The view as prompt text; "" for an empty view, so the prompt stays as it was. Its glossary is not
- * here: every run reads it in the project glossary (`projects/project-glossary.ts`).
+ * here: every run reads it in the project vocabulary (`projects/project-vocabulary.ts`).
  */
 export const wikiContextText = (view: WikiView): string => {
   const rules = view.domainPages.flatMap(({ value: page }) =>
@@ -75,9 +75,9 @@ const lines = (stdout: string) => stdout.split("\n").filter((line) => line !== "
 export const forbiddenExportsAt = Effect.fn("CardWiki.forbiddenExports")(function* (
   root: string,
   goalInstanceId: string,
-  glossaryTerms: ReadonlyArray<GlossaryTerm>,
+  vocabularyTerms: ReadonlyArray<VocabularyTerm>,
 ) {
-  if (glossaryTerms.every((glossaryTerm) => glossaryTerm.forbiddenSynonyms.length === 0)) {
+  if (vocabularyTerms.every((vocabularyTerm) => vocabularyTerm.forbiddenSynonyms.length === 0)) {
     return [];
   }
   const fs = yield* FileSystem.FileSystem;
@@ -107,7 +107,7 @@ export const forbiddenExportsAt = Effect.fn("CardWiki.forbiddenExports")(functio
       }),
     { concurrency: 1 },
   );
-  return checkGlossaryExports({ files: files.flat(), glossaryTerms }).forbidden;
+  return checkVocabularyExports({ files: files.flat(), vocabularyTerms }).forbidden;
 });
 
 /** The verifier's reason for forbidden exports. */
