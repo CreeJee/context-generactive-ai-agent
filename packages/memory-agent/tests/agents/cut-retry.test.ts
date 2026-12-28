@@ -509,10 +509,11 @@ testAgent({ testProvider: { responder } })("retry of a run cut from outside", (i
       expect(runs).toHaveLength(2);
       yield* deliveredByRun(sessionId, id, 1);
       const [failedRun] = yield* runIdsOf(sessionId);
-      const waits = yield* current(
-        Effect.flatMap(ProviderRetries, (retries) => retries.waitsFor(failedRun ?? "")),
-      );
-      expect(waits.length).toBeGreaterThan(0);
+      expect(
+        yield* current(
+          Effect.flatMap(ProviderRetries, (retries) => retries.hasWaits(failedRun ?? "")),
+        ),
+      ).toBe(true);
     }),
   );
 

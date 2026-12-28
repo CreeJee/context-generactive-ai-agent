@@ -69,8 +69,8 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             const first = yield* Queue.take(started);
             expect(yield* Ref.get(peak)).toBe(1);
 
-            // Saving the setting resizes the gate; nobody calls reconfigure. The second card takes
-            // the new permit while the first still holds its own.
+            // Saving the setting resizes the gate. The second card takes the new permit while the
+            // first still holds its own.
             yield* (yield* KanbanSettings).setConcurrency(2);
             const second = yield* Queue.take(started);
             expect([first, second].toSorted()).toEqual(["a", "b"]);

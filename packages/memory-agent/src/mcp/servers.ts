@@ -1346,9 +1346,10 @@ const make = Effect.gen(function* () {
 
     /**
      * The tools of the cards, verifiers and conflict resolver of this conversation's Goal: the
-     * project's read-only tools (`readOnlyRunTools`), and every tool of the servers an editor
-     * attached to the conversation. Those are the editor's own tools for this very work, such as
-     * showing a preview, so a card gets them whole (decided 2026-12-06).
+     * project's read-only tools, and every tool of the servers an editor attached to the
+     * conversation. Those are the editor's own tools for this very work, such as showing a preview,
+     * so a card gets them whole (decided 2026-12-06). A server's `readOnly` hint is its own claim,
+     * and the user's is a judgement, so each call still goes through the permission mode.
      */
     cardRunTools: (project: Project, sessionId: string) =>
       Effect.map(discoveredFor(project, Option.some(sessionId)), (found) =>
@@ -1380,16 +1381,6 @@ const make = Effect.gen(function* () {
         );
         return kept.map(editorServerView);
       }),
-
-    /**
-     * Only the read-only tools (the user's `readOnly` hint, else the server's), for the workflow
-     * phases and agents that change nothing. A server's hint is its own claim, and the user's is a
-     * judgement, so each call still goes through the permission mode.
-     */
-    readOnlyRunTools: (project: Project) =>
-      Effect.map(discoveredFor(project, Option.none()), (found) =>
-        runToolsOf(readOnlyOf(found.configured)),
-      ),
 
     /**
      * Sets the user's value for one hint of a server's tool, or with `null` goes back to the

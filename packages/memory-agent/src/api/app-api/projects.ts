@@ -1,16 +1,10 @@
 import { Schema } from "effect";
 import { HttpApiEndpoint, HttpApiGroup, HttpApiSchema } from "effect/http-api";
-import { WaitingApproval } from "../../approvals/waiting-approvals.ts";
 import { AgentScope, ExternalAgentsOverview } from "../../external-agents/contracts.ts";
-import { DecisionInboxItem, ProtectedBranches } from "../../kanban/contracts.ts";
+import { ProtectedBranches } from "../../kanban/contracts.ts";
 import { McpOverview, McpScope, McpToolHint } from "../../mcp/contracts.ts";
 import { NodeKind } from "../../memory/contracts.ts";
-import {
-  FolderPick,
-  ListedProject,
-  Project,
-  ProjectPermissionMode,
-} from "../../projects/contracts.ts";
+import { ListedProject, Project, ProjectPermissionMode } from "../../projects/contracts.ts";
 import { ProjectVocabularyCommand } from "../../projects/vocabulary-command.ts";
 import { WikiDiff } from "../../questions/briefing.ts";
 import { AgentAssumption, DomainQuestion } from "../../questions/contracts.ts";
@@ -463,11 +457,6 @@ export class ProjectsGroup extends HttpApiGroup.make("projects")
       error: ProjectRejected,
     }),
     /**
-     * Opens the host's folder dialog and answers the chosen folder, `cancelled`, or `unavailable`
-     * when this host has no dialog. Nothing is registered; the page adds the answer through `add`.
-     */
-    HttpApiEndpoint.post("pick", "/api/projects/pick", { success: FolderPick }),
-    /**
      * - crossRecallExcluded: this project's memory is not searched from other projects (PRD R08).
      * - permissionMode: `ask` asks before every command that does not only look and every outside write; `auto` lets a classifier decide.
      * - hidden: take it out of the sidebar. Its sessions, memory and search are untouched, and
@@ -565,35 +554,6 @@ export class ProjectsGroup extends HttpApiGroup.make("projects")
       params: project,
       success: Schema.Array(ProjectBoard),
       error: [UnknownProject, KanbanStorageFailed],
-    }),
-    /**
-     * The project's unarchived conversations whose run is producing an answer now. A run's start
-     * and end are published as the session's `run-state`.
-     */
-    HttpApiEndpoint.get("running", "/api/projects/:project/running", {
-      params: project,
-      success: Schema.Array(Schema.String),
-      error: [UnknownProject],
-    }),
-    /**
-     * The project inbox: every unanswered card decision across its conversations and their
-     * current Goals, oldest first.
-     */
-    HttpApiEndpoint.get("decisions", "/api/projects/:project/decisions", {
-      params: project,
-      success: Schema.Array(DecisionInboxItem),
-      error: [UnknownProject, KanbanStorageFailed],
-    }),
-    /**
-     * The tool approvals and the Plans that wait for the user's approval in the project's
-     * unarchived conversations, oldest first. A run stopping on an approval is published as its
-     * session's `run-state`, a relayed request as `relayed-approvals`. A Plan's approval and a
-     * run's end are published as `run-state` too.
-     */
-    HttpApiEndpoint.get("approvals", "/api/projects/:project/approvals", {
-      params: project,
-      success: Schema.Array(WaitingApproval),
-      error: [UnknownProject],
     }),
     /**
      * Project-level LLM Wiki view (`Base` or one Goal Overlay lens), overlay list, challenged

@@ -25,10 +25,10 @@ import {
 import { sqlAll, sqlGet, sqlRun, sqlTransaction } from "../support/sql.ts";
 
 const TraceSummary = Schema.Struct({
-  task_id: Schema.String,
-  attempt_id: Schema.String,
   task_status: Schema.String,
   attempt_status: Schema.String,
+  heartbeat_state: Schema.String,
+  heartbeat_step: Schema.String,
   parent_run_id: Schema.String,
   parent_tool_call_id: Schema.String,
   chat_run_id: Schema.String,
@@ -36,7 +36,6 @@ const TraceSummary = Schema.Struct({
 });
 const ResumeIds = Schema.Struct({ task_id: Schema.String, attempt_id: Schema.String });
 const ResumeResult = Schema.Struct({ attempts: Schema.Finite, latest_status: Schema.String });
-const ArtifactSummary = Schema.Struct({ kind: Schema.String, locator: Schema.String });
 const RestartedTrace = Schema.Struct({
   attempt_status: Schema.String,
   task_status: Schema.String,
@@ -157,9 +156,8 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })("subagents", (it
         ).toEqual([sessionId]);
         const trace = yield* Schema.decodeUnknownEffect(TraceSummary)(
           yield* sqlGet(
-            `SELECT t.id AS task_id, a.id AS attempt_id,
-                  t.status AS task_status, a.status AS attempt_status,
-                  t.parent_run_id, t.parent_tool_call_id, a.chat_run_id,
+            `SELECT t.status AS task_status, a.status AS attempt_status, a.heartbeat_state,
+                  a.heartbeat_step, t.parent_run_id, t.parent_tool_call_id, a.chat_run_id,
                   (SELECT group_concat(kind, ',') FROM run_events e
                    WHERE e.attempt_id = a.id ORDER BY e.attempt_sequence) AS event_kinds
                FROM work_tasks t
@@ -168,7 +166,12 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })("subagents", (it
             child.id,
           ),
         );
-        expect(trace).toMatchObject({ task_status: "completed", attempt_status: "completed" });
+        expect(trace).toMatchObject({
+          task_status: "completed",
+          attempt_status: "completed",
+          heartbeat_state: "idle",
+          heartbeat_step: "Subagent completed",
+        });
         expect(trace.parent_run_id).not.toBe("");
         expect(trace.parent_tool_call_id).not.toBe("");
         expect(trace.chat_run_id).not.toBe("");
@@ -177,14 +180,6 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })("subagents", (it
           "attempt_started",
           "attempt_completed",
         ]);
-
-        const tree = yield* chat.traceTree(sessionId);
-        expect(tree.tasks.map((task) => task.id)).toContain(trace.task_id);
-        const detail = yield* chat.traceTask(sessionId, trace.task_id);
-        expect(detail.attempts.map((attempt) => attempt.chatRunId)).toContain(trace.chat_run_id);
-        expect(detail.task.heartbeat).toMatchObject({ state: "idle", step: "Subagent completed" });
-        const first = yield* Stream.runHead(yield* chat.traceStream(sessionId, 0));
-        expect(Option.map(first, ({ event }) => event)).toEqual(Option.some("snapshot"));
       }),
   );
 
@@ -338,30 +333,6 @@ testAgent({ testProvider: { responder: heldDefaultResponse } })("subagents", (it
           ),
         ).toEqual([{ decision: "approved" }, { decision: "denied" }]);
       }),
-  );
-
-  it.effect("a child file write records the actual artifact without copying its contents", () =>
-    Effect.gen(function* () {
-      const { sessionId } = yield* parentSession("full");
-      const answer = yield* delegate(
-        sessionId,
-        'call run_subagent {"task":"call write_file {\\"path\\":\\"wt-artifact.txt\\",\\"content\\":\\"artifact sentinel body\\"}"}',
-      );
-      expect(answer).toContain("write_file said");
-      const artifact = yield* Schema.decodeUnknownEffect(ArtifactSummary)(
-        yield* sqlGet(
-          `SELECT w.kind, w.locator FROM work_artifacts w
-             JOIN work_tasks t ON t.id = w.task_id
-             WHERE t.agent_id = ?`,
-          (yield* (yield* Subagents).statuses(sessionId, Option.none()))[0].id,
-        ),
-      );
-      expect(artifact.kind).toBe("file");
-      expect(artifact.locator).toContain('"path":"wt-artifact.txt"');
-      expect(yield* encodeJson(yield* sqlAll("SELECT * FROM work_artifacts"))).not.toContain(
-        "artifact sentinel body",
-      );
-    }),
   );
 
   it.effect(

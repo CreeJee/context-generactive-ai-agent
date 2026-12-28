@@ -530,9 +530,9 @@ export const collectReportBundle = Effect.fn("ReportBundle.collect")(function* (
       const totalsOfRun = yield* recorder.totalsOfRuns(runIds);
       const tasksOf = groupedBy(
         yield* (yield* WorkTraceStore)
-          .taskTree(session.id)
+          .tasks(session.id)
           .pipe(fallbackLogged("report_bundle_trace_failed", () => [])),
-        (task) => task.parentRunId ?? "",
+        (task) => task.parentRunId,
       );
       const nodesOf = groupedBy(
         nodes.map((node, index) => ({ node, text: texts[index] })),

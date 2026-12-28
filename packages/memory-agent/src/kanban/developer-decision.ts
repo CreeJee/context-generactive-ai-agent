@@ -20,7 +20,6 @@ import {
   suspendedRetrySchedule,
 } from "../workflow/owner-workflow-engine.ts";
 import { executionSubjects } from "../workflow/execution-subjects.ts";
-import { currentStatesSql } from "../workflow/state-rows.ts";
 import {
   OwnerWorkflowAdmission,
   OwnerWorkflowAdmissionResult,
@@ -29,7 +28,6 @@ import { Workflows, WorkflowStorageError } from "../workflow/workflow.ts";
 import {
   DecisionAnswer,
   DecisionCloseReason,
-  DecisionInboxItem,
   type DecisionState as DecisionStateCases,
   goalDecisionCardId,
   DeveloperDecisionRequest,
@@ -42,13 +40,7 @@ import {
 } from "./developer-decision-schema.ts";
 
 export { DecisionKind } from "./developer-decision-schema.ts";
-export {
-  DecisionAnswer,
-  DecisionCloseReason,
-  type DecisionInboxItem,
-  goalDecisionCardId,
-  type DeveloperDecisionRequest,
-};
+export { DecisionAnswer, DecisionCloseReason, goalDecisionCardId, type DeveloperDecisionRequest };
 
 /** The kind's tag, as the card's history and pages name it. */
 export const decisionKindName = DecisionKind.match({
@@ -743,28 +735,6 @@ const make = Effect.gen(function* () {
     /** Unanswered requests of the session's current Goal, oldest first. */
     pending: (sessionId: string) =>
       requestsOf([openRequest, sql`request.session_id = ${sessionId}`, currentGoal], oldestFirst),
-
-    /**
-     * Unanswered requests across the project's conversations and their current Goals, oldest
-     * first, with the conversation's title and the card's title.
-     */
-    inbox: (projectId: string) =>
-      sql`SELECT json_group_array(json(json_set(${requestJson},
-          '$.sessionTitle', session.title,
-          '$.cardTitle', coalesce(
-            (SELECT step.value ->> '$.title'
-              FROM ${sql.literal(currentStatesSql)}, json_each(r.plan_json, '$.steps') step
-              WHERE w.session_id = request.session_id AND step.value ->> '$.id' = request.card_id),
-            CASE WHEN request.card_id = ${goalDecisionCardId} THEN 'Goal' ELSE request.card_id END
-          ))) ORDER BY ${oldestFirst}) AS value
-        FROM ${decisionRequests}
-        JOIN sessions session ON session.id = request.session_id
-        WHERE ${sql.and([
-          openRequest,
-          currentGoal,
-          sql`session.project_id = ${projectId}`,
-          sql`session.parent_session_id IS NULL`,
-        ])}`.pipe(aggregated(Schema.Array(DecisionInboxItem))),
   };
 });
 

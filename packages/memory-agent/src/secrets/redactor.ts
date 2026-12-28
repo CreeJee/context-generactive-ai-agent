@@ -315,7 +315,6 @@ const make = Effect.sync(() => {
   return {
     redactText,
     redactView,
-    redactJson,
     redactResult,
     shownDetail,
     hideDetail,

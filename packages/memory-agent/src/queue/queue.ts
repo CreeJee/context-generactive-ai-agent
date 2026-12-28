@@ -124,15 +124,14 @@ const make = Effect.gen(function* () {
   // Every change of state, editing included, makes a message one that waits for the answer.
   const setState = (
     id: string,
-    state: "waiting" | "editing" | "held" | "failed",
-    fields: { text?: string; draft?: string | null; failure?: string | null } = {},
+    state: "waiting" | "editing" | "held",
+    fields: { text?: string; draft?: string | null } = {},
   ) =>
     Effect.flatMap(
       now,
       (at) => sql`
         UPDATE queued_messages SET state = ${state}, text = coalesce(${fields.text ?? null}, text),
-          draft = ${fields.draft ?? null}, failure = ${fields.failure ?? null}, delivery = 'wake',
-          updated_at = ${at}
+          draft = ${fields.draft ?? null}, failure = NULL, delivery = 'wake', updated_at = ${at}
         WHERE id = ${id}`,
     );
   /** Checks the message and changes it in one transaction, then reads it back. */
@@ -361,9 +360,6 @@ const make = Effect.gen(function* () {
           HashMap.filter((reservation) => reservation.id !== id),
         );
       }),
-
-    markFailed: (id: string, reason: string) =>
-      Effect.asVoid(setState(id, "failed", { failure: reason })),
 
     /**
      * Fails every message of the session that has not reached the model, when nothing will read

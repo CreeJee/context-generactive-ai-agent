@@ -30,9 +30,6 @@ export const serverRestartedCode = "server_restarted";
 /** The error of those runs. */
 export const serverRestartedMessage = "The server stopped before this answer finished.";
 
-/** Error code after the user discards an approval whose continuation can no longer start. */
-export const interruptContinuationLostCode = "interrupt_continuation_lost";
-
 /** Answer to a cancel: `stopped` is false when the run had not ended by the time we answered. */
 export const CancelResult = Schema.Struct({
   runId: Schema.String,

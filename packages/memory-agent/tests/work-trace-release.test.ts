@@ -12,7 +12,7 @@ const planDetails = (rows: readonly unknown[]) =>
 
 testAgent()("Work Trace release limits", (it) => {
   it.effect(
-    "uses covering indexes and projects 1,000 live tasks",
+    "reads all of a conversation's 1,000 tasks through its index",
     () =>
       Effect.gen(function* () {
         const { session } = yield* TestEnv;
@@ -32,7 +32,7 @@ testAgent()("Work Trace release limits", (it) => {
               parentToolCallId: `scale-call-${index}`,
               agentId: "scale-agent",
               title: `Task ${index}`,
-              request: "Measure indexed projection",
+              request: "Read many tasks",
               kind: "start",
               threadId: `scale-thread-${index}`,
             }),
@@ -43,21 +43,8 @@ testAgent()("Work Trace release limits", (it) => {
           yield* sql`EXPLAIN QUERY PLAN SELECT * FROM work_tasks
             WHERE origin_session_id = ${session.id} ORDER BY created_at, id`,
         );
-        const eventPlan = yield* planDetails(
-          yield* sql`EXPLAIN QUERY PLAN SELECT * FROM run_events
-            WHERE origin_session_id = ${session.id} AND seq > ${0} ORDER BY seq`,
-        );
         expect(taskPlan).toContain("work_tasks_origin_session");
-        expect(eventPlan).toContain("run_events_origin_cursor");
-
-        const [tasks, snapshot] = yield* Effect.all(
-          [trace.taskTree(session.id), trace.snapshot(session.id, 0)],
-          { concurrency: 1 },
-        );
-        expect(tasks).toHaveLength(1_000);
-        // Replay is deliberately page-bounded even when the durable cursor contains more events.
-        expect(snapshot.events).toHaveLength(500);
-        expect(snapshot.cursor).toBe(500);
+        expect(yield* trace.tasks(session.id)).toHaveLength(1_000);
       }),
     10_000,
   );

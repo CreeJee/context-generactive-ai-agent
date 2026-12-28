@@ -459,11 +459,13 @@ const make = Effect.gen(function* () {
    * Work Trace, which leaves it as the failed run left it. Unread, it is not.
    */
   const stillWanted = (sessionId: string, goalInstanceId: string) => (ran: AttemptHandle) =>
-    Effect.all([workflows.goalInstanceId(sessionId), workTrace.taskDetail(sessionId, ran.taskId)], {
-      concurrency: 1,
-    }).pipe(
+    Effect.all(
+      [workflows.goalInstanceId(sessionId), workTrace.statusOfTask(sessionId, ran.taskId)],
+      { concurrency: 1 },
+    ).pipe(
       Effect.map(
-        ([current, detail]) => current === goalInstanceId && detail?.task.status === "failed",
+        ([current, status]) =>
+          current === goalInstanceId && Option.contains(status, "failed" as const),
       ),
       fallbackLogged("Cut verifier or resolver not run again", () => false),
     );

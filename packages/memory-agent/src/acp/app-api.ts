@@ -81,7 +81,6 @@ import type { CrossProviderMediaConsentMode } from "../config/contracts.ts";
 import { CrossProviderMediaRunApproval } from "../providers/image-media-contracts.ts";
 import { LoopHealth } from "../runtime/loop-health.ts";
 import type { UserMessageDelivery } from "../sessions/message-delivery.ts";
-import { SkillCatalog } from "../skills/contracts.ts";
 import { SubagentMessageSent, SubagentStatusView } from "../subagents/subagent-state.ts";
 import { CardRisk, CardStatus } from "../workflow/card.ts";
 import {
@@ -491,10 +490,6 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
         ProjectKanbanSettings,
         `/api/projects/${encodeURIComponent(projectId)}/kanban`,
       ),
-
-    /** Skills available to conversations in the project. */
-    projectSkills: (projectId: string) =>
-      request(SkillCatalog, `/api/projects/${encodeURIComponent(projectId)}/skills`),
 
     /**
      * A provider's models and, when the app runs on that provider, its selected one. A compatible

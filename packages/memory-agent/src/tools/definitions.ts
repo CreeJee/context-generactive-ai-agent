@@ -53,7 +53,6 @@ export type {
 export { loopRetrySchedule, type LoopHealth } from "../runtime/loop-health.ts";
 export type { ProviderRetryView } from "../workflow/provider-retry.ts";
 export { ApprovalRequester, type RelayedApprovalView } from "../approvals/relayed-state.ts";
-export { type WaitingApproval } from "../approvals/waiting-approvals.ts";
 export {
   queueDeliveredEvent,
   NextDelivery,
@@ -64,10 +63,6 @@ export {
   type QueueSnapshot,
   UserMessageDelivery,
 } from "../queue/queue-state.ts";
-export {
-  type WaitingNotification,
-  type WaitingNotifications,
-} from "../sessions/waiting-notifications.ts";
 
 /** Skill names as the Agent Skills format spells them: lowercase words joined by hyphens. */
 export const RunCommandInput = Schema.Struct({

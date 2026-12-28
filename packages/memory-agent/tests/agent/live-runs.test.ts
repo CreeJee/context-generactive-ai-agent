@@ -53,12 +53,13 @@ describe("createLiveRuns", () => {
     Effect.gen(function* () {
       const liveRuns = yield* createLiveRuns;
 
+      // `writing` answers null itself when a run holds the session, so the reading is wrapped.
       const seen = yield* liveRuns.writing(
         "s",
-        Effect.all({ run: liveRuns.get("s"), sessionIds: liveRuns.sessionIds }, { concurrency: 1 }),
+        Effect.map(liveRuns.get("s"), (run) => ({ run })),
       );
 
-      expect(seen).toEqual({ run: null, sessionIds: [] });
+      expect(seen).toEqual({ run: null });
     }),
   );
 

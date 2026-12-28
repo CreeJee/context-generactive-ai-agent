@@ -12,10 +12,8 @@ import {
   Schema,
 } from "effect";
 import { HttpApiBuilder } from "effect/http-api";
-import { ChildProcessSpawner } from "effect/process";
 import { SqlClient, SqlSchema } from "effect/sql";
 import {
-  AgentChat,
   allCopyText,
   AppEvents,
   Boards,
@@ -24,7 +22,6 @@ import {
   GoalQuestions,
   GoalSchedules,
   Graph,
-  DeveloperDecisions,
   Interpretations,
   McpServers,
   meaningfulNodeFilter,
@@ -55,7 +52,6 @@ import {
   type ProjectMemoryKindFilter,
   type ProjectTopicSummary,
 } from "memory-agent/app-api";
-import { pickFolder } from "../folder-picker.ts";
 import { kanbanRefusal } from "../kanban-failures.ts";
 
 const projectNotFound = () => Effect.fail({ error: "project_not_found" } as const);
@@ -170,8 +166,6 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
     const scheduler = yield* ProjectScheduler;
     const sessions = yield* Sessions;
     const boards = yield* Boards;
-    const decisions = yield* DeveloperDecisions;
-    const chat = yield* AgentChat;
     const wiki = yield* Wiki;
     const vocabulary = yield* ProjectVocabulary;
     const goalQuestions = yield* GoalQuestions;
@@ -179,10 +173,6 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
     const knowledgeJobs = yield* ProjectKnowledgeJobs;
     const sql = yield* SqlClient.SqlClient;
     const memoryContext = yield* Effect.context<MemorySearch | Nodes | Interpretations | Graph>();
-    // The folder dialog runs a process and reads the chosen path.
-    const pickerServices = yield* Effect.context<
-      ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem
-    >();
 
     /**
      * Runs `use` on the project the path names; an unregistered one is refused. These routes
@@ -348,7 +338,6 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
             (failure) => Effect.die(failure),
           ),
         ),
-      pick: () => pickFolder().pipe(Effect.orDie, Effect.provide(pickerServices)),
       update: ({ params, payload }) =>
         withProject(params.project, ({ id }) =>
           Effect.gen(function* () {
@@ -464,28 +453,6 @@ export const ProjectsApiHandlers = HttpApiBuilder.group(
             SchemaError: kanbanRefusal.SchemaError,
           }),
         ),
-      running: ({ params }) =>
-        withProject(params.project, () =>
-          Effect.gen(function* () {
-            const running = HashSet.fromIterable(yield* chat.runningSessions);
-            const listed = yield* Effect.orDie(sessions.list(params.project));
-            return listed
-              .filter((session) => HashSet.has(running, session.id))
-              .map((session) => session.id);
-          }),
-        ),
-      decisions: ({ params }) =>
-        projects.get(params.project).pipe(
-          Effect.andThen(decisions.inbox(params.project)),
-          Effect.catchTags({
-            ProjectNotFound: kanbanRefusal.ProjectNotFound,
-            KanbanStorageFailed: kanbanRefusal.KanbanStorageFailed,
-            SqlError: kanbanRefusal.SqlError,
-            SchemaError: kanbanRefusal.SchemaError,
-          }),
-        ),
-      approvals: ({ params }) =>
-        withProject(params.project, () => Effect.orDie(chat.waitingApprovals(params.project))),
       wiki: ({ params, query }) =>
         projects.get(params.project).pipe(
           Effect.flatMap((project) =>

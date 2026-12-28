@@ -1,11 +1,8 @@
-import { NodeFileSystem, NodePath } from "@effect/platform-node";
-import { Array as Arr, Effect, FileSystem, Iterable, Option, Path, Result, Schema } from "effect";
+import { Effect, Option, Result, Schema } from "effect";
 import { describe, expect, it as plainIt } from "vite-plus/test";
 import { freshSession, TestEnv, testAgent } from "../../tests/support/test-env.ts";
 import { sqlAll, sqlGet } from "../../tests/support/sql.ts";
-import { Projects } from "../../src/projects/projects.ts";
 import { replaceGoal } from "../../src/testing/kanban.ts";
-import { Sessions } from "../../src/sessions/sessions.ts";
 import { Boards } from "../../src/workflow/board.ts";
 import { BoardAuthor } from "../../src/workflow/card.ts";
 import { Workflows } from "../../src/workflow/workflow.ts";
@@ -421,44 +418,6 @@ testAgent()("developer decisions", (it) => {
       expect(yield* ask(false)).toMatchObject({ factsSeq: 2 });
       expect(yield* facts(first.requestId)).toEqual([{ seq: 1 }, { seq: 2 }]);
     }),
-  );
-
-  it.effect("gathers the unanswered requests of every Goal in the project", () =>
-    Effect.gen(function* () {
-      const decisions = yield* DeveloperDecisions;
-      const env = yield* TestEnv;
-      const root = (yield* Path.Path).join(env.base, "inbox-project");
-      yield* (yield* FileSystem.FileSystem).makeDirectory(root);
-      const project = yield* (yield* Projects).add(root);
-      const sessions = yield* Sessions;
-      const sessionIn = Effect.map(sessions.create(project.id), (session) => session.id);
-      const first = yield* boardSession(yield* sessionIn);
-      const second = yield* boardSession(yield* sessionIn);
-      const elsewhere = yield* boardSession();
-      const ask = (target: typeof first, cardId: string) =>
-        decisions.request({ ...target, cardId, ...unclear, author: orchestrator });
-
-      const waiting = yield* ask(first, "a");
-      const answered = yield* ask(first, "b");
-      const other = yield* ask(second, "a");
-      yield* ask(elsewhere, "a");
-      yield* decisions.answer({
-        ...first,
-        cardId: "b",
-        requestId: answered.requestId,
-        factsSeq: answered.factsSeq,
-        answer: DecisionAnswer.cases.ImpactUnclear.make({ choice: "continue" }),
-      });
-
-      const inbox = yield* decisions.inbox(project.id);
-      expect(inbox.map((item) => [item.requestId, item.cardTitle])).toEqual([
-        [waiting.requestId, "Card a"],
-        [other.requestId, "Card a"],
-      ]);
-      expect(Arr.dedupe(Iterable.map(inbox, (item) => item.goalInstanceId)).toSorted()).toEqual(
-        [first.goalInstanceId, second.goalInstanceId].toSorted(),
-      );
-    }).pipe(Effect.provide([NodeFileSystem.layer, NodePath.layer])),
   );
 
   it.effect("takes only the PreReleaseReview answers the target branch and gh allow", () =>

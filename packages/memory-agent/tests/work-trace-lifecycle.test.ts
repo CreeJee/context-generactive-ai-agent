@@ -4,7 +4,6 @@ import { describe, expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
 import { Database } from "../src/db/database.ts";
 import { OrchestratorNotifications } from "../src/sessions/orchestrator-notifications.ts";
-import { ArtifactLocator } from "../src/work-trace/contracts.ts";
 import {
   LifecycleOutcome,
   LifecycleRequest,
@@ -169,7 +168,7 @@ describe("Work Trace task lifecycle", () => {
           );
           const archived = yield* trace.finalizeTaskLifecycle(requested.operationId);
           expect(LifecycleOutcome.$is("completed")(archived) && archived.intent).toBe("archive");
-          expect((yield* trace.taskTree("s1"))[0]?.status).toBe("archived");
+          expect((yield* trace.tasks("s1"))[0]?.status).toBe("archived");
           expect(
             yield* sqlGet(
               `SELECT json_extract(payload, '$.kind') AS kind FROM orchestrator_notifications
@@ -191,7 +190,7 @@ describe("Work Trace task lifecycle", () => {
           expect(LifecycleOutcome.$is("completed")(restoredOutcome) && restoredOutcome.intent).toBe(
             "restore",
           );
-          expect((yield* trace.taskTree("s1"))[0]?.status).toBe("cancelled");
+          expect((yield* trace.tasks("s1"))[0]?.status).toBe("cancelled");
         }),
       ),
   );
@@ -265,16 +264,14 @@ describe("Work Trace task lifecycle", () => {
           const trace = yield* WorkTraceStore;
           yield* seed();
           const handle = yield* start(trace);
-          yield* trace.recordArtifact({
-            handle,
-            kind: "file",
-            locator: ArtifactLocator.cases.file.make({
-              path: "secret.txt",
-              sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            }),
-            mediaType: "text/plain",
-            verification: "verified",
-          });
+          // Releases up to 0.11.4 recorded the files a subagent wrote.
+          yield* sqlRun(
+            `INSERT INTO work_artifacts
+               (id, task_id, attempt_id, kind, locator, media_type, verification, created_at, updated_at)
+             VALUES ('artifact-1', ?, ?, 'file', '{"path":"secret.txt"}', 'text/plain', 'verified', 1, 1)`,
+            handle.taskId,
+            handle.id,
+          );
           yield* trace.transitionAttempt(
             handle,
             "s1",
@@ -300,19 +297,31 @@ describe("Work Trace task lifecycle", () => {
           const deleted = yield* trace.finalizeTaskLifecycle(operationId);
           expect(LifecycleOutcome.$is("completed")(deleted)).toBe(true);
           expect(deleted).toMatchObject({ intent: "delete", receiptId: expect.any(String) });
-          expect((yield* trace.taskTree("s1"))[0]).toMatchObject({
-            status: "deleted",
+          expect((yield* trace.tasks("s1"))[0]?.status).toBe("deleted");
+          expect(
+            yield* sqlGet(
+              `SELECT title, request, active_attempt_id, deleted_at, purge_receipt_id
+               FROM work_tasks WHERE id = ?`,
+              handle.taskId,
+            ),
+          ).toEqual({
             title: "Deleted task",
             request: "",
-            activeAttemptId: null,
-            deletedAt: expect.any(Number),
-            purgeReceiptId: expect.any(String),
+            active_attempt_id: null,
+            deleted_at: expect.any(Number),
+            purge_receipt_id: expect.any(String),
           });
-          expect((yield* trace.artifactsForTask(handle.taskId))[0]).toMatchObject({
+          expect(
+            yield* sqlGet(
+              `SELECT locator, media_type, verification, source_deleted_at FROM work_artifacts
+               WHERE task_id = ?`,
+              handle.taskId,
+            ),
+          ).toEqual({
             locator: null,
-            mediaType: null,
+            media_type: null,
             verification: "source_deleted",
-            sourceDeletedAt: expect.any(Number),
+            source_deleted_at: expect.any(Number),
           });
           expect(
             yield* sqlGet(
@@ -374,7 +383,7 @@ describe("Work Trace task lifecycle", () => {
         });
         expect(LifecycleRequest.$is("requested")(requested)).toBe(true);
         yield* trace.recoverLifecycleOperations();
-        expect((yield* trace.taskTree("s1"))[0]?.status).toBe("deleted");
+        expect((yield* trace.tasks("s1"))[0]?.status).toBe("deleted");
         yield* trace.recoverLifecycleOperations();
         expect(yield* sqlGet("SELECT count(*) AS count FROM purge_receipts")).toEqual({
           count: 1,

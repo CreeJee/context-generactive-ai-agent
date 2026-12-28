@@ -137,13 +137,6 @@ const make = Effect.gen(function* () {
     execute: (runId) => sql`SELECT count(*) AS "count" FROM owner_workflow_executions
       WHERE ${readable} AND ${ofRun(runId)}`,
   });
-  const storedViews = SqlSchema.findAll({
-    Request: Schema.String,
-    Result: ProviderRetryViewRow,
-    execute: (runId) => sql`SELECT ${viewColumns} FROM owner_workflow_executions
-      WHERE ${readable} AND ${ofRun(runId)}
-      ORDER BY json_extract(payload_json, '$.sequence')`,
-  });
   const pendingOfRun = SqlSchema.findAll({
     Request: Schema.String,
     Result: ProviderRetryWaitPayload,
@@ -274,12 +267,6 @@ const make = Effect.gen(function* () {
     /** Whether any wait, pending or ended, was ever stored for the run. */
     hasWaits: (runId: string) =>
       Effect.map(stored("provider-retry.stored")(runHasWaits(runId)), (row) => row.stored),
-
-    /** Every wait stored for the run, pending or ended, oldest first. */
-    waitsFor: (
-      runId: string,
-    ): Effect.Effect<readonly ProviderRetryView[], OwnerWorkflowStorageError> =>
-      stored("provider-retry.run")(storedViews(runId)),
 
     /** The runs with a wait still pending, in every session. */
     pendingRuns: stored("provider-retry.runs")(pendingRunRows()),

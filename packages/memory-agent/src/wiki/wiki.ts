@@ -6,7 +6,6 @@ import {
   Effect,
   Layer,
   Match,
-  Number as Num,
   Option,
   Schema,
 } from "effect";
@@ -35,7 +34,6 @@ import {
   WikiConflict,
   WikiEntryKind,
   WikiIndex,
-  WikiRevisionNotFound,
   type WikiView,
 } from "./contracts.ts";
 
@@ -277,22 +275,8 @@ const make = Effect.gen(function* () {
           AND entry IS NOT NULL`,
     });
 
-  /** Base's entries at `revision`: for each key, the last promotion up to it, unless it deleted it. */
-  const entriesAtRevision = (projectId: string, revision: number) => sql`
-    SELECT kind, entry_key, entry, 0 AS from_overlay FROM (
-      SELECT overlay_entry.kind, overlay_entry.entry_key, overlay_entry.entry,
-        row_number() OVER (
-          PARTITION BY overlay_entry.kind, overlay_entry.entry_key ORDER BY overlay.promoted_revision DESC
-        ) AS recency
-      FROM wiki_overlays overlay
-      JOIN wiki_overlay_entries overlay_entry
-        ON overlay_entry.project_id = overlay.project_id AND overlay_entry.goal_instance_id = overlay.goal_instance_id
-      WHERE overlay.project_id = ${projectId} AND overlay.status = 'promoted'
-        AND overlay.promoted_revision <= ${revision})
-    WHERE recency = 1 AND entry IS NOT NULL`;
-
   /** A query giving entry rows (kind, entry_key, entry, from_overlay), as the view reads them. */
-  type EntriesQuery = ReturnType<typeof entriesAtRevision>;
+  type EntriesQuery = ReturnType<typeof effectiveEntries>;
 
   /**
    * Domain pages with their rules as rows (value, fromOverlay), by slug; rules without a page head
@@ -371,21 +355,6 @@ const make = Effect.gen(function* () {
   /** Base with the active Overlay applied and the entries it changed marked. */
   const readOverlayView = Effect.fn("Wiki.readOverlayView")(function* (overlay: Overlay) {
     return yield* readViewOf(effectiveEntries(overlay.projectId, Option.some(overlay)));
-  });
-
-  /**
-   * Base as it was at `revision`, rebuilt from the promotions up to it. Fails with
-   * `WikiRevisionNotFound` for a revision Base has never been at.
-   */
-  const readBaseAtRevision = Effect.fn("Wiki.readBaseAtRevision")(function* (
-    projectId: string,
-    revision: number,
-  ) {
-    const baseRevision = yield* baseRevisionOf(projectId);
-    if (!Num.between(revision, { minimum: 0, maximum: baseRevision })) {
-      return yield* WikiRevisionNotFound.make({ projectId, revision });
-    }
-    return yield* readViewOf(entriesAtRevision(projectId, revision));
   });
 
   /** The one JSON value an aggregate query gives in its `value` column, decoded. */
@@ -691,38 +660,6 @@ const make = Effect.gen(function* () {
         ) AS value`,
       OverlayChanges,
     );
-  });
-
-  const listEntryPromotions = SqlSchema.findAll({
-    Request: Schema.Struct({
-      projectId: Schema.String,
-      kind: WikiEntryKind,
-      entryKey: Schema.String,
-    }),
-    Result: Schema.Struct({
-      revision: Schema.Int,
-      goalInstanceId: Schema.String,
-      promotedAt: Schema.String,
-      entry: Schema.OptionFromNullOr(Schema.String),
-    }),
-    execute: ({ projectId, kind, entryKey }) => sql`
-      SELECT overlay.promoted_revision AS revision, overlay.goal_instance_id AS "goalInstanceId",
-        overlay.closed_at AS "promotedAt", overlay_entry.entry
-      FROM wiki_overlays overlay
-      JOIN wiki_overlay_entries overlay_entry
-        ON overlay_entry.project_id = overlay.project_id AND overlay_entry.goal_instance_id = overlay.goal_instance_id
-      WHERE overlay.project_id = ${projectId} AND overlay.status = 'promoted'
-        AND overlay_entry.kind = ${storedEntryKind(kind)} AND overlay_entry.entry_key = ${entryKey}
-      ORDER BY overlay.promoted_revision`,
-  });
-
-  /** Every promotion that set or deleted one entry, oldest first; a deletion has no entry. */
-  const listEntryHistory = Effect.fn("Wiki.listEntryHistory")(function* (
-    projectId: string,
-    kind: WikiEntryKind,
-    entryKey: string,
-  ) {
-    return yield* listEntryPromotions({ projectId, kind, entryKey });
   });
 
   /**
@@ -1196,7 +1133,6 @@ const make = Effect.gen(function* () {
   });
 
   return {
-    openOverlay,
     openWikiProposal,
     openUserEdit,
     activeOverlay,
@@ -1220,7 +1156,6 @@ const make = Effect.gen(function* () {
     readBase,
     readGoalView,
     readOverlayView,
-    readBaseAtRevision,
     findDomainPage,
     findKnowledgeArticle,
     findAdr,
@@ -1231,7 +1166,6 @@ const make = Effect.gen(function* () {
     listChallengedProvenance,
     readBaseKeys,
     readOverlayChanges,
-    listEntryHistory,
     promoteOverlay,
     discardOverlay,
     discardPendingWikiProposals,

@@ -1,6 +1,5 @@
 import { Effect, Option } from "effect";
 import { expect } from "vite-plus/test";
-import { AgentChat } from "../../src/agent/chat.ts";
 import { RunStore } from "../../src/loop/store.ts";
 import { Nodes } from "../../src/memory/nodes.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
@@ -104,20 +103,6 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })(
           yield* reloaded.resolve(() => true);
           expect(reloaded.answer()).toContain("approved-output");
         }),
-    );
-
-    it.effect("a broken approval continuation can be discarded without running the tool", () =>
-      Effect.gen(function* () {
-        const { sessionId } = yield* pendingApproval();
-        const agent = yield* AgentChat;
-        expect(yield* agent.discardInterrupts(sessionId)).toEqual({ discarded: 1 });
-        expect(yield* (yield* RunStore).pendingInterrupts(sessionId)).toEqual([]);
-        expect(yield* agent.status(sessionId)).toMatchObject({
-          running: null,
-          lastRun: { status: "failed", error: { code: "interrupt_continuation_lost" } },
-        });
-        expect(yield* kinds(yield* Nodes, sessionId)).not.toContain("tool_result");
-      }),
     );
   },
 );

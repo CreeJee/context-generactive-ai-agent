@@ -277,7 +277,7 @@ const recorderFor = Effect.fnUntraced(function* (binding: RunBinding) {
       Effect.asVoid,
     );
 
-  return { hide, permissionOf, recordStep, recordAnswer, recordPartial };
+  return { hide, recordStep, recordAnswer, recordPartial };
 });
 
 const recordedCallOf = (call: typeof StoredToolCall.Type) => ({

@@ -62,7 +62,7 @@ describe("AppEvents", () => {
         const ready = yield* Deferred.make<void>();
         const reading = yield* Effect.forkChild(
           Stream.runCollect(
-            (yield* events.globalStream).pipe(
+            (yield* events.allStream).pipe(
               Stream.tap(() => Deferred.succeed(ready, undefined)),
               Stream.take(2),
             ),
@@ -76,7 +76,7 @@ describe("AppEvents", () => {
         expect(heartbeat?.event).toBe("heartbeat");
         expect([{ at: 15_000 }, { at: 30_000 }]).toContainEqual(heartbeat?.data);
         yield* events.publishGlobal("auth");
-        expect(yield* Stream.runHead(yield* events.globalStream)).toEqual(
+        expect(yield* Stream.runHead(yield* events.allStream)).toEqual(
           Option.some({ event: "ready", data: { revision: 1 } }),
         );
       }),
@@ -121,7 +121,7 @@ describe("AppEvents", () => {
       const ready = yield* Deferred.make<void>();
       const reading = yield* Effect.forkChild(
         Stream.runCollect(
-          (yield* events.globalStream).pipe(Stream.tap(() => Deferred.succeed(ready, undefined))),
+          (yield* events.allStream).pipe(Stream.tap(() => Deferred.succeed(ready, undefined))),
         ),
       );
       yield* Deferred.await(ready);

@@ -261,21 +261,6 @@ testAgent()("MCP servers of a project", (it) => {
   );
 
   it.effect(
-    "read-only phases get only the tools a server marks read-only",
-    () =>
-      Effect.gen(function* () {
-        const servers = yield* McpServers;
-        const { project, fake } = yield* freshProject;
-        yield* writeJson(fake.config, { mcpServers: { fake: fake.entry() } });
-        yield* servers.setTrusted(project, "project", "fake", true);
-        const { tools, guides } = yield* servers.readOnlyRunTools(project);
-        expect(tools.map((tool) => tool.tool.name)).toEqual([mcpToolName("fake", "where")]);
-        expect(guides.map((guide) => guide.server)).toEqual(["fake"]);
-      }),
-    serverStartTimeout,
-  );
-
-  it.effect(
     "an editor's server serves its conversation only, with no trust step and its values as written",
     () =>
       Effect.gen(function* () {
@@ -418,7 +403,8 @@ testAgent()("MCP servers of a project", (it) => {
         const { project, fake } = yield* freshProject;
         yield* writeJson(fake.config, { mcpServers: { fake: fake.entry() } });
         yield* servers.setTrusted(project, "project", "fake", true);
-        const readOnlyNames = Effect.map(servers.readOnlyRunTools(project), ({ tools }) =>
+        const session = (yield* (yield* Sessions).create(project.id)).id;
+        const readOnlyNames = Effect.map(servers.cardRunTools(project, session), ({ tools }) =>
           tools.map((tool) => tool.tool.name),
         );
         const set = (tool: string, value: boolean | null) =>

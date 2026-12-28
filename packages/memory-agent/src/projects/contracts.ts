@@ -1,5 +1,4 @@
 import { Schema } from "effect";
-import { JsonTaggedUnion } from "../json-tagged-union.ts";
 
 /**
  * Projects as the page reads and changes them. This module imports no server code, so the browser
@@ -41,12 +40,3 @@ export type Project = typeof Project.Type;
 /** A project as the list shows it: also whether its folder was gone when the list was read. */
 export const ListedProject = Schema.Struct({ ...Project.fields, folderMissing: Schema.Boolean });
 export type ListedProject = typeof ListedProject.Type;
-
-/** What the host's folder dialog answered. */
-export const FolderPick = JsonTaggedUnion({
-  picked: { root: Schema.String },
-  cancelled: {},
-  /** No dialog on this host (no GUI tool, or it failed to start): the path is typed instead. */
-  unavailable: {},
-});
-export type FolderPick = typeof FolderPick.Type;

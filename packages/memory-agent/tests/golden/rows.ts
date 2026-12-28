@@ -248,12 +248,6 @@ const conversationRows = Effect.fnUntraced(function* (sessionId: string) {
        WHERE t.origin_session_id = ? ORDER BY a.rowid`,
       sessionId,
     ),
-    artifacts: yield* rows(
-      `SELECT w.task_id, w.kind, w.locator, w.media_type, w.verification
-       FROM work_artifacts w JOIN work_tasks t ON t.id = w.task_id
-       WHERE t.origin_session_id = ? ORDER BY w.rowid`,
-      sessionId,
-    ),
     notifications: yield* rows(
       `SELECT json_extract(payload, '$.taskId') AS task_id,
          json_extract(payload, '$.parentRunId') AS parent_run_id,

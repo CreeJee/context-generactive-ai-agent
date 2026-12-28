@@ -19,7 +19,7 @@ import {
   SessionSummary,
   SummaryEnd,
 } from "../chat-store/metadata.ts";
-import { interruptContinuationLostCode, type RunStatus } from "../agent/run-state.ts";
+import type { RunStatus } from "../agent/run-state.ts";
 import { cutFromOutside } from "../runtime/shown-failure.ts";
 import {
   StoredInterruptPayload,
@@ -664,33 +664,6 @@ const make = Effect.gen(function* () {
   const hasPendingInterrupts = (threadId: string) =>
     Effect.map(anyPending(threadId), (row) => row.pending);
 
-  const waitingRunRows = SqlSchema.findAll({
-    Request: Schema.Array(Schema.String),
-    Result: Schema.Struct({
-      threadId: Schema.String,
-      runId: Schema.String,
-      requestedAt: Schema.Finite,
-      toolNames: Schema.fromJsonString(Schema.Array(Schema.String)),
-    }),
-    execute: (threadIds) => sql`
-      SELECT thread_id AS "threadId", run_id AS "runId", min(requested_at) AS "requestedAt",
-        json_group_array(CASE json_extract(payload, '$.reason')
-            WHEN 'tool_call' THEN json_extract(payload, '$.metadata.toolName')
-            ELSE json_extract(payload, '$.metadata.payload.toolName') END
-          ORDER BY requested_at, seq) AS "toolNames"
-      FROM chat_interrupts
-      WHERE thread_id IN ${sql.in(threadIds)} AND status = 'pending'
-      GROUP BY thread_id, run_id
-      ORDER BY min(requested_at)`,
-  });
-
-  /**
-   * The runs of these threads that wait for the user's answers: when the first was asked and the
-   * tools each answer is for, in the order they were asked.
-   */
-  const waitingRunsOf = (threadIds: ReadonlyArray<string>) =>
-    Arr.isReadonlyArrayNonEmpty(threadIds) ? waitingRunRows(threadIds) : Effect.succeed([]);
-
   /** Asks the user: one pending row per interrupt of the run. */
   const createInterrupts = Effect.fn("RunStore.createInterrupts")(function* (
     run: { readonly runId: string; readonly threadId: string },
@@ -773,35 +746,6 @@ const make = Effect.gen(function* () {
           discard: true,
           concurrency: 1,
         });
-      }),
-    );
-  });
-
-  /**
-   * Retires the approvals a page can still show after their continuation was lost. The
-   * approval-required tool never runs: the interrupts are cancelled and their run fails, so the
-   * thread can take a new run. Gives how many interrupts it cancelled.
-   */
-  const discardPendingInterrupts = Effect.fn("RunStore.discardPendingInterrupts")(function* (
-    threadId: string,
-  ) {
-    const discardedAt = yield* Clock.currentTimeMillis;
-    return yield* sql.withTransaction(
-      Effect.gen(function* () {
-        const discarded = yield* sql`
-          UPDATE chat_interrupts SET status = 'cancelled', resolved_at = ${discardedAt}
-          WHERE thread_id = ${threadId} AND status = 'pending'
-          RETURNING interrupt_id`;
-        yield* Effect.when(
-          sql`
-            UPDATE chat_runs
-            SET status = 'failed', finished_at = ${discardedAt},
-                error = 'The approval continuation was no longer available, so the request was discarded.',
-                error_code = ${interruptContinuationLostCode}
-            WHERE thread_id = ${threadId} AND status IN ('running', 'interrupted')`,
-          Effect.succeed(discarded.length > 0),
-        );
-        return discarded.length;
       }),
     );
   });
@@ -921,10 +865,8 @@ const make = Effect.gen(function* () {
     pendingInterrupts,
     pendingInterruptsOfRun,
     hasPendingInterrupts,
-    waitingRunsOf,
     createInterrupts,
     commitInterrupts,
-    discardPendingInterrupts,
     metadata,
     chatMetadata,
   };

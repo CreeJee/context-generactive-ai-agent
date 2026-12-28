@@ -322,7 +322,6 @@ const make = Effect.gen(function* () {
      * first batches; the rest of a migrated backlog waits for the fibre that drains it.
      */
     indexUpTo: (budget: number, batchSize = 64) => drain(indexBatch, budget, batchSize),
-    lexicalBatch,
     /** Applies journaled node changes to the lexical index until none is left. */
     lexicalAll: (batchSize = 512) => drain(lexicalBatch, Number.POSITIVE_INFINITY, batchSize),
     /** Applies at most `budget` journaled changes; the rest wait for the fibre that drains them. */

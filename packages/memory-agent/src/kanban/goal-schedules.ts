@@ -207,11 +207,6 @@ const make = Effect.gen(function* () {
       ),
       (found) => Option.fromUndefinedOr(found[0]),
     );
-  const forProject = (projectId: string) =>
-    schedules(
-      sql`SELECT ${columns} FROM ${scheduled} WHERE ss.project_id = ${projectId}
-          ORDER BY s.created_at`,
-    );
   const goalIds = <A>(query: Effect.Effect<ReadonlyArray<A>, SqlError.SqlError>) =>
     query.pipe(
       Effect.flatMap(Schema.decodeUnknownEffect(GoalIdsRow)),
@@ -266,7 +261,6 @@ const make = Effect.gen(function* () {
     }),
 
     get,
-    forProject,
 
     /**
      * The project's other kanban Goals this Goal may wait for, oldest first: each still its

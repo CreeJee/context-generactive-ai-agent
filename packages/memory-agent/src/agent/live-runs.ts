@@ -21,13 +21,10 @@ export const createLiveRuns = Effect.gen(function* () {
     get: (sessionId: string): Effect.Effect<LiveRun | null> =>
       Effect.map(Ref.get(held), ({ runs }) => Option.getOrNull(HashMap.get(runs, sessionId))),
 
-    /** The sessions whose run is producing now. */
-    sessionIds: Effect.map(Ref.get(held), ({ runs }): readonly string[] => [...HashMap.keys(runs)]),
-
     /**
      * Runs `write` while nothing else may start on the session: a run saves the whole conversation
      * after each step, so a message appended beside one would be overwritten. Null when a run or
-     * another write holds the session. The hold is not a run: `get` and `sessionIds` do not show it.
+     * another write holds the session. The hold is not a run: `get` does not show it.
      */
     writing: <A, E, R>(
       sessionId: string,

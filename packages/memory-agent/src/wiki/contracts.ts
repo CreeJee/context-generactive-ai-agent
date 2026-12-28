@@ -279,15 +279,6 @@ export class OverlayNotFound extends Schema.TaggedError<
   goalInstanceId: Schema.String,
 }) {}
 
-/** The project's Base has never been at this revision. */
-export class WikiRevisionNotFound extends Schema.TaggedError<
-  WikiRevisionNotFound,
-  { readonly brand: unique symbol }
->()("WikiRevisionNotFound", {
-  projectId: Schema.String,
-  revision: Schema.Int,
-}) {}
-
 /** The Goal's Overlay is approved (spec locked) and refuses writes until it is reopened. */
 export class OverlayLocked extends Schema.TaggedError<
   OverlayLocked,

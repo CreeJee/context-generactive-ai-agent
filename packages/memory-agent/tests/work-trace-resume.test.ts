@@ -3,12 +3,7 @@ import { SqlClient } from "effect/sql";
 import { describe, expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
 import { Database } from "../src/db/database.ts";
-import {
-  ResumeClaim,
-  TaskArchive,
-  WorkTraceStore,
-  type AttemptHandle,
-} from "../src/work-trace/store.ts";
+import { ResumeClaim, WorkTraceStore } from "../src/work-trace/store.ts";
 import { sqlAll, sqlGet, sqlRun } from "./support/sql.ts";
 
 const AttemptLineage = Schema.Struct({
@@ -49,24 +44,7 @@ const seed = Effect.fnUntraced(function* () {
   );
 });
 
-const toolCall = Effect.fnUntraced(function* (
-  trace: WorkTraceStore["Service"],
-  handle: AttemptHandle,
-  toolCallId: string,
-  finished: boolean,
-) {
-  yield* trace.beat(handle, "s1", { state: "working", step: `Running write_file ${toolCallId}` });
-  if (finished)
-    yield* trace.beat(handle, "s1", {
-      state: "working",
-      step: `Finished write_file ${toolCallId}`,
-    });
-});
-
-const interruptedAttempt = Effect.fnUntraced(function* (
-  trace: WorkTraceStore["Service"],
-  uncertain: readonly string[] = [],
-) {
+const interruptedAttempt = Effect.fnUntraced(function* (trace: WorkTraceStore["Service"]) {
   const handle = yield* trace.startAttempt({
     sessionId: "s1",
     parentRunId: "parent-1",
@@ -78,11 +56,6 @@ const interruptedAttempt = Effect.fnUntraced(function* (
     threadId: "subagent-agent-1",
   });
   yield* trace.transitionAttempt(handle, "s1", "running", "attempt_started", "Started");
-  yield* toolCall(trace, handle, "tool-complete", true);
-  yield* Effect.forEach(uncertain, (toolCallId) => toolCall(trace, handle, toolCallId, false), {
-    discard: true,
-    concurrency: 1,
-  });
   yield* trace.transitionAttempt(
     handle,
     "s1",
@@ -157,24 +130,6 @@ describe("Work Trace logical resume", () => {
       ),
   );
 
-  it.effect("starts a retry without asking when a tool call never finished", () =>
-    run(
-      Effect.gen(function* () {
-        const trace = yield* WorkTraceStore;
-        yield* seed();
-        const previous = yield* interruptedAttempt(trace, ["tool-uncertain"]);
-        const claim = yield* trace.claimResume({
-          sessionId: "s1",
-          taskId: previous.taskId,
-          expectedAttemptId: previous.id,
-          parentRunId: "parent-2",
-          parentToolCallId: "call-resume-1",
-        });
-        expect(ResumeClaim.$is("started")(claim)).toBe(true);
-      }),
-    ),
-  );
-
   it.effect("keeps the task's rows after the origin session and agent are deleted", () =>
     run(
       Effect.gen(function* () {
@@ -184,7 +139,7 @@ describe("Work Trace logical resume", () => {
         yield* sqlRun("DELETE FROM subagents WHERE id = 'agent-1'");
         yield* sqlRun("DELETE FROM sessions WHERE id = 's1'");
 
-        expect(yield* trace.taskTree("s1")).toEqual([]);
+        expect(yield* trace.tasks("s1")).toEqual([]);
         expect(
           yield* sqlAll(
             "SELECT id, project_id, origin_session_id, agent_id, agent_name FROM work_tasks",
@@ -211,18 +166,13 @@ describe("Work Trace logical resume", () => {
     ),
   );
 
-  it.effect("archives only an ended task and keeps its trace while blocking resume", () =>
+  it.effect("does not start a retry of an archived task", () =>
     run(
       Effect.gen(function* () {
         const trace = yield* WorkTraceStore;
         yield* seed();
         const handle = yield* interruptedAttempt(trace);
-
-        expect(yield* trace.archiveTask("s1", handle.taskId)).toEqual(
-          TaskArchive.archived({ taskId: handle.taskId }),
-        );
-        expect((yield* trace.taskTree("s1"))[0]?.status).toBe("archived");
-        expect((yield* trace.taskDetail("s1", handle.taskId))?.attempts).toHaveLength(1);
+        yield* sqlRun("UPDATE work_tasks SET archived_at = 1 WHERE id = ?", handle.taskId);
         expect(
           yield* trace.claimResume({
             sessionId: "s1",

@@ -6,7 +6,7 @@
 
 ## Interface
 
-- `ExecutionAdmission` — Context.Service(`memory-agent/runtime/execution-admission/ExecutionAdmission`). workflow/model/tool마다 active·queued 게이트를 두고 `acquire`, `run`, `snapshot`, `limits`를 제공함. `ExecutionAdmission.layer(limits?)`는 limits가 없으면 env Config에서 한도를 읽음
+- `ExecutionAdmission` — Context.Service(`memory-agent/runtime/execution-admission/ExecutionAdmission`). workflow/model/tool마다 active·queued 게이트를 두고 `run`, `snapshot`, `limits`를 제공함. `ExecutionAdmission.layer(limits?)`는 limits가 없으면 env Config에서 한도를 읽음
 - `ExecutionSaturated` / `AdmissionWait`(`forever` | `upTo{duration}`) / `ExecutionAdmissionKind` / `ExecutionAdmissionLimits` / `defaultExecutionAdmissionLimits` / `GateLimits` / `ExecutionAdmissionSnapshot` — 실행 허용 게이트의 오류·대기 정책·한도 스키마와 기본값(workflow 32/64, model 8/16, tool 16/64)
 - `DefectReporter` — Context.Reference. `report(DefectEvent)`와 `recent`를 가지며 기본값은 no-op임. 앱이 Discord reporter(`report/defect-reports.ts`)를 제공함. 타입 `DefectEvent`, `RecentDefect`
 - `tagOf` / `tagOfUnknown` / `reasonTagOf` / `failureNameOf` / `failureNameOfUnknown` / `causeTagsOf` — 실패의 `_tag`(와 `reason._tag`)를 읽는 유일한 지점. 실패의 이름은 태그에 태그 붙은 reason을 붙인 것임(예: `SqlError:LockTimeoutError`). `causeTagsOf`는 실패 자신의 reason 다음부터 `cause` 사슬을 따라 이름을 모으고, 태그 없는 cause에서 멈춤

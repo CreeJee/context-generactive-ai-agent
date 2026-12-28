@@ -385,7 +385,6 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
           }),
         ),
       queue: ({ params: { session } }) => refusalsOnly(chat.queued(session)),
-      notifications: ({ params: { session } }) => refusalsOnly(chat.waitingNotifications(session)),
       enqueue: ({ params: { session }, payload }) =>
         refusalsOnly(chat.enqueue(session, payload)).pipe(
           Effect.tap(() => events.publishSession(session, "queue")),
@@ -444,7 +443,6 @@ export const SessionsApiHandlers = HttpApiBuilder.group(
           Effect.tap(() => events.publishSession(session, "run-state")),
         ),
       compact: ({ params: { session } }) => refusalsOnly(chat.compact(session)),
-      discardInterrupts: ({ params: { session } }) => refusalsOnly(chat.discardInterrupts(session)),
       setModel: ({ params: { session }, payload: { model } }) =>
         Effect.gen(function* () {
           // A model of its own must be one its provider lists; none needs no check.

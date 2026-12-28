@@ -48,47 +48,6 @@ const seedBase = Effect.gen(function* () {
 });
 
 describe("Wiki", () => {
-  it.effect("rebuilds Base at any revision from its promotions, and the latest equals Base", () =>
-    Effect.gen(function* () {
-      const wiki = yield* seedBase;
-      const baseAtRevision1 = yield* wiki.readBase("project");
-
-      yield* wiki.putDomainPage("project", "correction", page("order", "주문서"));
-      yield* wiki.putDomainPage("project", "correction", page("refund", "환불"));
-      yield* wiki.deleteVocabularyTerm("project", "correction", "주문");
-      yield* wiki.putVocabularyTerm("project", "correction", term("발주", "Order"));
-      yield* wiki.promoteOverlay("correction");
-      const baseAtRevision2 = yield* wiki.readBase("project");
-
-      yield* wiki.deleteDomainPage("project", "removal", "refund");
-      yield* wiki.promoteOverlay("removal");
-      const baseAtRevision3 = yield* wiki.readBase("project");
-
-      expect(yield* wiki.readBaseAtRevision("project", 1)).toEqual(baseAtRevision1);
-      expect(yield* wiki.readBaseAtRevision("project", 2)).toEqual(baseAtRevision2);
-      expect(yield* wiki.readBaseAtRevision("project", 3)).toEqual(baseAtRevision3);
-      expect(baseAtRevision3.domainPages.map(({ value }) => value.title)).toEqual(["주문서"]);
-
-      const orderPageHistory = yield* wiki.listEntryHistory("project", "domain_page", "order");
-      expect(
-        orderPageHistory.map(({ revision, goalInstanceId }) => [revision, goalInstanceId]),
-      ).toEqual([
-        [1, "seed"],
-        [2, "correction"],
-      ]);
-      const refundPageHistory = yield* wiki.listEntryHistory("project", "domain_page", "refund");
-      expect(
-        refundPageHistory.map(({ revision, entry }) => [revision, Option.isSome(entry)]),
-      ).toEqual([
-        [2, true],
-        [3, false],
-      ]);
-
-      const revisionNotFound = yield* Effect.flip(wiki.readBaseAtRevision("project", 4));
-      expect(revisionNotFound._tag).toBe("WikiRevisionNotFound");
-    }).pipe(withWiki),
-  );
-
   it.effect("refuses to rewrite or remove a promotion, and still lets a draft change", () =>
     Effect.gen(function* () {
       yield* seedBase;
@@ -263,7 +222,7 @@ describe("Wiki", () => {
     }).pipe(withWiki),
   );
 
-  it.effect("hides deleted entries from the Goal's view", () =>
+  it.effect("hides deleted entries from the Goal's view, and from Base once promoted", () =>
     Effect.gen(function* () {
       const wiki = yield* seedBase;
       yield* wiki.deleteDomainPage("project", "goal", "order");
@@ -272,6 +231,11 @@ describe("Wiki", () => {
       expect(view.domainPages).toEqual([]);
       expect(view.vocabularyTerms).toEqual([]);
       expect((yield* wiki.readBase("project")).domainPages).toHaveLength(1);
+
+      yield* wiki.promoteOverlay("goal");
+      const base = yield* wiki.readBase("project");
+      expect(base.domainPages).toEqual([]);
+      expect(base.vocabularyTerms).toEqual([]);
     }).pipe(withWiki),
   );
 

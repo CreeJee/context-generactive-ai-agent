@@ -55,7 +55,6 @@ export interface AppEventsApi {
    */
   readonly sessionStream: (sessionId: string) => Effect.Effect<Stream.Stream<AppEventFrame>>;
   readonly projectStream: (projectId: string) => Effect.Effect<Stream.Stream<AppEventFrame>>;
-  readonly globalStream: Effect.Effect<Stream.Stream<AppEventFrame>>;
   readonly allStream: Effect.Effect<Stream.Stream<AppEventFrame>>;
 }
 
@@ -138,7 +137,6 @@ const make = Effect.fnUntraced(function* (options: {
       stream((event) => event.scope === "session" && event.sessionId === sessionId),
     projectStream: (projectId: string) =>
       stream((event) => event.scope === "project" && event.projectId === projectId),
-    globalStream: stream((event) => event.scope === "global"),
     allStream: stream(() => true),
   } satisfies AppEventsApi;
 });

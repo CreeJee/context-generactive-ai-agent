@@ -356,7 +356,7 @@ export {
   ProjectVocabularyTerms,
   TermSource,
 } from "./projects/vocabulary-terms.ts";
-export { FolderPick, ListedProject } from "./projects/contracts.ts";
+export { ListedProject } from "./projects/contracts.ts";
 export { ProjectVocabulary } from "./projects/project-vocabulary.ts";
 export { projectAtFolder, projectOfFolder } from "./projects/folder-project.ts";
 export { Session, SessionFolderRejected, SessionNotFound, Sessions } from "./sessions/sessions.ts";
@@ -423,7 +423,6 @@ export {
   goalDecisionCardId,
   type DecisionAnswerInput,
   DecisionScope,
-  type DecisionInboxItem,
   type DecisionRequestInput,
   type DecisionState,
   type DeveloperDecisionRequest,
@@ -492,7 +491,6 @@ export {
   type QueuedMessage,
   UserMessageDelivery,
 } from "./queue/queue-state.ts";
-export { WaitingNotification, WaitingNotifications } from "./sessions/waiting-notifications.ts";
 export {
   DispatchStoreFailed,
   maxDispatchBodyCharacters,
@@ -695,49 +693,20 @@ export type {
   SubagentView,
 } from "./subagents/subagent-state.ts";
 export {
-  AgentIdentity,
-  AgentIdentityKind,
-  AgentInvocation,
-  AgentRunAttempt,
-  ArtifactKind,
-  ArtifactLocator,
-  ArtifactRef,
   AttemptFailure,
   AttemptFailureReason,
   AttemptFailureStage,
   AttemptStatus,
-  EvidenceVerification,
   HeartbeatState,
-  InvocationKind,
-  InvocationStatus,
-  RedactionState,
-  ResumeReason,
-  RunEvent,
-  RunEventKind,
   TaskStatus,
-  ToolExecutionState,
-  TraceVisibility,
-  WorkTask,
   canTransitionAttempt,
-  isActiveAttemptStatus,
-  isTerminalAttemptStatus,
-  isUserVisibleTrace,
-  resumeCreatesNewAttempt,
 } from "./work-trace/contracts.ts";
 export {
   WorkTraceStore,
-  type AppendEventInput,
   type AttemptHandle,
-  type RecordArtifactInput,
   type ResumeClaim,
   type ResumeContext,
   type StartAttemptInput,
-  type TraceArtifactView,
-  type TraceAttemptView,
-  type TraceEventView,
-  type TraceTaskDetail,
-  type TraceTaskView,
-  type TraceTreeSnapshot,
 } from "./work-trace/store.ts";
 export {
   AppEvents,
@@ -749,7 +718,6 @@ export {
 } from "./events/app-events.ts";
 export { RelayedApprovals, type RelayedRequest } from "./approvals/relayed.ts";
 export { ApprovalRequester, type RelayedApprovalView } from "./approvals/relayed-state.ts";
-export { type WaitingApproval } from "./approvals/waiting-approvals.ts";
 export { KagiTools, kagiInstructions, kagiToolNames, maxPageCharacters } from "./tools/kagi.ts";
 export {
   WebTools,

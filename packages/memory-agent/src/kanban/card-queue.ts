@@ -16,7 +16,6 @@ import {
 import { PersistedQueue } from "effect/persistence";
 import { Activity, DurableQueue, Workflow } from "effect/workflow";
 import { kanbanConcurrencyLimit } from "../config/contracts.ts";
-import type { GlobalConfigFailed } from "../config/global-config.ts";
 import { KanbanSettings } from "../config/kanban-settings.ts";
 import {
   dependenciesCommitted,
@@ -97,11 +96,7 @@ export const CardAttemptExecution = Workflow.make("KanbanCardAttempt", {
  */
 export class CardQueueGate extends Context.Service<
   CardQueueGate,
-  {
-    readonly semaphore: Semaphore.Semaphore;
-    /** Applies the current concurrency setting to new takes. */
-    readonly reconfigure: Effect.Effect<number, GlobalConfigFailed>;
-  }
+  { readonly semaphore: Semaphore.Semaphore }
 >()("memory-agent/kanban/card-queue/CardQueueGate") {
   static readonly layer = Layer.effect(
     CardQueueGate,
@@ -116,12 +111,7 @@ export class CardQueueGate extends Context.Service<
         Effect.forever,
         Effect.forkScoped,
       );
-      return CardQueueGate.of({
-        semaphore,
-        reconfigure: Effect.flatMap(settings.concurrency, ({ effective }) =>
-          Effect.as(semaphore.resize(effective), effective),
-        ),
-      });
+      return CardQueueGate.of({ semaphore });
     }),
   );
 }

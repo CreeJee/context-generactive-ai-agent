@@ -20,7 +20,6 @@ import {
 } from "../../queue/queue-state.ts";
 import { Session } from "../../sessions/contracts.ts";
 import { SkillCatalog } from "../../skills/contracts.ts";
-import { WaitingNotifications } from "../../sessions/waiting-notifications.ts";
 import {
   SubagentMessageSent,
   SubagentStatusView,
@@ -224,9 +223,6 @@ export const EditorMcpServersRequest = Schema.Struct({ servers: Schema.Array(Edi
 /** The editor's servers a conversation kept, by name and transport only. */
 export const EditorMcpServersKept = Schema.Struct({ servers: Schema.Array(EditorMcpServerView) });
 
-/** How many approvals were discarded. */
-export const InterruptsDiscarded = Schema.Struct({ discarded: Schema.Finite });
-
 /** The project the request names is not registered. */
 const UnknownProject = appRefusal(404, ["project_not_found"]);
 
@@ -374,7 +370,7 @@ const WorkflowChangeRefused = appRefusal(409, [
 ]);
 
 /** The archive, restore or delete cannot start; `blocker` says why. */
-export const LifecycleBlocked = LifecycleResult.cases.blocked.pipe(HttpApiSchema.status(409));
+const LifecycleBlocked = LifecycleResult.cases.blocked.pipe(HttpApiSchema.status(409));
 
 /** The session has no such subagent. */
 const UnknownSubagent = appRefusal(404, ["subagent_not_found"]);
@@ -522,8 +518,7 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
       error: [UnknownSession, SessionStorageFailed],
     }),
     /**
-     * A person answers a card's decision, from its board or the project inbox. The same answer
-     * again is accepted.
+     * A person answers a card's decision. The same answer again is accepted.
      */
     HttpApiEndpoint.post("answerDecision", "/api/sessions/:session/decisions/:decision", {
       params: { ...session, decision: Schema.String },
@@ -633,12 +628,6 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
     HttpApiEndpoint.get("queue", "/api/sessions/:session/queue", {
       params: session,
       success: QueueSnapshot,
-      error: UnknownSession,
-    }),
-    /** The orchestrator's notifications that wait for the conversation's next answer. */
-    HttpApiEndpoint.get("notifications", "/api/sessions/:session/notifications", {
-      params: session,
-      success: WaitingNotifications,
       error: UnknownSession,
     }),
     /**
@@ -815,12 +804,6 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
         ExecutionFailed,
         ImageRecordFailed,
       ],
-    }),
-    /** Abandons approvals whose continuation was lost; the approval-required tools never run. */
-    HttpApiEndpoint.post("discardInterrupts", "/api/sessions/:session/interrupts/discard", {
-      params: session,
-      success: InterruptsDiscarded,
-      error: [UnknownSession, RunInProgress],
     }),
   )
   .middleware(SameSite) {}

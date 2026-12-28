@@ -1399,7 +1399,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
               (request) => !DecisionState.$is("Pending")(request.state),
             );
             expect(c.state).toEqual(DecisionState.Closed({ reason: "goal_replaced" }));
-            expect(yield* decisions.inbox(board.projectId)).toEqual([]);
+            expect(yield* decisions.pending(board.sessionId)).toEqual([]);
             // The replaced Goal's worktrees go; b's work stays on its branch.
             yield* eventually(
               worktrees.goalFolder(board.goalInstanceId),

@@ -31,7 +31,6 @@ import {
   Iterable,
   Layer,
   Match,
-  Number as EffectNumber,
   Option,
   Path,
   Queue,
@@ -90,11 +89,7 @@ import { type PermissionApprovalBinding, PermissionApproval } from "../permissio
 import { WorkCheckpoints } from "../checkpoints/work-checkpoints.ts";
 import { Sessions } from "../sessions/sessions.ts";
 import { SessionDispatches } from "../sessions/dispatches.ts";
-import {
-  OrchestratorNotifications,
-  type NotificationEntry,
-} from "../sessions/orchestrator-notifications.ts";
-import type { WaitingNotification } from "../sessions/waiting-notifications.ts";
+import { OrchestratorNotifications } from "../sessions/orchestrator-notifications.ts";
 import { ApprovedTools } from "../tools/approved.ts";
 import { CodeTools, type ProgramCallRefusal } from "../tools/code.ts";
 import {
@@ -127,7 +122,6 @@ import { cardAgentGeneration } from "../kanban/board-run.ts";
 import { plannerMessage, reopenedCardNote } from "../kanban/card-agent-messages.ts";
 import { RelayedApprovals } from "../approvals/relayed.ts";
 import { ApprovalRequester } from "../approvals/relayed-state.ts";
-import { WaitingApproval } from "../approvals/waiting-approvals.ts";
 import { ExternalAgents } from "../external-agents/agents.ts";
 import { MemorySearch, type Match as MemoryMatch } from "../memory/search.ts";
 import { MemoryTools, MemoryToolScope } from "../tools/memory.ts";
@@ -206,7 +200,6 @@ import {
 import { WorkflowTools, workflowInstructions } from "../workflow/tools.ts";
 import { createWorkflowToolRefusalHook, refuseWorkflowToolCall } from "../workflow/tool-refusal.ts";
 import { OutcomeLedger, outcomeStandings } from "../workflow/outcome-ledger.ts";
-import { Boards } from "../workflow/board.ts";
 import {
   type WorkflowBlocker,
   WorkflowExecution,
@@ -230,13 +223,7 @@ import {
   restartNotificationId,
   WorkTraceStore,
 } from "../work-trace/store.ts";
-import {
-  LifecycleResult,
-  type TraceEventsLost,
-  type TraceStreamEvent,
-  type TraceTaskDetail,
-  type TraceTaskView,
-} from "../work-trace/contracts.ts";
+import { LifecycleResult } from "../work-trace/contracts.ts";
 import { AppEvents } from "../events/app-events.ts";
 import { msg } from "@lingui/core/runtime-macro";
 import { i18n } from "../i18n.ts";
@@ -482,7 +469,6 @@ const cancelledByUser = (controller: AbortController) =>
 
 /** Native implementation seam; central services are acquired anew for each construction. */
 const makeAgentChatImplementation = Effect.fnUntraced(function* () {
-  const ownerSignal = yield* Effect.abortSignal;
   const active = yield* ActiveProvider;
   const registry = Option.getOrUndefined(yield* Effect.serviceOption(ProviderRegistry));
   // Retain native code only, never a first-run account, capability or runtime.
@@ -504,10 +490,6 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
   const usageLedger = yield* ApiUsage;
   const events = yield* AppEvents;
   const config = yield* GlobalConfig;
-  const workTraceExposed = Effect.map(
-    config.read,
-    (settings) => settings.workTraceEnabled !== false,
-  );
   /** Which memory a run may reach beyond its own project. Both are off until the user turns them on. */
   const recallScope = config.read.pipe(
     Effect.map((settings) => ({
@@ -618,7 +600,6 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
   const projectVocabulary = yield* ProjectVocabulary;
   const contextEngines = yield* ContextEngines;
   const workflows = yield* Workflows;
-  const boards = yield* Boards;
   const execution = yield* WorkflowExecution;
   const goalExecutions = yield* GoalExecutions;
   const providerRetries = yield* ProviderRetries;
@@ -869,13 +850,6 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         (event) => event.at > stoppedAt,
       );
     }).pipe(fallbackLogged("Goal state unreadable; a stopped run wakes nothing", () => false));
-  /** Refuses while Work Trace is off, or while the settings that say so cannot be read. */
-  const traceShown = workTraceExposed.pipe(
-    Effect.filterOrFail(EffectFunction.identity, () => ({ error: "work_trace_disabled" }) as const),
-    Effect.catchTag("GlobalConfigFailed", () =>
-      Effect.fail({ error: "settings_unavailable" } as const),
-    ),
-  );
   const windowFor = (selection: ModelSelection | null) =>
     selection !== null
       ? Effect.map(active.runtime(selection), (runtime) => ({
@@ -1005,12 +979,6 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
     Effect.flatMap(Effect.orDie(Effect.fromNullishOr(blocker)), (named) =>
       Effect.fail(LifecycleResult.cases.blocked.make({ blocker: named })),
     );
-  /** A task's detail; refused when missing. */
-  const foundTask = (detail: TraceTaskDetail | null) =>
-    detail === null
-      ? Effect.fail({ error: "trace_task_not_found" } as const)
-      : Effect.succeed(detail);
-
   /**
    * A run's log, to follow after `offset`. A bound run's offsets are its committed chunks; another
    * run's are the in-process log's.
@@ -1331,58 +1299,6 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
       });
     });
 
-  /**
-   * A waiting row as the page shows it. `tasks` is the conversation's Work Trace, where the title
-   * of a task whose status changed is found.
-   */
-  const waitingNotification =
-    (tasks: ReadonlyArray<TraceTaskView>) => (entry: NotificationEntry) => {
-      const { id, createdAt, delivery } = entry;
-      if (entry.sender === "conversation") {
-        const { fromSessionId, body } = entry.payload;
-        return sessions.get(fromSessionId).pipe(
-          Effect.map((from) => from.title),
-          // The conversation that left the message no longer exists.
-          Effect.catchTag("SessionNotFound", () => Effect.succeed(null)),
-          Effect.map((fromTitle): WaitingNotification => ({
-            _tag: "Conversation",
-            id,
-            createdAt,
-            fromSessionId,
-            fromTitle,
-            body,
-            delivery,
-          })),
-        );
-      }
-      if (entry.sender === "board")
-        return Effect.succeed<WaitingNotification>({
-          _tag: "BoardCall",
-          id,
-          createdAt,
-          reasons: entry.payload.reasons,
-        });
-      const { payload } = entry;
-      return Effect.succeed<WaitingNotification>(
-        payload._tag === "BackgroundEnd"
-          ? {
-              _tag: "BackgroundEnd",
-              id,
-              createdAt,
-              title: payload.title,
-              kind: payload.kind,
-              status: payload.status,
-            }
-          : {
-              _tag: "TaskStatus",
-              id,
-              createdAt,
-              taskTitle: tasks.find((task) => task.id === payload.taskId)?.title ?? null,
-              kind: payload.kind,
-            },
-      );
-    };
-
   /** Which projects' memory a run's memory tools read. */
   const memoryScopeFor = Effect.fnUntraced(function* (projectId: string, sessionId: string) {
     const { crossProject } = yield* recallScope;
@@ -1666,101 +1582,6 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
   });
 
   const api = {
-    /** The conversation's Work Trace tree; the page shows its running tasks. */
-    traceTree: (sessionId: string) =>
-      Effect.gen(function* () {
-        yield* traceShown;
-        yield* sessions.get(sessionId);
-        return {
-          cursor: yield* workTrace.latestCursor(sessionId),
-          tasks: yield* workTrace.taskTree(sessionId),
-        };
-      }).pipe(Effect.catchTag("SessionNotFound", unknownSession)),
-
-    /** One task with immutable attempt lineage, checkpoints and visible events. */
-    traceTask: (sessionId: string, taskId: string) =>
-      Effect.gen(function* () {
-        yield* traceShown;
-        yield* sessions.get(sessionId);
-        return yield* foundTask(yield* workTrace.taskDetail(sessionId, taskId));
-      }).pipe(Effect.catchTag("SessionNotFound", unknownSession)),
-
-    /** Archive/delete one task, stopping only its live child before finalizing durable lifecycle. */
-    lifecycleTraceTask: (
-      sessionId: string,
-      taskId: string,
-      intent: "archive" | "restore" | "delete",
-      idempotencyKey: string,
-    ) =>
-      Effect.gen(function* () {
-        yield* traceShown;
-        yield* sessions.get(sessionId);
-        const requested = yield* workTrace.requestTaskLifecycle({
-          sessionId,
-          taskId,
-          intent,
-          idempotencyKey,
-        });
-        if (LifecycleRequest.$is("blocked")(requested)) return yield* lifecycleBlocked(requested);
-        if (LifecycleRequest.$is("completed")(requested)) return requested;
-        if (isTruthy(requested.activeAttemptId))
-          yield* subagents.stopTask(taskId).pipe(Effect.timeoutOption(cancelWaitMs));
-        return yield* workTrace.finalizeTaskLifecycle(requested.operationId);
-      }).pipe(Effect.catchTag("SessionNotFound", unknownSession)),
-
-    /**
-     * The conversation's trace events after `after`, then a live tail; only wake-up notifications
-     * are in memory. The service owner's shutdown ends the stream, and so does its reader stopping.
-     */
-    traceStream: (sessionId: string, after: number) =>
-      Effect.gen(function* () {
-        yield* traceShown;
-        yield* sessions.get(sessionId);
-        const continueAfter = (cursor: number, events: ReadonlyArray<TraceStreamEvent>) =>
-          [events, Option.some(cursor)] as const;
-        const frames = Stream.unwrap(
-          Effect.gen(function* () {
-            const initial = yield* workTrace.snapshotEffect({ sessionId, afterCursor: after });
-            const tail = Stream.paginate(initial.cursor, (cursor) =>
-              Effect.gen(function* () {
-                const change = yield* workTrace.waitForChangeEffect({
-                  sessionId,
-                  afterCursor: cursor,
-                });
-                if (change === "heartbeat")
-                  return continueAfter(cursor, [{ event: "heartbeat", data: { cursor } }]);
-                // A child's beat or current step changed: no event was written, the page rereads
-                // the task tree.
-                if (change === "progress")
-                  return continueAfter(cursor, [{ event: "progress", data: {} }]);
-                const next = yield* workTrace.snapshotEffect({ sessionId, afterCursor: cursor });
-                return continueAfter(
-                  next.cursor,
-                  next.events.map((event) => ({
-                    id: `${event.cursor}`,
-                    event: "trace" as const,
-                    data: event,
-                  })),
-                );
-              }),
-            );
-            return Stream.concat(
-              Stream.succeed<TraceStreamEvent>({
-                id: `${initial.cursor}`,
-                event: "snapshot",
-                data: initial,
-              }),
-              tail,
-            );
-          }),
-        );
-        return frames.pipe(
-          Stream.interruptWhen(aborted(ownerSignal)),
-          Stream.tapError(logFailure("The work trace stream ended")),
-          Stream.mapError((): TraceEventsLost => ({ error: "trace_events_unavailable" })),
-        );
-      }).pipe(Effect.catchTag("SessionNotFound", unknownSession)),
-
     /**
      * Starts one chat run in a session. Stores the user statement, runs the model with memory tools,
      * records every message, then indexes it. The chat API follows the run's log
@@ -2721,19 +2542,6 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
       }),
 
     /**
-     * Discards a persisted approval after its continuation has become unusable. The approval-required
-     * tool is never run; the abandoned run becomes terminal so the conversation can start a new run.
-     */
-    discardInterrupts: (sessionId: string) =>
-      Effect.gen(function* () {
-        yield* sessions.get(sessionId);
-        if (isTruthy(yield* liveRuns.get(sessionId))) return yield* runInProgress();
-        const discarded = yield* runStore.discardPendingInterrupts(sessionId);
-        yield* queue.holdWaiting(sessionId);
-        return { discarded };
-      }).pipe(Effect.catchTag("SessionNotFound", unknownSession)),
-
-    /**
      * `/compact`: stops sending the model the tool output it has already answered from. Refused
      * while the session is answering, since the run in progress still works with its own output.
      */
@@ -2864,88 +2672,6 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           SchemaError: imageNotRecorded,
         }),
       ),
-
-    /** The sessions, of every project, whose run is producing an answer now. */
-    runningSessions: liveRuns.sessionIds,
-
-    /**
-     * The approvals that wait for the user in the project's unarchived conversations, oldest
-     * first. Tool approvals: the conversation's own run stopped on them, or delegated work relayed
-     * them. Plans: the conversation has no run and its Plan waits to be approved and run.
-     */
-    waitingApprovals: (projectId: string) =>
-      Effect.gen(function* () {
-        const listed = yield* sessions.list(projectId);
-        const titles = HashMap.fromIterable(
-          Iterable.map(listed, (session) => [session.id, session.title] as const),
-        );
-        const titleOf = (sessionId: string) => Option.getOrNull(HashMap.get(titles, sessionId));
-        const ids = listed.map((session) => session.id);
-        const conversations = (yield* runStore.waitingRunsOf(ids)).map((waiting) =>
-          WaitingApproval.cases.Conversation.make({
-            sessionId: waiting.threadId,
-            sessionTitle: titleOf(waiting.threadId),
-            runId: waiting.runId,
-            requestedAt: waiting.requestedAt,
-            toolNames: waiting.toolNames,
-          }),
-        );
-        const relayedRequests = (yield* relayed.pendingOf(ids)).map(({ sessionId, approval }) =>
-          WaitingApproval.cases.Relayed.make({
-            sessionId,
-            sessionTitle: titleOf(sessionId),
-            approval,
-          }),
-        );
-        // The same condition as the conversation's "approve and run" button: no run of its own,
-        // and the run move would start the Plan. Only read: a list must not repair a state. Only
-        // the conversations listed above, so every entry names its conversation the same way.
-        // A conversation in Chat mode does not show that button, so its Plan is left out.
-        const running = HashSet.fromIterable(yield* liveRuns.sessionIds);
-        const readyBoards = (yield* boards.list(projectId)).filter(
-          (board) =>
-            board.plan.status === "ready" &&
-            HashMap.has(titles, board.sessionId) &&
-            !HashSet.has(running, board.sessionId),
-        );
-        // One conversation's unreadable state leaves that Plan out, not the whole list.
-        const plans = (yield* Effect.forEach(
-          readyBoards,
-          (board) =>
-            Effect.map(workflows.get(board.sessionId), (state): readonly WaitingApproval[] => {
-              const run = workflowActions(state, { running: false }).moves.run;
-              return state.phase !== "chat" && run.allowed && run.intent === "start"
-                ? [
-                    WaitingApproval.cases.Plan.make({
-                      sessionId: board.sessionId,
-                      sessionTitle: titleOf(board.sessionId),
-                      requestedAt: Option.match(DateTime.make(board.updatedAt), {
-                        onNone: () => 0,
-                        onSome: DateTime.toEpochMillis,
-                      }),
-                      planVersion: board.plan.version,
-                      summary: board.plan.summary,
-                      cardCount: EffectNumber.sumAll(Object.values(board.counts)),
-                    }),
-                  ]
-                : [];
-            }).pipe(
-              fallbackLogged(
-                "Workflow state unreadable for a waiting Plan",
-                (): readonly WaitingApproval[] => [],
-              ),
-            ),
-          { concurrency: 1 },
-        )).flat();
-        const askedAt = WaitingApproval.match({
-          Conversation: ({ requestedAt }) => requestedAt,
-          Relayed: ({ approval }) => approval.createdAt,
-          Plan: ({ requestedAt }) => requestedAt,
-        });
-        return [...conversations, ...relayedRequests, ...plans].toSorted(
-          (left, right) => askedAt(left) - askedAt(right),
-        );
-      }),
 
     /**
      * What a page needs beyond the transcript: whether a run is producing and how the last one
@@ -3088,7 +2814,7 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         yield* kanbanOrchestrator.stopSession(sessionId);
         yield* stopSessionRuns(sessionId);
         // The live tasks are deleted one at a time; the first that cannot be stops the session's.
-        const blockedTask = yield* Stream.fromIterable(yield* workTrace.taskTree(sessionId)).pipe(
+        const blockedTask = yield* Stream.fromIterable(yield* workTrace.tasks(sessionId)).pipe(
           Stream.filter((task) => task.deletedAt === null),
           Stream.mapEffect((task) =>
             Effect.gen(function* () {
@@ -3125,32 +2851,6 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         yield* sessions.get(sessionId);
         const last = yield* lastRun(sessionId);
         return yield* queue.snapshot(sessionId, last?.runId ?? null);
-      }).pipe(Effect.catchTag("SessionNotFound", unknownSession)),
-
-    /**
-     * The orchestrator's notifications that wait for the conversation's next answer: the waiting
-     * rows its saved conversation does not tell yet. A call of a board the conversation no longer
-     * runs is left out.
-     */
-    waitingNotifications: (sessionId: string) =>
-      Effect.gen(function* () {
-        yield* sessions.get(sessionId);
-        const waiting = yield* orchestratorNotifications.pendingForGoal(
-          sessionId,
-          yield* workflows.goalInstanceId(sessionId),
-        );
-        if (waiting.length === 0) return { items: [] };
-        const { told } = toldIn(yield* runStore.thread(sessionId));
-        const untold = waiting.filter((entry) => !HashSet.has(told, entry.id));
-        // The Work Trace is read only when a task's status change waits.
-        const tasks = untold.some(
-          (entry) => entry.sender === "task" && entry.payload._tag === "TaskStatus",
-        )
-          ? yield* workTrace.taskTree(sessionId)
-          : [];
-        return {
-          items: yield* Effect.forEach(untold, waitingNotification(tasks), { concurrency: 1 }),
-        };
       }).pipe(Effect.catchTag("SessionNotFound", unknownSession)),
 
     /**

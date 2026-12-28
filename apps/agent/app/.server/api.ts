@@ -18,7 +18,6 @@ import { ReportsApiHandlers } from "./api/reports.ts";
 import { AccountsApiHandlers, AuthApiHandlers, ModelsApiHandlers } from "./api/providers.ts";
 import { SessionsApiHandlers } from "./api/sessions.ts";
 import { SettingsApiHandlers } from "./api/settings.ts";
-import { TraceApiHandlers } from "./api/trace.ts";
 import { crossSiteRefusal } from "./http.ts";
 
 /** The page's routes refuse another site's change with `rejectCrossSite`; the API with this. */
@@ -59,7 +58,6 @@ const appApiRoutes = HttpApiBuilder.layer(AppApi).pipe(
       AccountsApiHandlers,
       ModelsApiHandlers,
       SessionsApiHandlers,
-      TraceApiHandlers,
       ReportsApiHandlers,
       EventsApiHandlers,
       GenerationApiHandlers,

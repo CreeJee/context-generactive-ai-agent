@@ -47,7 +47,7 @@ import {
   runChat,
 } from "../loop/run.ts";
 import { memoryRunLogs, runAcceptedEvent, type RunLogFailed } from "../loop/run-log.ts";
-import { answerResult, CallResult } from "../loop/scheduler.ts";
+import { CallResult } from "../loop/scheduler.ts";
 import { madeProgress, retriedAfter, RunStore } from "../loop/store.ts";
 import { optionalProperty } from "../optional-property.ts";
 import { ActiveProvider } from "../providers/active-provider.ts";
@@ -70,7 +70,6 @@ import { SkillReviews } from "../skills/skill-review.ts";
 import { repeatGuardHook, repeatedToolCallCode } from "../tools/repeat-guard.ts";
 import { type RunTool, runTool } from "../tools/run-tool.ts";
 import {
-  ArtifactLocator,
   AttemptFailureReason,
   attemptFailureCode,
   type ResumeBlocker,
@@ -176,9 +175,6 @@ const AttemptsInput = Schema.Struct({
     Schema.check(Schema.isMaxLength(100)),
   ),
 });
-const FileArtifactResult = Schema.Struct({ path: Schema.String, sha256: Schema.String });
-/** The tools whose result names the file they wrote. */
-const fileWriters = HashSet.make("write_file", "edit_file");
 
 /** How an attempt's run event and summary name the way it ended. */
 const attemptEnds = {
@@ -790,36 +786,6 @@ const make = Effect.gen(function* () {
     );
   };
 
-  /** A child's call finished; the file a write returned is kept as the attempt's artifact. */
-  const callFinished = <A>(
-    handle: AttemptHandle,
-    sessionId: string,
-    call: { readonly id: string; readonly name: string },
-    ok: boolean,
-    result: A,
-  ) =>
-    trace.beat(handle, sessionId, { state: "working", step: `Finished ${call.name}` }).pipe(
-      Effect.andThen(
-        Option.match(
-          Option.filter(
-            Option.liftPredicate(result, Schema.is(FileArtifactResult)),
-            () => ok && HashSet.has(fileWriters, call.name),
-          ),
-          {
-            onNone: () => Effect.void,
-            onSome: ({ path, sha256 }) =>
-              trace.recordArtifact({
-                handle,
-                kind: "file",
-                locator: ArtifactLocator.cases.file.make({ path, sha256 }),
-                mediaType: "text/plain",
-                verification: "verified",
-              }),
-          },
-        ),
-      ),
-    );
-
   /**
    * The child's own session under its parent's, made before its first run: its messages and tool
    * results are recorded there as the conversation's are. Its id is the child's thread id.
@@ -917,21 +883,15 @@ const make = Effect.gen(function* () {
       const traceHook: RunHook = {
         admit: (_scope, { call }) =>
           trace
-            .beat(handle, binding.sessionId, { state: "working", step: `Running ${call.name}` })
+            .beat(handle, { state: "working", step: `Running ${call.name}` })
             .pipe(
               Effect.andThen(Ref.update(started, HashSet.add(call.id))),
               Effect.as(Option.none()),
               Effect.mapError(asRunFailed),
             ),
-        answered: (_scope, call, answer) =>
+        answered: (_scope, call) =>
           Effect.when(
-            callFinished(
-              handle,
-              binding.sessionId,
-              call,
-              Predicate.isTagged(answer, "Returned"),
-              answerResult(answer),
-            ),
+            trace.beat(handle, { state: "working", step: `Finished ${call.name}` }),
             Effect.map(Ref.get(started), HashSet.has(call.id)),
           ).pipe(Effect.asVoid, Effect.mapError(asRunFailed)),
       };
@@ -1638,7 +1598,7 @@ const make = Effect.gen(function* () {
     });
 
   const attemptState = (sessionId: string, taskId: string, attemptId: string) =>
-    Effect.flatMap(trace.attemptReport(sessionId, taskId, attemptId), (found) =>
+    Effect.flatMap(trace.attemptReport({ sessionId, taskId, attemptId }), (found) =>
       Effect.fromOption(found, () =>
         WorkTraceRejected.make({
           reason: "attempt_not_found",
@@ -1652,9 +1612,12 @@ const make = Effect.gen(function* () {
     taskId: string,
     attemptId: string,
   ) {
-    const { task, attempt, answerMessageId } = yield* attemptState(sessionId, taskId, attemptId);
+    const attempt = yield* attemptState(sessionId, taskId, attemptId);
     const gone = () => new Cause.UnknownError(new Error("Subagent no longer exists"));
-    const subagentId = yield* Effect.fromOption(Option.liftPredicate(task.agentId, isTruthy), gone);
+    const subagentId = yield* Effect.fromOption(
+      Option.liftPredicate(attempt.agentId, isTruthy),
+      gone,
+    );
     const row = yield* Effect.flatMap(byId(sessionId, subagentId), (found) =>
       Effect.fromOption(found, gone),
     );
@@ -1665,7 +1628,7 @@ const make = Effect.gen(function* () {
       (messages): SubagentReport => {
         // The attempt's terminal event names its last assistant message.
         const message = Option.getOrUndefined(
-          Option.flatMap(answerMessageId, (messageId) =>
+          Option.flatMap(attempt.answerMessageId, (messageId) =>
             Arr.findFirst(
               messages,
               (entry) => entry.role === "assistant" && entry.id === messageId,

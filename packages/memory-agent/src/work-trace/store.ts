@@ -4,83 +4,35 @@ import { isTruthy } from "../truthy.ts";
 
 import { deliveryFor, NotificationDelivery } from "../agent/notification-delivery.ts";
 import { logFailure } from "../runtime/logged-failures.ts";
-import {
-  DateTime,
-  Clock,
-  Context,
-  Data,
-  Effect,
-  Layer,
-  Match,
-  Number as Num,
-  Option,
-  PubSub,
-  Schema,
-} from "effect";
+import { DateTime, Clock, Context, Data, Effect, Layer, Match, Option, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { SqlClient, SqlSchema, type Statement } from "effect/sql";
-import { JsonValue } from "../json.ts";
+import type { JsonValue } from "../json.ts";
 import { taskStatusWrites } from "../sessions/orchestrator-notifications.ts";
 import type { TaskStatusKind } from "./task-status.ts";
 import {
-  ArtifactKind,
-  ArtifactLocator,
   AttemptFailure,
   AttemptFailureReason,
   type AttemptFailureStage,
   AttemptStatus,
-  EvidenceVerification,
   HeartbeatState,
-  type InvocationKind,
   type LifecycleIntent,
-  RedactionState,
   type ResumeBlocker,
-  RunEventKind,
+  type RunEventKind,
   TaskStatus,
-  type TraceArtifactView,
-  type TraceAttemptView,
-  type TraceEventView,
-  type TraceHeartbeatView,
-  type TraceTaskView,
-  TraceVisibility,
   canTransitionAttempt,
-  type ArtifactLocator as ArtifactLocatorValue,
 } from "./contracts.ts";
 
 /** How often a live attempt beats, and how long without a beat makes it lost. */
 export const heartbeatIntervalMs = 10_000;
 export const heartbeatLostMs = 60_000;
 
-const ReadFailed = Schema.TaggedStruct("ReadFailed", {});
-
-/** What trace readers wait for: a new event of a session, or progress a heartbeat reported. */
-type TraceChange =
-  | { readonly kind: "event"; readonly sessionId: string; readonly cursor: number }
-  | { readonly kind: "progress"; readonly sessionId: string };
-
-export class WorkTraceReadFailed extends Schema.TaggedError<
-  WorkTraceReadFailed,
-  { readonly brand: unique symbol }
->()("WorkTraceReadFailed", {
-  operation: Schema.Literals(["latest_cursor", "snapshot"]),
-  reason: ReadFailed,
-  cause: Schema.Defect(),
-}) {}
-
 /** A Work Trace write the store refused; `message` is safe to show the model. */
 export class WorkTraceRejected extends Schema.TaggedError<
   WorkTraceRejected,
   { readonly brand: unique symbol }
 >()("WorkTraceRejected", {
-  reason: Schema.Literals([
-    "handle_mismatch",
-    "unsafe_file_path",
-    "missing_file_digest",
-    "artifact_kind_mismatch",
-    "origin_missing",
-    "invalid_transition",
-    "attempt_not_found",
-  ]),
+  reason: Schema.Literals(["origin_missing", "invalid_transition", "attempt_not_found"]),
   message: Schema.String,
 }) {}
 const rejected = (reason: WorkTraceRejected["reason"], message: string) =>
@@ -121,10 +73,7 @@ const NotificationTaskRow = Schema.Struct({
   parent_run_id: Schema.String,
   delivery: NotificationDelivery,
 });
-const SequenceRow = Schema.Struct({ sequence: Schema.Finite });
-const CursorRow = Schema.Struct({ seq: Schema.Finite });
 const IdRow = Schema.Struct({ id: Schema.String });
-const AttemptNumberRow = Schema.Struct({ attempt_number: Schema.Finite });
 const LifecycleOperationRow = Schema.Struct({
   id: Schema.String,
   project_id: Schema.String,
@@ -158,51 +107,25 @@ const LifecycleTaskRow = Schema.Struct({
   deleted_at: Schema.NullOr(Schema.Finite),
   purge_receipt_id: Schema.NullOr(Schema.String),
 });
-const TaskViewRow = Schema.Struct({
+const StoredFailure = Schema.fromJsonString(AttemptFailure);
+/** One task of a conversation. */
+const TraceTask = Schema.Struct({
   id: Schema.String,
-  project_id: Schema.String,
-  origin_session_id: Schema.NullOr(Schema.String),
-  parent_task_id: Schema.NullOr(Schema.String),
-  parent_run_id: Schema.String,
-  parent_tool_call_id: Schema.String,
-  agent_id: Schema.NullOr(Schema.String),
-  agent_name: Schema.String,
+  parentRunId: Schema.String,
+  parentToolCallId: Schema.String,
   status: TaskStatus,
-  title: Schema.String,
-  request: Schema.String,
-  active_attempt_id: Schema.NullOr(Schema.String),
-  latest_attempt_id: Schema.NullOr(Schema.String),
-  latest_attempt_status: Schema.NullOr(AttemptStatus),
-  latest_attempt_number: Schema.NullOr(Schema.Finite),
-  latest_resumed_from_attempt_id: Schema.NullOr(Schema.String),
-  heartbeat_state: Schema.NullOr(HeartbeatState),
-  heartbeat_step: Schema.NullOr(Schema.String),
-  heartbeat_at: Schema.NullOr(Schema.Finite),
-  latest_failure: Schema.NullOr(Schema.String),
-  archived_at: Schema.NullOr(Schema.Finite),
-  delete_requested_at: Schema.NullOr(Schema.Finite),
-  deleted_at: Schema.NullOr(Schema.Finite),
-  purge_receipt_id: Schema.NullOr(Schema.String),
-  updated_at: Schema.Finite,
-  created_at: Schema.Finite,
+  /** Why the latest attempt failed, if it did. */
+  latestFailure: Schema.NullOr(StoredFailure),
+  deletedAt: Schema.NullOr(Schema.Finite),
+  updatedAt: Schema.Finite,
 });
-const AttemptViewRow = Schema.Struct({
-  id: Schema.String,
-  invocation_id: Schema.String,
-  attempt_number: Schema.Finite,
-  chat_run_id: Schema.String,
-  thread_id: Schema.String,
+/** How one attempt stands, with the assistant message its answer event names, if any. */
+const AttemptReport = Schema.Struct({
+  agentId: Schema.NullOr(Schema.String),
+  threadId: Schema.String,
   status: AttemptStatus,
-  resumed_from_attempt_id: Schema.NullOr(Schema.String),
-  superseded_by_attempt_id: Schema.NullOr(Schema.String),
-  heartbeat_state: Schema.NullOr(HeartbeatState),
-  heartbeat_step: Schema.NullOr(Schema.String),
-  heartbeat_at: Schema.NullOr(Schema.Finite),
-  failure: Schema.NullOr(Schema.String),
-  started_at: Schema.NullOr(Schema.Finite),
-  finished_at: Schema.NullOr(Schema.Finite),
-  created_at: Schema.Finite,
-  updated_at: Schema.Finite,
+  failure: Schema.NullOr(StoredFailure),
+  answerMessageId: Schema.OptionFromNullOr(Schema.String),
 });
 const ResumeTaskRow = Schema.Struct({
   id: Schema.String,
@@ -220,33 +143,6 @@ const ResumeTaskRow = Schema.Struct({
   thread_id: Schema.String,
   origin_archived_at: Schema.NullOr(Schema.String),
 });
-const ArtifactRow = Schema.Struct({
-  id: Schema.String,
-  task_id: Schema.String,
-  attempt_id: Schema.String,
-  kind: ArtifactKind,
-  locator: Schema.NullOr(Schema.String),
-  media_type: Schema.NullOr(Schema.String),
-  verification: EvidenceVerification,
-  source_deleted_at: Schema.NullOr(Schema.Finite),
-  created_at: Schema.Finite,
-  updated_at: Schema.Finite,
-});
-const StoredEventRow = Schema.Struct({
-  cursor: Schema.Finite,
-  id: Schema.String,
-  origin_session_id: Schema.NullOr(Schema.String),
-  task_id: Schema.String,
-  invocation_id: Schema.String,
-  attempt_id: Schema.String,
-  attempt_sequence: Schema.Finite,
-  kind: RunEventKind,
-  visibility: TraceVisibility,
-  redaction: RedactionState,
-  summary: Schema.String,
-  payload: Schema.String,
-  occurred_at: Schema.Finite,
-});
 const SessionLifecycleRow = Schema.Struct({
   project_id: Schema.String,
   archived_at: Schema.NullOr(Schema.String),
@@ -260,8 +156,7 @@ const PendingLifecycleRow = Schema.Struct({
 const decodeAttempt = Schema.decodeUnknownEffect(AttemptRow);
 const decodeRecoveryRows = Schema.decodeUnknownEffect(Schema.Array(RecoveryRow));
 const decodeLostAttemptRows = Schema.decodeUnknownEffect(Schema.Array(LostAttemptRow));
-const decodeFailure = Schema.decodeUnknownEffect(Schema.fromJsonString(AttemptFailure));
-const encodeFailure = Schema.encodeEffect(Schema.fromJsonString(AttemptFailure));
+const encodeFailure = Schema.encodeEffect(StoredFailure);
 /** A failure as the JSON of an event or a notification carries it. */
 const encodeFailureDetail = Schema.encodeEffect(AttemptFailure);
 
@@ -280,52 +175,26 @@ export const restartedSubagentSummary =
 /** The id of the notification that tells the parent a restart cut its attempt off, once. */
 export const restartNotificationId = (attemptId: string) => `recovery:${attemptId}:interrupted`;
 const decodeNotificationTask = Schema.decodeUnknownEffect(NotificationTaskRow);
-const decodeSequence = Schema.decodeUnknownEffect(SequenceRow);
-const decodeCursor = Schema.decodeUnknownEffect(CursorRow);
 const decodeId = Schema.decodeUnknownEffect(IdRow);
 const decodeIds = Schema.decodeUnknownEffect(Schema.Array(IdRow));
-const decodeAttemptNumber = Schema.decodeUnknownEffect(AttemptNumberRow);
 const decodeLifecycleOperation = Schema.decodeUnknownEffect(LifecycleOperationRow);
 const decodeLifecycleTask = Schema.decodeUnknownEffect(LifecycleTaskRow);
-const decodeTaskViewRows = Schema.decodeUnknownEffect(Schema.Array(TaskViewRow));
-const decodeAttemptViewRows = Schema.decodeUnknownEffect(Schema.Array(AttemptViewRow));
-const decodeStoredEventRows = Schema.decodeUnknownEffect(Schema.Array(StoredEventRow));
-const decodeAnswerRows = Schema.decodeUnknownEffect(
-  Schema.Array(Schema.Struct({ messageId: Schema.String })),
-);
 const decodeResumeTask = Schema.decodeUnknownEffect(ResumeTaskRow);
-const decodeArtifactRows = Schema.decodeUnknownEffect(Schema.Array(ArtifactRow));
-const decodeArtifactRow = Schema.decodeUnknownEffect(ArtifactRow);
 const decodeSessionLifecycle = Schema.decodeUnknownEffect(Schema.UndefinedOr(SessionLifecycleRow));
 
 const decodePendingLifecycleRows = Schema.decodeUnknownEffect(Schema.Array(PendingLifecycleRow));
-const decodeArtifactLocator = Schema.decodeUnknownEffect(Schema.fromJsonString(ArtifactLocator));
 const decodeRunResult = Schema.decodeUnknownEffect(
   Schema.Struct({
     changes: Schema.Finite,
     lastInsertRowid: Schema.Union([Schema.Finite, Schema.BigInt]),
   }),
 );
-const decodePayload = Schema.decodeUnknownEffect(Schema.fromJsonString(JsonValue));
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
-const encodeArtifactLocator = Schema.encodeEffect(Schema.fromJsonString(ArtifactLocator));
-
-export type {
-  TraceArtifactView,
-  TraceAttemptView,
-  TraceEventView,
-  TraceHeartbeatView,
-  TraceTaskDetail,
-  TraceTaskView,
-  TraceTreeSnapshot,
-} from "./contracts.ts";
 
 /** What a retry tells the new attempt. The child's own transcript shows what already ran. */
 export interface ResumeContext {
   readonly originalRequest: string;
 }
-
-export type { ResumeBlocker } from "./contracts.ts";
 
 export type ResumeClaim = Data.TaggedEnum<{
   started: {
@@ -336,15 +205,6 @@ export type ResumeClaim = Data.TaggedEnum<{
   blocked: { readonly reason: ResumeBlocker };
 }>;
 export const ResumeClaim = Data.taggedEnum<ResumeClaim>();
-
-/** Archiving one ended task directly, without a lifecycle operation. */
-export type TaskArchive = Data.TaggedEnum<{
-  archived: { readonly taskId: string };
-  blocked: { readonly reason: "task_not_found" | "attempt_alive" | "task_not_archivable" };
-}>;
-export const TaskArchive = Data.taggedEnum<TaskArchive>();
-
-export type { LifecycleIntent } from "./contracts.ts";
 
 /** A lifecycle operation as its row records it. */
 export interface LifecycleOperationView {
@@ -417,33 +277,12 @@ export interface StartAttemptInput {
   readonly sessionId: string;
   readonly parentRunId: string;
   readonly parentToolCallId: string;
-  readonly agentId: string | null;
-  readonly agentName?: string;
+  readonly agentId: string;
   readonly title: string;
   readonly request: string;
-  readonly kind: Exclude<InvocationKind, "steer">;
+  /** Whether the task opens its agent's conversation or goes on with it. */
+  readonly kind: "start" | "continue";
   readonly threadId: string;
-  readonly resumedFromAttemptId?: string | null;
-  readonly resumeReason?: string | null;
-}
-
-export interface AppendEventInput {
-  readonly handle: AttemptHandle;
-  readonly sessionId: string;
-  readonly kind: RunEventKind;
-  readonly summary: string;
-  readonly visibility?: TraceVisibility;
-  readonly redaction?: RedactionState;
-  readonly payload?: Readonly<Record<string, JsonValue>>;
-  readonly occurredAt?: number;
-}
-
-export interface RecordArtifactInput {
-  readonly handle: AttemptHandle;
-  readonly kind: ArtifactKind;
-  readonly locator: ArtifactLocatorValue;
-  readonly mediaType?: string | null;
-  readonly verification?: Exclude<EvidenceVerification, "source_deleted">;
 }
 
 /** The status a task takes when its attempt reaches a status. */
@@ -505,38 +344,6 @@ const make = Effect.gen(function* () {
     Effect.flatMap(statement.raw, decodeRunResult);
   const taskStatus = taskStatusWrites(sql);
 
-  const assertHandle = Effect.fnUntraced(function* (handle: AttemptHandle) {
-    const found = yield* first(sql`SELECT 1 FROM agent_run_attempts
-      WHERE id = ${handle.id} AND task_id = ${handle.taskId} AND invocation_id = ${handle.invocationId}
-        AND chat_run_id = ${handle.chatRunId} AND thread_id = ${handle.threadId}`);
-    yield* Effect.when(
-      Effect.fail(
-        rejected("handle_mismatch", "Evidence AttemptHandle does not match a durable attempt"),
-      ),
-      Effect.succeed(!isTruthy(found)),
-    );
-  });
-  const assertSafeFile = Effect.fnUntraced(function* (locator: {
-    readonly path: string;
-    readonly sha256: string;
-  }) {
-    if (
-      locator.path.length === 0 ||
-      locator.path.startsWith("/") ||
-      /^[A-Za-z]:[\\/]/.test(locator.path) ||
-      locator.path.split(/[\\/]/).includes("..")
-    )
-      return yield* rejected(
-        "unsafe_file_path",
-        "Evidence file paths must be project-relative and normalized",
-      );
-    yield* Effect.when(
-      Effect.fail(
-        rejected("missing_file_digest", "Evidence file locators require a sha256 digest"),
-      ),
-      Effect.succeed(!/^[a-f\d]{64}$/i.test(locator.sha256)),
-    );
-  });
   const handleOf = (attempt: typeof AttemptRow.Type): AttemptHandle => ({
     id: attempt.id,
     taskId: attempt.task_id,
@@ -545,72 +352,6 @@ const make = Effect.gen(function* () {
     threadId: attempt.thread_id,
     attemptNumber: attempt.attempt_number,
   });
-  const artifactView = Effect.fnUntraced(function* (row: typeof ArtifactRow.Type) {
-    const view: TraceArtifactView = {
-      id: row.id,
-      taskId: row.task_id,
-      attemptId: row.attempt_id,
-      kind: row.kind,
-      locator: row.locator === null ? null : yield* decodeArtifactLocator(row.locator),
-      mediaType: row.media_type,
-      verification: row.verification,
-      sourceDeletedAt: row.source_deleted_at,
-      createdAt: row.created_at,
-      updatedAt: row.updated_at,
-    };
-    return view;
-  });
-  const eventView = Effect.fnUntraced(function* (row: typeof StoredEventRow.Type) {
-    const view: TraceEventView = {
-      cursor: row.cursor,
-      id: row.id,
-      sessionId: row.origin_session_id,
-      taskId: row.task_id,
-      invocationId: row.invocation_id,
-      attemptId: row.attempt_id,
-      attemptSequence: row.attempt_sequence,
-      kind: row.kind,
-      visibility: row.visibility === "public" ? "public" : "summary",
-      redaction: row.redaction === "redacted" ? "redacted" : "clear",
-      summary: row.summary,
-      payload: row.redaction === "redacted" ? {} : yield* decodePayload(row.payload),
-      occurredAt: row.occurred_at,
-    };
-    return view;
-  });
-  const eventViews = (rows: ReadonlyArray<typeof StoredEventRow.Type>) =>
-    Effect.forEach(rows, eventView, { concurrency: 1 });
-
-  const recordArtifact = (input: RecordArtifactInput) =>
-    Effect.gen(function* () {
-      yield* assertHandle(input.handle);
-      const locator = yield* Schema.decodeEffect(Schema.toType(ArtifactLocator))(input.locator);
-      yield* Effect.when(
-        Effect.fail(rejected("artifact_kind_mismatch", "Artifact kind must match its locator")),
-        Effect.succeed(!ArtifactLocator.guards[input.kind](locator)),
-      );
-      if (ArtifactLocator.guards.file(locator)) yield* assertSafeFile(locator);
-      const encoded = yield* encodeArtifactLocator(locator);
-      const existing = yield* first(sql`SELECT * FROM work_artifacts
-        WHERE attempt_id = ${input.handle.id} AND kind = ${input.kind} AND locator = ${encoded}`);
-      if (isTruthy(existing)) return yield* artifactView(yield* decodeArtifactRow(existing));
-      const now = yield* Clock.currentTimeMillis;
-      const inserted = yield* first(sql`INSERT INTO work_artifacts
-        (id, task_id, attempt_id, kind, locator, media_type, verification, created_at, updated_at)
-        VALUES (${yield* crypto.uuidV4()}, ${input.handle.taskId}, ${input.handle.id},
-          ${input.kind}, ${encoded}, ${input.mediaType ?? null},
-          ${input.verification ?? "unverified"}, ${now}, ${now})
-        RETURNING *`);
-      return yield* artifactView(yield* decodeArtifactRow(inserted));
-    }).pipe(sql.withTransaction);
-
-  const heartbeatView = (
-    state: HeartbeatState | null,
-    step: string | null,
-    at: number | null,
-  ): TraceHeartbeatView | null => (state === null || at === null ? null : { state, step, at });
-  const failureOf = (failure: string | null) =>
-    failure === null ? Effect.succeed(null) : decodeFailure(failure);
   /** Where an attempt was, read from its heartbeat, for a failure its caller cannot place. */
   const stageOf = Effect.fnUntraced(function* (attemptId: string) {
     const row = yield* first(sql`SELECT heartbeat_state, status,
@@ -714,54 +455,36 @@ const make = Effect.gen(function* () {
     );
   }).pipe(sql.withTransaction);
 
-  const changes = yield* PubSub.unbounded<TraceChange>();
-  const appendEvent = Effect.fnUntraced(function* (input: AppendEventInput) {
-    const event = yield* Effect.gen(function* () {
-      const next = yield* decodeSequence(
-        yield* first(sql`SELECT coalesce(max(attempt_sequence), 0) + 1 AS sequence
-          FROM run_events WHERE attempt_id = ${input.handle.id}`),
-      );
-      const occurredAt = input.occurredAt ?? (yield* Clock.currentTimeMillis);
-      const id = yield* crypto.uuidV4();
-      const payload = yield* encodeJson(input.payload ?? {});
-      const row = yield* decodeCursor(
-        yield* first(sql`INSERT INTO run_events
-          (id, origin_session_id, task_id, invocation_id, attempt_id, attempt_sequence, kind,
-           visibility, redaction, summary, payload, occurred_at)
-          VALUES (${id}, ${input.sessionId}, ${input.handle.taskId}, ${input.handle.invocationId},
-            ${input.handle.id}, ${next.sequence}, ${input.kind}, ${input.visibility ?? "summary"},
-            ${input.redaction ?? "clear"}, ${input.summary}, ${payload}, ${occurredAt})
-          RETURNING seq`),
-      );
-      return { id, cursor: row.seq, attemptSequence: next.sequence, occurredAt };
-    }).pipe(sql.withTransaction);
-    yield* PubSub.publish(changes, {
-      kind: "event",
-      sessionId: input.sessionId,
-      cursor: event.cursor,
-    });
-    return event;
+  /** Adds a lifecycle change to the attempt's events. */
+  const appendEvent = Effect.fnUntraced(function* (input: {
+    readonly handle: AttemptHandle;
+    readonly sessionId: string;
+    readonly kind: RunEventKind;
+    readonly summary: string;
+    readonly payload?: Readonly<Record<string, JsonValue>>;
+    readonly occurredAt: number;
+  }) {
+    const payload = yield* encodeJson(input.payload ?? {});
+    yield* run(sql`INSERT INTO run_events
+      (id, origin_session_id, task_id, invocation_id, attempt_id, attempt_sequence, kind,
+       visibility, redaction, summary, payload, occurred_at)
+      SELECT ${yield* crypto.uuidV4()}, ${input.sessionId}, ${input.handle.taskId},
+        ${input.handle.invocationId}, ${input.handle.id}, coalesce(max(attempt_sequence), 0) + 1,
+        ${input.kind}, 'summary', 'clear', ${input.summary}, ${payload}, ${input.occurredAt}
+      FROM run_events WHERE attempt_id = ${input.handle.id}`);
   });
 
-  /** Wakes trace readers when a heartbeat says something new. Periodic beats alone do not. */
-  const announceProgress = (sessionId: string) =>
-    PubSub.publish(changes, { kind: "progress", sessionId });
   const liveStatuses = sql.literal("('queued', 'running', 'waiting', 'blocked')");
 
   /** Records what a live attempt is doing now. An attempt that already ended keeps its last beat. */
   const beat = (
     handle: AttemptHandle,
-    sessionId: string,
     update: { readonly state: HeartbeatState; readonly step: string },
   ) =>
     Effect.flatMap(Clock.currentTimeMillis, (now) =>
       run(sql`UPDATE agent_run_attempts
       SET heartbeat_state = ${update.state}, heartbeat_step = ${update.step}, heartbeat_at = ${now}
       WHERE id = ${handle.id} AND status IN ${liveStatuses}`),
-    ).pipe(
-      Effect.flatMap((result) =>
-        result.changes === 1 ? announceProgress(sessionId) : Effect.void,
-      ),
     );
 
   /**
@@ -829,23 +552,14 @@ const make = Effect.gen(function* () {
       const invocationId = yield* crypto.uuidV4();
       const attemptId = yield* crypto.uuidV4();
       const chatRunId = yield* crypto.uuidV4();
-      const previousAttempt = isTruthy(input.resumedFromAttemptId)
-        ? yield* first(sql`SELECT attempt_number FROM agent_run_attempts
-            WHERE id = ${input.resumedFromAttemptId}`)
-        : undefined;
-      const attemptNumber = isTruthy(previousAttempt)
-        ? (yield* decodeAttemptNumber(previousAttempt)).attempt_number + 1
-        : 1;
-      const agentId = input.agentId;
       const insertedTask = yield* run(sql`INSERT INTO work_tasks
         (id, project_id, origin_session_id, parent_run_id, parent_tool_call_id, agent_id,
          agent_name, status, title, request, active_attempt_id, created_at, updated_at, delivery)
         SELECT ${taskId}, s.project_id, s.id, ${input.parentRunId}, ${input.parentToolCallId}, a.id,
-          coalesce(a.name, ${input.agentName ?? null}, 'subagent'),
-          'queued', ${input.title}, ${input.request}, NULL, ${now}, ${now},
-          ${deliveryFor(input.parentRunId)}
-        FROM sessions s LEFT JOIN subagents a ON a.session_id = s.id AND a.id = ${agentId}
-        WHERE s.id = ${input.sessionId} AND (${agentId} IS NULL OR a.id IS NOT NULL)`);
+          coalesce(a.name, 'subagent'), 'queued', ${input.title}, ${input.request}, NULL, ${now},
+          ${now}, ${deliveryFor(input.parentRunId)}
+        FROM sessions s JOIN subagents a ON a.session_id = s.id
+        WHERE s.id = ${input.sessionId} AND a.id = ${input.agentId}`);
       yield* Effect.when(
         Effect.fail(
           rejected("origin_missing", "Work Trace origin session or subagent no longer exists"),
@@ -855,17 +569,14 @@ const make = Effect.gen(function* () {
       const idempotencyKey = `${input.parentRunId}:${input.parentToolCallId}`;
       yield* run(sql`INSERT INTO agent_invocations
         (id, task_id, parent_run_id, parent_tool_call_id, kind, status, message,
-         target_attempt_id, idempotency_key, created_at)
+         idempotency_key, created_at)
         VALUES (${invocationId}, ${taskId}, ${input.parentRunId}, ${input.parentToolCallId},
-          ${input.kind}, 'accepted', ${input.request}, ${input.resumedFromAttemptId ?? null},
-          ${idempotencyKey}, ${now})`);
+          ${input.kind}, 'accepted', ${input.request}, ${idempotencyKey}, ${now})`);
       yield* run(sql`INSERT INTO agent_run_attempts
         (id, task_id, invocation_id, attempt_number, chat_run_id, thread_id, status,
-         resumed_from_attempt_id, resume_reason, heartbeat_state, heartbeat_step, heartbeat_at,
-         created_at, updated_at)
-        VALUES (${attemptId}, ${taskId}, ${invocationId}, ${attemptNumber}, ${chatRunId},
-          ${input.threadId}, 'queued', ${input.resumedFromAttemptId ?? null},
-          ${input.resumeReason ?? null}, 'idle', 'Queued', ${now}, ${now}, ${now})`);
+         heartbeat_state, heartbeat_step, heartbeat_at, created_at, updated_at)
+        VALUES (${attemptId}, ${taskId}, ${invocationId}, 1, ${chatRunId}, ${input.threadId},
+          'queued', 'idle', 'Queued', ${now}, ${now}, ${now})`);
       yield* run(sql`UPDATE work_tasks SET active_attempt_id = ${attemptId} WHERE id = ${taskId}`);
       const handle: AttemptHandle = {
         id: attemptId,
@@ -873,42 +584,16 @@ const make = Effect.gen(function* () {
         invocationId,
         chatRunId,
         threadId: input.threadId,
-        attemptNumber,
+        attemptNumber: 1,
       };
       yield* appendEvent({
         handle,
         sessionId: input.sessionId,
-        kind: input.kind === "resume" ? "resume_requested" : "attempt_queued",
-        summary: input.kind === "resume" ? "Resume requested" : "Task queued",
+        kind: "attempt_queued",
+        summary: "Task queued",
         occurredAt: now,
       });
       return handle;
-    }).pipe(sql.withTransaction);
-
-  const recordSteer = (input: {
-    readonly handle: AttemptHandle;
-    readonly sessionId: string;
-    readonly parentRunId: string;
-    readonly parentToolCallId: string;
-    readonly message: string;
-  }) =>
-    Effect.gen(function* () {
-      const id = yield* crypto.uuidV4();
-      const now = yield* Clock.currentTimeMillis;
-      yield* run(sql`INSERT INTO agent_invocations
-        (id, task_id, parent_run_id, parent_tool_call_id, kind, status, message,
-         target_attempt_id, idempotency_key, created_at, finished_at)
-        VALUES (${id}, ${input.handle.taskId}, ${input.parentRunId}, ${input.parentToolCallId},
-          'steer', 'steered', ${input.message}, ${input.handle.id},
-          ${`${input.parentRunId}:${input.parentToolCallId}`}, ${now}, ${now})`);
-      yield* appendEvent({
-        handle: { ...input.handle, invocationId: id },
-        sessionId: input.sessionId,
-        kind: "steered",
-        summary: "Additional instructions delivered",
-        occurredAt: now,
-      });
-      return id;
     }).pipe(sql.withTransaction);
 
   const transitionAttempt = (
@@ -958,7 +643,7 @@ const make = Effect.gen(function* () {
       yield* run(sql`UPDATE agent_invocations SET status = ${invocationStatusForAttempt[status]},
           finished_at = ${terminal ? now : null}
         WHERE id = ${handle.invocationId}`);
-      const appended = yield* appendEvent({
+      yield* appendEvent({
         handle,
         sessionId,
         kind: event,
@@ -984,73 +669,36 @@ const make = Effect.gen(function* () {
                 : { attemptId: handle.id, failure: recordedDetail },
           }),
       });
-      return appended;
     }).pipe(sql.withTransaction);
 
-  const artifactsForTask = (taskId: string) =>
-    sql`SELECT * FROM work_artifacts WHERE task_id = ${taskId} ORDER BY created_at, id`.pipe(
-      Effect.flatMap(decodeArtifactRows),
-      Effect.flatMap((rows) => Effect.forEach(rows, artifactView, { concurrency: 1 })),
-    );
+  /** A task's status as its readers see it: deleted and archived come before how it ended. */
+  const shownStatus = sql`CASE
+      WHEN task.deleted_at IS NOT NULL THEN 'deleted'
+      WHEN task.archived_at IS NOT NULL THEN 'archived'
+      ELSE task.status
+    END`;
 
-  const taskView = Effect.fnUntraced(function* (row: typeof TaskViewRow.Type) {
-    const view: TraceTaskView = {
-      id: row.id,
-      projectId: row.project_id,
-      originSessionId: row.origin_session_id,
-      parentTaskId: row.parent_task_id,
-      parentRunId: row.parent_run_id,
-      parentToolCallId: row.parent_tool_call_id,
-      agentId: row.agent_id,
-      agentName: row.agent_name,
-      status: row.status,
-      title: row.title,
-      request: row.request,
-      activeAttemptId: row.active_attempt_id,
-      latestAttemptId: row.latest_attempt_id,
-      latestAttemptStatus: row.latest_attempt_status,
-      latestAttemptNumber: row.latest_attempt_number,
-      latestResumedFromAttemptId: row.latest_resumed_from_attempt_id,
-      heartbeat: heartbeatView(row.heartbeat_state, row.heartbeat_step, row.heartbeat_at),
-      latestFailure: yield* failureOf(row.latest_failure),
-      archivedAt: row.archived_at,
-      deleteRequestedAt: row.delete_requested_at,
-      deletedAt: row.deleted_at,
-      purgeReceiptId: row.purge_receipt_id,
-      createdAt: row.created_at,
-      updatedAt: row.updated_at,
-    };
-    return view;
+  /** The session's tasks, oldest first. */
+  const tasks = SqlSchema.findAll({
+    Request: Schema.String,
+    Result: TraceTask,
+    execute: (sessionId) => sql`SELECT task.id, task.parent_run_id AS "parentRunId",
+        task.parent_tool_call_id AS "parentToolCallId", ${shownStatus} AS status,
+        (SELECT latest.failure FROM agent_run_attempts latest
+          WHERE latest.task_id = task.id ORDER BY latest.attempt_number DESC LIMIT 1)
+          AS "latestFailure",
+        task.deleted_at AS "deletedAt", task.updated_at AS "updatedAt"
+      FROM work_tasks task
+      WHERE task.origin_session_id = ${sessionId} ORDER BY task.created_at, task.id`,
   });
-  const taskViews = (rows: ReadonlyArray<typeof TaskViewRow.Type>) =>
-    Effect.forEach(rows, taskView, { concurrency: 1 });
 
-  /** The tasks `where` selects, with each one's latest attempt. */
-  const tasksWhere = (where: Statement.Fragment) =>
-    sql`SELECT t.id, t.project_id, t.origin_session_id, t.parent_task_id,
-        t.parent_run_id, t.parent_tool_call_id, t.agent_id, t.agent_name,
-        CASE
-          WHEN t.deleted_at IS NOT NULL THEN 'deleted'
-          WHEN t.archived_at IS NOT NULL THEN 'archived'
-          ELSE t.status
-        END AS status,
-        t.title, t.request,
-        t.active_attempt_id, a.id AS latest_attempt_id,
-        a.status AS latest_attempt_status, a.attempt_number AS latest_attempt_number,
-        a.resumed_from_attempt_id AS latest_resumed_from_attempt_id,
-        a.heartbeat_state, a.heartbeat_step, a.heartbeat_at, a.failure AS latest_failure,
-        t.archived_at, t.delete_requested_at, t.deleted_at, t.purge_receipt_id,
-        t.updated_at, t.created_at
-      FROM work_tasks t
-      LEFT JOIN agent_run_attempts a ON a.id =
-        (SELECT latest.id FROM agent_run_attempts latest
-         WHERE latest.task_id = t.id ORDER BY latest.attempt_number DESC LIMIT 1)
-      WHERE ${where} ORDER BY t.created_at, t.id`.pipe(
-      Effect.flatMap(decodeTaskViewRows),
-      Effect.flatMap(taskViews),
-    );
-
-  const taskTree = (sessionId: string) => tasksWhere(sql`t.origin_session_id = ${sessionId}`);
+  /** One task's status, if the session has it. */
+  const statusOfTask = SqlSchema.findOneOption({
+    Request: Schema.Struct({ sessionId: Schema.String, taskId: Schema.String }),
+    Result: Schema.Struct({ status: TaskStatus }),
+    execute: ({ sessionId, taskId }) => sql`SELECT ${shownStatus} AS status FROM work_tasks task
+      WHERE task.id = ${taskId} AND task.origin_session_id = ${sessionId}`,
+  });
 
   /** The session's tasks with an attempt running or waiting to run, oldest first. */
   const activeTaskIds = SqlSchema.findAll({
@@ -1061,105 +709,24 @@ const make = Effect.gen(function* () {
       ORDER BY created_at, id`,
   });
 
-  const attemptsWhere = Effect.fnUntraced(function* (where: Statement.Fragment) {
-    const rows = yield* decodeAttemptViewRows(
-      yield* sql`SELECT id, invocation_id, attempt_number, chat_run_id, thread_id, status,
-          resumed_from_attempt_id, superseded_by_attempt_id, heartbeat_state, heartbeat_step,
-          heartbeat_at, failure,
-          started_at, finished_at, created_at, updated_at
-        FROM agent_run_attempts WHERE ${where} ORDER BY attempt_number`,
-    );
-    return yield* Effect.forEach(
-      rows,
-      (row) =>
-        Effect.gen(function* () {
-          const view: TraceAttemptView = {
-            id: row.id,
-            invocationId: row.invocation_id,
-            attemptNumber: row.attempt_number,
-            chatRunId: row.chat_run_id,
-            threadId: row.thread_id,
-            status: row.status,
-            resumedFromAttemptId: row.resumed_from_attempt_id,
-            supersededByAttemptId: row.superseded_by_attempt_id,
-            heartbeat: heartbeatView(row.heartbeat_state, row.heartbeat_step, row.heartbeat_at),
-            failure: yield* failureOf(row.failure),
-            startedAt: row.started_at,
-            finishedAt: row.finished_at,
-            createdAt: row.created_at,
-            updatedAt: row.updated_at,
-          };
-          return view;
-        }),
-      { concurrency: 1 },
-    );
-  });
-  const attemptsForTask = (taskId: string) => attemptsWhere(sql`task_id = ${taskId}`);
-
-  const detailOf = Effect.fnUntraced(function* <E>(
-    task: TraceTaskView,
-    events: Effect.Effect<ReadonlyArray<TraceEventView>, E>,
-  ) {
-    return {
-      task,
-      attempts: yield* attemptsForTask(task.id),
-      artifacts: yield* artifactsForTask(task.id),
-      events: yield* events,
-    };
-  });
-
-  /**
-   * The task's newest visible events, oldest first. A long task keeps its last events, where an
-   * attempt names its answer.
-   */
-  const taskEvents = (taskId: string, ...where: ReadonlyArray<Statement.Fragment>) =>
-    sql`SELECT * FROM (
-        SELECT seq AS cursor, id, origin_session_id, task_id, invocation_id, attempt_id,
-          attempt_sequence, kind, visibility, redaction, summary, payload, occurred_at
-        FROM run_events WHERE ${sql.and([sql`task_id = ${taskId}`, ...where])}
-          AND visibility <> 'internal' AND redaction <> 'omitted'
-        ORDER BY seq DESC LIMIT 500
-      ) ORDER BY cursor`.pipe(Effect.flatMap(decodeStoredEventRows), Effect.flatMap(eventViews));
-
-  const taskDetail = Effect.fnUntraced(function* (sessionId: string, taskId: string) {
-    const [task] = yield* tasksWhere(sql`t.id = ${taskId} AND t.origin_session_id = ${sessionId}`);
-    if (!isTruthy(task)) return null;
-    return yield* detailOf(task, taskEvents(taskId, sql`origin_session_id = ${sessionId}`));
-  });
-
-  /**
-   * One attempt of a live task of the conversation, with the assistant message its latest
-   * visible answer event names, if any.
-   */
-  const attemptReport = Effect.fnUntraced(function* (
-    sessionId: string,
-    taskId: string,
-    attemptId: string,
-  ) {
-    const task = EffectArray.head(
-      yield* tasksWhere(sql`t.id = ${taskId} AND t.origin_session_id = ${sessionId}
-        AND t.deleted_at IS NULL AND t.delete_requested_at IS NULL`),
-    );
-    if (Option.isNone(task)) return Option.none();
-    const attempt = EffectArray.head(
-      yield* attemptsWhere(sql`id = ${attemptId} AND task_id = ${taskId}`),
-    );
-    if (Option.isNone(attempt)) return Option.none();
-    const answer = EffectArray.head(
-      yield* decodeAnswerRows(
-        yield* sql`SELECT json_extract(payload, '$.messageId') AS "messageId" FROM run_events
-          WHERE task_id = ${taskId} AND origin_session_id = ${sessionId}
-            AND attempt_id = ${attemptId}
-            AND visibility <> 'internal' AND redaction NOT IN ('omitted', 'redacted')
-            AND json_valid(payload) AND json_type(payload, '$.messageId') = 'text'
-          ORDER BY seq DESC LIMIT 1`,
-      ),
-    );
-    return Option.some({
-      task: task.value,
-      attempt: attempt.value,
-      answerMessageId: Option.map(answer, (event) => event.messageId),
-    });
+  /** One attempt of a live task of the session. */
+  const attemptReport = SqlSchema.findOneOption({
+    Request: Schema.Struct({
+      sessionId: Schema.String,
+      taskId: Schema.String,
+      attemptId: Schema.String,
+    }),
+    Result: AttemptReport,
+    execute: ({ sessionId, taskId, attemptId }) => sql`
+      SELECT task.agent_id AS "agentId", attempt.thread_id AS "threadId", attempt.status,
+        attempt.failure,
+        (SELECT event.payload ->> '$.messageId' FROM run_events event
+          WHERE event.attempt_id = attempt.id AND json_type(event.payload, '$.messageId') = 'text'
+          ORDER BY event.attempt_sequence DESC LIMIT 1) AS "answerMessageId"
+      FROM agent_run_attempts attempt JOIN work_tasks task ON task.id = attempt.task_id
+      WHERE attempt.id = ${attemptId} AND task.id = ${taskId}
+        AND task.origin_session_id = ${sessionId}
+        AND task.deleted_at IS NULL AND task.delete_requested_at IS NULL`,
   });
 
   const resumeBlocked = (reason: ResumeBlocker): ResumeClaim => ResumeClaim.blocked({ reason });
@@ -1743,126 +1310,6 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const archiveTask = (sessionId: string, taskId: string) =>
-    Effect.gen(function* () {
-      const existing =
-        yield* first(sql`SELECT active_attempt_id, status, archived_at FROM work_tasks
-        WHERE id = ${taskId} AND origin_session_id = ${sessionId}`);
-      const decoded = Schema.decodeUnknownOption(
-        Schema.Struct({
-          active_attempt_id: Schema.NullOr(Schema.String),
-          status: Schema.String,
-          archived_at: Schema.NullOr(Schema.Finite),
-        }),
-      )(existing);
-      if (Option.isNone(decoded)) return TaskArchive.blocked({ reason: "task_not_found" });
-      const task = decoded.value;
-      if (task.archived_at !== null) return TaskArchive.archived({ taskId });
-      if (task.active_attempt_id !== null) return TaskArchive.blocked({ reason: "attempt_alive" });
-      if (!["interrupted", "resumable", "completed", "failed", "cancelled"].includes(task.status))
-        return TaskArchive.blocked({ reason: "task_not_archivable" });
-      const now = yield* Clock.currentTimeMillis;
-      yield* run(sql`UPDATE work_tasks SET archived_at = ${now}, updated_at = ${now}
-        WHERE id = ${taskId}`);
-      return TaskArchive.archived({ taskId });
-    }).pipe(sql.withTransaction);
-
-  const events = (sessionId: string, afterCursor = 0, limit = 200) =>
-    sql`SELECT seq AS cursor, id, origin_session_id, task_id, invocation_id, attempt_id,
-        attempt_sequence, kind, visibility, redaction, summary, payload, occurred_at
-      FROM run_events
-      WHERE origin_session_id = ${sessionId} AND seq > ${Math.max(0, afterCursor)}
-        AND visibility <> 'internal' AND redaction <> 'omitted'
-      ORDER BY seq LIMIT ${Num.clamp(limit, { minimum: 1, maximum: 500 })}`.pipe(
-      Effect.flatMap(decodeStoredEventRows),
-      Effect.flatMap(eventViews),
-    );
-
-  const latestCursor = (sessionId: string) =>
-    first(sql`SELECT coalesce(max(seq), 0) AS seq FROM run_events
-      WHERE origin_session_id = ${sessionId}`).pipe(
-      Effect.flatMap(decodeCursor),
-      Effect.map((row) => row.seq),
-    );
-
-  const snapshot = (sessionId: string, afterCursor = 0, limit = 500) =>
-    Effect.gen(function* () {
-      const upperCursor = yield* latestCursor(sessionId);
-      const boundedLimit = Num.clamp(limit, { minimum: 1, maximum: 500 });
-      const rows = yield* decodeStoredEventRows(
-        yield* sql`SELECT seq AS cursor, id, origin_session_id, task_id, invocation_id, attempt_id,
-            attempt_sequence, kind, visibility, redaction, summary, payload, occurred_at
-          FROM run_events
-          WHERE origin_session_id = ${sessionId} AND seq > ${Math.max(0, afterCursor)}
-            AND seq <= ${upperCursor}
-            AND visibility <> 'internal' AND redaction <> 'omitted'
-          ORDER BY seq LIMIT ${boundedLimit}`,
-      );
-      const cursor =
-        rows.length === boundedLimit ? (rows.at(-1)?.cursor ?? afterCursor) : upperCursor;
-      return { cursor, events: yield* eventViews(rows) };
-    }).pipe(sql.withTransaction);
-
-  const latestCursorEffect = (sessionId: string) =>
-    latestCursor(sessionId).pipe(
-      Effect.mapError((cause) =>
-        WorkTraceReadFailed.make({
-          operation: "latest_cursor",
-          reason: ReadFailed.make({}),
-          cause,
-        }),
-      ),
-    );
-
-  const snapshotEffect = (options: { readonly sessionId: string; readonly afterCursor: number }) =>
-    snapshot(options.sessionId, options.afterCursor).pipe(
-      Effect.mapError((cause) =>
-        WorkTraceReadFailed.make({ operation: "snapshot", reason: ReadFailed.make({}), cause }),
-      ),
-    );
-
-  const waitForChangeEffect = Effect.fnUntraced(function* (options: {
-    readonly sessionId: string;
-    readonly afterCursor: number;
-    readonly heartbeatMs?: number;
-  }) {
-    const { sessionId, afterCursor } = options;
-    if ((yield* latestCursorEffect(sessionId)) > afterCursor) return "event" as const;
-    const wanted = (change: TraceChange) =>
-      change.sessionId === sessionId && (change.kind === "progress" || change.cursor > afterCursor);
-    return yield* Effect.scoped(
-      Effect.gen(function* () {
-        const subscription = yield* PubSub.subscribe(changes);
-        // Close the gap between the first durable read and subscribing.
-        if ((yield* latestCursorEffect(sessionId)) > afterCursor) return "event" as const;
-        const result = yield* PubSub.take(subscription).pipe(
-          Effect.repeat({ until: wanted }),
-          Effect.timeoutOption(Math.max(1, options.heartbeatMs ?? 15_000)),
-        );
-        return Option.match(result, {
-          onNone: () => "heartbeat" as const,
-          onSome: (change) => change.kind,
-        });
-      }),
-    );
-  });
-
-  const attemptHandle = (taskId: string, attemptId: string) =>
-    Effect.gen(function* () {
-      const row = yield* first(sql`SELECT * FROM agent_run_attempts
-        WHERE id = ${attemptId} AND task_id = ${taskId}`);
-      return isTruthy(row) ? handleOf(yield* decodeAttempt(row)) : null;
-    });
-
-  const activeAttemptForAgent = (agentId: string) =>
-    Effect.gen(function* () {
-      const row = yield* first(sql`SELECT a.* FROM agent_run_attempts a
-        JOIN work_tasks t ON t.id = a.task_id
-        WHERE t.agent_id = ${agentId} AND a.status IN ('queued', 'running', 'waiting', 'blocked')
-        ORDER BY a.created_at DESC LIMIT 1`);
-      return isTruthy(row) ? handleOf(yield* decodeAttempt(row)) : null;
-    });
-
   /** Fails live attempts whose beats stopped: their fiber ended without recording it, or hangs. */
   const failLostAttempts = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
@@ -1899,8 +1346,6 @@ const make = Effect.gen(function* () {
   return {
     recoveredAttempts,
     startAttempt,
-    recordSteer,
-    appendEvent,
     notifyParent,
     holdParentNotifications: (sessionId: string) =>
       Effect.flatMap(Clock.currentTimeMillis, (now) =>
@@ -1920,12 +1365,14 @@ const make = Effect.gen(function* () {
     transitionAttempt,
     beat,
     keepAlive,
-    recordArtifact,
-    artifactsForTask,
-    taskTree,
+    tasks,
     activeTasks: (sessionId: string) =>
-      Effect.map(activeTaskIds(sessionId), (tasks) => tasks.map((task) => task.id)),
-    taskDetail,
+      Effect.map(activeTaskIds(sessionId), (active) => active.map((task) => task.id)),
+    statusOfTask: (sessionId: string, taskId: string) =>
+      Effect.map(
+        statusOfTask({ sessionId, taskId }),
+        Option.map((task) => task.status),
+      ),
     attemptReport,
     claimResume,
     requestSessionLifecycle,
@@ -1934,14 +1381,6 @@ const make = Effect.gen(function* () {
     finalizeTaskLifecycle,
     pendingSessionDeletes,
     recoverLifecycleOperations,
-    archiveTask,
-    events,
-    snapshot,
-    latestCursor,
-    waitForChangeEffect,
-    snapshotEffect,
-    attemptHandle,
-    activeAttemptForAgent,
   };
 });
 

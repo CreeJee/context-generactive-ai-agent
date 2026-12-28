@@ -83,14 +83,6 @@ export const DeveloperDecisionRequest = Schema.Struct({
 });
 export type DeveloperDecisionRequest = typeof DeveloperDecisionRequest.Type;
 
-/** An unanswered request in a project's inbox, with names to show it by. */
-export const DecisionInboxItem = Schema.Struct({
-  ...DeveloperDecisionRequest.fields,
-  sessionTitle: Schema.NullOr(Schema.String),
-  cardTitle: Schema.String,
-});
-export type DecisionInboxItem = typeof DecisionInboxItem.Type;
-
 /** Where a Goal's merge into its target branch stands. Only metadata, never provider text. */
 export const GoalMergeState = JsonTaggedUnion({
   /** Taking in the target stopped on conflicts in `files`; an agent resolves them on the Goal branch. */

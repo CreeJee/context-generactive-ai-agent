@@ -982,32 +982,30 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             const { goalU, goalM, goalW } = goals;
             const orchestrator = yield* KanbanOrchestrator;
             const decisions = yield* DeveloperDecisions;
-            const inbox = (yield* decisions.inbox(goalU.projectId)).toSorted((left, right) =>
-              left.goalInstanceId.localeCompare(right.goalInstanceId),
+            const waiting = yield* Effect.forEach(
+              [goalU, goalM, goalW],
+              (goal) => decisions.pending(goal.sessionId),
+              { concurrency: 1 },
             );
             expect(
-              inbox.map((request) => [
-                request.goalInstanceId,
-                request.cardId,
-                decisionKindName(request.kind),
-              ]),
-            ).toEqual(
-              [goalU, goalM]
-                .map((goal) => [goal.goalInstanceId, goalDecisionCardId, "ProtectedBranchMerge"])
-                .toSorted(([left], [right]) => left.localeCompare(right)),
-            );
+              waiting.map((requests) =>
+                requests.map((request) => [request.cardId, decisionKindName(request.kind)]),
+              ),
+            ).toEqual([
+              [[goalDecisionCardId, "ProtectedBranchMerge"]],
+              [[goalDecisionCardId, "ProtectedBranchMerge"]],
+              [],
+            ]);
             expect(yield* (yield* ProjectScheduler).waitingOn(goalW.goalInstanceId)).toEqual([
               goalM.goalInstanceId,
             ]);
 
-            const protectedMerge = inbox.find(
-              (request) => request.goalInstanceId === goalM.goalInstanceId,
-            );
+            const protectedMerge = waiting[1][0];
             // W still waits: M has not merged.
             expect((yield* Ref.get(ran)).toSorted()).toEqual(["m", "u"]);
 
             yield* decisions.answer({
-              ...protectedMerge!,
+              ...protectedMerge,
               answer: DecisionAnswer.cases.ProtectedBranchMerge.make({ choice: "manual_merge" }),
             });
             yield* orchestrator.poke(goalM.goalInstanceId);

@@ -285,7 +285,7 @@ const make = Effect.fnUntraced(function* (limits: ExecutionAdmissionLimits) {
       }),
     );
 
-  return { acquire, run, snapshot, limits } as const;
+  return { run, snapshot, limits } as const;
 });
 
 export class ExecutionAdmission extends Context.Service<

@@ -216,7 +216,10 @@ testAgent({ testProvider: { responder: gatedResponder } })("message queue", (it)
         const terminal = yield* queue.add(sessionId, "already delivered", [], "wake");
         yield* queue.markDelivered(terminal.id, "next_run", null);
         const failed = yield* queue.add(sessionId, "already failed", [], "wake");
-        yield* queue.markFailed(failed.id, "unavailable");
+        yield* queue.failUndelivered(sessionId, "unavailable");
+        expect(QueueItemState.$is("failed")((yield* queue.get(sessionId, failed.id))?.state)).toBe(
+          true,
+        );
         expect(yield* queue.deliverable(sessionId)).toEqual([]);
         const barrier = yield* queue.add(sessionId, "editing", [], "wake");
         const next = yield* queue.add(sessionId, "waiting", [], "wake");
@@ -239,11 +242,11 @@ testAgent({ testProvider: { responder: gatedResponder } })("message queue", (it)
     Effect.gen(function* () {
       const sessionId = yield* freshSession;
       const queue = yield* MessageQueue;
+      yield* queue.add(sessionId, "failed", [], "wake");
+      yield* queue.failUndelivered(sessionId, "unavailable");
       const first = yield* queue.add(sessionId, "first", [], "wake");
       const delivered = yield* queue.add(sessionId, "delivered", [], "wake");
       yield* queue.markDelivered(delivered.id, "tool_boundary", null);
-      const failed = yield* queue.add(sessionId, "failed", [], "wake");
-      yield* queue.markFailed(failed.id, "unavailable");
       const second = yield* queue.add(sessionId, "second", [], "wake");
       const barrier = yield* queue.add(sessionId, "held", [], "wake");
       const behind = yield* queue.add(sessionId, "behind", [], "wake");

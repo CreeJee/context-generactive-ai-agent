@@ -8,7 +8,6 @@ import { ReportsGroup, reportsRefusals } from "./app-api/reports.ts";
 import { AccountsGroup, AuthGroup, ModelsGroup, providersRefusals } from "./app-api/providers.ts";
 import { SessionsGroup, sessionsRefusals } from "./app-api/sessions.ts";
 import { SettingsGroup, settingsRefusals } from "./app-api/settings.ts";
-import { TraceGroup, traceRefusals } from "./app-api/trace.ts";
 import { refusalStatusIn, SameSiteRefusal } from "./refusal.ts";
 
 /**
@@ -22,7 +21,6 @@ export class AppApi extends HttpApi.make("app")
   .add(AccountsGroup)
   .add(ModelsGroup)
   .add(SessionsGroup)
-  .add(TraceGroup)
   .add(ReportsGroup)
   .add(EventsGroup)
   .add(GenerationGroup) {}
@@ -34,7 +32,6 @@ const appRefusals = [
   ...projectsRefusals,
   ...providersRefusals,
   ...sessionsRefusals,
-  ...traceRefusals,
   ...reportsRefusals,
   ...mediaRefusals,
   ...generationRefusals,
@@ -136,7 +133,6 @@ export { AppChangedEvent, AppReadyEvent } from "../events/contracts.ts";
 export { Session } from "../sessions/contracts.ts";
 export { LifecycleResult } from "../work-trace/contracts.ts";
 export { WorkflowState } from "../workflow/contracts.ts";
-export { FolderPick } from "../projects/contracts.ts";
 export {
   SubscriptionAccountsView,
   SubscriptionQuotaReport,

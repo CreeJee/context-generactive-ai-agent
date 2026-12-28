@@ -8,6 +8,7 @@ import { OrchestratorNotifications } from "../../src/sessions/orchestrator-notif
 import { boardRunId } from "../../src/kanban/board-run.ts";
 import { Subagents } from "../../src/subagents/subagents.ts";
 import type { ScriptedInvocation, ScriptedResponse } from "../../src/testing/scripted-model.ts";
+import { AttemptFailureReason, type TaskStatus } from "../../src/work-trace/contracts.ts";
 import { WorkTraceStore } from "../../src/work-trace/store.ts";
 import { Workflows } from "../../src/workflow/workflow.ts";
 import { joinedNotice, selectTestModel } from "../support/provider.ts";
@@ -479,16 +480,16 @@ testAgent({ testProvider })("asynchronous subagents", (it) => {
       );
       yield* until(
         Effect.map(
-          trace.taskDetail(sessionId, receipt.taskId),
-          (detail) => detail?.attempts[0]?.status === "waiting",
+          trace.statusOfTask(sessionId, receipt.taskId),
+          Option.contains<TaskStatus>("waiting"),
         ),
         "child approval wait",
       );
       const agent = yield* current(AgentChat);
       yield* agent.cancel(sessionId);
       expect((yield* children.statuses(sessionId, Option.none()))[0]?.status).toBe("cancelled");
-      expect((yield* trace.taskDetail(sessionId, receipt.taskId))?.attempts[0]?.status).toBe(
-        "cancelled",
+      expect(yield* trace.statusOfTask(sessionId, receipt.taskId)).toEqual(
+        Option.some("cancelled"),
       );
       expect(
         yield* count(
@@ -537,12 +538,13 @@ testAgent({ testProvider })("asynchronous subagents", (it) => {
       yield* responses.waitFor("nap board child");
 
       yield* children.stopSession(sessionId);
-      const chatDetail = yield* trace.taskDetail(sessionId, chatChild.taskId);
-      expect(chatDetail?.attempts[0]?.status).toBe("cancelled");
-      expect(chatDetail?.task.heartbeat?.step).toBe("Subagent stopped by the user");
-      expect((yield* trace.taskDetail(sessionId, boardTaskId))?.attempts[0]?.status).toBe(
-        "running",
-      );
+      expect(
+        yield* sqlGet(
+          "SELECT status, heartbeat_step AS step FROM agent_run_attempts WHERE task_id = ?",
+          chatChild.taskId,
+        ),
+      ).toEqual({ status: "cancelled", step: "Subagent stopped by the user" });
+      expect(yield* trace.statusOfTask(sessionId, boardTaskId)).toEqual(Option.some("running"));
 
       expect(yield* children.stopTask(boardTaskId)).toBe("stopped");
       yield* Fiber.join(boardChild);
@@ -569,12 +571,8 @@ testAgent({ testProvider })("asynchronous subagents", (it) => {
       expect(first.subagentId).toBe(second.subagentId);
       expect(first.attemptId).not.toBe(second.attemptId);
       expect(yield* children.stopTask(second.taskId)).toBe("stopped");
-      expect((yield* trace.taskDetail(sessionId, second.taskId))?.attempts[0]?.status).toBe(
-        "cancelled",
-      );
-      expect((yield* trace.taskDetail(sessionId, first.taskId))?.attempts[0]?.status).toBe(
-        "running",
-      );
+      expect(yield* trace.statusOfTask(sessionId, second.taskId)).toEqual(Option.some("cancelled"));
+      expect(yield* trace.statusOfTask(sessionId, first.taskId)).toEqual(Option.some("running"));
       yield* responses.release("nap first");
       yield* delegatedWorkEnded(sessionId);
       const firstReport = yield* reportFrom(
@@ -730,21 +728,25 @@ testAgent({ testProvider })("asynchronous subagents", (it) => {
         const receipt = yield* receiptFrom(yield* send(sessionId, "dispatch only"));
         yield* env.reopen;
         const trace = yield* env.use(WorkTraceStore);
-        const attempts = Effect.map(
-          trace.taskDetail(sessionId, receipt.taskId),
-          (detail) => detail?.attempts ?? [],
-        );
         yield* until(
-          Effect.map(attempts, (listed) => listed.length === 2),
+          Effect.map(
+            count(
+              "SELECT count(*) AS count FROM agent_run_attempts WHERE resumed_from_attempt_id = ?",
+              receipt.attemptId,
+            ),
+            (continued) => continued === 1,
+          ),
           "the next start to continue the child",
         );
-        const [cut, continued] = yield* attempts;
-        expect(cut).toMatchObject({
-          id: receipt.attemptId,
+        expect(
+          Option.getOrThrow(yield* trace.attemptReport({ sessionId, ...idsOf(receipt) })),
+        ).toMatchObject({
           status: "interrupted",
-          failure: { reason: { _tag: "ServerRestarted" }, stage: "restart" },
+          failure: {
+            reason: AttemptFailureReason.cases.ServerRestarted.make({}),
+            stage: "restart",
+          },
         });
-        expect(continued?.resumedFromAttemptId).toBe(receipt.attemptId);
       }),
   );
 });
