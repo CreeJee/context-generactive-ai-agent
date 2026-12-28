@@ -254,7 +254,7 @@ export interface RunInput {
   readonly cancel: Effect.Effect<void>;
   /**
    * Aborts with the run. When it aborted because its service shut down, the run is left running
-   * for the next start to settle and go on with, as after a crash.
+   * for the next start to close and go on with, as after a crash.
    */
   readonly signal?: AbortSignal;
   /** The server started the run by itself to go on with a run cut from outside or by a restart. */
@@ -1357,7 +1357,7 @@ const runAccepted = Effect.fnUntraced(function* <R>(
     }).pipe(Effect.ignore({ log: "Warn" }));
 
   /**
-   * The service shut down: the run stays running, as a crash leaves it, so the next start settles
+   * The service shut down: the run stays running, as a crash leaves it, so the next start closes
    * it and goes on with its conversation. Its end, hooks and events are that start's.
    */
   const leftOpen = savedAt("aborted").pipe(Effect.asVoid, Effect.ignore({ log: "Warn" }));

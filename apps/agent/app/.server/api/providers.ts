@@ -160,7 +160,7 @@ export const AccountsApiHandlers = HttpApiBuilder.group(
               return started;
             }),
           // A browser on another device cannot reach this machine's callback listener. The
-          // settled login is heard as `auth` through the waiter `add` started.
+          // finished login is heard as `auth` through the waiter `add` started.
           complete: ({ provider, callbackUrl }) => logins.receiveCallback(provider, callbackUrl),
           cancel: ({ provider }) => logins.cancel(provider),
           select: ({ provider, accountId }) =>
@@ -201,7 +201,7 @@ export const AccountsApiHandlers = HttpApiBuilder.group(
         }),
       action: ({ payload }) => {
         // Models are listed per endpoint and profile, so an editor's model list follows them.
-        // A test changes nothing, and a login is heard as `auth` when it settles.
+        // A test changes nothing, and a login is heard as `auth` when it ends.
         const modelsChanged = Effect.when(
           events.publishGlobal("models"),
           Effect.succeed(!["test", "add", "complete", "cancel"].includes(payload.intent)),

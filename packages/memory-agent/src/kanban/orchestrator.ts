@@ -118,7 +118,7 @@ import { KanbanAttentionReason } from "./attention.ts";
  * records; nothing it did is replayed.
  */
 
-/** A card a stakeholder's answer holds until the planner reconciles it (4-A 재조정). */
+/** A card the answer to a domain question holds until the planner reconciles it (4-A 재조정). */
 const reconciling = (ladder: CardLadder) =>
   ladder.reason !== null && Predicate.isTagged(ladder.reason, "QuestionReconciling");
 

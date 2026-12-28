@@ -34,8 +34,8 @@ export interface WaitSnapshot {
     readonly plannerStalled: boolean;
     readonly allHeld: boolean;
     readonly merge: { readonly state: string } | null;
-    readonly uncheckedCards?: ReadonlyArray<string>;
-    readonly uncheckedOutcomes?: ReadonlyArray<string>;
+    readonly unjudgedCards?: ReadonlyArray<string>;
+    readonly unjudgedOutcomes?: ReadonlyArray<string>;
     readonly goalCheck?: object | null;
   } | null;
   readonly cards: ReadonlyArray<{
@@ -149,8 +149,8 @@ const boardFingerprint = (snapshot: WaitSnapshot): string =>
             snapshot.running.plannerStalled,
             snapshot.running.allHeld,
             snapshot.running.merge,
-            snapshot.running.uncheckedCards ?? [],
-            snapshot.running.uncheckedOutcomes ?? [],
+            snapshot.running.unjudgedCards ?? [],
+            snapshot.running.unjudgedOutcomes ?? [],
             snapshot.running.goalCheck ?? null,
           ],
   });

@@ -15,7 +15,7 @@ import { finishedRun, RunStore } from "../loop/store.ts";
 import {
   budgetFor,
   compactionStateEffect,
-  summarizeEarlierTurns,
+  summarizeEarlierConversation,
   summaryWriter,
   type CompactionSources,
   type SummaryOutcome,
@@ -50,7 +50,7 @@ const make = Effect.fnUntraced(function* (automatic: boolean) {
   );
 
   /**
-   * Writes the session's summary on through the turns before the latest few, which are always sent
+   * Writes the session's summary on up to the latest few user statements, which are always sent
    * as they are, or for `/compact` (`whole`) whatever the size. Otherwise only once what the
    * conversation sends fills the configured share of what a request may hold before it is compacted: once it has a
    * summary it keeps it, so the request prefix stays stable. A saved conversation that does not
@@ -82,7 +82,7 @@ const make = Effect.fnUntraced(function* (automatic: boolean) {
       };
       const runtime = yield* active.runtime(selection);
       const percent = yield* startPercent;
-      const reached = yield* summarizeEarlierTurns({
+      const reached = yield* summarizeEarlierConversation({
         messages,
         state,
         sources,
@@ -103,14 +103,14 @@ const make = Effect.fnUntraced(function* (automatic: boolean) {
       return reached ? ("done" as const) : ("failed" as const);
     }).pipe(
       // What was summarized before the failure is kept; the rest is tried again next time.
-      fallbackLogged("Turn summaries stopped", () => "failed" as const),
+      fallbackLogged("Conversation summary stopped", () => "failed" as const),
       oneAtATime.withPermits(1),
     );
 
   // Retried after the next run; a failure here never reaches the conversation.
   const inBackground = (sessionId: string, selection: ModelSelection | null) =>
     Effect.catchDefect(catchUp(sessionId, false, selection), (defect) =>
-      logDefect("Turn summaries stopped")(Cause.die(defect)),
+      logDefect("Conversation summary stopped")(Cause.die(defect)),
     ).pipe(Effect.forkIn(scope), Effect.when(Effect.succeed(automatic)), Effect.asVoid);
 
   return {
@@ -137,7 +137,7 @@ const make = Effect.fnUntraced(function* (automatic: boolean) {
   };
 });
 
-/** The session's summary of its earlier turns, written after its runs. */
+/** The session's summary of its earlier conversation, written after its runs. */
 export class StatementSummaries extends Context.Service<
   StatementSummaries,
   Effect.Success<ReturnType<typeof make>>

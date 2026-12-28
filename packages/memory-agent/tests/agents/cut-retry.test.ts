@@ -1,6 +1,6 @@
 import { Effect, HashMap, MutableHashMap, Option, Schema } from "effect";
 import { AiError } from "effect/ai";
-import type { ScriptedInvocation, ScriptedTurn } from "memory-agent/testing";
+import type { ScriptedInvocation, ScriptedResponse } from "memory-agent/testing";
 import { expect } from "vite-plus/test";
 import { AgentChat } from "../../src/agent/chat.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
@@ -22,19 +22,19 @@ import { current, freshSession, send, until } from "./agent-env.ts";
 
 const retryPrompt = "The model provider failed or could not be reached";
 
-const outage: ScriptedTurn = {
+const outage: ScriptedResponse = {
   failWith: AiError.InternalProviderError.make({ description: "503" }),
 };
-const loginLost: ScriptedTurn = {
+const loginLost: ScriptedResponse = {
   failWith: AiError.AuthenticationError.make({ kind: "ExpiredKey" }),
 };
-const weather: ScriptedTurn = {
+const weather: ScriptedResponse = {
   toolCalls: [{ id: "call-weather", name: "get_weather", arguments: '{"city":"Seoul"}' }],
 };
-const answered: ScriptedTurn = { text: "answered" };
+const answered: ScriptedResponse = { text: "answered" };
 
 /** What the model does at each request of a conversation, by its first user message. */
-const scripts = HashMap.fromIterable<string, ReadonlyArray<ScriptedTurn>>(
+const scripts = HashMap.fromIterable<string, ReadonlyArray<ScriptedResponse>>(
   Object.entries({
     "outage once": [outage, answered],
     "outage then progress": [outage, weather, outage, answered],
@@ -62,7 +62,7 @@ const firstUserText = (invocation: ScriptedInvocation) =>
     Option.map(messageText),
     Option.getOrElse(() => ""),
   );
-const responder = (invocation: ScriptedInvocation): ScriptedTurn => {
+const responder = (invocation: ScriptedInvocation): ScriptedResponse => {
   const script = Option.getOrElse(HashMap.get(scripts, firstUserText(invocation)), () => [
     answered,
   ]);
@@ -107,7 +107,7 @@ const started = Effect.fnUntraced(function* (text: string) {
   return sessionId;
 });
 
-const settled = (sessionId: string, count: number) =>
+const runsEnded = (sessionId: string, count: number) =>
   until(
     Effect.map(
       runsOf(sessionId),
@@ -247,7 +247,7 @@ testAgent({ testProvider: { responder } })("retry of a run cut from outside", (i
         Effect.map(agent.status(sessionId), (state) => isTruthy(state.providerRetry)),
         "the wait to be stored",
       );
-      yield* settled(sessionId, 2);
+      yield* runsEnded(sessionId, 2);
       expect(yield* runsOf(sessionId)).toEqual([
         { status: "failed", error_code: "provider_failed", continues_cut: 0, saved_steps: 0 },
         { status: "completed", error_code: null, continues_cut: 1, saved_steps: 1 },
@@ -260,7 +260,7 @@ testAgent({ testProvider: { responder } })("retry of a run cut from outside", (i
   it.effect("a retry that saved a step and was cut again runs again", () =>
     Effect.gen(function* () {
       const sessionId = yield* started("outage then progress");
-      yield* settled(sessionId, 3);
+      yield* runsEnded(sessionId, 3);
       expect(yield* runsOf(sessionId)).toMatchObject([
         { status: "failed", continues_cut: 0, saved_steps: 0 },
         { status: "failed", error_code: "provider_failed", continues_cut: 1, saved_steps: 1 },
@@ -272,7 +272,7 @@ testAgent({ testProvider: { responder } })("retry of a run cut from outside", (i
   it.effect("a retry that saved no step and was cut again stops with its failure", () =>
     Effect.gen(function* () {
       const sessionId = yield* started("outage twice");
-      yield* settled(sessionId, 2);
+      yield* runsEnded(sessionId, 2);
       yield* Effect.sleep("300 millis");
       expect(yield* runsOf(sessionId)).toEqual([
         { status: "failed", error_code: "provider_failed", continues_cut: 0, saved_steps: 0 },
@@ -315,7 +315,7 @@ testAgent({ testProvider: { responder } })("retry of a run cut from outside", (i
     Effect.gen(function* () {
       const sessionId = yield* boardCallWaiting;
       yield* send(sessionId, "outage with a board call waiting");
-      yield* settled(sessionId, 3);
+      yield* runsEnded(sessionId, 3);
       const runs = yield* runsOf(sessionId);
       expect(runs).toMatchObject([
         { status: "failed", error_code: "provider_failed", continues_cut: 0 },
@@ -389,7 +389,7 @@ testAgent({ testProvider: { responder } })("retry of a run cut from outside", (i
           Effect.flatMap(WorkTraceStore, (trace) => trace.resumeParentNotifications(sessionId)),
         );
         yield* env.reopen;
-        yield* settled(sessionId, 2);
+        yield* runsEnded(sessionId, 2);
         expect(yield* runsOf(sessionId)).toMatchObject([
           { status: "failed", continues_cut: 0 },
           { status: "completed", continues_cut: 1 },
@@ -462,7 +462,7 @@ testAgent({ testProvider: { responder } })("retry of a run cut from outside", (i
           "the wait to be stored",
         );
         yield* env.reopen;
-        yield* settled(sessionId, 2);
+        yield* runsEnded(sessionId, 2);
         expect(yield* runsOf(sessionId)).toMatchObject([
           { status: "failed", continues_cut: 0 },
           { status: "completed", continues_cut: 1 },
@@ -480,7 +480,7 @@ testAgent({ testProvider: { responder } })("retry of a run cut from outside", (i
       ]);
       const id = yield* told(sessionId);
       yield* wake(sessionId);
-      yield* settled(sessionId, 2);
+      yield* runsEnded(sessionId, 2);
       expect(yield* runsOf(sessionId)).toMatchObject([
         { status: "failed" },
         { status: "completed", continues_cut: 0 },
@@ -499,7 +499,7 @@ testAgent({ testProvider: { responder } })("retry of a run cut from outside", (i
       );
       const id = yield* told(sessionId);
       yield* wake(sessionId);
-      yield* settled(sessionId, 2);
+      yield* runsEnded(sessionId, 2);
       yield* Effect.sleep("1 second");
       const runs = yield* runsOf(sessionId);
       expect(runs).toMatchObject([
@@ -547,7 +547,7 @@ testAgent({ testProvider: { responder } })("retry of a run cut from outside", (i
         );
         yield* told(sessionId);
         yield* wake(sessionId);
-        yield* settled(sessionId, 2);
+        yield* runsEnded(sessionId, 2);
         const [, second] = provider!.invocations.filter(
           (invocation) => invocation.run.threadId === sessionId,
         );
@@ -567,7 +567,7 @@ testAgent({ testProvider: { responder } })("retry of a run cut from outside", (i
       }),
   );
 
-  it.effect("a board call that comes after a failed planner turn wakes the conversation", () =>
+  it.effect("a board call that comes after a failed planner run wakes the conversation", () =>
     Effect.gen(function* () {
       const { project } = yield* TestEnv;
       yield* current(selectTestModel());
@@ -601,7 +601,7 @@ testAgent({ testProvider: { responder } })("retry of a run cut from outside", (i
         ),
       );
       yield* wake(sessionId);
-      yield* settled(sessionId, 2);
+      yield* runsEnded(sessionId, 2);
       const [call] = yield* Effect.flatMap(
         sqlAll(
           `SELECT id FROM orchestrator_notifications WHERE session_id = ? AND sender = 'board'`,

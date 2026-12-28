@@ -5,7 +5,7 @@ import type { JsonValue } from "../../src/json.ts";
 import { Kagi, KagiKeyMissing } from "../../src/kagi/kagi.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import { KagiTools, maxPageCharacters } from "../../src/tools/kagi.ts";
-import { runTurn, wireOf } from "../support/chat-client.ts";
+import { sendStatement, wireOf } from "../support/chat-client.ts";
 import { HttpServerRequest, HttpServerResponse, testHttpServer } from "../support/http.ts";
 import { selectTestModel } from "../support/provider.ts";
 import { callTool } from "../support/run-tools.ts";
@@ -235,7 +235,7 @@ layer(kagiAgent, { excludeTestServices: true })("Kagi tools", (it) => {
       const session = (yield* (yield* Sessions).create(project.id)).id;
       const send = Effect.fnUntraced(function* (runId: string, text: string) {
         const invocationIndex = provider?.invocations.length ?? 0;
-        const events = yield* wireOf(yield* runTurn(session, runId, text));
+        const events = yield* wireOf(yield* sendStatement(session, runId, text));
         return { events, invocation: provider?.invocations[invocationIndex] };
       });
       const off = yield* send(`${session}:off`, "hello");

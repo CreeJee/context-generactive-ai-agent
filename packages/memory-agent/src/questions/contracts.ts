@@ -8,7 +8,7 @@ import { Schema } from "effect";
 export const QuestionOrigin = Schema.Literals(["new_spec", "legacy_behavior_confirmation"]);
 export type QuestionOrigin = typeof QuestionOrigin.Type;
 
-/** One answer option: what the stakeholder will see happen and what it costs to build. */
+/** One answer option: what whoever answers will see happen and what it costs to build. */
 export const QuestionChoice = Schema.Struct({
   id: Schema.String,
   label: Schema.String,
@@ -88,7 +88,7 @@ export class InvalidQuestionDefault extends Schema.TaggedError<
   defaultChoiceId: Schema.String,
 }) {}
 
-/** A stakeholder-facing field names code, a wiki link or a commit, which a non-developer cannot read. */
+/** A field shown to whoever answers names code, a wiki link or a commit, which a non-developer cannot read. */
 export class QuestionNotSelfContained extends Schema.TaggedError<
   QuestionNotSelfContained,
   { readonly brand: unique symbol }

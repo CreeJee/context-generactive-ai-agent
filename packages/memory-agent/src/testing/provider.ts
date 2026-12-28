@@ -31,7 +31,7 @@ import {
   type ProviderModel,
 } from "../providers/contracts.ts";
 import { ProviderRegistry } from "../providers/registry.ts";
-import type { ScriptedInvocation, ScriptedResponder, ScriptedTurn } from "./scripted-model.ts";
+import type { ScriptedInvocation, ScriptedResponder, ScriptedResponse } from "./scripted-model.ts";
 
 const models: readonly ProviderModel[] = [
   {
@@ -81,12 +81,12 @@ const trailingTools = (messages: ReadonlyArray<StoredMessage>) => {
 };
 const toolText = (message: ToolMessage) =>
   Schema.is(Schema.String)(message.content) ? message.content : JSON.stringify(message.content);
-const call = (id: string, name: string, args: Json): ScriptedTurn => ({
+const call = (id: string, name: string, args: Json): ScriptedResponse => ({
   toolCalls: [{ id, name, arguments: JSON.stringify(args) }],
 });
 
 /** Provider-neutral behavior shared by orchestration tests formerly backed by a child process. */
-export const defaultTestResponder = (invocation: ScriptedInvocation): ScriptedTurn => {
+export const defaultTestResponder = (invocation: ScriptedInvocation): ScriptedResponse => {
   const instructions = invocation.system.join("\n");
   const user = lastUserText(invocation.history);
   const tools = trailingTools(invocation.history);
@@ -178,7 +178,7 @@ export const defaultTestResponder = (invocation: ScriptedInvocation): ScriptedTu
   }
 
   // A child's completion notification reaches the parent before its next model step, or in an
-  // idle follow-up once the parent's turn ended; the parent retrieves the reports it names.
+  // idle follow-up once the parent's run ended; the parent retrieves the reports it names.
   const followUp = user.includes("This is an automatic task completion follow-up");
   const reports = tools.find((message) => message.toolCallId === "call-reports");
   if (isTruthy(reports)) {
@@ -288,14 +288,14 @@ export interface TestProviderOptions {
   readonly signedIn?: boolean;
   readonly responder?: ScriptedResponder;
   /** Replace scripted delays with a test-controlled gate. */
-  readonly delayedTurnGate?: ScriptedTurn["waitFor"];
+  readonly delayedResponseGate?: ScriptedResponse["waitFor"];
   /** Run chats on this model instead of the scripted one, such as a provider's own model. */
   readonly runModel?: AgentModelRuntime["model"];
   /** Wraps the scripted model the Effect AI loop runs on, such as to hold its stream. */
   readonly model?: (model: LanguageModel.LanguageModel) => LanguageModel.LanguageModel;
 }
 
-export function turnGate() {
+export function responseGate() {
   const gate = Deferred.makeUnsafe<void>();
   return {
     waitFor: Deferred.await(gate),
@@ -345,10 +345,11 @@ export function testProvider(options: TestProviderOptions = {}): TestProvider {
       Effect.flatMap(({ response }) =>
         Effect.isEffect(response) ? response : Effect.succeed(response),
       ),
-      Effect.map((turn) => {
-        if (!isTruthy(options.delayedTurnGate) || turn.delayMs === undefined) return turn;
-        const { delayMs: _delayMs, ...gatedTurn } = turn;
-        return { ...gatedTurn, waitFor: options.delayedTurnGate };
+      Effect.map((scripted) => {
+        if (!isTruthy(options.delayedResponseGate) || scripted.delayMs === undefined)
+          return scripted;
+        const { delayMs: _delayMs, ...gated } = scripted;
+        return { ...gated, waitFor: options.delayedResponseGate };
       }),
     ),
   );

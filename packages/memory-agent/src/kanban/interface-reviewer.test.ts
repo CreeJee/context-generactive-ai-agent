@@ -13,10 +13,10 @@ const view: WikiView = {
   domainPages: [
     {
       value: {
-        slug: "glossary",
-        title: "Glossary",
+        slug: "vocabulary",
+        title: "Vocabulary",
         summary: "terms",
-        rules: [{ slug: "glossary", ruleId: "r1", body: "terms are bilingual", provenance }],
+        rules: [{ slug: "vocabulary", ruleId: "r1", body: "terms are bilingual", provenance }],
       },
       fromOverlay: false,
     },
@@ -27,7 +27,7 @@ const view: WikiView = {
     {
       value: {
         domainTerm: "어휘",
-        codeTerm: "Glossary",
+        codeTerm: "Vocabulary",
         meaning: "bilingual terms",
         forbiddenSynonyms: ["Dictionary"],
         provenance,
@@ -73,18 +73,18 @@ describe("InterfaceReviewer", () => {
   });
 
   it("passes an empty wiki or a change without exports without a model call", () => {
-    expect(run(reply("{}"), [file(["loadGlossary"])], emptyView)).toEqual({
+    expect(run(reply("{}"), [file(["loadVocabulary"])], emptyView)).toEqual({
       result: { _tag: "Passed" },
       calls: [],
     });
     expect(run(reply("{}"), [file([])])).toEqual({ result: { _tag: "Passed" }, calls: [] });
   });
 
-  it("shows the whole glossary for unmapped exports and passes a wiki of only superseded ADRs", () => {
+  it("shows the whole vocabulary for unmapped exports and passes a wiki of only superseded ADRs", () => {
     const { calls } = run(reply('{"passed":true,"summary":"ok","issues":[]}'), [
       file(["fetchWidget"]),
     ]);
-    expect(calls[0]?.prompt).toContain("Glossary -> 어휘: bilingual terms");
+    expect(calls[0]?.prompt).toContain("Vocabulary -> 어휘: bilingual terms");
     const superseded: WikiView = {
       ...emptyView,
       adrs: [
@@ -113,25 +113,25 @@ describe("InterfaceReviewer", () => {
   it("follows the model's answer and leaves unreadable or failed calls undecided", () => {
     const rejected = run(
       reply('{"passed":false,"summary":"bad","issues":[{"path":"p","symbol":"s","reason":"r"}]}'),
-      [file(["loadGlossary"])],
+      [file(["loadVocabulary"])],
     );
     const failure = failureOf(rejected.result);
     expect(failure?._tag === "Rejected" ? failure.specCheck?.check : undefined).toBe("interface");
-    expect(rejected.calls[0]?.prompt).toContain("Glossary -> 어휘: bilingual terms");
+    expect(rejected.calls[0]?.prompt).toContain("Vocabulary -> 어휘: bilingual terms");
     expect(rejected.calls[0]?.prompt).not.toContain("=> {");
 
     expect(
-      run(reply('{"passed":true,"summary":"ok","issues":[]}'), [file(["loadGlossary"])]).result,
+      run(reply('{"passed":true,"summary":"ok","issues":[]}'), [file(["loadVocabulary"])]).result,
     ).toEqual({ _tag: "Passed" });
-    expect(failureOf(run(reply("not json"), [file(["loadGlossary"])]).result)?._tag).toBe(
+    expect(failureOf(run(reply("not json"), [file(["loadVocabulary"])]).result)?._tag).toBe(
       "NoVerdict",
     );
     expect(
       failureOf(
-        run(Effect.fail(InterfaceReviewCallFailed.make({})), [file(["loadGlossary"])]).result,
+        run(Effect.fail(InterfaceReviewCallFailed.make({})), [file(["loadVocabulary"])]).result,
       )?._tag,
     ).toBe("Unavailable");
-    expect(failureOf(run(Effect.succeedNone, [file(["loadGlossary"])]).result)?._tag).toBe(
+    expect(failureOf(run(Effect.succeedNone, [file(["loadVocabulary"])]).result)?._tag).toBe(
       "ModelSelectionRequired",
     );
   });

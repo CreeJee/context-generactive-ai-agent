@@ -40,11 +40,11 @@ const failed =
 const handlers = ImportRpcs.toLayer(
   Effect.gen(function* () {
     const pass = yield* TranscriptPass;
-    const turns = yield* WriteSlots;
+    const slots = yield* WriteSlots;
     return ImportRpcs.of({
       Count: () => pass.counts.pipe(failed("count", "Import count failed")),
-      WriteSlots: () => turns.asked,
-      WriteSlot: () => turns.grant,
+      WriteSlots: () => slots.asked,
+      WriteSlot: () => slots.grant,
       Run: () =>
         Stream.callback<PassEvent, ImportWorkerFailed>((queue) =>
           Effect.gen(function* () {

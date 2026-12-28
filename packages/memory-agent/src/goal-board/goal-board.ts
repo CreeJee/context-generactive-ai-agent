@@ -127,7 +127,7 @@ export interface RunningBoard {
   /** The Goal instance the board runs, and how its cards run. */
   readonly goalInstanceId: string;
   readonly mode: KanbanMode;
-  /** The board stopped waking its planner until a user turn. */
+  /** The board stopped waking its planner until a user statement. */
   readonly plannerStalled: boolean;
   /** The Goals it waits for that have not merged yet. */
   readonly waitingOn: ReadonlyArray<string>;
@@ -142,9 +142,9 @@ export interface RunningBoard {
   /** The Goal is paused: no new card starts. */
   readonly paused: boolean;
   /** Cards whose last verification ended without a verdict; `recheck` checks them again. */
-  readonly uncheckedCards: ReadonlyArray<string>;
+  readonly unjudgedCards: ReadonlyArray<string>;
   /** Outcomes whose last check ended without a verdict; `recheck` checks them again. */
-  readonly uncheckedOutcomes: ReadonlyArray<string>;
+  readonly unjudgedOutcomes: ReadonlyArray<string>;
   /** The branch the Goal merges into; null on a detached HEAD or before it is scheduled. */
   readonly targetBranch: string | null;
   /** The project's other kanban Goals, each marked when this one waits for it. */
@@ -417,8 +417,8 @@ const runningBoard = ({
     goalCheck,
     loopStopped: loopStopped(loop),
     paused: goalPaused,
-    uncheckedCards: unjudgedCards.map(({ cardId }) => cardId),
-    uncheckedOutcomes: unjudgedOutcomes.map(({ outcomeId }) => outcomeId),
+    unjudgedCards: unjudgedCards.map(({ cardId }) => cardId),
+    unjudgedOutcomes: unjudgedOutcomes.map(({ outcomeId }) => outcomeId),
     targetBranch: schedule?.targetBranch ?? null,
     otherGoals: (schedule?.otherGoals ?? []).map((other) => ({
       goalInstanceId: other.goalInstanceId,

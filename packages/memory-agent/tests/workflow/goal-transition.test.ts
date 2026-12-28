@@ -168,8 +168,8 @@ const invokingRun = Effect.fnUntraced(function* (
   yield* startRun(f.session, invoking, "running");
   const request = (runId = invoking) =>
     f.workflows.requestNewGoal(f.session, runId, transition(f.old));
-  const settle = () => f.workflows.resolveNewGoalRequest(f.session, invoking);
-  return { ...f, invoking, request, settle };
+  const resolve = () => f.workflows.resolveNewGoalRequest(f.session, invoking);
+  return { ...f, invoking, request, resolve };
 });
 
 /** `withHistory`, plus the bound run that asks for the new Goal and is still running. */
@@ -268,7 +268,7 @@ testAgent()("explicit new Goal transition", (it) => {
       const { workflows, session, historical, old } = history;
       yield* c.closed ? closeGoal(session) : workflows.move(session, c.to);
       expect((yield* workflows.get(session)).phase).toBe(c.phase);
-      const { invoking, settle } = yield* invokingRun(history);
+      const { invoking, resolve } = yield* invokingRun(history);
       yield* Match.value(c.historicalRun).pipe(
         Match.when("completed", () => Effect.void),
         Match.whenOr("running", "failed", (status) => setRun(historical, status)),
@@ -288,7 +288,7 @@ testAgent()("explicit new Goal transition", (it) => {
           Effect.gen(function* () {
             expect(yield* request).toEqual({ status: "accepted", runId: invoking });
             yield* setRun(invoking, "completed");
-            expect(NewGoalResolution.$is("applied")(yield* settle())).toBe(true);
+            expect(NewGoalResolution.$is("applied")(yield* resolve())).toBe(true);
             expect(yield* workflows.get(session)).toMatchObject({
               goal: { version: 1 },
               plan: null,
@@ -340,7 +340,7 @@ testAgent()("explicit new Goal transition", (it) => {
   );
 
   // A chat run that failed before the Goal bound any run once held every later new Goal back: it
-  // has no binding, so neither its known effects nor the user's acknowledgement could settle it.
+  // has no binding, so neither its known effects nor the user's acknowledgement could close it.
   // A run waiting on the user's answer still holds it back.
   it.effect.each([
     { status: "failed", expected: applied },
@@ -375,7 +375,7 @@ testAgent()("explicit new Goal transition", (it) => {
   );
 
   // A failed or cancelled card agent once held every later new Goal back, since nothing a user
-  // could do settled its task further.
+  // could do closed its task further.
   it.effect.each([
     ...(["completed", "failed", "cancelled", "archived"] as const).map((status) => ({
       status,
@@ -470,13 +470,13 @@ testAgent()("deferred new Goal request", (it) => {
           Match.whenOr("failed", "aborted", "interrupted", (next) => setRun(f.invoking, next)),
           Match.exhaustive,
         );
-        const result = yield* f.settle();
+        const result = yield* f.resolve();
         expect(result).toEqual(
           status === "interrupted"
             ? NewGoalResolution.accepted()
             : NewGoalResolution.rejected({ reason: "run_outcome_uncertain" }),
         );
-        expect(yield* f.settle()).toEqual(result);
+        expect(yield* f.resolve()).toEqual(result);
         expect(yield* identity(f.session)).toBe(f.old);
         expect(yield* rows("revisions", f.session)).toEqual(before);
       }),
@@ -531,11 +531,11 @@ testAgent()("new Goal transition across reopening", (it) => {
         const history = yield* env.use(withHistory());
         const { workflows, session, old } = history;
         yield* env.use(closeGoal(session));
-        const { invoking, request, settle } = yield* env.use(invokingRun(history));
+        const { invoking, request, resolve } = yield* env.use(invokingRun(history));
         const before = yield* snapshot(session);
         yield* request();
         yield* setRun(invoking, "completed");
-        yield* settle();
+        yield* resolve();
         const newId = yield* identity(session);
         expect(newId).not.toBe(old);
         expect(yield* workflows.get(session)).toMatchObject({
@@ -575,7 +575,7 @@ testAgent()("new Goal transition across reopening", (it) => {
   );
 
   it.effect(
-    "accepted request leaves identity, state, revision and history untouched until completed settlement; applies once",
+    "accepted request leaves identity, state, revision and history untouched until its completed run resolves it; applies once",
     () =>
       Effect.gen(function* () {
         const env = yield* TestEnv;
@@ -584,7 +584,7 @@ testAgent()("new Goal transition across reopening", (it) => {
         const state = yield* f.workflows.get(f.session);
         expect(yield* f.request()).toEqual({ status: "accepted", runId: f.invoking });
         expect(yield* f.request()).toEqual({ status: "accepted", runId: f.invoking });
-        expect(yield* f.settle()).toEqual(NewGoalResolution.accepted());
+        expect(yield* f.resolve()).toEqual(NewGoalResolution.accepted());
         expect(yield* identity(f.session)).toBe(f.old);
         expect(yield* f.workflows.get(f.session)).toEqual(state);
         const source = yield* latestRevision(f.session);
@@ -593,11 +593,11 @@ testAgent()("new Goal transition across reopening", (it) => {
           { status: "accepted", source_revision_id: source },
         ]);
         yield* setRun(f.invoking, "completed");
-        const applied = yield* f.settle();
+        const applied = yield* f.resolve();
         const newId = yield* identity(f.session);
         expect(newId).not.toBe(f.old);
         expect(applied).toEqual(NewGoalResolution.applied({ goalInstanceId: newId }));
-        expect(yield* f.settle()).toEqual(applied);
+        expect(yield* f.resolve()).toEqual(applied);
         expect(yield* rows("goalInstances", f.session)).toHaveLength(2);
         yield* expectHistoryKept(f.session, before);
         expect(yield* f.workflows.get(f.session)).toMatchObject({
@@ -621,7 +621,9 @@ testAgent()("new Goal transition across reopening", (it) => {
       yield* f.workflows.updatePlan(f.session, { ...plan, summary: "concurrent revision" });
       const before = yield* rows("revisions", f.session);
       yield* setRun(f.invoking, "completed");
-      expect(yield* f.settle()).toEqual(NewGoalResolution.rejected({ reason: "workflow_changed" }));
+      expect(yield* f.resolve()).toEqual(
+        NewGoalResolution.rejected({ reason: "workflow_changed" }),
+      );
       expect(yield* identity(f.session)).toBe(f.old);
       expect(yield* rows("revisions", f.session)).toEqual(before);
       yield* env.reopen;
@@ -642,7 +644,7 @@ testAgent()("new Goal transition across reopening", (it) => {
           WHERE run_id = ?`,
         f.invoking,
       );
-      expect(yield* f.settle()).toEqual(
+      expect(yield* f.resolve()).toEqual(
         NewGoalResolution.rejected({ reason: "owner_effect_uncertain" }),
       );
     }),
@@ -662,7 +664,7 @@ testAgent()("new Goal transition across reopening", (it) => {
         expect(
           yield* sqlGet("SELECT status FROM chat_runs WHERE run_id = ?", f.invoking),
         ).not.toEqual({ status: "completed" });
-        // The startup check settles it before any run asks again.
+        // The startup check resolves it before any run asks again.
         expect(yield* rows("requests", f.session)).toMatchObject([
           { status: "rejected", reason: "run_outcome_uncertain" },
         ]);
@@ -672,7 +674,7 @@ testAgent()("new Goal transition across reopening", (it) => {
         expect(yield* identity(f.session)).toBe(f.old);
         expect(yield* rows("goalInstances", f.session)).toHaveLength(1);
         expect(yield* rows("revisions", f.session)).toEqual(before);
-        // The settled request no longer holds the session: the next run may ask again.
+        // The resolved request no longer holds the session: the next run may ask again.
         const next = `${f.session}:next`;
         yield* env.use(bindRun(f.session, next));
         yield* startRun(f.session, next, "running");
@@ -742,7 +744,7 @@ const overlayDiscarded = (projectId: string, path: "closePlan" | "board close" |
         Effect.gen(function* () {
           yield* f.request();
           yield* setRun(f.invoking, "completed");
-          expect(NewGoalResolution.$is("applied")(yield* f.settle())).toBe(true);
+          expect(NewGoalResolution.$is("applied")(yield* f.resolve())).toBe(true);
         }),
       ),
       Match.exhaustive,

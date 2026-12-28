@@ -15,7 +15,7 @@ import type { StoredMessage } from "../../src/chat-store/schema.ts";
 import { AgUiEvent } from "../../src/loop/chunks.ts";
 import { RunStore } from "../../src/loop/store.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
-import type { ScriptedTurn } from "../../src/testing/scripted-model.ts";
+import type { ScriptedResponse } from "../../src/testing/scripted-model.ts";
 import { runTool } from "../../src/tools/run-tool.ts";
 import { scriptedRun } from "../support/loop-run.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
@@ -29,12 +29,12 @@ const readFile = runTool({
   handler: () => Effect.succeed({ content: "y".repeat(4_000) }),
 });
 
-const readCall = (step: number): ScriptedTurn => ({
+const readCall = (step: number): ScriptedResponse => ({
   toolCalls: [{ id: `read-${step}`, name: "read_file", arguments: `{"path":"${step}.ts"}` }],
 });
 
 /** Forty-four steps that each read a file, then the answer. */
-const turns: readonly [ScriptedTurn, ...Array<ScriptedTurn>] = [
+const responses: readonly [ScriptedResponse, ...Array<ScriptedResponse>] = [
   readCall(0),
   ...Array.from({ length: 43 }, (_, step) => readCall(step + 1)),
   { text: "다 읽었어요." },
@@ -76,7 +76,7 @@ const run = Effect.fnUntraced(function* (
   });
   const conversation: ReadonlyArray<StoredMessage> = [{ role: "user", content: task }];
   const { events, invocations } = yield* scriptedRun({
-    turns,
+    responses,
     runId: `${session.id}:${name}`,
     threadId: session.id,
     conversation,
@@ -252,7 +252,7 @@ const firstRequestTokens = Effect.fnUntraced(function* (promptCacheExpired: bool
     promptCacheExpired,
   });
   const { invocations } = yield* scriptedRun({
-    turns: [{ text: "네" }],
+    responses: [{ text: "네" }],
     runId: `${session.id}:return`,
     threadId: session.id,
     conversation: [

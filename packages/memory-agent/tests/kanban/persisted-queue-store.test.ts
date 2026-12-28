@@ -89,7 +89,7 @@ it.live("redelivers a card whose owner crashed before acknowledging it", () =>
     );
     expect(delivered).toEqual({ card: { cardId: "a" }, meta: { id: "g:a:1", attempts: 2 } });
 
-    // The old owner's late finalizer must not overwrite what the new owner settled.
+    // The old owner's late finalizer must not overwrite what the new owner recorded.
     yield* Fiber.interrupt(stuck);
     yield* Scope.close(crashedScope, Exit.void);
     const status = yield* restarted.run(

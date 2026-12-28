@@ -5,7 +5,7 @@ import { AgentAssumption, DomainQuestion } from "./contracts.ts";
 import { GoalQuestions } from "./questions.ts";
 
 /**
- * Checkpoint ②'s 배포 전 브리핑: what the Goal's Overlay changes against Base, its stakeholder
+ * Checkpoint ②'s 배포 전 브리핑: what the Goal's Overlay changes against Base, its domain
  * questions and agent assumptions. Never a code diff.
  */
 

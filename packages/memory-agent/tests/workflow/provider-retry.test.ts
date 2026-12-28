@@ -54,7 +54,8 @@ const storedWaits = (sql: SqlClient.SqlClient) =>
     Effect.provideService(SqlClient.SqlClient, sql),
   );
 
-const settle = Effect.repeat(Effect.yieldNow, { times: 50 });
+/** Lets forked fibers run up to their next wait on the test clock. */
+const letFibersRun = Effect.repeat(Effect.yieldNow, { times: 50 });
 
 /** A running Goal execution whose run the previous process left failed. */
 const runningGoal = Effect.fnUntraced(function* (runId: string) {
@@ -88,7 +89,7 @@ describe("durable provider retry", () => {
         expect(yield* retries.pending(request.sessionId)).toEqual([stored]);
         const due = yield* Effect.forkChild(retries.due(request.runId));
         yield* TestClock.adjust(1_500);
-        yield* settle;
+        yield* letFibersRun;
         expect(due.pollUnsafe()).toBeUndefined();
         yield* TestClock.adjust(1_000);
         expect(yield* Fiber.join(due)).toBe(true);
@@ -115,7 +116,7 @@ describe("durable provider retry", () => {
         expect(yield* storedWaits(reopened.sql)).toEqual(before);
         expect(yield* reopened.retries.pendingRuns).toEqual([request]);
         const resumed = yield* Effect.forkChild(reopened.retries.due(request.runId));
-        yield* settle;
+        yield* letFibersRun;
         expect(resumed.pollUnsafe()).toBeUndefined();
         yield* TestClock.adjust(3_000);
         expect(yield* Fiber.join(resumed)).toBe(true);
@@ -135,7 +136,7 @@ describe("durable provider retry", () => {
         const { sql, retries, scope } = yield* open(":memory:");
         yield* retries.wait(request);
         const due = yield* Effect.forkChild(retries.due(request.runId));
-        yield* settle;
+        yield* letFibersRun;
         yield* retries.cancelSession(request.sessionId);
         yield* TestClock.adjust(3_000);
         expect(yield* Fiber.join(due)).toBe(false);

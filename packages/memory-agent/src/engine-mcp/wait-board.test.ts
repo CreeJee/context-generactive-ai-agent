@@ -92,7 +92,7 @@ describe("wakeReason", () => {
     expect(blockedWith({ ...due, dependsOn: ["a"] })).toBe("blocked");
   });
 
-  it("reads a settled merge as merged, after loop_stopped", () => {
+  it("reads a merge made by hand as merged, after loop_stopped", () => {
     const merged = { ...quiet, running: { ...running, merge: { state: "ManualMerge" } } };
     expect(wakeReason(merged)).toBe("merged");
     expect(wakeReason({ ...merged, running: { ...merged.running, loopStopped: true } })).toBe(

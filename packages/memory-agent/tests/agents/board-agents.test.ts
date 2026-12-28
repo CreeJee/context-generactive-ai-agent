@@ -7,9 +7,9 @@ import { card, goalInput } from "../../src/testing/kanban.ts";
 import { Workflows } from "../../src/workflow/workflow.ts";
 import { selectTestModel } from "../support/provider.ts";
 import { testAgent } from "../support/test-env.ts";
-import { current, delegate, freshProject, heldDefaultTurn } from "./agent-env.ts";
+import { current, delegate, freshProject, heldDefaultResponse } from "./agent-env.ts";
 
-testAgent({ testProvider: { responder: heldDefaultTurn } })("board agents", (it) => {
+testAgent({ testProvider: { responder: heldDefaultResponse } })("board agents", (it) => {
   it.effect("a session's agents tell the board's card agents from the chat's", () =>
     Effect.gen(function* () {
       yield* current(selectTestModel());

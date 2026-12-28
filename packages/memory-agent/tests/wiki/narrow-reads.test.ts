@@ -145,7 +145,7 @@ describe("Wiki narrow reads", () => {
     }).pipe(withWiki),
   );
 
-  it.effect("indexes the wiki by title and filters the glossary, case aside", () =>
+  it.effect("indexes the wiki by title and filters the vocabulary, case aside", () =>
     Effect.gen(function* () {
       const wiki = yield* seededBase;
       yield* wiki.putAdr(

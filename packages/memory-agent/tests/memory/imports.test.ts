@@ -217,7 +217,7 @@ testAgent()("migrating other agents' transcripts", (it) => {
           "2026-03-01T09:00:10.000Z",
           "2026-03-01T09:00:12.000Z",
         ]);
-        // Everything answering one user turn shares its run, which is how the transcript renders.
+        // Everything answering one user statement shares its run, which is how the transcript renders.
         expect(EffectArray.dedupe(rows.map((row) => row.run_id)).length).toBe(1);
         const edges = yield* decodeEdges(
           yield* sqlAll(
@@ -305,7 +305,7 @@ testAgent()("migrating other agents' transcripts", (it) => {
     }),
   );
 
-  sharing("a tool call read in a later pass belongs to the turn still open", () =>
+  sharing("a tool call read in a later pass belongs to the exchange still open", () =>
     Effect.gen(function* () {
       const { project } = yield* TestEnv;
       const line = (uuid: string, role: "user" | "assistant", content: JsonValue) => ({
@@ -316,7 +316,7 @@ testAgent()("migrating other agents' transcripts", (it) => {
         sessionId: "cc-1",
         message: { role, content },
       });
-      // The first turn is answered; the second turn's user message ends this pass.
+      // The first question is answered; the second one ends this pass.
       const path = yield* writeOwnClaude([
         line("u-1", "user", "첫 질문"),
         line("a-1", "assistant", "첫 답"),
@@ -337,7 +337,7 @@ testAgent()("migrating other agents' transcripts", (it) => {
           project.id,
         ),
       );
-      // Not the first turn's answer: an empty stand-in in the second turn made the call.
+      // Not the first question's answer: an empty stand-in after the second made the call.
       expect(calledFrom.map((row) => [row.kind, row.text])).toEqual([["assistant", ""]]);
     }),
   );

@@ -43,7 +43,7 @@ function toMessage(row: typeof Row.Type): QueuedMessage {
     Match.when("held", () => QueueItemState.held({ draft: row.draft })),
     // The table checks that a delivered row names how it was delivered.
     Match.when("delivered", () =>
-      QueueItemState.delivered({ via: row.delivered_via ?? "next_turn", runId: row.run_id }),
+      QueueItemState.delivered({ via: row.delivered_via ?? "next_run", runId: row.run_id }),
     ),
     Match.when("failed", () => QueueItemState.failed({ reason: row.failure ?? "" })),
     Match.exhaustive,
@@ -69,7 +69,7 @@ export class QueueChangeRefused extends Schema.TaggedError<
 
 const SessionMessage = Schema.Struct({ sessionId: Schema.String, id: Schema.String });
 
-/** The next turn each session has selected, by session id. */
+/** The message each session has selected for its next run, by session id. */
 type Reservations = HashMap.HashMap<
   string,
   { readonly id: string; readonly holdOnRelease: boolean }
@@ -81,8 +81,13 @@ const make = Effect.gen(function* () {
   const now = Clock.currentTimeMillis;
   // Reservations are checked and changed in one Ref.modify, so no two fibres claim one.
   const reservations = yield* Ref.make<Reservations>(HashMap.empty());
-  /** A message's columns, with the images it carries in order as `attachment_ids`. */
-  const columns = sql.literal(`q.id, q.seq, q.text, q.state, q.draft, q.delivered_via, q.run_id,
+  /**
+   * A message's columns, with the images it carries in order as `attachment_ids`. The table stores
+   * a delivery in the next run as `next_turn`, the name it had before it was renamed.
+   */
+  const columns = sql.literal(`q.id, q.seq, q.text, q.state, q.draft,
+    CASE q.delivered_via WHEN 'next_turn' THEN 'next_run' ELSE q.delivered_via END AS delivered_via,
+    q.run_id,
     q.failure, q.delivery, q.created_at,
     (SELECT json_group_array(a.attachment_id ORDER BY a.position)
       FROM queued_message_attachments a WHERE a.message_id = q.id) AS attachment_ids`);
@@ -159,7 +164,7 @@ const make = Effect.gen(function* () {
         9007199254740991)
       ORDER BY q.seq`,
   });
-  // Only one row is needed for a next turn; do not materialize the whole waiting prefix.
+  // Only one row is needed for a next run; do not materialize the whole waiting prefix.
   const head = SqlSchema.findOneOption({
     Request: Schema.String,
     Result: Row,
@@ -216,7 +221,7 @@ const make = Effect.gen(function* () {
     /** Advisory snapshot; the delivery path always selects again from current queue state. */
     snapshot: (sessionId: string, recentRunId: string | null = null) =>
       Effect.map(listMessages(sessionId, recentRunId), (items): QueueSnapshot => {
-        // Only the first nonterminal entry determines whether the server sends the next turn.
+        // Only the first nonterminal entry determines whether the server starts the next run.
         // Batch selection for a tool boundary happens separately against the latest queue state.
         const first = Arr.findFirst(items, (item) =>
           QueueItemState.$match(item.state, {
@@ -347,8 +352,9 @@ const make = Effect.gen(function* () {
     markDelivered: (id: string, via: DeliveryVia, runId: string | null) =>
       Effect.gen(function* () {
         yield* sql`
-          UPDATE queued_messages SET state = 'delivered', delivered_via = ${via}, run_id = ${runId},
-            draft = NULL, updated_at = ${yield* now}
+          UPDATE queued_messages SET state = 'delivered',
+            delivered_via = CASE ${via} WHEN 'next_run' THEN 'next_turn' ELSE ${via} END,
+            run_id = ${runId}, draft = NULL, updated_at = ${yield* now}
           WHERE id = ${id}`;
         yield* Ref.update(
           reservations,
@@ -378,7 +384,7 @@ const make = Effect.gen(function* () {
      */
     holdWaiting: (sessionId: string) =>
       Effect.gen(function* () {
-        // A selected next turn is locked until committed or released. Holding it here would allow
+        // A message selected for the next run is locked until committed or released. Holding it here would allow
         // a different state to be delivered from the content already selected for this request.
         const reserved = yield* Ref.modify(reservations, (held) => [
           HashMap.get(held, sessionId),

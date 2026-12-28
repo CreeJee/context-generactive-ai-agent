@@ -213,7 +213,7 @@ export class DeveloperDecisionRefused extends Schema.TaggedError<
   ]),
 }) {}
 
-const HumanDecisionExecution = Workflow.make(developerDecisionWorkflow, {
+const DeveloperDecisionExecution = Workflow.make(developerDecisionWorkflow, {
   payload: DeveloperDecisionPayload,
   success: Schema.Struct({ answer: DecisionAnswer, applied: Schema.Boolean }),
   error: WorkflowStorageError,
@@ -486,7 +486,7 @@ const make = Effect.gen(function* () {
       const now = DateTime.formatIso(DateTime.makeUnsafe(yield* Clock.currentTimeMillis));
       yield* stored(sql`INSERT OR IGNORE INTO human_decision_closures
         (execution_id, reason, closed_at) VALUES (${request.requestId}, ${reason}, ${now})`);
-      yield* provideEngine(HumanDecisionExecution.interrupt(request.requestId));
+      yield* provideEngine(DeveloperDecisionExecution.interrupt(request.requestId));
       yield* events.publishSession(request.sessionId, "run-state");
     });
 
@@ -512,7 +512,7 @@ const make = Effect.gen(function* () {
     ORDER BY e.execution_id`.pipe(decoded(RequestIdRow));
   yield* Effect.forEach(
     unfinishedCloses,
-    ({ requestId }) => provideEngine(HumanDecisionExecution.interrupt(requestId)),
+    ({ requestId }) => provideEngine(DeveloperDecisionExecution.interrupt(requestId)),
     { discard: true, concurrency: 1 },
   );
   yield* closeWhere([replacedGoal], "goal_replaced");
@@ -531,7 +531,7 @@ const make = Effect.gen(function* () {
           cardId: input.cardId,
           key: occasionKey(input.occasion),
         };
-        const requestId = yield* HumanDecisionExecution.executionId(payload);
+        const requestId = yield* DeveloperDecisionExecution.executionId(payload);
         const changed = (added: boolean) =>
           Effect.when(events.publishSession(input.sessionId, "run-state"), Effect.succeed(added));
         if (Option.isSome(yield* read(requestId))) {
@@ -582,7 +582,7 @@ const make = Effect.gen(function* () {
         const json = yield* stored(encodeKind(input.kind));
         const admitted = yield* stored(
           admission.admit(
-            { workflow: HumanDecisionExecution, executionId: requestId, payload },
+            { workflow: DeveloperDecisionExecution, executionId: requestId, payload },
             insertFacts(requestId, 1, json).pipe(
               Effect.andThen(
                 subjects.record(requestId, { sessionId: payload.sessionId, runId: null }),
@@ -595,7 +595,7 @@ const make = Effect.gen(function* () {
           appendFacts(requestId, input.kind),
           Effect.succeed(OwnerWorkflowAdmissionResult.$is("existing")(admitted)),
         );
-        yield* provideEngine(HumanDecisionExecution.execute(payload, { discard: true }));
+        yield* provideEngine(DeveloperDecisionExecution.execute(payload, { discard: true }));
         yield* events.publishSession(input.sessionId, "run-state");
         return (yield* readStored(requestId)).request;
       }),
@@ -636,7 +636,7 @@ const make = Effect.gen(function* () {
           );
           // Joins the run, so the card has moved when the answer returns. A failed move stays a
           // failure: the answer is stored, but the card did not leave developer_decision.
-          yield* provideEngine(HumanDecisionExecution.execute(payload));
+          yield* provideEngine(DeveloperDecisionExecution.execute(payload));
           return (yield* readStored(input.requestId)).request;
         });
         const admit = Effect.gen(function* () {
@@ -653,7 +653,7 @@ const make = Effect.gen(function* () {
             Effect.map(pointer(input.sessionId), (current) => current !== request.goalInstanceId),
           );
           const token = DurableDeferred.tokenFromExecutionId(DecisionAnswered, {
-            workflow: HumanDecisionExecution,
+            workflow: DeveloperDecisionExecution,
             executionId: request.requestId,
           });
           yield* provideEngine(
@@ -778,7 +778,7 @@ export class DeveloperDecisions extends Context.Service<
 >()("memory-agent/kanban/developer-decision/DeveloperDecisions") {
   static readonly layer = Layer.merge(
     Layer.effect(DeveloperDecisions, make),
-    HumanDecisionExecution.toLayer(decisionHandler),
+    DeveloperDecisionExecution.toLayer(decisionHandler),
   ).pipe(
     Layer.provide([Workflows.layer, AppEvents.layer]),
     Layer.provideMerge(ownerWorkflowEngineLayer),

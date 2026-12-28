@@ -4,7 +4,7 @@ import { Nodes } from "../src/memory/nodes.ts";
 import type { StoredMessage } from "../src/chat-store/schema.ts";
 import type { ScriptedResponder } from "../src/testing/scripted-model.ts";
 import { discoveryToolName } from "../src/tools/discovery.ts";
-import { runTurn, toolResults } from "./support/chat-client.ts";
+import { sendStatement, toolResults } from "./support/chat-client.ts";
 import { selectTestModel } from "./support/provider.ts";
 import { freshSession, TestEnv, testAgent } from "./support/test-env.ts";
 
@@ -52,7 +52,7 @@ testAgent({ testProvider: { responder } })("lazy tools", (it) => {
       yield* fs.writeFileString(file, "OUTSIDE CONTENT\n");
       yield* selectTestModel();
       const session = yield* freshSession;
-      const events = yield* runTurn(session, `${session}:read`, `read ${file}`);
+      const events = yield* sendStatement(session, `${session}:read`, `read ${file}`);
       const invocations = (provider?.invocations ?? []).filter(
         (invocation) => invocation.run.threadId === session,
       );

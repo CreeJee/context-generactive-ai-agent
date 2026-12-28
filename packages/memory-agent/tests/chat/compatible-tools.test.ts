@@ -6,7 +6,7 @@ import {
   CompatibleKeyring,
   OpenAICompatibleSettings,
 } from "../../src/providers/openai-compatible.ts";
-import { runTurn, streamedText } from "../support/chat-client.ts";
+import { sendStatement, streamedText } from "../support/chat-client.ts";
 import { freshSession, testAgent } from "../support/test-env.ts";
 
 const ChatRequest = Schema.fromJsonString(
@@ -37,7 +37,7 @@ const chunk = (delta: Delta, finishReason: string | null = null) => ({
   choices: [{ index: 0, delta, finish_reason: finishReason }],
 });
 
-// The endpoint answers like vLLM: an announcement, then the tool call in the same turn; after the
+// The endpoint answers like vLLM: an announcement, then the tool call in the same response; after the
 // tool result it answers in text.
 const requests: ChatRequest[] = [];
 const endpoint: typeof fetch = (input, init) => {
@@ -77,7 +77,7 @@ testAgent({
     Layer.succeed(CompatibleFetch, endpoint),
   ).pipe(Layer.provide(NodeCrypto.layer)),
 })("compatible chat tools", (it) => {
-  it.effect("runs a tool the model calls after text and continues the turn", () =>
+  it.effect("runs a tool the model calls after text and continues the run", () =>
     Effect.gen(function* () {
       const compatible = yield* OpenAICompatibleSettings;
       const account = (yield* compatible.create({ baseUrl: "http://localhost:8000/v1" }))
@@ -91,7 +91,11 @@ testAgent({
       });
       yield* compatible.services.models.select("manual");
       const sessionId = yield* freshSession;
-      const events = yield* runTurn(sessionId, `${sessionId}-run`, "가져온다고 하고 멈췄는데?");
+      const events = yield* sendStatement(
+        sessionId,
+        `${sessionId}-run`,
+        "가져온다고 하고 멈췄는데?",
+      );
 
       expect(requests[0]?.tools?.map((tool) => tool.function.name)).toContain("find_memory");
       expect(requests).toHaveLength(2);

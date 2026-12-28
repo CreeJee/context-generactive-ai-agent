@@ -162,7 +162,7 @@ const decodeEncodedExit = (encoded: Schema.Json): Exit.Exit<unknown, unknown> =>
  * What a pass ended with, and what to store for it. A result the workflow's codec cannot encode
  * would fail the same way on every replay, so it completes the execution as that defect instead.
  */
-const settledResult = (
+const endOfPass = (
   owner: ExitSchemaOwner,
   result: Workflow.Result<unknown, unknown>,
 ): readonly [Workflow.Result<unknown, unknown>, StoredWorkflowResult] =>
@@ -316,8 +316,8 @@ const makeEngine = Effect.gen(function* () {
       ),
       Effect.flatMap((result) =>
         defect("execution.result", () => {
-          const [settled, stored] = settledResult(workflow, result);
-          return Effect.as(storage.setResult(executionId, stored), settled);
+          const [end, stored] = endOfPass(workflow, result);
+          return Effect.as(storage.setResult(executionId, stored), end);
         }),
       ),
       Effect.tap((result) =>

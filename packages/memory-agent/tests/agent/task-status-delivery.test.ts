@@ -62,8 +62,8 @@ const leaveChange = (sessionId: string, id: string, summary: string) =>
     }),
   );
 
-/** The user turn a conversation's run starts from. */
-const userTurn = (text: string) => [{ role: "user" as const, content: text }];
+/** The user statement a conversation's run starts from. */
+const userStatement = (text: string) => [{ role: "user" as const, content: text }];
 
 testAgent()(function (it) {
   it.effect("a run is told the waiting status change and delivers it when it finishes", () =>
@@ -75,9 +75,9 @@ testAgent()(function (it) {
       const runId = `${session.id}:run`;
       yield* scriptedRun({
         runId,
-        turns: [{ text: "확인." }],
+        responses: [{ text: "확인." }],
         threadId: session.id,
-        conversation: userTurn("이어서 진행해 줘."),
+        conversation: userStatement("이어서 진행해 줘."),
         hooks: [(yield* told).hookFor(session.id, runId)],
       });
 
@@ -104,9 +104,9 @@ testAgent()(function (it) {
         const runId = `${session.id}:run`;
         yield* scriptedRun({
           runId,
-          turns: [{ failAfterText: "모델이 실패했습니다." }],
+          responses: [{ failAfterText: "모델이 실패했습니다." }],
           threadId: session.id,
-          conversation: userTurn("이어서 진행해 줘."),
+          conversation: userStatement("이어서 진행해 줘."),
           hooks: [(yield* told).hookFor(session.id, runId)],
         });
         // The model did not answer, so the row still waits.
@@ -117,7 +117,7 @@ testAgent()(function (it) {
         const nextRunId = `${session.id}:next`;
         const next = yield* scriptedRun({
           runId: nextRunId,
-          turns: [{ text: "확인했습니다." }],
+          responses: [{ text: "확인했습니다." }],
           threadId: session.id,
           conversation: [...stored, { role: "user", content: "다시 해 줘." }],
           hooks: [(yield* told).hookFor(session.id, nextRunId)],
@@ -138,12 +138,12 @@ testAgent()(function (it) {
       const runId = `${session.id}:run`;
       yield* scriptedRun({
         runId,
-        turns: [
+        responses: [
           { toolCalls: [{ id: "call-1", name: "find_memory", arguments: '{"query":"결정"}' }] },
           { failAfterText: "둘째 단계에서 실패." },
         ],
         threadId: session.id,
-        conversation: userTurn("이어서 진행해 줘."),
+        conversation: userStatement("이어서 진행해 줘."),
         hooks: [(yield* told).hookFor(session.id, runId)],
       });
       expect(yield* changeRow(id)).toEqual({ state: "delivered", delivered_run_id: runId });

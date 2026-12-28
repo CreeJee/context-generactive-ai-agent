@@ -83,10 +83,10 @@ export interface ConversationMessage {
   readonly toolCallId?: string | undefined;
   /**
    * What the model reasoned before it wrote an assistant message. Providers that keep reasoning
-   * between turns (GLM on vLLM) are sent it with the message.
+   * between runs (GLM on vLLM) are sent it with the message.
    */
   readonly thinking?: ReadonlyArray<{ readonly content: string }> | undefined;
-  /** Present when the orchestrator sent the user message; it is no user turn and has no user node. */
+  /** Present when the orchestrator sent the user message; it is no user statement and has no user node. */
   readonly orchestrator?: OrchestratorNote | undefined;
   /** Present on an assistant message whose run failed or was cancelled; no request sends it again. */
   readonly stopReason?: string | undefined;
@@ -202,7 +202,7 @@ const imagesIn = (message: ConversationMessage) =>
  * other scripts about one. The default estimate (characters / 4) would let Korean text grow far
  * past the budget before anything is compacted. Each image counts as {@link imageTokens}.
  *
- * Reasoning counts as text: a provider that keeps it between turns reads all of it. On a GLM
+ * Reasoning counts as text: a provider that keeps it between runs reads all of it. On a GLM
  * conversation it was 450,000 of a 597,000-token request, which the estimate did not see.
  */
 export function estimateTokens(message: ConversationMessage): number {
@@ -249,9 +249,9 @@ const wholeToolOutputs = (messages: ReadonlyArray<ConversationMessage>) =>
  * answered part ends at the latest assistant message that called no tools; what follows it (the
  * calls of the run in progress) stays whole, since the model is still working with it.
  *
- * `keepLatestAnswered` also keeps the turn that answer belongs to whole: the next request is
+ * `keepLatestAnswered` also keeps the run that answer belongs to whole: the next request is
  * usually about what that run just read, and re-reading it would cost a tool round trip. That
- * turn is cleared once the following run has answered, so each tool result changes exactly once
+ * run is cleared once the following run has answered, so each tool result changes exactly once
  * and the request prefix before it stays cacheable. An explicit `/compact` clears everything
  * answered. Each cleared result says where it can be read again (`clearedAs`); one with nowhere
  * stays whole. Null when there is nothing to clear.
@@ -271,7 +271,7 @@ function clearAnswered<M extends ConversationMessage>(
   const next = messages.map((message, index) => {
     if (index >= end) return message;
     // The reasoning of an answered run is let go with its tool output: the model wrote its answer
-    // from it, and a provider that keeps reasoning between turns would read all of it again.
+    // from it, and a provider that keeps reasoning between runs would read all of it again.
     if (message.role === "assistant")
       return isTruthy(message.thinking?.length) ? { ...message, thinking: [] } : message;
     const content =
@@ -289,14 +289,14 @@ const changed = (
   after: ReadonlyArray<ConversationMessage>,
 ) => after.length !== before.length || after.some((message, index) => message !== before[index]);
 
-/** Where each user turn of a conversation starts; the orchestrator's messages are none. */
+/** Where each user statement of a conversation is; the orchestrator's messages are none. */
 export const userStatements = (messages: ReadonlyArray<ConversationMessage>) =>
   messages.flatMap((message, index) =>
     message.role === "user" && message.orchestrator === undefined ? [index] : [],
   );
 
 /**
- * Whether a user message is the turn a node recorded. Memory keeps a turn without a pasted key,
+ * Whether a user message is the statement a node recorded. Memory keeps one without a pasted key,
  * so a node with a hidden secret matches whatever the message says.
  */
 const sameStatementBody = (message: ConversationMessage | undefined, recorded: string | null) =>
@@ -314,15 +314,17 @@ export const manualCompactionNamespace = "memory-agent/manual-compaction";
 
 /**
  * After `/compact`: the answered tool output of the first `clearedThrough` messages, and the first
- * `summarizedTurns` turns (as their summaries), are never sent as they were.
+ * `summarizedStatements` user statements with what answered them (as their summaries), are never
+ * sent as they were. The metadata stores that count under the key it had before it was renamed.
  */
 const ManualCompaction = Schema.Struct({
   clearedThrough: Schema.Finite,
-  summarizedTurns: Schema.Finite.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(0))),
-});
+  summarizedStatements: Schema.Finite.pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed(0))),
+}).pipe(Schema.encodeKeys({ summarizedStatements: "summarizedTurns" }));
 export type ManualCompaction = typeof ManualCompaction.Type;
 const decodeManualCompaction = Schema.decodeUnknownOption(ManualCompaction);
-const noManualCompaction: ManualCompaction = { clearedThrough: 0, summarizedTurns: 0 };
+const encodeManualCompaction = Schema.encodeEffect(ManualCompaction);
+const noManualCompaction: ManualCompaction = { clearedThrough: 0, summarizedStatements: 0 };
 
 /** What is stored about compacting one session. */
 export interface CompactionState {
@@ -424,7 +426,7 @@ const memoryReadFailed = (cause: { readonly _tag: string }) =>
     cause,
   });
 
-/** The user node a summary that ends at a user turn names, to tell whether the turn is still it. */
+/** The user node a summary that ends at a user statement names, to tell whether it still is it. */
 const statementNodeOf = (summary: Option.Option<SessionSummary>) =>
   Option.flatMap(summary, ({ end }) =>
     SummaryEnd.match(end, {
@@ -485,8 +487,8 @@ const recordedStatementsBody = (
       ),
   )[1];
 /**
- * The node memory recorded for each user turn of `messages`, oldest first: none for a turn it did
- * not record, or one of a branch the user went back from. Memory records the turns in order.
+ * The node memory recorded for each user statement of `messages`, oldest first: none for one it did
+ * not record, or one of a branch the user went back from. Memory records the statements in order.
  */
 export const recordedStatements: {
   (
@@ -497,15 +499,15 @@ export const recordedStatements: {
 } & typeof recordedStatementsBody = EffectFunction.dual(2, recordedStatementsBody);
 
 /**
- * The words of the user in these turns that no later message of theirs corrected or retracted, as
+ * The words of the user in these statements that no later message of theirs corrected or retracted, as
  * memory recorded them, none when there are none. Unlike a summary they are what the user decided.
  * Oldest first; when they do not all fit in the room of the session's summary, the latest are
  * kept. Each names its node, which read_evidence shows in full.
  */
 const stillSaid = (
-  turns: ReadonlyArray<Option.Option<RecordedUserMessage>>,
+  statements: ReadonlyArray<Option.Option<RecordedUserMessage>>,
 ): Option.Option<string> => {
-  const lines = EffectArray.getSomes(turns)
+  const lines = EffectArray.getSomes(statements)
     .filter((message) => !message.changedLater)
     .map((message) => `- (node ${message.id}) ${shorten(message.text, userMessageCharacters)}`);
   const latest = EffectArray.takeWhile(
@@ -603,8 +605,8 @@ export interface Compacted<M> {
   readonly messages: ReadonlyArray<M | CompactionMessage>;
   /** The strongest operation applied while preparing this request. */
   readonly stage: CompactionStage;
-  /** The user turns the session's summary covers. */
-  readonly summarizedTurns: number;
+  /** The user statements the session's summary covers. */
+  readonly summarizedStatements: number;
 }
 
 /**
@@ -667,7 +669,7 @@ const unanswered = (messages: ReadonlyArray<ConversationMessage>) => {
 
 /**
  * Messages sent as they are wherever the conversation is cut: the one that started the run in
- * progress, the latest user turns, and the orchestrator's messages the model has not answered.
+ * progress, the latest user statements, and the orchestrator's messages the model has not answered.
  */
 const alwaysSent = (messages: ReadonlyArray<ConversationMessage>) =>
   HashSet.union(
@@ -856,7 +858,7 @@ const firstCallOf = (message: ConversationMessage | undefined) =>
 
 /**
  * Where in `messages` the summary ends, when they are the conversation it summarized. A model
- * handoff left out `turnOffset` user turns before them.
+ * handoff left out `statementOffset` user statements before them.
  */
 const placedEnd = (
   messages: ReadonlyArray<ConversationMessage>,
@@ -877,11 +879,11 @@ const placedEnd = (
 
 /**
  * The end a summary of what comes before `index` would have, if one can end there: at a step's
- * first call, or at a user turn memory recorded.
+ * first call, or at a user statement memory recorded.
  */
 const endAt = (
   messages: ReadonlyArray<ConversationMessage>,
-  turns: ReadonlyArray<Option.Option<RecordedUserMessage>>,
+  statementRecords: ReadonlyArray<Option.Option<RecordedUserMessage>>,
   statementOffset: number,
   index: number,
 ): Option.Option<SummaryEnd> =>
@@ -891,7 +893,7 @@ const endAt = (
       Option.flatMap(
         EffectArray.findFirstIndex(userStatements(messages), (at) => at === index),
         (statement) =>
-          Option.map(Option.flatten(EffectArray.get(turns, statement)), ({ id }) =>
+          Option.map(Option.flatten(EffectArray.get(statementRecords, statement)), ({ id }) =>
             SummaryEnd.cases.Statement.make({ statement: statement + statementOffset, nodeId: id }),
           ),
       ),
@@ -990,8 +992,8 @@ const prepare = Effect.fnUntraced(function* <M extends ConversationMessage>(opti
     sources.userMessages ?? Effect.succeed(EffectArray.empty<RecordedUserMessage>()),
     memoryReadFailed,
   );
-  const turns = userStatements(messages);
-  const turnRecords = recordedStatements(messages, recorded);
+  const statementIndexes = userStatements(messages);
+  const statementRecords = recordedStatements(messages, recorded);
   const recall = recallOf(toolResultId);
   const kept = alwaysSent(messages);
 
@@ -1010,10 +1012,10 @@ const prepare = Effect.fnUntraced(function* <M extends ConversationMessage>(opti
     })),
   );
 
-  /** The user turns before `cut` that are not sent. */
-  const leftOutTurns = (cut: number) =>
-    turnRecords.filter((_, turn) => {
-      const at = turns[turn] ?? messages.length;
+  /** The user statements before `cut` that are not sent. */
+  const leftOutStatements = (cut: number) =>
+    statementRecords.filter((_, statement) => {
+      const at = statementIndexes[statement] ?? messages.length;
       return at < cut && !HashSet.has(kept, at);
     });
 
@@ -1028,7 +1030,7 @@ const prepare = Effect.fnUntraced(function* <M extends ConversationMessage>(opti
       .filter((_, index) => !HashSet.has(kept, at.summarized + index));
     const notes = [
       ...(left.length > 0 ? [leftOutNote(left, toolResultId)] : []),
-      ...Option.toArray(stillSaid(leftOutTurns(at.cut))),
+      ...Option.toArray(stillSaid(leftOutStatements(at.cut))),
     ];
     return [
       ...Option.toArray(Option.map(at.summary, ({ text }) => summaryMessage(text))),
@@ -1045,10 +1047,10 @@ const prepare = Effect.fnUntraced(function* <M extends ConversationMessage>(opti
     stored: state.summary,
     start: Option.getOrElse(placed, (): Cut => ({ summary: Option.none(), summarized: 0, cut: 0 })),
     placed: Option.isSome(placed),
-    turns,
+    statementIndexes,
     recall,
     toolResultId,
-    endAt: (index: number) => endAt(messages, turnRecords, statementOffset, index),
+    endAt: (index: number) => endAt(messages, statementRecords, statementOffset, index),
     leavesOut,
     sending,
   };
@@ -1177,7 +1179,7 @@ const withAppendix = <M extends ConversationMessage>(
  * the session's summary stands in for what it covers, whatever the size. Past `leaveOutAt` it is
  * brought down to the latest half, by one rule whatever the run boundary: the reasoning before the
  * run's latest steps goes, and their tool outputs give way to their pointers, oldest first; then the oldest messages
- * are left out, except the one that started the run in progress, the latest user turns, the
+ * are left out, except the one that started the run in progress, the latest user statements, the
  * orchestrator's messages the model has not answered and the run's latest steps; then the latest
  * steps' outputs give way, all but the last step's. What is
  * left out is summarized into the session's summary as it goes (`writer`), and a note stands in for
@@ -1201,7 +1203,7 @@ export const compactEffect = Effect.fnUntraced(function* <M extends Conversation
    * halfway from `leaveOutAt` to the latest half is sent so, without waiting for another summary.
    */
   readonly prepared?: boolean;
-  /** User turns a model handoff left out before `messages`. */
+  /** User statements a model handoff left out before `messages`. */
   readonly statementOffset?: number;
   /**
    * Summarizes what the request leaves out before it is sent; without it, a note stands in for
@@ -1320,17 +1322,17 @@ export const compactEffect = Effect.fnUntraced(function* <M extends Conversation
   return {
     messages: sent,
     stage,
-    summarizedTurns: EffectArray.countBy(at.turns, (turn) => turn < summarized),
+    summarizedStatements: EffectArray.countBy(at.statementIndexes, (index) => index < summarized),
   };
 });
 
 /**
- * Writes the session's summary on through the turns before the latest few, which are always sent
+ * Writes the session's summary on up to the latest few user statements, which are always sent
  * as they are, a part at a time. With `threshold`, only once what the conversation sends without
  * a summary passes it; once it has one it keeps it, so the request prefix stays stable. Whether it
  * got there.
  */
-export const summarizeEarlierTurns = Effect.fnUntraced(function* (options: {
+export const summarizeEarlierConversation = Effect.fnUntraced(function* (options: {
   readonly messages: ReadonlyArray<ConversationMessage>;
   readonly state: CompactionState;
   readonly sources: CompactionSources;
@@ -1344,7 +1346,7 @@ export const summarizeEarlierTurns = Effect.fnUntraced(function* (options: {
     (threshold) => !at.placed && estimateConversation(at.sending(at.current, start)) <= threshold,
   );
   const target = Option.filter(
-    EffectArray.get(at.turns, at.turns.length - recentRawUserStatements),
+    EffectArray.get(at.statementIndexes, at.statementIndexes.length - recentRawUserStatements),
     (to) =>
       !small &&
       to > start.summarized &&
@@ -1603,13 +1605,13 @@ const compactedRequest = Effect.fnUntraced(function* <M extends ConversationMess
   CompactionFailed
 > {
   const { state, messages, restored, sources, budget, writer } = options;
-  const removedTurns =
+  const removedStatements =
     restored === null ? 0 : userStatements(messages).length - userStatements(restored).length;
   const restoredContext = restored?.[0];
   const compacted = yield* compactEffect({
     messages: restored === null ? messages : restored.slice(1),
     state: restored === null ? state : { ...state, manual: noManualCompaction },
-    statementOffset: removedTurns,
+    statementOffset: removedStatements,
     writer,
     sources,
     budget:
@@ -1820,7 +1822,7 @@ const unappendable = (
           "manual-compact",
           () =>
             previous.manual.clearedThrough !== now.manual.clearedThrough ||
-            previous.manual.summarizedTurns !== now.manual.summarizedTurns,
+            previous.manual.summarizedStatements !== now.manual.summarizedStatements,
         ],
         [
           "conversation-changed",
@@ -1836,11 +1838,11 @@ const unappendable = (
 
 /**
  * `added` with search leads before the message among them that starts a run, when the request
- * leaves content out: a new turn may ask about what is no longer sent. Placed among the new
+ * leaves content out: a new run may ask about what is no longer sent. Placed among the new
  * messages, the leads leave what was sent before as it was. Leads already sent, as for a message
  * that joins the run, are not sent twice.
  */
-const withTurnLeads = (
+const withRunStartLeads = (
   sources: CompactionSources,
   previous: SentRequest,
   added: ReadonlyArray<StoredMessage>,
@@ -1851,17 +1853,17 @@ const withTurnLeads = (
         Option.fromNullishOr(sources.retrievalAppendix),
         () => previous.stage !== "none",
       ),
-      turn: EffectArray.findLastIndex(added, startsRun),
+      runStart: EffectArray.findLastIndex(added, startsRun),
     }),
     {
       onNone: () => Effect.succeed<ReadonlyArray<StoredMessage | CompactionMessage>>(added),
-      onSome: ({ retrieve, turn }) =>
+      onSome: ({ retrieve, runStart }) =>
         Effect.map(
           retrieve([...previous.messages, ...added]),
           (appendix): ReadonlyArray<StoredMessage | CompactionMessage> =>
             appendix === null || previous.messages.some((message) => sameMessage(appendix, message))
               ? added
-              : [...added.slice(0, turn), appendix, ...added.slice(turn)],
+              : [...added.slice(0, runStart), appendix, ...added.slice(runStart)],
         ),
     },
   );
@@ -1887,8 +1889,8 @@ const withMemo = (
           onSuccess: Option.match({
             onNone: () => messages,
             onSome: (memo) => {
-              const turn = added.findLastIndex(startsRun);
-              const at = turn < 0 ? added.length : turn;
+              const runStart = added.findLastIndex(startsRun);
+              const at = runStart < 0 ? added.length : runStart;
               return [...sent, ...added.slice(0, at), memo, ...added.slice(at)];
             },
           }),
@@ -1923,7 +1925,7 @@ const appendedTo = Effect.fnUntraced(function* (
   );
   // What was sent is replayable already, so pairing calls with results keeps all of it.
   const messages = replayableToolHistory(
-    yield* withMemo(sources, previous.messages, yield* withTurnLeads(sources, previous, shown)),
+    yield* withMemo(sources, previous.messages, yield* withRunStartLeads(sources, previous, shown)),
   );
   const tokens = estimateConversation(messages);
   return tokens > budget.leaveOutAt
@@ -2164,7 +2166,7 @@ export const compactionHook = Effect.fnUntraced(function* (options: {
   });
   /**
    * The run's search leads, once found. Finding none, or failing to search, is not kept: the next
-   * new turn or compacted request looks again.
+   * new statement or compacted request looks again.
    */
   const leads = yield* Ref.make(Option.none<CompactionMessage>());
   const sources: CompactionSources = Option.match(
@@ -2382,7 +2384,7 @@ export type SummaryOutcome = "done" | "failed" | "unavailable";
 /**
  * `/compact`: summarizes what has not been yet (`summarize`), then clears the output of every tool
  * call the model has answered from, for this and every later run. The session's summary stands in
- * for the turns before the latest few whatever the budget.
+ * for all before the latest few user statements whatever the budget.
  */
 const compactByHandBody = <E>(
   metadata: ChatMetadata,
@@ -2399,7 +2401,7 @@ const compactByHandBody = <E>(
     const state = yield* compactionStateEffect({ metadata, threadId });
     const after = yield* compactEffect({
       messages,
-      state: { ...state, manual: { clearedThrough: messages.length, summarizedTurns: 0 } },
+      state: { ...state, manual: { clearedThrough: messages.length, summarizedStatements: 0 } },
       sources,
       budget,
     }).pipe(
@@ -2411,16 +2413,17 @@ const compactByHandBody = <E>(
         }),
       ),
     );
-    const manual: ManualCompaction = {
+    // Two counts always encode.
+    const manual = yield* encodeManualCompaction({
       clearedThrough: messages.length,
-      summarizedTurns: after.summarizedTurns,
-    };
+      summarizedStatements: after.summarizedStatements,
+    }).pipe(Effect.orDie);
     yield* metadata
       .set(manualCompactionNamespace, threadId, manual)
       .pipe(Effect.mapError(metadataFailed("persist")));
     return {
       cleared: Math.max(0, wholeToolOutputs(before.messages) - wholeToolOutputs(after.messages)),
-      summarizedTurns: Math.max(0, after.summarizedTurns - before.summarizedTurns),
+      summarizedStatements: Math.max(0, after.summarizedStatements - before.summarizedStatements),
       summaryFailed: outcome !== "done",
       tokensBefore: estimateConversation(before.messages),
       tokensAfter: estimateConversation(after.messages),

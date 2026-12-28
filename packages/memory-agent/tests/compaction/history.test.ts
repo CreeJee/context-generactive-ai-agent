@@ -19,7 +19,7 @@ import { shownReason } from "../../src/model/shown-failure.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import { MemoryTools, MemoryToolScope } from "../../src/tools/memory.ts";
 import { runTool, type RunTool } from "../../src/tools/run-tool.ts";
-import type { ScriptedTurn } from "../../src/testing/scripted-model.ts";
+import type { ScriptedResponse } from "../../src/testing/scripted-model.ts";
 import { scriptedRun } from "../support/loop-run.ts";
 import { callTool } from "../support/run-tools.ts";
 import { sqlRun } from "../support/sql.ts";
@@ -261,7 +261,7 @@ testAgent()("compaction over recorded history", (it) => {
         });
         const runId = `${at.sessionId}:run`;
         const { invocations } = yield* scriptedRun({
-          turns: [
+          responses: [
             {
               toolCalls: [
                 {
@@ -317,11 +317,11 @@ testAgent()("compaction over recorded history", (it) => {
           { role: "assistant", content: earlier },
           { role: "user", content: "파일 읽어 줘" },
         ];
-        const readCall: ScriptedTurn = {
+        const readCall: ScriptedResponse = {
           toolCalls: [{ id: "read-1", name: "read_file", arguments: '{"path":"a.ts"}' }],
         };
         /** The run's second request, after a first step that reads a file. */
-        const secondRequest = Effect.fnUntraced(function* (name: string, first: ScriptedTurn) {
+        const secondRequest = Effect.fnUntraced(function* (name: string, first: ScriptedResponse) {
           const compacting = yield* compactionHook({
             sources: sourcesOf(yield* Nodes, at.sessionId),
             budget: { leaveOutAt: noLimit, inputCeiling: 14_000 },
@@ -329,7 +329,7 @@ testAgent()("compaction over recorded history", (it) => {
             promptCacheFor: Duration.hours(1),
           });
           const { invocations } = yield* scriptedRun({
-            turns: [first, { text: "읽었어요." }],
+            responses: [first, { text: "읽었어요." }],
             runId: `${at.sessionId}:${name}`,
             threadId: at.sessionId,
             conversation,
@@ -378,7 +378,7 @@ testAgent()("compaction over recorded history", (it) => {
           overhead,
         });
         const { invocations } = yield* scriptedRun({
-          turns: [{ text: "요약했어요." }],
+          responses: [{ text: "요약했어요." }],
           runId: `${at.sessionId}:${name}`,
           threadId: at.sessionId,
           conversation,
@@ -418,7 +418,7 @@ testAgent()("compaction over recorded history", (it) => {
         promptCacheFor: Duration.hours(1),
       });
       const { invocations } = yield* scriptedRun({
-        turns: [
+        responses: [
           { failWith: AiError.InvalidRequestError.make({ description: "prompt is too long" }) },
           { text: "요약했어요." },
         ],
@@ -439,51 +439,53 @@ testAgent()("compaction over recorded history", (it) => {
     }),
   );
 
-  it.effect("sends the session's summary in place of the turns it covers, whatever the size", () =>
-    Effect.gen(function* () {
-      const at = yield* freshSession;
-      const nodes = yield* Nodes;
-      const metadata = yield* metadataStore;
-      const long = "배포 절차를 설명해요. ".repeat(50);
-      const { userNodes, messages } = yield* conversation(nodes, at, [
-        long,
-        long,
-        long,
-        long,
-        long,
-      ]);
-      const through = (turn: number, text: string): SessionSummary => ({
-        text,
-        end: SummaryEnd.cases.Statement.make({ statement: turn, nodeId: userNodes[turn].id }),
-      });
-      const sent = (conversation: ReadonlyArray<StoredMessage>) =>
-        nextRequest(conversation, at.sessionId, budgetFor(200_000));
-      expect(estimateConversation(messages)).toBeLessThan(200_000 * 0.25);
-      const first = through(2, "- 배포 절차를 정했다");
-      expect(yield* metadata.replaceSummary(at.sessionId, Option.none(), first)).toBe(true);
-      const summarized = yield* sent(messages);
-      expect(summarized[0]).toEqual({
-        role: "assistant",
-        content: expect.stringContaining("Summary of the earlier conversation"),
-      });
-      expect(summarized[0]?.content).toContain("- 배포 절차를 정했다");
-      expect(summarized[1]).toEqual({ role: "user", content: "질문 3" });
-      expect(summarized.at(-1)).toEqual({ role: "user", content: "질문 6" });
-      // The summary is rewritten as more is left out; a summary written meanwhile is kept.
-      const second = through(4, "- 배포 절차를 정했다\n- 배포 검증을 마쳤다");
-      expect(yield* metadata.replaceSummary(at.sessionId, Option.some(first), second)).toBe(true);
-      expect(yield* metadata.replaceSummary(at.sessionId, Option.some(first), first)).toBe(false);
-      const rewritten = yield* sent(messages);
-      expect(rewritten[0]?.content).toContain("- 배포 검증을 마쳤다");
-      expect(rewritten[1]).toEqual({ role: "user", content: "질문 5" });
-      // A conversation whose turn 5 is not the one summarized gets no summary.
-      const other = messages.map((message) =>
-        message.role === "user" && message.content === "질문 5"
-          ? { ...message, content: "다른 질문" }
-          : message,
-      );
-      expect((yield* sent(other))[0]).toEqual({ role: "user", content: "질문 1" });
-    }),
+  it.effect(
+    "sends the session's summary in place of the statements it covers, whatever the size",
+    () =>
+      Effect.gen(function* () {
+        const at = yield* freshSession;
+        const nodes = yield* Nodes;
+        const metadata = yield* metadataStore;
+        const long = "배포 절차를 설명해요. ".repeat(50);
+        const { userNodes, messages } = yield* conversation(nodes, at, [
+          long,
+          long,
+          long,
+          long,
+          long,
+        ]);
+        const through = (statement: number, text: string): SessionSummary => ({
+          text,
+          end: SummaryEnd.cases.Statement.make({ statement, nodeId: userNodes[statement].id }),
+        });
+        const sent = (conversation: ReadonlyArray<StoredMessage>) =>
+          nextRequest(conversation, at.sessionId, budgetFor(200_000));
+        expect(estimateConversation(messages)).toBeLessThan(200_000 * 0.25);
+        const first = through(2, "- 배포 절차를 정했다");
+        expect(yield* metadata.replaceSummary(at.sessionId, Option.none(), first)).toBe(true);
+        const summarized = yield* sent(messages);
+        expect(summarized[0]).toEqual({
+          role: "assistant",
+          content: expect.stringContaining("Summary of the earlier conversation"),
+        });
+        expect(summarized[0]?.content).toContain("- 배포 절차를 정했다");
+        expect(summarized[1]).toEqual({ role: "user", content: "질문 3" });
+        expect(summarized.at(-1)).toEqual({ role: "user", content: "질문 6" });
+        // The summary is rewritten as more is left out; a summary written meanwhile is kept.
+        const second = through(4, "- 배포 절차를 정했다\n- 배포 검증을 마쳤다");
+        expect(yield* metadata.replaceSummary(at.sessionId, Option.some(first), second)).toBe(true);
+        expect(yield* metadata.replaceSummary(at.sessionId, Option.some(first), first)).toBe(false);
+        const rewritten = yield* sent(messages);
+        expect(rewritten[0]?.content).toContain("- 배포 검증을 마쳤다");
+        expect(rewritten[1]).toEqual({ role: "user", content: "질문 5" });
+        // A conversation whose statement 5 is not the one summarized gets no summary.
+        const other = messages.map((message) =>
+          message.role === "user" && message.content === "질문 5"
+            ? { ...message, content: "다른 질문" }
+            : message,
+        );
+        expect((yield* sent(other))[0]).toEqual({ role: "user", content: "질문 1" });
+      }),
   );
 
   it.effect(
@@ -510,8 +512,8 @@ testAgent()("compaction over recorded history", (it) => {
         yield* linked(answer.id, kept.id);
         // Three answers of about 4,000 tokens each, then the question the run answers.
         const messages: ReadonlyArray<StoredMessage> = [
-          ...[kept, changed, correction].flatMap((turn): ReadonlyArray<StoredMessage> => [
-            { role: "user", content: turn.text },
+          ...[kept, changed, correction].flatMap((statement): ReadonlyArray<StoredMessage> => [
+            { role: "user", content: statement.text },
             { role: "assistant", content: "x".repeat(16_000) },
           ]),
           { role: "user", content: asked.text },
@@ -520,7 +522,7 @@ testAgent()("compaction over recorded history", (it) => {
           Effect.map(
             compactEffect({
               messages,
-              state: { manual: { clearedThrough: 0, summarizedTurns: 0 }, summary },
+              state: { manual: { clearedThrough: 0, summarizedStatements: 0 }, summary },
               sources: {
                 ...sourcesOf(nodes, at.sessionId),
                 userMessages: nodes.userMessages(at.sessionId),
@@ -531,10 +533,10 @@ testAgent()("compaction over recorded history", (it) => {
           );
         const correctionSent = { role: "user", content: correction.text };
         const askedSent = { role: "user", content: asked.text };
-        // Everything before the latest user turns is left out; they are sent as they were said.
+        // Everything before the latest user statements is left out; they are sent as they were said.
         const alone = yield* leftOut(Option.none(), 8_000);
         expect(alone.slice(1)).toEqual([correctionSent, askedSent]);
-        // The summary of the first two turns stands in for them, and the rest is left out.
+        // The summary of the first two statements stands in for them, and the rest is left out.
         const summarized = yield* leftOut(
           Option.some({
             text: "요약",
@@ -547,7 +549,7 @@ testAgent()("compaction over recorded history", (it) => {
         [alone[0]?.content, summarized[1]?.content].forEach((note) => {
           expect(note).toContain(`(node ${kept.id}) ${kept.text}`);
           expect(note).not.toContain(changed.text);
-          // The latest user turns are sent as they are, not listed.
+          // The latest user statements are sent as they are, not listed.
           expect(note).not.toContain(correction.text);
           expect(note).not.toContain(asked.text);
         });

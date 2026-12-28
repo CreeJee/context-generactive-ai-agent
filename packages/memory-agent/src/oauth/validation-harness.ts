@@ -926,7 +926,7 @@ export const createSubscriptionOAuthClient = Effect.fnUntraced(function* (
       ) {
         return callbackResponse("Invalid OAuth callback.", 400);
       }
-      // Admission happens before any suspension; replay cannot exchange or settle twice.
+      // Admission happens before any suspension; replay cannot exchange or finish twice.
       if (yield* Ref.getAndSet(callbackClaimed, true)) return consumed();
       const code = callback.searchParams.get("code");
       if (!stateMatches(callback)) {

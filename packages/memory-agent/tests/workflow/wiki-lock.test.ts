@@ -78,7 +78,7 @@ testAgent()("Workflows spec lock", (it) => {
     }),
   );
 
-  it.effect("refuses a glossary-only spec and keeps the phase", () =>
+  it.effect("refuses a vocabulary-only spec and keeps the phase", () =>
     Effect.gen(function* () {
       const { id, project, goalId } = yield* planned;
       yield* withWiki(

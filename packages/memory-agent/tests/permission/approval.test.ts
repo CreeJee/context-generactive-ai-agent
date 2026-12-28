@@ -92,7 +92,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })(
           const { sessionId } = yield* pendingApproval();
           // The page reloads; nothing of the first one survives.
           const reloaded = yield* openPage(sessionId);
-          // The turn that called run_command (eager, so no discovery turn precedes it).
+          // The response that called run_command (eager, so no discovery response precedes it).
           expect(reloaded.view().messages.map((message) => message.role)).toEqual([
             "user",
             "assistant",

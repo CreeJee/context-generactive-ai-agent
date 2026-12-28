@@ -94,7 +94,7 @@ const programCallable = {
   notify_session: true,
   // A note for later runs: what is worth keeping is the model's own call, not a program's.
   save_project_commands: false,
-  // What a word means is settled with the user, never by a program.
+  // What a word means is agreed with the user, never decided by a program.
   save_vocabulary: false,
   // Fetching a public page changes no domain state and costs nothing, so a program may loop over pages.
   web_fetch: true,

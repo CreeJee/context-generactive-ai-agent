@@ -10,7 +10,7 @@ import { card, executingSession } from "../../src/testing/kanban.ts";
 import { selectTestModel } from "../support/provider.ts";
 import { sqlAll, sqlGet, sqlRun } from "../support/sql.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
-import { current, freshSession, heldDefaultTurn, send, until } from "./agent-env.ts";
+import { current, freshSession, heldDefaultResponse, send, until } from "./agent-env.ts";
 
 const continuationPrompt = "The server restarted while the previous answer was being written";
 const cutCallNotice = "was cut off before its step was saved";
@@ -123,7 +123,7 @@ const continuations = Effect.fnUntraced(function* (sessionId: string) {
 });
 
 // Every test restarts the agent, so services are read through `current`.
-testAgent({ testProvider: { responder: heldDefaultTurn } })(
+testAgent({ testProvider: { responder: heldDefaultResponse } })(
   "continuation after a restart",
   (it) => {
     it.effect(

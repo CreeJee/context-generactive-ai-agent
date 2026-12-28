@@ -54,7 +54,7 @@ export const NodeDetail = Schema.Struct({
   importedFrom: Schema.optional(Schema.String),
   /** Project-owned topic node created only after an explicit memory-promotion disposition. */
   memoryCandidateId: Schema.optional(Schema.String),
-  /** User message whose turn authorized the promotion disposition. */
+  /** User message whose run authorized the promotion disposition. */
   authorizedByUserNodeId: Schema.optional(Schema.String),
   /** plan: the Plan version this node holds. */
   planVersion: Schema.optional(Schema.Int),
@@ -475,7 +475,7 @@ const make = Effect.gen(function* () {
     get: (id: string) => one(id).pipe(found, stored),
 
     /**
-     * The most recent node of a kind in a session, e.g. the user turn a continued run answers. A
+     * The most recent node of a kind in a session, e.g. the user statement a continued run answers. A
      * forked session's lineage counts as its own: these read what its copied messages recorded.
      */
     latestOfKind: (sessionId: string, kind: NodeKind) =>

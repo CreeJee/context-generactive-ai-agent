@@ -20,7 +20,7 @@
           "content": [
             {
               "type": "text",
-              "text": "turn one"
+              "text": "message one"
             }
           ]
         },
@@ -38,7 +38,7 @@
           "content": [
             {
               "type": "text",
-              "text": "turn two"
+              "text": "message two"
             }
           ]
         },
@@ -56,7 +56,7 @@
           "content": [
             {
               "type": "text",
-              "text": "turn three"
+              "text": "message three"
             }
           ]
         },
@@ -74,7 +74,7 @@
           "content": [
             {
               "type": "text",
-              "text": "turn four"
+              "text": "message four"
             }
           ]
         },
@@ -92,7 +92,7 @@
           "content": [
             {
               "type": "text",
-              "text": "turn five"
+              "text": "message five"
             }
           ]
         },
@@ -174,7 +174,7 @@
           "content": [
             {
               "type": "input_text",
-              "text": "turn one"
+              "text": "message one"
             }
           ]
         },
@@ -194,7 +194,7 @@
           "content": [
             {
               "type": "input_text",
-              "text": "turn two"
+              "text": "message two"
             }
           ]
         },
@@ -214,7 +214,7 @@
           "content": [
             {
               "type": "input_text",
-              "text": "turn three"
+              "text": "message three"
             }
           ]
         },
@@ -234,7 +234,7 @@
           "content": [
             {
               "type": "input_text",
-              "text": "turn four"
+              "text": "message four"
             }
           ]
         },
@@ -254,7 +254,7 @@
           "content": [
             {
               "type": "input_text",
-              "text": "turn five"
+              "text": "message five"
             }
           ]
         },
@@ -330,7 +330,7 @@
       },
       {
         "role": "user",
-        "content": "turn one"
+        "content": "message one"
       },
       {
         "role": "assistant",
@@ -338,7 +338,7 @@
       },
       {
         "role": "user",
-        "content": "turn two"
+        "content": "message two"
       },
       {
         "role": "assistant",
@@ -346,7 +346,7 @@
       },
       {
         "role": "user",
-        "content": "turn three"
+        "content": "message three"
       },
       {
         "role": "assistant",
@@ -354,7 +354,7 @@
       },
       {
         "role": "user",
-        "content": "turn four"
+        "content": "message four"
       },
       {
         "role": "assistant",
@@ -362,7 +362,7 @@
       },
       {
         "role": "user",
-        "content": "turn five"
+        "content": "message five"
       },
       {
         "role": "assistant",

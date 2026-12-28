@@ -65,7 +65,7 @@ describe("GoalQuestions", () => {
     ["wiki:order 규칙", "wiki:"],
     ["[[주문]] 규칙", "[[주문]]"],
     ["커밋 3f9a2c1 이후", "3f9a2c1"],
-  ])("refuses stakeholder text naming %s", ([context, matched]) =>
+  ])("refuses question text naming %s", ([context, matched]) =>
     withQuestions(
       Effect.gen(function* () {
         const store = yield* seed;

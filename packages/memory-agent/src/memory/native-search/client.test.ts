@@ -221,7 +221,7 @@ it(
   10_000,
 );
 
-it("bounds admission, removes interrupted queued waits, and settles every waiter on worker exit", () =>
+it("bounds admission, removes interrupted queued waits, and answers every waiter on worker exit", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const directory = yield* fs.makeTempDirectoryScoped({ prefix: "native-queue-" });

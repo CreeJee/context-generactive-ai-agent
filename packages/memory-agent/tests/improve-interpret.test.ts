@@ -15,7 +15,7 @@ import {
   scriptedModel,
   scriptedSource,
   shownScriptedFailure,
-  type ScriptedTurn,
+  type ScriptedResponse,
 } from "../src/testing/scripted-model.ts";
 import { withTestPlatform } from "./support/platform.ts";
 
@@ -31,11 +31,11 @@ const item: ImprovementItem = {
 };
 
 type Reply = "silent" | "answered";
-const answered: ScriptedTurn = {
+const answered: ScriptedResponse = {
   text: '{"decision":"improve","title":"t","problem":"p","rule":"r","change":"c","acceptance":"a"}',
 };
 
-/** A signed-in provider whose model answers with `turns` in order. */
+/** A signed-in provider whose model is `model`. */
 const provider = (model: LanguageModel.LanguageModel): ProviderServices => ({
   provider: "openai",
   auth: {

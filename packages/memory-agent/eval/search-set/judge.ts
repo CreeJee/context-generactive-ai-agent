@@ -74,7 +74,7 @@ interface Work {
   readonly records: ReadonlyArray<NodeRecord>;
 }
 
-/** Grades the work's records in batches and appends the grades to `file` as each batch settles. */
+/** Grades the work's records in batches and appends the grades to `file` as each batch ends. */
 const gradeBatches = Effect.fn("searchSet.gradeBatches")(function* (
   file: RowFile<typeof Judgment>,
   work: ReadonlyArray<Work>,

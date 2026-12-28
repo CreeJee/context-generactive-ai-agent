@@ -5,7 +5,7 @@ import { AgUiEvent } from "../../src/loop/chunks.ts";
 import { workflowPhaseRefusalCode } from "../../src/workflow/tool-refusal.ts";
 import { BoardAuthor } from "../../src/workflow/card.ts";
 import { Workflows } from "../../src/workflow/workflow.ts";
-import { runTurn, toolResults } from "../support/chat-client.ts";
+import { sendStatement, toolResults } from "../support/chat-client.ts";
 import { selectTestModel } from "../support/provider.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 import { agentChat, current, freshSession } from "./tab.ts";
@@ -14,7 +14,7 @@ const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 const callFrom = (
   sessionId: string,
-  turnId: string,
+  runId: string,
   tool: string,
   input: JsonValue,
   targetPath: string,
@@ -22,7 +22,7 @@ const callFrom = (
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const args = yield* encodeJson(input);
-    const events = yield* runTurn(sessionId, turnId, `call ${tool} ${args}`);
+    const events = yield* sendStatement(sessionId, runId, `call ${tool} ${args}`);
     return {
       events,
       answer: toolResults(events).join("\n"),

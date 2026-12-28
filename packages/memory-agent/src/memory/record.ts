@@ -30,9 +30,9 @@ export interface RunBinding {
   readonly sessionId: string;
   readonly runId: string;
   /**
-   * The node this run answers: the user turn, or in a subagent's session the parent's node its
+   * The node this run answers: the user statement, or in a subagent's session the parent's node its
    * task came from. Assistant nodes get a `reply` edge to it; none gives them no edge. A Goal run
-   * admits its turn after the run is prepared, so it is read when a node needs it.
+   * admits its statement after the run is prepared, so it is read when a node needs it.
    */
   readonly replyTo: Effect.Effect<Option.Option<string>>;
   /** Set when an external ACP agent answers instead of the app's model. */
@@ -361,7 +361,7 @@ const make = Effect.gen(function* () {
   };
 });
 
-/** Turns a chat run into memory nodes. The caller appends the user turn before starting the run. */
+/** Records a chat run as memory nodes. The caller appends the user statement before starting it. */
 export class Recorder extends Context.Service<Recorder, Effect.Success<typeof make>>()(
   "memory-agent/memory/record/Recorder",
 ) {

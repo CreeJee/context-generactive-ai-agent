@@ -4,7 +4,7 @@ import type { StoredMessage } from "../../src/chat-store/schema.ts";
 import { projectUnder } from "../../src/index.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import { git } from "../../src/testing/kanban.ts";
-import type { ScriptedResponder, ScriptedTurn } from "../../src/testing/scripted-model.ts";
+import type { ScriptedResponder, ScriptedResponse } from "../../src/testing/scripted-model.ts";
 import { openPage } from "../support/chat-client.ts";
 import { selectTestModel } from "../support/provider.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
@@ -26,7 +26,7 @@ const isUser = (message: StoredMessage) =>
   message.role === "user" && Schema.is(Schema.String)(message.content);
 
 /** One call for the user's message, then the answer. */
-const responder: ScriptedResponder = ({ history, run }): ScriptedTurn => {
+const responder: ScriptedResponder = ({ history, run }): ScriptedResponse => {
   const asked = history.findLastIndex(isUser);
   const said = history[asked]?.content;
   const call = Schema.is(Schema.String)(said)

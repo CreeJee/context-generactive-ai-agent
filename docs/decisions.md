@@ -7187,7 +7187,7 @@
   3. 계획자는 `edit_kanban_board`의 `recheck`로 판정 없이 끝난 검사를 다시 건다. 사람만 풀 수 있는 실패(`verdictNeedsUser`: 검증 모델 미선택, 사용 한도 소진, 로그인 거절)는 건너뛰고, 모두 그렇다면 `needs_user`로 거절한다. 계획자는 그때 사용자에게 무엇을 바꿀지(설정의 칸반 실행에서 검증자 모델이나 계정) 알린다. 사용자의 다시 확인은 지금처럼 모두를 다시 건다. 이제 지금 head의 판정 없는 Goal 전체 검증도 함께 다시 건다.
 - 보드: `KanbanBoardView`의 `unjudgedOutcomes`에 `needsUser`를, 지금 head에서 판정 없이 끝난 Goal 전체 검증을 `goalCheck`로 더한다. 웹의 결과 목록은 계정 탓이면 계정을 바꾸거나 다시 로그인하라고 안내하고, Goal 전체 검증만 남았을 때도 "다시 확인" 단추를 보인다.
 - 끝없이 돌지 않는 까닭: `checks_unjudged`는 계획자 라운드로 센다. 다시 건 검사가 또 판정 없이 끝나면 상황이 바뀌었다 돌아온 것이어서 라운드가 하나 늘고, 세 라운드가 넘으면 다른 루프 이유처럼 사용자를 기다린다(`plannerStalled`).
-- 받아들인 것: 구독 경로는 429를 모두 요청 제한(`provider_rate_limited`)으로 분류하고 응답 본문을 남기지 않는다. 그래서 월 사용 한도로 거절된 429도 지나가는 실패로 보이고, 계획자가 한 번 다시 건다. 다시 실패하면 위 라운드 한도에서 멈춘다. 엔진 MCP와 `/board`의 `uncheckedOutcomes`는 아직 원인을 보이지 않는다.
+- 받아들인 것: 구독 경로는 429를 모두 요청 제한(`provider_rate_limited`)으로 분류하고 응답 본문을 남기지 않는다. 그래서 월 사용 한도로 거절된 429도 지나가는 실패로 보이고, 계획자가 한 번 다시 건다. 다시 실패하면 위 라운드 한도에서 멈춘다. 엔진 MCP와 `/board`의 `unjudgedOutcomes`는 아직 원인을 보이지 않는다.
 - 버린 안: 판정 없는 검사를 루프가 일정 시간 뒤 저절로 다시 돌리기. 한도·로그인처럼 사람이 바꿔야 하는 실패에서 검증자 run만 쌓인다. 결과마다 확인 카드를 더하게 하기. 계획자가 실제로 하려던 우회로, 일이 실패한 것이 아닌데 보드와 Goal 브랜치에 빈 카드가 남는다.
 
 ## 진행 메모 앞에 캐시 지점을 둔다 (2026-12-08)
@@ -7944,12 +7944,19 @@ t3code에서 context-agent 대화가 "응답하는 중에 오류가 났습니다
 ## 표준 도메인 어휘를 정하고 한국어 문구는 `lint/wording`으로 강제한다 (2026-12-26)
 
 - `context-generactive-t3code`와 용어를 1:1로 맞추기 위해 [docs/vocabulary.md](vocabulary.md)에 표준 어휘를 확정했다: 실행 단위 `Run`/`Statement`(`Turn`은 외부 프로토콜 경계에만 허용), `Vocabulary`(구 `Glossary`/`ProjectTerms`/`단어사전`/`용어집`), `DomainQuestion`(구 `StakeholderQuestion`/`이해관계자 질문`), `DeveloperDecision`(구 `HumanDecision`/`사람의 판단`, 짧은 라벨 `판단` 허용), `WikiProposal`(구 `DistilledOverlay`/`증류 오버레이`), 그리고 모호한 `settle*`/`Settlement` 대신 6개 영역별 구체 동사(`cleanup*`, `resolve*`, `advanceQueue`/`completeRequest`, `finishLogin`, `mergeCompleted`).
-- 1차 전환으로 `lint/wording/policy.ts`의 `glossary`에 금지 표현을 등록해 한국어 문구를 즉시 강제하고, 기존 Lingui 메시지(`board-command.ts`, `tool-view.ts`)와 브리핑 헤더(`questions/briefing.ts`)를 맞췄다. 내부 심볼 리네임(2차)과 HTTP/MCP/도구명 wire 전환(3차)은 별도 단계로 진행한다.
+- 1차 전환으로 `lint/wording/policy.ts`의 `preferredSpellings`(당시 이름 `glossary`)에 금지 표현을 등록해 한국어 문구를 즉시 강제하고, 기존 Lingui 메시지(`board-command.ts`, `tool-view.ts`)와 브리핑 헤더(`questions/briefing.ts`)를 맞췄다. 내부 심볼 리네임(2차)과 HTTP/MCP/도구명 wire 전환(3차)은 별도 단계로 진행한다.
 
 ## 표준 어휘 2·3차 전환을 마치고 `0.11.4` SQLite 하위호환은 경계에서 유지한다 (2026-12-27)
 
 - `StakeholderQuestion` → `DomainQuestion`(`answer_domain_question`), `Glossary`·`ProjectTerms` → `Vocabulary`(`read_vocabulary`, `save_vocabulary`, `/api/projects/vocabulary`, `/api/projects/:project/vocabulary`, `vocabulary_term`), 내부 `Turn` → `Statement`·`WriteSlots`, `HumanDecision` → `DeveloperDecision`(`developer_decision`, `developerDecision`, `vocabularyChanges`), 모호한 `settle*` 6개 영역을 구체 동사로 모두 전환했다.
 - `0.11.4` 및 `0.0.17` DB를 테이블 재구축 마이그레이션 없이 그대로 열 수 있도록 물리 SQLite 테이블·컬럼·workflow 이름(`project_terms`, `wiki_base_glossary`, `kind = 'glossary_term'`, `next_turn`, `settled_at`, `human_decision_facts`, `human_decision_closures`, `"HumanDecisionExecution"`)은 유지하고, 읽기/쓰기 경계(`storedEntryKind`, `PersistedPlanStep`/`cardStatuses`, `requestJson`의 `PreReleaseReview.glossaryChanges` → `vocabularyChanges`, `acp/tool-view.ts`의 `save_project_terms` 표시 별칭)에서 표준 이름으로 변환한다.
+
+## 표준 어휘는 이번 변경과 닿지 않은 파일에도 예외 없이 적용한다 (2026-12-28)
+
+- 계기: 2·3차 전환은 칸반·위키·대기열처럼 그때 고치던 영역만 바꾸고, 코드 실행·하위 에이전트·OAuth·색인·평가 도구·테스트·README의 옛 이름을 "이번 범위 밖"으로 남겼다. 사용자가 의미를 맞추는 일에 파일별 예외를 두지 않기로 정했다. 같은 뜻에 이름이 둘이면 다음 코드가 어느 쪽을 따를지 알 수 없기 때문이다.
+- 코드의 남은 `settle*`과 내부 `turn`을 모두 바꿨다. 새 이름은 [vocabulary.md](vocabulary.md)의 두 표에 있다. `Glossary`를 린트의 "권장 표기 목록" 뜻으로 쓰던 이름도 `preferredSpellings`로 바꿔 `Vocabulary`와 섞이지 않게 했다. 판정이 없는 검사는 `unchecked`와 `unjudged` 두 이름이던 것을 `unjudgedCards`·`unjudgedOutcomes`로 합쳤다. `eval/search-set/turns.ts`는 `user-statements.ts`가 됐고, 그 명령도 `user-statements`다.
+- 바깥에서 보이는 이름도 바뀐다: 채팅 API의 거절 사유 `no_user_turn` → `no_user_statement`, 메시지 전달 방식 `next_turn` → `next_run`, 엔진 MCP `read_goal_board`의 `uncheckedOutcomes` → `unjudgedOutcomes`. `context-generactive-t3code`는 옛 이름을 어느 것도 읽지 않아 따로 맞출 것이 없었다. 저장된 값은 그대로 읽는다: 대기열은 `next_turn`으로, `/compact` 기록은 `summarizedTurns`로 계속 저장하고 읽을 때 새 이름으로 바꾼다.
+- 남긴 것은 우리가 고를 수 없는 이름뿐이다: `0.11.4`가 이미 저장한 DB·workflow 이름과 적용된 마이그레이션의 본문, `0.11.4` wire fallback, 외부 프로토콜과 라이브러리의 이름(ACP `PromptTurn`·`end_turn`·`forksFromTurn`, provider API, `Promise.allSettled`), 금지 표현 목록 자체, 날짜가 붙은 과거 기록.
 
 ## Goal 수준 체크아웃은 Goal이 끝날 때까지 재사용한다 (2026-12-26)
 
@@ -7978,7 +7985,7 @@ t3code에서 context-agent 대화가 "응답하는 중에 오류가 났습니다
 5시간 구독 한도 `429` 구간 기록에서 이미 코딩을 마치고 `verify`에 들어간 카드들이 `CardVerifier`에서 `VerdictFailure.NotFinished`(`provider_rate_limited`)로 끝났는데, `OutcomeVerifier`·`GoalVerifier`와 달리 `orchestrator.ts`의 `verifyIn`이 이를 `failCard`로 처리했다. 그래서 끝난 카드가 `ready`(`generation + 1`, `failureStreak + 1`)로 밀려나 처음부터 다시 코딩하다 `blocked`(`ReplanRequested`)까지 번졌다.
 
 - `verdictUnjudged`(`NoVerdict`, `NotFinished`, `ModelSelectionRequired`, `Unavailable`)는 실패 사다리를 올리지 않고 카드를 `verify`에 그대로 보류한다(`unjudgedCards`). `Rejected`와 `ChangedWork`만 기존처럼 `failCard`로 보낸다.
-- 보류된 카드는 `checks_unjudged`로 계획자에게 알리고, `KanbanBoardView.unjudgedCards`·`RunningBoard.uncheckedCards`·`/board`·MCP(`read_goal_board`, `wait_goal_board`)에 드러낸다. `recheck`는 사람만 풀 수 있는 실패(`verdictNeedsUser`)를 제외하고, 사용자의 `recheckChecks`(`KanbanCommand.RecheckChecks`, `0.11.4` 호환용 `RecheckOutcomes` 별칭 유지)는 모든 보류 카드·결과·Goal 검증을 다시 실행한다.
+- 보류된 카드는 `checks_unjudged`로 계획자에게 알리고, `KanbanBoardView.unjudgedCards`·`RunningBoard.unjudgedCards`·`/board`·MCP(`read_goal_board`, `wait_goal_board`)에 드러낸다. `recheck`는 사람만 풀 수 있는 실패(`verdictNeedsUser`)를 제외하고, 사용자의 `recheckChecks`(`KanbanCommand.RecheckChecks`, `0.11.4` 호환용 `RecheckOutcomes` 별칭 유지)는 모든 보류 카드·결과·Goal 검증을 다시 실행한다.
 - `unjudgedCards` 기록은 검증 fiber 종료 전에 끝나고 `run-state` 발행과 `pokes`는 `Fiber.await` 뒤로 미뤄, 종료 직후 `recheck`가 `FiberMap`에 걸려 버려지거나 다음 look이 즉시 중복 검증을 시작하지 않게 한다.
 
 ## 카드 검증 프롬프트에 Goal 브랜치 대비 변경 파일과 diff를 넣는다 (2026-12-27)

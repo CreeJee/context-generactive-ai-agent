@@ -100,7 +100,7 @@ export const developerDecisionValuesMigration = `
  * SQL alone cannot move, so startup runs `migrateDeveloperDecisionRows` with this step
  * (`db/database.ts`).
  */
-export const humanDecisionFactsMigration = `
+export const developerDecisionFactsMigration = `
   -- The facts a kanban human decision request saw, oldest first. Asking the same occasion again
   -- adds a row when they changed; rows are never rewritten. The first row of a 0.0.17 request is
   -- the facts its payload kept (migrateHumanDecisionRows).
@@ -467,7 +467,7 @@ export const executionSubjectsMigration = `
   CREATE UNIQUE INDEX kanban_card_attempts_queue_item ON kanban_card_attempts(queue_item_id);
 `;
 
-/** The step that keeps an attempt's unsettled tool calls as rows instead of a JSON array. */
+/** The step that keeps an attempt's unfinished tool calls as rows instead of a JSON array. */
 export const attemptPendingToolCallsMigration = `
   -- An attempt's unsettled tool calls as rows (decisions.md "시도의 미결 도구 호출은 행으로 둔다
   -- (2026-11-04)"). The JSON array was edited in place with json_insert and a json_each filter on
@@ -3626,7 +3626,7 @@ export const migrations: readonly string[] = [
   ALTER TABLE owner_workflow_executions ADD COLUMN created_at INTEGER;
   ALTER TABLE owner_workflow_executions ADD COLUMN updated_at INTEGER;
   `,
-  humanDecisionFactsMigration,
+  developerDecisionFactsMigration,
   `
   -- The secret sweep reads only the rows of the tables rewritten in place that were written since
   -- it last read them (decisions.md "비밀 정리는 쓰인 행만 다시 읽는다 (2026-11-04)"). It read

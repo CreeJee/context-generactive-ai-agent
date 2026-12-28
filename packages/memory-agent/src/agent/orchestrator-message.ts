@@ -75,7 +75,7 @@ export const notificationLines = ({ tasks, background }: TaskNotifications) => [
 /**
  * The message the orchestrator sends to start an automatic run: a task's end, the Plan's next step
  * or the kanban board. The thread keeps it and the page shows it as the orchestrator's. The model
- * reads it as a user turn, so the conversation never ends on the last answer, which Anthropic
+ * reads it as a user message, so the conversation never ends on the last answer, which Anthropic
  * refuses as a prefill. It is never a user node, so it authorizes nothing the user must.
  */
 export const orchestratorMessage: {

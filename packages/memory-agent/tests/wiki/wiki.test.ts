@@ -223,7 +223,7 @@ describe("Wiki", () => {
     }).pipe(withWiki),
   );
 
-  it.effect("refuses an empty or glossary-only spec", () =>
+  it.effect("refuses an empty or vocabulary-only spec", () =>
     Effect.gen(function* () {
       const wiki = yield* seedBase;
       yield* wiki.putVocabularyTerm("project", "goal", term("환불", "Refund"));
@@ -232,7 +232,7 @@ describe("Wiki", () => {
     }).pipe(withWiki),
   );
 
-  it.effect("refuses code paths in domain pages and rules but not in ADRs or the glossary", () =>
+  it.effect("refuses code paths in domain pages and rules but not in ADRs or the vocabulary", () =>
     Effect.gen(function* () {
       const wiki = yield* seedBase;
       yield* wiki.putAdr("project", "goal", {

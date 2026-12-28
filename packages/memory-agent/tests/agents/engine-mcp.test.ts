@@ -730,8 +730,8 @@ testAgent()("engine MCP endpoint", (it) => {
           running: {
             loopStopped: false,
             paused: expect.any(Boolean),
-            uncheckedCards: expect.any(Array),
-            uncheckedOutcomes: expect.any(Array),
+            unjudgedCards: expect.any(Array),
+            unjudgedOutcomes: expect.any(Array),
             targetBranch: null,
             otherGoals: [{ conversation: otherId, waitedFor: true }],
             goalInstanceId,
@@ -923,30 +923,32 @@ testAgent()("engine MCP endpoint", (it) => {
       expect(yield* encodeJson(listed.value)).not.toContain('"_tag"');
     }),
   );
-  it.effect("a word saved from outside the engine is in the glossary an outside agent reads", () =>
-    Effect.gen(function* () {
-      const { project } = yield* freshProject();
-      const { handle, token } = yield* endpoint;
-      const client = yield* connected(handle, token);
-      const terms = [
-        {
-          term: "주문",
-          meaning: "What a customer asked for.",
-          source: "user",
-          reference: "said so",
-        },
-      ];
-      expect(
-        (yield* called(client, "save_vocabulary", { folder: project.root, terms })).value,
-      ).toEqual({ savedTerms: ["주문"], totalTerms: 1 });
-      const prompt = yield* current(
-        Effect.flatMap(ProjectVocabulary, (glossary) =>
-          glossary.promptForExternalAgent(project.id),
-        ),
-      );
-      expect(prompt).toContain("- 주문: What a customer asked for.");
-      expect(prompt).toContain("save_vocabulary");
-    }),
+  it.effect(
+    "a word saved from outside the engine is in the vocabulary an outside agent reads",
+    () =>
+      Effect.gen(function* () {
+        const { project } = yield* freshProject();
+        const { handle, token } = yield* endpoint;
+        const client = yield* connected(handle, token);
+        const terms = [
+          {
+            term: "주문",
+            meaning: "What a customer asked for.",
+            source: "user",
+            reference: "said so",
+          },
+        ];
+        expect(
+          (yield* called(client, "save_vocabulary", { folder: project.root, terms })).value,
+        ).toEqual({ savedTerms: ["주문"], totalTerms: 1 });
+        const prompt = yield* current(
+          Effect.flatMap(ProjectVocabulary, (vocabulary) =>
+            vocabulary.promptForExternalAgent(project.id),
+          ),
+        );
+        expect(prompt).toContain("- 주문: What a customer asked for.");
+        expect(prompt).toContain("save_vocabulary");
+      }),
   );
   it.effect("list_wiki names the Goal Overlay's status and its conflicts under plain keys", () =>
     Effect.gen(function* () {
@@ -1526,11 +1528,11 @@ testAgent()("engine MCP endpoint", (it) => {
           },
         });
 
-        const turnSkillRouterOff = yield* called(client, "set_model_selection", {
+        const skillRouterOff = yield* called(client, "set_model_selection", {
           target: "skillRouter",
           model: null,
         });
-        expect(turnSkillRouterOff).toEqual({
+        expect(skillRouterOff).toEqual({
           refused: false,
           value: {
             target: "skillRouter",

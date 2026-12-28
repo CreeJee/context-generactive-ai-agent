@@ -14,15 +14,15 @@ import {
   scriptedModel,
   scriptedSource,
   shownScriptedFailure,
-  type ScriptedTurn,
+  type ScriptedResponse,
 } from "../src/testing/scripted-model.ts";
 import { withTestPlatform } from "./support/platform.ts";
 
 const selection = { provider: "openai", model: "test", reasoningEffort: "medium" } as const;
 
 interface Setup {
-  /** The model's answers, in order; a turn that never comes waits forever. */
-  readonly turns: Arr.NonEmptyReadonlyArray<ScriptedTurn>;
+  /** The model's responses, in order; one that never comes waits forever. */
+  readonly responses: Arr.NonEmptyReadonlyArray<ScriptedResponse>;
   /** The app has `selection` selected; otherwise no model. */
   readonly selected?: boolean;
   readonly signedIn?: boolean;
@@ -85,7 +85,7 @@ const generation = Effect.fnUntraced(function* (setup: Setup) {
   const asked = yield* Queue.unbounded<number>();
   const scripted = yield* scriptedModel(({ index }) =>
     Queue.offer(asked, index).pipe(
-      Effect.andThen(Effect.fromOption(Arr.get(setup.turns, index))),
+      Effect.andThen(Effect.fromOption(Arr.get(setup.responses, index))),
       Effect.orDie,
     ),
   );
@@ -117,7 +117,7 @@ describe("structured generation", () => {
   it.effect("answers the JSON the model writes, asked once with the schema and no tools", () =>
     Effect.gen(function* () {
       const { generate, invocations } = yield* generation({
-        turns: [{ text: '```json\n{"title":"Fix the login"}\n```' }],
+        responses: [{ text: '```json\n{"title":"Fix the login"}\n```' }],
       });
       expect(yield* generate({ prompt: "Name this thread.", schema })).toEqual({
         title: "Fix the login",
@@ -133,7 +133,7 @@ describe("structured generation", () => {
   it.effect("refuses an answer the schema does not take, and one that is not JSON", () =>
     Effect.gen(function* () {
       const { generate } = yield* generation({
-        turns: [{ text: '{"name":"Fix the login"}' }, { text: "Fix the login" }],
+        responses: [{ text: '{"name":"Fix the login"}' }, { text: "Fix the login" }],
       });
       const mismatch = yield* Effect.flip(generate({ prompt: "Name this thread.", schema }));
       expect(mismatch).toMatchObject({
@@ -150,18 +150,18 @@ describe("structured generation", () => {
 
   it.effect("refuses without asking a model when none is chosen, signed in or listed", () =>
     Effect.gen(function* () {
-      const unselected = yield* generation({ turns: [{ text: "{}" }], selected: false });
+      const unselected = yield* generation({ responses: [{ text: "{}" }], selected: false });
       expect(yield* Effect.flip(unselected.generate({ prompt: "Name it.", schema }))).toEqual({
         error: "model_selection_required",
       });
 
-      const signedOut = yield* generation({ turns: [{ text: "{}" }], signedIn: false });
+      const signedOut = yield* generation({ responses: [{ text: "{}" }], signedIn: false });
       expect(yield* Effect.flip(signedOut.generate({ prompt: "Name it.", schema }))).toEqual({
         error: "login_required",
         auth: AuthConnectionState["signed-out"]({ provider: "openai" }),
       });
 
-      const unlisted = yield* generation({ turns: [{ text: "{}" }] });
+      const unlisted = yield* generation({ responses: [{ text: "{}" }] });
       const other = { ...selection, model: "other" };
       expect(
         yield* Effect.flip(unlisted.generate({ prompt: "Name it.", schema, model: other })),
@@ -182,7 +182,7 @@ describe("structured generation", () => {
       const request = { prompt: "Name this thread.", schema, images: [image] };
       const answer = { text: '{"title":"Screenshot"}' };
 
-      const reads = yield* generation({ turns: [answer], readsImages: true });
+      const reads = yield* generation({ responses: [answer], readsImages: true });
       yield* reads.generate(request);
       expect((yield* reads.invocations)[0]?.history).toMatchObject([
         {
@@ -194,7 +194,7 @@ describe("structured generation", () => {
         },
       ]);
 
-      const blind = yield* generation({ turns: [answer] });
+      const blind = yield* generation({ responses: [answer] });
       yield* blind.generate(request);
       expect((yield* blind.invocations)[0]?.history).toMatchObject([
         { role: "user", content: "Name this thread." },
@@ -204,7 +204,7 @@ describe("structured generation", () => {
 
   it.effect("refuses an answer that has not come in two minutes", () =>
     Effect.gen(function* () {
-      const { generate, asked } = yield* generation({ turns: [{ waitFor: Effect.never }] });
+      const { generate, asked } = yield* generation({ responses: [{ waitFor: Effect.never }] });
       const fiber = yield* Effect.forkChild(generate({ prompt: "Name this thread.", schema }));
       yield* Queue.take(asked);
       yield* TestClock.adjust("2 minutes");

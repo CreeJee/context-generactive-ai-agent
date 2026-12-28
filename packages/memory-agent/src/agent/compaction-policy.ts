@@ -1,10 +1,10 @@
 /**
  * How far the conversation gets, in percent of the size it is compacted at, before its earlier
- * turns are summarized after a run. Below it the conversation is sent as it was said
+ * part is summarized after a run. Below it the conversation is sent as it was said
  * (docs/decisions.md, 2026-12-23).
  */
 export const defaultSummaryStartPercent = 50;
-/** Latest user turns always sent in their original form. */
+/** Latest user statements always sent in their original form. */
 export const recentRawUserStatements = 2;
 /** How long a session's summary gets, in characters. */
 export const summaryCharacters = 6_000;

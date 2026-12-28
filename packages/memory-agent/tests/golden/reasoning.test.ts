@@ -23,7 +23,7 @@ const usage = NormalizedStreamEvent.usage({
   cachedPromptTokens: 1_000,
 });
 
-const turns = {
+const providerResponses = {
   anthropic: (afterRead: boolean) => [
     NormalizedStreamEvent["reasoning-start"]({ index: 0 }),
     NormalizedStreamEvent["reasoning-delta"]({
@@ -75,7 +75,9 @@ const turns = {
 /** The request after the read carries the read call, so the model answers. */
 const scriptedClient = (provider: SubscriptionAccountProvider): StreamingOAuthClient => ({
   stream: (body) => {
-    const events: ReadonlyArray<NormalizedStreamEvent> = turns[provider](body.includes(readCall));
+    const events: ReadonlyArray<NormalizedStreamEvent> = providerResponses[provider](
+      body.includes(readCall),
+    );
     return Stream.fromIterable(events, { chunkSize: 1 });
   },
 });

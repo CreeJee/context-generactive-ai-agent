@@ -8,12 +8,12 @@ import { Projects } from "../../src/projects/projects.ts";
 import { MessageQueue } from "../../src/queue/queue.ts";
 import { QueueEdit } from "../../src/queue/queue-state.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
-import type { ScriptedResponder, ScriptedTurn } from "../../src/testing/scripted-model.ts";
+import type { ScriptedResponder, ScriptedResponse } from "../../src/testing/scripted-model.ts";
 import { BoardAuthor } from "../../src/workflow/card.ts";
 import { WorkflowExecution } from "../../src/workflow/execution.ts";
 import { WorkTraceStore } from "../../src/work-trace/store.ts";
 import { Workflows, type UpdateGoal, type UpdatePlan } from "../../src/workflow/workflow.ts";
-import { runTurn } from "../support/chat-client.ts";
+import { sendStatement } from "../support/chat-client.ts";
 import { selectTestModel } from "../support/provider.ts";
 import { sqlAll, sqlGet, sqlRun } from "../support/sql.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
@@ -51,14 +51,14 @@ const plan = {
   ],
 };
 
-const call = (id: string, name: string, input: Json): ScriptedTurn => ({
+const call = (id: string, name: string, input: Json): ScriptedResponse => ({
   toolCalls: [{ id, name, arguments: JSON.stringify(input) }],
 });
 
-/** The shared model answers each session from that session's own turns. */
-const scripts = MutableHashMap.empty<string, readonly ScriptedTurn[]>();
+/** The shared model answers each session from that session's own responses. */
+const scripts = MutableHashMap.empty<string, readonly ScriptedResponse[]>();
 /**
- * Requests of threads without turns of their own, such as a card's agent, whose history carries
+ * Requests of threads without responses of their own, such as a card's agent, whose history carries
  * one of these texts: each waits until the test lets its gate go, then answers.
  */
 const heldRequests = MutableHashMap.empty<string, Deferred.Deferred<void>>();
@@ -72,23 +72,23 @@ const responder: ScriptedResponder = (invocation) =>
           invocation.history.some((message) => messageText(message).includes(text)),
         );
     if (held !== undefined) return { text: "Card work done.", waitFor: Deferred.await(held[1]) };
-    const [turn, ...rest] = Option.getOrElse(MutableHashMap.get(scripts, threadId), () => []);
-    if (turn === undefined)
+    const [response, ...rest] = Option.getOrElse(MutableHashMap.get(scripts, threadId), () => []);
+    if (response === undefined)
       return yield* new Cause.UnknownError(undefined, `Unexpected model iteration in ${threadId}`);
     MutableHashMap.set(scripts, threadId, rest);
-    return turn;
+    return response;
   });
 
-/** A fresh session answered by `turns`, with the Goal and Plan `saved` before any turn. */
+/** A fresh session answered by `responses`, with the Goal and Plan `saved` before any run. */
 const started = Effect.fnUntraced(function* (
-  turns: readonly ScriptedTurn[],
+  responses: readonly ScriptedResponse[],
   saved: { readonly goal: UpdateGoal | null; readonly plan: UpdatePlan | null },
 ) {
   const env = yield* TestEnv;
   const id = (yield* env.use(
     Effect.flatMap(Sessions, (sessions) => sessions.create(env.project.id)),
   )).id;
-  MutableHashMap.set(scripts, id, turns);
+  MutableHashMap.set(scripts, id, responses);
   yield* Effect.addFinalizer(() => Effect.sync(() => MutableHashMap.remove(scripts, id)));
   yield* env.use(
     Effect.gen(function* () {
@@ -114,13 +114,13 @@ const started = Effect.fnUntraced(function* (
   );
   return {
     id,
-    invocations: () => env.provider!.invocations.filter((turn) => turn.run.threadId === id),
+    invocations: () => env.provider!.invocations.filter(({ run }) => run.threadId === id),
     board: Effect.map(kanban, Option.isSome),
   };
 });
 
-/** A fresh session whose Goal has a ready Plan, answered by `turns`. */
-const planned = (turns: readonly ScriptedTurn[]) => started(turns, { goal, plan });
+/** A fresh session whose Goal has a ready Plan, answered by `responses`. */
+const planned = (responses: readonly ScriptedResponse[]) => started(responses, { goal, plan });
 
 /** For the rest of the test the owner approves a ready Plan; afterwards the user does again. */
 const ownerApproves = Effect.gen(function* () {
@@ -231,21 +231,21 @@ testAgent({ testProvider: { responder } })("approved Plan execution", (it) => {
       expect(yield* session.board).toBe(false);
       yield* env.use(Effect.flatMap(AgentChat, (chat) => chat.moveWorkflow(session.id, "run")));
       yield* waitForBoard(session.board);
-      // The board executes it; no model turn ran for the approval.
+      // The board executes it; no model call ran for the approval.
       expect(session.invocations()).toHaveLength(0);
     }),
   );
 
-  it.effect("the board takes over an approved Plan left without one after the next turn", () =>
+  it.effect("the board takes over an approved Plan left without one after the next run", () =>
     Effect.gen(function* () {
       const env = yield* TestEnv;
       const session = yield* planned([{ text: "Noted." }]);
       // Approved before boards ran approved Plans: the phase moved without one.
       yield* env.use(Effect.flatMap(Workflows, (workflows) => workflows.move(session.id, "run")));
       expect(yield* session.board).toBe(false);
-      yield* runTurn(session.id, `${session.id}-turn`, "How is the Plan going?");
+      yield* sendStatement(session.id, `${session.id}-run`, "How is the Plan going?");
       yield* waitForBoard(session.board);
-      // The chat did not continue the Plan after its turn.
+      // The chat did not continue the Plan after its run.
       expect(session.invocations()).toHaveLength(1);
     }),
   );
@@ -287,7 +287,7 @@ testAgent({ testProvider: { responder } })("approved Plan execution", (it) => {
         yield* env.use(
           Effect.flatMap(Workflows, (workflows) => workflows.move(session.id, "goal")),
         );
-        yield* runTurn(session.id, `${session.id}-turn`, "Get this done");
+        yield* sendStatement(session.id, `${session.id}-run`, "Get this done");
         yield* waitForBoard(session.board);
         const state = yield* env.use(
           Effect.flatMap(Workflows, (workflows) => workflows.get(session.id)),
@@ -314,16 +314,16 @@ testAgent({ testProvider: { responder } })("approved Plan execution", (it) => {
         { goal: null, plan: null },
       );
       yield* env.use(Effect.flatMap(Workflows, (workflows) => workflows.move(session.id, "goal")));
-      yield* runTurn(session.id, `${session.id}-turn`, "Get this done");
+      yield* sendStatement(session.id, `${session.id}-run`, "Get this done");
       yield* afterFollowup;
-      // The user has not had a turn to answer the Goal: the ready Plan waits.
+      // The user could not answer the Goal yet: the ready Plan waits.
       const state = yield* env.use(
         Effect.flatMap(Workflows, (workflows) => workflows.get(session.id)),
       );
       expect([state.phase, state.plan?.status]).toEqual(["planning", "ready"]);
       expect(yield* session.board).toBe(false);
       // The run that ends after the user answered that Goal starts its board.
-      yield* runTurn(session.id, `${session.id}-answer`, "Yes, go on");
+      yield* sendStatement(session.id, `${session.id}-answer`, "Yes, go on");
       yield* waitForBoard(session.board);
     }),
   );
@@ -340,7 +340,7 @@ testAgent({ testProvider: { responder } })("approved Plan execution", (it) => {
       // A Move goal without stageOnly keeps it.
       yield* env.use(Effect.flatMap(Workflows, (workflows) => workflows.move(session.id, "goal")));
       expect((yield* state).stageOnly).toBe(true);
-      yield* runTurn(session.id, `${session.id}-turn`, "Yes, go on");
+      yield* sendStatement(session.id, `${session.id}-run`, "Yes, go on");
       yield* afterFollowup;
       const waiting = yield* state;
       expect([waiting.phase, waiting.plan?.status]).toEqual(["planning", "ready"]);
@@ -371,7 +371,7 @@ testAgent({ testProvider: { responder } })("approved Plan execution", (it) => {
       const env = yield* TestEnv;
       const session = yield* planned([{ text: "The Plan is ready." }]);
       yield* env.use(Effect.flatMap(Workflows, (workflows) => workflows.move(session.id, "goal")));
-      yield* runTurn(session.id, `${session.id}-turn`, "Yes, go on");
+      yield* sendStatement(session.id, `${session.id}-run`, "Yes, go on");
       yield* afterFollowup;
       const state = yield* env.use(
         Effect.flatMap(Workflows, (workflows) => workflows.get(session.id)),
@@ -396,7 +396,7 @@ testAgent({ testProvider: { responder } })("approved Plan execution", (it) => {
         );
       const session = yield* planned([{ text: "The Plan is ready." }]);
       yield* env.use(Effect.flatMap(Workflows, (workflows) => workflows.move(session.id, "goal")));
-      yield* runTurn(session.id, `${session.id}-turn`, "Yes, go on");
+      yield* sendStatement(session.id, `${session.id}-run`, "Yes, go on");
       yield* afterFollowup;
       expect(yield* waitingPlans(session.id)).toEqual([
         expect.objectContaining({ _tag: "Plan", summary: "Implement", cardCount: 1 }),
@@ -432,7 +432,7 @@ testAgent({ testProvider: { responder } })("approved Plan execution", (it) => {
         },
       );
       yield* env.use(Effect.flatMap(Workflows, (workflows) => workflows.move(session.id, "goal")));
-      yield* runTurn(session.id, `${session.id}-turn`, "Get this done");
+      yield* sendStatement(session.id, `${session.id}-run`, "Get this done");
       yield* afterFollowup;
       expect(yield* session.board).toBe(false);
     }),
@@ -442,7 +442,7 @@ testAgent({ testProvider: { responder } })("approved Plan execution", (it) => {
     Effect.gen(function* () {
       const env = yield* TestEnv;
       const session = yield* planned([{ text: "Noted." }]);
-      // The held card keeps the board from running cards beside the planner's turn.
+      // The held card keeps the board from running cards beside the planner's run.
       yield* env.use(
         Effect.flatMap(Workflows, (workflows) =>
           workflows.holdCard(
@@ -454,7 +454,7 @@ testAgent({ testProvider: { responder } })("approved Plan execution", (it) => {
       );
       yield* env.use(Effect.flatMap(AgentChat, (chat) => chat.moveWorkflow(session.id, "run")));
       yield* waitForBoard(session.board);
-      yield* runTurn(session.id, `${session.id}-turn`, "How is the board going?");
+      yield* sendStatement(session.id, `${session.id}-run`, "How is the board going?");
       const tools = session.invocations()[0]?.toolNames ?? [];
       expect(tools).toEqual(
         expect.arrayContaining(["read_kanban_board", "edit_kanban_board", "write_file"]),
@@ -483,7 +483,7 @@ testAgent({ testProvider: { responder } })("approved Plan execution", (it) => {
       );
       expect(state.phase).toBe("planning");
       expect(yield* session.board).toBe(true);
-      yield* runTurn(session.id, `${session.id}-turn`, "Why does the Plan need confirming?");
+      yield* sendStatement(session.id, `${session.id}-run`, "Why does the Plan need confirming?");
       const tools = session.invocations()[0]?.toolNames ?? [];
       expect(tools).toEqual(expect.arrayContaining(["read_kanban_board", "edit_kanban_board"]));
     }),
@@ -511,7 +511,7 @@ testAgent({ testProvider: { responder } })("approved Plan execution", (it) => {
       yield* waitForBoard(session.board);
       // Back in planning the board stays active while the planner writes the next Plan.
       yield* env.use(Effect.flatMap(Workflows, (workflows) => workflows.move(session.id, "goal")));
-      yield* runTurn(session.id, `${session.id}-turn`, "Plan the rest");
+      yield* sendStatement(session.id, `${session.id}-run`, "Plan the rest");
       // The owner approves this Plan once the run ends, and the board that kept running runs it.
       const state = yield* env
         .use(Effect.flatMap(Workflows, (workflows) => workflows.get(session.id)))
@@ -546,7 +546,7 @@ testAgent({ testProvider: { responder } })("approved Plan execution", (it) => {
       yield* env.use(Effect.flatMap(AgentChat, (chat) => chat.moveWorkflow(session.id, "run")));
       yield* waitForBoard(session.board);
       yield* env.use(Effect.flatMap(Workflows, (workflows) => workflows.move(session.id, "goal")));
-      yield* runTurn(session.id, `${session.id}-turn`, "Plan the rest");
+      yield* sendStatement(session.id, `${session.id}-run`, "Plan the rest");
       yield* afterFollowup;
       const waiting = yield* env.use(
         Effect.flatMap(Workflows, (workflows) => workflows.get(session.id)),
@@ -618,7 +618,7 @@ testAgent({ testProvider: { responder } })("approved Plan execution", (it) => {
           { text: "Noted." },
           { text: "Noted." },
         ]);
-        // The held card keeps the board from running cards beside the planner's turns.
+        // The held card keeps the board from running cards beside the planner's runs.
         yield* env.use(
           Effect.flatMap(Workflows, (workflows) =>
             workflows.holdCard(
@@ -630,8 +630,8 @@ testAgent({ testProvider: { responder } })("approved Plan execution", (it) => {
         );
         yield* env.use(Effect.flatMap(AgentChat, (chat) => chat.moveWorkflow(session.id, "run")));
         yield* waitForBoard(session.board);
-        const turn = yield* Effect.forkChild(
-          runTurn(session.id, `${session.id}-turn`, "Plan the rest"),
+        const planningRun = yield* Effect.forkChild(
+          sendStatement(session.id, `${session.id}-run`, "Plan the rest"),
           { startImmediately: true },
         );
         yield* eventually(
@@ -639,7 +639,7 @@ testAgent({ testProvider: { responder } })("approved Plan execution", (it) => {
           (count) => count === 1,
         );
         yield* env.use(Effect.flatMap(AgentChat, (chat) => chat.cancel(session.id)));
-        yield* Fiber.await(turn);
+        yield* Fiber.await(planningRun);
         const RunRow = Schema.Struct({ run_id: Schema.String, status: Schema.String });
         const runsOf = Effect.flatMap(
           sqlAll(

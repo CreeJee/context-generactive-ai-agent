@@ -143,7 +143,7 @@ export const SessionQuestionsView = Schema.Struct({
 });
 export type SessionQuestionsView = typeof SessionQuestionsView.Type;
 
-/** A stakeholder's answer to one question, as a person enters it. */
+/** The answer to one domain question, as a person enters it. */
 export const QuestionAnswerRequest = Schema.Struct({
   choiceId: Schema.String,
   note: Schema.optional(Schema.String),
@@ -335,13 +335,13 @@ const GoalScheduleRefused = appRefusal(409, [
 /** A branch name the scheduler refuses. */
 const InvalidKanbanSettings = appRefusal(400, ["invalid_kanban_settings"]);
 
-/** The dead-lettered card was requeued or settled meanwhile, or its worktree is in use. */
+/** The dead-lettered card was requeued or finished meanwhile, or its worktree is in use. */
 const KanbanStateChanged = appRefusal(409, ["queue_item_changed", "worktree_in_use"]);
 
 /** An empty message, or one with an attachment the server does not have. */
 const InvalidQueuedMessage = appRefusal(400, ["empty_message", "unknown_attachment"]);
 
-/** Nothing is answering: the page sends the message as a normal turn instead. */
+/** Nothing is answering: the page starts a normal run with the message instead. */
 const NotRunning = appRefusal(409, ["not_running"]);
 
 /** The queued message is gone, delivered or being delivered, or not held when confirmed. */
@@ -550,7 +550,7 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
       success: SessionQuestionsView,
       error: [UnknownSession, GoalMissing, SessionStorageFailed],
     }),
-    /** A stakeholder's answer arrives; it is taken in as 4-A says. */
+    /** The answer to a domain question arrives; it is taken in as 4-A says. */
     HttpApiEndpoint.post("answerQuestion", "/api/sessions/:session/questions/:question", {
       params: { ...session, question: Schema.String },
       payload: QuestionAnswerRequest,
@@ -642,9 +642,9 @@ export class SessionsGroup extends HttpApiGroup.make("sessions")
       error: UnknownSession,
     }),
     /**
-     * A message written while a run answers: it goes at the next tool-call boundary, or as the
-     * next turn the server starts; `interrupt` also cuts the answer being written. `not_running`
-     * means the page sends a normal turn instead.
+     * A message written while a run answers: it goes at the next tool-call boundary, or in the
+     * next run the server starts; `interrupt` also cuts the answer being written. `not_running`
+     * means the page starts a normal run instead.
      */
     HttpApiEndpoint.post("enqueue", "/api/sessions/:session/queue", {
       params: session,

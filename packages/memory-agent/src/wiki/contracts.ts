@@ -228,7 +228,7 @@ export const BaseKeys = Schema.Struct({
 });
 export type BaseKeys = typeof BaseKeys.Type;
 
-/** A memory node a wiki entry cites as provenance that later turns corrected or retracted. */
+/** A memory node a wiki entry cites as provenance that later statements corrected or retracted. */
 export const ChallengedProvenanceNode = Schema.Struct({
   nodeId: Schema.String,
   appliedCount: Schema.Int,

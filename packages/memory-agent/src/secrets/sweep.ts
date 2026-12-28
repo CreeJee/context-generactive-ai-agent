@@ -352,7 +352,7 @@ const make = (running: boolean) =>
      * the read. A newer write is kept as it is and swept on the next start. Returns whether the
      * row's secrets were hidden.
      */
-    const settle = (table: ColumnTable) => (row: SweptRow) =>
+    const writeHidden = (table: ColumnTable) => (row: SweptRow) =>
       Effect.flatMap(
         sql`DELETE FROM secret_sweep_changes
           WHERE target = ${table} AND row_key = ${row.rowid} AND writes = ${row.writes}
@@ -422,7 +422,7 @@ const make = (running: boolean) =>
           ),
         }));
         const hidden = yield* stored(
-          Effect.forEach(read, settle(table), { concurrency: 1 }).pipe(sql.withTransaction),
+          Effect.forEach(read, writeHidden(table), { concurrency: 1 }).pipe(sql.withTransaction),
         );
         return {
           rows: rows.length,

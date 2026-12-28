@@ -49,7 +49,7 @@ export type CustomEvent = (typeof AgUiEvent.cases)["CUSTOM"]["Type"];
 /** What a user message the page sends holds. */
 export type UserContent = RunInput["messages"][number]["content"];
 
-/** A user turn the page sends. */
+/** A user statement the page sends. */
 export interface Send {
   readonly content: UserContent;
   readonly forwardedProps?: RunInput["forwardedProps"];
@@ -61,7 +61,7 @@ export interface Answer {
   readonly answers: ReadonlyArray<ResumeEntry>;
 }
 
-/** A turn the server did not take: what the page sent, and the server's refusal when it refused it. */
+/** A statement the server did not take: what the page sent, and the server's refusal when it refused it. */
 export interface NotTaken {
   readonly input: Send;
   readonly refusal: Refusal | null;
@@ -97,7 +97,7 @@ export const chatSessions = <E>(
     const state = Atom.make<Option.Option<OpenSession>>(Option.none()).pipe(Atom.keepAlive);
     /** The last app event a run sent; the page subscribes to it. */
     const custom = Atom.make<Option.Option<CustomEvent>>(Option.none());
-    /** The last turn the server did not take; the page subscribes to it to put the turn back. */
+    /** The last statement the server did not take; the page subscribes to it to put it back. */
     const notTaken = Atom.make<Option.Option<NotTaken>>(Option.none());
 
     // Written through the call's own `get`, not the registry: once a newer call replaces this one,
@@ -161,7 +161,7 @@ export const chatSessions = <E>(
     );
 
     /**
-     * Sends a user turn and reads its run. A turn the server refused or never got leaves the
+     * Sends a user statement and reads its run. A statement the server refused or never got leaves the
      * conversation, and `notTaken` hands it back to the page.
      */
     const send = runtime.fn((input: Send, get) =>

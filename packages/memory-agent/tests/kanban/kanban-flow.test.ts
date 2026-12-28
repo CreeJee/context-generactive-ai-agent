@@ -1559,7 +1559,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
               yield* eventually(stalled, (found) => found);
               expect(yield* Queue.size(heard)).toBe(0);
 
-              // The user's turn is the direction it waited for: the planner is woken again.
+              // The user's statement is the direction it waited for: the planner is woken again.
               yield* orchestrator.resumePlanner(board.sessionId);
               expect(yield* Queue.take(heard)).toBe(board.sessionId);
               expect(yield* stalled).toBe(false);

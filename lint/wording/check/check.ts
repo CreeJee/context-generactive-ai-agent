@@ -3,8 +3,14 @@ import { Function as EffectFunction } from "effect";
 
 import type { Message } from "./messages.ts";
 import { Morphemes } from "./morphemes.ts";
-import { finalEndingTag, glossary, phraseRules, registers, sentenceStopTags } from "../policy.ts";
-import type { GlossaryEntry, Mood } from "../policy.ts";
+import {
+  finalEndingTag,
+  phraseRules,
+  preferredSpellings,
+  registers,
+  sentenceStopTags,
+} from "../policy.ts";
+import type { PreferredSpelling, Mood } from "../policy.ts";
 
 /** One rule a piece of wording breaks, and what to write instead. */
 export interface Violation {
@@ -40,20 +46,20 @@ function mentions(text: string, term: string): boolean {
     : text.includes(term);
 }
 
-/** Spellings in `text` that the glossary replaces with its chosen term. */
-export const glossaryViolations: {
+/** Spellings in `text` that have a preferred one. */
+export const spellingViolations: {
   (
-    entries: Readonly<Record<string, GlossaryEntry>>,
-  ): (text: string) => ReturnType<typeof glossaryViolationsBody>;
-} & typeof glossaryViolationsBody = EffectFunction.dual(2, glossaryViolationsBody);
-function glossaryViolationsBody(
+    entries: Readonly<Record<string, PreferredSpelling>>,
+  ): (text: string) => ReturnType<typeof spellingViolationsBody>;
+} & typeof spellingViolationsBody = EffectFunction.dual(2, spellingViolationsBody);
+function spellingViolationsBody(
   text: string,
-  entries: Readonly<Record<string, GlossaryEntry>>,
+  entries: Readonly<Record<string, PreferredSpelling>>,
 ): ReadonlyArray<Violation> {
   return Arr.flatMap(Rec.values(entries), ({ use, avoid }) =>
     Arr.filterMap(avoid, (term) =>
       mentions(text, term)
-        ? Result.succeed({ rule: "glossary", message: `'${term}' 대신 '${use}'로 쓰세요.` })
+        ? Result.succeed({ rule: "spelling", message: `'${term}' 대신 '${use}'로 쓰세요.` })
         : Result.failVoid,
     ),
   );
@@ -125,7 +131,7 @@ export const checkMessages = Effect.fnUntraced(function* <Place extends Message>
     Arr.map(
       [
         ...phraseViolations(message.text),
-        ...glossaryViolations(message.text, glossary),
+        ...spellingViolations(message.text, preferredSpellings),
         ...endingViolations(message.text, morphemes.tokenize(message.text)),
       ],
       (violation) => ({ ...violation, ...message }),

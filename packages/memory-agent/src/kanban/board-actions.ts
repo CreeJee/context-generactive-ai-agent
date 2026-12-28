@@ -183,7 +183,7 @@ const postMergeState = GoalMergeState.match({
   AwaitingDecision: () => false,
 });
 
-/** What a stakeholder answers: the conversation whose Goal asked, and the choice. */
+/** The answer to a domain question: the conversation whose Goal asked, and the choice. */
 export interface QuestionAnswerInput {
   readonly sessionId: string;
   readonly questionId: string;
@@ -1123,7 +1123,7 @@ const make = Effect.gen(function* () {
     }),
 
     /**
-     * Takes a stakeholder's answer (4-A 재조정). The same choice as the one the work follows only
+     * Takes the answer to a domain question (4-A 재조정). The same choice as the one the work follows only
      * updates the note. A different one after the merge is kept as unapplied with a suggested
      * Goal; before the merge it applies at once while no affected card started, and otherwise
      * holds the affected cards (QuestionReconciling, no failure penalty), closes the Goal's open
@@ -1327,7 +1327,7 @@ const make = Effect.gen(function* () {
               cardId: step.id,
               from: "blocked",
               to: waiting ? "backlog" : "ready",
-              detail: `card ${step.id} reconciled with the stakeholder's answer`,
+              detail: `card ${step.id} reconciled with the domain question's answer`,
             },
             author,
           );

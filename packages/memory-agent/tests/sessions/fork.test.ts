@@ -18,10 +18,10 @@ interface Conversation {
 }
 
 /**
- * One user turn whose answer used a tool, recorded in memory the way runs record it. Its messages
+ * One user statement whose answer used a tool, recorded in memory the way runs record it. Its messages
  * have ids `u<name>`, `c<name>`, `t<name>` and `a<name>`; its tool call is `call-<name>`.
  */
-const recordTurn = Effect.fnUntraced(function* (at: Conversation, name: string) {
+const recordExchange = Effect.fnUntraced(function* (at: Conversation, name: string) {
   const nodes = yield* Nodes;
   const callId = `call-${name}`;
   const question = `질문 ${name}`;
@@ -60,12 +60,12 @@ const recordTurn = Effect.fnUntraced(function* (at: Conversation, name: string) 
   return messages;
 });
 
-/** A conversation of its own with three recorded turns, `1` to `3`, saved as runs save it. */
-const threeTurns = Effect.gen(function* () {
+/** A conversation of its own with three recorded exchanges, `1` to `3`, saved as runs save it. */
+const threeExchanges = Effect.gen(function* () {
   const { project } = yield* TestEnv;
   const session = yield* (yield* Sessions).create(project.id, "갈라 볼 대화");
   const at = { projectId: project.id, sessionId: session.id };
-  const messages = (yield* Effect.forEach(["1", "2", "3"], (name) => recordTurn(at, name), {
+  const messages = (yield* Effect.forEach(["1", "2", "3"], (name) => recordExchange(at, name), {
     concurrency: 1,
   })).flat();
   yield* (yield* RunStore).saveThread(session.id, messages);
@@ -129,10 +129,10 @@ describe("forkCut", () => {
 
 testAgent()("forking a conversation", (it) => {
   it.effect(
-    "a fork copies the chosen turn and reads what memory recorded of it without recording it again",
+    "a fork copies up to the chosen message and reads what memory recorded of it without recording it again",
     () =>
       Effect.gen(function* () {
-        const { at, messages } = yield* threeTurns;
+        const { at, messages } = yield* threeExchanges;
         const forked = yield* (yield* SessionForks).fork(at.sessionId, {
           throughMessageId: "t1",
         });
@@ -158,7 +158,7 @@ testAgent()("forking a conversation", (it) => {
 
   it.effect("a fork without a chosen message copies the whole conversation", () =>
     Effect.gen(function* () {
-      const { at, messages } = yield* threeTurns;
+      const { at, messages } = yield* threeExchanges;
       const forked = yield* (yield* SessionForks).fork(at.sessionId, {});
       expect(yield* (yield* RunStore).thread(forked.id)).toEqual(messages);
       expect(yield* userTexts(forked.id)).toEqual(["질문 1", "질문 2", "질문 3"]);
@@ -168,7 +168,7 @@ testAgent()("forking a conversation", (it) => {
 
   it.effect("a message the conversation does not have, or an external agent's, is refused", () =>
     Effect.gen(function* () {
-      const { at } = yield* threeTurns;
+      const { at } = yield* threeExchanges;
       const forks = yield* SessionForks;
       const missing = yield* Effect.flip(forks.fork(at.sessionId, { throughMessageId: "nope" }));
       expect(missing).toMatchObject({ _tag: "ForkPointNotFound", messageId: "nope" });
@@ -187,18 +187,18 @@ testAgent()("forking a conversation", (it) => {
     "the summary and compaction's metadata go along only when the copy holds their end",
     () =>
       Effect.gen(function* () {
-        const { at } = yield* threeTurns;
+        const { at } = yield* threeExchanges;
         const metadata = (yield* RunStore).chatMetadata;
         const forks = yield* SessionForks;
-        const throughTurn: SessionSummary = {
-          text: "첫 턴의 요약",
-          end: SummaryEnd.cases.Statement.make({ statement: 1, nodeId: "second-turn" }),
+        const throughStatement: SessionSummary = {
+          text: "첫 발언의 요약",
+          end: SummaryEnd.cases.Statement.make({ statement: 1, nodeId: "second-statement" }),
         };
-        yield* metadata.replaceSummary(at.sessionId, Option.none(), throughTurn);
+        yield* metadata.replaceSummary(at.sessionId, Option.none(), throughStatement);
         yield* metadata.set(manualCompactionNamespace, at.sessionId, { compacted: true });
         yield* metadata.set(contextUsageNamespace, at.sessionId, { inputTokens: 10 });
         const throughSecond = yield* forks.fork(at.sessionId, { throughMessageId: "u2" });
-        expect(yield* metadata.summary(throughSecond.id)).toEqual(Option.some(throughTurn));
+        expect(yield* metadata.summary(throughSecond.id)).toEqual(Option.some(throughStatement));
         expect(yield* metadata.get(manualCompactionNamespace, throughSecond.id)).toEqual({
           compacted: true,
         });
@@ -207,10 +207,10 @@ testAgent()("forking a conversation", (it) => {
         expect(yield* metadata.summary(throughFirst.id)).toEqual(Option.none());
 
         const throughStep: SessionSummary = {
-          text: "두 번째 턴의 도구 호출까지의 요약",
+          text: "두 번째 답의 도구 호출까지의 요약",
           end: SummaryEnd.cases.Step.make({ callId: "call-2" }),
         };
-        yield* metadata.replaceSummary(at.sessionId, Option.some(throughTurn), throughStep);
+        yield* metadata.replaceSummary(at.sessionId, Option.some(throughStatement), throughStep);
         const stepKept = yield* forks.fork(at.sessionId, { throughMessageId: "a2" });
         expect(yield* metadata.summary(stepKept.id)).toEqual(Option.some(throughStep));
         const stepLeft = yield* forks.fork(at.sessionId, { throughMessageId: "a1" });
@@ -222,14 +222,14 @@ testAgent()("forking a conversation", (it) => {
     "a fork of a fork carries both, and deleting the middle one leaves the first part carried",
     () =>
       Effect.gen(function* () {
-        const { at, messages } = yield* threeTurns;
+        const { at, messages } = yield* threeExchanges;
         const forks = yield* SessionForks;
         const first = yield* forks.fork(at.sessionId, { throughMessageId: "u2" });
         const firstAt = { projectId: at.projectId, sessionId: first.id };
-        const goneOn = yield* recordTurn(firstAt, "f");
+        const goneOn = yield* recordExchange(firstAt, "f");
         yield* (yield* RunStore).saveThread(first.id, [...messages.slice(0, 8), ...goneOn]);
         // What the source records after it was forked is not carried.
-        yield* recordTurn(at, "4");
+        yield* recordExchange(at, "4");
         const second = yield* forks.fork(first.id, {});
         expect(yield* userTexts(second.id)).toEqual(["질문 1", "질문 2", "질문 f"]);
         expect(yield* resultCalls(second.id)).toEqual(["call-1", "call-2", "call-f"]);

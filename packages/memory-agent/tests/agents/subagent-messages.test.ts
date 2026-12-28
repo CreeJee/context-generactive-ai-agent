@@ -22,9 +22,9 @@ import {
   current,
   delegate,
   freshProject,
-  heldDefaultTurn,
+  heldDefaultResponse,
   send,
-  settled,
+  delegatedWorkEnded,
   until,
 } from "./agent-env.ts";
 
@@ -46,7 +46,7 @@ const listFiles = (id: string) => ({ toolCalls: [{ id, name: "list_files", argum
  */
 const responder = (invocation: ScriptedInvocation) => {
   if (!invocation.system.join("\n").includes("You carry out one card"))
-    return heldDefaultTurn(invocation);
+    return heldDefaultResponse(invocation);
   const task = messageText(invocation.history.find((message) => message.role === "user")!);
   const cardId = /Card (\S+):/u.exec(task)?.[1];
   const calls = Arr.countBy(invocation.history, (message) => message.role === "tool");
@@ -301,8 +301,8 @@ testAgent({ testProvider: { responder } })("messages to subagents", (it) => {
       const agentId = yield* agentNamed(sessionId, "card-gone-g1");
       const sent = yield* message(sessionId, agentId, "cover empty input as well");
       expect(sent).toMatchObject({ _tag: "SentToPlanner", cardId: "gone" });
-      // The conversation takes it as the user's turn, with the card it was written about.
-      const turn = (stored: ReadonlyArray<StoredMessage>) =>
+      // The conversation takes it as the user's statement, with the card it was about.
+      const statement = (stored: ReadonlyArray<StoredMessage>) =>
         stored.find(
           (entry) => entry.role === "user" && messageText(entry).includes("cover empty input"),
         );
@@ -310,13 +310,13 @@ testAgent({ testProvider: { responder } })("messages to subagents", (it) => {
         RunStore.pipe(
           Effect.flatMap((store) => store.thread(sessionId)),
           current,
-          Effect.map((stored) => turn(stored) !== undefined),
+          Effect.map((stored) => statement(stored) !== undefined),
         ),
-        "the planner's turn",
+        "the planner's conversation to take the message",
       );
-      yield* settled(sessionId);
+      yield* delegatedWorkEnded(sessionId);
       const told = messageText(
-        turn(yield* current(Effect.flatMap(RunStore, (store) => store.thread(sessionId))))!,
+        statement(yield* current(Effect.flatMap(RunStore, (store) => store.thread(sessionId))))!,
       );
       expect(told).toContain("card gone");
       expect(told).toContain("cover empty input as well");

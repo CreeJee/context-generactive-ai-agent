@@ -40,8 +40,8 @@ const runTests = runTool({
     Effect.fail(ToolFailed.make({ code: "tests_failed", tag: "TestsFailed", detail: "2 tests" })),
 });
 
-/** A fresh session in the open agent, with the user turn a run answers. */
-const userTurn = Effect.fnUntraced(function* (text: string) {
+/** A fresh session in the open agent, with the user statement a run answers. */
+const userStatement = Effect.fnUntraced(function* (text: string) {
   const { project } = yield* TestEnv;
   const session = yield* (yield* Sessions).create(project.id);
   const user = yield* (yield* Nodes).append({
@@ -55,7 +55,7 @@ const userTurn = Effect.fnUntraced(function* (text: string) {
 
 /** What the recorder keeps for a run_skill call whose skill returned `result`. */
 const recordedSkillResult = Effect.fnUntraced(function* (result: JsonValue) {
-  const { project, session, user } = yield* userTurn("테스트 돌려줘");
+  const { project, session, user } = yield* userStatement("테스트 돌려줘");
   const runId = `${session.id}:run`;
   const skill = runTool({
     name: "run_skill",
@@ -64,7 +64,7 @@ const recordedSkillResult = Effect.fnUntraced(function* (result: JsonValue) {
     handler: () => Effect.succeed(result),
   });
   yield* scriptedRun({
-    turns: [
+    responses: [
       {
         text: "",
         toolCalls: [{ id: "call-1", name: "run_skill", arguments: '{"name":"test-failures"}' }],
@@ -89,11 +89,11 @@ const recordedSkillResult = Effect.fnUntraced(function* (result: JsonValue) {
 testAgent()("Recorder", (it) => {
   it.effect("stores every message of a tool-using run with structural edges", () =>
     Effect.gen(function* () {
-      const { project, session, user } = yield* userTurn("README 읽고 테스트 돌려줘");
+      const { project, session, user } = yield* userStatement("README 읽고 테스트 돌려줘");
       const nodes = yield* Nodes;
       const runId = `${session.id}:run`;
       yield* scriptedRun({
-        turns: [
+        responses: [
           {
             text: "먼저 README를 읽고 테스트를 실행할게요.",
             toolCalls: [
@@ -206,7 +206,7 @@ testAgent()("Recorder", (it) => {
             text: `${run}: README 확인`,
           });
           yield* scriptedRun({
-            turns: [
+            responses: [
               {
                 toolCalls: [
                   { id: `${run}-call`, name: "read_file", arguments: '{"path":"README.md"}' },
@@ -239,10 +239,10 @@ testAgent()("Recorder", (it) => {
 
   it.effect("keeps the partial answer when the model call fails mid-run", () =>
     Effect.gen(function* () {
-      const { project, session, user } = yield* userTurn("길게 설명해줘");
+      const { project, session, user } = yield* userStatement("길게 설명해줘");
       const runId = `${session.id}:fail`;
       yield* scriptedRun({
-        turns: [{ text: "설명을 시작하면, 먼저", failAfterText: "provider connection reset" }],
+        responses: [{ text: "설명을 시작하면, 먼저", failAfterText: "provider connection reset" }],
         runId,
         conversation: [{ role: "user", content: user.text }],
         hooks: [
@@ -322,7 +322,7 @@ testAgent()("Recorder", (it) => {
                 : Effect.succeed(`success ${secret}`),
           });
           yield* scriptedRun({
-            turns: [
+            responses: [
               {
                 text: `starting ${secret}`,
                 toolCalls: [{ id: "shared-call", name: "probe", arguments: "{}" }],
@@ -375,7 +375,7 @@ testAgent()("Recorder", (it) => {
 
   it.effect("a result's picture stays through attachment cleanup", () =>
     Effect.gen(function* () {
-      const { project, session, user } = yield* userTurn("고양이 그려줘");
+      const { project, session, user } = yield* userStatement("고양이 그려줘");
       const attachments = yield* Attachments;
       const nodes = yield* Nodes;
       const picture = yield* attachments.saveDrawing(Buffer.from(drawing("#ff0000")));
@@ -391,7 +391,7 @@ testAgent()("Recorder", (it) => {
           }),
       });
       yield* scriptedRun({
-        turns: [
+        responses: [
           { text: "", toolCalls: [{ id: "call-1", name: "write_file", arguments: "{}" }] },
           { text: "그렸어요." },
         ],
@@ -443,12 +443,12 @@ testAgent({ embedder: countingEmbedder })("Goal embedding suppression", (it) => 
       MutableRef.set(embedCalls, 0);
       const env = yield* TestEnv;
       const path = yield* Path.Path;
-      const { project, session, user } = yield* userTurn("board child test");
+      const { project, session, user } = yield* userStatement("board child test");
       const nodes = yield* Nodes;
       const indexer = yield* Indexer;
       const sql = yield* SqlClient.SqlClient;
       yield* scriptedRun({
-        turns: [{ text: "intermediate card reasoning" }],
+        responses: [{ text: "intermediate card reasoning" }],
         runId: "kanban:goal-1:card-1:1",
         conversation: [{ role: "user", content: user.text }],
         tools: [],
@@ -496,7 +496,7 @@ testAgent({ embedder: countingEmbedder })("Goal embedding suppression", (it) => 
 
   it.effect("ranks skills by their words alone in a board run and while one is active", () =>
     Effect.gen(function* () {
-      const { project, session } = yield* userTurn("goal board embedding pause");
+      const { project, session } = yield* userStatement("goal board embedding pause");
       const sql = yield* SqlClient.SqlClient;
       const skillSearch = yield* SkillSearch;
       const boardProject = {

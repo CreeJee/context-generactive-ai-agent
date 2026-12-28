@@ -7,7 +7,7 @@ import { describe, expect } from "vite-plus/test";
 import { Database } from "../../src/db/database.ts";
 import {
   developerDecisionValuesMigration,
-  humanDecisionFactsMigration,
+  developerDecisionFactsMigration,
   migrations,
   uncertainCardDecisionsMigration,
 } from "../../src/db/migrations.ts";
@@ -72,7 +72,7 @@ describe("developer decision rows from 0.0.17", () => {
         ];
         // The facts as the app stores them now, with the kind's case under type.
         const kindJson = yield* encodeJson({ type: "RetryExhausted", attempts: 3 });
-        const factsMigration = migrations.indexOf(humanDecisionFactsMigration);
+        const factsMigration = migrations.indexOf(developerDecisionFactsMigration);
         expect(factsMigration).toBeGreaterThanOrEqual(0);
         yield* Effect.acquireUseRelease(
           Effect.sync(() => new DatabaseSync(file)),

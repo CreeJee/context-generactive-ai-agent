@@ -10,7 +10,7 @@ import { Nodes } from "../../src/memory/nodes.ts";
 import { PermissionReviews } from "../../src/permissions/reviews.ts";
 import { SecretSweep } from "../../src/secrets/sweep.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
-import { runTurn, toolResults, wireOf } from "../support/chat-client.ts";
+import { sendStatement, toolResults, wireOf } from "../support/chat-client.ts";
 import { selectTestModel } from "../support/provider.ts";
 import { TestEnv, freshSession, testAgent } from "../support/test-env.ts";
 import { sqlAll, sqlGet, sqlRun } from "../support/sql.ts";
@@ -53,7 +53,7 @@ testAgent({ testProvider: {} })("secrets on their way in", (it) => {
       // The fake model repeats the result it got; the stream itself is never filtered, so what it
       // repeats is what it was given.
       const stream = yield* wireOf(
-        yield* runTurn(session, `${session}:read`, 'call read_file {"path":"deploy.txt"}'),
+        yield* sendStatement(session, `${session}:read`, 'call read_file {"path":"deploy.txt"}'),
       );
       expect(stream).not.toContain(githubToken);
       expect(stream).toContain("[redacted:github]");
@@ -67,7 +67,7 @@ testAgent({ testProvider: {} })("secrets on their way in", (it) => {
     Effect.gen(function* () {
       const session = yield* freshSession;
       yield* selectTestModel();
-      const events = yield* runTurn(
+      const events = yield* sendStatement(
         session,
         `${session}:missing`,
         `call read_file {"path":"missing/${githubToken}.txt"}`,
@@ -84,7 +84,7 @@ testAgent({ testProvider: {} })("secrets on their way in", (it) => {
     Effect.gen(function* () {
       const session = yield* freshSession;
       yield* selectTestModel();
-      yield* runTurn(session, `${session}:paste`, `이 토큰으로 배포해줘 ${githubToken}`);
+      yield* sendStatement(session, `${session}:paste`, `이 토큰으로 배포해줘 ${githubToken}`);
       expect((yield* (yield* Nodes).latestOfKind(session, "user"))?.text).toBe(
         "이 토큰으로 배포해줘 [redacted:github]",
       );

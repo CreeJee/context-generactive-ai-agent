@@ -59,7 +59,7 @@ describe("questionContextText", () => {
 });
 
 describe("wikiContextText", () => {
-  it("is empty for an empty view and summarizes rules and ADRs, leaving the glossary to the run's own", () => {
+  it("is empty for an empty view and summarizes rules and ADRs, leaving the vocabulary to the run's own", () => {
     expect(wikiContextText(emptyView)).toBe("");
     const text = wikiContextText({
       ...emptyView,

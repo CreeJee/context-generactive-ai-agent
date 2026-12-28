@@ -786,7 +786,7 @@ const make = Effect.gen(function* () {
   /**
    * Retires the approvals a page can still show after their continuation was lost. The
    * approval-required tool never runs: the interrupts are cancelled and their run fails, so the
-   * thread can take a new turn. Gives how many interrupts it cancelled.
+   * thread can take a new run. Gives how many interrupts it cancelled.
    */
   const discardPendingInterrupts = Effect.fn("RunStore.discardPendingInterrupts")(function* (
     threadId: string,
@@ -839,33 +839,36 @@ const make = Effect.gen(function* () {
       Effect.asVoid(sql`DELETE FROM chat_metadata WHERE namespace = ${namespace} AND key = ${key}`),
   };
 
-  /** A `session_summaries` row: it ends at a user turn or at a step, never both. */
+  /** A `session_summaries` row: it ends at a user statement or at a step, never both. */
   const SummaryRow = Schema.Union([
     Schema.Struct({
       text: Schema.String,
-      nextTurn: Schema.Int,
-      nextTurnNodeId: Schema.String,
+      nextStatement: Schema.Int,
+      nextStatementNodeId: Schema.String,
       nextCallId: Schema.Null,
     }),
     Schema.Struct({
       text: Schema.String,
-      nextTurn: Schema.Null,
-      nextTurnNodeId: Schema.Null,
+      nextStatement: Schema.Null,
+      nextStatementNodeId: Schema.Null,
       nextCallId: Schema.String,
     }),
   ]);
   const summaryRow = SqlSchema.findOneOption({
     Request: Schema.String,
     Result: SummaryRow,
-    execute: (sessionId) => sql`SELECT text, next_turn AS nextTurn,
-        next_turn_node_id AS nextTurnNodeId, next_call_id AS nextCallId
+    execute: (sessionId) => sql`SELECT text, next_turn AS nextStatement,
+        next_turn_node_id AS nextStatementNodeId, next_call_id AS nextCallId
       FROM session_summaries WHERE session_id = ${sessionId}`,
   });
   const summaryOf = (row: typeof SummaryRow.Type): SessionSummary => ({
     text: row.text,
     end:
       row.nextCallId === null
-        ? SummaryEnd.cases.Statement.make({ statement: row.nextTurn, nodeId: row.nextTurnNodeId })
+        ? SummaryEnd.cases.Statement.make({
+            statement: row.nextStatement,
+            nodeId: row.nextStatementNodeId,
+          })
         : SummaryEnd.cases.Step.make({ callId: row.nextCallId }),
   });
   const storedSummary = (sessionId: string) =>

@@ -57,7 +57,7 @@ export const builtinToolEffects = {
   edit_wiki_overlay: "effectful",
   // A card verifier's verdict decides whether the card is integrated.
   record_card_verdict: "effectful",
-  // Content-only handover, but the dispatch row it inserts is durable, so the response settles
+  // Content-only handover, but the dispatch row it inserts is durable, so the response ends
   // before it runs; its refusals write nothing and are recorded through `refused`. A wake also
   // starts a run in the other conversation.
   notify_session: "effectful",

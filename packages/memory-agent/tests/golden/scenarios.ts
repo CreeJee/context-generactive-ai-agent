@@ -7,14 +7,14 @@ import { conversation, expectGolden, matchGolden } from "./driver.ts";
 import { migratedRows } from "./rows.ts";
 import { sqlGet } from "../support/sql.ts";
 import { waitUntil } from "../support/wait-until.ts";
-import { childrenHeld, goldenResponder, releaseChildren, releaseTurns } from "./responder.ts";
+import { childrenHeld, goldenResponder, releaseChildren, releaseResponses } from "./responder.ts";
 
 export type Chat = Effect.Success<ReturnType<typeof conversation>>;
 type Step =
   | ReturnType<
       Chat["send" | "sendAndCancel" | "sendAndQueue" | "approve" | "post" | "restartDuring"]
     >
-  | Chat["settled" | "compact" | "goal"]
+  | Chat["waitForIdle" | "compact" | "goal"]
   | ReturnType<typeof selectTestModel>;
 
 /** Send a message that starts children, let them answer after its run, and wait for the reports. */
@@ -27,7 +27,7 @@ const delegate = (chat: Chat, text: string) =>
       6_000,
     );
     releaseChildren();
-    yield* chat.settled;
+    yield* chat.waitForIdle;
   });
 
 /** An agent whose model answers as the golden scenarios script it. */
@@ -106,7 +106,7 @@ export const chatScenarios = (it: It) => {
       delegate(chat, "golden:subagent-second"),
     ),
   );
-  scenario("the next turn after a model change", "model-handoff", "ask", (chat) =>
+  scenario("the next run after a model change", "model-handoff", "ask", (chat) =>
     Effect.gen(function* () {
       yield* chat.send("before the switch");
       yield* selectTestModel("deep-1", "medium");
@@ -115,7 +115,7 @@ export const chatScenarios = (it: It) => {
     }),
   );
   scenario("a queued message reaches the model when a tool call returns", "queue", "ask", (chat) =>
-    chat.sendAndQueue("golden:queue", [["and the second line", "wake"]], releaseTurns),
+    chat.sendAndQueue("golden:queue", [["and the second line", "wake"]], releaseResponses),
   );
   scenario("steering cuts the answer and sends the queued messages next", "steer", "ask", (chat) =>
     chat.sendAndQueue(
@@ -139,7 +139,7 @@ export const chatScenarios = (it: It) => {
       Effect.gen(function* () {
         const chat = yield* conversation("ask");
         const other = yield* conversation("ask");
-        // The other conversation has a turn, so its requests reach the checks of a resume.
+        // The other conversation has a run, so its requests reach the checks of a resume.
         yield* other.send("hello");
         yield* chat.send("golden:hand-written");
         const pending = yield* chat.pendingInterrupt;
@@ -185,14 +185,18 @@ export const chatScenarios = (it: It) => {
       }),
     20_000,
   );
-  scenario("/compact summarizes earlier turns for the next one", "compaction", "ask", (chat) =>
+  scenario("/compact summarizes earlier statements for the next run", "compaction", "ask", (chat) =>
     Effect.gen(function* () {
-      yield* Effect.forEach(["turn one", "turn two", "turn three", "turn four"], chat.send, {
-        discard: true,
-        concurrency: 1,
-      });
+      yield* Effect.forEach(
+        ["message one", "message two", "message three", "message four"],
+        chat.send,
+        {
+          discard: true,
+          concurrency: 1,
+        },
+      );
       yield* chat.compact;
-      yield* chat.send("turn five");
+      yield* chat.send("message five");
     }),
   );
 };

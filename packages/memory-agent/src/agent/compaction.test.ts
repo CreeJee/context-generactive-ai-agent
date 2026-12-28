@@ -20,7 +20,7 @@ import {
 const noLimit = 1_000_000;
 const unlimited: Budget = { leaveOutAt: noLimit, inputCeiling: noLimit };
 const noSources = lookupSources({ toolResultId: () => null, nodeText: () => null });
-const fresh = { manual: { clearedThrough: 0, summarizedTurns: 0 }, summary: Option.none() };
+const fresh = { manual: { clearedThrough: 0, summarizedStatements: 0 }, summary: Option.none() };
 
 /** A session with nothing stored about compacting it. */
 const noMetadata: ChatMetadata = {
@@ -67,7 +67,7 @@ const answeredShell: ReadonlyArray<StoredMessage> = [
 ];
 
 describe("compact", () => {
-  it.effect("a summarized image turn is not sent again", () =>
+  it.effect("a summarized image statement is not sent again", () =>
     Effect.gen(function* () {
       const messages: StoredMessage[] = [
         {
@@ -82,7 +82,7 @@ describe("compact", () => {
       const result = yield* compactEffect({
         messages,
         state: {
-          manual: { clearedThrough: 0, summarizedTurns: 0 },
+          manual: { clearedThrough: 0, summarizedStatements: 0 },
           summary: Option.some({
             text: "Earlier image discussed.",
             end: SummaryEnd.cases.Statement.make({ statement: 1, nodeId: "next" }),
@@ -418,7 +418,7 @@ describe("request history", () => {
           { leaveOutAt: 6_000, inputCeiling: noLimit },
         );
         expect(sent[0]?.content).toContain("left out to save context");
-        // The latest user turns are sent wherever the conversation is cut.
+        // The latest user statements are sent wherever the conversation is cut.
         expect(sent.slice(1, 3)).toEqual([earlier[6], instruction]);
         expect(sent).toContainEqual(notice);
         // Every call of the run is still sent, so the model knows what it already did.

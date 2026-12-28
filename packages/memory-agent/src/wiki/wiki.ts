@@ -482,7 +482,7 @@ const make = Effect.gen(function* () {
   ) {
     return yield* Effect.flatMap(
       sql`
-        WITH glossary AS (
+        WITH vocabulary AS (
           SELECT entry_key, json_extract(entry, '$.domainTerm') AS domain_term,
             json_extract(entry, '$.codeTerm') AS code_term,
             json_extract(entry, '$.meaning') AS meaning,
@@ -497,18 +497,18 @@ const make = Effect.gen(function* () {
             forbidden_synonyms AS forbiddenSynonyms
           FROM saved
           WHERE NOT EXISTS (
-            SELECT 1 FROM glossary
-            WHERE saved.term = glossary.domain_term OR saved.term = glossary.code_term)
+            SELECT 1 FROM vocabulary
+            WHERE saved.term = vocabulary.domain_term OR saved.term = vocabulary.code_term)
           UNION ALL
-          SELECT 1, 0, entry_key, domain_term, code_term, coalesce(same.meaning, glossary.meaning),
+          SELECT 1, 0, entry_key, domain_term, code_term, coalesce(same.meaning, vocabulary.meaning),
             (SELECT json_group_array(value) FROM (
-              SELECT value FROM json_each(glossary.forbidden_synonyms)
+              SELECT value FROM json_each(vocabulary.forbidden_synonyms)
               UNION
               SELECT value FROM json_each(coalesce(same.forbidden_synonyms, '[]'))))
-          FROM glossary LEFT JOIN saved same ON same.saved_order = (
+          FROM vocabulary LEFT JOIN saved same ON same.saved_order = (
             SELECT saved_order FROM saved
-            WHERE saved.term = glossary.domain_term OR saved.term = glossary.code_term
-            ORDER BY saved.term = glossary.domain_term DESC LIMIT 1))
+            WHERE saved.term = vocabulary.domain_term OR saved.term = vocabulary.code_term
+            ORDER BY saved.term = vocabulary.domain_term DESC LIMIT 1))
         ORDER BY from_wiki, saved_order, entry_key`,
       Schema.decodeUnknownEffect(
         Schema.Array(

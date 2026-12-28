@@ -201,7 +201,7 @@ export const KanbanBoardView = Schema.Struct({
   loop: LoopHealth,
   /**
    * The board stopped waking its planner: it woke it several times in a row and no new outcome
-   * was met. A user turn in the conversation wakes it again.
+   * was met. A user statement in the conversation wakes it again.
    */
   plannerStalled: Schema.Boolean,
   /** The user paused the Goal: the board starts no new card; cards already running finish. */

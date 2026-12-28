@@ -443,7 +443,7 @@ testAgent()("MemorySearch.find", (it) => {
         replyTo: Effect.succeedSome(question.id),
       };
       yield* scriptedRun({
-        turns: [
+        responses: [
           { toolCalls: [call("c1", "find_memory", { query: "SQLite 결정" })] },
           {
             toolCalls: [
@@ -573,7 +573,7 @@ testAgent()("MemorySearch.find", (it) => {
         const { project, session } = yield* freshProject;
         const otherSession = yield* (yield* Sessions).create(project.id);
         const nodes = yield* Nodes;
-        const turnUser = yield* nodes.append({
+        const userNode = yield* nodes.append({
           projectId: project.id,
           sessionId: session.id,
           kind: "user",
@@ -584,7 +584,7 @@ testAgent()("MemorySearch.find", (it) => {
           sessionId: session.id,
           kind: "assistant",
           text: "로그를 먼저 살펴볼게요.",
-          links: [{ kind: "reply", nodeId: turnUser.id }],
+          links: [{ kind: "reply", nodeId: userNode.id }],
         });
         const matchedCall = yield* nodes.append({
           projectId: project.id,
@@ -642,7 +642,7 @@ testAgent()("MemorySearch.find", (it) => {
         const exactIds = exact.matches.map((match) => match.id);
         expect(exactIds).toContain(matchedResult.id);
         expect(exactIds).toContain(directStatement.id);
-        expect(exactIds).toContain(turnUser.id);
+        expect(exactIds).toContain(userNode.id);
         siblingCalls.forEach((sibling) => {
           expect(exactIds).not.toContain(sibling.call.id);
           expect(exactIds).not.toContain(sibling.result.id);

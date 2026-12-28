@@ -297,7 +297,7 @@ export class AgentOperationFailed extends Schema.TaggedError<
   cause: Schema.optional(Schema.Defect()),
 }) {}
 
-/** The run read its user turn as evidence before the turn was admitted: a defect in the run. */
+/** The run read its user statement as evidence before the run was admitted: a defect in the run. */
 class UserStatementReadEarly extends Schema.TaggedError<
   UserStatementReadEarly,
   { readonly brand: unique symbol }
@@ -372,7 +372,7 @@ const isCurrentMemo = (match: MemoryMatch) =>
 
 const UrlImageSource = Schema.Struct({ type: Schema.Literal("url"), value: Schema.String });
 
-/** The text and image URLs of a new user turn. Images held inline are not kept. */
+/** The text and image URLs of a new user statement. Images held inline are not kept. */
 const userStatement = (content: (typeof StoredUserMessage.Type)["content"]): UserStatement =>
   Schema.is(Schema.String)(content)
     ? { text: content, imageUrls: [] }
@@ -422,7 +422,7 @@ export interface WaitingBoardCall {
 
 type InternalFollowup = Data.TaggedEnum<{
   notification: {};
-  /** The next turn is the message at the head of the queue, sent with no page needed. */
+  /** The next run answers the message at the head of the queue, started with no page needed. */
   queued: {};
   /** The kanban loop needs the model's judgement on the board. */
   kanban: { readonly calls: ReadonlyArray<WaitingBoardCall> };
@@ -800,8 +800,8 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
     Effect.forkScoped({ startImmediately: true }),
   );
   /**
-   * The Goal each session's newest run found when a user's turn started it. The owner approves a ready Plan only for such a Goal: the user had a turn after reading it (decisions.md "Goal은 맞춘
-   * 뒤에 맡긴다"). A restart forgets it, and the user's next turn sets it again.
+   * The Goal each session's newest run found when a user statement started it. The owner approves a ready Plan only for such a Goal: the user has spoken since reading it (decisions.md "Goal은 맞춘
+   * 뒤에 맡긴다"). A restart forgets it, and the user's next statement sets it again.
    */
   const goalsUserAnswered = yield* Ref.make<Readonly<Record<string, string>>>({});
   // The board's loop stored a call for the model: its conversation is woken to take it up.
@@ -1110,7 +1110,7 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
 
   /**
    * What happens to queued messages when a run ends. After a normal finish the page holding the
-   * session sends the next one as a new turn; with no such page, or after a cancel or failure, they
+   * session starts a new run with the next one; with no such page, or after a cancel or failure, they
    * wait for the user to confirm them (R03: never sent on their own after a stop or restart).
    * A run paused for approval keeps them for its next tool-call boundary.
    */
@@ -1421,7 +1421,7 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
   });
   /**
    * The conversations the user linked, read once when the run first needs them, after its user
-   * turn is stored. A report session reads its own evidence instead.
+   * statement is stored. A report session reads its own evidence instead.
    */
   const linkedFor = (projectId: string, sessionId: string, reportSource: ReportBinding | null) =>
     Effect.cached(
@@ -1847,7 +1847,7 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
       }).pipe(Effect.catchTag("SessionNotFound", unknownSession)),
 
     /**
-     * Starts one chat run in a session. Stores the user turn, runs the model with memory tools,
+     * Starts one chat run in a session. Stores the user statement, runs the model with memory tools,
      * records every message, then indexes it. The chat API follows the run's log
      * (`api/chat-api.ts`).
      */
@@ -1870,7 +1870,9 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         yield* Effect.addFinalizer(() =>
           Effect.flatMap(Ref.get(claimedNext), (next) =>
             isTruthy(next) ? queue.releaseNext(sessionId, next) : Effect.void,
-          ).pipe(Effect.catch(logFailure("Queued next turn was not released"))),
+          ).pipe(
+            Effect.catch(logFailure("Queued message claimed for the next run was not released")),
+          ),
         );
         yield* Effect.addFinalizer(() => Effect.flatten(Ref.get(stopSteeringOnExit)));
         yield* Effect.addFinalizer(() => Effect.flatten(Ref.get(cancellationToRelease)));
@@ -1897,7 +1899,7 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           (pending) => resolveNewGoal(sessionId, pending.run_id),
           { discard: true, concurrency: 1 },
         );
-        // Repair stale persisted phases before choosing tools for the next turn. In particular, an
+        // Repair stale persisted phases before choosing tools for the next run. In particular, an
         // old Verify row with unfinished implementation must regain Execute capabilities.
         const workflow = yield* workflows.reconcile(sessionId);
         // A direct conversation with an external agent needs that agent, not the ChatGPT model.
@@ -1948,7 +1950,7 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         const boundRun = Option.getOrUndefined(yield* runBinding(runId));
         if (isTruthy(boundRun) && boundRun.session_id !== sessionId)
           return refused({ error: "run_id_conflict" });
-        // A new turn waits until the pending approval is answered, even under a different ID.
+        // A new run waits until the pending approval is answered, even under a different ID.
         const awaitingApproval = Option.getOrUndefined(
           yield* sessionBindingAwaitingApproval({ sessionId, resumeRunId: resumeRunId ?? "" }),
         );
@@ -1974,7 +1976,7 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           return refused({
             error: previousRun.status === "completed" ? "run_already_completed" : "run_id_conflict",
           });
-        // A reserved but not yet started turn cannot silently inherit a changed Goal/Plan.
+        // A reserved but not yet started run cannot silently inherit a changed Goal/Plan.
         // A continuation of an already-persisted run keeps its original pinned revision.
         const latest = isTruthy(previousRun)
           ? undefined
@@ -1987,7 +1989,7 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
             latest.goal_instance_id !== boundRun.goal_instance_id)
         )
           return refused({ error: "workflow_changed" });
-        // A new turn of a session with a Goal is a Goal run, admitted once it is ready to start.
+        // A new run of a session with a Goal is a Goal run, admitted once it is ready to start.
         if (isTruthy(latest?.goal_instance_id) && (!isTruthy(selection) || isTruthy(boundRun)))
           return refused({ error: "automatic_goal_admission_unavailable" });
         const newGoalRun = isTruthy(latest?.goal_instance_id)
@@ -1997,8 +1999,8 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         // The run already ended aborted: its stream is replayed, not run again.
         if (previousRun?.status === "aborted")
           return ChatStart.Following({ log: runLogs.of(runId), after: "-1" });
-        // Internal completion turns carry operational context only, never a synthetic user turn.
-        // The queued next turn is the head of the queue as it is now.
+        // Internal completion runs carry operational context only, never a synthetic user statement.
+        // The queued next message is the head of the queue as it is now.
         const queuedNext = InternalFollowup.$is("queued")(internalFollowup);
         const next = queuedNext ? yield* queue.claimNext(sessionId) : null;
         if (queuedNext && !isTruthy(next)) return refused({ error: "queued_message_not_next" });
@@ -2013,20 +2015,20 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
               : []
             : incomingMessages;
 
-        // A new user turn ends the list; a continuation (tool result, approval) does not.
-        const turn =
+        // A new user statement ends the list; a continuation (tool result, approval) does not.
+        const newStatement =
           internalFollowup !== null && !InternalFollowup.$is("queued")(internalFollowup)
             ? null
             : Option.getOrNull(
                 Option.map(EffectArray.last(messages), ({ content }) => userStatement(content)),
               );
         const lastMessage = messages.at(-1);
-        if (turn !== null && isTruthy(lastMessage) && isEmptyUserText(lastMessage))
+        if (newStatement !== null && isTruthy(lastMessage) && isEmptyUserText(lastMessage))
           return refused({ error: "empty_message" });
-        // A continuation of the user's turn (a tool result, an approval) keeps what the turn found.
-        if (turn !== null || internalFollowup !== null) {
+        // A continuation (a tool result, an approval) keeps what the run found at the statement.
+        if (newStatement !== null || internalFollowup !== null) {
           const answered =
-            turn !== null && workflow.goal !== null
+            newStatement !== null && workflow.goal !== null
               ? yield* workflows.goalInstanceId(sessionId)
               : null;
           yield* Ref.update(goalsUserAnswered, ({ [sessionId]: _earlier, ...rest }) =>
@@ -2034,7 +2036,7 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           );
         }
         const images = yield* Effect.forEach(
-          turn?.imageUrls ?? [],
+          newStatement?.imageUrls ?? [],
           (url) => {
             const id = attachmentIdOf(url);
             return isTruthy(id) ? attachments.get(id) : Effect.succeed(null);
@@ -2057,9 +2059,10 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           });
 
         const userNode = yield* Ref.make(
-          turn !== null ? null : yield* nodes.latestOfKind(sessionId, "user"),
+          newStatement !== null ? null : yield* nodes.latestOfKind(sessionId, "user"),
         );
-        const keptStatement = turn !== null ? (yield* redactor.redactText(turn.text)).text : null;
+        const keptStatement =
+          newStatement !== null ? (yield* redactor.redactText(newStatement.text)).text : null;
         const persistUserStatement = Effect.gen(function* () {
           if (keptStatement === null) return;
           const appended = yield* nodes.append({
@@ -2076,8 +2079,8 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           isTruthy(node) ? Effect.succeed(node.id) : Effect.die(UserStatementReadEarly.make({})),
         );
         if (newGoalRun === null) yield* persistUserStatement;
-        if (!isTruthy(yield* Ref.get(userNode)) && !(turn !== null))
-          return refused({ error: "no_user_turn" });
+        if (!isTruthy(yield* Ref.get(userNode)) && newStatement === null)
+          return refused({ error: "no_user_statement" });
 
         if (external !== null) {
           const cancellation = yield* cancellations.allocate(serviceShutdown);
@@ -2171,19 +2174,19 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           );
           yield* Effect.when(
             workTrace.resumeParentNotifications(sessionId),
-            Effect.succeed(turn !== null),
+            Effect.succeed(newStatement !== null),
           );
           // The user's word is the direction a stalled board's planner waited for.
           yield* Effect.when(
             kanbanOrchestrator.resumePlanner(sessionId),
-            Effect.succeed(turn !== null),
+            Effect.succeed(newStatement !== null),
           );
           yield* events.publishSession(sessionId, "run-state");
           yield* Option.match(Option.fromNullishOr(queuedId), {
             onNone: () => Effect.void,
             onSome: (id) =>
               queue
-                .markDelivered(id, "next_turn", runId)
+                .markDelivered(id, "next_run", runId)
                 .pipe(Effect.andThen(events.publishSession(sessionId, "queue"))),
           });
           const chunks = yield* cancellation.publish(loopEvents);
@@ -2321,7 +2324,7 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
             logDefect("Durable Goal execution not finalized")(Cause.die(defect)),
           ),
         );
-        // The page sends only the new turn, so earlier images are found in the stored messages.
+        // The page sends only the new statement, so earlier images are found in the stored messages.
         const holdsImages =
           attached.length > 0 ||
           (yield* attachments
@@ -2330,30 +2333,30 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         /** The run holds the session now: its Plan step starts, and the page and queue hear of it. */
         const runStarted = Effect.gen(function* () {
           yield* Effect.when(
-            execution.start(sessionId, runId, workflow, turn !== null),
+            execution.start(sessionId, runId, workflow, newStatement !== null),
             Effect.succeed(
               !notificationFollowup && kanbanFollowup === null && cutFollowup === null,
             ),
           );
           yield* Effect.when(
             workTrace.resumeParentNotifications(sessionId),
-            Effect.succeed(turn !== null),
+            Effect.succeed(newStatement !== null),
           );
-          // The user's turn goes on from here: a retry of the run before it would cut in after it.
-          yield* Effect.when(stopRetries(sessionId), Effect.succeed(turn !== null));
+          // The user's statement goes on from here: a retry of the run before it would cut in after it.
+          yield* Effect.when(stopRetries(sessionId), Effect.succeed(newStatement !== null));
           // The user's word is the direction a stalled board's planner waited for.
           yield* Effect.when(
             kanbanOrchestrator
               .resumePlanner(sessionId)
               .pipe(Effect.catch(logFailure("Stalled board planner not resumed", { sessionId }))),
-            Effect.succeed(turn !== null),
+            Effect.succeed(newStatement !== null),
           );
           yield* events.publishSession(sessionId, "run-state");
           yield* Option.match(Option.fromNullishOr(queuedId), {
             onNone: () => Effect.void,
             onSome: (id) =>
               queue
-                .markDelivered(id, "next_turn", runId)
+                .markDelivered(id, "next_run", runId)
                 .pipe(Effect.andThen(events.publishSession(sessionId, "queue"))),
           });
         });
@@ -2524,7 +2527,7 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           !compatibleToolCalling(yield* config.read, selection)
             ? []
             : offered;
-        // The page sends only its new user turn; a turn the thread already holds is not added again.
+        // The page sends only its new user statement; one the thread already holds is not added again.
         // An automatic run starts from the orchestrator's message instead.
         const stored = yield* runStore.thread(sessionId);
         const conversation = withPageStatements(stored, [
@@ -2554,7 +2557,7 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           model: selection.model,
           provider: selection.provider,
           previous: previousModel,
-          // The conversation as the earlier model left it; this run's turn comes after the cut.
+          // The conversation as the earlier model left it; this run's statement comes after the cut.
           loadHistory: Effect.succeed(stored),
           toolResultIds: (toolCallIds) => nodes.toolResultIds(sessionId, toolCallIds),
         });
@@ -2581,7 +2584,7 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
             selection,
             contextWindow: window(),
             sources: compactionSources(sessionId, reportSource !== null ? undefined : project, [
-              turn?.text ?? "",
+              newStatement?.text ?? "",
               workflow.goal?.statement ?? "",
               workflow.plan?.summary ?? "",
             ]),
@@ -2637,9 +2640,9 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
             model: selection.model,
           }),
         ];
-        // A Goal's new run is bound now that it is ready to start; only then is its turn recorded.
+        // A Goal's new run is bound now that it is ready to start; only then is its statement recorded.
         if (newGoalRun !== null) {
-          // The board moves cards while the turn gets ready, each move a new revision: the turn is
+          // The board moves cards while the run gets ready, each move a new revision: the run is
           // bound to the Goal as it is now, and only another Goal instance refuses it. A move
           // between this read and the binding is read again.
           const changed = Result.fail<Refusal>({ error: "workflow_changed" });
@@ -2746,8 +2749,8 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         Effect.scoped,
         // The run's tool calls run under this span; they outlast it while the response streams.
         Effect.withSpan("AgentChat.start"),
-        // Starting belongs to this service, as the run it starts does: the user turn is in memory
-        // before the run exists, so a page that leaves halfway would leave the turn there and out
+        // Starting belongs to this service, as the run it starts does: the user statement is in memory
+        // before the run exists, so a page that leaves halfway would leave it there and out
         // of the conversation.
         Effect.forkIn(scope, { startImmediately: true }),
         Effect.flatMap(Fiber.join),
@@ -2830,7 +2833,7 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
 
     /**
      * Discards a persisted approval after its continuation has become unusable. The approval-required
-     * tool is never run; the abandoned run becomes terminal so the conversation can accept a new turn.
+     * tool is never run; the abandoned run becomes terminal so the conversation can start a new run.
      */
     discardInterrupts: (sessionId: string) =>
       Effect.gen(function* () {
@@ -3264,9 +3267,9 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
 
     /**
      * A message written while a run answers. It is delivered at the next tool-call boundary, or,
-     * when the answer ends first, as the next turn the server starts, with no page needed.
+     * when the answer ends first, in the next run the server starts, with no page needed.
      * `interrupt` also cuts the answer being written, so it reaches the model at once. With no run
-     * answering there is nothing to wait for: the page sends it as a normal turn.
+     * answering there is nothing to wait for: the page starts a normal run with it.
      */
     enqueue: (sessionId: string, request: QueueRequest) =>
       Effect.gen(function* () {
@@ -3281,7 +3284,7 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           return yield* Effect.fail({ error: "not_running" } as const);
         const message = yield* queue.add(sessionId, text, attachmentIds, delivery);
         // Interrupting stops the answer where it is, unless it has begun a tool call; the run then
-        // completes and the server sends the message as the next turn.
+        // completes and the server starts the next run with the message.
         yield* steerCuts.pipe(
           Ref.get,
           Effect.flatMap((cuts) =>
@@ -3346,7 +3349,7 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
      * 동작을 정한다" 1). A running agent reads it when one of its tool calls returns. A card's
      * working agent that ended is woken: its card reopens and goes on in that agent's conversation
      * from the message. A card that cannot reopen, done or off a running board, hands the message
-     * to the conversation's planner as the user's turn instead. Any other agent that ended refuses
+     * to the conversation's planner as the user's statement instead. Any other agent that ended refuses
      * it with `agent_finished`: a check is asked again by reopening its card.
      */
     messageSubagent: (sessionId: string, subagentId: string, text: string) =>
@@ -3396,7 +3399,7 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           [],
           "wake",
         );
-        // Sent as the next turn once nothing runs, as a queued message is.
+        // Starts the next run once nothing runs, as a queued message does.
         yield* wakeNotifications(sessionId);
         yield* events.publishSession(sessionId, "queue");
         return SubagentMessageSent.cases.SentToPlanner.make({ cardId, message });
@@ -3488,7 +3491,7 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
   };
 
   // Completion delivery is service-scoped and coalesced per session. The same live-run claim
-  // used by HTTP admission prevents an internal follow-up racing a user turn or another child.
+  // used by HTTP admission prevents an internal follow-up racing a user statement or another child.
   const followup = (sessionId: string) => {
     const notStarted = (code: string) => () => Effect.succeed(Result.fail(code));
     /** Starts the follow-up run as the chat API does: the run's log, or the refusal's code. */
@@ -3580,7 +3583,7 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         const last = yield* lastRun(sessionId);
         if (!isTruthy(last)) return;
         // A queued message reaches the model whether or not a page is open: once nothing runs the
-        // server sends it as the next turn. If that cannot start, the user confirms it instead.
+        // server starts the next run with it. If that cannot start, the user confirms it instead.
         const unsent = queue
           .holdWaiting(sessionId)
           .pipe(
@@ -3632,8 +3635,8 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
         const automatic = Effect.gen(function* () {
           if ((yield* workTrace.parentNotificationsHeld(sessionId)) || session.agent !== null)
             return;
-          // Never resume approval waits, cancelled runs, or failed parent turns automatically; a
-          // notification or a board call that came after a failed turn still starts a run of its
+          // Never resume approval waits, cancelled runs, or failed parent runs automatically; a
+          // notification or a board call that came after a failed run still starts a run of its
           // own. A Goal run a restart cut off continues its Plan, whether or not it ran a tool. Any
           // other run a restart cut off still wakes its conversation for what waits on it, as a
           // finished run does, unless its execution waits on something else, such as a blocker the
@@ -3656,7 +3659,7 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           const reconciled = yield* workflows.reconcile(sessionId);
           // The project's permission mode says who approves a ready Plan. In `ask` the user does, from
           // the page. In `auto` and `full` the owner does once the user answered the Goal: the run
-          // that ended began with a user's turn and that Goal. The run that first saves a Goal never
+          // that ended began with a user statement and that Goal. The run that first saves a Goal never
           // starts its board (decisions.md "처음 Plan의 승인자는 프로젝트 권한 모드가 정한다").
           const answered = (yield* Ref.get(goalsUserAnswered))[sessionId];
           const ownerApproves = Option.exists(
@@ -3679,7 +3682,7 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           // An executing Plan without a board moves onto one; one that cannot start waits as a
           // blocker the user sees, never for the chat to execute it. A cut run outside a retrying
           // Goal leaves its execution as the restart left it.
-          // A Goal a failed run stopped starts its board again only with the user's turn or a retry.
+          // A Goal a failed run stopped starts its board again only with a user statement or a retry.
           const failedGoal =
             executionState._tag === "stopped" && executionState.reason === "run_failed";
           if ((!restarted || retrying) && !failedGoal && executesPlan(workflow)) {
@@ -3702,7 +3705,7 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
                   // leaves them for the next wakeup.
                   const started = yield* send(followupRunId, InternalFollowup.kanban({ calls }));
                   yield* drain(started);
-                  // The planner had its turn: a card it left waiting for a replan waits for the user.
+                  // The planner had its run: a card it left waiting for a replan waits for the user.
                   yield* Effect.when(
                     kanbanOrchestrator
                       .replanUnanswered(sessionId)

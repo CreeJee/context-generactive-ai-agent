@@ -6,7 +6,7 @@
 
 저장된 대화(`StoredMessage`)와 Effect `Prompt` 사이를 손실 없이 오가는 변환(`prompt.ts`)도 이 디렉터리에 있다. TanStack 1.0과 같은 요청을 다시 만드는 히스토리 replay·정제(`history.ts`)도 여기에 있다. 그 밖에 사용자 표시용 실패(`ShownFailure`), 단발 호출(`single-call.ts`), 도구 파라미터 JSON Schema(`tool-schema.ts`)를 다룬다.
 
-사용처는 `packages/memory-agent/src/providers/openai-compatible.ts`, `packages/memory-agent/src/providers/subscription-runtime.ts`, `packages/memory-agent/src/agent/chat.ts`, `packages/memory-agent/src/agent/turn-summaries.ts`, `packages/memory-agent/src/report/diagnosis.ts`다.
+사용처는 `packages/memory-agent/src/providers/openai-compatible.ts`, `packages/memory-agent/src/providers/subscription-runtime.ts`, `packages/memory-agent/src/agent/chat.ts`, `packages/memory-agent/src/agent/statement-summaries.ts`, `packages/memory-agent/src/report/diagnosis.ts`다.
 
 ## Interface
 
@@ -33,7 +33,7 @@
 - `optionsKey` / `PartOptions` / `partOptions` / `toolResultContent` / `StoredContent` — `Prompt`에 필드가 없는 앱 정보를 `options["memory-agent"]`에 담고 읽는 키·스키마·헬퍼.
 - `collectResponse` — 스트림만 하는 모델의 `generateText`용으로, part 스트림을 전체 응답 `Array<Response.PartEncoded>`로 모은다.
 - `shownReason` — `AiError` reason을 기본 `ShownFailure`로 바꾼다. 응답 HTTP 상태와 공급자 오류 본문의 `type`·`code`(짧은 식별자일 때만), 연결 실패의 전송 코드(`errorCodesOf`, 예: `UND_ERR_CONNECT_TIMEOUT`)를 괄호로 덧붙이고, 공급자의 문장·URL은 넣지 않는다.
-- `singleAnswer` / `singleAnswerParts` / `SingleCall` — system 프롬프트 하나 아래에서 질문 하나를 보내는 단발 호출(권한 리뷰, 보고서 진단, 해석, 턴 요약, 에디터의 글 생성). 전체 답과 usage를 돌려주거나 part 스트림을 돌려준다. `images`를 주면 질문 글 뒤에 inline 이미지 part로 붙인다.
+- `singleAnswer` / `singleAnswerParts` / `SingleCall` — system 프롬프트 하나 아래에서 질문 하나를 보내는 단발 호출(권한 리뷰, 보고서 진단, 해석, 세션 요약, 에디터의 글 생성). 전체 답과 usage를 돌려주거나 part 스트림을 돌려준다. `images`를 주면 질문 글 뒤에 inline 이미지 part로 붙인다.
 - `toolParameters`(`tool-schema.ts`)는 도구 파라미터의 provider용 JSON Schema를 만든다.
 - 문구 — Lingui 런타임 매크로 메시지(`msg`)로 쓰는 곳에 두고 `src/i18n.ts`로 푼다. `src/locales/ko.po`로 추출되고 `lint/wording`가 검사한다.
 - 하위 디렉터리 없음.
@@ -41,13 +41,13 @@
 ## Invariants
 
 - 히스토리 replay는 TanStack 1.0이 만든 요청과 같아야 한다(`transformMessagesForReplay` 다음 `sanitizeProviderRequest` 순서). 마이그레이션 전에 시작한 대화를 이어 갈 때 이전과 같은 요청을 보내야 한다(`docs/effect-ai-migration.md` step 2).
-- replay 규칙은 네 가지다. 실패하거나 취소된 assistant 턴(`stopReason`이 있음)은 그 턴의 tool 결과와 함께 빠진다. 결과 없이 남은 call에는 "No result provided" tool 메시지를 채운다. `finishReason === "length"`로 잘려 파싱되지 않는 arguments는 "{}"로 바꾼다. 다른 모델의 턴은 `target`이 있을 때만 다시 쓴다.
-- 구독 provider는 `ReplayTarget`을 넘기지 않는다. 따라서 다른 모델의 턴을 자기 턴처럼 읽는다.
+- replay 규칙은 네 가지다. 실패하거나 취소된 assistant 답변(`stopReason`이 있음)은 그 답변의 tool 결과와 함께 빠진다. 결과 없이 남은 call에는 "No result provided" tool 메시지를 채운다. `finishReason === "length"`로 잘려 파싱되지 않는 arguments는 "{}"로 바꾼다. 다른 모델의 답변은 `target`이 있을 때만 다시 쓴다.
+- 구독 provider는 `ReplayTarget`을 넘기지 않는다. 따라서 다른 모델의 답변을 자기 답변처럼 읽는다.
 - `freeId`는 attempt 0..999 안에서 아직 쓰이지 않은 id를 찾는다. 찾지 못하면 Error를 던진다. 이는 규칙 쪽 버그로 간주한다(TanStack과 같은 한계).
-- 턴이 segment로 나뉘면 메시지 id가 `${turnId}-segment-`로 시작한다. 이런 경우 결과가 오기 전까지 call을 열어 둔다.
+- 답변이 segment로 나뉘면 메시지 id가 `${openMessageId}-segment-`로 시작한다. 이런 경우 결과가 오기 전까지 call을 열어 둔다.
 - 정제는 메시지 텍스트와 tool call arguments의 lone surrogate만 지운다. thinking은 서명된 그대로 둔다. 바뀔 것이 없는 arguments는 원래 바이트를 유지한다.
 - `toPrompt`/`fromPrompt`는 손실 없이 왕복해야 한다. `Prompt`에 없는 정보(reasoning signature·redacted, 원본 arguments 문자열, tool error, image url/untyped, 메시지 메타)는 `options[optionsKey]`("memory-agent")에 둔다. 이미지 data는 저장된 문자열 그대로 유지한다.
-- compatible 요청의 이미지 입력 설정(`endpoint.imageInput`)이 끄면, 이전 턴의 이미지 part는 `[image from an earlier message]` 글로 보내고 새 이미지는 `AgentChat`이 `images_not_supported`로 거절한다(decisions.md 2026-11-02). 컨텍스트 가드는 이미지 part를 base64 글자 수 대신 한 장당 `tokensPerImage`(1,000)로 센다. 창을 넘으면 가드는 가장 최근 이미지가 든 메시지보다 오래된 이미지를 한 번의 감축으로 같은 글로 바꾸고, 그래도 넘칠 때만 `ContextLimitExceeded`로 거절한다(decisions.md 2026-11-02).
+- compatible 요청의 이미지 입력 설정(`endpoint.imageInput`)이 끄면, 이전 메시지의 이미지 part는 `[image from an earlier message]` 글로 보내고 새 이미지는 `AgentChat`이 `images_not_supported`로 거절한다(decisions.md 2026-11-02). 컨텍스트 가드는 이미지 part를 base64 글자 수 대신 한 장당 `tokensPerImage`(1,000)로 센다. 창을 넘으면 가드는 가장 최근 이미지가 든 메시지보다 오래된 이미지를 한 번의 감축으로 같은 글로 바꾸고, 그래도 넘칠 때만 `ContextLimitExceeded`로 거절한다(decisions.md 2026-11-02).
 - compatible tool call id 재명명은 TanStack의 `hashToolCallId` 규칙을 따른다. 결합 id는 40자 이하일 때만 쓰고, 넘으면 31자 + `_` + 해시 8자로 만든다.
 - compatible 요청 본문은 TanStack이 같은 히스토리로 만들던 본문과 같아야 한다. stream 필드도 이미 제자리에 둬서 키 순서를 유지한다. 도구는 `strict: false`로 보낸다.
 - 빈 user 메시지(빈 텍스트이거나 part가 없음)는 `InvalidRequestError`로 거절한다. 그렇지 않으면 입력 없이 유료 요청이 나간다. 컨텍스트 한도를 넘는 요청은 감축으로 줄일 수 없을 때 보내기 전에 `ContextLimitExceeded`로 거절한다.

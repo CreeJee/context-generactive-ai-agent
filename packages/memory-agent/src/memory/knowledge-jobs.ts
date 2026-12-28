@@ -813,7 +813,7 @@ const make = Effect.gen(function* () {
                 .pipe(Effect.mapError(() => KnowledgeJobError.make({ reason: "storage" })));
               const processed = yield* Ref.updateAndGet(
                 processedRef,
-                (count) => count + outcome.settled + outcome.failed,
+                (count) => count + outcome.interpreted + outcome.failed,
               );
               yield* Ref.update(topicsRef, (count) => count + outcome.topicsAdded);
               yield* Ref.update(correctionsRef, (count) => count + outcome.correctionsAdded);

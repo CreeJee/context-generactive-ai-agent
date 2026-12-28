@@ -1,5 +1,5 @@
 #!/bin/sh
-# Records settled Tern findings from OUTSIDE the sandbox (tern writes its log to ~/.tern/agent/logs,
+# Records resolved Tern findings from OUTSIDE the sandbox (tern writes its log to ~/.tern/agent/logs,
 # which the sandbox denies). Args are finding ids; TERN_ARGS holds the resolve flags, e.g.
 # '--disposition change --comment "..." --verbatim=false'. With no args prints the checks list.
 T=/Users/creejee/.tern/bin/tern

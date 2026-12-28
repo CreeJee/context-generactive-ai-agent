@@ -88,7 +88,7 @@ const maxPlannerRounds = 3;
 
 /**
  * Whether the board stopped waking its planner: it woke it `maxPlannerRounds` times and no new
- * outcome was met. A user turn in the conversation counts again from zero.
+ * outcome was met. A user statement in the conversation counts again from zero.
  */
 export const plannerStalled = (planner: PlannerRounds) => planner.rounds > maxPlannerRounds;
 

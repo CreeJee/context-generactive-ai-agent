@@ -35,9 +35,9 @@ run·thread·interrupt 행은 `RunStore`(SqlClient)가 `chat_threads`, `chat_thr
 
 - `RunHook` 훅은 나열된 순서대로 실행된다. 호출마다 먼저 `refuse` 훅이 승인(`needsApproval`)과 `admit` 승인 검사 앞에서 `Option<ToolFailed>`로 거절할 수 있고(모두 none이면 통과), 이어서 `admit` 훅이 `Option.none`을 돌려주면 다음 훅이 결정한다. 모든 `refuse`와 `admit`을 통과시킨 호출만 실행된다
 - 도구에 `plan`이 있으면 인수를 디코드한 뒤, 승인 프롬프트와 훅보다 먼저 묻는다. `Rewritten`이면 승인 interrupt와 `admit`이 바꾼 인수(와 그 JSON 문자열)를 보고, 호출도 그 인수로 돈다. `WithoutApproval`이면 `needsApproval` 도구라도 묻지 않고, `PlannedCall.requiresApproval`이 false라서 권한 승인 훅과 서브에이전트 relay가 건너뛴다. 다른 훅(반복 가드, trace)은 그대로 돈다. 저장된 assistant 메시지의 인수는 모델이 쓴 그대로다. 재개된 run은 `plan`을 다시 묻지만, 사용자가 답한 인수로만 호출을 돌린다: 승인은 interrupt의 `metadata.input`, 권한 검토는 `metadata.payload.arguments` 문자열이다. 다시 물은 결과가 이와 다르면(그 사이 폴더의 실제 경로가 바뀌었거나 경로 정책이 이제 거부해 `plan`이 다른 인수를 내면) 돌리지 않는다. 승인한 호출은 다시 하라는 결과를, 거절한 검토는 거절 결과를 받는다
-- 한 step의 도구 호출 사이에 순서가 없다(`docs/decisions.md` 2026-10-27). `readOnlyToolNames`에 있는 read 호출은 승인 훅이 허용하는 즉시 시작한다. write 호출은 응답이 완전히 끝난 뒤(`settle(true)`)에만 시작한다. `settle(false)`이면 write는 `response_incomplete` Refused로 답한다
+- 한 step의 도구 호출 사이에 순서가 없다(`docs/decisions.md` 2026-10-27). `readOnlyToolNames`에 있는 read 호출은 승인 훅이 허용하는 즉시 시작한다. write 호출은 응답이 완전히 끝난 뒤(`responseEnded(true)`)에만 시작한다. `responseEnded(false)`이면 write는 `response_incomplete` Refused로 답한다
 - 이미 실행 중인 호출은 응답 때문에 끊지 않는다. step 중단(사용자 cancel, scope 닫힘)만 호출을 멈춘다
-- `settle`은 모든 호출이 끝날 때까지 기다린 뒤 call 순서로 결과를 준다. 훅 실패는 모든 호출이 끝난 뒤 call 순서상 첫 실패로 step을 실패시킨다
+- `responseEnded`는 모든 호출이 끝날 때까지 기다린 뒤 call 순서로 결과를 준다. 훅 실패는 모든 호출이 끝난 뒤 call 순서상 첫 실패로 step을 실패시킨다
 - resume 검증은 TanStack과 같은 순서·code·메시지를 지킨다. 페이지가 같은 거부 문구를 읽어야 하기 때문이다. 거부된 resume은 run을 시작하지 않고 아무것도 바꾸지 않는다. batch는 한 run의 모든 대기 interrupt에 정확히 한 번씩 답해야 하며, 일부라도 틀리면 batch 전체를 거부한다
 - cancelled 응답에는 payload가 없어야 한다. `tool_call` 승인 응답은 boolean이거나 `{approved}` 봉투이며 interrupt의 `responseSchema`로 검사한다. invalid-payload 문제는 interruptId 순으로 나열한다
 - run은 model step과 resume step이 끝날 때마다 대화를 저장하고 그 단계를 진행으로 센다(`saveEndedStep`, `inBackground`의 순서 있는 쓰기라 답의 snapshot 뒤에 내려온다). 프로세스가 죽어도 잃는 것은 끊긴 step 하나다. 이 저장의 실패는 run을 실패시킨다

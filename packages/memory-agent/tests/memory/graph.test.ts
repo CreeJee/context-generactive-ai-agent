@@ -75,7 +75,7 @@ testAgent()("memory graph", (it) => {
       }),
   );
 
-  it.effect("trace follows a tool result back to the user turn and surfaces corrections", () =>
+  it.effect("trace follows a tool result back to the user statement and surfaces corrections", () =>
     Effect.gen(function* () {
       const { user, assistant, call, result, correction } = yield* conversation;
       yield* addLlmEdge(correction.id, user.id, "corrects", 0.95);

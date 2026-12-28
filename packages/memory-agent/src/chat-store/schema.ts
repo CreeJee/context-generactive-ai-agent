@@ -107,7 +107,7 @@ export const StoredAssistantMessage = Schema.Struct({
   finishReason: Schema.optionalKey(
     Schema.NullOr(Schema.Literals(["stop", "length", "content_filter", "tool_calls"])),
   ),
-  /** The turn failed or was cancelled; replay leaves it and its tool results out. */
+  /** The run failed or was cancelled; replay leaves it and its tool results out. */
   stopReason: Schema.optionalKey(Schema.Literals(["error", "aborted"])),
 });
 

@@ -15,7 +15,7 @@
  * Query groups, the shapes the app searches with:
  * - find: the find_memory queries recorded in the copy's tool calls (limit 12, own project);
  * - interpret: user statements cut to 500 characters (limit 10, own project);
- * - recall: three consecutive user turns joined and cut to 6000 characters (limit 16).
+ * - recall: three consecutive user statements joined and cut to 6000 characters (limit 16).
  * `--queries` adds a JSON file of `{ group, query, projectId, limit }` lines.
  *
  * "cold" is the first read of each query on a new read session (an empty SQLite page cache; the

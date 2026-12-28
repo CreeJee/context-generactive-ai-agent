@@ -397,7 +397,7 @@ describe("compatible language model", () => {
       // Ten of them, at the fixed budget, leave every image but the newest message's as the note.
       const slimmed = yield* request(Array.from({ length: 10 }, () => image));
       const body = yield* decodeSentMessages(slimmed);
-      // The newest image message is this turn's, so the newest image stays with it.
+      // The newest image message is this run's, so the newest image stays with it.
       expect(body.messages.filter((message) => message.role === "user")).toHaveLength(10);
       expect(
         body.messages.filter(

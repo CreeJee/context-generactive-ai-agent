@@ -10,7 +10,7 @@ import { migrateBoardChanges } from "../workflow/board-changes-migration.ts";
 import {
   boardChangesMigration,
   goalHistoryMigration,
-  humanDecisionFactsMigration,
+  developerDecisionFactsMigration,
   migrations,
   tanStackRowsMigration,
   typeKeysMigration,
@@ -184,7 +184,7 @@ const migrateInTransaction = Effect.fnUntraced(function* (sqlite: DatabaseSync) 
               Effect.andThen(
                 migrateDeveloperDecisionRows().pipe(
                   Effect.orDie,
-                  Effect.when(Effect.succeed(step === humanDecisionFactsMigration)),
+                  Effect.when(Effect.succeed(step === developerDecisionFactsMigration)),
                 ),
               ),
               Effect.andThen(

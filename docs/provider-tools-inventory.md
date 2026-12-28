@@ -149,7 +149,7 @@ Migration guide 기준 확인 항목은 activity별 adapter 분리, common optio
 - 호환 package family는 `@tanstack/ai@0.55.0`, `@tanstack/ai-openai@0.22.8`, `@tanstack/ai-anthropic@0.18.7`이며 lockfile을 함께 갱신했다.
 - Provider Tool은 package export, model metadata, account capability, 앱 정책과 사용자 정책의 교집합만 노출한다. Unknown model/account, 빈 capability 및 미검증 entitlement는 차단한다.
 - 이미지 생성은 설정 UI의 단일 toggle로 켜고 끈다. 저장 즉시 다음 요청부터 적용되며 프로세스 재시작이 필요 없다.
-- 이미지 turn이 아닌 일반 대화에는 image Provider Tool schema와 workflow prompt를 넣지 않는다. Provider Tool 경로는 chat-model/account 통합 검증이 끝날 때까지 production route에서 제외한다.
+- 이미지 run이 아닌 일반 대화에는 image Provider Tool schema와 workflow prompt를 넣지 않는다. Provider Tool 경로는 chat-model/account 통합 검증이 끝날 때까지 production route에서 제외한다.
 - 기본 이미지 실행은 chat tool context와 분리된 direct media workflow다. 유료 실행 전 명시적 승인을 요구하며, 실패 후 다른 유료 route로 자동 전환하지 않고 대안을 사용자 확인 대상으로 반환한다.
 - 생성 payload는 최대 25 MiB와 PNG/JPEG/WebP로 제한하고 durable attachment로 저장한다. UI와 결과에는 initiator chat model, executor media route/model, execution mode, 예상 비용, provider usage/request id를 가능한 범위에서 구분해 기록한다.
 - Anthropic은 설치 adapter에 image generation factory가 없어 이미지 실행 route를 제공하지 않는다. Claude 대화의 이미지 생성은 별도 동의를 받은 뒤 OpenAI direct adapter로 실행한다.

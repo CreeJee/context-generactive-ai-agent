@@ -71,7 +71,7 @@ const pointer: StoredMessage = {
     "[Earlier tool call run_shell. Its output is kept in memory as node old-result: call read_evidence with that id to read it.]",
 };
 
-it.effect("a new model gets the earlier turns as text and pointers, not the old protocol", () =>
+it.effect("a new model gets the earlier messages as text and pointers, not the old protocol", () =>
   Effect.gen(function* () {
     const f = fixture(past);
     const input = [...past, { role: "user" as const, content: "이어서해줘" }];
@@ -176,7 +176,7 @@ it.effect("does not invent a user request for an assistant-only legacy thread", 
   }),
 );
 
-it.effect("a later turn keeps the handoff, and a changed boundary is refused", () =>
+it.effect("a later run keeps the handoff, and a changed boundary is refused", () =>
   Effect.gen(function* () {
     const stored: Array<StoredMessage> = past.map((message, index) => ({
       ...message,

@@ -108,7 +108,7 @@ export const readEvidence = {
 export const traceEvidence = {
   name: "trace_evidence",
   description:
-    "Follow a memory node back to its cause: tool result -> tool call -> assistant message -> the user turn it answered. Also lists later user corrections/retractions and unconfirmed challenges.",
+    "Follow a memory node back to its cause: tool result -> tool call -> assistant message -> the user statement it answered. Also lists later user corrections/retractions and unconfirmed challenges.",
   parameters: traceEvidenceInput,
 } as const;
 

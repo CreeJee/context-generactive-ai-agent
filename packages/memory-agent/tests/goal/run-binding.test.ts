@@ -5,13 +5,13 @@ import { Admission, workflowRunBindings } from "../../src/workflow/run-bindings.
 import { Workflows } from "../../src/workflow/workflow.ts";
 import { chatApi } from "../support/chat-api.ts";
 import { eventsOf, streamedText } from "../support/chat-client.ts";
-import { selectTestModel, turnGate } from "../support/provider.ts";
+import { responseGate, selectTestModel } from "../support/provider.ts";
 import { TestEnv, freshSession, testAgent } from "../support/test-env.ts";
 import { sqlGet, sqlRun } from "../support/sql.ts";
 
 const goal = {
   statement: "Run safely",
-  outcomes: [{ id: "O1", text: "One durable turn" }],
+  outcomes: [{ id: "O1", text: "One durable run" }],
   constraints: [],
   nonGoals: [],
   assumptions: [],
@@ -111,13 +111,13 @@ const refusedRequest = Effect.fnUntraced(function* (refusal: Refusal, session: s
   );
 });
 
-// Only "slow" user turns wait for this gate, so it holds exactly the in-progress baseline run.
-const slowTurn = turnGate();
+// Only answers to "slow" user statements wait for this gate, so it holds exactly the in-progress baseline run.
+const slowResponse = responseGate();
 
-testAgent({ testProvider: { delayedTurnGate: slowTurn.waitFor } })(
+testAgent({ testProvider: { delayedResponseGate: slowResponse.waitFor } })(
   "Goal chat run admission",
   (it) => {
-    it.effect("new Goal turns automatically acquire a durable binding", () =>
+    it.effect("new Goal runs automatically acquire a durable binding", () =>
       Effect.gen(function* () {
         const session = yield* withGoal;
         yield* Effect.forEach(
@@ -152,29 +152,31 @@ testAgent({ testProvider: { delayedTurnGate: slowTurn.waitFor } })(
       { refusal: "starting", error: "run_in_progress" },
       { refusal: "foreign-session", error: "run_id_conflict" },
       { refusal: "changed-goal", error: "workflow_changed" },
-    ] as const)("admission refuses $refusal before persisting a user turn", ({ refusal, error }) =>
-      Effect.gen(function* () {
-        const session = yield* withGoal;
-        const target = yield* refusedRequest(refusal, session);
-        expect(yield* Effect.flip(post(target.session, target.runId))).toEqual({ error });
-        expect(yield* count("nodes WHERE session_id = ?", target.session)).toEqual({ n: 0 });
-        expect(yield* count("chat_runs WHERE run_id = ?", target.runId)).toEqual({ n: 0 });
-        // Only the reserved run, bound beforehand, has a binding.
-        expect(yield* count("workflow_run_bindings WHERE run_id = ?", target.runId)).toEqual({
-          n: refusal === "approval-pending" || refusal === "starting" ? 0 : 1,
-        });
-        expect(
-          yield* count(
-            "owner_workflow_executions WHERE json_extract(payload_json, '$.identity.runId') = ?",
-            target.runId,
-          ),
-        ).toEqual({ n: 0 });
-        // A request from another session with the reserved id does not end the reserved start.
-        if (refusal === "foreign-session")
-          expect(yield* Effect.flip(post(session, `${session}:next`))).toEqual({
-            error: "run_in_progress",
+    ] as const)(
+      "admission refuses $refusal before persisting a user statement",
+      ({ refusal, error }) =>
+        Effect.gen(function* () {
+          const session = yield* withGoal;
+          const target = yield* refusedRequest(refusal, session);
+          expect(yield* Effect.flip(post(target.session, target.runId))).toEqual({ error });
+          expect(yield* count("nodes WHERE session_id = ?", target.session)).toEqual({ n: 0 });
+          expect(yield* count("chat_runs WHERE run_id = ?", target.runId)).toEqual({ n: 0 });
+          // Only the reserved run, bound beforehand, has a binding.
+          expect(yield* count("workflow_run_bindings WHERE run_id = ?", target.runId)).toEqual({
+            n: refusal === "approval-pending" || refusal === "starting" ? 0 : 1,
           });
-      }),
+          expect(
+            yield* count(
+              "owner_workflow_executions WHERE json_extract(payload_json, '$.identity.runId') = ?",
+              target.runId,
+            ),
+          ).toEqual({ n: 0 });
+          // A request from another session with the reserved id does not end the reserved start.
+          if (refusal === "foreign-session")
+            expect(yield* Effect.flip(post(session, `${session}:next`))).toEqual({
+              error: "run_in_progress",
+            });
+        }),
     );
 
     it.effect("a binding left without a run in this process does not refuse the next start", () =>
@@ -226,7 +228,7 @@ testAgent({ testProvider: { delayedTurnGate: slowTurn.waitFor } })(
         yield* selectTestModel();
         const session = yield* freshSession;
         const runId = `${session}:baseline`;
-        yield* Effect.addFinalizer(() => Effect.sync(slowTurn.release));
+        yield* Effect.addFinalizer(() => Effect.sync(slowResponse.release));
         const reading = yield* Effect.forkScoped(eventsOf(yield* post(session, runId, "slow")), {
           startImmediately: true,
         });
@@ -234,7 +236,7 @@ testAgent({ testProvider: { delayedTurnGate: slowTurn.waitFor } })(
           error: "run_in_progress",
           runId,
         });
-        slowTurn.release();
+        slowResponse.release();
         expect(streamedText(yield* Fiber.join(reading))).toContain("done");
         const kinds = (id: string) =>
           Effect.map(nodes.session(id), (session) => session.map((node) => node.kind));
@@ -267,7 +269,7 @@ testAgent({ testProvider: { delayedTurnGate: slowTurn.waitFor } })(
 // Reopening replaces the agent, so this block reads services through `env.use` only.
 testAgent({ testProvider: {} })("Goal chat run binding across reopen", (it) => {
   it.effect(
-    "a real AgentChat turn keeps its automatically bound Goal version after the owner reopens",
+    "a real AgentChat run keeps its automatically bound Goal version after the owner reopens",
     () =>
       Effect.gen(function* () {
         const env = yield* TestEnv;
@@ -325,11 +327,11 @@ testAgent({ testProvider: {} })("Goal chat run binding across reopen", (it) => {
           error: "run_already_completed",
         });
         expect(yield* count("nodes WHERE session_id = ?", session)).toEqual(before);
-        // The refused turn leaves the run's log as it was.
+        // The refused statement leaves the run's log as it was.
         expect(yield* Stream.runCollect(yield* join(session, runId, firstOffset))).toEqual(
           delivered.slice(1),
         );
-        // A failed run's ID is spent: a later turn comes under a new ID, never the same one again.
+        // A failed run's ID is spent: a later run comes under a new ID, never the same one again.
         yield* sqlRun("UPDATE chat_runs SET status = 'failed' WHERE run_id = ?", runId);
         expect(yield* Effect.flip(post(session, runId, "repeat the failed run", "retry"))).toEqual({
           error: "run_id_conflict",

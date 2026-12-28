@@ -59,7 +59,7 @@ export type TranscriptToolResult = Data.TaggedEnum.Value<TranscriptItem, "tool_r
 export type TranscriptNoise = Data.TaggedEnum.Value<TranscriptItem, "ignored">;
 
 /**
- * Reads one JSONL line of a transcript. A line can hold several items (an assistant turn with
+ * Reads one JSONL line of a transcript. A line can hold several items (an assistant message with
  * text and two tool calls), and may repeat the `session` item on every line; the caller keeps the
  * first one. An unreadable or uninteresting line is simply no items.
  */

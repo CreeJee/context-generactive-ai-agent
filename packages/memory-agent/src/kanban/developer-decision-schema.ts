@@ -64,6 +64,7 @@ export const DecisionKind = JsonTaggedUnion({
 });
 export type DecisionKind = typeof DecisionKind.Type;
 
+/** The name stored with every request since before `DeveloperDecision` was the word for it. */
 export const developerDecisionWorkflow = "HumanDecisionExecution";
 
 /**

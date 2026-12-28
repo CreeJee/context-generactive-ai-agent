@@ -10,7 +10,7 @@ import { RunStore } from "../../src/loop/store.ts";
 import { Nodes } from "../../src/memory/nodes.ts";
 import { ActiveProvider } from "../../src/providers/active-provider.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
-import { runTurn } from "../support/chat-client.ts";
+import { sendStatement } from "../support/chat-client.ts";
 import { selectTestModel } from "../support/provider.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
 import { conversation, nextRequest } from "./fixtures.ts";
@@ -40,9 +40,9 @@ const settingsForTest = Effect.fnUntraced(function* (change: Partial<Settings>) 
   );
 });
 
-/** Sends one user turn as the page does, returning its run's events. */
+/** Sends one user statement as the page does, returning its run's events. */
 const send = (sessionId: string, runId: string, text: string) =>
-  runTurn(sessionId, `${sessionId}:${runId}`, text);
+  sendStatement(sessionId, `${sessionId}:${runId}`, text);
 
 const lastInvocation = Effect.map(TestEnv, ({ provider }) =>
   provider === undefined
@@ -62,7 +62,7 @@ const savedConversation = Effect.fnUntraced(function* (
 
 testAgent({ testProvider: {} })("compaction through AgentChat", (it) => {
   it.effect(
-    "AgentChat sends earlier turns to a changed model without rewriting stored history",
+    "AgentChat sends earlier messages to a changed model without rewriting stored history",
     () =>
       Effect.gen(function* () {
         const { sessionId } = yield* freshSession;
@@ -96,7 +96,7 @@ testAgent({ testProvider: {} })("compaction through AgentChat", (it) => {
   );
 
   it.effect(
-    "/compact summarizes earlier turns and clears answered output for the runs that follow",
+    "/compact summarizes earlier statements and clears answered output for the runs that follow",
     () =>
       Effect.gen(function* () {
         const at = yield* freshSession;
@@ -117,11 +117,11 @@ testAgent({ testProvider: {} })("compaction through AgentChat", (it) => {
         // Explicit /compact is not gated by the old 25%-of-window threshold.
         expect(first.tokensBefore).toBeLessThan(258_400 * 0.25);
         // The latest two stay raw. Answered tool output is already pointerized by automatic compaction.
-        expect(first).toMatchObject({ cleared: 0, summarizedTurns: 4, summaryFailed: false });
+        expect(first).toMatchObject({ cleared: 0, summarizedStatements: 4, summaryFailed: false });
         expect(first.tokensAfter).toBeLessThan(first.tokensBefore);
         expect(yield* agent.compact(at.sessionId)).toEqual({
           cleared: 0,
-          summarizedTurns: 0,
+          summarizedStatements: 0,
           summaryFailed: false,
           tokensBefore: first.tokensAfter,
           tokensAfter: first.tokensAfter,
@@ -159,15 +159,15 @@ testAgent({ testProvider: {} })("compaction through AgentChat", (it) => {
           "네",
           "네",
         ]);
-        // The pilot forces automatic catch-up before B's manual call: four older user turns
-        // are already summarized and the two most recent user turns must stay raw.
+        // The pilot forces automatic catch-up before B's manual call: four older user
+        // statements are already summarized and the two most recent ones must stay raw.
         yield* (yield* RunStore).chatMetadata.replaceSummary(at.sessionId, Option.none(), {
           text: "- 결정 보존",
           end: SummaryEnd.cases.Statement.make({ statement: 4, nodeId: userNodes[4].id }),
         });
         const before = yield* nextRequest(messages, at.sessionId, budgetFor(200_000));
         const result = yield* (yield* AgentChat).compact(at.sessionId);
-        expect(result).toMatchObject({ cleared: 0, summarizedTurns: 0, summaryFailed: false });
+        expect(result).toMatchObject({ cleared: 0, summarizedStatements: 0, summaryFailed: false });
         expect(yield* nextRequest(messages, at.sessionId, budgetFor(200_000))).toEqual(before);
       }),
   );
@@ -183,13 +183,13 @@ testAgent({ testProvider: {} })("compaction through AgentChat", (it) => {
         yield* settingsForTest({ contextEngine: "memory", summaryStartPercent: 0 });
 
         expect(yield* agent.compact(at.sessionId)).toMatchObject({
-          summarizedTurns: 0,
+          summarizedStatements: 0,
           summaryFailed: false,
         });
         expect(yield* summary).toEqual(Option.none());
 
         yield* (yield* GlobalConfig).update({ contextEngine: "summary" });
-        expect(yield* agent.compact(at.sessionId)).toMatchObject({ summarizedTurns: 4 });
+        expect(yield* agent.compact(at.sessionId)).toMatchObject({ summarizedStatements: 4 });
         expect(Option.isSome(yield* summary)).toBe(true);
       }),
   );
@@ -230,52 +230,54 @@ testAgent({ testProvider: {} })("compaction through AgentChat", (it) => {
     }),
   );
 
-  it.effect("writes one summary through the turns before the latest two, folding in the last", () =>
-    Effect.gen(function* () {
-      const at = yield* freshSession;
-      const nodes = yield* Nodes;
-      // Ten user turns: the latest two stay as they were said.
-      const { userNodes, messages } = yield* savedConversation(
-        at,
-        Array.from({ length: 9 }, () => "네"),
-      );
-      const summaries = yield* StatementSummaries;
-      const selection = yield* (yield* ActiveProvider).selected;
-      yield* settingsForTest({ summaryStartPercent: 0 });
-      const { chatMetadata, saveThread } = yield* RunStore;
+  it.effect(
+    "writes one summary through the statements before the latest two, folding in the last",
+    () =>
+      Effect.gen(function* () {
+        const at = yield* freshSession;
+        const nodes = yield* Nodes;
+        // Ten user statements: the latest two stay as they were said.
+        const { userNodes, messages } = yield* savedConversation(
+          at,
+          Array.from({ length: 9 }, () => "네"),
+        );
+        const summaries = yield* StatementSummaries;
+        const selection = yield* (yield* ActiveProvider).selected;
+        yield* settingsForTest({ summaryStartPercent: 0 });
+        const { chatMetadata, saveThread } = yield* RunStore;
 
-      expect(yield* summaries.catchUp(at.sessionId, false, selection)).toBe("done");
-      expect(yield* chatMetadata.summary(at.sessionId)).toEqual(
-        Option.some({
-          text: "- 사용자 메시지 8개",
-          end: SummaryEnd.cases.Statement.make({ statement: 8, nodeId: userNodes[8].id }),
-        }),
-      );
-      // Two more turns: only the two now before the latest two are read, after the summary so far.
-      const more = yield* Effect.forEach(
-        ["질문 11", "질문 12"],
-        (question) =>
-          Effect.andThen(
-            nodes.append({ ...at, kind: "assistant", text: "네" }),
-            nodes.append({ ...at, kind: "user", text: question }),
-          ),
-        { concurrency: 1 },
-      );
-      yield* saveThread(at.sessionId, [
-        ...messages,
-        { role: "assistant", content: "네" },
-        { role: "user", content: "질문 11" },
-        { role: "assistant", content: "네" },
-        { role: "user", content: "질문 12" },
-      ]);
-      expect(yield* summaries.catchUp(at.sessionId, false, selection)).toBe("done");
-      expect(yield* chatMetadata.summary(at.sessionId)).toEqual(
-        Option.some({
-          text: "- 사용자 메시지 8개\n- 사용자 메시지 2개",
-          end: SummaryEnd.cases.Statement.make({ statement: 10, nodeId: more[0].id }),
-        }),
-      );
-    }),
+        expect(yield* summaries.catchUp(at.sessionId, false, selection)).toBe("done");
+        expect(yield* chatMetadata.summary(at.sessionId)).toEqual(
+          Option.some({
+            text: "- 사용자 메시지 8개",
+            end: SummaryEnd.cases.Statement.make({ statement: 8, nodeId: userNodes[8].id }),
+          }),
+        );
+        // Two more statements: only the two now before the latest two are read, after the summary so far.
+        const more = yield* Effect.forEach(
+          ["질문 11", "질문 12"],
+          (question) =>
+            Effect.andThen(
+              nodes.append({ ...at, kind: "assistant", text: "네" }),
+              nodes.append({ ...at, kind: "user", text: question }),
+            ),
+          { concurrency: 1 },
+        );
+        yield* saveThread(at.sessionId, [
+          ...messages,
+          { role: "assistant", content: "네" },
+          { role: "user", content: "질문 11" },
+          { role: "assistant", content: "네" },
+          { role: "user", content: "질문 12" },
+        ]);
+        expect(yield* summaries.catchUp(at.sessionId, false, selection)).toBe("done");
+        expect(yield* chatMetadata.summary(at.sessionId)).toEqual(
+          Option.some({
+            text: "- 사용자 메시지 8개\n- 사용자 메시지 2개",
+            end: SummaryEnd.cases.Statement.make({ statement: 10, nodeId: more[0].id }),
+          }),
+        );
+      }),
   );
 });
 

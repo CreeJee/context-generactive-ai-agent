@@ -310,7 +310,7 @@ const make = Effect.gen(function* () {
       attempts,
       (current): [Attempt | "claimed", HashMap.HashMap<string, Attempt>] => {
         const previous = HashMap.get(current, hash);
-        // A send still running is never joined by another; a settled one only when asked.
+        // A send still running is never joined by another; a finished one only when asked.
         return Option.isSome(previous) && (Attempt.$is("sending")(previous.value) || !resend)
           ? [previous.value, current]
           : ["claimed", HashMap.set(current, hash, Attempt.sending())];

@@ -118,7 +118,7 @@ export const createOAuthAccountLoginManager = Effect.fnUntraced(function* (optio
   const profiles = (provider: OAuthProvider) =>
     Effect.all({ profiles: store.list(provider), login: state(provider) }, { concurrency: 1 });
 
-  /** The started login's outcome, published as an account; the attempt settles either way. */
+  /** The started login's outcome, published as an account; the attempt ends either way. */
   const complete = (provider: OAuthProvider, attempt: Attempt, login: CallbackLoginAttempt) =>
     login.completed.pipe(
       Effect.flatMap((connection) =>

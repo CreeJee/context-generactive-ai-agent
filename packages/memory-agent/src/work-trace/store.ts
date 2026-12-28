@@ -337,7 +337,7 @@ export type ResumeClaim = Data.TaggedEnum<{
 }>;
 export const ResumeClaim = Data.taggedEnum<ResumeClaim>();
 
-/** Archiving one settled task directly, without a lifecycle operation. */
+/** Archiving one ended task directly, without a lifecycle operation. */
 export type TaskArchive = Data.TaggedEnum<{
   archived: { readonly taskId: string };
   blocked: { readonly reason: "task_not_found" | "attempt_alive" | "task_not_archivable" };
@@ -1863,7 +1863,7 @@ const make = Effect.gen(function* () {
       return isTruthy(row) ? handleOf(yield* decodeAttempt(row)) : null;
     });
 
-  /** Fails live attempts whose beats stopped: their fiber ended without settling, or hangs. */
+  /** Fails live attempts whose beats stopped: their fiber ended without recording it, or hangs. */
   const failLostAttempts = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
     const lost = yield* decodeLostAttemptRows(

@@ -1,6 +1,6 @@
 import { Effect, HashMap, MutableHashMap, Option, Schema } from "effect";
 import { AiError } from "effect/ai";
-import type { ScriptedInvocation, ScriptedTurn } from "memory-agent/testing";
+import type { ScriptedInvocation, ScriptedResponse } from "memory-agent/testing";
 import { expect } from "vite-plus/test";
 import { messageText } from "../../src/agent/compaction.ts";
 import {
@@ -18,18 +18,18 @@ import { Workflows } from "../../src/workflow/workflow.ts";
 import { selectTestModel } from "../support/provider.ts";
 import { sqlAll } from "../support/sql.ts";
 import { testAgent } from "../support/test-env.ts";
-import { current, freshProject, heldDefaultTurn } from "./agent-env.ts";
+import { current, freshProject, heldDefaultResponse } from "./agent-env.ts";
 
-const outage: ScriptedTurn = {
+const outage: ScriptedResponse = {
   failWith: AiError.InternalProviderError.make({ description: "503" }),
 };
-const loginLost: ScriptedTurn = {
+const loginLost: ScriptedResponse = {
   failWith: AiError.AuthenticationError.make({ kind: "ExpiredKey" }),
 };
-const listed: ScriptedTurn = {
+const listed: ScriptedResponse = {
   toolCalls: [{ id: "call-list", name: "list_files", arguments: '{"path":"."}' }],
 };
-const verdictCall: ScriptedTurn = {
+const verdictCall: ScriptedResponse = {
   toolCalls: [
     {
       id: "call-verdict",
@@ -38,13 +38,13 @@ const verdictCall: ScriptedTurn = {
     },
   ],
 };
-const answered: ScriptedTurn = { text: "checked" };
+const answered: ScriptedResponse = { text: "checked" };
 
 /**
  * What a verifier or resolver does at each request, by the script its message names. Each try is a
  * new agent and thread, so requests are counted by script, not by thread.
  */
-const scripts = HashMap.fromIterable<string, ReadonlyArray<ScriptedTurn>>(
+const scripts = HashMap.fromIterable<string, ReadonlyArray<ScriptedResponse>>(
   Object.entries({
     "Do v-outage-pass": [outage, verdictCall, answered],
     "Do v-all-down": [outage],
@@ -69,11 +69,11 @@ const responder = (invocation: ScriptedInvocation) => {
     Array.from(HashMap.entries(scripts)).find(([key]) => text.includes(key)),
   );
   return Option.match(script, {
-    onNone: () => heldDefaultTurn(invocation),
-    onSome: ([key, turns]) => {
+    onNone: () => heldDefaultResponse(invocation),
+    onSome: ([key, responses]) => {
       const index = Option.getOrElse(MutableHashMap.get(asked, key), () => 0);
       MutableHashMap.set(asked, key, index + 1);
-      return Effect.succeed(turns[Math.min(index, turns.length - 1)] ?? answered);
+      return Effect.succeed(responses[Math.min(index, responses.length - 1)] ?? answered);
     },
   });
 };

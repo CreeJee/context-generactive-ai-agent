@@ -6,7 +6,7 @@ import { RunFailed, runChat, type RunHook, type RunSpec } from "../../src/loop/r
 import {
   scriptedModel,
   scriptedSource,
-  type ScriptedTurn,
+  type ScriptedResponse,
 } from "../../src/testing/scripted-model.ts";
 import type { RunTool } from "../../src/tools/run-tool.ts";
 
@@ -14,11 +14,11 @@ import type { RunTool } from "../../src/tools/run-tool.ts";
 export const modelFailed = "The model failed.";
 
 /**
- * One run of the loop on a model scripted with `turns`, as AgentChat runs a chat: the tools run and
+ * One run of the loop on a model scripted with `responses`, as AgentChat runs a chat: the tools run and
  * the hooks see every step. It returns the run's events and the model's invocations.
  */
 export const scriptedRun = Effect.fnUntraced(function* <R = never>(options: {
-  readonly turns: readonly [ScriptedTurn, ...Array<ScriptedTurn>];
+  readonly responses: readonly [ScriptedResponse, ...Array<ScriptedResponse>];
   readonly runId: string;
   /** The thread the run saves; one of its own when absent. */
   readonly threadId?: string;
@@ -27,7 +27,7 @@ export const scriptedRun = Effect.fnUntraced(function* <R = never>(options: {
   readonly hooks?: ReadonlyArray<RunHook<R>>;
   readonly modelFailure?: RunSpec<R>["modelFailure"];
 }) {
-  const { model, invocations } = yield* scriptedModel(options.turns);
+  const { model, invocations } = yield* scriptedModel(options.responses);
   const events = yield* Stream.runCollect(
     runChat(
       {

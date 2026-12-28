@@ -16,10 +16,10 @@ import {
   delegate,
   encodeJson,
   freshProject,
-  heldDefaultTurn,
-  heldTurns,
+  heldDefaultResponse,
+  heldResponses,
   send,
-  settled,
+  delegatedWorkEnded,
   until,
 } from "./agent-env.ts";
 import { sqlAll, sqlGet, sqlRun, sqlTransaction } from "../support/sql.ts";
@@ -63,7 +63,7 @@ const latestAttempt = (sessionId: string) =>
     );
   });
 
-testAgent({ testProvider: { responder: heldDefaultTurn } })("subagents", (it) => {
+testAgent({ testProvider: { responder: heldDefaultResponse } })("subagents", (it) => {
   it.effect(
     "a one-off child gets only the task, the parent's tools minus subagents, and reports back",
     () =>
@@ -190,17 +190,17 @@ testAgent({ testProvider: { responder: heldDefaultTurn } })("subagents", (it) =>
 
   it.effect("subagent calls of one step run at the same time and answer in call order", () =>
     Effect.gen(function* () {
-      const turns = yield* heldTurns;
+      const responses = yield* heldResponses;
       const { sessionId } = yield* parentSession();
       const pending = yield* Effect.forkChild(send(sessionId, "delegate twice"), {
         startImmediately: true,
       });
       // Both child model calls start while neither child can finish.
-      yield* turns.waitFor("nap A");
-      yield* turns.waitFor("nap B");
-      yield* turns.release("nap", 2);
+      yield* responses.waitFor("nap A");
+      yield* responses.waitFor("nap B");
+      yield* responses.release("nap", 2);
       const answer = yield* Fiber.join(pending);
-      yield* settled(sessionId);
+      yield* delegatedWorkEnded(sessionId);
       const subagents = yield* Subagents;
       const children = yield* subagents.statuses(sessionId, Option.none());
       expect(children.map((child) => child.status)).toEqual(["completed", "completed"]);
@@ -218,13 +218,13 @@ testAgent({ testProvider: { responder: heldDefaultTurn } })("subagents", (it) =>
 
   it.effect("a page follows a child's run as it goes, and reads it saved under the same ids", () =>
     Effect.gen(function* () {
-      const turns = yield* heldTurns;
+      const responses = yield* heldResponses;
       const { sessionId } = yield* parentSession();
       const chat = yield* AgentChat;
       const subagents = yield* Subagents;
       yield* send(sessionId, 'call run_subagent {"task":"nap live"}');
       // The child's model call has started and cannot finish: nothing of its step is saved yet.
-      yield* turns.waitFor("nap live");
+      yield* responses.waitFor("nap live");
       const [child] = yield* subagents.statuses(sessionId, Option.none());
       const running = yield* chat.subagentTranscript(sessionId, child.id, 20, undefined);
       expect(running.activeRun).not.toBeNull();
@@ -233,7 +233,7 @@ testAgent({ testProvider: { responder: heldDefaultTurn } })("subagents", (it) =>
         Stream.runCollect(yield* chat.subagentRunEvents(sessionId, child.id, runId, "-1")),
         { startImmediately: true },
       );
-      yield* turns.release("nap live");
+      yield* responses.release("nap live");
       const events = (yield* Fiber.join(followed)).map(({ data }) => data);
       expect(events[0]).toMatchObject({ type: "CUSTOM", name: "run.accepted" });
       expect(events.at(-1)).toMatchObject({ type: "RUN_FINISHED" });
@@ -243,7 +243,7 @@ testAgent({ testProvider: { responder: heldDefaultTurn } })("subagents", (it) =>
       expect(streamed.map(({ delta }) => delta).join("")).toBe("napped: nap live");
 
       // Once saved, the step is the message the stream wrote: a follower swaps it in place.
-      yield* settled(sessionId);
+      yield* delegatedWorkEnded(sessionId);
       const saved = yield* chat.subagentTranscript(sessionId, child.id, 20, undefined);
       expect(saved.activeRun).toBeNull();
       expect(saved.messages.at(-1)?.id).toBe(streamed[0]?.messageId);
@@ -424,97 +424,100 @@ testAgent({ testProvider: { responder: heldDefaultTurn } })("subagents", (it) =>
 
 // Reopening replaces the block's agent, so each restart test has a block of its own and reads
 // services through `env.use` once it has reopened.
-testAgent({ testProvider: { responder: heldDefaultTurn } })("subagent blocked recovery", (it) => {
-  it.effect(
-    "a restart continues a task whose tool call never settled, and tells the child, not the parent",
-    () =>
-      Effect.gen(function* () {
-        const env = yield* TestEnv;
-        const { provider } = env;
-        const { sessionId } = yield* parentSession();
-        yield* delegate(sessionId, 'call run_subagent {"task":"write externally"}');
-        const ids = yield* latestAttempt(sessionId);
-        const [child] = yield* (yield* Subagents).statuses(sessionId, Option.none());
-        const threadId = subagentThreadId(child.id);
-        // The child was running a call when the process died: its start is written, its end never.
-        yield* sqlTransaction(
-          Effect.gen(function* () {
-            yield* sqlRun(
-              `UPDATE agent_run_attempts SET status = 'running', finished_at = NULL,
+testAgent({ testProvider: { responder: heldDefaultResponse } })(
+  "subagent blocked recovery",
+  (it) => {
+    it.effect(
+      "a restart continues a task whose tool call never finished, and tells the child, not the parent",
+      () =>
+        Effect.gen(function* () {
+          const env = yield* TestEnv;
+          const { provider } = env;
+          const { sessionId } = yield* parentSession();
+          yield* delegate(sessionId, 'call run_subagent {"task":"write externally"}');
+          const ids = yield* latestAttempt(sessionId);
+          const [child] = yield* (yield* Subagents).statuses(sessionId, Option.none());
+          const threadId = subagentThreadId(child.id);
+          // The child was running a call when the process died: its start is written, its end never.
+          yield* sqlTransaction(
+            Effect.gen(function* () {
+              yield* sqlRun(
+                `UPDATE agent_run_attempts SET status = 'running', finished_at = NULL,
                 heartbeat_state = 'working', heartbeat_step = 'Running write_file' WHERE id = ?`,
-              ids.attempt_id,
-            );
-            yield* sqlRun(
-              `INSERT INTO run_tool_calls (thread_id, tool_call_id, run_id, name, arguments, started_at)
+                ids.attempt_id,
+              );
+              yield* sqlRun(
+                `INSERT INTO run_tool_calls (thread_id, tool_call_id, run_id, name, arguments, started_at)
                SELECT ?, 'non-idempotent-write', chat_run_id, 'write_file', '{}', 0
                FROM agent_run_attempts WHERE id = ?`,
-              threadId,
-              ids.attempt_id,
-            );
-            yield* sqlRun(
-              "UPDATE work_tasks SET status = 'running', active_attempt_id = ? WHERE id = ?",
-              ids.attempt_id,
-              ids.task_id,
-            );
-          }),
-        );
-        const before = provider!.invocations.length;
-        yield* env.reopen;
-        yield* until(
-          Effect.map(
-            sqlGet(
-              `SELECT count(*) AS attempts,
+                threadId,
+                ids.attempt_id,
+              );
+              yield* sqlRun(
+                "UPDATE work_tasks SET status = 'running', active_attempt_id = ? WHERE id = ?",
+                ids.attempt_id,
+                ids.task_id,
+              );
+            }),
+          );
+          const before = provider!.invocations.length;
+          yield* env.reopen;
+          yield* until(
+            Effect.map(
+              sqlGet(
+                `SELECT count(*) AS attempts,
                 (SELECT status FROM agent_run_attempts WHERE task_id = ?
                  ORDER BY attempt_number DESC LIMIT 1) AS latest_status
                FROM agent_run_attempts WHERE task_id = ?`,
-              ids.task_id,
+                ids.task_id,
+                ids.task_id,
+              ),
+              (row) =>
+                Schema.is(ResumeResult)(row) &&
+                row.attempts === 2 &&
+                row.latest_status === "completed",
+            ),
+            "the server to continue the task",
+          );
+          expect(
+            yield* sqlAll(
+              `SELECT failure, resume_reason FROM agent_run_attempts WHERE task_id = ?
+             ORDER BY attempt_number`,
               ids.task_id,
             ),
-            (row) =>
-              Schema.is(ResumeResult)(row) &&
-              row.attempts === 2 &&
-              row.latest_status === "completed",
-          ),
-          "the server to continue the task",
-        );
-        expect(
-          yield* sqlAll(
-            `SELECT failure, resume_reason FROM agent_run_attempts WHERE task_id = ?
-             ORDER BY attempt_number`,
-            ids.task_id,
-          ),
-        ).toEqual([
-          {
-            failure: '{"reason":{"type":"ServerRestarted"},"stage":"restart"}',
-            resume_reason: "server_restarted",
-          },
-          { failure: null, resume_reason: "server_restarted" },
-        ]);
-        // The parent is not asked or told; the child hears of the call that may have run.
-        expect(
-          yield* sqlGet(
-            `SELECT count(*) AS told FROM orchestrator_notifications
+          ).toEqual([
+            {
+              failure: '{"reason":{"type":"ServerRestarted"},"stage":"restart"}',
+              resume_reason: "server_restarted",
+            },
+            { failure: null, resume_reason: "server_restarted" },
+          ]);
+          // The parent is not asked or told; the child hears of the call that may have run.
+          expect(
+            yield* sqlGet(
+              `SELECT count(*) AS told FROM orchestrator_notifications
              WHERE json_extract(payload, '$.taskId') = ?
                AND json_extract(payload, '$.kind') = 'interrupted'`,
-            ids.task_id,
-          ),
-        ).toEqual({ told: 0 });
-        const continued = provider!.invocations
-          .slice(before)
-          .find((invocation) => invocation.run.threadId === threadId);
-        expect(
-          continued?.history.some(
-            (message) =>
-              Schema.is(Schema.String)(message.content) &&
-              message.content.includes("was cut off before its step was saved") &&
-              message.content.includes("Call non-idempotent-write: write_file"),
-          ),
-        ).toBe(true);
-      }),
-  );
-});
+              ids.task_id,
+            ),
+          ).toEqual({ told: 0 });
+          const continued = provider!.invocations
+            .slice(before)
+            .find((invocation) => invocation.run.threadId === threadId);
+          expect(
+            continued?.history.some(
+              (message) =>
+                Schema.is(Schema.String)(message.content) &&
+                message.content.includes("was cut off before its step was saved") &&
+                message.content.includes("Call non-idempotent-write: write_file"),
+            ),
+          ).toBe(true);
+        }),
+    );
+  },
+);
 
-testAgent({ testProvider: { responder: heldDefaultTurn } })("resumable task restart", (it) => {
+testAgent({ testProvider: { responder: heldDefaultResponse } })("resumable task restart", (it) => {
   it.effect("a task an earlier start left resumable is not continued by the next one", () =>
     Effect.gen(function* () {
       const env = yield* TestEnv;
@@ -546,42 +549,49 @@ testAgent({ testProvider: { responder: heldDefaultTurn } })("resumable task rest
   );
 });
 
-testAgent({ testProvider: { responder: heldDefaultTurn } })("board task restart recovery", (it) => {
-  it.effect("a restart ends a task the board started, so it holds no next Goal back", () =>
-    Effect.gen(function* () {
-      const env = yield* TestEnv;
-      const { sessionId } = yield* parentSession();
-      yield* delegate(sessionId, 'call run_subagent {"task":"check an outcome"}');
-      const ids = yield* latestAttempt(sessionId);
-      // The board's verifier stopped mid tool call, as a restart once left one blocked for good.
-      yield* sqlTransaction(
-        Effect.gen(function* () {
-          yield* sqlRun(
-            `UPDATE agent_run_attempts SET status = 'running', finished_at = NULL,
+testAgent({ testProvider: { responder: heldDefaultResponse } })(
+  "board task restart recovery",
+  (it) => {
+    it.effect("a restart ends a task the board started, so it holds no next Goal back", () =>
+      Effect.gen(function* () {
+        const env = yield* TestEnv;
+        const { sessionId } = yield* parentSession();
+        yield* delegate(sessionId, 'call run_subagent {"task":"check an outcome"}');
+        const ids = yield* latestAttempt(sessionId);
+        // The board's verifier stopped mid tool call, as a restart once left one blocked for good.
+        yield* sqlTransaction(
+          Effect.gen(function* () {
+            yield* sqlRun(
+              `UPDATE agent_run_attempts SET status = 'running', finished_at = NULL,
               heartbeat_state = 'working', heartbeat_step = 'Running read_file' WHERE id = ?`,
-            ids.attempt_id,
-          );
-          yield* sqlRun(
-            `UPDATE work_tasks SET status = 'running', active_attempt_id = ?,
+              ids.attempt_id,
+            );
+            yield* sqlRun(
+              `UPDATE work_tasks SET status = 'running', active_attempt_id = ?,
               parent_run_id = 'kanban:goal:outcome:O1:verify:run' WHERE id = ?`,
-            ids.attempt_id,
-            ids.task_id,
-          );
-        }),
-      );
-      yield* env.reopen;
-      expect(
-        yield* sqlGet(
-          `SELECT a.status AS attempt_status, t.status AS task_status, t.active_attempt_id
+              ids.attempt_id,
+              ids.task_id,
+            );
+          }),
+        );
+        yield* env.reopen;
+        expect(
+          yield* sqlGet(
+            `SELECT a.status AS attempt_status, t.status AS task_status, t.active_attempt_id
            FROM agent_run_attempts a JOIN work_tasks t ON t.id = a.task_id WHERE a.id = ?`,
-          ids.attempt_id,
-        ),
-      ).toEqual({ attempt_status: "interrupted", task_status: "failed", active_attempt_id: null });
-    }),
-  );
-});
+            ids.attempt_id,
+          ),
+        ).toEqual({
+          attempt_status: "interrupted",
+          task_status: "failed",
+          active_attempt_id: null,
+        });
+      }),
+    );
+  },
+);
 
-testAgent({ testProvider: { responder: heldDefaultTurn } })(
+testAgent({ testProvider: { responder: heldDefaultResponse } })(
   "subagent recovery after restart",
   (it) => {
     it.effect(

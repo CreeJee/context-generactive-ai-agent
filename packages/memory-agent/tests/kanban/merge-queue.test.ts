@@ -1037,7 +1037,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
             yield* openOverlay(board.projectId, goal);
             yield* approveOverlay(board.projectId, goal);
             const rejections = schedules.specRejections(goal);
-            const settled = (count: number) =>
+            const checked = (count: number) =>
               eventually(
                 Effect.all([Ref.get(calls), mergeOf(goal)], { concurrency: 1 }),
                 ([seen, state]) => seen >= count && state !== null && !mergeIs("Verifying")(state),
@@ -1049,14 +1049,14 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
                 yield* Ref.set(verdicts, [verdict]);
                 yield* schedules.setMerge(goal, null);
                 yield* orchestrator.poke(goal);
-                return yield* settled(count);
+                return yield* checked(count);
               });
             const pendingSpec = eventually(decisions.pending(board.sessionId), (pending) =>
               pending.some((request) => DecisionKind.guards.SpecCheckRejected(request.kind)),
             );
 
             yield* orchestrator.start(board.sessionId);
-            yield* settled(1);
+            yield* checked(1);
             // 1st: the planner's goal_unverified, no person.
             expect(mergeIs("VerifyFailed")(yield* mergeOf(goal))).toBe(true);
             expect(yield* rejections).toBe(1);

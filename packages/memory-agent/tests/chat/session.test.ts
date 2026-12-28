@@ -33,7 +33,7 @@ const done = <A, E>(atom: Atom.Atom<AsyncResult.AsyncResult<A, E>>) =>
   Atom.getResult(atom, { suspendOnWaiting: true });
 
 testAgent({ testProvider: {} })("chat session atoms", (it) => {
-  it.effect("a sent turn shows its run, and a refused turn goes back to the page", () =>
+  it.effect("a sent statement shows its run, and a refused one goes back to the page", () =>
     Effect.gen(function* () {
       yield* selectTestModel();
       const session = yield* freshSession;

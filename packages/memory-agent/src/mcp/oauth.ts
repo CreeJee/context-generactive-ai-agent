@@ -784,7 +784,7 @@ export const openMcpCredentials = Effect.fnUntraced(function* (options: {
       const outcome = yield* Deferred.make<McpLoginOutcome>();
       const finished = yield* Ref.make(false);
       const claimed = yield* Ref.make(false);
-      /** Settles once: the listener closes, then the outcome is reported. */
+      /** Finishes once: the listener closes, then the outcome is reported. */
       const finish = (result: McpLoginOutcome): Effect.Effect<void> =>
         Effect.gen(function* () {
           if (yield* Ref.getAndSet(finished, true)) return;

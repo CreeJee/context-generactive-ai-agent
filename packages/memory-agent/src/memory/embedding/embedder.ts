@@ -60,7 +60,7 @@ export type EmbedderRuntime = EmbeddingOverview["running"];
 export const EmbedderRuntime = Data.taggedEnum<EmbedderRuntime>();
 
 /**
- * Whether someone waits on an embedding: `interactive` (a question, a turn's rules) goes to the
+ * Whether someone waits on an embedding: `interactive` (a question, a run's rules) goes to the
  * worker before any `background` work (the backfill) still waiting for it.
  */
 export type EmbeddingPriority = "interactive" | "background";

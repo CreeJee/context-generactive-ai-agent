@@ -901,7 +901,7 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
 
     /**
      * Leaves a message for a conversation that is answering: it reaches the run at its next tool
-     * call, or becomes the next turn the app starts by itself. `interrupt` also cuts the answer
+     * call, or starts the next run, which the app starts by itself. `interrupt` also cuts the answer
      * being written, unless a tool call has begun. Refused with `not_running` when nothing answers.
      */
     enqueue: (
@@ -924,7 +924,7 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
 
     /**
      * Takes a left message back out of the queue. Refused with `queue_delivered` once a run has
-     * read it, `queue_reserved` while the next turn is taking it, `queue_not_found` when it is gone.
+     * read it, `queue_reserved` while the next run is taking it, `queue_not_found` when it is gone.
      */
     removeQueued: (sessionId: string, messageId: string) =>
       send(
@@ -1080,7 +1080,7 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
     questions: (sessionId: string) =>
       request(SessionQuestionsView, `/api/sessions/${encodeURIComponent(sessionId)}/questions`),
 
-    /** A stakeholder's answer to one question, taken in as 4-A says. */
+    /** A person's answer to one domain question, taken in as 4-A says. */
     answerQuestion: (sessionId: string, questionId: string, answer: QuestionAnswerRequest) =>
       send(
         QuestionAnswerRequest,

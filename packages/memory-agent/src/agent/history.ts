@@ -20,9 +20,9 @@ const isConversation = Schema.is(
 );
 
 /**
- * Rebuilds the stored thread of a session from its nodes: one user message per user turn (its
+ * Rebuilds the stored thread of a session from its nodes: one user message per user statement (its
  * text, then its images in attachment order), and for each run its answer split at each tool
- * result, every part followed by the result that ended it. A user turn with neither text nor
+ * result, every part followed by the result that ended it. A user statement with neither text nor
  * images has nothing to keep and is left out.
  */
 export const sessionMessages: {
@@ -34,15 +34,17 @@ function sessionMessagesBody(
   nodes: readonly Node[],
   attachmentsOf: (nodeId: string) => readonly Attachment[],
 ): StoredMessage[] {
-  // A user turn is one node; a run is the nodes of one run id between user turns. Iterable's
-  // groupWith reads the nodes once; Array's copies the rest of them for every turn it cuts.
+  // A user statement is one node; a run is the nodes of one run id between user statements.
+  // Iterable's groupWith reads the nodes once; Array's copies the rest of them for every group.
   return EffectArray.fromIterable(
     Iterable.groupWith(
       nodes.filter((node) => isConversation(node.kind)),
       (first, node) => first.kind !== "user" && node.kind !== "user" && node.runId === first.runId,
     ),
-  ).flatMap((turn) =>
-    turn[0].kind === "user" ? userMessage(turn[0], attachmentsOf(turn[0].id)) : runMessages(turn),
+  ).flatMap((group) =>
+    group[0].kind === "user"
+      ? userMessage(group[0], attachmentsOf(group[0].id))
+      : runMessages(group),
   );
 }
 
@@ -131,7 +133,7 @@ function runMessages(run: EffectArray.NonEmptyReadonlyArray<Node>): ReadonlyArra
     ]),
     ...answer(run.slice((results.at(-1)?.index ?? -1) + 1), false),
   ];
-  // A run that said nothing still answered the user's turn.
+  // A run that said nothing still answered the user's statement.
   return messages.length === 0 ? [{ ...identity, role: "assistant", content: null }] : messages;
 }
 

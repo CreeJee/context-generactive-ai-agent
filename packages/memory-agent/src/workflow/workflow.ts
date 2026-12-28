@@ -989,7 +989,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
           ),
         ),
 
-      /** Repairs stale persisted phases before a new turn or an idle status response. */
+      /** Repairs stale persisted phases before a new run or an idle status response. */
       reconcile: (sessionId: string) =>
         // A state that needs no repair is only read. The write transaction, which waits for any
         // other writer while it holds the app's one connection, is for a repair alone. An active

@@ -14,14 +14,14 @@ import {
 /**
  * A Goal's domain questions and agent assumptions in the owner's SQLite. A question is put
  * (added at the end, or replaced in place) only when its default names one of its choices and its
- * stakeholder-facing text reads on its own, without code paths, wiki links or commit hashes.
+ * text for whoever answers reads on its own, without code paths, wiki links or commit hashes.
  */
 
 /** Text a non-developer cannot follow: repository paths, code files, wiki links, commit hashes. */
 const notSelfContained =
   /\b(?:src|packages)\/|\.(?:ts|tsx)\b|\bwiki:|\[\[[^\]]*\]\]|\b[0-9a-f]{7,40}\b/i;
 
-/** The first stakeholder-facing field of the question that is not self-contained. */
+/** The first field shown to whoever answers the question that is not self-contained. */
 export const selfContainmentProblem = (
   question: DomainQuestionInput,
 ): Option.Option<{ readonly field: string; readonly matched: string }> => {

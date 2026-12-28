@@ -38,7 +38,7 @@ export const kanbanRefusal = {
   PersistedQueueItemsFailed: ({ reason }: PersistedQueueItemsFailed) =>
     Effect.fail(
       Match.valueTags(reason, {
-        // The dead letter was requeued or settled meanwhile.
+        // The dead letter was requeued or finished meanwhile.
         NotFound: () => ({ error: "queue_item_changed" }) as const,
         NotDeadLettered: () => ({ error: "queue_item_changed" }) as const,
         StorageFailed: () => ({ error: "kanban_storage_failed" }) as const,

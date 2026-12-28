@@ -19,7 +19,7 @@ type MessageScrollerScrollAlign = "start" | "center" | "end" | "nearest";
 type MessageScrollerMode =
   | "following-bottom"
   | "free-scrolling"
-  | "settling-jump"
+  | "jumping-to-message"
   | "anchored-to-message";
 
 interface MessageScrollerScrollOptions {
@@ -444,7 +444,7 @@ function useScroller({
     if (
       autoScroll &&
       !state.end &&
-      modeRef.current !== "settling-jump" &&
+      modeRef.current !== "jumping-to-message" &&
       modeRef.current !== "anchored-to-message"
     ) {
       modeRef.current = "following-bottom";
@@ -607,7 +607,7 @@ function useScroller({
       const spacerHeight = pendingSpacerHeight(content, target, spacerRef.current, viewport);
       setSpacerHeight(spacerHeight);
       prependRestoreRef.current = { element, viewportTop: elementViewportTop(element, viewport) };
-      modeRef.current = keepPreviousPeek ? "anchored-to-message" : "settling-jump";
+      modeRef.current = keepPreviousPeek ? "anchored-to-message" : "jumping-to-message";
       streamingMessageRef.current = keepPreviousPeek ? element : null;
       scrollTo(target, { behavior });
       scheduleVisibilitySync();
@@ -899,7 +899,7 @@ function useScroller({
     if (
       modeRef.current === "following-bottom" ||
       modeRef.current === "anchored-to-message" ||
-      modeRef.current === "settling-jump"
+      modeRef.current === "jumping-to-message"
     ) {
       streamingMessageRef.current = null;
       modeRef.current = "free-scrolling";

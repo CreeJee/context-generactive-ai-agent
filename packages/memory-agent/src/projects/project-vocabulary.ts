@@ -27,7 +27,7 @@ const entryLine = ({ term, codeTerm, forbiddenSynonyms, meaning }: ProjectVocabu
  * The order to use the vocabulary, and the vocabulary with every meaning whole. Empty when there is
  * nothing to use or save. A list cut to words or first sentences, with a tool for the rest, made
  * answers wrong: the model did not look up what it did not know was cut (eval/tool-use.ts
- * `glossary-meaning`, `glossary-detail`).
+ * `vocabulary-meaning`, `vocabulary-detail`).
  */
 const vocabularyPrompt = (
   entries: ReadonlyArray<ProjectVocabularyEntry>,

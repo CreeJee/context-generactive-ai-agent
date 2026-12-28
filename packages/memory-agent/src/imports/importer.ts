@@ -87,7 +87,7 @@ const spawnWorker =
     spawned: Deferred.Deferred<Worker, ImportWorkerFailed>,
   ) =>
   () => {
-    // A spawn that throws is only retried by the protocol; settle the wait below with it.
+    // A spawn that throws is only retried by the protocol; fail the wait below with it.
     try {
       const worker = new Worker(file, options);
       worker.unref();
@@ -108,8 +108,8 @@ const rpcSession = (setup: ImportWorkerSetup) =>
     );
     const options = yield* runtimeWorkerOptions(setup);
     const workers = NodeWorker.layer(spawnWorker(file, options, spawned));
-    // A count may be asked for while a pass streams; each holds a slot until it is answered. The
-    // pass's write turns hold two more, and a turn must not wait for a slot while it holds the
+    // A count may be asked for while a pass streams; each holds a call until it is answered. The
+    // pass's write slots hold two more calls, and one must not wait for a call while it holds the
     // server's connection.
     const protocol = yield* Layer.build(
       RpcClient.layerProtocolWorker({ size: 1, concurrency: 8 }).pipe(Layer.provide(workers)),
@@ -117,12 +117,12 @@ const rpcSession = (setup: ImportWorkerSetup) =>
     const client = yield* RpcClient.make(ImportRpcs).pipe(Effect.provideContext(protocol));
     const worker = yield* Deferred.await(spawned);
     // Each piece of a pass is written while the server's connection is held for it, in line with
-    // the server's own statements (`write-turns.ts`).
+    // the server's own statements (`write-slots.ts`).
     const sql = yield* SqlClient.SqlClient;
     yield* client.WriteSlots().pipe(
       Stream.runForEach(() =>
         Effect.scoped(Effect.andThen(sql.reserve, client.WriteSlot())).pipe(
-          // A turn not given only makes that piece wait out its timeout.
+          // A slot not given only makes that piece wait out its timeout.
           Effect.ignore,
         ),
       ),

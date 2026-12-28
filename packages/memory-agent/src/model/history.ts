@@ -51,7 +51,7 @@ const isCut = (call: ToolCall) =>
   Option.isNone(decodeJson(call.function.arguments === "" ? "{}" : call.function.arguments));
 
 /**
- * Another model's turn as this model can read it: thinking becomes text, signatures are dropped,
+ * Another model's answer as this model can read it: thinking becomes text, signatures are dropped,
  * and the calls get ids this provider accepts.
  */
 const asForeign = (
@@ -81,20 +81,20 @@ interface Replay {
   readonly used: HashSet.HashSet<string>;
   /** The id each call is sent under. */
   readonly renamed: HashMap.HashMap<string, string>;
-  /** Whether the turn that made each call failed. */
+  /** Whether the answer that made each call failed. */
   readonly failedCalls: HashMap.HashMap<string, boolean>;
-  /** The open turn's calls, the ids answered since it opened, and its message id. */
+  /** The open answer's calls, the ids answered since it opened, and its message id. */
   readonly pending: ReadonlyArray<ToolCall>;
   readonly answered: HashSet.HashSet<string>;
-  readonly turnId: Option.Option<string>;
+  readonly openMessageId: Option.Option<string>;
 }
 
 /** The state after one message, and the messages it adds to the request. */
 type Replayed = readonly [Replay, ReadonlyArray<StoredMessage>];
 
-/** Closes the open turn: a call it left without a result is answered with {@link noResult}. */
+/** Closes the open answer: a call it left without a result is answered with {@link noResult}. */
 const closed = (state: Replay): Replayed => [
-  { ...state, pending: [], answered: HashSet.empty(), turnId: Option.none() },
+  { ...state, pending: [], answered: HashSet.empty(), openMessageId: Option.none() },
   state.pending
     .filter((call) => !HashSet.has(state.answered, call.id))
     .map((call) => ({ role: "tool", toolCallId: call.id, content: noResult, error: noResult })),
@@ -109,7 +109,7 @@ const freeId = (rule: ReplayTarget["toolCallId"], id: string, used: HashSet.Hash
     Option.getOrThrowWith(() => new Error(`Tool ID rule could not allocate a unique ID for ${id}`)),
   );
 
-/** A tool result, sent under its call's id unless its call's turn failed. */
+/** A tool result, sent under its call's id unless the answer that made the call failed. */
 const answer = (state: Replay, message: ToolMessage): Replayed => {
   const id = Option.getOrElse(
     HashMap.get(state.renamed, message.toolCallId),
@@ -123,7 +123,7 @@ const answer = (state: Replay, message: ToolMessage): Replayed => {
       ];
 };
 
-/** An assistant turn that did not fail, as `target` reads it. */
+/** An assistant message that did not fail, as `target` reads it. */
 const sent = (
   state: Replay,
   message: AssistantMessage,
@@ -162,7 +162,7 @@ const sent = (
     },
   );
   const replayedCalls = replayed.toolCalls ?? [];
-  const turn =
+  const readable =
     message.finishReason === "length" && replayedCalls.some(isCut)
       ? {
           ...replayed,
@@ -174,17 +174,17 @@ const sent = (
   return [
     {
       ...renamed,
-      pending: [...renamed.pending, ...(turn.toolCalls ?? [])],
-      turnId: Option.orElse(renamed.turnId, () => Option.fromNullishOr(message.id)),
+      pending: [...renamed.pending, ...(readable.toolCalls ?? [])],
+      openMessageId: Option.orElse(renamed.openMessageId, () => Option.fromNullishOr(message.id)),
     },
-    [turn],
+    [readable],
   ];
 };
 
 /**
- * Leaves out failed and cancelled turns with their tool results, answers calls left without a
+ * Leaves out failed and cancelled answers with their tool results, answers calls left without a
  * result, empties arguments the output limit cut, and, for a `target`, rewrites other models'
- * turns. Without a target only the first three apply, as for the subscription providers.
+ * answers. Without a target only the first three apply, as for the subscription providers.
  */
 const replayHistory = (
   history: ReadonlyArray<StoredMessage>,
@@ -203,18 +203,18 @@ const replayHistory = (
     failedCalls: HashMap.empty(),
     pending: [],
     answered: HashSet.empty(),
-    turnId: Option.none(),
+    openMessageId: Option.none(),
   };
   const [last, added] = Arr.mapAccum(history, start, (state, message): Replayed => {
-    // A turn split into segments keeps its calls open until a result answers one of them.
+    // An answer split into segments keeps its calls open until a result answers one of them.
     const nextSegment =
       message.role === "assistant" &&
       HashSet.size(state.answered) === 0 &&
       Option.exists(
-        state.turnId,
-        (turnId) =>
+        state.openMessageId,
+        (openMessageId) =>
           message.id !== undefined &&
-          (message.id === turnId || message.id.startsWith(`${turnId}-segment-`)),
+          (message.id === openMessageId || message.id.startsWith(`${openMessageId}-segment-`)),
       );
     const [open, unanswered] =
       message.role !== "tool" && !nextSegment ? closed(state) : ([state, []] as const);
@@ -294,7 +294,7 @@ const sanitizeHistory = (history: ReadonlyArray<StoredMessage>): Array<StoredMes
 
 /**
  * The history a request to `target` carries. The subscription providers pass no target: they
- * read another model's turns as their own. `providerPrompt` applies it to a prompt.
+ * read another model's answers as their own. `providerPrompt` applies it to a prompt.
  */
 const providerHistory: {
   (

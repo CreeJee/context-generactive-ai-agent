@@ -238,7 +238,7 @@ interface AnthropicMessage {
   readonly content: ReadonlyArray<AnthropicBlock>;
 }
 
-/** Appends blocks to the last message when it has the same role, as Anthropic needs turns to alternate. */
+/** Appends blocks to the last message when it has the same role, as Anthropic needs roles to alternate. */
 const appendAnthropicMessage = (
   output: ReadonlyArray<AnthropicMessage>,
   role: AnthropicMessage["role"],
@@ -595,7 +595,7 @@ const openAiImage = (part: Prompt.FilePart): OpenAiBlock => {
 const callArguments = (part: Prompt.ToolCallPart) =>
   partOptions(part).arguments ?? JSON.stringify(part.params);
 
-/** An assistant turn's blocks: Anthropic thinking first, then the text, then the calls. */
+/** An assistant message's blocks: Anthropic thinking first, then the text, then the calls. */
 const anthropicAssistant = (message: Prompt.AssistantMessage): ReadonlyArray<AnthropicBlock> => [
   ...message.content.flatMap((part) =>
     part.type === "reasoning"
@@ -620,7 +620,7 @@ const anthropicAssistant = (message: Prompt.AssistantMessage): ReadonlyArray<Ant
   ),
 ];
 
-/** `messages` as Anthropic turns. */
+/** `messages` as Anthropic messages, roles alternating. */
 const anthropicMessages = (
   messages: ReadonlyArray<Prompt.Message>,
   deferred: HashSet.HashSet<string>,
@@ -665,7 +665,7 @@ const anthropicMessages = (
     ),
   );
 
-/** Whether the conversation ends on an assistant turn, which Anthropic reads as a prefill. */
+/** Whether the conversation ends on an assistant message, which Anthropic reads as a prefill. */
 const endsOnAssistant = (messages: ReadonlyArray<{ readonly role: string }>) =>
   Option.exists(
     Arr.findLast(messages, (message) => message.role !== "system"),
@@ -674,7 +674,7 @@ const endsOnAssistant = (messages: ReadonlyArray<{ readonly role: string }>) =>
 
 /**
  * Anthropic refuses a request that ends on an assistant message: its models take no prefill. The
- * app never means one, so such a conversation gets a user turn, as jcode repairs it.
+ * app never means one, so such a conversation gets a user message, as jcode repairs it.
  */
 const endingOnUser = (messages: ReadonlyArray<AnthropicMessage>) =>
   endsOnAssistant(messages)
@@ -682,10 +682,10 @@ const endingOnUser = (messages: ReadonlyArray<AnthropicMessage>) =>
     : messages;
 
 /**
- * A user or assistant turn as Responses items: the encrypted reasoning it carries, a message of
+ * A user or assistant message as Responses items: the encrypted reasoning it carries, a message of
  * its text and images, then its calls.
  */
-const openAiTurn = (
+const openAiMessageItems = (
   role: "user" | "assistant",
   parts: ReadonlyArray<Prompt.UserMessagePart | Prompt.AssistantMessagePart>,
 ): ReadonlyArray<OpenAiItem> => {
@@ -747,8 +747,8 @@ const openAiInput = (prompt: Prompt.Prompt) =>
                 ]
               : [],
           ),
-        user: (user) => openAiTurn("user", user.content),
-        assistant: (assistant) => openAiTurn("assistant", assistant.content),
+        user: (user) => openAiMessageItems("user", user.content),
+        assistant: (assistant) => openAiMessageItems("assistant", assistant.content),
       }),
     ),
   );
@@ -1334,7 +1334,7 @@ const makeTranslator = (provider: OAuthProvider) => {
       (ready) => translate(ready, event),
     );
 
-  /** The end of the stream: every block must have ended, and the turn finishes. */
+  /** The end of the stream: every block must have ended, and the response finishes. */
   const finish = (state: Translation): Translating => {
     if (state.openSummaries !== 0) {
       return Effect.fail(
@@ -1482,7 +1482,7 @@ export const subscriptionModel = Effect.fnUntraced(function* (options: Subscript
           Effect.fail(unsupported("Subscription models do not support structured output.")),
           Effect.succeed(request.responseFormat.type === "json"),
         );
-        // Subscription providers read another model's turns as their own: no replay target.
+        // Subscription providers read another model's answers as their own: no replay target.
         const listedTools = request.tools.map((tool) => tool.annotate(DeferredTool, false));
         const replayed = {
           ...request,
@@ -1498,7 +1498,7 @@ export const subscriptionModel = Effect.fnUntraced(function* (options: Subscript
             ...fingerprints,
           }),
         );
-        // `endingOnUser` repaired the request; the run that sent it should have ended on a user turn.
+        // `endingOnUser` repaired the request; the run that sent it should have ended on a user message.
         yield* Effect.when(
           Effect.logWarning("subscription request ended on an assistant message").pipe(
             Effect.annotateLogs({ provider, model: selection.model }),
@@ -1538,7 +1538,7 @@ export const subscriptionModel = Effect.fnUntraced(function* (options: Subscript
               Effect.annotateLogs({ provider, eventType: streamEventType(event) }),
             ),
           ),
-          // None marks the end of the stream, where the turn finishes.
+          // None marks the end of the stream, where the response finishes.
           Stream.map(Option.some),
           Stream.concat(Stream.succeed(Option.none<NormalizedStreamEvent>())),
           Stream.mapAccumEffect(

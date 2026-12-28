@@ -3,7 +3,7 @@ import { expect } from "vite-plus/test";
 import { AgentChat } from "../src/agent/chat.ts";
 import { AgUiEvent } from "../src/loop/chunks.ts";
 import type { ScriptedResponder } from "../src/testing/scripted-model.ts";
-import { runTurn } from "./support/chat-client.ts";
+import { sendStatement } from "./support/chat-client.ts";
 import { selectTestModel } from "./support/provider.ts";
 import { freshSession, TestEnv, testAgent } from "./support/test-env.ts";
 
@@ -19,7 +19,7 @@ testAgent({ testProvider: { responder } })("repeat guard", (it) => {
       const { provider } = yield* TestEnv;
       yield* selectTestModel();
       const session = yield* freshSession;
-      const events = yield* runTurn(session, `${session}:loop`, "list the files");
+      const events = yield* sendStatement(session, `${session}:loop`, "list the files");
       const invocations = (provider?.invocations ?? []).filter(
         (invocation) => invocation.run.threadId === session,
       );
@@ -60,7 +60,7 @@ testAgent({ testProvider: { responder: guessing } })("repeat guard on failures",
       const { provider } = yield* TestEnv;
       yield* selectTestModel();
       const session = yield* freshSession;
-      const events = yield* runTurn(session, `${session}:guess`, "read the file");
+      const events = yield* sendStatement(session, `${session}:guess`, "read the file");
       const invocations = (provider?.invocations ?? []).filter(
         (invocation) => invocation.run.threadId === session,
       );

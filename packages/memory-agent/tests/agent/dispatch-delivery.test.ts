@@ -76,8 +76,8 @@ const leaveDispatch = Effect.fnUntraced(function* (
   return dispatch;
 });
 
-/** The user turn a target conversation's run starts from, with the run's id. */
-const userTurn = (text: string) => [{ role: "user" as const, content: text }];
+/** The user statement a target conversation's run starts from, with the run's id. */
+const userStatement = (text: string) => [{ role: "user" as const, content: text }];
 
 testAgent()(function (it) {
   it.effect("a run is told the waiting dispatch and delivers it when it finishes", () =>
@@ -88,9 +88,9 @@ testAgent()(function (it) {
       const runId = `${target.id}:run`;
       yield* scriptedRun({
         runId,
-        turns: [{ text: "전달받은 내용을 확인했습니다." }],
+        responses: [{ text: "전달받은 내용을 확인했습니다." }],
         threadId: target.id,
-        conversation: userTurn("이어서 진행해 줘."),
+        conversation: userStatement("이어서 진행해 줘."),
         hooks: [(yield* told).hookFor(target.id, runId)],
       });
 
@@ -127,12 +127,12 @@ testAgent()(function (it) {
       // The run goes on to a second model step, so the joining hook runs again there.
       const run = yield* scriptedRun({
         runId,
-        turns: [
+        responses: [
           { toolCalls: [{ id: "call-1", name: "find_memory", arguments: '{"query":"결정"}' }] },
           { text: "둘째 단계." },
         ],
         threadId: target.id,
-        conversation: userTurn("이어서 진행해 줘."),
+        conversation: userStatement("이어서 진행해 줘."),
         hooks: [(yield* told).hookFor(target.id, runId)],
       });
       // The dispatch joined the conversation before the first model call, and only once after that.
@@ -165,9 +165,9 @@ testAgent()(function (it) {
         const runId = `${target.id}:run`;
         yield* scriptedRun({
           runId,
-          turns: [{ failAfterText: "모델이 실패했습니다." }],
+          responses: [{ failAfterText: "모델이 실패했습니다." }],
           threadId: target.id,
-          conversation: userTurn("이어서 진행해 줘."),
+          conversation: userStatement("이어서 진행해 줘."),
           hooks: [(yield* told).hookFor(target.id, runId)],
         });
         // The model did not answer, so the row still waits.
@@ -182,7 +182,7 @@ testAgent()(function (it) {
         const nextRunId = `${target.id}:next`;
         const next = yield* scriptedRun({
           runId: nextRunId,
-          turns: [{ text: "확인했습니다." }],
+          responses: [{ text: "확인했습니다." }],
           threadId: target.id,
           conversation: [...stored, { role: "user", content: "다시 해 줘." }],
           hooks: [(yield* told).hookFor(target.id, nextRunId)],
@@ -206,12 +206,12 @@ testAgent()(function (it) {
       const runId = `${target.id}:run`;
       yield* scriptedRun({
         runId,
-        turns: [
+        responses: [
           { toolCalls: [{ id: "call-1", name: "find_memory", arguments: '{"query":"결정"}' }] },
           { failAfterText: "둘째 단계에서 실패." },
         ],
         threadId: target.id,
-        conversation: userTurn("이어서 진행해 줘."),
+        conversation: userStatement("이어서 진행해 줘."),
         hooks: [(yield* told).hookFor(target.id, runId)],
       });
       expect(yield* dispatchRow(dispatch.id)).toEqual({
@@ -231,9 +231,9 @@ testAgent()(function (it) {
       const runId = `${target.id}:run`;
       yield* scriptedRun({
         runId,
-        turns: [{ text: "확인했습니다." }],
+        responses: [{ text: "확인했습니다." }],
         threadId: target.id,
-        conversation: userTurn("이어서 진행해 줘."),
+        conversation: userStatement("이어서 진행해 줘."),
         hooks: [(yield* told).hookFor(target.id, runId)],
       });
       // The dispatch waited out the run and still waits.
@@ -249,7 +249,7 @@ testAgent()(function (it) {
   );
 });
 
-/** The chat agent's own view of the session: its only runs are the turns the test sent. */
+/** The chat agent's own view of the session: its only runs are those the test's statements started. */
 const targetInvocations = Effect.gen(function* () {
   const { provider } = yield* TestEnv;
   return (sessionId: string) =>
@@ -293,7 +293,7 @@ testAgent({ testProvider: {} })("dispatch delivery in chat", (it) => {
       }),
   );
   // A held session's runs are covered by the hook-level test above: the hold keeps a run from
-  // consuming, and the user's own turn is what lifts the hold (`resumeParentNotifications` on
+  // consuming, and the user's own statement is what lifts the hold (`resumeParentNotifications` on
   // `runStarted`), so a held session's user run is not a hold test here.
 });
 

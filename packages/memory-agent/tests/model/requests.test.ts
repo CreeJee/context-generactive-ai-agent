@@ -152,16 +152,16 @@ const cases: ReadonlyArray<{ readonly name: string; readonly history: Array<Stor
     name: "segments of one run",
     history: [
       { role: "user", content: "two steps" },
-      { role: "assistant", id: "turn-1", toolCalls: [call("seg-1", "list_files", "{}")] },
+      { role: "assistant", id: "answer-1", toolCalls: [call("seg-1", "list_files", "{}")] },
       {
         role: "assistant",
-        id: "turn-1-segment-1",
+        id: "answer-1-segment-1",
         content: "and also",
         toolCalls: [call("seg-2", "read_file", '{"path":"a"}')],
       },
       { role: "tool", toolCallId: "seg-1", content: "[]" },
       { role: "tool", toolCallId: "seg-2", content: "a" },
-      { role: "assistant", id: "turn-1-segment-2", content: "done" },
+      { role: "assistant", id: "answer-1-segment-2", content: "done" },
     ],
   },
   {

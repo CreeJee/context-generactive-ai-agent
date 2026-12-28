@@ -235,7 +235,7 @@ layer(NodeServices.layer, { excludeTestServices: true })((it) => {
     );
 
     it.effect(
-      "settles after timeout when a detached Node child keeps the output pipes open",
+      "ends after the timeout when a detached Node child keeps the output pipes open",
       () =>
         Effect.gen(function* () {
           const cwd = yield* workdir();
@@ -274,7 +274,7 @@ layer(NodeServices.layer, { excludeTestServices: true })((it) => {
     );
 
     it.effect(
-      "settles once the command exits even when a detached Node child keeps the output pipes open",
+      "ends once the command exits even when a detached Node child keeps the output pipes open",
       () =>
         Effect.gen(function* () {
           const cwd = yield* workdir();

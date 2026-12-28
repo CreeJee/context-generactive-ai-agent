@@ -52,7 +52,7 @@ const cardOf =
 
 layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
   it.effect(
-    "settles a Goal that ended, keeping each card's work on its branch",
+    "cleans up a Goal that ended, keeping each card's work on its branch",
     () =>
       Effect.gen(function* () {
         const fixture = yield* kanbanFixture;
@@ -85,7 +85,7 @@ layer(kanbanTestLayer, { excludeTestServices: true })((it) => {
               yield* git(fixture.project, "show", `ctx/card/${board.goalInstanceId}/a:draft.txt`),
             ).toBe("draft");
 
-            // The attempt ends: its delivery settles b, and the Goal's folder goes with it.
+            // The attempt ends: its delivery cleans up b, and the Goal's folder goes with it.
             yield* Scope.close(attempt, Exit.void);
             yield* janitor.cleanupDeliveredCard(board.goalInstanceId, "b");
             expect(yield* fs.exists(path.join(fixture.worktrees, board.goalInstanceId))).toBe(

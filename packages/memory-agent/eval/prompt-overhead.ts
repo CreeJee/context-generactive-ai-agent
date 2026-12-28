@@ -44,7 +44,7 @@ import { inProcessChatApi } from "../src/testing/chat-api.ts";
 import { estimateRequestTokens } from "./request-token-budget.ts";
 const { join, resolve } = path;
 
-// Local, provider-free: one first turn that delegates once, the parent's first request and the
+// Local, provider-free: one first run that delegates once, the parent's first request and the
 // child's split into system prompts, tools and messages, each counted in o200k_base BPE tokens.
 // Without an argument the project is a throwaway one with only the built-in skills. With a project
 // path it is that project as configured, its AGENTS.md, skills and MCP servers, plus the user's

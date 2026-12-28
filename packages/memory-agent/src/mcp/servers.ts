@@ -200,7 +200,7 @@ const connectTimeoutMs = 20_000;
 
 /**
  * How long runs leave a server alone after `failures` failed starts in a row: 30 seconds, doubled
- * for each failure after the first, at most 10 minutes. A failed start could cost every turn up to
+ * for each failure after the first, at most 10 minutes. A failed start could cost every run up to
  * the connect limit. Settings start it again at once.
  */
 export const failedServerWaitMs = (failures: number) =>

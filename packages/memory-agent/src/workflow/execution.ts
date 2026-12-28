@@ -235,15 +235,15 @@ const make = Effect.gen(function* () {
     ),
 
     start: Effect.fn("WorkflowExecution.start")(
-      (sessionId: string, runId: string, state: WorkflowState, userTurn: boolean) =>
+      (sessionId: string, runId: string, state: WorkflowState, hasUserStatement: boolean) =>
         writing(
           Effect.gen(function* () {
             const previous = yield* read(sessionId);
-            // A user turn is what the repair notice asks for, also in a Goal that does not run.
+            // A user statement is what the repair notice asks for, also in a Goal that does not run.
             if (!executable(state) || state.goal === null || state.plan === null) {
               yield* Effect.when(
                 save(sessionId, cases.idle.make({})),
-                Effect.succeed(userTurn && isReconciled(previous)),
+                Effect.succeed(hasUserStatement && isReconciled(previous)),
               );
               return;
             }
@@ -329,7 +329,7 @@ const make = Effect.gen(function* () {
   };
 });
 
-/** Durable continuation intent; model text ending a turn does not complete a Plan. */
+/** Durable continuation intent; model text ending a run does not complete a Plan. */
 export class WorkflowExecution extends Context.Service<
   WorkflowExecution,
   Effect.Success<typeof make>

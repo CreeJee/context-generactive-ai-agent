@@ -12,7 +12,7 @@ import {
 import { childFailureOf } from "./subagents.ts";
 
 const noCompaction: CompactionState = {
-  manual: { clearedThrough: 0, summarizedTurns: 0 },
+  manual: { clearedThrough: 0, summarizedStatements: 0 },
   summary: Option.none(),
 };
 

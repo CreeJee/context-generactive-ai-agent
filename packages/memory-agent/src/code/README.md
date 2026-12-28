@@ -33,7 +33,7 @@
 - RPC 클라이언트 프로토콜은 `size: 1`, `concurrency: callConcurrency + 1`(8 + 1)이다. `Run` 스트림 하나와 `Reply` 슬롯 8개를 위한 값이다.
 - `Run` 스트림의 `Call` 처리는 `concurrency: 8, unordered: true`로 돈다. 첫 `Finished`에서 스트림이 끝나고, 대기 중인 호출도 함께 중단된다. `Finished` 없이 스트림이 끝나면 `CodeSandboxFailed(lost)`다.
 - 타임아웃은 두 겹이다. worker가 `shouldInterruptAfterDeadline`으로 먼저 `TimedOut`을 보고한다. 호스트는 `timeout + 2s`(`reportGrace`)가 지나면 빈 로그로 `TimedOut`을 만든다.
-- 프로그램이 끝난 뒤(`ended` Ref가 true)에 도착한 호출 응답은 settle·pump하지 않는다.
+- 프로그램이 끝난 뒤(`ended` Ref가 true)에 도착한 호출 응답은 프로그램에 넘기지 않는다(`answerCall`과 `pump`를 부르지 않는다).
 - 실행 제한: 힙 128MiB, QuickJS 스택 256KiB(더 크면 thread 스택이 먼저 넘친다), 콘솔 로그 200줄·16,000자(초과분은 `dropped`로 셈), 반환 JSON 64,000자(초과하면 `RangeError` Threw).
 - `worker.ts`는 `@effect/platform-node/NodeWorkerRunner` 모듈을 직접 import한다. 패키지 index는 모든 Node 서비스를 불러와 시작이 느려진다. checkout에서는 TS 그대로 실행하고, 실행 파일에서는 `scripts/package.ts`로 번들한다.
 - QuickJS 엔진 모듈은 `Effect.cached`로 worker당 한 번만 불러온다.

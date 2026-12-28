@@ -138,7 +138,7 @@ const make = (home: string) =>
     const projects = yield* Projects;
     const sessions = yield* Sessions;
     const bulk = yield* BulkNodes;
-    const turns = yield* WriteSlots;
+    const slots = yield* WriteSlots;
     const config = yield* GlobalConfig;
     const redactor = yield* SecretRedactor;
     const canonicalPath = (path: string) =>
@@ -436,7 +436,7 @@ const make = (home: string) =>
           // The sink also ends once more on the stream's end, with nothing taken.
           Stream.filter((piece) => Chunk.isNonEmpty(piece.items)),
           Stream.mapEffect((piece) =>
-            turns
+            slots
               .writing(
                 bulk.write({
                   source: transcript.source,

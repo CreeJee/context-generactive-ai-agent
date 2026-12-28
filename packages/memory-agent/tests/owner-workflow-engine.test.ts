@@ -62,7 +62,7 @@ const withEngine = <A, E, R>(
   );
 
 /** Lets forked engine fibers run up to their next wait on the test clock. */
-const settle = Effect.repeat(Effect.yieldNow, { times: 100 });
+const letFibersRun = Effect.repeat(Effect.yieldNow, { times: 100 });
 
 /** A workflow whose body counts its passes and then waits for its gate. */
 const gated = (name: string) => {
@@ -330,9 +330,9 @@ describe("owner workflow engine", () => {
           const { register, run, open } = gated("OwnerWorkflowWake");
           yield* register;
           const caller = yield* Effect.forkChild(run("woken"));
-          yield* settle;
+          yield* letFibersRun;
           yield* open("woken");
-          yield* settle;
+          yield* letFibersRun;
           // The test clock never moved, so no retry schedule step woke the caller.
           expect(caller.pollUnsafe()?._tag).toBe("Success");
         }),
@@ -349,10 +349,10 @@ describe("owner workflow engine", () => {
             const { passes, register, run } = gated("OwnerWorkflowReplays");
             yield* register;
             yield* Effect.forkChild(run("waiting"));
-            yield* settle;
+            yield* letFibersRun;
             yield* Effect.forEach(
               Array.from({ length: 600 }),
-              () => Effect.andThen(TestClock.adjust("1 second"), settle),
+              () => Effect.andThen(TestClock.adjust("1 second"), letFibersRun),
               { discard: true, concurrency: 1 },
             );
             // The first pass, then one per step: 1, 2, 4 … 256 seconds end by 511s; the next is 300s later.
@@ -371,9 +371,9 @@ describe("owner workflow engine", () => {
           const { register, start, open } = gated("OwnerWorkflowDrops");
           yield* register;
           yield* start("first");
-          yield* settle;
+          yield* letFibersRun;
           yield* open("first");
-          yield* settle;
+          yield* letFibersRun;
           const spans: Array<Tracer.NativeSpan> = [];
           const tracer = Tracer.make({
             span(options) {

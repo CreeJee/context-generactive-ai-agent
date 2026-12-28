@@ -48,18 +48,18 @@ export const invocationsOf = Effect.fnUntraced(function* (sessionId: string) {
 
 const gates = MutableHashMap.empty<string, Deferred.Deferred<void>>();
 
-/** The default model, except that a held session's delayed turns wait for that session's gate. */
+/** The default model, except that a held session's delayed responses wait for that session's gate. */
 export const gatedResponder: ScriptedResponder = (invocation) =>
   Effect.gen(function* () {
-    const turn = yield* sdk(() => defaultTestResponder(invocation));
+    const response = yield* sdk(() => defaultTestResponder(invocation));
     const gate = MutableHashMap.get(gates, invocation.run.threadId);
-    if (turn.delayMs === undefined || Option.isNone(gate)) return turn;
-    const { delayMs: _delayMs, ...gated } = turn;
+    if (response.delayMs === undefined || Option.isNone(gate)) return response;
+    const { delayMs: _delayMs, ...gated } = response;
     return { ...gated, waitFor: Deferred.await(gate.value) };
   });
 
-/** Hold the session's delayed model turns until the returned Effect runs, or the test ends. */
-export const holdDelayedTurns = (sessionId: string) =>
+/** Hold the session's delayed model responses until the returned Effect runs, or the test ends. */
+export const holdDelayedResponses = (sessionId: string) =>
   Effect.acquireRelease(
     Effect.tap(Deferred.make<void>(), (gate) =>
       Effect.sync(() => MutableHashMap.set(gates, sessionId, gate)),

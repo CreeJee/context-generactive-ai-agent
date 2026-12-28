@@ -193,7 +193,7 @@ const traceEvidence = Command.make(
       }
       yield* print(trace);
     }),
-).pipe(Command.withDescription("trace a statement back to the user turn that caused it"));
+).pipe(Command.withDescription("trace a statement back to the user statement that caused it"));
 
 const listProjects = Command.make("projects", { storage: storageFlag }, ({ storage }) =>
   Effect.gen(function* () {

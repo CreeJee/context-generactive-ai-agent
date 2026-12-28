@@ -6,7 +6,7 @@ import { checkSource } from "./checker.ts";
 const macroModules = [...linguiCoreMacroModules, ...linguiJsxMacroModules];
 
 /**
- * What a Lingui message says: banned phrases, glossary spellings and sentence endings (Kiwi), by the
+ * What a Lingui message says: banned phrases, preferred spellings and sentence endings (Kiwi), by the
  * rules in `lint/wording/policy.ts`. Lingui checks none of this. Messages are read with the extractor
  * `lingui extract` uses, so the rule sees exactly what reaches the catalog.
  */
@@ -15,7 +15,7 @@ export const contentRule = defineRule({
     type: "suggestion",
     docs: {
       description:
-        "Check what Korean Lingui messages say: banned phrases, glossary and register (lint/wording/policy.ts).",
+        "Check what Korean Lingui messages say: banned phrases, preferred spellings and register (lint/wording/policy.ts).",
     },
     messages: {
       violation: '"{{text}}": {{message}} [{{rule}}]',

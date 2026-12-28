@@ -375,7 +375,7 @@ const ChainSource = Schema.Struct({
 });
 
 /**
- * How many text terms of each kind one search sends. A recall question joins recent turns (up to
+ * How many text terms of each kind one search sends. A recall question joins recent statements (up to
  * 6000 characters) into hundreds of terms, and each one widened the text query, so long questions
  * ran out of the 2 s budget (docs/memory-search-measurements.md). Real find_memory questions have
  * at most 8 of each. Morph terms are not capped: the lexical index splits the question itself and
@@ -1087,7 +1087,7 @@ const make = (tuning: SearchTuning) =>
       }));
 
     /**
-     * The matches alone, for a caller that shows the model no coverage, such as a turn's own
+     * The matches alone, for a caller that shows the model no coverage, such as a run's own
      * retrieval: counting it walked every embeddable node on each search.
      */
     const findMatches = (input: FindInput) =>

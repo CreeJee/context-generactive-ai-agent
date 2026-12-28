@@ -14,7 +14,7 @@ import {
 import type { ScriptedResponder } from "../../src/testing/index.ts";
 import { SkillTools } from "../../src/tools/skills.ts";
 import { Workflows } from "../../src/workflow/workflow.ts";
-import { runTurn, toolResults } from "../support/chat-client.ts";
+import { sendStatement, toolResults } from "../support/chat-client.ts";
 import { selectTestModel } from "../support/provider.ts";
 import { callTool } from "../support/run-tools.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
@@ -283,11 +283,11 @@ testAgent()("skills of a folder no project is registered at", (it) => {
   );
 });
 
-/** Sends one user turn: its run's tool results, and the model's first invocation in it. */
+/** Sends one user statement: its run's tool results, and the model's first invocation in it. */
 const send = Effect.fnUntraced(function* (session: string, runId: string, text: string) {
   const { provider } = yield* TestEnv;
   const invocationIndex = provider?.invocations.length ?? 0;
-  const events = yield* runTurn(session, runId, text);
+  const events = yield* sendStatement(session, runId, text);
   return {
     results: toolResults(events),
     invocation: provider?.invocations[invocationIndex],

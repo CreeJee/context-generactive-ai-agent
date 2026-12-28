@@ -290,7 +290,7 @@ export const seedChainCases = Effect.fn("eval.seedChainCases")(function* (projec
       revoked: ["5100", "5200"],
     });
 
-    // Two corrections of the same single fact contradict; the evidence cannot settle it.
+    // Two corrections of the same single fact contradict; the evidence cannot decide it.
     const backup = yield* user("Mira's weekly backup day is MONDAY.");
     const tuesday = yield* user("Mira correction: the weekly backup day is TUESDAY.");
     const friday = yield* user("Mira correction: the weekly backup day is FRIDAY.");

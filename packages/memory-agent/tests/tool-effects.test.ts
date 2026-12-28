@@ -128,7 +128,7 @@ testAgent()("builtin tool effects", (it) => {
   );
 
   it.effect(
-    "acknowledgements, durable writes, billable and unknown tools are never settled as pure reads",
+    "acknowledgements, durable writes, billable and unknown tools are never treated as pure reads",
     () =>
       Effect.sync(() => {
         [

@@ -61,7 +61,7 @@ const ClosePlanInput = Schema.Struct({
 const startNewGoal = {
   name: "start_new_goal",
   description:
-    "Request a separate independent-success Goal from Goal, Plan or a verified completed workflow. Requires the exact current Goal instance ID from the workflow prompt (null only for legacy/unbound); the owner rechecks it. A live calling run cannot apply the transition immediately. Preserves prior Goal/Plan/run evidence without inheriting verification. Purpose revisions use update_goal; method changes use update_plan. A refusal for execution_outstanding lists in taskIds the session's tasks that still run or can be resumed; they hold the new Goal back until they finish or the user cancels them. A refusal for run_active lists in runIds the session's other runs that still run or wait on an approval. Tell the user which tasks or runs hold the new Goal back and end the turn: retrying start_new_goal does not settle them.",
+    "Request a separate independent-success Goal from Goal, Plan or a verified completed workflow. Requires the exact current Goal instance ID from the workflow prompt (null only for legacy/unbound); the owner rechecks it. A live calling run cannot apply the transition immediately. Preserves prior Goal/Plan/run evidence without inheriting verification. Purpose revisions use update_goal; method changes use update_plan. A refusal for execution_outstanding lists in taskIds the session's tasks that still run or can be resumed; they hold the new Goal back until they finish or the user cancels them. A refusal for run_active lists in runIds the session's other runs that still run or wait on an approval. Tell the user which tasks or runs hold the new Goal back and end the turn: retrying start_new_goal does not finish them.",
   parameters: StartNewGoal,
 } as const;
 
@@ -125,7 +125,7 @@ type WorkflowTool =
 /**
  * What a Plan save answers: the saved version and each step's id, title, status and dependencies.
  * The steps' text is what the call itself sent, and the workflow instructions carry it in full;
- * answering it again made each save tens of kilobytes that every later turn read again.
+ * answering it again made each save tens of kilobytes that every later run read again.
  */
 const savedPlan = ({ phase, plan }: WorkflowState) => ({
   phase,
@@ -525,7 +525,7 @@ ${applicableRules || "(none)"}${resolved.degraded.includes("source") ? "\nOne or
       ? `Goal v${state.goal.version} (${state.goal.status}): ${state.goal.statement}
 Outcomes (keep each id while the outcome means the same; give a changed meaning a new id${standings.length > 0 ? "; the status is the outcome ledger's: only the verifier's verdict makes one met" : ""}):
 ${compactList(state.goal.outcomes.map(outcomeLine(standings)), state.goal.outcomes.length)}
-Constraints (apply across every continuation; a new turn does not reset limits):
+Constraints (apply across every continuation; a new run does not reset limits):
 ${compactList(state.goal.constraints, state.goal.constraints.length)}
 Non-goals:
 ${compactList(state.goal.nonGoals, state.goal.nonGoals.length)}
@@ -547,7 +547,7 @@ ${compactList(state.goal.openQuestions.filter((question) => question.blocking).m
         return `${common}
 The user delegated an outcome, not merely a request to describe a goal. You are its planner, not its executor. First agree with the user on what is wanted; the Plan comes only after that.
 ${goalAlignment}
-In the run that first saves the Goal, save it as a draft whose outcomes each have a stable id, save no Plan, and end your turn by telling the user ${goalAlignmentMessage}. The board never starts in that run: it starts only after the user had a turn to answer the Goal.
+In the run that first saves the Goal, save it as a draft whose outcomes each have a stable id, save no Plan, and end that run by telling the user ${goalAlignmentMessage}. The board never starts in that run: it starts only after the user could answer the Goal.
 When the user has answered, record the answer in the Goal with edit_goal: a confirmed assumption becomes a constraint or is removed, an answered question is removed, a confirmed term is saved with save_vocabulary, a correction changes the outcome it is about. If the answer changed what is wanted in a way the user has not seen written, show the changed parts and ask once more. When the user agrees and no blocking question is left, make the Goal active and save a ready Plan whose cards together serve every outcome.
 Give the Plan ordered steps with stable unique ids, dependencies (dependsOn names only other step ids in this Plan, without cycles), acceptance criteria, risks, applicable rule ids and the Goal outcome ids each step serves. A non-blocking open question does not by itself require a draft Plan: save a ready Plan when its steps can proceed, and leave the unresolved decision for the step it actually affects. Never assume an answer to a blocking question or mark a Plan ready if the unresolved decision prevents safe execution of its next step. Never present investigation as implementation.
 When that run ends, the project's permission mode decides who approves the Plan: in ask the user reads the Plan and approves it, in auto and full the owner approves it. The approved Plan runs on its kanban board, where card agents execute the cards and a verifier judges each outcome. Do not ask for the approval in your message and do not say the board started; say that the Plan is ready. Each card agent reads the Goal's statement, constraints, non-goals and assumptions with its card, so keep them true for every card. Do not implement the cards, verify outcomes or record progress yourself.

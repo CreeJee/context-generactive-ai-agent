@@ -171,9 +171,7 @@ const textPrefix = Effect.fn("ownerTextPrefix")(function* (
       () => "",
       (prefix, text) => prefix + text,
     ),
-    Stream.takeUntil(
-      (prefix) => prefix.includes("completed owner turn") && prefix.endsWith("\n\n"),
-    ),
+    Stream.takeUntil((prefix) => prefix.includes("completed owner run") && prefix.endsWith("\n\n")),
     Stream.runLast,
     Effect.timeout("10 seconds"),
   );
@@ -276,7 +274,7 @@ layer(OwnerScript.layer, { excludeTestServices: true })((it) => {
               expect(replay).toContain("run.accepted");
               expect(replay).not.toContain("never completed");
               expect(/^id: (.+)$/m.exec(replay)?.[1]).toBeDefined();
-              // The killed run never settled; the reopened owner closes its execution.
+              // The killed run never ended; the reopened owner closes its execution.
               expect(old.executions).toEqual([{ runId, status: "suspended" }]);
               expect(state.executions).toEqual([{ runId, status: "completed" }]);
               expect((yield* post(second, runId)).status).toBe(409);
@@ -287,7 +285,7 @@ layer(OwnerScript.layer, { excludeTestServices: true })((it) => {
               const continued = yield* post(second, "continued-run");
               expect({ status: continued.status, text: yield* continued.text }).toMatchObject({
                 status: 200,
-                text: expect.stringContaining("completed owner turn"),
+                text: expect.stringContaining("completed owner run"),
               });
               expect(
                 (yield* fs.readFileString(path.join(base, "model-calls"))).trim().split("\n"),

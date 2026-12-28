@@ -3,7 +3,7 @@ import { expect } from "vite-plus/test";
 import { AgentChat } from "../../src/agent/chat.ts";
 import { RunStore } from "../../src/loop/store.ts";
 import { Sessions } from "../../src/sessions/sessions.ts";
-import { delegate, freshProject, heldDefaultTurn, until } from "../agents/agent-env.ts";
+import { delegate, freshProject, heldDefaultResponse, until } from "../agents/agent-env.ts";
 import { openPage, sessionScopedResponder } from "../support/chat-client.ts";
 import { selectTestModel } from "../support/provider.ts";
 import { TestEnv, testAgent } from "../support/test-env.ts";
@@ -69,7 +69,7 @@ testAgent({ testProvider: { responder: sessionScopedResponder } })(
   },
 );
 
-testAgent({ testProvider: { responder: heldDefaultTurn } })(
+testAgent({ testProvider: { responder: heldDefaultResponse } })(
   "a project's waiting tool approvals: relayed from delegated work",
   (it) => {
     it.effect(

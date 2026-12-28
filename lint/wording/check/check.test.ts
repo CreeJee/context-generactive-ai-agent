@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { endingViolations, glossaryViolations, phraseViolations } from "./check.ts";
+import { endingViolations, spellingViolations, phraseViolations } from "./check.ts";
 
 const rules = (violations: ReadonlyArray<{ readonly rule: string }>) =>
   violations.map(({ rule }) => rule);
@@ -17,16 +17,16 @@ describe("phraseViolations", () => {
   });
 });
 
-describe("glossaryViolations", () => {
+describe("spellingViolations", () => {
   const entries = { plan: { use: "계획", avoid: ["Plan", "플랜"] } };
 
   it("matches a Latin spelling as a whole word only", () => {
-    expect(rules(glossaryViolations("Plan을 고쳤어요", entries))).toEqual(["glossary"]);
-    expect(rules(glossaryViolations("Planner를 열었어요", entries))).toEqual([]);
+    expect(rules(spellingViolations("Plan을 고쳤어요", entries))).toEqual(["spelling"]);
+    expect(rules(spellingViolations("Planner를 열었어요", entries))).toEqual([]);
   });
 
   it("matches a Korean spelling with its particles attached", () => {
-    expect(rules(glossaryViolations("플랜이 없어요", entries))).toEqual(["glossary"]);
+    expect(rules(spellingViolations("플랜이 없어요", entries))).toEqual(["spelling"]);
   });
 });
 

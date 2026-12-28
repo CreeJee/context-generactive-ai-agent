@@ -434,17 +434,17 @@ const runningLines = (board: GoalBoard) =>
         ? [i18n._(msg`보드 루프가 멈췄습니다. \`/board restart\`로 다시 돌립니다.`)]
         : []),
       ...(running.paused ? [i18n._(msg`Goal이 일시 중지돼 새 카드를 시작하지 않습니다.`)] : []),
-      ...(running.uncheckedCards.length > 0
+      ...(running.unjudgedCards.length > 0
         ? [
             i18n._(
-              msg`판정 없이 끝난 카드 검증이 ${{ count: running.uncheckedCards.length }}개 있습니다. \`/board recheck\`로 다시 검증합니다.`,
+              msg`판정 없이 끝난 카드 검증이 ${{ count: running.unjudgedCards.length }}개 있습니다. \`/board recheck\`로 다시 검증합니다.`,
             ),
           ]
         : []),
-      ...(running.uncheckedOutcomes.length > 0
+      ...(running.unjudgedOutcomes.length > 0
         ? [
             i18n._(
-              msg`판정 없이 끝난 결과가 ${{ count: running.uncheckedOutcomes.length }}개 있습니다. \`/board recheck\`로 다시 검증합니다.`,
+              msg`판정 없이 끝난 결과가 ${{ count: running.unjudgedOutcomes.length }}개 있습니다. \`/board recheck\`로 다시 검증합니다.`,
             ),
           ]
         : []),
