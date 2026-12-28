@@ -9,21 +9,8 @@
 - Router: React Router Framework mode
 
 lint와 format은 vite+ 가이드라인을 따르세요.
-UI는 기본적으로 shadcn 흐름을 유지하고, 필요한 컴포넌트는 shadcn mcp로 추가하세요. 단, 아래 전환 범위의 컴포넌트는 이 지침을 따른다.
-
-## ui-sdk 전환 범위(2단계: 1:1 대응 22개 + 완료된 채팅 도메인 5개)
-
-shadcn→ui-sdk 전환은 단계로 진행한다.
-
-- 1단계(완료): 채팅 도메인 5개(message, bubble, trace, code-block, message-scroller)를 @ui-sdk/react·@ui-sdk/core 기반으로 다시 만들었다.
-- 2단계(이 범위): apps/agent/app/components/ui의 1:1 대응 22개(button, input, textarea, switch, select, combobox, command, dialog, alert-dialog, dropdown-menu, tabs, tooltip, hover-card, popover, collapsible, toggle, field, label, separator, scroll-area, progress, sheet)를 @ui-sdk/react 배포 컴포넌트로 교체한다. dropdown-menu→Menu, sheet→Drawer처럼 이름만 다른 대응을 포함한다. 그 22개 파일에서는 @shadcn/react와 @base-ui/react 의존을 없앤다. 공개 API는 가능한 유지하고, 바꿀 수밖에 없는 변경만 docs/decisions.md에 날짜와 함께 기록하고 사용자에게 보고한다. components 디렉터리의 '하위 디렉터리·barrel 없음' 관례를 유지한다.
-- 아직 전환 대상이 아니다: 부분 대응 6개(toggle-group, button-group, attachment, prompt-input, input-group, sidebar), 레이아웃·장식 10개(badge, alert, card, empty, item, data-list, kbd, marker, skeleton, spinner), 신규 컴포넌트 추가. 이들은 shadcn(@shadcn/react·@base-ui/react) 흐름을 그대로 유지한다.
-
-전환 대상 컴포넌트는 @ui-sdk/react 배포 컴포넌트를 쓴다.
-
-- ui-sdk 스킬은 `.agents/skills/ui-sdk/SKILL.md`와 그 references 8종을 참고하고, 실제 API는 설치된 버전의 문서(`node_modules/@ui-sdk/react/docs/llms.txt` 등)를 따른다. 코드는 엔트리(`@ui-sdk/react/<component>`)에서 임포트하며 `@ui-sdk/core/internal/*`을 직접 임포트하지 않는다.
-- 기존 동작과 data-slot 관례·README Invariants의 컴포넌트 간 의존 방향(README.md의 Invariants 절)은 유지한다.
-- 기존 저장소 규칙을 유지한다: Tailwind 임의 값 금지(app.css 토큰과 README의 기존 치환 표 따름, no-arbitrary-values), 테스트는 타입으로 확인되지 않는 동작만 추가한다.
+이 앱에 남은 화면은 엔진 상태(`/`)와 문제 제보(`/report`)뿐입니다. 채팅과 설정 화면은 Context Agent 앱(ca-desktop)에 있으니 여기에 다시 만들지 마세요.
+`app/components/ui`에는 화면이 실제로 쓰는 컴포넌트만 둡니다. Tailwind 임의 값 대신 `app.css`의 토큰을 쓰세요.
 
 ## 서버 측 코드: Effect-First
 

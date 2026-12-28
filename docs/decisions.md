@@ -8007,6 +8007,13 @@ t3code에서 context-agent 대화가 "응답하는 중에 오류가 났습니다
 - 시작하는 곳이 없는 `BackgroundTasks`, 도구 `get_background_result`·`cancel_background_task`, `SessionRunState.background`를 지운다.
 - 표 `background_tasks`와 알림 payload `BackgroundEnd`의 Schema는 남긴다. 옛 DB에 그 행이 있다.
 
+## 쓰지 않는 화면 컴포넌트를 지운다 (2026-12-28)
+
+2026-12-13에 옛 채팅 화면을 없앤 뒤(`c7d143d5e`) `apps/agent`에는 보고서와 엔진 상태 페이지만 남았는데, 채팅 화면이 쓰던 UI 컴포넌트와 provider, 의존성은 그대로 있었다.
+
+- `components/ui`는 두 페이지가 쓰는 `badge`와 `collapsible`만 남긴다. `root.tsx`의 provider 네 개와 쓰는 곳이 없는 의존성 여섯 개를 뺀다.
+- `app.css`에는 두 페이지가 쓰는 토큰만 둔다. 쓰이는 class 127개의 규칙이 지우기 전 빌드와 같은지 확인했다.
+
 ## 끝난 계획과 조사 문서를 지운다 (2026-12-28)
 
 에이전트가 끝난 계획, 한 번 쓰고 만 조사, 지운 기능(`run_skill`, `save_code_skill`, `delegate_to_agent`)을 설명하는 README를 지금 사실로 읽었다. 사용자는 문서를 줄이고 지금과 맞지 않는 것을 없애기로 했다.

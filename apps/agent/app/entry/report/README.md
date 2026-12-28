@@ -9,7 +9,6 @@
 - `report-diagnosis` / `report-diagnosis-model`: AI 진단 검토·편집 UI와 상태·오류 매핑 모델
 - `report-delivery` / `report-delivery-model`: 웹훅 전송 UI와 전송 상태·오류 매핑 모델
 - `report-copy`: 클립보드 복사
-- `report-link`: 다른 화면에서 들어오는 링크
 - 문구: 쓰이는 자리에 Lingui 메시지(`<Trans>`, `` t`…` ``)로 쓰고, `app/locales/ko.po`로 추출되며 `lint/wording`이 검사한다.
 
 스키마와 타입(`ReportBundle`, `ReportDiagnosis`, `ReportDeliveryStatus` 등)은 `memory-agent/definitions`에서 가져온다.
@@ -34,7 +33,6 @@
 - `reportText` — `report-draft-model.ts`에서 사용자 설명, AI 진단, 증거 묶음 요약을 합쳐 마크다운 제보 문안 문자열을 만든다.
 - `shareableText` — `report-draft-model.ts`의 dual 함수다. 문안 뒤에 증거 묶음 JSON 전체를 붙여 복사·저장용 텍스트를 만든다.
 - `ReportDraft` — React 컴포넌트다(`report-draft.tsx`). 사용자 설명 textarea 3개와 편집 가능한 최종 문안 textarea를 제공한다.
-- `reportHref` — `/report?project&session` 링크를 만드는 dual 함수다.
 - 하위 디렉터리 없음
 
 ## Invariants
@@ -51,7 +49,6 @@
 - 진단이 어떤 상태든 일반 제보 전송은 계속 가능하다(`DiagnosisState` 주석). 진단을 다시 요청하면 편집한 내용이 사라진다(UI 문구).
 - 증거 미리보기는 읽기 전용이며 사용자는 항목을 고르지 않는다. 설명을 입력할 때마다 페이지가 다시 렌더되므로 `ReportBundlePreview`는 memo로 유지한다. 접힌 `Fold` 패널은 마운트하지 않는다.
 - 문안 요약은 실패 run 중 마지막 5개, 결함 중 앞 5개만 담는다(`recentFailures = 5`). 전체 내용은 첨부로 간다.
-- `reportHref`는 projectId가 truthy가 아니면 `/report`만 돌려준다. session 쿼리는 project가 있을 때만 붙는다.
 - `copyReportText`는 클립보드 실패를 `ClipboardWriteFailed`로 잡아 false로 바꾸며 예외를 던지지 않는다. 이 함수는 Promise 경계 함수로, 내부에서 `Effect.runPromise`를 호출한다.
 
 ## Side Effects

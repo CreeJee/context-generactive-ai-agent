@@ -3,7 +3,7 @@ import { Trans, useLingui } from "@lingui/react/macro";
 import { Data, DateTime, Effect, Fiber } from "effect";
 import { isTruthy } from "../truthy.ts";
 import type { ReportBundle } from "memory-agent/definitions";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { useIsClient } from "react-simplikit";
 import { ReportDraft } from "../entry/report/report-draft";
@@ -43,6 +43,26 @@ const draftEvidence = EvidenceState.$match({
   failed: () => DraftEvidence.failed(),
   collected: ({ bundle }) => DraftEvidence.collected({ bundle }),
 });
+
+/** The conversation a report is about. */
+type ReportSource = { readonly project: string; readonly session: string };
+
+/** The page's requests in progress, one of each kind. */
+type ReportTasks = {
+  session: Fiber.Fiber<void> | null;
+  evidence: Fiber.Fiber<void> | null;
+  diagnosis: Fiber.Fiber<void> | null;
+};
+
+/** Stops the request of that kind and starts `next` in its place, if there is one. */
+function replaceTask(
+  tasks: ReportTasks,
+  { name, next }: { name: keyof ReportTasks; next: Effect.Effect<void> | null },
+) {
+  const running = tasks[name];
+  if (running !== null) Effect.runFork(Fiber.interrupt(running));
+  tasks[name] = next === null ? null : Effect.runFork(next);
+}
 
 const formatCreatedAt = () =>
   new Intl.DateTimeFormat("ko-KR", {
@@ -109,72 +129,47 @@ function ReportForm({
   } | null>(null);
   const [diagnosis, setDiagnosis] = useState<DiagnosisState>(DiagnosisState.idle());
   const [sessionFailed, setSessionFailed] = useState(false);
-  const tasks = useRef<{
-    session: Fiber.Fiber<void> | null;
-    evidence: Fiber.Fiber<void> | null;
-    diagnosis: Fiber.Fiber<void> | null;
-  }>({ session: null, evidence: null, diagnosis: null });
+  const tasks = useRef<ReportTasks>({ session: null, evidence: null, diagnosis: null });
 
-  const runSession = (target: { project: string; session: string }) => {
-    if (tasks.current.session !== null) Effect.runFork(Fiber.interrupt(tasks.current.session));
-    setSessionFailed(false);
-    tasks.current.session = Effect.runFork(
-      openReportSession({ projectId: target.project, sourceSessionId: target.session }).pipe(
+  const openSession = useCallback((target: ReportSource) => {
+    replaceTask(tasks.current, {
+      name: "session",
+      next: openReportSession({ projectId: target.project, sourceSessionId: target.session }).pipe(
         Effect.match({
           onSuccess: ({ reportSessionId }) =>
             setAnalysisSession({ projectId: target.project, reportSessionId }),
           onFailure: () => setSessionFailed(true),
         }),
       ),
-    );
-  };
+    });
+  }, []);
 
-  const runEvidence = (target: { project: string; session: string }) => {
-    if (tasks.current.evidence !== null) Effect.runFork(Fiber.interrupt(tasks.current.evidence));
-    setEvidence(EvidenceState.loading());
-    tasks.current.evidence = Effect.runFork(
-      readReportEvidence(target).pipe(
+  const collectEvidence = useCallback((target: ReportSource) => {
+    replaceTask(tasks.current, {
+      name: "evidence",
+      next: readReportEvidence(target).pipe(
         Effect.match({
           onSuccess: (collected) => setEvidence(EvidenceState.collected({ bundle: collected })),
           onFailure: () => setEvidence(EvidenceState.failed()),
         }),
       ),
-    );
-  };
+    });
+  }, []);
 
   // The whole bundle is collected on open; the user reviews it instead of picking items.
   useEffect(() => {
     const active = tasks.current;
     if (isTruthy(projectParam) && isTruthy(sessionParam)) {
-      if (active.session !== null) Effect.runFork(Fiber.interrupt(active.session));
-      active.session = Effect.runFork(
-        openReportSession({ projectId: projectParam, sourceSessionId: sessionParam }).pipe(
-          Effect.match({
-            onSuccess: ({ reportSessionId }) =>
-              setAnalysisSession({ projectId: projectParam, reportSessionId }),
-            onFailure: () => setSessionFailed(true),
-          }),
-        ),
-      );
-      if (active.evidence !== null) Effect.runFork(Fiber.interrupt(active.evidence));
-      active.evidence = Effect.runFork(
-        readReportEvidence({ project: projectParam, session: sessionParam }).pipe(
-          Effect.match({
-            onSuccess: (collected) => setEvidence(EvidenceState.collected({ bundle: collected })),
-            onFailure: () => setEvidence(EvidenceState.failed()),
-          }),
-        ),
-      );
+      const target = { project: projectParam, session: sessionParam };
+      openSession(target);
+      collectEvidence(target);
     }
     return () => {
-      if (active.session !== null) Effect.runFork(Fiber.interrupt(active.session));
-      if (active.evidence !== null) Effect.runFork(Fiber.interrupt(active.evidence));
-      if (active.diagnosis !== null) Effect.runFork(Fiber.interrupt(active.diagnosis));
-      active.session = null;
-      active.evidence = null;
-      active.diagnosis = null;
+      replaceTask(active, { name: "session", next: null });
+      replaceTask(active, { name: "evidence", next: null });
+      replaceTask(active, { name: "diagnosis", next: null });
     };
-  }, [projectParam, sessionParam]);
+  }, [projectParam, sessionParam, openSession, collectEvidence]);
 
   const displayedEvidence =
     EvidenceState.$is("none")(evidence) && source !== null ? EvidenceState.loading() : evidence;
@@ -196,10 +191,10 @@ function ReportForm({
   const text = editedText ?? generatedText;
 
   const runDiagnosis = () => {
-    if (tasks.current.diagnosis !== null) Effect.runFork(Fiber.interrupt(tasks.current.diagnosis));
     setDiagnosis(DiagnosisState.running());
-    tasks.current.diagnosis = Effect.runFork(
-      requestDiagnosis({
+    replaceTask(tasks.current, {
+      name: "diagnosis",
+      next: requestDiagnosis({
         sourceSessionId: sessionParam,
         symptom: fields.symptom.slice(0, 4_000),
         expected: fields.expected.slice(0, 2_000),
@@ -213,7 +208,7 @@ function ReportForm({
             setDiagnosis(DiagnosisState.failed({ reason: diagnosisFailure(error) })),
         }),
       ),
-    );
+    });
   };
   // Built only when used: the bundle can be hundreds of kilobytes.
   const shared = () => shareableText(text, draftEvidence(displayedEvidence));
@@ -276,7 +271,9 @@ function ReportForm({
             type="button"
             className="text-primary underline"
             onClick={() => {
-              if (source !== null) runSession(source);
+              if (source === null) return;
+              setSessionFailed(false);
+              openSession(source);
             }}
           >
             <Trans>분석 세션 다시 열기</Trans>
@@ -328,7 +325,9 @@ function ReportForm({
             type="button"
             className="text-sm text-primary underline"
             onClick={() => {
-              if (source !== null) runEvidence(source);
+              if (source === null) return;
+              setEvidence(EvidenceState.loading());
+              collectEvidence(source);
             }}
           >
             <Trans>증거 묶음 다시 모으기</Trans>

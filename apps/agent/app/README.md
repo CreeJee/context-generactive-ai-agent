@@ -2,7 +2,7 @@
 
 ## Overview
 
-`apps/agent/app`은 agent 앱의 React Router v7 앱 루트 디렉터리다. `root.tsx`는 HTML 레이아웃, 클라이언트 공용 Provider(React Query, nuqs, overlay-kit, Tooltip), 오류 경계를 정의한다. `entry.server.tsx`는 Effect로 SSR 문서를 Web Stream으로 렌더링하고 loader/action 오류를 로그로 남기며, `.server/agent.ts`의 백엔드 수명주기 함수를 다시 내보낸다. `routes.ts`는 `routes/`와 `routes/api/`의 flat route를 묶고, `app.css`는 Tailwind v4 테마 토큰과 다크 모드 변수를 정의한다.
+`apps/agent/app`은 agent 앱의 React Router v7 앱 루트 디렉터리다. `root.tsx`는 HTML 레이아웃, 문구 Provider(`I18nProvider`), 오류 경계를 정의한다. `entry.server.tsx`는 Effect로 SSR 문서를 Web Stream으로 렌더링하고 loader/action 오류를 로그로 남기며, `.server/agent.ts`의 백엔드 수명주기 함수를 다시 내보낸다. `routes.ts`는 `routes/`와 `routes/api/`의 flat route를 묶고, `app.css`는 Tailwind v4 테마 토큰과 다크 모드 변수를 정의한다.
 
 ## Interface
 
@@ -11,8 +11,8 @@
 - `streamTimeout` — `5_000`(ms) 상수다. React Router가 스트림 타임아웃으로 읽고, 렌더 abort 시한은 `streamTimeout + 1_000`이다.
 - `configureAgentBackend` / `disposeAgent` — `./.server/agent.ts`에서 다시 내보내는 에이전트 백엔드 설정·정리 함수다(정의는 `.server`에 있다).
 - `DocumentRenderFailed` (모듈 내부) — `Schema.TaggedError`다. `stage: "shell" | "all_ready"`와 `cause: Schema.Defect()`를 담는다. shell 렌더 실패나 `allReady` 대기 실패를 나타낸다.
-- `root.tsx` `Layout` — `<html lang="ko" suppressHydrationWarning>` 문서 골격이다. head에 `themeScript` 인라인 스크립트, `Meta`, `Links`를 두고 body를 `TooltipProvider`로 감싸며 `ScrollRestoration`, `Scripts`를 렌더링한다.
-- `root.tsx` `default App` — 루트 컴포넌트다. `QueryClient`(queries: `refetchOnReconnect: false`, `refetchOnWindowFocus: false`, `staleTime: Infinity`)를 `useState`로 한 번 만든다. `QueryClientProvider` > `NuqsAdapter`(`nuqs/adapters/react-router/v8`) > `OverlayProvider` > `Outlet` 순서로 감싼다. `useBackendRestartRequired()`가 참이면 상단 고정 `role="alert"` 새로고침 안내 배너를 띄운다.
+- `root.tsx` `Layout` — `<html lang="ko" suppressHydrationWarning>` 문서 골격이다. head에 `themeScript` 인라인 스크립트, `Meta`, `Links`를 두고 body에 화면과 `ScrollRestoration`, `Scripts`를 렌더링한다.
+- `root.tsx` `default App` — 루트 컴포넌트다. `I18nProvider` 안에 `Outlet`을 렌더링한다. `useBackendRestartRequired()`가 참이면 상단 고정 `role="alert"` 새로고침 안내 배너를 띄운다.
 - `root.tsx` `ErrorBoundary` — 라우트 오류 화면이다. `isRouteErrorResponse`면 404 또는 `statusText`를 보이고, 그 밖의 `Error`는 `import.meta.env.DEV`일 때만 message와 stack을 보인다.
 - `root.tsx` `links` — 빈 배열을 돌려주는 `Route.LinksFunction`이다.
 - `i18n` (`i18n.ts`) — Lingui 인스턴스. 모듈을 불러올 때 `locales/ko.po`(한국어 원문 카탈로그, `@lingui/vite-plugin`이 import할 때 컴파일)를 `ko`로 활성화한다. 서버 렌더와 브라우저 모두에서 `t`와 `<Trans>`가 같은 문구를 낸다. `root.tsx`가 `I18nProvider`로 감싸고, 브라우저 테스트는 `setupFiles`로 불러온다.
@@ -20,8 +20,8 @@
 - 문구 — 쓰이는 자리에 Lingui 메시지(`<Trans>`, `` t`…` ``, `msg`)로 쓴다. `app/locales/ko.po`로 추출되고 `lint/wording`이 검사한다.
 - `routes.ts` `default` — `RouteConfig`다. `flatRoutes({ ignoredRouteFiles })` 결과에 `prefix("api", flatRoutes({ rootDirectory: "routes/api", ignoredRouteFiles }))`를 이어 붙인다. `ignoredRouteFiles`는 `["**/README.md"]`다.
 - `isTruthy<T>(value)` — `truthy.ts`의 타입 가드다. JavaScript truthiness를 그대로 쓰면서 `Exclude<NonNullable<T>, false | 0 | 0n | "">`로 좁힌다.
-- `app.css` — Tailwind v4 진입 스타일이다. `tailwindcss`, `tw-animate-css`, `shadcn/tailwind.css`, `@fontsource-variable/inter`를 가져온다. `:root`/`.dark` 색 토큰(`--warning` 포함), `--radius` 파생 반경, `--text-2xs`/`--text-3xs`, base 레이어 규칙을 정의한다.
-- [`components/ui`](./components/ui/README.md) — 공유 UI 프리미티브(`~/components/ui/<name>`)다.
+- `app.css` — Tailwind v4 진입 스타일이다. `tailwindcss`와 `@fontsource-variable/inter`를 가져온다. `:root`/`.dark` 색 토큰(`--warning` 포함), 반경, `--text-3xs`, base 레이어 규칙을 정의한다. 화면이 쓰는 토큰만 둔다.
+- `components/ui` — 제보 페이지의 배지(`badge.tsx`)와 접이식 패널(`collapsible.tsx`, `@ui-sdk/react` 래퍼)이다.
 - [`entry/report`](./entry/report/README.md) — 문제 제보 페이지의 네트워크 호출, 문안, 화면 조각이다.
 - `entry/shared` — 페이지 공용 모듈이다. `backend-restart.ts`(`appFetch`, `backendFetch`)와 `use-backend-restart.ts`는 backend가 바뀐 것을 알아채고, `theme-script.ts`는 렌더 전에 테마를 정하고, `local-time.ts`는 시각을 한국어로 적는다.
 - [`routes`](./routes/README.md) — 페이지 라우트(`_index.tsx`, `report.tsx`), `/mcp`, 하위 `api/` 리소스 라우트다.
@@ -36,8 +36,6 @@
 - `renderToReadableStream`의 `onError`는 `status`를 500으로 바꾼다. shell 렌더 뒤의 오류만 `Console.error`로 남기고, shell 전 실패는 `DocumentRenderFailed{stage: "shell"}`로 실패한다.
 - `isbot(user-agent)`가 참이거나 `context.isSpaMode`면 `body.allReady`를 기다린 뒤 응답한다. 실패는 `DocumentRenderFailed{stage: "all_ready"}`다. 그 밖에는 shell 직후 스트리밍한다.
 - SSR 응답에는 `Content-Type: text/html`을 설정한다. 주석: Node pipe 어댑터 없이 React Web Stream 엔트리로 shell/all-ready 동작을 유지한다.
-- `QueryClient`는 `useState` 초기화로 컴포넌트 수명 동안 하나만 만든다. 기본값은 창 포커스·재연결 시 자동 재요청이 없고 `staleTime`이 무한대다.
-- Provider 중첩 순서는 `QueryClientProvider` > `NuqsAdapter` > (배너, `OverlayProvider` > `Outlet`)다. `TooltipProvider`는 `Layout` body에서 감싼다.
 - 다크 모드는 조상 요소의 `.dark` 클래스로 켠다(`@custom-variant dark (&:is(.dark *))`). `.dark`는 `color-scheme: dark`를 설정해 네이티브 부품이 OS가 아니라 페이지 테마를 따른다. `themeScript`는 head에서 렌더 전에 실행되고 `<html>`은 `suppressHydrationWarning`을 갖는다.
 - `ErrorBoundary`는 `import.meta.env.DEV`에서만 오류 message와 stack을 노출한다.
 - 본문 줄바꿈 규칙은 `word-break: keep-all`(한국어를 단어 사이에서 줄바꿈)과 `overflow-wrap: anywhere`(끊을 곳 없는 경로·URL도 줄바꿈)다.
@@ -48,7 +46,7 @@
 - `renderDocument`: shell 렌더 뒤 React 렌더 오류를 `Console.error`로 stderr에 쓴다. `AbortSignal.timeout(6_000)` 타이머를 만든다.
 - `entry.server.tsx`: `./.server/agent.ts`의 `configureAgentBackend`, `disposeAgent`를 다시 내보내 서버 런타임에 백엔드 설정·정리 진입점을 노출한다(동작은 `.server`에 정의).
 - `root.tsx` `Layout`: 브라우저에서 head의 인라인 `themeScript`를 실행한다.
-- `root.tsx` `App`: 브라우저 메모리에 React Query 캐시(`QueryClient`)를 만들고, `useBackendRestartRequired` 결과에 따라 재시작 안내 배너를 띄운다.
+- `root.tsx` `App`: `useBackendRestartRequired` 결과에 따라 재시작 안내 배너를 띄운다.
 
 ## Verification
 

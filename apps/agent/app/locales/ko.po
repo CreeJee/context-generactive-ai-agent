@@ -259,13 +259,6 @@ msgstr "다시 진단 받기"
 msgid "다시 진단 받기 (편집 내용 삭제)"
 msgstr "다시 진단 받기 (편집 내용 삭제)"
 
-#. Screen reader label of the X button that closes a dialog or panel
-#. Screen reader label of the X button that closes a dialog or panel
-#: app/components/ui/dialog.tsx
-#: app/components/ui/sheet.tsx
-msgid "닫기"
-msgstr "닫기"
-
 #: app/routes/_index.tsx
 msgid "대화, Goal 칸반 보드, 설정 UI는 Context Agent 데스크톱·웹 클라이언트에서 실행됩니다."
 msgstr "대화, Goal 칸반 보드, 설정 UI는 Context Agent 데스크톱·웹 클라이언트에서 실행됩니다."
@@ -368,20 +361,10 @@ msgstr "분석 세션 보기"
 msgid "분석 세션을 열 수 없습니다. 증상 제보문은 계속 작성·저장할 수 있습니다."
 msgstr "분석 세션을 열 수 없습니다. 증상 제보문은 계속 작성·저장할 수 있습니다."
 
-#. Screen reader label of a loading spinner
-#: app/components/ui/spinner.tsx
-msgid "불러오는 중"
-msgstr "불러오는 중"
-
 #. Author of a chat message in the evidence preview
 #: app/entry/report/report-bundle.tsx
 msgid "사용자"
 msgstr "사용자"
-
-#. Screen reader label of the button that shows or hides the sidebar
-#: app/components/ui/sidebar.tsx
-msgid "사이드바 열고 닫기"
-msgstr "사이드바 열고 닫기"
 
 #: app/root.tsx
 msgid "서버 연결이 바뀌었습니다. 페이지를 새로고침한 뒤 작업을 이어가 주십시오."

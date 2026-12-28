@@ -186,12 +186,9 @@ export default defineConfig({
                 // Wrappers the shadcn CLI ships without styles: callers give them their look.
                 // Keep components/ui identical to `shadcn add <name> --diff` before adding a name here.
                 {
-                  pattern:
-                    "^(Collapsible(Trigger|Content)?|TooltipTrigger|DropdownMenuTrigger|HoverCardTrigger)$",
+                  pattern: "^Collapsible(Trigger|Content)?$",
                   allow: ["layout", "color", "typography", "spacing", "shape", "effects", "motion"],
                 },
-                // The scroller's content is the conversation column; each screen sets its padding and gaps.
-                { pattern: "^MessageScrollerContent$", allow: ["layout", "spacing"] },
               ],
             },
           ],

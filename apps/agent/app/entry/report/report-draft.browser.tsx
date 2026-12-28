@@ -10,7 +10,6 @@ import "../../app.css";
 import ReportPage from "../../routes/report";
 import { DiagnosisText } from "./report-diagnosis-model";
 import { DraftEvidence, reportText, shareableText } from "./report-draft-model";
-import { reportHref } from "./report-link";
 
 const sdkCall = Effect.fn("ReportDraftBrowserTest.sdkCall")(<A,>(call: () => A | PromiseLike<A>) =>
   Effect.tryPromise({
@@ -20,15 +19,6 @@ const sdkCall = Effect.fn("ReportDraftBrowserTest.sdkCall")(<A,>(call: () => A |
 );
 
 describe("independent report entry", () => {
-  it.live("builds report link without a session or composer", () =>
-    Effect.sync(() => {
-      expect(reportHref(null, null)).toBe("/report");
-      expect(reportHref("project &1", "session/2")).toBe(
-        "/report?project=project+%261&session=session%2F2",
-      );
-    }),
-  );
-
   it.live("renders an editable draft without fetching session, run, or AI data", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -76,6 +66,53 @@ describe("independent report entry", () => {
         expect(preview).not.toBeNull();
         expect(preview?.hasAttribute("readonly")).toBe(false);
         expect(fetchedPaths).toEqual(["/api/reports/delivery"]);
+      }),
+    ),
+  );
+
+  it.live("asks once for the named session and its evidence, and again only on a retry", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const sessions = "/api/reports/sessions";
+        const evidence = "/api/reports/evidence";
+        const fetchedPaths: string[] = [];
+        const requests = (path: string) => fetchedPaths.filter((fetched) => fetched === path);
+        const fetch = vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+          const raw = input instanceof Request ? input.url : String(input);
+          fetchedPaths.push(new URL(raw, window.location.origin).pathname);
+          return Promise.resolve(new Response("", { status: 503 }));
+        });
+        const router = createMemoryRouter([{ path: "/report", Component: ReportPage }], {
+          initialEntries: ["/report?project=project-1&session=session-1"],
+        });
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            router.dispose();
+            fetch.mockRestore();
+          }),
+        );
+        const screen = yield* sdkCall(() =>
+          render(
+            <I18nProvider i18n={i18n}>
+              <RouterProvider router={router} />
+            </I18nProvider>,
+          ),
+        );
+        const reopen = screen.getByRole("button", { name: "분석 세션 다시 열기" });
+        const recollect = screen.getByRole("button", { name: "증거 묶음 다시 모으기" });
+        yield* sdkCall(() => expect.element(reopen).toBeVisible());
+        yield* sdkCall(() => expect.element(recollect).toBeVisible());
+        expect([requests(sessions).length, requests(evidence).length]).toEqual([1, 1]);
+
+        yield* sdkCall(() => reopen.click());
+        yield* sdkCall(() => expect.poll(() => requests(sessions).length).toBe(2));
+        yield* sdkCall(() => expect.element(reopen).toBeVisible());
+        expect(requests(evidence).length).toBe(1);
+
+        yield* sdkCall(() => recollect.click());
+        yield* sdkCall(() => expect.poll(() => requests(evidence).length).toBe(2));
+        yield* sdkCall(() => expect.element(recollect).toBeVisible());
+        expect(requests(sessions).length).toBe(2);
       }),
     ),
   );

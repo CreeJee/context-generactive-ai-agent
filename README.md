@@ -228,7 +228,7 @@ pnpm 워크스페이스 모노레포이고, Vite+(`vp`)로 설치·검사·테�
 
 - `vite.config.ts` — 저장소 전체 Vite+ 설정입니다. `lint`는 oxlint JS 플러그인 `vite-plus`, `anti-slop`(`lint/anti-slop/index.ts`), `anti-slop-effect`(`lint/anti-slop/effect/index.ts`), `@shadcn/lint`를 불러오고 `typeAware`·`typeCheck`로 실행합니다. `fmt`는 golden 파일(`**/__golden__/**`)을 포맷하지 않고, `staged`는 커밋 전에 `vp check --fix`를 실행하며, `run.cache`는 Vite Task 캐시를 켭니다.
 - `package.json` scripts — `build`(`agent#package`), `typecheck`(워크스페이스와 도구 tsconfig 전체), `ready`, `dev`, `test:browser`, `build:docker`, `start`.
-- anti-slop 규칙과 shadcn 규칙은 모두 `error`입니다. `apps/agent/app/components/ui/**`만 `shadcn/no-restyle`, `shadcn/no-arbitrary-values`, `shadcn/require-static-classes`를 끕니다.
+- anti-slop 규칙과 shadcn 규칙은 모두 `error`입니다. `apps/agent/app/components/ui/**`만 `shadcn/no-restyle`과 `react/only-export-components`를 끕니다.
 - 에이전트 작업 폴더(`.claude/**`, `.codex/**`, `.agents/**` 등)와 `lint/anti-slop/**`은 lint와 fmt 대상에서 뺍니다.
 
 ## Subdirectories & System Boundaries

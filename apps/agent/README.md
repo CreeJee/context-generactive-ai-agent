@@ -70,7 +70,7 @@ vp run smoke-package                  # 실행 파일을 저장소 밖에서 띄
 app/
   .server/     ManagedRuntime(agent.ts), 앱 API 핸들러(api/), MCP 창구(mcp.ts)
   entry/       report/(문제 제보 페이지의 모듈), shared/(페이지 공용 모듈)
-  components/  페이지가 쓰는 shadcn UI
+  components/  제보 페이지가 쓰는 배지와 접이식 패널(ui/)
   routes/      _index.tsx(엔진 상태), report.tsx, mcp.tsx, api/*
 server/        프로덕션 진입점: main.ts(CLI/acp), serve.ts(node:http + React Router, Host 검사, 정적 파일),
                runtime-assets.ts(실행 파일 자원 풀기), launch-project.ts(실행 폴더를 프로젝트로 열기)

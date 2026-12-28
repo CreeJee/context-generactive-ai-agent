@@ -27,7 +27,6 @@
       "entry": [
         "server/main.ts!",
         "app/**/*.browser.tsx",
-        "app/components/ui/*.tsx",
         "lingui.config.ts",
         "server/lingui.config.ts",
         "vite.browser.config.ts",
@@ -35,8 +34,6 @@
       ],
       // @react-router/dev enables Node SSR resolve conditions only when @react-router/node is in dependencies.
       "ignoreDependencies": ["@react-router/node"],
-      // UI component modules keep named subcomponents even before every caller uses them.
-      "ignoreIssues": { "app/components/ui/*.tsx": ["exports", "nsExports", "duplicates"] },
     },
     "packages/memory-agent": {
       "entry": ["scripts/*.ts", "eval/**/*.ts", "tests/support/*.ts", "lingui.config.ts"],
