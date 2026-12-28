@@ -41,7 +41,7 @@ import {
 } from "effect";
 import { StorageRoot } from "../config/storage-root.ts";
 import { isPlatformError, type PlatformError } from "effect/PlatformError";
-import { MissingVariable, expandVariablesResult } from "../mcp/config.ts";
+import { MissingVariable, expandVariables } from "../mcp/config.ts";
 import { SecretRedactor } from "../secrets/redactor.ts";
 import type { ExternalAgentFailureCode, ShownFailure } from "../runtime/shown-failure.ts";
 import type { Project } from "../projects/projects.ts";
@@ -434,8 +434,7 @@ const make = Effect.gen(function* () {
     link: Link,
   ): Effect.Effect<Live, AttemptFailure> =>
     Effect.gen(function* () {
-      const expand = (value: string) =>
-        Effect.fromResult(expandVariablesResult(value, process.env));
+      const expand = (value: string) => Effect.fromResult(expandVariables(value, process.env));
       const env = {
         // The agent logs in its own official way; the app's ChatGPT and Kagi secrets are not passed.
         ...getDefaultEnvironment(),

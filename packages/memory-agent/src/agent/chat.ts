@@ -5,7 +5,13 @@ import { Result, Function as EffectFunction } from "effect";
 import { isTruthy } from "../truthy.ts";
 import { Array as EffectArray, HashMap, HashSet, DateTime, Predicate } from "effect";
 import { modelFailureOf, runChat, type RunHook } from "../loop/run.ts";
-import { cutOutside, finishedRun, retriedAfter, RunStore, type StoredRun } from "../loop/store.ts";
+import {
+  cutOutside,
+  completedOrInterrupted,
+  retriedAfter,
+  RunStore,
+  type StoredRun,
+} from "../loop/store.ts";
 import { chatSnapshot } from "../chat-state/snapshot.ts";
 import { projectInstructionsHook } from "./project-instructions.ts";
 import { pageStatements, withPageStatements } from "./page-statements.ts";
@@ -189,7 +195,6 @@ import {
   WorkflowExecutionState,
 } from "../workflow/execution.ts";
 import { GoalExecutions } from "../workflow/goal-execution.ts";
-import { OwnerWorkflowAdmissionResult } from "../workflow/owner-workflow-storage.ts";
 import { ProviderRetries } from "../workflow/provider-retry.ts";
 import { externalModel, shownExternalFailure } from "../model/external.ts";
 import {
@@ -1158,7 +1163,8 @@ const make = Effect.gen(function* () {
     const finalized = yield* Ref.make(false);
     const hook: RunHook = {
       // Waiting for the user is a finish; `finalize` leaves it.
-      ended: (_scope, end) => Ref.set(terminalOutcome, finishedRun(end) ? "completed" : "failed"),
+      ended: (_scope, end) =>
+        Ref.set(terminalOutcome, completedOrInterrupted(end) ? "completed" : "failed"),
     };
     // Hooks only capture the candidate terminal outcome. `finalize` runs after the run's whole
     // stream has stopped, hooks included, so a later audited finalizer can still downgrade an
@@ -1591,7 +1597,9 @@ const make = Effect.gen(function* () {
         // response schemas and approval arguments before executing any tool.
         const pendingResume =
           parentRunId !== undefined && (resume?.length ?? 0) > 0
-            ? yield* runStore.pendingInterruptsOfRun(sessionId, parentRunId)
+            ? (yield* runStore.pendingInterrupts(sessionId)).filter(
+                (interrupt) => interrupt.runId === parentRunId,
+              )
             : [];
         const resumeRunId =
           pendingResume.length > 0 &&
@@ -1966,8 +1974,8 @@ const make = Effect.gen(function* () {
         });
 
         /**
-         * Binds a Goal's new run and starts its durable execution: the run's binding, or the
-         * refusal of the run.
+         * Binds a Goal's new run and starts its durable execution, or answers the refusal of the
+         * run.
          */
         const admitGoalRun = (goalInstanceId: string, workflowRevisionId: number) =>
           Effect.gen(function* () {
@@ -1984,20 +1992,13 @@ const make = Effect.gen(function* () {
             return yield* goalExecutions
               .admitAndStart(
                 payload,
-                runBindings.bind(
-                  sessionId,
-                  runId,
-                  workflowRevisionId,
-                  resumeRunId,
-                  "commit",
-                  leaveStarting,
-                ),
+                runBindings.bind(sessionId, runId, workflowRevisionId, resumeRunId, leaveStarting),
               )
               .pipe(
-                Effect.map((admitted) =>
-                  OwnerWorkflowAdmissionResult.$is("existing")(admitted)
+                Effect.map((admission) =>
+                  admission === "existing"
                     ? Result.fail<Refusal>({ error: "run_id_conflict" })
-                    : Result.succeed(admitted.value),
+                    : Result.void,
                 ),
                 Effect.catch((error) =>
                   error.pipe(

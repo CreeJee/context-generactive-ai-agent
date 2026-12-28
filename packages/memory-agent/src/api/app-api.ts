@@ -126,7 +126,6 @@ export {
   McpToolHint,
   mcpHint,
   mcpHintDefaults,
-  mcpHintSource,
   type McpToolView,
 } from "../mcp/contracts.ts";
 export { AppChangedEvent, AppReadyEvent } from "../events/contracts.ts";

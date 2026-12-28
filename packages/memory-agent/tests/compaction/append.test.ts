@@ -212,7 +212,7 @@ testAgent()("requests append to the one before", (it) => {
           }),
         { concurrency: 1 },
       );
-      expect(next.map(({ messages }) => messages)).toEqual([
+      expect(next.map(({ sent }) => sent.messages)).toEqual([
         [...before, memo, asked],
         [...before, memo, asked],
       ]);
@@ -278,8 +278,8 @@ testAgent()("requests append to the one before", (it) => {
         prefix,
       });
       expect(next.basis).toEqual(RequestBasis.Appended());
-      expect(next.messages.filter((message) => message === leads)).toHaveLength(1);
-      expect(next.messages.at(-1)).toEqual(joined);
+      expect(next.sent.messages.filter((message) => message === leads)).toHaveLength(1);
+      expect(next.sent.messages.at(-1)).toEqual(joined);
     }),
   );
 

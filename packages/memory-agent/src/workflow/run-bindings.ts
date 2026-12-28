@@ -1,27 +1,9 @@
-import { Context, Data, DateTime, Effect, HashMap, Layer, Option, Ref, Schema } from "effect";
-import { SqlClient, type SqlError, SqlSchema } from "effect/sql";
+import { Context, DateTime, Effect, HashMap, Layer, Option, Ref, Schema } from "effect";
+import { SqlClient, SqlSchema } from "effect/sql";
+import { GoalExecutionAdmissionRefused } from "./goal-execution-contracts.ts";
 
-export type RunBinding = {
-  readonly runId: string;
-  readonly sessionId: string;
-  readonly goalInstanceId: string;
-  readonly goalVersion: number;
-  readonly planVersion: number | null;
-  readonly workflowRevisionId: number;
-};
-
-export type Admission = Data.TaggedEnum<{
-  bound: { readonly binding: RunBinding };
-  refused: {
-    readonly reason:
-      | "legacy_unbound"
-      | "workflow_changed"
-      | "run_id_conflict"
-      | "approval_pending"
-      | "run_in_progress";
-  };
-}>;
-export const Admission = Data.taggedEnum<Admission>();
+const refuse = (reason: GoalExecutionAdmissionRefused["reason"]) =>
+  Effect.fail(GoalExecutionAdmissionRefused.make({ reason }));
 
 /**
  * The runs this process admitted whose start has not ended, run id to session id. A start leaves
@@ -105,18 +87,21 @@ export const workflowRunBindings = Effect.gen(function* () {
     return Option.map(starting, (row) => row.run_id);
   });
 
+  /**
+   * Binds the run to the session's Goal as it is at `expectedRevisionId` and enters it in the
+   * starting set, or fails with why it may not start. `onEntered` is set to what takes it out.
+   */
   const bind = (
     sessionId: string,
     runId: string,
     expectedRevisionId: number,
-    resumeRunId?: string,
-    mode: "commit" | "preview" = "commit",
+    resumeRunId = "",
     onEntered?: Ref.Ref<Effect.Effect<void>>,
   ) =>
     sql.withTransaction(
-      Effect.gen(function* (): Effect.fn.Return<Admission, SqlError.SqlError | Schema.SchemaError> {
+      Effect.gen(function* () {
         const goal = yield* identity(sessionId);
-        if (Option.isNone(goal)) return Admission.refused({ reason: "legacy_unbound" });
+        if (Option.isNone(goal)) return yield* refuse("legacy_unbound");
         const state = Option.getOrUndefined(yield* latest(sessionId));
         if (
           state === undefined ||
@@ -124,46 +109,26 @@ export const workflowRunBindings = Effect.gen(function* () {
           state.goal_instance_id !== goal.value.goal_instance_id ||
           state.goal_version === null
         )
-          return Admission.refused({ reason: "workflow_changed" });
-        if ((yield* claimed(runId)).length > 0)
-          return Admission.refused({ reason: "run_id_conflict" });
-        if ((yield* awaitingApproval(sessionId, resumeRunId ?? "")).length > 0)
-          return Admission.refused({ reason: "approval_pending" });
-        if (Option.isSome(yield* inProgress(sessionId, resumeRunId ?? "")))
-          return Admission.refused({ reason: "run_in_progress" });
+          return yield* refuse("workflow_changed");
+        if ((yield* claimed(runId)).length > 0) return yield* refuse("run_id_conflict");
+        if ((yield* awaitingApproval(sessionId, resumeRunId)).length > 0)
+          return yield* refuse("approval_pending");
+        if (Option.isSome(yield* inProgress(sessionId, resumeRunId)))
+          return yield* refuse("run_in_progress");
         const at = DateTime.formatIso(yield* DateTime.now);
-        yield* Effect.when(
-          Effect.andThen(
-            sql`
-              INSERT INTO workflow_run_bindings
-                (run_id, session_id, goal_instance_id, goal_version, plan_version, workflow_revision_id, created_at)
-              VALUES (${runId}, ${sessionId}, ${goal.value.goal_instance_id}, ${state.goal_version},
-                ${state.plan_version}, ${state.id}, ${at})`,
-            // The start that put the run in the set is the one that takes it out.
-            Effect.andThen(
-              onEntered === undefined ? Effect.void : Ref.set(onEntered, startingRuns.leave(runId)),
-              startingRuns.enter(sessionId, runId),
-            ),
-          ),
-          Effect.succeed(mode === "commit"),
-        );
-        return Admission.bound({
-          binding: {
-            runId,
-            sessionId,
-            goalInstanceId: goal.value.goal_instance_id,
-            goalVersion: state.goal_version,
-            planVersion: state.plan_version,
-            workflowRevisionId: state.id,
-          },
-        });
+        yield* sql`
+          INSERT INTO workflow_run_bindings
+            (run_id, session_id, goal_instance_id, goal_version, plan_version, workflow_revision_id, created_at)
+          VALUES (${runId}, ${sessionId}, ${goal.value.goal_instance_id}, ${state.goal_version},
+            ${state.plan_version}, ${state.id}, ${at})`;
+        // The start that put the run in the set is the one that takes it out.
+        if (onEntered !== undefined) yield* Ref.set(onEntered, startingRuns.leave(runId));
+        yield* startingRuns.enter(sessionId, runId);
       }),
     );
   return {
     bind,
     /** The run of the session that holds it, other than `resumeRunId`; see `inProgress`. */
     inProgress: (sessionId: string, resumeRunId = "") => inProgress(sessionId, resumeRunId),
-    preview: (sessionId: string, runId: string, revisionId: number) =>
-      bind(sessionId, runId, revisionId, undefined, "preview"),
   };
 });

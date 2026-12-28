@@ -12,7 +12,7 @@ import {
   type CheckedCutCall,
   type CutCall,
   CutCallCheck,
-  finishedRun,
+  completedOrInterrupted,
   type RunEnd,
 } from "../loop/store.ts";
 import { optionalProperty } from "../optional-property.ts";
@@ -146,7 +146,7 @@ export const heardBy: {
 } & typeof heardByBody = EffectFunction.dual(2, heardByBody);
 function heardByBody(end: RunEnd, conversation: ReadonlyArray<StoredMessage>) {
   const said = toldIn(conversation);
-  return finishedRun(end) ? said.told : said.answered;
+  return completedOrInterrupted(end) ? said.told : said.answered;
 }
 
 /**

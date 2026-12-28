@@ -16,7 +16,7 @@
 - `EditorMcpServers` — `Context.Service`(`memory-agent/mcp/editor-servers/EditorMcpServers`)이고 `EditorMcpServers.layer`로 만든다. 대화(root 대화 id)마다 에디터가 붙인 서버 목록을 메모리에 둔다. `replace(sessionId, servers)`는 목록을 바꾸고(빈 목록은 지운다) 이전 목록과 받은 목록을 돌려준다. `of(sessionId)`는 지금 목록이다. `McpServers`가 이 서비스를 쓰므로 `layers.ts`가 `McpServers.layer` 아래에 넣는다
 - `EditorMcpServer` / `EditorMcpServerView` / `editorServerView` — `contracts.ts`의 Schema. ACP가 보내는 모양 그대로다: `stdio{name,command,args,env}` 또는 `http{name,url,headers}`이고 `env`와 `headers`는 `{name,value}` 목록이다. 둘 다 선택 필드 `own`을 가진다. 에디터 자신의 서버라는 표시이고, 브리지가 에디터가 initialize 때 밝힌 이름으로 붙인다. View는 이름과 전송 방식(`stdio`/`http`)만 가진다
 - `usableEditorServerName` / `editorServerFingerprint` — 에디터 서버의 이름 규칙 `^[A-Za-z0-9_-]{1,49}$`, 그리고 항목과 작업 폴더의 sha256 지문(dual). 지문은 메모리에서 연결을 다시 쓸지 정할 때만 쓴다
-- `McpToolHint` / `McpToolView` / `McpHintValues` / `noMcpHints` / `mcpHintDefaults` / `mcpHint` / `mcpHintSource` — MCP 표준 `ToolAnnotations`의 네 힌트(`readOnly`, `destructive`, `idempotent`, `openWorld`). 도구 뷰는 서버가 준 값(`server`)과 사용자가 정한 값(`user`)을 따로 들고, `mcpHint`는 사용자 값 → 서버 값 → 표준 기본값(`false`, `true`, `false`, `true`) 순서로 정한다. `mcpHintSource`는 그 값을 누가 정했는지(`user`/`server`/`default`)다
+- `McpToolHint` / `McpToolView` / `McpHintValues` / `noMcpHints` / `mcpHintDefaults` / `mcpHint` — MCP 표준 `ToolAnnotations`의 네 힌트(`readOnly`, `destructive`, `idempotent`, `openWorld`). 도구 뷰는 서버가 준 값(`server`)과 사용자가 정한 값(`user`)을 따로 들고, `mcpHint`는 사용자 값 → 서버 값 → 표준 기본값(`false`, `true`, `false`, `true`) 순서로 정한다
 - `McpServerState` — 상태 `untrusted`/`changed`/`trusted`/`connected{tools: McpToolView[]}`/`failed{failure}`/`needsLogin{failure}`/`loggingIn{authorizationUrl}`. 타입은 `contracts.ts`에서 오고, `servers.ts`가 같은 이름의 `Data.taggedEnum` 생성자를 둔다. 설정 화면이 서버마다 표시한다
 - `McpScope` / `McpServerView` / `McpOverview` — `contracts.ts`의 Schema. 설정 위치(global/project), 설정 화면용 서버 뷰(scope, name, transport, 비밀을 가린 target, envNames, headerNames, shadowed, signedIn, state)와 파일별 오류 목록. 에디터가 붙인 서버는 여기에 없다
 - `McpServerGuide` / `McpRunTools` — 서버가 연결 때 보낸 사용 안내문, 그리고 실행에 쓸 `RunTool[]`, guides, 에디터 자신의 서버(`own`)에서 온 도구 이름(`editorOwn`)의 묶음
@@ -37,7 +37,7 @@
 - `ConfiguredServer` / `McpFileRead` — 파싱된 서버(scope, name, config, fingerprint)와 파일 읽기 결과(path, servers, error)
 - `fingerprintOf` — 인코딩한 설정 JSON의 sha256 지문
 - `readMcpFile` — `FileSystem`으로 MCP 설정 파일을 읽어 `McpFileRead`를 돌려주는 Effect(dual, span `mcp.readConfig`)
-- `MissingVariable` / `expandVariablesResult` / `expandVariables` — `${NAME}`을 환경변수로 치환한다. 값이 없으면 변수 이름만 담은 TaggedError를 낸다. `expandVariables`는 SDK transport 빌더용으로 throw하는 동기 버전이다
+- `MissingVariable` / `expandVariables` — `${NAME}`을 환경변수로 치환한다. 값이 없으면 변수 이름만 담은 TaggedError를 `Result`로 돌려준다
 - `McpConnectFailed` / `McpToolFailed` — 연결 실패 오류, 그리고 도구 호출 오류(서버 오류·입력 요청·결과 없음)
 - `connectClient` — SDK `Client`를 `versionNegotiation: auto`로 transport에 연결한다. 실패하면 client를 닫는다
 - `listTools` — 서버 도구 목록을 돌려준다. 서버가 task 호출을 지원하지 않으면 task 필수 도구를 뺀다

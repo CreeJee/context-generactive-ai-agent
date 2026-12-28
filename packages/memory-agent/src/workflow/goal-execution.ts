@@ -6,8 +6,8 @@ import {
   type ExecutionSaturated,
 } from "../runtime/execution-admission.ts";
 import { executionSubjects } from "./execution-subjects.ts";
-import { Admission, type RunBinding } from "./run-bindings.ts";
 import {
+  GoalExecutionAdmissionRefused,
   GoalExecutionError,
   GoalExecutionPayload,
   GoalExecutionSuccess,
@@ -22,20 +22,6 @@ import {
   OwnerWorkflowStorageError,
   type OwnerWorkflowAdmissionResult,
 } from "./owner-workflow-storage.ts";
-
-export class GoalExecutionAdmissionRefused extends Schema.TaggedError<
-  GoalExecutionAdmissionRefused,
-  { readonly brand: unique symbol }
->()("GoalExecutionAdmissionRefused", {
-  reason: Schema.Literals([
-    "legacy_unbound",
-    "workflow_changed",
-    "run_id_conflict",
-    "approval_pending",
-    "run_in_progress",
-    "owner_mismatch",
-  ]),
-}) {}
 
 const goalExecutionWorkflow = "GoalExecution";
 
@@ -95,9 +81,9 @@ const make = Effect.gen(function* () {
      */
     admitAndStart: <E>(
       payload: GoalExecutionPayloadType,
-      bind: Effect.Effect<Admission, E>,
+      bind: Effect.Effect<void, E>,
     ): Effect.Effect<
-      OwnerWorkflowAdmissionResult<RunBinding>,
+      OwnerWorkflowAdmissionResult,
       GoalExecutionAdmissionRefused | OwnerWorkflowStorageError | ExecutionSaturated | E
     > =>
       executionAdmission.run(
@@ -107,29 +93,23 @@ const make = Effect.gen(function* () {
           const admitted = yield* admission
             .admit(
               { workflow: GoalExecution, executionId, payload },
-              Effect.flatMap(
+              // The subject is written with the binding and the execution, in one transaction.
+              Effect.andThen(
                 bind,
-                Admission.$match({
-                  // The subject is written with the binding and the execution, in one transaction.
-                  bound: ({ binding }) =>
-                    subjects
-                      .record(executionId, {
-                        sessionId: payload.identity.sessionId,
-                        runId: payload.identity.runId,
-                      })
-                      .pipe(
-                        Effect.mapError((cause) =>
-                          OwnerWorkflowStorageError.make({
-                            operation: "execution.subject",
-                            reason: "database",
-                            cause,
-                          }),
-                        ),
-                        Effect.as(binding),
-                      ),
-                  refused: ({ reason }) =>
-                    Effect.fail(GoalExecutionAdmissionRefused.make({ reason })),
-                }),
+                subjects
+                  .record(executionId, {
+                    sessionId: payload.identity.sessionId,
+                    runId: payload.identity.runId,
+                  })
+                  .pipe(
+                    Effect.mapError((cause) =>
+                      OwnerWorkflowStorageError.make({
+                        operation: "execution.subject",
+                        reason: "database",
+                        cause,
+                      }),
+                    ),
+                  ),
               ),
             )
             .pipe(

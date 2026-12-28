@@ -11,7 +11,7 @@ import { defaultSummaryStartPercent } from "./compaction-policy.ts";
 import { ApiUsage } from "./api-usage.ts";
 import { fallbackLogged, logDefect } from "../runtime/logged-failures.ts";
 import type { RunHook } from "../loop/run.ts";
-import { finishedRun, RunStore } from "../loop/store.ts";
+import { completedOrInterrupted, RunStore } from "../loop/store.ts";
 import {
   budgetFor,
   compactionStateEffect,
@@ -130,9 +130,10 @@ const make = Effect.fnUntraced(function* (automatic: boolean) {
      */
     hookFor: (sessionId: string, selection: ModelSelection | null): RunHook => ({
       ended: (_scope, end) =>
-        Effect.when(inBackground(sessionId, selection), Effect.succeed(finishedRun(end))).pipe(
-          Effect.asVoid,
-        ),
+        Effect.when(
+          inBackground(sessionId, selection),
+          Effect.succeed(completedOrInterrupted(end)),
+        ).pipe(Effect.asVoid),
     }),
   };
 });

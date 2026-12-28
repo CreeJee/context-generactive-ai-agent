@@ -73,7 +73,7 @@ import {
 import { EditorMcpServers, editorServerFingerprint } from "./editor-servers.ts";
 import {
   McpServerConfig,
-  expandVariablesResult,
+  expandVariables,
   globalMcpFile,
   projectMcpFile,
   readMcpFile,
@@ -477,7 +477,7 @@ const runToolOf = (tool: ServerTool): RunTool =>
     handler: (args) => tool.call(args).pipe(Effect.withSpan("McpServers.call")),
   });
 
-const expanded = (value: string) => Effect.fromResult(expandVariablesResult(value, process.env));
+const expanded = (value: string) => Effect.fromResult(expandVariables(value, process.env));
 
 const expandedRecord = (values: Readonly<Record<string, string>>) =>
   Effect.map(

@@ -61,7 +61,7 @@
 - SQLite `subagents` 표를 다룬다. 시작 시 running 행을 `UPDATE ... status = 'interrupted'`로 바꾼다. `INSERT INTO subagents`로 행을 만들고, status, instructions, last_answer, error, updated_at을 `UPDATE`한다. `SELECT`는 session_id에 name 또는 id를 더해 조회하고, 목록은 `created_at, rowid` 순으로 가져온다.
 - `WorkTraceStore`에 task, attempt, event를 기록한다. 실행 중에는 `trace.keepAlive(handle)` heartbeat를 scoped fiber로 fork한다. attempt 종료 event로 `attempt_completed`, `attempt_cancelled`, `attempt_failed`를 쓴다.
 - SQLite `sessions`에 자식 세션 행을 INSERT한다(있으면 그대로). `Recorder` hook이 자식 세션에 assistant·tool_call·tool_result node와 구조 edge를 쓴다. 출처를 찾으려고 `agent_invocations`를 SELECT한다.
-- `RunStore`(`finishedRun`)에 자식 run을 저장한다. `AppEvents.publishSession`으로 세션 이벤트를 발행한다.
+- `RunStore`에 자식 run을 저장한다. `AppEvents.publishSession`으로 세션 이벤트를 발행한다.
 - 자식 run의 AG-UI 이벤트를 메모리 run 로그(`memoryRunLogs`, 채팅의 것과 같은 모양)에 남긴다. 로그는 run 시작에 열리고 `run.accepted` 표시로 시작하며 run이 끝나면 닫힌다. 끝난 로그는 5분 남는다. 로그에 쓰지 못해도 자식은 멈추지 않고 경고만 남긴다. 화면은 단계가 저장되기 전의 글과 도구 호출을 이 로그로 본다(`followRun`). 재시작하면 로그는 없어진다.
 - 자식 모델 run은 `runChat`과 `ActiveProvider`를 통해 LLM provider를 호출한다(네트워크). `ApiUsage` hook으로 사용량 ledger를 기록한다.
 - 자식 tool 호출은 `runTool`과 `CodeTools`를 통해 공유 workspace의 파일을 읽고 쓸 수 있다. 권한은 `PermissionClassifier`, `PermissionReviews`, `RelayedApprovals`(`ApprovalRequester`)를 거친다.

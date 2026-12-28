@@ -47,7 +47,7 @@ import { nativePromise, runNativeEffect } from "../runtime/native-effect.ts";
 import type { McpLoginFailureCode, ShownFailure } from "../runtime/shown-failure.ts";
 import { sha256 } from "../runtime/synchronous-crypto.ts";
 import {
-  expandVariablesResult,
+  expandVariables,
   McpClientAuthentication,
   McpOAuthClient,
   McpOAuthConfig,
@@ -225,7 +225,7 @@ interface ClientSetup {
   readonly callbackHost: string | undefined;
 }
 
-const expand = (value: string) => Effect.fromResult(expandVariablesResult(value, process.env));
+const expand = (value: string) => Effect.fromResult(expandVariables(value, process.env));
 
 /** A PEM is passed as text; a JWK as its object. */
 const keyMaterial = (key: string) => Option.getOrElse(decodeJwk(key), () => key);

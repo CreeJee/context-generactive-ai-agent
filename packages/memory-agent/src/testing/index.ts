@@ -2,7 +2,6 @@ export { fakeEmbedderLayer, fakeVector } from "./fake-embedder.ts";
 export { inMemoryVectorIndexLayer } from "./in-memory-vector-index.ts";
 export {
   defaultTestResponder,
-  providerInvocation,
   responseGate,
   selectTestModel,
   testProvider,

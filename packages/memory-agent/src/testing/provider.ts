@@ -12,7 +12,6 @@ import {
   Cause,
   Deferred,
   Duration,
-  Function,
   Iterable,
   MutableHashMap,
   MutableRef,
@@ -445,14 +444,3 @@ export function testProvider(options: TestProviderOptions = {}): TestProvider {
     select: (runtime, model, effort) => runtime.runPromise(selectTestModel(model, effort)),
   };
 }
-
-const isProvider = Schema.is(Schema.Struct({ invocations: Schema.ObjectKeyword }));
-
-export const providerInvocation: {
-  (provider: TestProvider, index?: number): ScriptedInvocation | undefined;
-  (index?: number): (provider: TestProvider) => ScriptedInvocation | undefined;
-} = Function.dual(
-  (args) => isProvider(args[0]),
-  (provider: TestProvider, index = -1): ScriptedInvocation | undefined =>
-    index < 0 ? provider.invocations.at(index) : provider.invocations[index],
-);

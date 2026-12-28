@@ -112,7 +112,10 @@ export class ImportStoreFailed extends Schema.TaggedError<
   ImportStoreFailed,
   { readonly brand: unique symbol }
 >()("ImportStoreFailed", { reason: ImportStoreReason, cause: Schema.Defect() }) {}
-const stored = <A, E>(step: keyof typeof ImportStoreReason.cases, effect: Effect.Effect<A, E>) =>
+const mapStoreFailure = <A, E>(
+  step: keyof typeof ImportStoreReason.cases,
+  effect: Effect.Effect<A, E>,
+) =>
   Effect.mapError(effect, (cause) =>
     ImportStoreFailed.make({ reason: ImportStoreReason.cases[step].make({}), cause }),
   );
@@ -300,14 +303,14 @@ const make = (home: string) =>
     const foldWorktreeProjects = (placement: Placement) =>
       Effect.gen(function* () {
         yield* Effect.forEach(
-          yield* stored("Fold", foldCandidates()),
+          yield* mapStoreFailure("Fold", foldCandidates()),
           (project) =>
             Effect.gen(function* () {
               const resolved = (yield* placement.resolve(project.root, null)).path;
               if (resolved === project.root || project.owned) return;
               const { project: owner } = yield* projectOf(resolved);
               if (!isTruthy(owner) || owner.id === project.id) return;
-              yield* stored(
+              yield* mapStoreFailure(
                 "Fold",
                 Effect.gen(function* () {
                   yield* sql`UPDATE sessions SET worktree_path = coalesce(worktree_path, ${project.root})
@@ -339,7 +342,7 @@ const make = (home: string) =>
       placement: Placement,
     ) =>
       Effect.gen(function* () {
-        const existing = yield* stored(
+        const existing = yield* mapStoreFailure(
           "Mapping",
           readMapping({ source: transcript.source, externalId: transcript.externalId }),
         );
@@ -384,7 +387,10 @@ const make = (home: string) =>
         );
         if (!isTruthy(stats)) return 0;
         const cursor = Option.getOrNull(
-          yield* stored("Cursor", readCursor({ source: transcript.source, path: transcript.path })),
+          yield* mapStoreFailure(
+            "Cursor",
+            readCursor({ source: transcript.source, path: transcript.path }),
+          ),
         );
         const unchanged =
           cursor !== null && cursor.size === stats.size && cursor.mtime_ms === stats.mtimeMs;
@@ -408,7 +414,7 @@ const make = (home: string) =>
         const now = yield* nowIso;
         if (!isTruthy(sessionId)) {
           // Leave the offset at 0: if the folder comes back, the whole transcript is read.
-          yield* stored(
+          yield* mapStoreFailure(
             "Cursor",
             saveCursor(transcript, {
               cwd: start?.cwd ?? null,
@@ -466,14 +472,14 @@ const make = (home: string) =>
           {
             onNone: () => Effect.void,
             onSome: (message) =>
-              stored(
+              mapStoreFailure(
                 "Title",
                 sql`UPDATE sessions SET title = ${firstLine(message.text)}
                   WHERE id = ${sessionId} AND title IS NULL`,
               ),
           },
         );
-        yield* stored(
+        yield* mapStoreFailure(
           "Cursor",
           saveCursor(transcript, {
             cwd: start?.cwd ?? null,
@@ -525,7 +531,7 @@ const make = (home: string) =>
           const started: PassProgress = { checked: 0, total: found.length, written: 0, failed: 0 };
           yield* onProgress(started);
           const placement = yield* checkouts.forRoots(
-            yield* stored("WorktreeParents", knownRoots()),
+            yield* mapStoreFailure("WorktreeParents", knownRoots()),
           );
           yield* foldWorktreeProjects(placement);
           const progress = yield* Effect.reduce(
@@ -536,10 +542,13 @@ const make = (home: string) =>
                 Effect.map((written) => ({ written, failed: 0 })),
                 // A defect is not the transcript's: it stops the pass, and the watcher reports it.
                 Effect.catch((error) =>
-                  Effect.as(stored("FailureRecord", recordFailure(transcript, Cause.fail(error))), {
-                    written: 0,
-                    failed: 1,
-                  }),
+                  Effect.as(
+                    mapStoreFailure("FailureRecord", recordFailure(transcript, Cause.fail(error))),
+                    {
+                      written: 0,
+                      failed: 1,
+                    },
+                  ),
                 ),
                 Effect.map((outcome): PassProgress => ({
                   checked: before.checked + 1,
@@ -551,7 +560,7 @@ const make = (home: string) =>
               ),
           );
           // What git showed this pass outlives the worktrees it was seen through.
-          yield* stored("WorktreeParents", keepParents(yield* placement.seen));
+          yield* mapStoreFailure("WorktreeParents", keepParents(yield* placement.seen));
           return { progress, counts: countsOf(found) };
         }),
     };

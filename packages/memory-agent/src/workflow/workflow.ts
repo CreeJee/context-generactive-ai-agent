@@ -349,7 +349,7 @@ export class WorkflowStorageError extends Schema.TaggedError<
   WorkflowStorageError,
   { readonly brand: unique symbol }
 >()("WorkflowStorageError", { cause: Schema.Defect() }) {}
-const persisted = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+const mapStoreFailure = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.catchIf(
     effect,
     (error: E): error is Extract<E, SqlError.SqlError | Schema.SchemaError> =>
@@ -392,7 +392,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
      * opened the transaction first.
      */
     const transacted = <A, E>(effect: Effect.Effect<A, E>) =>
-      persisted(sql.withTransaction(effect));
+      mapStoreFailure(sql.withTransaction(effect));
     const stateJson = sql.literal(revisionStateSql("r"));
     const currentStates = sql.literal(currentStatesSql);
     const selectState = SqlSchema.findOneOption({
@@ -968,17 +968,17 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
       });
 
     return {
-      get: (sessionId: string) => persisted(get(sessionId)),
+      get: (sessionId: string) => mapStoreFailure(get(sessionId)),
       /** The session's current Goal as it stood at `version`; none when no revision holds it. */
       goalAt: (sessionId: string, version: number) =>
-        persisted(
+        mapStoreFailure(
           Effect.map(
             goalAtVersion({ sessionId, version }),
             Option.map((row) => row.goal_json),
           ),
         ),
       goalInstanceId: (sessionId: string) =>
-        persisted(
+        mapStoreFailure(
           goalIdentity(sessionId).pipe(
             Effect.map((row) =>
               Option.getOrNull(Option.map(row, (found) => found.goal_instance_id)),
@@ -991,7 +991,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
         // A state that needs no repair is only read. The write transaction, which waits for any
         // other writer while it holds the app's one connection, is for a repair alone. An active
         // board only keeps a running phase, so a state unchanged without one needs no board read.
-        Effect.flatMap(persisted(get(sessionId)), (current) =>
+        Effect.flatMap(mapStoreFailure(get(sessionId)), (current) =>
           Effect.flatMap(nowIso, (now) =>
             unchanged(reconciledState(current, now, false), current)
               ? Effect.succeed(current)
@@ -1014,7 +1014,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
         state: WorkflowState,
       ): Effect.Effect<WorkflowDisplay | null, WorkflowStorageError> =>
         goalStateOf(standingOf(state))._tag === "GoalChanged"
-          ? Effect.map(persisted(kanbanBoard(sessionId)), (kanban) =>
+          ? Effect.map(mapStoreFailure(kanbanBoard(sessionId)), (kanban) =>
               kanban ? "card_reclassifying" : null,
             )
           : Effect.succeed(null),
@@ -1023,7 +1023,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
        * Repairs every session whose stored Goal and Plan no transition makes, and returns their ids.
        * An active kanban board's orchestrator still uses its Plan, so its session is only logged.
        */
-      checkAll: persisted(storedStates()).pipe(
+      checkAll: mapStoreFailure(storedStates()).pipe(
         Effect.flatMap((rows) =>
           Effect.forEach(
             rows,
@@ -1032,7 +1032,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
                 Effect.flatMap((current) =>
                   Result.isSuccess(decodeGoalState(standingOf(current)))
                     ? Effect.succeed([])
-                    : Effect.flatMap(persisted(kanbanBoard(sessionId)), (kanban) =>
+                    : Effect.flatMap(mapStoreFailure(kanbanBoard(sessionId)), (kanban) =>
                         kanban
                           ? Effect.as(
                               Effect.logWarning("Kanban Goal left in a conflicting state", {
@@ -1182,7 +1182,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
        * Resolves every accepted request at startup. No run of an earlier process can still finish,
        * so only a completed run applies its request. Returns how many were resolved.
        */
-      resolveAbandonedNewGoalRequests: persisted(acceptedRequests()).pipe(
+      resolveAbandonedNewGoalRequests: mapStoreFailure(acceptedRequests()).pipe(
         Effect.flatMap((rows) =>
           Effect.forEach(
             rows,

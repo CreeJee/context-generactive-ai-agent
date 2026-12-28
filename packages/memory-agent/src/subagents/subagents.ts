@@ -505,11 +505,12 @@ const make = Effect.gen(function* () {
   yield* sql`UPDATE subagents SET status = 'interrupted', updated_at = ${yield* Clock.currentTimeMillis}
     WHERE status = 'running'`;
 
-  const stored = <A, E>(effect: Effect.Effect<A, E>) =>
+  const mapStoreFailure = <A, E>(effect: Effect.Effect<A, E>) =>
     Effect.mapError(effect, (cause) => SubagentOperationFailed.make({ operation: "store", cause }));
   /** The row a write returned; a write that matched nothing has no row to decode. */
-  const returned = <Row>(statement: Effect.Effect<ReadonlyArray<Row>, SqlError.SqlError>) =>
-    stored(Effect.flatMap(statement, (rows) => decodeRow(rows[0])));
+  const decodeReturnedRow = <Row>(
+    statement: Effect.Effect<ReadonlyArray<Row>, SqlError.SqlError>,
+  ) => mapStoreFailure(Effect.flatMap(statement, (rows) => decodeRow(rows[0])));
   const insert = Effect.fnUntraced(function* (row: {
     readonly sessionId: string;
     readonly name: string | null;
@@ -517,9 +518,9 @@ const make = Effect.gen(function* () {
     readonly parentRunId: string;
     readonly task: string;
   }) {
-    const id = yield* stored(crypto.uuidV4());
+    const id = yield* mapStoreFailure(crypto.uuidV4());
     const now = yield* Clock.currentTimeMillis;
-    return yield* returned(
+    return yield* decodeReturnedRow(
       sql`INSERT INTO subagents ${sql.insert({
         id,
         session_id: row.sessionId,
@@ -540,7 +541,7 @@ const make = Effect.gen(function* () {
     subagentId: string,
   ) =>
     Effect.flatMap(Clock.currentTimeMillis, (now) =>
-      returned(sql`UPDATE subagents SET status = 'running', instructions = ${instructions},
+      decodeReturnedRow(sql`UPDATE subagents SET status = 'running', instructions = ${instructions},
       parent_run_id = ${parentRunId}, last_task = ${task}, error = NULL, updated_at = ${now}
       WHERE id = ${subagentId} RETURNING *`),
     );
@@ -551,7 +552,7 @@ const make = Effect.gen(function* () {
     subagentId: string,
   ) =>
     Effect.flatMap(Clock.currentTimeMillis, (now) =>
-      stored(sql`UPDATE subagents SET status = ${status}, last_answer = ${answer}, error = ${error},
+      mapStoreFailure(sql`UPDATE subagents SET status = ${status}, last_answer = ${answer}, error = ${error},
       updated_at = ${now} WHERE id = ${subagentId}`),
     );
   const byName = SqlSchema.findOneOption({
@@ -566,7 +567,7 @@ const make = Effect.gen(function* () {
     execute: ({ sessionId, id }) =>
       sql`SELECT * FROM subagents WHERE session_id = ${sessionId} AND id = ${id}`,
   });
-  const byId = (sessionId: string, id: string) => stored(byIdRow({ sessionId, id }));
+  const byId = (sessionId: string, id: string) => mapStoreFailure(byIdRow({ sessionId, id }));
   /** The session's agents named with this prefix, other than `id`, that are not running. */
   const prefixedRows = SqlSchema.findAll({
     Request: Schema.Struct({ sessionId: Schema.String, prefix: Schema.String, id: Schema.String }),
@@ -577,7 +578,7 @@ const make = Effect.gen(function* () {
   });
   /** Gives the new agent `id` the cut calls of the earlier agents of its role. */
   const inheritCutCalls = (sessionId: string, id: string, role: AgentRole) =>
-    stored(
+    mapStoreFailure(
       Effect.flatMap(prefixedRows({ sessionId, prefix: role.prefix, id }), (rows) =>
         runStore.inheritCutCalls(
           subagentThreadId(id),
@@ -793,7 +794,7 @@ const make = Effect.gen(function* () {
   const childSession = (parentSessionId: string, threadId: string) =>
     Effect.flatMap(Clock.currentTimeMillis, (now) =>
       // The child works under the mode its parent had when it started.
-      stored(sql`INSERT INTO sessions (id, project_id, created_at, parent_session_id, permission_mode)
+      mapStoreFailure(sql`INSERT INTO sessions (id, project_id, created_at, parent_session_id, permission_mode)
         SELECT ${threadId}, project_id, ${DateTime.formatIso(DateTime.makeUnsafe(now))}, id,
           permission_mode
         FROM sessions WHERE id = ${parentSessionId}
@@ -812,7 +813,7 @@ const make = Effect.gen(function* () {
    * None for an attempt no recorded call started, such as a retry asked for from Work Trace.
    */
   const callOrigin = (parentSessionId: string, handle: AttemptHandle) =>
-    stored(invocationCall(handle.invocationId)).pipe(
+    mapStoreFailure(invocationCall(handle.invocationId)).pipe(
       Effect.flatMap(
         Option.match({
           onNone: () => Effect.succeedNone,
@@ -1031,7 +1032,6 @@ const make = Effect.gen(function* () {
     handle: AttemptHandle,
     controller: AbortController,
     start: ChildStart,
-    notifyParentImmediately = false,
   ) =>
     Effect.gen(function* () {
       yield* events.publishSession(binding.sessionId, "subagents");
@@ -1045,7 +1045,7 @@ const make = Effect.gen(function* () {
         "attempt_started",
         "Subagent started",
         null,
-        notifyParentImmediately,
+        false,
       );
       const progress = yield* Ref.make(childRunStart);
       yield* loopChildRun(
@@ -1113,10 +1113,7 @@ const make = Effect.gen(function* () {
           optionalProperty("messageId", Option.getOrUndefined(answerMessageId)),
         );
       const recordAndFinish = (ended: keyof typeof attemptEnds) =>
-        Effect.andThen(
-          record(ended, notifyParentImmediately),
-          finish(ended, answer, failureCode, row.id),
-        );
+        Effect.andThen(record(ended, false), finish(ended, answer, failureCode, row.id));
       // A stop that came after the run ended is read here, just before the next attempt would
       // start: the service's shutdown leaves the attempt live for the next start, as a crash
       // does; a person's stop ends the task, and the parent hears it failed.
@@ -1358,7 +1355,9 @@ const make = Effect.gen(function* () {
     // One transaction: two calls naming the same new agent must not both insert it.
     const { row, kind } = yield* sql.withTransaction(
       Effect.gen(function* () {
-        const existing = yield* stored(byName({ sessionId: binding.sessionId, name: agent }));
+        const existing = yield* mapStoreFailure(
+          byName({ sessionId: binding.sessionId, name: agent }),
+        );
         return yield* Option.match(existing, {
           onNone: () =>
             insert({
@@ -1597,7 +1596,7 @@ const make = Effect.gen(function* () {
           );
     });
 
-  const attemptState = (sessionId: string, taskId: string, attemptId: string) =>
+  const requireAttemptReport = (sessionId: string, taskId: string, attemptId: string) =>
     Effect.flatMap(trace.attemptReport({ sessionId, taskId, attemptId }), (found) =>
       Effect.fromOption(found, () =>
         WorkTraceRejected.make({
@@ -1612,7 +1611,7 @@ const make = Effect.gen(function* () {
     taskId: string,
     attemptId: string,
   ) {
-    const attempt = yield* attemptState(sessionId, taskId, attemptId);
+    const attempt = yield* requireAttemptReport(sessionId, taskId, attemptId);
     const gone = () => new Cause.UnknownError(new Error("Subagent no longer exists"));
     const subagentId = yield* Effect.fromOption(
       Option.liftPredicate(attempt.agentId, isTruthy),
@@ -1788,7 +1787,7 @@ const make = Effect.gen(function* () {
           // names its own call: the invocation's idempotency key would refuse a second one.
           const { row, handle } = yield* namedAttempt(
             owned,
-            `${binding.runId}:${yield* stored(crypto.uuidV4())}`,
+            `${binding.runId}:${yield* mapStoreFailure(crypto.uuidV4())}`,
             attempt.agent,
             attempt.message,
             attempt.instructions,
@@ -1870,7 +1869,7 @@ const make = Effect.gen(function* () {
      * waiting for the user are in `RelayedApprovals`.
      */
     statuses: (sessionId: string, ids: Option.Option<Arr.NonEmptyReadonlyArray<string>>) =>
-      stored(
+      mapStoreFailure(
         Option.match(ids, {
           onNone: () => statusBySession(sessionId),
           onSome: (named) => statusByIds({ sessionId, ids: named }),
@@ -1879,7 +1878,7 @@ const make = Effect.gen(function* () {
 
     /** Whether a child of the session is running. */
     hasRunning: (sessionId: string) =>
-      stored(Effect.map(runningChild(sessionId), (found) => found.running)),
+      mapStoreFailure(Effect.map(runningChild(sessionId), (found) => found.running)),
 
     /** One child of a session with its last task and answer. */
     find: (sessionId: string, subagentId: string) =>
@@ -1898,7 +1897,7 @@ const make = Effect.gen(function* () {
               (queued) => [Option.some<QueuedMessage>(queued), open] as const,
             )
           : Effect.succeed([Option.none<QueuedMessage>(), open] as const),
-      ).pipe(stored),
+      ).pipe(mapStoreFailure),
 
     /** A child's saved conversation. */
     transcript: (sessionId: string, subagentId: string) =>
@@ -1919,7 +1918,7 @@ const make = Effect.gen(function* () {
      * run is not the child's. A run of an earlier process has no log: reading it fails.
      */
     followRun: (subagentId: string, runId: string, offset: string) =>
-      Effect.flatMap(stored(runStore.run(runId)), (run) =>
+      Effect.flatMap(mapStoreFailure(runStore.run(runId)), (run) =>
         Effect.when(
           childLogs.follow(runId, offset),
           Effect.succeed(

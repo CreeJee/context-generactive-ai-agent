@@ -55,7 +55,7 @@ export class InterpretationStoreFailed extends Schema.TaggedError<
   InterpretationStoreFailed,
   { readonly brand: unique symbol }
 >()("InterpretationStoreFailed", { cause: Schema.Defect() }) {}
-const stored = <A, E>(effect: Effect.Effect<A, E>) =>
+const mapStoreFailure = <A, E>(effect: Effect.Effect<A, E>) =>
   Effect.mapError(effect, (cause) => InterpretationStoreFailed.make({ cause }));
 
 const make = Effect.gen(function* () {
@@ -98,7 +98,7 @@ const make = Effect.gen(function* () {
      * so graph walks and traces follow it; an unconfirmed one stays a question.
      */
     record: (interpretation: Omit<Interpretation, "createdAt">) =>
-      stored(
+      mapStoreFailure(
         Effect.when(
           Effect.gen(function* () {
             const createdAt = DateTime.formatIso(yield* DateTime.now);
@@ -126,7 +126,7 @@ const make = Effect.gen(function* () {
     targeting: (targetIds: readonly string[], status: Interpretation["status"]) =>
       targetIds.length === 0
         ? Effect.succeed(EffectArray.empty<Interpretation>())
-        : stored(
+        : mapStoreFailure(
             Effect.map(targetingRows({ targetIds, status }), (rows) => rows.map(toInterpretation)),
           ),
 
@@ -137,7 +137,7 @@ const make = Effect.gen(function* () {
     pendingChanges: (targetIds: readonly string[]) =>
       targetIds.length === 0
         ? Effect.succeed(EffectArray.empty<PendingChange>())
-        : stored(pendingChangeRows(targetIds)),
+        : mapStoreFailure(pendingChangeRows(targetIds)),
   };
 });
 

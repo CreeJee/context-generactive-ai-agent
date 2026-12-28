@@ -1,7 +1,7 @@
 import { DateTime, Effect, Fiber, Match, Schema, Stream } from "effect";
 import { expect } from "vite-plus/test";
 import { Nodes } from "../../src/memory/nodes.ts";
-import { Admission, workflowRunBindings } from "../../src/workflow/run-bindings.ts";
+import { workflowRunBindings } from "../../src/workflow/run-bindings.ts";
 import { Workflows } from "../../src/workflow/workflow.ts";
 import { chatApi } from "../support/chat-api.ts";
 import { eventsOf, streamedText } from "../support/chat-client.ts";
@@ -71,9 +71,7 @@ type Refusal = "approval-pending" | "starting" | "foreign-session" | "changed-go
 const refusedRequest = Effect.fnUntraced(function* (refusal: Refusal, session: string) {
   const reserved = `${session}:reserved`;
   const { id } = yield* latestRevision(session);
-  expect(
-    Admission.$is("bound")(yield* (yield* workflowRunBindings).bind(session, reserved, id)),
-  ).toBe(true);
+  yield* (yield* workflowRunBindings).bind(session, reserved, id);
   return yield* Match.value(refusal).pipe(
     Match.when("approval-pending", () =>
       Effect.gen(function* () {
@@ -209,9 +207,7 @@ testAgent({ testProvider: { delayedResponseGate: slowResponse.waitFor } })(
         const reserved = `${session}:reserved`;
         const { id } = yield* latestRevision(session);
         // Bound in this process and its run has not begun: the start is still going.
-        expect(
-          Admission.$is("bound")(yield* (yield* workflowRunBindings).bind(session, reserved, id)),
-        ).toBe(true);
+        yield* (yield* workflowRunBindings).bind(session, reserved, id);
         // A request with a bound run's id is refused before admission; its end must not leave.
         expect(yield* Effect.flip(post(session, reserved))).toEqual({
           error: "automatic_goal_admission_unavailable",

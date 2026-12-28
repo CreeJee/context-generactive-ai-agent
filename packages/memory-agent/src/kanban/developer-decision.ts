@@ -20,10 +20,7 @@ import {
   suspendedRetrySchedule,
 } from "../workflow/owner-workflow-engine.ts";
 import { executionSubjects } from "../workflow/execution-subjects.ts";
-import {
-  OwnerWorkflowAdmission,
-  OwnerWorkflowAdmissionResult,
-} from "../workflow/owner-workflow-storage.ts";
+import { OwnerWorkflowAdmission } from "../workflow/owner-workflow-storage.ts";
 import { Workflows, WorkflowStorageError } from "../workflow/workflow.ts";
 import { tagOf } from "../runtime/failure-tag.ts";
 import {
@@ -284,7 +281,8 @@ const make = Effect.gen(function* () {
       reason: KanbanStorageReason.cases.Storage.make({}),
       cause,
     });
-  const stored = <A, E>(effect: Effect.Effect<A, E>) => Effect.mapError(effect, storageFailed);
+  const mapStoreFailure = <A, E>(effect: Effect.Effect<A, E>) =>
+    Effect.mapError(effect, storageFailed);
   /** A request or answer this owner just stored is not there to read back. */
   const missing = KanbanStorageFailed.make({
     operation: "decision",
@@ -293,12 +291,12 @@ const make = Effect.gen(function* () {
   const decoded =
     <S extends Schema.Top & { readonly DecodingServices: never }>(schema: S) =>
     <A, E>(query: Effect.Effect<ReadonlyArray<A>, E>) =>
-      stored(Effect.flatMap(query, Schema.decodeUnknownEffect(Schema.Array(schema))));
+      mapStoreFailure(Effect.flatMap(query, Schema.decodeUnknownEffect(Schema.Array(schema))));
   /** Decodes the JSON an aggregate query builds, such as an array with one element per request. */
   const aggregated =
     <S extends Schema.Top & { readonly DecodingServices: never }>(schema: S) =>
     <A, E>(query: Effect.Effect<ReadonlyArray<A>, E>) =>
-      stored(
+      mapStoreFailure(
         Effect.flatMap(query, Schema.decodeUnknownEffect(AggregateRow)).pipe(
           Effect.flatMap(([row]) => Schema.decodeEffect(Schema.fromJsonString(schema))(row.value)),
         ),
@@ -391,7 +389,7 @@ const make = Effect.gen(function* () {
       aggregated(Schema.Array(StoredRequest)),
     );
   const countWhere = (conditions: ReadonlyArray<Condition>) =>
-    stored(
+    mapStoreFailure(
       Effect.flatMap(
         sql`SELECT count(*) AS count FROM ${decisionRequests} WHERE ${sql.and(conditions)}`,
         Schema.decodeUnknownEffect(CountRow),
@@ -427,9 +425,9 @@ const make = Effect.gen(function* () {
    */
   const appendFacts = (requestId: string, kind: DecisionKind) =>
     Effect.gen(function* () {
-      const json = yield* stored(encodeKind(kind));
+      const json = yield* mapStoreFailure(encodeKind(kind));
       const now = yield* Clock.currentTimeMillis;
-      const added = yield* stored(sql`
+      const added = yield* mapStoreFailure(sql`
         INSERT INTO human_decision_facts (execution_id, seq, kind_json, observed_at)
         SELECT request.request_id, request.facts_seq + 1, ${json}, ${now} FROM ${decisionRequests}
         WHERE request.request_id = ${requestId} AND request.state = 'Pending'
@@ -453,7 +451,7 @@ const make = Effect.gen(function* () {
   ) =>
     Effect.gen(function* () {
       const now = DateTime.formatIso(DateTime.makeUnsafe(yield* Clock.currentTimeMillis));
-      yield* stored(sql`INSERT OR IGNORE INTO human_decision_closures
+      yield* mapStoreFailure(sql`INSERT OR IGNORE INTO human_decision_closures
         (execution_id, reason, closed_at) VALUES (${request.requestId}, ${reason}, ${now})`);
       yield* provideEngine(DeveloperDecisionExecution.interrupt(request.requestId));
       yield* events.publishSession(request.sessionId, "run-state");
@@ -548,8 +546,8 @@ const make = Effect.gen(function* () {
           ),
           Match.exhaustive,
         );
-        const json = yield* stored(encodeKind(input.kind));
-        const admitted = yield* stored(
+        const json = yield* mapStoreFailure(encodeKind(input.kind));
+        const admitted = yield* mapStoreFailure(
           admission.admit(
             { workflow: DeveloperDecisionExecution, executionId: requestId, payload },
             insertFacts(requestId, 1, json).pipe(
@@ -562,7 +560,7 @@ const make = Effect.gen(function* () {
         // A concurrent request for the same occasion admitted first; these facts join it.
         yield* Effect.when(
           appendFacts(requestId, input.kind),
-          Effect.succeed(OwnerWorkflowAdmissionResult.$is("existing")(admitted)),
+          Effect.succeed(admitted === "existing"),
         );
         yield* provideEngine(DeveloperDecisionExecution.execute(payload, { discard: true }));
         yield* events.publishSession(input.sessionId, "run-state");

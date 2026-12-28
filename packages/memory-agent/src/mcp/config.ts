@@ -390,10 +390,10 @@ export class MissingVariable extends Schema.TaggedError<
 const variablePattern = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
 
 /** Replaces `${NAME}` with the app's environment, so secrets can stay out of the file. */
-export const expandVariablesResult: {
+export const expandVariables: {
   (env: NodeJS.ProcessEnv): (value: string) => Result.Result<string, MissingVariable>;
-} & typeof expandVariablesResultBody = EffectFunction.dual(2, expandVariablesResultBody);
-function expandVariablesResultBody(
+} & typeof expandVariablesBody = EffectFunction.dual(2, expandVariablesBody);
+function expandVariablesBody(
   value: string,
   env: NodeJS.ProcessEnv,
 ): Result.Result<string, MissingVariable> {
@@ -405,12 +405,4 @@ function expandVariablesResultBody(
     onNone: () =>
       Result.succeed(value.replace(variablePattern, (_, name: string) => env[name] ?? "")),
   });
-}
-
-/** `expandVariablesResult` for synchronous SDK transport builders, which throw the typed error. */
-export const expandVariables: {
-  (env: NodeJS.ProcessEnv): (value: string) => ReturnType<typeof expandVariablesBody>;
-} & typeof expandVariablesBody = EffectFunction.dual(2, expandVariablesBody);
-function expandVariablesBody(value: string, env: NodeJS.ProcessEnv): string {
-  return Result.getOrThrow(expandVariablesResult(value, env));
 }

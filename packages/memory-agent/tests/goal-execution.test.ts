@@ -6,16 +6,14 @@ import { describe, expect } from "vite-plus/test";
 import { Database } from "../src/db/database.ts";
 import { ExecutionAdmission } from "../src/runtime/execution-admission.ts";
 import {
+  GoalExecutionAdmissionRefused,
   GoalExecutionErrorReason,
   GoalExecutionPayload,
   GoalExecutionSuccess,
 } from "../src/workflow/goal-execution-contracts.ts";
-import { Admission } from "../src/workflow/run-bindings.ts";
 import { workflowName } from "../src/workflow/owner-workflow-engine.ts";
-import { OwnerWorkflowAdmissionResult } from "../src/workflow/owner-workflow-storage.ts";
 import {
   GoalExecution,
-  GoalExecutionAdmissionRefused,
   GoalExecutions,
   goalExecutionLayer,
 } from "../src/workflow/goal-execution.ts";
@@ -30,15 +28,6 @@ const payload = GoalExecutionPayload.make({
     workflowRevisionId: 7,
   },
 });
-
-const binding = {
-  runId: "run-1",
-  sessionId: "session-1",
-  goalInstanceId: "goal-1",
-  goalVersion: 3,
-  planVersion: 2,
-  workflowRevisionId: 7,
-} as const;
 
 const withGoalExecutions = <A, E, R>(
   use: () => Effect.Effect<A, E, R | GoalExecutions | SqlClient.SqlClient>,
@@ -72,12 +61,11 @@ describe("GoalExecution workflow", () => {
         const binds = MutableRef.make(0);
         const admitted = yield* goals.admitAndStart(
           payload,
-          Effect.sync((): Admission => {
+          Effect.sync(() => {
             MutableRef.increment(binds);
-            return Admission.bound({ binding });
           }),
         );
-        expect(admitted).toEqual(OwnerWorkflowAdmissionResult.admitted({ value: binding }));
+        expect(admitted).toBe("admitted");
 
         const executionId = yield* GoalExecution.executionId(payload);
         expect(
@@ -110,9 +98,8 @@ describe("GoalExecution workflow", () => {
         Effect.gen(function* () {
           const goals = yield* GoalExecutions;
           const binds = MutableRef.make(0);
-          const bind = Effect.sync((): Admission => {
+          const bind = Effect.sync(() => {
             MutableRef.increment(binds);
-            return Admission.bound({ binding });
           });
           yield* goals.admitAndStart(payload, bind);
           yield* Effect.forEach(
@@ -144,10 +131,7 @@ describe("GoalExecution workflow", () => {
     withGoalExecutions(() =>
       Effect.gen(function* () {
         const goals = yield* GoalExecutions;
-        yield* goals.admitAndStart(
-          payload,
-          Effect.succeed<Admission>(Admission.bound({ binding })),
-        );
+        yield* goals.admitAndStart(payload, Effect.void);
         yield* goals.fail(
           payload,
           GoalExecutionErrorReason.cases.ExecutionFailed.make({
@@ -172,13 +156,15 @@ describe("GoalExecution workflow", () => {
           .admitAndStart(
             payload,
             sqlRun("INSERT INTO goal_execution_binding_probe VALUES (?)", "rolled-back").pipe(
-              Effect.as<Admission>(Admission.refused({ reason: "workflow_changed" })),
               Effect.provideService(SqlClient.SqlClient, sql),
               Effect.orDie,
+              Effect.andThen(
+                Effect.fail(GoalExecutionAdmissionRefused.make({ reason: "workflow_changed" })),
+              ),
             ),
           )
           .pipe(Effect.flip);
-        expect(failure).toBeInstanceOf(GoalExecutionAdmissionRefused);
+        expect(failure).toEqual(GoalExecutionAdmissionRefused.make({ reason: "workflow_changed" }));
         expect(yield* sqlAll("SELECT id FROM goal_execution_binding_probe")).toEqual([]);
         expect(yield* sqlAll("SELECT execution_id FROM owner_workflow_executions")).toEqual([]);
       }),

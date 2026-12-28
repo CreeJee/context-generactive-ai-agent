@@ -774,7 +774,7 @@ const clearedOldest = <M extends ConversationMessage>(
 const keptAtMost = 64_000;
 
 /** What a request past `leaveOutAt` is brought down to. */
-const keptOf = (leaveOutAt: number) => Math.min(Math.floor(leaveOutAt / 2), keptAtMost);
+const tokensToKeep = (leaveOutAt: number) => Math.min(Math.floor(leaveOutAt / 2), keptAtMost);
 
 /** What a summary is asked to write: the summary so far and the messages that came after it. */
 export interface SummaryRequest {
@@ -1216,7 +1216,7 @@ export const compactEffect = Effect.fnUntraced(function* <M extends Conversation
     statementOffset: options.statementOffset ?? 0,
   });
   const { messages, current, start, sending, recall } = at;
-  const keep = keptOf(budget.leaveOutAt);
+  const keep = tokensToKeep(budget.leaveOutAt);
   const over = (sent: ReadonlyArray<ConversationMessage>) => estimateConversation(sent) - keep;
   const recent = recentStepsStart(messages);
   const latest = latestStep(messages);
@@ -1338,14 +1338,14 @@ export const summarizeEarlierConversation = Effect.fnUntraced(function* (options
 }) {
   const at = yield* prepare({ ...options, statementOffset: 0 });
   const { messages, start } = at;
-  const small = Option.exists(
+  const belowSummaryThreshold = Option.exists(
     options.threshold,
     (threshold) => !at.placed && estimateConversation(at.sending(at.current, start)) <= threshold,
   );
   const target = Option.filter(
     EffectArray.get(at.statementIndexes, at.statementIndexes.length - recentRawUserStatements),
     (to) =>
-      !small &&
+      !belowSummaryThreshold &&
       to > start.summarized &&
       to <= firstUnrecorded(messages, start.summarized, at.toolResultId) &&
       Option.isSome(at.endAt(to)),
@@ -1808,7 +1808,7 @@ const changedTools = (before: RequestPrefix["tools"], after: RequestPrefix["tool
 };
 
 /** Why `previous` cannot take the new messages after it, before reading what they are. */
-const unappendable = (
+const rebuildReason = (
   previous: SentRequest,
   now: {
     readonly from: ReadonlyArray<StoredMessage>;
@@ -1914,10 +1914,7 @@ const appendedTo = Effect.fnUntraced(function* (
     readonly sources: CompactionSources;
     readonly budget: Budget;
   },
-): Effect.fn.Return<
-  Result.Result<{ readonly sent: SentRequest; readonly tokens: number }, RebuildReason>,
-  CompactionFailed
-> {
+): Effect.fn.Return<Result.Result<NextRequest, RebuildReason>, CompactionFailed> {
   const { from, manual, prefix, sources, budget } = now;
   const added = from.slice(previous.from.length);
   const { toolResultId } = yield* memoryLookups(sources, added, Option.none());
@@ -1931,16 +1928,18 @@ const appendedTo = Effect.fnUntraced(function* (
   const tokens = estimateConversation(messages);
   return tokens > budget.leaveOutAt
     ? Result.fail("over-budget")
-    : Result.succeed({ sent: { from, messages, stage: previous.stage, manual, prefix }, tokens });
+    : Result.succeed({
+        basis: RequestBasis.Appended(),
+        sent: { from, messages, stage: previous.stage, manual, prefix },
+        estimatedTokens: tokens,
+      });
 });
 
-/** What one model request sends, what it was made from, and the request to append to next. */
+/** What one model request sends, which the next one appends to, and how it was made. */
 export interface NextRequest {
-  readonly messages: ReadonlyArray<RequestMessage>;
-  readonly stage: CompactionStage;
   readonly basis: RequestBasis;
   readonly sent: SentRequest;
-  /** Our estimate of {@link messages}. */
+  /** Our estimate of the messages of {@link sent}. */
   readonly estimatedTokens: number;
 }
 
@@ -1977,20 +1976,13 @@ export const nextRequestHistory = Effect.fnUntraced(function* (options: {
   const appended = yield* Option.match(options.previous, {
     onNone: () => Effect.succeed(Result.fail<RebuildReason>("no-previous")),
     onSome: (previous) =>
-      Option.match(unappendable(previous, { from, manual, prefix }), {
+      Option.match(rebuildReason(previous, { from, manual, prefix }), {
         onSome: (reason) => Effect.succeed(Result.fail(reason)),
         onNone: () => appendedTo(previous, { from, manual, prefix, sources, budget }),
       }),
   });
   return yield* Result.match(appended, {
-    onSuccess: ({ sent, tokens }) =>
-      Effect.succeed<NextRequest>({
-        messages: sent.messages,
-        stage: sent.stage,
-        basis: RequestBasis.Appended(),
-        sent,
-        estimatedTokens: tokens,
-      }),
+    onSuccess: Effect.succeed<NextRequest>,
     onFailure: (reason) =>
       Effect.gen(function* () {
         const passed = reason === "over-budget";
@@ -2005,16 +1997,8 @@ export const nextRequestHistory = Effect.fnUntraced(function* (options: {
           made.messages.slice(answered),
         );
         return {
-          messages,
-          stage: made.stage,
           basis: RequestBasis.Rebuilt({ reason }),
-          sent: {
-            from,
-            messages,
-            stage: made.stage,
-            manual: state.manual,
-            prefix,
-          },
+          sent: { from, messages, stage: made.stage, manual: state.manual, prefix },
           estimatedTokens: estimateConversation(messages),
         } satisfies NextRequest;
       }),
@@ -2037,17 +2021,17 @@ const logRequestBasis = (
         Appended: () => "appended",
         Rebuilt: ({ reason }) => reason,
       }),
-      messages: next.messages.length,
+      messages: next.sent.messages.length,
       keptMessages: Option.match(previous, {
         onNone: () => 0,
         onSome: (sent) =>
           RequestBasis.$match(next.basis, {
             Appended: () => sent.messages.length,
-            Rebuilt: () => keptMessages(sent.messages, next.messages),
+            Rebuilt: () => keptMessages(sent.messages, next.sent.messages),
           }),
       }),
       estimatedTokens: next.estimatedTokens,
-      stage: next.stage,
+      stage: next.sent.stage,
       // Which tools broke the cache, when they did.
       ...Option.match(
         Option.filter(previous, () => Equal.equals(next.basis, toolsChanged)),
@@ -2073,8 +2057,8 @@ const isWriting = ({ fiber }: Preparation) => fiber.pollUnsafe() === undefined;
  * How much a conversation grows, in estimated tokens, before a run summarizes on: about what one
  * summary reads, or less where little fits between what is kept and `leaveOutAt`.
  */
-const preparedEvery = ({ leaveOutAt }: Budget) =>
-  Math.min(summaryInputCharacters / 4, (leaveOutAt - keptOf(leaveOutAt)) / 4);
+const summaryTokenInterval = ({ leaveOutAt }: Budget) =>
+  Math.min(summaryInputCharacters / 4, (leaveOutAt - tokensToKeep(leaveOutAt)) / 4);
 
 /**
  * Compaction in the Effect AI loop: what each model step sends of its conversation. Goes last
@@ -2189,9 +2173,9 @@ export const compactionHook = Effect.fnUntraced(function* (options: {
     },
   );
 
-  /** Summarizes on in the background what `sent` would leave out, once it grew enough. */
+  /** Summarizes on in the background what a request would leave out, once it grew enough. */
   const prepare = (
-    sent: NextRequest,
+    estimatedTokens: number,
     now: {
       readonly metadata: ChatMetadata;
       readonly threadId: string;
@@ -2202,10 +2186,7 @@ export const compactionHook = Effect.fnUntraced(function* (options: {
     Option.match(
       Option.all({
         write: summarize,
-        from: Option.filter(
-          options.prepareAt ?? Option.none(),
-          (from) => sent.estimatedTokens >= from,
-        ),
+        from: Option.filter(options.prepareAt ?? Option.none(), (from) => estimatedTokens >= from),
       }),
       {
         onNone: () => Effect.void,
@@ -2232,7 +2213,7 @@ export const compactionHook = Effect.fnUntraced(function* (options: {
               Effect.asVoid,
               Effect.forkIn(scope),
             );
-            yield* Ref.set(preparation, Option.some({ fiber, startedAt: sent.estimatedTokens }));
+            yield* Ref.set(preparation, Option.some({ fiber, startedAt: estimatedTokens }));
           }).pipe(
             Effect.when(
               Effect.map(
@@ -2241,8 +2222,8 @@ export const compactionHook = Effect.fnUntraced(function* (options: {
                   onNone: () => true,
                   onSome: (last) =>
                     !isWriting(last) &&
-                    (sent.estimatedTokens < last.startedAt ||
-                      sent.estimatedTokens >= last.startedAt + preparedEvery(now.budget)),
+                    (estimatedTokens < last.startedAt ||
+                      estimatedTokens >= last.startedAt + summaryTokenInterval(now.budget)),
                 }),
               ),
             ),
@@ -2291,7 +2272,7 @@ export const compactionHook = Effect.fnUntraced(function* (options: {
           whole,
           Option.getOrElse(yield* Ref.get(overhead), () => estimatePrefix(prefix)),
         );
-        const sent = yield* nextRequestHistory({
+        const { basis, sent, estimatedTokens } = yield* nextRequestHistory({
           metadata: store.chatMetadata,
           threadId,
           messages: request.history,
@@ -2331,14 +2312,14 @@ export const compactionHook = Effect.fnUntraced(function* (options: {
             (already) =>
               already ||
               ((sent.stage === "leave-out" || sent.stage === "summarize") &&
-                Equal.equals(sent.basis, overBudget) &&
-                sent.estimatedTokens <= budget.leaveOutAt),
+                Equal.equals(basis, overBudget) &&
+                estimatedTokens <= budget.leaveOutAt),
           ),
         );
-        yield* lastRequests.set(threadId, sent.sent, options.promptCacheFor);
+        yield* lastRequests.set(threadId, sent, options.promptCacheFor);
         // A handoff's history is not the conversation the summary is of.
         yield* Effect.when(
-          prepare(sent, {
+          prepare(estimatedTokens, {
             metadata: store.chatMetadata,
             threadId,
             messages: request.history,
@@ -2346,9 +2327,9 @@ export const compactionHook = Effect.fnUntraced(function* (options: {
           }),
           Effect.succeed(restored === null),
         );
-        yield* logRequestBasis(threadId, previous, sent);
+        yield* logRequestBasis(threadId, previous, { basis, sent, estimatedTokens });
         yield* Ref.set(stage, sent.stage);
-        yield* Ref.set(sentEstimate, Option.some(sent.estimatedTokens));
+        yield* Ref.set(sentEstimate, Option.some(estimatedTokens));
         return { ...request, history: sent.messages };
       }).pipe(Effect.mapError(asRunFailed)),
     tooLong: () =>

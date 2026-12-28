@@ -1,15 +1,4 @@
-import {
-  type Cause,
-  Clock,
-  Context,
-  Data,
-  Effect,
-  Exit,
-  Layer,
-  Match,
-  Option,
-  Schema,
-} from "effect";
+import { type Cause, Clock, Context, Effect, Exit, Layer, Match, Option, Schema } from "effect";
 import { SqlClient, type SqlError, SqlSchema } from "effect/sql";
 import type { Workflow } from "effect/workflow";
 
@@ -47,15 +36,8 @@ export type OwnerWorkflowAdmissionRequest = {
   readonly parentExecutionId?: string | undefined;
 };
 
-export type OwnerWorkflowAdmissionResult<A> = Data.TaggedEnum<{
-  admitted: { readonly value: A };
-  existing: { readonly execution: StoredExecution };
-}>;
-interface OwnerWorkflowAdmissionResultDefinition extends Data.TaggedEnum.WithGenerics<1> {
-  readonly taggedEnum: OwnerWorkflowAdmissionResult<this["A"]>;
-}
-export const OwnerWorkflowAdmissionResult =
-  Data.taggedEnum<OwnerWorkflowAdmissionResultDefinition>();
+/** Whether the request was admitted now or was there already. */
+export type OwnerWorkflowAdmissionResult = "admitted" | "existing";
 
 export type ScheduledClock = {
   readonly workflowName: string;
@@ -126,7 +108,7 @@ export interface OwnerWorkflowStorageApi {
   readonly admitWith: <A, E>(
     request: OwnerWorkflowAdmissionRequest,
     bind: Effect.Effect<A, E>,
-  ) => Effect.Effect<OwnerWorkflowAdmissionResult<A>, OwnerWorkflowStorageError | E>;
+  ) => Effect.Effect<OwnerWorkflowAdmissionResult, OwnerWorkflowStorageError | E>;
   readonly execution: (executionId: string) => Stored<Option.Option<StoredExecution>>;
   /** The workflow's executions whose payload has each top-level field at the given value. */
   readonly executionsWith: (
@@ -352,12 +334,11 @@ const makeOwnerWorkflowStorage = Effect.gen(function* () {
     admitWith: (request, bind) =>
       transaction("execution.admitWith")(
         Effect.gen(function* () {
-          const existing = yield* readExecution(request.executionId);
-          if (Option.isSome(existing))
-            return OwnerWorkflowAdmissionResult.existing({ execution: yield* admitRaw(request) });
-          const value = yield* bind;
+          const existing = Option.isSome(yield* readExecution(request.executionId));
+          if (!existing) yield* bind;
+          // Refuses an existing execution the request does not match.
           yield* admitRaw(request);
-          return OwnerWorkflowAdmissionResult.admitted({ value });
+          return existing ? "existing" : "admitted";
         }),
       ),
     execution: readExecution,
@@ -497,6 +478,6 @@ export class OwnerWorkflowAdmission extends Context.Service<
     readonly admit: <A, E>(
       request: OwnerWorkflowStart,
       bind: Effect.Effect<A, E>,
-    ) => Effect.Effect<OwnerWorkflowAdmissionResult<A>, OwnerWorkflowStorageError | E>;
+    ) => Effect.Effect<OwnerWorkflowAdmissionResult, OwnerWorkflowStorageError | E>;
   }
 >()("memory-agent/workflow/owner-workflow-storage/OwnerWorkflowAdmission") {}

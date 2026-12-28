@@ -1,6 +1,7 @@
 import { DateTime, Effect, Schema, Stream } from "effect";
 import { expect } from "vite-plus/test";
-import { Admission, StartingRuns, workflowRunBindings } from "../../src/workflow/run-bindings.ts";
+import { GoalExecutionAdmissionRefused } from "../../src/workflow/goal-execution-contracts.ts";
+import { StartingRuns, workflowRunBindings } from "../../src/workflow/run-bindings.ts";
 import { sqliteRunLog } from "../../src/workflow/durable-stream.ts";
 import { Workflows } from "../../src/workflow/workflow.ts";
 import { TestEnv, freshSession, testAgent } from "../support/test-env.ts";
@@ -57,10 +58,14 @@ const finishRun = (session: string, runId: string, status: string) =>
     DateTime.toEpochMillis(DateTime.nowUnsafe()),
   );
 
-const boundRun = Admission.$match({
-  bound: ({ binding }) => binding,
-  refused: ({ reason }) => expect.unreachable(`run refused: ${reason}`),
-});
+const refused = (reason: GoalExecutionAdmissionRefused["reason"]) =>
+  GoalExecutionAdmissionRefused.make({ reason });
+
+const boundRevision = (runId: string) =>
+  sqlGet(
+    "SELECT goal_instance_id, goal_version, plan_version FROM workflow_run_bindings WHERE run_id = ?",
+    runId,
+  );
 
 testAgent()("workflow run bindings", (it) => {
   it.effect(
@@ -69,39 +74,34 @@ testAgent()("workflow run bindings", (it) => {
       Effect.gen(function* () {
         const session = yield* freshSession;
         const owner = yield* workflowRunBindings;
-        expect(yield* owner.bind(session, `${session}:legacy`, 0)).toEqual(
-          Admission.refused({ reason: "legacy_unbound" }),
+        expect(yield* Effect.flip(owner.bind(session, `${session}:legacy`, 0))).toEqual(
+          refused("legacy_unbound"),
         );
         yield* (yield* Workflows).updateGoal(session, goal);
         const first = `${session}:first`;
         const second = `${session}:second`;
         const revision = yield* latestRevision(session);
-        const goalInstanceId = yield* goalInstance(session);
-        const bound = yield* owner.bind(session, first, revision);
-        expect(Admission.$is("bound")(bound) && bound.binding).toMatchObject({
-          goalInstanceId,
-          goalVersion: 1,
-          planVersion: null,
-        });
-        expect(yield* owner.bind(session, first, revision)).toEqual(
-          Admission.refused({ reason: "run_id_conflict" }),
+        const firstRevision = {
+          goal_instance_id: yield* goalInstance(session),
+          goal_version: 1,
+          plan_version: null,
+        };
+        yield* owner.bind(session, first, revision);
+        expect(yield* boundRevision(first)).toEqual(firstRevision);
+        expect(yield* Effect.flip(owner.bind(session, first, revision))).toEqual(
+          refused("run_id_conflict"),
         );
         yield* finishRun(session, first, "completed");
         yield* (yield* Workflows).updateGoal(session, {
           ...goal,
           outcomes: [{ id: "O1", text: "New outcome" }],
         });
-        expect(yield* owner.bind(session, second, revision)).toEqual(
-          Admission.refused({ reason: "workflow_changed" }),
+        expect(yield* Effect.flip(owner.bind(session, second, revision))).toEqual(
+          refused("workflow_changed"),
         );
-        const rebound = yield* bindLatest(session, second);
-        expect(Admission.$is("bound")(rebound) && rebound.binding).toMatchObject({
-          goalInstanceId,
-          goalVersion: 2,
-        });
-        expect(
-          yield* sqlGet("SELECT goal_version FROM workflow_run_bindings WHERE run_id = ?", first),
-        ).toEqual({ goal_version: 1 });
+        yield* bindLatest(session, second);
+        expect(yield* boundRevision(second)).toEqual({ ...firstRevision, goal_version: 2 });
+        expect(yield* boundRevision(first)).toEqual(firstRevision);
       }),
   );
 
@@ -109,7 +109,7 @@ testAgent()("workflow run bindings", (it) => {
     Effect.gen(function* () {
       const session = yield* withGoal();
       const waiting = `${session}:waiting`;
-      boundRun(yield* bindLatest(session, waiting));
+      yield* bindLatest(session, waiting);
       yield* finishRun(session, waiting, "interrupted");
       yield* sqlRun(
         `INSERT INTO chat_interrupts (interrupt_id, run_id, thread_id, status, requested_at, payload)
@@ -121,12 +121,10 @@ testAgent()("workflow run bindings", (it) => {
       const bindings = yield* workflowRunBindings;
       const revision = yield* latestRevision(session);
       const next = `${session}:next`;
-      expect(yield* bindings.bind(session, next, revision)).toEqual(
-        Admission.refused({ reason: "approval_pending" }),
+      expect(yield* Effect.flip(bindings.bind(session, next, revision))).toEqual(
+        refused("approval_pending"),
       );
-      expect(Admission.$is("bound")(yield* bindings.bind(session, next, revision, waiting))).toBe(
-        true,
-      );
+      yield* bindings.bind(session, next, revision, waiting);
     }),
   );
 
@@ -138,16 +136,16 @@ testAgent()("workflow run bindings", (it) => {
       const first = `${session}:first`;
       const second = `${session}:second`;
       // The first start is bound but its run has not begun yet.
-      boundRun(yield* bindings.bind(session, first, revision));
-      expect(yield* bindings.bind(session, second, revision)).toEqual(
-        Admission.refused({ reason: "run_in_progress" }),
+      yield* bindings.bind(session, first, revision);
+      expect(yield* Effect.flip(bindings.bind(session, second, revision))).toEqual(
+        refused("run_in_progress"),
       );
       yield* finishRun(session, first, "running");
-      expect(yield* bindings.bind(session, second, revision)).toEqual(
-        Admission.refused({ reason: "run_in_progress" }),
+      expect(yield* Effect.flip(bindings.bind(session, second, revision))).toEqual(
+        refused("run_in_progress"),
       );
       yield* sqlRun("UPDATE chat_runs SET status = 'failed' WHERE run_id = ?", first);
-      expect(Admission.$is("bound")(yield* bindings.bind(session, second, revision))).toBe(true);
+      yield* bindings.bind(session, second, revision);
     }),
   );
 
@@ -158,13 +156,13 @@ testAgent()("workflow run bindings", (it) => {
       const revision = yield* latestRevision(session);
       const first = `${session}:first`;
       const second = `${session}:second`;
-      boundRun(yield* bindings.bind(session, first, revision));
-      expect(yield* bindings.bind(session, second, revision)).toEqual(
-        Admission.refused({ reason: "run_in_progress" }),
+      yield* bindings.bind(session, first, revision);
+      expect(yield* Effect.flip(bindings.bind(session, second, revision))).toEqual(
+        refused("run_in_progress"),
       );
       // The first start ended without a run, and its finalizer took it out of the set.
       yield* (yield* StartingRuns).leave(first);
-      expect(Admission.$is("bound")(yield* bindings.bind(session, second, revision))).toBe(true);
+      yield* bindings.bind(session, second, revision);
       expect(
         yield* sqlGet("SELECT count(*) AS n FROM workflow_run_bindings WHERE run_id = ?", first),
       ).toEqual({ n: 1 });
@@ -185,9 +183,9 @@ testAgent()("workflow run bindings", (it) => {
         `${session}:left`,
         revision,
       );
-      expect(
-        Admission.$is("bound")(yield* bindings.bind(session, `${session}:next`, revision)),
-      ).toBe(true);
+      const next = `${session}:next`;
+      yield* bindings.bind(session, next, revision);
+      expect(yield* boundRevision(next)).toBeDefined();
     }),
   );
 
@@ -201,10 +199,8 @@ testAgent()("workflow run bindings", (it) => {
         const revision = yield* latestRevision(session);
         expect(yield* goalInstance(other)).not.toBe(goalInstanceId);
         const shared = `${session}:shared`;
-        expect(Admission.$is("bound")(yield* bindLatest(session, shared))).toBe(true);
-        expect(yield* bindLatest(other, shared)).toEqual(
-          Admission.refused({ reason: "run_id_conflict" }),
-        );
+        yield* bindLatest(session, shared);
+        expect(yield* Effect.flip(bindLatest(other, shared))).toEqual(refused("run_id_conflict"));
         expect(
           String(
             (yield* Effect.flip(
@@ -241,7 +237,7 @@ testAgent()("workflow run log across a restart", (it) => {
       const env = yield* TestEnv;
       const session = yield* withGoal([{ id: "O1", text: "Replay output" }]);
       const run = `${session}:cut`;
-      expect(Admission.$is("bound")(yield* bindLatest(session, run))).toBe(true);
+      yield* bindLatest(session, run);
       const started = { type: "RUN_STARTED", runId: run, threadId: session, timestamp: 1 } as const;
       const logOf = env.use(sqliteRunLog({ sessionId: session, runId: run }));
       yield* (yield* logOf).append(started);

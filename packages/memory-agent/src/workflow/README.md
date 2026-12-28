@@ -31,8 +31,8 @@
 - `WorkflowExecution` — durable 연속 실행 의도 서비스, `WorkflowExecutionState`(idle|running|ready|retrying|blocked|stopped), `WorkflowBlocker`, `WorkflowExecutionFailed`. 승인한 Plan은 칸반 보드가 실행하므로 채팅은 Plan을 이어서 실행하지 않는다. `ready`·`retrying`인 세션은 run이 끝나면 보드로 옮겨지고, 보드를 시작하지 못하면 `blocked`가 된다. `restartedAgain`은 앞선 시작이 둔 `retrying`을 다음 시작이 볼 때 `retryAt` 이후 시작한 대화의 run이나 지금 Goal instance의 카드 agent run이 단계를 저장했으면 `retryAt`을 이번 시작으로 옮겨 이어 가고, 아니면 `stopped`(`run_failed`)로 둔다
 - `GoalExecution` — owner에 묶인 Goal SDK run의 durable `Workflow.make` 정의
 - `GoalExecutionCompletion` — SDK 루프가 한 번 완료하는 `DurableDeferred` 대기 지점
-- `GoalExecutions` / `goalExecutionLayer` / `GoalExecutionAdmissionRefused` — Goal 실행 admission 서비스와 레이어
-- `GoalExecutionIdentity` / `GoalExecutionOwnerIdentity` / `GoalExecutionPayload` / `GoalExecutionSuccess` / `GoalExecutionError` / `GoalExecutionErrorReason` / `GoalExecutionSideEffectState` / `goalExecutionIdempotencyKey` — Goal 실행 계약 스키마와 멱등 키
+- `GoalExecutions` / `goalExecutionLayer` — Goal 실행 admission 서비스와 레이어
+- `GoalExecutionAdmissionRefused` / `GoalExecutionIdentity` / `GoalExecutionOwnerIdentity` / `GoalExecutionPayload` / `GoalExecutionSuccess` / `GoalExecutionError` / `GoalExecutionErrorReason` / `GoalExecutionSideEffectState` / `goalExecutionIdempotencyKey` — Goal 실행 계약 스키마와 멱등 키
 - `ownerWorkflowEngineLayer` / `workflowName` / `suspendedRetrySchedule` / `OwnerWorkflowEngineError` — SqlClient 기반 프로젝트 소유 WorkflowEngine 레이어
 - `checkWorkflowsAtStart` — owner 엔진이 workflow를 resume하기 전에 도는 시작 검사(Goal 상태 모순 수리, 자동 실행 정지, 남은 새 Goal 요청 정산)
 - `OwnerWorkflowStorage` / `OwnerWorkflowStorageApi` / `ownerWorkflowStorageLayer` / `OwnerWorkflowAdmission` / `OwnerWorkflowAdmissionResult` / `StoredExecution` / `StoredWorkflowResult` / `ScheduledClock` / `OwnerWorkflowStorageError` — 실행·activity·deferred·clock 영속 저장소
@@ -40,7 +40,7 @@
 - `endCutRunLogs` — 시작 때 재시작이 끊은 run 로그를 닫고, 보존 시간이 지난 로그의 항목을 지운다
 - `RunLogSignals` — 로그에 쓴 run id를 알려 로그 끝의 reader를 깨우는 서비스
 - `executionSubjects` / `ExecutionSubject` — owner workflow 실행이 속한 session과 Goal 실행의 bound run을 앱 표(`workflow_execution_subjects`)에 기록한다. 앱 조회는 엔진 payload 대신 이 표를 읽는다
-- `workflowRunBindings` / `RunBinding` / `Admission` — run 바인딩 admission. admission은 같은 대화의 다른 run이 승인을 기다리면 `approval_pending`으로, 이 프로세스에서 시작 중인 run(메모리의 '시작 중' 집합, 시작이 끝나면 빠진다)이 있거나 run이 돌고 있으면 `run_in_progress`로 거절한다. 이전 프로세스가 남긴 binding과, 이 프로세스에서 시작하다 끝난 binding은 막지 않는다. 결과 모르는 run은 거절하지 않는다
+- `workflowRunBindings` — run을 지금 Goal revision에 묶는다. 묶을 수 없으면 `GoalExecutionAdmissionRefused`로 실패한다. 같은 대화의 다른 run이 승인을 기다리면 `approval_pending`으로, 이 프로세스에서 시작 중인 run(메모리의 '시작 중' 집합, 시작이 끝나면 빠진다)이 있거나 run이 돌고 있으면 `run_in_progress`로 거절한다. 이전 프로세스가 남긴 binding과, 이 프로세스에서 시작하다 끝난 binding은 막지 않는다. 결과 모르는 run은 거절하지 않는다
 - `revisionStateSql` / `currentStatesSql` — revision 행에서 워크플로 상태 JSON을 만드는 SQL 조각과, 세션의 현재 revision을 붙인 표(`state-rows.ts`)
 - `planSchedule` / `PlanSchedule` / `planDependencyIssues` / `validatePlanDependencies` / `PlanDependenciesRejected` / `notStartedStatus` / `dependenciesDone` / `dependenciesCommitted` / `verifyDependencies` / `startsEarly` / `waitsInVerify` — Plan 의존성 검증과 실행 가능 step 스케줄, 이행적 선행 카드 완료·검증 커밋 여부 조회, 선행 카드가 `verify`에 있을 때 먼저 시작할 수 있는 카드와 `verify`에서 선행 카드를 기다리는 카드 판별
 - `workflowRulesFor` / `WorkflowRule` / `RuleSource` / `builtInWorkflowRules` / `projectWorkflowRules` / `structuredWorkflowRules` / `projectWorkflowRulesPath` — 워크플로 규칙 해석과 소스 로딩. 규칙 소스는 내장 규칙과 프로젝트의 `.agents/workflow-rules.json`뿐이다. 스킬은 규칙으로 바꾸지 않고, 모델은 run이 보여 주는 스킬 목록에서 고른다. `workflowRulesFor(projectRules, phases)`는 그 phase의 규칙을 모두 required 먼저 돌려준다. 순위를 매기거나 임베딩하지 않는다. recommended 규칙은 적고 짧아 모두 보내고, 어느 것이 맞는지는 모델이 판단한다. `referencedRules`는 카드의 `ruleRefs`가 가리키는 규칙 중 한 phase(`execute`, `verify`)의 것을 돌려준다. 카드 에이전트와 검증자 메시지에 들어간다

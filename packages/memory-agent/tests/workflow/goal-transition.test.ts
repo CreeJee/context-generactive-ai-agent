@@ -3,7 +3,7 @@ import { BoardEdit } from "../../src/workflow/board-edit.ts";
 import { expect } from "vite-plus/test";
 import { Sessions } from "../../src/sessions/sessions.ts";
 import type { JsonValue } from "../../src/json.ts";
-import { Admission, workflowRunBindings } from "../../src/workflow/run-bindings.ts";
+import { workflowRunBindings } from "../../src/workflow/run-bindings.ts";
 import { BoardAuthor } from "../../src/workflow/card.ts";
 import { WorkflowTools } from "../../src/workflow/tools.ts";
 import {
@@ -110,11 +110,7 @@ const latestRevision = (session: string) =>
   });
 
 const bindRun = Effect.fnUntraced(function* (session: string, runId: string) {
-  expect(
-    Admission.$is("bound")(
-      yield* (yield* workflowRunBindings).bind(session, runId, yield* latestRevision(session)),
-    ),
-  ).toBe(true);
+  yield* (yield* workflowRunBindings).bind(session, runId, yield* latestRevision(session));
 });
 
 const startRun = (session: string, runId: string, status: string) =>

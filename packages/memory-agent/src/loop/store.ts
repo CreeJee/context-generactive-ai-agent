@@ -89,7 +89,7 @@ export type RunEnd = Data.TaggedEnum<{
 export const RunEnd = Data.taggedEnum<RunEnd>();
 
 /** The run finished or waits for the user: it neither failed nor was cancelled. */
-export const finishedRun = (end: RunEnd) =>
+export const completedOrInterrupted = (end: RunEnd) =>
   RunEnd.$is("Completed")(end) || RunEnd.$is("Interrupted")(end);
 
 /** An answer to one pending interrupt, as the resume run commits it. */
@@ -102,11 +102,12 @@ export type InterruptAnswer = Data.TaggedEnum<{
 }>;
 export const InterruptAnswer = Data.taggedEnum<InterruptAnswer>();
 
-export interface PendingInterrupt {
-  readonly interruptId: string;
-  readonly runId: string;
-  readonly payload: StoredInterruptPayload;
-}
+export const PendingInterrupt = Schema.Struct({
+  interruptId: Schema.String,
+  runId: Schema.String,
+  payload: Payload,
+});
+export type PendingInterrupt = typeof PendingInterrupt.Type;
 
 /** An interrupt batch commit the stored interrupts refuse; nothing of the batch is written. */
 export class InterruptCommitRejected extends Schema.TaggedError<
@@ -147,34 +148,21 @@ export const madeProgress = (run: StoredRun) => !run.continuesCut || run.savedSt
 export const retriedAfter = (run: StoredRun) => cutOutside(run) && madeProgress(run);
 
 const RunRow = Schema.Struct({
-  run_id: Schema.String,
-  thread_id: Schema.String,
+  runId: Schema.String,
+  threadId: Schema.String,
   status: StoredRunStatus,
-  error: Schema.NullOr(Schema.String),
-  error_code: Schema.NullOr(Schema.String),
-  saved_steps: Schema.Int,
-  continues_cut: Schema.Int,
-  finished_at: Schema.NullOr(Schema.Finite),
+  message: Schema.NullOr(Schema.String),
+  code: Schema.NullOr(Schema.String),
+  savedSteps: Schema.Int,
+  continuesCut: Schema.BooleanFromBit,
+  finishedAt: Schema.NullOr(Schema.Finite),
 });
-const storedRun = (row: typeof RunRow.Type): StoredRun => ({
-  runId: row.run_id,
-  threadId: row.thread_id,
-  status: row.status,
-  error:
-    row.error === null
-      ? null
-      : { message: row.error, ...optionalProperty("code", row.error_code ?? undefined) },
-  savedSteps: row.saved_steps,
-  continuesCut: row.continues_cut === 1,
-  finishedAt: row.finished_at,
+const storedRun = ({ message, code, ...run }: typeof RunRow.Type): StoredRun => ({
+  ...run,
+  error: message === null ? null : { message, ...optionalProperty("code", code ?? undefined) },
 });
 
 const RunUsage = Schema.Struct({ usage: Schema.NullOr(Usage) });
-const InterruptRow = Schema.Struct({
-  interrupt_id: Schema.String,
-  run_id: Schema.String,
-  payload: Payload,
-});
 const InterruptStatus = Schema.Struct({
   status: Schema.Literals(["pending", "resolved", "cancelled"]),
 });
@@ -592,12 +580,14 @@ const make = Effect.gen(function* () {
     })} WHERE run_id = ${runId}`;
   });
 
+  const runs = sql.literal(`SELECT run_id AS "runId", thread_id AS "threadId", status,
+    error AS "message", error_code AS "code", saved_steps AS "savedSteps",
+    continues_cut AS "continuesCut", finished_at AS "finishedAt" FROM chat_runs`);
+
   const runRow = SqlSchema.findOneOption({
     Request: Schema.String,
     Result: RunRow,
-    execute: (runId) => sql`
-      SELECT run_id, thread_id, status, error, error_code, saved_steps, continues_cut, finished_at
-      FROM chat_runs WHERE run_id = ${runId}`,
+    execute: (runId) => sql`${runs} WHERE run_id = ${runId}`,
   });
 
   /** The run's record. Run ids are unique across threads. */
@@ -606,52 +596,22 @@ const make = Effect.gen(function* () {
   const lastRunRow = SqlSchema.findOneOption({
     Request: Schema.String,
     Result: RunRow,
-    execute: (threadId) => sql`
-      SELECT run_id, thread_id, status, error, error_code, saved_steps, continues_cut, finished_at
-      FROM chat_runs
-      WHERE thread_id = ${threadId} ORDER BY started_at DESC, run_id DESC LIMIT 1`,
+    execute: (threadId) =>
+      sql`${runs} WHERE thread_id = ${threadId} ORDER BY started_at DESC, run_id DESC LIMIT 1`,
   });
 
   /** The thread's newest run. */
   const lastRun = (threadId: string) => Effect.map(lastRunRow(threadId), Option.map(storedRun));
 
-  const pendingRows = SqlSchema.findAll({
+  /** The thread's interrupts that wait for an answer, in the order they were asked. */
+  const pendingInterrupts = SqlSchema.findAll({
     Request: Schema.String,
-    Result: InterruptRow,
+    Result: PendingInterrupt,
     execute: (threadId) => sql`
-      SELECT interrupt_id, run_id, payload FROM chat_interrupts
+      SELECT interrupt_id AS "interruptId", run_id AS "runId", payload FROM chat_interrupts
       WHERE thread_id = ${threadId} AND status = 'pending'
       ORDER BY requested_at, seq`,
   });
-
-  /** The thread's interrupts that wait for an answer, in the order they were asked. */
-  const pendingInterrupts = (threadId: string) =>
-    Effect.map(pendingRows(threadId), (rows) =>
-      rows.map((row): PendingInterrupt => ({
-        interruptId: row.interrupt_id,
-        runId: row.run_id,
-        payload: row.payload,
-      })),
-    );
-
-  const pendingRowsOfRun = SqlSchema.findAll({
-    Request: Schema.Struct({ threadId: Schema.String, runId: Schema.String }),
-    Result: InterruptRow,
-    execute: ({ threadId, runId }) => sql`
-      SELECT interrupt_id, run_id, payload FROM chat_interrupts
-      WHERE thread_id = ${threadId} AND run_id = ${runId} AND status = 'pending'
-      ORDER BY requested_at, seq`,
-  });
-
-  /** The run's interrupts that wait for an answer, in the order they were asked. */
-  const pendingInterruptsOfRun = (threadId: string, runId: string) =>
-    Effect.map(pendingRowsOfRun({ threadId, runId }), (rows) =>
-      rows.map((row): PendingInterrupt => ({
-        interruptId: row.interrupt_id,
-        runId: row.run_id,
-        payload: row.payload,
-      })),
-    );
 
   const anyPending = SqlSchema.findOne({
     Request: Schema.String,
@@ -863,7 +823,6 @@ const make = Effect.gen(function* () {
     run,
     lastRun,
     pendingInterrupts,
-    pendingInterruptsOfRun,
     hasPendingInterrupts,
     createInterrupts,
     commitInterrupts,

@@ -446,7 +446,6 @@ export { McpOverview, McpScope, McpServerView } from "./mcp/contracts.ts";
 export {
   McpServerConfig,
   McpServerName,
-  expandVariables,
   fingerprintOf,
   globalMcpFile,
   projectMcpFile,

@@ -60,7 +60,7 @@ export class RunLogSignals extends Context.Service<
 type Rejection = Exclude<RunLogFailed["reason"], "storage">;
 
 const rejected = (reason: Rejection) => RunLogFailed.make({ reason });
-const stored = (cause: SqlError.SqlError | Schema.SchemaError | Cause.NoSuchElementError) =>
+const storageFailed = (cause: SqlError.SqlError | Schema.SchemaError | Cause.NoSuchElementError) =>
   RunLogFailed.make({ reason: "storage", cause });
 
 const Entry = Schema.Struct({ cursor: Schema.Finite, event_json: Schema.String });
@@ -116,7 +116,7 @@ export const sqliteRunLog = Effect.fn("sqliteRunLog")(function* (input: {
     Result: Schema.Struct({ session_id: Schema.String }),
     execute: () => sql`SELECT session_id FROM workflow_run_bindings WHERE run_id = ${runId}`,
   })().pipe(
-    Effect.mapError(stored),
+    Effect.mapError(storageFailed),
     Effect.filterOrFail(
       (row) => Option.isSome(row) && row.value.session_id === sessionId,
       () => rejected("binding_denied"),
@@ -126,7 +126,7 @@ export const sqliteRunLog = Effect.fn("sqliteRunLog")(function* (input: {
     Request: Schema.Void,
     Result: Closure,
     execute: () => sql`SELECT closed_at FROM workflow_run_log_closures WHERE run_id = ${runId}`,
-  })().pipe(Effect.mapError(stored));
+  })().pipe(Effect.mapError(storageFailed));
   const closed = Effect.map(closure, Option.isSome);
   /** A log past its time reads as gone, as an in-memory log does once it is swept. */
   const readable = Effect.all([closure, Clock.currentTimeMillis], { concurrency: 1 }).pipe(
@@ -162,7 +162,7 @@ export const sqliteRunLog = Effect.fn("sqliteRunLog")(function* (input: {
           onSome: (cursor) =>
             sql`SELECT cursor FROM workflow_run_log_entries
               WHERE run_id = ${runId} AND cursor = ${cursor}`.pipe(
-              Effect.mapError(stored),
+              Effect.mapError(storageFailed),
               Effect.filterOrFail(
                 (rows) => rows.length > 0,
                 () => rejected("unknown_offset"),
@@ -174,10 +174,13 @@ export const sqliteRunLog = Effect.fn("sqliteRunLog")(function* (input: {
   const page = (after: number) =>
     check.pipe(
       Effect.andThen(
-        Effect.all({ rows: Effect.mapError(entries(after), stored), closed }, { concurrency: 1 }),
+        Effect.all(
+          { rows: Effect.mapError(entries(after), storageFailed), closed },
+          { concurrency: 1 },
+        ),
       ),
       sql.withTransaction,
-      Effect.catchTag("SqlError", (cause) => Effect.fail(stored(cause))),
+      Effect.catchTag("SqlError", (cause) => Effect.fail(storageFailed(cause))),
     );
   /**
    * The page after `after`. At the end of an open log it then waits until this run writes or
@@ -216,7 +219,7 @@ export const sqliteRunLog = Effect.fn("sqliteRunLog")(function* (input: {
   const payload = (event: AgUiEvent) =>
     Effect.andThen(
       AgUiEvent.isAnyOf(["RUN_STARTED", "RUN_FINISHED"])(event) ? named(event) : Effect.void,
-      Effect.mapError(encodeEvent(event), stored),
+      Effect.mapError(encodeEvent(event), storageFailed),
     );
   /**
    * Writes the entry in one statement when the binding holds and the log is open; whether it wrote.
@@ -258,7 +261,7 @@ export const sqliteRunLog = Effect.fn("sqliteRunLog")(function* (input: {
    * where it wrote them. It writes all of them or none.
    */
   const writeAllIfOpen = (texts: ReadonlyArray<string>) =>
-    Effect.flatMap(Effect.mapError(encodeTexts(texts), stored), (array) =>
+    Effect.flatMap(Effect.mapError(encodeTexts(texts), storageFailed), (array) =>
       Effect.map(
         sql`INSERT INTO workflow_run_log_entries (run_id, event_json)
           SELECT ${runId}, value FROM json_each(${array})
@@ -293,7 +296,7 @@ export const sqliteRunLog = Effect.fn("sqliteRunLog")(function* (input: {
     Effect.option(payload(event)).pipe(
       Effect.flatMap(Option.match({ onNone: () => Effect.succeed(false), onSome: writeIfOpen })),
       Effect.flatMap((written) => Effect.when(appendChecked(event), Effect.succeed(!written))),
-      Effect.catchTag("SqlError", (cause) => Effect.fail(stored(cause))),
+      Effect.catchTag("SqlError", (cause) => Effect.fail(storageFailed(cause))),
       Effect.andThen(signals.written(runId)),
     );
   const log: RunLog = {
@@ -309,7 +312,7 @@ export const sqliteRunLog = Effect.fn("sqliteRunLog")(function* (input: {
             onSome: (cursors) => emptyReplacedOutputs(events, cursors),
           }),
         ),
-        Effect.catchTag("SqlError", (cause) => Effect.fail(stored(cause))),
+        Effect.catchTag("SqlError", (cause) => Effect.fail(storageFailed(cause))),
         Effect.flatMap((written) =>
           Effect.when(
             Effect.forEach(events, append, { discard: true, concurrency: 1 }),
@@ -327,7 +330,7 @@ export const sqliteRunLog = Effect.fn("sqliteRunLog")(function* (input: {
       yield* pruneExpired(sql, now);
     }).pipe(
       sql.withTransaction,
-      Effect.catchTag("SqlError", (cause) => Effect.fail(stored(cause))),
+      Effect.catchTag("SqlError", (cause) => Effect.fail(storageFailed(cause))),
       Effect.andThen(signals.written(runId)),
     ),
     read: (offset) =>

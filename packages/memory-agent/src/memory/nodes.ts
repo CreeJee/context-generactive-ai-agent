@@ -197,7 +197,7 @@ export class NodeStoreFailed extends Schema.TaggedError<
 >()("NodeStoreFailed", {
   cause: Schema.Defect(),
 }) {}
-const stored = <A, E>(effect: Effect.Effect<A, E>) =>
+const mapStoreFailure = <A, E>(effect: Effect.Effect<A, E>) =>
   Effect.mapError(effect, (cause) => NodeStoreFailed.make({ cause }));
 
 /** Characters of original text returned per read_evidence page. */
@@ -354,7 +354,7 @@ const make = Effect.gen(function* () {
       ${createdAt}) ON CONFLICT DO NOTHING`;
 
   const append = (input: NewNode) =>
-    stored(
+    mapStoreFailure(
       Effect.gen(function* () {
         const createdAt = DateTime.formatIso(yield* DateTime.now);
         const previous =
@@ -456,25 +456,27 @@ const make = Effect.gen(function* () {
     searchToolResult: resultPages.search,
     invalidateResultPages: resultPages.invalidate,
 
-    get: (id: string) => one(id).pipe(found, stored),
+    get: (id: string) => one(id).pipe(found, mapStoreFailure),
 
     /**
      * The most recent node of a kind in a session, e.g. the user statement a continued run answers. A
      * forked session's lineage counts as its own: these read what its copied messages recorded.
      */
     latestOfKind: (sessionId: string, kind: NodeKind) =>
-      latestInLineage({ sessionId, kind }).pipe(found, stored),
+      latestInLineage({ sessionId, kind }).pipe(found, mapStoreFailure),
 
     /** The latest `limit` nodes of a kind in a session and its lineage, oldest first. */
     recentOfKind: (sessionId: string, kind: NodeKind, limit: number) =>
-      stored(Effect.map(recentInLineage({ sessionId, kind, limit }), EffectArray.map(nodeOfRow))),
+      mapStoreFailure(
+        Effect.map(recentInLineage({ sessionId, kind, limit }), EffectArray.map(nodeOfRow)),
+      ),
 
     /**
      * The tool_call or tool_result node for a tool call id in a session. A run resumed after an
      * approval sees the same call again, and must attach to the node recorded the first time.
      */
     toolNode: (sessionId: string, kind: "tool_call" | "tool_result", toolCallId: string) =>
-      toolNodeOf({ sessionId, kind, toolCallId }).pipe(found, stored),
+      toolNodeOf({ sessionId, kind, toolCallId }).pipe(found, mapStoreFailure),
 
     /**
      * The first recorded result for each call, without loading every result in the session; calls
@@ -483,7 +485,7 @@ const make = Effect.gen(function* () {
     toolResultIds: (sessionId: string, toolCallIds: readonly string[]) =>
       toolCallIds.length === 0
         ? Effect.succeed(HashMap.empty<string, string>())
-        : stored(
+        : mapStoreFailure(
             firstResultsInLineage({ sessionId, toolCallIds: JSON.stringify(toolCallIds) }).pipe(
               Effect.map((results) =>
                 keyed(
@@ -499,7 +501,7 @@ const make = Effect.gen(function* () {
     texts: (ids: readonly string[]) =>
       ids.length === 0
         ? Effect.succeed(HashMap.empty<string, string>())
-        : stored(
+        : mapStoreFailure(
             textsOf(ids).pipe(
               Effect.map((rows) =>
                 keyed(
@@ -518,7 +520,7 @@ const make = Effect.gen(function* () {
     carriedTexts: (sessionId: string, ids: readonly string[]) =>
       ids.length === 0
         ? Effect.succeed(HashMap.empty<string, string>())
-        : stored(
+        : mapStoreFailure(
             lineageTextsOf({ sessionId, ids }).pipe(
               Effect.map((rows) =>
                 keyed(
@@ -531,18 +533,19 @@ const make = Effect.gen(function* () {
           ),
 
     session: (sessionId: string) =>
-      stored(sessionNodes(sessionId).pipe(Effect.map((rows) => rows.map(nodeOfRow)))),
+      mapStoreFailure(sessionNodes(sessionId).pipe(Effect.map((rows) => rows.map(nodeOfRow)))),
 
     /** The user messages of the session and its lineage, oldest first. */
     userMessages: (sessionId: string) =>
-      stored(
+      mapStoreFailure(
         Effect.map(
           userMessagesInLineage(sessionId),
           (messages): readonly RecordedUserMessage[] => messages,
         ),
       ),
 
-    edgesOf: (id: string) => stored(edgesOf(id).pipe(Effect.map((rows) => rows.map(edgeOfRow)))),
+    edgesOf: (id: string) =>
+      mapStoreFailure(edgesOf(id).pipe(Effect.map((rows) => rows.map(edgeOfRow)))),
 
     /** Reads original text of a loaded node in pages without splitting a surrogate pair. */
     page,

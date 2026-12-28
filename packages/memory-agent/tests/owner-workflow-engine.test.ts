@@ -11,10 +11,7 @@ import {
   suspendedRetrySchedule,
   workflowName,
 } from "../src/workflow/owner-workflow-engine.ts";
-import {
-  OwnerWorkflowAdmission,
-  OwnerWorkflowAdmissionResult,
-} from "../src/workflow/owner-workflow-storage.ts";
+import { OwnerWorkflowAdmission } from "../src/workflow/owner-workflow-storage.ts";
 import { sqlAll, sqlRun, sqlExec } from "./support/sql.ts";
 
 const ContractWorkflow = Workflow.make("OwnerWorkflowEngineContract", {
@@ -251,7 +248,7 @@ describe("owner workflow engine", () => {
               MutableRef.set(rebound, true);
             }),
           );
-          expect(OwnerWorkflowAdmissionResult.$is("existing")(duplicate)).toBe(true);
+          expect(duplicate).toBe("existing");
           expect(MutableRef.get(rebound)).toBe(false);
         }),
       ),

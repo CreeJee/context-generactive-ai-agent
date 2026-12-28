@@ -196,7 +196,7 @@ export class SweepStoreFailed extends Schema.TaggedError<
 >()("SweepStoreFailed", {
   cause: Schema.Defect(),
 }) {}
-const stored = <A, E>(effect: Effect.Effect<A, E>) =>
+const mapStoreFailure = <A, E>(effect: Effect.Effect<A, E>) =>
   Effect.mapError(effect, (cause) => SweepStoreFailed.make({ cause }));
 
 const make = (running: boolean) =>
@@ -265,7 +265,7 @@ const make = (running: boolean) =>
 
     const sweepNodes = (redact: Redact, after: number) =>
       Effect.gen(function* () {
-        const rows = yield* stored(nodeBatch(after));
+        const rows = yield* mapStoreFailure(nodeBatch(after));
         const redactions = yield* redact(
           "text",
           rows.map((row) => row.text),
@@ -288,7 +288,7 @@ const make = (running: boolean) =>
                 .pipe(Effect.andThen(vectors.save), Effect.andThen(nodes.invalidateResultPages)),
               Effect.succeed(changed.length > 0),
             );
-            yield* stored(
+            yield* mapStoreFailure(
               Effect.forEach(changed, rewriteNode, { discard: true, concurrency: 1 }).pipe(
                 sql.withTransaction,
               ),
@@ -309,7 +309,7 @@ const make = (running: boolean) =>
 
     const sweepRefs = (redact: Redact, after: number) =>
       Effect.gen(function* () {
-        const rows = yield* stored(refBatch(after));
+        const rows = yield* mapStoreFailure(refBatch(after));
         const redactions = yield* redact(
           "text",
           rows.map((row) => row.ref),
@@ -320,7 +320,7 @@ const make = (running: boolean) =>
             ? [{ rowKey: row.row_key, ref: redaction.text }]
             : [];
         });
-        yield* stored(
+        yield* mapStoreFailure(
           Effect.forEach(
             changed,
             ({ rowKey, ref }) =>
@@ -379,16 +379,16 @@ const make = (running: boolean) =>
         const columns: readonly Column[] = columnTables[table];
         const names = columns.map((column) => `t.${column.name} AS ${column.name}`);
         // Only the rows written since the sweep last read them.
-        const rows = yield* stored(
+        const rows = yield* mapStoreFailure(
           sql`SELECT c.row_key, c.writes, ${sql.literal(names.join(", "))}
             FROM secret_sweep_changes AS c JOIN ${sql.literal(table)} AS t ON t.rowid = c.row_key
             WHERE c.target = ${table} AND c.row_key > ${after}
             ORDER BY c.row_key LIMIT ${batchSize}`.pipe(Effect.flatMap(decodeColumnRows)),
         );
-        const marks = yield* stored(
+        const marks = yield* mapStoreFailure(
           Effect.forEach(rows, (row) => decodeMark(row), { concurrency: 1 }),
         );
-        const cells = yield* stored(
+        const cells = yield* mapStoreFailure(
           Effect.forEach(
             rows,
             (row) =>
@@ -421,7 +421,7 @@ const make = (running: boolean) =>
               ),
           ),
         }));
-        const hidden = yield* stored(
+        const hidden = yield* mapStoreFailure(
           Effect.forEach(read, writeHidden(table), { concurrency: 1 }).pipe(sql.withTransaction),
         );
         return {
@@ -459,9 +459,9 @@ const make = (running: boolean) =>
     /** Sweeps one table to the end, recording where it got after every batch. */
     const sweep = (redact: Redact, target: Target) =>
       Effect.gen(function* () {
-        const current = yield* stored(currentProgress(target));
+        const current = yield* mapStoreFailure(currentProgress(target));
         const start = Option.getOrElse(current, () => notStarted);
-        yield* stored(
+        yield* mapStoreFailure(
           Target.$match(target, {
             nodes: () => Effect.void,
             refs: () => Effect.void,
@@ -484,7 +484,7 @@ const make = (running: boolean) =>
             (total, batch) => {
               const hidden = total.hidden + batch.hidden;
               return Effect.as(
-                stored(saveProgress(target, batch.last, batch.rows < batchSize, hidden)),
+                mapStoreFailure(saveProgress(target, batch.last, batch.rows < batchSize, hidden)),
                 { hidden, sweptNow: total.sweptNow + batch.hidden },
               );
             },
@@ -532,7 +532,7 @@ const make = (running: boolean) =>
 
     return {
       run,
-      progress: stored(
+      progress: mapStoreFailure(
         Effect.forEach(
           targets,
           (target) =>

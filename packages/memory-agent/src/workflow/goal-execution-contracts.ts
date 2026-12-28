@@ -35,23 +35,29 @@ export const GoalExecutionSuccess = Schema.TaggedStruct("GoalExecutionSuccess", 
 }).pipe(jsonLabeled);
 export type GoalExecutionSuccess = typeof GoalExecutionSuccess.Type;
 
+const AdmissionRefusal = Schema.Literals([
+  "legacy_unbound",
+  "workflow_changed",
+  "run_id_conflict",
+  "approval_pending",
+  "run_in_progress",
+  "owner_mismatch",
+]);
+
 export const GoalExecutionErrorReason = JsonTaggedUnion({
-  AdmissionRejected: {
-    reason: Schema.Literals([
-      "legacy_unbound",
-      "workflow_changed",
-      "run_id_conflict",
-      "approval_pending",
-      "run_in_progress",
-      "owner_mismatch",
-    ]),
-  },
+  AdmissionRejected: { reason: AdmissionRefusal },
   ExecutionFailed: {
     phase: Schema.Literals(["owner_admission", "sdk_loop", "approval", "completion"]),
     code: Identifier,
   },
 });
 export type GoalExecutionErrorReason = typeof GoalExecutionErrorReason.Type;
+
+/** Why a Goal's run may not start; nothing of the run was written. */
+export class GoalExecutionAdmissionRefused extends Schema.TaggedError<
+  GoalExecutionAdmissionRefused,
+  { readonly brand: unique symbol }
+>()("GoalExecutionAdmissionRefused", { reason: AdmissionRefusal }) {}
 
 export class GoalExecutionError extends Schema.TaggedError<
   GoalExecutionError,

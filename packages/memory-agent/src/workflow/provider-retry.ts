@@ -188,7 +188,7 @@ const make = Effect.gen(function* () {
       ORDER BY execution_id`,
   });
 
-  const stored =
+  const mapStoreFailure =
     (operation: string) =>
     <A>(
       effect: Effect.Effect<A, SqlError.SqlError | Schema.SchemaError | Cause.NoSuchElementError>,
@@ -219,7 +219,9 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
         const retryAt = now + Duration.toMillis(yield* providerRetryDelay);
-        const { count } = yield* stored("provider-retry.count")(storedWaitCount(request.runId));
+        const { count } = yield* mapStoreFailure("provider-retry.count")(
+          storedWaitCount(request.runId),
+        );
         const payload: ProviderRetryWaitPayload = {
           sessionId: request.sessionId,
           runId: request.runId,
@@ -244,43 +246,48 @@ const make = Effect.gen(function* () {
      */
     due: (runId: string) =>
       Effect.gen(function* () {
-        const latest = yield* stored("provider-retry.latest")(latestPendingOfRun(runId));
+        const latest = yield* mapStoreFailure("provider-retry.latest")(latestPendingOfRun(runId));
         if (Option.isNone(latest)) return false;
         const remaining = latest.value.retryAt - (yield* Clock.currentTimeMillis);
         yield* Effect.sleep(Duration.millis(Math.max(0, remaining)));
-        return (yield* stored("provider-retry.pending")(runIsPending(runId))).pending;
+        return (yield* mapStoreFailure("provider-retry.pending")(runIsPending(runId))).pending;
       }),
 
     /** Waits still pending in a session, oldest first. */
     pending: (
       sessionId: string,
     ): Effect.Effect<readonly ProviderRetryView[], OwnerWorkflowStorageError> =>
-      stored("provider-retry.session")(pendingViewsInSession(sessionId)),
+      mapStoreFailure("provider-retry.session")(pendingViewsInSession(sessionId)),
 
     /** The run's pending wait that is due last, if a wait of the run is pending. */
-    latestPending: (runId: string) => stored("provider-retry.latest")(latestPendingOfRun(runId)),
+    latestPending: (runId: string) =>
+      mapStoreFailure("provider-retry.latest")(latestPendingOfRun(runId)),
 
     /** Whether a wait of the run is still pending. */
     isPending: (runId: string) =>
-      Effect.map(stored("provider-retry.pending")(runIsPending(runId)), (row) => row.pending),
+      Effect.map(
+        mapStoreFailure("provider-retry.pending")(runIsPending(runId)),
+        (row) => row.pending,
+      ),
 
     /** Whether any wait, pending or ended, was ever stored for the run. */
     hasWaits: (runId: string) =>
-      Effect.map(stored("provider-retry.stored")(runHasWaits(runId)), (row) => row.stored),
+      Effect.map(mapStoreFailure("provider-retry.stored")(runHasWaits(runId)), (row) => row.stored),
 
     /** The runs with a wait still pending, in every session. */
-    pendingRuns: stored("provider-retry.runs")(pendingRunRows()),
+    pendingRuns: mapStoreFailure("provider-retry.runs")(pendingRunRows()),
 
     /** Ends the run's pending waits: its retry is spent, or no longer wanted. */
     spend: (runId: string) =>
-      Effect.flatMap(stored("provider-retry.spend")(pendingOfRun(runId)), (waits) =>
+      Effect.flatMap(mapStoreFailure("provider-retry.spend")(pendingOfRun(runId)), (waits) =>
         Effect.forEach(waits, interrupt, { discard: true, concurrency: 1 }),
       ),
 
     /** Owner cancellation of every pending wait in the session; never a durable failure. */
     cancelSession: (sessionId: string) =>
-      Effect.flatMap(stored("provider-retry.cancel")(pendingInSession(sessionId)), (waits) =>
-        Effect.forEach(waits, interrupt, { discard: true, concurrency: 1 }),
+      Effect.flatMap(
+        mapStoreFailure("provider-retry.cancel")(pendingInSession(sessionId)),
+        (waits) => Effect.forEach(waits, interrupt, { discard: true, concurrency: 1 }),
       ),
   };
 });

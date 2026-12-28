@@ -28,7 +28,7 @@ export class NotificationStoreFailed extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("NotificationStoreFailed", { cause: Schema.Defect() }) {}
 /** Reads the store's own table through the owner's connection as `NotificationStoreFailed`. */
-const stored = <A, E, R>(
+const mapStoreFailure = <A, E, R>(
   effect: Effect.Effect<A, E, R>,
 ): Effect.Effect<A, NotificationStoreFailed, R> =>
   Effect.mapError(effect, (cause) => NotificationStoreFailed.make({ cause }));
@@ -176,7 +176,7 @@ const make = Effect.gen(function* () {
       LIMIT 1`,
   });
   const wakesSince = (sessionId: string, since: string) =>
-    Effect.map(wakingRow({ sessionId, since }), Option.isSome).pipe(stored);
+    Effect.map(wakingRow({ sessionId, since }), Option.isSome).pipe(mapStoreFailure);
   const boardCallSessionRows = SqlSchema.findAll({
     Request: Schema.Void,
     Result: Schema.Struct({ sessionId: Schema.String }),
@@ -204,13 +204,13 @@ const make = Effect.gen(function* () {
       Effect.map(
         waitingBoardCalls(sessionId),
         Arr.filter(({ payload }) => payload.goalInstanceId === goalInstanceId),
-      ).pipe(stored),
+      ).pipe(mapStoreFailure),
 
     /** The conversations a board's call waits in. */
     sessionsWithBoardCalls: Effect.map(
       boardCallSessionRows(undefined),
       Arr.map((row) => row.sessionId),
-    ).pipe(stored),
+    ).pipe(mapStoreFailure),
 
     /**
      * Whether the conversation has a task's waiting row that wakes it (`wake` delivery). It stays
@@ -232,7 +232,7 @@ const make = Effect.gen(function* () {
       Effect.map(
         waitingTaskNotifications(sessionId),
         Arr.filter(({ id }) => !HashSet.has(told, id)),
-      ).pipe(stored),
+      ).pipe(mapStoreFailure),
 
     /**
      * Marks delivered by the run `runId` the conversation's waiting rows the run delivered,
@@ -245,7 +245,7 @@ const make = Effect.gen(function* () {
           markDelivered({ sessionId, ids: Arr.fromIterable(delivered), runId, deliveredAt }),
         ),
         Effect.succeed(HashSet.size(delivered) > 0),
-      ).pipe(stored),
+      ).pipe(mapStoreFailure),
   };
 });
 

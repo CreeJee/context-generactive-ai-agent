@@ -62,15 +62,7 @@ export const McpToolView = Schema.Struct({
 });
 export type McpToolView = typeof McpToolView.Type;
 
-/** Who decides a tool's hint: the user's setting, else the server's annotation, else the spec. */
-export const mcpHintSource: {
-  (hint: McpToolHint): (tool: McpToolView) => "user" | "server" | "default";
-  (tool: McpToolView, hint: McpToolHint): "user" | "server" | "default";
-} = EffectFunction.dual(2, (tool: McpToolView, hint: McpToolHint) =>
-  tool.user[hint] !== null ? "user" : tool.server[hint] !== null ? "server" : "default",
-);
-
-/** The hint a tool's calls are treated by. */
+/** The hint a tool's calls are treated by: the user's setting, else the server's annotation, else the spec. */
 export const mcpHint: {
   (hint: McpToolHint): (tool: McpToolView) => boolean;
   (tool: McpToolView, hint: McpToolHint): boolean;

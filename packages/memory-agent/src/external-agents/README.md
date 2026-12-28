@@ -47,7 +47,7 @@
 - 파일 시스템: `fs.exists`와 `fs.readFileString`으로 전역·프로젝트 `agents.json`을 읽음 (`config.ts`)
 - 자식 프로세스: 설정된 ACP 에이전트 명령을 띄우고 stdin/stdout으로 통신함(`ChildProcessSpawner`, `SdkStreams`). `Live.dispose`가 프로세스와 스트림을 끝냄
 - Windows 실행 파일 해석: `PATHEXT`·`Path`/`PATH` 환경 변수와 `process.platform`을 읽음. cwd와 PATH 디렉터리에서 파일 존재를 확인하고 shebang 첫 줄을 읽음 (`agentCommandInvocation`)
-- 환경 변수: `getDefaultEnvironment`(MCP stdio)를 쓰고 `expandVariablesResult`로 설정 env의 변수를 확장함. 변수가 없으면 MissingVariable
+- 환경 변수: `getDefaultEnvironment`(MCP stdio)를 쓰고 `expandVariables`로 설정 env의 변수를 확장함. 변수가 없으면 MissingVariable
 - SQLite: `SqlClient`/`SqlSchema`와 `TrustRow`(scope, name, fingerprint) 스키마로 신뢰 기록을 다룸
 - Fiber·타이머: 연결 시도를 Fiber로 공유하고(FiberMap, SynchronizedRef, Ref), 30초 초기화 시간 제한과 100ms 재시도 지연을 둠. 시각은 Clock/DateTime으로 읽음
 
