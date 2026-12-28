@@ -42,7 +42,7 @@
 - `connectClient` — SDK `Client`를 `versionNegotiation: auto`로 transport에 연결한다. 실패하면 client를 닫는다
 - `listTools` — 서버 도구 목록을 돌려준다. 서버가 task 호출을 지원하지 않으면 task 필수 도구를 뺀다
 - `inputSchemaOf` — 도구 input schema에 `type`(기본 `object`)과 `properties`(기본 `{}`)를 채운다
-- `callTool` — 도구를 한 번 호출하고 결과를 TanStack 형식(text 또는 parts, structuredContent)으로 바꾼다. task 필수 도구이고 프로토콜이 modern이 아니면 spec 2025 task 폴링을 쓴다
+- `callTool` — 도구를 한 번 호출하고 결과를 모델에게 줄 형식(text 또는 parts, structuredContent)으로 바꾼다. task 필수 도구이고 프로토콜이 modern이 아니면 spec 2025 task 폴링을 쓴다
 - `JsonObject` — MCP 도구 인자 타입
 - 문구 — Lingui 런타임 매크로 메시지(`msg`)로 쓰는 곳에 두고 `src/i18n.ts`로 푼다. `src/locales/ko.po`로 추출되고 `lint/wording`가 검사한다
 - 하위 디렉터리: 없음

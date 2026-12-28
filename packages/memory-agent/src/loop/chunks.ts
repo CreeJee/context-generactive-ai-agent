@@ -3,9 +3,9 @@ import { StoredInterruptPayload, StoredUsage } from "../chat-store/schema.ts";
 import { JsonValue } from "../json.ts";
 
 /**
- * The AG-UI 1.0 events a run streams to the page: the standard shapes only, with no TanStack
- * fields. Every event the loop writes is one of these; the client decodes the stream with the same
- * Schema. When Effect's `AgUiSchema` is merged, it replaces this module.
+ * The AG-UI 1.0 events a run streams to the page: the standard shapes only. Every event the loop
+ * writes is one of these; the client decodes the stream with the same Schema. When Effect's
+ * `AgUiSchema` is merged, it replaces this module.
  */
 
 /** Milliseconds since the epoch, as AG-UI writes them. */

@@ -50,10 +50,10 @@ import { saysContextLimit, shownReason } from "./shown-failure.ts";
 import { toolParameters } from "./tool-schema.ts";
 
 /**
- * The ChatGPT and Claude subscription models as an Effect `LanguageModel`. The request body is the
- * one the removed TanStack adapter sent for the same history, as the golden requests under
- * `tests/model/__golden__` keep it, and the stream fails with the same typed reasons, carried in
- * the `AiError` (`subscriptionFailure`).
+ * The ChatGPT and Claude subscription models as an Effect `LanguageModel`. The golden requests under
+ * `tests/model/__golden__` keep the request body for each history, so a conversation goes on with
+ * the requests it sent before. The stream fails with typed reasons, carried in the `AiError`
+ * (`subscriptionFailure`).
  */
 
 export interface StreamingOAuthClient {
@@ -199,7 +199,7 @@ export const PromptCache = Schema.Struct({
 });
 export type PromptCache = typeof PromptCache.Type;
 
-/** The Anthropic marker for each prompt cache retention, as TanStack's `anthropicText` sends it. */
+/** The Anthropic marker for each prompt cache retention. */
 const anthropicCacheControl = {
   short: { type: "ephemeral" },
   long: { type: "ephemeral", ttl: "1h" },
@@ -950,8 +950,7 @@ interface StreamingReasoning {
 /**
  * What the stream has sent so far. OpenAI sends its encrypted reasoning right after the summary it
  * belongs to, so a summary's end waits for the next event: encrypted reasoning puts its signature
- * on that end, as TanStack put it on the current thinking step. Encrypted reasoning after anything
- * else is a block without text.
+ * on that end. Encrypted reasoning after anything else is a block without text.
  */
 interface Translation {
   readonly textId: Option.Option<string>;
@@ -1446,7 +1445,7 @@ const subscriptionFailureCode = (failure: SubscriptionFailure): RunFailureCode |
       )
     : undefined;
 
-/** A subscription model's failure as the user sees it, as the TanStack adapter worded it. */
+/** A subscription model's failure as the user sees it. */
 export const shownSubscriptionFailure = (error: AiError.AiError): ShownFailure =>
   Option.match(subscriptionFailure(error), {
     onNone: () => shownReason(error),

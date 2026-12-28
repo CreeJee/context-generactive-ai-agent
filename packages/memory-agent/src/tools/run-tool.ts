@@ -8,8 +8,8 @@ import { ToolFailed, ToolFailureResult, toolFailedOf } from "./failure.ts";
  * A run's tools for the Effect AI loop: the Effect AI tool the model is told about, and how a call
  * of it runs. The loop decodes a call's arguments before anything else, so a call that does not match
  * its schema never reaches an admission hook, and runs the call once admission hooks and the
- * scheduler let it. It prepares calls through `prepareRepaired` (`input-repair.ts`), so arguments
- * TanStack repaired are still accepted.
+ * scheduler let it. It prepares calls through `prepareRepaired` (`input-repair.ts`), which accepts
+ * arguments that fit the schema once converted.
  */
 
 /** One call of a tool, as its handler sees it. */
@@ -45,7 +45,7 @@ export const CallPlan = Data.taggedEnum<CallPlanDefinition>();
 
 export interface RunTool {
   readonly tool: Tool.Any;
-  /** Listed by name only until the model asks for it (TanStack's lazy tools). */
+  /** Listed by name only until the model asks for it (`discovery.ts`). */
   readonly lazy: boolean;
   /** The call with these arguments, when they match the tool's schema. */
   readonly prepare: (params: JsonValue) => Effect.Effect<PreparedCall, Schema.SchemaError>;
@@ -64,7 +64,7 @@ const notJson = ToolFailed.make({
 });
 
 /**
- * A result as the model reads it, which is what TanStack kept: a text that is JSON parsed, and the
+ * A result as the model reads it and the conversation keeps it: a text that is JSON parsed, and the
  * JSON of anything else, so a field left undefined is gone as it is from the stored message.
  */
 const toolOutput = <A>(result: A): Effect.Effect<JsonValue, ToolFailed> =>

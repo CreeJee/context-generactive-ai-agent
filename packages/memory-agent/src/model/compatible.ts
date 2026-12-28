@@ -39,10 +39,9 @@ import { shownReason } from "./shown-failure.ts";
 import { toolParameters } from "./tool-schema.ts";
 
 /**
- * An OpenAI-compatible Chat Completions endpoint as an Effect `LanguageModel`. The request body is
- * the one TanStack's `openaiCompatibleText` built for the same history, after this app's fetch
- * changes (`providers/openai-compatible.ts`), and the stream becomes the parts TanStack's
- * `processStreamChunks` read from it. `OpenAiClient` sends the request and splits the events.
+ * An OpenAI-compatible Chat Completions endpoint as an Effect `LanguageModel`. The golden requests
+ * under `tests/model/__golden__` keep the request body for each history, so a conversation goes on
+ * with the requests it sent before. `OpenAiClient` sends the request and splits the events.
  */
 
 /**
@@ -92,7 +91,7 @@ export class CompatibleRunRequestFailed extends Schema.TaggedError<
 // Replay
 // ---------------------------------------------------------------------------------------------
 
-/** TanStack's `hashToolCallId`: two 32-bit lanes in base 36, for ids that must be short. */
+/** Two 32-bit lanes in base 36, for ids that must be short. */
 const hashToolCallId = (id: string) => {
   const seed: readonly [number, number] = [3735928559, 1103547991];
   // Each UTF-16 code unit, as `charCodeAt` reads them.
@@ -128,7 +127,7 @@ const joinedToolCallId = (id: string) =>
     },
   );
 
-/** The id another model's call gets, as TanStack's Chat Completions adapter renamed it. */
+/** The id another model's call gets: one Chat Completions endpoints accept. */
 const compatibleToolCallId = (id: string, attempt: number) =>
   attempt > 0
     ? `${idSafe(id.split("|")[0] ?? "").slice(0, 31) || "call"}_${hashToolCallId(
@@ -160,7 +159,7 @@ type ChatTool = {
 
 /**
  * The request as `OpenAiClient` sends it. The stream fields are already in their place, so the
- * client's own copies keep TanStack's key order.
+ * client's own copies keep the key order.
  */
 export type CompatiblePayload = {
   readonly max_tokens?: number;
@@ -416,7 +415,7 @@ export interface CompatibleRequest {
   readonly tools: ReadonlyArray<Tool.Any>;
 }
 
-/** The request body; the keys keep the order TanStack's request had. */
+/** The request body; its key order is part of what the golden requests keep. */
 export const compatibleBody = Effect.fnUntraced(function* (request: CompatibleRequest) {
   const { endpoint } = request;
   const tools = endpoint.toolCalling ? chatTools(request.tools) : [];
@@ -581,7 +580,7 @@ type Chunk = typeof Chunk.Type;
 const decodeChunk = Schema.decodeUnknownOption(Chunk);
 
 const Count = Schema.optionalKey(Schema.NullOr(Schema.Finite));
-/** Usage as TanStack's `buildChatCompletionsUsage` read it; other shapes count as no usage. */
+/** Usage as the endpoint reports it; other shapes count as no usage. */
 const Usage = Schema.Struct({
   prompt_tokens: Count,
   completion_tokens: Count,
@@ -701,9 +700,9 @@ interface StreamingCall extends CallSlot {
 }
 
 /**
- * What the stream has sent so far, as TanStack's `processStreamChunks` kept it: one reasoning
- * block until the text starts, one text block until the finish reason, and calls that start once
- * their id and name are known and end at the finish reason. A call that never got both is dropped.
+ * What the stream has sent so far: one reasoning block until the text starts, one text block until
+ * the finish reason, and calls that start once their id and name are known and end at the finish
+ * reason. A call that never got both is dropped.
  */
 interface Translation {
   readonly chunks: number;
@@ -822,7 +821,7 @@ const textDelta =
 
 type CallDelta = (typeof ToolCallDelta)["Type"];
 
-/** Whether a delta with `id` and `name` starts the call after `latest`, as TanStack told. */
+/** Whether a delta with `id` and `name` starts the call after `latest`. */
 const startsNext = (latest: CallSlot, id: string, name: string) =>
   (id !== "" && latest.id !== "" && id !== latest.id) ||
   (id !== "" && latest.id === "" && name !== "" && latest.name !== "" && name !== latest.name) ||
@@ -832,7 +831,7 @@ const startsNext = (latest: CallSlot, id: string, name: string) =>
 const freeIndex = (calls: ReadonlyArray<StreamingCall>, index: number): number =>
   calls.some((call) => call.index === index) ? freeIndex(calls, index + 1) : index;
 
-/** The slot a call delta belongs to, as TanStack resolved deltas without an index. */
+/** The slot a call delta belongs to; some servers send deltas without an index. */
 const callIndex = (state: Translation, delta: CallDelta) =>
   Option.liftPredicate(delta.index, Predicate.isNumber).pipe(
     Option.orElse(() =>
@@ -959,14 +958,14 @@ const translateEvent = (
 ): Translating =>
   Match.value(event).pipe(
     Match.when("[DONE]", () => emit({ ...state, doneReceived: true })),
-    // Servers vary: whatever parsed is read for the fields TanStack read.
+    // Servers vary: whatever parsed is read for the fields this module knows.
     Match.when({ _tag: "UnknownChatCompletionEvent" }, (unknown) =>
       translateChunk(toolCalling, state, decodeChunk(unknown.data)),
     ),
     Match.orElse((chunk) => translateChunk(toolCalling, state, decodeChunk(chunk))),
   );
 
-/** The response's reason as TanStack reported it: a call makes it `tool_calls`. */
+/** The response's finish reason: a call that ended makes it `tool_calls`. */
 const responseFinishReason = (state: Translation): FinishReason => {
   const reason = Option.filter(state.finishReason, isFinishReason);
   return Option.filter(reason, (known) => known === "length").pipe(

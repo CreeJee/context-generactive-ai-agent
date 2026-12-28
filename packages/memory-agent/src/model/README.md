@@ -4,7 +4,7 @@
 
 `packages/memory-agent/src/model`은 앱의 모델 공급자들을 Effect AI `LanguageModel`로 감싸는 계층이다. 대상은 OpenAI 호환 Chat Completions(`compatible.ts`), ChatGPT·Claude 구독 OAuth 스트림(`subscription.ts`), 외부 ACP 에이전트(`external.ts`)다.
 
-저장된 대화(`StoredMessage`)와 Effect `Prompt` 사이를 손실 없이 오가는 변환(`prompt.ts`)도 이 디렉터리에 있다. TanStack 1.0과 같은 요청을 다시 만드는 히스토리 replay·정제(`history.ts`)도 여기에 있다. 그 밖에 사용자 표시용 실패(`ShownFailure`), 단발 호출(`single-call.ts`), 도구 파라미터 JSON Schema(`tool-schema.ts`)를 다룬다.
+저장된 대화(`StoredMessage`)와 Effect `Prompt` 사이를 손실 없이 오가는 변환(`prompt.ts`)도 이 디렉터리에 있다. 저장된 대화를 요청에 실을 히스토리로 만드는 replay·정제(`history.ts`)도 여기에 있다. 그 밖에 사용자 표시용 실패(`ShownFailure`), 단발 호출(`single-call.ts`), 도구 파라미터 JSON Schema(`tool-schema.ts`)를 다룬다.
 
 사용처는 `packages/memory-agent/src/providers/openai-compatible.ts`, `packages/memory-agent/src/providers/subscription-runtime.ts`, `packages/memory-agent/src/agent/chat.ts`, `packages/memory-agent/src/agent/statement-summaries.ts`, `packages/memory-agent/src/report/diagnosis.ts`다.
 
@@ -14,7 +14,7 @@
 - `CompatibleModelOptions` — 한 run의 compatible 모델 설정(`endpoint`, `reasoningEffort`, `key`, `fetcher`). 모든 step에서 고정된다.
 - `CompatibleRunRequestFailed` / `CompatibleRunRequestFailedReason` — 앱이 compatible 요청을 거절하거나 실패한 이유를 담는 `Schema.TaggedError`. 이유는 `Cancelled`, `KeychainUnavailable`, `ContextLimitExceeded`, `ToolCallingDisabled`, `Transport{codes}`, `Disconnected{codes}` 중 하나다.
 - `compatibleFailure` / `shownCompatibleFailure` / `failingCompatibleModel` — `AiError`에서 앱 실패를 꺼내고 사용자 표시용 `ShownFailure`로 만든다. `failingCompatibleModel`은 모든 요청이 주어진 실패로 끝나는 모델이다.
-- `compatibleTarget` — compatible 모델의 `ReplayTarget`(provider `openai-compatible`, api `openai-completions`)과 TanStack 방식의 tool call id 재명명 규칙.
+- `compatibleTarget` — compatible 모델의 `ReplayTarget`(provider `openai-compatible`, api `openai-completions`)과 tool call id 재명명 규칙.
 - `compatibleBody` / `compatibleRequest` / `CompatibleRequest` / `CompatiblePayload` — Chat Completions 요청 본문을 만든다. `compatibleRequest`는 컨텍스트 가드가 걸리면 보내기 전에 거절한다.
 - `externalModel` / `ExternalModelOptions` — 외부 ACP 에이전트와의 대화를 `LanguageModel`로 만든다. 입력은 `agent`, `turn`, `preamble`이다.
 - `ExternalAgentTurnFailed` / `turnFailure` — 외부 턴이 답 없이 끝났을 때의 오류(`code`, `detail`). `ExternalPromptOutcome`을 `Option<ExternalAgentTurnFailed>`로 매핑한다.
@@ -40,16 +40,16 @@
 
 ## Invariants
 
-- 히스토리 replay는 TanStack 1.0이 만든 요청과 같아야 한다(`transformMessagesForReplay` 다음 `sanitizeProviderRequest` 순서). 마이그레이션 전에 시작한 대화를 이어 갈 때 이전과 같은 요청을 보내야 한다.
+- 같은 히스토리는 `tests/model/__golden__/requests`에 있는 요청과 같은 요청을 만들어야 한다(replay 다음 정제 순서). 이미 시작한 대화를 이어 갈 때 이전과 같은 요청을 보내야 한다.
 - replay 규칙은 네 가지다. 실패하거나 취소된 assistant 답변(`stopReason`이 있음)은 그 답변의 tool 결과와 함께 빠진다. 결과 없이 남은 call에는 "No result provided" tool 메시지를 채운다. `finishReason === "length"`로 잘려 파싱되지 않는 arguments는 "{}"로 바꾼다. 다른 모델의 답변은 `target`이 있을 때만 다시 쓴다.
 - 구독 provider는 `ReplayTarget`을 넘기지 않는다. 따라서 다른 모델의 답변을 자기 답변처럼 읽는다.
-- `freeId`는 attempt 0..999 안에서 아직 쓰이지 않은 id를 찾는다. 찾지 못하면 Error를 던진다. 이는 규칙 쪽 버그로 간주한다(TanStack과 같은 한계).
+- `freeId`는 attempt 0..999 안에서 아직 쓰이지 않은 id를 찾는다. 찾지 못하면 Error를 던진다. 이는 규칙 쪽 버그로 간주한다.
 - 답변이 segment로 나뉘면 메시지 id가 `${openMessageId}-segment-`로 시작한다. 이런 경우 결과가 오기 전까지 call을 열어 둔다.
 - 정제는 메시지 텍스트와 tool call arguments의 lone surrogate만 지운다. thinking은 서명된 그대로 둔다. 바뀔 것이 없는 arguments는 원래 바이트를 유지한다.
 - `toPrompt`/`fromPrompt`는 손실 없이 왕복해야 한다. `Prompt`에 없는 정보(reasoning signature·redacted, 원본 arguments 문자열, tool error, image url/untyped, 메시지 메타)는 `options[optionsKey]`("memory-agent")에 둔다. 이미지 data는 저장된 문자열 그대로 유지한다.
 - compatible 요청의 이미지 입력 설정(`endpoint.imageInput`)이 끄면, 이전 메시지의 이미지 part는 `[image from an earlier message]` 글로 보내고 새 이미지는 `AgentChat`이 `images_not_supported`로 거절한다(decisions.md 2026-11-02). 컨텍스트 가드는 이미지 part를 base64 글자 수 대신 한 장당 `tokensPerImage`(1,000)로 센다. 창을 넘으면 가드는 가장 최근 이미지가 든 메시지보다 오래된 이미지를 한 번의 감축으로 같은 글로 바꾸고, 그래도 넘칠 때만 `ContextLimitExceeded`로 거절한다(decisions.md 2026-11-02).
-- compatible tool call id 재명명은 TanStack의 `hashToolCallId` 규칙을 따른다. 결합 id는 40자 이하일 때만 쓰고, 넘으면 31자 + `_` + 해시 8자로 만든다.
-- compatible 요청 본문은 TanStack이 같은 히스토리로 만들던 본문과 같아야 한다. stream 필드도 이미 제자리에 둬서 키 순서를 유지한다. 도구는 `strict: false`로 보낸다.
+- compatible tool call id 재명명(`compatibleToolCallId`)에서 결합 id는 40자 이하일 때만 쓰고, 넘으면 31자 + `_` + 해시 8자로 만든다.
+- compatible 요청 본문은 키 순서까지 golden 요청과 같아야 한다. stream 필드도 이미 제자리에 둬서 키 순서를 유지한다. 도구는 `strict: false`로 보낸다.
 - 빈 user 메시지(빈 텍스트이거나 part가 없음)는 `InvalidRequestError`로 거절한다. 그렇지 않으면 입력 없이 유료 요청이 나간다. 컨텍스트 한도를 넘는 요청은 감축으로 줄일 수 없을 때 보내기 전에 `ContextLimitExceeded`로 거절한다.
 - compatible 답이 finish_reason(또는 usage 꼬리) 없이 `[DONE]` 전에 끝나면 `Disconnected`로 실패한다. 응답 body를 읽다 연결이 transport 코드(`ECONNRESET`, `UND_ERR_SOCKET` 등)와 함께 끊기면 그 코드를 로그에 남기고 body를 그 자리에서 끝내므로 같은 `Disconnected`가 된다. 요청마다 둔 `DroppedCodes` Ref로 그 코드가 `Disconnected.codes`에 실려 run 오류 문장(`…finished: UND_ERR_SOCKET`)에도 남는다. 이 실패의 코드는 `provider_interrupted`라서 서버가 run을 스스로 이어 간다. `[DONE]`까지 왔는데 finish_reason이 없으면 `InvalidOutputError`다.
 - 구독 provider의 스트림이 마지막 이벤트(Anthropic `message_stop`, OpenAI `response.completed`·`incomplete`·`failed`, 둘 다 `error`) 없이 끝나면 읽기 오류가 없어도 끊긴 답으로 보고 같은 `provider_interrupted`로 실패한다(`src/oauth`의 `sseEvents`).

@@ -1053,10 +1053,10 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
     });
 
   /**
-   * Fills a run's log with its events whether or not anyone reads them, as TanStack's delivery
-   * did: a reload or a closed tab must not stop the run (R10). The accepted marker opens the log,
-   * so a join from the start finds an entry at once. When the events fail, or the owner's
-   * shutdown cuts them, before the run's own end, a RUN_ERROR ends the log; it is closed either way.
+   * Fills a run's log with its events whether or not anyone reads them: a reload or a closed tab
+   * must not stop the run (R10). The accepted marker opens the log, so a join from the start finds
+   * an entry at once. When the events fail, or the owner's shutdown cuts them, before the run's own
+   * end, a RUN_ERROR ends the log; it is closed either way.
    */
   const filledLog = <E>(
     events: Stream.Stream<AgUiEvent, E>,
@@ -2131,7 +2131,7 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           const loopEvents = runChat(
             {
               model,
-              // What TanStack wrote for the external agent adapter.
+              // Stored with each answer, as in the conversations already kept.
               source: { provider: "external-acp", api: "text", model: answeredBy },
               system: [],
               tools: [],
@@ -2724,7 +2724,7 @@ const makeAgentChatImplementation = Effect.fnUntraced(function* () {
           // Its run is in the store before its output ends; until then it is still starting.
           Stream.ensuring(startingRuns.leave(runId)),
         );
-        // A Goal run's page reads its committed output, as on the TanStack path.
+        // A Goal run's page reads its committed output.
         const log = goalRun
           ? yield* committedLog({ sessionId, runId })
           : yield* runLogs.open(runId);

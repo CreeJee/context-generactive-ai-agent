@@ -1433,7 +1433,7 @@ const shellPreview = (content: string) =>
     stderr: preview(result.stderr, result.status === "succeeded" ? 600 : 1_500),
   }));
 
-/** How a ts skill's or run_code's program ended, as `tools/code.ts` reports it. */
+/** How run_code's program ended, as `tools/code.ts` reports it. */
 const ProgramLogs = Schema.Array(Schema.String);
 const largeProgramResult = Schema.fromJsonString(
   Schema.Union([
@@ -1482,24 +1482,25 @@ const reportPreview = (content: string) =>
     error: result.error === null ? null : preview(result.error, 1_500),
   }));
 
-/** The tools whose large results are sent as previews. */
+/**
+ * The tools whose large results are sent as previews. A preview can be the first the model sees of
+ * a result, as soon as memory recorded it, so run_command is not one of them: its output is what
+ * the model ran it for.
+ */
 const PreviewedTool = Schema.Literals([
-  "run_skill",
   "run_code",
-  "run_shell",
   "list_files",
   "search_files",
   "get_subagent_reports",
+  // Only in conversations kept from before these tools were removed.
+  "run_skill",
+  "run_shell",
   "get_subagent_report",
 ]);
 
 /** How each previewed tool's result is shortened, or none when it does not have its shape. */
 const previews: Record<typeof PreviewedTool.Type, (content: string) => Option.Option<object>> = {
-  // A sh skill reports its process; a ts skill, its program.
-  run_skill: (content) => Option.orElse(shellPreview(content), () => programPreview(content)),
   run_code: programPreview,
-  // run_shell and get_subagent_report are in history recorded before their replacements.
-  run_shell: shellPreview,
   list_files: (content) =>
     Option.map(Schema.decodeOption(largeListResult)(content), (result) => ({
       ...result,
@@ -1517,6 +1518,9 @@ const previews: Record<typeof PreviewedTool.Type, (content: string) => Option.Op
       skipped: result.skipped.slice(0, 5),
     })),
   get_subagent_reports: reportPreview,
+  // A sh skill reported its process; a ts skill, its program.
+  run_skill: (content) => Option.orElse(shellPreview(content), () => programPreview(content)),
+  run_shell: shellPreview,
   get_subagent_report: reportPreview,
 };
 

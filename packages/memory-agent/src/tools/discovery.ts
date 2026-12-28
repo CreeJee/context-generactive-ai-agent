@@ -20,9 +20,9 @@ import { optionalProperty } from "../optional-property.ts";
 import { runTool, type RunTool } from "./run-tool.ts";
 
 /**
- * Lazy tools, first kept as TanStack's `LazyToolManager` kept them. A request lists a lazy tool by
- * name only, in the discovery tool's description, until the model asks for it or calls it by name;
- * from then on, in this run or a later one of the conversation, it is offered in full.
+ * Lazy tools. A request lists a lazy tool by name only, in the discovery tool's description, until
+ * the model asks for it or calls it by name; from then on, in this run or a later one of the
+ * conversation, it is offered in full.
  *
  * A provider that defers tools gets every lazy one in full from the start and holds it back until a
  * discovery answer names it, so opening one leaves what the provider cached as it was.
@@ -41,7 +41,7 @@ export const DeferredTool = Context.Reference<boolean>("memory-agent/tools/Defer
 
 const DiscoveryInput = Schema.Struct({ toolNames: Schema.Array(Schema.String) });
 
-/** The parameters as TanStack sent them, written in JSON Schema rather than built from one. */
+/** The parameters, written in JSON Schema rather than built from a schema of ours. */
 const discoveryParameters = {
   type: "object",
   properties: {
@@ -109,7 +109,7 @@ export interface OfferedTools {
 }
 
 /**
- * The run's tools with TanStack's lazy discovery, seeded with what `history` discovered.
+ * The run's tools with the discovery of its lazy ones, seeded with what `history` discovered.
  * `defersTools` is the model's (`RunModel.defersTools`).
  */
 export const lazyToolsFor = Effect.fnUntraced(function* (

@@ -17,8 +17,8 @@ import { InterruptAnswer, type PendingInterrupt } from "./store.ts";
 
 /**
  * The answers a resume run brings to the interrupts its thread waits on. They are checked before the
- * run starts, in the order and with the codes and texts TanStack used, so the page reads the same
- * refusals. A refused resume starts no run and changes nothing.
+ * run starts. A client reads the refusals, so their order, codes and texts stay as they are. A
+ * refused resume starts no run and changes nothing.
  */
 
 /** One answer as the page sent it; its status and payload are checked here. */
@@ -206,7 +206,6 @@ export const resumeAnswers = Effect.fnUntraced(function* (
       ),
     ),
   );
-  // TanStack listed the problems by interrupt id.
   const problems = Arr.sort(answered, byInterruptId).flatMap(([, answer]) =>
     Result.match(answer, { onFailure: (messages) => messages, onSuccess: () => [] }),
   );

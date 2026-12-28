@@ -4,9 +4,8 @@ import { JsonValue } from "../json.ts";
 import { ProviderToolId } from "./provider-tool-id.ts";
 
 /**
- * The 18 provider tools of `tool-capabilities.ts` as Effect AI provider-defined tools, named and
- * described as the TanStack factories made them. A tool's args are the provider's configuration as
- * given, once `acceptsConfig` has checked it.
+ * The 18 provider tools of `tool-capabilities.ts` as Effect AI provider-defined tools. A tool's args
+ * are the provider's configuration as given, once `acceptsConfig` has checked it.
  */
 
 /** A provider tool's configuration, sent to the provider as given. */
@@ -45,10 +44,10 @@ const optional = (keys: ReadonlyArray<string>, type = anyType): ConfigRule => ({
 const none = optional([]);
 
 interface Definition {
-  /** The tool's name, which TanStack also sent as its function name. */
+  /** The tool's name, also as a function tool (`providerToolFunction`). */
   readonly name: string;
   readonly description: string;
-  /** The configuration key whose text, when set, replaces `name` in what TanStack sent. */
+  /** The configuration key whose text, when set, replaces the function tool's `name`. */
   readonly namedBy?: string;
   /** The configuration key whose text, when set, replaces `description`. */
   readonly describedBy?: string;
@@ -126,7 +125,7 @@ const definitions = {
       exactly("mcp"),
     ),
   },
-  // Only this type is accepted; TanStack named the tool after the type it was given.
+  // Only this type is accepted, and the tool is named after it.
   "openai:computer_use": {
     name: "computer_use_preview",
     description: "Control a virtual computer",
@@ -230,7 +229,7 @@ export const acceptsConfig = ({
   );
 };
 
-/** The Effect AI id of a provider tool, the kind TanStack branded it with: `openai.web_search`. */
+/** The Effect AI id of a provider tool, such as `openai.web_search`. */
 const effectId = (id: ProviderToolId) => {
   const at = id.indexOf(":");
   return `${id.slice(0, at)}.${id.slice(at + 1)}` as const;
@@ -267,8 +266,8 @@ const configText = (
   );
 
 /**
- * The function tool TanStack sent the subscription endpoints for a provider tool: its name, its
- * description and no parameters. None for a tool that is not one of the 18.
+ * The function tool the subscription endpoints get for a provider tool: its name, its description
+ * and no parameters. None for a tool that is not one of the 18.
  */
 export const providerToolFunction = (tool: Tool.Any) =>
   Tool.isProviderDefined(tool)

@@ -68,9 +68,9 @@ interface RecordedCall {
 
 /**
  * A result a tool returned that reports the work did not succeed: an error it reports in place of
- * what was asked for (`{ error }`, which also covers a program that threw), a sh skill run that did
- * not exit cleanly, a ts skill or run_code program that timed out, or an external agent that did not
- * finish. Goal completion only counts results recorded as ok.
+ * what was asked for (`{ error }`, which also covers a program that threw), a run_command script
+ * that did not exit cleanly, or a run_code program that timed out. Goal completion only counts
+ * results recorded as ok.
  */
 const isErrorResult = Schema.is(
   Schema.Union([
@@ -81,11 +81,6 @@ const isErrorResult = Schema.is(
       stdout: Schema.String,
     }),
     Schema.Struct({ status: Schema.Literal("timed_out"), logs: Schema.Array(Schema.String) }),
-    Schema.Struct({
-      agent: Schema.String,
-      status: Schema.Literals(["cancelled", "failed", "disconnected", "unavailable"]),
-      note: Schema.String,
-    }),
   ]),
 );
 

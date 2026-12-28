@@ -38,7 +38,7 @@ run·thread·interrupt 행은 `RunStore`(SqlClient)가 `chat_threads`, `chat_thr
 - 한 step의 도구 호출 사이에 순서가 없다(`docs/decisions.md` 2026-10-27). `readOnlyToolNames`에 있는 read 호출은 승인 훅이 허용하는 즉시 시작한다. write 호출은 응답이 완전히 끝난 뒤(`responseEnded(true)`)에만 시작한다. `responseEnded(false)`이면 write는 `response_incomplete` Refused로 답한다
 - 이미 실행 중인 호출은 응답 때문에 끊지 않는다. step 중단(사용자 cancel, scope 닫힘)만 호출을 멈춘다
 - `responseEnded`는 모든 호출이 끝날 때까지 기다린 뒤 call 순서로 결과를 준다. 훅 실패는 모든 호출이 끝난 뒤 call 순서상 첫 실패로 step을 실패시킨다
-- resume 검증은 TanStack과 같은 순서·code·메시지를 지킨다. 페이지가 같은 거부 문구를 읽어야 하기 때문이다. 거부된 resume은 run을 시작하지 않고 아무것도 바꾸지 않는다. batch는 한 run의 모든 대기 interrupt에 정확히 한 번씩 답해야 하며, 일부라도 틀리면 batch 전체를 거부한다
+- resume 검증의 순서·code·메시지는 바꾸지 않는다. 클라이언트가 거부 문구를 읽기 때문이다. 거부된 resume은 run을 시작하지 않고 아무것도 바꾸지 않는다. batch는 한 run의 모든 대기 interrupt에 정확히 한 번씩 답해야 하며, 일부라도 틀리면 batch 전체를 거부한다
 - cancelled 응답에는 payload가 없어야 한다. `tool_call` 승인 응답은 boolean이거나 `{approved}` 봉투이며 interrupt의 `responseSchema`로 검사한다. invalid-payload 문제는 interruptId 순으로 나열한다
 - run은 model step과 resume step이 끝날 때마다 대화를 저장하고 그 단계를 진행으로 센다(`saveEndedStep`, `inBackground`의 순서 있는 쓰기라 답의 snapshot 뒤에 내려온다). 프로세스가 죽어도 잃는 것은 끊긴 step 하나다. 이 저장의 실패는 run을 실패시킨다
 - 모든 `refuse`와 `admit` 훅을 지난 호출은 도구가 돌기 직전에 `run_tool_calls`에 적는다. `arguments`는 모델이 쓴 글이거나 `plan`이 고쳐 쓴 글이다. 적지 못한 호출은 돌리지 않고 `call_not_recorded` Refused로 답한다. `Returned`와 `Failed`는 끝을 적고, 돌기 전에 거절된 `Refused`와 사용자를 기다리는 호출은 줄이 없다. 끝을 적지 못해도 run은 계속한다(경고 로그). 그 줄은 끝이 없는 채로 남는다
@@ -55,7 +55,7 @@ run·thread·interrupt 행은 `RunStore`(SqlClient)가 `chat_threads`, `chat_thr
 - run 로그 offset 형식은 `memory:v1:<encodeURIComponent(runId)>:<seq>`(seq ≥ 1)이다. `-1`은 처음부터, `now`는 현재 끝부터 읽는다. 닫힌 로그는 append를 `closed`로 거부하고, 두 번째 close는 아무것도 하지 않는다
 - 메모리 run 로그는 한 메시지나 한 도구 호출의 인자에 잇달아 붙은 delta를 이벤트 하나로 합쳐 두고, 각 delta가 끝난 길이만 따로 적는다. seq는 합치기 전 이벤트를 센다. 합친 이벤트의 offset은 그 안 마지막 delta의 offset이고, 그 중간 offset에서 이어 읽는 독자는 아직 못 읽은 글만 이벤트 하나로 받는다. 그래서 늦게 온 독자가 받는 이벤트 수는 run이 낸 수보다 적을 수 있지만 글은 같다
 - 메모리 run 로그는 종료 후 5분(`finishedLogTtl`)이 지나면 지운다. 새 로그를 만들 때와 5분마다 지우므로 길어야 10분 남는다. 최대 1024개(`maxLogs`)이고, 초과하면 오래된 종료 로그부터 지운다. 실행 중인 로그는 지우지 않는다. 로그는 프로세스와 함께 사라지며, 재시작 후 재접속한 페이지는 저장된 transcript를 읽는다
-- `AgUiEvent`는 TanStack 필드 없이 표준 AG-UI 1.0 형태만 쓴다. 클라이언트도 같은 Schema로 디코드하므로, 형태를 바꾸면 양쪽이 함께 바뀐다
+- `AgUiEvent`는 표준 AG-UI 1.0 형태만 쓴다. 클라이언트도 같은 Schema로 디코드하므로, 형태를 바꾸면 양쪽이 함께 바뀐다
 - 시각은 `Clock.currentTimeMillis`로 읽는다(`Date.now` 직접 호출 안 함). `runChat`에는 `RunStore`와 `SecureRandom.SecureRandom` 서비스가 필요하다
 
 ## Side Effects

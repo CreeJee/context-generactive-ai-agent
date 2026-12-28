@@ -88,7 +88,7 @@ export type RunEnd = Data.TaggedEnum<{
 }>;
 export const RunEnd = Data.taggedEnum<RunEnd>();
 
-/** The run finished or waits for the user, as TanStack's `onFinish` saw it: it neither failed nor was cancelled. */
+/** The run finished or waits for the user: it neither failed nor was cancelled. */
 export const finishedRun = (end: RunEnd) =>
   RunEnd.$is("Completed")(end) || RunEnd.$is("Interrupted")(end);
 

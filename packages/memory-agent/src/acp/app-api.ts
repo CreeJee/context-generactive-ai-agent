@@ -9,19 +9,26 @@ import {
 import { CompatibleModelList, CompatibleTestResult } from "../api/app-api/providers.ts";
 import {
   DecisionAnswerInput,
+  DisabledSkills,
+  EditorMcpServersKept,
   EditorMcpServersRequest,
+  GoalDependencies,
+  GoalRetargeted,
   KanbanCommand,
+  KanbanLoopRestarted,
   QuestionAnswerRequest,
   SessionChange,
   SessionQuestionsView,
   SessionWikiView,
   SubagentTranscript,
+  UnjudgedChecksRerun,
   WikiCommand,
   WikiCommandResult,
 } from "../api/app-api/sessions.ts";
 import { PreReleaseBriefingView } from "../questions/briefing.ts";
 import { QuestionAnswer } from "../questions/contracts.ts";
 import {
+  AppVersion,
   ConversationSettings,
   ConversationSettingsChange,
   EmbeddingCommand,
@@ -50,7 +57,7 @@ import {
   KanbanStarted,
 } from "../kanban/contracts.ts";
 import { VerdictFailure } from "../kanban/failures.ts";
-import { type EditorMcpServer, EditorMcpServerView } from "../mcp/contracts.ts";
+import type { EditorMcpServer } from "../mcp/contracts.ts";
 import {
   type DownloadPurpose,
   EmbeddingOverview,
@@ -502,7 +509,7 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
       ),
 
     /** The app's release, as its build named it. */
-    version: request(Schema.Struct({ release: Schema.String }), "/api/version"),
+    version: request(AppVersion, "/api/version"),
 
     /** A subscription's accounts and where the login that adds one stands. */
     subscriptionAccounts: (provider: SubscriptionAccountProvider) =>
@@ -860,7 +867,7 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
       send(
         EditorMcpServersRequest,
         { servers },
-        Schema.Struct({ servers: Schema.Array(EditorMcpServerView) }),
+        EditorMcpServersKept,
         `/api/sessions/${encodeURIComponent(sessionId)}/mcp-servers`,
       ),
 
@@ -874,7 +881,7 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
     /** Replaces the skills the conversation's editor turned off; its runs leave them out. */
     setDisabledSkills: (sessionId: string, names: ReadonlyArray<string>) =>
       request(
-        Schema.Struct({ names: Schema.Array(Schema.String) }),
+        DisabledSkills,
         `/api/sessions/${encodeURIComponent(sessionId)}/disabled-skills`,
         post(JSON.stringify({ names })),
       ),
@@ -1009,7 +1016,7 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
       send(
         KanbanCommand,
         KanbanCommand.cases.RestartLoop.make({}),
-        Schema.Struct({ restarted: Schema.Literal(true) }),
+        KanbanLoopRestarted,
         `/api/sessions/${encodeURIComponent(sessionId)}/kanban`,
       ),
 
@@ -1018,7 +1025,7 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
       send(
         KanbanCommand,
         KanbanCommand.cases.RerunUnjudgedChecks.make({}),
-        Schema.Struct({ rechecked: Schema.Literal(true) }),
+        UnjudgedChecksRerun,
         `/api/sessions/${encodeURIComponent(sessionId)}/kanban`,
       ),
 
@@ -1027,7 +1034,7 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
       send(
         KanbanCommand,
         KanbanCommand.cases.SetDependencies.make({ dependsOn }),
-        Schema.Struct({ dependsOn: Schema.Array(Schema.String) }),
+        GoalDependencies,
         `/api/sessions/${encodeURIComponent(sessionId)}/kanban`,
       ),
 
@@ -1039,7 +1046,7 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
       send(
         KanbanCommand,
         KanbanCommand.cases.Retarget.make({}),
-        Schema.Struct({ targetBranch: Schema.String, goalHead: Schema.String }),
+        GoalRetargeted,
         `/api/sessions/${encodeURIComponent(sessionId)}/kanban`,
       ),
 

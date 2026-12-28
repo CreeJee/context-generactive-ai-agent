@@ -85,7 +85,7 @@ export function createSubscriptionRuntimeImplementation(provider: SubscriptionAc
                 selection: chosen,
                 promptCache: { retention: run.cacheRetention, key: run.threadId },
               }),
-              // As TanStack wrote it: the adapter's name and kind.
+              // Stored with each answer, as in the conversations already kept.
               source: { provider, api: "text", model: chosen.model },
               shownFailure: shownSubscriptionFailure,
               defersTools: provider === "anthropic",

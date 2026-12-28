@@ -2,24 +2,11 @@
   "name": "memory-agent",
   "version": "0.0.0",
   "private": true,
-  "description": "A starter for creating a TypeScript package.",
-  "homepage": "https://github.com/author/library#readme",
-  "bugs": {
-    "url": "https://github.com/author/library/issues"
-  },
-  "license": "MIT",
-  "author": "Author Name <author.name@mail.com>",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/author/library.git"
-  },
+  "description": "The engine: agents and their runs, Goals and kanban boards, project memory and the wiki.",
   "bin": {
     "context-agent-acp": "./bin/context-agent-acp.ts",
     "context-agent-cli": "./bin/context-agent-cli.ts"
   },
-  "files": [
-    "dist"
-  ],
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
@@ -55,9 +42,6 @@
     "./code-worker": "./src/code/worker.ts",
     "./i18n": "./src/i18n.ts"
   },
-  "publishConfig": {
-    "access": "public"
-  },
   "scripts": {
     "dev": "vp pack --watch",
     "check": "vp check",
@@ -66,8 +50,7 @@
     "eval:structured-memory": "node --no-warnings eval/structured-memory.ts",
     "eval:memory-lab": "node --no-warnings eval/memory-research-lab.ts",
     "eval:prompt-overhead": "node --no-warnings eval/prompt-overhead.ts",
-    "eval:tool-use": "node --no-warnings eval/tool-use.ts",
-    "prepublishOnly": "vp run build"
+    "eval:tool-use": "node --no-warnings eval/tool-use.ts"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "catalog:",

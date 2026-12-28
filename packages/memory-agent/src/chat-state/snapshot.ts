@@ -18,8 +18,7 @@ import {
 
 /**
  * The chat API's `snapshot`: a page of the thread's shown messages, each run of transcript messages
- * shown as one message the way TanStack's `modelMessagesToUIMessages` showed it, with the run still
- * going and the approvals the thread waits for.
+ * shown as one message, with the run still going and the approvals the thread waits for.
  */
 
 const decodeShown = Schema.decodeEffect(Schema.fromJsonString(StoredShownMessages));

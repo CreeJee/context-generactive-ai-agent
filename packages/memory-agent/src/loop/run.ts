@@ -67,9 +67,9 @@ import {
 
 /**
  * One chat run on Effect AI: model steps until the model stops calling tools, each step's calls run
- * by the scheduler, the user asked where a call needs it, and the run's rows kept as TanStack's
- * persistence kept them. What the app adds to a run (queued messages, permission review, memory
- * records, compaction, …) comes in as hooks, which run in the order they are listed.
+ * by the scheduler, the user asked where a call needs it, and the run's rows kept in `RunStore`.
+ * What the app adds to a run (queued messages, permission review, memory records, compaction, …)
+ * comes in as hooks, which run in the order they are listed.
  */
 
 type AssistantMessage = Extract<StoredMessage, { readonly role: "assistant" }>;
@@ -369,7 +369,7 @@ const refused = (code: keyof typeof refusalTags, detail: string) =>
 
 /** The arguments of a call as the model sent them. */
 interface SentArguments {
-  /** Trimmed, and `{}` for none, as TanStack quoted them. */
+  /** Trimmed, and `{}` for none. */
   readonly text: string;
   readonly parsed: boolean;
 }
@@ -755,7 +755,7 @@ const runAccepted = Effect.fnUntraced(function* <R>(
     };
   };
 
-  /** Whether the call runs, in the order TanStack decided it, then the hooks' checks. */
+  /** Whether the call runs: the loop's own checks, then the hooks'. */
   const admission = (offered: OfferedCall) => {
     const { call, written, sent } = offered;
     const approval = HashMap.get(approvals, call.id);

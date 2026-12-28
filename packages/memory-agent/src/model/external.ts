@@ -22,10 +22,10 @@ import { collectResponse } from "./response.ts";
 import { shownReason } from "./shown-failure.ts";
 
 /**
- * A conversation held directly with an external ACP agent as an Effect `LanguageModel`, as
- * TanStack's `ExternalAgentAdapter` ran it. The agent keeps its own session and works with its own
- * tools, so a step sends only the user's last words after the memory preamble, streams the agent's
- * text as the answer and lists the tool calls it reported after it.
+ * A conversation held directly with an external ACP agent as an Effect `LanguageModel`. The agent
+ * keeps its own session and works with its own tools, so a step sends only the user's last words
+ * after the memory preamble, streams the agent's text as the answer and lists the tool calls it
+ * reported after it.
  */
 
 /**
