@@ -6,7 +6,7 @@ import { Workflows } from "./workflow.ts";
 /**
  * The check every start runs before the owner engine resumes a workflow. It repairs sessions an
  * earlier version left in a Goal state no transition makes, stops the automatic runs of those and
- * of sessions whose Goal is not running, and settles new-Goal requests the restart left accepted.
+ * of sessions whose Goal is not running, and resolves new-Goal requests the restart left accepted.
  */
 export class WorkflowStartup extends Context.Service<
   WorkflowStartup,

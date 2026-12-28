@@ -24,7 +24,7 @@ const scope: RunScope = {
 const newConversation = Effect.gen(function* () {
   const { base } = yield* TestEnv;
   const fs = yield* FileSystem.FileSystem;
-  const root = yield* fs.makeTempDirectory({ directory: base, prefix: "glossary-" });
+  const root = yield* fs.makeTempDirectory({ directory: base, prefix: "vocabulary-" });
   const project = yield* (yield* Projects).add(root);
   const session = yield* (yield* Sessions).create(project.id);
   return { projectId: project.id, sessionId: session.id } satisfies VocabularyConversation;
@@ -45,7 +45,7 @@ const order: VocabularyTerm = {
   provenance: { source: "user", quote: "said so" },
 };
 
-/** What the glossary adds to a run's system prompts. */
+/** What the vocabulary adds to a run's system prompts. */
 const vocabularyPromptFor = Effect.fnUntraced(function* (
   conversation: VocabularyConversation,
   canSaveTerms: boolean,
@@ -56,14 +56,16 @@ const vocabularyPromptFor = Effect.fnUntraced(function* (
 });
 
 testAgent()("project vocabulary", (it) => {
-  it.effect("an empty glossary asks a run that can save to save, and says nothing to others", () =>
-    Effect.gen(function* () {
-      const conversation = yield* newConversation;
-      expect(yield* vocabularyPromptFor(conversation, false)).toEqual([]);
-      const [added] = yield* vocabularyPromptFor(conversation, true);
-      expect(added).toContain("[Project vocabulary]");
-      expect(added).toContain("save_vocabulary");
-    }),
+  it.effect(
+    "an empty vocabulary asks a run that can save to save, and says nothing to others",
+    () =>
+      Effect.gen(function* () {
+        const conversation = yield* newConversation;
+        expect(yield* vocabularyPromptFor(conversation, false)).toEqual([]);
+        const [added] = yield* vocabularyPromptFor(conversation, true);
+        expect(added).toContain("[Project vocabulary]");
+        expect(added).toContain("save_vocabulary");
+      }),
   );
 
   it.effect("a run reads saved terms and the wiki's as one list, a shared word once", () =>
@@ -108,21 +110,21 @@ testAgent()("project vocabulary", (it) => {
   it.effect("the user's change is one word in one store, and the wiki's history keeps it", () =>
     Effect.gen(function* () {
       const { projectId } = yield* newConversation;
-      const glossary = yield* ProjectVocabulary;
+      const vocabulary = yield* ProjectVocabulary;
       const wiki = yield* Wiki;
       const terms = yield* ProjectVocabularyTerms;
       const { put: Put, remove: Remove } = ProjectVocabularyCommand.cases;
       const card = { term: "Card", meaning: "One step.", forbiddenSynonyms: ["ticket"] };
 
       // A word without a name in code is a saved term; the wiki does not change.
-      expect(yield* glossary.edit(projectId, Put.make({ ...card, codeTerm: null }))).toEqual([
+      expect(yield* vocabulary.edit(projectId, Put.make({ ...card, codeTerm: null }))).toEqual([
         { ...card, codeTerm: null },
       ]);
       expect(yield* wiki.readBaseRevision(projectId)).toBe(0);
 
       // Given one, it moves to the wiki under its new name.
       const named = { ...card, term: "카드", codeTerm: "Card" };
-      expect(yield* glossary.edit(projectId, Put.make({ ...named, replaces: "Card" }))).toEqual([
+      expect(yield* vocabulary.edit(projectId, Put.make({ ...named, replaces: "Card" }))).toEqual([
         named,
       ]);
       expect(yield* terms.list(projectId)).toEqual([]);
@@ -133,32 +135,32 @@ testAgent()("project vocabulary", (it) => {
       // A meaning a conversation saved for the same word goes with the change that replaces it.
       yield* terms.change(projectId, { terms: [savedTerm("card", "A saved meaning.")] });
       const corrected = { ...named, meaning: "The user's meaning." };
-      expect(yield* glossary.edit(projectId, Put.make({ ...corrected, replaces: "카드" }))).toEqual(
-        [corrected],
-      );
+      expect(
+        yield* vocabulary.edit(projectId, Put.make({ ...corrected, replaces: "카드" })),
+      ).toEqual([corrected]);
       expect(yield* terms.list(projectId)).toEqual([]);
 
       const taken = yield* Effect.flip(
-        glossary.edit(projectId, Put.make({ ...card, term: "CARD", codeTerm: null })),
+        vocabulary.edit(projectId, Put.make({ ...card, term: "CARD", codeTerm: null })),
       );
       expect(taken._tag).toBe("VocabularyEntryTaken");
       const gone = yield* Effect.flip(
-        glossary.edit(projectId, Put.make({ ...named, replaces: "Card" })),
+        vocabulary.edit(projectId, Put.make({ ...named, replaces: "Card" })),
       );
       expect(gone._tag).toBe("VocabularyEntryNotFound");
 
       // A change begun from a word that is another by now writes over nothing.
       const stale = { term: "카드", asRead: named };
-      const changed = yield* Effect.flip(glossary.edit(projectId, Remove.make(stale)));
+      const changed = yield* Effect.flip(vocabulary.edit(projectId, Remove.make(stale)));
       expect(changed._tag).toBe("VocabularyEntryChanged");
-      expect(yield* glossary.read(projectId)).toEqual([corrected]);
+      expect(yield* vocabulary.read(projectId)).toEqual([corrected]);
 
-      yield* glossary.edit(
+      yield* vocabulary.edit(
         projectId,
         Put.make({ ...card, codeTerm: null, replaces: "카드", asRead: corrected }),
       );
       expect((yield* wiki.readBase(projectId)).vocabularyTerms).toEqual([]);
-      expect(yield* glossary.edit(projectId, Remove.make({ term: "Card" }))).toEqual([]);
+      expect(yield* vocabulary.edit(projectId, Remove.make({ term: "Card" }))).toEqual([]);
     }),
   );
 });

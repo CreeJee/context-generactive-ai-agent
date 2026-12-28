@@ -9,8 +9,8 @@ import { ProjectVocabularyCommand } from "./vocabulary-command.ts";
 import { ProjectVocabularyTerms, saveVocabularySpec } from "./vocabulary-terms.ts";
 
 /**
- * The one glossary a run of a project reads (docs/decisions.md "모든 대화가 어휘 하나를 읽는다"):
- * the terms its conversations saved and the wiki's glossary, as one list. The two are stored apart;
+ * The one vocabulary a run of a project reads (docs/decisions.md "모든 대화가 어휘 하나를 읽는다"):
+ * the terms its conversations saved and the wiki's vocabulary, as one list. The two are stored apart;
  * only their reading is joined (`Wiki.readProjectVocabulary`).
  */
 
@@ -24,7 +24,7 @@ const entryLine = ({ term, codeTerm, forbiddenSynonyms, meaning }: ProjectVocabu
 };
 
 /**
- * The order to use the glossary, and the glossary with every meaning whole. Empty when there is
+ * The order to use the vocabulary, and the vocabulary with every meaning whole. Empty when there is
  * nothing to use or save. A list cut to words or first sentences, with a tool for the rest, made
  * answers wrong: the model did not look up what it did not know was cut (eval/tool-use.ts
  * `glossary-meaning`, `glossary-detail`).
@@ -51,7 +51,7 @@ const vocabularyPrompt = (
     : [["[Project vocabulary]", vocabularyRules.join(" "), ...entries.map(entryLine)].join("\n")];
 };
 
-/** The word a change is to is not in the glossary, as when it was changed elsewhere meanwhile. */
+/** The word a change is to is not in the vocabulary, as when it was changed elsewhere meanwhile. */
 export class VocabularyEntryNotFound extends Schema.TaggedError<
   VocabularyEntryNotFound,
   { readonly brand: unique symbol }
@@ -65,7 +65,7 @@ export class VocabularyEntryChanged extends Schema.TaggedError<
 
 const sameEntry = Schema.toEquivalence(ProjectVocabularyEntry);
 
-/** Another word of the glossary already has this term or this name in code, case aside. */
+/** Another word of the vocabulary already has this term or this name in code, case aside. */
 export class VocabularyEntryTaken extends Schema.TaggedError<
   VocabularyEntryTaken,
   { readonly brand: unique symbol }
@@ -81,7 +81,7 @@ const isSameName = (one: string, other: string) => one.toLowerCase() === other.t
 const sharedNames = Arr.intersectionWith(isSameName);
 const namesWithout = Arr.differenceWith(isSameName);
 
-/** Whose glossary: a project's, with what the conversation's Goal changes in the wiki. */
+/** Whose vocabulary: a project's, with what the conversation's Goal changes in the wiki. */
 export interface VocabularyConversation {
   readonly projectId: string;
   /** The conversation; for a subagent or a card agent the one that started it. */
@@ -107,10 +107,10 @@ const make = Effect.gen(function* () {
     return yield* wiki.readProjectVocabulary(projectId, overlay);
   });
 
-  /** The project's glossary without any Goal's changes. */
+  /** The project's vocabulary without any Goal's changes. */
   const read = (projectId: string) => wiki.readProjectVocabulary(projectId, Option.none());
 
-  /** Changes the wiki's glossary as one promoted Overlay, so the wiki's history keeps the change. */
+  /** Changes the wiki's vocabulary as one promoted Overlay, so the wiki's history keeps the change. */
   const changeWikiVocabulary = Effect.fn("ProjectVocabulary.changeWikiVocabulary")(function* (
     projectId: string,
     removed: Option.Option<string>,
@@ -128,9 +128,9 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * Makes the user's change to the glossary at once: the user writing it is its confirmation. A
+   * Makes the user's change to the vocabulary at once: the user writing it is its confirmation. A
    * word is left in one store only, the wiki when it has a name in code and the saved terms when it
-   * has none, so the next edit finds what this one wrote. Gives the glossary as it is afterwards.
+   * has none, so the next edit finds what this one wrote. Gives the vocabulary as it is afterwards.
    */
   const edit = Effect.fn("ProjectVocabulary.edit")(function* (
     projectId: string,
@@ -183,7 +183,7 @@ const make = Effect.gen(function* () {
               ? {
                   // Kept in its place on the list when its name stays.
                   remove: namesWithout(replacedNames, names),
-                  terms: [{ ...savedTerm, reference: "The user's change in the glossary." }],
+                  terms: [{ ...savedTerm, reference: "The user's change in the vocabulary." }],
                 }
               : { remove: replacedNames },
           );
@@ -211,17 +211,17 @@ const make = Effect.gen(function* () {
     edit,
 
     /**
-     * The glossary for an agent outside the engine, such as Claude Code or Codex, that has this
+     * The vocabulary for an agent outside the engine, such as Claude Code or Codex, that has this
      * engine's MCP tools: the project's own, since its conversation has no Goal here.
      */
     promptForExternalAgent: (projectId: string) =>
       Effect.map(read(projectId), (entries) => vocabularyPrompt(entries, true).join("\n")),
 
     /**
-     * The glossary, read once as the run starts and sent after the system prompts the hooks before
+     * The vocabulary, read once as the run starts and sent after the system prompts the hooks before
      * this one chose. A term the run itself saves shows in the next run, so the run's prompt stays
      * the same from its first request to its last. `canSaveTerms` is whether the run has
-     * save_vocabulary; a run that cannot save gets no prompt from an empty glossary.
+     * save_vocabulary; a run that cannot save gets no prompt from an empty vocabulary.
      */
     hookFor: Effect.fnUntraced(function* (
       conversation: VocabularyConversation,
@@ -243,7 +243,7 @@ const make = Effect.gen(function* () {
   };
 });
 
-/** Each project's glossary as its runs read it. */
+/** Each project's vocabulary as its runs read it. */
 export class ProjectVocabulary extends Context.Service<
   ProjectVocabulary,
   Effect.Success<typeof make>

@@ -352,7 +352,7 @@ export interface BoardChanged {
   readonly card: Option.Option<ShownCard>;
   /** The card after the change (the new card, for `add`); none once it left the board. */
   readonly now: Option.Option<ShownCard>;
-  /** A change to a card an agent is working on waits as a request the Goal's planner settles. */
+  /** A change to a card an agent is working on waits as a request the Goal's planner resolves. */
   readonly requested: boolean;
   /** The other conversation's Goal the change named: `transfer`, `wait`, `unwait`, `order`. */
   readonly other: Option.Option<NamedGoal>;

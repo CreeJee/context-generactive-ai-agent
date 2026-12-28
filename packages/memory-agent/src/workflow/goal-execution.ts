@@ -76,7 +76,7 @@ const make = Effect.gen(function* () {
     });
 
   return {
-    /** Admitted executions still waiting for their run to settle them, as their stored payloads. */
+    /** Admitted executions still waiting for how their run ended, as their stored payloads. */
     unfinished: storage
       .pendingExecutions(goalExecutionWorkflow)
       .pipe(

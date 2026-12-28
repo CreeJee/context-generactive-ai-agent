@@ -73,7 +73,7 @@ const toVerdict = VerdictInput.match({
     GoalChangeVerdict.cases.NeedsDecision.make({ cardId, question }),
 });
 
-/** Settling a change request; a rejection carries the reason the user is shown. */
+/** Resolving a change request; a rejection carries the reason the user is shown. */
 const ResolveChangeRequestInput = Schema.Union([
   Schema.Struct({
     action: Schema.Literal("resolve_change_request"),

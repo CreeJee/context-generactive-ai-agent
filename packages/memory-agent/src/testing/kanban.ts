@@ -486,10 +486,10 @@ export const replaceGoal = Effect.fn("replaceGoal")(function* (sessionId: string
   });
   yield* sql`UPDATE chat_runs SET status = 'completed' WHERE run_id = ${runId}`;
   yield* (yield* StartingRuns).leave(runId);
-  const settled = yield* workflows.resolveNewGoalRequest(sessionId, runId);
-  if (!NewGoalResolution.$is("applied")(settled))
-    return yield* Effect.die(`the new Goal was not applied: ${settled._tag}`);
-  return settled.goalInstanceId;
+  const resolution = yield* workflows.resolveNewGoalRequest(sessionId, runId);
+  if (!NewGoalResolution.$is("applied")(resolution))
+    return yield* Effect.die(`the new Goal was not applied: ${resolution._tag}`);
+  return resolution.goalInstanceId;
 });
 
 /** Records an agent run row the way a chat run of the card would leave it. */

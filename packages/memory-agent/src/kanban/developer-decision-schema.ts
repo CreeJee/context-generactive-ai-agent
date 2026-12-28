@@ -2,7 +2,7 @@ import { Schema } from "effect";
 import { JsonTaggedUnion } from "../json-tagged-union.ts";
 
 /**
- * The stored shapes of kanban human decisions. They depend on nothing but Schema, so the database
+ * The stored shapes of developer decisions. They depend on nothing but Schema, so the database
  * migration that moves 0.0.17 rows can read them without the decision service.
  */
 

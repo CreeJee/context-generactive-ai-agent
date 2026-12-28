@@ -128,7 +128,7 @@ export const ProjectWikiView = Schema.Struct({
   selectedGoalInstanceId: Schema.NullOr(Schema.String),
   overlayStatus: Schema.NullOr(OverlayStatus),
   view: WikiView,
-  /** The words the project's runs read: the wiki's glossary and the saved terms, as one list. */
+  /** The words the project's runs read: the wiki's vocabulary terms and the saved terms, as one list. */
   vocabulary: Schema.Array(ProjectVocabularyEntry),
   diff: Schema.NullOr(WikiDiff),
   conflicts: Schema.Array(WikiConflict),
@@ -389,7 +389,7 @@ const UnknownProject = appRefusal(404, ["project_not_found"]);
 /** The wiki proposal to approve or discard is not waiting for a decision. */
 const WikiProposalNotPending = appRefusal(409, ["wiki_proposal_not_pending"]);
 
-/** The user's change to the glossary does not fit what it now holds. */
+/** The user's change to the vocabulary does not fit what it now holds. */
 const VocabularyChangeRefused = appRefusal(409, [
   "vocabulary_term_not_found",
   "vocabulary_term_taken",
@@ -532,7 +532,7 @@ export class ProjectsGroup extends HttpApiGroup.make("projects")
       success: SkillCatalog,
     }),
     /**
-     * The glossary of the project `folder` belongs to, as the text an agent outside the engine
+     * The vocabulary of the project `folder` belongs to, as the text an agent outside the engine
      * puts in its prompt. Empty when the folder is in no project.
      */
     HttpApiEndpoint.get("vocabulary", "/api/projects/vocabulary", {
@@ -605,7 +605,7 @@ export class ProjectsGroup extends HttpApiGroup.make("projects")
       success: ProjectWikiView,
       error: [UnknownProject, KanbanStorageFailed],
     }),
-    /** Adds, changes or removes one word of the project's glossary; answers it as it is then. */
+    /** Adds, changes or removes one word of the project's vocabulary; answers it as it is then. */
     HttpApiEndpoint.post("vocabularyAction", "/api/projects/:project/vocabulary", {
       params: project,
       payload: ProjectVocabularyCommand,

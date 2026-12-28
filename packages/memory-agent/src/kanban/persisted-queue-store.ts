@@ -181,7 +181,7 @@ const make = Effect.fnUntraced(function* (options?: {
       Effect.flatMap(update),
       // A finalizer cannot fail. The row stays claimed by this process and is released on restart.
       Effect.tapCause((cause) =>
-        Effect.logError("Failed to settle a persisted queue item", {
+        Effect.logError("How a queue item's delivery ended was not recorded", {
           sequence,
           error: failureTags(cause),
         }),
@@ -204,7 +204,7 @@ const make = Effect.fnUntraced(function* (options?: {
   }) =>
     Effect.gen(function* () {
       const at = yield* Clock.currentTimeMillis;
-      // An earlier owner may have crashed during the final attempt; no finalizer will settle it.
+      // An earlier owner may have crashed during the final attempt; no finalizer will end it.
       yield* sql`UPDATE persisted_queue_items
           SET state = 'failed', last_failure = COALESCE(last_failure, 'Crashed after final attempt'), updated_at = ${at}
           WHERE queue_name = ${options.name} AND state = 'pending' AND acquired_by IS NULL
@@ -221,7 +221,7 @@ const make = Effect.fnUntraced(function* (options?: {
       );
       return yield* Effect.transposeOption(
         Option.map(Option.fromUndefinedOr(rows[0]), (row) =>
-          // The claimed row settles by how its delivery ended, once the delivery's scope closes.
+          // Once the delivery's scope closes, the claimed row records how the delivery ended.
           Effect.as(
             Effect.addFinalizer((exit) =>
               Match.valueTags(resolutionOf(exit, row.attempts, options.maxAttempts), {

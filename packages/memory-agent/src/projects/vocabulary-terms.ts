@@ -161,7 +161,7 @@ const make = Effect.gen(function* () {
 
   /**
    * What `save_vocabulary` does. It answers what changed, not the list: the agent already reads
-   * the glossary in its prompt, and where a meaning was found is a record, not something to read
+   * the vocabulary in its prompt, and where a meaning was found is a record, not something to read
    * back at every save. A failure of the store names no statement.
    */
   const save = (projectId: string, input: typeof SaveVocabularyInput.Type) =>

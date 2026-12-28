@@ -2793,7 +2793,7 @@ Answer only what the user decided. Answers the decision, the card before and aft
       "read_vocabulary",
       {
         description:
-          "Read the folder's project vocabularyTerms: each Korean domainTerm with its English codeTerm, meaning, forbiddenSynonyms and provenance. `query` keeps the entries whose domainTerm or codeTerm contains it, case aside. Read-only. `conversation` shows its Goal's Overlay on top of Base as list_wiki does; `fromOverlay` marks an entry the Overlay changed. Answers `{ error: project_not_found }` when the folder is in no project.",
+          "Read the folder's project vocabulary: each Korean domainTerm with its English codeTerm, meaning, forbiddenSynonyms and provenance. `query` keeps the entries whose domainTerm or codeTerm contains it, case aside. Read-only. `conversation` shows its Goal's Overlay on top of Base as list_wiki does; `fromOverlay` marks an entry the Overlay changed. Answers `{ error: project_not_found }` when the folder is in no project.",
         inputSchema: readVocabularySchema,
         annotations: { readOnlyHint: true, openWorldHint: false },
       },

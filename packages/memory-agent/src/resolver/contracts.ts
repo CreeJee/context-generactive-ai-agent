@@ -1,7 +1,7 @@
 import { Schema } from "effect";
 
 /**
- * Values of the deterministic plan resolver and the glossary export check (see README.md).
+ * Values of the deterministic plan resolver and the vocabulary export check (see README.md).
  * They go to the model as tool output, so none of them carries a `_tag` field; closed
  * variants are told apart by a plain `reason` literal.
  */
@@ -83,7 +83,7 @@ export const PlanResolution = Schema.Struct({
 });
 export type PlanResolution = typeof PlanResolution.Type;
 
-/** An export identifier that matches a glossary entry's forbidden synonym; fails card verification. */
+/** An export identifier that matches a vocabulary entry's forbidden synonym; fails card verification. */
 export const ForbiddenExport = Schema.Struct({
   path: Schema.String,
   symbol: Schema.String,
@@ -93,7 +93,7 @@ export const ForbiddenExport = Schema.Struct({
 });
 export type ForbiddenExport = typeof ForbiddenExport.Type;
 
-/** An export identifier that contains a glossary codeTerm. */
+/** An export identifier that contains a vocabulary codeTerm. */
 export const CanonicalExport = Schema.Struct({
   path: Schema.String,
   symbol: Schema.String,
@@ -102,7 +102,7 @@ export const CanonicalExport = Schema.Struct({
 });
 export type CanonicalExport = typeof CanonicalExport.Type;
 
-/** An export identifier the glossary does not cover; recorded only. */
+/** An export identifier the vocabulary does not cover; recorded only. */
 export const UnmappedExport = Schema.Struct({
   path: Schema.String,
   symbol: Schema.String,

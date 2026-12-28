@@ -972,7 +972,7 @@ function createAppApiBody(baseUrl: string, fetcher: typeof fetch = fetch) {
 
     /**
      * Adds, edits, moves or cancels a card as a person does on the board. A change to an executing
-     * card is stored as a request the Goal's planner settles (`Requested`).
+     * card is stored as a request the Goal's planner resolves (`Requested`).
      */
     editBoard: (sessionId: string, edit: BoardEdit) =>
       send(

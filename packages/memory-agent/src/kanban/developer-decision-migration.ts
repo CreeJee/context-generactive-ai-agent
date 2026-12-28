@@ -19,7 +19,7 @@ const encodePayload = Schema.encodeEffect(Schema.fromJsonString(DeveloperDecisio
 const encodeKind = Schema.encodeEffect(Schema.fromJsonString(DecisionKind));
 
 /**
- * Moves the human decision requests 0.0.17 stored to the split form, answered and closed ones too:
+ * Moves the developer decision requests 0.0.17 stored to the split form, answered and closed ones too:
  * their history reads through the same decoder. The facts in the payload become the request's
  * first `human_decision_facts` row and the time it asked its `created_at`. The payload is encoded
  * again as the app encodes it, so asking the same occasion again matches it. A row it cannot decode
@@ -53,7 +53,7 @@ export const migrateDeveloperDecisionRows = Effect.fn("DeveloperDecisions.migrat
     );
     const skipped = Arr.countBy(moved, (done) => !done);
     yield* Effect.when(
-      Effect.logWarning("Human decision requests left in the 0.0.17 form", { skipped }),
+      Effect.logWarning("Developer decision requests left in the 0.0.17 form", { skipped }),
       Effect.succeed(skipped > 0),
     );
   },

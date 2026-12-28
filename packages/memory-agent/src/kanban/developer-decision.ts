@@ -628,7 +628,7 @@ const make = Effect.gen(function* () {
           cardId: request.cardId,
           key,
         };
-        const settle = Effect.gen(function* () {
+        const followStoredAnswer = Effect.gen(function* () {
           const answer = yield* storedAnswer(input.requestId);
           yield* Effect.when(
             Effect.fail(DeveloperDecisionRefused.make({ reason: "answer_conflict" })),
@@ -660,12 +660,12 @@ const make = Effect.gen(function* () {
             DurableDeferred.succeed(DecisionAnswered, { token, value: input.answer }),
           );
           // Two different answers may race; the stored one decides, and the other is a conflict.
-          const settled = yield* settle;
+          const answered = yield* followStoredAnswer;
           yield* events.publishSession(input.sessionId, "run-state");
-          return settled;
+          return answered;
         });
         return yield* Match.valueTags(request.state, {
-          Answered: () => settle,
+          Answered: () => followStoredAnswer,
           Closed: () => Effect.fail(DeveloperDecisionRefused.make({ reason: "request_closed" })),
           Pending: () => admit,
         });

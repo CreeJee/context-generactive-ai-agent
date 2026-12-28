@@ -81,7 +81,7 @@ const cardStatus = (sessionId: string, cardId: string) =>
 const executionStatus = (requestId: string) =>
   sqlGet("SELECT status FROM owner_workflow_executions WHERE execution_id = ?", requestId);
 
-testAgent()("human decisions", (it) => {
+testAgent()("developer decisions", (it) => {
   it.effect("moves the card on request and on the answer, as the user", () =>
     Effect.gen(function* () {
       const decisions = yield* DeveloperDecisions;
@@ -522,7 +522,7 @@ testAgent()("human decisions", (it) => {
   );
 });
 
-testAgent()("human decisions across a restart", (it) => {
+testAgent()("developer decisions across a restart", (it) => {
   it.effect("restores the wait and takes its answer after the agent reopens", () =>
     Effect.gen(function* () {
       const env = yield* TestEnv;

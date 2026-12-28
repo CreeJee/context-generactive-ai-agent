@@ -3,7 +3,7 @@ import { JsonTaggedUnion } from "../json-tagged-union.ts";
 
 /**
  * The project wiki's values (decisions.md "위키는 엔진 SQLite의 Base와 Goal Overlay에 둔다"): domain
- * pages and their rules, developer ADRs and the bilingual glossary, as Base or as a Goal's
+ * pages and their rules, developer ADRs and the bilingual vocabulary, as Base or as a Goal's
  * effective view (Base + its active Overlay).
  */
 
@@ -82,7 +82,7 @@ export const VocabularyTerm = Schema.Struct({
 export type VocabularyTerm = typeof VocabularyTerm.Type;
 
 /**
- * A word of the project as a run reads it: a wiki glossary term, a term a conversation saved
+ * A word of the project as a run reads it: a wiki vocabulary term, a term a conversation saved
  * (`project_terms`, which has no codeTerm), or one both keep.
  */
 export const ProjectVocabularyEntry = Schema.Struct({
@@ -217,7 +217,7 @@ export const OverlayChanges = Schema.Struct({
 });
 export type OverlayChanges = typeof OverlayChanges.Type;
 
-/** The keys Base holds, each kind apart; glossary terms lowercased. */
+/** The keys Base holds, each kind apart; vocabulary terms lowercased. */
 export const BaseKeys = Schema.Struct({
   pageSlugs: Schema.Array(Schema.String),
   ruleKeys: Schema.Array(Schema.String),
@@ -253,7 +253,7 @@ export const OverlaySummary = Schema.Struct({
 });
 export type OverlaySummary = typeof OverlaySummary.Type;
 
-/** A glossary write whose domainTerm or codeTerm another entry already holds, case aside. */
+/** A vocabulary write whose domainTerm or codeTerm another entry already holds, case aside. */
 export class VocabularyTermTaken extends Schema.TaggedError<
   VocabularyTermTaken,
   { readonly brand: unique symbol }

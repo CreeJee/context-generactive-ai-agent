@@ -21,7 +21,7 @@ const containsRun = (haystack: ReadonlyArray<string>, needle: ReadonlyArray<stri
   haystack.some((_, start) => needle.every((token, offset) => haystack[start + offset] === token));
 
 /**
- * Sorts the export identifiers of changed files against the glossary: forbidden when a
+ * Sorts the export identifiers of changed files against the vocabulary: forbidden when a
  * forbidden synonym's tokens appear as a contiguous run, canonical when a codeTerm's tokens do,
  * unmapped when neither does. Pure.
  */

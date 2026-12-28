@@ -386,7 +386,7 @@ export const BoardEdit = JsonTaggedUnion({
   },
   MoveCard: { planVersion: Schema.Int, cardId: Schema.String, index: Index },
   CancelCard: { planVersion: Schema.Int, cardId: Schema.String },
-  /** Ends the Plan without completing it, for work that settled elsewhere or is no longer wanted. */
+  /** Ends the Plan without completing it, for work that was finished elsewhere or is no longer wanted. */
   ClosePlan: { planVersion: Schema.Int },
 });
 export type BoardEdit = typeof BoardEdit.Type;
@@ -439,7 +439,7 @@ export const EditPlan = Schema.Struct({
 });
 export type EditPlan = typeof EditPlan.Type;
 
-/** What a user asked of an executing card; the orchestrator settles it. */
+/** What a user asked of an executing card; the orchestrator resolves it. */
 export const UserChange = JsonTaggedUnion({
   Edit: { patch: CardPatch },
   Cancel: {},
@@ -477,7 +477,7 @@ export const BoardIntent = JsonTaggedUnion({
   Release: { cardId: Schema.String },
   /** A card the planner added, waiting for approval, may run; refusing it is `Cancel`. */
   Approve: { cardId: Schema.String },
-  /** A change to an executing card, which the orchestrator settles. */
+  /** A change to an executing card, which the orchestrator resolves. */
   ChangeRequest: { cardId: Schema.String, patch: CardPatch },
   Cancel: { cardId: Schema.String },
   /**
@@ -524,7 +524,7 @@ export const BoardEditApplied = Schema.TaggedStruct("Applied", { state: Workflow
   jsonTagged,
 );
 
-/** A change to an executing card, stored as a request the orchestrator settles. */
+/** A change to an executing card, stored as a request the orchestrator resolves. */
 export const BoardEditRequested = Schema.TaggedStruct("Requested", {
   request: UserChangeRequest,
 }).pipe(jsonTagged);

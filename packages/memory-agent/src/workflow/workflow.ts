@@ -226,7 +226,7 @@ export class NewGoalTransitionRefused extends Schema.TaggedError<
 }) {}
 
 /**
- * A refusal a settled new Goal request holds: every current reason, and `owner_effect_uncertain`,
+ * A refusal a resolved new Goal request holds: every current reason, and `owner_effect_uncertain`,
  * which earlier versions stored and nothing makes any more.
  */
 const StoredNewGoalRefusal = Schema.Literals([
@@ -248,7 +248,7 @@ const unfinishedTaskStatuses: ReadonlyArray<TaskStatus> = [
   "resuming",
 ];
 
-/** Where a run's queued new Goal stands once the owner settles it; `none` when it queued none. */
+/** Where a run's queued new Goal stands once the owner resolves it; `none` when it queued none. */
 export type NewGoalResolution = Data.TaggedEnum<{
   none: {};
   accepted: {};
@@ -816,7 +816,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
       return newId;
     });
     /**
-     * Idempotent owner settlement of a run's new Goal request. A run `waiting` may still finish, so
+     * Resolves a run's new Goal request; doing it again changes nothing. A run `waiting` may still finish, so
      * its request stays accepted; a failed or missing run can never apply its intent.
      */
     const completeRequest = (
@@ -1172,18 +1172,18 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
           ),
         ),
 
-      /** Idempotent owner settlement. A failed or missing run can never apply its intent. */
+      /** Repeating it changes nothing. A failed or missing run can never apply its intent. */
       resolveNewGoalRequest: (sessionId: string, runId: string) =>
         completeRequest(
           sessionId,
           runId,
-          // A run waiting for an approval in this process settles once it finishes.
+          // The request of a run waiting for an approval in this process stays until it finishes.
           ({ status }) => status === "running" || status === "interrupted",
         ),
 
       /**
-       * Settles every accepted request at startup. No run of an earlier process can still finish, so
-       * only a completed run applies its request. Returns how many were settled.
+       * Resolves every accepted request at startup. No run of an earlier process can still finish,
+       * so only a completed run applies its request. Returns how many were resolved.
        */
       resolveAbandonedNewGoalRequests: persisted(acceptedRequests()).pipe(
         Effect.flatMap((rows) =>
@@ -1194,7 +1194,7 @@ const make = (options: { readonly allowNewGoal?: boolean } = {}) =>
             { concurrency: 1 },
           ),
         ),
-        Effect.map((settled) => settled.length),
+        Effect.map((resolved) => resolved.length),
       ),
 
       updateGoal: (sessionId: string, input: UpdateGoal) =>

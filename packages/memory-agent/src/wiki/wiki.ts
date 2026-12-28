@@ -104,7 +104,7 @@ const normativeStatement =
 
 /**
  * The first repository path piece or code file extension in a domain page's title or summary or a
- * domain rule's body, as field and matched text. ADRs and the glossary are not checked.
+ * domain rule's body, as field and matched text. ADRs and the vocabulary are not checked.
  */
 export const domainLayerImpurity = (
   fields: ReadonlyArray<readonly [field: string, text: string]>,
@@ -337,7 +337,7 @@ const make = Effect.gen(function* () {
       Schema.decodeUnknownEffect(ViewedRow(value)),
     );
 
-  /** The view of the entries: domain pages with their rules, knowledge, ADRs and glossary, by key. */
+  /** The view of the entries: domain pages with their rules, knowledge, ADRs and vocabulary, by key. */
   const readViewOf = (
     entries: EntriesQuery,
   ): Effect.Effect<WikiView, SqlError.SqlError | Schema.SchemaError> =>
@@ -450,7 +450,7 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * The glossary terms whose domainTerm or codeTerm contains `query`, case aside (SQLite folds
+   * The vocabulary terms whose domainTerm or codeTerm contains `query`, case aside (SQLite folds
    * ASCII letters only), by key; an empty query keeps them all.
    */
   const readVocabularyTerms = Effect.fn("Wiki.readVocabularyTerms")(function* (
@@ -471,7 +471,7 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * The project's saved terms, in the order they were saved, and then its glossary terms by key. A
+   * The project's saved terms, in the order they were saved, and then its wiki terms by key. A
    * word both keep, as the domainTerm or the codeTerm, is one entry with the saved meaning, which
    * the user can correct at any time, and the forbidden synonyms of both. Letter case makes no
    * other word (SQLite folds ASCII letters only).
@@ -579,7 +579,7 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * The memory nodes the view's rules, knowledge articles and glossary terms cite as provenance
+   * The memory nodes the view's rules, knowledge articles and vocabulary terms cite as provenance
    * that a later memory corrects or retracts, the most recently challenged first.
    */
   const listChallengedProvenance = Effect.fn("Wiki.listChallengedProvenance")(function* (
@@ -814,7 +814,7 @@ const make = Effect.gen(function* () {
   }, sql.withTransaction);
 
   /**
-   * Puts a glossary entry in the Goal's Overlay, replacing the one with the same domainTerm (case
+   * Puts a vocabulary term in the Goal's Overlay, replacing the one with the same domainTerm (case
    * aside). A codeTerm another entry of the Goal's effective view holds, case aside, is refused.
    */
   const putVocabularyTerm = Effect.fn("Wiki.putVocabularyTerm")(function* (
@@ -902,7 +902,7 @@ const make = Effect.gen(function* () {
       ORDER BY kind, entry_key`,
   });
 
-  /** How many pages, rules, articles and ADRs the Overlay sets: its spec, glossary aside. */
+  /** How many pages, rules, articles and ADRs the Overlay sets: its spec, vocabulary aside. */
   const countSpecEntries = SqlSchema.findOne({
     Request: Schema.Struct({ projectId: Schema.String, goalInstanceId: Schema.String }),
     Result: Schema.Struct({ specEntries: Schema.Int }),
@@ -1051,7 +1051,7 @@ const make = Effect.gen(function* () {
    * (`goal_instance_id`): a key it changes that another active Overlay also changes, or that Base
    * changed after it opened, at the latest such revision. Every Base change comes from a promoted
    * Overlay, whose entries stay with its promoted_revision, so the promoted Overlays' keys are the
-   * Base change history, deletions too. A glossary entry also holds its codeTerm, so it gives a
+   * Base change history, deletions too. A vocabulary term also holds its codeTerm, so it gives a
    * second key for it, `codeTerm:` and the lowercased codeTerm.
    */
   const overlayConflictsOf = (projectId: string) => sql`

@@ -62,7 +62,7 @@ const call = (id: string, name: string, args: string) => ({
 /** Histories replay rewrites, which the golden conversations do not reach. */
 const cases: ReadonlyArray<{ readonly name: string; readonly history: Array<StoredMessage> }> = [
   {
-    name: "failed and cancelled turns",
+    name: "failed and cancelled runs",
     history: [
       { role: "user", content: "read it" },
       {
@@ -149,7 +149,7 @@ const cases: ReadonlyArray<{ readonly name: string; readonly history: Array<Stor
     ],
   },
   {
-    name: "segments of one turn",
+    name: "segments of one run",
     history: [
       { role: "user", content: "two steps" },
       { role: "assistant", id: "turn-1", toolCalls: [call("seg-1", "list_files", "{}")] },
