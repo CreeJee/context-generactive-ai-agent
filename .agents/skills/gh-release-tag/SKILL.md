@@ -5,4 +5,4 @@ description: "Prints the repo's latest published (non-draft) GitHub release tag 
 
 No arguments. Prints the tag name (e.g. v1.2.3) or nothing if there is no release.
 
-Run with the `run_skill` tool (name `gh-release-tag`). The script is `scripts/run.sh`; arguments arrive as `$1`, `$2`, ….
+Run `sh .agents/skills/gh-release-tag/scripts/run.sh` from the project root.

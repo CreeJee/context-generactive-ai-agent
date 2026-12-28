@@ -5,4 +5,4 @@ description: "Prints a file's content at a git revision (default HEAD). Use to c
 
 First argument: repository-relative path. Second (optional): revision, default HEAD. Prints the file content.
 
-Run with the `run_skill` tool (name `git-show-file`). The script is `scripts/run.sh`; arguments arrive as `$1`, `$2`, ….
+Run `sh .agents/skills/git-show-file/scripts/run.sh` from the project root, followed by the arguments.

@@ -5,4 +5,4 @@ description: "Runs the synthetic recall evaluation (packages/memory-agent eval/r
 
 Args: [--misses] [configuration name, e.g. \"vector(quint8) + trigram + kiwi\"]. Exit status is the eval's.
 
-Run with the `run_skill` tool (name `eval-recall-copy`). The script is `scripts/run.sh`; arguments arrive as `$1`, `$2`, ….
+Run `sh .agents/skills/eval-recall-copy/scripts/run.sh` from the project root, followed by the arguments.

@@ -5,4 +5,4 @@ description: "Times the native memory seed read (candidate/vector/text stages, t
 
 Args: <db copy path> [index.tvim copy path] [--project <id>] [--rounds <n>] [--json <out file>] [--queries <jsonl>] [--lexical <dir|auto>] [--shared-session]. `--lexical` turns the text and morph stages on with that lexical index (`auto`: the copy's own under `<db dir>/lexical`, built by an app search run on the copy); without it both are off; `--shared-session` reads every query on one session, as the app's worker does. Rebuild the addon (turbovec-build) first after native changes.
 
-Run with the `run_skill` tool (name `native-read-bench`). The script is `scripts/run.sh`; arguments arrive as `$1`, `$2`, ….
+Run `sh .agents/skills/native-read-bench/scripts/run.sh` from the project root, followed by the arguments.

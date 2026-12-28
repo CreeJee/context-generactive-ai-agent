@@ -5,4 +5,4 @@ description: "Resolves one tern check finding by id with a disposition/recommend
 
 Run as: tern-checks-resolve <finding-id> followed by the tern flags verbatim, e.g. `--disposition change --recommended change --comment "text" --verbatim=false --agent`. $1 is the finding id; all remaining arguments are forwarded to `tern checks resolve` unchanged. Prints tern's exact stdout and exits with tern's exit status.
 
-Run with the `run_skill` tool (name `tern-checks-resolve`). The script is `scripts/run.sh`; arguments arrive as `$1`, `$2`, ….
+Run `sh .agents/skills/tern-checks-resolve/scripts/run.sh` from the project root, followed by the arguments.

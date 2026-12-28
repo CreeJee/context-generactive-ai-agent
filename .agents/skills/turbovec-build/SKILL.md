@@ -5,4 +5,4 @@ description: "Rebuilds the turbovec N-API addon (packages/turbovec, `vp run buil
 
 No arguments. Exit status is the build's.
 
-Run with the `run_skill` tool (name `turbovec-build`). The script is `scripts/run.sh`; arguments arrive as `$1`, `$2`, ….
+Run `sh .agents/skills/turbovec-build/scripts/run.sh` from the project root.

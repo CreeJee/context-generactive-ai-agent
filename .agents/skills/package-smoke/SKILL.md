@@ -5,4 +5,4 @@ description: "Builds the current-device executable (`vp run package` in apps/age
 
 Takes no arguments. Prints packaging progress capped to the tail on failure; the smoke check output decides the final exit status (non-zero means the packaged app failed its smoke test).
 
-Run with the `run_skill` tool (name `package-smoke`). The script is `scripts/run.sh`; arguments arrive as `$1`, `$2`, ….
+Run `sh .agents/skills/package-smoke/scripts/run.sh` from the project root.

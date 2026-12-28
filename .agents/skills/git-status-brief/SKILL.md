@@ -5,4 +5,4 @@ description: "Prints a one-screen git summary of the working tree: branch and sh
 
 The optional argument is how many recent commits to show (default 10). Output is sections: branch & status, unstaged diff stat, staged diff stat, recent commits. Never touches the network or changes repository state.
 
-Run with the `run_skill` tool (name `git-status-brief`). The script is `scripts/run.sh`; arguments arrive as `$1`, `$2`, ….
+Run `sh .agents/skills/git-status-brief/scripts/run.sh` from the project root, followed by the argument.

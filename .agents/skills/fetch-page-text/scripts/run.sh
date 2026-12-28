@@ -1,4 +1,3 @@
-# run_skill network: delta.dev *.delta.dev tryboxi.xyz *.tryboxi.xyz github.com raw.githubusercontent.com
 url="$1"
 max="${2:-12000}"
 if [ -z "$url" ]; then echo 'usage: fetch-page-text <url> [maxChars]' >&2; exit 2; fi

@@ -5,4 +5,4 @@ description: "Commits a given file content for one path without touching the wor
 
 Arguments: commit message, repository-relative path, and a file (inside the project) holding the exact content to commit for that path. Refuses if anything else is already staged. The working tree file is left as it is.
 
-Run with the `run_skill` tool (name `git-commit-staged-content`). The script is `scripts/run.sh`; arguments arrive as `$1`, `$2`, ….
+Run `sh .agents/skills/git-commit-staged-content/scripts/run.sh` from the project root, followed by the arguments.

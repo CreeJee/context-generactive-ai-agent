@@ -1,4 +1,3 @@
-# run_skill network: ui.shadcn.com
 set -e
 cd apps/agent
 if [ "$#" -eq 0 ]; then echo "usage: shadcn-add <component>..." >&2; exit 2; fi

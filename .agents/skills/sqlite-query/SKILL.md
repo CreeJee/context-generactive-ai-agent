@@ -5,4 +5,4 @@ description: "Runs one read-only SQL statement against a SQLite file (e.g. the m
 
 Args: $1 = SQLite file path (project-relative), $2 = one SQL statement (SELECT/PRAGMA read). Prints rows as JSON, capped at 6000 chars. Exit non-zero on SQL or open errors.
 
-Run with the `run_skill` tool (name `sqlite-query`). The script is `scripts/run.sh`; arguments arrive as `$1`, `$2`, ….
+Run `sh .agents/skills/sqlite-query/scripts/run.sh` from the project root, followed by the arguments.

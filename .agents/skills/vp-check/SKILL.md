@@ -5,4 +5,4 @@ description: "Runs `vp check` (format, lint, type check) and prints only errors.
 
 No arguments checks the whole repository. Extra arguments are passed to `vp check` verbatim. On success prints `vp check: clean`; on failure prints matching problem lines and the last 40 lines of output, exiting non-zero.
 
-Run with the `run_skill` tool (name `vp-check`). The script is `scripts/run.sh`; arguments arrive as `$1`, `$2`, ….
+Run `sh .agents/skills/vp-check/scripts/run.sh` from the project root, followed by the arguments.

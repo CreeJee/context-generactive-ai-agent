@@ -5,4 +5,4 @@ description: "Runs the Rust unit tests of packages/turbovec (cargo test --releas
 
 No arguments run the whole suite. Extra args are passed to cargo test (e.g. a test name filter). Exit status is cargo's. A clean run prints the `test result:` line only.
 
-Run with the `run_skill` tool (name `turbovec-cargo-test`). The script is `scripts/run.sh`; arguments arrive as `$1`, `$2`, ….
+Run `sh .agents/skills/turbovec-cargo-test/scripts/run.sh` from the project root, followed by the arguments.

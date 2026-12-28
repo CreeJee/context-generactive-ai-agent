@@ -5,4 +5,4 @@ description: "Prints the repo's remote URL and the highest release tags on it vi
 
 No arguments. First line: remote URL. Then up to 5 latest semver tags on the remote.
 
-Run with the `run_skill` tool (name `git-release-baseline`). The script is `scripts/run.sh`; arguments arrive as `$1`, `$2`, ….
+Run `sh .agents/skills/git-release-baseline/scripts/run.sh` from the project root.

@@ -1,4 +1,3 @@
-# run_skill network: localhost
 #!/bin/sh
 # package-test-files: run the given vitest files/filters of the package in the working directory.
 # Usage (workdir = package dir): package-test-files <file-or-filter> [more...]

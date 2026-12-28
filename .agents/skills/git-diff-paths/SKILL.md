@@ -5,4 +5,4 @@ description: "Prints the unstaged and staged git diff of the given paths (capped
 
 Arguments are paths relative to the repository root. Shows unstaged then staged diffs, each capped at 400 lines.
 
-Run with the `run_skill` tool (name `git-diff-paths`). The script is `scripts/run.sh`; arguments arrive as `$1`, `$2`, ….
+Run `sh .agents/skills/git-diff-paths/scripts/run.sh` from the project root, followed by the arguments.

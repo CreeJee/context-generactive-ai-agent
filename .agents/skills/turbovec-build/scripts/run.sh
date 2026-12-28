@@ -1,4 +1,3 @@
-# run_skill network: github.com index.crates.io static.crates.io
 cd packages/turbovec || exit 2
 out=$(vp run build 2>&1)
 code=$?

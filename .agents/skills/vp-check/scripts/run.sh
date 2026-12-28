@@ -1,8 +1,7 @@
 #!/bin/sh
-# run_skill network: github.com objects.githubusercontent.com release-assets.githubusercontent.com
 # vp-check: run `vp check` (format, lint, type check) and print only errors.
 # Usage: vp-check [extra vp check args...]
-# Runs in the project root (run_skill's working directory).
+# Runs in the project root.
 # Output is kept in a shell variable: the sandbox may reject temp files outside the project.
 # NODE_USE_ENV_PROXY=1: the wording lint fetches its Kiwi model with Node fetch (undici),
 # which ignores proxy env vars by default — inside the sandbox only proxied traffic passes,

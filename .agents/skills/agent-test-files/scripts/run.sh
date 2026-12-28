@@ -1,4 +1,3 @@
-# run_skill network: localhost
 #!/bin/sh
 # Usage: run.sh <unit|browser> <file relative to apps/agent>...
 mode="${1:-unit}"

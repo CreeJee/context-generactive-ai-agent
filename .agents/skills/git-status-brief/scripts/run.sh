@@ -1,7 +1,7 @@
 #!/bin/sh
 # git-status-brief: one-screen view of local git state: status, diff stats, recent commits.
 # Usage: git-status-brief [commit-count]   (default: 10)
-# Runs in the project root (run_skill's working directory), which holds .git.
+# Runs in the project root, which holds .git.
 set -u
 n="${1:-10}"
 case "$n" in *[!0-9]*|"") n=10 ;; esac

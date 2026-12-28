@@ -1,9 +1,8 @@
-# run_skill network: localhost
 #!/bin/sh
 # package-smoke: build the current-device executable and run its smoke check.
 # Usage: package-smoke
 # Runs `vp run package` then `vp run smoke-package` in apps/agent (README's packaging check).
-# The project root is run_skill's working directory; apps/agent sits below it.
+# Runs in the project root; apps/agent sits below it.
 # vp creates its task IPC socket under TMPDIR/claude. The sandbox may deny writes
 # to /tmp and the Darwin default TMPDIR, so TMPDIR is pointed into node_modules
 # (gitignored) where writes are allowed.

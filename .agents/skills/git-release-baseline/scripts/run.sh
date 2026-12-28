@@ -1,4 +1,3 @@
-# run_skill network: github.com
 # Rewrite ssh remote to https so the sandbox can reach it without ssh keys.
 url=$(git remote get-url origin)
 echo "$url"

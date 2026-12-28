@@ -1,9 +1,8 @@
-# run_skill network: localhost
 #!/bin/sh
 # test-failures: run the monorepo test suite and print only failing tests with their assertion output.
 # Usage: test-failures [extra vp run args...]
 # Extra arguments are forwarded to `vp run -r test`, e.g. `agent#test` or `memory-agent#test`.
-# Runs in the project root (run_skill's working directory).
+# Runs in the project root.
 # vp creates its task IPC socket under TMPDIR/claude. The sandbox may deny writes
 # to /tmp and the Darwin default TMPDIR, so TMPDIR is pointed into node_modules
 # (gitignored) where writes are allowed.
