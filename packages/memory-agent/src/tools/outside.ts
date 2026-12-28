@@ -1,10 +1,8 @@
 import * as Num from "effect/Number";
-import { Cause } from "effect";
-import { isTruthy } from "../truthy.ts";
 import { Context, Effect, FileSystem, Layer, Option, Schema } from "effect";
 import { Digest, SecureRandom } from "effect/crypto";
 import { StorageRoot } from "../config/storage-root.ts";
-import { listOutsideFilesEffect, createSnapshots, type Snapshot } from "../files/listing.ts";
+import { listOutsideFilesEffect, createSnapshots } from "../files/listing.ts";
 import {
   projectPathOf,
   resolveReadablePath,
@@ -12,11 +10,18 @@ import {
   type ToolRoots,
 } from "../files/path-policy.ts";
 import type { WithToolScope } from "../files/paths.ts";
-import { decodeSearchCursor, encodeSearchCursor, searchTextFilesEffect } from "../files/search.ts";
+import { searchTextFilesEffect } from "../files/search.ts";
 import { createTextPageReader, readFileBytesEffect } from "../files/text.ts";
 import type { Project } from "../projects/projects.ts";
 import { guardedChange, guardedEffect } from "./failure.ts";
-import { FileTools, listPage } from "./files.ts";
+import {
+  givenPage,
+  listedPage,
+  requireSnapshot,
+  searchedPage,
+  searchPosition,
+} from "./file-pages.ts";
+import { FileTools } from "./files.ts";
 import { runTool } from "./run-tool.ts";
 
 const absolutePath = (description: string) => Schema.String.annotate({ description });
@@ -85,21 +90,20 @@ const make = Effect.gen(function* () {
     FileSystem.FileSystem | SecureRandom.SecureRandom | Digest.Digest
   >();
 
-  /** The listing `lookup` finds, failing with `expired` when its snapshot is gone. */
-  const unexpired = <E, R>(lookup: Effect.Effect<Snapshot | undefined, E, R>, expired: string) =>
-    Effect.flatMap(lookup, (found) =>
-      Effect.fromOption(
-        Option.liftPredicate(found, isTruthy),
-        () => new Cause.UnknownError(new Error(expired)),
-      ),
-    );
-
   /** The outside tools' own calls for `project`, each failing with what the model reads. */
   const outsideCallsFor = (project: WithToolScope<Project>) => {
     // Snapshots are keyed per project so one project's cursors never page another's listing.
     const snapshotKey = `outside:${project.id}`;
     const resolve = (path: string, kind: "file" | "directory") =>
       resolveReadablePath(project, storage.path, path, kind);
+    const directorySnapshot = Effect.fnUntraced(function* (
+      directory: string,
+      glob: string | undefined,
+    ) {
+      const { absolute } = yield* resolve(directory, "directory");
+      const listing = yield* listOutsideFilesEffect(absolute, glob);
+      return yield* snapshots.add(snapshotKey, absolute, glob, listing);
+    });
     const readBytes = Effect.fnUntraced(function* (path: string) {
       const resolved = yield* resolve(path, "file");
       return (yield* readFileBytesEffect({ absolute: resolved.absolute, path })).bytes;
@@ -110,30 +114,15 @@ const make = Effect.gen(function* () {
         guardedEffect(
           directory,
           Effect.gen(function* () {
-            const view = yield* unexpired(
-              Option.match(Option.fromNullishOr(snapshot), {
-                onNone: () =>
-                  Effect.flatMap(resolve(directory, "directory"), ({ absolute }) =>
-                    Effect.flatMap(listOutsideFilesEffect(absolute, glob), (listing) =>
-                      snapshots.add(snapshotKey, absolute, glob, listing),
-                    ),
-                  ),
-                onSome: (id) => snapshots.get(id, snapshotKey),
-              }),
-              "snapshot_expired: start again without snapshot and offset.",
-            );
-            const start = Math.max(0, offset ?? 0);
-            const paths = listPage({ paths: view.paths, start });
-            const next = start + paths.length;
+            const view = yield* Option.match(givenPage(snapshot), {
+              onNone: () => directorySnapshot(directory, glob),
+              onSome: (id) => snapshots.get(id, snapshotKey),
+            }).pipe(requireSnapshot("start again without snapshot and offset."));
             return {
               snapshot: view.id,
               directory: view.directory,
               glob: view.glob ?? null,
-              total: view.paths.length,
-              excludedCredentialFiles: view.excluded,
-              truncated: view.truncated,
-              paths,
-              nextOffset: next < view.paths.length ? next : null,
+              ...listedPage({ view, offset }),
             };
           }).pipe(Effect.provideContext(platform)),
         ),
@@ -167,33 +156,9 @@ const make = Effect.gen(function* () {
         guardedEffect(
           path,
           Effect.gen(function* () {
-            // A cursor continues only the search that made it.
-            const position = yield* Effect.succeed(
-              Option.flatMapNullishOr(Option.fromNullishOr(cursor), decodeSearchCursor),
-            ).pipe(
-              Effect.filterOrFail(
-                (decoded) =>
-                  cursor === undefined ||
-                  Option.exists(
-                    decoded,
-                    (at) => at.query === query && at.caseSensitive === caseSensitive,
-                  ),
-                () =>
-                  new Cause.UnknownError(
-                    new Error(
-                      "invalid_cursor: pass the same query and caseSensitive as the first page.",
-                    ),
-                  ),
-              ),
-            );
-
+            const position = yield* searchPosition({ cursor, query, caseSensitive });
             // A new search lists the directory, or searches the one file `path` names.
-            const listed = resolve(path, "directory").pipe(
-              Effect.flatMap(({ absolute }) =>
-                listOutsideFilesEffect(absolute, glob).pipe(
-                  Effect.flatMap((listing) => snapshots.add(snapshotKey, absolute, glob, listing)),
-                ),
-              ),
+            const listed = directorySnapshot(path, glob).pipe(
               Effect.catchTag("PathRejected", (rejection) =>
                 rejection.reason === "not_directory"
                   ? Effect.flatMap(resolve(path, "file"), (file) =>
@@ -207,13 +172,10 @@ const make = Effect.gen(function* () {
                   : Effect.fail(rejection),
               ),
             );
-            const view = yield* unexpired(
-              Option.match(position, {
-                onNone: () => listed,
-                onSome: (at) => snapshots.get(at.snapshot, snapshotKey),
-              }),
-              "snapshot_expired: start the search again without cursor.",
-            );
+            const view = yield* Option.match(position, {
+              onNone: () => listed,
+              onSome: (at) => snapshots.get(at.snapshot, snapshotKey),
+            }).pipe(requireSnapshot("start the search again without cursor."));
 
             const page = yield* searchTextFilesEffect({
               paths: view.paths,
@@ -232,16 +194,7 @@ const make = Effect.gen(function* () {
               caseSensitive,
               start: Option.getOrElse(position, () => ({ file: 0, line: 0 })),
             });
-            return {
-              filesInView: view.paths.length,
-              truncated: view.truncated,
-              matches: page.matches,
-              skipped: page.skipped,
-              nextCursor: isTruthy(page.next)
-                ? encodeSearchCursor({ snapshot: view.id, query, caseSensitive, ...page.next })
-                : null,
-              complete: page.next === null && page.skipped.length === 0 && !view.truncated,
-            };
+            return searchedPage({ view, page, query, caseSensitive });
           }).pipe(Effect.provideContext(platform)),
         ),
     };

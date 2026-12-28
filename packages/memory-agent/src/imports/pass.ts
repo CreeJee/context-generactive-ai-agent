@@ -1,10 +1,6 @@
 import { isTruthy } from "../truthy.ts";
-// Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
 import { failureTags } from "../runtime/logged-failures.ts";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
-// Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
-import { path as platformPath } from "../runtime/synchronous-path.ts";
-const { isAbsolute, relative, sep } = platformPath;
 import {
   Array as EffectArray,
   Number as EffectNumber,
@@ -23,7 +19,7 @@ import {
 import { SqlClient, SqlSchema } from "effect/sql";
 import { GlobalConfig } from "../config/global-config.ts";
 import { StorageRoot } from "../config/storage-root.ts";
-import { canonicalPathEffect } from "../files/paths.ts";
+import { canonicalPathEffect, relativeBySpelling } from "../files/paths.ts";
 import { Projects } from "../projects/projects.ts";
 import { SecretRedactor, type SecretRedactionFailed } from "../secrets/redactor.ts";
 import { Sessions } from "../sessions/sessions.ts";
@@ -122,12 +118,6 @@ const mapStoreFailure = <A, E>(
 
 /** What settings says went wrong: the failures' tags, never the transcript's content. */
 const failureOf = <E>(cause: Cause.Cause<E>) => failureTags(cause).slice(0, failureLength);
-
-/** True when `candidate` is `root` or below it. Compared by spelling: a recorded cwd may be gone. */
-function isWithin(root: string, candidate: string): boolean {
-  const path = relative(root, candidate);
-  return path === "" || (!path.startsWith(`..${sep}`) && path !== ".." && !isAbsolute(path));
-}
 
 const firstLine = (text: string) => text.replace(/\s+/gu, " ").trim().slice(0, titleLength);
 
@@ -240,7 +230,7 @@ const make = (home: string) =>
      * these are their own working folders and naming them one by one is the tedious part; the
      * project list can be tidied afterwards (`Projects.setHidden`).
      */
-    const projectOf = (cwd: string) =>
+    const findOrAddProject = (cwd: string) =>
       Effect.gen(function* () {
         const canonical = yield* canonicalPath(cwd);
         const owner = yield* projects.deepestContaining(canonical);
@@ -265,7 +255,7 @@ const make = (home: string) =>
       cursor.skipped === null || cursor.skipped === "no_session_line" || cursor.cwd === null
         ? Effect.succeed(false)
         : placement.resolve(cursor.cwd, null).pipe(
-            Effect.flatMap((placed) => projectOf(placed.path)),
+            Effect.flatMap((placed) => findOrAddProject(placed.path)),
             Effect.map(({ project }) => project !== null),
           );
 
@@ -308,7 +298,7 @@ const make = (home: string) =>
             Effect.gen(function* () {
               const resolved = (yield* placement.resolve(project.root, null)).path;
               if (resolved === project.root || project.owned) return;
-              const { project: owner } = yield* projectOf(resolved);
+              const { project: owner } = yield* findOrAddProject(resolved);
               if (!isTruthy(owner) || owner.id === project.id) return;
               yield* mapStoreFailure(
                 "Fold",
@@ -336,7 +326,7 @@ const make = (home: string) =>
      * `null` with a reason means the transcript cannot be placed, and the reason is what the
      * settings screen shows for that folder.
      */
-    const sessionFor = (
+    const findOrCreateImportedSession = (
       transcript: Transcript,
       start: TranscriptStart | undefined,
       placement: Placement,
@@ -362,7 +352,7 @@ const make = (home: string) =>
         }
         if (!(start !== undefined && placed !== null))
           return { sessionId: null, skipped: "no_session_line" };
-        const { project, rejected } = yield* projectOf(placed.path);
+        const { project, rejected } = yield* findOrAddProject(placed.path);
         if (!isTruthy(project)) return { sessionId: null, skipped: rejected ?? "no_project" };
         const session = yield* sessions.createImported(
           project.id,
@@ -410,7 +400,11 @@ const make = (home: string) =>
         const items = yield* Effect.forEach(lines, hideSecrets, { concurrency: 1 });
 
         const start = items.find(TranscriptItem.$is("session"));
-        const { sessionId, skipped } = yield* sessionFor(transcript, start, placement);
+        const { sessionId, skipped } = yield* findOrCreateImportedSession(
+          transcript,
+          start,
+          placement,
+        );
         const now = yield* nowIso;
         if (!isTruthy(sessionId)) {
           // Leave the offset at 0: if the folder comes back, the whole transcript is read.
@@ -502,7 +496,11 @@ const make = (home: string) =>
           Effect.filter(
             (transcript) =>
               canonicalPath(transcript.path).pipe(
-                Effect.map((canonical) => !isWithin(storageRoot, canonical)),
+                Effect.map((canonical) =>
+                  Option.isNone(
+                    relativeBySpelling({ directory: storageRoot, candidate: canonical }),
+                  ),
+                ),
               ),
             { concurrency: 16 },
           ),

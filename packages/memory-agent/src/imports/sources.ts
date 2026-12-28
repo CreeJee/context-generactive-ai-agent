@@ -1,5 +1,4 @@
 import { Effect, FileSystem, Option } from "effect";
-// Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
 import { path as platformPath } from "../runtime/synchronous-path.ts";
 const { basename, join } = platformPath;
 import { readClaudeCodeLine } from "./claude-code.ts";

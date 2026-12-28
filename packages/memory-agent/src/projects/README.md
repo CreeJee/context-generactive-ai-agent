@@ -33,7 +33,7 @@
 - DB는 `full` 권한 모드를 `permission_mode='auto'`과 `permission_full=1`의 조합으로 저장한다. 행을 읽을 때는 `permission_full===1`이면 `full`로, 아니면 `permission_mode`(ask/auto) 값으로 복원한다. `setPermissionMode`도 같은 매핑을 따른다.
 - `cross_recall_excluded`, `permission_full` 컬럼은 0/1 정수다. 행 Schema(`ProjectRow`)는 이 컬럼을 `Schema.Literals([0,1])`로 디코드한다.
 - `add` 흐름: `path.resolve`, `fs.realPath`(NotFound이면 `not_found`), `stat`(Directory가 아니면 `not_directory`), 저장소 루트 겹침 검사(`overlaps_storage`), UUIDv4 생성, INSERT 순서로 진행한다.
-- `add`는 루트가 저장소 루트를 포함하거나 저장소 루트 안에 있으면 등록을 거부한다. 비교는 정규화한 실경로끼리 `path.relative`로 한다.
+- `add`는 루트가 저장소 루트를 포함하거나 저장소 루트 안에 있으면 등록을 거부한다. 비교는 정규화한 실경로끼리 `files/paths.ts`의 `pathsOverlap`으로 한다.
 - 저장소 루트(`StorageRoot.path`)는 layer를 만들 때 한 번 정규화한다. 경로가 아직 없으면 존재하는 부모까지 올라가 `realPath`를 구한 뒤 남은 basename을 다시 붙인다.
 - `projects.root`에는 UNIQUE 충돌 대상이 있어야 한다. INSERT가 `ON CONFLICT(root)`에 의존하기 때문이다. 숨긴 프로젝트를 다시 add하면 `hidden_at`만 NULL로 되돌린다(un-hide). 숨기지 않은 기존 루트를 add하면 RETURNING이 비어 `already_registered`로 실패한다.
 - 숨기거나 cross-recall에서 제외한 프로젝트도 메모리를 그대로 가진다. 숨긴 프로젝트는 계속 검색되고, 제외한 프로젝트는 다른 프로젝트에서 검색되지 않는다(R08). `list`는 `hidden_at IS NULL`인 행만, `listAll`은 숨긴 행까지 돌려준다. importer와 앱의 보관한 프로젝트 목록(GET /api/projects?hidden=1)이 쓴다.

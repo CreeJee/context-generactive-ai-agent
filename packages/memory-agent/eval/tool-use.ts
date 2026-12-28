@@ -32,7 +32,6 @@ import {
 import { AuthConnectionState } from "../src/providers/contracts.ts";
 import { ProviderRegistry } from "../src/providers/registry.ts";
 import { runNativeEffect } from "../src/runtime/native-effect.ts";
-// Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
 import { path } from "../src/runtime/synchronous-path.ts";
 import { Sessions } from "../src/sessions/sessions.ts";
 import { fakeEmbedderLayer } from "../src/testing/fake-embedder.ts";

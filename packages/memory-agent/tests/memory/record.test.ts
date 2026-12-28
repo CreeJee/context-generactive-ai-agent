@@ -1,5 +1,4 @@
 import * as Num from "effect/Number";
-// Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
 import { DatabaseSync } from "node:sqlite";
 import { Effect, Layer, MutableRef, Path, Ref, Schema } from "effect";
 import { SqlClient } from "effect/sql";

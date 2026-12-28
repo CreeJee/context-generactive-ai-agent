@@ -12,13 +12,12 @@ import {
   Result,
   Stream,
 } from "effect";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import { gitEnvironment } from "../files/git-grep.ts";
-import { canonicalPathEffect } from "../files/paths.ts";
+import { ChildProcessSpawner } from "effect/process";
+import { readingGitCommand } from "../files/git-names.ts";
+import { canonicalPathEffect, relativeBySpelling } from "../files/paths.ts";
 import { findExecutable } from "../runtime/host.ts";
-// Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
 import { path as platformPath } from "../runtime/synchronous-path.ts";
-const { basename, dirname, isAbsolute, join, relative, sep } = platformPath;
+const { basename, dirname, join, relative, sep } = platformPath;
 
 /**
  * Which checkout a recorded working directory belongs to. Coding agents work in git worktrees
@@ -88,14 +87,6 @@ const remoteKey = (url: string) =>
     .replace(/\.git\/?$/u, "")
     .replace(/\/+$/u, "");
 
-/** `child` below `parent`, as the path under it; none when it is `parent` itself or outside. */
-const below = (parent: string, child: string) => {
-  const path = relative(parent, child);
-  return path === "" || path === ".." || path.startsWith(`..${sep}`) || isAbsolute(path)
-    ? Option.none()
-    : Option.some(path);
-};
-
 const single = <A>(found: readonly A[]) =>
   found.length === 1 ? Option.fromNullishOr(found[0]) : Option.none<A>();
 
@@ -112,15 +103,7 @@ const make = Effect.gen(function* () {
       ? Effect.succeedNone
       : Effect.scoped(
           Effect.gen(function* () {
-            const child = yield* spawner.spawn(
-              ChildProcess.make(git, args, {
-                cwd,
-                windowsHide: true,
-                env: gitEnvironment(git),
-                extendEnv: false,
-                stderr: "ignore",
-              }),
-            );
+            const child = yield* spawner.spawn(readingGitCommand({ git, args, cwd }));
             const [text, code] = yield* Effect.all(
               [child.stdout.pipe(Stream.decodeText(), Stream.mkString), child.exitCode],
               { concurrency: 2 },
@@ -131,12 +114,6 @@ const make = Effect.gen(function* () {
         ).pipe(Effect.catchTag("PlatformError", () => Effect.succeedNone));
 
   const lines = (text: string) => text.split("\n").filter((line) => line.length > 0);
-
-  /** True when `candidate` is `root` or below it. Compared by spelling: the path may not exist. */
-  const within = (root: string, candidate: string) => {
-    const path = relative(root, candidate);
-    return path === "" || (!path.startsWith(`..${sep}`) && path !== ".." && !isAbsolute(path));
-  };
 
   /** `cwd`'s place in its repository's main checkout when `cwd` is in a linked worktree. */
   const mainCheckout = (cwd: string): Effect.Effect<Option.Option<Placed>> =>
@@ -343,15 +320,19 @@ const make = Effect.gen(function* () {
       const byWorktreeParent = (cwd: string) =>
         Effect.map(repositories, (all) => {
           const holdsCheckout = (parent: string) =>
-            all.some(
-              (repository) =>
-                repository.real === parent || Option.isSome(below(parent, repository.real)),
+            all.some((repository) =>
+              Option.isSome(relativeBySpelling({ directory: parent, candidate: repository.real })),
+            );
+          const belowParent = (parent: string) =>
+            Option.filter(
+              relativeBySpelling({ directory: parent, candidate: cwd }),
+              (path) => path !== "",
             );
           const places = all.flatMap((repository) =>
             repository.worktreeParents
               .filter((parent) => !holdsCheckout(parent))
               .flatMap((parent) =>
-                Option.match(below(parent, cwd), {
+                Option.match(belowParent(parent), {
                   onNone: () => [],
                   // The first segment is the worktree's own folder; the rest is where in it.
                   onSome: (path): Placed[] => {
@@ -383,7 +364,10 @@ const make = Effect.gen(function* () {
         const claimable = (placed: Placed) =>
           fs.exists(placed.path).pipe(
             Effect.map((exists) =>
-              exists || roots.some((root) => within(root.root, placed.path))
+              exists ||
+              roots.some(({ root }) =>
+                Option.isSome(relativeBySpelling({ directory: root, candidate: placed.path })),
+              )
                 ? Option.some(placed)
                 : Option.none<Placed>(),
             ),

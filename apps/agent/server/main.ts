@@ -9,12 +9,7 @@ import { runNativeEffect } from "memory-agent/native-effect";
 // process and opens the folder (or the folder it was started from) as a project;
 // `context-agent acp` is the stdio ACP agent editors start, working through that server.
 // Runs as the packaged executable (Node SEA) or as the `vp pack` bundle (`vp run start`).
-// Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
-
-// Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
-
 import { isSea } from "node:sea";
-// Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
 import { NodeTerminal } from "@effect/platform-node";
 import { createAppApi, startAcpAgent, stdioAcpStream } from "memory-agent/acp";
 import { engineMcpToken } from "memory-agent/engine-mcp";

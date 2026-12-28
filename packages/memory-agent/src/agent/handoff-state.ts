@@ -1,4 +1,3 @@
-// Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
 import { sha256 } from "../runtime/synchronous-crypto.ts";
 import { Predicate, Schema } from "effect";
 import type { ConversationMessage } from "./compaction.ts";

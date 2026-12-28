@@ -26,7 +26,7 @@ import {
 } from "./quality.ts";
 import { createSupersededReads } from "./superseded-reads.ts";
 import { firstMessageTitle } from "../sessions/title.ts";
-import { EdgeKind, EdgeOrigin, edgeWeights, type Edge, type NodeLink } from "./edges.ts";
+import { Edge, type EdgeKind, edgeWeights, type NodeLink } from "./edges.ts";
 import { NodeKind } from "./contracts.ts";
 export { NodeKind };
 
@@ -146,49 +146,18 @@ function textWindowBody(text: string, offset: number, length: number) {
   };
 }
 
+/** A {@link Node} as its `nodes` row holds it. */
 export const NodeRow = Schema.Struct({
-  seq: Schema.Finite,
-  id: Schema.String,
-  project_id: Schema.String,
-  session_id: Schema.NullOr(Schema.String),
-  run_id: Schema.NullOr(Schema.String),
-  kind: NodeKind,
-  text: Schema.String,
+  ...Node.fields,
   detail: Schema.fromJsonString(NodeDetail),
-  created_at: Schema.String,
-});
-
-/** A node from its decoded `nodes` row. */
-export const nodeOfRow = (row: typeof NodeRow.Type): Node => ({
-  seq: row.seq,
-  id: row.id,
-  projectId: row.project_id,
-  sessionId: row.session_id,
-  runId: row.run_id,
-  kind: row.kind,
-  text: row.text,
-  detail: row.detail,
-  createdAt: row.created_at,
-});
-
-const EdgeRow = Schema.Struct({
-  from_id: Schema.String,
-  to_id: Schema.String,
-  kind: EdgeKind,
-  origin: EdgeOrigin,
-  weight: Schema.Finite,
-  created_at: Schema.String,
-});
-
-/** An edge from its decoded `edges` row. */
-const edgeOfRow = (row: typeof EdgeRow.Type): Edge => ({
-  fromId: row.from_id,
-  toId: row.to_id,
-  kind: row.kind,
-  origin: row.origin,
-  weight: row.weight,
-  createdAt: row.created_at,
-});
+}).pipe(
+  Schema.encodeKeys({
+    projectId: "project_id",
+    sessionId: "session_id",
+    runId: "run_id",
+    createdAt: "created_at",
+  }),
+);
 
 /** The node store could not be read or written; the cause stays with the error. */
 export class NodeStoreFailed extends Schema.TaggedError<
@@ -273,9 +242,10 @@ const make = Effect.gen(function* () {
   });
   const edgesOf = SqlSchema.findAll({
     Request: Schema.String,
-    Result: EdgeRow,
-    execute: (id) => sql`SELECT * FROM edges WHERE from_id = ${id} OR to_id = ${id}
-      ORDER BY created_at, kind`,
+    Result: Edge,
+    execute: (id) => sql`
+      SELECT from_id AS "fromId", to_id AS "toId", kind, origin, weight, created_at AS "createdAt"
+      FROM edges WHERE from_id = ${id} OR to_id = ${id} ORDER BY created_at, kind`,
   });
   const IdRow = Schema.Struct({ id: Schema.String });
   const lastInSession = SqlSchema.findOneOption({
@@ -373,9 +343,7 @@ const make = Effect.gen(function* () {
         };
         // Only the seq comes back: returning the row would copy the text out of SQLite again.
         const [inserted] = yield* sql`INSERT INTO nodes ${sql.insert(row)} RETURNING seq`;
-        const node = nodeOfRow(
-          yield* Schema.decodeUnknownEffect(NodeRow)({ ...row, seq: inserted?.seq }),
-        );
+        const node = yield* Schema.decodeUnknownEffect(NodeRow)({ ...row, seq: inserted?.seq });
         if (node.kind === "tool_result") yield* resultPages.remember(node.id, node.text);
         // Only the first accepted, redacted user message names a local conversation.
         if (
@@ -448,7 +416,7 @@ const make = Effect.gen(function* () {
       ),
       { id: node.id, kind: node.kind, ...textWindow(node.text, offset, evidencePageLength) },
     );
-  const found = Effect.map(Option.match({ onNone: () => null, onSome: nodeOfRow }));
+  const found = Effect.map(Option.getOrNull<Node>);
 
   return {
     append,
@@ -467,9 +435,7 @@ const make = Effect.gen(function* () {
 
     /** The latest `limit` nodes of a kind in a session and its lineage, oldest first. */
     recentOfKind: (sessionId: string, kind: NodeKind, limit: number) =>
-      mapStoreFailure(
-        Effect.map(recentInLineage({ sessionId, kind, limit }), EffectArray.map(nodeOfRow)),
-      ),
+      mapStoreFailure(recentInLineage({ sessionId, kind, limit })),
 
     /**
      * The tool_call or tool_result node for a tool call id in a session. A run resumed after an
@@ -532,8 +498,7 @@ const make = Effect.gen(function* () {
             ),
           ),
 
-    session: (sessionId: string) =>
-      mapStoreFailure(sessionNodes(sessionId).pipe(Effect.map((rows) => rows.map(nodeOfRow)))),
+    session: (sessionId: string) => mapStoreFailure(sessionNodes(sessionId)),
 
     /** The user messages of the session and its lineage, oldest first. */
     userMessages: (sessionId: string) =>
@@ -544,8 +509,7 @@ const make = Effect.gen(function* () {
         ),
       ),
 
-    edgesOf: (id: string) =>
-      mapStoreFailure(edgesOf(id).pipe(Effect.map((rows) => rows.map(edgeOfRow)))),
+    edgesOf: (id: string) => mapStoreFailure(edgesOf(id)),
 
     /** Reads original text of a loaded node in pages without splitting a surrogate pair. */
     page,

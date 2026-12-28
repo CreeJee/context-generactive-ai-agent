@@ -16,8 +16,8 @@
 - `resolveOutsidePath` / `OutsidePath` — 외부 도구용 절대 경로 해석, 철자와 정규 대상 모두 자격증명 검사, 프로젝트·저장소 루트 내부는 거부
 - `resolveScopedOutsidePath` / `ToolScope` / `WithToolScope<P>` — `resolveOutsidePath` 뒤에 `deniedRoots`와 같거나 아래·위인 대상을 거부(칸반 카드 같은 범위 제한 실행). `ToolScope.userRoot`는 카드 worktree가 복사한 사용자 프로젝트 폴더다. `ToolScope.boardRun`은 보드가 띄운 run(카드 agent, 검증자, 충돌 해결자)의 표시이고, 그 run의 명령은 git 상태를 바꾸거나 자기 폴더 밖의 경로를 적지 못한다(`tools/approved.ts`)
 - `path-policy.ts` — 모든 도구가 묻는 경로 정책. `placePath`/`PathPlace`(`Root`·`Mapped`·`Outside`)가 경로가 놓인 곳을 정하고, `resolveRootPath`(파일 도구), `projectPathOf`(밖 파일 도구의 경로가 프로젝트에서 놓인 곳), `resolveReadablePath`(밖 파일 도구가 파일 하나를 읽을 때: 프로젝트 안은 프로젝트 규칙, 밖은 밖 규칙), `resolveOutsideToolPath`(밖 파일 도구의 밖 경로), `resolveWorkingDirectory`(`run_command` workdir), `temporaryRoots`(`/tmp`와 호스트 임시 폴더의 실제 경로), `folderMentions`(프로그램 속 폴더 절대 경로), `isPlainPath`(셸·JavaScript 문자열에 그대로 넣어도 읽는 법이 바뀌지 않는 경로)가 그 결과를 쓴다. `ToolRoots`는 run의 root와 카드 `toolScope`다
-- `gitEnvironment` — git 폴더와 시스템 폴더만 PATH에 둔 helper 환경(사용자 경로 제외)
-- `gitNames({ stdout, limit })` — Git `-z` 출력에서 이름을 `limit + 1`개까지만 읽어 `{ names, truncated }`를 반환. git grep과 ls-files가 함께 쓴다
+- `relativeBySpelling({ directory, candidate })` — 한 절대 경로가 디렉터리 안 어디인지 철자로만 비교해 상대 경로(Option)로 돌려준다. 디렉터리 자신은 `""`이고, 두 경로가 없어도 된다. 경로 포함 판정은 모두 이것이나 `pathsOverlap`, `relativeBelow`를 쓴다
+- `git-names.ts` — 읽기만 하는 git 실행. `readingGitCommand({ git, args, cwd })`는 git 폴더와 시스템 폴더만 PATH에 둔 명령을 만들고, `listGitNames({ args, cwd, limit })`는 `-z` 출력의 이름과 종료 코드를 준다. 이름이 `limit`를 넘으면 거기서 자르고 종료 코드가 없다. git grep, ls-files, 커밋된 스킬 폴더 목록이 함께 쓴다
 - `gitGrepFilesEffect({ root, directory, query, caseSensitive, limit })` — `git grep --untracked -z -l -F`로 질의를 포함한 파일 후보 HashSet 반환, 사용할 수 없거나 일치 파일이 `limit`개를 넘으면 null
 - `listProjectFilesEffect` — Git(`ls-files --cached --others --exclude-standard`) 또는 순회로 프로젝트 정규 파일 목록과 glob 필터, `FileListing` 반환
 - `listOutsideFilesEffect` — 외부 디렉터리를 Git 무시 규칙 없이 순회해 절대 경로 목록 반환
@@ -50,7 +50,7 @@
 - 텍스트 파일은 `maxTextBytes`(2 MiB) 이하여야 한다. stat 크기와 실제 읽은 바이트 모두 검사한다. NUL 바이트가 있으면 binary, fatal UTF-8 디코드 실패는 invalid_utf8이다.
 - 교체·삭제는 읽은 시점의 sha256(`expectedSha256`)과 현재 내용이 같을 때만 진행한다. 교체는 임시 파일을 쓰고 sync한다. 그 핸들 scope를 닫은 뒤 다시 확인하고 rename한다. rename은 uninterruptible이다. release는 실패·중단에도 임시 파일을 `force` 삭제한다. 원래 permission bits(mode & 0o7777)를 유지한다.
 - `git grep` 경로는 줄바꿈이 있는 질의를 처리하지 않는다. 비ASCII 대소문자 무시 질의도 처리하지 않는다. 이때 null을 반환하고, 호출자가 모든 파일을 직접 검색한다. git grep은 파일만 좁히며 줄 매칭은 호출자가 한다.
-- Git 출력은 바이트가 아니라 이름 개수로 자른다(`gitNames`). ls-files는 `walkLimit`(50_000)개에서 읽기를 멈추고 `truncated`를 표시한다. git grep은 일치 파일이 `limit`를 넘으면 null로 폴백한다. 도중에 멈춘 git은 종료를 기다리지 않고 Scope와 함께 끝낸다. PlatformError가 나면 null로 폴백한다. exit 0만 성공이다. git grep exit 1은 빈 집합이다.
+- Git 출력은 바이트가 아니라 이름 개수로 자른다(`listGitNames`). ls-files는 `walkLimit`(50_000)개에서 읽기를 멈추고 `truncated`를 표시한다. git grep은 일치 파일이 `limit`를 넘으면 null로 폴백한다. 도중에 멈춘 git은 종료를 기다리지 않고 Scope와 함께 끝낸다. PlatformError가 나면 null로 폴백한다. exit 0만 성공이다. git grep exit 1은 빈 집합이다.
 - Git 목록은 링크와 삭제된 파일도 포함한다. 그래서 동시성 64로 lstat을 다시 해 정규 `File`만 남긴다. 결과 paths는 정렬한다.
 - 순회는 자식 방문 전에 현재 디렉터리를 끝까지 읽고 닫는다. 깊이가 FD를 더 쓰지 않게 하기 위함이다. 읽을 수 없는 디렉터리는 건너뛴다. 50_000개에서 멈추고 `truncated`를 표시한다.
 - 검색 페이지 한도: 일치 100개, 약 12_000자, 페이지당 파일 2_000개, 스니펫 300자. 미리 읽기는 4개이며 결과는 순서대로 취한다. 한 줄당 일치는 하나다. not_found나 ENOENT로 사라진 파일은 조용히 빠진다. 다른 거부는 `skipped`로 보고한다.
@@ -60,7 +60,7 @@
 
 ## Side Effects
 
-- 자식 프로세스: `findExecutable("git")`으로 찾은 git을 `ChildProcessSpawner`로 실행한다(`grep`, `ls-files`). cwd는 프로젝트 root, `extendEnv: false`, stderr는 ignore이다. 환경은 `gitEnvironment`이며 grep에는 `LANG=C`, `GIT_PAGER=cat`이 추가된다.
+- 자식 프로세스: `findExecutable("git")`으로 찾은 git을 `ChildProcessSpawner`로 실행한다(`grep`, `ls-files`). cwd는 프로젝트 root, `extendEnv: false`, stderr는 ignore이다. 환경은 `readingGitCommand`가 정하며 grep에는 `LANG=C`, `GIT_PAGER=cat`이 추가된다.
 - 파일 시스템 읽기: lstat, realPath, openDirectory 순회, 위치 지정 read(64 KiB 청크), stat이 일어난다. NodeFileSystem 레이어를 내부에서 `Layer.build`한다.
 - 파일 시스템 쓰기: `makeDirectory`(recursive)로 부모 디렉터리를 만든다. `wx` 플래그로 새 파일을 쓰고 sync한다. 같은 디렉터리에 `.<name>.<uuid>.tmp` 임시 파일을 쓰고 rename한 뒤 임시 파일을 remove한다. 삭제 도구는 파일을 제거한다.
 - 난수: `SecureRandom.uuidV4`로 스냅샷 id와 임시 파일 이름을 만든다(NodeCrypto 레이어).

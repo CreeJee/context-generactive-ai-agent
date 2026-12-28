@@ -1,5 +1,4 @@
 import { Effect, FileSystem, Match } from "effect";
-// Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 // Native host boundary: the packaged-app check has no Effect API.
 import { isSea } from "node:sea";

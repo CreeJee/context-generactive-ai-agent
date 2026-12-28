@@ -1,8 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
 import { Option } from "effect";
-import { gitStateChange, looksOnly, looksOnlyOn, pathsLeaving } from "./read-only.ts";
+import { gitStateChange, isReadOnlyScript, isReadOnlyScriptOn, pathsLeaving } from "./read-only.ts";
 
-describe("looksOnly", () => {
+describe("isReadOnlyScript", () => {
   it.each([
     "git status --short",
     "git diff HEAD~1 -- src/a.ts",
@@ -32,7 +32,7 @@ describe("looksOnly", () => {
     "go version",
     "set -e\ngit status",
   ])("a script that only looks: %s", (script) => {
-    expect(looksOnly(script)).toBe(true);
+    expect(isReadOnlyScript(script)).toBe(true);
   });
 
   it.each([
@@ -124,14 +124,14 @@ describe("looksOnly", () => {
     // A comment line inside a quoted text hides nothing that follows it.
     "echo 'x\n#'; rm -rf y; echo 'z\n'",
   ])("a script that takes the approval path: %s", (script) => {
-    expect(looksOnly(script)).toBe(false);
+    expect(isReadOnlyScript(script)).toBe(false);
   });
 });
 
-describe("looksOnlyOn", () => {
+describe("isReadOnlyScriptOn", () => {
   it("counts nothing as only looking on Windows, where a script is not read as sh", () => {
-    expect(looksOnlyOn("win32", "git status --short")).toBe(false);
-    expect(looksOnlyOn("darwin", "git status --short")).toBe(true);
+    expect(isReadOnlyScriptOn("win32", "git status --short")).toBe(false);
+    expect(isReadOnlyScriptOn("darwin", "git status --short")).toBe(true);
   });
 });
 

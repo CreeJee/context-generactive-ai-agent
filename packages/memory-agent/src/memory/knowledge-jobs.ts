@@ -11,10 +11,9 @@ import {
   HashSet,
   Iterable,
   Layer,
-  MutableHashMap,
-  Number as Num,
   Option,
   pipe,
+  Record,
   Ref,
   Result,
   Schema,
@@ -23,13 +22,14 @@ import {
 import { SecureRandom } from "effect/crypto";
 import { SqlClient, SqlSchema } from "effect/sql";
 import {
-  type KnowledgeJobFailure,
+  KnowledgeJobFailure,
   KnowledgeTrackingState,
   type ProjectKnowledgeCoverage,
   type ProjectKnowledgeJobsView,
   type WikiCompileAdded,
   WikiCompileState,
 } from "../api/app-api/projects.ts";
+import { JsonValue } from "../json.ts";
 import { singleAnswerParts } from "../model/single-call.ts";
 import { ActiveProvider } from "../providers/active-provider.ts";
 import { AuthConnectionState, type ModelSelection } from "../providers/contracts.ts";
@@ -56,18 +56,22 @@ const maxFallbackClusters = 6;
 const maxNodesPerCluster = 12;
 const maxCuratedClusterNodes = 20;
 const maxNodeTextChars = 1_500;
-const failuresInARow = 2;
+const maxModelFailuresInARow = 2;
 const modelSilenceLimit = Duration.seconds(90);
 
 const encodePromptJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
-const filterMapNonEmpty = (items: ReadonlyArray<string>, transform: (item: string) => string) =>
+const mapNonEmptyStrings = (items: ReadonlyArray<string>, transform: (item: string) => string) =>
   Arr.dedupe(
     Arr.filterMap(items, (text) => {
       const next = transform(text);
       return next.length > 0 ? Result.succeed(next) : Result.failVoid;
     }),
   );
+
+/** A list the model may leave out of its answer. */
+const listOrEmpty = <Item extends Schema.Top>(item: Item) =>
+  Schema.Array(item).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed([])));
 
 const DomainPageCandidate = Schema.Struct({
   slug: Schema.String,
@@ -89,9 +93,7 @@ const KnowledgeArticleCandidate = Schema.Struct({
   summary: Schema.String,
   body: Schema.String,
   isReusable: Schema.optional(Schema.Boolean),
-  relatedDomainSlugs: Schema.Array(Schema.String).pipe(
-    Schema.withDecodingDefaultTypeKey(Effect.succeed([])),
-  ),
+  relatedDomainSlugs: listOrEmpty(Schema.String),
   nodeId: Schema.String,
   quote: Schema.optional(Schema.String),
 });
@@ -100,18 +102,10 @@ const AdrCandidate = Schema.Struct({
   title: Schema.String,
   problem: Schema.String,
   decision: Schema.String,
-  rejectedAlternatives: Schema.Array(RejectedAlternative).pipe(
-    Schema.withDecodingDefaultTypeKey(Effect.succeed([])),
-  ),
-  invariants: Schema.Array(Schema.String).pipe(
-    Schema.withDecodingDefaultTypeKey(Effect.succeed([])),
-  ),
-  relatedDomainSlugs: Schema.Array(Schema.String).pipe(
-    Schema.withDecodingDefaultTypeKey(Effect.succeed([])),
-  ),
-  modulePaths: Schema.Array(Schema.String).pipe(
-    Schema.withDecodingDefaultTypeKey(Effect.succeed([])),
-  ),
+  rejectedAlternatives: listOrEmpty(RejectedAlternative),
+  invariants: listOrEmpty(Schema.String),
+  relatedDomainSlugs: listOrEmpty(Schema.String),
+  modulePaths: listOrEmpty(Schema.String),
   nodeId: Schema.optional(Schema.String),
   quote: Schema.optional(Schema.String),
 });
@@ -119,35 +113,20 @@ const VocabularyTermCandidate = Schema.Struct({
   domainTerm: Schema.String,
   codeTerm: Schema.String,
   meaning: Schema.String,
-  forbiddenSynonyms: Schema.Array(Schema.String).pipe(
-    Schema.withDecodingDefaultTypeKey(Effect.succeed([])),
-  ),
+  forbiddenSynonyms: listOrEmpty(Schema.String),
   nodeId: Schema.String,
   quote: Schema.optional(Schema.String),
 });
 
 const WikiCandidates = Schema.Struct({
-  domainPages: Schema.Array(Schema.Unknown).pipe(
-    Schema.withDecodingDefaultTypeKey(Effect.succeed([])),
-  ),
-  domainRules: Schema.Array(Schema.Unknown).pipe(
-    Schema.withDecodingDefaultTypeKey(Effect.succeed([])),
-  ),
-  knowledgeArticles: Schema.Array(Schema.Unknown).pipe(
-    Schema.withDecodingDefaultTypeKey(Effect.succeed([])),
-  ),
-  adrs: Schema.Array(Schema.Unknown).pipe(Schema.withDecodingDefaultTypeKey(Effect.succeed([]))),
-  vocabularyTerms: Schema.Array(Schema.Unknown).pipe(
-    Schema.withDecodingDefaultTypeKey(Effect.succeed([])),
-  ),
+  domainPages: listOrEmpty(JsonValue),
+  domainRules: listOrEmpty(JsonValue),
+  knowledgeArticles: listOrEmpty(JsonValue),
+  adrs: listOrEmpty(JsonValue),
+  vocabularyTerms: listOrEmpty(JsonValue),
 });
 
 const decodeWikiCandidates = Schema.decodeUnknownOption(Schema.fromJsonString(WikiCandidates));
-const decodeDomainPageCandidate = Schema.decodeUnknownOption(DomainPageCandidate);
-const decodeDomainRuleCandidate = Schema.decodeUnknownOption(DomainRuleCandidate);
-const decodeKnowledgeArticleCandidate = Schema.decodeUnknownOption(KnowledgeArticleCandidate);
-const decodeAdrCandidate = Schema.decodeUnknownOption(AdrCandidate);
-const decodeVocabularyTermCandidate = Schema.decodeUnknownOption(VocabularyTermCandidate);
 
 const CountRow = Schema.Struct({ count: Schema.Finite });
 const ClusterNodeRow = Schema.Struct({
@@ -157,15 +136,13 @@ const ClusterNodeRow = Schema.Struct({
   created_at: Schema.String,
   text: Schema.String,
 });
-const TopTopicRow = Schema.Struct({
-  id: Schema.String,
-  label: Schema.String,
-  linked_count: Schema.Int,
-});
+const TopTopicRow = Schema.Struct({ id: Schema.String, label: Schema.String });
+
+type EvidenceNode = typeof ClusterNodeRow.Type;
 
 interface EvidenceCluster {
   readonly label: string;
-  readonly nodes: ReadonlyArray<typeof ClusterNodeRow.Type>;
+  readonly nodes: ReadonlyArray<EvidenceNode>;
 }
 
 interface ProjectJobState {
@@ -206,14 +183,21 @@ class KnowledgeJobError extends Schema.TaggedError<
   KnowledgeJobError,
   { readonly brand: unique symbol }
 >()("KnowledgeJobError", {
-  reason: Schema.Literals([
-    "storage",
-    "embedding",
-    "model_unavailable",
-    "model_unreachable",
-    "internal",
-  ]),
+  reason: KnowledgeJobFailure,
 }) {}
+
+/** Fails with `reason` whatever the effect failed with. */
+const asJobFailure =
+  (reason: KnowledgeJobFailure) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    Effect.mapError(effect, () => KnowledgeJobError.make({ reason }));
+
+/** Why a run that nobody stopped did not finish. */
+const failureReason = (cause: Cause.Cause<KnowledgeJobError>): KnowledgeJobFailure =>
+  Option.match(Cause.findErrorOption(cause), {
+    onNone: () => "internal",
+    onSome: ({ reason }) => reason,
+  });
 
 /** The wiki proposal to approve or discard is not waiting for a decision. */
 export class WikiProposalNotPending extends Schema.TaggedError<
@@ -225,7 +209,6 @@ export class WikiProposalNotPending extends Schema.TaggedError<
 
 const isUserStatement = (node: { readonly kind: string }) => node.kind === "user";
 
-type EvidenceNode = typeof ClusterNodeRow.Type;
 type EvidenceNodesById = HashMap.HashMap<string, EvidenceNode>;
 
 type SkipReason =
@@ -365,7 +348,7 @@ const proposeKnowledgeArticle = (
       title,
       summary,
       body,
-      relatedDomainSlugs: filterMapNonEmpty(article.relatedDomainSlugs, normalizeSlug),
+      relatedDomainSlugs: mapNonEmptyStrings(article.relatedDomainSlugs, normalizeSlug),
       provenance: {
         source: "memory",
         quote: verifiedQuote(article.quote, evidenceNode.text),
@@ -397,9 +380,9 @@ const proposeAdr = (
       problem: adr.problem.trim().slice(0, 1_500),
       decision,
       rejectedAlternatives: adr.rejectedAlternatives,
-      invariants: filterMapNonEmpty(adr.invariants, (text) => text.trim()),
-      relatedDomainSlugs: filterMapNonEmpty(adr.relatedDomainSlugs, normalizeSlug),
-      modulePaths: filterMapNonEmpty(adr.modulePaths, (text) => text.trim()),
+      invariants: mapNonEmptyStrings(adr.invariants, (text) => text.trim()),
+      relatedDomainSlugs: mapNonEmptyStrings(adr.relatedDomainSlugs, normalizeSlug),
+      modulePaths: mapNonEmptyStrings(adr.modulePaths, (text) => text.trim()),
     };
   });
 
@@ -425,7 +408,7 @@ const proposeVocabularyTerm = (
       domainTerm,
       codeTerm,
       meaning,
-      forbiddenSynonyms: filterMapNonEmpty(vocabularyTermCandidate.forbiddenSynonyms, (text) =>
+      forbiddenSynonyms: mapNonEmptyStrings(vocabularyTermCandidate.forbiddenSynonyms, (text) =>
         text.trim(),
       ),
       provenance: {
@@ -436,22 +419,34 @@ const proposeVocabularyTerm = (
     };
   });
 
-/** Adds every candidate that passes `propose` to the progress and counts why the others were skipped. */
+/**
+ * Adds every candidate that passes `propose` to the progress and counts why the others were
+ * skipped. A candidate `schema` cannot decode is left out.
+ */
 const collectProposals =
-  <Candidate, Entry>(
-    candidates: ReadonlyArray<Candidate>,
-    propose: (candidate: Candidate, usedKeys: UsedWikiKeys) => Result.Result<Entry, SkipReason>,
+  <Candidate extends Schema.Top & { readonly DecodingServices: never }, Entry>(
+    candidates: ReadonlyArray<JsonValue>,
+    schema: Candidate,
+    propose: (
+      candidate: Candidate["Type"],
+      usedKeys: UsedWikiKeys,
+    ) => Result.Result<Entry, SkipReason>,
     addProposal: (progress: ProposalProgress, entry: Entry) => ProposalProgress,
   ) =>
   (progress: ProposalProgress): ProposalProgress =>
-    Arr.reduce(candidates, progress, (current, candidate) =>
-      Result.match(propose(candidate, current.usedKeys), {
-        onSuccess: (entry) => addProposal(current, entry),
-        onFailure: (reason) => ({
-          ...current,
-          skipped: { ...current.skipped, [reason]: current.skipped[reason] + 1 },
+    pipe(
+      candidates,
+      Arr.map((candidate) => Schema.decodeOption(schema)(candidate)),
+      Arr.getSomes,
+      Arr.reduce(progress, (current, candidate) =>
+        Result.match(propose(candidate, current.usedKeys), {
+          onSuccess: (entry) => addProposal(current, entry),
+          onFailure: (reason) => ({
+            ...current,
+            skipped: { ...current.skipped, [reason]: current.skipped[reason] + 1 },
+          }),
         }),
-      }),
+      ),
     );
 
 const collectPayloadProposals = (
@@ -462,9 +457,8 @@ const collectPayloadProposals = (
   pipe(
     progress,
     collectProposals(
-      Arr.getSomes(
-        Arr.map(payload.domainPages, (candidate) => decodeDomainPageCandidate(candidate)),
-      ),
+      payload.domainPages,
+      DomainPageCandidate,
       (page, usedKeys) => proposeDomainPage(page, evidenceNodesById, usedKeys),
       ({ proposed, usedKeys, ...rest }, page) => ({
         ...rest,
@@ -473,9 +467,8 @@ const collectPayloadProposals = (
       }),
     ),
     collectProposals(
-      Arr.getSomes(
-        Arr.map(payload.domainRules, (candidate) => decodeDomainRuleCandidate(candidate)),
-      ),
+      payload.domainRules,
+      DomainRuleCandidate,
       (rule, usedKeys) => proposeDomainRule(rule, evidenceNodesById, usedKeys),
       ({ proposed, usedKeys, ...rest }, rule) => ({
         ...rest,
@@ -487,11 +480,8 @@ const collectPayloadProposals = (
       }),
     ),
     collectProposals(
-      Arr.getSomes(
-        Arr.map(payload.knowledgeArticles, (candidate) =>
-          decodeKnowledgeArticleCandidate(candidate),
-        ),
-      ),
+      payload.knowledgeArticles,
+      KnowledgeArticleCandidate,
       (article, usedKeys) => proposeKnowledgeArticle(article, evidenceNodesById, usedKeys),
       ({ proposed, usedKeys, ...rest }, article) => ({
         ...rest,
@@ -503,7 +493,8 @@ const collectPayloadProposals = (
       }),
     ),
     collectProposals(
-      Arr.getSomes(Arr.map(payload.adrs, (candidate) => decodeAdrCandidate(candidate))),
+      payload.adrs,
+      AdrCandidate,
       (adr, usedKeys) => proposeAdr(adr, evidenceNodesById, usedKeys),
       ({ proposed, usedKeys, ...rest }, adr) => ({
         ...rest,
@@ -512,9 +503,8 @@ const collectPayloadProposals = (
       }),
     ),
     collectProposals(
-      Arr.getSomes(
-        Arr.map(payload.vocabularyTerms, (candidate) => decodeVocabularyTermCandidate(candidate)),
-      ),
+      payload.vocabularyTerms,
+      VocabularyTermCandidate,
       (vocabularyTermCandidate, usedKeys) =>
         proposeVocabularyTerm(vocabularyTermCandidate, evidenceNodesById, usedKeys),
       ({ proposed, usedKeys, ...rest }, vocabularyTerm) => ({
@@ -612,7 +602,7 @@ const make = Effect.gen(function* () {
     Request: Schema.String,
     Result: TopTopicRow,
     execute: (projectId) => sql`
-      SELECT node.id, node.text AS label, count(edge.from_id) AS linked_count
+      SELECT node.id, node.text AS label
       FROM nodes node
       JOIN edges edge ON edge.to_id = node.id AND edge.kind = 'about'
       WHERE node.project_id = ${projectId}
@@ -620,7 +610,7 @@ const make = Effect.gen(function* () {
         AND ${meaningful}
       GROUP BY node.id
       HAVING count(edge.from_id) >= 2
-      ORDER BY linked_count DESC, node.seq DESC
+      ORDER BY count(edge.from_id) DESC, node.seq DESC
       LIMIT ${maxTopicClusters}`,
   });
 
@@ -688,9 +678,7 @@ const make = Effect.gen(function* () {
       [
         coverage(projectId),
         getState(projectId),
-        wiki
-          .listPendingWikiProposals(projectId)
-          .pipe(Effect.mapError(() => KnowledgeJobError.make({ reason: "storage" }))),
+        wiki.listPendingWikiProposals(projectId).pipe(asJobFailure("storage")),
       ],
       { concurrency: 1 },
     ).pipe(
@@ -703,7 +691,7 @@ const make = Effect.gen(function* () {
       })),
     );
 
-  const resolveSelection = (
+  const resolveKnowledgeModel = (
     preferredRoles: ReadonlyArray<"planner" | "improvement">,
   ): Effect.Effect<
     {
@@ -713,21 +701,12 @@ const make = Effect.gen(function* () {
     KnowledgeJobError
   > =>
     Effect.gen(function* () {
-      let chosen: ModelSelection | null = null;
-      for (const role of preferredRoles) {
-        const candidate = yield* active
-          .selectedFor(role)
-          .pipe(Effect.mapError(() => KnowledgeJobError.make({ reason: "model_unavailable" })));
-        if (candidate !== null) {
-          chosen = candidate;
-          break;
-        }
-      }
-      if (chosen === null) {
-        chosen = yield* active.selected.pipe(
-          Effect.mapError(() => KnowledgeJobError.make({ reason: "model_unavailable" })),
-        );
-      }
+      // The first of the roles that has a model of its own, or the model every role falls back to.
+      const chosen = yield* Effect.reduce(
+        [...preferredRoles.map((role) => active.selectedFor(role)), active.selected],
+        (): ModelSelection | null => null,
+        (found, selected) => (found === null ? selected : Effect.succeed(found)),
+      ).pipe(asJobFailure("model_unavailable"));
       if (chosen === null) {
         return yield* KnowledgeJobError.make({ reason: "model_unavailable" });
       }
@@ -735,45 +714,44 @@ const make = Effect.gen(function* () {
       if (!AuthConnectionState.$is("signed-in")(auth)) {
         return yield* KnowledgeJobError.make({ reason: "model_unavailable" });
       }
-      const { services } = yield* active
-        .resolve(chosen)
-        .pipe(Effect.mapError(() => KnowledgeJobError.make({ reason: "model_unavailable" })));
+      const { services } = yield* active.resolve(chosen).pipe(asJobFailure("model_unavailable"));
       return { selection: chosen, runtime: services.runtime };
     });
 
   const runTracking = (projectId: string, startedAt: string, retryFailed: boolean) =>
     Effect.gen(function* () {
-      const processedRef = yield* Ref.make(0);
-      const topicsRef = yield* Ref.make(0);
-      const correctionsRef = yield* Ref.make(0);
-      const failedRef = yield* Ref.make(0);
-      const streakRef = yield* Ref.make(0);
+      const progressRef = yield* Ref.make({
+        processed: 0,
+        topicsAdded: 0,
+        correctionsAdded: 0,
+        failedInRun: 0,
+        modelFailuresInARow: 0,
+      });
 
-      const snapshotRunning = (phase: "indexing" | "interpreting", done: number, total: number) =>
-        Effect.gen(function* () {
-          const topicsAdded = yield* Ref.get(topicsRef);
-          const correctionsAdded = yield* Ref.get(correctionsRef);
-          const failedInRun = yield* Ref.get(failedRef);
-          yield* updateTracking(projectId, (current) =>
-            KnowledgeTrackingState.guards.running(current)
-              ? KnowledgeTrackingState.cases.running.make({
-                  startedAt,
-                  phase,
-                  done,
-                  total,
-                  topicsAdded,
-                  correctionsAdded,
-                  failedInRun,
-                })
-              : current,
-          );
-        });
+      const reportInterpreting = (pendingAtStart: number) =>
+        Effect.flatMap(
+          Ref.get(progressRef),
+          ({ processed, topicsAdded, correctionsAdded, failedInRun }) =>
+            updateTracking(projectId, (current) =>
+              KnowledgeTrackingState.guards.running(current)
+                ? KnowledgeTrackingState.cases.running.make({
+                    startedAt,
+                    phase: "interpreting",
+                    done: Math.min(processed, pendingAtStart),
+                    total: Math.max(processed, pendingAtStart),
+                    topicsAdded,
+                    correctionsAdded,
+                    failedInRun,
+                  })
+                : current,
+            ),
+        );
 
       const work = Effect.gen(function* () {
-        const { selection } = yield* resolveSelection(["improvement"]);
+        const { selection } = yield* resolveKnowledgeModel(["improvement"]);
         yield* interpreter
           .enqueueProjectBacklog(projectId, { retryFailed })
-          .pipe(Effect.mapError(() => KnowledgeJobError.make({ reason: "storage" })));
+          .pipe(asJobFailure("storage"));
 
         yield* Effect.forEach(
           Arr.makeBy(trackingIndexBatchPasses, (index) => index),
@@ -789,48 +767,34 @@ const make = Effect.gen(function* () {
                 }),
               );
               if (unembedded <= 0) return;
-              yield* indexer
-                .lexicalUpTo(trackingLexicalBudget)
-                .pipe(Effect.mapError(() => KnowledgeJobError.make({ reason: "embedding" })));
-              yield* indexer
-                .indexUpTo(trackingVectorBudget)
-                .pipe(Effect.mapError(() => KnowledgeJobError.make({ reason: "embedding" })));
+              yield* indexer.lexicalUpTo(trackingLexicalBudget).pipe(asJobFailure("embedding"));
+              yield* indexer.indexUpTo(trackingVectorBudget).pipe(asJobFailure("embedding"));
             }),
           { concurrency: 1 },
         );
 
-        const initial = yield* interpreter
+        const { pendingStatements } = yield* interpreter
           .projectCoverage(projectId)
-          .pipe(Effect.mapError(() => KnowledgeJobError.make({ reason: "storage" })));
-        const total = initial.pendingStatements;
-        yield* snapshotRunning("interpreting", 0, total);
+          .pipe(asJobFailure("storage"));
+        yield* reportInterpreting(pendingStatements);
 
-        if (total > 0) {
+        if (pendingStatements > 0) {
           yield* Effect.repeat(
             Effect.gen(function* () {
               const outcome = yield* interpreter
                 .runOneProjectBatch(projectId, selection)
-                .pipe(Effect.mapError(() => KnowledgeJobError.make({ reason: "storage" })));
-              const processed = yield* Ref.updateAndGet(
-                processedRef,
-                (count) => count + outcome.interpreted + outcome.failed,
-              );
-              yield* Ref.update(topicsRef, (count) => count + outcome.topicsAdded);
-              yield* Ref.update(correctionsRef, (count) => count + outcome.correctionsAdded);
-              yield* Ref.update(failedRef, (count) => count + outcome.failed);
-              if (outcome.modelFailed) {
-                const streak = yield* Ref.updateAndGet(streakRef, Num.increment);
-                if (streak >= failuresInARow) {
-                  return yield* KnowledgeJobError.make({ reason: "model_unreachable" });
-                }
-              } else {
-                yield* Ref.set(streakRef, 0);
+                .pipe(asJobFailure("storage"));
+              const { modelFailuresInARow } = yield* Ref.updateAndGet(progressRef, (progress) => ({
+                processed: progress.processed + outcome.interpreted + outcome.failed,
+                topicsAdded: progress.topicsAdded + outcome.topicsAdded,
+                correctionsAdded: progress.correctionsAdded + outcome.correctionsAdded,
+                failedInRun: progress.failedInRun + outcome.failed,
+                modelFailuresInARow: outcome.modelFailed ? progress.modelFailuresInARow + 1 : 0,
+              }));
+              if (modelFailuresInARow >= maxModelFailuresInARow) {
+                return yield* KnowledgeJobError.make({ reason: "model_unreachable" });
               }
-              yield* snapshotRunning(
-                "interpreting",
-                Math.min(processed, total),
-                Math.max(total, processed),
-              );
+              yield* reportInterpreting(pendingStatements);
               return outcome.hasMore;
             }),
             { while: (hasMore) => hasMore },
@@ -842,10 +806,8 @@ const make = Effect.gen(function* () {
         Effect.onExit((exit) =>
           Effect.gen(function* () {
             const endedAt = yield* nowIso;
-            const processed = yield* Ref.get(processedRef);
-            const topicsAdded = yield* Ref.get(topicsRef);
-            const correctionsAdded = yield* Ref.get(correctionsRef);
-            const failedInRun = yield* Ref.get(failedRef);
+            const { processed, topicsAdded, correctionsAdded, failedInRun } =
+              yield* Ref.get(progressRef);
             yield* updateTracking(projectId, () =>
               Exit.match(exit, {
                 onSuccess: () =>
@@ -861,10 +823,7 @@ const make = Effect.gen(function* () {
                   Cause.hasInterruptsOnly(cause)
                     ? KnowledgeTrackingState.cases.stopped.make({ at: endedAt, processed })
                     : KnowledgeTrackingState.cases.failed.make({
-                        reason: Option.match(Cause.findErrorOption(cause), {
-                          onNone: (): KnowledgeJobFailure => "internal",
-                          onSome: (failure) => failure.reason,
-                        }),
+                        reason: failureReason(cause),
                         at: endedAt,
                         processed,
                       }),
@@ -888,47 +847,35 @@ const make = Effect.gen(function* () {
 
   const gatherClusters = (projectId: string) =>
     Effect.gen(function* () {
-      const clusters: Array<EvidenceCluster> = [];
-      const curated = yield* curatedClusterRows(projectId);
-      if (curated.length > 0) {
-        clusters.push({ label: "Curated notes, plans, and corrections", nodes: curated });
-      }
-      const topics = yield* topTopicsRows(projectId);
-      for (const topic of topics) {
-        const members = yield* topicMemberRows({ projectId, topicId: topic.id });
-        if (members.length > 0) {
-          clusters.push({ label: `Topic: ${topic.label}`, nodes: members });
-        }
-      }
-      if (clusters.length === 0) {
-        const recentUserNodes = yield* fallbackUserRows(projectId);
-        const bySession = MutableHashMap.empty<string, Array<typeof ClusterNodeRow.Type>>();
-        for (const userNode of recentUserNodes) {
-          const key = userNode.session_id ?? "none";
-          const existing: Array<typeof ClusterNodeRow.Type> = Option.getOrElse(
-            MutableHashMap.get(bySession, key),
-            () => [],
-          );
-          if (existing.length < maxNodesPerCluster) {
-            existing.push(userNode);
-            MutableHashMap.set(bySession, key, existing);
-          }
-          if (
-            MutableHashMap.size(bySession) >= maxFallbackClusters &&
-            existing.length >= maxNodesPerCluster
-          ) {
-            continue;
-          }
-        }
-        let index = 1;
-        for (const [sessionId, nodes] of bySession) {
-          if (clusters.length >= maxFallbackClusters) break;
-          clusters.push({ label: `Conversation ${index} (${sessionId.slice(0, 8)})`, nodes });
-          index += 1;
-        }
-      }
-      return clusters;
-    }).pipe(Effect.mapError(() => KnowledgeJobError.make({ reason: "storage" })));
+      const curated: EvidenceCluster = {
+        label: "Curated notes, plans, and corrections",
+        nodes: yield* curatedClusterRows(projectId),
+      };
+      const topics = yield* Effect.forEach(
+        yield* topTopicsRows(projectId),
+        (topic) =>
+          Effect.map(
+            topicMemberRows({ projectId, topicId: topic.id }),
+            (nodes): EvidenceCluster => ({
+              label: `Topic: ${topic.label}`,
+              nodes,
+            }),
+          ),
+        { concurrency: 1 },
+      );
+      const clusters = [curated, ...topics].filter(({ nodes }) => nodes.length > 0);
+      if (clusters.length > 0) return clusters;
+      const recentStatements = yield* fallbackUserRows(projectId);
+      const conversations = Record.toEntries(
+        Arr.groupBy(recentStatements, (node) => node.session_id ?? "none"),
+      );
+      return Arr.take(conversations, maxFallbackClusters).map(
+        ([sessionId, nodes], index): EvidenceCluster => ({
+          label: `Conversation ${index + 1} (${sessionId.slice(0, 8)})`,
+          nodes: Arr.take(nodes, maxNodesPerCluster),
+        }),
+      );
+    }).pipe(asJobFailure("storage"));
 
   interface ExistingWikiSummary {
     readonly domainSlugs: ReadonlyArray<string>;
@@ -983,28 +930,23 @@ const make = Effect.gen(function* () {
 
   const runWikiCompile = (projectId: string, startedAt: string) =>
     Effect.gen(function* () {
-      type WikiCompileSummary = {
-        readonly clustersProcessed: number;
-        readonly added: WikiCompileAdded;
-        readonly skippedImpure: number;
-        readonly skippedWithoutUserStatement: number;
-        readonly skippedNonReusableKnowledge: number;
-      };
-      const work: Effect.Effect<WikiCompileSummary, KnowledgeJobError> = Effect.gen(function* () {
-        const { selection, runtime } = yield* resolveSelection(["planner", "improvement"]);
-        const baseKeys = yield* wiki
-          .readBaseKeys(projectId)
-          .pipe(Effect.mapError(() => KnowledgeJobError.make({ reason: "storage" })));
+      const reportRunning = (progress: {
+        readonly phase: "proposing" | "saving_proposal";
+        readonly clustersDone: number;
+        readonly clustersTotal: number;
+        readonly entriesPrepared: number;
+      }) =>
+        updateWikiState(projectId, (current) =>
+          WikiCompileState.guards.running(current)
+            ? WikiCompileState.cases.running.make({ startedAt, ...progress })
+            : current,
+        );
+
+      const work = Effect.gen(function* () {
+        const { selection, runtime } = yield* resolveKnowledgeModel(["planner", "improvement"]);
+        const baseKeys = yield* wiki.readBaseKeys(projectId).pipe(asJobFailure("storage"));
         const clusters = yield* gatherClusters(projectId);
-        if (clusters.length === 0) {
-          return {
-            clustersProcessed: 0,
-            added: emptyAdded,
-            skippedImpure: 0,
-            skippedWithoutUserStatement: 0,
-            skippedNonReusableKnowledge: 0,
-          };
-        }
+        const clustersProcessed = clusters.length;
 
         const initialProgress: ProposalProgress = {
           proposed: {
@@ -1032,17 +974,12 @@ const make = Effect.gen(function* () {
           modelFailuresInARow: 0,
         };
 
-        yield* updateWikiState(projectId, (current) =>
-          WikiCompileState.guards.running(current)
-            ? WikiCompileState.cases.running.make({
-                startedAt,
-                phase: "proposing",
-                clustersDone: 0,
-                clustersTotal: clusters.length,
-                entriesPrepared: 0,
-              })
-            : current,
-        );
+        yield* reportRunning({
+          phase: "proposing",
+          clustersDone: 0,
+          clustersTotal: clusters.length,
+          entriesPrepared: 0,
+        });
 
         const { proposed, skipped } = yield* Effect.reduce(
           clusters,
@@ -1075,7 +1012,7 @@ const make = Effect.gen(function* () {
                   }),
                 ),
                 Effect.catch(() =>
-                  progress.modelFailuresInARow + 1 >= failuresInARow
+                  progress.modelFailuresInARow + 1 >= maxModelFailuresInARow
                     ? Effect.fail(KnowledgeJobError.make({ reason: "model_unreachable" }))
                     : Effect.succeed<ProposalProgress>({
                         ...progress,
@@ -1083,43 +1020,25 @@ const make = Effect.gen(function* () {
                       }),
                 ),
               );
-              yield* updateWikiState(projectId, (current) =>
-                WikiCompileState.guards.running(current)
-                  ? WikiCompileState.cases.running.make({
-                      startedAt,
-                      phase: "proposing",
-                      clustersDone: index + 1,
-                      clustersTotal: clusters.length,
-                      entriesPrepared: countProposedEntries(progressAfterCluster.proposed),
-                    })
-                  : current,
-              );
+              yield* reportRunning({
+                phase: "proposing",
+                clustersDone: index + 1,
+                clustersTotal: clusters.length,
+                entriesPrepared: countProposedEntries(progressAfterCluster.proposed),
+              });
               return progressAfterCluster;
             }),
         );
 
         const totalEntries = countProposedEntries(proposed);
-        if (totalEntries === 0) {
-          return {
-            clustersProcessed: clusters.length,
-            added: emptyAdded,
-            skippedImpure: skipped.impure,
-            skippedWithoutUserStatement: skipped.withoutUserStatement,
-            skippedNonReusableKnowledge: skipped.nonReusableKnowledge,
-          };
-        }
+        if (totalEntries === 0) return { clustersProcessed, added: emptyAdded, skipped };
 
-        yield* updateWikiState(projectId, (current) =>
-          WikiCompileState.guards.running(current)
-            ? WikiCompileState.cases.running.make({
-                startedAt,
-                phase: "saving_proposal",
-                clustersDone: clusters.length,
-                clustersTotal: clusters.length,
-                entriesPrepared: totalEntries,
-              })
-            : current,
-        );
+        yield* reportRunning({
+          phase: "saving_proposal",
+          clustersDone: clusters.length,
+          clustersTotal: clusters.length,
+          entriesPrepared: totalEntries,
+        });
 
         const proposalId = yield* crypto.uuidV4();
         const writeInOrder = { concurrency: 1, discard: true } as const;
@@ -1158,7 +1077,7 @@ const make = Effect.gen(function* () {
           return Arr.countBy(vocabularyWrites, (wasWritten) => wasWritten);
         }).pipe(
           Effect.onError(() => wiki.discardOverlay(proposalId).pipe(Effect.ignore)),
-          Effect.mapError(() => KnowledgeJobError.make({ reason: "storage" })),
+          asJobFailure("storage"),
         );
 
         const added: WikiCompileAdded = {
@@ -1168,13 +1087,7 @@ const make = Effect.gen(function* () {
           adrs: proposed.adrs.length,
           vocabularyTerms: vocabularyTermsWritten,
         };
-        return {
-          clustersProcessed: clusters.length,
-          added,
-          skippedImpure: skipped.impure,
-          skippedWithoutUserStatement: skipped.withoutUserStatement,
-          skippedNonReusableKnowledge: skipped.nonReusableKnowledge,
-        };
+        return { clustersProcessed, added, skipped };
       });
 
       yield* work.pipe(
@@ -1183,24 +1096,21 @@ const make = Effect.gen(function* () {
             const endedAt = yield* nowIso;
             yield* updateWikiState(projectId, () =>
               Exit.match(exit, {
-                onSuccess: (summary) =>
+                onSuccess: ({ clustersProcessed, added, skipped }) =>
                   WikiCompileState.cases.completed.make({
                     startedAt,
                     completedAt: endedAt,
-                    clustersProcessed: summary.clustersProcessed,
-                    added: summary.added,
-                    skippedImpure: summary.skippedImpure,
-                    skippedWithoutUserStatement: summary.skippedWithoutUserStatement,
-                    skippedNonReusableKnowledge: summary.skippedNonReusableKnowledge,
+                    clustersProcessed,
+                    added,
+                    skippedImpure: skipped.impure,
+                    skippedWithoutUserStatement: skipped.withoutUserStatement,
+                    skippedNonReusableKnowledge: skipped.nonReusableKnowledge,
                   }),
                 onFailure: (cause) =>
                   Cause.hasInterruptsOnly(cause)
                     ? WikiCompileState.cases.stopped.make({ at: endedAt })
                     : WikiCompileState.cases.failed.make({
-                        reason: Option.match(Cause.findErrorOption(cause), {
-                          onNone: (): KnowledgeJobFailure => "internal",
-                          onSome: (failure) => failure.reason,
-                        }),
+                        reason: failureReason(cause),
                         at: endedAt,
                       }),
               }),
@@ -1295,7 +1205,7 @@ const make = Effect.gen(function* () {
     Effect.gen(function* () {
       const proposal = yield* wiki
         .findPendingWikiProposal(projectId, proposalId)
-        .pipe(Effect.mapError(() => KnowledgeJobError.make({ reason: "storage" })));
+        .pipe(asJobFailure("storage"));
       if (Option.isNone(proposal)) return yield* WikiProposalNotPending.make({ proposalId });
     });
 
@@ -1306,7 +1216,7 @@ const make = Effect.gen(function* () {
     yield* requirePendingWikiProposal(projectId, proposalId);
     yield* approveOverlayUnlessVocabularyOnly(projectId, proposalId).pipe(
       Effect.andThen(wiki.promoteOverlay(proposalId)),
-      Effect.mapError(() => KnowledgeJobError.make({ reason: "storage" })),
+      asJobFailure("storage"),
     );
     return yield* status(projectId);
   });
@@ -1316,9 +1226,7 @@ const make = Effect.gen(function* () {
     proposalId: string,
   ) {
     yield* requirePendingWikiProposal(projectId, proposalId);
-    yield* wiki
-      .discardOverlay(proposalId)
-      .pipe(Effect.mapError(() => KnowledgeJobError.make({ reason: "storage" })));
+    yield* wiki.discardOverlay(proposalId).pipe(asJobFailure("storage"));
     return yield* status(projectId);
   });
 

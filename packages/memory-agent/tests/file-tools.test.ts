@@ -20,7 +20,8 @@ import { sha256 } from "../src/files/text.ts";
 import type { JsonValue } from "../src/json.ts";
 import { CutCallCheck } from "../src/loop/store.ts";
 import { optionalProperty } from "../src/optional-property.ts";
-import { FileTools, listPageCharacters } from "../src/tools/files.ts";
+import { listPageCharacters } from "../src/tools/file-pages.ts";
+import { FileTools } from "../src/tools/files.ts";
 import { callTool, failureCode } from "./support/run-tools.ts";
 
 const isText = Schema.is(Schema.String);

@@ -1,4 +1,3 @@
-// Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
 import { Worker as NodeThreadWorker } from "node:worker_threads";
 import { Cause, Deferred, Effect, Exit, Layer, MutableRef, Option, Scope } from "effect";
 import { RpcClient } from "effect/rpc";

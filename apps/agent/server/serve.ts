@@ -3,8 +3,6 @@ import { path } from "memory-agent/synchronous-path";
 import { runNativeEffect } from "memory-agent/native-effect";
 import { nodePlatform, nodePlatformLayer } from "memory-agent/node-platform";
 import { isTruthy } from "../app/truthy.ts";
-// Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
-
 import {
   Cause,
   Console,

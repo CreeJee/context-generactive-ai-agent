@@ -1,8 +1,6 @@
 import { Function as EffectFunction } from "effect";
 import { Effect, FileSystem } from "effect";
 import { sha256 as hashSha256 } from "../runtime/synchronous-crypto.ts";
-// Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
-// Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
 import { path as platformPath } from "../runtime/synchronous-path.ts";
 const { join } = platformPath;
 import { Result, Schema } from "effect";

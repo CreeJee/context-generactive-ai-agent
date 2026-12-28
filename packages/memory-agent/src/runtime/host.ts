@@ -1,5 +1,4 @@
 import { isTruthy } from "../truthy.ts";
-// Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
 import { posix, win32 } from "./synchronous-path.ts";
 import {
   Array as EffectArray,

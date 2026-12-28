@@ -1,7 +1,5 @@
 import { Cause, Effect, FileSystem, Option, Path, Schema } from "effect";
 import { nodePlatform } from "memory-agent/node-platform";
-// Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
-// Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
 import { getAsset, getRawAsset, isSea } from "node:sea";
 
 /** Asset names inside the executable: the manifest, and one asset per runtime file under this prefix. */

@@ -70,7 +70,6 @@ export const resolveStorageRoot = (args: ReadonlyArray<string>) =>
   resolveStorage(storageFlagValue(args));
 
 /** The project flags plus the working directory the command was started in. */
-// Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
 const selection = (projectId: Option.Option<string>, project: Option.Option<string>) => ({
   projectId,
   project,
@@ -397,7 +396,6 @@ const memoryCommands = (name: string) =>
 const refuse = (code: string, detail: RefusalDetail) =>
   Effect.gen(function* () {
     yield* Effect.flatMap(encodeLine({ error: { code, detail } }), Console.error);
-    // Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
     yield* Effect.sync(() => {
       process.exitCode = 2;
     });

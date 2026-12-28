@@ -16,7 +16,7 @@ import {
 } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { ApiUsage, recordUsage } from "../agent/api-usage.ts";
-import type { WithToolScope } from "../files/paths.ts";
+import { relativeBySpelling, type WithToolScope } from "../files/paths.ts";
 import type { RunHook } from "../loop/run.ts";
 import { singleAnswer } from "../model/single-call.ts";
 import type { Project } from "../projects/projects.ts";
@@ -169,7 +169,7 @@ const make = Effect.gen(function* () {
         EffectArray.sort(Object.entries(skill.files), byPath),
         ([file, text]) => {
           const target = path.join(directory, file);
-          return path.relative(directory, target).startsWith("..")
+          return Option.isNone(relativeBySpelling({ directory, candidate: target }))
             ? Effect.void
             : Effect.andThen(
                 fs.makeDirectory(path.dirname(target), { recursive: true }),

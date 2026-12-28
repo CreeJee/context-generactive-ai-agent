@@ -16,9 +16,9 @@
 - `hostShell(source)` — 명령이 실행될 셸 파일 경로(로그인 셸, `/bin/sh` 또는 `cmd.exe`)를 돌려주는 Effect
 - `defaultTimeoutSeconds` / `maxTimeoutSeconds` — 명령 타임아웃 기본값 120초, 최대값 1800초
 - `scriptLines(script)` — sh 스크립트를 실행하지 않고 빈 줄과 주석을 뺀 줄을 돌려주는 순수 함수(`script-text.ts`). 일상 명령 빠른 경로(`permissions/classifier.ts`)와 명령의 짧은 이름(`tools/approved.ts`, `acp/tool-view.ts`)이 쓴다. 셸 문법을 해석하지 않으므로 이것만으로 안전을 판단하지 않는다
-- `looksOnly(script)` / `looksOnlyOn(platform, script)` — `read-only.ts`. 스크립트의 모든 명령이 읽기만 하는지 글로 판정하는 순수 함수다. 허용 목록이고 모르면 false다(읽기 git, 버전 확인, 작업 폴더 안의 글 거르기). `$`, 백틱, 역슬래시, 괄호, glob, 쓰는 redirection, 자격 증명 이름의 경로, 작업 폴더 밖의 경로(짧은 옵션에 붙은 것도)가 있으면 false다. 버전 확인은 파이프의 첫 명령일 때만 읽기다. `looksOnlyOn`은 Windows에서 언제나 false다(스크립트를 POSIX sh로 읽기 때문이다). `run_command`의 승인 여부(`tools/approved.ts`의 `runsUnasked`)가 쓴다
+- `isReadOnlyScript(script)` / `isReadOnlyScriptOn(platform, script)` — `read-only.ts`. 스크립트의 모든 명령이 읽기만 하는지 글로 판정하는 순수 함수다. 허용 목록이고 모르면 false다(읽기 git, 버전 확인, 작업 폴더 안의 글 거르기). `$`, 백틱, 역슬래시, 괄호, glob, 쓰는 redirection, 자격 증명 이름의 경로, 작업 폴더 밖의 경로(짧은 옵션에 붙은 것도)가 있으면 false다. 버전 확인은 파이프의 첫 명령일 때만 읽기다. `isReadOnlyScriptOn`은 Windows에서 언제나 false다(스크립트를 POSIX sh로 읽기 때문이다). `run_command`의 승인 여부(`tools/approved.ts`의 `runsUnasked`)가 쓴다
 - `pathsLeaving(script, { cwd, roots, home, rootEntries })` — 스크립트가 적은 경로 가운데 `roots` 밖으로 나가는 것. `cd` 단계를 따라 가상의 작업 폴더를 옮기며 글로만 푼다. `/`로 시작하는 낱말은 첫 이름이 `rootEntries`(`/` 바로 아래의 이름들)에 있을 때만 경로로 본다. `/error TS/p` 같은 패턴이나 `/api/goals` 같은 주소를 거르기 위해서다. 첫 이름을 셸이 펼치는 낱말(`/*`, `/U*`)은 언제나 경로이고, 셸이 읽지 않는 heredoc의 주석(`/** …`, `// …`)은 글이다. 목록을 읽지 못했으면(`None`) 모두 경로로 본다
-- `gitStateChange(script)` / `readOnlyGitStep(words)` / `gitBranchListArguments` — 읽기 git 명령의 표와, 스크립트에서 저장소를 바꿀 수 있는 첫 `git` 명령. `gitStateChange`는 하위 명령 앞의 `-C <폴더>`를 건너뛰고, `git archive`는 `-o`, `--remote`, `--exec` 없이 출력으로만 쓸 때 바꾸지 않는 것으로 본다. `looksOnly`는 둘 다 받지 않는다
+- `gitStateChange(script)` / `readOnlyGitStep(words)` / `gitBranchListArguments` — 읽기 git 명령의 표와, 스크립트에서 저장소를 바꿀 수 있는 첫 `git` 명령. `gitStateChange`는 하위 명령 앞의 `-C <폴더>`를 건너뛰고, `git archive`는 `-o`, `--remote`, `--exec` 없이 출력으로만 쓸 때 바꾸지 않는 것으로 본다. `isReadOnlyScript`는 둘 다 받지 않는다
 - 하위 디렉터리 없음
 
 ## Invariants
@@ -29,8 +29,8 @@
 - POSIX에서는 `detached: true`로 자체 프로세스 그룹을 만든다. 중지는 `SIGTERM`으로 시작하고 3000ms 뒤 `SIGKILL`을 보낸다. 셸이 스스로 끝나면 pipe가 닫힐 때까지 기다리되, 프로세스 그룹에 남은 프로세스가 없으면 100ms(`closeGraceMs`) 뒤 그만둔다. 그래서 `build &`처럼 셸보다 오래 도는 작업의 출력은 모두 받고, 그룹을 떠난 빌드 서버가 pipe를 붙잡아도 끝난 명령이 `timed_out`으로 바뀌지 않는다. Windows는 그룹을 볼 수 없어 pipe가 닫히거나 제한 시간이 될 때까지 기다린다. 중지 뒤에는 pipe와 `exitStatus`를 각각 최대 100ms만 기다린다
 - 출력 캡처는 stream마다 앞 2KiB와 뒤 14KiB만 남기고, 생략한 바이트 수를 표시한다. 상한은 모델 컨텍스트 크기에 맞춘 값이다
 - `runCommand`는 호스트 실행이다. 경로 규칙도 OS도 스크립트를 가두지 않는다. 승인되거나 읽기로 판정된 스크립트는 사용자 권한 그대로 돈다
-- `read-only.ts`의 판정은 모두 허용 목록이고, 읽을 수 없는 글에는 조심스러운 쪽으로 답한다. 셸을 해석하지 않고 파일 시스템도 읽지 않는다. `looksOnly`의 false는 "위험하다"가 아니라 "승인 길로 간다"는 뜻이다. 프로그램의 표는 `satisfies`로 묶은 고정 조회 표라, 프로그램을 더하는 일은 표에 줄을 더하는 일이다
-- `looksOnly`가 보장하지 않는 것: 저장소의 git 설정이 정한 프로그램(`core.fsmonitor`, diff driver)은 읽기 git 명령에서도 돈다. `PATH`에 있는 이름이 무엇을 가리키는지는 보지 않는다
+- `read-only.ts`의 판정은 모두 허용 목록이고, 읽을 수 없는 글에는 조심스러운 쪽으로 답한다. 셸을 해석하지 않고 파일 시스템도 읽지 않는다. `isReadOnlyScript`의 false는 "위험하다"가 아니라 "승인 길로 간다"는 뜻이다. 프로그램의 표는 `satisfies`로 묶은 고정 조회 표라, 프로그램을 더하는 일은 표에 줄을 더하는 일이다
+- `isReadOnlyScript`가 보장하지 않는 것: 저장소의 git 설정이 정한 프로그램(`core.fsmonitor`, diff driver)은 읽기 git 명령에서도 돈다. `PATH`에 있는 이름이 무엇을 가리키는지는 보지 않는다
 
 ## Side Effects
 

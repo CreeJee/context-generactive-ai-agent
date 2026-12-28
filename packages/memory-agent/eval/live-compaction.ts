@@ -5,11 +5,9 @@ import {
   type ModelSelection,
 } from "../src/providers/contracts.ts";
 import { Cause, Config, Console, Result, Stream } from "effect";
-// Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
 import { NodeCrypto, NodeServices } from "@effect/platform-node";
 import { Context, FileSystem } from "effect";
 import { SecureRandom } from "effect/crypto";
-// Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
 import { path } from "../src/runtime/synchronous-path.ts";
 const { join } = path;
 import { Array as Arr, DateTime, Effect, Layer, MutableRef, Option, Schema } from "effect";

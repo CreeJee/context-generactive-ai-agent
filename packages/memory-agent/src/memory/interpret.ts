@@ -9,7 +9,6 @@ import {
   Number as Num,
   Semaphore,
 } from "effect";
-// Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
 import { Context, Effect, Layer, Match, Option, Ref, Schema, Stream } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { ActiveProvider } from "../providers/active-provider.ts";
@@ -20,7 +19,7 @@ import { singleAnswer } from "../model/single-call.ts";
 import { AuthConnectionState, type ModelSelection } from "../providers/contracts.ts";
 import { SqlClient, SqlSchema } from "effect/sql";
 import { Interpretations } from "./interpretations.ts";
-import { NodeRow, nodeOfRow, Nodes, type Node } from "./nodes.ts";
+import { NodeRow, Nodes, type Node } from "./nodes.ts";
 import { JsonValue } from "../json.ts";
 import { meaningfulNodeFilter } from "./quality.ts";
 import { MemorySearch } from "./search.ts";
@@ -254,7 +253,7 @@ const make = Effect.gen(function* () {
     const job = first.value;
     if (!isTruthy(job.session_id))
       return [yield* nodes.get(job.node_id)].filter((node) => node !== null);
-    return (yield* pendingInSession(job.session_id)).map(nodeOfRow);
+    return yield* pendingInSession(job.session_id);
   });
 
   const nextBatchForProject = (projectId: string) =>
@@ -264,18 +263,14 @@ const make = Effect.gen(function* () {
       const job = first.value;
       if (!isTruthy(job.session_id))
         return [yield* nodes.get(job.node_id)].filter((node) => node !== null);
-      return (yield* pendingInProjectSession({ projectId, sessionId: job.session_id })).map(
-        nodeOfRow,
-      );
+      return yield* pendingInProjectSession({ projectId, sessionId: job.session_id });
     });
 
   /** Earlier statements a statement may relate to: its session's recent ones and search matches. */
   const candidatesFor = (statement: Node) =>
     Effect.gen(function* () {
       const recent = isTruthy(statement.sessionId)
-        ? (yield* earlierInSession({ sessionId: statement.sessionId, seq: statement.seq })).map(
-            nodeOfRow,
-          )
+        ? yield* earlierInSession({ sessionId: statement.sessionId, seq: statement.seq })
         : [];
       const found = yield* search
         .findMatches({

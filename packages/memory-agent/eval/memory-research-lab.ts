@@ -1,28 +1,27 @@
 // Memory search research lab: times each stage of the search pipeline separately so a recall or
-// latency problem can be pinned to the stage that causes it. Mirrors eval/recall.ts's corpus,
-// seeding and layer assembly; every stage runs in its own temporary storage root.
+// latency problem can be pinned to the stage that causes it. Every stage records both recall sets
+// (recall-set.ts) in one project of its own temporary storage root.
 //   node --no-warnings eval/memory-research-lab.ts            all stages, both sets
 //   node --no-warnings eval/memory-research-lab.ts fake-embed  one stage
 // Stages:
 //   fake-embed  deterministic hashed vectors + trigram              → isolates the vector+fusion path
-//   real-embed  the local model (cpu file, else gpu file) + trigram → model quality vs the fake baseline
 //   fts-only    no embedder + trigram                               → the text channel alone
 //   morph-only  no embedder + morph terms                           → the morpheme channel alone
+//   real-embed  the local model (cpu file, else gpu file) + trigram → model quality vs the fake baseline
 //   full        the local model + morph terms + trigram             → the production configuration
-// Model stages need the model files under the real storage root; where they are unreadable the
+// Model stages read the model files under the real storage root; where they are unreadable the
 // stage is skipped with the reason instead of failing the whole run.
 import {
   Array as Arr,
   Cause,
   Console,
   Context,
-  Duration,
   Effect,
   FileSystem,
   Layer,
-  MutableHashMap,
   MutableRef,
   Option,
+  Result,
 } from "effect";
 import { nodePlatform } from "../src/runtime/node-platform.ts";
 import { fakeEmbedderLayer } from "../src/testing/fake-embedder.ts";
@@ -31,20 +30,18 @@ const { join } = path;
 import { SecretStore } from "../src/config/secrets.ts";
 import { StorageRoot, defaultStorageRoot } from "../src/config/storage-root.ts";
 import { memoryAgentLayer } from "../src/layers.ts";
-import { Embedder, EmbedderRuntime, EmbeddingError } from "../src/memory/embedding/embedder.ts";
+import { Embedder } from "../src/memory/embedding/embedder.ts";
 import { type EmbeddingRole, localModel, modelFile } from "../src/memory/embedding/models.ts";
-import { Indexer } from "../src/memory/embedding/indexer.ts";
-import { Nodes } from "../src/memory/nodes.ts";
-import { MemorySearch } from "../src/memory/search.ts";
 import { Projects } from "../src/projects/projects.ts";
-import { Sessions } from "../src/sessions/sessions.ts";
 import {
-  recallQueries,
-  recallSessions,
-  type RecallQuery,
-  type RecallStatement,
-} from "./recall-corpus.ts";
-import { technicalQueries, technicalSessions } from "./recall-technical.ts";
+  askQueries,
+  indexRecorded,
+  noEmbedder,
+  recallSets,
+  recordSessions,
+  scoreAnswers,
+  type RecallSet,
+} from "./recall-set.ts";
 
 // The lab runs from packages/memory-agent like the other eval scripts.
 const repoRoot = join(process.cwd(), "..", "..");
@@ -52,109 +49,57 @@ const repoRoot = join(process.cwd(), "..", "..");
 // the system tmpdir and the real storage root alike.
 const tmpBase = join(repoRoot, "node_modules", ".vp-tmp");
 const labPrefix = "memory-research-lab-";
+const printedMisses = 6;
 
 const home = await Effect.runPromise(defaultStorageRoot);
-const cpuFile = join(home, "models", localModel.id, modelFile("cpu"));
-const gpuFile = join(home, "models", localModel.id, modelFile("gpu"));
-const dimensions = localModel.dimensions;
-
-/** Readable now, or the reason a model-dependent stage has to be skipped. */
-const readable = (file: string): Promise<boolean> =>
-  nodePlatform.runPromise(
-    Effect.flatMap(FileSystem.FileSystem, (fs) => fs.stat(file)).pipe(
-      Effect.map((info) => Number(info.size) > 0),
-      Effect.orElseSucceed(() => false),
-    ),
-  );
-
-const noEmbedder = Layer.succeed(Embedder, {
-  identity: "none",
-  dimensions,
-  embed: () => Effect.fail(EmbeddingError.make({ cause: "disabled" })),
-  runtime: () => EmbedderRuntime.other(),
-});
-
-/** Embedder wrapper plus the accumulated embed time it reports through. */
-interface TimedEmbedder<E, R> {
-  readonly layer: Layer.Layer<Embedder, E, R>;
-  readonly nanos: MutableRef.MutableRef<bigint>;
-}
-
-/** Wraps an embedder so the lab can report how long embedding took, apart from search. */
-const timedEmbedder = <E, R>(inner: Layer.Layer<Embedder, E, R>): TimedEmbedder<E, R> => {
-  const nanos = MutableRef.make(0n);
-  return {
-    nanos,
-    layer: inner.pipe(
-      Layer.flatMap((context) =>
-        Layer.succeed(Embedder, {
-          ...Context.get(context, Embedder),
-          embed: (texts: readonly string[], role: EmbeddingRole) => {
-            const startedAt = process.hrtime.bigint();
-            return Context.get(context, Embedder)
-              .embed(texts, role)
-              .pipe(
-                Effect.map((vectors) => {
-                  MutableRef.update(nanos, (total) => total + process.hrtime.bigint() - startedAt);
-                  return vectors;
-                }),
-              );
-          },
-        }),
-      ),
-    ),
-  };
-};
 
 interface Stage {
   readonly name: string;
   readonly detail: string;
-  readonly embedder: Layer.Layer<Embedder, never, StorageRoot>;
+  readonly embedder: Layer.Layer<Embedder>;
   /** Trigram and short substring ranking on top of the vector channel. */
   readonly text: boolean;
   /** Morph term ranking on top of the vector channel. */
   readonly morph: boolean;
-  readonly embedNanos: MutableRef.MutableRef<bigint>;
 }
 
-const embedMode = (await readable(cpuFile))
-  ? ("cpu" as const)
-  : (await readable(gpuFile))
-    ? ("gpu" as const)
-    : null;
+const modelIsReadable = (mode: "cpu" | "gpu") =>
+  Effect.flatMap(FileSystem.FileSystem, (fs) =>
+    fs.stat(join(home, "models", localModel.id, modelFile(mode))),
+  ).pipe(
+    Effect.map((info) => Number(info.size) > 0),
+    Effect.orElseSucceed(() => false),
+  );
+const readableModes = await nodePlatform.runPromise(
+  Effect.filter(["cpu", "gpu"] as const, modelIsReadable),
+);
+const modelStages = Option.match(Arr.head(readableModes), {
+  onNone: (): readonly Stage[] => [],
+  onSome: (mode) => {
+    // The models are the app's own; a stage's temporary storage would download them again.
+    const embedder = Embedder.localFile(mode).pipe(Layer.provide(StorageRoot.layer(home)));
+    const model = `로컬 모델(${mode} 파일)`;
+    return [
+      { name: "real-embed", detail: `${model} + trigram`, embedder, text: true, morph: false },
+      { name: "full", detail: `${model} + 형태소 + trigram`, embedder, text: true, morph: true },
+    ];
+  },
+});
 
 const stages: readonly Stage[] = [
   {
     name: "fake-embed",
     detail: "레포의 가짜 임베더(문자 trigram SHA-256) + trigram",
-    ...(() => {
-      const timed = timedEmbedder(fakeEmbedderLayer);
-      return { embedder: timed.layer, embedNanos: timed.nanos };
-    })(),
+    embedder: fakeEmbedderLayer,
     text: true,
     morph: false,
   },
-  ...(embedMode !== null
-    ? [
-        {
-          name: "real-embed",
-          detail: `로컬 모델(${embedMode} 파일) + trigram`,
-          ...(() => {
-            const timed = timedEmbedder(Embedder.localFile(embedMode));
-            return { embedder: timed.layer, embedNanos: timed.nanos };
-          })(),
-          text: true,
-          morph: false,
-        } satisfies Stage,
-      ]
-    : []),
   {
     name: "fts-only",
     detail: "임베더 없음 + trigram",
     embedder: noEmbedder,
     text: true,
     morph: false,
-    embedNanos: MutableRef.make(0n),
   },
   {
     name: "morph-only",
@@ -162,200 +107,80 @@ const stages: readonly Stage[] = [
     embedder: noEmbedder,
     text: false,
     morph: true,
-    embedNanos: MutableRef.make(0n),
   },
-  ...(embedMode !== null
-    ? [
-        {
-          name: "full",
-          detail: `로컬 모델(${embedMode} 파일) + 형태소 + trigram`,
-          ...(() => {
-            const timed = timedEmbedder(Embedder.localFile(embedMode));
-            return { embedder: timed.layer, embedNanos: timed.nanos };
-          })(),
-          text: true,
-          morph: true,
-        } satisfies Stage,
-      ]
-    : []),
+  ...modelStages,
 ];
 
-const skipped: readonly { readonly name: string; readonly reason: string }[] =
-  embedMode !== null
-    ? []
-    : [
-        {
-          name: "real-embed / full",
-          reason: `로컬 임베딩 모델 파일을 읽을 수 없음 (${cpuFile})`,
-        },
-      ];
-
-interface RecallSet {
-  readonly name: string;
-  readonly sessions: readonly (readonly RecallStatement[])[];
-  readonly queries: readonly RecallQuery[];
-}
-
-const sets: readonly RecallSet[] = [
-  { name: "decisions", sessions: recallSessions, queries: recallQueries },
-  { name: "technical", sessions: technicalSessions, queries: technicalQueries },
-];
-
-interface SetMetrics {
-  readonly name: string;
-  readonly total: number;
-  readonly top1: number;
-  readonly top3: number;
-  readonly top5: number;
-  readonly mrr: string;
-  readonly searchMsPerQuery: string;
-  readonly maxQueryMs: number;
-  readonly missCount: number;
-  readonly misses: readonly string[];
-}
-
-interface StageResult {
-  readonly kind: "ok";
-  readonly name: string;
-  readonly detail: string;
-  readonly indexMs: number;
-  readonly embedMsPerQuery: string;
-  readonly unindexed: number;
-  readonly degraded: readonly string[];
-  readonly sets: readonly SetMetrics[];
-}
-type StageOutcome =
-  | StageResult
-  | { readonly kind: "failed"; readonly name: string; readonly reason: string };
+/** The embedder, adding the time each embedding took to `embedNanos`. */
+const timedEmbedder = (
+  embedder: Layer.Layer<Embedder>,
+  embedNanos: MutableRef.MutableRef<bigint>,
+) =>
+  Layer.flatMap(embedder, (context) => {
+    const inner = Context.get(context, Embedder);
+    return Layer.succeed(Embedder, {
+      ...inner,
+      embed: (texts: readonly string[], role: EmbeddingRole) => {
+        const startedAt = process.hrtime.bigint();
+        return Effect.tap(inner.embed(texts, role), () =>
+          Effect.sync(() =>
+            MutableRef.update(embedNanos, (total) => total + process.hrtime.bigint() - startedAt),
+          ),
+        );
+      },
+    });
+  });
 
 /** One stage's seeding, indexing and timed queries inside its own runtime. */
-const runStageEffects = Effect.fn("lab.stage.effects")(function* (stage: Stage) {
+const runStageEffects = Effect.fn("lab.stage.effects")(function* (
+  stage: Stage,
+  embedNanos: MutableRef.MutableRef<bigint>,
+) {
   // The lab's project root is the package directory itself, like the product registering the
   // folder it runs in; the temporary storage root lives outside it under node_modules/.vp-tmp.
-  const project = yield* (yield* Projects).add(process.cwd());
-  const nodes = yield* Nodes;
-  // Each recorded node, by the key of the statement it holds.
-  const recorded = yield* Effect.forEach(
-    sets.flatMap((set) => set.sessions),
-    Effect.fnUntraced(function* (statements) {
-      const session = yield* (yield* Sessions).create(project.id);
-      return yield* Effect.forEach(
-        statements,
-        (statement) =>
-          Effect.map(
-            nodes.append({
-              projectId: project.id,
-              sessionId: session.id,
-              kind: statement.kind ?? "user",
-              text: statement.text,
-            }),
-            (node) => [node.id, statement.key] as const,
-          ),
-        { concurrency: 1 },
-      );
-    }),
-    { concurrency: 1 },
-  );
-  const keys = MutableHashMap.fromIterable(recorded.flat());
-  const indexer = yield* Indexer;
-  const [indexDuration] = yield* Effect.timed(
-    Effect.ignore(indexer.lexicalAll()).pipe(Effect.andThen(Effect.ignore(indexer.indexAll()))),
-  );
-  const search = yield* MemorySearch;
-
-  // Each set's queries, timed one at a time, with where the expected statement ranked (-1: not found).
-  const measured = yield* Effect.forEach(
-    sets,
-    (set) =>
-      Effect.map(
-        Effect.forEach(
-          set.queries,
-          Effect.fnUntraced(function* (item) {
-            const startedAt = process.hrtime.bigint();
-            const result = yield* search.find({
-              query: item.query,
-              projectId: project.id,
-              limit: 10,
-            });
-            const queryNanos = process.hrtime.bigint() - startedAt;
-            const found = result.matches.map((match) =>
-              Option.getOrUndefined(MutableHashMap.get(keys, match.id)),
-            );
-            return {
-              item,
-              found,
-              rank: found.indexOf(item.expected),
-              queryNanos,
-              unindexed: result.coverage?.unindexed ?? -1,
-              degraded: result.degraded,
-            };
-          }),
-          { concurrency: 1 },
-        ),
-        (queries) => ({ set, queries }),
-      ),
-    { concurrency: 1 },
-  );
-  const metrics = measured.map(({ set, queries }): SetMetrics => {
-    const ranks = queries.map(({ rank }) => rank);
-    const within = (limit: number) => Arr.countBy(ranks, (rank) => rank >= 0 && rank < limit);
-    const reciprocal = ranks
-      .filter((rank) => rank >= 0)
-      .reduce((sum, rank) => sum + 1 / (rank + 1), 0);
-    const searchNanos = queries.reduce((sum, { queryNanos }) => sum + queryNanos, 0n);
-    const misses = queries
-      .filter(({ rank }) => rank !== 0)
-      .map(
-        ({ item, found, rank, degraded }) =>
-          `✗ ${item.query} → ${rank < 0 ? "없음" : `${rank + 1}위`} (1위 ${found[0] ?? "-"}${
-            degraded.length > 0 ? `, degraded ${degraded.join(",")}` : ""
-          })`,
-      );
-    const total = set.queries.length;
-    const averageMs = Number(searchNanos) / 1e6 / total;
-    return {
-      name: set.name,
-      total,
-      top1: within(1),
-      top3: within(3),
-      top5: within(5),
-      mrr: (reciprocal / total).toFixed(3),
-      searchMsPerQuery: averageMs.toFixed(1),
-      maxQueryMs: queries.reduce(
-        (longest, { queryNanos }) => Math.max(longest, Math.round(Number(queryNanos) / 1e6)),
-        0,
-      ),
-      missCount: misses.length,
-      misses: misses.slice(0, 6),
-    };
+  const { id: projectId } = yield* (yield* Projects).add(process.cwd());
+  const keys = yield* recordSessions({
+    projectId,
+    sessions: recallSets.flatMap(({ sessions }) => sessions),
   });
-  const searched = measured.flatMap(({ queries }) => queries);
-  const embedMs =
-    stage.embedder === noEmbedder ? 0 : Number(MutableRef.get(stage.embedNanos)) / 1e6;
-  const queryCount = sets.reduce((sum, set) => sum + set.queries.length, 0);
+  const indexMs = yield* indexRecorded;
+  // Only the queries' embedding counts from here on.
+  MutableRef.set(embedNanos, 0n);
+  const answered = yield* Effect.forEach(
+    recallSets,
+    ({ name, queries }) =>
+      Effect.map(askQueries({ projectId, keys, queries }), (asked) => ({ name, asked })),
+    { concurrency: 1 },
+  );
+  const allAsked = answered.flatMap(({ asked }) => asked);
   return {
-    kind: "ok" as const,
     name: stage.name,
-    detail: stage.detail,
-    indexMs: Math.round(Duration.toMillis(indexDuration)),
-    embedMsPerQuery: (embedMs / queryCount).toFixed(1),
-    // What the last search reported; -1 when no query ran.
-    unindexed: searched.at(-1)?.unindexed ?? -1,
-    degraded: Arr.dedupe(searched.flatMap(({ degraded }) => degraded)),
-    sets: metrics,
-  } satisfies StageResult;
+    /** The vector channel is absent by design, so its degraded and unindexed signals are expected. */
+    withoutEmbedder: stage.embedder === noEmbedder,
+    indexMs,
+    embedMsPerQuery: Number(MutableRef.get(embedNanos)) / 1e6 / allAsked.length,
+    // What the last search reported.
+    unindexed: Option.match(Arr.last(allAsked), {
+      onNone: () => -1,
+      onSome: ({ unindexed }) => unindexed,
+    }),
+    degraded: Arr.dedupe(allAsked.flatMap(({ degraded }) => degraded)),
+    sets: answered.map(({ name, asked }) => ({ name, ...scoreAnswers(asked) })),
+  };
 });
+type StageResult = Effect.Success<ReturnType<typeof runStageEffects>>;
 
-// Promise/async-iterator boundary for the native SDK caller; domain Effects run in the caller runtime.
+/** Runs a stage in its own storage. Fails with the reason, however the stage failed. */
 const evaluateStage = Effect.fn("lab.stage")(function* (stage: Stage) {
   const fs = yield* FileSystem.FileSystem;
   // Not scoped: the node process may die before Effect finalizers would run; a stale temp root
   // only costs disk, while a leaked one inside the FS module could block the next run.
   const base = yield* fs.makeTempDirectory({ directory: tmpBase, prefix: labPrefix });
+  const embedNanos = MutableRef.make(0n);
   // The stage runs inside the layer's own scope: scoping the build alone would release the one
   // SQLite connection before the stage runs (eval/recall.ts owns its scope the same way).
-  const outcome = yield* memoryAgentLayer(join(base, "storage"), {
-    embedder: stage.embedder,
+  const result = yield* memoryAgentLayer(join(base, "storage"), {
+    embedder: timedEmbedder(stage.embedder, embedNanos),
     searchTuning: { text: stage.text, morph: stage.morph },
     interpretAutomatically: false,
     summarizeAutomatically: false,
@@ -368,10 +193,9 @@ const evaluateStage = Effect.fn("lab.stage")(function* (stage: Stage) {
   }).pipe(
     Layer.build,
     Effect.flatMap((servicesContext) =>
-      Effect.provideContext(runStageEffects(stage), servicesContext),
+      Effect.provideContext(runStageEffects(stage, embedNanos), servicesContext),
     ),
     Effect.scoped,
-    // The stage result is what matters; a failed stage becomes one failed stage, not a dead run.
     Effect.catchCause((cause) => {
       const error = Cause.squash(cause);
       // Tagged schema errors render empty `message`s; the tag and fields are the reason.
@@ -383,92 +207,73 @@ const evaluateStage = Effect.fn("lab.stage")(function* (stage: Stage) {
               .filter((line) => line.trim().length > 0)
               .slice(-6)
               .join(" | ")}`;
-      return Effect.succeed({
-        kind: "failed" as const,
-        name: stage.name,
-        reason: reason.slice(0, 400),
-      } satisfies StageOutcome);
+      return Effect.fail(reason.slice(0, 400));
     }),
   );
-  if (outcome.kind === "ok") yield* fs.remove(base, { recursive: true, force: true });
-  return outcome;
+  yield* fs.remove(base, { recursive: true, force: true });
+  return result;
 });
 
-const top3 = (result: StageResult | undefined, setName: string): Option.Option<number> =>
-  Option.fromNullishOr(result?.sets.find((entry) => entry.name === setName)).pipe(
-    Option.map((set) => set.top3 / set.total),
-  );
-
-/** Stages that run with no embedder: the vector channel is absent by design there, so its
- * degraded/unindexed signals are the expected state, not failures. */
-const withoutEmbedder = (name: string) => name === "fts-only" || name === "morph-only";
-
-const print = (text: string) => nodePlatform.runPromise(Console.log(text));
-
 /** What the run prints for a stage that finished: each set's numbers, then its signals and misses. */
-const stageLines = (ok: StageResult): readonly string[] => [
-  ...ok.sets.map(
-    (set) =>
-      `  ${set.name.padEnd(9)}: top1 ${set.top1}/${set.total} top3 ${set.top3}/${set.total} top5 ${set.top5}/${set.total} MRR ${set.mrr} | index ${ok.indexMs}ms, search ${set.searchMsPerQuery}ms/query (max ${set.maxQueryMs}ms), embed ${ok.embedMsPerQuery}ms/query`,
-  ),
-  `  unindexed ${ok.unindexed}${withoutEmbedder(ok.name) ? " (임베더 없음 스테이지라 예상)" : ""} | degraded ${
-    ok.degraded.length > 0
-      ? ok.degraded.join(",") + (withoutEmbedder(ok.name) ? " (임베더 없음 스테이지라 예상)" : "")
-      : "없음"
-  }`,
-  ...(ok.sets.some((set) => set.missCount > 0)
-    ? [
-        `  misses (처음 ${Math.min(
-          6,
-          Arr.reduce(ok.sets, 0, (best, set) => Math.max(best, set.missCount)),
-        )}개):`,
-        ...ok.sets.flatMap((set) => set.misses.map((miss) => `    ${miss}`)),
-      ]
-    : []),
-];
+const stageLines = (result: StageResult): readonly string[] => {
+  const expected = result.withoutEmbedder ? " (임베더 없음 스테이지라 예상)" : "";
+  const misses = result.sets.flatMap((set) => Arr.take(set.misses, printedMisses));
+  return [
+    ...result.sets.map(
+      (set) =>
+        `  ${set.name.padEnd(9)}: top1 ${set.top1}/${set.total} top3 ${set.top3}/${set.total} top5 ${set.top5}/${set.total} MRR ${set.mrr} | index ${result.indexMs}ms, search ${set.msPerQuery.toFixed(1)}ms/query (max ${set.maxQueryMs}ms), embed ${result.embedMsPerQuery.toFixed(1)}ms/query`,
+    ),
+    `  unindexed ${result.unindexed}${expected} | degraded ${
+      result.degraded.length > 0 ? `${result.degraded.join(",")}${expected}` : "없음"
+    }`,
+    ...(misses.length > 0
+      ? [
+          `  misses (세트마다 처음 ${printedMisses}개까지):`,
+          ...misses.map((miss) => `    ✗ ${miss}`),
+        ]
+      : []),
+  ];
+};
 
 const only = process.argv.slice(2).find((argument) => argument !== "--");
-const results = await nodePlatform.runPromise(
+const outcomes = await nodePlatform.runPromise(
   Effect.forEach(
     stages.filter((stage) => only === undefined || stage.name === only),
     (stage) =>
-      Effect.tap(evaluateStage(stage), (outcome) =>
-        Console.log(
-          [
-            `\n== stage ${stage.name} — ${stage.detail} ==`,
-            ...(outcome.kind === "failed" ? [`  failed: ${outcome.reason}`] : stageLines(outcome)),
-          ].join("\n"),
+      // A failed stage is one failed stage, not a dead run.
+      Effect.result(evaluateStage(stage)).pipe(
+        Effect.tap((outcome) =>
+          Console.log(
+            [
+              `\n== stage ${stage.name} — ${stage.detail} ==`,
+              ...Result.match(outcome, {
+                onFailure: (reason) => [`  failed: ${String(reason)}`],
+                onSuccess: stageLines,
+              }),
+            ].join("\n"),
+          ),
         ),
       ),
     { concurrency: 1 },
   ),
 );
-await nodePlatform.runPromise(
-  Effect.forEach(
-    skipped,
-    (entry) => Console.log(`\n== stage ${entry.name} — skipped: ${entry.reason} ==`),
-    { discard: true, concurrency: 1 },
-  ),
-);
+const finished = Arr.getSuccesses(outcomes);
 
 // Verdict: which stage explains what the numbers show. Every line names the comparison behind it.
-const ok = (name: string) => {
-  const found = results.find((result) => result.kind === "ok" && result.name === name);
-  return found?.kind === "ok" ? found : undefined;
-};
-const fake = ok("fake-embed");
-const real = ok("real-embed");
-const fts = ok("fts-only");
-const morph = ok("morph-only");
-const full = ok("full");
+/** The share of a set's queries a stage answered within its first three matches, if it finished. */
+const top3 = (stageName: string, setName: string) =>
+  Arr.findFirst(finished, ({ name }) => name === stageName).pipe(
+    Option.flatMap(({ sets }) => Arr.findFirst(sets, ({ name }) => name === setName)),
+    Option.map((set) => set.top3 / set.total),
+  );
 /** How far one stage's top3 is above another's, when both stages ran. */
 const gap = (above: Option.Option<number>, below: Option.Option<number>) =>
   Option.zipWith(above, below, (high, low) => high - low);
 /** The verdict lines one set's numbers support, in the order the stages compare. */
 const setVerdict = (set: RecallSet): readonly string[] => {
-  const textChannel = top3(fts, set.name);
-  const fakeChannel = top3(fake, set.name);
-  const realChannel = top3(real, set.name);
+  const textChannel = top3("fts-only", set.name);
+  const fakeChannel = top3("fake-embed", set.name);
+  const realChannel = top3("real-embed", set.name);
   return Arr.getSomes([
     textChannel.pipe(
       Option.filter((channel) => channel < 0.25),
@@ -491,14 +296,14 @@ const setVerdict = (set: RecallSet): readonly string[] => {
           : `- [${set.name}] 실제 모델이 가짜 대비 top3 ${Math.round(modelDelta * 100)}%p — 모델 로딩·identity·청킹 문제를 의심`,
       ),
     ),
-    top3(morph, set.name).pipe(
+    top3("morph-only", set.name).pipe(
       Option.filter((morphChannel) => morphChannel < 0.1),
       Option.map(
         (morphChannel) =>
           `- [${set.name}] 형태소 채널 단독 top3 ${Math.round(morphChannel * 100)}% — 용어 추출이 이 코퍼스에서 거의 매치하지 않음`,
       ),
     ),
-    gap(top3(full, set.name), realChannel).pipe(
+    gap(top3("full", set.name), realChannel).pipe(
       Option.map((morphDelta) =>
         morphDelta >= 0
           ? `- [${set.name}] 형태소 추가가 top3 +${Math.round(morphDelta * 100)}%p`
@@ -507,33 +312,33 @@ const setVerdict = (set: RecallSet): readonly string[] => {
     ),
   ]);
 };
-const degradedStages = results.flatMap((result) =>
-  result.kind === "ok" && !withoutEmbedder(result.name) && result.degraded.includes("vector")
-    ? [result.name]
-    : [],
-);
-const unindexedStages = results.flatMap((result) =>
-  result.kind === "ok" && !withoutEmbedder(result.name) && result.unindexed > 0
-    ? [`${result.name}(${result.unindexed})`]
-    : [],
-);
-const lines = [
-  ...sets.flatMap(setVerdict),
-  ...(degradedStages.length > 0
-    ? [
-        `- 임베더가 실행 중 실패한 단계: ${degradedStages.join(", ")} (degraded vector) — 모델 로딩/워커 실패`,
-      ]
-    : []),
-  ...(unindexedStages.length > 0
-    ? [
-        `- 인덱싱이 끝까지 비우지 못한 단계: ${unindexedStages.join(", ")} — indexAll 드레인 실패 의심`,
-      ]
-    : []),
-];
-await print(
-  [
-    "\n== verdict ==",
-    ...lines,
-    "\n모델 단계(real-embed, morph-only, full)는 스토리지 루트의 모델 파일을 읽을 수 있어야 실행됩니다. 샌드박스 안에서는 건너뛰어질 수 있습니다.",
-  ].join("\n"),
+const withEmbedder = finished.filter(({ withoutEmbedder }) => !withoutEmbedder);
+const degradedStages = withEmbedder
+  .filter(({ degraded }) => degraded.includes("vector"))
+  .map(({ name }) => name);
+const unindexedStages = withEmbedder
+  .filter(({ unindexed }) => unindexed > 0)
+  .map(({ name, unindexed }) => `${name}(${unindexed})`);
+await nodePlatform.runPromise(
+  Console.log(
+    [
+      ...(modelStages.length === 0
+        ? [
+            `\n== stage real-embed / full — skipped: 로컬 임베딩 모델 파일을 읽을 수 없음 (${join(home, "models", localModel.id)}) ==`,
+          ]
+        : []),
+      "\n== verdict ==",
+      ...recallSets.flatMap(setVerdict),
+      ...(degradedStages.length > 0
+        ? [
+            `- 임베더가 실행 중 실패한 단계: ${degradedStages.join(", ")} (degraded vector) — 모델 로딩/워커 실패`,
+          ]
+        : []),
+      ...(unindexedStages.length > 0
+        ? [
+            `- 인덱싱이 끝까지 비우지 못한 단계: ${unindexedStages.join(", ")} — indexAll 드레인 실패 의심`,
+          ]
+        : []),
+    ].join("\n"),
+  ),
 );

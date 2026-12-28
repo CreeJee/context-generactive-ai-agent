@@ -158,7 +158,7 @@ const noLinkedSessions: LinkedSessionIds = Effect.succeed([]);
  * What a find_memory scope reads besides this project, or the names in it that are not among
  * `others`.
  */
-const pickedProjects = (
+const resolveSearchScope = (
   scope: typeof searchScope.Type | undefined,
   others: readonly RecallProject[],
 ) =>
@@ -189,7 +189,7 @@ const memoryReads = (projectId: string, scope: MemoryToolScope, linked: LinkedSe
       scope: searched,
     }: typeof findMemoryInput.Type & Partial<typeof findMemoryAcrossInput.Type>) =>
       Effect.gen(function* () {
-        const picked = pickedProjects(searched, others);
+        const picked = resolveSearchScope(searched, others);
         if (Result.isFailure(picked)) return { error: "unknown_project", names: picked.failure };
         const search = yield* MemorySearch;
         return yield* search.find({ query, projectId, ...picked.success, rerank: true });

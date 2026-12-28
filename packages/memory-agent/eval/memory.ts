@@ -4,12 +4,9 @@ import { isTruthy } from "../src/truthy.ts";
 //   node --expose-gc --no-warnings eval/memory.ts <name>     one scenario
 // Needs the models under ~/.context-generactive-agent/models. Reports macOS physical footprint
 // (`footprint`), which is what memory pressure counts; compare scenarios run together.
-// Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
 import { runProcess } from "../src/runtime/run-process.ts";
 import { nodePlatform } from "../src/runtime/node-platform.ts";
-// Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
 import { Cause, Duration, Option, Schema } from "effect";
-// Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
 import { path } from "../src/runtime/synchronous-path.ts";
 import { Console, Effect, Layer } from "effect";
 import { StorageRoot, defaultStorageRoot } from "../src/config/storage-root.ts";

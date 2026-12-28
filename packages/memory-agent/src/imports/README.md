@@ -53,7 +53,7 @@
 - `Checkouts` 증거 판정: remote가 한 저장소만 가리키면 그 저장소를 쓴다. clone이 여럿이거나 remote가 없으면 `/^[0-9a-f]{7,64}$/`에 맞는 commit을 `git cat-file -e`로 확인해 정확히 하나일 때만 정한다.
 - 다른 폴더도 함께 담은 worktree 부모 폴더(`holdsOnly`가 거짓)나 checkout 자신을 담은 폴더는 사라진 worktree의 근거가 될 수 없다. 후보는 하나(`single`)일 때만 채택한다.
 - git을 실행할 수 없는 폴더(git 없음, 저장소 아님, 폴더 없음)는 기록된 그대로 둔다. `PlatformError`는 `none`으로 바꾼다.
-- git 호출은 `extendEnv: false`와 `gitEnvironment(git)`으로 환경을 제한하고 stderr를 버린다. 저장소 동시 조회는 `gitConcurrency = 4`이다. 저장소 목록은 pass당 `Effect.cached`로 한 번만 읽는다.
+- git 호출은 `files/git-names.ts`의 `readingGitCommand`로 만든다. 환경을 제한하고 stderr를 버린다. 저장소 동시 조회는 `gitConcurrency = 4`이다. 저장소 목록은 pass당 `Effect.cached`로 한 번만 읽는다.
 - Claude Code 줄: `isSidechain`·`isMeta` 줄과 `<\system-reminder>` 블록, CLI 주입 텍스트(command 태그, interrupt·continuation 접두어)는 버린다. part가 여럿인 줄의 externalId는 `${uuid}#${index}`이다.
 - Codex 줄: externalId는 `${transcriptId}:${ordinal}`이다. 파일 중간부터 이어 읽을 때 `session_meta`를 봤는지에 의존하면 안 된다. tool 결과는 항상 `ok: true`이고 주입 텍스트 필터는 user 역할에만 적용한다.
 

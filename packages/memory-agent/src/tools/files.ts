@@ -1,7 +1,6 @@
 import * as Num from "effect/Number";
 import { Cause } from "effect";
 import { HashSet } from "effect";
-import { isTruthy } from "../truthy.ts";
 import { path as platformPath, posix } from "../runtime/synchronous-path.ts";
 const { join } = platformPath;
 import {
@@ -28,7 +27,7 @@ import {
 } from "../files/listing.ts";
 import { resolveReadPath, resolveRootPath, type ToolRoots } from "../files/path-policy.ts";
 import { PathRejected, resolveProjectPath, type WithToolScope } from "../files/paths.ts";
-import { decodeSearchCursor, encodeSearchCursor, searchTextFilesEffect } from "../files/search.ts";
+import { searchTextFilesEffect } from "../files/search.ts";
 import {
   createTextFileEffect,
   deleteTextFileEffect,
@@ -44,6 +43,13 @@ import { SecretRedactor } from "../secrets/redactor.ts";
 import { HiddenReplaceFailure, mentionsHidden, replaceKeepingHidden } from "../secrets/restore.ts";
 import { optionalProperty } from "../optional-property.ts";
 import { guardedChange, guardedEffect } from "./failure.ts";
+import {
+  givenPage,
+  listedPage,
+  requireSnapshot,
+  searchedPage,
+  searchPosition,
+} from "./file-pages.ts";
 import { runTool } from "./run-tool.ts";
 
 const directoryField = Schema.optionalKey(
@@ -167,27 +173,6 @@ const deleteFile = {
   parameters: deleteFileInput,
 } as const;
 
-const listPageSize = 500;
-
-/** Characters of paths one list page holds, so long paths cannot crowd the model's context. */
-export const listPageCharacters = 16_000;
-
-/**
- * The paths of one list page from `start`: at most {@link listPageSize} and, counting each with its
- * JSON quotes and comma, {@link listPageCharacters}, but always one while any are left.
- */
-export const listPage = (options: {
-  readonly paths: readonly string[];
-  readonly start: number;
-}) => {
-  const window = options.paths.slice(options.start, options.start + listPageSize);
-  const fitting = Arr.takeWhile(
-    Arr.scan(window, 0, (length, path) => length + path.length + 3).slice(1),
-    (length) => length <= listPageCharacters,
-  ).length;
-  return window.slice(0, Math.max(1, fitting));
-};
-
 /** Search candidates kept per snapshot and query, so later pages do not ask Git again. */
 const candidateCacheSize = 32;
 
@@ -228,13 +213,6 @@ const make = Effect.gen(function* () {
   const platform = yield* Effect.context<
     FileSystem.FileSystem | SecureRandom.SecureRandom | Digest.Digest
   >();
-  const unexpired = <E, R>(lookup: Effect.Effect<Snapshot | undefined, E, R>, expired: string) =>
-    Effect.flatMap(lookup, (found) =>
-      Effect.fromOption(
-        Option.liftPredicate(found, isTruthy),
-        () => new Cause.UnknownError(new Error(expired)),
-      ),
-    );
 
   /**
    * The file's new text when the model's change mentions a hidden value. The model reads files
@@ -361,8 +339,11 @@ const make = Effect.gen(function* () {
       ),
     );
   /** A listing taken earlier, for a later page; its path was already reported. */
-  const earlierSnapshot = (id: string, root: string) =>
-    Effect.map(snapshots.get(id, root), (view) => ({ view, mappedNote: Option.none<string>() }));
+  const earlierSnapshot = (id: string, root: string, restart: string) =>
+    snapshots.get(id, root).pipe(
+      requireSnapshot(restart),
+      Effect.map((view) => ({ view, mappedNote: Option.none<string>() })),
+    );
   /** The note a result carries when its path was read in a card's worktree instead. */
   const pathMapped = (note: Option.Option<string>) =>
     optionalProperty("pathMapped", Option.getOrUndefined(note));
@@ -373,7 +354,7 @@ const make = Effect.gen(function* () {
       guardedEffect(
         directory ?? ".",
         Effect.gen(function* () {
-          const taken = yield* Option.match(Option.liftPredicate(snapshot, isTruthy), {
+          const { view, mappedNote } = yield* Option.match(givenPage(snapshot), {
             onNone: () =>
               Effect.flatMap(
                 resolveRootPath({ root, toolScope }, directory ?? ".", "directory"),
@@ -383,26 +364,15 @@ const make = Effect.gen(function* () {
                     mappedNote,
                   })),
               ),
-            onSome: (id) => earlierSnapshot(id, root),
+            onSome: (id) => earlierSnapshot(id, root, "start again without snapshot and offset."),
           });
-          const view = yield* unexpired(
-            Effect.succeed(taken.view),
-            "snapshot_expired: start again without snapshot and offset.",
-          );
-          const start = Math.max(0, offset ?? 0);
-          const paths = listPage({ paths: view.paths, start });
-          const next = start + paths.length;
           return {
             snapshot: view.id,
             directory: view.directory,
-            ...pathMapped(taken.mappedNote),
+            ...pathMapped(mappedNote),
             glob: view.glob ?? null,
             source: view.source,
-            total: view.paths.length,
-            excludedCredentialFiles: view.excluded,
-            truncated: view.truncated,
-            paths,
-            nextOffset: next < view.paths.length ? next : null,
+            ...listedPage({ view, offset }),
           };
         }).pipe(Effect.provideContext(platform)),
       ),
@@ -417,26 +387,7 @@ const make = Effect.gen(function* () {
       guardedEffect(
         directory ?? ".",
         Effect.gen(function* () {
-          // A cursor continues only the search that made it.
-          const given = Option.liftPredicate(cursor, isTruthy);
-          const position = yield* Effect.succeed(
-            Option.flatMapNullishOr(given, decodeSearchCursor),
-          ).pipe(
-            Effect.filterOrFail(
-              (decoded) =>
-                Option.isNone(given) ||
-                Option.exists(
-                  decoded,
-                  (at) => at.query === query && at.caseSensitive === caseSensitive,
-                ),
-              () =>
-                new Cause.UnknownError(
-                  new Error(
-                    "invalid_cursor: pass the same query and caseSensitive as the first page.",
-                  ),
-                ),
-            ),
-          );
+          const position = yield* searchPosition({ cursor, query, caseSensitive });
           const firstPage = Effect.gen(function* () {
             const { relative, stats, mappedNote } = yield* searchPlace(
               { root, toolScope },
@@ -464,18 +415,14 @@ const make = Effect.gen(function* () {
               started: Option.some<Fiber.Fiber<Candidates>>(started),
             };
           });
-          const taken = yield* Option.match(position, {
+          const { view, mappedNote, started } = yield* Option.match(position, {
             onSome: (at) =>
-              Effect.map(earlierSnapshot(at.snapshot, root), (earlier) => ({
-                ...earlier,
-                started: Option.none<Fiber.Fiber<Candidates>>(),
-              })),
+              Effect.map(
+                earlierSnapshot(at.snapshot, root, "start the search again without cursor."),
+                (earlier) => ({ ...earlier, started: Option.none<Fiber.Fiber<Candidates>>() }),
+              ),
             onNone: () => firstPage,
           });
-          const view = yield* unexpired(
-            Effect.succeed(taken.view),
-            "snapshot_expired: start the search again without cursor.",
-          );
 
           // Each directory is checked once per page (no links, still inside the project); the file
           // itself is checked on the opened handle, so thousands of files do not mean thousands of
@@ -483,7 +430,7 @@ const make = Effect.gen(function* () {
           const directories = yield* Ref.make(
             HashMap.empty<string, Result.Result<void, PathRejected>>(),
           );
-          const candidates = yield* candidatesFor(view, query, caseSensitive, taken.started);
+          const candidates = yield* candidatesFor(view, query, caseSensitive, started);
           const page = yield* searchTextFilesEffect({
             paths: view.paths,
             readBytes: Effect.fnUntraced(function* (path: string) {
@@ -531,16 +478,8 @@ const make = Effect.gen(function* () {
             candidates,
           });
           return {
-            ...pathMapped(taken.mappedNote),
-            filesInView: view.paths.length,
-            matches: page.matches,
-            skipped: page.skipped,
-            nextCursor: Option.getOrNull(
-              Option.map(Option.fromNullishOr(page.next), (next) =>
-                encodeSearchCursor({ snapshot: view.id, query, caseSensitive, ...next }),
-              ),
-            ),
-            complete: page.next === null && page.skipped.length === 0,
+            ...pathMapped(mappedNote),
+            ...searchedPage({ view, page, query, caseSensitive }),
           };
         }).pipe(Effect.provideContext(platform)),
       ),

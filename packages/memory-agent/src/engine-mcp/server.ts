@@ -1773,7 +1773,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
       ? { ...chosen, account: accountId }
       : { ...chosen, account: accountId };
 
-  const resolveSelection = Effect.fn("EngineMcp.resolveSelection")(function* (
+  const resolveSelectionAccount = Effect.fn("EngineMcp.resolveSelectionAccount")(function* (
     chosen: ModelSelectionType | null,
   ): Effect.fn.Return<
     Result.Result<ModelSelectionType | null, AccountResolutionFailure>,
@@ -1801,7 +1801,7 @@ export const makeEngineMcpHandler = Effect.fn("EngineMcp.make")(function* (api: 
     ) {
       return yield* refused({ error: "invalid_input", target });
     }
-    const resolved = yield* resolveSelection(model);
+    const resolved = yield* resolveSelectionAccount(model);
     if (Result.isFailure(resolved)) return yield* refused(resolved.failure);
     const selection = resolved.success;
     return yield* Match.value(target).pipe(

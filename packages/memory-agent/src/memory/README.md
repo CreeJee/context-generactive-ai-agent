@@ -11,7 +11,7 @@
 ## Interface
 
 - `Nodes` — 모든 메시지를 담는 append-only 저장소 `Context.Service`(`Nodes.layer`). 쓸 때 구조 edge를 함께 만든다. `get`, `page`, `append` 등을 제공한다. 갈라 낸 대화(`session_forks`)에서는 `latestOfKind`, `recentOfKind`, `toolResultIds`, `userMessages`, `carriedTexts`가 원본(과 그 원본)이 갈라진 지점까지 기록한 node를 그 대화의 것처럼 읽는다. `session`은 그 대화가 직접 기록한 node만 준다
-- `Node` / `NodeKind` / `NodeDetail` / `NewNode` / `NodeRow` / `nodeOfRow` / `EdgeRow` / `edgeOfRow` — 노드 Schema, SQLite 행 Schema, 행을 도메인 값으로 바꾸는 변환 함수
+- `Node` / `NodeKind` / `NodeDetail` / `NewNode` / `NodeRow` — 노드 Schema, 쓸 때 받는 값, `nodes` 행을 바로 `Node`로 읽는 Schema
 - `NodeStoreFailed` — 노드 저장소 읽기·쓰기 실패 TaggedError
 - `textWindow` / `evidencePageLength`(4000) / `EvidencePage` — surrogate pair 중간에서 끊지 않는 UTF-16 텍스트 창, read_evidence 한 페이지의 글자 수, 페이지 결과 타입
 - `Edge` / `EdgeKind` / `EdgeOrigin` / `edgeWeights` / `NodeLink` — edge Schema, 종류(calls·returns·reply·touches·next·corrects·retracts·about·related·cites·supersedes; cites·supersedes는 진행 메모 node `note`가, cites는 Plan 버전 node `plan`도 쓴다)와 출처(structure·llm), 종류별 탐색 신뢰 가중치, writer가 선언할 수 있는 구조 링크(calls·returns는 새 node가 `to`, reply·cites·supersedes는 새 node가 `from`). `NewNode.inFlow: false`인 node는 대화 흐름 밖에서 적혀 세션의 마지막 node에서 `next` edge를 받지 않는다

@@ -55,7 +55,7 @@ cacheable-prefix 비율은 provider의 실제 `cachedTokens`가 아니라 wire p
 
 ```bash
 pnpm --filter memory-agent eval:compaction
-pnpm --filter memory-agent eval:recall "vector(cpu file) + trigram + kiwi"
+pnpm --filter memory-agent eval:recall "vector(cpu file) + trigram + morph"
 ```
 
 `eval:compaction`은 위 지표를 계산해 출력한다. 이 값을 회귀 기준으로 고정한 테스트는 지금 없다. compaction 동작은 `packages/memory-agent/src/agent/compaction.test.ts`와 `packages/memory-agent/tests/compaction`이 확인한다. `eval:recall`은 decision·technical corpus의 검색 품질을 별도로 확인한다.

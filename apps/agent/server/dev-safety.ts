@@ -1,10 +1,7 @@
 import { Effect, FileSystem, Path } from "effect";
 import { Digest } from "effect/crypto";
 import { Function as EffectFunction } from "effect";
-// Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
 import { Hex } from "effect/encoding";
-
-// Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
 
 import { nativeFailure } from "memory-agent/native-effect";
 import { nodePlatform } from "memory-agent/node-platform";

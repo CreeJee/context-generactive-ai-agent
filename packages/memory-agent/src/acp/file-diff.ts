@@ -1,5 +1,6 @@
 import type { Diff } from "@agentclientprotocol/sdk";
 import { Function as EffectFunction, Match, Option, Schema } from "effect";
+import { relativeBySpelling } from "../files/paths.ts";
 import { path } from "../runtime/synchronous-path.ts";
 import { deleteFileInput, editFileInput, writeFileInput } from "../tools/files.ts";
 
@@ -53,13 +54,10 @@ export const changedPath: {
   (change: FileChange, root: string): Option.Option<string>;
 } = EffectFunction.dual(2, (change: FileChange, root: string): Option.Option<string> => {
   const absolute = path.resolve(root, change.path);
-  const below = path.relative(root, absolute);
-  return below === "" ||
-    below === ".." ||
-    below.startsWith(`..${path.sep}`) ||
-    path.isAbsolute(below)
-    ? Option.none()
-    : Option.some(absolute);
+  return relativeBySpelling({ directory: root, candidate: absolute }).pipe(
+    Option.filter((below) => below !== ""),
+    Option.as(absolute),
+  );
 });
 
 /**

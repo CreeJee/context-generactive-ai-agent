@@ -45,27 +45,14 @@ import {
  * discarding closes it and leaves Base as it was.
  */
 
-const OverlayRow = Schema.Struct({
-  project_id: Schema.String,
-  goal_instance_id: Schema.String,
+/** A Goal's Overlay as the service reports it. */
+const Overlay = Schema.Struct({
+  projectId: Schema.String,
+  goalInstanceId: Schema.String,
   origin: OverlayOrigin,
   status: OverlayStatus,
 });
-
-/** A Goal's Overlay as the service reports it. */
-export interface Overlay {
-  readonly projectId: string;
-  readonly goalInstanceId: string;
-  readonly origin: OverlayOrigin;
-  readonly status: OverlayStatus;
-}
-
-const toOverlay = (row: typeof OverlayRow.Type): Overlay => ({
-  projectId: row.project_id,
-  goalInstanceId: row.goal_instance_id,
-  origin: row.origin,
-  status: row.status,
-});
+export type Overlay = typeof Overlay.Type;
 
 /** The single row of an aggregate query, its JSON in `value`. */
 const AggregateRow = Schema.Tuple([Schema.Struct({ value: Schema.String })]);
@@ -158,32 +145,25 @@ const make = Effect.gen(function* () {
       Effect.catchTag("NoSuchElementError", Effect.die),
     );
 
+  /** The columns of `wiki_overlays` an {@link Overlay} is read from. */
+  const overlayColumns = sql.literal(
+    `project_id AS "projectId", goal_instance_id AS "goalInstanceId", origin, status`,
+  );
+
   const overlayInProject = SqlSchema.findOneOption({
     Request: Schema.Struct({ projectId: Schema.String, goalInstanceId: Schema.String }),
-    Result: OverlayRow,
+    Result: Overlay,
     execute: ({ projectId, goalInstanceId }) => sql`
-      SELECT project_id, goal_instance_id, origin, status FROM wiki_overlays
+      SELECT ${overlayColumns} FROM wiki_overlays
       WHERE project_id = ${projectId} AND goal_instance_id = ${goalInstanceId}`,
   });
-
-  const activeOverlayInProject = SqlSchema.findOneOption({
-    Request: Schema.Struct({ projectId: Schema.String, goalInstanceId: Schema.String }),
-    Result: OverlayRow,
-    execute: ({ projectId, goalInstanceId }) => sql`
-      SELECT project_id, goal_instance_id, origin, status FROM wiki_overlays
-      WHERE project_id = ${projectId} AND goal_instance_id = ${goalInstanceId}
-        AND status IN ('draft', 'approved')`,
-  });
-
-  const overlayOf = (projectId: string, goalInstanceId: string) =>
-    Effect.map(overlayInProject({ projectId, goalInstanceId }), Option.map(toOverlay));
 
   /** The Goal's Overlay, found by the Goal alone: a Goal works in one project. */
   const overlayOfGoal = SqlSchema.findOneOption({
     Request: Schema.String,
-    Result: OverlayRow,
+    Result: Overlay,
     execute: (goalInstanceId) => sql`
-      SELECT project_id, goal_instance_id, origin, status FROM wiki_overlays
+      SELECT ${overlayColumns} FROM wiki_overlays
       WHERE goal_instance_id = ${goalInstanceId} ORDER BY id LIMIT 1`,
   });
 
@@ -198,29 +178,27 @@ const make = Effect.gen(function* () {
     if (Option.isNone(found)) return yield* OverlayNotFound.make({ goalInstanceId });
     const { status } = found.value;
     if (!isOverlayActive(status)) return yield* OverlayNotActive.make({ goalInstanceId, status });
-    return toOverlay(found.value);
-  });
-
-  /** The Goal's active (draft or approved) Overlay in the project, if any. */
-  const activeOverlay = Effect.fn("Wiki.activeOverlay")(function* (
-    projectId: string,
-    goalInstanceId: string,
-  ) {
-    return Option.map(yield* activeOverlayInProject({ projectId, goalInstanceId }), toOverlay);
+    return found.value;
   });
 
   /** The Goal's Overlay in the project whatever its status, if it has one. Read-only. */
-  const findOverlay = Effect.fn("Wiki.findOverlay")(function* (
-    projectId: string,
-    goalInstanceId: string,
-  ) {
-    return yield* overlayOf(projectId, goalInstanceId);
-  });
+  const findOverlay = Effect.fn("Wiki.findOverlay")((projectId: string, goalInstanceId: string) =>
+    overlayInProject({ projectId, goalInstanceId }),
+  );
+
+  /** The Goal's active (draft or approved) Overlay in the project, if any. */
+  const activeOverlay = Effect.fn("Wiki.activeOverlay")(
+    (projectId: string, goalInstanceId: string) =>
+      Effect.map(
+        overlayInProject({ projectId, goalInstanceId }),
+        Option.filter(({ status }) => isOverlayActive(status)),
+      ),
+  );
 
   /** Opens an Overlay as a draft at the current base_revision, or gives the one already open. */
   const openOverlayOf = (origin: OverlayOrigin) =>
     Effect.fn("Wiki.openOverlay")(function* (projectId: string, goalInstanceId: string) {
-      const existing = yield* overlayOf(projectId, goalInstanceId);
+      const existing = yield* overlayInProject({ projectId, goalInstanceId });
       if (Option.isSome(existing)) return existing.value;
       const baseRevision = yield* baseRevisionOf(projectId);
       const openedAt = yield* isoNow;
@@ -899,7 +877,7 @@ const make = Effect.gen(function* () {
     projectId: string,
     goalInstanceId: string,
   ) {
-    const found = yield* overlayOf(projectId, goalInstanceId);
+    const found = yield* overlayInProject({ projectId, goalInstanceId });
     if (Option.isNone(found)) return yield* OverlayNotFound.make({ goalInstanceId });
     const overlay = found.value;
     return yield* Match.value(overlay.status).pipe(
@@ -1106,22 +1084,14 @@ const make = Effect.gen(function* () {
     return yield* listPendingWikiProposalRows(projectId);
   });
 
-  const pendingWikiProposalRow = SqlSchema.findOneOption({
-    Request: Schema.Struct({ projectId: Schema.String, proposalId: Schema.String }),
-    Result: OverlayRow,
-    execute: ({ projectId, proposalId }) => sql`
-      SELECT project_id, goal_instance_id, origin, status FROM wiki_overlays
-      WHERE project_id = ${projectId} AND goal_instance_id = ${proposalId}
-        AND origin = 'wiki_proposal' AND status IN ('draft', 'approved')`,
-  });
-
   /** The project's wiki proposal by id while it still waits for a decision, if it does. */
-  const findPendingWikiProposal = Effect.fn("Wiki.findPendingWikiProposal")(function* (
-    projectId: string,
-    proposalId: string,
-  ) {
-    return Option.map(yield* pendingWikiProposalRow({ projectId, proposalId }), toOverlay);
-  });
+  const findPendingWikiProposal = Effect.fn("Wiki.findPendingWikiProposal")(
+    (projectId: string, proposalId: string) =>
+      Effect.map(
+        activeOverlay(projectId, proposalId),
+        Option.filter(({ origin }) => origin === "wiki_proposal"),
+      ),
+  );
 
   return {
     openWikiProposal,

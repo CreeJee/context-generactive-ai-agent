@@ -25,7 +25,6 @@ import type { Refusal, RunInput } from "../api/chat-api.ts";
 import { runEvents } from "../api/run-events.ts";
 import { ImagePart, StoredUserMessage, TextPart } from "../chat-store/schema.ts";
 import { optionalProperty } from "../optional-property.ts";
-// Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
 import dayjs from "dayjs";
 import {
   Clock,

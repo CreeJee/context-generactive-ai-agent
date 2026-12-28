@@ -1,6 +1,6 @@
 import { Context, Effect, Layer, Option, Schema, Semaphore } from "effect";
 import { SqlClient, SqlSchema } from "effect/sql";
-import { Nodes, NodeRow, nodeOfRow } from "../memory/nodes.ts";
+import { Nodes, NodeRow } from "../memory/nodes.ts";
 import type { NodeLink } from "../memory/edges.ts";
 import { optionalProperty } from "../optional-property.ts";
 import { BoardAuthor } from "./card.ts";
@@ -99,7 +99,7 @@ const make = Effect.gen(function* () {
         const revision = yield* firstRevision({ sessionId, version });
         if (Option.isNone(revision)) return Option.none();
         const existing = yield* recorded({ sessionId, revisionId: revision.value.id });
-        if (Option.isSome(existing)) return Option.some(nodeOfRow(existing.value));
+        if (Option.isSome(existing)) return existing;
         return Option.some(yield* record(sessionId, version, revision.value));
       }).pipe(
         Effect.mapError((cause) => PlanNodeFailed.make({ cause })),

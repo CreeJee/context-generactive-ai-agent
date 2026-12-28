@@ -49,7 +49,6 @@ import { sha256 } from "../runtime/synchronous-crypto.ts";
  * A native index file that cannot be opened is absent as far as the CLI is concerned: the channel
  * it feeds degrades instead of failing the read.
  */
-// Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
 const openedOrNull = <A>(open: () => A): A | null => {
   try {
     return open();

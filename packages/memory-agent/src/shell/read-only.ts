@@ -7,12 +7,12 @@ import { path } from "../runtime/synchronous-path.ts";
  * reads the file system, and nothing here reads sh as a shell would: each check is an allowlist
  * that answers the careful way for any text it cannot read.
  *
- * - {@link looksOnly}: the script only looks, so it runs without asking.
+ * - {@link isReadOnlyScript}: the script only looks, so it runs without asking.
  * - {@link pathsLeaving}: the paths a script names outside the folders it may change.
  * - {@link gitStateChange}: a `git` step that is not known to leave the repository as it is.
  *
- * What a `true` from `looksOnly` does not promise: a program the repository's git settings name
- * (`core.fsmonitor`, a diff driver) runs with read-only git commands too, and what a name on
+ * What a `true` from `isReadOnlyScript` does not promise: a program the repository's git settings
+ * name (`core.fsmonitor`, a diff driver) runs with read-only git commands too, and what a name on
  * `PATH` points to is not looked at.
  */
 
@@ -251,7 +251,7 @@ const readOnlyGitStep = (words: ReadonlyArray<string>): boolean => {
  * The programs that only look, each with the arguments it only looks with. Adding a program is
  * adding a line here.
  */
-const lookingPrograms = {
+const readOnlyPrograms = {
   // Steps that set up the shell.
   cd: (args) => args.length === 1,
   true: anyArguments,
@@ -378,7 +378,7 @@ const reachesOutside = (spelling: string) =>
   (spelling.startsWith("/") || spelling.startsWith("~") || spelling.split("/").includes(".."));
 
 /** Whether one command only looks. `piped` commands read a pipe, which a version question has none of. */
-const looksOnlyPiece = (piece: Piece, piped: boolean): boolean => {
+const isReadOnlyPiece = (piece: Piece, piped: boolean): boolean => {
   const [program = "", ...args] = texts(piece);
   return (
     ![program, ...args]
@@ -388,7 +388,7 @@ const looksOnlyPiece = (piece: Piece, piped: boolean): boolean => {
     !/^[A-Za-z_][A-Za-z0-9_]*=/u.test(program) &&
     !program.includes("/") &&
     ((!piped && asksVersion(program, args)) ||
-      Option.match(lookup<ArgumentRule>(lookingPrograms, program), {
+      Option.match(lookup<ArgumentRule>(readOnlyPrograms, program), {
         onNone: () => false,
         onSome: (rule) => rule(args),
       }))
@@ -400,33 +400,34 @@ const looksOnlyPiece = (piece: Piece, piped: boolean): boolean => {
  * input redirection, globs (the shell would expand them into names no check here sees), any
  * output redirection left after {@link withoutQuietRedirections}, and a lone `&`.
  */
-const neverLooking = /[$`\\(){}<>*?[]|(?<!&)&(?!&)/u;
+const neverReadOnly = /[$`\\(){}<>*?[]|(?<!&)&(?!&)/u;
 
 /**
  * True when every command of a POSIX sh script only looks: read-only git, a tool's version, text
  * filters over files below the working folder. It is an allowlist, so `false` means "not known to
  * only look", not "dangerous": such a script takes the approval path.
  */
-export const looksOnly = (script: string): boolean => {
-  if (neverLooking.test(withoutQuietRedirections(script))) return false;
+export const isReadOnlyScript = (script: string): boolean => {
+  if (neverReadOnly.test(withoutQuietRedirections(script))) return false;
   const { steps, unreadable } = scan(script);
   return (
     !unreadable &&
     steps.length > 0 &&
-    steps.every((step) => step.every((piece, index) => looksOnlyPiece(piece, index > 0)))
+    steps.every((step) => step.every((piece, index) => isReadOnlyPiece(piece, index > 0)))
   );
 };
 
 /**
- * {@link looksOnly} for the host a script runs on. It reads POSIX sh; on Windows a script runs in
- * `cmd.exe`, which reads it another way, so nothing there counts as only looking.
+ * {@link isReadOnlyScript} for the host a script runs on. It reads POSIX sh; on Windows a script
+ * runs in `cmd.exe`, which reads it another way, so nothing there counts as read-only.
  */
-export const looksOnlyOn: {
+export const isReadOnlyScriptOn: {
   (script: string): (platform: NodeJS.Platform) => boolean;
   (platform: NodeJS.Platform, script: string): boolean;
 } = EffectFunction.dual(
   2,
-  (platform: NodeJS.Platform, script: string): boolean => platform !== "win32" && looksOnly(script),
+  (platform: NodeJS.Platform, script: string): boolean =>
+    platform !== "win32" && isReadOnlyScript(script),
 );
 
 /** Words that run nothing of their own; the program after them is what counts. */

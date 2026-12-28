@@ -53,7 +53,6 @@ export class StorageLockFailed extends Schema.TaggedError<
   cause: Schema.Defect(),
 }) {}
 
-// Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
 function processIsAlive(pid: number) {
   try {
     process.kill(pid, 0);

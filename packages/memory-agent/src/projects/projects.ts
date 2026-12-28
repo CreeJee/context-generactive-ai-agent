@@ -5,6 +5,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import * as NodePath from "@effect/platform-node/NodePath";
 import { StorageRoot } from "../config/storage-root.ts";
+import { canonicalPathEffect, pathsOverlap } from "../files/paths.ts";
 import { PermissionMode, type ProjectPermissionMode, Project } from "./contracts.ts";
 
 export { PermissionMode, Project };
@@ -61,35 +62,16 @@ const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const crypto = yield* SecureRandom.SecureRandom;
-  const canonical = Effect.fnUntraced(function* (
-    requested: string,
-  ): Effect.fn.Return<string, ProjectHostFailed> {
-    return yield* fs.realPath(requested).pipe(
-      Effect.catchReason(
-        "PlatformError",
-        "NotFound",
-        () => {
-          const parent = path.dirname(requested);
-          return parent === requested
-            ? Effect.succeed(requested)
-            : canonical(parent).pipe(
-                Effect.map((resolved) => path.join(resolved, path.basename(requested))),
-              );
-        },
-        (_, error) =>
-          Effect.fail(
-            ProjectHostFailed.make({
-              root: requested,
-              reason: hostFailure.RealPathFailed.make({ cause: error }),
-            }),
-          ),
-      ),
-    );
-  });
-
   const sql = yield* SqlClient.SqlClient;
   const storage = yield* StorageRoot;
-  const storageRoot = yield* canonical(storage.path);
+  const storageRoot = yield* canonicalPathEffect(storage.path).pipe(
+    Effect.mapError((cause) =>
+      ProjectHostFailed.make({
+        root: storage.path,
+        reason: hostFailure.RealPathFailed.make({ cause }),
+      }),
+    ),
+  );
 
   /** One project, or ProjectNotFound: what every lookup and change by id answers. */
   const one =
@@ -250,16 +232,7 @@ const make = Effect.gen(function* () {
           Effect.fail(ProjectRootRejected.make({ root, reason: "not_directory" })),
           Effect.succeed(info.type !== "Directory"),
         );
-        const contains = (parent: string) => (candidate: string) => {
-          const relative = path.relative(parent, candidate);
-          return (
-            relative === "" ||
-            (relative !== ".." &&
-              !relative.startsWith(".." + path.sep) &&
-              !path.isAbsolute(relative))
-          );
-        };
-        if (contains(root)(storageRoot) || contains(storageRoot)(root))
+        if (pathsOverlap(root, storageRoot))
           return yield* ProjectRootRejected.make({ root, reason: "overlaps_storage" });
 
         const project: Project = {

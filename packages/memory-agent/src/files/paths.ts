@@ -173,17 +173,34 @@ export const hasControlCharacter = (path: string) =>
     return code < 32 || code === 127;
   });
 
+/**
+ * Where `candidate` sits in `directory`: its relative path (`""` for the directory itself), or none
+ * when it is elsewhere. Two absolute paths compared by spelling, so neither has to exist.
+ */
+export const relativeBySpelling = ({
+  directory,
+  candidate,
+}: {
+  readonly directory: string;
+  readonly candidate: string;
+}) =>
+  Option.liftPredicate(
+    relative(directory, candidate),
+    (path) => path !== ".." && !path.startsWith(`..${sep}`) && !isAbsolute(path),
+  );
+
 /** True when one absolute path equals or contains the other, compared by spelling. */
 export const pathsOverlap: {
   (right: string): (left: string) => ReturnType<typeof pathsOverlapBody>;
 } & typeof pathsOverlapBody = EffectFunction.dual(2, pathsOverlapBody);
 function pathsOverlapBody(left: string, right: string): boolean {
-  const contains = (root: string, candidate: string) => {
-    const path = relative(root, candidate);
-    return path === "" || (path !== ".." && !path.startsWith(".." + sep) && !isAbsolute(path));
-  };
-  return contains(left, right) || contains(right, left);
+  return (
+    Option.isSome(relativeBySpelling({ directory: left, candidate: right })) ||
+    Option.isSome(relativeBySpelling({ directory: right, candidate: left }))
+  );
 }
+
+const slashSeparated = (path: string) => path.split(sep).join("/");
 
 const lstat = (path: string) =>
   Effect.flatMap(FileSystem.FileSystem, (fs) => fs.lstat(path)).pipe(
@@ -226,12 +243,8 @@ export const relativeBelow = Effect.fn("Paths.relativeBelow")(function* (
   // A linked root protects what it points to; lstat on the link itself never matches a candidate.
   const root = yield* canonicalPathEffect(directory);
   const target = yield* lstat(root);
-  const spelled = (from: string) => relative(from, candidate).split(sep).join("/");
-  if (!(target !== undefined))
-    return Option.liftPredicate(
-      spelled(root),
-      (path) => path !== ".." && !path.startsWith("../") && !isAbsolute(path),
-    );
+  if (target === undefined)
+    return Option.map(relativeBySpelling({ directory: root, candidate }), slashSeparated);
   if (Option.isNone(target.ino)) return yield* reject(candidate, "invalid_path");
   // The candidate and each of its parents up to the filesystem root.
   const ancestors = Arr.unfold(
@@ -258,7 +271,7 @@ export const relativeBelow = Effect.fn("Paths.relativeBelow")(function* (
           ),
     ),
   );
-  return Option.map(reached, spelled);
+  return Option.map(reached, (from) => slashSeparated(relative(from, candidate)));
 });
 
 /**
@@ -284,17 +297,15 @@ const linkRejected = (root: string, path: string, segments: ReadonlyArray<string
   Effect.gen(function* () {
     const base = yield* canonicalPathEffect(root);
     const target = yield* canonicalPathEffect(join(root, ...segments));
-    return relative(base, target).split(sep).join("/");
+    return Option.map(relativeBySpelling({ directory: base, candidate: target }), slashSeparated);
   }).pipe(
     Effect.option,
+    Effect.map(Option.flatten),
     Effect.map(
       Option.filter(
         (target) =>
           target !== "" &&
           target !== segments.join("/") &&
-          target !== ".." &&
-          !target.startsWith("../") &&
-          !isAbsolute(target) &&
           !target.split("/").some((segment) => segment.toLowerCase() === ".git") &&
           !isCredentialPath(target),
       ),

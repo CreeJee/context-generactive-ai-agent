@@ -6,31 +6,27 @@ import { isTruthy } from "../src/truthy.ts";
 //   vp run eval:recall                     all configurations, both sets
 //   vp run eval:recall "trigram + morph"   one configuration
 //   --models-root <dir>                    read the models from <dir>/models instead (a copy)
-// Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
 import { NodeServices } from "@effect/platform-node";
-import { Array as Arr, Context, FileSystem } from "effect";
+import { Console, Context, Effect, FileSystem, Layer, Schema } from "effect";
 import { nodePlatform } from "../src/runtime/node-platform.ts";
-// Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
 import { path } from "../src/runtime/synchronous-path.ts";
 const { join } = path;
-import { Clock, Console, Duration, Effect, Layer, MutableHashMap, Option, Schema } from "effect";
 import { SecretStore } from "../src/config/secrets.ts";
 import { StorageRoot, defaultStorageRoot } from "../src/config/storage-root.ts";
 import { memoryAgentLayer } from "../src/layers.ts";
-import { EmbedderRuntime, Embedder, EmbeddingError } from "../src/memory/embedding/embedder.ts";
+import { Embedder } from "../src/memory/embedding/embedder.ts";
 import { localModel, modelFile } from "../src/memory/embedding/models.ts";
-import { Indexer } from "../src/memory/embedding/indexer.ts";
-import { Nodes } from "../src/memory/nodes.ts";
-import { MemorySearch, searchTuning, type SearchTuning } from "../src/memory/search.ts";
+import { searchTuning, type SearchTuning } from "../src/memory/search.ts";
 import { Projects } from "../src/projects/projects.ts";
-import { Sessions } from "../src/sessions/sessions.ts";
 import {
-  recallQueries,
-  recallSessions,
-  type RecallQuery,
-  type RecallStatement,
-} from "./recall-corpus.ts";
-import { technicalQueries, technicalSessions } from "./recall-technical.ts";
+  askQueries,
+  indexRecorded,
+  noEmbedder,
+  recallSets,
+  recordSessions,
+  scoreAnswers,
+  type RecallSet,
+} from "./recall-set.ts";
 
 const modelsRootAt = process.argv.indexOf("--models-root");
 const modelsRoot = modelsRootAt === -1 ? undefined : process.argv.splice(modelsRootAt, 2)[1];
@@ -70,12 +66,6 @@ if (!modelFound) throw new Error(`model missing: ${embeddingModel}`);
 const sharedModels = StorageRoot.layer(home);
 const embedder = Embedder.localFile("gpu").pipe(Layer.provide(sharedModels));
 const quantized = Embedder.localFile("cpu").pipe(Layer.provide(sharedModels));
-const noEmbedder = Layer.succeed(Embedder, {
-  identity: "none",
-  dimensions: localModel.dimensions,
-  embed: () => Effect.fail(EmbeddingError.make({ cause: "disabled" })),
-  runtime: () => EmbedderRuntime.other(),
-});
 
 interface Configuration {
   readonly name: string;
@@ -97,17 +87,6 @@ const configurations: readonly Configuration[] = [
   { name: "trigram", embedder: noEmbedder, text: true, morph: false },
   { name: "trigram + morph", embedder: noEmbedder, text: true, morph: true },
   { name: "morph", embedder: noEmbedder, text: false, morph: true },
-];
-
-interface RecallSet {
-  readonly name: string;
-  readonly sessions: readonly (readonly RecallStatement[])[];
-  readonly queries: readonly RecallQuery[];
-}
-
-const recallSets: readonly RecallSet[] = [
-  { name: "decisions", sessions: recallSessions, queries: recallQueries },
-  { name: "technical", sessions: technicalSessions, queries: technicalQueries },
 ];
 
 // Promise/async-iterator boundary for the native SDK caller; domain Effects run in the caller runtime.
@@ -133,83 +112,11 @@ const evaluate = Effect.fn("eval.evaluate")(function* (
   );
   return yield* Effect.provideContext(
     Effect.gen(function* () {
-      const project = yield* (yield* Projects).add(projectRoot);
-      const nodes = yield* Nodes;
-      // Each recorded node, by the key of the statement it holds.
-      const recorded = yield* Effect.forEach(
-        set.sessions,
-        Effect.fnUntraced(function* (statements) {
-          const session = yield* (yield* Sessions).create(project.id);
-          return yield* Effect.forEach(
-            statements,
-            (statement) =>
-              Effect.map(
-                nodes.append({
-                  projectId: project.id,
-                  sessionId: session.id,
-                  kind: statement.kind ?? "user",
-                  text: statement.text,
-                }),
-                (node) => [node.id, statement.key] as const,
-              ),
-            { concurrency: 1 },
-          );
-        }),
-        { concurrency: 1 },
-      );
-      const keys = MutableHashMap.fromIterable(recorded.flat());
-      const indexer = yield* Indexer;
-      const [indexed] = yield* Effect.timed(
-        Effect.ignore(indexer.lexicalAll()).pipe(Effect.andThen(Effect.ignore(indexer.indexAll()))),
-      );
-      const indexedMs = Math.round(Duration.toMillis(indexed));
-      const search = yield* MemorySearch;
-
-      const searchStarted = yield* Clock.currentTimeNanos;
-      // Where each query's expected statement ranked; -1 when it was not found.
-      const ranked = yield* Effect.forEach(
-        set.queries,
-        Effect.fnUntraced(function* (item) {
-          const result = yield* search.find({
-            query: item.query,
-            projectId: project.id,
-            limit: 10,
-          });
-          const found = result.matches.map((match) =>
-            Option.getOrUndefined(MutableHashMap.get(keys, match.id)),
-          );
-          return { item, found, rank: found.indexOf(item.expected), degraded: result.degraded };
-        }),
-        { concurrency: 1 },
-      );
-      const ranks = ranked.map(({ rank }) => rank);
-      const within = (limit: number) => Arr.countBy(ranks, (rank) => rank >= 0 && rank < limit);
-      const top1 = within(1);
-      const top3 = within(3);
-      const top5 = within(5);
-      const reciprocal = ranks
-        .filter((rank) => rank >= 0)
-        .reduce((sum, rank) => sum + 1 / (rank + 1), 0);
-      const misses = ranked
-        .filter(({ rank }) => rank !== 0)
-        .map(
-          ({ item, found, rank, degraded }) =>
-            `${item.query} → ${rank < 0 ? "없음" : `${rank + 1}위`} (1위 ${found[0] ?? "-"}, degraded ${degraded.join(",") || "-"})`,
-        );
-      const total = set.queries.length;
-      return {
-        name: `${set.name} · ${configuration.name}`,
-        top1: `${top1}/${total}`,
-        top3: `${top3}/${total}`,
-        top5: `${top5}/${total}`,
-        mrr: (reciprocal / total).toFixed(3),
-        indexedMs,
-        searchMs: Math.round(
-          Duration.toMillis(Duration.nanos((yield* Clock.currentTimeNanos) - searchStarted)) /
-            total,
-        ),
-        misses,
-      };
+      const { id: projectId } = yield* (yield* Projects).add(projectRoot);
+      const keys = yield* recordSessions({ projectId, sessions: set.sessions });
+      const indexMs = yield* indexRecorded;
+      const asked = yield* askQueries({ projectId, keys, queries: set.queries });
+      return { indexMs, ...scoreAnswers(asked) };
     }),
     servicesContext,
   );
@@ -224,14 +131,15 @@ const printRecall = (only: string | undefined) =>
         .map((configuration) => ({ set, configuration })),
     ),
     ({ set, configuration }) =>
-      Effect.flatMap(evaluate(configuration, set), (result) =>
-        // Native stdout/stderr or SDK logging boundary preserves the existing output format.
-        Console.log(
-          [
-            `## ${result.name}: top1 ${result.top1}, top3 ${result.top3}, top5 ${result.top5}, MRR ${result.mrr} (index ${result.indexedMs} ms, ${result.searchMs} ms/query)`,
-            ...result.misses.map((miss) => `  - ${miss}`),
-          ].join("\n"),
-        ),
+      Effect.flatMap(
+        evaluate(configuration, set),
+        ({ total, top1, top3, top5, mrr, indexMs, msPerQuery, misses }) =>
+          Console.log(
+            [
+              `## ${set.name} · ${configuration.name}: top1 ${top1}/${total}, top3 ${top3}/${total}, top5 ${top5}/${total}, MRR ${mrr} (index ${indexMs} ms, ${Math.round(msPerQuery)} ms/query)`,
+              ...misses.map((miss) => `  - ${miss}`),
+            ].join("\n"),
+          ),
       ),
     { discard: true, concurrency: 1 },
   );

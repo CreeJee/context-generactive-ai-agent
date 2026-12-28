@@ -22,7 +22,7 @@ import {
 import { userAnswersEveryCall, type PermissionMode } from "../projects/contracts.ts";
 import type { Project } from "../projects/projects.ts";
 import { homeDirectory, temporaryDirectory } from "../runtime/host-system.ts";
-import { gitStateChange, looksOnlyOn, pathsLeaving } from "../shell/read-only.ts";
+import { gitStateChange, isReadOnlyScriptOn, pathsLeaving } from "../shell/read-only.ts";
 import { defaultTimeoutSeconds, maxTimeoutSeconds, runCommand } from "../shell/run.ts";
 import { scriptLines } from "../shell/script-text.ts";
 import {
@@ -54,10 +54,10 @@ const scriptRefused = (code: string, detail: string) =>
 /**
  * Whether a run_command script runs without anyone being asked: it only looks, so it changes
  * nothing. The script is read as POSIX sh, which a Windows host does not run, so nothing runs
- * unasked there (`looksOnlyOn`). The project's permission mode is not read: a script that only
+ * unasked there (`isReadOnlyScriptOn`). The project's permission mode is not read: a script that only
  * looks is not asked about in any of them. A mode that asks about every command decides here.
  */
-export const runsUnasked = (script: string) => looksOnlyOn(process.platform, script);
+export const runsUnasked = (script: string) => isReadOnlyScriptOn(process.platform, script);
 
 const defaultApprovalMode = (mode: PermissionMode): "prompt" | "reviewed" => {
   if (userAnswersEveryCall(mode)) return "prompt";
@@ -108,7 +108,7 @@ const make = Effect.gen(function* () {
       cwd: string,
       readInUserFolder: ReadonlyArray<string>,
     ) {
-      if (project.toolScope?.boardRun !== true || looksOnlyOn(process.platform, script))
+      if (project.toolScope?.boardRun !== true || isReadOnlyScriptOn(process.platform, script))
         return Option.none<ToolFailed>();
       const temporary = yield* temporaryDirectory;
       const realTemporary = yield* temporaryRoots.pipe(Effect.orElseSucceed(() => []));

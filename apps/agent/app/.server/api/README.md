@@ -9,7 +9,7 @@
 ## Interface
 
 - `settings.ts` `SettingsApiHandlers` — `/api/settings/*`.
-- `projects.ts` `ProjectsApiHandlers` — `/api/projects`, `/api/projects/:project`과 그 아래 agents·mcp·skills·kanban·boards·wiki·vocabulary·memory·knowledge-jobs.
+- `projects.ts` `ProjectsApiHandlers` — `/api/projects`, `/api/projects/:project`과 그 아래 agents·mcp·skills·kanban·boards·wiki·vocabulary·memory·knowledge-jobs. memory의 목록·검색은 `../project-memory.ts`가 읽는다.
 - `providers.ts` `AuthApiHandlers`·`AccountsApiHandlers`·`ModelsApiHandlers` — `/api/auth`, `/api/accounts`, `/api/accounts/quota`, `/api/models`, `/api/models/selection`, `/api/models/:model`.
 - `sessions.ts` `SessionsApiHandlers` — `/api/sessions`, `/api/sessions/:session`과 그 아래 결정·보드·칸반·큐·하위 에이전트·중계 승인·run 제어·이미지 생성(`/api/sessions/:session/images`)·에디터가 붙인 MCP 서버(`/api/sessions/:session/mcp-servers`, 세션이 있는지 확인한 뒤 `McpServers.setEditorServers`)·대화 가르기(`/api/sessions/:session/fork`, `SessionForks.fork` 뒤 `publishProject(project, "sessions")`).
 - `reports.ts` `ReportsApiHandlers` — `/api/reports/{evidence,diagnosis,delivery}`.

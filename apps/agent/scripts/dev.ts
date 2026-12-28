@@ -4,10 +4,7 @@ import { ManagedRuntime, Path } from "effect";
 import { Cause, Config, Console, Effect, Exit, FileSystem, Layer } from "effect";
 import { DateTime, Match, MutableRef, Ref, Schedule, Sink, Stdio, Stream } from "effect";
 import { nativePromise } from "memory-agent/native-effect";
-// Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-// Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
-
 import { Option, Schema } from "effect";
 import { developmentBuildId } from "../server/dev-safety.ts";
 import { devHelp, readDevConfiguration } from "./dev-configuration.ts";

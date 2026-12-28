@@ -2,7 +2,6 @@ import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import { Console, Effect, Layer, Ref, Schema } from "effect";
 import { OAuthCheckFailed, OAuthCheckReason } from "./oauth-check-failure.ts";
 import { nodePlatformLayer } from "../src/runtime/node-platform.ts";
-// Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
 import { runProcess } from "../src/runtime/run-process.ts";
 import {
   createSubscriptionOAuthClient,

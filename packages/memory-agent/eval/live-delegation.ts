@@ -1,12 +1,10 @@
 import { runNativeEffect } from "../src/runtime/native-effect.ts";
 import { Array as Arr, Console, Result, Function as EffectFunction } from "effect";
 import { isTruthy } from "../src/truthy.ts";
-// Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
 import { NodeCrypto, NodeServices } from "@effect/platform-node";
 import { Context, FileSystem, MutableRef, Option } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { nodePlatform, nodePlatformLayer } from "../src/runtime/node-platform.ts";
-// Native host/SDK boundary uses Node types, protocols or synchronous SQLite/filesystem contracts.
 import { path } from "../src/runtime/synchronous-path.ts";
 const { join } = path;
 import { DateTime, Clock, Effect, Layer, ManagedRuntime, Schedule, Schema, Stream } from "effect";
